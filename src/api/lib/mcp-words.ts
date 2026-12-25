@@ -23,7 +23,7 @@ const NOUNS: Record<string, string> = {
   forecasts: "forecast", fx: "exchange rate", "goods-in-transit": "goods in transit record", grn: "goods receipt", inventory: "inventory record",
   invoices: "invoice", "it-support": "IT request", kpi: "KPI setting", "kv-config": "setting", leaves: "leave application", lorries: "lorry",
   "mail-center": "mail", "maintenance-config": "maintenance setup", "maintenance-logs": "maintenance record", mdm: "master data record",
-  meetings: "meeting", mrp: "MRP record", notifications: "notification", "org-chart": "org chart", organisations: "company",
+  meetings: "meeting", mrp: "MRP record", notifications: "notification", "order-pieces": "finished piece", "org-chart": "org chart", organisations: "company",
   "outsource-issues": "outsource work", "outsource-piece": "outsource piece", "packing-lists": "packing list", "party-aliases": "supplier or customer alias",
   "pay-rules": "pay rule", payments: "payment", payroll: "payroll", "payroll-hour-deductions": "payroll hour deduction", payslips: "payslip",
   planning: "planning record", "price-history": "price history", "product-costing": "product costing",
@@ -37,7 +37,8 @@ const NOUNS: Record<string, string> = {
   "supplier-materials": "supplier material", "supplier-payments": "supplier payment", suppliers: "supplier", "three-pl-drivers": "3PL driver",
   "three-pl-state-rates": "3PL state rate", "three-pl-vehicles": "3PL vehicle", "three-way-match": "three-way match",
   "user-permissions": "user permission", users: "user", warehouse: "warehouse record", "wip-times": "WIP time", "worker-penalties": "worker penalty",
-  workers: "worker", "working-hour-entries": "working hours entry",
+  workers: "worker", "work-orders": "production order",
+  "working-hour-entries": "working hours entry",
 };
 export const nounOf = (module: string): string => NOUNS[module] ?? areaWords(module).toLowerCase();
 

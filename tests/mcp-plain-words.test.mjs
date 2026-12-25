@@ -101,6 +101,10 @@ test("what else a change does is said when it happens, and only then", async () 
   assert.match(says("POST /api/supplier-payments/:paymentNo/lifecycle", { action: "unvoid" }), /counts again/);
   assert.match(says("POST /api/announcements", { title: "Hi", targetUserIds: ["u1"] }), /^The named people/);
   assert.match(says("POST /api/announcements", { title: "Hi" }), /^Every worker/);
+  const WIP = "POST /api/stock-adjustments/wip-bulk";
+  assert.match(says(WIP, { lines: [{ direction: "IN", qty: 2 }] }), /^What comes into stock/);
+  assert.match(says(WIP, { lines: [{ direction: "OUT", qty: 1, jobCardId: "jc1" }] }), /^The order a piece is taken from has to make that piece again/);
+  assert.equal(says(WIP, { lines: [{ direction: "OUT", qty: 1 }] }), "");
   for (const key of ROUTES_WITH_EFFECTS) says(key, {}, null);
 });
 

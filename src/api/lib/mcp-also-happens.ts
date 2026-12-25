@@ -58,6 +58,8 @@ const deliveryOrderEffects: Effects = (sent, before) => {
   }
 };
 
+const lines = (sent: Obj): Obj[] => (Array.isArray(sent.lines) ? (sent.lines as Obj[]) : []);
+
 const supplierPaymentEffects: Effects = (sent) =>
   text(sent.action) === "unvoid"
     ? ["The payment counts again, and the purchase invoices it paid are paid by that amount again."]
@@ -110,6 +112,19 @@ const EFFECTS: Record<string, Effects> = {
   "POST /api/organisations": LETTERHEAD,
   "PATCH /api/organisations/:id": LETTERHEAD,
   "POST /api/production-orders/packing-rack-tokens": ["Whoever has the sticker or its link can set the rack without signing in."],
+  "POST /api/work-orders/:id/cancel": [
+    "Its extra pieces that are not finished are cancelled. The customers' pieces on it wait to be produced again, and may be filled from stock.",
+  ],
+  "POST /api/work-orders/:id/reduce": [
+    "The customers' pieces taken off wait to be produced again, and may be filled from stock. With nothing left on it the production order is cancelled.",
+  ],
+  "POST /api/order-pieces/swap": [
+    "The finished piece and the steps under it go to the other order. The order it came from has to make its own piece again.",
+  ],
+  "POST /api/stock-adjustments/wip-bulk": (sent) => [
+    lines(sent).some((l) => l?.jobCardId) && "The order a piece is taken from has to make that piece again.",
+    lines(sent).some((l) => text(l?.direction) === "IN") && "What comes into stock goes to the orders waiting for it.",
+  ],
   "POST /api/meetings/links": ["Staff of the group companies can book a meeting with this link."],
   "POST /api/mail-center/access": MAILBOX_READERS,
   "POST /api/mail-center/addresses": MAILBOX_READERS,
