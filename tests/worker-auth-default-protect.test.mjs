@@ -221,7 +221,7 @@ test('worker-auth sub-app: /login still works without auth', async () => {
     {
       method: 'POST',
       path: '/login',
-      body: { empNo: 'EMP001', firstTimePin: '123456' },
+      body: { empNo: 'EMP001', firstTimePin: '123456', phoneLast4: '6789' },
     },
     db,
   );
@@ -284,7 +284,7 @@ test('worker-auth sub-app: /logout NOW requires auth (was previously public)', a
     {
       method: 'POST',
       path: '/login',
-      body: { empNo: 'EMP001', firstTimePin: '000000' },
+      body: { empNo: 'EMP001', firstTimePin: '000000', phoneLast4: '6789' },
     },
     db,
   );

@@ -76,7 +76,7 @@ Owns **customers** (the debtor master) and the **platform plumbing** every other
 | `app.post("/:customerId/copy-from-master")` | `src/api/routes/customer-maintenance.ts:30` | Copy `kv_config` master blob + mirror `maintenance_config_history` (corrupt-guard) |
 | `requireSuperAdmin`-gated mutations | `src/api/routes/users.ts:166/259/361/556/633` | backfill-org / create / edit / delete / reset-password (also `:778` invite, `:941` resend, `:996` invite-delete) |
 | `app.post("/login")` | `src/api/routes/auth.ts:149` | Office login → `user_sessions` |
-| `app.post("/login")` | `src/api/routes/worker-auth.ts:124` | Factory-worker PIN login (separate system) |
+| `app.post("/login")` | `src/api/routes/worker-auth.ts:129` | Factory-worker PIN login (separate system) |
 
 ## Gotchas
 - **Free-text length caps (2026-11-08).** Customers `POST /` + `PUT /:id` run `textCapError(body, CUSTOMER_CAPS)` (`src/api/lib/text-caps.ts`): name / contact name / email / bank account ≤ 200, phone / SSM no. ≤ 100, company address ≤ 1000 — a 400 names the field. `deliveryHubs` and `oemMarking` (JSON) are not capped. Test: `tests/text-caps.test.mjs`.
