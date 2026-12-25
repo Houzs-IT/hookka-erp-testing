@@ -101,6 +101,8 @@ const ScanCompleteEnvelope = z
     // the ONE place that reads this shape across all five screens.
     blockedBy: z.array(z.unknown()).optional(),
     canSelfUnlock: z.boolean().optional(),
+    // The scan is saved, but something behind it (stock, labour, order status) is not.
+    movementErrors: z.array(z.string()).optional(),
     data: z
       .object({
         assignedSlot: z.number().optional(),
@@ -249,6 +251,8 @@ type Result =
       // Secondary line on the ✓ / already card — e.g. "已满:2 人 (Ali + Siti)"
       // or "完成人:Ali" so a shared scan says BY WHOM (Wei Siang 2026-06-15).
       detail?: string;
+      /** Saved, but these steps behind the scan were not (server text). */
+      notDone?: string[];
       // Sticker-binding FIFO — when the scanned sticker's own JC wasn't
       // the oldest same-spec candidate, the server routed the completion
       // to an earlier PO. Surfaces so the worker knows "you scanned X but
@@ -2335,6 +2339,7 @@ export default function WorkerScanPage() {
           // DIFFERENT PO (older due date). Surfaces on the success card so
           // the worker isn't confused when the Production Sheet row they
           // scanned stays WAITING (the work counted for an earlier PO).
+          notDone: data.movementErrors,
           fifoRedirected: data.data.fifoRedirected,
           scannedPoNo: data.data.scannedPoNo,
           assignedPoNo: data.data.assignedPoNo,
@@ -2856,6 +2861,11 @@ export default function WorkerScanPage() {
               {result.detail}
             </p>
           )}
+          {result.notDone?.map((line) => (
+            <p key={line} role="alert" className="mt-2 rounded-lg bg-[#FAEFCB] px-3 py-2 text-sm text-[#7A5B12]">
+              {line}
+            </p>
+          ))}
           {result.piece && (
             <p className="text-xs opacity-90 mt-1">
               {t("scan.pieceOf")

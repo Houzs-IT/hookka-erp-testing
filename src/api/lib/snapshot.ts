@@ -309,22 +309,34 @@ export function isSnapshotFresh(
 }
 
 // ---------------------------------------------------------------------------
-// In-isolate single-flight registry (stampede protection).
+// One background refresh at a time per copy, per isolate.
 //
-// When several requests all find the snapshot stale/cold for the SAME
-// (table, org, cacheKey) at once, only ONE runs computeFresh(); the others
-// await its result. This flattens the "five operators open the same dept
-// sheet at the same moment" spike that would otherwise fire five simultaneous
-// full recomputes at the DB — the overload ("爆") case. Scope is the Worker
-// isolate (module-global Map); best-effort across isolates, which is plenty at
-// our scale — an isolate routinely serves a burst of concurrent requests, and
-// that is exactly where a stampede would form.
+// Holds the START TIME, never the promise: work belongs to the request that
+// started it and dies with it, so a request that waited on another's promise
+// hung or failed when that person left (BUG-2026-11-24-553 class). A request
+// with no copy to serve computes for itself. Background work is cut 30 s after
+// the response without running `finally`, so an older mark counts as gone.
 // ---------------------------------------------------------------------------
-const inFlightComputes = new Map<string, Promise<Record<string, unknown>>>();
+export const REFRESH_MARK_MS = 30_000;
+
+/** Claims `key`; null when a refresh of it is running. Call the result when done. */
+export function claimRefresh(marks: Map<string, number>, key: string): (() => void) | null {
+  const now = Date.now();
+  const running = marks.get(key);
+  if (running !== undefined && now - running < REFRESH_MARK_MS) return null;
+  // The keys carry the data signature: dead marks would pile up.
+  for (const [k, at] of marks) if (now - at >= REFRESH_MARK_MS) marks.delete(k);
+  marks.set(key, now);
+  return () => {
+    if (marks.get(key) === now) marks.delete(key);
+  };
+}
+
+const refreshMarks = new Map<string, number>();
 
 // The signature is part of the key: a caller that sees newer source data must
-// not join a compute that started before that data was written.
-function flightKey(
+// not be held back by a refresh that started before that data was written.
+function refreshKey(
   tableName: string,
   orgId: string,
   cacheKey: string,
@@ -342,8 +354,7 @@ function isoOrNull(v: unknown): string | null {
   return Number.isNaN(t) ? null : new Date(t).toISOString();
 }
 
-// computeFresh() + write-back, single-flighted by flightKey. Concurrent callers
-// share one in-flight promise; the entry clears when it settles.
+// computeFresh() + write-back, for the calling request only.
 async function computeAndStore<T extends Record<string, unknown>>(
   db: D1Database,
   config: SnapshotConfig,
@@ -354,32 +365,22 @@ async function computeAndStore<T extends Record<string, unknown>>(
   sourceRows: number | null,
   shouldStore?: (data: T) => boolean,
 ): Promise<T> {
-  const key = flightKey(config.tableName, orgId, cacheKey, currentMax, sourceRows);
-  const existing = inFlightComputes.get(key);
-  if (existing) return existing as Promise<T>;
-  const p = (async () => {
-    const data = await computeFresh();
-    if (shouldStore && !shouldStore(data)) return data;
-    try {
-      await writeSnapshot(
-        db,
-        config,
-        orgId,
-        data,
-        currentMax ?? new Date().toISOString(),
-        cacheKey,
-        sourceRows,
-      );
-    } catch (e) {
-      console.warn(`[${config.tableName}] write-back failed:`, e);
-    }
-    return data;
-  })();
-  inFlightComputes.set(key, p as Promise<Record<string, unknown>>);
-  // then, not finally: finally hands on a failed compute as a second, unhandled rejection.
-  const clear = () => { inFlightComputes.delete(key); };
-  void p.then(clear, clear);
-  return p;
+  const data = await computeFresh();
+  if (shouldStore && !shouldStore(data)) return data;
+  try {
+    await writeSnapshot(
+      db,
+      config,
+      orgId,
+      data,
+      currentMax ?? new Date().toISOString(),
+      cacheKey,
+      sourceRows,
+    );
+  } catch (e) {
+    console.warn(`[${config.tableName}] write-back failed:`, e);
+  }
+  return data;
 }
 
 // HK-0225: the probe reads every source table, so a stalled database held the
@@ -504,8 +505,11 @@ export async function withSnapshot<T extends Record<string, unknown>>(
     console.warn(`[${config.tableName}] revalidate failed:`, e);
   // Only the request that starts the rebuild fires onRevalidated.
   const startRefreshUnlessRunning = async (sig: SourceSignature): Promise<void> => {
-    const key = flightKey(config.tableName, orgId, cacheKey, sig.maxUpdatedAt, sig.rowCount);
-    if (inFlightComputes.has(key)) return;
+    const done = claimRefresh(
+      refreshMarks,
+      refreshKey(config.tableName, orgId, cacheKey, sig.maxUpdatedAt, sig.rowCount),
+    );
+    if (!done) return;
     await computeAndStore(
       db,
       config,
@@ -517,7 +521,8 @@ export async function withSnapshot<T extends Record<string, unknown>>(
       opts?.shouldStore,
     )
       .then(() => opts?.onRevalidated?.())
-      .catch(warnRevalidate);
+      .catch(warnRevalidate)
+      .finally(done);
   };
 
   // Probe late, copy on hand: answer with the copy and finish the check behind
@@ -559,8 +564,7 @@ export async function withSnapshot<T extends Record<string, unknown>>(
 
   // Serve-stale-while-revalidate: a stale-but-present snapshot + a Worker
   // runtime → hand back the old copy now and refresh in the background. The
-  // refresh is single-flighted; only the request that actually starts it wires
-  // up waitUntil + onRevalidated (concurrent stale reads just serve the copy).
+  // first request refreshes; the others just serve the copy.
   if (snap && servable && waitUntil) {
     waitUntil(startRefreshUnlessRunning(signature));
     // A copy that is only too old may already hold the newest source change, so
@@ -571,8 +575,7 @@ export async function withSnapshot<T extends Record<string, unknown>>(
   }
 
   // Cold (no prior copy), SWR not enabled, or no Worker runtime → recompute
-  // synchronously, still single-flighted so concurrent cold reads don't
-  // stampede the DB.
+  // for this request.
   return computeAndStore<T>(
     db,
     config,

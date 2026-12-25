@@ -31,6 +31,7 @@ import { readCsrfCookie, CSRF_HEADER_NAME } from "./csrf";
 import { reportApiCall } from "./fe-rum";
 import { invalidateCachePrefix } from "./cached-fetch";
 import { uploadInvalidationPrefixes } from "./upload-cache-invalidation";
+import { API_TIMEOUT_MS, apiTimeoutMs } from "./api-timeout";
 
 const originalFetch = window.fetch.bind(window);
 
@@ -42,7 +43,7 @@ const CSRF_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 // doesn't tie up the connection slot forever. Recovery: the page surfaces
 // a fetch error, the user retries / refreshes. Without this cap the call
 // hangs indefinitely and never shows up in observability.
-const API_TIMEOUT_MS = 30_000;
+// Files and photos get longer: api-timeout.ts.
 // OCR calls legitimately run past 30s; they bring their own timeout or sweeper (BUG-2026-10-19-334).
 // The Board Report's first build of a month reads a dozen uncached reports in one call (2026-11-10).
 // The Cash Flow forecast and the Forecast Balance Sheet, when built afresh, read
@@ -95,11 +96,12 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
         : input.url;
 
   let nextInit = init;
-  // Composed timeout controller — fires AbortController.abort() at 30s so
+  // Composed timeout controller — fires AbortController.abort() at the limit so
   // a stuck call resolves as a TypeError instead of hanging forever. If the
   // caller passed their own signal, chain it (caller-abort still wins).
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
   let aborted = false;
+  let abortBody: (() => void) | null = null;
   if (isApiRequest(url)) {
     const headers = new Headers(
       init?.headers ?? (input instanceof Request ? input.headers : undefined),
@@ -116,7 +118,8 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       timeoutId = setTimeout(() => {
         aborted = true;
         controller.abort();
-      }, API_TIMEOUT_MS);
+      }, apiTimeoutMs(pathOf(url), init?.body));
+      if (CSRF_METHODS.has(method)) abortBody = () => controller.abort();
     }
     // Chain a caller-supplied signal if there is one. This way both
     // caller-cancel and our timeout can fire abort.
@@ -233,14 +236,21 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   // the field is surfaced automatically. The response is cloned — reading the
   // body here must not consume it for the caller. Only writes carry the field;
   // parsing every GET twice would double the cost of the big lists.
-  if (isApiRequest(url) && response.ok && methodOf(input, init) !== "GET") {
+  //
+  // The same read ends the time limit on the answer's body: a line that dies
+  // after the headers would otherwise leave the save button spinning for ever.
+  if (isApiRequest(url) && methodOf(input, init) !== "GET") {
     void (async () => {
+      let bodyTimer: ReturnType<typeof setTimeout> | null = null;
       try {
         const ct = response.headers.get("content-type") ?? "";
         if (!ct.includes("application/json")) return;
+        // eslint-disable-next-line no-restricted-syntax -- plain module, not a component; cleared when the body has been read
+        if (abortBody) bodyTimer = setTimeout(abortBody, API_TIMEOUT_MS);
         const body = (await response.clone().json()) as {
           movementErrors?: unknown;
         };
+        if (!response.ok) return;
         const errs = Array.isArray(body?.movementErrors)
           ? body.movementErrors.filter((e): e is string => typeof e === "string")
           : [];
@@ -249,6 +259,8 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
         );
       } catch {
         // A body that isn't readable/parsable is not a movement error.
+      } finally {
+        if (bodyTimer) clearTimeout(bodyTimer);
       }
     })();
   }
