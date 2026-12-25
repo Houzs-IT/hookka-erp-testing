@@ -16,12 +16,13 @@ export type CellKind = "tool" | "empty" | "title" | "fact" | "extra";
 
 const BLANK = new Set(["", "—", "-", "–"]);
 
-/** What each cell of one row is, in order. A tick box or a row menu is a tool; an empty value is not shown. */
+/** What each cell of one row is, in order. A tick box or a row menu is a tool; an empty value and a running row
+ *  number are not shown; the title is the first value a person can read. */
 export function cardCells(cells: readonly CellFacts[]): CellKind[] {
   let shown = 0;
   return cells.map((c) => {
-    if (!c.label && c.hasControl) return "tool";
-    if (BLANK.has(c.text) && !c.hasControl) return "empty";
+    if (c.label === "#") return "empty";
+    if (BLANK.has(c.text)) return c.hasControl ? "tool" : "empty";
     shown += 1;
     return shown === 1 ? "title" : shown <= CARD_FACTS ? "fact" : "extra";
   });

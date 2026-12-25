@@ -133,8 +133,16 @@ test("the menu marks the row of the page shown, and only that one", () => {
 test("a wide table reads as cards: a title, three more values, the rest behind a tap, empty values left out", () => {
   const cell = (text, label = "Column", hasControl = false) => ({ text, label, hasControl });
   assert.deepEqual(
-    cardCells([cell("", "", true), cell("PO-1"), cell("Sunrise"), cell("—"), cell("12"), cell("RM 1,234.00"), cell("Open"), cell("", "Note"), cell("", "Supplier", true)]),
-    ["tool", "title", "fact", "empty", "fact", "fact", "extra", "empty", "extra"],
+    cardCells([cell("", "", true), cell("1", "#"), cell("", "Sent", true), cell("PO-1"), cell("Sunrise"), cell("—"), cell("12"), cell("RM 1,234.00"), cell("Open"), cell("", "Note"), cell("", "Supplier", true)]),
+    ["tool", "empty", "tool", "title", "fact", "empty", "fact", "fact", "extra", "empty", "tool"],
   );
   assert.equal(CARD_FACTS, 4);
+});
+
+test("MRP on a phone opens on what is to order; the computer keeps showing all", () => {
+  const mrp = read("src/pages/planning/mrp.tsx");
+  assert.match(mrp, /const onlyShort = shortChoice \?\? \(phone && inTab\.some\(\(r\) => r\.wShort > EPS\)\);/);
+  // one set of supplier and cover controls for both layouts
+  assert.equal(mrp.split("supplierCell(r, l)").length, 3);
+  assert.equal(mrp.split("coveredBy(r, l)").length, 3);
 });
