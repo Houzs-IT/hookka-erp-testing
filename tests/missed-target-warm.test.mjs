@@ -65,5 +65,5 @@ test("after a warm-up, a viewer reads the stored answer and runs no query", asyn
 test("the warm-lists job warms it", () => {
   const worker = readFileSync(new URL("../src/api/worker.ts", import.meta.url), "utf8");
   const job = worker.slice(worker.indexOf('"/api/internal/warm-lists"'), worker.indexOf('"/api/internal/process-email-outbox"'));
-  assert.match(job, /await warmMissedTarget\(c, DEFAULT_ORG_ID, \{ awaitStale: true \}\)/);
+  assert.match(job, /await warmMissedTarget\(c, DEFAULT_ORG_ID, \{ awaitStale: true, onBuild \}\)/);
 });

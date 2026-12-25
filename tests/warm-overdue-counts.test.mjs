@@ -96,7 +96,7 @@ test("the warmer shares the route's computation — without faking a request", (
   );
   assert.match(
     body,
-    /computeOverdueCounts\(c, dept \|\| null, orgId\)/,
+    /computeOverdueCounts\(c, dept \|\| null, orgId, /,
     "the warmer must call the shared computation with the REAL context AND an explicit tenant",
   );
   // Second cause of the same ten 500s: the cron authenticates with CRON_SECRET
@@ -105,7 +105,7 @@ test("the warmer shares the route's computation — without faking a request", (
   const workerSrc = flat("src/api/worker.ts");
   assert.match(
     workerSrc,
-    /warmOverdueCounts\(c, DEPT_ORDER, DEFAULT_ORG_ID\)/,
+    /warmOverdueCounts\(c, DEPT_ORDER, DEFAULT_ORG_ID, /,
     "the cron must pass the tenant — it has no session to resolve one from",
   );
   // Same function behind the route, so payload and cache key cannot drift.
@@ -115,22 +115,22 @@ test("the warmer shares the route's computation — without faking a request", (
     "the route must delegate to the same function",
   );
   // Overview ("" = dept omitted) must be warmed too - it is the priciest one.
-  assert.match(f, /for \(const dept of \["", \.\.\.depts\]\)/);
+  assert.match(f, /const all = \["", \.\.\.depts\];/);
 });
 
 test("a warm failure is still counted and reported", () => {
   // `ok:false` in the cron output is the only reason this was ever found.
   const f = flat("src/api/routes/production-orders.ts");
   const warmer = f.slice(f.indexOf("export async function warmOverdueCounts("));
-  assert.match(warmer.slice(0, 900), /failed\.push\(/);
+  assert.match(warmer.slice(0, warmer.indexOf("return { warmed,")), /failed\.push\(/);
 });
 
 test("the cron warms it, and one bad dept cannot abort the rest", () => {
   const w = flat("src/api/worker.ts");
   assert.match(w, /const \{ warmOverdueCounts \} = await import\("\.\/routes\/production-orders"\)/);
-  assert.match(w, /warmOverdueCounts\(c, DEPT_ORDER, DEFAULT_ORG_ID\)/);
+  assert.match(w, /warmOverdueCounts\(c, DEPT_ORDER, DEFAULT_ORG_ID, /);
   // Reports which variants failed rather than a bare ok:false.
   assert.match(w, /out\.overdueCounts = \{ ok: r\.failed\.length === 0, warmed: r\.warmed, failed: r\.failed \}/);
   // Wrapped so a failure here never kills the other warmers in the cron.
-  assert.match(w, /catch \(e\) \{ console\.error\("\[warm-lists\] overdueCounts failed:", e\)/);
+  assert.match(w, /catch \(e\) \{ fail\("overdueCounts", e\)/);
 });

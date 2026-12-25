@@ -23,6 +23,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission, requireSuperAdmin, hasPermission } from "../lib/rbac";
+import { freshReads } from "../lib/db-reads";
 import { emitAudit } from "../lib/audit";
 import { addNotice, noticeUsersByAddress } from "../lib/app-notice";
 import {
@@ -790,7 +791,7 @@ async function ensureReportSnapshotTable(db: D1Database, tableName: string) {
     .run();
 }
 
-async function buildComplianceCached(c: Context<Env>, orgId: string, swr = true) {
+async function buildComplianceCached(c: Context<Env>, orgId: string, swr = true, onBuild?: () => void) {
   const db = c.var.DB;
   const today = todayYmdSgt();
   await ensureReportSnapshotTable(db, "reports_compliance_snapshot");
@@ -802,11 +803,14 @@ async function buildComplianceCached(c: Context<Env>, orgId: string, swr = true)
       sourceTables: COMPLIANCE_SOURCE_TABLES as unknown as string[],
     },
     orgId,
-    async () =>
-      (await collectComplianceData(db, today)) as unknown as Record<
+    async () => {
+      onBuild?.();
+      // Stored under a new signature: never from Hyperdrive's 60 s cache (C29).
+      return (await collectComplianceData(freshReads(db), today)) as unknown as Record<
         string,
         unknown
-      >,
+      >;
+    },
     today,
     c,
     swr ? { staleWhileRevalidate: true } : undefined,
@@ -819,10 +823,11 @@ async function buildComplianceCached(c: Context<Env>, orgId: string, swr = true)
 export async function warmComplianceReport(
   c: Context<Env>,
   orgId: string,
-): Promise<{ ok: boolean }> {
+): Promise<{ ok: boolean; rebuilt?: boolean }> {
   try {
-    await buildComplianceCached(c, orgId, false);
-    return { ok: true };
+    let rebuilt = false;
+    await buildComplianceCached(c, orgId, false, () => (rebuilt = true));
+    return { ok: true, rebuilt };
   } catch (e) {
     console.error("[warm] compliance failed:", e);
     return { ok: false };

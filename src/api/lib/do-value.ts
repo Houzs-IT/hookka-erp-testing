@@ -21,6 +21,7 @@
 // Delivered/Outstanding split — so every surface reconciles to the cent.
 // ---------------------------------------------------------------------------
 import { withSnapshot } from "./snapshot";
+import { freshReads } from "./db-reads";
 import {
   buildSoItemIdentity,
   type SoItemIdentityIndex,
@@ -331,6 +332,8 @@ export async function loadDoValueMapCached(
   db: D1Database,
   orgId: string,
   c?: { env: unknown; executionCtx?: { waitUntil(p: Promise<unknown>): void } },
+  /** Told when the map is rebuilt rather than read from the stored copy. */
+  onBuild?: () => void,
 ): Promise<Map<string, number>> {
   try {
     await ensureDoValueSnapshot(db);
@@ -350,7 +353,9 @@ export async function loadDoValueMapCached(
       },
       orgId,
       async () => {
-        const m = await loadDoValueMap(db, orgId);
+        onBuild?.();
+        // Stored under a new signature: never from Hyperdrive's 60 s cache (C29).
+        const m = await loadDoValueMap(freshReads(db), orgId);
         const rec: Record<string, number> = {};
         for (const [k, v] of m) rec[k] = v;
         return { m: rec };
