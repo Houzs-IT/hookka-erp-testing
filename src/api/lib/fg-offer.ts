@@ -164,7 +164,7 @@ export async function offerFinished(rawDb: D1Database, orgId: string, actor: Spa
     }
     pool = free;
     given.push(...names);
-    await cascadePoCompletionToSO(db, soId);
+    await cascadePoCompletionToSO(db, [soId]);
   }
   if (given.length > 0) await invalidateOrderCascadeSnapshots(rawDb, orgId, "sales");
   return given;

@@ -10,15 +10,15 @@
 // ACKNOWLEDGEMENT (R8): the sender flags an outbound message; every STAFF
 // recipient (an address in email_addresses) gets a mail_acknowledgements row
 // with a due time. A recipient confirms from the thread; the sender sees who
-// has and who has not; the outbox cron chases overdue rows by email.
+// has and who has not; the outbox cron reminds about overdue rows with a
+// notice in the app (no email).
 //
 // All timestamps are ISO strings in TEXT columns (adapter rule). Result
 // columns come back camelCased by the pg driver — every read dual-keys.
 // ---------------------------------------------------------------------------
 import type { Context } from "hono";
 import type { Env } from "../worker";
-import { enqueueEmail } from "./email-outbox";
-import { escapeHtml } from "./email";
+import { addNotice, noticeUsersById } from "./app-notice";
 
 export const ACK_DEFAULT_HOURS = 48;
 export const ACK_MIN_HOURS = 1;
@@ -418,26 +418,22 @@ export async function chaseOverdueAcknowledgements(
       thread_id?: string;
     }>();
   let chased = 0;
-  const base = (c.env.APP_URL || "").replace(/\/$/, "");
   for (const raw of res.results ?? []) {
     const ack = rowToAck(raw);
     const subject = (raw.subject ?? "(no subject)").trim();
     const sender = (raw.fromName ?? raw.from_name ?? "").trim();
     const threadId = raw.threadId ?? raw.thread_id ?? "";
-    const link = threadId ? `${base}/mail-center/${threadId}` : base;
     try {
-      await enqueueEmail(c, {
-        to: ack.address,
-        subject: `Reminder: please acknowledge "${subject}"`,
-        text:
-          `${sender || "A colleague"} asked you to acknowledge "${subject}" ` +
-          `by ${ack.dueAt}. It is still open.\n\nOpen it: ${link}`,
-        html:
-          `<p>${escapeHtml(sender || "A colleague")} asked you to acknowledge ` +
-          `<strong>${escapeHtml(subject)}</strong> by ${escapeHtml(ack.dueAt)}. ` +
-          `It is still open.</p><p><a href="${escapeHtml(link)}">Open it in Mail Center</a></p>`,
-        payloadJson: { kind: "mail-ack-chase", ackId: ack.id, threadId },
+      const userIds = ack.userId ? [ack.userId] : await peopleForAddress(db, ack.address);
+      const users = await noticeUsersById(db, userIds);
+      const due = new Date(ack.dueAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "Asia/Kuala_Lumpur" });
+      await addNotice(db, users, {
+        type: "SYSTEM",
+        title: `Please acknowledge: ${subject}`,
+        message: `${sender || "A colleague"} asked you to acknowledge this mail by ${due}. Open it and confirm you have read it.`,
+        link: threadId ? `/mail-center/${threadId}` : "/mail-center",
       });
+      // Marked even when nobody could be reached, so it does not block the batch.
       await db
         .prepare(
           `UPDATE mail_acknowledgements
@@ -445,10 +441,24 @@ export async function chaseOverdueAcknowledgements(
         )
         .bind(now, ack.id)
         .run();
-      chased++;
+      if (users.length > 0) chased++;
     } catch (e) {
       console.error("[mail-acks] chase failed for", ack.id, e);
     }
   }
   return { chased };
+}
+
+/** Who can act for a mailbox with no named person on the acknowledgement row. */
+async function peopleForAddress(db: D1Database, address: string): Promise<string[]> {
+  const addr = address.toLowerCase();
+  const res = await db
+    .prepare(
+      `SELECT assigned_user_id AS user_id FROM email_addresses WHERE lower(address) = ? AND assigned_user_id IS NOT NULL
+       UNION SELECT a.user_id FROM email_address_access a JOIN email_addresses e ON e.id = a.address_id WHERE lower(e.address) = ?
+       UNION SELECT id AS user_id FROM users WHERE lower(email) = ?`,
+    )
+    .bind(addr, addr, addr)
+    .all<{ userId?: string | null; user_id?: string | null }>();
+  return (res.results ?? []).map((r) => r.userId ?? r.user_id ?? "").filter(Boolean);
 }

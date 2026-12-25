@@ -49,12 +49,12 @@ export function useAiBriefSettings() {
   );
 
   const sendTest = useCallback(async () => {
-    const r = await call<{ sentTo: string; items: number }>("/api/mcp-admin/proactive/me/test", { method: "POST", body: "{}" });
+    const r = await call<{ items: number }>("/api/mcp-admin/proactive/me/test", { method: "POST", body: "{}" });
     await load();
     return r;
   }, [load]);
 
-  const preview = useCallback(() => call<{ subject: string; html: string; items: number }>("/api/mcp-admin/proactive/me/preview?gaps=1"), []);
+  const preview = useCallback(() => call<{ title: string; message: string; items: number }>("/api/mcp-admin/proactive/me/preview?gaps=1"), []);
 
   return { data, error, save, sendTest, preview, reload: load };
 }

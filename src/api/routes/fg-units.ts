@@ -20,11 +20,16 @@ import {
   buildFgStockEventStatements,
   docForScannedUnit,
   ensureFgStockEventsSchema,
+  fgStockEventRows,
+  insertFgStockEventRows,
   isOnHandStatus,
   SYSTEM_ACTOR,
 } from "../lib/fg-stock-events";
 import { reconcileFgStock } from "../lib/fg-ledger-reconcile";
 import { planFgBatchLinks } from "../lib/fg-batch-link";
+import type { ProductionOrderRow as CostOrderRow } from "../lib/po-cost-cascade";
+import { freshAll } from "../lib/worker-penalties";
+import { marks } from "../lib/sql-values";
 
 const app = new Hono<Env>();
 
@@ -71,7 +76,6 @@ type ProductionOrderRow = {
   // CO-origin POs leave SO ids NULL and carry these instead. unitSerial
   // and customerHub resolution fall back to CO when SO is empty.
   consignmentOrderId: string | null;
-  consignmentOrderNo?: string | null;
   companySOId: string | null;
   companyCOId: string | null;
   lineNo: number;
@@ -88,7 +92,7 @@ type ProductionOrderRow = {
   completedDate: string | null;
 };
 
-type ProductRow = {
+export type FgProduct = {
   id: string;
   code: string;
   pieces: string | null;
@@ -101,13 +105,13 @@ type WorkerRow = {
   name: string;
 };
 
-type SalesOrderMini = {
-  id: string;
-  customerId: string;
-};
-
-type DeliveryHubMini = {
-  shortName: string | null;
+/** An order as the finished-goods step reads it. */
+export type FgOrder = ProductionOrderRow & CostOrderRow & {
+  /** The hub on its own SO / CO. */
+  orderHub: string | null;
+  parentCustomerId: string | null;
+  hasUnits: boolean | number;
+  hasLot: boolean | number;
 };
 
 /** A unit with the hub and customer of the order that has the piece NOW. The
@@ -326,6 +330,14 @@ function parsePieces(
   return { count: 1, names: ["Full Product"] };
 }
 
+type ProductRow = {
+  id: string;
+  code: string;
+  pieces: string | null;
+  category: string | null;
+  sizeCode: string | null;
+};
+
 // The writes that put an order's finished pieces on the shelf: one PACKED unit
 // per physical piece plus its stock-in event. Shared by the completion cascade
 // below and by finished goods entered as dead stock (lib/dead-stock-fg.ts), so
@@ -441,14 +453,195 @@ export function buildFGUnitStatements(
   return { statements, pieceCount: newUnits.length };
 }
 
+/** The orders with what their finished goods need. A CO order has no salesOrderId
+ *  and takes hub and customer from its consignment order. */
+export async function loadFgOrders(db: D1Database, poIds: string[]): Promise<FgOrder[]> {
+  // In a transaction: the caller may have just finished these orders, and
+  // Hyperdrive can answer a plain repeated SELECT from its cache.
+  const rows = await freshAll<FgOrder>(
+    db,
+    db
+      .prepare(
+        `SELECT po.*,
+                COALESCE(NULLIF(so.hubName, ''), NULLIF(co.hubName, '')) AS "orderHub",
+                COALESCE(so.customerId, co.customerId) AS "parentCustomerId",
+                EXISTS (SELECT 1 FROM fg_units u WHERE u.poId = po.id) AS "hasUnits",
+                EXISTS (SELECT 1 FROM fg_batches b WHERE b.productionOrderId = po.id) AS "hasLot"
+           FROM production_orders po
+           LEFT JOIN sales_orders so ON so.id = po.salesOrderId
+           LEFT JOIN consignment_orders co
+             ON co.id = po.consignmentOrderId AND (po.salesOrderId IS NULL OR po.salesOrderId = '')
+          WHERE po.id IN (${marks(poIds)})`,
+      )
+      .bind(...poIds),
+  );
+  // As asked: raw material and lot numbers go out in this order.
+  const byId = new Map(rows.map((po) => [po.id, po]));
+  return poIds.flatMap((id) => byId.get(id) ?? []);
+}
+
+/** Each order's product: by id, then by code. */
+export async function loadFgProducts(db: D1Database, orders: FgOrder[]): Promise<Map<string, FgProduct>> {
+  const ids = orders.flatMap((po) => po.productId || []);
+  const codes = orders.flatMap((po) => po.productCode || []);
+  if (ids.length + codes.length === 0) return new Map();
+  const res = await db
+    .prepare(
+      `SELECT id, code, pieces, category, sizeCode FROM products
+        WHERE ${[ids.length && `id IN (${marks(ids)})`, codes.length && `code IN (${marks(codes)})`].filter(Boolean).join(" OR ")}
+        ORDER BY id`,
+    )
+    .bind(...ids, ...codes)
+    .all<FgProduct>();
+  const products = res.results ?? [];
+  const found = new Map<string, FgProduct>();
+  for (const po of orders) {
+    const product =
+      products.find((p) => p.id === po.productId) ?? products.find((p) => !!po.productCode && p.code === po.productCode);
+    if (product) found.set(po.id, product);
+  }
+  return found;
+}
+
+/** The short name of a customer's delivery hub, for customers with EXACTLY ONE.
+ *  A multi-hub customer (Houzs = KL/PG/SRW/SBH) is never guessed: a blind
+ *  default printed "Houzs KL" on every sticker (BUG-2026-06-05). */
+async function loadSoleHubs(db: D1Database, orders: FgOrder[]): Promise<Map<string, string | null>> {
+  const customerIds = [...new Set(orders.flatMap((po) => (po.orderHub ? [] : po.parentCustomerId || [])))];
+  if (customerIds.length === 0) return new Map();
+  const res = await db
+    .prepare(
+      `SELECT customerId, MIN(shortName) AS shortName FROM delivery_hubs
+        WHERE customerId IN (${marks(customerIds)}) GROUP BY customerId HAVING COUNT(*) = 1`,
+    )
+    .bind(...customerIds)
+    .all<{ customerId: string; shortName: string | null }>();
+  return new Map((res.results ?? []).map((h) => [h.customerId, h.shortName]));
+}
+
+type NewFgUnits = {
+  /** fg_units rows, in the column order of the INSERT. */
+  units: unknown[][];
+  /** Their fg_stock_events rows: the piece comes INTO stock. */
+  events: unknown[][];
+};
+
+/** One FGUnit per (unit, piece) of one order. Throws on contradictory order data. */
+function planUnits(po: FgOrder, product: FgProduct | undefined, soleHub: string | null): NewFgUnits {
+  const pieces = parsePieces(product?.pieces ?? null, product, po.specialOrder);
+  const totalUnits = Math.max(1, po.quantity || 1);
+  const pad = (n: number, w: number) => String(n).padStart(w, "0");
+  const unitWidth = Math.max(2, String(totalUnits).length);
+  const baseBatch = 100000 + Math.floor(Math.random() * 900000);
+  // CO-aware: a CO order has no salesOrderNo, and the parent document must
+  // always anchor the serial.
+  const parentDocNo = po.salesOrderNo || po.companySOId || po.companyCOId || "";
+  const units: unknown[][] = [];
+  const ids: string[] = [];
+  for (let u = 1; u <= totalUnits; u++) {
+    const unitBatch = String(baseBatch + (u - 1)).slice(-6).padStart(6, "0");
+    for (let p = 1; p <= pieces.count; p++) {
+      const id = genFGUnitId(po.id, u, p);
+      ids.push(id);
+      units.push([
+        id,
+        `${parentDocNo}-R${po.lineNo}-U${pad(u, unitWidth)}-P${p}/${pieces.count}`,
+        `${unitBatch}-${p}`,
+        po.salesOrderId ?? null,
+        po.salesOrderNo ?? null,
+        po.lineNo,
+        po.id,
+        po.poNo,
+        po.productCode ?? null,
+        po.productName ?? null,
+        u,
+        totalUnits,
+        p,
+        pieces.count,
+        pieces.names[p - 1] ?? `Piece ${p}`,
+        po.customerName ?? null,
+        po.orderHub || soleHub,
+        po.completedDate || po.startDate || null,
+      ]);
+    }
+  }
+  const events = fgStockEventRows(
+    // status null: the piece did not exist before. batchId null: its lot comes after.
+    ids.map((id) => ({ id, status: null, productCode: po.productCode ?? null, batchId: null })),
+    {
+      toStatus: "PACKED",
+      doc: { docType: "PRODUCTION_ORDER", docId: po.id, docNo: po.poNo },
+      actor: SYSTEM_ACTOR,
+      occurredAt: new Date().toISOString(),
+      note: `Produced on ${po.poNo}`,
+      onceKey: "po",
+    },
+  );
+  return { units, events };
+}
+
+// 200 rows x 18 binds, far under Postgres's 65535-parameter cap.
+const UNIT_ROWS_PER_INSERT = 200;
+
+/**
+ * The statements that make the boxes of these orders, for the caller's own
+ * transaction. An order that already has boxes adds none; one whose data is
+ * contradictory is in `errors` and adds none either.
+ *
+ * Status PACKED, not PENDING (BUG-2026-04-27-008): the order is finished, so the
+ * box is racked and waiting to be loaded.
+ *
+ * Boxes and stock events go in together, so a piece can never exist without its
+ * arrival. Both ids derive from the slot, so a replay or a second writer cannot
+ * sticker one box twice or book it into stock twice.
+ */
+export async function planFgUnits(
+  db: D1Database,
+  orders: FgOrder[],
+  products: Map<string, FgProduct>,
+): Promise<{ statements: D1PreparedStatement[]; errors: Map<string, unknown> }> {
+  const making = orders.filter((po) => !po.hasUnits);
+  const errors = new Map<string, unknown>();
+  if (making.length === 0) return { statements: [], errors };
+  await ensureFgStockEventsSchema(db);
+  const soleHubs = await loadSoleHubs(db, making);
+  const units: unknown[][] = [];
+  const events: unknown[][] = [];
+  for (const po of making) {
+    try {
+      const made = planUnits(po, products.get(po.id), soleHubs.get(po.parentCustomerId ?? "") ?? null);
+      units.push(...made.units);
+      events.push(...made.events);
+    } catch (err) {
+      errors.set(po.id, err);
+    }
+  }
+  const statements: D1PreparedStatement[] = [];
+  for (let i = 0; i < units.length; i += UNIT_ROWS_PER_INSERT) {
+    const rows = units.slice(i, i + UNIT_ROWS_PER_INSERT);
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO fg_units (id, unitSerial, shortCode, soId, soNo, soLineNo,
+             poId, poNo, productCode, productName, unitNo, totalUnits,
+             pieceNo, totalPieces, pieceName, customerName, customerHub,
+             mfdDate, status)
+           VALUES ${rows.map((row) => `(${marks(row)}, 'PACKED')`).join(", ")}
+           ON CONFLICT (id) DO NOTHING`,
+        )
+        .bind(...rows.flat()),
+    );
+  }
+  statements.push(...insertFgStockEventRows(db, events, { once: true }));
+  return { statements, errors };
+}
+
 // ---------------------------------------------------------------------------
-// generateFGUnitsForPO — pure helper, used by both the HTTP route below and
-// the internal PO-completion cascade in production-orders.ts.
+// generateFGUnitsForPO — the boxes of ONE order, for the sticker route and the
+// import repair tools. The completion cascade uses planFgUnits directly.
 //
 // Idempotent: if any fg_units already exist for the given poId, returns them
-// untouched with `generated: false`. Otherwise creates one FGUnit per
-// (unit, piece) combination derived from PO quantity and product pieces
-// metadata, then returns the freshly created rows with `generated: true`.
+// untouched with `generated: false`.
 // ---------------------------------------------------------------------------
 export async function generateFGUnitsForPO(
   db: D1Database,
@@ -459,128 +652,25 @@ export async function generateFGUnitsForPO(
   units: ReturnType<typeof rowToFGUnit>[];
   po?: ProductionOrderRow;
 }> {
-  const po = await db
-    .prepare(
-      `SELECT id, poNo, salesOrderId, salesOrderNo, companySOId,
-         consignmentOrderId, companyCOId, lineNo, customerName,
-         productId, productCode, productName, quantity, specialOrder,
-         startDate, completedDate
-       FROM production_orders WHERE id = ?`,
-    )
-    .bind(poId)
-    .first<ProductionOrderRow>();
+  const [po] = await loadFgOrders(db, [poId]);
   if (!po) {
     return { status: "not-found", generated: false, units: [] };
   }
-
-  // Idempotency check — return existing set untouched
-  const existingRes = await db
-    .prepare(`${UNIT_SQL} WHERE fg.poId = ? ORDER BY fg.id ASC`)
-    .bind(poId)
-    .all<FGUnitRow>();
-  const existing = existingRes.results ?? [];
-  if (existing.length > 0) {
-    return {
-      status: "ok",
-      generated: false,
-      units: existing.map(rowToFGUnit),
-      po,
-    };
-  }
-
-  // Resolve Product (by id, then by code) to get pieces metadata
-  let product: ProductRow | null = null;
-  if (po.productId) {
-    product = await db
-      .prepare("SELECT id, code, pieces, category, sizeCode FROM products WHERE id = ? LIMIT 1")
-      .bind(po.productId)
-      .first<ProductRow>();
-  }
-  if (!product && po.productCode) {
-    product = await db
-      .prepare("SELECT id, code, pieces, category, sizeCode FROM products WHERE code = ? LIMIT 1")
-      .bind(po.productCode)
-      .first<ProductRow>();
-  }
-
-  // Pick a customer hub — best-effort, matches in-memory helper. POs from
-  // a CO have salesOrderId NULL and live under consignmentOrderId; resolve
-  // the customer through the CO instead so CO-origin FG units still get a
-  // hub stamped.
-  let hubShort: string | null = null;
-  let parentCustomerId: string | null = null;
-  if (po.salesOrderId) {
-    const so = await db
-      .prepare("SELECT id, customerId, hubName FROM sales_orders WHERE id = ?")
-      .bind(po.salesOrderId)
-      .first<SalesOrderMini & { hubName?: string | null }>();
-    parentCustomerId = so?.customerId ?? null;
-    if (so?.hubName) hubShort = so.hubName;
-  } else if (po.consignmentOrderId) {
-    const co = await db
-      .prepare("SELECT id, customerId, hubName FROM consignment_orders WHERE id = ?")
-      .bind(po.consignmentOrderId)
-      .first<{ id: string; customerId: string | null; hubName?: string | null }>();
-    parentCustomerId = co?.customerId ?? null;
-    if (co?.hubName) hubShort = co.hubName;
-  }
-  // Stamp the ORDER's own hub (sales_orders.hubName / consignment_orders.hubName).
-  // Fall back to the customer's DEFAULT delivery hub ONLY when the order itself
-  // carries no hub. Previously this ALWAYS used the default hub, so every unit got
-  // the customer's KL default regardless of where the order actually ships —
-  // BUG-2026-06-05: Houzs SBH / SRW / PG stickers all printed "Houzs KL".
-  if (!hubShort && parentCustomerId) {
-    // Only auto-fill the customer's default hub when they have EXACTLY ONE hub.
-    // A multi-hub customer (Houzs = KL/PG/SRW/SBH) must NEVER be guessed:
-    // blind-defaulting stamped every unset-hub order's sticker as "Houzs KL"
-    // (BUG-2026-06-05, root-caused 2026-07-19 to the SO-create blind default —
-    // fixed there too). With 2+ hubs and no order hub, leave it null so the
-    // sticker shows the customer NAME rather than a wrong branch.
-    const hubs = await db
-      .prepare(
-        "SELECT shortName FROM delivery_hubs WHERE customerId = ? ORDER BY isDefault DESC, id ASC LIMIT 2",
-      )
-      .bind(parentCustomerId)
-      .all<DeliveryHubMini>();
-    const hubRows = hubs.results ?? [];
-    if (hubRows.length === 1) hubShort = hubRows[0].shortName ?? null;
-  }
-
-  // BUG-2026-04-27-008: initial status was 'PENDING', which read as "not yet
-  // built / awaiting something". Misleading: generateFGUnitsForPO is invoked
-  // from postProductionOrderCompletion, which only fires on the PO's PENDING
-  // → COMPLETED transition (i.e. ALL job_cards including PACKING are done).
-  // By the time these rows land, the unit IS upholstered AND racked — it's
-  // physically in stock, sitting on the shelf, ready to be loaded onto a
-  // delivery_order. The schema CHECK constraint (migrations/0001_init.sql)
-  // allows: PENDING, PENDING_UPHOLSTERY, UPHOLSTERED, PACKED, LOADED,
-  // DELIVERED, RETURNED — there is no IN_STOCK / READY / AVAILABLE value.
-  // 'PACKED' is the closest semantic match: it means "boxed and racked,
-  // awaiting LOAD onto a DO", which is exactly the post-PACKING-JC reality.
-  // The downstream lifecycle (PACKED → LOADED → DELIVERED → RETURNED) stays
-  // unchanged in the scan handlers below.
-  //
-  // STOCK LEDGER (2026-08-08). This INSERT is the moment a finished piece comes
-  // INTO stock, so it is also the ledger's IN event — the row that answers
-  // "which production order did this piece come in on, and when was it made".
-  // Awaited here, before the batch, because the migration file is inert on
-  // deploy; the event rows ride the SAME batch as the unit INSERTs so a piece
-  // can never exist without its arrival, or vice versa. `onceKey` makes the
-  // event id deterministic per unit for the same reason `genFGUnitId` is: a
-  // replayed completion cascade must not book the same box into stock twice.
-  await ensureFgStockEventsSchema(db);
-  const { statements } = buildFGUnitStatements(db, po, product, hubShort, `Produced on ${po.poNo}`);
+  const { statements, errors } = await planFgUnits(db, [po], await loadFgProducts(db, [po]));
+  if (errors.has(poId)) throw errors.get(poId);
   if (statements.length > 0) await db.batch(statements);
 
+  // Resolve customer and hub against the order that HAS the piece now — a
+  // piece from stock belongs to the order that took it, not to the stock
+  // order it was entered under (same read as the list GET).
   const createdRes = await db
     .prepare(`${UNIT_SQL} WHERE fg.poId = ? ORDER BY fg.id ASC`)
     .bind(poId)
     .all<FGUnitRow>();
-  const created = createdRes.results ?? [];
   return {
     status: "ok",
-    generated: true,
-    units: created.map(rowToFGUnit),
+    generated: statements.length > 0,
+    units: (createdRes.results ?? []).map(rowToFGUnit),
     po,
   };
 }

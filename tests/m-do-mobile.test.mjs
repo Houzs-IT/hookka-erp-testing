@@ -391,3 +391,7 @@ test("display helpers", () => {
   assert.equal(m3(totalM3(d)), "3.88");
   assert.equal(totalM3({ totalM3: 11.7, items: [] }), 11.7);
 });
+
+test("a Pending Delivery card taken from dead stock says so", () => {
+  assert.ok(code("src/pages/m/screens/delivery/DeliveryCards.tsx").includes('po.fromDeadStock === true ? <TilePill tone="neutral" label="Dead stock" />'));
+});

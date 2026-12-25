@@ -1,17 +1,17 @@
 // ---------------------------------------------------------------------------
 // mcp-proactive.ts — AI Connector round 4d (owner 2026-11-26 「加 全部一起做」):
-// the morning brief email (D1), urgent alerts (D2) and the shape of the weekly
+// the morning brief (D1), urgent alerts (D2) and the shape of the weekly
 // data-gaps list (D4). PURE: no database, no network — the route
 // (routes/mcp-proactive.ts) reads AS THE PERSON and hands the replies here.
 //
 //   D1  isBriefDue        is this person's brief due on this tick?
-//       buildBriefEmail   clean English HTML: sections with counts + top 5,
-//                         each line a link into the ERP; Monday adds data gaps.
+//       buildBriefNotice  plain text for a notice in the app: sections with
+//                         counts + top 5; Monday adds data gaps.
 //   D2  computeAlerts     newly overdue PO / SO above a value, newly late
 //                         production orders, materials newly short for the
 //                         next 7 days — from the person's own (redacted) reads.
 //       alertsToSend      the debounce: drop keys already sent in the window.
-//       buildAlertEmail   one email per tick with every new alert.
+//       buildAlertNotice  one notice per tick with every new alert.
 //   D4  summariseDataGaps BOMs without non-fabric materials, products without
 //                         a cost, SOs without a delivery date, workers without
 //                         a department, suppliers without a binding.
@@ -43,8 +43,8 @@ export const PROACTIVE_CONFIG = {
     materialRepeatDays: 7,
     /** Alerts are checked between these Malaysia hours (from inclusive, to exclusive). */
     hoursMyt: { from: 7, to: 20 },
-    /** At most this many alert lines per email (the rest are counted). */
-    maxLinesPerEmail: 10,
+    /** At most this many alert lines per notice (the rest are counted). */
+    maxLinesPerNotice: 10,
     /** At most this many people are checked on one tick (least recently checked first). */
     maxPeoplePerTick: 15,
   },
@@ -435,12 +435,6 @@ export function escapeHtml(s: unknown): string {
   return str(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
-/** Only http(s) links are rendered as links — anything else becomes plain text. */
-const safeLink = (v: unknown): string => {
-  const s = str(v);
-  return /^https?:\/\/[^\s"'<>]+$/i.test(s) ? s : "";
-};
-
 const BRIEF_LABELS: Record<string, string> = {
   salesOrdersOverdue: "Sales orders overdue",
   salesOrdersDueIn3Days: "Sales orders due in the next 3 days",
@@ -482,61 +476,24 @@ export function briefLineText(section: string, l: Obj): string {
   }
 }
 
-type Section = { title: string; count: number; note?: string; lines: { text: string; link: string }[]; more: number };
-
-const FONT = "font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif";
-
-function sectionHtml(s: Section): string {
-  const items = s.lines
-    .map((l) => {
-      const href = safeLink(l.link);
-      const t = escapeHtml(l.text);
-      return `<li style="margin:0 0 6px 0">${href ? `<a href="${escapeHtml(href)}" style="color:#6B5C32;text-decoration:underline">${t}</a>` : t}</li>`;
-    })
-    .join("");
-  const more = s.more > 0 ? `<p style="margin:4px 0 0 0;color:#6B6B66;font-size:13px">…and ${s.more} more.</p>` : "";
-  const note = s.note ? `<p style="margin:2px 0 6px 0;color:#6B6B66;font-size:12px">${escapeHtml(s.note)}</p>` : "";
-  return `<tr><td style="padding:14px 20px;border-top:1px solid #EFEBE2">
-<h3 style="margin:0 0 4px 0;font-size:15px;color:#1F1D1A">${escapeHtml(s.title)} <span style="display:inline-block;min-width:22px;padding:1px 8px;border-radius:10px;background:${s.count ? "#F3EEDF" : "#EEF5EF"};color:${s.count ? "#6B5A2E" : "#1E6B3F"};font-size:13px;text-align:center">${s.count}</span></h3>
-${note}${s.lines.length ? `<ul style="margin:6px 0 0 18px;padding:0;font-size:14px;color:#1F1D1A">${items}</ul>` : ""}${more}
-</td></tr>`;
-}
-
-function shell(title: string, intro: string, body: string, footer: string): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title></head><body style="margin:0;padding:0;background:#F6F4EF">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F6F4EF;${FONT}"><tr><td align="center" style="padding:24px 12px">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:640px;background:#FFFFFF;border:1px solid #E6E1D6;border-radius:12px;${FONT}">
-<tr><td style="padding:20px 20px 8px 20px"><h2 style="margin:0;font-size:19px;color:#1F1D1A">${escapeHtml(title)}</h2><p style="margin:6px 0 0 0;font-size:14px;color:#55534E">${intro}</p></td></tr>
-${body}
-<tr><td style="padding:16px 20px;border-top:1px solid #EFEBE2;font-size:12px;color:#6B6B66">${footer}</td></tr>
-</table></td></tr></table></body></html>`;
-}
-
-function footerHtml(settingsUrl: string, unsubscribeUrl: string, why: string): string {
-  const s = safeLink(settingsUrl);
-  const u = safeLink(unsubscribeUrl);
-  return `${escapeHtml(why)} It shows only what your Hookka ERP permissions let you see.<br>${s ? `<a href="${escapeHtml(s)}" style="color:#6B5C32">Change the time or what you get</a> · ` : ""}${u ? `<a href="${escapeHtml(u)}" style="color:#6B5C32">Unsubscribe</a>` : ""}`;
-}
+type Section = { title: string; count: number; note?: string; lines: { text: string }[]; more: number };
 
 function sectionsText(sections: Section[]): string {
   return sections
-    .map((s) => [`${s.title}: ${s.count}`, ...s.lines.map((l) => `  - ${l.text}${safeLink(l.link) ? ` <${safeLink(l.link)}>` : ""}`), ...(s.more > 0 ? [`  …and ${s.more} more.`] : [])].join("\n"))
+    .map((s) => [`${s.title}: ${s.count}`, ...(s.note ? [`  (${s.note})`] : []), ...s.lines.map((l) => `  - ${l.text}`), ...(s.more > 0 ? [`  …and ${s.more} more.`] : [])].join("\n"))
     .join("\n\n");
 }
 
-export type BriefEmailInputs = {
+export type BriefInputs = {
   /** daily_brief's answer (structuredContent / parsed text), as the person. */
   brief: Obj;
   /** data_gaps' answer — Monday only. */
   gaps?: Obj | null;
-  name: string;
   date: string;
-  settingsUrl: string;
-  unsubscribeUrl: string;
-  /** Fields the ERP hid from this person (named only, never shown). */
-  hiddenFields?: string[];
   test?: boolean;
 };
+
+export type Notice = { title: string; message: string };
 
 const gapSections = (gaps: Obj | null | undefined): Section[] => {
   const g = (gaps?.gaps && typeof gaps.gaps === "object" ? gaps.gaps : {}) as Record<string, Obj>;
@@ -546,14 +503,14 @@ const gapSections = (gaps: Obj | null | undefined): Section[] => {
       title: GAP_LABELS[k] ?? k,
       count: num(v.count),
       note: v.countedFrom ? `Counted from ${str(v.countedFrom)}.` : undefined,
-      lines: top.slice(0, GAP_TOP).map((l) => ({ text: str(l.label), link: str(l.link ?? l.url) })),
+      lines: top.slice(0, GAP_TOP).map((l) => ({ text: str(l.label) })),
       more: Math.max(0, num(v.count) - Math.min(top.length, GAP_TOP)),
     };
   });
 };
 
-/** D1: the morning brief email. Clean English HTML + a plain-text part. */
-export function buildBriefEmail(x: BriefEmailInputs): { subject: string; html: string; text: string; items: number } {
+/** D1: the morning brief, as a notice in the app: the whole brief is the message. */
+export function buildBriefNotice(x: BriefInputs): Notice & { items: number } {
   const secs = (x.brief.sections && typeof x.brief.sections === "object" ? x.brief.sections : {}) as Record<string, Obj>;
   const sections: Section[] = Object.entries(secs).map(([k, v]) => {
     const top = Array.isArray(v.top) ? (v.top as Obj[]) : [];
@@ -563,35 +520,22 @@ export function buildBriefEmail(x: BriefEmailInputs): { subject: string; html: s
       title: BRIEF_LABELS[k] ?? k,
       count,
       note: notes || undefined,
-      lines: top.slice(0, 5).map((l) => ({ text: briefLineText(k, l), link: str(l.link ?? l.url) })),
+      lines: top.slice(0, 5).map((l) => ({ text: briefLineText(k, l) })),
       more: Math.max(0, count - Math.min(top.length, 5)),
     };
   });
   const items = num(x.brief.itemsNeedingAttention) || sections.reduce((t, s) => t + s.count, 0);
   const noAccess = Array.isArray(x.brief.noAccess) ? (x.brief.noAccess as unknown[]).map(str) : [];
   const gaps = x.gaps ? gapSections(x.gaps) : [];
-  const first = (x.name || "").trim().split(/\s+/)[0] || "there";
-  const dayWords = new Date(`${x.date}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
-  const subject = `${x.test ? "[Test] " : ""}Your Hookka morning brief — ${items} item${items === 1 ? "" : "s"} · ${x.date}`;
-  const intro = `Good morning, ${escapeHtml(first)}. ${escapeHtml(dayWords)}: ${items ? `<b>${items}</b> item${items === 1 ? "" : "s"} need${items === 1 ? "s" : ""} a look.` : "nothing needs a look today."}`;
-  let body = sections.length ? sections.map(sectionHtml).join("\n") : `<tr><td style="padding:14px 20px;border-top:1px solid #EFEBE2;font-size:14px;color:#55534E">There is nothing in your brief: your ERP permissions do not cover any of its lists.</td></tr>`;
-  if (noAccess.length) body += `\n<tr><td style="padding:10px 20px;border-top:1px solid #EFEBE2;font-size:12px;color:#6B6B66">${noAccess.map(escapeHtml).join(" ")}</td></tr>`;
-  if (gaps.length) {
-    body += `\n<tr><td style="padding:18px 20px 4px 20px;border-top:2px solid #E6E1D6"><h2 style="margin:0;font-size:17px;color:#1F1D1A">Monday: data gaps to fill</h2><p style="margin:4px 0 0 0;font-size:13px;color:#55534E">What the ERP is missing, so costs, planning and reports stay right.</p></td></tr>\n${gaps.map(sectionHtml).join("\n")}`;
-  }
-  const footer = footerHtml(x.settingsUrl, x.unsubscribeUrl, x.test ? "A test brief you asked for on Settings › AI Connector." : "You get this because you turned on the morning brief on Settings › AI Connector.");
-  const html = shell(`${x.test ? "[Test] " : ""}Morning brief`, intro, body, footer);
-  const text = [
-    `Good morning, ${first}. ${dayWords}: ${items} item(s) need a look.`,
-    "",
-    sectionsText(sections),
-    noAccess.length ? `\n${noAccess.join(" ")}` : "",
-    gaps.length ? `\nMONDAY: DATA GAPS TO FILL\n\n${sectionsText(gaps)}` : "",
-    "",
-    `Change the time or what you get: ${safeLink(x.settingsUrl)}`,
-    `Unsubscribe: ${safeLink(x.unsubscribeUrl)}`,
-  ].join("\n");
-  return { subject, html, text, items };
+  const title = `${x.test ? "[Test] " : ""}Morning brief — ${items ? `${items} item${items === 1 ? "" : "s"} to look at` : "nothing needs a look today"} · ${x.date}`;
+  const message = [
+    sections.length ? sectionsText(sections) : "There is nothing in your brief: your ERP permissions do not cover any of its lists.",
+    noAccess.length ? noAccess.join(" ") : "",
+    gaps.length ? `Monday: data gaps to fill\n\n${sectionsText(gaps)}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  return { title, message, items };
 }
 
 const ALERT_TITLES: Record<AlertKind, string> = {
@@ -601,9 +545,9 @@ const ALERT_TITLES: Record<AlertKind, string> = {
   mat: "Materials newly short (next 7 days)",
 };
 
-/** D2: one email with every new alert of this tick, grouped by kind. */
-export function buildAlertEmail(x: { alerts: Alert[]; name: string; date: string; settingsUrl: string; unsubscribeUrl: string; maxLines?: number }): { subject: string; html: string; text: string } {
-  const max = x.maxLines ?? PROACTIVE_CONFIG.alerts.maxLinesPerEmail;
+/** D2: one notice with every new alert of this tick, grouped by kind. */
+export function buildAlertNotice(x: { alerts: Alert[]; maxLines?: number }): Notice {
+  const max = x.maxLines ?? PROACTIVE_CONFIG.alerts.maxLinesPerNotice;
   const kinds: AlertKind[] = ["po", "so", "prod", "mat"];
   let budget = max;
   const sections: Section[] = [];
@@ -612,17 +556,10 @@ export function buildAlertEmail(x: { alerts: Alert[]; name: string; date: string
     if (!list.length) continue;
     const shown = list.slice(0, Math.max(0, budget));
     budget -= shown.length;
-    sections.push({ title: ALERT_TITLES[k], count: list.length, lines: shown.map((a) => ({ text: `${a.title} — ${a.detail}`, link: a.link })), more: list.length - shown.length });
+    sections.push({ title: ALERT_TITLES[k], count: list.length, lines: shown.map((a) => ({ text: `${a.title} — ${a.detail}` })), more: list.length - shown.length });
   }
   const n = x.alerts.length;
-  const subject = `Hookka alert: ${n} new item${n === 1 ? "" : "s"} need${n === 1 ? "s" : ""} attention`;
-  const intro = `These became urgent since the last check (${escapeHtml(x.date)}). Each one is sent to you once.`;
-  const footer = footerHtml(x.settingsUrl, x.unsubscribeUrl, "You get this because you turned on urgent alerts on Settings › AI Connector.");
-  return {
-    subject,
-    html: shell("Urgent alerts", intro, sections.map(sectionHtml).join("\n"), footer),
-    text: [`These became urgent since the last check (${x.date}).`, "", sectionsText(sections), "", `Settings: ${safeLink(x.settingsUrl)}`, `Unsubscribe: ${safeLink(x.unsubscribeUrl)}`].join("\n"),
-  };
+  return { title: `Alert: ${n} new item${n === 1 ? "" : "s"} need${n === 1 ? "s" : ""} attention`, message: sectionsText(sections) };
 }
 
 /** The threshold table the settings page shows (read-only). */
@@ -634,7 +571,7 @@ export function thresholdsForDisplay(): { label: string; value: string }[] {
     { label: "Production order newly late", value: `up to ${a.newlyWindowDays} days past its target end date` },
     { label: "Material newly short", value: `short on the MRP page and needed within ${a.materialHorizonDays} days; repeated after ${a.materialRepeatDays} days at most` },
     { label: "When alerts are checked", value: `every 30 minutes, ${a.hoursMyt.from}:00–${a.hoursMyt.to}:00 Malaysia time` },
-    { label: "Each alert", value: "emailed to you once (never twice in a day)" },
+    { label: "Each alert", value: "sent to you once (never twice in a day)" },
     { label: "Values you cannot see", value: "a PO / SO whose value your role hides is never value-alerted" },
   ];
 }

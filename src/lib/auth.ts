@@ -23,6 +23,8 @@ export type AuthUser = {
   email: string;
   role: string;
   displayName: string;
+  /** The password was set by someone else: change it before using the app. */
+  mustChangePassword?: boolean;
 };
 
 // Persisted blob shape — Sprint 7 dropped the `token` field.

@@ -230,7 +230,7 @@ test('login + token survives a fresh Worker process (D1 stub shared across impor
   // First-time PIN registration.
   let res = await callRoute(
     appA,
-    { method: 'POST', path: '/login', body: { empNo: 'EMP001', firstTimePin: '123456' } },
+    { method: 'POST', path: '/login', body: { empNo: 'EMP001', firstTimePin: '123456', phoneLast4: '6789' } },
     db,
   );
   let json = await res.json();
@@ -275,7 +275,7 @@ test('logout invalidates the token', async () => {
   // Register + login.
   let res = await callRoute(
     app,
-    { method: 'POST', path: '/login', body: { empNo: 'EMP001', firstTimePin: '654321' } },
+    { method: 'POST', path: '/login', body: { empNo: 'EMP001', firstTimePin: '654321', phoneLast4: '6789' } },
     db,
   );
   const { token } = await res.json();
@@ -323,7 +323,7 @@ test('reset-pin invalidates ALL of the workers tokens', async () => {
   // First-time login.
   let res = await callRoute(
     app,
-    { method: 'POST', path: '/login', body: { empNo: 'EMP001', firstTimePin: '000000' } },
+    { method: 'POST', path: '/login', body: { empNo: 'EMP001', firstTimePin: '000000', phoneLast4: '6789' } },
     db,
   );
   const tokenA = (await res.json()).token;
@@ -399,7 +399,7 @@ test('a leaver signs in ON the last day; from the next day the same token is ref
   const app = wrap(mod.default);
   const res = await callRoute(
     app,
-    { method: 'POST', path: '/login', body: { empNo: 'EMP001', firstTimePin: '123456' } },
+    { method: 'POST', path: '/login', body: { empNo: 'EMP001', firstTimePin: '123456', phoneLast4: '6789' } },
     db,
   );
   const json = await res.json();
@@ -415,4 +415,66 @@ test('a leaver signs in ON the last day; from the next day the same token is ref
     db,
   );
   assert.equal(again.status, 403, 'and signing in again is refused');
+});
+
+// Writing a PIN takes the same proof of identity on both paths — setting the
+// first one and changing an existing one. empNo identifies a worker; it does
+// not authenticate one. These four cases pin that standard on the first-PIN
+// path so the two cannot drift apart again.
+test('a first PIN cannot be set from the employee number alone', async () => {
+  const mod = await import(
+    pathToFileURL(resolve(process.cwd(), 'src/api/routes/worker-auth.ts')).href + '?t=claim'
+  );
+
+  // 1. empNo + a PIN of the caller's choosing, no verifier: refused, nothing written.
+  {
+    const { db, _state } = makeDb({ workers: [WORKER] });
+    const res = await callRoute(
+      wrap(mod.default),
+      { method: 'POST', path: '/login', body: { empNo: 'EMP001', firstTimePin: '123456' } },
+      db,
+    );
+    const json = await res.json();
+    assert.equal(json.success, false, 'empNo alone must not set a PIN');
+    assert.ok(!json.token, 'and must not hand back a session');
+    assert.equal(_state.pins.size, 0, 'and must write no PIN row');
+  }
+
+  // 2. A wrong verifier is refused the same way /reset-pin refuses one.
+  {
+    const { db, _state } = makeDb({ workers: [WORKER] });
+    const res = await callRoute(
+      wrap(mod.default),
+      { method: 'POST', path: '/login', body: { empNo: 'EMP001', firstTimePin: '123456', phoneLast4: '0000' } },
+      db,
+    );
+    assert.equal((await res.json()).success, false, 'a wrong phone last-4 must not set a PIN');
+    assert.equal(_state.pins.size, 0, 'and must write no PIN row');
+  }
+
+  // 3. A worker with no phone on file cannot self-onboard — HR issues the PIN
+  //    instead (POST /api/workers/:id/set-pin). Same refusal /reset-pin gives.
+  {
+    const { db, _state } = makeDb({ workers: [{ ...WORKER, phone: '' }] });
+    const res = await callRoute(
+      wrap(mod.default),
+      { method: 'POST', path: '/login', body: { empNo: 'EMP001', firstTimePin: '123456', phoneLast4: '6789' } },
+      db,
+    );
+    assert.equal((await res.json()).success, false, 'no phone on file must not self-onboard');
+    assert.equal(_state.pins.size, 0, 'and must write no PIN row');
+  }
+
+  // 4. Control: the real worker, with the real digits, still gets in.
+  {
+    const { db } = makeDb({ workers: [WORKER] });
+    const res = await callRoute(
+      wrap(mod.default),
+      { method: 'POST', path: '/login', body: { empNo: 'EMP001', firstTimePin: '123456', phoneLast4: '6789' } },
+      db,
+    );
+    const json = await res.json();
+    assert.equal(json.success, true, 'the worker themselves must still be able to set their first PIN');
+    assert.ok(json.token, 'and gets a session');
+  }
 });

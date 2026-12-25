@@ -1168,7 +1168,24 @@ app.get("/slow-sql", async (c) => {
         AND timestamp > NOW() - ${WINDOW}
       LIMIT 5000
     `;
-    const resp = await runAeSql(accountId, token, sql);
+    // Separate read: a failure here leaves the times blank, not the panel empty.
+    const sqlTimes = `
+      SELECT blob2 AS route, blob3 AS op, blob4 AS sqlSnippet, MAX(timestamp) AS lastTs
+      FROM hookka_erp_metrics
+      WHERE blob1 = 'slow_sql'
+        AND timestamp > NOW() - ${WINDOW}
+      GROUP BY route, op, sqlSnippet
+    `;
+    const [resp, times] = await Promise.all([
+      runAeSql(accountId, token, sql),
+      withAe(c, () => runAeSql(accountId, token, sqlTimes)),
+    ]);
+    const lastSeen = new Map(
+      (times?.data ?? []).map((r) => {
+        const row = r as Record<string, unknown>;
+        return [`${row.route ?? ""}|${row.op ?? ""}|${row.sqlSnippet ?? ""}`, String(row.lastTs ?? "")];
+      }),
+    );
     // Group in JS so we can compute P95 + avg per (route, op, snippet).
     // AE doesn't support quantile() so this is the same pattern used by
     // every other percentile-returning endpoint above.
@@ -1219,6 +1236,7 @@ app.get("/slow-sql", async (c) => {
         avgDur: Math.round(avg),
         p95: Math.round(pick(0.95)),
         rowsRead: g.rowsRead,
+        lastSeen: lastSeen.get(`${g.route}|${g.op}|${g.sqlSnippet}`) ?? "",
       };
     });
     out.sort((a, b) => b.p95 - a.p95 || b.hits - a.hits);
@@ -1264,14 +1282,17 @@ app.get("/egress", async (c) => {
 app.get("/long-tasks", async (c) => {
   const { WINDOW } = rangeWindow(parseRange(c.req.query("range")));
   const data = await withAe(c, async (accountId, token) => {
+    // Only shapes the other panels run: with a bare `timestamp` column and
+    // ORDER BY double1 this read came back empty on production.
     const sql = `
       SELECT blob2 AS route, blob3 AS status, blob4 AS trace,
-             double1 AS dur, double2 AS dbDur, timestamp
+             double1 AS dur, double2 AS dbDur, MAX(timestamp) AS lastTs
       FROM hookka_erp_metrics
       WHERE blob1 = 'req'
         AND timestamp > NOW() - ${WINDOW}
         AND double1 >= 200
-      ORDER BY double1 DESC
+      GROUP BY route, status, trace, dur, dbDur
+      ORDER BY dur DESC
       LIMIT 50
     `;
     const resp = await runAeSql(accountId, token, sql);
@@ -1283,11 +1304,11 @@ app.get("/long-tasks", async (c) => {
         dur: Math.round(Number(row.dur) || 0),
         dbDur: Math.round(Number(row.dbDur) || 0),
         trace: String(row.trace ?? ""),
-        timestamp: String(row.timestamp ?? ""),
+        timestamp: String(row.lastTs ?? ""),
       };
     });
   });
-  return c.json({ success: true, data: data ?? [] });
+  return c.json({ success: true, data: data ?? [], unavailable: data === null });
 });
 
 // ---------------------------------------------------------------------------

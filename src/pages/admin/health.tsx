@@ -238,6 +238,7 @@ type SlowSqlRow = {
   avgDur: number;
   p95: number;
   rowsRead: number;
+  lastSeen?: string;
 };
 type EgressSummary = {
   totalBytes: number;
@@ -557,6 +558,7 @@ export default function AdminHealthPage() {
   const { data: longTasksResp } = useCachedJson<{
     success: boolean;
     data: LongTaskRow[];
+    unavailable?: boolean;
   }>(`/api/admin/health/long-tasks${rangeQS}`, 60);
   const { data: dailyTrendResp } = useCachedJson<{
     success: boolean;
@@ -1225,6 +1227,7 @@ export default function AdminHealthPage() {
                         <th className="py-1.5 font-medium text-right">Avg</th>
                         <th className="py-1.5 font-medium text-right">P95</th>
                         <th className="py-1.5 font-medium text-right" title="Total rows read across all hits">Rows</th>
+                        <th className="py-1.5 font-medium text-right" title="Most recent time this statement was slow">Last seen</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1239,6 +1242,7 @@ export default function AdminHealthPage() {
                           <td className="py-1.5 text-right text-[#5A5550]">{r.avgDur}ms</td>
                           <td className={`py-1.5 text-right font-semibold ${r.p95 >= 2000 ? 'text-[#9A3A2D]' : r.p95 >= 1000 ? 'text-[#9C6F1E]' : 'text-[#5A5550]'}`}>{r.p95}ms</td>
                           <td className="py-1.5 text-right text-[#8B8580]">{r.rowsRead || '—'}</td>
+                          <td className="py-1.5 pl-3 text-right text-[#5A5550] whitespace-nowrap">{formatTimestampMY(r.lastSeen)}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -2042,7 +2046,11 @@ export default function AdminHealthPage() {
             </CardHeader>
             <CardContent>
               {longTasks.length === 0 ? (
-                <p className="text-xs text-[#4F7C3A]">No requests took 200ms+ in the last 24h.</p>
+                longTasksResp?.unavailable ? (
+                  <p className="text-xs text-[#9A3A2D]">Slow requests could not be read.</p>
+                ) : (
+                  <p className="text-xs text-[#4F7C3A]">No requests took 200ms+ in the last 24h.</p>
+                )
               ) : (
                 <div className="overflow-x-auto max-h-96 overflow-y-auto">
                   <table className="w-full text-xs">

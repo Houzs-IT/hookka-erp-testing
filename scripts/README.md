@@ -4,21 +4,27 @@ Maintenance + CI scripts. Run from the repo root.
 
 ## check-schema-applied.mjs
 
-Schema-drift guard. Parses every `CREATE TABLE` in `migrations-postgres/*.sql`,
-queries live Postgres (`information_schema.tables`, `public` schema), and
-fails if any migration-declared table is missing from the database.
+Database check before a release. Reads every `migrations-postgres/*.sql` file in
+order (CREATE TABLE columns, ADD COLUMN, minus later drops and renames) and
+compares tables and columns with the live `information_schema.columns`. Read-only.
 
-Wired into `.github/workflows/deploy.yml` after the Pages deploy step so a
-shipped migration that never reached Supabase gets caught before it silently
-breaks runtime ("relation does not exist" - see migration 0063 incident).
+A missing name that the code creates on first use (`CREATE TABLE IF NOT EXISTS` /
+`ADD COLUMN IF NOT EXISTS` in `src/`) is a note. A missing name nothing creates
+fails the check. The parsing is in `scripts/lib/schema-applied.mjs`.
 
-Env: `DATABASE_URL` (Supabase pooler, port 6543).
+`.github/workflows/deploy.yml` runs it on a push to `main`, before the publish
+step, with the `PROD_DATABASE_URL` secret.
+
+Env: `DATABASE_URL`. Without it the script exits 1 in every mode.
 
 ```sh
-# CI mode (exit 1 on drift)
+# exit 1 when something is missing and nothing creates it
 DATABASE_URL=postgres://... node scripts/check-schema-applied.mjs
 
-# Local check, never fails
+# print everything, exit 0
+DATABASE_URL=postgres://... node scripts/check-schema-applied.mjs --report
+
+# print what would fail, exit 0
 DATABASE_URL=postgres://... node scripts/check-schema-applied.mjs --dry-run
 ```
 

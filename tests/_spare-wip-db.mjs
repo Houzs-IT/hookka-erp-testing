@@ -46,6 +46,9 @@ export function openDb() {
   resetWorkOrderMemoForTests();
   resetDeadStockMemoForTests();
   const raw = new DatabaseSync(":memory:");
+  // As on Postgres: NOW() is when the transaction began, clock_timestamp() is now
+  // (the bulk card write of #1899 stamps writtenAt with it).
+  raw.function("clock_timestamp", () => new Date().toISOString());
   raw.exec(SCHEMA);
   raw.function("NOW", () => new Date().toISOString());
   for (const s of [...SPARE_WIP_DDL, ...WORK_ORDER_DDL, ...DEAD_STOCK_DDL]) raw.exec(s);
@@ -59,15 +62,29 @@ export function openDb() {
     return db.readCache.get(key);
   };
   const stmt = (sql, args = []) => {
-    const text = translateSql(sql).replace(/\$(\d+)/g, "?$1").replace(/DEFAULT NOW\(\)/gi, "DEFAULT CURRENT_TIMESTAMP")
-      .replace(/STRING_AGG\(DISTINCT ([^,()]+), '[^']*'\)/gi, "GROUP_CONCAT(DISTINCT $1)");
+    const text = translateSql(sql).replace(/\$(\d+)/g, "?$1").replace(/DEFAULT NOW\(\)/gi, "DEFAULT (STRFTIME('%Y-%m-%d %H:%M:%f','now'))")
+      .replace(/STRING_AGG\(DISTINCT ([^,()]+), '[^']*'\)/gi, "GROUP_CONCAT(DISTINCT $1)")
+      // Postgres dialect of main's claim writer (claimWipTransitions):
+      // sqlite's IS is already null-safe equality, and unix seconds -> text time.
+      .replace(/IS NOT DISTINCT FROM/gi, "IS")
+      // Millisecond precision, as Postgres: the claim's same-second ordering
+      // (applied_at >= written_at) is meaningless at second precision.
+      .replace(/to_timestamp\(CAST\(([^()]+) AS DOUBLE PRECISION\)\)/gi, "STRFTIME('%Y-%m-%d %H:%M:%f', $1, 'unixepoch')")
+      .replace(/\bNOW\(\)/gi, "STRFTIME('%Y-%m-%d %H:%M:%f','now')");
     const skip = /pg_advisory_xact_lock|DISTINCT ON|information_schema|pg_indexes|^\s*ALTER TABLE/i.test(text);
     const vals = args.map((a) => (typeof a === "boolean" ? Number(a) : a === undefined ? null : a));
     return {
       bind: (...a) => stmt(sql, a),
       run: async () => {
         if (skip) return { meta: { changes: 0 } };
-        return { meta: { changes: Number(raw.prepare(text).run(...vals).changes) } };
+        const changes = Number(raw.prepare(text).run(...vals).changes);
+        // Postgres gives wip_cascade_log.seq from a BIGSERIAL; sqlite leaves the
+        // added column NULL, and the claim's "latest transition" ORDER BY then
+        // ties on same-second applied_at. rowid is the same monotonic order.
+        if (changes > 0 && /INSERT INTO wip_cascade_log/i.test(text)) {
+          raw.exec("UPDATE wip_cascade_log SET seq = rowid WHERE seq IS NULL");
+        }
+        return { meta: { changes } };
       },
       all: async () => ({ results: skip ? [] : cached(`all ${text} ${JSON.stringify(vals)}`, () => raw.prepare(text).all(...vals).map(camel)) }),
       first: async () => (skip ? null : cached(`first ${text} ${JSON.stringify(vals)}`, () => camel(raw.prepare(text).get(...vals)) ?? null)),

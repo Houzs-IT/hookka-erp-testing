@@ -244,7 +244,7 @@ test('the production-orders minimal path still pre-groups its job cards', () => 
     'groupJobCardsByPoId is gone — the /planning minimal path is quadratic again (35M comparisons on prod)',
   );
   assert.equal(
-    (src.match(/groupJobCardsByPoId\(/g) ?? []).length >= 5,
+    (src.match(/groupJobCardsByPoId\(/g) ?? []).length >= 4, // its definition and the three places that build orders with cards
     true,
     'groupJobCardsByPoId lost callers — one of the minimal paths went back to the per-PO filter',
   );

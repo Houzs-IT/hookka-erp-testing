@@ -17,7 +17,7 @@
 // the frosted sheet + 5 sharp "front" flakes in front), a centered logo
 // + "— WORKER PORTAL —" hairline row, and a frosted glass sheet holding:
 // the Sign-in heading, an EMPLOYEE NO. field with a live canonicalised
-// (EMP-0088) readout, 6 PIN segment bars (NOT a text input), and a 3-col
+// (EMP-088) readout, 6 PIN segment bars (NOT a text input), and a 3-col
 // gold keypad (1-9, blank, 0, backspace). Typing 6 digits auto-submits
 // the login. Setup + reset stay reachable as secondary views with the
 // same dark/light sheet styling.
@@ -32,6 +32,7 @@ import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { IdCard, Delete, Sun, Moon } from "lucide-react";
 import { useT } from "@/lib/worker-i18n";
+import { canonEmp } from "@/lib/emp-no";
 import { isTypingTarget } from "@/lib/typing-target";
 import {
   WORKER_TOKEN_KEY,
@@ -157,16 +158,6 @@ function readTheme(): ThemeName {
   return "dark";
 }
 
-// canonEmp — ported verbatim from the design source. Turns whatever the
-// worker types ("88", "emp88", "EMP-0088") into a clean "EMP-0088" shown
-// to the right of the field as a confirmation readout.
-function canonEmp(raw: string): string {
-  const d = (raw || "").replace(/[^0-9a-zA-Z]/g, "").toUpperCase();
-  const m = d.match(/^EMP0*(\d+)$/) || d.match(/^0*(\d+)$/);
-  if (m) return "EMP-" + m[1].padStart(4, "0");
-  return d || "";
-}
-
 // ---- Deterministic two-layer parallax snow ----
 // The source generates flakes with Math.random over fixed ranges. Random
 // is fine in the browser, but we want stable, render-every-time flakes —
@@ -262,6 +253,7 @@ type WorkerAuthError = {
   success: false;
   error?: string;
   needsSetup?: false;
+  needsReset?: boolean;
 };
 
 type WorkerAuthResponse =
@@ -306,7 +298,7 @@ function asWorkerAuthResponse(v: unknown): WorkerAuthResponse | null {
     return { success: true, token: v.token, worker };
   }
   if (v.success === false) {
-    return { success: false, error: asString(v.error) };
+    return { success: false, error: asString(v.error), needsReset: v.needsReset === true };
   }
   return null;
 }
@@ -336,7 +328,16 @@ export default function WorkerLoginPage() {
   const [pin2, setPin2] = useState("");
   const [phoneLast4, setPhoneLast4] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // A plain message that is not a failure (PIN changed, choose a new PIN).
+  const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  // The server answers in English; these two have a translated sentence.
+  function serverMessage(message: string | undefined): string {
+    if (message === "Phone last-4 does not match") return t("login.phoneMismatch");
+    if (message?.startsWith("Too many login attempts")) return t("login.tooMany");
+    return message || t("common.error");
+  }
 
   // ----- Login handler -----
   // Accepts an explicit pin so the keypad can auto-submit the freshly
@@ -344,6 +345,7 @@ export default function WorkerLoginPage() {
   async function handleLogin(e?: React.FormEvent, pinOverride?: string) {
     if (e) e.preventDefault();
     setError(null);
+    setNotice(null);
     const usePin = pinOverride ?? pin;
     if (!empNo.trim()) {
       setError(t("common.error"));
@@ -369,8 +371,16 @@ export default function WorkerLoginPage() {
         setError(null);
         return;
       }
+      // An old PIN has to be replaced first: open the reset form and say so.
+      if (!data.success && data.needsReset) {
+        setMode("reset");
+        setPin("");
+        setPin2("");
+        setNotice(t("login.resetNeeded"));
+        return;
+      }
       if (!data.success) {
-        setError(data.error || t("common.error"));
+        setError(serverMessage(data.error));
         setPin(""); // clear so the keypad is ready for a retry
         return;
       }
@@ -395,16 +405,26 @@ export default function WorkerLoginPage() {
       setError(t("login.pinMismatch"));
       return;
     }
+    // Setting a PIN for the first time proves identity the same way resetting
+    // one does, so the screen asks for the same four digits.
+    if (!/^\d{4}$/.test(phoneLast4)) {
+      setError(t("login.phoneLast4Required"));
+      return;
+    }
     setLoading(true);
     try {
       const res = await fetch("/api/worker-auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ empNo: empNo.trim(), firstTimePin: pin }),
+        body: JSON.stringify({
+          empNo: empNo.trim(),
+          firstTimePin: pin,
+          phoneLast4,
+        }),
       });
       const data = asWorkerAuthResponse(await res.json());
       if (!data || !data.success) {
-        setError(data?.error || t("common.error"));
+        setError(serverMessage(data?.error));
         return;
       }
       finalizeLogin(data);
@@ -442,9 +462,10 @@ export default function WorkerLoginPage() {
           newPin: pin,
         }),
       });
-      const data = asWorkerAuthResponse(await res.json());
-      if (!data || !data.success) {
-        setError(data?.error || t("common.error"));
+      // A successful reset answers { success: true } with no session in it.
+      const body: unknown = await res.json();
+      if (!isRecord(body) || body.success !== true) {
+        setError(serverMessage(isRecord(body) ? asString(body.error) : undefined));
         return;
       }
       // After reset, fall back to login screen so the worker logs in
@@ -454,6 +475,7 @@ export default function WorkerLoginPage() {
       setPin2("");
       setPhoneLast4("");
       setError(null);
+      setNotice(t("login.pinChanged"));
     } catch {
       setError(t("common.error"));
     } finally {
@@ -762,6 +784,12 @@ export default function WorkerLoginPage() {
                 : t("login.phoneLast4")}
           </p>
 
+          {notice && (
+            <p role="status" style={{ margin: "0 0 14px", padding: "10px 12px", borderRadius: "10px", border: `1px solid ${p.fieldBorder}`, background: p.fieldBg, fontSize: "13px", lineHeight: 1.5, color: p.title }}>
+              {notice}
+            </p>
+          )}
+
           {/* ----- mode = login (keypad-driven) ----- */}
           {mode === "login" && (
             <div>
@@ -778,7 +806,7 @@ export default function WorkerLoginPage() {
                       setEmpNo(e.target.value);
                       setError(null);
                     }}
-                    placeholder="EMP-0088"
+                    placeholder="EMP-088"
                     style={{
                       flex: 1,
                       minWidth: 0,
@@ -888,10 +916,15 @@ export default function WorkerLoginPage() {
                 })}
               </div>
 
+              <p style={{ margin: "14px 0 0", textAlign: "center", fontSize: "12px", lineHeight: 1.5, color: p.sub }}>
+                {t("login.noPinHint")}
+              </p>
+
               {/* Forgot PIN? */}
               <div
                 onClick={() => {
                   setMode("reset");
+                  setNotice(null);
                   setPin("");
                   setPin2("");
                   setError(null);
@@ -922,6 +955,20 @@ export default function WorkerLoginPage() {
                   value={empNo}
                   readOnly
                   style={{ ...textInputStyle(p), opacity: 0.7 }}
+                />
+              </Field>
+              <Field p={p} label={t("login.phoneLast4")}>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  pattern="\d{4}"
+                  maxLength={4}
+                  value={phoneLast4}
+                  onChange={(e) =>
+                    setPhoneLast4(e.target.value.replace(/\D/g, ""))
+                  }
+                  style={textInputStyle(p)}
+                  placeholder="1234"
                 />
               </Field>
               <Field p={p} label={t("login.newPin")}>
@@ -956,6 +1003,7 @@ export default function WorkerLoginPage() {
                 type="button"
                 onClick={() => {
                   setMode("login");
+                  setNotice(null);
                   setPin("");
                   setPin2("");
                   setError(null);
@@ -976,7 +1024,7 @@ export default function WorkerLoginPage() {
                   value={empNo}
                   onChange={(e) => setEmpNo(e.target.value)}
                   style={textInputStyle(p)}
-                  placeholder="EMP-0088"
+                  placeholder="EMP-088"
                 />
               </Field>
               <Field p={p} label={t("login.phoneLast4")}>
@@ -1025,6 +1073,7 @@ export default function WorkerLoginPage() {
                 type="button"
                 onClick={() => {
                   setMode("login");
+                  setNotice(null);
                   setPin("");
                   setPin2("");
                   setPhoneLast4("");

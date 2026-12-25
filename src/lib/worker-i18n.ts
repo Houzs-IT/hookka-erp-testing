@@ -130,11 +130,47 @@ const dict: Dict = {
     zh: '手机号后 4 位',
     my: 'ဖုန်းနံပါတ် နောက်ဆုံး ၄လုံး',
   },
+  'login.phoneLast4Required': {
+    en: 'Enter the last 4 digits of your phone number',
+    ms: 'Masukkan 4 digit terakhir nombor telefon anda',
+    zh: '请输入手机号后 4 位',
+    my: 'ဖုန်းနံပါတ် နောက်ဆုံး ၄လုံး ထည့်ပါ',
+  },
   'login.resetSubmit': {
     en: 'Set new PIN',
     ms: 'Tetapkan PIN Baru',
     zh: '设置新 PIN',
     my: 'PIN အသစ်ထည့်ပါ',
+  },
+  'login.pinChanged': {
+    en: 'Your PIN is changed. Sign in with the new PIN.',
+    ms: 'PIN anda telah ditukar. Log masuk dengan PIN baru.',
+    zh: 'PIN 已更改，请用新 PIN 登录。',
+    my: 'သင့် PIN ပြောင်းပြီးပါပြီ။ PIN အသစ်ဖြင့် ဝင်ပါ။',
+  },
+  'login.resetNeeded': {
+    en: 'Your old PIN must be replaced. Choose a new 6-digit PIN below, then sign in with it.',
+    ms: 'PIN lama anda perlu diganti. Pilih PIN 6 digit baru di bawah, kemudian log masuk dengannya.',
+    zh: '旧 PIN 需要更换。请在下面设置一个新的 6 位 PIN，然后用它登录。',
+    my: 'သင့် PIN အဟောင်းကို လဲရပါမည်။ အောက်တွင် ၆လုံးပါ PIN အသစ် ရွေးပြီး ထို PIN ဖြင့် ဝင်ပါ။',
+  },
+  'login.noPinHint': {
+    en: 'No PIN yet? Type your employee number and any 6 digits to create one, or ask your supervisor.',
+    ms: 'Belum ada PIN? Taip nombor pekerja dan mana-mana 6 digit untuk membuatnya, atau tanya penyelia anda.',
+    zh: '还没有 PIN？输入工号和任意 6 个数字即可创建，或向主管索取。',
+    my: 'PIN မရှိသေးဘူးလား? ဝန်ထမ်းနံပါတ်နှင့် ဂဏန်း ၆လုံး တစ်ခုခု ရိုက်ထည့်ပြီး ဖန်တီးပါ၊ သို့မဟုတ် သင့်ကြီးကြပ်သူကို မေးပါ။',
+  },
+  'login.phoneMismatch': {
+    en: 'These 4 digits do not match your phone number on file. Ask your supervisor to set a new PIN for you.',
+    ms: '4 digit ini tidak sama dengan nombor telefon dalam rekod. Minta penyelia anda tetapkan PIN baru.',
+    zh: '这 4 位数字与记录中的手机号不符。请让主管为您设置新 PIN。',
+    my: 'ဤ ၄လုံးသည် မှတ်တမ်းရှိ ဖုန်းနံပါတ်နှင့် မကိုက်ညီပါ။ သင့်ကြီးကြပ်သူကို PIN အသစ် သတ်မှတ်ပေးရန် ပြောပါ။',
+  },
+  'login.tooMany': {
+    en: 'Too many tries. Wait 15 minutes, or ask your supervisor to set a new PIN for you.',
+    ms: 'Terlalu banyak percubaan. Tunggu 15 minit, atau minta penyelia anda tetapkan PIN baru.',
+    zh: '尝试次数过多。请等 15 分钟，或请主管为您设置新 PIN。',
+    my: 'ကြိုးစားမှု များလွန်းပါသည်။ ၁၅ မိနစ် စောင့်ပါ၊ သို့မဟုတ် သင့်ကြီးကြပ်သူကို PIN အသစ် သတ်မှတ်ပေးရန် ပြောပါ။',
   },
   'login.pinMismatch': {
     en: 'PINs do not match',
@@ -604,6 +640,18 @@ const dict: Dict = {
     ms: 'Item ini dikeluarkan kepada pekerja lain.',
     zh: '这件物品已发给其他工人。',
     my: 'This item is issued to another worker.',
+  },
+  'scan.stepFromStock': {
+    en: 'This step was filled from stock. There is nothing to scan here. Go on with the next step.',
+    ms: 'Langkah ini telah dipenuhi daripada stok. Tiada apa-apa untuk diimbas di sini. Teruskan ke langkah seterusnya.',
+    zh: '这个工序已经用库存补上了。这里不需要扫描。请继续下一个工序。',
+    my: 'ဤအဆင့်ကို စတော့ခ်ဖြင့် ဖြည့်ပြီးသားဖြစ်ပါသည်။ ဤနေရာတွင် စကင်ဖတ်ရန် မလိုပါ။ နောက်အဆင့်ကို ဆက်လုပ်ပါ။',
+  },
+  'scan.nothingToScan': {
+    en: 'Nothing to scan here',
+    ms: 'Tiada apa-apa untuk diimbas di sini',
+    zh: '这里不需要扫描',
+    my: 'ဤနေရာတွင် စကင်ဖတ်ရန် မလိုပါ',
   },
   'scan.sentForApproval': {
     en: 'Sent to the office',

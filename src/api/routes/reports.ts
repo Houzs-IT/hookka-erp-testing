@@ -24,19 +24,16 @@ import type { Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission, requireSuperAdmin, hasPermission } from "../lib/rbac";
 import { emitAudit } from "../lib/audit";
-import { sendMail } from "../lib/email";
+import { addNotice, noticeUsersByAddress } from "../lib/app-notice";
 import {
   collectEfficiencyData,
   renderEfficiencyHtml,
-  renderEfficiencyEmailText,
 } from "../lib/efficiency-report";
 import {
   collectScheduleData,
   renderScheduleHtml,
-  renderScheduleEmailText,
   collectOverdueData,
   renderOverdueHtml,
-  renderOverdueEmailText,
 } from "../lib/schedule-overdue-report";
 import { collectComplianceData } from "../lib/compliance-report";
 import {
@@ -47,7 +44,6 @@ import { checkOcrCodeMisses } from "../lib/ocr-code-misses";
 import {
   collectBriefData,
   renderBriefHtml,
-  renderBriefEmailText,
 } from "../lib/production-brief";
 import { isAgentPaused, recordAgentRun, llmKeyIfBudgetAllows } from "../lib/agent-console";
 import {
@@ -906,7 +902,7 @@ async function authCron(c: {
 // Exported for the Agent Console's "Run now" (routes/agent-console.ts) — the
 // console triggers the SAME send path the cron uses, wrapped in an agent run.
 export async function dispatchReport(
-  c: { env: Env["Bindings"]; var: Env["Variables"]; req: { json(): Promise<unknown>; url?: string } },
+  c: { env: Env["Bindings"]; var: Env["Variables"]; req: { json(): Promise<unknown> } },
   kind: ReportKind,
   usageSink?: { tokensIn: number; tokensOut: number },
 ): Promise<{
@@ -948,10 +944,7 @@ export async function dispatchReport(
     console.warn(`[reports/${kind}-trigger] no recipients — skipping send`);
     return { ok: false, date, sent: 0, failed: 0, errors: ["no recipients"] };
   }
-  // Links in the email point back at the site that sent it (cron → prod,
-  // a staging test send → staging).
-  const origin = c.req.url ? new URL(c.req.url).origin : undefined;
-  return runAndSendReport(c, kind, date, recipients, usageSink, origin);
+  return runAndSendReport(c, kind, date, recipients, usageSink);
 }
 
 // Crons skip on Sundays + declared public holidays (kv_config['public_holidays']).
@@ -1031,8 +1024,8 @@ async function sendScheduled(c: Parameters<typeof dispatchReport>[0], kind: Repo
   });
 }
 
-// POST /api/internal/reports/due-trigger — the 15-minute cron
-// (.github/workflows/daily-reports.yml). Sends every report whose schedule on
+// POST /api/internal/reports/due-trigger — the 15-minute tick of
+// agent-heartbeat-worker (fallback: daily-reports.yml). Sends every report whose schedule on
 // Settings → Email Reports has a send time that has come due and not gone out.
 internal.post("/due-trigger", async (c) => {
   const authDenied = await authCron(c);
@@ -1112,7 +1105,8 @@ app.post("/overdue/send", async (c) => {
 });
 
 // ---------------------------------------------------------------------------
-// Shared engine — collect data, render HTML + text, fan-out email via Brevo.
+// Shared engine — collect the figures, then put a notice in the app for each
+// person on the report's list, linking to the report page. Nothing is emailed.
 // One switch on `kind` keeps the cron + manual-send paths DRY.
 // ---------------------------------------------------------------------------
 
@@ -1122,7 +1116,6 @@ async function runAndSendReport(
   date: string,
   recipients: string[],
   usageSink?: { tokensIn: number; tokensOut: number },
-  origin?: string,
 ): Promise<{
   ok: boolean;
   date: string;
@@ -1130,10 +1123,8 @@ async function runAndSendReport(
   failed: number;
   errors?: string[];
 }> {
-  const env = c.env as Env["Bindings"];
-  let html: string;
-  let text: string;
-  let subject: string;
+  let title: string;
+  let message: string;
 
   if (kind === "brief") {
     // Morning Brief (Production Agent Phase 1): today's plan + CNC queue +
@@ -1145,61 +1136,47 @@ async function runAndSendReport(
       date,
       prev,
       // Per-agent RM budget (owner: RM150/agent/month) — at the limit the
-      // brief still sends, only its AI-focus paragraph is skipped.
+      // brief still runs, only its AI-focus paragraph is skipped.
       await llmKeyIfBudgetAllows(
         c.var.DB,
         (c.env as { ANTHROPIC_API_KEY?: string }).ANTHROPIC_API_KEY,
         "PRODUCTION",
       ),
-      // The daily send IS the learning loop's canonical run: full learning
+      // The daily run IS the learning loop's canonical run: full learning
       // sections + permission to raise config proposals for sustained drift.
       { learning: true, emitConfigProposals: true, usageSink },
     );
-    html = renderBriefHtml(data);
-    text = renderBriefEmailText(data);
-    subject = `[Hookka] Production Morning Brief — ${date} (${data.overdue.totals.salesOrders} overdue)`;
+    title = `Production Morning Brief — ${date}`;
+    message = `${data.overdue.totals.salesOrders} sales orders overdue. Open the brief for today's plan and yesterday's output.`;
   } else if (kind === "efficiency") {
     const data = await collectEfficiencyData(c.var.DB, date);
-    html = renderEfficiencyHtml(data, { email: true });
-    text = renderEfficiencyEmailText(data);
-    subject = `[Hookka] Daily Efficiency Report — ${date} (${data.totals.efficiencyPct}% overall)`;
+    title = `Production Efficiency — ${date}`;
+    message = `${data.totals.efficiencyPct}% overall. Open the report to see each worker and department.`;
   } else if (kind === "schedule") {
     const data = await collectScheduleData(c.var.DB, date);
-    html = renderScheduleHtml(data, {
-      email: true,
-      fullListUrl: origin ? `${origin}/api/reports/schedule?date=${date}` : undefined,
-    });
-    text = renderScheduleEmailText(data);
-    subject = `[Hookka] Production Schedule — ${date} (${data.totals.jobCards} JC · ${data.totals.quantity} units)`;
+    title = `Today's Production Orders — ${date}`;
+    message = `${data.totals.jobCards} job cards, ${data.totals.quantity} units planned. Open the report to see the list.`;
   } else {
     const data = await collectOverdueData(c.var.DB, date);
-    html = renderOverdueHtml(data, { email: true });
-    text = renderOverdueEmailText(data);
-    subject = `[Hookka] Overdue Report — ${date} (${data.totals.salesOrders} SOs · worst ${data.totals.worstDays}d)`;
+    title = `Overdue Orders — ${date}`;
+    message = data.totals.salesOrders === 0
+      ? "No sales orders are overdue."
+      : `${data.totals.salesOrders} sales orders overdue, the oldest by ${data.totals.worstDays} days. Open the report to see the list.`;
   }
 
-  const from =
-    env.RESEND_FROM_EMAIL ||
-    "Hookka Manufacturing ERP <noreply@hookka.com>";
-  const errors: string[] = [];
-  let sent = 0;
-  let failed = 0;
-  for (const to of recipients) {
-    const r = await sendMail(env, from, { to, subject, html, text });
-    if (r.ok) sent += 1;
-    else {
-      failed += 1;
-      errors.push(`${to}: ${r.error ?? "unknown"}`);
-      console.warn(
-        `[reports/${kind}] send to ${to} failed: ${r.error ?? "unknown"}`,
-      );
-    }
-  }
+  const { users, unreached } = await noticeUsersByAddress(c.var.DB, recipients);
+  await addNotice(c.var.DB, users, {
+    type: "PRODUCTION",
+    title,
+    message,
+    link: `/reports/daily?kind=${kind}&date=${date}`,
+  });
+  const errors = unreached.map((e) => `${e}: no active account in the ERP`);
   return {
-    ok: failed === 0,
+    ok: errors.length === 0,
     date,
-    sent,
-    failed,
+    sent: users.length,
+    failed: errors.length,
     ...(errors.length > 0 ? { errors } : {}),
   };
 }

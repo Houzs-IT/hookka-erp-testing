@@ -1053,12 +1053,15 @@ async function writeUse(
            FROM job_cards WHERE id IN (${ph})`,
       )
       .bind(useId, ...ids),
-    // No worker name: nobody on the floor did this work for this order.
+    // No worker name: nobody on the floor did this work for this order. A name
+    // the office had already picked for the waiting step comes off too, or that
+    // worker would earn its minutes without a scan.
     // actualMinutes = 0 keeps the card's planned minutes out of every report
     // that counts minutes produced (they all read actualMinutes ?? estMinutes).
     db
       .prepare(
         `UPDATE job_cards SET status = 'COMPLETED', completedDate = ?, completedAt = ?, actualMinutes = 0,
+                pic1Id = NULL, pic1Name = '', pic2Id = NULL, pic2Name = '',
                 overdue = 'COMPLETED', updated_at = ?
           WHERE id IN (${ph})`,
       )
@@ -1111,6 +1114,10 @@ export type SpareReturnPlan = {
   /** Undo of one step only: why it cannot be undone yet. Then nothing is planned. */
   refusal?: string;
 };
+
+// Ends the reason of a use closed with its cards still finished. A piece taken
+// out as damaged is also NOT_RETURNED, but its cards are reopened and remade.
+const PIECE_USED = "A later step had already used the piece";
 
 /**
  * Undo the use of spare pieces: the cards go back to WAITING and the piece back
@@ -1193,7 +1200,7 @@ export async function planSpareReturn(
     ];
     if (takenOn) {
       plan.notReturned.push(entry);
-      plan.statements.push(move("NOT_RETURNED", `${reason}. A later step had already used the piece`), ...close);
+      plan.statements.push(move("NOT_RETURNED", `${reason}. ${PIECE_USED}`), ...close);
       continue;
     }
     const ids = [...own];
@@ -1247,6 +1254,40 @@ export async function cardsFilledFromSpare(db: D1Database, jobCardIds: string[])
     .all<{ id: string }>();
   return new Set((res.results ?? []).map((r) => r.id));
 }
+
+export const STEP_FROM_STOCK = {
+  success: false,
+  code: "STEP_FROM_STOCK",
+  error: "This step was filled from stock. There is nothing to scan here. Go on with the next step.",
+} as const;
+
+/** The cards a scan must leave alone: still marked, or closed without the piece going back. Only a finished card with nobody on it is looked up, so a normal scan reads nothing. */
+export async function stockFilledAmong(
+  db: D1Database,
+  cards: { id: string; status?: string | null; pic1Id?: string | null }[],
+): Promise<Set<string>> {
+  const ids = cards.filter((c) => c.status === "COMPLETED" && !c.pic1Id).map((c) => c.id);
+  if (ids.length === 0) return new Set();
+  await ensureSpareWipTables(db);
+  // The return move of a use has the id `spr-<use id>`.
+  const res = await freshReads(db)
+    .prepare(
+      `SELECT c.job_card_id AS "id" FROM spare_wip_use_cards c
+        WHERE c.job_card_id IN (${ids.map(() => "?").join(",")})
+          AND (c.active = 1 OR EXISTS (SELECT 1 FROM spare_wip_moves m
+                WHERE m.id = 'spr-' || c.use_id AND m.kind = 'NOT_RETURNED' AND m.reason LIKE ?))`,
+    )
+    .bind(...ids, `%${PIECE_USED}`)
+    .all<{ id: string }>();
+  return new Set((res.results ?? []).map((r) => r.id));
+}
+
+/** The same rule for the office: a name on such a step would earn the minutes. */
+export const NO_WORKER_ON_STOCK_STEP = {
+  success: false,
+  code: "NO_WORKER_ON_STOCK_STEP",
+  error: "This step was filled from stock: nobody worked on it for this order, so it cannot carry a worker's name. To have it made, untick the step first.",
+} as const;
 
 export type SpareMark = { useId: string; spareId: string; jobCardId: string; poId: string; wipKey: string; wipCode: string; deptCode: string; deptName: string; qty: number };
 

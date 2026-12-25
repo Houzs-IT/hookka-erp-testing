@@ -62,12 +62,12 @@ test("the Production page sends the term as q and drops excludeCompleted while s
 // the whole org. The server returns the newest SEARCH_ROW_CAP matches and says so.
 import { SEARCH_ROW_CAP, splitSearchPage } from "../src/api/routes/production-orders/po-search.ts";
 
-test("search cap is a positive row count and the SQL uses it, for the orders and their job cards", () => {
+test("search cap is a positive row count and the SQL uses it", () => {
   assert.ok(Number.isInteger(SEARCH_ROW_CAP) && SEARCH_ROW_CAP > 0);
   const helpers = read("src/api/routes/production-orders/_helpers.ts");
   assert.match(helpers, /const searchLimitSql = search \? ` LIMIT \$\{searchLimit \+ 1\}` : ""/);
   assert.match(helpers, /const poSql = `SELECT \* FROM \$\{poSource\} WHERE \$\{poWhereSql\} ORDER BY created_at DESC, id DESC\$\{searchLimitSql\}`/);
-  assert.match(helpers, /IN \(SELECT id FROM \$\{poSource\} WHERE \$\{poWhereSql\} ORDER BY created_at DESC, id DESC\$\{searchLimitSql\}\)/);
+  // The cards of only those orders: tests/production-full-list-stream.test.mjs.
 });
 
 test("splitSearchPage keeps the cap and flags a cut; exactly the cap is not a cut", () => {

@@ -25,6 +25,7 @@ import { getOrgId } from "../lib/tenant";
 import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
+import { dayRange, decisionWords, tellWorker } from "../lib/worker-request-notice";
 import { ensureDeptScanEvents, liveTimedSegments } from "../lib/punch-autofill";
 import { ensureDeductionSourceColumn } from "../lib/attendance-deduct";
 import { isPayrollLocked, PAYROLL_LOCKED_ERROR, punchCleanupStatements } from "../lib/remove-worker-day";
@@ -1291,6 +1292,7 @@ app.post("/nonprod-requests/:id/approve", async (c) => {
     )
       .bind(new Date().toISOString(), decidedBy, approvedHours, id)
       .run();
+    await tellWorker(c, reqJson.workerId, "Time adjustment", decisionWords(`time adjustment for ${dayRange(reqJson.date, reqJson.date)}`, true));
     // The efficiency NUMERATOR for the office Efficiency Overview is served via
     // the cached /api/job-cards/summary snapshot, which keys freshness on the
     // job_cards table only — an ADD_PROD approval doesn't touch job_cards, so
@@ -1457,6 +1459,7 @@ app.post("/nonprod-requests/:id/approve", async (c) => {
   )
     .bind(new Date().toISOString(), decidedBy, entryId, approvedHours, id)
     .run();
+  await tellWorker(c, reqJson.workerId, "Time adjustment", decisionWords(`time adjustment for ${dayRange(reqJson.date, reqJson.date)}`, true));
 
   return c.json({
     success: true,
@@ -1502,6 +1505,7 @@ app.post("/nonprod-requests/:id/reject", async (c) => {
   )
     .bind(new Date().toISOString(), decidedBy, reason, id)
     .run();
+  await tellWorker(c, reqJson.workerId, "Time adjustment", decisionWords(`time adjustment for ${dayRange(reqJson.date, reqJson.date)}`, false, reason));
   return c.json({ success: true, data: { id, status: "REJECTED", rejectReason: reason } });
 });
 

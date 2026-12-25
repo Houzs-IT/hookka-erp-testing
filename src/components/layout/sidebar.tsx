@@ -342,7 +342,7 @@ const SUPER_ADMIN_LINK: NavItem = {
   icon: Users,
 };
 const SUPER_ADMIN_REPORTS_LINK: NavItem = {
-  name: "Email Reports",
+  name: "Report Notices",
   href: "/settings/email-reports",
   icon: Mail,
 };

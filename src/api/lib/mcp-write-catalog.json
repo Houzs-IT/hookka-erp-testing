@@ -17719,6 +17719,7 @@
    "bodyKeys": [
     "empNo",
     "firstTimePin",
+    "phoneLast4",
     "pin"
    ],
    "readsBody": true,
@@ -18379,7 +18380,7 @@
    ],
    "bodyKeys": [],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/workers/:id",
    "audit": "route (after only)",
    "deletesRows": {
@@ -18407,7 +18408,7 @@
    ],
    "bodyKeys": [],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "route (after only)",
    "deletesRows": {

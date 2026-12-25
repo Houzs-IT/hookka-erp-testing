@@ -1,5 +1,6 @@
 import { stagingTodayFromRequest } from "../lib/staging-today"; // staging-only today override
 import { DEAD_STOCK_LOCKED, isDeadStockOrder } from "../lib/dead-stock-marks";
+import { STEP_FROM_STOCK, stockFilledAmong } from "../lib/spare-wip-store";
 import { resolveSearchLimit, SEARCH_ROW_MAX, splitSearchPage } from "./production-orders/po-search";
 // ---------------------------------------------------------------------------
 // D1-backed production-orders route.
@@ -120,7 +121,7 @@ import {
   ensurePiecePicsForJc,
   fetchAllPOs,
   fetchFilteredPOs,
-  fetchMinimalPOBatches,
+  fetchPOBatches,
   fetchOverviewPOBatches,
   fetchFreshMinimalPO,
   fetchInChunks,
@@ -1110,10 +1111,11 @@ app.get("/", async (c) => {
   // History list ("Load all history" drops excludeCompleted): every order ever made
   // with its cards. As one string it failed on prod (`Invalid string length`,
   // 7,851 orders / 105k cards, 2026-12-24), so it is streamed in batches and
-  // skips the snapshot + KV caches, which both need the whole body.
-  if (!paginate && minimal && includeJobCards && !jobCardsLite && !excludeCompleted) {
+  // skips the snapshot + KV caches, which both need the whole body. The list without
+  // fields=minimal (80 MB) goes this way too: it ran the Worker out of memory.
+  if (!paginate && includeJobCards && !jobCardsLite && !(minimal && excludeCompleted)) {
     const fetchBatches =
-      c.req.query("cards") === "overview" && !deptFilter ? fetchOverviewPOBatches : fetchMinimalPOBatches;
+      c.req.query("cards") === "overview" && !deptFilter && minimal ? fetchOverviewPOBatches : fetchPOBatches;
     const chunks = poListJson(
       fetchBatches(
         c.var.DB, orgId, statuses, includeJobCards, includeArchive, minimal,
@@ -2008,8 +2010,8 @@ async function completeCartonPillows(
       const after = await recomputePoStatusAndProgress(db, sib.id);
       if (after?.after?.status === "COMPLETED") {
         await postProductionOrderCompletion(db, sib.id);
-        await cascadePoCompletionToSO(db, sib.salesOrderId);
-        await cascadePoCompletionToCO(db, sib.consignmentOrderId);
+        await cascadePoCompletionToSO(db, [sib.salesOrderId]);
+        await cascadePoCompletionToCO(db, [sib.consignmentOrderId]);
       }
     }
     await cascadeUpholsteryToSO(db, po.id);
@@ -2176,6 +2178,8 @@ app.post("/:id/scan-complete", async (c) => {
 
   // Finished dead stock: nobody worked on it, a scan must not credit anyone.
   if (await isDeadStockOrder(db, scannedPo.id)) return c.json(DEAD_STOCK_LOCKED, 409);
+  // Same for a step filled from stock: refuse before any PIC or piece row.
+  if ((await stockFilledAmong(db, [scannedJc])).size > 0) return c.json(STEP_FROM_STOCK, 409);
   // ---- WYSIWYG target (Wei Siang 2026-06-08) --------------------------------
   // Packing completes THE scanned piece — the piece on the scanned JC — NOT a
   // FIFO-oldest same-spec piece on some other PO. Every made-to-order piece
@@ -2546,10 +2550,10 @@ app.post("/:id/scan-complete", async (c) => {
     // the SO/CO cascade so order progression sees the freshly created inventory.
     // Idempotent — safe on re-entry.
     await postProductionOrderCompletion(db, target.po.id);
-    await cascadePoCompletionToSO(db, target.po.salesOrderId);
+    await cascadePoCompletionToSO(db, [target.po.salesOrderId]);
     // CO-parity twin — fires on POs whose parent is a CO (consignmentOrderId
     // set, salesOrderId NULL). The SO call above no-ops in that case.
-    await cascadePoCompletionToCO(db, target.po.consignmentOrderId);
+    await cascadePoCompletionToCO(db, [target.po.consignmentOrderId]);
   }
   await cascadeUpholsteryToSO(db, target.po.id);
   await cascadeUpholsteryToCO(db, target.po.id);
@@ -2754,8 +2758,8 @@ app.post("/:id/scan-complete-dept", async (c) => {
     )
     .bind(poId, deptCode)
     .all<JobCardRow>();
-  const cards = cardsRes.results ?? [];
-  if (cards.length === 0) {
+  const inDept = cardsRes.results ?? [];
+  if (inDept.length === 0) {
     const freshEmpty = await fetchPO(db, poId);
     return c.json({
       success: true,
@@ -2769,6 +2773,11 @@ app.post("/:id/scan-complete-dept", async (c) => {
       },
     });
   }
+
+  // Cards filled from stock have no work to credit; the others go on as usual.
+  const fromStock = await stockFilledAmong(db, inDept);
+  const cards = inDept.filter((jc) => !fromStock.has(jc.id));
+  if (cards.length === 0) return c.json(STEP_FROM_STOCK, 409);
 
   // Upstream sequence lock (owner 2026-09-06). Replaces the note that stood
   // here since 2026-06-08 saying workers may complete any dept directly — that
@@ -2865,8 +2874,8 @@ app.post("/:id/scan-complete-dept", async (c) => {
   }
   if (recomputed?.after?.status === "COMPLETED") {
     await postProductionOrderCompletion(db, poId);
-    await cascadePoCompletionToSO(db, po.salesOrderId);
-    await cascadePoCompletionToCO(db, po.consignmentOrderId);
+    await cascadePoCompletionToSO(db, [po.salesOrderId]);
+    await cascadePoCompletionToCO(db, [po.consignmentOrderId]);
   }
   await cascadeUpholsteryToSO(db, poId);
   await cascadeUpholsteryToCO(db, poId);
@@ -3136,6 +3145,20 @@ app.post("/:id/scan-complete-shared", async (c) => {
         return fanOutTarget(doneCards.results ?? [], pieceNo ?? null);
       },
     });
+    // Nobody on any of them: say so if it is because stock filled every one.
+    let allFromStock = false;
+    if (doneBy.length === 0) {
+      const done = await db
+        .prepare(
+          wipKey
+            ? "SELECT id, status, pic1Id FROM job_cards WHERE productionOrderId = ? AND departmentCode = ? AND wipKey = ? AND status <> 'TRANSFERRED'"
+            : "SELECT id, status, pic1Id FROM job_cards WHERE productionOrderId = ? AND departmentCode = ? AND status <> 'TRANSFERRED'",
+        )
+        .bind(...(wipKey ? [poId, targetDept, wipKey] : [poId, targetDept]))
+        .all<JobCardRow>();
+      const doneCards = done.results ?? [];
+      allFromStock = doneCards.length > 0 && (await stockFilledAmong(db, doneCards)).size === doneCards.length;
+    }
     const freshEmpty = await fetchPO(db, poId);
     return c.json({
       success: true,
@@ -3147,6 +3170,7 @@ app.post("/:id/scan-complete-shared", async (c) => {
         completedBy: doneBy,
         workerName: worker.name,
         po: freshEmpty,
+        ...(allFromStock ? { fromStock: true, message: STEP_FROM_STOCK.error } : {}),
       },
     });
   }
@@ -3349,8 +3373,8 @@ app.post("/:id/scan-complete-shared", async (c) => {
   }
   if (recomputed?.after?.status === "COMPLETED") {
     await postProductionOrderCompletion(db, poId);
-    await cascadePoCompletionToSO(db, po.salesOrderId);
-    await cascadePoCompletionToCO(db, po.consignmentOrderId);
+    await cascadePoCompletionToSO(db, [po.salesOrderId]);
+    await cascadePoCompletionToCO(db, [po.consignmentOrderId]);
   }
   await cascadeUpholsteryToSO(db, poId);
   await cascadeUpholsteryToCO(db, poId);

@@ -1454,7 +1454,7 @@ export function editEmployeeSpec(doc: Record<string, unknown>, id: string): Form
       { name: "efficiencyAllowanceSen", label: "Efficiency Allowance (RM)", kind: "money" as const, full: true },
       { name: "leadershipAllowanceSen", label: "Leadership Allowance (RM)", kind: "money" as const, full: true },
       { name: "status", label: "Status", kind: "select" as const, options: WORKER_STATUS_OPTS, full: true },
-      { name: "resignedAt", label: "Resigned Date (if RESIGNED)", kind: "date" as const, full: true },
+      { name: "resignedAt", label: "Last working day (only if Resigned)", kind: "date" as const, full: true },
     ],
     initial: {
       name: s(doc.name),
@@ -1471,8 +1471,8 @@ export function editEmployeeSpec(doc: Record<string, unknown>, id: string): Form
       resignedAt: s(doc.resignedAt),
     },
     validate: (v) => {
-      if (s(v.status) === "RESIGNED" && !s(v.resignedAt)) {
-        return "Resigned date is required when status is RESIGNED.";
+      if ((s(v.status) === "RESIGNED" || s(v.status) === "INACTIVE") && !s(v.resignedAt)) {
+        return "Enter the last working day for someone who has left.";
       }
       return null;
     },
@@ -1489,7 +1489,8 @@ export function editEmployeeSpec(doc: Record<string, unknown>, id: string): Form
         efficiencyAllowanceSen: n(v.efficiencyAllowanceSen),
         leadershipAllowanceSen: n(v.leadershipAllowanceSen),
         status: s(v.status) || "ACTIVE",
-        resignedAt: s(v.resignedAt) || null,
+        // Only a leaver has a last working day; bringing someone back clears it.
+        resignedAt: s(v.status) === "RESIGNED" || s(v.status) === "INACTIVE" ? s(v.resignedAt) || null : null,
         // Preserve existing arrays/flags the backend expects in PUT.
         departmentCodes: arr(doc.departmentCodes),
         categories: arr(doc.categories),

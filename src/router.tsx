@@ -46,6 +46,7 @@ const ForgotPassword = lazy(() => import('./pages/forgot-password'))
 // A guest's booking link: no login (routes/meetings.ts publicMeetings).
 const MeetingBook = lazy(() => import('./pages/meeting-book').then((m) => ({ default: m.MeetingBook })))
 const ResetPassword = lazy(() => import('./pages/reset-password'))
+const ChangePassword = lazy(() => import('./pages/change-password'))
 
 // Mobile (phone) app — NEW additive UI shell mounted at /m. Reuses the SAME
 // cookie session as the dashboard (gated by RequireAuth below); renders its own
@@ -119,6 +120,8 @@ export const router = createBrowserRouter([
   { path: '/forgot-password', element: <S><ForgotPassword /></S> },
   { path: '/book/:code', element: <S><MeetingBook /></S> },
   { path: '/reset-password', element: <S><ResetPassword /></S> },
+  // Signed in only; one screen for desktop and phone (Profile, and after a password someone else set).
+  { path: '/change-password', element: <RequireAuth><S><ChangePassword /></S></RequireAuth> },
 
   // Invite acceptance (standalone, no auth — the token IS the credential)
   { path: '/invite/:token', element: <S><InviteAccept /></S> },

@@ -188,7 +188,7 @@ export function ScheduleTab({ deptCode, onDeptChange }: { deptCode: string; onDe
                     fontSize: 10.5, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center", fontVariantNumeric: "tabular-nums",
                   }}
                 >
-                  {ready ? n : "–"}
+                  {entry?.status === "ok" ? n : "–"}
                 </span>
               </button>
             );

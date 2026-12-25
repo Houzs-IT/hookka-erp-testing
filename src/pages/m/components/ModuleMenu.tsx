@@ -7,7 +7,7 @@
 // desktop top bar. No fabricated profile data. Which rows show is decided by
 // visibleModuleGroups (nav.ts) — the existing navGate / isNavAllowed filter.
 import { useCallback, useState } from "react";
-import { ChevronRight, LogOut, MonitorSmartphone, Moon, Sun } from "lucide-react";
+import { ChevronRight, KeyRound, LogOut, MonitorSmartphone, Moon, Sun } from "lucide-react";
 import { MobileCard } from "./MobileCard";
 import type { ModuleGroup } from "../nav";
 import { M } from "../theme";
@@ -318,6 +318,21 @@ export function DesktopAppLink() {
     >
       Open the full desktop app
     </a>
+  );
+}
+
+/** Change your own password (the same page the desktop Profile item opens). */
+export function ChangePasswordCard() {
+  return (
+    <MobileCard radius={14} style={{ padding: 0, marginBottom: 18, overflow: "hidden" }}>
+      <a href="/change-password" style={{ display: "flex", alignItems: "center", gap: 12, padding: "13px 16px", minHeight: 48, color: M.raisin, textDecoration: "none" }}>
+        <span style={{ width: 34, height: 34, borderRadius: 10, background: "#F0ECE9", display: "flex", alignItems: "center", justifyContent: "center", flex: "none" }}>
+          <KeyRound size={18} color="#6B5C32" strokeWidth={1.9} />
+        </span>
+        <div style={{ flex: 1, minWidth: 0, fontSize: 14, fontWeight: 700 }}>Change password</div>
+        <ChevronRight size={18} color={M.muted} />
+      </a>
+    </MobileCard>
   );
 }
 

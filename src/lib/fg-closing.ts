@@ -46,7 +46,7 @@ export type FgBatchRow = {
   originalQty: number | null;
   /**
    * Cascade-maintained per-unit cost (sen) of THIS batch — the figure
-   * `backfillFGBatchCost` writes as `floor((ΣRM_ISSUE + ΣLABOR) / originalQty)`
+   * `postLotCosts` (fg-completion.ts) writes as `round((ΣRM_ISSUE + ΣLABOR) / originalQty)`
    * for the batch's own PO. This is the authoritative, sane per-unit value
    * (it is what the rest of the ERP — stock pages, FG_COMPLETED ledger — uses),
    * and it is in the SAME unit as `originalQty`/`remainingQty` (piece-level).
@@ -103,7 +103,7 @@ export function buildDeliveredAsOf(
  * for a PO's issues did not reconcile to the material actually booked to that PO
  * (RM_ISSUE.total_cost_sen) — a layer-pricing discrepancy in the replay, not an
  * attribution bug, so it inflated EVERY batch.  `fg_batches.unit_cost_sen` is the
- * figure `backfillFGBatchCost` rolls up from the same RM_ISSUE+LABOR rows and is
+ * figure `postLotCosts` rolls up from the same RM_ISSUE+LABOR rows and is
  * what every other FG surface in the ERP uses; it is sane and authoritative.  It
  * is in the SAME unit as originalQty/remainingQty (piece-level) by construction.
  *

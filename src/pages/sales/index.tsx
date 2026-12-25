@@ -37,7 +37,7 @@ import type { Customer, DeliveryOrder } from "@/types";
 import { fetchJson } from "@/lib/fetch-json";
 import { fetchAllPages } from "@/lib/fetch-all-pages";
 import { DocImportDialog } from "@/components/doc-import-dialog";
-import { useIdempotencyKey } from "@/lib/idempotency-key";
+import { useIdempotencyKeys } from "@/lib/idempotency-key";
 import { mutationWithData } from "@/lib/schemas/common";
 import { DeliveryOrderSchema } from "@/lib/schemas/delivery-order";
 import { InvoiceSchema } from "@/lib/schemas/invoice";
@@ -447,8 +447,10 @@ export default function SalesPage() {
   const [transferLoading, setTransferLoading] = useState(false);
   // T-006 R10 — a retry after a lost response replays the first answer
   // instead of creating a second DO.
-  const transferDoIdem = useIdempotencyKey();
-  const transferInvIdem = useIdempotencyKey();
+  // One key per order: after an unclear answer for one, the next order must not
+  // be sent under the same key (the server refuses that).
+  const transferDoIdem = useIdempotencyKeys();
+  const transferInvIdem = useIdempotencyKeys();
   const [doDeliveryDate, setDoDeliveryDate] = useState("");
   const [doDriverName, setDoDriverName] = useState("");
   const [doVehicleNo, setDoVehicleNo] = useState("");
@@ -1971,7 +1973,7 @@ export default function SalesPage() {
                         // This is what makes validateDoComposition's
                         // once-only-delivery guard actually run; the old
                         // items-only body skipped it entirely.
-                        const d = await transferDoIdem.withKey((key) =>
+                        const d = await transferDoIdem.withKey(transferDORow?.id ?? "", (key) =>
                           fetchJson("/api/delivery-orders", DOMutationSchema, {
                             method: "POST",
                             headers: { "Idempotency-Key": key },
@@ -2086,7 +2088,7 @@ export default function SalesPage() {
                     onClick={async () => {
                       setTransferLoading(true);
                       try {
-                        const d = await transferInvIdem.withKey((key) =>
+                        const d = await transferInvIdem.withKey(matchedDO.id, (key) =>
                           fetchJson("/api/invoices", InvoiceMutationSchema, {
                             method: "POST",
                             headers: { "Idempotency-Key": key },
