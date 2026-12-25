@@ -47,3 +47,8 @@
 
 /* The bar of actions for ticked rows sits above the phone's bottom tabs. */
 body:has([data-full-page]) [data-bulk-bar] { bottom: calc(96px + env(safe-area-inset-bottom, 0px)) !important; max-width: calc(100vw - 16px); flex-wrap: wrap; }
+
+/* A row of buttons wraps onto the next line instead of running off the screen; a label never spills out of its button. */
+[data-full-page] div:has(> button ~ button),
+[data-full-page] div:has(> select ~ button) { flex-wrap: wrap; }
+[data-full-page] button { min-height: min-content; }
