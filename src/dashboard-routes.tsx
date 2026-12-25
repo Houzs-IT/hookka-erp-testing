@@ -13,8 +13,8 @@ import { ErrorBoundary } from './components/ui/error-boundary'
 import RequirePermission from './components/auth/RequirePermission'
 import { resourceForNav } from './api/lib/nav-permissions'
 import RequireRole from './components/auth/RequireRole'
+import { RouteLoading } from '@/components/layout/route-loading'
 import { PageNotFound } from './components/layout/page-not-found'
-import { PageSkeleton } from './components/ui/skeleton'
 
 // ── Lazy-loaded pages ─────────────────────────────────────────────────────
 
@@ -203,18 +203,16 @@ const ConsignmentReturn = lazy(() => import('./pages/consignment/return'))
 const Forecast = lazy(() => import('./pages/analytics/forecast'))
 
 // ── Loading fallback ──────────────────────────────────────────────────────
-// A layout-shaped skeleton (header + toolbar + table) shown while a lazy
-// route chunk downloads. Nicer than a bare "Loading..." string and matches
-// the rest of the app's loading UX. The visually-hidden "Loading..." span
-// keeps the state announced to screen readers.
-
-function PageLoading() {
-  return (
-    <>
-      <span className="sr-only" role="status">Loading...</span>
-      <PageSkeleton />
-    </>
-  )
+// One Suspense boundary per page component. Router updates are transitions, so
+// a boundary shared by two pages keeps the OLD page on screen while the next
+// one's code downloads and the click looks dead. Keyed by component, not by
+// path, so /sales/1 to /sales/2 and the department sheets keep their state.
+const pageKeys = new Map<unknown, number>()
+function pageKey(page: React.ReactNode): number {
+  const type = (page as React.ReactElement | null)?.type
+  let key = pageKeys.get(type)
+  if (key === undefined) pageKeys.set(type, (key = pageKeys.size))
+  return key
 }
 
 // S() = Suspense + per-page ErrorBoundary. Any lazy page that throws (render,
@@ -223,8 +221,8 @@ function PageLoading() {
 // Without this a single page crash blanks the whole screen.
 function S({ children }: { children: React.ReactNode }) {
   return (
-    <ErrorBoundary>
-      <Suspense fallback={<PageLoading />}>{children}</Suspense>
+    <ErrorBoundary key={pageKey(children)}>
+      <Suspense fallback={<RouteLoading />}>{children}</Suspense>
     </ErrorBoundary>
   )
 }

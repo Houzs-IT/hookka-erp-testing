@@ -1323,7 +1323,7 @@ export default function SalesPage() {
               <CardContent className="p-4 flex items-center gap-3">
                 <div className="rounded-lg bg-[#F0ECE9] p-2.5 shrink-0"><DollarSign className="h-5 w-5 text-[#6B5C32]" /></div>
                 <div className="min-w-0">
-                  <p className={cn("text-xl font-bold truncate", hasActiveFilters ? "text-[#6B5C32]" : "text-[#1F1D1B]")}>
+                  <p className={cn("text-base 2xl:text-xl font-bold leading-tight break-words", hasActiveFilters ? "text-[#6B5C32]" : "text-[#1F1D1B]")}>
                     {figureOrDash(kpiLoading, displayRevenue, formatCurrency)}
                   </p>
                   <p
@@ -1745,6 +1745,7 @@ export default function SalesPage() {
             // Review G4: the Total row leaves cancelled rows out (still listed).
             totalsSkipRow={isCancelledStatusRow}
             totalRows={!_filtersActive && totalPages > 1 ? totalOrdersServer : undefined}
+            serverFrom={(page - 1) * PAGE_SIZE + 1}
             // Review G7: a failed load says so, with Retry, instead of an empty list.
             error={listLoadError(ordersResp, ordersError)}
             onRetry={refreshOrders}

@@ -1,6 +1,7 @@
 // Remembered, draggable column widths for a plain <table>; the drag handle is
 // components/ui/resizable-columns.tsx.
 import { useCallback, useState } from "react";
+import { saveLocal } from "./local-store";
 
 const MIN = 32;
 
@@ -20,7 +21,7 @@ export function useColumnWidths(storageKey: string, defaults: Record<string, num
   const save = useCallback(
     (next: Record<string, number>) => {
       try {
-        window.localStorage.setItem(storageKey, JSON.stringify(next));
+        saveLocal(storageKey, JSON.stringify(next));
       } catch {
         /* private mode: the widths just are not remembered */
       }

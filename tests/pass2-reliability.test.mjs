@@ -333,6 +333,6 @@ test("H1-7: route stores the targets in kv_config; the list flags and counts ove
   assert.match(p, /const overdue = isStageOverdue\(r, stageTargets\);/);
   assert.match(p, />Overdue<\/span>/);
   assert.match(p, /r\.overdue && \(s === "ALL" \|\| r\.status === s\)\)\.length;[\s\S]{0,140}\{n\} overdue/);
-  assert.match(p, /Overdue only \(\{allRows\.filter\(\(r\) => r\.overdue\)\.length\}\)/);
+  assert.match(p, /Overdue only \(\{figureOrDash\(loading, allRows\.filter\(\(r\) => r\.overdue\)\.length\)\}\)/);
   assert.match(p, /fetch\("\/api\/service-cases\/stage-targets", \{\s*method: "PUT"/);
 });

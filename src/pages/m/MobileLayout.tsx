@@ -29,6 +29,7 @@ import { ToastProvider } from "@/components/ui/toast";
 import { M, M_FONT, M_MAX_WIDTH, aboveTabBar } from "./theme";
 import MobileMore from "./screens/More";
 import { NotFoundScreen } from "./screens/NotFoundScreen";
+import { UpdatingHint } from "@/components/layout/updating-hint";
 import { ModuleListScreen } from "./screens/ModuleListScreen";
 import { DocumentDetailScreen } from "./screens/DocumentDetailScreen";
 import { LineItemDetailScreen } from "./screens/LineItemDetailScreen";
@@ -561,6 +562,7 @@ export default function MobileLayout() {
           }}
         >
           <HighlightFromUrl />
+          <UpdatingHint />
           {/* One message box for /m: shared desktop parts call useToast, and api-client warnings must be seen. */}
           <ToastProvider place="phone">
           <RouteGuard>

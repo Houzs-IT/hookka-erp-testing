@@ -110,7 +110,7 @@ legacy path) plus component-level picks on `affectedProducts[].components`, all 
 | `StockTopUpPanel` | `src/pages/service-cases/detail.tsx:2448` | Records `SERVICE_REPLACEMENT` stock adjustments vs the case |
 | `SpawnServiceOrderModal` | `src/pages/service-cases/detail.tsx:3126` | Spawns a SV order (`isServiceOrder`+`caseId`) under the case |
 | `ServiceOrdersListPage` | `src/pages/service-orders/index.tsx:119` | Plural SV-order list |
-| `CreateServiceOrderModal` | `src/pages/service-orders/index.tsx:314` | Create a plural SV order |
+| `CreateServiceOrderModal` | `src/pages/service-orders/index.tsx:323` | Create a plural SV order |
 | `ServiceOrderDetailPage` | `src/pages/service-orders/detail.tsx:129` | Plural SV-order detail (returns, repair scope) |
 | `app.post("/")` (case create) | `src/api/routes/service-cases.ts:685` | Create case + RCA/affected-products sanitize |
 | `app.put("/:id")` (case edit) | `src/api/routes/service-cases.ts:828` | Case edit (`ensureCaseLinkColumns` `:239`) |

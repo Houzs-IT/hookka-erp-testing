@@ -24,5 +24,5 @@ test("every line column has a resizer and a remembered width", () => {
   const page = read("pages/delivery/index.tsx");
   for (const k of ["no", "soId", "custPo", "custSo", "custRef", "code", "name", "spec", "qty", "m3", "rack"]) assert.ok(page.includes(`{resizer("${k}")}`), k);
   assert.match(page, /useColumnWidths\("hookka\.do-lines\.widths", DO_LINE_WIDTHS\)/);
-  assert.match(read("lib/use-column-widths.ts"), /localStorage\.setItem\(storageKey/);
+  assert.match(read("lib/use-column-widths.ts"), /saveLocal\(storageKey/);
 });

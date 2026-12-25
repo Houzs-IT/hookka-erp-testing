@@ -763,7 +763,7 @@ export default function InvoicesPage() {
           <CardContent className="p-4 flex items-center gap-3">
             <div className="rounded-lg bg-[#FAEFCB] p-2.5 shrink-0"><DollarSign className="h-5 w-5 text-[#9C6F1E]" /></div>
             <div className="min-w-0">
-              <p className="text-xl font-bold text-[#9C6F1E] truncate">
+              <p className="text-base 2xl:text-xl font-bold leading-tight break-words text-[#9C6F1E]">
                 {invStatsResp ? formatCurrency(outstandingSen) : "—"}
               </p>
               <p className="text-xs text-[#6B7280]">Outstanding</p>
@@ -774,7 +774,7 @@ export default function InvoicesPage() {
           <CardContent className="p-4 flex items-center gap-3">
             <div className="rounded-lg bg-[#EEF3E4] p-2.5 shrink-0"><CheckCircle2 className="h-5 w-5 text-[#4F7C3A]" /></div>
             <div className="min-w-0">
-              <p className="text-xl font-bold text-[#4F7C3A] truncate">
+              <p className="text-base 2xl:text-xl font-bold leading-tight break-words text-[#4F7C3A]">
                 {invStatsResp ? formatCurrency(paidMTDSen) : "—"}
               </p>
               <p className="text-xs text-[#6B7280]">Collected (MTD)</p>
@@ -957,6 +957,7 @@ export default function InvoicesPage() {
                 // Review G3: one server page is loaded — say so under a column
                 // sort / filter / grouping, and offer every match.
                 totalRows={loadedAll ? undefined : totalInvoicesServer}
+                serverFrom={loadedAll ? undefined : (page - 1) * PAGE_SIZE + 1}
                 onLoadAll={() => { void loadAllInvoices(); }}
                 keyField="id"
                 rowClassName={(r) => cancelledRowClass(r.status)}

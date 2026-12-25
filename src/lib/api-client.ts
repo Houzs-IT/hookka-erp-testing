@@ -118,7 +118,8 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       // eslint-disable-next-line no-restricted-syntax -- plain module, not a component; fetch timeout is cleared when the request ends
       timeoutId = setTimeout(() => {
         aborted = true;
-        controller.abort();
+        // The reason is what a page prints; still an AbortError for those who check the name.
+        controller.abort(new DOMException("The server did not give a clear answer. If you were saving, it may already be saved, so check before trying again.", "AbortError"));
       }, apiTimeoutMs(pathOf(url), init?.body));
       if (CSRF_METHODS.has(method)) abortBody = () => controller.abort();
     }

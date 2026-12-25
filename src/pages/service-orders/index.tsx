@@ -23,6 +23,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { compressImage } from "@/lib/image-compress";
 import { Plus, X, AlertCircle, Loader2 } from "lucide-react";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
+import { figureOrDash } from "@/lib/loading-figure";
 
 // SO-only set; CO has the additional consignment-specific terminal states.
 // Kept aligned with the backend SHIPPED_STATUSES_SO / SHIPPED_STATUSES_CO
@@ -127,7 +128,7 @@ export default function ServiceOrdersListPage() {
   const url = statusFilter
     ? `/api/service-orders?status=${encodeURIComponent(statusFilter)}`
     : "/api/service-orders";
-  const { data: listResp, refresh } = useCachedJson<{
+  const { data: listResp, loading, error, refresh } = useCachedJson<{
     data?: ServiceOrderListItem[];
   }>(url);
 
@@ -197,11 +198,18 @@ export default function ServiceOrdersListPage() {
       <Card>
         <CardHeader className="pb-3">
           <CardTitle>
-            {orders.length} {orders.length === 1 ? "order" : "orders"}
+            {figureOrDash(!listResp, orders.length)} {orders.length === 1 ? "order" : "orders"}
           </CardTitle>
         </CardHeader>
         <CardContent>
-          {orders.length === 0 ? (
+          {!listResp && loading ? (
+            <p role="status" className="text-sm text-[#9CA3AF] py-8 text-center">Loading…</p>
+          ) : !listResp && error ? (
+            <p role="alert" className="text-sm text-[#9A3A2D] py-8 text-center">
+              Could not load repair orders. {error}{" "}
+              <button type="button" className="underline" onClick={refresh}>Try again</button>
+            </p>
+          ) : orders.length === 0 ? (
             <p className="text-sm text-[#9CA3AF] py-8 text-center">
               No service orders {statusFilter ? `in status ${statusFilter}` : "yet"}.
             </p>
