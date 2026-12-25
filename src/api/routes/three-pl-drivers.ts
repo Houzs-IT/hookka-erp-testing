@@ -12,7 +12,8 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, requireAnyRead } from "../lib/rbac";
+import { DRIVERS_READ } from "../lib/read-gates";
 import { getOrgId } from "../lib/tenant";
 
 const app = new Hono<Env>();
@@ -55,6 +56,8 @@ function coerceStatus(v: unknown, fallback: AllowedStatus = "ACTIVE"): AllowedSt
 
 // GET /api/three-pl-drivers?providerId=...
 app.get("/", async (c) => {
+  const refused = await requireAnyRead(c, DRIVERS_READ);
+  if (refused) return refused;
   const orgId = getOrgId(c);
   const providerId = c.req.query("providerId");
   const sql = providerId
@@ -126,6 +129,8 @@ app.post("/", async (c) => {
 
 // GET /api/three-pl-drivers/:id
 app.get("/:id", async (c) => {
+  const refused = await requireAnyRead(c, DRIVERS_READ);
+  if (refused) return refused;
   const id = c.req.param("id");
   const row = await c.var.DB.prepare(
     "SELECT * FROM three_pl_drivers WHERE id = ?",

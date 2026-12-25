@@ -19,6 +19,7 @@
 // CO) — see PR 3.
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
+import type { Context } from "hono";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
 import type { Env } from "../worker";
 import { onProductionOrder, openOrdersHolding } from "../lib/work-order-tables";
@@ -41,7 +42,8 @@ import {
 } from "./sales-orders/_helpers";
 import { emitAudit, buildAuditStatement } from "../lib/audit";
 import { lineFields } from "../lib/audit-lines";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, requireAnyRead, hasAnyRead, hasPermission } from "../lib/rbac";
+import { CONSIGNMENT_ORDERS_READ, CONSIGNMENT_VALUES_READ, withoutMoney } from "../lib/read-gates";
 import { customerScopeSql } from "../lib/customer-scope";
 import { readIdempotencyKey, withIdempotency } from "../lib/idempotency";
 import { getOrgId, withOrgScope } from "../lib/tenant";
@@ -223,6 +225,10 @@ export type ConsignmentOrderItemRow = {
  *  missing figure — because those lines really did carry no total height. */
 function totalHeightSenOf(it: ConsignmentOrderItemRow): number {
   return Number(it.totalHeightPriceSen ?? it.total_height_price_sen ?? 0) || 0;
+}
+
+async function seesValues(c: Context<Env>): Promise<boolean> {
+  return (await hasAnyRead(c, CONSIGNMENT_VALUES_READ)) || (await hasPermission(c, "product-pricing", "read"));
 }
 
 function rowToCO(row: ConsignmentOrderRow, items: ConsignmentOrderItemRow[]) {
@@ -562,6 +568,8 @@ async function cascadeCOStatusToPOs(
 // /api/sales-orders uses.
 // ---------------------------------------------------------------------------
 app.get("/", async (c) => {
+  const refused = await requireAnyRead(c, CONSIGNMENT_ORDERS_READ);
+  if (refused) return refused;
   const status = c.req.query("status");
   const customerId = c.req.query("customerId");
   const clauses: string[] = [];
@@ -619,7 +627,8 @@ app.get("/", async (c) => {
   const data = orderRows.map((r) =>
     rowToCOList(r, itemsByOrder.get(r.id) ?? []),
   );
-  return c.json({ success: true, data, total: data.length });
+  const shown = (await seesValues(c)) ? data : withoutMoney(data);
+  return c.json({ success: true, data: shown, total: data.length });
 });
 
 // ---------------------------------------------------------------------------
@@ -1062,6 +1071,8 @@ app.post("/", async (c) => {
 // wildcard /:id would otherwise swallow "/stats").
 // ---------------------------------------------------------------------------
 app.get("/stats", async (c) => {
+  const refused = await requirePermission(c, "consignments", "read");
+  if (refused) return refused;
   const orgId = getOrgId(c);
   const scope = await customerScopeSql(c, "customerId");
 
@@ -1152,6 +1163,8 @@ app.get("/stats", async (c) => {
 // went in.
 // ---------------------------------------------------------------------------
 app.get("/status-changes", async (c) => {
+  const refused = await requirePermission(c, "consignments", "read");
+  if (refused) return refused;
   await ensureCoStatusChangesTable(c.var.DB);
   let rows: Array<{
     id: string;
@@ -1226,6 +1239,8 @@ app.get("/status-changes", async (c) => {
 // Registered BEFORE /:id so Hono's trie picks the right handler.
 // ---------------------------------------------------------------------------
 app.get("/:id/edit-eligibility", async (c) => {
+  const refused = await requirePermission(c, "consignments", "read");
+  if (refused) return refused;
   const id = c.req.param("id");
   // Org gate, same as every other by-id read on this router: a foreign order's
   // id must read as "not found", not as an editability verdict. A 404 rather
@@ -1495,6 +1510,8 @@ app.post("/:id/override-edit-lock", async (c) => {
 // GET /api/consignment-orders/:id
 // ---------------------------------------------------------------------------
 app.get("/:id", async (c) => {
+  const refused = await requireAnyRead(c, CONSIGNMENT_ORDERS_READ);
+  if (refused) return refused;
   const id = c.req.param("id");
   // The ORG gate is on the header read, and everything else in this Promise.all
   // is keyed off the same id — so a foreign id fails the header read, the
@@ -1663,7 +1680,7 @@ app.get("/:id", async (c) => {
     }));
   }
 
-  return c.json({
+  const detail = {
     success: true,
     data: rowToCO(row, items.results ?? []),
     lockReason,
@@ -1682,7 +1699,8 @@ app.get("/:id", async (c) => {
       completedDate: p.completedDate ?? null,
       completedBy: completedByMap.get(p.id) ?? null,
     })),
-  });
+  };
+  return c.json((await seesValues(c)) ? detail : withoutMoney(detail));
 });
 
 // ---------------------------------------------------------------------------

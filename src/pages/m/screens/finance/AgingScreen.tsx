@@ -227,6 +227,10 @@ export function AgingScreen({ side, onBack, nav, title }: { side: "debtor" | "cr
       sel={{ v: company, on: (v) => { setCompany(v); setOpen(null); }, aria: "Company", opts: companies.map((o) => ({ v: o.value, l: o.value ? o.label : "All companies" })) }} />
   );
 
+  // Who owes comes first; the control checks move up only when they disagree.
+  const drifted = checks.some((t) => t.rail || String(t.s ?? "").startsWith("Drift"));
+  const checksCard = <FinCard title={cred ? "Creditor checks" : "Debtor checks"} icon={ShieldCheck} sub="Control account vs aging" tiles={checks} test="aging-checks" />;
+
   return (
     <FinScreen title={title ?? (cred ? "Creditor Aging" : "Debtor Aging")} onBack={onBack}>
       {nav}
@@ -246,7 +250,7 @@ export function AgingScreen({ side, onBack, nav, title }: { side: "debtor" | "cr
             stack={widths.map((w, i) => ({ w, c: AGE_COLOURS[i] }))}
             tiles={AGING_BUCKETS.map((b, i) => ({ k: b.label, v: rm(totals.buckets[b.key]), dot: AGE_COLOURS[i] }))}
           />
-          <FinCard title={cred ? "Creditor checks" : "Debtor checks"} icon={ShieldCheck} sub="Control account vs aging" tiles={checks} test="aging-checks" />
+          {drifted ? checksCard : null}
           <FinChips opts={types.map((t) => ({ k: t.k, l: t.l, n: count(t.k) }))} cur={show} set={(k) => { setShow(k); setOpen(null); }} />
           <FinLabel l={`${list.length} ${list.length === 1 ? "PARTY" : "PARTIES"}`} r={`${rm(sumOf(list))} subtotal`} />
           {list.length === 0 ? (
@@ -299,6 +303,7 @@ export function AgingScreen({ side, onBack, nav, title }: { side: "debtor" | "cr
               </>
             )}
           />
+          {drifted ? null : checksCard}
         </>
       )}
     </FinScreen>

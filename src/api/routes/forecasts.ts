@@ -54,6 +54,8 @@ function genId(): string {
 
 // GET /api/forecasts?productId=xxx&period=2026-05
 app.get("/", async (c) => {
+  const denied = await requirePermission(c, "forecasts", "read");
+  if (denied) return denied;
   const productId = c.req.query("productId");
   const period = c.req.query("period");
 

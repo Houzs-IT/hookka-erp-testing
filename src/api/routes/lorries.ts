@@ -6,7 +6,8 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requireAnyRead, requirePermission } from "../lib/rbac";
+import { DRIVERS_READ } from "../lib/read-gates";
 import { getOrgId } from "../lib/tenant";
 
 const app = new Hono<Env>();
@@ -48,6 +49,8 @@ const ALLOWED_STATUS = ["AVAILABLE", "IN_USE", "MAINTENANCE"] as const;
 
 // GET /api/lorries
 app.get("/", async (c) => {
+  const denied = await requireAnyRead(c, DRIVERS_READ);
+  if (denied) return denied;
   const orgId = getOrgId(c);
   const res = await c.var.DB.prepare(
     "SELECT * FROM lorries WHERE orgId = ? ORDER BY name",
@@ -163,6 +166,8 @@ app.put("/", async (c) => {
 
 // GET /api/lorries/:id
 app.get("/:id", async (c) => {
+  const denied = await requireAnyRead(c, DRIVERS_READ);
+  if (denied) return denied;
   const id = c.req.param("id");
   const row = await c.var.DB.prepare("SELECT * FROM lorries WHERE id = ?")
     .bind(id)

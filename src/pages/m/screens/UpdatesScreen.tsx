@@ -50,7 +50,6 @@ import {
   DollarSign,
   Factory,
   Megaphone,
-  Monitor,
   Package,
   Search,
   SearchX,
@@ -68,7 +67,7 @@ import { MobileHeader, SegmentedSwitch } from "../components";
 import { M, M_ACCENT, SEMANTIC, titleCaseStatus } from "../theme";
 import { useNotificationFeed, type NotificationFeed } from "../lib/use-notification-feed";
 import { useResponsiveLayout } from "../lib/responsive-layout";
-import { groupNotifications, relativeTime, toMobilePath } from "../lib/notification-links";
+import { groupNotifications, relativeTime, noticeTarget } from "../lib/notification-links";
 import {
   CATEGORY_OPTIONS,
   DEFAULT_FILTERS,
@@ -452,7 +451,7 @@ function NotificationsView({
   // link, or expand the card when there is none.
   const open = (n: Notification) => {
     if (isUnread(n)) void feed.markRead([n.id]).then(onMarkResult);
-    const target = toMobilePath(n.link);
+    const target = noticeTarget(n.link);
     if (target) {
       navigate(target);
       return;
@@ -837,7 +836,7 @@ function NotificationsView({
 function NotificationCard({ n, expanded, onOpen }: { n: Notification; expanded: boolean; onOpen: () => void }) {
   const unread = isUnread(n);
   const Icon = TYPE_ICON[n.type] ?? Bell;
-  const navigable = toMobilePath(n.link) != null;
+  const navigable = noticeTarget(n.link) != null;
   const severity = SEVERITY[n.severity];
   const phone = useResponsiveLayout().mode === "phone";
   const card = phone ? CARD_PHONE : CARD_TABLET;
@@ -969,29 +968,6 @@ function NotificationCard({ n, expanded, onOpen }: { n: Notification; expanded: 
           >
             {n.message}
           </div>
-        ) : null}
-
-        {expanded && n.link && !navigable ? (
-          phone ? (
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 6,
-                fontSize: 11.5,
-                color: M.body,
-                marginTop: 8,
-                padding: "7px 10px",
-                backgroundColor: M.paper,
-                borderRadius: 9,
-              }}
-            >
-              <Monitor size={13} strokeWidth={1.9} color={M.taupe} aria-hidden style={{ flex: "none" }} />
-              Open the desktop app for more detail.
-            </div>
-          ) : (
-            <div style={{ fontSize: 11.5, color: M.faint, marginTop: 6 }}>Open the desktop app for more detail.</div>
-          )
         ) : null}
 
         <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: card.metaTop, fontSize: 11, color: card.metaColor, minWidth: 0 }}>

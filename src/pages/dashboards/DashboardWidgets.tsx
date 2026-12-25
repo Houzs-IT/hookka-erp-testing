@@ -209,7 +209,7 @@ export function OrderPipelineCard({ period }: { period: Period }) {
     >
       <div className="mb-3 grid grid-cols-2 gap-3">
         <Stat
-          label="Pending Delivery · live"
+          label="Made, Not Yet Delivered · live"
           value={pend && doStats ? fmtRM2(pendingDeliveryTotalSen(pend, doStats)) : pendR.loading || doR.loading ? "…" : "—"}
           sub={pend && doStats ? "made / on DO, not yet delivered" : pendR.loading || doR.loading ? "loading" : "couldn't load — not shown as zero"}
         />
@@ -359,7 +359,7 @@ export function OverviewKpiRow({ period }: { period: Period }) {
     <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
       {tile(`Sales · ${label}`, val(ov ? ov.salesThisMonthSen ?? 0 : null, ovR.loading), "confirmed SOs, by SO date", CHART_INK)}
       {tile(`Invoices · ${label}`, val(ov ? ov.invoicesThisMonthSen ?? 0 : null, ovR.loading), "by invoice date, excl. cancelled", CHART_GOLD)}
-      {tile("Pending Delivery · live", val(pend && doStats ? pendingDeliveryTotalSen(pend, doStats) : null, pendR.loading || doR.loading), "made / on DO, not yet delivered", GREEN)}
+      {tile("Made, Not Yet Delivered · live", val(pend && doStats ? pendingDeliveryTotalSen(pend, doStats) : null, pendR.loading || doR.loading), "made / on DO, not yet delivered", GREEN)}
       {tile("Outstanding · live", val(so ? so.outstandingItemsSen ?? 0 : null, soR.loading), "confirmed, not yet delivered", "#1F1D1B")}
     </div>
   );

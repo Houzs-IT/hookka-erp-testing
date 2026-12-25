@@ -33,6 +33,7 @@
 // ---------------------------------------------------------------------------
 import type { Env } from "../worker";
 import { ensureProductionOrderPriceColumns, PRODUCTION_ORDER_PRICE_JOINS_SQL, PRODUCTION_ORDER_UNIT_PRICE_SQL } from "./production-revenue";
+import { REVENUE_STATUS_SQL } from "./invoice-status-sets";
 
 type Db = Env["Variables"]["DB"];
 
@@ -386,7 +387,7 @@ export async function loadSoLines(db: Db, orgId: string, from: string, to: strin
   return toLines(res.results ?? []);
 }
 
-/** Invoice lines for invoices dated in [from, to], excluding CANCELLED — the Revenue chart's Invoices filter. */
+/** Invoice lines for invoices dated in [from, to], billed only (no draft or cancelled) — the Revenue chart's Invoices filter. */
 export async function loadInvoiceLines(db: Db, orgId: string, from: string, to: string): Promise<DocLine[]> {
   const res = await db
     .prepare(
@@ -397,7 +398,7 @@ export async function loadInvoiceLines(db: Db, orgId: string, from: string, to: 
               ii.totalSen AS "lineSen"
          FROM invoices inv
          LEFT JOIN invoice_items ii ON ii.invoiceId = inv.id
-        WHERE inv.orgId = ? AND inv.status != 'CANCELLED' AND inv.invoiceDate IS NOT NULL
+        WHERE inv.orgId = ? AND inv.status IN (${REVENUE_STATUS_SQL}) AND inv.invoiceDate IS NOT NULL
           AND substr(inv.invoiceDate::text, 1, 10) >= ?
           AND substr(inv.invoiceDate::text, 1, 10) <= ?`,
     )

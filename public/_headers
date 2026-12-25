@@ -22,10 +22,20 @@
 # below re-declares Cache-Control for fingerprinted assets (it must FIRST drop
 # the inherited value with `! Cache-Control` — Pages appends, it does not
 # replace; see the note on that rule).
+#
+# Browser headers. The API's middleware sets these on /api/* only; Pages serves
+# the app shell and assets as static files, so they are repeated here.
+# The content policy is REPORT-ONLY: nothing is blocked by it.
 /*
   Cache-Control: no-cache, no-store, must-revalidate
   Pragma: no-cache
   Expires: 0
+  X-Frame-Options: DENY
+  X-Content-Type-Options: nosniff
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(self), microphone=(), geolocation=(self), payment=(), usb=()
+  Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://*.sentry.io; worker-src 'self' blob:; frame-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'
 
 # Hashed assets (Vite fingerprints every chunk + stylesheet) — safe to cache
 # forever. `immutable` tells the browser it won't change, skip conditional

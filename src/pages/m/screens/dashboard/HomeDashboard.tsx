@@ -7,6 +7,7 @@
 // URL: /m?view=<sales|operations|people|service|finance|ocr>&mode&month&from&to&lbl&day
 // (period scheme = the desktop's, so a phone link and a desktop link agree).
 // Old /m/dashboard[/:tab] links are redirected here by LegacyDashboardRedirect.
+import { FullPageButton } from "../../components/FullPageButton";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
@@ -508,9 +509,10 @@ function ProblemSheet({ tile, onClose, onOpen, isNavAllowed }: { tile: Tile; onC
         <div style={{ fontSize: 13, color: M.ink, lineHeight: 1.5, marginTop: 6 }}>
           {blockedRoute
             ? `Your role can't open ${d.where} on mobile, so the list behind this number is not available here.`
-            : `The detailed ${d.where.toLowerCase()} list is part of the desktop dashboard and is not on mobile yet. The Employees list shows people, not today’s attendance or efficiency.`}
+            : `The detailed ${d.where.toLowerCase()} list is on the full dashboard. The Employees list shows people, not today’s attendance or efficiency.`}
         </div>
       </SheetCard>
+      {!blockedRoute ? <FullPageButton to="/dashboard-experimental" label="Open the full dashboard" /> : null}
       {!blockedRoute && canEmployees ? (
         <button type="button" onClick={() => onOpen("/m/employees")} style={{ marginTop: 12, width: "100%", height: 44, border: "none", borderRadius: 12, backgroundColor: M.taupe, color: M.paper, fontFamily: "inherit", fontSize: 14, fontWeight: 700, cursor: "pointer" }}>Open Employees</button>
       ) : null}
@@ -530,7 +532,8 @@ function ComingSoon({ view, onSales }: { view: DashView; onSales: (() => void) |
         <span aria-hidden="true" style={{ width: 52, height: 52, borderRadius: 16, backgroundColor: M.divider, display: "flex", alignItems: "center", justifyContent: "center", color: M.taupe }}><Icon size={24} strokeWidth={1.75} /></span>
         <span style={{ height: 22, display: "inline-flex", alignItems: "center", gap: 5, padding: "0 10px", borderRadius: 999, backgroundColor: M.divider, color: M.taupe, fontSize: 11, fontWeight: 700, letterSpacing: 0.4 }}><Hourglass size={12} strokeWidth={2} aria-hidden="true" />COMING SOON</span>
         <div style={{ fontSize: 15, fontWeight: 700, color: M.raisin }}>{meta.label} dashboard</div>
-        <div style={{ fontSize: 13, lineHeight: 1.5, color: M.ink, maxWidth: 280 }}>The mobile {meta.label} dashboard is being designed. Your access is unchanged, and the desktop dashboard has it today.</div>
+        <div style={{ fontSize: 13, lineHeight: 1.5, color: M.ink, maxWidth: 280 }}>The mobile {meta.label} dashboard is being designed. Your access is unchanged, and the full dashboard has it today.</div>
+        <FullPageButton to="/dashboard-experimental" label="Open the full dashboard" />
         {onSales ? <button type="button" onClick={onSales} style={{ marginTop: 6, height: 40, padding: "0 18px", border: "none", borderRadius: 999, backgroundColor: M.taupe, color: M.paper, fontFamily: "inherit", fontSize: 13.5, fontWeight: 700, cursor: "pointer" }}>Back to Sales</button> : null}
       </div>
     </div>

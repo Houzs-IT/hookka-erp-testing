@@ -72,9 +72,9 @@ Owns the shop floor: a **dept-tabbed WIP board** (one production_order per confi
 | Symbol / section | file:line | Role |
 |---|---|---|
 | `ProductionPage` | `src/pages/production/index.tsx:702` | WIP board; every column/row branches on `activeTab` |
-| `filteredOrders` (memo) | `src/pages/production/index.tsx:3033` | Dept-narrow + overdue-set grid filter |
-| `loadFgStickers` / `packingStickerUrl` | `src/pages/production/index.tsx:5301 / 5288` | Packing sticker set (pillow carton = one box per order, owner 2026-11-20; immediate paint → /p/ token upgrade). Builder + QR URL shared with the AI connector: `src/lib/fg-stickers.ts` |
-| `handlePrintFibreStickers` / `loadPackingHeadersForFibre` | `src/pages/production/index.tsx:5197 / 5172` | Fibre tab Print All (HK-0159): 100×150 Fibre sticker, top half = the packing-sticker data for the PO (sofa SO siblings loaded for the WIP line), bottom = Fibre job-card QR + component + n/N within the SO. Layout `components/FibreStickerPage.tsx`, logic `fibre-sticker-set.ts`. Creates FG units at print time via `fetchFgStickersForOrders`, like Foam's packing pre-print |
+| `filteredOrders` (memo) | `src/pages/production/index.tsx:3041` | Dept-narrow + overdue-set grid filter |
+| `loadFgStickers` / `packingStickerUrl` | `src/pages/production/index.tsx:5323 / 5288` | Packing sticker set (pillow carton = one box per order, owner 2026-11-20; immediate paint → /p/ token upgrade). Builder + QR URL shared with the AI connector: `src/lib/fg-stickers.ts` |
+| `handlePrintFibreStickers` / `loadPackingHeadersForFibre` | `src/pages/production/index.tsx:5205 / 5172` | Fibre tab Print All (HK-0159): 100×150 Fibre sticker, top half = the packing-sticker data for the PO (sofa SO siblings loaded for the WIP line), bottom = Fibre job-card QR + component + n/N within the SO. Layout `components/FibreStickerPage.tsx`, logic `fibre-sticker-set.ts`. Creates FG units at print time via `fetchFgStickersForOrders`, like Foam's packing pre-print |
 | `BOMManagementPage` | `src/pages/bom.tsx:5664` | BOM page shell (tabs, list) |
 | `EditBOMDialog` / `MasterTemplatesDialog` | `src/pages/bom.tsx:2638 / 3544` | L1+WIP editor / master variants |
 | `RawMaterialSelect` / `MaterialScalingEditor` | `src/components/bom/material-editor.tsx` | BOM material picker + scaling editor, shared with the product costing editor (`src/pages/products/costing-editor.tsx`); pure helpers in `src/lib/bom-material.ts` |
@@ -89,7 +89,7 @@ Owns the shop floor: a **dept-tabbed WIP board** (one production_order per confi
 | `gateFanOutSequence` / `GET /sequence-unlocks` | `production-orders.ts:2663 / 496` | Fan-out scan gate (thin wrapper, passes the worker) / weekly unlock report |
 | `applyPoUpdates` | `src/api/routes/production-orders/_helpers.ts` | every PUT / PATCH / bulk-patch save, any number of rows; one order's patches apply in order (the remedy completes upstream first) |
 | `validateUnlockReason` / `UNLOCK_REASON_OPTIONS` | `src/api/lib/sequence-unlock-reasons.ts` | Server validation + the shared reason vocabulary (desktop + phone) |
-| `requireAdmin` | `src/api/lib/rbac.ts:368` | SUPER_ADMIN / ADMIN only — the nine bulk status writers in `import-completion/*` |
+| `requireAdmin` | `src/api/lib/rbac.ts:400` | SUPER_ADMIN / ADMIN only — the nine bulk status writers in `import-completion/*` |
 | `fetchFilteredPOs` | `production-orders/_helpers.ts:2045` | Board list query |
 | `ensurePendingMigrations` | `production-orders/_helpers.ts:139` | Runtime column self-apply |
 | `app.post("/:id/scan-complete[-dept/-shared]")` | `production-orders.ts:1862 / 2460 / 2787` | Dept scan complete (3 dept/auth variants) |
@@ -127,3 +127,7 @@ Owns the shop floor: a **dept-tabbed WIP board** (one production_order per confi
 
 ## Related modules
 [[sales]] [[inventory]] [[procurement]] [[delivery]] [[accounting]] [[planning]]
+
+## Department pages on a phone
+
+`src/pages/production/dept-phone.tsx` (rules in `dept-phone-rows.ts`) replaces the sheet. Tiles: Late, Due today, On hold, All, Done (newest first, newest orders only; older ones by number search, which asks the server as the sheet's search does). "Mark as done" keeps a date already written. "Undo done" gives back the status the card had before: remembered on the screen, else read from `GET /api/job-cards/:id/events`. As on the computer, clearing the date also clears the card's piece scans. Rack (Packing) and due date are under "Show all details"; stickers are under "More".

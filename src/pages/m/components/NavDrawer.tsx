@@ -21,7 +21,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Bell, KeyRound, LogOut, Moon, Search, Sun, X } from "lucide-react";
 import { M } from "../theme";
-import { visibleModuleGroups, withMenuBadges, withRoleGates, type ModuleGroup } from "../nav";
+import { isCurrentRow, visibleModuleGroups, withMenuBadges, withRoleGates, type ModuleGroup } from "../nav";
 import { useMenuBadges } from "../lib/use-menu-badges";
 import { unreadBadgeText, useUnreadNotificationCount } from "../lib/use-unread-count";
 import { NAV_DRAWER_ID } from "../lib/nav-drawer";
@@ -66,7 +66,7 @@ type Props = {
 export function NavDrawer({ open, onClose }: Props) {
   const navigate = useNavigate();
   const signOut = useSignOut();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const { isNavAllowed, role } = usePermissions();
   const unread = useUnreadNotificationCount();
   const panelRef = useRef<HTMLDivElement>(null);
@@ -320,10 +320,10 @@ export function NavDrawer({ open, onClose }: Props) {
           {/* P13-7: the one way into notifications from any screen (before, only the Dashboard bell). */}
           {/* P13-7: the way into notifications from any screen (before, only the Dashboard bell), drawn by the same row as the modules. */}
           {"notifications".includes(query.trim().toLowerCase()) ? (
-            <DrawerModuleList groups={[notificationsGroup(unread)]} onSelect={go} currentPath={pathname} />
+            <DrawerModuleList groups={[notificationsGroup(unread)]} onSelect={go} currentPath={`${pathname}${search}`} />
           ) : null}
           {groups.length > 0 ? (
-            <DrawerModuleList groups={groups} onSelect={go} currentPath={pathname} />
+            <DrawerModuleList groups={groups} onSelect={go} currentPath={`${pathname}${search}`} />
           ) : (
             <div
               role="status"
@@ -589,7 +589,7 @@ function DrawerModuleList({ groups, onSelect, currentPath }: ModuleListProps) {
             {group.items.map((item, idx) => {
               const Icon = item.icon;
               const current =
-                currentPath === item.path || currentPath.startsWith(`${item.path}/`);
+                isCurrentRow(item.path, currentPath);
               return (
                 <button
                   key={`${item.path}-${item.label}`}

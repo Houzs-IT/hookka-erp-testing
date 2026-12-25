@@ -146,8 +146,8 @@ function itemVM(it: RawRow, i: number): LineItemVM {
  * Customization chips from a sales/delivery/invoice line — mirrors the desktop
  * "Customization" column (src/pages/sales/detail.tsx): Gap N" / Divan N" /
  * Leg N" / special order (underscores → spaces) + free-text custom specials.
- * Tones match the desktop chip colours (gap=info, divan=plum, leg=warning,
- * special=danger).
+ * Tones match the desktop chip colours (gap=info, divan=plum, leg and
+ * special=neutral).
  */
 function customizationChips(it: RawRow): LineItemVM["chips"] {
   const chips: NonNullable<LineItemVM["chips"]> = [];
@@ -156,9 +156,9 @@ function customizationChips(it: RawRow): LineItemVM["chips"] {
   const leg = num(it, "legHeightInches");
   if (gap > 0) chips.push({ text: `Gap ${gap}"`, tone: "info" });
   if (divan > 0) chips.push({ text: `Divan ${divan}"`, tone: "plum" });
-  if (leg > 0) chips.push({ text: `Leg ${leg}"`, tone: "warning" });
+  if (leg > 0) chips.push({ text: `Leg ${leg}"`, tone: "neutral" });
   const special = str(it, "specialOrder");
-  if (special) chips.push({ text: specialWords(special), tone: "danger" });
+  if (special) chips.push({ text: specialWords(special), tone: "neutral" });
   // Free-text custom specials (parsed array of { description }). See SO 0074.
   const cs = it.customSpecials;
   if (Array.isArray(cs)) {
@@ -1529,7 +1529,6 @@ const productionDetail: DetailConfig = {
       id: str(jc, "id") || String(i),
       title: str(jc, "departmentName", "departmentCode") ? deptLabel(str(jc, "departmentName", "departmentCode")) : "Department",
       subLine: statusLabel("jobcard", str(jc, "status")) || undefined,
-      meta1: { label: "Progress", value: `${num(jc, "progress")}%` },
     }));
   },
   relatedDocs: (d) => {

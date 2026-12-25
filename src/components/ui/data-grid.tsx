@@ -7,6 +7,7 @@
 // type guards at every lookup with no real safety gain.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+import { onPhonePage } from "@/lib/phone-page";
 import { humanizeError } from "@/lib/humanize-error";
 import React, {
   useState,
@@ -2004,6 +2005,8 @@ const EMPTY_SEARCH_KEYS: string[] = [];
 // across renders (a fresh `new Set()` would bust the filteredData useMemo).
 const EMPTY_FORCE_SHOW: ReadonlySet<string> = new Set();
 
+const PHONE_ROWS = 50;
+
 export function DataGrid<T extends Record<string, any>>({
   columns,
   data,
@@ -3110,11 +3113,17 @@ export function DataGrid<T extends Record<string, any>>({
     () => (pageBy ? pageByGroup(sortedData, pageBy, pageSize, pageNo) : null),
     [pageBy, sortedData, pageSize, pageNo],
   );
+  // On a phone every row is a card: the first 50 are drawn, then 50 more at a time.
+  const [phone] = useState(onPhonePage);
+  const [phoneShown, setPhoneShown] = useState(PHONE_ROWS);
+  const [phoneMore, setPhoneMore] = useState(false);
   const displayedData = useMemo(() => {
-    if (paged) return paged.rows;
-    if (!rowCapActive) return sortedData;
+    const all = paged ? paged.rows : sortedData;
+    if (phone) return all.slice(0, phoneShown);
+    if (paged || !rowCapActive) return all;
     return sortedData.slice(0, defaultRowCap!);
-  }, [paged, sortedData, rowCapActive, defaultRowCap]);
+  }, [paged, sortedData, rowCapActive, defaultRowCap, phone, phoneShown]);
+  const phoneLeft = phone ? (paged ? paged.rows : sortedData).length - displayedData.length : 0;
   // What the header select-all ticks: the page when paging, else every match.
   const selectAllRows = paged ? paged.rows : sortedData;
 
@@ -3128,7 +3137,7 @@ export function DataGrid<T extends Record<string, any>>({
   // An open row-detail panel is taller than ROW_HEIGHT_PX, so windowing is
   // off while one is shown (the windowed body's arithmetic assumes fixed rows).
   const detailOpen = !!renderRowDetail && expandedRowKey != null;
-  const windowing = virtualize && !detailOpen;
+  const windowing = virtualize && !detailOpen && !onPhonePage();
   const virtualizationActive = windowing && !groupOn;
   // Review G8: a grouped grid keeps windowing. Its body (group headers, rows,
   // subtotals) is flattened in render order and the virtualizer windows that
@@ -3637,7 +3646,7 @@ export function DataGrid<T extends Record<string, any>>({
         {toolbarStart}
         {toolbarStart && <div className="flex-1" />}
         {/* Search — h-9 / text-sm for finger-target on iPad Safari */}
-        <div className="relative flex-1 min-w-[180px] max-w-[280px] max-md:max-w-full">
+        <div data-grid-search className="relative flex-1 min-w-[180px] max-w-[280px] max-md:max-w-full">
           <svg className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[#999]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
             <circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" />
           </svg>
@@ -3657,6 +3666,45 @@ export function DataGrid<T extends Record<string, any>>({
             </button>
           )}
         </div>
+
+        {/* A phone has no headings to press: one "Sort by", and the rest behind "More". */}
+        {phone && (
+          <>
+            <select
+              aria-label="Sort by"
+              value={sortKey ?? ""}
+              onChange={(e) => { setSortKey(e.target.value || null); setSortDir("asc"); }}
+              className="min-w-[160px] flex-1 rounded border border-[#DDD] bg-white h-11 px-2 text-[#333]"
+            >
+              <option value="">Sort by</option>
+              {visibleColumns.filter((c) => c.sortable !== false && c.label).map((c) => (
+                <option key={c.key} value={c.key}>Sort by {c.label}</option>
+              ))}
+            </select>
+            {sortKey && (
+              <button type="button" className="h-11 rounded border border-[#DDD] bg-white px-3 text-sm font-medium text-[#333]" onClick={() => setSortDir((d) => (d === "asc" ? "desc" : "asc"))}>
+                {sortDir === "asc" ? "Up ↑" : "Down ↓"}
+              </button>
+            )}
+            {/* The headings' filter funnels, which a phone does not show. */}
+            {visibleColumns.some((c) => !c.noFilter && c.label) && (
+              <select
+                aria-label="Filter by"
+                value=""
+                onChange={(e) => setFilterDropdown({ key: e.target.value, rect: { left: 8, top: e.currentTarget.getBoundingClientRect().bottom + 4 } })}
+                className="min-w-[120px] flex-1 rounded border border-[#DDD] bg-white h-11 px-2 text-[#333]"
+              >
+                <option value="">Filter by</option>
+                {visibleColumns.filter((c) => !c.noFilter && c.label).map((c) => (
+                  <option key={c.key} value={c.key}>{columnFilters[c.key] || columnValueFilters[c.key] ? `${c.label} (filtered)` : c.label}</option>
+                ))}
+              </select>
+            )}
+            <button type="button" aria-expanded={phoneMore} className="h-11 rounded border border-[#DDD] bg-white px-3 text-sm font-medium text-[#333]" onClick={() => setPhoneMore((v) => !v)}>
+              More
+            </button>
+          </>
+        )}
 
         {toolbarSecondRow && (
           <>
@@ -3692,7 +3740,7 @@ export function DataGrid<T extends Record<string, any>>({
           </span>
         )}
         {/* Group toggle + filter (only when groupBy prop is set) */}
-        {groupBy && !userGroupCol && (
+        {groupBy && !userGroupCol && (!phone || phoneMore) && (
           <div className="relative flex items-center gap-1">
             <button
               className={cn(
@@ -3765,7 +3813,7 @@ export function DataGrid<T extends Record<string, any>>({
         )}
 
         {/* Saved Views */}
-        {viewStorageKey && (
+        {viewStorageKey && (!phone || phoneMore) && (
           <div className="relative" ref={viewsDropdownRef}>
             <button
               className={cn(
@@ -3862,7 +3910,7 @@ export function DataGrid<T extends Record<string, any>>({
             filtered+sorted rows. Opt-in per page via the `exportName` prop.
             A grid with the finance v2 header menu exports from there instead
             (Export to Excel / PDF / Print), so its toolbar stays uncluttered. */}
-        {exportName && !headerMenuProp && (
+        {exportName && !headerMenuProp && (!phone || phoneMore) && (
           <div className="relative">
             <button
               className={cn(
@@ -3949,7 +3997,7 @@ export function DataGrid<T extends Record<string, any>>({
         )}
 
         {/* Column customizer */}
-        <div className="relative">
+        {(!phone || phoneMore) && <div className="relative">
           <button
             className={cn(
               "flex items-center gap-1 rounded border h-9 px-3 text-sm font-medium transition-colors",
@@ -3983,7 +4031,7 @@ export function DataGrid<T extends Record<string, any>>({
               ) : undefined}
             />
           )}
-        </div>
+        </div>}
 
         {/* Row count */}
         {!hideToolbarCount && (
@@ -4726,6 +4774,11 @@ export function DataGrid<T extends Record<string, any>>({
       </div>
 
       {/* Status bar */}
+      {phoneLeft > 0 && (
+        <button type="button" className="my-2 block min-h-11 w-full rounded-lg border border-[#D8D2CB] bg-white text-sm font-semibold text-[#374151]" onClick={() => setPhoneShown((n) => n + PHONE_ROWS)}>
+          Show {Math.min(PHONE_ROWS, phoneLeft)} more
+        </button>
+      )}
       <div className="flex items-center justify-between border border-t-0 border-[#E2DDD8] bg-[#F0ECE9] px-3 py-1 rounded-b text-[10px] text-[#777]">
         <span className="flex items-center gap-2">
           <span>
@@ -4777,7 +4830,7 @@ export function DataGrid<T extends Record<string, any>>({
           )}
           {/* Row cap pill — filter / sort / search still act on the full
               sortedData; this only toggles how many rows are painted. */}
-          {rowCapActive && (
+          {!phone && rowCapActive && (
             <button
               type="button"
               onClick={() => setShowAll(true)}

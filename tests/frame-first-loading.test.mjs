@@ -40,7 +40,7 @@ test("Purchase Orders draws its frame while loading, with dashes for the figures
 test("Dashboard names its tiles while the figures load", () => {
   const src = read("src/pages/dashboard-b/index.tsx");
   assert.doesNotMatch(src, /SkeletonDashboard/);
-  assert.match(src, /const KPI_NAMES = \["Sales", "Invoices", "Pending Delivery", "Outstanding"\]/);
+  assert.match(src, /const KPI_NAMES = \["Sales", "Invoices", "Made, Not Yet Delivered", "Outstanding"\]/);
   assert.match(src, /KPI_NAMES\.map/);
 });
 

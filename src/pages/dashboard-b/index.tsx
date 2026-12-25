@@ -721,7 +721,7 @@ export type CommandCenterSection =
   | "kpis" | "dailyReport" | "revenue" | "plantLoad" | "deptRevenue" | "pipeline" | "efficiency"
   | "customers" | "topSellers" | "fabric" | "deptBacklog" | "purchasing" | "ocr";
 
-const KPI_NAMES = ["Sales", "Invoices", "Pending Delivery", "Outstanding"];
+const KPI_NAMES = ["Sales", "Invoices", "Made, Not Yet Delivered", "Outstanding"];
 const SECTION_TITLES: Record<Exclude<CommandCenterSection, "kpis">, string> = {
   dailyReport: "Daily Report", revenue: "Revenue", plantLoad: "Plant Load", deptRevenue: "Department Revenue",
   pipeline: "Order Pipeline", efficiency: "Worker Efficiency", customers: "Sales by Customer & Month",
@@ -1351,7 +1351,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
             so it folds the live dispatch-chain money for every selected period.
             Owner 2026-06-12. */}
         <KTile
-          label="Pending Delivery"
+          label="Made, Not Yet Delivered"
           value={rm(
             pendingDeliveryValueSen +
               dispatchChain.pendingDispatchSen +
@@ -1364,7 +1364,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
           // a dash until it is here too, not a part-total (review pass 2 C1-11).
           loading={pendingL || (doStatsL && !doStatsRaw)}
           tag="live"
-          onClick={() => setDrill({ title: "Pending Delivery — by stage", subtitle: "Live: everything made but not yet delivered", node: <PendingDeliveryDrill pendingSen={pendingDeliveryValueSen} dispatchSen={dispatchChain.pendingDispatchSen} transitSen={dispatchChain.inTransitSen} /> })}
+          onClick={() => setDrill({ title: "Made, Not Yet Delivered — by stage", subtitle: "Live: everything made but not yet delivered", node: <PendingDeliveryDrill pendingSen={pendingDeliveryValueSen} dispatchSen={dispatchChain.pendingDispatchSen} transitSen={dispatchChain.inTransitSen} /> })}
         />
         <KTile
           label="Outstanding"

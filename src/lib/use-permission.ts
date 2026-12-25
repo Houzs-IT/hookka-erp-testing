@@ -25,6 +25,7 @@
 // ---------------------------------------------------------------------------
 import { useEffect } from "react";
 import { useCachedJson, cachedFetchJson } from "./cached-fetch";
+import { navAllowed } from "./nav-allowed";
 
 export type PermissionMap = ReadonlySet<string>;
 
@@ -169,11 +170,7 @@ export function usePermissions(): UsePermissionsResult {
      * empty on every page load reads as broken, and the API refuses anything
      * the user should not reach anyway.
      */
-    isNavAllowed: (href: string) => {
-      if (!navHidden.length) return true;
-      const path = (href || "").split("?")[0];
-      return !navHidden.some((p) => path === p || path.startsWith(`${p}/`));
-    },
+    isNavAllowed: (href: string) => navAllowed(navHidden, href),
   };
 }
 

@@ -79,6 +79,7 @@ import "./theme-vars.css";
 import "./touch-targets.css";
 import { HighlightFromUrl } from "@/components/HighlightFromUrl";
 import { RouteGuard } from "./components/RouteGuard";
+import { FullPageFrame } from "./components/FullPageFrame";
 
 // The Home dashboard (Home v10) is code-split; its Sales view draws the charts.
 const HomeDashboard = lazy(() =>
@@ -407,7 +408,9 @@ function isSplitDetailPath(pathname: string): boolean {
   return !!cfg && !!(CUSTOM_L2[slug] || cfg.detail);
 }
 
-export default function MobileLayout() {
+/** `page` is a full computer page to show inside this frame (layouts/DashboardLayout): the header with Back and the
+ *  page name, the same bottom tabs, menu and messages, and the page itself instead of the /m screens. */
+export default function MobileLayout({ page }: { page?: ReactNode } = {}) {
   // Kick off background preload of high-traffic endpoints on mount — every
   // subsequent module list navigation paints from cache, not network. Runs
   // once per shell mount (the shell stays mounted for the whole /m session).
@@ -561,12 +564,14 @@ export default function MobileLayout() {
               ? aboveTabBar(22)
               : "calc(24px + env(safe-area-inset-bottom))",
             position: "relative",
-            overflowX: "hidden",
+            // "clip" leaves the sticky header working over a long full page.
+            overflowX: page ? "clip" : "hidden",
           }}
         >
           <HighlightFromUrl />
           <UpdatingHint />
           <LoadNotice />
+          {page ? <FullPageFrame>{page}</FullPageFrame> : (
           <RouteGuard>
           <Routes>
           {/* The daily-target dialog belongs to Home only (Phase 12 D12-1): a shared deep link opens the page it names. */}
@@ -663,6 +668,7 @@ export default function MobileLayout() {
           <Route path="*" element={<NotFoundScreen />} />
           </Routes>
           </RouteGuard>
+          )}
         </div>
         {layout.hasBottomNavigation ? <BottomTabBar /> : null}
         {phone ? <NavDrawer open={drawerOpen} onClose={closeDrawer} /> : null}

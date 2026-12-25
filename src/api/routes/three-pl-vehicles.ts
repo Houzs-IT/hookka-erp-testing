@@ -16,7 +16,8 @@
 import { Hono } from "hono";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, requireAnyRead, hasAnyRead } from "../lib/rbac";
+import { DRIVERS_READ, TRIP_RATES_READ, withoutMoney } from "../lib/read-gates";
 import { normalizePlate, findPlateCollisions } from "../../lib/plate-no";
 import { getOrgId } from "../lib/tenant";
 
@@ -185,6 +186,8 @@ app.get("/collisions", async (c) => {
 });
 
 app.get("/", async (c) => {
+  const refused = await requireAnyRead(c, DRIVERS_READ);
+  if (refused) return refused;
   await ensurePendingMigrations(c.var.DB);
   const orgId = getOrgId(c);
   const providerId = c.req.query("providerId");
@@ -196,7 +199,8 @@ app.get("/", async (c) => {
     : c.var.DB.prepare(sql).bind(orgId);
   const res = await stmt.all<VehicleRow>();
   const data = (res.results ?? []).map(rowToVehicle);
-  return c.json({ success: true, data, total: data.length });
+  const shown = (await hasAnyRead(c, TRIP_RATES_READ)) ? data : withoutMoney(data);
+  return c.json({ success: true, data: shown, total: data.length });
 });
 
 // POST /api/three-pl-vehicles
@@ -295,6 +299,8 @@ app.post("/", async (c) => {
 
 // GET /api/three-pl-vehicles/:id
 app.get("/:id", async (c) => {
+  const refused = await requireAnyRead(c, DRIVERS_READ);
+  if (refused) return refused;
   await ensurePendingMigrations(c.var.DB);
   const id = c.req.param("id");
   const row = await c.var.DB.prepare(
@@ -305,7 +311,8 @@ app.get("/:id", async (c) => {
   if (!row) {
     return c.json({ success: false, error: "Vehicle not found" }, 404);
   }
-  return c.json({ success: true, data: rowToVehicle(row) });
+  const data = rowToVehicle(row);
+  return c.json({ success: true, data: (await hasAnyRead(c, TRIP_RATES_READ)) ? data : withoutMoney(data) });
 });
 
 // PUT /api/three-pl-vehicles/:id

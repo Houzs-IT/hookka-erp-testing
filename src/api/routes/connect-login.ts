@@ -23,8 +23,9 @@
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { verifyPassword } from "../lib/password";
-import { verifyTotp, verifyRecoveryCode } from "../lib/totp";
+import { useSecondFactor } from "../lib/totp-guard";
 import { checkLoginRateLimit, clearLoginRateLimit, clientIp } from "../lib/rate-limit";
+import { clearLoginFailures, isLoginLocked, loginAccountKey, recordLoginFailure } from "../lib/login-guard";
 import { checkPendingTotpToken, consumePendingTotpToken, issuePendingTotpToken } from "../lib/totp-pending";
 import { emitAudit } from "../lib/audit";
 
@@ -110,22 +111,11 @@ app.post("/verify-login", async (c) => {
     if (!user || !user.totpEnrolledAt || !user.totpSecret) return c.json({ success: false, error: "Invalid credentials" }, 401);
     if (user.isActive !== 1) return c.json({ success: false, error: "Your account is switched off. Ask your administrator." }, 403);
 
-    let ok = false;
-    if (/^\d{6}$/.test(code)) {
-      ok = await verifyTotp(user.totpSecret, code, 1);
-    } else {
-      const hashes: string[] = user.totpRecoveryHashes ? (JSON.parse(user.totpRecoveryHashes) as string[]) : [];
-      const idx = await verifyRecoveryCode(userId, code, hashes);
-      if (idx >= 0) {
-        ok = true;
-        await c.var.DB.prepare("UPDATE users SET totpRecoveryHashes = ? WHERE id = ?")
-          .bind(JSON.stringify(hashes.filter((_, i) => i !== idx)), userId)
-          .run();
-      }
-    }
-    if (!ok) {
+    const second = await useSecondFactor(c.var.DB, user, code);
+    if (second !== "ok") {
       await emitAudit(c, { resource: "connect-login", resourceId: userId, action: "connect.login.fail", after: { reason: "bad_code" } });
-      return c.json({ success: false, error: "That code is not right." }, 401);
+      const error = second === "used" ? "That code has already been used. Wait for the next one and enter it." : "That code is not right.";
+      return c.json({ success: false, error }, 401);
     }
     await consumePendingTotpToken(c.var.DB, userId);
     await clearLoginRateLimit(c, `totp:${userId}`);
@@ -140,10 +130,15 @@ app.post("/verify-login", async (c) => {
   const rlKey = `${email}:${clientIp(c)}`;
   const rlDenied = await checkLoginRateLimit(c, rlKey);
   if (rlDenied) return rlDenied;
+  const accountKey = await loginAccountKey(email);
+  if (await isLoginLocked(c.var.DB, accountKey)) {
+    return c.json({ success: false, error: "Too many login attempts. Please wait 15 minutes before trying again." }, 429);
+  }
 
   const user = await c.var.DB.prepare("SELECT * FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1").bind(email).first<UserRow>();
   const ok = user ? await verifyPassword(password, user.passwordHash) : false;
   if (!user || !ok) {
+    await recordLoginFailure(c.var.DB, accountKey);
     await emitAudit(c, {
       resource: "connect-login",
       resourceId: user?.id ?? email.slice(0, 64),
@@ -153,6 +148,7 @@ app.post("/verify-login", async (c) => {
     return c.json({ success: false, error: "Wrong email or password." }, 401);
   }
   if (user.isActive !== 1) return c.json({ success: false, error: "This Hookka account is disabled." }, 403);
+  await clearLoginFailures(c.var.DB, accountKey);
 
   if (user.totpEnrolledAt) {
     const pendingToken = await issuePendingTotpToken(c.var.DB, user.id);

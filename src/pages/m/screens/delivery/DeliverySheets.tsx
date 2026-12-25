@@ -9,6 +9,7 @@
 // Same endpoints, bodies, optional/required fields, credit-override retry and
 // Idempotency-Key as desktop. Drag-reordering drops stays on desktop.
 // ===========================================================================
+import { FullPageButton } from "../../components/FullPageButton";
 import { useEffect, useMemo, useState } from "react";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { useIdempotencyKey } from "@/lib/idempotency-key";
@@ -61,7 +62,7 @@ function FleetFields({
         {fleet.providersLoading ? (
           <div style={{ fontSize: 12.5, color: M.ink }}>Loading providers…</div>
         ) : fleet.providers.length === 0 ? (
-          <div style={{ fontSize: 12.5, color: M.ink }}>No active 3PL providers. Add one on desktop.</div>
+          <div style={{ fontSize: 12.5, color: M.ink }}>No active 3PL providers.<br /><FullPageButton to="/delivery" label="Add one on the full page" /></div>
         ) : (
           <div role="radiogroup" aria-label="3PL provider" style={{ display: "grid", gap: 6 }}>
             {fleet.providers.map((p) => {

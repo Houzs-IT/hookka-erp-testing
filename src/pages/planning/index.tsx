@@ -456,6 +456,9 @@ function countWorkingDays(from: Date, to: Date, holidays: Set<string>): number {
   return n;
 }
 
+// Capacity cards: no load reads "0h (0%)", as on the phone, not "- (0%)".
+const loadHours = (minutes: number) => (minutes > 0 ? formatHours(minutes) : "0h");
+
 function utilizationColor(pct: number): { bar: string; text: string; bg: string } {
   if (pct > 90) return { bar: "bg-[#9A3A2D]", text: "text-[#9A3A2D]", bg: "bg-[#F9E1DA]" };
   if (pct >= 70) return { bar: "bg-[#9C6F1E]", text: "text-[#9C6F1E]", bg: "bg-[#FAEFCB]" };
@@ -2140,7 +2143,7 @@ export default function PlanningPage() {
                       <div>
                         <span className="text-[9px] text-[#6B7280]" title="Work waiting for this category, compared with what the whole department does in a day. Over 100% means more than a day of work is waiting, not overwork.">Waiting · Pressure %</span>
                         <p className="font-medium text-[#1F1D1B] tabular-nums">
-                          {formatHours(dept.sofaScopeLoad)}
+                          {loadHours(dept.sofaScopeLoad)}
                           <span className={`ml-1.5 ${utilizationColor(dept.sofaScopeUtilization).text}`}>
                             ({dept.sofaScopeUtilization}%)
                           </span>
@@ -2158,7 +2161,7 @@ export default function PlanningPage() {
                       <div>
                         <span className="text-[9px] text-[#6B7280]" title="Work waiting for this category, compared with what the whole department does in a day. Over 100% means more than a day of work is waiting, not overwork.">Waiting · Pressure %</span>
                         <p className="font-medium text-[#1F1D1B] tabular-nums">
-                          {formatHours(dept.bfScopeLoad)}
+                          {loadHours(dept.bfScopeLoad)}
                           <span className={`ml-1.5 ${utilizationColor(dept.bfScopeUtilization).text}`}>
                             ({dept.bfScopeUtilization}%)
                           </span>
@@ -2472,12 +2475,12 @@ export default function PlanningPage() {
                       </span>
                       <span>
                         <span className="text-[#4F7C3A] font-medium">Past avg</span>{" "}
-                        <strong className="text-[#1F1D1B] tabular-nums">{formatHours(dept.pastAvgMinutes)}</strong>
+                        <strong className="text-[#1F1D1B] tabular-nums">{loadHours(dept.pastAvgMinutes)}</strong>
                         <span className="text-[#9CA3AF]"> ({dept.pastAvgPct}%)</span>
                       </span>
                       <span>
                         <span className="text-[#3E6570] font-medium">Plan avg</span>{" "}
-                        <strong className="text-[#1F1D1B] tabular-nums">{formatHours(dept.futureAvgMinutes)}</strong>
+                        <strong className="text-[#1F1D1B] tabular-nums">{loadHours(dept.futureAvgMinutes)}</strong>
                         <span className="text-[#9CA3AF]"> ({dept.futureAvgPct}%)</span>
                       </span>
                     </div>

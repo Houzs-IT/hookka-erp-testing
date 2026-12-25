@@ -1,9 +1,13 @@
 import { useDebounced } from "@/pages/m/lib/use-debounced";
+import { onPhonePage } from "@/lib/phone-page";
+import { DeptPhone } from "./dept-phone";
+import { beforeDone } from "./dept-phone-rows";
 import { specialWords } from "../../lib/special-order-surcharge";
 import { foundByNumber, orderNumberTerm, shownOrderNo, sheetEmptyMessage, sheetHeadingNote, sheetIsWaiting, type RowsSource } from "./sheet-search";
 import { createSheetEdits, type SheetEdit } from "./sheet-edits";
 import { useState, useEffect, useLayoutEffect, useCallback, useDeferredValue, useMemo, useRef, useTransition, startTransition, createContext, useContext } from "react";
 import { savedJcIds } from "@/lib/bulk-patch-result";
+import { escapeHtml as escapeHtmlShared } from "@/lib/html-escape";
 import { usePermissions } from "@/lib/use-permission";
 import { createPortal } from "react-dom";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -59,7 +63,7 @@ import {
 import { labelPrintCss } from "@/lib/label-print-css";
 import { type SequenceCard, type SequenceBlocker } from "@/api/lib/sequence-lock";
 import { coveringFabCut, enforcedSequenceBlockers, isMergedFabCut, SEQUENCE_UNLOCK_ROLES } from "@/api/lib/sequence-lock-scope";
-import { asSequenceLockRefusal, type SequenceLockRefusal } from "@/lib/sequence-unlock";
+import { asSequenceLockRefusal, departmentName, type SequenceLockRefusal } from "@/lib/sequence-unlock";
 import { SequenceUnlockDialog } from "@/components/sequence-unlock-dialog";
 import { jcMinutesTotal } from "@/lib/job-card-minutes";
 
@@ -1629,7 +1633,8 @@ export default function ProductionPage({
   // report its own rows once it mounts. Without this, stale rows from the
   // previous dept would briefly filter the QR tile row to an empty set.
   /* eslint-disable react-hooks/set-state-in-effect -- reset mirror on tab change */
-  useEffect(() => { setGridFilteredDeptRows(null); }, [activeTab]);
+  // The phone list reports its own rows, and reports before this effect runs.
+  useEffect(() => { if (!onPhonePage()) setGridFilteredDeptRows(null); }, [activeTab]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   // Batch-action selection state — populated when the operator ticks the
@@ -1905,6 +1910,9 @@ export default function ProductionPage({
   const { hasPermission } = usePermissions();
   // R7 - same (resource, action) POST /production-orders/stock enforces.
   const canCreateStockPO = hasPermission("production-orders", "create");
+  // A department page on a phone has its own card list; the computer's buttons and filters sit behind "More".
+  const phoneDept = mode === "dept" && onPhonePage();
+  const [phoneTools, setPhoneTools] = useState(false);
   const canSendNotice = hasPermission("announcements", "create");
   // Print Schedule mode toggle. "detailed" → handlePrintSchedule (one row
   // per PO/JC). "total" → handlePrintTotalListing (rows merged on
@@ -3915,7 +3923,7 @@ export default function ProductionPage({
     _field: "dueDate" | "completedDate",
     value: string,
     onChange: (v: string) => void,
-    placeholder = "— Set —",
+    placeholder = "+ date",
   ) => {
     const has = !!value;
     return (
@@ -3932,7 +3940,7 @@ export default function ProductionPage({
           className={`flex items-center justify-center px-1.5 py-[2px] rounded-sm text-[10px] font-semibold whitespace-nowrap leading-tight w-full min-w-[64px] ${
             has
               ? "bg-[#F5F2EE] text-[#1F1D1B]"
-              : "text-[#BDB4A8] border border-dashed border-[#E6E0D9] hover:bg-[#FFF8E6]"
+              : "text-[#BDB4A8] hover:bg-[#FFF8E6]"
           }`}
         >
           {has ? fmtShortDate(value) : placeholder}
@@ -4057,11 +4065,36 @@ export default function ProductionPage({
     }
   };
 
+  // Phone "Undo done": give back what the card was before. Known for a card finished on this screen,
+  // else read from the card's history.
+  const beforeDoneRef = useRef(new Map<string, { status: DeptRow["status"]; completedDate: string }>());
+  const undoDone = async (row: DeptRow) => {
+    let was = beforeDoneRef.current.get(row.jobCardId);
+    if (!was) {
+      try {
+        const res = await fetch(`/api/job-cards/${encodeURIComponent(row.jobCardId)}/events?limit=100`);
+        const j = (await res.json()) as { success?: boolean; data?: Parameters<typeof beforeDone>[0] };
+        if (!res.ok || !j.success || !j.data) throw new Error("no history");
+        const before = beforeDone(j.data);
+        was = {
+          status: (before?.status ?? (row.piecesDone > 0 ? "IN_PROGRESS" : "WAITING")) as DeptRow["status"],
+          completedDate: before && !before.dateWasSet ? row.completedDate : "",
+        };
+      } catch {
+        toast.error("Could not read what this job was before. Nothing was changed. Try again.");
+        return;
+      }
+    }
+    beforeDoneRef.current.delete(row.jobCardId);
+    patchJobCard(row.poId, row.jobCardId, { status: was.status as JobCard["status"], completedDate: was.completedDate });
+    markRowCompletedVisible(row.id, false);
+  };
+
   const renderDueCell = (row: DeptRow) =>
     renderDateCell(row, "dueDate", row.dueDate, (v) => applyDueDateBound(row, v));
 
   // Clickable completion date cell. Shows the stamped date in a cyan
-  // pill when present, or a subtle "— Set —" placeholder (non-breaking spaces) when empty. The
+  // pill when present, or a quiet "+ date" when empty. The
   // full cell area is a native date picker, matching the dept column pill
   // UX so the user can fill/clear from one place.
   //
@@ -4111,14 +4144,14 @@ export default function ProductionPage({
               ? "bg-[#E0EDF0] text-[#3E6570]"
               : isPartial
               ? "bg-[#FAEFCB] text-[#9C6F1E]"
-              : "text-[#BDB4A8] border border-dashed border-[#E6E0D9] hover:bg-[#FFF8E6]"
+              : "text-[#BDB4A8] hover:bg-[#FFF8E6]"
           }`}
         >
           {has
             ? fmtShortDate(row.completedDate)
             : isPartial
             ? `${done}/${total}`
-            : "— Set —"}
+            : "+ date"}
         </span>
       </div>
     );
@@ -5949,13 +5982,13 @@ export default function ProductionPage({
         if (o.legHeightInches != null) details.push(`LG ${o.legHeightInches}"`);
         if (o.gapInches != null) details.push(`GP ${o.gapInches}"`);
         return `<tr>
-          <td class="so">${o.poNo || ""}</td>
-          <td class="prod"><b>${o.productCode || ""}</b><br/><small>${details.join(" · ")}</small></td>
-          <td>${o.customerName || ""}</td>
-          <td class="so">${o.customerPOId || ""}</td>
-          <td class="num">${o.quantity || ""}</td>
-          <td>${fmt(o.customerDeliveryDate || "")}</td>
-          <td>${fmt(o.hookkaExpectedDD || "")}</td>
+          <td class="so">${escapeHtmlShared(o.poNo || "")}</td>
+          <td class="prod"><b>${escapeHtmlShared(o.productCode || "")}</b><br/><small>${details.map((x) => escapeHtmlShared(x)).join(" · ")}</small></td>
+          <td>${escapeHtmlShared(o.customerName || "")}</td>
+          <td class="so">${escapeHtmlShared(o.customerPOId || "")}</td>
+          <td class="num">${escapeHtmlShared(o.quantity || "")}</td>
+          <td>${escapeHtmlShared(fmt(o.customerDeliveryDate || ""))}</td>
+          <td>${escapeHtmlShared(fmt(o.hookkaExpectedDD || ""))}</td>
           ${cells}
         </tr>`;
       }).join("");
@@ -5970,7 +6003,7 @@ export default function ProductionPage({
               <th class="num">Qty</th>
               <th>Cust DD</th>
               <th>Our DD</th>
-              ${DEPARTMENTS.map((d) => `<th class="m">${d.name}</th>`).join("")}
+              ${DEPARTMENTS.map((d) => `<th class="m">${escapeHtmlShared(d.name)}</th>`).join("")}
             </tr>
           </thead>
           <tbody>${rowsHtml}</tbody>
@@ -6254,7 +6287,7 @@ export default function ProductionPage({
     // inside the dept branch above) are included alongside the
     // page-level chips collected at the top.
     const filterLine = filterBits.length
-      ? `<div class="filters">Filters — ${filterBits.join(" · ")}</div>`
+      ? `<div class="filters">Filters — ${filterBits.map((b) => escapeHtmlShared(b)).join(" · ")}</div>`
       : "";
 
     // Tier-based font/padding scaling so the printout fills A4 landscape
@@ -6290,7 +6323,7 @@ export default function ProductionPage({
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>${title}</title>
+  <title>${escapeHtmlShared(title)}</title>
   <style>
     /* A4 landscape — matches on-screen listing. White-only to save ink. */
     @page { size: A4 landscape; margin: 8mm; background: #ffffff; }
@@ -6401,7 +6434,7 @@ export default function ProductionPage({
   <div class="header">
     <div class="brand">HOOKKA<small>Furniture Manufacturing</small></div>
     <div class="meta">
-      <div class="t">${title}</div>
+      <div class="t">${escapeHtmlShared(title)}</div>
       <div>Generated: ${today} · ${rowCount} item(s)</div>
       ${ORDER_NO_SLOT}
     </div>
@@ -6723,14 +6756,14 @@ export default function ProductionPage({
     // covers both page-level chips (top of function) and grid-level chips
     // (appended inside the dept branch above).
     const filterLine = filterBits.length
-      ? `<div class="filters">Filters — ${filterBits.join(" · ")}</div>`
+      ? `<div class="filters">Filters — ${filterBits.map((b) => escapeHtmlShared(b)).join(" · ")}</div>`
       : "";
 
     const html = `<!doctype html>
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>${title}</title>
+  <title>${escapeHtmlShared(title)}</title>
   <style>
     /* A4 landscape — matches on-screen listing. White-only to save ink. */
     @page { size: A4 landscape; margin: 8mm; background: #ffffff; }
@@ -6815,7 +6848,7 @@ export default function ProductionPage({
   <div class="header">
     <div class="brand">HOOKKA<small>Furniture Manufacturing</small></div>
     <div class="meta">
-      <div class="t">${title}</div>
+      <div class="t">${escapeHtmlShared(title)}</div>
       <div>Generated: ${today} · ${mergedCount} unique item(s)</div>
       ${ORDER_NO_SLOT}
     </div>
@@ -7180,11 +7213,16 @@ export default function ProductionPage({
           )}
         </div>
       )}
-      {/* Header */}
+      {phoneDept && (
+        <button type="button" className="ml-auto block min-h-11 rounded-lg border border-[#D8D1C3] bg-white px-4 text-sm font-semibold text-[#374151]" aria-expanded={phoneTools} onClick={() => setPhoneTools((v) => !v)}>
+          {phoneTools ? "Hide tools" : "More"}
+        </button>
+      )}
+      {(!phoneDept || phoneTools) && (
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-xl font-bold text-[#1F1D1B]">Production Tracking</h1>
-          <p className="text-xs text-[#6B7280]">Real-time production status across all 8 departments</p>
+          <p className="text-xs text-[#6B7280]">Real-time production status across all {DEPARTMENTS.length} departments</p>
         </div>
         <div className="flex flex-wrap gap-2">
           {/* R7 - the button carries the permission its endpoint does
@@ -7271,6 +7309,7 @@ export default function ProductionPage({
               See the QR Stickers section render around line 6064. */}
         </div>
       </div>
+      )}
 
       {/* Filter bar — applies to Overview matrix AND all dept sub-tabs.
           While the response is in-flight the page shows a spinner below.
@@ -7304,6 +7343,7 @@ export default function ProductionPage({
           )}
         </div>
       )}
+      {(!phoneDept || phoneTools) && (
       <div className="rounded-lg border border-[#E6E0D9] bg-white p-3 flex flex-wrap gap-2 items-center">
         <input
           type="text"
@@ -7491,6 +7531,7 @@ export default function ProductionPage({
         {activeTab === "ALL" && overviewViewToggle}
         {activeTab === "ALL" && overviewView === "cards" && overviewStageStrip}
       </div>
+      )}
 
       {/* Active overdue-filter banner. Owner request 2026-06-23: clicking an
           overdue chip now FILTERS THE GRID BELOW (instead of popping a separate
@@ -7596,7 +7637,40 @@ export default function ProductionPage({
       )}
 
       {/* Dept view: Production Sheet-style DataGrid (sort/filter/resize built in) */}
-      {activeTab !== "ALL" && activeDept && (
+      {phoneDept && activeDept && (
+        <DeptPhone
+          key={activeTab}
+          name={activeDept.name}
+          rows={deptRows}
+          today={todayYmdMY()}
+          waiting={sheetWaiting}
+          emptyText={sheetEmptyMessage({ dept: activeDept.name, typed: gridSearch, asked: numberTerm, loading: sheetWaiting, searching: finding, failed: !!findError, unread: sheetUnread })}
+          canEdit={hasPermission("production-orders", "update")}
+          workers={deptWorkers}
+          fmtDate={fmtShortDate}
+          unread={sheetUnread}
+          search={gridSearch}
+          onSearch={setGridSearch}
+          onShown={setGridFilteredDeptRows}
+          waitingFor={(row) => [...new Set((blockersByJc.get(row.jobCardId) ?? []).map((b) => departmentName(b.departmentCode)))]}
+          racks={activeTab === "PACKING" ? rackOptions : null}
+          onRack={(row, rack) => void patchRack(row.poId, row.jobCardId, rack)}
+          onDue={applyDueDateBound}
+          onDone={(row) => {
+            beforeDoneRef.current.set(row.jobCardId, { status: row.status, completedDate: row.completedDate });
+            patchJobCard(row.poId, row.jobCardId, { completedDate: row.completedDate || todayYmdMY(), status: "COMPLETED" });
+            markRowCompletedVisible(row.id, true);
+          }}
+          onUndo={(row) => void undoDone(row)}
+          onPerson={(row, slot, name) => {
+            const id = workers.find((w) => w.name === name)?.id ?? null;
+            patchJobCard(row.poId, row.jobCardId, slot === 1 ? { pic1Id: id, pic1Name: name } : { pic2Id: id, pic2Name: name });
+          }}
+          onSent={(row) => patchJobCard(row.poId, row.jobCardId, { distributedAt: row.distributedAt ? null : new Date().toISOString() })}
+          onOpenOrder={(row) => navigate(row.salesOrderId ? `/sales/${row.salesOrderId}` : `/consignment/${row.consignmentOrderId}`)}
+        />
+      )}
+      {!phoneDept && activeTab !== "ALL" && activeDept && (
         <div className="rounded-lg border border-[#E6E0D9] bg-white">
           <div className="px-4 py-2.5 border-b border-[#E6E0D9] bg-[#FAF8F4] flex items-center gap-2">
             <span className="h-2.5 w-2.5 rounded-full bg-[#6B5C32]" />
@@ -8363,7 +8437,7 @@ export default function ProductionPage({
           richer Packing Sticker Preview below — each physical box carries its
           own piece-N-of-M numbering that differs between bedframes and
           sofas). Horizontally scrollable so the row stays one line. */}
-      {activeTab !== "ALL" && activeTab !== "PACKING" && (
+      {(!phoneDept || phoneTools) && activeTab !== "ALL" && activeTab !== "PACKING" && (
       <div className="rounded-lg border border-[#E6E0D9] bg-white">
         <div className="px-4 py-2.5 border-b border-[#E6E0D9] bg-[#FAF8F4] flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -8760,7 +8834,7 @@ export default function ProductionPage({
           per-PO, SF counts SO-wide per commit 3185b48). Upholstery uses
           the JC-based QR row above because its 1184 component JCs don't
           map 1:1 to 663 FG units. */}
-      {activeTab === "PACKING" && (
+      {(!phoneDept || phoneTools) && activeTab === "PACKING" && (
         <div className="rounded-lg border border-[#E6E0D9] bg-white">
           <div className="px-4 py-2.5 border-b border-[#E6E0D9] bg-[#FAF8F4] flex items-center justify-between">
             <div className="flex items-center gap-2">

@@ -55,7 +55,6 @@ const fixOnApply = (fix: string, check: string): Title => (sent) => (sent.apply 
 
 export const ACTION_TITLES: Record<string, Title> = {
   // Accounting
-  "POST /api/accounting/aging": "IT job: clear amounts from the old ageing table",
   "POST /api/accounting/bank-reco/automatch": `${BANK}match bank lines automatically`,
   "POST /api/accounting/bank-reco/book-line": `${BANK}record a bank line in the accounts and match it`,
   "POST /api/accounting/bank-reco/finalize": (sent) => (sent.reopen ? `${BANK}re-open a finalised month` : `${BANK}finalise the month`),
@@ -254,8 +253,6 @@ export const ACTION_TITLES: Record<string, Title> = {
   "PUT /api/equipment/:id": (sent) => (sent.logMaintenance ? "Record maintenance done on equipment {who}" : "Change equipment {who}"),
   "POST /api/fabric-tracking": "Add a fabric tracking record",
   "PUT /api/fabric-tracking/:id": "Change fabric tracking record {who}",
-  "POST /api/fabrics": "Add a fabric on the old fabric list",
-  "PUT /api/fabrics/:id": "Change fabric {who} on the old fabric list",
 
   // Finished goods, files, forecasts, FX
   "POST /api/fg-units/backfill-batch-link": "IT job: check pieces with no cost batch (nothing changes)",
@@ -341,7 +338,6 @@ export const ACTION_TITLES: Record<string, Title> = {
   "POST /api/mail-center/labels": "Add an email label",
   "PATCH /api/mail-center/labels/:id": "Change email label {who}",
   "PUT /api/mail-center/scope-level": "Change how much mail a person can see",
-  "POST /api/mail-center/test-inject": "IT job: add a made-up email to the inbox for testing",
   "PATCH /api/mail-center/threads/:id": (sent) =>
     sent.trashed === true ? "Move an email to the trash"
     : sent.trashed === false ? "Take an email out of the trash"
@@ -395,7 +391,6 @@ export const ACTION_TITLES: Record<string, Title> = {
   "PUT /api/payments/:id": "Change customer payment {who}",
   "POST /api/payments/:id/lifecycle": voidOrBack("customer payment"),
   "POST /api/payments/:id/restate": "Correct customer payment {who}",
-  "POST /api/payroll": "Generate payroll the old way",
   "PUT /api/payroll": monthStatus("payroll"),
   "POST /api/payroll-hour-deductions": "Add a short-hours deduction",
   "POST /api/payroll-hour-deductions/auto-from-punch": "Work out short hours from the clock punches",

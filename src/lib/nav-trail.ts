@@ -10,6 +10,8 @@
 // With the trail the helper only calls navigate(-1) when the previous entry is a known in-app /m path.
 //
 // Pure + injectable storage so the node tests load it directly. No React and no router imports.
+import { FULL_PAGE_MARK } from "../pages/m/lib/phone-screens.ts";
+
 const KEY = "hookka.nav-trail.v1";
 
 export type TrailStorage = Pick<Storage, "getItem" | "setItem">;
@@ -45,7 +47,9 @@ export function recordEntry(idx: number, pathname: string, store: TrailStorage |
   try {
     const trail = read(store);
     for (const k of Object.keys(trail)) if (Number(k) > idx) delete trail[k];
-    trail[String(idx)] = pathname;
+    // A full page on a phone is recorded with a mark. A tab, filter or search change records the same
+    // address again without it, and the mark must stay or Back stops returning to that page.
+    if (trail[String(idx)] !== `${pathname}${FULL_PAGE_MARK}`) trail[String(idx)] = pathname;
     store.setItem(KEY, JSON.stringify(trail));
   } catch {
     /* storage full / blocked: Back then falls back to the module list, which is the safe side */

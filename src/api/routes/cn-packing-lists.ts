@@ -373,6 +373,8 @@ export async function computeCnPackingListMoney(
 
 // GET / — list all CN packing lists for the org (newest first).
 app.get("/", async (c) => {
+  const denied = await requirePermission(c, "consignment-notes", "read");
+  if (denied) return denied;
   const orgId = getOrgId(c);
   try {
     await ensureCnPackingListsTable(c.var.DB);
@@ -420,6 +422,8 @@ app.get("/", async (c) => {
 // re-builds each CN's full branded document from this payload via
 // buildCnPdfData + printCnPackingList.
 app.get("/:id", async (c) => {
+  const denied = await requirePermission(c, "consignment-notes", "read");
+  if (denied) return denied;
   const orgId = getOrgId(c);
   const id = c.req.param("id");
   try {

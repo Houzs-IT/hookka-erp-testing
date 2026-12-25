@@ -7,14 +7,16 @@
 //   account   GET /api/users/:id                   (publicUser; 404 "User not found")
 //   access    GET /api/user-permissions/:id        (read-only summary: locked / customized / role)
 //   password  POST /api/users/:id/reset-password { newPassword }   Never on your own account.
+//   two-step  POST /api/users/:id/reset-2fa { password: your own }   Never on your own account.
 //   dock      PUT /api/users/:id { isActive }      Switch off / on — never on your own account.
 //             The server is the authority on the self and last-Super-Admin guards;
 //             its 400 text is shown as written.
 // Not on mobile: change role, edit profile, permission matrix, mailbox access, org chart.
 // ===========================================================================
+import { FullPageButton } from "../../components/FullPageButton";
 import { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { CircleX, CloudOff, KeyRound, Link2Off, Lock, Shield, ShieldCheck, SlidersHorizontal, UserCheck, UserRound, UserX } from "lucide-react";
+import { CircleX, CloudOff, KeyRound, Link2Off, Lock, Shield, ShieldCheck, ShieldOff, SlidersHorizontal, UserCheck, UserRound, UserX } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { MobileHeader } from "../../components";
 import { useContainerLayout } from "../../lib/responsive-layout";
@@ -50,6 +52,8 @@ export function AccountDetailScreen() {
   const [dlg, setDlg] = useState<Dlg | null>(null);
   // Reset password form: null when closed.
   const [pw, setPw] = useState<{ v: string; busy: boolean; err: string } | null>(null);
+  // Reset two-step sign-in form: null when closed.
+  const [two, setTwo] = useState<{ v: string; busy: boolean; err: string } | null>(null);
   // The toast rises above the Switch off / on bar whenever that bar shows.
   const toast = useUmToast(!!a && a.id !== access.myId);
 
@@ -157,6 +161,22 @@ export function AccountDetailScreen() {
     toast.show("Password reset");
   };
 
+  const saveTwoStepReset = async () => {
+    if (!two || two.busy) return;
+    if (!two.v) {
+      setTwo({ ...two, err: "Type your own password." });
+      return;
+    }
+    setTwo({ ...two, busy: true, err: "" });
+    const r = await send(`${userUrl(a.id)}/reset-2fa`, "POST", { password: two.v });
+    if (!r.ok) {
+      setTwo({ v: two.v, busy: false, err: r.status === 0 ? UNKNOWN_ACCOUNT : r.error });
+      return;
+    }
+    setTwo(null);
+    toast.show("Two-step sign-in reset");
+  };
+
   const accessBlock = !accRes.data && !accRes.error ? (
     <Skeleton h={58} r={14} />
   ) : !summary ? (
@@ -164,7 +184,7 @@ export function AccountDetailScreen() {
   ) : summary.kind === "full" ? (
     <Note tone="ok" icon={ShieldCheck}>Full access (always).</Note>
   ) : summary.kind === "custom" ? (
-    <Note tone="info" icon={SlidersHorizontal}>Custom access — This account has its own permission list. Edit it on desktop.</Note>
+    <Note tone="info" icon={SlidersHorizontal}>Custom access — This account has its own permission list.<br /><FullPageButton to="/settings/users" label="Edit permissions" /></Note>
   ) : (
     <Note tone="neu" icon={Shield}>Follows the {roleChip(summary.role || a.role)} role.</Note>
   );
@@ -213,6 +233,17 @@ export function AccountDetailScreen() {
           </button>
         ) : null}
 
+        {!me ? (
+          <button
+            type="button"
+            onClick={() => setTwo({ v: "", busy: false, err: "" })}
+            style={{ ...SECTION, border: "none", height: 48, display: "flex", alignItems: "center", justifyContent: "center", gap: 8, fontFamily: "inherit", fontSize: 14, fontWeight: 700, color: U.pri, cursor: "pointer" }}
+          >
+            <ShieldOff size={16} strokeWidth={2.1} />
+            Reset two-step sign-in
+          </button>
+        ) : null}
+
         <SectionTitle>ACCESS SUMMARY</SectionTitle>
         {accessBlock}
 
@@ -241,6 +272,22 @@ export function AccountDetailScreen() {
           <InputField l="New password" type="code" v={pw.v} on={(v) => setPw({ v, busy: false, err: "" })} />
           <Note tone="neu" icon={Lock}>{PASSWORD_RULE}</Note>
           <Note tone="neu" icon={KeyRound}>{name} is signed out everywhere and asked to change it at the next sign-in. Tell them the new password yourself.</Note>
+        </TplPage>
+      ) : null}
+
+      {two ? (
+        <TplPage
+          title="Reset two-step sign-in"
+          dirty={two.v !== ""}
+          err={two.err}
+          active
+          onCancel={() => { if (!two.busy) setTwo(null); }}
+          saveL="Reset two-step"
+          busy={two.busy}
+          onSave={() => void saveTwoStepReset()}
+        >
+          <InputField l="Your own password" type="password" v={two.v} on={(v) => setTwo({ v, busy: false, err: "" })} />
+          <Note tone="neu" icon={KeyRound}>Use this when {name} has lost their phone. They are signed out everywhere and told about it.</Note>
         </TplPage>
       ) : null}
 

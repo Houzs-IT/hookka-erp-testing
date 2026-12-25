@@ -1,4 +1,5 @@
 import { httpWords, serverWords } from "@/lib/humanize-error";
+import { onPhonePage } from "@/lib/phone-page";
 import { LoadFailed } from "@/components/load-failed";
 import { useState, useEffect, useMemo, useCallback, type ReactNode } from "react";
 import { usePermissions } from "@/lib/use-permission";
@@ -3762,7 +3763,7 @@ export default function ProductsPage() {
             Manage Variants
           </button>
           {canSeeCosting && <CostingExportMenu productId={p.id} align="left" />}
-          <span className="ml-auto text-[11px] text-[#9CA3AF]">Tip: double-click the row to open the product</span>
+          <span className="ml-auto text-[11px] text-[#9CA3AF]">{onPhonePage() ? "Tap a product to open it" : "Tip: double-click the row to open the product"}</span>
         </div>
 
         {/* Customer prices — change price here, margin on total cost */}

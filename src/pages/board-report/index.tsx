@@ -112,7 +112,7 @@ export default function BoardReportPage() {
           actions={
             <div className="brp-toolbar">
               <label htmlFor="brp-month">Month</label>
-              <select id="brp-month" value={month} onChange={(e) => setParams({ month: e.target.value })}>
+              <select id="brp-month" value={month} onChange={(e) => setParams({ month: e.target.value }, { replace: true })}>
                 {months.map((m) => (
                   <option key={m} value={m}>{longMonth(m)}{m === today.slice(0, 7) ? " (to date)" : m === fallback ? " (last closed)" : ""}</option>
                 ))}
