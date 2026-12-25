@@ -92,6 +92,9 @@ export function cachedAt(url: string | null): number | null {
 // dept sheet (measured), so ~60 MB at most. Lower it if tablets run short.
 const memCache = new Map<string, CacheEntry<unknown>>();
 const MEM_CACHE_MAX = 9;
+// Chrome's limit for a whole site, in characters. Stringifying a longer body
+// froze the page for a write that always fails.
+const LOCAL_STORAGE_MAX_CHARS = 5 * 1024 * 1024;
 
 function dropMemPrefix(prefix: string): void {
   for (const k of [...memCache.keys()]) if (k.startsWith(prefix)) memCache.delete(k);
@@ -116,16 +119,19 @@ function writeCache<T>(url: string, data: T): void {
   if (typeof window === "undefined") return;
   const entry: CacheEntry<T> = { data, fetchedAt: Date.now() };
   memCache.delete(url);
-  try {
-    window.localStorage.setItem(storageKey(url), JSON.stringify(entry));
-  } catch {
-    // Quota exceeded, storage disabled, or data not serialisable. Keep it in
-    // memory instead (see memCache) so a revisit still paints instantly.
-    try { window.localStorage.removeItem(storageKey(url)); } catch { /* ignore */ }
-    memCache.set(url, entry);
-    if (memCache.size > MEM_CACHE_MAX) {
-      memCache.delete(memCache.keys().next().value as string);
-    }
+  const last = lastBodies.get(url);
+  const tooBig = last?.data === data && last.text.length > LOCAL_STORAGE_MAX_CHARS;
+  if (!tooBig) {
+    try {
+      window.localStorage.setItem(storageKey(url), JSON.stringify(entry));
+      return;
+    } catch { /* quota exceeded, storage disabled, or data not serialisable */ }
+  }
+  // Keep it in memory instead (see memCache) so a revisit still paints instantly.
+  try { window.localStorage.removeItem(storageKey(url)); } catch { /* ignore */ }
+  memCache.set(url, entry);
+  if (memCache.size > MEM_CACHE_MAX) {
+    memCache.delete(memCache.keys().next().value as string);
   }
 }
 

@@ -50,8 +50,8 @@ computed prefix, will not appear. Where a mount shows no paths, read the file.
 ## Mount table
 
 The small number after each path is the **line in that route file where the handler is
-registered**, so you can Read straight at the offset. It is regenerated with the file,
-which is the whole point — the hand-maintained predecessor of this table
+registered**, so you can Read near the offset: it is rewritten whenever a path is added,
+removed or moved, and can be some lines off in between. The hand-maintained predecessor of this table
 (`docs/SYMBOLS.md`, deleted 2026-08-13) had drifted to 25% accuracy, with 94 of its 891
 offsets pointing past the end of their own file.
 

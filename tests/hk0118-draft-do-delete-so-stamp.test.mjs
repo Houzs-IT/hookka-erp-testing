@@ -4,7 +4,7 @@
 // Siti deleted DRAFT DO-2610-110, but SV-2610-036 kept showing "Delivery Order
 // DO-2610-110": DO create stamps sales_orders.hookkaDeliveryOrder and
 // DELETE /:id never handed it back. The handback runs in the delete batch.
-// (CI runs Node 20, which has no node:sqlite, so the SQL is pinned by shape.)
+// (Written when CI ran Node 20 without node:sqlite, so the SQL is pinned by shape.)
 // ---------------------------------------------------------------------------
 import test from "node:test";
 import assert from "node:assert/strict";

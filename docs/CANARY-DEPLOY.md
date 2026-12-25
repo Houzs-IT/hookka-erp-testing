@@ -17,10 +17,10 @@ laptop, broke on prod."
 ## How it works
 
 1. PR open / push to PR head → `.github/workflows/deploy.yml` runs.
-2. Same job as production: `npm run lint:app` (non-blocking,
-   `continue-on-error: true`), `npm test`, then `npm run build:strict`
-   (BLOCKING — a TS error fails the deploy). The bundle-size budget step
-   is also non-blocking.
+2. Same jobs as production, side by side: `test` (all of `npm test`, split in
+   4 parts) and `typecheck`, both BLOCKING. The `deploy` job waits for both,
+   builds, and deploys; it turns red when one failed. The bundle-size budget
+   step is non-blocking, and so is lint (its own workflow, `lint.yml`).
 3. On success, the workflow runs:
    ```bash
    wrangler pages deploy dist \

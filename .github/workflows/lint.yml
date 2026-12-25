@@ -1,0 +1,71 @@
+# Lint — non-blocking (P2). The known errors are documented in
+# docs/KNOWN-ISSUES.md (most: react-hooks/set-state-in-effect on the idiomatic
+# fetch->setState pattern, pre-React-Query migration). Until those are cleared,
+# lint as a deploy gate would fail every PR.
+#
+# Its own workflow since 2026-12-25: inside deploy.yml every run waited 171-275 s
+# for it, and main's next deploy would still queue behind it.
+name: Lint (app)
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: lint-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-node-modules
+
+      # Results of files whose content did not change, saved by the last run on main.
+      - name: Restore lint results
+        uses: actions/cache/restore@v6
+        with:
+          path: .eslintcache
+          key: eslint-${{ hashFiles('package-lock.json', 'eslint.config.js') }}-${{ github.run_id }}
+          restore-keys: |
+            eslint-${{ hashFiles('package-lock.json', 'eslint.config.js') }}-
+
+      - name: Lint (app)
+        continue-on-error: true
+        run: npm run lint:app -- --cache --cache-location .eslintcache --cache-strategy content
+        env:
+          # With Node's default ~2 GB it ran out of memory in run 51635807605.
+          NODE_OPTIONS: --max-old-space-size=4096
+
+      - name: Save lint results
+        if: github.event_name == 'push' && hashFiles('.eslintcache') != ''
+        uses: actions/cache/save@v6
+        with:
+          path: .eslintcache
+          key: eslint-${{ hashFiles('package-lock.json', 'eslint.config.js') }}-${{ github.run_id }}
+
+  # Trial since 2026-12-25: TypeScript 7, the compiler rewritten in Go, beside ours. It blocks nothing.
+  # The question: is it red on the same commits as the typecheck job of deploy.yml, and in how many
+  # seconds? npx fetches it for this job only. package.json stays on 6: typescript-eslint needs it.
+  typescript-7:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-node-modules
+      - name: Typecheck with TypeScript 7
+        continue-on-error: true
+        run: |
+          npx --yes --package typescript@7.1.2 -- tsc --version
+          code=0
+          time npx --yes --package typescript@7.1.2 -- tsc -p tsconfig.app.json --noEmit --pretty false > "$RUNNER_TEMP/ts7.txt" || code=$?
+          echo "TypeScript 7: exit $code, $(grep -c 'error TS' "$RUNNER_TEMP/ts7.txt" || true) errors"
+          head -30 "$RUNNER_TEMP/ts7.txt"
+          exit $code

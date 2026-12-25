@@ -1,5 +1,6 @@
 # Infra Resilience & Performance Playbook
 
+> **Last verified: 2026-12-25** (branch `fix/hk-0225-reload-every-load`, to `main`): only the Sentry rows, against `src/lib/monitoring.ts`, `src/api/worker.ts:1873` and `.github/workflows/deploy.yml`. From the code, neither side can send to Sentry, whatever the older stamps below say.
 > **Last verified: 2026-10-16** (branch `fix/po-list-cache-main`, to `main`): only the `src/api/worker.ts` / `production-orders.ts` line refs, shifted by the list ETag change and re-read at their new lines. Nothing else re-checked.
 > **Last verified: 2026-08-14** (branch `docs/docs-vs-code-audit`) — corrected against the
 > source by the prose audit; the row(s) touched here are itemised in
@@ -67,7 +68,7 @@ Status legend: ✅ live · ⚠️ written, not deployed · ⏳ blocked/waiting �
 ### Tier 2 — Knowing before it breaks (observability)
 | Lever | IT term | What it buys | How | Status |
 |---|---|---|---|---|
-| Error tracking | **Observability / error tracking** | You get alerted the moment errors spike — before workers complain | Sentry. Worker DSN is in `wrangler.toml [vars] SENTRY_DSN` and consumed by `src/api/worker.ts:1482` → `reportWorkerError`; the browser DSN is injected as `VITE_SENTRY_DSN` by `.github/workflows/deploy.yml` | ✅ **DSN set, both sides** |
+| Error tracking | **Observability / error tracking** | You get alerted the moment errors spike — before workers complain | Sentry. Worker DSN is in `wrangler.toml [vars] SENTRY_DSN` and passed to `reportWorkerError` at `src/api/worker.ts:1873`, but neither side sends yet (`docs/OBSERVABILITY.md`) | ⚠️ **not working** |
 | Uptime + alerts | **Monitoring / alerting** | A text/email if the site or DB goes down. The pinger doubles as keep-warm | UptimeRobot (free) on `/api/health` + `/api/pg-ping`; Supabase dashboard alerts | ⬜ not started |
 | Health dashboard | **Observability** | One screen for CPU / memory / connections / error rate | Supabase → Reports → Database; app's own `/admin/health` | ✅ exists (Supabase) |
 
@@ -89,8 +90,7 @@ Status legend: ✅ live · ⚠️ written, not deployed · ⏳ blocked/waiting �
 
 - ✅ **Live and verified in code:** DB connection-retry (`withConnRetry`);
   graceful-503 login; keep-warm heartbeat every 5 min via
-  `.github/workflows/keep-warm.yml`; Sentry DSN set worker-side and
-  client-side.
+  `.github/workflows/keep-warm.yml`.
 - ⬜ **Still not started:** don't-logout-on-transient (the
   `auth-middleware.ts` 503-instead-of-401 + `api-client.ts` retry pair);
   UptimeRobot / external alerting.
