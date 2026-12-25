@@ -19,7 +19,9 @@ import { Hono } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
 import {
+  clearAutoDocksOnOtDays,
   ensureDeductionSourceColumn,
+  loadPublicHolidays,
   maybeApplyAutoPunchDock,
   maybeApplyAutoDayDock,
   computePunchShortfallHours,
@@ -232,30 +234,21 @@ app.post("/settle-period", async (c) => {
 
   // Public holidays — same kv_config source the engine reads. A holiday is never
   // a working day, so it never docks.
-  const phRow = await c.var.DB.prepare("SELECT value FROM kv_config WHERE key = ?")
-    .bind("public_holidays")
-    .first<{ value: string | null }>();
-  const holidays = new Set<string>();
-  if (phRow?.value) {
-    try {
-      const parsed = JSON.parse(phRow.value);
-      if (Array.isArray(parsed))
-        for (const d of parsed)
-          if (typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)) holidays.add(d);
-    } catch { /* malformed — no holidays */ }
-  }
+  const holidays = await loadPublicHolidays(c.var.DB);
 
   // The month's working days (Mon–Sat, excluding Sundays and public holidays).
   const lastDay = new Date(year, month, 0).getDate();
   const mm = String(month).padStart(2, "0");
   const workingDays: string[] = [];
+  const otDays: string[] = [];
   for (let d = 1; d <= lastDay; d++) {
     const dow = new Date(year, month - 1, d).getDay();
-    if (dow === 0) continue; // Sunday — non-working
     const iso = `${year}-${mm}-${String(d).padStart(2, "0")}`;
-    if (holidays.has(iso)) continue; // public holiday
-    workingDays.push(iso);
+    // Sunday or public holiday — not a working day, every hour is OT.
+    (dow === 0 || holidays.has(iso) ? otDays : workingDays).push(iso);
   }
+  // An AUTO dock from before the date was marked must not survive the settle.
+  const otDayCleared = await clearAutoDocksOnOtDays(c.var.DB, otDays);
 
   // Factory workers + their standard daily hours (the To-fill expectation). Only
   // ACTIVE / RESIGNED-in-month people; office / sales / admin never log factory
@@ -368,6 +361,7 @@ app.post("/settle-period", async (c) => {
         workerId,
         date,
         shortfallHours: shortfall,
+        publicHolidays: holidays,
         note:
           shortfall > 0
             ? `Auto: short ${Math.round(shortfall * 100) / 100}h (${source})`
@@ -390,6 +384,7 @@ app.post("/settle-period", async (c) => {
       period,
       workers: hoursByWorker.size,
       workingDays: workingDays.length,
+      otDayCleared,
       ...tally,
       dockedHours: Math.round(dockedHours * 100) / 100,
       periodLocked: periodLockedHit,

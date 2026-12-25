@@ -15,6 +15,11 @@
 //   3. A manual (owner-created) dock on that day → never override it. The
 //      owner's decision always wins; auto only ever manages its own AUTO rows.
 //   4. Shortfall below a few minutes → no dock (rounding / within-grace noise).
+//   5. A Sunday or a marked public holiday → never dock (BUG-2026-12-25-093447).
+//      Every hour of such a day is paid as OT; there is no standard day to fall
+//      short of. A date marked AFTER the punches loses its AUTO docks at once
+//      (clearAutoDocksOnOtDays, called when the holiday list is saved and by the
+//      month settle).
 //
 // The dock is stored in payroll_hour_deductions exactly like a manual one (one
 // row per worker-day, valued downstream at the ÷working-days hourly rate), but
@@ -29,6 +34,8 @@ import {
   HOOKKA_ATTENDANCE,
   type AttendanceRules,
 } from "../../lib/attendance-rules";
+import { isSundayISO } from "../../lib/idle-sundays";
+import { parsePublicHolidays } from "../../lib/leave-entitlement";
 import { resolvePayRulesAsOf, toAttendanceRules } from "../../lib/pay-rules";
 import { loadPayRuleVersions } from "./pay-rules-store";
 import { memoizeSelfApply, runSelfApply } from "./self-apply";
@@ -188,13 +195,63 @@ export type AutoDockReason =
   | "no-shortfall"
   | "period-locked"
   | "manual-exists"
-  | "absent-day";
+  | "absent-day"
+  | "ot-day";
 
 export type AutoDockResult = {
   applied: boolean;
   reason: AutoDockReason;
   hours?: number;
 };
+
+/** The marked public holidays, from the same kv_config row the payroll reads. */
+export async function loadPublicHolidays(db: DeductDbLike): Promise<Set<string>> {
+  const row = await db
+    .prepare("SELECT value FROM kv_config WHERE key = ?")
+    .bind("public_holidays")
+    .first<{ value: string | null }>();
+  return parsePublicHolidays(row?.value);
+}
+
+/**
+ * Take back the AUTO docks of days whose every hour is OT: a date marked as a
+ * public holiday after people punched, or a Sunday docked before BUG-2026-12-25-093447.
+ * MANUAL docks stay (the owner's decision), and so does a month with an approved
+ * payslip. Returns how many docks were removed.
+ */
+export async function clearAutoDocksOnOtDays(
+  db: DeductDbLike,
+  dates: Iterable<string>,
+): Promise<number> {
+  const days = [...new Set(dates)].filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d));
+  if (days.length === 0) return 0;
+  await ensureDeductionSourceColumn(db);
+  const marks = days.map(() => "?").join(",");
+  const found = await db
+    .prepare(`SELECT id, date FROM payroll_hour_deductions WHERE source = ? AND date IN (${marks})`)
+    .bind(AUTO_DOCK_SOURCE, ...days)
+    .all<{ id: string; date: string }>();
+  const rows = found.results ?? [];
+  const openMonths = new Map<string, boolean>();
+  let removed = 0;
+  for (const r of rows) {
+    const period = String(r.date).slice(0, 7);
+    if (!openMonths.has(period)) openMonths.set(period, !(await isPeriodLocked(db, period)));
+    if (!openMonths.get(period)) continue;
+    await db.prepare("DELETE FROM payroll_hour_deductions WHERE id = ?").bind(r.id).run();
+    removed++;
+  }
+  return removed;
+}
+
+/** A month with any payslip past DRAFT is finalised: its docks are not touched. */
+async function isPeriodLocked(db: DeductDbLike, period: string): Promise<boolean> {
+  const locked = await db
+    .prepare("SELECT COUNT(*) AS c FROM payslips WHERE period = ? AND status != 'DRAFT'")
+    .bind(period)
+    .first<{ c: number | string }>();
+  return Number(locked?.c ?? 0) > 0;
+}
 
 /**
  * Compute and (if all guards pass) upsert an AUTO short-hour dock for one
@@ -273,6 +330,8 @@ export async function maybeApplyAutoDayDock(
     date: string; // YYYY-MM-DD
     shortfallHours: number;
     note: string;
+    /** The marked public holidays, when the caller already has them (month settle). */
+    publicHolidays?: ReadonlySet<string>;
   },
 ): Promise<AutoDockResult> {
   const { workerId, date, note } = input;
@@ -325,14 +384,21 @@ export async function maybeApplyAutoDayDock(
   }
 
   // Guard: never touch a finalised month (any payslip APPROVED / PAID).
-  const period = date.slice(0, 7);
-  const locked = await db
-    .prepare(
-      "SELECT COUNT(*) AS c FROM payslips WHERE period = ? AND status != 'DRAFT'",
-    )
-    .bind(period)
-    .first<{ c: number | string }>();
-  if (Number(locked?.c ?? 0) > 0) return { applied: false, reason: "period-locked" };
+  if (await isPeriodLocked(db, date.slice(0, 7))) return { applied: false, reason: "period-locked" };
+
+  // Guard: a Sunday or a marked public holiday has no standard day to fall short
+  // of (BUG-2026-12-25-093447). Every hour of it is paid as OT, so a dock on top took
+  // that OT back: 08:00-13:00 on a Sunday is four hours of OT, and five were docked.
+  // A failed holiday read throws: the callers treat that as "no dock".
+  if (isSundayISO(date) || (input.publicHolidays ?? (await loadPublicHolidays(db))).has(date)) {
+    if (existing) {
+      await db
+        .prepare("DELETE FROM payroll_hour_deductions WHERE id = ?")
+        .bind(existing.id)
+        .run();
+    }
+    return { applied: false, reason: "ot-day" };
+  }
 
   // Guard: no real shortfall → no dock. If a stale AUTO dock exists (e.g. the
   // punch/hours were corrected to a full day), clear it so it stops reducing pay.
