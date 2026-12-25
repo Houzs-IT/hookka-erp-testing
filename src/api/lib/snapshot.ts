@@ -376,9 +376,9 @@ async function computeAndStore<T extends Record<string, unknown>>(
     return data;
   })();
   inFlightComputes.set(key, p as Promise<Record<string, unknown>>);
-  void p.finally(() => {
-    inFlightComputes.delete(key);
-  });
+  // then, not finally: finally hands on a failed compute as a second, unhandled rejection.
+  const clear = () => { inFlightComputes.delete(key); };
+  void p.then(clear, clear);
   return p;
 }
 
@@ -454,6 +454,9 @@ export async function withSnapshot<T extends Record<string, unknown>>(
     // page to ask again once the rebuild has landed (owner 2026-11-10,
     // src/lib/stale-refresh.ts).
     onServedStale?: (copy: { builtFrom: string | null; sourceMax: string | null }) => void;
+    // Called when the answer is a stored copy, fresh or stale, with the time it
+    // was built (ISO; null when unreadable), so the page can date the figures.
+    onCopy?: (builtAt: string | null) => void;
     probeBudgetMs?: number;
     // The handle for the freshness probe when `db` is freshReads(...): that one
     // sends reads started together as ONE transaction, so the copy would arrive
@@ -530,6 +533,7 @@ export async function withSnapshot<T extends Record<string, unknown>>(
         }),
     );
     opts?.onServedStale?.({ builtFrom: isoOrNull(snap.builtFrom), sourceMax: null });
+    opts?.onCopy?.(isoOrNull(snap.builtAt));
     return snap.data as T;
   }
   const signature = probed ?? (await probe);
@@ -542,6 +546,7 @@ export async function withSnapshot<T extends Record<string, unknown>>(
         emitCounter(c as never, "cache.hit", { resource: config.tableName });
       } catch { /* swallow */ }
     }
+    opts?.onCopy?.(isoOrNull(snap.builtAt));
     return snap.data as T;
   }
 
@@ -561,6 +566,7 @@ export async function withSnapshot<T extends Record<string, unknown>>(
     // A copy that is only too old may already hold the newest source change, so
     // its watermark would tell the page to stop asking before the rebuild lands.
     opts?.onServedStale?.({ builtFrom: isoOrNull(snap.builtFrom), sourceMax: snapTooOld ? null : isoOrNull(currentMax) });
+    opts?.onCopy?.(isoOrNull(snap.builtAt));
     return snap.data as T;
   }
 

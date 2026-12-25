@@ -37,8 +37,8 @@ test("/overview-trend serves its last copy and refreshes it in the background", 
   assert.match(route, /\{ tableName: "accounting_overview_snapshot", sourceTables: \[\.\.\.PNL_REPLAY_SOURCE_TABLES, "sales_orders"\] \}/);
   assert.match(route, /\(\) => computeOverviewTrend\(db, snapOrgId, runYm, months\),/);
   // The range and the running month are in the key: a new month is a new window.
-  assert.match(route, /`\$\{OVERVIEW_PAYLOAD_V\}:\$\{n\}:\$\{runYm\}:\$\{snapOrgId\}`,\n\s+c,\n\s+\{ staleWhileRevalidate: true \},/);
-  assert.match(route, /return c\.json\(\{ success: true, data: payload \}\);/, "the same envelope as before");
+  assert.match(route, /`\$\{OVERVIEW_PAYLOAD_V\}:\$\{n\}:\$\{runYm\}:\$\{snapOrgId\}`,\n\s+c,\n\s+\{ staleWhileRevalidate: true, onServedStale: /);
+  assert.match(route, /return c\.json\(\{ success: true, data: payload, /, "the same envelope, the copy's age beside data");
   // The figures themselves are unchanged — the compute is the old body.
   const compute = slice(api, "async function computeOverviewTrend(", "\n}\n");
   assert.match(compute, /await computePnlWindow\(db, orgId, ym, ym, "all", matData, dc, override\)/);

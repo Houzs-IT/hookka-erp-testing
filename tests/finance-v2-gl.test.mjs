@@ -21,21 +21,21 @@ const picker = shell.slice(shell.indexOf("export function AccountMultiPicker("))
 const css = read("src/styles/finance-v2.css");
 
 test("the same three data calls, with the same filters", () => {
-  assert.match(gl, /fetch\(`\/api\/accounting\/gl\?\$\{params\.toString\(\)\}`\)[\s\S]{0,240}setGl\(/, "one account: the inquiry");
-  assert.match(gl, /fetch\(`\/api\/accounting\/gl-report\?\$\{params\.toString\(\)\}`\)[\s\S]{0,240}setReport\(/, "by account: the grouped report");
-  assert.match(gl, /fetch\(`\/api\/accounting\/gl\?\$\{params\.toString\(\)\}`\)[\s\S]{0,240}setAll\(/, "flat listing");
-  assert.match(gl, /\}, \[picked\.join\(","\), ledger, from, to, view\]\);/);
+  assert.match(gl, /const kind = account \? "one" : view === "grouped" \? "grouped" : "flat";/);
+  assert.match(gl, /`\/api\/accounting\/\$\{kind === "grouped" \? "gl-report" : "gl"\}\?\$\{params\.toString\(\)\}`/, "by account: the grouped report; else the inquiry or the flat listing");
+  // Only the ledger asked for is shown: another filter's rows never stay up.
+  assert.match(gl, /ledgerReport\.current && kind === k \? ledgerReport\.data : null/);
   assert.match(gl, /if \(picked\.length > 1\) params\.set\("accounts", picked\.join\(","\)\);/);
 });
 
 test("the Sales / Purchase scope still opens the per-party ledger", () => {
   assert.match(gl, /if \(ledger === "sales" \|\| ledger === "purchase"\) \{[\s\S]{0,260}<PartyLedgerTab side=\{ledger === "sales" \? "DEBTOR" : "CREDITOR"\} \/>/);
-  assert.match(gl, /setLedger\(e\.target\.value as typeof ledger\);[\s\S]{0,200}setPicked\(\[\]\);\n\s*reset\(\);/, "a scope change clears the picked set");
+  assert.match(gl, /setLedger\(e\.target\.value as typeof ledger\);[\s\S]{0,200}setPicked\(\[\]\);/, "a scope change clears the picked set");
 });
 
 test("Accounts: the multi-picker over the accounts in scope", () => {
   assert.match(gl, /const scopeOptions = accounts\n\s*\.filter\(inLedgerScope\)/);
-  assert.match(gl, /<AccountMultiPicker options=\{scopeOptions\} picked=\{picked\} onChange=\{\(codes\) => \{ setPicked\(codes\); reset\(\); \}\} \/>/);
+  assert.match(gl, /<AccountMultiPicker options=\{scopeOptions\} picked=\{picked\} onChange=\{\(codes\) => \{ setPicked\(codes\); \}\} \/>/);
   assert.match(picker, /const codes = codesInRange\(options\.map\(\(o\) => o\.code\), rangeFrom, rangeTo\);\n\s*onChange\(\[\.\.\.new Set\(\[\.\.\.picked, \.\.\.codes\]\)\]\);/, "Tick adds the range to what is ticked");
   assert.match(picker, />By Code Range</);
   assert.match(picker, />Tick</);
