@@ -919,14 +919,18 @@ export async function buildDoItemEditSoStatements(
   }
 
   const statements: D1PreparedStatement[] = [];
-  const auditRow = (soId: string, from: string, to: string, notes: string, action: string) =>
+  const auditRows = (rows: [soId: string, from: string, to: string, notes: string, action: string][]) =>
     db
       .prepare(
         `INSERT INTO so_status_changes
            (id, soId, fromStatus, toStatus, changedBy, timestamp, notes, autoActions)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES ${rows.map(() => "(?, ?, ?, ?, ?, ?, ?, ?)").join(", ")}`,
       )
-      .bind(genStatusChangeId(), soId, from, to, "System", now, notes, JSON.stringify([action]));
+      .bind(
+        ...rows.flatMap(([soId, from, to, notes, action]) => [
+          genStatusChangeId(), soId, from, to, "System", now, notes, JSON.stringify([action]),
+        ]),
+      );
   const readSo = (soId: string) =>
     db
       .prepare("SELECT id, status FROM sales_orders WHERE id = ?")
@@ -936,16 +940,31 @@ export async function buildDoItemEditSoStatements(
   if (dispatch) {
     // BUG-2026-10-17: goods often leave before the last job card is scanned,
     // so an SO still IN_PRODUCTION (or CONFIRMED) at dispatch is shipped too.
-    for (const soId of after) {
-      const soRow = await readSo(soId);
-      if (soRow && ["READY_TO_SHIP", "IN_PRODUCTION", "CONFIRMED"].includes(soRow.status)) {
-        statements.push(
-          db
-            .prepare("UPDATE sales_orders SET status = 'SHIPPED', updated_at = ? WHERE id = ?")
-            .bind(now, soRow.id),
-          auditRow(soRow.id, soRow.status, "SHIPPED", "DO dispatched", `${doRow.doNo} dispatched (LOADED)`),
-        );
-      }
+    const rows =
+      after.length === 0
+        ? []
+        : ((
+            await db
+              .prepare(
+                `SELECT id, status FROM sales_orders
+                  WHERE id IN (${after.map(() => "?").join(",")})
+                    AND status IN ('READY_TO_SHIP', 'IN_PRODUCTION', 'CONFIRMED')`,
+              )
+              .bind(...after)
+              .all<{ id: string; status: string }>()
+          ).results ?? []);
+    if (rows.length > 0) {
+      statements.push(
+        db
+          .prepare(
+            `UPDATE sales_orders SET status = 'SHIPPED', updated_at = ?
+              WHERE id IN (${rows.map(() => "?").join(",")})`,
+          )
+          .bind(now, ...rows.map((r) => r.id)),
+        auditRows(
+          rows.map((r) => [r.id, r.status, "SHIPPED", "DO dispatched", `${doRow.doNo} dispatched (LOADED)`]),
+        ),
+      );
     }
   }
 
@@ -961,13 +980,9 @@ export async function buildDoItemEditSoStatements(
             "UPDATE sales_orders SET status = 'READY_TO_SHIP', updated_at = ? WHERE id = ? AND status = 'SHIPPED'",
           )
           .bind(now, soId),
-        auditRow(
-          soId,
-          "SHIPPED",
-          "READY_TO_SHIP",
-          "Removed from DO",
-          `${doRow.doNo}: last piece taken off the delivery order`,
-        ),
+        auditRows([
+          [soId, "SHIPPED", "READY_TO_SHIP", "Removed from DO", `${doRow.doNo}: last piece taken off the delivery order`],
+        ]),
       );
     }
   }
@@ -5416,12 +5431,14 @@ export async function applyDeliveryOrderUpdate(
         // NOT moved by this dispatch and must not get an OUT row for it.
         await ensureFgStockEventsSchema(c.var.DB);
         const dispatchActor = fgActorFor(c);
-        for (const po of poRows) {
-          const dispatchedUnits = await loadFgUnitsForEvent(
-            c.var.DB,
-            "poId = ? AND (doId IS NULL OR doId = '') AND (cnId IS NULL OR cnId = '')",
-            [po.id],
-          );
+        // One statement per table, not per production order: each statement is
+        // a round trip, and a 30-order DO took 3.6 s (BUG-2026-12-25-731).
+        if (poRows.length > 0) {
+          const poIds = poRows.map((po) => po.id);
+          const freeUnits = `poId IN (${poIds.map(() => "?").join(",")})
+                  AND (doId IS NULL OR doId = '')
+                  AND (cnId IS NULL OR cnId = '')`;
+          const dispatchedUnits = await loadFgUnitsForEvent(c.var.DB, freeUnits, poIds);
           statements.push(
             c.var.DB.prepare(
               // CN-side dispatch (consignment-note-shared.ts:807) stamps
@@ -5430,28 +5447,26 @@ export async function applyDeliveryOrderUpdate(
               // STEAL a unit already LOADED onto a CN — fg_units row
               // becomes "doId set, cnId set, status overwritten" with
               // both downstream docs claiming the same physical unit.
-              `UPDATE fg_units
-                  SET doId = ?, status = 'LOADED', loadedAt = ?
-                WHERE poId = ?
-                  AND (doId IS NULL OR doId = '')
-                  AND (cnId IS NULL OR cnId = '')`,
-            ).bind(id, now, po.id),
+              `UPDATE fg_units SET doId = ?, status = 'LOADED', loadedAt = ? WHERE ${freeUnits}`,
+            ).bind(id, now, ...poIds),
             c.var.DB.prepare(
               `INSERT INTO stock_movements (
                  id, type, rackLocationId, rackLabel, productionOrderId,
                  productCode, productName, quantity, reason, performedBy,
                  created_at
-               ) VALUES (?, 'STOCK_OUT', ?, ?, ?, ?, ?, ?, ?, 'System', ?)`,
+               ) VALUES ${poRows.map(() => "(?, 'STOCK_OUT', ?, ?, ?, ?, ?, ?, ?, 'System', ?)").join(", ")}`,
             ).bind(
-              `mov-${crypto.randomUUID().slice(0, 8)}`,
-              null,
-              po.rackingNumber ?? "",
-              po.id,
-              po.productCode ?? "",
-              po.productName ?? "",
-              Number(po.quantity) || 0,
-              `${existing.doNo} dispatched`,
-              now,
+              ...poRows.flatMap((po) => [
+                `mov-${crypto.randomUUID().slice(0, 8)}`,
+                null,
+                po.rackingNumber ?? "",
+                po.id,
+                po.productCode ?? "",
+                po.productName ?? "",
+                Number(po.quantity) || 0,
+                `${existing.doNo} dispatched`,
+                now,
+              ]),
             ),
             ...buildFgStockEventStatements(c.var.DB, dispatchedUnits, {
               toStatus: "LOADED",
@@ -5492,23 +5507,22 @@ export async function applyDeliveryOrderUpdate(
                 `DELETE FROM rack_items WHERE productionOrderId IN (${ph})`,
               ).bind(...itemPoIds),
             );
-            for (const ar of affectedRacks) {
-              statements.push(
-                c.var.DB.prepare(
-                  // Recompute the STORED status (read by the rack picker's
-                  // `SELECT rack, status`). A legacy denormalized single-item
-                  // rack (productCode set, no rack_items) stays OCCUPIED — only
-                  // scan-flow rack_items clear on dispatch.
-                  `UPDATE rack_locations
-                      SET status = CASE
-                        WHEN reserved = 1 THEN 'RESERVED'
-                        WHEN (EXISTS(SELECT 1 FROM rack_items WHERE rackLocationId = ?)
-                              OR productCode IS NOT NULL) THEN 'OCCUPIED'
-                        ELSE 'EMPTY' END
-                    WHERE id = ?`,
-                ).bind(ar.rackLocationId, ar.rackLocationId),
-              );
-            }
+            const rackIds = affectedRacks.map((r) => r.rackLocationId);
+            statements.push(
+              c.var.DB.prepare(
+                // Recompute the STORED status (read by the rack picker's
+                // `SELECT rack, status`). A legacy denormalized single-item
+                // rack (productCode set, no rack_items) stays OCCUPIED — only
+                // scan-flow rack_items clear on dispatch.
+                `UPDATE rack_locations
+                    SET status = CASE
+                      WHEN reserved = 1 THEN 'RESERVED'
+                      WHEN (EXISTS(SELECT 1 FROM rack_items WHERE rackLocationId = rack_locations.id)
+                            OR productCode IS NOT NULL) THEN 'OCCUPIED'
+                      ELSE 'EMPTY' END
+                  WHERE id IN (${rackIds.map(() => "?").join(",")})`,
+              ).bind(...rackIds),
+            );
           }
         } catch (e) {
           console.warn(
