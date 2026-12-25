@@ -28,7 +28,7 @@ import { InvoiceListDrill, OutstandingDrill, PendingDeliveryDrill, SoListDrill }
 import { parseDashPeriod } from "../../api/lib/dash-period";
 import { Link } from "react-router-dom";
 import { Card, CardContent } from "@/components/ui/card";
-import { formatCurrency } from "@/lib/utils";
+import { formatCurrency, monthYmdMY } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useCachedJson, isUnknownOutcome } from "@/lib/cached-fetch";
 import { OcrAccuracyCard } from "./OcrAccuracyCard";
@@ -368,7 +368,7 @@ const hm = (min: number | undefined) => {
   const m = Math.max(0, Math.round(min ?? 0));
   return `${Math.floor(m / 60).toLocaleString()}h ${m % 60}m`;
 };
-const CUR_YM = new Date().toISOString().slice(0, 7);
+const CUR_YM = monthYmdMY();
 
 // Roll the last-12 monthly fabric series up into the last 8 quarters.
 function toQuarterly(

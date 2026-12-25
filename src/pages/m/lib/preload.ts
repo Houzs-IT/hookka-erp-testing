@@ -28,6 +28,7 @@
 // ============================================================================
 import { cachedFetchJson, peekCache } from "@/lib/cached-fetch";
 import { hasPermissionIn } from "@/lib/use-permission";
+import { monthYmdMY } from "@/lib/utils";
 import { HOME_FEED_URL } from "../screens/dashboard/types";
 
 /** How many Orders-due cards the /m Home renders (sent to the server as ?top=). */
@@ -59,7 +60,7 @@ export const STOCK_ALERTS_URL = "/api/inventory?buckets=rawMaterials";
 
 function buildEndpoints(): string[] {
   // Current "YYYY-MM" — the Home's default Command Center period.
-  const ym = new Date().toISOString().slice(0, 7);
+  const ym = monthYmdMY();
   return [
     // ---- Home v10 first paint: the two feeds its Sales view opens on (the month
     // list + problem tiles, and the month's totals). Orders-due and Stock alerts
