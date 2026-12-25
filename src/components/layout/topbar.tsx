@@ -123,9 +123,9 @@ export function Topbar({ user }: TopbarProps) {
           <div className="h-8 w-8 rounded-full bg-[#6B5C32] flex items-center justify-center text-white text-sm font-medium">
             {displayName.charAt(0).toUpperCase() || "U"}
           </div>
-          <div className="hidden sm:block text-left">
-            <p className="text-sm font-medium text-[#1F1D1B]">{displayName}</p>
-            <p className="text-xs text-[#9CA3AF]">{displayRole}</p>
+          <div className="hidden sm:block text-left max-w-[11rem]">
+            <p className="truncate text-sm font-medium text-[#1F1D1B]" title={displayName}>{displayName}</p>
+            <p className="truncate text-xs text-[#9CA3AF]" title={displayRole}>{displayRole}</p>
           </div>
           <ChevronDown className="h-3 w-3 text-[#9CA3AF] hidden sm:block" />
         </button>

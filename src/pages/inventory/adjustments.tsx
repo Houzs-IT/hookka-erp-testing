@@ -245,7 +245,7 @@ export default function StockAdjustmentsPage() {
   );
   const shelfList = useMemo(() => shelfResp?.data ?? [], [shelfResp]);
   const spareOnHand = useMemo(() => onHandResp?.data ?? [], [onHandResp]);
-  const { data: historyResp, refresh: refreshHistory } = useCachedJson<{
+  const { data: historyResp, loading: historyLoading, refresh: refreshHistory } = useCachedJson<{
     data?: AdjustmentRow[];
   }>("/api/stock-adjustments");
 
@@ -882,7 +882,9 @@ export default function StockAdjustmentsPage() {
           </div>
         </CardHeader>
         <CardContent>
-          {history.length === 0 ? (
+          {!historyResp && historyLoading ? (
+            <p className="text-sm text-[#9CA3AF] py-8 text-center">Loading history…</p>
+          ) : history.length === 0 ? (
             <p className="text-sm text-[#9CA3AF] py-8 text-center">No adjustments yet.</p>
           ) : (
             <div

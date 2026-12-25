@@ -275,7 +275,7 @@ test("G6: the Columns panel carries the Team layouts block, switching copies int
   const grid = read("src/components/ui/data-grid.tsx");
   assert.match(grid, /sharedLayouts=\{gridId \? \(\s*<GridSharedLayouts/);
   assert.match(grid, /const applySharedLayout = useCallback\(/);
-  assert.match(grid, /localStorage\.setItem\(`datagrid-cols-\$\{gridId\}-\$\{userKey\(\)\}`, JSON\.stringify\(l\.visibleCols\)\)/);
+  assert.match(grid, /saveLocal\(`datagrid-cols-\$\{gridId\}-\$\{userKey\(\)\}`, JSON\.stringify\(l\.visibleCols\)\)/);
   const panel = read("src/components/ui/grid-shared-layouts.tsx");
   assert.match(panel, />\s*Shared\s*</, "the Shared tag");
   assert.match(panel, /Team layouts/);

@@ -52,6 +52,11 @@ function messageForStatus(status: number): string | null {
 /** What a status number means to the person, and what to do. */
 export const httpWords = (status: number): string => messageForStatus(status) ?? GENERIC;
 
+/** No answer came back at all: a page that reads may ask again, a save may already be through (UNCLEAR_SAVE). */
+export function noAnswerWords(method: string, slow: boolean): string {
+  return /^(GET|HEAD)$/i.test(method) ? httpWords(slow ? 504 : 0) : UNCLEAR_SAVE;
+}
+
 /** The browser's own words for "no answer came back". */
 const NO_ANSWER = /^(TypeError:\s*)?(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?)$/i;
 export const isNoAnswer = (message: string): boolean => NO_ANSWER.test(message.trim());

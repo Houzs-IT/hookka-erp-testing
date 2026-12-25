@@ -10,7 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/ui/money-input";
-import { PageSkeleton } from "@/components/ui/skeleton";
+import { figureOrDash } from "@/lib/loading-figure";
 import { DataGrid } from "@/components/ui/data-grid";
 import type { Column, ContextMenuItem } from "@/components/ui/data-grid";
 import { isCancelledStatusRow } from "@/lib/grid-layout";
@@ -1747,12 +1747,6 @@ export default function ProcurementPage() {
     ];
   }, [navigate, fetchData, allSuppliers]);
 
-  if (loading) {
-    // Shaped page skeleton instead of a bare centered spinner — fixes the
-    // "整页空白转圈" feel on cold load. Display-only; no data path touched.
-    return <PageSkeleton />;
-  }
-
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -1799,7 +1793,7 @@ export default function ProcurementPage() {
               <FileText className="h-5 w-5 text-[#6B5C32]" />
             </div>
             <div className="min-w-0">
-              <p className="text-2xl font-bold text-[#1F1D1B]">{poTotalCount}</p>
+              <p className="text-2xl font-bold text-[#1F1D1B]">{figureOrDash(loading, poTotalCount)}</p>
               <p className="text-xs text-[#6B7280]">Total POs</p>
             </div>
           </CardContent>
@@ -1810,7 +1804,7 @@ export default function ProcurementPage() {
               <Truck className="h-5 w-5 text-[#3E6570]" />
             </div>
             <div className="min-w-0">
-              <p className="text-2xl font-bold text-[#3E6570]">{pendingDelivery}</p>
+              <p className="text-2xl font-bold text-[#3E6570]">{figureOrDash(loading, pendingDelivery)}</p>
               <p className="text-xs text-[#6B7280]">Pending Delivery</p>
             </div>
           </CardContent>
@@ -1846,7 +1840,7 @@ export default function ProcurementPage() {
             </div>
             <div className="min-w-0">
               <p className={cn("text-2xl font-bold", overduePoList.length > 0 ? overdueWidgetTone.text : "text-[#1F1D1B]")}>
-                {overduePoList.length}
+                {figureOrDash(loading, overduePoList.length)}
               </p>
               <p className="text-xs text-[#6B7280]">Overdue POs</p>
               {overduePoList.length > 0 && (
@@ -1863,7 +1857,7 @@ export default function ProcurementPage() {
               <Package className="h-5 w-5 text-[#9C6F1E]" />
             </div>
             <div className="min-w-0">
-              <p className={cn("text-2xl font-bold", totalOutstandingQty > 0 ? "text-[#9C6F1E]" : "text-[#1F1D1B]")}>{totalOutstandingQty}</p>
+              <p className={cn("text-2xl font-bold", totalOutstandingQty > 0 ? "text-[#9C6F1E]" : "text-[#1F1D1B]")}>{figureOrDash(loading, totalOutstandingQty)}</p>
               <p className="text-xs text-[#6B7280]">Outstanding Qty</p>
             </div>
           </CardContent>

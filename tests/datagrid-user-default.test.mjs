@@ -30,7 +30,7 @@ test("only a grid that asks lets headers be dragged; a drop moves the column and
 
 test("every hand-made layout change stamps the time on this browser", () => {
   assert.match(src, /const markLocalLayout = useCallback\(\(\) => \{/);
-  assert.match(src, /localStorage\.setItem\(`datagrid-layout-ts-\$\{gridId\}-\$\{userKey\(\)\}`, new Date\(\)\.toISOString\(\)\)/);
+  assert.match(src, /saveLocal\(`datagrid-layout-ts-\$\{gridId\}-\$\{userKey\(\)\}`, new Date\(\)\.toISOString\(\)\)/);
   for (const fn of ["const persistColWidths = useCallback(", "const toggleColumn = useCallback(", "const reorderColumns = useCallback("]) {
     assert.match(slice(fn, 700), /markLocalLayout\(\);/, `${fn} stamps the time`);
   }
