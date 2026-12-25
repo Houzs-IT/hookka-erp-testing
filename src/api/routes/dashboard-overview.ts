@@ -42,6 +42,7 @@ import {
 import { workingDaysBack, workingDaysInRange } from "../lib/working-days";
 import { outsourceMinutesByDay, punchInHeadcountByDay, type CardCredit, type HeadcountWorker, type PunchRow } from "../../lib/capacity-headcount";
 import { loadFinishedOrdersByDay } from "../lib/finished-orders-by-day";
+import { REVENUE_STATUS_SQL } from "../lib/invoice-status-sets";
 import { deliveryBucket, sortBuckets } from "../../lib/delivery-bucket";
 import {
   allocateDocsByCategory,
@@ -590,15 +591,15 @@ app.get("/", async (c) => {
           soTotalSen: number;
           ym: string | null;
         }>(),
-      // Invoiced per month — by invoiceDate, every invoice except
-      // CANCELLED (incl. DRAFT, per Wei Siang: all current invoices are
-      // still DRAFT, so excluding them would leave the line empty).
+      // Invoiced per month — by invoiceDate, billed invoices only
+      // (invoice-status-sets.ts). Drafts were counted while every invoice was
+      // still a draft; none is now.
       db
         .prepare(
           `SELECT substr(invoiceDate::text, 1, 7) AS "ym",
                   COALESCE(SUM(totalSen),0) AS "revenueSen"
              FROM invoices
-            WHERE orgId = ? AND status != 'CANCELLED'
+            WHERE orgId = ? AND status IN (${REVENUE_STATUS_SQL})
               AND invoiceDate IS NOT NULL
             GROUP BY substr(invoiceDate::text, 1, 7)
             ORDER BY substr(invoiceDate::text, 1, 7)`,
@@ -1353,14 +1354,14 @@ app.get("/", async (c) => {
 
     // ---- Monthly Revenue — three lenses (last 12 months) ----
     //   Sales Orders : Σ SO total, by SO date (orders taken)
-    //   Invoices     : Σ invoice total (excl CANCELLED), by invoice date
+    //   Invoices     : Σ invoice total (billed only: no DRAFT or CANCELLED), by invoice date
     //   Production    : value of production finished, by the month its
     //                   last upholstery JC completed (Employee-page rule)
     const invRevMap = new Map<string, number>();
     for (const r of invMonthRes.results ?? []) {
       if (r.ym) invRevMap.set(r.ym, Number(r.revenueSen) || 0);
     }
-    // Invoices KPI = Σ invoice total (excl CANCELLED) for the selected month,
+    // Invoices KPI = Σ invoice total (billed only: no DRAFT or CANCELLED) for the selected month,
     // by invoice date, or the cumulative all-month total for All-time. Same
     // source + month basis as the Invoices line of the Revenue chart, so the
     // Command Center "This Month Invoices" card reconciles with that line.
@@ -1443,7 +1444,7 @@ app.get("/", async (c) => {
           `SELECT ${bucketExpr("invoiceDate")} AS "yw",
                   COALESCE(SUM(totalSen),0) AS "revenueSen"
              FROM invoices
-            WHERE orgId = ? AND status != 'CANCELLED' AND invoiceDate IS NOT NULL
+            WHERE orgId = ? AND status IN (${REVENUE_STATUS_SQL}) AND invoiceDate IS NOT NULL
               AND ${weekDateClause("invoiceDate")}
             GROUP BY 1`,
         )

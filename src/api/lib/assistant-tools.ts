@@ -28,6 +28,7 @@ import type { Context } from "hono";
 import type { Env } from "../worker";
 import type { AnthropicTool } from "./anthropic-client";
 import { getOrgId } from "./tenant";
+import { AR_AGING_BUCKETS, AR_OPEN_STATUS_SQL, REVENUE_STATUS_SQL, arAgingBucket } from "./invoice-status-sets";
 import { hasPermission } from "./rbac";
 import { emitAudit } from "./audit";
 import {
@@ -624,7 +625,7 @@ const getDeliveryOrder: ToolDefinition = {
 const listInvoices: ToolDefinition = {
   schema: {
     name: "list_invoices",
-    description: "List invoices, most recent first. Filter by status (DRAFT, ISSUED, PAID, OVERDUE, VOID) or customer.",
+    description: "List invoices, most recent first. Filter by status (DRAFT, SENT, PARTIAL_PAID, OVERDUE, PAID, CANCELLED) or customer.",
     input_schema: {
       type: "object",
       properties: {
@@ -1209,7 +1210,8 @@ const getDailyReport: ToolDefinition = {
         .prepare(
           `SELECT COUNT(*) AS n, COALESCE(SUM(totalSen - COALESCE(paidAmount,0)), 0) AS totalSen
            FROM invoices
-           WHERE orgId = ? AND UPPER(status) IN ('ISSUED','OVERDUE')
+           WHERE orgId = ? AND UPPER(status) IN (${AR_OPEN_STATUS_SQL})
+             AND totalSen > COALESCE(paidAmount,0)
              AND dueDate IS NOT NULL AND dueDate < ?`,
         )
         .bind(orgId, date)
@@ -1350,7 +1352,7 @@ const getDashboardStats: ToolDefinition = {
           `SELECT COALESCE(SUM(totalSen), 0) AS totalSen,
                   COALESCE(SUM(COALESCE(paidAmount,0)), 0) AS paid_sen
            FROM invoices
-           WHERE orgId = ? AND UPPER(status) <> 'VOID'${invDate.clause}`,
+           WHERE orgId = ? AND UPPER(status) IN (${REVENUE_STATUS_SQL})${invDate.clause}`,
         )
         .bind(orgId, ...invDate.params)
         .first<{ totalSen: number; paidSen: number }>(),
@@ -1738,7 +1740,7 @@ const getCustomer360: ToolDefinition = {
   schema: {
     name: "get_customer_360",
     description:
-      "Aggregated view of one customer: header info, last 10 SOs, last 10 COs, total spent (last 12 months), outstanding AR, AR aging buckets (0-30/31-60/61-90/90+), and last payment date.",
+      "Aggregated view of one customer: header info, last 10 SOs, last 10 COs, total spent (last 12 months), outstanding AR, AR aging buckets by invoice month (current / 1-month / 2-month / 3-month / over-3-months), and last payment date.",
     input_schema: {
       type: "object",
       properties: {
@@ -1803,7 +1805,6 @@ const getCustomer360: ToolDefinition = {
     const yearAgo = new Date(today);
     yearAgo.setUTCFullYear(today.getUTCFullYear() - 1);
     const yearAgoStr = yearAgo.toISOString().slice(0, 10);
-    const todayStr = today.toISOString().slice(0, 10);
 
     const [sos, cos, spent, aging, lastPay] = await Promise.all([
       c.var.DB
@@ -1839,7 +1840,7 @@ const getCustomer360: ToolDefinition = {
           `SELECT COALESCE(SUM(totalSen), 0) AS totalSen, COUNT(*) AS n
            FROM invoices
            WHERE orgId = ? AND customerId = ?
-             AND UPPER(status) <> 'VOID'
+             AND UPPER(status) IN (${REVENUE_STATUS_SQL})
              AND invoiceDate >= ?`,
         )
         .bind(orgId, cust.id, yearAgoStr)
@@ -1850,9 +1851,9 @@ const getCustomer360: ToolDefinition = {
                   invoiceDate, dueDate
            FROM invoices
            WHERE orgId = ? AND customerId = ?
-             AND UPPER(status) IN ('ISSUED','OVERDUE','PARTIAL')
+             AND UPPER(status) IN (${AR_OPEN_STATUS_SQL})
              AND totalSen > COALESCE(paidAmount, 0)
-           ORDER BY dueDate ASC LIMIT 200`,
+           ORDER BY dueDate ASC`,
         )
         .bind(orgId, cust.id)
         .all<{
@@ -1874,18 +1875,11 @@ const getCustomer360: ToolDefinition = {
     ]);
 
     // Aging buckets.
-    let b0_30 = 0, b31_60 = 0, b61_90 = 0, b90p = 0;
+    const owed = AR_AGING_BUCKETS.map(() => 0);
     for (const r of aging.results ?? []) {
       const out = (r.totalSen ?? 0) - (r.paidAmount ?? 0);
       if (out <= 0) continue;
-      const due = r.dueDate ?? r.invoiceDate ?? todayStr;
-      const days = Math.floor(
-        (today.getTime() - new Date(due).getTime()) / (1000 * 60 * 60 * 24),
-      );
-      if (days <= 30) b0_30 += out;
-      else if (days <= 60) b31_60 += out;
-      else if (days <= 90) b61_90 += out;
-      else b90p += out;
+      owed[AR_AGING_BUCKETS.indexOf(arAgingBucket(r.invoiceDate, r.dueDate))] += out;
     }
 
     await emitAudit(c, {
@@ -1915,11 +1909,12 @@ const getCustomer360: ToolDefinition = {
         totalRM: senToRM(spent?.totalSen ?? 0),
       },
       arAging: {
-        b0_30RM: senToRM(b0_30),
-        b31_60RM: senToRM(b31_60),
-        b61_90RM: senToRM(b61_90),
-        b90plusRM: senToRM(b90p),
-        totalOutstandingRM: senToRM(b0_30 + b31_60 + b61_90 + b90p),
+        currentRM: senToRM(owed[0]),
+        month1RM: senToRM(owed[1]),
+        month2RM: senToRM(owed[2]),
+        month3RM: senToRM(owed[3]),
+        over3MonthsRM: senToRM(owed[4]),
+        totalOutstandingRM: senToRM(owed.reduce((n, v) => n + v, 0)),
       },
       lastPayment: lastPay
         ? {
@@ -3598,12 +3593,12 @@ const getDispatchSummary: ToolDefinition = {
 const getArOutstanding: ToolDefinition = {
   schema: {
     name: "get_ar_outstanding",
-    description: "Outstanding AR per customer with aging buckets (0-30 / 31-60 / 61-90 / 90+). If customerId provided, returns one customer's open invoices instead.",
+    description: "Outstanding AR per customer with aging buckets by invoice month (current / 1-month / 2-month / 3-month / over-3-months), as Accounting > Debtor Aging. If customerId provided, returns one customer's open invoices instead.",
     input_schema: {
       type: "object",
       properties: {
         customerId: { type: "string", description: "Filter to one customer." },
-        agingBucket: { type: "string", description: "Filter to one bucket: 0-30 / 31-60 / 61-90 / 90+." },
+        agingBucket: { type: "string", description: "Filter to one bucket: current / 1-month / 2-month / 3-month / over-3-months." },
       },
     },
   },
@@ -3611,30 +3606,26 @@ const getArOutstanding: ToolDefinition = {
     const orgId = getOrgId(c);
     const cust = strOrNull(args.customerId);
     const bucket = strOrNull(args.agingBucket);
-    const wheres = ["orgId = ?", "UPPER(status) <> 'VOID'", "totalSen > COALESCE(paidAmount, 0)"];
+    const wheres = ["orgId = ?", `UPPER(status) IN (${AR_OPEN_STATUS_SQL})`, "totalSen > COALESCE(paidAmount, 0)"];
     const params: unknown[] = [orgId];
     if (cust) { wheres.push("customerId = ?"); params.push(cust); }
     const rows = await c.var.DB.prepare(
       `SELECT id, invoiceNo, customerName, customerId, totalSen,
               COALESCE(paidAmount, 0) AS paidAmount, invoiceDate, dueDate
        FROM invoices WHERE ${wheres.join(" AND ")}
-       ORDER BY dueDate ASC LIMIT 500`,
+       ORDER BY dueDate ASC`,
     ).bind(...params).all<{
       id: string; invoiceNo: string | null; customerName: string | null; customerId: string | null;
       totalSen: number | null; paidAmount: number | null; invoiceDate: string | null; dueDate: string | null;
     }>();
     const today = new Date();
-    const aged: Array<{ id: string; invoiceNo: string; customerName: string; customerId: string; outSen: number; ageDays: number; bucket: string; invoiceDate: string; dueDate: string }> = [];
+    const aged: Array<{ id: string; invoiceNo: string; customerName: string; customerId: string; outSen: number; ageDays: number; bucket: (typeof AR_AGING_BUCKETS)[number]; invoiceDate: string; dueDate: string }> = [];
     for (const r of rows.results ?? []) {
       const out = (r.totalSen ?? 0) - (r.paidAmount ?? 0);
       if (out <= 0) continue;
       const due = r.dueDate ?? r.invoiceDate ?? today.toISOString().slice(0, 10);
       const days = Math.max(0, Math.floor((today.getTime() - new Date(due).getTime()) / 86400000));
-      let b: string;
-      if (days <= 30) b = "0-30";
-      else if (days <= 60) b = "31-60";
-      else if (days <= 90) b = "61-90";
-      else b = "90+";
+      const b = arAgingBucket(r.invoiceDate, r.dueDate);
       if (bucket && b !== bucket) continue;
       aged.push({
         id: r.id, invoiceNo: r.invoiceNo ?? "", customerName: r.customerName ?? "",
@@ -3642,25 +3633,22 @@ const getArOutstanding: ToolDefinition = {
         invoiceDate: r.invoiceDate ?? "", dueDate: r.dueDate ?? "",
       });
     }
-    const byCust: Record<string, { customer: string; b0_30: number; b31_60: number; b61_90: number; b90p: number; total: number }> = {};
+    const byCust: Record<string, { customer: string; owed: number[] }> = {};
     for (const a of aged) {
       const key = a.customerId || a.customerName || "unknown";
-      const o = byCust[key] ?? { customer: a.customerName, b0_30: 0, b31_60: 0, b61_90: 0, b90p: 0, total: 0 };
-      if (a.bucket === "0-30") o.b0_30 += a.outSen;
-      else if (a.bucket === "31-60") o.b31_60 += a.outSen;
-      else if (a.bucket === "61-90") o.b61_90 += a.outSen;
-      else o.b90p += a.outSen;
-      o.total += a.outSen;
+      const o = byCust[key] ?? { customer: a.customerName, owed: AR_AGING_BUCKETS.map(() => 0) };
+      o.owed[AR_AGING_BUCKETS.indexOf(a.bucket)] += a.outSen;
       byCust[key] = o;
     }
+    const total = (owed: number[]) => owed.reduce((n, v) => n + v, 0);
     await emitAudit(c, { resource: "assistant-tool", resourceId: "get_ar_outstanding", action: "get_ar_outstanding", after: filterArgsForAudit(args), source: "ui" });
     return {
       totalInvoices: aged.length,
-      perCustomer: Object.entries(byCust).map(([id, v]) => ({
+      perCustomer: Object.entries(byCust).sort(([, a], [, b]) => total(b.owed) - total(a.owed)).map(([id, v]) => ({
         customerId: id, customer: v.customer,
-        b0_30RM: senToRM(v.b0_30), b31_60RM: senToRM(v.b31_60),
-        b61_90RM: senToRM(v.b61_90), b90plusRM: senToRM(v.b90p), totalRM: senToRM(v.total),
-      })).sort((a, b) => Number(b.totalRM.replace(/,/g, "")) - Number(a.totalRM.replace(/,/g, ""))),
+        currentRM: senToRM(v.owed[0]), month1RM: senToRM(v.owed[1]), month2RM: senToRM(v.owed[2]),
+        month3RM: senToRM(v.owed[3]), over3MonthsRM: senToRM(v.owed[4]), totalRM: senToRM(total(v.owed)),
+      })),
       invoices: aged.slice(0, 100).map((a) => ({
         id: a.id, invoiceNo: a.invoiceNo, customerName: a.customerName,
         outstandingRM: senToRM(a.outSen), ageDays: a.ageDays, bucket: a.bucket,
@@ -3704,7 +3692,7 @@ const getGpAnalysis: ToolDefinition = {
                  FROM invoice_items ii
                  JOIN invoices i ON i.id = ii.invoiceId
                  LEFT JOIN products p ON p.code = ii.productCode AND p.orgId = i.orgId
-                 WHERE i.orgId = ? AND UPPER(i.status) <> 'VOID'
+                 WHERE i.orgId = ? AND UPPER(i.status) IN (${REVENUE_STATUS_SQL})
                    AND i.invoiceDate >= ? AND i.invoiceDate <= ?
                  LIMIT 5000`;
     const rows = await c.var.DB.prepare(sql).bind(orgId, dateFrom, dateTo).all<{
@@ -4379,7 +4367,7 @@ const findEmployee: ToolDefinition = {
 const getDashboardKpis: ToolDefinition = {
   schema: {
     name: "get_dashboard_kpis",
-    description: "Comprehensive KPI snapshot for a date range (defaults to current month): SO count + revenue, CO count, delivery on-time %, overdue counts (SO/PO/DO/Invoice), WIP units, AR outstanding incl 90+, top 5 customers, top 5 products by units, blended GP%.",
+    description: "Comprehensive KPI snapshot for a date range (defaults to current month): SO count + revenue, CO count, delivery on-time %, overdue counts (SO/PO/DO/Invoice), WIP units, AR outstanding incl over 3 months (by invoice month), top 5 customers, top 5 products by units, blended GP%.",
     input_schema: {
       type: "object",
       properties: {
@@ -4399,7 +4387,7 @@ const getDashboardKpis: ToolDefinition = {
     const [soAgg, coAgg, invAgg, doStats, overdueSO, overduePO, overdueDO, overdueInv, wipAgg, ar, topCust, topProd] = await Promise.all([
       c.var.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(totalSen), 0) AS sum_sen FROM sales_orders WHERE orgId = ? AND created_at >= ? AND created_at <= ?`).bind(orgId, dateFrom, `${dateTo} 23:59:59`).first<{ n: number; sumSen: number }>(),
       c.var.DB.prepare(`SELECT COUNT(*) AS n FROM consignment_orders WHERE orgId = ? AND created_at >= ? AND created_at <= ?`).bind(orgId, dateFrom, `${dateTo} 23:59:59`).first<{ n: number }>(),
-      c.var.DB.prepare(`SELECT COALESCE(SUM(totalSen), 0) AS totalSen, COALESCE(SUM(COALESCE(paidAmount,0)),0) AS paid_sen FROM invoices WHERE orgId = ? AND UPPER(status) <> 'VOID' AND invoiceDate >= ? AND invoiceDate <= ?`).bind(orgId, dateFrom, dateTo).first<{ totalSen: number; paidSen: number }>(),
+      c.var.DB.prepare(`SELECT COALESCE(SUM(totalSen), 0) AS totalSen, COALESCE(SUM(COALESCE(paidAmount,0)),0) AS paid_sen FROM invoices WHERE orgId = ? AND UPPER(status) IN (${REVENUE_STATUS_SQL}) AND invoiceDate >= ? AND invoiceDate <= ?`).bind(orgId, dateFrom, dateTo).first<{ totalSen: number; paidSen: number }>(),
       // on-time = delivered (have a deliveredAt timestamp) AND deliveredAt
       // is on/before scheduled deliveryDate. Earlier version compared
       // deliveryDate to itself (snake/camel rewrite collision) which made
@@ -4408,11 +4396,11 @@ const getDashboardKpis: ToolDefinition = {
       c.var.DB.prepare(`SELECT COUNT(*) AS n FROM sales_orders WHERE orgId = ? AND customerDeliveryDate IS NOT NULL AND customerDeliveryDate < ? AND UPPER(status) NOT IN ('DELIVERED','INVOICED','CANCELLED','CLOSED')`).bind(orgId, todayStr).first<{ n: number }>(),
       c.var.DB.prepare(`SELECT COUNT(*) AS n FROM production_orders WHERE orgId = ? AND targetEndDate IS NOT NULL AND targetEndDate < ? AND UPPER(status) NOT IN ('COMPLETED','CANCELLED')`).bind(orgId, todayStr).first<{ n: number }>(),
       c.var.DB.prepare(`SELECT COUNT(*) AS n FROM delivery_orders WHERE orgId = ? AND deliveryDate IS NOT NULL AND deliveryDate < ? AND UPPER(status) NOT IN ('DELIVERED','SIGNED','INVOICED','CANCELLED')`).bind(orgId, todayStr).first<{ n: number }>(),
-      c.var.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(totalSen - COALESCE(paidAmount,0)),0) AS out_sen FROM invoices WHERE orgId = ? AND UPPER(status) IN ('ISSUED','OVERDUE','PARTIAL') AND dueDate IS NOT NULL AND dueDate < ?`).bind(orgId, todayStr).first<{ n: number; outSen: number }>(),
+      c.var.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(totalSen - COALESCE(paidAmount,0)),0) AS out_sen FROM invoices WHERE orgId = ? AND UPPER(status) IN (${AR_OPEN_STATUS_SQL}) AND totalSen > COALESCE(paidAmount,0) AND dueDate IS NOT NULL AND dueDate < ?`).bind(orgId, todayStr).first<{ n: number; outSen: number }>(),
       c.var.DB.prepare(`SELECT COALESCE(SUM(stockQty), 0) AS units FROM wip_items WHERE orgId = ?`).bind(orgId).first<{ units: number }>(),
-      c.var.DB.prepare(`SELECT COALESCE(SUM(totalSen - COALESCE(paidAmount,0)), 0) AS out_sen FROM invoices WHERE orgId = ? AND UPPER(status) IN ('ISSUED','OVERDUE','PARTIAL') AND totalSen > COALESCE(paidAmount,0)`).bind(orgId).first<{ outSen: number }>(),
-      c.var.DB.prepare(`SELECT customerName, COALESCE(SUM(totalSen),0) AS rev_sen FROM invoices WHERE orgId = ? AND UPPER(status) <> 'VOID' AND invoiceDate >= ? AND invoiceDate <= ? GROUP BY customerName ORDER BY revSen DESC LIMIT 5`).bind(orgId, dateFrom, dateTo).all<{ customerName: string | null; revSen: number }>(),
-      c.var.DB.prepare(`SELECT ii.productCode AS productCode, COALESCE(SUM(ii.quantity), 0) AS units FROM invoice_items ii JOIN invoices i ON i.id = ii.invoiceId WHERE i.orgId = ? AND UPPER(i.status) <> 'VOID' AND i.invoiceDate >= ? AND i.invoiceDate <= ? GROUP BY ii.productCode ORDER BY units DESC LIMIT 5`).bind(orgId, dateFrom, dateTo).all<{ productCode: string | null; units: number }>(),
+      c.var.DB.prepare(`SELECT COALESCE(SUM(totalSen - COALESCE(paidAmount,0)), 0) AS out_sen FROM invoices WHERE orgId = ? AND UPPER(status) IN (${AR_OPEN_STATUS_SQL}) AND totalSen > COALESCE(paidAmount,0)`).bind(orgId).first<{ outSen: number }>(),
+      c.var.DB.prepare(`SELECT customerName, COALESCE(SUM(totalSen),0) AS rev_sen FROM invoices WHERE orgId = ? AND UPPER(status) IN (${REVENUE_STATUS_SQL}) AND invoiceDate >= ? AND invoiceDate <= ? GROUP BY customerName ORDER BY revSen DESC LIMIT 5`).bind(orgId, dateFrom, dateTo).all<{ customerName: string | null; revSen: number }>(),
+      c.var.DB.prepare(`SELECT ii.productCode AS productCode, COALESCE(SUM(ii.quantity), 0) AS units FROM invoice_items ii JOIN invoices i ON i.id = ii.invoiceId WHERE i.orgId = ? AND UPPER(i.status) IN (${REVENUE_STATUS_SQL}) AND i.invoiceDate >= ? AND i.invoiceDate <= ? GROUP BY ii.productCode ORDER BY units DESC LIMIT 5`).bind(orgId, dateFrom, dateTo).all<{ productCode: string | null; units: number }>(),
     ]);
 
     // Blended GP% — same shape as get_gp_analysis but a single number.
@@ -4422,16 +4410,18 @@ const getDashboardKpis: ToolDefinition = {
        FROM invoice_items ii
        JOIN invoices i ON i.id = ii.invoiceId
        LEFT JOIN products p ON p.code = ii.productCode AND p.orgId = i.orgId
-       WHERE i.orgId = ? AND UPPER(i.status) <> 'VOID'
+       WHERE i.orgId = ? AND UPPER(i.status) IN (${REVENUE_STATUS_SQL})
          AND i.invoiceDate >= ? AND i.invoiceDate <= ?`,
     ).bind(orgId, dateFrom, dateTo).first<{ revSen: number; costSen: number }>();
 
-    const ar90 = await c.var.DB.prepare(
-      `SELECT COALESCE(SUM(totalSen - COALESCE(paidAmount,0)), 0) AS out_sen
-       FROM invoices WHERE orgId = ? AND UPPER(status) IN ('ISSUED','OVERDUE','PARTIAL')
-         AND totalSen > COALESCE(paidAmount,0)
-         AND dueDate IS NOT NULL AND dueDate < ?`,
-    ).bind(orgId, new Date(now.getTime() - 90 * 86400000).toISOString().slice(0, 10)).first<{ outSen: number }>();
+    const openAr = await c.var.DB.prepare(
+      `SELECT totalSen, paidAmount, invoiceDate, dueDate
+       FROM invoices WHERE orgId = ? AND UPPER(status) IN (${AR_OPEN_STATUS_SQL})
+         AND totalSen > COALESCE(paidAmount,0)`,
+    ).bind(orgId).all<{ totalSen: number; paidAmount: number | null; invoiceDate: string | null; dueDate: string | null }>();
+    const over3MonthsSen = (openAr.results ?? [])
+      .filter((r) => arAgingBucket(r.invoiceDate, r.dueDate) === "over-3-months")
+      .reduce((n, r) => n + r.totalSen - (r.paidAmount ?? 0), 0);
 
     await emitAudit(c, { resource: "assistant-tool", resourceId: "get_dashboard_kpis", action: "get_dashboard_kpis", after: { dateFrom, dateTo }, source: "ui" });
 
@@ -4459,7 +4449,7 @@ const getDashboardKpis: ToolDefinition = {
       wipUnits: wipAgg?.units ?? 0,
       ar: {
         totalOutstandingRM: senToRM(ar?.outSen ?? 0),
-        over90DaysRM: senToRM(ar90?.outSen ?? 0),
+        over3MonthsRM: senToRM(over3MonthsSen),
       },
       top5Customers: (topCust.results ?? []).map((r) => ({ customerName: r.customerName ?? "", revenueRM: senToRM(r.revSen) })),
       top5Products: (topProd.results ?? []).map((r) => ({ productCode: r.productCode ?? "", units: Number(r.units ?? 0) })),
@@ -4511,7 +4501,7 @@ const listOverdueOrders: ToolDefinition = {
                     totalSen - COALESCE(paidAmount,0) AS out_sen
              FROM invoices WHERE orgId = ? AND dueDate IS NOT NULL
                AND dueDate < ?
-               AND UPPER(status) IN ('ISSUED','OVERDUE','PARTIAL')
+               AND UPPER(status) IN (${AR_OPEN_STATUS_SQL})
                AND totalSen > COALESCE(paidAmount,0)
              ORDER BY dueDate ASC LIMIT ${limit}`;
     } else {

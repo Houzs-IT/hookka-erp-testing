@@ -33,7 +33,6 @@ import { isPayrollLocked, PAYROLL_LOCKED_ERROR, punchCleanupStatements } from ".
 import { mytWallClock } from "../../lib/utils";
 import { ensureNonprodRequests } from "./worker";
 import { loadProductionRevenue } from "../lib/production-revenue";
-import { ensureProductionOrderSourceLine, PRODUCTION_ORDER_LINE_SQL } from "../lib/production-order-line";
 
 const app = new Hono<Env>();
 
@@ -651,52 +650,8 @@ app.get("/daily-breakdown", async (c) => {
         .bind(from, to, from, to)
         .all<{ d: string; v: number | string | null }>();
 
-  // 2. Production value — same per-PO recognition as /production-revenue.
-  //    GROUP BY productionOrderId, recognition date = MAX(completedDate),
-  //    revenue = unitPrice × po.quantity. Then aggregate again by date.
-  //    With ?category set, narrow to products of that category.
-  //    Bug fix 2026-04-28: requires ALL upholstery JCs done (not just one)
-  //    - same fix as /production-revenue. See that endpoint for rationale.
-  await ensureProductionOrderSourceLine(c.var.DB);
-  const prodValueRes = await c.var.DB
-    .prepare(
-      `WITH per_po AS (
-         SELECT productionOrderId,
-                MAX(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
-                              AND completedDate IS NOT NULL
-                         THEN completedDate END) AS unit_completed_at
-           FROM job_cards
-          WHERE departmentCode = 'UPHOLSTERY'
-          GROUP BY productionOrderId
-         HAVING COUNT(*) > 0
-            AND SUM(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
-                              AND completedDate IS NOT NULL
-                         THEN 1 ELSE 0 END) = COUNT(*)
-            AND MAX(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
-                              AND completedDate IS NOT NULL
-                         THEN completedDate END) >= ?
-            AND MAX(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
-                              AND completedDate IS NOT NULL
-                         THEN completedDate END) <= ?
-       )
-       SELECT substr(per_po.unit_completed_at, 1, 10) AS d,
-              SUM(COALESCE(soi.unitPriceSen, coi.unitPriceSen, p.basePriceSen, p.price1Sen, 0)
-                  * MAX(1, COALESCE(po.quantity, 1))) AS v
-         FROM per_po
-         JOIN production_orders po ON po.id = per_po.productionOrderId
-         LEFT JOIN sales_order_items soi
-                ON soi.salesOrderId = po.salesOrderId
-               AND soi.lineNo = ${PRODUCTION_ORDER_LINE_SQL}
-         LEFT JOIN consignment_order_items coi
-                ON coi.consignmentOrderId = po.consignmentOrderId
-               AND coi.lineNo = ${PRODUCTION_ORDER_LINE_SQL}
-         LEFT JOIN products p ON p.id = po.productId
-        WHERE p.category IN ('SOFA','BEDFRAME','ACCESSORY')
-          ${category ? "AND p.category = ?" : ""}
-        GROUP BY substr(per_po.unit_completed_at, 1, 10)`,
-    )
-    .bind(...(category ? [from, to, category] : [from, to]))
-    .all<{ d: string; v: number | string | null }>();
+  // 2. Production value — the same loader as /production-revenue above.
+  const recognized = await loadProductionRevenue(c.var.DB, from, to, getOrgId(c));
 
   // 3. Units completed — count UPHOLSTERY job_cards completed in range.
   //    Per spec, this is "count of UPHOLSTERY job-cards completed on
@@ -724,9 +679,9 @@ app.get("/daily-breakdown", async (c) => {
     orderValueByDate[r.d] = Math.round(Number(r.v) || 0);
   }
   const productionValueByDate: Record<string, number> = {};
-  for (const r of prodValueRes.results ?? []) {
-    if (!r.d) continue;
-    productionValueByDate[r.d] = Math.round(Number(r.v) || 0);
+  for (const o of recognized) {
+    if (category && o.category !== category) continue;
+    productionValueByDate[o.date] = (productionValueByDate[o.date] ?? 0) + o.totalPriceSen;
   }
   const unitsCompletedByDate: Record<string, number> = {};
   for (const r of unitsRes.results ?? []) {
