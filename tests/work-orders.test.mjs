@@ -55,7 +55,7 @@ t("part of what is needed: the earliest delivery dates go first", async (db, cal
 
 t("a double click, also at the same moment, opens one order; a changed one is refused", async (db, call) => {
   await order(db, "a", "2027-01-01", [ARM]);
-  const body = { requestId: "same", source: "MRP", dept: "WEBBING", lines: [{ needKey: (await need(call, "WEBBING")).key, qty: 3 }] };
+  const body = { requestId: "same", source: "MRP", dept: "WEBBING", lines: [{ needKey: (await need(call, "WEBBING")).key, qty: 3, stockQty: 2 }] };
   const [x, y] = await Promise.all([call("POST", "/api/work-orders", body), call("POST", "/api/work-orders", body)]);
   assert.equal(ok(x).orderNo, ok(y).orderNo);
   assert.equal(ok(await call("POST", "/api/work-orders", body)).id, x.body.data.id);
@@ -73,7 +73,7 @@ t("two people take the same card: the second save is refused whole, or skips it"
     db.raw.prepare("INSERT INTO work_order_cards (work_order_id, job_card_id, line_no, production_order_id, qty, added_status) VALUES ('x', ?, 1, ?, 1, 'WAITING')").run(card, po);
   };
   db.beforeBatch = steal;
-  const r = await create(call, { dept: "WEBBING", lines: [{ needKey: key, qty: 3 }] });
+  const r = await create(call, { dept: "WEBBING", lines: [{ needKey: key, qty: 3, stockQty: 2 }] });
   assert.equal(r.status, 409, JSON.stringify(r.body));
   assert.deepEqual([count(db, "work_orders"), count(db, "production_orders WHERE is_stock = 1")], [1, 0], "nothing half saved");
 
@@ -137,9 +137,9 @@ t("divans of a king bed are made in pairs", async (db, call) => {
   await order(db, "a", "2027-01-01", [{ code: "1003-(K)", divan: 8, gap: 12, leg: 2 }]);
   const row = await need(call, "FRAMING", "Divan");
   assert.equal(row.needQty, 2);
-  const odd = await create(call, { dept: "FRAMING", lines: [{ needKey: row.key, qty: 5 }] });
+  const odd = await create(call, { dept: "FRAMING", lines: [{ needKey: row.key, qty: 5, stockQty: 3 }] });
   assert.match(odd.body.errors[0].message, /sets of 2/);
-  const d = ok(await create(call, { dept: "FRAMING", lines: [{ needKey: row.key, qty: 6 }] }));
+  const d = ok(await create(call, { dept: "FRAMING", lines: [{ needKey: row.key, qty: 6, stockQty: 4 }] }));
   const doc = ok(await call("GET", `/api/work-orders/${d.id}`));
   assert.deepEqual([doc.qty, doc.stockQty, count(db, "production_orders WHERE is_stock = 1")], [6, 4, 2]);
 });
@@ -173,8 +173,15 @@ t("two planners order the same line: the second is refused and told the first or
     assert.match(late.body.errors[0].message, new RegExp(`^${first} already has`));
   }
   assert.deepEqual([count(db, "work_orders"), count(db, "production_orders WHERE is_stock = 1")], [1, 0], "no extra pieces");
+  // The first order's pieces are finished, so nothing holds the line any more: still refused.
+  db.raw.exec("UPDATE job_cards SET status = 'COMPLETED' WHERE id IN (SELECT job_card_id FROM work_order_cards)");
+  await order(db, "e", "2027-01-01", [ARM]); // a new order keeps the line on the list
+  const after = await create(call, { dept: "WEBBING", lines: [{ needKey: key, qty: 4 }] });
+  assert.equal(after.status, 400);
+  assert.match(after.body.errors[0].message, /^The orders changed/);
+  assert.equal(count(db, "production_orders WHERE is_stock = 1"), 0);
   // Seen and meant: the screen showed 2 to stock.
-  ok(await create(call, { dept: "WEBBING", lines: [{ needKey: key, qty: 2, stockQty: 2 }] }));
+  ok(await create(call, { dept: "WEBBING", lines: [{ needKey: key, qty: 3, stockQty: 2 }] }));
   assert.equal(count(db, "production_orders WHERE is_stock = 1"), 2);
 });
 

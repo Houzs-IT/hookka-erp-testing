@@ -148,7 +148,7 @@ export const create = (call, body) => call("POST", "/api/work-orders", { request
 /** Order `qty` of a part by its line on the need list. */
 export const make = async (call, dept, qty, more = {}) => {
   const row = await need(call, dept, more.part);
-  const d = ok(await create(call, { dept, lines: [{ needKey: row.key, qty }], markSent: more.markSent, dueDate: more.dueDate }));
+  const d = ok(await create(call, { dept, lines: [{ needKey: row.key, qty, stockQty: Math.max(0, qty - row.toMakeQty) }], markSent: more.markSent, dueDate: more.dueDate }));
   return ok(await call("GET", `/api/work-orders/${d.id}`));
 };
 export const arms = (db, poId, dept) =>

@@ -278,12 +278,10 @@ async function planLines(
       if (l.needKey && left > (Number(l.stockQty) || 0)) {
         // Read again here, not from the screen: another planner may have been first.
         const first = await orderHolding(db, orgId, l.needKey);
-        if (first || l.stockQty !== undefined) {
-          const n = qty - left;
-          const still = n > 0 ? `only ${n} ${n === 1 ? "is" : "are"} still to make for orders` : "no order is waiting for more";
-          err("qty", `${first ? `${first} already has some of these pieces` : "The orders changed"}: ${still}. Check the quantity and create again.`);
-          continue;
-        }
+        const n = qty - left;
+        const still = n > 0 ? `only ${n} ${n === 1 ? "is" : "are"} still to make for orders` : "no order is waiting for more";
+        err("qty", `${first ? `${first} already has some of these pieces` : "The orders changed"}: ${still}. Check the quantity and create again.`);
+        continue;
       }
       catalog ??= await loadSpareCatalog(db, orgId);
       config ??= await loadSpareVariantConfig(db);
