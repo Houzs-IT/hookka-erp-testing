@@ -181,3 +181,20 @@ test("a document list is titled by the document number, not its kind", () => {
   const cell = (label, text) => ({ label, text, hasControl: false });
   assert.deepEqual(cardCells([cell("Kind", "INV"), cell("No.", "INV-1"), cell("Status", "Open")]), ["fact", "title", "fact"]);
 });
+
+test("a tab, filter or search change on a full page keeps Back going to where the person came from", async () => {
+  const { recordEntry, previousEntry } = await import("../src/lib/nav-trail.ts");
+  const mem = new Map();
+  const store = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) };
+  recordEntry(0, "/m/more", store);
+  recordEntry(1, "/accounting#full", store);
+  // The router records the same address again, without the mark, on every search change.
+  recordEntry(1, "/accounting", store);
+  recordEntry(2, "/invoices/1#full", store);
+  assert.equal(previousEntry(2, store), "/accounting#full");
+  // Another address in the same entry takes its place.
+  recordEntry(1, "/inventory", store);
+  assert.equal(previousEntry(2, store), "/inventory");
+  const layout = readFileSync(new URL("../src/layouts/DashboardLayout.tsx", import.meta.url), "utf8");
+  assert.match(layout, /\[pathname, key\]\);/);
+});

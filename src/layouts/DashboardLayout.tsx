@@ -45,11 +45,11 @@ const PhoneFrame = lazy(() => import("@/pages/m/MobileLayout"));
 
 /** A full page on a phone: the computer's own routes inside the phone frame. */
 function PhoneFullPage() {
-  const { pathname } = useLocation();
-  // So the phone's Back may return here (see pages/m/lib/back-target.ts).
+  const { pathname, key } = useLocation();
+  // So the phone's Back may return here (see pages/m/lib/back-target.ts). On every entry, not only a new address.
   useEffect(() => {
     recordEntry(historyIdx(window.history.state), `${pathname}${FULL_PAGE_MARK}`);
-  }, [pathname]);
+  }, [pathname, key]);
   return (
     <Suspense fallback={<div style={{ minHeight: "100dvh", background: "var(--m-paper, #F6F3EE)" }} />}>
       <PhoneFrame page={<><SettingsNotSavedWatcher /><Routes>{DASHBOARD_ROUTE_ELEMENTS}</Routes></>} />

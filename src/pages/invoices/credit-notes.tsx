@@ -213,7 +213,7 @@ export default function CreditNotesPage() {
       } catch {
         /* best-effort — the operator can still use the picker */
       } finally {
-        setSearchParams({});
+        setSearchParams({}, { replace: true });
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one-shot, ref-guarded
