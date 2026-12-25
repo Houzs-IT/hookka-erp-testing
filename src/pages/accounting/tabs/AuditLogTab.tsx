@@ -140,6 +140,7 @@ function ChangeLogView({ month, today }: { month: string; today: string }) {
   const [data, setData] = useState<{ month: string; rows: ChangeRow[]; warnings: string[] } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [open, setOpen] = useState<ChangeRow | null>(null);
+  const [phone] = useState(onPhonePage);
   useEffect(() => {
     let stale = false;
     fetch(`/api/accounting/change-log?month=${month}`)
@@ -176,7 +177,7 @@ function ChangeLogView({ month, today }: { month: string; today: string }) {
     <>
       <p className="text-xs text-[#6B7280]">
         Every change made in Finance in {periodLabel(month, today)} (Malaysia time), newest first — postings, edits, voids, restores and deletes,
-        payment voucher approvals and settings. Double-click a row to see the change.
+        payment voucher approvals and settings. {phone ? "Press" : "Double-click"} a row to see the change.
         {rows && rows.length > 0 && <> {rows.length} change{rows.length === 1 ? "" : "s"}: {counts.map(([k, n]) => `${n} ${k.toLowerCase()}`).join(", ")}.</>}
       </p>
       {data && data.month === month && data.warnings.length > 0 && (
