@@ -56,6 +56,7 @@ function makeDb(jobCards = []) {
     const s = sqlRaw.replace(/\s+/g, " ").trim();
     let b = [];
     const obj = {
+      reads: /^SELECT/i.test(s),
       bind(...args) {
         b = args;
         return obj;
@@ -102,10 +103,10 @@ function makeDb(jobCards = []) {
         return null;
       },
       async all() {
-        // The claim answers with the cards it admitted.
-        if (/^INSERT INTO wip_cascade_log/i.test(s)) {
-          const { meta } = await obj.run();
-          return { results: meta.changes > 0 ? [{ jcId: b[1] }] : [] };
+        // What the log holds last for a card, asked after a refused ticket.
+        if (/^SELECT \(SELECT latest\.to_status/i.test(s)) {
+          const last = log.filter((r) => r.orgId === b[0] && r.jcId === b[1]).at(-1);
+          return { results: [{ last: last ? `${last.to}>${last.from ?? "~"}` : null }] };
         }
         return { results: [] };
       },
@@ -126,17 +127,17 @@ function makeDb(jobCards = []) {
           if (!occurrenceKeyed) {
             // Legacy key: UNIQUE (org, jc, from, to) — one ticket per
             // transition, forever. This is the bug.
-            if (mine.some(sameTransition)) return { meta: { changes: 0 } };
+            if (mine.some(sameTransition)) throw new Error("to_status is NULL");
             log.push({ orgId, jcId, from, to, attempt: 0, seq: ++seq });
             return { meta: { changes: 1 } };
           }
           const latest = mine.length ? mine[mine.length - 1] : null;
           // Replay test: is this exact transition the LAST thing we applied?
-          if (latest && sameTransition(latest)) return { meta: { changes: 0 } };
+          if (latest && sameTransition(latest)) throw new Error("to_status is NULL");
           const attempt = mine.filter(sameTransition).length;
           // UNIQUE (org, jc, from, to, attempt)
           if (mine.some((r) => sameTransition(r) && r.attempt === attempt)) {
-            return { meta: { changes: 0 } };
+            throw new Error("duplicate ticket");
           }
           log.push({ orgId, jcId, from, to, attempt, seq: ++seq });
           return { meta: { changes: 1 } };
@@ -144,8 +145,12 @@ function makeDb(jobCards = []) {
 
         // --- wip_items writes ---
         if (/^INSERT INTO wip_items/i.test(s)) {
-          // (id, code, type, relatedProduct, deptStatus, stockQty)
-          bump(b[1], Number(b[5]));
+          // (id, code, type, relatedProduct, deptStatus, stockQty, status) per row
+          for (let i = 0; i < b.length; i += 7) bump(b[i + 1], Number(b[i + 5]));
+          return { meta: { changes: 1 } };
+        }
+        if (/UPDATE wip_items SET stockQty = stockQty \+ CAST\(v\.column2/i.test(s)) {
+          for (let i = 0; i < b.length; i += 2) if (wip.has(b[i])) bump(b[i], Number(b[i + 1]));
           return { meta: { changes: 1 } };
         }
         if (/UPDATE wip_items SET stockQty = stockQty \+ \?/i.test(s)) {
@@ -172,7 +177,22 @@ function makeDb(jobCards = []) {
     return obj;
   }
 
-  return { prepare, wip, log };
+  /** One transaction: a statement that throws undoes the ones before it. */
+  async function batch(stmts) {
+    const before = [new Map(wip), [...log]];
+    try {
+      const out = [];
+      for (const s of stmts) out.push(s.reads ? await s.all() : await s.run());
+      return out;
+    } catch (e) {
+      wip.clear();
+      for (const [k, v] of before[0]) wip.set(k, v);
+      log.splice(0, log.length, ...before[1]);
+      throw e;
+    }
+  }
+
+  return { prepare, batch, wip, log };
 }
 
 // ---- Fixture: one bedframe PO, one chain, four stages -----------------------

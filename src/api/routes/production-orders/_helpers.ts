@@ -3105,17 +3105,26 @@ export async function applyCardWipChange(
   // orgId (legacy code paths we haven't audited yet, plus the unit tests)
   // skip the guard and behave like before. Once every caller is updated
   // we can flip this to require orgId.
-  if (options.orgId) {
-    const claimed = await claimWipTransitions(db, [{ jcId: jcRow.id, from: prevStatus, to: newStatus }], options);
-    // This exact event was the last thing we applied to this card (or a
-    // concurrent caller just claimed it). Side effects already applied —
-    // skip to keep wip_items balanced.
-    if (!claimed.has(jcRow.id)) return;
+  const moves = await planWipMoves(db, poRow, jcRow, newStatus, allJcRows, prevStatus, options.alsoDone);
+  if (!options.orgId) {
+    for (const move of moves) await wipMoveStatement(db, move).run();
+    return;
   }
-  for (const move of await planWipMoves(db, poRow, jcRow, newStatus, allJcRows, prevStatus, options.alsoDone)) {
-    await writeWipMove(db, move);
+  const transition = { jcId: jcRow.id, from: prevStatus, to: newStatus };
+  try {
+    await bookWipMoves(db, [transition], moves, options);
+  } catch (err) {
+    // Nothing was written, so a brief database fault is worth a second try.
+    console.warn("[applyWipInventoryChange] second try", jcRow.id, errorText(err));
+    await bookWipMoves(db, [transition], moves, options);
   }
 }
+
+/** For `movementErrors`. Saving the card again cannot repair it: the status no
+ *  longer changes, so no stock movement is due. */
+export const wipFailureText = (poNo: string, dept: string | null | undefined): string =>
+  `WIP stock was not updated for ${poNo} (${dept || "step"}). The job card itself is saved. ` +
+  "Saving again does not correct the stock: please report it so the WIP stock is recounted.";
 
 /** One change to a wip_items row. */
 export type WipMove =
@@ -3131,32 +3140,28 @@ export type WipMove =
 type AddingMove = Extract<WipMove, { kind: "add" | "take" | "make" }>;
 const isAdding = (move: WipMove): move is AddingMove => move.kind !== "empty" && move.kind !== "draw";
 
-async function writeWipMove(db: D1Database, move: WipMove): Promise<void> {
+function wipMoveStatement(db: D1Database, move: WipMove): D1PreparedStatement {
   switch (move.kind) {
     case "add":
-      await db
+      return db
         .prepare("UPDATE wip_items SET stockQty = stockQty + ? WHERE code = ?")
-        .bind(move.qty, move.code)
-        .run();
-      return;
+        .bind(move.qty, move.code);
     // BUG-2026-04-30-001: SELECT-then-(UPDATE-or-INSERT) raced under
     // concurrent PATCHes for the same wipKey — both legs saw "no row"
     // and both INSERTed, producing duplicate codes (329 dup-groups
     // accumulated by 2026-04-30). Migration 0100 added
     // UNIQUE(org_id, code); these are the matching atomic upserts.
     case "take":
-      await db
+      return db
         .prepare(
           `INSERT INTO wip_items (id, code, type, relatedProduct, deptStatus, stockQty, status)
            VALUES (?, ?, ?, ?, ?, ?, 'PENDING')
            ON CONFLICT (org_id, code) DO UPDATE SET
              stockQty = wip_items.stockQty + EXCLUDED.stockQty`,
         )
-        .bind(newWipItemId(), move.code, move.type, move.product, move.dept, move.qty)
-        .run();
-      return;
+        .bind(newWipItemId(), move.code, move.type, move.product, move.dept, move.qty);
     case "make":
-      await db
+      return db
         .prepare(
           `INSERT INTO wip_items (id, code, type, relatedProduct, deptStatus, stockQty, status)
            VALUES (?, ?, ?, ?, ?, ?, 'COMPLETED')
@@ -3165,21 +3170,17 @@ async function writeWipMove(db: D1Database, move: WipMove): Promise<void> {
              deptStatus = EXCLUDED.deptStatus,
              status = 'COMPLETED'`,
         )
-        .bind(newWipItemId(), move.code, move.type, move.product, move.dept, move.qty)
-        .run();
-      return;
+        .bind(newWipItemId(), move.code, move.type, move.product, move.dept, move.qty);
     case "empty":
-      await db
+      return db
         .prepare("UPDATE wip_items SET stockQty = 0, status = 'IN_PRODUCTION' WHERE code = ?")
-        .bind(move.code)
-        .run();
-      return;
+        .bind(move.code);
     case "draw":
       // Atomic conditional UPDATE — was previously SELECT-then-UPDATE,
       // which raced under concurrent WAITING→IN_PROGRESS PATCHes for the
       // same upstream wipLabel (both reads see the pre-decrement stockQty,
       // both writes commit, one decrement is lost).
-      await db
+      return db
         .prepare(
           `UPDATE wip_items
               SET stockQty = GREATEST(0, stockQty - ?),
@@ -3190,9 +3191,7 @@ async function writeWipMove(db: D1Database, move: WipMove): Promise<void> {
             WHERE code = ?
               AND stockQty > 0`,
         )
-        .bind(move.qty, move.qty, move.code)
-        .run();
-      return;
+        .bind(move.qty, move.qty, move.code);
     default: {
       const unknown: never = move;
       throw new Error(`Unknown WIP move ${JSON.stringify(unknown)}`);
@@ -3203,11 +3202,14 @@ async function writeWipMove(db: D1Database, move: WipMove): Promise<void> {
 const newWipItemId = (): string => `wip-dyn-${crypto.randomUUID().slice(0, 8)}`;
 
 /**
- * Write the moves of many cards in one transaction, one row per code. Same
- * result as writing them in order: each only adds to stockQty, a missing row
- * appears at the first take / make, and only a make sets deptStatus / status.
+ * The statements that write these moves, to run in one transaction. Moves that
+ * only add become one row per code. Same result as writing them in order: each
+ * only adds to stockQty, a missing row appears at the first take / make, and
+ * only a make sets deptStatus / status. A `draw` or `empty` depends on what the
+ * moves before it left, so then every move is its own statement, in order.
  */
-async function writeWipMoves(db: D1Database, moves: AddingMove[]): Promise<void> {
+function wipMoveStatements(db: D1Database, moves: WipMove[]): D1PreparedStatement[] {
+  if (!moves.every(isAdding)) return moves.map((move) => wipMoveStatement(db, move));
   const adds = new Map<string, number>();
   const upserts = new Map<string, { type: string; product: string; dept: string; qty: number; made: boolean }>();
   for (const move of moves) {
@@ -3255,7 +3257,7 @@ async function writeWipMoves(db: D1Database, moves: AddingMove[]): Promise<void>
         .bind(...upsertRows.flat()),
     );
   }
-  if (statements.length > 0) await db.batch(statements);
+  return statements;
 }
 
 type WipTransition = { jcId: string; from: string | null; to: string };
@@ -3301,55 +3303,61 @@ type WipTransition = { jcId: string; from: string | null; to: string };
 //     in the log it may call a genuine event a replay and skip it. That
 //     under-applies, which leaves a row too high; it can never create the
 //     negative rows this change exists to stop.
-/** Claim the transitions not applied yet. Returns the ids of their cards. */
-async function claimWipTransitions(
+/** SQL: what `wip_cascade_log` holds last for this card, as "to>from". */
+const LATEST_WIP_SQL = (orgId: string, jcId: string): string =>
+  `(SELECT latest.to_status || '>' || COALESCE(latest.from_status, '~')
+      FROM wip_cascade_log latest
+     WHERE latest.org_id = ${orgId} AND latest.job_card_id = ${jcId}
+     ORDER BY latest.applied_at DESC, latest.seq DESC
+     LIMIT 1)`;
+
+/**
+ * Log the transitions and write their stock moves in ONE transaction: a ticket
+ * without its stock would make every later try look like a repeat. The ticket
+ * of a transition that was applied already gets no to_status, which the table
+ * refuses, and that undoes the whole transaction. So does losing a race on the
+ * unique index. With one transition, that case returns quietly; with several it
+ * throws, and the caller goes card by card.
+ */
+async function bookWipMoves(
   db: D1Database,
   moved: WipTransition[],
+  moves: WipMove[],
   options: { orgId?: string; source?: string },
-): Promise<Set<string>> {
-  if (moved.length === 0) return new Set();
+): Promise<void> {
+  if (moved.length === 0) return;
+  // Migrations do NOT auto-apply on deploy — `attempt` / `seq` reach prod only
+  // through this runtime self-apply. Memoized per isolate.
+  await ensurePendingMigrations(db);
   const rows = moved.map(({ jcId, from, to }) => [options.orgId, jcId, from, to, options.source || "PATCH"]);
+  const ticket = db
+    .prepare(
+      `INSERT INTO wip_cascade_log (org_id, job_card_id, from_status, to_status, source, attempt)
+       SELECT v.column1, v.column2, v.column3,
+              CASE WHEN ${LATEST_WIP_SQL("v.column1", "v.column2")}
+                        IS DISTINCT FROM (v.column4 || '>' || COALESCE(v.column3, '~'))
+                   THEN v.column4 END,
+              v.column5,
+              (SELECT COUNT(*) FROM wip_cascade_log prior
+                WHERE prior.org_id = v.column1
+                  AND prior.job_card_id = v.column2
+                  AND prior.from_status IS NOT DISTINCT FROM v.column3
+                  AND prior.to_status = v.column4)
+         FROM (VALUES ${tuples(rows)}) AS v`,
+    )
+    .bind(...rows.flat());
   try {
-    // Migrations do NOT auto-apply on deploy — `attempt` / `seq` reach prod
-    // only through this runtime self-apply, and it has to be awaited BEFORE
-    // the first statement that names them or the claim throws and the guard
-    // silently degrades to "no guard" on every request of a cold isolate.
-    // Memoized per isolate, so this is one no-op await per request.
-    await ensurePendingMigrations(db);
-    const claimed = await db
-      .prepare(
-        `INSERT INTO wip_cascade_log (org_id, job_card_id, from_status, to_status, source, attempt)
-         SELECT v.column1, v.column2, v.column3, v.column4, v.column5,
-                (SELECT COUNT(*) FROM wip_cascade_log prior
-                  WHERE prior.org_id = v.column1
-                    AND prior.job_card_id = v.column2
-                    AND prior.from_status IS NOT DISTINCT FROM v.column3
-                    AND prior.to_status = v.column4)
-           FROM (VALUES ${tuples(rows)}) AS v
-          WHERE (
-                  SELECT latest.to_status || '>' || COALESCE(latest.from_status, '~')
-                    FROM wip_cascade_log latest
-                   WHERE latest.org_id = v.column1
-                     AND latest.job_card_id = v.column2
-                   ORDER BY latest.applied_at DESC, latest.seq DESC
-                   LIMIT 1
-                ) IS DISTINCT FROM (v.column4 || '>' || COALESCE(v.column3, '~'))
-         ON CONFLICT DO NOTHING
-         RETURNING job_card_id AS "jcId"`,
-      )
-      .bind(...rows.flat())
-      .all<{ jcId: string }>();
-    return new Set(claimed.results.map((r) => r.jcId));
+    const stock = wipMoveStatements(db, moves);
+    if (stock.length === 0) await ticket.run();
+    else await db.batch([ticket, ...stock]);
   } catch (err) {
-    // If the claim insert itself fails (DB error, table missing because
-    // migration hasn't landed yet), log and proceed without guard rather
-    // than blocking the primary write. The cascade is still gated by
-    // BUG-005 for same-request duplicates.
-    console.warn("[applyWipInventoryChange] cascade-log claim failed", {
-      jcIds: moved.map(({ jcId }) => jcId),
-      err: err instanceof Error ? err.message : String(err),
-    });
-    return new Set(moved.map(({ jcId }) => jcId));
+    if (moved.length > 1) throw err;
+    const [{ jcId, from, to }] = moved;
+    const [last] = await freshAll<{ last: string | null }>(
+      db,
+      db.prepare(`SELECT ${LATEST_WIP_SQL("?", "?")} AS last`).bind(options.orgId, jcId),
+    );
+    if (last?.last !== `${to}>${from ?? "~"}`) throw err;
   }
 }
 
@@ -5083,9 +5091,7 @@ async function saveChunk(
   for (const row of cards) await writeSentAuditAndRack(save.c, row);
 
   // The cards are committed: a failed scan-stamp write must not also cost them
-  // their stock postings. Retry card by card; a single PATCH reports the failure
-  // after those postings.
-  let stampFailure: unknown = null;
+  // their stock postings. Retry card by card.
   try {
     await writePieceStamps(db, cards);
   } catch {
@@ -5094,8 +5100,7 @@ async function saveChunk(
         await writePieceStamps(db, [row]);
       } catch (err) {
         console.error("[writePieceStamps] failed", { jobCardId: row.change.updated.id, err: errorText(err) });
-        if (save.solo) stampFailure = err;
-        else row.movementErrors.push(`Scan stamps not updated: ${errorText(err)}`);
+        row.movementErrors.push(`Scan stamps not updated: ${errorText(err)}`);
       }
     }
   }
@@ -5129,7 +5134,7 @@ async function saveChunk(
     }
   }
   await postWip(save, moving);
-  for (const row of moving) await postCardLabor(db, row, reads.labor);
+  for (const row of moving) await postCardLabor(save, db, row, reads.labor);
   await postMaterial(db, moving.filter(isFinished), reads.consume);
 
   // Same rule for the order writes: the cards are saved, so log and carry on to
@@ -5137,7 +5142,8 @@ async function saveChunk(
   try {
     await writeOrderFields(db, saved, nowIso);
   } catch (err) {
-    if (save.solo) throw err;
+    // Only order fields were sent: nothing is saved, so that stays an error.
+    if (save.solo && cards.length === 0) throw err;
     console.error("[writeOrderFields] failed", errorText(err));
     for (const { body, movementErrors } of saved) {
       if (body.targetEndDate !== undefined || body.rackingNumber !== undefined || body.stockedIn !== undefined) {
@@ -5149,8 +5155,8 @@ async function saveChunk(
     try {
       await refreshCurrentDepartments(db, cards.map((row) => row.existing.id), nowIso);
     } catch (err) {
-      if (save.solo) throw err;
       console.error("[refreshCurrentDepartments] failed", errorText(err));
+      statusNotUpdated(save, cards);
     }
   }
 
@@ -5165,6 +5171,7 @@ async function saveChunk(
       poIds: saved.map((row) => row.existing.id),
       err: err instanceof Error ? err.message : String(err),
     });
+    statusNotUpdated(save, cards);
   }
   const documents = planDocumentCascades(save, saved, rollUps);
   // A single PATCH runs the cascades themselves, which is what
@@ -5197,12 +5204,18 @@ async function saveChunk(
   const busy = documents.filter((doc) => doc.completed.length + doc.rolledBack.length > 0 || doc.checkReadiness);
   await Promise.all(
     dealToLanes(busy, save.lanes.length).map(async (lane, i) => {
-      for (const doc of lane) await cascadeDocument(save.c, save.lanes[i], doc, reads.consume);
+      for (const doc of lane) await cascadeDocument(save, save.lanes[i], doc, reads.consume);
     }),
   );
 
-  if (stampFailure) throw stampFailure;
   for (const row of saved) outcomes[row.index] = { ok: true, movementErrors: row.movementErrors };
+}
+
+function statusNotUpdated(save: PoSave, rows: SavingRow[]): void {
+  for (const { existing, movementErrors } of rows) {
+    const text = `The order status was not updated for ${existing.poNo}. ${saveAgain(save)}`;
+    if (!movementErrors.includes(text)) movementErrors.push(text);
+  }
 }
 
 const hasCard = (row: SavingRow): row is SavingCard => row.change !== null;
@@ -5864,9 +5877,9 @@ async function preloadPostings(save: PoSave, moving: SavingCard[]): Promise<Post
 }
 
 /**
- * WIP stock for the saved cards: claim, plan, write. A failure is logged and
- * the save goes on (Bug 3, 2026-04-26: this is inventory bookkeeping and must
- * not void the card the operator saved).
+ * WIP stock for the saved cards. A failure is reported and the save goes on
+ * (Bug 3, 2026-04-26: this is inventory bookkeeping and must not void the card
+ * the operator saved).
  */
 async function postWip(save: PoSave, rows: SavingCard[]): Promise<void> {
   const [db] = save.lanes;
@@ -5878,26 +5891,7 @@ async function postWip(save: PoSave, rows: SavingCard[]): Promise<void> {
 }
 
 async function moveWip(save: PoSave, db: D1Database, rows: SavingCard[]): Promise<void> {
-  const moved = rows.filter(({ body, change }) => change.jcRow.status !== body.status);
-  const claim = (some: SavingCard[]) =>
-    claimWipTransitions(
-      db,
-      some.map(({ body, change }) => ({ jcId: change.jcRow.id, from: change.jcRow.status, to: body.status ?? "" })),
-      { orgId: getOrgId(save.c), source: "PATCH" },
-    );
-  let claimed = new Set<string>();
-  try {
-    claimed = await claim(moved);
-  } catch {
-    for (const row of moved) {
-      try {
-        for (const id of await claim([row])) claimed.add(id);
-      } catch (err) {
-        logWipFailure(row, err);
-      }
-    }
-  }
-  const planning = moved.filter(({ change }) => claimed.has(change.jcRow.id));
+  const planning = rows.filter(({ body, change }) => change.jcRow.status !== body.status);
   const planned = new Map<SavingCard, WipMove[]>();
   await Promise.all(
     dealToLanes(planning, save.lanes.length).map(async (lane, i) => {
@@ -5910,50 +5904,47 @@ async function moveWip(save: PoSave, db: D1Database, rows: SavingCard[]): Promis
             await planWipMoves(save.lanes[i], existing, updated, body.status ?? "", refreshed, jcRow.status),
           );
         } catch (err) {
-          logWipFailure(row, err);
+          wipFailed(row, err);
         }
       }
     }),
   );
   const plans = planning.flatMap((row) => {
     const moves = planned.get(row);
-    return moves ? [{ row, moves }] : [];
+    const { body, change: { jcRow } } = row;
+    return moves ? [{ row, moves, transition: { jcId: jcRow.id, from: jcRow.status, to: body.status ?? "" } }] : [];
   });
-  const all = plans.flatMap(({ moves }) => moves);
-  // One transaction only when every move adds: a `draw` or `empty` depends on
-  // what the moves before it left, so then every card is written move by move.
-  if (all.every(isAdding)) {
-    try {
-      await writeWipMoves(db, all);
-      return;
-    } catch (err) {
-      // Nothing was written: write card by card, so only the one at fault fails.
-      console.error("[writeWipMoves] failed", err instanceof Error ? err.message : String(err));
-    }
+  const options = { orgId: getOrgId(save.c), source: "PATCH" };
+  try {
+    await bookWipMoves(db, plans.map((p) => p.transition), plans.flatMap((p) => p.moves), options);
+    return;
+  } catch (err) {
+    // Nothing was written: go card by card, so only the one at fault fails.
+    console.error("[bookWipMoves] together failed", errorText(err));
   }
-  for (const { row, moves } of plans) {
+  for (const { row, moves, transition } of plans) {
     try {
-      for (const move of moves) await writeWipMove(db, move);
+      await bookWipMoves(db, [transition], moves, options);
     } catch (err) {
-      logWipFailure(row, err);
+      wipFailed(row, err);
     }
   }
 }
 
-function logWipFailure({ body, existing, change: { updated } }: SavingCard, err: unknown): void {
+function wipFailed({ body, existing, movementErrors, change: { updated } }: SavingCard, err: unknown): void {
   console.error("[applyWipInventoryChange] cascade failed", {
     poId: existing.id,
     jobCardId: updated.id,
     dept: updated.departmentCode,
     status: body.status,
-    err: err instanceof Error ? err.message : String(err),
+    err: errorText(err),
   });
+  movementErrors.push(wipFailureText(existing.poNo, updated.departmentCode));
 }
 
 async function postCardWip(c: Context<Env>, db: D1Database, row: SavingCard): Promise<void> {
   const { body, existing, change: { jcRow, updated } } = row;
-  // The one-card path. Logged and swallowed like postWip below (Bug 3): the
-  // card is already saved.
+  // The one-card path. Reported like moveWip (Bug 3): the card is already saved.
   if (body.status) {
     const refreshed = row.cards.map((j) => (j.id === updated.id ? updated : j));
     try {
@@ -5970,13 +5961,13 @@ async function postCardWip(c: Context<Env>, db: D1Database, row: SavingCard): Pr
         { orgId: getOrgId(c), source: "PATCH" },
       );
     } catch (err) {
-      logWipFailure(row, err);
+      wipFailed(row, err);
     }
   }
 }
 
-async function postCardLabor(db: D1Database, row: SavingCard, labor: LaborReads | undefined): Promise<void> {
-  const { body, existing, change: { updated } } = row;
+async function postCardLabor(save: PoSave, db: D1Database, row: SavingCard, labor: LaborReads | undefined): Promise<void> {
+  const { body, existing, movementErrors, change: { updated } } = row;
   // F2 — labor cost posting on job_card COMPLETED/TRANSFERRED transition.
   // Idempotent: postJobCardLabor skips a card that already has LABOR_POSTED in
   // cost_ledger (refType='JOB_CARD'; a bulk save checks its preloaded copy), and
@@ -5997,9 +5988,15 @@ async function postCardLabor(db: D1Database, row: SavingCard, labor: LaborReads 
         jobCardId: updated.id,
         err: err instanceof Error ? err.message : String(err),
       });
+      movementErrors.push(`Labour cost was not recorded for ${existing.poNo} (${updated.departmentCode}). ${saveAgain(save)}`);
     }
   }
 }
+
+/** The card is saved. A bulk save skips cards that already hold its values, so
+ *  there only saving that one card runs the later steps again. */
+const saveAgain = ({ solo }: PoSave): string =>
+  `The job card itself is saved. ${solo ? "Press save again." : "Open that one card and save it again."}`;
 
 /**
  * F1 — RM consumption, PER WIP (owner 2026-11-23: 「完成了就扣 每个wip
@@ -6105,6 +6102,8 @@ type DocumentCascade = {
   anyOrder: ProductionOrderRow;
   /** Run the upholstery check. */
   checkReadiness: boolean;
+  /** The saved rows of the document; a failed cascade is reported on the first. */
+  rows: SavingRow[];
 };
 
 /** Every SO / CO of the saved rows, once. */
@@ -6114,7 +6113,8 @@ function planDocumentCascades(
   rollUps: Map<string, PoRollUp>,
 ): DocumentCascade[] {
   const documents = new Map<string, DocumentCascade>();
-  for (const { body, existing, change } of rows) {
+  for (const row of rows) {
+    const { body, existing, change } = row;
     const rollUp = rollUps.get(existing.id);
     const effectiveStatus = rollUp?.after?.status ?? existing.status;
     // One row posts finished goods again on every save, as it always has. The
@@ -6127,7 +6127,9 @@ function planDocumentCascades(
       rolledBack: [],
       anyOrder: existing,
       checkReadiness: true,
+      rows: [],
     };
+    doc.rows.push(row);
     if (change && effectiveStatus === "COMPLETED" && statusMoved) doc.completed.push(existing);
     if (change?.uphRollback) doc.rolledBack.push(existing);
     documents.set(docId, doc);
@@ -6197,13 +6199,14 @@ async function markStaleReadiness(db: D1Database, documents: DocumentCascade[]):
 // labor cascades above (Bug 3, 2026-04-26): a downstream cascade failure
 // must not void the JC + PO scalar UPDATEs that already committed.
 async function cascadeDocument(
-  c: Context<Env>,
+  save: PoSave,
   db: D1Database,
   doc: DocumentCascade,
   reads: ConsumeReads | undefined,
 ): Promise<void> {
   const { salesOrderId, consignmentOrderId, id: anyId } = doc.anyOrder;
-  for (const { id } of doc.completed) {
+  const notUpdated = () => statusNotUpdated(save, doc.rows.slice(0, 1));
+  for (const { id, poNo } of doc.completed) {
     // Auto-generate FG units + fg_batches row on PO completion. Idempotent:
     // postProductionOrderCompletion short-circuits if fg_units already exist
     // for this PO, and the fg_batches insert is guarded by productionOrderId.
@@ -6214,6 +6217,7 @@ async function cascadeDocument(
         poId: id,
         err: err instanceof Error ? err.message : String(err),
       });
+      doc.rows[0].movementErrors.push(`Finished goods were not recorded for ${poNo}. ${saveAgain(save)}`);
     }
   }
   if (doc.completed.length > 0) {
@@ -6225,6 +6229,7 @@ async function cascadeDocument(
         soId: salesOrderId,
         err: err instanceof Error ? err.message : String(err),
       });
+      notUpdated();
     }
     // CO-parity twin — POs from a CO carry consignmentOrderId set instead of
     // salesOrderId, so the SO branch above no-oped. Same try/catch contract.
@@ -6237,6 +6242,7 @@ async function cascadeDocument(
           coId: consignmentOrderId,
           err: err instanceof Error ? err.message : String(err),
         });
+        notUpdated();
       }
     }
   }
@@ -6248,6 +6254,7 @@ async function cascadeDocument(
         poId: anyId,
         err: err instanceof Error ? err.message : String(err),
       });
+      notUpdated();
     }
     // CO-parity twin — internally short-circuits on SO-sourced POs (and vice
     // versa for the SO twin). Wrapped separately so a failure in one twin
@@ -6259,6 +6266,7 @@ async function cascadeDocument(
         poId: anyId,
         err: err instanceof Error ? err.message : String(err),
       });
+      notUpdated();
     }
   }
 
@@ -6269,7 +6277,7 @@ async function cascadeDocument(
   for (const { id } of doc.rolledBack) {
     try {
       const actorUserId =
-        (c.get as unknown as (k: string) => string | undefined)("userId") ??
+        (save.c.get as unknown as (k: string) => string | undefined)("userId") ??
         null;
       await cascadeUpholsteryRollbackToSO(db, id, actorUserId ?? "System");
     } catch (err) {
@@ -6277,6 +6285,7 @@ async function cascadeDocument(
         poId: id,
         err: err instanceof Error ? err.message : String(err),
       });
+      notUpdated();
     }
   }
 }
