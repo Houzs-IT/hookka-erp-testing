@@ -35,7 +35,10 @@ test("a salesperson sees only their rows and tabs; an admin sees everything", ()
   assert.ok(s.includes("Meetings") && s.includes("IT Support"), "Meetings and IT Support are ungated on the desktop too");
   assert.deepEqual(visibleTabs(sales).map((t) => t.key), ["home", "sales", "products", "delivery"], "no Procurement tab");
   const admin = allowedFor(ADMIN);
-  assert.equal(visibleTabs(admin).length, TABS.length);
+  assert.deepEqual(visibleTabs(admin).map((t) => t.key), ["home", "sales", "products", "delivery", "procure"], "the owner's five");
+  const only = (...hrefs) => (href) => hrefs.includes(href);
+  assert.deepEqual(visibleTabs(only("/sales", "/products", "/production")).map((t) => t.key), ["home", "sales", "products", "production"], "the factory floor has its own tab");
+  assert.deepEqual(visibleTabs(only("/procurement", "/warehouse")).map((t) => t.key), ["home", "procure", "warehouse"], "the store has its own tab");
   assert.ok(labels(admin).includes("Employees"));
 });
 

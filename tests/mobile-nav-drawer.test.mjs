@@ -36,9 +36,9 @@ test("custom Finance, Supplier and Outsource headers reserve the device inset ab
   }
 });
 
-test("bottom nav is exactly 5 flat tabs: Home | Sales | Products | Delivery | Procurement", () => {
-  assert.deepEqual(TABS.map((t) => t.label), ["Home", "Sales", "Products", "Delivery", "Procurement"]);
-  assert.deepEqual(TABS.map((t) => t.path), ["/m", "/m/sales", "/m/products", "/m/delivery", "/m/procurement"]);
+test("the bottom tabs, flat, in one order; a person sees five at most", () => {
+  assert.deepEqual(TABS.map((t) => t.label), ["Home", "Sales", "Products", "Production", "Delivery", "Procurement", "Warehouse"]);
+  assert.deepEqual(TABS.map((t) => t.path), ["/m", "/m/sales", "/m/products", "/m/production", "/m/delivery", "/m/procurement", "/m/warehouse"]);
   const products = TABS.find((t) => t.key === "products");
   const drawerProducts = MORE_GROUPS.flatMap((g) => g.items).find((i) => i.path === "/m/products");
   assert.ok(drawerProducts, "drawer still lists Products");
@@ -60,7 +60,8 @@ test("active tab follows the route by path segment; non-tab routes light nothing
   assert.equal(activeTabFor("/m/suppliers/s-1"), "procure");
   assert.equal(activeTabFor("/m/salesxyz"), null);
   assert.equal(activeTabFor("/m/more"), null, "More no longer owns every other route");
-  assert.equal(activeTabFor("/m/production"), null);
+  assert.equal(activeTabFor("/m/production"), "production");
+  assert.equal(activeTabFor("/m/inventory"), null);
   assert.match(tabBar, /aria-current=\{isActive \? "page" : undefined\}/);
 });
 

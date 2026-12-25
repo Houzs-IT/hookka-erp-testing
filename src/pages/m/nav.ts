@@ -1,6 +1,6 @@
 // Navigation model for the mobile (phone) UI.
 //
-// - TABS: the 5 bottom-tab destinations (Home, Sales, Products, Delivery, Procurement).
+// - TABS: the bottom-tab destinations; a person sees at most five of those they may open.
 // - MORE_GROUPS: the grouped module list shown in the phone NavDrawer and on
 //   the /m/more screen. Each row routes to a module screen under /m/*.
 //   NO QR-scan tab anywhere.
@@ -60,7 +60,7 @@ import {
 import { FINANCE_NAV_GATES } from "./finance-menu";
 import { PRODUCTION_ORDERS_ON } from "../../lib/production-orders-switch.ts";
 
-export type TabKey = "home" | "sales" | "products" | "delivery" | "procure";
+export type TabKey = "home" | "sales" | "products" | "production" | "delivery" | "procure" | "warehouse";
 
 export type TabDef = {
   key: TabKey;
@@ -114,9 +114,15 @@ export const TABS: TabDef[] = [
   { key: "home", label: "Home", icon: Home, path: "/m" },
   { key: "sales", label: "Sales", icon: ShoppingCart, path: "/m/sales", navGate: MOBILE_NAV_GATE["sales"] },
   { key: "products", label: "Products", icon: Shapes, path: "/m/products", navGate: MOBILE_NAV_GATE["products"] },
+  { key: "production", label: "Production", icon: Factory, path: "/m/production", navGate: MOBILE_NAV_GATE["production"] },
   { key: "delivery", label: "Delivery", icon: Truck, path: "/m/delivery", navGate: MOBILE_NAV_GATE["delivery"] },
   { key: "procure", label: "Procurement", icon: ShoppingBag, path: "/m/procurement", navGateAny: PROCUREMENT_GATES, alsoActiveOn: ["/m/suppliers"] },
+  { key: "warehouse", label: "Warehouse", icon: Warehouse, path: "/m/warehouse", navGate: MOBILE_NAV_GATE["warehouse"] },
 ];
+
+/** The bar holds five. Who may open more keeps the owner's five (Home, Sales, Products, Delivery, Procurement). */
+const MOST_TABS = 5;
+const FIRST_TO_GIVE_WAY: readonly TabKey[] = ["warehouse", "production"];
 
 /** True when `pathname` is `base` itself or a route below it (segment match,
  * so /m/sales does not claim /m/salesxyz). */
@@ -417,7 +423,9 @@ export function withMenuBadges(groups: ModuleGroup[], counts: MenuBadgeCounts): 
 
 /** The bottom tabs this person may use (a tab whose desktop link is hidden for the role is dropped; Home always stays). */
 export function visibleTabs(isNavAllowed: (href: string) => boolean): TabDef[] {
-  return TABS.filter((t) => (!t.navGate || isNavAllowed(t.navGate)) && (!t.navGateAny || t.navGateAny.some(isNavAllowed)));
+  const open = TABS.filter((t) => (!t.navGate || isNavAllowed(t.navGate)) && (!t.navGateAny || t.navGateAny.some(isNavAllowed)));
+  const over = FIRST_TO_GIVE_WAY.filter((k) => open.some((t) => t.key === k)).slice(0, Math.max(0, open.length - MOST_TABS));
+  return open.filter((t) => !over.includes(t.key));
 }
 
 export type RouteDecision = "allow" | "loading" | "denied";
