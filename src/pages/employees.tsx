@@ -1258,6 +1258,9 @@ function WorkingHoursTab({
       }
 
       setRows(drafts);
+    } catch {
+      // Rows of another date range must not stay under this one; the page's notice says it did not load.
+      setRows([]);
     } finally {
       setLoading(false);
     }
