@@ -19,7 +19,7 @@
 [data-full-page] table[data-cards] thead:not([data-select-all]) { display: none; }
 [data-full-page] table[data-cards] thead[data-select-all] tr { display: flex; height: auto !important; margin-bottom: 8px; }
 [data-full-page] table[data-cards] thead[data-select-all] th:not([data-select-all]) { display: none; }
-[data-full-page] table[data-cards] thead th[data-select-all] { display: flex; align-items: center; gap: 8px; position: static !important; width: auto !important; min-height: 44px; padding: 0 12px !important; border: 1px solid #E2DDD8 !important; border-radius: 8px; background: #fff !important; }
+[data-full-page] table[data-cards] thead th[data-select-all] { display: flex; align-items: center; gap: 8px; position: static !important; width: auto !important; max-width: none !important; min-height: 44px; padding: 0 12px !important; border: 1px solid #E2DDD8 !important; border-radius: 8px; background: #fff !important; }
 [data-full-page] table[data-cards] thead th[data-select-all]::after { content: "Select all"; font-size: 13px; font-weight: 700; color: #6B5C32; }
 
 [data-full-page] table[data-cards] :is(tbody, tfoot) tr {

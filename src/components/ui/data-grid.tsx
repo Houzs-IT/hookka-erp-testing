@@ -3686,6 +3686,20 @@ export function DataGrid<T extends Record<string, any>>({
                 {sortDir === "asc" ? "Up ↑" : "Down ↓"}
               </button>
             )}
+            {/* The headings' filter funnels, which a phone does not show. */}
+            {visibleColumns.some((c) => !c.noFilter && c.label) && (
+              <select
+                aria-label="Filter by"
+                value=""
+                onChange={(e) => setFilterDropdown({ key: e.target.value, rect: { left: 8, top: e.currentTarget.getBoundingClientRect().bottom + 4 } })}
+                className="min-w-[120px] flex-1 rounded border border-[#DDD] bg-white h-11 px-2 text-[#333]"
+              >
+                <option value="">Filter by</option>
+                {visibleColumns.filter((c) => !c.noFilter && c.label).map((c) => (
+                  <option key={c.key} value={c.key}>{columnFilters[c.key] || columnValueFilters[c.key] ? `${c.label} (filtered)` : c.label}</option>
+                ))}
+              </select>
+            )}
             <button type="button" aria-expanded={phoneMore} className="h-11 rounded border border-[#DDD] bg-white px-3 text-sm font-medium text-[#333]" onClick={() => setPhoneMore((v) => !v)}>
               More
             </button>

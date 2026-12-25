@@ -66,3 +66,9 @@ test("a row of buttons is told apart without :has()", async () => {
   assert.equal(isButtonRow(["SELECT", "SPAN", "BUTTON"]), true);
   for (const tags of [[], ["BUTTON"], ["BUTTON", "SELECT"], ["DIV", "DIV"]]) assert.equal(isButtonRow(tags), false);
 });
+
+test("a phone can filter a column and tick every row without the headings", () => {
+  assert.match(read("components/ui/data-grid.tsx"), /aria-label="Filter by"[\s\S]{0,120}setFilterDropdown/);
+  assert.match(read("pages/m/lib/card-tables.ts"), /toggleAttribute\("data-select-all"/);
+  assert.match(read("pages/m/card-tables.css"), /thead\[data-select-all\] th:not\(\[data-select-all\]\) \{ display: none; \}/);
+});
