@@ -90,6 +90,7 @@ import { todayYmdMY, mytWallClock } from "../../lib/utils";
 import { loadDeptCompletedByDay, usualDays } from "../lib/dept-completed";
 import { cached } from "../lib/kv-cache";
 import { loadHolidaySet } from "../lib/agent-learning";
+import { dayRange, leaveWords, tellDeciders } from "../lib/worker-request-notice";
 
 const app = new Hono<Env>();
 
@@ -3093,6 +3094,15 @@ app.post("/leaves", async (c) => {
       now,
     )
     .run();
+  // No link: the office leave screen is switched off (employees.tsx TABS).
+  await tellDeciders(c, {
+    workerId: worker.id,
+    resource: "leaves",
+    action: "update",
+    title: "Leave request",
+    message: `${worker.name} asked for ${leaveWords(type)}, ${dayRange(startDate, endDate)}.`,
+    link: null,
+  });
   const row = await c.var.DB.prepare(
     "SELECT * FROM leaves WHERE id = ?",
   )
@@ -3730,6 +3740,14 @@ app.post("/nonprod-requests", async (c) => {
   )
     .bind(id, worker.id, date, departmentCode, hours, note, now, kind, jobCardId)
     .run();
+  await tellDeciders(c, {
+    workerId: worker.id,
+    resource: "attendance",
+    action: "update",
+    title: "Time adjustment request",
+    message: `${worker.name} asked for ${Math.round(hours * 60)} minutes of ${kind === "ADD_PROD" ? "extra production" : "non-production"} time on ${dayRange(date, date)}.`,
+    link: "/employees",
+  });
   const row = await c.var.DB.prepare(
     "SELECT * FROM worker_nonprod_requests WHERE id = ?",
   )
