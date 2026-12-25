@@ -186,10 +186,10 @@ test("the gate is the server-reported SUPER_ADMIN role; nothing is fetched other
 });
 
 // ── M5 / M6 / M7 / M8 ────────────────────────────────────────────────────────
-test("Switch off / on send PUT { isActive } only; no delete, reset or role change", () => {
+test("Switch off / on send PUT { isActive } only; no delete or role change", () => {
   assert.match(DETAIL, /send\(userUrl\(a\.id\), "PUT", \{ isActive: next \}\)/);
   assert.doesNotMatch(ALL_CODE, /"DELETE"[^\n]*userUrl|userUrl[^\n]*"DELETE"/);
-  assert.doesNotMatch(ALL_CODE, /reset-password|role-change|\/api\/user-permissions[^"`]*",\s*"(PUT|DELETE)"/);
+  assert.doesNotMatch(ALL_CODE, /role-change|\/api\/user-permissions[^"`]*",\s*"(PUT|DELETE)"/);
   assert.match(DETAIL, /\{!me \? \(/, "no dock on your own account");
   assert.match(DETAIL, /You can't switch off your own account\./);
 });
