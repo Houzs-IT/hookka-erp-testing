@@ -1,5 +1,7 @@
 # Planning — Module Guide
 
+> **Last verified: 2026-12-25** (branch `feat/phone-has-every-page`): MRP on a phone renders `src/pages/planning/mrp-phone.tsx`, fed by `mrp.tsx` (same numbers, supplier choice and Proceed PO); it opens on "To order", the computer still opens on all. Walked at 390 and 360 px to a created PO on a local test copy. Nothing else re-checked.
+
 > **Last verified: 2026-10-01** (branch `feat/dev08-pillow-follows-sofa`): the engine anchors (`computeChainWithAssignments`, `GET /schedule/:dept`, `computeChain`, `scheduleCutting` / `runCutting`) re-derived and the DEV-08 pillow gotcha added. Nothing else re-checked.
 
 > **Last verified: 2026-08-14** (branch `docs/docs-vs-code-audit`) — corrected against the
