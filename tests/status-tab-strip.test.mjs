@@ -248,6 +248,7 @@ function mountCo(db, { role, userId = "user-sales", orgId = "hookka" }) {
   parent.use("*", async (c, next) => {
     c.set("DB", db);
     c.set("orgId", orgId);
+    c.env = {}; // the permission read needs an env
     c.set("userRole", role);
     c.set("userId", userId);
     await next();

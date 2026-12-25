@@ -49,6 +49,7 @@ import {
 } from "../lib/supabase-storage";
 import { requirePermission, hasPermission } from "../lib/rbac";
 import { emitAudit } from "../lib/audit";
+import { servedType } from "../lib/served-file";
 import {
   flowFileResource,
   isFlowDoc,
@@ -256,6 +257,11 @@ export async function storeUploadedFile(
   }
 
   const declaredType = file.type || "application/octet-stream";
+  const named = /^image\/(avif|bmp|x-ms-bmp|tiff)$/.exec(declaredType)?.[1];
+  if (named) {
+    const kind = named === "x-ms-bmp" ? "BMP" : named.toUpperCase();
+    return { ok: false, status: 400, error: `${kind} pictures cannot be uploaded. Save it as JPG or PNG and upload it again.` };
+  }
   if (!ALLOWED_MIME.has(declaredType)) {
     return { ok: false, status: 400, error: `file type not allowed: ${declaredType}` };
   }
@@ -646,7 +652,7 @@ app.get("/:id/stream", async (c) => {
     if (!obj) return c.json({ success: false, error: "Not found" }, 404);
     return new Response(obj.body, {
       headers: {
-        "Content-Type": row.contentType,
+        "Content-Type": servedType(row.contentType),
         "Content-Length": String(row.sizeBytes),
         // Force download — browser doesn't try to render HTML/SVG inline
         // even if a stale row from before the upload allowlist landed

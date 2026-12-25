@@ -101,14 +101,10 @@ export type VoucherSpec = {
 // Minimal HTML-escape for any value interpolated into the voucher. Document
 // fields (payee, descriptions, account names) are user-entered, so escape them
 // to keep the printed page well-formed and injection-free.
-export function escapeHtml(value: string): string {
-  return String(value)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
+// The shared escaper (src/lib/html-escape.ts); re-exported for the
+// existing importers.
+import { escapeHtml } from "./html-escape";
+export { escapeHtml };
 
 function renderRow(cells: string[], columns: VoucherColumn[], tag: "td" | "th", extraCls = ""): string {
   return cells

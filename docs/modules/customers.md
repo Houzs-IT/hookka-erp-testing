@@ -53,7 +53,7 @@ Owns **customers** (the debtor master) and the **platform plumbing** every other
 2. **Per-customer pricing (shadow master)** — `CustomerProductsPanel` (`customers.tsx:205`) mirrors the Products bulk-edit dirty-edits pattern; backend `customer-products.ts` assigns SKUs (`app.post("/bulk-assign")` `:743`), seeds from master (`app.post("/copy-from-master")` `:833`), and writes effective-dated price rows (`app.post("/:customerProductId/prices")` `:434`). Price resolution: `resolveCustomerPriceAsOf` (`:1004`).
 3. **Maintenance/combo config snapshot** — `app.post("/:customerId/copy-from-master")` `customer-maintenance.ts:30` (the file's ONLY endpoint). It (a) checks the customer exists, (b) reads `kv_config['variants-config']` and refuses if it is missing (404) or malformed JSON (500, guard `:66-73`), (c) upserts it to `kv_config['variants-config:<customerId>']` (`:81-89`), then (d) mirrors every `maintenance_config_history` row with `scope='master'` into `scope='customer:<customerId>'`, skipping `(effective_from, config)` pairs that already exist and batching 50 inserts at a time (`:91-171`). Returns `mirroredHistoryRows`.
 4. **Office login/session** — `app.post("/login")` `auth.ts:149` issues a `user_sessions` row; `/me` `:491`, `/me/permissions` `:521`; password reset and invite-accept handlers live further down the same file. OAuth (`auth-oauth.ts`) / TOTP (`auth-totp.ts`) are bolt-ons.
-5. **Account admin (SUPER_ADMIN-gated)** — every one of the EIGHT mutating handlers in `users.ts` calls `requireSuperAdmin(c)` (imported from `../lib/rbac`, `:20`). Gate → handler, verified pairwise: `:166`→`POST /backfill-org-from-aliases` (`:165`), `:259`→`POST /` create (`:253`), `:361`→`PUT /:id` (`:350`), `:556`→`DELETE /:id` (`:551`), `:633`→`POST /:id/reset-password` (`:627`), `:778`→`POST /invite` (`:772`), `:941`→`POST /invites/:token/resend` (`:938`), `:996`→`DELETE /invites/:token` (`:993`). The three GETs (`:224`, `:917`, `:1023`) are not gated by it.
+5. **Account admin (SUPER_ADMIN-gated)** — every one of the NINE mutating handlers in `users.ts` calls `requireSuperAdmin(c)` (imported from `../lib/rbac`, `:20`). Gate → handler: `:169`→`POST /backfill-org-from-aliases` (`:168`), `:262`→`POST /` create (`:256`), `:405`→`PUT /:id` (`:394`), `:721`→`DELETE /:id` (`:716`), `:799`→`POST /:id/reset-password` (`:793`), `:848`→`POST /:id/reset-2fa` (`:845`, also asks for the Super Admin's own password), `:1111`→`POST /invite` (`:1105`), `:1314`→`POST /invites/:token/resend` (`:1311`), `:1369`→`DELETE /invites/:token` (`:1366`). The GETs are not refused by it.
 6. **Factory-worker auth (separate)** — `worker-auth.ts` PIN login `:124`, reset-pin `:241`, logout `:297`, me `:312`. NOT interchangeable with office auth; has a 'default-protect' invariant.
 
 ## Key functions / sections (locate-to-function)
@@ -68,15 +68,15 @@ Owns **customers** (the debtor master) and the **platform plumbing** every other
 | `UsersPage` | `src/pages/settings/Users.tsx:234` | Users/Org/Mailbox tab shell |
 | `validateDebtorCode` | `src/api/routes/customers.ts:98` | Debtor-code validation on create/edit |
 | `rowToCustomer` | `src/api/routes/customers.ts:299` | Dual-key row → customer, buckets hubs. Also: GET list / `:id` net unapplied receipt advances off `outstandingSen` (`withNetOutstanding`, matches Debtor Aging "By debtor"). |
-| `app.post("/")` / `app.put("/:id")` | `src/api/routes/customers.ts:418 / 591` | Customer create / edit (+ column self-apply) |
+| `app.post("/")` / `app.put("/:id")` | `src/api/routes/customers.ts:428 / 591` | Customer create / edit (+ column self-apply) |
 | `resolvePrices` | `src/api/routes/customer-products.ts:100` | Merge master + per-customer prices |
 | `app.post("/copy-from-master")` | `src/api/routes/customer-products.ts:1010` | Add ACTIVE own-org products the customer lacks (+ master history for those only; existing untouched) |
 | `app.post("/bulk-assign")` | `src/api/routes/customer-products.ts:928` | Bulk-assign SKUs to a customer |
 | `resolveCustomerPriceAsOf` | `src/api/routes/customer-products.ts:1178` | Effective-dated price lookup |
 | `app.post("/:customerId/copy-from-master")` | `src/api/routes/customer-maintenance.ts:30` | Copy `kv_config` master blob + mirror `maintenance_config_history` (corrupt-guard) |
-| `requireSuperAdmin`-gated mutations | `src/api/routes/users.ts:166/259/361/556/633` | backfill-org / create / edit / delete / reset-password (also `:778` invite, `:941` resend, `:996` invite-delete) |
+| `requireSuperAdmin`-gated mutations | `src/api/routes/users.ts:169/262/405/721/799` | backfill-org / create / edit / delete / reset-password (also `:848` reset-2fa, `:1111` invite, `:1314` resend, `:1369` invite-delete) |
 | Pending-invitation list, two shapes | `src/api/routes/users.ts` `GET /invites` | `users:read` sees who is invited, as what, and until when. The invitation LINK is the credential — on its own it creates the account with that role — so it is returned only to a caller who clears the same Super-Admin bar as re-sending (2026-12-25, `docs/bugs/BUG-2026-12-25-091435.md`). |
-| `app.post("/login")` | `src/api/routes/auth.ts:149` | Office login → `user_sessions` |
+| `app.post("/login")` | `src/api/routes/auth.ts:164` | Office login → `user_sessions` |
 | `app.post("/login")` | `src/api/routes/worker-auth.ts:145` | Factory-worker PIN login (separate system) |
 
 ## Gotchas

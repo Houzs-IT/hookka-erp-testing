@@ -72,6 +72,7 @@ function mount(db) {
   parent.use("*", async (c, next) => {
     c.set("DB", db);
     c.set("orgId", "hookka");
+    c.env = {}; // the permission read needs an env
     c.set("userRole", "OFFICE");
     c.set("userId", "user-1");
     await next();
