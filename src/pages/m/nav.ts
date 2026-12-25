@@ -72,6 +72,8 @@ export type TabDef = {
   alsoActiveOn?: string[];
   /** Desktop href whose server nav gate also hides this tab (see MOBILE_NAV_GATE). */
   navGate?: string;
+  /** Or: shown when any one of these is allowed. */
+  navGateAny?: string[];
 };
 
 /**
@@ -98,6 +100,9 @@ export const MOBILE_NAV_GATE: Record<string, string> = {
   employees: "/employees",
 };
 
+/** The phone's one procurement screen has three tabs with three rights: any of them lets a person in. */
+const PROCUREMENT_GATES = ["/procurement", "/procurement/grn", "/procurement/pi"];
+
 // Bottom-nav: 5 equal flat tabs (owner 2026-10-12 phone nav shell; Products
 // added in the middle 2026-10-13): Home · Sales · Products · Delivery · Procurement.
 // Products stays in the drawer too (redundant by design).
@@ -109,7 +114,7 @@ export const TABS: TabDef[] = [
   { key: "sales", label: "Sales", icon: ShoppingCart, path: "/m/sales", navGate: MOBILE_NAV_GATE["sales"] },
   { key: "products", label: "Products", icon: Shapes, path: "/m/products", navGate: MOBILE_NAV_GATE["products"] },
   { key: "delivery", label: "Delivery", icon: Truck, path: "/m/delivery", navGate: MOBILE_NAV_GATE["delivery"] },
-  { key: "procure", label: "Procurement", icon: ShoppingBag, path: "/m/procurement", navGate: MOBILE_NAV_GATE["procurement"], alsoActiveOn: ["/m/suppliers"] },
+  { key: "procure", label: "Procurement", icon: ShoppingBag, path: "/m/procurement", navGateAny: PROCUREMENT_GATES, alsoActiveOn: ["/m/suppliers"] },
 ];
 
 /** True when `pathname` is `base` itself or a route below it (segment match,
@@ -411,7 +416,7 @@ export function withMenuBadges(groups: ModuleGroup[], counts: MenuBadgeCounts): 
 
 /** The bottom tabs this person may use (a tab whose desktop link is hidden for the role is dropped; Home always stays). */
 export function visibleTabs(isNavAllowed: (href: string) => boolean): TabDef[] {
-  return TABS.filter((t) => !t.navGate || isNavAllowed(t.navGate));
+  return TABS.filter((t) => (!t.navGate || isNavAllowed(t.navGate)) && (!t.navGateAny || t.navGateAny.some(isNavAllowed)));
 }
 
 export type RouteDecision = "allow" | "loading" | "denied";
@@ -430,8 +435,8 @@ export function mobileRouteDecision(
   if (!seg) return "allow";
   if (seg === "usermgmt") return s.loading || s.role == null ? "loading" : s.role === "SUPER_ADMIN" ? "allow" : "denied";
   const items = MORE_GROUPS.flatMap((g) => g.items).filter((i) => i.path === `/m/${seg}`);
-  const gate = MOBILE_NAV_GATE[seg] ?? items[0]?.navGate;
-  const any = items[0]?.navGateAny;
+  const gate = seg === "procurement" ? undefined : MOBILE_NAV_GATE[seg] ?? items[0]?.navGate;
+  const any = seg === "procurement" ? PROCUREMENT_GATES : items[0]?.navGateAny;
   if (!gate && !any) return "allow";
   if (s.loading) return "loading";
   if (gate && !s.isNavAllowed(gate)) return "denied";
