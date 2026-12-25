@@ -126,3 +126,7 @@ export const deptLabel = (code: string | null | undefined): string =>
 
 /** A document number for a person; never the database id. */
 export const docNoOrDash = (no: string | null | undefined): string => no?.trim() || "—";
+
+/** A stored record id (`box-…`, a UUID) that must never be shown as a name. */
+export const isRecordId = (v: string | null | undefined): boolean =>
+  /^(box-)?[0-9a-f]{8}-[0-9a-f]{4}-|^box-/i.test((v ?? "").trim());

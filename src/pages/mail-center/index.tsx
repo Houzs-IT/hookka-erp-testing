@@ -146,6 +146,7 @@ import {
   Square,
 } from "lucide-react";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
+import { isRecordId } from "@/lib/status-labels";
 
 type MailThread = {
   id: string;
@@ -1084,7 +1085,8 @@ export default function MailCenterPage() {
   const deptGroups = useMemo(() => {
     const byDept = new Map<string, MailAddress[]>();
     for (const a of activeAddresses) {
-      const dept = (a.assignedDept ?? "").trim() || UNASSIGNED_DEPT;
+      const raw = (a.assignedDept ?? "").trim();
+      const dept = raw && !isRecordId(raw) ? raw : UNASSIGNED_DEPT;
       const arr = byDept.get(dept);
       if (arr) arr.push(a);
       else byDept.set(dept, [a]);
@@ -1845,7 +1847,7 @@ export default function MailCenterPage() {
                   {personalMailboxes.map((a) => (
                     <PersonItem
                       key={a.id}
-                      label={a.assignedUserName || a.address}
+                      label={[a.assignedUserName, a.address].find((v) => v && !isRecordId(v)) || "Unnamed mailbox"}
                       title={a.address}
                       active={
                         filter.kind === "mailbox" && filter.value === a.address
@@ -3171,7 +3173,7 @@ function DeptGroup({
             return (
               <PersonItem
                 key={a.id}
-                label={a.assignedUserName || a.address}
+                label={[a.assignedUserName, a.address].find((v) => v && !isRecordId(v)) || "Unnamed mailbox"}
                 title={a.address}
                 active={mailboxActive}
                 shared={shared}

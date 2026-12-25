@@ -1491,6 +1491,42 @@ const dict: Dict = {
     zh: '选择部门',
     my: 'ဌာနရွေးပါ',
   },
+  'jc.status.WAITING': {
+    en: 'Waiting',
+    ms: 'Menunggu',
+    zh: '等待中',
+    my: 'စောင့်ဆိုင်းဆဲ',
+  },
+  'jc.status.IN_PROGRESS': {
+    en: 'In progress',
+    ms: 'Sedang dibuat',
+    zh: '进行中',
+    my: 'လုပ်ဆောင်နေဆဲ',
+  },
+  'jc.status.PAUSED': {
+    en: 'Paused',
+    ms: 'Dijeda',
+    zh: '已暂停',
+    my: 'ခေတ္တရပ်ထား',
+  },
+  'jc.status.BLOCKED': {
+    en: 'Blocked',
+    ms: 'Disekat',
+    zh: '受阻',
+    my: 'ပိတ်ဆို့နေ',
+  },
+  'jc.status.COMPLETED': {
+    en: 'Completed',
+    ms: 'Selesai',
+    zh: '已完成',
+    my: 'ပြီးစီး',
+  },
+  'jc.status.TRANSFERRED': {
+    en: 'Transferred',
+    ms: 'Dipindahkan',
+    zh: '已转下一站',
+    my: 'လွှဲပြောင်းပြီး',
+  },
   'nonprod.status.PENDING': {
     en: 'Pending',
     ms: 'Menunggu',
