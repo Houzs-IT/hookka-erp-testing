@@ -72,3 +72,9 @@ test("a phone can filter a column and tick every row without the headings", () =
   assert.match(read("pages/m/lib/card-tables.ts"), /toggleAttribute\("data-select-all"/);
   assert.match(read("pages/m/card-tables.css"), /thead\[data-select-all\] th:not\(\[data-select-all\]\) \{ display: none; \}/);
 });
+
+test("a button on a full page keeps the finger-high size it asks for", () => {
+  // Outside a layer this rule beats every min-h-* class, and "Mark as done" is drawn as a thin line.
+  const css = read("pages/m/card-tables.css").replace(/\/\*[\s\S]*?\*\//g, "").replace(/@layer base \{ \[data-full-page\] button \{[^}]*\} \}/g, "");
+  assert.doesNotMatch(css, /\[data-full-page\] button \{[^}]*min-height/);
+});
