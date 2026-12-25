@@ -2,14 +2,27 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { salesOrderNos } from "../src/pages/work-orders/chain-sources.ts";
+import { orderSources } from "../src/pages/work-orders/chain-sources.ts";
 
-test("a production order chains back to the sales orders behind its pieces", () => {
-  const card = (poNo, isStock = false) => ({ poNo, isStock });
+const card = (poNo, ids = {}, isStock = false) => ({ poNo, isStock, salesOrderId: "", consignmentOrderId: "", ...ids });
+
+test("a production order chains back to every order behind its pieces, by id", () => {
   assert.deepEqual(
-    salesOrderNos([{ cards: [card("SO-2611-011-02"), card("SO-2611-011-01"), card("SO-2610-005-01"), card("STK-1", true), card("CO-2611-001-01")] }]),
-    ["SO-2610-005", "SO-2611-011"],
+    orderSources([{ cards: [
+      card("SO-2611-011-02", { salesOrderId: "s11" }), card("SO-2611-011-01", { salesOrderId: "s11" }),
+      card("SV-2611-002-01", { salesOrderId: "v2" }), card("STK-1", {}, true), card("CO-2611-001-01", { consignmentOrderId: "c1" }),
+    ] }]),
+    [
+      { no: "CO-2611-001", label: "Consignment Order", href: "/consignment/c1" },
+      { no: "SO-2611-011", label: "Sales Order", href: "/sales/s11" },
+      { no: "SV-2611-002", label: "Sales Order", href: "/sales/v2" },
+    ],
   );
+});
+
+test("consignment pieces alone are not made for stock; stock pieces alone have no source", () => {
+  assert.equal(orderSources([{ cards: [card("CO-2611-001-01", { consignmentOrderId: "c1" })] }]).length, 1);
+  assert.deepEqual(orderSources([{ cards: [card("STK-1", {}, true)] }]), []);
 });
 
 test("the production order page draws the map, in the house nodes", () => {
