@@ -2,7 +2,7 @@ import { useState, useMemo } from "react";
 import { useTimeout } from "@/lib/scheduler";
 import { buildPriceEditPayload } from "@/lib/invoice-price-edit-payload";
 import { priceComponentApplies } from "@/lib/invoice-line-price";
-import { humanizeError } from "@/lib/humanize-error";
+import { humanizeError, paymentRefusalText } from "@/lib/humanize-error";
 import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { DocumentChainMap } from "@/components/ui/document-chain-map";
 import { useNavigate, useParams } from "react-router-dom";
@@ -44,6 +44,7 @@ import {
   invoicePriceEditSeed,
 } from "@/lib/invoice-line-price";
 import { useToast } from "@/components/ui/toast";
+import { loadInvoicePrintExtras } from "@/lib/print-invoice";
 import { moneyFieldToSen, firstMoneyFieldError } from "@/lib/money-field";
 // Review C1-5: photos / videos / PDFs on the invoice and on each line (a line
 // also shows its DO line's and SO line's files, read-only).
@@ -286,21 +287,14 @@ export default function InvoiceDetailPage() {
   // (Print / Download / Open in new tab) — no popup, so nothing to block.
   const printInvoicePdf = async (mode: "download" | "view" = "download") => {
     if (!invoice) return;
-    let extras: import("@/lib/generate-invoice-pdf").InvoicePrintExtras = {};
     try {
-      const r = await fetch(
-        `/api/invoices/${encodeURIComponent(String(id))}/print-extras`,
-      );
-      const j = (await r.json()) as {
-        success?: boolean;
-        data?: import("@/lib/generate-invoice-pdf").InvoicePrintExtras;
-      };
-      if (j?.success && j.data) extras = j.data;
-    } catch {
-      /* graceful — PDF still renders without extras */
+      const extras = (await loadInvoicePrintExtras(String(id))) ?? {};
+      const { downloadUnifiedInvoicePdf } = await import("@/lib/unified-doc-download");
+      await downloadUnifiedInvoicePdf(invoice, extras, mode);
+    } catch (e) {
+      console.error("[invoice] PDF failed:", e);
+      setToast("The PDF was not made. Please try again.");
     }
-    const { downloadUnifiedInvoicePdf } = await import("@/lib/unified-doc-download");
-    await downloadUnifiedInvoicePdf(invoice, extras, mode);
   };
 
   const sendInvoice = async () => {
@@ -398,7 +392,7 @@ export default function InvoiceDetailPage() {
         const j = JSON.parse(result.body) as { error?: string };
         if (j.error) parsedErr = j.error;
       } catch { /* keep raw body */ }
-      setToast(humanizeError({ status: result.status, message: parsedErr }, "Couldn't record the payment. Please try again."));
+      setToast(humanizeError({ status: result.status, message: paymentRefusalText(parsedErr) }, "Couldn't record the payment. Please try again."));
     } else {
       setToast(humanizeError(result.details, "Couldn't save. Please try again."));
     }

@@ -41,11 +41,11 @@ import {
 import {
   ensureWorkerPerfIndices,
   ensureWorkerSnapshotTables,
-  memoizedMonthlyEfficiency,
   withWorkerSnapshot,
   freshReads,
   loadActiveBomRowsMemoized,
 } from "../lib/worker-perf";
+import { finishedBetween, loadOwnCards, openOrFinishedOn } from "../lib/worker-own-cards";
 import { maybeApplyAutoPunchDock } from "../lib/attendance-deduct";
 // Shared with POST /api/attendance so both punch surfaces clear the unmeasured
 // metric columns through ONE definition (BUG-2026-08-13-103).
@@ -77,6 +77,7 @@ import {
   signedDownloadUrl,
 } from "../lib/supabase-storage";
 import { DEFAULT_ORG_ID } from "../lib/tenant";
+import { sha256Hex } from "../lib/mcp-store";
 import { normalizeStoredPcbStatus } from "../../lib/pcb";
 import { ensurePayrollTaxColumns } from "../lib/payroll-tax-columns";
 import { ensureWorkerPenaltyTables, freshAll } from "../lib/worker-penalties";
@@ -588,66 +589,25 @@ app.get("/today", async (c) => {
     .bind(workerId, today)
     .first<AttendanceRow>();
 
-  // Pull every JC the worker is on.  Two paths to "mine":
-  //   1. JC-level pic1Id / pic2Id (legacy A-flow)
-  //   2. piecePics row pointing at this worker (B-flow — per-piece)
-  // Then for each JC we recompute using the same logic as the mock.
-  const myJcsViaLegacy = await c.var.DB.prepare(
-    "SELECT * FROM job_cards WHERE pic1Id = ? OR pic2Id = ?",
-  )
-    .bind(workerId, workerId)
-    .all<JobCardRow>();
-
-  const myPicsRes = await c.var.DB.prepare(
-    "SELECT * FROM piece_pics WHERE pic1Id = ? OR pic2Id = ?",
-  )
-    .bind(workerId, workerId)
-    .all<PiecePicRow>();
-  const myPics = myPicsRes.results ?? [];
-
-  // Resolve any JCs reachable only through piece_pics (B-flow with no
-  // legacy pic on the JC itself).
-  const legacyJcIds = new Set((myJcsViaLegacy.results ?? []).map((j) => j.id));
-  const extraJcIds = Array.from(
-    new Set(myPics.map((p) => p.jobCardId).filter((id) => !legacyJcIds.has(id))),
-  );
-  let extraJcs: JobCardRow[] = [];
-  if (extraJcIds.length > 0) {
-    const placeholders = extraJcIds.map(() => "?").join(",");
-    const r = await c.var.DB.prepare(
-      `SELECT * FROM job_cards WHERE id IN (${placeholders})`,
-    )
-      .bind(...extraJcIds)
-      .all<JobCardRow>();
-    extraJcs = r.results ?? [];
-  }
-  const allJcs = [...(myJcsViaLegacy.results ?? []), ...extraJcs];
-
-  // Group piece_pics by jobCardId for the per-piece walk below.
-  const picsByJc = new Map<string, PiecePicRow[]>();
-  for (const p of myPics) {
-    const arr = picsByJc.get(p.jobCardId) ?? [];
-    arr.push(p);
-    picsByJc.set(p.jobCardId, arr);
-  }
-  // Also fetch ALL piece_pics rows for these JCs so we can tell whether a
-  // piece is "shared" with another worker (this drives the share count).
-  let allPicsForMyJcs: PiecePicRow[] = [];
-  if (allJcs.length > 0) {
-    const ids = allJcs.map((j) => j.id);
-    const placeholders = ids.map(() => "?").join(",");
-    const r = await c.var.DB.prepare(
-      `SELECT * FROM piece_pics WHERE jobCardId IN (${placeholders})`,
-    )
-      .bind(...ids)
-      .all<PiecePicRow>();
-    allPicsForMyJcs = r.results ?? [];
-  }
+  // Only the cards counted below: open ones, and those finished today.
+  const allJcs = await loadOwnCards<JobCardRow>(c.var.DB, workerId, openOrFinishedOn(today));
+  // ALL pieces of the finished ones: a card can be shared, and only his own
+  // pieces count.
+  const finishedIds = allJcs
+    .filter((j) => j.status === "COMPLETED" || j.status === "TRANSFERRED")
+    .map((j) => j.id);
   const allPicsByJc = new Map<string, PiecePicRow[]>();
-  for (const p of allPicsForMyJcs) {
-    const arr = allPicsByJc.get(p.jobCardId) ?? [];
-    arr.push(p);
-    allPicsByJc.set(p.jobCardId, arr);
+  if (finishedIds.length > 0) {
+    const r = await c.var.DB.prepare(
+      `SELECT * FROM piece_pics WHERE jobCardId IN (${finishedIds.map(() => "?").join(",")})`,
+    )
+      .bind(...finishedIds)
+      .all<PiecePicRow>();
+    for (const p of r.results ?? []) {
+      const arr = allPicsByJc.get(p.jobCardId) ?? [];
+      arr.push(p);
+      allPicsByJc.set(p.jobCardId, arr);
+    }
   }
 
   let pending = 0;
@@ -1661,7 +1621,10 @@ app.get("/history", async (c) => {
       // v3: totals carry prodDeptMinutes + effProductionMinutes.
       // v4: daily[] rows carry prodDeptMinutes.
       // v5: full hours (totalMinutes) and the OT payroll pays, holidays in the key.
-      cacheKey: `v5:${workerId}:${fromStr}:${toStr}:${holidaysInRange.join(",")}`,
+      // v6: a punch without hours is 0, minutes keep two decimals, and the worker's
+      // standard day is in the key: a change of it does not touch any source table's
+      // date (workers has no updated_at), so the old OT stayed on the phone.
+      cacheKey: `v6:${workerId}:${fromStr}:${toStr}:${hoursPerDay}:${holidaysInRange.join(",")}`,
     },
     async (db) => {
 
@@ -1705,7 +1668,7 @@ app.get("/history", async (c) => {
   for (const r of wheRes.results ?? []) {
     const d = String(r.date ?? "").slice(0, 10);
     if (!d) continue;
-    const mins = Math.round((Number(r.hours) || 0) * 60);
+    const mins = (Number(r.hours) || 0) * 60;
     wheMinutesByDate.set(d, (wheMinutesByDate.get(d) ?? 0) + mins);
     wheHoursByDate.set(d, (wheHoursByDate.get(d) ?? 0) + (Number(r.hours) || 0));
     const code = String(r.departmentCode ?? r.departmentcode ?? r.department_code ?? "").toUpperCase();
@@ -1755,11 +1718,14 @@ app.get("/history", async (c) => {
   // (BUG-2026-12-25-094125: a Sunday's OT read 0, and OT hours were missing from the
   // Working Hours the worker saw).
   type DayHours = { totalMinutes: number; overtimeMinutes: number };
+  // Hours are kept to the hundredth, so minutes keep two decimals: whole minutes
+  // made a month's total differ from the payslip by a few hundredths of an hour.
+  const exactMinutes = (mins: number) => Math.round(mins * 100) / 100;
   const hoursByDay = new Map<string, DayHours>();
   const setDayHours = (date: string, hours: number): DayHours => {
     const day = {
-      totalMinutes: Math.round(loggedHours(hours) * 60),
-      overtimeMinutes: Math.round(otHoursOfDay(date, hours, hoursPerDay, publicHolidays) * 60),
+      totalMinutes: exactMinutes(loggedHours(hours) * 60),
+      overtimeMinutes: exactMinutes(otHoursOfDay(date, hours, hoursPerDay, publicHolidays) * 60),
     };
     hoursByDay.set(date, day);
     return day;
@@ -1778,7 +1744,6 @@ app.get("/history", async (c) => {
   }
   const attendance = (attRes.results ?? []).map((r) => {
     let lateMinutes = 0;
-    let punchHours: number | null = null;
     if (r.clockIn) {
       const inMin = hhmmToMinutes(r.clockIn);
       if (inMin != null) {
@@ -1789,14 +1754,12 @@ app.get("/history", async (c) => {
         // No clock-out yet → judge lateness alone against the shift start.
         const day = computeAttendanceDay(inMin, outMin ?? rules.endMin, rules);
         lateMinutes = day.lateMin;
-        if (outMin != null && outMin > inMin) punchHours = (day.regularWorkMin + day.otMin) / 60;
       }
     }
-    // Hours come from working_hour_entries. A day without them takes the hours the
-    // punch-out itself would write (lunch off, OT in blocks); the raw clock time
-    // still counted the lunch hour, as OT.
-    const hours =
-      hoursByDay.get(r.date) ?? setDayHours(r.date, punchHours ?? (Number(r.workingMinutes) || 0) / 60);
+    // Hours come from working_hour_entries only, as in payroll. The punch-out writes
+    // them; when the office clears a day afterwards, it is a day of 0 hours on the
+    // payslip and here, although the punch itself stays.
+    const hours = hoursByDay.get(r.date) ?? setDayHours(r.date, 0);
     return {
       date: r.date,
       clockIn: r.clockIn,
@@ -1820,39 +1783,8 @@ app.get("/history", async (c) => {
   });
 
   // ---- completed job cards in range ----
-  // First: every JC the worker touches that's COMPLETED/TRANSFERRED inside
-  // [fromStr, toStr].  Two paths to "mine" (legacy + piecePics).
-  const myJcsLegacy = await db.prepare(
-    `SELECT * FROM job_cards
-       WHERE (pic1Id = ? OR pic2Id = ?)
-         AND status IN ('COMPLETED','TRANSFERRED')`,
-  )
-    .bind(workerId, workerId)
-    .all<JobCardRow>();
-
-  const myPicsRes = await db.prepare(
-    "SELECT * FROM piece_pics WHERE pic1Id = ? OR pic2Id = ?",
-  )
-    .bind(workerId, workerId)
-    .all<PiecePicRow>();
-  const myPics = myPicsRes.results ?? [];
-
-  const legacyIds = new Set((myJcsLegacy.results ?? []).map((j) => j.id));
-  const extraJcIds = Array.from(
-    new Set(myPics.map((p) => p.jobCardId).filter((id) => !legacyIds.has(id))),
-  );
-  let extraJcs: JobCardRow[] = [];
-  if (extraJcIds.length > 0) {
-    const placeholders = extraJcIds.map(() => "?").join(",");
-    const r = await db.prepare(
-      `SELECT * FROM job_cards WHERE id IN (${placeholders})
-         AND status IN ('COMPLETED','TRANSFERRED')`,
-    )
-      .bind(...extraJcIds)
-      .all<JobCardRow>();
-    extraJcs = r.results ?? [];
-  }
-  const allJcs = [...(myJcsLegacy.results ?? []), ...extraJcs];
+  // Every card he finished inside [fromStr, toStr], by his PIC slot or by a piece.
+  const allJcs = await loadOwnCards<JobCardRow>(db, workerId, finishedBetween(fromStr, toStr));
 
   // Filter by completedDate range; load all piece_pics for these JCs so the
   // share calc has full picCount info.
@@ -2053,7 +1985,7 @@ app.get("/history", async (c) => {
     dailyMap.set(d, {
       date: d,
       departmentName: "",
-      workingMinutes: mins,
+      workingMinutes: exactMinutes(mins),
       productionMinutes: 0,
     });
   }
@@ -2065,7 +1997,7 @@ app.get("/history", async (c) => {
       dailyMap.get(d) ?? {
         date: d,
         departmentName: "",
-        workingMinutes: wheMinutesByDate.get(d) ?? 0,
+        workingMinutes: exactMinutes(wheMinutesByDate.get(d) ?? 0),
         productionMinutes: 0,
       };
     prev.productionMinutes += c2.myMinutes || 0;
@@ -2078,7 +2010,7 @@ app.get("/history", async (c) => {
       dailyMap.get(d) ?? {
         date: d,
         departmentName: "",
-        workingMinutes: wheMinutesByDate.get(d) ?? 0,
+        workingMinutes: exactMinutes(wheMinutesByDate.get(d) ?? 0),
         productionMinutes: 0,
       };
     prev.productionMinutes += mins;
@@ -2089,7 +2021,7 @@ app.get("/history", async (c) => {
     .map((d) => ({
       ...d,
       deptHours: deptHoursByDate.get(d.date) ?? [],
-      prodDeptMinutes: prodDeptMinutesByDate.get(d.date) ?? 0,
+      prodDeptMinutes: exactMinutes(prodDeptMinutesByDate.get(d.date) ?? 0),
       totalMinutes: hoursByDay.get(d.date)?.totalMinutes ?? 0,
       overtimeMinutes: hoursByDay.get(d.date)?.overtimeMinutes ?? 0,
       // SUNDAY / HOLIDAY: the whole day is OT, and the screen says why.
@@ -2131,21 +2063,17 @@ app.get("/history", async (c) => {
   // production depts and who has no non-prod/ADD_PROD split sees ~the same
   // number as before. Returned as a 1-decimal figure (matching the Overview's
   // toFixed(1)); the phone renders `${efficiencyPct}%` unchanged.
-  const effByWorkerRange = await memoizedMonthlyEfficiency(
-    db,
-    fromStr,
-    toStr,
-  );
+  const effByWorkerRange = await computeMonthlyEfficiencyByWorker(db, fromStr, toStr, undefined, workerId);
   const myEff = effByWorkerRange.get(workerId);
   const efficiencyPct =
     myEff && myEff.pct !== null ? Math.round(myEff.pct * 10) / 10 : 0;
 
   const totals = {
     days: hoursByDay.size,
-    totalMinutes,
-    workedMinutes,
+    totalMinutes: exactMinutes(totalMinutes),
+    workedMinutes: exactMinutes(workedMinutes),
     productionMinutes,
-    overtimeMinutes,
+    overtimeMinutes: exactMinutes(overtimeMinutes),
     completedCount: completed.length,
     // Extra production time credited to the numerator this period (display).
     addProdMinutes: addProdTotalMin,
@@ -2155,7 +2083,7 @@ app.get("/history", async (c) => {
     // The two halves of efficiencyPct itself, so the phone can show
     // Production Hours (prod-dept hours) and Standard Production Duration (credited minutes)
     // that divide to exactly the Efficiency % beside them.
-    prodDeptMinutes: Math.round((myEff?.prodHours ?? 0) * 60),
+    prodDeptMinutes: exactMinutes((myEff?.prodHours ?? 0) * 60),
     effProductionMinutes: myEff?.prodMinutes ?? 0,
   };
 
@@ -2244,10 +2172,19 @@ app.get("/payslips", async (c) => {
 
   let pieceLines: Awaited<ReturnType<typeof loadWorkerPieceLines>> = [];
   let piecePending: { completedDate: string; poNo: string; itemCode: string; quantity: number }[] = [];
-  const outsourceRow = await c.var.DB.prepare("SELECT is_outsource FROM workers WHERE id = ?")
+  const mine = await freshReads(c.var.DB)
+    .prepare(
+      `SELECT is_outsource, departmentCode, basicSalarySen, workingDaysPerMonth, workingHoursPerDay, otMultiplier,
+              payMode, dailyRateSen, efficiencyAllowanceSen, efficiencyThresholdPct, leadershipAllowanceSen
+         FROM workers WHERE id = ?`,
+    )
     .bind(workerId)
-    .first<{ is_outsource?: unknown; isOutsource?: unknown }>();
-  if (outsourceRow?.is_outsource ?? outsourceRow?.isOutsource) {
+    .first<Record<string, unknown>>();
+  // workers has no updated_at, so a changed salary or standard day moves no source
+  // table's date. A digest of these settings is part of the key instead (a digest:
+  // no salary in a key), and a change shows on the next look.
+  const payKey = (await sha256Hex(JSON.stringify(mine ?? {}))).slice(0, 12);
+  if (mine?.is_outsource ?? mine?.isOutsource) {
     try {
       const synced = await syncScannedPieceRecords(c.var.DB, snapPeriod);
       piecePending = synced.pending
@@ -2291,8 +2228,9 @@ app.get("/payslips", async (c) => {
       // carries (":adv" the salary advance, ":late" the late charge priced
       // from a per-day worker's day rate, ":daily" the per-day fields on the
       // current month, ":past" each past month's status, ":piece" each month's
-      // piece wages), so no cached month hides one.
-      cacheKey: `${workerId}:${snapPeriod}:adv:late:daily:past:piece`,
+      // piece wages, ":exact" OT minutes with two decimals), so no cached month
+      // hides one.
+      cacheKey: `${workerId}:${snapPeriod}:adv:late:daily:past:piece:exact:${payKey}`,
     },
     async (db) => {
 
@@ -2646,7 +2584,8 @@ app.get("/payslips", async (c) => {
           period,
           workedDays: labor.daysWorked,
           absentDays: labor.payroll.absentDays,
-          otMinutes: Math.round(labor.otHours * 60),
+          // Two decimals: OT is paid to the hundredth of an hour.
+          otMinutes: Math.round(labor.otHours * 6000) / 100,
           fullSalarySen: labor.payroll.fullSalarySen,
           absenceDeductionSen: labor.payroll.absenceDeductionSen,
           shortHourDeductionSen: labor.payroll.shortHourDeductionSen,

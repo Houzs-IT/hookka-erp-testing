@@ -62,7 +62,7 @@ export function auditValue(v: unknown): unknown {
   return v;
 }
 
-const same = (a: unknown, b: unknown) => JSON.stringify(auditValue(a)) === JSON.stringify(auditValue(b));
+const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 /** Changed fields only: { before: {field: old}, after: {field: new} }. Noise columns are skipped. */
 export function changedFields(before: Obj, after: Obj, extraIgnore: readonly string[] = []): { before: Obj; after: Obj } {
@@ -72,8 +72,11 @@ export function changedFields(before: Obj, after: Obj, extraIgnore: readonly str
   for (const k of new Set([...Object.keys(before), ...Object.keys(after)])) {
     if (ignore.has(normKey(k))) continue;
     if (same(before[k], after[k])) continue;
-    b[k] = auditValue(before[k]);
-    a[k] = auditValue(after[k]);
+    const was = auditValue(before[k]);
+    const now = auditValue(after[k]);
+    b[k] = was;
+    // Both shortened to the same marker: say that it changed, or the reader sees "from X to X".
+    a[k] = typeof now === "string" && JSON.stringify(was) === JSON.stringify(now) ? `${now} (changed)` : now;
   }
   return { before: b, after: a };
 }

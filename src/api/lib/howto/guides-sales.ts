@@ -739,7 +739,7 @@ export const GUIDES: HowToGuide[] = [
         then: "The driver scans it to mark the DO in transit / delivered from their phone.",
       },
       {
-        do: "Invoice: open SALES & CUSTOMERS → Invoices, click the invoice (or right-click → \"Print Invoice\"), then click \"View Documentation\" to view / print or \"PDF\" to download.",
+        do: "Invoice: open SALES & CUSTOMERS → Invoices, right-click the invoice → \"Print Invoice\" to preview and print it; or click the invoice, then \"View Documentation\" to view / print or \"PDF\" to download.",
         page: "/invoices/:id",
         highlight: "View Documentation",
       },

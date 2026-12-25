@@ -2,7 +2,7 @@
 // Planning > Foam Bonding department drill-in.
 //
 // Rich _DepartmentSchedulePage (per-SO grouped calendar), driven live by the
-// chain endpoint and falling back to the saved snapshot offline. Foam bonding
+// chain endpoint. Foam bonding
 // is a sofa back-end stage: it runs the working day AFTER each sofa's framing
 // (webbing rides framing the same day; foam bonding is +1). Only base + armrest
 // consume the daily hour cap — the back cushion rides the same day uncapped.
@@ -11,9 +11,7 @@
 // "Foam Bonding" department name. All UI copy is English.
 // ---------------------------------------------------------------------------
 import { Layers } from "lucide-react";
-import snapshot from "@/data/foambonding-schedule-snapshot.json";
 import DepartmentSchedulePage, {
-  type Snapshot,
   type CalendarConfig,
   type ByDayConfig,
 } from "./_DepartmentSchedulePage";
@@ -69,7 +67,6 @@ export default function FoamBondingDeptPage() {
       upstream={[{ label: "Framing", route: "/planning/dept/framing" }]}
       icon={<Layers className="h-4 w-4 text-[#8B5CF6]" />}
       accentColor="#8B5CF6"
-      snapshot={snapshot as unknown as Snapshot}
       fetchUrl="/api/planning/schedule/foam-bonding"
       calendarSheetName="Foam Calendar"
       calendarConfig={CALENDAR_CONFIG}

@@ -17,7 +17,7 @@
 //      minutes-per-set over the last 7 days vs the configured 8/20/4. A >25%
 //      gap is flagged so the owner can approve a config update — the same
 //      mechanism that would have caught the slots→CNC transition itself.
-//   6. AI focus (optional) — a short Chinese "今日焦点" written by Claude from
+//   6. AI focus (optional) — a short paragraph in plain English written by Claude from
 //      the assembled numbers. Skipped silently when no ANTHROPIC_API_KEY or
 //      on any API error: the brief NEVER fails because the AI hiccuped.
 //
@@ -364,11 +364,14 @@ async function generateAiFocus(
     };
     return await askAgentBrain(apiKey, {
       system:
-        "你是 Hookka 家具厂的生产 Agent。根据 JSON 数据用中文写一段《今日焦点》给老板：" +
-        "4-6 句话，先讲今天最要紧的事（逾期最严重的单、CNC 排布建议——同布料的排在一起换布最少、" +
-        "哪个部门今天最重),再点出昨天的异常（效率低的人、切割速度和配置偏差)。" +
-        "JSON 里 ownerInstructions 是老板亲口教过你的长期规矩——每一条都必须遵守和体现。" +
-        "口吻直接、工厂白话、不用技术词。只输出这段话本身，不要标题、不要列表符号。",
+        "You are the Production Agent of Hookka, a Malaysian furniture factory. " +
+        "From the JSON numbers, write ONE short paragraph for the owner (4-6 sentences, " +
+        "plain English, always English, no jargon, no headings, no bullet points): first what " +
+        "matters most today (the most overdue orders, how to line up the CNC so the fabric is " +
+        "changed as few times as possible, which department has the heaviest day), then what was " +
+        "wrong yesterday (workers with low efficiency, cutting speed away from the setting). " +
+        "ownerInstructions in the JSON are standing rules the boss personally taught you — obey " +
+        "every one of them. Be direct and specific. Write only the paragraph.",
       payload: compact,
       maxTokens: 700,
       usageSink,
@@ -653,4 +656,90 @@ function renderLateRiskSection(r: LateRiskReport | null): string {
 ${r.late.length > 20 ? `<div style="font:11px Arial;color:#9CA3AF;margin-top:4px">Showing the worst 20 of ${r.late.length}.</div>` : ""}
 ${atRiskNote}
 <div style="font:11px Arial;color:#9CA3AF;margin-top:6px">Deadline = customer date minus ${r.shipBufferDays} working day(s) for dispatch. Act TODAY: start the ≤2h/day overtime above so it can be spread, or tell these customers early. Leaving it costs the same hours in a worse shape.</div>`;
+}
+
+export function renderBriefEmailText(d: BriefData): string {
+  const lines: string[] = [];
+  lines.push(`Hookka Production Morning Brief — ${d.date}`);
+  if (d.aiFocus) {
+    lines.push("", d.aiFocus);
+  }
+  lines.push(
+    "",
+    `1) Today's plan: ${d.schedule.totals.jobCards} job cards, ${hm(d.schedule.totals.prodMinutes)} across ${d.schedule.totals.departments} departments.`,
+    `3) Overdue: ${d.overdue.totals.salesOrders} orders, worst ${d.overdue.totals.worstDays} days.`,
+    `4) Yesterday (${d.prevDate}): ${d.efficiency.totals.efficiencyPct}% overall; ${d.lowWorkers.length} worker(s) below 60%.`,
+  );
+  const flagged = d.drift.filter((x) => x.flagged);
+  if (flagged.length > 0) {
+    lines.push(
+      `5) CNC speed drift: ${flagged
+        .map((x) => `${x.category} actual ${x.actualMin}m vs configured ${x.configuredMin}m (${x.driftPct}%)`)
+        .join("; ")} — consider updating the CNC config.`,
+    );
+  }
+  if (d.proposals.pending > 0) {
+    lines.push(`Schedule proposals: ${d.proposals.pending} job card(s) waiting for approval (Planning > Schedule Proposals).`);
+  }
+  const L = d.learning;
+  if (L) {
+    lines.push(
+      `6) Plan vs actual (${L.prevDate}): ` +
+        (L.overallAdherencePct == null
+          ? "nothing was due."
+          : `${L.overallAdherencePct}% adherence.` +
+            (() => {
+              const worst = L.adherence.filter(
+                (a) => a.adherencePct != null && a.adherencePct < 80,
+              );
+              return worst.length > 0
+                ? ` Worst: ${worst
+                    .slice(0, 3)
+                    .map((a) => `${a.dept} ${a.adherencePct}% (${a.topReason ?? "?"})`)
+                    .join("; ")}.`
+                : "";
+            })()),
+    );
+    const flaggedHandoffs = L.handoffs.filter((h) => h.flagged);
+    if (flaggedHandoffs.length > 0 || L.pendingConfigProposals > 0) {
+      lines.push(
+        `7) Handoff learning: ${flaggedHandoffs
+          .map(
+            (h) =>
+              `${h.fromDepts.join("/")}->${h.toDept} actual ${h.actualAvgDays}d vs configured ${h.configuredDays}d`,
+          )
+          .join("; ")}${flaggedHandoffs.length > 0 ? " — " : ""}${L.pendingConfigProposals} parameter proposal(s) pending approval (Agent Console).`,
+      );
+    }
+    if (L.ot.length > 0) {
+      lines.push(
+        `8) Forward OT outlook (21 working days): ${L.ot
+          .map(
+            (o) =>
+              `${o.dept} ${o.mode === "SPREAD" ? "rebalance, no OT" : o.mode === "OT" ? `early spread OT (max 2h/day)` : "OT caps insufficient — delay lowest-priority orders"} — ${o.overloadedDays.length} overloaded day(s)`,
+          )
+          .join("; ")}.`,
+      );
+    } else {
+      lines.push("8) Forward OT outlook: all clear — no OT needed in the window.");
+    }
+  }
+  const R = d.lateRisk;
+  if (R) {
+    if (R.late.length === 0 && R.atRisk.length === 0) {
+      lines.push(`9) Delivery risk: all clear — ${R.totalOrdersPlanned} planned order(s) all fit.`);
+    } else {
+      const worst = R.late
+        .slice(0, 5)
+        .map((o) => `${o.soId} (${o.customer}) ${o.workingDaysLate}d late, due ${o.customerDd}`)
+        .join("; ");
+      lines.push(
+        `9) Delivery risk: ${R.late.length} order(s) CANNOT make it on the current plan` +
+          (worst ? ` — worst: ${worst}` : "") +
+          (R.atRisk.length > 0 ? `; ${R.atRisk.length} more finish exactly on the deadline` : "") +
+          ". Start the spread OT above today, or tell these customers early.",
+      );
+    }
+  }
+  return lines.join("\n");
 }

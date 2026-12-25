@@ -195,7 +195,7 @@ const planningDept = (path: string, name: string, calendar: string, keywords: st
     {
       label: "Recalculate",
       kind: "button",
-      does: "Re-runs the live schedule from the current orders and redraws the tables. If the live schedule cannot load, the page falls back to the saved snapshot and says so.",
+      does: "Re-runs the live schedule from the current orders and redraws the tables. If it cannot be worked out, the page says why; tables already on screen stay and are marked as possibly out of date. Foam Cutting and Fibre have no capacity schedule: their page links to the production sheet instead.",
     },
   ],
   detail: "basic",

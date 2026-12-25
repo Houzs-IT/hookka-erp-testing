@@ -35,9 +35,14 @@ function asNumber(v: unknown): number | null {
   return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 
-/** Minutes as hours, exact to the quarter hour OT is paid in: 645 -> "10.75", 540 -> "9". */
+/** Minutes as hours, exact to the hundredth payroll keeps: 645 -> "10.75", 540 -> "9". */
 export function fmtHours(mins: number): string {
   return String(Math.round((mins / 60) * 100) / 100);
+}
+
+/** Punched in, not out yet: the hours are only known at the punch-out, so the day shows a dash. */
+export function isStillIn(att: AttRow | undefined, totalMinutes: number): boolean {
+  return !!att?.clockIn && !att.clockOut && totalMinutes === 0;
 }
 
 export function asMonthHistory(v: unknown): MonthHistory | null {

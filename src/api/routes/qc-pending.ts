@@ -77,6 +77,7 @@ import {
   OUR_FAULT_ROOT_CAUSES,
   type FgRiskScore,
 } from "../lib/qc-fg-risk";
+import { QC_WINDOW_DAYS, windowSlots } from "../../lib/qc-slot-window";
 import {
   pickRmTemplate,
   rmFamiliesOnReceipt,
@@ -563,15 +564,17 @@ function buildInspectionStatements(
       ),
   ];
 
-  for (const it of items) {
+  // One statement for all lines: the batch waits for each statement in turn, and
+  // one per line made a full day's run last over a minute (BUG-2026-12-25-996).
+  if (items.length) {
     stmts.push(
       db
         .prepare(
           `INSERT INTO qc_inspection_items (
              id, inspectionId, sequence, itemName, criteria, severity, isMandatory, result
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
+           ) VALUES ${items.map(() => "(?, ?, ?, ?, ?, ?, ?, NULL)").join(", ")}`,
         )
-        .bind(genItemId(), inspId, it.sequence, it.itemName, it.criteria, it.severity, it.isMandatory),
+        .bind(...items.flatMap((it) => [genItemId(), inspId, it.sequence, it.itemName, it.criteria, it.severity, it.isMandatory])),
     );
   }
   return stmts;
@@ -1834,7 +1837,13 @@ app.get("/", async (c) => {
     .prepare(`SELECT * FROM qc_inspections ${where} ORDER BY scheduledSlotAt DESC, department, stage`)
     .bind(...params)
     .all<InspectionRow>();
-  const inspections = inspRes.results ?? [];
+  // ?days=7|30 sends only the slots the Pending tab shows, cut before the
+  // checklist read. Anything else is the full list.
+  const daysQ = Number(c.req.query("days") ?? "0");
+  const days = QC_WINDOW_DAYS.some((d) => d === daysQ) ? daysQ : 0;
+  const all = inspRes.results ?? [];
+  const win = days > 0 ? windowSlots(all, days) : null;
+  const inspections = win ? win.shown.flatMap((g) => g[1]) : all;
 
   let itemsResults: InspectionItemRow[] = [];
   if (inspections.length > 0) {
@@ -1853,7 +1862,7 @@ app.get("/", async (c) => {
   // IN_PROGRESS rows (measured on prod 2026-08-01, see quality.tsx's
   // slot-card geometry note), so at ~10 checklist items per inspection the
   // per-row filter was ~2,839 x ~28,000 = ~80M comparisons per page load —
-  // and the page calls this endpoint with NO query string, so no filter
+  // and "All slots" calls this endpoint with no query string, so nothing
   // narrows the parent set.
   //
   // rowToInspection KEEPS its internal `.filter()`. Over a bucket that
@@ -1872,7 +1881,23 @@ app.get("/", async (c) => {
   const data = inspections.map((r) =>
     rowToInspection(r, itemsByInspection.get(r.id) ?? []),
   );
-  return c.json({ success: true, data, total: data.length });
+  return c.json({
+    success: true,
+    data,
+    total: data.length,
+    ...(win
+      ? {
+          window: {
+            days,
+            open: all.length,
+            pending: all.filter((r) => r.status === "PENDING").length,
+            inProgress: all.filter((r) => r.status === "IN_PROGRESS").length,
+            hiddenGroups: win.hiddenGroups,
+            hiddenRows: win.hiddenRows,
+          },
+        }
+      : {}),
+  });
 });
 
 // POST /api/qc-pending/trigger — cron entry.

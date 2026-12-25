@@ -234,7 +234,7 @@ export default function DeliveryDetailPage() {
           }
           toast.error(parsedErr || `Failed to advance status (HTTP ${result.status})`);
         } else {
-          toast.error(`Save failed: ${result.details}`);
+          toast.error(result.details);
         }
         return;
       }
@@ -295,7 +295,7 @@ export default function DeliveryDetailPage() {
           }
           toast.error(parsedErr || `Failed to resolve (HTTP ${result.status})`);
         } else {
-          toast.error(`Save failed: ${result.details}`);
+          toast.error(result.details);
         }
         return;
       }
@@ -367,7 +367,7 @@ export default function DeliveryDetailPage() {
           }
           toast.error(parsedErr || `Failed to save proof of delivery (HTTP ${result.status})`);
         } else {
-          toast.error(`Save failed: ${result.details}`);
+          toast.error(result.details);
         }
         return;
       }
@@ -424,7 +424,7 @@ export default function DeliveryDetailPage() {
           }
           toast.error(parsedErr || `Failed to assign lorry (HTTP ${result.status})`);
         } else {
-          toast.error(`Failed to assign lorry: ${result.details}`);
+          toast.error(result.details);
         }
         return;
       }

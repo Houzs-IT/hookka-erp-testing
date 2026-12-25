@@ -35,7 +35,7 @@ export function AiWeeklyReportCard() {
       <div className="flex flex-wrap items-center gap-4">
         <div className="min-w-0 flex-1 basis-[320px]">
           <div className="font-bold">Weekly AI report</div>
-          <div className="text-[13px] text-[#5A5550]">Every Monday 09:00, in Chinese: questions asked, wrong answers, fixes, test score.</div>
+          <div className="text-[13px] text-[#5A5550]">Every Monday 09:00: questions asked, wrong answers, fixes, test score.</div>
         </div>
         <button type="button" className={`text-sm font-semibold text-[#6B5C32] underline-offset-2 hover:underline ${FOCUS}`} aria-expanded={open} onClick={() => void toggle()}>
           {open ? "Hide report" : "Open last report →"}
@@ -48,7 +48,7 @@ export function AiWeeklyReportCard() {
           {!error && report === null && <p className="text-sm text-[#6B6B66]">No report yet. The first one is made next Monday at 09:00.</p>}
           {report && (
             <>
-              <pre lang="zh" className="whitespace-pre-wrap break-words font-sans text-sm leading-6 text-[#1F1D1A]">
+              <pre className="whitespace-pre-wrap break-words font-sans text-sm leading-6 text-[#1F1D1A]">
                 {report.text}
               </pre>
               <p className="mt-2 text-xs text-[#5A5550]">

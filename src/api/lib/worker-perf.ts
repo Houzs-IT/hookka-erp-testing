@@ -3,7 +3,7 @@
 // (GET /api/worker/history + GET /api/worker/payslips, both of which run
 // computeMonthlyEfficiencyByWorker).
 //
-// Three concerns live here, all ADDITIVE (no behaviour change for fresh data —
+// Two concerns live here, both ADDITIVE (no behaviour change for fresh data —
 // the snapshot result is byte-identical to the live compute):
 //
 //   1. ensureWorkerPerfIndices / ensureWorkerSnapshotTables — runtime
@@ -12,15 +12,7 @@
 //      CREATE … IF NOT EXISTS, memoized per isolate). Mirrors the
 //      ensureNonprodRequests pattern already in worker.ts.
 //
-//   2. memoizedMonthlyEfficiency — a tiny short-TTL in-isolate memo keyed by
-//      from:to so that /history and /payslips (and rapid re-fetches within a
-//      worker's session) don't recompute the SAME range twice. The formula is
-//      untouched — this only caches its OUTPUT for a few seconds. Long enough
-//      to collapse a session's burst, short enough that a just-keyed edit is
-//      visible almost immediately (and the page-level snapshots below carry the
-//      real freshness contract anyway).
-//
-//   3. readWorkerSnapshot / withWorkerSnapshot — cache-aside read-through for
+//   2. readWorkerSnapshot / withWorkerSnapshot — cache-aside read-through for
 //      the /payslips and /history payloads, mirroring lib/snapshot.ts +
 //      production_orders_list_snapshot. Lazy recompute-on-READ (never
 //      eager-on-write): a freshness probe (MAX updated_at/created_at across the
@@ -31,10 +23,6 @@
 import { memoizeSelfApply, runSelfApply } from "./self-apply";
 import { getSourceSignature } from "./snapshot-freshness";
 import { ensureSourceRowsColumn, pickSourceRows } from "./snapshot";
-import {
-  computeMonthlyEfficiencyByWorker,
-  type WorkerMonthlyEfficiency,
-} from "./efficiency-allowance";
 import { loadActiveBomRows, type BomRow } from "./wip-times-core";
 
 // D1-compat shape (matches the SupabaseAdapter installed as c.var.DB).
@@ -108,46 +96,6 @@ export async function ensureWorkerSnapshotTables(db: DbLike): Promise<void> {
     )
     .run();
   _snapTablesMig = true;
-}
-
-// ──────────────────── 2. short-TTL efficiency dedup memo ────────────────────
-
-// Module-global (per-isolate) memo. An isolate routinely serves a burst of a
-// worker's requests (open My-Pay, swipe to History, change the range); this
-// collapses the duplicate computeMonthlyEfficiencyByWorker calls for the SAME
-// [from,to] into one. TTL is deliberately short so a freshly-keyed edit is
-// visible almost immediately — the page snapshots own the real freshness probe.
-const EFF_MEMO_TTL_MS = 5_000;
-const effMemo = new Map<
-  string,
-  { at: number; p: Promise<Map<string, WorkerMonthlyEfficiency>> }
->();
-
-/**
- * computeMonthlyEfficiencyByWorker, memoized by from:to for EFF_MEMO_TTL_MS.
- * Returns the SAME Map the underlying helper does — callers only ever READ it
- * (look up their own worker), so sharing one immutable result is safe. The
- * formula is unchanged; this only avoids recomputing the identical range twice
- * in quick succession (within a request and across a session's burst).
- */
-export function memoizedMonthlyEfficiency(
-  db: DbLike,
-  from: string,
-  to: string,
-): Promise<Map<string, WorkerMonthlyEfficiency>> {
-  const key = `${from}:${to}`;
-  const now = Date.now();
-  const hit = effMemo.get(key);
-  if (hit && now - hit.at < EFF_MEMO_TTL_MS) return hit.p;
-  const p = computeMonthlyEfficiencyByWorker(db, from, to);
-  effMemo.set(key, { at: now, p });
-  // Drop the entry if the compute rejects so a transient failure isn't pinned
-  // for the whole TTL.
-  void p.catch(() => {
-    const cur = effMemo.get(key);
-    if (cur && cur.p === p) effMemo.delete(key);
-  });
-  return p;
 }
 
 // ──────────────── 2b. org-agnostic ACTIVE-BOM rows memo (wip-times) ─────────

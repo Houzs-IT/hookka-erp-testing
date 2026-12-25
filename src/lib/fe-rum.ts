@@ -162,6 +162,10 @@ export function reportApiCall(opts: {
   // read as "a 40s request happened", which is a different lie.
   if (duration > MAX_PLAUSIBLE_CALL_MS) return;
 
+  // Any answer in the 2xx/3xx range proves the page is getting data, a fast one
+  // too. Marked before fast calls are dropped below (BUG-2026-12-25-958).
+  if (status >= 200 && status < 400) markRouteAlive();
+
   const slow = duration >= API_SLOW_MS;
   const failed = status === 0 || status >= 400;
   if (!slow && !failed) return;
@@ -174,9 +178,6 @@ export function reportApiCall(opts: {
     value: Math.round(duration),
     ts: Date.now(),
   });
-  // If this call succeeded on the current route, cancel the page-stuck
-  // timer — at least one data fetch completed, the page is not stuck.
-  if (status >= 200 && status < 400) markRouteAlive();
 }
 
 // -- Page-stuck detector -----------------------------------------------------
@@ -223,6 +224,26 @@ function currentRoute(): string {
   } catch {
     return "/";
   }
+}
+
+// Which page was open when. A long task is reported after it ends, and by then
+// the user may already be on the next page (BUG-2026-12-25-958).
+export type RouteVisit = { at: number; route: string };
+const ROUTE_LOG_MAX = 20;
+let routeLog: RouteVisit[] = [];
+
+/** The page open at `t` (ms, performance.now() clock); null when not known. */
+export function routeAt(log: readonly RouteVisit[], t: number): string | null {
+  for (let i = log.length - 1; i >= 0; i--) if (log[i].at <= t) return log[i].route;
+  return null;
+}
+
+/** Call after every URL change. False when only the query changed. */
+function noteRoute(at: number): boolean {
+  const route = currentRoute();
+  if (routeLog.length > 0 && routeLog[routeLog.length - 1].route === route) return false;
+  routeLog = [...routeLog, { at, route }].slice(-ROUTE_LOG_MAX);
+  return true;
 }
 
 // PerformanceObserver wires that emit a "perf" event per observation.
@@ -318,9 +339,11 @@ function installSpaNavTiming(): void {
     const r = _push(...args);
     // pushState updates location synchronously, so flushNav can read
     // the new route immediately on the next microtask.
+    const moved = noteRoute(performance.now());
     queueMicrotask(() => {
       flushNav();
-      armStuckTimer();
+      // A filter written into the URL is the same page: do not start over.
+      if (moved) armStuckTimer();
     });
     return r;
   };
@@ -329,9 +352,11 @@ function installSpaNavTiming(): void {
   ) {
     markNavStart();
     const r = _replace(...args);
+    const moved = noteRoute(performance.now());
     queueMicrotask(() => {
       flushNav();
-      armStuckTimer();
+      // A filter written into the URL is the same page: do not start over.
+      if (moved) armStuckTimer();
     });
     return r;
   };
@@ -346,9 +371,10 @@ function installSpaNavTiming(): void {
   window.addEventListener("popstate", () => {
     navStartMs = performance.now() - 1; // 1ms fudge
     navStartRoute = "__popstate__"; // force flushNav to emit (different route)
+    const moved = noteRoute(performance.now());
     queueMicrotask(() => {
       flushNav();
-      armStuckTimer();
+      if (moved) armStuckTimer();
     });
   });
   // Arm the timer for the INITIAL page load too — the cold open is
@@ -370,6 +396,7 @@ export function initFeRum(): void {
   if (inited) return;
   if (typeof window === "undefined") return;
   inited = true;
+  noteRoute(0); // the first page, open since the start of the clock
 
   // Unhandled errors.
   window.addEventListener("error", (ev) => {
@@ -414,7 +441,7 @@ export function initFeRum(): void {
   // froze N times for an average of X ms".
   observeMetric("longtask", (entry) => ({
     kind: "perf",
-    route: currentRoute(),
+    route: routeAt(routeLog, entry.startTime) ?? currentRoute(),
     metric: "longtask",
     value: Math.round(entry.duration),
     ts: Date.now(),
@@ -497,4 +524,6 @@ export function _stopFeRumForTests(): void {
   flushTimer = null;
   inited = false;
   queue.length = 0;
+  routeLog = [];
+  markRouteAlive();
 }

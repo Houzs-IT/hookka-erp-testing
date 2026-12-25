@@ -4,7 +4,8 @@
 // The hours and the OT a worker sees on the phone are the ones payroll pays:
 //   1. otHoursOfDay adds up to computeMonthlyLabor's OT for any month.
 //   2. GET /api/worker/history answers full hours, the paid OT and the kind of
-//      day; a holiday marked later changes the answer at once.
+//      day; a holiday marked later or a changed standard day changes the answer
+//      at once, and a day the office cleared is 0 hours as in payroll.
 //   3. The screens read the full hours (and the History tab its production hours).
 // ---------------------------------------------------------------------------
 import test from "node:test";
@@ -68,9 +69,12 @@ test("the days add up to the OT payroll pays", () => {
 });
 
 // ---- the route, against a small fake database ------------------------------
-function makeDb({ holidays = [], hours = [], punches = [] } = {}) {
+// It keeps the stored copies the route writes, so a second look is answered from
+// them unless the key changed (no source table has a date here: nothing else can).
+function makeDb({ holidays = [], hours = [], punches = [], standardDay = 9 } = {}) {
   const st = { holidays: JSON.stringify(holidays), snapshots: new Map(), builds: 0 };
-  const worker = { id: "w1", empNo: "E001", name: "Worker One", departmentCode: "UPH", status: "ACTIVE", resignedAt: null, workingHoursPerDay: 9 };
+  const worker = { id: "w1", empNo: "E001", name: "Worker One", departmentCode: "UPH", status: "ACTIVE", resignedAt: null, workingHoursPerDay: standardDay, basicSalarySen: 260000, workingDaysPerMonth: 26, otMultiplier: 1.5 };
+  st.worker = worker;
   function prepare(sql) {
     const s = sql.replace(/\s+/g, " ").trim();
     let bound = [];
@@ -94,18 +98,21 @@ function makeDb({ holidays = [], hours = [], punches = [] } = {}) {
         if (/FROM worker_tokens t JOIN workers w/.test(s)) return bound[0] === "tok" ? { workerId: "w1", status: "ACTIVE", resignedAt: null } : null;
         if (/FROM workers WHERE id = \?/.test(s)) return { ...worker };
         if (/FROM kv_config WHERE key = \?/.test(s) && bound[0] === "public_holidays") return { value: st.holidays };
-        if (/FROM worker_history_snapshot WHERE org_id = \? AND cache_key = \?/.test(s)) return st.snapshots.get(bound[1]) ?? null;
+        if (/FROM worker_(history|payslips)_snapshot WHERE org_id = \? AND cache_key = \?/.test(s)) return st.snapshots.get(bound[1]) ?? null;
         return null;
       },
       all: async () => ({ results: rows() }),
-      run: async () => ({ meta: { changes: 1 } }),
+      run: async () => {
+        if (/^INSERT INTO worker_(history|payslips)_snapshot/.test(s)) st.snapshots.set(bound[1], { data: bound[2], builtFrom: bound[3], sourceRows: null });
+        return { meta: { changes: 1 } };
+      },
     };
     return api;
   }
   return { st, db: { prepare } };
 }
 
-async function history(db, from, to) {
+async function ask(db, path) {
   const mod = await load("src/api/routes/worker.ts");
   const app = new Hono();
   app.use("*", async (c, next) => {
@@ -114,10 +121,11 @@ async function history(db, from, to) {
     await next();
   });
   app.route("/", mod.default);
-  const res = await app.request(`/history?from=${from}&to=${to}`, { headers: { "x-worker-token": "tok" } });
+  const res = await app.request(path, { headers: { "x-worker-token": "tok" } });
   assert.equal(res.status, 200, await res.clone().text());
   return res.json();
 }
+const history = (db, from, to) => ask(db, `/history?from=${from}&to=${to}`);
 
 const punch = (date, clockIn, clockOut, workingMinutes = 0) => ({ id: `a-${date}`, employeeId: "w1", date, clockIn, clockOut, status: "PRESENT", workingMinutes, overtimeMinutes: 60 });
 
@@ -160,18 +168,67 @@ test("a date marked as a holiday later is OT on the next look", async () => {
   assert.equal(after.data.daily[0].dayType, "HOLIDAY");
 });
 
-test("a punch without logged hours counts what the punch-out would write: lunch off", async () => {
-  const { db } = makeDb({ punches: [punch("2026-12-23", "07:53", "18:01", 608), punch("2026-12-24", "08:00", null)] });
-  const body = await history(db, "2026-12-23", "2026-12-24");
-  assert.deepEqual(body.data.daily.map((d) => [d.totalMinutes, d.overtimeMinutes]), [
-    [540, 0],
-    [0, 0],
-  ]);
+test("a changed standard day changes the OT on the next look; without a change the stored copy answers", async () => {
+  const { st, db } = makeDb({ punches: [punch("2026-12-24", "08:00", "19:00", 660)], hours: [{ date: "2026-12-24", hours: 10, departmentCode: "UPH" }] });
+  assert.equal((await history(db, "2026-12-24", "2026-12-24")).data.totals.overtimeMinutes, 60);
+  st.worker.workingHoursPerDay = 8;
+  assert.equal((await history(db, "2026-12-24", "2026-12-24")).data.totals.overtimeMinutes, 120);
+  const { builds } = st;
+  assert.equal((await history(db, "2026-12-24", "2026-12-24")).data.totals.overtimeMinutes, 120);
+  assert.equal(st.builds, builds);
 });
 
-test("the key of the stored copy carries the holidays of the range", () => {
-  const route = readFileSync("src/api/routes/worker.ts", "utf8");
-  assert.match(route, /cacheKey: `v5:\$\{workerId\}:\$\{fromStr\}:\$\{toStr\}:\$\{holidaysInRange\.join\(","\)\}`/);
+test("My Pay: a changed salary or standard day shows on the next look, and no key holds a salary", async () => {
+  const { st, db } = makeDb();
+  assert.equal((await ask(db, "/payslips")).data.current.fullSalarySen, 260000);
+  st.worker.basicSalarySen = 280000;
+  assert.equal((await ask(db, "/payslips")).data.current.fullSalarySen, 280000);
+  st.worker.workingHoursPerDay = 8;
+  await ask(db, "/payslips");
+  await ask(db, "/payslips");
+  assert.equal(st.snapshots.size, 3);
+  for (const key of st.snapshots.keys()) assert.doesNotMatch(key, /260000|280000/);
+});
+
+test("a finished punch without logged hours is a day of 0 hours, as in payroll", async () => {
+  // The office cleared the hours of the 23rd; on the 24th the worker is still in.
+  const { db } = makeDb({ punches: [punch("2026-12-23", "08:17", "20:00", 703), punch("2026-12-24", "08:00", null)] });
+  const body = await history(db, "2026-12-23", "2026-12-24");
+  const shown = model.asMonthHistory(body);
+  const day = (d) => [shown.daily.find((r) => r.date === d), shown.attendance.find((a) => a.date === d)];
+  const [cleared, clearedPunch] = day("2026-12-23");
+  const [open, openPunch] = day("2026-12-24");
+  assert.deepEqual([cleared.totalMinutes, cleared.overtimeMinutes, clearedPunch.clockOut], [0, 0, "20:00"]);
+  assert.deepEqual([open.totalMinutes, open.overtimeMinutes], [0, 0]);
+  assert.equal(body.data.totals.totalMinutes, 0);
+  // Only the day that is still running shows a dash instead of 0.
+  assert.equal(model.isStillIn(clearedPunch, cleared.totalMinutes), false);
+  assert.equal(model.isStillIn(openPunch, open.totalMinutes), true);
+  assert.equal(model.isStillIn(openPunch, 540), false);
+  assert.equal(model.isStillIn(undefined, 0), false);
+});
+
+test("hours typed to the minute: the month's OT is payroll's, not rounded day by day", async () => {
+  // 10.62 h is 637.2 minutes: rounded per day, 20 such days lost 4 minutes of OT.
+  const dates = Array.from({ length: 27 }, (_, i) => `2026-11-${String(i + 1).padStart(2, "0")}`)
+    .filter((d) => new Date(`${d}T12:00:00Z`).getUTCDay() !== 0)
+    .slice(0, 20);
+  for (const std of [9, 8]) {
+    const days = dates.map((date) => ({ date, hours: 10.62 }));
+    const paid = engine.computeMonthlyLabor({
+      worker: { basicSalarySen: 260000, workingHoursPerDay: std, workingDaysPerMonth: 26, otMultiplier: 1.5 },
+      year: 2026,
+      month: 11,
+      days,
+      publicHolidays: new Set(),
+      absenceThroughDay: 30,
+    });
+    const { db } = makeDb({ standardDay: std, hours: days.map((d) => ({ ...d, departmentCode: "UPH" })) });
+    const { data } = await history(db, "2026-11-01", "2026-11-30");
+    assert.equal(model.fmtHours(data.daily[0].overtimeMinutes), String(Math.round((10.62 - std) * 100) / 100));
+    assert.equal(model.fmtHours(data.totals.overtimeMinutes), String(Math.round(paid.otHours * 100) / 100));
+    assert.equal(model.fmtHours(data.totals.totalMinutes), "212.4");
+  }
 });
 
 test("hours are written exactly, and an older answer without the new fields still shows", () => {
