@@ -16,6 +16,10 @@
 //   service-cases       case id       the case row (fields and status)
 //   customer-products   cp id         the customer's price rows for that product
 //   organisations       org id        the organisation row
+//   customers           customer id   the customer row
+//   suppliers           supplier id   the supplier row
+//   customers (KYC)     customer id   the onboarding / KYC card saved from the customer page
+//   consignment-orders  CO id         the CO row (edits, hub, confirm / cancel)
 //   employee-advances   advance id    the advance row (money advanced to staff)
 //   kv-config           key           the stored setting
 // ---------------------------------------------------------------------------
@@ -384,6 +388,25 @@ export function registerEntityAudit(app: Hono<Env>): void {
 
   // Organisations, staff advances and settings, one row each.
   app.use("/api/organisations/:id", watchWrites(["PATCH", "DELETE"], plan((c) => ({ watches: [rowWatch(db(c), "organisations", "organisations", "id", c.req.param("id") ?? "")] }))));
+  app.use("/api/customers/:id", watchWrites(["PUT", "DELETE"], plan((c) => ({ watches: [rowWatch(db(c), "customers", "customers", "id", c.req.param("id") ?? "")] }))));
+  app.use("/api/suppliers/:id", watchWrites(["PUT", "DELETE"], plan((c) => ({ watches: [rowWatch(db(c), "suppliers", "suppliers", "id", c.req.param("id") ?? "")] }))));
+  // The customer page's KYC / onboarding card (notes, consent, TIN asked) saves
+  // to its own table; journal it under the same customer so one panel tells all.
+  app.use("/api/customer-crm/onboarding", watchWrites(["PUT"], async (c) => {
+    const customerId = str((await body(c)).customerId);
+    if (!customerId) return null;
+    return {
+      watches: [{
+        resource: "customers",
+        load: async () => (await rows(db(c), "SELECT * FROM customer_onboarding WHERE customer_id = ?", customerId)).map((r) => ({ key: "onboarding", group: customerId, label: "Onboarding / KYC", fields: r })),
+      }],
+      action: "onboarding",
+    };
+  }));
+  app.use("/api/consignment-orders/:id", watchWrites(["PUT", "DELETE"], plan((c) => ({ watches: [rowWatch(db(c), "consignment-orders", "consignment_orders", "id", c.req.param("id") ?? "")] }))));
+  app.use("/api/consignment-orders/:id/hub", watchWrites(["PATCH"], plan((c) => ({ watches: [rowWatch(db(c), "consignment-orders", "consignment_orders", "id", c.req.param("id") ?? "")], action: "hub" }))));
+  for (const coAct of ["confirm", "cancel"] as const)
+    app.use(`/api/consignment-orders/:id/${coAct}`, watchWrites(["POST"], plan((c) => ({ watches: [rowWatch(db(c), "consignment-orders", "consignment_orders", "id", c.req.param("id") ?? "")], action: coAct }))));
   app.use("/api/employee-advances/:id", watchWrites(["PUT", "DELETE"], plan((c) => ({ watches: [rowWatch(db(c), "employee-advances", "employee_advances", "id", c.req.param("id") ?? "")] }))));
   app.use("/api/kv-config/:key", watchWrites(["PUT"], plan((c) => ({ watches: [rowWatch(db(c), "kv-config", "kv_config", "key", c.req.param("key") ?? "")] }))));
 

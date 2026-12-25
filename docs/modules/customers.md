@@ -59,10 +59,10 @@ Owns **customers** (the debtor master) and the **platform plumbing** every other
 ## Key functions / sections (locate-to-function)
 | Symbol / section | file:line | Role |
 |---|---|---|
-| `CustomersPage` | `src/pages/customers.tsx:3554` | List/KPI/columns/CRUD/context menu (default export) |
+| `CustomersPage` | `src/pages/customers.tsx:3562` | List/KPI/columns/CRUD/context menu (default export) |
 | `CustomerProductsPanel` | `src/pages/customers.tsx:205` | Per-customer pricing (mirrors Products bulk-edit) |
 | `CustomerMaintenancePanel` | `src/pages/customers.tsx:1700` | Per-customer config snapshot tabs |
-| `CustomerSofaCombosPanel` | `src/pages/customers.tsx:2466` | Per-customer combo pricing (config editor) |
+| `CustomerSofaCombosPanel` | `src/pages/customers.tsx:2474` | Per-customer combo pricing (config editor) |
 | `CustomerPriceHistoryDialog` | `src/pages/customers.tsx:2828` | Price-history viewer |
 | `AssignSkuModal` | `src/pages/customers.tsx:3361` | SKU assignment modal |
 | `UsersPage` | `src/pages/settings/Users.tsx:234` | Users/Org/Mailbox tab shell |

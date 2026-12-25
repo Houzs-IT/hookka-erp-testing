@@ -24,6 +24,7 @@ import { Button } from "@/components/ui/button";
 import { ObjectPageHeader } from "@/components/ui/object-page-header";
 import { DataGrid, type Column } from "@/components/ui/data-grid";
 import { useCachedJson, invalidateCachePrefix, isUnknownOutcome } from "@/lib/cached-fetch";
+import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { RecordLoadError } from "@/components/ui/record-load-error";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { humanizeError } from "@/lib/humanize-error";
@@ -1155,6 +1156,8 @@ export default function SupplierDetailPage() {
           onClose={() => setShowSupplierForm(false)}
         />
       )}
+
+      <AuditHistoryPanel resource="suppliers" resourceId={supplier.id} />
     </div>
   );
 }

@@ -5,6 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
+import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
+import { WorkOrderChain } from "./WorkOrderChain";
 import { RecordLoadError } from "@/components/ui/record-load-error";
 import { invalidateCachePrefix, isUnknownOutcome, useCachedJson } from "@/lib/cached-fetch";
 import { usePermissions } from "@/lib/use-permission";
@@ -98,6 +100,7 @@ export default function ProductionOrderDetailPage() {
           <Button size="sm" disabled={busy || badEdit || changed.length === 0} onClick={() => void reduce()} className="bg-[#6B5C32] text-white hover:bg-[#5a4d2a]">Save quantities</Button>
         </div>
       )}
+      <WorkOrderChain order={o} />
       <Card>
         <CardHeader className="pb-2"><CardTitle>Pieces</CardTitle></CardHeader>
         <CardContent className="overflow-x-auto">
@@ -136,6 +139,7 @@ export default function ProductionOrderDetailPage() {
           )}
         </CardContent>
       </Card>
+      <AuditHistoryPanel resource="work-orders" resourceId={id} />
     </div>
   );
 }

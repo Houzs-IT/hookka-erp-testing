@@ -47,9 +47,9 @@ const C = {
   pending: { dot: "#C2BDB6", border: "#D5CFC8", bg: "#F7F6F4", text: "#8A8577" },
 } as const;
 
-type NodeState = "linked" | "current" | "pending";
+export type NodeState = "linked" | "current" | "pending";
 
-type ChainNode = {
+export type ChainNode = {
   kind: string;
   label: string;
   docNo?: string | null;
@@ -85,7 +85,7 @@ function StateDot({ state }: { state: NodeState }) {
   );
 }
 
-function Node({ node }: { node: ChainNode }) {
+export function Node({ node }: { node: ChainNode }) {
   const c = C[node.state];
   const inner = (
     <div
@@ -147,7 +147,7 @@ function Node({ node }: { node: ChainNode }) {
   );
 }
 
-function Arrow({ solid }: { solid: boolean }) {
+export function Arrow({ solid }: { solid: boolean }) {
   return (
     <div className="hidden flex-shrink-0 items-center px-1 sm:flex" aria-hidden>
       <svg width="22" height="10" viewBox="0 0 22 10">
@@ -323,6 +323,12 @@ export function DocumentChainMap({
     const cur = (no?: string | null) =>
       !!currentDocNo && !!no && currentDocNo === no;
 
+    // The page's own DO / invoice takes the node, so a second delivery's page is
+    // marked too; the others stay under "Further deliveries".
+    const curDo = dos.find((d) => cur(d.doNo)) ?? dos[0];
+    const curInv = invs.find((i) => cur(i.invoiceNo)) ?? invs[0];
+    const here = (no: string | undefined, rest: string) => (cur(no) ? `This document · ${rest}` : rest);
+
     const nodes: ChainNode[] = [
       {
         kind: "CPO",
@@ -347,28 +353,28 @@ export function DocumentChainMap({
       {
         kind: "DO",
         label: "Delivery Order",
-        docNo: dos[0]?.doNo ?? null,
+        docNo: curDo?.doNo ?? null,
         // The driver is the answer to "who delivered it", so it belongs on the
         // node rather than buried in the DO page.
-        sub: dos[0]
-          ? [dos[0].status, dos[0].driverName].filter(Boolean).join(" · ")
+        sub: curDo
+          ? here(curDo.doNo, [curDo.status, curDo.driverName].filter(Boolean).join(" · "))
           : "After confirmation",
-        why: dos[0]
+        why: curDo
           ? null
           : "No delivery order yet. One is created once this sales order is confirmed and the goods are ready to ship.",
-        state: dos[0] ? (cur(dos[0].doNo) ? "current" : "linked") : "pending",
-        href: dos[0] ? `/delivery/${dos[0].id}` : null,
+        state: curDo ? (cur(curDo.doNo) ? "current" : "linked") : "pending",
+        href: curDo ? `/delivery/${curDo.id}` : null,
       },
       {
         kind: "INV",
         label: "Sales Invoice",
-        docNo: invs[0]?.invoiceNo ?? null,
-        sub: invs[0] ? invs[0].status : "On delivery",
-        why: invs[0]
+        docNo: curInv?.invoiceNo ?? null,
+        sub: curInv ? here(curInv.invoiceNo, curInv.status) : "On delivery",
+        why: curInv
           ? null
           : "No invoice yet. One is raised from the delivery order once the goods have gone out.",
-        state: invs[0] ? (cur(invs[0].invoiceNo) ? "current" : "linked") : "pending",
-        href: invs[0] ? `/invoices/${invs[0].id}` : null,
+        state: curInv ? (cur(curInv.invoiceNo) ? "current" : "linked") : "pending",
+        href: curInv ? `/invoices/${curInv.id}` : null,
       },
       {
         kind: "PAY",
@@ -376,12 +382,13 @@ export function DocumentChainMap({
         docNo: pays[0]?.receiptNumber ?? null,
         sub: pays[0] ? pays[0].status : "On settlement",
         state: pays[0] ? "linked" : "pending",
+        href: pays[0] ? "/invoices/payments" : null,
         why: pays[0]
           ? null
           : "No payment recorded yet. Payments appear here once they are allocated against this order's invoice.",
       },
     ];
-    return { nodes, pos: data.linkedPOs ?? [], extraDOs: dos.slice(1) };
+    return { nodes, pos: data.linkedPOs ?? [], extraDOs: dos.filter((d) => d !== curDo) };
   }, [data, currentDocNo]);
 
   if (!soId || !chain) return null;

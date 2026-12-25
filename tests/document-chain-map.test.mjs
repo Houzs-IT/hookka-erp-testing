@@ -145,7 +145,7 @@ test("the delivery driver shows on the DO node itself", () => {
   assert.ok(doNode, "DO node not found");
   assert.match(
     doNode[0],
-    /\[dos\[0\]\.status, dos\[0\]\.driverName\]\.filter\(Boolean\)\.join\(" · "\)/,
+    /\[curDo\.status, curDo\.driverName\]\.filter\(Boolean\)\.join\(" · "\)/,
     'the DO node caption must combine status and driverName ("whose hands")',
   );
   // Extra drops ship on their own DOs — those carry the driver too.

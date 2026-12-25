@@ -65,7 +65,11 @@ app.get("/", async (c) => {
   // Gating on the CALLER-SUPPLIED `resource` is safe precisely because the same
   // value narrows the query below: you are checked against the resource whose
   // rows you get back, so naming one you may read cannot hand you another's.
-  const denied = await requirePermission(c, resource, "read");
+  // "work-orders" is no permission of its own: its history opens with the module
+  // that owns it, the same mapping /feed uses.
+  const denied = resource === "work-orders"
+    ? await requirePermission(c, "production-orders", "read")
+    : await requirePermission(c, resource, "read");
   if (denied) return denied;
 
   const limitParam = parseInt(c.req.query("limit") ?? "200", 10);
