@@ -629,7 +629,8 @@ app.post("/api/internal/warm-lists", async (c) => {
     try {
       const { loadDoValueMapCached } = await import("./lib/do-value");
       let rebuilt = false;
-      const m = await loadDoValueMapCached(c.var.DB, DEFAULT_ORG_ID, c, () => (rebuilt = true));
+      // No context: with one a slow probe hands back the old copy and rebuilds after this step.
+      const m = await loadDoValueMapCached(c.var.DB, DEFAULT_ORG_ID, undefined, () => (rebuilt = true));
       out.doValueMap = { ok: true, entries: m.size };
       note("doValueMap", rebuilt);
     } catch (e) {

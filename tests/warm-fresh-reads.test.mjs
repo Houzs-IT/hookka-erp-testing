@@ -3,6 +3,7 @@
 // clear (C29), so every read a rebuild is made of has to go through a batch.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 // `plain` = data reads that left outside a batch. The stored copy and the
 // freshness probe may be plain: an old signature only causes one more rebuild.
@@ -80,4 +81,10 @@ test("a spent budget defers the remaining counts, starting where the tick says",
   assert.equal(r.warmed + r.skipped, 2);
   assert.equal(r.deferred, 2);
   assert.deepEqual(r.failed, []);
+});
+
+// With a context a probe over 3 s serves the old copy and the step would say "skipped".
+test("the job waits for the delivery value map to be rebuilt", () => {
+  const worker = readFileSync(new URL("../src/api/worker.ts", import.meta.url), "utf8");
+  assert.match(worker, /loadDoValueMapCached\(c\.var\.DB, DEFAULT_ORG_ID, undefined, /);
 });
