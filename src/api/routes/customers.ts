@@ -30,6 +30,8 @@ import { emitAudit } from "../lib/audit";
 import { lineFields } from "../lib/audit-lines";
 import { resolveCompanyCode } from "../../lib/company-dimension";
 import { normalisePartyCurrency, partyText } from "../../lib/party-finance";
+import { refCached } from "../lib/ref-cache";
+import { freshReads } from "../lib/db-reads";
 
 const app = new Hono<Env>();
 
@@ -398,11 +400,13 @@ app.get("/", async (c) => {
     ? "WHERE orgId = ? AND (name ILIKE ? OR COALESCE(code,'') ILIKE ?) ORDER BY code LIMIT 20"
     : "WHERE orgId = ? ORDER BY code";
   const custBinds = q ? [orgId, `%${q}%`, `%${q}%`] : [orgId];
+  const load = async () => {
+  const db = q ? c.var.DB : freshReads(c.var.DB);
   const [customers, hubs] = await Promise.all([
-    c.var.DB.prepare(`SELECT * FROM customers ${custWhere}`)
+    db.prepare(`SELECT * FROM customers ${custWhere}`)
       .bind(...custBinds)
       .all<CustomerRow>(),
-    c.var.DB.prepare("SELECT * FROM delivery_hubs WHERE orgId = ?")
+    db.prepare("SELECT * FROM delivery_hubs WHERE orgId = ?")
       .bind(orgId)
       .all<HubRow>(),
   ]);
@@ -415,9 +419,12 @@ app.get("/", async (c) => {
     if (arr) arr.push(h);
     else hubsByCustomer.set(h.customerId, [h]);
   }
-  const base = (customers.results ?? []).map((r) =>
+  return (customers.results ?? []).map((r) =>
     rowToCustomer(r, hubsByCustomer.get(r.id) ?? []),
   );
+  };
+  // A search is not stored. The money on account stays a live read below.
+  const base = q ? await load() : await refCached(c, `customers:${orgId}`, ["customers", "delivery_hubs"], load);
   // The Ctrl+K palette (?search=) only needs names — skip the receipts read.
   const data = q ? base : await withNetOutstanding(c.var.DB, orgId, base);
   const showBank = await hasAnyRead(c, CUSTOMER_BANK_READ);

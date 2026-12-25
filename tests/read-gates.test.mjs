@@ -47,7 +47,7 @@ function fakeDb() {
       };
       return stmt;
     },
-    batch: async () => [],
+    batch: async (stmts) => Promise.all(stmts.map((s) => s.all())),
   };
 }
 

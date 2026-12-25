@@ -269,7 +269,7 @@ export default function CncTemplatesPage() {
   const { data, loading, refresh } = useCachedJson<CncTemplatesResponse>(
     "/api/cnc-templates",
   );
-  const { data: productsData } = useCachedJson<ProductsResponse>("/api/products");
+  const { data: productsData } = useCachedJson<ProductsResponse>("/api/products?view=list");
 
   const templates = useMemo(
     () => (Array.isArray(data?.data) ? data!.data! : []),
