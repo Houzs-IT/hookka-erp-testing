@@ -31,40 +31,40 @@ import { selfApplyForRead } from "./self-apply";
 // are all done (label joins pieces with '+', or the card's qty is above its own
 // PO's). Before, this CTE skipped that step, so the chart's "All" line, Labour
 // Cost, Finance, Board Report and Lim's daily page could read below the
-// Department Revenue Upholstery row.
+// Department Revenue Upholstery row. No HAVING here either: see DEPT_DONE_CTES.
 export const FINISHED_PRODUCTION_ORDERS_CTE = `per_po AS (
-         SELECT productionOrderId,
-                MAX(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
-                              AND completedDate IS NOT NULL
-                         THEN completedDate END) AS unit_completed_at
-           FROM job_cards
-          WHERE departmentCode = 'UPHOLSTERY'
-          GROUP BY productionOrderId
-         HAVING COUNT(*) > 0
-            AND SUM(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
-                              AND completedDate IS NOT NULL
-                         THEN 1 ELSE 0 END) = COUNT(*)
+         SELECT own.productionOrderId, own.unit_completed_at
+           FROM (
+             SELECT productionOrderId,
+                    CASE WHEN SUM(CASE WHEN status IN ('COMPLETED','TRANSFERRED')
+                                            AND completedDate IS NOT NULL
+                                       THEN 1 ELSE 0 END) = COUNT(*)
+                         THEN MAX(completedDate) END AS unit_completed_at
+               FROM job_cards
+              WHERE departmentCode = 'UPHOLSTERY'
+              GROUP BY productionOrderId
+           ) own
+          WHERE own.unit_completed_at IS NOT NULL
          UNION ALL
          SELECT spo.id AS productionOrderId, od.done_at AS unit_completed_at
            FROM production_orders spo
            JOIN (
              SELECT COALESCE(cpo.salesOrderId, cpo.consignmentOrderId) AS order_id,
                     cpo.itemCategory AS category,
-                    MAX(CASE WHEN cj.status IN ('COMPLETED','TRANSFERRED')
-                                  AND cj.completedDate IS NOT NULL
-                             THEN cj.completedDate END) AS done_at
+                    CASE WHEN SUM(CASE WHEN cj.wipLabel LIKE '%+%' OR cj.wipQty > cpo.quantity THEN 1 ELSE 0 END) > 0
+                          AND SUM(CASE WHEN cj.status IN ('COMPLETED','TRANSFERRED')
+                                            AND cj.completedDate IS NOT NULL
+                                       THEN 1 ELSE 0 END) = COUNT(*)
+                         THEN MAX(cj.completedDate) END AS done_at
                FROM job_cards cj
                JOIN production_orders cpo ON cpo.id = cj.productionOrderId
               WHERE cj.departmentCode = 'UPHOLSTERY'
                 AND COALESCE(cpo.salesOrderId, cpo.consignmentOrderId) IS NOT NULL
               GROUP BY COALESCE(cpo.salesOrderId, cpo.consignmentOrderId), cpo.itemCategory
-             HAVING SUM(CASE WHEN cj.wipLabel LIKE '%+%' OR cj.wipQty > cpo.quantity THEN 1 ELSE 0 END) > 0
-                AND SUM(CASE WHEN cj.status IN ('COMPLETED','TRANSFERRED')
-                                  AND cj.completedDate IS NOT NULL
-                             THEN 1 ELSE 0 END) = COUNT(*)
            ) od ON od.order_id = COALESCE(spo.salesOrderId, spo.consignmentOrderId)
                AND od.category = spo.itemCategory
-          WHERE spo.status <> 'CANCELLED'
+          WHERE od.done_at IS NOT NULL
+            AND spo.status <> 'CANCELLED'
             AND NOT EXISTS (SELECT 1 FROM job_cards sj
                              WHERE sj.productionOrderId = spo.id AND sj.departmentCode = 'UPHOLSTERY')
        )`;

@@ -69,32 +69,36 @@ function newEventId(): string {
   return `evt_${hex}`;
 }
 
-// Build the D1 prepared statement for one event or many (one INSERT), for a
-// caller that runs it itself or passes it into db.batch([...]).
+export const JOB_CARD_EVENT_COLUMNS =
+  "id, jobCardId, productionOrderId, eventType, payload, actorUserId, actorName, source, ts";
+
+/** One event as the values of JOB_CARD_EVENT_COLUMNS. */
+export const jobCardEventRow = (evt: JobCardEventInput): unknown[] => [
+  newEventId(),
+  evt.jobCardId,
+  evt.productionOrderId,
+  evt.eventType,
+  JSON.stringify(evt.payload ?? {}),
+  evt.actorUserId ?? null,
+  evt.actorName ?? null,
+  evt.source ?? null,
+  evt.ts ?? new Date().toISOString(),
+];
+
+// Build the D1 prepared statement for an event. Callers either await
+// .run() on it or pass it into db.batch([...]). Kept separate from
+// appendJobCardEvent so the PATCH handler can atomically include the
+// event write in its main batch alongside the UPDATE job_cards SET.
 export function buildJobCardEventStatement(
   db: D1Database,
   ...events: JobCardEventInput[]
 ): D1PreparedStatement {
   return db
     .prepare(
-      `INSERT INTO job_card_events
-         (id, jobCardId, productionOrderId, eventType, payload,
-          actorUserId, actorName, source, ts)
+      `INSERT INTO job_card_events (${JOB_CARD_EVENT_COLUMNS})
        VALUES ${events.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?)").join(", ")}`,
     )
-    .bind(
-      ...events.flatMap((evt) => [
-        newEventId(),
-        evt.jobCardId,
-        evt.productionOrderId,
-        evt.eventType,
-        JSON.stringify(evt.payload ?? {}),
-        evt.actorUserId ?? null,
-        evt.actorName ?? null,
-        evt.source ?? null,
-        evt.ts ?? new Date().toISOString(),
-      ]),
-    );
+    .bind(...events.flatMap(jobCardEventRow));
 }
 
 // Convenience wrapper that builds + runs the statement. Use when the

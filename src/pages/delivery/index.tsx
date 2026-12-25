@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { RepairPartsBadge } from "@/components/sales/repair-scope-picker";
 import { DataGrid, type Column, type ContextMenuItem } from "@/components/ui/data-grid";
+import { DeadStockMark } from "@/pages/production/components/DeadStockMark";
 import { isCancelledStatusRow } from "@/lib/grid-layout";
 import { listLoadError } from "@/lib/list-load-error";
 import { StatusTabStrip } from "@/components/ui/status-tab-strip";
@@ -683,6 +684,8 @@ type ReadyPORow = {
   setReadySiblings: number;
   setPendingItems?: string[];
   setComplete: boolean;
+  /** This piece came from finished dead stock, not from new production. */
+  fromDeadStock?: boolean;
 };
 
 // Same rule as src/pages/sales/detail.tsx:39 and the production grid:
@@ -4143,9 +4146,9 @@ export default function DeliveryPage() {
         key: "poNo",
         label: "SO ID",
         type: "docno",
-        width: "150px",
+        width: "190px",
         sortable: true,
-        render: (_v, row) => <span className="doc-number">{displaySoId(row)}</span>,
+        render: (_v, row) => <span className="inline-flex items-center gap-1.5"><span className="doc-number">{displaySoId(row)}</span>{row.fromDeadStock && <DeadStockMark title="Taken from finished dead stock" />}</span>,
       },
       { key: "productCode", label: "Product Code", type: "docno", width: "110px", sortable: true },
       {

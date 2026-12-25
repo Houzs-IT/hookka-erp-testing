@@ -81,8 +81,27 @@ const NOT_A_COMPLETION = {
   "src/api/routes/consignment-orders.ts": /status = 'CANCELLED'/,
   "src/api/routes/import-completion/procurement-backfills.ts": /status = 'CANCELLED'/,
   "src/api/routes/qc-pending.ts": /status = 'BLOCKED'/,
+  // An open order got a finished piece from stock: its own untouched production stops.
+  "src/api/lib/fg-offer.ts": /'CANCELLED'/,
   "src/api/routes/sales-orders/_helpers.ts": /status = (COALESCE\(pre_cancel_status|'CANCELLED')/,
   "src/api/routes/production-orders/_helpers.ts": /status = (COALESCE\(pre_cancel_status|'CANCELLED')/,
+};
+
+// Spare WIP: a finished piece from the shelf fills a whole branch up to one
+// step, every earlier step included, so no step can be done before its
+// upstream. The same file re-opens those cards when the piece goes back.
+const SPARE_PIECE = {
+  "src/api/lib/spare-wip-store.ts": /status = '(COMPLETED|WAITING)'/,
+  // Finished dead stock: a found piece's brand-new order has ALL its steps
+  // completed in the save that creates it; taking the piece off clears them all.
+  "src/api/lib/dead-stock-fg.ts": /status = '(COMPLETED|WAITING)'/,
+};
+
+// Swap / Damaged: a finished piece changes orders together with the steps under
+// it, and the shared rule is run on both orders as they will be (pinned below);
+// a damaged piece only goes back to WAITING.
+const ORDER_PIECE = {
+  "src/api/lib/order-pieces.ts": /status = (\?|'WAITING')/,
 };
 
 const files = walk(API).map((p) => relative(ROOT, p).replace(/\\/g, "/"));
@@ -92,7 +111,7 @@ test("every job_cards status writer in src/api is accounted for, by name", () =>
   for (const rel of files) {
     const writes = statusWrites(read(rel));
     if (writes.length === 0) continue;
-    const listed = rel in GATED || rel in ADMIN_ONLY || rel in VIA_CALLER || rel in SCAN_ROLLUP || rel in NOT_A_COMPLETION;
+    const listed = rel in GATED || rel in ADMIN_ONLY || rel in VIA_CALLER || rel in SCAN_ROLLUP || rel in SPARE_PIECE || rel in ORDER_PIECE || rel in NOT_A_COMPLETION;
     if (!listed) unlisted.push(`${rel}: ${writes.map((w) => w.setClause.slice(0, 60)).join(" | ")}`);
   }
   assert.deepEqual(
@@ -100,6 +119,12 @@ test("every job_cards status writer in src/api is accounted for, by name", () =>
     [],
     "a new file writes job_cards.status — route it through gateJobCardSequence, or list it here with a reason",
   );
+});
+
+test("a swap runs the shared lock rule, and its file writes no other status", () => {
+  const src = read("src/api/lib/order-pieces.ts");
+  assert.match(src, /enforcedSequenceBlockers\(c, cards\)/);
+  for (const w of statusWrites(src)) assert.match(w.setClause, ORDER_PIECE["src/api/lib/order-pieces.ts"]);
 });
 
 test("the gated paths call the ONE shared gate, and the count is pinned", () => {
@@ -179,6 +204,12 @@ test("the non-completion writers only ever write CANCELLED / BLOCKED / the undo"
       assert.match(w.setClause, allowed, `${rel}: ${w.setClause.slice(0, 80)}`);
     }
   }
+});
+
+test("dead stock completes or clears a WHOLE order, never one step", () => {
+  const src = read("src/api/lib/dead-stock-fg.ts");
+  const writes = [...src.matchAll(/UPDATE job_cards SET status[\s\S]*?WHERE ([^`"]+)[`"]/g)].map((m) => m[1].trim());
+  assert.deepEqual(writes, ["productionOrderId = ?", "productionOrderId = ?"]);
 });
 
 test("requireAdmin is a role gate, not a permission row that could be granted", () => {

@@ -42,6 +42,7 @@ const cardsFor = (poId) =>
 let failWhen = () => false; // (sql, nth job-card query) => throw?
 let cardQueries = 0;
 let queries = [];
+let deadStock = []; // rows of dead_stock_orders
 let cardReads = []; // the order ids each job-card query asks for
 
 const db = {
@@ -62,6 +63,7 @@ const db = {
         const cols = sql.match(/^SELECT (.*?) FROM/)[1].split(", ");
         return cols[0] === "*" ? cards : cards.map((j) => Object.fromEntries(cols.map((k) => [k, j[k]])));
       }
+      if (/FROM dead_stock_orders WHERE/.test(sql)) return deadStock;
       if (/FROM piece_pics/.test(sql)) return [{ jobCardId: "po-1200-FOAM", piecesDone: 1 }];
       return [];
     };
@@ -174,6 +176,18 @@ for (const role of ["OFFICE", "SALES"]) {
     assert.ok(!queries.some((q) => /piece_pics|bom_templates/i.test(q)), "piece counts and BOMs feed no Overview field");
   });
 }
+
+test("the Overview's short cards keep the dead-stock marks, or a step filled from stock shows no day", async () => {
+  deadStock = [{ poId: "po-3", inUse: 0, createdAt: "2026-12-24T04:00:00.000Z" }];
+  try {
+    const marks = async (query) => JSON.parse((await get(query)).text).data.map((o) => o.jobCards.map((j) => [j.fromSpare, j.fromSpareOn]));
+    const full = await marks("?fields=minimal");
+    assert.equal(full.flat().filter(([, on]) => on === "2026-12-24").length, 2, "the fixture must have marked cards to compare");
+    assert.equal(JSON.stringify(await marks("?fields=minimal&cards=overview")), JSON.stringify(full));
+  } finally {
+    deadStock = [];
+  }
+});
 
 test("a department list ignores cards=overview, because its sheet draws every field", async () => {
   const plain = await get("?fields=minimal&dept=FAB_CUT");

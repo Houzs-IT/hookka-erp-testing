@@ -455,6 +455,10 @@ export async function withSnapshot<T extends Record<string, unknown>>(
     // src/lib/stale-refresh.ts).
     onServedStale?: (copy: { builtFrom: string | null; sourceMax: string | null }) => void;
     probeBudgetMs?: number;
+    // The handle for the freshness probe when `db` is freshReads(...): that one
+    // sends reads started together as ONE transaction, so the copy would arrive
+    // only with the probe and the budget would mean nothing (BUG-2026-12-24-904).
+    probeDb?: D1Database;
   },
 ): Promise<T> {
   // The executionCtx getter throws outside a Worker (tests, local node).
@@ -471,7 +475,7 @@ export async function withSnapshot<T extends Record<string, unknown>>(
   // One socket per request: the copy is read first so it never queues behind
   // the probe.
   const snapRead = readSnapshot(db, config, orgId, cacheKey);
-  const probe = getSourceSignature(db, config.sourceTables);
+  const probe = getSourceSignature(opts?.probeDb ?? db, config.sourceTables);
   const [snap, probed] = await Promise.all([
     snapRead,
     waitUntil ? withinBudget(probe, opts?.probeBudgetMs ?? PROBE_BUDGET_MS) : probe,
@@ -599,6 +603,30 @@ export async function invalidateSnapshot(
       )
       .bind(orgId, cacheKey)
       .run();
+  }
+}
+
+/** The Inventory finished goods list (GET /api/inventory/fg-stock). */
+export const FG_STOCK_SNAPSHOT: SnapshotConfig = {
+  tableName: "inventory_fg_stock_snapshot",
+  sourceTables: [
+    "production_orders",
+    "job_cards",
+    "delivery_order_items",
+    "delivery_orders",
+    "consignment_items",
+    "consignment_notes",
+  ],
+};
+
+/** After finished dead stock was put in or taken off: the list serves its old
+ *  copy once while it rebuilds, and the person is looking at it now. The save
+ *  already stands, so a failure here (no copy yet) is only logged. */
+export async function dropFgStockSnapshot(db: D1Database, orgId: string): Promise<void> {
+  try {
+    await invalidateSnapshot(db, FG_STOCK_SNAPSHOT, orgId);
+  } catch (e) {
+    console.warn("[fg-stock] old copy not cleared", e instanceof Error ? e.message : e);
   }
 }
 

@@ -140,7 +140,7 @@ export function SequenceUnlockDialog({
                   fixes the cause rather than stepping over it. */}
               {allowCompleteUpstream ? (
                 <Button
-                  className="w-full"
+                  className="h-auto min-h-10 w-full whitespace-normal"
                   disabled={busy || !reasonOk}
                   onClick={() => onChoose({ action: "completeUpstream", reason: finalReason })}
                 >
@@ -149,7 +149,7 @@ export function SequenceUnlockDialog({
               ) : null}
               <Button
                 variant={allowCompleteUpstream ? "outline" : "default"}
-                className="w-full"
+                className="h-auto min-h-10 w-full whitespace-normal"
                 disabled={busy || !reasonOk}
                 onClick={() => onChoose({ action: "unlock", reason: finalReason })}
               >

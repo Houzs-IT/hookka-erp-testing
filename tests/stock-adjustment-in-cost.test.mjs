@@ -29,17 +29,20 @@ function makeDb() {
     const sql = raw.trim().replace(/\s+/g, " ");
     let b = [];
     const s = {
+      sql,
       bind: (...a) => ((b = a), s),
       run: async () => (writes.push({ sql, b }), { success: true, meta: { changes: 1 } }),
       first: async () =>
         /FROM raw_materials WHERE id = \?/i.test(sql) ? { ...rm }
         : /FROM stock_adjustments WHERE id = \?/i.test(sql) ? { id: b[0], type: "RM" }
         : null,
-      all: async () => ({ results: /FROM raw_materials WHERE id = \?/i.test(sql) ? [{ ...rm }] : [] }),
+      all: async () => ({ results: /FROM raw_materials WHERE id = \?/i.test(sql) ? [{ ...rm }]
+        : /FROM wip_items WHERE org_id = \? AND id IN/i.test(sql) ? [{ id: "wip-1", code: "W", type: "BASE", deptStatus: "FRAMING", stockQty: 0 }]
+        : [] }),
     };
     return s;
   }
-  return { writes, prepare, batch: async (stmts) => { for (const st of stmts) await st.run(); return stmts.map(() => ({ success: true })); } };
+  return { writes, prepare, batch: async (stmts) => { const out = []; for (const st of stmts) out.push(/^SELECT/i.test(st.sql) ? await st.all() : await st.run()); return out; } };
 }
 
 function post(db, body) {

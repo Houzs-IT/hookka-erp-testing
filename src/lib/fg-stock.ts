@@ -10,10 +10,16 @@
 
 import type { Product } from "@/types";
 
-export type FGItem = Product & { stockQty: number; reservedQty: number };
+export type FGItem = Product & { stockQty: number; reservedQty: number; deadStockQty?: number };
 
 // The subset of a production order this derivation reads. ProductionOrderLike
 // (inventory page) / MinimalPOOut (API) both satisfy it structurally.
+/** What makes two finished pieces of one product different. */
+export type FgVariant = {
+  productName: string; category: string; sizeLabel: string; fabricCode: string;
+  gapInches: number | null; divanHeightInches: number | null; legHeightInches: number | null; specialOrder: string;
+};
+
 export type FgStockPO = {
   id: string;
   productId: string;
@@ -26,6 +32,15 @@ export type FgStockPO = {
   jobCards: Array<{ departmentCode: string; status: string }>;
 };
 
+/** Is this order's product finished? Every Upholstery card done. A piece entered
+ *  as finished dead stock is finished even when its product has no Upholstery
+ *  step. The Stock Take uses this same rule, so the two screens always tally. */
+export function isFinishedPiece(po: FgStockPO, deadStockIds?: ReadonlySet<string>): boolean {
+  const uph = po.jobCards.filter((jc) => jc.departmentCode === "UPHOLSTERY");
+  if (uph.length === 0) return deadStockIds?.has(po.id) ?? false;
+  return uph.every((jc) => jc.status === "COMPLETED" || jc.status === "TRANSFERRED");
+}
+
 // poStatusByDO: PO id → coarse warehouse state.
 //   DISPATCHED → out of warehouse, don't count anywhere
 //   DRAFT      → still ours but earmarked → reservedQty bucket
@@ -34,6 +49,7 @@ export function deriveFGStock(
   products: Product[],
   productionOrders: FgStockPO[],
   poStatusByDO: Map<string, "DRAFT" | "DISPATCHED">,
+  deadStockIds?: ReadonlySet<string>,
 ): FGItem[] {
   const fgMap = new Map<string, FGItem>();
   for (const p of products) {
@@ -69,16 +85,7 @@ export function deriveFGStock(
   };
 
   for (const po of productionOrders) {
-    const uphCards = po.jobCards.filter(
-      (jc) => jc.departmentCode === "UPHOLSTERY",
-    );
-    if (uphCards.length === 0) continue;
-    if (
-      !uphCards.every(
-        (jc) => jc.status === "COMPLETED" || jc.status === "TRANSFERRED",
-      )
-    )
-      continue;
+    if (!isFinishedPiece(po, deadStockIds)) continue;
 
     const doState = poStatusByDO.get(po.id);
     if (doState === "DISPATCHED") continue; // already out the door
@@ -141,7 +148,7 @@ function makeDynShell(f: {
 // has the same per-item stock/reserved as deriveFGStock(products, pos, states).
 // (tests/fg-stock.test.mjs proves it.)
 // ---------------------------------------------------------------------------
-export type FgDeltaCount = { id: string; stockQty: number; reservedQty: number };
+export type FgDeltaCount = { id: string; stockQty: number; reservedQty: number; deadStockQty?: number };
 export type FgDeltaDyn = {
   id: string;
   code: string;
@@ -190,7 +197,7 @@ export function mergeFgDeltas(products: Product[], deltas: FgDeltas): FGItem[] {
   const byId = new Map(deltas.counts.map((c) => [c.id, c]));
   const items: FGItem[] = products.map((p) => {
     const c = byId.get(p.id);
-    return { ...p, stockQty: c?.stockQty ?? 0, reservedQty: c?.reservedQty ?? 0 };
+    return { ...p, stockQty: c?.stockQty ?? 0, reservedQty: c?.reservedQty ?? 0, ...(c?.deadStockQty ? { deadStockQty: c.deadStockQty } : {}) };
   });
   for (const d of deltas.dyn) {
     items.push(makeDynShell(d));

@@ -44,6 +44,8 @@ export type SoEligibility = {
   reason?: "status" | "production_window" | "dept_completed";
   completedDept?: string;
   completedAt?: string;
+  /** READY_TO_SHIP, filled wholly from finished dead stock and on no delivery order. */
+  canStop?: boolean;
 } | null;
 
 export type SoActionCtx = {
@@ -101,6 +103,7 @@ export function soActionPlan(status: string, ctx?: SoActionCtx): SoActionPlan {
     else if (status === "IN_PRODUCTION" && !eligibleEdit && !canOverride) notes.push("Editing is locked once production is under way.");
   } else if (status === "READY_TO_SHIP") {
     if (issueOk) buttons.push("issue-do");
+    if (update && elig?.canStop) buttons.push("hold", "cancel");
   } else if (status === "ON_HOLD") {
     if (update) buttons.push("resume");
   } else if (status === "CANCELLED") {
