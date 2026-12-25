@@ -21,6 +21,7 @@ import { employedOnParams, employedOnSql } from "../../lib/employment";
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { resolveWorkerToken } from "./worker-auth";
+import { clockReminderTargets } from "../lib/clock-reminder";
 import {
   sendPush,
   type PushPayload,
@@ -204,8 +205,9 @@ app.post("/unsubscribe", async (c) => {
 // ============================================================
 // POST /api/push/clock-reminder
 // Body: { kind: 'IN' | 'OUT' }  — Auth: x-push-secret == env.PUSH_CRON_SECRET.
-// Cron-driven (agent-heartbeat-worker); sends a clock-in/out reminder to every
-// subscribed worker. Guarded by the shared secret, NOT CSRF (server→server).
+// Cron-driven (agent-heartbeat-worker); sends a clock-in/out reminder to the
+// subscribed workers it is true for (lib/clock-reminder.ts). Guarded by the
+// shared secret, NOT CSRF (server→server).
 // ============================================================
 app.post("/clock-reminder", async (c) => {
   const expected = c.env.PUSH_CRON_SECRET;
@@ -236,8 +238,15 @@ app.post("/clock-reminder", async (c) => {
           tag: "clock-reminder",
         };
 
-  const result = await sendPushToSubscribers(c.var.DB, c.env, payload);
-  return c.json({ success: true, kind, ...result });
+  await ensurePushTable(c.var.DB);
+  const subscribed = await c.var.DB.prepare("SELECT DISTINCT worker_id FROM push_subscriptions").all<Record<string, unknown>>();
+  const workerIds = (subscribed.results ?? []).map((r) => String(r.workerId ?? r.worker_id));
+  const targets = await clockReminderTargets(c.var.DB, kind, todayYmdMY(), workerIds);
+  // An empty target list means "everybody" to the sender, so it is not called.
+  const result = targets.length
+    ? await sendPushToSubscribers(c.var.DB, c.env, { ...payload, targetWorkerIds: targets })
+    : { sent: 0, failed: 0, pruned: 0 };
+  return c.json({ success: true, kind, ...result, leftOut: workerIds.length - targets.length });
 });
 
 // ============================================================
