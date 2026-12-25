@@ -37,6 +37,7 @@ import { parseDebtorCode } from "../../lib/debtor";
 import { depreciationUndoBlock, depreciationUndoLegs } from "../../lib/fixed-asset-undo";
 import { invoiceIssuedSen, splitOutstandingByNotes, sumIssuedNotesByInvoice } from "../../lib/invoice-notes";
 import { sharedReads } from "../lib/shared-reads";
+import { closedMonthReport, CLOSED_MONTH_TABLE } from "../lib/closed-month";
 import { ifAbsent } from "../lib/absent-schema";
 import { asAtNow, notesAfter, otherPartyPaymentsAfter, owedAt, receiptsAfter, receiptsAheadOf, supplierPaymentsAfter, supplierPaymentsAheadOf } from "../lib/aging-as-at";
 import { defaultPnlBucket, pnlBucketFor } from "../../lib/pnl-bucket";
@@ -195,7 +196,7 @@ const REPORT_SETTING_WRITES: readonly RegExp[] = [
   /^\/pnl\/section-map$/, /^\/bs\/section-map$/, /^\/coa(\/rename)?$/,
   /^\/stock-take$/, /^\/fg-valuation-mode$/, /^\/rm-valuation-mode$/, /^\/material-opening-stock$/,
   /^\/opening-balance(\/.*)?$/, /^\/opening-date$/,
-  /^\/year-close$/, /^\/fiscal-years\/.+$/, /^\/stock\/close-post$/,
+  /^\/year-close$/, /^\/fiscal-years\/.+$/, /^\/stock\/close-post$/, /^\/cashflow\/map$/,
 ];
 app.use("*", async (c, next) => {
   await next();
@@ -7521,8 +7522,14 @@ app.get("/stock-summary", async (c) => {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
   const orgId = getOrgId(c);
-  const db = sharedReads(c.var.DB);
   const period = c.req.query("period") || undefined;
+  const data = await closedReport(c, "stock-summary", period ?? "all", (db) =>
+    stockSummaryData(sharedReads(db), orgId, period),
+  );
+  return c.json({ success: true, data });
+});
+
+async function stockSummaryData(db: Env["Variables"]["DB"], orgId: string, period: string | undefined) {
   const { rows, wip, fg, totals } = await stockSummary(db, orgId, period);
   // Has this month's closing stock been posted? (informational for the UI)
   let posted = false;
@@ -7541,23 +7548,20 @@ app.get("/stock-summary", async (c) => {
   }
   // Attach the group description + mapped COA accounts for display.
   const stockMap = await getStockMap(db);
-  return c.json({
-    success: true,
-    data: {
-      period: period ?? "all",
-      rows: rows.map((r) => ({
-        ...r,
-        description: GROUP_DESCRIPTIONS[r.group] ?? r.group,
-        accounts: stockMap.rm[r.group] ?? stockMap.rmDefault,
-        balanced: r.openingSen + r.purchasesSen - r.consumptionSen === r.closingSen,
-      })),
-      wip,
-      fg,
-      totals,
-      posted,
-    },
-  });
-});
+  return {
+    period: period ?? "all",
+    rows: rows.map((r) => ({
+      ...r,
+      description: GROUP_DESCRIPTIONS[r.group] ?? r.group,
+      accounts: stockMap.rm[r.group] ?? stockMap.rmDefault,
+      balanced: r.openingSen + r.purchasesSen - r.consumptionSen === r.closingSen,
+    })),
+    wip,
+    fg,
+    totals,
+    posted,
+  };
+}
 
 // ---------------------------------------------------------------------------
 // PRODUCT-LINE COST AGGREGATION (Phase 4.5, 2026-06) — split the
@@ -9675,6 +9679,42 @@ async function reportSnapshot(
 // The next open computes afresh (a missing table = nothing stored yet).
 async function clearReportSnapshots(db: Env["Variables"]["DB"], orgId: string): Promise<void> {
   await db.prepare(`DELETE FROM ${REPORT_SNAPSHOT_TABLE} WHERE org_id = ?`).bind(orgId).run().catch(() => {});
+  await db
+    .prepare(`DELETE FROM ${CLOSED_MONTH_TABLE} WHERE org_id = ? AND (cache_key LIKE 'cashflow-statement:%' OR cache_key LIKE 'stock-summary:%')`)
+    .bind(orgId)
+    .run()
+    .catch(() => {});
+}
+
+// Stock Summary and the Cash Flow statement of a month already over are kept
+// (closedMonthReport): rebuilt before the answer when a table below changes.
+// Both replay the material and production engines, hence the long list.
+const closedReportSources = (): readonly string[] => [
+  ...new Set([
+    ...reportSnapshotSourceTables(),
+    ...FORECAST_SNAPSHOT_SOURCES,
+    "cost_ledger", "stock_take", "stock_take_item_alias", "stock_adjustments", "wip_items",
+    "pnl_historical", "fixed_asset_depreciation", "journal_entries", "journal_lines",
+    "payment_vouchers", "payment_voucher_lines", "payment_voucher_allocs",
+    "official_receipts", "official_receipt_lines", "other_parties", "other_party_bill_items",
+    "fund_transfers", "bank_statement_lines", "bank_line_leg_splits",
+    "bom_templates", "bom_versions", "bom_components",
+    "consignment_orders", "consignment_items", "consignment_notes", "delivery_order_items",
+  ]),
+];
+function closedReport<T extends Record<string, unknown>>(
+  c: AccountingCtx,
+  report: string,
+  period: string,
+  compute: (db: D1Database) => Promise<T>,
+): Promise<T> {
+  // v: bump when the answer's shape or meaning changes (the probe cannot see code).
+  return closedMonthReport(
+    c.var.DB,
+    getOrgId(c),
+    { report, period, params: { v: "1" }, sourceTables: closedReportSources(), todayYmd: todayYmdMY() },
+    compute,
+  );
 }
 
 app.get("/cost-structure", (c) => reportSnapshot(c, "cost-structure", costStructureResponse));
@@ -12037,8 +12077,14 @@ app.get("/cashflow-statement", async (c) => {
   if (denied) return denied;
   const period = c.req.query("period") || new Date().toISOString().slice(0, 7);
   const editable = c.req.query("editable") === "1";
-  const { bankByMonth: _bank, drill: _drill, sources: _sources, ...statement } = await computeCashflowStatement(c.var.DB, period, editable, getOrgId(c));
-  return c.json({ success: true, data: { period, ...statement } });
+  const orgId = getOrgId(c);
+  const statementOf = async (db: D1Database) => {
+    const { bankByMonth: _bank, drill: _drill, sources: _sources, ...statement } = await computeCashflowStatement(db, period, editable, orgId);
+    return { period, ...statement };
+  };
+  // Edit Layout stays live.
+  const data = editable ? await statementOf(c.var.DB) : await closedReport(c, "cashflow-statement", period, statementOf);
+  return c.json({ success: true, data });
 });
 
 // Cash Flow inline drill (owner 2026-09-29 「cash flow 也要这样点开看」): the

@@ -14,15 +14,20 @@ const src = (p) => pathToFileURL(resolve(process.cwd(), p)).href;
 const { default: accountingApp } = await import(src("src/api/routes/accounting.ts"));
 const source = readFileSync("src/api/routes/accounting.ts", "utf8").replace(/\r\n/g, "\n");
 
-for (const route of ["/pl-trend", "/stock-summary"]) {
-  test(`${route} reads through one shared db`, () => {
-    const i = source.indexOf(`app.get("${route}", async (c) => {`);
-    assert.ok(i > 0);
-    const handler = source.slice(i, source.indexOf("\n});\n", i));
-    assert.equal(handler.split("sharedReads(c.var.DB)").length - 1, 1);
-    assert.equal(handler.split("c.var.DB").length - 1, 1, "no read goes around it");
-  });
-}
+test("/pl-trend reads through one shared db", () => {
+  const i = source.indexOf(`app.get("/pl-trend", async (c) => {`);
+  assert.ok(i > 0);
+  const handler = source.slice(i, source.indexOf("\n});\n", i));
+  assert.equal(handler.split("sharedReads(c.var.DB)").length - 1, 1);
+  assert.equal(handler.split("c.var.DB").length - 1, 1, "no read goes around it");
+});
+
+test("/stock-summary reads through one shared db", () => {
+  assert.match(source, /stockSummaryData\(sharedReads\(db\), orgId, period\)/);
+  const i = source.indexOf("async function stockSummaryData(");
+  assert.ok(i > 0);
+  assert.ok(!source.slice(i, source.indexOf("\n}\n", i)).includes("c.var.DB"), "no read goes around it");
+});
 
 // Every SELECT is answered, unknown ones with no rows. Rows are frozen, so a
 // reader that writes into a shared row throws.
@@ -43,7 +48,7 @@ function makeDb(fixture) {
     };
     return stmt;
   };
-  return { db: { prepare, batch: async (stmts) => { for (const x of stmts) await x.run(); return []; } }, seen };
+  return { db: { prepare, batch: async (stmts) => Promise.all(stmts.map((x) => x.all())) }, seen };
 }
 
 async function get(path) {

@@ -23,6 +23,7 @@ import { MoneyInput } from "@/components/ui/money-input";
 import { KEYED_MONTHS, addMonthsYm, clearKeyedCode, keyedInputGroups, planTfFill, tfAutoTicks, tfDefaultTicks, tfToggleOffRow, tfPlanSchedule, tfSupplierLabel, tfTickRows, tfTickedPlan, tfToggleRow, tfToggleTick, type TfForecastSupplier, type TfTicks } from "@/lib/cashflow-forecast";
 import { NO_STALE_RUN, planStaleRetry, staleCopyOf } from "@/lib/stale-refresh";
 import { useReport } from "@/lib/use-report";
+import { reportStamp } from "@/lib/report-loader";
 import { ReportNotice } from "@/components/finance/report-notice";
 import { plPastForecastCol } from "@/lib/pl-forecast-edit";
 import { MonthlyPlForecastEditor } from "./monthly-pl-forecast-editor";
@@ -19717,7 +19718,7 @@ function CashFlowTab() {
   const fcWanted = fcOn || (!edit && period === today.slice(0, 7));
   // The Capex & financing input table (spec 6.4), opened from the toolbar.
   const [inputsOpen, setInputsOpen] = useState(false);
-  const { data: fcResp, loading: fcLoading, error: fcErr, refresh: fcRefresh } = useCachedJson<{ success?: boolean; data?: CfForecastData; error?: string }>(
+  const { data: fcResp, loading: fcLoading, error: fcErr, refresh: fcRefresh } = useCachedJson<{ success?: boolean; data?: CfForecastData; error?: string; builtAt?: string }>(
     fcWanted ? `/api/accounting/cashflow-forecast?period=${period}` : null,
   );
   // The statement with this month's Upcoming and Total beside its Actual (and,
@@ -20392,6 +20393,7 @@ function CashFlowTab() {
         )}
         {inputsOpen && <CfForecastInputsDialog onClose={() => setInputsOpen(false)} onSaved={() => invalidateCachePrefix("/api/accounting/cashflow-forecast")} />}
         {fcWanted && fcLoading && !fcData && <span className="text-[11px] text-[#9CA3AF]">{fcOn ? "Loading forecast…" : "Loading Upcoming…"}</span>}
+        {fcData && fcResp?.builtAt && <span className="text-[11px] text-[#9CA3AF]" data-cf-fc-at="">{fcOn ? "Forecast" : "Upcoming"} computed {reportStamp(fcResp.builtAt)}</span>}
         {fcStale && <span className="text-[11px] text-[#9CA3AF]">{fcStale.builtFrom ? `Figures as of ${formatDateTime(fcStale.builtFrom)} · updating…` : "Updating…"}</span>}
         {fcFailed && (
           <span className="text-[11px] text-[#9A3412]">
