@@ -15,6 +15,7 @@
 //   Post to Stock:  → POSTED  (commits inventory + cascades PO; idempotent)
 //   Convert to PI:  POSTED-only (reuses the GRN list's exact payload)
 // ---------------------------------------------------------------------------
+import { serverWords } from "@/lib/humanize-error";
 import { useState, useMemo } from "react";
 import { Link, useParams, useNavigate } from "react-router-dom";
 import {
@@ -53,8 +54,6 @@ import type { ArrivalState } from "@/types";
 import { grnPoRefs, grnLinePoLabel } from "@/lib/grn-line-po";
 import { ResourceDocuments } from "@/components/resource-documents";
 import { GRN_PHOTO_RESOURCE } from "@/lib/grn-photos";
-import { docNoOrDash } from "@/lib/status-labels";
-import { humanizeError } from "@/lib/humanize-error";
 
 // Arrival state pipeline sequences for the stepper
 const ARRIVAL_SEQUENCE: ArrivalState[] = ["NOT_ARRIVED", "IN_TRANSIT", "AT_CUSTOMS", "ARRIVED"];
@@ -233,7 +232,7 @@ export default function GRNDetailPage() {
         | { success?: boolean; error?: string; data?: { costing?: { unresolvedLines?: number } } }
         | null;
       if (!res.ok || !j?.success) {
-        toast.error(j?.error || `${label} failed — ${humanizeError({ status: res.status })}`);
+        toast.error(serverWords(j?.error, res.status, `${label} failed`));
         return;
       }
       const unresolved = j.data?.costing?.unresolvedLines ?? 0;
@@ -301,7 +300,7 @@ export default function GRNDetailPage() {
       });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
       if (!res.ok || !j?.success) {
-        toast.error(j?.error || `${label} failed — ${humanizeError({ status: res.status })}`);
+        toast.error(serverWords(j?.error, res.status, `${label} failed`));
         return;
       }
       toast.success(`${label} — done`);
@@ -460,7 +459,7 @@ export default function GRNDetailPage() {
         | { success?: boolean; error?: string; editAdjust?: { unresolved?: unknown[] } }
         | null;
       if (!res.ok || !j?.success) {
-        toast.error(j?.error || `Save failed — ${humanizeError({ status: res.status })}`);
+        toast.error(serverWords(j?.error, res.status, "Save failed"));
         return;
       }
       const unresolved = j.editAdjust?.unresolved?.length ?? 0;
@@ -522,7 +521,7 @@ export default function GRNDetailPage() {
         | { success?: boolean; error?: string; stockReversal?: { batchesRemoved?: number } }
         | null;
       if (!res.ok || !j?.success) {
-        toast.error(j?.error || `Cancel failed — ${humanizeError({ status: res.status })}`);
+        toast.error(serverWords(j?.error, res.status, "Cancel failed"));
         return;
       }
       toast.success(`${grn.grnNumber} cancelled — stock reversed and PO quantity released`);
@@ -1398,7 +1397,7 @@ export default function GRNDetailPage() {
                 count: relatedPis.length,
                 items: relatedPis.map((p) => ({
                   id: p.id,
-                  docNo: docNoOrDash(p.piNo),
+                  docNo: p.piNo || p.id,
                   href: `/procurement/pi/${p.id}`,
                   status: p.status ?? null,
                 })),

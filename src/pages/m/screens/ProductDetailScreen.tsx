@@ -22,6 +22,7 @@
 //   • BOM / files / history — the same reads and the same upload call as the
 //                   generic detail. No BOM "Active" status (not in the data).
 // ===========================================================================
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
@@ -77,7 +78,6 @@ import {
 import { PHOTOS_URL, PRODUCTS_URL, toneOf, usePressed, useSofaTier } from "../lib/products-ui";
 import { CatIcon, FamilySheet, PhotoPill, PriceSheet, SizeChip } from "./ProductsScreen";
 import { useBack } from "../lib/use-back";
-import { humanizeError } from "@/lib/humanize-error";
 
 // Handoff card shadow (same as the Products list v2 cards).
 const SHADOW_V2 = "0 1px 2px rgba(31,29,27,.05),0 12px 28px -16px rgba(31,29,27,.28)";
@@ -852,13 +852,13 @@ function FilesSection({ filesUrl, productId, files }: { filesUrl: string | null;
       const resp = await fetch("/api/files", { method: "POST", body: fd, credentials: "include" });
       const json = (await resp.json()) as { success?: boolean; error?: string };
       if (!resp.ok || !json.success) {
-        setStatus({ kind: "err", text: json.error || `Upload failed — ${humanizeError({ status: resp.status })}` });
+        setStatus({ kind: "err", text: serverWords(json.error, resp.status, "Upload failed") });
       } else {
         setStatus({ kind: "ok", text: "Uploaded." });
         if (filesUrl) refreshOne(filesUrl);
       }
     } catch (err) {
-      setStatus({ kind: "err", text: (err as Error).message || "Upload failed" });
+      setStatus({ kind: "err", text: humanizeError(err, "Upload failed") });
     } finally {
       setUploading(false);
       if (inputRef.current) inputRef.current.value = "";

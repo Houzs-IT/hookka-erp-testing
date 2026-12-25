@@ -11,6 +11,7 @@
 // read result cannot be recovered after this page closes (reading again is one more OCR call); and the create endpoint
 // carries an Idempotency-Key (the server replays the first answer for a retry of the same body); after an UNKNOWN outcome
 // the page also looks for the same draft in the voucher list and adopts it, in case a server did not honour the key.
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Camera, CircleAlert, CircleCheck, Copy, FileText, Files, FileX, Info, RotateCw, ScanLine, TriangleAlert, Upload } from "lucide-react";
@@ -23,7 +24,6 @@ import { F, rm } from "./fin-format";
 import { FinPage, PageBanner, PageBusy, PageDoc, PagePick } from "./fin-overlay";
 import { PvFormFields } from "./pv-ui";
 import { attachPvFileOnce, useCoa } from "./pv-data";
-import { humanizeError } from "@/lib/humanize-error";
 
 type Step = "pick" | "scanning" | "fail" | "choose" | "review" | "done";
 type Found = { doc: FinanceDoc; idx: number };
@@ -112,7 +112,7 @@ export function ScanPvSheet({ open, onClose }: { open: boolean; onClose: () => v
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string; data?: { docs?: FinanceDoc[] } & FinanceDoc } | null;
       if (slowTimer.current) clearTimeout(slowTimer.current);
       if (!res.ok || !j?.success || !j.data) {
-        setFailText(res.status === 403 ? "Your role cannot scan bills (it needs permission to create accounting records)." : j?.error || `The document could not be read — ${humanizeError({ status: res.status })}`);
+        setFailText(res.status === 403 ? "Your role cannot scan bills (it needs permission to create accounting records)." : serverWords(j?.error, res.status, "The document could not be read"));
         setStep("fail");
         return;
       }
@@ -126,7 +126,7 @@ export function ScanPvSheet({ open, onClose }: { open: boolean; onClose: () => v
     } catch (e) {
       if (slowTimer.current) clearTimeout(slowTimer.current);
       if ((e as Error).name === "AbortError") return;
-      setFailText(e instanceof Error ? e.message : "Network error while reading.");
+      setFailText(humanizeError(e));
       setStep("fail");
     }
   };

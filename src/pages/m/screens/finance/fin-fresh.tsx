@@ -15,6 +15,7 @@ export function FinFresh({ url, resp, updating, error }: { url: string | null; r
   const f = freshnessOf({
     hasData: !!resp && typeof resp === "object" && (resp as { success?: boolean }).success !== false,
     fetchedAt: cachedAt(url),
+    builtAt: (resp as { builtAt?: string } | null)?.builtAt ?? null,
     stale: staleCopyOf(resp),
     updating: !!updating,
     refreshFailed: !!error,

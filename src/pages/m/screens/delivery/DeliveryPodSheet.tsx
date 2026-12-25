@@ -18,6 +18,7 @@
 // reached the server. It used to send raw photoDataUrls with no server time.
 // "Captured by" is stamped by the server from the signed-in user.
 // ===========================================================================
+import { humanizeError, httpWords } from "@/lib/humanize-error";
 import { useRef, useState } from "react";
 import { Camera, PenLine, RotateCcw, X } from "lucide-react";
 import type { ProofOfDelivery } from "@/types";
@@ -32,7 +33,6 @@ import {
 } from "../../lib/do-mobile";
 import { FieldLabel, SheetFooter, SheetSub } from "./ui";
 import { DL, INPUT, SHADOW_FIELD, sem } from "./ui-tokens";
-import { humanizeError } from "@/lib/humanize-error";
 
 type Props = {
   open: boolean;
@@ -137,7 +137,7 @@ export function DeliveryPodSheet({ open, doId, doNo, onClose, onSubmit, subtitle
       const res = await fetch(photosUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ dataUrl }) });
       const body = await readJson(res);
       if (!res.ok || !body || body.success === false) {
-        const msg = (body?.error as string) || `Upload failed — ${humanizeError({ status: res.status })}`;
+        const msg = (body?.error as string) || `Upload failed. ${httpWords(res.status)}`;
         setTiles((prev) => patchTile(prev, key, { status: "failed", error: msg }));
         return;
       }
@@ -177,7 +177,7 @@ export function DeliveryPodSheet({ open, doId, doNo, onClose, onSubmit, subtitle
           const small = await compressImage(f, { maxDim: POD_PHOTO_MAX_DIMENSION, quality: POD_PHOTO_JPEG_QUALITY });
           dataUrl = await stampPodPhoto(small, podStampLines(doNo, Date.now() + (offsetRef.current ?? 0)));
         } catch (e) {
-          setErr(`Couldn't process "${f.name}": ${e instanceof Error ? e.message : String(e)}`);
+          setErr(`Couldn't process "${f.name}": ${humanizeError(e)}`);
           continue;
         }
         if (dataUrl.length > POD_MAX_PHOTO_BYTES * 1.5) {

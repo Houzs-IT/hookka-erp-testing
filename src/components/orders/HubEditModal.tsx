@@ -13,12 +13,12 @@
 // the SO/CO create pages use. Caller is responsible for fetching the
 // customer and passing the array down — keeps this component dumb.
 // ---------------------------------------------------------------------------
+import { humanizeError, httpWords } from "@/lib/humanize-error";
 import { useState } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { DeliveryHub } from "@/types";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
-import { humanizeError } from "@/lib/humanize-error";
 
 /**
  * Counts of downstream rows the backend cascaded the hub change into.
@@ -91,7 +91,7 @@ export function HubEditModal({
       data = await res.json().catch(() => ({}));
     } catch (e) {
       setSaving(false);
-      setErrMsg(e instanceof Error ? e.message : "Network error.");
+      setErrMsg(humanizeError(e));
       return;
     }
     setSaving(false);
@@ -99,7 +99,7 @@ export function HubEditModal({
       // Special-case the shipment lock so the message stays in-place.
       const msg =
         data?.error ||
-        `Failed to update hub — ${humanizeError({ status: res.status })}`;
+        `Failed to update hub. ${httpWords(res.status)}`;
       setErrMsg(msg);
       return;
     }

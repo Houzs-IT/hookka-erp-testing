@@ -1,3 +1,4 @@
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useState, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { formatCurrency } from "@/lib/utils";
@@ -15,7 +16,6 @@ import {
   Check,
   X,
 } from "lucide-react";
-import { humanizeError } from "@/lib/humanize-error";
 
 const CATEGORIES = ["ALL", "B.M-FABR", "S-FABR", "S.M-FABR", "LINING", "WEBBING"] as const;
 
@@ -172,7 +172,7 @@ export default function FabricsPage() {
                 const body = (await res
                   .json()
                   .catch(() => ({}))) as { error?: string };
-                throw new Error(body?.error || humanizeError({ status: res.status }));
+                throw new Error(serverWords(body?.error, res.status));
               }
             }
             invalidateCachePrefix("/api/fabric-tracking");
@@ -299,7 +299,7 @@ function InventoryTab({
       setDrafts({});
       setEditMode(false);
     } catch (err) {
-      const detail = err instanceof Error ? err.message : "try again";
+      const detail = humanizeError(err);
       toast.error(`Failed to update price tier: ${detail}`);
       console.error(err);
     } finally {

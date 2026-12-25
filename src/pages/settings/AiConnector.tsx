@@ -15,6 +15,7 @@
 //                   everyone's) and Usage & checks (Super Admin: stats, speed,
 //                   leak check, questions with no guide).
 // No capability of the earlier page was dropped; each moved into a tab.
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { PageHeader } from "@/components/ui/page-header";
@@ -26,7 +27,6 @@ import { AiConnectorPermissions, type Plan, type SwitchSet } from "./AiConnector
 import { AiConnectorApprovals } from "./AiConnectorApprovals";
 import { AiConnectorChanges } from "./AiConnectorChanges";
 import { AiWeeklyReportCard } from "./AiWeeklyReportCard";
-import { humanizeError } from "@/lib/humanize-error";
 
 type Conn = { tokenId: string; userId: string; name: string; role: string; app: string; connectedAt: string; lastUsedAt: string | null; callsWeek?: number };
 type Call = { at: string; userId: string; name: string; app: string; tool: string; target: string; ok: boolean; status: number; note: string };
@@ -135,7 +135,7 @@ function result(c: Call): { label: string; cls: string } {
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const r = await fetch(url, { credentials: "include", headers: { "Content-Type": "application/json" }, ...init });
   const j = (await r.json().catch(() => null)) as { success?: boolean; data?: T; error?: string } | null;
-  if (!r.ok || !j || j.success === false) throw new Error(j?.error || humanizeError({ status: r.status }));
+  if (!r.ok || !j || j.success === false) throw new Error(serverWords(j?.error, r.status));
   return j.data as T;
 }
 

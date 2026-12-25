@@ -50,6 +50,7 @@ import {
 } from "@/lib/finance-dashboard-calc";
 import { BarChart3, ChevronDown, ChevronRight, Loader2 } from "lucide-react";
 import { NO_STALE_RUN, planStaleRetry } from "@/lib/stale-refresh";
+import { SLOW_AFTER_MS, reportStamp } from "@/lib/report-loader";
 import { CH, CS_COLOURS, FORECAST_DASH, dashBucketStartYm, dashPeriodBefore, dashPeriodLabel, dashPeriods, dashRowLabel, periodStartYm, ratioTick, yAxisWidthFor, type DashSpan } from "@/lib/finance-chart-look";
 import { activeDotOf, anim, dotOf, gridProps, liftBar, useChartHover, xAxisProps, yAxisProps } from "@/components/finance/chart-look";
 // Cash Flow and Balance Sheet forecasts on their cards (owner 2026-11-23).
@@ -686,18 +687,33 @@ export default function FinanceDashboardPage() {
   // old figures), those stay up with "Updating…" and the page asks again on
   // the shared schedule until the new figures arrive (src/lib/stale-refresh.ts).
   const [updating, setUpdating] = useState(false);
+  // Why the figures could not be loaded, when they were built, and Try again.
+  const [failure, setFailure] = useState({ asked: "", message: "" });
+  const [builtAt, setBuiltAt] = useState<string | null>(null);
+  const [slow, setSlow] = useState(false);
+  const [round, setRound] = useState(0);
+  // An error belongs to the range it was asked for, not to the next one.
+  const asked = `${granularity} ${fromYm} ${toYm} ${round}`;
+  const loadError = failure.asked === asked ? failure.message : "";
+  useEffect(() => {
+    // eslint-disable-next-line no-restricted-syntax -- a one-shot "Still working" note, cleared in this effect's cleanup
+    const t = setTimeout(() => setSlow(true), SLOW_AFTER_MS);
+    return () => { clearTimeout(t); setSlow(false); };
+  }, [granularity, fromYm, toYm, round]);
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let run = NO_STALE_RUN;
+    const fail = (message: string) => setFailure({ asked: `${granularity} ${fromYm} ${toYm} ${round}`, message });
     const range = fromYm && toYm && fromYm <= toYm ? `&from=${dashPeriodBefore(fromYm, granularity)}&to=${toYm}` : "";
     const url = `/api/accounting/dashboard?granularity=${granularity}&periods=${granularity === "quarter" ? 8 : 12}${range}`;
     const load = () => {
       fetch(url)
-        .then((r) => r.json() as Promise<{ success?: boolean; data?: { rows: Row[] }; stale?: unknown }>)
+        .then((r) => r.json() as Promise<{ success?: boolean; data?: { rows: Row[] }; stale?: unknown; builtAt?: string; error?: string }>)
         .then((j) => {
           if (cancelled) return;
-          if (j?.success && j.data) setRows(j.data.rows);
+          if (j?.success && j.data) { setRows(j.data.rows); setBuiltAt(j.builtAt ?? null); fail(""); }
+          else fail(j?.error || "The server could not answer.");
           const next = planStaleRetry(run, j);
           run = next.run;
           setUpdating(next.retryInMs !== null);
@@ -706,9 +722,8 @@ export default function FinanceDashboardPage() {
         })
         .catch(() => {
           if (cancelled) return;
-          // A failed retry keeps the figures already on screen; only a failed
-          // first load shows the empty state.
-          setRows((prev) => prev ?? []);
+          // A failed retry keeps the figures already on screen.
+          fail("The server did not answer.");
           setUpdating(false);
         });
     };
@@ -717,7 +732,7 @@ export default function FinanceDashboardPage() {
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [granularity, fromYm, toYm]);
+  }, [granularity, fromYm, toYm, round]);
 
   // Quarterly view: the monthly rows, so the running quarter can read
   // "actual so far + forecast for the rest" (A+F) (owner 2026-11-24).
@@ -1321,8 +1336,20 @@ export default function FinanceDashboardPage() {
         </div>
       </div>
 
+      {loadError ? (
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-[10px] border border-[#E8B9B0] bg-[#FBEDEA] px-3.5 py-2.5 text-[13px] text-[#9A3A2D]">
+          <span className="flex-1">
+            Could not load the Financial Dashboard. {loadError}
+            {rows !== null && ` The figures below are the earlier ones${builtAt ? `, updated ${reportStamp(builtAt)}` : ""}.`}
+          </span>
+          <button type="button" onClick={() => setRound((n) => n + 1)} className="h-[28px] rounded-lg border border-[#D9D3CA] bg-white px-3 text-[12px] font-semibold text-[#1F1D1B] cursor-pointer">Try again</button>
+        </div>
+      ) : builtAt && rows !== null ? (
+        <div role="status" className="text-right text-[11.5px] text-[#6B7280]">Updated {reportStamp(builtAt)}</div>
+      ) : null}
+
       {rows === null ? (
-        <Card><CardContent className="py-16 text-center text-[#6B7280] text-sm">Loading…</CardContent></Card>
+        loadError ? null : <Card><CardContent className="py-16 text-center text-[#6B7280] text-sm">{slow ? "Still working…" : "Loading…"}</CardContent></Card>
       ) : shownRows.length === 0 ? (
         <Card><CardContent className="py-16 text-center text-[#6B7280] text-sm">No data yet.</CardContent></Card>
       ) : (

@@ -9,6 +9,7 @@
 // Photos and description stay OPTIONAL — decision D-01 is NOT implemented.
 // Same POST /api/service-cases body, same compressImage settings.
 // ===========================================================================
+import { httpWords } from "@/lib/humanize-error";
 import { useMemo, useRef, useState, type CSSProperties } from "react";
 import { Camera, Check, ChevronDown, ChevronRight, CircleAlert, Images, Lock, Plus, Receipt, Search, User, X } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
@@ -23,8 +24,6 @@ import { Overlay } from "./case-overlay";
 import { CatalogPickerSheet, PartsPickerSheet } from "./case-pickers";
 import { componentName, pickQtyText, type ComponentPick, type ProductVariant } from "./repair-components";
 import { usePhotoQueue } from "./photo-queue";
-import { docNoOrDash } from "@/lib/status-labels";
-import { humanizeError } from "@/lib/humanize-error";
 
 type SoOpt = { id: string; customerName: string; status: string; no: string; po: string; ref: string };
 type SourceItem = {
@@ -182,7 +181,7 @@ function QuickReportInner({
     setBusy(false);
     const id = r.body?.data?.id;
     if (!r.ok || !id) {
-      setError(r.error || `Couldn’t open the case — ${humanizeError({ status: r.status })} Everything you entered is kept — try again.`);
+      setError(r.error || `Couldn’t open the case. ${httpWords(r.status)} Everything you entered is kept.`);
       return;
     }
     refreshList("/api/service-cases");
@@ -464,7 +463,7 @@ function SourceSheet({
             <button key={o.id} type="button" role="radio" aria-checked={o.id === selectedId} onClick={() => onPickOrder(o)} style={resultRow(i, o.id === selectedId)}>
               <span style={{ flex: 1, minWidth: 0 }}>
                 <span style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-                  <span style={{ minWidth: 0, fontSize: 13.5, fontWeight: 700, color: M.raisin, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", fontVariantNumeric: "tabular-nums" }}>{docNoOrDash(o.no)}</span>
+                  <span style={{ minWidth: 0, fontSize: 13.5, fontWeight: 700, color: M.raisin, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", fontVariantNumeric: "tabular-nums" }}>{o.no || o.id}</span>
                   <span style={{ flex: "none", fontSize: 11, color: CC.hint }}>{tc(o.status)}</span>
                 </span>
                 <span style={{ display: "block", fontSize: 12.5, color: M.ink, marginTop: 2, overflowWrap: "anywhere" }}>{o.customerName}</span>

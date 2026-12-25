@@ -24,14 +24,14 @@ test("responseErrorMessage returns the server's error sentence", async () => {
   assert.equal((await res.json()).error, "Credit limit exceeded");
 });
 
-test("responseErrorMessage falls back to the caller's text plus a plain status line", async () => {
+test("responseErrorMessage falls back to the caller's text and what to do", async () => {
   assert.equal(
     await responseErrorMessage(new Response("<html>bad gateway</html>", { status: 502 }), "Couldn't save"),
-    "Couldn't save — Something went wrong on our side. Please try again in a moment.",
+    "Couldn't save. Something went wrong on our side. Please try again in a moment.",
   );
   assert.equal(
     await responseErrorMessage(new Response(JSON.stringify({ success: false }), { status: 500 }), "Delete failed"),
-    "Delete failed — Something went wrong on our side. Please try again in a moment.",
+    "Delete failed. Something went wrong on our side. Please try again in a moment.",
   );
   assert.equal(bodyErrorText({ message: "Locked" }), "Locked");
   assert.equal(bodyErrorText({ error: "   " }), "");

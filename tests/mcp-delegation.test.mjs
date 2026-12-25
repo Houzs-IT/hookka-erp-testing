@@ -583,5 +583,5 @@ test("never shown: bank account, IC and passport numbers never reach the delegat
   const r = await ov.everyoneApprovals({ db: d, nameOf: async (x) => x, now: () => NOW }, SA);
   const all = JSON.stringify(r.rows);
   assert.ok(!all.includes("ZZTEST-1111") && !all.includes("ZZTEST-2222"));
-  assert.ok(r.rows[0].pairs.some((p) => p.field === "department"));
+  assert.ok(r.rows[0].pairs.some((p) => p.field === "Department"));
 });

@@ -6,10 +6,10 @@
 //                  on; turning one off only affects you.
 // The alerts arrive in the Hookka bell and through Claude's my_alerts — never
 // by email or WhatsApp. Rules: src/api/lib/mcp-alerts.ts.
+import { humanizeError } from "@/lib/humanize-error";
 import { useState } from "react";
 import { useToast } from "@/components/ui/toast";
 import { useAiAlerts } from "./useAiAlerts";
-import { humanizeError } from "@/lib/humanize-error";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32] focus-visible:ring-offset-1";
 const CARD = "rounded-xl border border-[#E6E1D6] bg-white";

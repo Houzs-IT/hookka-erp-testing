@@ -56,7 +56,7 @@ test("job card: the Sent tick and the due date are shown for that card, and sent
   const p = await w.propose("PATCH", "/api/production-orders/pr-1", { jobCardId: "jc-1", distributedAt: SENT });
   assert.equal(p.ok, true, p.text);
   assert.equal(p.tier, "normal");
-  assert.match(p.summary, /SO-1-01 UPHOLSTERY · UPHOLSTERY sent: \(empty\) -> 2026-12-22/);
+  assert.match(p.summary, /Upholstery sent: \(empty\) -> 22\/12\/2026/);
   const o = await wa.confirmPending(w.deps, p.confirmationId);
   assert.equal(o.ok, true, o.text);
   assert.deepEqual(w.writes[0].body, { jobCardId: "jc-1", distributedAt: SENT });
@@ -70,7 +70,7 @@ test("job card: changed meanwhile = refused; a completion, an unknown card or a 
   assert.equal((await wa.confirmPending(w.deps, p.confirmationId)).status, 409);
   assert.equal(w.writes.length, 0);
   const no = async (body) => (await w.propose("PATCH", "/api/production-orders/pr-1", body)).text;
-  assert.match(await no({ jobCardId: "jc-1", status: "COMPLETED" }), /needs its completedDate|send completedDate/);
+  assert.match(await no({ jobCardId: "jc-1", status: "COMPLETED" }), /needs its Completed date|send Completed date/);
   assert.match(await no({ jobCardId: "jc-1", status: "DONE" }), /status can be/);
   assert.match(await no({ jobCardId: "jc-1", completedDate: "2099-01-01" }), /future/);
   assert.match(await no({ jobCardId: "jc-9", dueDate: "2026-12-24" }), /no job card jc-9/);
@@ -96,7 +96,7 @@ test("bulk: several job cards of one production order go in one change; the same
 test("delivery order: other fields without the lines pass; a list that leaves a line out is still refused", async () => {
   const w = await world();
   assert.equal((await w.propose("PUT", "/api/delivery-orders/do-1", { remarks: "gate B" })).ok, true);
-  assert.match((await w.propose("PUT", "/api/delivery-orders/do-1", { items: [] })).text, /would drop pr-1/);
+  assert.match((await w.propose("PUT", "/api/delivery-orders/do-1", { items: [] })).text, /would drop ID ending pr1/);
   // the handler replaces the lines only when the body carries the list
   assert.match(readFileSync("src/api/routes/delivery-orders/_helpers.ts", "utf8"), /if \(Array\.isArray\(body\.items\)\) \{/);
 });
@@ -121,9 +121,9 @@ test("supplier payment edit: every invoice line there now must be sent, with an 
   const w = await world();
   const go = (allocations, extra = {}) => w.propose("POST", "/api/supplier-payments/HPV-1/restate", { payFrom: "310-0010", date: "2026-12-22", allocations, ...extra });
   assert.equal((await go([{ piId: "pi-1", payMyrSen: 90 }, { piId: "pi-2", full: true }])).ok, true);
-  assert.match((await go([{ piId: "pi-1", payMyrSen: 90 }])).text, /would drop pi-2/);
-  assert.match((await go([{ piId: "pi-1", payMyrSen: 90 }, { piId: "pi-2", payMyrSen: 0 }])).text, /would drop pi-2/);
-  assert.match((await go([{ piId: "pi-1", payMyrSen: 90 }, { piId: "pi-2", full: true }], { advanceSen: 0 })).text, /does not take "advanceSen"/);
+  assert.match((await go([{ piId: "pi-1", payMyrSen: 90 }])).text, /would drop ID ending pi2/);
+  assert.match((await go([{ piId: "pi-1", payMyrSen: 90 }, { piId: "pi-2", payMyrSen: 0 }])).text, /would drop ID ending pi2/);
+  assert.match((await go([{ piId: "pi-1", payMyrSen: 90 }, { piId: "pi-2", full: true }], { advanceSen: 0 })).text, /does not take "Advance"/);
 });
 
 test("no open route is left that takes a body but refuses every field", () => {
@@ -204,7 +204,7 @@ test("a list edit shows what changed inside it, one line per value, and never hi
   assert.deepEqual(edit((w) => { delete w.processes[0].dept; }), [["wipComponents › fields not sent", "dept", "(left to the ERP)"]]);
   assert.equal(listChanges("items", undefined, [{ a: 1 }]), null, "never read: the value itself is shown");
   const p = { docs: [{ resource: "bom", id: "t1", number: "t1", readPath: "/x", fields: [{ label: "wipComponents", get: "wipComponents", before: WIP(), intended: WIP().map((x) => ({ ...x, quantity: 2 })) }] }], requests: [] };
-  assert.deepEqual(ch.changePairs(p).map((x) => [x.field, x.after]), [["wipComponents › w1 › quantity", "2"]]);
+  assert.deepEqual(ch.changePairs(p).map((x) => [x.field, x.after]), [["WIP parts › W1 › Quantity", "2"]]);
 });
 
 test("job card completion: set with a date and PIC, or take it off — high, as the production page sends it, many at once", async () => {
@@ -212,13 +212,13 @@ test("job card completion: set with a date and PIC, or take it off — high, as 
   const set = await w.propose("PATCH", "/api/production-orders/pr-1", { jobCardId: "jc-1", completedDate: "2026-12-21", pic1Id: "worker-1" });
   assert.equal(set.ok, true, set.text);
   assert.equal(set.tier, "high");
-  assert.match(set.summary, /completion date: \(empty\) -> 2026-12-21/);
+  assert.match(set.summary, /completion date: \(empty\) -> 21\/12\/2026/);
   assert.match(set.summary, /moves WIP stock/);
   w.po.jobCards[0] = { ...w.po.jobCards[0], status: "COMPLETED", completedDate: "2026-12-20", pic1Id: "worker-1" };
   const off = await w.propose("PATCH", "/api/production-orders/pr-1", { jobCardId: "jc-1", completedDate: null, pic1Id: null });
   assert.equal(off.ok, true, off.text);
-  assert.match(off.summary, /completion date: 2026-12-20 -> \(empty\)/);
-  assert.match(off.summary, /status: COMPLETED -> WAITING/);
+  assert.match(off.summary, /completion date: 20\/12\/2026 -> \(empty\)/);
+  assert.match(off.summary, /status: Completed -> Waiting/);
   assert.match(off.summary, /gives the WIP stock back/);
   const row = (id) => ({ method: "PATCH", path: "/api/production-orders/pr-1", body: { jobCardId: id, completedDate: "2026-12-21" } });
   const many = await wa.proposeChange(w.deps, "propose_bulk_change", { title: "complete", changes: [row("jc-1"), row("jc-2")] });

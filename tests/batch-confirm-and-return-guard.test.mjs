@@ -100,9 +100,9 @@ test("G11: putStatusConfirmed is the detail page's PUT and returns the server's 
     await putStatusConfirmed("/api/purchase-invoices/p1", fake({ success: false, error: "Supplier invoice no. already used" }, 409)),
     "Supplier invoice no. already used",
   );
-  assert.equal(await putStatusConfirmed("/x", fake("<html>bad gateway</html>", 502)), "Confirm failed — Something went wrong on our side. Please try again in a moment.");
+  assert.equal(await putStatusConfirmed("/x", fake("<html>bad gateway</html>", 502)), "Confirm failed. Something went wrong on our side. Please try again in a moment.");
   // a 200 without success:true is NOT a success (same rule as the detail page)
-  assert.equal(await putStatusConfirmed("/x", fake({}, 200)), "Confirm failed — Something went wrong. Please try again.");
+  assert.equal(await putStatusConfirmed("/x", fake({}, 200)), "Confirm failed. Something went wrong. Please try again.");
 });
 
 // ── G11: wiring ───────────────────────────────────────────────────────────

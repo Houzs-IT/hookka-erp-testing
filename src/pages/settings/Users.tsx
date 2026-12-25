@@ -28,7 +28,7 @@ import {
 import { appOrigin } from "@/lib/app-origin";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { OrgChart } from "@/components/org-chart";
-import { humanizeError } from "@/lib/humanize-error";
+import { humanizeError, httpWords } from "@/lib/humanize-error";
 import { verifiedSave, formatMismatchError } from "@/lib/verified-save";
 import { UserDetailDrawer, type DrawerUser } from "@/components/user-detail-drawer";
 import { UserPermissionsPanel } from "@/components/user-permissions-panel";
@@ -401,7 +401,7 @@ export default function UsersPage() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify(next),
       });
-      if (!res.ok) throw new Error(`save failed — ${humanizeError({ status: res.status })}`);
+      if (!res.ok) throw new Error(`save failed. ${httpWords(res.status)}`);
       setNewDeptName("");
       setAddDeptOpen(false);
       invalidateCachePrefix(`/api/kv-config/${ORG_DEPARTMENTS_KV_KEY}`);
@@ -1303,7 +1303,7 @@ export default function UsersPage() {
       // saw absolutely nothing. Always surface a result now.
       showFlash(
         "err",
-        `Failed to resend: ${err instanceof Error ? err.message : "network error"}`,
+        `Failed to resend: ${humanizeError(err)}`,
       );
     } finally {
       setResendingToken(null);
@@ -2566,10 +2566,9 @@ export default function UsersPage() {
               Copy invite link
             </h2>
             <p className="text-sm text-gray-500 mt-1">
-              Your browser blocked automatic clipboard access (this happens
-              over plain HTTP or in some sandboxed contexts). Select the
+              Your browser did not let the page copy it. Select the
               link below and press <kbd className="px-1 py-0.5 bg-gray-100 border border-gray-300 rounded text-xs">Ctrl/Cmd</kbd>+
-              <kbd className="px-1 py-0.5 bg-gray-100 border border-gray-300 rounded text-xs">C</kbd> to copy manually.
+              <kbd className="px-1 py-0.5 bg-gray-100 border border-gray-300 rounded text-xs">C</kbd> to copy it.
             </p>
             <div className="mt-4">
               <textarea

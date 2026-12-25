@@ -1,3 +1,4 @@
+import { humanizeError, serverWords, httpWords } from "@/lib/humanize-error";
 import React, { useState, useEffect, useMemo, useDeferredValue } from "react";
 import { useNavigate } from "react-router-dom";
 import { cachedFetchJson, invalidateCachePrefix } from "@/lib/cached-fetch";
@@ -15,7 +16,6 @@ import { MaterialScalingEditor, RawMaterialSelect } from "@/components/bom/mater
 import { autoDetectMaterialPatch, normaliseScaling, type RawMaterialOption } from "@/lib/bom-material";
 import type { MaterialScaling } from "@/api/lib/material-scaling";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
-import { humanizeError } from "@/lib/humanize-error";
 
 // ---------- Types ----------
 type BOMProcess = {
@@ -397,7 +397,7 @@ async function saveMasterTemplate(tpl: MasterTemplate): Promise<void> {
     body: JSON.stringify(tpl),
   });
   if (!res.ok) {
-    throw new Error(humanizeError({ status: res.status }, `Failed to save template ${tpl.id}`));
+    throw new Error(`The template was not saved. ${httpWords(res.status)}`);
   }
   invalidateCachePrefix("/api/bom-master-templates");
   invalidateCachePrefix("/api/products");
@@ -410,7 +410,7 @@ async function deleteMasterTemplateById(id: string): Promise<void> {
     headers: authHeaders(),
   });
   if (!res.ok) {
-    throw new Error(humanizeError({ status: res.status }, `Failed to delete template ${id}`));
+    throw new Error(`The template was not deleted. ${httpWords(res.status)}`);
   }
   invalidateCachePrefix("/api/bom-master-templates");
   invalidateCachePrefix("/api/products");
@@ -3968,7 +3968,7 @@ function MasterTemplatesDialog({
       await Promise.all([...saves, ...deletes]);
     } catch (err) {
       toast.error(
-        `Failed to save master templates: ${err instanceof Error ? err.message : String(err)}`,
+        `Failed to save master templates: ${humanizeError(err)}`,
       );
       return;
     }
@@ -5782,14 +5782,14 @@ export default function BOMManagementPage() {
       );
       const json = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
       if (!res.ok || !json?.success) {
-        throw new Error(json?.error || humanizeError({ status: res.status }));
+        throw new Error(serverWords(json?.error, res.status));
       }
       invalidateCachePrefix("/api/bom");
       invalidateCachePrefix("/api/products");
     } catch (err) {
       // Roll back by reloading the current server state for this product.
       toast.error(
-        `Failed to save BOM: ${err instanceof Error ? err.message : "unknown error"}`,
+        `Failed to save BOM: ${humanizeError(err)}`,
       );
       try {
         invalidateCachePrefix("/api/bom");
@@ -5915,7 +5915,7 @@ export default function BOMManagementPage() {
       const json = (await response.json().catch(() => null)) as
         | { success?: boolean; error?: string; activatedIds?: string[]; skippedIds?: string[] }
         | null;
-      if (!response.ok || !json?.success) throw new Error(json?.error || humanizeError({ status: response.status }));
+      if (!response.ok || !json?.success) throw new Error(serverWords(json?.error, response.status));
       const activatedIds = new Set(json.activatedIds ?? []);
       setTemplates((previous) =>
         previous.map((t) => (activatedIds.has(t.id) ? { ...t, versionStatus: "ACTIVE" } : t)),
@@ -5927,7 +5927,7 @@ export default function BOMManagementPage() {
       const skippedNote = skippedCount > 0 ? ` ${skippedCount} were no longer DRAFT; reload to see their status.` : "";
       toast.success(`Activated ${activatedIds.size} BOM${activatedIds.size === 1 ? "" : "s"}.${skippedNote}`);
     } catch (err) {
-      toast.error(`Failed to activate BOMs: ${err instanceof Error ? err.message : "unknown error"}`);
+      toast.error(`Failed to activate BOMs: ${humanizeError(err)}`);
     } finally {
       setIsActivating(false);
     }

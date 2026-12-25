@@ -13,6 +13,7 @@
 // on the query string for the case where api-client.ts bounced here after
 // a 401.
 // ---------------------------------------------------------------------------
+import { humanizeError } from "@/lib/humanize-error";
 import { useState, useEffect } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Mail, Lock, Eye, EyeOff, ArrowRight, Sun, Moon, Check } from "lucide-react";
@@ -428,7 +429,7 @@ export default function LoginPage() {
       goTo(await landingPage());
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Network error. Please try again.",
+        humanizeError(err),
       );
     } finally {
       setLoading(false);

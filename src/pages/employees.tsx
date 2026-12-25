@@ -5,7 +5,7 @@ import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { laborCostInclPayroll, loggedDayShare } from "@/lib/labor-cost-incl-payroll";
 import { isOutsourceWorker, sumOutsourceOffProduction } from "@/lib/labour-to-date";
 import { dailyPaidDayEntryCostsSen, dayTypedOt, payslipOtCostSen, premiumDayMults, workerDayEntryCostsSen } from "@/lib/labor-day-cost";
-import { humanizeError } from "@/lib/humanize-error";
+import { humanizeError, httpWords, serverWords } from "@/lib/humanize-error";
 import { verifiedSave, formatMismatchError } from "@/lib/verified-save";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import {
@@ -39,6 +39,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/ui/money-input";
 import { formatCurrency, formatDate, formatDateDMY, formatHours, formatRM, roundSen, distributeRoundSen, todayYmdMY } from "@/lib/utils";
+import { statusLabel, deptLabel } from "@/lib/status-labels";
 import { printReport, type PrintColumn, type PrintCard, type PrintSection } from "@/lib/print-report";
 import { normalizePaymentMethod, paymentDestinationLabel } from "@/lib/payment-method";
 import { EmployeeDrawer, type EmployeeDraft } from "@/components/employee-drawer";
@@ -93,7 +94,6 @@ import { CSV_BOM, csvBlob, csvCell as sharedCsvCell } from "@/lib/csv-cell";
 import { useIdempotencyKeys } from "@/lib/idempotency-key";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
 import { figureOrDash } from "@/lib/loading-figure";
-import { statusLabel, deptLabel } from "@/lib/status-labels";
 
 // --------------- TYPES ---------------
 
@@ -1360,7 +1360,7 @@ function WorkingHoursTab({
       }
       setRows((prev) => [...prev, ...newDrafts]);
     } catch (e) {
-      setCopyError(e instanceof Error ? e.message : "Copy failed");
+      setCopyError(humanizeError(e, "Copy failed"));
     } finally {
       setCopying(false);
     }
@@ -1484,7 +1484,7 @@ function WorkingHoursTab({
       });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
       if (!res.ok || !j?.success) {
-        punchToast.error(j?.error || `Couldn't save the punch — ${humanizeError({ status: res.status })}`);
+        punchToast.error(serverWords(j?.error, res.status, "Couldn't save the punch"));
         return false;
       }
       invalidateCachePrefix("/api/attendance");
@@ -1550,7 +1550,7 @@ function WorkingHoursTab({
       });
       const j = (await res.json()) as { success?: boolean; data?: WorkingHourEntry; error?: string };
       if (!res.ok || !j.success || !j.data) {
-        throw new Error(j.error || humanizeError({ status: res.status }));
+        throw new Error(serverWords(j.error, res.status));
       }
       patchRow(idx, {
         id: j.data.id,
@@ -2370,7 +2370,7 @@ function PublicHolidaysCard() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(next),
       });
-      if (!r.ok) throw new Error(humanizeError({ status: r.status }));
+      if (!r.ok) throw new Error(httpWords(r.status));
       setDates(next);
     } catch (e) {
       alert(humanizeError(e, "Couldn't save. Please try again."));
@@ -2994,7 +2994,7 @@ function EmployeeMasterTab({
         const j = JSON.parse(result.body) as { error?: string };
         if (j.error) parsedErr = j.error;
       } catch { /* keep raw body */ }
-      toast.error(parsedErr || `Failed to update worker — ${humanizeError({ status: result.status })}`);
+      toast.error(parsedErr || `Failed to update worker. ${httpWords(result.status)}`);
     } else {
       toast.error(result.details);
     }
@@ -3018,7 +3018,7 @@ function EmployeeMasterTab({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ effectiveFrom, basicSalarySen: newSalarySen }),
       });
-      if (!r.ok) throw new Error(humanizeError({ status: r.status }));
+      if (!r.ok) throw new Error(httpWords(r.status));
       setSalaryChangePrompt(null);
       refreshWorkers();
       toast.success("Salary change recorded.");
@@ -3079,12 +3079,12 @@ function EmployeeMasterTab({
       if (!res.ok) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const body: any = await res.json().catch(() => ({}));
-        toast.error(body?.error || `Failed to delete employee — ${humanizeError({ status: res.status })}`);
+        toast.error(serverWords(body?.error, res.status, "Failed to delete employee"));
         return;
       }
       refreshWorkers();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Network error — employee not deleted");
+      toast.error(humanizeError(e));
     }
   };
 
@@ -6022,7 +6022,7 @@ function EmployeeDetailTab({
       label: "View Details",
       icon: <Eye className="h-4 w-4" />,
       action: (row: ItemRow) => {
-        toast.info(`${row.productCode} — ${deptLabel(row.deptCode)} — ${formatHours(row.minutes)}`);
+        toast.info(`${row.productCode} — ${row.deptCode} — ${formatHours(row.minutes)}`);
       },
     },
     {
@@ -7267,7 +7267,7 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const data: any = await res.json().catch(() => ({}));
       if (!res.ok) {
-        toast.error(data?.error || `Failed to generate payslips — ${humanizeError({ status: res.status })}`);
+        toast.error(serverWords(data?.error, res.status, "Failed to generate payslips"));
       } else if (data.success) {
         fetchPayslips();
       } else {
@@ -7305,7 +7305,7 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const data: any = await res.json().catch(() => ({}));
       if (!res.ok) {
-        toast.error(data?.error || `Failed to regenerate payslips — ${humanizeError({ status: res.status })}`);
+        toast.error(serverWords(data?.error, res.status, "Failed to regenerate payslips"));
       } else if (data.success) {
         toast.success("Payslips regenerated with current worker data.");
         fetchPayslips();
@@ -7329,7 +7329,7 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
       if (!res.ok) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const data: any = await res.json().catch(() => ({}));
-        toast.error(data?.error || `Failed to approve payslips — ${humanizeError({ status: res.status })}`);
+        toast.error(serverWords(data?.error, res.status, "Failed to approve payslips"));
       } else {
         // Approving posts the month's penalties — their status just changed.
         invalidateCachePrefix("/api/worker-penalties");
@@ -7364,7 +7364,7 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
       if (!res.ok) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const data: any = await res.json().catch(() => ({}));
-        toast.error(data?.error || `Failed to withdraw approval — ${humanizeError({ status: res.status })}`);
+        toast.error(serverWords(data?.error, res.status, "Failed to withdraw approval"));
       } else {
         toast.success("Approval withdrawn. The month is editable again.");
         invalidateCachePrefix("/api/worker-penalties");
@@ -8752,14 +8752,14 @@ function DepartmentsManager({
         body: JSON.stringify(draft),
       });
       const j = (await res.json()) as { success?: boolean; error?: string };
-      if (!res.ok || !j.success) throw new Error(j.error || humanizeError({ status: res.status }));
+      if (!res.ok || !j.success) throw new Error(serverWords(j.error, res.status));
       toast.success(`Created ${draft.code}`);
       setCreating(false);
       setDraft({ code: "", name: "", shortName: "", sequence: draft.sequence + 1, color: "#6B7280", isProduction: false });
       invalidateCachePrefix("/api/departments");
       refresh();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Create failed");
+      toast.error(humanizeError(e, "Create failed"));
     } finally {
       setBusy(false);
     }
@@ -8786,14 +8786,14 @@ function DepartmentsManager({
         }),
       });
       const j = (await res.json()) as { success?: boolean; error?: string };
-      if (!res.ok || !j.success) throw new Error(j.error || humanizeError({ status: res.status }));
+      if (!res.ok || !j.success) throw new Error(serverWords(j.error, res.status));
       toast.success(`Updated ${editDraft.code}`);
       setEditingId(null);
       setEditDraft(null);
       invalidateCachePrefix("/api/departments");
       refresh();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Update failed");
+      toast.error(humanizeError(e, "Update failed"));
     } finally {
       setBusy(false);
     }
@@ -8818,12 +8818,12 @@ function DepartmentsManager({
         toast.error(`${d.code} still has ${j.workerCount ?? "some"} worker(s) assigned — reassign them first`);
         return;
       }
-      if (!res.ok || !j.success) throw new Error(j.error || humanizeError({ status: res.status }));
+      if (!res.ok || !j.success) throw new Error(serverWords(j.error, res.status));
       toast.success(`Deleted ${d.code}`);
       invalidateCachePrefix("/api/departments");
       refresh();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Delete failed");
+      toast.error(humanizeError(e, "Delete failed"));
     } finally {
       setBusy(false);
     }
@@ -9305,7 +9305,7 @@ function LaborCostTab({
         };
         error?: string;
       };
-      if (!r.ok || !j.success) throw new Error(j.error || humanizeError({ status: r.status }));
+      if (!r.ok || !j.success) throw new Error(serverWords(j.error, r.status));
       const d = j.data;
       if (d) {
         setSettleResult(
@@ -10889,7 +10889,7 @@ function LeaveManagementTab({ workers }: { workers: Worker[] }) {
                 >
                   <option value="ALL">All Status</option>
                   {LEAVE_STATUSES.map((s) => (
-                    <option key={s} value={s}>{statusLabel("leave", s)}</option>
+                    <option key={s} value={s}>{s}</option>
                   ))}
                 </select>
                 <select
@@ -11304,7 +11304,7 @@ function AdvancesTab({ workers }: { workers: Worker[] }) {
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        toast.error(data?.error || `Failed to update advance — ${humanizeError({ status: res.status })}`);
+        toast.error(serverWords(data?.error, res.status, "Failed to update advance"));
       } else {
         setEditingId(null);
         reload();
@@ -11330,7 +11330,7 @@ function AdvancesTab({ workers }: { workers: Worker[] }) {
     const res = await fetch(`/api/employee-advances/${a.id}`, { method: "DELETE" });
     const data = (await res.json().catch(() => ({}))) as { error?: string };
     if (!res.ok) {
-      toast.error(data?.error || `Failed to delete advance — ${humanizeError({ status: res.status })}`);
+      toast.error(serverWords(data?.error, res.status, "Failed to delete advance"));
       return;
     }
     reload();
@@ -11934,7 +11934,7 @@ function AttendanceTab({
       body: JSON.stringify(patch),
     });
     const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
-    return res.ok && j?.success ? null : j?.error || humanizeError({ status: res.status });
+    return res.ok && j?.success ? null : serverWords(j?.error, res.status);
   };
   const afterTimes = () => {
     invalidateCachePrefix("/api/attendance");

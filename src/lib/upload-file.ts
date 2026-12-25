@@ -13,6 +13,8 @@
 // a discriminated result and decide how to toast.
 // ---------------------------------------------------------------------------
 
+import { serverWords } from "./humanize-error";
+
 export type UploadResult =
   | { ok: true; id: string; verified: boolean }
   | { ok: false; error: string };
@@ -70,7 +72,7 @@ export async function uploadFileAsset(opts: {
     data?: { id?: string };
   } | null;
   if (!res.ok || !j?.success || !j.data?.id) {
-    return { ok: false, error: j?.error || `Upload failed (${res.status})` };
+    return { ok: false, error: serverWords(j?.error, res.status, "Upload failed") };
   }
 
   const verified = await verifyReadable(j.data.id);

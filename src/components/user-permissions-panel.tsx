@@ -11,12 +11,12 @@
 // deletes that list again. Super Admin / Admin accounts always have full
 // access and are shown read-only.
 // ---------------------------------------------------------------------------
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useCallback, useMemo, useState } from "react";
 import { Search, Save, RotateCcw, Lock, Loader2 } from "lucide-react";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { roleLabel } from "@/lib/role-labels";
 import { useConfirm } from "@/components/ui/confirm-dialog";
-import { humanizeError } from "@/lib/humanize-error";
 
 type PanelUser = { id: string; email: string; displayName: string; role: string; isActive: boolean };
 type CatalogEntry = { resource: string; actions: string[] };
@@ -102,11 +102,11 @@ export function UserPermissionsPanel({
       try {
         const res = await fetch(`/api/user-permissions/${encodeURIComponent(id)}`, { cache: "no-store" });
         const j = (await res.json().catch(() => ({}))) as { success?: boolean; data?: Access; error?: string };
-        if (!res.ok || !j.data) throw new Error(j.error || humanizeError({ status: res.status }));
+        if (!res.ok || !j.data) throw new Error(serverWords(j.error, res.status));
         setAccess(j.data);
         setDraft(expand(j.data.permissions, catalog));
       } catch (err) {
-        onFlash(`Could not load access: ${err instanceof Error ? err.message : String(err)}`, "err");
+        onFlash(`Could not load access: ${humanizeError(err)}`, "err");
       } finally {
         setLoading(false);
       }
@@ -143,14 +143,14 @@ export function UserPermissionsPanel({
         body: JSON.stringify({ permissions: [...draft].sort() }),
       });
       const j = (await res.json().catch(() => ({}))) as { success?: boolean; data?: Access; error?: string };
-      if (!res.ok || !j.data) throw new Error(j.error || humanizeError({ status: res.status }));
+      if (!res.ok || !j.data) throw new Error(serverWords(j.error, res.status));
       setAccess(j.data);
       setDraft(expand(j.data.permissions, catalog));
       invalidateCachePrefix("/api/user-permissions");
       refreshCustom();
       onFlash("Access saved. It applies within a few seconds; the person may need to refresh.", "ok");
     } catch (err) {
-      onFlash(`Could not save: ${err instanceof Error ? err.message : String(err)}`, "err");
+      onFlash(`Could not save: ${humanizeError(err)}`, "err");
     } finally {
       setSaving(false);
     }
@@ -171,7 +171,7 @@ export function UserPermissionsPanel({
     try {
       const res = await fetch(`/api/user-permissions/${encodeURIComponent(access.userId)}`, { method: "DELETE" });
       const j = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
-      if (!res.ok || j.success === false) throw new Error(j.error || humanizeError({ status: res.status }));
+      if (!res.ok || j.success === false) throw new Error(serverWords(j.error, res.status));
       invalidateCachePrefix("/api/user-permissions");
       refreshCustom();
       setAccess(null);
@@ -179,7 +179,7 @@ export function UserPermissionsPanel({
       await open(access.userId);
       onFlash("Reset: this account follows its role again.", "ok");
     } catch (err) {
-      onFlash(`Could not reset: ${err instanceof Error ? err.message : String(err)}`, "err");
+      onFlash(`Could not reset: ${humanizeError(err)}`, "err");
     } finally {
       setSaving(false);
     }

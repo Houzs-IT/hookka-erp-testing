@@ -3,13 +3,13 @@
 // Edit is locked (HK-0211). PATCH /api/sales-orders/:id/fabric decides whether
 // it is allowed (fabric work not started, same price tier) and says why not.
 // ---------------------------------------------------------------------------
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useState } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { fabricSwapOptions } from "@/api/lib/so-fabric-swap";
-import { humanizeError } from "@/lib/humanize-error";
 
 interface FabricSwapModalProps {
   endpoint: string;
@@ -38,12 +38,12 @@ export function FabricSwapModal({ endpoint, currentFabrics, onClose, onSaved }: 
       });
       const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; data?: { lines?: number } };
       if (!res.ok || !json?.success) {
-        setErrMsg(json?.error || `Failed to change fabric — ${humanizeError({ status: res.status })}`);
+        setErrMsg(serverWords(json?.error, res.status, "Failed to change fabric"));
         return;
       }
       onSaved(Number(json.data?.lines) || 0);
     } catch (e) {
-      setErrMsg(e instanceof Error ? e.message : "Network error.");
+      setErrMsg(humanizeError(e));
     } finally {
       setSaving(false);
     }

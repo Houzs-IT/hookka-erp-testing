@@ -6,6 +6,7 @@
 // keyed on the lead id — so a lead holds every detail and ANY salesperson can
 // take over. See docs/plans/2026-07-30-crm-unified-customer.md.
 // ---------------------------------------------------------------------------
+import { httpWords, serverWords } from "@/lib/humanize-error";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Plus, Phone, Mail, Trash2, CalendarClock, X, GripVertical, Tag, LayoutGrid, List } from "lucide-react";
@@ -24,7 +25,6 @@ import { moneyFieldToSen, firstMoneyFieldError } from "@/lib/money-field";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
 import { figureOrDash } from "@/lib/loading-figure";
-import { humanizeError } from "@/lib/humanize-error";
 
 type Lead = {
   id: string;
@@ -107,7 +107,7 @@ async function getAllLeads(): Promise<Lead[]> {
   for (let page = 0; page < 200; page++) {
     const r = await fetch(`/api/sales-leads?limit=${LEAD_PAGE}&offset=${out.length}`);
     const j = (await r.json().catch(() => null)) as { success?: boolean; data?: Lead[]; total?: number; error?: string } | null;
-    const err = listLoadError(j, null) ?? (r.ok && j ? null : `Couldn't load the leads — ${humanizeError({ status: r.status })}`);
+    const err = listLoadError(j, null) ?? (r.ok && j ? null : `Couldn't load the leads. ${httpWords(r.status)}`);
     if (err) throw new Error(err);
     const rows = j?.data ?? [];
     out.push(...rows);
@@ -264,7 +264,7 @@ export default function LeadsPage() {
       }
       // The save used to ignore the response, so a refused save looked done.
       if (!res.ok || j?.success === false) {
-        toast.error(j?.error || `Could not add the lead — ${humanizeError({ status: res.status })}`);
+        toast.error(serverWords(j?.error, res.status, "Could not add the lead"));
         return;
       }
       setForm({ ...EMPTY });
@@ -870,7 +870,7 @@ function ConvertLeadDialog({
         });
         const j = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
         if (!res.ok || !j.success) {
-          setErr(j.error || `Could not confirm the customer — ${humanizeError({ status: res.status })}`);
+          setErr(serverWords(j.error, res.status, "Could not confirm the customer"));
           return;
         }
       } else {
@@ -881,7 +881,7 @@ function ConvertLeadDialog({
         });
         const createJson = (await createRes.json().catch(() => ({}))) as { success?: boolean; error?: string; data?: { id: string } };
         if (!createRes.ok || !createJson.success || !createJson.data?.id) {
-          setErr(createJson.error || `Could not create customer — ${humanizeError({ status: createRes.status })}`);
+          setErr(serverWords(createJson.error, createRes.status, "Could not create customer"));
           return;
         }
         customerId = createJson.data.id;

@@ -13,6 +13,7 @@
 // A scan closed half-way is recovered from GET /api/scan-queue/pending: a finished read is reviewed from
 // its stored result (no new OCR); a read still pending or failed is continued only when the user taps.
 // A scan never confirms: Confirm (BOM / purchasing / production cascade) stays on the order page.
+import { humanizeError, httpWords, serverWords } from "@/lib/humanize-error";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Camera, ChevronDown, ChevronRight, CircleCheck, FileImage, FileText, FileWarning, Info, TriangleAlert, Upload } from "lucide-react";
@@ -35,7 +36,6 @@ import { splitSofaLine } from "../../lib/so-edit";
 import { Field, Tag, SoLineEditor } from "../so/so-ui";
 import { card, ghost, input, primary, sectionLabel } from "../so/so-style";
 import { TNUM } from "./home-style";
-import { humanizeError } from "@/lib/humanize-error";
 
 type Step = "pick" | "scanning" | "fail" | "choose" | "review" | "done";
 type Found = { po: RawScanPo; docIdx: number; rowId: string; sampleId: string | null };
@@ -103,14 +103,14 @@ export function ScanSoSheet({ open, onClose }: { open: boolean; onClose: () => v
           const [res, aliases] = await Promise.all([fetch("/api/scan-po/catalog", { credentials: "include" }), fetchPartyAliases("CUSTOMER")]);
           const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string; data?: ScanCatalog } | null;
           if (!res.ok || !j?.success || !j.data) {
-            return res.status === 403 ? "Your role cannot scan customer POs (it needs permission to create purchase orders)." : j?.error || `Could not load the customer list — ${humanizeError({ status: res.status })}`;
+            return res.status === 403 ? "Your role cannot scan customer POs (it needs permission to create purchase orders)." : serverWords(j?.error, res.status, "Could not load the customer list");
           }
           catalogRef.current = j.data;
           setCatalog(j.data);
           aliasRef.current = aliases;
           return null;
         } catch (e) {
-          return e instanceof Error ? e.message : "Network error";
+          return humanizeError(e);
         }
       })();
     }
@@ -237,7 +237,7 @@ export function ScanSoSheet({ open, onClose }: { open: boolean; onClose: () => v
       const res = await fetch("/api/scan-queue/upload", { method: "POST", body: fd, credentials: "include" });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string; data?: { batchId: string; items: { id: string }[] } } | null;
       if (!res.ok || !j?.success || !j.data?.items?.[0]) {
-        toFail(res.status === 403 ? "Your role cannot scan customer POs (it needs permission to create purchase orders)." : j?.error || `Upload failed — ${humanizeError({ status: res.status })}`);
+        toFail(res.status === 403 ? "Your role cannot scan customer POs (it needs permission to create purchase orders)." : serverWords(j?.error, res.status, "Upload failed"));
         return;
       }
       batchRef.current = { batchId: j.data.batchId, rowId: j.data.items[0].id, startedAt: nowMs() };
@@ -247,7 +247,7 @@ export function ScanSoSheet({ open, onClose }: { open: boolean; onClose: () => v
       driverRef.current.poke();
       void poll(); // a file the queue has already read (same bytes scanned before) is ready at once
     } catch (e) {
-      toFail(e instanceof Error ? e.message : "Network error while uploading.");
+      toFail(humanizeError(e));
     }
   };
 
@@ -331,7 +331,7 @@ export function ScanSoSheet({ open, onClose }: { open: boolean; onClose: () => v
     if (err) { toFail(err); return; }
     if (v.state === "failed") {
       const r = await fetch(`/api/scan-queue/${encodeURIComponent(v.rowId)}/retry`, { method: "POST", credentials: "include" });
-      if (!r.ok) { toFail(`The read could not be restarted — ${humanizeError({ status: r.status })}`); return; }
+      if (!r.ok) { toFail(`The read could not be restarted. ${httpWords(r.status)}`); return; }
     }
     batchRef.current = { batchId, rowId: v.rowId, startedAt: nowMs() };
     driverRef.current?.stop();

@@ -1,4 +1,5 @@
 ﻿import { useState, useEffect, Suspense, useMemo } from "react";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useToast } from "@/components/ui/toast";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -34,7 +35,6 @@ import { useNavGuard } from "@/lib/use-nav-guard";
 import { useFormDraft, clearFormDraft } from "@/lib/use-form-draft";
 import { useIdempotencyKey } from "@/lib/idempotency-key";
 import { LINE_GRID_PROPS } from "@/lib/line-grid-nav";
-import { humanizeError } from "@/lib/humanize-error";
 
 // fabric_trackings tier columns + the customer price row the CO screen reads.
 type FabricTierRow = {
@@ -868,7 +868,7 @@ function CreateConsignmentOrderPage() {
 
         if (!res.ok || !data.success) {
           setSaving(false);
-          toast.error(data.error || `Failed to create order — ${humanizeError({ status: res.status })}`);
+          toast.error(serverWords(data.error, res.status, "Failed to create order"));
           return res;
         }
         invalidateCachePrefix("/api/consignment-orders");
@@ -897,7 +897,7 @@ function CreateConsignmentOrderPage() {
             return confirmRes;
           }
           if (!confirmRes.ok || !confirmData.success) {
-            toast.error(confirmData.error || `Order created as DRAFT but confirm failed — ${humanizeError({ status: confirmRes.status })}`);
+            toast.error(serverWords(confirmData.error, confirmRes.status, "The order was saved as a draft, but it could not be confirmed"));
             navGuard.allowNext();
             navigate(`/consignment/${newId}`);
             return confirmRes;
@@ -925,7 +925,7 @@ function CreateConsignmentOrderPage() {
       });
     } catch (e) {
       setSaving(false);
-      toast.error(e instanceof Error ? e.message : "Network error — order not saved");
+      toast.error(humanizeError(e));
     }
   };
 

@@ -40,7 +40,7 @@ import { usePresence } from "@/lib/use-presence";
 import { PresenceBanner } from "@/components/presence-banner";
 import { useNavGuard } from "@/lib/use-nav-guard";
 import { LINE_GRID_PROPS } from "@/lib/line-grid-nav";
-import { humanizeError } from "@/lib/humanize-error";
+import { httpWords, humanizeError } from "@/lib/humanize-error";
 
 // Free-text custom special order on a SO line (migration 0074). Operator-typed
 // description + surcharge for edge cases not in the master Specials config.
@@ -964,7 +964,7 @@ export default function EditSalesOrderPage() {
           } catch {
             /* keep raw body */
           }
-          toast.error(parsedErr || `Failed to update order — ${humanizeError({ status: result.status })}`);
+          toast.error(parsedErr || `Failed to update order. ${httpWords(result.status)}`);
         } else {
           toast.error(result.details);
         }
@@ -978,7 +978,7 @@ export default function EditSalesOrderPage() {
       navigate(`${basePath}/${id}`);
     } catch (e) {
       setSaving(false);
-      toast.error(e instanceof Error ? e.message : "Network error — changes not saved");
+      toast.error(humanizeError(e));
     }
   };
 

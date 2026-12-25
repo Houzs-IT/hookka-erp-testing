@@ -4,6 +4,7 @@
 // rendering, PATCHes /api/sales-orders/:id/customer which re-checks the lock.
 // Hubs belong to a customer, so the hub is picked here too.
 // ---------------------------------------------------------------------------
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -11,7 +12,6 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import { useCachedJson } from "@/lib/cached-fetch";
 import type { Customer } from "@/types";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
-import { humanizeError } from "@/lib/humanize-error";
 
 export interface CustomerCascadeResult {
   productionOrdersUpdated: number;
@@ -96,12 +96,12 @@ function CustomerEditModalBody({
       data = await res.json().catch(() => ({}));
     } catch (e) {
       setSaving(false);
-      setErrMsg(e instanceof Error ? e.message : "Network error.");
+      setErrMsg(humanizeError(e));
       return;
     }
     setSaving(false);
     if (!res.ok || !data?.success) {
-      setErrMsg(data?.error || `Failed to update customer — ${humanizeError({ status: res.status })}`);
+      setErrMsg(serverWords(data?.error, res.status, "Failed to update customer"));
       return;
     }
     const cascade: CustomerCascadeResult | null =

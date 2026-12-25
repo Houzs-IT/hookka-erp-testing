@@ -22,6 +22,7 @@
 // Old tabs (Returns / Defect Tracker / Supplier NCR / Reports) were removed
 // per user instruction "重做整个 QA 页面".
 // ---------------------------------------------------------------------------
+import { humanizeError } from "@/lib/humanize-error";
 import { useMemo, useState, useCallback } from "react";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -351,7 +352,7 @@ function PendingTab() {
       ].filter(Boolean);
       toast.success(parts.join(" "));
     } catch (err) {
-      toast.error(`Failed: ${err instanceof Error ? err.message : "unknown"}`);
+      toast.error(`Failed: ${humanizeError(err)}`);
     } finally {
       setGenerating(false);
     }
@@ -760,7 +761,7 @@ function DoInspectionForm({
       onRefresh();
       onClose();
     } catch (err) {
-      toast.error(`Submit failed: ${err instanceof Error ? err.message : "unknown"}`);
+      toast.error(`Submit failed: ${humanizeError(err)}`);
     } finally {
       setSubmitting(false);
     }
@@ -785,7 +786,7 @@ function DoInspectionForm({
       onRefresh();
       onClose();
     } catch (err) {
-      toast.error(`Skip failed: ${err instanceof Error ? err.message : "unknown"}`);
+      toast.error(`Skip failed: ${humanizeError(err)}`);
     } finally {
       setSubmitting(false);
     }
@@ -1243,7 +1244,7 @@ function TemplatesTab() {
         refresh();
         toast.success(`Template ${tpl.active ? "deactivated" : "activated"}.`);
       } catch (err) {
-        toast.error(`Failed: ${err instanceof Error ? err.message : "unknown"}`);
+        toast.error(`Failed: ${humanizeError(err)}`);
       }
     },
     [refresh, toast],
@@ -1425,7 +1426,7 @@ function TemplateEditor({
       toast.success(isEdit ? "Template updated." : "Template created.");
       onSaved();
     } catch (err) {
-      toast.error(`Save failed: ${err instanceof Error ? err.message : "unknown"}`);
+      toast.error(`Save failed: ${humanizeError(err)}`);
     } finally {
       setSaving(false);
     }

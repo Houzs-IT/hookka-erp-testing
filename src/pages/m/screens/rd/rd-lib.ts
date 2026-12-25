@@ -21,11 +21,11 @@
 //
 // Money is integer sen. "Today" is the Malaysia day (todayYmdMY).
 // ===========================================================================
+import { httpWords } from "../../../../lib/humanize-error";
 import { invalidateCachePrefix } from "../../../../lib/cached-fetch";
 import { parseMoneyToSen } from "../../../../lib/parse-money";
 import { getMilestoneHealth, getProjectHealth } from "../../../rd/health";
 import type { RDProject } from "../../../../types";
-import { humanizeError } from "../../../../lib/humanize-error";
 
 export type RawRow = Record<string, unknown>;
 export type Envelope = { success?: boolean; data?: unknown; error?: string; total?: number };
@@ -702,7 +702,7 @@ export async function send(url: string, method: "POST" | "PUT", body?: unknown):
 export function httpError(status: number, serverError?: string): string {
   if (status === 403) return FORBIDDEN_ERROR;
   if (serverError) return serverError;
-  return status >= 500 ? `The server couldn't save this — ${humanizeError({ status: status })} Nothing changed — try again.` : `Request failed — ${humanizeError({ status: status })}`;
+  return status >= 500 ? "Hookka could not save this. Nothing changed. Please try again." : `Request failed. ${httpWords(status)}`;
 }
 /** verifiedSave's http body is raw text; pull the server's `error` out of it. */
 export function errorFromBody(status: number, body: string): string {

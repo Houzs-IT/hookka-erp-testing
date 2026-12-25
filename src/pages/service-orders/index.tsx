@@ -9,6 +9,8 @@
 // The backend validates the source-order shipped status — the UI mirror
 // is a UX nicety; the truth lives in the API.
 // ---------------------------------------------------------------------------
+import { humanizeError, serverWords } from "@/lib/humanize-error";
+import { statusLabel } from "@/lib/status-labels";
 import { useMemo, useState, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useNavigate } from "react-router-dom";
@@ -22,8 +24,6 @@ import { getCurrentUser } from "@/lib/auth";
 import { compressImage } from "@/lib/image-compress";
 import { Plus, X, AlertCircle, Loader2 } from "lucide-react";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
-import { statusLabel } from "@/lib/status-labels";
-import { humanizeError } from "@/lib/humanize-error";
 
 // SO-only set; CO has the additional consignment-specific terminal states.
 // Kept aligned with the backend SHIPPED_STATUSES_SO / SHIPPED_STATUSES_CO
@@ -609,11 +609,11 @@ function CreateServiceOrderModal({
         data?: { id: string };
       };
       if (!res.ok || !data?.success) {
-        throw new Error(data?.error || humanizeError({ status: res.status }));
+        throw new Error(serverWords(data?.error, res.status));
       }
       onCreated(data.data!.id);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to create");
+      toast.error(humanizeError(e, "Failed to create"));
     } finally {
       setSubmitting(false);
     }
@@ -708,7 +708,7 @@ function CreateServiceOrderModal({
                   <div className="truncate">
                     <span className="font-mono">{selectedSource.companyOrderId}</span>{" "}
                     <span className="text-[#6B7280]">— {selectedSource.customerName}</span>{" "}
-                    <span className="text-[10px] text-[#9CA3AF]">({statusLabel(null, selectedSource.status)})</span>
+                    <span className="text-[10px] text-[#9CA3AF]">({selectedSource.status})</span>
                   </div>
                   <button
                     type="button"
@@ -1211,7 +1211,7 @@ function SourceSearchPicker({
               >
                 <span className="font-mono">{s.companyOrderId}</span>
                 <span className="text-[#6B7280]"> — {s.customerName}</span>
-                <span className="ml-1 text-[10px] text-[#9CA3AF]">({statusLabel(null, s.status)})</span>
+                <span className="ml-1 text-[10px] text-[#9CA3AF]">({s.status})</span>
                 {(s.customerPO || s.customerSO || s.reference) && (
                   <span className="block text-[10px] text-[#9CA3AF]">
                     {[

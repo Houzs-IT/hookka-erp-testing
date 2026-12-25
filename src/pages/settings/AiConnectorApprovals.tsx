@@ -15,6 +15,8 @@
 // audit) and the box lists only the ones that did not go through.
 // Filter: Waiting (default) / Done / Rejected / Expired.
 // ---------------------------------------------------------------------------
+import { humanizeError } from "@/lib/humanize-error";
+import { blockedWords } from "@/lib/error-words";
 import { useEffect, useRef, useState } from "react";
 import { useToast } from "@/components/ui/toast";
 import { APPROVAL_FILTERS, approveAllText, expiresClock, inFilter, niceModule, rejectAllText, raisedByParts, requestedByText, timeLeft, type ApprovalFilter } from "@/lib/ai-approvals";
@@ -25,7 +27,6 @@ import { everyoneStatus, useEveryoneApprovals, type EveryoneRow } from "./useEve
 import { AiConnectorBulkPreview } from "./AiConnectorBulkPreview";
 import { pruneSelection, selectAllState, selectableIds, toggleAll, toggleOne } from "@/lib/ai-approval-select";
 import { PAGE, moduleCounts, niceField, noteLine, pairDoc, hasBefore, headlinePair, niceValue, shownPairs } from "@/lib/ai-approval-view";
-import { humanizeError } from "@/lib/humanize-error";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32] focus-visible:ring-offset-1";
 const BTN = `inline-flex h-10 items-center justify-center whitespace-nowrap rounded-lg px-4 text-sm font-semibold disabled:opacity-50 ${FOCUS}`;
@@ -40,7 +41,7 @@ const PRIMARY_SM = `${BTN_SM} bg-[#6B5C32] text-white hover:bg-[#574A27]`;
 const DONE: Record<Approval["state"], { text: string; cls: string }> = {
   waiting: { text: "", cls: "" },
   approved: { text: "✓ Approved — done", cls: "text-[#15803D]" },
-  failed: { text: "Approved — the ERP refused it", cls: "text-[#B42318]" },
+  failed: { text: "Approved, but not saved", cls: "text-[#B42318]" },
   rejected: { text: "Rejected — nothing changed", cls: "text-[#55534E]" },
   expired: { text: "Expired — nothing changed", cls: "text-[#55534E]" },
   running: { text: "Approved — running", cls: "text-[#8A6A1F]" },
@@ -91,7 +92,7 @@ export function PlainChange({ plain }: { plain: NonNullable<Approval["plain"]> }
       </dl>
       {plain.effects.length > 0 && (
         <div>
-          <div className="font-semibold text-[#7A2E24]">When it is completed, the ERP also:</div>
+          <div className="font-semibold text-[#7A2E24]">When it is completed, Hookka also:</div>
           <ul className="ml-4 list-disc text-[#3D3B36]">
             {plain.effects.map((x) => (
               <li key={x}>{x}</li>
@@ -201,7 +202,7 @@ export function ApprovalRow({ r, busy, mine = false, onDecide, onRepropose, onCo
       </div>
       {waitingRow && r.blocked && (
         <p className="px-4 pb-1.5 pl-10 text-xs text-[#B42318]">
-          You can't approve this: Hookka requires {r.blocked}, which you don't hold. It waits for {r.forOwner?.name ?? "the person"}.
+          You can't approve this: you do not have {blockedWords(r.blocked)}. It waits for {r.forOwner?.name ?? "the person"}.
         </p>
       )}
       {open && (
@@ -215,9 +216,18 @@ export function ApprovalRow({ r, busy, mine = false, onDecide, onRepropose, onCo
           ))}
           {!r.plain && r.notes.length > 0 && <p className="text-[#55534E]">{noteLine(r.notes, pairs.length > 0)}</p>}
           {r.result && <p className="text-[#55534E]">{r.result}</p>}
+          {waitingRow && (r.sent?.length ?? 0) > 0 && (
+            <details className="text-xs text-[#6B5C32]">
+              <summary className={`w-fit cursor-pointer ${FOCUS}`}>Everything that is sent</summary>
+              {r.sent!.map((s, i) => (
+                <p key={i} className="mt-1 whitespace-pre-wrap break-words text-[#3D3B36]">{s}</p>
+              ))}
+            </details>
+          )}
+          {/* Super Admin only: the server sends the raw calls to nobody else. */}
           {waitingRow && (r.requests?.length ?? 0) > 0 && (
             <details className="text-xs text-[#6B5C32]">
-              <summary className={`w-fit cursor-pointer ${FOCUS}`}>{r.plain ? "Technical details" : "Exactly what runs"}</summary>
+              <summary className={`w-fit cursor-pointer ${FOCUS}`}>Technical details</summary>
               {r.requests!.map((q, i) => (
                 <pre key={i} className="mt-1 max-h-96 overflow-auto whitespace-pre-wrap break-all rounded-md bg-[#F7F5F0] p-2 font-mono text-[11px] text-[#3D3B36]">
                   {`${q.method} ${q.path}\n${JSON.stringify(q.body, null, 2)}`}

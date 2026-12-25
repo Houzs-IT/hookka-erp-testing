@@ -3,6 +3,7 @@
 // prove the header took effect (lib/verified-save.ts). The lines go through lib/so-edit.ts, which sends
 // every stored field back — the server replaces ALL lines on save, so anything left out would be lost.
 // Colours / spacing: the same sheet pieces as the scan review.
+import { httpWords } from "@/lib/humanize-error";
 import { useState } from "react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { verifiedSave, formatMismatchError } from "@/lib/verified-save";
@@ -14,7 +15,6 @@ import { TNUM } from "../dashboard/home-style";
 import { Plus } from "lucide-react";
 import { editHeaderFromDoc, editItemFromServer, newEditLine, soEditBlockers, soEditBody, soExpectedUpdatedAt, splitSofaLine, type SoEditHeader } from "../../lib/so-edit";
 import { rmToSen, type ReviewItem, type ScanCatalog } from "../../lib/scan-so";
-import { humanizeError } from "@/lib/humanize-error";
 
 type Row = Record<string, unknown>;
 const rm = (n: number) => `RM ${n.toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -82,7 +82,7 @@ export function SoEditSheet({ doc, id, overrideToken, onClose, onSaved }: {
       else if (result.reason === "http") {
         let msg = result.body;
         try { const j = JSON.parse(result.body) as { error?: string }; if (j.error) msg = j.error; } catch { /* keep the raw body */ }
-        setError(msg || `Failed to update the order — ${humanizeError({ status: result.status })}`);
+        setError(msg || `Failed to update the order. ${httpWords(result.status)}`);
       } else if (result.reason === "unverified") {
         // The write itself succeeded; only the confirming read was cut off.
         onSaved();

@@ -1,3 +1,4 @@
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useState, useMemo, useCallback, useEffect } from "react";
 import { useToast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -8,6 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { formatCurrency, formatDate, formatDateTime, todayYmdMY } from "@/lib/utils";
+import { statusLabel } from "@/lib/status-labels";
 import {
   Trash2, Download, Edit, Copy,
   CheckCircle2, Truck, FileText, XCircle, PauseCircle, PlayCircle, X,
@@ -38,8 +40,6 @@ import { StockMatchDialog, type StockMatch, type StockPicks } from "./StockMatch
 import { getCurrentUser } from "@/lib/auth";
 import type { SalesOrder, SOStatus, Customer } from "@/types";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
-import { deptLabel, statusLabel } from "@/lib/status-labels";
-import { humanizeError } from "@/lib/humanize-error";
 
 type LinkedPO = {
   id: string;
@@ -517,7 +517,7 @@ function OrderProgressCard({
     if (po.status === "ON_HOLD") return "On hold";
     if (po.status === "CANCELLED") return "Cancelled";
     // IN_PROGRESS (or any other active state)
-    const dept = po.currentDepartment ? deptLabel(po.currentDepartment) : "";
+    const dept = (po.currentDepartment || "").replace(/_/g, " ");
     return dept ? `In production — ${dept}` : "In production";
   }
 
@@ -814,7 +814,7 @@ export default function SalesOrderDetailPage() {
   }, [linkedDOs]);
   const shipmentLocked = !!shippedDo;
   const shipmentLockReason = shippedDo
-    ? `Hub locked: DO ${shippedDo.doNo} already ${statusLabel("delivery", shippedDo.status).toLowerCase()}.`
+    ? `Hub locked: DO ${shippedDo.doNo} already ${shippedDo.status}.`
     : "";
 
   // Customer pencil — same window as the hub, and also closed by an issued
@@ -842,9 +842,9 @@ export default function SalesOrderDetailPage() {
   const canEditPrices = !!order && orderResp?.success === true && !orderResp.pricesLockReason;
 
   const customerLockReason = shippedDo
-    ? `Customer locked: DO ${shippedDo.doNo} already ${statusLabel("delivery", shippedDo.status).toLowerCase()}.`
+    ? `Customer locked: DO ${shippedDo.doNo} already ${shippedDo.status}.`
     : issuedInvoice
-      ? `Customer locked: invoice ${issuedInvoice.invoiceNo} already ${statusLabel("invoice", issuedInvoice.status).toLowerCase()}.`
+      ? `Customer locked: invoice ${issuedInvoice.invoiceNo} already ${issuedInvoice.status}.`
       : "";
 
   const submitOverride = useCallback(async () => {
@@ -877,7 +877,7 @@ export default function SalesOrderDetailPage() {
         setOverrideModal((prev) => ({
           ...prev,
           submitting: false,
-          error: data.error || `Failed — ${humanizeError({ status: res.status })}`,
+          error: serverWords(data.error, res.status, "Failed"),
         }));
         return;
       }
@@ -904,7 +904,7 @@ export default function SalesOrderDetailPage() {
       setOverrideModal((prev) => ({
         ...prev,
         submitting: false,
-        error: e instanceof Error ? e.message : "Network error",
+        error: humanizeError(e),
       }));
     }
   }, [id, overrideModal.reason, navigate, toast, refreshEligibility, basePath]);
@@ -956,7 +956,7 @@ export default function SalesOrderDetailPage() {
           jcCascadeCount?: number;
         };
         if (!res.ok || !j.success) {
-          toast.error(j.error ?? `Failed to ${action} — ${humanizeError({ status: res.status })}`);
+          toast.error(serverWords(j.error, res.status, `Failed to ${action}`));
           return;
         }
         const cascadeNote =
@@ -967,7 +967,7 @@ export default function SalesOrderDetailPage() {
         fetchOrder();
       } catch (e) {
         toast.error(
-          e instanceof Error ? e.message : `Network error — PO ${action} failed`,
+          humanizeError(e),
         );
       } finally {
         setPoActionBusyId(null);
@@ -1003,7 +1003,7 @@ export default function SalesOrderDetailPage() {
     } catch (e) {
       setUpdating(false);
       setModal(prev => ({ ...prev, open: false }));
-      toast.error(e instanceof Error ? e.message : "Network error — status not updated");
+      toast.error(humanizeError(e));
       return;
     }
     // res.ok guard — prevents a 500/401 from falling into the success
@@ -1018,7 +1018,7 @@ export default function SalesOrderDetailPage() {
         setCancelBlocked({ open: true, items: data.blockingItems });
         return;
       }
-      toast.error(data?.error || `Failed to update status — ${humanizeError({ status: res.status })}`);
+      toast.error(serverWords(data?.error, res.status, "Failed to update status"));
       return;
     }
     if (data.success) {
@@ -1090,7 +1090,7 @@ export default function SalesOrderDetailPage() {
     } catch (e) {
       setUpdating(false);
       setModal(prev => ({ ...prev, open: false }));
-      toast.error(e instanceof Error ? e.message : "Network error — order not confirmed");
+      toast.error(humanizeError(e));
       return;
     }
     // Confirm is critical — on failure production orders do NOT get created,
@@ -1104,7 +1104,7 @@ export default function SalesOrderDetailPage() {
       if (res.status === 422 && data?.details?.incompleteProducts) {
         setBomError({ open: true, incompleteProducts: data.details.incompleteProducts });
       } else {
-        toast.error(data?.error || `Failed to confirm order — ${humanizeError({ status: res.status })}`);
+        toast.error(serverWords(data?.error, res.status, "Failed to confirm order"));
       }
       return;
     }
@@ -1138,7 +1138,7 @@ export default function SalesOrderDetailPage() {
         const body = (await res
           .json()
           .catch(() => ({}))) as { error?: string };
-        throw new Error(body?.error || humanizeError({ status: res.status }));
+        throw new Error(serverWords(body?.error, res.status));
       }
       // Deleting an SO also cascades to its linked POs on the server. Invalidate
       // the SO list (one row gone) and the PO list (linked POs gone), plus the
@@ -1148,7 +1148,7 @@ export default function SalesOrderDetailPage() {
       if (id) invalidateCache(`/api/sales-orders/${id}`);
       navigate(basePath);
     } catch (err) {
-      const detail = err instanceof Error ? err.message : "try again";
+      const detail = humanizeError(err);
       toast.error(`Failed to delete order: ${detail}`);
       console.error(err);
     }
@@ -1607,7 +1607,7 @@ export default function SalesOrderDetailPage() {
                 variant="primary" size="sm" disabled={updating}
                 onClick={() => openConfirm(
                   "Confirm Sales Order",
-                  "This will create Production Orders for all line items and change the status to CONFIRMED. Proceed?",
+                  "This will create Production Orders for all line items and change the status to confirmed. Proceed?",
                   "Confirm & Create POs",
                   () => { void confirmOrder(); },
                 )}
@@ -1648,7 +1648,7 @@ export default function SalesOrderDetailPage() {
                   const resumeTarget = (order.preHoldStatus as SOStatus) || "CONFIRMED";
                   openConfirm(
                     "Resume Order",
-                    `Are you sure you want to resume this order? The order will return to ${statusLabel("so", resumeTarget).toLowerCase()} status.`,
+                    `Are you sure you want to resume this order? The order will return to ${resumeTarget} status.`,
                     "Resume Order",
                     () => updateStatus(resumeTarget),
                   );
@@ -2071,7 +2071,7 @@ export default function SalesOrderDetailPage() {
                         <p className="text-xs text-[#9CA3AF]">{po.productCode}</p>
                       </td>
                       <td className="px-3 py-3 text-right font-medium">{po.quantity}</td>
-                      <td className="px-3 py-3 text-[#4B5563]">{po.status === "COMPLETED" ? "Done" : (po.currentDepartment ? deptLabel(po.currentDepartment) : "—")}</td>
+                      <td className="px-3 py-3 text-[#4B5563]">{po.status === "COMPLETED" ? "Done" : (po.currentDepartment || "—").replace(/_/g, " ")}</td>
                       <td className="px-3 py-3">
                         <div className="flex items-center gap-2">
                           <div className="flex-1 bg-[#E2DDD8] rounded-full h-2 max-w-[120px]">

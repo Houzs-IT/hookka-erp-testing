@@ -16,6 +16,7 @@
 //
 // An ordinary user has only the third, so they never see the strip.
 // ---------------------------------------------------------------------------
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useMemo, useState } from "react";
 import { CAT } from "@/lib/chart-standard";
 import { Link } from "react-router-dom";
@@ -26,8 +27,6 @@ import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { getCurrentUser } from "@/lib/auth";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { drillHref, SETUP_FIELD_LABEL } from "@/lib/kpi-drill";
-import { docNoOrDash } from "@/lib/status-labels";
-import { humanizeError } from "@/lib/humanize-error";
 
 /** The four per-field cuts offered under the setup_completeness drill link. */
 const SETUP_DRILL_FIELDS = (
@@ -343,7 +342,7 @@ export default function KpiPage() {
       setDeptEffScopes([]);
       invalidateCachePrefix("/api/kpi");
     } catch (e) {
-      setMsg(e instanceof Error ? e.message : "Save failed");
+      setMsg(humanizeError(e, "Save failed"));
     } finally {
       setSaving(false);
     }
@@ -457,12 +456,12 @@ export default function KpiPage() {
         }),
       });
       const j = (await r.json()) as { success?: boolean; error?: string };
-      if (!r.ok || !j.success) throw new Error(j.error || `Save failed — ${humanizeError({ status: r.status })}`);
+      if (!r.ok || !j.success) throw new Error(serverWords(j.error, r.status, "Save failed"));
       setPayMsg("Saved.");
       setPayOpen(false);
       invalidateCachePrefix("/api/kpi");
     } catch (e) {
-      setPayMsg(e instanceof Error ? e.message : "Save failed");
+      setPayMsg(humanizeError(e, "Save failed"));
     } finally {
       setPaySaving(false);
     }
@@ -1931,7 +1930,7 @@ function DeliveryOrderList({ period, evidence, urgentDays }: {
                   return (
                     <li key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-3 py-2 text-[11.5px]">
                       <Link to={`/sales/${r.id}`} className="font-semibold text-[#6B5C32] underline decoration-dotted">
-                        {docNoOrDash(r.companySOId)}
+                        {r.companySOId || r.id}
                       </Link>
                       <span className="min-w-0 flex-1 truncate text-[#3A3733]">{r.customerName || "—"}</span>
                       <span className="text-[#9CA3AF] tabular-nums">
@@ -2009,7 +2008,7 @@ function DeliveryRulesEditor({ item }: { item: LibItem }) {
       setMsg("Saved. Every month not yet settled now uses these numbers.");
       invalidateCachePrefix("/api/kpi");
     } catch (e) {
-      setMsg(e instanceof Error ? e.message : "Could not save the rules");
+      setMsg(humanizeError(e, "Could not save the rules"));
     } finally {
       setBusy(false);
     }
@@ -2090,7 +2089,7 @@ function RatingBlock({
       await onSave(line.key, n, note.trim());
       setNote("");
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Could not save the rating");
+      setErr(humanizeError(e, "Could not save the rating"));
     } finally {
       setBusy(false);
     }

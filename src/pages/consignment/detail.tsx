@@ -1,4 +1,5 @@
 ﻿import { useState, useMemo, useCallback } from "react";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useToast } from "@/components/ui/toast";
 import { responseErrorMessage } from "@/lib/response-error";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -30,8 +31,6 @@ import { getCurrentUser } from "@/lib/auth";
 import type { Customer } from "@/types";
 import type { ConsignmentOrder as SalesOrder, COStatus as SOStatus } from "@/types";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
-import { deptLabel, statusLabel } from "@/lib/status-labels";
-import { humanizeError } from "@/lib/humanize-error";
 
 type LinkedPO = {
   id: string;
@@ -225,7 +224,7 @@ function OrderProgressCard({
     if (po.status === "PENDING") return "Not started";
     if (po.status === "ON_HOLD") return "On hold";
     if (po.status === "CANCELLED") return "Cancelled";
-    const dept = po.currentDepartment ? deptLabel(po.currentDepartment) : "";
+    const dept = (po.currentDepartment || "").replace(/_/g, " ");
     return dept ? `In production — ${dept}` : "In production";
   }
 
@@ -469,7 +468,7 @@ export default function SalesOrderDetailPage() {
     } catch (e) {
       setUpdating(false);
       setModal(prev => ({ ...prev, open: false }));
-      toast.error(e instanceof Error ? e.message : "Network error — status not updated");
+      toast.error(humanizeError(e));
       return;
     }
     // res.ok guard — prevents a 500/401 from falling into the success
@@ -477,7 +476,7 @@ export default function SalesOrderDetailPage() {
     if (!res.ok) {
       setUpdating(false);
       setModal(prev => ({ ...prev, open: false }));
-      toast.error(data?.error || `Failed to update status — ${humanizeError({ status: res.status })}`);
+      toast.error(serverWords(data?.error, res.status, "Failed to update status"));
       return;
     }
     if (data.success) {
@@ -503,9 +502,9 @@ export default function SalesOrderDetailPage() {
         if (cascade.affectedJcCount > 0) {
           parts.push(`${cascade.affectedJcCount} job card${cascade.affectedJcCount === 1 ? "" : "s"}`);
         }
-        toast.success(`Status → ${statusLabel("so", newStatus).toLowerCase()}. ${parts.join(" + ")} updated.`);
+        toast.success(`Status → ${newStatus}. ${parts.join(" + ")} updated.`);
       } else {
-        toast.success(`Status updated to ${statusLabel("so", newStatus).toLowerCase()}.`);
+        toast.success(`Status updated to ${newStatus}.`);
       }
       fetchOrder(); // Refresh all data including status history
     } else {
@@ -530,7 +529,7 @@ export default function SalesOrderDetailPage() {
     } catch (e) {
       setUpdating(false);
       setModal(prev => ({ ...prev, open: false }));
-      toast.error(e instanceof Error ? e.message : "Network error — order not confirmed");
+      toast.error(humanizeError(e));
       return;
     }
     // Confirm is critical — on failure production orders do NOT get created,
@@ -544,7 +543,7 @@ export default function SalesOrderDetailPage() {
       if (res.status === 422 && data?.details?.incompleteProducts) {
         setBomError({ open: true, incompleteProducts: data.details.incompleteProducts });
       } else {
-        toast.error(data?.error || `Failed to confirm order — ${humanizeError({ status: res.status })}`);
+        toast.error(serverWords(data?.error, res.status, "Failed to confirm order"));
       }
       return;
     }
@@ -603,7 +602,7 @@ export default function SalesOrderDetailPage() {
         setOverrideModal((prev) => ({
           ...prev,
           submitting: false,
-          error: data.error || `Failed — ${humanizeError({ status: res.status })}`,
+          error: serverWords(data.error, res.status, "Failed"),
         }));
         return;
       }
@@ -623,7 +622,7 @@ export default function SalesOrderDetailPage() {
       setOverrideModal((prev) => ({
         ...prev,
         submitting: false,
-        error: e instanceof Error ? e.message : "Network error",
+        error: humanizeError(e),
       }));
     }
   }, [id, overrideModal.reason, navigate, toast, refreshEligibility]);
@@ -678,12 +677,12 @@ export default function SalesOrderDetailPage() {
       };
     } catch (e) {
       setUpdating(false);
-      toast.error(e instanceof Error ? e.message : "Network error — order not cancelled");
+      toast.error(humanizeError(e));
       return;
     }
     if (!res.ok || !data.success) {
       setUpdating(false);
-      toast.error(data.error || `Failed to cancel order — ${humanizeError({ status: res.status })}`);
+      toast.error(serverWords(data.error, res.status, "Failed to cancel order"));
       return;
     }
     // List badge counts shift (CONFIRMED -1, CANCELLED +1) so prefix-invalidate
@@ -1117,7 +1116,7 @@ export default function SalesOrderDetailPage() {
                   const resumeTarget = (order.preHoldStatus as SOStatus) || "CONFIRMED";
                   openConfirm(
                     "Resume Order",
-                    `Are you sure you want to resume this order? The order will return to ${statusLabel("so", resumeTarget).toLowerCase()} status.`,
+                    `Are you sure you want to resume this order? The order will return to ${resumeTarget} status.`,
                     "Resume Order",
                     () => updateStatus(resumeTarget),
                   );
@@ -1314,7 +1313,7 @@ export default function SalesOrderDetailPage() {
                         <p className="text-xs text-[#9CA3AF]">{po.productCode}</p>
                       </td>
                       <td className="px-3 py-3 text-right font-medium">{po.quantity}</td>
-                      <td className="px-3 py-3 text-[#4B5563]">{deptLabel(po.currentDepartment)}</td>
+                      <td className="px-3 py-3 text-[#4B5563]">{(po.currentDepartment || "—").replace(/_/g, " ")}</td>
                       <td className="px-3 py-3">
                         <div className="flex items-center gap-2">
                           <div className="flex-1 bg-[#E2DDD8] rounded-full h-2 max-w-[120px]">

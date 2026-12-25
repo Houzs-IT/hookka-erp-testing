@@ -4,6 +4,7 @@
 // re-delivered). Same component vocabulary as the Delivery Order detail page.
 // Cascade endpoints land in later phases; buttons call them.
 // ---------------------------------------------------------------------------
+import { serverWords } from "@/lib/humanize-error";
 import { useState } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { Card, CardContent } from "@/components/ui/card";
@@ -22,7 +23,6 @@ import { returnCandidateBlock, type ReturnCreditCandidate } from "@/lib/cn-from-
 // also shows its DO line's and SO line's files, read-only).
 import { FlowFilesCard, LineFilesButton } from "@/components/flow-files";
 import { useFlowLineFiles } from "@/lib/use-flow-line-files";
-import { humanizeError } from "@/lib/humanize-error";
 
 interface DRItem {
   id: string;
@@ -102,7 +102,7 @@ export default function DeliveryReturnDetail() {
       });
       const json = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
       if (!res.ok || json?.success === false) {
-        toast.error(json?.error || `Action failed — ${humanizeError({ status: res.status })}`);
+        toast.error(serverWords(json?.error, res.status, "Action failed"));
         // The return moved under us — show its real state.
         if (res.status === 409) refresh();
         return false;

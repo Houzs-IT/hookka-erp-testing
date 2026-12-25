@@ -3,6 +3,7 @@
 // page has locked (production started). PATCH /api/sales-orders/:id/prices
 // changes prices only; items, qty and specs stay. Mount only while open.
 // ---------------------------------------------------------------------------
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useState } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -10,7 +11,6 @@ import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/ui/money-input";
 import { formatCurrency, roundSen } from "@/lib/utils";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
-import { humanizeError } from "@/lib/humanize-error";
 
 export interface PriceEditLine {
   id: string;
@@ -59,12 +59,12 @@ export function PricesEditModal({ open, endpoint, lines, onClose, onSaved }: Pri
       data = await res.json().catch(() => ({}));
     } catch (e) {
       setSaving(false);
-      setErrMsg(e instanceof Error ? e.message : "Network error.");
+      setErrMsg(humanizeError(e));
       return;
     }
     setSaving(false);
     if (!res.ok || !data?.success) {
-      setErrMsg(data?.error || `Failed to update prices — ${humanizeError({ status: res.status })}`);
+      setErrMsg(serverWords(data?.error, res.status, "Failed to update prices"));
       return;
     }
     onSaved(Number(data?.changed) || 0);

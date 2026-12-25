@@ -2,6 +2,8 @@
 // Service Order detail — header, lines, returns, and actions to advance
 // the lifecycle (status transitions) or log a returned defective unit.
 // ---------------------------------------------------------------------------
+import { humanizeError, serverWords } from "@/lib/humanize-error";
+import { statusLabel } from "@/lib/status-labels";
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useCachedJson, invalidateCachePrefix, isUnknownOutcome } from "@/lib/cached-fetch";
@@ -25,8 +27,6 @@ import {
   X,
 } from "lucide-react";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
-import { statusLabel } from "@/lib/status-labels";
-import { humanizeError } from "@/lib/humanize-error";
 
 type Status =
   | "OPEN"
@@ -216,7 +216,7 @@ export default function ServiceOrderDetailPage() {
         cascade?: { posCancelled: number; fgRestored: number };
       };
       if (!res.ok || !data?.success) {
-        throw new Error(data?.error || humanizeError({ status: res.status }));
+        throw new Error(serverWords(data?.error, res.status));
       }
       invalidateCachePrefix("/api/service-orders");
       // Cancel cascades touch production_orders and fg_batches — bust their
@@ -230,9 +230,9 @@ export default function ServiceOrderDetailPage() {
         data.cascade && (data.cascade.posCancelled || data.cascade.fgRestored)
           ? ` (${data.cascade.posCancelled} POs cancelled, ${data.cascade.fgRestored} FG restored)`
           : "";
-      toast.success(`Status → ${statusLabel(null, next)}${cascadeMsg}`);
+      toast.success(`Status → ${next}${cascadeMsg}`);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed");
+      toast.error(humanizeError(e));
     } finally {
       setAdvancing(false);
     }
@@ -579,13 +579,13 @@ function ReturnRow({
         body: JSON.stringify(body),
       });
       const data = (await res.json()) as { success?: boolean; error?: string };
-      if (!res.ok || !data?.success) throw new Error(data?.error || humanizeError({ status: res.status }));
+      if (!res.ok || !data?.success) throw new Error(serverWords(data?.error, res.status));
       onChanged();
       // Close ONLY on success — on failure keep the form open (and the
       // operator's edits) so they can retry instead of losing their input.
       setEditing(false);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed");
+      toast.error(humanizeError(e));
     } finally {
       setBusy(false);
     }
@@ -612,14 +612,14 @@ function ReturnRow({
         }),
       });
       const data = (await res.json()) as { success?: boolean; error?: string; adjustmentId?: string };
-      if (!res.ok || !data?.success) throw new Error(data?.error || humanizeError({ status: res.status }));
+      if (!res.ok || !data?.success) throw new Error(serverWords(data?.error, res.status));
       toast.success(`Scrapped via ${data.adjustmentId}`);
       invalidateCachePrefix("/api/inventory");
       invalidateCachePrefix("/api/stock-adjustments");
       onChanged();
       setEditing(false); // close only on success (keep panel + selection on failure)
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed");
+      toast.error(humanizeError(e));
     } finally {
       setBusy(false);
     }
@@ -770,10 +770,10 @@ function LogReturnModal({
         }),
       });
       const data = (await res.json()) as { success?: boolean; error?: string };
-      if (!res.ok || !data?.success) throw new Error(data?.error || humanizeError({ status: res.status }));
+      if (!res.ok || !data?.success) throw new Error(serverWords(data?.error, res.status));
       onLogged();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed");
+      toast.error(humanizeError(e));
     } finally {
       setSubmitting(false);
     }
@@ -888,12 +888,12 @@ function SetModePanel({
       });
       const data = (await res.json()) as { success?: boolean; error?: string };
       if (!res.ok || !data?.success) {
-        throw new Error(data?.error || humanizeError({ status: res.status }));
+        throw new Error(serverWords(data?.error, res.status));
       }
       toast.success(`Mode set to ${mode}`);
       onChanged();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed");
+      toast.error(humanizeError(e));
     } finally {
       setSubmitting(false);
     }

@@ -1,3 +1,4 @@
+import { serverWords } from "@/lib/humanize-error";
 import { useState, useMemo } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DataGrid, type Column, type ContextMenuItem } from "@/components/ui/data-grid";
@@ -33,7 +34,6 @@ import {
   type EInvoiceStatus,
 } from "@/lib/e-invoice";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
-import { humanizeError } from "@/lib/humanize-error";
 
 // An issued sales invoice with no e-Invoice yet (GET /api/e-invoices/candidates).
 type Candidate = {
@@ -124,9 +124,9 @@ export default function EInvoicePage() {
         setNotice({ tone: "ok", text: okText });
         setDialog(null);
       } else if (res.status === 400 || res.status === 409) {
-        setDialogError(json?.error ?? `Not saved — ${humanizeError({ status: res.status })}`);
+        setDialogError(serverWords(json?.error, res.status, "Not saved"));
       } else {
-        setNotice({ tone: "err", text: json?.error ?? `Not saved — ${humanizeError({ status: res.status })}` });
+        setNotice({ tone: "err", text: serverWords(json?.error, res.status, "Not saved") });
         setDialog(null);
       }
     } catch {
@@ -150,7 +150,7 @@ export default function EInvoicePage() {
           body: JSON.stringify({ invoiceId }),
         });
         const json = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
-        if (!res.ok || !json?.success) failed.push(json?.error ?? humanizeError({ status: res.status }));
+        if (!res.ok || !json?.success) failed.push(serverWords(json?.error, res.status));
       } catch {
         failed.push("the request could not be sent");
       }

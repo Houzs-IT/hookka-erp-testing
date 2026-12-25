@@ -1,4 +1,5 @@
 ﻿import { useState, useMemo, useEffect } from "react";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useToast } from "@/components/ui/toast";
 import { cancelledDocNoClass, cancelledRowClass } from "@/lib/cancelled-doc";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -15,6 +16,7 @@ import { listLoadError } from "@/lib/list-load-error";
 import { StatusTabStrip } from "@/components/ui/status-tab-strip";
 import { tabValueSen } from "@/lib/status-tab-strip";
 import { formatCurrency, cn, todayYmdMY } from "@/lib/utils";
+import { statusLabel } from "@/lib/status-labels";
 import { getPrimarySoCategory } from "@/lib/so-category";
 import { buildCoDetailListingAoa } from "@/lib/doc-detail-listings";
 import { Plus, ShoppingCart, Download, Filter, X, Eye, Pencil, Printer, Truck, FileText, ClipboardList, RefreshCw, CheckCircle, ScanLine } from "lucide-react";
@@ -38,8 +40,6 @@ import { InvoiceSchema } from "@/lib/schemas/invoice";
 import { z } from "zod";
 import { csvBlob } from "@/lib/csv-cell";
 import { figureOrDash } from "@/lib/loading-figure";
-import { humanizeError } from "@/lib/humanize-error";
-import { statusLabel } from "@/lib/status-labels";
 
 const DOListSchema = z
   .object({
@@ -825,11 +825,11 @@ export default function SalesPage() {
                       if (d.success) ok++;
                       else {
                         fail++;
-                        if (errors.length < 3) errors.push(`${so.companyCOId}: ${d.error || humanizeError({ status: res.status })}`);
+                        if (errors.length < 3) errors.push(`${so.companyCOId}: ${serverWords(d.error, res.status)}`);
                       }
                     } catch (e) {
                       fail++;
-                      if (errors.length < 3) errors.push(`${so.companyCOId}: ${(e as Error).message}`);
+                      if (errors.length < 3) errors.push(`${so.companyCOId}: ${humanizeError(e)}`);
                     }
                   }
                   setBulkConverting(false);

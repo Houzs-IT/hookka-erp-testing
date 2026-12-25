@@ -10,6 +10,7 @@ import type { Context } from "hono";
 import { canAdvanceToReadyToShip, READY_TO_SHIP_FROM_SQL } from "../../lib/ready-to-ship-guard";
 import { cardsBeforePackingDone, isPillow } from "../../../lib/delivery-pipeline";
 import { runSelfApply, memoizeSelfApply } from "../../lib/self-apply";
+import { claimRefresh } from "../../lib/snapshot";
 import type { SupabaseAdapter } from "../../lib/supabase-compat";
 import {
   transitionConsumesUpstream,
@@ -6554,8 +6555,9 @@ export function buildPoListBodyKey(orgId: string, url: URL): string {
 }
 
 // Single-flight guard so a burst of stale serves (several operators polling
-// the same sheet) triggers ONE background rebuild, not one per request.
-export const inFlightPoListBodyRefreshes = new Set<string>();
+// the same sheet) triggers ONE background rebuild, not one per request. Key ->
+// start time: see claimRefresh for why a mark ages out.
+export const inFlightPoListBodyRefreshes = new Map<string, number>();
 
 export function schedulePoListBodyRefresh(
   c: Context<Env>,
@@ -6572,8 +6574,9 @@ export function schedulePoListBodyRefresh(
   } catch {
     waitUntil = undefined;
   }
-  if (!waitUntil || inFlightPoListBodyRefreshes.has(bodyKey)) return;
-  inFlightPoListBodyRefreshes.add(bodyKey);
+  if (!waitUntil) return;
+  const done = claimRefresh(inFlightPoListBodyRefreshes, bodyKey);
+  if (!done) return;
   const task = (async () => {
     try {
       // Read the version BEFORE the compute. Writers bump it after their
@@ -6589,7 +6592,7 @@ export function schedulePoListBodyRefresh(
     } catch (err) {
       console.error("[poList cache] stale refresh failed", err);
     } finally {
-      inFlightPoListBodyRefreshes.delete(bodyKey);
+      done();
     }
   })();
   waitUntil(task);

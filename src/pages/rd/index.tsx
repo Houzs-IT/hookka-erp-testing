@@ -1,3 +1,4 @@
+import { humanizeError, httpWords } from "@/lib/humanize-error";
 import { useState, useCallback, useEffect, useMemo } from "react";
 import { useCachedJson, invalidateCachePrefix, isUnknownOutcome } from "@/lib/cached-fetch";
 import { RecordLoadError } from "@/components/ui/record-load-error";
@@ -42,7 +43,6 @@ import {
 } from "./health";
 import { csvBlob } from "@/lib/csv-cell";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
-import { humanizeError } from "@/lib/humanize-error";
 
 const RDMutationSchema = mutationWithData(RdProjectSchema);
 
@@ -1077,7 +1077,7 @@ function CreateProjectDialog({
         throw err;
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to create project");
+      toast.error(humanizeError(err, "Failed to create project"));
     } finally {
       setSubmitting(false);
     }
@@ -1404,7 +1404,7 @@ export default function RDPage() {
           method: "POST",
         });
         if (!res.ok) {
-          let errMsg = `Failed to start project — ${humanizeError({ status: res.status })}`;
+          let errMsg = `Failed to start project. ${httpWords(res.status)}`;
           try {
             const body = (await res.json()) as { error?: string };
             if (body?.error) errMsg = body.error;
@@ -1416,7 +1416,7 @@ export default function RDPage() {
         toast.success("Project started");
         fetchProjects();
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to start project");
+        toast.error(humanizeError(err, "Failed to start project"));
       }
     },
     [fetchProjects, toast, confirm],

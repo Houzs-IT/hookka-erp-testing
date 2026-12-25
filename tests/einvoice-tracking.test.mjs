@@ -380,8 +380,8 @@ test("the page: the design's four cards, the three steps, Generate All Ready for
   assert.match(page, /disabled=\{busy \|\| \(result === "VALID" \? !uuid\.trim\(\) : !reason\.trim\(\)\)\}/);
   assert.doesNotMatch(page, /action: "submit"/, "the page never asks for the LHDN transmission");
   assert.doesNotMatch(page, /notify LHDN/, "cancelling here sends nothing");
-  assert.match(page, /setDialogError\(json\?\.error \?\? `Not saved — \$\{humanizeError\(\{ status: res\.status \}\)\}`\);/);
-  assert.match(page, /if \(!res\.ok \|\| !json\?\.success\) failed\.push\(json\?\.error \?\? humanizeError\(\{ status: res\.status \}\)\);/);
+  assert.match(page, /setDialogError\(serverWords\(json\?\.error, res\.status, "Not saved"\)\);/);
+  assert.match(page, /if \(!res\.ok \|\| !json\?\.success\) failed\.push\(serverWords\(json\?\.error, res\.status\)\);/);
 });
 
 test("the phone list reads the gross total and the record's six statuses", () => {

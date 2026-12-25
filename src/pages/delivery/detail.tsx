@@ -1,3 +1,4 @@
+import { humanizeError, httpWords } from "@/lib/humanize-error";
 import { useState, useMemo } from "react";
 import { useToast } from "@/components/ui/toast";
 import { useNavigate, useParams } from "react-router-dom";
@@ -44,8 +45,6 @@ import { invoiceFromDoPath } from "@/lib/invoiceable-do";
 // shows its SO line's files, read-only).
 import { DeliveryQualityPhotos, FlowFilesCard, LineFilesButton } from "@/components/flow-files";
 import { useFlowLineFiles } from "@/lib/use-flow-line-files";
-import { docNoOrDash } from "@/lib/status-labels";
-import { humanizeError } from "@/lib/humanize-error";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -234,7 +233,7 @@ export default function DeliveryDetailPage() {
           } catch {
             /* keep raw body */
           }
-          toast.error(parsedErr || `Failed to advance status — ${humanizeError({ status: result.status })}`);
+          toast.error(parsedErr || `Failed to advance status. ${httpWords(result.status)}`);
         } else {
           toast.error(result.details);
         }
@@ -255,7 +254,7 @@ export default function DeliveryDetailPage() {
         const body = e.body as { error?: string } | undefined;
         toast.error(body?.error || e.message);
       } else {
-        toast.error(e instanceof Error ? e.message : "Network error — status unchanged");
+        toast.error(humanizeError(e));
       }
     } finally {
       setUpdating(false);
@@ -295,7 +294,7 @@ export default function DeliveryDetailPage() {
           } catch {
             /* keep raw body */
           }
-          toast.error(parsedErr || `Failed to resolve — ${humanizeError({ status: result.status })}`);
+          toast.error(parsedErr || `Failed to resolve. ${httpWords(result.status)}`);
         } else {
           toast.error(result.details);
         }
@@ -316,7 +315,7 @@ export default function DeliveryDetailPage() {
         const body = e.body as { error?: string } | undefined;
         toast.error(body?.error || e.message);
       } else {
-        toast.error(e instanceof Error ? e.message : "Network error");
+        toast.error(humanizeError(e));
       }
     } finally {
       setUpdating(false);
@@ -367,7 +366,7 @@ export default function DeliveryDetailPage() {
           } catch {
             /* keep raw body */
           }
-          toast.error(parsedErr || `Failed to save proof of delivery — ${humanizeError({ status: result.status })}`);
+          toast.error(parsedErr || `Failed to save proof of delivery. ${httpWords(result.status)}`);
         } else {
           toast.error(result.details);
         }
@@ -384,7 +383,7 @@ export default function DeliveryDetailPage() {
         const errBody = e.body as { error?: string } | undefined;
         toast.error(errBody?.error || e.message);
       } else {
-        toast.error(e instanceof Error ? e.message : "Network error — POD not saved");
+        toast.error(humanizeError(e));
       }
     } finally {
       setUpdating(false);
@@ -424,7 +423,7 @@ export default function DeliveryDetailPage() {
           } catch {
             /* keep raw body */
           }
-          toast.error(parsedErr || `Failed to assign lorry — ${humanizeError({ status: result.status })}`);
+          toast.error(parsedErr || `Failed to assign lorry. ${httpWords(result.status)}`);
         } else {
           toast.error(result.details);
         }
@@ -434,7 +433,7 @@ export default function DeliveryDetailPage() {
       // Lorry assignment only affects this DO; no cascade. Per-id only.
       if (id) invalidateCache(`/api/delivery-orders/${id}`);
     } catch (err) {
-      const detail = err instanceof Error ? err.message : "try again";
+      const detail = humanizeError(err);
       toast.error(`Failed to assign lorry: ${detail}`);
       console.error(err);
     } finally {
@@ -1190,7 +1189,7 @@ export default function DeliveryDetailPage() {
                       onClick={() => navigate(`/delivery-returns/${r.id}`)}
                       className="text-sm font-medium text-[#6B5C32] hover:underline"
                     >
-                      {docNoOrDash(r.returnNo)}
+                      {r.returnNo || r.id}
                     </button>
                     <Badge variant="status" status={r.status}>
                       {r.status.replace(/_/g, " ")}

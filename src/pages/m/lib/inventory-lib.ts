@@ -19,11 +19,10 @@
 // FG has no per-SKU age on the list (I-2); the draft-DO figure is always
 // "On draft DO" (I-1).
 // ===========================================================================
+import { serverWords } from "../../../lib/humanize-error";
 import { mergeFgDeltas, type FgDeltas } from "../../../lib/fg-stock";
 import type { Product } from "../../../types";
 import { productDisplay } from "./products-hub";
-import { deptLabel } from "../../../lib/status-labels";
-import { humanizeError } from "../../../lib/humanize-error";
 
 export type Raw = Record<string, unknown>;
 
@@ -246,7 +245,17 @@ export function toWip(r: Raw): WipRow {
 /** Desktop drops SET rows defensively (the API no longer emits them). */
 export const wipList = (env: unknown): WipRow[] => dataRows(env).map(toWip).filter((w) => w.wipType !== "SET");
 
-export { deptLabel };
+export const DEPT_LABEL: Record<string, string> = {
+  FAB_CUT: "Fabric Cutting",
+  FAB_SEW: "Fabric Sewing",
+  WOOD_CUT: "Wood Cutting",
+  FOAM: "Foam Bonding",
+  FRAMING: "Framing",
+  WEBBING: "Webbing",
+  UPHOLSTERY: "Upholstery",
+  PACKING: "Packing",
+};
+export const deptLabel = (code: string) => DEPT_LABEL[code] ?? (code ? titleCase(code) : "—");
 /** Desktop rule: a SOFA WIP shows only the model before the first "-". */
 export function wipTitle(w: Pick<WipRow, "category" | "relatedProduct" | "wipType">): string {
   const p = w.relatedProduct;
@@ -644,8 +653,8 @@ export function classifyOutcome(status: number, body: unknown): SubmitOutcome {
     return { kind: "ok", adjNo: str(b.data ?? null, "adjNo", "adj_no") };
   }
   if (status === 0) return { kind: "uncertain", status, error: "No answer from the server." };
-  if (status >= 500) return { kind: "uncertain", status, error: b?.error || `The server failed — ${humanizeError({ status: status })}` };
+  if (status >= 500) return { kind: "uncertain", status, error: serverWords(b?.error, status, "The server failed") };
   if (status === 409 && b?.inFlight) return { kind: "uncertain", status, error: b.error || "The first attempt is still being processed." };
   if (status === 403) return { kind: "rejected", status, error: b?.error && b.error !== "Forbidden" ? b.error : "You don't have permission to adjust inventory." };
-  return { kind: "rejected", status, error: b?.error || `Request failed — ${humanizeError({ status: status })}` };
+  return { kind: "rejected", status, error: serverWords(b?.error, status, "Request failed") };
 }

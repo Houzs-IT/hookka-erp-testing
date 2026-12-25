@@ -31,10 +31,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowLeft, Camera, CheckCircle2, ShieldCheck } from "lucide-react";
-import { useT } from "@/lib/worker-i18n";
+import { useT, workerError } from "@/lib/worker-i18n";
+import { humanizeError } from "@/lib/humanize-error";
 import { compressImage } from "@/lib/image-compress";
 import { workerFetch } from "@/layouts/WorkerLayout";
-import { humanizeError } from "@/lib/humanize-error";
 
 type QcItem = {
   id: string;
@@ -88,7 +88,7 @@ export default function WorkerQcPage() {
       const res = await workerFetch("/api/worker/qc-today");
       const json = (await res.json()) as { success?: boolean; error?: string; data?: QcToday };
       if (!res.ok || !json.success || !json.data) {
-        throw new Error(json.error || humanizeError({ status: res.status }));
+        throw new Error(workerError(t, json.error || humanizeError({ status: res.status })));
       }
       setData(json.data);
     } catch (err) {
@@ -96,7 +96,7 @@ export default function WorkerQcPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot mount data load; `load` is a stable useCallback (same pattern as worker/index.tsx)
@@ -224,7 +224,7 @@ function InspectionCard({
         }),
       });
       const json = (await res.json()) as { success?: boolean; error?: string };
-      if (!res.ok || !json.success) throw new Error(json.error || humanizeError({ status: res.status }));
+      if (!res.ok || !json.success) throw new Error(workerError(t, json.error || humanizeError({ status: res.status })));
       setSent(true);
       onDone();
     } catch (err) {

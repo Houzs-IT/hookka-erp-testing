@@ -17,6 +17,7 @@
 // the boxes — and both doors step the financial year here (`period`). Done
 // goes back to the view that opened it, where there is one (`onClose`).
 // ---------------------------------------------------------------------------
+import { humanizeError } from "@/lib/humanize-error";
 import { Fragment, useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Save, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -218,7 +219,7 @@ export function MonthlyPlForecastEditor({
         setSheet(next);
         setSavedSnap(forecastSnapshot(next));
       })
-      .catch((e) => { if (live) setLoadError(e instanceof Error ? e.message : String(e)); });
+      .catch((e) => { if (live) setLoadError(humanizeError(e)); });
     return () => { live = false; };
   }, [anchor]);
 

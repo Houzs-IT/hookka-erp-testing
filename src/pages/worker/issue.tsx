@@ -11,7 +11,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowLeft, Camera, CheckCircle2 } from "lucide-react";
-import { useT } from "@/lib/worker-i18n";
+import { useT, workerError } from "@/lib/worker-i18n";
 import { workerFetch } from "@/layouts/WorkerLayout";
 import { WorkerActionResultSchema } from "@/lib/schemas/worker-job";
 
@@ -64,7 +64,7 @@ export default function WorkerIssuePage() {
       const raw = await res.json();
       const data = WorkerActionResultSchema.parse(raw);
       if (!data.success) {
-        setError(data.error || t("common.error"));
+        setError(workerError(t, data.error));
         return;
       }
       setSent(true);

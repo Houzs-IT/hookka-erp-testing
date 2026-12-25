@@ -1,3 +1,4 @@
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { isPickableWorker } from "@/lib/worker";
 import { useEffect, useState, useCallback, useMemo, startTransition } from "react";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
@@ -6,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatDate, formatHours } from "@/lib/utils";
+import { statusLabel } from "@/lib/status-labels";
 import {
   Factory,
   TrendingUp,
@@ -32,8 +34,6 @@ import { useConfirm } from "@/components/ui/confirm-dialog";
 import { csrfHeaders } from "@/lib/csrf";
 import { jcMinutesTotal } from "@/lib/job-card-minutes";
 import { BatchActionToolbar, ApplyBatchDueDateDialog } from "../production/components/BatchActionToolbar";
-import { statusLabel } from "@/lib/status-labels";
-import { humanizeError } from "@/lib/humanize-error";
 
 // ── Types matching mock-data ──
 
@@ -695,7 +695,7 @@ export default function PlanningPage() {
       // Don't show "Saved {time}" on a failed PUT — that was the silent-failure
       // bug (lead times drive due-date scheduling factory-wide).
       if (!res.ok || (j && j.success === false)) {
-        toast.error(j?.error || `Save failed — ${humanizeError({ status: res.status })} Lead times were NOT saved.`);
+        toast.error(serverWords(j?.error, res.status, "The lead times were not saved"));
         return;
       }
       invalidateCachePrefix("/api/production/leadtimes");
@@ -1454,7 +1454,7 @@ export default function PlanningPage() {
         toast.error(
           j.missingPermission
             ? "Save failed — you don't have permission to make this change. Nothing was saved."
-            : `Save failed — ${j.error ?? "the server did not accept it"}. Nothing was saved.`,
+            : `Save failed. ${serverWords(j.error, res.status)} Nothing was saved.`,
         );
         return;
       }
@@ -3294,7 +3294,7 @@ function ScheduleProposalsTab() {
         error?: string;
         data?: { proposed?: number; unscheduled?: number; overdue?: number; superseded?: number };
       };
-      if (!res.ok || !j?.success) throw new Error(j?.error || humanizeError({ status: res.status }));
+      if (!res.ok || !j?.success) throw new Error(serverWords(j?.error, res.status));
       const d = j.data ?? {};
       toast.success(
         `Generated ${d.proposed ?? 0} proposal${(d.proposed ?? 0) === 1 ? "" : "s"} ` +
@@ -3335,7 +3335,7 @@ function ScheduleProposalsTab() {
           error?: string;
           data?: { approved?: number; rejected?: number; dropped?: number };
         };
-        if (!res.ok || !j?.success) throw new Error(j?.error || humanizeError({ status: res.status }));
+        if (!res.ok || !j?.success) throw new Error(serverWords(j?.error, res.status));
         // Should be impossible now that chunks sit below the cap — surface it
         // rather than let a silent truncation creep back in.
         if ((j.data?.dropped ?? 0) > 0) {

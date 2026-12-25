@@ -17,8 +17,7 @@ import {
   useT,
   useLangState,
   LANG_LABELS,
-  type WorkerLang,
-} from "@/lib/worker-i18n";
+  type WorkerLang, workerError } from "@/lib/worker-i18n";
 import {
   workerFetch,
   clearWorkerAuth,
@@ -349,7 +348,7 @@ export default function WorkerMePage() {
       });
       const j = (await res.json()) as { success?: boolean; error?: string };
       if (!res.ok || !j?.success) {
-        setNpError(j?.error || t("common.error"));
+        setNpError(workerError(t, j?.error));
         return;
       }
       setNpShowForm(false);
@@ -582,7 +581,7 @@ export default function WorkerMePage() {
       });
       const j = asWorkerActionResponse(await res.json());
       if (!j?.success) {
-        setLeaveError(j?.error || t("common.error"));
+        setLeaveError(workerError(t, j?.error));
         return;
       }
       // Reset form + refresh

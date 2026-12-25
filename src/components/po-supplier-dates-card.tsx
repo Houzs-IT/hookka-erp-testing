@@ -2,6 +2,7 @@
 // revised Date 2 / 3 / 4. Recorded dates are read-only (the server refuses an
 // overwrite with 409); a new date goes into the next empty slot through
 // POST /api/purchase-orders/:id/supplier-date. Dates only — no figure moves.
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useState } from "react";
 import { CalendarClock } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -10,7 +11,6 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { formatDate } from "@/lib/utils";
 import { supplierDateLabel, type SupplierDates } from "@/lib/po-supplier-dates";
-import { humanizeError } from "@/lib/humanize-error";
 
 export function PoSupplierDatesCard({
   poId,
@@ -41,7 +41,7 @@ export function PoSupplierDatesCard({
       });
       const body = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; unchanged?: boolean; slot?: number };
       if (!res.ok || !body.success) {
-        toast.error(body.error || `Couldn't record the supplier date — ${humanizeError({ status: res.status })}`);
+        toast.error(serverWords(body.error, res.status, "Couldn't record the supplier date"));
         if (res.status === 409) onRecorded();
         return;
       }
@@ -49,7 +49,7 @@ export function PoSupplierDatesCard({
       setValue("");
       onRecorded();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Network error recording the supplier date");
+      toast.error(humanizeError(err));
     } finally {
       setBusy(false);
     }

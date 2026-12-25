@@ -27,7 +27,7 @@ import {
   ChevronDown,
   ShieldCheck,
 } from "lucide-react";
-import { useT, useWorkerLang } from "@/lib/worker-i18n";
+import { useT, useWorkerLang, workerError } from "@/lib/worker-i18n";
 import { workerFetch, WORKER_ME_KEY } from "@/layouts/WorkerLayout";
 import {
   AnnouncementMedia,
@@ -739,7 +739,7 @@ export default function WorkerHomePage() {
         }
         // An unreadable reply (gateway error) is not a refusal: the punch may be saved.
         if (!j) await refreshToday().catch(() => {});
-        setClockErr(j ? j.error || t("home.punchFailed") : t("home.punchUnclear"));
+        setClockErr(j ? workerError(t, j.error, t("home.punchFailed")) : t("home.punchUnclear"));
         return;
       }
       // Re-fetch both — a fresh clock event shifts daily/attendance too

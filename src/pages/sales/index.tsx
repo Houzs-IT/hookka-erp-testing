@@ -1,3 +1,4 @@
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useState, useMemo, useEffect, useRef } from "react";
 import { cancelledDocNoClass, cancelledRowClass } from "@/lib/cancelled-doc";
 import { useToast } from "@/components/ui/toast";
@@ -16,6 +17,7 @@ import { listLoadError } from "@/lib/list-load-error";
 import { StatusTabStrip } from "@/components/ui/status-tab-strip";
 import { tabValueSen } from "@/lib/status-tab-strip";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
+import { statusLabel } from "@/lib/status-labels";
 import { getPrimarySoCategory } from "@/lib/so-category";
 import { matchesCompanyFilter } from "@/lib/company-dimension";
 import { narrowToIds, validPeriod } from "@/lib/kpi-drill";
@@ -43,8 +45,6 @@ import { InvoiceSchema } from "@/lib/schemas/invoice";
 import { buildSoDetailListingAoa } from "@/lib/so-detail-listing";
 import { z } from "zod";
 import { figureOrDash } from "@/lib/loading-figure";
-import { deptLabel, statusLabel } from "@/lib/status-labels";
-import { humanizeError } from "@/lib/humanize-error";
 
 const DOListSchema = z
   .object({
@@ -126,7 +126,7 @@ function aggregateServiceOrderProgress(pos: LinkedPOSummary[]): {
   const frontier = open.reduce((earliest, p) =>
     rank(p.currentDepartment) < rank(earliest.currentDepartment) ? p : earliest,
   );
-  const dept = deptLabel(frontier.currentDepartment);
+  const dept = (frontier.currentDepartment || "").replace(/_/g, " ") || "—";
   return { dept, progress };
 }
 
@@ -1029,11 +1029,11 @@ export default function SalesPage() {
           done += 1;
         } else {
           const body = (await res.json().catch(() => ({}))) as { error?: string };
-          failures.push(`${row.companySOId}: ${body.error || humanizeError({ status: res.status })}`);
+          failures.push(`${row.companySOId}: ${serverWords(body.error, res.status)}`);
         }
       } catch (err) {
         failures.push(
-          `${row.companySOId}: ${err instanceof Error ? err.message : "Network error"}`,
+          `${row.companySOId}: ${humanizeError(err)}`,
         );
       }
     }
@@ -1613,11 +1613,11 @@ export default function SalesPage() {
                       if (d.success) ok++;
                       else {
                         fail++;
-                        if (errors.length < 3) errors.push(`${so.companySOId}: ${d.error || humanizeError({ status: res.status })}`);
+                        if (errors.length < 3) errors.push(`${so.companySOId}: ${serverWords(d.error, res.status)}`);
                       }
                     } catch (e) {
                       fail++;
-                      if (errors.length < 3) errors.push(`${so.companySOId}: ${(e as Error).message}`);
+                      if (errors.length < 3) errors.push(`${so.companySOId}: ${humanizeError(e)}`);
                     }
                   }
                   setBulkConverting(false);
@@ -1699,7 +1699,7 @@ export default function SalesPage() {
                       let d: { success?: boolean; error?: string; moved?: number; skipped?: number } = {};
                       try { d = JSON.parse(text); } catch { d = { error: text.slice(0, 200) }; }
                       if (!res.ok || !d.success) {
-                        toast.error(d.error || humanizeError({ status: res.status }));
+                        toast.error(serverWords(d.error, res.status));
                       } else {
                         const moved = d.moved ?? 0;
                         const skipped = d.skipped ?? 0;
@@ -1714,7 +1714,7 @@ export default function SalesPage() {
                         fetchAll();
                       }
                     } catch (e) {
-                      toast.error((e as Error).message);
+                      toast.error(humanizeError(e));
                     } finally {
                       setBulkReassigning(false);
                     }

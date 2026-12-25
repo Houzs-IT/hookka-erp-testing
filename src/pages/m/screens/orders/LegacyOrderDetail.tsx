@@ -10,6 +10,7 @@
 //   • Stock swap and Scrap are TEMPORARILY UNAVAILABLE on mobile (FG batch id mismatch): shown
 //     disabled, never sent
 // ===========================================================================
+import { httpWords } from "@/lib/humanize-error";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowUpRight, Ban, Check, ChevronLeft, CircleCheck, CircleHelp, Ellipsis, Eye, Hourglass, Info, Lock, PackageCheck, PackageOpen, Plus, RefreshCw, Route, Trash2, Truck, Undo2, Unlink, Wrench } from "lucide-react";
@@ -32,7 +33,6 @@ import {
 } from "./legacy-logic";
 import { LegacyConfirm, LegacyInfoSheet, LegacyMenuSheet, LegacyModeSheet, LegacyReturnSheet, type InfoState, type MenuItem } from "./legacy-sheets";
 import { useBack } from "../../lib/use-back";
-import { humanizeError } from "@/lib/humanize-error";
 
 type Tab = "overview" | "items" | "returns";
 type Confirm =
@@ -174,7 +174,7 @@ function DetailInner({ id }: { id: string }) {
     setBusy(true); setRetErr("");
     const r = await mutateJson(`/api/service-orders/${encodeURIComponent(o.id)}/returns`, "POST", logReturnBody(f, o.lines, actor));
     setBusy(false);
-    if (!r.ok) { setRetErr(r.error || `Couldn’t record the returned unit — ${humanizeError({ status: r.status })} Nothing was created.`); return; }
+    if (!r.ok) { setRetErr(r.error || `The returned unit was not recorded. ${httpWords(r.status)}`); return; }
     const auto = o.status === "OPEN" && o.mode === "REPAIR" && o.returns.length === 0;
     setSheet(null);
     reload();

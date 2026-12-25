@@ -31,6 +31,8 @@
 // and CSRF protection is handled by the same shim. We just send a plain
 // JSON content-type and let the global interceptor do the rest.
 
+import { httpWords } from "./humanize-error";
+
 type JsonValue = unknown;
 
 export type KvSyncState = "idle" | "syncing" | "retrying" | "error" | "auth-error";
@@ -326,7 +328,7 @@ async function flushSave(key: string): Promise<boolean> {
 
   // Final failure — exhausted retries or permanent / auth error.
   // localStorage backup is preserved for next page load to replay.
-  const detail = httpStatus > 0 ? `HTTP ${httpStatus}` : "network error";
+  const detail = httpStatus > 0 ? httpWords(httpStatus) : "network error";
   const err = new Error(`kv-config save failed: ${detail}`);
   notifyError(key, err);
   setSyncState(key, outcome === "auth" ? "auth-error" : "error");

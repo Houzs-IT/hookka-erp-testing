@@ -10,7 +10,7 @@ import { DataGrid, type Column, type ContextMenuItem } from "@/components/ui/dat
 import { useToast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { bedframePrice3Sen, formatCurrency, formatRM, todayYmdMY } from "@/lib/utils";
-import { humanizeError } from "@/lib/humanize-error";
+import { humanizeError, httpWords, serverWords } from "@/lib/humanize-error";
 import { parseDebtorCode } from "@/lib/debtor";
 import { useCachedJson, invalidateCache, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { verifiedSave, formatMismatchError } from "@/lib/verified-save";
@@ -416,7 +416,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
     const res = await fetch(`/api/customer-products/${row.id}`, { method: "DELETE" });
     if (!res.ok) {
       const j = await res.json().catch(() => ({}));
-      toast.error((j as { error?: string }).error || `Failed to remove — ${humanizeError({ status: res.status })}`);
+      toast.error(serverWords((j as { error?: string }).error, res.status, "Failed to remove"));
       return;
     }
     invalidateCachePrefix(`/api/customer-products?customerId=${customerId}`);
@@ -443,7 +443,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
       });
       if (!res.ok) {
         const j = await res.json().catch(() => ({}));
-        toast.error((j as { error?: string }).error || `Failed to assign — ${humanizeError({ status: res.status })}`);
+        toast.error(serverWords((j as { error?: string }).error, res.status, "Failed to assign"));
         return;
       }
       invalidateCachePrefix(`/api/customer-products?customerId=${customerId}`);
@@ -478,7 +478,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
       });
       if (!res.ok) {
         const j = await res.json().catch(() => ({}));
-        toast.error((j as { error?: string }).error || `Copy from master failed — ${humanizeError({ status: res.status })}`);
+        toast.error(serverWords((j as { error?: string }).error, res.status, "Copy from master failed"));
         return;
       }
       const j = (await res.json().catch(() => ({}))) as {
@@ -522,7 +522,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
       );
       if (!res.ok) {
         const j = await res.json().catch(() => ({}));
-        toast.error((j as { error?: string }).error || `Failed to fetch products — ${humanizeError({ status: res.status })}`);
+        toast.error(serverWords((j as { error?: string }).error, res.status, "Failed to fetch products"));
         return;
       }
       const json = (await res.json()) as
@@ -625,7 +625,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
           error?: string;
         };
         if (!sendRes.ok || !sendJson.success) {
-          toast.error(sendJson.error || `Send failed — ${humanizeError({ status: sendRes.status })}`);
+          toast.error(serverWords(sendJson.error, sendRes.status, "Send failed"));
           return;
         }
         toast.success(`Catalogue emailed to ${emailTo}.`);
@@ -658,7 +658,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
         const j = await res.json().catch(() => ({}));
         toast.error(
           (j as { error?: string }).error ||
-            `Failed to fetch quotation — ${humanizeError({ status: res.status })}`,
+            `Failed to fetch quotation. ${httpWords(res.status)}`,
         );
         return;
       }
@@ -770,7 +770,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
         const j = await res.json().catch(() => ({}));
         toast.error(
           (j as { error?: string }).error ||
-            `Failed to fetch quotation — ${humanizeError({ status: res.status })}`,
+            `Failed to fetch quotation. ${httpWords(res.status)}`,
         );
         return;
       }
@@ -839,7 +839,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
         error?: string;
       };
       if (!sendRes.ok || !sendJson.success) {
-        toast.error(sendJson.error || `Send failed — ${humanizeError({ status: sendRes.status })}`);
+        toast.error(serverWords(sendJson.error, sendRes.status, "Send failed"));
         return;
       }
       toast.success(`Quotation emailed to ${recipient}.`);
@@ -2975,7 +2975,7 @@ function CustomerPriceHistoryDialog({
       });
       if (!res.ok) {
         const j = await res.json().catch(() => ({}));
-        toast.error((j as { error?: string }).error || `Failed to save — ${humanizeError({ status: res.status })}`);
+        toast.error(serverWords((j as { error?: string }).error, res.status, "Failed to save"));
         return;
       }
       onChanged();
@@ -2994,7 +2994,7 @@ function CustomerPriceHistoryDialog({
     });
     if (!res.ok) {
       const j = await res.json().catch(() => ({}));
-      toast.error((j as { error?: string }).error || `Failed to delete — ${humanizeError({ status: res.status })}`);
+      toast.error(serverWords((j as { error?: string }).error, res.status, "Failed to delete"));
       return;
     }
     onChanged();
@@ -3705,10 +3705,10 @@ export default function CustomersPage() {
         setAddForm(EMPTY_NEW_CUSTOMER);
         setShowAdd(false);
       } else {
-        toast.error(json?.error || `Failed to add customer — ${humanizeError({ status: res.status })}`);
+        toast.error(serverWords(json?.error, res.status, "Failed to add customer"));
       }
     } catch (err) {
-      const detail = err instanceof Error ? err.message : "network error";
+      const detail = humanizeError(err);
       toast.error(`Failed to add customer: ${detail}`);
       console.error(err);
     } finally {
@@ -3727,7 +3727,7 @@ export default function CustomersPage() {
       // otherwise let the row disappear from the list locally while the
       // customer stays in the DB. On next reload it reappears "zombie" style.
       if (!res.ok) {
-        toast.error(json?.error || `Failed to delete customer — ${humanizeError({ status: res.status })}`);
+        toast.error(serverWords(json?.error, res.status, "Failed to delete customer"));
         return;
       }
       if (json.success) {
@@ -3737,7 +3737,7 @@ export default function CustomersPage() {
         toast.error(json.error || "Failed to delete customer");
       }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Network error — customer not deleted");
+      toast.error(humanizeError(e));
     }
   };
 

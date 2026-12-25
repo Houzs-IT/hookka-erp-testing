@@ -5,8 +5,8 @@
 // Admin gets the full text; everyone else gets the counts-only text, with no
 // names and no one's question (server side, /api/mcp-admin/me/weekly-report).
 // ---------------------------------------------------------------------------
+import { humanizeError, serverWords } from "../../lib/humanize-error";
 import { useState } from "react";
-import { humanizeError } from "@/lib/humanize-error";
 
 type Report = { weekStart: string; createdAt: string; full: boolean; text: string } | null;
 
@@ -24,7 +24,7 @@ export function AiWeeklyReportCard() {
     try {
       const r = await fetch("/api/mcp-admin/me/weekly-report", { credentials: "include" });
       const j = (await r.json().catch(() => null)) as { success?: boolean; data?: { report: Report }; error?: string } | null;
-      if (!r.ok || !j?.success) throw new Error(j?.error || humanizeError({ status: r.status }));
+      if (!r.ok || !j?.success) throw new Error(serverWords(j?.error, r.status));
       setReport(j.data?.report ?? null);
     } catch (e) {
       setError(humanizeError(e));

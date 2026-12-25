@@ -8,6 +8,7 @@
 // Backend: /api/announcements (admin, auth-gated via requirePermission). The
 // worker side reads /api/worker/announcements. See src/api/routes/announcements.ts.
 // ============================================================
+import { serverWords } from "@/lib/humanize-error";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -42,7 +43,6 @@ import {
   type AnnouncementCategory,
 } from "@/lib/announcement-category";
 import { AnnouncementCategoryBadge } from "@/components/announcement-category-badge";
-import { humanizeError } from "@/lib/humanize-error";
 
 // One media file attached to a notice. `fileId` lives in the existing
 // /api/files store; the worker portal renders it inline (image/video) or as a
@@ -554,10 +554,7 @@ export default function AnnouncementsPage() {
         } else {
           failed++;
           if (!failReason) {
-            const errMsg = (j as { error?: string } | null)?.error;
-            failReason = errMsg
-              ? errMsg
-              : humanizeError({ status: res.status });
+            failReason = serverWords((j as { error?: string } | null)?.error, res.status);
           }
         }
       }

@@ -20,6 +20,7 @@
 // ADDITIVE: pure consumer of existing single-GET endpoints + Phase-1/2
 // primitives. No backend, no desktop import, no fabricated data.
 // ===========================================================================
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
@@ -59,7 +60,6 @@ import { mutateJson, refreshOne, refreshList } from "../config/mutate";
 import { useIdempotencyKey } from "@/lib/idempotency-key";
 import { str } from "../config/helpers";
 import { useBack } from "../lib/use-back";
-import { humanizeError } from "@/lib/humanize-error";
 
 /** Leading-glyph map for the "Convert document" action buttons. */
 const EXTRA_ACTION_ICONS: Record<string, LucideIcon> = {
@@ -882,7 +882,7 @@ function Inner({
                       });
                       const json = (await resp.json()) as { success?: boolean; error?: string };
                       if (!resp.ok || !json.success) {
-                        setUploadErr(json.error || `Upload failed — ${humanizeError({ status: resp.status })}`);
+                        setUploadErr(serverWords(json.error, resp.status, "Upload failed"));
                         setToast({ kind: "err", text: json.error || "Upload failed" });
                       } else {
                         setToast({ kind: "ok", text: "Uploaded." });
@@ -890,7 +890,7 @@ function Inner({
                         refreshOne(filesUrl as string);
                       }
                     } catch (err) {
-                      const msg = (err as Error).message || "Upload failed";
+                      const msg = humanizeError(err, "Upload failed");
                       setUploadErr(msg);
                       setToast({ kind: "err", text: msg });
                     } finally {
@@ -1117,7 +1117,7 @@ function Inner({
         <div style={{ height: 12 }} />
       </div>
 
-      {/* Inline action feedback (no ToastProvider on /m). */}
+      {/* Inline action feedback. */}
       {toast ? (
         <Toast
           toast={toast}

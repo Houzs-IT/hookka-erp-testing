@@ -23,6 +23,7 @@
 // change. Backend endpoint POST /api/purchase-orders is reused unchanged.
 // ---------------------------------------------------------------------------
 
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { bindingIdForLine, cheapestBinding, sortCheapestFirst, uniqueSkuOptions } from "@/lib/cheapest-binding";
 import { SaveBlockers, reportSaveBlockers } from "@/lib/save-blockers";
 import { todayYmdMY } from "@/lib/utils";
@@ -49,7 +50,6 @@ import { ArrowLeft, Check, Plus, Save, Trash2, X } from "lucide-react";
 import { useNavGuard } from "@/lib/use-nav-guard";
 import { LINE_GRID_PROPS } from "@/lib/line-grid-nav";
 import { PoLineUnitSelect } from "@/components/po-line-unit-select";
-import { humanizeError } from "@/lib/humanize-error";
 
 // Same shape used by the modal in procurement/index.tsx — kept identical
 // so the POST payload matches what the existing /api/purchase-orders
@@ -227,7 +227,7 @@ function CreatePurchaseOrderPage() {
         const body = (await res.json().catch(() => ({}))) as { success?: boolean; data?: Parameters<typeof buildPoCopySeed>[0]; error?: string };
         if (cancelled) return;
         if (!res.ok || !body.data) {
-          toast.error(body.error || `Couldn't load the PO to copy — ${humanizeError({ status: res.status })}`);
+          toast.error(serverWords(body.error, res.status, "Couldn't load the PO to copy"));
           return;
         }
         const seed = buildPoCopySeed(body.data, rawMaterials);
@@ -505,7 +505,7 @@ function CreatePurchaseOrderPage() {
       );
       const body = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; data?: { id?: string } };
       if (!res.ok || !body.success) {
-        toast.error(body.error || `Failed to create PO — ${humanizeError({ status: res.status })}`);
+        toast.error(serverWords(body.error, res.status, "Failed to create PO"));
         return;
       }
       invalidateCachePrefix("/api/purchase-orders");
@@ -520,7 +520,7 @@ function CreatePurchaseOrderPage() {
       navigate("/procurement");
     } catch (err) {
       console.error("Failed to create PO:", err);
-      toast.error(err instanceof Error ? err.message : "Network error creating PO");
+      toast.error(humanizeError(err));
     } finally {
       setSaving(false);
     }
@@ -585,7 +585,7 @@ function CreatePurchaseOrderPage() {
           if (!res.ok || !body.success) {
             failures.push({
               supplierName: g.supplierName,
-              error: body.error || humanizeError({ status: res.status }),
+              error: serverWords(body.error, res.status),
             });
           } else {
             okCount++;
@@ -593,7 +593,7 @@ function CreatePurchaseOrderPage() {
         } catch (err) {
           failures.push({
             supplierName: g.supplierName,
-            error: err instanceof Error ? err.message : "Network error",
+            error: humanizeError(err),
           });
         }
         if (i < groups.length - 1) {

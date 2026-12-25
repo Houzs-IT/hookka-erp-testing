@@ -20,6 +20,7 @@
 //
 // Export pack bundles everything into one PDF for onboarding.
 // ---------------------------------------------------------------------------
+import { serverWords } from "@/lib/humanize-error";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ProductTabStrip } from "./product-tabs";
 import type { ReactNode } from "react";
@@ -41,7 +42,6 @@ import {
 import { RecordLoadError } from "@/components/ui/record-load-error";
 import { uploadFileAsset } from "@/lib/upload-file";
 import type { Product } from "@/types";
-import { humanizeError } from "@/lib/humanize-error";
 
 const RT_PREFIX = "product:";
 
@@ -325,7 +325,7 @@ function DocSlot({
       const res = await fetch(`/api/files/${f.id}`, { method: "DELETE" });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
       if (!res.ok || !j?.success) {
-        toast.error(j?.error || `Delete failed — ${humanizeError({ status: res.status })}`);
+        toast.error(serverWords(j?.error, res.status, "Delete failed"));
         return;
       }
       toast.success("Deleted");

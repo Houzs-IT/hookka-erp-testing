@@ -17,7 +17,7 @@
 // ============================================================
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, BarChart3 } from "lucide-react";
-import { useT } from "@/lib/worker-i18n";
+import { useT, workerError } from "@/lib/worker-i18n";
 import { HelperTag } from "@/components/helper-tag";
 import { humanizeError } from "@/lib/humanize-error";
 import { workerFetch } from "@/layouts/WorkerLayout";
@@ -155,7 +155,7 @@ export default function WorkerTeamPage() {
         if (j.success) {
           setData(j.data);
         } else {
-          setError(j.error ?? "Failed to load");
+          setError(workerError(t, j.error));
         }
       })
       .catch((e: unknown) => {
@@ -169,7 +169,7 @@ export default function WorkerTeamPage() {
     return () => {
       cancelled = true;
     };
-  }, [from, to, departmentCode, category]);
+  }, [from, to, departmentCode, category, t]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   const totals = data?.totals;

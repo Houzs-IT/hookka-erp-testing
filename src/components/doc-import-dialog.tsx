@@ -11,10 +11,10 @@
 // decided here. Apply sends the same sheet with ?execute=1: all-or-nothing.
 // ---------------------------------------------------------------------------
 
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useState } from "react";
 import { X, Upload, AlertTriangle, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { humanizeError } from "@/lib/humanize-error";
 
 type Change = { key: string; header: string; kind: string; from: string | number | null; to: string | number };
 type DocResult = {
@@ -72,7 +72,7 @@ export function DocImportDialog({
       body: JSON.stringify({ rows: aoa }),
     });
     const j = (await res.json().catch(() => ({}))) as Result;
-    if (!j.docs) throw new Error(j.error || humanizeError({ status: res.status }));
+    if (!j.docs) throw new Error(serverWords(j.error, res.status));
     return j;
   };
 
@@ -93,7 +93,7 @@ export function DocImportDialog({
       setRows(aoa);
       setPlan(await post(aoa, false));
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not read that file.");
+      setError(humanizeError(e, "Could not read that file."));
     } finally {
       setBusy(false);
     }
@@ -111,7 +111,7 @@ export function DocImportDialog({
         onApplied();
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Import failed.");
+      setError(humanizeError(e, "Import failed."));
     } finally {
       setBusy(false);
     }

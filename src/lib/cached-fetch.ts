@@ -22,7 +22,7 @@
 // ---------------------------------------------------------------------------
 import { useCallback, useEffect, useRef, useState } from "react";
 import { buildTraceparent } from "./trace";
-import { humanizeError } from "./humanize-error";
+import { httpWords, humanizeError } from "./humanize-error";
 import { NO_STALE_RUN, planStaleRetry, type StaleRun } from "./stale-refresh";
 
 // Per-build cache namespace. `__BUILD_ID__` is injected by Vite (see
@@ -480,10 +480,12 @@ function isAbortError(err: unknown): boolean {
 /** A non-2xx response, carrying its status as a number rather than as prose. */
 export class HttpError extends Error {
   readonly status: number;
+  readonly url: string;
   constructor(status: number, url: string) {
-    super(`HTTP ${status} for ${url}`);
+    super(httpWords(status));
     this.name = "HttpError";
     this.status = status;
+    this.url = url;
   }
 }
 

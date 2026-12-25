@@ -67,7 +67,7 @@ test("P&L page has the purchase basis switch and sends basis=received", () => {
   assert.match(page, /data-pl-purchase-basis/);
   assert.match(page, /By goods received/);
   assert.match(page, /basis === "received" \? "&basis=received" : ""/);
-  assert.match(page, /\[period, line, edit, basis\]/);
+  assert.match(page, /pl-statement\?period=\$\{period\}&line=\$\{line\}\$\{edit \? "&editable=1" : ""\}\$\{basis === "received"/);
   assert.match(page, /data-pl-receipt-shifts/);
 });
 
@@ -83,7 +83,6 @@ test("Monthly P&L: same purchase basis switch, server swaps only the purchase ma
   assert.match(body, /\{ \.\.\.matLoaded, piPurchaseCum: matLoaded\.piPurchaseCumReceived \}/);
   assert.match(body, /loadReceiptShifts\(c\.var\.DB, orgId, fyStartYm, lastYm\)/);
   assert.match(page, /pl-monthly\?line=\$\{line\}&anchor=\$\{anchor\}\$\{fcOn \? "&forecast=1" : ""\}\$\{basis === "received" \? "&basis=received" : ""\}/);
-  assert.match(page, /\[line, anchor, fcOn, basis, reload\]/);
   assert.equal((page.match(/<PurchaseBasisSwitch /g) || []).length, 2, "the statement and the monthly P&L");
 });
 

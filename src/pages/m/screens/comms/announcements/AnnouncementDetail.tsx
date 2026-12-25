@@ -10,6 +10,7 @@
 // POST /:id/remind scope=all deletes announcement_acks), so its confirmation
 // says so and the receipts reload from 0 of N afterwards.
 // ---------------------------------------------------------------------------
+import { serverWords } from "@/lib/humanize-error";
 import { useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
@@ -25,8 +26,6 @@ import { ConfirmDialog, MediaViewer, type ConfirmSpec, type ViewerItem } from ".
 import { kindLabel } from "../comms-files";
 import { CATEGORY_LABEL, STATUS_LABEL, annStatus, orderChip, readPct, readReceipts, recipientLabel, sentToLine, type Ann, type Receipts } from "./ann-lib";
 import { ANN_LIST_URL, CAT_UI, STATUS_UI, fileUrl, useAnnList, useAnnPerms, usePeople } from "./ann-ui";
-import { docNoOrDash } from "@/lib/status-labels";
-import { humanizeError } from "@/lib/humanize-error";
 
 type Tab = "ack" | "pending";
 
@@ -94,7 +93,7 @@ function Detail({ a }: { a: Ann }) {
       const res = await fetch(path, init);
       const body = ((await res.json().catch(() => null)) ?? {}) as Record<string, unknown>;
       if (res.ok && body.success !== false) return { ok: true, body };
-      return { ok: false, error: String(body.error || `Request failed — ${humanizeError({ status: res.status })}`) };
+      return { ok: false, error: serverWords(body.error, res.status, "Request failed") };
     } catch {
       return { ok: false, error: "Could not reach the server. Check your connection and try again." };
     }
@@ -354,7 +353,7 @@ function ReceiptRows({ r, tab, posted, sub, limit, long }: { r: Receipts; tab: T
             <div key={p.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 12px", borderTop: i ? `1px solid ${C.hair}` : "none" }}>
               <span style={{ width: 30, height: 30, flex: "none", borderRadius: "50%", background: av.bg, color: av.fg, fontSize: 11, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center" }}>{av.ini}</span>
               <span style={{ flex: 1, minWidth: 0 }}>
-                <span style={{ display: "block", fontSize: 13, fontWeight: 700, color: C.ink, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{docNoOrDash(p.name || p.empNo)}</span>
+                <span style={{ display: "block", fontSize: 13, fontWeight: 700, color: C.ink, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{p.name || p.empNo || p.id}</span>
                 <span style={{ display: "block", fontSize: 11, color: C.faint, marginTop: 1 }}>{sub(p.id, p.empNo)}</span>
               </span>
               <span style={{ flex: "none", fontSize: 11.5, fontWeight: 600, color: tab === "pending" ? C.faint : C.green, ...NUM }}>{right}</span>

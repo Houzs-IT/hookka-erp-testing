@@ -50,7 +50,8 @@ import {
   rejectApproval,
   type ActionKind,
 } from "./mcp-actions";
-import { buildGenericChange, changeLines, changeSummary, switchTierOf, moduleAllowed, runChange, shownPath, type AuditEntry, type ChangePayload } from "./mcp-change";
+import { codeWords, companyName, dateWords, permissionWords, plainText } from "./mcp-words";
+import { buildGenericChange, changeLines, changeSummary, closingLine, switchTierOf, moduleAllowed, runChange, shownPath, type AuditEntry, type ChangePayload } from "./mcp-change";
 import { WRAPPERS } from "./mcp-change-wrappers";
 import { recordAiChange } from "./mcp-undo";
 import { BULK_ROWS_PER_ACTION, BULK_TOOL, buildBulkChange, bulkSummary, bulkWeight, runBulkChange } from "./mcp-bulk";
@@ -236,7 +237,7 @@ export function buildPoNoteProposal(args: Obj, po: PoView): Proposal {
   return {
     ok: true,
     payload: { ref: po.id, text: t.text },
-    summary: `Add a note to purchase order ${po.poNo} (${po.supplier || "no supplier"}, ${po.status}):\n"${t.text}"\nIt is added to the end of the PO's notes with today's date and your name.`,
+    summary: `Add a note to purchase order ${po.poNo} (${po.supplier || "no supplier"}, ${codeWords(po.status)}):\nCompany: ${companyName(null)}\n"${t.text}"\nIt is added to the end of the PO's notes with today's date and your name.\n${closingLine("normal")}`,
     target: writeTarget("po_note", { ref: po.id, number: po.poNo }),
     warnings: [],
   };
@@ -248,7 +249,7 @@ export function buildCaseNoteProposal(args: Obj, kase: CaseView): Proposal {
   return {
     ok: true,
     payload: { ref: kase.id, text: t.text },
-    summary: `Add to service case ${kase.caseNo} (${kase.customer || "no customer"}, ${kase.status}) under "Action taken":\n"${t.text}"\nIt is dated today, with your name.`,
+    summary: `Add to service case ${kase.caseNo} (${kase.customer || "no customer"}, ${codeWords(kase.status)}) under "Action taken":\nCompany: ${companyName(null)}\n"${t.text}"\nIt is dated today, with your name.\n${closingLine("normal")}`,
     target: writeTarget("case_note", { ref: kase.id, number: kase.caseNo }),
     warnings: [],
   };
@@ -258,16 +259,19 @@ export function buildCaseNoteProposal(args: Obj, kase: CaseView): Proposal {
 
 export function buildPoApprovalProposal(po: PoView): Proposal {
   if (po.status !== "SUBMITTED") {
-    return { ok: false, status: 409, error: `Purchase order ${po.poNo} is ${po.status || "in an unknown state"}. Only a sent (SUBMITTED) PO can be approved — the PO page's "Mark Confirmed".` };
+    return { ok: false, status: 409, error: `Purchase order ${po.poNo} is ${po.status ? codeWords(po.status) : "in an unknown state"}. Only a submitted purchase order can be approved (the PO page's "Mark Confirmed").` };
   }
   const value = rm(po.totalSen);
   return {
     ok: true,
     payload: { ref: po.id, expectedUpdatedAt: po.updatedAt },
     summary:
-      `Approve purchase order ${po.poNo}: mark it Confirmed (SUBMITTED → CONFIRMED), the same as "Mark Confirmed" on the PO page.\n` +
-      `Supplier: ${po.supplier || "—"} · ${po.lines} line(s)${value ? ` · ${value}` : ""}${po.expectedDate ? ` · expected ${po.expectedDate}` : ""}.\n` +
-      "If anyone changes this PO before you confirm, it will not be approved.",
+      `Approve purchase order ${po.poNo}${po.supplier ? ` (${po.supplier})` : ""}: mark it Confirmed, the same as "Mark Confirmed" on the PO page.\n` +
+      `Company: ${companyName(null)}\n` +
+      `- Status: ${codeWords(po.status)} -> Confirmed\n` +
+      `Supplier: ${po.supplier || "—"} · ${po.lines} line(s)${value ? ` · ${value}` : ""}${po.expectedDate ? ` · expected ${dateWords(po.expectedDate)}` : ""}.\n` +
+      "If anyone changes this PO before you confirm, it will not be approved.\n" +
+      closingLine("normal"),
     target: writeTarget("po_approval", { ref: po.id, number: po.poNo }),
     warnings: [],
   };
@@ -290,11 +294,12 @@ export function describeWriteOutcome(kind: ActionKind, status: number, body: unk
   if (kind === "meeting" || kind === "email") return describeOutcome(kind, status, body);
   const b = obj(body);
   const err = typeof b.error === "string" ? b.error : "";
-  const refused = status === 403 ? `the ERP refused it${b.missingPermission ? ` — you don't have the ${s(b.missingPermission)} permission` : err && err !== "Forbidden" ? ` — ${err}` : ""}` : "";
+  const refused = status !== 403 ? "" : b.missingPermission ? `your account does not have permission to ${permissionWords(s(b.missingPermission))}. Ask a Super Admin for access` : `Hookka refused it${err && err !== "Forbidden" ? `: ${plainText(err)}` : ". Ask a Super Admin for access"}`;
+  const answered = err ? `Hookka answered: ${plainText(err)}` : "Hookka could not save it. Try again; if it happens again, tell IT";
   if (kind === "mail_reply") {
     if (status >= 200 && status < 300) return { ok: true, text: `Reply sent${b.queued ? " (the mail provider was busy, so it is queued and retried automatically)" : ""}. It is in the thread in Mail Center.` };
-    if (status === 409 && b.code === "already_replied") return { ok: false, text: `Not sent — ${s(b.by) || "a colleague"} already replied${b.at ? ` at ${s(b.at)}` : ""}. Read their reply first; propose again if you still want to send.` };
-    return { ok: false, text: `Not sent — ${refused || `Mail Center answered: ${err || `HTTP ${status}`}`}.` };
+    if (status === 409 && b.code === "already_replied") return { ok: false, text: `Not sent — ${s(b.by) || "a colleague"} already replied${b.at ? ` at ${dateWords(s(b.at))}` : ""}. Read their reply first; propose again if you still want to send.` };
+    return { ok: false, text: `Not sent — ${(refused || answered).replace(/[.!]$/, "")}.` };
   }
   const what = kind === "po_approval" ? "Not approved" : "Not saved";
   if (status >= 200 && status < 300) {
@@ -305,7 +310,7 @@ export function describeWriteOutcome(kind: ActionKind, status: number, body: unk
     return { ok: true, text: `Note added to service case${no("caseNo")} under "Action taken".` };
   }
   if (status === 409) return { ok: false, text: `${what} — the record was changed by someone else after you saw it. Propose it again.` };
-  return { ok: false, text: `${what} — ${refused || `the ERP answered: ${err || `HTTP ${status}`}`}.` };
+  return { ok: false, text: `${what} — ${(refused || answered).replace(/[.!]$/, "")}.` };
 }
 
 // ── the propose → confirm path (I/O through deps) ───────────────────────────
@@ -377,7 +382,7 @@ async function findRecord(deps: ActionDeps, kind: "purchase_order" | "service_ca
   if (!SAFE_REF.test(id)) return { ok: false, error: `That ${label} id cannot be read.`, status: 400 };
   const r = await deps.read(`${api}/${id}`);
   if (r.status === 200) return { ok: true, body: r.body };
-  return { ok: false, error: r.status === 403 ? `You don't have access to ${label}s.` : r.status === 404 ? `${label[0].toUpperCase()}${label.slice(1)} not found.` : `The ERP answered HTTP ${r.status}.`, status: r.status };
+  return { ok: false, error: r.status === 403 ? `You don't have access to ${label}s.` : r.status === 404 ? `${label[0].toUpperCase()}${label.slice(1)} not found.` : `The ${label} could not be opened just now. Try again.`, status: r.status };
 }
 
 /**
@@ -391,7 +396,7 @@ export async function proposeWrite(deps: ActionDeps, kind: WriteKind, args: Obj)
   const off = await kindAllowed(deps.db, kind);
   if (off) return fail(off, 403);
   const missing = await missingPermission(deps, kind);
-  if (missing) return fail(`Not available to your role: the ERP requires the ${missing} permission for this.`, 403);
+  if (missing) return fail(`Not available to your role — your account does not have permission to ${permissionWords(missing)}. Ask a Super Admin for access.`, 403);
 
   let p: Proposal;
   if (kind === "mail_reply") {
@@ -401,7 +406,7 @@ export async function proposeWrite(deps: ActionDeps, kind: WriteKind, args: Obj)
     if (th.status === 403) return fail("You don't have access to Mail Center.", 403);
     if (th.status === 404) return fail("No such thread in your mailboxes.", 404);
     const view = th.status === 200 ? readThread(th.body) : null;
-    if (!view) return fail(`Mail Center could not be read (HTTP ${th.status}).`, th.status >= 400 ? th.status : 502);
+    if (!view) return fail("Mail Center could not be opened just now. Try again.", th.status >= 400 ? th.status : 502);
     p = buildMailReplyProposal(args, view, mb.status === 200 ? mb.body : []);
   } else if (kind === "po_note" || kind === "po_approval") {
     const f = await findRecord(deps, "purchase_order", s(args.number_or_id ?? args.po));
@@ -441,7 +446,7 @@ async function requestFor(deps: ActionDeps, kind: ActionKind, payload: unknown):
   if (kind === "po_approval") return { ok: true, ...route, body: { status: "CONFIRMED", ...(s(p.expectedUpdatedAt) ? { expectedUpdatedAt: s(p.expectedUpdatedAt) } : {}) } };
   const api = kind === "po_note" ? "/api/purchase-orders" : "/api/service-cases";
   const cur = await deps.read(`${api}/${ref}`);
-  if (cur.status !== 200) return { ok: false, status: cur.status, text: `Not saved — the record could not be read now (HTTP ${cur.status}).` };
+  if (cur.status !== 200) return { ok: false, status: cur.status, text: "Not saved — the record could not be checked just now. Try again." };
   const today = myToday(now);
   if (kind === "po_note") {
     const po = readPo(cur.body);
@@ -465,7 +470,7 @@ export const APPROVALS_PATH = "/settings/ai-connector#ai-approvals";
 export function awaitingApprovalText(title: string | undefined, origin?: string): string {
   const link = `${(origin ?? "").replace(/\/+$/, "")}${APPROVALS_PATH}`;
   return (
-    `HIGH-RISK — not done yet. ${title ?? ""}\n` +
+    `HIGH-RISK — not done yet. ${plainText(title ?? "")}\n` +
     `Tell the person, word for word: "Open this link and press Approve; nothing changes until you do. ${link}"\n` +
     `It waits for the person's own Approve in Hookka (Settings → AI Connector → "AI changes waiting for your approval"); they can also Reject it there. ` +
     "You cannot approve it, and nothing more needs to be called. It waits 60 minutes."
@@ -550,7 +555,7 @@ export async function confirmPending(deps: ActionDeps, raw: string): Promise<Out
   }
   if (!actionBodyAllowed(act.kind, req.body)) {
     await finishPendingAction(deps.db, cid, 400, "blocked by the write fence");
-    return { ok: false, text: "Not done — the request was blocked by the AI connector's write fence.", status: 400, target };
+    return { ok: false, text: "Not done — the AI connector is not allowed to make this change.", status: 400, target };
   }
   try {
     out = await deps.write(cid, { method: req.method, path: req.path, body: req.body });
@@ -682,16 +687,22 @@ export async function bulkDecide(
  * → module switch for its tier → the person's permission for every call →
  * the value of every field NOW → ONE pending action. Nothing is written.
  */
-export async function proposeChange(deps: ActionDeps, tool: string, args: Obj): Promise<Outcome & { confirmationId?: string; summary?: string; warnings?: string[]; tier?: string }> {
+export async function proposeChange(deps: ActionDeps, tool: string, args: Obj): Promise<Outcome & { ai?: Obj; confirmationId?: string; summary?: string; warnings?: string[]; tier?: string }> {
   let target = `propose:${tool}`;
   const fail = (text: string, status: number): Outcome => ({ ok: false, text, status, target });
+  // The person reads plain words; the AI also gets what was said in its own field codes, to try again with.
+  const refused = (raw: string, status: number, ai?: Obj): Outcome & { ai?: Obj } => {
+    const text = plainText(raw);
+    const detail = ai ?? (text === raw ? undefined : { detail: raw });
+    return { ...fail(text, status), ...(detail ? { ai: detail } : {}) };
+  };
   const main = await kindAllowed(deps.db, "change");
   if (main) return fail(main, 403);
   const cd = { db: deps.db, read: deps.read, write: deps.write, can: deps.can, role: deps.role ?? "", audit: deps.auditEntry ?? (async () => undefined), userName: deps.userName };
   const build = tool === "propose_change" ? buildGenericChange : tool === BULK_TOOL ? buildBulkChange : WRAPPERS[tool];
   if (!build) return fail(`Unknown tool ${tool}.`, 400);
   const b = await build(cd, args);
-  if (!b.ok) return fail(b.error, b.status);
+  if (!b.ok) return refused(b.error, b.status, "ai" in b ? (b.ai as Obj | undefined) : undefined);
   const p = b.payload;
   // A named tool's body is built by the server from checked arguments, so its keys pass the fence;
   // a body that came from the AI (approve / reject by path) never widens it (review 2026-12-15).
@@ -699,7 +710,7 @@ export async function proposeChange(deps: ActionDeps, tool: string, args: Obj): 
   target = `propose:${p.name} ${p.requests.map((r) => `${r.method} ${shownPath(r.path)}`).join(", ").slice(0, 160)}`;
   // Every pre-check, shared with the in-app re-propose of an interrupted bulk (lib/mcp-propose-checks.ts).
   const pre = await checkProposal(cd, p, tool);
-  if (!pre.ok) return fail(pre.text, pre.status);
+  if (!pre.ok) return refused(pre.text, pre.status);
   const summary = p.bulkRows ? bulkSummary(p, changeLines(p), b.warnings) : changeSummary(p, b.warnings);
   const pend = await createPendingAction(deps.db, { tokenId: deps.tokenId, userId: deps.userId, kind: "change", payload: p, summary, weight: p.bulkRows ? bulkWeight(p.bulkRows.length) : 1 }, deps.now?.());
   return { ok: true, text: "", status: 200, target, confirmationId: pend.id, summary, warnings: b.warnings, tier: p.tier };

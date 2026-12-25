@@ -7,6 +7,7 @@
 // No floating bottom bar (it sat on top of the floating nav): "View stock" is
 // an inline button at the end of the page.
 // ===========================================================================
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { FileText } from "lucide-react";
@@ -19,7 +20,6 @@ import { T } from "../delivery/ui-tokens";
 import { DetailColumn } from "../procurement/parts";
 import { CardHead, InfoRow, MoreButton, SectionCard, StatusTag } from "./detail-parts";
 import { useBack } from "../../lib/use-back";
-import { humanizeError } from "@/lib/humanize-error";
 
 const categoryOf = (code?: string) => (!code ? "Component" : /^RM/i.test(code) ? "Raw material" : /^FG/i.test(code) ? "Finished good" : "Component");
 
@@ -69,10 +69,10 @@ export default function InvoiceLineItemScreen({ config }: { config: ModuleConfig
       fd.append("resourceId", lineAtt.id);
       const resp = await fetch("/api/files", { method: "POST", body: fd, credentials: "include" });
       const json = (await resp.json()) as { success?: boolean; error?: string };
-      if (!resp.ok || !json.success) window.alert(json.error || `Upload failed — ${humanizeError({ status: resp.status })}`);
+      if (!resp.ok || !json.success) window.alert(serverWords(json.error, resp.status, "Upload failed"));
       else if (filesUrl) refreshOne(filesUrl);
     } catch (err) {
-      window.alert((err as Error).message || "Upload failed");
+      window.alert(humanizeError(err, "Upload failed"));
     } finally {
       setUploading(false);
       if (fileRef.current) fileRef.current.value = "";

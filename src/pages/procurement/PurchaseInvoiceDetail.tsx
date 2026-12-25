@@ -13,6 +13,7 @@
 // lines (FEE / TAX / REBATE / DISCOUNT / OTHER) show "—" plus a small
 // badge so users can see at a glance what kind of charge it is.
 // ---------------------------------------------------------------------------
+import { serverWords } from "@/lib/humanize-error";
 import { useMemo, useState } from "react";
 import { Link, useParams, useNavigate } from "react-router-dom";
 import { ArrowLeft, Ban, FileText, Package, Pencil, Plus, Printer, Trash2, Undo2 } from "lucide-react";
@@ -54,8 +55,6 @@ import { LINE_GRID_PROPS } from "@/lib/line-grid-nav";
 // the invoice's own attachments.
 import { FlowFilesCard, LineFilesButton } from "@/components/flow-files";
 import { useFlowLineFiles } from "@/lib/use-flow-line-files";
-import { docNoOrDash } from "@/lib/status-labels";
-import { humanizeError } from "@/lib/humanize-error";
 
 const VALID_LINE_TYPES: LineType[] = ["STOCKED", "FEE", "TAX", "REBATE", "DISCOUNT", "OTHER"];
 
@@ -340,7 +339,7 @@ export default function PurchaseInvoiceDetailPage() {
       });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
       if (!res.ok || !j?.success) {
-        toast.error(j?.error || `${label} failed — ${humanizeError({ status: res.status })}`);
+        toast.error(serverWords(j?.error, res.status, `${label} failed`));
         return;
       }
       toast.success(`${label} — done`);
@@ -393,7 +392,7 @@ export default function PurchaseInvoiceDetailPage() {
       const res = await fetch(`/api/purchase-invoices/${pi.id}`, { method: "DELETE" });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
       if (!res.ok || !j?.success) {
-        toast.error(j?.error || `Delete failed — ${humanizeError({ status: res.status })}`);
+        toast.error(serverWords(j?.error, res.status, "Delete failed"));
         return;
       }
       invalidateCachePrefix("/api/purchase-invoices");
@@ -423,7 +422,7 @@ export default function PurchaseInvoiceDetailPage() {
       const res = await fetch(`/api/purchase-invoices/${pi.id}/void`, { method: "POST" });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
       if (!res.ok || !j?.success) {
-        toast.error(j?.error || `Void failed — ${humanizeError({ status: res.status })}`);
+        toast.error(serverWords(j?.error, res.status, "Void failed"));
         return;
       }
       invalidateCachePrefix("/api/purchase-invoices");
@@ -454,7 +453,7 @@ export default function PurchaseInvoiceDetailPage() {
       const res = await fetch(`/api/purchase-invoices/${pi.id}/unvoid`, { method: "POST" });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
       if (!res.ok || !j?.success) {
-        toast.error(j?.error || `Restore failed — ${humanizeError({ status: res.status })}`);
+        toast.error(serverWords(j?.error, res.status, "Restore failed"));
         return;
       }
       invalidateCachePrefix("/api/purchase-invoices");
@@ -638,7 +637,7 @@ export default function PurchaseInvoiceDetailPage() {
       });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string; stockIn?: StockInResult } | null;
       if (!res.ok || !j?.success) {
-        toast.error(j?.error || `Save failed — ${humanizeError({ status: res.status })}`);
+        toast.error(serverWords(j?.error, res.status, "Save failed"));
         return;
       }
       toast.success("Invoice saved");
@@ -1374,7 +1373,7 @@ export default function PurchaseInvoiceDetailPage() {
                 count: relatedGrns.length,
                 items: relatedGrns.map((g) => ({
                   id: g.id,
-                  docNo: docNoOrDash(g.grnNumber),
+                  docNo: g.grnNumber || g.id,
                   href: `/procurement/grn/${g.id}`,
                   status: g.status ?? null,
                 })),
@@ -1409,7 +1408,7 @@ export default function PurchaseInvoiceDetailPage() {
                       to="/invoices/supplier-payments"
                       className="text-sm font-medium text-[#6B5C32] hover:underline"
                     >
-                      {docNoOrDash(p.paymentNo)}
+                      {p.paymentNo || p.id}
                     </Link>
                     <span className="text-xs text-[#6B7280]">{formatDate(p.date)}</span>
                     {p.method && (

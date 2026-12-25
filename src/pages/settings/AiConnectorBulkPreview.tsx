@@ -2,11 +2,11 @@
 // every row before -> after in a scrollable table, an Excel download, and once
 // approved the result of each row (each row was checked again, run and logged
 // on its own — lib/mcp-bulk.ts).
+import { humanizeError } from "@/lib/humanize-error";
 import { useState } from "react";
 import { useToast } from "@/components/ui/toast";
 import { hasBefore, niceField, niceValue } from "@/lib/ai-approval-view";
 import { downloadBulkExcel, type BulkPair, type BulkRowOutcome } from "@/lib/ai-approvals-excel";
-import { humanizeError } from "@/lib/humanize-error";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32]";
 

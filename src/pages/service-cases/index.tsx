@@ -16,6 +16,7 @@
 // every other module's list. Status chips above the grid pre-scope the
 // rows; Export CSV downloads whatever the grid currently shows.
 // ---------------------------------------------------------------------------
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
@@ -47,7 +48,6 @@ import { exportToCsv } from "@/lib/export-csv";
 import { formatDateDMY, todayYmdMY } from "@/lib/utils";
 import { Plus, X, AlertCircle, Loader2, Download } from "lucide-react";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
-import { humanizeError } from "@/lib/humanize-error";
 
 type CaseStatus = "OPEN" | "IN_PROGRESS" | "CLOSED" | "CANCELLED";
 type SourceType = "SO" | "CO" | "EXTERNAL";
@@ -928,7 +928,7 @@ function StageTargetsModal({
       });
       const j = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
       if (!res.ok || !j.success) {
-        setError(j.error || `Could not save the targets — ${humanizeError({ status: res.status })}`);
+        setError(serverWords(j.error, res.status, "Could not save the targets"));
         return;
       }
       onSaved();
@@ -1242,10 +1242,10 @@ export function CreateServiceCaseModal({
         }),
       });
       const data = (await res.json()) as { success?: boolean; error?: string; data?: { id: string } };
-      if (!res.ok || !data?.success) throw new Error(data?.error || humanizeError({ status: res.status }));
+      if (!res.ok || !data?.success) throw new Error(serverWords(data?.error, res.status));
       onCreated(data.data!.id);
     } catch (e) {
-      const msg = e instanceof Error ? e.message : "Failed to create";
+      const msg = humanizeError(e, "Failed to create");
       setFormError(msg);
       toast.error(msg);
     } finally {

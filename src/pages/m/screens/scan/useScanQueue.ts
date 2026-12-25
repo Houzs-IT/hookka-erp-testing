@@ -6,13 +6,13 @@
 // finished one is reviewed from its stored result; one still pending or failed is continued ONLY by `continueReading`,
 // which the sheet wires to a button, and only when it is alone in its batch.
 // Nothing here creates a document.
+import { humanizeError, httpWords, serverWords } from "@/lib/humanize-error";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useInterval } from "@/lib/scheduler";
 import { createScanQueueDriver } from "@/lib/scan-queue-client";
 import { fileProblem } from "../../lib/scan-so";
 import { pendingDocViews, type DocKind, type DocRecord, type PendingDocView } from "../../lib/scan-doc-recovery";
 import type { PendingRow } from "../../lib/scan-so-recovery";
-import { humanizeError } from "../../../../lib/humanize-error";
 
 export type QueueRow = { id: string; sampleId: string | null; fileName: string };
 type Phase = "idle" | "scanning" | "failed";
@@ -131,13 +131,13 @@ export function useScanQueue<T>({
       const res = await fetch("/api/scan-queue/upload", { method: "POST", body: fd, credentials: "include" });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string; data?: { batchId: string; items: { id: string }[] } } | null;
       if (!res.ok || !j?.success || !j.data?.items?.[0]) {
-        fail(res.status === 403 ? `Your role cannot scan ${kind}s (it needs permission to create purchase orders).` : j?.error || `Upload failed — ${humanizeError({ status: res.status })}`);
+        fail(res.status === 403 ? `Your role cannot scan ${kind}s (it needs permission to create purchase orders).` : serverWords(j?.error, res.status, "Upload failed"));
         return;
       }
       setRow({ id: j.data.items[0].id, sampleId: null, fileName: f.name });
       drive(j.data.batchId, j.data.items[0].id);
     } catch (e) {
-      fail(e instanceof Error ? e.message : "Network error while uploading.");
+      fail(humanizeError(e));
     }
   };
 
@@ -153,7 +153,7 @@ export function useScanQueue<T>({
     if (err) { fail(err); return; }
     if (v.state === "failed") {
       const r = await fetch(`/api/scan-queue/${encodeURIComponent(v.rowId)}/retry`, { method: "POST", credentials: "include" });
-      if (!r.ok) { fail(`The read could not be restarted — ${humanizeError({ status: r.status })}`); return; }
+      if (!r.ok) { fail(`The read could not be restarted. ${httpWords(r.status)}`); return; }
     }
     drive(batchId, v.rowId);
   };

@@ -7,8 +7,8 @@
 // the source day cannot equal the target day; an empty source and "everything already there" are reported, not silently ignored.
 // Owner 2026-11-17: the target is the selected work date when it is a single day, otherwise a picker; the user can untick rows and
 // edit hours and notes before saving. Pure: `fetchFn` is injected.
+import { humanizeError, serverWords } from "../../../../lib/humanize-error";
 import type { WhEntry } from "./working-hours-model";
-import { humanizeError } from "../../../../lib/humanize-error";
 
 export type DraftState = "idle" | "saving" | "saved" | "failed";
 export type CopyDraft = {
@@ -85,10 +85,10 @@ export async function saveDraft(d: CopyDraft, targetDate: string, fetchFn: Fetch
   try {
     const r = await fetchFn("/api/working-hour-entries", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(saveBody(d, targetDate)) });
     const j = (await r.json().catch(() => ({}))) as { success?: boolean; data?: unknown; error?: string };
-    if (!r.ok || !j.success || !j.data) throw new Error(j.error || humanizeError({ status: r.status }));
+    if (!r.ok || !j.success || !j.data) throw new Error(serverWords(j.error, r.status));
     return { ...d, state: "saved", error: undefined };
   } catch (e) {
-    return { ...d, state: "failed", error: e instanceof Error ? e.message : "Couldn't save. Please try again." };
+    return { ...d, state: "failed", error: humanizeError(e, "Couldn't save. Please try again.") };
   }
 }
 

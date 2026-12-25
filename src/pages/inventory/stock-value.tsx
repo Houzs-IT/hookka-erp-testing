@@ -1,3 +1,4 @@
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useCallback, useMemo, useState } from "react";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -27,7 +28,6 @@ import {
 import type { MonthlyStockValue, StockAccount } from "@/types";
 import { moneyFieldToSen } from "@/lib/money-field";
 import { csvBlob } from "@/lib/csv-cell";
-import { humanizeError } from "@/lib/humanize-error";
 
 // =============== TYPES ===============
 
@@ -295,7 +295,7 @@ function EntryTab({
         });
         if (!res.ok) {
           const body = (await res.json().catch(() => ({}))) as { error?: string };
-          throw new Error(body?.error || humanizeError({ status: res.status }));
+          throw new Error(serverWords(body?.error, res.status));
         }
       }
       invalidateCachePrefix("/api/stock-value");
@@ -306,7 +306,7 @@ function EntryTab({
       setEditMode(false);
       onRefresh();
     } catch (err) {
-      const detail = err instanceof Error ? err.message : "try again";
+      const detail = humanizeError(err);
       toast.error(`Failed to save physical count: ${detail}`);
       console.error(err);
     } finally {

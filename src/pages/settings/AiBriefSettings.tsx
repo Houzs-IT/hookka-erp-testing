@@ -4,10 +4,10 @@
 // alerts on/off. Thresholds are shown read-only (they live in one config,
 // src/api/lib/mcp-proactive.ts PROACTIVE_CONFIG). Everything is built AS the
 // person, so the notice only ever shows what their ERP permissions allow.
+import { humanizeError } from "@/lib/humanize-error";
 import { useState } from "react";
 import { useToast } from "@/components/ui/toast";
 import { useAiBriefSettings, type BriefSubscription } from "./useAiBriefSettings";
-import { humanizeError } from "@/lib/humanize-error";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32] focus-visible:ring-offset-1";
 const BTN = `inline-flex h-10 items-center justify-center rounded-lg px-4 text-sm font-semibold ${FOCUS}`;

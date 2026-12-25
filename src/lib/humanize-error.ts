@@ -22,6 +22,8 @@
 // Pure + exported so the classification is unit-tested.
 // ---------------------------------------------------------------------------
 
+import { codeSentence } from "./error-words";
+
 const GENERIC = "Something went wrong. Please try again.";
 
 // Friendly, actionable line per HTTP status. Returns null for statuses we have
@@ -29,8 +31,8 @@ const GENERIC = "Something went wrong. Please try again.";
 function messageForStatus(status: number): string | null {
   if (status === 0)
     return "Network problem — please check your connection and try again.";
-  if (status === 401 || status === 403)
-    return "You're not allowed to do that. Try signing in again.";
+  if (status === 401) return "Please sign in again.";
+  if (status === 403) return codeSentence("Forbidden");
   if (status === 404)
     return "That item couldn't be found — it may have been removed.";
   if (status === 408 || status === 504)
@@ -47,6 +49,28 @@ function messageForStatus(status: number): string | null {
   return null;
 }
 
+/** What a status number means to the person, and what to do. */
+export const httpWords = (status: number): string => messageForStatus(status) ?? GENERIC;
+
+/** No answer came back at all: a page that reads may ask again, a save may already be through (UNCLEAR_SAVE). */
+export function noAnswerWords(method: string, slow: boolean): string {
+  return /^(GET|HEAD)$/i.test(method) ? httpWords(slow ? 504 : 0) : UNCLEAR_SAVE;
+}
+
+/** The browser's own words for "no answer came back". */
+const NO_ANSWER = /^(TypeError:\s*)?(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?)$/i;
+export const isNoAnswer = (message: string): boolean => NO_ANSWER.test(message.trim());
+
+/**
+ * What a person reads when the server refuses: its own sentence when it wrote
+ * one, else what failed ("Save failed") and what to do about it.
+ */
+export function serverWords(said: unknown, status: number, what = ""): string {
+  const own = typeof said === "string" ? said.trim() : "";
+  if (own && (codeSentence(own) || !looksTechnical(own))) return humanizeError(own);
+  return `${what ? `${what}. ` : ""}${httpWords(status)}`;
+}
+
 // Statuses whose friendly line is MORE useful than a caller's generic fallback
 // (so we prefer the status line even when the caller passed a fallback).
 const SPECIFIC_STATUSES = new Set([401, 403, 404, 409, 413, 429]);
@@ -56,7 +80,7 @@ const SPECIFIC_STATUSES = new Set([401, 403, 404, 409, 413, 429]);
 // contain numbers like "Order #500" or words like "Failed to load orders"), so
 // the patterns are specific enough not to flag a clean human sentence.
 const TECHNICAL =
-  /(\bHTTP\s*\d{3}\b|\b\d{3}\s+from\s+\/|Invalid JSON from|did not match schema|Network error while requesting|Request timeout after|\bNOT NULL\b|null value in column|violates \w+ constraint|violates unique|duplicate key value|foreign key constraint|syntax error at|relation "\w+"|column "\w+"|is not a function|cannot read propert|is not defined|unexpected token|\.[jt]sx?:\d+:\d+|\bTypeError\b|\bReferenceError\b|ECONNREFUSED|ETIMEDOUT|signal is aborted|\bAbortError\b|\b(operation|request) (was |has been )?aborted\b)/i;
+  /(\bHTTP\s*\d{3}\b|\b\d{3}\s+from\s+\/|Invalid JSON from|did not match schema|Network error while requesting|Request timeout after|\bNOT NULL\b|null value in column|violates \w+ constraint|violates unique|duplicate key value|foreign key constraint|syntax error at|relation "\w+"|column "\w+"|is not a function|cannot read propert|is not defined|unexpected token|unexpected end of JSON|JSON\.parse|is not valid JSON|did not match the expected pattern|aborted without reason|operation was aborted|aborted a request|\.[jt]sx?:\d+:\d+|\bTypeError\b|\bReferenceError\b|ECONNREFUSED|ETIMEDOUT)/i;
 
 export function looksTechnical(msg: string): boolean {
   const m = msg.trim();
@@ -105,9 +129,7 @@ function extract(err: unknown): { status?: number; candidate: string } {
       // EXACT browser network-failure messages (anchored, so a legit
       // "Failed to fetch the report" is NOT swallowed). Blank the candidate so
       // it routes to the friendly network line instead of being shown as-is.
-      /^(TypeError:\s*)?(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?)$/i.test(
-        candidate.trim(),
-      )
+      isNoAnswer(candidate)
     ) {
       status = 0;
       candidate = "";
@@ -125,6 +147,10 @@ function extract(err: unknown): { status?: number; candidate: string } {
  */
 export function humanizeError(err: unknown, fallback?: string): string {
   const { status, candidate } = extract(err);
+
+  // 0. A bare code or permission key: the sentence for it (error-words.ts).
+  const coded = codeSentence(candidate);
+  if (coded) return coded;
 
   // 1. A clean, human backend message is the best thing to show.
   if (candidate && !looksTechnical(candidate)) return candidate.trim();

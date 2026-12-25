@@ -104,7 +104,7 @@ Money is integer sen; many product columns are legacy camelCase.
 | `VariantEditorDialog` | `src/pages/products/index.tsx:541` | Add/edit a product variant |
 | `MaintenanceView` | `src/pages/products/index.tsx:1029` | Maintenance-config view (Edit/Save/Cancel) |
 | `CustomerAssignmentsSection` | `src/pages/products/customer-assignments.tsx:35` | Per-customer SKU assignment (expand row) |
-| `ProductionConfig` / `CategoryBadge` | `src/pages/products/index.tsx:449 / 436` | Per-dept config display helpers |
+| `ProductionConfig` / `CategoryBadge` | `src/pages/products/index.tsx:436 / 415` | Per-dept config display helpers |
 | `ProductCatalog` | `src/pages/products/catalog.tsx:138` | Model-based photo grid (inline catalog view) |
 | `rowToProduct` | `src/api/routes/products.ts:166` | Re-nests children + parses JSON columns on read |
 | `app.post("/")` / `app.put("/:id")` | `src/api/routes/products.ts:731 / 1089` | Product create / edit (full-replace children) |

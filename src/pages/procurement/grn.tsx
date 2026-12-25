@@ -1,3 +1,4 @@
+import { serverWords } from "@/lib/humanize-error";
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { cancelledDocNoClass, cancelledRowClass } from "@/lib/cancelled-doc";
 import { useNavigate } from "react-router-dom";
@@ -46,7 +47,6 @@ import {
   type SupplierExtraction,
 } from "@/components/scan-supplier-modal";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
-import { humanizeError } from "@/lib/humanize-error";
 
 // ============================================================
 // GRN FORM DIALOG (Transfer from PO)
@@ -792,7 +792,7 @@ export default function GRNPage() {
             // silently "succeeds" (matches the adjacent Post-to-Stock action).
             const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
             if (!res.ok || !j?.success) {
-              toast.error(j?.error || `Failed to approve GRN — ${humanizeError({ status: res.status })}`);
+              toast.error(serverWords(j?.error, res.status, "Failed to approve GRN"));
               return;
             }
             invalidateCachePrefix("/api/grn");
@@ -824,7 +824,7 @@ export default function GRNPage() {
               | { success?: boolean; error?: string; data?: { costing?: { unresolvedLines?: number } } }
               | null;
             if (!res.ok || !j?.success) {
-              toast.error(j?.error || `Post to Stock failed — ${humanizeError({ status: res.status })}`);
+              toast.error(serverWords(j?.error, res.status, "Post to Stock failed"));
               return;
             }
             const unresolved = j.data?.costing?.unresolvedLines ?? 0;
@@ -896,7 +896,7 @@ export default function GRNPage() {
             });
             const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
             if (!res.ok || !j?.success) {
-              toast.error(j?.error || `Cancel failed — ${humanizeError({ status: res.status })}`);
+              toast.error(serverWords(j?.error, res.status, "Cancel failed"));
               return;
             }
             toast.success(`${row.grnNumber} cancelled — stock reversed and PO quantity released`);

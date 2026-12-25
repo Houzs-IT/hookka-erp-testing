@@ -21,13 +21,13 @@ export const ERRORS: ErrorEntry[] = [
   // ---------------- Login / session / permission ----------------
   {
     id: "permission-denied",
-    match: "You're not allowed to do that. Try signing in again.",
+    match: "You do not have permission for this. Ask a Super Admin for access.",
     module: "Permissions",
-    meaning: "Your account does not have the permission needed for this action, or your sign-in has lapsed.",
+    meaning: "Your account does not have the permission needed for this action.",
     cause:
-      "The server answered 401 (not signed in) or 403 (Forbidden). A 403 comes from requirePermission when your role lacks the resource:action permission (for example invoices:delete); the raw response names it as missingPermission.",
+      "Each role may do only what is ticked for it in Settings > Roles & Permissions (for example \"delete invoices\"), and this action is not ticked for yours.",
     fix:
-      "Sign out and sign in again first. If it still happens, ask an Admin / Super Admin to add the missing permission to your role in Settings > Roles & Permissions.",
+      "Ask an Admin or Super Admin to tick the missing permission for your role in Settings > Roles & Permissions. If it was given to you today, sign out and sign in again.",
     keywords: ["Forbidden", "403", "no permission", "没有权限", "无权限", "tiada kebenaran", "access denied"],
   },
   {
