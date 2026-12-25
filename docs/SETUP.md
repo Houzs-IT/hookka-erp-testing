@@ -18,8 +18,8 @@ Everything you need to go from a fresh machine to a running dev environment.
 
 | Tool        | Version    | Why                                              |
 | ----------- | ---------- | ------------------------------------------------ |
-| Node.js     | ≥ 20.12    | Vite 8 and Hono require modern Node runtime      |
-| npm         | ≥ 10       | Ships with Node 20                               |
+| Node.js     | 24         | What CI runs; older than 22.13 skips the SQL tests |
+| npm         | ≥ 11       | Ships with Node 24                               |
 | Git         | any recent | Only if cloning from a remote                    |
 
 Optional but useful:

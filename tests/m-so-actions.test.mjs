@@ -94,6 +94,14 @@ test("permissions hide what the server would refuse: confirm / update / delivery
   assert.deepEqual(soActionPlan("READY_TO_SHIP", { can: { update: false, issueDo: true } }).rows, [["issue-do"]]);
 });
 
+test("a ready order filled wholly from stock can be held or cancelled, like desktop (BUG-2026-12-25-989)", () => {
+  const stop = { eligibility: { canStop: true } };
+  assert.deepEqual(soActionPlan("READY_TO_SHIP", stop).rows, [["issue-do"], ["hold", "cancel"]]);
+  for (const ctx of [{ eligibility: { canStop: false } }, { ...stop, can: { update: false } }]) {
+    assert.deepEqual(soActionPlan("READY_TO_SHIP", ctx).rows, [["issue-do"]]);
+  }
+});
+
 test("edit lock rules: eligibility for in-production orders, the cascade lock, the admin override", () => {
   const locked = { eligibility: { editable: false, reason: "production_window" } };
   assert.deepEqual(soActionPlan("IN_PRODUCTION", locked).rows, [["hold", "cancel"]], "no Edit while the window is shut");

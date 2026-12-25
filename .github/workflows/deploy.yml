@@ -75,10 +75,30 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-node-modules
+
+      # A pull request starts from the state main saved and checks again only
+      # what it can reach. main never restores it: the check that lets a build
+      # out is always a full one.
+      - name: Restore main's typecheck state
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@v6
+        with:
+          path: tmp/tsconfig.app.tsbuildinfo
+          key: typecheck-${{ hashFiles('package-lock.json', 'tsconfig.app.json') }}-${{ github.run_id }}
+          restore-keys: |
+            typecheck-${{ hashFiles('package-lock.json', 'tsconfig.app.json') }}-
+
       - run: npm run typecheck:app
         env:
           # app typecheck needs ~2.5 GB; Node's default heap is ~2 GB
           NODE_OPTIONS: --max-old-space-size=4096
+
+      - name: Save the typecheck state for pull requests
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: tmp/tsconfig.app.tsbuildinfo
+          key: typecheck-${{ hashFiles('package-lock.json', 'tsconfig.app.json') }}-${{ github.run_id }}
 
   deploy:
     needs: [test, typecheck]
