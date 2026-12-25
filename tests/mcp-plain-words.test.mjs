@@ -133,3 +133,79 @@ test("a record that cannot be read: the refusal says why and what to do", async 
   assert.match(await said(403), /^Your access does not cover this sales order.*Ask a Super Admin/);
   assert.match(await said(500), /^Hookka could not open this sales order just now\. Nothing was changed\./);
 });
+
+// Every value a hand-written title switches on.
+const SENT = [
+  {},
+  ...["void", "unvoid", "delete", "prepare", "check", "approve", "reject", "withdraw", "mark-submitted", "record-result", "cancel", "reconcile", "add-transaction", "PACK", "LOAD", "DELIVER", "RETURN"].map((action) => ({ action })),
+  ...["APPROVED", "REJECTED", "PAID", "DRAFT", "POSTED", "CONFIRMED", "CANCELLED", "SENT", "closed", "open"].map((status) => ({ status })),
+  ...["reopen", "ignored", "strict", "paid", "cleared", "dispose", "restore", "isOpening", "sent", "trashed", "isActive", "apply", "confirm", "dryRun", "autoScheduleEnabled", "logMaintenance", "interCompanyConfig", "assignedToUserId"].flatMap((k) => [{ [k]: true }, { [k]: false }]),
+  ...["completedDate", "distributedAt", "dueDate", "rackingNumber", "pic1Id"].flatMap((k) => [{ jobCardId: "jc1", [k]: "2026-12-20" }, { jobCardId: "jc1", [k]: null }]),
+  { returnType: "PURE_RETURN" },
+  { returnType: "REPAIR_REDELIVER" },
+  { kind: "EXCHANGE" },
+  ...["REPRODUCE", "STOCK_SWAP", "REPAIR"].map((mode) => ({ mode })),
+];
+
+const CODE_WORDS = [
+  [/\//, "a slash"],
+  [/_/, "an underscore"],
+  [/\b[a-z]+[A-Z]/, "a camelCase word"],
+  [/lifecycle|backfill|resync|seed|payload|config\b|\bGL\b/i, "a code word"],
+  [/\.$/, "a full stop (the card adds it)"],
+  [/ {2}|^ | $|[[\]{}]/, "a gap or a leftover mark"],
+];
+
+test("every open change has a hand-written first line that reads well", async () => {
+  const { ACTION_TITLES, actionTitle } = await import("../src/api/lib/mcp-action-titles.ts");
+  const keys = open.map((r) => `${r.method} ${r.path}`);
+  assert.deepEqual(
+    keys.filter((k) => !ACTION_TITLES[k]),
+    [],
+    "add a plain-English first line for these to ACTION_TITLES in src/api/lib/mcp-action-titles.ts",
+  );
+  assert.deepEqual(Object.keys(ACTION_TITLES).filter((k) => !keys.includes(k)), [], "a title for a change the connector does not offer");
+  for (const r of open) {
+    const paths = r.path.includes(":act{") ? ["cancel", "start", "end"].map((a) => `/api/meetings/meetings/m1/${a}`) : [r.path];
+    for (const sent of SENT) {
+      for (const path of paths) {
+        for (const who of ["ZZ-1", ""]) {
+          const title = actionTitle(r.method, r.path, who, sent, null, path);
+          const where = `${r.method} ${r.path} ${JSON.stringify(sent)}: "${title}"`;
+          for (const [re, what] of CODE_WORDS) assert.doesNotMatch(title, re, `${where} has ${what}`);
+          assert.match(title, /^[A-Z]/, where);
+          assert.ok(title.replace(who, "").length <= 70, `${where} is too long`);
+          assert.doesNotMatch(title, /\b(for|of|from|as|by|with|the|a|an|at)$/i, `${where} stops half way`);
+        }
+      }
+    }
+  }
+});
+
+test("one address that does different things says which", async () => {
+  const { actionTitle } = await import("../src/api/lib/mcp-action-titles.ts");
+  const say = (key, sent, path = "") => actionTitle(...key.split(" "), "X-1", sent, null, path || key.split(" ")[1]);
+  const OR = "POST /api/accounting/official-receipts/:id/lifecycle";
+  assert.equal(say(OR, { action: "void" }), "Void official receipt X-1");
+  assert.equal(say(OR, { action: "unvoid" }), "Bring back voided official receipt X-1");
+  const PV = "POST /api/accounting/payment-vouchers/:id/approval";
+  assert.equal(say(PV, { action: "approve" }), "Approve payment voucher X-1");
+  assert.equal(say(PV, { action: "reject" }), "Reject payment voucher X-1");
+  const MEET = "POST /api/meetings/meetings/:id/:act{cancel|start|end}";
+  assert.equal(say(MEET, {}, "/api/meetings/meetings/m1/cancel"), "Cancel meeting X-1");
+  assert.equal(say(MEET, {}, "/api/meetings/meetings/m1/end"), "End meeting X-1");
+  const PO = "PATCH /api/production-orders/:id";
+  assert.equal(say(PO, { jobCardId: "j", completedDate: "2026-12-20" }), "Complete job card X-1");
+  assert.equal(say(PO, { jobCardId: "j", completedDate: null }), "Undo the completion of job card X-1");
+  assert.match(say("POST /api/admin/health/db-size-code-backfill", {}), /nothing changes/);
+  assert.doesNotMatch(say("POST /api/admin/health/db-size-code-backfill", { apply: true }), /nothing changes/);
+});
+
+test("the card starts with the hand-written line", async () => {
+  const record = { id: "do-1", doNo: "DO-1", status: "DRAFT", remarks: "", items: [] };
+  const at = reader(async () => ({ status: 200, body: { data: record } }));
+  const built = await ch.buildGenericChange(at, { method: "PUT", path: "/api/delivery-orders/do-1", body: { remarks: "Call first" } });
+  assert.ok(built.ok, built.error);
+  assert.equal(await ch.readBefore(at, built.payload), null);
+  assert.match(ch.changeSummary(built.payload, built.warnings), /^Change DO DO-1\.\n/);
+});
