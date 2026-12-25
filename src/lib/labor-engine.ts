@@ -275,6 +275,33 @@ export function countableOtHours(surplus: number): number {
   return h * 60 >= OT_MIN_MINUTES ? h : 0;
 }
 
+/** What the pay rules make of a date. A public holiday on a Sunday counts as a Sunday. */
+export type PayDayType = "WEEKDAY" | "SUNDAY" | "HOLIDAY";
+
+export function payDayType(date: string, publicHolidays: ReadonlySet<string>): PayDayType {
+  const [y, m, d] = date.split("-").map(Number);
+  if (new Date(y, (m || 1) - 1, d || 1).getDay() === 0) return "SUNDAY";
+  return publicHolidays.has(date) ? "HOLIDAY" : "WEEKDAY";
+}
+
+/**
+ * The overtime hours of ONE day, by the split computeMonthlyLabor pays: every
+ * hour of a Sunday or public holiday, on another day the hours above the
+ * standard day. The worker app and the payslip drill-down both use this, so a
+ * worker never sees other overtime than he is paid for (BUG-2026-12-25-094125).
+ */
+export function otHoursOfDay(
+  date: string,
+  hours: number,
+  workingHoursPerDay: number,
+  publicHolidays: ReadonlySet<string>,
+): number {
+  const h = loggedHours(hours);
+  if (h <= 0) return 0;
+  if (payDayType(date, publicHolidays) !== "WEEKDAY") return h;
+  return workingHoursPerDay > 0 && h > workingHoursPerDay ? countableOtHours(h - workingHoursPerDay) : 0;
+}
+
 // ── Per-day attendance detail (DISPLAY ONLY — no money) ─────────────────────
 //
 // computeMonthlyLabor returns the COUNT of absent days and the TOTAL overtime
@@ -347,22 +374,10 @@ export function computeAttendanceDayDetail(
 
   // Overtime days, DAY-TYPED — the same split computeMonthlyLabor pays, retained
   // per-date so the worker's OT drill-down lists exactly the days they were paid
-  // OT for: Sunday / public holiday → the whole day is OT (premium); ordinary
-  // weekday → only the hours above the standard day.
+  // OT for (otHoursOfDay).
   const otDays: Array<{ date: string; hours: number }> = [];
   for (const [date, raw] of hoursByDate) {
-    const h = loggedHours(raw);
-    if (h <= 0) continue;
-    const [yy, mmN, dd] = date.split("-").map(Number);
-    const dow = new Date(yy, (mmN || 1) - 1, dd || 1).getDay();
-    let otH: number;
-    if (dow === 0 || holidaySet.has(date)) {
-      otH = h; // Sunday / public holiday → whole day at premium
-    } else if (workingHoursPerDay > 0 && h > workingHoursPerDay) {
-      otH = countableOtHours(h - workingHoursPerDay); // weekday → hours above the standard day
-    } else {
-      otH = 0;
-    }
+    const otH = otHoursOfDay(date, raw, workingHoursPerDay, holidaySet);
     if (otH > 0) otDays.push({ date, hours: otH });
   }
   otDays.sort((a, b) => a.date.localeCompare(b.date));

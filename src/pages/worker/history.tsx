@@ -9,6 +9,7 @@
 import { useEffect, useState } from "react";
 import { useT } from "@/lib/worker-i18n";
 import { workerFetch } from "@/layouts/WorkerLayout";
+import { asMonthHistory, fmtHours, type MonthHistory } from "./hours-model";
 
 // ---------- helpers ----------
 function fmtDay(iso: string): string {
@@ -39,73 +40,6 @@ function last12Months(): string[] {
 
 // ---------- types ----------
 type Translate = (key: string) => string;
-type DeptHours = { name: string; category: string | null; hours: number };
-type DailyRow = {
-  date: string;
-  workingMinutes: number;
-  productionMinutes: number;
-  /** DEV-31: the day's Working Hours rows by department (office-grid split). */
-  deptHours: DeptHours[];
-  /** Production Hours: the day's hours in production departments only. */
-  prodDeptMinutes?: number;
-};
-type AttRow = {
-  date: string;
-  clockIn: string | null;
-  clockOut: string | null;
-  overtimeMinutes: number;
-  lateMinutes: number;
-};
-type MonthHistory = { daily: DailyRow[]; attendance: AttRow[]; isHelper?: boolean };
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return !!v && typeof v === "object";
-}
-function asNumber(v: unknown): number | null {
-  return typeof v === "number" && Number.isFinite(v) ? v : null;
-}
-
-function asMonthHistory(v: unknown): MonthHistory | null {
-  if (!isRecord(v) || !isRecord(v.data)) return null;
-  const d = v.data;
-  if (!Array.isArray(d.daily) || !Array.isArray(d.attendance)) return null;
-  const daily = d.daily
-    .map((r) =>
-      isRecord(r) && typeof r.date === "string"
-        ? {
-            date: r.date,
-            workingMinutes: asNumber(r.workingMinutes) ?? 0,
-            productionMinutes: asNumber(r.productionMinutes) ?? 0,
-            deptHours: (Array.isArray(r.deptHours) ? r.deptHours : [])
-              .map((x) =>
-                isRecord(x) && typeof x.name === "string"
-                  ? {
-                      name: x.name,
-                      category: typeof x.category === "string" ? x.category : null,
-                      hours: asNumber(x.hours) ?? 0,
-                    }
-                  : null,
-              )
-              .filter((x): x is DeptHours => !!x && x.hours > 0),
-          }
-        : null,
-    )
-    .filter((x): x is DailyRow => !!x);
-  const attendance = d.attendance
-    .map((r) =>
-      isRecord(r) && typeof r.date === "string"
-        ? {
-            date: r.date,
-            clockIn: typeof r.clockIn === "string" ? r.clockIn : null,
-            clockOut: typeof r.clockOut === "string" ? r.clockOut : null,
-            overtimeMinutes: asNumber(r.overtimeMinutes) ?? 0,
-            lateMinutes: asNumber(r.lateMinutes) ?? 0,
-          }
-        : null,
-    )
-    .filter((x): x is AttRow => !!x);
-  return { daily, attendance, isHelper: isRecord(d.totals) && d.totals.isHelper === true };
-}
 
 // ============================================================
 export default function WorkerHistoryPage() {
@@ -182,11 +116,10 @@ export default function WorkerHistoryPage() {
   );
 }
 
-// Per-day table: Date / Working / Production / Std duration / Eff%, with the punch line
-// (in → out · OT · Late) under any day that has a punch — identical facts to
-// the office Working Hours + Attendance views.
+// Per-day table: Date / Working / Production / Std duration / Eff%. Under it one
+// line with why the whole day is OT (Sunday, public holiday), the punch, the OT
+// and the lateness — identical facts to the office Working Hours + Attendance views.
 function DailyAttendanceCard({ hist, t }: { hist: MonthHistory; t: Translate }) {
-  const mins2hrs = (m: number) => (m / 60).toFixed(1);
   return (
     <div className="bg-white rounded-xl border border-[#D8D2CC] overflow-hidden">
       <div className="bg-[#1F2A3C] px-4 py-2.5">
@@ -205,7 +138,7 @@ function DailyAttendanceCard({ hist, t }: { hist: MonthHistory; t: Translate }) 
         {hist.daily.map((r) => {
           // Same formula as the Home tiles: Standard Production Duration ÷
           // Production Hours (production departments only).
-          const prodHrsMins = r.prodDeptMinutes ?? 0;
+          const prodHrsMins = r.prodDeptMinutes;
           // Helper / 杂工 (owner 2026-11-11): no personal efficiency — "—".
           const eff =
             prodHrsMins > 0 && !hist.isHelper
@@ -222,37 +155,34 @@ function DailyAttendanceCard({ hist, t }: { hist: MonthHistory; t: Translate }) 
           const att = hist.attendance.find(
             (a) => a.date === r.date && (a.clockIn || a.clockOut),
           );
+          // Punched in, not out yet: the hours are only known at the punch-out.
+          const stillIn = !!att?.clockIn && !att.clockOut && r.totalMinutes === 0;
+          const facts = [
+            r.dayType === "SUNDAY" ? <span key="day" className="font-medium text-[#6B5C32]">{t("history.sunday")}</span> : null,
+            r.dayType === "HOLIDAY" ? <span key="day" className="font-medium text-[#6B5C32]">{t("history.publicHoliday")}</span> : null,
+            att ? <span key="punch">{att.clockIn ?? "—"} → {att.clockOut ?? "—"}</span> : null,
+            r.overtimeMinutes > 0 ? <span key="ot" className="font-medium text-[#3E6570]">OT {fmtHours(r.overtimeMinutes)}h</span> : null,
+            att && att.lateMinutes > 0 ? <span key="late" className="font-medium text-[#9A3A2D]">{t("home.lateBy")} {att.lateMinutes}m</span> : null,
+          ].filter((x) => x !== null);
           return (
             <div key={r.date} className="py-2.5 border-b border-[#F0ECE9] last:border-b-0">
               <div className="grid grid-cols-[auto_1fr_1fr_1fr_1fr] gap-2 text-sm items-center">
                 <span className="font-medium text-[#1F1D1B]">{fmtDay(r.date)}</span>
                 <span className="tabular-nums text-right font-semibold">
-                  {mins2hrs(r.workingMinutes)}
+                  {stillIn ? "—" : fmtHours(r.totalMinutes)}
                 </span>
                 <span className="tabular-nums text-right font-semibold">
-                  {mins2hrs(prodHrsMins)}
+                  {stillIn ? "—" : fmtHours(prodHrsMins)}
                 </span>
                 <span className="tabular-nums text-right font-semibold text-[#3E6570]">
-                  {mins2hrs(r.productionMinutes)}
+                  {fmtHours(r.productionMinutes)}
                 </span>
                 <span className={`tabular-nums text-right font-semibold ${effTone}`}>
                   {eff == null ? "—" : `${eff}%`}
                 </span>
               </div>
-              {att && (
-                <p className="mt-1 text-xs text-[#8A8680] tabular-nums">
-                  {att.clockIn ?? "—"} → {att.clockOut ?? "—"}
-                  {att.overtimeMinutes > 0 && (
-                    <span className="text-[#3E6570] font-medium">
-                      {" "}· OT {mins2hrs(att.overtimeMinutes)}h
-                    </span>
-                  )}
-                  {(att.lateMinutes ?? 0) > 0 && (
-                    <span className="text-[#9A3A2D] font-medium">
-                      {" "}· {t("home.lateBy")} {att.lateMinutes}m
-                    </span>
-                  )}
-                </p>
+              {facts.length > 0 && (
+                <p className="mt-1 flex flex-wrap gap-x-2 text-xs text-[#8A8680] tabular-nums">{facts}</p>
               )}
               {r.deptHours.length > 0 && (
                 <p className="mt-0.5 text-xs text-[#6B5C32] tabular-nums">

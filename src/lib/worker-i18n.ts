@@ -1162,6 +1162,19 @@ const dict: Dict = {
     zh: '工作时数',
     my: 'အလုပ်နာရီ',
   },
+  'home.inclOt': {
+    en: 'incl. OT {h}h',
+    ms: 'termasuk OT {h}j',
+    zh: '含加班 {h} 小时',
+    my: 'OT {h} နာရီ အပါအဝင်',
+  },
+  'history.sunday': { en: 'Sunday', ms: 'Ahad', zh: '星期日', my: 'တနင်္ဂနွေ' },
+  'history.publicHoliday': {
+    en: 'Public holiday',
+    ms: 'Cuti umum',
+    zh: '公共假期',
+    my: 'အများပြည်သူ အားလပ်ရက်',
+  },
   'home.productionHours': {
     en: 'Production Hours',
     ms: 'Jam Pengeluaran',
