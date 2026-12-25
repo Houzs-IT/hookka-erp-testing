@@ -128,17 +128,6 @@ function aggregateServiceOrderProgress(pos: LinkedPOSummary[]): {
   return { dept, progress };
 }
 
-type SOStatusChangeEntry = {
-  id: string;
-  soId: string;
-  fromStatus: string;
-  toStatus: string;
-  changedBy: string;
-  timestamp: string;
-  notes: string;
-  autoActions: string[];
-};
-
 // OUTSTANDING_STATUSES, CONFIRMED_STATUSES, etc. are now imported from
 // src/lib/so-status.ts so Sales and Consignment Orders agree on the
 // definition. Previously each page had its own literal set and they
@@ -373,7 +362,6 @@ export default function SalesPage() {
   // EXPLICIT EMPTY `include=` to drop jobCards → ~72kb, same 6 fields, values
   // byte-identical (declared MinimalPOOut props). Mirrors warehouse.tsx.
   const { data: productionOrdersResp, refresh: refreshProductionOrders } = useCachedJson<{ success?: boolean; data?: { salesOrderId: string; poNo: string; status: string; currentDepartment?: string; progress?: number; quantity?: number }[] }>("/api/production-orders?fields=minimal&include=");
-  const { data: statusChangesResp, refresh: refreshStatusChanges } = useCachedJson<{ success?: boolean; data?: SOStatusChangeEntry[] }>("/api/sales-orders/status-changes");
   // Per-SO delivered quantity (items on a DELIVERED/INVOICED DO), keyed by
   // companySOId. Paired with each SO's own total qty to show partial-delivery
   // progress in the Outstanding column. Best-effort: empty map if it fails.
@@ -434,9 +422,6 @@ export default function SalesPage() {
     }
     return map;
   }, [productionOrdersResp]);
-  // Keep referencing the status-changes envelope so the hook stays subscribed,
-  // even though we don't render from it directly (matches the previous behaviour).
-  useMemo(() => statusChangesResp?.success ? statusChangesResp.data || [] : [], [statusChangesResp]);
   const [selectedRows, setSelectedRows] = useState<SalesOrder[]>([]);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [bulkConverting, setBulkConverting] = useState(false);
@@ -547,7 +532,6 @@ export default function SalesPage() {
     refreshStats();
     refreshCustomers();
     refreshProductionOrders();
-    refreshStatusChanges();
   };
 
   const hasActiveFilters = filterStatus || filterCustomer || filterDateFrom || filterDateTo || filterCategory || filterDDFrom || filterDDTo || filterCompany || lateDrillActive;
@@ -779,8 +763,10 @@ export default function SalesPage() {
         })),
         `SalesOrders-${selectedRows.length}.pdf`,
       );
-    } catch {
-      /* best-effort; button returns to idle on failure */
+    } catch (e) {
+      // One file holds every selected order, so a failure means no file at all.
+      console.error("[sales] bulk PDF failed:", e);
+      toast.error("The PDF was not made. Please try again.");
     } finally {
       setDownloadingPdf(false);
     }
@@ -1078,8 +1064,13 @@ export default function SalesPage() {
       label: "Print / Preview",
       icon: <Printer className="h-3.5 w-3.5" />,
       action: async () => {
-        const { generateSOPdf } = await import("@/lib/generate-so-pdf");
-        await generateSOPdf(row, customers.find(c => c.id === row.customerId) ?? null);
+        try {
+          const { generateSOPdf } = await import("@/lib/generate-so-pdf");
+          await generateSOPdf(row, customers.find(c => c.id === row.customerId) ?? null);
+        } catch (e) {
+          console.error("[sales] PDF failed:", e);
+          toast.error(`${row.companySOId}: the PDF was not made. Please try again.`);
+        }
       },
     },
     {
