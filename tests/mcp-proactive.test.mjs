@@ -21,8 +21,8 @@ import {
   alertsToSend,
   debounceSince,
   summariseDataGaps,
-  buildBriefEmail,
-  buildAlertEmail,
+  buildBriefNotice,
+  buildAlertNotice,
   escapeHtml,
   thresholdsForDisplay,
 } from "../src/api/lib/mcp-proactive.ts";
@@ -242,49 +242,36 @@ const brief = {
   noAccess: ["You don't have access to purchase orders."],
 };
 
-test("buildBriefEmail: sections with counts, top 5 linked, 'and N more', escaped, unsubscribe + settings links", () => {
-  const m = buildBriefEmail({ brief, name: "Lim Ah Kow", date: TODAY, settingsUrl: `${O}/settings/ai-connector`, unsubscribeUrl: `${O}/api/mcp-proactive/unsubscribe?t=abc` });
-  assert.match(m.subject, /^Your Hookka morning brief — 9 items · 2026-11-27$/);
+test("buildBriefNotice: the whole brief in plain words, counts, top 5 and 'and N more'", () => {
+  const m = buildBriefNotice({ brief, date: TODAY });
+  assert.equal(m.title, "Morning brief — 9 items to look at · 2026-11-27");
   assert.equal(m.items, 9);
-  assert.match(m.html, /Good morning, Lim\./);
-  assert.match(m.html, /Sales orders overdue/);
-  assert.match(m.html, /href="https:\/\/erp\.example\/sales\/s1"/);
-  assert.match(m.html, /…and 2 more\./);
-  assert.match(m.html, /Cust &lt;1&gt;/, "names escaped");
-  assert.ok(!m.html.includes("<1>"));
-  assert.ok(!m.html.includes("javascript:"), "non-http links are never rendered");
-  assert.match(m.html, /Counted from the 100 most recent open threads\./);
-  assert.match(m.html, /You don&#39;t have access to purchase orders\./);
-  assert.match(m.html, /href="https:\/\/erp\.example\/api\/mcp-proactive\/unsubscribe\?t=abc"[^>]*>Unsubscribe<\/a>/);
-  assert.match(m.html, /settings\/ai-connector/);
-  assert.ok(!/Monday: data gaps/.test(m.html), "no gaps section unless given");
-  assert.match(m.text, /Sales orders overdue: 7/);
-  assert.match(m.text, /Unsubscribe: https:\/\/erp\.example/);
+  assert.match(m.message, /Sales orders overdue: 7/);
+  assert.match(m.message, /…and 2 more\./);
+  assert.match(m.message, /Counted from the 100 most recent open threads\./);
+  assert.match(m.message, /You don't have access to purchase orders\./);
+  assert.ok(!/<a |<li|https?:\/\//.test(m.message), "plain text, no markup or addresses");
+  assert.ok(!/Monday: data gaps/.test(m.message), "no gaps section unless given");
 });
 
-test("buildBriefEmail: Monday adds the data-gaps section; [Test] marks a test; empty brief says so", () => {
+test("buildBriefNotice: Monday adds the data-gaps section; [Test] marks a test; empty brief says so", () => {
   const gaps = summariseDataGaps({ today: TODAY, origin: O, setupIncomplete: null, costSummary: null, salesOrders: null, workers: { data: [{ id: "w1", empNo: "E1", name: "Ali", status: "ACTIVE" }] }, suppliers: null, bindings: null });
-  const m = buildBriefEmail({ brief, gaps, name: "", date: TODAY, settingsUrl: `${O}/s`, unsubscribeUrl: `${O}/u`, test: true });
-  assert.match(m.subject, /^\[Test\] /);
-  assert.match(m.html, /Monday: data gaps to fill/);
-  assert.match(m.html, /Workers without a department/);
-  assert.match(m.html, /Good morning, there\./);
-  const e = buildBriefEmail({ brief: { sections: {}, itemsNeedingAttention: 0 }, name: "A", date: TODAY, settingsUrl: "", unsubscribeUrl: "" });
-  assert.match(e.subject, /0 items/);
-  assert.match(e.html, /nothing needs a look today/);
-  assert.match(e.html, /your ERP permissions do not cover any of its lists/);
+  const m = buildBriefNotice({ brief, gaps, date: TODAY, test: true });
+  assert.match(m.title, /^\[Test\] /);
+  assert.match(m.message, /Monday: data gaps to fill/);
+  assert.match(m.message, /Workers without a department/);
+  const e = buildBriefNotice({ brief: { sections: {}, itemsNeedingAttention: 0 }, date: TODAY });
+  assert.match(e.title, /nothing needs a look today/);
+  assert.match(e.message, /your ERP permissions do not cover any of its lists/);
 });
 
-test("buildAlertEmail: grouped by kind, capped lines with 'and N more', escaped", () => {
-  const alerts = Array.from({ length: 12 }, (_, i) => ({ key: `prod:${i}`, kind: "prod", title: `Production order P-${i} is late`, detail: "<b>x</b>", link: `${O}/production/${i}` }));
-  const m = buildAlertEmail({ alerts, name: "A", date: TODAY, settingsUrl: `${O}/s`, unsubscribeUrl: `${O}/u` });
-  assert.equal(m.subject, "Hookka alert: 12 new items need attention");
-  assert.match(m.html, /Production orders newly late/);
-  assert.equal((m.html.match(/<li /g) || []).length, PROACTIVE_CONFIG.alerts.maxLinesPerEmail);
-  assert.match(m.html, /…and 2 more\./);
-  assert.ok(!m.html.includes("<b>x</b>"));
-  assert.match(m.html, />Unsubscribe</);
-  assert.equal(escapeHtml(`<a href="x">'&`), "&lt;a href=&quot;x&quot;&gt;&#39;&amp;");
+test("buildAlertNotice: grouped by kind, capped lines with 'and N more'", () => {
+  const alerts = Array.from({ length: 12 }, (_, i) => ({ key: `prod:${i}`, kind: "prod", title: `Production order P-${i} is late`, detail: "x", link: `${O}/production/${i}` }));
+  const m = buildAlertNotice({ alerts });
+  assert.equal(m.title, "Alert: 12 new items need attention");
+  assert.match(m.message, /Production orders newly late: 12/);
+  assert.equal((m.message.match(/  - /g) || []).length, PROACTIVE_CONFIG.alerts.maxLinesPerNotice);
+  assert.match(m.message, /…and 2 more\./);
 });
 
 test("thresholds: one config, shown read-only in words (RM, not sen)", () => {
@@ -316,7 +303,8 @@ test("route: brief = daily_brief via runToolAs with the person's own token; aler
   assert.match(r, /readManyAsPerson\(c, id, token, \[/);
   assert.match(r, /issueTokens\(db\(c\), p\.userId, PROACTIVE_CLIENT_ID\)/);
   assert.match(r, /finally \{\s*await revokeToken\(db\(c\), tok\.tokenId\)/);
-  assert.match(r, /enqueueEmail\(c, \{ to: s\.email/, "the ERP's existing outbox sender");
+  assert.match(r, /addNotice\(db\(c\)/, "a notice in the app");
+  assert.ok(!/enqueueEmail|sendMail/.test(r), "nothing is emailed");
   assert.ok(!/fetch\(\s*["'`]https?:/.test(r), "no direct mail-provider call");
   // logged without the body
   const logs = r.match(/logSend\([^;]+;/g) || [];
