@@ -144,6 +144,7 @@ export function notificationLinkLabel(link: string): string {
   const path = link.split("?")[0];
   if (path === "/production" || path.startsWith("/production/")) return "Open Production Overview";
   if (path === "/announcements") return "Open Announcements";
+  if (path === "/reports/daily") return "Open the report";
   return "Open";
 }
 

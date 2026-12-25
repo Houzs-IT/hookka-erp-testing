@@ -41,7 +41,8 @@
    (`SENDING`); that claim is a **5-minute lease** no other drain can take, which is what stops a
    double delivery. A row stuck in `SENDING` past the lease is taken over. The third failure marks it
    `FAILED`. On success the provider id is written back onto the thread message.
-5. Who runs the drain: the GitHub tick every 5 min (`process-email-outbox.yml`), the eager push after
+5. Who runs the drain: `agent-heartbeat-worker/` every 5 min (`process-email-outbox.yml` on GitHub is
+   the late fallback), the eager push after
    a normal enqueue, and the **traffic clock** below.
 
 The Auto-sent log (`GET /outbox`, `/outbox/:id`) leaves these rows out: they live on their thread.

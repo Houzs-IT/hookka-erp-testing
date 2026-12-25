@@ -19,7 +19,7 @@
 // safe-area insets padded, and the closed panel is `inert`.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { Bell, LogOut, Moon, Search, Sun, X } from "lucide-react";
+import { Bell, KeyRound, LogOut, Moon, Search, Sun, X } from "lucide-react";
 import { M } from "../theme";
 import { visibleModuleGroups, withMenuBadges, withRoleGates, type ModuleGroup } from "../nav";
 import { useMenuBadges } from "../lib/use-menu-badges";
@@ -310,6 +310,12 @@ export function NavDrawer({ open, onClose }: Props) {
           }}
         >
           {query.trim() === "" ? <DrawerThemeToggle /> : null}
+          {query.trim() === "" ? (
+            <button type="button" onClick={() => go("/change-password")} style={{ marginTop: 12, width: "100%", display: "flex", alignItems: "center", gap: 10, minHeight: 48, padding: "0 14px", borderRadius: 16, border: "none", background: M.card, boxShadow: CARD_SHADOW, color: M.raisin, fontFamily: "inherit", fontSize: 14, fontWeight: 700, textAlign: "left", cursor: "pointer" }}>
+              <KeyRound size={18} strokeWidth={1.9} color={M.taupe} aria-hidden="true" />
+              Change password
+            </button>
+          ) : null}
           {/* P13-7: the one way into notifications from any screen (before, only the Dashboard bell). */}
           {/* P13-7: the way into notifications from any screen (before, only the Dashboard bell), drawn by the same row as the modules. */}
           {"notifications".includes(query.trim().toLowerCase()) ? (

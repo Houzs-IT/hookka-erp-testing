@@ -25,13 +25,13 @@ const page = readFileSync("src/pages/settings/Users.tsx", "utf8");
 test("a password given is a real one; no password = a set-password link to the person (owner 2026-12-15)", () => {
   assert.match(users, /const em = normaliseEmail\(email\);\s*if \(!em.ok\) return c.json\(\{ success: false, error: em.error \}, 400\);/);
   assert.match(readFileSync("src/api/lib/user-input.ts", "utf8"), /a valid email is required/);
-  assert.match(users, /password must be at least 6 characters/);
+  assert.match(users, /validatePasswordStrength\(password, newEmail\)/);
   // Without a password nobody chooses it for them: a random one no one knows, and the person is emailed a link.
   assert.match(users, /setPasswordLink \? randomSecret\(\)/);
   assert.match(users, /if \(setPasswordLink\) \{\s*const sent = await sendSetPasswordLink\(/);
   assert.match(users, /INSERT INTO password_reset_tokens \(token, email, expiresAt\)/);
   // The drawer refuses before the round trip too, so the operator is told early.
-  assert.match(drawer, /password\.length >= 6/);
+  assert.match(drawer, /validatePasswordStrength\(password, email\)/);
 });
 
 test("must_change_password defaults ON — opting out has to be explicit", () => {

@@ -18,7 +18,7 @@ import { buildDeliveredAsOf, fgClosingSen } from "../src/lib/fg-closing.ts";
 // replay's per-layer issue costs for a PO did not reconcile to the material
 // actually booked to that PO. Fixed by valuing each batch's undelivered qty at
 // the cascade-maintained fg_batches.unit_cost_sen (per-unit, piece-level) — the
-// same figure backfillFGBatchCost rolls up and every other FG surface uses.
+// same figure postLotCosts (fg-completion.ts) rolls up and every other FG surface uses.
 //
 // THE CORE INVARIANT: a batch of N units (unit_cost_sen = c) with M delivered as
 // of date D yields FG closing = (N − M) × c, NOT N × c.

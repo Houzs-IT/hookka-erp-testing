@@ -282,6 +282,16 @@ jobs:
           echo "export const BUILD_COMMIT = \"${{ github.event.pull_request.head.sha || github.sha }}\";" > src/api/build-stamp.ts
           cat src/api/build-stamp.ts
 
+      # Migrations are applied by hand (migrations-postgres/README.md), so before
+      # a push to main is published the live database is compared with them,
+      # read-only. A missing name that no code creates stops the release.
+      - name: Check the database has what the migrations declare
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        timeout-minutes: 5
+        run: node scripts/check-schema-applied.mjs
+        env:
+          DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
+
       - name: Deploy to Cloudflare Pages (main / branch push)
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         uses: cloudflare/wrangler-action@v4
@@ -397,52 +407,3 @@ jobs:
                 body,
               });
             }
-
-      # ---------------------------------------------------------------------
-      # [LEGACY-RETIRED 2026-04-27] D1 migrations step removed.
-      # ---------------------------------------------------------------------
-      # The runtime data layer is Supabase Postgres (via Hyperdrive); the D1
-      # binding was removed in commit 7059259. The previous step here ran
-      # `wrangler d1 migrations apply hookka-erp-db --remote` against an
-      # instance with zero live traffic, which silently masked the fact
-      # that migrations 0061-0063 never reached prod Supabase.
-      #
-      # Postgres migrations are applied manually for now — the operator
-      # runs locally:
-      #   npm run db:migrate:supabase:dry   # preview pending files
-      #   npm run db:migrate:supabase       # apply to prod (uses _migrations
-      #                                     # tracker table, idempotent)
-      # against the prod DATABASE_URL in .dev.vars. See
-      # migrations-postgres/README.md for the full flow.
-      #
-      # Why not re-add an automated CI step against Supabase?
-      # 1. The Supabase prod DATABASE_URL would need to live as a CI secret.
-      # 2. A failed migration mid-deploy is harder to recover than a
-      #     deliberate operator-run apply.
-      # 3. The new incremental tool is safe to re-run, so the operator can
-      #     simply re-run after fixing a bad SQL file.
-      # If/when this gets automated, wire `npm run db:migrate:supabase`
-      # into a step gated on `github.ref == 'refs/heads/main'` with the
-      # Supabase pooler URL exposed via `secrets.SUPABASE_DATABASE_URL`.
-      - name: Schema migrations (manual reminder)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: |
-          echo "::notice::Postgres migrations are applied manually. Run 'npm run db:migrate:supabase:dry' locally to preview, then 'npm run db:migrate:supabase' against prod DATABASE_URL. See migrations-postgres/README.md."
-
-      # Guard against the "migration file landed but Supabase never got it"
-      # bug we hit with three_pl_vehicles / three_pl_drivers (0063 sat in
-      # migrations-postgres/ for days while the live DB was missing the
-      # tables, so 3PL Save Vehicle silently failed with "relation does
-      # not exist"). Parses every CREATE TABLE in migrations-postgres/*.sql,
-      # diffs against information_schema.tables on Supabase, fails if any
-      # migration-declared table is missing. Runs AFTER deploy so a deploy
-      # is never gated on a schema diff that itself requires the deploy.
-      # Push-to-main only - preview / PR builds skip this step.
-      #
-      # Set DATABASE_URL in repo secrets to the Supabase pooler URL
-      # (port 6543) for this check to run.
-      - name: Verify Postgres schema is in sync
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: node scripts/check-schema-applied.mjs
-        env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}

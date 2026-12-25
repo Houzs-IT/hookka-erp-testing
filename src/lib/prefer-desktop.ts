@@ -13,6 +13,9 @@ export function isPhoneUa(ua: string): boolean {
   return PHONE_UA.test(ua);
 }
 
+/** Pages with no phone screen of their own that a phone may still open. */
+export const PHONE_ALLOWED_PATHS = ["/settings/ai-connector", "/reports/daily"];
+
 /** The desktop shell's gate: phones go to /m unless they chose desktop. */
 export function shouldRedirectToMobile(ua: string, preferDesktop: boolean): boolean {
   return isPhoneUa(ua) && !preferDesktop;

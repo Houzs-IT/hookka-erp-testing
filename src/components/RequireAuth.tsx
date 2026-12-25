@@ -6,7 +6,7 @@
 // so the Login page can redirect back after a successful sign-in.
 // ---------------------------------------------------------------------------
 import { Navigate, useLocation } from "react-router-dom";
-import { isAuthenticated } from "@/lib/auth";
+import { getCurrentUser, isAuthenticated } from "@/lib/auth";
 
 type Props = { children: React.ReactNode };
 
@@ -20,6 +20,9 @@ export default function RequireAuth({ children }: Props) {
         state={{ from: location.pathname + location.search }}
       />
     );
+  }
+  if (getCurrentUser()?.mustChangePassword && location.pathname !== "/change-password") {
+    return <Navigate to="/change-password" replace />;
   }
   return <>{children}</>;
 }

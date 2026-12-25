@@ -52,9 +52,10 @@ test("all four CO cascades ensure the table before their batched write", () => {
       body.includes("ensureCoStatusChangesTable(db)"),
       `${fn} must call ensureCoStatusChangesTable before writing`,
     );
+    // Two of them write through the shared coStatusHistory statement.
     assert.ok(
       body.indexOf("ensureCoStatusChangesTable(db)") <
-        body.indexOf("INSERT INTO co_status_changes"),
+        body.search(/INSERT INTO co_status_changes|coStatusHistory\(/),
       `${fn} must ensure the table BEFORE the INSERT`,
     );
   }

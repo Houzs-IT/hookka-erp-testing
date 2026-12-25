@@ -1,8 +1,8 @@
-// Settings → Email Reports (BUG-36). One card per email report: on/off, when
-// it goes out (daily / weekly / monthly at one or more SGT times), who receives
-// it, and a test send. Backed by GET/PUT /api/reports/settings
-// (kv_config['daily_report_settings']). The 15-minute cron in
-// .github/workflows/daily-reports.yml sends whatever is due.
+// Settings → Report Notices (BUG-36). One card per report: on/off, when the
+// notice goes out (daily / weekly / monthly at one or more SGT times), who gets
+// it in the app (nothing is emailed), and a send-now button. Backed by GET/PUT
+// /api/reports/settings (kv_config['daily_report_settings']). The 15-minute cron
+// in .github/workflows/daily-reports.yml sends whatever is due.
 import { useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -43,7 +43,7 @@ const REPORTS: { kind: Kind; title: string; description: string }[] = [
   {
     kind: "brief",
     title: "Production Morning Brief",
-    description: "Today's plan, overdue totals and yesterday's output in one email.",
+    description: "Today's plan, overdue totals and yesterday's output on one page.",
   },
 ];
 
@@ -116,8 +116,8 @@ export default function EmailReportsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Email Reports"
-        subtitle="Choose when each report goes out and who receives it. Times are Malaysia time; a report goes out within about 15 minutes of its time. Nothing is sent on Sundays or public holidays."
+        title="Report Notices"
+        subtitle="Reports are no longer emailed. Each one arrives as a notice in the app (the bell), with a link to the report. Choose when and who. Times are Malaysia time; a notice goes out within about 15 minutes of its time. Nothing is sent on Sundays or public holidays."
       />
       {loadError && (
         <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
@@ -191,6 +191,10 @@ function ReportCard({
       toast.error(`"${draft.trim()}" is not a valid email address`);
       return;
     }
+    if (users.length > 0 && !users.some((u) => u.email.toLowerCase() === e)) {
+      toast.error("No ERP account uses that email. Only people with an account can get the notice.");
+      return;
+    }
     if (!pics.includes(e)) setPics([...pics, e]);
     setDraft("");
   }
@@ -233,12 +237,12 @@ function ReportCard({
       const j = (await r.json().catch(() => ({}))) as ApiResp;
       if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
       if ((j.failed ?? 0) > 0 || !j.ok) {
-        toast.error(`Sent ${j.sent ?? 0}, failed ${j.failed ?? 0}: ${(j.errors ?? []).join("; ")}`);
+        toast.error(`Sent to ${j.sent ?? 0}. Not reached: ${(j.errors ?? []).join("; ")}`);
       } else {
-        toast.success(`Test sent to ${j.sent} recipient${j.sent === 1 ? "" : "s"}`);
+        toast.success(`Notice sent to ${j.sent} ${j.sent === 1 ? "person" : "people"}`);
       }
     } catch (e) {
-      toast.error(`Test send failed: ${e instanceof Error ? e.message : String(e)}`);
+      toast.error(`Could not send: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setBusy(null);
     }
@@ -410,7 +414,7 @@ function ReportCard({
                     add();
                   }
                 }}
-                placeholder="Add recipient: pick a user or type an email"
+                placeholder="Add a person: pick a user by email"
                 className="min-w-0 flex-1"
               />
               <Button type="button" variant="outline" disabled={!draft.trim()} onClick={add}>
@@ -427,7 +431,7 @@ function ReportCard({
             disabled={busy !== null || pics.length === 0}
             onClick={sendTest}
           >
-            {busy === "test" ? "Sending…" : "Send test now"}
+            {busy === "test" ? "Sending…" : "Send now"}
           </Button>
           <Button type="button" variant="primary" disabled={busy !== null || !dirty} onClick={save}>
             {busy === "save" ? "Saving…" : "Save"}

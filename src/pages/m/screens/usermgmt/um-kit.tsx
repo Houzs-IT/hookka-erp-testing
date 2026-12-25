@@ -42,7 +42,7 @@ export function AccountBadges({ a, me }: { a: Account; me: boolean }) {
   return (
     <>
       <Badge l={roleChip(a.role)} tone="brand" />
-      <Badge l={a.isActive ? "Active" : "Disabled"} tone={a.isActive ? "ok" : "neu"} />
+      <Badge l={a.isActive ? "Active" : "Switched off"} tone={a.isActive ? "ok" : "neu"} />
       {me ? <Badge l="You" tone="info" /> : null}
     </>
   );
@@ -96,7 +96,7 @@ function CardBody({ name, email, badges, meta, lines }: { name: string; email: s
 export function MemberCard({ a, me, current, onOpen }: { a: Account; me: boolean; current: boolean; onOpen: () => void }) {
   const name = nameOf(a);
   return (
-    <CardShell aria={`${name}, ${roleChip(a.role)}, ${a.isActive ? "Active" : "Disabled"}`} current={current} dim={!a.isActive} onOpen={onOpen}>
+    <CardShell aria={`${name}, ${roleChip(a.role)}, ${a.isActive ? "Active" : "Switched off"}`} current={current} dim={!a.isActive} onOpen={onOpen}>
       <Avatar seed={name} />
       <CardBody
         name={name}
@@ -180,7 +180,7 @@ export function Skeleton({ h, r = 16 }: { h: number; r?: number }) {
 
 // ---- form fields ------------------------------------------------------------------
 export function InputField({ l, hint, v, on, ph, type = "text", err }: {
-  l: string; hint?: string; v: string; on: (v: string) => void; ph?: string; type?: "text" | "email"; err?: string;
+  l: string; hint?: string; v: string; on: (v: string) => void; ph?: string; type?: "text" | "email" | "code"; err?: string;
 }) {
   return (
     <label style={{ display: "block" }}>
@@ -191,10 +191,10 @@ export function InputField({ l, hint, v, on, ph, type = "text", err }: {
       <span style={{ display: "flex", alignItems: "center", height: 46, padding: "0 13px", borderRadius: 12, background: U.inp, boxShadow: err ? `0 0 0 1.5px ${U.bad}` : `0 0 0 1px ${U.ln}` }}>
         <input
           className="tpl-in"
-          type={type}
+          type={type === "email" ? "email" : "text"}
           inputMode={type === "email" ? "email" : "text"}
           autoComplete="off"
-          autoCapitalize={type === "email" ? "off" : "words"}
+          autoCapitalize={type === "text" ? "words" : "off"}
           spellCheck={false}
           value={v}
           onChange={(e) => on(e.target.value)}

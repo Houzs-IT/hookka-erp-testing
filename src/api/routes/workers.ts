@@ -21,6 +21,7 @@ import { ensurePayrollTaxColumns } from "../lib/payroll-tax-columns";
 import { effectiveSalarySenForMonth } from "../../lib/labor-engine";
 import { emitAudit } from "../lib/audit";
 import { hashPin } from "../lib/auth-utils";
+import { clearWorkerSignInBlock } from "../lib/rate-limit";
 import { todayYmdMY } from "../../lib/utils";
 import { ensureHrmsColumns, normalizeHrmsEmployeeNo } from "../lib/ensure-hrms-columns";
 
@@ -1160,6 +1161,9 @@ app.post("/:id/set-pin", async (c) => {
     .bind(worker.id)
     .run();
 
+  // The new PIN works at once, even after too many wrong tries.
+  await clearWorkerSignInBlock(c, worker.empNo);
+
   // Audit row — record that the PIN was reset by an admin. The cleartext PIN
   // is intentionally NOT stored on the audit row; only the fact of the reset.
   await emitAudit(c, {
@@ -1244,6 +1248,7 @@ app.post("/bulk-generate-pins", async (c) => {
     await c.var.DB.prepare("DELETE FROM worker_tokens WHERE workerId = ?")
       .bind(t.id)
       .run();
+    await clearWorkerSignInBlock(c, t.empNo);
     generated.push({
       workerId: t.id,
       empNo: t.empNo,

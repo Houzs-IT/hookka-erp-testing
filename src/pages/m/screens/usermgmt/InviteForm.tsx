@@ -39,9 +39,11 @@ export function InviteForm({ accounts, invites, onClose, onSent }: {
     setV((s) => ({ ...s, ...o }));
     setDup(null);
   };
+  const switchedOff = accounts.some((a) => !a.isActive && a.email.toLowerCase() === v.email.trim().toLowerCase());
   const emailErr =
     (tried && errs.email) ||
-    (dup === "user" ? "An account with this email already exists." : dup === "invite" ? "There's already a pending invite for this email." : "");
+    (dup === "user" && switchedOff ? "This person already has a switched-off account. Open it under Members and switch it on." :
+      dup === "user" ? "An account with this email already exists." : dup === "invite" ? "There's already a pending invite for this email." : "");
 
   const cancel = () => {
     if (busy) return;
@@ -55,7 +57,7 @@ export function InviteForm({ accounts, invites, onClose, onSent }: {
       setTried(true);
       return;
     }
-    const d = duplicateOf(v.email, accounts, invites);
+    const d = duplicateOf(v.email, accounts, invites, Date.now());
     if (d) {
       setDup(d);
       return;

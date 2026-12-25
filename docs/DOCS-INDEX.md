@@ -18,6 +18,7 @@ This file organizes key documentation so implementation and operations are easy 
 - `README.md` — project overview, local run commands, module map.
 - `docs/SETUP.md` — development environment setup and troubleshooting.
 - `docs/ARCHITECTURE.md` — current system architecture and extension points.
+- `docs/runbooks/GOING-BACK.md` — **a release is bad**: which version is live, how to put the previous one back, what that does not undo.
 - `docs/archive/` — retired one-off docs (audits, handoffs, dated readouts); kept for history, out of the hot path.
 
 

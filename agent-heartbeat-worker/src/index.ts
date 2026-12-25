@@ -27,16 +27,27 @@
 //
 // WHAT IT DOES
 //   On each scheduled() tick: POST HEARTBEAT_URL with the x-cron-secret header
-//   (constant-time-compared server-side against the ERP's CRON_SECRET). That's
-//   it — all the intelligence lives in the endpoint. A non-200 is logged and
-//   rethrown so the failure shows in `wrangler tail` / the CF dashboard.
+//   (constant-time-compared server-side against the ERP's CRON_SECRET), warm the
+//   lists, and on the 5-minute tick start the timed jobs that are due
+//   (jobs.ts). All the intelligence lives in the endpoints. A non-200 is logged
+//   and rethrown so the failure shows in `wrangler tail` / the CF dashboard.
 // ---------------------------------------------------------------------------
+
+import { jobsDueAt, type Job } from "./jobs";
+
+// The quality checks can take minutes; a scheduled run may last 15.
+const JOB_TIMEOUT_MS = 10 * 60_000;
 
 interface Env {
   // Shared secret presented to the ERP as `x-cron-secret`. MUST equal the ERP's
   // CRON_SECRET (>= 16 chars). Secret — set via `wrangler secret put CRON_SECRET`,
   // never in wrangler.toml.
   CRON_SECRET: string;
+  // Sent as `x-push-secret` for the clock reminder. MUST equal the ERP's
+  // PUSH_CRON_SECRET. Without it the reminder is skipped.
+  PUSH_CRON_SECRET?: string;
+  // Where the timed jobs go (default https://erp.hookka.com).
+  ERP_URL?: string;
   // The ERP heartbeat endpoint. Plain var (not a secret) so it travels with the
   // deploy: https://erp.hookka.com/api/internal/agents/heartbeat
   HEARTBEAT_URL: string;
@@ -113,6 +124,50 @@ async function warmLists(env: Env): Promise<void> {
   console.log(`[hookka-agent-heartbeat] warm-lists ${res.status} ${body}`.trim());
 }
 
+// ---------------------------------------------------------------------------
+// Timed jobs (jobs.ts). GitHub's schedules start them hours late; its workflows
+// stay as a fallback, except the clock reminder, which only runs from here.
+// ---------------------------------------------------------------------------
+async function runJob(env: Env, job: Job): Promise<void> {
+  const secret = job.secret === "push" ? env.PUSH_CRON_SECRET : env.CRON_SECRET;
+  if (!secret || secret.length < 16) {
+    if (job.secret === "push") {
+      console.warn(`[hookka-agent-heartbeat] ${job.name} skipped: PUSH_CRON_SECRET is not set on this worker`);
+      return;
+    }
+    throw new Error(`${job.name}: CRON_SECRET unset or too short`);
+  }
+  const base = (env.ERP_URL || "https://erp.hookka.com").replace(/\/+$/, "");
+  const res = await fetch(base + job.path, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      [job.secret === "push" ? "x-push-secret" : "x-cron-secret"]: secret,
+    },
+    body: job.body,
+    signal: AbortSignal.timeout(JOB_TIMEOUT_MS),
+  });
+  await res.text().catch(() => "");
+  if (!res.ok) throw new Error(`${job.name}: ${res.status} ${res.statusText}`.trim());
+  console.log(`[hookka-agent-heartbeat] ${job.name} ${res.status}`);
+}
+
+// All jobs are started; one failing does not stop the others. Rejects when any
+// failed, so the tick shows as failed.
+async function runJobs(env: Env, due: Job[]): Promise<void> {
+  const results = await Promise.allSettled(due.map((job) => runJob(env, job)));
+  const failed: string[] = [];
+  results.forEach((r, i) => {
+    if (r.status === "fulfilled") return;
+    const reason = r.reason instanceof Error ? r.reason.message : String(r.reason);
+    // fetch's own errors (time limit, network) do not name the job.
+    const line = reason.startsWith(due[i].name) ? reason : `${due[i].name}: ${reason}`;
+    console.error(`[hookka-agent-heartbeat] failed: ${line}`);
+    failed.push(line);
+  });
+  if (failed.length) throw new Error(`timed jobs failed: ${failed.join("; ")}`);
+}
+
 export default {
   // Cloudflare invokes this on every cron tick declared in wrangler.toml.
   // Two schedules are declared; `controller.cron` says which one fired.
@@ -122,6 +177,9 @@ export default {
     // more often just because warming needs to be frequent.
     ctx.waitUntil(warmLists(env));
     if (controller.cron !== "*/5 * * * *") ctx.waitUntil(beat(env));
+    // Only the 5-minute cron runs the table: both crons fire at :00 and :30.
+    // The time is the slot's, not the clock's, so a late start loses nothing.
+    else ctx.waitUntil(runJobs(env, jobsDueAt(new Date(controller.scheduledTime))));
   },
 
   // Optional manual trigger: `curl https://<worker-url>/` (or the dashboard's

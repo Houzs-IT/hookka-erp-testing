@@ -41,7 +41,7 @@ const DONE = new Set(["COMPLETED", "TRANSFERRED"]);
 
 // ---- In-memory DB stub -----------------------------------------------------
 // Backs wip_items (code → qty) and wip_cascade_log (append-only ticket list),
-// plus the two read-only lookups the FAB_SEW merge path makes. DDL from the
+// plus the read-only lookup the FAB_SEW merge path makes. DDL from the
 // self-apply is accepted as a no-op. Not a SQL engine — a dispatch table over
 // the exact statements `applyWipInventoryChange` issues.
 function makeDb(jobCards = []) {
@@ -61,44 +61,6 @@ function makeDb(jobCards = []) {
         return obj;
       },
       async first() {
-        if (/SELECT baseModel FROM bom_templates/i.test(s)) return null;
-        // The FC lookups project only the columns the statement asks for, so
-        // a cascade that stops SELECTing wipQty really does lose the number
-        // and falls back to 1 — which is the C bug, and makes those tests
-        // fail rather than quietly still passing.
-        const project = (hit) => {
-          if (!hit) return null;
-          const row = { wipLabel: hit.wipLabel };
-          if (/\bwipQty\b/i.test(s)) row.wipQty = hit.wipQty ?? null;
-          return row;
-        };
-        if (/SELECT wipLabel(?:, wipQty)? FROM job_cards WHERE wipKey = \?/i.test(s)) {
-          return project(
-            jobCards.find(
-              (j) => j.wipKey === b[0] && j.departmentCode === "FAB_CUT",
-            ),
-          );
-        }
-        if (
-          /SELECT wipLabel(?:, wipQty)? FROM job_cards WHERE productionOrderId = \?/i.test(s)
-        ) {
-          return project(
-            jobCards.find(
-              (j) =>
-                j.productionOrderId === b[0] && j.departmentCode === "FAB_CUT",
-            ),
-          );
-        }
-        if (/SELECT COUNT\(\*\) AS n FROM job_cards/i.test(s)) {
-          const n = jobCards.filter(
-            (j) =>
-              j.id !== b[0] &&
-              j.productionOrderId === b[1] &&
-              j.departmentCode === "FAB_SEW" &&
-              DONE.has(j.status),
-          ).length;
-          return { n };
-        }
         return null;
       },
       async all() {
@@ -106,6 +68,17 @@ function makeDb(jobCards = []) {
         if (/^INSERT INTO wip_cascade_log/i.test(s)) {
           const { meta } = await obj.run();
           return { results: meta.changes > 0 ? [{ jcId: b[1] }] : [] };
+        }
+        if (/FROM job_cards jc JOIN production_orders po/i.test(s)) {
+          // Only the columns the statement asks for: a cascade that stops
+          // SELECTing wipQty really does lose the number and falls back to 1
+          // (the C bug), and these tests fail rather than quietly still pass.
+          const asksQty = /\bjc\.wipQty\b/.test(s);
+          const results = jobCards
+            .filter((j) => j.departmentCode === "FAB_CUT" || (j.departmentCode === "FAB_SEW" && DONE.has(j.status)))
+            .filter((j) => b.includes(j.wipKey) || b.includes(j.productionOrderId))
+            .map(({ wipQty, ...card }) => (asksQty ? { ...card, wipQty } : card));
+          return { results };
         }
         return { results: [] };
       },

@@ -67,6 +67,8 @@ function fakeDb({ tables = {} } = {}) {
       return stmt;
     },
     async batch(stmts) {
+      // A batch of reads only is a fresh read (freshAll), not a write.
+      if (stmts.every((s) => /^SELECT/.test(s.sql))) return Promise.all(stmts.map((s) => s.all()));
       db.batched.push(stmts);
       for (const s of stmts) written.push({ sql: s.sql, args: s.args ?? [] });
       return stmts.map(() => ({ success: true }));
@@ -177,14 +179,12 @@ test("producing a piece writes exactly one IN event naming its production order"
   let unitsExist = false;
   const db = fakeDb({
     tables: {
-      first: [
-        [/FROM production_orders WHERE id = \?/, () => po],
-        [/FROM products WHERE id = \?/, () => ({ id: "prod-21", code: "1013-(Q)", pieces: null, category: "SOFA", sizeCode: "Q" })],
-        [/FROM sales_orders WHERE id = \?/, () => ({ id: "so-1", customerId: "cust-1", hubName: "Houzs KL" })],
-      ],
       all: [
+        [/FROM production_orders po .* WHERE po\.id IN \(\?\)/, () => [
+          { ...po, orderHub: "Houzs KL", parentCustomerId: "cust-1", hasUnits: unitsExist, hasLot: false },
+        ]],
+        [/FROM products WHERE id IN \(\?\)/, () => [{ id: "prod-21", code: "1013-(Q)", pieces: null, category: "SOFA", sizeCode: "Q" }]],
         [/FROM fg_units WHERE poId = \?/, () => (unitsExist ? [{ id: "fgu-pord-so-abc-01-1-1" }] : [])],
-        [/FROM delivery_hubs WHERE customerId = \?/, () => []],
       ],
     },
   });

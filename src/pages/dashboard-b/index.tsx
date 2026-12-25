@@ -1464,7 +1464,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
 
       {/* The Morning Brief · CNC Queue card was removed on 2026-08-05 at the
           owner's instruction ("CNCQ remove 掉"). The brief itself still exists
-          and is still emailed at 07:00 MYT — `/api/reports/brief` is unchanged
+          and still raises a notice at 07:00 MYT — `/api/reports/brief` is unchanged
           — it is the dashboard TILE that is gone. Its headline was a queue in
           CNC minutes with drift pills reading "BEDFRAME speed +466%", which is
           not a number anyone could act on from here. */}

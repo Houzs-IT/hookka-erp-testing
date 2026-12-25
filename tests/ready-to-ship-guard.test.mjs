@@ -19,8 +19,8 @@ test("every production-completion cascade uses the guard (SO and CO, both paths)
   // UPDATE, must not come back.
   // (`… !== "READY_TO_SHIP") return;` is the legitimate rollback guard.)
   assert.equal(/(so|co)\.status !== "READY_TO_SHIP"\) \{/.test(src), false);
-  const guarded = src.match(/SET status = 'READY_TO_SHIP', updated_at = \? WHERE id = \? AND \$\{READY_TO_SHIP_FROM_SQL\}/g) ?? [];
-  assert.equal(guarded.length, 4);
+  const guarded = src.match(/SET status = 'READY_TO_SHIP', updated_at = \? WHERE id (?:= \?|IN \(\$\{marks\(ready\)\}\)) AND \$\{READY_TO_SHIP_FROM_SQL\}/g) ?? [];
+  assert.equal(guarded.length, 3, "SO and CO on completion, and the Upholstery check both share");
 });
 
 test("dispatch ships an SO still in production", () => {

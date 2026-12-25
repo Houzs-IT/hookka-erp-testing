@@ -1,5 +1,8 @@
 # Hookka ERP — AI Agent 总蓝图（Master Blueprint）
 
+> **Last verified: 2026-12-25** — only the two lines on who starts timed jobs, against
+> `agent-heartbeat-worker/src/jobs.ts`. Nothing else re-checked.
+>
 > **Last verified: 2026-08-13** against `src/api/lib/cs-agent.ts`,
 > `src/api/lib/procurement-agent.ts`, `src/api/lib/delivery-agent.ts`,
 > `src/api/lib/agent-scheduler.ts`, `src/api/lib/agent-brain.ts`,
@@ -33,7 +36,7 @@ Owner + Fable 5 定稿于 2026-07-12。这是全公司 Agent 化的执行大纲�
 | 组件 | 状态 | 说明 |
 |---|---|---|
 | LLM 大脑 | ✅ 已接 | Claude API（assistant.ts + anthropic-client.ts），**69 个工具**（实数，`assistant-tools.ts:6692` 的 `TOOLS` 数组）+ 多轮循环。**其中 6 个不是只读**：`agentControlTool`（`:6368`，调 `setAgentControl` `:6418`、全局 kill switch `:6431`、run_now）、`teachAgentTool`（`:6495`，写入常驻规则）、`setCapacityTool`（`:6583`，钉部门产能）、以及 `generateCsv/Excel/PdfTool`。*（原文写“66 个只读工具”，两半都不对 — 2026-08-14 逐项数过。）* |
-| 定时运行器 | ✅ 已有 | GH Actions cron 模式（mail-sync / production-brief 先例） |
+| 定时运行器 | ✅ 已有 | 准时的定时任务由 Cloudflare Cron Worker `agent-heartbeat-worker/` 触发（任务表 `src/jobs.ts`）；GitHub Actions cron 只作兜底（常常晚几个小时） |
 | 提案-审批框架 | 🔄 P2 已建原型 | schedule_proposals 模式：Agent 出提案 → 人一键批准 → 写入 + 快照留痕。**要泛化成通用 proposals 框架**供全部 Agent 用 |
 | 通知层 | 🔄 邮件已通 | Brevo 邮件（晨报）；WhatsApp Business API 待开（utility ≈ RM0.056/条，Meta 商业账号验证后接） |
 | 学习环模式 | 🔄 骨架已有 | 漂移检查（配置 vs 实际）→ AI 归因 → 调参提案 → 批准生效（kv 配置在线改） |
@@ -251,6 +254,8 @@ PL-first+hub 完整性已上线、Dispatch/Delivered 客户通知邮件已上线
   per-family Pause、全局 kill switch、硬上限（≤6 次/天、≥1h 间隔）。阈值在
   kv_config['agent_schedule']（有界可调）。07:00 报告 cron + 07:30 delivery
   cron 保留为"准点档"，心跳看见已跑会自动让路，同时充当它们挂掉时的兜底。
+  *（2026-12-25：报告的准点触发改由 `agent-heartbeat-worker/src/jobs.ts`，
+  GitHub 的 cron 只作兜底。）*
 - **共用大脑** `lib/agent-brain.ts`: 全部 Agent 共用一个 Claude 调用器
   （best-effort、token 计量进 Console）。production-brief 已重构复用。
 - **Delivery 进化**: ① cron/run 接入 isAgentPaused + recordAgentRun（暂停闸

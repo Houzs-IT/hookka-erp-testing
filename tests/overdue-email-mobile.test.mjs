@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// overdue-email-mobile.test.mjs: the emailed Overdue Report must read on a
+// overdue-email-mobile.test.mjs: the Overdue Report page must read on a
 // phone (BUG-2026-09-29-221, BUG-36 follow-up).
 //
 // It was a 10-column A4 table with no viewport tag and no small-screen rules,
@@ -24,7 +24,7 @@ const data = {
 };
 
 test("overdue report has a phone layout that print does not use", () => {
-  const html = renderOverdueHtml(data, { email: true });
+  const html = renderOverdueHtml(data);
   assert.match(html, /<meta name="viewport" content="width=device-width/);
   assert.match(html, /@media screen and \(max-width: 900px\)/);
   assert.doesNotMatch(html, /@media print[^{]*\{[^}]*m-inline/);
@@ -35,9 +35,4 @@ test("status reads as words, so the column wraps instead of clipping", () => {
   const html = renderOverdueHtml(data);
   assert.match(html, />IN PRODUCTION</);
   assert.doesNotMatch(html, />IN_PRODUCTION</);
-});
-
-test("the email has no print button; the in-app page keeps it", () => {
-  assert.doesNotMatch(renderOverdueHtml(data, { email: true }), /window\.print\(\)/);
-  assert.match(renderOverdueHtml(data), /window\.print\(\)/);
 });
