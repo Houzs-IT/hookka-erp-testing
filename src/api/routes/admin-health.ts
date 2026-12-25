@@ -251,7 +251,8 @@ function rangeWindow(range: Range): {
 async function liveKpis(
   accountId: string,
   token: string,
-  range: Range = "24h",
+  range: Range,
+  only: string,
 ): Promise<Kpis> {
   const DATASET = "hookka_erp_metrics";
   const { WINDOW, BUCKETS, BUCKET_SQL, MS_PER_BUCKET } = rangeWindow(range);
@@ -270,7 +271,7 @@ async function liveKpis(
   const sqlPct = `
     SELECT double1
     FROM ${DATASET}
-    WHERE blob1 = 'req' AND timestamp > NOW() - ${WINDOW}
+    WHERE blob1 = 'req' AND ${only} AND timestamp > NOW() - ${WINDOW}
   `;
 
   // Request-count sparkline. Bucket width = 1 hour for 24h range,
@@ -280,7 +281,7 @@ async function liveKpis(
       toStartOfInterval(timestamp, ${BUCKET_SQL}) AS bucket,
       count()                                     AS n
     FROM ${DATASET}
-    WHERE blob1 = 'req' AND timestamp > NOW() - ${WINDOW}
+    WHERE blob1 = 'req' AND ${only} AND timestamp > NOW() - ${WINDOW}
     GROUP BY bucket
     ORDER BY bucket ASC
   `;
@@ -419,6 +420,9 @@ app.get("/kpis-diag", async (c) => {
     smoke: "SELECT count() AS n FROM hookka_erp_metrics WHERE timestamp > NOW() - INTERVAL '1' DAY",
     pct_full: `SELECT double1 FROM hookka_erp_metrics WHERE blob1 = 'req' AND timestamp > NOW() - INTERVAL '1' DAY`,
     spark_bucket: `SELECT toStartOfInterval(timestamp, INTERVAL '1' HOUR) AS bucket, count() AS n FROM hookka_erp_metrics WHERE blob1 = 'req' AND timestamp > NOW() - INTERVAL '1' DAY GROUP BY bucket ORDER BY bucket ASC`,
+    // Points from before the site label must still count as production.
+    fe_perf_all: "SELECT count() AS n FROM hookka_erp_metrics WHERE blob1 = 'fe_perf' AND timestamp > NOW() - INTERVAL '7' DAY",
+    fe_perf_production: `SELECT count() AS n FROM hookka_erp_metrics WHERE blob1 = 'fe_perf' AND ${siteClause("production")} AND timestamp > NOW() - INTERVAL '7' DAY`,
   };
   const liveCalls: Record<string, unknown> = {};
   if (env.CF_ACCOUNT_ID && env.AE_QUERY_TOKEN) {
@@ -475,7 +479,7 @@ app.get("/kpis", async (c) => {
 
   try {
     const range = parseRange(c.req.query("range"));
-    const data = await liveKpis(env.CF_ACCOUNT_ID, env.AE_QUERY_TOKEN, range);
+    const data = await liveKpis(env.CF_ACCOUNT_ID, env.AE_QUERY_TOKEN, range, siteOf(c));
     return c.json({ success: true, data });
   } catch (err) {
     // Any error path — bad token, AE temporarily down, SQL syntax we
@@ -511,6 +515,15 @@ app.get("/kpis", async (c) => {
 // AE config is missing or any query throws — caller decides whether
 // to return an empty list or surface an error to the FE.
 // ---------------------------------------------------------------------------
+/**
+ * Keep one site's points. Points from before the label carry none: they count
+ * as production, as every panel read them until now.
+ */
+export function siteClause(site: "production" | "staging"): string {
+  return site === "staging" ? "blob7 = 'staging'" : "blob7 != 'staging'";
+}
+const siteOf = (c: { req: { url: string } }) => siteClause(isPreviewHostname(c.req.url) ? "staging" : "production");
+
 async function withAe<T>(
   c: { env: unknown },
   fn: (accountId: string, token: string) => Promise<T>,
@@ -540,13 +553,14 @@ async function withAe<T>(
 // fetch to top-traffic routes so we don't pull half the dataset for
 // rare endpoints.
 app.get("/by-endpoint", async (c) => {
+  const only = siteOf(c);
   const { WINDOW } = rangeWindow(parseRange(c.req.query("range")));
   const data = await withAe(c, async (accountId, token) => {
     // First pass: count hits per route to rank traffic.
     const sqlHits = `
       SELECT blob2 AS route, count() AS n
       FROM hookka_erp_metrics
-      WHERE blob1 = 'req' AND timestamp > NOW() - ${WINDOW}
+      WHERE blob1 = 'req' AND ${only} AND timestamp > NOW() - ${WINDOW}
       GROUP BY route
       ORDER BY n DESC
       LIMIT 20
@@ -568,7 +582,7 @@ app.get("/by-endpoint", async (c) => {
     const sqlSamples = `
       SELECT blob2 AS route, double1 AS dur, double2 AS dbDur
       FROM hookka_erp_metrics
-      WHERE blob1 = 'req'
+      WHERE blob1 = 'req' AND ${only}
         AND timestamp > NOW() - ${WINDOW}
         AND blob2 IN (${routeFilter})
     `;
@@ -623,6 +637,7 @@ app.get("/by-endpoint", async (c) => {
 // View 2 — Error rate by endpoint (24h). 4xx + 5xx counts per route
 // so the operator sees which endpoint is throwing.
 app.get("/errors-by-endpoint", async (c) => {
+  const only = siteOf(c);
   const { WINDOW } = rangeWindow(parseRange(c.req.query("range")));
   const data = await withAe(c, async (accountId, token) => {
     // Pull route + status + the most-recent occurrence. We bucket 4xx / 5xx
@@ -634,7 +649,7 @@ app.get("/errors-by-endpoint", async (c) => {
     const sql = `
       SELECT blob2 AS route, blob3 AS status, count() AS n, MAX(timestamp) AS lastTs
       FROM hookka_erp_metrics
-      WHERE blob1 = 'req'
+      WHERE blob1 = 'req' AND ${only}
         AND timestamp > NOW() - ${WINDOW}
         AND (blob3 LIKE '4%' OR blob3 LIKE '5%')
       GROUP BY route, status
@@ -692,6 +707,7 @@ app.get("/errors-by-endpoint", async (c) => {
 // Use this overlaid with deploy times to correlate "spike at 14:00"
 // with "deploy at 13:55 = regression".
 app.get("/errors-hourly", async (c) => {
+  const only = siteOf(c);
   const { WINDOW, BUCKETS, BUCKET_SQL, MS_PER_BUCKET } = rangeWindow(
     parseRange(c.req.query("range")),
   );
@@ -702,7 +718,7 @@ app.get("/errors-hourly", async (c) => {
         blob3                                        AS status,
         count()                                      AS n
       FROM hookka_erp_metrics
-      WHERE blob1 = 'req'
+      WHERE blob1 = 'req' AND ${only}
         AND timestamp > NOW() - ${WINDOW}
         AND (blob3 LIKE '4%' OR blob3 LIKE '5%')
       GROUP BY bucket, status
@@ -750,11 +766,12 @@ async function statusBreakdownRows(
   accountId: string,
   token: string,
   WINDOW: string,
+  only: string,
 ): Promise<Array<{ status: string; count: number }>> {
   const sql = `
       SELECT blob3 AS status, count() AS n
       FROM hookka_erp_metrics
-      WHERE blob1 = 'req'
+      WHERE blob1 = 'req' AND ${only}
         AND timestamp > NOW() - ${WINDOW}
         AND (blob3 LIKE '4%' OR blob3 LIKE '5%')
       GROUP BY status
@@ -773,7 +790,7 @@ async function statusBreakdownRows(
 app.get("/status-breakdown", async (c) => {
   const { WINDOW } = rangeWindow(parseRange(c.req.query("range")));
   const data = await withAe(c, (accountId, token) =>
-    statusBreakdownRows(accountId, token, WINDOW),
+    statusBreakdownRows(accountId, token, WINDOW, siteOf(c)),
   );
   return c.json({ success: true, data: data ?? [] });
 });
@@ -786,6 +803,7 @@ app.get("/status-breakdown", async (c) => {
 // representative trace ID per error so they can `wrangler tail
 // | grep <trace>` for the full stack.
 app.get("/error-messages", async (c) => {
+  const only = siteOf(c);
   const { WINDOW } = rangeWindow(parseRange(c.req.query("range")));
   const data = await withAe(c, async (accountId, token) => {
     const sql = `
@@ -795,7 +813,7 @@ app.get("/error-messages", async (c) => {
              blob4 AS trace,
              count() AS n
       FROM hookka_erp_metrics
-      WHERE blob1 = 'req'
+      WHERE blob1 = 'req' AND ${only}
         AND timestamp > NOW() - ${WINDOW}
         AND blob3 LIKE '5%'
       GROUP BY route, status, errMsg, trace
@@ -839,6 +857,7 @@ app.get("/error-messages", async (c) => {
 // Works for ~50K rows total comfortably. Beyond that we'd switch to a
 // pre-aggregated table.
 app.get("/daily-trend", async (c) => {
+  const only = siteOf(c);
   const { WINDOW, BUCKETS, BUCKET_SQL, MS_PER_BUCKET } = rangeWindow(
     parseRange(c.req.query("range")),
   );
@@ -848,7 +867,7 @@ app.get("/daily-trend", async (c) => {
              double1                                      AS dur,
              blob3                                        AS status
       FROM hookka_erp_metrics
-      WHERE blob1 = 'req' AND timestamp > NOW() - ${WINDOW}
+      WHERE blob1 = 'req' AND ${only} AND timestamp > NOW() - ${WINDOW}
     `;
     const resp = await runAeSql(accountId, token, sql);
     // Group by bucket → percentiles + 5xx count in JS.
@@ -1155,6 +1174,7 @@ app.get("/github-runs", async (c) => {
 // into the source file to add an index / refactor the query / wrap in a
 // snapshot. Sorted by P95 desc so the worst offenders surface first.
 app.get("/slow-sql", async (c) => {
+  const only = siteOf(c);
   const { WINDOW } = rangeWindow(parseRange(c.req.query("range")));
   const data = await withAe(c, async (accountId, token) => {
     const sql = `
@@ -1164,7 +1184,7 @@ app.get("/slow-sql", async (c) => {
              double1 AS dur,
              double2 AS rowsRead
       FROM hookka_erp_metrics
-      WHERE blob1 = 'slow_sql'
+      WHERE blob1 = 'slow_sql' AND ${only}
         AND timestamp > NOW() - ${WINDOW}
       LIMIT 5000
     `;
@@ -1262,13 +1282,14 @@ app.get("/egress", async (c) => {
 });
 
 app.get("/long-tasks", async (c) => {
+  const only = siteOf(c);
   const { WINDOW } = rangeWindow(parseRange(c.req.query("range")));
   const data = await withAe(c, async (accountId, token) => {
     const sql = `
       SELECT blob2 AS route, blob3 AS status, blob4 AS trace,
              double1 AS dur, double2 AS dbDur, timestamp
       FROM hookka_erp_metrics
-      WHERE blob1 = 'req'
+      WHERE blob1 = 'req' AND ${only}
         AND timestamp > NOW() - ${WINDOW}
         AND double1 >= 200
       ORDER BY double1 DESC
@@ -1626,6 +1647,7 @@ async function feErrorRows(
   accountId: string,
   token: string,
   WINDOW: string,
+  only: string,
 ): Promise<Array<{ route: string; msg: string; stack: string; n: number }>> {
   const sql = `
     SELECT blob2 AS route,
@@ -1633,7 +1655,7 @@ async function feErrorRows(
            blob4 AS stack,
            count() AS n
     FROM hookka_erp_metrics
-    WHERE blob1 = 'fe_error'
+    WHERE blob1 = 'fe_error' AND ${only}
       AND timestamp > NOW() - ${WINDOW}
     GROUP BY route, msg, stack
     ORDER BY n DESC
@@ -1668,7 +1690,7 @@ async function feErrorRows(
 app.get("/fe-errors", async (c) => {
   const { WINDOW } = rangeWindow(parseRange(c.req.query("range")));
   const data = await withAe(c, (accountId, token) =>
-    feErrorRows(accountId, token, WINDOW),
+    feErrorRows(accountId, token, WINDOW, siteOf(c)),
   );
   return c.json({ success: true, data: data ?? [] });
 });
@@ -1678,6 +1700,7 @@ app.get("/fe-errors", async (c) => {
 // freezes the UI for nearly half a second. Same workaround as backend
 // percentiles: pull raw values, compute in JS.
 app.get("/fe-perf", async (c) => {
+  const only = siteOf(c);
   const { WINDOW } = rangeWindow(parseRange(c.req.query("range")));
   const data = await withAe(c, async (accountId, token) => {
     const sql = `
@@ -1685,7 +1708,7 @@ app.get("/fe-perf", async (c) => {
              blob3 AS metric,
              double1 AS value
       FROM hookka_erp_metrics
-      WHERE blob1 = 'fe_perf'
+      WHERE blob1 = 'fe_perf' AND ${only}
         AND timestamp > NOW() - ${WINDOW}
       LIMIT 50000
     `;
@@ -1746,6 +1769,7 @@ app.get("/fe-perf", async (c) => {
 //   blob6=status (string; "0" = aborted/timeout), double1=duration_ms
 // ---------------------------------------------------------------------------
 app.get("/fe-api", async (c) => {
+  const only = siteOf(c);
   const { WINDOW } = rangeWindow(parseRange(c.req.query("range")));
   const data = await withAe(c, async (accountId, token) => {
     const sql = `
@@ -1756,7 +1780,7 @@ app.get("/fe-api", async (c) => {
              blob5 AS userId,
              double1 AS value
       FROM hookka_erp_metrics
-      WHERE blob1 = 'fe_api'
+      WHERE blob1 = 'fe_api' AND ${only}
         AND timestamp > NOW() - ${WINDOW}
       LIMIT 50000
     `;
@@ -1834,6 +1858,7 @@ app.get("/fe-api", async (c) => {
 //   blob1="fe_stuck", blob2=route, blob5=userId, double1=ms_elapsed
 // ---------------------------------------------------------------------------
 app.get("/fe-stuck", async (c) => {
+  const only = siteOf(c);
   const { WINDOW } = rangeWindow(parseRange(c.req.query("range")));
   const data = await withAe(c, async (accountId, token) => {
     const sql = `
@@ -1842,7 +1867,7 @@ app.get("/fe-stuck", async (c) => {
              count() AS n,
              max(double1) AS maxMs
       FROM hookka_erp_metrics
-      WHERE blob1 = 'fe_stuck'
+      WHERE blob1 = 'fe_stuck' AND ${only}
         AND timestamp > NOW() - ${WINDOW}
       GROUP BY route, userId
       ORDER BY n DESC
@@ -2053,6 +2078,7 @@ app.get("/db-indexes", async (c) => {
 // exhaustion or queueing — and no amount of query tuning will move it.
 // ---------------------------------------------------------------------------
 app.get("/db-connect", async (c) => {
+  const only = siteOf(c);
   const { WINDOW } = rangeWindow(parseRange(c.req.query("range")));
   const data = await withAe(c, async (accountId, token) => {
     const sql = `
@@ -2061,7 +2087,7 @@ app.get("/db-connect", async (c) => {
              double3 AS dbCount,
              double4 AS firstMs
       FROM hookka_erp_metrics
-      WHERE blob1 = 'req'
+      WHERE blob1 = 'req' AND ${only}
         AND timestamp > NOW() - ${WINDOW}
         AND double3 > 0
       LIMIT 10000
@@ -2419,9 +2445,9 @@ export async function measureHealthBanner(env: unknown): Promise<
   try {
     const { WINDOW } = rangeWindow("24h");
     const [kpis, statuses, feErrors] = await Promise.all([
-      liveKpis(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN, "24h"),
-      statusBreakdownRows(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN, WINDOW),
-      feErrorRows(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN, WINDOW),
+      liveKpis(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN, "24h", siteClause("production")),
+      statusBreakdownRows(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN, WINDOW, siteClause("production")),
+      feErrorRows(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN, WINDOW, siteClause("production")),
     ]);
     if (kpis._mock) return { live: false, reason: "metrics are mock" };
     // C2-11: each outside key checked with a harmless read (cached 10 min).

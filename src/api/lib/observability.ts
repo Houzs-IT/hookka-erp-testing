@@ -159,6 +159,8 @@ export type DbTimer = {
    * upstream of SQL entirely.
    */
   firstMs: number;
+  /** Which site this request is on; goes on the slow_sql point. */
+  site?: string;
 };
 
 // Hono middleware — times every request. Emits a [req] line for every call,
@@ -178,10 +180,10 @@ export async function timingMiddleware(c: Context, next: Next): Promise<void> {
   // Per-request DB-time aggregator. The DB-injection middleware (worker.ts)
   // grabs this with c.get("dbTimer") and threads it into instrumentD1 so
   // every .all/.first/.run/.raw/.batch credits its duration here.
-  const dbTimer: DbTimer = { total: 0, count: 0, issued: 0, firstMs: 0 };
-  c.set("dbTimer", dbTimer);
   // One dataset holds both sites, so every point says which one wrote it.
   const site = isPreviewHostname(c.req.url) ? "staging" : "production";
+  const dbTimer: DbTimer = { total: 0, count: 0, issued: 0, firstMs: 0, site };
+  c.set("dbTimer", dbTimer);
   const route = new URL(c.req.url).pathname;
   const egress = new EgressMeter((p) => {
     getMetrics(c.env)?.writeDataPoint?.({
@@ -345,6 +347,7 @@ function emitSlowSql(
   sql: string,
   durMs: number,
   rowsRead?: number,
+  site = "production",
 ): void {
   const ae = getMetrics(env);
   if (!ae) return;
@@ -355,7 +358,7 @@ function emitSlowSql(
   try {
     ae.writeDataPoint?.({
       indexes: ["slow_sql"],
-      blobs: ["slow_sql", route, op, sqlSnippet],
+      blobs: ["slow_sql", route, op, sqlSnippet, "", "", site],
       doubles: [durMs, rowsRead ?? 0],
     });
   } catch {
@@ -393,7 +396,7 @@ export function instrumentD1<T extends object>(
             console.warn(
               `[slow-query] route=${routeLabel} op=batch count=${statements.length} dur_ms=${dur}`,
             );
-            emitSlowSql(env, routeLabel, "batch", `batch:${statements.length}`, dur);
+            emitSlowSql(env, routeLabel, "batch", `batch:${statements.length}`, dur, undefined, timer?.site);
           }
           return res;
         };
@@ -439,7 +442,7 @@ function wrapStatement(
             console.warn(
               `[slow-query] route=${routeLabel} op=${String(prop)} dur_ms=${dur}${rowsPart}${writePart} sql="${sqlSnippet}"`,
             );
-            emitSlowSql(env, routeLabel, String(prop), sql, dur, meta?.rows_read);
+            emitSlowSql(env, routeLabel, String(prop), sql, dur, meta?.rows_read, timer?.site);
           }
           return res;
         };

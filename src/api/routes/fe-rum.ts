@@ -21,6 +21,7 @@
 //     blob3 = msg   (first 200 chars)
 //     blob4 = stack (first 400 chars, "\n" → " | ")
 //     blob5 = userId (orgId-scoped; SUPER_ADMIN can still read aggregate)
+//     blob7 = site ("production" | "staging")
 //     indexes = ["fe_error"]
 //
 //   Perf:
@@ -28,6 +29,7 @@
 //     blob2 = route (pathname)
 //     blob3 = metric (longtask | lcp | fcp | nav | ttfb)
 //     blob5 = userId
+//     blob7 = site ("production" | "staging")
 //     double1 = value_ms
 //     indexes = ["fe_perf"]
 //
@@ -37,6 +39,7 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
+import { isPreviewHostname } from "../lib/db-url";
 
 const app = new Hono<Env>();
 
@@ -92,6 +95,7 @@ type PerfEv = {
 //   blob4 = method (GET/POST/...)
 //   blob5 = userId
 //   blob6 = status (string — 0 means aborted/timeout)
+//   blob7 = site ("production" | "staging")
 //   double1 = duration_ms
 //   indexes = ["fe_api"]
 type ApiEv = {
@@ -109,6 +113,7 @@ type ApiEv = {
 //   blob1 = "fe_stuck"
 //   blob2 = route
 //   blob5 = userId
+//   blob7 = site ("production" | "staging")
 //   double1 = ms_elapsed (always 15000ish, but logged for future tuning)
 //   indexes = ["fe_stuck"]
 type StuckEv = {
@@ -154,6 +159,9 @@ app.post("/event", async (c) => {
       | string
       | undefined) ?? "";
 
+  // Both sites write to one dataset: blob7 says which one, as on the `req` point.
+  const site = isPreviewHostname(c.req.url) ? "staging" : "production";
+
   for (const ev of trimmed) {
     if (!ev || typeof ev !== "object") continue;
     try {
@@ -170,6 +178,8 @@ app.post("/event", async (c) => {
             String(e.msg ?? "").slice(0, 200),
             String(e.stack ?? "").slice(0, 400),
             userId.slice(0, 64),
+            "",
+            site,
           ],
         });
       } else if (ev.kind === "perf") {
@@ -184,6 +194,8 @@ app.post("/event", async (c) => {
             String(p.metric ?? "").slice(0, 32),
             "",
             userId.slice(0, 64),
+            "",
+            site,
           ],
           doubles: [value],
         });
@@ -200,6 +212,7 @@ app.post("/event", async (c) => {
             String(a.method ?? "GET").slice(0, 8),
             userId.slice(0, 64),
             String(a.status ?? 0).slice(0, 8),
+            site,
           ],
           doubles: [value],
         });
@@ -215,6 +228,8 @@ app.post("/event", async (c) => {
             "",
             "",
             userId.slice(0, 64),
+            "",
+            site,
           ],
           doubles: [value],
         });
