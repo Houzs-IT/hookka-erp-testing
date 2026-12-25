@@ -200,8 +200,8 @@ function StatusChip({ style, label, size = "sm" }: { style: SemanticStyle; label
 const CHIP_TONE: Record<SpecChip["key"], { bg: string; fg: string }> = {
   gap: M_ACCENT.info,
   divan: M_ACCENT.plum,
-  leg: { bg: "#F0EAD8", fg: M.taupe },
-  special: { bg: "#F0EAD8", fg: M.taupe },
+  leg: { bg: "#F0EAD8", fg: "#6B5C32" },
+  special: { bg: "#F0EAD8", fg: "#6B5C32" },
 };
 
 const ITEMS_PREVIEW = 2;

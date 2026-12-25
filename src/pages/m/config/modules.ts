@@ -146,8 +146,8 @@ function itemVM(it: RawRow, i: number): LineItemVM {
  * Customization chips from a sales/delivery/invoice line — mirrors the desktop
  * "Customization" column (src/pages/sales/detail.tsx): Gap N" / Divan N" /
  * Leg N" / special order (underscores → spaces) + free-text custom specials.
- * Tones match the desktop chip colours (gap=info, divan=plum, leg=warning,
- * special=danger).
+ * Tones match the desktop chip colours (gap=info, divan=plum, leg and
+ * special=neutral).
  */
 function customizationChips(it: RawRow): LineItemVM["chips"] {
   const chips: NonNullable<LineItemVM["chips"]> = [];

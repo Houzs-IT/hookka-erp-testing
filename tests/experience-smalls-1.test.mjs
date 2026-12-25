@@ -41,7 +41,9 @@ test("capacity cards write an empty load as 0h, not a dash", () => {
 
 test("leg and special-order chips are not coloured as warnings", () => {
   assert.doesNotMatch(read("src/pages/sales/detail.tsx"), /bg-\[#(FAEFCB|F9E1DA)\][^"]*">(Leg |\{specialWords)/);
-  assert.match(read("src/pages/m/screens/SalesOrderDetail.tsx"), /leg: \{ bg: "#F0EAD8"/);
+  // fixed text on the fixed tint: a theme variable turns light on light in dark mode
+  const phone = read("src/pages/m/screens/SalesOrderDetail.tsx");
+  for (const k of ["leg", "special"]) assert.match(phone, new RegExp(`${k}: \\{ bg: "#F0EAD8", fg: "#6B5C32" \\}`));
 });
 
 test("empty date cells on the department sheet say + date", () => {
