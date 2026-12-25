@@ -56,6 +56,7 @@ import {
 } from "react";
 import { useNavigate } from "react-router-dom";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { useMailFlags } from "@/lib/mail-flags";
 import { getCurrentUser } from "@/lib/auth";
 import { csrfHeaders } from "@/lib/csrf";
 import { useToast } from "@/components/ui/toast";
@@ -165,6 +166,8 @@ type MailThread = {
   // Accurate Sent flag — thread has at least one outbound message.
   hasOutbound: boolean;
 };
+
+const NO_ROWS: MailThread[] = [];
 
 type MailAddress = {
   id: string;
@@ -1021,10 +1024,11 @@ export default function MailCenterPage() {
     done: boolean;
     loading: boolean;
   }>({ key: "", rows: [], done: false, loading: false });
-  const threads = useMemo(() => {
-    if (!firstPage) return firstPage;
-    return extra.key === listUrl ? [...firstPage, ...extra.rows] : firstPage;
-  }, [firstPage, extra.key, extra.rows, listUrl]);
+  // Star and read / unread show at once, also on rows from "Load more".
+  const { rows: threads, setFlags, opened } = useMailFlags(
+    firstPage,
+    extra.key === listUrl ? extra.rows : NO_ROWS,
+  );
   const hasMore =
     !!firstPage &&
     firstPage.length >= THREADS_PAGE &&
@@ -1353,6 +1357,7 @@ export default function MailCenterPage() {
   }
 
   function openThread(id: string) {
+    opened(id);
     // Opening a thread marks it read server-side (GET /threads/:id clears the
     // unread flag); the detail view invalidates the list cache so the row
     // reflects that on the next read.
@@ -1371,22 +1376,22 @@ export default function MailCenterPage() {
   async function onRowAction(action: RowAction, t: MailThread) {
     switch (action) {
       case "star": {
-        const ok = await patchThreadStarred(t.id, true);
+        const ok = await setFlags(t.id, { starred: true }, () => patchThreadStarred(t.id, true));
         if (!ok) toast.error("Couldn’t star. Please try again.");
         break;
       }
       case "unstar": {
-        const ok = await patchThreadStarred(t.id, false);
+        const ok = await setFlags(t.id, { starred: false }, () => patchThreadStarred(t.id, false));
         if (!ok) toast.error("Couldn’t unstar. Please try again.");
         break;
       }
       case "read": {
-        const ok = await patchThreadUnread(t.id, false);
+        const ok = await setFlags(t.id, { unread: false }, () => patchThreadUnread(t.id, false));
         if (!ok) toast.error("Couldn’t update. Please try again.");
         break;
       }
       case "unread": {
-        const ok = await patchThreadUnread(t.id, true);
+        const ok = await setFlags(t.id, { unread: true }, () => patchThreadUnread(t.id, true));
         toast[ok ? "success" : "error"](
           ok ? "Marked as unread." : "Couldn’t update. Please try again.",
         );

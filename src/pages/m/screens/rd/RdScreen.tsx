@@ -25,7 +25,7 @@ import { useRdLifecycle } from "./rd-actions";
 import { FormStack, type Frame } from "./rd-forms";
 import { Badge, DocCard, InlineState, Label, Note, Skeleton, StageBar, Thumb, Tiles } from "./rd-kit";
 import {
-  barTone, baseFilter, budgetPct, CATEGORY_LABEL, catCount, dayCount, defaultStageLabel, fmtDate, healthChips, isTab, LIST_URL, listOf, pct1, plural,
+  barTone, baseFilter, budgetPct, CATEGORY_LABEL, catCount, dayCount, defaultStageLabel, fmtDate, healthChips, isTab, LIST_READ_URL, listOf, pct1, plural,
   projectHealth, reports, rm, scheduleChip, SORT_LABEL, sortProjects, STAGE_COLOR, STAGES, stageIndex, stageLabels, STATUS_LABEL, STATUS_TONE,
   summary, tabPool, TABS, thumbOf, toProject, TYPE_LABEL, type CatFilter, type Envelope, type Project, type Sort, type Tab, type TypeFilter,
 } from "./rd-lib";
@@ -60,7 +60,7 @@ export function RdScreen() {
   const life = useRdLifecycle(toast.show);
   const today = todayYmdMY();
 
-  const res = useCachedJson<Envelope>(LIST_URL);
+  const res = useCachedJson<Envelope>(LIST_READ_URL);
   const all = useMemo(() => listOf(res.data, toProject), [res.data]);
 
   const [q, setQ] = useState(memo.q);

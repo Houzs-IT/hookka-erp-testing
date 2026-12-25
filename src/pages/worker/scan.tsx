@@ -61,6 +61,7 @@ import { z } from "zod";
 import { DeptDayCard, type DeptDay } from "./dept-day-card";
 import { DeptCompletedCard } from "./dept-completed-card";
 import { WorkOrderScan } from "./work-order-scan";
+import { fmtHours } from "./hours-model";
 import {
   asSequenceLockRefusal,
   blockingDepartments,
@@ -316,8 +317,12 @@ type TodaySnapshot = {
     sizeLabel?: string;
   }>;
   totals: {
+    /** Full hours, OT included. Optional: an older cached response lacks it. */
+    totalMinutes?: number;
     workedMinutes: number;
+    overtimeMinutes?: number;
     productionMinutes: number;
+    effProductionMinutes?: number;
     efficiencyPct: number;
     /** Helper / 杂工 (owner 2026-11-11): no personal efficiency, shown as "—". */
     isHelper?: boolean;
@@ -331,10 +336,6 @@ function fillBold(template: string, values: Record<string, string>): ReactNode[]
     const m = part.match(/^\{([a-zA-Z]+)\}$/);
     return m ? <strong key={i}>{values[m[1]] ?? ""}</strong> : part;
   });
-}
-
-function mins2hrs(mins: number): string {
-  return (mins / 60).toFixed(1);
 }
 
 // Passive camera-permission probe (mirrors the GPS probeLocationState on the
@@ -3272,10 +3273,16 @@ export default function WorkerScanPage() {
         <>
           {/* Today KPI row */}
           <div className="grid grid-cols-3 gap-2">
-            <Kpi label={t("home.colWorkingHrs")} value={mins2hrs(today.totals.workedMinutes)} />
             <Kpi
-              label={t("home.colProductionHrs")}
-              value={mins2hrs(today.totals.productionMinutes)}
+              label={t("home.colWorkingHrs")}
+              value={fmtHours(today.totals.totalMinutes ?? today.totals.workedMinutes)}
+              sub={(today.totals.overtimeMinutes ?? 0) > 0 ? t("home.inclOt").replace("{h}", fmtHours(today.totals.overtimeMinutes ?? 0)) : undefined}
+            />
+            {/* The credited minutes: Home calls them Standard Production Duration, and
+                "Production Hours" there is the time spent in production departments. */}
+            <Kpi
+              label={t("home.colStdDuration")}
+              value={fmtHours(today.totals.effProductionMinutes ?? today.totals.productionMinutes)}
             />
             <Kpi
               label={t("team.colEfficiency")}
@@ -3404,10 +3411,13 @@ export default function WorkerScanPage() {
 function Kpi({
   label,
   value,
+  sub,
   tone,
 }: {
   label: string;
   value: string;
+  /** A second, smaller line under the figure. */
+  sub?: string;
   tone?: "good" | "warn" | "bad";
 }) {
   const color =
@@ -3424,6 +3434,7 @@ function Kpi({
         {label}
       </p>
       <p className={`text-2xl font-bold mt-1 ${color}`}>{value}</p>
+      {sub && <p className="text-[11px] text-[#5A5550] tabular-nums">{sub}</p>}
     </div>
   );
 }

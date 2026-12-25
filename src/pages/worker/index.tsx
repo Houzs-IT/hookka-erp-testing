@@ -39,6 +39,7 @@ import { compressImage } from "@/lib/image-compress";
 import { z } from "zod";
 import { DeptDayCard, type DeptDay } from "./dept-day-card";
 import { OutsourceTaskTile } from "./outsource-task-tile";
+import { fmtHours } from "./hours-model";
 import { ask, isLastAsked, replyOrder, takeUnlessOlder } from "./reply-order";
 
 // workerFetch handles auth + 401 redirect, but we still want runtime-typed
@@ -152,6 +153,8 @@ type HistoryData = {
   completed: CompletedRow[];
   totals: {
     days: number;
+    /** Full hours, OT included. Optional: an older cached response lacks it. */
+    totalMinutes?: number;
     workedMinutes: number;
     productionMinutes: number;
     overtimeMinutes: number;
@@ -173,9 +176,6 @@ function fmtHM(mins: number): string {
   const h = Math.floor(mins / 60);
   const m = mins % 60;
   return `${h}h ${String(m).padStart(2, "0")}m`;
-}
-function mins2hrs(mins: number): string {
-  return (mins / 60).toFixed(1);
 }
 function ymd(d: Date): string {
   // Local-tz YYYY-MM-DD. toISOString() would convert to UTC, which for
@@ -736,14 +736,17 @@ export default function WorkerHomePage() {
           setLocPopup(true);
           return;
         }
-        setClockErr(j?.error || t("home.punchFailed"));
+        // An unreadable reply (gateway error) is not a refusal: the punch may be saved.
+        if (!j) await refreshToday().catch(() => {});
+        setClockErr(j ? j.error || t("home.punchFailed") : t("home.punchUnclear"));
         return;
       }
       // Re-fetch both — a fresh clock event shifts daily/attendance too
       await Promise.all([refreshToday(), refreshHistory(from, to)]);
     } catch {
-      // Network drop / timeout — the punch did NOT record; say so plainly.
-      setClockErr(t("home.punchFailed"));
+      // Dropped or timed out: the punch may be saved. Read the server first, then say so.
+      await refreshToday().catch(() => {});
+      setClockErr(t("home.punchUnclear"));
     } finally {
       setClocking(false);
     }
@@ -859,6 +862,12 @@ export default function WorkerHomePage() {
   const displayName = cachedName || data.worker.name;
   const clockedIn = !!data.attendance?.clockIn;
   const clockedOut = !!data.attendance?.clockOut;
+  // The hours that count (lunch off, the department card below adds up to the same);
+  // the raw clock time only when the server could not work them out.
+  const workedTodayMins =
+    data.deptDay && data.deptDay.hoursSoFar > 0
+      ? Math.round(data.deptDay.hoursSoFar * 60)
+      : (data.attendance?.workingMinutes ?? 0);
   // Wei Siang 2026-06-09: self-punch is now LIVE — the clock card (Punch In /
   // Punch Out) shows for every worker. Punch records attendance only; it does
   // NOT yet drive payroll hours (that wiring comes with the owner's pay spec).
@@ -1175,14 +1184,12 @@ export default function WorkerHomePage() {
                   {clockedOut ? data.attendance!.clockOut : data.attendance!.clockIn}
                 </p>
               </div>
-              {data.attendance!.workingMinutes > 0 && (
+              {workedTodayMins > 0 && (
                 <div className="text-right">
                   <p className="text-xs text-[#8A8680]">
                     {t("home.workedHours")}
                   </p>
-                  <p className="text-lg font-bold">
-                    {fmtHM(data.attendance!.workingMinutes)}
-                  </p>
+                  <p className="text-lg font-bold">{fmtHM(workedTodayMins)}</p>
                 </div>
               )}
             </div>
@@ -1373,15 +1380,16 @@ export default function WorkerHomePage() {
               Duration ÷ Production Hours. */}
           <Kpi
             label={t("home.workingHours")}
-            value={mins2hrs(hist.totals.workedMinutes)}
+            value={fmtHours(hist.totals.totalMinutes ?? hist.totals.workedMinutes)}
+            sub={hist.totals.overtimeMinutes > 0 ? t("home.inclOt").replace("{h}", fmtHours(hist.totals.overtimeMinutes)) : undefined}
           />
           <Kpi
             label={t("home.productionHours")}
-            value={mins2hrs(hist.totals.prodDeptMinutes ?? 0)}
+            value={fmtHours(hist.totals.prodDeptMinutes ?? 0)}
           />
           <Kpi
             label={t("home.stdProductionDuration")}
-            value={mins2hrs(hist.totals.effProductionMinutes ?? 0)}
+            value={fmtHours(hist.totals.effProductionMinutes ?? 0)}
           />
           <Kpi
             label={t("home.efficiencyPct")}
@@ -1411,8 +1419,8 @@ export default function WorkerHomePage() {
             {t("home.efficiencyPct")} = {t("home.stdProductionDuration")} ÷ {t("home.productionHours")} × 100
           </p>
           <p className="tabular-nums">
-            {mins2hrs(hist.totals.effProductionMinutes ?? 0)} ÷{" "}
-            {mins2hrs(hist.totals.prodDeptMinutes ?? 0)} × 100 ={" "}
+            {fmtHours(hist.totals.effProductionMinutes ?? 0)} ÷{" "}
+            {fmtHours(hist.totals.prodDeptMinutes ?? 0)} × 100 ={" "}
             {hist.totals.efficiencyPct}%
           </p>
         </div>
@@ -1423,7 +1431,7 @@ export default function WorkerHomePage() {
           row is absent and the KPI strip looks exactly as before. */}
       {hist && (hist.totals.addProdMinutes ?? 0) > 0 && (
         <div className="-mt-1 text-xs text-[#2A5A8A]">
-          + {mins2hrs(hist.totals.addProdMinutes ?? 0)} {t("timeadj.extraApproved")}
+          + {fmtHours(hist.totals.addProdMinutes ?? 0)} {t("timeadj.extraApproved")}
         </div>
       )}
 
@@ -1570,10 +1578,13 @@ function Chip({
 function Kpi({
   label,
   value,
+  sub,
   tone,
 }: {
   label: string;
   value: string;
+  /** A second, smaller line under the figure. */
+  sub?: string;
   tone?: "good" | "warn" | "bad";
 }) {
   const color =
@@ -1590,6 +1601,7 @@ function Kpi({
         {label}
       </p>
       <p className={`text-2xl font-bold mt-1 ${color}`}>{value}</p>
+      {sub && <p className="text-[11px] text-[#5A5550] tabular-nums">{sub}</p>}
     </div>
   );
 }

@@ -17,7 +17,7 @@ import {
   SETUP_FIELDS,
 } from "../lib/kpi-metrics";
 import { getOrgId } from "../lib/tenant";
-import { buildAuditStatement } from "../lib/audit";
+import { buildAuditStatement, emitAudit } from "../lib/audit";
 import {
   shapeProductBulkRow,
   type ProductBulkImportInput,
@@ -455,6 +455,17 @@ const SELLING_PRICE_FIELDS = [
   "seatHeightPricesRaw",
 ];
 
+/** Prices and cost have their own readers, so the product's own history leaves them out. */
+function productForHistory(p: unknown): Record<string, unknown> {
+  const out = { ...(p as Record<string, unknown>) };
+  for (const f of [...SELLING_PRICE_FIELDS, "costPriceSen"]) delete out[f];
+  return out;
+}
+const pricesOnly = (p: unknown) => {
+  const r = p as Record<string, unknown>;
+  return { basePriceSen: r.basePriceSen ?? null, price1Sen: r.price1Sen ?? null, seatHeightPrices: r.seatHeightPrices ?? null };
+};
+
 async function stripSellingPrice<T>(c: Context<Env>, rows: T[]): Promise<T[]> {
   const [canPrice, canCosting, canLedger] = await Promise.all([
     hasPermission(c, "product-pricing", "read"),
@@ -847,6 +858,7 @@ app.post("/", async (c) => {
         500,
       );
     }
+    await emitAudit(c, { resource: "products", resourceId: id, action: "create", after: productForHistory(created) });
     return c.json({ success: true, data: (await stripSellingPrice(c, [created]))[0] }, 201);
   } catch {
     return c.json({ success: false, error: "Invalid request body" }, 400);
@@ -1269,9 +1281,17 @@ app.put("/:id", async (c) => {
       }
     }
 
+    // Read only for the history, so a failure here never stops the save.
+    const before = await fetchProductWithChildren(c.var.DB, id).catch(() => null);
     await c.var.DB.batch(statements);
 
     const updated = await fetchProductWithChildren(c.var.DB, id);
+    if (before && updated) {
+      await emitAudit(c, { resource: "products", resourceId: id, action: "update", before: productForHistory(before), after: productForHistory(updated) });
+      if (JSON.stringify(pricesOnly(before)) !== JSON.stringify(pricesOnly(updated))) {
+        await emitAudit(c, { resource: "product-prices", resourceId: id, action: "update", before: pricesOnly(before), after: pricesOnly(updated) });
+      }
+    }
     return c.json({ success: true, data: (await stripSellingPrice(c, [updated]))[0] });
   } catch {
     return c.json({ success: false, error: "Invalid request body" }, 400);
@@ -1307,6 +1327,7 @@ app.delete("/:id", async (c) => {
   )
     .bind(id)
     .run();
+  await emitAudit(c, { resource: "products", resourceId: id, action: "delete", before: productForHistory(existing) });
 
   const updated = await fetchProductWithChildren(c.var.DB, id);
   return c.json({ success: true, data: (await stripSellingPrice(c, [updated]))[0] });
@@ -1558,6 +1579,7 @@ app.post("/:productId/prices", async (c) => {
         500,
       );
     }
+    await emitAudit(c, { resource: "product-prices", resourceId: productId, action: "create", after: { effectiveFrom: row.effectiveFrom, ...pricesOnly(row) } });
     return c.json(
       {
         success: true,
@@ -1589,16 +1611,17 @@ app.delete("/price-row/:priceRowId", async (c) => {
   if (denied) return denied;
   const id = c.req.param("priceRowId");
   const existing = await c.var.DB.prepare(
-    "SELECT id, productId FROM product_prices WHERE id = ?",
+    "SELECT * FROM product_prices WHERE id = ?",
   )
     .bind(id)
-    .first<{ id: string; productId: string }>();
+    .first<ProductPriceRow>();
   if (!existing) {
     return c.json({ success: false, error: "Price row not found" }, 404);
   }
   await c.var.DB.prepare("DELETE FROM product_prices WHERE id = ?")
     .bind(id)
     .run();
+  await emitAudit(c, { resource: "product-prices", resourceId: existing.productId, action: "delete", before: { effectiveFrom: existing.effectiveFrom, ...pricesOnly(existing) } });
   return c.json({
     success: true,
     data: { id: existing.id, productId: existing.productId },

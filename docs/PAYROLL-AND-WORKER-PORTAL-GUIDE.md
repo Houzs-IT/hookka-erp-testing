@@ -93,7 +93,7 @@ Workers log in with their employee PIN at `/worker`. Pages:
     docked (after the same-day OT offset).
   - **Basic** — full salary minus absence and late/short.
   - **Overtime · Nh** — tap to see the OT days; weekday 1.5×, Sunday 1.5× (2× before 2026-12-11),
-    public holiday 3×.
+    public holiday 1.5× (3× before 2026-12-25).
   - **Efficiency allowance** — the flat bonus when the month's cumulative
     efficiency reaches the worker's target (otherwise RM0).
   - **Leadership allowance** *(added 2026-09, migration 0233, DEV-06)* — a flat
@@ -120,8 +120,9 @@ Workers log in with their employee PIN at `/worker`. Pages:
 | Late/short rate | = the hour rate |
 | OT window | After 18:00 only, 15-min blocks (must fill a block: 16–29 → 15) |
 | OT base rate | = the hour rate |
-| OT multipliers | Weekday 1.5× (per-worker) · **Sunday 1.5× from 2026-12-11 (2× before)** · **Public holiday 3×** (whole day counts as OT on Sun/PH) |
+| OT multipliers | Weekday 1.5× (per-worker) · **Sunday 1.5× from 2026-12-11 (2× before)** · **Public holiday 1.5× from 2026-12-25 (3× before)** (whole day counts as OT on Sun/PH) |
 | OT offsets lateness | Same-day OT covers the late/short gap 1:1 first; only the remainder is docked |
+| Sunday / public holiday | No automatic late / short dock at all: every hour is OT, there is no standard day to fall short of (BUG-2026-12-25-093447). Marking a date as a holiday later takes back the automatic docks of that date |
 | Absence | − salary ÷ 26 per confirmed absent working day; a blank day is "Pending" for 2 working days before it becomes an absence; backfilling the hours removes it automatically |
 | Join / resign mid-month | No proration — working days not worked (before joining or after the last day) simply count as absences at the ÷26 day rate (e.g. RM4,000: each missed working day deducts RM153.85) |
 | Efficiency allowance | Flat per-worker amount, paid only when monthly cumulative efficiency ≥ the worker's target; no proration |
@@ -129,7 +130,7 @@ Workers log in with their employee PIN at `/worker`. Pages:
 | Statutory | EPF 11% / 13%, SOCSO ~RM7.45 / 26.15, EIS ~RM3.90 / 3.90 — per-worker toggle |
 
 Maintained where:
-- **Public holidays** → the Public Holidays panel (drives 3× OT and
+- **Public holidays** → the Public Holidays panel (drives holiday OT and
   working-day counts).
 - **Salary (with effective date), OT multiplier, hours/day, statutory
   toggles, efficiency allowance, leadership allowance** → Employee Master.

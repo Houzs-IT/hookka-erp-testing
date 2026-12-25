@@ -152,6 +152,7 @@
   ],
   "audit_dlq": [
     "attempted_at",
+    "attempts",
     "error_kind",
     "error_message",
     "id",

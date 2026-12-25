@@ -53,17 +53,6 @@ type LinkedPOSummary = {
   status: string;
 };
 
-type SOStatusChangeEntry = {
-  id: string;
-  soId: string;
-  fromStatus: string;
-  toStatus: string;
-  changedBy: string;
-  timestamp: string;
-  notes: string;
-  autoActions: string[];
-};
-
 const ALL_STATUSES = [
   { value: "", label: "All Statuses" },
   { value: "DRAFT", label: "Draft" },
@@ -150,7 +139,6 @@ export default function SalesPage() {
   // {salesOrderId, poNo, status} (the type at the destructure proves it),
   // so the full 12MB payload was 99%+ waste. Trims to ~100KB.
   const { data: productionOrdersResp, refresh: refreshProductionOrders } = useCachedJson<{ success?: boolean; data?: { salesOrderId: string; poNo: string; status: string }[] }>("/api/production-orders?fields=minimal&include=");
-  const { data: statusChangesResp, refresh: refreshStatusChanges } = useCachedJson<{ success?: boolean; data?: SOStatusChangeEntry[] }>("/api/consignment-orders/status-changes");
   const orders: ConsignmentOrder[] = useMemo(
     () => (ordersResp?.success ? ordersResp.data ?? [] : Array.isArray(ordersResp) ? ordersResp : []),
     [ordersResp]
@@ -181,9 +169,6 @@ export default function SalesPage() {
     }
     return map;
   }, [productionOrdersResp]);
-  // Keep referencing the status-changes envelope so the hook stays subscribed,
-  // even though we don't render from it directly (matches the previous behaviour).
-  useMemo(() => statusChangesResp?.success ? statusChangesResp.data || [] : [], [statusChangesResp]);
   const [selectedRows, setSelectedRows] = useState<ConsignmentOrder[]>([]);
   const [bulkConverting, setBulkConverting] = useState(false);
   const [bulkPrinting, setBulkPrinting] = useState(false);
@@ -237,7 +222,6 @@ export default function SalesPage() {
     refreshStats();
     refreshCustomers();
     refreshProductionOrders();
-    refreshStatusChanges();
   };
 
   const hasActiveFilters = filterStatus || filterCustomer || filterDateFrom || filterDateTo || filterCategory || filterDDFrom || filterDDTo;
@@ -877,16 +861,21 @@ export default function SalesPage() {
                   disabled={bulkPrinting}
                   onClick={async () => {
                     setBulkPrinting(true);
+                    let done = 0;
                     try {
                       const { generateCOPdf } = await import("@/lib/generate-co-pdf");
                       for (const so of selectedRows) {
                         await generateCOPdf(so, customers.find(c => c.id === so.customerId) ?? null);
+                        done += 1;
                         // Tiny pacing delay between PDFs so the browser doesn't
                         // queue all download dialogs in the same tick. Inside
                         // an async event handler, not a React effect.
                         // eslint-disable-next-line no-restricted-syntax -- pacing delay inside async event handler loop
                         await new Promise(r => setTimeout(r, 120));
                       }
+                    } catch (e) {
+                      console.error("[consignment] bulk print failed:", e);
+                      toast.error(`Printed ${done} of ${selectedRows.length}. Stopped at ${selectedRows[done]?.companyCOId ?? "an order"}. Please print the rest again.`);
                     } finally {
                       setBulkPrinting(false);
                     }
