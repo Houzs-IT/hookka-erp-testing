@@ -950,7 +950,7 @@ export default function MobileHome() {
   const opsHeroCells = [
     {
       icon: Package,
-      label: "Pending Delivery",
+      label: "Made, Not Yet Delivered",
       value: tileValue(pdTile, pendingDeliveryLoading),
       note: pdTile.past ? pdTile.tag : undefined,
     },
@@ -1162,7 +1162,7 @@ export default function MobileHome() {
         <KpiCard
           icon={Package}
           accent="moss"
-          label="Pending Delivery"
+          label="Made, Not Yet Delivered"
           note={pdTile.past ? pdTile.tag : undefined}
           // Lazy-loaded after first paint — show a placeholder until its two
           // deferred fetches resolve, then the real (dashboard-identical) value.
