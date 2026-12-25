@@ -11,6 +11,7 @@
 //
 // ADDITIVE: pure consumer of existing endpoints + Phase-1 primitives.
 // ===========================================================================
+import { failureRole } from "../../../lib/load-failures";
 import { useMemo, useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -1031,7 +1032,7 @@ function TotalLine({ total }: { total: MobileListTotal }) {
 
 function Msg({ text }: { text: string }) {
   return (
-    <div
+    <div role={failureRole(text)}
       style={{
         backgroundColor: M.card,
         border: `1px solid ${M.border}`,

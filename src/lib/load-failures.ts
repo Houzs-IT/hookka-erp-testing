@@ -43,3 +43,6 @@ export const hasLoadFailures = () => missing.size > 0;
 /** For a dashboard panel whose numbers the server left out: the server's own reason is for IT, not for the reader. */
 export const NUMBERS_NOT_LOADED =
   "These numbers could not be loaded. Reload in a minute. If it stays like this, you may not have the right to see them.";
+
+/** A phone screen's own "Couldn't load …" message is an alert, so the shell's general line steps aside. */
+export const failureRole = (text: string) => (/^(couldn.t|could not) /i.test(text) ? ("alert" as const) : undefined);

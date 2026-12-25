@@ -17,6 +17,7 @@
 // screen exposes NO stage mutation: "Change stage" only explains and deep-links to
 // the desktop Production board.
 // ===========================================================================
+import { failureRole } from "../../../lib/load-failures";
 import { soNumber } from "../lib/so-number";
 import { cardLine, orderInfoRows } from "../lib/production-detail";
 import { useState, type ReactNode } from "react";
@@ -508,5 +509,5 @@ function SectionCard({ icon, title, children }: { icon: ReactNode; title: string
 }
 
 function Center({ text }: { text: string }) {
-  return <div style={{ padding: "60px 18px", textAlign: "center", color: M.ink, fontSize: 14 }}>{text}</div>;
+  return <div role={failureRole(text)} style={{ padding: "60px 18px", textAlign: "center", color: M.ink, fontSize: 14 }}>{text}</div>;
 }

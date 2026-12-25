@@ -13,6 +13,7 @@
 //
 // ADDITIVE: list = CUSTOM_L1['mail-center']; thread = CUSTOM_L2['mail-center'].
 // ===========================================================================
+import { failureRole } from "../../../lib/load-failures";
 import { useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Search, Plus, Paperclip } from "lucide-react";
@@ -361,8 +362,8 @@ export function MailThreadScreen() {
 }
 
 function Msg({ text }: { text: string }) {
-  return <div style={{ padding: "40px 18px", textAlign: "center", color: M.muted, fontSize: 14 }}>{text}</div>;
+  return <div role={failureRole(text)} style={{ padding: "40px 18px", textAlign: "center", color: M.muted, fontSize: 14 }}>{text}</div>;
 }
 function Center({ text }: { text: string }) {
-  return <div style={{ padding: "60px 18px", textAlign: "center", color: M.muted, fontSize: 14 }}>{text}</div>;
+  return <div role={failureRole(text)} style={{ padding: "60px 18px", textAlign: "center", color: M.muted, fontSize: 14 }}>{text}</div>;
 }

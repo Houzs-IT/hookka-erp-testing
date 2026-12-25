@@ -20,6 +20,7 @@
 // ADDITIVE: pure consumer of existing single-GET endpoints + Phase-1/2
 // primitives. No backend, no desktop import, no fabricated data.
 // ===========================================================================
+import { failureRole } from "../../../lib/load-failures";
 import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -1882,7 +1883,7 @@ function SubDocRowView({
 
 function Msg({ text }: { text: string }) {
   return (
-    <div
+    <div role={failureRole(text)}
       style={{
         padding: "60px 24px",
         textAlign: "center",
