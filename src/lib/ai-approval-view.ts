@@ -90,7 +90,7 @@ export function niceValue(v: string, short = false, field = ""): string {
 }
 
 /** Fields that only tell the ERP how to save (merge the prices): nothing a person decides on. */
-export const shownPairs = <T extends { field: string }>(pairs: readonly T[]): T[] => pairs.filter((p) => p.field !== "seatHeightPricesMode");
+export const shownPairs = <T extends { field: string }>(pairs: readonly T[]): T[] => pairs.filter((p) => p.field !== "seatHeightPricesMode" && p.field !== "How the prices are saved");
 
 /** What the server puts for "before" when there is none to read: a new record. */
 export const NO_BEFORE = "(not shown to you)";

@@ -44,7 +44,7 @@ import {
   Pointer,
 } from "lucide-react";
 import jsQR from "jsqr";
-import { useT } from "@/lib/worker-i18n";
+import { useT, workerError } from "@/lib/worker-i18n";
 import { workerFetch, WORKER_ME_KEY } from "@/layouts/WorkerLayout";
 import {
   parseStickerData,
@@ -742,14 +742,14 @@ export default function WorkerScanPage() {
         setRackStockMsg(`✓ Stocked ${j.count ?? rs.items.length} into ${rs.rackId}`);
         setRackStockIn({ rackId: rs.rackId, items: [] });
       } else {
-        setRackStockMsg(j.error || "Stock-in failed, please retry");
+        setRackStockMsg(workerError(t, j.error));
       }
     } catch {
       setRackStockMsg("Stock-in failed, please retry");
     } finally {
       setRackStockingIn(false);
     }
-  }, []);
+  }, [t]);
 
   // Pure lookup — no state mutation.
   //
@@ -2436,7 +2436,7 @@ export default function WorkerScanPage() {
                   ? t("scan.notIssuedToYou")
                   : data.code === "ISSUED_TO_OTHER"
                     ? t("scan.issuedToOther")
-                    : data.error || t("common.error"),
+                    : workerError(t, data.error),
           });
         }
       }

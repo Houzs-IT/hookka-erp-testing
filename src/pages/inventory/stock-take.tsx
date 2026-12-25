@@ -22,7 +22,7 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
-import { humanizeError } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { usePermissions } from "@/lib/use-permission";
 import { todayYmdMY } from "@/lib/utils";
 import { COMPANY } from "@/lib/constants";
@@ -230,7 +230,7 @@ export default function StockTakePage() {
         body: JSON.stringify({ ym, file: merging ? (saved?.file || preview.file) : preview.file, lines }),
       });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string; data?: { lines: number } } | null;
-      if (!res.ok || !j?.success) throw new Error(j?.error || `Save failed (${res.status})`);
+      if (!res.ok || !j?.success) throw new Error(serverWords(j?.error, res.status, "Save failed"));
       toast.success(
         merging && merged
           ? `Updated ${preview.parsed.lines.length} items from ${preview.file} — ${j.data?.lines ?? merged.lines.length} counted items for ${ymLabel(ym)}`
@@ -303,7 +303,7 @@ export default function StockTakePage() {
         body: JSON.stringify({ code, factor }),
       });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
-      if (!res.ok || !j?.success) throw new Error(j?.error || `Save failed (${res.status})`);
+      if (!res.ok || !j?.success) throw new Error(serverWords(j?.error, res.status, "Save failed"));
       toast.success(factor === null ? `${code}: unit factor cleared` : `${code}: 1 purchase unit = ${factor} count units`);
       setFactorEdit(null);
       refreshAll();

@@ -10,6 +10,7 @@
 //
 // Kept out of employees.tsx on purpose — that file is past 11k lines.
 // ---------------------------------------------------------------------------
+import { httpWords, serverWords } from "@/lib/humanize-error";
 import { isPickableWorker } from "@/lib/worker";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Plus, Search, X, Pencil, Trash2, Send, Check, Undo2, ImagePlus } from "lucide-react";
@@ -146,7 +147,7 @@ async function sendJson(url: string, method: string, body?: unknown): Promise<{ 
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; data?: Penalty };
-  if (!res.ok && !data.error) data.error = `HTTP ${res.status}`;
+  if (!res.ok && !data.error) data.error = httpWords(res.status);
   return { ok: res.ok, data };
 }
 
@@ -598,7 +599,7 @@ async function uploadPenaltyPhotos(penaltyId: string, files: File[]): Promise<st
     try {
       const res = await fetch("/api/files", { method: "POST", body: fd });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
-      if (!res.ok || !j?.success) failed.push(`${file.name}: ${j?.error || `HTTP ${res.status}`}`);
+      if (!res.ok || !j?.success) failed.push(`${file.name}: ${serverWords(j?.error, res.status)}`);
     } catch {
       failed.push(`${file.name}: network error`);
     }

@@ -1,3 +1,4 @@
+import { humanizeError, httpWords, serverWords } from "@/lib/humanize-error";
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { ColumnResizer } from "@/components/ui/resizable-columns";
 import { useColumnWidths } from "@/lib/use-column-widths";
@@ -1306,7 +1307,7 @@ export default function DeliveryPage() {
         .map((d) => mapDOToRow(d, soRefMapRef.current));
       setAllTabDOs({ resp: doRaw, tab: activeTab, rows });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Couldn't load every delivery order");
+      toast.error(humanizeError(e, "Couldn't load every delivery order"));
     } finally {
       setLoadingAllDOs(false);
     }
@@ -1912,12 +1913,12 @@ export default function DeliveryPage() {
       if (!res.ok) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const body: any = await res.json().catch(() => ({}));
-        toast.error(body?.error || `Failed to delete (HTTP ${res.status})`);
+        toast.error(serverWords(body?.error, res.status, "Failed to delete"));
         return;
       }
       fetchProviders();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Network error — 3PL not deleted");
+      toast.error(humanizeError(e));
     }
   };
 
@@ -2014,7 +2015,7 @@ export default function DeliveryPage() {
         data?: StateRateEntry[];
       };
       if (!res.ok || !body?.success) {
-        toast.error(body?.error || `Failed to save rates (HTTP ${res.status})`);
+        toast.error(serverWords(body?.error, res.status, "Failed to save rates"));
       } else {
         if (Array.isArray(body.data)) setStateRates(rateEntriesToGrid(body.data));
         setRatesDirty(false);
@@ -2023,7 +2024,7 @@ export default function DeliveryPage() {
         fetchProviders();
       }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Network error — rates not saved");
+      toast.error(humanizeError(e));
     }
     setRatesSaving(false);
   };
@@ -2229,13 +2230,13 @@ export default function DeliveryPage() {
       });
       const body = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
       if (!res.ok || !body?.success) {
-        toast.error(body?.error || `Failed (HTTP ${res.status})`);
+        toast.error(serverWords(body?.error, res.status, "Failed"));
         return;
       }
       setVehicleEditing(null);
       fetchProviderVehicles(currentProviderId);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Network error");
+      toast.error(humanizeError(e));
     }
   };
 
@@ -2246,12 +2247,12 @@ export default function DeliveryPage() {
       const res = await fetch(`/api/three-pl-vehicles/${id}`, { method: "DELETE" });
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { error?: string };
-        toast.error(body?.error || `Failed (HTTP ${res.status})`);
+        toast.error(serverWords(body?.error, res.status, "Failed"));
         return;
       }
       fetchProviderVehicles(currentProviderId);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Network error");
+      toast.error(humanizeError(e));
     }
   };
 
@@ -2295,13 +2296,13 @@ export default function DeliveryPage() {
       });
       const body = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
       if (!res.ok || !body?.success) {
-        toast.error(body?.error || `Failed (HTTP ${res.status})`);
+        toast.error(serverWords(body?.error, res.status, "Failed"));
         return;
       }
       setDriverEditing(null);
       fetchProviderDrivers(currentProviderId);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Network error");
+      toast.error(humanizeError(e));
     }
   };
 
@@ -2312,12 +2313,12 @@ export default function DeliveryPage() {
       const res = await fetch(`/api/three-pl-drivers/${id}`, { method: "DELETE" });
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { error?: string };
-        toast.error(body?.error || `Failed (HTTP ${res.status})`);
+        toast.error(serverWords(body?.error, res.status, "Failed"));
         return;
       }
       fetchProviderDrivers(currentProviderId);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Network error");
+      toast.error(humanizeError(e));
     }
   };
 
@@ -2698,7 +2699,7 @@ export default function DeliveryPage() {
       setPlFirstGroups(j.groups ?? []);
     } catch (e) {
       setPlFirstPreviewError(
-        e instanceof Error ? e.message : "Could not load the grouping preview.",
+        humanizeError(e, "Could not load the grouping preview."),
       );
     }
   };
@@ -2757,7 +2758,7 @@ export default function DeliveryPage() {
       goTab("packing_list");
     } catch (e) {
       toast.error(
-        e instanceof Error ? e.message : "Failed to create the packing list",
+        humanizeError(e, "Failed to create the packing list"),
       );
     } finally {
       setPlFirstCreating(false);
@@ -2848,7 +2849,7 @@ export default function DeliveryPage() {
       refreshPLs();
       goTab("packing_list");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to create packing list");
+      toast.error(humanizeError(e, "Failed to create packing list"));
     } finally {
       setPlCreating(false);
     }
@@ -2915,7 +2916,7 @@ export default function DeliveryPage() {
         plQrDataUrl,
       );
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to generate packing list");
+      toast.error(humanizeError(e, "Failed to generate packing list"));
     }
   };
 
@@ -2940,7 +2941,7 @@ export default function DeliveryPage() {
       invalidateCachePrefix("/api/packing-lists");
       refreshPLs();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to delete packing list");
+      toast.error(humanizeError(e, "Failed to delete packing list"));
     }
   };
 
@@ -2986,7 +2987,7 @@ export default function DeliveryPage() {
       setPrintDialog(orders as unknown as DeliveryOrderRow[]);
       setEditingPL(pl);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to load packing list");
+      toast.error(humanizeError(e, "Failed to load packing list"));
     }
   };
 
@@ -3054,7 +3055,7 @@ export default function DeliveryPage() {
       setPrintDialog(null);
       setEditingPL(null);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to update packing list");
+      toast.error(humanizeError(e, "Failed to update packing list"));
     } finally {
       setPlCreating(false);
     }
@@ -3157,10 +3158,10 @@ export default function DeliveryPage() {
             : `Nothing sent (${j.reason || "skipped"}).`,
         );
       } else {
-        toast.error(j?.error || `Failed to re-send (HTTP ${r.status})`);
+        toast.error(serverWords(j?.error, r.status, "Failed to re-send"));
       }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Network error — email not re-sent");
+      toast.error(humanizeError(e));
     } finally {
       setResendingId(null);
     }
@@ -3223,12 +3224,12 @@ export default function DeliveryPage() {
         });
         if (!r.ok) {
           const body = (await r.json().catch(() => ({}))) as { error?: string };
-          failures.push(body?.error || `HTTP ${r.status}`);
+          failures.push(serverWords(body?.error, r.status));
         } else {
           succeededIds.push(id);
         }
       } catch (e) {
-        failures.push(e instanceof Error ? e.message : String(e));
+        failures.push(humanizeError(e));
       }
     }
     if (failures.length) {
@@ -3350,7 +3351,7 @@ export default function DeliveryPage() {
         data?: BillableLinesResponse;
       };
       if (!r.ok || !j.success || !j.data) {
-        setInvoiceLinesError(j.error || `Couldn't read what is left to invoice (HTTP ${r.status}).`);
+        setInvoiceLinesError(serverWords(j.error, r.status, "Couldn't read what is left to invoice"));
         return;
       }
       // A legacy whole-document invoice owns the delivery outright — there is
@@ -3416,7 +3417,7 @@ export default function DeliveryPage() {
           const j = JSON.parse(result.body) as { error?: string };
           if (j.error) parsedErr = j.error;
         } catch { /* keep raw body */ }
-        toast.error(parsedErr || `Failed to mark delivered (HTTP ${result.status})`);
+        toast.error(parsedErr || `Failed to mark delivered. ${httpWords(result.status)}`);
       } else {
         toast.error(result.details);
       }
@@ -3768,7 +3769,7 @@ export default function DeliveryPage() {
           const j = JSON.parse(result.body) as { error?: string };
           if (j.error) parsedErr = j.error;
         } catch { /* keep raw body */ }
-        toast.error(parsedErr || `Failed to save changes (HTTP ${result.status})`);
+        toast.error(parsedErr || `Failed to save changes. ${httpWords(result.status)}`);
       } else {
         toast.error(result.details);
       }
@@ -3999,9 +4000,7 @@ export default function DeliveryPage() {
       const msg =
         e instanceof FetchJsonError
           ? (e.body as { error?: string } | undefined)?.error || e.message
-          : e instanceof Error
-            ? e.message
-            : "Network error";
+          : humanizeError(e);
       toast.error(`Failed to update Expected DD: ${msg}`);
     }
   }, [toast]);
@@ -4689,7 +4688,7 @@ export default function DeliveryPage() {
                 const j = JSON.parse(result.body) as { error?: string };
                 if (j.error) parsedErr = j.error;
               } catch { /* keep raw body */ }
-              toast.error(parsedErr || `Failed to mark dispatched (HTTP ${result.status})`);
+              toast.error(parsedErr || `Failed to mark dispatched. ${httpWords(result.status)}`);
             } else toast.error(result.details);
           } else {
             // Dispatch notice (fire-and-forget) with the branded DO PDF.
@@ -4730,7 +4729,7 @@ export default function DeliveryPage() {
                 const j = JSON.parse(result.body) as { error?: string };
                 if (j.error) parsedErr = j.error;
               } catch { /* keep raw body */ }
-              toast.error(parsedErr || `Failed to reverse (HTTP ${result.status})`);
+              toast.error(parsedErr || `Failed to reverse. ${httpWords(result.status)}`);
             } else toast.error(result.details);
           }
           fetchData();
@@ -4770,7 +4769,7 @@ export default function DeliveryPage() {
                 const j = JSON.parse(result.body) as { error?: string };
                 if (j.error) parsedErr = j.error;
               } catch { /* keep raw body */ }
-              toast.error(parsedErr || `Failed to mark in transit (HTTP ${result.status})`);
+              toast.error(parsedErr || `Failed to mark in transit. ${httpWords(result.status)}`);
             } else toast.error(result.details);
           }
           fetchData();
@@ -4851,7 +4850,7 @@ export default function DeliveryPage() {
                 const j = JSON.parse(result.body) as { error?: string };
                 if (j.error) parsedErr = j.error;
               } catch { /* keep raw body */ }
-              toast.error(parsedErr || `Failed to reverse (HTTP ${result.status})`);
+              toast.error(parsedErr || `Failed to reverse. ${httpWords(result.status)}`);
             } else toast.error(result.details);
           } else {
             toast.success(`${row.doNo} is back in Dispatched`);
@@ -4907,7 +4906,7 @@ export default function DeliveryPage() {
                 const j = JSON.parse(result.body) as { error?: string };
                 if (j.error) parsedErr = j.error;
               } catch { /* keep raw body */ }
-              toast.error(parsedErr || `Failed to cancel (HTTP ${result.status})`);
+              toast.error(parsedErr || `Failed to cancel. ${httpWords(result.status)}`);
             } else toast.error(result.details);
           } else {
             toast.success(`${row.doNo} cancelled — its production orders are available again`);
@@ -6474,7 +6473,7 @@ export default function DeliveryPage() {
                           setDetailDO(null);
                           fetchData();
                         } catch (e) {
-                          toast.error(e instanceof Error ? e.message : "Delete failed");
+                          toast.error(humanizeError(e, "Delete failed"));
                         }
                       }}
                       className="rounded-md p-1.5 hover:bg-rose-50 text-rose-600 hover:text-rose-800 transition-colors"

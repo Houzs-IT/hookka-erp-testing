@@ -7,6 +7,7 @@
 // person's permission for the route, each module switch for its tier, and the
 // before-read as the person.
 // ---------------------------------------------------------------------------
+import { permissionWords } from "./mcp-words";
 import { kindAllowed } from "./mcp-actions";
 import { callTier, changeRequestAllowed, companyAccountError, matchRoute, missingRoutePermission, moduleAllowed, readBefore, type ChangeDeps, type ChangePayload, type Tier } from "./mcp-change";
 
@@ -40,11 +41,11 @@ export async function checkProposal(cd: ChangeDeps, p: ChangePayload, tool: stri
       if (!fence.ok) return fail(fence.error, 400);
       p.tier = "high";
       const lacks = await missingRoutePermission(cd, fence.route);
-      if (lacks) return fail(`Not available to your role: the ERP requires the ${lacks} permission for this.`, 403);
+      if (lacks) return fail(`Not available to your role — your account does not have permission to ${permissionWords(lacks)}. Ask a Super Admin for access.`, 403);
       continue;
     }
     const hit = matchRoute(r.method, r.path);
-    if (!hit || hit.route.tier === "never") return fail(`${r.method} ${r.path} cannot be called by the AI connector.`, 403);
+    if (!hit || hit.route.tier === "never") return fail("The AI connector is not allowed to make this change. Do it in Hookka yourself.", 403);
     const fence = changeRequestAllowed(r);
     if (!fence.ok) return fail(fence.error, 400);
     const acct = await companyAccountError(cd.read, r);
@@ -52,13 +53,13 @@ export async function checkProposal(cd: ChangeDeps, p: ChangePayload, tool: stri
     // The call's own tier: money, a cancel / void / reverse, a list of lines → high.
     if (callTier(hit.route, r.body).tier === "high") p.tier = "high";
     const lacks = await missingRoutePermission(cd, hit.route);
-    if (lacks) return fail(`Not available to your role: the ERP requires the ${lacks} permission for this.`, 403);
+    if (lacks) return fail(`Not available to your role — your account does not have permission to ${permissionWords(lacks)}. Ask a Super Admin for access.`, 403);
   }
   for (const g of bulkGateRows(p)) {
     const off = await moduleAllowed(cd.db, g.module, g.tier);
     if (off) return fail(off, 403);
   }
   const unreadable = await readBefore(cd, p);
-  if (unreadable) return fail(`Cannot propose this — ${unreadable} A record you cannot read cannot be changed through the AI.`, 403);
+  if (unreadable) return fail(unreadable, 403);
   return { ok: true };
 }

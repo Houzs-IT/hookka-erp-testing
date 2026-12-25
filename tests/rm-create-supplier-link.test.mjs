@@ -40,7 +40,7 @@ test("linkThrowsServerErrorWhenRejected", async (t) => {
   t.mock.method(globalThis, "fetch", async () =>
     new Response(JSON.stringify({ success: false, error: "Forbidden" }), { status: 403 }),
   );
-  await assert.rejects(linkSupplierToRawMaterial(link), /Forbidden/);
+  await assert.rejects(linkSupplierToRawMaterial(link), /You do not have permission for this/);
 });
 
 test("supplierOptionsListOnlyActiveSuppliers", () => {

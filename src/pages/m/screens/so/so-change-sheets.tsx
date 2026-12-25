@@ -4,6 +4,7 @@
 // comes back as its own error text and is shown inline.
 //   Customer      PATCH /api/sales-orders/:id/customer     sales-orders:update; the hub of the NEW customer is picked here too
 //   Hub           PATCH /api/sales-orders/:id/hub          sales-orders:update
+import { serverWords } from "@/lib/humanize-error";
 import { useMemo, useState } from "react";
 import { Search } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
@@ -44,7 +45,7 @@ export function CustomerChangeSheet({ open, orderId, currentCustomerId, onClose,
     setError("");
     const r = await mutateJson<{ cascade?: CustomerCascade }>(`/api/sales-orders/${encodeURIComponent(orderId)}/customer`, "PATCH", { customerId, hubId: hubId || undefined, reason: reason.trim() || undefined });
     setBusy(false);
-    if (!r.ok) return setError(r.error || `Failed to update customer (HTTP ${r.status}).`);
+    if (!r.ok) return setError(serverWords(r.error, r.status, "Failed to update customer"));
     const c = r.body?.cascade;
     const parts: string[] = [];
     if (c) {
@@ -110,7 +111,7 @@ export function HubChangeSheet({ open, orderId, customerId, currentHubId, onClos
     setError("");
     const r = await mutateJson<{ cascade?: HubCascade }>(`/api/sales-orders/${encodeURIComponent(orderId)}/hub`, "PATCH", { hubId, reason: reason.trim() || undefined });
     setBusy(false);
-    if (!r.ok) return setError(r.error || `Failed to update hub (HTTP ${r.status}).`);
+    if (!r.ok) return setError(serverWords(r.error, r.status, "Failed to update hub"));
     const c = r.body?.cascade;
     const parts: string[] = [];
     if (c) {

@@ -1,6 +1,7 @@
 // One way to put an invoice on paper: the invoice page, the row menu and the
 // bulk download all load the FULL invoice and its print details here, so the
 // papers are identical. A list row has no lines and must never be printed.
+import { httpWords } from "./humanize-error";
 import type { downloadCombinedUnifiedInvoicePdf } from "@/lib/unified-doc-download";
 
 export type InvoicePrintItem = Parameters<typeof downloadCombinedUnifiedInvoicePdf>[0][number];
@@ -23,7 +24,7 @@ export async function loadInvoiceForPrint(id: string): Promise<InvoicePrintItem>
     loadInvoicePrintExtras(id),
   ]);
   const j = res.ok ? ((await res.json()) as { data?: InvoicePrintItem["invoice"] }) : null;
-  if (!j?.data) throw new Error(`invoice not loaded (${res.status})`);
+  if (!j?.data) throw new Error(`invoice not loaded. ${httpWords(res.status)}`);
   return { invoice: j.data, extras };
 }
 

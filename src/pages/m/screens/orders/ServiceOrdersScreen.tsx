@@ -7,6 +7,7 @@
 // Logic is the desktop's: tabs/chips from src/lib/so-status.ts, bulk actions = the desktop Drafts bar (confirm / delete,
 // each order reported on its own), no invented pricing gate (totals are shown as on desktop).
 // ===========================================================================
+import { serverWords } from "@/lib/humanize-error";
 import { todayYmdMY } from "@/lib/utils";
 import { prettyDept } from "@/lib/job-card-stations";
 import { useEffect, useMemo, useState } from "react";
@@ -261,7 +262,7 @@ function SvList({ sp, setSp, family, setFamily }: { sp: URLSearchParams; setSp: 
         ? await mutateJson(`/api/sales-orders/${encodeURIComponent(r.id)}/confirm`, "POST", { changedBy: actor }, { "Idempotency-Key": crypto.randomUUID() })
         : await mutateJson(`/api/sales-orders/${encodeURIComponent(r.id)}`, "DELETE");
       if (res.ok) done += 1;
-      else failed.push(`${r.no}: ${res.error || `HTTP ${res.status}`}`);
+      else failed.push(`${r.no}: ${serverWords(res.error, res.status)}`);
     }
     setBusy(false);
     refreshList("/api/sales-orders");

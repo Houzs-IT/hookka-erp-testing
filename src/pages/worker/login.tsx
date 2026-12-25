@@ -31,7 +31,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { IdCard, Delete, Sun, Moon } from "lucide-react";
-import { useT } from "@/lib/worker-i18n";
+import { useT, workerError } from "@/lib/worker-i18n";
 import { canonEmp } from "@/lib/emp-no";
 import { isTypingTarget } from "@/lib/typing-target";
 import {
@@ -336,7 +336,7 @@ export default function WorkerLoginPage() {
   function serverMessage(message: string | undefined): string {
     if (message === "Phone last-4 does not match") return t("login.phoneMismatch");
     if (message?.startsWith("Too many login attempts")) return t("login.tooMany");
-    return message || t("common.error");
+    return workerError(t, message);
   }
 
   // ----- Login handler -----

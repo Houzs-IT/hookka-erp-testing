@@ -31,7 +31,7 @@ import { useIdempotencyKey } from "@/lib/idempotency-key";
 import { mutationWithData } from "@/lib/schemas/common";
 import { InvoiceSchema } from "@/lib/schemas/invoice";
 import { useToast } from "@/components/ui/toast";
-import { paymentRefusalText } from "@/lib/humanize-error";
+import { humanizeError, paymentRefusalText } from "@/lib/humanize-error";
 import { moneyFieldToSen, firstMoneyFieldError } from "@/lib/money-field";
 import { buildInvoiceDetailRows } from "@/lib/invoice-detail-export";
 import { loadInvoiceForPrint, printInvoiceById, type InvoicePrintItem } from "@/lib/print-invoice";
@@ -176,7 +176,7 @@ export default function InvoicesPage() {
       const rows = await fetchAllPages<Invoice>(`/api/invoices?${invoiceListQs}`);
       setAllMatches({ resp: invResp, qs: invoiceListQs, rows });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Couldn't load every invoice");
+      toast.error(humanizeError(e, "Couldn't load every invoice"));
     } finally {
       setLoadingAll(false);
     }
@@ -506,7 +506,7 @@ export default function InvoicesPage() {
         if (j?.success && j.sent) ok++;
         else errors.push(`${inv.invoiceNo}: ${j?.reason || j?.error || "not sent"}`);
       } catch (e) {
-        errors.push(`${inv.invoiceNo}: ${e instanceof Error ? e.message : "failed"}`);
+        errors.push(`${inv.invoiceNo}: ${humanizeError(e)}`);
       }
     }
     // Drafts may have been finalised above — refresh lists + stats everywhere.

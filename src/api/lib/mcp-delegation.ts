@@ -433,7 +433,8 @@ function maskDeep(v: unknown, hidden: (k: string) => boolean, depth = 0): unknow
 
 /** Before → after pairs without any field that is never shown (bank account, IC, passport, secrets). */
 export function neverShownPairs<T extends Obj>(pairs: T[]): T[] {
-  return pairs.filter((p) => !NEVER_SHOWN_KEY.test(String(p.field ?? "").replace(/\s+/g, "")) && !NEVER_SHOWN_KEY.test(String(p.field ?? "").replace(/\s+/g, "_")));
+  // Both the label shown and the stored field code (`key`) are tested.
+  return pairs.filter((p) => [p.field, p.key].every((f) => !NEVER_SHOWN_KEY.test(String(f ?? "").replace(/\s+/g, "")) && !NEVER_SHOWN_KEY.test(String(f ?? "").replace(/\s+/g, "_"))));
 }
 
 /** "RM 1,234.50" in a title → hidden: the title was written with the owner's access. */
@@ -444,14 +445,14 @@ export async function viewForDelegate(view: View, blocked: string, can: (r: stri
   const module = String(view.module ?? "");
   const canRead = !!module && (await can(module, "read"));
   if (blocked || !canRead) {
-    return { ...view, title: maskRm(String(view.title ?? "")), summary: "", pairs: [], lines: [], notes: [], requests: [], calls: [], valuesHidden: true, blocked: blocked || `read access to ${module || "this module"}` };
+    return { ...view, title: maskRm(String(view.title ?? "")), summary: "", pairs: [], lines: [], notes: [], requests: [], sent: [], calls: [], valuesHidden: true, blocked: blocked || `read access to ${module || "this module"}` };
   }
   const hidden = await hiddenKeyTest(can, module);
   // Bank account numbers, IC / passport numbers, secrets: never shown to anyone here (audit-modules NEVER_SHOWN_KEY).
   const pairs = neverShownPairs(Array.isArray(view.pairs) ? (view.pairs as Obj[]) : []).map((p) =>
-    hidden(String(p.field ?? "").replace(/\s+/g, "")) ? { ...p, before: HIDDEN_VALUE, after: HIDDEN_VALUE } : p,
+    [p.field, p.key].some((f) => hidden(String(f ?? "").replace(/\s+/g, ""))) ? { ...p, before: HIDDEN_VALUE, after: HIDDEN_VALUE } : p,
   );
   const requests = (Array.isArray(view.requests) ? (view.requests as Obj[]) : []).map((q) => ({ ...q, body: maskDeep(stripNeverShown(q.body).value, hidden) }));
   const title = hidden("amountSen") ? maskRm(String(view.title ?? "")) : String(view.title ?? "");
-  return { ...view, title, summary: "", pairs, requests, lines: [], notes: [] };
+  return { ...view, title, summary: "", pairs, requests, sent: [], lines: [], notes: [] };
 }

@@ -985,7 +985,7 @@ export function AssistantSlideOver({ open, onClose }: AssistantSlideOverProps) {
           });
         } catch (err) {
           setError(
-            `Couldn't read "${f.name}": ${err instanceof Error ? err.message : String(err)}`,
+            `Couldn't read "${f.name}": ${humanizeError(err)}`,
           );
         }
       }

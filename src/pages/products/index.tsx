@@ -1,3 +1,4 @@
+import { httpWords, serverWords } from "@/lib/humanize-error";
 import { useState, useEffect, useMemo, useCallback, type ReactNode } from "react";
 import { usePermissions } from "@/lib/use-permission";
 import { cachedFetchJson, invalidateCachePrefix, useCachedJson } from "@/lib/cached-fetch";
@@ -1530,7 +1531,7 @@ function MaintenanceView() {
             if (result.reason === "mismatch") {
               throw new Error(formatMismatchError(result.diffs));
             } else if (result.reason === "http") {
-              throw new Error(`Failed to update fabric tier (HTTP ${result.status})`);
+              throw new Error(`Failed to update fabric tier. ${httpWords(result.status)}`);
             } else {
               throw new Error(result.details);
             }
@@ -2550,7 +2551,7 @@ export default function ProductsPage() {
       error?: string;
     };
     if (!res.ok || !json.success || !json.data) {
-      throw new Error(json.error || `Import failed (HTTP ${res.status})`);
+      throw new Error(serverWords(json.error, res.status, "Import failed"));
     }
     await reloadProductsAfterSchedule();
     return json.data;
@@ -2893,7 +2894,7 @@ export default function ProductsPage() {
             const j = JSON.parse(result.body) as { error?: string };
             if (j.error) parsedErr = j.error;
           } catch { /* keep raw body */ }
-          toast.error(parsedErr || `Save failed (HTTP ${result.status})`);
+          toast.error(parsedErr || `Save failed. ${httpWords(result.status)}`);
         } else {
           toast.error(result.details);
         }

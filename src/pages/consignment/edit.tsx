@@ -45,6 +45,7 @@ import { usePresence } from "@/lib/use-presence";
 import { PresenceBanner } from "@/components/presence-banner";
 import { useNavGuard } from "@/lib/use-nav-guard";
 import { LINE_GRID_PROPS } from "@/lib/line-grid-nav";
+import { httpWords, humanizeError } from "@/lib/humanize-error";
 
 type CustomSpecial = { description: string; surchargeSen: number };
 
@@ -687,7 +688,7 @@ export default function EditSalesOrderPage() {
           if (next === "retry") return await handleSubmit(true);
           let parsedErr = result.body;
           try { const j = JSON.parse(result.body) as { error?: string }; if (j.error) parsedErr = j.error; } catch { /* keep raw */ }
-          toast.error(parsedErr || `Failed to update order (HTTP ${result.status})`);
+          toast.error(parsedErr || `Failed to update order. ${httpWords(result.status)}`);
         } else {
           toast.error(result.details);
         }
@@ -699,7 +700,7 @@ export default function EditSalesOrderPage() {
       navigate(`/consignment/${id}`);
     } catch (e) {
       setSaving(false);
-      toast.error(e instanceof Error ? e.message : "Network error — changes not saved");
+      toast.error(humanizeError(e));
     }
   };
 

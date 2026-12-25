@@ -1,3 +1,4 @@
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useState, useMemo, useEffect, useRef } from "react";
 import { cancelledDocNoClass, cancelledRowClass } from "@/lib/cancelled-doc";
 import { useToast } from "@/components/ui/toast";
@@ -1027,11 +1028,11 @@ export default function SalesPage() {
           done += 1;
         } else {
           const body = (await res.json().catch(() => ({}))) as { error?: string };
-          failures.push(`${row.companySOId}: ${body.error || `HTTP ${res.status}`}`);
+          failures.push(`${row.companySOId}: ${serverWords(body.error, res.status)}`);
         }
       } catch (err) {
         failures.push(
-          `${row.companySOId}: ${err instanceof Error ? err.message : "Network error"}`,
+          `${row.companySOId}: ${humanizeError(err)}`,
         );
       }
     }
@@ -1611,11 +1612,11 @@ export default function SalesPage() {
                       if (d.success) ok++;
                       else {
                         fail++;
-                        if (errors.length < 3) errors.push(`${so.companySOId}: ${d.error || `HTTP ${res.status}`}`);
+                        if (errors.length < 3) errors.push(`${so.companySOId}: ${serverWords(d.error, res.status)}`);
                       }
                     } catch (e) {
                       fail++;
-                      if (errors.length < 3) errors.push(`${so.companySOId}: ${(e as Error).message}`);
+                      if (errors.length < 3) errors.push(`${so.companySOId}: ${humanizeError(e)}`);
                     }
                   }
                   setBulkConverting(false);
@@ -1697,7 +1698,7 @@ export default function SalesPage() {
                       let d: { success?: boolean; error?: string; moved?: number; skipped?: number } = {};
                       try { d = JSON.parse(text); } catch { d = { error: text.slice(0, 200) }; }
                       if (!res.ok || !d.success) {
-                        toast.error(d.error || `HTTP ${res.status}`);
+                        toast.error(serverWords(d.error, res.status));
                       } else {
                         const moved = d.moved ?? 0;
                         const skipped = d.skipped ?? 0;
@@ -1712,7 +1713,7 @@ export default function SalesPage() {
                         fetchAll();
                       }
                     } catch (e) {
-                      toast.error((e as Error).message);
+                      toast.error(humanizeError(e));
                     } finally {
                       setBulkReassigning(false);
                     }

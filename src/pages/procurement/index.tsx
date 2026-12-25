@@ -1,3 +1,4 @@
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { bindingIdForLine, cheapestBinding, uniqueSkuOptions } from "@/lib/cheapest-binding";
 import { cancelledDocNoClass, cancelledRowClass } from "@/lib/cancelled-doc";
 import { todayYmdMY } from "@/lib/utils";
@@ -1005,11 +1006,11 @@ export default function ProcurementPage() {
         if (res.ok && d.success) ok++;
         else {
           fail++;
-          if (errors.length < 3) errors.push(`${po.poNo}: ${d.error || `HTTP ${res.status}`}`);
+          if (errors.length < 3) errors.push(`${po.poNo}: ${serverWords(d.error, res.status)}`);
         }
       } catch (e) {
         fail++;
-        if (errors.length < 3) errors.push(`${po.poNo}: ${(e as Error).message}`);
+        if (errors.length < 3) errors.push(`${po.poNo}: ${humanizeError(e)}`);
       }
     }
     setBulkSubmitting(false);
@@ -1113,7 +1114,7 @@ export default function ProcurementPage() {
       });
       const body = await res.json().catch(() => ({})) as { success?: boolean; error?: string };
       if (!res.ok || !body.success) {
-        toast.error(body.error || `Failed to create PO (HTTP ${res.status})`);
+        toast.error(serverWords(body.error, res.status, "Failed to create PO"));
         return false;
       }
       invalidateCachePrefix("/api/purchase-orders");
@@ -1129,7 +1130,7 @@ export default function ProcurementPage() {
       return true;
     } catch (err) {
       console.error("Failed to create PO:", err);
-      toast.error(err instanceof Error ? err.message : "Network error creating PO");
+      toast.error(humanizeError(err));
       return false;
     }
   };
@@ -1159,7 +1160,7 @@ export default function ProcurementPage() {
         if (!res.ok || !body.success) {
           failures.push({
             supplierName: String(g.supplierName ?? "(unknown)"),
-            error: body.error || `HTTP ${res.status}`,
+            error: serverWords(body.error, res.status),
           });
         } else {
           okCount++;
@@ -1167,7 +1168,7 @@ export default function ProcurementPage() {
       } catch (err) {
         failures.push({
           supplierName: String(g.supplierName ?? "(unknown)"),
-          error: err instanceof Error ? err.message : "Network error",
+          error: humanizeError(err),
         });
       }
       if (i < groups.length - 1) {
@@ -1304,7 +1305,7 @@ export default function ProcurementPage() {
           data?: { id?: string };
         };
         if (!createRes.ok || !createBody.success || !createBody.data?.id) {
-          toast.error(`PO ${po.poNo}: ${createBody.error || `Failed to create GRN (HTTP ${createRes.status})`}`);
+          toast.error(`PO ${po.poNo}: ${serverWords(createBody.error, createRes.status, "Failed to create GRN")}`);
           break;
         }
 
@@ -1312,7 +1313,7 @@ export default function ProcurementPage() {
         itemsReceived += items.length;
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Network error during bulk Convert to GRN");
+      toast.error(humanizeError(err));
     } finally {
       setBulkGrnRunning(false);
       // Always invalidate / refresh — even on a partial run, the GRNs we

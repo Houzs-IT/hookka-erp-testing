@@ -8,6 +8,7 @@
 //   • lead times + history                     GET /api/production-leadtimes, /history
 //   • schedule proposals                       GET /api/planning/proposals?status=
 // ===========================================================================
+import { humanizeError } from "@/lib/humanize-error";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { fetchJson, passthrough } from "@/lib/fetch-json";
@@ -121,7 +122,7 @@ export function useScheduleSnapshots(selected: string) {
           setEntries((p) => ({ ...p, [code]: { status: "ok", snap } }));
         } catch (e) {
           if (cancelled) return;
-          const message = e instanceof Error ? e.message : "Could not load the schedule";
+          const message = humanizeError(e, "Could not load the schedule");
           setEntries((p) => ({ ...p, [code]: { status: "error", snap: p[code]?.snap ?? null, error: message } }));
         }
       }

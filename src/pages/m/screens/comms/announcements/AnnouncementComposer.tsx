@@ -9,6 +9,7 @@
 //     targetDeptCodes, targetWorkerIds, category } — empty lists = everyone.
 // Only announcements:create sees this page; the API checks the same.
 // ---------------------------------------------------------------------------
+import { serverWords } from "@/lib/humanize-error";
 import { useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Camera, Check, CircleAlert, FileText, Film, Image as ImageIcon, Lock, Paperclip, Search, Send, X } from "lucide-react";
@@ -99,7 +100,7 @@ export function AnnouncementComposer() {
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string; data?: { id: string; filename?: string; contentType?: string } } | null;
       next = res.ok && j?.success && j.data
         ? { state: "ok", fileId: j.data.id, name: j.data.filename || u.name, mime: j.data.contentType || u.mime }
-        : { state: "fail", error: j?.error || `Upload failed (${res.status})` };
+        : { state: "fail", error: serverWords(j?.error, res.status, "Upload failed") };
     } catch {
       next = { state: "fail", error: "Network error" };
     }
@@ -151,7 +152,7 @@ export function AnnouncementComposer() {
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string; data?: { id?: string } | null } | null;
       if (!res.ok || j?.success === false) {
         setBusy(false);
-        return setPostError(j?.error || `Couldn't post it (${res.status}).`);
+        return setPostError(serverWords(j?.error, res.status, "Couldn't post it"));
       }
       invalidateCachePrefix(ANN_LIST_URL);
       const id = j?.data?.id;

@@ -4,6 +4,7 @@
 // the production orders + job cards the same way a PUT date change does.
 // Mount it only while open so the inputs start from the current dates.
 // ---------------------------------------------------------------------------
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useState } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -69,12 +70,12 @@ export function DatesEditModal({
       data = await res.json().catch(() => ({}));
     } catch (e) {
       setSaving(false);
-      setErrMsg(e instanceof Error ? e.message : "Network error.");
+      setErrMsg(humanizeError(e));
       return;
     }
     setSaving(false);
     if (!res.ok || !data?.success) {
-      setErrMsg(data?.error || `Failed to update dates (HTTP ${res.status}).`);
+      setErrMsg(serverWords(data?.error, res.status, "Failed to update dates"));
       return;
     }
     onSaved(data?.cascade && typeof data.cascade === "object" ? data.cascade : null);

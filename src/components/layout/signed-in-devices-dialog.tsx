@@ -8,6 +8,7 @@
 // cannot be ended here — Sign Out does that. CSRF is injected by the global
 // fetch patch in src/lib/api-client.ts.
 // ---------------------------------------------------------------------------
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Laptop, Smartphone, X } from "lucide-react";
@@ -35,7 +36,7 @@ async function fetchSessions(): Promise<SessionView[]> {
     error?: string;
   };
   if (!res.ok || !body.success) {
-    throw new Error(body.error || `Could not load your devices (HTTP ${res.status}).`);
+    throw new Error(serverWords(body.error, res.status, "Could not load your devices"));
   }
   return body.data ?? [];
 }
@@ -67,7 +68,7 @@ export function SignedInDevicesDialog({ onClose }: { onClose: () => void }) {
         },
         (e: unknown) => {
           setSessions(null);
-          setError(e instanceof Error ? e.message : "Could not load your devices.");
+          setError(humanizeError(e, "Could not load your devices."));
         },
       ),
     [],
@@ -94,10 +95,10 @@ export function SignedInDevicesDialog({ onClose }: { onClose: () => void }) {
     try {
       const res = await fetch(`/api/auth/sessions/${encodeURIComponent(s.id)}`, { method: "DELETE" });
       const body = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
-      if (!res.ok || !body.success) throw new Error(body.error || `Sign out failed (HTTP ${res.status}).`);
+      if (!res.ok || !body.success) throw new Error(serverWords(body.error, res.status, "Sign out failed"));
       await load();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Sign out failed.");
+      setError(humanizeError(e, "Sign out failed."));
     } finally {
       setBusy(null);
     }
@@ -116,10 +117,10 @@ export function SignedInDevicesDialog({ onClose }: { onClose: () => void }) {
     try {
       const res = await fetch("/api/auth/sessions/revoke-others", { method: "POST" });
       const body = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
-      if (!res.ok || !body.success) throw new Error(body.error || `Sign out failed (HTTP ${res.status}).`);
+      if (!res.ok || !body.success) throw new Error(serverWords(body.error, res.status, "Sign out failed"));
       await load();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Sign out failed.");
+      setError(humanizeError(e, "Sign out failed."));
     } finally {
       setBusy(null);
     }

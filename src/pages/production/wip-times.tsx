@@ -13,7 +13,7 @@
 // ---------------------------------------------------------------------------
 import { useCallback, useMemo, useState } from "react";
 import { useCachedJson, invalidateCachePrefix, isUnknownOutcome } from "@/lib/cached-fetch";
-import { humanizeError } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { DataGrid, type Column } from "@/components/ui/data-grid";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Clock, Download, Upload, AlertTriangle, Pencil, X, CheckCircle } from "lucide-react";
@@ -337,7 +337,7 @@ export default function WipTimesPage() {
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(body.error || `HTTP ${res.status}`);
+        throw new Error(serverWords(body.error, res.status));
       }
       // Invalidate every /api/wip-times cache key — filter combos differ
       // so a prefix invalidation catches them all (with-dept, with-cat etc).
@@ -404,10 +404,10 @@ export default function WipTimesPage() {
           });
           if (!res.ok) {
             const body = (await res.json().catch(() => ({}))) as { error?: string };
-            failed.push(`${r.wipLabel}: ${body.error || `HTTP ${res.status}`}`);
+            failed.push(`${r.wipLabel}: ${serverWords(body.error, res.status)}`);
           }
         } catch (err) {
-          failed.push(`${r.wipLabel}: ${err instanceof Error ? err.message : "failed"}`);
+          failed.push(`${r.wipLabel}: ${humanizeError(err)}`);
         }
         done += 1;
         setBatchProgress({ done, total: selectedRows.length });

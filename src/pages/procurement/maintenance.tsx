@@ -7,6 +7,7 @@
 // Per-supplier drill-down (Info + Scorecard + Pricing & SKUs + Price History)
 // lives on /suppliers/:id.
 // ---------------------------------------------------------------------------
+import { serverWords } from "@/lib/humanize-error";
 import { useState, useMemo, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { SupplierFormDialog, type OrgOption } from "./supplier-form-dialog";
@@ -1095,7 +1096,7 @@ export default function SupplierMaintenancePage() {
               const res = await fetch(`/api/suppliers/${id}`, { method: "DELETE" });
               if (!res.ok) {
                 const b = (await res.json().catch(() => ({}))) as { error?: string };
-                toast.error(b.error || `Delete failed (${res.status})`);
+                toast.error(serverWords(b.error, res.status, "Delete failed"));
               }
             } catch {
               toast.error("Delete failed — network error");
@@ -1127,7 +1128,7 @@ export default function SupplierMaintenancePage() {
         ok = res.ok;
         if (!ok) {
           const b = (await res.json().catch(() => ({}))) as { error?: string };
-          errMsg = b.error || `HTTP ${res.status}`;
+          errMsg = serverWords(b.error, res.status);
         }
       } catch {
         errMsg = "network error";
@@ -1155,7 +1156,7 @@ export default function SupplierMaintenancePage() {
           }
         } else {
           const b = (await res.json().catch(() => ({}))) as { error?: string };
-          errMsg = b.error || `HTTP ${res.status}`;
+          errMsg = serverWords(b.error, res.status);
         }
       } catch {
         errMsg = "network error";

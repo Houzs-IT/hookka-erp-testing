@@ -1,3 +1,4 @@
+import { humanizeError, httpWords, serverWords } from "@/lib/humanize-error";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useCachedJson, invalidateCachePrefix, isUnknownOutcome } from "@/lib/cached-fetch";
 import { RecordLoadError } from "@/components/ui/record-load-error";
@@ -429,13 +430,13 @@ export default function RDProjectDetailPage() {
       });
       const j = (await r.json()) as { success: boolean; data?: RDProject; error?: string };
       if (!r.ok || !j.success || !j.data) {
-        throw new Error(j.error ?? `HTTP ${r.status}`);
+        throw new Error(serverWords(j.error, r.status));
       }
       setProject(j.data);
       toast.success(successMsg);
       invalidateCachePrefix("/api/rd-projects");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Status update failed");
+      toast.error(humanizeError(e, "Status update failed"));
     } finally {
       setStatusFlipping(null);
     }
@@ -468,13 +469,13 @@ export default function RDProjectDetailPage() {
       });
       const j = (await r.json()) as { success: boolean; data?: RDProject; error?: string };
       if (!r.ok || !j.success || !j.data) {
-        throw new Error(j.error ?? `HTTP ${r.status}`);
+        throw new Error(serverWords(j.error, r.status));
       }
       invalidateCachePrefix("/api/rd-projects");
       toast.success("Project completed");
       navigate("/rd");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to complete project");
+      toast.error(humanizeError(e, "Failed to complete project"));
     } finally {
       setStatusFlipping(null);
     }
@@ -546,7 +547,7 @@ export default function RDProjectDetailPage() {
         const j = JSON.parse(result.body) as { error?: string };
         if (j.error) parsedErr = j.error;
       } catch { /* keep raw body */ }
-      toast.error(parsedErr || `Failed to advance stage (HTTP ${result.status})`);
+      toast.error(parsedErr || `Failed to advance stage. ${httpWords(result.status)}`);
     } else {
       toast.error(result.details);
     }
@@ -705,7 +706,7 @@ export default function RDProjectDetailPage() {
           const j = JSON.parse(result.body) as { error?: string };
           if (j.error) parsedErr = j.error;
         } catch { /* keep raw body */ }
-        toast.error(parsedErr || `Failed to update project (HTTP ${result.status})`);
+        toast.error(parsedErr || `Failed to update project. ${httpWords(result.status)}`);
       } else {
         toast.error(result.details);
       }
@@ -1015,13 +1016,13 @@ export default function RDProjectDetailPage() {
       });
       const j = (await res.json()) as { success?: boolean; error?: string };
       if (!res.ok || !j.success) {
-        throw new Error(j.error ?? `HTTP ${res.status}`);
+        throw new Error(serverWords(j.error, res.status));
       }
       await Promise.all([fetchProject(), fetchLabourHours()]);
       setLabourOpen(false);
       toast.success("Labour hours logged");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to log labour hours");
+      toast.error(humanizeError(err, "Failed to log labour hours"));
     } finally {
       setLabourSaving(false);
     }
@@ -1036,12 +1037,12 @@ export default function RDProjectDetailPage() {
       );
       const j = (await res.json()) as { success?: boolean; error?: string };
       if (!res.ok || !j.success) {
-        throw new Error(j.error ?? `HTTP ${res.status}`);
+        throw new Error(serverWords(j.error, res.status));
       }
       await Promise.all([fetchProject(), fetchLabourHours()]);
       toast.success("Labour hours row removed");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to remove labour hours");
+      toast.error(humanizeError(err, "Failed to remove labour hours"));
     }
   };
 
@@ -1066,13 +1067,13 @@ export default function RDProjectDetailPage() {
       });
       const j = (await res.json()) as { success?: boolean; error?: string };
       if (!res.ok || !j.success) {
-        throw new Error(j.error ?? `HTTP ${res.status}`);
+        throw new Error(serverWords(j.error, res.status));
       }
       await fetchProject();
       setManualCostOpen(false);
       toast.success(next === null ? "Override cleared" : "Labour cost overridden");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to update labour cost");
+      toast.error(humanizeError(err, "Failed to update labour cost"));
     } finally {
       setManualCostSaving(false);
     }
