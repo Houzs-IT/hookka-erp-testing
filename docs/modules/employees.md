@@ -78,11 +78,11 @@ Owns the whole workforce lifecycle: the **employee master** (workers + effective
 | `PayrollTab` | `src/pages/employees.tsx:7034` | Tab 5 — payroll drafts |
 | `LaborCostTab` | `src/pages/employees.tsx:8955` | Tab 5b — labor cost + DepartmentsManager |
 | `LeaveManagementTab` / `AttendanceTab` | `src/pages/employees.tsx:10747 / 11892` | Leave + attendance tabs |
-| `computeMonthlyLabor` | `src/lib/labor-engine.ts:587` | THE payroll + cost engine (both divisors) |
-| `effectiveSalarySenForMonth` / `salaryAsOfSen` | `src/lib/labor-engine.ts:438 / 412` | Day-weighted effective salary |
+| `computeMonthlyLabor` | `src/lib/labor-engine.ts:602` | THE payroll + cost engine (both divisors) |
+| `effectiveSalarySenForMonth` / `salaryAsOfSen` | `src/lib/labor-engine.ts:427 / 412` | Day-weighted effective salary |
 | `countElapsedWorkingDays` | `src/lib/labor-engine.ts:135` | Cost-side divisor (real Mon–Sat − holidays) |
 | `countPublicHolidaysInMonth` | `src/lib/labor-engine.ts:109` | Holiday count for both divisors |
-| `computeAttendanceDayDetail` | `src/lib/labor-engine.ts:328` | Per-day absence/OT day-type detail |
+| `computeAttendanceDayDetail` | `src/lib/labor-engine.ts:355` | Per-day absence/OT day-type detail |
 | `laborRatePerMinuteSen` | `src/lib/costing.ts:73` | Per-minute rate for product/BOM costing |
 | `computeMonthlyLabor` call sites | `src/api/routes/payslips.ts:936 / 1415` | Projected (all) + generate (per worker) |
 | `calcStatutory` / `buildDayDetailForPeriod` | `src/api/routes/payslips.ts:338 / 548` | EPF/SOCSO/EIS/PCB + per-day detail |
