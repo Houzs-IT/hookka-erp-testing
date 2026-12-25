@@ -378,7 +378,7 @@ export default function SofaCombosPage() {
     loading: rulesLoading,
     refresh: refreshRules,
   } = useCachedJson<unknown>("/api/sofa-combos");
-  const { data: productsResp } = useCachedJson<unknown>("/api/products");
+  const { data: productsResp } = useCachedJson<unknown>("/api/products?view=list");
   const { data: customersResp } = useCachedJson<unknown>("/api/customers");
 
   const rules: SofaComboRule[] = useMemo(

@@ -1045,7 +1045,7 @@ function LeadCatalogPanel({ leadId }: { leadId: string }) {
     void reload();
     void (async () => {
       try {
-        const r = await fetch("/api/products");
+        const r = await fetch("/api/products?view=list");
         const j = (await r.json()) as { success: boolean; data?: ProductLite[] };
         const list = j.success && j.data ? j.data : [];
         setProducts(list.filter((p) => p && p.code).map((p) => ({ id: p.id, code: p.code, name: p.name })));

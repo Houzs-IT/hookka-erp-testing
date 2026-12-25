@@ -752,7 +752,7 @@ export default function ConsignmentNotePage() {
     useCachedJson<{
       success?: boolean;
       data?: { code: string; unitM3: number; sizeLabel?: string }[];
-    }>("/api/products");
+    }>("/api/products?view=list");
 
   // Saved CN packing lists for the "Packing List" tab (mirrors the DO page's
   // /api/packing-lists fetch). Defaults to empty if the endpoint/table isn't

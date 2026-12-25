@@ -34,6 +34,8 @@ import { partyText } from "../../lib/party-finance";
 import { supplierExtraEmailError } from "../../lib/supplier-emails";
 import { emitAudit } from "../lib/audit";
 import { lineFields } from "../lib/audit-lines";
+import { refCached } from "../lib/ref-cache";
+import { freshReads } from "../lib/db-reads";
 
 const app = new Hono<Env>();
 
@@ -390,11 +392,13 @@ app.get("/", async (c) => {
   const refused = await requireAnyRead(c, SUPPLIERS_READ);
   if (refused) return refused;
   const orgId = getOrgId(c);
+  const all = await refCached(c, `suppliers:${orgId}`, ["suppliers", "supplier_materials"], async () => {
+  const db = freshReads(c.var.DB);
   const [suppliers, materials] = await Promise.all([
-    c.var.DB.prepare("SELECT * FROM suppliers WHERE orgId = ? ORDER BY code")
+    db.prepare("SELECT * FROM suppliers WHERE orgId = ? ORDER BY code")
       .bind(orgId)
       .all<SupplierRow>(),
-    c.var.DB.prepare("SELECT * FROM supplier_materials WHERE orgId = ?")
+    db.prepare("SELECT * FROM supplier_materials WHERE orgId = ?")
       .bind(orgId)
       .all<SupplierMaterialRow>(),
   ]);
@@ -407,10 +411,11 @@ app.get("/", async (c) => {
     if (arr) arr.push(m);
     else matsBySupplier.set(m.supplierId, [m]);
   }
+  return (suppliers.results ?? []).map((s) => rowToSupplier(s, matsBySupplier.get(s.id) ?? []));
+  });
+  // Permission filtering after the cache: one stored list serves every role.
   const showBank = await hasAnyRead(c, SUPPLIER_BANK_READ);
-  const data = (suppliers.results ?? []).map((s) =>
-    withoutBankUnless(showBank, rowToSupplier(s, matsBySupplier.get(s.id) ?? [])),
-  );
+  const data = all.map((s) => withoutBankUnless(showBank, s));
   return c.json({ success: true, data });
 });
 

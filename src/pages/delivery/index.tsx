@@ -1414,7 +1414,7 @@ export default function DeliveryPage() {
   // payload here keeps the value in lockstep with whatever the user last
   // edited there.
   const { data: prodRaw, refresh: refreshProducts } =
-    useCachedJson<{ success?: boolean; data?: { code: string; unitM3: number }[] }>("/api/products");
+    useCachedJson<{ success?: boolean; data?: { code: string; unitM3: number }[] }>("/api/products?view=list");
   // Saved packing lists (one per truck run, grouping several DOs). Populates
   // the "Packing List" tab. Defaults to empty if the endpoint/table isn't
   // ready so it never blocks the delivery page.
