@@ -8593,9 +8593,6 @@ function ApInvoicesTab({ accounts }: { accounts: ChartOfAccount[] }) {
           <Link to="/accounting?tab=payments"><Button variant="primary" size="sm">New AP Payment</Button></Link>
         </ReportToolbar>
       </FinanceTitleActions>
-      <div>
-        <InfoNote label="What is in AP Invoices">Everything owed on paper in one list. <b>AP</b> = other-creditor bills (New AP bill opens the form; double-click or right-click a bill to print / edit / copy / void it); <b>PI</b> = purchase invoices, read-only mirror — double-click opens the invoice on Procurement's page, where it is edited or cancelled. Tick rows to print them or take them to Excel.</InfoNote>
-      </div>
       {data && (
         <KpiCards
           items={[
@@ -9044,9 +9041,6 @@ function ArInvoicesTab({ accounts }: { accounts: ChartOfAccount[] }) {
           <Link to="/accounting?tab=receipts"><Button variant="primary" size="sm">New Receipt</Button></Link>
         </ReportToolbar>
       </FinanceTitleActions>
-      <div>
-        <InfoNote label="What is in AR Invoices">Everything owed to us on paper in one list. <b>INV</b> = sales invoices, a read-only mirror — double-click opens the invoice on Sales&apos; page, where it is edited or cancelled; <b>OD</b> = other-debtor bills (New Bill / Scan Bill open the form; double-click or right-click a bill to print / edit / copy / void it). Receive opens Receipts with it ticked. An invoice dated before the books opened is <b>Before opening</b>: its balance is in the opening balance, as on Debtor Aging. Tick rows to print them or take them to Excel.</InfoNote>
-      </div>
       {data && (
         <KpiCards
           items={[

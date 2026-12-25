@@ -212,7 +212,10 @@ test("a new line's card is headed by the item box, not by a quantity or a total"
   assert.equal(cardCells([num("PO No", "PO-1"), { label: "Qty", text: "", hasControl: true, hasBox: true }])[0], "title");
 });
 
-test("the invoice lists open with the list, their explanation behind the small i", () => {
+test("the invoice lists open with the list, their explanation behind the title's small i", () => {
   const src = read("src/pages/accounting/index.tsx");
-  for (const label of ["What is in AR Invoices", "What is in AP Invoices", "How closing stock is used"]) assert.ok(src.includes(`<InfoNote label="${label}">`), label);
+  assert.doesNotMatch(src, /Everything owed (to us )?on paper in one list/);
+  const nav = read("src/lib/finance-nav.ts");
+  for (const tab of ["arinvoices", "apinvoices"]) assert.match(nav, new RegExp(`${tab}: \\{[^}]*Tick rows to print`));
+  assert.ok(src.includes('<InfoNote label="How closing stock is used">'));
 });
