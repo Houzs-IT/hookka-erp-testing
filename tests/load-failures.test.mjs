@@ -119,3 +119,12 @@ test("the worker frame shows the line too, and a page's own alert stands alone",
   for (const shell of ["src/layouts/WorkerLayout.tsx", "src/pages/m/MobileLayout.tsx"]) assert.match(read(shell), /data-load-frame/);
   assert.match(read("src/components/layout/load-notice.tsx"), /\[\[data-load-frame\]:has\(\[role=alert\]:not\(\[data-load-notice\]\)\)_&\]:hidden/);
 });
+
+// A form that could not be read is empty: saving it would write the empty form over the real settings.
+test("document numbering offers no Save until the saved prefixes are read", () => {
+  const src = readFileSync(new URL("../src/pages/accounting/index.tsx", import.meta.url), "utf8");
+  const card = src.slice(src.indexOf("function DocNumberingCard("), src.indexOf("function GstRateCard("));
+  assert.match(card, /\.then\(\(j\) => \{ apply\(j\?\.data\); setFailed\(false\); setLoaded\(true\); \}\)/);
+  assert.match(card, /if \(failed\) return .*<LoadFailed what="The document numbering"/);
+  assert.match(card, /disabled=\{saving \|\| !loaded/);
+});
