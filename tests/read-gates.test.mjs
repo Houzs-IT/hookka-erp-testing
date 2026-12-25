@@ -20,6 +20,11 @@ const order = { id: "zz-co", orgId: "hookka", customerId: "zz-c", status: "DRAFT
 const orderLine = { id: "zz-l", consignmentOrderId: "zz-co", lineNo: 1, quantity: 2, unitPriceSen: 450, lineTotalSen: 900 };
 const provider = { id: "zz-p", orgId: "hookka", name: "ZZTEST Haulier", ratePerTripSen: 700, ratePerExtraDropSen: 80 };
 
+const adjustment = { id: "zz-a", orgId: "hookka", type: "RM", unitCostSen: 120, totalCostSen: 240 };
+const product = { id: "zz-pr", code: "ZZ3", name: "ZZTEST Sofa", basePriceSen: 800, price1Sen: 700, costPriceSen: 300 };
+const fabric = { id: "zz-rm", itemCode: "ZZ-FAB", description: "ZZTEST Fabric", itemGroup: "S-FABR" };
+const fabricPrice = { id: "zz-f", fabricCode: "ZZ-FAB", price: 55 };
+
 function fakeDb() {
   const rows = (sql) =>
     /FROM suppliers\b/i.test(sql) ? [supplier]
@@ -27,6 +32,10 @@ function fakeDb() {
     : /FROM consignment_orders\b/i.test(sql) ? [order]
     : /FROM consignment_order_items\b/i.test(sql) ? [orderLine]
     : /FROM (drivers|three_pl_vehicles)\b/i.test(sql) ? [provider]
+    : /FROM stock_adjustments\b/i.test(sql) ? [adjustment]
+    : /FROM products\b/i.test(sql) ? [product]
+    : /FROM raw_materials\b/i.test(sql) ? [fabric]
+    : /FROM fabric_trackings\b/i.test(sql) ? [fabricPrice]
     : [];
   return {
     prepare(sql) {
@@ -176,4 +185,62 @@ test("a haulier's trip rates go to the transport screens, names to the service s
       assert.equal("ratePerTripSen" in row, shown, `${route}${path} ${resource}`);
     }
   }
+});
+
+const MODULE_LISTS = [
+  ["rd-projects", "", "rd-projects"],
+  ["rd-projects", "/zz", "rd-projects"],
+  ["rd-projects", "/zz/issuances", "rd-projects"],
+  ["rd-projects", "/zz/labour-hours", "rd-projects"],
+  ["forecasts", "", "forecasts"],
+  ["equipment", "", "equipment"],
+  ["equipment", "/zz", "maintenance-logs"],
+  ["maintenance-logs", "", "equipment"],
+  ["maintenance-logs", "/zz", "maintenance-logs"],
+  ["packing-lists", "", "delivery-orders"],
+  ["packing-lists", "/zz", "delivery-orders"],
+  ["cn-packing-lists", "", "consignment-notes"],
+  ["cn-packing-lists", "/zz", "consignment-notes"],
+  ["lorries", "", "delivery-orders"],
+  ["lorries", "/zz", "service-cases"],
+  ["inventory", "/rm-source/zz", "inventory"],
+  ["stock-adjustments", "", "service-cases"],
+];
+
+test("module lists follow the module's right", async () => {
+  for (const [route, path, resource] of MODULE_LISTS) {
+    const refused = await call(route, path, ["announcements:read"]);
+    assert.equal(refused.status, 403, `${route}${path}`);
+    const allowed = await call(route, path, [`${resource}:read`]);
+    assert.ok(allowed.status !== 401 && allowed.status !== 403, `${route}${path} with ${resource}: ${allowed.status}`);
+  }
+});
+
+test("an adjustment's cost goes to stock readers, its quantities to the service case", async () => {
+  const service = (await call("stock-adjustments", "", ["service-cases:read"])).body.data[0];
+  assert.equal(service.id, "zz-a");
+  assert.ok(!("unitCostSen" in service) && !("totalCostSen" in service));
+  const stock = (await call("stock-adjustments", "", ["inventory:read"])).body.data[0];
+  assert.equal(stock.totalCostSen, 240);
+});
+
+test("the inventory list carries price and cost only for their readers", async () => {
+  const row = async (perms) =>
+    (await call("inventory", "?buckets=finishedProducts", perms)).body.data.finishedProducts[0];
+  const picker = await row(["service-orders:read"]);
+  assert.equal(picker.code, "ZZ3");
+  for (const key of ["basePriceSen", "price1Sen", "costPriceSen", "seatHeightPrices"]) {
+    assert.ok(!(key in picker), key);
+  }
+  const keeper = await row(["inventory:read"]);
+  assert.equal(keeper.costPriceSen, 300);
+  assert.ok(!("basePriceSen" in keeper));
+  assert.equal((await row(["product-pricing:read"])).basePriceSen, 800);
+});
+
+test("a fabric picker gets codes, the fabric screens get the price too", async () => {
+  const picker = (await call("fabric-tracking", "", ["sales-orders:read"])).body.data[0];
+  assert.equal(picker.fabricCode, "ZZ-FAB");
+  assert.ok(!("price" in picker));
+  assert.equal((await call("fabric-tracking", "", ["fabrics:read"])).body.data[0].price, 55);
 });

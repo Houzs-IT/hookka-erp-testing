@@ -54,6 +54,21 @@ export const DRIVERS_READ = [
 
 export const TRIP_RATES_READ = ["drivers", "lorries", "delivery-orders", "consignment-notes"];
 
+// The adjustment pages (computer and phone) and the service case that raised one.
+export const STOCK_ADJUSTMENTS_READ = ["inventory", "stock-movements", "service-cases"];
+
+// Who also sees what an adjustment was worth.
+export const STOCK_ADJUSTMENT_VALUES_READ = ["inventory", "stock-movements"];
+
+// Who sees a product's cost in the inventory list. Stock keepers are included
+// because a stock entry they post starts from that cost.
+export const STOCK_COST_READ = ["inventory", "product-costing", "cost-ledger"];
+
+export const EQUIPMENT_READ = ["equipment", "maintenance-logs"];
+
+// Who sees a fabric's price; the order forms only need codes and names.
+export const FABRIC_PRICE_READ = ["fabrics", "inventory", "product-pricing", "purchase-orders"];
+
 /** The same data with every money field (`...Sen`) left out, at any depth. */
 export function withoutMoney<T>(value: T): T {
   if (Array.isArray(value)) return value.map((v) => withoutMoney(v)) as T;

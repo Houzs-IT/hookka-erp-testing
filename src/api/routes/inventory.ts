@@ -19,7 +19,9 @@
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { freshReads } from "../lib/worker-perf";
-import { requirePermission } from "../lib/rbac";
+import { hasAnyRead, hasPermission, requirePermission } from "../lib/rbac";
+import { STOCK_COST_READ } from "../lib/read-gates";
+import { SELLING_PRICE_FIELDS } from "./products";
 import { getOrgId } from "../lib/tenant";
 import { fetchFilteredPOs } from "./production-orders";
 import { loadUomConfig, uomNotAllowedMsg } from "./raw-materials";
@@ -235,10 +237,16 @@ app.get("/", async (c) => {
   // every consumer must render it as "—" rather than coercing it with `?? 0`.
   // See BUG-2026-08-13-014.
   if (productsRes) {
-    data.finishedProducts = (productsRes.results ?? []).map((p) => ({
-      ...rowToProduct(p),
-      stockQty: null as number | null,
-    }));
+    const [seesPrice, seesCost] = await Promise.all([
+      hasPermission(c, "product-pricing", "read"),
+      hasAnyRead(c, STOCK_COST_READ),
+    ]);
+    const hidden = [...(seesPrice ? [] : SELLING_PRICE_FIELDS), ...(seesCost ? [] : ["costPriceSen"])];
+    data.finishedProducts = (productsRes.results ?? []).map((p) => {
+      const product = { ...rowToProduct(p), stockQty: null as number | null };
+      for (const f of hidden) delete (product as Record<string, unknown>)[f];
+      return product;
+    });
   }
   if (wipRes) data.wipItems = (wipRes.results ?? []).map(rowToWipItem);
   if (rmRes) data.rawMaterials = (rmRes.results ?? []).map(rowToRawMaterial);
@@ -537,6 +545,8 @@ app.post("/raw-materials", async (c) => {
 // supplier, received date, original qty, remaining qty, unit cost.
 // ---------------------------------------------------------------------------
 app.get("/rm-source/:rmId", async (c) => {
+  const denied = await requirePermission(c, "inventory", "read");
+  if (denied) return denied;
   const rmId = c.req.param("rmId");
   if (!rmId) return c.json({ success: false, error: "rmId required" }, 400);
   const res = await c.var.DB

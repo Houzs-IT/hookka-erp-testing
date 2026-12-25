@@ -7,7 +7,8 @@
 // ---------------------------------------------------------------------------
 import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { hasAnyRead, requirePermission } from "../lib/rbac";
+import { FABRIC_PRICE_READ } from "../lib/read-gates";
 import { computeFabricMetrics } from "../lib/fabric-usage";
 import { getOrgId } from "../lib/tenant";
 import { withSnapshot } from "../lib/snapshot";
@@ -245,7 +246,9 @@ app.get("/", async (c) => {
     cacheKey,
   );
 
-  return c.json(payload);
+  if (await hasAnyRead(c, FABRIC_PRICE_READ)) return c.json(payload);
+  // The snapshot is shared between readers, so the price is dropped from a copy.
+  return c.json({ ...payload, data: payload.data.map(({ price: _price, ...rest }) => rest) });
 });
 
 type FabricTrackingBody = {

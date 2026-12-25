@@ -68,7 +68,7 @@ Tracks new-model development as **R&D Projects** moving through a staged pipelin
 | `app.post("/:id/issue-material")` | `src/api/routes/rd-projects.ts:1179` | Issue material → stock_movements + actualCost |
 | `app.delete("/:id/issuances/:issuanceId")` | `src/api/routes/rd-projects.ts:1829` | Reverse issuance (clean rollback) |
 | `computeLabourCostSummary` | `src/api/routes/rd-projects.ts:261` | FT-hourly + PT-fixed labour summary |
-| `app.patch("/:id/labour-cost")` | `src/api/routes/rd-projects.ts:2194` | Set/clear manual labour override |
+| `app.patch("/:id/labour-cost")` | `src/api/routes/rd-projects.ts:2202` | Set/clear manual labour override |
 | R&D Team Members CRUD | `src/api/routes/rd-team-members.ts:61 / 77 / 180 / 275` | GET / POST / PUT / DELETE |
 
 ## Gotchas

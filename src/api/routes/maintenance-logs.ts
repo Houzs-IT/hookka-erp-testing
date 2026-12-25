@@ -8,7 +8,8 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requireAnyRead, requirePermission } from "../lib/rbac";
+import { EQUIPMENT_READ } from "../lib/read-gates";
 import { getOrgId } from "../lib/tenant";
 
 const app = new Hono<Env>();
@@ -49,6 +50,8 @@ function genId(): string {
 
 // GET /api/maintenance-logs?equipmentId=...
 app.get("/", async (c) => {
+  const denied = await requireAnyRead(c, EQUIPMENT_READ);
+  if (denied) return denied;
   const orgId = getOrgId(c);
   const equipmentId = c.req.query("equipmentId");
   const sql = equipmentId
@@ -119,6 +122,8 @@ app.post("/", async (c) => {
 
 // GET /api/maintenance-logs/:id
 app.get("/:id", async (c) => {
+  const denied = await requireAnyRead(c, EQUIPMENT_READ);
+  if (denied) return denied;
   const id = c.req.param("id");
   const row = await c.var.DB.prepare(
     "SELECT * FROM maintenance_logs WHERE id = ?",
