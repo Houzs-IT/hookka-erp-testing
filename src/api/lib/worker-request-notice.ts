@@ -13,7 +13,7 @@
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { personKey } from "../../lib/org-people";
-import { sendPushToSubscribers } from "../routes/push";
+import { pushKeepingDevices } from "../routes/push";
 import { addNotice, type NoticeUser } from "./app-notice";
 import { getRolePermissions } from "./rbac";
 import { DEFAULT_ORG_ID } from "./tenant";
@@ -72,7 +72,7 @@ export async function tellDeciders(
 
 export async function tellWorker(c: Context<Env>, workerId: string, title: string, body: string): Promise<void> {
   try {
-    await sendPushToSubscribers(c.var.DB, c.env, { title, body, url: "/worker/me", tag: "request-decision", targetWorkerIds: [workerId] });
+    await pushKeepingDevices(c.var.DB, c.env, { title, body, url: "/worker/me", tag: "request-decision", targetWorkerIds: [workerId] });
   } catch (e) {
     console.error("[worker-request-notice] could not tell the worker:", e);
   }
