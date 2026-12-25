@@ -105,6 +105,21 @@ test("what else a change does is said when it happens, and only then", async () 
   assert.match(says(WIP, { lines: [{ direction: "IN", qty: 2 }] }), /^What comes into stock/);
   assert.match(says(WIP, { lines: [{ direction: "OUT", qty: 1, jobCardId: "jc1" }] }), /^The order a piece is taken from has to make that piece again/);
   assert.equal(says(WIP, { lines: [{ direction: "OUT", qty: 1 }] }), "");
+  assert.match(says("POST /api/grn", { poId: "po1", arrival_state: "ARRIVED" }), /into stock at once/);
+  assert.equal(says("POST /api/grn", { poId: "po1" }), "");
+  assert.equal(says("POST /api/grn", { ocrUsed: true }), "");
+  assert.match(says("PUT /api/grn/:id", { status: "DRAFT" }, { status: "POSTED" }), /not taken out of stock/);
+  assert.match(says("PUT /api/credit-notes/:id", { status: "POSTED" }, { status: "DRAFT" }), /owes that much less/);
+  assert.equal(says("PUT /api/credit-notes/:id", { status: "POSTED" }, { status: "APPROVED" }), "");
+  assert.equal(says("PUT /api/debit-notes/:id", { status: "APPROVED" }, { status: "DRAFT" }), "");
+  assert.match(says("PUT /api/invoices/:id", { status: "CANCELLED" }, { status: "SENT" }), /invoiced again/);
+  assert.equal(says("PUT /api/invoices/:id", { notes: "x" }, { status: "SENT" }), "");
+  assert.match(says("PUT /api/leaves/:id", { status: "APPROVED" }, { status: "PENDING" }), /told of the decision/);
+  assert.equal(says("PUT /api/leaves/:id", { reason: "x" }, { status: "PENDING" }), "");
+  assert.match(says("PUT /api/service-orders/:id/status", { status: "CANCELLED" }, { mode: "STOCK_SWAP" }), /back into stock/);
+  const QC = "POST /api/qc-pending/:id/complete";
+  assert.match(says(QC, { subjectType: "JOB_CARD", items: [{ result: "FAIL" }] }), /done again/);
+  assert.equal(says(QC, { subjectType: "JOB_CARD", items: [{ result: "PASS" }] }), "");
   for (const key of ROUTES_WITH_EFFECTS) says(key, {}, null);
 });
 
