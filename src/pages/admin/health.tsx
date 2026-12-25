@@ -283,6 +283,13 @@ const FE_METRIC_HINT: Record<string, string> = {
   fcp: "First paint — initial pixels",
   ttfb: "Server response time",
   nav: "Full page load",
+  sheet_poll_kb: "Size of one full production sheet reply (KB)",
+  sheet_poll_unchanged: "Unchanged sheet polls, 10 per row",
+};
+// Every other metric is a time in ms; these two are a size and a count.
+const FE_METRIC_UNIT: Record<string, string> = {
+  sheet_poll_kb: "KB",
+  sheet_poll_unchanged: "",
 };
 // Phase-7 audit feed — one row per business mutation (SO confirmed,
 // JC status changed, user role updated, etc.). The dashboard reads
@@ -1313,30 +1320,33 @@ export default function AdminHealthPage() {
                         </tr>
                       </thead>
                       <tbody>
-                        {fePerfDisplay.map((r, i) => (
-                          <tr key={i} className="border-b border-[#F5F2EE] align-top">
-                            <td className="py-1.5 text-[#5A5550]" title={FE_METRIC_HINT[r.metric] ?? ''}>
-                              <div className="font-mono text-[11px] text-[#1F1D1B]">{r.metric}</div>
-                              <div className="text-[10px] text-[#8B8580]">{FE_METRIC_HINT[r.metric] ?? '—'}</div>
-                            </td>
-                            <td className="py-1.5 font-mono text-[11px] text-[#1F1D1B] truncate max-w-[180px]" title={r.route}>{r.route}</td>
-                            <td className="py-1.5 text-right text-[#5A5550]">{r.hits}</td>
-                            {/* Freezes column (Item 3): for longtask rows
-                                the hit count IS the freeze count. Other
-                                metrics aren't freezes, so show a dash. */}
-                            <td className="py-1.5 text-right">
-                              {r.metric === "longtask" ? (
-                                <span className={`font-semibold ${r.hits >= 100 ? "text-[#9A3A2D]" : r.hits >= 25 ? "text-[#9C6F1E]" : "text-[#5A5550]"}`}>
-                                  {r.hits}
-                                </span>
-                              ) : (
-                                <span className="text-[#B5AFA9]">—</span>
-                              )}
-                            </td>
-                            <td className="py-1.5 text-right text-[#5A5550]">{r.p50}ms</td>
-                            <td className={`py-1.5 text-right font-semibold ${r.p95 >= 2500 ? 'text-[#9A3A2D]' : r.p95 >= 1000 ? 'text-[#9C6F1E]' : 'text-[#4F7C3A]'}`}>{r.p95}ms</td>
-                          </tr>
-                        ))}
+                        {fePerfDisplay.map((r, i) => {
+                          const unit = FE_METRIC_UNIT[r.metric] ?? "ms";
+                          return (
+                            <tr key={i} className="border-b border-[#F5F2EE] align-top">
+                              <td className="py-1.5 text-[#5A5550]" title={FE_METRIC_HINT[r.metric] ?? ''}>
+                                <div className="font-mono text-[11px] text-[#1F1D1B]">{r.metric}</div>
+                                <div className="text-[10px] text-[#8B8580]">{FE_METRIC_HINT[r.metric] ?? '—'}</div>
+                              </td>
+                              <td className="py-1.5 font-mono text-[11px] text-[#1F1D1B] truncate max-w-[180px]" title={r.route}>{r.route}</td>
+                              <td className="py-1.5 text-right text-[#5A5550]">{r.hits}</td>
+                              {/* Freezes column (Item 3): for longtask rows
+                                  the hit count IS the freeze count. Other
+                                  metrics aren't freezes, so show a dash. */}
+                              <td className="py-1.5 text-right">
+                                {r.metric === "longtask" ? (
+                                  <span className={`font-semibold ${r.hits >= 100 ? "text-[#9A3A2D]" : r.hits >= 25 ? "text-[#9C6F1E]" : "text-[#5A5550]"}`}>
+                                    {r.hits}
+                                  </span>
+                                ) : (
+                                  <span className="text-[#B5AFA9]">—</span>
+                                )}
+                              </td>
+                              <td className="py-1.5 text-right text-[#5A5550]">{r.p50}{unit}</td>
+                              <td className={`py-1.5 text-right font-semibold ${unit !== "ms" ? 'text-[#5A5550]' : r.p95 >= 2500 ? 'text-[#9A3A2D]' : r.p95 >= 1000 ? 'text-[#9C6F1E]' : 'text-[#4F7C3A]'}`}>{r.p95}{unit}</td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>

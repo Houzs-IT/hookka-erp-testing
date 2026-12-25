@@ -109,3 +109,11 @@ test("the badge polls start in their own slots, then run every minute", async (t
   t.mock.timers.tick(120_000);
   assert.equal(runs, 2);
 });
+
+test("the health page does not show the sheet poll size or count as a time", () => {
+  const page = readFileSync("src/pages/admin/health.tsx", "utf8");
+  assert.match(page, /sheet_poll_kb: "KB",\s*sheet_poll_unchanged: "",/);
+  assert.match(page, /\{r\.p50\}\{unit\}/);
+  assert.match(page, /unit !== "ms" \? 'text-\[#5A5550\]'[^`]*`\}>\{r\.p95\}\{unit\}/);
+  assert.match(page, /sheet_poll_kb: "Size of one full production sheet reply \(KB\)"/);
+});
