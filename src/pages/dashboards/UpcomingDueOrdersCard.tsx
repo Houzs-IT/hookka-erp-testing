@@ -3,7 +3,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { categorySetsLabel, filterUpcomingByProduction, upcomingSetsByCategory } from "@/api/lib/customer-overdue-sets";
 import type { CategoryFilter, CategorySetCounts, ProductionFilter, UpcomingDueDate, UpcomingDueOrder, UpcomingDueSummary } from "@/api/lib/customer-overdue-sets";
 import { fmtN } from "./dashboard-shared-lib";
-import { CATEGORY_FILTER_LABEL, PRODUCTION_FILTER_LABEL, StageSummary } from "./CustomerOverdueSetsCard";
+import { StageSummary } from "./CustomerOverdueSetsCard";
+import { CATEGORY_FILTER_LABEL, PRODUCTION_FILTER_LABEL } from "./overdue-filter-labels";
 import { DateBadge, OrderIdentity, SetsMeter } from "./overdue-ui";
 
 // HK-0180 (Violet, 2026-12-01): orders whose customer delivery date is today or
