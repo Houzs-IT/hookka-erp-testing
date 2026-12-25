@@ -62,9 +62,10 @@ import { DeptCompletedCard } from "./dept-completed-card";
 import { WorkOrderScan } from "./work-order-scan";
 import { fmtHours } from "./hours-model";
 import { buildScanCall } from "./scan-call";
-import { createHitGate } from "./scan-hits";
+import { createHitGate, retryingLoad } from "./scan-hits";
+import { primeBeep, scanFeedback } from "./scan-feedback";
 import { useScanBatch } from "./use-scan-batch";
-import { BatchCard } from "./scan-batch";
+import { BatchCard, WaitingCard } from "./scan-batch";
 import { reportPerf } from "@/lib/fe-rum";
 import {
   asSequenceLockRefusal,
@@ -79,14 +80,12 @@ import { deptLabel, statusLabel } from "@/lib/status-labels";
 // jsQR reads QR for phones without a native detector (iOS Safari) and for
 // taps and photos; an Android phone does not download it just to scan.
 const jsqr: { read: typeof import("jsqr").default | null } = { read: null };
-const loadJsQR = () =>
-  import("jsqr")
-    .then((m) => {
-      jsqr.read = m.default;
-    })
-    .catch(() => {
-      /* retried on the next frame; ZXing still reads */
-    });
+// The live loop asks again while it is missing; ZXing reads meanwhile.
+const loadJsQR = retryingLoad(() =>
+  import("jsqr").then((m) => {
+    jsqr.read = m.default;
+  }),
+);
 
 // Null until jsQR is loaded, and where nothing is read.
 function readQr(...args: Parameters<typeof import("jsqr").default>) {
@@ -293,7 +292,7 @@ type Result =
       assignedPoId?: string;
       fifoDueDate?: string;
     }
-  | { kind: "error"; message: string; decoded?: string }
+  | { kind: "error"; message: string; decoded?: string; noLine?: boolean }
   // The step before this one is not finished (owner 2026-09-06). Its own kind,
   // not an "error": nothing went wrong and nothing needs reporting — it is
   // simply not this bench's turn yet. Rendering it as a red failure would teach
@@ -922,6 +921,7 @@ export default function WorkerScanPage() {
       const pToken = /\/p\/([0-9a-f]{64})(?:[/?#]|$)/i.exec(raw);
       if (pToken) {
         let rebuilt = "";
+        let noLine = false;
         try {
           const r = await fetch(`/api/public/rack-write/${pToken[1]}`, {
             credentials: "include",
@@ -939,11 +939,12 @@ export default function WorkerScanPage() {
               j.data.poNo,
             )}&pn=${encodeURIComponent(j.data.description ?? "")}`;
           }
-        } catch {
+        } catch (e) {
           /* network/parse fail → handled as not-recognised below */
+          noLine = e instanceof TypeError; // fetch with no line
         }
         if (!rebuilt) {
-          setResult({ kind: "error", message: t("common.error"), decoded: raw });
+          setResult({ kind: "error", message: t(noLine ? "scan.batchNotSent" : "common.error"), decoded: raw, noLine });
           return;
         }
         // Rewrite the scanned value to the legacy FG-PACKING deep-link; every
@@ -1144,8 +1145,9 @@ export default function WorkerScanPage() {
               decoded: raw,
             });
           }
-        } catch {
-          setResult({ kind: "error", message: t("common.error"), decoded: raw });
+        } catch (e) {
+          const noLine = e instanceof TypeError;
+          setResult({ kind: "error", message: t(noLine ? "scan.batchNotSent" : "common.error"), decoded: raw, noLine });
         } finally {
           setLoading(false);
         }
@@ -1309,8 +1311,9 @@ export default function WorkerScanPage() {
             decoded: raw,
           });
         }
-      } catch {
-        setResult({ kind: "error", message: t("common.error"), decoded: raw });
+      } catch (e) {
+        const noLine = e instanceof TypeError;
+        setResult({ kind: "error", message: t(noLine ? "scan.batchNotSent" : "common.error"), decoded: raw, noLine });
       } finally {
         setLoading(false);
       }
@@ -1330,9 +1333,14 @@ export default function WorkerScanPage() {
   );
 
   const {
-    batchMode, batchModeRef, batch, batchSending, batchError, toast, setToast, addToBatchRef,
-    toggleMany, moreMany, removeLine, closeBatch, sendList,
+    batchMode, batchModeRef, batch, waiting, batchSending, batchError, toast, setToast, addToBatchRef,
+    keepSticker, forgetSticker, queueLine, toggleMany, moreMany, removeLine, closeBatch, sendList,
   } = useScanBatch({ handleDecoded, t, workerId, nameOf: wipNameFor, singleOnly: (raw) => !!parseRackQr(raw) || !!rackStockInRef.current });
+
+  // One at a time, typed or photo: a lookup with no line keeps the sticker.
+  useEffect(() => {
+    if (result.kind === "error" && result.noLine && result.decoded) keepSticker(result.decoded);
+  }, [result, keepSticker]);
 
   // If the page is opened from a sticker URL (the phone's native camera, or a
   // tapped link) like /worker/scan?op=… or ?wk=…, run the FULL url through the
@@ -1404,11 +1412,12 @@ export default function WorkerScanPage() {
     (data: string): Promise<void> => {
       if (batchModeRef.current) return addToBatchRef.current(data);
       perfRef.current.hitAt = performance.now();
+      forgetSticker(data); // kept again if the lookup finds no line
       // eslint-disable-next-line no-restricted-syntax -- lets the cyan flash show while the lookup already runs
       window.setTimeout(pauseLiveScan, 250);
       return handleDecoded(data);
     },
-    [pauseLiveScan, handleDecoded, batchModeRef, addToBatchRef],
+    [pauseLiveScan, handleDecoded, batchModeRef, addToBatchRef, forgetSticker],
   );
 
   // Torch / flashlight toggle. A dim warehouse / loading bay is a top cause of a
@@ -1439,6 +1448,7 @@ export default function WorkerScanPage() {
     // fresh permission churn, so we avoid it whenever we still own a stream.
     if (liveScanning) return;
     perfRef.current.camAt = performance.now();
+    primeBeep();
     setFreezeFrame("");
     setToast("");
     setResult({ kind: "idle" });
@@ -1659,6 +1669,7 @@ export default function WorkerScanPage() {
       if (!many) stopped = true;
       else if (!gate.takeNext(data, now)) return false;
       gate.taken(now);
+      scanFeedback();
       if (gate.decodeMs(now)) reportPerf("scan_decode_ms", gate.decodeMs(now));
       // Cyan confirm flash so QR matches the barcode tap feedback (owner
       // 2026-06-18). QR has no tap point, so centre the ring on the video.
@@ -1755,6 +1766,7 @@ export default function WorkerScanPage() {
             void loadJsQR();
           }
         } else {
+          if (!jsqr.read) void loadJsQR(); // a failed download must not leave jsQR out
           const vw = video.videoWidth;
           const vh = video.videoHeight;
           const ctx = canvas.getContext("2d", { willReadFrequently: true });
@@ -2005,6 +2017,7 @@ export default function WorkerScanPage() {
           setResult({ kind: "error", message: t("scan.decodeFail") });
           return;
         }
+        scanFeedback();
         await handleDecoded(decoded);
       } catch {
         setResult({ kind: "error", message: t("scan.decodeFail") });
@@ -2191,11 +2204,7 @@ export default function WorkerScanPage() {
         await nextFrame();
       }
       if (decoded) {
-        try {
-          navigator.vibrate?.(30);
-        } catch {
-          /* haptics best-effort */
-        }
+        scanFeedback();
         // Flash the ring CYAN ("青色" = scanned!) so the worker clearly SEES the
         // tap landed on a real barcode, then hand off to the result card.
         setTapFx((p) => (p ? { ...p, state: "hit" } : null));
@@ -2301,6 +2310,7 @@ export default function WorkerScanPage() {
     setLoading(true);
     setRackChoice("");
     setRackSaved(false);
+    let answered = false;
     try {
       // Which route and body: scan-call.ts, the same rule as "Scan many".
       const call = buildScanCall(ctx);
@@ -2313,6 +2323,7 @@ export default function WorkerScanPage() {
         method: "POST",
         body: JSON.stringify(payload),
       });
+      answered = true;
       const raw = await res.json();
       reportPerf("scan_post_ms", performance.now() - perfRef.current.tapAt);
       const data = ScanCompleteEnvelope.parse(raw);
@@ -2470,7 +2481,14 @@ export default function WorkerScanPage() {
         }
       }
     } catch {
-      setResult({ kind: "error", message: t("common.error") });
+      // No line: the Complete is saved and sent later. A release needs the server
+      // now, and a packing sticker needs its rack.
+      if (!answered && !opts?.unlock && ctx.jobCard.departmentCode !== "PACKING") {
+        queueLine(ctx);
+        setResult({ kind: "idle" });
+      } else {
+        setResult({ kind: "error", message: t("common.error") });
+      }
     } finally {
       setLoading(false);
     }
@@ -2574,6 +2592,18 @@ export default function WorkerScanPage() {
 
       {freezeFrame && !liveScanning && result.kind !== "idle" && (
         <img src={freezeFrame} alt="" className="w-full h-24 object-cover rounded-xl opacity-60" />
+      )}
+
+      {waiting.length > 0 && !liveScanning && (
+        <WaitingCard
+          t={t}
+          items={waiting}
+          onOpen={(raw) => {
+            forgetSticker(raw);
+            void handleDecoded(raw);
+          }}
+          onRemove={forgetSticker}
+        />
       )}
 
       {batch.length > 0 && !liveScanning && (

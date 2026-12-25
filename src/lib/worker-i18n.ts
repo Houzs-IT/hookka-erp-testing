@@ -365,10 +365,10 @@ const dict: Dict = {
     my: 'သိမ်းပြီး: {ok} · မသိမ်းရသေး: {no}',
   },
   'scan.batchNotSent': {
-    en: 'No answer from the server. Tap Complete again.',
-    ms: 'Tiada jawapan daripada pelayan. Tekan Siap sekali lagi.',
-    zh: '服务器没有回应,请再按一次完成。',
-    my: 'ဆာဗာမှ အဖြေမရပါ။ ထပ်နှိပ်ပါ။',
+    en: 'Saved on this phone - sending when the line is back',
+    ms: 'Disimpan dalam telefon ini - dihantar apabila talian pulih',
+    zh: '已存在这部手机,网络恢复后发送',
+    my: 'ဤဖုန်းတွင် သိမ်းထားသည် - လိုင်းပြန်ရလျှင် ပို့ပါမည်',
   },
   'scan.batchClear': {
     en: 'Clear list',

@@ -61,7 +61,8 @@ const SHELL = ['/worker', '/manifest.webmanifest', '/pwa-icon-192.png'];
 //      using the OLD cached version. By the time they reload, the new
 //      chunks are already local. No "38s react-vendor" wait.
 //
-// Safety: per-asset 8s timeout, total cap of 60 assets, allSettled so
+// Safety: per-asset 8s timeout, total cap of 100 assets (the HTML
+// names about 50 and worker-assets.json about 35; the cap must hold both), allSettled so
 // one 404 (e.g. removed chunk between deploys) doesn't fail install.
 // Skipped if /dashboard fetch itself fails (offline at install time —
 // rare, but we don't want to block the SW activation on it).
@@ -93,14 +94,14 @@ async function precacheBuildAssets(cache) {
     for (const u of workerList) {
       if (typeof u === 'string' && u.startsWith('/assets/')) urls.add(u);
     }
-    const list = [...urls].slice(0, 60);
+    const list = [...urls].slice(0, 100);
     if (list.length === 0) return;
-    // Four at a time. This used to fire all 60 at once, which is what made
+    // Four at a time. This used to fire them all at once, which is what made
     // every deploy look like an outage: install → skipWaiting → the new SW
     // claims the booting page → the page's own entry chunks queue behind 60
     // parallel downloads and arrive MINUTES late. No error, no failed request,
     // just a splash that hangs until the precache drains and then works. The
-    // point of this precache is to be invisible; sixty parallel fetches on
+    // point of this precache is to be invisible; dozens of parallel fetches on
     // factory wifi are the opposite of invisible.
     const PARALLEL = 4;
     const queue = [...list];

@@ -11,7 +11,7 @@ export type BatchAnswer = {
   error?: string;
   blockedBy?: unknown[];
 };
-export type BatchItem = ScanCall & { key: string; poId: string; label: string; answer?: BatchAnswer };
+export type BatchItem = ScanCall & { key: string; poId: string; label: string; answer?: BatchAnswer; queued?: boolean };
 
 /** The line's result in the worker's words. */
 function lineText(t: (id: string) => string, a: BatchAnswer): string {
@@ -81,6 +81,35 @@ export function BatchCard({
           {t("scan.batchClear")}
         </button>
       </div>
+    </div>
+  );
+}
+
+/** Stickers read while the line was down, or read later and needing a person. */
+export function WaitingCard({
+  t, items, onOpen, onRemove,
+}: {
+  t: (id: string) => string;
+  items: { raw: string; note?: string }[];
+  onOpen: (raw: string) => void;
+  onRemove: (raw: string) => void;
+}) {
+  return (
+    <div className="bg-white rounded-xl p-4 border border-[#D8D2CC] space-y-1">
+      {items.some((w) => !w.note) && <p className="text-sm font-bold">{t("scan.batchNotSent")}</p>}
+      <ul className="divide-y divide-[#EFEAE5]">
+        {items.map((w) => (
+          <li key={w.raw} className="flex items-center justify-between gap-2 text-sm">
+            <button type="button" onClick={() => onOpen(w.raw)} className="min-w-0 flex-1 py-2 text-left break-all">
+              {/[?&]po=([^&#]+)/.exec(w.raw)?.[1] ?? w.raw.slice(-32)}
+              {w.note && <span className="block text-xs text-[#9A3A2D] font-semibold">{w.note}</span>}
+            </button>
+            <button type="button" onClick={() => onRemove(w.raw)} className="shrink-0 px-2 text-lg leading-none text-[#8A8680]" aria-label={t("common.cancel")}>
+              ×
+            </button>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
