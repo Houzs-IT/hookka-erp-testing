@@ -1297,7 +1297,7 @@ export async function fetchInChunks<R>(
 export async function fetchPiecesDoneByJc(
   db: D1Database,
   orgId: string,
-  jcIds: string[] | null, // null = keep every count (the streamed list)
+  jcIds: string[] | null, // null = keep every count (the lists with cards)
 ): Promise<Map<string, number>> {
   const out = new Map<string, number>();
   if (jcIds?.length === 0) return out;
@@ -1618,7 +1618,7 @@ export async function attachSofaGroupSpecials(db: D1Database, pos: SofaGroupPo[]
   }
 }
 
-// The queries and lookup maps fetchFilteredPOs and fetchMinimalPOBatches share.
+// The queries and lookup maps fetchFilteredPOs and fetchPOBatches share.
 async function preparePoList(
   db: D1Database,
   orgId: string,
@@ -1826,10 +1826,6 @@ async function preparePoList(
   const search = searchTerm !== null ? buildPoSearchClause(searchTerm) : null;
   const searchWhere = search ? ` AND ${search.sql}` : "";
   const searchBinds = search?.binds ?? [];
-  // The PO row-selection predicate, factored out so the job-card fetch can
-  // reuse it verbatim as a sub-select (see jcNarrowWhere below). Keeping ONE
-  // definition is what guarantees the two stay in lockstep — a JC fetch scoped
-  // to a DIFFERENT PO set than the PO fetch would silently drop job cards.
   const poWhereSql = hasFilter
     ? `orgId = ? AND status IN (${placeholders})${excludeCompletedWhere}${deptScopeWhere}${dueWhere}${catWhere}${scopeWhere}${searchWhere}${custWhere}`
     : `orgId = ?${excludeCompletedWhere}${deptScopeWhere}${dueWhere}${catWhere}${scopeWhere}${searchWhere}${custWhere}`;
@@ -1837,25 +1833,10 @@ async function preparePoList(
     ? [orgId, ...(statuses as string[]), ...deptScopeBinds, ...dueBindings, ...catBindings, ...scopeBinds, ...searchBinds, ...custBinds]
     : [orgId, ...deptScopeBinds, ...dueBindings, ...catBindings, ...scopeBinds, ...searchBinds, ...custBinds];
   // A search keeps only the newest searchLimit + 1 matches (the extra row
-  // proves a cut). Same ORDER BY in the job-card sub-select, so both name the same orders.
+  // proves a cut).
   const searchLimitSql = search ? ` LIMIT ${searchLimit + 1}` : "";
   const poSql = `SELECT * FROM ${poSource} WHERE ${poWhereSql} ORDER BY created_at DESC, id DESC${searchLimitSql}`;
   const poStmt = db.prepare(poSql).bind(...poWhereBinds);
-  // Scope the full-org job-card fetch to the POs this request actually returns.
-  //
-  // Perf 2026-08-13: the no-dept / no-status minimal path (the /planning and
-  // /delivery payloads) fetched EVERY job card in the org and then threw away
-  // the ones whose PO wasn't in the result set. On prod that is 36,796 rows /
-  // 30.8 MB pulled over Hyperdrive to keep 13,418 rows / 10.8 MB — measured
-  // 874 ms → 203 ms once narrowed. Expressed as a sub-select rather than an
-  // id list so it stays ONE statement and can still run in parallel with the
-  // PO fetch (an IN-list would have to wait for the PO ids first).
-  //
-  // Rows dropped here are exactly the rows rowToMinimalPO already discarded —
-  // a job card whose productionOrderId matches no returned PO can never be
-  // attached to one — so the response is unchanged, not merely similar.
-  const jcNarrowWhere = ` WHERE orgId = ? AND productionOrderId IN (SELECT id FROM ${poSource} WHERE ${poWhereSql} ORDER BY created_at DESC, id DESC${searchLimitSql})`;
-  const jcNarrowBinds: unknown[] = [orgId, ...poWhereBinds];
 
   // Dept-narrowing: when caller passes ?dept=FOAM (etc.), return JCs
   // whose wipKey appears in any wipKey that contains a matching-dept JC,
@@ -1971,7 +1952,7 @@ async function preparePoList(
         )`)
     : "";
   // Positional binds for jcWhereDept, kept in lockstep with the SQL above
-  // so the two call sites below can't drift. 8 binds for the PO-set
+  // so the two can't drift. 8 binds for the PO-set
   // membership filter; +3 deptFilter binds for the row-level wipKey narrow
   // when it's present (every dept except FAB_CUT).
   const jcWhereBinds: string[] = deptFilter
@@ -2005,43 +1986,67 @@ async function preparePoList(
   const siblingsByGroupKey = siblingsIdx?.byGroupKey ?? null;
   const baseModelByProductCode = siblingsIdx?.baseModelByProductCode ?? null;
   return {
-    poStmt, jcSource, jcWhereDept, jcWhereBinds, jcNarrowWhere, jcNarrowBinds, hasFilter, hasScope,
+    poStmt, jcSource, jcWhereDept, jcWhereBinds,
     leadTimeMap, bomByProductCode, siblingsByGroupKey, baseModelByProductCode,
   };
 }
 
-// The minimal list with job cards, PO_BATCH orders at a time, so the history
-// list never holds every job card (or its JSON) at once. Orders and piece
-// counts are read once up front, the cards per batch.
-export async function* fetchMinimalPOBatches(
+// The list with job cards, PO_BATCH orders at a time, so a long list never holds
+// every job card (or its JSON) at once. Orders and piece counts are read once up
+// front; the cards, and the full shape's scanned pieces, per batch.
+// customerSO is left to the caller, as in fetchFilteredPOs.
+async function* readPOBatches(
   ...args: Parameters<typeof preparePoList>
-): AsyncGenerator<MinimalPOOut[]> {
+): AsyncGenerator<ProductionOrderOut[] | MinimalPOOut[]> {
   const PO_BATCH = 500;
-  const [db, orgId, , , , , deptFilter = null] = args;
+  const [db, orgId, , , , minimal = false, deptFilter = null] = args;
   const {
     poStmt, jcSource, jcWhereDept, jcWhereBinds,
     leadTimeMap, bomByProductCode, siblingsByGroupKey, baseModelByProductCode,
   } = await preparePoList(...args);
   const poRows = (await poStmt.all<ProductionOrderRow>()).results ?? [];
-  const piecesDoneByJc = await fetchPiecesDoneByJc(db, orgId, null);
+  if (poRows.length === 0) return;
+  const piecesDoneByJc = minimal ? await fetchPiecesDoneByJc(db, orgId, null) : new Map<string, number>();
   for (let i = 0; i < poRows.length; i += PO_BATCH) {
     const slice = poRows.slice(i, i + PO_BATCH);
+    const poIds = slice.map((p) => p.id);
     const jcs = await fetchInChunks<JobCardRow>(
       db,
       (holes) =>
         deptFilter
           ? `SELECT * FROM ${jcSource}${jcWhereDept} AND jc.productionOrderId IN (${holes})`
           : `SELECT * FROM ${jcSource} WHERE orgId = ? AND productionOrderId IN (${holes})`,
-      slice.map((p) => p.id),
+      poIds,
       deptFilter ? jcWhereBinds : [orgId],
       [],
       PO_BATCH,
     );
+    if (!minimal) {
+      const pics = await fetchInChunks<PiecePicRow>(
+        db,
+        (holes) =>
+          `SELECT * FROM piece_pics WHERE orgId = ? AND jobCardId IN (SELECT id FROM ${jcSource} WHERE orgId = ? AND productionOrderId IN (${holes}))`,
+        poIds,
+        [orgId, orgId],
+        [],
+        PO_BATCH,
+      );
+      yield rowsToPOsBatch(slice, jcs, pics, leadTimeMap);
+      continue;
+    }
     const jcByPoId = groupJobCardsByPoId(jcs);
-    const batch = slice.map((p) =>
+    yield slice.map((p) =>
       rowToMinimalPO(p, [], piecesDoneByJc, leadTimeMap, bomByProductCode, siblingsByGroupKey, baseModelByProductCode, deptFilter, null, jcByPoId),
     );
-    await attachCustomerSO(db, batch);
+  }
+}
+
+// The batches as the streamed list sends them, customerSO included.
+export async function* fetchPOBatches(
+  ...args: Parameters<typeof preparePoList>
+): AsyncGenerator<object[]> {
+  for await (const batch of readPOBatches(...args)) {
+    await attachCustomerSO(args[0], batch);
     yield batch;
   }
 }
@@ -2096,13 +2101,11 @@ export async function* fetchOverviewPOBatches(
 export async function fetchFilteredPOs(
   ...args: Parameters<typeof preparePoList>
 ): Promise<ProductionOrderOut[] | MinimalPOOut[]> {
-  const [db, orgId, , includeJobCards, , minimal = false, deptFilter = null] = args;
-  const {
-    poStmt, jcSource, jcWhereDept, jcWhereBinds, jcNarrowWhere, jcNarrowBinds, hasFilter, hasScope,
-    leadTimeMap, bomByProductCode, siblingsByGroupKey, baseModelByProductCode,
-  } = await preparePoList(...args);
+  const [, , , includeJobCards, , minimal = false, deptFilter = null] = args;
 
   if (!includeJobCards) {
+    const { poStmt, leadTimeMap, bomByProductCode, siblingsByGroupKey, baseModelByProductCode } =
+      await preparePoList(...args);
     const pos = await poStmt.all<ProductionOrderRow>();
     if (minimal) {
       return (pos.results ?? []).map((p) =>
@@ -2112,160 +2115,10 @@ export async function fetchFilteredPOs(
     return (pos.results ?? []).map((p) => rowToPO(p, [], [], leadTimeMap));
   }
 
-  // Minimal path: skip piece_pics entirely (the Production page never reads
-  // them) and return the narrow projection. This is the hot path for the
-  // Production page — the dropped fields + table save several MB on the
-  // ~530 PO / ~9k JC response.
-  //
-  // Exception: a single GROUPED count query against piece_pics (one row per
-  // JC, not per piece) feeds the Completion column's "1/2"-style partial-
-  // progress display. It scopes by jobCardId IN (...) so the cost is bound
-  // by the JC set we already loaded, not the full piece_pics table.
-  if (minimal) {
-    if (deptFilter) {
-      // Binds come from jcWhereBinds (8 for FAB_CUT, 11 for every other
-      // dept) so the SQL and its placeholders can't drift — see the
-      // jcWhereDept / jcWhereBinds construction above.
-      const jcStmt = db
-        .prepare(`SELECT * FROM ${jcSource}${jcWhereDept}`)
-        .bind(...jcWhereBinds);
-      const [pos, jcs] = await Promise.all([
-        poStmt.all<ProductionOrderRow>(),
-        jcStmt.all<JobCardRow>(),
-      ]);
-      const jcRows = jcs.results ?? [];
-      const piecesDoneByJc = await fetchPiecesDoneByJc(
-        db,
-        orgId,
-        jcRows.map((j) => j.id),
-      );
-      const jcByPoId = groupJobCardsByPoId(jcRows);
-      return (pos.results ?? []).map((p) =>
-        rowToMinimalPO(p, jcRows, piecesDoneByJc, leadTimeMap, bomByProductCode, siblingsByGroupKey, baseModelByProductCode, deptFilter, null, jcByPoId),
-      );
-    }
-    if (hasFilter || hasScope) {
-      // Status-filter / sticker-scope path: run POs first, then narrow JCs to
-      // only the matching POs' productionOrderId set. Avoids a full ~9k-row scan
-      // when the filter shrinks the PO set to a few hundred. Bind list
-      // is chunked at 100 (D1 cap) — see fetchInChunks.
-      const pos = await poStmt.all<ProductionOrderRow>();
-      const poRows = pos.results ?? [];
-      if (poRows.length === 0) {
-        return [];
-      }
-      const poIds = poRows.map((p) => p.id);
-      const jcs = await fetchInChunks<JobCardRow>(
-        db,
-        (placeholders) =>
-          `SELECT * FROM ${jcSource} WHERE productionOrderId IN (${placeholders})`,
-        poIds,
-      );
-      const piecesDoneByJc = await fetchPiecesDoneByJc(
-        db,
-        orgId,
-        jcs.map((j) => j.id),
-      );
-      const jcByPoId = groupJobCardsByPoId(jcs);
-      return poRows.map((p) =>
-        rowToMinimalPO(p, jcs, piecesDoneByJc, leadTimeMap, bomByProductCode, siblingsByGroupKey, baseModelByProductCode, deptFilter, null, jcByPoId),
-      );
-    }
-    // No status filter, no dept filter — the /planning and /delivery payloads.
-    // JC fetch is scoped to this request's PO set (jcNarrowWhere) instead of
-    // the whole org; see that constant for the measured numbers.
-    const jcStmt = db
-      .prepare(`SELECT * FROM ${jcSource}${jcNarrowWhere}`)
-      .bind(...jcNarrowBinds);
-    const [pos, jcs] = await Promise.all([
-      poStmt.all<ProductionOrderRow>(),
-      jcStmt.all<JobCardRow>(),
-    ]);
-    const jcRows = jcs.results ?? [];
-    const piecesDoneByJc = await fetchPiecesDoneByJc(
-      db,
-      orgId,
-      jcRows.map((j) => j.id),
-    );
-    const jcByPoId = groupJobCardsByPoId(jcRows);
-    return (pos.results ?? []).map((p) =>
-      rowToMinimalPO(p, jcRows, piecesDoneByJc, leadTimeMap, bomByProductCode, siblingsByGroupKey, baseModelByProductCode, deptFilter, null, jcByPoId),
-    );
-  }
-
-  if (deptFilter) {
-    // Binds from jcWhereBinds (8 for FAB_CUT, 11 otherwise) — see the
-    // jcWhereDept / jcWhereBinds construction above.
-    const jcStmt = db
-      .prepare(`SELECT * FROM ${jcSource}${jcWhereDept}`)
-      .bind(...jcWhereBinds);
-    const [pos, jcs, pics] = await Promise.all([
-      poStmt.all<ProductionOrderRow>(),
-      jcStmt.all<JobCardRow>(),
-      db
-        .prepare("SELECT * FROM piece_pics WHERE orgId = ?")
-        .bind(orgId)
-        .all<PiecePicRow>(),
-    ]);
-    // Tier B B1 (2026-05-21) — batched O(N+M).
-    return rowsToPOsBatch(
-      pos.results ?? [],
-      jcs.results ?? [],
-      pics.results ?? [],
-      leadTimeMap,
-    );
-  }
-  if (hasFilter || hasScope) {
-    // Status-filter / sticker-scope path (full payload): same narrow-by-PO-id
-    // trick as the minimal branch. piece_pics stays a full fetch for now.
-    // Bind list chunked at 100 — see fetchInChunks.
-    const pos = await poStmt.all<ProductionOrderRow>();
-    const poRows = pos.results ?? [];
-    if (poRows.length === 0) {
-      return [];
-    }
-    const poIds = poRows.map((p) => p.id);
-    const [jcs, pics] = await Promise.all([
-      fetchInChunks<JobCardRow>(
-        db,
-        (placeholders) =>
-          `SELECT * FROM ${jcSource} WHERE productionOrderId IN (${placeholders})`,
-        poIds,
-      ),
-      // piece_pics scoped via a sub-select bound to the page's PO IDs, not a
-      // full table scan. Chunked at 100 PO ids — same D1 bind cap as the JC
-      // chunking above. Avoids the ~all-piece_pics scan that the previous
-      // `SELECT * FROM piece_pics` did when the operator only asked for a
-      // status-filtered slice.
-      fetchInChunks<PiecePicRow>(
-        db,
-        (placeholders) =>
-          `SELECT * FROM piece_pics WHERE jobCardId IN (SELECT id FROM ${jcSource} WHERE productionOrderId IN (${placeholders}))`,
-        poIds,
-      ),
-    ]);
-    // Tier B B1 (2026-05-21) — batched O(N+M).
-    return rowsToPOsBatch(poRows, jcs, pics, leadTimeMap);
-  }
-  // No status filter, no dept filter: legacy full-fetch backward-compat path.
-  const jcStmt = db
-    .prepare(`SELECT * FROM ${jcSource} WHERE orgId = ?`)
-    .bind(orgId);
-  const [pos, jcs, pics] = await Promise.all([
-    poStmt.all<ProductionOrderRow>(),
-    jcStmt.all<JobCardRow>(),
-    db
-      .prepare("SELECT * FROM piece_pics WHERE orgId = ?")
-      .bind(orgId)
-      .all<PiecePicRow>(),
-  ]);
-  // Tier B B1 (2026-05-21) — batched O(N+M).
-  return rowsToPOsBatch(
-    pos.results ?? [],
-    jcs.results ?? [],
-    pics.results ?? [],
-    leadTimeMap,
-  );
+  // Built from the batches, so the raw card rows are never all in memory at once.
+  const all: (ProductionOrderOut | MinimalPOOut)[] = [];
+  for await (const batch of readPOBatches(...args)) all.push(...batch);
+  return all as ProductionOrderOut[] | MinimalPOOut[];
 }
 
 // Paginated variant of fetchFilteredPOs. Returns the page's POs + the total
