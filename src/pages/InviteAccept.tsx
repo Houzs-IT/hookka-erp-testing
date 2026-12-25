@@ -14,6 +14,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { setAuth, type AuthUser } from "@/lib/auth";
+import { PASSWORD_RULE, validatePasswordStrength } from "@/api/lib/password-strength";
 import { humanizeError } from "@/lib/humanize-error";
 
 type InviteMeta = {
@@ -78,8 +79,9 @@ export default function InviteAcceptPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (password.length < 6) {
-      setError("Password must be at least 6 characters.");
+    const strength = validatePasswordStrength(password, invite?.email);
+    if (!strength.ok) {
+      setError(strength.error ?? PASSWORD_RULE);
       return;
     }
     if (password !== confirm) {
@@ -130,8 +132,9 @@ export default function InviteAcceptPage() {
           className="mb-8"
           style={{ color: "rgba(255,255,255,.45)", fontSize: "13px" }}
         >
-          This invite link is invalid or has expired. Ask the admin who sent it
-          to issue a fresh one.
+          This invite link no longer works. If you already set up your account,
+          just sign in (use Forgot password if you do not remember it).
+          Otherwise ask the person who invited you to send a new one.
         </p>
         <button
           type="button"
@@ -143,7 +146,15 @@ export default function InviteAcceptPage() {
             fontSize: "15px",
           }}
         >
-          Go to login
+          Go to sign in
+        </button>
+        <button
+          type="button"
+          onClick={() => navigate("/forgot-password")}
+          className="mt-3 w-full text-sm underline"
+          style={{ color: "#C9B97E" }}
+        >
+          Forgot password
         </button>
       </Shell>
     );
@@ -195,9 +206,10 @@ export default function InviteAcceptPage() {
             type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            placeholder="At least 6 characters"
+            placeholder="At least 12 characters"
             autoComplete="new-password"
           />
+          <p className="mt-2" style={{ color: "rgba(255,255,255,.45)", fontSize: "12px" }}>{PASSWORD_RULE}</p>
         </Field>
 
         <Field label="Confirm password">

@@ -12,7 +12,7 @@ import { useAutoUpdateOnNavigate } from "@/lib/use-version-check";
 import { DASHBOARD_ROUTE_ELEMENTS } from "@/dashboard-routes";
 import { FloatingChatButton } from "@/components/assistant/FloatingChatButton";
 import { MobileBottomNav } from "@/components/layout/mobile-bottom-nav";
-import { isPhoneUa, prefersDesktop, setPreferDesktop, shouldRedirectToMobile } from "@/lib/prefer-desktop";
+import { isPhoneUa, PHONE_ALLOWED_PATHS, prefersDesktop, setPreferDesktop, shouldRedirectToMobile } from "@/lib/prefer-desktop";
 import { phoneTargetForDesktopPath } from "@/pages/m/lib/notification-links";
 import { HighlightFromUrl } from "@/components/HighlightFromUrl";
 
@@ -150,7 +150,7 @@ export default function DashboardLayout() {
   // "Open the full desktop app" in /m More lets a phone through for the
   // session (src/lib/prefer-desktop.ts); it then gets a way back below.
   const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
-  if (shouldRedirectToMobile(ua, prefersDesktop())) return <Navigate to={phoneTargetForDesktopPath(pathname, search)} replace />; // D6-H4: keep the record / dashboard tab, not just Home
+  if (shouldRedirectToMobile(ua, prefersDesktop()) && !PHONE_ALLOWED_PATHS.includes(pathname)) return <Navigate to={phoneTargetForDesktopPath(pathname, search)} replace />; // D6-H4: keep the record / dashboard tab, not just Home
   const phoneOnDesktop = isPhoneUa(ua);
 
   return (

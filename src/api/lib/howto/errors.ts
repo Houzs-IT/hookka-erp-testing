@@ -80,7 +80,7 @@ export const ERRORS: ErrorEntry[] = [
   },
   {
     id: "account-disabled",
-    match: "Account disabled",
+    match: "Your account is switched off",
     module: "Login",
     meaning: "Your user account has been switched off, so you cannot sign in.",
     cause: "The user row is marked inactive (for example after resignation or by an admin).",

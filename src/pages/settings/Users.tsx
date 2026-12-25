@@ -71,6 +71,7 @@ import {
   Plus,
 } from "lucide-react";
 import { getCurrentUser } from "@/lib/auth";
+import { PASSWORD_RULE, validatePasswordStrength } from "@/api/lib/password-strength";
 import { copyText } from "@/lib/copy-text";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
 
@@ -191,6 +192,10 @@ function fmtDateTime(iso: string | null): string {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+function inviteExpired(inv: { expiresAt: string }): boolean {
+  return new Date(inv.expiresAt).getTime() <= Date.now();
 }
 
 function fmtRelativeExpiry(iso: string): string {
@@ -824,9 +829,9 @@ export default function UsersPage() {
     if (
       !next &&
       !(await confirm({
-        title: "Disable user",
-        message: `Disable ${u.email}? Their sessions will be killed.`,
-        confirmLabel: "Disable",
+        title: "Switch off account",
+        message: `Switch off ${u.email}? They are signed out everywhere and cannot sign in until you switch it on again.`,
+        confirmLabel: "Switch off",
         tone: "danger",
       }))
     )
@@ -851,7 +856,7 @@ export default function UsersPage() {
       expect: { isActive: next },
     });
     if (result.ok) {
-      showFlash("ok", next ? "User enabled" : "User disabled");
+      showFlash("ok", next ? "Account switched on" : "Account switched off");
       fetchUsers();
     } else if (result.reason === "mismatch") {
       showFlash("err", formatMismatchError(result.diffs));
@@ -868,14 +873,10 @@ export default function UsersPage() {
   };
 
   const deleteUser = async (u: UserRow) => {
-    if (u.id === currentUser?.id) {
-      showFlash("err", "You can't delete your own account");
-      return;
-    }
     if (
       !(await confirm({
         title: "Delete user",
-        message: `Delete ${u.email}? Their sessions will be purged.`,
+        message: `Delete ${u.email}? They are signed out everywhere and cannot sign in until you switch the account on again. Their records stay, so the account stays in the list as Switched off.`,
         confirmLabel: "Delete",
         tone: "danger",
       }))
@@ -884,7 +885,7 @@ export default function UsersPage() {
     const res = await fetch(`/api/users/${u.id}`, { method: "DELETE" });
     const json = (await res.json()) as ApiEnvelope;
     if (json.success) {
-      showFlash("ok", "User deleted");
+      showFlash("ok", "User deleted: the account is switched off");
       fetchUsers();
     } else {
       showFlash("err", json.error ?? "Failed to delete user");
@@ -894,8 +895,9 @@ export default function UsersPage() {
   const submitReset = async () => {
     if (!resetForUser) return;
     setResetError(null);
-    if (resetPassword.length < 6) {
-      setResetError("Password must be at least 6 characters");
+    const strength = validatePasswordStrength(resetPassword, resetForUser.email);
+    if (!strength.ok) {
+      setResetError(strength.error ?? PASSWORD_RULE);
       return;
     }
     setResetSubmitting(true);
@@ -1045,13 +1047,14 @@ export default function UsersPage() {
   ): Promise<void> {
     try {
       await fetch(`/api/users/${encodeURIComponent(userId)}`, {
-        method: "PATCH",
+        method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ department, position }),
+      }).then((res) => {
+        if (!res.ok) throw new Error();
       });
     } catch {
-      // Best-effort: the alias write already succeeded and the operator has
-      // been told so. A failure here is picked up by the backfill endpoint.
+      showFlash("err", "Department and position were not saved on the user. Please save again.");
     }
   }
 
@@ -1307,6 +1310,30 @@ export default function UsersPage() {
     }
   };
 
+  // An expired link cannot be re-sent; a new invite replaces it.
+  const inviteAgain = async (inv: InviteRow) => {
+    setResendingToken(inv.token);
+    try {
+      const res = await fetch("/api/users/invite", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: inv.email, role: inv.role, displayName: inv.displayName || undefined }),
+      });
+      const json = (await res.json()) as ApiEnvelope<{ emailSent: boolean }>;
+      if (json.success && json.data) {
+        if (json.data.emailSent) showFlash("ok", `New invite sent to ${inv.email}`);
+        else showFlash("err", "New invite created but the email was not sent. Use Copy link and send it yourself.");
+        fetchInvites();
+      } else {
+        showFlash("err", json.error ?? "Failed to invite again");
+      }
+    } catch (err) {
+      showFlash("err", humanizeError(err, "Network problem — please try again."));
+    } finally {
+      setResendingToken(null);
+    }
+  };
+
   const revokeInvite = async (inv: InviteRow) => {
     if (
       !(await confirm({
@@ -1438,12 +1465,12 @@ export default function UsersPage() {
       key: "isActive",
       label: "Status",
       type: "text",
-      width: "100px",
+      width: "124px",
       sortable: true,
       // Sort + filter on a human label ("Active" / "Disabled") rather than the
       // raw boolean (which the dropdown would show as "true" / "false").
-      sortAccessor: (u) => (u.isActive ? "Active" : "Disabled"),
-      filterAccessor: (u) => (u.isActive ? "Active" : "Disabled"),
+      sortAccessor: (u) => (u.isActive ? "Active" : "Switched off"),
+      filterAccessor: (u) => (u.isActive ? "Active" : "Switched off"),
       render: (_v, u) =>
         u.isActive ? (
           <span className="inline-flex items-center gap-1 text-xs font-medium bg-[#EEF3E4] text-[#4F7C3A] px-2 py-0.5 rounded-full">
@@ -1451,7 +1478,7 @@ export default function UsersPage() {
           </span>
         ) : (
           <span className="inline-flex items-center gap-1 text-xs font-medium bg-[#F0ECE9] text-[#6B7280] px-2 py-0.5 rounded-full">
-            <Ban className="h-3 w-3" /> Disabled
+            <Ban className="h-3 w-3" /> Switched off
           </span>
         ),
     },
@@ -1635,13 +1662,13 @@ export default function UsersPage() {
               }}
               title={
                 u.id === currentUser?.id
-                  ? "You can't disable your own account"
+                  ? "You can't switch off your own account"
                   : u.isActive
-                    ? "Disable"
-                    : "Enable"
+                    ? "Switch off"
+                    : "Switch on"
               }
-              // Self-guard: can't disable your own account (mirrors the Delete
-              // button + the server-side lockout guard on PUT /api/users/:id).
+              // Self-guard: can't switch off your own account (mirrors the
+              // server-side lockout guard on PUT /api/users/:id).
               disabled={u.isActive && u.id === currentUser?.id}
             >
               {u.isActive ? (
@@ -1671,7 +1698,7 @@ export default function UsersPage() {
                 deleteUser(u);
               }}
               title="Delete"
-              disabled={u.id === currentUser?.id}
+              disabled={!u.isActive || u.id === currentUser?.id}
             >
               <Trash2 className="h-3.5 w-3.5 text-red-600" />
             </Button>
@@ -1795,13 +1822,13 @@ export default function UsersPage() {
               <div className="flex items-center gap-3">
                 <Clock className="h-5 w-5 text-[#6B5C32]" />
                 <div>
-                  <CardTitle>Pending Invites</CardTitle>
+                  <CardTitle>Invites</CardTitle>
                   <CardDescription>
                     {loadingInvites
                       ? "Loading…"
                       : invites.length === 0
                         ? "No pending invites"
-                        : `${invites.length} invite(s) awaiting acceptance`}
+                        : `${invites.filter((i) => !inviteExpired(i)).length} waiting to be accepted, ${invites.filter(inviteExpired).length} expired`}
                   </CardDescription>
                 </div>
               </div>
@@ -1829,7 +1856,7 @@ export default function UsersPage() {
                     ) : invites.length === 0 ? (
                       <tr>
                         <td colSpan={5} className="py-6 text-center text-gray-500">
-                          No pending invites — use the form below to invite
+                          No open invites — use the form below to invite
                           someone.
                         </td>
                       </tr>
@@ -1860,20 +1887,32 @@ export default function UsersPage() {
                             )}
                           </Td>
                           <Td className="text-gray-600">
-                            {fmtRelativeExpiry(inv.expiresAt)}
+                            {inviteExpired(inv) ? <span className="text-xs font-semibold text-[#9A3A2D]">Expired</span> : fmtRelativeExpiry(inv.expiresAt)}
                           </Td>
                           <Td className="text-right pr-2">
                             <div className="inline-flex gap-1">
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => copyInviteLink(inv.token)}
-                                title="Copy invite link"
-                              >
-                                <Copy className="h-3.5 w-3.5" />
-                              </Button>
+                              {!inviteExpired(inv) && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => copyInviteLink(inv.token)}
+                                  title="Copy invite link"
+                                >
+                                  <Copy className="h-3.5 w-3.5" />
+                                </Button>
+                              )}
                               {canManageUsers && (
                                 <>
+                                  {inviteExpired(inv) ? (
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      onClick={() => inviteAgain(inv)}
+                                      disabled={resendingToken === inv.token}
+                                    >
+                                      Invite again
+                                    </Button>
+                                  ) : (
                                   <Button
                                     variant="ghost"
                                     size="sm"
@@ -1890,6 +1929,7 @@ export default function UsersPage() {
                                       }
                                     />
                                   </Button>
+                                  )}
                                   <Button
                                     variant="ghost"
                                     size="sm"
@@ -2362,8 +2402,7 @@ export default function UsersPage() {
                                 )}
                               </div>
                             )}
-                            {/* Account actions (Disable/Enable · Reset password ·
-                                Delete) intentionally do NOT live here — the
+                            {/* Account actions (Switch off/on · Reset password · Delete) intentionally do NOT live here — the
                                 Mailbox Access tab is about WHO can open which
                                 mailbox, not account management. Those actions
                                 stay on the Users / Org Chart tabs (owner
@@ -2572,7 +2611,7 @@ export default function UsersPage() {
             </h2>
             <p className="text-sm text-gray-500 mt-1">
               Set a new password for <strong>{resetForUser.email}</strong>.
-              Their active sessions will be invalidated.
+              They are signed out everywhere and asked to change it when they next sign in.
             </p>
             <div className="mt-4 space-y-2">
               <label className="block text-xs font-medium text-gray-600 uppercase tracking-wide">
@@ -2583,11 +2622,12 @@ export default function UsersPage() {
                 autoFocus
                 value={resetPassword}
                 onChange={(e) => setResetPassword(e.target.value)}
-                placeholder="min 6 characters"
+                placeholder="At least 12 characters"
                 onKeyDown={(e) => {
                   if (e.key === "Enter") submitReset();
                 }}
               />
+              <p className="text-xs text-gray-500">{PASSWORD_RULE}</p>
               {resetError && (
                 <p className="text-xs text-red-600">{resetError}</p>
               )}
@@ -2878,7 +2918,7 @@ export default function UsersPage() {
       )}
 
       {/* In-app confirm dialog ([[feedback_no_naked_edits]]) — rendered once;
-          driven by the useConfirm() hook above for Disable / Delete / role
+          driven by the useConfirm() hook above for Switch off / role
           change / revoke-invite. */}
       {confirmDialog}
     </div>

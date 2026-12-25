@@ -6,24 +6,25 @@
 //
 //   account   GET /api/users/:id                   (publicUser; 404 "User not found")
 //   access    GET /api/user-permissions/:id        (read-only summary: locked / customized / role)
-//   dock      PUT /api/users/:id { isActive }      Disable / Enable — never on your own account.
+//   password  POST /api/users/:id/reset-password { newPassword }   Never on your own account.
+//   dock      PUT /api/users/:id { isActive }      Switch off / on — never on your own account.
 //             The server is the authority on the self and last-Super-Admin guards;
 //             its 400 text is shown as written.
-// Not on mobile: change role, reset password, delete, edit profile, permission
-// matrix, mailbox access, org chart.
+// Not on mobile: change role, edit profile, permission matrix, mailbox access, org chart.
 // ===========================================================================
 import { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { CircleX, CloudOff, Link2Off, Lock, Shield, ShieldCheck, SlidersHorizontal, UserCheck, UserRound, UserX } from "lucide-react";
+import { CircleX, CloudOff, KeyRound, Link2Off, Lock, Shield, ShieldCheck, SlidersHorizontal, UserCheck, UserRound, UserX } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { MobileHeader } from "../../components";
 import { useContainerLayout } from "../../lib/responsive-layout";
 import {
   accessUrl, disableErrorText, fmtDateTime, nameOf, roleChip, toAccess, toAccount, UNKNOWN_ACCOUNT, userUrl, type RawRow,
 } from "../../lib/usermgmt-lib";
-import { StateCard, TplDialog, TplStyles, type DialogSpec } from "../threepl/tpl-kit";
+import { PASSWORD_RULE, validatePasswordStrength } from "@/api/lib/password-strength";
+import { StateCard, TplDialog, TplPage, TplStyles, type DialogSpec } from "../threepl/tpl-kit";
 import { invalidateAccounts, send, useUserMgmtAccess } from "./um-api";
-import { AccountBadges, ActionDock, Avatar, InfoRows, Note, SectionTitle, Skeleton } from "./um-kit";
+import { AccountBadges, ActionDock, Avatar, InfoRows, InputField, Note, SectionTitle, Skeleton } from "./um-kit";
 import { SECTION, U } from "./um-style";
 import { useUmToast } from "./um-toast";
 import { useBack } from "../../lib/use-back";
@@ -47,7 +48,9 @@ export function AccountDetailScreen() {
   const a = useMemo(() => (res.data?.data ? toAccount(res.data.data) : null), [res.data]);
   const summary = useMemo(() => toAccess(accRes.data?.data), [accRes.data]);
   const [dlg, setDlg] = useState<Dlg | null>(null);
-  // The toast rises above the Disable / Enable bar whenever that bar shows.
+  // Reset password form: null when closed.
+  const [pw, setPw] = useState<{ v: string; busy: boolean; err: string } | null>(null);
+  // The toast rises above the Switch off / on bar whenever that bar shows.
   const toast = useUmToast(!!a && a.id !== access.myId);
 
   const back = useBack("/m/usermgmt");
@@ -109,7 +112,7 @@ export function AccountDetailScreen() {
   const name = nameOf(a);
 
   const setActive = (next: boolean) => {
-    const title = next ? `Enable ${name}?` : `Disable ${name}?`;
+    const title = next ? `Switch on ${name}?` : `Switch off ${name}?`;
     const run = async () => {
       setDlg((d) => (d ? { ...d, busy: true, err: "" } : d));
       // isActive ONLY — no role, no profile fields.
@@ -126,15 +129,32 @@ export function AccountDetailScreen() {
       }
       setDlg(null);
       invalidateAccounts();
-      toast.show(next ? "Account enabled" : "Account disabled");
+      toast.show(next ? "Account switched on" : "Account switched off");
     };
     setDlg({
       busy: false,
       err: "",
       spec: next
-        ? { title, body: `${name} can sign in again with their existing password. Their personal mailbox will reopen.`, okL: "Enable", icon: UserCheck, onOk: run }
-        : { title, body: `${name} will be signed out everywhere and can't sign in until enabled. Their personal mailbox will be closed.`, okL: "Disable", danger: true, icon: UserX, onOk: run },
+        ? { title, body: `${name} can sign in again with their existing password. Their personal mailbox will reopen.`, okL: "Switch on", icon: UserCheck, onOk: run }
+        : { title, body: `${name} will be signed out everywhere and can't sign in until switched on again. Their personal mailbox will be closed.`, okL: "Switch off", danger: true, icon: UserX, onOk: run },
     });
+  };
+
+  const savePassword = async () => {
+    if (!pw || pw.busy) return;
+    const strength = validatePasswordStrength(pw.v, a.email);
+    if (!strength.ok) {
+      setPw({ ...pw, err: strength.error ?? PASSWORD_RULE });
+      return;
+    }
+    setPw({ ...pw, busy: true, err: "" });
+    const r = await send(`${userUrl(a.id)}/reset-password`, "POST", { newPassword: pw.v });
+    if (!r.ok) {
+      setPw({ v: pw.v, busy: false, err: r.status === 0 ? UNKNOWN_ACCOUNT : r.error });
+      return;
+    }
+    setPw(null);
+    toast.show("Password reset");
   };
 
   const accessBlock = !accRes.data && !accRes.error ? (
@@ -182,18 +202,46 @@ export function AccountDetailScreen() {
           ]}
         />
 
+        {!me ? (
+          <button
+            type="button"
+            onClick={() => setPw({ v: "", busy: false, err: "" })}
+            style={{ ...SECTION, border: "none", height: 48, display: "flex", alignItems: "center", justifyContent: "center", gap: 8, fontFamily: "inherit", fontSize: 14, fontWeight: 700, color: U.pri, cursor: "pointer" }}
+          >
+            <KeyRound size={16} strokeWidth={2.1} />
+            Reset password
+          </button>
+        ) : null}
+
         <SectionTitle>ACCESS SUMMARY</SectionTitle>
         {accessBlock}
 
-        {me ? <Note tone="neu" icon={Lock}>You can't disable your own account.</Note> : null}
+        {me ? <Note tone="neu" icon={Lock}>You can't switch off your own account.</Note> : null}
       </div>
 
       {!me ? (
         a.isActive ? (
-          <ActionDock l="Disable account" icon={UserX} danger onTap={() => setActive(false)} />
+          <ActionDock l="Switch off account" icon={UserX} danger onTap={() => setActive(false)} />
         ) : (
-          <ActionDock l="Enable account" icon={UserCheck} danger={false} onTap={() => setActive(true)} />
+          <ActionDock l="Switch on account" icon={UserCheck} danger={false} onTap={() => setActive(true)} />
         )
+      ) : null}
+
+      {pw ? (
+        <TplPage
+          title="Reset password"
+          dirty={pw.v !== ""}
+          err={pw.err}
+          active
+          onCancel={() => { if (!pw.busy) setPw(null); }}
+          saveL="Reset password"
+          busy={pw.busy}
+          onSave={() => void savePassword()}
+        >
+          <InputField l="New password" type="code" v={pw.v} on={(v) => setPw({ v, busy: false, err: "" })} />
+          <Note tone="neu" icon={Lock}>{PASSWORD_RULE}</Note>
+          <Note tone="neu" icon={KeyRound}>{name} is signed out everywhere and asked to change it at the next sign-in. Tell them the new password yourself.</Note>
+        </TplPage>
       ) : null}
 
       <TplDialog spec={dlg?.spec ?? null} busy={dlg?.busy} err={dlg?.err} onCancel={() => setDlg(null)} onOk={() => void dlg?.spec.onOk()} />

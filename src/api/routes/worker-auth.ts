@@ -20,7 +20,9 @@ import { todayYmdMY } from "../../lib/utils";
 import {
   checkLoginRateLimit,
   clearLoginRateLimit,
+  clearWorkerSignInBlock,
 } from "../lib/rate-limit";
+import { empNoKey } from "../../lib/emp-no";
 
 const app = new Hono<Env>();
 
@@ -99,6 +101,21 @@ type PinRow = {
 };
 type TokenRow = { token: string; workerId: string; issuedAt: number };
 
+/** The worker an entered number means: the exact number, else the only one it can be. */
+async function findWorker(db: D1Database, empNo: string): Promise<WorkerRow | null> {
+  const exact = await db
+    .prepare("SELECT * FROM workers WHERE LOWER(empNo) = LOWER(?) LIMIT 1")
+    .bind(empNo.trim())
+    .first<WorkerRow>();
+  if (exact) return exact;
+  const key = empNoKey(empNo);
+  if (!key) return null;
+  const all = await db.prepare("SELECT id, empNo FROM workers").all<Pick<WorkerRow, "id" | "empNo">>();
+  const matches = (all.results ?? []).filter((w) => empNoKey(w.empNo) === key);
+  if (matches.length !== 1) return null;
+  return db.prepare("SELECT * FROM workers WHERE id = ?").bind(matches[0].id).first<WorkerRow>();
+}
+
 function newToken(): string {
   // 32 char random hex — opaque bearer token for the worker portal.
   const bytes = new Uint8Array(16);
@@ -139,16 +156,11 @@ app.post("/login", async (c) => {
   // Brute-force throttle — 10 attempts / 15 min keyed on empNo. PINs are
   // 6 digits (10^6 search space) but a tight bot loop could still try every
   // PIN against a stolen empNo within minutes — this caps the dollar cost.
-  const rlKey = `wlogin:${empNo.trim().toLowerCase()}`;
+  const rlKey = `wlogin:${empNoKey(empNo)}`;
   const rlDenied = await checkLoginRateLimit(c, rlKey);
   if (rlDenied) return rlDenied;
 
-  // Match by case-insensitive empNo.
-  const worker = await c.var.DB.prepare(
-    "SELECT * FROM workers WHERE LOWER(empNo) = LOWER(?) LIMIT 1",
-  )
-    .bind(empNo.trim())
-    .first<WorkerRow>();
+  const worker = await findWorker(c.var.DB, empNo);
   if (!worker) {
     return c.json({ success: false, error: "Employee not found" }, 404);
   }
@@ -279,15 +291,11 @@ app.post("/reset-pin", async (c) => {
 
   // Brute-force throttle — 10 attempts / 15 min keyed on empNo. The
   // phoneLast4 verifier only has 10^4 entropy so it must be rate-limited.
-  const rlKey = `wreset:${empNo.trim().toLowerCase()}`;
+  const rlKey = `wreset:${empNoKey(empNo)}`;
   const rlDenied = await checkLoginRateLimit(c, rlKey);
   if (rlDenied) return rlDenied;
 
-  const worker = await c.var.DB.prepare(
-    "SELECT * FROM workers WHERE LOWER(empNo) = LOWER(?) LIMIT 1",
-  )
-    .bind(empNo.trim())
-    .first<WorkerRow>();
+  const worker = await findWorker(c.var.DB, empNo);
   if (!worker) {
     return c.json({ success: false, error: "Employee not found" }, 404);
   }
@@ -313,6 +321,9 @@ app.post("/reset-pin", async (c) => {
   await c.var.DB.prepare("DELETE FROM worker_tokens WHERE workerId = ?")
     .bind(worker.id)
     .run();
+
+  // A new PIN works at once, however many tries came before it.
+  await clearWorkerSignInBlock(c, worker.empNo);
 
   return c.json({ success: true });
 });

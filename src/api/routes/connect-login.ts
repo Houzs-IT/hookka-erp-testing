@@ -108,7 +108,7 @@ app.post("/verify-login", async (c) => {
     }
     const user = await c.var.DB.prepare("SELECT * FROM users WHERE id = ?").bind(userId).first<UserRow>();
     if (!user || !user.totpEnrolledAt || !user.totpSecret) return c.json({ success: false, error: "Invalid credentials" }, 401);
-    if (user.isActive !== 1) return c.json({ success: false, error: "Account disabled" }, 403);
+    if (user.isActive !== 1) return c.json({ success: false, error: "Your account is switched off. Ask your administrator." }, 403);
 
     let ok = false;
     if (/^\d{6}$/.test(code)) {

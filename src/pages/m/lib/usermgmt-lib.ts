@@ -252,11 +252,11 @@ export function validateInvite(v: InviteDraft): InviteErrors {
   return e;
 }
 /** Client pre-check against the loaded lists (all accounts, active or disabled). */
-export function duplicateOf(email: string, accounts: Account[], invites: Invite[]): "user" | "invite" | null {
+export function duplicateOf(email: string, accounts: Account[], invites: Invite[], nowMs: number): "user" | "invite" | null {
   const em = email.trim().toLowerCase();
   if (!em) return null;
   if (accounts.some((a) => a.email.toLowerCase() === em)) return "user";
-  if (invites.some((x) => x.email.toLowerCase() === em)) return "invite";
+  if (invites.some((x) => x.email.toLowerCase() === em && !isExpired(x.expiresAt, nowMs))) return "invite";
   return null;
 }
 /** The only fields POST /api/users/invite reads. */

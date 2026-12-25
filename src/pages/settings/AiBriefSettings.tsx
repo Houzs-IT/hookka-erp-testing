@@ -3,7 +3,7 @@
 // steps — the check runs every 30 minutes), weekdays or every day, urgent
 // alerts on/off. Thresholds are shown read-only (they live in one config,
 // src/api/lib/mcp-proactive.ts PROACTIVE_CONFIG). Everything is built AS the
-// person, so the email only ever shows what their ERP permissions allow.
+// person, so the notice only ever shows what their ERP permissions allow.
 import { useState } from "react";
 import { useToast } from "@/components/ui/toast";
 import { useAiBriefSettings, type BriefSubscription } from "./useAiBriefSettings";
@@ -46,7 +46,7 @@ export function AiBriefSettings() {
   const { data, error, save, sendTest, preview } = useAiBriefSettings();
   const [draft, setDraft] = useState<BriefSubscription | null>(null);
   const [busy, setBusy] = useState(false);
-  const [previewHtml, setPreviewHtml] = useState<string | null>(null);
+  const [previewText, setPreviewText] = useState<string | null>(null);
 
   if (error) return <section className="rounded-xl border border-[#E6E1D6] bg-white p-5 text-sm text-[#B42318]">Could not load the morning brief settings: {error}</section>;
   if (!data || !data.allowed) return null;
@@ -69,9 +69,9 @@ export function AiBriefSettings() {
   return (
     <section className="space-y-4 rounded-xl border border-[#E6E1D6] bg-white p-5">
       <div className="space-y-1">
-        <h2 className="text-base font-bold">Morning brief &amp; urgent alerts by email</h2>
+        <h2 className="text-base font-bold">Morning brief &amp; urgent alerts</h2>
         <p className="text-[13px] text-[#55534E]">
-          Sent to <b>{data.email || "(no email on your account)"}</b>. Built as you, so it shows only what your ERP permissions allow. Every email has an unsubscribe link.
+          Arrives as a notice in the app (the bell), not by email. Built as you, so it shows only what your ERP permissions allow.
         </p>
       </div>
 
@@ -105,7 +105,7 @@ export function AiBriefSettings() {
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#EFEBE2] pt-4">
         <div className="min-w-0 flex-1 basis-[320px]">
           <div className="text-sm font-semibold">Urgent alerts</div>
-          <div className="text-[13px] text-[#55534E]">An email when something you can see becomes urgent. Each alert is sent to you once.</div>
+          <div className="text-[13px] text-[#55534E]">A notice in the app when something you can see becomes urgent. Each alert is sent to you once.</div>
         </div>
         <label className="flex items-center gap-3 text-sm font-semibold">
           <span>{sub.alertsEnabled ? "On" : "Off"}</span>
@@ -129,32 +129,32 @@ export function AiBriefSettings() {
       <p className="text-xs text-[#6B6B66]">{data.schedule}</p>
 
       <div className="flex flex-wrap gap-2">
-        <button type="button" className={PRIMARY} disabled={busy || !dirty} onClick={() => run(async () => { await save(sub); setDraft(null); }, "Email settings saved")}>
+        <button type="button" className={PRIMARY} disabled={busy || !dirty} onClick={() => run(async () => { await save(sub); setDraft(null); }, "Settings saved")}>
           Save
         </button>
-        <button type="button" className={SECONDARY} disabled={busy} onClick={() => run(async () => setPreviewHtml((await preview()).html), "Preview ready (nothing was sent)")}>
+        <button type="button" className={SECONDARY} disabled={busy} onClick={() => run(async () => { const p = await preview(); setPreviewText(`${p.title}\n\n${p.message}`); }, "Preview ready (nothing was sent)")}>
           Preview my brief
         </button>
-        <button type="button" className={SECONDARY} disabled={busy || !data.email} onClick={() => run(async () => { const r = await sendTest(); return r; }, `Test brief queued to ${data.email}`)}>
+        <button type="button" className={SECONDARY} disabled={busy} onClick={() => run(async () => { const r = await sendTest(); return r; }, "Test brief sent. Look in your notifications.")}>
           Send me a test brief
         </button>
       </div>
 
-      {previewHtml !== null && (
+      {previewText !== null && (
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[#55534E]">Preview — not sent</span>
-            <button type="button" className={`text-xs font-semibold text-[#6B5C32] underline ${FOCUS}`} onClick={() => setPreviewHtml(null)}>
+            <button type="button" className={`text-xs font-semibold text-[#6B5C32] underline ${FOCUS}`} onClick={() => setPreviewText(null)}>
               Close preview
             </button>
           </div>
-          <iframe title="Morning brief preview" sandbox="" srcDoc={previewHtml} className="h-[520px] w-full rounded-lg border border-[#E6E1D6] bg-[#F6F4EF]" />
+          <div className="max-h-[520px] overflow-auto whitespace-pre-line break-words rounded-lg border border-[#E6E1D6] bg-[#F6F4EF] p-4 text-sm text-[#1F1D1A]">{previewText}</div>
         </div>
       )}
 
       {data.recent.length > 0 && (
         <div className="border-t border-[#EFEBE2] pt-3">
-          <div className="mb-1 text-xs font-semibold text-[#55534E]">Recent emails</div>
+          <div className="mb-1 text-xs font-semibold text-[#55534E]">Recently sent</div>
           <ul className="space-y-1 text-[13px] text-[#55534E]">
             {data.recent.map((r, i) => (
               <li key={`${r.at}-${i}`}>

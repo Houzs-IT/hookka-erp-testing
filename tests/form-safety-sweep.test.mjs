@@ -45,7 +45,7 @@ const POPUPS = [
   ["src/components/orders/DatesEditModal.tsx", /useFormDiscardGuard\(\{ customerDD, hookkaDD \}/, /onClick=\{\(\) => \(saving \? null : onClose\(\)\)\}/],
   ["src/components/orders/CustomerEditModal.tsx", /useFormDiscardGuard\(\{ customerId, hubId, reason \}/, /onClick=\{\(\) => \(saving \? null : onClose\(\)\)\}/],
   ["src/components/add-user-drawer.tsx", /useDiscardGuard\(\{ open: true, dirty, onClose, busy \}\)/, /bg-black\/20" onClick=\{onClose\}/],
-  ["src/components/user-detail-drawer.tsx", /useFormDiscardGuard\(\{ displayName, department, position, role, reportsTo \}/, /bg-black\/20" onClick=\{onClose\}/],
+  ["src/components/user-detail-drawer.tsx", /useFormDiscardGuard\(\{ displayName, email, department, position, role, reportsTo \}/, /bg-black\/20" onClick=\{onClose\}/],
   ["src/components/employee-drawer.tsx", /useFormDiscardGuard\(draft, /, /onClick=\{saving \? undefined : onClose\}/],
   ["src/components/scan-supplier-modal.tsx", /dirty: phase === "review", busy: phase === "scanning" \|\| applying/, /bg-black\/40" onClick=\{close\}/],
   ["src/pages/warehouse.tsx", /useFormDiscardGuard\(\{ newRackName, newRackPosition \}/, /p-4" onClick=\{\(\) => setShowCreateRack\(false\)\}>/],

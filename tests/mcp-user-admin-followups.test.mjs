@@ -348,7 +348,7 @@ test("review nit: a failed connector re-enable is not a success and names the ma
   for (const k of ["live", "archive", "addresses", "users"]) for (const [a, b] of g[k]) bad[k].set(a, b);
   const r1 = await put(usersRoute(routeDb(bad).db), "u1", { isActive: true });
   assert.equal(r1.status, 500);
-  assert.match((await r1.json()).error, /not re-enabled[\s\S]*support@hookka\.com/);
+  assert.match((await r1.json()).error, /not switched on again[\s\S]*support@hookka\.com/);
   assert.equal(bad.users.get("u1").isActive, 0, "still disabled: nothing written");
   assert.equal(bad.live.size, 0);
   const r2 = await put(app, "u1", { isActive: true });
