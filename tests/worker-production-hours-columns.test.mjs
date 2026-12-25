@@ -9,6 +9,7 @@
 // tiles and on each day of the History tab. Home once showed these labels
 // swapped, and the History table divided by Working Hours instead.
 // ---------------------------------------------------------------------------
+import "./worker-words.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

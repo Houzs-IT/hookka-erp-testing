@@ -8,6 +8,7 @@
 //      at once, and a day the office cleared is 0 hours as in payroll.
 //   3. The screens read the full hours (and the History tab its production hours).
 // ---------------------------------------------------------------------------
+import "./worker-words.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

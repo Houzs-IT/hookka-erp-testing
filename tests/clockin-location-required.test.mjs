@@ -1,6 +1,7 @@
 // Owner 2026-11-23: a phone punch MUST carry a location (no more "No GPS"
 // punches), the factory fence shrinks 200 m → 150 m, and a refused punch shows
 // a popup in the worker's language.
+import { missingLangs } from "./worker-words.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -25,7 +26,5 @@ test("a refused punch opens a popup whose text comes from the worker's language"
   assert.match(page, /if \(!loc\) \{[\s\S]{0,200}setLocPopup\(true\);\s*return;/);
   assert.match(page, /code === "LOCATION_REQUIRED"\) \{\s*setLocPopup\(true\);/);
   assert.match(page, /\{t\("home\.locationRequired"\)\}/);
-  const i18n = read("src/lib/worker-i18n.ts");
-  const block = i18n.slice(i18n.indexOf("'home.locationRequired'"), i18n.indexOf("'home.locationRequired'") + 600);
-  for (const lang of ["en:", "ms:", "zh:", "my:"]) assert.ok(block.includes(lang), `missing ${lang}`);
+  assert.deepEqual(missingLangs("home.locationRequired"), []);
 });
