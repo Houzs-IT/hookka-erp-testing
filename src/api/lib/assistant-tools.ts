@@ -6829,7 +6829,7 @@ const decideScheduleProposalsTool: ToolDefinition = {
   schema: {
     name: "decide_schedule_proposals",
     description:
-      "Needs the production-orders update permission (SUPER_ADMIN always has it) — approve or reject specific schedule proposals BY ID, same effect as the Planning tab buttons: approve writes each proposal's new due date onto its still-open job card and stores one rollbackable batch snapshot; reject changes nothing on the cards. HARD CONSENT RULE: call ONLY after you have SHOWN the user the exact proposals (list_schedule_proposals) and they explicitly said yes in THIS conversation — then pass confirmed:true. Never invent ids. If the user wants specific calendar dates the proposals don't match, do NOT approve — explain the agent computes dates from capacity and offer to regenerate or point to Planning.",
+      "Needs the production-orders update permission (SUPER_ADMIN always has it) — approve or reject specific schedule proposals BY ID, same effect as the Planning tab buttons: approve writes each proposal's new due date onto its still-open job card and stores one rollbackable batch snapshot; reject changes nothing on the cards. Calling it only puts a card in the chat; the person's own press of Confirm runs it. SHOW them the proposals (list_schedule_proposals) first. Never invent ids. If the user wants specific calendar dates the proposals don't match, do NOT approve — explain the agent computes dates from capacity and offer to regenerate or point to Planning.",
     input_schema: {
       type: "object",
       properties: {
@@ -6839,13 +6839,8 @@ const decideScheduleProposalsTool: ToolDefinition = {
           items: { type: "string" },
           description: "Proposal ids from list_schedule_proposals (1-500).",
         },
-        confirmed: {
-          type: "boolean",
-          description:
-            "MUST be true, and ONLY after the user's explicit yes to the exact set in this conversation.",
-        },
       },
-      required: ["action", "ids", "confirmed"],
+      required: ["action", "ids"],
     },
   },
   execute: async (c, args) => {
@@ -6858,8 +6853,7 @@ const decideScheduleProposalsTool: ToolDefinition = {
     if (args.confirmed !== true) {
       return {
         ok: false,
-        error:
-          "Not confirmed — show the user the proposals and get an explicit yes first, then call again with confirmed:true.",
+        error: "Not confirmed. Only the Confirm button on the chat card runs this.",
       };
     }
     const action =

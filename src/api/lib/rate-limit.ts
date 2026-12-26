@@ -5,8 +5,8 @@
 //   * /api/auth/login                   (key: email + ip)
 //   * /api/auth/totp/login-verify       (key: userId)
 //   * /api/auth/oauth/google/callback   (key: ip)
-//   * /api/worker-auth/login            (key: empNoKey(empNo))
-//   * /api/worker-auth/reset-pin        (key: empNoKey(empNo))
+//   * /api/worker-auth/login, reset-pin (only when the database count in
+//     worker-auth.ts cannot be written)
 //
 // Strategy: 10 attempts per 15-minute window. After the 10th failure the
 // caller is locked out (HTTP 429) until the KV key TTL expires.
@@ -146,6 +146,15 @@ export async function clearWorkerSignInBlock(c: Context<Env>, empNo: string): Pr
   const key = empNoKey(empNo);
   await clearLoginRateLimit(c, `wlogin:${key}`);
   await clearLoginRateLimit(c, `wreset:${key}`);
+  try {
+    await c.var.DB.prepare(
+      "DELETE FROM login_failures WHERE account_key IN (?, ?) OR account_key LIKE ? OR account_key LIKE ?",
+    )
+      .bind(`w1:login:${key}`, `w1:reset:${key}`, `w1:login:${key}|%`, `w1:reset:${key}|%`)
+      .run();
+  } catch {
+    /* no count table yet, or a blip: the window ends on its own */
+  }
 }
 
 /** Extract the best-available client IP for use in a rate-limit key. */

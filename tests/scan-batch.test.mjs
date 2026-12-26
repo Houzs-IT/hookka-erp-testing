@@ -57,15 +57,17 @@ t("a refused line is named and the others are saved", async (db, call) => {
   assert.equal(webbing(db), 96);
 });
 
-t("one sticker of a two-piece card finishes that piece only", async (db, call) => {
+t("one sticker of a two-piece card completes the whole card; the blank piece stays blank", async (db, call) => {
   const [first] = await three(db, call);
   db.raw.prepare("UPDATE job_cards SET wip_qty = 2 WHERE id = ?").run(first.body.jobCardId);
   const seen = savedTogether(db);
   const data = ok(await send(call, [{ ...first, body: { ...first.body, pieceNo: 1 } }]));
   assert.equal(data[0].ok, true, JSON.stringify(data));
+  // Still NOT the whole-card save path: the other piece gets no invented PIC.
   assert.equal(seen.n, 0, "not the whole-card save");
-  assert.notEqual(status(db, first.body.jobCardId), "COMPLETED");
+  assert.equal(status(db, first.body.jobCardId), "COMPLETED");
   assert.equal(all(db, "SELECT * FROM piece_pics WHERE job_card_id = ? AND pic1_id = 'w1'", first.body.jobCardId).length, 1);
+  assert.equal(all(db, "SELECT * FROM piece_pics WHERE job_card_id = ? AND (pic1_id IS NULL OR pic1_id = '')", first.body.jobCardId).length, 1);
 });
 
 t("both pieces in one list finish the card", async (db, call) => {

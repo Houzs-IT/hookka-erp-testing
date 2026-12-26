@@ -161,10 +161,14 @@ entirely.
 document's gate: `PO`/`PO_LINE`, `GRN`/`grn`/`GRN_LINE`, `PI`/`PI_LINE`, `DO`/`DO_LINE`,
 `INVOICE`/`INVOICE_LINE`, `DR`/`DR_LINE` → `purchase-orders` / `grn` / `purchase-invoices` /
 `delivery-orders` / `invoices` / `delivery-returns`. List-by-type, metadata, download and
-stream need `read`; upload needs `update`; delete needs `files:delete` and `update`; the
-unfiltered list drops rows the reader may not read. Every OTHER type is unchanged (open read,
-`files:create` / `files:delete`) — the deny-by-default for unmapped types is still open, and
-the 300-second presigned URL still escapes the gate once issued.
+stream need `read`; upload needs `update`; delete needs `files:delete` and `update`.
+
+**Deny by default (2026-12-26).** Every file type now belongs to an area
+(`src/api/lib/file-areas.ts`). Reading needs `read` on that area; accounting attachments are
+changed only with `accounting:update`; a type nobody mapped is refused (an administrator can
+still open an old file of such a type). A new file type must be added to that map;
+`tests/file-type-areas.test.mjs` fails when a screen writes an unmapped one. The 300-second
+download link still works for whoever holds it until it expires.
 
 **2. `sessions.ts` is not a hole — do not "fix" it.** `audit-rbac.mjs` flags `GET /` and
 `DELETE /:id` as ungated. Reading them: both bind every query to `ctxUserId(c)`

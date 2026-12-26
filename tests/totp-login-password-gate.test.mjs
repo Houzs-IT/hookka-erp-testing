@@ -385,7 +385,7 @@ test("two logins mint two DIFFERENT tokens", async () => {
 
 test("/login's 2FA branch mints a pending token and does NOT issue a session", () => {
   const src = readFileSync(new URL("../src/api/routes/auth.ts", import.meta.url), "utf8");
-  const start = src.indexOf("if (TOTP_LOGIN_ENFORCEMENT_ENABLED && user.totpEnrolledAt)");
+  const start = src.indexOf("if (signInAsksForCode(user.totpEnrolledAt))");
   const end = src.indexOf("Soft 2FA prompt for SUPER_ADMIN. Computed BEFORE", start);
   assert.ok(start > 0 && end > start, "anchors must both be found");
   const body = src.slice(start, end);

@@ -38,9 +38,9 @@ import { plainJobCard } from "../lib/mcp-job-card-plain";
 import { actionsEnabled, setActionsEnabled, setWriteActionSwitch, WRITE_ACTIONS, writeActionSwitches, type WriteAction } from "../lib/mcp-actions";
 import { catalogModules, moduleSwitches, setModuleSwitch } from "../lib/mcp-change";
 import { latestReport, reportFor } from "../lib/mcp-weekly-report";
-import { LEAK_CHECK_CLIENT_ID, latencyByTool, RATE_PER_DAY, RATE_PER_MINUTE } from "../lib/mcp-limits";
+import { LEAK_CHECK_CLIENT_ID, latencyByTool, RATE_PER_MINUTE } from "../lib/mcp-limits";
 
-const LIMITS = { perMinute: RATE_PER_MINUTE, perDay: RATE_PER_DAY };
+const LIMITS = { perMinute: RATE_PER_MINUTE };
 
 const app = new Hono<Env>();
 

@@ -155,6 +155,9 @@ export type Env = {
     // is HOOKKA_LOGIN_KEY on the houzs-connect Worker (`wrangler pages secret
     // put`). Unset: that endpoint answers 503.
     CONNECT_LOGIN_KEY?: string;
+    // Where Connect is told that a password changed or an account was switched
+    // off (lib/connect-notify.ts). Unset: the built-in address.
+    CONNECT_BASE_URL?: string;
     // Houzs HRMS clock-record push (lib/hrms-push.ts): HRMS_ATTENDANCE_KEY is
     // HOOKKA_ATTENDANCE_KEY on the houzs-hrms-api Worker (`wrangler pages secret
     // put`, 32+ characters). Unset: nothing is sent. HRMS_ATTENDANCE_URL
@@ -592,6 +595,35 @@ app.post("/api/internal/rebuild-dashboard-snapshot", async (c) => {
     console.error("[rebuild-dashboard-snapshot] error:", e);
     return c.json({ ok: false, error: "rebuild failed" }, 500);
   }
+});
+
+// Owner 2026-12-26: complete every job card someone DID scan but the old
+// every-piece rule left hanging ("以前旧卡 scan 到一半…全部 mark complete").
+// Dry-run by default — the owner reads the list, says the word, THEN the
+// workflow re-dispatches with {"apply":true}. The write path is the scan's
+// own (rollup + WIP/labour/material cascade), dated the day of the scan.
+app.post("/api/internal/complete-partial-scans", async (c) => {
+  const expected = c.env.CRON_SECRET;
+  if (!expected || expected.length < 16) {
+    console.error("[complete-partial-scans] CRON_SECRET unset or too short — refusing");
+    return c.json({ ok: false, error: "service unavailable" }, 503);
+  }
+  const given = c.req.header("x-cron-secret") || "";
+  if (!(await constantTimeEqual(given, expected))) {
+    return c.json({ ok: false, error: "forbidden" }, 403);
+  }
+  let apply = false;
+  try {
+    apply = ((await c.req.json()) as { apply?: unknown })?.apply === true;
+  } catch { /* empty body = dry run */ }
+  const { DEFAULT_ORG_ID } = await import("./lib/tenant");
+  const { completePartialScans } = await import("./lib/complete-partial-scans");
+  const t0 = Date.now();
+  const out = await completePartialScans(c.var.DB, DEFAULT_ORG_ID, apply);
+  console.log(
+    `[complete-partial-scans] dryRun=${out.dryRun} count=${out.count} completed=${out.completed.length} skipped=${out.skipped.length} in ${Date.now() - t0}ms`,
+  );
+  return c.json({ ok: true, ...out });
 });
 
 // Seconds of a 5-minute tick the warm job may use before it leaves the rest.

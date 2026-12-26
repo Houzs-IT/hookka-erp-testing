@@ -7,10 +7,11 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requireAnyRead, requirePermission } from "../lib/rbac";
 import { capList } from "../lib/list-cap";
 import { todayYmdMY } from "../../lib/utils";
 import { mytYymm } from "../../lib/doc-number";
+import { QC_READ } from "../lib/read-gates";
 
 const app = new Hono<Env>();
 
@@ -163,6 +164,8 @@ async function getNextQCNo(db: D1Database): Promise<string> {
 // `templateSnapshot`, `stage`, `subject*` etc. — which are null on legacy
 // rows, so the old UI keeps working.
 app.get("/", async (c) => {
+  const denied = await requireAnyRead(c, QC_READ);
+  if (denied) return denied;
   const department = c.req.query("department");
   const result = c.req.query("result");
   const dateFrom = c.req.query("dateFrom");
@@ -342,6 +345,8 @@ app.post("/", async (c) => {
 
 // GET /api/qc-inspections/:id
 app.get("/:id", async (c) => {
+  const denied = await requireAnyRead(c, QC_READ);
+  if (denied) return denied;
   const id = c.req.param("id");
   const [row, defs, items] = await Promise.all([
     c.var.DB.prepare("SELECT * FROM qc_inspections WHERE id = ?")

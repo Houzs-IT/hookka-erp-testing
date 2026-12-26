@@ -37,7 +37,7 @@ import {
   sameUom,
   wholeUomsFrom,
 } from "../../lib/material-variants";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, requireAnyRead } from "../lib/rbac";
 import {
   buildFabricDeleteStatements,
   buildFabricUpsertStatements,
@@ -53,6 +53,7 @@ import {
   type StockGroupAccounts,
 } from "../lib/stock-group-accounts";
 import { buildRmRenameStatements } from "../lib/rm-rename";
+import { RAW_MATERIALS_READ } from "../lib/read-gates";
 
 const app = new Hono<Env>();
 
@@ -233,6 +234,8 @@ function statusFromBody(body: RawMaterialBody, fallback = "ACTIVE"): string {
 
 // GET /api/raw-materials  (optional ?status=ACTIVE)
 app.get("/", async (c) => {
+  const refused = await requireAnyRead(c, RAW_MATERIALS_READ);
+  if (refused) return refused;
   const orgId = getOrgId(c);
   const status = c.req.query("status");
   const sql = status
@@ -248,6 +251,8 @@ app.get("/", async (c) => {
 
 // GET /api/raw-materials/:id
 app.get("/:id", async (c) => {
+  const refused = await requireAnyRead(c, RAW_MATERIALS_READ);
+  if (refused) return refused;
   const id = c.req.param("id");
   const row = await c.var.DB.prepare(
     "SELECT * FROM raw_materials WHERE id = ? AND orgId = ?",
@@ -266,6 +271,8 @@ app.get("/:id", async (c) => {
 // assistant-tools find_products_using_fabric query, scoped to this org +
 // keyed by the material's itemCode.
 app.get("/:id/used-in", async (c) => {
+  const refused = await requireAnyRead(c, RAW_MATERIALS_READ);
+  if (refused) return refused;
   const id = c.req.param("id");
   const orgId = getOrgId(c);
   const rm = await c.var.DB.prepare(

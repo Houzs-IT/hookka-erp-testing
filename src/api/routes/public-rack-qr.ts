@@ -55,6 +55,8 @@ import { packingPieceIdentity } from "../lib/packing-piece-identity";
 import { ensurePiecePicsRackingColumn, rackCartonRiders } from "../lib/packing-rack-write";
 import { resolveCard as resolvePackingCardByToken } from "./public-rack-write";
 import { todayYmdMY } from "../../lib/utils";
+import { archiveUnionSource } from "../lib/archive-union";
+import { RACK_STOCK_IN_MAX } from "../../lib/rack-stock-in-limit";
 
 const app = new Hono<Env>();
 
@@ -380,6 +382,37 @@ async function currentRackOfPiece(
   };
 }
 
+// What the system's own records call a scanned piece. Stock-in takes the name and
+// the Sales Order from here, never from the request. null = no such order, or the
+// card is not on it.
+async function recordedPiece(
+  db: D1Database,
+  productionOrderId: string,
+  jobCardId: string | null,
+): Promise<{ description: string; salesOrderNo: string | null; poNo: string | null } | null> {
+  const poSrc = (await archiveUnionSource(db, "production_orders", "production_orders_archive")) ?? "production_orders";
+  const po = await db
+    .prepare(`SELECT ${PO_COLS} FROM ${poSrc} po WHERE po.id = ? LIMIT 1`)
+    .bind(productionOrderId)
+    .first<PoRow>();
+  if (!po) return null;
+  let wipLabel: string | null = null;
+  if (jobCardId) {
+    const jcSrc = (await archiveUnionSource(db, "job_cards", "job_cards_archive")) ?? "job_cards";
+    const card = await db
+      .prepare(`SELECT jc.wipLabel AS wipLabel FROM ${jcSrc} jc WHERE jc.id = ? AND jc.productionOrderId = ? LIMIT 1`)
+      .bind(jobCardId, productionOrderId)
+      .first<{ wipLabel: string | null }>();
+    if (!card) return null;
+    wipLabel = card.wipLabel;
+  }
+  return {
+    description: packingPieceIdentity({ ...po, wipLabel }).description,
+    salesOrderNo: (po.salesOrderNo || "").trim() || null,
+    poNo: po.poNo ?? null,
+  };
+}
+
 // GET /api/public/rack-qr/:rackId — minimal rack summary for the scan page.
 app.get("/:rackId", async (c: Context<Env>) => {
   const rackId = (c.req.param("rackId") || "").trim();
@@ -656,6 +689,9 @@ app.post("/:rackId/stock-in", async (c: Context<Env>) => {
     if (rawItems.length === 0) {
       return c.json({ error: "items array is required" }, 400);
     }
+    if (rawItems.length > RACK_STOCK_IN_MAX) {
+      return c.json({ error: `Too many items at once. Stock in up to ${RACK_STOCK_IN_MAX}, then scan the rest.` }, 400);
+    }
 
     // PER-PIECE: each posted entry is one unique scanned sticker → one row,
     // qty forced to 1 (a sticker is a single physical piece; we never trust /
@@ -675,7 +711,8 @@ app.post("/:rackId/stock-in", async (c: Context<Env>) => {
           : null;
       return {
         productionOrderId: it.productionOrderId || null,
-        productName: (it.description || it.productName || "").toString(),
+        // Kept only for a loose item, which has no record; see below.
+        productName: (it.description || it.productName || "").toString().slice(0, 200),
         poNo: it.poNo || null,
         salesOrderNo: (it.salesOrderNo ?? "").toString().trim() || null,
         jobCardId: it.jobCardId || null,
@@ -687,6 +724,21 @@ app.post("/:rackId/stock-in", async (c: Context<Env>) => {
         qty: 1,
       };
     });
+
+    for (const it of items) {
+      if (!it.productionOrderId) {
+        it.salesOrderNo = null;
+        it.jobCardId = null;
+        continue;
+      }
+      const record = await recordedPiece(c.var.DB, it.productionOrderId, it.jobCardId ?? null);
+      if (!record) {
+        return c.json({ error: "One of these items is no longer in the system. Remove it, scan it again, then stock in." }, 400);
+      }
+      it.productName = record.description;
+      it.salesOrderNo = record.salesOrderNo;
+      it.poNo = record.poNo;
+    }
 
     // Move-aware, PER PIECE: for any piece already racked in a DIFFERENT rack,
     // delete THAT one piece's row first so it is MOVED, not duplicated. Match on
@@ -731,10 +783,11 @@ app.post("/:rackId/stock-in", async (c: Context<Env>) => {
                  WHERE id = (
                    SELECT ri.id FROM rack_items ri
                     WHERE ri.productName = ? AND ri.notes = ? AND ri.rackLocationId = ?
+                      AND (ri.notes <> '' OR ri.productionOrderId = ?)
                     ORDER BY ri.id DESC LIMIT 1
                  )`,
             )
-            .bind(name, notes, cur.currentRackId),
+            .bind(name, notes, cur.currentRackId, it.productionOrderId),
         );
       }
     }

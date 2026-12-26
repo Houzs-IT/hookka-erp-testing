@@ -12,8 +12,9 @@
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { emitAudit } from "../lib/audit";
-import { requirePermission } from "../lib/rbac";
+import { requireAnyRead, requirePermission } from "../lib/rbac";
 import { memoizeSelfApply, runSelfApply } from "../lib/self-apply";
+import { BOM_READ } from "../lib/read-gates";
 
 const app = new Hono<Env>();
 
@@ -104,6 +105,8 @@ function templateToRow(t: TemplateBody, id: string): Row {
 
 // GET /api/bom-master-templates
 app.get("/", async (c) => {
+  const denied = await requireAnyRead(c, BOM_READ);
+  if (denied) return denied;
   const res = await c.var.DB.prepare(
     "SELECT * FROM bom_master_templates ORDER BY category, isDefault DESC, label ASC",
   ).all<Row>();
@@ -113,6 +116,8 @@ app.get("/", async (c) => {
 
 // GET /api/bom-master-templates/:id
 app.get("/:id", async (c) => {
+  const denied = await requireAnyRead(c, BOM_READ);
+  if (denied) return denied;
   const id = c.req.param("id");
   const row = await c.var.DB.prepare(
     "SELECT * FROM bom_master_templates WHERE id = ?",

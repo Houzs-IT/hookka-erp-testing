@@ -81,11 +81,14 @@ type DownloadCard = {
   expiresInSeconds: number;
 };
 
+type ConfirmCard = { id: string; title: string; lines: string[] };
+
 type MessageBlock =
   | { type: "text"; text: string }
   | { type: "tool"; tool: ToolChip }
   | { type: "attachment"; attachment: AttachmentChip }
-  | { type: "download"; download: DownloadCard };
+  | { type: "download"; download: DownloadCard }
+  | { type: "confirm"; card: ConfirmCard };
 
 type ChatMessage = {
   id: string;
@@ -301,6 +304,49 @@ function formatBytes(n: number): string {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+// A command waiting for the person's press. The server holds what will run; the
+// buttons only say yes or no to it.
+function ConfirmCardView({ card }: { card: ConfirmCard }) {
+  const [busy, setBusy] = useState(false);
+  const [answer, setAnswer] = useState<string | null>(null);
+
+  const press = async (decision: "confirm" | "cancel") => {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/assistant/actions/${encodeURIComponent(card.id)}/${decision}`, { method: "POST" });
+      const body = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
+      setAnswer(body.message ?? body.error ?? "That did not work. Please try again.");
+    } catch {
+      setAnswer("That did not work. Check your connection, then ask the assistant again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="my-2 rounded-md border border-[#6B5C32] bg-white p-2 text-[12px] text-[#1F1D1B]">
+      <div className="font-semibold">{card.title}</div>
+      <ul className="my-1 max-h-48 overflow-y-auto">
+        {card.lines.map((line, i) => (
+          <li key={i} className="whitespace-pre-wrap break-words">{line}</li>
+        ))}
+      </ul>
+      {answer ? (
+        <div role="status" className="text-[#6B5C32]">{answer}</div>
+      ) : (
+        <div className="flex gap-2">
+          <button type="button" disabled={busy} onClick={() => void press("confirm")} className="min-h-[44px] rounded bg-[#6B5C32] px-3 py-1.5 text-white sm:min-h-0 disabled:opacity-50">
+            Confirm
+          </button>
+          <button type="button" disabled={busy} onClick={() => void press("cancel")} className="min-h-[44px] rounded border border-[#6B5C32] px-3 py-1.5 sm:min-h-0 disabled:opacity-50">
+            Don't do it
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function DownloadCardView({ card }: { card: DownloadCard }) {
   const label = fileTypeLabel(card.filename, card.contentType);
   const icon = fileIcon(label);
@@ -401,6 +447,9 @@ function MessageBubble({ message }: { message: ChatMessage }) {
           }
           if (b.type === "download") {
             return <DownloadCardView key={idx} card={b.download} />;
+          }
+          if (b.type === "confirm") {
+            return <ConfirmCardView key={b.card.id} card={b.card} />;
           }
           return (
             <div key={idx} className="whitespace-pre-wrap break-words">
@@ -929,6 +978,19 @@ export function AssistantSlideOver({ open, onClose }: AssistantSlideOverProps) {
               next[next.length - 1] = { ...last, blocks };
               return next;
             });
+          } else if (evt.type === "confirm" && typeof evt.id === "string") {
+            const card: ConfirmCard = {
+              id: evt.id,
+              title: String(evt.title ?? ""),
+              lines: Array.isArray(evt.lines) ? evt.lines.map(String) : [],
+            };
+            setMessages((prev) => {
+              const next = [...prev];
+              const last = next[next.length - 1];
+              if (!last || last.role !== "assistant") return prev;
+              next[next.length - 1] = { ...last, blocks: [...last.blocks, { type: "confirm" as const, card }] };
+              return next;
+            });
           } else if (evt.type === "error" && typeof evt.message === "string") {
             setError(evt.message);
           }
@@ -1084,7 +1146,7 @@ export function AssistantSlideOver({ open, onClose }: AssistantSlideOverProps) {
         <div className="flex-1 min-w-0">
           <h2 className="text-sm font-semibold text-[#1F1D1B]">Hookka AI</h2>
           <p className="text-[11px] text-[#6B7280] truncate">
-            Read-only assistant for orders, deliveries, invoices, customers.
+            Ask about orders, deliveries, invoices and customers.
           </p>
         </div>
         <button
@@ -1313,7 +1375,7 @@ export function AssistantSlideOver({ open, onClose }: AssistantSlideOverProps) {
           )}
         </div>
         <p className="mt-2 text-[10px] text-[#6B7280]">
-          Read-only. Conversations are saved to your history for 30 days (only you can see yours).
+          Nothing changes until you press Confirm. Conversations are saved to your history for 30 days (only you can see yours).
           Attach photos / PDFs / Excel / CSV (max 10 MB, {MAX_ATTACHMENTS_PER_MESSAGE} files).
         </p>
       </div>
