@@ -54,7 +54,7 @@ import { codeWords, companyName, dateWords, permissionWords, plainText } from ".
 import { buildGenericChange, changeLines, changeSummary, closingLine, switchTierOf, moduleAllowed, runChange, shownPath, type AuditEntry, type ChangePayload } from "./mcp-change";
 import { WRAPPERS } from "./mcp-change-wrappers";
 import { recordAiChange } from "./mcp-undo";
-import { BULK_ROWS_PER_ACTION, BULK_TOOL, buildBulkChange, bulkSummary, bulkWeight, runBulkChange } from "./mcp-bulk";
+import { BULK_TOOL, buildBulkChange, bulkSummary, bulkWeight, runBulkChange } from "./mcp-bulk";
 import { bulkGateRows, checkProposal } from "./mcp-propose-checks";
 import { actionBodyAllowed, allowlistedAction } from "./mcp-inner";
 import { parseAddressList, replyRecipients, type ThreadMessageLite } from "./mail-threading";

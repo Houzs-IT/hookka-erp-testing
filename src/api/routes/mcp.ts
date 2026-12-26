@@ -36,7 +36,7 @@ import { readCookie, SESSION_COOKIE, CSRF_COOKIE } from "../lib/auth-middleware"
 import { classifyPath, isCanonicalInnerTarget, makeRedactor, moduleCatalog, MCP_PREFIX_RESOURCES, userAdminBeforeRead, pickSafeFields } from "../lib/mcp-access";
 import { maskLoginLinksDeep } from "../lib/mail-outbox-mask";
 import { CATALOG, moduleSwitches } from "../lib/mcp-change";
-import { kindAllowed, meetingsEmailEnabled, myDayStartIso } from "../lib/mcp-actions";
+import { kindAllowed, meetingsEmailEnabled } from "../lib/mcp-actions";
 import { summariseCustomer, summariseServiceCases } from "../lib/mcp-round5-read";
 import { WRAPPERS, WRAPPER_MODULE } from "../lib/mcp-change-wrappers";
 import { pendingApprovals } from "../lib/mcp-approvals";
