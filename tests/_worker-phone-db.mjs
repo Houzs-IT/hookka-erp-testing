@@ -17,7 +17,7 @@ const TABLES = {
   worker_tokens: ["token", "workerId", "issuedAt"],
   departments: ["code", "name", "shortName", "isProduction"],
   kv_config: ["key", "value"],
-  attendance_records: ["id", "employeeId", "date", "clockIn", "clockOut", "status", "workingMinutes", "overtimeMinutes"],
+  attendance_records: ["id", "employeeId", "employeeName", "departmentCode", "departmentName", "date", "clockIn", "clockOut", "status", "workingMinutes", "productionTimeMinutes", "efficiencyPct", "overtimeMinutes", "deptBreakdown", "notes", "clockInLat", "clockInLng", "clockOutLat", "clockOutLng", "clockInPhoto", "clockOutPhoto"],
   working_hour_entries: ["workerId", "date", "hours", "departmentCode", "category"],
   worker_nonprod_requests: ["id", "worker_id", "date", "department_code", "hours", "approved_hours", "status", "kind", "job_card_id"],
   production_orders: ["id", "poNo", "productCode", "productName", "itemCategory", "sizeLabel"],
@@ -59,7 +59,7 @@ export function makeDb(rows) {
   return {
     DB: { prepare },
     /** Every row read straight from `table`, all statements together. */
-    read: (table) => log.filter((l) => new RegExp(`^\\s*SELECT (\\*|[\\w, ]+) FROM ${table}\\b`).test(l.sql)).flatMap((l) => l.results),
+    read: (table) => log.filter((l) => new RegExp(`^\\s*SELECT (\\*|[\\w, ()]+) FROM ${table}\\b`).test(l.sql)).flatMap((l) => l.results),
   };
 }
 

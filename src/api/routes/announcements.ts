@@ -1306,10 +1306,12 @@ worker.get("/", async (c) => {
     // an ACKED-but-still-active notice stays on the home banner (folded to its
     // title) — it does NOT come here until it expires. So acked-active rows are
     // deliberately NOT surfaced in the archive.
+    // No LIMIT here: who may see a notice is decided below, and a cap before
+    // that would drop notices meant for this worker.
     const pastRes = await c.var.DB.prepare(
-      "SELECT * FROM announcements WHERE org_id = ? ORDER BY created_at DESC",
+      "SELECT * FROM announcements WHERE org_id = ? AND (is_active = FALSE OR expires_at <= ?) ORDER BY created_at DESC",
     )
-      .bind(DEFAULT_ORG_ID)
+      .bind(DEFAULT_ORG_ID, new Date().toISOString())
       .all<AnnouncementRow>();
     const past = (pastRes.results ?? []).filter(
       (r) =>
@@ -1324,14 +1326,14 @@ worker.get("/", async (c) => {
   }
 
   // The worker portal is single-tenant against the default org (no org scope
-  // exists anywhere on the worker side); read that org's notices and keep only
-  // the active + not-expired ones. We filter the is_active flag in JS (not a
-  // SQL boolean literal) so the read path is agnostic to how the DB layer
-  // returns the boolean (Postgres true vs a 0/1 from any compat path).
+  // exists anywhere on the worker side). The database leaves out what is hidden
+  // or expired; the JS filter below stays for the audience and the exact second.
+  // The time is cut to the minute so phones opening together send the same query
+  // and the proxy can go on answering it from its cache.
   const res = await c.var.DB.prepare(
-    "SELECT * FROM announcements WHERE org_id = ? ORDER BY created_at DESC",
+    "SELECT * FROM announcements WHERE org_id = ? AND is_active = TRUE AND (expires_at IS NULL OR expires_at > ?) ORDER BY created_at DESC",
   )
-    .bind(DEFAULT_ORG_ID)
+    .bind(DEFAULT_ORG_ID, new Date(Math.floor(Date.now() / 60_000) * 60_000).toISOString())
     .all<AnnouncementRow>();
   const active = (res.results ?? []).filter(
     (r) =>
@@ -1343,16 +1345,18 @@ worker.get("/", async (c) => {
   // popup gate: the phone re-pops any active notice this worker has NOT acked,
   // OR has acked but was reminded AFTER that ack (remind re-pop). Read
   // dual-keyed (PG folds snake→camel on read).
-  const ackRes = await c.var.DB.prepare(
-    "SELECT announcement_id, acked_at FROM announcement_acks WHERE worker_id = ?",
-  )
-    .bind(workerId)
-    .all<{
-      announcement_id?: string;
-      announcementId?: string;
-      acked_at?: string | null;
-      ackedAt?: string | null;
-    }>();
+  const ackRes = active.length
+    ? await c.var.DB.prepare(
+        `SELECT announcement_id, acked_at FROM announcement_acks WHERE worker_id = ? AND announcement_id IN (${active.map(() => "?").join(",")})`,
+      )
+        .bind(workerId, ...active.map((r) => r.id))
+        .all<{
+          announcement_id?: string;
+          announcementId?: string;
+          acked_at?: string | null;
+          ackedAt?: string | null;
+        }>()
+    : { results: [] };
   const ackedAtById = new Map<string, string | null>();
   for (const a of ackRes.results ?? []) {
     const id = a.announcementId ?? a.announcement_id;

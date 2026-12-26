@@ -40,6 +40,7 @@ import {
 import { subDays } from "date-fns";
 import { ensureSourceRowsColumn, pickSourceRows, withSnapshot } from "./snapshot";
 import type { StaleCopy } from "../../lib/stale-refresh";
+import { onceSelfApply } from "./self-apply";
 
 // Source tables whose MAX(updated_at) feeds the Layer 2 freshness check.
 //
@@ -281,21 +282,17 @@ export const FEED_SNAPSHOT_TABLE = "dashboard_feed_snapshot";
 
 // Runtime self-apply (migrations do not run on deploy), same shape as
 // migration 0217. All TEXT, like accounting_dashboard_snapshot.
-export async function ensureFeedSnapshotTable(db: D1Database): Promise<void> {
-  await db
-    .prepare(
-      `CREATE TABLE IF NOT EXISTS dashboard_feed_snapshot (
-         org_id TEXT NOT NULL,
-         cache_key TEXT NOT NULL DEFAULT '',
-         data TEXT NOT NULL,
-         built_from TEXT NOT NULL,
-         built_at TEXT NOT NULL DEFAULT '',
-         refresh_count INTEGER NOT NULL DEFAULT 0,
-         PRIMARY KEY (org_id, cache_key)
-       )`,
-    )
-    .run();
-}
+export const ensureFeedSnapshotTable = onceSelfApply("dashboard-feed", [
+  `CREATE TABLE IF NOT EXISTS dashboard_feed_snapshot (
+     org_id TEXT NOT NULL,
+     cache_key TEXT NOT NULL DEFAULT '',
+     data TEXT NOT NULL,
+     built_from TEXT NOT NULL,
+     built_at TEXT NOT NULL DEFAULT '',
+     refresh_count INTEGER NOT NULL DEFAULT 0,
+     PRIMARY KEY (org_id, cache_key)
+   )`,
+]);
 
 // Three days covers a weekend. A rebuild that keeps failing is never saved, so
 // past this age the viewer waits for the live result and sees the failure.

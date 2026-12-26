@@ -37,6 +37,7 @@
   "home.photoRequired": "ဓာတ်ပုံ ဦးစွာရိုက်ပါ",
   "home.punchFailed": "ပန်ချ် မမှတ်တမ်းတင်ရပါ — ကွန်ရက်ပြဿနာ။ ထပ်နှိပ်ပါ။",
   "home.punchUnclear": "အဖြေ မရပါ။ ထပ်မနှိပ်မီ သင့်ပန်ချ် ရှိမရှိ အပေါ်တွင် စစ်ပါ။",
+  "home.rangeTooLong": "၉၂ ရက် သို့မဟုတ် ထို့ထက်နည်း ရွေးပါ။",
   "home.lateBy": "နောက်ကျ",
   "home.cameraBlockedHint": "ကင်မရာ မပွင့်ပါသလား? ဖုန်း Settings → Apps → browser → Permissions → Camera တွင် ခွင့်ပြုပြီး ခလုတ်ကို ထပ်နှိပ်ပါ။",
   "home.openingCamera": "ကင်မရာ ဖွင့်နေသည်…",

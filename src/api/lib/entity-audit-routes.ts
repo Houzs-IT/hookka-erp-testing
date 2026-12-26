@@ -28,6 +28,7 @@ import type { Env } from "../worker";
 import { todayYmdMY } from "../../lib/utils";
 import { resolveWorkerToken } from "../routes/worker-auth";
 import { watchWrites, type Tracked, type Watch, type WatchPlan } from "./entity-audit";
+import { attendanceRows } from "./attendance-read";
 
 type Obj = Record<string, unknown>;
 type DB = D1Database;
@@ -192,6 +193,13 @@ export function rowWatch(d: DB, resource: string, table: string, keyCol: string,
 
 // ── attendance (by worker + date) and payroll ────────────────────────────────
 
+/** The has-photo flags under the photo columns' own names, as the journal's own "[photo]" mark. */
+function photoMarks(r: Obj): Obj {
+  if (!("hasclockinphoto" in r)) return r;
+  const { hasclockinphoto, hasclockoutphoto, ...rest } = r;
+  return { ...rest, clockinphoto: hasclockinphoto ? "[photo]" : null, clockoutphoto: hasclockoutphoto ? "[photo]" : null };
+}
+
 export function attendanceWatch(d: DB, workerId: string, dates: string[]): Watch {
   const days = [...new Set(dates.filter((x) => YMD.test(x)))];
   return {
@@ -200,13 +208,13 @@ export function attendanceWatch(d: DB, workerId: string, dates: string[]): Watch
       if (!workerId || !days.length) return [];
       const ph = days.map(() => "?").join(",");
       const [punches, hours, deductions] = await Promise.all([
-        rows(d, `SELECT * FROM attendance_records WHERE employeeId = ? AND date IN (${ph})`, workerId, ...days),
+        attendanceRows<Obj>(d, `WHERE employeeId = ? AND date IN (${ph})`, workerId, ...days),
         rows(d, `SELECT * FROM working_hour_entries WHERE workerId = ? AND date IN (${ph})`, workerId, ...days),
         rows(d, `SELECT * FROM payroll_hour_deductions WHERE workerId = ? AND date IN (${ph})`, workerId, ...days).catch(() => [] as Obj[]),
       ]);
       const out: Tracked[] = [];
       for (const r of punches) {
-        out.push({ key: `att:${str(r.date)}`, group: workerId, label: str(r.date), fields: r, createFields: ["clockIn", "clockOut", "status"] });
+        out.push({ key: `att:${str(r.date)}`, group: workerId, label: str(r.date), fields: photoMarks(r), createFields: ["clockIn", "clockOut", "status"] });
       }
       for (const r of hours) {
         const dept = [str(pick(r, "departmentCode", "department_code")), str(r.category)].filter(Boolean).join("/");
