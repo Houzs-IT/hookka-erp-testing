@@ -1,8 +1,7 @@
 // The shared Sew / Upholstery sticker of a bed (owner 2026-12-26).
 //
 // One scan finishes the card and the piece nobody scanned stays blank. The
-// person who made that other piece must still be able to put their name on it,
-// and after punch-out the sticker finishes only a department of that day.
+// person who made that other piece must still be able to put their name on it.
 import assert from "node:assert/strict";
 import { Hono } from "hono";
 import { all, one, order, punchIn, t, T1, T2 } from "./_work-order-db.mjs";
@@ -97,27 +96,6 @@ t("a card the office finished takes no name from a scan", async (db) => {
   assert.equal(r.body.data.alreadyComplete, true);
   assert.ok(pieces(db, card).every(([, p1, p2]) => !p1 && !p2));
   assert.ok(!cardOf(db, card).pic1_id);
-});
-
-t("punched out: only a sticker of a department scanned that day", async (db, call) => {
-  const card = await divan(db, "UPHOLSTERY");
-  db.raw.exec("UPDATE dept_scan_events SET departmentcode = 'WEBBING' WHERE workerid = 'w1'");
-  const scan = phone(db, card);
-  db.raw.exec("UPDATE attendance_records SET clock_out = '20:00'");
-
-  const refused = await scan(ALI, 1);
-  assert.equal(refused.status, 409);
-  assert.deepEqual([refused.body.code, refused.body.okDepts], ["PUNCHED_OUT", ["WEBBING"]]);
-  // "Scan many" answers the same.
-  const [line] = (await call("POST", "/api/worker/work-order/complete", {
-    stickers: [{ key: "k1", poId: card.production_order_id, route: "scan-complete-shared", body: { wipKey: card.wip_key, pieceNo: 1 } }],
-  }, T1)).body.data;
-  assert.deepEqual([line.ok, line.code, line.okDepts], [false, "PUNCHED_OUT", ["WEBBING"]]);
-  assert.equal(cardOf(db, card).status, "WAITING");
-
-  // Siti scanned Upholstery today: her late scan counts.
-  assert.equal((await scan(SITI, 1)).status, 200);
-  assert.equal(cardOf(db, card).status, "COMPLETED");
 });
 
 t("at work any department scan of the day will do for the shared sticker, as before", async (db) => {

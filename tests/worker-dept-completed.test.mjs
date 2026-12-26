@@ -21,7 +21,11 @@ test("route: worker-authenticated, the scanned-into department first, leaders se
 });
 
 test("Scan screen carries the card; history pages through months; every string in four languages", () => {
-  assert.match(read("src/pages/worker/scan.tsx"), /<h1 className="text-xl font-bold">\{t\("scan\.title"\)\}<\/h1>\n\n\s+\{\/\*[^\n]*\*\/\}\n\s+<DeptCompletedCard \/>/);
+  // On top when Scan opens, under the green card after each Complete, one card
+  // that stays on the page (it reads once).
+  const scan = read("src/pages/worker/scan.tsx");
+  assert.match(scan, /<div className=\{calm && !stockIn\.rack \? "order-first" : result\.kind === "success" \? "" : "hidden"\}>\n\s+<DeptCompletedCard \/>/);
+  assert.equal((scan.match(/<DeptCompletedCard \/>/g) ?? []).length, 1);
   const card = read("src/pages/worker/dept-completed-card.tsx");
   assert.match(card, /\/api\/worker\/dept-completed/);
   assert.match(card, /shiftMonth\(month, -1\)/);

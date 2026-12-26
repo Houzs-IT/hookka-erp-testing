@@ -13,6 +13,7 @@
 import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { CalendarRange, CloudOff, Factory, Gauge, LogIn, Clock, Package, Search, TriangleAlert, UserCheck, Users, type LucideIcon } from "lucide-react";
 import { useNavigate } from "react-router-dom";
+import { useTabHidden } from "../../../dashboards/keep-alive";
 import { useInterval } from "@/lib/scheduler";
 import { usePermissions } from "@/lib/use-permission";
 import { useCachedJson } from "@/lib/cached-fetch";
@@ -267,8 +268,9 @@ function FloorDayView({ day, today }: { day: string; today: string }) {
   // What each department completed that day + its 12-working-day average.
   const completed = useCachedJson<DeptCompletedResponse>(`/api/dashboard/floor-live/completed?from=${day}&to=${day}`, 0);
 
-  // Every 3 minutes, paused while the tab is hidden; a past day is a saved copy.
-  useInterval(() => { refresh(); completed.refresh(); }, pastDay ? null : REFRESH_MS);
+  // Every 3 minutes, paused while the browser tab or this dashboard tab is hidden; a past day is a saved copy.
+  const tabHidden = useTabHidden();
+  useInterval(() => { refresh(); completed.refresh(); }, pastDay || tabHidden ? null : REFRESH_MS);
   const detail = useCompletedDetail();
 
   const layoutAll = useMemo(() => (data?.success ? floorLiveLayout(data, { q, issuesOnly }) : null), [data, q, issuesOnly]);

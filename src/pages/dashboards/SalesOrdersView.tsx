@@ -15,6 +15,7 @@ import {
   ResponsiveContainer,
 } from "recharts";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { SALES_FEED_URL } from "@/lib/dashboard-feed-urls";
 import { useRevalidateOnShow } from "./keep-alive";
 import { FrameCard } from "@/components/ui/frame-card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -98,7 +99,7 @@ function SalesOrdersViewImpl({
   onPeriodChange: (p: Period) => void;
 }) {
   // HK-0212: ask again while the feed answers with its older copy (a DO just dispatched).
-  const { data, loading, error, refresh } = useCachedJson<Feed>("/api/dashboard/prototype", 300, { retryStale: true });
+  const { data, loading, error, refresh } = useCachedJson<Feed>(SALES_FEED_URL, 300, { retryStale: true });
   // A kept-alive tab shown again with nothing good retries, as a remount did.
   useRevalidateOnShow(!data || !!error, refresh);
   const [stateFilter, setStateFilter] = useState<string | null>(null);
@@ -181,17 +182,16 @@ function SalesOrdersViewImpl({
   const fcUnit: "month" | "quarter" | "year" = period.mode === "ytd" ? "year" : quarterOfPeriod(period) ? "quarter" : "month";
   const tFc = useSeriesToggle();
   const { data: fcResp, failure: fcFailure } = useCachedJson<{ data?: { months?: Record<string, { salesSen?: number }> } }>("/api/accounting/forecast");
-  const { data: invResp, loading: invLoading } = useCachedJson<{ data?: { invoiceDate?: string | null; status: string; totalSen?: number | null }[] }>("/api/invoices");
+  const { data: invResp, loading: invLoading } = useCachedJson<{ data?: { month: string; totalSen: number }[] }>("/api/invoices/monthly-totals");
   const forecast = useMemo(() => {
     const curYm = todayYmd.slice(0, 7);
     const keyOf = (ym: string) => (fcUnit === "year" ? ym.slice(0, 4) : fcUnit === "quarter" ? quarterKeyOf(ym) : ym);
     const labelOf = (k: string) => (fcUnit === "year" ? k : fcUnit === "quarter" ? `Q${k.slice(6)} ${k.slice(2, 4)}` : `${monthLabel(k).slice(0, 3)} ${k.slice(2, 4)}`);
     const curKey = keyOf(curYm);
     const actual = new Map<string, number>();
-    for (const i of invResp?.data ?? []) {
-      if (i.status === "CANCELLED" || !i.invoiceDate) continue;
-      const k = keyOf(String(i.invoiceDate).slice(0, 7));
-      actual.set(k, (actual.get(k) ?? 0) + (Number(i.totalSen) || 0));
+    for (const m of invResp?.data ?? []) {
+      const k = keyOf(m.month);
+      actual.set(k, (actual.get(k) ?? 0) + (Number(m.totalSen) || 0));
     }
     const target = new Map<string, number>();
     for (const [ym, m] of Object.entries(fcResp?.data?.months ?? {})) {

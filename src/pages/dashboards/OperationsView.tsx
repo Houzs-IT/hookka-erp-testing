@@ -1,5 +1,6 @@
 import { memo, useMemo, useState } from "react";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { OPERATIONS_FEED_URL } from "@/lib/dashboard-feed-urls";
 import { useRevalidateOnShow } from "./keep-alive";
 import { FrameCard } from "@/components/ui/frame-card";
 import { Card, CardContent } from "@/components/ui/card";
@@ -68,7 +69,7 @@ const SEC_FABRIC = ["fabric"] as const;
 function OperationsViewImpl({
   period, sub, onPeriodChange,
 }: { period: Period; sub: OpsSub; onPeriodChange: (p: Period) => void }) {
-  const { data, loading, error, refresh } = useCachedJson<Feed>("/api/dashboard/prototype", 300, { retryStale: true });
+  const { data, loading, error, refresh } = useCachedJson<Feed>(OPERATIONS_FEED_URL, 300, { retryStale: true });
   // A kept-alive tab shown again with nothing good retries, as a remount did.
   useRevalidateOnShow(!data || !!error, refresh);
 

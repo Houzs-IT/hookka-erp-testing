@@ -30,7 +30,7 @@ import type { JobCardEventInput } from "./job-card-events";
 import { buildJobCardEventStatement } from "./job-card-events";
 import { memoizeSelfApply, runSelfApply } from "./self-apply";
 
-const MAX_ATTEMPTS = 10;
+export const MAX_ATTEMPTS = 10;
 const DLQ_DDL = [
   // Same columns as migrations-postgres/0080; every writer sends attempted_at.
   `CREATE TABLE IF NOT EXISTS audit_dlq (id TEXT PRIMARY KEY, original_payload TEXT NOT NULL, error_message TEXT NOT NULL DEFAULT '', error_kind TEXT NOT NULL DEFAULT 'unknown', attempted_at TEXT NOT NULL, replayed_at TEXT)`,

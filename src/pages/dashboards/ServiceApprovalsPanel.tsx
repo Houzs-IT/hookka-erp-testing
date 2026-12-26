@@ -1,6 +1,7 @@
 import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { memo, useState } from "react";
-import { useCachedJson, invalidateCache } from "@/lib/cached-fetch";
+import { useCachedJson, invalidateCache, invalidateCachePrefix } from "@/lib/cached-fetch";
+import { DASHBOARD_FEED_URL } from "@/lib/dashboard-feed-urls";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -83,7 +84,7 @@ function ServiceApprovalsPanelImpl({
       setRejecting(null);
       setReason("");
       invalidateCache(URL);
-      invalidateCache("/api/dashboard/prototype");
+      invalidateCachePrefix(DASHBOARD_FEED_URL);
       refresh();
       onChanged?.();
     } catch (e) {

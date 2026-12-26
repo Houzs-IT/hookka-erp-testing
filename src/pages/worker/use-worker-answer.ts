@@ -1,0 +1,76 @@
+import { useCallback, useEffect, useState } from "react";
+import { workerFetch } from "@/layouts/WorkerLayout";
+import { dropWorkerCopy, saveWorkerCopy, signedInWorker, workerCopy } from "@/lib/worker-copies";
+import { LostAnswer, whyLost } from "./lost";
+import type { Lost } from "./scan-types";
+
+/** `gone`: this worker may not see it, or it is not there. */
+type Why = { gone?: boolean; refused?: string; lost?: Lost };
+type State<T> = Why & { path: string; data: T | null; failed: boolean };
+type Got<T> = Why & { data: T | null; answer?: unknown };
+
+const TRY_AGAIN_MS = 3_000;
+
+async function ask<T>(path: string, read: (answer: unknown) => T | null): Promise<Got<T>> {
+  try {
+    const res = await workerFetch(path);
+    if (res.status >= 500) throw new LostAnswer(res.status);
+    const answer: unknown = await res.json();
+    return {
+      data: res.ok ? read(answer) : null,
+      answer,
+      gone: res.status === 403 || res.status === 404,
+      refused: (answer as { error?: unknown } | null)?.error?.toString(),
+    };
+  } catch (e) {
+    return { data: null, lost: whyLost(e) };
+  }
+}
+
+/**
+ * The figures of a worker page: what this phone showed last time at once, then the server's answer.
+ * `read` returns null for an answer the page cannot draw; the copy goes through the same check, since an older
+ * release may have saved it. Define `read` outside the component. A read that got no answer is tried once more
+ * by itself, and again when the internet is back. Until then the copy stays on the screen and the frame says
+ * that something could not be loaded; with no copy the page shows `lost` (WorkerNotLoaded).
+ */
+export function useWorkerAnswer<T>(path: string, read: (answer: unknown) => T | null) {
+  const opened = (): State<T> => ({ path, data: read(workerCopy(path)), failed: false });
+  const [state, setState] = useState(opened);
+  const [turn, setTurn] = useState(0);
+  // Another month or another range.
+  if (state.path !== path) setState(opened());
+
+  useEffect(() => {
+    let left = false;
+    const worker = signedInWorker();
+    void (async () => {
+      let got = await ask(path, read);
+      if (got.lost && !left) {
+        // eslint-disable-next-line no-restricted-syntax -- one wait inside an async read; a page that was left stops after it
+        await new Promise((r) => setTimeout(r, TRY_AGAIN_MS));
+        if (!left) got = await ask(path, read);
+      }
+      const { data, gone, refused, lost } = got;
+      if (data !== null) saveWorkerCopy(worker, path, got.answer);
+      else if (gone) dropWorkerCopy(path);
+      if (left) return;
+      setState((s) => ({ path, data: data ?? (gone ? null : s.data), failed: data === null, gone, refused, lost }));
+    })();
+    return () => {
+      left = true;
+    };
+  }, [path, turn, read]);
+
+  const again = useCallback(() => {
+    setState((s) => ({ ...s, failed: false }));
+    setTurn((n) => n + 1);
+  }, []);
+  const { data, failed, gone, refused, lost } = state;
+  useEffect(() => {
+    if (!failed) return;
+    window.addEventListener("online", again);
+    return () => window.removeEventListener("online", again);
+  }, [failed, again]);
+  return { data, loading: data === null && !failed, failed, gone, refused, lost, again };
+}

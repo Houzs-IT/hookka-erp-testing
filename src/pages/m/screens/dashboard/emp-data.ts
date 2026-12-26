@@ -3,11 +3,12 @@
 // (a client permission is missing, or the server answered 401 / 403) - never empty, never a quiet zero.
 import { useEffect, useMemo, useState } from "react";
 import { cachedFetchJsonResult, useCachedJson } from "@/lib/cached-fetch";
+import { useShownAgainTick } from "@/lib/shown-again";
 import { useLabourCost } from "../../../dashboards/use-labour-cost";
 import { shiftMonth, ymd } from "../../../dashboards/dashboard-shared-lib";
 import { slotStatus, sectionStatus, type Avail, type Status } from "./ops-lib";
 import { labourStateOf, type EmpSlice, type LabourState } from "./emp-lib";
-import { HOME_FEED_URL } from "./types";
+import { PEOPLE_FEED_URL } from "@/lib/dashboard-feed-urls";
 import { usePermissions } from "@/lib/use-permission";
 import { attendanceUrl, punchRows, type AttRow } from "../employees/attendance-model";
 import { rowsOf } from "../employees/time-adjustments-model";
@@ -36,26 +37,32 @@ const EMPTY = new Map<string, { total: number }>();
 function useDailyRevenue(months: readonly string[], enabled: boolean) {
   const key = enabled ? months.join(",") : "";
   const [st, setSt] = useState<{ key: string; status: Status; byDay: Map<string, { total: number }> } | null>(null);
+  const shownAgain = useShownAgainTick(key);
   useEffect(() => {
     if (!key) return;
     let live = true;
     void Promise.all(key.split(",").map((ym) => cachedFetchJsonResult<SplitLite>(`/api/dashboard/overview/revenue-split?period=${ym}`))).then((rs) => {
       if (!live) return;
       const bad = rs.find((r) => !r.ok);
-      if (bad && !bad.ok) { setSt({ key, status: bad.status === 401 || bad.status === 403 ? "denied" : "error", byDay: EMPTY }); return; }
+      if (bad && !bad.ok) {
+        const next = { key, status: (bad.status === 401 || bad.status === 403 ? "denied" : "error") as Status, byDay: EMPTY };
+        // A read made again behind good figures (tab shown again) leaves them on screen when it fails.
+        setSt((prev) => (prev?.key === key && prev.status === "ready" && next.status === "error" ? prev : next));
+        return;
+      }
       const byDay = new Map<string, { total: number }>();
       for (const r of rs) if (r.ok) for (const b of r.data?.revenue ?? []) byDay.set(b.bucket, { total: b.production?.total ?? 0 });
       setSt({ key, status: "ready", byDay });
     });
     return () => { live = false; };
-  }, [key]);
+  }, [key, shownAgain]);
   const cur = st && st.key === key ? st : null;
   return { status: (cur?.status ?? "loading") as Status, byDay: cur?.byDay ?? EMPTY };
 }
 
 export function useEmpFeed(access: EmpAccess) {
   const on = access.view;
-  const feed = useCachedJson<EmpFeed>(on ? HOME_FEED_URL : null, 300, { retryStale: true });
+  const feed = useCachedJson<EmpFeed>(on ? PEOPLE_FEED_URL : null, 300, { retryStale: true });
   const feedStatus = slotStatus(feed as Slot, on);
   const section = sectionStatus(feedStatus, feed.data?.employee, feed.data?.availability?.employee);
   return {
@@ -105,16 +112,18 @@ const monthsOfRange = (from: string, to: string): string[] => {
 function useSalaryRates(months: readonly string[], enabled: boolean) {
   const key = enabled ? months.join(",") : "";
   const [st, setSt] = useState<{ key: string; ok: boolean; status: number } | null>(null);
+  const shownAgain = useShownAgainTick(key);
   useEffect(() => {
     if (!key) return;
     let live = true;
     void Promise.all(key.split(",").map((ym) => cachedFetchJsonResult<unknown>(`/api/workers/salary/effective?period=${ym}`))).then((rs) => {
       if (!live) return;
       const bad = rs.find((r) => !r.ok);
-      setSt({ key, ok: !bad, status: bad && !bad.ok ? bad.status : 0 });
+      const next = { key, ok: !bad, status: bad && !bad.ok ? bad.status : 0 };
+      setSt((prev) => (bad && prev?.key === key && prev.ok && next.status !== 401 && next.status !== 403 ? prev : next));
     });
     return () => { live = false; };
-  }, [key]);
+  }, [key, shownAgain]);
   const cur = st && st.key === key ? st : null;
   return { ready: !!cur?.ok, failStatus: cur && !cur.ok ? (cur.status || 500) : 0 };
 }

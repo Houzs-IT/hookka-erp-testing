@@ -107,8 +107,11 @@ function rowToNotification(r: NotificationRow) {
   };
 }
 
+/** The most a request without a usable `limit` gets; only an explicit `limit=all` reads everything. */
+export const UNPAGED_MAX = 500;
+
 // GET /api/notifications?type=...&isRead=true&limit=50|all
-// No `limit` = every row, as tabs opened before the paging expect.
+// No `limit` = a plain array of the newest rows, as tabs opened before the paging expect.
 app.get("/", async (c) => {
   const type = c.req.query("type");
   const isRead = c.req.query("isRead");
@@ -132,7 +135,8 @@ app.get("/", async (c) => {
     where.join(" AND "),
   );
   const asked = c.req.query("limit");
-  const limit = Math.floor(Number(asked) || 0);
+  const n = Math.floor(Number(asked) || 0);
+  const limit = asked === "all" ? 0 : n > 0 ? n : UNPAGED_MAX;
   // Any `limit` = a current screen, which re-reads right after a mark-read: not from the 60 s read cache.
   const current = asked !== undefined;
   if (current) await selfApplyForRead("notifications", () => ensureInboxIndex(c.var.DB));

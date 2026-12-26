@@ -37,6 +37,19 @@ export function createHitGate(startedAt: number) {
   };
 }
 
+type Seen = { rawValue?: string; boundingBox?: { x: number; y: number; width: number; height: number } };
+
+/** Several stickers in the picture: the one the phone points at. */
+export function nearestToCentre(codes: readonly Seen[], width: number, height: number): string {
+  let best = { value: "", off: Infinity };
+  for (const { rawValue, boundingBox: b } of codes) {
+    if (!rawValue) continue;
+    const off = b ? Math.hypot(b.x + b.width / 2 - width / 2, b.y + b.height / 2 - height / 2) : 0;
+    if (off < best.off) best = { value: rawValue, off };
+  }
+  return best.value;
+}
+
 /** A lazy import that may fail on weak WiFi: one try at a time, a short pause after a failure. */
 export function retryingLoad(load: () => Promise<void>, pauseMs = 1500, clock: () => number = Date.now) {
   let running: Promise<void> | null = null;
