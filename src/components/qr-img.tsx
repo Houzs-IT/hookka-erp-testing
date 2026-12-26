@@ -11,7 +11,8 @@
 // commodity laptop). Generating all of them on mount freezes the main thread
 // for seconds. We only kick off generation when a tile approaches the viewport
 // (rootMargin 400px so scroll feels instant) and unobserve after — identical
-// inputs still reuse the memoised data URL from qrcode.toDataURL's own cache.
+// inputs reuse the memoised data URL in qr-utils' qrDataUrlCache (qrcode's own
+// toDataURL does NOT memoise; the cache was added 2026-12-26 for batch prints).
 // ---------------------------------------------------------------------------
 import { useEffect, useRef, useState, memo } from "react";
 import { getQRCodeDataURL, qrBitmapPx } from "@/lib/qr-utils";
