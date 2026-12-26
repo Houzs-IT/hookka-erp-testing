@@ -57,7 +57,7 @@ const sofaSets = (orgFilter: string, ownOrders = "") => `
            CASE WHEN SUM(CASE WHEN ${DONE} THEN 1 ELSE 0 END) = COUNT(*) THEN 1 ELSE 0 END AS all_done
       FROM job_cards jc
      WHERE jc.departmentCode IS NOT NULL${ownOrders && `
-       AND jc.productionOrderId IN (${ownOrders})`}
+       AND jc.productionOrderId IN (SELECT id FROM ${ownOrders})`}
      GROUP BY jc.productionOrderId, jc.departmentCode
   ),
   sofa_sets AS (

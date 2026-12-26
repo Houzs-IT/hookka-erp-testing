@@ -155,7 +155,7 @@ const doneCtes = (ownOrders: string) => `
                      THEN MAX(completedDate) END AS done_at
            FROM job_cards
           WHERE departmentCode IS NOT NULL${ownOrders && `
-            AND productionOrderId IN (${ownOrders})`}
+            AND productionOrderId IN (SELECT id FROM ${ownOrders})`}
           GROUP BY productionOrderId, departmentCode
        ),
        -- ONE RULE FOR EVERY DEPARTMENT: a COMBINED card covers its sibling
@@ -185,7 +185,7 @@ const doneCtes = (ownOrders: string) => `
            JOIN production_orders cpo ON cpo.id = cj.productionOrderId
           WHERE cj.departmentCode IS NOT NULL
             AND COALESCE(cpo.salesOrderId, cpo.consignmentOrderId) IS NOT NULL${ownOrders && `
-            AND cpo.id IN (${ownOrders})`}
+            AND cpo.id IN (SELECT id FROM ${ownOrders})`}
           GROUP BY COALESCE(cpo.salesOrderId, cpo.consignmentOrderId), cpo.itemCategory, cj.departmentCode
        ),
        dept_done AS (
@@ -197,7 +197,7 @@ const doneCtes = (ownOrders: string) => `
                              AND od.category = spo.itemCategory
           WHERE od.done_at IS NOT NULL
             AND spo.status <> 'CANCELLED'${ownOrders && `
-            AND spo.id IN (${ownOrders})`}
+            AND spo.id IN (SELECT id FROM ${ownOrders})`}
             AND NOT EXISTS (SELECT 1 FROM job_cards sj
                              WHERE sj.productionOrderId = spo.id AND sj.departmentCode = od.dept)
        )`;
@@ -219,7 +219,7 @@ export const ORDERS_SINCE_CTE = `
                     JOIN production_orders rp ON rp.id = rj.productionOrderId
                    WHERE rj.completedDate >= ?)
        )`;
-export const ORDERS_SINCE = "SELECT id FROM orders_since";
+export const ORDERS_SINCE = "orders_since";
 /** DEPT_DONE_CTES for the days since `?` only, without reading every job card ever
  *  made. That day is bound first; the caller still filters done_at. */
 export const DEPT_DONE_SINCE_CTES = `${ORDERS_SINCE_CTE},${doneCtes(ORDERS_SINCE)}`;
