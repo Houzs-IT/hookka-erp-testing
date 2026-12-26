@@ -32,8 +32,9 @@ test("/overview-trend serves its last copy and refreshes it in the background", 
   const route = slice(api, 'app.get("/overview-trend"', "\n});\n");
   assert.match(route, /const \{ withSnapshot \} = await import\("\.\.\/lib\/snapshot"\);/);
   // The table exists before withSnapshot reads it — the dashboard snapshot's shape.
-  assert.match(route, /CREATE TABLE IF NOT EXISTS accounting_overview_snapshot \(\n\s+org_id TEXT NOT NULL,\n\s+cache_key TEXT NOT NULL DEFAULT '',\n\s+data TEXT NOT NULL,\n\s+built_from TEXT NOT NULL,\n\s+built_at TEXT NOT NULL DEFAULT '',\n\s+refresh_count INTEGER NOT NULL DEFAULT 0,\n\s+PRIMARY KEY \(org_id, cache_key\)/);
-  assert.ok(route.indexOf("CREATE TABLE IF NOT EXISTS accounting_overview_snapshot") < route.indexOf("await withSnapshot("), "created before it is read");
+  assert.match(api, /CREATE TABLE IF NOT EXISTS accounting_overview_snapshot \(\n\s+org_id TEXT NOT NULL,\n\s+cache_key TEXT NOT NULL DEFAULT '',\n\s+data TEXT NOT NULL,\n\s+built_from TEXT NOT NULL,\n\s+built_at TEXT NOT NULL DEFAULT '',\n\s+refresh_count INTEGER NOT NULL DEFAULT 0,\n\s+PRIMARY KEY \(org_id, cache_key\)/);
+  const made = route.indexOf("await ensureOverviewSnapshotTable(db);");
+  assert.ok(made >= 0 && made < route.indexOf("await withSnapshot("), "created before it is read");
   assert.match(route, /\{ tableName: "accounting_overview_snapshot", sourceTables: \[\.\.\.PNL_REPLAY_SOURCE_TABLES, "sales_orders"\] \}/);
   assert.match(route, /\(\) => computeOverviewTrend\(db, snapOrgId, runYm, months\),/);
   // The range and the running month are in the key: a new month is a new window.

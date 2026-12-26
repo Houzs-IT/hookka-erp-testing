@@ -42,14 +42,15 @@ test("the 8s slow-load watchdog exists and offers Retry in the worker's words", 
 test("home, pay and history show the watchdog instead of a bare loading line", () => {
   for (const [p, retry] of [
     ["src/pages/worker/index.tsx", "refreshToday"],
-    ["src/pages/worker/pay.tsx", "loadPay"],
-    ["src/pages/worker/history.tsx", "setRetryKey"],
+    ["src/pages/worker/pay.tsx", "onRetry={again}"],
+    ["src/pages/worker/history.tsx", "onRetry={again}"],
   ]) {
     const s = read(p);
     assert.ok(s.includes("WorkerSlowLoad"), `${p} uses the watchdog`);
     assert.ok(s.includes(retry), `${p} retries via ${retry}`);
   }
-  assert.match(read("src/pages/worker/history.tsx"), /\[period, retryKey\]/);
+  // `again` asks once more (tests/worker-saved-copies.test.mjs), and another month asks by itself.
+  assert.match(read("src/pages/worker/use-worker-answer.ts"), /\[path, turn, read\]/);
 });
 
 test("the bare pages.dev host folds onto the custom domain (stickers resolve on one host)", () => {

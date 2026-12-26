@@ -26,7 +26,7 @@ import { MenuButton } from "../../components/MenuButton";
 import { useStickyBelowHeader } from "../../lib/header-geometry";
 import { fmtShort } from "../../lib/do-mobile";
 import { useResponsiveLayout } from "../../lib/responsive-layout";
-import { useNotificationFeed } from "../../lib/use-notification-feed";
+import { useUnreadNotificationCount } from "../../lib/use-unread-count";
 import { visibleModuleGroups, withRoleGates } from "../../nav";
 import { M } from "../../theme";
 import {
@@ -96,7 +96,7 @@ function QuickTools({ unread, onSearch, onBell }: { unread: number; onSearch: ()
 
 function HomeTop({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
-  const { unread } = useNotificationFeed();
+  const unread = useUnreadNotificationCount();
   const phone = useResponsiveLayout().mode === "phone";
   const [searchOpen, setSearchOpen] = useState(false);
   const first = (getCurrentUser()?.displayName || "there").split(" ")[0];

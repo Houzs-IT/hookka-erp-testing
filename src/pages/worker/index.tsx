@@ -14,7 +14,7 @@
 // /today powers the fast top section; /history powers the bottom
 // dashboard and refetches whenever the range changes.
 // ============================================================
-import { WorkerSlowLoad } from "@/components/worker/slow-load";
+import { WorkerNotLoaded, WorkerSlowLoad } from "@/components/worker/slow-load";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { useT, useWorkerLang, workerError } from "@/lib/worker-i18n";
 import { workerFetch, WORKER_ME_KEY } from "@/layouts/WorkerLayout";
+import { onlyOfToday, saveWorkerCopy, signedInWorker, workerCopy } from "@/lib/worker-copies";
 import {
   AnnouncementMedia,
   type Announcement,
@@ -42,7 +43,10 @@ import { DeptDayCard, type DeptDay } from "./dept-day-card";
 import { OutsourceTaskTile } from "./outsource-task-tile";
 import { fmtHours } from "./hours-model";
 import { ask, isLastAsked, replyOrder, takeUnlessOlder } from "./reply-order";
+import { whyLost } from "./lost";
+import type { Lost } from "./scan-types";
 import { deptLabel } from "@/lib/status-labels";
+import { todayYmdMY } from "@/lib/utils";
 
 // workerFetch handles auth + 401 redirect, but we still want runtime-typed
 // JSON parsing on top — cast through a passthrough envelope schema.
@@ -247,32 +251,26 @@ async function getPunchLocation(
 // We don't keep a per-worker read table server-side; the unread dot is purely
 // a phone-local memory of which announcement ids this device has opened.
 // ---------------------------------------------------------------------------
-// Worker-portal READ caches (perf 2026-06-30). The home tab used to show a
-// blank "Loading…" + full refetch on every visit; on weak factory wifi that's
-// the laggy feel the owner reported. These cache ONLY the read/display data
-// (/today, /announcements) for instant paint, then revalidate in the
-// background. CRITICAL: punch / scan / selfie upload are POSTs that NEVER go
-// through this — and the punch handler already calls refreshToday() right after
-// a successful punch, which overwrites BOTH state and this cache, so a worker
-// always sees their own fresh punch, never a stale "not clocked in".
-const TODAY_CACHE_KEY = "hookka.worker.todayCache";
-const ANN_CACHE_KEY = "hookka.worker.annCache";
-function readCache<T>(key: string): T | null {
-  try {
-    const raw = localStorage.getItem(key);
-    if (raw) return JSON.parse(raw) as T;
-  } catch {
-    /* ignore corrupt/unavailable storage */
-  }
-  return null;
-}
-function writeCache(key: string, val: unknown): void {
-  try {
-    localStorage.setItem(key, JSON.stringify(val));
-  } catch {
-    /* ignore quota / private-mode */
-  }
-}
+// The home page opens with what it showed last time (src/lib/worker-copies.ts), then
+// asks the server. A punch is a POST and never goes through this; right after it
+// refreshToday() replaces both the screen and the copy, so a worker always sees their
+// own fresh punch.
+const TODAY_COPY = "today";
+const ANN_COPY = "announcements";
+const MONTH_COPY = "home-month";
+const todayCopy = (): TodayData | null => {
+  const d = workerCopy(TODAY_COPY) as TodayData | null;
+  return d?.worker ? onlyOfToday(d, todayYmdMY()) : null;
+};
+const announcementsCopy = () => {
+  const list = workerCopy(ANN_COPY);
+  return Array.isArray(list) ? (list as Announcement[]) : [];
+};
+/** The figures from the 1st, as they were when this phone last opened the page. */
+const monthCopy = (from: string) => {
+  const h = workerCopy(MONTH_COPY) as HistoryData | null;
+  return h?.range?.from === from && h.totals && Array.isArray(h.completed) ? h : null;
+};
 
 const SEEN_ANN_KEY = "hookka.worker.seenAnnouncements";
 function readSeenAnnouncements(): Set<string> {
@@ -488,12 +486,9 @@ export default function WorkerHomePage() {
   // Seed from cache for instant paint; only show the full-page spinner when we
   // have nothing cached yet. refreshToday() (on mount + after every punch)
   // revalidates and rewrites the cache.
-  const [data, setData] = useState<TodayData | null>(() =>
-    readCache<TodayData>(TODAY_CACHE_KEY),
-  );
-  const [loading, setLoading] = useState(
-    () => readCache<TodayData>(TODAY_CACHE_KEY) === null,
-  );
+  const [data, setData] = useState(todayCopy);
+  const [loading, setLoading] = useState(data === null);
+  const [lost, setLost] = useState<Lost | undefined>(undefined);
   const [clocking, setClocking] = useState(false);
   // Inline punch feedback (e.g. "take a photo first"). Cleared on next attempt.
   const [clockErr, setClockErr] = useState<string | null>(null);
@@ -508,14 +503,14 @@ export default function WorkerHomePage() {
     return ymd(new Date(n.getFullYear(), n.getMonth(), 1));
   });
   const [to, setTo] = useState<string>(() => ymd(new Date()));
-  const [hist, setHist] = useState<HistoryData | null>(null);
+  const [thisMonth] = useState({ from, to });
+  const [hist, setHist] = useState(() => monthCopy(from));
+  const [rangeTooLong, setRangeTooLong] = useState(false);
   // Tap-to-expand share roster on Completed Products.
   const [openShare, setOpenShare] = useState<string | null>(null);
 
   // ---- Announcements (Feature A) ----
-  const [announcements, setAnnouncements] = useState<Announcement[]>(
-    () => readCache<Announcement[]>(ANN_CACHE_KEY) ?? [],
-  );
+  const [announcements, setAnnouncements] = useState(announcementsCopy);
   // Per-announcement collapse (owner 2026-06-26: long announcements eat the
   // screen — tap the header to fold/unfold, same as the Standard Times card).
   // Holds the COLLAPSED ids; default is expanded (id absent → open).
@@ -552,16 +547,18 @@ export default function WorkerHomePage() {
   const historyOrder = useRef(replyOrder());
   const refreshToday = useCallback(async () => {
     const n = ask(todayOrder.current);
+    const worker = signedInWorker();
     try {
       const res = await workerFetch("/api/worker/today");
       const raw = await res.json();
       const j = TodayEnvelope.parse(raw);
       if (j.success && takeUnlessOlder(todayOrder.current, n)) {
         setData(j.data as TodayData);
-        writeCache(TODAY_CACHE_KEY, j.data);
+        saveWorkerCopy(worker, TODAY_COPY, j.data);
       }
-    } catch {
-      /* keep what is there; the frame says it could not be loaded */
+    } catch (e) {
+      // What is there stays; the frame says it could not be loaded.
+      setLost(whyLost(e));
     } finally {
       setLoading(false);
     }
@@ -572,6 +569,7 @@ export default function WorkerHomePage() {
   // Worst case: the Performance dashboard just doesn't render.
   const refreshHistory = useCallback(async (f: string, tto: string) => {
     const n = ask(historyOrder.current);
+    const worker = signedInWorker();
     try {
       const res = await workerFetch(
         `/api/worker/history?from=${encodeURIComponent(f)}&to=${encodeURIComponent(tto)}`,
@@ -579,11 +577,21 @@ export default function WorkerHomePage() {
       const raw = await res.json();
       const j = HistoryEnvelope.parse(raw);
       // Another range was chosen meanwhile: this answer is not for what is shown.
-      if (j.success && isLastAsked(historyOrder.current, n)) setHist(j.data as HistoryData);
+      if (isLastAsked(historyOrder.current, n)) {
+        if (j.success) {
+          setHist(j.data as HistoryData);
+          if (f === thisMonth.from && tto === thisMonth.to) saveWorkerCopy(worker, MONTH_COPY, j.data);
+        }
+        const tooLong = (j as { code?: unknown }).code === "RANGE_TOO_LONG";
+        setRangeTooLong(tooLong);
+        // Refused: the figures on screen belong to another range.
+        if (tooLong) setHist(null);
+      }
     } catch {
       /* leave hist as-is */
+      if (isLastAsked(historyOrder.current, n)) setRangeTooLong(false);
     }
-  }, []);
+  }, [thisMonth]);
 
   // Active announcements — best-effort; a failure just leaves the banner empty
   // and never strands the page (same posture as /history).
@@ -605,6 +613,7 @@ export default function WorkerHomePage() {
   //     legitimate re-pop (office "Remind") is decided in the popup gate by
   //     comparing each notice's server `remindedAt` against the local ack time.
   const refreshAnnouncements = useCallback(async () => {
+    const worker = signedInWorker();
     try {
       const res = await workerFetch("/api/worker/announcements");
       const raw = await res.json();
@@ -612,7 +621,7 @@ export default function WorkerHomePage() {
       if (j.success && Array.isArray(j.data)) {
         const list = j.data as Announcement[];
         setAnnouncements(list);
-        writeCache(ANN_CACHE_KEY, list);
+        saveWorkerCopy(worker, ANN_COPY, list);
         const serverAcked = (j as { ackedIds?: unknown }).ackedIds;
         if (Array.isArray(serverAcked)) {
           const serverIds = serverAcked.filter(
@@ -664,6 +673,19 @@ export default function WorkerHomePage() {
     refreshAnnouncements();
     void refreshQcDue();
   }, [refreshToday, refreshAnnouncements, refreshQcDue]);
+
+  // Back in the wifi, or the phone is opened again: today's punch and pieces come by themselves.
+  useEffect(() => {
+    const back = () => {
+      if (!document.hidden) void refreshToday();
+    };
+    window.addEventListener("online", back);
+    document.addEventListener("visibilitychange", back);
+    return () => {
+      window.removeEventListener("online", back);
+      document.removeEventListener("visibilitychange", back);
+    };
+  }, [refreshToday]);
 
   // Feature B — proactively request location ONCE on app open. This prompts a
   // worker who hasn't decided yet (so their punch stamps "At factory"); a
@@ -857,9 +879,7 @@ export default function WorkerHomePage() {
     return <WorkerSlowLoad loading onRetry={() => { void refreshToday(); }} t={t} />;
   }
   if (!data) {
-    return (
-      <div className="pt-8 text-center text-[#9A3A2D]">{t("common.error")}</div>
-    );
+    return <WorkerNotLoaded lost={lost} onRetry={() => { setLoading(true); void refreshToday(); }} t={t} />;
   }
 
   const displayName = cachedName || data.worker.name;
@@ -1373,6 +1393,12 @@ export default function WorkerHomePage() {
           <Chip onClick={() => setPreset("lastMonth")}>{t("pay.lastMonth")}</Chip>
         </div>
       </div>
+
+      {rangeTooLong && (
+        <p role="alert" className="text-sm font-medium text-[#9A3A2D] text-center">
+          {t("home.rangeTooLong")}
+        </p>
+      )}
 
       {/* KPI row */}
       {hist && (

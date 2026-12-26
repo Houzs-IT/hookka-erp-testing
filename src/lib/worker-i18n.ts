@@ -189,6 +189,9 @@ const dict: Dict = {
   'home.punchUnclear': {
     en: 'No answer. Check above whether your punch is there before you tap again.',
   },
+  'home.rangeTooLong': {
+    en: 'Choose 92 days or less.',
+  },
   'home.lateBy': {
     en: 'Late',
   },
@@ -249,23 +252,16 @@ const dict: Dict = {
   'scan.batchAlready': {
     en: 'Already in the list',
   },
-  'scan.batchSingleOnly': {
-    en: 'Scan this one by itself (One at a time)',
-  },
+  'scan.batchSingleOnly': { en: 'Scan this one by itself: tap One at a time.' },
   'scan.batchSaving': {
     en: 'Saving…',
   },
   'scan.batchResult': {
     en: 'Saved: {ok} · Not saved: {no}',
   },
-  'scan.batchNotSent': {
-    en: 'Saved on this phone - sending when the line is back',
-  },
+  'scan.batchNotSent': { en: 'Saved on this phone. Waiting for the internet.' },
   'scan.batchClear': {
     en: 'Clear list',
-  },
-  'scan.takePhoto': {
-    en: 'Take photo',
   },
   'scan.uploadPhoto': {
     en: 'Upload photo',
@@ -300,12 +296,8 @@ const dict: Dict = {
   'scan.cancel': {
     en: 'Cancel',
   },
-  'scan.cameraFail': {
-    en: 'Cannot access camera. Use Upload photos instead, or reload over HTTPS.',
-  },
-  'scan.cameraDenied': {
-    en: 'Camera permission is blocked. Tap the lock icon next to the web address, allow Camera, then try again — or use Take photo / Upload photo below.',
-  },
+  'scan.cameraFail': { en: 'Close other apps that use the camera. Or take a photo, or type the number.' },
+  'scan.cameraDenied': { en: 'Tap the lock next to the web address, allow Camera, then tap Try again. Or take a photo, or type the number.' },
   'scan.deptScanOk': {
     en: 'Now working in',
   },
@@ -334,7 +326,7 @@ const dict: Dict = {
     en: 'None, I did it alone',
   },
   'scan.deptScanHint': {
-    en: 'Your hours count here from now. Scan again when you switch line or department; punching out ends it.',
+    en: 'Your hours count here from now. When you move to another line or department, scan the QR there. Clocking out ends it.',
   },
   'dept.todayTitle': {
     en: "Today's departments",
@@ -355,7 +347,7 @@ const dict: Dict = {
     en: 'Today so far',
   },
   'dept.liveNote': {
-    en: 'Your hours are saved by department when you punch out.',
+    en: 'Your hours are saved by department when you clock out.',
   },
   // Department completed today — Scan screen (owner 2026-11-12).
   'deptDone.title': {
@@ -418,28 +410,13 @@ const dict: Dict = {
   'dept.scanHint': {
     en: 'Scan the department QR when you start work there.',
   },
-  'scan.deptNeedPunchIn': {
-    en: 'Please punch in first, then scan the department code.',
-  },
-  'scan.needDeptScan': {
-    en: 'Scan the QR of your department first, then scan this sticker again.',
-  },
+  'scan.deptNeedPunchIn': { en: 'A department QR counts only after you clock in. Job card stickers can be scanned without clocking in.' },
+  'scan.needDeptScan': { en: 'Scan the QR on the wall of the department you are working in, then scan this sticker again.' },
   // After punch-out the cards of the day's departments can still be completed.
-  'scan.punchedOutDepts': {
-    en: 'You have punched out. You can still complete cards of {depts}. For another department, ask the office.',
-  },
-  'scan.punchedOutNoDept': {
-    en: 'You have punched out and no department was scanned today. Ask the office to complete this card.',
-  },
-  'scan.notIssuedToYou': {
-    en: 'This item was not issued to you. Ask the office to issue it first.',
-  },
-  'scan.issuedToOther': {
-    en: 'This item is issued to another worker.',
-  },
-  'scan.stepFromStock': {
-    en: 'This step was filled from stock. There is nothing to scan here. Go on with the next step.',
-  },
+  'scan.notClockedIn': { en: 'You have not clocked in today. Working now? Clock in on Home.' },
+  'scan.notIssuedToYou': { en: 'Ask the office to issue it to you first. Then scan it again.' },
+  'scan.issuedToOther': { en: 'Give it to that worker, or ask the office.' },
+  'scan.stepFromStock': { en: 'This piece came from stock. It is already made. Go on with the next one.' },
   'scan.nothingToScan': {
     en: 'Nothing to scan here',
   },
@@ -455,18 +432,12 @@ const dict: Dict = {
   'scan.batchDone': {
     en: 'All {n} photos scanned',
   },
-  'scan.decoding': {
-    en: 'Reading QR…',
-  },
-  'scan.decodeFail': {
-    en: 'No QR code found in the image. Try again or use manual entry.',
-  },
-  'scan.pickOneWip': {
-    en: 'This PO has multiple pieces — pick one',
-  },
+  'scan.decoding': { en: 'Reading the photo…' },
+  'scan.decodeFail': { en: 'Take it again: closer, straight and in good light. Or type the number.' },
+  'scan.pickOneWip': { en: 'This order has more than one piece. Tap the one you made.' },
   // Pill on the lookup card when the sticker says which piece it is. Only where
   // every piece is scanned by itself (Packing, outsource work); everywhere else
-  // one scan finishes the row and the pill says so (scan-words.ts).
+  // one scan finishes the row and the card says so (scan-notices.ts).
   'scan.pieceOf': {
     en: 'Piece {i} of {n}',
   },
@@ -474,24 +445,16 @@ const dict: Dict = {
     en: '{n} pieces · one scan finishes all',
   },
   // The second sticker of a row this worker has already finished.
-  'scan.rowDone': {
-    en: 'Already complete. Your one scan finished all {n} pieces. No need to scan again.',
-  },
+  'scan.rowDone': { en: 'Your one scan finished all {n} pieces. No need to scan the others.' },
   // Shown when the current worker already occupies pic1 or pic2 on the
   // scanned job card — stops them from tapping Complete twice on the
   // same piece.
-  'scan.alreadyDone': {
-    en: 'You already scanned this — it is already done.',
-  },
+  'scan.alreadyDone': { en: 'You scanned it before. Your scan is saved.' },
   // The same when somebody else finished it.
-  'scan.doneAlready': {
-    en: 'This is already complete. Nothing more to scan here.',
-  },
+  'scan.doneAlready': { en: 'Nothing more to scan here.' },
   // Shown when the job card is already fully signed off by two other
   // workers (both PIC slots filled) — the Complete button is disabled.
-  'scan.bothSlotsFilled': {
-    en: 'Limit reached — this piece is already complete (both PICs done).',
-  },
+  'scan.bothSlotsFilled': { en: 'This piece already has 2 people.' },
   // By-whom line on the ✓ / already-full card — names of the 1 or 2 people on
   // the PIC slots (Wei Siang 2026-06-15: a shared scan must say BY WHOM).
   'scan.completedBy': {
@@ -501,39 +464,20 @@ const dict: Dict = {
   'scan.sectionFull': {
     en: '{dept} already has 2 people.',
   },
-  'scan.start': { en: 'Start' },
-  'scan.pause': { en: 'Pause' },
+  // The button, and what the card says afterwards.
   'scan.complete': { en: 'Complete' },
+  'scan.completed': { en: 'Completed' },
   // 2026-10-09 — strings that were hardcoded English on the worker pages.
   // The Burmese lines were drafted without a native reader's review.
-  'scan.notFound': {
-    en: 'Not found: {x}',
-  },
-  'scan.manualNeedsRack': {
-    en: 'Manual item: {name}. Scan a rack QR first to stock it in.',
-  },
-  'scan.nothingScanned': {
-    en: 'Nothing scanned yet.',
-  },
-  'scan.status': { en: 'Status' },
-  'scan.rackNumber': { en: 'Rack number' },
-  'scan.prodTime': { en: 'Production Time' },
-  'scan.colProduct': { en: 'Product' },
-  'scan.blockedTitle': {
-    en: 'Not this step yet',
-  },
-  'scan.blockedFinishFirst': {
-    en: 'Finish first:',
-  },
+  'scan.blockedTitle': { en: 'Cannot scan this yet' },
+  'scan.blockedFinishFirst': { en: 'Not scanned yet:' },
   'scan.unlockConfirm': {
     en: 'Tap again to unlock and complete. This will be recorded.',
   },
   'scan.unlockAndComplete': {
     en: 'Unlock and complete',
   },
-  'scan.blockedAskSupervisor': {
-    en: 'Ask a supervisor or the office if the earlier step is already done.',
-  },
+  'scan.blockedAskSupervisor': { en: 'Already made? It still has to be scanned. Ask them, your supervisor or the office.' },
   'scan.unlockWhy': { en: 'Why?' },
   'scan.unlockReasonNotRecorded': {
     en: 'Earlier step was finished but not recorded',
@@ -548,15 +492,91 @@ const dict: Dict = {
   'scan.unlockSayWhat': {
     en: 'Say what happened',
   },
-  'scan.wrongDeptTitle': {
-    en: 'Wrong department',
-  },
-  'scan.wrongDeptBody': {
-    en: 'You are in {current}. This sticker is for {sticker}.',
-  },
-  'scan.wrongDeptHowTo': {
-    en: 'Scan the {sticker} department QR first to switch, then scan this sticker again.',
-  },
+  'scan.wrongDeptTitle': { en: 'This sticker is for {sticker}' },
+  'scan.wrongDeptBody': { en: 'You are in {current}.' },
+  'scan.wrongDeptHowTo': { en: 'Working in {sticker} now? Scan the {sticker} QR first, then this sticker again.' },
+  // One card per situation: scan-notices.ts says which one (owner 2026-12-26).
+  'scan.blockedTell': { en: 'Tell {depts} to scan it first.' },
+  'scan.blockedThen': { en: 'Then tap Check again.' },
+  'scan.checkAgain': { en: 'Check again' },
+  'scan.checkedStill': { en: 'Checked just now. Still not scanned.' },
+  'scan.wrongDeptLeave': { en: 'Not working there? Leave this piece for {sticker}.' },
+  'scan.scanDeptQr': { en: 'Scan department QR' },
+  'scan.goOnSticker': { en: 'Go on with my sticker' },
+  'scan.punchInTitle': { en: 'Clock in first' },
+  'scan.goHome': { en: 'Go to Home' },
+  'scan.deptFirstTitle': { en: 'Scan the QR of the department you are working in first' },
+  'scan.punchedOutTitle': { en: 'You have clocked out' },
+  'scan.punchedOutDept': { en: 'No need to scan a department QR now. Job card stickers can still be scanned.' },
+  'scan.holdTitle': { en: 'This order is on hold' },
+  'scan.holdBody': { en: 'Do not work on it now. Put it aside and ask your supervisor or the office.' },
+  'scan.cancelledTitle': { en: 'This order is cancelled' },
+  'scan.cancelledBody': { en: 'Do not work on it. Ask your supervisor what to do with this piece.' },
+  'scan.stoppedTitle': { en: 'This piece is stopped' },
+  'scan.stoppedBody': { en: 'Do not work on it now. Ask your supervisor or the office.' },
+  'scan.doneTitle': { en: 'Already complete' },
+  'scan.waitTitle': { en: 'Wait a moment' },
+  'scan.waitBody': { en: 'This one was just scanned. Wait 3 seconds, then tap Try again.' },
+  'scan.tryAgain': { en: 'Try again' },
+  'scan.oldStickerTitle': { en: 'Old sticker' },
+  'scan.oldStickerBody': { en: 'The quantity of this order was changed. Keep the piece and ask the office for a new sticker.' },
+  'scan.notIssuedTitle': { en: 'Not issued to you' },
+  'scan.otherIssuedTitle': { en: 'Issued to another worker' },
+  'scan.signInTitle': { en: 'Please sign in again' },
+  'scan.signInBody': { en: 'Your sticker is fine. Sign in, then scan it again.' },
+  'scan.notFoundTitle': { en: 'This sticker is not in the system' },
+  'scan.notFoundBody': { en: 'Check that it is the right sticker. If it is, ask the office for a new one.' },
+  'scan.numberTitle': { en: 'Number not found' },
+  'scan.numberBody': { en: 'Check the number and type it again, or scan the sticker.' },
+  'scan.foreignTitle': { en: 'This is not a Hookka sticker' },
+  'scan.foreignBody': { en: 'Scan the QR or the barcode on the job card or on the piece.' },
+  'scan.looseTitle': { en: 'Loose item: {name}' },
+  'scan.looseBody': { en: 'Scan the rack QR first, then this sticker again.' },
+  'scan.loose': { en: 'Loose item' },
+  'scan.noLineTitle': { en: 'No internet' },
+  'scan.slowTitle': { en: 'The internet is too slow' },
+  'scan.noLineBody': { en: 'This sticker is saved on your phone. When the internet is back, open Scan and tap Complete.' },
+  'scan.savedTitle': { en: 'Saved on your phone' },
+  'scan.savedBody': { en: 'No internet now. It is sent by itself when the internet is back. You can go on.' },
+  'scan.notSentTitle': { en: 'Not saved - no internet' },
+  'scan.notSentBody': { en: 'Wait for the internet, then tap Try again.' },
+  'scan.busyTitle': { en: 'The system is busy' },
+  'scan.busyBody': { en: 'Your sticker is fine. Wait a little, then tap Try again.' },
+  'scan.cameraBlockedTitle': { en: 'The camera is blocked' },
+  'scan.cameraFailTitle': { en: 'The camera does not open' },
+  'scan.noCodeTitle': { en: 'No code in this photo' },
+  'scan.deptUnknownTitle': { en: 'This department QR is not known' },
+  'scan.deptUnknownBody': { en: 'It may be an old poster. Tell the office.' },
+  'scan.notSavedTitle': { en: 'Not saved' },
+  'scan.notSavedBody': { en: 'Show this to your supervisor or the office.' },
+  'scan.noStepTitle': { en: 'Nothing for {dept} on this order' },
+  'scan.noStepBody': { en: 'Check that it is the right sticker. If it is, ask the office.' },
+  'scan.sheetTitle': { en: 'This sheet is not in use yet' },
+  'scan.sheetBody': { en: 'Scan the sticker of the piece instead.' },
+  'scan.sheetOldTitle': { en: 'This line is not on the sheet any more' },
+  'scan.sheetOldBody': { en: 'Ask the office for the new sheet.' },
+  'scan.secondTitle': { en: 'The second person is not ready' },
+  'scan.secondBody': { en: "They must clock in and scan this department's QR first." },
+  'scan.oneScanDone': { en: 'One scan finished all {n} pieces. No need to scan the others.' },
+  'scan.oneMoment': { en: 'One moment…' },
+  'scan.slowLine': { en: 'The internet is slow. Please wait.' },
+  'scan.nextPhoto': { en: 'Next photo' },
+  'scan.notReading': { en: 'Not reading? Go closer, wipe the sticker, turn on the light, or type the number.' },
+  'scan.batchSticker': { en: 'Sticker {n}' },
+  'scan.chooseRack': { en: 'Choose the rack' },
+  'scan.rackInUse': { en: '(in use)' },
+  'scan.rackSaved': { en: 'Rack saved: {rack}' },
+  'scan.rackNotSaved': { en: 'Rack not saved. Tap Save again.' },
+  'scan.rackListFail': { en: 'The rack list did not load. Tap here to load it again.' },
+  'scan.stockInTo': { en: 'Stock in to {rack}' },
+  'scan.stockInHow': { en: 'Scan the packing stickers one by one. Then tap Stock in.' },
+  'scan.stockIn': { en: 'Stock in ({n})' },
+  'scan.stockInDone': { en: '{n} put into {rack}' },
+  'scan.stockInFail': { en: 'Not saved. Tap Stock in again.' },
+  'scan.stockInUnknown': { en: 'Not in the system: {x}' },
+  'scan.doneToday': { en: 'Completed today ({n})' },
+  'scan.doneTodayNone': { en: 'Nothing completed yet.' },
+  'scan.minutes': { en: '{n} min' },
   'issue.tapToCapture': {
     en: 'Tap to capture',
   },
@@ -589,6 +609,7 @@ const dict: Dict = {
   'common.save': { en: 'Save' },
   'common.open': { en: 'Open' },
   'common.exit': { en: 'Exit' },
+  'common.close': { en: 'Close' },
   'issue.photo': { en: 'Photo' },
   'me.stdDescPick': {
     en: 'Standard minutes per WIP. Pick a department to view.',
@@ -1121,7 +1142,7 @@ const dict: Dict = {
     en: 'Please tell IT',
   },
   'common.error': {
-    en: 'Something went wrong',
+    en: 'That did not work. Please try again.',
   },
 
   // ---- Announcements (office → worker) ----
@@ -1211,14 +1232,8 @@ const dict: Dict = {
   'tasks.scanFinished': {
     en: 'Scan finished item',
   },
-  'tasks.loadError': {
-    en: 'Could not load your tasks.',
-  },
   'tasks.notAvailable': {
     en: 'My task is only for outsourced workers.',
-  },
-  'tasks.retry': {
-    en: 'Try again',
   },
   // ---- A page whose information did not come ----
   'load.missing': {
@@ -1260,19 +1275,30 @@ export function workerError(t: (id: string) => string, message: string | null | 
   if (!m) return fallback ?? t('common.error');
   const known = SERVER_WORDS[m.toLowerCase().replace(/[.!]$/, '')];
   if (known) return t(known);
-  if (/^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$|^HTTP \d{3}$/.test(m)) return `${fallback ?? t('common.error')}. ${t('err.tellIt')} (${m.replace(/^HTTP /, '')})`;
+  if (/^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$|^HTTP \d{3}$/.test(m)) return `${(fallback ?? t('common.error')).replace(/[.。။]$/, '')}. ${t('err.tellIt')} (${m.replace(/^HTTP /, '')})`;
   return m;
 }
 
 // Translate helper: t("home.hello") → lookup in chosen language with
 // fallback to English if a string is missing in the chosen language.
+// Burmese is written without spaces, and a browser does not know these loan
+// words: it broke the line inside "scan" and "sticker". The joiner (no width,
+// not seen) keeps each of them in one piece.
+const LOAN_WORDS = ['စ|ကင်|ဖတ်', 'စ|ကင်|မ|ဖတ်', 'စ|ကင်', 'စ|တစ်|ကာ', 'ဆူ|ပါ|ဗိုက်|ဇာ', 'အင်|တာ|နက်', 'အော်|ဒါ', 'ဘား|ကုဒ်', 'သူ|တို့']
+  .map((w): [string, string] => [w.replaceAll('|', ''), w.replaceAll('|', '\u2060')]);
+export const keepLoanWords = (burmese: string): string =>
+  LOAN_WORDS.reduce((text, [word, joined]) => text.replaceAll(word, joined), burmese);
+
 export function useT() {
   const lang = useWorkerLang();
   // Re-renders when the language's words arrive.
   const words = useSyncExternalStore(subscribe, () => loaded[lang], () => undefined);
   useEffect(() => { void loadWorkerLang(lang); }, [lang]);
   // A missing key shows as its id, loudly, during dev.
-  return useCallback((id: string): string => words?.[id] || translateFor(lang, id), [lang, words]);
+  return useCallback((id: string): string => {
+    const text = words?.[id] || translateFor(lang, id);
+    return lang === 'my' ? keepLoanWords(text) : text;
+  }, [lang, words]);
 }
 
 // Display labels for the language switcher itself — always shown

@@ -22,6 +22,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { hubFileHeaders } from "../lib/hub-file-headers";
+import { HUB_BADGE_TIMEOUT_MS, hubCount, lastHubCount } from "../lib/hub-badge";
 import { memoizeSelfApply, runSelfApply } from "../lib/self-apply";
 import { DEFAULT_ORG_ID } from "../lib/tenant";
 
@@ -55,11 +56,11 @@ function hubFor(c: Context<Env>): Hub | Response {
   return { base, key, reporterId };
 }
 
-function hubFetch(hub: Hub, path: string, init: RequestInit = {}): Promise<Response> {
+function hubFetch(hub: Hub, path: string, init: RequestInit = {}, timeoutMs = HUB_TIMEOUT_MS): Promise<Response> {
   const headers = new Headers(init.headers);
   headers.set("Authorization", `Bearer ${hub.key}`);
   headers.set("X-Reporter-Id", hub.reporterId);
-  return fetch(`${hub.base}/api/v1/sys${path}`, { ...init, headers, signal: AbortSignal.timeout(HUB_TIMEOUT_MS) });
+  return fetch(`${hub.base}/api/v1/sys${path}`, { ...init, headers, signal: AbortSignal.timeout(timeoutMs) });
 }
 
 /**
@@ -136,11 +137,28 @@ app.get("/tickets", async (c) => {
   return relay(c, hubFetch(hub, `/tickets${qs}`));
 });
 
+/** The same count for the shared badge read; null when the hub is not connected or does not answer. */
+export async function itUnreadCountForBadges(c: Context<Env>): Promise<number | null> {
+  const hub = hubFor(c);
+  if (hub instanceof Response) return null;
+  const res = await hubFetch(hub, "/tickets/unread-count", {}, HUB_BADGE_TIMEOUT_MS);
+  if (!res.ok) {
+    console.warn(`[it-support] hub answered ${res.status} to the unread count`);
+    return null;
+  }
+  const n = Number(((await res.json()) as { unread?: unknown }).unread);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 // ---- Sidebar badge: tickets a developer answered that I have not opened ----
 app.get("/unread-count", async (c) => {
   const hub = hubFor(c);
   if (hub instanceof Response) return hub;
-  return relay(c, hubFetch(hub, "/tickets/unread-count"));
+  const key = `it|${hub.reporterId}`;
+  const n = await hubCount(c, key, true, () => itUnreadCountForBadges(c));
+  if (n !== null) return c.json({ success: true, data: { unread: n } });
+  const last = lastHubCount(key);
+  return c.json({ success: true, state: "unknown", data: last === null ? {} : { unread: last } });
 });
 
 // ---- One ticket and its public timeline (the hub marks it seen) ------------

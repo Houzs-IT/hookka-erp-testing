@@ -19,7 +19,8 @@ const banner = (tone, inputs = {}) => ({
 const healthy = () => ({
   db: { ok: true, latency_ms: 12 },
   emails: { waiting: 3, oldestMinutes: 4, failed24h: 0, failedTotal: 9 },
-  history: { unsaved: 0, oldestMinutes: 0 },
+  history: { unsaved: 0, oldestMinutes: 0, givenUp: 0 },
+  dbSizeBytes: 1.5 * 1024 ** 3,
   scans: { waiting: 0, oldestMinutes: 0, failed24h: 0 },
   banner: banner("green"),
   endpoints: [{ route: "/api/a", hits: 10, p95: 200 }],
@@ -32,7 +33,7 @@ test("a healthy system reports ok, and waiting mail is not a problem", () => {
   assert.equal(r.ok, true);
   assert.equal(r.time, NOW);
   assert.deepEqual(r.db, { ok: true, latency_ms: 12 });
-  assert.deepEqual(r.checks.map((c) => c.key), ["database", "email", "history", "scans", "speed_errors", "apis"]);
+  assert.deepEqual(r.checks.map((c) => c.key), ["database", "db_size", "email", "history", "scans", "speed_errors", "apis"]);
   assert.ok(r.checks.every((c) => c.status === "ok"));
   assert.equal(r.counts.emails_waiting, 3);
 });
@@ -100,19 +101,22 @@ test("slowest and busiest are three each, with ids and tokens masked", () => {
 function fakeDb() {
   const db = new DatabaseSync(":memory:");
   db.exec(`CREATE TABLE outbox_emails (status TEXT, created_at TEXT, last_attempt_at TEXT, last_error TEXT);
-    CREATE TABLE audit_dlq (attempted_at TEXT, replayed_at TEXT);
+    CREATE TABLE audit_dlq (attempted_at TEXT, replayed_at TEXT, attempts INTEGER, error_kind TEXT, error_message TEXT);
     CREATE TABLE scan_queue (status TEXT, created_at TEXT, completed_at TEXT, error TEXT);
     INSERT INTO outbox_emails VALUES ('PENDING','2026-12-26T03:30:00.000Z',NULL,NULL);
     INSERT INTO outbox_emails VALUES ('FAILED','2026-12-26T01:00:00.000Z','2026-12-26T01:10:00.000Z','bounced x@y.com');
     INSERT INTO outbox_emails VALUES ('FAILED','2026-11-01T01:00:00.000Z','2026-11-01T01:10:00.000Z','old');
-    INSERT INTO audit_dlq VALUES ('2026-12-26T02:00:00.000Z',NULL);
+    INSERT INTO audit_dlq VALUES ('2026-12-26T02:00:00.000Z',NULL,0,'audit_events.insert_failed','busy');
     INSERT INTO scan_queue VALUES ('queued','2026-11-01T00:00:00.000Z',NULL,NULL);`);
+  db.function("current_database", () => "test");
+  db.function("pg_database_size", (_name) => 3 * 1024 ** 3);
   const stmt = (sql, args = []) => ({
     bind: (...v) => stmt(sql, v),
+    run: async () => ({}),
     first: async () => db.prepare(sql).get(...args) ?? null,
     all: async () => ({ results: db.prepare(sql).all(...args) }),
   });
-  return { prepare: (sql) => stmt(sql) };
+  return { raw: db, prepare: (sql) => stmt(sql), batch: async () => [] };
 }
 
 const ENV = { IT_HUB_URL: "https://hub.test/", IT_HUB_API_KEY: "test-key" };
@@ -141,6 +145,34 @@ test("reads the queues and posts the report with the hub key", async (t) => {
   assert.equal(r.checks.find((c) => c.key === "email").status, "warning");
   assert.equal(r.problems.length, 1);
   assert.equal(r.problems[0].error, "bounced [email]");
+});
+
+test("the database size is reported in GB and warns at 6 GB", () => {
+  const at = (bytes) => buildHealthReport({ ...healthy(), dbSizeBytes: bytes }, NOW);
+  assert.equal(check(at(1.5 * 1024 ** 3), "db_size").value, "1.50 GB");
+  assert.equal(check(at(1.5 * 1024 ** 3), "db_size").status, "ok");
+  assert.equal(at(1.5 * 1024 ** 3).counts.db_size_gb, 1.5);
+  assert.equal(check(at(6 * 1024 ** 3), "db_size").status, "warning");
+  assert.equal(at(6 * 1024 ** 3).ok, true);
+  assert.equal(check(at(null), "db_size").value, "Not read");
+});
+
+test("a history record the replay job gave up on is named as such, with its error", async (t) => {
+  const db = fakeDb();
+  db.raw.exec("UPDATE audit_dlq SET attempts = 10, attempted_at = '2026-06-03T00:00:00.000Z', error_message = 'violates foreign key constraint'");
+  let body;
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    body = JSON.parse(init.body);
+    return new Response("{}", { status: 201 });
+  });
+  await sendHealthToHub(ENV, deps(db));
+  const history = body.checks.find((c) => c.key === "history");
+  assert.equal(history.status, "warning");
+  assert.match(history.summary, /could not be written after 10 tries and are no longer retried/);
+  assert.equal(body.counts.history_given_up, 1);
+  assert.equal(body.counts.db_size_gb, 3);
+  const problem = body.problems.find((p) => p.where === "audit_events.insert_failed");
+  assert.equal(problem.error, "violates foreign key constraint");
 });
 
 test("without the address or the key nothing is read or sent", async (t) => {
