@@ -1665,6 +1665,7 @@ the payload's `sales.orders[0].totalSen` is non-zero.
 | `src/pages/track/index.tsx` — public order/fabric tracking timeline | `src/api/routes/audit-events.ts` — audit log read/write | | `tests/tenant-isolation.test.mjs` |
 | `src/pages/admin/health.tsx` — admin health dashboard (1791) | `src/api/routes/presence.ts` — edit-presence (edit_presence) | | |
 | System Health banner verdict, no page of its own: `src/lib/health-status.ts` (`computeHealthStatus`) — the page calls it, and so does the red-alert email | `src/api/lib/health-alert.ts` — management email when the banner is red on two checks in a row, once per problem, plus "working again" (P4, Conts#420/#424). Rides `POST /api/internal/process-email-outbox` (before the drain) via `measureHealthBanner` (end of `admin-health.ts`, 24 h window; mock / unwired metrics send nothing). Recipients `kv_config.health_alert_recipients`, else `daily_report_recipients`; state `kv_config.health_alert_state` | `kv_config` | `tests/health-alert.test.mjs` |
+| The cache each site sees, no page of its own (2026-12-26): the test site and the live site are given one `SESSION_CACHE` namespace | `src/api/lib/site-scope.ts` puts the site (`live:` / `test:`) in front of every key; the first middleware in `src/api/worker.ts` does it once, so a route or helper that uses `c.env.SESSION_CACHE` needs nothing. Same rule as the database (`src/api/lib/db-url.ts`). `idem:` keys stay bare on live. Code that is handed a raw `env` outside a request must call `scopeEnv` itself | | `tests/site-scoped-cache.test.mjs` |
 | Reference lists every form reads (users, organisations, departments, workers, customers, suppliers, fabrics, products, KPI catalogue) | `src/api/lib/ref-cache.ts`: KV copy keyed by one version per table read; `SupabaseAdapter.onWrite` (wired in `src/api/worker.ts`) bumps it, one-day TTL for writes from outside the Worker. A list that starts reading another table must name it in its `refCached` call and `REF_TABLES`. `/api/products?view=list` is the picker shape | | `tests/reference-tier-cache.test.mjs` |
 | Polled lists, no page of their own: notifications bell, IT Support list / detail / unread count, presence, scan queue batch, dashboard feed | `src/api/lib/poll-etag.ts` — ETag / 304 on those GETs (`POLLED_LIST_PATHS`; tag = body + userId + orgId; bodies never change). Mounted in `src/api/worker.ts` after auth + tenant + rate limit, before every route. Production orders keep their own (#888, `production-orders/_helpers.ts` `poListBodyResponse`) | | `tests/poll-etag.test.mjs` |
 | Server-clock date gate, no page: `scripts/check-clock-dates.mjs` follows a variable bound to `new Date()` across lines and flags calendar reads in `src/api`; genuinely-UTC / money / payroll sites live in `scripts/data/clock-date-allowlist.json` with a reason (P2). Use `todayYmdMY()` / `mytWallClock()` (`src/lib/utils.ts`) or `mytYymm()` (`src/lib/doc-number.ts`) | | | `tests/no-utc-today.test.mjs` |
@@ -2622,7 +2623,7 @@ and gets it right — cite it in the fix.
 *after* the global gate `app.use("/api/*", authMiddleware)` (`src/api/worker.ts:1248`), so a
 route is public only when its path is listed in `PUBLIC_PATHS` / `PUBLIC_PREFIXES` inside
 `src/api/lib/auth-middleware.ts`. `customerScopeMiddleware` (`src/api/worker.ts:29`),
-`tenantMiddleware` (`src/api/worker.ts:1370`) and `apiRateLimit` (`src/api/worker.ts:1385`)
+`tenantMiddleware` (`src/api/worker.ts:1406`) and `apiRateLimit` (`src/api/worker.ts:1421`)
 run after it, so **public routes still pass through the rate limiter** but reach the
 handler with no `userId`, no `userRole` and no orgId on the context.
 
@@ -2652,6 +2653,8 @@ Singapore, because Anthropic refuses requests from some Cloudflare regions (BUG-
 Do not add a new direct `fetch("https://api.anthropic.com/...")`. Guard `tests/claude-fetch.test.mjs`.
 
 Each call names its feature (`claudeFetch(init, "scan_po")`); `src/api/lib/ai-usage.ts` logs it to `ai_usage_events` (runtime self-apply) through a per-request scope set in the DB middleware in `src/api/worker.ts`. The agent heartbeat sends the last 7 UTC days, priced per feature, to the IT Hub (`POST /api/v1/sys/ai-usage`, `IT_HUB_URL` + `IT_HUB_API_KEY`) once a UTC day after 02:00, tracked in `kv_config['ai_usage_hub_sent']`. Guard `tests/ai-usage.test.mjs`.
+
+**Health report to the IT Hub.** `src/api/lib/health-hub.ts` builds Hookka's report (database, outgoing email, unsaved history, scans, the System Health banner verdict, slowest and busiest APIs); `POST /api/internal/health-hub-report` (CRON_SECRET) sends it, called every 5 minutes by `agent-heartbeat-worker`. Sends nothing without `IT_HUB_URL` + `IT_HUB_API_KEY`, or from a preview site. Guard `tests/health-hub.test.mjs`.
 
 ---
 

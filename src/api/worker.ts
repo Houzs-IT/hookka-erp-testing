@@ -180,6 +180,13 @@ export type Env = {
 
 const app = new Hono<Env>();
 
+// Before anything else: the cache this request sees is its own site's, never the
+// other site's (lib/site-scope.ts).
+app.use("*", (c, next) => {
+  c.env = scopeEnv(c.env, c.req.url);
+  return next();
+});
+
 // Stickers printed while a browser sat on the bare pages.dev domain carry
 // that origin, so floor phones split across two hosts (seen in the
 // 2026-12-26 stuck-board stack traces). Fold the bare domain back onto the
@@ -878,6 +885,35 @@ app.post("/api/internal/process-email-outbox", async (c) => {
     // log shows WHY a drain failed instead of a blank "drain failed". This is
     // how a future strand gets diagnosed in seconds. 2026-06-24.
     return c.json({ ok: false, error: `drain failed: ${msg}` }, 500);
+  }
+});
+
+// Hookka's own health report to the IT Hub, every 5 minutes from the timer
+// worker (agent-heartbeat-worker). Always 200 past the secret check: a hub that
+// is down must not fail the tick. A test site never reports as the live one.
+app.post("/api/internal/health-hub-report", async (c) => {
+  const expected = c.env.CRON_SECRET;
+  if (!expected || expected.length < 16) {
+    console.error("[health-hub-report] CRON_SECRET unset or too short — refusing");
+    return c.json({ ok: false, error: "service unavailable" }, 503);
+  }
+  const given = c.req.header("x-cron-secret") || "";
+  if (!(await constantTimeEqual(given, expected))) {
+    return c.json({ ok: false, error: "forbidden" }, 403);
+  }
+  if (isPreviewHostname(c.req.url)) return c.json({ ok: true, sent: false, reason: "test site" });
+  try {
+    const { sendHealthToHub } = await import("./lib/health-hub");
+    const { measureHealthBanner, measureEndpoints } = await import("./routes/admin-health");
+    const result = await sendHealthToHub(c.env, {
+      db: c.var.DB,
+      measureBanner: () => measureHealthBanner(c.env),
+      measureEndpoints: () => measureEndpoints(c.env),
+    });
+    return c.json({ ok: true, ...result });
+  } catch (e) {
+    console.warn("[health-hub-report] failed:", e instanceof Error ? e.message : e);
+    return c.json({ ok: true, sent: false, reason: "failed" });
   }
 });
 
@@ -1950,6 +1986,7 @@ app.route("/api/assistant", assistant);
 import agentConsole from "./routes/agent-console";
 import { BUILD_COMMIT } from "./build-stamp";
 import { isPreviewHostname, pickDbUrl } from "./lib/db-url";
+import { scopeEnv } from "./lib/site-scope";
 import mcp, { wellKnown as mcpWellKnown, setMcpApp } from "./routes/mcp";
 import mcpAdmin from "./routes/mcp-admin";
 import { internal as mcpProactiveInternal, publicRoutes as mcpProactivePublic, me as mcpProactiveMe } from "./routes/mcp-proactive";

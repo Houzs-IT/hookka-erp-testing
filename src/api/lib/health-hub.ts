@@ -1,0 +1,459 @@
+// ---------------------------------------------------------------------------
+// health-hub.ts — Hookka's own health report to the Houzs IT Hub.
+//
+// POST {IT_HUB_URL}/api/v1/sys/health, called every 5 minutes by the timer
+// worker through POST /api/internal/health-hub-report. The hub pages IT when a
+// report is older than 15 minutes, when db.ok is false, or when a check is
+// "critical" — so "critical" is kept for what somebody has to act on, and a
+// queue that is merely not empty is "ok" or "warning".
+//
+// Without IT_HUB_URL and IT_HUB_API_KEY nothing is read and nothing is sent.
+// Nothing here throws: the hub being down must not fail the tick.
+// No recipient, subject or file name leaves the system (they name customers).
+// ---------------------------------------------------------------------------
+import type { HealthInputs, HealthTone } from "../../lib/health-status";
+
+export type HubStatus = "ok" | "warning" | "critical" | "off";
+
+export interface HubCheck {
+  key: string;
+  label: string;
+  value: string;
+  status: HubStatus;
+  summary: string;
+  detail?: string;
+}
+
+export interface HubProblem {
+  at: string;
+  what: string;
+  where?: string | null;
+  error?: string | null;
+}
+
+export interface HubHealthReport {
+  ok: boolean;
+  time: string;
+  db: { ok: boolean; latency_ms: number | null; error?: string };
+  counts: Record<string, number | string | null>;
+  checks: HubCheck[];
+  problems: HubProblem[];
+}
+
+export type BannerMeasure =
+  | { live: true; inputs: HealthInputs; status: { tone: HealthTone; detail: string } }
+  | { live: false; reason: string };
+
+export interface EndpointRow {
+  route: string;
+  hits: number;
+  p95: number;
+}
+
+/** null in any field means "could not be read", never "nothing there". */
+export interface HubSignals {
+  db: HubHealthReport["db"];
+  emails: { waiting: number; oldestMinutes: number; failed24h: number; failedTotal: number } | null;
+  history: { unsaved: number; oldestMinutes: number } | null;
+  scans: { waiting: number; oldestMinutes: number; failed24h: number } | null;
+  banner: BannerMeasure | null;
+  /** null = not available (no live metrics), so the check is left out. */
+  endpoints: EndpointRow[] | null;
+  problems: HubProblem[];
+}
+
+export const MAX_COUNTS = 40;
+export const MAX_CHECKS = 40;
+export const MAX_PROBLEMS = 30;
+
+// The mail drain runs every 5 minutes and gives a mail 3 tries, so an hour of
+// waiting means mail is not going out.
+const EMAIL_LATE_MIN = 20;
+const EMAIL_STUCK_MIN = 60;
+const SCAN_LATE_MIN = 60;
+// Same figure that turns the System Health banner red on its own (health-status.ts).
+const SLOW_MS = 2000;
+
+const cut = (s: string, max: number) => (s.length > max ? s.slice(0, max) : s);
+
+/** Error text with addresses, long numbers and tokens removed. */
+export function scrubError(raw: unknown): string {
+  return cut(
+    String(raw ?? "")
+      .replace(/[^\s@<>"']+@[^\s@<>"']+/g, "[email]")
+      .replace(/[A-Za-z0-9_-]{24,}/g, "[token]")
+      .replace(/\d{6,}/g, "[number]"),
+    300,
+  );
+}
+
+/** A request path with ids and tokens replaced: some public links carry one. */
+export function maskRoute(path: string): string {
+  return path
+    .split("?")[0]!
+    .split("/")
+    .map((s) => (/[\d%@]/.test(s) || s.length > 24 ? ":id" : s))
+    .join("/");
+}
+
+const unread = (key: string, label: string): HubCheck => ({
+  key,
+  label,
+  value: "Not read",
+  status: "warning",
+  summary: "Could not be checked this time. If this stays, IT should look at the database and the server logs.",
+});
+
+function age(minutes: number): string {
+  if (minutes < 120) return `${minutes} min`;
+  if (minutes < 2880) return `${Math.round(minutes / 60)} hours`;
+  return `${Math.round(minutes / 1440)} days`;
+}
+
+function databaseCheck(db: HubSignals["db"]): HubCheck {
+  return db.ok
+    ? { key: "database", label: "Database", value: `${db.latency_ms} ms`, status: "ok", summary: "The database answers." }
+    : {
+        key: "database",
+        label: "Database",
+        value: "Down",
+        status: "critical",
+        summary: "The system cannot reach its database. IT: check Supabase and Hyperdrive now.",
+      };
+}
+
+function emailCheck(e: HubSignals["emails"]): HubCheck {
+  if (!e) return unread("email", "Outgoing email");
+  const base = { key: "email", label: "Outgoing email", value: `${e.waiting} waiting` };
+  if (e.waiting > 0 && e.oldestMinutes >= EMAIL_STUCK_MIN) {
+    return {
+      ...base,
+      status: "critical",
+      summary: `Emails are not going out: the oldest has waited ${age(e.oldestMinutes)}. IT: check the mail provider key and the timer worker.`,
+    };
+  }
+  if (e.failed24h > 0) {
+    return {
+      ...base,
+      status: "warning",
+      summary: `${e.failed24h} email(s) gave up in the last 24 hours. Open Mail Center, Auto-sent, and send them again.`,
+    };
+  }
+  if (e.waiting > 0 && e.oldestMinutes >= EMAIL_LATE_MIN) {
+    return { ...base, status: "warning", summary: `Emails are slow: the oldest has waited ${age(e.oldestMinutes)}. Check again shortly.` };
+  }
+  return { ...base, status: "ok", summary: "Emails are going out." };
+}
+
+function historyCheck(h: HubSignals["history"]): HubCheck {
+  if (!h) return unread("history", "Change history");
+  const base = { key: "history", label: "Change history", value: `${h.unsaved} not saved` };
+  return h.unsaved > 0
+    ? {
+        ...base,
+        status: "warning",
+        summary: `${h.unsaved} history record(s) are not written yet, the oldest ${age(h.oldestMinutes)} old. If this does not drop, IT should check the audit replay job.`,
+      }
+    : { ...base, status: "ok", summary: "All history records are saved." };
+}
+
+function scanCheck(s: HubSignals["scans"]): HubCheck {
+  if (!s) return unread("scans", "Document scanning");
+  const base = { key: "scans", label: "Document scanning", value: `${s.waiting} waiting` };
+  if (s.failed24h > 0) {
+    return {
+      ...base,
+      status: "warning",
+      summary: `${s.failed24h} scan(s) failed in the last 24 hours. The person who uploaded should try again; if many fail, IT checks the AI key.`,
+    };
+  }
+  if (s.waiting > 0 && s.oldestMinutes >= SCAN_LATE_MIN) {
+    return {
+      ...base,
+      status: "warning",
+      summary: `An upload has waited ${age(s.oldestMinutes)} to be read. Open the upload window again to restart it.`,
+    };
+  }
+  return { ...base, status: "ok", summary: "Scans are being read." };
+}
+
+function bannerCheck(b: BannerMeasure | null): HubCheck {
+  const base = { key: "speed_errors", label: "Speed and errors (24 h)" };
+  if (b && !b.live && /not configured/i.test(b.reason)) {
+    return { ...base, value: "Off", status: "off", summary: "Speed and error measuring is not set up on this site." };
+  }
+  if (!b || !b.live) {
+    return {
+      ...base,
+      value: "Not read",
+      status: "warning",
+      summary: "Speed and errors could not be measured. IT: open Admin, System Health.",
+      ...(b ? { detail: scrubError(b.reason) } : {}),
+    };
+  }
+  const i = b.inputs;
+  const figures = `95% of requests within ${i.p95} ms, ${i.fiveXX} server errors, ${i.feErrCount} screen errors`;
+  const tone = b.status.tone;
+  return {
+    ...base,
+    value: tone === "green" ? "Green" : tone === "amber" ? "Amber" : "Red",
+    status: tone === "green" ? "ok" : tone === "amber" ? "warning" : "critical",
+    summary:
+      tone === "green"
+        ? `Normal: ${figures}.`
+        : `${figures}. IT: open Admin, System Health and fix what is listed.`,
+    ...(tone === "green" ? {} : { detail: b.status.detail }),
+  };
+}
+
+function endpointCheck(rows: EndpointRow[] | null): HubCheck | null {
+  if (!rows || rows.length === 0) return null;
+  const top = (by: "p95" | "hits") => {
+    const seen = new Set<string>();
+    const out: (EndpointRow & { name: string })[] = [];
+    for (const r of [...rows].sort((a, b) => b[by] - a[by])) {
+      const name = maskRoute(r.route);
+      if (seen.has(name)) continue;
+      seen.add(name);
+      out.push({ ...r, name: cut(name, 48) });
+      if (out.length === 3) break;
+    }
+    return out;
+  };
+  const slow = top("p95");
+  const busy = top("hits");
+  const isSlow = slow[0]!.p95 >= SLOW_MS;
+  return {
+    key: "apis",
+    label: "Slow or busy APIs",
+    value: `Slowest ${slow[0]!.p95} ms`,
+    status: isSlow ? "warning" : "ok",
+    summary: isSlow
+      ? "Some pages are slow. IT: look at the slowest addresses below in Admin, System Health."
+      : "No busy address is unusually slow.",
+    // Only the 20 busiest are measured, the same set the System Health page ranks.
+    detail: `Slowest: ${slow.map((r) => `${r.name} ${r.p95} ms`).join(", ")}. Busiest: ${busy.map((r) => `${r.name} ${r.hits}x`).join(", ")}.`,
+  };
+}
+
+export function buildHealthReport(s: HubSignals, nowIso: string): HubHealthReport {
+  const checks = [
+    databaseCheck(s.db),
+    emailCheck(s.emails),
+    historyCheck(s.history),
+    scanCheck(s.scans),
+    bannerCheck(s.banner),
+    endpointCheck(s.endpoints),
+  ]
+    .filter((c): c is HubCheck => c !== null)
+    .slice(0, MAX_CHECKS)
+    .map((c) => ({
+      ...c,
+      value: cut(c.value, 40),
+      summary: cut(c.summary, 200),
+      ...(c.detail ? { detail: cut(c.detail, 400) } : {}),
+    }));
+  const counts: HubHealthReport["counts"] = {
+    emails_waiting: s.emails?.waiting ?? null,
+    emails_failed_24h: s.emails?.failed24h ?? null,
+    emails_failed_total: s.emails?.failedTotal ?? null,
+    history_not_saved: s.history?.unsaved ?? null,
+    scans_waiting: s.scans?.waiting ?? null,
+    scans_failed_24h: s.scans?.failed24h ?? null,
+  };
+  if (s.banner?.live) {
+    counts.p95_ms_24h = s.banner.inputs.p95;
+    counts.server_errors_24h = s.banner.inputs.fiveXX;
+    counts.screen_errors_24h = s.banner.inputs.feErrCount;
+  }
+  return {
+    ok: s.db.ok && !checks.some((c) => c.status === "critical"),
+    time: nowIso,
+    db: s.db,
+    counts: Object.fromEntries(Object.entries(counts).slice(0, MAX_COUNTS)),
+    checks,
+    problems: s.problems.slice(0, MAX_PROBLEMS).map((p) => ({
+      at: cut(p.at, 40),
+      what: cut(p.what, 200),
+      where: p.where ? cut(p.where, 120) : null,
+      error: p.error ? cut(p.error, 300) : null,
+    })),
+  };
+}
+
+// ── Reading the signals ──────────────────────────────────────────────────────
+
+const READ_TIMEOUT_MS = 8_000;
+const SEND_TIMEOUT_MS = 10_000;
+const DAY_MS = 86_400_000;
+
+function within<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  return Promise.race([
+    p,
+    new Promise<never>((_, reject) => {
+      // eslint-disable-next-line no-restricted-syntax -- server-side read timeout, not UI
+      timer = setTimeout(() => reject(new Error("timed out")), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+async function attempt<T>(name: string, read: () => Promise<T>): Promise<T | null> {
+  try {
+    return await within(read(), READ_TIMEOUT_MS);
+  } catch (e) {
+    console.warn(`[health-hub] ${name} not read:`, e instanceof Error ? e.message : e);
+    return null;
+  }
+}
+
+const num = (v: unknown) => Number(v) || 0;
+// timestamptz comes back as a Date, TEXT columns as a string.
+const iso = (v: unknown) => {
+  const t = v ? new Date(v as string).getTime() : NaN;
+  return Number.isFinite(t) ? new Date(t).toISOString() : "";
+};
+const minutesSince = (v: unknown, now: number) => {
+  const t = iso(v);
+  return t ? Math.max(0, Math.round((now - Date.parse(t)) / 60_000)) : 0;
+};
+
+export interface HealthHubDeps {
+  db: D1Database;
+  measureBanner: () => Promise<BannerMeasure>;
+  measureEndpoints: () => Promise<EndpointRow[] | null>;
+  now?: Date;
+}
+
+export async function collectSignals(deps: HealthHubDeps): Promise<HubSignals> {
+  const { db } = deps;
+  const now = (deps.now ?? new Date()).getTime();
+  const since = new Date(now - DAY_MS).toISOString();
+  const nowIso = new Date(now).toISOString();
+
+  const t0 = Date.now();
+  const alive = await attempt("database", async () => {
+    await db.prepare("SELECT 1 AS ok").first();
+    return true;
+  });
+  const dbState: HubSignals["db"] = alive
+    ? { ok: true, latency_ms: Date.now() - t0 }
+    : { ok: false, latency_ms: null, error: "database did not answer" };
+
+  const [banner, endpoints] = await Promise.all([
+    attempt("speed and errors", deps.measureBanner),
+    attempt("endpoints", deps.measureEndpoints),
+  ]);
+  const signals: HubSignals = { db: dbState, emails: null, history: null, scans: null, banner, endpoints, problems: [] };
+  if (!alive) {
+    signals.problems.push({ at: nowIso, what: "The database did not answer the health check" });
+    return signals;
+  }
+
+  signals.emails = await attempt("emails", async () => {
+    const waiting = await db
+      .prepare(
+        "SELECT COUNT(*) AS n, MIN(created_at) AS oldest FROM outbox_emails WHERE status IN ('PENDING','RETRYING','SENDING')",
+      )
+      .first<{ n: number | string; oldest: unknown }>();
+    const failed = await db
+      .prepare(
+        "SELECT COUNT(*) AS total, SUM(CASE WHEN last_attempt_at >= ? THEN 1 ELSE 0 END) AS recent FROM outbox_emails WHERE status = 'FAILED'",
+      )
+      .bind(since)
+      .first<{ total: number | string; recent: number | string | null }>();
+    return {
+      waiting: num(waiting?.n),
+      oldestMinutes: minutesSince(waiting?.oldest, now),
+      failed24h: num(failed?.recent),
+      failedTotal: num(failed?.total),
+    };
+  });
+
+  signals.history = await attempt("history", async () => {
+    const r = await db
+      .prepare("SELECT COUNT(*) AS n, MIN(attempted_at) AS oldest FROM audit_dlq WHERE replayed_at IS NULL")
+      .first<{ n: number | string; oldest: unknown }>();
+    return { unsaved: num(r?.n), oldestMinutes: minutesSince(r?.oldest, now) };
+  });
+
+  signals.scans = await attempt("scans", async () => {
+    // Only the last day: a row whose upload window was closed stays queued for ever.
+    const waiting = await db
+      .prepare(
+        "SELECT COUNT(*) AS n, MIN(created_at) AS oldest FROM scan_queue WHERE status IN ('queued','processing') AND created_at >= ?",
+      )
+      .bind(since)
+      .first<{ n: number | string; oldest: unknown }>();
+    const failed = await db
+      .prepare("SELECT COUNT(*) AS n FROM scan_queue WHERE status = 'failed' AND completed_at >= ?")
+      .bind(since)
+      .first<{ n: number | string }>();
+    return { waiting: num(waiting?.n), oldestMinutes: minutesSince(waiting?.oldest, now), failed24h: num(failed?.n) };
+  });
+
+  const emailProblems = await attempt("failed emails", async () => {
+    const r = await db
+      .prepare(
+        "SELECT last_attempt_at AS at, last_error AS error FROM outbox_emails WHERE status = 'FAILED' AND last_attempt_at >= ? ORDER BY last_attempt_at DESC LIMIT 15",
+      )
+      .bind(since)
+      .all<{ at: unknown; error: unknown }>();
+    return (r.results ?? []).map((x) => ({
+      at: iso(x.at),
+      what: "An email could not be sent",
+      where: "Mail Center, Auto-sent",
+      error: scrubError(x.error),
+    }));
+  });
+  const scanProblems = await attempt("failed scans", async () => {
+    const r = await db
+      .prepare(
+        "SELECT completed_at AS at, error AS error FROM scan_queue WHERE status = 'failed' AND completed_at >= ? ORDER BY completed_at DESC LIMIT 15",
+      )
+      .bind(since)
+      .all<{ at: unknown; error: unknown }>();
+    return (r.results ?? []).map((x) => ({
+      at: iso(x.at),
+      what: "A document scan failed",
+      where: "Document upload",
+      error: scrubError(x.error),
+    }));
+  });
+  signals.problems = [...(emailProblems ?? []), ...(scanProblems ?? [])].sort((a, b) => b.at.localeCompare(a.at));
+  return signals;
+}
+
+// ── Sending ──────────────────────────────────────────────────────────────────
+
+let saidNotConfigured = false;
+
+export async function sendHealthToHub(
+  env: { IT_HUB_URL?: string; IT_HUB_API_KEY?: string },
+  deps: HealthHubDeps,
+): Promise<{ sent: boolean; reason?: string }> {
+  try {
+    const base = (env.IT_HUB_URL ?? "").trim().replace(/\/+$/, "");
+    const key = (env.IT_HUB_API_KEY ?? "").trim();
+    if (!base || !key) {
+      if (!saidNotConfigured) console.log("[health-hub] IT_HUB_URL or IT_HUB_API_KEY not set; no report sent");
+      saidNotConfigured = true;
+      return { sent: false, reason: "not configured" };
+    }
+    const report = buildHealthReport(await collectSignals(deps), (deps.now ?? new Date()).toISOString());
+    const resp = await fetch(`${base}/api/v1/sys/health`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+      body: JSON.stringify(report),
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+    });
+    if (!resp.ok) {
+      console.warn(`[health-hub] IT Hub answered ${resp.status}`);
+      return { sent: false, reason: `IT Hub ${resp.status}` };
+    }
+    return { sent: true };
+  } catch (e) {
+    console.warn("[health-hub] send failed:", e instanceof Error ? e.message : e);
+    return { sent: false, reason: "send failed" };
+  }
+}
