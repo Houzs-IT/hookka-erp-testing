@@ -205,6 +205,8 @@ export function SalesScreen() {
   const retryList = server ? pages.retry : full.refresh;
 
   const rows = useMemo(() => {
+    // The rows still held answer an older question; under the new chip they would read as its orders.
+    if (listFailed) return [];
     if (server || !fullData) return pages.rows ? source.select({ data: pages.rows }) : [];
     const byChip = allRows.filter(
       (r) => chipMatches(str(r, "status"), chip),
@@ -213,7 +215,7 @@ export function SalesScreen() {
     // Empty dates (no Expected DD) go last instead of first (BUG-2026-12-01-650).
     const sortCol = sort ? source.columns.find((c) => c.key === sort.key) : undefined;
     return emptyLast(applySort(filtered, source.columns, sort), sortCol ? (r) => sortCol.value(r) : null);
-  }, [server, fullData, pages.rows, allRows, chip, source, filters, dq, sort]);
+  }, [listFailed, server, fullData, pages.rows, allRows, chip, source, filters, dq, sort]);
 
   const figures = stats ? soStatsFigures(stats, chip, CHIP_KEYS) : null;
   // Per-chip counts + the summary strip (count · revenue over the searched set).
@@ -300,13 +302,6 @@ export function SalesScreen() {
           />
         ) : null}
       </>
-
-      {listFailed && rows.length > 0 ? (
-        // Said above the older rows left on screen.
-        <div style={{ display: "flex", flexDirection: "column", padding: "0 18px" }}>
-          <MoreRows hidden={0} onMore={retryList} retry={retryList} />
-        </div>
-      ) : null}
 
       {loading && rows.length === 0 ? (
         <Msg text="Loading…" />

@@ -18,7 +18,7 @@ export function MoreRows({ hidden, onMore, auto = false, retry }: { hidden: numb
     return () => io.disconnect();
   }, [auto, retry, hidden]);
   if (hidden <= 0 && !retry) return null;
-  return (
+  const button = (
     <button
       ref={ref}
       type="button"
@@ -41,4 +41,6 @@ export function MoreRows({ hidden, onMore, auto = false, retry }: { hidden: numb
       {retry ? "Couldn’t load the orders. Try again" : `Show more (${hidden} more)`}
     </button>
   );
+  // An alert of the page's own: the shell's banner (load-notice.tsx) then steps aside.
+  return retry ? <div role="alert" style={{ display: "contents" }}>{button}</div> : button;
 }

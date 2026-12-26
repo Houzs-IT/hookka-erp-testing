@@ -149,8 +149,11 @@ test("a first page that fails offers Try again, not an empty list", async () => 
     route: "/m/sales", routePath: "/m/sales", list: listFixture({ rows: [] }),
     server: { "/api/sales-orders?": () => ({ success: false, error: "down" }) },
   });
-  assert.match(html, /Try again/);
+  // One message: as the page's own alert it makes the shell's banner step aside (load-notice.tsx).
+  assert.match(html, /<div role="alert"[^>]*><button[^>]*>[^<]*Try again/);
   assert.doesNotMatch(html, /No matching sales orders|No sales orders/);
+  // The orders of the chip before stay in memory; under the new chip's name they would read as its orders.
+  assert.match(read("src/pages/m/screens/SalesScreen.tsx"), /const rows = useMemo\(\(\) => \{\s*(\/\/[^\n]*\n\s*)*if \(listFailed\) return \[\];/);
 });
 
 test("an invoice with a customer id keeps the customer's older name; without one the name decides", () => {
