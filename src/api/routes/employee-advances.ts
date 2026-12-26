@@ -17,7 +17,7 @@
 // the operator is told WHY rather than watching a save do nothing.
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
-import { bumpWorkerPackVerCtx } from "../lib/worker-perf";
+import { bumpWorkerPackVerCtx } from "../lib/worker-pack-version";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { idempotent } from "../lib/idempotency";

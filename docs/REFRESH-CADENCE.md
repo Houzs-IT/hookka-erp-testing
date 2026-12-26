@@ -91,3 +91,6 @@ Mostly list pages: add refetch-on-focus + after-own-write invalidation (not aggr
 - POST /api/internal/warm-daily (+?only= per-report split) + 02:15 MYT workflow.
 - Known limit to re-time on prod with the floor active: closed-month probe is table-level; busy-table writes rebuild closed copies in working hours. Next step if daytime disappoints: serve-then-refresh on the month stores.
 
+## Built on feat/worker-packs (2026-12-26): the worker phone
+- My Pay and History: one stored copy per worker, served for at most 10 minutes. A write to that worker's punches, hours, docks, claims or job cards retires his copy at once and nobody else's (`src/api/lib/worker-pack-version.ts`). Pay rules, departments, a helper flag or a corrected name retire every copy at once, Team included. The KPI payout on My Pay is never stored: it is worked out on each opening.
+- Team (`GET /api/worker/team-stats`, `/department-performance`): stored per scope (departments, categories, range, filters, today's date), 5min while the range includes today, 30min once it is over. Scans and punches do not clear it.

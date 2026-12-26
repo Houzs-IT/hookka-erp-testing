@@ -14,6 +14,7 @@ import {
   chunkList,
   loadLiveDeptKeys,
 } from "./fill-zero-minutes";
+import { bumpCardWorkers } from "./worker-pack-version";
 
 export interface BomMinutesSource {
   wipComponents: string | null;
@@ -204,6 +205,7 @@ export async function writeCardMinutesChanges(
       if (audit) statements.push(audit);
     }
     await db.batch(statements);
+    await bumpCardWorkers(db, part.map((change) => change.jcId));
     updated += part.length;
   }
   return updated;

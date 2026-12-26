@@ -40,6 +40,7 @@ import { completeWholeCardsStatements, observedOn } from "./scan-piece-claim";
 import { blockerMessage, type SequenceCard } from "./sequence-lock";
 import { coveringFabCut, enforcedSequenceBlockers, isMergedFabCut } from "./sequence-lock-scope";
 import { abortIf, loadPartStockOrderIds, str, type Row } from "./work-order-tables";
+import { bumpWorkers } from "./worker-pack-version";
 
 /** Entered in the office: on which date it was finished, and by whom entered. */
 export type OfficeEntry = { date: string; userId: string | null };
@@ -286,6 +287,8 @@ export async function openBulkScan(
       undo();
       throw e;
     }
+    // The cards had nobody on them, so these are all the people whose minutes moved.
+    await bumpWorkers(db, workers.map((w) => w.id));
     for (const d of done) slotsOf.set(d.before.id, []);
 
     // Saved. What follows is worked out again from the cards, so a failure here

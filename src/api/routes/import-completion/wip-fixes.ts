@@ -10,6 +10,7 @@ import { getOrgId } from "../../lib/tenant";
 import { emitAudit } from "../../lib/audit";
 import { loadRmMerge, rmMergeStatements } from "../../lib/rm-merge-data";
 import { ensureJobCardCompletedAt } from "../../lib/job-card-completed-at";
+import { bumpCardWorkers } from "../../lib/worker-pack-version";
 import { breakBomIntoWips, type BomVariantContext } from "../../lib/bom-wip-breakdown";
 import { findJobCardsByPO, loadProductionOrderById, CASCADE_DATE_CLAMP, addDaysISO, UPH_POFOLD_TARGET_DEPTS, UPH_POFOLD_DEPT_ORDER, type UphPofoldCandidate, type FcCandidate, type RefundCandidateRow, type RefundSiblingRow, type RebuildJcRow, type RebuildPoRow, type RebuildWipRow, type JcBackfillRow, type DriftSample, ACTIVE_JC_STATUSES, COMPLETED_JC_STATUSES, type RefreshJcRow } from "./_shared";
 
@@ -216,6 +217,7 @@ app.post("/uph-pofold-backfill", async (c) => {
         )
         .bind(plan.newDate, plan.actualMinutes, plan.id)
         .run();
+      await bumpCardWorkers(db, [plan.id]);
       updated++;
     } catch (err) {
       errors.push({
@@ -532,6 +534,7 @@ app.post("/fab-cut-pofold-backfill", async (c) => {
         )
         .bind(plan.newDate, plan.actualMinutes, plan.fcId)
         .run();
+      await bumpCardWorkers(db, [plan.fcId]);
       updated++;
     } catch (err) {
       errors.push({
@@ -2253,6 +2256,7 @@ app.post("/backfill-jc-production-time-from-bom", async (c) => {
     if (stmts.length > 0) {
       try {
         await db.batch(stmts);
+        await bumpCardWorkers(db, slice.map((u) => u.id));
         updated += stmts.length;
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);

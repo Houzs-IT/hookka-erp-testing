@@ -11,7 +11,7 @@
 //   PUT  /api/payslips                        → bulk status update for period
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
-import { bumpWorkerPackVerCtx } from "../lib/worker-perf";
+import { bumpWorkerPackVerCtx } from "../lib/worker-pack-version";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
@@ -1615,11 +1615,11 @@ export async function generatePayslipsForPeriod(c: Context<Env>, body: GenerateB
       if (penaltySen > 0) await linkPenaltyLinesToPayslip(c.var.DB, period, workerId, payslipId);
       if (pieceSen > 0) await linkPieceRecordsToPayslip(c.var.DB, period, workerId, payslipId);
     }
+    // Fresh payslips change every covered worker's My Pay (per-worker pack version).
+    await bumpWorkerPackVerCtx(c, activeWorkers.map((w) => w.id));
 
     const data = rows.map(rowToPayslip);
     await emitAudit(c, { resource: "payroll", resourceId: String(period), action: "generate", after: { period, payslips: data.length } });
-    // Fresh payslips change every covered worker's My Pay (per-worker pack version).
-    await bumpWorkerPackVerCtx(c, activeWorkers.map((w) => w.id));
     return c.json({ success: true, data, total: data.length }, 201);
   } catch (e) {
     // This bare catch wrapped the ENTIRE generation and reported every failure

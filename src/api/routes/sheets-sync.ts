@@ -56,6 +56,7 @@ import {
   verifyWebhookSignature,
 } from "../lib/sheets-sync";
 import { todayYmdMY } from "../../lib/utils";
+import { bumpCardWorkers } from "../lib/worker-pack-version";
 
 const app = new Hono<Env>();
 
@@ -299,6 +300,7 @@ app.post("/apps-script-webhook", async (c) => {
   if (sequenceGuardIds.length > 0 && (jcWrite.meta?.changes ?? 1) === 0) {
     return sequenceRaceRefusal(db, c, { id: jc.id, productionOrderId: jc.productionOrderId });
   }
+  await bumpCardWorkers(db, [jc.id]);
   if (newStatus !== jc.status) {
     await syncStockPiece(db, orgId, jc.id);
     await offerStockToOrders(c, { codes: backInStock, notTo: [jc.productionOrderId] });

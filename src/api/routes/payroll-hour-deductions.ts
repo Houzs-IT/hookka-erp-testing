@@ -16,7 +16,7 @@
 // under-recorded gap closes.
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
-import { bumpWorkerPackVerCtx } from "../lib/worker-perf";
+import { bumpWorkerPackVerCtx } from "../lib/worker-pack-version";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
 import {
@@ -180,6 +180,7 @@ app.post("/auto-from-punch", async (c) => {
     clockIn,
     clockOut,
   });
+  await bumpWorkerPackVerCtx(c, [workerId]);
   return c.json({ success: true, data: result });
 });
 
@@ -376,6 +377,7 @@ app.post("/settle-period", async (c) => {
       }
       if (r.reason === "period-locked") periodLockedHit = true;
     }
+    await bumpWorkerPackVerCtx(c, [workerId]);
     // A finalised month short-circuits everything — stop scanning once we know.
     if (periodLockedHit) break;
   }

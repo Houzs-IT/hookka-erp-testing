@@ -104,7 +104,7 @@ function makeDb({ holidays = [], hours = [], punches = [], standardDay = 9 } = {
       },
       all: async () => ({ results: rows() }),
       run: async () => {
-        if (/^INSERT INTO worker_(history|payslips)_snapshot/.test(s)) st.snapshots.set(bound[1], { data: bound[2], builtFrom: bound[3], sourceRows: null });
+        if (/^INSERT INTO worker_(history|payslips)_snapshot/.test(s)) st.snapshots.set(bound[1], { data: bound[2], builtFrom: bound[3], builtAt: bound[4], sourceRows: null, packVer: bound[6] });
         return { meta: { changes: 1 } };
       },
     };

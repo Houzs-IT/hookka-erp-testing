@@ -46,8 +46,9 @@ import {
   withWorkerSnapshot,
   freshReads,
   loadActiveBomRowsMemoized,
-  bumpWorkerPackVer,
+  WORKER_TEAM_SNAPSHOT,
 } from "../lib/worker-perf";
+import { bumpWorkerPackVer } from "../lib/worker-pack-version";
 import { finishedBetween, loadOwnCards, openOrFinishedOn } from "../lib/worker-own-cards";
 import { maybeApplyAutoPunchDock } from "../lib/attendance-deduct";
 // Shared with POST /api/attendance so both punch surfaces clear the unmeasured
@@ -1193,6 +1194,8 @@ async function autoCloseForgottenPunch(
       row.id,
     )
     .run();
+  const workerId = row.employeeId ?? (row as { employee_id?: string }).employee_id ?? "";
+  await bumpWorkerPackVer(db, DEFAULT_ORG_ID, [workerId]);
 
   // BUG-2026-08-01-004 — closing the punch was never enough. Pay reads
   // working_hour_entries, NOT attendance_records: a day with no entries is an
@@ -1205,18 +1208,18 @@ async function autoCloseForgottenPunch(
   // helper's own gate). Best-effort: a hiccup here must not undo the close.
   try {
     const r = row as AttendanceRow & {
-      employee_id?: string;
       department_code?: string;
     };
     await autofillWorkingHoursFromPunch(db, {
       attendanceId: row.id,
-      workerId: row.employeeId ?? r.employee_id ?? "",
+      workerId,
       date: (row.date || "").slice(0, 10),
       clockIn: row.clockIn ?? "",
       clockOut: outTime,
       homeDeptCode: row.departmentCode ?? r.department_code ?? null,
       fixedHours: stdMin / 60,
     });
+    await bumpWorkerPackVer(db, DEFAULT_ORG_ID, [workerId]);
   } catch (e) {
     console.warn("[auto-clockout] working-hours auto-fill skipped", row.id, e);
   }
@@ -1357,6 +1360,7 @@ app.post("/clock", async (c) => {
           .bind(existing.id)
           .run();
       }
+      await bumpWorkerPackVer(c.var.DB, DEFAULT_ORG_ID, [worker.id]);
       await stampPunchGeo(c.var.DB, existing.id, "CLOCK_IN", lat, lng);
       await stampPunchPhoto(c.var.DB, existing.id, "CLOCK_IN", photo);
       const row = await c.var.DB.prepare(
@@ -1364,8 +1368,7 @@ app.post("/clock", async (c) => {
       )
         .bind(existing.id)
         .first<AttendanceRow>();
-      await bumpWorkerPackVer(c.var.DB, DEFAULT_ORG_ID, [worker.id]);
-    return c.json({ success: true, data: row });
+      return c.json({ success: true, data: row });
     }
 
     const dept = worker.departmentId
@@ -1396,6 +1399,7 @@ app.post("/clock", async (c) => {
         time,
       )
       .run();
+    await bumpWorkerPackVer(c.var.DB, DEFAULT_ORG_ID, [worker.id]);
     await stampPunchGeo(c.var.DB, id, "CLOCK_IN", lat, lng);
     await stampPunchPhoto(c.var.DB, id, "CLOCK_IN", photo);
     const row = await c.var.DB.prepare(
@@ -1403,7 +1407,6 @@ app.post("/clock", async (c) => {
     )
       .bind(id)
       .first<AttendanceRow>();
-    await bumpWorkerPackVer(c.var.DB, DEFAULT_ORG_ID, [worker.id]);
     return c.json({ success: true, data: row });
   }
 
@@ -1444,6 +1447,7 @@ app.post("/clock", async (c) => {
       existing.id,
     )
     .run();
+  await bumpWorkerPackVer(c.var.DB, DEFAULT_ORG_ID, [worker.id]);
   await stampPunchGeo(c.var.DB, existing.id, "CLOCK_OUT", lat, lng);
   await stampPunchPhoto(c.var.DB, existing.id, "CLOCK_OUT", photo);
 
@@ -1514,6 +1518,8 @@ app.post("/clock", async (c) => {
     } catch (e) {
       console.warn("[worker/clock] auto short-hour dock skipped:", e);
     }
+    // Again: the hours and the dock just written are what My Pay counts.
+    await bumpWorkerPackVer(c.var.DB, DEFAULT_ORG_ID, [worker.id]);
   }
 
   const row = await c.var.DB.prepare(
@@ -1521,8 +1527,7 @@ app.post("/clock", async (c) => {
   )
     .bind(existing.id)
     .first<AttendanceRow>();
-  await bumpWorkerPackVer(c.var.DB, DEFAULT_ORG_ID, [worker.id]);
-    return c.json({ success: true, data: row });
+  return c.json({ success: true, data: row });
 });
 
 // ============================================================
@@ -1636,22 +1641,20 @@ app.get("/history", async (c) => {
   );
   const holidaysInRange = [...publicHolidays].filter((d) => d >= fromStr && d <= toStr).sort();
 
-  // Cache-aside snapshot (lazy recompute-on-READ). The freshness probe takes
-  // MAX(updated_at/created_at) across the source tables; any office/floor edit
-  // bumps one and the next read recomputes. The snapshot result is byte-
-  // identical to the live compute — pure latency win, no behaviour change.
+  // Cache-aside snapshot (lazy recompute-on-READ): any write to this worker's
+  // hours or cards retires it, and it is never older than 10 minutes. The result
+  // is byte-identical to the live compute — pure latency win.
   const histData = await withWorkerSnapshot(
     c.var.DB,
     {
       tableName: "worker_history_snapshot",
       // Hot tables (attendance punches, hour entries, job cards, piece scans,
-      // production orders) left this list on 2026-12-26: any worker's punch
-      // retired EVERY worker's copy. They invalidate through the per-worker
-      // pack version instead (workerId below; bumps at the write sites).
-      sourceTables: [
-        "worker_nonprod_requests",
-        "workers",
-      ] as const,
+      // production orders, time adjustments) left this list on 2026-12-26: any
+      // worker's punch retired EVERY worker's copy. They retire one worker's copy
+      // instead (workerId below, lib/worker-pack-version.ts). What is left has no
+      // date to look at (workers, departments, pay_rule_versions): saving one of
+      // those moves the number of that worker, or the one for everybody.
+      sourceTables: [],
       orgId: DEFAULT_ORG_ID,
       workerId,
       // v2: daily[] rows carry deptHours (DEV-31) — older snapshots lack it.
@@ -2209,19 +2212,30 @@ app.get("/payslips", async (c) => {
 
   let pieceLines: Awaited<ReturnType<typeof loadWorkerPieceLines>> = [];
   let piecePending: { completedDate: string; poNo: string; itemCode: string; quantity: number }[] = [];
-  const mine = await freshReads(c.var.DB)
-    .prepare(
-      `SELECT is_outsource, departmentCode, basicSalarySen, workingDaysPerMonth, workingHoursPerDay, otMultiplier,
-              payMode, dailyRateSen, efficiencyAllowanceSen, efficiencyThresholdPct, leadershipAllowanceSen
-         FROM workers WHERE id = ?`,
-    )
-    .bind(workerId)
-    .first<Record<string, unknown>>();
+  const freshDb = freshReads(c.var.DB);
+  const [mineRow, holidayRow] = await Promise.all([
+    freshDb
+      .prepare(
+        `SELECT is_outsource, departmentCode, basicSalarySen, workingDaysPerMonth, workingHoursPerDay, otMultiplier,
+                payMode, dailyRateSen, efficiencyAllowanceSen, efficiencyThresholdPct, leadershipAllowanceSen
+           FROM workers WHERE id = ?`,
+      )
+      .bind(workerId)
+      .first<WorkerRow & { is_outsource?: unknown; isOutsource?: unknown }>(),
+    freshDb.prepare("SELECT value FROM kv_config WHERE key = ?").bind("public_holidays").first<{ value: string | null }>(),
+  ]);
+  // The pay below is worked out from THIS row, never from auth.worker: that one is a
+  // plain read, up to a minute old, and pay from old settings would be stored under
+  // the key of the new ones.
+  const mine = mineRow ?? { ...auth.worker, is_outsource: false, isOutsource: false };
+  // A holiday is never charged as an absence, and it decides which hours are OT.
+  const publicHolidays = parsePublicHolidays(holidayRow?.value);
   // workers has no updated_at, so a changed salary or standard day moves no source
-  // table's date. A digest of these settings is part of the key instead (a digest:
-  // no salary in a key), and a change shows on the next look.
-  const payKey = (await sha256Hex(JSON.stringify(mine ?? {}))).slice(0, 12);
-  if (mine?.is_outsource ?? mine?.isOutsource) {
+  // table's date; kv_config has one, but dozens of other settings are saved there
+  // too. A digest of these settings and the holidays is part of the key instead (a
+  // digest: no salary in a key), and a change shows on the next look.
+  const payKey = (await sha256Hex(JSON.stringify([mine, [...publicHolidays].sort()]))).slice(0, 12);
+  if (mine.is_outsource ?? mine.isOutsource) {
     try {
       const synced = await syncScannedPieceRecords(c.var.DB, snapPeriod);
       piecePending = synced.pending
@@ -2235,28 +2249,22 @@ app.get("/payslips", async (c) => {
   const pieceWagesSen = pieceLines.reduce((sum, line) => sum + line.amountSen, 0);
 
   // Cache-aside snapshot (lazy recompute-on-READ). Freshness = MAX across the
-  // labor + efficiency inputs (working_hour_entries, payroll_hour_deductions,
-  // worker_salary_history, job_cards) plus payslips (a newly-generated stored
-  // payslip must surface in `history`). Byte-identical to the live compute.
+  // slow-moving pay inputs plus payslips (a newly-generated stored payslip must
+  // surface in `history`), and this worker's own version for the hours, docks and
+  // job cards. Byte-identical to the live compute.
   const payslipsData = await withWorkerSnapshot(
     c.var.DB,
     {
       tableName: "worker_payslips_snapshot",
-      // working_hour_entries + job_cards (hot) moved to the per-worker pack
-      // version on 2026-12-26 - see /history above.
+      // working_hour_entries, job_cards, payroll_hour_deductions (a punch-out
+      // writes the short-hour dock) and worker_nonprod_requests moved to the
+      // per-worker version on 2026-12-26 — see /history above.
       sourceTables: [
-        "payroll_hour_deductions",
         "worker_salary_history",
         "payslips",
-        // 2026-07-14 freshness fix: the live current-month estimate reads these
-        // too (kv_config public_holidays; workers efficiency allowance/basic;
-        // worker_nonprod_requests ADD_PROD minutes) — all trackable, so add them
-        // so an edit invalidates the payslip snapshot. (departments +
-        // pay_rule_versions also feed it but have no updated_at/created_at column
-        // the freshness probe can read → those are wiped explicitly on write.)
-        "kv_config",
-        "workers",
-        "worker_nonprod_requests",
+        // Not here: the public holidays and the worker's settings (in the key), and
+        // departments + pay_rule_versions, which have no updated_at/created_at column
+        // the probe can read (saving one calls bumpAllWorkers).
         // The advance dates and notes shown under a finished month.
         "employee_advances",
       ] as const,
@@ -2266,9 +2274,9 @@ app.get("/payslips", async (c) => {
       // carries (":adv" the salary advance, ":late" the late charge priced
       // from a per-day worker's day rate, ":daily" the per-day fields on the
       // current month, ":past" each past month's status, ":piece" each month's
-      // piece wages, ":exact" OT minutes with two decimals), so no cached month
-      // hides one.
-      cacheKey: `${workerId}:${snapPeriod}:adv:late:daily:past:piece:exact:${payKey}`,
+      // piece wages, ":exact" OT minutes with two decimals, ":nokpi" the KPI payout
+      // left the copy), so no cached month hides one.
+      cacheKey: `${workerId}:${snapPeriod}:adv:late:daily:past:piece:exact:nokpi:${payKey}`,
     },
     async (db) => {
 
@@ -2426,28 +2434,6 @@ app.get("/payslips", async (c) => {
     .bind(workerId, `${monthPrefix}%`)
     .all<{ date: string; hours: number }>();
 
-  // Public holidays — kv_config['public_holidays'], a JSON array of
-  // YYYY-MM-DD strings. A holiday is never charged to the worker as an
-  // absence (the divisor still stays at workingDaysPerMonth).
-  const phRes = await db.prepare(
-    "SELECT value FROM kv_config WHERE key = ?",
-  )
-    .bind("public_holidays")
-    .first<{ value: string }>();
-  const publicHolidays = new Set<string>();
-  if (phRes?.value) {
-    try {
-      const parsed = JSON.parse(phRes.value);
-      if (Array.isArray(parsed)) {
-        for (const d of parsed) {
-          if (typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
-            publicHolidays.add(d);
-          }
-        }
-      }
-    } catch { /* malformed payload — treat as no holidays */ }
-  }
-
   // Salary effective for THIS month — day-weighted if it changed mid-month (the
   // "Effective from" feature). SAME source the admin payroll + projected estimate
   // use, so the worker's phone matches what they're actually paid even after a
@@ -2468,7 +2454,7 @@ app.get("/payslips", async (c) => {
   }
   const effectiveSalarySen = effectiveSalarySenForMonth(
     salaryHistory,
-    auth.worker.basicSalarySen,
+    mine.basicSalarySen,
     now.getFullYear(),
     now.getMonth() + 1,
     publicHolidays,
@@ -2527,9 +2513,9 @@ app.get("/payslips", async (c) => {
   const labor = computeMonthlyLabor({
     worker: {
       basicSalarySen: effectiveSalarySen,
-      workingDaysPerMonth: auth.worker.workingDaysPerMonth,
-      workingHoursPerDay: auth.worker.workingHoursPerDay,
-      otMultiplier: auth.worker.otMultiplier,
+      workingDaysPerMonth: mine.workingDaysPerMonth,
+      workingHoursPerDay: mine.workingHoursPerDay,
+      otMultiplier: mine.otMultiplier,
       payMode: payWorker?.payMode,
       dailyRateSen: Number(payWorker?.dailyRateSen) || 0,
     },
@@ -2548,7 +2534,7 @@ app.get("/payslips", async (c) => {
   // just used, so the dates line up with the counts. Display-only (no amounts);
   // lets My Pay drill the Absent / OT figures down to the specific dates.
   const dayDetail = computeAttendanceDayDetail({
-    worker: { workingHoursPerDay: auth.worker.workingHoursPerDay },
+    worker: { workingHoursPerDay: mine.workingHoursPerDay },
     year: now.getFullYear(),
     month: now.getMonth() + 1,
     days: dayRows,
@@ -2588,15 +2574,6 @@ app.get("/payslips", async (c) => {
   const leadershipAllowanceSen = resolveLeadershipAllowanceSen(
     effCfg?.leadershipAllowanceSen,
   );
-  // KPI allowance (owner 2026-12-02) — the same to-date estimate shape as the
-  // efficiency allowance: this month's KPI payout so far, not pro-rated until
-  // the office generates the payslip. The worker sees the money only, never a
-  // KPI card. 0 for a worker without a KPI.
-  const kpiAllowanceSen =
-    (await workerKpiPayoutsForPayroll(c, period, [
-      { id: workerId, departmentCode: auth.worker.departmentCode ?? null },
-    ])).get(workerId) ?? 0;
-
   // The stored payslip for this period, if the office has generated one.
   // DRAFT (or none) → the numbers above are an estimate.
   let payslipStatus: "NONE" | "DRAFT" | "APPROVED" | "PAID" = "NONE";
@@ -2631,9 +2608,8 @@ app.get("/payslips", async (c) => {
           otSen: labor.payroll.otPaySen,
           efficiencyAllowanceSen,
           leadershipAllowanceSen,
-          kpiAllowanceSen,
-          estimatedGrossSen:
-            labor.payroll.grossSen + efficiencyAllowanceSen + leadershipAllowanceSen + kpiAllowanceSen,
+          // Without the KPI payout and the piece wages: both are added below.
+          estimatedGrossSen: labor.payroll.grossSen + efficiencyAllowanceSen + leadershipAllowanceSen,
           // Per-day detail so My Pay can show WHICH days were absent / had OT /
           // were late-or-short (each docked day + the hours docked).
           absentDates: dayDetail.absentDates,
@@ -2661,13 +2637,25 @@ app.get("/payslips", async (c) => {
     },
   );
 
+  // KPI allowance (owner 2026-12-02) — the same to-date estimate shape as the
+  // efficiency allowance: this month's KPI payout so far, not pro-rated until
+  // the office generates the payslip. The worker sees the money only, never a
+  // KPI card. 0 for a worker without a KPI (one short read). Never part of the
+  // stored copy: penalties, leave, quality checks, ratings and targets all move
+  // it, and none of those writes says whose My Pay it changed.
+  const kpiAllowanceSen =
+    (await workerKpiPayoutsForPayroll(c, snapPeriod, [
+      { id: workerId, departmentCode: mine.departmentCode ?? null },
+    ])).get(workerId) ?? 0;
+
   return c.json({
     success: true,
     data: {
       ...payslipsData,
       current: {
         ...payslipsData.current,
-        estimatedGrossSen: payslipsData.current.estimatedGrossSen + pieceWagesSen,
+        kpiAllowanceSen,
+        estimatedGrossSen: payslipsData.current.estimatedGrossSen + kpiAllowanceSen + pieceWagesSen,
         pieceWagesSen,
         pieceLines,
         piecePending,
@@ -3742,6 +3730,62 @@ app.post("/nonprod-requests", async (c) => {
 });
 
 // ============================================================
+// The Team screen: both answers below are for Operator Leaders only and only
+// read. Each is kept (worker_team_snapshot) and worked out again when it is too
+// old: 5 minutes while the range still includes today, 30 once it is over
+// (docs/REFRESH-CADENCE.md). A phone opening the screen in between gets the copy
+// at once; no scan or punch clears it, so a busy floor does not slow it down.
+//
+// `scope` is everything the answer is made of: the departments and categories
+// the leader may see (in their order, which is the order of the rows), the
+// range and the filters. Nothing else about the person is in the answer, so two
+// leaders share a copy only when they may see exactly the same. The caller
+// checks the role before it gets here.
+// ============================================================
+const TEAM_MAX_AGE_MS = 5 * 60_000;
+const TEAM_PAST_MAX_AGE_MS = 30 * 60_000;
+async function storedTeamAnswer<T extends Record<string, unknown>>(
+  db: D1Database,
+  screen: "team-stats:v1" | "department-performance:v1",
+  scope: { departments: string[]; categories: string[]; from: string; to: string; departmentCode?: string | null; category?: string | null },
+  compute: (db: D1Database) => Promise<T>,
+): Promise<T> {
+  await ensureWorkerSnapshotTables(db);
+  // Who is in the team depends on the day too (people employed today).
+  const today = todayYmdMY();
+  return withWorkerSnapshot(
+    db,
+    {
+      tableName: WORKER_TEAM_SNAPSHOT,
+      sourceTables: [],
+      orgId: DEFAULT_ORG_ID,
+      cacheKey: JSON.stringify([
+        screen, today, scope.from, scope.to, scope.departments, scope.categories,
+        scope.departmentCode ?? null, scope.category ?? null,
+      ]),
+      maxAgeMs: scope.to >= today ? TEAM_MAX_AGE_MS : TEAM_PAST_MAX_AGE_MS,
+    },
+    compute,
+  );
+}
+
+/** The categories a leader is responsible for; none set (or malformed) = both. */
+function leaderCategories(worker: WorkerRow): Array<"SOFA" | "BEDFRAME"> {
+  let raw = (worker as { categories?: unknown }).categories;
+  if (typeof raw === "string" && raw.length > 0) {
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      /* malformed → no filter */
+    }
+  }
+  const cleaned = Array.isArray(raw)
+    ? raw.filter((x): x is "SOFA" | "BEDFRAME" => x === "SOFA" || x === "BEDFRAME")
+    : [];
+  return cleaned.length > 0 ? cleaned : ["SOFA", "BEDFRAME"];
+}
+
+// ============================================================
 // GET /api/worker/team-stats?from=YYYY-MM-DD&to=YYYY-MM-DD
 //
 // Operator Leader dashboard aggregator. Returns a per-(department × category)
@@ -3794,11 +3838,19 @@ app.get("/team-stats", async (c) => {
     });
   }
 
+  // Every category the leader is responsible for (Wei Siang 2026-05-10).
+  const CATEGORIES = leaderCategories(worker);
+  const data = await storedTeamAnswer(
+    c.var.DB,
+    "team-stats:v1",
+    { departments: leaderDepts, categories: CATEGORIES, from: fromStr, to: toStr },
+    async (db) => {
+
   // ---- Resolve every team worker (active workers whose dept set intersects
   // the leader's). We pull ACTIVE workers and parse their JSON client-side
   // (≤50 active workers, brute force is fine).
   // The team = people employed today (one employment rule, owner 2026-11-21).
-  const allWorkersRes = await c.var.DB.prepare(
+  const allWorkersRes = await db.prepare(
     `SELECT id, departmentCode, departmentCodes FROM workers WHERE ${employedOnSql("")}`,
   ).bind(...employedOnParams(todayYmdMY())).all<{
     id: string;
@@ -3828,34 +3880,6 @@ app.get("/team-stats", async (c) => {
 
   type CellKey = string; // `${deptCode}::${category}`
   const cellKey = (d: string, cat: string): CellKey => `${d}::${cat}`;
-  // Scope categories to whatever the leader is responsible for. Empty list
-  // means "no filter" — show both SOFA and BEDFRAME. Wei Siang 2026-05-10.
-  const ALL_CATEGORIES: Array<"SOFA" | "BEDFRAME"> = ["SOFA", "BEDFRAME"];
-  const leaderCats = (() => {
-    const raw = (worker as { categories?: string | string[] | null }).categories;
-    if (Array.isArray(raw)) {
-      const cleaned = raw.filter(
-        (x): x is "SOFA" | "BEDFRAME" => x === "SOFA" || x === "BEDFRAME",
-      );
-      return cleaned.length > 0 ? cleaned : null;
-    }
-    if (typeof raw === "string" && raw.length > 0) {
-      try {
-        const arr = JSON.parse(raw);
-        if (Array.isArray(arr)) {
-          const cleaned = arr.filter(
-            (x): x is "SOFA" | "BEDFRAME" => x === "SOFA" || x === "BEDFRAME",
-          );
-          return cleaned.length > 0 ? cleaned : null;
-        }
-      } catch {
-        /* malformed → no filter */
-      }
-    }
-    return null;
-  })();
-  const CATEGORIES: Array<"SOFA" | "BEDFRAME"> = leaderCats ?? ALL_CATEGORIES;
-
   type Cell = {
     departmentCode: string;
     category: "SOFA" | "BEDFRAME";
@@ -3867,7 +3891,7 @@ app.get("/team-stats", async (c) => {
     workerIds: Set<string>;
   };
   const cells = new Map<CellKey, Cell>();
-  const teamHelpers = await helperWorkerIds(c.var.DB);
+  const teamHelpers = await helperWorkerIds(db);
   // A helper is a helper only on a day he scanned nothing (owner 2026-11-18
   // 「当他们scan了 就代表那天不是helper了」): his hours wait until the cards
   // say which days he scanned.
@@ -3893,7 +3917,7 @@ app.get("/team-stats", async (c) => {
     const idArr = Array.from(allTeamIds);
     const idPh = idArr.map(() => "?").join(",");
     const deptPh = leaderDepts.map(() => "?").join(",");
-    const wheRes = await c.var.DB.prepare(
+    const wheRes = await db.prepare(
       `SELECT workerId, departmentCode, category, hours, date
          FROM working_hour_entries
         WHERE workerId IN (${idPh})
@@ -3925,7 +3949,7 @@ app.get("/team-stats", async (c) => {
   // then filter by team membership and join to PO for itemCategory.
   if (allTeamIds.size > 0) {
     const deptPh = leaderDepts.map(() => "?").join(",");
-    const jcRes = await c.var.DB.prepare(
+    const jcRes = await db.prepare(
       `SELECT id, productionOrderId, departmentCode, status, pic1Id, pic2Id,
               completedDate, estMinutes, actualMinutes, wipQty
          FROM job_cards
@@ -3954,7 +3978,7 @@ app.get("/team-stats", async (c) => {
     if (candidateJcs.length > 0) {
       const ids = candidateJcs.map((j) => j.id);
       const ph = ids.map(() => "?").join(",");
-      const r = await c.var.DB.prepare(
+      const r = await db.prepare(
         `SELECT * FROM piece_pics WHERE jobCardId IN (${ph})`,
       )
         .bind(...ids)
@@ -3975,7 +3999,7 @@ app.get("/team-stats", async (c) => {
     const poCategoryById = new Map<string, string | null>();
     if (poIds.length > 0) {
       const ph = poIds.map(() => "?").join(",");
-      const r = await c.var.DB.prepare(
+      const r = await db.prepare(
         `SELECT id, itemCategory FROM production_orders WHERE id IN (${ph})`,
       )
         .bind(...poIds)
@@ -4041,14 +4065,14 @@ app.get("/team-stats", async (c) => {
     workerCount: cell.workerIds.size,
   }));
 
-  return c.json({
-    success: true,
-    data: {
-      isLeader: true,
-      range: { from: fromStr, to: toStr },
-      rows,
+  return {
+    isLeader: true,
+    range: { from: fromStr, to: toStr },
+    rows,
+  };
     },
-  });
+  );
+  return c.json({ success: true, data });
 });
 
 // ============================================================
@@ -4135,34 +4159,7 @@ app.get("/department-performance", async (c) => {
   );
 
   // Leader's category restriction — same parse as team-stats above.
-  const leaderCats: Array<"SOFA" | "BEDFRAME"> | null = (() => {
-    const raw = (worker as { categories?: string | string[] | null })
-      .categories;
-    if (Array.isArray(raw)) {
-      const cleaned = raw.filter(
-        (x): x is "SOFA" | "BEDFRAME" => x === "SOFA" || x === "BEDFRAME",
-      );
-      return cleaned.length > 0 ? cleaned : null;
-    }
-    if (typeof raw === "string" && raw.length > 0) {
-      try {
-        const arr = JSON.parse(raw);
-        if (Array.isArray(arr)) {
-          const cleaned = arr.filter(
-            (x): x is "SOFA" | "BEDFRAME" => x === "SOFA" || x === "BEDFRAME",
-          );
-          return cleaned.length > 0 ? cleaned : null;
-        }
-      } catch {
-        /* malformed → no restriction */
-      }
-    }
-    return null;
-  })();
-  const allowedCats: Array<"SOFA" | "BEDFRAME"> = leaderCats ?? [
-    "SOFA",
-    "BEDFRAME",
-  ];
+  const allowedCats = leaderCategories(worker);
 
   // Filter clamping. Out-of-scope inputs fall back to "no filter" so the
   // result stays scoped to the leader's full set rather than leaking.
@@ -4207,6 +4204,12 @@ app.get("/department-performance", async (c) => {
       },
     });
   }
+
+  const data = await storedTeamAnswer(
+    c.var.DB,
+    "department-performance:v1",
+    { departments: leaderDepts, categories: allowedCats, from: fromStr, to: toStr, departmentCode, category },
+    async (db) => {
 
   // ---- Per-date accumulators (same shape as the admin endpoint).
   type WorkerJobCell = {
@@ -4265,7 +4268,7 @@ app.get("/department-performance", async (c) => {
   const productionDeptCodes = new Set<string>();
   {
     const deptPh = activeDepts.map(() => "?").join(",");
-    const r = await c.var.DB.prepare(
+    const r = await db.prepare(
       `SELECT code, isProduction FROM departments WHERE code IN (${deptPh})`,
     )
       .bind(...activeDepts)
@@ -4286,7 +4289,7 @@ app.get("/department-performance", async (c) => {
                   WHERE date >= ? AND date <= ?
                     AND departmentCode IN (${deptPh})
                     AND category IN (${catPh})`;
-    const wheRes = await c.var.DB.prepare(sql)
+    const wheRes = await db.prepare(sql)
       .bind(fromStr, toStr, ...activeDepts, ...activeCats)
       .all<DeptPerfWheRow>();
     for (const r of wheRes.results ?? []) {
@@ -4326,7 +4329,7 @@ app.get("/department-performance", async (c) => {
                     WHERE status IN ('COMPLETED','TRANSFERRED')
                       AND completedDate >= ? AND completedDate <= ?
                       AND departmentCode IN (${deptPh})`;
-    const jcRes = await c.var.DB.prepare(jcSql)
+    const jcRes = await db.prepare(jcSql)
       .bind(fromStr, toStr, ...activeDepts)
       .all<JobCardRow>();
     const candidateJcs = jcRes.results ?? [];
@@ -4341,7 +4344,7 @@ app.get("/department-performance", async (c) => {
     const poMetaById = new Map<string, DeptPerfPoMetaRow>();
     if (poIds.length > 0) {
       const ph = poIds.map(() => "?").join(",");
-      const r = await c.var.DB.prepare(
+      const r = await db.prepare(
         `SELECT id, poNo, productCode, productName, sizeLabel, itemCategory
            FROM production_orders WHERE id IN (${ph})`,
       )
@@ -4363,7 +4366,7 @@ app.get("/department-performance", async (c) => {
     if (keptJcs.length > 0) {
       const ids = keptJcs.map((j) => j.id);
       const ph = ids.map(() => "?").join(",");
-      const r = await c.var.DB.prepare(
+      const r = await db.prepare(
         `SELECT jobCardId, pieceNo, pic1Id, pic2Id
            FROM piece_pics WHERE jobCardId IN (${ph})`,
       )
@@ -4453,7 +4456,7 @@ app.get("/department-performance", async (c) => {
   if (workerIds.size > 0) {
     const ids = Array.from(workerIds);
     const ph = ids.map(() => "?").join(",");
-    const r = await c.var.DB.prepare(
+    const r = await db.prepare(
       `SELECT id, name FROM workers WHERE id IN (${ph})`,
     )
       .bind(...ids)
@@ -4465,7 +4468,7 @@ app.get("/department-performance", async (c) => {
 
   // Helpers / 杂工 (owner 2026-11-11): kept in the hours, left out of production
   // efficiency, no personal efficiency (0 + isHelper → the phone shows "—").
-  const leaderHelpers = await helperWorkerIds(c.var.DB);
+  const leaderHelpers = await helperWorkerIds(db);
   const daily = Array.from(byDate.entries())
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([date, cell]) => {
@@ -4532,42 +4535,42 @@ app.get("/department-performance", async (c) => {
   const totalProduction = daily.reduce((s, r) => s + r.productionMinutes, 0);
   const totalHw = daily.reduce((s, r) => s + r.helperWorkingMinutes, 0);
 
-  return c.json({
-    success: true,
-    data: {
-      isLeader: true,
-      range: { from: fromStr, to: toStr },
-      departmentCode,
-      category,
-      availableDepartments: leaderDepts,
-      availableCategories: allowedCats,
-      totals: {
-        workingMinutes: totalWorking,
-        productionMinutes: totalProduction,
-        // Prod vs non-prod working-minute split for the /worker/team KPI
-        // subtitle. Production = WHE rows whose departmentCode has
-        // isProduction=1. Non-production = the rest (Warehousing / Repair
-        // / Maintenance / Production Shortfall). The Avg Efficiency
-        // denominator is productionWorkingMinutes; the headline Working
-        // Hrs card sums both so the operator can reconcile the two.
-        productionWorkingMinutes: totalProductionWorkingMinutes,
-        nonProductionWorkingMinutes: totalNonProductionWorkingMinutes,
-        // Production efficiency — helpers left out; Overall = everyone.
-        // Overall (owner 2026-12-09) — helpers in.
-        efficiencyPct:
-          totalWorking > 0
-            ? Math.round((totalProduction / totalWorking) * 100)
-            : 0,
-        overallPct:
-          totalWorking > 0
-            ? Math.round((totalProduction / totalWorking) * 100)
-            : 0,
-        helperWorkingMinutes: totalHw,
-        workerCount: workerIds.size,
-      },
-      daily,
+  return {
+    isLeader: true,
+    range: { from: fromStr, to: toStr },
+    departmentCode,
+    category,
+    availableDepartments: leaderDepts,
+    availableCategories: allowedCats,
+    totals: {
+      workingMinutes: totalWorking,
+      productionMinutes: totalProduction,
+      // Prod vs non-prod working-minute split for the /worker/team KPI
+      // subtitle. Production = WHE rows whose departmentCode has
+      // isProduction=1. Non-production = the rest (Warehousing / Repair
+      // / Maintenance / Production Shortfall). The Avg Efficiency
+      // denominator is productionWorkingMinutes; the headline Working
+      // Hrs card sums both so the operator can reconcile the two.
+      productionWorkingMinutes: totalProductionWorkingMinutes,
+      nonProductionWorkingMinutes: totalNonProductionWorkingMinutes,
+      // Production efficiency — helpers left out; Overall = everyone.
+      // Overall (owner 2026-12-09) — helpers in.
+      efficiencyPct:
+        totalWorking > 0
+          ? Math.round((totalProduction / totalWorking) * 100)
+          : 0,
+      overallPct:
+        totalWorking > 0
+          ? Math.round((totalProduction / totalWorking) * 100)
+          : 0,
+      helperWorkingMinutes: totalHw,
+      workerCount: workerIds.size,
     },
-  });
+    daily,
+  };
+    },
+  );
+  return c.json({ success: true, data });
 });
 
 // ============================================================

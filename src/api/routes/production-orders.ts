@@ -67,7 +67,7 @@ import { resolveWorkerToken } from "./worker-auth";
 import { requirePermission, requireAnyRead } from "../lib/rbac";
 import { type SequenceCard } from "../lib/sequence-lock";
 import { foamPairCardsToComplete, readScanRules } from "../lib/scan-foam-pair";
-import { bumpWorkerPackVer } from "../lib/worker-perf";
+import { bumpWorkers } from "../lib/worker-pack-version";
 import { SEQUENCE_UNLOCK_ROLES } from "../lib/sequence-lock-scope";
 import { isRecordingGap, type UnlockReasonCode } from "../lib/sequence-unlock-reasons";
 import { filterPayload, foreignCustomerIds, isCustomerScoped, salesOrderScopeSql } from "../lib/customer-scope";
@@ -2012,6 +2012,8 @@ async function completeCartonPillows(
           )
           .bind("COMPLETED", today, readCompletedAt(merged), "COMPLETED", merged.pic1Id, merged.pic1Name ?? "", jc.id)
           .run();
+        // Also when the race was lost: the pieces above may carry this worker now.
+        await bumpWorkers(db, [worker.id, jc.pic1Id, jc.pic2Id, ...slots.flatMap((s) => [s.pic1Id, s.pic2Id])]);
         // A racing scan completed this pillow first; it runs the cascade.
         if (Number(won.meta?.changes ?? 0) === 0) continue;
         await recordScanEvents(db, jc, merged, { workerName: worker.name, sessionUserId });
@@ -2642,9 +2644,6 @@ app.post("/:id/scan-complete", async (c) => {
   const redirected =
     target.po.id !== scannedPo.id || target.jc.id !== scannedJc.id;
 
-  // My Pay / History read through the per-worker pack version: this scan
-  // changes this worker's (and a co-signer's) own pages.
-  await bumpWorkerPackVer(db, scanOrgId(c), [worker.id, second?.id]);
   return c.json({
     success: true,
     data: {
@@ -2845,7 +2844,6 @@ app.post("/:id/scan-complete-dept", async (c) => {
   const inDept = cardsRes.results ?? [];
   if (inDept.length === 0) {
     const freshEmpty = await fetchPO(db, poId);
-    await bumpWorkerPackVer(db, scanOrgId(c), [worker.id]);
     return c.json({
       success: true,
       data: {
@@ -2975,7 +2973,6 @@ app.post("/:id/scan-complete-dept", async (c) => {
   });
 
   const freshPo = await fetchPO(db, poId);
-  await bumpWorkerPackVer(db, scanOrgId(c), [worker.id]);
   return c.json({
     success: true,
     data: {

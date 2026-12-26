@@ -39,6 +39,7 @@ import { parsePublicHolidays } from "../../lib/leave-entitlement";
 import { resolvePayRulesAsOf, toAttendanceRules } from "../../lib/pay-rules";
 import { loadPayRuleVersions } from "./pay-rules-store";
 import { memoizeSelfApply, runSelfApply } from "./self-apply";
+import { bumpWorkers } from "./worker-pack-version";
 
 // D1-compat shape (the SupabaseAdapter installed as c.var.DB). Declared locally
 // so this stays pure + unit-testable with a mock DB.
@@ -228,19 +229,22 @@ export async function clearAutoDocksOnOtDays(
   await ensureDeductionSourceColumn(db);
   const marks = days.map(() => "?").join(",");
   const found = await db
-    .prepare(`SELECT id, date FROM payroll_hour_deductions WHERE source = ? AND date IN (${marks})`)
+    .prepare(`SELECT id, date, workerId FROM payroll_hour_deductions WHERE source = ? AND date IN (${marks})`)
     .bind(AUTO_DOCK_SOURCE, ...days)
-    .all<{ id: string; date: string }>();
+    .all<{ id: string; date: string; workerId: string }>();
   const rows = found.results ?? [];
   const openMonths = new Map<string, boolean>();
   let removed = 0;
+  const people = new Set<string>();
   for (const r of rows) {
     const period = String(r.date).slice(0, 7);
     if (!openMonths.has(period)) openMonths.set(period, !(await isPeriodLocked(db, period)));
     if (!openMonths.get(period)) continue;
     await db.prepare("DELETE FROM payroll_hour_deductions WHERE id = ?").bind(r.id).run();
+    people.add(r.workerId);
     removed++;
   }
+  await bumpWorkers(db as unknown as D1Database, people);
   return removed;
 }
 

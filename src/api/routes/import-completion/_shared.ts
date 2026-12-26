@@ -15,6 +15,7 @@ import {
   readCompletedAt,
   reconcileCompletedAt,
 } from "../../lib/job-card-completed-at";
+import { bumpCardWorkers } from "../../lib/worker-pack-version";
 
 
 // ---------------------------------------------------------------------------
@@ -530,6 +531,7 @@ export async function processRow(
               updated.id,
             )
             .run();
+          await bumpCardWorkers(db, [jc.id], [jc.pic1Id, jc.pic2Id]);
         } catch (err) {
           result.errors.push({
             row: rowIndex,

@@ -257,7 +257,8 @@ test("the labour projection and the worker's live estimate include it", () => {
   const proj = read("src/api/lib/labour-projection.ts");
   assert.match(proj, /prorateKpiPayoutSen\(kpiPayoutByWorker\.get\(worker\.id\) \?\? 0, attendanceForAllowances\)/);
   const worker = read("src/api/routes/worker.ts");
-  assert.match(worker, /labor\.payroll\.grossSen \+ efficiencyAllowanceSen \+ leadershipAllowanceSen \+ kpiAllowanceSen/);
+  // Added outside the stored copy; opened for real in worker-pack-office-writes.test.mjs.
+  assert.match(worker, /payslipsData\.current\.estimatedGrossSen \+ kpiAllowanceSen \+ pieceWagesSen/);
   assert.doesNotMatch(read("src/pages/worker/pay.tsx"), /\/api\/kpi/, "no KPI card in the worker portal");
 });
 
