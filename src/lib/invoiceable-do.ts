@@ -69,5 +69,6 @@ export function missingInvoiceStep(
   if (open.length > 0) {
     return `${say(open, "is not delivered yet", "are not delivered yet")}: mark as delivered first.`;
   }
-  return `${say(live, "is already invoiced", "are already invoiced")}: ${orderNo} has nothing left to invoice.`;
+  // Not "nothing left": the rest of the order may not be on a delivery order yet.
+  return `${say(live, "is already invoiced", "are already invoiced")}: ${orderNo} has no other delivery order to invoice.`;
 }

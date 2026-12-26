@@ -118,7 +118,7 @@ test("when nothing can be invoiced, one sentence names the missing step", () => 
   assert.equal(step(d("DO-1", "CANCELLED"), d("DO-2", "LOADED")), "DO-2 is not delivered yet: mark as delivered first.");
   assert.equal(step(d("DO-2", "DRAFT"), d("DO-3", "INVOICED"), d("DO-4", "IN_TRANSIT")), "DO-2, DO-4 are not delivered yet: mark as delivered first.");
   assert.match(step(d("DO-1", "DELIVERED", true), d("DO-2", "LOADED")), /^DO-1 was delivered with issues: mark the documents complete/);
-  assert.equal(step(d("DO-1", "INVOICED")), "DO-1 is already invoiced: SO-A has nothing left to invoice.");
+  assert.equal(step(d("DO-1", "INVOICED")), "DO-1 is already invoiced: SO-A has no other delivery order to invoice.");
 });
 
 test("70,000 ids go in chunks the database accepts", async () => {
