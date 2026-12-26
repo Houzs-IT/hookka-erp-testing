@@ -37,6 +37,12 @@ const GUARDS = [
   /x-cron-secret/i, /verifySignature\s*\(/, /hmac/i,
   /requirePermission\s*\(/,
   /requireSuperAdmin\s*\(/,
+  /requireAdmin\s*\(/,
+  /requireAnyRead\s*\(/,
+  /requireAnyPermission\s*\(/,
+  /hasPermission\s*\(/,
+  /hasAnyRead\s*\(/,
+  /resolveWorkerToken\s*\(/,
   // requirePermission(read), or a role whose dashboard tab map reads it (rbac.ts)
   /requireReadOrDashboardTab\s*\(/,
   /requireFinance\w*\s*\(/,
@@ -67,16 +73,47 @@ try {
   console.warn("!! could not read PUBLIC_PREFIXES — public routes will show as ungated\n");
 }
 
-// --- find the end of a handler body by brace matching ------------------------
+// --- the extent of one top-level statement -----------------------------------
+// From `from` to the next line that starts a new top-level statement. Brace
+// counting stopped at the first `{...}` in a path or a signature.
 function bodyAfter(src, from) {
-  let depth = 0, started = false;
-  for (let i = from; i < src.length && i < from + 20000; i++) {
-    const ch = src[i];
-    if (ch === "{") { depth++; started = true; }
-    else if (ch === "}") { depth--; if (started && depth === 0) return src.slice(from, i); }
-  }
-  return src.slice(from, from + 4000);
+  const next = /\n(?![\s})\]])/g;
+  next.lastIndex = from;
+  const m = next.exec(src);
+  return src.slice(from, m ? m.index : src.length);
 }
+
+const isGuarded = (body, helpers) =>
+  GUARDS.some((g) => g.test(body)) ||
+  [...body.matchAll(/\b([A-Za-z_]\w*)\s*\(/g)].some((m) => helpers.has(m[1]));
+
+// Functions that themselves check something, so a handler that calls one is
+// guarded: from lib, and (per file) from the route file itself.
+function guardHelpers(sources, known = new Set()) {
+  const fns = [];
+  for (const src of sources) {
+    for (const m of src.matchAll(/^(?:export )?(?:async )?function (\w+)|^(?:export )?const (\w+) = (?:async )?\(/gm)) {
+      const body = bodyAfter(src, m.index);
+      fns.push([m[1] ?? m[2], body.slice(body.indexOf("("))]);
+    }
+  }
+  const helpers = new Set(known);
+  for (let added = true; added; ) {
+    added = false;
+    for (const [name, body] of fns) {
+      if (!helpers.has(name) && isGuarded(body, helpers)) { helpers.add(name); added = true; }
+    }
+  }
+  return helpers;
+}
+
+// The signed-in person's own rows only: the query is keyed on who is asking.
+const ownRecordOnly = (body, path) =>
+  /get\s*(?:as[^)]*\))?\(\s*["']userId["']|\b(userIdOf|callerId|uid|userScope|currentUserId)\s*\(/.test(body) &&
+  (/\b(user_id|userId|created_by|createdBy|owner_id|ownerId)\s*=\s*\?|\b(userScope|listOwn\w*|revokeOther\w*|revokeOwn\w*)\s*\(/.test(body) ||
+    /^\/me(\/|$)/.test(path));
+
+const libHelpers = guardHelpers(walk("src/api/lib").map((f) => readFileSync(f, "utf8")));
 
 const files = walk(ROOT).sort();
 const rows = [];
@@ -84,6 +121,7 @@ const rows = [];
 for (const file of files) {
   const src = readFileSync(file, "utf8");
   const rel = relative(".", file).replace(/\\/g, "/");
+  const helpers = guardHelpers([src], libHelpers);
   // router-level middleware counts for every route in the file
   // Router-level middleware counts for every route in the file. Match the
   // WHOLE app.use body, not just its first line: admin-health.ts gates all 23
@@ -97,7 +135,7 @@ for (const file of files) {
     if (/userRole|SUPER_ADMIN|require[A-Z]|forbidden|401|403/.test(b)) { fileWide = true; break; }
   }
 
-  const re = /\bapp\.(get|post|put|patch|delete)\s*\(\s*["'`]([^"'`]*)["'`]/g;
+  const re = /\bapp\.(get|post|put|patch|delete)\s*\(\s*["'`]([^"'`\n]*)["'`]/g;
   let m;
   while ((m = re.exec(src)) !== null) {
     const [, method, path] = m;
@@ -105,21 +143,23 @@ for (const file of files) {
     const body = bodyAfter(src, m.index);
     // A deprecated stub that answers 410 is not an endpoint.
     const deprecated = /\b410\b/.test(body) && /deprecat/i.test(src);
-    const gated = fileWide || deprecated || GUARDS.some((g) => g.test(body));
+    const gated = fileWide || deprecated || isGuarded(body, helpers);
+    const own = !gated && ownRecordOnly(body, path);
     const mount = rel.replace(/^src\/api\/routes\//, "").replace(/\.ts$/, "");
     const full = ("/api/" + mount + path).replace(/\/+$/, "").replace(/\/\//g, "/");
     // Endpoints that MUST run before a session exists, by definition.
     const preAuth = /^(auth|auth-totp|auth-oauth)$/.test(mount) ||
                     /^\/(login|logout|forgot-password|reset-password|accept-invite|verify-invite)/.test(path);
     const isPublic = preAuth || publicPrefixes.some((p) => full.startsWith(p)) || /public/i.test(mount);
-    rows.push({ file: rel, line, method: method.toUpperCase(), path, full, gated, isPublic,
+    rows.push({ file: rel, line, method: method.toUpperCase(), path, full, gated, own, isPublic,
                 mutating: method !== "get" });
   }
 }
 
 const pub = rows.filter((r) => r.isPublic);
 const gated = rows.filter((r) => !r.isPublic && r.gated);
-const open = rows.filter((r) => !r.isPublic && !r.gated);
+const own = rows.filter((r) => !r.isPublic && r.own);
+const open = rows.filter((r) => !r.isPublic && !r.gated && !r.own);
 const openWrite = open.filter((r) => r.mutating);
 const openRead = open.filter((r) => !r.mutating);
 
@@ -133,6 +173,7 @@ say("=".repeat(74));
 say(`  files scanned     ${files.length}`);
 say(`  handlers found    ${rows.length}`);
 say(`  with a guard      ${gated.length}`);
+say(`  own records only  ${own.length}   (keyed on the signed-in person; --all lists them)`);
 say(`  deliberately open ${pub.length}   (PUBLIC_PREFIXES, public-* files, pre-auth endpoints)`);
 say(`  NO GUARD FOUND    ${open.length}   -> ${openWrite.length} write, ${openRead.length} read`);
 say("");
@@ -169,6 +210,9 @@ if (ALL) {
   say("Gated (for reference)");
   say("-".repeat(74));
   for (const r of gated) say(`  ${r.method.padEnd(6)} ${r.full}`);
+  say("");
+  say("Own records only");
+  for (const r of own) say(`  ${r.method.padEnd(6)} ${r.full}`);
   say("");
 }
 
