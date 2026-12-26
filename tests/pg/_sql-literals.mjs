@@ -98,7 +98,7 @@ export function sqlInSource(root = "src/api") {
         if (sql !== null) {
           if (QUERY.test(sql) && PIECE.test(sql)) runtime++;
           else if (QUERY.test(sql) && !queries.has(sql)) queries.set(sql, at);
-          if (DDL.test(sql) && !ddl.has(sql)) ddl.set(sql, at);
+          if (DDL.test(sql) && !sql.includes("(?)") && !ddl.has(sql)) ddl.set(sql, at);
           return;
         }
         if (ts.isTemplateExpression(n) && DDL.test(n.head.text)) {

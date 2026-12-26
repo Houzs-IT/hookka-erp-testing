@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { translateSql } from "../../src/api/lib/supabase-compat.ts";
 import { pgDatabase, STRICT_TABLES } from "./_pg-d1.mjs";
+import { runSync } from "./_sync.mjs";
 import { sqlInSource } from "./_sql-literals.mjs";
 
 const KNOWN = JSON.parse(readFileSync(new URL("./known-sql-faults.json", import.meta.url), "utf8"));
@@ -16,8 +17,9 @@ test("Postgres understands every statement", async (t) => {
   const bad = [];
   for (const { sql, at } of queries) {
     try {
-      db.raw.prepare(`PREPARE one AS ${translateSql(sql)}`).all();
-      db.raw.prepare("DEALLOCATE one").all();
+      // Straight to Postgres: db.raw would turn SQLite's own words into Postgres'.
+      runSync(db.database, `PREPARE one AS ${translateSql(sql)}`);
+      runSync(db.database, "DEALLOCATE one");
     } catch (e) {
       bad.push({ at, error: e.message.split(" :: ")[0], sql: sql.replace(/\s+/g, " ").trim().slice(0, 400) });
     }

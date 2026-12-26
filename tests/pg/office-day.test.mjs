@@ -78,7 +78,7 @@ test("the order is delivered and billed", async () => {
   ok(await call("PUT", `/api/delivery-orders/${made.id}`, { status: "DELIVERED" }));
   for (const p of ["/api/delivery-orders?page=1&limit=20&search=DO", "/api/delivery-orders/stats", `/api/delivery-orders/${made.id}`]) ok(await call("GET", p));
   // What the driver's "returned" tick and the office's New return both read first.
-  assert.equal(ok(await call("GET", `/api/delivery-returns/do-items?doId=${made.id}`)).length, 1);
+  assert.equal(ok(await call("GET", `/api/delivery-returns/do-items?doId=${made.id}`)).length, pos.length);
   // Delivering bills by itself; a second bill for the same delivery is refused.
   if (!one("SELECT id FROM invoices")) ok(await call("POST", "/api/invoices", { deliveryOrderId: made.id }));
   else assert.ok([400, 409].includes((await call("POST", "/api/invoices", { deliveryOrderId: made.id })).status));
