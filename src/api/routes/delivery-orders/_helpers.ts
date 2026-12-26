@@ -1298,8 +1298,13 @@ export async function buildDoCancelReleaseStatements(
   try {
     const ret = await db
       .prepare(
+        // A CANCELLED return already un-credited everything it credited
+        // (HK-0110: buildUndoReturnToStockStatements puts batches, COGS and
+        // fg_units back in one batch) - it is neutral and must not block the
+        // cancel (owner 2026-12-26: DO-2612-113 stayed uncancellable behind
+        // its own cancelled DR-2612-001).
         `SELECT id AS "id", status AS "status"
-           FROM delivery_returns WHERE delivery_order_id = ? LIMIT 1`,
+           FROM delivery_returns WHERE delivery_order_id = ? AND status <> 'CANCELLED' LIMIT 1`,
       )
       .bind(doRow.id)
       .first<{ id: string; status: string }>();

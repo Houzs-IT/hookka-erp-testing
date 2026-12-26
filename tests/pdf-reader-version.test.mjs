@@ -26,5 +26,7 @@ test("the installed PDF reader is a version without the known hole", () => {
 test("one place opens a PDF, and no worker copy is kept in public", () => {
   assert.equal(existsSync(join(ROOT, "public/pdf.worker.min.mjs")), false);
   const users = sources(join(ROOT, "src")).filter((p) => /import\(\s*["']pdfjs-dist/.test(readFileSync(p, "utf8")));
-  assert.deepEqual(users.map((p) => p.slice(ROOT.length + 1)), ["src/lib/open-pdf.ts"]);
+  // Windows checkouts hand back backslashes - normalise, or every local
+  // pre-commit run fails while CI stays green.
+  assert.deepEqual(users.map((p) => p.slice(ROOT.length + 1).replaceAll("\\", "/")), ["src/lib/open-pdf.ts"]);
 });
