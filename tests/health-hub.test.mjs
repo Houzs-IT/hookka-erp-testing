@@ -24,6 +24,7 @@ const healthy = () => ({
   history: { unsaved: 0, oldestMinutes: 0, givenUp: 0 },
   dbSizeBytes: 1.5 * 1024 ** 3,
   scans: { waiting: 0, oldestMinutes: 0, failed24h: 0 },
+  goodsLeft: 0,
   banner: banner("green"),
   endpoints: [{ route: "/api/a", hits: 10, p95: 200 }],
   slowTimes: null,
@@ -36,7 +37,7 @@ test("a healthy system reports ok, and waiting mail is not a problem", () => {
   assert.equal(r.ok, true);
   assert.equal(r.time, NOW);
   assert.deepEqual(r.db, { ok: true, latency_ms: 12 });
-  assert.deepEqual(r.checks.map((c) => c.key), ["database", "db_size", "email", "history", "scans", "speed_errors", "apis"]);
+  assert.deepEqual(r.checks.map((c) => c.key), ["database", "db_size", "email", "history", "scans", "finished_goods", "speed_errors", "apis"]);
   assert.ok(r.checks.every((c) => c.status === "ok"));
   assert.equal(r.counts.emails_waiting, 3);
 });
@@ -54,6 +55,10 @@ test("statuses say what was measured", () => {
   assert.equal(check(r, "speed_errors").status, "off");
   assert.equal(check(r, "apis"), undefined);
   assert.equal(r.counts.history_not_saved, null);
+
+  s.goodsLeft = 2;
+  assert.match(check(buildHealthReport(s, NOW), "finished_goods").summary, /^2 finished order/);
+  assert.equal(check(buildHealthReport(s, NOW), "finished_goods").status, "warning");
 
   s.banner = { live: false, reason: "AE SQL 500" };
   assert.equal(check(buildHealthReport(s, NOW), "speed_errors").status, "warning");

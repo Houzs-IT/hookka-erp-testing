@@ -14,6 +14,8 @@
 import type { HealthInputs, HealthTone } from "../../lib/health-status";
 import type { SlowTimes } from "../../lib/slow-times";
 import { ensureAuditDlq, MAX_ATTEMPTS } from "./audit-replay";
+import { findOrdersLeft } from "./finish-left-orders";
+import { mytYmd } from "./on-time-delivery";
 
 export type HubStatus = "ok" | "warning" | "critical" | "off";
 
@@ -60,6 +62,8 @@ export interface HubSignals {
   history: { unsaved: number; oldestMinutes: number; givenUp: number } | null;
   dbSizeBytes: number | null;
   scans: { waiting: number; oldestMinutes: number; failed24h: number } | null;
+  /** Orders finished before today whose goods are still not in stock. */
+  goodsLeft: number | null;
   banner: BannerMeasure | null;
   /** null = not available (no live metrics), so the check is left out. */
   endpoints: EndpointRow[] | null;
@@ -211,6 +215,18 @@ function scanCheck(s: HubSignals["scans"]): HubCheck {
   return { ...base, status: "ok", summary: "Scans are being read." };
 }
 
+function goodsCheck(left: number | null): HubCheck {
+  if (left === null) return unread("finished_goods", "Finished goods");
+  const base = { key: "finished_goods", label: "Finished goods", value: `${left} not in stock` };
+  return left > 0
+    ? {
+        ...base,
+        status: "warning",
+        summary: `${left} finished order(s) did not reach the finished goods stock, though the system tries again every 5 minutes. IT: look for "still not in stock" in the server log.`,
+      }
+    : { ...base, status: "ok", summary: "Every finished order is in the finished goods stock." };
+}
+
 function bannerCheck(b: BannerMeasure | null): HubCheck {
   const base = { key: "speed_errors", label: "Speed and errors (24 h)" };
   if (b && !b.live && /not configured/i.test(b.reason)) {
@@ -313,6 +329,7 @@ export function buildHealthReport(s: HubSignals, nowIso: string): HubHealthRepor
     emailCheck(s.emails),
     historyCheck(s.history),
     scanCheck(s.scans),
+    goodsCheck(s.goodsLeft),
     bannerCheck(s.banner),
     endpointCheck(s.endpoints),
     slowTimesCheck(s.slowTimes),
@@ -334,6 +351,7 @@ export function buildHealthReport(s: HubSignals, nowIso: string): HubHealthRepor
     db_size_gb: s.dbSizeBytes === null ? null : Math.round((s.dbSizeBytes / GB) * 100) / 100,
     scans_waiting: s.scans?.waiting ?? null,
     scans_failed_24h: s.scans?.failed24h ?? null,
+    finished_goods_not_in_stock: s.goodsLeft,
   };
   if (s.banner?.live) {
     counts.p95_ms_24h = s.banner.inputs.p95;
@@ -423,7 +441,7 @@ export async function collectSignals(deps: HealthHubDeps): Promise<HubSignals> {
     attempt("slow times", deps.measureSlowTimes),
     attempt("error places", deps.measureErrorPlaces),
   ]);
-  const signals: HubSignals = { db: dbState, emails: null, history: null, scans: null, dbSizeBytes: null, banner, endpoints, slowTimes, problems: [] };
+  const signals: HubSignals = { db: dbState, emails: null, history: null, scans: null, goodsLeft: null, dbSizeBytes: null, banner, endpoints, slowTimes, problems: [] };
   if (!alive) {
     signals.problems.push({ at: nowIso, what: "The database did not answer the health check" });
     return signals;
@@ -480,6 +498,12 @@ export async function collectSignals(deps: HealthHubDeps): Promise<HubSignals> {
       .bind(since)
       .first<{ n: number | string }>();
     return { waiting: num(waiting?.n), oldestMinutes: minutesSince(waiting?.oldest, now), failed24h: num(failed?.n) };
+  });
+
+  signals.goodsLeft = await attempt("finished goods", async () => {
+    // Today's are left out: the five-minute job may still be on its way to them.
+    const today = mytYmd(nowIso);
+    return (await findOrdersLeft(db)).filter((po) => po.completedDate.slice(0, 10) < today).length;
   });
 
   const emailProblems = await attempt("failed emails", async () => {
