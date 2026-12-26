@@ -377,7 +377,7 @@ export const SCREENS: ScreenEntry[] = [
       { label: "Sent", kind: "tab", does: "Status tab: posted invoices awaiting payment." },
       { label: "Partial Paid", kind: "tab", does: "Status tab: invoices partly paid." },
       { label: "Paid", kind: "tab", does: "Status tab: fully paid invoices." },
-      { label: "Overdue", kind: "tab", does: "Status tab: invoices past their due date." },
+      { label: "Overdue", kind: "tab", does: "Invoices still owing money after their due date (from the day after it). They keep their own status, so they are also counted under Sent or Partial Paid." },
       { label: "Cancelled", kind: "tab", does: "Status tab: voided invoices." },
       { label: "Clear", kind: "button", does: "Clears the Customer / From Date / To Date filters (or, in the selection bar, unticks all rows)." },
       { label: "Download PDF", kind: "button", does: "Rows ticked: renders every ticked invoice's PDF into one download." },
