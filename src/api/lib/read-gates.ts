@@ -48,6 +48,58 @@ export const CONSIGNMENT_ORDERS_READ = ["consignments", "sales-orders", "service
 // Who also sees what a consignment order is worth (so does product-pricing:read).
 export const CONSIGNMENT_VALUES_READ = ["consignments", "sales-orders"];
 
+// The stock and production lists below are drawn on by many screens (computer,
+// phone, AI connector). Each list names every permission that opens one.
+export const WAREHOUSE_READ = ["warehouse", "inventory", "stock-movements", "production-orders"];
+
+export const BOM_READ = [
+  "bom", "bom-master-templates", "products", "product-costing", "inventory", "production-orders", "sales-orders",
+];
+
+export const INVENTORY_READ = [
+  "inventory", "stock-movements", "stock-value", "warehouse", "purchase-orders", "grn",
+  "purchase-invoices", "purchase-returns", "suppliers", "bom", "product-costing", "products",
+  "service-cases", "service-orders", "rd-projects", "production-orders", "accounting", "product-pricing",
+];
+
+export const PRODUCTION_ORDERS_READ = [
+  "production-orders", "job-cards", "scheduling", "mrp", "sales-orders", "delivery-orders",
+  "delivery-returns", "invoices", "consignments", "consignment-notes", "inventory",
+  "stock-movements", "warehouse", "service-cases", "service-orders", "fg-units", "dashboard",
+];
+
+export const PRODUCTS_READ = [
+  "products", "product-costing", "product-configs", "bom", "bom-master-templates", "cnc-templates",
+  "customers", "customer-products", "sales-pipeline", "quotations", "sofa-combos", "price-history",
+  "sales-orders", "delivery-orders", "consignments", "consignment-notes", "inventory",
+  "stock-movements", "warehouse", "production-orders", "scheduling", "mrp", "service-cases",
+  "service-orders", "rd-projects", "purchase-orders", "forecasts", "accounting", "product-pricing",
+];
+
+export const RAW_MATERIALS_READ = [
+  "raw-materials", "inventory", "stock-movements", "fabrics", "warehouse", "purchase-orders",
+  "grn", "purchase-invoices", "purchase-returns", "suppliers", "supplier-materials",
+  "qc-inspections", "service-cases", "service-orders", "products", "product-costing", "bom",
+  "mrp", "rd-projects", "accounting",
+];
+
+export const SERVICE_CASES_READ = [
+  "service-cases", "service-orders", "sales-orders", "delivery-returns", "consignments",
+];
+
+// Planning screens (computer and phone): schedules, capacity, late orders.
+export const PLANNING_READ = ["scheduling", "production-orders", "mrp"];
+
+export const LEAD_TIMES_READ = ["production-leadtimes", "scheduling", "production-orders", "mrp"];
+
+export const QC_READ = ["qc-inspections"];
+
+// Finished units: stickers, serial tracking, quality, delivery and consignment.
+export const FG_UNITS_READ = [
+  "fg-units", "production-orders", "qc-inspections", "delivery-orders", "consignment-notes",
+  "consignments", "warehouse", "inventory", "sales-orders",
+];
+
 export const DRIVERS_READ = [
   "drivers", "lorries", "delivery-orders", "consignment-notes", "service-cases",
 ];

@@ -348,7 +348,7 @@ export default function WorkerLoginPage() {
     setNotice(null);
     const usePin = pinOverride ?? pin;
     if (!empNo.trim()) {
-      setError(t("common.error"));
+      setError(t("login.empNoRequired"));
       return;
     }
     setLoading(true);
@@ -398,7 +398,7 @@ export default function WorkerLoginPage() {
     e.preventDefault();
     setError(null);
     if (!/^\d{6}$/.test(pin)) {
-      setError(t("common.error"));
+      setError(t("login.pinSixDigits"));
       return;
     }
     if (pin !== pin2) {
@@ -440,7 +440,7 @@ export default function WorkerLoginPage() {
     e.preventDefault();
     setError(null);
     if (!/^\d{6}$/.test(pin)) {
-      setError(t("common.error"));
+      setError(t("login.pinSixDigits"));
       return;
     }
     if (pin !== pin2) {
@@ -448,7 +448,7 @@ export default function WorkerLoginPage() {
       return;
     }
     if (!/^\d{4}$/.test(phoneLast4)) {
-      setError(t("common.error"));
+      setError(t("login.phoneLast4Required"));
       return;
     }
     setLoading(true);

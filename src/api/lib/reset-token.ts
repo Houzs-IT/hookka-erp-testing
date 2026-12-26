@@ -28,3 +28,11 @@ export async function resetTokenCandidates(presented: string): Promise<string[]>
   if (!presented || presented.startsWith(RESET_HASH_PREFIX)) return [];
   return [await hashResetToken(presented), presented];
 }
+
+/** Every link for this address that has not been used stops working. */
+export async function retireResetTokens(db: D1Database, email: string): Promise<void> {
+  await db
+    .prepare("UPDATE password_reset_tokens SET usedAt = ? WHERE LOWER(email) = LOWER(?) AND usedAt IS NULL")
+    .bind(new Date().toISOString(), email)
+    .run();
+}

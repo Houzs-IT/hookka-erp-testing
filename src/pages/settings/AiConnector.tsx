@@ -30,7 +30,7 @@ import { AiWeeklyReportCard } from "./AiWeeklyReportCard";
 
 type Conn = { tokenId: string; userId: string; name: string; role: string; app: string; connectedAt: string; lastUsedAt: string | null; callsWeek?: number };
 type Call = { at: string; userId: string; name: string; app: string; tool: string; target: string; ok: boolean; status: number; note: string };
-type Limits = { perMinute: number; perDay: number };
+type Limits = { perMinute: number };
 type Latency = { tool: string; calls: number; p50: number; p95: number; max: number; cached: number };
 type Me = {
   allowed: boolean;
@@ -814,7 +814,7 @@ export default function AiConnectorPage() {
                 {[
                   ["Allowed to connect", ov.stats.allowed, "people approved (you always may)"],
                   ["Connected now", ov.stats.connectedPeople, appsLine || "no apps yet"],
-                  ["Questions today", ov.stats.callsToday, ov.limits ? `limit ${ov.limits.perMinute} a minute, ${ov.limits.perDay} a day per person` : "ERP look-ups made"],
+                  ["Questions today", ov.stats.callsToday, ov.limits ? `limit ${ov.limits.perMinute} a minute per person, no daily limit` : "ERP look-ups made"],
                   ["Refused (no permission)", ov.stats.refusedToday, "today"],
                 ].map(([l, v, s]) => (
                   <div key={String(l)} className={`${CARD} space-y-1 p-4`}>
@@ -854,7 +854,7 @@ export default function AiConnectorPage() {
           ? "The AI reads with your permissions. It makes a change only after you confirm it, only where your admin switched that module on and your ERP permissions allow; high-risk changes also wait for your Approve here. Nothing is ever deleted through the AI."
           : "The AI can only read — it cannot create, change or delete anything."}{" "}
         Your admin can see what it looked up and did; the chat itself stays in Claude / ChatGPT.
-        {me.limits ? ` Limits: ${me.limits.perMinute} questions a minute and ${me.limits.perDay} a day per person.` : ""}
+        {me.limits ? ` Limit: ${me.limits.perMinute} questions a minute per person. There is no daily limit.` : ""}
       </p>
     </div>
   );

@@ -77,7 +77,7 @@ Owns **customers** (the debtor master) and the **platform plumbing** every other
 | `requireSuperAdmin`-gated mutations | `src/api/routes/users.ts:172/280/423/739/817` | backfill-org / create / edit / delete / reset-password (also `:873` reset-2fa, `:1136` invite, `:1347` resend, `:1402` invite-delete) |
 | Pending-invitation list, two shapes | `src/api/routes/users.ts` `GET /invites` | `users:read` sees who is invited, as what, and until when. The invitation LINK is the credential — on its own it creates the account with that role — so it is returned only to a caller who clears the same Super-Admin bar as re-sending (2026-12-25, `docs/bugs/BUG-2026-12-25-091435.md`). |
 | `app.post("/login")` | `src/api/routes/auth.ts:164` | Office login → `user_sessions` |
-| `app.post("/login")` | `src/api/routes/worker-auth.ts:145` | Factory-worker PIN login (separate system) |
+| `app.post("/login")` | `src/api/routes/worker-auth.ts:164` | Factory-worker PIN login (separate system) |
 
 ## Gotchas
 - **Free-text length caps (2026-11-08).** Customers `POST /` + `PUT /:id` run `textCapError(body, CUSTOMER_CAPS)` (`src/api/lib/text-caps.ts`): name / contact name / email / bank account ≤ 200, phone / SSM no. ≤ 100, company address ≤ 1000 — a 400 names the field. `deliveryHubs` and `oemMarking` (JSON) are not capped. Test: `tests/text-caps.test.mjs`.

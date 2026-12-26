@@ -1,0 +1,77 @@
+name: Warm daily report copies
+
+# Fires POST /api/internal/warm-daily once a night so the morning's first open of
+# the finance reports and AR aging reads a stored copy. Same compute and copy
+# keys as the live handlers; only the timing of the recompute moves.
+#
+# Auth: x-cron-secret header (shared CRON_SECRET, as warm-lists). The scheduled
+# run warms PROD. To warm/verify STAGING:
+#   gh workflow run warm-daily.yml --ref staging -f target=staging
+on:
+  schedule:
+    - cron: '15 18 * * *' # 02:15 MYT
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Which environment to warm"
+        required: false
+        default: prod
+        type: choice
+        options:
+          - prod
+          - staging
+
+concurrency:
+  group: warm-daily
+  cancel-in-progress: false
+
+jobs:
+  warm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: POST /api/internal/warm-daily
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          TARGET: ${{ github.event.inputs.target || 'prod' }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "::error::CRON_SECRET repo secret is empty. See warm-daily header."
+            exit 1
+          fi
+
+          if [ "$TARGET" = "staging" ]; then
+            URL='https://staging.hookka-erp-testing.pages.dev/api/internal/warm-daily'
+          else
+            URL='https://erp.hookka.com/api/internal/warm-daily'
+          fi
+          echo "Warming: $URL"
+
+          # One report per request: the cash flow forecast alone can run 55-105s,
+          # so a single all-in-one call would blow the Worker's limits.
+          for target in pl-statement pl pl-monthly cost-structure cashflow-forecast bs-forecast stock-summary cashflow-statement pl-trend ar-aging; do
+          echo "--- $target"
+          response=$(curl --silent --show-error --write-out '\nHTTP_STATUS:%{http_code}' \
+            --max-time 290 \
+            --request POST \
+            --header "Content-Type: application/json" \
+            --header "x-cron-secret: $CRON_SECRET" \
+            --data "{\"only\":[\"$target\"]}" \
+            "$URL")
+
+          status=$(echo "$response" | tail -n1 | sed 's/HTTP_STATUS://')
+          body=$(echo "$response" | sed '$d')
+
+          echo "Status: $status"
+          # The repo is PUBLIC: print only the shape and counts of the reply, never its
+          # figures, document numbers or rows (filter: scripts/ci/log-safe-body.jq).
+          echo "Body (counts only): $(printf '%s' "$body" | jq -rc 'if type == "object" then [to_entries[] | .key as $k | .value as $v | ($v | type) as $t | "\($k)=" + (if $t == "array" then "\($v | length) items" elif $t == "object" then "{\($v | length) keys}" elif $t == "boolean" or $t == "null" then ($v | tostring) elif $t == "number" and ($k | test("count|processed|skipped|failed|sent|created|updated|deleted|scanned|checked|posted|rebuilt|attempted|replayed|remaining|pending|errors|ms$|^n[A-Z_]"; "i")) and (($k | test("Rm$|Sen$|_rm$|_sen$")) or ($k | test("amount|price|cost|value|balance|total"; "i")) | not) then ($v | tostring) else "<\($t)>" end)] | join(" ") elif type == "array" then "[\(length) items]" else "<\(type)>" end' 2>/dev/null || echo "<${#body} bytes, not JSON>")"
+
+          # Best-effort warming: a failed tick (the very cold-start we're trying
+          # to prevent, or a transient blip) does NOT fail the job — the next
+          # tick is 5 min away. Only a non-200 on manual dispatch is worth a hard
+          # signal, but keep it a warning to avoid CI noise on scheduled ticks.
+          if [ "$status" != "200" ]; then
+            echo "::warning::warm-daily $target returned HTTP $status (best-effort)"
+          fi
+          done

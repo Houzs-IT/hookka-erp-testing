@@ -47,7 +47,8 @@ import {
   withDownloadName,
   deleteFile,
 } from "../lib/supabase-storage";
-import { requirePermission, hasPermission } from "../lib/rbac";
+import { requirePermission, requireAnyRead, hasAnyRead } from "../lib/rbac";
+import { fileAreas, isAccountingFile } from "../lib/file-areas";
 import { emitAudit } from "../lib/audit";
 import { servedType } from "../lib/served-file";
 import {
@@ -387,13 +388,15 @@ export async function removeStoredFile(
 }
 
 // ---------------------------------------------------------------------------
-// Review C1-5 — a file on a FLOW document (PO, GRN, PI, DO, invoice, delivery
-// return, and their lines) inherits that document's gate: viewing needs the
-// document's `read`, uploading / deleting its `update`. The resourceType →
-// resource map is src/lib/flow-files.ts; a type NOT in it keeps the old
-// file-store gate (files:create / files:delete / open read), so SO, products,
-// equipment … are unchanged. See docs/RBAC-REMEDIATION.md finding 1.
+// Every file type maps to an area of the system (lib/file-areas.ts). Viewing
+// needs `read` on that area. A flow document's file (PO, GRN, PI, DO, invoice,
+// delivery return and their lines) is changed only with that document's
+// `update`, accounting attachments only with accounting:update, the rest with
+// files:create / files:delete plus the area's read. A type nobody mapped is
+// refused; only an administrator can still open an old file of such a type.
 // ---------------------------------------------------------------------------
+const NOT_MAPPED = "This kind of file is not available. Ask your administrator.";
+
 async function flowGate(
   c: Parameters<typeof requirePermission>[0],
   resourceType: string | null | undefined,
@@ -402,6 +405,32 @@ async function flowGate(
   const resource = flowFileResource(resourceType);
   if (!resource) return null;
   return requirePermission(c, resource, action);
+}
+
+function isAdmin(c: Parameters<typeof requirePermission>[0]): boolean {
+  const role = (c as unknown as { get: (k: string) => string | undefined }).get("userRole");
+  return role === "SUPER_ADMIN" || role === "ADMIN";
+}
+
+async function readGate(
+  c: Parameters<typeof requirePermission>[0],
+  resourceType: string | null | undefined,
+): Promise<Response | null> {
+  const areas = fileAreas(resourceType);
+  if (!areas) return isAdmin(c) ? null : c.json({ success: false, error: NOT_MAPPED }, 403);
+  return requireAnyRead(c, areas);
+}
+
+/** What a change needs beyond the upload / delete permission already asked. */
+async function areaWriteGate(
+  c: Parameters<typeof requirePermission>[0],
+  resourceType: string | null | undefined,
+): Promise<Response | null> {
+  if (flowFileResource(resourceType)) return null;
+  if (!fileAreas(resourceType)) return c.json({ success: false, error: NOT_MAPPED }, 403);
+  return isAccountingFile(resourceType)
+    ? requirePermission(c, "accounting", "update")
+    : readGate(c, resourceType);
 }
 
 // ---------------------------------------------------------------------------
@@ -429,6 +458,9 @@ app.post("/", async (c) => {
     ? await flowGate(c, resourceType, "update")
     : await requirePermission(c, "files", "create");
   if (denied) return denied;
+  // Missing fields are reported by the store below.
+  const outside = resourceType ? await areaWriteGate(c, resourceType) : null;
+  if (outside) return outside;
 
   if (!(file instanceof File)) {
     return c.json({ success: false, error: "file field required" }, 400);
@@ -446,7 +478,7 @@ app.get("/", async (c) => {
   const resourceType = c.req.query("resourceType");
   const resourceId = c.req.query("resourceId");
   if (resourceType) {
-    const denied = await flowGate(c, resourceType, "read");
+    const denied = await readGate(c, resourceType);
     if (denied) return denied;
   }
 
@@ -467,16 +499,14 @@ app.get("/", async (c) => {
     .all<FileAssetRow>();
   let data = res.results ?? [];
   if (!resourceType) {
-    // Unfiltered list: drop the flow-document files this reader may not see.
+    // Unfiltered list: drop the files this reader may not see.
     const allowed = new Map<string, boolean>();
     for (const r of data) {
-      const resource = flowFileResource(r.resourceType);
-      if (resource && !allowed.has(resource)) allowed.set(resource, await hasPermission(c, resource, "read"));
+      if (allowed.has(r.resourceType)) continue;
+      const areas = fileAreas(r.resourceType);
+      allowed.set(r.resourceType, areas ? await hasAnyRead(c, areas) : isAdmin(c));
     }
-    data = data.filter((r) => {
-      const resource = flowFileResource(r.resourceType);
-      return !resource || allowed.get(resource) === true;
-    });
+    data = data.filter((r) => allowed.get(r.resourceType) === true);
   }
   return c.json({ success: true, data });
 });
@@ -513,8 +543,7 @@ app.get("/flow-lines", async (c) => {
   // without purchase-orders:read does not see the PO line's files).
   for (const type of [...idsByType.keys()]) {
     if (type === scope.ownType) continue;
-    const resource = flowFileResource(type);
-    if (resource && !(await hasPermission(c, resource, "read"))) idsByType.delete(type);
+    if (!(await hasAnyRead(c, fileAreas(type) ?? []))) idsByType.delete(type);
   }
   const rows = (await loadFilesForRefs(c.var.DB, orgId, idsByType)).map(normalizeFileRow);
   return c.json({
@@ -550,6 +579,8 @@ app.patch("/:id/cover", async (c) => {
     ? await flowGate(c, coverType, "update")
     : await requirePermission(c, "files", "create");
   if (denied) return denied;
+  const outside = await areaWriteGate(c, coverType);
+  if (outside) return outside;
   await c.var.DB.prepare(
     "ALTER TABLE file_assets ADD COLUMN IF NOT EXISTS sort_order INTEGER",
   ).run();
@@ -574,7 +605,7 @@ app.get("/:id", async (c) => {
     .bind(id, orgId)
     .first<FileAssetRow>();
   if (!row) return c.json({ success: false, error: "Not found" }, 404);
-  const denied = await flowGate(c, row.resourceType, "read");
+  const denied = await readGate(c, row.resourceType);
   if (denied) return denied;
   return c.json({ success: true, data: row });
 });
@@ -601,7 +632,7 @@ app.get("/:id/download", async (c) => {
     .bind(id, orgId)
     .first<FileAssetRow>();
   if (!row) return c.json({ success: false, error: "Not found" }, 404);
-  const deniedRead = await flowGate(c, row.resourceType, "read");
+  const deniedRead = await readGate(c, row.resourceType);
   if (deniedRead) return deniedRead;
   const inline = wantsInline(c.req.query("inline"), row.contentType);
 
@@ -644,7 +675,7 @@ app.get("/:id/stream", async (c) => {
     .bind(id, orgId)
     .first<FileAssetRow>();
   if (!row) return c.json({ success: false, error: "Not found" }, 404);
-  const deniedRead = await flowGate(c, row.resourceType, "read");
+  const deniedRead = await readGate(c, row.resourceType);
   if (deniedRead) return deniedRead;
 
   try {
@@ -689,7 +720,9 @@ app.delete("/:id", async (c) => {
     .first<{ resourceType?: string; resource_type?: string }>();
   const targetType = target?.resourceType ?? target?.resource_type ?? null;
   const denied =
-    (await requirePermission(c, "files", "delete")) ?? (await flowGate(c, targetType, "update"));
+    (await requirePermission(c, "files", "delete")) ??
+    (await flowGate(c, targetType, "update")) ??
+    (target ? await areaWriteGate(c, targetType) : null);
   if (denied) return denied;
   const removed = await removeStoredFile(c, c.req.param("id"));
   if (!removed.ok) return c.json({ success: false, error: removed.error }, removed.status);

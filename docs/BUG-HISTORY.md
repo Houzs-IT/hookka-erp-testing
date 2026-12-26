@@ -1,13 +1,7 @@
 # Bug History
 
 > **New entries do not go in this file (2026-10-21).** Write each new bug as its own file,
-> `docs/bugs/BUG-YYYY-MM-DD-NNN.md`, with the same `## BUG-2026-12-26-001 — Worker portal pages died on floor wifi (the stuck-board morning) `worker` `weak-wifi` `bundle`
-
-🟢 Fixed (fix/worker-weaknet-hardening), measured first: the fe-stuck board for the morning showed **/worker/scan 37 stalls (max 18.6s), /worker 22, /worker/pay 19, /worker/login 15** — all worker tokens, office routes single digits. Owner: 「打开 scan 的不是很简单了吗…它都没有东西要计算不是吗」— correct: nothing computes on these pages; they died MOVING, not calculating. Three causes stacked: (1) the scan page is a lazy chunk and sticker QRs deep-link straight into `/worker/scan`, so the home page's **idle** prefetch (`prefetchWorkerScanWhenIdle`) never ran for exactly the opens that hurt — the chunk was fetched at tap time over factory wifi; (2) a fetch that hung left the bare `common.loading` line forever — nothing to read, nothing to tap (and `recoverFromStaleChunk` gives up after 3 reloads by design); (3) some stickers carry the bare `hookka-erp-testing.pages.dev` origin (printed from that host; QR URLs encode `window.location.origin`), splitting phones across two hosts — visible in the morning's error stacks. Fix, same day: `prefetchWorkerShell()` fetches EVERY worker chunk at boot on `/worker` paths — scan first, sequential, **no weak-link gate** (that is exactly when it matters); an 8-second watchdog under Home/Pay/History grows plain words + a Retry that re-runs the page's own loader, never a full reload (`src/components/worker/slow-load.tsx`, `load.slow` in four languages); the bare pages.dev host 308-folds onto `erp.hookka.com` at the top of `src/api/worker.ts` (path+query kept, so old stickers still resolve; preview subdomains unaffected). Pins: `tests/worker-weaknet-hardening.test.mjs`. Same-day sibling: the sofa "1/2" scan-rule change is PR #1984 (CODEBASE-MAP production bullets). **The 8s is words, not a knife** (owner asked): no request is aborted at 8s; data landing later still renders.
-
-**Measure that decides it:** the same fe-stuck board next Friday, same columns, before/after.
-
-## BUG-… — title` heading. This file is
+> `docs/bugs/BUG-YYYY-MM-DD-NNN.md`, with the same `## BUG-… — title` heading. This file is
 > the archive up to BUG-2026-10-21-380. Every branch used to insert its entry and a
 > verified-stamp line at the same spot near the top, so every merge to `main` put every
 > other open PR into conflict; a new file never conflicts. Do not add stamp lines here

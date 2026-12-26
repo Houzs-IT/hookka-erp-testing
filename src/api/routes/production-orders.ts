@@ -43,7 +43,7 @@ import { postJobCardLabor, consumeRawMaterialsForJobCard } from "../lib/po-cost-
 // RM at all — stock only moved at the PO-completion safety net. Same contract
 // as the PATCH path: idempotent per (PO, wipKey, dept); a failure is logged and
 // never fails the scan (the work physically happened).
-async function consumeRmForScannedJc(
+export async function consumeRmForScannedJc(
   db: D1Database,
   poId: string,
   jc: { id: string; wipKey?: string | null; departmentCode?: string | null },
@@ -64,7 +64,7 @@ async function consumeRmForScannedJc(
   }
 }
 import { resolveWorkerToken } from "./worker-auth";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, requireAnyRead } from "../lib/rbac";
 import { type SequenceCard } from "../lib/sequence-lock";
 import { foamPairCardsToComplete, readScanRules } from "../lib/scan-foam-pair";
 import { SEQUENCE_UNLOCK_ROLES } from "../lib/sequence-lock-scope";
@@ -165,6 +165,7 @@ import {
 } from "../lib/outsource-issue";
 import { fanOutTarget, singleCardTarget } from "../lib/outsource-targets";
 import type { IssueHandover } from "../lib/outsource-issue";
+import { PRODUCTION_ORDERS_READ } from "../lib/read-gates";
 
 // ---------------------------------------------------------------------------
 // overdue-counts snapshot key — ONE definition, used by the route AND the warm
@@ -603,6 +604,8 @@ app.get("/sequence-unlocks", async (c) => {
 });
 
 app.get("/overdue-counts", async (c) => {
+  const refused = await requireAnyRead(c, PRODUCTION_ORDERS_READ, ["operations"]);
+  if (refused) return refused;
   // An aggregate, so nothing downstream can narrow it — the badge would keep
   // counting other people's overdue orders.
   const result = await computeOverdueCounts(c, c.req.query("dept") ?? null);
@@ -955,6 +958,8 @@ async function* poListJson(
 }
 
 app.get("/", async (c) => {
+  const refused = await requireAnyRead(c, PRODUCTION_ORDERS_READ, ["operations"]);
+  if (refused) return refused;
   const statusParam = c.req.query("status");
   const statuses = statusParam
     ? statusParam
@@ -1393,6 +1398,8 @@ app.get("/", async (c) => {
 // Distinct WIPs that have appeared in any JobCard to date.
 // ---------------------------------------------------------------------------
 app.get("/historical-wips", async (c) => {
+  const refused = await requireAnyRead(c, PRODUCTION_ORDERS_READ, ["operations"]);
+  if (refused) return refused;
   const orgId = getOrgId(c);
   // PR 7 follow-up 2026-05-21 — cache-aside snapshot. This endpoint scans
   // every PO + every job card via fetchAllPOs() then dedups into a small
@@ -1465,6 +1472,8 @@ app.get("/historical-wips", async (c) => {
 // GET /api/production-orders/historical-fgs
 // ---------------------------------------------------------------------------
 app.get("/historical-fgs", async (c) => {
+  const refused = await requireAnyRead(c, PRODUCTION_ORDERS_READ, ["operations"]);
+  if (refused) return refused;
   const orgId = getOrgId(c);
   // PR 7 follow-up 2026-05-21 — cache-aside snapshot (see historical-wips
   // above). Scans every PO via fetchAllPOs() then dedups into a small
@@ -2683,6 +2692,29 @@ async function gateFanOutSequence(
   });
   return gate.response;
 }
+
+// Owner 2026-12-26: the repair's dry-run list, readable by an admin session
+// (the dispatch workflow prints counts only — the repo is public). Read-only:
+// the write stays behind CRON_SECRET in /api/internal/complete-partial-scans.
+app.get("/partial-scans", async (c) => {
+  const denied = await requirePermission(c, "production-orders", "read");
+  if (denied) return denied;
+  const { listPartialScans } = await import("../lib/complete-partial-scans");
+  const rows = await listPartialScans(c.var.DB);
+  return c.json({
+    success: true,
+    data: rows.map((r) => ({
+      po: r.poNo,
+      dept: r.departmentCode,
+      wip: r.wipLabel,
+      status: r.status,
+      scannedAt: r.firstScanAt,
+      by: r.firstScanBy,
+      held: (r.holdReason ?? "") !== "" ? true : undefined,
+      cancelled: (r.poStatus ?? "").toUpperCase() === "CANCELLED" ? true : undefined,
+    })),
+  });
+});
 
 app.post("/:id/scan-complete-dept", async (c) => {
   // Two auth paths (mirrors /scan-complete): a dashboard user (userId stamped

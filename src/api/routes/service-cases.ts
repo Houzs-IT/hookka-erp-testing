@@ -21,13 +21,14 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, requireAnyRead } from "../lib/rbac";
 import { emitAudit } from "../lib/audit";
 import { customerScopeSql } from "../lib/customer-scope";
 import approvals from "./service-case-approvals";
 import { capList } from "../lib/list-cap";
 import { mytYymm } from "../../lib/doc-number";
 import { SERVICE_CASE_TARGETS_KEY, TARGET_STAGES, parseStageTargets, validateStageTargets } from "../../lib/service-case-sla";
+import { SERVICE_CASES_READ } from "../lib/read-gates";
 
 const app = new Hono<Env>();
 // Approval endpoints — registered first so "/approvals" wins over "/:id".
@@ -528,6 +529,8 @@ const LIST_COLUMNS_WITHOUT_PHOTOS = `id, case_no, source_type, source_id, source
   external_ref, created_by, created_by_name, created_at, closed_at, notes`;
 
 app.get("/", async (c) => {
+  const refused = await requireAnyRead(c, SERVICE_CASES_READ, ["service"]);
+  if (refused) return refused;
   const status = c.req.query("status");
   const customerId = c.req.query("customerId");
   const sourceType = c.req.query("sourceType");
@@ -636,6 +639,8 @@ app.put("/stage-targets", async (c) => {
 });
 
 app.get("/:id", async (c) => {
+  const refused = await requireAnyRead(c, SERVICE_CASES_READ, ["service"]);
+  if (refused) return refused;
   const id = c.req.param("id");
   const [caseRow, orders, svOrders] = await Promise.all([
     c.var.DB.prepare("SELECT * FROM service_cases WHERE id = ?")

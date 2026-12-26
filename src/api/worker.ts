@@ -155,6 +155,9 @@ export type Env = {
     // is HOOKKA_LOGIN_KEY on the houzs-connect Worker (`wrangler pages secret
     // put`). Unset: that endpoint answers 503.
     CONNECT_LOGIN_KEY?: string;
+    // Where Connect is told that a password changed or an account was switched
+    // off (lib/connect-notify.ts). Unset: the built-in address.
+    CONNECT_BASE_URL?: string;
     // Houzs HRMS clock-record push (lib/hrms-push.ts): HRMS_ATTENDANCE_KEY is
     // HOOKKA_ATTENDANCE_KEY on the houzs-hrms-api Worker (`wrangler pages secret
     // put`, 32+ characters). Unset: nothing is sent. HRMS_ATTENDANCE_URL
@@ -184,9 +187,12 @@ const app = new Hono<Env>();
 // 308 keeps the method for any stale phone still POSTing here. Preview
 // deployments (staging.…pages.dev etc.) are subdomains and do not match.
 app.use("*", async (c, next) => {
-  const host = new URL(c.req.url).hostname;
-  if (host === "hookka-erp-testing.pages.dev") {
-    const u = new URL(c.req.url);
+  const u = new URL(c.req.url);
+  // Pages and assets only: the cron jobs (warm-lists / warm-daily) and other
+  // service callers POST /api/* on the bare domain, and a 308 would silently
+  // kill them (curl does not follow by default). Browsers are the ones split
+  // across hosts; APIs are host-agnostic.
+  if (u.hostname === "hookka-erp-testing.pages.dev" && !u.pathname.startsWith("/api/")) {
     u.hostname = "erp.hookka.com";
     return c.redirect(u.toString(), 308);
   }
@@ -589,6 +595,74 @@ app.post("/api/internal/rebuild-dashboard-snapshot", async (c) => {
     console.error("[rebuild-dashboard-snapshot] error:", e);
     return c.json({ ok: false, error: "rebuild failed" }, 500);
   }
+});
+
+// Once a night, build the report copies the morning's first readers would
+// otherwise wait for (.github/workflows/warm-daily.yml). Same CRON_SECRET
+// pattern as warm-lists; same compute and copy keys as the live handlers
+// (lib/warm-daily.ts), so no figure changes.
+app.post("/api/internal/warm-daily", async (c) => {
+  const expected = c.env.CRON_SECRET;
+  if (!expected || expected.length < 16) {
+    console.error("[warm-daily] CRON_SECRET unset or too short — refusing");
+    return c.json({ ok: false, error: "service unavailable" }, 503);
+  }
+  const given = c.req.header("x-cron-secret") || "";
+  if (!(await constantTimeEqual(given, expected))) {
+    return c.json({ ok: false, error: "forbidden" }, 403);
+  }
+  const t0 = Date.now();
+  const { DEFAULT_ORG_ID } = await import("./lib/tenant");
+  const { warmDaily, warmDailyPaths } = await import("./lib/warm-daily");
+  const { runningMonthYm } = await import("./lib/labour-to-date");
+  // One report per call when asked (?only=pl-trend or body {"only":[...]}):
+  // the cash flow forecast alone has measured 55-105s on prod, so the cron
+  // dispatches each target as its own request instead of one giant call.
+  let only: string[] = [];
+  try {
+    const body = (await c.req.json().catch(() => ({}))) as { only?: unknown };
+    if (Array.isArray(body.only)) only = body.only.map(String);
+  } catch { /* empty body */ }
+  const q = (c.req.query("only") || "").trim();
+  if (q) only = only.concat(q.split(","));
+  const paths = warmDailyPaths(runningMonthYm()).filter(
+    ([name]) => only.length === 0 || only.some((o) => name.startsWith(o)),
+  );
+  const { warmed, failed } = await warmDaily(c.var.DB, c.env, DEFAULT_ORG_ID, paths);
+  const elapsedMs = Date.now() - t0;
+  console.log(
+    `[warm-daily] ${elapsedMs}ms warmed=[${warmed.map((w) => `${w.name} ${w.ms}ms`).join(", ")}] failed=[${failed.map((f) => f.name).join(", ")}]`,
+  );
+  return c.json({ ok: true, elapsedMs, warmed, failed });
+});
+
+// Owner 2026-12-26: complete every job card someone DID scan but the old
+// every-piece rule left hanging ("以前旧卡 scan 到一半…全部 mark complete").
+// Dry-run by default — the owner reads the list, says the word, THEN the
+// workflow re-dispatches with {"apply":true}. The write path is the scan's
+// own (rollup + WIP/labour/material cascade), dated the day of the scan.
+app.post("/api/internal/complete-partial-scans", async (c) => {
+  const expected = c.env.CRON_SECRET;
+  if (!expected || expected.length < 16) {
+    console.error("[complete-partial-scans] CRON_SECRET unset or too short — refusing");
+    return c.json({ ok: false, error: "service unavailable" }, 503);
+  }
+  const given = c.req.header("x-cron-secret") || "";
+  if (!(await constantTimeEqual(given, expected))) {
+    return c.json({ ok: false, error: "forbidden" }, 403);
+  }
+  let apply = false;
+  try {
+    apply = ((await c.req.json()) as { apply?: unknown })?.apply === true;
+  } catch { /* empty body = dry run */ }
+  const { DEFAULT_ORG_ID } = await import("./lib/tenant");
+  const { completePartialScans } = await import("./lib/complete-partial-scans");
+  const t0 = Date.now();
+  const out = await completePartialScans(c.var.DB, DEFAULT_ORG_ID, apply);
+  console.log(
+    `[complete-partial-scans] dryRun=${out.dryRun} count=${out.count} completed=${out.completed.length} skipped=${out.skipped.length} in ${Date.now() - t0}ms`,
+  );
+  return c.json({ ok: true, ...out });
 });
 
 // Seconds of a 5-minute tick the warm job may use before it leaves the rest.

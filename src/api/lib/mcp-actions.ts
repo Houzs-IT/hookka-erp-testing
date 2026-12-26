@@ -32,8 +32,6 @@ type Db = D1Database;
 export const ACTION_TTL_MS = 10 * 60 * 1000;
 /** How long a high-risk change waits for the person's Approve in Hookka (Settings › AI Connector). */
 export const APPROVAL_TTL_MS = 60 * 60 * 1000;
-// Raised for everyone 2026-12-22 (owner: "全部人调高"): 500 actions, about 5,000 bulk rows a day (was 200, before that 30).
-export const ACTIONS_PER_DAY = 500;
 export const ACTIONS_SWITCH_KEY = "mcp_actions_enabled";
 export const ACTIONS_OFF_MESSAGE = "AI actions are switched off by your admin.";
 /**
@@ -101,7 +99,7 @@ export function ensureActionTables(db: Db): Promise<void> {
       `CREATE INDEX IF NOT EXISTS mcp_pending_actions_user_idx ON mcp_pending_actions (user_id, used_at)`,
       // Round 5 (owner 2026-12-15): a high-risk change waits for the person's own Approve in Hookka.
       `ALTER TABLE mcp_pending_actions ADD COLUMN IF NOT EXISTS awaiting_since TEXT`,
-      // PR E review (2026-12-17): a bulk change counts as several actions against ACTIONS_PER_DAY (NULL = 1).
+      // PR E review (2026-12-17): a bulk change counts as several actions in the day's action count (NULL = 1).
       `ALTER TABLE mcp_pending_actions ADD COLUMN IF NOT EXISTS weight INTEGER`,
     ];
     for (const s of stmts) await db.prepare(s).run();
@@ -242,7 +240,7 @@ export async function createPendingAction(
   return { id, expiresAt };
 }
 
-/** How many actions this proposal counts as against ACTIONS_PER_DAY (1 unless it is a bulk change). */
+/** How many actions this proposal counts as in the day's action count (1 unless it is a bulk change). */
 export async function actionWeight(db: Db, id: string, userId: string): Promise<number> {
   await ensureActionTables(db);
   const r = await db.prepare("SELECT weight FROM mcp_pending_actions WHERE id = ? AND user_id = ?").bind(id, userId).first<Record<string, unknown>>();
