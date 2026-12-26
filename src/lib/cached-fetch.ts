@@ -434,8 +434,8 @@ export function retryWaitMs(attempt: number, retryAfter: string | null | undefin
   if (!said) return own;
   const asked = /^\d+$/.test(said) ? Number(said) * 1_000 : Date.parse(said) - Date.now();
   if (!(asked > own)) return own; // sooner than our own wait, in the past, or unreadable
-  // The server tells everybody the same number: spread them out behind it.
-  return Math.min(asked + Math.random() * (most - least), RETRY_AFTER_MAX_MS);
+  // The server tells everybody the same number: spread them out behind it, behind the cut too.
+  return Math.min(asked, RETRY_AFTER_MAX_MS) + Math.random() * (most - least);
 }
 
 // Backoff that resolves early if the request is aborted (unmount / url change),

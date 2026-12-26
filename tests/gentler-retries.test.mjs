@@ -83,8 +83,10 @@ test("Retry-After in seconds or as a date is waited for, 15 s at most, and never
       assert.equal(withRandom(0, () => retryWaitMs(1, said)), 5_000, said);
       assert.equal(Math.round(withRandom(ALMOST_ONE, () => retryWaitMs(1, said))), 5_600, said);
     }
-    assert.equal(retryWaitMs(1, "120"), 15_000);
-    assert.equal(retryWaitMs(1, inSeconds(3_600)), 15_000);
+    for (const said of ["15", "120", inSeconds(3_600)]) {
+      assert.equal(withRandom(0, () => retryWaitMs(1, said)), 15_000, said);
+      assert.equal(Math.round(withRandom(ALMOST_ONE, () => retryWaitMs(1, said))), 15_600, said);
+    }
     // Nothing to go by, or sooner than our own wait: our own.
     for (const said of ["0", "soon", "-3", inSeconds(-60)]) {
       assert.equal(withRandom(0, () => retryWaitMs(2, said)), 2_500, said);
