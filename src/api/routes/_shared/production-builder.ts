@@ -388,7 +388,7 @@ export type CreatedProductionOrder = {
 // 0160_so_items_repair_scope.sql uses the folded name so a tool apply
 // no-ops; all reads are dual-key (`row.repairScope ?? row.repairscope`).
 let repairScopeColumnEnsured = false;
-async function ensureRepairScopeColumn(db: D1Database): Promise<void> {
+export async function ensureRepairScopeColumn(db: D1Database): Promise<void> {
   if (repairScopeColumnEnsured) return;
 
   try {

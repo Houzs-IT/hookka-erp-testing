@@ -30,6 +30,7 @@ import { formLineFromServer, itemFromFormLine, soEditBlockers, soEditItemsBody, 
 import { mutateJson, refreshList, refreshOne, newIdOf } from "./mutate";
 import { todayYmdMY } from "@/lib/utils";
 import { resultAnswered } from "@/lib/idempotency-key";
+import { isInvoiceableDo } from "@/lib/invoiceable-do";
 
 // ---------------------------------------------------------------------------
 // Small shared helpers.
@@ -608,14 +609,14 @@ const INVOICE_FIELDS = [
     required: true,
     full: true,
     placeholder: "Select a delivered DO…",
-    optionsUrl: "/api/delivery-orders",
-    // Only DELIVERED DOs can be invoiced — filter the list to those.
+    optionsUrl: "/api/delivery-orders?fields=pick&for=invoice",
+    // Only the DOs the server will invoice, newest first as it sends them.
     optionsSelect: (resp: unknown): unknown[] => {
       const rows =
         resp && typeof resp === "object" && Array.isArray((resp as { data?: unknown }).data)
           ? ((resp as { data: Record<string, unknown>[] }).data)
           : [];
-      return newestFirst({ data: rows.filter((r) => s(r.status).toUpperCase() === "DELIVERED") });
+      return rows.filter(isInvoiceableDo);
     },
     optionsMap: (r: unknown): SelectOption => {
       const o = (r ?? {}) as Record<string, unknown>;

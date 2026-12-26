@@ -223,7 +223,7 @@ function CreateReturnModal({
 }) {
   const { toast } = useToast();
   const { data: doRaw } = useCachedJson<{ data?: DoListRow[] }>(
-    "/api/delivery-orders",
+    "/api/delivery-orders?fields=pick&for=return",
   );
   const dos = useMemo(
     () =>
