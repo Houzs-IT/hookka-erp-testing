@@ -13,7 +13,7 @@ import { loadWipRows } from "../routes/inventory-wip";
 import { isFinishedPiece, type FgVariant } from "../../lib/fg-stock";
 import { applyDeadStockFg, buildKeyOf, loadDeadStockShelf, type DeadStockBuild, type DeadStockLine } from "./dead-stock-fg";
 import { loadDeadStockOrderIds } from "./dead-stock-marks";
-import { normalizeSizeCode, normalizeSpecial } from "./spare-wip";
+import { NO_SEAT_SIZE, normalizeSizeCode, normalizeSpecial } from "./spare-wip";
 import { poWipStanding, type WipJobCardLike, type WipProductionOrderLike } from "./wip-expected";
 import {
   applySpareAdjustments, ensureSpareWipTables, loadSpareRows, type SpareActor, type SpareAdjustmentLine,
@@ -268,7 +268,7 @@ export async function applyShelfCount(
     else if (b) {
       fgLines.push({
         ...line, productCode: b.productCode, fabricCode: b.fabricCode,
-        seatSize: b.itemCategory.toUpperCase() === "SOFA" ? normalizeSizeCode(b.sizeCode || b.sizeLabel) : "",
+        seatSize: b.itemCategory.toUpperCase() === "SOFA" ? normalizeSizeCode(b.sizeCode || b.sizeLabel) || NO_SEAT_SIZE : "",
         gapInches: b.gapInches || null, divanHeightInches: b.divanHeightInches || null, legHeightInches: b.legHeightInches || null,
         specials: b.specialOrder.split(";").map((s) => s.trim()).filter(Boolean),
       });

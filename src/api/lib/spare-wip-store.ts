@@ -778,7 +778,7 @@ export async function applySpareAdjustments(
         17,
         adj.map((a) => [
           a.id, orgId, a.adjNo, "WIP", adjWip.get(a.spec.wipCode) ?? a.piece?.cardId ?? a.moves[0].spareId, a.spec.wipCode,
-          `${a.piece?.poNo ?? "Spare"}, ${spareDeptName(a.spec.deptCode) || "WIP"} done`,
+          `${a.piece?.poNo ?? "Dead stock"}, ${spareDeptName(a.spec.deptCode) || "WIP"} done`,
           a.direction === "IN" ? a.qty : -a.qty, 0, 0, a.direction, a.reason, a.notes || null,
           actor.id, actor.name, nowIso, nowIso,
         ]),

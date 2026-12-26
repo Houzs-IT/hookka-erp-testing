@@ -24,6 +24,7 @@ import { mergeFgDeltas, type FgDeltas } from "../../../lib/fg-stock";
 import type { Product } from "../../../types";
 import { productDisplay } from "./products-hub";
 import { deptLabel } from "../../../lib/status-labels";
+import { wentToLines, type WentTo, type WentToLine } from "../../../lib/adjustment-orders";
 
 export type Raw = Record<string, unknown>;
 
@@ -374,6 +375,8 @@ export type AdjRow = {
   adjustedByName: string;
   adjustedAt: string;
   caseId: string;
+  /** Where the pieces it put in are now: an order, dead stock or taken out. */
+  went: WentToLine[];
 };
 export function toAdj(r: Raw): AdjRow {
   return {
@@ -390,6 +393,7 @@ export function toAdj(r: Raw): AdjRow {
     adjustedByName: str(r, "adjustedByName", "adjusted_by_name"),
     adjustedAt: str(r, "adjustedAt", "adjusted_at"),
     caseId: str(r, "caseId", "case_id", "caseid"),
+    went: wentToLines(r.wentTo as WentTo | undefined),
   };
 }
 /** Desktop adjustments.tsx REASON_OPTIONS labels. */
@@ -526,7 +530,8 @@ export const searchFg = (f: FgRow) => `${f.code} ${f.name} ${f.sizeLabel} ${f.ba
 export const searchWip = (w: WipRow) => `${w.wipCode} ${w.relatedProduct} ${w.wipType} ${w.sources.map((s) => s.poCode).join(" ")}`;
 export const searchRm = (r: RmRow) => `${r.itemCode} ${r.description}`;
 export const searchFabric = (f: FabricRow) => `${f.fabricCode} ${f.fabricDescription}`;
-export const searchAdj = (a: AdjRow) => `${a.adjNo} ${a.itemCode} ${a.itemName} ${reasonLabel(a.reason)} ${a.adjustedByName}`;
+export const searchAdj = (a: AdjRow) =>
+  `${a.adjNo} ${a.itemCode} ${a.itemName} ${reasonLabel(a.reason)} ${a.adjustedByName} ${a.went.map((w) => w.text).join(" ")}`;
 export const matches = (hay: string, q: string) => !q.trim() || hay.toLowerCase().includes(q.trim().toLowerCase());
 
 /** FG / WIP chips are the three product categories (WIP includes ACCESSORY); RM / Fabrics come from the data. */

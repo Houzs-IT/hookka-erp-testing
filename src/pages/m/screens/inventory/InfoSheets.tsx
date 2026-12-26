@@ -4,7 +4,7 @@
 // the shared Sheet (portal, focus trap, Esc). No money: the fabric price and
 // the adjustment cost impact are deliberately not shown (owner S-2).
 // ===========================================================================
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { ChevronRight, Info, X as XIcon } from "lucide-react";
 import { Sheet } from "../../components/Sheet";
@@ -109,6 +109,11 @@ export function FabricSheet({ row, onClose }: { row: FabricRow | null; onClose: 
   );
 }
 
+const LINK_CARD: CSSProperties = {
+  display: "flex", alignItems: "center", gap: 10, minHeight: 50, padding: "8px 14px", borderRadius: 16, border: "none",
+  background: X.card, boxShadow: SH_SECTION, fontFamily: "inherit", textAlign: "left", cursor: "pointer", color: X.ink,
+};
+
 export function AdjSheet({ row, onClose }: { row: AdjRow | null; onClose: () => void }) {
   const navigate = useNavigate();
   if (!row) return null;
@@ -135,6 +140,23 @@ export function AdjSheet({ row, onClose }: { row: AdjRow | null; onClose: () => 
       />
       <Group t="ITEM" rows={[{ k: "Item code", v: row.itemCode }, { k: "Item name", v: row.itemName }]} />
       <Group t="NOTES" rows={[{ k: "Notes", v: row.notes }]} />
+      {row.went.length > 0 ? (
+        <Group t="ORDER" rows={row.went.map((w) => ({ k: w.text, v: w.at ? dateLabel(w.at) : "" }))} />
+      ) : null}
+      {row.went.filter((w) => w.salesOrderId).map((w) => (
+        <button
+          key={w.key}
+          type="button"
+          onClick={() => {
+            onClose();
+            navigate(`/m/sales/${encodeURIComponent(w.salesOrderId ?? "")}`);
+          }}
+          style={LINK_CARD}
+        >
+          <span style={{ flex: 1, minWidth: 0, fontSize: 13.5, fontWeight: 700 }}>Open {w.no}</span>
+          <ChevronRight size={17} strokeWidth={2} color={X.gold} />
+        </button>
+      ))}
       {row.caseId ? (
         <button
           type="button"
@@ -142,7 +164,7 @@ export function AdjSheet({ row, onClose }: { row: AdjRow | null; onClose: () => 
             onClose();
             navigate(`/m/servicecases/${encodeURIComponent(row.caseId)}`);
           }}
-          style={{ display: "flex", alignItems: "center", gap: 10, minHeight: 50, padding: "8px 14px", borderRadius: 16, border: "none", background: X.card, boxShadow: SH_SECTION, fontFamily: "inherit", textAlign: "left", cursor: "pointer", color: X.ink }}
+          style={LINK_CARD}
         >
           <span style={{ flex: 1, minWidth: 0 }}>
             <span style={{ display: "block", fontSize: 13.5, fontWeight: 700 }}>Linked service case</span>

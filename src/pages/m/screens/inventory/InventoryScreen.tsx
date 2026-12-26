@@ -266,7 +266,7 @@ export function InventoryScreen() {
       { k: "Reason", v: reasonLabel(a.reason) },
       { k: "By", v: a.adjustedByName || "—", c: a.adjustedByName ? undefined : X.mut },
     ];
-    return <ListCard key={a.id} code={a.adjNo || "—"} badges={[{ l: a.type || "—", tone: "br" }]} date={dateLabel(a.adjustedAt)} title={a.itemName || a.itemCode || "—"} sub={a.itemCode} amts={amts} rail={pos ? X.ok : X.bad} current={info?.kind === "adj" && info.row.id === a.id} onTap={() => setInfo({ kind: "adj", row: a })} aria={`${a.adjNo || "Adjustment"}, ${a.itemName || a.itemCode}`} />;
+    return <ListCard key={a.id} code={a.adjNo || "—"} badges={[{ l: a.type || "—", tone: "br" }]} date={dateLabel(a.adjustedAt)} title={a.itemName || a.itemCode || "—"} sub={[a.itemCode, ...a.went.map((w) => w.text)].filter(Boolean).join(" · ")} amts={amts} rail={pos ? X.ok : X.bad} current={info?.kind === "adj" && info.row.id === a.id} onTap={() => setInfo({ kind: "adj", row: a })} aria={`${a.adjNo || "Adjustment"}, ${a.itemName || a.itemCode}`} />;
   };
 
   // ---- body by state ----

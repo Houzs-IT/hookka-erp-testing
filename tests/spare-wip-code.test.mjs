@@ -104,6 +104,9 @@ test("which departments ask for what", () => {
   const at = (part, d) => part.depts.find((x) => x.deptCode === d);
   assert.equal(at(cushion, "WOOD_CUT").anySizeAllowed, true);
   assert.equal(at(cushion, "FRAMING").anySizeAllowed, false);
+  const seat = opts("SOFA", "5531").parts.filter((p) => p.partName === "Base");
+  assert.ok(seat.length > 0 && seat.every((p) => at(p, "WOOD_CUT").anySizeAllowed), "a base has no size at Wood Cut either");
+  assert.ok(seat.every((p) => !at(p, "FRAMING").anySizeAllowed));
   assert.equal(at(cushion, "FIBRE").needsFabric, true);
   assert.equal(at(cushion, "FAB_CUT"), undefined);
   const arm = opts("SOFA", "5531").parts.find((p) => p.partName === "Left Arm");
@@ -132,4 +135,12 @@ test("a combination no BOM makes is refused in plain English", () => {
   assert.match(r({ partId: cushion.id, deptCode: "FRAMING", sizeCode: "99" }).message, /not on the sofa size list/);
   assert.match(r({ partId: cushion.id, deptCode: "FRAMING", anySize: true }).message, /needs a size/);
   assert.match(r({ partId: cushion.id, deptCode: "FIBRE", sizeCode: "28" }).message, /Pick the fabric/);
+});
+
+test("a sofa without a seat size: the picker's DEFAULT gives the code without one, as the job cards have it", () => {
+  const o = modelOptions(cat, "SOFA", "5531", [...CONFIG.sofaSizes, "DEFAULT"]);
+  const base = o.parts.find((p) => p.partName === "Base");
+  const { spec } = resolveSpareLine(o, cat.boms, { partId: base.id, deptCode: "FRAMING", sizeCode: "DEFAULT" });
+  assert.deepEqual([spec.sizeCode, spec.sizeLabel, spec.anySize], ["", "", false]);
+  assert.equal(spec.wipCode, `${base.products[0].code} -Base (Frame)`);
 });

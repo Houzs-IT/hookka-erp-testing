@@ -352,3 +352,19 @@ t("entering and using a found piece moves no P&L figure", async (db, call) => {
   assert.equal((await save(call, [{ direction: "OUT", shelfKey, qty: 1, reason: "DAMAGED" }])).status, 201);
   assert.deepEqual(await figures(), before, "after taking one off");
 });
+
+t("a sofa without a seat size: No seat size fits an order saved with none and one saved with DEFAULT", async (db, call) => {
+  const plain = { code: SOFA.productCode, cat: "SOFA", gap: null, divan: null, leg: 4, special: null };
+  const none = { ...SOFA, seatSize: "DEFAULT", qty: 2 };
+  assert.equal((await save(call, [{ ...none, seatSize: undefined }])).status, 400, "it has to be picked");
+  assert.equal((await save(call, [none])).status, 201);
+  assert.deepEqual(all(db, "SELECT DISTINCT size_code, size_label FROM production_orders WHERE is_stock = 1").map((r) => [r.size_code, r.size_label]), [["", ""]]);
+  order(db, "s28", { ...plain, size: "28", label: '28"' });
+  await confirm(call, "s28");
+  assert.equal(heldBy(db, "s28").length, 0, "a 28 inch order is another sofa");
+  for (const [id, size] of [["blank", ""], ["named", "DEFAULT"]]) {
+    order(db, id, { ...plain, size, label: size });
+    assert.equal((await confirm(call, id)).status, 200);
+    assert.equal(heldBy(db, id).length, 1, id);
+  }
+});
