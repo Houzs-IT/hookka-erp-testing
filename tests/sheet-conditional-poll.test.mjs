@@ -89,26 +89,6 @@ test("ifVersion is kept out of every cache key of the route", () => {
   assert.match(src, /keyUrl\.searchParams\.toString\(\)/);
 });
 
-test("the badge polls start in their own slots, then run every minute", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
-  Object.assign(window, { setTimeout, setInterval, clearTimeout, clearInterval });
-  const { BADGE_OFFSET_MS, everyMinute } = await import("../src/lib/badge-schedule.ts");
-  const offsets = Object.values(BADGE_OFFSET_MS);
-  assert.equal(new Set(offsets).size, offsets.length);
-  let runs = 0;
-  const stop = everyMinute(12_000, () => runs++);
-  t.mock.timers.tick(12_000);
-  t.mock.timers.tick(59_999);
-  assert.equal(runs, 0);
-  t.mock.timers.tick(1);
-  assert.equal(runs, 1);
-  t.mock.timers.tick(60_000);
-  assert.equal(runs, 2);
-  stop();
-  t.mock.timers.tick(120_000);
-  assert.equal(runs, 2);
-});
-
 test("the health page does not show the sheet poll size or count as a time", () => {
   const page = readFileSync("src/pages/admin/health.tsx", "utf8");
   assert.match(page, /sheet_poll_kb: "KB",\s*sheet_poll_unchanged: "",/);

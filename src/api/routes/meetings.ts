@@ -186,6 +186,16 @@ function maybePush(c: Context<Env>) {
   }
 }
 
+/** Unread meeting updates for the shared badge read; null when the hub is not connected or does not answer. */
+export async function meetingsUnreadCount(c: Context<Env>): Promise<number | null> {
+  const hub = await hubFor(c);
+  if (hub instanceof Response) return null;
+  const res = await hubFetch(hub, "/unread");
+  if (!res.ok) return null;
+  const n = Number(((await res.json()) as { unread?: unknown }).unread);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 /* ---------- signed-in routes ---------- */
 
 app.get("/status", async (c) => {

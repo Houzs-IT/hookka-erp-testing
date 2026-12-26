@@ -13,15 +13,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Bell, CheckCheck } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { cn } from "@/lib/utils";
-import { BADGE_OFFSET_MS, everyMinute } from "@/lib/badge-schedule";
+import { useShellBadgesWhileHidden } from "@/lib/shell-badges";
 import type { Notification } from "@/types";
 import {
   addSeen,
   tryLoadNotifications,
+  markAllNotificationsRead,
   markNotificationsRead,
   recentForBell,
   subscribeNotifications,
-  unreadCount,
   isUnread,
   newArrivals,
   notificationTarget,
@@ -96,8 +96,17 @@ export function NotificationBell() {
     });
   }, []);
 
-  // Polls while hidden too: that is when the OS notification matters.
-  useEffect(() => everyMinute(BADGE_OFFSET_MS.notifications, refresh), [refresh]);
+  // The minute's badge read (kept up while hidden: that is when the OS notification
+  // matters) says when the unread rows changed; only then is the list read again.
+  const { notifications: counts, loaded } = useShellBadgesWhileHidden();
+  const changed = `${counts.total}|${counts.latest}`;
+  const seenChange = useRef<string | null>(null);
+  useEffect(() => {
+    if (!loaded) return;
+    const was = seenChange.current;
+    seenChange.current = changed;
+    if (was !== null && was !== changed) refresh();
+  }, [changed, loaded, refresh]);
 
   useEffect(() => {
     if (!popup) return;
@@ -107,16 +116,10 @@ export function NotificationBell() {
   }, [popup]);
 
   // First paint, plus whenever the OTHER surface (the /notifications page)
-  // marks something read, plus when the tab regains focus.
+  // marks something read.
   useEffect(() => {
     refresh();
-    const unsub = subscribeNotifications(refresh);
-    const onFocus = () => refresh();
-    window.addEventListener("focus", onFocus);
-    return () => {
-      unsub();
-      window.removeEventListener("focus", onFocus);
-    };
+    return subscribeNotifications(refresh);
   }, [refresh]);
 
   // Close on outside click / Escape.
@@ -138,7 +141,7 @@ export function NotificationBell() {
     };
   }, [open]);
 
-  const unread = unreadCount(items);
+  const unread = counts.total;
   const recent = recentForBell(items);
 
   async function markRead(ids: string[]) {
@@ -147,6 +150,11 @@ export function NotificationBell() {
     // server copy right after, so a rejected write self-corrects.
     setItems((prev) => prev.map((n) => (ids.includes(n.id) ? { ...n, isRead: true } : n)));
     await markNotificationsRead(ids);
+  }
+
+  async function markAllRead() {
+    setItems((prev) => prev.map((n) => ({ ...n, isRead: true })));
+    await markAllNotificationsRead();
   }
 
   function openItem(n: Notification) {
@@ -241,7 +249,7 @@ export function NotificationBell() {
               type="button"
               className="flex items-center gap-1 text-xs text-[#6B5C32] hover:text-[#4D4224] disabled:text-[#C9C3BC]"
               disabled={unread === 0}
-              onClick={() => void markRead(items.filter(isUnread).map((n) => n.id))}
+              onClick={() => void markAllRead()}
             >
               <CheckCheck className="h-3.5 w-3.5" />
               Mark all read

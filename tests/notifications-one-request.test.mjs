@@ -1,5 +1,5 @@
-// The bell and the side menu poll on the same minute mark: one request between
-// them, and never a pre-write answer after a mark-read.
+// Callers of the notification list at the same moment share one request, and
+// never get a pre-write answer after a mark-read.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -47,8 +47,8 @@ test("a change does not get the answer of a request sent before it", async () =>
   });
 });
 
-test("the side menu reads through the shared feed", () => {
+test("the side menu takes its number from the one badge read", () => {
   const sidebar = readFileSync("src/components/layout/sidebar.tsx", "utf8");
-  assert.match(sidebar, /tryLoadNotifications\(\)/);
-  assert.doesNotMatch(sidebar, /fetch\("\/api\/notifications"/);
+  assert.match(sidebar, /useShellBadges\(\)/);
+  assert.doesNotMatch(sidebar, /fetch\("\/api\/(notifications|it-support)/);
 });

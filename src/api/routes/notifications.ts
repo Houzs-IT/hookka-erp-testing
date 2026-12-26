@@ -12,9 +12,13 @@
 //   not go through this table. A row with no user is shown to nobody.
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
+import type { Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
 import { withOrgScope } from "../lib/tenant";
+import { memoizeSelfApply, runSelfApply, selfApplyForRead } from "../lib/self-apply";
+import { freshReads } from "../lib/db-reads";
+import { ensureNotificationsUserColumn } from "./it-support";
 
 const app = new Hono<Env>();
 
@@ -31,6 +35,48 @@ function currentUserId(c: { get: (k: string) => unknown }): string | null {
  */
 function userScope(userId: string | null): { sql: string; binds: string[] } {
   return userId ? { sql: "userId = ?", binds: [userId] } : { sql: "1 = 0", binds: [] };
+}
+
+// The count and the newest-50 list both read one person's rows; nothing is ever deleted, so they need the index.
+let inboxIndex: Promise<void> | null = null;
+const ensureInboxIndex = (db: Parameters<typeof ensureNotificationsUserColumn>[0]) =>
+  memoizeSelfApply(
+    () => inboxIndex,
+    (p) => { inboxIndex = p; },
+    async () => {
+      await ensureNotificationsUserColumn(db);
+      await runSelfApply(db, "notifications.inbox_index", [
+        "CREATE INDEX IF NOT EXISTS idx_notifications_inbox ON notifications (org_id, user_id, is_read, created_at DESC)",
+      ]);
+    },
+  );
+
+export type UnreadCounts = { total: number; critical: number; warning: number; info: number; latest: string };
+
+/** The caller's unread rows, counted in the database. `latest` (newest unread createdAt) tells the bell to re-read. */
+export async function unreadCounts(c: Context<Env>): Promise<UnreadCounts> {
+  await selfApplyForRead("notifications", () => ensureInboxIndex(c.var.DB));
+  const user = userScope(currentUserId(c));
+  const { whereSql, params } = withOrgScope(c, "notifications", `${user.sql} AND isRead = 0`);
+  // Fresh: the badge is re-read straight after a mark-read.
+  const row = await freshReads(c.var.DB)
+    .prepare(
+      `SELECT COUNT(*) AS total,
+              SUM(CASE WHEN severity = 'CRITICAL' THEN 1 ELSE 0 END) AS critical,
+              SUM(CASE WHEN severity = 'WARNING' THEN 1 ELSE 0 END) AS warning,
+              SUM(CASE WHEN severity = 'INFO' THEN 1 ELSE 0 END) AS info,
+              MAX(created_at) AS latest
+         FROM notifications ${whereSql}`,
+    )
+    .bind(...params, ...user.binds)
+    .first<Record<string, unknown>>();
+  return {
+    total: Number(row?.total) || 0,
+    critical: Number(row?.critical) || 0,
+    warning: Number(row?.warning) || 0,
+    info: Number(row?.info) || 0,
+    latest: String(row?.latest ?? ""),
+  };
 }
 
 type NotificationRow = {
@@ -61,7 +107,8 @@ function rowToNotification(r: NotificationRow) {
   };
 }
 
-// GET /api/notifications?type=...&isRead=true
+// GET /api/notifications?type=...&isRead=true&limit=50|all
+// No `limit` = every row, as tabs opened before the paging expect.
 app.get("/", async (c) => {
   const type = c.req.query("type");
   const isRead = c.req.query("isRead");
@@ -84,14 +131,20 @@ app.get("/", async (c) => {
     "notifications",
     where.join(" AND "),
   );
-  const sql = `SELECT * FROM notifications ${whereSql} ORDER BY created_at DESC`;
-  const res = await c.var.DB.prepare(sql)
-    .bind(...params, ...binds)
+  const asked = c.req.query("limit");
+  const limit = Math.floor(Number(asked) || 0);
+  // Any `limit` = a current screen, which re-reads right after a mark-read: not from the 60 s read cache.
+  const current = asked !== undefined;
+  if (current) await selfApplyForRead("notifications", () => ensureInboxIndex(c.var.DB));
+  const sql = `SELECT * FROM notifications ${whereSql} ORDER BY created_at DESC${limit > 0 ? " LIMIT ?" : ""}`;
+  const res = await (current ? freshReads(c.var.DB) : c.var.DB)
+    .prepare(sql)
+    .bind(...params, ...binds, ...(limit > 0 ? [limit] : []))
     .all<NotificationRow>();
   return c.json((res.results ?? []).map(rowToNotification));
 });
 
-// PUT /api/notifications — mark ids as read
+// PUT /api/notifications — mark ids as read, or { all: true } for every unread row of the caller
 app.put("/", async (c) => {
   const denied = await requirePermission(c, "notifications", "update");
   if (denied) return denied;
@@ -100,6 +153,14 @@ app.put("/", async (c) => {
     body = await c.req.json();
   } catch {
     return c.json({ error: "Invalid request body" }, 400);
+  }
+  if ((body as { all?: unknown }).all === true) {
+    const mine = userScope(currentUserId(c));
+    const scoped = withOrgScope(c, "notifications", `${mine.sql} AND isRead = 0`);
+    const done = await c.var.DB.prepare(`UPDATE notifications SET isRead = 1 ${scoped.whereSql}`)
+      .bind(...scoped.params, ...mine.binds)
+      .run();
+    return c.json({ updated: done.meta?.changes ?? 0 });
   }
   const ids = (body as { ids?: unknown }).ids;
   if (!ids || !Array.isArray(ids)) {

@@ -1,19 +1,20 @@
 // meetings-unread.test.mjs — the Meetings count on the menus (src/lib/meetings-unread.ts, src/pages/m/nav.ts).
-//   1. The count is read from the relay's { count } (or { data: { count } }) and is never negative or garbage.
+//   1. The count is read from the shared badge reply and is never negative or garbage.
 //   2. The phone menus put it on the Meetings row only, capped at "99+", and show nothing at 0.
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { meetingsCount } = await import("../src/lib/meetings-unread.ts");
+const { mergeBadges } = await import("../src/lib/shell-badges.ts");
 const { withMeetingsBadge } = await import("../src/pages/m/nav.ts");
 
-test("the count comes from the relay answer, never negative or garbage", () => {
-  assert.equal(meetingsCount({ count: 3 }), 3);
-  assert.equal(meetingsCount({ data: { count: 4 } }), 4);
-  assert.equal(meetingsCount({ count: 0 }), 0);
-  assert.equal(meetingsCount({ count: -1 }), 0);
-  assert.equal(meetingsCount({ count: "x" }), 0);
-  assert.equal(meetingsCount(null), 0);
+test("the count comes from the badge reply, never negative or garbage; no answer keeps it", () => {
+  const prev = { meetings: 7 };
+  assert.equal(mergeBadges(prev, { meetings: 3 }).meetings, 3);
+  assert.equal(mergeBadges(prev, { meetings: 0 }).meetings, 0);
+  assert.equal(mergeBadges(prev, { meetings: -1 }).meetings, 0);
+  assert.equal(mergeBadges(prev, { meetings: "x" }).meetings, 0);
+  assert.equal(mergeBadges(prev, { meetings: null }).meetings, 7);
+  assert.equal(mergeBadges(prev, null).meetings, 7);
 });
 
 test("the phone menus badge only the Meetings row", () => {
