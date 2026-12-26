@@ -1359,7 +1359,7 @@ export default function DeliveryPage() {
   // used, so the rows are byte-identical). The page no longer pulls the ~1.2MB
   // /api/production-orders?fields=minimal&include=jobCards payload just to derive
   // these two lists — it fetches the small { ready, planning } result instead.
-  const { data: rpRaw, loading: poLoading, refresh: refreshPOs } = useCachedJson<{ success?: boolean; ready?: ReadyPORow[]; planning?: ReadyPORow[] }>("/api/delivery-orders/ready-planning");
+  const { data: rpRaw, loading: poLoading, error: poError, refresh: refreshPOs } = useCachedJson<{ success?: boolean; ready?: ReadyPORow[]; planning?: ReadyPORow[] }>("/api/delivery-orders/ready-planning");
   // What "loading" means on this page (2026-09-22, BUG-2026-09-22-004): the
   // rows THIS tab shows have not arrived yet. It used to be ANY of five fetches
   // (DOs, ready-planning, sales orders, customers, products) — so one slow
@@ -1900,7 +1900,7 @@ export default function DeliveryPage() {
       }
     } catch (e) {
       if (e instanceof FetchJsonError) {
-        toast.error((e.body as { error?: string } | undefined)?.error || e.message);
+        toast.error(humanizeError((e.body as { error?: string } | undefined)?.error || e.message));
       } else {
         toast.error("Failed to save provider");
       }
@@ -2655,7 +2655,7 @@ export default function DeliveryPage() {
       dropConverted((body as { productionOrderIds?: string[] }).productionOrderIds ?? []);
     } catch (e) {
       if (e instanceof FetchJsonError) {
-        toast.error((e.body as { error?: string } | undefined)?.error || e.message);
+        toast.error(humanizeError((e.body as { error?: string } | undefined)?.error || e.message));
       } else {
         toast.error("Failed to create delivery order");
       }
@@ -3425,7 +3425,7 @@ export default function DeliveryPage() {
       }
     } catch (e) {
       if (e instanceof FetchJsonError) {
-        toast.error((e.body as { error?: string } | undefined)?.error || e.message);
+        toast.error(humanizeError((e.body as { error?: string } | undefined)?.error || e.message));
       } else {
         toast.error("Failed to mark delivered");
       }
@@ -3777,7 +3777,7 @@ export default function DeliveryPage() {
       }
     } catch (e) {
       if (e instanceof FetchJsonError) {
-        toast.error((e.body as { error?: string } | undefined)?.error || e.message);
+        toast.error(humanizeError((e.body as { error?: string } | undefined)?.error || e.message));
       } else {
         toast.error("Failed to save changes");
       }
@@ -5220,10 +5220,12 @@ export default function DeliveryPage() {
               // from the DO list, so it cannot share that layout.
               gridId="delivery-planning-pos"
               loading={loading}
+              error={poError ? humanizeError(poError) : null}
+              onRetry={refreshPOs}
               stickyHeader
               virtualize
               maxHeight="calc(100vh - 280px)"
-              emptyMessage="No items in planning."
+              emptyMessage="No orders are in production for delivery yet."
               groupBy="customerState"
               autoGroup={false}
               initialSearch={search}
@@ -5235,6 +5237,7 @@ export default function DeliveryPage() {
               <PagerFooter
                 total={planningPOs.length}
                 noun="production order"
+                unknown={loading || !!poError}
                 page={page}
                 pageSize={LIST_PAGE_SIZE}
                 onPage={setPage}
@@ -5300,10 +5303,12 @@ export default function DeliveryPage() {
               keyField="id"
               gridId="delivery-pending-delivery-pos"
               loading={loading}
+              error={poError ? humanizeError(poError) : null}
+              onRetry={refreshPOs}
               stickyHeader
               virtualize
               maxHeight="calc(100vh - 280px)"
-              emptyMessage="No items pending delivery."
+              emptyMessage="Nothing is ready for delivery yet."
               groupBy="customerState"
               autoGroup={false}
               selectable
@@ -5331,6 +5336,7 @@ export default function DeliveryPage() {
               <PagerFooter
                 total={readyPOs.length}
                 noun="production order"
+                unknown={loading || !!poError}
                 page={page}
                 pageSize={LIST_PAGE_SIZE}
                 onPage={setPage}
@@ -5444,6 +5450,7 @@ export default function DeliveryPage() {
             <PagerFooter
               total={totalDOsServer}
               noun="delivery order"
+              unknown={doLoading || !!doError}
               page={page}
               pageSize={LIST_PAGE_SIZE}
               busy={doLoading}
@@ -7995,8 +8002,10 @@ function PagerFooter({
   page,
   pageSize,
   busy = false,
+  unknown = false,
   onPage,
 }: {
+  unknown?: boolean;
   total: number;
   noun: string;
   page: number;
@@ -8008,7 +8017,7 @@ function PagerFooter({
   return (
     <div className="flex items-center justify-between border-t border-[#E2DDD8] pt-3 mt-3 text-sm text-[#6B7280] flex-wrap gap-2">
       <span>
-        {total.toLocaleString()} {noun}
+        {unknown && total === 0 ? "—" : total.toLocaleString()} {noun}
         {total === 1 ? "" : "s"}
       </span>
       <div className="flex items-center gap-3">

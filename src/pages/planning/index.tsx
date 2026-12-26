@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatDate, formatHours } from "@/lib/utils";
+import { againstCapacity, NO_CAPACITY } from "@/lib/screen-words";
 import {
   Factory,
   TrendingUp,
@@ -1953,7 +1954,7 @@ export default function PlanningPage() {
                   <Factory className="h-4 w-4 text-[#6B5C32]" />
                 </p>
                 <p className="text-xl font-bold text-[#1F1D1B] tabular-nums">
-                  {formatHours(totalCapacity)} <span className="text-xs font-medium text-[#6B7280]">/day</span>
+                  {againstCapacity(formatHours(totalCapacity), totalCapacity)} <span className="text-xs font-medium text-[#6B7280]">{totalCapacity > 0 ? "/day" : NO_CAPACITY}</span>
                 </p>
                 <p className="text-[10px] text-[#9CA3AF] mt-0.5">{ROLLING_WINDOW_DAYS}-day rolling actual avg · click for breakdown</p>
               </CardContent>
@@ -2044,11 +2045,12 @@ export default function PlanningPage() {
                   <Clock className="h-4 w-4 text-[#6B5C32]" />
                 </p>
                 <p className={`text-xl font-bold ${utilizationColor(totalScopeUtilization).text}`}>
-                  {totalScopeUtilization}%
+                  {againstCapacity(`${totalScopeUtilization}%`, totalScopeCapacity)}
                 </p>
+                {totalScopeCapacity <= 0 && <p className="text-[10px] text-[#6B7280]">{NO_CAPACITY}</p>}
                 <div className="text-[10px] text-[#9CA3AF] mt-0.5 flex gap-3">
-                  <span><span className="font-semibold text-[#9A3A2D]">SOFA</span> {sofaScopeUtilization}%</span>
-                  <span><span className="font-semibold text-[#3E6570]">BF</span> {bfScopeUtilization}%</span>
+                  <span><span className="font-semibold text-[#9A3A2D]">SOFA</span> {againstCapacity(`${sofaScopeUtilization}%`, totalScopeCapacity)}</span>
+                  <span><span className="font-semibold text-[#3E6570]">BF</span> {againstCapacity(`${bfScopeUtilization}%`, totalScopeCapacity)}</span>
                 </div>
               </CardContent>
             </Card>
@@ -2064,7 +2066,7 @@ export default function PlanningPage() {
                   <ClipboardList className="h-4 w-4 text-[#9C6F1E]" />
                 </p>
                 <p className="text-xl font-bold text-[#1F1D1B]">
-                  {totalBacklogDays} <span className="text-xs font-medium text-[#6B7280]">days</span>
+                  {againstCapacity(String(totalBacklogDays), totalCapacity)} <span className="text-xs font-medium text-[#6B7280]">{totalCapacity > 0 ? "days" : NO_CAPACITY}</span>
                 </p>
                 <div className="text-[10px] text-[#9CA3AF] mt-0.5 flex gap-3">
                   {/* Wei Siang 2026-05-15: per-category breakdown shows
@@ -2132,8 +2134,9 @@ export default function PlanningPage() {
                       <div>
                         <span className="text-[10px] text-[#6B7280]">Daily Cap</span>
                         <p className="font-semibold text-[#1F1D1B] tabular-nums" title={`${ROLLING_WINDOW_DAYS}-day rolling actual avg`}>
-                          {formatHours(dept.dailyCapacity)}
+                          {againstCapacity(formatHours(dept.dailyCapacity), dept.dailyCapacity)}
                         </p>
+                        {dept.dailyCapacity <= 0 && <span className="text-[9px] text-[#6B7280]">{NO_CAPACITY}</span>}
                       </div>
                     </div>
 
@@ -2145,7 +2148,7 @@ export default function PlanningPage() {
                         <p className="font-medium text-[#1F1D1B] tabular-nums">
                           {loadHours(dept.sofaScopeLoad)}
                           <span className={`ml-1.5 ${utilizationColor(dept.sofaScopeUtilization).text}`}>
-                            ({dept.sofaScopeUtilization}%)
+                            ({againstCapacity(`${dept.sofaScopeUtilization}%`, dept.scopeCapacity)})
                           </span>
                         </p>
                       </div>
@@ -2163,7 +2166,7 @@ export default function PlanningPage() {
                         <p className="font-medium text-[#1F1D1B] tabular-nums">
                           {loadHours(dept.bfScopeLoad)}
                           <span className={`ml-1.5 ${utilizationColor(dept.bfScopeUtilization).text}`}>
-                            ({dept.bfScopeUtilization}%)
+                            ({againstCapacity(`${dept.bfScopeUtilization}%`, dept.scopeCapacity)})
                           </span>
                         </p>
                       </div>
@@ -2186,7 +2189,7 @@ export default function PlanningPage() {
                       <div className="flex items-baseline justify-between mb-1">
                         <span className="text-[10px] text-[#6B7280]">Backlog (days of work waiting)</span>
                         <span className={`text-[10px] font-semibold ${backlogColor}`}>
-                          {dept.totalBacklogDays}d
+                          {againstCapacity(`${dept.totalBacklogDays}d`, dept.dailyCapacity)}
                         </span>
                       </div>
                       <div className="w-full bg-[#F0ECE9] rounded-full h-2 overflow-hidden relative">
@@ -2476,13 +2479,14 @@ export default function PlanningPage() {
                       <span>
                         <span className="text-[#4F7C3A] font-medium">Past avg</span>{" "}
                         <strong className="text-[#1F1D1B] tabular-nums">{loadHours(dept.pastAvgMinutes)}</strong>
-                        <span className="text-[#9CA3AF]"> ({dept.pastAvgPct}%)</span>
+                        <span className="text-[#9CA3AF]"> ({againstCapacity(`${dept.pastAvgPct}%`, dept.dailyCapacityMinutes)})</span>
                       </span>
                       <span>
                         <span className="text-[#3E6570] font-medium">Plan avg</span>{" "}
                         <strong className="text-[#1F1D1B] tabular-nums">{loadHours(dept.futureAvgMinutes)}</strong>
-                        <span className="text-[#9CA3AF]"> ({dept.futureAvgPct}%)</span>
+                        <span className="text-[#9CA3AF]"> ({againstCapacity(`${dept.futureAvgPct}%`, dept.dailyCapacityMinutes)})</span>
                       </span>
+                      {dept.dailyCapacityMinutes <= 0 && <span>{NO_CAPACITY}</span>}
                     </div>
                   </CardTitle>
                 </CardHeader>
@@ -2556,7 +2560,7 @@ export default function PlanningPage() {
                           <div
                             key={`${day.phase}-${day.date}`}
                             className={`flex flex-col items-center w-10 min-w-[40px] relative ${isToday ? "bg-[#6B5C32]/5 rounded" : ""}`}
-                            title={`${day.date}\n${isPast ? "Produced" : "Loaded"}: ${formatHours(day.minutes)}\nCapacity: ${formatHours(Math.round(day.capacityMinutes))}\nUtilization: ${day.utilization}%`}
+                            title={`${day.date}\n${isPast ? "Produced" : "Loaded"}: ${formatHours(day.minutes)}\nCapacity: ${formatHours(Math.round(day.capacityMinutes))}\nUtilization: ${againstCapacity(`${day.utilization}%`, day.capacityMinutes)}`}
                           >
                             {/* Vertical dashed divider before the first
                                 future bar = the past/future boundary. */}
@@ -2581,7 +2585,7 @@ export default function PlanningPage() {
                                 <AlertTriangle className="h-2.5 w-2.5 text-[#9A3A2D] absolute -top-3 left-1/2 -translate-x-1/2" />
                               )}
                             </div>
-                            <span className={`text-[9px] font-semibold ${textColor} tabular-nums`}>{day.utilization}%</span>
+                            <span className={`text-[9px] font-semibold ${textColor} tabular-nums`}>{againstCapacity(`${day.utilization}%`, day.capacityMinutes)}</span>
                             <span className={`text-[8px] mt-0.5 ${isToday ? "font-bold text-[#6B5C32]" : isSat ? "text-[#9C6F1E]" : "text-[#9CA3AF]"}`}>
                               {d.getDate()}/{d.getMonth() + 1}
                             </span>
@@ -4023,7 +4027,7 @@ function DrilldownModal(props: {
                 <td className="px-4 py-2 text-right text-[#6B5C32] tabular-nums">{formatHours(d.bfBacklog)}</td>
                 <td className="px-4 py-2 text-right font-bold text-[#1F1D1B] tabular-nums">{formatHours(d.totalBacklog)}</td>
                 <td className="px-4 py-2 text-right text-[#4B5563] tabular-nums">{d.dailyCapacity > 0 ? `${formatHours(d.dailyCapacity)}/day` : <span className="text-[#9CA3AF]">—</span>}</td>
-                <td className={`px-4 py-2 text-right font-bold tabular-nums ${daysColor}`}>{d.totalBacklogDays}d</td>
+                <td className={`px-4 py-2 text-right font-bold tabular-nums ${daysColor}`}>{againstCapacity(`${d.totalBacklogDays}d`, d.dailyCapacity)}</td>
               </tr>
             );
           })}

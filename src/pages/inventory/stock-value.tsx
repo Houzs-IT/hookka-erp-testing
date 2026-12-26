@@ -110,7 +110,7 @@ export default function StockValuePage() {
   // failed instead (Houzs review, owner 2026-11-08). A body with
   // success:false is a failure too, not an empty month.
   const failedOf = (resp: { success?: boolean; error?: string } | null | undefined, err: unknown) =>
-    err ? String(err) : resp && resp.success === false ? resp.error || "the server refused the request" : null;
+    err ? humanizeError(err) : resp && resp.success === false ? resp.error || "the server refused the request" : null;
   const loadError =
     failedOf(accountsResp, accountsError) ??
     failedOf(stockValuesResp, stockValuesError) ??

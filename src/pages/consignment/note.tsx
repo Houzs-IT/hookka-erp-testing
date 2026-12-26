@@ -3390,7 +3390,7 @@ export default function ConsignmentNotePage() {
             {/* Pagination footer — same shape as DO. */}
             <div className="flex items-center justify-between border-t border-[#E2DDD8] pt-3 mt-3 text-sm text-[#6B7280]">
               <span>
-                {totalCNs.toLocaleString()} consignment note{totalCNs === 1 ? "" : "s"}
+                {cnLoading && totalCNs === 0 ? "—" : totalCNs.toLocaleString()} consignment note{totalCNs === 1 ? "" : "s"}
               </span>
               <div className="flex items-center gap-3">
                 <Button
