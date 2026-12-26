@@ -171,7 +171,7 @@ it("the late-to-customer drill lists the KPI's own late orders, and none when no
 
 it("a value that cannot be read is refused, not ignored", async () => {
   const { call } = setup();
-  for (const bad of ["scope=closed", "tab=x", "from=1/2/2030", "category=CHAIR", "filter=other", "filter=late-to-customer&period=2030"]) {
+  for (const bad of ["status=OPEN", "status=DRAFT,PENDING", "scope=closed", "tab=x", "from=1/2/2030", "category=CHAIR", "filter=other", "filter=late-to-customer&period=2030"]) {
     assert.equal((await call("GET", `${FULL}&page=1&${bad}`)).status, 400, bad);
     assert.equal((await call("GET", `/so/stats?${bad}`)).status, 400, `/stats ${bad}`);
   }

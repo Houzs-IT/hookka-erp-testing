@@ -34,6 +34,7 @@ const STATUS_GROUPS: Record<string, ReadonlySet<string>> = {
   OUTSTANDING: OUTSTANDING_STATUSES,
   CONFIRMED: CONFIRMED_STATUSES,
 };
+const KNOWN_STATUSES = new Set(["DRAFT", "ON_HOLD", "CANCELLED", ...CONFIRMED_STATUSES]);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const holes = (n: number) => Array(n).fill("?").join(",");
 
@@ -65,6 +66,10 @@ export async function soListFilter(
   }
 
   const asked = get("status").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
+  // "No orders" is a wrong answer to a misspelt status, so say which are known.
+  if (asked.some((s) => !STATUS_GROUPS[s] && !KNOWN_STATUSES.has(s))) {
+    return { ok: false, error: `status must be OUTSTANDING or one of ${[...KNOWN_STATUSES].join(", ")}` };
+  }
   if (asked.length > 0) {
     const statuses = [...new Set(asked.flatMap((s) => [...(STATUS_GROUPS[s] ?? [s])]))];
     add(`status IN (${holes(statuses.length)})`, ...statuses);
