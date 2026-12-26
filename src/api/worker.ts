@@ -180,6 +180,13 @@ export type Env = {
 
 const app = new Hono<Env>();
 
+// Before anything else: the cache this request sees is its own site's, never the
+// other site's (lib/site-scope.ts).
+app.use("*", (c, next) => {
+  c.env = scopeEnv(c.env, c.req.url);
+  return next();
+});
+
 // Stickers printed while a browser sat on the bare pages.dev domain carry
 // that origin, so floor phones split across two hosts (seen in the
 // 2026-12-26 stuck-board stack traces). Fold the bare domain back onto the
@@ -1950,6 +1957,7 @@ app.route("/api/assistant", assistant);
 import agentConsole from "./routes/agent-console";
 import { BUILD_COMMIT } from "./build-stamp";
 import { isPreviewHostname, pickDbUrl } from "./lib/db-url";
+import { scopeEnv } from "./lib/site-scope";
 import mcp, { wellKnown as mcpWellKnown, setMcpApp } from "./routes/mcp";
 import mcpAdmin from "./routes/mcp-admin";
 import { internal as mcpProactiveInternal, publicRoutes as mcpProactivePublic, me as mcpProactiveMe } from "./routes/mcp-proactive";
