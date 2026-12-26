@@ -410,11 +410,10 @@ const dict: Dict = {
   'dept.scanHint': {
     en: 'Scan the department QR when you start work there.',
   },
-  'scan.deptNeedPunchIn': { en: 'You have not clocked in today. Tap Clock in on Home, then scan again.' },
+  'scan.deptNeedPunchIn': { en: 'A department QR counts only after you clock in. Job card stickers can be scanned without clocking in.' },
   'scan.needDeptScan': { en: 'Scan the QR on the wall of the department you are working in, then scan this sticker again.' },
   // After punch-out the cards of the day's departments can still be completed.
-  'scan.punchedOutDepts': { en: 'You can still scan stickers of {depts}.' },
-  'scan.punchedOutNoDept': { en: 'No department QR was scanned today. Ask the office to complete this sticker.' },
+  'scan.notClockedIn': { en: 'You have not clocked in today. Working now? Clock in on Home.' },
   'scan.notIssuedToYou': { en: 'Ask the office to issue it to you first. Then scan it again.' },
   'scan.issuedToOther': { en: 'Give it to that worker, or ask the office.' },
   'scan.stepFromStock': { en: 'This piece came from stock. It is already made. Go on with the next one.' },
@@ -508,8 +507,7 @@ const dict: Dict = {
   'scan.goHome': { en: 'Go to Home' },
   'scan.deptFirstTitle': { en: 'Scan the QR of the department you are working in first' },
   'scan.punchedOutTitle': { en: 'You have clocked out' },
-  'scan.punchedOutOther': { en: 'This one is for {sticker}. Ask the office to complete it.' },
-  'scan.punchedOutOffice': { en: 'For another department, ask the office.' },
+  'scan.punchedOutDept': { en: 'No need to scan a department QR now. Job card stickers can still be scanned.' },
   'scan.holdTitle': { en: 'This order is on hold' },
   'scan.holdBody': { en: 'Do not work on it now. Put it aside and ask your supervisor or the office.' },
   'scan.cancelledTitle': { en: 'This order is cancelled' },

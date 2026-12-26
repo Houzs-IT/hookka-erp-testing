@@ -58,6 +58,11 @@ function Card({ skin, role, icon, title, main, second, children }: {
   );
 }
 
+/** Somebody who forgot to punch in finds out here, not on pay day. */
+export const NotClockedIn = ({ t }: { t: T }) => (
+  <p className="rounded-lg bg-[#FAEFCB] px-3 py-2 text-sm text-[#5E420C]">{t("scan.notClockedIn")}</p>
+);
+
 /** Which piece it is about, under the words of a card. */
 const Which = ({ hit }: { hit: ScanHit }) => (
   <p className="text-sm opacity-90">
@@ -167,6 +172,7 @@ export function SuccessCard({ t, hit, by, pending, main, onClose, children }: {
       <Which hit={hit} />
       {by.length > 0 && <p className="font-semibold">{fill(t("scan.completedBy"), { who: by.join(" + ") })}</p>}
       {!pending && pieces > 1 && <p>{fill(t("scan.oneScanDone"), { n: pieces })}</p>}
+      {hit.notIn && <NotClockedIn t={t} />}
       {children}
     </Card>
   );

@@ -2158,9 +2158,9 @@ app.post("/:id/scan-complete", async (c) => {
     return c.json({ success: false, code: "CARD_GONE", error: "Job card not found" }, 404);
   }
 
-  // Owner 2026-11-17: on the worker phone a card completes only after the
-  // worker punched in and scanned this department's QR today (outsource
-  // exempt). src/api/lib/scan-gate.ts. The office scanner is not gated.
+  // On the worker phone, somebody who is on shift completes cards of the
+  // department they scanned last; off shift any card goes (owner 2026-12-27).
+  // src/api/lib/scan-gate.ts. The office scanner is not gated.
   if (!ctxUserId) {
     const gateFail = await checkWorkerScanGate(db, workerId, scannedJc.departmentCode);
     if (gateFail) return c.json({ success: false, ...gateFail }, 409);
@@ -2833,9 +2833,9 @@ app.post("/:id/scan-complete-dept", async (c) => {
     return c.json({ success: false, code: "WORKER_GONE", error: "Worker not found" }, 400);
   }
 
-  // Owner 2026-11-17: on the worker phone a card completes only after the
-  // worker punched in and scanned this department's QR today (outsource
-  // exempt). src/api/lib/scan-gate.ts. The office scanner is not gated.
+  // On the worker phone, somebody who is on shift completes cards of the
+  // department they scanned last; off shift any card goes (owner 2026-12-27).
+  // src/api/lib/scan-gate.ts. The office scanner is not gated.
   if (!ctxUserId) {
     const gateFail = await checkWorkerScanGate(db, workerId, deptCode);
     if (gateFail) return c.json({ success: false, ...gateFail }, 409);
@@ -3091,13 +3091,12 @@ app.post("/:id/scan-complete-shared", async (c) => {
   // Which half of the sticker this worker completes (their own section); the
   // rule is written out below.
   const targetDept = sharedScanDept(worker);
-  // Owner 2026-11-17: on the worker phone a card completes only after the
-  // worker punched in and scanned a department QR today (a Sew / Upholstery
-  // section sticker: any department scan while they are at work; after punch-out
-  // the department it completes must be one of the day). Outsource exempt.
-  // src/api/lib/scan-gate.ts. The office scanner is not gated.
+  // On the worker phone, somebody who is on shift must have scanned a department
+  // QR today; any department will do for a Sew / Upholstery section sticker. Off
+  // shift it always goes (owner 2026-12-27). src/api/lib/scan-gate.ts. The office
+  // scanner is not gated.
   if (!ctxUserId) {
-    const gateFail = await checkWorkerScanGate(db, workerId, null, { sharedDept: targetDept });
+    const gateFail = await checkWorkerScanGate(db, workerId, null);
     if (gateFail) return c.json({ success: false, ...gateFail }, 409);
   }
 

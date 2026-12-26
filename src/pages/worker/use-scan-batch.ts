@@ -24,6 +24,7 @@ function lineOf(hit: ScanHit) {
     poId: order.id,
     label: `${wipNameFor(jobCard, order)}${pieces}`,
     sub: [order.productCode, order.sizeLabel, order.poNo].filter(Boolean).join(" · "),
+    ...(hit.notIn ? { notIn: true } : {}),
     ...buildScanCall(hit),
   };
 }

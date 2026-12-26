@@ -69,7 +69,6 @@ const CompleteReply = z.object({
   success: z.boolean().optional(),
   error: z.string().optional(),
   code: z.string().optional(),
-  okDepts: z.array(z.string()).optional(),
   currentDept: z.string().optional(),
   cardDept: z.string().optional(),
   data: z.object({
@@ -365,50 +364,37 @@ export default function WorkerScanPage() {
     return cards;
   }, []);
 
-  // Owner 2026-06-26: a worker finishes cards of the department they are in now;
-  // after punch-out, of the departments they worked in that day (2026-12-26). If
-  // this cannot be asked the scan goes on: the server decides on Complete.
-  //
-  // `shared` = a Sew / Upholstery sticker. It completes the half of the person's
-  // own section (the server says which), so after punch-out that half must be one
-  // of the day. While they are punched in any department scan will do for the
-  // compartment sticker; the "old" whole-item one is checked as sewing.
-  const notYours = useCallback(
-    async (cardDept: string, shared?: "compartment" | "old"): Promise<Notice | null> => {
-      try {
-        let day = phoneDayRef.current;
-        if (day === undefined) {
-          const res = await workerFetch("/api/worker/current-dept");
-          if (!res.ok) return null;
-          day = readPhoneDay(((await res.json().catch(() => null)) as { data?: unknown } | null)?.data);
-        }
-        let dept = cardDept;
-        if (shared && day.okDepts) dept = day.sharedDept ?? dept;
-        else if (shared === "compartment") dept = "";
-        return wrongDept(t, day, dept);
-      } catch {
-        return null;
-      }
-    },
-    [t],
-  );
+  // Not known = nothing is held back: the server decides on Complete.
+  const askDay = useCallback(async (): Promise<PhoneDay> => {
+    if (phoneDayRef.current) return phoneDayRef.current;
+    try {
+      const res = await workerFetch("/api/worker/current-dept");
+      return res.ok ? readPhoneDay(((await res.json()) as { data?: unknown } | null)?.data) : {};
+    } catch {
+      return {};
+    }
+  }, []);
 
   // A sticker that was found: ready for Complete, or the reason it does not count.
   // It stays on the screen until the worker taps: a bare scan that completed by
   // itself was too easy to set off (owner 2026-06-04).
+  // On shift a worker finishes cards of the department they are in now (owner
+  // 2026-06-26), off shift any card (2026-12-27). `anyDept` = a shared Sew /
+  // Upholstery sticker, which goes with any department scan of the day.
   const offer = useCallback(
-    async (hit: ScanHit, show: (r: Result) => void, shared?: "compartment" | "old") => {
+    async (hit: ScanHit, show: (r: Result) => void, anyDept = false) => {
       const { order, jobCard, piece, outsource, wholeCard } = hit;
       // A sticker of one piece asks about that piece only: the card's own names
       // belong to the other pieces too.
       const slot = piece ? jobCard.piecePics?.find((p) => p.pieceNo === piece.pieceNo) : jobCard;
+      const day = await askDay();
       const notice =
         stoppedNotice(t, order, jobCard) ??
-        (await notYours(jobCard.departmentCode, shared)) ??
+        wrongDept(t, day, anyDept ? "" : jobCard.departmentCode) ??
         nothingLeft(t, jobCard, slot, { workerId, piece, outsource, wholeCard });
-      show(notice ? { kind: "notice", notice, hit, raw: hit.raw } : { kind: "lookup", ...hit });
+      show(notice ? { kind: "notice", notice, hit, raw: hit.raw } : { kind: "lookup", ...hit, notIn: day.offShift === "notIn" });
     },
-    [notYours, t, workerId],
+    [askDay, t, workerId],
   );
 
   // One code, from the camera, a photo, the keyboard or a link. "Scan many" takes
@@ -478,11 +464,11 @@ export default function WorkerScanPage() {
           });
           if (res.status === 401 || res.status >= 500) throw new LostAnswer(res.status);
           const j = (await res.json().catch(() => ({}))) as {
-            success?: boolean; error?: string; okDepts?: string[];
+            success?: boolean; error?: string;
             data?: { departmentName?: string; category?: string | null; time?: string; deptDay?: DeptDay | null };
           };
           if (!j.success || !j.data) {
-            return setResult({ kind: "notice", notice: refusalNotice(t, { code: j.error, error: j.error, okDepts: j.okDepts }) });
+            return setResult({ kind: "notice", notice: refusalNotice(t, { code: j.error, error: j.error }) });
           }
           const next = heldRef.current;
           if (!out) heldRef.current = "";
@@ -531,7 +517,7 @@ export default function WorkerScanPage() {
             ?? (isSewWorker || (!isUphWorker && sew && !isDone(sew.jobCard)) ? "FAB_SEW" : "UPHOLSTERY");
           const card = of(half) ?? sew ?? of("UPHOLSTERY") ?? cards[0];
           if (card) {
-            return await offer({ ...card, piece, wipKey: card.jobCard.wipKey || parsed.wipKey, raw }, setResult, "compartment");
+            return await offer({ ...card, piece, wipKey: card.jobCard.wipKey || parsed.wipKey, raw }, setResult, true);
           }
         }
         // Whole-item sticker "FG-<DEPT>": every card of that department on the
@@ -558,9 +544,9 @@ export default function WorkerScanPage() {
           if (box.length === 1) matches = box;
         }
         if (matches.length === 0) return notFound(parsed ? "sticker" : "foreign");
-        if (matches.length === 1) return await offer({ ...matches[0], piece, raw }, setResult, whole === "FAB_SEW" ? "old" : undefined);
+        if (matches.length === 1) return await offer({ ...matches[0], piece, raw }, setResult);
         // Several pieces under one number: theirs first, finished ones last.
-        const theirs = day()?.okDepts ?? [day()?.currentDept ?? ""];
+        const theirs = day()?.depts ?? [day()?.currentDept ?? ""];
         const place = ({ jobCard }: WipOption) => (theirs.includes(jobCard.departmentCode) ? 0 : 2) + (isDone(jobCard) ? 1 : 0);
         setResult({ kind: "choices", options: [...matches].sort((a, b) => place(a) - place(b)), piece, raw });
       } catch (e) {

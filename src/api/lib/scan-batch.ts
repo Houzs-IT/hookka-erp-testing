@@ -46,8 +46,6 @@ export type BatchAnswer = {
   error?: string;
   /** The steps that must finish first, with their piece (sequence lock). */
   blockedBy?: unknown[];
-  /** After punch-out: the departments whose cards may still be completed. */
-  okDepts?: string[];
   /** Wrong department: where the worker is. `cardDept` = the department of the card. */
   currentDept?: string;
   cardDept?: string;
@@ -202,7 +200,7 @@ async function makeRouteCall(c: Context<Env>, workerId: string): Promise<(s: Bat
         execCtx as never,
       );
       const json = (await res.json().catch(() => null)) as {
-        success?: boolean; code?: string; error?: string; blockedBy?: unknown[]; okDepts?: string[]; currentDept?: string; cardDept?: string;
+        success?: boolean; code?: string; error?: string; blockedBy?: unknown[]; currentDept?: string; cardDept?: string;
         data?: { alreadyComplete?: boolean; fromStock?: boolean; pendingApproval?: boolean; workerName?: string; completedBy?: string[] };
       } | null;
       if (json?.success) {
@@ -213,10 +211,10 @@ async function makeRouteCall(c: Context<Env>, workerId: string): Promise<(s: Bat
       if (json?.code === "ALREADY_PIC1" || json?.code === "ALREADY_PIC2") return { key: s.key, ok: true, already: true, mine: true };
       if (json?.code === STEP_FROM_STOCK.code || json?.code === DEAD_STOCK_LOCKED.code) return { key: s.key, ok: true, already: true, fromStock: true };
       if (res.status >= 500) return { key: s.key, ok: false, ...TRY_AGAIN };
-      const { code, error, blockedBy, okDepts, currentDept, cardDept } = json ?? {};
+      const { code, error, blockedBy, currentDept, cardDept } = json ?? {};
       return {
         key: s.key, ok: false, code, error,
-        ...(blockedBy ? { blockedBy } : {}), ...(okDepts ? { okDepts } : {}), ...(currentDept ? { currentDept } : {}), ...(cardDept ? { cardDept } : {}),
+        ...(blockedBy ? { blockedBy } : {}), ...(currentDept ? { currentDept } : {}), ...(cardDept ? { cardDept } : {}),
       };
     } catch (e) {
       console.error(`[scan-batch] ${s.route} of ${s.poId} failed`, e);

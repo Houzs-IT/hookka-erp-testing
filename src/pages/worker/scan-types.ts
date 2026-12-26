@@ -71,6 +71,8 @@ export type ScanHit = WipOption & {
   wholeCard?: boolean;
   /** The sticker as it was read, to go on with it after a department QR. */
   raw?: string;
+  /** This worker has not punched in today. The scan counts, the day has no hours yet. */
+  notIn?: boolean;
 };
 
 /** Why the server did not answer. */
@@ -133,24 +135,27 @@ export function wipNameFor(jc: JobCard, po: Order): string {
 
 /** What the server tells the phone about the worker's day (api/lib/scan-gate.ts). */
 export type PhoneDay = {
-  /** The department they are in. */
+  /** The department they are in. Empty when they are not on shift. */
   currentDept?: string;
-  /** Punched out: the departments whose cards they may still finish today. */
-  okDepts?: string[];
+  /** Not on shift: no punch today, or gone home. Any card may be finished. */
+  offShift?: "notIn" | "out";
+  /** Whose cards come first when a number has several. Left out = `currentDept`. */
+  depts?: string[];
   /** What a shared Sew / Upholstery sticker completes when this person scans it. */
   sharedDept?: string;
   outsource?: boolean;
-  /** Still to do before any sticker counts: punch in, or scan the department QR. */
-  first?: "PUNCH_IN_FIRST" | "DEPT_SCAN_FIRST";
+  /** On shift and no department QR scanned today: that comes before any sticker. */
+  first?: "DEPT_SCAN_FIRST";
 };
 
 export function readPhoneDay(v: unknown): PhoneDay {
   const d = (v ?? {}) as Record<string, unknown>;
   return {
     ...(typeof d.currentDept === "string" ? { currentDept: d.currentDept } : {}),
-    ...(Array.isArray(d.okDepts) ? { okDepts: d.okDepts.map(String) } : {}),
+    ...(d.offShift === "notIn" || d.offShift === "out" ? { offShift: d.offShift } : {}),
+    ...(Array.isArray(d.depts) ? { depts: d.depts.map(String) } : {}),
     ...(typeof d.sharedDept === "string" ? { sharedDept: d.sharedDept } : {}),
     ...(d.outsource === true ? { outsource: true } : {}),
-    ...(d.first === "PUNCH_IN_FIRST" || d.first === "DEPT_SCAN_FIRST" ? { first: d.first } : {}),
+    ...(d.first === "DEPT_SCAN_FIRST" ? { first: d.first } : {}),
   };
 }

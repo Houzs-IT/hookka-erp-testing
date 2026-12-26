@@ -183,10 +183,8 @@ export const GUIDES: HowToGuide[] = [
       `Job-card stickers have been printed (guide: create-production-order).`,
       // src/api/routes/worker.ts:1286 — clock refused without location; src/pages/worker/index.tsx:692 — punch needs a photo
       `The phone allows camera and location for the browser — clock-in is refused without location and needs a photo.`,
-      // src/api/lib/scan-gate.ts decideScanGate — a punch-in today; after punch-out the departments scanned today still count
-      `You clocked in today. After you clock out you can still complete cards of the departments you scanned today.`,
-      // src/api/lib/scan-gate.ts:51 — a department QR must be scanned today
-      `You scanned your department QR today.`,
+      // src/api/lib/scan-gate.ts decideScanGate — the department rule is for a worker on shift only
+      `While you are clocked in: you scanned the QR of the department you are working in today. Without a clock-in, or after you clock out, a job card can be scanned straight away.`,
       // src/api/routes/production-orders.ts:2118 / :2133 — ON_HOLD or cancelled orders cannot be scanned
       `The production order is not paused (ON_HOLD) or cancelled.`,
     ],
@@ -212,7 +210,8 @@ export const GUIDES: HowToGuide[] = [
         do: `On the home screen tap "Clock in" (take the photo it asks for; location must be on).`,
         page: "/worker",
         highlight: "Clock in",
-        then: `Your punch-in time shows. Without a punch-in the system refuses job-card completions.`,
+        // src/pages/worker/scan-cards.tsx NotClockedIn — the green card reminds a worker without a punch
+        then: `Your punch-in time shows and your hours of the day start. Job cards can also be scanned without a clock-in, but the day then has no hours: the green card reminds you.`,
       },
       {
         // src/api/routes/worker.ts:1576 — department scan refused before punch-in
@@ -239,7 +238,7 @@ export const GUIDES: HowToGuide[] = [
       },
     ],
     checkBefore: [
-      `You are clocked in and have scanned the department QR of the line you are at today.`,
+      `If you are clocked in, the last department QR you scanned today is the line you are at.`,
       `The sticker you scan is for your department and the piece is really finished.`,
     ],
     result:
@@ -247,8 +246,8 @@ export const GUIDES: HowToGuide[] = [
     warnings: [
       `Completing a job card moves WIP stock and credits production time — only scan pieces that are really finished.`,
       `Fab Cut completion consumes the raw material for that production order.`,
-      // src/api/lib/scan-gate.ts decideScanGate — card department must equal the last department QR scanned
-      `The card must belong to the department you last scanned; otherwise it is refused until you scan that department's QR. After you clock out, cards of every department you scanned that day still count.`,
+      // src/api/lib/scan-gate.ts decideScanGate — on shift, card department must equal the last department QR scanned
+      `While you are clocked in, the card must belong to the department you last scanned; otherwise it is refused until you scan that department's QR. Without a clock-in and after clock-out there is no such check.`,
       // src/api/routes/production-orders.ts:2354 / :2407 — same worker cannot take both slots; no third PIC
       `You cannot scan the same piece twice, and a third person cannot scan a piece that already has 2 PICs.`,
       // src/api/routes/qc-pending.ts:2309-2314 — a WIP QC FAIL resets the card to BLOCKED and zeroes its production time
@@ -257,10 +256,11 @@ export const GUIDES: HowToGuide[] = [
     // src/pages/production/index.tsx:3708 — clearing the completion date reverts the card to WAITING; src/api/routes/production-orders.ts:4199 — PATCH needs production-orders:update
     undo:
       `A worker cannot undo a scan. The production office opens the department page of PRODUCTION → Production and clears the completion date on the department pill (the card goes back to WAITING) — needs production-orders update. Ask your supervisor.`,
-    // src/api/lib/scan-gate.ts decideScanGate — a punch-in of the same Malaysia day
-    deadlines: `You need a clock-in for the same day (Malaysia time). After you clock out you can still complete cards of the departments you scanned that day, until midnight; for any other card ask the office.`,
+    // src/api/lib/scan-gate.ts decideScanGate — nothing is asked off shift; src/api/routes/production-orders.ts — the card is completed on the day of the scan
+    deadlines: `None: a job card can be scanned before you clock in and after you clock out. Scan it on the day the piece is finished, because it is completed on the day of the scan (Malaysia time).`,
     commonMistakes: [
-      { mistake: `"Clock in first" or "Scan the QR of the department you are working in first".`, fix: `Tap "Clock in" on home, scan the department QR, then scan the sticker again.` },
+      { mistake: `"Scan the QR of the department you are working in first".`, fix: `Tap "Scan department QR", scan the QR on the wall, then tap "Go on with my sticker".` },
+      { mistake: `"Clock in first" after scanning a department QR.`, fix: `Tap "Clock in" on home, then scan the department QR again. For a job card this is not needed: scan its sticker.` },
       { mistake: `"This sticker is for" another department.`, fix: `If you really moved there, tap "Scan department QR", scan the QR on the wall, then tap "Go on with my sticker". Otherwise leave the piece for that department.` },
       { mistake: `"Cannot scan this yet" with a piece and a department.`, fix: `That department has not scanned this piece yet. Ask them to scan it first, then tap "Check again".` },
       { mistake: `"This Production Order is ON_HOLD. Supervisor must resume before scanning."`, fix: `Ask the supervisor to resume the order on the Sales Order, then scan again.` },
