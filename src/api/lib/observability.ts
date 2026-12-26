@@ -236,6 +236,11 @@ export async function timingMiddleware(c: Context, next: Next): Promise<void> {
     c.res.headers.set("Server-Timing", parts.join(", "));
   } catch { /* ignore */ }
 
+  // An error the app's onError has already answered does not reach the catch
+  // above: Hono keeps it on the context. Its own text says what broke, while the
+  // answer only says "Something went wrong on our side" (BUG-2026-12-27-060015).
+  if (!errMsg && responseStatus >= 500 && c.error) errMsg = c.error.message.slice(0, 200);
+
   // 2026-08-01 — recover the error text for RETURNED 5xx responses.
   //
   // The catch above only fires when a handler THROWS. 137 call sites across

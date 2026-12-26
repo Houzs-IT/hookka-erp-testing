@@ -97,6 +97,19 @@ test("a THROWN error still wins (existing path untouched)", async () => {
   assert.equal(p.blobs[5], "thrown path still works");
 });
 
+test("an error that app.onError answered keeps its own text (BUG-2026-12-27-060015)", async () => {
+  const { timingMiddleware } = await import("../src/api/lib/observability.ts");
+  const { Hono } = await import("hono");
+  const written = [];
+  const app = new Hono();
+  app.use("*", timingMiddleware);
+  app.onError((_e, c) => c.json({ success: false, error: "Something went wrong on our side. Please try again." }, 500));
+  app.get("/api/thing", () => { throw new Error('null value in column "remaining_qty"'); });
+  const res = await app.request("/api/thing", {}, { ENVIRONMENT: "production", ERP_METRICS: { writeDataPoint: (d) => written.push(d) } });
+  assert.equal(res.status, 500);
+  assert.equal(reqPoint(written).blobs[5], 'null value in column "remaining_qty"');
+});
+
 test("2xx and 4xx are left alone — no body read, no message", async () => {
   const { timingMiddleware } = await import("../src/api/lib/observability.ts");
 

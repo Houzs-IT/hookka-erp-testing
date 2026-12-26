@@ -250,7 +250,11 @@ function isConnCreateError(e: unknown): boolean {
 export function isTransientDbError(e: unknown): boolean {
   if (isConnCreateError(e)) return true
   const code = (e as { code?: string } | null)?.code ?? ''
-  if (['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE', '57P01', '57P03', '08006', '08003'].includes(code)) {
+  if ([
+    'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE', '57P01', '57P03', '08006', '08003',
+    // The postgres driver's own names; its message is "write CONNECTION_CLOSED <host>".
+    'CONNECTION_CLOSED', 'CONNECTION_DESTROYED', 'CONNECTION_ENDED',
+  ].includes(code)) {
     return true
   }
   const msg = e instanceof Error ? e.message : String(e)

@@ -26,7 +26,7 @@ CREATE TABLE sales_order_items (id TEXT PRIMARY KEY, sales_order_id TEXT, line_n
 CREATE TABLE wip_cascade_log (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT DEFAULT (lower(hex(randomblob(16)))), org_id TEXT NOT NULL, job_card_id TEXT NOT NULL, from_status TEXT, to_status TEXT NOT NULL, source TEXT NOT NULL, applied_at TEXT DEFAULT (STRFTIME('%Y-%m-%d %H:%M:%f','now')), attempt INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE raw_materials (id TEXT PRIMARY KEY, item_code TEXT, description TEXT, item_group TEXT, base_uom TEXT, balance_qty REAL, status TEXT, is_active INTEGER);
 INSERT INTO raw_materials VALUES ('rm1', 'WEB', 'Elastic webbing', 'S.WEBB', 'MTR', 100, 'ACTIVE', 1), ('rm2', 'BF-1', 'Fabric', 'S.M-FABR', 'MTR', 100, 'ACTIVE', 1);
-CREATE TABLE rm_batches (id TEXT PRIMARY KEY, rm_id TEXT, source TEXT, source_ref_id TEXT, received_date TEXT, original_qty REAL, remaining_qty REAL, unit_cost_sen INTEGER, created_at TEXT, notes TEXT);
+CREATE TABLE rm_batches (id TEXT PRIMARY KEY, rm_id TEXT, source TEXT, source_ref_id TEXT, received_date TEXT, original_qty REAL, remaining_qty REAL NOT NULL, unit_cost_sen INTEGER, created_at TEXT, notes TEXT);
 INSERT INTO rm_batches VALUES ('b1', 'rm1', 'OPENING', NULL, '2026-01-01', 100, 100, 10, '', NULL);
 CREATE TABLE cost_ledger (id TEXT PRIMARY KEY, date TEXT, type TEXT, item_type TEXT, item_id TEXT, batch_id TEXT, qty REAL, direction TEXT, unit_cost_sen INTEGER, total_cost_sen INTEGER, ref_type TEXT, ref_id TEXT, notes TEXT, created_at TEXT, worker_id TEXT);
 CREATE TABLE bom_versions (id TEXT, product_id TEXT, product_code TEXT, status TEXT, tree TEXT);
