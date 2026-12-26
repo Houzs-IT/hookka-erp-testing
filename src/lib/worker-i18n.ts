@@ -1204,6 +1204,7 @@ const dict: Dict = {
     en: 'Some information could not be loaded. What you see may not be complete.',
   },
   'load.retry': { en: 'Try again' },
+  'load.slow': { en: 'Network is slow — still trying.' },
   'tasks.oldest': {
     en: 'Oldest',
   },

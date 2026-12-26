@@ -12,6 +12,7 @@
 // Attendance / efficiency by date range lives on /worker (Home); the per-day
 // punch records live on /worker/history.
 // ============================================================
+import { WorkerSlowLoad } from "@/components/worker/slow-load";
 import { useCallback, useEffect, useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { useT, workerError } from "@/lib/worker-i18n";
@@ -354,9 +355,7 @@ export default function WorkerPayPage() {
   }, []);
 
   if (loading) {
-    return (
-      <div className="pt-8 text-center text-[#5A5550]">{t("common.loading")}</div>
-    );
+    return <WorkerSlowLoad loading onRetry={() => { void loadPay(); }} t={t} />;
   }
   if (!pay) {
     return (

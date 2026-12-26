@@ -14,6 +14,7 @@
 // /today powers the fast top section; /history powers the bottom
 // dashboard and refetches whenever the range changes.
 // ============================================================
+import { WorkerSlowLoad } from "@/components/worker/slow-load";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -855,9 +856,7 @@ export default function WorkerHomePage() {
   }, []);
 
   if (loading) {
-    return (
-      <div className="pt-8 text-center text-[#5A5550]">{t("common.loading")}</div>
-    );
+    return <WorkerSlowLoad loading onRetry={() => { void refreshToday(); }} t={t} />;
   }
   if (!data) {
     return (
