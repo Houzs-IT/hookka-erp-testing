@@ -104,11 +104,16 @@ function withPeople(jc: JobCardRow, slotCount: number, piecePeople: { id: string
  * Re-read the card's slots, roll them up onto the job card and write it.
  * `startCard` says whether this scan moves a WAITING card to IN_PROGRESS (the
  * three handlers decide that differently). `write: false` (a scan that filled
- * nothing) leaves the card untouched unless every piece is done. A card is
- * COMPLETED when every piece has a PIC1; the status write is guarded on the
- * card not being done yet, so of two racing scans only one sees
- * jcJustCompleted and runs the completion cascade. The other still records
- * its PIC on the card.
+ * nothing) leaves the card untouched and never completes it — the shared-QR
+ * fan-out probes every compartment card of its dept that way, and a probe
+ * must not complete a card its scan never filled. A card is COMPLETED as soon
+ * as ONE piece has a PIC1 (owner 2026-12-26, SO-2611-282 back-cushion pair
+ * stuck at 1/2: one sticker scan finishes the whole WIP, as the schedule
+ * barcode always has; pieces nobody scanned keep blank records, and a later
+ * scan of their sticker still writes the real person through the wasDone
+ * branch). The status write is guarded on the card not being done yet, so of
+ * two racing scans only one sees jcJustCompleted and runs the completion
+ * cascade. The other still records its PIC on the card.
  */
 export async function rollupScannedCard(
   db: D1Database,
@@ -118,13 +123,15 @@ export async function rollupScannedCard(
   // completed_at reaches prod only through this self-apply (memoised).
   await ensureJobCardCompletedAt(db);
   let { slotList, piecePeople } = await readPiecePeople(db, jc.id);
-  const allPiecesDone = slotList.length > 0 && slotList.every((s) => !!s.pic1Id);
+  // One scanned piece completes the whole card (whole-WIP rule above);
+  // write:false probes must never complete a card their scan did not fill.
+  const anyPieceDone = slotList.some((s) => !!s.pic1Id);
   const wasDone = jc.status === "COMPLETED" || jc.status === "TRANSFERRED";
 
   let mergedJc: JobCardRow = withPeople(jc, slotList.length, piecePeople);
   let eventsBefore: JobCardRow = jc;
   let jcJustCompleted = false;
-  if (allPiecesDone && !wasDone) {
+  if (anyPieceDone && !wasDone && opts.write !== false) {
     mergedJc.status = "COMPLETED";
     mergedJc.completedDate = opts.today;
     // The scan IS the observation: keep the whole instant beside the date.

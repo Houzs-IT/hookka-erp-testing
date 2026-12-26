@@ -2477,7 +2477,7 @@ app.post("/:id/scan-complete", async (c) => {
     if (took === 1) newCompletedAt = nowIso;
   }
 
-  // Rollup: all slots for this JC have pic1 → mark JC COMPLETED.
+  // Rollup: one scanned piece marks the JC COMPLETED (whole-WIP rule).
   const rollup = await rollupScannedCard(db, target.jc, {
     nowIso,
     today,
@@ -3240,8 +3240,8 @@ app.post("/:id/scan-complete-shared", async (c) => {
       .all<PiecePicRow>();
     // Per-piece: a "wk" sticker carries p=<pieceNo>, so bind ONLY that physical
     // piece's slot. Without pieceNo (legacy sticker) fill every slot at once.
-    // Completion is still judged over ALL slots (allSlotsRes below), so the card
-    // only flips COMPLETED once every piece has been scanned.
+    // Either way ONE filled slot completes the card (whole-WIP rule, owner
+    // 2026-12-26); a card this scan filled nothing on is left alone.
     const slotsToFill =
       pieceNo != null
         ? (slotsRes.results ?? []).filter((s) => s.pieceNo === pieceNo)
