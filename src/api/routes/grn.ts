@@ -41,6 +41,7 @@ import { PO_ITEMS_ORDER, ensurePoItemLineNo } from "./purchase-orders";
 import { todayYmdMY } from "../../lib/utils";
 import { mytYymm } from "../../lib/doc-number";
 import { nextMonthlyNumber, saveWithNumber } from "../lib/monthly-number";
+import { freshReads } from "../lib/db-reads";
 
 const app = new Hono<Env>();
 
@@ -1531,13 +1532,15 @@ app.post("/", idempotent(), async (c) => {
       body.supplierDoNo == null || String(body.supplierDoNo).trim() === ""
         ? null
         : String(body.supplierDoNo).trim();
-    if (grnSupplierDoNo && bodySupplierId) {
-      const dup = await c.var.DB
+    const grnOfSupplierDo = (db: D1Database, supplierDoNo: string) =>
+      db
         .prepare(
           "SELECT grnNumber FROM grns WHERE supplierId = ? AND supplier_do_no = ? LIMIT 1",
         )
-        .bind(bodySupplierId, grnSupplierDoNo)
+        .bind(bodySupplierId, supplierDoNo)
         .first<{ grnNumber: string }>();
+    if (grnSupplierDoNo && bodySupplierId) {
+      const dup = await grnOfSupplierDo(c.var.DB, grnSupplierDoNo);
       if (dup) {
         return c.json(
           {
@@ -1946,7 +1949,11 @@ app.post("/", idempotent(), async (c) => {
     };
 
     try {
-      ({ no: grnNumber } = await saveWithNumber(grnNumber, readNextGrnNumber, saveReceipt));
+      ({ no: grnNumber } = await saveWithNumber(grnNumber, readNextGrnNumber, saveReceipt, async () => {
+        // The pages send it as supplier_do_no.
+        const doNo = grnSupplierDoNo ?? String(body.supplier_do_no ?? "").trim();
+        return !!doNo && !!bodySupplierId && !!(await grnOfSupplierDo(freshReads(c.var.DB), doNo));
+      }));
     } catch (e) {
       if (isPoOverReceiptRace(e)) {
         return c.json({ success: false, error: PO_OVER_RECEIPT_RACE_ERROR }, 409);

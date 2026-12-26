@@ -20,7 +20,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Hono } from "hono";
-import { isNumberRead } from "./_number-read.mjs";
 
 let DatabaseSync = null;
 try {
@@ -136,7 +135,8 @@ function makeDb() {
   }
 
   async function batch(stmts) {
-    if (isNumberRead(stmts)) return [await stmts[0].all()];
+    // A fresh read (lib/db-reads.ts) comes in as a batch of its own.
+    if (stmts.length === 1 && /^\s*SELECT/i.test(stmts[0].sql)) return [await stmts[0].all()];
     batches++;
     sqlite.exec("BEGIN");
     try {
@@ -260,6 +260,24 @@ test("a GRN number taken in the same moment: one receipt, its stock counted once
   const lots = db.rows("SELECT notes FROM rm_batches WHERE sourceRefId = ?", grnId);
   assert.equal(lots.length, 1);
   assert.match(lots[0].notes, new RegExp(next), "the stock row quotes the saved number");
+});
+
+test("the same supplier delivery note received twice in the same moment stays one receipt", needsSqlite, async () => {
+  const db = makeDb();
+  seedPos(db);
+  db.sqlite.exec("CREATE UNIQUE INDEX ux_grns_grn_number ON grns (grnNumber)");
+  let raced = false;
+  db.afterRead((sql) => {
+    if (raced || !/^SELECT grnNumber FROM grns WHERE .*LTRIM\(/.test(sql)) return;
+    raced = true;
+    const no = `GRN-${new Date(Date.now() + 8 * 3600e3).toISOString().slice(2, 7).replace("-", "")}-001`;
+    db.sqlite.prepare("INSERT INTO grns (id, grnNumber, supplierId, supplier_do_no) VALUES ('grn-other', ?, 'sup-1', 'SDO-1')").run(no);
+  });
+  const res = await mount(db).request("/", json("POST", { ...createBody([["po-1", "poi-a", 5]]), poId: null, supplierId: "sup-1", supplier_do_no: "SDO-1" }));
+  assert.ok(raced);
+  assert.notEqual(res.status, 201, "not saved a second time under the next number");
+  assert.deepEqual(db.rows("SELECT id FROM grns").map((r) => r.id), ["grn-other"]);
+  assert.equal(rm(db, "rm-x").balanceQty, 0);
 });
 
 test("R3 a failure inside the create batch leaves no receipt, no stock, no counter", needsSqlite, async () => {

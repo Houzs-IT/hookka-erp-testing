@@ -22,6 +22,7 @@ import { loadDoValueMap } from "../lib/do-value";
 import { getOrCreateQrToken, qrScanUrl } from "../lib/do-qr-token";
 import { mytYymm } from "../../lib/doc-number";
 import { nextMonthlyNumber, saveWithNumber } from "../lib/monthly-number";
+import { freshReads } from "../lib/db-reads";
 
 const app = new Hono<Env>();
 
@@ -665,15 +666,19 @@ export async function createPackingListCore(
     }
 
     // Business rule: a DO can belong to only ONE packing list. Scan existing.
-    const existing = await c.var.DB.prepare(
-      "SELECT packing_no, do_ids FROM packing_lists WHERE org_id = ?",
-    )
-      .bind(orgId)
-      .all<{ packingNo: string; doIds: string }>();
-    const usedBy = new Map<string, string>(); // doId -> packingNo
-    for (const row of existing.results ?? []) {
-      for (const did of parseIds(row.doIds)) usedBy.set(did, row.packingNo);
-    }
+    const loadUsedBy = async (db: D1Database) => {
+      const existing = await db.prepare(
+        "SELECT packing_no, do_ids FROM packing_lists WHERE org_id = ?",
+      )
+        .bind(orgId)
+        .all<{ packingNo: string; doIds: string }>();
+      const used = new Map<string, string>(); // doId -> packingNo
+      for (const row of existing.results ?? []) {
+        for (const did of parseIds(row.doIds)) used.set(did, row.packingNo);
+      }
+      return used;
+    };
+    const usedBy = await loadUsedBy(c.var.DB);
     const conflictIds = doIds.filter((d) => usedBy.has(d));
     if (conflictIds.length > 0) {
       const labels = found
@@ -713,7 +718,10 @@ export async function createPackingListCore(
         null,
         orgId,
       )
-      .run());
+      .run(), async () => {
+      const used = await loadUsedBy(freshReads(c.var.DB));
+      return doIds.some((d) => used.has(d));
+    });
 
     await emitAudit(c, {
       resource: "packing-lists",

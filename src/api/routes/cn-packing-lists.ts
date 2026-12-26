@@ -37,6 +37,7 @@
 import { Hono } from "hono";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
 import { saveWithNumber } from "../lib/monthly-number";
+import { freshReads } from "../lib/db-reads";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
@@ -517,15 +518,19 @@ export async function createCnPackingListCore(
     }
 
     // Business rule: a CN can belong to only ONE packing list. Scan existing.
-    const existing = await c.var.DB.prepare(
-      "SELECT packing_no, cn_ids FROM cn_packing_lists WHERE org_id = ?",
-    )
-      .bind(orgId)
-      .all<{ packingNo: string; cnIds: string }>();
-    const usedBy = new Map<string, string>(); // cnId -> packingNo
-    for (const row of existing.results ?? []) {
-      for (const cid of parseIds(row.cnIds)) usedBy.set(cid, row.packingNo);
-    }
+    const loadUsedBy = async (db: D1Database) => {
+      const existing = await db.prepare(
+        "SELECT packing_no, cn_ids FROM cn_packing_lists WHERE org_id = ?",
+      )
+        .bind(orgId)
+        .all<{ packingNo: string; cnIds: string }>();
+      const used = new Map<string, string>(); // cnId -> packingNo
+      for (const row of existing.results ?? []) {
+        for (const cid of parseIds(row.cnIds)) used.set(cid, row.packingNo);
+      }
+      return used;
+    };
+    const usedBy = await loadUsedBy(c.var.DB);
     const conflictIds = cnIds.filter((d) => usedBy.has(d));
     if (conflictIds.length > 0) {
       const labels = found
@@ -619,7 +624,10 @@ export async function createCnPackingListCore(
         null,
         orgId,
       )
-      .run());
+      .run(), async () => {
+      const used = await loadUsedBy(freshReads(c.var.DB));
+      return cnIds.some((d) => used.has(d));
+    });
 
     await emitAudit(c, {
       resource: "cn-packing-lists",

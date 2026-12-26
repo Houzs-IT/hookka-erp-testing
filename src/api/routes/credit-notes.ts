@@ -12,6 +12,7 @@ import { Hono } from "hono";
 import type { Env } from "../worker";
 import { idempotent } from "../lib/idempotency";
 import { saveWithNumber } from "../lib/monthly-number";
+import { freshReads } from "../lib/db-reads";
 import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
 import { emitAudit } from "../lib/audit";
@@ -370,9 +371,11 @@ app.post("/", idempotent(), async (c) => {
     // A note raised from a delivery return (2026-10-17): one note per return.
     const deliveryReturnId = typeof body.deliveryReturnId === "string" ? body.deliveryReturnId.trim() : "";
     await ensureCreditNoteReturnColumn(c.var.DB);
-    if (deliveryReturnId) {
-      const used = await c.var.DB.prepare(`SELECT noteNumber FROM credit_notes WHERE delivery_return_id = ? AND ${notDeletedSql("credit_note", "credit_notes")}`)
+    const noteOfReturn = (db: D1Database) =>
+      db.prepare(`SELECT noteNumber FROM credit_notes WHERE delivery_return_id = ? AND ${notDeletedSql("credit_note", "credit_notes")}`)
         .bind(deliveryReturnId).first<{ noteNumber?: string; note_number?: string }>();
+    if (deliveryReturnId) {
+      const used = await noteOfReturn(c.var.DB);
       if (used) {
         return c.json({ success: false, error: `This delivery return already has credit note ${used.noteNumber ?? used.note_number ?? ""}.` }, 409);
       }
@@ -597,7 +600,8 @@ app.post("/", idempotent(), async (c) => {
     // A note born issued has its number in the ledger lines above, so only a
     // draft can move on to the next number.
     if (isIssuedStatus(requestedStatus)) await save(noteNumber);
-    else await saveWithNumber(noteNumber, readNextNoteNumber, save);
+    else await saveWithNumber(noteNumber, readNextNoteNumber, save, async () =>
+      !!deliveryReturnId && !!(await noteOfReturn(freshReads(c.var.DB))));
 
     const created = await c.var.DB.prepare(
       "SELECT * FROM credit_notes WHERE id = ?",

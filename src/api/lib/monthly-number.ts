@@ -59,16 +59,24 @@ export async function nextMonthlyNumber(
  * table's unique index refuses it), read the next one and save once more.
  * A refusal while the number is still the next free one is about something
  * else, so it passes through unchanged.
+ *
+ * `alreadyDone`: the save that took the number may have been the SAME job (two
+ * people billing one delivery). The number clash is then what stops the second
+ * copy, so when it answers true the refusal stands and nothing is saved again.
+ * Pass it wherever a one-per-source rule is only checked before the save; its
+ * reads must be fresh.
  */
 export async function saveWithNumber<T>(
   no: string,
   readNext: () => Promise<string>,
   save: (no: string) => Promise<T>,
+  alreadyDone?: () => Promise<boolean>,
 ): Promise<{ no: string; saved: T }> {
   try {
     return { no, saved: await save(no) };
   } catch (err) {
     if (!isUniqueViolation(err)) throw err;
+    if (await alreadyDone?.()) throw err;
     const next = await readNext();
     if (next === no) throw err;
     return { no: next, saved: await save(next) };

@@ -131,6 +131,13 @@ test("a number taken meanwhile: read the next one and save once more", async () 
   assert.deepEqual(tried, ["X-001", "X-002"]);
 });
 
+test("when the save that took the number did the same job, nothing is saved again", async () => {
+  const dup = new Error("duplicate key value violates unique constraint");
+  let saves = 0;
+  await assert.rejects(saveWithNumber("X-1", async () => "X-2", async () => { saves++; throw dup; }, async () => true), dup);
+  assert.equal(saves, 1);
+});
+
 test("only once, and never for another error or a typed number", async () => {
   const dup = new Error("duplicate key value violates unique constraint");
   let saves = 0;

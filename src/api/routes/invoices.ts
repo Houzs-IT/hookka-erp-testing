@@ -2141,6 +2141,9 @@ app.post("/", async (c) => {
           insertInvoice(no),
           ...statements,
         ]),
+        // A whole-delivery bill draws no line down, so nothing but the number
+        // clash would stop a second one raised in the same moment.
+        async () => drawn.statements.length === 0,
       );
     } catch (batchErr) {
       // The 0208 partial-unique index (uniq_invoice_active_delivery_order) is
