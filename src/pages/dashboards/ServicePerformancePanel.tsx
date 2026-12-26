@@ -1,5 +1,5 @@
 import { NUMBERS_NOT_LOADED } from "@/lib/load-failures";
-import { useMemo, useState, type ReactNode } from "react";
+import { memo, useMemo, useState, type ReactNode } from "react";
 import { useSeriesToggle } from "./use-series-toggle";
 import { BarChart, Bar, ComposedChart, CartesianGrid, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer, ReferenceLine } from "recharts";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
@@ -46,7 +46,7 @@ function delta(cur: number | null, prev: number | null, lowerIsBetter: boolean) 
   return { text: `${d > 0 ? "+" : ""}${d} d vs previous period (${prev} d)`, good: d === 0 ? null : (d < 0) === lowerIsBetter };
 }
 
-export function ServicePerformancePanel({
+function ServicePerformancePanelImpl({
   slice, period, onPeriodChange, afterKpis,
 }: { slice: ServicePerformanceSlice | null | undefined; period: Period; onPeriodChange: (p: Period) => void; afterKpis?: ReactNode }) {
   const cases = useMemo(() => slice?.cases ?? [], [slice]);
@@ -386,3 +386,7 @@ export function ServicePerformancePanel({
     </>
   );
 }
+
+// Memoised (dashboard memo pass, 2026-12-26): pure render-skip when props are
+// unchanged — no visual or behavioural change.
+export const ServicePerformancePanel = memo(ServicePerformancePanelImpl);

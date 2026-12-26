@@ -1,9 +1,10 @@
 import { NUMBERS_NOT_LOADED } from "@/lib/load-failures";
 import { deptName } from "./ops-floor-lib";
 import { useSeriesToggle } from "./use-series-toggle";
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { Area, BarChart, Bar, CartesianGrid, ComposedChart, Line, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer, ReferenceLine } from "recharts";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { useRevalidateOnShow } from "./keep-alive";
 import { formatCurrency } from "@/lib/utils";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Tabs } from "@/components/ui/tabs";
@@ -154,10 +155,12 @@ export function DeptEfficiencyCard({ employee, period, target }: { employee: Emp
   );
 }
 
-export function ProductionDailyPanels({
+function ProductionDailyPanelsImpl({
   period, sub, onPeriodChange,
 }: { period: Period; sub: "plan" | "revenue"; onPeriodChange: (p: Period) => void }) {
-  const { data, loading, error } = useCachedJson<Feed>("/api/dashboard/prototype", 300, { retryStale: true });
+  const { data, loading, error, refresh } = useCachedJson<Feed>("/api/dashboard/prototype", 300, { retryStale: true });
+  // A kept-alive tab shown again with nothing good retries, as a remount did.
+  useRevalidateOnShow(!data || !!error, refresh);
   const [metric, setMetric] = useState<"units" | "orders">("units");
   const tPlan = useSeriesToggle();
   const tCum = useSeriesToggle();
@@ -243,7 +246,8 @@ export function ProductionDailyPanels({
     );
   }, [lim, period]);
 
-  if (loading) return <div className="py-16 text-center text-sm text-[#6B7280]">Loading…</div>;
+  // Stale-while-revalidate: skeleton only when truly empty — a cached copy paints.
+  if (!data && loading) return <div className="py-16 text-center text-sm text-[#6B7280]">Loading…</div>;
   if (error || !data?.success) {
     return (
       <Card className="border-[#F0D9AE] bg-[#FDF3E4]">
@@ -429,3 +433,7 @@ export function ProductionDailyPanels({
     </>
   );
 }
+
+// Memoised (dashboard memo pass, 2026-12-26): pure render-skip when props are
+// unchanged — no visual or behavioural change.
+export const ProductionDailyPanels = memo(ProductionDailyPanelsImpl);

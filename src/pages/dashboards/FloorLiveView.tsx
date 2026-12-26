@@ -7,12 +7,13 @@
 // Cards keep their own height (3 people next to 8 leaves no gap) and show at
 // most 6 rows until "+N more"; on a phone they stack one per row.
 // ---------------------------------------------------------------------------
-import { useMemo, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useInterval } from "@/lib/scheduler";
 import { HelperTag } from "@/components/helper-tag";
 import { HelperOverallLine } from "./HelperOverallLine";
 import { DeptCompletedStrip } from "./DeptCompletedStrip";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { useTabHidden } from "./keep-alive";
 import {
   floorLiveLayout, periodRange, summaryLayout,
   type DeptCompletedResponse, type FloorLiveResponse, type FloorLiveRow, type FloorSummaryResponse, type FloorSummaryRow,
@@ -112,7 +113,7 @@ function DeptCard({ name, rows, production, effPct, overallPct = null, helperMin
 /** Dashboard › Operations › Floor Live. Day picked = the cards (today live,
  *  a past day = its saved end-of-day snapshot). Month / Quarter / Year = the
  *  per-worker summary over the saved days (owner 2026-11-10). */
-export function FloorLiveView({ period, today, onPeriodChange }: { period: Period; today: string; onPeriodChange: (p: Period) => void }) {
+function FloorLiveViewImpl({ period, today, onPeriodChange }: { period: Period; today: string; onPeriodChange: (p: Period) => void }) {
   if (!period.day) return <FloorSummaryView period={period} today={today} onLiveNow={() => onPeriodChange({ ...period, day: today })} />;
   return <FloorDayView day={period.day} today={today} />;
 }
@@ -129,8 +130,21 @@ function FloorDayView({ day, today }: { day: string; today: string }) {
   // What each department completed that day + its 12-working-day average (owner 2026-11-12).
   const completed = useCachedJson<DeptCompletedResponse>(`/api/dashboard/floor-live/completed?from=${day}&to=${day}`, 0);
 
-  // Every 5 minutes, paused while the tab is hidden.
-  useInterval(() => { refresh(); completed.refresh(); }, pastDay ? null : REFRESH_MS);
+  // Paused while the browser tab (useInterval) or this kept-alive dashboard
+  // tab (tabHidden) is hidden; catches up the moment it is shown again, so the
+  // floor is never older than a fresh open would be.
+  const tabHidden = useTabHidden();
+  useInterval(() => { refresh(); completed.refresh(); }, pastDay || tabHidden ? null : REFRESH_MS);
+  const refreshCompleted = completed.refresh;
+  const wasHidden = useRef(tabHidden);
+  useEffect(() => {
+    const was = wasHidden.current;
+    wasHidden.current = tabHidden;
+    if (was && !tabHidden && !pastDay) {
+      refresh();
+      refreshCompleted();
+    }
+  }, [tabHidden, pastDay, refresh, refreshCompleted]);
 
   const layout = useMemo(() => (data?.success ? floorLiveLayout(data, { q, issuesOnly }) : null), [data, q, issuesOnly]);
 
@@ -334,3 +348,7 @@ function FloorSummaryView({ period, today, onLiveNow }: { period: Period; today:
   );
 }
 
+
+// Memoised (dashboard memo pass, 2026-12-26): pure render-skip when props are
+// unchanged — no visual or behavioural change.
+export const FloorLiveView = memo(FloorLiveViewImpl);

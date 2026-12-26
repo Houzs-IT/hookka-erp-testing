@@ -1,9 +1,11 @@
+import { memo } from "react";
 import { ChevronRight } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { categorySetsLabel, filterUpcomingByProduction, upcomingSetsByCategory } from "@/api/lib/customer-overdue-sets";
 import type { CategoryFilter, CategorySetCounts, ProductionFilter, UpcomingDueDate, UpcomingDueOrder, UpcomingDueSummary } from "@/api/lib/customer-overdue-sets";
 import { fmtN } from "./dashboard-shared-lib";
-import { CATEGORY_FILTER_LABEL, PRODUCTION_FILTER_LABEL, StageSummary } from "./CustomerOverdueSetsCard";
+import { StageSummary } from "./CustomerOverdueSetsCard";
+import { CATEGORY_FILTER_LABEL, PRODUCTION_FILTER_LABEL } from "./overdue-filter-labels";
 import { DateBadge, OrderIdentity, SetsMeter } from "./overdue-ui";
 
 // HK-0180 (Violet, 2026-12-01): orders whose customer delivery date is today or
@@ -103,7 +105,7 @@ function CardMessage({ text }: { text: string }) {
   return <p className="px-4 py-6 text-center text-sm text-[#6B7280]">{text}</p>;
 }
 
-export function UpcomingDueOrdersCard({ summary: fullSummary, isLoading, productionFilter = "all", categoryFilter = "all" }: UpcomingDueOrdersCardProps) {
+function UpcomingDueOrdersCardImpl({ summary: fullSummary, isLoading, productionFilter = "all", categoryFilter = "all" }: UpcomingDueOrdersCardProps) {
   const summary = fullSummary ? filterUpcomingByProduction(fullSummary, productionFilter, categoryFilter) : fullSummary;
   const filterParts = [
     categoryFilter === "all" ? null : CATEGORY_FILTER_LABEL[categoryFilter],
@@ -159,3 +161,7 @@ export function UpcomingDueOrdersCard({ summary: fullSummary, isLoading, product
     </Card>
   );
 }
+
+// Memoised (dashboard memo pass, 2026-12-26): pure render-skip when props are
+// unchanged — no visual or behavioural change.
+export const UpcomingDueOrdersCard = memo(UpcomingDueOrdersCardImpl);

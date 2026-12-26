@@ -246,7 +246,9 @@ export function AllOverviewView({
     [data, period],
   );
 
-  if (loading) {
+  // Stale-while-revalidate: `loading` is only true when NOTHING is cached, but
+  // gate on the data too so a held cached copy always paints instantly.
+  if (!data && loading) {
     return <div className="py-16 text-center text-sm" style={{ color: MUTED }}>Loading…</div>;
   }
   if (error || !data?.success) {

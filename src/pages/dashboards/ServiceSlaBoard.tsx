@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { CASE_PIPELINE_STEPS } from "@/lib/case-pipeline";
@@ -18,7 +18,7 @@ import { useServiceCaseLinks } from "./use-service-case-links";
 const STAGES = CASE_PIPELINE_STEPS.filter((s) => s !== "Closed");
 const ALL = "All";
 
-export function ServiceSlaBoard() {
+function ServiceSlaBoardImpl() {
   const { canOpen, rowProps } = useServiceCaseLinks();
   const { data } = useCachedJson<{ data?: SlaRow[] }>("/api/dashboard/prototype/service-sla");
   const rows = useMemo(() => data?.data ?? [], [data]);
@@ -90,3 +90,7 @@ export function ServiceSlaBoard() {
     </Card>
   );
 }
+
+// Memoised (dashboard memo pass, 2026-12-26): pure render-skip when props are
+// unchanged — no visual or behavioural change.
+export const ServiceSlaBoard = memo(ServiceSlaBoardImpl);

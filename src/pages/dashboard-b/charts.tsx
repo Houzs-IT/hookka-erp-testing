@@ -10,7 +10,7 @@
 // data come in as props so the parent keeps owning the numbers.
 // ===========================================================================
 import type React from "react";
-import { useState } from "react";
+import { memo, useState } from "react";
 import {
   AreaChart,
   Area,
@@ -66,7 +66,7 @@ export type RevChartRow = {
   Production: number;
 };
 
-export function RevenueChart({
+function RevenueChartImpl({
   data,
   hiddenSeries,
   cSO,
@@ -155,7 +155,7 @@ interface PieLabelArg {
 
 export type PieDatum = { name: string; value: number };
 
-export function CustomerPieChart({
+function CustomerPieChartImpl({
   data,
   pieColors,
   totalCustRev,
@@ -256,7 +256,7 @@ export function CustomerPieChart({
 // line chart per production department, RM per bucket. All charts share one
 // date axis and one y scale, so heights compare directly; hovering any chart
 // marks the same day on every chart. Rows: { m, d, <dept label>: RM, … }.
-export function DeptRevenueChart({
+function DeptRevenueChartImpl({
   data,
   series,
   markDay,
@@ -353,7 +353,7 @@ export function DeptRevenueChart({
  * the Department Revenue table → its output for each day of the month).
  * Dashed line = its average per working day; click a bar to focus that day.
  */
-export function DeptDailyBarChart({
+function DeptDailyBarChartImpl({
   data,
   label,
   color,
@@ -409,3 +409,10 @@ export function DeptDailyBarChart({
     </div>
   );
 }
+
+// Memoised (dashboard memo pass, 2026-12-26): pure render-skip when props are
+// unchanged — no visual or behavioural change.
+export const RevenueChart = memo(RevenueChartImpl);
+export const CustomerPieChart = memo(CustomerPieChartImpl);
+export const DeptRevenueChart = memo(DeptRevenueChartImpl);
+export const DeptDailyBarChart = memo(DeptDailyBarChartImpl);

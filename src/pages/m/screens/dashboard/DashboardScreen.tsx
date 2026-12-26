@@ -7,9 +7,11 @@
 // URL: tab in the path (/m/dashboard/sales), period in the query string
 // (?mode=ytd&month=2026-07&day=2026-07-12 — same scheme as the desktop page).
 // Tab changes push history (Back walks tabs); period changes replace it.
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { usePermissions } from "@/lib/use-permission";
+import { KeepAlive } from "../../../dashboards/KeepAlive";
+import { useVisitedTabs } from "../../../dashboards/keep-alive";
 import { MobileHeader } from "../../components";
 import { M } from "../../theme";
 import { DASHBOARD_NAV_HREF, MOBILE_TABS, isMobileTab, type MobileTabKey } from "./dashboard-m-lib";
@@ -41,16 +43,23 @@ export function DashboardBody({ tab, openTab, stickyTop, showPeriod = false }: {
   const { period: rawPeriod, setPeriod } = useDashboardPeriod(months, tab);
   // Day view on Employees and Operations (same rule as the desktop page):
   // elsewhere a picked day reads as its month, and outside Employees a range
-  // that is not a calendar quarter reads as its month.
+  // that is not a calendar quarter reads as its month. Memoised so the view
+  // (React.memo'd) keeps one period identity across unrelated re-renders.
   const dayTab = tab === "people" || tab === "operations";
-  const period: Period = tab === "people"
-    ? rawPeriod
-    : rawPeriod.mode === "range" && !quarterOfPeriod(rawPeriod)
-      ? { mode: "monthly", month: rawPeriod.month }
-      : rawPeriod.day && !dayTab ? { ...rawPeriod, day: undefined } : rawPeriod;
+  const period: Period = useMemo(
+    () =>
+      tab === "people"
+        ? rawPeriod
+        : rawPeriod.mode === "range" && !quarterOfPeriod(rawPeriod)
+          ? { mode: "monthly", month: rawPeriod.month }
+          : rawPeriod.day && !dayTab ? { ...rawPeriod, day: undefined } : rawPeriod,
+    [tab, rawPeriod, dayTab],
+  );
 
   const blocked = !tabs.some((t) => t.key === tab);
-  const Tab = TAB_REGISTRY[tab];
+  // DASH-HOP-1: visited tabs stay mounted (hidden + frozen, dashboards/keep-alive)
+  // so hopping back shows the last figures at once — same as the desktop shell.
+  const visited = useVisitedTabs(blocked ? null : tab);
   const chip = <PeriodChip period={period} months={months} latestDay={latestDay} onChange={setPeriod} allowDay={dayTab} />;
   return (
     <>
@@ -89,7 +98,15 @@ export function DashboardBody({ tab, openTab, stickyTop, showPeriod = false }: {
       {blocked ? (
         <MState kind="empty" text="Under maintenance" />
       ) : (
-        <Tab period={period} setPeriod={setPeriod} months={months} openTab={openTab} />
+        MOBILE_TABS.map(({ key }) => {
+          if (key !== tab && !(visited.has(key) && tabs.some((t) => t.key === key))) return null;
+          const Tab = TAB_REGISTRY[key];
+          return (
+            <KeepAlive key={key} active={key === tab}>
+              <Tab period={period} setPeriod={setPeriod} months={months} openTab={openTab} />
+            </KeepAlive>
+          );
+        })
       )}
     </>
   );

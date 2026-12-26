@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { formatCurrency, roundSen } from "@/lib/utils";
 import type { LabourMonth } from "@/lib/labour-to-date";
@@ -49,7 +49,7 @@ const Row = ({ k, v }: { k: string; v: number }) => (
   <p className="flex justify-between gap-3"><span className="truncate">{k}</span><span className="shrink-0 tabular-nums">{rm(v)}</span></p>
 );
 
-export function LabourSplitCard({ months, label, people, revenueSen, fullTimePeople }: { months: readonly LabourMonth[]; label: string; people: Person[]; revenueSen: number | null; fullTimePeople: number }) {
+function LabourSplitCardImpl({ months, label, people, revenueSen, fullTimePeople }: { months: readonly LabourMonth[]; label: string; people: Person[]; revenueSen: number | null; fullTimePeople: number }) {
   const [open, setOpen] = useState(false);
   const t = useMemo(() => sumLabourMonths(months), [months]);
   const nameOf = useMemo(() => new Map(people.map((p) => [p.id, p])), [people]);
@@ -152,3 +152,7 @@ export function LabourSplitCard({ months, label, people, revenueSen, fullTimePeo
     </Card>
   );
 }
+
+// Memoised (dashboard memo pass, 2026-12-26): pure render-skip when props are
+// unchanged — no visual or behavioural change.
+export const LabourSplitCard = memo(LabourSplitCardImpl);
