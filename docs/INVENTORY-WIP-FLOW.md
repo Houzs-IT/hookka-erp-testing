@@ -250,7 +250,11 @@ Every code path that displays / aggregates `wip_items`.
 
 - Reads every non-zero `wip_items` row (`stockQty != 0`).
 - Joins each row to the active POs + JCs to enrich with category, sources,
-  ageDays, cost.
+  ageDays, cost. Finished orders are not read one by one:
+  `src/api/lib/wip-finished-orders.ts` lets the database add their cards up per
+  code, and reads whole cards only behind negative stock (BUG-2026-12-27-052803).
+  For the page the part of orders finished more than three days ago comes from a
+  copy at most minutes old; quantities and the last days are always live.
 - Filters out UPH-coded rows whose every linked PO is fully UPH-complete
   (BUG-2026-04-27-017 / -018 / -019 + the BUG-2026-04-27-032 follow-up).
 - **Trusts `wip_items.stockQty` as the displayed qty** (post BUG-022). No

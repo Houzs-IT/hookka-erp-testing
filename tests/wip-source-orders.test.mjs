@@ -31,7 +31,7 @@ test("only the orders holding the stock are its sources", { skip: !hasSqlite && 
   const app = new Hono();
   app.use("*", async (c, next) => { c.set("DB", db); c.set("orgId", "hookka"); c.set("userId", "u1"); c.set("userRole", "SUPER_ADMIN"); await next(); });
   app.route("/wip", inventoryWip);
-  const row = (await (await app.request("/wip")).json()).data.find((r) => r.wipCode === LABEL);
+  const row = (await (await app.request("/wip", {}, {})).json()).data.find((r) => r.wipCode === LABEL);
   assert.deepEqual(row.sources.map((s) => s.poCode), ["SO-1-01"]);
   assert.ok(row.oldestAgeDays <= 4, `age ${row.oldestAgeDays}`);
   assert.equal(row.salesOrderNo, "SO-1");
