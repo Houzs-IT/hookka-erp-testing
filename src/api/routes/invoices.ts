@@ -1,3 +1,4 @@
+import { todayYmdMY } from "../../lib/utils";
 // ---------------------------------------------------------------------------
 // D1-backed invoices route.
 //
@@ -46,7 +47,10 @@ import {
 import { ClosedYearError, closedYearError } from "../lib/fiscal";
 import { invoiceDateEditBlock, normInvoiceDate } from "../../lib/invoice-date-edit";
 import { nextSelfNumber } from "../lib/doc-number-service";
-import { getOpeningDate } from "./accounting";
+import { ensureReportSnapshotTable, getOpeningDate, REPORT_SNAPSHOT_TABLE } from "./accounting";
+import { withSnapshot } from "../lib/snapshot";
+import { freshReads } from "../lib/db-reads";
+import { runningMonthYm } from "../lib/labour-to-date";
 import { getOrgId } from "../lib/tenant";
 import { loadSoLinePriceIndex } from "../lib/do-value";
 import { checkInvoiceLocked, issuedNotesLockMessage, issuedNotesOnInvoice, lockedResponse } from "../lib/lock-helpers";
@@ -1498,9 +1502,15 @@ app.get("/stats", async (c) => {
 // <=30 -> current, 31-60 -> days31_60, 61-90 -> days61_90, >90 -> days90plus;
 // group by customerName; sort by total desc. Honors the page's customer/date
 // filter (the status filter is subsumed by the not-in-PAID/CANCELLED/DRAFT rule).
-// Invoice volume is small (hundreds) so a plain aggregate is fine — no snapshot.
+// Kept as a stored copy (REFRESH-CADENCE, owner 2026-12-26): served at once,
+// rebuilt behind when a table below changes or after 15 minutes.
 // Registered BEFORE /:id (Hono static-first).
 // ---------------------------------------------------------------------------
+// invoices is the table read; the other three are where money that moves an
+// invoice's paidAmount / balance is written.
+const AR_AGING_SOURCE_TABLES = ["invoices", "invoice_payments", "payment_records", "credit_notes"] as const;
+const AR_AGING_MAX_AGE_MS = 15 * 60 * 1000;
+
 app.get("/aging", async (c) => {
   const denied = await requirePermission(c, "invoices", "read");
   if (denied) return denied;
@@ -1516,6 +1526,11 @@ app.get("/aging", async (c) => {
   const fStatus = c.req.query("status");
   const fFrom = c.req.query("from");
   const fTo = c.req.query("to");
+  const view = new URLSearchParams();
+  if (fCustomer) view.set("customerId", fCustomer);
+  if (fStatus) view.set("status", fStatus);
+  if (fFrom) view.set("from", fFrom);
+  if (fTo) view.set("to", fTo);
   if (fCustomer) { where.push("customerId = ?"); params.push(fCustomer); }
   // The page's status filter also scopes the aging tab (the old client
   // computation ran over the status-filtered list). Combined with the
@@ -1524,58 +1539,96 @@ app.get("/aging", async (c) => {
   if (fFrom) { where.push("invoiceDate >= ?"); params.push(fFrom); }
   if (fTo) { where.push("invoiceDate <= ?"); params.push(fTo); }
 
-  const res = await c.var.DB
-    .prepare(
-      `SELECT customerName, totalSen, paidAmount, dueDate
-         FROM invoices WHERE ${where.join(" AND ")}`,
-    )
-    .bind(...params)
-    .all<{
-      customerName: string;
-      totalSen: number;
-      paidAmount: number;
-      dueDate: string;
-    }>();
+  // Ageing is counted in MALAYSIA calendar days (the business day the owner
+  // reads, 2026-12-25 dates ruling): a bill becomes "31-60" at MYT midnight,
+  // not at 08:00 when UTC rolls over. The day is part of the copy's identity,
+  // so yesterday's buckets are never served.
+  const day = todayYmdMY();
+  const compute = async (db: D1Database) => {
+    const res = await db
+      .prepare(
+        `SELECT customerName, totalSen, paidAmount, dueDate
+           FROM invoices WHERE ${where.join(" AND ")}`,
+      )
+      .bind(...params)
+      .all<{
+        customerName: string;
+        totalSen: number;
+        paidAmount: number;
+        dueDate: string;
+      }>();
 
-  const today = new Date();
-  const customerMap: Record<
-    string,
+    const customerMap: Record<
+      string,
+      {
+        customerName: string;
+        current: number;
+        days31_60: number;
+        days61_90: number;
+        days90plus: number;
+        total: number;
+      }
+    > = {};
+    for (const inv of res.results ?? []) {
+      const balance = Number(inv.totalSen) - Number(inv.paidAmount);
+      if (balance <= 0) continue;
+      // Date-only arithmetic in MYT: both sides are bare calendar days.
+      const daysOverdue = Math.floor(
+        (Date.parse(`${day}T00:00:00Z`) - Date.parse(`${String(inv.dueDate).slice(0, 10)}T00:00:00Z`)) /
+          (1000 * 60 * 60 * 24),
+      );
+      const name = inv.customerName;
+      if (!customerMap[name]) {
+        customerMap[name] = {
+          customerName: name,
+          current: 0,
+          days31_60: 0,
+          days61_90: 0,
+          days90plus: 0,
+          total: 0,
+        };
+      }
+      const row = customerMap[name];
+      if (daysOverdue <= 30) row.current += balance;
+      else if (daysOverdue <= 60) row.days31_60 += balance;
+      else if (daysOverdue <= 90) row.days61_90 += balance;
+      else row.days90plus += balance;
+      row.total += balance;
+    }
+    const data = Object.values(customerMap).sort((a, b) => b.total - a.total);
+    return { success: true, data };
+  };
+
+  // Probe and rebuild never read Hyperdrive's 60 s cache (C29). A failed read
+  // throws, so nothing but a finished report is ever stored.
+  await ensureReportSnapshotTable(c.var.DB);
+  const db = freshReads(c.var.DB);
+  const key = `ar-aging:v1:${runningMonthYm()}:${day}:${view}:${orgId}`;
+  const served: { stale: { builtFrom: string | null; sourceMax: string | null } | null; builtAt: string | null } = { stale: null, builtAt: null };
+  const payload = await withSnapshot(
+    db,
+    { tableName: REPORT_SNAPSHOT_TABLE, sourceTables: AR_AGING_SOURCE_TABLES },
+    orgId,
+    async () => {
+      const fresh = await compute(db);
+      // Earlier days' copies are never read again.
+      await c.var.DB
+        .prepare(`DELETE FROM ${REPORT_SNAPSHOT_TABLE} WHERE org_id = ? AND cache_key LIKE 'ar-aging:%' AND cache_key NOT LIKE ?`)
+        .bind(orgId, `%:${day}:%`)
+        .run();
+      return fresh;
+    },
+    key,
+    c,
     {
-      customerName: string;
-      current: number;
-      days31_60: number;
-      days61_90: number;
-      days90plus: number;
-      total: number;
-    }
-  > = {};
-  for (const inv of res.results ?? []) {
-    const balance = Number(inv.totalSen) - Number(inv.paidAmount);
-    if (balance <= 0) continue;
-    const dueDate = new Date(inv.dueDate);
-    const daysOverdue = Math.floor(
-      (today.getTime() - dueDate.getTime()) / (1000 * 60 * 60 * 24),
-    );
-    const name = inv.customerName;
-    if (!customerMap[name]) {
-      customerMap[name] = {
-        customerName: name,
-        current: 0,
-        days31_60: 0,
-        days61_90: 0,
-        days90plus: 0,
-        total: 0,
-      };
-    }
-    const row = customerMap[name];
-    if (daysOverdue <= 30) row.current += balance;
-    else if (daysOverdue <= 60) row.days31_60 += balance;
-    else if (daysOverdue <= 90) row.days61_90 += balance;
-    else row.days90plus += balance;
-    row.total += balance;
-  }
-  const data = Object.values(customerMap).sort((a, b) => b.total - a.total);
-  return c.json({ success: true, data });
+      staleWhileRevalidate: true,
+      maxAgeMs: AR_AGING_MAX_AGE_MS,
+      probeDb: freshReads(c.var.DB),
+      onServedStale: (copy) => { served.stale = copy; },
+      onCopy: (at) => { served.builtAt = at; },
+    },
+  );
+  return c.json({ ...payload, ...(served.stale ? { stale: served.stale } : {}), ...(served.builtAt ? { builtAt: served.builtAt } : {}) });
 });
 
 // POST /api/invoices — create from a DELIVERED delivery order.

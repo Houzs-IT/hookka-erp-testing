@@ -18,6 +18,7 @@ test("/pl-trend reads through one shared db", () => {
   const i = source.indexOf(`app.get("/pl-trend", async (c) => {`);
   assert.ok(i > 0);
   const handler = source.slice(i, source.indexOf("\n});\n", i));
+  assert.match(handler, /load\(sharedReads\(fresh\)\)/, "the stored months share their reads too");
   assert.equal(handler.split("sharedReads(c.var.DB)").length - 1, 1);
   assert.equal(handler.split("c.var.DB").length - 1, 1, "no read goes around it");
 });
@@ -64,7 +65,10 @@ async function get(path) {
   return { body: await res.json(), seen };
 }
 
-const repeated = (seen) => [...new Set(seen.filter((q, i) => seen.indexOf(q) !== i))];
+// The stored copy of a closed month checks its own freshness per month (the
+// ledger digest and the source-table probe): not the figures' reads.
+const STORE_CHECKS = /COALESCE\(SUM\(hidden\), 0\)|information_schema\.columns/;
+const repeated = (seen) => [...new Set(seen.filter((q, i) => seen.indexOf(q) !== i && !STORE_CHECKS.test(q)))];
 
 // Both routes ask far more than a handful of SQL shapes, so only the tables the
 // readers walk row by row have rows; every other SELECT answers [].
