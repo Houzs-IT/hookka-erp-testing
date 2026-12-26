@@ -223,6 +223,8 @@ export async function computeOverdueCounts(
   orgIdArg?: string,
   /** Told when the counts are rebuilt rather than read from the stored copy. */
   onBuild?: () => void,
+  /** Right after a save: look past Hyperdrive's 60 s copy of the stored counts and of the freshness check (C29). */
+  freshCheck = false,
 ): Promise<unknown> {
   const orgId = orgIdArg ?? getOrgId(c);
   const dept =
@@ -246,7 +248,7 @@ export async function computeOverdueCounts(
   const cacheKey = overdueCountsCacheKey(dept, today);
   const { withSnapshot } = await import("../lib/snapshot");
   const result = await withSnapshot(
-    c.var.DB,
+    freshCheck ? freshReads(c.var.DB) : c.var.DB,
     {
       tableName: "production_overdue_snapshot",
       // sales_orders added 2026-06-10: the Overview overdue branch now reads
@@ -612,7 +614,7 @@ app.get("/overdue-counts", async (c) => {
   if (refused) return refused;
   // An aggregate, so nothing downstream can narrow it — the badge would keep
   // counting other people's overdue orders.
-  const result = await computeOverdueCounts(c, c.req.query("dept") ?? null);
+  const result = await computeOverdueCounts(c, c.req.query("dept") ?? null, undefined, undefined, c.req.query("fresh") === "1");
   return c.json({ success: true, ...(result as object) });
 });
 

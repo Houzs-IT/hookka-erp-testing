@@ -489,7 +489,7 @@ export async function readJsonBody<T>(r: Response, url: string, reuseUnchanged: 
   return data;
 }
 
-function joinInflight<T>(url: string, reuseUnchanged = false): Promise<T> {
+function joinInflight<T>(url: string, reuseUnchanged = false, extraQuery = ""): Promise<T> {
   const existing = inflight.get(url);
   if (existing) {
     existing.refs++;
@@ -514,11 +514,12 @@ function joinInflight<T>(url: string, reuseUnchanged = false): Promise<T> {
         retryDelay(BIG_COPY_WAIT_MS, controller.signal).then(() => !controller.signal.aborted),
       ]);
     }
+    const plain = extraQuery ? `${url}${url.includes("?") ? "&" : "?"}${extraQuery}` : url;
     for (;;) {
       const held = reuseUnchanged ? lastBodies.get(url) : undefined;
       const ask = held?.version
-        ? `${url}${url.includes("?") ? "&" : "?"}ifVersion=${encodeURIComponent(held.version)}`
-        : url;
+        ? `${plain}${plain.includes("?") ? "&" : "?"}ifVersion=${encodeURIComponent(held.version)}`
+        : plain;
       const r = await fetch(ask, {
         signal: controller.signal,
         // P6.1 — W3C Trace Context. trace_id is sticky for the page session
@@ -755,6 +756,11 @@ export type UseCachedJsonOptions = {
    * stale-refresh.ts and reports `updating` meanwhile. Off by default.
    */
   retryStale?: boolean;
+  /**
+   * Called at every question; what it returns ("fresh=1") goes out with that
+   * question only. The answer is still kept under `url`. Pass a stable function.
+   */
+  askWith?: () => string;
 };
 
 // First reads of a page that is showing a saved copy meanwhile. Polls and
@@ -813,6 +819,7 @@ export function useCachedJson<T = unknown>(
   const fetchingRef = useRef(false);
   const reuseUnchanged = options.reuseUnchanged === true;
   const retryStale = options.retryStale === true;
+  const askWith = options.askWith;
   const [updating, setUpdating] = useState(false);
   const staleRun = useRef<StaleRun>(NO_STALE_RUN);
   const staleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -901,7 +908,7 @@ export function useCachedJson<T = unknown>(
       counted = false;
       countRevalidating(-1);
     };
-    const mine = joinInflight<T>(joinedUrl, reuseUnchanged);
+    const mine = joinInflight<T>(joinedUrl, reuseUnchanged, askWith?.());
     // No quick copy: a big list may have one on this device (big-copies.ts).
     // Shown only until the server has answered, or when it cannot.
     if (fromDevice && mayHaveBigCopies()) {
@@ -1028,7 +1035,7 @@ export function useCachedJson<T = unknown>(
         staleTimer.current = null;
       }
     };
-  }, [url, ttlSec, tick, reuseUnchanged, retryStale]);
+  }, [url, ttlSec, tick, reuseUnchanged, retryStale, askWith]);
 
   const refresh = useCallback(() => {
     setTick((t) => t + 1);
