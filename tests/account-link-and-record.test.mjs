@@ -126,3 +126,13 @@ test("only the right password learns that an account is switched off", needsSqli
   assert.equal(right.status, 403);
   assert.match((await right.json()).error, /switched off/);
 });
+
+test("a switched-off account gets no reset link, and an older link does not work", needsSqlite, async () => {
+  const db = sqliteD1(DDL, { users: [await userRow({ isActive: 0 })], password_reset_tokens: [] });
+  assert.equal((await send(app(authRoute, db), "/forgot-password", { email: "zz.person@example.test" })).status, 200);
+  assert.equal(unused(db), 0);
+  const again = sqliteD1(DDL, { users: [await userRow({ isActive: 0 })], password_reset_tokens: [await tokenRow("sent-before", "zz.person@example.test")] });
+  const res = await send(app(authRoute, again), "/reset-password", { token: "sent-before", newPassword: NEW });
+  assert.equal(res.status, 403);
+  assert.match((await res.json()).error, /switched off/);
+});

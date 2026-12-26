@@ -41,6 +41,7 @@ import { hashResetToken, resetTokenCandidates, retireResetTokens } from "../lib/
 import { stampSessionDevice } from "../lib/user-sessions";
 import { provisionPersonalMailbox } from "../lib/mail-provision";
 import { issuePendingTotpToken } from "../lib/totp-pending";
+import { signInAsksForCode } from "../lib/two-step";
 import {
   LOGIN_FAIL_WINDOW_MS,
   clearAccountSignInBlock,
@@ -281,7 +282,7 @@ app.post("/login", async (c) => {
   // not a session — it is accepted at exactly one endpoint, it grants nothing
   // by itself, it dies in five minutes, and it is burned when a session is
   // issued from it. See src/api/lib/totp-pending.ts.
-  if (TOTP_LOGIN_ENFORCEMENT_ENABLED && user.totpEnrolledAt) {
+  if (signInAsksForCode(user.totpEnrolledAt)) {
     let pendingToken: string;
     try {
       pendingToken = await issuePendingTotpToken(c.var.DB, user.id);
@@ -408,15 +409,9 @@ app.post("/login", async (c) => {
 // prevent the password-only login from succeeding — it only annotates the
 // response with a hint.
 // ---------------------------------------------------------------------------
-// 2026-08-04 KILL SWITCH (BUG-2026-08-04-006). The login-time TOTP verify step
-// was never built on the frontend — there is no page that POSTs
-// { userId, code } to /api/auth/totp/login-verify — so the moment a user
-// enrolls in 2FA the hard gate below returns { totpRequired } with no way to
-// enter a code, and login.tsx crashes ("Cannot read properties of undefined
-// (reading 'user')"). A SUPER_ADMIN (nico) locked himself out exactly this way.
-// Until the verify flow ships, disable BOTH the hard gate AND the soft prompt
-// that lures admins into enrolling. Flip back to true when login-verify exists.
-const TOTP_LOGIN_ENFORCEMENT_ENABLED = false;
+// Two-step sign-in is each person's own choice (Profile menu): the code is asked
+// of those who switched it on (lib/two-step.ts), nobody is asked to switch it on.
+const TOTP_PROMPT_ENABLED = false;
 const TOTP_HARD_ENFORCE_CUTOFF_MS = Date.parse("2026-05-28T00:00:00.000Z");
 const TOTP_GRACE_MS = 14 * 24 * 60 * 60 * 1000;
 const TOTP_DISMISS_COOLOFF_MS = 24 * 60 * 60 * 1000;
@@ -425,10 +420,7 @@ async function computeTotpPrompt(
   c: Context<Env>,
   user: UserRow,
 ): Promise<{ severity: "soft" | "info" | "hard" } | null> {
-  // Kill switch (BUG-2026-08-04-006): no soft prompt while 2FA login is
-  // disabled — do not lure anyone into enrolling into a feature that would lock
-  // them out. Re-enable with TOTP_LOGIN_ENFORCEMENT_ENABLED once login-verify ships.
-  if (!TOTP_LOGIN_ENFORCEMENT_ENABLED) return null;
+  if (!TOTP_PROMPT_ENABLED) return null;
   // Only SUPER_ADMIN gets the prompt for now. Other roles can opt-in
   // manually via Settings → Security in a future enhancement.
   if (user.role !== "SUPER_ADMIN") return null;
@@ -899,11 +891,12 @@ app.post("/forgot-password", async (c) => {
 
   // Look up user. If absent, return generic success (no email send).
   const user = await c.var.DB.prepare(
-    "SELECT id, email, displayName FROM users WHERE LOWER(email) = LOWER(?)",
+    "SELECT id, email, displayName, isActive FROM users WHERE LOWER(email) = LOWER(?)",
   )
     .bind(email)
-    .first<{ id: string; email: string; displayName: string | null }>();
-  if (!user) {
+    .first<{ id: string; email: string; displayName: string | null; isActive: number }>();
+  // A switched-off account gets no link: the new password could not sign in.
+  if (!user || user.isActive !== 1) {
     return respond();
   }
 
@@ -1077,16 +1070,19 @@ app.post("/reset-password", async (c) => {
   }
 
   const user = await c.var.DB.prepare(
-    "SELECT id FROM users WHERE LOWER(email) = LOWER(?)",
+    "SELECT id, isActive FROM users WHERE LOWER(email) = LOWER(?)",
   )
     .bind(row.email)
-    .first<{ id: string }>();
+    .first<{ id: string; isActive: number }>();
   if (!user) {
     // Edge case: account was deleted between request and reset.
     return c.json(
       { success: false, error: "Account no longer exists" },
       404,
     );
+  }
+  if (user.isActive !== 1) {
+    return c.json({ success: false, error: "Your account is switched off. Ask your administrator." }, 403);
   }
 
   // Security hardening 2026-05-27 — full strength gate using the same

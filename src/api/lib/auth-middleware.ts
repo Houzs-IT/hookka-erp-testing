@@ -186,6 +186,9 @@ type SessionJoinRow = {
   // Optional: an old cached row (pre-this-change) has no orgId → tenant falls
   // back to its live query, so this is fully backward-compatible.
   orgId?: string | null;
+  // 'true' while the password is one someone else set. Read through to_jsonb so a
+  // database without the column answers null instead of failing every request.
+  mustChange?: string | null;
 };
 
 // KV session cache (Phase 2.6a).  Key = "sess:" + sha256(token) to avoid
@@ -475,7 +478,8 @@ export const authMiddleware: MiddlewareHandler<Env> = async (c, next) => {
     try {
       row = await c.var.DB.prepare(
         `SELECT s.userId AS userId, s.expiresAt AS expiresAt,
-                u.role AS role, u.isActive AS isActive, u.orgId AS orgId
+                u.role AS role, u.isActive AS isActive, u.orgId AS orgId,
+                (to_jsonb(u) ->> 'must_change_password') AS mustChange
            FROM user_sessions s
            JOIN users u ON u.id = s.userId
           WHERE s.token IN (?, ?)
@@ -537,6 +541,12 @@ export const authMiddleware: MiddlewareHandler<Env> = async (c, next) => {
   if (expiresMs <= nowMs) {
     if (isPublic) return next();
     return c.json({ success: false, error: "Unauthorized" }, 401);
+  }
+
+  // A password someone else set opens only the account's own pages (change it, sign
+  // out). Changing it ends the session, so the cached row cannot outlive the flag.
+  if (row.mustChange === "true" && !isPublic && !path.startsWith("/api/auth/")) {
+    return c.json({ success: false, error: "Choose your own password first, then continue." }, 403);
   }
 
   // Sprint 4 — sliding session refresh.
