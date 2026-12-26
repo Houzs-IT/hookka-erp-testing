@@ -1327,11 +1327,13 @@ worker.get("/", async (c) => {
 
   // The worker portal is single-tenant against the default org (no org scope
   // exists anywhere on the worker side). The database leaves out what is hidden
-  // or expired; the JS filter below stays for the audience.
+  // or expired; the JS filter below stays for the audience and the exact second.
+  // The time is cut to the minute so phones opening together send the same query
+  // and the proxy can go on answering it from its cache.
   const res = await c.var.DB.prepare(
     "SELECT * FROM announcements WHERE org_id = ? AND is_active = TRUE AND (expires_at IS NULL OR expires_at > ?) ORDER BY created_at DESC",
   )
-    .bind(DEFAULT_ORG_ID, new Date().toISOString())
+    .bind(DEFAULT_ORG_ID, new Date(Math.floor(Date.now() / 60_000) * 60_000).toISOString())
     .all<AnnouncementRow>();
   const active = (res.results ?? []).filter(
     (r) =>

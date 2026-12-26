@@ -193,6 +193,13 @@ export function rowWatch(d: DB, resource: string, table: string, keyCol: string,
 
 // ── attendance (by worker + date) and payroll ────────────────────────────────
 
+/** The has-photo flags under the photo columns' own names, as the journal's own "[photo]" mark. */
+function photoMarks(r: Obj): Obj {
+  if (!("hasclockinphoto" in r)) return r;
+  const { hasclockinphoto, hasclockoutphoto, ...rest } = r;
+  return { ...rest, clockinphoto: hasclockinphoto ? "[photo]" : null, clockoutphoto: hasclockoutphoto ? "[photo]" : null };
+}
+
 export function attendanceWatch(d: DB, workerId: string, dates: string[]): Watch {
   const days = [...new Set(dates.filter((x) => YMD.test(x)))];
   return {
@@ -207,7 +214,7 @@ export function attendanceWatch(d: DB, workerId: string, dates: string[]): Watch
       ]);
       const out: Tracked[] = [];
       for (const r of punches) {
-        out.push({ key: `att:${str(r.date)}`, group: workerId, label: str(r.date), fields: r, createFields: ["clockIn", "clockOut", "status"] });
+        out.push({ key: `att:${str(r.date)}`, group: workerId, label: str(r.date), fields: photoMarks(r), createFields: ["clockIn", "clockOut", "status"] });
       }
       for (const r of hours) {
         const dept = [str(pick(r, "departmentCode", "department_code")), str(r.category)].filter(Boolean).join("/");

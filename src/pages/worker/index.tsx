@@ -589,6 +589,7 @@ export default function WorkerHomePage() {
       }
     } catch {
       /* leave hist as-is */
+      if (isLastAsked(historyOrder.current, n)) setRangeTooLong(false);
     }
   }, []);
 

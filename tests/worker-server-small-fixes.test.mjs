@@ -1,5 +1,5 @@
-// History's 92-day limit, the current month on My Pay, the notices a phone is
-// sent, and the nightly removal of old stored copies.
+// History's 92-day limit, the current month on My Pay and the notices a phone
+// is sent.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -8,7 +8,6 @@ import { makeDb, needsSqlite, factory, daysAgo, TODAY } from "./_worker-phone-db
 import { missingLangs } from "./worker-words.mjs";
 import workerApp from "../src/api/routes/worker.ts";
 import { announcementsWorker } from "../src/api/routes/announcements.ts";
-import { pruneWorkerSnapshots } from "../src/api/lib/worker-perf.ts";
 
 const serve = (app, DB) => {
   const root = new Hono();
@@ -118,26 +117,7 @@ test("each worker is sent the same notices and ticks as before", needsSqlite, as
     // Only the ticks of the notices being sent are read.
     const ack = db.log.find((l) => /announcement_acks/.test(l.sql));
     assert.deepEqual(ack.args, [id, ...w.live], id);
+    // The live list's query is the same for every phone within a minute.
+    assert.match(db.log.find((l) => /is_active = TRUE/.test(l.sql)).args[1], /:00\.000Z$/);
   }
-});
-
-test("stored copies older than two days are removed, newer ones stay", needsSqlite, async () => {
-  const { DatabaseSync } = await import("node:sqlite");
-  const sqlite = new DatabaseSync(":memory:");
-  const tables = ["worker_payslips_snapshot", "worker_history_snapshot", "worker_team_snapshot"];
-  for (const t of tables) {
-    sqlite.exec(`CREATE TABLE ${t} (cache_key TEXT, built_at TEXT)`);
-    sqlite.exec(`INSERT INTO ${t} VALUES ('old', '2027-01-01T00:00:00.000Z'), ('new', '2027-01-04T00:00:00.000Z')`);
-  }
-  const prepare = (sql) => {
-    let args = [];
-    const stmt = {
-      bind: (...a) => ((args = a), stmt),
-      async all() { return { results: [] }; },
-      async run() { if (/^DELETE/.test(sql)) sqlite.prepare(sql).run(...args); return {}; },
-    };
-    return stmt;
-  };
-  await pruneWorkerSnapshots({ prepare }, Date.parse("2027-01-05T00:00:00Z"));
-  for (const t of tables) assert.deepEqual(sqlite.prepare(`SELECT cache_key FROM ${t}`).all().map((r) => r.cache_key), ["new"], t);
 });

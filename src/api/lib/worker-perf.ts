@@ -101,18 +101,6 @@ export function ensureWorkerSnapshotTables(db: DbLike): Promise<void> {
   );
 }
 
-/**
- * Drop stored copies not rebuilt for two days. A copy is only good for minutes,
- * and a later look works the page out again, so these are dead weight.
- */
-export async function pruneWorkerSnapshots(db: DbLike, now = Date.now()): Promise<void> {
-  await ensureWorkerSnapshotTables(db);
-  const cutoff = new Date(now - 2 * 86_400_000).toISOString();
-  for (const table of SNAPSHOT_TABLES) {
-    await db.prepare(`DELETE FROM ${table} WHERE built_at < ?`).bind(cutoff).run();
-  }
-}
-
 // ──────────────── 2b. org-agnostic ACTIVE-BOM rows memo (wip-times) ─────────
 
 // GET /api/worker/wip-times runs loadActiveBomRows(db, null, null) — a whole-

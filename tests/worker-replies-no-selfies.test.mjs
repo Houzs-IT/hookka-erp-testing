@@ -75,6 +75,8 @@ test("the punch reply keeps every other field of the row", needsSqlite, async ()
 test("the change journal sees whether a selfie is there, not the selfie", needsSqlite, async () => {
   const { db, read } = setup();
   const tracked = await attendanceWatch(db.DB, "w1", [TODAY]).load();
-  assert.equal(tracked[0].fields.hasclockinphoto, 1);
+  // Under the column's own name and as the journal's own mark, so an entry reads as it always did.
+  assert.equal(tracked[0].fields.clockinphoto, "[photo]");
+  assert.ok(!("hasclockinphoto" in tracked[0].fields));
   noPhotoRead(read);
 });
