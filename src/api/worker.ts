@@ -578,6 +578,35 @@ app.post("/api/internal/rebuild-dashboard-snapshot", async (c) => {
   }
 });
 
+// Owner 2026-12-26: complete every job card someone DID scan but the old
+// every-piece rule left hanging ("以前旧卡 scan 到一半…全部 mark complete").
+// Dry-run by default — the owner reads the list, says the word, THEN the
+// workflow re-dispatches with {"apply":true}. The write path is the scan's
+// own (rollup + WIP/labour/material cascade), dated the day of the scan.
+app.post("/api/internal/complete-partial-scans", async (c) => {
+  const expected = c.env.CRON_SECRET;
+  if (!expected || expected.length < 16) {
+    console.error("[complete-partial-scans] CRON_SECRET unset or too short — refusing");
+    return c.json({ ok: false, error: "service unavailable" }, 503);
+  }
+  const given = c.req.header("x-cron-secret") || "";
+  if (!(await constantTimeEqual(given, expected))) {
+    return c.json({ ok: false, error: "forbidden" }, 403);
+  }
+  let apply = false;
+  try {
+    apply = ((await c.req.json()) as { apply?: unknown })?.apply === true;
+  } catch { /* empty body = dry run */ }
+  const { DEFAULT_ORG_ID } = await import("./lib/tenant");
+  const { completePartialScans } = await import("./lib/complete-partial-scans");
+  const t0 = Date.now();
+  const out = await completePartialScans(c.var.DB, DEFAULT_ORG_ID, apply);
+  console.log(
+    `[complete-partial-scans] dryRun=${out.dryRun} count=${out.count} completed=${out.completed.length} skipped=${out.skipped.length} in ${Date.now() - t0}ms`,
+  );
+  return c.json({ ok: true, ...out });
+});
+
 // Seconds of a 5-minute tick the warm job may use before it leaves the rest.
 const WARM_BUDGET_MS = 20_000;
 

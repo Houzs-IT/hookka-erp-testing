@@ -43,7 +43,7 @@ import { postJobCardLabor, consumeRawMaterialsForJobCard } from "../lib/po-cost-
 // RM at all — stock only moved at the PO-completion safety net. Same contract
 // as the PATCH path: idempotent per (PO, wipKey, dept); a failure is logged and
 // never fails the scan (the work physically happened).
-async function consumeRmForScannedJc(
+export async function consumeRmForScannedJc(
   db: D1Database,
   poId: string,
   jc: { id: string; wipKey?: string | null; departmentCode?: string | null },
