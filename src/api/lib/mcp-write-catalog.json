@@ -8446,6 +8446,20 @@
   },
   {
    "method": "POST",
+   "path": "/api/internal/complete-partial-scans",
+   "module": "internal",
+   "file": "src/api/worker.ts",
+   "permissions": [],
+   "bodyKeys": [],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "never",
+   "reason": "internal job (cron / service), not an employee action"
+  },
+  {
+   "method": "POST",
    "path": "/api/internal/delivery-agent/run-trigger",
    "module": "internal",
    "file": "src/api/routes/delivery-agent.ts",

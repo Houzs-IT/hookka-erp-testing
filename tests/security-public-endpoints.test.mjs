@@ -237,6 +237,9 @@ const EXPECTED_PRE_AUTH_ROUTES = [
   // Meetings staff list (added 2026-11-23): the hourly workflow sends Hookka's
   // active staff to the IT Hub. CRON_SECRET-gated (x-cron-secret).
   "POST /api/internal/meetings-directory",
+  // One-time repair (owner 2026-12-26): completes partial-scanned job cards.
+  // CRON_SECRET-gated (x-cron-secret); dry-run unless {"apply":true}.
+  "POST /api/internal/complete-partial-scans",
 ];
 
 test("pre-auth routes (mounted before authMiddleware) are locked in", () => {
