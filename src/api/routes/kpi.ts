@@ -67,6 +67,7 @@ import {
   computeWorkerMetric,
   isWorkerOnlyKpi,
   memoPerRequest,
+  onlyWorker,
   WORKER_AUTO_KPIS,
   WORKER_ONLY_FOR_USER,
 } from "../lib/kpi-worker-metrics";
@@ -292,6 +293,7 @@ export async function workerKpiPayoutsForPayroll(
     (c as unknown as { set: (k: string, v: unknown) => void }).set("orgId", orgIdOrDefault(c));
   }
   await ensureKpiTables(c.var.DB);
+  if (workers.length === 1) onlyWorker(c, workers[0].id);
   const depts = await departmentNames(c);
   for (const w of workers) {
     const code = String(w.departmentCode ?? "");
