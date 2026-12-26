@@ -486,7 +486,7 @@ export function docOf(body: unknown): Obj {
   return b.data !== undefined && (b.success !== undefined || Object.keys(b).length <= 4) && !Array.isArray(b.data) ? obj(b.data) : b;
 }
 
-/** A value in words (mcp-words.ts). `full` = never shortened (the in-app Approve page). */
+/** A value in words (mcp-words.ts). `full` = never shortened (the confirm summary and the in-app Approve page). */
 export function show(field: string, v: unknown, full = false, names: Record<string, string> = {}): string {
   if (v === undefined) return "(not shown to you)";
   const t = oneLine(valueWords(field, v, names));
@@ -1057,7 +1057,7 @@ export const companyLine = (p: ChangePayload): string =>
 
 export function changeSummary(p: ChangePayload, warnings: string[] = []): string {
   const plain = plainJobCard(p);
-  const lines = plain ? plainLines(plain).map(oneLine) : changeLines(p);
+  const lines = plain ? plainLines(plain).map(oneLine) : changeLines(p, true);
   return (
     `${oneLine(plain ? p.title : plainText(p.title))}\n${companyLine(p)}\n` +
     lines.map((l) => `- ${l}`).join("\n") +
