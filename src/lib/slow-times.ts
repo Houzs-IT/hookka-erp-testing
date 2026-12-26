@@ -16,7 +16,8 @@ export type WaitRow = {
 };
 export type OpenRow = { at: string; route: string; n: number };
 
-export type SlowPage = { name: string; waits: number; blank: number; people: number; worstMs: number; opens: number; request: string };
+/** `requests` = what the page was waiting for, the most often slow first. */
+export type SlowPage = { name: string; waits: number; blank: number; people: number; worstMs: number; opens: number; requests: { path: string; n: number }[] };
 /** `fromMin` = minutes after midnight, Malaysia time. */
 export type SlowPart = { key: string; label: string; fromMin: number; hours: string; opens: number; waits: number; pages: SlowPage[] };
 export type SlowTimes = { day: string; parts: SlowPart[] };
@@ -80,7 +81,7 @@ function toPage(name: string, a: Acc): SlowPage {
     people: a.known.size,
     worstMs: Math.round(a.worstMs),
     opens: a.opens,
-    request: [...a.asked].sort((x, y) => y[1] - x[1])[0]?.[0] ?? "",
+    requests: [...a.asked].sort((x, y) => y[1] - x[1]).slice(0, 3).map(([path, n]) => ({ path, n })),
   };
 }
 

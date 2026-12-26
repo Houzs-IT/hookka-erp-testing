@@ -16,7 +16,7 @@ const times = (n: number): string => (n === 1 ? "once" : `${n} times`);
 
 function PageRow({ page }: { page: SlowPage }) {
   return (
-    <li className="border-t border-[#F5F2EE] py-1.5" title={page.request ? `Slowest request: ${page.request}` : undefined}>
+    <li className="border-t border-[#F5F2EE] py-1.5" title={page.requests.length ? `Slow requests: ${page.requests.map((r) => `${r.path} ${r.n}x`).join(", ")}` : undefined}>
       <div className="flex items-baseline justify-between gap-2">
         <span className="min-w-0 text-xs text-[#1F1D1B]">{page.name}</span>
         <span className="shrink-0 text-xs font-semibold text-[#1F1D1B]">{page.waits}×</span>
