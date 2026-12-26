@@ -66,6 +66,7 @@ async function consumeRmForScannedJc(
 import { resolveWorkerToken } from "./worker-auth";
 import { requirePermission } from "../lib/rbac";
 import { type SequenceCard } from "../lib/sequence-lock";
+import { foamPairCardsToComplete, readScanRules } from "../lib/scan-foam-pair";
 import { SEQUENCE_UNLOCK_ROLES } from "../lib/sequence-lock-scope";
 import { isRecordingGap, type UnlockReasonCode } from "../lib/sequence-unlock-reasons";
 import { filterPayload, foreignCustomerIds, isCustomerScoped, salesOrderScopeSql } from "../lib/customer-scope";
@@ -2212,6 +2213,43 @@ app.post("/:id/scan-complete", async (c) => {
       },
       409,
     );
+  }
+  // TEMPORARY foam pair rule (owner 2026-12-26; src/api/lib/scan-foam-pair.ts):
+  // a Foam Bonding scan on a sofa cushion/armrest first completes the chain's
+  // unfinished Foam Cutting card — same worker, same instant, through the same
+  // completion machinery — so the sequence gate below sees it done. Any other
+  // unfinished upstream step still refuses exactly as before.
+  if ((scannedJc.departmentCode || "") === "FOAM") {
+    const rules = await readScanRules(db);
+    const pairSibs = rules.foamPairAutoComplete && rules.foamPairWipTypes.includes(scannedJc.wipType || "")
+      ? ((await db.prepare("SELECT * FROM job_cards WHERE productionOrderId = ?").bind(scannedId).all<JobCardRow>()).results ?? [])
+      : [];
+    const pairNowIso = new Date().toISOString();
+    const pairToday = todayYmdMY();
+    for (const cut of foamPairCardsToComplete(scannedJc, pairSibs, rules)) {
+      const cutJc = pairSibs.find((j) => j.id === cut.id);
+      if (!cutJc) continue;
+      await ensurePiecePicsForJc(db, cutJc);
+      const cutSlots = await db
+        .prepare("SELECT * FROM piece_pics WHERE jobCardId = ?")
+        .bind(cutJc.id)
+        .all<PiecePicRow>();
+      // The same person cut and glued — that is the whole rule — so PIC1 of
+      // every open piece is the scanning worker, exactly as the Foam Cutting
+      // schedule barcode would have recorded it.
+      for (const slot of cutSlots.results ?? []) await claimPieceSlot(db, slot.id, worker, pairNowIso);
+      const cutRoll = await rollupScannedCard(db, cutJc, { nowIso: pairNowIso, today: pairToday, startCard: true });
+      await recordScanEvents(db, cutRoll.eventsBefore, cutRoll.mergedJc, {
+        workerName: worker.name,
+        sessionUserId: ctxUserId,
+      });
+      scheduleFireAndForget(c, fireAndForgetSyncJc(c, cutRoll.mergedJc, scannedPo));
+      if (cutRoll.jcJustCompleted) {
+        await applyWipInventoryChange(db, scannedPo, cutRoll.mergedJc, "COMPLETED", pairSibs, cutJc.status, { orgId: scanOrgId(c), source: "SCAN" });
+        await postJobCardLabor(db, cutRoll.mergedJc.id, scannedId);
+        await consumeRmForScannedJc(db, scannedId, cutRoll.mergedJc);
+      }
+    }
   }
   // ---- Upstream sequence lock (owner 2026-09-06) --------------------------
   // A scan completes the card, so it consumes upstream WIP — the same reason
