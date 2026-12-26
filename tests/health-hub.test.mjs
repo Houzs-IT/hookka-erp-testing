@@ -24,6 +24,7 @@ const healthy = () => ({
   scans: { waiting: 0, oldestMinutes: 0, failed24h: 0 },
   banner: banner("green"),
   endpoints: [{ route: "/api/a", hits: 10, p95: 200 }],
+  slowTimes: null,
   problems: [],
 });
 const check = (r, key) => r.checks.find((c) => c.key === key);
@@ -124,6 +125,7 @@ const deps = (db) => ({
   db,
   measureBanner: async () => banner("green"),
   measureEndpoints: async () => null,
+  measureSlowTimes: async () => null,
   now: new Date(NOW),
 });
 

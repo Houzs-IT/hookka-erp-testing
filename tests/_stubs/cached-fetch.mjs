@@ -5,7 +5,13 @@ function lookup(url) {
   const fx = globalThis.__CACHED_FIXTURES__ || {};
   if (!url) return undefined;
   const key = Object.keys(fx).filter((k) => url.startsWith(k)).sort((a, b) => b.length - a.length)[0];
-  return key === undefined ? undefined : fx[key];
+  if (key === undefined) return undefined;
+  const hit = fx[key];
+  if (typeof hit !== "function") return hit;
+  // A fixture that answers by URL: one object per URL, as the real cache holds one.
+  const held = (hit.held ??= new Map());
+  if (!held.has(url)) held.set(url, hit(url));
+  return held.get(url);
 }
 // Optional, for tests that need them: every non-null URL a screen asks for is pushed onto globalThis.__CACHED_REQUESTS__ (when that
 // array exists), and a URL whose prefix is in globalThis.__CACHED_LOADING__ reads as "still loading" with no data.
@@ -16,6 +22,7 @@ export function useCachedJson(url) {
   return { data: data ?? null, loading: false, error: null, refresh() {}, isValidating: false };
 }
 export function peekCache() { return null; }
+export function subscribeInvalidation() { return () => {}; }
 export function invalidateCache() {}
 export function invalidateCachePrefix() {}
 export function clearAllCache() {}

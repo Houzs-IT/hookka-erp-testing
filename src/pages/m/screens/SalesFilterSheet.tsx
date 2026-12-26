@@ -17,7 +17,7 @@
 // — the design's 7 readable options plus "All columns" for every other supported sort.
 // The sort is a draft and applies together with the filters on "Show N orders".
 // ===========================================================================
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Building2, Calendar, CalendarPlus, Check, ChevronDown, Package, Wallet, type LucideIcon } from "lucide-react";
 import { Sheet } from "../components";
 import { M, titleCaseStatus } from "../theme";
@@ -61,6 +61,8 @@ export function SalesFilterSheet({
   sort = null,
   sortDefault = null,
   onApply,
+  onDraft,
+  count,
 }: {
   open: boolean;
   onClose: () => void;
@@ -82,6 +84,10 @@ export function SalesFilterSheet({
   sort?: Sort;
   /** What Reset returns the sort to (the list's own default). */
   sortDefault?: Sort;
+  /** Told what the controls show, so the caller can count it on the server. */
+  onDraft?: (filters: Record<string, ActiveFilter>) => void;
+  /** The caller's count for the apply button, when it does not hand over every row. null = not known yet. */
+  count?: number | null;
   /** `sort` is passed only when `withSort`. */
   onApply: (filters: Record<string, ActiveFilter>, chip: string, sort?: Sort) => void;
 }) {
@@ -104,10 +110,14 @@ export function SalesFilterSheet({
   }
 
   const built = useMemo(() => buildFilters(draft, columns, today), [draft, columns, today]);
-  const n = useMemo(
+  const local = useMemo(
     () => applyFilters(rows, columns, built as Record<string, ActiveFilter>, search).length,
     [rows, columns, built, search],
   );
+  const n = count === undefined ? local : count;
+  useEffect(() => {
+    if (open) onDraft?.(built as Record<string, ActiveFilter>);
+  }, [open, built, onDraft]);
 
   const col = (k: string) => columns.find((c) => c.key === k);
   const statusCol = col(STATUS_KEY);
@@ -340,7 +350,7 @@ export function SalesFilterSheet({
                 boxShadow: SHADOW_PRIMARY,
               }}
             >
-              {n === 1 ? `Show 1 ${noun}` : `Show ${n} ${noun}s`}
+              {n === null ? `Show ${noun}s` : n === 1 ? `Show 1 ${noun}` : `Show ${n} ${noun}s`}
             </button>
           </div>
     </Sheet>
