@@ -155,3 +155,32 @@ test("the identity check refuses a leaver", needsSqlite, async () => {
   w.db.sqlite.prepare("UPDATE workers SET status = 'RESIGNED', resignedAt = '2026-01-01'").run();
   assert.equal(await w.me(token), 401);
 });
+
+test("a picture address carries a ticket for one file and one hour, never the session", needsSqlite, async () => {
+  const { fileTicket, readFileTicket, FILE_TICKET_MS } = await imp("src/api/lib/worker-file-ticket.ts");
+  const at = 1_000_000;
+  const t = await fileTicket("key", "w1", "f1", at);
+  assert.equal(await readFileTicket("key", t, "f1", at + 1), "w1");
+  assert.equal(await readFileTicket("key", t, "f2", at + 1), null);
+  assert.equal(await readFileTicket("other", t, "f1", at + 1), null);
+  assert.equal(await readFileTicket("key", t, "f1", at + FILE_TICKET_MS + 1), null);
+
+  const { default: workerRoute } = await imp("src/api/routes/worker.ts");
+  const w = await world();
+  const token = (await w.post("/login", signIn)).body.token;
+  w.db.sqlite.exec("CREATE TABLE file_assets (id TEXT, orgId TEXT, resourceType TEXT, filename TEXT, contentType TEXT, sizeBytes INTEGER, r2Key TEXT)");
+  const app = new Hono();
+  app.use("*", async (c, next) => {
+    c.set("DB", w.db.DB);
+    await next();
+  });
+  app.route("/api/worker", workerRoute);
+  const env = { SUPABASE_PROJECT_REF: "ref", SUPABASE_SERVICE_KEY: "key" };
+  const listed = await (await app.request("/api/worker/ann-files/links?ids=f1", { headers: { "x-worker-token": token } }, env)).json();
+  assert.ok(!listed.links.f1.includes(token));
+  // Past the sign-in check: the file itself is not there.
+  assert.equal((await app.request(listed.links.f1, {}, env)).status, 404);
+  assert.equal((await app.request(`/api/worker/ann-files/f1/download?wt=${token}`, {}, env)).status, 401);
+  w.db.sqlite.prepare("UPDATE workers SET status = 'RESIGNED', resignedAt = '2026-01-01'").run();
+  assert.equal((await app.request(listed.links.f1, {}, env)).status, 401);
+});
