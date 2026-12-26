@@ -132,6 +132,12 @@ const dict: Dict = {
   'login.phoneLast4': {
     en: 'Last 4 digits of your phone',
   },
+  'login.empNoRequired': {
+    en: 'Enter your employee number.',
+  },
+  'login.pinSixDigits': {
+    en: 'The PIN must be 6 digits.',
+  },
   'login.phoneLast4Required': {
     en: 'Enter the last 4 digits of your phone number',
   },

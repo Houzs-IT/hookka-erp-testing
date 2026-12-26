@@ -18,6 +18,8 @@
   "login.forgotPin": "Lupa PIN?",
   "login.resetTitle": "Set Semula PIN",
   "login.phoneLast4": "4 digit terakhir nombor telefon",
+  "login.empNoRequired": "Masukkan nombor pekerja anda.",
+  "login.pinSixDigits": "PIN mesti 6 digit.",
   "login.phoneLast4Required": "Masukkan 4 digit terakhir nombor telefon anda",
   "login.resetSubmit": "Tetapkan PIN Baru",
   "login.pinChanged": "PIN anda telah ditukar. Log masuk dengan PIN baru.",
