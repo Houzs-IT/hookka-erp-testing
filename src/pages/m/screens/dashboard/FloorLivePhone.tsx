@@ -253,7 +253,7 @@ function Legend() {
 
 function FloorDayView({ day, today }: { day: string; today: string }) {
   const pastDay = day < today;
-  const { data, loading, error, refresh } = useCachedJson<FloorLiveResponse>(
+  const { data, loading, error, refresh, poll } = useCachedJson<FloorLiveResponse>(
     pastDay ? `/api/dashboard/floor-live?date=${day}` : "/api/dashboard/floor-live",
     0,
   );
@@ -270,7 +270,7 @@ function FloorDayView({ day, today }: { day: string; today: string }) {
 
   // Every 3 minutes, paused while the browser tab or this dashboard tab is hidden; a past day is a saved copy.
   const tabHidden = useTabHidden();
-  useInterval(() => { refresh(); completed.refresh(); }, pastDay || tabHidden ? null : REFRESH_MS);
+  useInterval(() => { poll(); completed.poll(); }, pastDay || tabHidden ? null : REFRESH_MS);
   const detail = useCompletedDetail();
 
   const layoutAll = useMemo(() => (data?.success ? floorLiveLayout(data, { q, issuesOnly }) : null), [data, q, issuesOnly]);
