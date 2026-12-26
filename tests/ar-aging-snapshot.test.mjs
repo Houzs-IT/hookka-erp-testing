@@ -1,5 +1,6 @@
 // GET /api/invoices/aging is kept as a stored copy (REFRESH-CADENCE, owner
 // 2026-12-26). Made-up figures only.
+import { todayYmdMY } from "../src/lib/utils.ts";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -80,7 +81,7 @@ test("each filter has its own copy, and the key names month, day and company", a
   await get(db);
   await get(db, "?customerId=c1");
   assert.equal(state.rows.size, 2);
-  const day = new Date().toISOString().slice(0, 10);
+  const day = todayYmdMY(); // the route dates the copy in Malaysia time, not UTC
   for (const k of state.rows.keys()) assert.match(k, new RegExp(`^ar-aging:v1:\\d{4}-\\d{2}:${day}:.*:hookka$`));
 });
 

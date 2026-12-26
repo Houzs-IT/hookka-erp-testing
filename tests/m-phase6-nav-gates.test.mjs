@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { hiddenNavPrefixes } from "../src/api/lib/nav-permissions.ts";
 import { MORE_GROUPS, MOBILE_NAV_GATE, TABS, visibleTabs, visibleModuleGroups, withMenuBadges, mobileRouteDecision } from "../src/pages/m/nav.ts";
-import { itUnreadCount } from "../src/lib/it-unread.ts";
+import { mergeBadges } from "../src/lib/shell-badges.ts";
 import { navAllowed } from "../src/lib/nav-allowed.ts";
 
 const allowedFor = (perms) => {
@@ -91,15 +91,13 @@ test("menu badges: Meetings, Mail and IT carry their counts, capped at 99+, zero
   assert.equal(find(withMenuBadges(groups, { meetings: 0, mail: 3, it: 0 }), "/m/it-support").badge, undefined);
 });
 
-test("IT unread count parsing and the hook's polling / error rules", () => {
-  assert.equal(itUnreadCount({ data: { unread: 3 } }), 3);
-  assert.equal(itUnreadCount({ data: { unread: "4" } }), 4);
-  for (const bad of [null, {}, { data: {} }, { data: { unread: -2 } }, { data: { unread: "x" } }]) assert.equal(itUnreadCount(bad), 0);
+test("IT unread count parsing and the menu's error rules", () => {
+  assert.equal(mergeBadges({ it: 9 }, { it: 3 }).it, 3);
+  assert.equal(mergeBadges({ it: 9 }, { it: "4" }).it, 4);
+  for (const bad of [-2, "x"]) assert.equal(mergeBadges({ it: 9 }, { it: bad }).it, 0);
+  assert.equal(mergeBadges({ it: 9 }, { it: null }).it, 9, "hub down keeps the last known count");
   const src = readFileSync(new URL("../src/lib/it-unread.ts", import.meta.url), "utf8");
-  assert.match(src, /everyMinute\(BADGE_OFFSET_MS\.itSupport, /, "once a minute, in its own slot");
-  assert.match(src, /visibilityState === "visible"/, "paused while hidden");
-  assert.match(src, /if \(res\.ok\) unread = /, "a 502/503 keeps the last known count");
-  assert.match(src, /if \(!enabled\) return;/);
+  assert.match(src, /return enabled \? n : 0;/);
 });
 
 test("Mail polling only runs for a role whose menu has Mail Center, after permissions loaded", () => {

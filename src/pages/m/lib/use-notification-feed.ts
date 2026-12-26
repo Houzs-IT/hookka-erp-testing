@@ -1,8 +1,9 @@
 // ===========================================================================
-// useNotificationFeed — the /m read of /api/notifications (Home bell dot +
-// Updates → Notifications). Built on the shared desktop feed helpers
-// (src/lib/notifications-feed.ts) so both apps count "unread" the same way and
-// a mark-read on either surface broadcasts to the other.
+// useNotificationFeed — the /m read of the notification rows (Updates →
+// Notifications). Built on the shared desktop feed helpers
+// (src/lib/notifications-feed.ts) so a mark-read on either surface broadcasts
+// to the other. The unread number is the server's (shell-badges.ts), never a
+// count of the loaded rows.
 //
 // Differences from the desktop bell, on purpose:
 //   • A failed load is an ERROR, not an empty list (`loadNotifications()`
@@ -12,28 +13,25 @@
 //   • It also re-reads when the page becomes visible again: an installed iOS
 //     web app resumes without a window focus event.
 //
-// NOT real-time: rows are read on mount, on focus / resume, and after any
-// mark-read. A notification created meanwhile shows up on the next of those.
+// NOT real-time: rows are read on mount, on focus / resume, after any
+// mark-read, and when the minute's badge read shows the unread rows changed.
 // ===========================================================================
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Notification } from "@/types";
-import { useInterval } from "@/lib/scheduler";
 import {
-  NOTIFICATIONS_URL,
+  markAllNotificationsRead,
   markNotificationsRead,
+  notificationsUrl,
   parseNotificationList,
   subscribeNotifications,
-  unreadCount,
 } from "@/lib/notifications-feed";
-
-/** Same cadence as the desktop bell (notification-bell.tsx POLL_MS). */
-const NOTIFICATION_POLL_MS = 60_000;
+import { useShellBadges } from "@/lib/shell-badges";
 
 type LoadResult = { ok: true; items: Notification[] } | { ok: false };
 
-async function loadFeed(): Promise<LoadResult> {
+async function loadFeed(url: string): Promise<LoadResult> {
   try {
-    const res = await fetch(NOTIFICATIONS_URL);
+    const res = await fetch(url);
     if (!res.ok) return { ok: false };
     return { ok: true, items: parseNotificationList(await res.json()) };
   } catch {
@@ -43,7 +41,7 @@ async function loadFeed(): Promise<LoadResult> {
 
 export type NotificationFeed = {
   items: Notification[];
-  /** Real unread count over `items`. 0 → no dot, no badge. */
+  /** Real unread count, loaded or not. 0 → no dot, no badge. */
   unread: number;
   /** True until the first load settles. */
   loading: boolean;
@@ -51,12 +49,22 @@ export type NotificationFeed = {
   error: boolean;
   /** At least one load has succeeded. */
   loaded: boolean;
+  /** A longer or wider list was asked for and has not arrived yet. */
+  pending: boolean;
+  /** The server has older rows than the ones loaded. */
+  hasOlder: boolean;
   refresh: () => void;
   /** Mark these ids read. Resolves false (and restores them) if the server refused. */
   markRead: (ids: string[]) => Promise<boolean>;
+  /** Every unread row on the server, loaded or not. */
+  markAllRead: () => Promise<boolean>;
 };
 
-export function useNotificationFeed(): NotificationFeed {
+export function useNotificationFeed(limit: number | "all"): NotificationFeed {
+  const url = notificationsUrl(limit);
+  const { notifications, loaded: counted } = useShellBadges();
+  const changed = `${notifications.total}|${notifications.latest}`;
+  const [shownUrl, setShownUrl] = useState("");
   const [items, setItems] = useState<Notification[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -67,10 +75,11 @@ export function useNotificationFeed(): NotificationFeed {
 
   const refresh = useCallback(() => {
     const mine = ++seq.current;
-    void loadFeed().then((r) => {
+    void loadFeed(url).then((r) => {
       if (mine !== seq.current) return;
       if (r.ok) {
         setItems(r.items);
+        setShownUrl(url);
         setLoaded(true);
         setError(false);
       } else {
@@ -78,7 +87,7 @@ export function useNotificationFeed(): NotificationFeed {
       }
       setLoading(false);
     });
-  }, []);
+  }, [url]);
 
   useEffect(() => {
     const requests = seq;
@@ -98,9 +107,14 @@ export function useNotificationFeed(): NotificationFeed {
     };
   }, [refresh]);
 
-  // Phase 6 D6-M6: the desktop bell polls every minute; the phone badge only read on mount / focus, so a notice that
-  // arrived while the app stayed open never lit it. Paused while the tab is hidden (useInterval default).
-  useInterval(refresh, NOTIFICATION_POLL_MS);
+  // Phase 6 D6-M6: a notice that arrives while the app stays open shows up too. The first reading is only remembered.
+  const seenChange = useRef<string | null>(null);
+  useEffect(() => {
+    if (!counted) return;
+    const was = seenChange.current;
+    seenChange.current = changed;
+    if (was !== null && was !== changed) refresh();
+  }, [changed, counted, refresh]);
 
   const markRead = useCallback(
     async (ids: string[]) => {
@@ -118,5 +132,16 @@ export function useNotificationFeed(): NotificationFeed {
     [refresh],
   );
 
-  return { items, unread: unreadCount(items), loading, error, loaded, refresh, markRead };
+  return {
+    items,
+    unread: notifications.total,
+    loading,
+    error,
+    loaded,
+    pending: !error && shownUrl !== url,
+    hasOlder: limit !== "all" && items.length >= limit,
+    refresh,
+    markRead,
+    markAllRead: markAllNotificationsRead,
+  };
 }

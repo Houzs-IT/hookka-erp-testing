@@ -39,10 +39,11 @@ test("D6-M12: Operations › Floor Live opens on today like the desktop, not on 
   assert.match(read("screens/dashboard/HomeDashboard.tsx"), /useDashboardPeriod\(months, view \?\? "sales", rawSub\)/);
 });
 
-test("D6-M6: the phone notification badge polls every minute, like the desktop bell", () => {
+test("D6-M6: a notice that arrives while the phone app is open shows up, on the shared minute read", () => {
   const h = read("lib/use-notification-feed.ts");
-  assert.match(h, /NOTIFICATION_POLL_MS = 60_000/);
-  assert.match(h, /useInterval\(refresh, NOTIFICATION_POLL_MS\)/);
+  assert.match(h, /useShellBadges\(\)/);
+  assert.match(h, /if \(was !== null && was !== changed\) refresh\(\);/);
+  assert.doesNotMatch(h, /useInterval/, "no second timer");
 });
 
 test("D6-M4: Sales / Invoices drill rows open the document when the module is readable", () => {
