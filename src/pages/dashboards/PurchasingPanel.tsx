@@ -66,7 +66,10 @@ export function PurchasingPanel({ period }: { period: Period }) {
   const revMonths = useMemo(() => [...new Set([...[1, 2, 3].map((i) => shiftMonth(trendMonths[0], -i)), ...trendMonths, ...months, ...prevMonths])].filter((m) => m <= today.slice(0, 7)).sort(), [trendMonths, months, prevMonths, today]);
 
   const { data: ov } = useCachedJson<Overview>(`/api/dashboard/overview?period=${key}`, 300, { retryStale: true });
-  const { data: piResp } = useCachedJson<{ data?: Pi[] }>("/api/purchase-invoices");
+  // ?slim=1 — every field this panel reads (spend / owed / top suppliers /
+  // the drill rows) is in the slim header projection; the full list was the
+  // view's biggest download. Same URL as CostingPanel → one shared request.
+  const { data: piResp } = useCachedJson<{ data?: Pi[] }>("/api/purchase-invoices?slim=1");
   // Raw-material stock = the P&L's closing stock from the latest stock take
   // (GET /api/accounting/cost-structure, the source Costing uses).
   const { data: csResp } = useCachedJson<CostStructure>("/api/accounting/cost-structure");

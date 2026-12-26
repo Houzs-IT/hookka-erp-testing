@@ -6607,6 +6607,24 @@
   },
   {
    "method": "POST",
+   "path": "/api/fg-units/generate-batch",
+   "module": "fg-units",
+   "file": "src/api/routes/fg-units.ts",
+   "permissions": [
+    "fg-units:create"
+   ],
+   "bodyKeys": [
+    "poIds"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "high",
+   "reason": "action: generate-batch"
+  },
+  {
+   "method": "POST",
    "path": "/api/fg-units/generate/:poId",
    "module": "fg-units",
    "file": "src/api/routes/fg-units.ts",

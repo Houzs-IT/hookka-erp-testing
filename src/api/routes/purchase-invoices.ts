@@ -1047,7 +1047,30 @@ app.get("/", async (c) => {
   const sql = `SELECT * FROM purchase_invoices ${whereSql} ORDER BY invoiceDate DESC, piNo DESC`;
   const stmt = binds.length > 0 ? db.prepare(sql).bind(...binds) : db.prepare(sql);
   const res = await stmt.all<PurchaseInvoiceRow>();
-  return c.json({ success: true, data: (res.results ?? []).map(rowToPI) });
+  const full = (res.results ?? []).map(rowToPI);
+  // ?slim=1 — header summary only, for the dashboards (Costing / Purchasing
+  // panels, phone Operations view). They aggregate spend / owed per day and
+  // list a handful of columns in a drill, so the fat fields (remarks, FX,
+  // GRN / supplier references, SST split, source document) are dead weight:
+  // the full list is the single largest payload those views download, and it
+  // also has to fit the localStorage fetch cache. Same handler, same filters,
+  // same RBAC — only the projection changes.
+  if (c.req.query("slim") === "1") {
+    return c.json({
+      success: true,
+      data: full.map((p) => ({
+        id: p.id,
+        piNo: p.piNo,
+        invoiceDate: p.invoiceDate,
+        dueDate: p.dueDate,
+        amountSen: p.amountSen,
+        paidAmountSen: p.paidAmountSen,
+        status: p.status,
+        supplierName: p.supplierName,
+      })),
+    });
+  }
+  return c.json({ success: true, data: full });
 });
 
 // ---------------------------------------------------------------------------

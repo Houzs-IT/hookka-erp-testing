@@ -257,6 +257,7 @@ export const ACTION_TITLES: Record<string, Title> = {
   // Finished goods, files, forecasts, FX
   "POST /api/fg-units/backfill-batch-link": "IT job: check pieces with no cost batch (nothing changes)",
   "POST /api/fg-units/backfill-hub": "IT job: check pieces with a wrong delivery hub (nothing changes)",
+  "POST /api/fg-units/generate-batch": "Make the piece stickers for several production orders at once",
   "POST /api/fg-units/generate/:poId": "Make the piece stickers for production order {who}",
   "POST /api/fg-units/scan": (sent) =>
     sent.action === "PACK" ? "Scan a finished piece as packed"
