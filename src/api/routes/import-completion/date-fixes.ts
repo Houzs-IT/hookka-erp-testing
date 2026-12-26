@@ -7,6 +7,7 @@ import { autofillWorkingHoursFromPunch } from "../../lib/punch-autofill";
 // INSTANT observed on the old day cannot describe the new one, so it is
 // dropped, never rewritten — see src/api/lib/job-card-completed-at.ts.
 import { ensureJobCardCompletedAt } from "../../lib/job-card-completed-at";
+import { bumpCardWorkers, bumpWorkers } from "../../lib/worker-pack-version";
 import { FIX_DATE_TODAY_CLAMP, type SuspiciousDateRow, type SwapPlan, type FixDatesCandidateRow, type FixDatesPlan } from "./_shared";
 import { todayYmdMY } from "../../../lib/utils";
 
@@ -364,6 +365,7 @@ app.post("/fix-misparsed-jan-dates", async (c) => {
         )
         .bind(p.proposed, p.jcId)
         .run();
+      await bumpCardWorkers(db, [p.jcId]);
       updated++;
     } catch (err) {
       errors.push({
@@ -523,6 +525,7 @@ app.post("/fix-misparsed-dates", async (c) => {
         )
         .bind(p.proposed, nowIso, p.jcId)
         .run();
+      await bumpCardWorkers(db, [p.jcId]);
       updated++;
     } catch (err) {
       errors.push({
@@ -1016,6 +1019,7 @@ app.post("/backfill-punch-autofill-blocked", async (c) => {
         clockOut: d.clockOut,
         homeDeptCode: d.homeDeptCode,
       });
+      await bumpWorkers(db, [d.workerId]);
       results.push({ worker: d.workerName, date: d.date, created: r.created });
     } catch (err) {
       console.error("[backfill-punch-autofill-blocked] failed", {

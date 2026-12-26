@@ -283,9 +283,26 @@ async function liveKpis(
     ORDER BY bucket ASC
   `;
 
-  const [pctResp, sparkResp] = await Promise.all([
+  // Cache-hit ratio — emitCounter('cache.hit') and ('cache.miss') fire
+  // from src/api/lib/snapshot.ts withSnapshot when the wrapper has its
+  // `c` context plumbed through. As of 2026-05-27 sales-orders list +
+  // stats are wired; remaining snapshot callers will join over time
+  // (each just needs `c` passed as the 6th arg).
+  const sqlCache = `
+    SELECT blob1 AS kind, count() AS n
+    FROM ${DATASET}
+    WHERE (blob1 = 'cache.hit' OR blob1 = 'cache.miss')
+      AND timestamp > NOW() - ${WINDOW}
+    GROUP BY kind
+  `;
+
+  // Together: the health report and the mail drain both wait on this every
+  // 5 minutes, and their own time counts in the figures it reads.
+  const [pctResp, sparkResp, cacheResp] = await Promise.all([
     runAeSql(accountId, token, sqlPct),
     runAeSql(accountId, token, sqlSpark),
+    // The ratio is not worth failing the figures for.
+    runAeSql(accountId, token, sqlCache).catch(() => null),
   ]);
 
   // JS-side percentile + long-task counts. Pull all double1 values,
@@ -331,37 +348,19 @@ async function liveKpis(
     sparkline[idx] = Math.round(Number(row.n) || 0);
   }
 
-  // Cache-hit ratio — emitCounter('cache.hit') and ('cache.miss') fire
-  // from src/api/lib/snapshot.ts withSnapshot when the wrapper has its
-  // `c` context plumbed through. As of 2026-05-27 sales-orders list +
-  // stats are wired; remaining snapshot callers will join over time
-  // (each just needs `c` passed as the 6th arg).
-  //
   // ratio = hits / (hits + misses). Returns 0 when there's no data
   // (binding cold-start, no traffic yet, or counters not wired).
   let cacheHitRatio = 0;
-  try {
-    const sqlCache = `
-      SELECT blob1 AS kind, count() AS n
-      FROM ${DATASET}
-      WHERE (blob1 = 'cache.hit' OR blob1 = 'cache.miss')
-        AND timestamp > NOW() - ${WINDOW}
-      GROUP BY kind
-    `;
-    const cacheResp = await runAeSql(accountId, token, sqlCache);
-    let hits = 0;
-    let misses = 0;
-    for (const r of cacheResp.data ?? []) {
-      const row = r as Record<string, unknown>;
-      const n = Number(row.n) || 0;
-      if (row.kind === "cache.hit") hits = n;
-      else if (row.kind === "cache.miss") misses = n;
-    }
-    const total = hits + misses;
-    if (total > 0) cacheHitRatio = Math.round((hits / total) * 100) / 100;
-  } catch {
-    /* leave at 0 — non-fatal */
+  let hits = 0;
+  let misses = 0;
+  for (const r of cacheResp?.data ?? []) {
+    const row = r as Record<string, unknown>;
+    const n = Number(row.n) || 0;
+    if (row.kind === "cache.hit") hits = n;
+    else if (row.kind === "cache.miss") misses = n;
   }
+  const total = hits + misses;
+  if (total > 0) cacheHitRatio = Math.round((hits / total) * 100) / 100;
 
   return {
     p50,
@@ -532,6 +531,88 @@ async function withAe<T>(
   }
 }
 
+// The 20 busiest routes with their timings; shared by /by-endpoint and the IT Hub report.
+async function endpointRows(accountId: string, token: string, WINDOW: string) {
+  // First pass: count hits per route to rank traffic.
+  const sqlHits = `
+    SELECT blob2 AS route, count() AS n
+    FROM hookka_erp_metrics
+    WHERE blob1 = 'req' AND timestamp > NOW() - ${WINDOW}
+    GROUP BY route
+    ORDER BY n DESC
+    LIMIT 20
+  `;
+  const hitsResp = await runAeSql(accountId, token, sqlHits);
+  const routes = (hitsResp.data ?? [])
+    .map((r) => ({
+      route: String((r as Record<string, unknown>).route ?? ""),
+      hits: Number((r as Record<string, unknown>).n) || 0,
+    }))
+    .filter((r) => r.route);
+  if (routes.length === 0) return [];
+
+  // Second pass: one query pulling double1 + double2 per row, all
+  // routes. We group in JS so we don't issue N queries.
+  const routeFilter = routes
+    .map((r) => `'${r.route.replace(/'/g, "''")}'`)
+    .join(",");
+  const sqlSamples = `
+    SELECT blob2 AS route, double1 AS dur, double2 AS dbDur
+    FROM hookka_erp_metrics
+    WHERE blob1 = 'req'
+      AND timestamp > NOW() - ${WINDOW}
+      AND blob2 IN (${routeFilter})
+  `;
+  const samplesResp = await runAeSql(accountId, token, sqlSamples);
+  const perRoute = new Map<
+    string,
+    { dur: number[]; dbDur: number[] }
+  >();
+  for (const r of samplesResp.data ?? []) {
+    const row = r as Record<string, unknown>;
+    const route = String(row.route ?? "");
+    if (!perRoute.has(route)) perRoute.set(route, { dur: [], dbDur: [] });
+    const bucket = perRoute.get(route)!;
+    const d = Number(row.dur);
+    const db = Number(row.dbDur);
+    if (Number.isFinite(d)) bucket.dur.push(d);
+    if (Number.isFinite(db)) bucket.dbDur.push(db);
+  }
+  const pickPct = (arr: number[], p: number): number => {
+    if (arr.length === 0) return 0;
+    const sorted = [...arr].sort((a, b) => a - b);
+    return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))];
+  };
+  const avg = (arr: number[]): number =>
+    arr.length === 0 ? 0 : arr.reduce((s, v) => s + v, 0) / arr.length;
+  // Merge hits + percentiles.
+  return routes.map((r) => {
+    const samples = perRoute.get(r.route) ?? { dur: [], dbDur: [] };
+    const p50 = Math.round(pickPct(samples.dur, 0.5));
+    const p95 = Math.round(pickPct(samples.dur, 0.95));
+    const avgDur = Math.round(avg(samples.dur));
+    const avgDb = Math.round(avg(samples.dbDur));
+    const dbPct =
+      avgDur > 0 ? Math.round((avgDb / avgDur) * 100) : 0;
+    return {
+      route: r.route,
+      hits: r.hits,
+      p50,
+      p95,
+      avgDur,
+      avgDb,
+      dbPct,
+    };
+  });
+}
+
+/** null when there are no live metrics to read. */
+export async function measureEndpoints(env: unknown) {
+  const e = env as { ERP_METRICS?: unknown; CF_ACCOUNT_ID?: string; AE_QUERY_TOKEN?: string };
+  if (!e.ERP_METRICS || !e.CF_ACCOUNT_ID || !e.AE_QUERY_TOKEN) return null;
+  return endpointRows(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN, rangeWindow("24h").WINDOW);
+}
+
 // View 1 — Top N slowest endpoints (24h). Pulls raw rows per route
 // then computes P50/P95 in JS for each (same reason as the main
 // /kpis route: AE SQL doesn't support quantile()). Limits the per-route
@@ -540,78 +621,8 @@ async function withAe<T>(
 app.get("/by-endpoint", async (c) => {
   const { WINDOW } = rangeWindow(parseRange(c.req.query("range")));
   const data = await withAe(c, async (accountId, token) => {
-    // First pass: count hits per route to rank traffic.
-    const sqlHits = `
-      SELECT blob2 AS route, count() AS n
-      FROM hookka_erp_metrics
-      WHERE blob1 = 'req' AND timestamp > NOW() - ${WINDOW}
-      GROUP BY route
-      ORDER BY n DESC
-      LIMIT 20
-    `;
-    const hitsResp = await runAeSql(accountId, token, sqlHits);
-    const routes = (hitsResp.data ?? [])
-      .map((r) => ({
-        route: String((r as Record<string, unknown>).route ?? ""),
-        hits: Number((r as Record<string, unknown>).n) || 0,
-      }))
-      .filter((r) => r.route);
-    if (routes.length === 0) return [];
-
-    // Second pass: one query pulling double1 + double2 per row, all
-    // routes. We group in JS so we don't issue N queries.
-    const routeFilter = routes
-      .map((r) => `'${r.route.replace(/'/g, "''")}'`)
-      .join(",");
-    const sqlSamples = `
-      SELECT blob2 AS route, double1 AS dur, double2 AS dbDur
-      FROM hookka_erp_metrics
-      WHERE blob1 = 'req'
-        AND timestamp > NOW() - ${WINDOW}
-        AND blob2 IN (${routeFilter})
-    `;
-    const samplesResp = await runAeSql(accountId, token, sqlSamples);
-    const perRoute = new Map<
-      string,
-      { dur: number[]; dbDur: number[] }
-    >();
-    for (const r of samplesResp.data ?? []) {
-      const row = r as Record<string, unknown>;
-      const route = String(row.route ?? "");
-      if (!perRoute.has(route)) perRoute.set(route, { dur: [], dbDur: [] });
-      const bucket = perRoute.get(route)!;
-      const d = Number(row.dur);
-      const db = Number(row.dbDur);
-      if (Number.isFinite(d)) bucket.dur.push(d);
-      if (Number.isFinite(db)) bucket.dbDur.push(db);
-    }
-    const pickPct = (arr: number[], p: number): number => {
-      if (arr.length === 0) return 0;
-      const sorted = [...arr].sort((a, b) => a - b);
-      return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))];
-    };
-    const avg = (arr: number[]): number =>
-      arr.length === 0 ? 0 : arr.reduce((s, v) => s + v, 0) / arr.length;
-    // Merge hits + percentiles. Sort by P95 desc so the slowest
-    // endpoints surface first.
-    const merged = routes.map((r) => {
-      const samples = perRoute.get(r.route) ?? { dur: [], dbDur: [] };
-      const p50 = Math.round(pickPct(samples.dur, 0.5));
-      const p95 = Math.round(pickPct(samples.dur, 0.95));
-      const avgDur = Math.round(avg(samples.dur));
-      const avgDb = Math.round(avg(samples.dbDur));
-      const dbPct =
-        avgDur > 0 ? Math.round((avgDb / avgDur) * 100) : 0;
-      return {
-        route: r.route,
-        hits: r.hits,
-        p50,
-        p95,
-        avgDur,
-        avgDb,
-        dbPct,
-      };
-    });
+    // Sort by P95 desc so the slowest endpoints surface first.
+    const merged = await endpointRows(accountId, token, WINDOW);
     merged.sort((a, b) => b.p95 - a.p95);
     return merged.slice(0, 10);
   });
@@ -2403,15 +2414,16 @@ export async function measureHealthBanner(env: unknown): Promise<
   }
   try {
     const { WINDOW } = rangeWindow("24h");
-    const [kpis, statuses, feErrors] = await Promise.all([
+    const [kpis, statuses, feErrors, probes] = await Promise.all([
       liveKpis(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN, "24h"),
       statusBreakdownRows(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN, WINDOW),
       feErrorRows(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN, WINDOW),
+      // C2-11: each outside key checked with a harmless read (cached 10 min).
+      // A probe failure must never stop the banner, so it degrades to "none".
+      runKeyProbes(env).catch(() => []),
     ]);
     if (kpis._mock) return { live: false, reason: "metrics are mock" };
-    // C2-11: each outside key checked with a harmless read (cached 10 min).
-    // A probe failure must never stop the banner, so it degrades to "none".
-    const keys = keyProblems(await runKeyProbes(env).catch(() => []));
+    const keys = keyProblems(probes);
     const inputs: HealthInputs = {
       p50: kpis.p50,
       p95: kpis.p95,

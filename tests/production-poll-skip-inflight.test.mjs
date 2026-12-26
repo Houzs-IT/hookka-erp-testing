@@ -11,7 +11,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-globalThis.__BUILD_ID__ = "test-build";
 globalThis.BroadcastChannel = undefined;
 const noop = () => {};
 const doc = { nodeType: 9, addEventListener: noop, removeEventListener: noop, activeElement: null, body: {} };

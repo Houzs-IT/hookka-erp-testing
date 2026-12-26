@@ -7,6 +7,7 @@ import { loadHookkaDDBuffer, hookkaDDBufferFor, addDays } from "../../lib/lead-t
 import { createProductionOrdersForOrder } from "../_shared/production-builder";
 import { getOrgId } from "../../lib/tenant";
 import { ensureJobCardCompletedAt } from "../../lib/job-card-completed-at";
+import { bumpCardWorkers } from "../../lib/worker-pack-version";
 import { todayYmdMY } from "../../../lib/utils";
 
 const app = new Hono<Env>();
@@ -318,6 +319,7 @@ app.post("/migrate-do-from-excel", async (c) => {
       for (let i = 0; i < stmts.length; i += 50) {
         await db.batch(stmts.slice(i, i + 50));
       }
+      await bumpCardWorkers(db, [...plan.upstreamJcsToStamp, ...plan.packingJcsToStamp].map((j) => j.jcId));
       if (isAppend) dosAppendedTo++; else dosCreated++;
       packingStamped += plan.packingJcsToStamp.length;
       upstreamStamped += plan.upstreamJcsToStamp.length;
@@ -744,6 +746,7 @@ app.post("/backfill-complete-stray-jc-co2606002", async (c) => {
     )
     .bind(doneDate, JC_ID)
     .run();
+  await bumpCardWorkers(db, [JC_ID]);
   const recompute = await recomputePoStatusAndProgress(db, PO_ID);
 
   const poAfter = await db
@@ -1823,6 +1826,7 @@ app.post("/correct-so-line-qty-cascade", async (c) => {
       500,
     );
   }
+  await bumpCardWorkers(db, jcDiffs.map((d) => d.jcId));
 
   return c.json({ ...result, executedStatements: stmts.length });
 });

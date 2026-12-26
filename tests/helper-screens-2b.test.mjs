@@ -55,8 +55,8 @@ test("daily email + daily report + production brief never list a helper as low e
 
 test("leader Team app + worker history + AI tool", () => {
   const w = read("src/api/routes/worker.ts");
-  assert.match(w, /const teamHelpers = await helperWorkerIds\(c\.var\.DB\);/);
-  assert.match(w, /const leaderHelpers = await helperWorkerIds\(c\.var\.DB\);/);
+  assert.match(w, /const teamHelpers = await helperWorkerIds\(db\);/);
+  assert.match(w, /const leaderHelpers = await helperWorkerIds\(db\);/);
   const t = read("src/pages/worker/team.tsx");
   assert.match(t, /const hasHours = w\.workingMinutes > 0;/);
   assert.match(t, /· incl\. helpers \$\{fmtHoursOrZero/);

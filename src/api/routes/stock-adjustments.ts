@@ -36,6 +36,7 @@
 import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
 import { freshReads } from "../lib/worker-perf";
+import { bumpWorkers } from "../lib/worker-pack-version";
 import { dropFgStockSnapshot } from "../lib/snapshot";
 import { idempotent } from "../lib/idempotency";
 import { hasAnyRead, requireAnyRead, requirePermission } from "../lib/rbac";
@@ -43,6 +44,7 @@ import { STOCK_ADJUSTMENT_VALUES_READ, STOCK_ADJUSTMENTS_READ, withoutMoney } fr
 import { getOrgId } from "../lib/tenant";
 import { emitAudit } from "../lib/audit";
 import { capList } from "../lib/list-cap";
+import { loadWentTo } from "../lib/adjustment-orders";
 import { mytYymm } from "../../lib/doc-number";
 import { docNoGuardStatements, withDocNoRetry } from "../lib/doc-no-guard";
 import { roundSen } from "../../lib/utils";
@@ -147,7 +149,8 @@ function rowToApi(r: StockAdjustmentRow) {
     type: r.type,
     itemId: r.itemId,
     itemCode: r.itemCode,
-    itemName: r.itemName ?? "",
+    // Lines saved before 2026-12-26 say "Spare"; the word is "Dead stock".
+    itemName: (r.itemName ?? "").replace(/^Spare, /, "Dead stock, "),
     qtyDelta: r.qtyDelta,
     unitCostSen: r.unitCostSen,
     totalCostSen: r.totalCostSen,
@@ -204,7 +207,10 @@ app.get("/", async (c) => {
     )
     .bind(...params)
     .all<StockAdjustmentRow>();
-  const rows = capList(c, res.results, 500).map(rowToApi);
+  const list = capList(c, res.results, 500).map(rowToApi);
+  // Which order took the pieces, or that they are still dead stock.
+  const went = await loadWentTo(freshReads(c.var.DB), list);
+  const rows = list.map((r) => (went.has(r.id) ? { ...r, wentTo: went.get(r.id) } : r));
   const data = (await hasAnyRead(c, STOCK_ADJUSTMENT_VALUES_READ)) ? rows : withoutMoney(rows);
   return c.json({ success: true, data, total: data.length });
 });
@@ -278,6 +284,7 @@ app.post("/wip-bulk", async (c) => {
     orgId: getOrgId(c), actor, requestId, lines, pieces: damaged?.pieces, also: damaged?.also,
   });
   if (!out.ok) return c.json({ success: false, error: out.error, errors: out.errors }, out.status);
+  if (damaged && !out.replayed) await bumpWorkers(db, damaged.people);
   await auditSpare(c, requestId, out);
   if (damaged && !out.replayed) {
     await Promise.all(damaged.taken.map((x) => {

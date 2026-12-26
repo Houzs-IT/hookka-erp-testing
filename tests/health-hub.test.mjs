@@ -1,0 +1,165 @@
+// The health report sent to the IT Hub: the shape the hub reads, its caps,
+// statuses that say what was measured, and silence when the hub is not set up.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import {
+  buildHealthReport,
+  maskRoute,
+  scrubError,
+  sendHealthToHub,
+} from "../src/api/lib/health-hub.ts";
+
+const NOW = "2026-12-26T04:00:00.000Z";
+const banner = (tone, inputs = {}) => ({
+  live: true,
+  inputs: { p50: 90, p95: 300, longTaskCount: 0, cacheHitRatio: 0.5, fiveXX: 0, feErrCount: 0, ...inputs },
+  status: { tone, detail: "detail" },
+});
+const healthy = () => ({
+  db: { ok: true, latency_ms: 12 },
+  emails: { waiting: 3, oldestMinutes: 4, failed24h: 0, failedTotal: 9 },
+  history: { unsaved: 0, oldestMinutes: 0 },
+  scans: { waiting: 0, oldestMinutes: 0, failed24h: 0 },
+  banner: banner("green"),
+  endpoints: [{ route: "/api/a", hits: 10, p95: 200 }],
+  problems: [],
+});
+const check = (r, key) => r.checks.find((c) => c.key === key);
+
+test("a healthy system reports ok, and waiting mail is not a problem", () => {
+  const r = buildHealthReport(healthy(), NOW);
+  assert.equal(r.ok, true);
+  assert.equal(r.time, NOW);
+  assert.deepEqual(r.db, { ok: true, latency_ms: 12 });
+  assert.deepEqual(r.checks.map((c) => c.key), ["database", "email", "history", "scans", "speed_errors", "apis"]);
+  assert.ok(r.checks.every((c) => c.status === "ok"));
+  assert.equal(r.counts.emails_waiting, 3);
+});
+
+test("statuses say what was measured", () => {
+  const s = healthy();
+  s.emails = { waiting: 2, oldestMinutes: 75, failed24h: 0, failedTotal: 0 };
+  s.history = null;
+  s.banner = { live: false, reason: "Analytics Engine is not configured" };
+  s.endpoints = null;
+  let r = buildHealthReport(s, NOW);
+  assert.equal(r.ok, false);
+  assert.equal(check(r, "email").status, "critical");
+  assert.equal(check(r, "history").status, "warning", "unread is never shown as fine");
+  assert.equal(check(r, "speed_errors").status, "off");
+  assert.equal(check(r, "apis"), undefined);
+  assert.equal(r.counts.history_not_saved, null);
+
+  s.banner = { live: false, reason: "AE SQL 500" };
+  assert.equal(check(buildHealthReport(s, NOW), "speed_errors").status, "warning");
+  for (const [tone, status] of [["amber", "warning"], ["red", "critical"]]) {
+    s.banner = banner(tone);
+    assert.equal(check(buildHealthReport(s, NOW), "speed_errors").status, status);
+  }
+  r = buildHealthReport({ ...healthy(), db: { ok: false, latency_ms: null } }, NOW);
+  assert.equal(r.ok, false);
+  assert.equal(check(r, "database").status, "critical");
+});
+
+test("the hub's caps are kept", () => {
+  const s = healthy();
+  s.problems = Array.from({ length: 50 }, () => ({ at: NOW, what: "x".repeat(500), error: "e ".repeat(500) }));
+  s.endpoints = Array.from({ length: 20 }, (_, i) => ({ route: `/api/${"long-name-".repeat(9)}${"abcdefghijklmnopqrst"[i]}`, hits: i, p95: 9000 - i }));
+  const r = buildHealthReport(s, NOW);
+  assert.equal(r.problems.length, 30);
+  assert.ok(Object.keys(r.counts).length <= 40);
+  assert.ok(r.checks.length <= 40);
+  for (const c of r.checks) {
+    assert.ok(c.value.length <= 40 && c.summary.length <= 200 && (c.detail ?? "").length <= 400, c.key);
+  }
+  assert.ok(r.problems.every((p) => p.what.length <= 200 && p.error.length <= 300));
+  assert.ok(JSON.stringify(r).length < 64 * 1024);
+});
+
+test("slowest and busiest are three each, with ids and tokens masked", () => {
+  const s = healthy();
+  s.endpoints = [
+    { route: "/api/sales-orders/SO-2612-001", hits: 5, p95: 4000 },
+    { route: "/api/sales-orders/SO-2612-002", hits: 4, p95: 3900 },
+    { route: "/api/b", hits: 900, p95: 100 },
+    { route: "/api/c", hits: 800, p95: 90 },
+    { route: "/api/d", hits: 700, p95: 80 },
+  ];
+  const c = check(buildHealthReport(s, NOW), "apis");
+  assert.equal(c.status, "warning");
+  assert.equal(
+    c.detail,
+    "Slowest: /api/sales-orders/:id 4000 ms, /api/b 100 ms, /api/c 90 ms. Busiest: /api/b 900x, /api/c 800x, /api/d 700x.",
+  );
+  assert.equal(maskRoute("/api/public/survey/AbCdEfGhIjKlMnOpQrStUvWxYz"), "/api/public/survey/:id");
+  assert.equal(scrubError("550 to a.b@example.com refused"), "550 to [email] refused");
+});
+
+/** A database with the three tables, behind the D1-shaped calls the reader makes. */
+function fakeDb() {
+  const db = new DatabaseSync(":memory:");
+  db.exec(`CREATE TABLE outbox_emails (status TEXT, created_at TEXT, last_attempt_at TEXT, last_error TEXT);
+    CREATE TABLE audit_dlq (attempted_at TEXT, replayed_at TEXT);
+    CREATE TABLE scan_queue (status TEXT, created_at TEXT, completed_at TEXT, error TEXT);
+    INSERT INTO outbox_emails VALUES ('PENDING','2026-12-26T03:30:00.000Z',NULL,NULL);
+    INSERT INTO outbox_emails VALUES ('FAILED','2026-12-26T01:00:00.000Z','2026-12-26T01:10:00.000Z','bounced x@y.com');
+    INSERT INTO outbox_emails VALUES ('FAILED','2026-11-01T01:00:00.000Z','2026-11-01T01:10:00.000Z','old');
+    INSERT INTO audit_dlq VALUES ('2026-12-26T02:00:00.000Z',NULL);
+    INSERT INTO scan_queue VALUES ('queued','2026-11-01T00:00:00.000Z',NULL,NULL);`);
+  const stmt = (sql, args = []) => ({
+    bind: (...v) => stmt(sql, v),
+    first: async () => db.prepare(sql).get(...args) ?? null,
+    all: async () => ({ results: db.prepare(sql).all(...args) }),
+  });
+  return { prepare: (sql) => stmt(sql) };
+}
+
+const ENV = { IT_HUB_URL: "https://hub.test/", IT_HUB_API_KEY: "test-key" };
+const deps = (db) => ({
+  db,
+  measureBanner: async () => banner("green"),
+  measureEndpoints: async () => null,
+  now: new Date(NOW),
+});
+
+test("reads the queues and posts the report with the hub key", async (t) => {
+  let call;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    call = { url: String(url), init };
+    return new Response("{}", { status: 201 });
+  });
+  assert.deepEqual(await sendHealthToHub(ENV, deps(fakeDb())), { sent: true });
+  assert.equal(call.url, "https://hub.test/api/v1/sys/health");
+  assert.equal(call.init.headers.authorization, "Bearer test-key");
+  assert.ok(call.init.signal);
+  const r = JSON.parse(call.init.body);
+  assert.deepEqual(
+    [r.counts.emails_waiting, r.counts.emails_failed_24h, r.counts.emails_failed_total, r.counts.history_not_saved, r.counts.scans_waiting],
+    [1, 1, 2, 1, 0],
+  );
+  assert.equal(r.checks.find((c) => c.key === "email").status, "warning");
+  assert.equal(r.problems.length, 1);
+  assert.equal(r.problems[0].error, "bounced [email]");
+});
+
+test("without the address or the key nothing is read or sent", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => assert.fail("must not send"));
+  const logs = [];
+  t.mock.method(console, "log", (line) => logs.push(line));
+  const db = { prepare: () => assert.fail("must not read") };
+  for (const env of [{}, { IT_HUB_URL: ENV.IT_HUB_URL }, { IT_HUB_API_KEY: "test-key" }]) {
+    assert.deepEqual(await sendHealthToHub(env, deps(db)), { sent: false, reason: "not configured" });
+  }
+  assert.equal(logs.length, 1);
+});
+
+test("a hub that fails never throws", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const fetchMock = t.mock.method(globalThis, "fetch", async () => new Response("no", { status: 500 }));
+  assert.deepEqual(await sendHealthToHub(ENV, deps(fakeDb())), { sent: false, reason: "IT Hub 500" });
+  fetchMock.mock.mockImplementation(async () => {
+    throw new Error("timeout");
+  });
+  assert.deepEqual(await sendHealthToHub(ENV, deps(fakeDb())), { sent: false, reason: "send failed" });
+});

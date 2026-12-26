@@ -27,6 +27,7 @@ import {
 import { todayYmdMY } from "../../lib/utils";
 import { memoizeSelfApply, runSelfApply } from "../lib/self-apply";
 import { BOM_READ } from "../lib/read-gates";
+import { bumpCardWorkers } from "../lib/worker-pack-version";
 
 const app = new Hono<Env>();
 
@@ -1321,6 +1322,7 @@ app.post("/resync-job-card-times", async (c) => {
     try {
       await c.var.DB.batch(statements);
       updated = plans.length;
+      await bumpCardWorkers(c.var.DB, plans.map((p) => p.row.id));
       // Mirror the metric counter that emitAudit() would have fired.
       for (const _p of plans) {
         recordAuditCreatedMetric(c, {

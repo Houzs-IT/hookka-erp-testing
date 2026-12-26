@@ -9,6 +9,7 @@
 import { PRODUCTION_ORDERS_ON } from "@/lib/production-orders-switch";
 import { lazy, Suspense } from 'react'
 import { Navigate, Route, type RouteObject } from 'react-router-dom'
+import { onPrefetchRoute } from './lib/route-prefetch'
 import { ErrorBoundary } from './components/ui/error-boundary'
 import RequirePermission from './components/auth/RequirePermission'
 import { resourceForNav } from './api/lib/nav-permissions'
@@ -763,7 +764,7 @@ const prefetched = new Set<string>()
  * unknown paths (no-op). Errors are swallowed — a failed prefetch just means
  * the chunk loads normally on click.
  */
-export function prefetchRoute(href: string): void {
+function prefetchRoute(href: string): void {
   if (prefetched.has(href)) return
   const loader = ROUTE_CHUNK_LOADERS[href]
   if (!loader) return
@@ -774,3 +775,4 @@ export function prefetchRoute(href: string): void {
     prefetched.delete(href)
   })
 }
+onPrefetchRoute(prefetchRoute)

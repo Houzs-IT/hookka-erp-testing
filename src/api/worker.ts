@@ -888,6 +888,35 @@ app.post("/api/internal/process-email-outbox", async (c) => {
   }
 });
 
+// Hookka's own health report to the IT Hub, every 5 minutes from the timer
+// worker (agent-heartbeat-worker). Always 200 past the secret check: a hub that
+// is down must not fail the tick. A test site never reports as the live one.
+app.post("/api/internal/health-hub-report", async (c) => {
+  const expected = c.env.CRON_SECRET;
+  if (!expected || expected.length < 16) {
+    console.error("[health-hub-report] CRON_SECRET unset or too short — refusing");
+    return c.json({ ok: false, error: "service unavailable" }, 503);
+  }
+  const given = c.req.header("x-cron-secret") || "";
+  if (!(await constantTimeEqual(given, expected))) {
+    return c.json({ ok: false, error: "forbidden" }, 403);
+  }
+  if (isPreviewHostname(c.req.url)) return c.json({ ok: true, sent: false, reason: "test site" });
+  try {
+    const { sendHealthToHub } = await import("./lib/health-hub");
+    const { measureHealthBanner, measureEndpoints } = await import("./routes/admin-health");
+    const result = await sendHealthToHub(c.env, {
+      db: c.var.DB,
+      measureBanner: () => measureHealthBanner(c.env),
+      measureEndpoints: () => measureEndpoints(c.env),
+    });
+    return c.json({ ok: true, ...result });
+  } catch (e) {
+    console.warn("[health-hub-report] failed:", e instanceof Error ? e.message : e);
+    return c.json({ ok: true, sent: false, reason: "failed" });
+  }
+});
+
 // P2 follow-up — audit_dlq replay sweeper. Sprint 2 added the audit_dlq
 // table + writer in production-orders.ts (job_card_events batch failures
 // land there), but rows accumulated forever with no replay path. This

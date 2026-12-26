@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { ChevronRight } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { categorySetsLabel, filterUpcomingByProduction, upcomingSetsByCategory } from "@/api/lib/customer-overdue-sets";
@@ -104,7 +105,7 @@ function CardMessage({ text }: { text: string }) {
   return <p className="px-4 py-6 text-center text-sm text-[#6B7280]">{text}</p>;
 }
 
-export function UpcomingDueOrdersCard({ summary: fullSummary, isLoading, productionFilter = "all", categoryFilter = "all" }: UpcomingDueOrdersCardProps) {
+function UpcomingDueOrdersCardImpl({ summary: fullSummary, isLoading, productionFilter = "all", categoryFilter = "all" }: UpcomingDueOrdersCardProps) {
   const summary = fullSummary ? filterUpcomingByProduction(fullSummary, productionFilter, categoryFilter) : fullSummary;
   const filterParts = [
     categoryFilter === "all" ? null : CATEGORY_FILTER_LABEL[categoryFilter],
@@ -160,3 +161,7 @@ export function UpcomingDueOrdersCard({ summary: fullSummary, isLoading, product
     </Card>
   );
 }
+
+// Memoised (dashboard memo pass, 2026-12-26): pure render-skip when props are
+// unchanged — no visual or behavioural change.
+export const UpcomingDueOrdersCard = memo(UpcomingDueOrdersCardImpl);

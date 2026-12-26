@@ -7,6 +7,7 @@ import { CheckCircle2, AlertTriangle } from "lucide-react";
 import { workerFetch } from "@/layouts/WorkerLayout";
 import { useT } from "@/lib/worker-i18n";
 import { completeInRounds, type CompleteAnswer } from "@/lib/work-order-complete";
+import { refusalText } from "./scan-words";
 
 type Line = { lineNo: number; wipCode: string; partName: string; sizeLabel: string; fabricCode: string; special?: string; qty: number; doneQty: number };
 type Order = { orderNo: string; dept: string; deptName: string; lines: Line[]; lineNo: number | null; workers?: { id: string; name: string }[] };
@@ -54,8 +55,8 @@ export function WorkOrderScan({ code, onClose }: { code: string; onClose: () => 
     const out = await completeInRounds(lines, `${code}|${pic2}`, ids.current, async (part, requestId) => {
       try {
         const res = await workerFetch("/api/worker/work-order/complete", { method: "POST", body: JSON.stringify({ code, lines: part, requestId, pic2Id: pic2 || null }) });
-        const j = (await res.json()) as CompleteAnswer;
-        return res.ok ? j : { error: j.error ?? t("common.error") };
+        const j = (await res.json()) as CompleteAnswer & { code?: string; okDepts?: string[] };
+        return res.ok ? j : { error: refusalText(t, j) };
       } catch { return { error: t("common.error") }; }
     }, setSaved);
     setBusy(false);

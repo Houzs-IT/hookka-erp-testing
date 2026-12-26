@@ -10,7 +10,12 @@
 // guarantees the next load comes straight from the network with the current
 // build, then the app re-registers a fresh SW on boot. Best-effort throughout —
 // any failure still falls through to the caller's reload.
-export async function purgeServiceWorkerAndCaches(): Promise<void> {
+//
+// `keepFiles` leaves the /assets/ files that sw.js keeps: a file is right for
+// its name, so they are not what was stale, and on a weak signal the reload
+// then needs only the page and the files that are really new. The last try
+// removes them too, in case one of them is damaged.
+export async function purgeServiceWorkerAndCaches(keepFiles = false): Promise<void> {
   try {
     if ("serviceWorker" in navigator) {
       const regs = await navigator.serviceWorker.getRegistrations();
@@ -22,7 +27,7 @@ export async function purgeServiceWorkerAndCaches(): Promise<void> {
   try {
     if (typeof caches !== "undefined") {
       const keys = await caches.keys();
-      await Promise.all(keys.map((k) => caches.delete(k)));
+      await Promise.all(keys.filter((k) => !(keepFiles && k === "hookka-assets")).map((k) => caches.delete(k)));
     }
   } catch {
     /* best-effort — fall through to the reload */

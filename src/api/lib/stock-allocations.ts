@@ -61,7 +61,7 @@ import { runSelfApply, memoizeSelfApply } from "./self-apply";
 import { STOCK_CUSTOMER_NAME } from "./stock-orders";
 import { ensureWorkOrderTables, notPartStockSql } from "./work-order-tables";
 import { ensureDeadStockTable, returnDeadStockStatement, takeDeadStockStatement } from "./dead-stock-marks";
-import { normalizeFinishedSpecial, normalizeSizeCode } from "./spare-wip";
+import { normalizeFinishedSpecial, sizeToMatch } from "./spare-wip";
 // The department ORDER, shared with the repair-scope and stage-skip code so a
 // stage gate here can never disagree with the floor's own sequence.
 import { REPAIR_DEPT_CODES } from "../../lib/repair-scope";
@@ -350,7 +350,7 @@ export function deadStockFits(line: DeadStockSpec, piece: DeadStockSpec): boolea
     legHeightInches: Number(s.legHeightInches) || null,
     specialOrder: normalizeFinishedSpecial(s.specialOrder),
   });
-  const size = (s: DeadStockSpec) => normalizeSizeCode(s.sizeCode || s.sizeLabel);
+  const size = (s: DeadStockSpec) => sizeToMatch(s.sizeCode || s.sizeLabel);
   return size(line) === size(piece) && specMatches(plain(line), plain(piece));
 }
 

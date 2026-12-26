@@ -21,7 +21,7 @@ import { resolve } from 'node:path';
 const read = (p) => readFileSync(resolve(process.cwd(), p), 'utf8').replace(/\r\n/g, '\n');
 const dict = read('src/lib/worker-i18n.ts');
 const pages = readdirSync(resolve(process.cwd(), 'src/pages/worker'))
-  .filter((n) => /\.tsx$/.test(n))
+  .filter((n) => /\.tsx?$/.test(n))
   .map((n) => `src/pages/worker/${n}`)
   .concat(['src/layouts/WorkerLayout.tsx']);
 

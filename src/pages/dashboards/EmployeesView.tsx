@@ -126,7 +126,9 @@ export function EmployeesView({
     logRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
-  if (loading) {
+  // Stale-while-revalidate: `loading` is only true when NOTHING is cached, but
+  // gate on the data too so a held cached copy always paints instantly.
+  if (!data && loading) {
     return <div className="py-16 text-center text-sm text-[#6B7280]">Loading…</div>;
   }
   if (error || !data?.success) {

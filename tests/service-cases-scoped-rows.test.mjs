@@ -6,7 +6,6 @@ import { readFileSync } from "node:fs";
 import { register } from "node:module";
 
 register("./_alias-loader.mjs", import.meta.url);
-globalThis.__BUILD_ID__ = "test-build";
 const { scopeUrls, settleScoped } = await import("../src/lib/use-scoped-rows.ts");
 
 const BASE = "/x?scope=";

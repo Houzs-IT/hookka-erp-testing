@@ -36,7 +36,7 @@ An order line's record in `production_orders` keeps its name and number (SO-2612
 18. **A phone report** saves its plain pieces in one transaction; the unusual ones go one by one. If time runs out, the answer says what is left.
 19. **Pieces can be taken off** an open order (`/reduce`): a lower total per line (extras first, then the latest delivery) or chosen cards. Finished pieces stay, a set is one card and is never split, and a piece being reported on a phone is refused. The piece is needed again and may take stock at once. With nothing left the order is cancelled. More pieces = a new order.
 20. **The office can finish pieces** on the order with a date, PIC 1 and an optional PIC 2 (`/complete`), by the production sheet's rules. The people need not be at the department now. Several orders: one call per order; phones and offices at the same moment share the card claims, so no piece is counted twice.
-21. **Two people on a phone report.** The second must pass the same check as if they scanned: punched in and last department scan today here. Labour is shared as usual. No outsource workers.
+21. **Two people on a phone report.** The second must pass the same check as if they scanned: punched in with the last department scan here, or punched out after working here today. Labour is shared as usual. No outsource workers.
 22. **Overdue** = not finished and past the finish-by date, or past the first delivery when there is none. `/bulk` `due` changes only the production order's date.
 23. **On hold** pieces stay on the order and are shown (`heldQty`, `blocked`); a cancelled sales order's unfinished pieces leave it.
 24. **Materials before opening** (`/materials`): the MRP plan with the extra pieces added. Slow, so on a button.

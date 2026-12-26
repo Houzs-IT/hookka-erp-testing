@@ -40,6 +40,7 @@ import { isWipActive, isWipDone, poWipStanding, wipCardQty, wipDownstreamCards }
 import { enforcedSequenceBlockers } from "./sequence-lock-scope";
 import { specOfCard } from "./work-order-stock";
 import { abortIf, col, ensureWorkOrderTables, loadPartStockOrderIds, num, str, type Row } from "./work-order-tables";
+import { bumpWorkers, workersOnCards } from "./worker-pack-version";
 
 export const PIECE_DEPTS = ["WOOD_CUT", "FOAM_CUTTING", "FOAM", "FRAMING", "WEBBING"];
 /** An order due within this many days, or late, keeps its pieces. */
@@ -746,8 +747,11 @@ export async function swapPieces(
           .bind(card.id, card.productionOrderId, w.orderId, w.cardId)),
     ]),
   ];
+  // Before the save: a side whose pieces are cleared no longer names its people.
+  const people = await workersOnCards(db, ids);
   try {
     await db.batch(statements);
+    await bumpWorkers(db, people);
   } catch (e) {
     const done = await replay();
     if (done) return done;
@@ -832,6 +836,8 @@ export type DamagedPlan = {
   pieces: Map<number, DamagedPiece>;
   also: (saved: SpareAdjustmentSaved[]) => D1PreparedStatement[];
   poIds: string[];
+  /** Who made the pieces: their minutes go with them (bumpWorkers after the save). */
+  people: string[];
   /** What was taken from which order, for its history. */
   taken: { docType: Order["docType"]; docId: string; poNo: string; wipCode: string; qty: number; steps: string[]; fromStock: boolean; line: number }[];
 };
@@ -956,7 +962,7 @@ export async function planDamaged(rawDb: D1Database, orgId: string, actor: Spare
     ];
   };
   return {
-    pieces, also, poIds: touched.map((o) => o.id),
+    pieces, also, poIds: touched.map((o) => o.id), people: await workersOnCards(db, used),
     taken: hit.map((h) => ({
       docType: h.o.docType, docId: h.o.docId, poNo: h.o.poNo, wipCode: h.card.wipLabel, steps: h.cards.map((c) => c.deptName),
       qty: wipCardQty(h.card, { id: h.o.id, quantity: num(h.o.row.quantity) }), fromStock: h.o.fromStock.has(h.card.id), line: h.i + 1,

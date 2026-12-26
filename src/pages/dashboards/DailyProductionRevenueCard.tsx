@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { Bar, CartesianGrid, ComposedChart, Legend, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatCurrency } from "@/lib/utils";
@@ -17,7 +17,7 @@ import { CC_AXIS_LINE, CC_TICK, CHART_GOLD, CHART_INK, fmtRMAxis, inPeriod, mont
 // ---------------------------------------------------------------------------
 const rm = (sen: number) => formatCurrency(Math.round(sen));
 
-export function DailyProductionRevenueCard({ period, onPeriodChange }: { period: Period; onPeriodChange?: (p: Period) => void }) {
+function DailyProductionRevenueCardImpl({ period, onPeriodChange }: { period: Period; onPeriodChange?: (p: Period) => void }) {
   const today = ymd(new Date());
   const months = useMemo(() => monthsOf(period, today), [period, today]);
   const rev = useProductionRevenue(months);
@@ -139,3 +139,7 @@ export function DailyProductionRevenueCard({ period, onPeriodChange }: { period:
     </Card>
   );
 }
+
+// Memoised (dashboard memo pass, 2026-12-26): pure render-skip when props are
+// unchanged — no visual or behavioural change.
+export const DailyProductionRevenueCard = memo(DailyProductionRevenueCardImpl);

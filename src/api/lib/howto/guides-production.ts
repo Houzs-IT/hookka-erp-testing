@@ -183,8 +183,8 @@ export const GUIDES: HowToGuide[] = [
       `Job-card stickers have been printed (guide: create-production-order).`,
       // src/api/routes/worker.ts:1286 — clock refused without location; src/pages/worker/index.tsx:692 — punch needs a photo
       `The phone allows camera and location for the browser — clock-in is refused without location and needs a photo.`,
-      // src/api/lib/scan-gate.ts:47 — must be punched in and not punched out today
-      `You are clocked in today and not yet clocked out.`,
+      // src/api/lib/scan-gate.ts decideScanGate — a punch-in today; after punch-out the departments scanned today still count
+      `You clocked in today. After you clock out you can still complete cards of the departments you scanned today.`,
       // src/api/lib/scan-gate.ts:51 — a department QR must be scanned today
       `You scanned your department QR today.`,
       // src/api/routes/production-orders.ts:2118 / :2133 — ON_HOLD or cancelled orders cannot be scanned
@@ -247,8 +247,8 @@ export const GUIDES: HowToGuide[] = [
     warnings: [
       `Completing a job card moves WIP stock and credits production time — only scan pieces that are really finished.`,
       `Fab Cut completion consumes the raw material for that production order.`,
-      // src/api/lib/scan-gate.ts:56 — card department must equal the last department QR scanned
-      `The card must belong to the department you last scanned; otherwise it is refused until you scan that department's QR.`,
+      // src/api/lib/scan-gate.ts decideScanGate — card department must equal the last department QR scanned
+      `The card must belong to the department you last scanned; otherwise it is refused until you scan that department's QR. After you clock out, cards of every department you scanned that day still count.`,
       // src/api/routes/production-orders.ts:2354 / :2407 — same worker cannot take both slots; no third PIC
       `You cannot scan the same piece twice, and a third person cannot scan a piece that already has 2 PICs.`,
       // src/api/routes/qc-pending.ts:2309-2314 — a WIP QC FAIL resets the card to BLOCKED and zeroes its production time
@@ -257,8 +257,8 @@ export const GUIDES: HowToGuide[] = [
     // src/pages/production/index.tsx:3708 — clearing the completion date reverts the card to WAITING; src/api/routes/production-orders.ts:4199 — PATCH needs production-orders:update
     undo:
       `A worker cannot undo a scan. The production office opens the department page of PRODUCTION → Production and clears the completion date on the department pill (the card goes back to WAITING) — needs production-orders update. Ask your supervisor.`,
-    // src/api/lib/scan-gate.ts:47 — punched in and not yet punched out, Malaysia day
-    deadlines: `Completions count only while you are punched in today (Malaysia time); after punch-out the scan is refused until you punch in again.`,
+    // src/api/lib/scan-gate.ts decideScanGate — a punch-in of the same Malaysia day
+    deadlines: `You need a clock-in for the same day (Malaysia time). After you clock out you can still complete cards of the departments you scanned that day, until midnight; for any other card ask the office.`,
     commonMistakes: [
       { mistake: `Scan refused with "Please punch in first, then scan the department code."`, fix: `Tap "Clock in" on home, scan the department QR, then scan the sticker again.` },
       { mistake: `"Wrong department" appears.`, fix: `Scan the department QR of the sticker's department first (if you really moved there), then scan the sticker again.` },
@@ -284,7 +284,8 @@ export const GUIDES: HowToGuide[] = [
         case: "Shared Sew / Upholstery sticker — bed frame vs sofa",
         differences: [
           `The department is decided by who scans: a Fab Sew / Fab Cut worker completes Fab Sew, any other worker completes Upholstery.`,
-          `Bed frame: each compartment (e.g. divan, headboard) and each piece is completed separately; Upholstery of a compartment is refused until its own Fab Sew is done ("Fabric Sewing for this item is not completed yet.").`,
+          // src/api/lib/scan-piece-claim.ts halfNamedCards — a blank piece of a finished card still takes a name
+          `Bed frame: each compartment (e.g. divan, headboard) is completed separately. One scan finishes all pieces of that compartment, whichever of its stickers is scanned; another person can still scan the other sticker to put their own name on the piece they made. Upholstery of a compartment is refused until its own Fab Sew is done ("Fabric Sewing for this item is not completed yet.").`,
           // src/api/routes/production-orders.ts:3174 — sofa compartments fan out to the whole department
           `Sofa: base, cushions and armrests are sewn as one set, so one scan completes the whole department for the sofa.`,
         ],

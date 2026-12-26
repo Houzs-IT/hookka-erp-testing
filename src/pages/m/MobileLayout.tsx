@@ -100,7 +100,7 @@ const EmployeesRoute = lazy(() => import("./screens/employees/EmployeesRoute"));
 const MeetingsScreen = lazy(() => import("./screens/comms/meetings/MeetingsScreen"));
 function MeetingsRoute() {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <MeetingsScreen />
     </Suspense>
   );
@@ -110,7 +110,7 @@ function MeetingsRoute() {
 const ItSupportScreen = lazy(() => import("./screens/comms/it-support/ItSupportScreen"));
 function ItSupportRoute() {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <ItSupportScreen />
     </Suspense>
   );
@@ -118,7 +118,7 @@ function ItSupportRoute() {
 
 function FinanceRouteShell() {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <FinanceRoute />
     </Suspense>
   );
@@ -126,7 +126,7 @@ function FinanceRouteShell() {
 
 function ReceivableRouteShell() {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <ReceivableRoute />
     </Suspense>
   );
@@ -143,14 +143,14 @@ const DeliveryDetailLazy = lazy(() =>
 );
 function DeliveryRoute() {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <DeliveryScreenLazy />
     </Suspense>
   );
 }
 function DeliveryDetailRoute() {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <DeliveryDetailLazy />
     </Suspense>
   );
@@ -184,7 +184,7 @@ const AccountDetailLazy = lazy(() =>
 function lazyRoute(Screen: ComponentType): ComponentType {
   return function Batch5Route() {
     return (
-      <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+      <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
         <Screen />
       </Suspense>
     );
@@ -210,14 +210,14 @@ const ProcurementDetailLazy = lazy(() =>
 );
 function ProcurementRoute() {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <ProcurementScreenLazy />
     </Suspense>
   );
 }
 function ProcurementDetailRoute() {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <ProcurementDetailLazy />
     </Suspense>
   );
@@ -230,7 +230,7 @@ const InvoicesScreenLazy = lazy(() =>
 );
 function InvoicesRoute() {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <InvoicesScreenLazy />
     </Suspense>
   );
@@ -240,7 +240,7 @@ const InvoiceDetailLazy = lazy(() =>
 );
 function InvoiceDetailRoute() {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <InvoiceDetailLazy />
     </Suspense>
   );
@@ -255,14 +255,14 @@ const CustomerDetailLazy = lazy(() =>
 );
 function CustomersRoute() {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <CustomersScreenLazy />
     </Suspense>
   );
 }
 function CustomerDetailRoute() {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <CustomerDetailLazy />
     </Suspense>
   );
@@ -277,14 +277,14 @@ const SupplierDetailLazy = lazy(() =>
 );
 function SuppliersRoute() {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <SuppliersScreenLazy />
     </Suspense>
   );
 }
 function SupplierDetailRoute() {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <SupplierDetailLazy />
     </Suspense>
   );
@@ -300,14 +300,14 @@ const ProviderDetailLazy = lazy(() =>
 );
 function LogisticsRoute() {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <ThreePlScreenLazy />
     </Suspense>
   );
 }
 function LogisticsDetailRoute() {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <ProviderDetailLazy />
     </Suspense>
   );
@@ -315,7 +315,7 @@ function LogisticsDetailRoute() {
 
 function DashboardRoute({ legacy = false }: { legacy?: boolean }) {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       {legacy ? <LegacyDashboardRedirect /> : <HomeDashboard />}
     </Suspense>
   );

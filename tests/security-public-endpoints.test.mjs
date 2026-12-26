@@ -202,6 +202,8 @@ const EXPECTED_PRE_AUTH_ROUTES = [
   "POST /api/internal/rebuild-dashboard-snapshot",
   "POST /api/internal/process-email-outbox",
   "POST /api/internal/replay-audit-dlq",
+  // Health report to the IT Hub. CRON_SECRET-gated; answers only sent yes/no.
+  "POST /api/internal/health-hub-report",
   // Weekly AI report (AI Connector PR F, 2026-12-17). CRON_SECRET-gated; stores
   // last week's report once, sends nothing outside the company.
   "POST /api/internal/mcp-weekly-report",

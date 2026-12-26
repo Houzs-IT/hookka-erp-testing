@@ -5815,6 +5815,22 @@
   },
   {
    "method": "POST",
+   "path": "/api/delivery-orders/:id/revive",
+   "module": "delivery-orders",
+   "file": "src/api/routes/delivery-orders.ts",
+   "permissions": [
+    "delivery-orders:update"
+   ],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": false,
+   "beforePath": "/api/delivery-orders/:id",
+   "audit": "route (before+after)",
+   "tier": "normal",
+   "reason": ""
+  },
+  {
+   "method": "POST",
    "path": "/api/delivery-orders/packing-list-first",
    "module": "delivery-orders",
    "file": "src/api/routes/delivery-orders.ts",
@@ -8518,6 +8534,20 @@
     "to"
    ],
    "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "never",
+   "reason": "internal job (cron / service), not an employee action"
+  },
+  {
+   "method": "POST",
+   "path": "/api/internal/health-hub-report",
+   "module": "internal",
+   "file": "src/api/worker.ts",
+   "permissions": [],
+   "bodyKeys": [],
+   "readsBody": false,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
@@ -11856,7 +11886,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": true,
+   "bodyPassedOn": false,
    "beforePath": null,
    "audit": "watched (before+after)",
    "tier": "never",
@@ -12031,7 +12061,7 @@
     "workerId"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "watched (before+after)",
    "deletesRows": {
@@ -12072,7 +12102,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "watched (before+after)",
    "tier": "never",
@@ -12093,7 +12123,7 @@
     "workerId"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "deletesRows": {
@@ -12136,7 +12166,7 @@
     "period"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "deletesRows": {
@@ -18178,6 +18208,18 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "(dynamic)"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "worker phone app (worker PIN token), not an office login"
   },
@@ -18620,7 +18662,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/working-hour-entries/:id",
    "audit": "watched (before+after)",
    "tier": "never",
@@ -18641,7 +18683,7 @@
     "notes"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/working-hour-entries/:id",
    "audit": "watched (before+after)",
    "tier": "high",
@@ -18794,7 +18836,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "watched (before+after)",
    "tier": "never",

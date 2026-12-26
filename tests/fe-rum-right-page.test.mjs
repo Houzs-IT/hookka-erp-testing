@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { initFeRum, reportApiCall, routeAt, _stopFeRumForTests } from "../src/lib/fe-rum.ts";
+import { initFeRum, reportApiCall, reportApiStart, routeAt, _stopFeRumForTests } from "../src/lib/fe-rum.ts";
 
 // A browser small enough to read: an address, a history, one observer per type.
-function browser(t, path) {
+function browser(t, path, document) {
   const sent = [];
   const observers = {};
   const listeners = {};
@@ -13,6 +13,7 @@ function browser(t, path) {
   const put = (k, v) => { keep[k] = Object.getOwnPropertyDescriptor(globalThis, k); Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true }); };
   put("window", { location, addEventListener: (type, fn) => { (listeners[type] ??= []).push(fn); } });
   put("history", { pushState: go, replaceState: go });
+  if (document) put("document", document);
   put("requestAnimationFrame", () => 0);
   put("PerformanceObserver", class { constructor(cb) { this.cb = cb; } observe({ type }) { observers[type] = (entries) => this.cb({ getEntries: () => entries }); } });
   put("fetch", async (_u, init) => { sent.push(...JSON.parse(init.body).events); return new Response("{}"); });
@@ -64,6 +65,8 @@ test("a page that never gets an answer is still reported, with its own name", as
   const b = browser(t, "/invoices");
   reportApiCall({ endpoint: "/api/invoices", method: "GET", status: 200, duration: 120 });
   history.pushState(null, "", "/sales");
+  await b.settle();
+  reportApiStart("/api/sales-orders");
   reportApiCall({ endpoint: "/api/sales-orders", method: "GET", status: 503, duration: 200 });
   await b.tick(15_000);
   await b.tick(10_000);
@@ -72,8 +75,50 @@ test("a page that never gets an answer is still reported, with its own name", as
 
 test("the beacon's own answer does not count as data", async (t) => {
   const b = browser(t, "/invoices");
+  reportApiStart("/api/invoices");
   reportApiCall({ endpoint: "/api/fe-rum/event", method: "POST", status: 200, duration: 50 });
   await b.tick(15_000);
   await b.tick(10_000);
   assert.equal(kinds(b.sent, "stuck").length, 1);
+});
+
+test("a sign-in page asks the server nothing and is not stuck (BUG-2026-12-26-205220)", async (t) => {
+  const b = browser(t, "/worker/login");
+  reportApiStart("/api/fe-rum/event");
+  await b.tick(15_000);
+  await b.tick(10_000);
+  assert.deepEqual(kinds(b.sent, "stuck"), []);
+});
+
+test("a page whose own code has not arrived is stuck, though it asked nothing", async (t) => {
+  const b = browser(t, "/worker", { visibilityState: "visible", querySelector: (q) => (q === "[data-page-loading]" ? {} : null) });
+  await b.tick(15_000);
+  await b.tick(10_000);
+  assert.deepEqual(kinds(b.sent, "stuck").map((e) => e.route), ["/worker"]);
+});
+
+test("a locked phone is not stuck; back in front, its clock starts over", async (t) => {
+  const document = { visibilityState: "visible", querySelector: () => null };
+  const b = browser(t, "/worker/scan", document);
+  const show = (state) => { document.visibilityState = state; for (const fn of b.listeners.visibilitychange) fn(); };
+  reportApiStart("/api/worker/history");
+  await b.tick(5_000);
+  show("hidden");
+  await b.tick(600_000);
+  assert.deepEqual(kinds(b.sent, "stuck"), []);
+  show("visible");
+  await b.tick(14_000);
+  assert.deepEqual(kinds(b.sent, "stuck"), []);
+  await b.tick(1_000);
+  await b.tick(10_000);
+  assert.deepEqual(kinds(b.sent, "stuck").map((e) => e.route), ["/worker/scan"]);
+});
+
+test("every request the page sends is announced, and every loading page is marked", async () => {
+  const { readFileSync } = await import("node:fs");
+  const read = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
+  assert.match(read("lib/api-client.ts"), /reportApiStart\(pathOf\(url\)\)/);
+  assert.equal(read("router.tsx").match(/data-page-loading/g).length, 2);
+  assert.match(read("components/layout/route-loading.tsx"), /data-page-loading/);
+  assert.match(read("pages/m/MobileLayout.tsx"), /data-page-loading/);
 });

@@ -1,6 +1,7 @@
 import React from "react";
 import { Link } from "react-router-dom";
 import { humanizeError } from "@/lib/humanize-error";
+import { dropCopiesAfterCrash } from "@/lib/local-store";
 import { purgeServiceWorkerAndCaches } from "@/lib/stale-chunk-recovery";
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -32,6 +33,9 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     this.setState({ errorInfo });
     // In production you would send to an error reporting service here
     console.error("[ErrorBoundary] Caught error:", error, errorInfo);
+    // Saved lists outlive a release, so the screen may have been given one it
+    // cannot draw. Once without them, before anyone sees an error.
+    if (!isStaleChunkError(error) && dropCopiesAfterCrash()) this.handleReset();
   }
 
   handleReset = () => {
@@ -126,7 +130,7 @@ export function ErrorFallback({ error, errorInfo, onReset, reset }: ErrorFallbac
     if (lastTs && Date.now() - lastTs < COOLDOWN_MS) return;
     sessionStorage.setItem(KEY, String(Date.now()));
     sessionStorage.setItem(ATTEMPT_KEY, String(attempts + 1));
-    void purgeServiceWorkerAndCaches().finally(() => window.location.reload());
+    void purgeServiceWorkerAndCaches(true).finally(() => window.location.reload());
   }, [error]);
 
   // NOTE: the reset of the attempt counter deliberately does NOT live here.

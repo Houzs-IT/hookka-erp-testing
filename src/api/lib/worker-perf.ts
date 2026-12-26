@@ -16,15 +16,17 @@
 //      the /payslips and /history payloads, mirroring lib/snapshot.ts +
 //      production_orders_list_snapshot. Lazy recompute-on-READ (never
 //      eager-on-write): a freshness probe (MAX updated_at/created_at across the
-//      configured source tables) decides whether to serve the snapshot or
-//      rebuild. nightly-wipe philosophy carries from the shared snapshot layer.
+//      configured source tables), the worker's own version number
+//      (worker-pack-version.ts) and an age limit decide whether to serve the
+//      snapshot or rebuild. The Team screen's two answers are stored the same way.
 // ---------------------------------------------------------------------------
 
 import { freshReads } from "./db-reads";
-import { memoizeSelfApply, runSelfApply } from "./self-apply";
+import { memoizeSelfApply, runSelfApply, selfApplyForRead } from "./self-apply";
 import { getSourceSignature } from "./snapshot-freshness";
-import { ensureSourceRowsColumn, pickSourceRows } from "./snapshot";
+import { pickSourceRows } from "./snapshot";
 import { loadActiveBomRows, type BomRow } from "./wip-times-core";
+import { getWorkerPackVer } from "./worker-pack-version";
 
 // D1-compat shape (matches the SupabaseAdapter installed as c.var.DB).
 type DbLike = D1Database;
@@ -59,44 +61,44 @@ export function ensureWorkerPerfIndices(db: DbLike): Promise<void> {
   );
 }
 
-let _snapTablesMig = false;
-/**
- * Self-apply the two worker-portal snapshot tables (migrations 0198 + 0199).
- * Memoized per isolate; awaited before the first snapshot read. Types match the
- * Postgres twins (JSONB data, TIMESTAMP built_from/built_at). On the SQLite
- * d1-compat path these map cleanly (TEXT/timestamp), same as every other
- * snapshot table.
- */
-export async function ensureWorkerSnapshotTables(db: DbLike): Promise<void> {
-  if (_snapTablesMig) return;
+/** Where GET /api/worker/team-stats and /department-performance are stored. */
+export const WORKER_TEAM_SNAPSHOT = "worker_team_snapshot";
+const SNAPSHOT_TABLES = ["worker_payslips_snapshot", "worker_history_snapshot", WORKER_TEAM_SNAPSHOT];
 
-  await db
-    .prepare(
-      `CREATE TABLE IF NOT EXISTS worker_payslips_snapshot (
-         org_id        TEXT NOT NULL,
-         cache_key     TEXT NOT NULL DEFAULT '',
-         data          JSONB NOT NULL,
-         built_from    TIMESTAMP NOT NULL,
-         built_at      TIMESTAMP NOT NULL DEFAULT NOW(),
-         refresh_count INTEGER NOT NULL DEFAULT 0,
-         PRIMARY KEY (org_id, cache_key)
-       )`,
-    )
-    .run();
-  await db
-    .prepare(
-      `CREATE TABLE IF NOT EXISTS worker_history_snapshot (
-         org_id        TEXT NOT NULL,
-         cache_key     TEXT NOT NULL DEFAULT '',
-         data          JSONB NOT NULL,
-         built_from    TIMESTAMP NOT NULL,
-         built_at      TIMESTAMP NOT NULL DEFAULT NOW(),
-         refresh_count INTEGER NOT NULL DEFAULT 0,
-         PRIMARY KEY (org_id, cache_key)
-       )`,
-    )
-    .run();
-  _snapTablesMig = true;
+let _snapTablesMig: Promise<void> | null = null;
+/**
+ * Self-apply the worker-portal snapshot tables (migrations 0198 + 0199, plus
+ * worker_team_snapshot and pack_ver, which exist only here). Memoized per
+ * isolate; awaited before the first snapshot read, but it never fails the page:
+ * without the table or the column the copy is simply not kept.
+ */
+export function ensureWorkerSnapshotTables(db: DbLike): Promise<void> {
+  return selfApplyForRead("worker-snapshots", () =>
+    memoizeSelfApply(
+      () => _snapTablesMig,
+      (p) => {
+        _snapTablesMig = p;
+      },
+      () =>
+        runSelfApply(
+          db,
+          "worker-snapshots",
+          SNAPSHOT_TABLES.flatMap((t) => [
+            `CREATE TABLE IF NOT EXISTS ${t} (
+               org_id        TEXT NOT NULL,
+               cache_key     TEXT NOT NULL DEFAULT '',
+               data          JSONB NOT NULL,
+               built_from    TIMESTAMP NOT NULL,
+               built_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+               refresh_count INTEGER NOT NULL DEFAULT 0,
+               PRIMARY KEY (org_id, cache_key)
+             )`,
+            `ALTER TABLE ${t} ADD COLUMN IF NOT EXISTS source_rows BIGINT`,
+            `ALTER TABLE ${t} ADD COLUMN IF NOT EXISTS pack_ver INTEGER`,
+          ]),
+        ),
+    ),
+  );
 }
 
 // ──────────────── 2b. org-agnostic ACTIVE-BOM rows memo (wip-times) ─────────
@@ -133,9 +135,22 @@ export function loadActiveBomRowsMemoized(db: DbLike): Promise<BomRow[]> {
 type SnapRow = {
   data: Record<string, unknown>;
   builtFrom: string;
+  /** When the figures were read; null = unknown. */
+  builtAtMs: number | null;
   /** COUNT(*) across the source tables when built; null = unknown. */
   sourceRows: number | null;
+  /** The worker's version when built; null = a copy without one. */
+  packVer: number | null;
 };
+
+/** built_at comes back as a Date (pg) or text; a bare timestamp is UTC. */
+function timeOf(v: unknown): number | null {
+  if (v === null || v === undefined || v === "") return null;
+  let s: unknown = v;
+  if (typeof v === "string" && !/(z|[+-]\d{2}(:?\d{2})?)$/i.test(v)) s = `${v.replace(" ", "T")}Z`;
+  const ms = new Date(s as string | Date).getTime();
+  return Number.isNaN(ms) ? null : ms;
+}
 
 async function readWorkerSnapshot(
   db: DbLike,
@@ -143,28 +158,31 @@ async function readWorkerSnapshot(
   orgId: string,
   cacheKey: string,
 ): Promise<SnapRow | null> {
-  const row = await db
-    .prepare(
-      // Star select + no schema work on the read — see lib/snapshot.ts.
-      `SELECT * FROM ${tableName} WHERE org_id = ? AND cache_key = ?`,
-    )
-    .bind(orgId, cacheKey)
-    .first<Record<string, unknown> & { data: string; builtFrom?: string; built_from?: string }>();
-  if (!row) return null;
-  let parsed: Record<string, unknown>;
   try {
-    parsed =
-      typeof row.data === "string"
-        ? (JSON.parse(row.data) as Record<string, unknown>)
-        : (row.data as Record<string, unknown>);
-  } catch {
+    const row = await db
+      .prepare(
+        // Star select + no schema work on the read — see lib/snapshot.ts.
+        `SELECT * FROM ${tableName} WHERE org_id = ? AND cache_key = ?`,
+      )
+      .bind(orgId, cacheKey)
+      .first<Record<string, unknown>>();
+    if (!row) return null;
+    const packVer = row.packVer ?? row.pack_ver;
+    return {
+      data:
+        typeof row.data === "string"
+          ? (JSON.parse(row.data) as Record<string, unknown>)
+          : (row.data as Record<string, unknown>),
+      builtFrom: (row.builtFrom ?? row.built_from) as string,
+      builtAtMs: timeOf(row.builtAt ?? row.built_at),
+      sourceRows: pickSourceRows(row),
+      packVer: packVer === null || packVer === undefined ? null : Number(packVer),
+    };
+  } catch (e) {
+    // No table yet, or a copy that does not parse: the page is worked out live.
+    console.warn(`[${tableName}] stored copy not readable:`, e);
     return null;
   }
-  return {
-    data: parsed,
-    builtFrom: (row.builtFrom ?? row.built_from) as string,
-    sourceRows: pickSourceRows(row),
-  };
 }
 
 async function writeWorkerSnapshot(
@@ -172,36 +190,32 @@ async function writeWorkerSnapshot(
   tableName: string,
   orgId: string,
   cacheKey: string,
-  data: Record<string, unknown>,
-  builtFrom: string,
-  sourceRows: number | null = null,
+  row: { data: Record<string, unknown>; builtFrom: string; builtAt: string; sourceRows: number | null; packVer: number | null },
 ): Promise<void> {
-  // Schema work on the WRITE only.
-  const withRows = await ensureSourceRowsColumn(db as never, tableName);
   await db
     .prepare(
-      withRows
-        ? `INSERT INTO ${tableName} (org_id, cache_key, data, built_from, built_at, refresh_count, source_rows)
-       VALUES (?, ?, ?, ?, ?, 1, ?)
+      `INSERT INTO ${tableName} (org_id, cache_key, data, built_from, built_at, refresh_count, source_rows, pack_ver)
+       VALUES (?, ?, ?, ?, ?, 1, ?, ?)
        ON CONFLICT (org_id, cache_key) DO UPDATE
        SET data = EXCLUDED.data,
            built_from = EXCLUDED.built_from,
            built_at = EXCLUDED.built_at,
            source_rows = EXCLUDED.source_rows,
-           refresh_count = ${tableName}.refresh_count + 1`
-        : `INSERT INTO ${tableName} (org_id, cache_key, data, built_from, built_at, refresh_count)
-       VALUES (?, ?, ?, ?, ?, 1)
-       ON CONFLICT (org_id, cache_key) DO UPDATE
-       SET data = EXCLUDED.data,
-           built_from = EXCLUDED.built_from,
-           built_at = EXCLUDED.built_at,
+           pack_ver = EXCLUDED.pack_ver,
            refresh_count = ${tableName}.refresh_count + 1`,
     )
-    .bind(...(withRows
-      ? [orgId, cacheKey, JSON.stringify(data), builtFrom, new Date().toISOString(), sourceRows]
-      : [orgId, cacheKey, JSON.stringify(data), builtFrom, new Date().toISOString()]))
+    .bind(orgId, cacheKey, JSON.stringify(row.data), row.builtFrom, row.builtAt, row.sourceRows, row.packVer)
+    .run();
+  // The dates are part of the keys, so every day leaves rows nobody asks for
+  // again. Once per isolate and table is enough to keep the tables small.
+  if (pruned.has(tableName)) return;
+  pruned.add(tableName);
+  await db
+    .prepare(`DELETE FROM ${tableName} WHERE built_at < ?`)
+    .bind(new Date(Date.now() - 2 * 86_400_000).toISOString())
     .run();
 }
+const pruned = new Set<string>();
 
 // Type-aware freshness compare — pg returns TIMESTAMP cols as Date and MAX over
 // TEXT cols as string; parse both to ms before comparing. (Same rule as
@@ -239,16 +253,28 @@ function isFresh(
 // It lives in db-reads.ts now, shared with the production order module.
 export { freshReads };
 
+// The per-worker version lives in its own small file, so a writer deep in
+// production does not import this one.
+export { bumpAllWorkers, bumpCardWorkers, bumpWorkerPackVer, bumpWorkerPackVerCtx, bumpWorkers, getWorkerPackVer, workersOnCards } from "./worker-pack-version";
+
+/** A worker's own copy is never served older than this, bumped or not. */
+export const WORKER_PACK_MAX_AGE_MS = 10 * 60_000;
+
 /**
  * Cache-aside read-through for a worker-portal payload.
  *
- * Serves the stored snapshot when its built_from is at-or-after the current
- * MAX(freshness col) across `sourceTables`; otherwise calls computeFresh(),
- * writes the result back (best-effort — a write-back failure never fails the
- * request) and returns it. Lazy recompute-on-READ; no eager-on-write path.
- *
- * The snapshot result is byte-identical to the live compute, so this is purely
- * a latency optimisation — correctness is unchanged.
+ * Serves the stored snapshot when nothing says it is old; otherwise calls
+ * computeFresh(), writes the result back (best-effort — a write-back failure
+ * never fails the request) and returns it. Lazy recompute-on-READ; no
+ * eager-on-write path. A copy is old when any of these is true:
+ *   • a source table has a newer row or another row count (`sourceTables`);
+ *   • the version is not the one it was built under: `workerId`'s own, together
+ *     with the one for everybody (bumpAllWorkers). The version sits in the row, not in the key, so a worker keeps one
+ *     row per page however often it is retired;
+ *   • it is past the age limit (`maxAgeMs`; WORKER_PACK_MAX_AGE_MS for a
+ *     worker's own page). This is the net under a write site nobody bumped.
+ * When the version cannot be read, the page is worked out live and no copy is
+ * read or written.
  */
 export async function withWorkerSnapshot<T extends Record<string, unknown>>(
   db: DbLike,
@@ -257,30 +283,44 @@ export async function withWorkerSnapshot<T extends Record<string, unknown>>(
     sourceTables: readonly string[];
     orgId: string;
     cacheKey: string;
+    /** The worker whose own writes retire this copy (worker-pack-version.ts). */
+    workerId?: string;
+    maxAgeMs?: number;
   },
   /** Gets the DB to read with: its reads bypass Hyperdrive's cache. */
   computeFresh: (db: DbLike) => Promise<T>,
 ): Promise<T> {
   const fresh = freshReads(db);
-  const [snap, sig] = await Promise.all([
+  const maxAgeMs = opts.maxAgeMs ?? (opts.workerId ? WORKER_PACK_MAX_AGE_MS : null);
+  const [snap, packVer, sig] = await Promise.all([
     readWorkerSnapshot(fresh, opts.tableName, opts.orgId, opts.cacheKey),
+    getWorkerPackVer(fresh, opts.orgId, opts.workerId),
     getSourceSignature(fresh as never, opts.sourceTables),
   ]);
-  const currentMax = sig.maxUpdatedAt;
-  if (isFresh(snap, currentMax, sig.rowCount) && snap) {
+  if (packVer === null) return computeFresh(fresh);
+
+  // The figures are as old as the moment their reads began.
+  const startedMs = Date.now();
+  const age = snap?.builtAtMs == null ? null : startedMs - snap.builtAtMs;
+  if (
+    snap &&
+    snap.packVer === packVer &&
+    // A copy from the future (a clock that jumped) would never grow old.
+    (maxAgeMs === null || (age !== null && age <= maxAgeMs && age > -60_000)) &&
+    isFresh(snap, sig.maxUpdatedAt, sig.rowCount)
+  ) {
     return snap.data as T;
   }
   const data = await computeFresh(fresh);
   try {
-    await writeWorkerSnapshot(
-      db,
-      opts.tableName,
-      opts.orgId,
-      opts.cacheKey,
+    const builtAt = new Date(startedMs).toISOString();
+    await writeWorkerSnapshot(db, opts.tableName, opts.orgId, opts.cacheKey, {
       data,
-      currentMax ?? new Date().toISOString(),
-      sig.rowCount,
-    );
+      builtFrom: sig.maxUpdatedAt ?? builtAt,
+      builtAt,
+      sourceRows: sig.rowCount,
+      packVer,
+    });
   } catch (e) {
     console.warn(`[${opts.tableName}] write-back failed:`, e);
   }

@@ -185,6 +185,8 @@ for (const t of [
   "password_reset_tokens",
   "user_invites",
   "kpi_survey_tokens",
+  "push_subscriptions", // real workers' phones
+  "mcp_tokens", // AI Connector sign-ins issued on live
 ]) {
   if (!(await tableExists(t))) {
     record(t, 0, "table absent");

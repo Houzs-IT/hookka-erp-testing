@@ -13,17 +13,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-// cached-fetch.ts reads the Vite-injected `__BUILD_ID__` at module load to
-// namespace its cache. Define it (and skip the browser-only localStorage /
-// BroadcastChannel branches, which are already `typeof window` guarded) BEFORE
-// dynamically importing the module.
-globalThis.__BUILD_ID__ = "test-build";
+// No window here: the localStorage / BroadcastChannel branches are guarded.
 const { cachedFetchJson } = await import("../src/lib/cached-fetch.ts");
 
 function res(status, body) {
   return {
     ok: status >= 200 && status < 300,
     status,
+    text: async () => JSON.stringify(body),
     json: async () => body,
   };
 }

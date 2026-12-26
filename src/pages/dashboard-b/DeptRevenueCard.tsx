@@ -8,7 +8,7 @@
 // shows RM 2,000 on each row; balanced output = equal rows.
 // ===========================================================================
 import { CS_COLOURS } from "@/lib/finance-chart-look";
-import { lazy, Suspense, useMemo, useState } from "react";
+import { lazy, memo, Suspense, useMemo, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { formatCurrency } from "@/lib/utils";
 import { dayBucketIndex, looseSetPieces, pickCat, pickSets, type CatSplit, type RevCat, type RevenueSplitResp } from "./revenue-split";
@@ -55,7 +55,7 @@ const DEPT_COLORS = [...CS_COLOURS];
 const rm = (sen: number) => formatCurrency(sen);
 const NONE: CatSplit = { bedframe: 0, sofa: 0, accessory: 0, unclassified: 0, total: 0 };
 
-export function DeptRevenueCard({
+function DeptRevenueCardImpl({
   data,
   loading,
   periodLabel,
@@ -232,3 +232,7 @@ export function DeptRevenueCard({
     </Card>
   );
 }
+
+// Memoised (dashboard memo pass, 2026-12-26): pure render-skip when props are
+// unchanged — no visual or behavioural change.
+export const DeptRevenueCard = memo(DeptRevenueCardImpl);

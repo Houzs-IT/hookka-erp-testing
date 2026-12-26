@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { Bar, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { NOT_OUR_FAULT_CAUSES, defectRates } from "../../api/lib/service-issue-stats";
@@ -21,7 +21,7 @@ type Shipped = { ym: string; category: string; units: number };
 
 const NAME: Record<string, string> = { BEDFRAME: "Bedframe", SOFA: "Sofa", ACCESSORY: "Accessory", UNSPECIFIED: "Not specified (no product on the case)" };
 
-export function DefectRateCard({ cases, shipped, period }: { cases: Case[]; shipped: Shipped[] | undefined; period: Period }) {
+function DefectRateCardImpl({ cases, shipped, period }: { cases: Case[]; shipped: Shipped[] | undefined; period: Period }) {
   const t = useSeriesToggle();
   const today = ymd(new Date());
   const months = useMemo(() => monthsOf(period, today), [period, today]);
@@ -117,3 +117,7 @@ export function DefectRateCard({ cases, shipped, period }: { cases: Case[]; ship
     </Card>
   );
 }
+
+// Memoised (dashboard memo pass, 2026-12-26): pure render-skip when props are
+// unchanged — no visual or behavioural change.
+export const DefectRateCard = memo(DefectRateCardImpl);

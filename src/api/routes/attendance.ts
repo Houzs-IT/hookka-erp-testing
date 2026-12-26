@@ -43,6 +43,7 @@ import { hhmmToMinutes } from "../../lib/attendance-rules";
 import { AUTO_DOCK_SOURCE, ensureDeductionSourceColumn, maybeApplyAutoPunchDock } from "../lib/attendance-deduct";
 import { isPayrollLocked, PAYROLL_LOCKED_ERROR } from "../lib/remove-worker-day";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
+import { bumpWorkers } from "../lib/worker-pack-version";
 
 const app = new Hono<Env>();
 
@@ -367,6 +368,7 @@ async function applyPunchTimes(
   )
     .bind(newIn, newOut, workingMinutes, overtimeMinutes, id, orgId)
     .run();
+  await bumpWorkers(c.var.DB, [row.employeeId]);
   // A released day (clockOut null) has no punch-out any more: the old punch-out selfie and location go with it
   // (owner 2026-12-20: the Out photo was still showing), so the next real punch-out starts clean.
   if (!newOut) {
@@ -406,6 +408,8 @@ async function applyPunchTimes(
       /* "no dock" is the safe fallback */
     }
   }
+  // Again: the hours and the dock above are what My Pay counts.
+  await bumpWorkers(c.var.DB, [row.employeeId]);
   await emitAudit(c, {
     resource: "attendance",
     resourceId: id,
@@ -540,11 +544,15 @@ app.delete("/:id", async (c) => {
   if (denied) return denied;
   const orgId = getOrgId(c);
   const id = c.req.param("id");
+  const gone = await c.var.DB.prepare("SELECT employeeId FROM attendance_records WHERE id = ? AND orgId = ?")
+    .bind(id, orgId)
+    .first<{ employeeId: string }>();
   const res = await c.var.DB.prepare(
     "DELETE FROM attendance_records WHERE id = ? AND orgId = ?",
   )
     .bind(id, orgId)
     .run();
+  await bumpWorkers(c.var.DB, [gone?.employeeId]);
   if ((res.meta?.changes ?? 0) === 0) {
     return c.json({ success: false, error: "Attendance record not found" }, 404);
   }
@@ -647,6 +655,7 @@ app.post("/", async (c) => {
         )
           .bind(time, existing.id)
           .run();
+        await bumpWorkers(c.var.DB, [worker.id]);
         const row = await c.var.DB.prepare(
           "SELECT * FROM attendance_records WHERE id = ?",
         )
@@ -688,6 +697,7 @@ app.post("/", async (c) => {
           time,
         )
         .run();
+      await bumpWorkers(c.var.DB, [worker.id]);
 
       const row = await c.var.DB.prepare(
         "SELECT * FROM attendance_records WHERE id = ?",
@@ -746,6 +756,7 @@ app.post("/", async (c) => {
           existing.id,
         )
         .run();
+      await bumpWorkers(c.var.DB, [worker.id]);
 
       const row = await c.var.DB.prepare(
         "SELECT * FROM attendance_records WHERE id = ?",

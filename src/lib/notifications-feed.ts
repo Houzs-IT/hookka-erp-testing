@@ -79,6 +79,8 @@ export function subscribeNotifications(fn: Listener): () => void {
 }
 
 export function notifyNotificationsChanged(): void {
+  // A request that left before the change must not answer the re-read.
+  inflight = null;
   for (const fn of [...listeners]) {
     try {
       fn();
@@ -95,8 +97,21 @@ export async function loadNotifications(): Promise<Notification[]> {
   return (await tryLoadNotifications()) ?? [];
 }
 
+// The bell and the side menu poll on the same minute mark. The whole list comes
+// back each time, so they share the request that is already on its way.
+let inflight: Promise<Notification[] | null> | null = null;
+
 /** Same, but null on failure — the pop-up must tell "failed" from "empty". */
-export async function tryLoadNotifications(): Promise<Notification[] | null> {
+export function tryLoadNotifications(): Promise<Notification[] | null> {
+  if (inflight) return inflight;
+  const request = readFeed().finally(() => {
+    if (inflight === request) inflight = null;
+  });
+  inflight = request;
+  return request;
+}
+
+async function readFeed(): Promise<Notification[] | null> {
   try {
     const res = await fetch(NOTIFICATIONS_URL);
     if (!res.ok) return null;

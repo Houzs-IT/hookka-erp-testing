@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { useSeriesToggle } from "./use-series-toggle";
 import { DashModal } from "./DashModal";
 import {
@@ -15,6 +15,7 @@ import {
   ResponsiveContainer,
 } from "recharts";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { useRevalidateOnShow } from "./keep-alive";
 import { FrameCard } from "@/components/ui/frame-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatCurrency } from "@/lib/utils";
@@ -35,6 +36,14 @@ import type { OverdueSetsSummary, UpcomingDueSummary } from "@/api/lib/customer-
 // has no rows because it has not happened, which is not the same as a day that
 // recorded nothing.
 const todayYmd = ymd(new Date());
+
+// Hoisted so the memoised CommandCenterSections instances keep one `sections`
+// identity across renders and bail out of re-rendering.
+const SEC_KPIS = ["kpis"] as const;
+const SEC_REVENUE = ["revenue"] as const;
+const SEC_PIPELINE = ["pipeline"] as const;
+const SEC_CUSTOMERS = ["customers"] as const;
+const SEC_TOP_SELLERS = ["topSellers"] as const;
 
 
 
@@ -80,7 +89,7 @@ type Feed = {
   };
 };
 
-export function SalesOrdersView({
+function SalesOrdersViewImpl({
   period,
   onPeriodChange,
 }: {
@@ -89,7 +98,9 @@ export function SalesOrdersView({
   onPeriodChange: (p: Period) => void;
 }) {
   // HK-0212: ask again while the feed answers with its older copy (a DO just dispatched).
-  const { data, loading, error } = useCachedJson<Feed>("/api/dashboard/prototype", 300, { retryStale: true });
+  const { data, loading, error, refresh } = useCachedJson<Feed>("/api/dashboard/prototype", 300, { retryStale: true });
+  // A kept-alive tab shown again with nothing good retries, as a remount did.
+  useRevalidateOnShow(!data || !!error, refresh);
   const [stateFilter, setStateFilter] = useState<string | null>(null);
 
   // `?? []` allocates a fresh array each render, which would make every
@@ -323,7 +334,7 @@ export function SalesOrdersView({
       </div>
 
       {/* The Command Center KPI cards, exactly as on the old Dashboard. */}
-      <CommandCenterSections period={period} sections={["kpis"]} />
+      <CommandCenterSections period={period} sections={SEC_KPIS} />
 
       <CustomerOverdueSetsCard
         summary={data?.sales?.overdueSets}
@@ -344,12 +355,12 @@ export function SalesOrdersView({
       {/* Revenue: the Command Center chart itself (owner 2026-10-17: "换成
           第二张" — the old area chart, Sales Orders · Production · Invoices,
           All / Bedframe / Sofa, idle Sundays out), replacing the bar trend. */}
-      <CommandCenterSections period={period} sections={["revenue"]} />
+      <CommandCenterSections period={period} sections={SEC_REVENUE} />
 
       {/* Attribution and forecast sit side by side, as the design
           prototype pairs them. */}
       <div className="grid gap-3 xl:grid-cols-2 items-start">
-        <CommandCenterSections period={period} sections={["pipeline"]} />
+        <CommandCenterSections period={period} sections={SEC_PIPELINE} />
         <Card>
           <CardHeader className="pb-2">
             <CardTitle>Sales forecast</CardTitle>
@@ -448,13 +459,13 @@ export function SalesOrdersView({
 
       {/* Sales by Customer & Month and Top Sellers: the Command Center cards
           (they replace Sales attribution and the second customer card). */}
-      <CommandCenterSections period={period} sections={["customers"]} />
+      <CommandCenterSections period={period} sections={SEC_CUSTOMERS} />
 
       {/* Fulfillment pipeline and Top SKUs were folded into the Command
           Center Order Pipeline ("by status") and Top Sellers (owner
           2026-10-17). Sales by state stays. */}
       <div className="grid gap-3">
-        {loading ? <FrameCard title="Sales by state &amp; category" /> : <Card className="bg-white border-[#E5E0D8]">
+        {!data && loading ? <FrameCard title="Sales by state &amp; category" /> : <Card className="bg-white border-[#E5E0D8]">
           <CardHeader className="pb-3">
             <CardTitle>Sales by state &amp; category</CardTitle>
             <p className="text-xs" style={{ color: CHART_AXIS }}>
@@ -581,7 +592,7 @@ export function SalesOrdersView({
       </div>
 
       {/* Top Sellers last, 10 each with their share of sales (owner 2026-10-17). */}
-      <CommandCenterSections period={period} sections={["topSellers"]} />
+      <CommandCenterSections period={period} sections={SEC_TOP_SELLERS} />
 
       {saleDrill && (
         <DashModal
@@ -613,3 +624,7 @@ export function SalesOrdersView({
     </div>
   );
 }
+
+// Memoised (dashboard memo pass, 2026-12-26): pure render-skip when props are
+// unchanged — no visual or behavioural change.
+export const SalesOrdersView = memo(SalesOrdersViewImpl);

@@ -41,6 +41,20 @@ test("Complete tapped again with the line down reports no answer and drops the o
   assert.deepEqual(keys(list), [["a", null]]);
 });
 
+test("a refused line gives its place to the row's other sticker; an open or saved one does not", async () => {
+  const list = createScanList(memory(), "w1");
+  const sticker = (label) => ({ ...line("row"), label });
+  list.add(sticker("piece 1"));
+  assert.equal(list.has("row"), true, "waiting for Complete");
+  await list.complete(async (_url, init) => answer(init, false));
+  assert.equal(list.has("row"), false, "refused: the other sticker may come");
+  list.add(sticker("piece 2"));
+  assert.deepEqual(list.lines().map((x) => [x.label, x.answer]), [["piece 2", undefined]]);
+  await list.complete(async (_url, init) => answer(init));
+  assert.equal(list.has("row"), true, "saved");
+  assert.equal(list.has("another row"), false);
+});
+
 test("the list comes back after the app is closed; only completed lines are resent", async () => {
   const store = memory();
   const first = createScanList(store, "w1");
@@ -81,7 +95,7 @@ test("the precache cap holds the HTML's assets and the worker's", async () => {
   const names = (p, n) => Array.from({ length: n }, (_, i) => `/assets/${p}${i}.js`);
   const html = names("h", 60).map((u) => `<script src="${u}"></script>`).join("");
   const added = [];
-  const cache = { add: async (u) => added.push(u) };
+  const cache = { add: async (u) => added.push(u), keys: async () => [] };
   const on = {};
   let done;
   vm.runInNewContext(readFileSync("public/sw.js", "utf8"), {
@@ -100,7 +114,7 @@ test("the precache cap holds the HTML's assets and the worker's", async () => {
   const m = {};
   vm.runInNewContext(readFileSync("public/sw.js", "utf8"), {
     self: { location: { href: "http://x/sw.js" }, addEventListener: (k, f) => (m[k] = f) },
-    caches: { open: async () => ({ add: async (u) => mobile.push(u) }) },
+    caches: { open: async () => ({ add: async (u) => mobile.push(u), keys: async () => [] }) },
     fetch: async (u) => ({ ok: true, text: async () => html, json: async () => names(u === "/m-assets.json" ? "m" : "w", u === "/m-assets.json" ? 400 : 40) }),
     URL,
     setTimeout: () => 0,

@@ -227,6 +227,7 @@ export const ACTION_TITLES: Record<string, Title> = {
   "PUT /api/delivery-orders/:id": "Change DO {who}",
   "POST /api/delivery-orders/:id/resolve-incomplete": "Close the delivery problem on DO {who}",
   "POST /api/delivery-orders/:id/reverse-to-dispatched": "Put delivered DO {who} back to dispatched",
+  "POST /api/delivery-orders/:id/revive": "Bring cancelled DO {who} back as a draft",
   "POST /api/delivery-orders/packing-list-first": "Create DOs and a packing list together",
   "POST /api/delivery-returns": "Create a delivery return",
   "POST /api/delivery-returns/:id/cancel": "Cancel delivery return {who}",

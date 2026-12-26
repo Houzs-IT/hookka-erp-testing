@@ -16,6 +16,7 @@
 // under-recorded gap closes.
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
+import { bumpWorkerPackVerCtx } from "../lib/worker-pack-version";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
 import {
@@ -109,7 +110,7 @@ app.post("/", async (c) => {
   // Worker must exist (guards against a stale id).
   const worker = await c.var.DB.prepare("SELECT id FROM workers WHERE id = ?")
     .bind(workerId)
-    .first<{ id: string }>();
+    .first<{ id: string; workerId: string }>();
   if (!worker) return c.json({ success: false, error: "Worker not found" }, 400);
 
   await ensureDeductionSourceColumn(c.var.DB);
@@ -129,6 +130,7 @@ app.post("/", async (c) => {
       )
       .bind(id, workerId, date, hoursNum, note || null, MANUAL_DOCK_SOURCE),
   ]);
+  await bumpWorkerPackVerCtx(c, [workerId]);
   const row = await c.var.DB.prepare(
     "SELECT id, workerId, date, hours, note, source FROM payroll_hour_deductions WHERE id = ?",
   )
@@ -178,6 +180,7 @@ app.post("/auto-from-punch", async (c) => {
     clockIn,
     clockOut,
   });
+  await bumpWorkerPackVerCtx(c, [workerId]);
   return c.json({ success: true, data: result });
 });
 
@@ -374,6 +377,7 @@ app.post("/settle-period", async (c) => {
       }
       if (r.reason === "period-locked") periodLockedHit = true;
     }
+    await bumpWorkerPackVerCtx(c, [workerId]);
     // A finalised month short-circuits everything — stop scanning once we know.
     if (periodLockedHit) break;
   }
@@ -400,14 +404,15 @@ app.delete("/:id", async (c) => {
   if (denied) return denied;
   const id = c.req.param("id");
   const existing = await c.var.DB.prepare(
-    "SELECT id FROM payroll_hour_deductions WHERE id = ?",
+    "SELECT id, workerId FROM payroll_hour_deductions WHERE id = ?",
   )
     .bind(id)
-    .first<{ id: string }>();
+    .first<{ id: string; workerId: string }>();
   if (!existing) return c.json({ success: false, error: "Not found" }, 404);
   await c.var.DB.prepare("DELETE FROM payroll_hour_deductions WHERE id = ?")
     .bind(id)
     .run();
+  await bumpWorkerPackVerCtx(c, [existing.workerId]);
   return c.json({ success: true, data: { id } });
 });
 

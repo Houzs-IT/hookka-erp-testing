@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { Bar, CartesianGrid, Cell, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { dropIdleSundays } from "@/lib/idle-sundays";
@@ -23,7 +23,7 @@ const NAMES: Record<string, string> = { WAREHOUSING: "Warehousing", R_AND_D: "R&
 const label = (c: string) => NAMES[c] ?? deptName(c);
 const h1 = (min: number) => `${(min / 60).toLocaleString("en-MY", { maximumFractionDigits: 1 })} h`;
 
-export function NonProdHoursCard({ days, winDates, winLabel, workerById, entries }: {
+function NonProdHoursCardImpl({ days, winDates, winLabel, workerById, entries }: {
   days: Day[];
   winDates: Set<string>;
   winLabel: string;
@@ -211,3 +211,7 @@ export function NonProdHoursCard({ days, winDates, winLabel, workerById, entries
     </Card>
   );
 }
+
+// Memoised (dashboard memo pass, 2026-12-26): pure render-skip when props are
+// unchanged — no visual or behavioural change.
+export const NonProdHoursCard = memo(NonProdHoursCardImpl);

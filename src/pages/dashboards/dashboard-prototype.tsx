@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { cachedFetchJson, invalidateCachePrefix, useCachedJson } from "@/lib/cached-fetch";
+import { KeepAlive } from "./KeepAlive";
+import { useVisitedTabs } from "./keep-alive";
 import { useInterval } from "@/lib/scheduler";
 import { PeriodPicker } from "./dashboard-shared";
 import { resolvePeriod, opensOnToday, ymd, quarterOfPeriod, widgetPeriod, type Period, type OpsSub, type ServiceSub } from "./dashboard-shared-lib";
@@ -86,6 +88,12 @@ export default function DashboardPrototypePage() {
   const blocked = !visibleTabs.some((t) => t.key === tab);
   /** The tab whose content renders: never a tab this role may not see. */
   const view: TabKey | null = blocked ? null : tab;
+  // DASH-HOP-1: tabs the user has opened this visit stay mounted (hidden +
+  // frozen, see ./keep-alive) so a revisit paints instantly instead of
+  // remounting through skeletons.
+  const visited = useVisitedTabs(view);
+  const shows = (k: TabKey) =>
+    view === k || (visited.has(k) && visibleTabs.some((t) => t.key === k));
   // Employees is one page in the merged dashboard (owner 2026-10-17: "no
   // flipping to another page"), so it shows no sub-tab strip.
   const subTabs = blocked || tab === "people" ? undefined : TAB_SUBS[tab];
@@ -163,18 +171,22 @@ export default function DashboardPrototypePage() {
 
   // A "Today's problems" tile opens its tab and scrolls to the list behind the
   // number (owner 2026-10-17: "我在上面点一下的时候，它就会跳下来"). The list
-  // renders once that tab's data is in, so poll briefly for it.
-  const openProblem = (t: string, s?: string, anchor?: string) => {
+  // renders once that tab's data is in, so poll briefly for it. With kept-alive
+  // tabs the anchor may already EXIST in a still-hidden view (display:none has
+  // no box, so scrollIntoView would silently do nothing) — keep polling until
+  // it is actually visible (offsetParent is null while hidden), then scroll.
+  const openProblem = useCallback((t: string, s?: string, anchor?: string) => {
     setTab(t as TabKey, s);
     if (!anchor) return;
     let tries = 0;
     const go = () => {
       const el = document.getElementById(anchor);
-      if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+      if (el && el.offsetParent !== null) el.scrollIntoView({ behavior: "smooth", block: "start" });
       else if (tries++ < 30) window.setTimeout(go, 100);
     };
     window.setTimeout(go, 50);
-  };
+  }, [setTab]);
+  const visibleTabKeys = useMemo(() => visibleTabs.map((t) => t.key), [visibleTabs]);
 
   // Publishes the sticky header's live height as --dash-sticky-top so a tab's
   // own sticky bar (Employees filter) docks right under it at any width.
@@ -249,7 +261,7 @@ export default function DashboardPrototypePage() {
           Hidden on a phone under Floor Live (owner 2026-11-10: the tiles left
           the floor cards too little room); desktop keeps it. */}
       <div className={tab === "operations" && sub === "floor" ? "max-md:hidden" : undefined}>
-        <ProblemsStrip visibleTabs={visibleTabs.map((t) => t.key)} onOpen={openProblem} />
+        <ProblemsStrip visibleTabs={visibleTabKeys} onOpen={openProblem} />
       </div>
 
       {blocked && (
@@ -257,13 +269,33 @@ export default function DashboardPrototypePage() {
           <CardContent className="py-12 text-center text-sm text-[#6B7280]">Under maintenance</CardContent>
         </Card>
       )}
-      {view === "sales" && (
-        <SalesOrdersView period={effectivePeriod} months={months} onPeriodChange={setPeriod} />
+      {/* Visited views stay mounted, hidden with display:none and frozen
+          (./keep-alive) — a revisited tab paints its last state instantly. */}
+      {shows("sales") && (
+        <KeepAlive active={view === "sales"}>
+          <SalesOrdersView period={effectivePeriod} months={months} onPeriodChange={setPeriod} />
+        </KeepAlive>
       )}
-      {view === "operations" && <OperationsView period={effectivePeriod} sub={sub as OpsSub} onPeriodChange={setPeriod} />}
-      {view === "people" && <EmployeesDashboard period={effectivePeriod} />}
-      {view === "service" && <ServiceView period={effectivePeriod} sub={sub as ServiceSub} onPeriodChange={setPeriod} />}
-      {view === "ocr" && <OcrView period={effectivePeriod} />}
+      {shows("operations") && (
+        <KeepAlive active={view === "operations"}>
+          <OperationsView period={effectivePeriod} sub={sub as OpsSub} onPeriodChange={setPeriod} />
+        </KeepAlive>
+      )}
+      {shows("people") && (
+        <KeepAlive active={view === "people"}>
+          <EmployeesDashboard period={effectivePeriod} />
+        </KeepAlive>
+      )}
+      {shows("service") && (
+        <KeepAlive active={view === "service"}>
+          <ServiceView period={effectivePeriod} sub={sub as ServiceSub} onPeriodChange={setPeriod} />
+        </KeepAlive>
+      )}
+      {shows("ocr") && (
+        <KeepAlive active={view === "ocr"}>
+          <OcrView period={effectivePeriod} />
+        </KeepAlive>
+      )}
     </div>
   );
 }

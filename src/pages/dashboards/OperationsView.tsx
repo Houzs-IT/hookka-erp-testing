@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { useRevalidateOnShow } from "./keep-alive";
 import { FrameCard } from "@/components/ui/frame-card";
 import { Card, CardContent } from "@/components/ui/card";
 import { fmtN, dayLabel, periodLabel, type Period, type OpsSub } from "./dashboard-shared-lib";
@@ -56,11 +57,20 @@ type Feed = {
   employee?: EmployeeSlice;
 };
 
+// Hoisted so these props keep one identity across renders — the memoised
+// CommandCenterSections / list cards bail out instead of re-rendering.
+const EMPTY: never[] = [];
+const SEC_DAILY_DEPTREV = ["dailyReport", "deptRevenue"] as const;
+const SEC_DEPT_BACKLOG = ["deptBacklog"] as const;
+const SEC_PLANT_LOAD = ["plantLoad"] as const;
+const SEC_FABRIC = ["fabric"] as const;
 
-export function OperationsView({
+function OperationsViewImpl({
   period, sub, onPeriodChange,
 }: { period: Period; sub: OpsSub; onPeriodChange: (p: Period) => void }) {
-  const { data, loading, error } = useCachedJson<Feed>("/api/dashboard/prototype", 300, { retryStale: true });
+  const { data, loading, error, refresh } = useCachedJson<Feed>("/api/dashboard/prototype", 300, { retryStale: true });
+  // A kept-alive tab shown again with nothing good retries, as a remount did.
+  useRevalidateOnShow(!data || !!error, refresh);
 
   const production = data?.production;
   const inventory = data?.inventory;
@@ -111,24 +121,24 @@ export function OperationsView({
                 Plant Load beside it instead of stretched across the page.
                 The overdue / due-soon counts live in "Today's problems" up
                 top; its tiles scroll down to these two lists. */}
-            <CommandCenterSections period={period} sections={["dailyReport", "deptRevenue"]} onPeriodChange={onPeriodChange} />
+            <CommandCenterSections period={period} sections={SEC_DAILY_DEPTREV} onPeriodChange={onPeriodChange} />
             <DailyProductionRevenueCard period={period} onPeriodChange={onPeriodChange} />
             {/* Stretch both to the taller one (owner 2026-10-17: the backlog
                 card left a gap under it beside Plant Load). */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
               <div className="lg:col-span-2 min-w-0 [&>div]:h-full [&>div>div]:h-full [&>div>div>div]:h-full [&_[data-slot=card]]:h-full">
-                <CommandCenterSections period={period} sections={["deptBacklog"]} />
+                <CommandCenterSections period={period} sections={SEC_DEPT_BACKLOG} />
               </div>
               <div className="min-w-0">
-                <CommandCenterSections period={period} sections={["plantLoad"]} />
+                <CommandCenterSections period={period} sections={SEC_PLANT_LOAD} />
               </div>
             </div>
 
             <div id="ops-overdue" className="scroll-mt-48">
-              {loading ? <FrameCard title="Overdue production orders" /> : <OverdueOrdersList orders={production?.orders ?? []} />}
+              {!data && loading ? <FrameCard title="Overdue production orders" /> : <OverdueOrdersList orders={production?.orders ?? EMPTY} />}
             </div>
             <div id="ops-due-soon" className="scroll-mt-48">
-              {loading ? <FrameCard title="Due within 3 Days — Early Warning Worklist" /> : <DueSoonWorklist orders={production?.dueSoon3Days ?? []} />}
+              {!data && loading ? <FrameCard title="Due within 3 Days — Early Warning Worklist" /> : <DueSoonWorklist orders={production?.dueSoon3Days ?? EMPTY} />}
             </div>
 
         </>
@@ -143,11 +153,11 @@ export function OperationsView({
 
       {sub === "production" && (
         <>
-          {loading ? <FrameCard title="Costing vs production revenue" /> : <CostingPanel period={period} costByDay={production?.productionCost?.byDay ?? []} onPeriodChange={onPeriodChange} />}
+          {!data && loading ? <FrameCard title="Costing vs production revenue" /> : <CostingPanel period={period} costByDay={production?.productionCost?.byDay ?? EMPTY} onPeriodChange={onPeriodChange} />}
           <ProductionDailyPanels period={period} sub="plan" onPeriodChange={onPeriodChange} />
           <PurchasingPanel period={period} />
-          <CommandCenterSections period={period} sections={["fabric"]} />
-          {loading ? <FrameCard title="Material shortage" rows={1} /> : <button
+          <CommandCenterSections period={period} sections={SEC_FABRIC} />
+          {!data && loading ? <FrameCard title="Material shortage" rows={1} /> : <button
             id="ops-shortage"
             type="button"
             onClick={() => setShortOpen(true)}
@@ -188,3 +198,7 @@ export function OperationsView({
     </div>
   );
 }
+
+// Memoised (dashboard memo pass, 2026-12-26): pure render-skip when props are
+// unchanged — no visual or behavioural change.
+export const OperationsView = memo(OperationsViewImpl);

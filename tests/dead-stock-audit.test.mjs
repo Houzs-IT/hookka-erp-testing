@@ -302,6 +302,17 @@ t("a finished product without Upholstery tallies between Inventory and Stock Tak
   assert.deepEqual([await inv(), await take()], [2, 2], "the ordered one is still in the building");
 });
 
+// 11 --------------------------------------------------------------------------
+t("a finished sofa without a seat size can be counted up and down", async (db, call) => {
+  ok(await save(call, [{ ...SOFA, seatSize: "DEFAULT", qty: 1 }]), 201);
+  const onShelf = async () => (await shelf(call, "FG")).find((r) => r.code.startsWith("5531-1A(LHF)")) ?? { systemQty: 0 };
+  const row = await onShelf();
+  ok(await count(call, "FG", [{ id: row.id, counted: 3, systemQty: 1 }]));
+  assert.equal((await onShelf()).systemQty, 3);
+  ok(await count(call, "FG", [{ id: row.id, counted: 1, systemQty: 3 }]));
+  assert.equal((await onShelf()).systemQty, 1);
+});
+
 // 12 --------------------------------------------------------------------------
 t("setting the status to CONFIRMED matches finished dead stock like Confirm does", async (db, call) => {
   await save(call, [BED]);

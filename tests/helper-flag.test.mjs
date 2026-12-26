@@ -96,6 +96,5 @@ test("ticking / unticking Helper drops the saved dashboard feed and the worker p
   assert.match(w, /if \(wasHelper !== isHelperNow\) \{/);
   const dropped = w.slice(w.indexOf("if (wasHelper !== isHelperNow) {")).slice(0, 900);
   assert.match(dropped, /DELETE FROM dashboard_feed_snapshot WHERE org_id = \?/);
-  assert.match(dropped, /DELETE FROM worker_history_snapshot/);
-  assert.match(dropped, /DELETE FROM worker_payslips_snapshot/);
+  assert.match(w, /if \(wasHelper !== isHelperNow \|\| merged\.name !== existing\.name\) await bumpAllWorkers\(c\.var\.DB\);/);
 });

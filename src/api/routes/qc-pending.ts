@@ -89,6 +89,7 @@ import {
 } from "../lib/qc-rm-families";
 import { mytYymm } from "../../lib/doc-number";
 import { QC_READ } from "../lib/read-gates";
+import { bumpWorkers, workersOnCards } from "../lib/worker-pack-version";
 
 const app = new Hono<Env>();
 
@@ -2324,7 +2325,10 @@ export async function completeInspection(
 
   // 4. WIP-stage + JOB_CARD subject + FAIL → reset the Job Card.
   let jcResetParentPoId: string | null = null;
+  // Read before the reset takes them off the card: their minutes go too.
+  let jcResetPeople: string[] = [];
   if (overallFail && existing.stage === "WIP" && subjectType === "JOB_CARD") {
+    jcResetPeople = await workersOnCards(db, [subjectId]);
     stmts.push(
       db
         .prepare(
@@ -2381,6 +2385,7 @@ export async function completeInspection(
   }
 
   await db.batch(stmts);
+  await bumpWorkers(db, jcResetPeople);
 
   // After the batch commits, recompute the parent PO's status/progress
   // off the fresh JC view. Defensive — a recompute miss must not void

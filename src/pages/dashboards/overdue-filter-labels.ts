@@ -1,5 +1,6 @@
-// Shared filter labels for the overdue / upcoming dashboard cards — their own
-// file so the component files only export components (react-refresh rule).
+// Labels for the shared overdue / upcoming production + category filter chips
+// (CustomerOverdueSetsCard + UpcomingDueOrdersCard). In their own file so the
+// card modules export only components (react-refresh/only-export-components).
 import type { CategoryFilter, ProductionFilter } from "@/api/lib/customer-overdue-sets";
 
 export const PRODUCTION_FILTER_LABEL: Record<ProductionFilter, string> = {

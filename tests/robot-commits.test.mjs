@@ -37,7 +37,11 @@ test("a hash with a dash in it does not change the name of the chunk", () => {
 });
 
 test("bundle sizes: nothing to compare is no failure, growth over 5% is", () => {
-  const s = sandbox("scripts/check-bundle-size.mjs", { "dist/assets/page-AAAAAAAA.js": "x".repeat(1000) });
+  const s = sandbox("scripts/check-bundle-size.mjs", {
+    "dist/index.html": '<script type="module" crossorigin src="/assets/index-AAAAAAAA.js"></script>',
+    "dist/assets/index-AAAAAAAA.js": 'import("./page-AAAAAAAA.js")',
+    "dist/assets/page-AAAAAAAA.js": "x".repeat(1000),
+  });
   try {
     const first = s.run();
     assert.equal(first.status, 0, first.stderr);
