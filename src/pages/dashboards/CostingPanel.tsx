@@ -81,7 +81,11 @@ export function CostingPanel({ period, costByDay, onPeriodChange }: { period: Pe
   const prodRev = useProductionRevenue(months);
   const revByDay = prodRev?.byDay ?? null;
   const { byWorkerDay, months: labourMonths, ready: labourReady } = useLabourCost(from, to, canLabour);
-  const { data: piResp } = useCachedJson<{ data?: Pi[] }>("/api/purchase-invoices");
+  // Slim projection — this panel only sums amountSen per invoice day for the
+  // "Purchases" reference line, so the full invoice list (remarks, FX, GRN
+  // refs…) is dead weight on every dashboard open. Same URL as the
+  // Purchasing panel so the two share ONE cached request per view.
+  const { data: piResp } = useCachedJson<{ data?: Pi[] }>("/api/purchase-invoices?slim=1");
   // P&L raw materials by month: this financial year, and the one before when
   // the 3-month window reaches back into it.
   const { data: csNow } = useCachedJson<CostStructure>("/api/accounting/cost-structure");
