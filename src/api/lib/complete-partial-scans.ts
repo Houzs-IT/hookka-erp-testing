@@ -26,6 +26,7 @@ type PartialRow = {
   productionOrderId: string;
   poNo: string | null;
   poStatus: string | null;
+  /** Lives on the SALES order (attachCustomerSO merges it into PO payloads) — production_orders has no such column. */
   holdReason: string | null;
   firstScanAt: string | null;
   firstScanBy: string | null;
@@ -44,7 +45,7 @@ export async function listPartialScans(db: D1Database): Promise<PartialRow[]> {
     .prepare(
       `SELECT jc.id AS jobCardId, jc.departmentCode, jc.wipLabel, jc.status,
               jc.productionOrderId, jc.sequence,
-              po.poNo, po.status AS poStatus, po.holdReason,
+              po.poNo, po.status AS poStatus, so.hold_reason,
               (SELECT MIN(pp.completedAt) FROM piece_pics pp
                 WHERE pp.jobCardId = jc.id AND pp.pic1Id IS NOT NULL AND pp.pic1Id <> '') AS first_scan_at,
               (SELECT pp2.pic1Name FROM piece_pics pp2
@@ -52,6 +53,7 @@ export async function listPartialScans(db: D1Database): Promise<PartialRow[]> {
                 ORDER BY pp2.completedAt ASC LIMIT 1) AS first_scan_by
          FROM job_cards jc
          JOIN production_orders po ON po.id = jc.productionOrderId
+         LEFT JOIN sales_orders so ON so.id = po.salesOrderId
         WHERE jc.status NOT IN ('COMPLETED','TRANSFERRED','CANCELLED')
           AND EXISTS (SELECT 1 FROM piece_pics pp
                        WHERE pp.jobCardId = jc.id AND pp.pic1Id IS NOT NULL AND pp.pic1Id <> '')
