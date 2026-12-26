@@ -44,7 +44,7 @@ async function world({ workers = [worker()], pin, mustReset = 0 } = {}) {
       ...db.DB,
       prepare(sql) {
         const st = db.DB.prepare(sql);
-        if (!/SELECT \* FROM worker_pins/.test(sql)) return st;
+        if (db.postgres || !/SELECT \* FROM worker_pins/.test(sql)) return st;
         const wrap = {
           bind: (...a) => (st.bind(...a), wrap),
           first: async () => {

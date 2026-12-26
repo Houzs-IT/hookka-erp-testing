@@ -48,7 +48,7 @@ function filled(sql, args) {
 }
 function statements(text) {
   const out = [""];
-  for (const [i, s] of text.replace(/^\s*--.*$/gm, "").split(/('(?:[^']|'')*')/).entries()) {
+  for (const [i, s] of text.replace(/(^|\s)--(\s.*)?$/gm, "").split(/('(?:[^']|'')*')/).entries()) {
     if (i % 2) { out[out.length - 1] += s; continue; }
     const [first, ...rest] = s.split(";");
     out[out.length - 1] += first;
@@ -70,6 +70,7 @@ function topLevel(list) {
 
 function rawOf(database) {
   const columns = new Map(); // the live table's columns, asked once
+  const dropped = new Set(); // kept aside: a factory drops a table only to make it again
   const declared = new Map(); // a factory's spelling and order of the columns
   const has = (table) => {
     if (!columns.has(table)) {
@@ -81,6 +82,7 @@ function rawOf(database) {
     const [, table, body] = /^CREATE TABLE (?:IF NOT EXISTS )?"?(\w+)"?\s*\(([\s\S]*)\)\s*$/i.exec(sql) ?? [];
     if (!table) throw new Error(`not understood: ${sql.slice(0, 200)}`);
     declared.set(table.toLowerCase(), topLevel(body).map((d) => /^"?(\w+)"?/.exec(d)[1]).filter((c) => !/^(PRIMARY|UNIQUE|FOREIGN|CHECK|CONSTRAINT)$/i.test(c)));
+    if (dropped.delete(table.toLowerCase())) runSync(database, `ALTER TABLE hk_was_${table} RENAME TO ${table}`);
     if (has(table.toLowerCase()).size > 0) return;
     columns.delete(table.toLowerCase());
     runSync(database, translateSql(sql).replace(/INTEGER PRIMARY KEY AUTOINCREMENT/gi, "BIGSERIAL PRIMARY KEY").replace(/\bREAL\b/g, "DOUBLE PRECISION"));
@@ -93,8 +95,16 @@ function rawOf(database) {
   };
   const ddl = (sql) => {
     let m;
-    if (/^CREATE TABLE/i.test(sql)) make(sql);
-    else if ((m = /^DROP TABLE (?:IF EXISTS )?"?(\w+)"?$/i.exec(sql))) { if (has(m[1]).size) runSync(database, `DELETE FROM ${m[1]}`); }
+    if ((m = /^CREATE TABLE (\w+) AS\b/i.exec(sql))) { if (has(m[1].toLowerCase()).size === 0) runSync(database, translateSql(sql)); columns.delete(m[1].toLowerCase()); }
+    else if (/^CREATE TABLE/i.test(sql)) make(sql);
+    else if ((m = /^DROP TABLE (?:IF EXISTS )?"?(\w+)"?$/i.exec(sql))) {
+      const table = m[1].toLowerCase();
+      if (has(table).size === 0) return true;
+      runSync(database, `DELETE FROM ${table}`);
+      runSync(database, `ALTER TABLE ${table} RENAME TO hk_was_${table}`);
+      dropped.add(table);
+      columns.delete(table);
+    }
     else if ((m = /^ALTER TABLE "?(\w+)"? ADD COLUMN (?:IF NOT EXISTS )?"?(\w+)"?([\s\S]*)$/i.exec(sql))) add(m[1].toLowerCase(), m[2], m[3]);
     else if ((m = /^CREATE (UNIQUE )?INDEX (?:IF NOT EXISTS )?([\s\S]*)$/i.exec(sql))) runSync(database, translateSql(`CREATE ${m[1] ?? ""}INDEX IF NOT EXISTS ${m[2]}`));
     else return false;
@@ -102,7 +112,11 @@ function rawOf(database) {
   };
   const query = (sql, args = []) => {
     let text = sql
-      .replace(/pragma_table_info\('(\w+)'\)/g, "(SELECT column_name AS name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = '$1') AS pragma_columns");
+      .replace(/pragma_table_info\('(\w+)'\)/g, "(SELECT column_name AS name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = '$1') AS pragma_columns")
+      .replace(/^\s*PRAGMA table_info\((\w+)\)\s*$/i, "SELECT column_name AS name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = '$1' ORDER BY ordinal_position")
+      .replace(/\bsqlite_master\b/g, "(SELECT tablename AS name, 'table' AS type FROM pg_tables WHERE schemaname = 'public') AS sqlite_master")
+      // A test's own look at a flag; some of them are true booleans on Postgres.
+      .replace(/\b(is_stock)\s*=\s*([01])\b/gi, "CAST($1 AS INTEGER) = $2");
     const insert = /^\s*INSERT (?:OR IGNORE )?INTO "?(\w+)"?\s+VALUES/i.exec(text);
     if (insert && declared.has(insert[1].toLowerCase())) {
       text = text.replace(/\s+VALUES/i, ` (${declared.get(insert[1].toLowerCase()).join(", ")}) VALUES`);

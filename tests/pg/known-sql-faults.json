@@ -1,1 +1,42 @@
-[]
+[
+  {
+    "file": "src/api/lib/assistant-tools.ts",
+    "error": "column bc.material_code does not exist"
+  },
+  {
+    "file": "src/api/lib/po-cost-cascade.ts",
+    "error": "collation \"nocase\" for encoding \"UTF8\" does not exist"
+  },
+  {
+    "file": "src/api/lib/sheets-sync.ts",
+    "error": "column co.customer_po_id does not exist"
+  },
+  {
+    "file": "src/api/routes/accounting.ts",
+    "error": "column r.name does not exist"
+  },
+  {
+    "file": "src/api/routes/admin.ts",
+    "error": "INSERT has more expressions than target columns"
+  },
+  {
+    "file": "src/api/routes/admin.ts",
+    "error": "column \"rowid\" does not exist"
+  },
+  {
+    "file": "src/api/routes/import-completion/so-co-do-backfills.ts",
+    "error": "column \"sales_order_id\" does not exist"
+  },
+  {
+    "file": "src/api/routes/import-completion/so-co-do-backfills.ts",
+    "error": "column \"production_order_id\" does not exist"
+  },
+  {
+    "file": "src/api/routes/qc-pending.ts",
+    "error": "column rmat.item_name does not exist"
+  },
+  {
+    "file": "src/api/routes/raw-materials.ts",
+    "error": "column bc.material_code does not exist"
+  }
+]

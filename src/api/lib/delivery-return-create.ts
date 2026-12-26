@@ -141,7 +141,9 @@ export async function loadDoItemsForReturn(
       `SELECT id AS "doItemId", productionOrderId AS "productionOrderId", poNo AS "poNo",
               productCode AS "productCode", productName AS "productName",
               sizeLabel AS "sizeLabel", fabricCode AS "fabricCode",
-              specialOrder AS "specialOrder", salesOrderNo AS "salesOrderNo",
+              (SELECT po.specialOrder FROM production_orders po
+                WHERE po.id = delivery_order_items.productionOrderId) AS "specialOrder",
+              salesOrderNo AS "salesOrderNo",
               quantity AS "quantity"
          FROM delivery_order_items WHERE deliveryOrderId = ?`,
     )

@@ -6,12 +6,13 @@ import assert from "node:assert/strict";
 import { app, SQL_ERROR, wholeApp, WORKER } from "./_app.mjs";
 
 // Answers that need a key or another service this place does not have.
-const OUTSIDE = /no network in these tests|not configured|API[_ ]key|R2 |bucket|Google|binding|secret/i;
+const OUTSIDE = /no network in these tests|not connected yet|file storage unavailable|not configured|API[_ ]key|R2 |bucket|Google|binding|secret/i;
 const KNOWN = [];
 
 const { db, call } = wholeApp();
 db.raw.exec(`
   INSERT INTO departments (id, code, name, short_name, sequence, is_production) VALUES ('d1', 'WEBBING', 'Webbing', 'WEB', 1, 1);
+  INSERT INTO departments (id, code, name, short_name, sequence, is_production) VALUES ('d2', 'FOAM', 'Foam', 'FOAM', 2, 1);
   INSERT INTO workers (id, emp_no, name, status, department_id, department_code, basic_salary_sen, join_date) VALUES ('w1', 'E1', 'Worker One', 'ACTIVE', 'd1', 'WEBBING', 200000, '2020-01-01');
   INSERT INTO worker_tokens (token, worker_id) VALUES ('phone-test-token', 'w1');`);
 

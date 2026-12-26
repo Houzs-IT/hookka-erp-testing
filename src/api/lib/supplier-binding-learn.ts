@@ -126,7 +126,7 @@ export async function learnSupplierBindings(
       // onto every future document that carried it.
       const known = await db
         .prepare(
-          "SELECT item_code FROM raw_materials WHERE UPPER(REPLACE(REPLACE(item_code,' ',''),'-','')) = UPPER(REPLACE(REPLACE(?,' ',''),'-','')) AND is_active LIMIT 1",
+          "SELECT item_code FROM raw_materials WHERE UPPER(REPLACE(REPLACE(item_code,' ',''),'-','')) = UPPER(REPLACE(REPLACE(?,' ',''),'-','')) AND is_active = 1 LIMIT 1",
         )
         .bind(code)
         .first<{ item_code?: string }>();

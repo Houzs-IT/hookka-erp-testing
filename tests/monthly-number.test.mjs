@@ -71,7 +71,7 @@ test("service cases continue from the highest of SC and the older CASE prefix", 
   assert.equal(await nextCaseNo(DB, now), `SC-${ym}-013`, "a deleted case does not move the run back");
 });
 
-test("the number is read inside a transaction, which the connection cache never answers", needsSqlite, async () => {
+test("the number is read inside a transaction, which the connection cache never answers", { ...needsSqlite, ...(process.env.PG_TEST_URL && { skip: "reads the SQLite statement" }) }, async () => {
   const { DB } = sqliteD1("CREATE TABLE sales_orders (companySOId TEXT)");
   const batched = [];
   const spy = { ...DB, batch: (list) => { batched.push(...list.map((s) => s.sql)); return DB.batch(list); } };

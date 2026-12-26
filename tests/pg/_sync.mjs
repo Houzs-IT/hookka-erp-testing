@@ -18,7 +18,10 @@ function ask(message) {
   const { flag, port1 } = started();
   Atomics.store(flag, 0, 0);
   port1.postMessage(message);
-  if (Atomics.wait(flag, 0, 0, 60_000) === "timed-out") throw new Error(`no answer from Postgres: ${message.text?.slice(0, 200)}`);
+  // The wake-up of the answer before can still arrive here: only the flag counts.
+  while (Atomics.load(flag, 0) === 0) {
+    if (Atomics.wait(flag, 0, 0, 60_000) === "timed-out") throw new Error(`no answer from Postgres: ${message.text?.slice(0, 200)}`);
+  }
   const out = receiveMessageOnPort(port1).message;
   if (out.failed) throw Object.assign(new Error(`${out.error}${out.detail ? ` (${out.detail})` : ""} :: ${message.text.replace(/\s+/g, " ").slice(0, 300)}`), { code: out.code });
   return out;

@@ -74,21 +74,31 @@ const columns = async () => {
   }
   return out;
 };
-const guess = (table, c) =>
-  LIVE_BOOLEANS[table]?.includes(c) ? "BOOLEAN"
+const guess = (table, c, all) =>
+  // An archive holds the rows of its table (lib/archive-union.ts copies the types too).
+  (/_archive$/.test(table) && all.get(table.replace(/_archive$/, ""))?.get(c)) ? all.get(table.replace(/_archive$/, "")).get(c)
+  : c === "source_rows" ? "BIGINT"
+  : LIVE_BOOLEANS[table]?.includes(c) ? "BOOLEAN"
   : /_json$|^(payload|snapshot)$/.test(c) ? "TEXT"
   : /_sen$|_qty$|_count$|^(qty|quantity|seq|sort_order|version|line_no|minutes)$/.test(c) ? "INTEGER"
   : /_(at|time)$/.test(c) ? "TIMESTAMPTZ"
   : "TEXT";
+// Where the app writes every day what the migrations would refuse: the live tables
+// must differ from them, tests/db-schema.json only holds names.
+for (const s of [
+  "ALTER TABLE job_cards DROP CONSTRAINT IF EXISTS job_cards_status_check", // cancelling writes CANCELLED
+  "ALTER TABLE worker_tokens ALTER COLUMN issued_at TYPE BIGINT", // a sign-in writes milliseconds
+]) await sql.unsafe(s);
 const have = await columns();
 const guessed = [];
 for (const [table, live] of Object.entries(LIVE)) {
   const mine = have.get(table);
   const missing = live.filter((c) => !mine?.has(c));
+  if (/_archive$/.test(table)) for (const c of have.get(table.replace(/_archive$/, ""))?.keys() ?? []) if (!mine?.has(c) && !missing.includes(c)) missing.push(c);
   if (!missing.length) continue;
-  guessed.push(`${mine ? "" : "(whole table) "}${table}: ${missing.map((c) => `${c} ${guess(table, c)}`).join(", ")}`);
-  if (!mine) await sql.unsafe(`CREATE TABLE "${table}" (${missing.map((c) => `"${c}" ${guess(table, c)}${c === "id" ? " PRIMARY KEY" : ""}`).join(", ")})`);
-  else for (const c of missing) await sql.unsafe(`ALTER TABLE "${table}" ADD COLUMN "${c}" ${guess(table, c)}`);
+  guessed.push(`${mine ? "" : "(whole table) "}${table}: ${missing.map((c) => `${c} ${guess(table, c, have)}`).join(", ")}`);
+  if (!mine) await sql.unsafe(`CREATE TABLE "${table}" (${missing.map((c) => `"${c}" ${guess(table, c, have)}${c === "id" ? " PRIMARY KEY" : ""}`).join(", ")}${live.includes("cache_key") ? ", PRIMARY KEY (org_id, cache_key)" : ""})`);
+  else for (const c of missing) await sql.unsafe(`ALTER TABLE "${table}" ADD COLUMN "${c}" ${guess(table, c, have)}`);
 }
 console.log(`\nin the live database but made by no migration and no statement of the app: ${guessed.length} tables`);
 for (const g of guessed) console.log(`  ${g}`);
@@ -131,10 +141,19 @@ const required = await sql`
     JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND a.attnotnull AND NOT a.attisdropped
     JOIN pg_type y ON y.oid = a.atttypid
    WHERE c.relkind = 'r'`;
+// A column with a list of allowed words gets the first of them.
+const allowed = new Map();
+for (const r of await sql`
+  SELECT k.conrelid::regclass::text AS t, a.attname AS c, pg_get_constraintdef(k.oid) AS d FROM pg_constraint k
+    JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = k.conkey[1]
+   WHERE k.contype = 'c' AND cardinality(k.conkey) = 1`) {
+  const word = /= (?:ANY|'|\()/.test(r.d) && !/<>/.test(r.d) && /'([^']*)'/.exec(r.d);
+  if (word) allowed.set(`${r.t}.${r.c}`, word[1]);
+}
 const fills = new Map();
 for (const r of required) {
-  const value = r.n === "json" || r.n === "jsonb" ? {} : r.n === "uuid" ? "@new"
-    : r.k === "N" ? 0 : r.k === "B" ? false : r.k === "D" ? "2026-01-01" : r.k === "S" ? (r.u ? "@new" : "") : null;
+  const value = allowed.get(`${r.t}.${r.c}`) ?? (r.n === "json" || r.n === "jsonb" ? {} : r.n === "uuid" ? "@new"
+    : r.k === "N" ? 0 : r.k === "B" ? false : r.k === "D" ? "2026-01-01" : r.k === "S" ? (r.u ? "@new" : "") : null);
   if (value === null) continue;
   if (!fills.has(r.t)) fills.set(r.t, {});
   fills.get(r.t)[r.c] = value;
