@@ -12,9 +12,8 @@ import { M } from "../theme";
 export default function EmployeesOverviewPanel() {
   const navigate = useNavigate();
   const { dashboardTabs } = usePermissions();
-  const { feed, months, loading } = useDashboardFeed();
+  const { feed, months, latestDay, loading } = useDashboardFeed();
   const { period, setPeriod } = useDashboardPeriod(months, "people");
-  const latestDay = (feed?.sales?.byDay ?? []).reduce((m, d) => (d.date > m ? d.date : m), "");
 
   if (dashboardTabs && !dashboardTabs.includes("people")) {
     return <Note text="Your role cannot see the Employees dashboard." />;

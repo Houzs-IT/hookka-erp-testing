@@ -18,7 +18,7 @@ test("phone Floor Live reads the same endpoints and layout rules as the desktop"
   assert.match(phone, /periodRange\(period, today\)/);
   assert.match(phone, /const ROW_LIMIT = 6;/);
   assert.match(phone, /const REFRESH_MS = 3 \* 60 \* 1000;/);
-  assert.match(phone, /useInterval\(\(\) => \{ refresh\(\); completed\.refresh\(\); \}, pastDay \? null : REFRESH_MS\)/);
+  assert.match(phone, /useInterval\(\(\) => \{ refresh\(\); completed\.refresh\(\); \}, pastDay \|\| tabHidden \? null : REFRESH_MS\)/);
 });
 
 test("owner rules kept: red <80%, red non-prod hour row, last check-in, helpers", () => {

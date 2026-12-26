@@ -42,8 +42,7 @@ test("HomeDashboard mounts Operations beside Sales and the Sales path is unchang
   const src = read("HomeDashboard.tsx");
   assert.match(src, /<OpsView\b/);
   assert.match(src, /<SalesView\b/);
-  assert.match(src, /useSalesData\(periodKey, \{ \.\.\.access, view: access\.view && ready \}\)/, "Sales fetch gate untouched");
-  assert.match(src, /const access: SalesAccess = \{ \.\.\.base, view: base\.view && onSales \}/);
+  assert.match(src, /onSales && base\.view && ready/, "Sales opens, and so reads, only for a role that has it");
   assert.match(src, /\(onSales && base\.view\) \|\| \(onOps && opsView\)/, "the month list is fetched for either view");
 });
 
@@ -444,7 +443,7 @@ test("PRODUCTION: Operations opens, Daily Report / P&L / invoices are denied rat
 
 test("endpoints are the desktop's and none is new", () => {
   const data = read("ops-data.ts");
-  for (const url of ["HOME_FEED_URL", "/api/dashboard/overview?period=", "/api/dashboard/overview/revenue-split?period=", "/api/reports/compliance.json", "/api/accounting/cost-structure", "/api/purchase-invoices"]) {
+  for (const url of ["OPERATIONS_FEED_URL", "/api/dashboard/overview?period=", "/api/dashboard/overview/revenue-split?period=", "/api/reports/compliance.json", "/api/accounting/cost-structure", "/api/purchase-invoices"]) {
     assert.ok(data.includes(url), url);
   }
   assert.ok(read("HomeOpsC.tsx").includes("/api/purchase-orders"));

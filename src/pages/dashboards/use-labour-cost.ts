@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { cachedFetchJson, useCachedJson } from "@/lib/cached-fetch";
+import { useShownAgainTick } from "@/lib/shown-again";
 import { costByWorkerDaySen, costByWorkerDayDeptSen, type CostWorker } from "@/lib/labor-day-cost";
 import type { LabourMonth } from "@/lib/labour-to-date";
 import { keepDaysWithin, scaleLabourToPayroll, wholeMonthsAround } from "@/lib/labour-to-payroll";
@@ -37,6 +38,7 @@ export function useLabourCost(from: string, to: string, enabled: boolean): { byW
   const monthsKey = on ? monthsBetween(from, to).join(",") : "";
   const { data: labourResp, failure: labourFailure } = useCachedJson<{ data?: LabourMonth[] }>(monthsKey ? `/api/dashboard/prototype/labour?months=${monthsKey}` : null);
   const [eff, setEff] = useState<{ key: string; byMonth: Record<string, Record<string, number>> } | null>(null);
+  const shownAgain = useShownAgainTick(monthsKey);
   useEffect(() => {
     if (!monthsKey) return;
     let live = true;
@@ -50,7 +52,7 @@ export function useLabourCost(from: string, to: string, enabled: boolean): { byW
       setEff({ key: monthsKey, byMonth });
     });
     return () => { live = false; };
-  }, [monthsKey]);
+  }, [monthsKey, shownAgain]);
 
   const logged = useMemo(() => {
     const workers = workersResp?.data ?? [];

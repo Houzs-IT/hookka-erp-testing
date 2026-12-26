@@ -156,13 +156,11 @@ test("per working day: a month counts days, a quarter or year counts 6 days a we
 });
 
 // ---- forecast -------------------------------------------------------------
-test("forecast: actual = invoiced (cancelled out), target = keyed Forecast P&L months only", () => {
+test("forecast: actual = invoiced per month (the server leaves cancelled ones out), target = keyed Forecast P&L months only", () => {
   const inv = [
-    { invoiceDate: "2026-09-10", status: "PAID", totalSen: 600 },
-    { invoiceDate: "2026-09-11", status: "CANCELLED", totalSen: 999 },
-    { invoiceDate: "2026-10-02", status: "ISSUED", totalSen: 200 },
-    { invoiceDate: "2026-11-01", status: "ISSUED", totalSen: 50 },
-    { invoiceDate: null, status: "ISSUED", totalSen: 7 },
+    { month: "2026-09", totalSen: 600 },
+    { month: "2026-10", totalSen: 200 },
+    { month: "2026-11", totalSen: 50 },
   ];
   const rows = buildForecast("month", inv, { "2026-09": { salesSen: 500 }, "2026-10": { salesSen: 0 }, "2026-11": { salesSen: 400 }, "2026-12": { salesSen: 800 }, bad: { salesSen: 1 } }, "2026-11-02");
   const by = Object.fromEntries(rows.map((r) => [r.iso, r]));
@@ -180,7 +178,7 @@ test("forecast: actual = invoiced (cancelled out), target = keyed Forecast P&L m
 });
 
 test("forecast: a missed past quarter, a hit quarter and the year bucket", () => {
-  const inv = [{ invoiceDate: "2026-02-01", status: "PAID", totalSen: 100 }, { invoiceDate: "2026-05-01", status: "PAID", totalSen: 300 }];
+  const inv = [{ month: "2026-02", totalSen: 100 }, { month: "2026-05", totalSen: 300 }];
   const months = { "2026-02": { salesSen: 500 }, "2026-05": { salesSen: 200 } };
   const q = buildForecast("quarter", inv, months, "2026-11-02");
   const q1 = q.find((r) => r.iso === "2026-Q1");
@@ -307,17 +305,17 @@ test("Coming Soon and Not available are different states with their own copy", (
 
 test("Sales endpoints are the desktop's and each is skipped without the matching permission", () => {
   const src = read("screens/dashboard/home-data.ts");
-  for (const url of ["HOME_FEED_URL", "/api/dashboard/overview?period=", "/api/dashboard/overview/revenue-split?period=", "/api/sales-orders/stats", "/api/delivery-orders/pending-value", "/api/delivery-orders/stats", "/api/invoices", "/api/accounting/forecast"]) {
+  for (const url of ["SALES_FEED_URL", "/api/dashboard/overview?period=", "/api/dashboard/overview/revenue-split?period=", "/api/sales-orders/stats", "/api/delivery-orders/pending-value", "/api/delivery-orders/stats", "/api/invoices/monthly-totals", "/api/accounting/forecast"]) {
     assert.ok(src.includes(url), url);
   }
-  assert.match(src, /access\.view && access\.invoices \? "\/api\/invoices" : null/);
+  assert.match(src, /access\.view && access\.invoices \? "\/api\/invoices\/monthly-totals" : null/);
   assert.match(src, /access\.view && access\.accounting \? "\/api\/accounting\/forecast" : null/);
   assert.match(src, /access\.view && access\.delivery \? "\/api\/delivery-orders\/pending-value" : null/);
 });
 
 test("the landing warm-up only fetches the dashboard feeds, and only for a user the cached permissions allow", () => {
   const src = read("lib/preload.ts");
-  assert.match(src, /HOME_FEED_URL,\s*\n\s*`\/api\/dashboard\/overview\?period=\$\{ym\}`,/);
+  assert.match(src, /SALES_FEED_URL,\s*\n\s*`\/api\/dashboard\/overview\?period=\$\{ym\}`,/);
   assert.doesNotMatch(src.slice(src.indexOf("function buildEndpoints")), /ORDERS_DUE_URL,\s*\n\s*STOCK_ALERTS_URL, \/\/ Stock/, "the old Home cards are not warmed any more");
   assert.match(src, /function mayWarmDashboard\(\)/);
   assert.match(src, /peekCache<[^>]*>\("\/api\/auth\/me\/permissions"\)/);
@@ -362,7 +360,7 @@ test("an unresolved period (month list not loaded yet) is never labelled, fetche
   assert.match(src, /const ready = periodResolved\(period\);/);
   assert.match(src, /const periodKey = ready \? widgetPeriod\(period\) : "";/);
   assert.match(src, /const periodText = ready \? widgetPeriodLabel\(period\) : "";/);
-  assert.match(src, /useSalesData\(periodKey, \{ \.\.\.access, view: access\.view && ready \}\)/);
+  assert.match(src, /\(onSales && base\.view && ready\) \|\| \(onOps && opsView && ready\) \|\| \(onPeople && peopleView && ready\)/, "no view opens, so no read runs, before the period is known");
   // The bar shows for Sales and (since the Operations view) for Operations, and only once the period is resolved.
   assert.match(src, /period=\{\(\(onSales && base\.view\) \|\| \(onOps && opsView\) \|\| \(onPeople && peopleView\)\) && ready \? period : null\}/);
 });
