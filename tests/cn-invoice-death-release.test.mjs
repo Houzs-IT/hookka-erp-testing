@@ -22,6 +22,7 @@ import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 import { readFileSync } from "node:fs";
 import { Hono } from "hono";
+import { isNumberRead } from "./_number-read.mjs";
 
 try {
   register("tsx/esm", pathToFileURL("./"));
@@ -122,6 +123,7 @@ function makeDb(state) {
     db: {
       prepare,
       async batch(stmts) {
+        if (isNumberRead(stmts)) return [{ results: [] }];
         if (state.moveOnBeforeBatch) Object.assign(state.cn, state.moveOnBeforeBatch);
         for (const s of stmts) {
           if (/CN_RELEASE_CONFLICT/.test(s.sql)) {

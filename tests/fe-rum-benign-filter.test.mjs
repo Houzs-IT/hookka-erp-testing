@@ -30,6 +30,10 @@ test("the three documented camera messages are dropped", () => {
   assert.ok(isBenign("setPhotoOptions failed"));
 });
 
+test("a script that a phone's own in-app browser adds to the page is dropped", () => {
+  assert.ok(isBenign("Uncaught ReferenceError: WebViewJavascriptBridge is not defined"));
+});
+
 test("matching is case-insensitive and substring — real payloads vary in casing/suffix", () => {
   assert.ok(isBenign("NotSupportedError: Unsupported focusMode."));
   assert.ok(isBenign("the associated track is in an invalid state (applyConstraints)"));

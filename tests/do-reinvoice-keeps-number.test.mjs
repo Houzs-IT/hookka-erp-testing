@@ -11,12 +11,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { needsSqlite, sqliteD1 } from "./_sqlite-d1.mjs";
 
 const { reclaimVoidedInvoiceNo } = await import(
   pathToFileURL(resolve(process.cwd(), "src/api/routes/delivery-orders/_helpers.ts")).href
 );
-const { nextAfter } = await import(
-  pathToFileURL(resolve(process.cwd(), "src/lib/doc-number.ts")).href
+const { nextMonthlyNumber } = await import(
+  pathToFileURL(resolve(process.cwd(), "src/api/lib/monthly-number.ts")).href
 );
 
 const NOW = "2026-11-02T03:00:00.000Z";
@@ -112,6 +113,9 @@ test("a DO never billed gets no reclaimed number", async () => {
   assert.equal(await reclaimVoidedInvoiceNo(fakeDb({ invoices: [] }), doRow, NOW), null);
 });
 
-test("the -V row does not disturb the next invoice number", () => {
-  assert.equal(nextAfter("INV", "2610", "INV-2610-084-V1"), "INV-2610-085");
+test("the -V row does not disturb the next invoice number", needsSqlite, async () => {
+  const { DB } = sqliteD1("CREATE TABLE invoices (invoiceNo TEXT)", {
+    invoices: [{ invoiceNo: "INV-2610-084-V1" }, { invoiceNo: "INV-2610-084" }],
+  });
+  assert.equal(await nextMonthlyNumber(DB, { table: "invoices", column: "invoiceNo" }, "INV-2610-"), "INV-2610-085");
 });

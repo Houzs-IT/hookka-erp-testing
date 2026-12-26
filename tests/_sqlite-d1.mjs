@@ -1,5 +1,6 @@
 // The D1 surface the routes use, over SQLite in memory. Columns are declared as
 // the routes spell them, so a row comes back with the same names.
+// `npm run test:pg` sets PG_TEST_URL and gets the same thing on real Postgres.
 let DatabaseSync = null;
 try {
   ({ DatabaseSync } = await import("node:sqlite"));
@@ -8,7 +9,10 @@ try {
 }
 export const needsSqlite = DatabaseSync ? {} : { skip: "node:sqlite requires Node 22+" };
 
+const pg = process.env.PG_TEST_URL ? await import("./pg/_pg-d1.mjs") : null;
+
 export function sqliteD1(ddl, rows = {}) {
+  if (pg) return pg.pgD1(ddl, rows);
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(ddl);
   sqlite.function("now", () => new Date().toISOString());

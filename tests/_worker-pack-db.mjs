@@ -49,7 +49,7 @@ function completeSchema(raw) {
  * database gets them here, from the same text.
  */
 function runtimeTables(raw) {
-  for (const file of ["employee-advances", "outsource-piece", "ensure-kpi-tables", "worker-penalties"]) {
+  for (const file of ["employee-advances", "outsource-piece", "ensure-kpi-tables", "worker-penalties", "fg-stock-events"]) {
     const src = readFileSync(new URL(`../src/api/lib/${file}.ts`, import.meta.url), "utf8");
     for (const [, sql] of src.matchAll(/`((?:CREATE TABLE|ALTER TABLE \w+ ADD COLUMN) IF NOT EXISTS [^`]+)`/g)) {
       const text = sql.replace(/DEFAULT now\(\)/gi, "DEFAULT CURRENT_TIMESTAMP");

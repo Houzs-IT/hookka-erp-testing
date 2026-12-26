@@ -1,0 +1,67 @@
+[
+  {
+    "file": "src/api/lib/assistant-tools.ts",
+    "error": "column bc.material_code does not exist",
+    "times": 1
+  },
+  {
+    "file": "src/api/lib/po-cost-cascade.ts",
+    "error": "collation \"nocase\" for encoding \"UTF8\" does not exist",
+    "times": 2
+  },
+  {
+    "file": "src/api/lib/sheets-sync.ts",
+    "error": "column co.customer_po_id does not exist",
+    "times": 1
+  },
+  {
+    "file": "src/api/lib/supplier-binding-learn.ts",
+    "error": "argument of AND must be type boolean, not type integer",
+    "times": 1
+  },
+  {
+    "file": "src/api/routes/accounting.ts",
+    "error": "column r.name does not exist",
+    "times": 1
+  },
+  {
+    "file": "src/api/routes/admin.ts",
+    "error": "column \"updated_at\" is of type timestamp without time zone but expression is of type text",
+    "times": 1
+  },
+  {
+    "file": "src/api/routes/admin.ts",
+    "error": "column \"is_stock\" is of type boolean but expression is of type text",
+    "times": 2
+  },
+  {
+    "file": "src/api/routes/admin.ts",
+    "error": "column \"leg_price_sen\" is of type integer but expression is of type text",
+    "times": 1
+  },
+  {
+    "file": "src/api/routes/admin.ts",
+    "error": "column \"rowid\" does not exist",
+    "times": 1
+  },
+  {
+    "file": "src/api/routes/import-completion/so-co-do-backfills.ts",
+    "error": "column \"sales_order_id\" does not exist",
+    "times": 2
+  },
+  {
+    "file": "src/api/routes/import-completion/so-co-do-backfills.ts",
+    "error": "column \"production_order_id\" does not exist",
+    "times": 1
+  },
+  {
+    "file": "src/api/routes/qc-pending.ts",
+    "error": "column rmat.item_name does not exist",
+    "times": 1
+  },
+  {
+    "file": "src/api/routes/raw-materials.ts",
+    "error": "column bc.material_code does not exist",
+    "times": 1
+  }
+]

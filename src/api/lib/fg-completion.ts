@@ -19,6 +19,7 @@ import { buildFgUnitBatchStampStatement } from "./fg-batch-link";
 import { consumeRawMaterials, genLedgerId, type ConsumeReads, type ConsumeResult } from "./po-cost-cascade";
 import { freshAll } from "./worker-penalties";
 import { marks, tuples } from "./sql-values";
+import { isTransientDbError } from "./supabase-compat";
 
 /** One order. Throws when it could not be finished. */
 export async function postProductionOrderCompletion(db: D1Database, poId: string): Promise<void> {
@@ -26,8 +27,13 @@ export async function postProductionOrderCompletion(db: D1Database, poId: string
   if (failed.has(poId)) throw failed.get(poId);
 }
 
-/** By order id: why it could not be finished, and the material it was short of. */
-export type FinishResult = { failed: Map<string, unknown>; shortages: Map<string, ConsumeResult["shortages"]> };
+/** By order id: why it could not be finished; the material it was short of; and
+ *  why none of its remaining material was taken, though it is finished. */
+export type FinishResult = {
+  failed: Map<string, unknown>;
+  shortages: Map<string, ConsumeResult["shortages"]>;
+  notTaken: Map<string, unknown>;
+};
 
 /**
  * Post the finished goods of these orders. Nothing of a failed order's boxes,
@@ -38,7 +44,7 @@ export async function postProductionOrdersCompletion(
   poIds: string[],
   reads?: ConsumeReads,
 ): Promise<FinishResult> {
-  const result: FinishResult = { failed: new Map(), shortages: new Map() };
+  const result: FinishResult = { failed: new Map(), shortages: new Map(), notTaken: new Map() };
   await finishInHalves(db, poIds, reads, result);
   return result;
 }
@@ -86,18 +92,8 @@ async function finishOrders(
   const ids = orders.map((po) => po.id);
   const lots = await planLots(db, orders.filter((po) => !po.hasLot), products);
 
-  // Before the lots, which take their material cost from these rows. Raw
-  // material is deducted per WIP at each job-card completion; this takes only
-  // the slices nobody took yet, e.g. a department with no job card.
-  const consumed = await consumeRawMaterials(
-    db,
-    ids.map((poId) => ({ poId, jobCard: null })),
-    { reads: reads && { ...reads, orders: new Map(orders.map((po) => [po.id, po])) } },
-  );
-  // Noted now: this is committed, so a retry of what follows finds nothing left to take.
-  for (const [i, { shortages }] of consumed.entries()) {
-    if (shortages.length > 0) result.shortages.set(ids[i], shortages);
-  }
+  // Before the lots, which take their material cost from these rows.
+  await takeMaterial(db, orders, reads, result);
 
   await db.batch([
     // Two saves can finish one order at once: the second waits here, then sees
@@ -109,6 +105,41 @@ async function finishOrders(
     ...postLotCosts(db, ids),
     markWipCompleted(db, ids),
   ]);
+}
+
+/** Raw material is deducted per WIP at each job-card completion; this takes only
+ *  the slices nobody took yet, e.g. a department with no job card.
+ *
+ *  The goods are made whether or not their material can be worked out, so a
+ *  failure here never holds back boxes, lot or Floor place: it is noted against
+ *  the order at fault (BUG-2026-12-27-060015). A lost connection still stops the
+ *  finish, and a replay makes it whole. */
+async function takeMaterial(
+  db: D1Database,
+  orders: FgOrder[],
+  reads: ConsumeReads | undefined,
+  result: FinishResult,
+): Promise<void> {
+  try {
+    const consumed = await consumeRawMaterials(
+      db,
+      orders.map((po) => ({ poId: po.id, jobCard: null })),
+      { reads: reads && { ...reads, orders: new Map(orders.map((po) => [po.id, po])) } },
+    );
+    // Noted now: this is committed, so a retry of what follows finds nothing left to take.
+    for (const [i, { shortages }] of consumed.entries()) {
+      if (shortages.length > 0) result.shortages.set(orders[i].id, shortages);
+    }
+  } catch (err) {
+    if (isTransientDbError(err)) throw err;
+    if (orders.length === 1) {
+      console.error("[postProductionOrdersCompletion] raw material not taken", orders[0].id, err);
+      result.notTaken.set(orders[0].id, err);
+      return;
+    }
+    // Nothing was taken for any of them: in smaller groups, down to the one at fault.
+    for (const half of halves(orders)) await takeMaterial(db, half, reads, result);
+  }
 }
 
 /** A lot row per order: id, product, order, day, created_at. An order whose

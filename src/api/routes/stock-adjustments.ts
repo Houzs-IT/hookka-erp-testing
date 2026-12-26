@@ -59,6 +59,7 @@ import { isDeadStockOrder } from "../lib/dead-stock-marks";
 import { describeGiven, type FinishedGiven } from "../lib/fg-offer";
 import { applyDeadStockFg, loadDeadStockOptions, loadDeadStockShelf, type DeadStockLine } from "../lib/dead-stock-fg";
 import { invalidateProductionListCaches } from "../lib/po-list-cache";
+import { nextMonthlyNumber } from "../lib/monthly-number";
 
 const app = new Hono<Env>();
 
@@ -126,20 +127,9 @@ function genId(): string {
 
 // ADJ-YYMM-NNN sequential, human-readable adjustment number. Added
 // 2026-04-28 — older rows have NULL adjNo until backfilled.
-async function nextAdjNo(db: D1Database): Promise<string> {
+export async function nextAdjNo(db: D1Database): Promise<string> {
   const yymm = mytYymm();
-  const prefix = `ADJ-${yymm}-`;
-  const res = await db
-    .prepare(
-      "SELECT adjNo FROM stock_adjustments WHERE adjNo LIKE ? ORDER BY adjNo DESC LIMIT 1",
-    )
-    .bind(`${prefix}%`)
-    .first<{ adjNo: string }>();
-  if (!res) return `${prefix}001`;
-  const tail = res.adjNo.replace(prefix, "");
-  const seq = parseInt(tail, 10);
-  if (!Number.isFinite(seq)) return `${prefix}001`;
-  return `${prefix}${String(seq + 1).padStart(3, "0")}`;
+  return nextMonthlyNumber(db, { table: "stock_adjustments", column: "adjNo" }, `ADJ-${yymm}-`);
 }
 
 function rowToApi(r: StockAdjustmentRow) {

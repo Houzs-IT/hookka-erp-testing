@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "node scripts/gen-dark-theme.mjs && vite",
     "test": "node --import ./tests/_tsx-own-cache.mjs --test tests/*.test.mjs",
+    "test:pg": "node tests/pg/run.mjs",
     "build": "node scripts/gen-dark-theme.mjs && vite build",
     "build:strict": "npm run typecheck:app && npm run build",
     "typecheck": "tsc -b",
