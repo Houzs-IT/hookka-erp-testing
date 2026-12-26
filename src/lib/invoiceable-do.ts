@@ -38,3 +38,36 @@ export function isInvoiceableDo(d: InvoiceableDoCandidate): boolean {
 export function invoiceFromDoPath(doId: string): string {
   return `/invoices?createFromDo=${encodeURIComponent(doId)}`;
 }
+
+/** One row of GET /api/delivery-orders?fields=pick&salesOrderId=<id>. */
+export type SoDeliveryOrder = InvoiceableDoCandidate & {
+  id: string;
+  doNo: string;
+  customerName: string;
+  status: string;
+  lineCount: number;
+  salesOrderNos: string[];
+};
+
+/** What is missing before an order can be invoiced, when no DO of it can be. */
+export function missingInvoiceStep(
+  orderNo: string,
+  dos: Pick<SoDeliveryOrder, "doNo" | "status" | "deliveryIncomplete">[],
+): string {
+  const say = (list: { doNo: string }[], one: string, many: string) =>
+    `${list.map((d) => d.doNo).join(", ")} ${list.length > 1 ? many : one}`;
+  if (dos.length === 0) return `${orderNo} has no delivery order yet: create one first.`;
+  const live = dos.filter((d) => d.status !== "CANCELLED");
+  if (live.length === 0) {
+    return `${say(dos, "was cancelled", "were cancelled")}: create a new delivery order for ${orderNo} first.`;
+  }
+  const held = live.filter((d) => d.status === INVOICEABLE_DO_STATUS);
+  if (held.length > 0) {
+    return `${say(held, "was delivered with issues", "were delivered with issues")}: mark the documents complete on the delivery order first.`;
+  }
+  const open = live.filter((d) => d.status !== "INVOICED");
+  if (open.length > 0) {
+    return `${say(open, "is not delivered yet", "are not delivered yet")}: mark as delivered first.`;
+  }
+  return `${say(live, "is already invoiced", "are already invoiced")}: ${orderNo} has nothing left to invoice.`;
+}

@@ -17,6 +17,7 @@ import { groupSoDos } from "../../lib/so-sent-dos";
 import { loadUnappliedCustomerAdvancesUntimed } from "../lib/customer-advances";
 import { loadOverdueLocks, overdueLockBody } from "../lib/overdue-lock";
 import { freshReads } from "../lib/db-reads";
+import { isDoPickFor, loadDoPickList, loadDoPickListForSo, type DoPickFor } from "../lib/do-pick-list";
 import { casGuardSql, isCasMiss, staleStatusMessage } from "../lib/status-cas";
 import { ensureStockOrderSchema } from "../lib/stock-orders";
 import { podAfterUndo } from "../../lib/pod-history";
@@ -230,6 +231,22 @@ app.get("/", async (c) => {
       dispatchedAt: (g(r, "dispatchedAt", "dispatched_at") ?? null) as string | null,
       deliveredAt: (g(r, "deliveredAt", "delivered_at") ?? null) as string | null,
     }));
+    return c.json({ success: true, data, total: data.length });
+  }
+
+  // ?fields=pick — the "choose a delivery order" lists (../lib/do-pick-list).
+  if (c.req.query("fields") === "pick") {
+    const salesOrderId = c.req.query("salesOrderId");
+    const pickFor = c.req.query("for");
+    if (!salesOrderId && !isDoPickFor(pickFor)) {
+      return c.json({ success: false, error: "Say which delivery orders: salesOrderId, or for=invoice, return or search" }, 400);
+    }
+    await ensureDeliveryIncompleteColumn(db);
+    // Fresh, or a delivery order marked delivered a moment ago is not offered.
+    const fresh = freshReads(db);
+    const data = salesOrderId
+      ? await loadDoPickListForSo(fresh, orgId, doScope, salesOrderId)
+      : await loadDoPickList(fresh, orgId, doScope, pickFor as DoPickFor);
     return c.json({ success: true, data, total: data.length });
   }
 

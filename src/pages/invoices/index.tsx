@@ -220,7 +220,7 @@ export default function InvoicesPage() {
   }, [statusStripResp]);
 
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const { data: doResp, refresh: refreshDOs } = useCachedJson<{ success?: boolean; data?: { id: string; doNo: string; customerName: string; status: string; deliveryIncomplete?: boolean | null }[] }>(showCreateModal ? "/api/delivery-orders" : null);
+  const { data: doResp, refresh: refreshDOs } = useCachedJson<{ success?: boolean; data?: { id: string; doNo: string; customerName: string; status: string; deliveryIncomplete?: boolean | null }[] }>(showCreateModal ? "/api/delivery-orders?fields=pick&for=invoice" : null);
   // Only the DOs the server will actually invoice (BUG-2026-11-27-591): the
   // list used to include LOADED ones, which POST /api/invoices refuses.
   const deliveryOrders = useMemo(() => {

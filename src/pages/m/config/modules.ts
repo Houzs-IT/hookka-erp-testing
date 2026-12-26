@@ -473,7 +473,8 @@ export const salesConfig: ModuleConfig = {
 // Providers (/api/drivers → ThreePLProvider[]).
 // ---------------------------------------------------------------------------
 const deliveryOrdersSource: DataSource = {
-  url: "/api/delivery-orders",
+  // Only Search All reads it (the Delivery screen has its own lists), so just the text it matches.
+  url: "/api/delivery-orders?fields=pick&for=search",
   select: selectData,
   // Part of the delivery cross-source search group (DO side of an order's life).
   crossSearch: true,
