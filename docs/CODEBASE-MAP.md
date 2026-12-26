@@ -2105,13 +2105,12 @@ you are changing auth behaviour you want L227–417 and nothing else.
   `Math.random` for snowflake positions and it was replaced by a seeded LCG so flakes are
   stable across renders. It decides pixel positions, never a figure. A fabricated-data
   sweep will hit this line — it is a false positive, don't "fix" it.
-- **The 2FA hard gate is a documented dead end (BUG-2026-08-04-006).** The server can
-  answer `{ success:true, totpRequired:true, userId }` with **no `data` blob**; the
-  login-verify step was never built. L346–351 handles that shape explicitly and shows
-  "Two-factor sign-in isn't available yet — ask an admin to reset your 2FA". The gate is
-  currently disabled server-side; this branch exists so a stale worker or a re-enable
-  cannot white-screen login again. The `LoginResponse` union at L207–225 models all three
-  shapes — keep it that way.
+- **Two-step sign-in is per person and complete (2026-12-26).** Somebody who switched it on
+  gets `{ success:true, totpRequired:true, userId }` with **no `data` blob** plus a pending
+  token, and `src/pages/login-code-step.tsx` asks for the 6-digit code or a spare code and
+  calls `/login-verify`. Switching on and off is `src/components/two-step-card.tsx` on
+  `/change-password`. Which set-ups count is decided in one place, `src/api/lib/two-step.ts`.
+  The `LoginResponse` union models all the shapes: keep it that way.
 - **`/dashboard` is deliberately NOT the default landing page** (L281–305). Under the RBAC
   policy `/dashboard` is Management + Super Admin only, so the page asks the SERVER for the
   role's front door via `GET /api/auth/me/permissions` → `body.home`, falling back to
@@ -2791,7 +2790,8 @@ question cap is checked at `src/api/routes/assistant.ts:591` and **SUPER_ADMIN i
 | POST `/api/auth/totp/setup-start` | `src/api/routes/auth-totp.ts:396` | session required |
 | POST `/api/auth/totp/setup-confirm` | `src/api/routes/auth-totp.ts:472` | session required |
 | POST `/api/auth/totp/dismiss-prompt` | `src/api/routes/auth-totp.ts:543` | session required |
-| POST `/api/auth/totp/disable` | `src/api/routes/auth-totp.ts:565` | session required **+ password re-auth** |
+| GET `/api/auth/totp/status` | `src/api/routes/auth-totp.ts:553` | session required; own state only |
+| POST `/api/auth/totp/disable` | `src/api/routes/auth-totp.ts` | session required **+ password re-auth**; a wrong password is a 400, so the browser stays signed in |
 
 Only `/login-verify` is public, and that is explicit in the middleware — the sibling
 `/setup-start`, `/setup-confirm` and `/dismiss-prompt` are NOT public, and the middleware
@@ -3072,12 +3072,14 @@ that grants access to the app. The check runs before the code is read (a token-l
 cannot burn a recovery code) and the row is burned only after a session exists (a typo does
 not cost the operator their password step). A storage failure is a 503, never a bypass.
 
-**Nobody is locked out by this.** `TOTP_LOGIN_ENFORCEMENT_ENABLED` is `false`
-(`src/api/routes/auth.ts`, the 2026-08-04 kill switch), so `/login` never returns
-`totpRequired` and no client can be mid-two-step when this deploys; `login.tsx` has no
-step-2 screen to break. The change removes the currently-live password-free path and adds
-nothing an ordinary login has to pass. Guarded by
-`tests/totp-login-password-gate.test.mjs`.
+**Since 2026-12-26 the code is asked of the people who switched it on.** `signInAsksForCode()`
+(`src/api/lib/two-step.ts`) counts set-ups finished after the code step existed; an earlier one
+is offered again on `/change-password` instead of locking its owner out. Nobody is prompted to
+switch it on. Guarded by `tests/totp-login-password-gate.test.mjs` and
+`tests/two-step-sign-in.test.mjs`.
+
+**A password set by somebody else** (`users.must_change_password`) opens only `/api/auth/*`
+until its owner chooses their own: `src/api/lib/auth-middleware.ts` answers 403 for the rest.
 
 **Still open after the 2026-08-13 pass: S2 and S3** — both inert on a single-tenant prod,
 both untouched, because they live in other routers and were not in scope — plus the
