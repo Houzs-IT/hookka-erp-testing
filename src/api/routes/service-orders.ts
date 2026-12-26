@@ -31,7 +31,7 @@
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { gateExchange } from "../lib/service-approval";
-import { requirePermission } from "../lib/rbac";
+import { requireAnyRead, requirePermission } from "../lib/rbac";
 import { customerScopeSql } from "../lib/customer-scope";
 import { invalidateProductionListCaches } from "../lib/po-list-cache";
 import { getOrgId } from "../lib/tenant";
@@ -47,6 +47,7 @@ import {
 } from "../../lib/service-order-modes";
 import { capList } from "../lib/list-cap";
 import { mytYymm } from "../../lib/doc-number";
+import { SERVICE_CASES_READ } from "../lib/read-gates";
 
 const app = new Hono<Env>();
 
@@ -428,6 +429,8 @@ async function loadSourceOrder(
 // GET /api/service-orders — list with optional filters.
 // ---------------------------------------------------------------------------
 app.get("/", async (c) => {
+  const denied = await requireAnyRead(c, SERVICE_CASES_READ);
+  if (denied) return denied;
   const status = c.req.query("status");
   const customerId = c.req.query("customerId");
   const sourceType = c.req.query("sourceType");
@@ -472,6 +475,8 @@ app.get("/", async (c) => {
 // GET /api/service-orders/:id — one with lines + returns nested.
 // ---------------------------------------------------------------------------
 app.get("/:id", async (c) => {
+  const denied = await requireAnyRead(c, SERVICE_CASES_READ);
+  if (denied) return denied;
   const id = c.req.param("id");
   const [row, lineRes, returnRes] = await Promise.all([
     c.var.DB.prepare("SELECT * FROM service_orders WHERE id = ?")

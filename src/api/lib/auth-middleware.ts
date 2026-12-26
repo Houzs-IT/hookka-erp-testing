@@ -131,8 +131,9 @@ const PUBLIC_PREFIXES = [
 
 // Customer QR tracking lookup: only the single-unit GET is public. The list
 // endpoint and all writes (scan/generate) require auth — otherwise anyone on
-// the internet can dump inventory or mutate unit status.
-const FG_UNIT_PUBLIC_GET_RE = /^\/api\/fg-units\/[^/]+$/;
+// the internet can dump inventory or mutate unit status. A named GET under
+// /api/fg-units is not a unit: list it here when one is added.
+const FG_UNIT_PUBLIC_GET_RE = /^\/api\/fg-units\/(?!ledger-reconciliation$)[^/]+$/;
 
 // Shop-floor QR scan completion for the two merged-sticker departments
 // (Fab Cut / Fab Sew). The /worker phone portal carries only X-Worker-Token —
@@ -185,6 +186,9 @@ type SessionJoinRow = {
   // Optional: an old cached row (pre-this-change) has no orgId → tenant falls
   // back to its live query, so this is fully backward-compatible.
   orgId?: string | null;
+  // 'true' while the password is one someone else set. Read through to_jsonb so a
+  // database without the column answers null instead of failing every request.
+  mustChange?: string | null;
 };
 
 // KV session cache (Phase 2.6a).  Key = "sess:" + sha256(token) to avoid
@@ -474,7 +478,8 @@ export const authMiddleware: MiddlewareHandler<Env> = async (c, next) => {
     try {
       row = await c.var.DB.prepare(
         `SELECT s.userId AS userId, s.expiresAt AS expiresAt,
-                u.role AS role, u.isActive AS isActive, u.orgId AS orgId
+                u.role AS role, u.isActive AS isActive, u.orgId AS orgId,
+                (to_jsonb(u) ->> 'must_change_password') AS must_change
            FROM user_sessions s
            JOIN users u ON u.id = s.userId
           WHERE s.token IN (?, ?)
@@ -536,6 +541,12 @@ export const authMiddleware: MiddlewareHandler<Env> = async (c, next) => {
   if (expiresMs <= nowMs) {
     if (isPublic) return next();
     return c.json({ success: false, error: "Unauthorized" }, 401);
+  }
+
+  // A password someone else set opens only the account's own pages (change it, sign
+  // out). Changing it ends the session, so the cached row cannot outlive the flag.
+  if (row.mustChange === "true" && !isPublic && !path.startsWith("/api/auth/")) {
+    return c.json({ success: false, error: "Choose your own password first, then continue." }, 403);
   }
 
   // Sprint 4 — sliding session refresh.

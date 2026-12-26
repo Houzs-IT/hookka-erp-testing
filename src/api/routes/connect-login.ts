@@ -41,6 +41,8 @@ type UserRow = {
   totpSecret: string | null;
   totpEnrolledAt: string | null;
   totpRecoveryHashes: string | null;
+  mustChangePassword?: boolean | number | null;
+  must_change_password?: boolean | number | null;
 };
 
 function sameKey(a: string, b: string): boolean {
@@ -148,6 +150,9 @@ app.post("/verify-login", async (c) => {
     return c.json({ success: false, error: "Wrong email or password." }, 401);
   }
   if (user.isActive !== 1) return c.json({ success: false, error: "This Hookka account is disabled." }, 403);
+  if ([true, 1].includes((user.mustChangePassword ?? user.must_change_password) as never)) {
+    return c.json({ success: false, error: "Sign in to Hookka ERP first and choose your own password, then come back." }, 403);
+  }
   await clearLoginFailures(c.var.DB, accountKey);
 
   if (user.totpEnrolledAt) {

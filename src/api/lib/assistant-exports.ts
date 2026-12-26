@@ -460,11 +460,7 @@ function clipText(
  * tenancy by itself).
  */
 function uniqueId(): string {
-  // crypto.randomUUID is available in Workers and Node 19+.
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  return crypto.randomUUID();
 }
 
 /**

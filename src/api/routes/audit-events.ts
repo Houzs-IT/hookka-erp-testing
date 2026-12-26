@@ -20,10 +20,17 @@
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { hasPermission, requirePermission } from "../lib/rbac";
+import { maySeeWorkerPrivate, withoutPrivate } from "../lib/worker-private";
 import { mayReadAudit } from "../lib/audit-modules";
 import { getOrgId } from "../lib/tenant";
 
 const app = new Hono<Env>();
+
+/** A worker's history without the values the reader may not see. */
+function withoutWorkerPrivate<T extends { before: unknown; after: unknown }>(row: T): T {
+  const part = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? withoutPrivate(v) : v);
+  return { ...row, before: part(row.before), after: part(row.after) };
+}
 
 type AuditRow = {
   id: string;
@@ -112,7 +119,8 @@ app.get("/", async (c) => {
     ts: r.ts,
   }));
 
-  return c.json({ success: true, data, total: data.length });
+  const shown = resource === "workers" && !(await maySeeWorkerPrivate(c)) ? data.map(withoutWorkerPrivate) : data;
+  return c.json({ success: true, data: shown, total: shown.length });
 });
 
 // ---------------------------------------------------------------------------
@@ -235,6 +243,9 @@ app.get("/feed", async (c) => {
     source: r.source,
     ts: r.ts,
   }));
+  if (data.some((r) => r.resource === "workers") && !(await maySeeWorkerPrivate(c))) {
+    for (const [i, r] of data.entries()) if (r.resource === "workers") data[i] = withoutWorkerPrivate(r);
+  }
   return c.json({ success: true, mode, scope, page, limit, hasMore: rows.length > limit, data });
 });
 

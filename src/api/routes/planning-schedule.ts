@@ -34,6 +34,8 @@ import {
   type ChainDept,
   type ChainOutput,
 } from "../lib/planning-chain";
+import { requireAnyRead } from "../lib/rbac";
+import { PLANNING_READ } from "../lib/read-gates";
 
 const app = new Hono<Env>();
 
@@ -150,6 +152,8 @@ function tagPillowCuts(cuts: { card: CutCard; soId: string }[], soIdsWithMainIte
 }
 
 app.get("/schedule/fabric-cutting", async (c) => {
+  const denied = await requireAnyRead(c, PLANNING_READ);
+  if (denied) return denied;
   const db = c.var.DB;
   // orgId is read for tenant-scope parity with the other read endpoints; the
   // job_cards / production_orders tables are already org-scoped at the DB
@@ -663,6 +667,8 @@ export async function computeChainWithAssignments(db: D1Database): Promise<{
 // `adaptive` is a PREVIEW of the measured budget the scheduler would adopt —
 // resolved without persist, so hitting this endpoint never moves the plan.
 app.get("/capacity-audit", async (c) => {
+  const denied = await requireAnyRead(c, PLANNING_READ);
+  if (denied) return denied;
   void getOrgId(c);
   const [data, adaptive] = await Promise.all([
     buildCapacityAudit(c.var.DB),
@@ -677,12 +683,16 @@ app.get("/capacity-audit", async (c) => {
 // plan the floor is working to. This is the input for "start OT now" — knowing
 // early is the only way overtime can be spread instead of spiked.
 app.get("/late-risk", async (c) => {
+  const denied = await requireAnyRead(c, PLANNING_READ);
+  if (denied) return denied;
   void getOrgId(c);
   const data = await buildLateRiskReport(c.var.DB);
   return c.json({ success: true, data });
 });
 
 app.get("/schedule/:dept", async (c) => {
+  const denied = await requireAnyRead(c, PLANNING_READ);
+  if (denied) return denied;
   const slug = c.req.param("dept");
   void getOrgId(c);
   const result = await computeDeptSchedule(c.var.DB, slug);

@@ -29,7 +29,7 @@ import { emitAudit, viaConnector } from "../lib/audit";
 import { checkLoginRateLimit, clearLoginRateLimit, clearLoginRateLimitsStartingWith } from "../lib/rate-limit";
 import { addNotice } from "../lib/app-notice";
 import { clearAccountSignInBlock } from "../lib/login-guard";
-import { hashResetToken } from "../lib/reset-token";
+import { hashResetToken, retireResetTokens } from "../lib/reset-token";
 import {
   provisionPersonalMailbox,
   preProvisionInviteMailbox,
@@ -38,6 +38,7 @@ import { tryGetOrgId } from "../lib/tenant";
 import { refCached, REF_TTL_S } from "../lib/ref-cache";
 import { BUILD_COMMIT } from "../build-stamp";
 import { freshReads } from "../lib/db-reads";
+import { tellConnectPasswordChanged } from "../lib/connect-notify";
 
 const app = new Hono<Env>();
 
@@ -402,8 +403,9 @@ app.post("/", async (c) => {
       );
     }
     return c.json({ success: true, data: publicUser(created) }, 201);
-  } catch {
-    return c.json({ success: false, error: "Invalid request body" }, 400);
+  } catch (err) {
+    if (err instanceof SyntaxError) return c.json({ success: false, error: "Invalid request body" }, 400);
+    throw err;
   }
 });
 
@@ -627,6 +629,7 @@ app.put("/:id", async (c) => {
     // cache entry expires. We keep the 5-min TTL for the cold-start
     // performance win and invalidate on the few writes that change the
     // cached fields (role flip, deactivation, password reset, delete).
+    if (justDisabled) await tellConnectPasswordChanged(c, existing.email);
     const roleChanged = existing.role !== merged.role;
     if (roleChanged || justDisabled) {
       const { purgeUserSessions } = await import("../lib/auth-middleware");
@@ -782,6 +785,7 @@ app.delete("/:id", async (c) => {
     .bind(id)
     .run();
   await purgeUserSessions(c.var.DB, c.env.SESSION_CACHE, id);
+  await tellConnectPasswordChanged(c, existing.email);
   await syncMailboxWithActive(id, existing.isActive === 1, false, c.var.DB);
 
   const updated = await c.var.DB.prepare("SELECT * FROM users WHERE id = ?")
@@ -845,6 +849,7 @@ app.post("/:id/reset-password", async (c) => {
   // Also purge sessions (DB + KV cache) — force the user to log in again
   // with the new password instead of riding the old token for 5 minutes.
   const { purgeUserSessions } = await import("../lib/auth-middleware");
+  await retireResetTokens(c.var.DB, existing.email);
   await c.var.DB
     .prepare("UPDATE users SET passwordHash = ?, must_change_password = ? WHERE id = ?")
     .bind(newHash, callerId !== id, id)
@@ -853,6 +858,7 @@ app.post("/:id/reset-password", async (c) => {
   // The new password works at once, even after too many wrong tries.
   await clearLoginRateLimitsStartingWith(c, `${existing.email.toLowerCase()}:`);
   await clearAccountSignInBlock(c.var.DB, existing.email);
+  await tellConnectPasswordChanged(c, existing.email);
   // Who set it; never the password or its hash.
   await emitAudit(c, {
     resource: "users",
@@ -979,6 +985,7 @@ async function sendSetPasswordLink(
   displayName: string,
 ): Promise<{ ok: boolean; error?: string }> {
   const token = (crypto.randomUUID() + crypto.randomUUID()).replace(/-/g, "");
+  await retireResetTokens(c.var.DB, email);
   await c.var.DB.prepare(
     "INSERT INTO password_reset_tokens (token, email, expiresAt) VALUES (?, ?, ?)",
   )
@@ -1309,8 +1316,9 @@ app.post("/invite", async (c) => {
         emailError: emailRes.ok ? undefined : emailRes.error,
       },
     });
-  } catch {
-    return c.json({ success: false, error: "Invalid request body" }, 400);
+  } catch (err) {
+    if (err instanceof SyntaxError) return c.json({ success: false, error: "Invalid request body" }, 400);
+    throw err;
   }
 });
 
@@ -1386,6 +1394,13 @@ app.post("/invites/:token/resend", async (c) => {
       .run();
   }
 
+  await emitAudit(c, {
+    resource: "users",
+    resourceId: invite.email,
+    action: "invite-resend",
+    after: { email: invite.email, emailSent: emailRes.ok },
+  });
+
   return c.json({
     success: true,
     data: {
@@ -1403,10 +1418,10 @@ app.delete("/invites/:token", async (c) => {
   if (su) return su;
   const token = c.req.param("token");
   const existing = await c.var.DB.prepare(
-    "SELECT token, acceptedAt FROM user_invites WHERE token = ?",
+    "SELECT token, acceptedAt, email, role FROM user_invites WHERE token = ?",
   )
     .bind(token)
-    .first<{ token: string; acceptedAt: string | null }>();
+    .first<{ token: string; acceptedAt: string | null; email: string; role: string }>();
   if (!existing) {
     return c.json({ success: false, error: "Invite not found" }, 404);
   }
@@ -1419,6 +1434,12 @@ app.delete("/invites/:token", async (c) => {
   await c.var.DB.prepare("DELETE FROM user_invites WHERE token = ?")
     .bind(token)
     .run();
+  await emitAudit(c, {
+    resource: "users",
+    resourceId: existing.email,
+    action: "invite-revoke",
+    before: { email: existing.email, role: existing.role },
+  });
   return c.json({ success: true });
 });
 

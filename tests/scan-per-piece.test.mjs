@@ -55,10 +55,14 @@ test('card PIC1/PIC2 = distinct piece scanners (old first-slot logic removed)', 
   );
 });
 
-test('completion still requires ALL pieces done (date only when both scanned)', () => {
+test('completion needs ONE scanned piece — whole-WIP rule (owner 2026-12-26)', () => {
   assert.ok(
-    PO.includes('slotList.every((s) => !!s.pic1Id)'),
-    'card completes only when EVERY piece slot has a scanner',
+    PO.includes('slotList.some((s) => !!s.pic1Id)'),
+    'one scanned piece completes the whole card, as the schedule barcode always has',
+  );
+  assert.ok(
+    PO.includes('anyPieceDone && !wasDone && opts.write !== false'),
+    'a write:false probe must never complete a card its scan did not fill',
   );
 });
 

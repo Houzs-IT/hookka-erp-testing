@@ -9,15 +9,10 @@
 //             /dashboard. On failure, surface the "Wrong code, try again"
 //             error inline and let them retry.
 //
-// "Skip for now" — calls /api/auth/totp/dismiss-prompt (writes an audit row
-// so the login flow knows not to re-prompt for 24h) and navigates to
-// /dashboard. The Skip button is hidden when navigated to via
-// location.state.severity === "hard" (the FE only sends hard severity for
-// newly-minted super admins per the soft-enforcement policy).
+// Step 3 — the spare codes, shown once, for the day the phone is lost.
 //
-// Recovery codes are deferred to a future enhancement — the spec says ship
-// without them now, prompt user to use /api/auth/totp/disable + /enroll later
-// if they want recovery codes.
+// "Skip for now" goes back without switching anything on (hidden for severity
+// "hard", which only sign-in sends).
 // ---------------------------------------------------------------------------
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -32,7 +27,7 @@ type StartResponse =
   | { success: false; error?: string };
 
 type ConfirmResponse =
-  | { success: true; enabledAt: string }
+  | { success: true; enabledAt: string; recoveryCodes?: string[] }
   | { success: false; error?: string };
 
 export default function Setup2FAPage() {
@@ -53,6 +48,7 @@ export default function Setup2FAPage() {
   const [code, setCode] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [codeError, setCodeError] = useState<string | null>(null);
+  const [spare, setSpare] = useState<string[] | null>(null);
 
   // Step 1: kick off setup as soon as the page mounts. We fire-and-forget
   // the request — if it fails the user sees the error and can refresh.
@@ -88,8 +84,8 @@ export default function Setup2FAPage() {
     };
   }, []);
 
-  // Step 2: user types the 6-digit code; we verify and on success bounce
-  // to /dashboard. The api-client adds the CSRF header automatically for
+  // Step 2: user types the 6-digit code; we verify and on success show
+  // the spare codes. The api-client adds the CSRF header automatically for
   // POSTs (read from the hookka_csrf cookie set at login).
   async function handleConfirm(ev: React.FormEvent) {
     ev.preventDefault();
@@ -114,7 +110,7 @@ export default function Setup2FAPage() {
         );
         return;
       }
-      navigate("/dashboard", { replace: true });
+      setSpare(json.recoveryCodes ?? []);
     } catch {
       setCodeError("Network error. Try again in a moment.");
     } finally {
@@ -122,7 +118,7 @@ export default function Setup2FAPage() {
     }
   }
 
-  // Skip — calls dismiss-prompt and goes to the dashboard. The endpoint
+  // Skip — calls dismiss-prompt and goes back. The endpoint
   // writes an audit row "totp-dismissed" so the login flow gives the user
   // a 24h cool-off before re-prompting. Hidden when severity = "hard".
   async function handleSkip() {
@@ -134,9 +130,47 @@ export default function Setup2FAPage() {
         body: JSON.stringify({}),
       });
     } catch {
-      // Best-effort — even if dismiss fails, take the user to the dashboard.
+      // Best-effort — even if dismiss fails, the person goes back.
     }
-    navigate("/dashboard", { replace: true });
+    navigate("/change-password", { replace: true });
+  }
+
+  if (spare) {
+    return (
+      <div className="min-h-screen flex items-center justify-center px-4 py-12" style={{ background: "#0F0E0C" }}>
+        <div
+          className="w-full max-w-lg rounded-lg p-8"
+          style={{ background: "rgba(35, 32, 27, 0.85)", border: "1px solid rgba(139, 122, 78, 0.2)" }}
+        >
+          <h1 className="text-2xl font-semibold mb-2" style={{ color: "#F4EFE3" }}>
+            Two-step sign-in is on
+          </h1>
+          <p className="text-sm mb-4" style={{ color: "rgba(244,239,227,0.75)" }}>
+            Keep these spare codes somewhere safe, not on the same phone. If you lose the phone, one of them signs you
+            in. Each works once, and they are not shown again.
+          </p>
+          <ul className="grid grid-cols-2 gap-2 mb-6" aria-label="Spare codes">
+            {spare.map((one) => (
+              <li
+                key={one}
+                className="rounded px-3 py-2 text-center text-sm tracking-wider select-all"
+                style={{ background: "rgba(244,239,227,0.06)", color: "#F4EFE3", fontFamily: "monospace" }}
+              >
+                {one}
+              </li>
+            ))}
+          </ul>
+          <button
+            type="button"
+            onClick={() => navigate("/change-password", { replace: true })}
+            className="w-full rounded font-semibold text-white py-3"
+            style={{ background: "linear-gradient(135deg,#6B5C32,#8B7A4E)" }}
+          >
+            I have kept them, done
+          </button>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -155,7 +189,7 @@ export default function Setup2FAPage() {
           className="text-2xl font-semibold mb-2"
           style={{ color: "#F4EFE3" }}
         >
-          Add two-factor sign-in
+          Switch on two-step sign-in
         </h1>
         <p className="text-sm mb-6" style={{ color: "rgba(244,239,227,0.65)" }}>
           Scan the box below with Google Authenticator, 1Password, Authy, or
@@ -178,7 +212,7 @@ export default function Setup2FAPage() {
         {qrUrl && (
           <div className="flex flex-col items-center mb-6">
             <div style={{ background: "#fff", padding: 12, borderRadius: 8 }}>
-              <QRImg data={qrUrl} size={240} alt="Two-factor setup QR code" eager />
+              <QRImg data={qrUrl} size={240} alt="Two-step sign-in QR code" eager />
             </div>
             {secret && (
               <div
@@ -250,7 +284,7 @@ export default function Setup2FAPage() {
               background: "linear-gradient(135deg,#6B5C32,#8B7A4E)",
             }}
           >
-            {confirming ? "Checking..." : "Turn on two-factor sign-in"}
+            {confirming ? "Checking..." : "Switch on two-step sign-in"}
           </button>
 
           {severity !== "hard" && (
