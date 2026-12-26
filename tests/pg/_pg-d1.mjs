@@ -12,7 +12,7 @@ import { closeSync, runSync } from "./_sync.mjs";
 import { pgTestUrl } from "./_url.mjs";
 
 const renames = JSON.parse(readFileSync(new URL("../../src/api/lib/column-rename-map.json", import.meta.url), "utf8"));
-const physical = (name) => (renames[name] ?? name).toLowerCase();
+export const physical = (name) => (renames[name] ?? name).toLowerCase();
 const FIXTURE_TABLES = "hk_loose"; // the template without foreign keys
 export const STRICT_TABLES = "hk_strict"; // as the live database
 
@@ -48,7 +48,7 @@ function filled(sql, args) {
 }
 function statements(text) {
   const out = [""];
-  for (const [i, s] of text.replace(/(^|\s)--(\s.*)?$/gm, "").split(/('(?:[^']|'')*')/).entries()) {
+  for (const [i, s] of text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)--(\s.*)?$/gm, "").split(/('(?:[^']|'')*')/).entries()) {
     if (i % 2) { out[out.length - 1] += s; continue; }
     const [first, ...rest] = s.split(";");
     out[out.length - 1] += first;
@@ -83,7 +83,15 @@ function rawOf(database) {
     if (!table) throw new Error(`not understood: ${sql.slice(0, 200)}`);
     declared.set(table.toLowerCase(), topLevel(body).map((d) => /^"?(\w+)"?/.exec(d)[1]).filter((c) => !/^(PRIMARY|UNIQUE|FOREIGN|CHECK|CONSTRAINT)$/i.test(c)));
     if (dropped.delete(table.toLowerCase())) runSync(database, `ALTER TABLE hk_was_${table} RENAME TO ${table}`);
-    if (has(table.toLowerCase()).size > 0) return;
+    if (has(table.toLowerCase()).size > 0) {
+      // What a factory leaves to its own DEFAULT, the real table wants spelled out.
+      const own = topLevel(body).map((d) => /^"?(\w+)"?[\s\S]*\bDEFAULT\s+('[^']*'|-?\d+)/i.exec(d)).filter((d) => d && has(table.toLowerCase()).has(physical(d[1])));
+      if (!own.length) return;
+      const without = new Set(runSync(database, `SELECT column_name AS c FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ${quote(table.toLowerCase())} AND column_default IS NULL AND is_identity = 'NO'`).results.map((r) => r.c));
+      const set = own.filter((d) => without.has(physical(d[1]))).map((d) => `ALTER COLUMN ${physical(d[1])} SET DEFAULT '${d[2].replaceAll("'", "")}'`);
+      if (set.length) runSync(database, `ALTER TABLE ${table} ${set.join(", ")}`);
+      return;
+    }
     columns.delete(table.toLowerCase());
     runSync(database, translateSql(sql).replace(/INTEGER PRIMARY KEY AUTOINCREMENT/gi, "BIGSERIAL PRIMARY KEY").replace(/\bREAL\b/g, "DOUBLE PRECISION"));
   };
@@ -116,7 +124,9 @@ function rawOf(database) {
       .replace(/^\s*PRAGMA table_info\((\w+)\)\s*$/i, "SELECT column_name AS name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = '$1' ORDER BY ordinal_position")
       .replace(/\bsqlite_master\b/g, "(SELECT tablename AS name, 'table' AS type FROM pg_tables WHERE schemaname = 'public') AS sqlite_master")
       // A test's own look at a flag; some of them are true booleans on Postgres.
-      .replace(/\b(is_stock)\s*=\s*([01])\b/gi, "CAST($1 AS INTEGER) = $2");
+      .replace(/((?:\b\w+\.)?\bis_stock)\s*=\s*([01])\b/gi, "CAST($1 AS INTEGER) = $2")
+      // The order the rows were written in.
+      .replace(/\bORDER BY rowid\b/gi, "ORDER BY ctid");
     const insert = /^\s*INSERT (?:OR IGNORE )?INTO "?(\w+)"?\s+VALUES/i.exec(text);
     if (insert && declared.has(insert[1].toLowerCase())) {
       text = text.replace(/\s+VALUES/i, ` (${declared.get(insert[1].toLowerCase()).join(", ")}) VALUES`);

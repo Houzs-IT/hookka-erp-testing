@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import { pathToFileURL } from "node:url";
-import { pgDatabase } from "./_pg-d1.mjs";
+import { pgDatabase, physical } from "./_pg-d1.mjs";
 
 register("./tests/_alias-loader.mjs", pathToFileURL("./"));
 const { GENERATORS, org, ym } = await import("../_number-generators.mjs");
@@ -35,7 +35,7 @@ for (const [prefix, table, column, next, digits = 3] of GENERATORS) {
   test(`${prefix}: two saves in the same moment get two numbers`, async (t) => {
     const db = pgDatabase();
     const unique = db.raw.prepare(`SELECT indexdef AS d FROM pg_indexes WHERE schemaname = 'public' AND tablename = '${table}' AND indexdef LIKE 'CREATE UNIQUE%'`).all()
-      .map((r) => r.d).filter((d) => new RegExp(`\\(([^)]*\\b)?${column.replace(/[A-Z]+/g, (c) => `_?${c.toLowerCase()}`)}\\b`).test(d));
+      .map((r) => r.d).filter((d) => new RegExp(`\\(([^)]*\\b)?${physical(column)}\\b`).test(d));
     t.diagnostic(`${table}: ${unique.join("; ") || "NO unique index on the number"}`);
     issue(db, no(999));
     const people = [db.another(), db.another()];

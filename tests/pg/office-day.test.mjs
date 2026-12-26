@@ -14,9 +14,11 @@ db.raw.exec(`
   INSERT INTO customers (id, code, name, is_active, credit_limit_sen, customer_stage, phone, contact_name) VALUES ('c1', 'C-1', 'Shop One', 1, 100000000, 'ACTIVE', '000', 'Desk');
   INSERT INTO delivery_hubs (id, customer_id, code, short_name, state, address, is_default) VALUES ('h1', 'c1', 'H1', 'Main', 'Johor', 'Test Road 1', 1);
   INSERT INTO products (id, code, name, category, base_model, size_code, size_label, status, base_price_sen) VALUES ('p1', 'PILLOW-X', 'Pillow X', 'ACCESSORY', 'PILLOW-X', '', '', 'ACTIVE', 5000);
+  INSERT INTO bom_templates (id, product_code, base_model, l1_processes, wip_components, version_status, effective_from) VALUES ('b1', 'PILLOW-X', 'PILLOW-X', '[{"deptCode":"PACKING","category":"","minutes":0}]',
+    '[{"wipCode":"PILLOW-X","wipType":"SOFA_CUSHION","quantity":1,"processes":[{"deptCode":"WEBBING","minutes":10,"category":"CAT 1"}],"children":[]}]', 'ACTIVE', '2026-01-01');
   INSERT INTO suppliers (id, code, name, status, is_active) VALUES ('s1', 'S-1', 'Supplier One', 'ACTIVE', 1);
   INSERT INTO raw_materials (id, item_code, description, item_group, base_uom, balance_qty, status, is_active) VALUES ('rm1', 'WEB', 'Webbing', 'S.WEBB', 'MTR', 0, 'ACTIVE', 1);
-  INSERT INTO departments (id, code, name, short_name, sequence, is_production) VALUES ('d1', 'WEBBING', 'Webbing', 'WEB', 1, 1);
+  INSERT INTO departments (id, code, name, short_name, sequence, is_production) VALUES ('d1', 'WEBBING', 'Webbing', 'WEB', 1, 1), ('d2', 'PACKING', 'Packing', 'PACK', 2, 1);
   INSERT INTO workers (id, emp_no, name, status, department_id, department_code, basic_salary_sen, join_date, working_hours_per_day, working_days_per_month) VALUES ('w1', 'E1', 'Worker One', 'ACTIVE', 'd1', 'WEBBING', 200000, '2020-01-01', 9, 26);
   INSERT INTO worker_tokens (token, worker_id) VALUES ('phone-test-token', 'w1');
   INSERT INTO rack_locations (id, rack) VALUES ('r1', 'A1');`);

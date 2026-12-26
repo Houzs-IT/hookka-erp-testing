@@ -17,7 +17,15 @@
   },
   {
     "file": "src/api/routes/admin.ts",
-    "error": "INSERT has more expressions than target columns"
+    "error": "column \"updated_at\" is of type timestamp without time zone but expression is of type text"
+  },
+  {
+    "file": "src/api/routes/admin.ts",
+    "error": "column \"is_stock\" is of type boolean but expression is of type text"
+  },
+  {
+    "file": "src/api/routes/admin.ts",
+    "error": "column \"leg_price_sen\" is of type integer but expression is of type text"
   },
   {
     "file": "src/api/routes/admin.ts",

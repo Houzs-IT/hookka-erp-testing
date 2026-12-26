@@ -74,7 +74,7 @@ for (const l of LISTS) {
       a.insert(l.table, { id: "other", packing_no: `${l.no}-${ym}-001`, [l.ids]: JSON.stringify([otherHolds]), org_id: "hookka" }));
     // The adapter hands the rows back in camelCase.
     const camel = (r) => r && Object.fromEntries(Object.entries(r).map(([k, v]) => [k.replace(/_(\w)/g, (_, x) => x.toUpperCase()), v]));
-    const wrap = (s) => ({ ...s, sql: s.sql, now: async () => { const r = await s.now(); return r.results ? { ...r, results: r.results.map(camel) } : r; },
+    const wrap = (s) => process.env.PG_TEST_URL ? s : ({ ...s, sql: s.sql, now: async () => { const r = await s.now(); return r.results ? { ...r, results: r.results.map(camel) } : r; },
       bind: (...v) => wrap(s.bind(...v)), all: async () => ({ results: (await s.all()).results.map(camel) }), first: async () => camel(await s.first()) });
     const out = await l.create({ var: { DB: { ...DB, prepare: (sql) => wrap(DB.prepare(sql)) } }, get: () => undefined, set() {}, req: { header: () => undefined } }, "d1");
     return { out, saved: a.all(`SELECT packing_no FROM ${l.table} ORDER BY packing_no`).map((r) => r.packing_no) };
