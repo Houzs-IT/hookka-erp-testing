@@ -96,7 +96,7 @@ export function makeFakeDb({ cards = defaultCards(), slots = [], workers = defau
     if (/^SELECT id, poNo, productName, productCode, sizeLabel, salesOrderNo FROM production_orders WHERE id = \? LIMIT 1/i.test(text)) {
       return orders.filter((o) => o.id === args[0]);
     }
-    if (/^SELECT id, productionOrderId, departmentCode, wipLabel FROM job_cards WHERE departmentCode = \?/i.test(text)) {
+    if (/^SELECT id, productionOrderId, departmentCode FROM job_cards WHERE departmentCode = \?/i.test(text)) {
       return state.cards.filter((c) => c.departmentCode === args[0]);
     }
     if (/^SELECT productCode FROM production_orders/i.test(text)) {
