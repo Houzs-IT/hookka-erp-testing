@@ -356,11 +356,11 @@ test("document_flow: anchor pick, SO refs from any document, the chain in flow o
 test("wiring: proposals and confirmations are fenced, logged, and the tools say 'ask first'", () => {
   const mcp = read("src/api/routes/mcp.ts");
   // confirm_action (round 4b: lib/mcp-write-actions.ts confirmPending): main switch,
-  // daily cap, the action's own switch (peeked), single-use claim, body fence, THEN the write
+  // day's count (notice only), the action's own switch (peeked), single-use claim, body fence, THEN the write
   const lib = read("src/api/lib/mcp-write-actions.ts");
   const ca = lib.slice(lib.indexOf("export async function confirmPending("));
   const sw = ca.indexOf('const mainOff = await kindAllowed(deps.db, "change");');
-  const cap = ca.indexOf("if (await overDailyCap(deps, cid)) {");
+  const cap = ca.indexOf("await noteActionUse(deps, cid);");
   const own = ca.indexOf("const off = await kindAllowed(deps.db, peek);");
   const claim = ca.indexOf("const act = await consumePendingAction(deps.db, cid, deps.tokenId, deps.userId, deps.now?.());");
   const fence = ca.indexOf("if (!actionBodyAllowed(act.kind, req.body)) {");

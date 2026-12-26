@@ -162,6 +162,8 @@ type Worker = {
   taxCategory?: string | null;
   taxChildReliefSen?: number | null;
   joinDate: string;
+  /** The server left out identity numbers, pay and bank details for this reader. */
+  payHidden?: boolean;
   icNumber: string;
   passportNumber: string;
   nationality: string;
@@ -3195,7 +3197,7 @@ function EmployeeMasterTab({
         align: "right",
         sortable: true,
         render: (_value, row) =>
-          <span className="font-medium">{formatRM(row.basicSalarySen)}</span>,
+          <span className="font-medium">{row.payHidden ? "Hidden" : formatRM(row.basicSalarySen)}</span>,
       },
       {
         key: "workingHoursPerDay",
@@ -3240,7 +3242,7 @@ function EmployeeMasterTab({
         sortable: true,
         render: (_value, row) =>
           <span className="font-medium">
-              {row.efficiencyAllowanceSen ? formatRM(row.efficiencyAllowanceSen) : "—"}
+              {row.payHidden ? "Hidden" : row.efficiencyAllowanceSen ? formatRM(row.efficiencyAllowanceSen) : "—"}
             </span>,
       },
       {
@@ -3270,7 +3272,7 @@ function EmployeeMasterTab({
         sortable: true,
         render: (_value, row) =>
           <span className="font-medium">
-              {row.leadershipAllowanceSen ? formatRM(row.leadershipAllowanceSen) : "—"}
+              {row.payHidden ? "Hidden" : row.leadershipAllowanceSen ? formatRM(row.leadershipAllowanceSen) : "—"}
             </span>,
       },
       {
@@ -3294,7 +3296,7 @@ function EmployeeMasterTab({
         width: "150px",
         render: (_value, row) => (
           <span className="text-xs" title="Where this worker's pay is sent">
-            {paymentDestinationLabel(row.paymentMethod, row.bankName, row.bankAccount)}
+            {row.payHidden ? "Hidden" : paymentDestinationLabel(row.paymentMethod, row.bankName, row.bankAccount)}
           </span>
         ),
       },
@@ -3307,7 +3309,7 @@ function EmployeeMasterTab({
           // Cash shows a dash rather than a blank: "—" reads as "not applicable",
           // an empty cell reads as "nobody has filled this in yet".
           const isCash = normalizePaymentMethod(row.paymentMethod) === "CASH";
-          return <span className="text-xs">{isCash ? "—" : row.bankAccount || "—"}</span>;
+          return <span className="text-xs">{row.payHidden ? "Hidden" : isCash ? "—" : row.bankAccount || "—"}</span>;
         },
       },
       {
@@ -3683,6 +3685,7 @@ function EmployeeMasterTab({
         employee={drawerEmployee}
         departments={allDepts.map((d) => ({ id: d.id, code: d.code, name: d.name }))}
         saving={drawerSaving}
+        payHidden={workers.some((w) => w.payHidden)}
         onClose={() => setDrawerId(null)}
         onSave={saveDrawer}
       />
@@ -12097,7 +12100,7 @@ function AttendanceTab({
       <Card>
         <CardContent className="p-3" title="Average basic monthly salary across active workers.">
           <p className="text-xs text-[#6B7280]">Avg Salary / Worker</p>
-          <p className="text-lg font-bold text-[#1F1D1B]">{formatCurrency(monthKpis.avgSalarySen)}</p>
+          <p className="text-lg font-bold text-[#1F1D1B]">{workers.some((w) => w.payHidden) ? "Hidden" : formatCurrency(monthKpis.avgSalarySen)}</p>
         </CardContent>
       </Card>
       <Card>
@@ -12565,6 +12568,11 @@ export default function EmployeesPage() {
         />
       )}
       {!loading && (<>
+      {(activeTab === "labor-cost" || activeTab === "department-labor") && workers.some((w) => w.payHidden) && (
+        <p role="status" className="rounded-md border border-[#E2DDD8] bg-[#FAF9F7] px-3 py-2 text-xs text-[#6B7280]">
+          Pay is hidden for your account, so salary and labor cost figures here are not complete. Ask your administrator for payroll access.
+        </p>
+      )}
       {activeTab === "working-hours" && (
         <WorkingHoursTab
           workers={workers}

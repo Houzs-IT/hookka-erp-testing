@@ -60,7 +60,7 @@ Owns production **planning, scheduling, MRP and lead times** — the read-mostly
 | `ScheduleProposalsTab` | `src/pages/planning/index.tsx:3271` | Proposals list + approve/reject UI |
 | `DrilldownModal` | `src/pages/planning/index.tsx:3581` | Per-cell schedule drilldown |
 | `computeChainWithAssignments` | `src/api/routes/planning-schedule.ts:610` | Phase-2 chain engine with per-(card,day) assignment collector |
-| `GET /schedule/:dept` | `src/api/routes/planning-schedule.ts:685` | Per-dept daily schedule data (`fabric-cutting` special at `:107`) |
+| `GET /schedule/:dept` | `src/api/routes/planning-schedule.ts:693` | Per-dept daily schedule data (`fabric-cutting` special at `:107`) |
 | `computeChain` | `src/api/lib/planning-chain.ts:2468` | Pure chain engine; takes OPTIONAL `collect` callback |
 | `scheduleCutting` / `runCutting` | `src/api/lib/planning-scheduler.ts:988 / 647` | Cutting-queue scheduler snapshot |
 | `loadCapacityConfig` / `mergeCapacityConfig` | `src/api/lib/planning-capacity.ts:405 / 317` | Per-dept capacity config from `kv_config` |

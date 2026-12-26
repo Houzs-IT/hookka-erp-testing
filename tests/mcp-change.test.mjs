@@ -233,13 +233,13 @@ test("normal: switched off between propose and confirm = not done", async () => 
   assert.equal(erp.writes.length, 0);
 });
 
-test("normal: the daily cap applies to change confirmations too", async () => {
+test("normal: a very busy day does not stop a change", async () => {
   const db = fakeDb();
   const erp = fakeErp();
   await switchOn(db, "sales-orders");
-  for (let i = 0; i < actions.ACTIONS_PER_DAY; i++) db.rows.set(`x${i}`, { user_id: "u1", used_at: "2026-12-13T01:00:00.000Z" });
+  for (let i = 0; i < 500; i++) db.rows.set(`x${i}`, { user_id: "u1", used_at: "2026-12-13T01:00:00.000Z" });
   const p = await propose(erp, db, "propose_change", { method: "PATCH", path: "/api/sales-orders/so-1/dates", body: { customerDeliveryDate: "2026-12-30" } });
-  assert.equal((await confirm(erp, db, p.confirmationId)).status, 429);
+  assert.equal((await confirm(erp, db, p.confirmationId)).status, 200);
 });
 
 // ── tier: high ──────────────────────────────────────────────────────────────
@@ -818,27 +818,20 @@ test("#1782 review 1: one row per DOCUMENT — another route or a trailing slash
   assert.equal(erp.writes.length, 0);
 });
 
-test("#1782 review 2: a bulk change counts one action per 10 rows against the daily cap, never as 1", async () => {
+test("#1782 review 2: a bulk change counts one action per 10 rows in the day's count, never as 1", async () => {
   assert.deepEqual([1, 10, 11, 50, 200].map(bulk.bulkWeight), [1, 1, 2, 5, 20]);
   const db = fakeDb();
   const erp = fakeErp();
   const p = await bulkWaiting(erp, db);
-  // the stored weight is what the cap reads (2 rows → 1); a 200-row one would be 20
+  // the stored weight is what the day's count reads (2 rows → 1); a 200-row one would be 20
   db.rows.get(p.confirmationId).weight = 20;
-  // used today: 481 (one of them a 480-weight bulk): 481 + 20 > 500
   db.rows.set("mcpa_used1", { id: "mcpa_used1", token_id: "t1", user_id: "u1", kind: "change", payload_json: "{}", used_at: "2026-12-13T01:00:00.000Z", weight: 480 });
   db.rows.set("mcpa_used2", { id: "mcpa_used2", token_id: "t1", user_id: "u1", kind: "change", payload_json: "{}", used_at: "2026-12-13T01:05:00.000Z" });
   assert.equal(await actions.confirmedSince(db, "u1", "2026-12-12T16:00:00.000Z"), 481, "a used bulk counts its weight");
-  const a = await approveInApp(erp, db, p.confirmationId);
-  assert.equal(a.status, 429);
-  assert.match(a.text, /counts as 20 of your 500 AI actions a day \(one per 10 rows\)/);
-  assert.equal(erp.writes.length, 0);
-  assert.equal(db.rows.get(p.confirmationId).used_at, null, "not used up: it can still be approved another day");
-  // under the cap it runs, and then counts its weight
-  db.rows.get(p.confirmationId).weight = 5;
+  // past the mark it still runs, and counts its weight
   const ok = await approveInApp(erp, db, p.confirmationId);
   assert.equal(ok.ok, true, ok.text);
-  assert.equal(await actions.confirmedSince(db, "u1", "2026-12-12T16:00:00.000Z"), 486);
+  assert.equal(await actions.confirmedSince(db, "u1", "2026-12-12T16:00:00.000Z"), 501);
   // the weight is set when the proposal is made
   const made = await actions.createPendingAction(db, { tokenId: "t1", userId: "u1", kind: "change", payload: {}, summary: "x", weight: 7 });
   assert.equal(db.rows.get(made.id).weight, 7);

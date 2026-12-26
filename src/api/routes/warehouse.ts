@@ -14,9 +14,10 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, requireAnyRead } from "../lib/rbac";
 import { capList } from "../lib/list-cap";
 import { todayYmdMY } from "../../lib/utils";
+import { WAREHOUSE_READ } from "../lib/read-gates";
 
 const app = new Hono<Env>();
 
@@ -248,6 +249,8 @@ async function replaceRackItems(
 
 // GET /api/warehouse — list all rack locations + summary + grouped-by-rack
 app.get("/", async (c) => {
+  const refused = await requireAnyRead(c, WAREHOUSE_READ);
+  if (refused) return refused;
   const [locs, items] = await Promise.all([
     c.var.DB.prepare("SELECT * FROM rack_locations ORDER BY rack").all<RackLocationRow>(),
     // LEFT JOIN production_orders so each rack item carries the customer PO + a
@@ -456,6 +459,8 @@ app.post("/racks", async (c) => {
 
 // GET /api/warehouse/movements — filter by type/from/to and return sorted DESC
 app.get("/movements", async (c) => {
+  const refused = await requireAnyRead(c, WAREHOUSE_READ);
+  if (refused) return refused;
   const type = c.req.query("type");
   const from = c.req.query("from");
   const to = c.req.query("to");
@@ -565,6 +570,8 @@ app.post("/movements", async (c) => {
 // each carrying the resolved document reference (PO no / SO no) via the same
 // production_orders LEFT JOIN used by /movements.
 app.get("/:id/details", async (c) => {
+  const refused = await requireAnyRead(c, WAREHOUSE_READ);
+  if (refused) return refused;
   const id = c.req.param("id");
   const [row, items, moves] = await Promise.all([
     c.var.DB.prepare("SELECT * FROM rack_locations WHERE id = ?")
@@ -611,6 +618,8 @@ app.get("/:id/details", async (c) => {
 
 // GET /api/warehouse/:id — single rack location + items
 app.get("/:id", async (c) => {
+  const refused = await requireAnyRead(c, WAREHOUSE_READ);
+  if (refused) return refused;
   const id = c.req.param("id");
   const [row, items] = await Promise.all([
     c.var.DB.prepare("SELECT * FROM rack_locations WHERE id = ?")

@@ -3102,6 +3102,20 @@
   },
   {
    "method": "POST",
+   "path": "/api/assistant/actions/:id/:decision",
+   "module": "assistant",
+   "file": "src/api/routes/assistant.ts",
+   "permissions": [],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "route (after only)",
+   "tier": "never",
+   "reason": "the Confirm button on an assistant card: only the person's own press in Hookka, never an AI"
+  },
+  {
+   "method": "POST",
    "path": "/api/assistant/chat",
    "module": "assistant",
    "file": "src/api/routes/assistant.ts",
@@ -3305,7 +3319,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
    "tier": "never",
    "reason": "sign-in, passwords and sessions"
   },
@@ -17192,7 +17206,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/users/:id",
    "audit": "route (before+after)",
    "tier": "never",
@@ -17379,7 +17393,7 @@
    "readsBody": false,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (before+after)",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -17396,7 +17410,7 @@
    "readsBody": false,
    "bodyPassedOn": true,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
    "tier": "high",
    "reason": "users / roles / access / settings"
   },
@@ -17781,7 +17795,19 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
+   "deletesRows": {
+    "tables": [
+     "login_failures"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "login_failures"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "worker phone app (worker PIN token), not an office login"
   },
@@ -17825,14 +17851,16 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
    "deletesRows": {
     "tables": [
+     "login_failures",
      "worker_tokens"
     ],
     "soft": false,
     "allowed": [],
     "unallowed": [
+     "login_failures",
      "worker_tokens"
     ],
     "softAllowed": false,
@@ -18455,11 +18483,13 @@
    "audit": "route (after only)",
    "deletesRows": {
     "tables": [
+     "login_failures",
      "worker_tokens"
     ],
     "soft": false,
     "allowed": [],
     "unallowed": [
+     "login_failures",
      "worker_tokens"
     ],
     "softAllowed": false,
@@ -18483,11 +18513,13 @@
    "audit": "route (after only)",
    "deletesRows": {
     "tables": [
+     "login_failures",
      "worker_tokens"
     ],
     "soft": false,
     "allowed": [],
     "unallowed": [
+     "login_failures",
      "worker_tokens"
     ],
     "softAllowed": false,

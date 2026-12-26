@@ -5,6 +5,7 @@
 // close on Esc. Everything else in the kit stays in the page flow or on the
 // shared ResponsiveActionDock.
 // ---------------------------------------------------------------------------
+import { leaveAloneLabel } from "../../../../lib/dialog-words";
 import { useEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ExternalLink, X, type LucideIcon } from "lucide-react";
@@ -60,7 +61,7 @@ export function ConfirmDialog({ spec, busy, onCancel }: { spec: ConfirmSpec | nu
         <div style={{ marginTop: 6, fontSize: 13.5, lineHeight: 1.5, color: C.body }}>{spec.body}</div>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8, marginTop: 18 }}>
           <button type="button" onClick={onCancel} disabled={busy} style={{ ...BTN, height: 46, borderRadius: 12, background: C.card, color: C.body, fontSize: 14, fontWeight: 700, boxShadow: "var(--c-sh-ring)", opacity: busy ? 0.6 : 1 }}>
-            {spec.cancelLabel ?? "Cancel"}
+            {spec.cancelLabel ?? leaveAloneLabel(spec.title)}
           </button>
           <button
             ref={okRef}

@@ -23,6 +23,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { resolveWorkerToken } from "./worker-auth";
+import { fileTicket, readFileTicket } from "../lib/worker-file-ticket";
 import { isShownInBrowser, servedType } from "../lib/served-file";
 import { computeMonthlyLabor, computeAttendanceDayDetail, absenceCutoffDay, effectiveSalarySenForMonth, loggedHours, otHoursOfDay, payDayType, workerPayrollDayRateSen } from "../../lib/labor-engine";
 import { creditCardToPics, jcMinutesTotal } from "../../lib/job-card-minutes";
@@ -523,14 +524,35 @@ type ProductionOrderRow = {
 // the dashboard route is untouched. Path is /ann-files (NOT /announcements/...):
 // /api/worker/announcements is a separate sub-app that would swallow that prefix.
 // ============================================================
+app.get("/ann-files/links", async (c) => {
+  const workerId = await resolveWorkerToken(c.var.DB, c.req.header("x-worker-token"));
+  if (!workerId) {
+    return c.json({ success: false, error: "Not authenticated" }, 401);
+  }
+  const key = c.env.SUPABASE_SERVICE_KEY;
+  if (!key) return c.json({ success: false, error: "file storage unavailable" }, 503);
+  const ids = (c.req.query("ids") ?? "").split(",").filter(Boolean).slice(0, 100);
+  const links: Record<string, string> = {};
+  for (const id of ids) {
+    links[id] = `/api/worker/ann-files/${encodeURIComponent(id)}/download?t=${await fileTicket(key, workerId, id)}`;
+  }
+  return c.json({ success: true, links });
+});
+
 app.get("/ann-files/:id/download", async (c) => {
-  // Auth: accept the worker token from the header (in-app fetch) OR a ?wt=
-  // query param. A native <img>/<video>/<a download> load CANNOT set a custom
-  // header, so without this they'd 401 ("Not authenticated") — that was why
-  // announcement photos/PDFs failed to open on the phone. Scoped to this
-  // read-only, announcement-files-only route, so the blast radius is tiny.
-  const token = c.req.header("x-worker-token") || c.req.query("wt") || undefined;
-  const workerId = await resolveWorkerToken(c.var.DB, token);
+  // The header (in-app fetch), or the ticket a picture, video or download link
+  // carries (lib/worker-file-ticket.ts). The leaver rule applies to both.
+  let workerId = await resolveWorkerToken(c.var.DB, c.req.header("x-worker-token"));
+  const ticket = c.req.query("t");
+  if (!workerId && ticket && c.env.SUPABASE_SERVICE_KEY) {
+    const named = await readFileTicket(c.env.SUPABASE_SERVICE_KEY, ticket, c.req.param("id"));
+    const who = named
+      ? await c.var.DB.prepare("SELECT status, resignedAt FROM workers WHERE id = ?")
+          .bind(named)
+          .first<{ status: string; resignedAt?: string | null }>()
+      : null;
+    if (who && canUseWorkerApp(who, todayYmdMY())) workerId = named;
+  }
   if (!workerId) {
     return c.json({ success: false, error: "Not authenticated" }, 401);
   }

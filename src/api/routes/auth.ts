@@ -37,7 +37,7 @@ import {
   clientIp,
 } from "../lib/rate-limit";
 import { emitAudit } from "../lib/audit";
-import { hashResetToken, resetTokenCandidates } from "../lib/reset-token";
+import { hashResetToken, resetTokenCandidates, retireResetTokens } from "../lib/reset-token";
 import { stampSessionDevice } from "../lib/user-sessions";
 import { provisionPersonalMailbox } from "../lib/mail-provision";
 import { issuePendingTotpToken } from "../lib/totp-pending";
@@ -57,6 +57,7 @@ import {
   sessionCookieHeader,
   csrfCookieHeader,
 } from "../lib/session-cookie";
+import { tellConnectPasswordChanged } from "../lib/connect-notify";
 
 const app = new Hono<Env>();
 
@@ -238,17 +239,6 @@ app.post("/login", async (c) => {
     });
     return c.json({ success: false, error: "Invalid credentials" }, 401);
   }
-  if (user.isActive !== 1) {
-    emitCounter(c, "auth.login_fail", { resource: "account_disabled" });
-    await emitAudit(c, {
-      resource: "auth",
-      resourceId: user.id,
-      action: "login.fail",
-      after: { reason: "account_disabled" },
-    });
-    return c.json({ success: false, error: "Your account is switched off. Ask your administrator." }, 403);
-  }
-
   const ok = await verifyPassword(password, user.passwordHash);
   if (!ok) {
     emitCounter(c, "auth.login_fail", { resource: "bad_password" });
@@ -261,6 +251,17 @@ app.post("/login", async (c) => {
     });
     return c.json({ success: false, error: "Invalid credentials" }, 401);
   }
+  if (user.isActive !== 1) {
+    emitCounter(c, "auth.login_fail", { resource: "account_disabled" });
+    await emitAudit(c, {
+      resource: "auth",
+      resourceId: user.id,
+      action: "login.fail",
+      after: { reason: "account_disabled" },
+    });
+    return c.json({ success: false, error: "Your account is switched off. Ask your administrator." }, 403);
+  }
+
   await clearLoginFailures(c.var.DB, accountKey);
 
   // Phase C.6 — TOTP gate. If the user is enrolled, do NOT issue a session
@@ -759,6 +760,7 @@ app.post("/change-password", async (c) => {
   }
 
   const newHash = await hashPassword(newPassword);
+  await retireResetTokens(c.var.DB, user.email);
   await c.var.DB.prepare("UPDATE users SET passwordHash = ? WHERE id = ?")
     .bind(newHash, userId)
     .run();
@@ -785,6 +787,7 @@ app.post("/change-password", async (c) => {
 
   // End every session (and connected AI app) for this account, this one
   // included: the person signs in again with the new password.
+  await tellConnectPasswordChanged(c, user.email);
   try {
     await purgeUserSessions(c.var.DB, c.env.SESSION_CACHE, userId);
   } catch (err) {
@@ -896,7 +899,7 @@ app.post("/forgot-password", async (c) => {
 
   // Look up user. If absent, return generic success (no email send).
   const user = await c.var.DB.prepare(
-    "SELECT id, email, displayName FROM users WHERE email = ?",
+    "SELECT id, email, displayName FROM users WHERE LOWER(email) = LOWER(?)",
   )
     .bind(email)
     .first<{ id: string; email: string; displayName: string | null }>();
@@ -914,6 +917,7 @@ app.post("/forgot-password", async (c) => {
   // doesn't currently populate them — the audit_events row written by
   // emitAudit() below already captures actor identity for forensics.
   // Skipping them here avoids needing entries in column-rename-map.json.
+  await retireResetTokens(c.var.DB, email);
   await c.var.DB.prepare(
     `INSERT INTO password_reset_tokens (token, email, expiresAt)
      VALUES (?, ?, ?)`,
@@ -1073,7 +1077,7 @@ app.post("/reset-password", async (c) => {
   }
 
   const user = await c.var.DB.prepare(
-    "SELECT id FROM users WHERE email = ?",
+    "SELECT id FROM users WHERE LOWER(email) = LOWER(?)",
   )
     .bind(row.email)
     .first<{ id: string }>();
@@ -1119,6 +1123,7 @@ app.post("/reset-password", async (c) => {
     );
   }
   try {
+    await retireResetTokens(c.var.DB, row.email);
     await c.var.DB.prepare(
       "UPDATE users SET passwordHash = ? WHERE id = ?",
     )
@@ -1166,6 +1171,7 @@ app.post("/reset-password", async (c) => {
     resourceId: user.id,
     action: "password-reset-complete",
   });
+  await tellConnectPasswordChanged(c, row.email);
 
   return c.json({
     success: true,
@@ -1401,6 +1407,13 @@ app.post("/accept-invite", async (c) => {
   // "Signed-in devices" — record browser + IP on the new session (best-effort,
   // never blocks sign-in). See lib/user-sessions.ts.
   await stampSessionDevice(c, sessionToken);
+
+  await emitAudit(c, {
+    resource: "users",
+    resourceId: userId,
+    action: "invite-accept",
+    after: { email: invite.email, role: invite.role },
+  });
 
   // T-012 R5: link (or create) the personal mailbox the invite reserved.
   // Best-effort — the account and session above are already committed.

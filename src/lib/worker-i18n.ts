@@ -132,6 +132,12 @@ const dict: Dict = {
   'login.phoneLast4': {
     en: 'Last 4 digits of your phone',
   },
+  'login.empNoRequired': {
+    en: 'Enter your employee number.',
+  },
+  'login.pinSixDigits': {
+    en: 'The PIN must be 6 digits.',
+  },
   'login.phoneLast4Required': {
     en: 'Enter the last 4 digits of your phone number',
   },
@@ -1081,6 +1087,9 @@ const dict: Dict = {
   'err.pinReset': {
     en: 'Set your PIN again before you can sign in.',
   },
+  'err.pinOffice': {
+    en: 'Your PIN is old and there is no phone number on file. Ask the office to give you a new PIN.',
+  },
   'err.pinNotSet': {
     en: 'You have no PIN yet. Set your PIN first.',
   },
@@ -1216,7 +1225,7 @@ export function translateFor(lang: WorkerLang, id: string): string {
 const SERVER_WORDS: Record<string, string> = {
   unauthorized: 'err.signIn', unauthenticated: 'err.signIn', 'not authenticated': 'err.signIn', forbidden: 'err.forbidden',
   'not found': 'err.notFound', 'worker not found': 'err.workerNotFound', punch_in_first: 'err.punchInFirst', unknown_dept: 'err.unknownDept',
-  pin_setup_needs_phone: 'err.pinNeedsPhone', pin_reset_required: 'err.pinReset', pin_not_set: 'err.pinNotSet', 'wrong pin': 'err.wrongPin',
+  pin_setup_needs_phone: 'err.pinNeedsPhone', pin_reset_required: 'err.pinReset', pin_reset_needs_office: 'err.pinOffice', pin_not_set: 'err.pinNotSet', 'wrong pin': 'err.wrongPin',
 };
 
 /**
