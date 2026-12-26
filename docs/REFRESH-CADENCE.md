@@ -1,5 +1,7 @@
 # Refresh cadence - every data surface (2026-12-26 inventory)
 
+> **Last verified: 2026-12-26 on branch `perf/dashboard-cadence` (to `main`)**: tiers approved by the owner; the four "Built" items read from this branch's code; the rest is the inventory's proposal, to be re-stamped as each tier lands.
+
 Owner rules: SO & production orders LIVE; what you just did yourself shows INSTANTLY; reports tiered; locked periods frozen. 272 surfaces inventoried (workflow wf_3dda8a87, evidence per row in scratch cadence-rows.json; move to docs/data when implementing).
 
 ## Tier definitions
