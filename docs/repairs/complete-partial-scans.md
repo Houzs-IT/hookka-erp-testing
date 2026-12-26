@@ -1,5 +1,7 @@
 # Repair: complete partial-scanned job cards (2026-12-26)
 
+> **Last verified: 2026-12-26 on branch `fix/backfill-partial-scans` (to `main`)**: written with the endpoint, workflow and pins it describes; dry-run output shape read from the code.
+
 Owner: 「以前旧卡 scan 到一半了，你帮我全部 mark complete 掉，就不需要 office 去弄」。
 
 Until the one-sticker rule (PR #1984), a piece-QR scan completed one piece, so a
