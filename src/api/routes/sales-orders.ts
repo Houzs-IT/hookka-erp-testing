@@ -22,7 +22,7 @@ import { requirePermission, requireReadOrDashboardTab } from "../lib/rbac";
 import { textCapError, SO_HEADER_CAPS, SO_ITEM_CAPS } from "../lib/text-caps";
 import { customerScopeSql, isCustomerScoped, denyForeignCustomerWrite } from "../lib/customer-scope";
 import { lateToCustomerOrders } from "../lib/kpi-metrics";
-import { soListFilter } from "../lib/so-list-filters";
+import { soListFilter, soListOrder } from "../lib/so-list-filters";
 import { deliveredQtyBySo, loadSoProgress } from "../lib/so-list-progress";
 import { assertCustomerBillable } from "../lib/customer-stage";
 import { emitAudit, buildAuditStatement } from "../lib/audit";
@@ -726,6 +726,8 @@ app.get("/", async (c) => {
 
   const filter = await soListFilter((k) => c.req.query(k), itemsSourceSql, (period) => lateOrderIds(c, period));
   if (!filter.ok) return c.json({ success: false, error: filter.error }, 400);
+  const orderBy = soListOrder(c.req.query("sort"));
+  if (!orderBy) return c.json({ success: false, error: "sort must be expectedDD, orderDate, customer or amount, then :asc or :desc" }, 400);
 
   // Narrow the PAGE and the COUNT with the same predicate. The response filter
   // downstream would have removed the foreign rows anyway, but it cannot fix
@@ -737,7 +739,7 @@ app.get("/", async (c) => {
   const readPage = (columns: string) =>
     db
       .prepare(
-        `SELECT ${columns} FROM ${soSourceSql} ${orgWhere}${filter.clause}${scopeClause} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+        `SELECT ${columns} FROM ${soSourceSql} ${orgWhere}${filter.clause}${scopeClause} ORDER BY ${orderBy}, id DESC LIMIT ? OFFSET ?`,
       )
       .bind(...orgParams, ...filter.binds, ...listScope.binds, limit, offset)
       .all<SalesOrderRow>();

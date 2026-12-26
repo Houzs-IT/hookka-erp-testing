@@ -6,8 +6,10 @@
 // Expected date row, prominent total, cancelled rows dimmed). This rebuild
 // matches the v20 look while keeping the REAL data + the existing sales power
 // features (design "A": v20 look + keep function):
-//   • same GET /api/sales-orders + the salesConfig source mapping (real fields
-//     companySO / customerName / customerPO / totalSen / status…),
+//   • the salesConfig source mapping (real fields companySO / customerName /
+//     customerPO / totalSen / status…), over GET /api/sales-orders 50 at a time
+//     with the counts and RM from /stats (lib/so-list-query.ts says when the
+//     full list is read instead),
 //   • KEEPS: ＋ create (FormSheet), Scan-PO OCR, and Filter/Sort sheet,
 //   • summary strip shows count + revenue (sum of totalSen); "outstanding" is
 //     omitted on the list because the list rows carry no paid figure — we don't
@@ -94,6 +96,9 @@ import { SalesFilterSheet } from "./SalesFilterSheet";
 import { useBack } from "../lib/use-back";
 import { MoreRows } from "../components/MoreRows";
 import { useMoreRows } from "../lib/use-more-rows";
+import { soListQuery, soStatsFigures, type SoStats } from "../lib/so-list-query";
+import { useSoPages } from "../lib/use-so-pages";
+import { useKept } from "@/lib/use-so-search";
 
 // Sales Orders v3 shadows (Sales Orders v3.dc.html).
 const SHADOW_CONTROL = "0 1px 2px rgba(31,29,27,.05),0 8px 22px -10px rgba(31,29,27,.18)";
@@ -138,6 +143,8 @@ const CHIPS: { key: string; label: string }[] = [
   { key: "DELIVERED", label: "Delivered" },
   { key: "CANCELLED", label: "Cancelled" },
 ];
+const CHIP_KEYS = CHIPS.map((c) => c.key).filter((k) => k !== "all");
+const statsUrl = (query: string) => `/api/sales-orders/stats${query ? `?${query}` : ""}`;
 
 export function SalesScreen() {
   const navigate = useNavigate();
@@ -152,7 +159,6 @@ export function SalesScreen() {
   const columns = tablet && !inPane;
   const source = salesConfig.sources[0];
 
-  const { data, loading, error } = useCachedJson<unknown>(source.url);
   // BUG-2026-12-01-647: search, chip, filters and sort live in the URL (?v=…), so
   // opening an order and pressing Back returns to the same list, as desktop does.
   const [view, setView] = useUrlViewState<SalesView>("v", {
@@ -169,12 +175,37 @@ export function SalesScreen() {
   const [createSpec, setCreateSpec] = useState<FormSpec | null>(null);
   const [scanOpen, setScanOpen] = useState(false);
 
+  // What the filter sheet's controls show while it is open, to count it for the apply button.
+  const [sheetDraft, setSheetDraft] = useState<Record<string, ActiveFilter> | null>(null);
+  const draft = useDebounced(sheetDraft);
+  const draftQuery = filterOpen && draft ? soListQuery("all", draft, dq, null) : null;
+  const draftStats = useCachedJson<SoStats>(draftQuery ? statsUrl(draftQuery.counts) : null);
+
+  // The server does the choosing; the full list is read only for what it cannot answer.
+  const query = soListQuery(chip, filters, dq, sort);
+  const needFull = query === null || (filterOpen && !!draft && !draftQuery);
+  const full = useCachedJson<unknown>(needFull ? source.url : null);
+  const pages = useSoPages(query?.list ?? null);
+  const statsNow = useCachedJson<SoStats & { success?: boolean }>(query ? statsUrl(query.counts) : null);
+  const keptStats = useKept(statsNow.data && statsNow.data.success !== false ? statsNow.data : null);
+  const server = query !== null;
+  // A count that could not be read is left out, never an older one under a new question.
+  const stats = server && !(statsNow.error && !statsNow.data) ? keptStats : null;
+
+  // The last rows stay on screen while the full list is on the way.
+  const fullData = useKept(full.data);
   const allRows = useMemo(
-    () => (data ? source.select(data) : []),
-    [data, source],
+    () => (fullData ? source.select(fullData) : []),
+    [fullData, source],
   );
+  const loading = server ? pages.loading : full.loading;
+  const failed = server ? pages.failed : !!full.error && !fullData;
+  // The list asked for now could not be read (not merely a later page of it).
+  const listFailed = server ? pages.firstFailed : failed;
+  const retryList = server ? pages.retry : full.refresh;
 
   const rows = useMemo(() => {
+    if (server || !fullData) return pages.rows ? source.select({ data: pages.rows }) : [];
     const byChip = allRows.filter(
       (r) => chipMatches(str(r, "status"), chip),
     );
@@ -182,10 +213,11 @@ export function SalesScreen() {
     // Empty dates (no Expected DD) go last instead of first (BUG-2026-12-01-650).
     const sortCol = sort ? source.columns.find((c) => c.key === sort.key) : undefined;
     return emptyLast(applySort(filtered, source.columns, sort), sortCol ? (r) => sortCol.value(r) : null);
-  }, [allRows, chip, source, filters, dq, sort]);
+  }, [server, fullData, pages.rows, allRows, chip, source, filters, dq, sort]);
 
+  const figures = stats ? soStatsFigures(stats, chip, CHIP_KEYS) : null;
   // Per-chip counts + the summary strip (count · revenue over the searched set).
-  const chipCounts = useMemo(() => {
+  const fullCounts = useMemo(() => {
     const searched = applyFilters(allRows, source.columns, filters, dq);
     const c: Record<string, number> = { all: searched.length, [OPEN_CHIP]: 0 };
     for (const r of searched) {
@@ -198,7 +230,9 @@ export function SalesScreen() {
 
   // BUG-2026-12-01-646: "All" = Confirmed Sales (no Draft / On Hold / Cancelled), as
   // mobile Home and the desktop dashboards show; one status chip = exactly its rows.
-  const summary = useMemo(() => ({ count: rows.length, rev: soSummaryRevenueSen(rows, chip) }), [rows, chip]);
+  const fullSummary = useMemo(() => ({ count: rows.length, rev: soSummaryRevenueSen(rows, chip) }), [rows, chip]);
+  const chipCounts: Record<string, number> = server ? figures?.counts ?? {} : fullCounts;
+  const summary = server ? figures : fullData ? fullSummary : null;
 
   const fCount = activeFilterCount(filters);
   const fChips = useMemo(
@@ -226,7 +260,11 @@ export function SalesScreen() {
     });
 
   const today = localToday();
-  const page = useMoreRows(rows, `${chip}|${dq}|${JSON.stringify(filters)}|${sort?.key}:${sort?.dir}`);
+  const painted = useMoreRows(rows, `${chip}|${dq}|${JSON.stringify(filters)}|${sort?.key}:${sort?.dir}`);
+  // Server pages are painted as they come and the next is asked for near the bottom; the full
+  // list is painted 40 at a time. A failed later page is offered again under the rows.
+  const page = server ? { shown: rows, hidden: pages.hidden, more: pages.more } : painted;
+  const retry = server && pages.failed && !pages.firstFailed ? pages.retry : undefined;
   const cards = page.shown.map((r) => (
     <PhoneSoCard
       today={today}
@@ -248,9 +286,9 @@ export function SalesScreen() {
       <>
         <PhoneSearchRow q={q} setQ={setQ} onScan={() => setScanOpen(true)} />
         <PhoneChips chip={chip} setChip={pickChip} counts={chipCounts} />
-        {data ? <PhoneSummary title={heroTitle} count={summary.count} rev={summary.rev} /> : null}
+        {summary ? <PhoneSummary title={heroTitle} count={summary.count} rev={summary.rev} /> : null}
         <PhoneListBar
-          count={data ? rows.length : null}
+          count={summary ? summary.count : null}
           fCount={fCount}
           onFilter={() => setFilterOpen(true)}
         />
@@ -263,10 +301,19 @@ export function SalesScreen() {
         ) : null}
       </>
 
-      {loading && !data ? (
+      {listFailed && rows.length > 0 ? (
+        // Said above the older rows left on screen.
+        <div style={{ display: "flex", flexDirection: "column", padding: "0 18px" }}>
+          <MoreRows hidden={0} onMore={retryList} retry={retryList} />
+        </div>
+      ) : null}
+
+      {loading && rows.length === 0 ? (
         <Msg text="Loading…" />
-      ) : error && !data ? (
-        <Msg text="Couldn’t load sales orders." />
+      ) : failed && rows.length === 0 ? (
+        <div style={{ display: "flex", flexDirection: "column", padding: "8px 18px 120px" }}>
+          <MoreRows hidden={0} onMore={retryList} retry={retryList} />
+        </div>
       ) : rows.length === 0 ? (
         <Msg
           text={narrowed ? "No matching sales orders." : "No sales orders. Tap + to create one."}
@@ -285,12 +332,12 @@ export function SalesScreen() {
       ) : columns ? (
         <ResponsiveGrid gap={11} style={{ padding: "8px 18px 120px" }}>
           {cards}
-          <MoreRows hidden={page.hidden} onMore={page.more} />
+          <MoreRows auto={server} hidden={page.hidden} onMore={page.more} retry={retry} />
         </ResponsiveGrid>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 11, padding: "8px 18px 120px" }}>
           {cards}
-          <MoreRows hidden={page.hidden} onMore={page.more} />
+          <MoreRows auto={server} hidden={page.hidden} onMore={page.more} retry={retry} />
         </div>
       )}
 
@@ -302,7 +349,9 @@ export function SalesScreen() {
         search={dq}
         filters={filters}
         chip={chip}
-        chipKeys={CHIPS.map((c) => c.key).filter((k) => k !== "all")}
+        chipKeys={CHIP_KEYS}
+        onDraft={setSheetDraft}
+        count={draftQuery ? draftStats.data?.total ?? null : fullData ? undefined : null}
         // The sort button opens this sheet at every width, so it always carries the Sort section.
         withSort
         sort={sort}
