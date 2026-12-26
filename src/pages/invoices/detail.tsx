@@ -101,11 +101,14 @@ export default function InvoiceDetailPage() {
   }, [invResp]);
   // Review C1-5: every line's files in one request (rights: the component).
   const lineFiles = useFlowLineFiles("INVOICE", invoice?.id);
-  const { data: allInvResp, refresh: refreshAllInvoices } = useCachedJson<{ success?: boolean; data?: Invoice[] }>(invoice ? "/api/invoices" : null);
+  // The customer's other invoices, by id so a renamed customer keeps them; by name only when there is no id.
+  const { data: allInvResp, refresh: refreshAllInvoices } = useCachedJson<{ success?: boolean; data?: Invoice[] }>(
+    !invoice ? null : invoice.customerId ? `/api/invoices?customerId=${encodeURIComponent(invoice.customerId)}` : "/api/invoices",
+  );
   const customerInvoices: Invoice[] = useMemo(() => {
     if (!invoice) return [];
     const all = allInvResp?.success ? allInvResp.data ?? [] : Array.isArray(allInvResp) ? allInvResp : [];
-    return all.filter((inv) => inv.customerName === invoice.customerName && inv.id !== invoice.id);
+    return all.filter((inv) => (invoice.customerId || inv.customerName === invoice.customerName) && inv.id !== invoice.id);
   }, [allInvResp, invoice]);
   const loading = invLoading;
   const [updating, setUpdating] = useState(false);

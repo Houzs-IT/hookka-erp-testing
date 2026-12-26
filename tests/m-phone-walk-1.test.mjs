@@ -48,13 +48,14 @@ test("the /m shell wraps every route in the phone message box, which hears the a
   for (const ev of ["hookka:movement-error", "hookka:list-truncated"]) assert.ok(toast.includes(`addEventListener("${ev}"`), ev);
 });
 
-test("500 sales orders: 40 cards, Show more (460 more), the count still says 500", async () => {
+// The phone Sales list is paged by the server, 50 at a time; the other lists still paint 40 of a full list.
+test("500 sales orders: the first 50 cards, the next are asked for below, the count still says 500", async () => {
   const rows = Array.from({ length: 500 }, (_, i) => ({ ...listFixture().data[1], id: `so-${i}`, companySOId: `SO-T-${i}` }));
   const html = await renderScreen("src/pages/m/screens/SalesScreen.tsx", "SalesScreen", {
     route: "/m/sales", routePath: "/m/sales", list: { success: true, data: rows },
   });
-  assert.equal(new Set(html.match(/SO-T-\d+/g)).size, 40);
-  assert.ok(text(html).includes("Show more (460 more)") || html.includes("Show more (<!-- -->460<!-- --> more)"));
+  assert.equal(new Set(html.match(/SO-T-\d+/g)).size, 50);
+  assert.ok(html.includes("Show more (450 more)"));
   assert.match(text(html), /500/);
 });
 

@@ -739,11 +739,12 @@ export type StatementRow = { id: string; invoiceNo: string; status: string; bala
  * the same customer's OTHER invoices — matched by customer name, as the desktop
  * does — newest first. Money comes straight from the list rows (total − paid).
  */
-export function customerStatementRows(resp: unknown, customerName: string, excludeId: string): StatementRow[] {
+export function customerStatementRows(resp: unknown, customerName: string, excludeId: string, oneCustomer = false): StatementRow[] {
+  // `oneCustomer`: the rows were asked for by customer id, so an older name on them is the same customer.
   const name = customerName.trim();
-  if (!name) return [];
+  if (!oneCustomer && !name) return [];
   return invoiceList(resp)
-    .rows.filter((r) => s(r, "customerName", "customer_name").trim() === name && s(r, "id") !== excludeId)
+    .rows.filter((r) => (oneCustomer || s(r, "customerName", "customer_name").trim() === name) && s(r, "id") !== excludeId)
     .map((r) => ({
       id: s(r, "id"),
       invoiceNo: s(r, "invoiceNo", "invoice_no") || "—",

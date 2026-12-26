@@ -7,6 +7,10 @@
 // (src/pages/sales/index.tsx, filteredOrdersForKpi and the two after it).
 //
 //   search | q        order numbers, customer, reference, or a line's product code
+//   statusIs          comma list of STORED statuses, no groups (the phone's chips
+//                     and the order pickers: "CONFIRMED" there is that one status)
+//   expFrom, expTo    Hookka expected delivery date; an order without one is left out
+//   minSen, maxSen    order total in sen, inclusive
 //   status            comma list. As on the page, OUTSTANDING and CONFIRMED are
 //                     GROUPS (src/lib/so-status.ts), not the stored status.
 //   scope=open        every order not delivered, closed or cancelled. INVOICED
@@ -18,6 +22,8 @@
 //   company           sales_org_code; a blank one reads as the default company
 //   category          the order's ONE primary category (getPrimarySoCategory)
 //   filter=late-to-customer & period=YYYY-MM   the KPI card's late orders
+//
+// soListOrder, below, is the paged list's `sort` (the phone's sort choices).
 //
 // Filters combine with AND. A value that cannot be read is an error, never
 // ignored: ignoring it would answer with the whole list.
@@ -37,6 +43,29 @@ const STATUS_GROUPS: Record<string, ReadonlySet<string>> = {
 const KNOWN_STATUSES = new Set(["DRAFT", "ON_HOLD", "CANCELLED", ...CONFIRMED_STATUSES]);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const holes = (n: number) => Array(n).fill("?").join(",");
+const ymdSql = (column: string) => `SUBSTR(COALESCE(CAST(${column} AS TEXT),''),1,10)`;
+
+const SORTS: Record<string, string> = {
+  expectedDD: ymdSql("hookka_expected_dd"),
+  orderDate: ymdSql("company_so_date"),
+  customer: "LOWER(COALESCE(customer_name,''))",
+  amount: "COALESCE(total_sen,0)",
+};
+const NEWEST = "created_at DESC";
+
+/**
+ * ORDER BY for `sort=<key>:asc|desc`; none = newest first. An order with nothing
+ * to sort by goes last either way. null = a sort that is not known. The caller
+ * ends it on the id, so that two pages never share a row.
+ */
+export function soListOrder(sort: string | undefined): string | null {
+  if (!sort) return NEWEST;
+  const [key, dir] = sort.split(":");
+  const expr = Object.hasOwn(SORTS, key) ? SORTS[key] : undefined;
+  if (!expr || (dir !== "asc" && dir !== "desc")) return null;
+  const blankLast = key === "amount" ? "" : `CASE WHEN ${expr} = '' THEN 1 ELSE 0 END, `;
+  return `${blankLast}${expr} ${dir.toUpperCase()}, ${NEWEST}`;
+}
 
 /**
  * `itemsSource` is the table (or hot + archive union) the order lines come from;
@@ -59,9 +88,11 @@ export async function soListFilter(
   const search = get("search") || get("q");
   if (search) {
     add(
+      // A scanned order keeps the customer's numbers in customer_po / customer_so, a typed one in the *_id pair.
       `(company_so_id ILIKE ? OR customer_so_id ILIKE ? OR customer_po_id ILIKE ? OR customer_name ILIKE ? OR COALESCE(reference,'') ILIKE ?
+        OR COALESCE(customer_po,'') ILIKE ? OR COALESCE(customer_so,'') ILIKE ?
         OR id IN (SELECT sales_order_id FROM ${itemsSource} WHERE product_code ILIKE ?))`,
-      ...Array<string>(6).fill(`%${search}%`),
+      ...Array<string>(8).fill(`%${search}%`),
     );
   }
 
@@ -74,6 +105,12 @@ export async function soListFilter(
     const statuses = [...new Set(asked.flatMap((s) => [...(STATUS_GROUPS[s] ?? [s])]))];
     add(`status IN (${holes(statuses.length)})`, ...statuses);
   }
+
+  const stored = get("statusIs").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
+  if (stored.some((s) => !KNOWN_STATUSES.has(s))) {
+    return { ok: false, error: `statusIs must be one of ${[...KNOWN_STATUSES].join(", ")}` };
+  }
+  if (stored.length > 0) add(`status IN (${holes(stored.length)})`, ...stored);
 
   const scope = get("scope");
   if (scope === "open") {
@@ -90,18 +127,30 @@ export async function soListFilter(
   const customerId = get("customerId");
   if (customerId) add("customer_id = ?", customerId);
 
-  const [from, to, ddFrom, ddTo] = ["from", "to", "ddFrom", "ddTo"].map(get);
-  for (const [key, value] of Object.entries({ from, to, ddFrom, ddTo })) {
+  const [from, to, ddFrom, ddTo, expFrom, expTo] = ["from", "to", "ddFrom", "ddTo", "expFrom", "expTo"].map(get);
+  for (const [key, value] of Object.entries({ from, to, ddFrom, ddTo, expFrom, expTo })) {
     if (value && !DATE.test(value)) return { ok: false, error: `${key} must be YYYY-MM-DD` };
   }
   // As on the page, an order with no order date fails `from` and passes `to`.
-  const ordered = "SUBSTR(COALESCE(CAST(company_so_date AS TEXT),''),1,10)";
+  const ordered = ymdSql("company_so_date");
   if (from) add(`${ordered} >= ?`, from);
   if (to) add(`${ordered} <= ?`, to);
-  const due = "SUBSTR(COALESCE(CAST(customer_delivery_date AS TEXT),''),1,10)";
+  const due = ymdSql("customer_delivery_date");
   if (ddFrom || ddTo) add(`${due} <> ''`);
   if (ddFrom) add(`${due} >= ?`, ddFrom);
   if (ddTo) add(`${due} <= ?`, ddTo);
+
+  const expected = ymdSql("hookka_expected_dd");
+  if (expFrom || expTo) add(`${expected} <> ''`);
+  if (expFrom) add(`${expected} >= ?`, expFrom);
+  if (expTo) add(`${expected} <= ?`, expTo);
+
+  for (const [key, op] of [["minSen", ">="], ["maxSen", "<="]] as const) {
+    const value = get(key);
+    if (!value) continue;
+    if (!/^-?\d+$/.test(value)) return { ok: false, error: `${key} must be a whole number of sen` };
+    add(`COALESCE(total_sen,0) ${op} CAST(? AS BIGINT)`, value);
+  }
 
   const company = get("company").toUpperCase();
   if (company) add(`COALESCE(NULLIF(UPPER(TRIM(sales_org_code)),''),'${DEFAULT_COMPANY_CODE}') = ?`, company);
