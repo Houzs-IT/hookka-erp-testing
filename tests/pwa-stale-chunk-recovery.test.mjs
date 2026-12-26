@@ -62,7 +62,8 @@ test("the recovery budget is cleared where a SUCCESSFUL run can observe it", () 
 });
 
 test("recovery still purges the service worker + caches before reloading", () => {
-  assert.match(main, /purgeServiceWorkerAndCaches\(\)\.finally\(\(\)\s*=>\s*window\.location\.reload\(\)\)/);
+  // The first try keeps the /assets/ files (a name is a fingerprint); a second one starts from nothing.
+  assert.match(main, /purgeServiceWorkerAndCaches\(attempts === 0\)\.finally\(\(\)\s*=>\s*window\.location\.reload\(\)\)/);
 });
 
 // ── The precache must never compete with the boot (2026-08-02) ──────────────

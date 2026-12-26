@@ -10,7 +10,7 @@ export function RouteLoading() {
     <div className="space-y-5">
       <div>
         <h1 className="text-xl font-bold text-[#1F1D1B]">{titleForPath(normalise(pathname))}</h1>
-        <p role="status" className="text-xs text-[#6B7280]">Loading…</p>
+        <p role="status" data-page-loading className="text-xs text-[#6B7280]">Loading…</p>
       </div>
       <div className="rounded-lg border border-[#E2DDD8] bg-white p-4 space-y-4" aria-hidden="true">
         {[0, 1, 2, 3, 4, 5].map((i) => (

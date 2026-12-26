@@ -23,7 +23,6 @@ function fakeStorage() {
   };
 }
 
-globalThis.__BUILD_ID__ = "test-build";
 globalThis.BroadcastChannel = undefined;
 const noop = () => {};
 const doc = { nodeType: 9, addEventListener: noop, removeEventListener: noop, activeElement: null, body: {} };
@@ -74,7 +73,7 @@ test("ten big lists leave room for a 20 KB setting", async () => {
 });
 
 test("a setting still saves when something else filled the storage", () => {
-  local.setItem("hookka-cache:test-build:/api/other-tab", "q".repeat(QUOTA - local.used() - 100));
+  local.setItem("hookka-cache:s1:/api/other-tab", "q".repeat(QUOTA - local.used() - 100));
   assert.equal(saveLocal("datagrid-cols-y", "z".repeat(20_000)), true);
   assert.equal(lists().length, 0);
 });

@@ -4,26 +4,32 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { chartEdges } from "../scripts/check-bundle-size.mjs";
+import { chartEdges, entryImporters } from "../scripts/check-bundle-size.mjs";
 
 const read = (f) => readFileSync(f, "utf8").replace(/\r\n/g, "\n");
 const i18n = await import(new URL("../src/lib/worker-i18n.ts", import.meta.url).href);
 
 test("React and clsx have their own chunk, so charts does not swallow them", () => {
   const config = read("vite.config.ts");
-  assert.match(config, /name: 'react-core', test: \/node_modules\[\\\\\/\]\(react\|scheduler\|clsx\)\[\\\\\/\]\/, priority: 3/);
-  assert.match(config, /name: 'react-dom', test: [^\n]*priority: 2/);
+  assert.match(config, /name: 'react-core', test: \/node_modules\[\\\\\/\]\(react\|scheduler\|clsx\)\[\\\\\/\]\/, priority: 13/);
+  assert.match(config, /name: 'react-dom', test: [^\n]*priority: 12/);
   assert.match(config, /fileName: 'm-assets\.json'/);
 });
 
 test("the build check names a screen that imports charts", () => {
   const edge = 'import{t}from"./charts-AAAAAAAA.js";';
-  assert.deepEqual(chartEdges({ "index-a.js": edge, "sidebar-b.js": 'import"./utils-c.js"', "WorkerLayout-d.js": edge, "kpi-e.js": edge }), [
+  assert.deepEqual(chartEdges({ "index-a.js": edge, "app-shell-b.js": 'import"./utils-c.js"', "worker-shell-d.js": edge, "kpi-e.js": edge }), [
     "index-a.js",
-    "WorkerLayout-d.js",
+    "worker-shell-d.js",
   ]);
   // loading it on demand is fine
   assert.deepEqual(chartEdges({ "index-a.js": 'import("./charts-AAAAAAAA.js")' }), []);
+});
+
+test("the build check names a page that every release would rename", () => {
+  const files = { "index-a.js": 'import("./sales-b.js")', "sales-b.js": 'import{t}from"./index-a.js";', "app-core-c.js": "" };
+  assert.deepEqual(entryImporters(files, "index-a.js"), ["sales-b.js"]);
+  assert.doesNotMatch(read("vite.config.ts"), /Date\.now|new Date/, "a date in the code renames nearly every file");
 });
 
 test("a missing language file leaves English, never a blank, and is asked for again", async () => {

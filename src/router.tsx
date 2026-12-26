@@ -80,7 +80,7 @@ if (typeof window !== 'undefined' && window.location.pathname.startsWith('/worke
 function PageLoading() {
   return (
     <>
-      <span className="sr-only" role="status">Loading...</span>
+      <span className="sr-only" role="status" data-page-loading>Loading...</span>
       <PageSkeleton />
     </>
   )
@@ -102,7 +102,7 @@ function S({ children }: { children: React.ReactNode }) {
 function MobileLoading() {
   return (
     <div style={{ minHeight: '100dvh', background: 'var(--m-paper, #F6F3EE)' }}>
-      <span className="sr-only" role="status">Loading...</span>
+      <span className="sr-only" role="status" data-page-loading>Loading...</span>
     </div>
   )
 }

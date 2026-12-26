@@ -21,7 +21,7 @@ test("worker shell preloads at boot on /worker paths, scan chunk first", () => {
     fn.indexOf('worker/scan') < fn.indexOf('worker/pay'),
     "scan loads before the rest",
   );
-  const shellBody = fn.slice(0, fn.indexOf("export function prefetchWorkerScanWhenIdle"));
+  const shellBody = fn.slice(0, fn.indexOf("export function prefetchRoutesWhenIdle"));
   assert.ok(!shellBody.includes("linkTooWeak()"),
     "the worker shell preload must NOT skip weak links — that is exactly when it matters");
   const router = read("src/router.tsx");

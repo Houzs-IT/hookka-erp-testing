@@ -16,53 +16,34 @@
 // indefinitely. The TTL is a safety net, not the primary freshness guarantee.
 //
 // Storage limits: localStorage is 5–10 MB per origin. A body that does not fit
-// (the /production sheets are 6-12 MB) is kept in memory instead (memCache),
-// so it survives a tab switch but not a page reload. Cache is an optimisation,
-// not load-bearing.
+// (the /production sheets are 6-12 MB) is kept in memory (memCache) and in
+// IndexedDB (big-copies.ts), so it survives a reload too. Cache is an
+// optimisation, not load-bearing.
 // ---------------------------------------------------------------------------
 import { useCallback, useEffect, useRef, useState } from "react";
 import { buildTraceparent } from "./trace";
 import { httpWords, humanizeError } from "./humanize-error";
 import { bodyErrorText } from "./response-error";
 import { NO_STALE_RUN, planStaleRetry, type StaleRun } from "./stale-refresh";
-import { API_CACHE_PREFIX, dropStoredApiCache, onForgetApiCache } from "./local-store";
+import { COPY_MAX_AGE_MS, dropBigCopies, dropBigCopy, mayHaveBigCopies, readBigCopy, saveBigCopy } from "./big-copies";
+import { API_CACHE_PREFIX, dropSavedLists, onForgetApiCache } from "./local-store";
 import { reportPerf } from "./fe-rum";
 
-// Per-build cache namespace. `__BUILD_ID__` is injected by Vite (see
-// vite.config.ts `define`) as a unique-per-build string. Every new
-// deploy ships a different namespace, so previously-cached payloads
-// orphan automatically — no manual localStorage clear, no version
-// bump, no stale data after a backend reset.
-declare const __BUILD_ID__: string;
-// `typeof` guard: node tests import api-client.ts (which imports this module
-// for the upload invalidation, O5) without Vite's define.
-const NAMESPACE = `hookka-cache:${typeof __BUILD_ID__ === "undefined" ? "dev" : __BUILD_ID__}:`;
+// Saved copies outlive a release. The name used to hold the build id, so every release emptied every
+// saved list on every phone and PC, also when it changed no screen: 13 releases on 2026-12-26 meant 13
+// cold starts for everybody (BUG-2026-12-26-202245). A copy is only what the screen shows until the
+// server has answered. Raise the number ONLY when a new release cannot draw the old copies; a screen
+// that crashes on one drops them by itself (error-boundary.tsx).
+const NAMESPACE = `${API_CACHE_PREFIX}s1:`;
 
-// One-shot cleanup: when this module loads (i.e. once per browser
-// session, on the first import), sweep localStorage for any
-// `hookka-cache:*` entries that don't belong to the current build and
-// delete them. Keeps the per-build namespacing from accumulating dead
-// entries forever (browsers will eventually GC under quota pressure,
-// but explicit cleanup is friendlier).
-if (typeof window !== "undefined") {
-  try {
-    const keysToDrop: string[] = [];
-    for (let i = 0; i < window.localStorage.length; i++) {
-      const k = window.localStorage.key(i);
-      if (!k) continue;
-      if (k.startsWith("hookka-cache:") && !k.startsWith(NAMESPACE)) {
-        keysToDrop.push(k);
-      }
-    }
-    for (const k of keysToDrop) window.localStorage.removeItem(k);
-  } catch {
-    // localStorage disabled or quota error — best effort, ignore.
-  }
-}
+// Copies an older app saved under another name.
+if (typeof window !== "undefined") dropSavedLists(NAMESPACE);
 
 type CacheEntry<T> = {
   data: T;
   fetchedAt: number;
+  /** The body as the server sent it, to see whether the next answer is the same. */
+  text?: string;
 };
 
 function storageKey(url: string): string {
@@ -90,7 +71,8 @@ export function cachedAt(url: string | null): number | null {
 // Bodies too big for localStorage. The /production dept sheets are 6-7 MB
 // decoded and the Overview ~12 MB (measured on staging 2026-10-07), over the
 // ~5 MB quota, so their writes always failed and every tab switch downloaded
-// them again. They are kept here instead, for the life of this browser tab.
+// them again. They are kept here instead, for the life of this browser tab
+// (and in IndexedDB for the next one).
 // Up to MEM_CACHE_MAX bodies are held as parsed objects, ~6 MB of heap per
 // dept sheet (measured), so ~60 MB at most. Lower it if tablets run short.
 const memCache = new Map<string, CacheEntry<unknown>>();
@@ -110,12 +92,22 @@ function storedTally(): Map<string, { size: number; at: number }> {
   const ls = window.localStorage;
   for (let i = 0; i < ls.length; i++) {
     const k = ls.key(i);
-    if (!k || !k.startsWith(API_CACHE_PREFIX)) continue;
+    if (!k || !k.startsWith(NAMESPACE)) continue;
     const raw = ls.getItem(k) ?? "";
     const at = Number(/"fetchedAt":(\d+)\}$/.exec(raw.slice(-40))?.[1] ?? 0);
     tally.set(k, { size: raw.length, at });
   }
   return tally;
+}
+
+/** Take the saved copy of one URL off this device. */
+function dropCopy(url: string): void {
+  memCache.delete(url);
+  forgetBig((u) => u === url);
+  dropBigCopy(url);
+  try {
+    window.localStorage.removeItem(storageKey(url));
+  } catch { /* ignore */ }
 }
 
 /** Drop the oldest saved lists until `size` more characters fit. */
@@ -139,7 +131,7 @@ function storeEntry(key: string, text: string, at: number): boolean {
       window.localStorage.setItem(key, text);
     } catch {
       // Another tab filled the storage: this tab's tally cannot see its writes.
-      dropStoredApiCache();
+      dropSavedLists();
       storedTally().clear();
       window.localStorage.setItem(key, text);
     }
@@ -151,12 +143,20 @@ function storeEntry(key: string, text: string, at: number): boolean {
 }
 onForgetApiCache(() => {
   memCache.clear();
+  parsed.clear();
+  lastBodies.clear();
   tally = null;
 });
 
 function dropMemPrefix(prefix: string): void {
   for (const k of [...memCache.keys()]) if (k.startsWith(prefix)) memCache.delete(k);
 }
+
+// One opening asks for the same copy three times (data, loading, effect). It is parsed once; after two
+// seconds a new reader gets an object of its own, in case a screen changed the one it had.
+const parsed = new Map<string, { raw: string; entry: CacheEntry<unknown>; at: number }>();
+const PARSE_SHARED_MS = 2_000;
+const DATA_START = '{"data":'.length;
 
 function readCache<T>(url: string): CacheEntry<T> | null {
   if (typeof window === "undefined") return null;
@@ -165,32 +165,84 @@ function readCache<T>(url: string): CacheEntry<T> | null {
   try {
     const raw = window.localStorage.getItem(storageKey(url));
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as CacheEntry<T>;
-    if (!parsed || typeof parsed.fetchedAt !== "number") return null;
-    return parsed;
+    const now = Date.now();
+    const seen = parsed.get(url);
+    if (seen && now - seen.at < PARSE_SHARED_MS && seen.raw === raw) return seen.entry as CacheEntry<T>;
+    const entry = JSON.parse(raw) as CacheEntry<T>;
+    if (!entry || typeof entry.fetchedAt !== "number" || now - entry.fetchedAt > COPY_MAX_AGE_MS) return null;
+    entry.text = raw.slice(DATA_START, raw.lastIndexOf(',"fetchedAt":'));
+    for (const [k, p] of parsed) if (now - p.at >= PARSE_SHARED_MS) parsed.delete(k);
+    parsed.set(url, { raw, entry, at: now });
+    return entry;
   } catch {
     return null;
   }
 }
 
-function writeCache<T>(url: string, data: T): void {
-  if (typeof window === "undefined") return;
-  const entry: CacheEntry<T> = { data, fetchedAt: Date.now() };
-  memCache.delete(url);
-  const last = lastBodies.get(url);
-  const tooBig = last?.data === data && last.text.length > ENTRY_MAX_CHARS;
-  if (!tooBig) {
-    try {
-      const text = JSON.stringify(entry);
-      if (text.length <= ENTRY_MAX_CHARS && storeEntry(storageKey(url), text, entry.fetchedAt)) return;
-    } catch { /* data not serialisable */ }
-  }
-  // Keep it in memory instead (see memCache) so a revisit still paints instantly.
-  try { window.localStorage.removeItem(storageKey(url)); } catch { /* ignore */ }
+function keepInMemory(url: string, entry: CacheEntry<unknown>): void {
   memCache.set(url, entry);
   if (memCache.size > MEM_CACHE_MAX) {
     memCache.delete(memCache.keys().next().value as string);
   }
+}
+
+function writeCache<T>(url: string, data: T): void {
+  if (typeof window === "undefined") return;
+  const fetchedAt = Date.now();
+  memCache.delete(url);
+  const last = lastBodies.get(url);
+  let text = textOf(url, data);
+  try {
+    text ??= JSON.stringify(data);
+  } catch { /* data not serialisable */ }
+  if (text !== undefined && text.length <= ENTRY_MAX_CHARS
+    && storeEntry(storageKey(url), `{"data":${text},"fetchedAt":${fetchedAt}}`, fetchedAt)) return;
+  // Keep it in memory instead (see memCache) so a revisit still paints instantly.
+  try { window.localStorage.removeItem(storageKey(url)); } catch { /* ignore */ }
+  keepInMemory(url, { data, fetchedAt });
+  if (last?.data === data) keepBig(url, last);
+  else if (text !== undefined && text.length > ENTRY_MAX_CHARS) {
+    saveBigCopy(url, { text, fetchedAt });
+    bodyTexts.delete(data as object);
+  }
+}
+
+/** A polled sheet: write it once per body, and catch up at a later poll when it was too soon. */
+function keepBig(url: string, body: LastBody): void {
+  if (body.saved || body.text.length <= ENTRY_MAX_CHARS) return;
+  body.saved = saveBigCopy(url, { text: body.text, version: body.version, fetchedAt: Date.now() });
+}
+
+const bigReads = new Map<string, Promise<CacheEntry<unknown> | null>>();
+/** The copy of a big list that an earlier visit left on this device, or null. */
+function openBigCopy(url: string): Promise<CacheEntry<unknown> | null> {
+  const held = memCache.get(url);
+  if (held) return Promise.resolve(held);
+  let reading = bigReads.get(url);
+  if (!reading) {
+    reading = readBigCopy(url)
+      .then((copy) => {
+        if (!copy) return null;
+        const entry: CacheEntry<unknown> = { data: JSON.parse(copy.text), fetchedAt: copy.fetchedAt };
+        // The server may have answered, or an edit dropped the copy, while the device was reading.
+        if (bigReads.get(url) !== reading || memCache.has(url)) return memCache.get(url) ?? null;
+        keepInMemory(url, entry);
+        // A sheet that polls can now ask "only if it changed" instead of downloading it all again.
+        if (copy.version) keepLastBody(url, { text: copy.text, data: entry.data, version: copy.version, saved: true });
+        return entry;
+      })
+      .catch(() => null)
+      .finally(() => {
+        if (bigReads.get(url) === reading) bigReads.delete(url);
+      });
+    bigReads.set(url, reading);
+  }
+  return reading;
+}
+
+function forgetBig(match: (url: string) => boolean): void {
+  for (const u of [...bigReads.keys()]) if (match(u)) bigReads.delete(u);
+  for (const [u, body] of lastBodies) if (match(u)) body.saved = false;
 }
 
 // ---------------------------------------------------------------------------
@@ -243,8 +295,8 @@ export function subscribeInvalidation(url: string, listener: InvalidationListene
   };
 }
 
-// BroadcastChannel — cross-tab notification. Channel name is namespaced per
-// build so two builds running side-by-side (dev + prod) don't cross-talk.
+// BroadcastChannel — cross-tab notification. One name for every release: a tab
+// still on the previous one must hear of an edit too.
 type InvalidateMessage =
   | { kind: "url"; url: string }
   | { kind: "prefix"; prefix: string };
@@ -252,7 +304,7 @@ type InvalidateMessage =
 let bcast: BroadcastChannel | null = null;
 if (typeof window !== "undefined" && typeof BroadcastChannel !== "undefined") {
   try {
-    bcast = new BroadcastChannel(`hookka-cache-bus:${__BUILD_ID__}`);
+    bcast = new BroadcastChannel("hookka-cache-bus");
     bcast.addEventListener("message", (ev) => {
       const msg = ev.data as InvalidateMessage | null;
       if (!msg || typeof msg !== "object") return;
@@ -260,10 +312,12 @@ if (typeof window !== "undefined" && typeof BroadcastChannel !== "undefined") {
       // on theirs. Then notify any mounted hooks on this tab to refetch.
       if (msg.kind === "url") {
         memCache.delete(msg.url);
+        forgetBig((u) => u === msg.url);
         try { window.localStorage.removeItem(storageKey(msg.url)); } catch { /* ignore */ }
         notifyInvalidation(msg.url);
       } else if (msg.kind === "prefix") {
         dropMemPrefix(msg.prefix);
+        forgetBig((u) => u.startsWith(msg.prefix));
         try {
           const full = storageKey(msg.prefix);
           const toRemove: string[] = [];
@@ -289,12 +343,7 @@ function broadcast(msg: InvalidateMessage): void {
 
 export function invalidateCache(url: string): void {
   if (typeof window === "undefined") return;
-  memCache.delete(url);
-  try {
-    window.localStorage.removeItem(storageKey(url));
-  } catch {
-    // ignore
-  }
+  dropCopy(url);
   notifyInvalidation(url);
   broadcast({ kind: "url", url });
 }
@@ -302,6 +351,8 @@ export function invalidateCache(url: string): void {
 export function invalidateCachePrefix(prefix: string): void {
   if (typeof window === "undefined") return;
   dropMemPrefix(prefix);
+  forgetBig((u) => u.startsWith(prefix));
+  dropBigCopies(prefix);
   try {
     const full = storageKey(prefix);
     const toRemove: string[] = [];
@@ -315,21 +366,6 @@ export function invalidateCachePrefix(prefix: string): void {
   }
   notifyInvalidationPrefix(prefix);
   broadcast({ kind: "prefix", prefix });
-}
-
-export function clearAllCache(): void {
-  if (typeof window === "undefined") return;
-  memCache.clear();
-  try {
-    const toRemove: string[] = [];
-    for (let i = 0; i < window.localStorage.length; i++) {
-      const k = window.localStorage.key(i);
-      if (k && k.startsWith(NAMESPACE)) toRemove.push(k);
-    }
-    for (const k of toRemove) window.localStorage.removeItem(k);
-  } catch {
-    // ignore
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -367,6 +403,10 @@ const inflight = new Map<string, InflightEntry>();
 // as an error and, e.g., the dept page's "due today" query 503'd every morning
 // (its dueFrom=<today> snapshot key is cold on the day's first load).
 const RETRIABLE_STATUS = new Set([502, 503, 504]);
+// Reading and parsing a 12 MB sheet takes well under a second; a browser whose
+// store hangs must not hold up the question for longer than this.
+const BIG_COPY_WAIT_MS = 1_500;
+let deviceTooSlow = false;
 const MAX_FETCH_RETRIES = 2;
 
 // Backoff that resolves early if the request is aborted (unmount / url change),
@@ -393,9 +433,23 @@ function retryDelay(ms: number, signal: AbortSignal): Promise<void> {
 // re-downloaded an identical 11.8 MB body and then blocked the main thread for
 // ~350 ms rebuilding rows from a "new" object that held nothing new.
 // ponytail: keeps up to LAST_BODIES_MAX body strings in memory; opt-in only.
-type LastBody = { text: string; data: unknown; version?: string };
+type LastBody = { text: string; data: unknown; version?: string; saved?: boolean };
 const lastBodies = new Map<string, LastBody>();
 const LAST_BODIES_MAX = 4;
+function keepLastBody(url: string, body: LastBody): void {
+  lastBodies.delete(url);
+  lastBodies.set(url, body);
+  if (lastBodies.size > LAST_BODIES_MAX) {
+    lastBodies.delete(lastBodies.keys().next().value as string);
+  }
+}
+// The text each body came as: saved like that instead of being built again, and
+// compared with the saved copy a page opened on. A big one goes once it is saved.
+const bodyTexts = new WeakMap<object, string>();
+function textOf(url: string, data: unknown): string | undefined {
+  const last = lastBodies.get(url);
+  return last && last.data === data ? last.text : bodyTexts.get(data as object);
+}
 // Objects handed back unchanged — the hook skips re-writing them to
 // localStorage (a full JSON.stringify for nothing; and bodies over the storage
 // quota, like /production's, fail that write every time anyway).
@@ -406,8 +460,12 @@ let unchangedSheetPolls = 0;
 
 // `held` is the body whose version went out as ?ifVersion= (see joinInflight).
 export async function readJsonBody<T>(r: Response, url: string, reuseUnchanged: boolean, held?: LastBody): Promise<T> {
-  if (!reuseUnchanged) return (await r.json()) as T;
   const text = await r.text();
+  if (!reuseUnchanged) {
+    const body = JSON.parse(text) as T;
+    if (body && typeof body === "object") bodyTexts.set(body, text);
+    return body;
+  }
   const isSheet = url.startsWith("/api/production-orders?");
   // "You already have it": hand back the held body. The reply has no rows and
   // must never be shown as an empty list.
@@ -426,11 +484,7 @@ export async function readJsonBody<T>(r: Response, url: string, reuseUnchanged: 
     return prev.data as T;
   }
   const data = JSON.parse(text) as T;
-  lastBodies.delete(url);
-  lastBodies.set(url, { text, data, version });
-  if (lastBodies.size > LAST_BODIES_MAX) {
-    lastBodies.delete(lastBodies.keys().next().value as string);
-  }
+  keepLastBody(url, { text, data, version });
   return data;
 }
 
@@ -451,6 +505,14 @@ function joinInflight<T>(url: string, reuseUnchanged = false): Promise<T> {
   // 2026-06-04 "我的系统为什么东西空去了").
   const run = async (): Promise<T> => {
     let attempt = 0;
+    // An earlier visit may have left this sheet on the device: with its version
+    // in the question, an unchanged sheet costs 200 bytes instead of 6-12 MB.
+    if (reuseUnchanged && !deviceTooSlow && !lastBodies.has(url) && mayHaveBigCopies()) {
+      deviceTooSlow = await Promise.race([
+        openBigCopy(url).then(() => false),
+        retryDelay(BIG_COPY_WAIT_MS, controller.signal).then(() => !controller.signal.aborted),
+      ]);
+    }
     for (;;) {
       const held = reuseUnchanged ? lastBodies.get(url) : undefined;
       const ask = held?.version
@@ -745,6 +807,7 @@ export function useCachedJson<T = unknown>(
   const [error, setError] = useState<string | null>(null);
   const [failure, setFailure] = useState<CachedFetchFailure | null>(null);
   const [tick, setTick] = useState(0);
+  const [, setConfirmed] = useState(0);
   const lastUrl = useRef<string | null>(null);
   const fetchingRef = useRef(false);
   const reuseUnchanged = options.reuseUnchanged === true;
@@ -769,11 +832,13 @@ export function useCachedJson<T = unknown>(
     // When the URL changes, reseed state from whatever cache we have for
     // the new URL so the component doesn't briefly paint the previous
     // URL's data.
-    let showingSaved = false;
+    let opened: CacheEntry<T> | null = null;
+    let fromDevice = false;
     if (lastUrl.current !== url) {
       lastUrl.current = url;
       const cached = readCache<T>(url);
-      showingSaved = cached !== null;
+      opened = cached;
+      fromDevice = cached === null;
       setData(cached?.data ?? null);
       setLoading(cached === null);
       setError(null);
@@ -814,10 +879,11 @@ export function useCachedJson<T = unknown>(
     void ttlSec;
 
     let cancelled = false;
+    let answered = false;
     const t0 = performance.now();
     const joinedUrl = url;
     fetchingRef.current = true;
-    let counted = showingSaved;
+    let counted = opened !== null;
     if (counted) countRevalidating(1);
     const uncount = () => {
       if (!counted) return;
@@ -825,9 +891,22 @@ export function useCachedJson<T = unknown>(
       countRevalidating(-1);
     };
     const mine = joinInflight<T>(joinedUrl, reuseUnchanged);
+    // No quick copy: a big list may have one on this device (big-copies.ts).
+    // Shown only until the server has answered, or when it cannot.
+    if (fromDevice && mayHaveBigCopies()) {
+      void openBigCopy(joinedUrl).then((copy) => {
+        if (cancelled || answered || !copy) return;
+        setData(copy.data as T);
+        setLoading(false);
+        if (!fetchingRef.current) return;
+        counted = true;
+        countRevalidating(1);
+      });
+    }
     mine
       .then((raw) => {
         if (cancelled) return;
+        answered = true;
         // Client-side timing — anything over 500ms gets a warn so slow
         // endpoints surface in devtools without adding a dashboard.
         const dur = Math.round(performance.now() - t0);
@@ -869,10 +948,23 @@ export function useCachedJson<T = unknown>(
         // when we're confident that's what the caller wants. We DO NOT strip
         // the envelope here — callers decide how to interpret the response —
         // but we do cache the whole body so future reads match the server.
-        if (!(raw && typeof raw === "object" && reusedBodies.has(raw))) {
+        const isObject = raw !== null && typeof raw === "object";
+        if (isObject && reusedBodies.has(raw)) {
+          const held = memCache.get(joinedUrl);
+          if (held) held.fetchedAt = Date.now();
+          const last = lastBodies.get(joinedUrl);
+          if (last) keepBig(joinedUrl, last);
+        } else {
           writeCache<T>(joinedUrl, raw);
         }
-        setData(raw);
+        // The answer is what the page already opened on: keep that object, so
+        // nothing below it is worked out again. Only the captions that say how
+        // old the figures are need a redraw.
+        if (opened?.text !== undefined && textOf(joinedUrl, raw) === opened.text) {
+          setConfirmed((n) => n + 1);
+        } else {
+          setData(raw);
+        }
         setError(null);
         setFailure(null);
         settleStale(raw);
@@ -887,6 +979,8 @@ export function useCachedJson<T = unknown>(
         // (BUG-2026-08-13-016).
         if (cancelled) return;
         const f = classifyFetchFailure(err);
+        // Not for this person any more, or gone: do not open on the old copy next time.
+        if (f.status === 403 || f.status === 404) dropCopy(joinedUrl);
         setFailure(f);
         setError(f.message);
         settleStale(null);

@@ -21,7 +21,6 @@ try {
 }
 register("./tests/_alias-loader.mjs", pathToFileURL("./"));
 // The config pulls in cached-fetch, which reads Vite's build id.
-globalThis.__BUILD_ID__ = "test";
 const { receivablesConfig } = await import(pathToFileURL(resolve(process.cwd(), "src/pages/m/config/modules.ts")).href);
 
 const ROW = { customerId: "c-1", customerName: "Kedai Perabot", currentSen: 120000, days30Sen: 30000, days60Sen: 5000, days90Sen: 0, over90Sen: -2500, docs: [] };
