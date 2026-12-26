@@ -3,6 +3,7 @@
 import { withSnapshot } from "./snapshot";
 import { freshReads } from "./db-reads";
 import { parseDashPeriod } from "../lib/dash-period";
+import { onceSelfApply } from "./self-apply";
 
 export const CLOSED_MONTH_TABLE = "closed_month_reports";
 
@@ -16,22 +17,18 @@ export function isClosedPeriod(period: string, todayYmd: string): boolean {
   return dp.kind !== "all" && dp.lastYm < todayYmd.slice(0, 7);
 }
 
-async function ensureClosedMonthTable(db: D1Database): Promise<void> {
-  await db
-    .prepare(
-      `CREATE TABLE IF NOT EXISTS closed_month_reports (
-         org_id TEXT NOT NULL,
-         cache_key TEXT NOT NULL DEFAULT '',
-         data TEXT NOT NULL,
-         built_from TEXT NOT NULL,
-         built_at TEXT NOT NULL DEFAULT '',
-         refresh_count INTEGER NOT NULL DEFAULT 0,
-         source_rows BIGINT,
-         PRIMARY KEY (org_id, cache_key)
-       )`,
-    )
-    .run();
-}
+export const ensureClosedMonthTable = onceSelfApply("closed-month", [
+  `CREATE TABLE IF NOT EXISTS closed_month_reports (
+     org_id TEXT NOT NULL,
+     cache_key TEXT NOT NULL DEFAULT '',
+     data TEXT NOT NULL,
+     built_from TEXT NOT NULL,
+     built_at TEXT NOT NULL DEFAULT '',
+     refresh_count INTEGER NOT NULL DEFAULT 0,
+     source_rows BIGINT,
+     PRIMARY KEY (org_id, cache_key)
+   )`,
+]);
 
 // The stored copy is used only while the newest change and the row count of
 // `sourceTables` are what they were when it was built, so a backdated edit or a

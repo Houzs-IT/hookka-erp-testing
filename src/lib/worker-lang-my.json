@@ -37,6 +37,7 @@
   "home.photoRequired": "ဓာတ်ပုံ အရင်ရိုက်ပါ",
   "home.punchFailed": "အချိန် မမှတ်ရသေးပါ — အင်တာနက် မကောင်းလို့ပါ။ ထပ်နှိပ်ပါ။",
   "home.punchUnclear": "မှတ်ပြီးမပြီး မသေချာပါ။ အပေါ်မှာ သင့်အချိန် ရှိမရှိ အရင်ကြည့်ပါ။ မရှိမှ ထပ်နှိပ်ပါ။",
+  "home.rangeTooLong": "၉၂ ရက်ထက် မပိုအောင် ရွေးပါ။",
   "home.lateBy": "နောက်ကျ",
   "home.cameraBlockedHint": "ကင်မရာ မပွင့်ဘူးလား။ ဖုန်းရဲ့ Settings → Apps → browser → Permissions → Camera မှာ ခွင့်ပြုပါ။ ပြီးရင် ခလုတ်ကို ထပ်နှိပ်ပါ။",
   "home.openingCamera": "ကင်မရာ ဖွင့်နေပါတယ်…",

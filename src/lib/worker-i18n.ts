@@ -189,6 +189,9 @@ const dict: Dict = {
   'home.punchUnclear': {
     en: 'No answer. Check above whether your punch is there before you tap again.',
   },
+  'home.rangeTooLong': {
+    en: 'Choose 92 days or less.',
+  },
   'home.lateBy': {
     en: 'Late',
   },
