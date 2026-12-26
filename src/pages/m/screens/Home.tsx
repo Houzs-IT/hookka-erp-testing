@@ -78,7 +78,7 @@ import { pickCat, type RevCat, type RevenueSplitResp } from "@/pages/dashboard-b
 import { dropIdleSundays } from "@/lib/idle-sundays";
 import { type FormSpec } from "../config/form-types";
 import { useResponsiveLayout } from "../lib/responsive-layout";
-import { useNotificationFeed } from "../lib/use-notification-feed";
+import { useUnreadNotificationCount } from "../lib/use-unread-count";
 import {
   newSalesOrderSpec,
   newDeliveryOrderSpec,
@@ -371,7 +371,7 @@ export default function MobileHome() {
   const [searchOpen, setSearchOpen] = useState(false);
   // Bell dot = real unread notifications (same rows /m/updates lists). Not
   // announcements: office users have no per-user read state for those yet.
-  const { unread: unreadNotifications } = useNotificationFeed();
+  const unreadNotifications = useUnreadNotificationCount();
 
   // ---- Pending Delivery + the analytics cards are the expensive part of this
   // Home (Pending Delivery itself is now two small server-computed fetches:

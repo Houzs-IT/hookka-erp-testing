@@ -175,7 +175,7 @@ test("switching tabs marks nothing; opening a card marks only that id", () => {
   assert.doesNotMatch(setView, /markRead|markNotificationsRead/);
   assert.match(updates, /if \(isUnread\(n\)\) void feed\.markRead\(\[n\.id\]\)/);
   // Mark-all is an explicit header action only.
-  assert.equal((updates.match(/feed\.markRead\(ids\)/g) ?? []).length, 1);
+  assert.equal((updates.match(/feed\.markAllRead\(\)/g) ?? []).length, 1);
   assert.match(updates, /aria-label="Mark all notifications read"/);
 });
 
@@ -200,7 +200,7 @@ test("explicit loading, error, empty and no-results states", () => {
   assert.match(updates, /const disabled = !feed\.loaded;/);
   // A failed load is not an empty list.
   assert.match(feedHook, /if \(!res\.ok\) return \{ ok: false \};/);
-  assert.match(feedHook, /void loadFeed\(\)\.then\(/);
+  assert.match(feedHook, /void loadFeed\(url\)\.then\(/);
   assert.match(feedHook, /\} else \{\s*setError\(true\);\s*\}/);
 });
 
@@ -215,7 +215,7 @@ test("Home bell: no hardcoded dot; real unread only; opens /m/updates", () => {
   assert.doesNotMatch(home, /navigate\("\/m\/announcements"\)/);
   assert.match(home, /onClick=\{\(\) => navigate\("\/m\/updates"\)\}/);
   assert.match(home, /\{unreadNotifications > 0 \? \(\s*<span\s*data-testid="mobile-notification-unread-dot"/);
-  assert.match(home, /const \{ unread: unreadNotifications \} = useNotificationFeed\(\);/);
+  assert.match(home, /const unreadNotifications = useUnreadNotificationCount\(\);/);
 });
 
 // ── SegmentedSwitch badge ──────────────────────────────────────────────────
@@ -293,7 +293,9 @@ test("search + filters live in the URL (replace) and a stale search cannot undo 
 
 test("counts and Mark all read ignore search and filters", () => {
   assert.match(updates, /badge: feed\.unread,/);
-  assert.match(updates, /const ids = feed\.items\.filter\(isUnread\)\.map\(\(n\) => n\.id\);/);
+  // The server's count and the server's write: rows not loaded are included.
+  assert.match(updates, /const n = feed\.unread;/);
+  assert.match(updates, /const ok = await feed\.markAllRead\(\);/);
   // Confirm ONLY while something is filtered, through the in-app confirm dialog (no native window.confirm).
   assert.match(updates, /filtering &&\s*!\(await confirm\(\{/);
   assert.doesNotMatch(updates, /window\.confirm/);

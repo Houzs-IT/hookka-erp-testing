@@ -121,8 +121,8 @@ test("top bar + sidebar: badge (hidden at 0, phone → /m) and the menu link for
   assert.match(topbar, /<AiApprovalsBadge \/>/);
   assert.match(badge, /to=\{isPhoneViewport\(\) \? AI_APPROVALS_MOBILE_HREF : AI_APPROVALS_HREF\}/);
   assert.match(badge, /if \(waiting <= 0\) return null;/);
-  assert.match(count, /\/api\/mcp-admin\/me\/approvals\/count/);
-  assert.match(count, /everyMinute\(BADGE_OFFSET_MS\.aiApprovals, /);
+  assert.match(count, /useShellBadges\(\)\.aiApprovals/);
+  assert.match(read("src/lib/shell-badges.ts"), /addEventListener\(AI_APPROVALS_CHANGED, onApproval\)/);
   assert.match(sidebar, /href === "\/settings\/ai-connector" \|\| isNavAllowed\(href\)/);
 });
 

@@ -136,6 +136,16 @@ app.get("/tickets", async (c) => {
   return relay(c, hubFetch(hub, `/tickets${qs}`));
 });
 
+/** The same count for the shared badge read; null when the hub is not connected or does not answer. */
+export async function itUnreadCountForBadges(c: Context<Env>): Promise<number | null> {
+  const hub = hubFor(c);
+  if (hub instanceof Response) return null;
+  const res = await hubFetch(hub, "/tickets/unread-count");
+  if (!res.ok) return null;
+  const n = Number(((await res.json()) as { unread?: unknown }).unread);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 // ---- Sidebar badge: tickets a developer answered that I have not opened ----
 app.get("/unread-count", async (c) => {
   const hub = hubFor(c);
