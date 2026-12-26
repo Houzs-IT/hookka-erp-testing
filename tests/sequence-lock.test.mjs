@@ -165,14 +165,14 @@ test("the message is English and names what to do", () => {
   // Repo rule: the UI is 100% English.
   assert.equal(
     blockerMessage([{ id: "a", departmentCode: "WOOD_CUT", status: "WAITING" }]),
-    "WOOD_CUT must be completed first.",
+    "Wood Cutting must be completed first.",
   );
   assert.equal(
     blockerMessage([
       { id: "a", departmentCode: "FAB_SEW", status: "WAITING" },
       { id: "b", departmentCode: "FOAM", status: "WAITING" },
     ]),
-    "These must be completed first: FAB_SEW, FOAM.",
+    "These must be completed first: Fabric Sewing, Foam Bonding.",
   );
   assert.equal(blockerMessage([]), "");
   assert.doesNotMatch(

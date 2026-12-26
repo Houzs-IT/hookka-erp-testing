@@ -3,10 +3,11 @@
 
 export type ScanCtx = {
   order: { id: string };
-  jobCard: { id: string; departmentCode: string; wipKey?: string };
+  jobCard: { id: string; departmentCode: string; wipKey?: string; status?: string };
   piece?: { pieceNo: number; totalPieces: number };
   wipKey?: string;
   wholeCard?: boolean;
+  outsource?: boolean;
 };
 
 export type ScanCall = {
@@ -37,8 +38,20 @@ export function buildScanCall(ctx: ScanCtx): ScanCall {
   return { route: "scan-complete", body: { jobCardId: ctx.jobCard.id, pieceNo: ctx.piece?.pieceNo } };
 }
 
-/** Two stickers that would finish the same thing have the same key. */
+/**
+ * One scan finishes the whole row, however many stickers it has (owner
+ * 2026-12-26). Not in Packing, where every box gets its own rack, and not for an
+ * outsource worker, who hands back every sticker they were given.
+ */
+export const oneScanFinishes = (dept: string, outsource?: boolean): boolean => dept !== "PACKING" && !outsource;
+
+/** Two stickers that would finish the same thing have the same key: every sticker
+ *  of a row, where one scan finishes the row. Once the row is finished a sticker
+ *  only adds a name to its own piece, so there each piece counts by itself. */
 export function scanKey(ctx: ScanCtx): string {
   const { route, body } = buildScanCall(ctx);
-  return [ctx.order.id, route, body.wipKey ?? body.deptCode ?? body.jobCardId ?? "", body.pieceNo ?? ""].join("|");
+  const { departmentCode, status } = ctx.jobCard;
+  const finished = status === "COMPLETED" || status === "TRANSFERRED";
+  const piece = oneScanFinishes(departmentCode, ctx.outsource) && !finished ? "" : (body.pieceNo ?? "");
+  return [ctx.order.id, route, body.wipKey ?? body.deptCode ?? body.jobCardId ?? "", piece].join("|");
 }

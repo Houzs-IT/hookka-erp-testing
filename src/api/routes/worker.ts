@@ -49,6 +49,8 @@ import {
   WORKER_TEAM_SNAPSHOT,
 } from "../lib/worker-perf";
 import { bumpWorkerPackVer } from "../lib/worker-pack-version";
+import { phoneScanDay } from "../lib/scan-gate";
+import { sharedScanDept } from "../lib/sewing-scope";
 import { finishedBetween, loadOwnCards, openOrFinishedOn } from "../lib/worker-own-cards";
 import { maybeApplyAutoPunchDock } from "../lib/attendance-deduct";
 // Shared with POST /api/attendance so both punch surfaces clear the unmeasured
@@ -774,18 +776,17 @@ app.get("/wip-times", async (c) => {
 // 2026-06-26 unified scan model). The phone uses this to block scanning a
 // sticker that belongs to a DIFFERENT department (it shows the "wrong
 // department" popup instead of completing). Current dept = latest dept-QR scan
-// today → punch dept → home dept.
+// today → punch dept → home dept. After punch-out `okDepts` comes with it: every
+// department scanned today may still be completed (lib/scan-gate.ts).
 // ============================================================
 app.get("/current-dept", async (c) => {
   const auth = await getWorker(c);
   if (!auth.ok) return auth.response;
-  const dept = await getCurrentDeptForWorker(
-    c.var.DB,
-    auth.workerId,
-    todayYmd(),
-    auth.worker.departmentCode,
-  );
-  return c.json({ success: true, data: { currentDept: dept } });
+  const [dept, day] = await Promise.all([
+    getCurrentDeptForWorker(c.var.DB, auth.workerId, todayYmd(), auth.worker.departmentCode),
+    phoneScanDay(c.var.DB, auth.workerId),
+  ]);
+  return c.json({ success: true, data: { currentDept: dept, sharedDept: sharedScanDept(auth.worker), ...day } });
 });
 
 // ============================================================
@@ -1006,13 +1007,14 @@ app.get("/scan-lookup", async (c) => {
   }
   // The wrong-department check's answer comes along, so the phone asks once.
   // Without it the phone asks GET /current-dept itself.
-  let currentDept: string | undefined;
-  try {
-    currentDept = await getCurrentDeptForWorker(c.var.DB, auth.workerId, todayYmd(), auth.worker.departmentCode);
-  } catch (e) {
-    console.warn("[scan-lookup] current department not read:", e);
-  }
-  return c.json({ success: true, data, currentDept });
+  const [currentDept, day] = await Promise.all([
+    getCurrentDeptForWorker(c.var.DB, auth.workerId, todayYmd(), auth.worker.departmentCode).catch((e) => {
+      console.warn("[scan-lookup] current department not read:", e);
+      return undefined;
+    }),
+    phoneScanDay(c.var.DB, auth.workerId),
+  ]);
+  return c.json({ success: true, data, currentDept, sharedDept: sharedScanDept(auth.worker), ...day });
 });
 
 // ============================================================
@@ -1576,9 +1578,11 @@ app.post("/dept-scan", async (c) => {
     .bind(worker.id, date)
     .first<{ id: string; clockIn: string | null; clockOut: string | null }>();
   if (!att?.clockIn || att.clockOut) {
-    // Not punched in (or already punched out) — the scan has no open day to
-    // attach to. The phone shows "punch in first".
-    return c.json({ success: false, error: "PUNCH_IN_FIRST" }, 400);
+    // Not punched in: the scan has no open day to attach to, the phone shows
+    // "punch in first". Punched out: the day is closed and this scan would open
+    // new hours, so the phone is told which cards can still be completed.
+    const { okDepts } = await phoneScanDay(c.var.DB, worker.id);
+    return c.json(okDepts ? { success: false, error: "PUNCHED_OUT", okDepts } : { success: false, error: "PUNCH_IN_FIRST" }, 400);
   }
 
   const [hh, mm] = time.split(":").map(Number);

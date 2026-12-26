@@ -66,10 +66,11 @@ import { createHitGate, retryingLoad } from "./scan-hits";
 import { primeBeep, scanFeedback } from "./scan-feedback";
 import { useScanBatch } from "./use-scan-batch";
 import { BatchCard, WaitingCard } from "./scan-batch";
+import { BlockedParts } from "./blocked-parts";
+import { doneText, nothingLeft, pieceNote, readPhoneDay, refusalText, wrongDept, type PhoneDay } from "./scan-words";
 import { reportPerf } from "@/lib/fe-rum";
 import {
   asSequenceLockRefusal,
-  blockingDepartments,
   UNLOCK_REASONS,
   OTHER_PREFIX,
   UNLOCK_REASON_MIN,
@@ -130,6 +131,11 @@ const ScanCompleteEnvelope = z
     // the ONE place that reads this shape across all five screens.
     blockedBy: z.array(z.unknown()).optional(),
     canSelfUnlock: z.boolean().optional(),
+    // PUNCHED_OUT: the departments whose cards may still be completed today.
+    okDepts: z.array(z.string()).optional(),
+    // WRONG_DEPT: where the worker is, and the department of the card.
+    currentDept: z.string().optional(),
+    cardDept: z.string().optional(),
     data: z
       .object({
         assignedSlot: z.number().optional(),
@@ -148,6 +154,7 @@ const ScanCompleteEnvelope = z
         // 2026-06-15: completion / 已满 must say BY WHOM).
         deptLabel: z.string().optional(),
         completedBy: z.array(z.string()).optional(),
+        workerName: z.string().optional(),
         jobCard: z.unknown().optional(),
         fifoRedirected: z.boolean().optional(),
         scannedPoNo: z.string().optional(),
@@ -237,7 +244,8 @@ function wipNameFor(jc: JobCard, po: Order): string {
 // One option in the "multi-WIP chooser" — same PO number but different
 // pieces (Divan vs Headboard on a bedframe order). We show the worker a
 // tappable list so they can pick the piece they're working on.
-type WipOption = { order: Order; jobCard: JobCard };
+// `outsource` = the person scanning is an outsource worker (told by the lookup).
+type WipOption = { order: Order; jobCard: JobCard; outsource?: boolean };
 
 // Optional piece metadata decoded from the QR payload. When a qty=2 Divan
 // is scanned the sticker carries `p=1&t=2` (or `p=2&t=2`) so we can tell
@@ -259,6 +267,7 @@ type Result =
       // Code 128 schedule scan: complete the WHOLE WIP (every piece) in one
       // tap via /scan-complete + completeWholeCard, dept-agnostic.
       wholeCard?: boolean;
+      outsource?: boolean;
     }
   // When manual entry by PO number, or a QR whose opId went stale, yields
   // multiple matching job cards (e.g. a bedframe PO produces both Divan
@@ -271,11 +280,14 @@ type Result =
       jobCard: JobCard;
       order: Order;
       piece?: PieceInfo;
+      outsource?: boolean;
       // True when the server reported the variant was ALREADY complete (a
       // rescan that filled no slot). Renders an amber "already complete"
       // header instead of the green ✓ so the worker isn't told they just did
       // work they didn't. BUG-2026-06-08.
       alreadyComplete?: boolean;
+      /** `alreadyComplete`, but by somebody else: no "you already scanned this". */
+      notMine?: boolean;
       // Filled from stock: nobody scanned it, so the header must not say "you".
       fromStock?: boolean;
       pendingApproval?: boolean;
@@ -788,7 +800,7 @@ export default function WorkerScanPage() {
   }, [t]);
 
   // Told by scan-lookup, so no second request. Unset = ask /current-dept.
-  const currentDeptRef = useRef<string | undefined>(undefined);
+  const phoneDayRef = useRef<PhoneDay | undefined>(undefined);
 
   // Pure lookup — no state mutation.
   //
@@ -823,8 +835,9 @@ export default function WorkerScanPage() {
       if (!pr?.success) return [];
       const env = pr.data;
       if (!env.success || !env.data) return [];
-      const cur = (env as { currentDept?: unknown }).currentDept;
-      if (typeof cur === "string") currentDeptRef.current = cur;
+      const day = readPhoneDay(env);
+      if (day.currentDept !== undefined) phoneDayRef.current = day;
+      const { outsource } = day;
       const orders = env.data as unknown as Order[];
       // Job-card id / barcode token — unique → return the single hit and stop.
       // Match the stored id directly (a QR sticker's op=<id>) OR the short
@@ -835,7 +848,7 @@ export default function WorkerScanPage() {
             j.id === term ||
             deriveBarcodeToken(j.id, j.departmentCode) === term,
         );
-        if (jc) return [{ order: o, jobCard: jc }];
+        if (jc) return [{ order: o, jobCard: jc, outsource }];
       }
       // PO number / order id — collect ALL job cards in the matching
       // orders. Filter by deptHint when the QR encoded a `dept=` so we
@@ -847,7 +860,7 @@ export default function WorkerScanPage() {
           const cards = dept
             ? o.jobCards.filter((j) => j.departmentCode.toUpperCase() === dept)
             : o.jobCards;
-          for (const jc of cards) matches.push({ order: o, jobCard: jc });
+          for (const jc of cards) matches.push({ order: o, jobCard: jc, outsource });
         }
       }
       return matches;
@@ -857,36 +870,36 @@ export default function WorkerScanPage() {
 
   // Owner 2026-06-26 unified scan model: a worker may only complete WIPs for
   // their CURRENT department (= the dept QR they last scanned, else their punch
-  // / home dept). Resolve the scanned card's department and, if it differs,
-  // surface the "wrong department" popup and STOP (the worker must scan that
-  // dept's QR first). Fail-open: any lookup error → don't block (never wedge a
-  // legitimate scan because the current-dept check hiccuped).
+  // / home dept); after punch-out, for the departments they worked in that day
+  // (owner 2026-12-26). Anything else shows the reason and STOPS. Fail-open: any
+  // lookup error → don't block (never wedge a legitimate scan because the
+  // current-dept check hiccuped).
+  //
+  // `shared` = a Sew / Upholstery sticker. It completes the half of the person's
+  // own section (the server says which), so after punch-out that half must be one
+  // of the day. While they are punched in any department scan will do for the
+  // compartment sticker; the "old" whole-item one is checked as sewing.
   const blockIfWrongDept = useCallback(
-    async (jc: JobCard, show: (r: Result) => void): Promise<boolean> => {
-      const stickerDept = (jc.departmentCode || "").trim().toUpperCase();
-      if (!stickerDept) return false; // unknown dept (e.g. shared sticker) — don't block here
+    async (jc: JobCard, show: (r: Result) => void, shared?: "compartment" | "old"): Promise<boolean> => {
+      if (!jc.departmentCode) return false; // unknown dept — don't block here
       try {
-        let dept = currentDeptRef.current;
-        if (dept === undefined) {
+        let day = phoneDayRef.current;
+        if (day === undefined) {
           const res = await workerFetch("/api/worker/current-dept");
           if (!res.ok) return false;
-          const j = (await res.json().catch(() => null)) as {
-            success?: boolean;
-            data?: { currentDept?: string };
-          } | null;
-          dept = j?.data?.currentDept;
+          day = readPhoneDay(((await res.json().catch(() => null)) as { data?: unknown } | null)?.data);
         }
-        const cur = (dept || "").trim().toUpperCase();
-        if (cur && cur !== stickerDept) {
-          show({ kind: "deptBlock", currentDept: cur, stickerDept });
-          return true;
-        }
+        let dept = jc.departmentCode;
+        if (shared && day.okDepts) dept = day.sharedDept ?? dept;
+        else if (shared === "compartment") dept = "";
+        const no = wrongDept(t, day, dept);
+        if (no) show(no);
+        return !!no;
       } catch {
-        /* fail-open */
+        return false; // fail-open
       }
-      return false;
     },
-    [],
+    [t],
   );
 
   // Turn a decoded QR payload into a lookup — factored out so both the
@@ -909,7 +922,7 @@ export default function WorkerScanPage() {
     async (raw: string, out?: (r: Result) => void) => {
       // "Scan many" takes the answer itself; otherwise it goes on the page.
       const setResult = out ?? showResult;
-      currentDeptRef.current = undefined;
+      phoneDayRef.current = undefined;
       // Packing/FG stickers now encode the PUBLIC rack page (/p/<token>) so a
       // storekeeper with NO Worker-Portal login can scan + choose a rack. But the
       // INTERNAL scan must STILL do the full flow (mark complete + set rack, and
@@ -1066,6 +1079,7 @@ export default function WorkerScanPage() {
           const j = (await res.json().catch(() => ({}))) as {
             success?: boolean;
             error?: string;
+            okDepts?: string[];
             data?: {
               departmentName?: string;
               category?: string | null;
@@ -1085,8 +1099,8 @@ export default function WorkerScanPage() {
             setResult({
               kind: "error",
               message:
-                j?.error === "PUNCH_IN_FIRST"
-                  ? t("scan.deptNeedPunchIn")
+                j?.error === "PUNCH_IN_FIRST" || j?.error === "PUNCHED_OUT"
+                  ? refusalText(t, { code: j.error, okDepts: j.okDepts })
                   : t("common.error"),
             });
           }
@@ -1234,10 +1248,12 @@ export default function WorkerScanPage() {
                     ? sew
                     : (uph ?? sew)) ?? wkCards[0];
             if (pick) {
+              if (await blockIfWrongDept(pick.jobCard, setResult, "compartment")) return;
               setResult({
                 kind: "lookup",
                 order: pick.order,
                 jobCard: pick.jobCard,
+                outsource: pick.outsource,
                 piece,
                 // carry the resolved card's FULL wipKey (a c= sticker only had the
                 // subtype) so handleConfirmScan routes to scan-complete-shared.
@@ -1294,7 +1310,7 @@ export default function WorkerScanPage() {
           // QR in view would mark a job done. Require an explicit confirm
           // tap. The lookup card already renders the item details + a
           // Complete / Cancel pair; handleConfirmScan runs only on tap.)
-          if (await blockIfWrongDept(matches[0].jobCard, setResult)) return;
+          if (await blockIfWrongDept(matches[0].jobCard, setResult, fgMatch?.[1] === "FAB_SEW" ? "old" : undefined)) return;
           setResult({ kind: "lookup", ...matches[0], piece });
         } else if (matches.length > 1) {
           setResult({ kind: "choices", options: matches, piece });
@@ -2283,6 +2299,7 @@ export default function WorkerScanPage() {
         piece?: PieceInfo;
         wipKey?: string;
         wholeCard?: boolean;
+        outsource?: boolean;
       };
     },
   ) {
@@ -2300,6 +2317,7 @@ export default function WorkerScanPage() {
             piece: result.piece,
             wipKey: result.wipKey,
             wholeCard: result.wholeCard,
+            outsource: result.outsource,
           }
         : null);
     if (!ctx) return;
@@ -2365,7 +2383,9 @@ export default function WorkerScanPage() {
           })(),
           order: ctx.order,
           piece: ctx.piece,
+          outsource: ctx.outsource,
           alreadyComplete: !!data.data.alreadyComplete,
+          notMine: !(data.data.completedBy ?? []).includes(data.data.workerName ?? ""),
           fromStock: !!data.data.fromStock,
           pendingApproval: !!data.data.pendingApproval,
           // Who's on the PIC slots — shown under the ✓ so a shared Sew/Uph
@@ -2433,6 +2453,7 @@ export default function WorkerScanPage() {
             jobCard: ctx.jobCard,
             order: ctx.order,
             piece: ctx.piece,
+            outsource: ctx.outsource,
             alreadyComplete: true,
             fromStock: true,
             detail: t("scan.stepFromStock"),
@@ -2460,7 +2481,9 @@ export default function WorkerScanPage() {
               : (respJc ?? ctx.jobCard),
             order: ctx.order,
             piece: ctx.piece,
+            outsource: ctx.outsource,
             alreadyComplete: true,
+            notMine: data.code === "PIC_FULL",
             detail,
           });
           loadToday();
@@ -2469,14 +2492,7 @@ export default function WorkerScanPage() {
             kind: "error",
             // Server scan gate (owner 2026-11-17, src/api/lib/scan-gate.ts):
             // punch in + scan the department QR before completing a card.
-            message:
-              data.code === "PUNCH_IN_FIRST"
-                ? t("scan.deptNeedPunchIn")
-                : data.code === "NOT_ISSUED_TO_YOU"
-                  ? t("scan.notIssuedToYou")
-                  : data.code === "ISSUED_TO_OTHER"
-                    ? t("scan.issuedToOther")
-                    : workerError(t, data.error),
+            message: refusalText(t, data),
           });
         }
       }
@@ -2808,15 +2824,11 @@ export default function WorkerScanPage() {
         const checkPic2 = result.piece
           ? (pieceSlot?.pic2Id ?? null)
           : result.jobCard.pic2Id;
-        const selfSlot =
-          workerId && checkPic1 === workerId
-            ? 1
-            : workerId && checkPic2 === workerId
-              ? 2
-              : 0;
-        const bothSlotsFilled =
-          !!checkPic1 && !!checkPic2 && selfSlot === 0;
-        const blocked = selfSlot > 0 || bothSlotsFilled;
+        // Also the second sticker of a row this worker already finished: one
+        // scan finishes every piece (owner 2026-12-26).
+        const nothingToDo = nothingLeft(t, result.jobCard, { pic1Id: checkPic1, pic2Id: checkPic2 }, {
+          workerId, piece: result.piece, outsource: result.outsource,
+        });
         return (
           <div className="bg-white rounded-xl p-4 border border-[#D8D2CC] space-y-3">
             <div>
@@ -2831,10 +2843,8 @@ export default function WorkerScanPage() {
                 {result.order.productCode} · {result.order.sizeLabel}
               </p>
               {result.piece && (
-                <p className="mt-1.5 inline-block text-[11px] font-semibold px-2 py-0.5 rounded bg-[#6B5C32] text-white">
-                  {t("scan.pieceOf")
-                    .replace("{i}", String(result.piece.pieceNo))
-                    .replace("{n}", String(result.piece.totalPieces))}
+                <p className="mt-1.5 inline-block text-sm font-semibold px-2 py-0.5 rounded bg-[#6B5C32] text-white">
+                  {pieceNote(t, result.piece, result.jobCard.departmentCode, result.outsource)}
                 </p>
               )}
             </div>
@@ -2876,14 +2886,10 @@ export default function WorkerScanPage() {
             {/* Duplicate guard — friendly warning, not an error, because
                 the card itself isn't in a bad state; we're just preventing
                 the worker from double-crediting themselves for one piece. */}
-            {blocked && (
+            {nothingToDo && (
               <div className="flex items-start gap-2 bg-[#FFF8E1] border border-[#F6D672] rounded px-3 py-2 text-sm text-[#7A5B1A]">
                 <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
-                <span>
-                  {selfSlot > 0
-                    ? t("scan.alreadyDone")
-                    : t("scan.bothSlotsFilled")}
-                </span>
+                <span>{nothingToDo}</span>
               </div>
             )}
             {/* Re-scan-to-fill-rack: a Packing card that's ALREADY completed
@@ -2929,14 +2935,25 @@ export default function WorkerScanPage() {
                   )}
                 </div>
               )}
-            <button
-              type="button"
-              onClick={() => handleConfirmScan()}
-              disabled={loading || blocked}
-              className="w-full h-14 rounded-lg bg-[#3E6570] hover:bg-[#355863] text-white text-lg font-semibold disabled:opacity-60 transition-colors"
-            >
-              {loading ? t("common.loading") : t("scan.complete")}
-            </button>
+            {nothingToDo && queue.length === 0 ? (
+              <button
+                type="button"
+                onClick={startLiveScan}
+                className="w-full h-14 rounded-lg bg-[#3E6570] text-white text-lg font-semibold flex items-center justify-center gap-2"
+              >
+                <Camera className="h-5 w-5" />
+                {t("scan.scanNext")}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => handleConfirmScan()}
+                disabled={loading || !!nothingToDo}
+                className="w-full h-14 rounded-lg bg-[#3E6570] hover:bg-[#355863] text-white text-lg font-semibold disabled:opacity-60 transition-colors"
+              >
+                {loading ? t("common.loading") : t("scan.complete")}
+              </button>
+            )}
             <button
               type="button"
               onClick={reset}
@@ -2961,7 +2978,7 @@ export default function WorkerScanPage() {
               : result.fromStock
                 ? t("scan.nothingToScan")
                 : result.alreadyComplete
-                  ? t("scan.alreadyDone")
+                  ? doneText(t, !result.notMine)
                   : `${t("scan.complete")} ✓`}
           </p>
           {result.pendingApproval && (
@@ -2980,9 +2997,7 @@ export default function WorkerScanPage() {
           )}
           {result.piece && (
             <p className="text-xs opacity-90 mt-1">
-              {t("scan.pieceOf")
-                .replace("{i}", String(result.piece.pieceNo))
-                .replace("{n}", String(result.piece.totalPieces))}
+              {pieceNote(t, result.piece, result.jobCard.departmentCode, result.outsource)}
             </p>
           )}
           {!result.alreadyComplete && !result.pendingApproval && (
@@ -3091,8 +3106,8 @@ export default function WorkerScanPage() {
           system is broken, which is how a lock ends up being routed around.
 
           The worker is standing, one-handed, often holding the piece: big type,
-          the blocking departments as a LIST (a convergence step names three),
-          and one action. */}
+          and which PIECE is not scanned yet, with the departments that still owe
+          it (owner 2026-12-26: 「不懂是arm base 还是什么」). */}
       {result.kind === "blocked" && (
         <div className="bg-[#FAEFCB] border border-[#E8D9A8] rounded-xl p-4 text-[#7A5610]">
           <div className="flex items-start gap-2">
@@ -3100,13 +3115,7 @@ export default function WorkerScanPage() {
             <div className="min-w-0 flex-1">
               <p className="text-lg font-bold leading-tight">{t("scan.blockedTitle")}</p>
               <p className="mt-2 text-sm">{t("scan.blockedFinishFirst")}</p>
-              <ul className="mt-1 space-y-0.5">
-                {blockingDepartments(result.refusal).map((d) => (
-                  <li key={d} className="text-xl font-bold leading-snug">
-                    {d}
-                  </li>
-                ))}
-              </ul>
+              <BlockedParts refusal={result.refusal} />
             </div>
           </div>
           {result.refusal.canSelfUnlock && (
@@ -3178,12 +3187,12 @@ export default function WorkerScanPage() {
               <p className="font-semibold">{t("scan.wrongDeptTitle")}</p>
               <p className="text-sm mt-1 break-words">
                 {fillBold(t("scan.wrongDeptBody"), {
-                  current: result.currentDept,
-                  sticker: result.stickerDept,
+                  current: deptLabel(result.currentDept),
+                  sticker: deptLabel(result.stickerDept),
                 })}
               </p>
               <div className="mt-2 rounded-md bg-[#FAEEDA] p-2.5 text-xs leading-relaxed text-[#854F0B]">
-                {fillBold(t("scan.wrongDeptHowTo"), { sticker: result.stickerDept })}
+                {fillBold(t("scan.wrongDeptHowTo"), { sticker: deptLabel(result.stickerDept) })}
               </div>
               <button
                 type="button"

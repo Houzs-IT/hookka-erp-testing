@@ -2,7 +2,9 @@
 // open, and one Complete saves the list. Off = one sticker, one confirm.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { workerFetch } from "@/layouts/WorkerLayout";
-import { buildScanCall, scanKey, type ScanCtx } from "./scan-call";
+import { deptLabel } from "@/lib/status-labels";
+import { buildScanCall, oneScanFinishes, scanKey, type ScanCtx } from "./scan-call";
+import { nothingLeft } from "./scan-words";
 import { createScanList } from "./scan-list";
 
 // localStorage itself throws where storage is blocked, so reach it per call.
@@ -20,7 +22,7 @@ type Answer<O, J> =
   | { kind: "error"; message: string; noLine?: boolean }
   | { kind: "deptBlock"; currentDept: string; stickerDept: string }
   | { kind: "deptscan"; deptName: string }
-  | { kind: "lookup"; order: O; jobCard: J; piece?: ScanCtx["piece"]; wipKey?: string; wholeCard?: boolean };
+  | { kind: "lookup"; order: O; jobCard: J; piece?: ScanCtx["piece"]; wipKey?: string; wholeCard?: boolean; outsource?: boolean };
 
 export function useScanBatch<
   O extends { id: string; poNo: string; productCode: string; sizeLabel: string },
@@ -50,8 +52,10 @@ export function useScanBatch<
     singleOnlyRef.current = singleOnly;
   });
 
-  const lineLabel = useCallback((order: O, jobCard: J, piece?: ScanCtx["piece"]) => {
-    const short = `${order.productCode} ${order.sizeLabel}${piece && piece.totalPieces > 1 ? ` (${piece.pieceNo}/${piece.totalPieces})` : ""}`;
+  const lineLabel = useCallback(({ order, jobCard, piece, outsource }: ScanCtx & { order: O; jobCard: J }) => {
+    const many = piece && piece.totalPieces > 1;
+    const pieces = !many ? "" : oneScanFinishes(jobCard.departmentCode, outsource) ? ` × ${piece.totalPieces}` : ` (${piece.pieceNo}/${piece.totalPieces})`;
+    const short = `${order.productCode} ${order.sizeLabel}${pieces}`;
     return { short, label: `${short} · ${nameOfRef.current(jobCard, order)} · ${order.poNo}` };
   }, []);
 
@@ -82,18 +86,18 @@ export function useScanBatch<
         list.keep(raw);
         return say(got.message);
       }
-      if (got.kind === "deptBlock") return refuse(`${t("scan.wrongDeptTitle")}: ${got.stickerDept}`);
+      if (got.kind === "deptBlock") return refuse(`${t("scan.wrongDeptTitle")}: ${deptLabel(got.stickerDept)}`);
       if (got.kind === "deptscan") return say(`${t("scan.deptScanOk")}: ${got.deptName}`, 30);
       // A packing sticker needs its rack, a sheet or a choice needs a person.
       if (got.kind !== "lookup" || got.jobCard.departmentCode === "PACKING") return refuse(t("scan.batchSingleOnly"));
       list.forget(raw);
       const key = scanKey(got);
-      if (list.lines().some((x) => x.key === key)) return say(t("scan.batchAlready"));
-      const { order, jobCard, piece } = got;
-      const slot = piece ? jobCard.piecePics?.find((p) => p.pieceNo === piece.pieceNo) : undefined;
-      const [pic1, pic2] = piece ? [slot?.pic1Id, slot?.pic2Id] : [jobCard.pic1Id, jobCard.pic2Id];
-      if (workerId && (pic1 === workerId || pic2 === workerId || (pic1 && pic2))) return say(t("scan.alreadyDone"));
-      const { short, label } = lineLabel(order, jobCard, piece);
+      if (list.has(key)) return say(t("scan.batchAlready"));
+      const { order, jobCard, piece, outsource } = got;
+      const slot = piece ? jobCard.piecePics?.find((p) => p.pieceNo === piece.pieceNo) : jobCard;
+      const done = nothingLeft(t, jobCard, slot, { workerId, piece, outsource });
+      if (done) return say(done);
+      const { short, label } = lineLabel(got);
       scannedRawRef.current.add(raw);
       list.add({ key, poId: order.id, label, ...buildScanCall(got) });
       say(`+1 — ${short}`, 30);
@@ -138,7 +142,7 @@ export function useScanBatch<
     forgetSticker: list.forget,
     /** A single Complete the line could not carry: saved, and sent when it is back. */
     queueLine(ctx: ScanCtx & { order: O; jobCard: J }) {
-      list.add({ key: scanKey(ctx), poId: ctx.order.id, label: lineLabel(ctx.order, ctx.jobCard, ctx.piece).label, ...buildScanCall(ctx), queued: true });
+      list.add({ key: scanKey(ctx), poId: ctx.order.id, label: lineLabel(ctx).label, ...buildScanCall(ctx), queued: true });
       setBatchError(t("scan.batchNotSent"));
     },
     /** Switch mode. True = back to one at a time with lines still in the list. */

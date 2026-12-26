@@ -19,6 +19,7 @@ import {
   type SequenceCard,
 } from "../../lib/sequence-lock";
 import { coveringFabCut, enforcedSequenceBlockers, SEQUENCE_UNLOCK_ROLES } from "../../lib/sequence-lock-scope";
+import { nameBlockers } from "../../lib/blocker-parts";
 import {
   validateUnlockReason,
   type UnlockReasonCode,
@@ -7118,9 +7119,11 @@ export async function gateJobCardSequence(
   const unlock = (body as { unlock?: { reason?: unknown } } | null | undefined)?.unlock;
 
   if (!unlock && !input.autoUnlock) {
-    const merged = [
-      ...new Map(blocked.flatMap((b) => b.blockers).map((b) => [b.id, b])).values(),
-    ];
+    const merged = await nameBlockers(
+      db,
+      [...new Map(blocked.flatMap((b) => b.blockers).map((b) => [b.id, b])).values()],
+      productionOrderId,
+    );
     return {
       response: c.json(
         {
@@ -7322,7 +7325,7 @@ export async function sequenceRaceRefusal(
     .bind(jc.productionOrderId ?? "")
     .all<SequenceCard>();
   const all = await withCoveringFabCut(db, jc.productionOrderId ?? "", res.results ?? []);
-  const blockers = enforcedSequenceBlockers(jc, all);
+  const blockers = await nameBlockers(db, enforcedSequenceBlockers(jc, all), jc.productionOrderId ?? "");
   return c.json(
     {
       success: false,

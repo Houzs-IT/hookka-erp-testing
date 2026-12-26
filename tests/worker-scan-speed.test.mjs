@@ -17,8 +17,8 @@ test("a hit pauses the camera; only X, leaving and background stop it", () => {
 });
 
 test("the lookup brings the current department with it", () => {
-  assert.match(read("src/api/routes/worker.ts"), /return c\.json\(\{ success: true, data, currentDept \}\);/);
-  assert.match(scan, /currentDeptRef\.current = cur;/);
+  assert.match(read("src/api/routes/worker.ts"), /return c\.json\(\{ success: true, data, currentDept, sharedDept: sharedScanDept\(auth\.worker\), \.\.\.day \}\);/);
+  assert.match(scan, /if \(day\.currentDept !== undefined\) phoneDayRef\.current = day;/);
 });
 
 test("jsQR is loaded only when it is needed", () => {

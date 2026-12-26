@@ -31,6 +31,7 @@ import {
 import { READY_TO_SHIP_FROM_SQL } from "./ready-to-ship-guard";
 import { loadDeadStockOrderIds } from "./dead-stock-marks";
 import { memoReads } from "./db-reads";
+import { namedBlockers } from "./blocker-parts";
 import { diffJobCardEvents, jobCardEventRow, JOB_CARD_EVENT_COLUMNS } from "./job-card-events";
 import { ensureJobCardCompletedAt, observedCompletionAt } from "./job-card-completed-at";
 import { loadIssuedCards } from "./outsource-issue";
@@ -122,7 +123,8 @@ export type BulkScan = {
 export async function openBulkScan(
   c: Context<Env>,
   db: D1Database,
-  p: { orgId: string; dept: string; workerIds: string[]; cards: { id: string; poId: string }[]; office?: OfficeEntry },
+  // `scanned`: the pieces whose sticker was scanned, when not the whole card.
+  p: { orgId: string; dept: string; workerIds: string[]; cards: { id: string; poId: string; scanned?: number[] }[]; office?: OfficeEntry },
 ): Promise<BulkScan> {
   const normalOnly: BulkScan = { verdict: () => ({ kind: "normal" }), complete: async () => [] };
   // Packing sets the rack, packs a carton's other pillows and finishes the
@@ -151,6 +153,12 @@ export async function openBulkScan(
   });
   if (workers.length !== people.length) return normalOnly;
   const slotsOf = groupBy(slotRes.results ?? [], (s) => s.jobCardId);
+  const scannedOf = new Map(p.cards.map((x) => [x.id, x.scanned]));
+  /** A sticker for a piece its card no longer has: the normal scan says so. */
+  const hasPieces = (id: string): boolean => {
+    const slots = slotsOf.get(id) ?? [];
+    return slots.length === 0 || (scannedOf.get(id) ?? []).every((n) => slots.some((s) => Number(s.pieceNo) === n));
+  };
   /** The order's cards, and the Fab Cut card of its set when a sibling has it. */
   const chain = (po: ProductionOrderRow): JobCardRow[] => {
     const own = group.cardsOf.get(po.id) ?? [];
@@ -173,13 +181,17 @@ export async function openBulkScan(
       ["WAITING", "IN_PROGRESS", "PAUSED"].includes(card.status) &&
       ["PENDING", "IN_PROGRESS"].includes(po.status) &&
       !dead.has(po.id) && !issued.has(cardId) && !card.pic1Id && !card.pic2Id &&
-      (slotsOf.get(cardId) ?? []).every((s) => !s.pic1Id && !s.pic2Id);
+      (slotsOf.get(cardId) ?? []).every((s) => !s.pic1Id && !s.pic2Id) && hasPieces(cardId);
     if (!plain) return { kind: "normal" };
     const blockers = enforcedSequenceBlockers(card as SequenceCard, chain(po) as SequenceCard[]);
     if (blockers.length === 0) return { kind: "ready" };
-    return blockers.some((b) => inReport.has(b.id))
-      ? { kind: "normal" }
-      : { kind: "refused", reason: blockerMessage(blockers) };
+    if (blockers.some((b) => inReport.has(b.id))) return { kind: "normal" };
+    const cardOf = (id: string) => {
+      const step = cardById.get(id);
+      const order = step && group.orders.get(step.productionOrderId);
+      return step && { ...step, productCode: order?.productCode, orderId: step.productionOrderId, orderNo: order?.poNo };
+    };
+    return { kind: "refused", reason: blockerMessage(namedBlockers(blockers, cardOf, po.id)) };
   };
 
   const complete: BulkScan["complete"] = async (cardIds, alsoRun) => {
@@ -273,7 +285,7 @@ export async function openBulkScan(
         ...completeWholeCardsStatements(db, {
           cards: done.map((d) => ({
             id: d.before.id, productionOrderId: d.po.id, pieces: Math.max(1, Math.floor(d.before.wipQty || 1)),
-            hasSlots: slotsOf.has(d.before.id),
+            hasSlots: slotsOf.has(d.before.id), scanned: scannedOf.get(d.before.id),
           })),
           workers, nowIso, today, byHand: !!p.office, abortIf: abort,
         }),

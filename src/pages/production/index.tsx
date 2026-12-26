@@ -3980,7 +3980,7 @@ export default function ProductionPage({
     const isDoneRow = s === "COMPLETED" || s === "TRANSFERRED";
     const blockers = isDoneRow ? undefined : blockersByJc.get(row.jobCardId);
     const waitingFor = blockers
-      ? [...new Set(blockers.map((b) => b.departmentCode))]
+      ? [...new Set(blockers.map((b) => deptLabel(b.departmentCode)))]
       : [];
     return (
       <div className="relative w-full h-full min-h-[28px] group">
@@ -9692,7 +9692,7 @@ export default function ProductionPage({
         refusal={lockPrompt?.refusal ?? null}
         subject={
           lockPrompt
-            ? `${lockPrompt.drafts.length} ${activeTab.replace(/_/g, " ")} card${lockPrompt.drafts.length === 1 ? "" : "s"}`
+            ? `${lockPrompt.drafts.length} ${deptLabel(activeTab)} card${lockPrompt.drafts.length === 1 ? "" : "s"}`
             : undefined
         }
         busy={lockBusy}
