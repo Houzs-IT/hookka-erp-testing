@@ -87,7 +87,6 @@ export const LEGACY_TRANSITIONS: Record<string, string[]> = {
   CLOSED: [],
   CANCELLED: ["OPEN", "IN_PRODUCTION", "RESERVED", "IN_REPAIR"],
 };
-export const LEGACY_LIST_CAP = 500; // GET /api/service-orders is LIMIT 500
 
 /** Return condition (service_order_returns.condition). "Repaired" is NOT a condition. */
 export { RETURN_CONDITION_LABEL } from "../../../../lib/status-labels";

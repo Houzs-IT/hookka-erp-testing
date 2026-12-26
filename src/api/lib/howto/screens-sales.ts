@@ -326,6 +326,7 @@ export const SCREENS: ScreenEntry[] = [
       { label: "New return", kind: "button", does: "Opens the \"New delivery return\" dialog: pick a delivered DO from \"Select a delivered DO…\" (only DELIVERED / INVOICED DOs), tick the lines that came back, set \"Qty returned\" and describe the problem." },
       { label: "Create return", kind: "button", does: "In the dialog: creates the return (POST /api/delivery-returns) and opens it. Refused if more is returned than was delivered.", permission: "delivery-returns:update", sideEffects: "Nothing moves in stock yet; the outcome is chosen on the return page." },
       { label: "Cancel", kind: "button", does: "Closes the dialog without creating anything." },
+      { label: "Show older", kind: "button", does: "Under the list, when there are more than 500 returns: adds the next 500 older ones. The search box then also searches the older returns on the server." },
       { label: "Return", kind: "row-action", does: "Click any row to open that return's page." },
     ],
   },

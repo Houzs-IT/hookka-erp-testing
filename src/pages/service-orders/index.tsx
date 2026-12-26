@@ -15,6 +15,8 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { useNavigate } from "react-router-dom";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { useSoSearch } from "@/lib/use-so-search";
+import { useOlderList } from "@/lib/use-older-list";
+import { ShowOlder } from "@/components/ui/show-older";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -142,9 +144,22 @@ export default function ServiceOrdersListPage() {
     : "/api/service-orders";
   const { data: listResp, loading, error, refresh } = useCachedJson<{
     data?: ServiceOrderListItem[];
+    nextCursor?: string | null;
   }>(url);
 
-  const orders = useMemo(() => listResp?.data ?? [], [listResp]);
+  // This page had no search box: it appears only when the list is cut.
+  const [search, setSearch] = useState("");
+  const list = useOlderList<ServiceOrderListItem>(url, listResp, search, { alwaysAsk: true });
+  const orders = list.found ?? list.rows;
+  const { data: countsResp } = useCachedJson<{ data?: { all: number; byStatus: Record<string, number> } }>(
+    list.cut ? "/api/service-orders/counts" : null,
+  );
+  // How many there are. Not known (a cut search) = no figure.
+  const total = list.found
+    ? (list.foundAll ? list.found.length : null)
+    : list.cut
+      ? (countsResp?.data ? (statusFilter ? (countsResp.data.byStatus[statusFilter] ?? 0) : countsResp.data.all) : null)
+      : orders.length;
 
   // Window the order list so a long history doesn't mount every row.
   const orderScrollRef = useRef<HTMLDivElement>(null);
@@ -210,8 +225,17 @@ export default function ServiceOrdersListPage() {
       <Card>
         <CardHeader className="pb-3">
           <CardTitle>
-            {figureOrDash(!listResp, orders.length)} {orders.length === 1 ? "order" : "orders"}
+            {figureOrDash(!listResp || total === null, total ?? 0)} {total === 1 ? "order" : "orders"}
           </CardTitle>
+          {(list.cut || search) && (
+            <Input
+              aria-label="Search service orders"
+              placeholder="Search SVC no, customer or source"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="max-w-xs"
+            />
+          )}
         </CardHeader>
         <CardContent>
           {!listResp && loading ? (
@@ -221,9 +245,11 @@ export default function ServiceOrdersListPage() {
               Could not load repair orders. {error}{" "}
               <button type="button" className="underline" onClick={refresh}>Try again</button>
             </p>
+          ) : list.searchPending && orders.length === 0 ? (
+            <p role="status" className="text-sm text-[#9CA3AF] py-8 text-center">Searching…</p>
           ) : orders.length === 0 ? (
             <p className="text-sm text-[#9CA3AF] py-8 text-center">
-              No service orders {statusFilter ? `in status ${statusFilter}` : "yet"}.
+              No service orders {list.found ? "match the search" : statusFilter ? `in status ${statusFilter}` : "yet"}.
             </p>
           ) : (
             <div
@@ -311,6 +337,7 @@ export default function ServiceOrdersListPage() {
               </table>
             </div>
           )}
+          <ShowOlder list={list} />
         </CardContent>
       </Card>
 

@@ -161,7 +161,7 @@ test("list KPI tiles dash until their data arrives", () => {
     assert.equal((src.match(/figureOrDash\(kpiLoading, /g) ?? []).length, n, `${file}: ${n} tiles`);
   }
   const dr = read("src/pages/delivery-returns/index.tsx");
-  assert.match(dr, /const countsLoading = loading && !raw;/);
+  assert.match(dr, /const countsLoading = \(loading && !raw\) \|\|/);
   assert.equal((dr.match(/figureOrDash\(countsLoading, counts\./g) ?? []).length, 3);
   assert.match(read("src/pages/employees.tsx"), /figureOrDash\(loading && !resp, totals\?\.workerCount \?\? 0\)/);
   assert.match(read("src/pages/leads/index.tsx"), /figureOrDash\(!loaded, byStage\[s\.key\]\.length\)/);

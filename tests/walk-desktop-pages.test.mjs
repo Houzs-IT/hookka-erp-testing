@@ -28,10 +28,10 @@ test("a server page says which rows of how many", () => {
 
 test("counts and empty sentences wait for the first answer", () => {
   const orders = read("src/pages/service-orders/index.tsx");
-  assert.match(orders, /figureOrDash\(!listResp, orders\.length\)/);
+  assert.match(orders, /figureOrDash\(!listResp \|\| total === null, total \?\? 0\)/);
   assert.match(orders, /!listResp && loading \?/);
   assert.match(read("src/pages/inventory/adjustments.tsx"), /!historyResp && historyLoading \?/);
-  assert.match(read("src/pages/service-cases/index.tsx"), /figureOrDash\(loading, casesInPeriod\.length\)/);
+  assert.match(read("src/pages/service-cases/index.tsx"), /figureOrDash\(countsLoading, counts \? counts\.all : casesInPeriod\.length\)/);
   assert.match(read("src/pages/production/index.tsx"), /Total \(\{ordersObserved \? visible\.length : "—"\} rows\)/);
   assert.match(read("src/pages/meetings/index.tsx"), /!boot && !bootError/);
 });
