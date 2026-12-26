@@ -266,7 +266,7 @@ export default function DashboardPrototypePage() {
 
       {blocked && (
         <Card>
-          <CardContent className="py-12 text-center text-sm text-[#6B7280]">Under maintenance</CardContent>
+          <CardContent className="py-12 text-center text-sm text-[#6B7280]">You do not have access to this section. Ask an administrator.</CardContent>
         </Card>
       )}
       {/* Visited views stay mounted, hidden with display:none and frozen

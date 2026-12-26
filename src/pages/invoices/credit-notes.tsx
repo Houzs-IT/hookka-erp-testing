@@ -1,3 +1,4 @@
+import { humanizeError } from "@/lib/humanize-error";
 import { useState, useMemo, useEffect, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Card, CardContent } from "@/components/ui/card";
@@ -386,7 +387,7 @@ export default function CreditNotesPage() {
         refreshCreditNotes();
       }
     } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : "Could not save the credit note");
+      toast.error(humanizeError(e, "Could not save the credit note"));
     }
     setCreating(false);
   };

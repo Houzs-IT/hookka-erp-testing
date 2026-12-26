@@ -101,8 +101,8 @@ Money is integer sen; many product columns are legacy camelCase.
 | Symbol / section | file:line | Role |
 |---|---|---|
 | `ProductsPage` (default export) | `src/pages/products/index.tsx:2048` | 3-way view host; `viewMode` state just below |
-| `VariantEditorDialog` | `src/pages/products/index.tsx:541` | Add/edit a product variant |
-| `MaintenanceView` | `src/pages/products/index.tsx:1029` | Maintenance-config view (Edit/Save/Cancel) |
+| `VariantEditorDialog` | `src/pages/products/index.tsx:549` | Add/edit a product variant |
+| `MaintenanceView` | `src/pages/products/index.tsx:1037` | Maintenance-config view (Edit/Save/Cancel) |
 | `CustomerAssignmentsSection` | `src/pages/products/customer-assignments.tsx:35` | Per-customer SKU assignment (expand row) |
 | `ProductionConfig` / `CategoryBadge` | `src/pages/products/index.tsx:436 / 415` | Per-dept config display helpers |
 | `ProductCatalog` | `src/pages/products/catalog.tsx:138` | Model-based photo grid (inline catalog view) |

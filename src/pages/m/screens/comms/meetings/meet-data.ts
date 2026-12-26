@@ -3,6 +3,7 @@
 // and the raw body, so a 409 can be read as a booking conflict by readConflict).
 // A failed read is kept as an error with the server's sentence ("Meetings is not
 // connected yet. Please tell IT."), never shown as an empty calendar.
+import { humanizeError } from "@/lib/humanize-error";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useInterval } from "@/lib/scheduler";
 import { api } from "@/pages/meetings/kit-api";
@@ -10,7 +11,7 @@ import type { Meeting } from "@/lib/meetings";
 
 export { api, openLoadedTab, MeetingsApiError } from "@/pages/meetings/kit-api";
 
-export const errText = (e: unknown) => (e instanceof Error && e.message ? e.message : "Something went wrong. Please try again.");
+export const errText = (e: unknown) => humanizeError(e);
 
 /** GET `path` (null = don't), again whenever `tick` or the path changes. Keeps the last good data while reloading. */
 export function useGet<T>(path: string | null, tick: number): { data: T | null; error: string; loading: boolean } {
