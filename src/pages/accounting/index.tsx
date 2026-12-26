@@ -145,6 +145,7 @@ import { glLink, monthEnd, asAtDate, monthOptions, tbSections, fmtAmt, fmtLedger
 import { ReportToolbar, PeriodStepper, DetailLevels, DownloadMenu, CheckStrip, ReportFrame, AccountMultiPicker, SegmentedSwitch, EditLayoutToggle, EditLayoutBanner, KpiCards, StatusBanner, ForecastToggle, HidePastMonthsToggle } from "@/components/finance/report-shell";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
 import { statusLabel, deptLabel } from "@/lib/status-labels";
+import { openPdf } from "@/lib/open-pdf";
 
 // =============== MULTI-COMPANY (Phase 2) — company selector ===============
 //
@@ -11454,9 +11455,7 @@ async function attachmentToPages(a: PvAttachment): Promise<string[]> {
   if (!res.ok) throw new Error(`${a.filename} could not be opened. ${httpWords(res.status)}`);
   const blob = await res.blob();
   if (a.contentType === "application/pdf") {
-    const pdfjsLib = await import("pdfjs-dist");
-    pdfjsLib.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
-    const pdf = await pdfjsLib.getDocument({ data: await blob.arrayBuffer() }).promise;
+    const pdf = await openPdf(await blob.arrayBuffer());
     const pages: string[] = [];
     for (let p = 1; p <= pdf.numPages; p++) {
       const page = await pdf.getPage(p);
@@ -16657,10 +16656,7 @@ function CashBookTab({ accounts }: { accounts: ChartOfAccount[] }) {
     if (!account) { toast.error("Pick an account first"); return; }
     setPdfBusy(true);
     try {
-      const buf = await file.arrayBuffer();
-      const pdfjsLib = await import("pdfjs-dist");
-      pdfjsLib.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
-      const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+      const pdf = await openPdf(await file.arrayBuffer());
       const items: { str: string; x: number; y: number; w: number; page: number }[] = [];
       for (let p = 1; p <= pdf.numPages; p++) {
         const page = await pdf.getPage(p);
