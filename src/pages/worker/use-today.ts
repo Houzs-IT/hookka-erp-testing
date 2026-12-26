@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { workerFetch } from "@/layouts/WorkerLayout";
 import { todayYmdMY } from "@/lib/utils";
+import { saveWorkerCopy, signedInWorker, workerCopy } from "@/lib/worker-copies";
 import { ask, replyOrder, takeUnlessOlder } from "./reply-order";
 
 export type TodaySnapshot = {
@@ -37,17 +38,28 @@ export type TodaySnapshot = {
 
 const HistoryEnvelope = z.object({ success: z.boolean().optional(), data: z.unknown().optional() }).passthrough();
 
+const todayPath = () => `/api/worker/history?from=${todayYmdMY()}&to=${todayYmdMY()}`;
+/** What this phone showed last (src/lib/worker-copies.ts). */
+const todayCopy = (): TodaySnapshot | null => {
+  const d = workerCopy(todayPath()) as TodaySnapshot | null;
+  return d?.totals && Array.isArray(d.completed) ? d : null;
+};
+
 /** `today` stays null when it cannot be read: the scanner works without it. */
 export function useToday() {
-  const [today, setToday] = useState<TodaySnapshot | null>(null);
+  const [today, setToday] = useState(todayCopy);
   const order = useRef(replyOrder());
   const loadToday = useCallback(async () => {
     const n = ask(order.current);
+    const worker = signedInWorker();
     try {
-      const d = todayYmdMY();
-      const res = await workerFetch(`/api/worker/history?from=${d}&to=${d}`);
+      const path = todayPath();
+      const res = await workerFetch(path);
       const j = HistoryEnvelope.parse(await res.json());
-      if (j.success && takeUnlessOlder(order.current, n)) setToday(j.data as TodaySnapshot);
+      if (j.success && takeUnlessOlder(order.current, n)) {
+        setToday(j.data as TodaySnapshot);
+        saveWorkerCopy(worker, path, j.data);
+      }
     } catch {
       /* the figures are an extra on this page */
     }

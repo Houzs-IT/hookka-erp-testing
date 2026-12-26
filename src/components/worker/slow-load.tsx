@@ -5,6 +5,10 @@
 // re-download the shell over the same weak wifi).
 import { useState } from "react";
 import { useTimeout } from "@/lib/scheduler";
+import { lostTitle } from "@/pages/worker/lost";
+import type { Lost } from "@/pages/worker/scan-types";
+
+const RETRY_CLASS = "rounded-xl border border-[#C9C2B8] bg-white px-5 py-2.5 text-[#3E3A35] active:scale-95";
 
 export function WorkerSlowLoad({ loading, onRetry, t }: {
   loading: boolean;
@@ -27,15 +31,27 @@ export function WorkerSlowLoad({ loading, onRetry, t }: {
       {slow && (
         <div className="mt-4 space-y-3">
           <div>{t("load.slow")}</div>
-          <button
-            type="button"
-            className="rounded-xl border border-[#C9C2B8] bg-white px-5 py-2.5 text-[#3E3A35] active:scale-95"
-            onClick={onRetry}
-          >
+          <button type="button" className={RETRY_CLASS} onClick={onRetry}>
             {t("load.retry")}
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Nothing could be loaded and nothing is kept on the phone: why, and a way on. */
+export function WorkerNotLoaded({ lost, onRetry, t }: {
+  lost?: Lost;
+  onRetry: () => void;
+  t: (id: string) => string;
+}) {
+  return (
+    <div role="alert" className="space-y-4 pt-8 text-center text-[#5A5550]">
+      <div className="text-base font-semibold">{lostTitle(t, lost)}</div>
+      <button type="button" className={RETRY_CLASS} onClick={onRetry}>
+        {t("load.retry")}
+      </button>
     </div>
   );
 }
