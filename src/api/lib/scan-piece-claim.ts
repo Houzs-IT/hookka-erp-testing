@@ -14,6 +14,7 @@ import {
   readCompletedAt,
   reconcileCompletedAt,
 } from "./job-card-completed-at";
+import { bumpWorkers } from "./worker-pack-version";
 import type { JobCardRow, PiecePicRow } from "../routes/production-orders/_helpers";
 
 const TERMINAL_SQL = "('COMPLETED','TRANSFERRED')";
@@ -200,6 +201,13 @@ export async function rollupScannedCard(
       )
       .run();
   }
+  // Everybody whose minutes this write changes: the people on the pieces (a
+  // second person halves the first one's share) and whoever the card named
+  // before. Here and not in the handlers, so no scan path can miss it.
+  await bumpWorkers(db, [
+    ...piecePeople.map((p) => p.id),
+    jc.pic1Id, jc.pic2Id, mergedJc.pic1Id, mergedJc.pic2Id,
+  ]);
   return { mergedJc, eventsBefore, jcJustCompleted, slotList, piecePeople };
 }
 

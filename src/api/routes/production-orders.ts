@@ -67,6 +67,7 @@ import { resolveWorkerToken } from "./worker-auth";
 import { requirePermission, requireAnyRead } from "../lib/rbac";
 import { type SequenceCard } from "../lib/sequence-lock";
 import { foamPairCardsToComplete, readScanRules } from "../lib/scan-foam-pair";
+import { bumpWorkers } from "../lib/worker-pack-version";
 import { SEQUENCE_UNLOCK_ROLES } from "../lib/sequence-lock-scope";
 import { isRecordingGap, type UnlockReasonCode } from "../lib/sequence-unlock-reasons";
 import { filterPayload, foreignCustomerIds, isCustomerScoped, salesOrderScopeSql } from "../lib/customer-scope";
@@ -2011,6 +2012,8 @@ async function completeCartonPillows(
           )
           .bind("COMPLETED", today, readCompletedAt(merged), "COMPLETED", merged.pic1Id, merged.pic1Name ?? "", jc.id)
           .run();
+        // Also when the race was lost: the pieces above may carry this worker now.
+        await bumpWorkers(db, [worker.id, jc.pic1Id, jc.pic2Id, ...slots.flatMap((s) => [s.pic1Id, s.pic2Id])]);
         // A racing scan completed this pillow first; it runs the cascade.
         if (Number(won.meta?.changes ?? 0) === 0) continue;
         await recordScanEvents(db, jc, merged, { workerName: worker.name, sessionUserId });

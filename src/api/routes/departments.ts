@@ -17,33 +17,25 @@ import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
 import { refCached } from "../lib/ref-cache";
 import { freshReads } from "../lib/db-reads";
+import { bumpAllWorkers } from "../lib/worker-pack-version";
 
 const app = new Hono<Env>();
 
-// Explicit snapshot wipe on write. worker_payslips_snapshot,
-// department_performance_snapshot and worker_history_snapshot all derive from
-// departments, but that table has no updated_at/created_at column so the
-// freshness probe cannot auto-invalidate them. Every departments write path
-// must DELETE the affected snapshot rows itself. Wrapped so a wipe failure
-// never breaks the save.
+// The worker phone's stored copies (My Pay, History, Team) and
+// department_performance_snapshot all derive from departments, but that table has
+// no updated_at/created_at column, so the freshness probe cannot see a change.
+// Every departments write path calls this: the phone's copies go by the number
+// for everybody, the other table by a DELETE. Wrapped so a wipe failure never
+// breaks the save.
 async function wipeDepartmentSnapshots(c: Context<Env>) {
+  await bumpAllWorkers(c.var.DB);
   try {
     const { getOrgId } = await import("../lib/tenant");
     const { invalidateSnapshot } = await import("../lib/snapshot");
     const orgId = getOrgId(c);
     await invalidateSnapshot(
       c.var.DB,
-      { tableName: "worker_payslips_snapshot", sourceTables: [] },
-      orgId,
-    );
-    await invalidateSnapshot(
-      c.var.DB,
       { tableName: "department_performance_snapshot", sourceTables: [] },
-      orgId,
-    );
-    await invalidateSnapshot(
-      c.var.DB,
-      { tableName: "worker_history_snapshot", sourceTables: [] },
       orgId,
     );
   } catch (e) {

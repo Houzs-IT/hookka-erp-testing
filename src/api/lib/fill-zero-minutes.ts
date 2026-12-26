@@ -7,6 +7,7 @@ import {
   type ExpectedJc,
   type ProductionOrderRow,
 } from "./expected-job-cards";
+import { bumpCardWorkers } from "./worker-pack-version";
 
 export type ZeroMinuteSkipReason = "bomZero" | "noMatch" | "sofaFabCutMerge" | "duplicateDept";
 
@@ -227,6 +228,7 @@ export async function writeZeroMinuteFills(
       if (audit) statements.push(audit);
     }
     await db.batch(statements);
+    await bumpCardWorkers(db, part.map((fill) => fill.jcId));
     updated += part.length;
   }
   return updated;

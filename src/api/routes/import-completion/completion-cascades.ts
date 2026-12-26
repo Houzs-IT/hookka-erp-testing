@@ -7,6 +7,7 @@ import { postJobCardLabor } from "../../lib/po-cost-cascade";
 import { loadLeadTimes, type LeadTimeMap } from "../../lib/lead-times";
 import { getOrgId } from "../../lib/tenant";
 import { ensureJobCardCompletedAt } from "../../lib/job-card-completed-at";
+import { bumpCardWorkers, bumpWorkers, workersOnCards } from "../../lib/worker-pack-version";
 import { type RequestBody, type PicWarning, type ErrorEntry, type WorkerCache, findJobCardsByPO, loadProductionOrderById, processRow, CASCADE_DATE_CLAMP, cascadeAllowed, type CandidateRow, type AnchorRow, type CandidatePlan, addDaysISO, type LeakAnchorRow, type LeakCandidatePlan } from "./_shared";
 import { todayYmdMY } from "../../../lib/utils";
 
@@ -171,6 +172,8 @@ app.post("/clear-future-completions", async (c) => {
     });
   }
 
+  // Before the reset: it takes the people off the cards.
+  const people = await workersOnCards(db, rows.map((jc) => jc.id));
   let reset = 0;
   const errors: Array<{ jcId: string; message: string }> = [];
   for (const jc of rows) {
@@ -199,6 +202,8 @@ app.post("/clear-future-completions", async (c) => {
       });
     }
   }
+
+  await bumpWorkers(db, people);
 
   return c.json({
     success: true,
@@ -592,6 +597,7 @@ app.post("/cascade-upstream-completion", async (c) => {
         )
         .bind(plan.newDate, plan.actualMinutes, plan.cand.id)
         .run();
+      await bumpCardWorkers(db, [plan.cand.id]);
       updated++;
     } catch (err) {
       errors.push({
@@ -972,6 +978,7 @@ app.post("/cascade-leak-pass", async (c) => {
         )
         .bind(p.newDate, p.actualMinutes, p.jcId)
         .run();
+      await bumpCardWorkers(db, [p.jcId]);
       updated++;
     } catch (err) {
       errors.push({

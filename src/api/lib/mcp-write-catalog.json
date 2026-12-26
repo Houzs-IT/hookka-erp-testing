@@ -11852,7 +11852,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": true,
+   "bodyPassedOn": false,
    "beforePath": null,
    "audit": "watched (before+after)",
    "tier": "never",
@@ -12027,7 +12027,7 @@
     "workerId"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "watched (before+after)",
    "deletesRows": {
@@ -12068,7 +12068,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "watched (before+after)",
    "tier": "never",
@@ -12089,7 +12089,7 @@
     "workerId"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "deletesRows": {
@@ -12132,7 +12132,7 @@
     "period"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "deletesRows": {
@@ -18174,6 +18174,18 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "(dynamic)"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "worker phone app (worker PIN token), not an office login"
   },
@@ -18616,7 +18628,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/working-hour-entries/:id",
    "audit": "watched (before+after)",
    "tier": "never",
@@ -18637,7 +18649,7 @@
     "notes"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/working-hour-entries/:id",
    "audit": "watched (before+after)",
    "tier": "high",
@@ -18790,7 +18802,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "watched (before+after)",
    "tier": "never",

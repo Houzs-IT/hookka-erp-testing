@@ -36,6 +36,7 @@
 import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
 import { freshReads } from "../lib/worker-perf";
+import { bumpWorkers } from "../lib/worker-pack-version";
 import { dropFgStockSnapshot } from "../lib/snapshot";
 import { idempotent } from "../lib/idempotency";
 import { hasAnyRead, requireAnyRead, requirePermission } from "../lib/rbac";
@@ -278,6 +279,7 @@ app.post("/wip-bulk", async (c) => {
     orgId: getOrgId(c), actor, requestId, lines, pieces: damaged?.pieces, also: damaged?.also,
   });
   if (!out.ok) return c.json({ success: false, error: out.error, errors: out.errors }, out.status);
+  if (damaged && !out.replayed) await bumpWorkers(db, damaged.people);
   await auditSpare(c, requestId, out);
   if (damaged && !out.replayed) {
     await Promise.all(damaged.taken.map((x) => {

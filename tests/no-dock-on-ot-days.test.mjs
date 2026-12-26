@@ -52,7 +52,7 @@ function makeDb({ docks = [], holidays = [], lockedMonths = [], logged = 5 } = {
         return null;
       },
       async all() {
-        if (/^SELECT id, date FROM payroll_hour_deductions WHERE source = \?/.test(s)) {
+        if (/^SELECT id, date, workerId FROM payroll_hour_deductions WHERE source = \?/.test(s)) {
           const [source, ...dates] = bound;
           return { results: st.docks.filter((d) => d.source === source && dates.includes(d.date)) };
         }

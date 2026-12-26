@@ -132,6 +132,7 @@ import {
 } from "../../lib/wip-expected";
 import { branchEndsBelow, directUpstreamInBranch, isSideStart } from "../../lib/branch-upstream";
 import { wipItemType } from "../../lib/wip-reset";
+import { bumpWorkers, workersOnCards } from "../../lib/worker-pack-version";
 import { todayYmdMY } from "../../../lib/utils";
 import { mytYymm } from "../../../lib/doc-number";
 
@@ -4709,8 +4710,12 @@ const MAX_WRITE_ATTEMPTS = 3;
 
 type TransactingDb = D1Database & Partial<Pick<SupabaseAdapter, "allOrNothing">>;
 /** The rows of a group that were saved, and the cards as they then were. */
-type Written = Pick<GroupReads, "cards" | "newer"> & { saved: SavingRow[] };
-const nothingWritten = (): Written => ({ cards: new Map(), newer: new Map(), saved: [] });
+type Written = Pick<GroupReads, "cards" | "newer"> & {
+  saved: SavingRow[];
+  /** Everybody whose minutes the saved cards change, on them before or after. */
+  people: string[];
+};
+const nothingWritten = (): Written => ({ cards: new Map(), newer: new Map(), saved: [], people: [] });
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
@@ -4759,7 +4764,7 @@ export async function applyPoUpdates(
   );
   /** The chunk each row is in when nothing is held: its turn at the material. */
   const turnOf = new Map(waves.flatMap(cut).flatMap((chunk, turn) => chunk.map((index) => [index, turn] as const)));
-  const writeGroup = async (group: number[][], written: Written): Promise<void> => {
+  const writeGroup = async (group: number[][], written: Written, inTransaction = false): Promise<void> => {
     const reads = await loadGroup(c.var.DB, group.flat().map((index) => rows[index]));
     written.cards = reads.cards;
     written.newer = reads.newer;
@@ -4770,7 +4775,10 @@ export async function applyPoUpdates(
       written.saved.push(...chunkSaved);
       longestChunkMs = Math.max(longestChunkMs, Date.now() - chunkStartedAt, 1);
     }
+    written.people = await peopleOf(c.var.DB, written.saved);
     stampFailure ??= await stampAndLog(save, written.saved.filter(hasCard));
+    // Inside a transaction nothing is saved yet: writeTogether does this after the commit.
+    if (!inTransaction) await bumpWorkers(db, written.people);
     await postWip(save, written.saved.filter(isMoving));
   };
   // Rows in a row that were saved only outside a transaction. One is a bad row;
@@ -4785,7 +4793,8 @@ export async function applyPoUpdates(
     const before = longestChunkMs;
     let part = nothingWritten();
     const cardIds = indexes.flatMap((index) => rows[index].body.jobCardId ?? []);
-    if (savedAlone < 2 && (await inOneTransaction(c, cardIds, () => writeGroup(group, part)))) {
+    if (savedAlone < 2 && (await inOneTransaction(c, cardIds, () => writeGroup(group, part, true)))) {
+      await bumpWorkers(db, part.people);
       if (part.saved.length > 0) savedAlone = 0;
     } else {
       for (const index of indexes) delete outcomes[index];
@@ -4812,7 +4821,7 @@ export async function applyPoUpdates(
     if (outOfTime()) continue;
     const written = nothingWritten();
     try {
-      await (postsStock && rows.length > 1 && db.allOrNothing ? writeTogether : writeGroup)(group, written);
+      await (postsStock && rows.length > 1 && db.allOrNothing ? writeTogether(group, written) : writeGroup(group, written));
       const postStartedAt = Date.now();
       await postSaved(save, written.saved, materialDraws(written, written.saved, turnOf));
       longestPostMs = Math.max(longestPostMs, Date.now() - postStartedAt);
@@ -5321,6 +5330,16 @@ const hasCard = (row: SavingRow): row is SavingCard => row.change !== null;
 const isLocked = (po: ProductionOrderRow | undefined): boolean => po?.status === "ON_HOLD" || po?.status === "CANCELLED";
 const isDoneStatus = (status: string | undefined): boolean => status === "COMPLETED" || status === "TRANSFERRED";
 const isFinished = ({ body }: SavingRow): boolean => isDoneStatus(body.status);
+
+/** Read between the card write and the piece stamps: the pieces still carry whoever the
+ *  edit takes off, the cards already whoever it puts on. */
+async function peopleOf(db: D1Database, saved: SavingRow[]): Promise<string[]> {
+  const cards = saved.filter(hasCard).filter(({ body }) => editsWork(body) || body.actualMinutes !== undefined);
+  return [
+    ...cards.flatMap(({ change }) => [change.oldPic1Id, change.oldPic2Id, change.updated.pic1Id, change.updated.pic2Id]),
+    ...(await workersOnCards(db, cards.map(({ change }) => change.updated.id))),
+  ].filter((id): id is string => !!id);
+}
 
 /** Does the body say who did the step, or when? */
 const editsWork = (body: PoUpdateBody): boolean =>
