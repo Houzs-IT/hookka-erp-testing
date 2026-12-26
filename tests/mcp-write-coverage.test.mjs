@@ -163,6 +163,7 @@ const EXCLUSION_REASONS = [
   /^rewrites the note's items and invoice allocations whole/,
   /^no ERP screen calls it/,
   /^(an old way that no longer saves anything, or a test|retired route: it writes nothing)/,
+  /^the Confirm button on an assistant card/,
 ];
 
 test("exclusions: every never entry carries one of the known security reasons", () => {
