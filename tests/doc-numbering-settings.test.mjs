@@ -58,11 +58,12 @@ test("no document type shares a prefix with another type or with a bank's book",
   assert.match(m.findPrefixClash(banks, { PI: "INV" }) ?? "", /cannot use INV/);
 });
 
-test("the run: highest + 1, padded; the month the documents always took (UTC)", () => {
-  assert.equal(m.nextAfter("CN", "2610", null), "CN-2610-001");
-  assert.equal(m.nextAfter("CN", "2610", "CN-2610-041"), "CN-2610-042");
-  assert.equal(m.nextAfter("JE", "2610", null, 4), "JE-2610-0001");
-  assert.equal(m.nextAfter("INV", "2610", "INV-2610-999"), "INV-2610-1000");
+test("the run: highest + 1, padded; the month the documents always took (UTC)", async () => {
+  const { db } = makeDb({ tables: { credit_notes: ["CN-2610-041"], invoices: ["INV-2610-998", "INV-2610-999", "INV-2610-1000", "INV-2610-005-V1"] } });
+  assert.equal(await svc.nextSelfNumber(db, "DN", { yymm: "2610" }), "DN-2610-001");
+  assert.equal(await svc.nextSelfNumber(db, "CN", { yymm: "2610" }), "CN-2610-042");
+  assert.equal(await svc.nextSelfNumber(db, "JE", { yymm: "2610" }), "JE-2610-0001");
+  assert.equal(await svc.nextSelfNumber(db, "INV", { yymm: "2610" }), "INV-2610-1001");
   assert.equal(m.utcYymm(new Date("2026-10-31T17:00:00.000Z")), "2610");
 });
 
@@ -81,12 +82,13 @@ function makeDb({ kv = {}, tables = {}, counters = [] } = {}) {
       async first() {
         let mm = s.match(/^SELECT value FROM kv_config WHERE key = '(\w+)'$/);
         if (mm) return store.kv.has(mm[1]) ? { value: store.kv.get(mm[1]) } : null;
-        mm = s.match(/^SELECT COUNT\(\*\) AS c FROM (\w+) WHERE (\w+) LIKE \?$/);
-        if (mm) return { c: (tables[mm[1]] ?? []).filter(like(b[0])).length };
-        mm = s.match(/^SELECT (\w+) AS seqno FROM (\w+) WHERE \1 LIKE \? ORDER BY \1 DESC LIMIT 1$/);
+        // lib/monthly-number.ts (its SQL runs for real in monthly-number.test.mjs)
+        mm = s.match(/^SELECT (\w+) FROM (\w+) WHERE \1 LIKE \? AND LTRIM\(/);
         if (mm) {
-          const rows = (tables[mm[2]] ?? []).filter(like(b[0])).sort();
-          return rows.length ? { seqno: rows[rows.length - 1] } : null;
+          const tail = (no) => no.slice(b[0].length - 1);
+          const rows = (tables[mm[2]] ?? []).filter(like(b[0])).filter((no) => /^\d+$/.test(tail(no)));
+          rows.sort((x, y) => Number(tail(y)) - Number(tail(x)));
+          return rows.length ? { [mm[1]]: rows[0] } : null;
         }
         return null;
       },
@@ -106,10 +108,11 @@ function makeDb({ kv = {}, tables = {}, counters = [] } = {}) {
     };
     return obj;
   }
-  return { db: { prepare, batch: async () => [] }, store };
+  const batch = (list) => Promise.all(list.map(async (s) => ({ results: [await s.first()].filter(Boolean) })));
+  return { db: { prepare, batch }, store };
 }
 
-test("each document's next number reads the configured prefix; the journal still counts its month", async () => {
+test("each document's next number reads the configured prefix; the journal too", async () => {
   const { db } = makeDb({
     kv: { doc_type_prefixes: { CN: "CRN", JE: "JV", INV: "XINV" } },
     tables: {

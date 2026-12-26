@@ -45,6 +45,7 @@ import {
   type PenaltyRecord,
 } from "../lib/worker-penalties";
 import { capList } from "../lib/list-cap";
+import { nextMonthlyNumber } from "../lib/monthly-number";
 
 const app = new Hono<Env>();
 const RES = "worker-penalties";
@@ -99,20 +100,10 @@ async function loadOne(c: Context<Env>, id: string): Promise<PenaltyRecord | nul
 }
 
 /** `WP-YYMM-NNN`, numbered within the month the penalty was created. */
-async function nextPenaltyNo(c: Context<Env>): Promise<string> {
+export async function nextPenaltyNo(c: Context<Env>): Promise<string> {
   const ymd = todayYmdMalaysia();
   const prefix = `WP-${ymd.slice(2, 4)}${ymd.slice(5, 7)}-`;
-  // Fresh: a cached read would hand out the number just taken, and the
-  // unique-index retry would read the same stale row again.
-  const row = await freshFirst<{ penaltyNo?: string; penalty_no?: string }>(
-    c.var.DB,
-    c.var.DB.prepare(
-      "SELECT penalty_no FROM worker_penalties WHERE penalty_no LIKE ? ORDER BY penalty_no DESC LIMIT 1",
-    ).bind(`${prefix}%`),
-  );
-  const last = (row?.penaltyNo ?? row?.penalty_no ?? "").slice(prefix.length);
-  const n = (Number.parseInt(last, 10) || 0) + 1;
-  return `${prefix}${String(n).padStart(3, "0")}`;
+  return nextMonthlyNumber(c.var.DB, { table: "worker_penalties", column: "penalty_no" }, prefix);
 }
 
 type LineInput = { workerId: string; amountSen: number };

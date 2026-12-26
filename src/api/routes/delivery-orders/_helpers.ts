@@ -95,6 +95,7 @@ import { podAfterUndo, podEarlierForNewWrite, splitStoredPod } from "../../../li
 import { loadPodPhotosByIds, MAX_POD_PHOTOS } from "../../lib/pod-photos";
 import { actorName } from "../../lib/actor-name";
 import { reissueInvoiceDate } from "../../../lib/invoice-date-edit";
+import { nextMonthlyNumber, saveWithNumber } from "../../lib/monthly-number";
 
 // HK-0118: creating a single-SO DO stamps its number on the SO
 // (hookkaDeliveryOrder). Deleting that DRAFT DO hands the stamp back to the
@@ -765,17 +766,7 @@ function buildDoItemInsertStatements(
 // in src/api/routes/sales-orders.ts generateCompanySOId.
 export async function genNextDoNo(db: D1Database): Promise<string> {
   const yymm = mytYymm();
-  const prefix = `DO-${yymm}-`;
-  const res = await db
-    .prepare(
-      "SELECT doNo FROM delivery_orders WHERE doNo LIKE ? ORDER BY doNo DESC LIMIT 1",
-    )
-    .bind(`${prefix}%`)
-    .first<{ doNo: string }>();
-  if (!res) return `${prefix}001`;
-  const seq = parseInt(res.doNo.replace(prefix, ""), 10);
-  if (!Number.isFinite(seq)) return `${prefix}001`;
-  return `${prefix}${String(seq + 1).padStart(3, "0")}`;
+  return nextMonthlyNumber(db, { table: "delivery_orders", column: "doNo" }, `DO-${yymm}-`);
 }
 
 export function genStatusChangeId(): string {
@@ -1970,8 +1961,8 @@ export async function computeDoInvoiceLines(
 // HK-0126 — a DO reversed (Reverse to Dispatched voids its invoice), edited
 // and delivered again is billed under the number its voided invoice carried,
 // so the customer keeps one invoice number per DO. The voided row moves to
-// <no>-V<n> to free the unique number; nextAfter() parses that back to the
-// same sequence, so later numbering is unaffected. Only when the DO has no
+// <no>-V<n> to free the unique number; numbering skips the -V rows
+// (lib/monthly-number.ts), so later numbers are unaffected. Only when the DO has no
 // live invoice, the void was for the same customer (a customer move, as in
 // HK-0117, must get a fresh number) and that number never went to LHDN.
 /** The first issue's date when this DO's earlier invoice(s) were cancelled
@@ -3288,7 +3279,9 @@ export async function createDeliveryOrderForPOs(
 
     const now = new Date().toISOString();
     const id = genDoId();
-    const doNo: string = body.doNo || (await genNextDoNo(c.var.DB));
+    // A typed number is kept; otherwise the month's next one.
+    const readNextDoNo = async (): Promise<string> => body.doNo || (await genNextDoNo(c.var.DB));
+    let doNo = await readNextDoNo();
 
     // Provider / vehicle / driver lookup chain (3PL refactor 2026-04-27).
     //
@@ -3453,7 +3446,7 @@ export async function createDeliveryOrderForPOs(
     // semantically the same; the new vehicleId / vehicleType / driverPhone
     // columns carry the per-trip specifics. driverName denormalizes the
     // PERSON when one is picked, otherwise the company (legacy behavior).
-    const statements = [
+    const insertOrder = (no: string) =>
       c.var.DB.prepare(
         `INSERT INTO delivery_orders (
            id, doNo, salesOrderId, companySO, companySOId, customerId,
@@ -3471,7 +3464,7 @@ export async function createDeliveryOrderForPOs(
                    ?, ?, ?, ?, ?, ?, ?)`,
       ).bind(
         id,
-        doNo,
+        no,
         salesOrderRow?.id ?? null,
         salesOrderRow?.companySO ?? body.companySO ?? null,
         salesOrderRow?.companySOId ?? body.companySOId ?? null,
@@ -3530,19 +3523,18 @@ export async function createDeliveryOrderForPOs(
         null,
         now,
         now,
-      ),
-      ...buildDoItemInsertStatements(c.var.DB, id, items),
-    ];
+      );
 
     // Mirror the old impl: stamp the SO's hookkaDeliveryOrder so the SO view
     // knows a DO exists. We do this inside the batch so it rolls back together.
-    if (salesOrderRow) {
-      statements.push(
-        c.var.DB.prepare(
-          "UPDATE sales_orders SET hookkaDeliveryOrder = ?, updated_at = ? WHERE id = ?",
-        ).bind(doNo, now, salesOrderRow.id),
-      );
-    }
+    const stampSalesOrder = (no: string) =>
+      salesOrderRow
+        ? [
+            c.var.DB.prepare(
+              "UPDATE sales_orders SET hookkaDeliveryOrder = ?, updated_at = ? WHERE id = ?",
+            ).bind(no, now, salesOrderRow.id),
+          ]
+        : [];
 
     // Phase-4 (revised 2026-04-27): DRAFT DOs no longer lock fg_units —
     // they show up under "Reserved" on the Inventory page (still our
@@ -3558,8 +3550,9 @@ export async function createDeliveryOrderForPOs(
     const lockPoIds = [
       ...new Set(items.map((i) => i.productionOrderId).filter((x): x is string => !!x)),
     ].sort();
+    const locks: D1PreparedStatement[] = [];
     if (lockPoIds.length > 0) {
-      statements.unshift(
+      locks.push(
         ...lockPoIds.map((poId) =>
           c.var.DB.prepare(
             `SELECT pg_advisory_xact_lock(hashtext('do_po:' || ?)::bigint)`,
@@ -3576,7 +3569,14 @@ export async function createDeliveryOrderForPOs(
       );
     }
     try {
-      await c.var.DB.batch(statements);
+      ({ no: doNo } = await saveWithNumber(doNo, readNextDoNo, (no) =>
+        c.var.DB.batch([
+          ...locks,
+          insertOrder(no),
+          ...buildDoItemInsertStatements(c.var.DB, id, items),
+          ...stampSalesOrder(no),
+        ]),
+      ));
     } catch (err) {
       if (/division by zero/i.test(err instanceof Error ? err.message : String(err))) {
         return {

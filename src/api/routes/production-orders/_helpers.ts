@@ -136,6 +136,7 @@ import { wipItemType } from "../../lib/wip-reset";
 import { bumpWorkers, workersOnCards } from "../../lib/worker-pack-version";
 import { todayYmdMY } from "../../../lib/utils";
 import { mytYymm } from "../../../lib/doc-number";
+import { nextMonthlyNumber } from "../../lib/monthly-number";
 
 // Self-applying migrations for the production-orders / job-cards space.
 // Mirrors the pattern in src/api/routes/sales-orders.ts:1492 — each ALTER
@@ -2649,21 +2650,7 @@ export async function ensurePiecePicsForJc(
 
 // Month-based SOH counter.
 export async function nextSOHNumber(db: D1Database): Promise<string> {
-  const now = new Date();
-  const yymmMy = mytYymm(now);
-  const yy = yymmMy.slice(0, 2);
-  const mm = yymmMy.slice(2);
-  const prefix = `SOH-${yy}${mm}-`;
-  const res = await db
-    .prepare(
-      "SELECT companySOId FROM sales_orders WHERE companySOId LIKE ? ORDER BY companySOId DESC LIMIT 1",
-    )
-    .bind(`${prefix}%`)
-    .first<{ companySOId: string }>();
-  const seq = res?.companySOId
-    ? Number(res.companySOId.split("-").pop()) + 1
-    : 1;
-  return `${prefix}${String(seq).padStart(3, "0")}`;
+  return nextMonthlyNumber(db, { table: "sales_orders", column: "companySOId" }, `SOH-${mytYymm()}-`);
 }
 
 // ---------------------------------------------------------------------------
