@@ -5,6 +5,9 @@
 export const SHELL_READS =
   /^\/api\/(notifications|shell\/badges|presence|fe-rum|health|auth|assistant|dashboard\/overview\/missed-target|mcp-admin\/me\/approvals\/count|(meetings|it-support)\/unread-count|mail-center\/waiting-count)(\/|$)/;
 
+/** A sticker or a sheet that was just scanned: its card on the worker phone says that no answer came, and offers to try again. */
+const SCAN_READS = /^\/api\/worker\/(scan-lookup|work-order)$/;
+
 const missing = new Map<string, number>();
 const listeners = new Set<() => void>();
 const tell = () => {
@@ -16,7 +19,7 @@ export const isLoadFailure = (status: number) => status === 0 || status === 408 
 
 /** `path` without its question mark part: a list asked again with another filter replaces the answer that failed. */
 export function noteRead(path: string, askedAt: number, status: number): void {
-  if (SHELL_READS.test(path)) return;
+  if (SHELL_READS.test(path) || SCAN_READS.test(path)) return;
   const failedAt = missing.get(path);
   if (isLoadFailure(status)) {
     missing.set(path, performance.now());

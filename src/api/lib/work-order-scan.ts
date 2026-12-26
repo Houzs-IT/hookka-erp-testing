@@ -40,7 +40,7 @@ const WORKER_CODES = new Set(["AUTH_MISMATCH", "PUNCH_IN_FIRST", "PUNCHED_OUT", 
 export type ScanCount = { lineNo: number; qty: number };
 export type ScanOutcome =
   | { ok: true; result: WorkerWorkOrderComplete }
-  | { ok: false; status: 400 | 403 | 409; code?: string; error: string; okDepts?: string[] };
+  | { ok: false; status: 400 | 403 | 409; code?: string; error: string; okDepts?: string[]; currentDept?: string; cardDept?: string };
 
 export function readCounts(raw: unknown): ScanCount[] | string {
   if (!Array.isArray(raw) || raw.length === 0) return "Enter a quantity for at least one line.";

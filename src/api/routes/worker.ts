@@ -49,7 +49,7 @@ import {
   WORKER_TEAM_SNAPSHOT,
 } from "../lib/worker-perf";
 import { bumpWorkerPackVer } from "../lib/worker-pack-version";
-import { phoneScanDay } from "../lib/scan-gate";
+import { phoneScanDay, type PhoneScanDay } from "../lib/scan-gate";
 import { sharedScanDept } from "../lib/sewing-scope";
 import { finishedBetween, loadOwnCards, openOrFinishedOn } from "../lib/worker-own-cards";
 import { maybeApplyAutoPunchDock } from "../lib/attendance-deduct";
@@ -771,6 +771,13 @@ app.get("/wip-times", async (c) => {
   });
 });
 
+/** The day facts for the scanner. A browser that is also signed in to the office
+ *  completes as the office, which needs no punch: it is not told to punch in. */
+async function phoneDay(c: Context<Env>, workerId: string): Promise<PhoneScanDay> {
+  const { first, ...day } = await phoneScanDay(c.var.DB, workerId);
+  return first && !/(?:^|;\s*)hookka_session=/.test(c.req.header("cookie") ?? "") ? { ...day, first } : day;
+}
+
 // ============================================================
 // GET /api/worker/current-dept — the worker's CURRENT department (owner
 // 2026-06-26 unified scan model). The phone uses this to block scanning a
@@ -784,7 +791,7 @@ app.get("/current-dept", async (c) => {
   if (!auth.ok) return auth.response;
   const [dept, day] = await Promise.all([
     getCurrentDeptForWorker(c.var.DB, auth.workerId, todayYmd(), auth.worker.departmentCode),
-    phoneScanDay(c.var.DB, auth.workerId),
+    phoneDay(c, auth.workerId),
   ]);
   return c.json({ success: true, data: { currentDept: dept, sharedDept: sharedScanDept(auth.worker), ...day } });
 });
@@ -1012,7 +1019,7 @@ app.get("/scan-lookup", async (c) => {
       console.warn("[scan-lookup] current department not read:", e);
       return undefined;
     }),
-    phoneScanDay(c.var.DB, auth.workerId),
+    phoneDay(c, auth.workerId),
   ]);
   return c.json({ success: true, data, currentDept, sharedDept: sharedScanDept(auth.worker), ...day });
 });
@@ -1029,9 +1036,10 @@ app.get("/racks", async (c) => {
   const auth = await getWorker(c);
   if (!auth.ok) return auth.response;
   const res = await c.var.DB.prepare(
-    "SELECT rack, status FROM rack_locations ORDER BY rack",
-  ).all<{ rack: string; status: string }>();
+    "SELECT id, rack, status FROM rack_locations ORDER BY rack",
+  ).all<{ id: string; rack: string; status: string }>();
   const racks = (res.results ?? []).map((r) => ({
+    id: r.id,
     rack: r.rack,
     occupied: r.status === "OCCUPIED",
   }));
@@ -4620,13 +4628,15 @@ app.post("/rack-bulk-stock-in", async (c) => {
     // Rack existence check (audit M1) — a stale/deleted HKRACK token would
     // otherwise 500 on the rack_items FK; return a clean 404 instead.
     const rack = await c.var.DB.prepare(
-      "SELECT id FROM rack_locations WHERE id = ? LIMIT 1",
+      "SELECT id, rack FROM rack_locations WHERE id = ? LIMIT 1",
     )
       .bind(rackLocationId)
-      .first<{ id: string }>();
+      .first<{ id: string; rack: string | null }>();
     if (!rack) {
-      return c.json({ ok: false, error: "rack not found" }, 404);
+      return c.json({ ok: false, code: "RACK_GONE", error: "This rack is not in the system." }, 404);
     }
+    // The movement keeps the rack as people know it, not its id.
+    const rackLabel = rack.rack || rackLocationId;
 
     const today = todayYmdMY();
     const now = new Date().toISOString();
@@ -4669,7 +4679,7 @@ app.post("/rack-bulk-stock-in", async (c) => {
           genId("sm"),
           "STOCK_IN",
           rackLocationId,
-          rackLocationId,
+          rackLabel,
           poId,
           item.productCode ?? "",
           item.productName ?? "",

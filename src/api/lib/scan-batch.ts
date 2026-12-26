@@ -16,10 +16,13 @@ import { BULK_CARDS, openBulkScan } from "./scan-bulk";
 import { checkWorkerScanGate } from "./scan-gate";
 import { resolveSewingScope, sharedScanDept } from "./sewing-scope";
 import { DEFAULT_ORG_ID } from "./tenant";
+import { DEAD_STOCK_LOCKED } from "./dead-stock-marks";
+import { STEP_FROM_STOCK } from "./spare-wip-store";
 
 export const MAX_BATCH_STICKERS = 100;
 /** Stop taking new lines after this long; the phone sends the rest again. */
 const TIME_BUDGET_MS = 20 * 1000;
+const TRY_AGAIN = { code: "TRY_AGAIN", error: "This piece could not be saved. Try again." };
 const ROUTES = ["scan-complete", "scan-complete-dept", "scan-complete-shared"] as const;
 
 export type BatchSticker = {
@@ -34,6 +37,8 @@ export type BatchAnswer = {
   already?: boolean;
   /** `already`, and by this worker: nobody else is told "you scanned this". */
   mine?: boolean;
+  /** `already`: stock filled this step, nobody has to scan it. */
+  fromStock?: boolean;
   pending?: boolean;
   /** Not reached in the time: send it again. */
   notDone?: boolean;
@@ -43,7 +48,7 @@ export type BatchAnswer = {
   blockedBy?: unknown[];
   /** After punch-out: the departments whose cards may still be completed. */
   okDepts?: string[];
-  /** Wrong department: where the worker is, and the department of the card. */
+  /** Wrong department: where the worker is. `cardDept` = the department of the card. */
   currentDept?: string;
   cardDept?: string;
 };
@@ -198,30 +203,31 @@ async function makeRouteCall(c: Context<Env>, workerId: string): Promise<(s: Bat
       );
       const json = (await res.json().catch(() => null)) as {
         success?: boolean; code?: string; error?: string; blockedBy?: unknown[]; okDepts?: string[]; currentDept?: string; cardDept?: string;
-        data?: { alreadyComplete?: boolean; pendingApproval?: boolean; workerName?: string; completedBy?: string[] };
+        data?: { alreadyComplete?: boolean; fromStock?: boolean; pendingApproval?: boolean; workerName?: string; completedBy?: string[] };
       } | null;
       if (json?.success) {
-        const { alreadyComplete, pendingApproval, workerName, completedBy } = json.data ?? {};
+        const { alreadyComplete, fromStock, pendingApproval, workerName, completedBy } = json.data ?? {};
         const mine = !!alreadyComplete && !!workerName && (completedBy ?? []).includes(workerName);
-        return { key: s.key, ok: true, already: !!alreadyComplete, ...(mine ? { mine } : {}), pending: !!pendingApproval };
+        return { key: s.key, ok: true, already: !!alreadyComplete, ...(mine ? { mine } : {}), ...(fromStock ? { fromStock } : {}), pending: !!pendingApproval };
       }
       if (json?.code === "ALREADY_PIC1" || json?.code === "ALREADY_PIC2") return { key: s.key, ok: true, already: true, mine: true };
-      if (res.status >= 500) return { key: s.key, ok: false, error: "This piece could not be saved. Try again." };
+      if (json?.code === STEP_FROM_STOCK.code || json?.code === DEAD_STOCK_LOCKED.code) return { key: s.key, ok: true, already: true, fromStock: true };
+      if (res.status >= 500) return { key: s.key, ok: false, ...TRY_AGAIN };
       const { code, error, blockedBy, okDepts, currentDept, cardDept } = json ?? {};
       return {
         key: s.key, ok: false, code, error,
-        ...(blockedBy ? { blockedBy } : {}), ...(okDepts ? { okDepts } : {}), ...(currentDept ? { currentDept, cardDept } : {}),
+        ...(blockedBy ? { blockedBy } : {}), ...(okDepts ? { okDepts } : {}), ...(currentDept ? { currentDept } : {}), ...(cardDept ? { cardDept } : {}),
       };
     } catch (e) {
       console.error(`[scan-batch] ${s.route} of ${s.poId} failed`, e);
-      return { key: s.key, ok: false, error: "This piece could not be saved. Try again." };
+      return { key: s.key, ok: false, ...TRY_AGAIN };
     }
   };
 }
 
 export async function completeStickerBatch(c: Context<Env>, raw: unknown): Promise<Response> {
   const workerId = await resolveWorkerToken(c.var.DB, c.req.header("x-worker-token"));
-  if (!workerId) return c.json({ success: false, error: "Sign in again." }, 401);
+  if (!workerId) return c.json({ success: false, code: "SIGN_IN", error: "Sign in again." }, 401);
   const stickers = readStickers(raw);
   if (typeof stickers === "string") return c.json({ success: false, error: stickers }, 400);
   const started = Date.now();
