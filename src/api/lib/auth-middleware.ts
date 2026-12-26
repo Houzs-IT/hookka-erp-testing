@@ -131,8 +131,9 @@ const PUBLIC_PREFIXES = [
 
 // Customer QR tracking lookup: only the single-unit GET is public. The list
 // endpoint and all writes (scan/generate) require auth — otherwise anyone on
-// the internet can dump inventory or mutate unit status.
-const FG_UNIT_PUBLIC_GET_RE = /^\/api\/fg-units\/[^/]+$/;
+// the internet can dump inventory or mutate unit status. A named GET under
+// /api/fg-units is not a unit: list it here when one is added.
+const FG_UNIT_PUBLIC_GET_RE = /^\/api\/fg-units\/(?!ledger-reconciliation$)[^/]+$/;
 
 // Shop-floor QR scan completion for the two merged-sticker departments
 // (Fab Cut / Fab Sew). The /worker phone portal carries only X-Worker-Token —
