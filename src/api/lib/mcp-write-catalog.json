@@ -5815,6 +5815,22 @@
   },
   {
    "method": "POST",
+   "path": "/api/delivery-orders/:id/revive",
+   "module": "delivery-orders",
+   "file": "src/api/routes/delivery-orders.ts",
+   "permissions": [
+    "delivery-orders:update"
+   ],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": false,
+   "beforePath": "/api/delivery-orders/:id",
+   "audit": "route (before+after)",
+   "tier": "normal",
+   "reason": ""
+  },
+  {
+   "method": "POST",
    "path": "/api/delivery-orders/packing-list-first",
    "module": "delivery-orders",
    "file": "src/api/routes/delivery-orders.ts",

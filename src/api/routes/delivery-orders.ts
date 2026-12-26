@@ -16,6 +16,11 @@ import { loadDeadStockOrderIds } from "../lib/dead-stock-marks";
 import { groupSoDos } from "../../lib/so-sent-dos";
 import { loadUnappliedCustomerAdvancesUntimed } from "../lib/customer-advances";
 import { loadOverdueLocks, overdueLockBody } from "../lib/overdue-lock";
+import { freshReads } from "../lib/db-reads";
+import { casGuardSql, isCasMiss, staleStatusMessage } from "../lib/status-cas";
+import { ensureStockOrderSchema } from "../lib/stock-orders";
+import { podAfterUndo } from "../../lib/pod-history";
+import { DO_STATUS_LABEL } from "../../lib/status-labels";
 import { Hono } from "hono";
 import { allWordsClause } from "../lib/search-words-sql";
 import type { Context } from "hono";
@@ -90,7 +95,10 @@ import {
   applyDeliveryOrderUpdate,
   buildDoUndeliverStatements,
   SO_DO_STAMP_HANDBACK_SQL,
+  validateDoComposition,
+  parseJson,
 } from "./delivery-orders/_helpers";
+import { findReviveRefusal, type RevivableDo } from "./delivery-orders/_revive";
 import type {
   DeliveryOrderRow,
   DeliveryOrderItemRow,
@@ -1761,6 +1769,165 @@ app.post("/:id/resolve-incomplete", async (c) => {
       500,
     );
   }
+});
+
+// ---------------------------------------------------------------------------
+// POST /:id/revive — bring a CANCELLED delivery order back as a DRAFT under the
+// same number (owner 2026-12-26: a wrong cancel used to need a re-keyed DO).
+//
+// The cancel already returned every unit, movement and ledger row, which is the
+// state a DRAFT expects, so reviving writes NO stock. The once-only-delivery
+// guard counts the lines of non-cancelled DOs, so the flip itself claims the
+// production orders back — hence the same checks as creating a DO: the goods
+// are free (validateDoComposition + the advisory-lock backstop) and the
+// customer is not locked for overdue payment. findReviveRefusal adds what only
+// a DO that lay cancelled can get wrong: its orders moved on without it.
+//
+// The flip also clears what the undone attempt left on the row: dispatch and
+// delivery dates, the proof of delivery (kept as an earlier attempt), the email
+// stamps (the new dispatch and the new invoice must reach the customer) and the
+// overdue / delivered-with-issues markers.
+// ---------------------------------------------------------------------------
+app.post("/:id/revive", async (c) => {
+  const denied = await requirePermission(c, "delivery-orders", "update");
+  if (denied) return denied;
+  const id = c.req.param("id");
+  await ensureDeliveryIncompleteColumn(c.var.DB);
+  await ensureNotifyEmailColumns(c.var.DB);
+  await ensureStockOrderSchema(c.var.DB);
+  // Fresh reads: the clerk presses again right after doing what a refusal asked.
+  const db = freshReads(c.var.DB);
+  const statusLabel = (st: string | null | undefined) =>
+    st ? (st === "CANCELLED" ? "Cancelled" : DO_STATUS_LABEL[st] ?? st) : null;
+  const readDo = () =>
+    db
+      .prepare(
+        `SELECT id, doNo, status, salesOrderId, customerId, customerName, hubId, hubName, proofOfDelivery
+           FROM delivery_orders WHERE id = ?`,
+      )
+      .bind(id)
+      .first<RevivableDo & { doNo: string; status: string; proofOfDelivery: string | null }>();
+  const existing = await readDo();
+  if (!existing) {
+    return c.json({ success: false, error: "Delivery order not found" }, 404);
+  }
+  if (existing.status !== "CANCELLED") {
+    return c.json(
+      {
+        success: false,
+        error: `Only a cancelled delivery order can be revived. ${existing.doNo} is ${statusLabel(existing.status)}.`,
+      },
+      409,
+    );
+  }
+
+  const moved = await findReviveRefusal(db, existing);
+  if (moved) {
+    return c.json({ success: false, error: `Cannot revive ${existing.doNo}: ${moved}` }, 409);
+  }
+
+  const itemPoRes = await db
+    .prepare(
+      "SELECT DISTINCT productionOrderId FROM delivery_order_items WHERE deliveryOrderId = ? AND productionOrderId IS NOT NULL AND productionOrderId <> ''",
+    )
+    .bind(id)
+    .all<{ productionOrderId: string }>();
+  const poIds = (itemPoRes.results ?? []).map((r) => r.productionOrderId).sort();
+
+  // Plain-words pre-check (names each PO -> DO that would collide).
+  const comp = await validateDoComposition(db, poIds, id);
+  if (!comp.ok) {
+    return c.json(
+      { success: false, error: `Cannot revive ${existing.doNo}: ${comp.error}` },
+      comp.status,
+    );
+  }
+
+  // Overdue lock, as on DO create: a cancelled DO is off the board, so bringing
+  // it back would be a way round the lock.
+  if (existing.customerId) {
+    const locked = (await loadOverdueLocks(db, [existing.customerId])).get(existing.customerId);
+    if (locked) return c.json(overdueLockBody(existing.customerName ?? "This customer", locked), 409);
+  }
+
+  // Same race backstop as DO create: lock each PO, re-check, flip — one batch.
+  const now = new Date().toISOString();
+  const pod = podAfterUndo(
+    parseJson<Record<string, unknown> | null>(existing.proofOfDelivery, null),
+    now,
+  );
+  const statements = poIds.map((poId) =>
+    c.var.DB.prepare(`SELECT pg_advisory_xact_lock(hashtext('do_po:' || ?)::bigint)`).bind(poId),
+  );
+  if (poIds.length > 0) {
+    statements.push(
+      c.var.DB.prepare(
+        `SELECT 1 / CASE WHEN EXISTS (
+           SELECT 1 FROM delivery_order_items di
+             JOIN delivery_orders d ON d.id = di.deliveryOrderId
+            WHERE di.productionOrderId IN (${poIds.map(() => "?").join(",")})
+              AND d.status != 'CANCELLED' AND d.id != ?
+         ) THEN 0 ELSE 1 END AS "poFree"`,
+      ).bind(...poIds, id),
+    );
+  }
+  statements.push(
+    c.var.DB.prepare(
+      `UPDATE delivery_orders
+          SET status = 'DRAFT', overdue = 'PENDING', dispatchedAt = NULL,
+              deliveredAt = NULL, delivery_incomplete = 0, proofOfDelivery = ?,
+              dispatchEmailAt = NULL, deliveredEmailAt = NULL, updated_at = ?
+        WHERE id = ? AND status = 'CANCELLED'`,
+    ).bind(pod ? JSON.stringify(pod) : null, now, id),
+    c.var.DB.prepare(casGuardSql("delivery_orders")).bind(id, "DRAFT", now),
+  );
+  // The order shows one DO number: this DO is its live one again.
+  if (existing.salesOrderId) {
+    statements.push(
+      c.var.DB.prepare(
+        "UPDATE sales_orders SET hookkaDeliveryOrder = ?, updated_at = ? WHERE id = ?",
+      ).bind(existing.doNo, now, existing.salesOrderId),
+    );
+  }
+  try {
+    await c.var.DB.batch(statements);
+  } catch (err) {
+    // Both guards raise a division by zero; anything else is a real fault.
+    if (!isCasMiss(err)) throw err;
+    const current = await readDo();
+    if (current?.status !== "CANCELLED") {
+      return c.json(
+        {
+          success: false,
+          error: staleStatusMessage("delivery order", statusLabel(current?.status), "Cancelled"),
+          code: "status_changed",
+          currentStatus: current?.status ?? null,
+        },
+        409,
+      );
+    }
+    const again = await validateDoComposition(db, poIds, id);
+    return c.json(
+      {
+        success: false,
+        error: `Cannot revive ${existing.doNo}: ${again.ok ? "another delivery order claimed its production orders — refresh and try again." : again.error}`,
+      },
+      409,
+    );
+  }
+
+  await emitAudit(c, {
+    resource: "delivery-orders",
+    resourceId: id,
+    action: "revive",
+    before: { status: "CANCELLED" },
+    after: {
+      doNo: existing.doNo,
+      status: "DRAFT",
+      note: "Cancelled delivery order brought back as a draft. It holds its production orders again.",
+    },
+  });
+  return c.json({ success: true, data: { id, doNo: existing.doNo, status: "DRAFT" } });
 });
 
 // ---------------------------------------------------------------------------

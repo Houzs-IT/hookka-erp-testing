@@ -112,10 +112,13 @@ async function main() {
         LEFT JOIN (SELECT delivery_order_id AS r, SUM(quantity) AS qty
                      FROM delivery_order_items GROUP BY delivery_order_id) items
                ON items.r = d.id
-        LEFT JOIN (SELECT ref_id AS r, SUM(qty) AS qty, SUM(total_cost_sen) AS sen
+        LEFT JOIN (SELECT ref_id AS r,
+                          SUM(CASE WHEN direction = 'IN' THEN -qty ELSE qty END) AS qty,
+                          SUM(CASE WHEN direction = 'IN' THEN -total_cost_sen ELSE total_cost_sen END) AS sen
                      FROM cost_ledger
-                    WHERE type = 'FG_DELIVERED' AND ref_type = 'DELIVERY_ORDER'
-                      AND direction = 'OUT'
+                    WHERE (type = 'FG_DELIVERED' AND ref_type = 'DELIVERY_ORDER'
+                           AND direction = 'OUT')
+                       OR ref_type IN ('DELIVERY_ORDER_CANCEL', 'DELIVERY_ORDER_UNDELIVER')
                     GROUP BY ref_id) led
                ON led.r = d.id
         LEFT JOIN (SELECT ref_id AS r, COUNT(*) AS n
@@ -125,6 +128,7 @@ async function main() {
                     GROUP BY ref_id) fixed
                ON fixed.r = d.id
        WHERE d.delivered_at IS NOT NULL
+         AND d.status <> 'CANCELLED'
          AND COALESCE(items.qty, 0) > COALESCE(led.qty, 0)
        ORDER BY d.delivered_at DESC
     `);

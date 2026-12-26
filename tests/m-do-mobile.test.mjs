@@ -93,7 +93,7 @@ test("detail actions follow desktop STATUS_FLOW and its extra buttons", () => {
   assert.equal(a("DELIVERED", true).primary?.key, "RESOLVE");
   assert.equal(a("DELIVERED", false).primary?.key, "CONVERT_INVOICE");
   assert.equal(a("INVOICED").primary, null);
-  assert.equal(a("CANCELLED").primary, null);
+  assert.deepEqual([a("CANCELLED").primary, a("CANCELLED").secondary], [{ key: "REVIVE", label: "Revive as Draft" }, null]);
   // Desktop labels.
   assert.match(DETAIL, /DRAFT: \{ next: "LOADED", label: "Load & Generate DO"/);
   assert.match(DETAIL, /LOADED: \{ next: "IN_TRANSIT", label: "Dispatch"/);

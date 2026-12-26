@@ -1,6 +1,8 @@
 import { humanizeError, httpWords } from "@/lib/humanize-error";
 import { useState, useMemo } from "react";
 import { useToast } from "@/components/ui/toast";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import { REVIVE_DO_LABEL, REVIVE_DO_MESSAGE, reviveDoDone, reviveDoTitle } from "@/lib/do-revive";
 import { useNavigate, useParams } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -164,6 +166,7 @@ export default function DeliveryDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { toast } = useToast();
+  const { confirm } = useConfirm();
   const otherEditors = usePresence("delivery_order", id, Boolean(id));
   const { data: doResp, loading: doLoading, failure: doFailure, refresh: refreshDo } = useCachedJson<{ success?: boolean; data?: DeliveryOrder; lockReason?: string | null; linkedReturns?: LinkedReturn[] }>(id ? `/api/delivery-orders/${id}` : null);
   const { data: lorryResp, loading: lorryLoading } = useCachedJson<{ success?: boolean; data?: LorryInfo[] }>("/api/lorries");
@@ -257,6 +260,57 @@ export default function DeliveryDetailPage() {
       } else {
         toast.error(humanizeError(e));
       }
+    } finally {
+      setUpdating(false);
+    }
+  };
+
+  // Bring a cancelled DO back as a draft — the same action, words and refusals
+  // as "Revive as Draft" on the Delivery list.
+  const reviveAsDraft = async () => {
+    if (!order) return;
+    if (!(await confirm({ title: reviveDoTitle(order.doNo), message: REVIVE_DO_MESSAGE }))) return;
+    setUpdating(true);
+    try {
+      const result = await verifiedSave<DeliveryOrder>({
+        endpoint: `/api/delivery-orders/${id}/revive`,
+        method: "POST",
+        body: {},
+        readback: async () => {
+          const r = await fetch(`/api/delivery-orders/${id}?_v=${Date.now()}`, {
+            credentials: "include",
+            cache: "no-store",
+          });
+          if (!r.ok) return null;
+          const j = (await r.json()) as { success?: boolean; data?: DeliveryOrder } | DeliveryOrder;
+          return (j as { data?: DeliveryOrder })?.data ?? (j as DeliveryOrder) ?? null;
+        },
+        expect: { status: "DRAFT" },
+      });
+      if (!result.ok) {
+        if (result.reason === "mismatch") {
+          toast.error(formatMismatchError(result.diffs));
+        } else if (result.reason === "http") {
+          let parsedErr = result.body;
+          try {
+            const j = JSON.parse(result.body) as { error?: string };
+            if (j.error) parsedErr = j.error;
+          } catch {
+            /* keep raw body */
+          }
+          toast.error(parsedErr || `Failed to revive. ${httpWords(result.status)}`);
+        } else {
+          toast.error(result.details);
+        }
+        return;
+      }
+      setOrder(result.data);
+      invalidateCachePrefix("/api/delivery-orders");
+      invalidateCachePrefix("/api/sales-orders");
+      invalidateCachePrefix("/api/production-orders");
+      toast.success(reviveDoDone(order.doNo));
+    } catch (e) {
+      toast.error(humanizeError(e));
     } finally {
       setUpdating(false);
     }
@@ -592,6 +646,11 @@ export default function DeliveryDetailPage() {
               // The line editor (add / remove, tick several) lives on the Delivery page; open this DO in it.
               <Button variant="outline" size="sm" onClick={() => navigate(`/delivery?editDO=${encodeURIComponent(order.id)}`)}>
                 <Pencil className="h-4 w-4" /> Edit DO
+              </Button>
+            )}
+            {order.status === "CANCELLED" && (
+              <Button variant="outline" size="sm" onClick={() => void reviveAsDraft()} disabled={updating}>
+                <Undo2 className="h-4 w-4" /> {updating ? "Updating..." : REVIVE_DO_LABEL}
               </Button>
             )}
             {flow && (
