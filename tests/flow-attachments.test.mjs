@@ -246,12 +246,12 @@ test("files.ts gates flow files on the document: read to view, update to upload"
   // Upload: the document's update for a flow type, files:create otherwise.
   assert.match(src, /flowFileResource\(resourceType\)\s*\?\s*await flowGate\(c, resourceType, "update"\)\s*:\s*await requirePermission\(c, "files", "create"\)/);
   // List by type, metadata, download, stream: the document's read.
-  assert.match(src, /if \(resourceType\) \{\s*const denied = await flowGate\(c, resourceType, "read"\)/);
-  assert.equal((src.match(/flowGate\(c, row\.resourceType, "read"\)/g) ?? []).length, 3, "metadata + download + stream");
+  assert.match(src, /if \(resourceType\) \{\s*const denied = await readGate\(c, resourceType\)/);
+  assert.equal((src.match(/readGate\(c, row\.resourceType\)/g) ?? []).length, 3, "metadata + download + stream");
   // Delete keeps files:delete for every file and adds the document's update.
-  assert.match(src, /await requirePermission\(c, "files", "delete"\)\) \?\? \(await flowGate\(c, targetType, "update"\)\)/);
+  assert.match(src, /await requirePermission\(c, "files", "delete"\)\) \?\?\s*\(await flowGate\(c, targetType, "update"\)\)/);
   // The unfiltered list drops flow files the reader may not see.
-  assert.match(src, /if \(!resourceType\) \{[\s\S]*?hasPermission\(c, resource, "read"\)/);
+  assert.match(src, /if \(!resourceType\) \{[\s\S]*?hasAnyRead\(c, areas\)/);
   // flow-lines is registered BEFORE "/:id", or "flow-lines" would be read as a file id.
   const flow = src.indexOf('app.get("/flow-lines"');
   const byId = src.indexOf('app.get("/:id"');
