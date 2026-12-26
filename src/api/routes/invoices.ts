@@ -1445,22 +1445,27 @@ app.get("/stats", async (c) => {
   };
 
   // PR 4 (2026-05-20) — cache-aside snapshot (UNFILTERED whole-dataset only).
+  let overdueRead: Awaited<ReturnType<typeof readOverdue>> | null = null;
   if (!filtered) {
     const { readInvoiceStatsSnapshot, getInvoiceStatsSignature, isSnapshotFresh } =
       await import("../lib/invoice-snapshot");
-    const [snap, sig] = await Promise.all([
+    // The overdue count goes out together with the copy, not after it: opening
+    // the page waits for one round of reads, as before.
+    const [snap, sig, overdueNow] = await Promise.all([
       readInvoiceStatsSnapshot(c.var.DB, orgId),
       // Signature = timestamp AND row count. The timestamp alone cannot see a
       // deleted invoice, so the stats card kept quoting one that was gone.
       getInvoiceStatsSignature(c.var.DB),
+      readOverdue(),
     ]);
+    overdueRead = overdueNow;
     const currentMax = sig.maxUpdatedAt;
     // A snapshot written before totalByStatus existed holds the old shape.
     // Serving it would leave the list page's status tab strip silently without
     // money until the next invoice write bumped the signature, so treat a
     // missing key as stale — one recompute, then the new shape is cached.
     if (isSnapshotFresh(snap, currentMax, sig.rowCount) && snap && snap.data.totalByStatus) {
-      return c.json({ success: true, ...snap.data, ...(await readOverdue()) });
+      return c.json({ success: true, ...snap.data, ...overdueNow });
     }
   }
 
@@ -1508,7 +1513,7 @@ app.get("/stats", async (c) => {
       )
       .bind(...(filtered ? fParams : [currentMonthLike]))
       .first<{ outstandingSen: number; paidMTDSen: number }>(),
-    readOverdue(),
+    overdueRead ?? readOverdue(),
   ]);
   const byStatus: Record<string, number> = {};
   // Invoiced total per status, integer sen — the same figure the grid's "Total"

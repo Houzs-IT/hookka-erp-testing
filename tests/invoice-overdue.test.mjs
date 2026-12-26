@@ -107,6 +107,7 @@ test("a bill falls overdue at Malaysia midnight although the stored copy is unch
   at(Date.parse("2026-03-10T15:59:00Z")); // 23:59 on the 10th
   const { get, all, seen } = server();
   assert.equal((await get("/stats")).overdueCount, 2);
+  assert.equal(seen.filter((q) => /"overdueCount"/.test(q)).length, 1, "counted once, also when the copy is rebuilt");
   const copy = all("SELECT * FROM invoice_stats_snapshot");
   assert.equal(copy.length, 1);
   assert.doesNotMatch(copy[0].data, /overdue/i, "never stored");
@@ -115,6 +116,7 @@ test("a bill falls overdue at Malaysia midnight although the stored copy is unch
   seen.length = 0;
   const next = await get("/stats");
   assert.ok(!seen.some((q) => /GROUP BY status/.test(q)), "the stored copy was served");
+  assert.equal(seen.filter((q) => /"overdueCount"/.test(q)).length, 1, "counted once");
   assert.deepEqual([next.overdueCount, next.overdueSen], [3, 60001]);
   assert.deepEqual(ids(await get("/?overdue=1")), [...OVERDUE, "today"].sort());
 });
