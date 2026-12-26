@@ -72,7 +72,7 @@ Owns the customer-facing order lifecycle: **Sales Orders** (SO) and their line i
 | `SalesPage` | `src/pages/sales/index.tsx:195` | SO list main; service-order-mode flag, filters, tabs |
 | `aggregateServiceOrderProgress` | `src/pages/sales/index.tsx:106` | Rolls linked-PO progress into a service-order stage |
 | `soStageLabel` | `src/pages/sales/index.tsx:165` | Maps SO status → display stage label |
-| `CreateSalesOrderPageWrapper` | `src/pages/sales/create.tsx:205` | Default export; providers shell |
+| `CreateSalesOrderPageWrapper` | `src/pages/sales/create.tsx:213` | Default export; providers shell |
 | `CreateSalesOrderPage` | `src/pages/sales/create.tsx:213` | Main create form (parties, items, totals) |
 | `CopyFromSourceModal` | `src/pages/sales/create.tsx:2460` | 2-step copy-draft picker |
 | `LineItemCard` | `src/pages/sales/create.tsx:3104` | Per-line item editor |

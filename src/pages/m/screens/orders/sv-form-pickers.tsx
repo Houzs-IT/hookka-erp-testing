@@ -5,6 +5,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Check, ChevronRight } from "lucide-react";
 import { useCachedJson, cachedFetchJson } from "@/lib/cached-fetch";
+import { useSoSearch } from "@/lib/use-so-search";
 import type { Customer } from "@/types";
 import { Sheet } from "../../components";
 import { M } from "../../theme";
@@ -144,9 +145,13 @@ export type SourceChoice =
 type SourceLine = { id: string; productCode: string; productName: string; sizeLabel: string; fabricCode: string; quantity: number };
 
 export function SourcePickerScreen({ pick, onCancel, onChoose }: { pick: "so" | "co" | "case"; onCancel: () => void; onChoose: (c: SourceChoice) => void }) {
-  const url = pick === "so" ? "/api/sales-orders" : pick === "co" ? "/api/consignment-orders" : "/api/service-cases";
-  const { data, loading, error } = useCachedJson<{ data?: Row[] }>(url, 60);
   const [q, setQ] = useState("");
+  // Sales orders are searched on the server, 20 at a time; the other two lists are read whole.
+  const so = useSoSearch<Row>(pick === "so", q);
+  const list = useCachedJson<{ data?: Row[] }>(pick === "so" ? null : pick === "co" ? "/api/consignment-orders" : "/api/service-cases", 60);
+  const data = pick === "so" ? so.rows : list.data?.data ?? null;
+  const loading = pick === "so" ? so.loading : list.loading;
+  const error = pick === "so" ? so.failed : list.error;
   const [chosen, setChosen] = useState<{ id: string; no: string } | null>(null);
   const [lines, setLines] = useState<SourceLine[] | null>(null);
   const [checked, setChecked] = useState<Set<string>>(new Set());
@@ -156,11 +161,11 @@ export function SourcePickerScreen({ pick, onCancel, onChoose }: { pick: "so" | 
 
   const label = pick === "so" ? "sales order" : pick === "co" ? "consignment order" : "service case";
   const rows = useMemo(() => {
-    let all = data?.data ?? [];
+    let all = data ?? [];
     // A case can only hand off when it points at an order to copy, and is still being worked.
     if (pick === "case") all = all.filter((r) => (str(r.sourceType) === "SO" || str(r.sourceType) === "CO") && (str(r.status) === "OPEN" || str(r.status) === "IN_PROGRESS"));
     const t = q.trim().toLowerCase();
-    if (t) all = all.filter((r) => [r.companySOId, r.companyCOId, r.caseNo, r.customerName, r.customerPOId, r.customerSOId, r.reference, r.sourceNo].map(str).join(" ").toLowerCase().includes(t));
+    if (t && pick !== "so") all = all.filter((r) => [r.companySOId, r.companyCOId, r.caseNo, r.customerName, r.customerPOId, r.customerSOId, r.reference, r.sourceNo].map(str).join(" ").toLowerCase().includes(t));
     return all.slice(0, 40);
   }, [data, q, pick]);
 
@@ -232,7 +237,7 @@ export function SourcePickerScreen({ pick, onCancel, onChoose }: { pick: "so" | 
       {pick === "case" ? <div style={{ fontSize: 12, color: M.ink }}>Only open cases whose source is a sales or consignment order can hand off. The affected products and quantities come from the case.</div> : null}
       {loading && !data ? hint(`Loading ${label}s…`, "status") : null}
       {error && !data ? <div role="alert" style={{ fontSize: 13, color: CC.danger }}>Couldn’t load the list. Try again.</div> : null}
-      {data && rows.length === 0 ? hint(`No ${label} matches.`, "status") : null}
+      {data && !loading && rows.length === 0 ? hint(`No ${label} matches.`, "status") : null}
       {err ? <div role="alert" style={{ fontSize: 13, color: CC.danger }}>{err}</div> : null}
       {rows.length > 0 ? (
         <div style={{ background: M.card, borderRadius: 16, boxShadow: SH_CARD, overflow: "hidden" }}>
