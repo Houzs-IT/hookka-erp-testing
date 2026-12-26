@@ -73,8 +73,10 @@ test("every job-card completion path deducts per WIP, not only Fab Cut", () => {
   assert.doesNotMatch(helpers, /if \(updated\.departmentCode === "FAB_CUT"\) \{\s*try \{\s*const rm = await consume/);
   assert.match(helpers, /results = await consumeRawMaterials\(/);
   const scans = readFileSync(new URL("../src/api/routes/production-orders.ts", import.meta.url), "utf8");
-  // all four scan completion sites (postJobCardLabor) also deduct RM
-  assert.equal((scans.match(/await consumeRmForScannedJc\(/g) ?? []).length, 4);
+  // all five scan completion sites (postJobCardLabor) also deduct RM
+  // (5th: the temporary Foam pair rule, owner 2026-12-26 — a FOAM scan
+  // completes the chain's FOAM_CUTTING card through the same cascade).
+  assert.equal((scans.match(/await consumeRmForScannedJc\(/g) ?? []).length, 5);
 });
 
 test("a PO deducted under the old whole-PO rule is never deducted again", () => {

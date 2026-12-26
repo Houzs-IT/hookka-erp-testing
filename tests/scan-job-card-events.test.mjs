@@ -146,7 +146,9 @@ test("every scan handler that updates a job card also records its events", () =>
     ...source.split("UPDATE job_cards SET status = ?, completedDate = ?").slice(1),
     ...source.split("await rollupScannedCard(").slice(1),
   ];
-  assert.equal(cardUpdates.length, 4);
+  // 5th rollup site 2026-12-26: the temporary Foam pair rule completes the
+  // chain's FOAM_CUTTING card inside /scan-complete, same record-then-sync shape.
+  assert.equal(cardUpdates.length, 5);
   for (const afterUpdate of cardUpdates) {
     const untilNextStatement = afterUpdate.slice(0, afterUpdate.indexOf("scheduleFireAndForget"));
     assert.match(untilNextStatement, /await recordScanEvents\(db, /);
