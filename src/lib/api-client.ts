@@ -151,7 +151,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   if (t0) reportApiStart(pathOf(url));
   const askedOn = window.location.pathname;
   const readEnded = (status: number) => {
-    if (isApiRequest(url) && methodOf(input, init) === "GET" && window.location.pathname === askedOn) noteRead(pathOf(url), t0, status);
+    if (isApiRequest(url) && methodOf(input, init) === "GET" && window.location.pathname === askedOn) noteRead(pathOf(url), t0, status, init?.signal);
   };
   const isSave = isApiRequest(url) && CSRF_METHODS.has(methodOf(input, init));
   if (isSave) saveStarted();
