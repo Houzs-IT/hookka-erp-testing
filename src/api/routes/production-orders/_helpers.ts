@@ -1335,6 +1335,34 @@ export async function fetchPiecesDoneByJc(
   return out;
 }
 
+// The same counts for the cards of these orders only. The orders are the ones the
+// list's own query returned, so nothing here repeats its conditions (status, the
+// 35 days a completed order stays, department, dates, scope). The whole history
+// keeps the one unfiltered count above.
+const PIECES_BY_ORDER_MAX = 3000;
+async function fetchPiecesDoneByOrders(
+  db: D1Database,
+  orgId: string,
+  poIds: string[],
+  jcSource: string,
+): Promise<Map<string, number>> {
+  const rows = await fetchInChunks<{ jobCardId: string; piecesDone: number }>(
+    db,
+    (holes) =>
+      `SELECT jobCardId, COUNT(*) AS "piecesDone"
+         FROM piece_pics
+        WHERE orgId = ?
+          AND pic1Id IS NOT NULL
+          AND jobCardId IN (SELECT id FROM ${jcSource} WHERE orgId = ? AND productionOrderId IN (${holes}))
+        GROUP BY jobCardId`,
+    poIds,
+    [orgId, orgId],
+    [],
+    500,
+  );
+  return new Map(rows.map((r) => [r.jobCardId, Number(r.piecesDone) || 0]));
+}
+
 export async function fetchAllPOs(
   db: D1Database,
   orgId: string,
@@ -2029,7 +2057,11 @@ async function* readPOBatches(
   } = await preparePoList(...args);
   const poRows = (await poStmt.all<ProductionOrderRow>()).results ?? [];
   if (poRows.length === 0) return;
-  const piecesDoneByJc = minimal ? await fetchPiecesDoneByJc(db, orgId, null) : new Map<string, number>();
+  const piecesDoneByJc = !minimal
+    ? new Map<string, number>()
+    : poRows.length > PIECES_BY_ORDER_MAX
+      ? await fetchPiecesDoneByJc(db, orgId, null)
+      : await fetchPiecesDoneByOrders(db, orgId, poRows.map((p) => p.id), jcSource);
   for (let i = 0; i < poRows.length; i += PO_BATCH) {
     const slice = poRows.slice(i, i + PO_BATCH);
     const poIds = slice.map((p) => p.id);

@@ -5,6 +5,8 @@ import { beforeDone } from "./dept-phone-rows";
 import { specialWords } from "../../lib/special-order-surcharge";
 import { foundByNumber, orderNumberTerm, shownOrderNo, sheetEmptyMessage, sheetHeadingNote, sheetIsWaiting, type RowsSource } from "./sheet-search";
 import { createSheetEdits, type SheetEdit } from "./sheet-edits";
+import { loadFabSewOrders } from "./fab-sew-orders";
+import { useOverdueCounts } from "./use-overdue-counts";
 import { useState, useEffect, useLayoutEffect, useCallback, useDeferredValue, useMemo, useRef, useTransition, startTransition, createContext, useContext } from "react";
 import { savedJcIds } from "@/lib/bulk-patch-result";
 import { escapeHtml as escapeHtmlShared } from "@/lib/html-escape";
@@ -1231,7 +1233,7 @@ export default function ProductionPage({
   const overdueCountsUrl: string | null = datesSeeded
     ? `/api/production-orders/overdue-counts${overdueDept ? `?dept=${encodeURIComponent(overdueDept)}` : ""}`
     : null;
-  const { data: overdueCountsResp, refresh: refreshOverdueCounts } = useCachedJson<{
+  const { data: overdueCountsResp, refresh: refreshOverdueCounts, afterOwnSave: refreshOverdueAfterSave } = useOverdueCounts<{
     success?: boolean;
     data?: {
       bedframeCount: number;
@@ -1937,7 +1939,8 @@ export default function ProductionPage({
     { count: number; which: "schedule" | "total" | "excel" } | null
   >(null);
 
-  // Refetch the sheet and the overdue chips. It used to also call
+  // Refetch the sheet. The overdue chips have their own clock
+  // (use-overdue-counts.ts). It used to also call
   // invalidateCachePrefix("/api/production-orders"), and the 8 s poll and the
   // come-back-to-the-window refresh both run through here, so every dept's
   // saved copy was wiped every 8 s (other browser tabs too, via the broadcast)
@@ -1946,8 +1949,7 @@ export default function ProductionPage({
   // edit, invalidate first, as the write paths in this file do.
   const fetchOrders = useCallback(() => {
     refreshOrders();
-    refreshOverdueCounts();
-  }, [refreshOrders, refreshOverdueCounts]);
+  }, [refreshOrders]);
 
   // Every edit from the keystroke until the server has answered. The cache merger
   // below skips those JCs when overlaying refetch results so a tab-switch refetch
@@ -2591,6 +2593,7 @@ export default function ProductionPage({
     );
 
     for (const r of results) if (r.result.success) edits.saved(r.draft);
+    if (results.some((r) => r.result.success)) refreshOverdueAfterSave();
 
     // Roll back ONLY the permanent failures, and only the fields they carried.
     if (permanentFails.length > 0) {
@@ -2677,7 +2680,7 @@ export default function ProductionPage({
       .map((r) => ({ poId: r.draft.poId, jcIds: [r.draft.jcId] }));
     if (freshTargets.length > 0) void mergeFreshPOs(freshTargets);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- touchesPicOrCompletion is a pure module-stable helper (no closure deps); listing it would force a useless re-memo each render.
-  }, [sendOneDraft, flashCell, toast, mergeFreshPOs]);
+  }, [sendOneDraft, flashCell, toast, mergeFreshPOs, refreshOverdueAfterSave]);
 
   // Keep the retry-timer's reference to flushDrafts current (see flushDraftsRef).
   flushDraftsRef.current = flushDrafts;
@@ -2734,6 +2737,7 @@ export default function ProductionPage({
         const result = await sendOneDraft({ poId, jcId: jobCardId, patch });
         ended(result.success);
         if (result.success) {
+          refreshOverdueAfterSave();
           recentlyPatchedRef.current.set(jobCardId, {
             expiry: Date.now() + PATCH_PIN_MS,
             expect: { ...patch },
@@ -2785,7 +2789,7 @@ export default function ProductionPage({
       }, DEBOUNCE_MS);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- touchesPicOrCompletion is a pure module-stable helper (no closure deps); listing it would force a useless re-memo each render.
-    [sendOneDraft, flushDrafts, mergeFreshPOs],
+    [sendOneDraft, flushDrafts, mergeFreshPOs, refreshOverdueAfterSave],
   );
 
   // 2026-05-12 simplification: retryFailure / discardFailure /
@@ -4699,10 +4703,8 @@ export default function ProductionPage({
   // `&dept=FAB_CUT`, so the in-memory orders / baseRows contain ONLY
   // FAB_CUT job cards. There are zero FAB_SEW rows to find in memory, so
   // the old baseRows-sourced memo always produced "No Fab Sew job cards".
-  // We copy the Foam Bonding → Packing fix: on click, re-fetch
-  // /api/production-orders?fields=minimal&include=jobCards WITHOUT `&dept=`
-  // (so every department's job cards come back), scope to the SO ids
-  // currently visible in the Fab Cut grid, then build the FAB_SEW rows
+  // On click, fetch the visible orders WITHOUT `&dept=` (so every department's
+  // job cards come back), then build the FAB_SEW rows
   // client-side with the SAME pure builder the grid's worker runs
   // (buildBaseRows in "full" mode — all-dept output, tagged `_deptCode`).
   //
@@ -4733,102 +4735,14 @@ export default function ProductionPage({
     }
     setLoadingFabSew(true);
     try {
-      // Scoped fetch (2026-06-24 perf): pull ONLY the visible Fab Cut orders +
-      // their SO/CO group siblings, not the whole org. Two phases keep each
-      // request tiny. The Fab Cut grid merges a sofa's pieces into ONE anchor
-      // row, so phase 2 expands each visible SOFA anchor to its group — the
-      // siblings carry the OTHER pieces' Fab Sew job cards.
-      const FETCH_BASE =
-        "/api/production-orders?fields=minimal&include=jobCards";
-      const fetchScope = async (
-        tokens: string[],
-      ): Promise<ProductionOrder[]> => {
-        if (tokens.length === 0) return [];
-        const r = await fetch(
-          `${FETCH_BASE}&scope=${encodeURIComponent(tokens.join(","))}`,
-          { credentials: "include" },
-        );
-        const j = (await r.json().catch(() => null)) as
-          | { success?: boolean; data?: ProductionOrder[] }
-          | null;
-        return j?.success && Array.isArray(j.data) ? j.data : [];
-      };
-      let all = await fetchScope(Array.from(poIds));
-      const sofaGids = new Set<string>();
-      for (const o of all) {
-        if (o.itemCategory !== "SOFA" || !poIds.has(o.id)) continue;
-        const gid =
-          o.companySOId ||
-          o.salesOrderId ||
-          o.companyCOId ||
-          o.consignmentOrderId ||
-          "";
-        if (gid) sofaGids.add(gid);
-      }
-      if (sofaGids.size > 0) {
-        const seen = new Set(all.map((o) => o.id));
-        for (const sib of await fetchScope(Array.from(sofaGids))) {
-          if (!seen.has(sib.id)) {
-            all.push(sib);
-            seen.add(sib.id);
-          }
-        }
-      }
-      // Safety net: a scoped fetch that came back empty (unexpected backend
-      // hiccup) while rows ARE visible falls back to the full fetch so a print
-      // is never silently short. Slower, but correct beats fast-but-wrong.
-      if (all.length === 0) {
-        const r = await fetch(FETCH_BASE, { credentials: "include" });
-        const j = (await r.json().catch(() => null)) as
-          | { success?: boolean; data?: ProductionOrder[] }
-          | null;
-        all = j?.success && Array.isArray(j.data) ? j.data : [];
-      }
-      if (all.length === 0) {
-        toast.warning("Could not load production orders.");
-        return [];
-      }
-      // The Fab Cut grid MERGES a sofa's per-variant FC job cards into ONE
-      // anchor row (Option C), so a 2-piece sofa (e.g. SO-2605-225 = 1A(LHF) +
-      // 1A(RHF)) shows a single Fab Cut row carrying only the anchor PO's id.
-      // Its sibling POs hold the OTHER pieces' Fab Sew job cards — scoping by
-      // the visible poId alone would print only the anchor's Fab Sew sticker (1)
-      // instead of the full set the Fab Sew page shows (2). Expand each visible
-      // SOFA poId to its merge-group siblings using the SAME recipe as
-      // buildBaseRows' cross-PO scan (groupId = companySOId | salesOrderId |
-      // companyCOId | consignmentOrderId, then SOFA must also match base model +
-      // fabric), so "Print Fab Sew" produces exactly what the Fab Sew page does.
-      // BF/ACC keep their own per-PO FC rows, so this loop is a no-op for them —
-      // it does NOT regress the "don't pull the whole parent SO's lines" rule.
-      const byId = new Map(all.map((o) => [o.id, o] as const));
-      const groupIndex = new Map<string, ProductionOrder[]>();
-      for (const o of all) {
-        const gid =
-          o.companySOId || o.salesOrderId || o.companyCOId || o.consignmentOrderId || "";
-        if (!gid) continue;
-        const arr = groupIndex.get(gid);
-        if (arr) arr.push(o);
-        else groupIndex.set(gid, [o]);
-      }
-      const expandedIds = new Set(poIds);
-      for (const pid of Array.from(poIds)) {
-        const anchor = byId.get(pid);
-        if (!anchor || anchor.itemCategory !== "SOFA") continue;
-        const gid =
-          anchor.companySOId || anchor.salesOrderId || anchor.companyCOId || anchor.consignmentOrderId || "";
-        if (!gid) continue;
-        const myBase = (anchor.productCode || "").split("-")[0];
-        const myFabric = anchor.fabricCode || "";
-        for (const sib of groupIndex.get(gid) || []) {
-          if (sib.id === anchor.id) continue;
-          if ((sib.fabricCode || "") !== myFabric) continue;
-          if ((sib.productCode || "").split("-")[0] !== myBase) continue;
-          expandedIds.add(sib.id);
-        }
-      }
-      const scoped = all.filter((o) => expandedIds.has(o.id));
-      if (scoped.length === 0) {
-        toast.warning("Could not match the visible Fab Cut rows to any production orders.");
+      // Only the visible orders and their sofa siblings, 200 at a time
+      // (fab-sew-orders.ts). Any part missing: nothing is printed.
+      let scoped: ProductionOrder[];
+      try {
+        scoped = await loadFabSewOrders(poIds);
+      } catch (err) {
+        console.error("[loadFabSewStickers] orders not loaded", err);
+        toast.error("Could not load these orders. Try again.");
         return [];
       }
       // Build the all-dept DeptRow list for the scoped orders with the SAME

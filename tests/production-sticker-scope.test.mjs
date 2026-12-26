@@ -59,22 +59,10 @@ test("backend: GET /production-orders accepts a ?scope= token filter", () => {
 });
 
 test("FE: Fab Sew + Foam sticker loaders fetch scoped, not the whole org", () => {
-  assert.ok(
-    (PAGE.match(/&scope=\$\{encodeURIComponent/g) || []).length >= 2,
-    "both sticker loaders must pass &scope=",
-  );
-  // Fab Sew expands each visible SOFA anchor to its SO/CO group (phase 2) so a
-  // merged-anchor sofa still prints every piece's Fab Sew sticker.
-  assert.match(
-    PAGE,
-    /const sofaGids = new Set/,
-    "Fab Sew loader must expand visible SOFA anchors to their group",
-  );
-  // A full-fetch safety net so a scoped miss can never print short.
-  assert.ok(
-    (PAGE.match(/const FETCH_BASE\s*=/g) || []).length >= 2,
-    "both loaders must keep a full-fetch FETCH_BASE fallback",
-  );
+  // How the Fab Sew loader asks (200 ids a part, sofa siblings, a failed part
+  // stops the print) is run in tests/production-fab-sew-orders.test.mjs.
+  assert.match(PAGE, /await loadFabSewOrders\(poIds\)/);
+  assert.ok((PAGE.match(/&scope=\$\{encodeURIComponent/g) || []).length >= 1, "the Foam loader must pass &scope=");
 });
 
 
