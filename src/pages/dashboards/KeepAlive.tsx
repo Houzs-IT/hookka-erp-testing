@@ -2,7 +2,8 @@
 // (visited-tab keep-alive) and the hooks a kept subtree can use. Split from it
 // because this file exports a component and that one exports hooks
 // (react-refresh/only-export-components).
-import { memo, type ReactNode } from "react";
+import { memo, useEffect, useState, type ReactNode } from "react";
+import { ShownAgainContext, createShownBus } from "../../lib/shown-again";
 import { TabHiddenContext } from "./keep-alive";
 
 // The freezer: skip EVERY parent-driven re-render while inactive. Children
@@ -25,12 +26,18 @@ export const Freeze = memo(
  * again. Render it only for tabs the user has visited (useVisitedTabs).
  */
 export function KeepAlive({ active, children }: { active: boolean; children: ReactNode }) {
+  // Tells the reads inside that the tab is back on screen: those older than five
+  // minutes are made again behind the figures shown (lib/shown-again.ts).
+  const [bus] = useState(createShownBus);
+  useEffect(() => bus.show(active), [active, bus]);
   return (
     <div hidden={!active}>
       {/* The provider sits OUTSIDE the freeze so the hidden flag still reaches
           consumers (context propagates through a memo bail-out). */}
       <TabHiddenContext.Provider value={!active}>
-        <Freeze active={active}>{children}</Freeze>
+        <ShownAgainContext.Provider value={bus}>
+          <Freeze active={active}>{children}</Freeze>
+        </ShownAgainContext.Provider>
       </TabHiddenContext.Provider>
     </div>
   );

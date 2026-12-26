@@ -2,6 +2,7 @@ import { memo, useMemo, useState } from "react";
 import { useSeriesToggle } from "./use-series-toggle";
 import { Area, Bar, CartesianGrid, ComposedChart, Legend, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { PEOPLE_FEED_URL } from "@/lib/dashboard-feed-urls";
 import { useRevalidateOnShow } from "./keep-alive";
 import { FrameCard, FrameTiles } from "@/components/ui/frame-card";
 import { usePermissions } from "@/lib/use-permission";
@@ -112,7 +113,7 @@ function Seg<T extends string>({ value, options, onChange }: { value: T; options
 }
 
 function EmployeesDashboardImpl({ period }: { period: Period }) {
-  const { data, loading, refresh } = useCachedJson<Feed>("/api/dashboard/prototype", 300, { retryStale: true });
+  const { data, loading, refresh } = useCachedJson<Feed>(PEOPLE_FEED_URL, 300, { retryStale: true });
   // A kept-alive tab shown again with nothing good retries, as a remount did.
   useRevalidateOnShow(!data, refresh);
   const { hasPermission } = usePermissions();

@@ -260,7 +260,7 @@ test("Employees reads every input of the salary and gives a failure its own word
   assert.match(a, /m\.salaryNote \?\?/);
   const h = read("HomeDashboard.tsx");
   assert.match(h, /Could not load the Employees dashboard\./);
-  assert.doesNotMatch(h.slice(h.indexOf("onPeople ? (")), /list of months/ , "Employees no longer borrows the Sales / Operations wording");
+  assert.doesNotMatch(h.slice(h.indexOf("onPeople ? ("), h.indexOf('view === "finance" ? (')), /list of months/ , "Employees no longer borrows the Sales / Operations wording");
 });
 
 // ---- shell + gating (source guards) --------------------------------------------------------------------------------------

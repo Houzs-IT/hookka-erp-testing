@@ -26,6 +26,7 @@ import { logHoursSpec, hubFormSpec, addAffectedProductSpec } from "./forms";
 import { DO_STATUS_LABEL, TIMELINE_STEPS } from "../lib/do-mobile";
 import { normalizeStoredPcbStatus, pcbHasFigure } from "@/lib/pcb";
 import { todayYmdMY } from "@/lib/utils";
+import { PEOPLE_FEED_URL } from "@/lib/dashboard-feed-urls";
 import { createElement, lazy, Suspense } from "react";
 import { latestPayslips, PAYSLIPS_URL } from "./payroll";
 import { EmployeesPayrollPanel } from "../screens/EmployeesPayrollPanel";
@@ -2829,10 +2830,10 @@ function monthTitle(): string {
 }
 
 // Overview: the dashboard's Employees tab (department labour, efficiency, labour
-// cost, salary). Panel-only; its url is the dashboard feed the panel reads, so
-// the list engine's fetch and the panel share one cached request.
+// cost, salary). Panel-only; its url is the part of the dashboard feed the panel
+// reads, so the list engine's fetch and the panel share one cached request.
 const employeesOverviewSource: DataSource = {
-  url: "/api/dashboard/prototype",
+  url: PEOPLE_FEED_URL,
   select: () => [],
   toVM: (r): RowVM => ({ id: str(r, "id"), code: "", title: "" }),
   columns: [],

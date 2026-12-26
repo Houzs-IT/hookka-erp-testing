@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { cachedFetchJson, invalidateCachePrefix, useCachedJson } from "@/lib/cached-fetch";
+import { SUMMARY_FEED_URL } from "@/lib/dashboard-feed-urls";
+import { useSummaryRefresh } from "./use-problem-tiles";
 import { KeepAlive } from "./KeepAlive";
 import { useVisitedTabs } from "./keep-alive";
 import { useInterval } from "@/lib/scheduler";
@@ -32,8 +34,8 @@ import { usePermissions } from "@/lib/use-permission";
 // not the shared feed) (m/screens/dashboard/dashboard-m-lib.ts). A reviewer has
 // no tab of their own: each chart lives in the tab that owns it, approvals
 // live in Service > Approvals, and Overview's "Needs action" strip links
-// there. All read the same cached GET /api/dashboard/prototype payload; no
-// tab has an endpoint of its own.
+// there. All read GET /api/dashboard/prototype, each tab only its own sections
+// of it (lib/dashboard-feed-urls.ts); no tab has an endpoint of its own.
 // The remaining domain tabs (Delivery, Inventory, Purchase, Production) live
 // on laphii/feature/dashboard / other branches and land in follow-ups.
 //
@@ -98,13 +100,14 @@ export default function DashboardPrototypePage() {
   // flipping to another page"), so it shows no sub-tab strip.
   const subTabs = blocked || tab === "people" ? undefined : TAB_SUBS[tab];
 
-  // The page reads the feed only for `meta.months` — the months that actually
-  // exist in the book, which bound the stepper. Every tab below calls the same
-  // cached URL, so this costs no extra request.
+  // The page itself reads only the small summary: `meta.months` — the months
+  // that actually exist in the book, which bound the stepper — and the newest
+  // day. "Today's problems" shares the same request.
   const { data, refresh } = useCachedJson<{
     meta?: { months?: string[]; monthsWithSales?: string[] };
-    sales?: { byDay?: { date: string }[] };
-  }>("/api/dashboard/prototype", 300, { retryStale: true });
+    summary?: { latestDay?: string };
+  }>(SUMMARY_FEED_URL, 300, { retryStale: true });
+  useSummaryRefresh(view);
   // Live figures (today's hours worked so far, efficiency, attendance) step
   // every 30 minutes on the server (owner 2026-10-19: "刷新半小时"); a page
   // left open refetches on the same beat instead of going stale.
@@ -134,10 +137,7 @@ export default function DashboardPrototypePage() {
   // The newest day that actually carries data — the datepicker presets anchor
   // to this rather than to today or to the end of the newest month, either of
   // which can select a window the book has no rows for.
-  const latestDay = useMemo(
-    () => (data?.sales?.byDay ?? []).reduce((m, d) => (d.date > m ? d.date : m), ""),
-    [data],
-  );
+  const latestDay = data?.summary?.latestDay ?? "";
 
   // DERIVED, not synced with an effect (a setState-in-effect here caused a
   // cascading re-render on every load). A bare URL opens on TODAY - see

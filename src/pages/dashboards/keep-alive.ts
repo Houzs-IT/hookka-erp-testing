@@ -8,11 +8,12 @@
 // VISITED stays mounted: the inactive ones are hidden with display:none (the
 // `hidden` attribute) and FROZEN — a memo comparator skips every parent-driven
 // re-render while inactive, so a hidden tab does zero render work and keeps
-// its state, scroll, filters and charts for an instant switch-back. Its own
-// hooks stay live, so cache invalidations still refresh it in place.
+// its state, scroll, filters and charts for an instant switch-back. A cache
+// clear that reaches a hidden tab is read when the tab is shown again.
 //
-// Shared by the desktop shell (dashboard-prototype.tsx) and the phone shell
-// (m/screens/dashboard/DashboardScreen.tsx) so both hop the same way. The
+// Shared by the desktop shell (dashboard-prototype.tsx) and the phone Home
+// (m/screens/dashboard/HomeDashboard.tsx, which is what draws the dashboard on
+// a phone) so both hop the same way. The
 // KeepAlive component itself lives in ./KeepAlive.tsx (fast-refresh rule).
 //
 // What the freeze CANNOT stop: React context changes reach their consumers
@@ -21,6 +22,7 @@
 // tells such components they are hidden, so they can pause their polling
 // (useTabHidden), hold their last on-screen value (useFrozenWhileHidden), or
 // retry a dead load the moment they are shown again (useRevalidateOnShow).
+// Figures older than five minutes are read again on show: lib/shown-again.ts.
 // ---------------------------------------------------------------------------
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 
@@ -68,7 +70,8 @@ export function useFrozenWhileHidden<T>(value: T): T {
  * to show (`stale`: no data, or the last load failed). A freshly MOUNTED view
  * always fetches, so before keep-alive a hop away and back retried a dead
  * load; this keeps that behaviour without the remount. A tab whose data is
- * fine does nothing here — the hop stays zero-network.
+ * fine does nothing here — the hop stays zero-network, unless the figures are
+ * older than five minutes (lib/shown-again.ts).
  */
 export function useRevalidateOnShow(stale: boolean, refresh: () => void): void {
   const hidden = useTabHidden();

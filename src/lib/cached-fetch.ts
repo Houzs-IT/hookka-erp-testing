@@ -28,6 +28,7 @@ import { NO_STALE_RUN, planStaleRetry, type StaleRun } from "./stale-refresh";
 import { COPY_MAX_AGE_MS, dropBigCopies, dropBigCopy, mayHaveBigCopies, readBigCopy, saveBigCopy } from "./big-copies";
 import { API_CACHE_PREFIX, dropSavedLists, onForgetApiCache } from "./local-store";
 import { reportPerf } from "./fe-rum";
+import { SHOWN_AGAIN_MAX_AGE_MS, useOnShownAgain } from "./shown-again";
 
 // Saved copies outlive a release. The name used to hold the build id, so every release emptied every
 // saved list on every phone and PC, also when it changed no screen: 13 releases on 2026-12-26 meant 13
@@ -815,8 +816,17 @@ export function useCachedJson<T = unknown>(
   const [updating, setUpdating] = useState(false);
   const staleRun = useRef<StaleRun>(NO_STALE_RUN);
   const staleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // When the figures on screen last came from the server (0 = not yet for this
+  // URL), and whether the next read is a quiet one (see useOnShownAgain below).
+  const answeredAt = useRef(0);
+  const quietNext = useRef(false);
+  // Told that the figures changed while the kept tab was hidden: read when it is shown.
+  const missed = useRef(false);
 
   useEffect(() => {
+    const quiet = quietNext.current && lastUrl.current === url;
+    quietNext.current = false;
+    missed.current = false;
     if (!url) {
       // Reseed state when caller passes null URL (e.g. id not yet known).
       // eslint-disable-next-line react-hooks/set-state-in-effect -- url=null reset path; pre-existing pattern, separate cleanup task
@@ -844,6 +854,7 @@ export function useCachedJson<T = unknown>(
       setError(null);
       setFailure(null);
       staleRun.current = NO_STALE_RUN;
+      answeredAt.current = 0;
     }
 
     // retryStale: after each answer, ask again while the server says it
@@ -907,6 +918,13 @@ export function useCachedJson<T = unknown>(
       .then((raw) => {
         if (cancelled) return;
         answered = true;
+        // A quiet read that did not work out changes nothing on screen; the
+        // next time the tab is shown it is tried again.
+        if (quiet && isDegradedResponse(raw)) {
+          missed.current = true;
+          settleStale(null);
+          return;
+        }
         // Client-side timing — anything over 500ms gets a warn so slow
         // endpoints surface in devtools without adding a dashboard.
         const dur = Math.round(performance.now() - t0);
@@ -967,6 +985,7 @@ export function useCachedJson<T = unknown>(
         }
         setError(null);
         setFailure(null);
+        answeredAt.current = Date.now();
         settleStale(raw);
       })
       .catch((err) => {
@@ -981,6 +1000,11 @@ export function useCachedJson<T = unknown>(
         const f = classifyFetchFailure(err);
         // Not for this person any more, or gone: do not open on the old copy next time.
         if (f.status === 403 || f.status === 404) dropCopy(joinedUrl);
+        else if (quiet) {
+          missed.current = true;
+          settleStale(null);
+          return;
+        }
         setFailure(f);
         setError(f.message);
         settleStale(null);
@@ -1011,14 +1035,33 @@ export function useCachedJson<T = unknown>(
   }, []);
   const isFetching = useCallback(() => fetchingRef.current, []);
 
+  // A dashboard tab kept behind the others is back on screen: figures older than
+  // five minutes are read again. The old ones stay until the new ones are here
+  // (no loading state), and stay if the read fails. A read that never answered
+  // is asked again too, as a remount did, unless this person may not see it.
+  const kept = useOnShownAgain(() => {
+    if (!url) return;
+    if (!missed.current) {
+      if (fetchingRef.current || failure?.status === 403) return;
+      if (Date.now() - answeredAt.current <= SHOWN_AGAIN_MAX_AGE_MS) return;
+    }
+    quietNext.current = answeredAt.current > 0;
+    setTick((t) => t + 1);
+  });
+
   // Subscribe to cache invalidations for this URL — fires when another
   // tab (or this tab's Maintenance Save) calls invalidateCache /
   // invalidateCachePrefix that matches this URL. Bumping the tick re-runs
-  // the fetch effect.
+  // the fetch effect. In a kept tab that is hidden the read waits until the tab
+  // is shown: the dashboard clears its whole feed every half hour, and each
+  // opened tab reads its own cut of it, all built by the server at once.
   useEffect(() => {
     if (!url) return;
-    return subscribeInvalidation(url, () => setTick((t) => t + 1));
-  }, [url]);
+    return subscribeInvalidation(url, () => {
+      if (kept?.isHidden()) missed.current = true;
+      else setTick((t) => t + 1);
+    });
+  }, [url, kept]);
 
   // Optional: revalidate when window regains focus. We gate on cache age
   // (>2s) so quick alt-tab roundtrips don't fire redundant requests, but
