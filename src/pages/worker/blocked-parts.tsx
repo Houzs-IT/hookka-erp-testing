@@ -1,5 +1,6 @@
 // The steps a locked card waits for: the piece in big type, the code on its
-// sticker and the order under it, and the departments that have not scanned it.
+// sticker under it (and the order, when it is another one than the scanned
+// piece's), and the departments that have not scanned it.
 // The words match the sticker, so they stay in English like the departments.
 import { blockedParts, departmentName, type SequenceLockRefusal } from "@/lib/sequence-unlock";
 
@@ -13,7 +14,7 @@ export function BlockedParts({ refusal }: { refusal: SequenceLockRefusal }) {
             {p.part && <p className="text-xl font-bold leading-snug">{p.part}</p>}
             <p className="flex flex-wrap gap-x-3 text-sm text-[#5E420C]">
               {p.code && <span className="min-w-0 break-words">{p.code}</span>}
-              {p.orderNo && <span className="whitespace-nowrap">{p.orderNo}</span>}
+              {p.orderNo && p.steps[0].elsewhere && <span className="whitespace-nowrap font-semibold">{p.orderNo}</span>}
             </p>
             <p className="mt-1 flex flex-wrap gap-1.5">
               {depts.map((d) => (

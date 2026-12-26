@@ -252,19 +252,20 @@ test("-144 the position is read against the SAME order the stock draw-down uses"
 test("-145 a schedule barcode resolves only to a SOLE match, never to matches[0]", () => {
   assert.match(
     SCAN,
-    /matches\.find\(\(m\) => m\.jobCard\.id === barcodeJcId\)\s*\?\?\s*\(matches\.length === 1 \? matches\[0\] : undefined\)/,
+    /found\.find\(\(m\) => m\.jobCard\.id === line\)\s*\?\?\s*\(found\.length === 1 \? found\[0\] : undefined\)/,
   );
   assert.doesNotMatch(
     SCAN,
-    /matches\.find\(\(m\) => m\.jobCard\.id === barcodeJcId\)\s*\?\?\s*matches\[0\];/,
-    "matches[0] on the PO-number branch is EVERY card on the order",
+    /found\.find\(\(m\) => m\.jobCard\.id === line\)\s*\?\?\s*found\[0\];/,
+    "found[0] on the PO-number branch is EVERY card on the order",
   );
 });
 
 test("-145 the whole-card completion still hangs off that single hit", () => {
   // The danger is the pairing, not either half: an arbitrary card marked
   // `wholeCard: true` completes work nobody scanned.
-  assert.match(SCAN, /setResult\(\{ kind: "lookup", \.\.\.hit, wholeCard: true \}\)/);
+  assert.match(SCAN, /return hit \? await offer\(\{ \.\.\.hit, wholeCard: true, raw \}, setResult\) : notFound\("sticker"\);/);
+  assert.equal((SCAN.match(/wholeCard: true/g) ?? []).length, 1);
 });
 
 // ═══════════════════════════════════════════════════════════════════════════

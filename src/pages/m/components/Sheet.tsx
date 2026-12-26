@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { M, M_MAX_WIDTH } from "../theme";
 import { useResponsiveLayout } from "../lib/responsive-layout";
+import { useTabHidden } from "../../dashboards/keep-alive";
 import { useBackToClose } from "../lib/use-back-to-close";
 
 type Props = {
@@ -38,7 +39,10 @@ function BackToClose({ onClose }: { onClose: () => void }) {
   return null;
 }
 
-export function Sheet({ open, onClose, title, children, bare = false, phoneRadius = 20, panelStyle, portal = false, backToClose = false }: Props) {
+export function Sheet({ open: wanted, onClose, title, children, bare = false, phoneRadius = 20, panelStyle, portal = false, backToClose = false }: Props) {
+  // A sheet of a dashboard tab kept behind the others must not cover the one on screen.
+  const tabHidden = useTabHidden();
+  const open = wanted && !tabHidden;
   const { mode, railWidth } = useResponsiveLayout();
   const dialogRef = useRef<HTMLDivElement>(null);
   useEffect(() => {

@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { formatCurrency } from "@/lib/utils";
-import { parseDashPeriod } from "../../api/lib/dash-period";
+import { invoicesOfPeriodUrl, parseDashPeriod } from "../../api/lib/dash-period";
 
 // Layer 2 behind the Command Center KPI tiles (owner 2026-10-17: "点到那个数据
 // 都可以深挖"). Each list is the rows the tile adds up, read on demand:
@@ -60,8 +60,8 @@ export function SoListDrill({ period, kind }: { period: string; kind: "sales" })
 }
 
 export function InvoiceListDrill({ period }: { period: string }) {
-  const { data } = useCachedJson<{ data?: Inv[] }>("/api/invoices");
   const dp = useMemo(() => parseDashPeriod(period), [period]);
+  const { data } = useCachedJson<{ data?: Inv[] }>(invoicesOfPeriodUrl(dp));
   const list = useMemo(
     () => (data?.data ?? []).filter((i) => i.status !== "CANCELLED" && dp.inYm(i.invoiceDate)).sort((a, b) => String(b.invoiceDate).localeCompare(String(a.invoiceDate))),
     [data, dp],

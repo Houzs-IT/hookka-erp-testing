@@ -137,6 +137,18 @@ test("one reply carries every badge; a slow or broken count is null and the rest
   }
 });
 
+test("a request without a limit is bounded; limit=all still reads everything", needsSqlite, async () => {
+  const db = makeDb();
+  const add = db.raw.prepare("INSERT INTO notifications VALUES (?, 'SYSTEM', 't', '', 'INFO', 1, NULL, '2024-01-01T00:00:00Z', 'hookka', 'me')");
+  for (let i = 0; i < 500; i++) add.run(`bulk${i}`);
+  const ask = mount(db, "me");
+  const unpaged = await (await ask("/api/notifications")).json();
+  assert.equal(unpaged.length, 500);
+  assert.equal(unpaged[0].id, "n59");
+  assert.equal((await (await ask("/api/notifications?limit=abc")).json()).length, 500);
+  assert.equal((await (await ask("/api/notifications?limit=all")).json()).length, 561);
+});
+
 test("the hub cache runs out before the screen's next minute read", needsSqlite, async () => {
   const real = globalThis.fetch;
   let asks = 0;

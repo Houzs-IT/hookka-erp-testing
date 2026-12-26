@@ -12,6 +12,7 @@
 // No recipient, subject or file name leaves the system (they name customers).
 // ---------------------------------------------------------------------------
 import type { HealthInputs, HealthTone } from "../../lib/health-status";
+import { ensureAuditDlq, MAX_ATTEMPTS } from "./audit-replay";
 
 export type HubStatus = "ok" | "warning" | "critical" | "off";
 
@@ -54,7 +55,9 @@ export interface EndpointRow {
 export interface HubSignals {
   db: HubHealthReport["db"];
   emails: { waiting: number; oldestMinutes: number; failed24h: number; failedTotal: number } | null;
-  history: { unsaved: number; oldestMinutes: number } | null;
+  /** `givenUp` of the `unsaved` are no longer retried by the replay job. */
+  history: { unsaved: number; oldestMinutes: number; givenUp: number } | null;
+  dbSizeBytes: number | null;
   scans: { waiting: number; oldestMinutes: number; failed24h: number } | null;
   banner: BannerMeasure | null;
   /** null = not available (no live metrics), so the check is left out. */
@@ -73,6 +76,9 @@ const EMAIL_STUCK_MIN = 60;
 const SCAN_LATE_MIN = 60;
 // Same figure that turns the System Health banner red on its own (health-status.ts).
 const SLOW_MS = 2000;
+const GB = 1024 ** 3;
+// Three quarters of the 8 GB disk that comes with the Supabase Pro plan; past 8 GB the extra is billed.
+const DB_SIZE_WARN_BYTES = 6 * GB;
 
 const cut = (s: string, max: number) => (s.length > max ? s.slice(0, max) : s);
 
@@ -148,6 +154,13 @@ function emailCheck(e: HubSignals["emails"]): HubCheck {
 function historyCheck(h: HubSignals["history"]): HubCheck {
   if (!h) return unread("history", "Change history");
   const base = { key: "history", label: "Change history", value: `${h.unsaved} not saved` };
+  if (h.givenUp > 0) {
+    return {
+      ...base,
+      status: "warning",
+      summary: `${h.givenUp} history record(s) could not be written after ${MAX_ATTEMPTS} tries and are no longer retried; the oldest is ${age(h.oldestMinutes)} old. IT must check them by hand.`,
+    };
+  }
   return h.unsaved > 0
     ? {
         ...base,
@@ -155,6 +168,19 @@ function historyCheck(h: HubSignals["history"]): HubCheck {
         summary: `${h.unsaved} history record(s) are not written yet, the oldest ${age(h.oldestMinutes)} old. If this does not drop, IT should check the audit replay job.`,
       }
     : { ...base, status: "ok", summary: "All history records are saved." };
+}
+
+function sizeCheck(bytes: number | null): HubCheck {
+  if (bytes === null) return unread("db_size", "Database size");
+  const gb = `${(bytes / GB).toFixed(2)} GB`;
+  const base = { key: "db_size", label: "Database size", value: gb };
+  return bytes >= DB_SIZE_WARN_BYTES
+    ? {
+        ...base,
+        status: "warning",
+        summary: `The database holds ${gb}; the plan includes 8 GB of disk. IT: find the biggest tables and decide what to archive or pay for.`,
+      }
+    : { ...base, status: "ok", summary: `The database holds ${gb} of the 8 GB of disk in the plan.` };
 }
 
 function scanCheck(s: HubSignals["scans"]): HubCheck {
@@ -239,6 +265,7 @@ function endpointCheck(rows: EndpointRow[] | null): HubCheck | null {
 export function buildHealthReport(s: HubSignals, nowIso: string): HubHealthReport {
   const checks = [
     databaseCheck(s.db),
+    sizeCheck(s.dbSizeBytes),
     emailCheck(s.emails),
     historyCheck(s.history),
     scanCheck(s.scans),
@@ -258,6 +285,8 @@ export function buildHealthReport(s: HubSignals, nowIso: string): HubHealthRepor
     emails_failed_24h: s.emails?.failed24h ?? null,
     emails_failed_total: s.emails?.failedTotal ?? null,
     history_not_saved: s.history?.unsaved ?? null,
+    history_given_up: s.history?.givenUp ?? null,
+    db_size_gb: s.dbSizeBytes === null ? null : Math.round((s.dbSizeBytes / GB) * 100) / 100,
     scans_waiting: s.scans?.waiting ?? null,
     scans_failed_24h: s.scans?.failed24h ?? null,
   };
@@ -344,7 +373,7 @@ export async function collectSignals(deps: HealthHubDeps): Promise<HubSignals> {
     attempt("speed and errors", deps.measureBanner),
     attempt("endpoints", deps.measureEndpoints),
   ]);
-  const signals: HubSignals = { db: dbState, emails: null, history: null, scans: null, banner, endpoints, problems: [] };
+  const signals: HubSignals = { db: dbState, emails: null, history: null, scans: null, dbSizeBytes: null, banner, endpoints, problems: [] };
   if (!alive) {
     signals.problems.push({ at: nowIso, what: "The database did not answer the health check" });
     return signals;
@@ -371,10 +400,21 @@ export async function collectSignals(deps: HealthHubDeps): Promise<HubSignals> {
   });
 
   signals.history = await attempt("history", async () => {
+    await ensureAuditDlq(db);
     const r = await db
-      .prepare("SELECT COUNT(*) AS n, MIN(attempted_at) AS oldest FROM audit_dlq WHERE replayed_at IS NULL")
-      .first<{ n: number | string; oldest: unknown }>();
-    return { unsaved: num(r?.n), oldestMinutes: minutesSince(r?.oldest, now) };
+      .prepare(
+        "SELECT COUNT(*) AS n, MIN(attempted_at) AS oldest, SUM(CASE WHEN attempts >= ? THEN 1 ELSE 0 END) AS parked FROM audit_dlq WHERE replayed_at IS NULL",
+      )
+      .bind(MAX_ATTEMPTS)
+      .first<{ n: number | string; oldest: unknown; parked: number | string | null }>();
+    return { unsaved: num(r?.n), oldestMinutes: minutesSince(r?.oldest, now), givenUp: num(r?.parked) };
+  });
+
+  signals.dbSizeBytes = await attempt("database size", async () => {
+    const r = await db.prepare("SELECT pg_database_size(current_database()) AS bytes").first<{ bytes: number | string }>();
+    const bytes = Number(r?.bytes);
+    if (!(bytes > 0)) throw new Error("no size returned");
+    return bytes;
   });
 
   signals.scans = await attempt("scans", async () => {
@@ -406,6 +446,20 @@ export async function collectSignals(deps: HealthHubDeps): Promise<HubSignals> {
       error: scrubError(x.error),
     }));
   });
+  const historyProblems = await attempt("given-up history", async () => {
+    const r = await db
+      .prepare(
+        "SELECT attempted_at AS at, error_kind AS kind, error_message AS error FROM audit_dlq WHERE replayed_at IS NULL AND attempts >= ? ORDER BY attempted_at DESC LIMIT 5",
+      )
+      .bind(MAX_ATTEMPTS)
+      .all<{ at: unknown; kind: unknown; error: unknown }>();
+    return (r.results ?? []).map((x) => ({
+      at: iso(x.at),
+      what: "A change history record could not be written",
+      where: String(x.kind ?? ""),
+      error: scrubError(x.error),
+    }));
+  });
   const scanProblems = await attempt("failed scans", async () => {
     const r = await db
       .prepare(
@@ -420,7 +474,7 @@ export async function collectSignals(deps: HealthHubDeps): Promise<HubSignals> {
       error: scrubError(x.error),
     }));
   });
-  signals.problems = [...(emailProblems ?? []), ...(scanProblems ?? [])].sort((a, b) => b.at.localeCompare(a.at));
+  signals.problems = [...(emailProblems ?? []), ...(historyProblems ?? []), ...(scanProblems ?? [])].sort((a, b) => b.at.localeCompare(a.at));
   return signals;
 }
 
