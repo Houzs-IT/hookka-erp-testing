@@ -44,6 +44,8 @@ const GUARDS = [
   /hasAnyRead\s*\(/,
   /resolveWorkerToken\s*\(/,
   /\bsameKey\s*\(/, // server-to-server key (connect-login.ts)
+  /\breportSnapshot\s*\(/,
+  /\bsendOriginal\s*\(/,
   // requirePermission(read), or a role whose dashboard tab map reads it (rbac.ts)
   /requireReadOrDashboardTab\s*\(/,
   /requireFinance\w*\s*\(/,
@@ -83,6 +85,28 @@ try {
 // "METHOD file path": why. A new route is not added here without that reason;
 // an entry whose route is gone or has since gained a check is reported as stale.
 const OPEN_ON_PURPOSE = {
+  "GET meetings.ts /bootstrap": "meetings are for every signed-in person; the hub is told who is asking and limits each to their own",
+  "GET meetings.ts /calendar": "meetings are for every signed-in person; the hub is told who is asking and limits each to their own",
+  "GET meetings.ts /mine": "meetings are for every signed-in person; the hub is told who is asking and limits each to their own",
+  "GET meetings.ts /unread-count": "meetings are for every signed-in person; the hub is told who is asking and limits each to their own",
+  "GET meetings.ts /meetings/:id": "meetings are for every signed-in person; the hub is told who is asking and limits each to their own",
+  "GET meetings.ts /meetings/:id/files/:fid": "meetings are for every signed-in person; the hub is told who is asking and limits each to their own",
+  "POST meetings.ts /notifications/read": "meetings are for every signed-in person; the hub is told who is asking and limits each to their own",
+  "POST meetings.ts /meet-link": "meetings are for every signed-in person; the hub is told who is asking and limits each to their own",
+  "POST meetings.ts /meetings": "meetings are for every signed-in person; the hub is told who is asking and limits each to their own",
+  "PATCH meetings.ts /meetings/:id": "meetings are for every signed-in person; the hub is told who is asking and limits each to their own",
+  "POST meetings.ts /meetings/:id/:act{cancel|start|end}": "meetings are for every signed-in person; the hub is told who is asking and limits each to their own",
+  "POST meetings.ts /meetings/:id/files": "meetings are for every signed-in person; the hub is told who is asking and limits each to their own",
+  "GET meetings.ts /links": "meetings are for every signed-in person; the hub is told who is asking and limits each to their own",
+  "POST meetings.ts /links": "meetings are for every signed-in person; the hub is told who is asking and limits each to their own",
+  "PATCH meetings.ts /links/:id": "meetings are for every signed-in person; the hub is told who is asking and limits each to their own",
+  "POST meetings.ts /rooms": "refused in the handler without Manage meeting rooms",
+  "PATCH meetings.ts /rooms/:id": "refused in the handler without Manage meeting rooms",
+  "GET meetings.ts /log": "refused in the handler without Manage meeting rooms",
+  "POST mcp-admin.ts /me/approvals/:id/approve": "only the person's own waiting change, never an AI app; their rights are checked when it runs",
+  "POST mcp-admin.ts /me/approvals/:id/continue": "only the person's own approved change, never an AI app; their rights are checked when it runs",
+  "POST mcp.ts /": "needs the AI app's own access token; each tool runs with that person's rights",
+  "POST assistant.ts /actions/:id/:decision": "only the card's own person, once; the tool checks their right again",
   "POST assistant.ts /chat": "every signed-in person may chat; each tool checks its own right, data tools are owner-only",
   "GET datagrid-layouts.ts /": "column layouts only: the company default, print, shared ones and the caller's own",
   "POST datagrid-layouts.ts /shared": "anyone may share a named column layout under their own name",
@@ -126,6 +150,10 @@ const isGuarded = (body, helpers) =>
 
 // Functions that themselves check something, so a handler that calls one is
 // guarded: from lib, and (per file) from the route file itself.
+// Only a function named as a gate counts: one that merely looks something up
+// about rights inside a larger job does not guard the route that calls it.
+const GATE_NAME = /^(require|has|can|assert|check|deny|guard|gate|may|authori[sz]e|allow|verify|is[A-Z])|(Gate|Guard|Denied|Access)$/;
+
 function guardHelpers(sources, known = new Set()) {
   const fns = [];
   for (const src of sources) {
@@ -138,7 +166,7 @@ function guardHelpers(sources, known = new Set()) {
   for (let added = true; added; ) {
     added = false;
     for (const [name, body] of fns) {
-      if (!helpers.has(name) && isGuarded(body, helpers)) { helpers.add(name); added = true; }
+      if (GATE_NAME.test(name) && !helpers.has(name) && isGuarded(body, helpers)) { helpers.add(name); added = true; }
     }
   }
   return helpers;

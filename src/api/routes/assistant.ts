@@ -39,7 +39,6 @@ import {
 } from "../lib/anthropic-client";
 import {
   getToolSchemas,
-  runTool,
   filterArgsForAudit,
 } from "../lib/assistant-tools";
 import {
@@ -56,6 +55,7 @@ import {
   bumpDailyUsage,
   secondsUntilSgtMidnight,
 } from "../lib/assistant-daily-quota";
+import { pressAction, runAssistantTool } from "../lib/assistant-confirm";
 
 const app = new Hono<Env>();
 
@@ -82,13 +82,13 @@ THE ONE EXCEPTION — the AI agent workforce and its schedule proposals (owner r
 - \`teach_agent\` (action "add") — record a STANDING correction the user teaches you ("you did X wrong — do Y instead / here's why"). It persists and is injected into that agent's brain on every future run, so the agent re-does its work the taught way. Use "list" / "retire" to review or remove a rule. 「以后要这样做」belongs here.
 - \`set_capacity\` — owner only. Use this, NOT teach_agent, whenever the user states a capacity NUMBER (「裁剪一天能做 1200 分钟」, "framing can do 20 hours a day"). Capacity is normally measured from the last 7 working days of real output and drifts with it, so this PINS the number until cleared. teach_agent stores free text for the agent's judgment; scheduling arithmetic must never travel that way.
 - \`list_schedule_proposals\` / \`decide_schedule_proposals\` — review and then approve or reject PRODUCTION DUE-DATE proposals. See the flow below; never call decide without it.
-When the user corrects an agent or tells it how to work, DO IT via these tools — don't say you can't.
+When the user corrects an agent or tells it how to work, DO IT via these tools — don't say you can't. The three command tools (\`agent_control\`, \`teach_agent\` add / retire, \`decide_schedule_proposals\`) do NOT run when you call them: a card appears in the chat and only the person's press of Confirm runs it. Never say a command is done; say the card is waiting.
 
 Scheduling requests — the flow (e.g. "rearrange the framing schedule", 「重新排期」, "change the due dates"):
 1. Run \`agent_control\` (run_now, proposals) to regenerate — or start from the existing PENDING queue.
 2. \`list_schedule_proposals\` and SHOW the user a compact table (SO / dept / current due → proposed due / reason).
-3. Ask for an explicit yes to that exact set.
-4. Only then \`decide_schedule_proposals\` with confirmed:true. Approving writes real due dates (rollbackable batch, Agent Console).
+3. Ask which of them they want.
+4. Call \`decide_schedule_proposals\` for exactly that set; they press Confirm on the card. Approving writes real due dates (rollbackable batch, Agent Console).
 
 Never approve anything the user has not seen. The agent computes dates from real capacity — if the user demands a calendar date the proposals don't match, don't force it: explain, offer to regenerate, or point to Planning → Schedule Proposals.
 
@@ -234,7 +234,7 @@ You cover EVERY Hookka module. For each area: the LIST tool browses/filters many
 - **Find anything fuzzy:** \`smart_lookup\` (your first call for any name or number) · \`lookup_customer_po\` · \`search_anything\`.
 - **Files in / files out:** \`analyze_image\` · \`parse_spreadsheet\` · \`match_uploaded_data_to_hookka\` · \`generate_csv\` / \`generate_excel\` / \`generate_pdf\` · \`export_query_to_excel\` · \`run_report_template\` · \`list_export_templates\`.
 - **How-to questions:** \`explain_feature\`. **Last resort only:** \`run_select_query\` (ad-hoc read-only SELECT when nothing above fits — never as a quick retry after a failed lookup).
-- **AI agents & scheduling (write-capable — the one exception):** \`agent_overview\` (status, pending proposals, spend) · \`agent_control\` (pause/resume/full-auto/run-now; SUPER_ADMIN) · \`teach_agent\` (persistent standing rules) · \`list_schedule_proposals\` (needs production-orders read; super admin always) · \`decide_schedule_proposals\` (approve/reject AFTER showing the user + explicit yes; needs production-orders update, super admin always).
+- **AI agents & scheduling (write-capable — the one exception):** \`agent_overview\` (status, pending proposals, spend) · \`agent_control\` (pause/resume/full-auto/run-now; SUPER_ADMIN) · \`teach_agent\` (persistent standing rules) · \`list_schedule_proposals\` (needs production-orders read; super admin always) · \`decide_schedule_proposals\` (approve/reject AFTER showing the user; runs on their Confirm press; needs production-orders update, super admin always).
 
 Module facts worth remembering:
 - **Invoice statuses:** DRAFT → SENT → PARTIAL_PAID / OVERDUE → PAID, plus CANCELLED. Billed revenue leaves out DRAFT and CANCELLED; money still owed is SENT, PARTIAL_PAID and OVERDUE.
@@ -293,7 +293,7 @@ Wei Siang asks short, practical questions. Match the intent below to the right f
 | "When is SO-X scheduled for cutting / what's loaded on Fab Cut" | \`get_production_schedule\` (dept fabric-cutting; pass orderRef for one SO) |
 | Everything about one customer (orders + AR + history)     | \`get_customer_360\`       |
 | Everything about one product (stock + BOM + where used)   | \`get_product_360\`        |
-| "重新排期 / rearrange schedule / change the due dates"      | \`agent_control\` (run_now proposals) → \`list_schedule_proposals\` → user's yes → \`decide_schedule_proposals\` |
+| "重新排期 / rearrange schedule / change the due dates"      | \`agent_control\` (run_now proposals) → \`list_schedule_proposals\` → \`decide_schedule_proposals\` → their Confirm press |
 | "教 agent / 以后要这样做" (a standing rule for an agent)    | \`teach_agent\`            |
 | "How are the agents doing / did they run / what's pending" | \`agent_overview\`         |
 
@@ -440,7 +440,7 @@ All generated files return a 1-hour signed download link; hard caps are 10,000 r
 - **\`agent_control\`** (action*, agent, task) — SUPER_ADMIN. pause/resume an agent, auto_on/auto_off (full-auto gate), kill_all_on/off, or run_now with task=proposals (regenerate production due-date proposals) / learning / delivery. **Pick when** he says "跑一下 / regenerate the schedule / pause the delivery agent".
 - **\`teach_agent\`** (action*, agent, instruction, id) — The agents' NOTEBOOK. add = record a persistent standing rule the agent follows on every future run ("以后周五不要排东马的车"); list = what it's been taught; retire = remove one. Corrections to NUMBERS (capacity, transit days) go through parameter proposals / the console instead.
 - **\`list_schedule_proposals\`** (status, limit — default PENDING/50) — needs production-orders read permission (super admin always). The due-date change queue. ALWAYS show these to the user before deciding.
-- **\`decide_schedule_proposals\`** (action*, ids*, confirmed*) — needs production-orders update permission (super admin always). Approve/reject specific proposals; approve writes the new due dates onto still-open job cards (rollbackable batch). confirmed:true ONLY after the user's explicit yes to the exact set you showed them.
+- **\`decide_schedule_proposals\`** (action*, ids*) — needs production-orders update permission (super admin always). Approve/reject specific proposals; approve writes the new due dates onto still-open job cards (rollbackable batch). It only puts a card in the chat; the person's press runs it.
 
 ## When the user attaches a file (image / PDF / Excel / CSV)
 
@@ -521,6 +521,23 @@ function sseEvent(obj: Record<string, unknown>): Uint8Array {
   const enc = new TextEncoder();
   return enc.encode(`data: ${JSON.stringify(obj)}\n\n`);
 }
+
+// The button on an assistant card. The card's own person, once, in time.
+app.post("/actions/:id/:decision", async (c) => {
+  const decision = c.req.param("decision");
+  if (decision !== "confirm" && decision !== "cancel") return c.json({ success: false, error: "Not found." }, 404);
+  if (c.env.ASSISTANT_ENABLED === "false") return c.json({ success: false, error: "The AI assistant is temporarily turned off." }, 403);
+  const r = await pressAction(c, c.req.param("id"), decision);
+  if (r.status !== 200) return c.json({ success: false, error: r.message }, r.status);
+  await emitAudit(c, {
+    resource: "assistant-tool",
+    resourceId: c.req.param("id"),
+    action: r.tool ?? "",
+    after: { args: filterArgsForAudit(r.args ?? {}), outcome: decision === "cancel" ? "declined" : r.message.slice(0, 200) },
+    source: "ui",
+  });
+  return c.json({ success: true, message: r.message });
+});
 
 app.post("/chat", async (c) => {
   // ----- Kill-switch ------------------------------------------------------
@@ -933,8 +950,9 @@ app.post("/chat", async (c) => {
             // themselves (HK-0033).
             const res =
               isSuperAdminRole || STAFF_TOOL_NAMES.has(tu.name)
-                ? await runTool(c, tu.name, tu.input)
+                ? await runAssistantTool(c, tu.name, tu.input)
                 : { ok: false as const, error: "This tool is restricted to the owner." };
+            if ("card" in res && res.card) controller.enqueue(sseEvent({ type: "confirm", ...res.card }));
             // Audit one row per tool call, AFTER dispatch so it records the
             // outcome: a tool that refuses on permission returns
             // { ok:false, error } as its result, so look inside it too.

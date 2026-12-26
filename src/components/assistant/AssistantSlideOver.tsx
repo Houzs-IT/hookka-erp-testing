@@ -81,11 +81,14 @@ type DownloadCard = {
   expiresInSeconds: number;
 };
 
+type ConfirmCard = { id: string; title: string; lines: string[] };
+
 type MessageBlock =
   | { type: "text"; text: string }
   | { type: "tool"; tool: ToolChip }
   | { type: "attachment"; attachment: AttachmentChip }
-  | { type: "download"; download: DownloadCard };
+  | { type: "download"; download: DownloadCard }
+  | { type: "confirm"; card: ConfirmCard };
 
 type ChatMessage = {
   id: string;
@@ -301,6 +304,49 @@ function formatBytes(n: number): string {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+// A command waiting for the person's press. The server holds what will run; the
+// buttons only say yes or no to it.
+function ConfirmCardView({ card }: { card: ConfirmCard }) {
+  const [busy, setBusy] = useState(false);
+  const [answer, setAnswer] = useState<string | null>(null);
+
+  const press = async (decision: "confirm" | "cancel") => {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/assistant/actions/${encodeURIComponent(card.id)}/${decision}`, { method: "POST" });
+      const body = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
+      setAnswer(body.message ?? body.error ?? "That did not work. Please try again.");
+    } catch {
+      setAnswer("That did not work. Check your connection, then ask the assistant again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="my-2 rounded-md border border-[#6B5C32] bg-white p-2 text-[12px] text-[#1F1D1B]">
+      <div className="font-semibold">{card.title}</div>
+      <ul className="my-1 max-h-48 overflow-y-auto">
+        {card.lines.map((line, i) => (
+          <li key={i} className="whitespace-pre-wrap break-words">{line}</li>
+        ))}
+      </ul>
+      {answer ? (
+        <div role="status" className="text-[#6B5C32]">{answer}</div>
+      ) : (
+        <div className="flex gap-2">
+          <button type="button" disabled={busy} onClick={() => void press("confirm")} className="rounded bg-[#6B5C32] px-3 py-1.5 text-white disabled:opacity-50">
+            Confirm
+          </button>
+          <button type="button" disabled={busy} onClick={() => void press("cancel")} className="rounded border border-[#6B5C32] px-3 py-1.5 disabled:opacity-50">
+            Don't do it
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function DownloadCardView({ card }: { card: DownloadCard }) {
   const label = fileTypeLabel(card.filename, card.contentType);
   const icon = fileIcon(label);
@@ -401,6 +447,9 @@ function MessageBubble({ message }: { message: ChatMessage }) {
           }
           if (b.type === "download") {
             return <DownloadCardView key={idx} card={b.download} />;
+          }
+          if (b.type === "confirm") {
+            return <ConfirmCardView key={b.card.id} card={b.card} />;
           }
           return (
             <div key={idx} className="whitespace-pre-wrap break-words">
@@ -927,6 +976,19 @@ export function AssistantSlideOver({ open, onClose }: AssistantSlideOverProps) {
                 { type: "download" as const, download: card },
               ];
               next[next.length - 1] = { ...last, blocks };
+              return next;
+            });
+          } else if (evt.type === "confirm" && typeof evt.id === "string") {
+            const card: ConfirmCard = {
+              id: evt.id,
+              title: String(evt.title ?? ""),
+              lines: Array.isArray(evt.lines) ? evt.lines.map(String) : [],
+            };
+            setMessages((prev) => {
+              const next = [...prev];
+              const last = next[next.length - 1];
+              if (!last || last.role !== "assistant") return prev;
+              next[next.length - 1] = { ...last, blocks: [...last.blocks, { type: "confirm" as const, card }] };
               return next;
             });
           } else if (evt.type === "error" && typeof evt.message === "string") {
