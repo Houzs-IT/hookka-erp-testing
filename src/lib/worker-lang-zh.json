@@ -408,5 +408,6 @@
   "tasks.retry": "重试",
   "load.missing": "部分资料无法加载。您看到的内容可能不完整。",
   "load.retry": "重试",
+  "load.slow": "网络慢，还在试。",
   "tasks.oldest": "最久"
 }

@@ -408,5 +408,6 @@
   "tasks.retry": "Cuba lagi",
   "load.missing": "Sebahagian maklumat tidak dapat dimuatkan. Apa yang anda lihat mungkin tidak lengkap.",
   "load.retry": "Cuba lagi",
+  "load.slow": "Talian perlahan — masih mencuba.",
   "tasks.oldest": "Tertua"
 }

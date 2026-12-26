@@ -56,6 +56,43 @@ function whenIdle(cb: () => void): void {
 
 let started = false;
 
+/**
+ * Worker-shell preload — owner 2026-12-26, after the morning stuck-board
+ * (37 stalls on /worker/scan, 15s+ each, all floor phones).
+ *
+ * Sticker QRs deep-link STRAIGHT into /worker/scan, so the home page's idle
+ * prefetch above never ran for exactly the opens that hurt. And unlike the
+ * office list, these chunks must load on a weak link — the moment the shell
+ * is open is the best connection the phone will get, so there is no
+ * linkTooWeak() gate here and no waiting for idle: one small chunk at a
+ * time, scan first, starting immediately.
+ */
+export function prefetchWorkerShell(): void {
+  if (typeof window === "undefined") return;
+  const chunks: Array<() => Promise<unknown>> = [
+    () => import("@/pages/worker/scan"),
+    () => import("@/pages/worker/index"),
+    () => import("@/pages/worker/pay"),
+    () => import("@/pages/worker/history"),
+    () => import("@/pages/worker/login"),
+    () => import("@/pages/worker/tasks"),
+    () => import("@/pages/worker/me"),
+    () => import("@/pages/worker/qc"),
+    () => import("@/pages/worker/issue"),
+    () => import("@/pages/worker/team"),
+  ];
+  let i = 0;
+  const step = (): void => {
+    if (i >= chunks.length) return;
+    void chunks[i++]()
+      .catch(() => {
+        /* a stale/removed chunk must never surface to the user */
+      })
+      .then(() => step());
+  };
+  step();
+}
+
 /** The worker home warms the Scan screen, so it is there before the first tap. */
 export function prefetchWorkerScanWhenIdle(): void {
   if (typeof window === "undefined" || linkTooWeak()) return;

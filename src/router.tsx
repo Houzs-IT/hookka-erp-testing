@@ -65,6 +65,13 @@ const WorkerPay = lazy(() => import('./pages/worker/pay'))
 const WorkerMe = lazy(() => import('./pages/worker/me'))
 const WorkerTeam = lazy(() => import('./pages/worker/team'))
 
+// Floor phones open /worker/* from a sticker QR with no home visit first:
+// grab every worker chunk NOW, while this page's connection is warm
+// (prefetch-routes.ts, owner 2026-12-26 stuck-board).
+if (typeof window !== 'undefined' && window.location.pathname.startsWith('/worker')) {
+  void import('./lib/prefetch-routes').then((m) => m.prefetchWorkerShell()).catch(() => {})
+}
+
 // ── Loading fallback ──────────────────────────────────────────────────────
 // Layout-shaped skeleton shown while a lazy route chunk downloads — matches
 // the loading UX used by the dashboard route table. The visually-hidden
