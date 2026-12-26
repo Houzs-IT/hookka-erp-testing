@@ -59,8 +59,9 @@ test("a sales order is made, confirmed, found by every filter and counted", asyn
   assert.equal(one("SELECT company_so_id AS n FROM sales_orders").n, `SO-${ym}-001`);
   ok(await call("POST", `/api/sales-orders/${id}/confirm`, {}));
   ok(await call("GET", `/api/sales-orders/${id}`));
-  const filters = ["", "&status=CONFIRMED", "&status=CONFIRMED,IN_PRODUCTION", "&search=shop", "&customerId=c1", "&company=HOOKKA", "&category=ACCESSORY", `&from=${today}&to=${today}`, "&deliveryFrom=2030-01-01&deliveryTo=2030-03-01",
-    "&overdue=1", "&sort=companySOId&dir=asc", "&sort=customerName&dir=desc", "&sort=totalSen", "&sort=customerDeliveryDate"];
+  const filters = ["", "&status=CONFIRMED", "&status=CONFIRMED,IN_PRODUCTION", "&search=shop", "&customerId=c1", "&company=HOOKKA", "&category=ACCESSORY", `&from=${today}&to=${today}`, "&ddFrom=2030-01-01&ddTo=2030-03-01",
+    "&statusIs=CONFIRMED,IN_PRODUCTION", "&scope=open", "&tab=CONFIRMED", "&minSen=1&maxSen=99999999", "&expFrom=2020-01-01&expTo=2099-01-01", `&filter=late-to-customer&period=${today.slice(0, 7)}`,
+    "&sort=expectedDD:asc", "&sort=orderDate:desc", "&sort=customer:asc", "&sort=amount:desc"];
   for (const f of filters) {
     ok(await call("GET", `/api/sales-orders?page=1&limit=20${f}`));
     ok(await call("GET", `/api/sales-orders/stats?x=1${f}`));
@@ -131,8 +132,8 @@ test("the driver ticks one of two lines as returned: a return is made and only t
   ok(await call("POST", `/api/sales-orders/${id}/confirm`, {}));
   db.raw.prepare("UPDATE production_orders SET status = 'COMPLETED', stocked_in = 1 WHERE sales_order_id = ?").run(id);
   db.raw.prepare("UPDATE sales_orders SET status = 'READY_TO_SHIP' WHERE id = ?").run(id);
-  const pos = db.raw.prepare("SELECT id, quantity FROM production_orders WHERE sales_order_id = ? ORDER BY quantity").all(id);
-  assert.deepEqual(pos.map((p) => p.quantity), [1, 2]);
+  const pos = db.raw.prepare("SELECT id, quantity FROM production_orders WHERE sales_order_id = ? ORDER BY line_no DESC, po_no").all(id);
+  assert.deepEqual(pos.map((p) => p.quantity), [1, 1, 1], "one production order a piece, the second line first");
   const made = ok(await call("POST", "/api/delivery-orders", { productionOrderIds: pos.map((p) => p.id), deliveryDate: today, driverName: "Driver" }));
   ok(await call("PUT", `/api/delivery-orders/${made.id}`, { status: "LOADED" }));
   const { token } = ok(await call("GET", `/api/delivery-orders/${made.id}/qr-token`));
