@@ -63,6 +63,9 @@ type RumEvent =
       route: string;
       value: number; // ms elapsed since route change
       ts: number;
+      /** Floor phones have no dashboard user: the worker's cached name fills
+       *  the stuck row's actor column (display only, never auth). */
+      who?: string;
     };
 
 const queue: RumEvent[] = [];
@@ -220,9 +223,25 @@ function armStuckTimer(): void {
       route: stuckRoute,
       value: Math.round(performance.now() - stuckStartMs),
       ts: Date.now(),
+      who: workerWho(),
     });
     stuckTimer = null;
   }, STUCK_TIMEOUT_MS);
+}
+
+// Floor phones carry no dashboard session, so their stuck rows landed with a
+// blank user and the board could not say WHOSE phone suffers. The worker's own
+// cached name (WorkerLayout's hookka.worker.me, set at worker login) fills the
+// actor column — telemetry display only, never auth.
+function workerWho(): string | undefined {
+  try {
+    const raw = localStorage.getItem("hookka.worker.me");
+    if (!raw) return undefined;
+    const name = (JSON.parse(raw) as { name?: string }).name;
+    return name ? `worker:${name}`.slice(0, 60) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function currentRoute(): string {
