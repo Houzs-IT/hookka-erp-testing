@@ -184,9 +184,12 @@ const app = new Hono<Env>();
 // 308 keeps the method for any stale phone still POSTing here. Preview
 // deployments (staging.…pages.dev etc.) are subdomains and do not match.
 app.use("*", async (c, next) => {
-  const host = new URL(c.req.url).hostname;
-  if (host === "hookka-erp-testing.pages.dev") {
-    const u = new URL(c.req.url);
+  const u = new URL(c.req.url);
+  // Pages and assets only: the cron jobs (warm-lists / warm-daily) and other
+  // service callers POST /api/* on the bare domain, and a 308 would silently
+  // kill them (curl does not follow by default). Browsers are the ones split
+  // across hosts; APIs are host-agnostic.
+  if (u.hostname === "hookka-erp-testing.pages.dev" && !u.pathname.startsWith("/api/")) {
     u.hostname = "erp.hookka.com";
     return c.redirect(u.toString(), 308);
   }

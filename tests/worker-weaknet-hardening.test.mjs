@@ -54,7 +54,8 @@ test("home, pay and history show the watchdog instead of a bare loading line", (
 
 test("the bare pages.dev host folds onto the custom domain (stickers resolve on one host)", () => {
   const w = readFileSync(new URL("../src/api/worker.ts", import.meta.url), "utf8");
-  assert.ok(w.includes('host === "hookka-erp-testing.pages.dev"'), "exact bare-domain match only");
+  assert.ok(w.includes('u.hostname === "hookka-erp-testing.pages.dev"'), "exact bare-domain match only");
+  assert.ok(w.includes('!u.pathname.startsWith("/api/")'), "the fold spares /api/* — crons post to the bare host");
   assert.ok(w.includes('u.hostname = "erp.hookka.com"'), "redirect target is the custom domain");
   assert.match(w, /redirect\(u\.toString\(\), 308\)/);
 });
