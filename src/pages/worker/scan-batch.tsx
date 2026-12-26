@@ -2,6 +2,7 @@
 import { X } from "lucide-react";
 import { workerError } from "@/lib/worker-i18n";
 import type { ScanCall } from "./scan-call";
+import { NotClockedIn } from "./scan-cards";
 import { fill, lineNotice } from "./scan-notices";
 import type { T } from "./scan-types";
 
@@ -17,7 +18,6 @@ export type BatchAnswer = {
   code?: string;
   error?: string;
   blockedBy?: unknown[];
-  okDepts?: string[];
   currentDept?: string;
   cardDept?: string;
 };
@@ -28,6 +28,8 @@ export type BatchItem = ScanCall & {
   label: string;
   /** Product, size and order number. */
   sub?: string;
+  /** Scanned without a punch today. */
+  notIn?: boolean;
   answer?: BatchAnswer;
   queued?: boolean;
 };
@@ -55,6 +57,7 @@ export function BatchCard({
   return (
     <div className="space-y-3 rounded-xl border border-[#D8D2CC] bg-white p-4">
       {tried && <p className="text-lg font-bold leading-relaxed">{fill(t("scan.batchResult"), { ok: items.length - open, no: open })}</p>}
+      {tried && items.some((x) => x.notIn) && <NotClockedIn t={t} />}
       {error && <p className="text-base leading-relaxed text-[#9A3A2D]">{workerError(t, error, t("scan.notSavedTitle"))}</p>}
       <ul className="divide-y divide-[#EFEAE5]">
         {items.map((x) => {

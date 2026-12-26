@@ -1,27 +1,20 @@
 // ---------------------------------------------------------------------------
 // scan-gate.ts — who may complete a job card by scanning it on the worker
-// phone (owner 2026-11-17): "they need to scan department and punch card only
-// able to scan my jobcard to mark as complete; for outsource dont need".
+// phone.
 //
-// A worker (x-worker-token caller) must, TODAY (Malaysia day):
-//   1. have punched in                                 → else PUNCH_IN_FIRST
-//   2. have scanned a department QR                    → else DEPT_SCAN_FIRST
-//   3. be completing a card of the department they last scanned
-//                                                      → else WRONG_DEPT
+// A job card can be scanned at any time, also by somebody who has not punched
+// in today or has already punched out (owner 2026-12-27: 「我要就算没有打卡也是
+// 可以 scan 这个 job card」; after work already since 2026-12-26). The scan says
+// that the piece is done. It opens no hours and changes none.
+//
+// Only while a worker is ON SHIFT (punched in, not yet out) does a scan also
+// say where the hours of the day go, so there the rule of 2026-11-17 stays:
+//   1. a department QR was scanned today               → else DEPT_SCAN_FIRST
+//   2. the card is of the department they last scanned → else WRONG_DEPT
+//
 // Outsource workers (worker flag, OSC… employee number, OUTSOURCE… name — the
-// payroll rule) skip all three. The office scanner (a signed-in dashboard
-// user) is not gated here.
-//
-// After punch-out a worker may still complete cards of the departments they
-// scanned that day (owner 2026-12-26 「放工后scan 不可以？」). The work was done
-// before they left; what comes late is the scan, because a step before theirs
-// was still open. They cannot scan a department any more (that would open new
-// hours), so every department of the day counts, not only the last one. Hours,
-// overtime and the split of the day are not touched by a scan.
-//
-// Before this the server checked none of it; the phone checked only the
-// department, fell back to the punch / home department when no QR was
-// scanned, and let the scan through when its check failed.
+// payroll rule) skip both. The office scanner (a signed-in dashboard user) is
+// not gated here.
 // ---------------------------------------------------------------------------
 import { isOutsourceWorker } from "../../lib/labour-to-date";
 import { deptLabel } from "../../lib/status-labels";
@@ -36,16 +29,12 @@ type Db = {
   };
 };
 
-export type ScanGateCode = "PUNCH_IN_FIRST" | "DEPT_SCAN_FIRST" | "WRONG_DEPT" | "PUNCHED_OUT";
 export type ScanGateFail = {
-  code: ScanGateCode;
+  code: "DEPT_SCAN_FIRST" | "WRONG_DEPT";
   error: string;
-  /** WRONG_DEPT only: where the person is. */
+  /** WRONG_DEPT only: where the person is, and the department of the card. */
   currentDept?: string;
-  /** WRONG_DEPT and PUNCHED_OUT: the department of the card, when it is known. */
   cardDept?: string;
-  /** PUNCHED_OUT only: the departments whose cards this person may still complete today. */
-  okDepts?: string[];
 };
 
 /** What is known about one person's day. */
@@ -58,37 +47,25 @@ export interface ScanDay {
 }
 export interface ScanGateFacts extends ScanDay {
   /** The department of the card being completed; null = the shared Sew /
-   *  Upholstery sticker, whose department follows the person who scans it. */
+   *  Upholstery sticker, whose department follows the person who scans it: any
+   *  department scan of the day will do. */
   cardDept: string | null | undefined;
-  /** The department such a shared sticker would complete for this person. While
-   *  they are punched in any department scan will do; after punch-out it must be
-   *  one of the day, like every other card. */
-  sharedDept?: string | null;
 }
 
 const norm = (s: string | null | undefined) => String(s ?? "").trim().toUpperCase();
 const filled = (s: string | null | undefined) => String(s ?? "").trim() !== "";
 
-/** The departments scanned that day, each once, in the order of the day. */
-const scannedDepts = (day: ScanDay): string[] => [...new Set(day.deptScans.map(norm).filter(Boolean))];
+/** The departments scanned that day, in the order of the day. */
+const scannedDepts = (day: ScanDay): string[] => day.deptScans.map(norm).filter(Boolean);
 
-/** Went home: a day that was opened and closed again. Outsource workers do not punch. */
-const punchedOut = (day: ScanDay): boolean => !day.isOutsource && filled(day.clockIn) && filled(day.clockOut);
+/** At work: punched in and not yet out. Outsource workers do not punch. */
+const onShift = (day: ScanDay): boolean => !day.isOutsource && filled(day.clockIn) && !filled(day.clockOut);
 
 /** The rule, on plain facts (tested on its own). */
 export function decideScanGate(f: ScanGateFacts): ScanGateFail | null {
-  if (f.isOutsource) return null;
-  if (!filled(f.clockIn)) {
-    return { code: "PUNCH_IN_FIRST", error: "Punch in first, then scan your department QR before completing a card." };
-  }
-  if (punchedOut(f)) {
-    const card = norm(f.cardDept) || norm(f.sharedDept);
-    const okDepts = scannedDepts(f);
-    if (okDepts.length > 0 && (!card || okDepts.includes(card))) return null;
-    return { code: "PUNCHED_OUT", error: punchedOutSentence(okDepts), okDepts, ...(card ? { cardDept: card } : {}) };
-  }
+  if (!onShift(f)) return null;
   const card = norm(f.cardDept);
-  const last = f.deptScans.map(norm).filter(Boolean).at(-1);
+  const last = scannedDepts(f).at(-1);
   if (!last) {
     return { code: "DEPT_SCAN_FIRST", error: "Scan your department QR first, then scan the card." };
   }
@@ -104,10 +81,12 @@ export function decideScanGate(f: ScanGateFacts): ScanGateFail | null {
   return null;
 }
 
-const punchedOutSentence = (okDepts: string[]): string =>
-  okDepts.length > 0
-    ? `You have punched out. You can still complete cards of ${okDepts.map(deptLabel).join(", ")}, scanned today. For another department, ask the office.`
-    : "You have punched out, and no department was scanned today. Ask the office to complete this card.";
+/** Worked in this department today: they are there now, or were before they went home. */
+export function workedAtDept(day: ScanDay, dept: string): boolean {
+  if (day.isOutsource || !filled(day.clockIn)) return false;
+  const depts = scannedDepts(day);
+  return onShift(day) ? depts.at(-1) === norm(dept) : depts.includes(norm(dept));
+}
 
 const truthy = (v: unknown) => v === true || v === 1 || v === "1" || v === "t" || v === "true";
 
@@ -141,31 +120,30 @@ export async function checkWorkerScanGate(
   db: Db,
   workerId: string,
   cardDept: string | null | undefined,
-  o: { sharedDept?: string; now?: Date } = {},
 ): Promise<ScanGateFail | null> {
-  return decideScanGate({ ...(await loadScanDay(db, workerId, o.now)), cardDept, sharedDept: o.sharedDept });
+  return decideScanGate({ ...(await loadScanDay(db, workerId)), cardDept });
 }
 
 /** What the phone needs to know before it sends a Complete. */
 export type PhoneScanDay = {
-  /** Set only after punch-out: the departments whose cards may still be completed. */
-  okDepts?: string[];
   /** An outsource worker returns every sticker they were given, piece by piece. */
   outsource?: true;
-  /** What has to happen before any card counts, so the phone says it at once. */
-  first?: "PUNCH_IN_FIRST" | "DEPT_SCAN_FIRST";
+  /** Not on shift: any card may be completed. `notIn` = no punch today, which the phone mentions. */
+  offShift?: "notIn" | "out";
+  /** The departments scanned today: their cards come first when a number has several. */
+  depts?: string[];
+  /** On shift, and no department QR scanned yet: the phone says so at once. */
+  first?: "DEPT_SCAN_FIRST";
 };
 
 /** Best effort: the phone's own check is a courtesy, the server decides again on Complete. */
 export async function phoneScanDay(db: Db, workerId: string, now: Date = new Date()): Promise<PhoneScanDay> {
   try {
     const day = await loadScanDay(db, workerId, now);
-    const stop = decideScanGate({ ...day, cardDept: null })?.code;
-    return {
-      ...(punchedOut(day) ? { okDepts: scannedDepts(day) } : {}),
-      ...(day.isOutsource ? { outsource: true as const } : {}),
-      ...(stop === "PUNCH_IN_FIRST" || stop === "DEPT_SCAN_FIRST" ? { first: stop } : {}),
-    };
+    if (day.isOutsource) return { outsource: true };
+    const depts = [...new Set(scannedDepts(day))];
+    if (!onShift(day)) return { offShift: filled(day.clockIn) ? "out" : "notIn", ...(depts.length > 0 ? { depts } : {}) };
+    return depts.length > 0 ? {} : { first: "DEPT_SCAN_FIRST" };
   } catch (e) {
     console.warn("[scan-gate] could not read the worker's day for the phone:", e);
     return {};
@@ -173,10 +151,10 @@ export async function phoneScanDay(db: Db, workerId: string, now: Date = new Dat
 }
 
 /**
- * Who could complete a card of this department right now, by the rule above:
- * punched in with the last department scan here, or punched out after working
- * here today. Used for the second person of a phone report. Active staff only,
- * no outsource workers: their work is counted through their own scan.
+ * Who worked in this department today: punched in with the last department scan
+ * here, or punched out after working here. Used for the second person of a phone
+ * report. Active staff only, no outsource workers: their work is counted through
+ * their own scan.
  */
 export async function loadWorkersAtDept(db: D1Database, dept: string, now: Date = new Date()): Promise<{ id: string; name: string }[]> {
   const date = todayYmdMalaysia(now);
@@ -208,11 +186,11 @@ export async function loadWorkersAtDept(db: D1Database, dept: string, now: Date 
     const name = String(w.name ?? "");
     const outsource = truthy(w.isOutsource ?? w.is_outsource) || isOutsourceWorker({ empNo: (w.empNo ?? w.emp_no) as string | null, name });
     const p = punchOf.get(id);
-    const no = outsource || decideScanGate({
-      isOutsource: false, clockIn: (p?.clockIn ?? p?.clock_in) as string | null, clockOut: (p?.clockOut ?? p?.clock_out) as string | null,
-      deptScans: scansOf.get(id) ?? [], cardDept: dept,
-    });
-    return no ? [] : [{ id, name }];
+    const day: ScanDay = {
+      isOutsource: outsource, deptScans: scansOf.get(id) ?? [],
+      clockIn: (p?.clockIn ?? p?.clock_in) as string | null, clockOut: (p?.clockOut ?? p?.clock_out) as string | null,
+    };
+    return workedAtDept(day, dept) ? [{ id, name }] : [];
   });
 }
 

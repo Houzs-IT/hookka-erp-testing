@@ -26,7 +26,6 @@ export type Notice = {
 export type Refused = {
   code?: string;
   error?: string;
-  okDepts?: string[];
   currentDept?: string;
   cardDept?: string;
 };
@@ -54,36 +53,17 @@ const wrongDeptNotice = (t: T, current: string, sticker: string): Notice => {
   };
 };
 
-/** Punched out: whose stickers still count today, and that this one does not. */
-const punchedOutNotice = (t: T, okDepts: readonly string[], sticker?: string): Notice => ({
-  tone: "wait",
-  title: t("scan.punchedOutTitle"),
-  lines: okDepts.length === 0
-    ? [t("scan.punchedOutNoDept")]
-    : [
-        fill(t("scan.punchedOutDepts"), { depts: deptNames(okDepts) }),
-        sticker ? fill(t("scan.punchedOutOther"), { sticker: deptLabel(sticker) }) : t("scan.punchedOutOffice"),
-      ],
-});
-
-const firstNotice = (t: T, first: "PUNCH_IN_FIRST" | "DEPT_SCAN_FIRST"): Notice =>
-  first === "PUNCH_IN_FIRST"
-    ? { tone: "wait", title: t("scan.punchInTitle"), lines: [t("scan.deptNeedPunchIn")], button: "home" }
-    : { tone: "wait", title: t("scan.deptFirstTitle"), lines: [t("scan.needDeptScan")], button: "scanDept" };
-
 /**
- * May this worker finish a card of this department now? The server decides again
- * on Complete; this only tells them before they tap. Outsource workers are not
- * asked for a department, and an unknown department is never held back.
+ * May this worker finish a card of this department now? Off shift always (owner
+ * 2026-12-27); on shift the scan also says where the hours go. The server decides
+ * again on Complete, this only tells them before they tap. Outsource workers are
+ * not asked for a department, and an unknown department is never held back.
  */
 export function wrongDept(t: T, day: PhoneDay, cardDept: string): Notice | null {
-  if (day.outsource) return null;
-  if (day.first) return firstNotice(t, day.first);
-  const sticker = code(cardDept);
-  if (!sticker) return null;
-  if (day.okDepts) return day.okDepts.includes(sticker) ? null : punchedOutNotice(t, day.okDepts, sticker);
-  const current = code(day.currentDept);
-  return current && current !== sticker ? wrongDeptNotice(t, current, sticker) : null;
+  if (day.outsource || day.offShift) return null;
+  if (day.first) return refusalNotice(t, { code: day.first });
+  const [current, sticker] = [code(day.currentDept), code(cardDept)];
+  return current && sticker && current !== sticker ? wrongDeptNotice(t, current, sticker) : null;
 }
 
 // ---------- do not work on it ----------
@@ -222,14 +202,16 @@ function lockedNotice(t: T, refusal: SequenceLockRefusal): Notice {
 /** A scan the server refused, in the worker's words. `dept` = the department of the sticker. */
 export function refusalNotice(t: T, a: Refused, dept?: string): Notice {
   switch (a.code) {
-    case "PUNCH_IN_FIRST":
     case "DEPT_SCAN_FIRST":
-      return firstNotice(t, a.code);
+      return say(t, "wait", "scan.deptFirstTitle", "scan.needDeptScan", { button: "scanDept" });
     case "WRONG_DEPT":
       if (a.currentDept && a.cardDept) return wrongDeptNotice(t, a.currentDept, a.cardDept);
       break;
+    // These two answer a department QR only: it counts hours. A job card needs no punch.
+    case "PUNCH_IN_FIRST":
+      return say(t, "wait", "scan.punchInTitle", "scan.deptNeedPunchIn", { button: "home" });
     case "PUNCHED_OUT":
-      return punchedOutNotice(t, a.okDepts ?? [], a.cardDept ?? dept);
+      return say(t, "wait", "scan.punchedOutTitle", "scan.punchedOutDept");
     case "PO_ON_HOLD":
       return onHold(t);
     case "PO_CANCELLED":

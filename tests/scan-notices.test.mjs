@@ -67,20 +67,20 @@ test("a reason nobody knows says who to show it to, with the server's sentence a
   });
 });
 
-test("punched out: the departments of the day are named, this sticker goes to the office", () => {
+test("a department QR without an open day: it counts hours, a job card does not need it", () => {
   assert.equal(
-    text(n.refusalNotice(en, { code: "PUNCHED_OUT", okDepts: ["UPHOLSTERY", "FAB_SEW"], cardDept: "FOAM" })),
-    "You have clocked out\nYou can still scan stickers of Upholstery, Fabric Sewing.\nThis one is for Foam Bonding. Ask the office to complete it.",
+    text(n.refusalNotice(en, { code: "PUNCH_IN_FIRST", error: "PUNCH_IN_FIRST" })),
+    "Clock in first\nA department QR counts only after you clock in. Job card stickers can be scanned without clocking in.",
   );
+  assert.equal(n.refusalNotice(en, { code: "PUNCH_IN_FIRST" }).button, "home");
   assert.equal(
-    text(n.refusalNotice(en, { code: "PUNCHED_OUT", okDepts: [], cardDept: "FOAM" })),
-    "You have clocked out\nNo department QR was scanned today. Ask the office to complete this sticker.",
+    text(n.refusalNotice(en, { code: "PUNCHED_OUT", error: "PUNCHED_OUT" })),
+    "You have clocked out\nNo need to scan a department QR now. Job card stickers can still be scanned.",
   );
-  // A department QR scanned after punch-out: nothing opens, the office helps.
-  assert.match(text(n.refusalNotice(en, { code: "PUNCHED_OUT", okDepts: ["FOAM"] })), /For another department, ask the office\./);
+  assert.equal(n.refusalNotice(en, { code: "PUNCHED_OUT" }).button, undefined, "on to the next sticker");
 });
 
-test("which card may be finished now: at work, after punch-out, outsource, unknown", () => {
+test("which card may be finished now: on shift, off shift, outsource, unknown", () => {
   const day = (more) => readPhoneDay({ currentDept: "UPHOLSTERY", ...more });
   assert.equal(n.wrongDept(en, day(), "upholstery "), null);
   const wrong = n.wrongDept(en, day(), "FOAM");
@@ -89,20 +89,19 @@ test("which card may be finished now: at work, after punch-out, outsource, unkno
     "This sticker is for Foam Bonding\nYou are in Upholstery.\nWorking in Foam Bonding now? Scan the Foam Bonding QR first, then this sticker again.\nNot working there? Leave this piece for Foam Bonding.",
   );
   assert.equal(wrong.button, "scanDept");
-  // Punched out: every department of the day counts, not the last one only.
-  const out = day({ okDepts: ["WEBBING", "UPHOLSTERY"] });
-  assert.equal(n.wrongDept(en, out, "WEBBING"), null);
-  assert.equal(n.wrongDept(en, out, "FOAM").title, en("scan.punchedOutTitle"));
-  assert.equal(n.wrongDept(en, day({ okDepts: [] }), "UPHOLSTERY").title, en("scan.punchedOutTitle"));
-  assert.equal(n.wrongDept(en, day({ outsource: true, okDepts: [] }), "FOAM"), null);
-  // Not punched in, or no department scanned: said before anybody taps Complete.
-  assert.equal(n.wrongDept(en, day({ first: "PUNCH_IN_FIRST" }), "UPHOLSTERY").button, "home");
+  // No punch today, or gone home: every card, whatever was scanned that day.
+  for (const offShift of ["notIn", "out"]) {
+    for (const dept of ["FOAM", "UPHOLSTERY", ""]) assert.equal(n.wrongDept(en, day({ offShift, depts: ["WEBBING"] }), dept), null, `${offShift} ${dept}`);
+  }
+  assert.equal(n.wrongDept(en, day({ outsource: true }), "FOAM"), null);
+  // On shift with no department scanned: said before anybody taps Complete.
   assert.equal(n.wrongDept(en, day({ first: "DEPT_SCAN_FIRST" }), "UPHOLSTERY").button, "scanDept");
+  assert.equal(n.wrongDept(en, day({ first: "DEPT_SCAN_FIRST" }), "").title, en("scan.deptFirstTitle"));
   // Nothing known is never a reason to stop somebody.
   assert.equal(n.wrongDept(en, readPhoneDay(null), "FOAM"), null);
   assert.equal(n.wrongDept(en, readPhoneDay({ currentDept: "" }), "FOAM"), null);
   assert.equal(n.wrongDept(en, day(), ""), null);
-  assert.deepEqual(readPhoneDay({ currentDept: 5, okDepts: "x", sharedDept: 1, outsource: "yes", first: "LATER" }), {});
+  assert.deepEqual(readPhoneDay({ currentDept: 5, depts: "x", offShift: true, sharedDept: 1, outsource: "yes", first: "PUNCH_IN_FIRST" }), {});
   assert.equal(readPhoneDay({ sharedDept: "FAB_SEW" }).sharedDept, "FAB_SEW");
 });
 
@@ -185,7 +184,7 @@ test("a sentence that names a button uses the button's own word", () => {
   const names = {
     "scan.batchSingleOnly": ["scan.oneByOne"],
     "scan.cameraDenied": ["scan.tryAgain"],
-    "scan.deptNeedPunchIn": ["nav.home", "home.clockIn"],
+    "scan.notClockedIn": ["nav.home", "home.clockIn"],
     "scan.goHome": ["nav.home"],
     "scan.blockedThen": ["scan.checkAgain"],
     "scan.waitBody": ["scan.tryAgain"],
@@ -224,7 +223,7 @@ test("what became of each line of the list", () => {
   assert.equal(line({ ok: true, already: true }).lines[0], en("scan.doneAlready"), "somebody else finished it");
   assert.equal(line({ ok: true, already: true, fromStock: true }).lines[0], en("scan.stepFromStock"));
   assert.equal(line({ ok: true, pending: true }).title, en("scan.sentForApproval"));
-  assert.match(text(line({ ok: false, code: "PUNCHED_OUT", okDepts: ["FIBRE"] })), /stickers of Fibre/);
+  assert.match(text(line({ ok: false, code: "WRONG_DEPT", currentDept: "FIBRE", cardDept: "FOAM" })), /for Foam Bonding\nYou are in Fibre/);
   assert.equal(line({ ok: false, code: "TRY_AGAIN", error: "This piece could not be saved. Try again." }).title, en("scan.busyTitle"));
 });
 

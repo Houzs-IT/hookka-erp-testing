@@ -50,7 +50,7 @@ test("no answer is not the same as: this sticker is not in the system", async ()
 });
 
 test("the worker's day comes with the answer", async () => {
-  const day = { currentDept: "FOAM", okDepts: ["FOAM"], sharedDept: "FAB_SEW", outsource: true, first: "DEPT_SCAN_FIRST" };
+  const day = { currentDept: "FOAM", offShift: "out", depts: ["FOAM"], sharedDept: "FAB_SEW", outsource: true, first: "DEPT_SCAN_FIRST" };
   const answer = await findCards(get({ success: true, data: [arm], ...day }), "jc-foam");
   assert.deepEqual(answer.day, day);
   assert.equal(answer.cards[0].outsource, true);
