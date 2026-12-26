@@ -13,9 +13,9 @@
 //   itemType='FG', itemId=fg_batches.productId, batchId=fg_batches.id.
 //
 // IDEMPOTENCY
-//   Caller (or the helper itself) checks if any cost_ledger row exists with
-//   refType='DELIVERY_ORDER' AND refId=<doId> AND type='FG_DELIVERED'. If yes,
-//   the helper returns skipped=true and an empty statements list.
+//   A DO that still HOLDS consumption (its FG_DELIVERED rows, net of what a
+//   cancel or a Reverse to Dispatched gave back — see liveDeliveredSlices)
+//   returns skipped=true and an empty statements list.
 //
 // RETURN SHAPE
 //   { skipped, statements, totalCogsSen, shortages }
@@ -25,6 +25,7 @@
 //     * shortages: DO lines where we couldn't fully satisfy from fg_batches
 //       (non-fatal — we consume what's available and log the rest).
 // ---------------------------------------------------------------------------
+import { freshReads } from "./db-reads";
 
 type FgBatchRow = {
   id: string;
@@ -65,18 +66,26 @@ type DeliveredSlice = {
 
 // ---------------------------------------------------------------------------
 // The FG_DELIVERED slices this DO still holds, newest first. A DO can be
-// delivered, reversed to Dispatched and delivered again (HK-0111), so its
-// original FG_DELIVERED rows outlive their consumption: each reversal appends
-// DELIVERY_ORDER_UNDELIVER rows that hand those slices back. Every reader that
-// replays a DO's consumption must read it net of them, or a reversed delivery
-// is credited (or skipped) twice.
+// delivered, reversed to Dispatched (HK-0111) or cancelled and revived, and
+// delivered again, so its original FG_DELIVERED rows outlive their
+// consumption: a reversal appends DELIVERY_ORDER_UNDELIVER rows and a cancel
+// DELIVERY_ORDER_CANCEL rows that hand those slices back. Every reader that
+// replays a DO's consumption must read it net of both, or a delivery is
+// credited (or skipped) twice.
+//
+// A give-back copies the unit cost of the slice it returns, so the cost is
+// part of the match: when the batch was re-costed between two deliveries, the
+// slice left over is the later one, at the later cost.
 // ---------------------------------------------------------------------------
 async function liveDeliveredSlices(
   db: D1Database,
   doId: string,
 ): Promise<DeliveredSlice[]> {
-  const [deliveredRes, undeliveredRes] = await Promise.all([
-    db
+  // Never from the query cache: a second delivery or cancel right after the
+  // first asks the same question and must see the rows just written.
+  const fresh = freshReads(db);
+  const [deliveredRes, handedBackRes] = await Promise.all([
+    fresh
       .prepare(
         `SELECT itemId AS "itemId", batchId AS "batchId", qty AS "qty",
                 unitCostSen AS "unitCostSen"
@@ -86,24 +95,26 @@ async function liveDeliveredSlices(
       )
       .bind(doId)
       .all<DeliveredSlice>(),
-    db
+    fresh
       .prepare(
-        `SELECT itemId AS "itemId", batchId AS "batchId", qty AS "qty"
+        `SELECT itemId AS "itemId", batchId AS "batchId", qty AS "qty",
+                unitCostSen AS "unitCostSen"
            FROM cost_ledger
-          WHERE refType = 'DELIVERY_ORDER_UNDELIVER' AND refId = ?`,
+          WHERE refType IN ('DELIVERY_ORDER_CANCEL', 'DELIVERY_ORDER_UNDELIVER')
+            AND refId = ?`,
       )
       .bind(doId)
-      .all<{ itemId: string; batchId: string | null; qty: number }>(),
+      .all<DeliveredSlice>(),
   ]);
-  const key = (itemId: string, batchId: string | null) => `${itemId}|${batchId ?? ""}`;
+  const key = (s: DeliveredSlice) => `${s.itemId}|${s.batchId ?? ""}|${Number(s.unitCostSen) || 0}`;
   const handedBack = new Map<string, number>();
-  for (const r of undeliveredRes.results ?? []) {
-    const k = key(r.itemId, r.batchId);
+  for (const r of handedBackRes.results ?? []) {
+    const k = key(r);
     handedBack.set(k, (handedBack.get(k) ?? 0) + (Number(r.qty) || 0));
   }
   const live: DeliveredSlice[] = [];
   for (const s of deliveredRes.results ?? []) {
-    const k = key(s.itemId, s.batchId);
+    const k = key(s);
     const qty = Number(s.qty) || 0;
     const offset = Math.min(qty, handedBack.get(k) ?? 0);
     if (offset > 0) handedBack.set(k, (handedBack.get(k) ?? 0) - offset);
@@ -130,9 +141,9 @@ export async function consumeFGBatchesForDO(
   totalCogsSen: number;
   shortages: FGDeliveredShortage[];
 }> {
-  // Idempotency — this DO already holds FG_DELIVERED consumption? Net of
-  // Reverse to Dispatched (HK-0111): a reversed delivery holds none, so its
-  // re-delivery consumes again for the corrected lines.
+  // Idempotency — this DO already holds FG_DELIVERED consumption? A delivery
+  // that was reversed (HK-0111) or cancelled and revived holds none, so its
+  // re-delivery consumes again for the lines it has now.
   if ((await liveDeliveredSlices(db, doId)).length > 0) {
     return { skipped: true, statements: [], totalCogsSen: 0, shortages: [] };
   }
@@ -184,7 +195,7 @@ export async function consumeFGBatchesForDO(
     // FIFO — oldest completedDate first, then oldest id as tiebreaker.
     let batches = batchesByProduct.get(productId);
     if (!batches) {
-      const batchesRes = await db
+      const batchesRes = await freshReads(db)
         .prepare(
           `SELECT id, productId, productionOrderId, completedDate, originalQty,
                   remainingQty, unitCostSen
@@ -461,8 +472,11 @@ export async function undoFGForDeliveryReturn(
 // make the reversal disagree with the original consumption — the pairing is
 // row-for-row.
 //
-// Idempotent via refType='DELIVERY_ORDER_CANCEL' + refId=<doId>: a second
-// cancel attempt (retry, concurrent click) finds its own marker and no-ops.
+// Repeatable, with no once-only marker: a cancelled DO can be revived,
+// delivered and cancelled again. liveDeliveredSlices nets the earlier
+// give-backs off, so a retry finds nothing left to return. Two cancels at the
+// same moment both read the same slices; the status compare-and-set in the
+// caller's batch lets only one of them commit (applyDeliveryOrderUpdate).
 //
 // IMPORTANT — this helper assumes it is reversing the WHOLE consumption. If
 // some of it was already handed back by a Delivery Return
@@ -475,41 +489,22 @@ export async function reverseFGForDoCancel(
   doId: string,
   doNo: string,
   reversedAtIso: string,
-): Promise<{
-  skipped: boolean;
-  statements: D1PreparedStatement[];
-  reversedCogsSen: number;
-}> {
-  const existing = await db
-    .prepare(
-      "SELECT COUNT(*) AS n FROM cost_ledger WHERE refType = 'DELIVERY_ORDER_CANCEL' AND refId = ?",
-    )
-    .bind(doId)
-    .first<{ n: number }>();
-  if ((existing?.n ?? 0) > 0) {
-    return { skipped: true, statements: [], reversedCogsSen: 0 };
-  }
-
-  return {
-    skipped: false,
-    ...(await handBackDeliveredSlices(
-      db,
-      doId,
-      "DELIVERY_ORDER_CANCEL",
-      "fgc",
-      `FG un-delivered — ${doNo} cancelled`,
-      reversedAtIso,
-    )),
-  };
+): Promise<{ statements: D1PreparedStatement[]; reversedCogsSen: number }> {
+  return handBackDeliveredSlices(
+    db,
+    doId,
+    "DELIVERY_ORDER_CANCEL",
+    "fgc",
+    `FG un-delivered — ${doNo} cancelled`,
+    reversedAtIso,
+  );
 }
 
 // ---------------------------------------------------------------------------
 // REVERSE TO DISPATCHED (HK-0111) — a delivery marked DELIVERED by mistake (some
 // pieces never reached the customer) steps back to LOADED so its lines can be
 // corrected and delivered again under the same DO number. Same give-back as the
-// cancel above, but repeatable: the DO stays live, may be delivered and
-// reversed again, so there is no once-only marker. liveDeliveredSlices nets
-// earlier reversals off, which also makes a retry a no-op.
+// cancel above, under its own refType.
 // ---------------------------------------------------------------------------
 export async function reverseFGForDoUndeliver(
   db: D1Database,

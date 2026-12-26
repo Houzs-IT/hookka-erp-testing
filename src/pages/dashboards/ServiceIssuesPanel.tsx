@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { TAUPE, AMBER, CHART_GOLD, fmtN, type Period } from "./dashboard-shared-lib";
 import {
@@ -94,7 +94,7 @@ function RootCauseHeatmap({ cases, period }: { cases: IssueCase[]; period: Perio
   );
 }
 
-export function ServiceIssuesPanel({
+function ServiceIssuesPanelImpl({
   cases, period, causeOnly,
 }: { cases: IssueCase[]; period: Period; causeOnly?: boolean }) {
   const products = useMemo(() => topProducts(cases, 10), [cases]);
@@ -159,3 +159,7 @@ export function ServiceIssuesPanel({
     </div>
   );
 }
+
+// Memoised (dashboard memo pass, 2026-12-26): pure render-skip when props are
+// unchanged — no visual or behavioural change.
+export const ServiceIssuesPanel = memo(ServiceIssuesPanelImpl);

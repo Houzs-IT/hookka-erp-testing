@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, memo, useMemo, useState } from "react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Tabs, type TabItem } from "@/components/ui/tabs";
@@ -40,7 +40,7 @@ function urgencyPill(daysLeft: number | null) {
 
 // The due-within-3-days early warning list: lane tiles (click to narrow),
 // filterable by department and free-text search over PO/customer/product.
-export function DueSoonWorklist({ orders }: { orders: ProdOrderSummary[] }) {
+function DueSoonWorklistImpl({ orders }: { orders: ProdOrderSummary[] }) {
   const [deptFilter, setDeptFilter] = useState("ALL");
   const [search, setSearch] = useState("");
   const [lane, setLane] = useState<number | null>(null);
@@ -157,3 +157,7 @@ export function DueSoonWorklist({ orders }: { orders: ProdOrderSummary[] }) {
     </Card>
   );
 }
+
+// Memoised (dashboard memo pass, 2026-12-26): pure render-skip when props are
+// unchanged — no visual or behavioural change.
+export const DueSoonWorklist = memo(DueSoonWorklistImpl);

@@ -54,9 +54,6 @@ function fakeDb({
             sql: q,
             args,
             async first() {
-              if (/COUNT\(\*\) AS n FROM cost_ledger WHERE refType = 'DELIVERY_ORDER_CANCEL'/.test(q)) {
-                return { n: costLedger.filter((r) => r.refType === "DELIVERY_ORDER_CANCEL" && r.refId === args[0]).length };
-              }
               if (/FROM sales_orders WHERE id = \?/.test(q)) {
                 return salesOrders.find((s) => s.id === args[0]) ?? null;
               }
@@ -81,9 +78,9 @@ function fakeDb({
                   ),
                 };
               }
-              if (/FROM cost_ledger WHERE refType = 'DELIVERY_ORDER_UNDELIVER' AND refId = \?/.test(q)) {
+              if (/FROM cost_ledger WHERE refType IN \('DELIVERY_ORDER_CANCEL', 'DELIVERY_ORDER_UNDELIVER'\) AND refId = \?/.test(q)) {
                 return {
-                  results: costLedger.filter((r) => r.refType === "DELIVERY_ORDER_UNDELIVER" && r.refId === args[0]),
+                  results: costLedger.filter((r) => ["DELIVERY_ORDER_CANCEL", "DELIVERY_ORDER_UNDELIVER"].includes(r.refType) && r.refId === args[0]),
                 };
               }
               if (/po\.salesOrderId AS soId/.test(q)) {
@@ -225,7 +222,7 @@ test("an SO with another delivered DO keeps its status", async () => {
 
 const afterReversal = () => {
   const d = invoiced();
-  d.costLedger.push({ refType: "DELIVERY_ORDER_UNDELIVER", refId: "do-1", type: "ADJUSTMENT", itemId: "prod-a", batchId: "b-1", qty: 2 });
+  d.costLedger.push({ refType: "DELIVERY_ORDER_UNDELIVER", refId: "do-1", type: "ADJUSTMENT", itemId: "prod-a", batchId: "b-1", qty: 2, unitCostSen: 15000 });
   return d;
 };
 

@@ -74,12 +74,20 @@ function OutLegendRow() {
 }
 
 // ---------------------------------------------------------------------------
-// Worker ranking: upper half = the top 3 (medals); lower half = the bottom 3, worst first
+// Worker ranking: ten per half on the card (owner 2026-12-26: 「ranking 那边
+// 那么短,可以开长一点」— three told him nothing on the phone). The top/bottom
+// THREE keep the medal/red wash so the eye still lands on the extremes.
 // ---------------------------------------------------------------------------
 function rankCardLines(m: EmpModel): WorkerLine[] {
   const { split, rkHalf } = m;
-  if (rkHalf === "upper") return split.upper.slice(0, 3).map((r, i) => ({ r, rank: i + 1, gold: true, rail: RAIL.green, bg: WASH.green }));
-  return split.lower.map((r, i) => ({ r, rank: split.half + i + 1 })).slice(-3).reverse().map((x) => ({ ...x, rail: RAIL.red, bg: WASH.red }));
+  if (rkHalf === "upper") {
+    return split.upper.slice(0, 10).map((r, i) => ({
+      r, rank: i + 1, gold: i < 3,
+      rail: i < 3 ? RAIL.green : undefined, bg: i < 3 ? WASH.green : undefined,
+    }));
+  }
+  const tail = split.lower.map((r, i) => ({ r, rank: split.half + i + 1 })).slice(-10).reverse();
+  return tail.map((x, i) => ({ ...x, rail: i < 3 ? RAIL.red : undefined, bg: i < 3 ? WASH.red : undefined }));
 }
 export function RankCard({ m }: { m: EmpModel }) {
   const { split, rkHalf } = m;

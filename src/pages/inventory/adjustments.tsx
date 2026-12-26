@@ -16,6 +16,7 @@
 // layout (the prior single-form version made batch entry tedious).
 // ---------------------------------------------------------------------------
 import { useCallback, useMemo, useState, useRef } from "react";
+import { Link } from "react-router-dom";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { humanizeError } from "@/lib/humanize-error";
@@ -26,6 +27,7 @@ import { MoneyInput } from "@/components/ui/money-input";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/components/ui/toast";
 import { formatCurrency } from "@/lib/utils";
+import { wentToLines, type WentTo } from "@/lib/adjustment-orders";
 import { getCurrentUser } from "@/lib/auth";
 import { useIdempotencyKeys } from "@/lib/idempotency-key";
 import { Plus, Trash2, History, Save } from "lucide-react";
@@ -75,6 +77,8 @@ type AdjustmentRow = {
   adjustedBy: string;
   adjustedByName: string;
   adjustedAt: string;
+  /** Pieces put in without an order: which order took them since. */
+  wentTo?: WentTo;
 };
 
 type RawMaterialOpt = {
@@ -617,7 +621,7 @@ export default function StockAdjustmentsPage() {
           onSave={() => void handleSubmitAll()}
           history={history.map((h) => ({
             id: h.id, when: dateLabel(h.adjustedAt), code: h.itemCode, name: h.itemName, qty: h.direction === "IN" ? Math.abs(h.qtyDelta) : -Math.abs(h.qtyDelta),
-            reason: REASON_OPTIONS.find((r) => r.value === h.reason)?.label ?? h.reason, by: h.adjustedByName, notes: h.notes,
+            reason: REASON_OPTIONS.find((r) => r.value === h.reason)?.label ?? h.reason, by: h.adjustedByName, notes: h.notes, went: wentToLines(h.wentTo),
           }))}
         />
       ) : (
@@ -966,6 +970,7 @@ export default function StockAdjustmentsPage() {
                     <th className="py-2 px-2">Date</th>
                     <th className="py-2 px-2">Type</th>
                     <th className="py-2 px-2">Item</th>
+                    <th className="py-2 px-2">Order</th>
                     <th className="py-2 px-2 text-right">Δ</th>
                     <th className="py-2 px-2 text-right">Cost Impact</th>
                     <th className="py-2 px-2">Reason</th>
@@ -986,7 +991,7 @@ export default function StockAdjustmentsPage() {
                       <>
                         {padTop > 0 && (
                           <tr aria-hidden="true">
-                            <td colSpan={8} style={{ height: padTop, padding: 0, border: 0 }} />
+                            <td colSpan={9} style={{ height: padTop, padding: 0, border: 0 }} />
                           </tr>
                         )}
                         {vItems.map((vi) => {
@@ -1005,6 +1010,17 @@ export default function StockAdjustmentsPage() {
                           {row.itemCode}
                         </div>
                         <div className="text-xs text-[#9CA3AF]">{row.itemName}</div>
+                      </td>
+                      <td className="py-2 px-2 whitespace-nowrap text-xs">
+                        {wentToLines(row.wentTo).map((w) => (
+                          <div key={w.key}>
+                            {w.salesOrderId
+                              ? <Link to={`/sales/${w.salesOrderId}`} className="font-semibold text-[#6B5C32] underline decoration-dotted">{w.text}</Link>
+                              : <span className="text-[#374151]">{w.text}</span>}
+                            {w.at && <span className="ml-1.5 text-[#9CA3AF]">{dateLabel(w.at)}</span>}
+                          </div>
+                        ))}
+                        {!row.wentTo && <span className="text-[#9CA3AF]">—</span>}
                       </td>
                       <td
                         className={`py-2 px-2 text-right font-mono ${
@@ -1037,7 +1053,7 @@ export default function StockAdjustmentsPage() {
                         })}
                         {padBottom > 0 && (
                           <tr aria-hidden="true">
-                            <td colSpan={8} style={{ height: padBottom, padding: 0, border: 0 }} />
+                            <td colSpan={9} style={{ height: padBottom, padding: 0, border: 0 }} />
                           </tr>
                         )}
                       </>
