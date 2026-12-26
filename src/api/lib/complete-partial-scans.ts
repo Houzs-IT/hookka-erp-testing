@@ -12,6 +12,7 @@
 // skipped and listed. Dry-run by default; POST {"apply":true} to write.
 // ---------------------------------------------------------------------------
 import { rollupScannedCard } from "./scan-piece-claim";
+import { bumpWorkerPackVer } from "./worker-perf";
 import { recordScanEvents } from "./job-card-events";
 import { applyWipInventoryChange } from "../routes/production-orders/_helpers";
 import { postJobCardLabor } from "./po-cost-cascade";
@@ -135,6 +136,11 @@ export async function completePartialScans(
       await postJobCardLabor(db, roll.mergedJc.id, r.productionOrderId);
       await consumeRmForScannedJc(db, r.productionOrderId, roll.mergedJc);
       (jc as Record<string, unknown>).status = "COMPLETED";
+      // The borrowed completion lands on the scanners' own My Pay / History.
+      const picIds = Object.values(((roll.mergedJc as unknown as { piecePics?: Record<string, unknown> }).piecePics ?? {})).flatMap(
+        (slot) => [(slot as { pic1Id?: string }).pic1Id, (slot as { pic2Id?: string }).pic2Id],
+      );
+      await bumpWorkerPackVer(db, orgId, picIds);
       out.completed.push(r.jobCardId);
     } else {
       out.skipped.push({ ...label, why: "already completed by a racing write" });

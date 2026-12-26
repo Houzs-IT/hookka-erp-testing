@@ -17,6 +17,7 @@
 // the operator is told WHY rather than watching a save do nothing.
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
+import { bumpWorkerPackVerCtx } from "../lib/worker-perf";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { idempotent } from "../lib/idempotency";
@@ -232,6 +233,7 @@ app.post("/", idempotent(), async (c) => {
       getOrgId(c),
     )
     .run();
+  await bumpWorkerPackVerCtx(c, [workerId]);
   const row = await c.var.DB.prepare(
     `SELECT ${SELECT_COLS} FROM employee_advances WHERE id = ?`,
   )

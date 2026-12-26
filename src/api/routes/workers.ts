@@ -6,6 +6,7 @@
 // joining on the departments table rather than trusting the client payload.
 // ---------------------------------------------------------------------------
 import { canUseWorkerApp, employedOnParams, employedOnSql } from "../../lib/employment";
+import { bumpWorkerPackVerCtx } from "../lib/worker-perf";
 import { syncWorkerPayroll } from "../lib/worker-payroll-sync";
 import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
@@ -914,6 +915,7 @@ app.put("/:id", async (c) => {
               "Inline salary correction",
             )
             .run();
+          await bumpWorkerPackVerCtx(c, [id]);
         }
       } catch (e) {
         console.warn("[workers] salary-history inline sync skipped:", e);
@@ -1439,6 +1441,7 @@ app.delete("/:id/salary-history/:rowId", async (c) => {
   await c.var.DB.prepare("DELETE FROM worker_salary_history WHERE id = ? AND workerId = ?")
     .bind(rowId, id)
     .run();
+  await bumpWorkerPackVerCtx(c, [id]);
   await resyncCurrentSalary(c, id);
   return c.json({ success: true, data: { id: rowId } });
 });

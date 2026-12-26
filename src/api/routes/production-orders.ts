@@ -67,6 +67,7 @@ import { resolveWorkerToken } from "./worker-auth";
 import { requirePermission, requireAnyRead } from "../lib/rbac";
 import { type SequenceCard } from "../lib/sequence-lock";
 import { foamPairCardsToComplete, readScanRules } from "../lib/scan-foam-pair";
+import { bumpWorkerPackVer } from "../lib/worker-perf";
 import { SEQUENCE_UNLOCK_ROLES } from "../lib/sequence-lock-scope";
 import { isRecordingGap, type UnlockReasonCode } from "../lib/sequence-unlock-reasons";
 import { filterPayload, foreignCustomerIds, isCustomerScoped, salesOrderScopeSql } from "../lib/customer-scope";
@@ -2641,6 +2642,9 @@ app.post("/:id/scan-complete", async (c) => {
   const redirected =
     target.po.id !== scannedPo.id || target.jc.id !== scannedJc.id;
 
+  // My Pay / History read through the per-worker pack version: this scan
+  // changes this worker's (and a co-signer's) own pages.
+  await bumpWorkerPackVer(db, scanOrgId(c), [worker.id, second?.id]);
   return c.json({
     success: true,
     data: {
@@ -2841,6 +2845,7 @@ app.post("/:id/scan-complete-dept", async (c) => {
   const inDept = cardsRes.results ?? [];
   if (inDept.length === 0) {
     const freshEmpty = await fetchPO(db, poId);
+    await bumpWorkerPackVer(db, scanOrgId(c), [worker.id]);
     return c.json({
       success: true,
       data: {
@@ -2970,6 +2975,7 @@ app.post("/:id/scan-complete-dept", async (c) => {
   });
 
   const freshPo = await fetchPO(db, poId);
+  await bumpWorkerPackVer(db, scanOrgId(c), [worker.id]);
   return c.json({
     success: true,
     data: {

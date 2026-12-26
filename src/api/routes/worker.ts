@@ -46,6 +46,7 @@ import {
   withWorkerSnapshot,
   freshReads,
   loadActiveBomRowsMemoized,
+  bumpWorkerPackVer,
 } from "../lib/worker-perf";
 import { finishedBetween, loadOwnCards, openOrFinishedOn } from "../lib/worker-own-cards";
 import { maybeApplyAutoPunchDock } from "../lib/attendance-deduct";
@@ -1363,7 +1364,8 @@ app.post("/clock", async (c) => {
       )
         .bind(existing.id)
         .first<AttendanceRow>();
-      return c.json({ success: true, data: row });
+      await bumpWorkerPackVer(c.var.DB, DEFAULT_ORG_ID, [worker.id]);
+    return c.json({ success: true, data: row });
     }
 
     const dept = worker.departmentId
@@ -1401,6 +1403,7 @@ app.post("/clock", async (c) => {
     )
       .bind(id)
       .first<AttendanceRow>();
+    await bumpWorkerPackVer(c.var.DB, DEFAULT_ORG_ID, [worker.id]);
     return c.json({ success: true, data: row });
   }
 
@@ -1518,7 +1521,8 @@ app.post("/clock", async (c) => {
   )
     .bind(existing.id)
     .first<AttendanceRow>();
-  return c.json({ success: true, data: row });
+  await bumpWorkerPackVer(c.var.DB, DEFAULT_ORG_ID, [worker.id]);
+    return c.json({ success: true, data: row });
 });
 
 // ============================================================
@@ -1580,6 +1584,7 @@ app.post("/dept-scan", async (c) => {
     category,
     atMin: hh * 60 + mm,
   });
+  await bumpWorkerPackVer(c.var.DB, DEFAULT_ORG_ID, [worker.id]);
   return c.json({
     success: true,
     data: {
@@ -1639,16 +1644,16 @@ app.get("/history", async (c) => {
     c.var.DB,
     {
       tableName: "worker_history_snapshot",
+      // Hot tables (attendance punches, hour entries, job cards, piece scans,
+      // production orders) left this list on 2026-12-26: any worker's punch
+      // retired EVERY worker's copy. They invalidate through the per-worker
+      // pack version instead (workerId below; bumps at the write sites).
       sourceTables: [
-        "attendance_records",
-        "working_hour_entries",
-        "job_cards",
-        "piece_pics",
         "worker_nonprod_requests",
-        "production_orders",
         "workers",
       ] as const,
       orgId: DEFAULT_ORG_ID,
+      workerId,
       // v2: daily[] rows carry deptHours (DEV-31) — older snapshots lack it.
       // v3: totals carry prodDeptMinutes + effProductionMinutes.
       // v4: daily[] rows carry prodDeptMinutes.
@@ -2237,11 +2242,11 @@ app.get("/payslips", async (c) => {
     c.var.DB,
     {
       tableName: "worker_payslips_snapshot",
+      // working_hour_entries + job_cards (hot) moved to the per-worker pack
+      // version on 2026-12-26 - see /history above.
       sourceTables: [
-        "working_hour_entries",
         "payroll_hour_deductions",
         "worker_salary_history",
-        "job_cards",
         "payslips",
         // 2026-07-14 freshness fix: the live current-month estimate reads these
         // too (kv_config public_holidays; workers efficiency allowance/basic;
@@ -2256,6 +2261,7 @@ app.get("/payslips", async (c) => {
         "employee_advances",
       ] as const,
       orgId: DEFAULT_ORG_ID,
+      workerId,
       // The suffix retires snapshots built before a fix to what history
       // carries (":adv" the salary advance, ":late" the late charge priced
       // from a per-day worker's day rate, ":daily" the per-day fields on the

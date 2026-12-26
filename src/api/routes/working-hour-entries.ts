@@ -22,6 +22,7 @@
 // ---------------------------------------------------------------------------
 import { loadDeptRevenue } from "../lib/dept-revenue";
 import { getOrgId } from "../lib/tenant";
+import { bumpWorkerPackVerCtx } from "../lib/worker-perf";
 import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission, requireAnyRead } from "../lib/rbac";
@@ -914,6 +915,7 @@ app.post("/", async (c) => {
   const row = await c.var.DB.prepare("SELECT * FROM working_hour_entries WHERE id = ?")
     .bind(id)
     .first<EntryRow>();
+  await bumpWorkerPackVerCtx(c, [row!.workerId]);
   return c.json({ success: true, data: rowToEntry(row!) }, 201);
 });
 
@@ -985,6 +987,7 @@ app.post("/bulk", async (c) => {
     .bind(att.id)
     .all<EntryRow>();
   const data = (res.results ?? []).map(rowToEntry);
+  await bumpWorkerPackVerCtx(c, data.map((e) => e.workerId));
   return c.json({ success: true, data, total: data.length });
 });
 
@@ -1031,6 +1034,7 @@ app.put("/:id", async (c) => {
   const row = await c.var.DB.prepare("SELECT * FROM working_hour_entries WHERE id = ?")
     .bind(id)
     .first<EntryRow>();
+  await bumpWorkerPackVerCtx(c, [row!.workerId]);
   return c.json({ success: true, data: rowToEntry(row!) });
 });
 
@@ -1052,6 +1056,7 @@ app.delete("/punch", async (c) => {
   }
   await ensureDeductionSourceColumn(c.var.DB);
   await c.var.DB.batch(punchCleanupStatements(c.var.DB, getOrgId(c), workerId, date));
+  await bumpWorkerPackVerCtx(c, [workerId]);
   return c.json({ success: true, data: { workerId, date } });
 });
 
@@ -1079,6 +1084,7 @@ app.delete("/:id", async (c) => {
     c.var.DB.prepare("DELETE FROM working_hour_entries WHERE id = ?").bind(id),
     ...punchCleanupStatements(c.var.DB, getOrgId(c), existing.workerId, existing.date),
   ]);
+  await bumpWorkerPackVerCtx(c, [existing.workerId]);
   return c.json({ success: true, data: { id } });
 });
 
@@ -1256,7 +1262,8 @@ app.post("/nonprod-requests/:id/approve", async (c) => {
     )
       .bind(new Date().toISOString(), decidedBy, approvedHours, id)
       .run();
-    await tellWorker(c, reqJson.workerId, "Time adjustment", decisionWords(`time adjustment for ${dayRange(reqJson.date, reqJson.date)}`, true));
+    await bumpWorkerPackVerCtx(c, [reqJson.workerId]);
+  await tellWorker(c, reqJson.workerId, "Time adjustment", decisionWords(`time adjustment for ${dayRange(reqJson.date, reqJson.date)}`, true));
     // The efficiency NUMERATOR for the office Efficiency Overview is served via
     // the cached /api/job-cards/summary snapshot, which keys freshness on the
     // job_cards table only — an ADD_PROD approval doesn't touch job_cards, so
@@ -1423,6 +1430,7 @@ app.post("/nonprod-requests/:id/approve", async (c) => {
   )
     .bind(new Date().toISOString(), decidedBy, entryId, approvedHours, id)
     .run();
+  await bumpWorkerPackVerCtx(c, [reqJson.workerId]);
   await tellWorker(c, reqJson.workerId, "Time adjustment", decisionWords(`time adjustment for ${dayRange(reqJson.date, reqJson.date)}`, true));
 
   return c.json({
@@ -1619,6 +1627,7 @@ app.post("/nonprod-requests/:id/remove", async (c) => {
     .bind(new Date().toISOString(), decidedBy, id)
     .run();
 
+  await bumpWorkerPackVerCtx(c, [reqJson.workerId]);
   return c.json({ success: true, data: { id, status: "REMOVED" } });
 });
 

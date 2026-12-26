@@ -250,6 +250,72 @@ export { freshReads };
  * The snapshot result is byte-identical to the live compute, so this is purely
  * a latency optimisation — correctness is unchanged.
  */
+// ---------------------------------------------------------------------------
+// Per-worker pack version (owner 2026-12-26). The table-level freshness probe
+// meant ANY punch by ANY worker retired EVERY worker's snapshot - the busier
+// the floor, the slower My Pay / History. Hot tables now invalidate through
+// this per-worker counter instead: a write to one worker's hours bumps only
+// that worker, everyone else keeps reading their stored pack untouched.
+// ---------------------------------------------------------------------------
+let packVerEnsured = false;
+async function ensureWorkerPackVersion(db: DbLike): Promise<void> {
+  if (packVerEnsured) return;
+  await db.prepare(
+    `CREATE TABLE IF NOT EXISTS worker_pack_version (
+       org_id TEXT NOT NULL,
+       worker_id TEXT NOT NULL,
+       ver INTEGER NOT NULL DEFAULT 0,
+       PRIMARY KEY (org_id, worker_id)
+     )`,
+  ).run();
+  packVerEnsured = true;
+}
+
+/** Read path: never fail a page over the version row — absent/erroring reads
+ *  as 0 (the page then just behaves like the pre-version world). */
+export async function getWorkerPackVer(db: DbLike, orgId: string, workerId: string): Promise<number> {
+  try {
+    await ensureWorkerPackVersion(db);
+    const row = await db.prepare(
+      "SELECT ver FROM worker_pack_version WHERE org_id = ? AND worker_id = ?",
+    ).bind(orgId, workerId).first<{ ver: number }>();
+    return Number(row?.ver ?? 0);
+  } catch (e) {
+    console.warn("[worker-pack-version] read failed, serving ver 0:", e);
+    return 0;
+  }
+}
+
+/** Context flavour of bumpWorkerPackVer: resolves org + DB from the request
+ *  context INSIDE the guard, so a harness context with no tenant var can never
+ *  500 a route through the bump line. */
+export async function bumpWorkerPackVerCtx(
+  c: { var: { DB: DbLike } },
+  workerIds: Array<string | null | undefined>,
+): Promise<void> {
+  try {
+    const { getOrgId } = await import("./tenant");
+    await bumpWorkerPackVer(c.var.DB, getOrgId(c as never), workerIds);
+  } catch (e) {
+    console.warn("[worker-pack-version] ctx bump skipped:", e);
+  }
+}
+
+/** Best-effort: a failed bump must never fail the write that caused it. */
+export async function bumpWorkerPackVer(db: DbLike, orgId: string, workerIds: Array<string | null | undefined>): Promise<void> {
+  try {
+    await ensureWorkerPackVersion(db);
+    for (const w of new Set(workerIds.filter((x): x is string => !!x))) {
+      await db.prepare(
+        `INSERT INTO worker_pack_version (org_id, worker_id, ver) VALUES (?, ?, 1)
+         ON CONFLICT (org_id, worker_id) DO UPDATE SET ver = worker_pack_version.ver + 1`,
+      ).bind(orgId, w).run();
+    }
+  } catch (e) {
+    console.warn("[worker-pack-version] bump failed:", e);
+  }
+}
+
 export async function withWorkerSnapshot<T extends Record<string, unknown>>(
   db: DbLike,
   opts: {
@@ -257,13 +323,19 @@ export async function withWorkerSnapshot<T extends Record<string, unknown>>(
     sourceTables: readonly string[];
     orgId: string;
     cacheKey: string;
+    /** When set, the worker's own pack version joins the key: hot-table
+     *  writes invalidate per worker (bumpWorkerPackVer at the write sites)
+     *  instead of per table. */
+    workerId?: string;
   },
   /** Gets the DB to read with: its reads bypass Hyperdrive's cache. */
   computeFresh: (db: DbLike) => Promise<T>,
 ): Promise<T> {
   const fresh = freshReads(db);
+  const ver = opts.workerId ? await getWorkerPackVer(fresh, opts.orgId, opts.workerId) : null;
+  const packKey = ver === null ? opts.cacheKey : `${opts.cacheKey}:wv${ver}`;
   const [snap, sig] = await Promise.all([
-    readWorkerSnapshot(fresh, opts.tableName, opts.orgId, opts.cacheKey),
+    readWorkerSnapshot(fresh, opts.tableName, opts.orgId, packKey),
     getSourceSignature(fresh as never, opts.sourceTables),
   ]);
   const currentMax = sig.maxUpdatedAt;
@@ -276,7 +348,7 @@ export async function withWorkerSnapshot<T extends Record<string, unknown>>(
       db,
       opts.tableName,
       opts.orgId,
-      opts.cacheKey,
+      packKey,
       data,
       currentMax ?? new Date().toISOString(),
       sig.rowCount,
