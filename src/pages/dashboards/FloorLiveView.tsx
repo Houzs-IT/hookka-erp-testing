@@ -120,7 +120,7 @@ function FloorLiveViewImpl({ period, today, onPeriodChange }: { period: Period; 
 
 function FloorDayView({ day, today }: { day: string; today: string }) {
   const pastDay = day < today;
-  const { data, loading, error, refresh } = useCachedJson<FloorLiveResponse>(
+  const { data, loading, error, refresh, poll } = useCachedJson<FloorLiveResponse>(
     pastDay ? `/api/dashboard/floor-live?date=${day}` : "/api/dashboard/floor-live",
     0,
   );
@@ -134,7 +134,7 @@ function FloorDayView({ day, today }: { day: string; today: string }) {
   // tab (tabHidden) is hidden; catches up the moment it is shown again, so the
   // floor is never older than a fresh open would be.
   const tabHidden = useTabHidden();
-  useInterval(() => { refresh(); completed.refresh(); }, pastDay || tabHidden ? null : REFRESH_MS);
+  useInterval(() => { poll(); completed.poll(); }, pastDay || tabHidden ? null : REFRESH_MS);
   const refreshCompleted = completed.refresh;
   const wasHidden = useRef(tabHidden);
   useEffect(() => {
