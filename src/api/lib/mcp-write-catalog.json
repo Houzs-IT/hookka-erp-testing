@@ -17192,7 +17192,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/users/:id",
    "audit": "route (before+after)",
    "tier": "never",
