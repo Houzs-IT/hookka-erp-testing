@@ -1,12 +1,10 @@
-// The route-check report reads a whole handler, a path with braces included.
+// Every API route checks something, or the report script says why it does not.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 
-test("handlers behind a shared gate are not reported as unchecked", () => {
+test("no route is left without a check or a recorded reason", () => {
   const out = execFileSync(process.execPath, ["audit-rbac.mjs"], { encoding: "utf8" });
-  const unchecked = out.split("\n").filter((l) => /^\s+(GET|POST|PUT|PATCH|DELETE)\s+\/api\//.test(l));
-  assert.match(out, /NO GUARD FOUND\s+\d+/);
-  assert.equal(unchecked.filter((l) => l.includes("service-case-approvals") && l.includes("{")).length, 0, unchecked.join("\n"));
-  assert.equal(unchecked.filter((l) => /\/api\/(warehouse|bom|raw-materials|service-cases)(\/|\s)/.test(l)).length, 0, unchecked.join("\n"));
+  assert.match(out, /NO GUARD FOUND\s+0 /, out);
+  assert.match(out, /stale reasons\s+0$/m, out);
 });

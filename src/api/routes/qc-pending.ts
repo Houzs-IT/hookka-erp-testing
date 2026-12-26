@@ -65,7 +65,7 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requireAnyRead, requirePermission } from "../lib/rbac";
 import { recomputePoStatusAndProgress } from "./production-orders";
 import { ensureQcGenerationSchema } from "../lib/qc-generation-schema";
 import { ensureJobCardCompletedAt } from "../lib/job-card-completed-at";
@@ -88,6 +88,7 @@ import {
   type RmLineLike,
 } from "../lib/qc-rm-families";
 import { mytYymm } from "../../lib/doc-number";
+import { QC_READ } from "../lib/read-gates";
 
 const app = new Hono<Env>();
 
@@ -1808,6 +1809,8 @@ export async function generatePendingForSlot(
 
 // GET /api/qc-pending — list PENDING + IN_PROGRESS, optionally filtered.
 app.get("/", async (c) => {
+  const denied = await requireAnyRead(c, QC_READ);
+  if (denied) return denied;
   const slot = c.req.query("slot");
   const stage = c.req.query("stage");
   const deptCode = c.req.query("deptCode");

@@ -13,7 +13,7 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requireAnyRead, requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
 import {
   actorFromUserId,
@@ -30,6 +30,7 @@ import { planFgBatchLinks } from "../lib/fg-batch-link";
 import type { ProductionOrderRow as CostOrderRow } from "../lib/po-cost-cascade";
 import { freshAll } from "../lib/worker-penalties";
 import { marks } from "../lib/sql-values";
+import { FG_UNITS_READ } from "../lib/read-gates";
 
 const app = new Hono<Env>();
 
@@ -677,6 +678,8 @@ export async function generateFGUnitsForPO(
 
 // GET /api/fg-units?poId=&soId=&status=&serial=
 app.get("/", async (c) => {
+  const denied = await requireAnyRead(c, FG_UNITS_READ);
+  if (denied) return denied;
   const poId = c.req.query("poId");
   const soId = c.req.query("soId");
   const status = c.req.query("status");

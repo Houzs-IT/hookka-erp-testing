@@ -43,6 +43,7 @@ const GUARDS = [
   /hasPermission\s*\(/,
   /hasAnyRead\s*\(/,
   /resolveWorkerToken\s*\(/,
+  /\bsameKey\s*\(/, // server-to-server key (connect-login.ts)
   // requirePermission(read), or a role whose dashboard tab map reads it (rbac.ts)
   /requireReadOrDashboardTab\s*\(/,
   /requireFinance\w*\s*\(/,
@@ -65,13 +66,49 @@ function walk(dir, out = []) {
 
 // --- the deliberately-public prefixes ---------------------------------------
 let publicPrefixes = [];
+let publicPaths = [];
 try {
   const mw = readFileSync(MW, "utf8");
-  const block = mw.match(/PUBLIC_PREFIXES[^=]*=\s*\[([\s\S]*?)\]/);
-  if (block) publicPrefixes = [...block[1].matchAll(/["'`]([^"'`]+)["'`]/g)].map((m) => m[1]);
+  const list = (name) => {
+    const block = mw.match(new RegExp(`const ${name}[^=]*=\\s*\\[([\\s\\S]*?)\\n\\]`));
+    return block ? [...block[1].replace(/^\s*\/\/.*$/gm, "").matchAll(/["'`]([^"'`]+)["'`]/g)].map((m) => m[1]) : [];
+  };
+  publicPrefixes = list("PUBLIC_PREFIXES");
+  publicPaths = list("PUBLIC_PATHS");
 } catch {
   console.warn("!! could not read PUBLIC_PREFIXES — public routes will show as ungated\n");
 }
+
+// --- open to any signed-in person (or to the protocol) on purpose -------------
+// "METHOD file path": why. A new route is not added here without that reason;
+// an entry whose route is gone or has since gained a check is reported as stale.
+const OPEN_ON_PURPOSE = {
+  "POST assistant.ts /chat": "every signed-in person may chat; each tool checks its own right, data tools are owner-only",
+  "GET datagrid-layouts.ts /": "column layouts only: the company default, print, shared ones and the caller's own",
+  "POST datagrid-layouts.ts /shared": "anyone may share a named column layout under their own name",
+  "PUT datagrid-layouts.ts /shared/:id": "only the person who made it, or an administrator",
+  "DELETE datagrid-layouts.ts /shared/:id": "only the person who made it, or an administrator",
+  "GET departments.ts /": "department names and order, used by screens in every area",
+  "GET fg-units.ts /:id": "the page behind a unit's QR code; a reduced view without sign-in",
+  "GET it-support.ts /tickets": "every login reports problems and reads its own; the reporter comes from the session",
+  "GET it-support.ts /unread-count": "own tickets only",
+  "GET it-support.ts /tickets/:code": "own tickets only, scoped by the hub to the caller",
+  "GET it-support.ts /attachments/:id": "own tickets only, scoped by the hub to the caller",
+  "POST it-support.ts /tickets": "every login may report a problem",
+  "POST it-support.ts /tickets/:code/replies": "own tickets only",
+  "POST it-support.ts /tickets/:code/confirm": "own tickets only",
+  "GET kpi.ts /me": "the caller's own card",
+  "GET mcp-admin.ts /me/weekly-report": "one report for everyone signed in; the fuller text is for Super Admins",
+  "GET mcp.ts /oauth/authorize": "sign-in screen of the AI connector; checks the session itself",
+  "POST mcp.ts /oauth/register": "AI app registration, required by the protocol; grants nothing",
+  "POST mcp.ts /oauth/approve": "checks session, form token and connector access itself",
+  "POST mcp.ts /oauth/token": "exchanges a one-time code with its proof key",
+  "GET mcp.ts /": "answers that the method is not supported",
+  "DELETE mcp.ts /": "answers that the method is not supported",
+  "GET meetings.ts /status": "says only whether meetings is set up",
+  "GET presence.ts /": "who else is editing the record on screen, on every edit screen",
+  "GET push.ts /vapid-public-key": "a public key",
+};
 
 // --- the extent of one top-level statement -----------------------------------
 // From `from` to the next line that starts a new top-level statement. Brace
@@ -150,8 +187,9 @@ for (const file of files) {
     // Endpoints that MUST run before a session exists, by definition.
     const preAuth = /^(auth|auth-totp|auth-oauth)$/.test(mount) ||
                     /^\/(login|logout|forgot-password|reset-password|accept-invite|verify-invite)/.test(path);
-    const isPublic = preAuth || publicPrefixes.some((p) => full.startsWith(p)) || /public/i.test(mount);
-    rows.push({ file: rel, line, method: method.toUpperCase(), path, full, gated, own, isPublic,
+    const isPublic = preAuth || publicPaths.includes(full) || publicPrefixes.some((p) => full.startsWith(p)) || /public/i.test(mount);
+    const key = `${method.toUpperCase()} ${mount}.ts ${path}`;
+    rows.push({ key, file: rel, line, method: method.toUpperCase(), path, full, gated, own, isPublic,
                 mutating: method !== "get" });
   }
 }
@@ -159,7 +197,10 @@ for (const file of files) {
 const pub = rows.filter((r) => r.isPublic);
 const gated = rows.filter((r) => !r.isPublic && r.gated);
 const own = rows.filter((r) => !r.isPublic && r.own);
-const open = rows.filter((r) => !r.isPublic && !r.gated && !r.own);
+const unchecked = rows.filter((r) => !r.isPublic && !r.gated && !r.own);
+const onPurpose = unchecked.filter((r) => r.key in OPEN_ON_PURPOSE);
+const open = unchecked.filter((r) => !(r.key in OPEN_ON_PURPOSE));
+const stale = Object.keys(OPEN_ON_PURPOSE).filter((k) => !onPurpose.some((r) => r.key === k));
 const openWrite = open.filter((r) => r.mutating);
 const openRead = open.filter((r) => !r.mutating);
 
@@ -175,6 +216,8 @@ say(`  handlers found    ${rows.length}`);
 say(`  with a guard      ${gated.length}`);
 say(`  own records only  ${own.length}   (keyed on the signed-in person; --all lists them)`);
 say(`  deliberately open ${pub.length}   (PUBLIC_PREFIXES, public-* files, pre-auth endpoints)`);
+say(`  open on purpose   ${onPurpose.length}   (each with its reason in this script; --all lists them)`);
+say(`  stale reasons     ${stale.length}${stale.length ? "   " + stale.join(", ") : ""}`);
 say(`  NO GUARD FOUND    ${open.length}   -> ${openWrite.length} write, ${openRead.length} read`);
 say("");
 
@@ -210,6 +253,9 @@ if (ALL) {
   say("Gated (for reference)");
   say("-".repeat(74));
   for (const r of gated) say(`  ${r.method.padEnd(6)} ${r.full}`);
+  say("");
+  say("Open on purpose");
+  for (const r of onPurpose) say(`  ${r.method.padEnd(6)} ${r.full}  -- ${OPEN_ON_PURPOSE[r.key]}`);
   say("");
   say("Own records only");
   for (const r of own) say(`  ${r.method.padEnd(6)} ${r.full}`);

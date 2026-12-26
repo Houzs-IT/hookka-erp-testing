@@ -87,6 +87,19 @@ export const SERVICE_CASES_READ = [
   "service-cases", "service-orders", "sales-orders", "delivery-returns", "consignments",
 ];
 
+// Planning screens (computer and phone): schedules, capacity, late orders.
+export const PLANNING_READ = ["scheduling", "production-orders", "mrp"];
+
+export const LEAD_TIMES_READ = ["production-leadtimes", "scheduling", "production-orders", "mrp"];
+
+export const QC_READ = ["qc-inspections"];
+
+// Finished units: stickers, serial tracking, quality, delivery and consignment.
+export const FG_UNITS_READ = [
+  "fg-units", "production-orders", "qc-inspections", "delivery-orders", "consignment-notes",
+  "consignments", "warehouse", "inventory", "sales-orders",
+];
+
 export const DRIVERS_READ = [
   "drivers", "lorries", "delivery-orders", "consignment-notes", "service-cases",
 ];

@@ -827,6 +827,8 @@ app.get("/consume-log", async (c) => {
 });
 
 app.get("/", async (c) => {
+  const denied = await requirePermission(c, "mrp", "read");
+  if (denied) return denied;
   await ensurePendingMigrations(c.var.DB);
   const orgId = getOrgId(c);
   const latestRun = await c.var.DB
@@ -895,6 +897,8 @@ app.get("/", async (c) => {
 // pruning lives in a separate cron, not yet wired). Returns header metadata
 // only; full requirement detail loads via /api/mrp/runs/:id.
 app.get("/runs", async (c) => {
+  const denied = await requirePermission(c, "mrp", "read");
+  if (denied) return denied;
   await ensurePendingMigrations(c.var.DB);
   const orgId = getOrgId(c);
   const rawLimit = parseInt(c.req.query("limit") ?? "30", 10) || 30;
@@ -916,6 +920,8 @@ app.get("/runs", async (c) => {
 
 // GET /api/mrp/runs/:id — reload a stored snapshot in full MRPRun shape.
 app.get("/runs/:id", async (c) => {
+  const denied = await requirePermission(c, "mrp", "read");
+  if (denied) return denied;
   await ensurePendingMigrations(c.var.DB);
   const orgId = getOrgId(c);
   const id = c.req.param("id");
