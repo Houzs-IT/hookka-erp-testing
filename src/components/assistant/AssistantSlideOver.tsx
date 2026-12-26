@@ -335,10 +335,10 @@ function ConfirmCardView({ card }: { card: ConfirmCard }) {
         <div role="status" className="text-[#6B5C32]">{answer}</div>
       ) : (
         <div className="flex gap-2">
-          <button type="button" disabled={busy} onClick={() => void press("confirm")} className="rounded bg-[#6B5C32] px-3 py-1.5 text-white disabled:opacity-50">
+          <button type="button" disabled={busy} onClick={() => void press("confirm")} className="min-h-[44px] rounded bg-[#6B5C32] px-3 py-1.5 text-white sm:min-h-0 disabled:opacity-50">
             Confirm
           </button>
-          <button type="button" disabled={busy} onClick={() => void press("cancel")} className="rounded border border-[#6B5C32] px-3 py-1.5 disabled:opacity-50">
+          <button type="button" disabled={busy} onClick={() => void press("cancel")} className="min-h-[44px] rounded border border-[#6B5C32] px-3 py-1.5 sm:min-h-0 disabled:opacity-50">
             Don't do it
           </button>
         </div>
@@ -1146,7 +1146,7 @@ export function AssistantSlideOver({ open, onClose }: AssistantSlideOverProps) {
         <div className="flex-1 min-w-0">
           <h2 className="text-sm font-semibold text-[#1F1D1B]">Hookka AI</h2>
           <p className="text-[11px] text-[#6B7280] truncate">
-            Read-only assistant for orders, deliveries, invoices, customers.
+            Ask about orders, deliveries, invoices and customers.
           </p>
         </div>
         <button
@@ -1375,7 +1375,7 @@ export function AssistantSlideOver({ open, onClose }: AssistantSlideOverProps) {
           )}
         </div>
         <p className="mt-2 text-[10px] text-[#6B7280]">
-          Read-only. Conversations are saved to your history for 30 days (only you can see yours).
+          Nothing changes until you press Confirm. Conversations are saved to your history for 30 days (only you can see yours).
           Attach photos / PDFs / Excel / CSV (max 10 MB, {MAX_ATTACHMENTS_PER_MESSAGE} files).
         </p>
       </div>
