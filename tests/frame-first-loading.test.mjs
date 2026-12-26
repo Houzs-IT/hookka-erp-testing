@@ -8,7 +8,6 @@ import { pathToFileURL } from "node:url";
 
 register("./tests/_alias-loader.mjs", pathToFileURL("./"));
 
-globalThis.__BUILD_ID__ = "test-build";
 const React = await import("react");
 globalThis.React = React; // tsx compiles these components with the classic JSX transform
 const { renderToStaticMarkup } = await import("react-dom/server");
@@ -65,7 +64,7 @@ test("the hint is on only while a saved copy is being re-read", async () => {
   const { useCachedJson, isRevalidating, subscribeRevalidating } = await import("../src/lib/cached-fetch.ts");
   const seen = [];
   subscribeRevalidating(() => seen.push(isRevalidating()));
-  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ success: true, data: [1] }) });
+  globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => '{"success":true,"data":[1]}' });
   async function visit() {
     let done = false;
     function Page() {

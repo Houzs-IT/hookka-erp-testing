@@ -84,7 +84,7 @@ function recoverFromStaleChunk(reason: string) {
   sessionStorage.setItem(STALE_RELOAD_KEY, String(Date.now()))
   sessionStorage.setItem(STALE_ATTEMPTS_KEY, String(attempts + 1))
   console.warn('[stale-chunk] hard-reloading:', reason)
-  void purgeServiceWorkerAndCaches().finally(() => window.location.reload())
+  void purgeServiceWorkerAndCaches(attempts === 0).finally(() => window.location.reload())
 }
 
 // Vite's own dynamic-import-failed event — fires for every failed import()
@@ -95,20 +95,16 @@ window.addEventListener('vite:preloadError', () => {
 
 // A missing entry script or stylesheet is handled by the inline script in index.html.
 
-// Per-build id injected by Vite (vite.config.ts `define`). Used to cache-bust
-// the service worker registration URL on each deploy.
-declare const __BUILD_ID__: string
-
 // PWA Phase 1 — register the minimal service worker (public/sw.js) for
 // installability + an offline app-shell. PRODUCTION builds only: a SW in dev
-// would cache Vite's HMR modules and break hot reload. The ?v= query is the
-// per-build id so the browser re-fetches sw.js on every deploy (the file is
-// otherwise byte-identical and would be served from HTTP cache). The SW itself
+// would cache Vite's HMR modules and break hot reload. The ?v= query is this
+// file's own hashed name, which changes when any screen changed, and only then:
+// a build id here gave every release a new name for nearly every file. The SW itself
 // is conservative — network-first navigation, never caches /api/*. See sw.js.
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker
-      .register(`/sw.js?v=${__BUILD_ID__}`)
+      .register(`/sw.js?v=${import.meta.url.split('/').pop()}`)
       .catch(() => {
         /* registration failure is non-fatal — the app runs without the SW */
       })

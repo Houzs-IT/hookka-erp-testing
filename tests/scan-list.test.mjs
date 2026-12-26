@@ -81,7 +81,7 @@ test("the precache cap holds the HTML's assets and the worker's", async () => {
   const names = (p, n) => Array.from({ length: n }, (_, i) => `/assets/${p}${i}.js`);
   const html = names("h", 60).map((u) => `<script src="${u}"></script>`).join("");
   const added = [];
-  const cache = { add: async (u) => added.push(u) };
+  const cache = { add: async (u) => added.push(u), keys: async () => [] };
   const on = {};
   let done;
   vm.runInNewContext(readFileSync("public/sw.js", "utf8"), {
@@ -100,7 +100,7 @@ test("the precache cap holds the HTML's assets and the worker's", async () => {
   const m = {};
   vm.runInNewContext(readFileSync("public/sw.js", "utf8"), {
     self: { location: { href: "http://x/sw.js" }, addEventListener: (k, f) => (m[k] = f) },
-    caches: { open: async () => ({ add: async (u) => mobile.push(u) }) },
+    caches: { open: async () => ({ add: async (u) => mobile.push(u), keys: async () => [] }) },
     fetch: async (u) => ({ ok: true, text: async () => html, json: async () => names(u === "/m-assets.json" ? "m" : "w", u === "/m-assets.json" ? 400 : 40) }),
     URL,
     setTimeout: () => 0,

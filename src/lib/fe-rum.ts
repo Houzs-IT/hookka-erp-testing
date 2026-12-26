@@ -55,9 +55,10 @@ type RumEvent =
       value: number; // duration ms
       ts: number;
     }
-  // Page-stuck heartbeat — fired at the 15s mark on a fresh route when NO
-  // /api/* call has returned 2xx. Captures the case where the shell rendered
-  // but data fetches are all spinning ("Loading..." forever, no JS error).
+  // Page-stuck heartbeat — fired at the 15s mark on a fresh route when the page
+  // asked the server and NO /api/* call has returned 2xx, or when its own code
+  // has not arrived. Captures the case where the shell rendered but data fetches
+  // are all spinning ("Loading..." forever, no JS error).
   | {
       kind: "stuck";
       route: string;
@@ -195,26 +196,51 @@ export function reportApiCall(opts: {
 // of arriving? If not, emit a "stuck" event so the dashboard can show
 // "user X on /dashboard was stuck for 15s, slow endpoints: ...". Called
 // after every SPA navigation (history.pushState / popstate / initial load).
+//
+// Two things are not "stuck" (BUG-2026-12-26-205220): a page that asks the server nothing
+// (the sign-in pages), and a page nobody is looking at (screen locked, other
+// tab in front), whose clock waits until it is back in front.
 const STUCK_TIMEOUT_MS = 15_000;
 let stuckTimer: ReturnType<typeof setTimeout> | null = null;
 let stuckRoute = "";
 let stuckStartMs = 0;
+let waiting = false; // no answer yet on the page that is open
+let asked = false; // that page has asked the server for something
+
+/** Called by api-client.ts as each /api/* request leaves. */
+export function reportApiStart(endpoint: string): void {
+  if (endpoint !== RUM_ENDPOINT) asked = true;
+}
+
+const hidden = (): boolean => typeof document !== "undefined" && document.visibilityState === "hidden";
+/** The page's own code is still on its way: the router shows its placeholder. */
+const codeMissing = (): boolean => typeof document !== "undefined" && document.querySelector("[data-page-loading]") !== null;
+
+function stopStuckTimer(): void {
+  if (stuckTimer) clearTimeout(stuckTimer);
+  stuckTimer = null;
+}
 function markRouteAlive(): void {
-  if (stuckTimer) {
-    clearTimeout(stuckTimer);
-    stuckTimer = null;
-  }
+  waiting = false;
+  stopStuckTimer();
 }
 function armStuckTimer(): void {
-  // Cancel any pending timer first — route changed mid-flight.
-  markRouteAlive();
   stuckRoute = currentRoute();
+  waiting = true;
+  asked = false;
+  startStuckTimer();
+}
+function startStuckTimer(): void {
+  // Cancel any pending timer first — route changed mid-flight.
+  stopStuckTimer();
+  if (!waiting || hidden()) return;
   stuckStartMs = performance.now();
   // eslint-disable-next-line no-restricted-syntax -- plain module, not a component; stuck-route timer is cleared on route change
   stuckTimer = setTimeout(() => {
+    waiting = false;
     // Only emit if still on the same route. If user navigated away while
     // the timer was running, the original route was abandoned, not stuck.
-    if (currentRoute() !== stuckRoute) {
+    if (currentRoute() !== stuckRoute || !(asked || codeMissing())) {
       stuckTimer = null;
       return;
     }
@@ -535,7 +561,8 @@ export function initFeRum(): void {
   // Flush on page-hide so we don't lose events that arrived in the
   // last bucket before navigation/close.
   window.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") void flush();
+    if (hidden()) void flush();
+    startStuckTimer(); // stops it while hidden, starts it over on return
   });
   window.addEventListener("pagehide", () => {
     void flush();

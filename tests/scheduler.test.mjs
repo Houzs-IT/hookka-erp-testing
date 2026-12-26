@@ -136,6 +136,7 @@ const windowStub = {
 // we still want the references to resolve cleanly.
 globalThis.document = documentStub;
 globalThis.window = windowStub;
+Date.now = () => nowMs;
 
 // ---------------------------------------------------------------------------
 // Minimal React-effect simulator
@@ -306,7 +307,7 @@ test('useInterval fires every ms and clears on unmount', () => {
   assert.equal(calls, 4, 'no more fires after unmount');
 });
 
-test('useInterval pauseOnHidden=true stops on document.hidden, resumes on visibilitychange', () => {
+test('useInterval pauseOnHidden=true: nothing fires while hidden, an overdue tick fires once on return', () => {
   setupClean();
   let calls = 0;
   mountHook(() => useInterval(() => calls++, 1000, { pauseOnHidden: true }));
@@ -323,10 +324,27 @@ test('useInterval pauseOnHidden=true stops on document.hidden, resumes on visibi
   // Tab returns.
   docState.hidden = false;
   dispatchVisibility();
+  assert.equal(calls, 3, 'five ticks were missed: one catches up');
   advance(999);
-  assert.equal(calls, 2, 'no immediate fire on resume — wait full ms');
+  assert.equal(calls, 3);
   advance(1);
-  assert.equal(calls, 3, 'first post-resume fire at +ms');
+  assert.equal(calls, 4, 'then every ms again');
+});
+
+test('useInterval keeps its time for someone who switches windows more often than ms', () => {
+  setupClean();
+  let calls = 0;
+  mountHook(() => useInterval(() => calls++, 1000));
+  // A 30-minute dashboard refresh, looked away from every 10 minutes: it never came.
+  for (let i = 0; i < 12; i++) {
+    advance(300);
+    docState.hidden = true;
+    dispatchVisibility();
+    advance(30);
+    docState.hidden = false;
+    dispatchVisibility();
+  }
+  assert.equal(calls, 3, '3960 ms have passed');
 });
 
 test('useInterval pauseOnHidden=false keeps firing even when hidden', () => {
@@ -360,7 +378,7 @@ test('useInterval with ms=null is a no-op', () => {
 
   advance(10_000);
   assert.equal(calls, 0);
-  assert.equal(intervals.size, 0, 'no underlying setInterval registered');
+  assert.equal(intervals.size + timeouts.size, 0, 'no underlying timer registered');
 });
 
 test('useInterval mounted while document.hidden does not fire until visible', () => {
@@ -379,10 +397,9 @@ test('useInterval mounted while document.hidden does not fire until visible', ()
 
   docState.hidden = false;
   dispatchVisibility();
-  advance(999);
-  assert.equal(calls, 0);
-  advance(1);
-  assert.equal(calls, 1);
+  assert.equal(calls, 1, 'the first run comes with the first look');
+  advance(1000);
+  assert.equal(calls, 2);
 });
 
 test('useTimeout fires once after ms; cleared on unmount', () => {

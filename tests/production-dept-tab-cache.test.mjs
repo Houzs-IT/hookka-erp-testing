@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 // A localStorage that refuses anything over 1 KB, like the real quota does for
-// a 6 MB sheet. Set up (with __BUILD_ID__) BEFORE cached-fetch.ts loads.
+// a 6 MB sheet. Set up BEFORE cached-fetch.ts loads.
 const store = new Map();
 globalThis.window = {
   localStorage: {
@@ -30,11 +30,10 @@ globalThis.window = {
   },
 };
 globalThis.BroadcastChannel = undefined; // keep node from holding the loop open
-globalThis.__BUILD_ID__ = "test-build";
 const { cachedFetchJson, peekCache, invalidateCachePrefix } = await import("../src/lib/cached-fetch.ts");
 
 function serve(body) {
-  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => body });
+  globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => JSON.stringify(body) });
 }
 
 const big = { success: true, data: [{ id: "po-1", note: "x".repeat(4096) }] };

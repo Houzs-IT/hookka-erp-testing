@@ -6,7 +6,6 @@ import { register } from "node:module";
 import { pathToFileURL } from "node:url";
 
 register("./tests/_alias-loader.mjs", pathToFileURL("./"));
-globalThis.__BUILD_ID__ = "test";
 // A browser whose storage is already full. (BroadcastChannel off: it would keep node running.)
 globalThis.BroadcastChannel = undefined;
 globalThis.window = {
@@ -14,7 +13,7 @@ globalThis.window = {
     length: 0,
     key: () => null,
     getItem: (k) =>
-      k.endsWith("/api/customers") ? JSON.stringify({ fetchedAt: 1, data: { success: true, data: [] } }) : null,
+      k.endsWith("/api/customers") ? JSON.stringify({ fetchedAt: Date.now(), data: { success: true, data: [] } }) : null,
     removeItem: () => {},
     setItem: () => {
       throw new Error("QuotaExceededError");

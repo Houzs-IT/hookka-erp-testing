@@ -26,10 +26,10 @@ test("jsQR is loaded only when it is needed", () => {
   assert.match(scan, /if \(!nativeDetector\) void loadJsQR\(\);/);
 });
 
-test("the worker screens are cached after a deploy and warmed from Home", () => {
+test("the worker screens are cached after a deploy and warmed at the start", () => {
   assert.match(read("vite.config.ts"), /fileName: 'worker-assets\.json'/);
   assert.match(read("public/sw.js"), /'\/worker-assets\.json'/);
-  assert.match(read("src/pages/worker/index.tsx"), /useEffect\(prefetchWorkerScanWhenIdle, \[\]\);/);
+  assert.match(read("src/router.tsx"), /m\.prefetchWorkerShell\(\)/);
 });
 
 test("each real scan is timed", () => {
