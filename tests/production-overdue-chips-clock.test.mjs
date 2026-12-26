@@ -42,8 +42,11 @@ async function open(run) {
   mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.UTC(2026, 11, 27, 3) });
   doc.hidden = false;
   const asked = [];
+  const server = { status: 200, hold: null };
   globalThis.fetch = async (url) => {
     asked.push(String(url));
+    if (server.status !== 200) return { ok: false, status: server.status, headers: new Headers(), text: async () => "{}" };
+    if (server.hold) await server.hold;
     const body = JSON.stringify({ success: true, data: { bedframeCount: asked.length } });
     return { ok: true, status: 200, headers: new Headers(), text: async () => body };
   };
@@ -59,7 +62,7 @@ async function open(run) {
   root.render(React.createElement(Page));
   await settle();
   try {
-    await run({ asked, page, setUrl: async (u) => { setUrl(u); await settle(); } });
+    await run({ asked, page, server, setUrl: async (u) => { setUrl(u); await settle(); } });
   } finally {
     root.unmount();
     await settle();
@@ -109,6 +112,40 @@ test("the viewer's own saves are one question when the typing stops, past the pr
 test("somebody who never stops typing still gets the figures every minute", () => open(async ({ asked, page }) => {
   for (let i = 0; i < 65; i++) { page.afterOwnSave(); await wait(1); }
   assert.equal(asked.length, 2);
+}));
+
+test("a cell saved every 6 s does not become a recount every 6 s", () => open(async ({ asked, page }) => {
+  for (let i = 0; i < 10; i++) { page.afterOwnSave(); await wait(6); }
+  assert.ok(asked.length >= 3 && asked.length <= 4, `asked ${asked.length} times in a minute`);
+  await wait(22);
+  assert.match(asked.at(-1), /fresh=1/);
+  assert.ok(asked.length <= 5, "the last save is still followed by one question");
+}));
+
+test("a failed answer is asked again after 8 s, not after a minute", () => open(async ({ asked, page, server, setUrl }) => {
+  server.status = 404;
+  await setUrl(`${URL_A}2`);
+  assert.equal(asked.length, 2);
+  server.status = 200;
+  await wait(11);
+  assert.equal(asked.length, 3);
+  assert.equal(page.data.data.bedframeCount, 3);
+  await wait(40);
+  assert.equal(asked.length, 3, "then the minute again");
+}));
+
+test("a recount that is still running is not cancelled by the next save; the save is asked about after it", () => open(async ({ asked, page, server, setUrl }) => {
+  let answer;
+  server.hold = new Promise((r) => { answer = r; });
+  await setUrl(`${URL_A}3`);
+  page.afterOwnSave();
+  await wait(28);
+  assert.equal(asked.length, 2);
+  server.hold = null;
+  answer();
+  await wait(3);
+  assert.equal(asked.length, 3);
+  assert.match(asked[2], /fresh=1/);
 }));
 
 test("a batch save, which clears the saved lists, asks at once and past the stored copy", () => open(async ({ asked }) => {
