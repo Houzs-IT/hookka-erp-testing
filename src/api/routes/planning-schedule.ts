@@ -687,6 +687,8 @@ app.get("/capacity-audit", async (c) => {
 // "What ships, by delivery date" — the planner's morning screen (owner
 // 2026-12-25). One rule, computed server-side in ship-runway.ts.
 app.get("/runway", async (c) => {
+  const denied = await requireAnyRead(c, PLANNING_READ);
+  if (denied) return denied;
   void getOrgId(c);
   const today = todayYmdMY();
   const data = await buildShipRunway(c.var.DB, today);
