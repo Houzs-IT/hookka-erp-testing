@@ -1,6 +1,5 @@
 # Employees & Payroll — Module Guide
 
-> **Last verified: 2026-12-26** (branch `fix/second-security-pass`): worker sign-in (PIN storage, try limits, reset step, 30-day session) re-read from `worker-auth.ts`, and who is sent identity, pay and bank fields, from `workers.ts` / `worker-private.ts`. Nothing else re-checked.
 > **Last verified: 2026-10-16** (branch `fix/resigned-month-absence`, to `main`, BUG-2026-10-16-301): `labor-engine.ts` anchors re-derived after `postEmploymentAbsentDates` was added. Nothing else re-checked.
 > **Last verified: 2026-10-12** (branch `feat/labor-cost-incl-payroll-card`): `EmployeesPage` / `LeaveManagementTab` / `AttendanceTab` anchors re-derived after the Labor Cost tab grew a card ("Labor Cost incl. EPF & Allowances"). Nothing else re-checked.
 > **Last verified: 2026-10-08** (branch `fix/ot-hourly-rate-display`): the hourly-rate gotcha now names the seeded ÷9 rule from 2026-10-01 (`seedHoursOnlyRule`). Nothing else re-checked.
