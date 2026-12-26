@@ -9,32 +9,42 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 /** A kept tab's figures older than this are read again when it is shown. */
 export const SHOWN_AGAIN_MAX_AGE_MS = 5 * 60 * 1000;
 
-export type ShownBus = { on: (cb: () => void) => () => void; tell: () => void };
+export type ShownBus = {
+  on: (cb: () => void) => () => void;
+  /** Called by KeepAlive: is the tab on screen? Coming back from hidden tells the listeners. */
+  show: (active: boolean) => void;
+  isHidden: () => boolean;
+};
 
 export function createShownBus(): ShownBus {
+  let hidden = false;
   const listeners = new Set<() => void>();
   return {
     on(cb) {
       listeners.add(cb);
       return () => void listeners.delete(cb);
     },
-    tell() {
-      for (const cb of [...listeners]) cb();
+    show(active) {
+      const back = active && hidden;
+      hidden = !active;
+      if (back) for (const cb of [...listeners]) cb();
     },
+    isHidden: () => hidden,
   };
 }
 
 /** Null outside a kept tab: nothing there is ever "shown again". */
 export const ShownAgainContext = createContext<ShownBus | null>(null);
 
-/** Runs `cb` each time the kept tab holding this component comes back on screen. */
-export function useOnShownAgain(cb: () => void): void {
+/** Runs `cb` each time the kept tab holding this component comes back on screen. Returns that tab's bus. */
+export function useOnShownAgain(cb: () => void): ShownBus | null {
   const bus = useContext(ShownAgainContext);
   const latest = useRef(cb);
   useEffect(() => {
     latest.current = cb;
   }, [cb]);
   useEffect(() => bus?.on(() => latest.current()), [bus]);
+  return bus;
 }
 
 /**

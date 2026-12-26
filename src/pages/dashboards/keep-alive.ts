@@ -8,8 +8,8 @@
 // VISITED stays mounted: the inactive ones are hidden with display:none (the
 // `hidden` attribute) and FROZEN — a memo comparator skips every parent-driven
 // re-render while inactive, so a hidden tab does zero render work and keeps
-// its state, scroll, filters and charts for an instant switch-back. Its own
-// hooks stay live, so cache invalidations still refresh it in place.
+// its state, scroll, filters and charts for an instant switch-back. A cache
+// clear that reaches a hidden tab is read when the tab is shown again.
 //
 // Shared by the desktop shell (dashboard-prototype.tsx) and the phone Home
 // (m/screens/dashboard/HomeDashboard.tsx, which is what draws the dashboard on

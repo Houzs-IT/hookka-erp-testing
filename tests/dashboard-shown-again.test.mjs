@@ -20,7 +20,7 @@ doc.createElement = node;
 const React = await import("react");
 globalThis.React = React; // tsx compiles .tsx to React.createElement here
 const { createRoot } = await import("react-dom/client");
-const { useCachedJson } = await import("../src/lib/cached-fetch.ts");
+const { useCachedJson, invalidateCachePrefix } = await import("../src/lib/cached-fetch.ts");
 const { KeepAlive } = await import("../src/pages/dashboards/KeepAlive.tsx");
 const { useShownAgainTick } = await import("../src/lib/shown-again.ts");
 const h = React.createElement;
@@ -103,6 +103,32 @@ test("a quiet read that fails leaves the figures alone and is tried at the next 
   await s.show(true);
   await until(() => s.last().v === 99, "the next show asks again");
   assert.ok(s.calls > n);
+  s.end();
+});
+
+test("a clear that reaches a hidden tab is read when the tab is shown, not before", async () => {
+  const s = rig("/api/test/cleared");
+  await s.show(true);
+  await until(() => s.last()?.v === 1, "first read");
+  invalidateCachePrefix("/api/test/");
+  await until(() => s.last().v === 2, "on screen: read at once");
+  await s.show(false);
+  invalidateCachePrefix("/api/test/");
+  invalidateCachePrefix("/api/test/");
+  await settle();
+  assert.equal(s.calls, 2, "hidden: nothing is read");
+  const from = s.draws.length;
+  // The read fails: the old figures stay, and the next show asks again however young they are.
+  s.answer = () => ({ status: 500, body: { success: false, error: "down" } });
+  await s.show(true);
+  await until(() => s.calls >= 3, "asked when shown");
+  await settle();
+  assert.deepEqual(s.last(), { v: 2, loading: false, error: null });
+  s.answer = () => ({ status: 200, body: { success: true, v: 77 } });
+  await s.show(false);
+  await s.show(true);
+  await until(() => s.last().v === 77, "the next show asks again");
+  assert.ok(s.draws.slice(from).every((d) => d.v !== null && !d.loading), "never a loading state");
   s.end();
 });
 

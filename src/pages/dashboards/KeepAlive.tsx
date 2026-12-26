@@ -2,7 +2,7 @@
 // (visited-tab keep-alive) and the hooks a kept subtree can use. Split from it
 // because this file exports a component and that one exports hooks
 // (react-refresh/only-export-components).
-import { memo, useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useState, type ReactNode } from "react";
 import { ShownAgainContext, createShownBus } from "../../lib/shown-again";
 import { TabHiddenContext } from "./keep-alive";
 
@@ -29,11 +29,7 @@ export function KeepAlive({ active, children }: { active: boolean; children: Rea
   // Tells the reads inside that the tab is back on screen: those older than five
   // minutes are made again behind the figures shown (lib/shown-again.ts).
   const [bus] = useState(createShownBus);
-  const wasActive = useRef(active);
-  useEffect(() => {
-    if (active && !wasActive.current) bus.tell();
-    wasActive.current = active;
-  }, [active, bus]);
+  useEffect(() => bus.show(active), [active, bus]);
   return (
     <div hidden={!active}>
       {/* The provider sits OUTSIDE the freeze so the hidden flag still reaches
