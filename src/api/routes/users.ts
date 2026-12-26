@@ -38,6 +38,7 @@ import { tryGetOrgId } from "../lib/tenant";
 import { refCached, REF_TTL_S } from "../lib/ref-cache";
 import { BUILD_COMMIT } from "../build-stamp";
 import { freshReads } from "../lib/db-reads";
+import { tellConnectPasswordChanged } from "../lib/connect-notify";
 
 const app = new Hono<Env>();
 
@@ -628,6 +629,7 @@ app.put("/:id", async (c) => {
     // cache entry expires. We keep the 5-min TTL for the cold-start
     // performance win and invalidate on the few writes that change the
     // cached fields (role flip, deactivation, password reset, delete).
+    if (justDisabled) await tellConnectPasswordChanged(c, existing.email);
     const roleChanged = existing.role !== merged.role;
     if (roleChanged || justDisabled) {
       const { purgeUserSessions } = await import("../lib/auth-middleware");
@@ -783,6 +785,7 @@ app.delete("/:id", async (c) => {
     .bind(id)
     .run();
   await purgeUserSessions(c.var.DB, c.env.SESSION_CACHE, id);
+  await tellConnectPasswordChanged(c, existing.email);
   await syncMailboxWithActive(id, existing.isActive === 1, false, c.var.DB);
 
   const updated = await c.var.DB.prepare("SELECT * FROM users WHERE id = ?")
@@ -855,6 +858,7 @@ app.post("/:id/reset-password", async (c) => {
   // The new password works at once, even after too many wrong tries.
   await clearLoginRateLimitsStartingWith(c, `${existing.email.toLowerCase()}:`);
   await clearAccountSignInBlock(c.var.DB, existing.email);
+  await tellConnectPasswordChanged(c, existing.email);
   // Who set it; never the password or its hash.
   await emitAudit(c, {
     resource: "users",

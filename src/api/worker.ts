@@ -155,6 +155,9 @@ export type Env = {
     // is HOOKKA_LOGIN_KEY on the houzs-connect Worker (`wrangler pages secret
     // put`). Unset: that endpoint answers 503.
     CONNECT_LOGIN_KEY?: string;
+    // Where Connect is told that a password changed or an account was switched
+    // off (lib/connect-notify.ts). Unset: the built-in address.
+    CONNECT_BASE_URL?: string;
     // Houzs HRMS clock-record push (lib/hrms-push.ts): HRMS_ATTENDANCE_KEY is
     // HOOKKA_ATTENDANCE_KEY on the houzs-hrms-api Worker (`wrangler pages secret
     // put`, 32+ characters). Unset: nothing is sent. HRMS_ATTENDANCE_URL

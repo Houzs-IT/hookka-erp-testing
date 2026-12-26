@@ -57,6 +57,7 @@ import {
   sessionCookieHeader,
   csrfCookieHeader,
 } from "../lib/session-cookie";
+import { tellConnectPasswordChanged } from "../lib/connect-notify";
 
 const app = new Hono<Env>();
 
@@ -786,6 +787,7 @@ app.post("/change-password", async (c) => {
 
   // End every session (and connected AI app) for this account, this one
   // included: the person signs in again with the new password.
+  await tellConnectPasswordChanged(c, user.email);
   try {
     await purgeUserSessions(c.var.DB, c.env.SESSION_CACHE, userId);
   } catch (err) {
@@ -1169,6 +1171,7 @@ app.post("/reset-password", async (c) => {
     resourceId: user.id,
     action: "password-reset-complete",
   });
+  await tellConnectPasswordChanged(c, row.email);
 
   return c.json({
     success: true,
