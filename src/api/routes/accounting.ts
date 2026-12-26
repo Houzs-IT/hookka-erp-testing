@@ -9587,7 +9587,7 @@ function buildPnlRows(p: PnlWindow, y: PnlWindow, editable = false) {
 // clears the copies (REPORT_SETTING_WRITES). Daily Cash Position stays live.
 // ---------------------------------------------------------------------------
 type AccountingCtx = Context<Env>;
-const REPORT_SNAPSHOT_TABLE = "accounting_report_snapshot";
+export const REPORT_SNAPSHOT_TABLE = "accounting_report_snapshot";
 // Bump when a view's response SHAPE (or what its figures mean) changes — the
 // freshness probe watches tables, so a code change alone retires no copy.
 // v2: the Balance Sheet's accounts carry their Chart of Accounts parent (2026-10-21).
@@ -9612,6 +9612,21 @@ class ReportNotStored extends Error {
     this.body = body;
   }
 }
+// The table must exist before withSnapshot reads it (readSnapshot is not
+// guarded) — the shape of the other accounting snapshots.
+export async function ensureReportSnapshotTable(db: D1Database): Promise<void> {
+  await db.prepare(
+    `CREATE TABLE IF NOT EXISTS ${REPORT_SNAPSHOT_TABLE} (
+       org_id TEXT NOT NULL,
+       cache_key TEXT NOT NULL DEFAULT '',
+       data TEXT NOT NULL,
+       built_from TEXT NOT NULL,
+       built_at TEXT NOT NULL DEFAULT '',
+       refresh_count INTEGER NOT NULL DEFAULT 0,
+       PRIMARY KEY (org_id, cache_key)
+     )`,
+  ).run();
+}
 async function reportSnapshot(
   c: AccountingCtx,
   view: string,
@@ -9625,19 +9640,7 @@ async function reportSnapshot(
   if (live) return respond(c);
   const db = c.var.DB;
   const { withSnapshot } = await import("../lib/snapshot");
-  // The table must exist before withSnapshot reads it (readSnapshot is not
-  // guarded) — the shape of the other accounting snapshots.
-  await db.prepare(
-    `CREATE TABLE IF NOT EXISTS ${REPORT_SNAPSHOT_TABLE} (
-       org_id TEXT NOT NULL,
-       cache_key TEXT NOT NULL DEFAULT '',
-       data TEXT NOT NULL,
-       built_from TEXT NOT NULL,
-       built_at TEXT NOT NULL DEFAULT '',
-       refresh_count INTEGER NOT NULL DEFAULT 0,
-       PRIMARY KEY (org_id, cache_key)
-     )`,
-  ).run();
+  await ensureReportSnapshotTable(db);
   const orgId = getOrgId(c);
   // Every query parameter is part of the copy's identity (period, line, fy,
   // anchor, the company filter…), and the running month — a new month is a
@@ -9683,7 +9686,7 @@ async function reportSnapshot(
 async function clearReportSnapshots(db: Env["Variables"]["DB"], orgId: string): Promise<void> {
   await db.prepare(`DELETE FROM ${REPORT_SNAPSHOT_TABLE} WHERE org_id = ?`).bind(orgId).run().catch(() => {});
   await db
-    .prepare(`DELETE FROM ${CLOSED_MONTH_TABLE} WHERE org_id = ? AND (cache_key LIKE 'cashflow-statement:%' OR cache_key LIKE 'stock-summary:%')`)
+    .prepare(`DELETE FROM ${CLOSED_MONTH_TABLE} WHERE org_id = ? AND (cache_key LIKE 'cashflow-statement:%' OR cache_key LIKE 'stock-summary:%' OR cache_key LIKE 'pl-trend-month-%')`)
     .bind(orgId)
     .run()
     .catch(() => {});
@@ -9940,19 +9943,25 @@ app.get("/pl-trend", async (c) => {
   const orgId = getOrgId(c);
   // Every month below asks for the same tables: read each once (shared-reads.ts).
   const db = sharedReads(c.var.DB);
-  // Build the FIFO checkpoints ONCE (anchor is the latest month in the trend);
-  // every month-window below is then a synchronous lookup, not a fresh replay.
-  const matData = await loadMaterialCostData(db, orgId, anchor);
-  const dc = await loadDocDateResolver(db); // once per request — threaded into every window below
-  const cols: { ym: string; netSalesSen: number; cogsSen: number; grossProfitSen: number; otherIncomeSen: number; expenseSen: number; netProfitSen: number }[] = [];
-  for (let i = 0; i < months; i++) {
-    // newest first: anchor, anchor-1, …
+  const todayYmd = todayYmdMY();
+  // Newest first: anchor, anchor-1, …
+  const yms = Array.from({ length: months }, (_, i) => {
     let y = ay;
     let m = am - i;
     while (m <= 0) { m += 12; y -= 1; }
-    const ym = `${y}-${String(m).padStart(2, "0")}`;
-    const p = await computePnlWindow(db, orgId, ym, ym, line, matData, dc);
-    cols.push({
+    return `${y}-${String(m).padStart(2, "0")}`;
+  });
+  // The FIFO checkpoints and document dates are built at most once, and only
+  // when some month has to be computed (anchor is the latest month shown).
+  type Inputs = { db: D1Database; loaded: Promise<[MaterialCostData, DocDateCtx]> };
+  const load = (from: D1Database): Inputs => ({
+    db: from,
+    loaded: loadMaterialCostData(from, orgId, anchor).then(async (m): Promise<[MaterialCostData, DocDateCtx]> => [m, await loadDocDateResolver(from)]),
+  });
+  const monthOf = async (ym: string, inputs: Inputs) => {
+    const [matData, dc] = await inputs.loaded;
+    const p = await computePnlWindow(inputs.db, orgId, ym, ym, line, matData, dc);
+    return {
       ym,
       netSalesSen: p.netSalesSen,
       cogsSen: p.cogsSen,
@@ -9960,7 +9969,23 @@ app.get("/pl-trend", async (c) => {
       otherIncomeSen: p.otherIncomeSen,
       expenseSen: p.expenseSen,
       netProfitSen: p.netProfitSen,
-    });
+    };
+  };
+  // A month already over is kept (closedReport); only a miss computes, from
+  // fresh reads. The line is part of the report name, so rebuilding one line's
+  // copy does not delete another's.
+  let stored: Inputs | null = null;
+  const closed = await Promise.all(yms.map((ym) =>
+    isClosedPeriod(ym, todayYmd)
+      ? closedReport(c, `pl-trend-month-${line}`, ym, (fresh) => monthOf(ym, (stored ??= load(sharedReads(fresh)))))
+      : null,
+  ));
+  // The running month is computed every time (from the fresh loads, when a
+  // miss above already made them).
+  let live: Inputs | null = null;
+  const cols: Awaited<ReturnType<typeof monthOf>>[] = [];
+  for (let i = 0; i < yms.length; i++) {
+    cols.push(closed[i] ?? (await monthOf(yms[i], (live ??= stored ?? load(db)))));
   }
   return c.json({ success: true, data: { line, months, cols } });
 });

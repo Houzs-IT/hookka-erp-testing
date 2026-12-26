@@ -50,6 +50,9 @@ t("part of what is needed: the earliest delivery dates go first", async (db, cal
   const log = one(db, "SELECT * FROM audit_events WHERE resource = 'work-orders'");
   assert.deepEqual([log.action, log.resource_id, JSON.parse(log.after_json).jobCardIds.length], ["create", doc.id, 1]);
   assert.deepEqual(doc.lines[0].cards.map((c) => c.customer), ["Cust soon"]);
+  const { sales_order_id } = one(db, "SELECT sales_order_id FROM production_orders WHERE customer_name = 'Cust soon' LIMIT 1");
+  assert.ok(sales_order_id);
+  assert.deepEqual([doc.lines[0].cards[0].salesOrderId, doc.lines[0].cards[0].consignmentOrderId], [sales_order_id, ""], "the map links by id");
   assert.equal((await need(call, "WEBBING")).toMakeQty, 1);
 });
 

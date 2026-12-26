@@ -155,6 +155,9 @@ export type Env = {
     // is HOOKKA_LOGIN_KEY on the houzs-connect Worker (`wrangler pages secret
     // put`). Unset: that endpoint answers 503.
     CONNECT_LOGIN_KEY?: string;
+    // Where Connect is told that a password changed or an account was switched
+    // off (lib/connect-notify.ts). Unset: the built-in address.
+    CONNECT_BASE_URL?: string;
     // Houzs HRMS clock-record push (lib/hrms-push.ts): HRMS_ATTENDANCE_KEY is
     // HOOKKA_ATTENDANCE_KEY on the houzs-hrms-api Worker (`wrangler pages secret
     // put`, 32+ characters). Unset: nothing is sent. HRMS_ATTENDANCE_URL
@@ -176,6 +179,32 @@ export type Env = {
 };
 
 const app = new Hono<Env>();
+
+// Before anything else: the cache this request sees is its own site's, never the
+// other site's (lib/site-scope.ts).
+app.use("*", (c, next) => {
+  c.env = scopeEnv(c.env, c.req.url);
+  return next();
+});
+
+// Stickers printed while a browser sat on the bare pages.dev domain carry
+// that origin, so floor phones split across two hosts (seen in the
+// 2026-12-26 stuck-board stack traces). Fold the bare domain back onto the
+// custom one — path and query kept, so every old sticker still resolves;
+// 308 keeps the method for any stale phone still POSTing here. Preview
+// deployments (staging.…pages.dev etc.) are subdomains and do not match.
+app.use("*", async (c, next) => {
+  const u = new URL(c.req.url);
+  // Pages and assets only: the cron jobs (warm-lists / warm-daily) and other
+  // service callers POST /api/* on the bare domain, and a 308 would silently
+  // kill them (curl does not follow by default). Browsers are the ones split
+  // across hosts; APIs are host-agnostic.
+  if (u.hostname === "hookka-erp-testing.pages.dev" && !u.pathname.startsWith("/api/")) {
+    u.hostname = "erp.hookka.com";
+    return c.redirect(u.toString(), 308);
+  }
+  return next();
+});
 
 // CORS — allow the Pages origin + local Vite dev server. Override via
 // wrangler.toml [vars] API_CORS_ORIGIN for preview/prod.
@@ -340,7 +369,12 @@ app.use("/api/*", async (c, next) => {
   // back to DATABASE_URL env var only for local dev without Hyperdrive.
   const url = pickDbUrl(c.env, c.req.url);
   if (!url) throw new Error("No database connection string available (HYPERDRIVE or DATABASE_URL)");
-  const adapter = new SupabaseAdapter(getSql(url)) as unknown as D1Database;
+  const base = new SupabaseAdapter(getSql(url));
+  // Every write to a reference table moves its cache version (lib/ref-cache.ts).
+  const { refWriteTracker } = await import("./lib/ref-cache");
+  const refWrites = refWriteTracker(c.env.SESSION_CACHE);
+  base.onWrite = refWrites.onWrite;
+  const adapter = base as unknown as D1Database;
   const timer = c.get("dbTimer"); // set by timingMiddleware
   c.set("DB", instrumentD1(adapter, new URL(c.req.url).pathname, timer, c.env));
   // Claude calls made while handling this request (or in its waitUntil work) are
@@ -353,7 +387,11 @@ app.use("/api/*", async (c, next) => {
   } catch {
     /* no ExecutionContext (tests): the write is not kept alive past the request */
   }
-  await aiUsageScope.run({ db: c.var.DB, waitUntil }, next);
+  try {
+    await aiUsageScope.run({ db: c.var.DB, waitUntil }, next);
+  } finally {
+    await refWrites.flush();
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -564,6 +602,74 @@ app.post("/api/internal/rebuild-dashboard-snapshot", async (c) => {
     console.error("[rebuild-dashboard-snapshot] error:", e);
     return c.json({ ok: false, error: "rebuild failed" }, 500);
   }
+});
+
+// Once a night, build the report copies the morning's first readers would
+// otherwise wait for (.github/workflows/warm-daily.yml). Same CRON_SECRET
+// pattern as warm-lists; same compute and copy keys as the live handlers
+// (lib/warm-daily.ts), so no figure changes.
+app.post("/api/internal/warm-daily", async (c) => {
+  const expected = c.env.CRON_SECRET;
+  if (!expected || expected.length < 16) {
+    console.error("[warm-daily] CRON_SECRET unset or too short — refusing");
+    return c.json({ ok: false, error: "service unavailable" }, 503);
+  }
+  const given = c.req.header("x-cron-secret") || "";
+  if (!(await constantTimeEqual(given, expected))) {
+    return c.json({ ok: false, error: "forbidden" }, 403);
+  }
+  const t0 = Date.now();
+  const { DEFAULT_ORG_ID } = await import("./lib/tenant");
+  const { warmDaily, warmDailyPaths } = await import("./lib/warm-daily");
+  const { runningMonthYm } = await import("./lib/labour-to-date");
+  // One report per call when asked (?only=pl-trend or body {"only":[...]}):
+  // the cash flow forecast alone has measured 55-105s on prod, so the cron
+  // dispatches each target as its own request instead of one giant call.
+  let only: string[] = [];
+  try {
+    const body = (await c.req.json().catch(() => ({}))) as { only?: unknown };
+    if (Array.isArray(body.only)) only = body.only.map(String);
+  } catch { /* empty body */ }
+  const q = (c.req.query("only") || "").trim();
+  if (q) only = only.concat(q.split(","));
+  const paths = warmDailyPaths(runningMonthYm()).filter(
+    ([name]) => only.length === 0 || only.some((o) => name.startsWith(o)),
+  );
+  const { warmed, failed } = await warmDaily(c.var.DB, c.env, DEFAULT_ORG_ID, paths);
+  const elapsedMs = Date.now() - t0;
+  console.log(
+    `[warm-daily] ${elapsedMs}ms warmed=[${warmed.map((w) => `${w.name} ${w.ms}ms`).join(", ")}] failed=[${failed.map((f) => f.name).join(", ")}]`,
+  );
+  return c.json({ ok: true, elapsedMs, warmed, failed });
+});
+
+// Owner 2026-12-26: complete every job card someone DID scan but the old
+// every-piece rule left hanging ("以前旧卡 scan 到一半…全部 mark complete").
+// Dry-run by default — the owner reads the list, says the word, THEN the
+// workflow re-dispatches with {"apply":true}. The write path is the scan's
+// own (rollup + WIP/labour/material cascade), dated the day of the scan.
+app.post("/api/internal/complete-partial-scans", async (c) => {
+  const expected = c.env.CRON_SECRET;
+  if (!expected || expected.length < 16) {
+    console.error("[complete-partial-scans] CRON_SECRET unset or too short — refusing");
+    return c.json({ ok: false, error: "service unavailable" }, 503);
+  }
+  const given = c.req.header("x-cron-secret") || "";
+  if (!(await constantTimeEqual(given, expected))) {
+    return c.json({ ok: false, error: "forbidden" }, 403);
+  }
+  let apply = false;
+  try {
+    apply = ((await c.req.json()) as { apply?: unknown })?.apply === true;
+  } catch { /* empty body = dry run */ }
+  const { DEFAULT_ORG_ID } = await import("./lib/tenant");
+  const { completePartialScans } = await import("./lib/complete-partial-scans");
+  const t0 = Date.now();
+  const out = await completePartialScans(c.var.DB, DEFAULT_ORG_ID, apply);
+  console.log(
+    `[complete-partial-scans] dryRun=${out.dryRun} count=${out.count} completed=${out.completed.length} skipped=${out.skipped.length} in ${Date.now() - t0}ms`,
+  );
+  return c.json({ ok: true, ...out });
 });
 
 // Seconds of a 5-minute tick the warm job may use before it leaves the rest.
@@ -1851,6 +1957,7 @@ app.route("/api/assistant", assistant);
 import agentConsole from "./routes/agent-console";
 import { BUILD_COMMIT } from "./build-stamp";
 import { isPreviewHostname, pickDbUrl } from "./lib/db-url";
+import { scopeEnv } from "./lib/site-scope";
 import mcp, { wellKnown as mcpWellKnown, setMcpApp } from "./routes/mcp";
 import mcpAdmin from "./routes/mcp-admin";
 import { internal as mcpProactiveInternal, publicRoutes as mcpProactivePublic, me as mcpProactiveMe } from "./routes/mcp-proactive";

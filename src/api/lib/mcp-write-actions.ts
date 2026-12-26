@@ -28,8 +28,8 @@
 // routes/mcp.ts supplies the real deps (readValue as the person, the armed
 // in-process write, hasPermission, emitAudit).
 // ---------------------------------------------------------------------------
+import { tellUnusualUse } from "./mcp-usage-notice";
 import {
-  ACTIONS_PER_DAY,
   actionTarget,
   actionWeight,
   confirmedSince,
@@ -54,7 +54,7 @@ import { codeWords, companyName, dateWords, permissionWords, plainText } from ".
 import { buildGenericChange, changeLines, changeSummary, closingLine, switchTierOf, moduleAllowed, runChange, shownPath, type AuditEntry, type ChangePayload } from "./mcp-change";
 import { WRAPPERS } from "./mcp-change-wrappers";
 import { recordAiChange } from "./mcp-undo";
-import { BULK_ROWS_PER_ACTION, BULK_TOOL, buildBulkChange, bulkSummary, bulkWeight, runBulkChange } from "./mcp-bulk";
+import { BULK_TOOL, buildBulkChange, bulkSummary, bulkWeight, runBulkChange } from "./mcp-bulk";
 import { bulkGateRows, checkProposal } from "./mcp-propose-checks";
 import { actionBodyAllowed, allowlistedAction } from "./mcp-inner";
 import { parseAddressList, replyRecipients, type ThreadMessageLite } from "./mail-threading";
@@ -477,19 +477,19 @@ export function awaitingApprovalText(title: string | undefined, origin?: string)
   );
 }
 
-/** The daily cap: what is used today plus what this one counts as (a bulk change: one per BULK_ROWS_PER_ACTION rows). */
-async function overDailyCap(deps: { db: D1Database; userId: string; now?: () => number }, id: string): Promise<boolean> {
-  const used = await confirmedSince(deps.db, deps.userId, myDayStartIso(deps.now?.()));
-  return used + (await actionWeight(deps.db, id, deps.userId)) > ACTIONS_PER_DAY;
-}
-function capText(weight: number): string {
-  return weight > 1
-    ? `This bulk change counts as ${weight} of your ${ACTIONS_PER_DAY} AI actions a day (one per ${BULK_ROWS_PER_ACTION} rows), and that is more than you have left today. Make it smaller, do it in the ERP, or try again tomorrow.`
-    : `You have reached today's limit of ${ACTIONS_PER_DAY} AI actions. Do it in the ERP instead, or try again tomorrow.`;
+/** Raises the notice for an unusual day of actions (one per BULK_ROWS_PER_ACTION rows of a bulk change). Never refuses. */
+async function noteActionUse(deps: { db: D1Database; userId: string; now?: () => number }, id: string): Promise<void> {
+  try {
+    const used = await confirmedSince(deps.db, deps.userId, myDayStartIso(deps.now?.()));
+    const total = used + (await actionWeight(deps.db, id, deps.userId));
+    await tellUnusualUse(deps.db, deps.userId, "actions", total, new Date(deps.now?.() ?? Date.now()));
+  } catch (e) {
+    console.warn("[mcp] action count failed:", e instanceof Error ? e.message : String(e));
+  }
 }
 
 /**
- * confirm_action, for every kind: the main switch → under the daily cap → the
+ * confirm_action, for every kind: the main switch → the
  * action's own switch (peeked, so a switched-off action is refused without
  * using it up) → single-use claim → the body fence → ONE write as the person.
  */
@@ -501,9 +501,7 @@ export async function confirmPending(deps: ActionDeps, raw: string): Promise<Out
   // The main switch only here; each kind's own switch (incl. "Meetings & email") is checked on the peek below.
   const mainOff = await kindAllowed(deps.db, "change");
   if (mainOff) return fail(mainOff, 403);
-  if (await overDailyCap(deps, cid)) {
-    return fail(capText(await actionWeight(deps.db, cid, deps.userId)), 429);
-  }
+  await noteActionUse(deps, cid);
   const peek = await peekPendingKind(deps.db, cid, deps.tokenId, deps.userId, deps.now?.());
   if (peek) {
     const off = await kindAllowed(deps.db, peek);
@@ -586,9 +584,7 @@ export async function approveInApp(deps: Omit<ActionDeps, "tokenId">, id: string
   if (!/^mcpa_[a-f0-9]{24}$/.test(id)) return fail("Unknown approval.", 400);
   const mainOff = await kindAllowed(deps.db, "change");
   if (mainOff) return fail(mainOff, 403);
-  if (await overDailyCap(deps, id)) {
-    return fail(capText(await actionWeight(deps.db, id, deps.userId)), 429);
-  }
+  await noteActionUse(deps, id);
   const act = await claimApproval(deps.db, id, deps.userId, deps.now?.());
   if (!act) return fail(await approvalRefusal(deps.db, id, deps.userId, deps.now?.()), 404);
   const cp = obj(act.payload) as unknown as ChangePayload;

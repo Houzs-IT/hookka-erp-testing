@@ -17,8 +17,9 @@
 
 import { useMemo, useState } from "react";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { sentenceOf } from "@/lib/change-words";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { ChevronDown, ChevronRight, Clock, User as UserIcon } from "lucide-react";
+import { ChevronDown, ChevronRight, Clock } from "lucide-react";
 
 type AuditEvent = {
   id: string;
@@ -57,8 +58,6 @@ type Props = {
    * Returns null to fall back to the default formatter.
    */
   formatValue?: (key: string, value: unknown) => string | null;
-  /** Compact rendering — single-line per event, no expand-by-default. */
-  compact?: boolean;
 };
 
 const DEFAULT_IGNORED = new Set([
@@ -126,10 +125,18 @@ function computeDiff(
   const bKeys = isObj(after) ? Object.keys(after) : [];
   const allKeys = Array.from(new Set([...aKeys, ...bKeys])).sort();
   const out: { key: string; before: unknown; after: unknown }[] = [];
+  const empty = (v: unknown) => v === null || v === undefined || v === "";
   for (const k of allKeys) {
     if (ignored.has(k)) continue;
-    const av = isObj(before) ? before[k] : undefined;
-    const bv = isObj(after) ? after[k] : undefined;
+    const beforeHas = isObj(before) && Object.prototype.hasOwnProperty.call(before, k);
+    const afterHas = isObj(after) && Object.prototype.hasOwnProperty.call(after, k);
+    const av = beforeHas ? (before as Record<string, unknown>)[k] : undefined;
+    const bv = afterHas ? (after as Record<string, unknown>)[k] : undefined;
+    // Nothing changed into nothing ("— to —") is not a change worth a line.
+    if (empty(av) && empty(bv)) continue;
+    // A key the after-image does not carry was never recorded as changed:
+    // showing "from <value> to —" would claim a change nobody made.
+    if (beforeHas && !afterHas && isObj(after)) continue;
     if (JSON.stringify(av) !== JSON.stringify(bv)) {
       out.push({ key: k, before: av, after: bv });
     }
@@ -173,7 +180,6 @@ export function AuditHistoryPanel({
   ignoredFields,
   fieldLabels,
   formatValue,
-  compact,
 }: Props) {
   const url =
     resource && resourceId
@@ -217,7 +223,6 @@ export function AuditHistoryPanel({
                 ignored={ignored}
                 fieldLabels={fieldLabels}
                 formatValue={formatValue}
-                compact={!!compact}
               />
             ))}
           </div>
@@ -232,19 +237,18 @@ function AuditRow({
   ignored,
   fieldLabels,
   formatValue,
-  compact,
 }: {
   event: AuditEvent;
   ignored: Set<string>;
   fieldLabels?: Record<string, string>;
   formatValue?: (key: string, value: unknown) => string | null;
-  compact: boolean;
 }) {
   const diffs = useMemo(
     () => computeDiff(event.before, event.after, ignored),
     [event.before, event.after, ignored],
   );
-  const [expanded, setExpanded] = useState<boolean>(!compact && diffs.length > 0);
+  const [expanded, setExpanded] = useState(false);
+  const sentence = sentenceOf(event, { labels: fieldLabels, hide: ignored });
   const chip = actionChip(event.action);
   const fmt = (key: string, value: unknown): string => {
     if (formatValue) {
@@ -273,11 +277,8 @@ function AuditRow({
         )}
 
         <div className="flex-1 min-w-0 space-y-1">
+          <p className="text-sm text-[#1F1D1B] break-words">{sentence}</p>
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="inline-flex items-center gap-1 text-[#1F1D1B] font-medium">
-              <UserIcon className="h-3 w-3 text-gray-400" />
-              {event.actorUserName || event.actorUserId || (event.source === "cron" || event.source === "system" ? "System" : "Unknown")}
-            </span>
             <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold border ${chip.cls}`}>
               {chip.label}
             </span>

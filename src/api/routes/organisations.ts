@@ -23,6 +23,8 @@ import type { Env } from "../worker";
 import { hasPermission, requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
 import { emitAudit } from "../lib/audit";
+import { refCached } from "../lib/ref-cache";
+import { freshReads } from "../lib/db-reads";
 
 const app = new Hono<Env>();
 
@@ -373,13 +375,22 @@ app.get("/", async (c) => {
   const userId =
     (c.get as unknown as (k: string) => string | undefined)("userId") ?? null;
   try {
-    [organisations, cfg, userPick] = await Promise.all([
-      loadOrganisations(c.var.DB, getOrgId(c)),
-      c.var.DB
-        .prepare("SELECT * FROM inter_company_config WHERE id = 1")
-        .first<InterCompanyConfigRow>(),
+    const orgId = getOrgId(c);
+    const [registry, pick] = await Promise.all([
+      refCached(c, `organisations:${orgId}`, ["organisations", "inter_company_config"], async () => {
+        const db = freshReads(c.var.DB);
+        const [list, row] = await Promise.all([
+          loadOrganisations(db, orgId),
+          db
+            .prepare("SELECT * FROM inter_company_config WHERE id = 1")
+            .first<InterCompanyConfigRow>(),
+        ]);
+        return { list, row };
+      }),
       loadUserActiveOrgId(c.var.DB, userId),
     ]);
+    ({ list: organisations, row: cfg } = registry);
+    userPick = pick;
   } catch {
     organisations = FALLBACK_ORGS;
     cfg = null;

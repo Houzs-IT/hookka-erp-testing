@@ -88,7 +88,7 @@ is enforced by hand in the handler, not by the middleware.
 | `replaceRackItems` | `src/api/routes/warehouse.ts:204` | Rewrite a rack's `rack_items` set |
 | `POST /movements` | `src/api/routes/warehouse.ts:497` | Stock in/out movement ledger write |
 | `buildRackStockInStatements` | `src/api/routes/public-rack-qr.ts:128` | Move-aware idempotent per-piece stock-in |
-| `POST /:rackId/stock-in` | `src/api/routes/public-rack-qr.ts:633` | Public rack QR stock-in handler |
+| `POST /:rackId/stock-in` | `src/api/routes/public-rack-qr.ts:667` | Public rack QR stock-in handler |
 | `resolveCard` | `src/api/routes/public-rack-write.ts:80` | Archive-aware token → packing card |
 | `POST /:token/rack` | `src/api/routes/public-rack-write.ts:228` | Public `/p/` set/clear rackingNumber |
 | `POST /:token/advance` | `src/api/routes/public-do-qr.ts:715` | Public DO forward transition (dispatch/deliver) |

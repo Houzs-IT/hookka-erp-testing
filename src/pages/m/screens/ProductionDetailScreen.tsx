@@ -25,6 +25,7 @@ import { useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Calendar, CalendarCheck, CalendarClock, CirclePause, History, Info, Route, ShoppingCart, ChevronRight } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { sentenceOf } from "@/lib/change-words";
 import { cellFor, stageKind } from "@/pages/production/utils";
 import type { ProductionOrder } from "@/pages/production/types";
 import { MobileHeader, Sheet } from "../components";
@@ -381,7 +382,7 @@ export function ProductionDetailScreen() {
                   {shortDate(dateOnly(h, "createdAt", "ts", "timestamp"))}
                 </span>
                 <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 600, color: M.raisin }}>
-                  {str(h, "action", "eventLabel", "summary", "message") || "—"}
+                  {h.action ? sentenceOf({ ...h, action: str(h, "action"), resource: "production-orders" }) : str(h, "eventLabel", "summary", "message") || "—"}
                 </span>
                 <span style={{ flex: "none", fontSize: 11.5, color: M.ink }}>{str(h, "actor", "userName")}</span>
               </div>

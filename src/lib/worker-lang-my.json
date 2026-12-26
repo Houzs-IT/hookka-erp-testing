@@ -18,6 +18,8 @@
   "login.forgotPin": "PIN မေ့နေပါသလား?",
   "login.resetTitle": "PIN ပြန်သတ်မှတ်",
   "login.phoneLast4": "ဖုန်းနံပါတ် နောက်ဆုံး ၄လုံး",
+  "login.empNoRequired": "သင့်ဝန်ထမ်းနံပါတ် ထည့်ပါ။",
+  "login.pinSixDigits": "PIN သည် ဂဏန်း ၆ လုံး ဖြစ်ရမည်။",
   "login.phoneLast4Required": "ဖုန်းနံပါတ် နောက်ဆုံး ၄လုံး ထည့်ပါ",
   "login.resetSubmit": "PIN အသစ်ထည့်ပါ",
   "login.pinChanged": "သင့် PIN ပြောင်းပြီးပါပြီ။ PIN အသစ်ဖြင့် ဝင်ပါ။",
@@ -369,6 +371,7 @@
   "err.unknownDept": "ထိုဌာနကို ရှာမတွေ့ပါ။ အခြားတစ်ခုကို ရွေးပါ။",
   "err.pinNeedsPhone": "သင့်ဖုန်းနံပါတ် မှတ်တမ်းတွင် မရှိပါ။ ရုံးကို ထည့်ခိုင်းပြီးမှ PIN သတ်မှတ်ပါ။",
   "err.pinReset": "ဝင်ရောက်မီ PIN ကို ပြန်သတ်မှတ်ပါ။",
+  "err.pinOffice": "သင့် PIN က အဟောင်းဖြစ်ပြီး ဖုန်းနံပါတ် မှတ်တမ်းမရှိပါ။ PIN အသစ်ကို ရုံးမှာ တောင်းပါ။",
   "err.pinNotSet": "သင့်တွင် PIN မရှိသေးပါ။ ဦးစွာ PIN သတ်မှတ်ပါ။",
   "err.wrongPin": "PIN မှားနေပါသည်။ ထပ်ကြိုးစားပါ။",
   "err.tellIt": "IT ကို ပြောပြပါ",
@@ -405,5 +408,6 @@
   "tasks.retry": "Try again",
   "load.missing": "အချက်အလက်အချို့ ဖွင့်မရပါ။ သင်မြင်နေရသည်မှာ မပြည့်စုံနိုင်ပါ။",
   "load.retry": "ထပ်စမ်းကြည့်ပါ",
+  "load.slow": "ကွန်ရက်နှေးနေသည် — ဆက်ကြိုးစားနေသည်။",
   "tasks.oldest": "Oldest"
 }

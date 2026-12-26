@@ -35,6 +35,7 @@ import { accessGrantError, roleGranted, userAdminNotes } from "./mcp-user-admin"
 import { bodyTypeError, DELETE_VALUE, type BodyType } from "./mcp-body-schema";
 import { plainJobCard, plainLines } from "./mcp-job-card-plain";
 import { alsoHappens } from "./mcp-also-happens";
+import { oneLine } from "./mcp-safe-text";
 import { actionHeadline, areaWords, companyName, fieldWords, ID_KEY, isRecordId, keyWords, nounOf, permissionWords, plainText, recordName, shortId, valueWords } from "./mcp-words";
 
 type Db = D1Database;
@@ -485,15 +486,10 @@ export function docOf(body: unknown): Obj {
   return b.data !== undefined && (b.success !== undefined || Object.keys(b).length <= 4) && !Array.isArray(b.data) ? obj(b.data) : b;
 }
 
-/** Line breaks and other control characters as visible escapes: a value can never forge a summary line. */
-const escCtl = (t: string): string =>
-  // eslint-disable-next-line no-control-regex -- matching control characters is the point
-  t.replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, (ch) => (ch === "\n" ? "\\n" : ch === "\r" ? "\\r" : ch === "\t" ? "\\t" : `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`));
-
-/** A value in words (mcp-words.ts). `full` = never shortened (the in-app Approve page). */
+/** A value in words (mcp-words.ts). `full` = never shortened (the confirm summary and the in-app Approve page). */
 export function show(field: string, v: unknown, full = false, names: Record<string, string> = {}): string {
   if (v === undefined) return "(not shown to you)";
-  const t = escCtl(valueWords(field, v, names));
+  const t = oneLine(valueWords(field, v, names));
   return full || t.length <= 200 ? t : `${t.slice(0, 197)}...`;
 }
 
@@ -936,10 +932,10 @@ export function changeRequestAllowed(req: ChangeRequest): { ok: true; route: Cat
 
 /** How one record is named on a card: the number and name staff use, else a short id. */
 export function docName(d: DocWatch): string {
-  if (d.who) return escCtl(d.who);
+  if (d.who) return oneLine(d.who);
   if (d.createdBy) return `New ${nounFor(d.resource)}`;
   const t = d.number || d.id || "";
-  return t ? escCtl(isRecordId(t) ? shortId(t) : t) : areaWords(d.resource);
+  return t ? oneLine(isRecordId(t) ? shortId(t) : t) : areaWords(d.resource);
 }
 const nounFor = (module: string) => areaWords(module).replace(/s$/, "");
 
@@ -961,10 +957,10 @@ export function changeLines(p: ChangePayload, full = false): string[] {
     const val = (key: string, v: unknown) => show(key, v, full, d.names);
     for (const f of d.fields) {
       const key = keyOfField(f);
-      const label = escCtl(fieldWords(f.label));
+      const label = oneLine(fieldWords(f.label));
       const inside = f.watch ? null : listChanges(f.label, f.before, f.intended, f.upsertKey);
       if (inside?.length) {
-        for (const c of inside) out.push(`${head}${escCtl(fieldWords(c.field))}: ${val(c.key, c.before)} -> ${val(c.key, c.after)}`);
+        for (const c of inside) out.push(`${head}${oneLine(fieldWords(c.field))}: ${val(c.key, c.before)} -> ${val(c.key, c.after)}`);
         continue;
       }
       if (f.watch) out.push(`${head}${label} is now ${val(key, f.before)} (checked again before it is saved)`);
@@ -993,10 +989,10 @@ export function changePairs(p: ChangePayload): { doc: string; field: string; bef
       if (f.watch) continue;
       const inside = listChanges(f.label, f.before, f.intended, f.upsertKey);
       if (inside?.length) {
-        for (const c of inside) out.push({ doc, field: escCtl(fieldWords(c.field)), before: val(c.key, c.before), after: val(c.key, c.after), key: c.field });
+        for (const c of inside) out.push({ doc, field: oneLine(fieldWords(c.field)), before: val(c.key, c.before), after: val(c.key, c.after), key: c.field });
         continue;
       }
-      out.push({ doc, field: escCtl(fieldWords(f.label)), before: val(keyOfField(f), f.before), after: val(keyOfField(f), f.intended), key: f.label });
+      out.push({ doc, field: oneLine(fieldWords(f.label)), before: val(keyOfField(f), f.before), after: val(keyOfField(f), f.intended), key: f.label });
     }
   }
   return out;
@@ -1061,13 +1057,13 @@ export const companyLine = (p: ChangePayload): string =>
 
 export function changeSummary(p: ChangePayload, warnings: string[] = []): string {
   const plain = plainJobCard(p);
-  const lines = plain ? plainLines(plain).map(escCtl) : changeLines(p);
+  const lines = plain ? plainLines(plain).map(oneLine) : changeLines(p, true);
   return (
-    `${escCtl(plain ? p.title : plainText(p.title))}\n${companyLine(p)}\n` +
+    `${oneLine(plain ? p.title : plainText(p.title))}\n${companyLine(p)}\n` +
     lines.map((l) => `- ${l}`).join("\n") +
     (plain?.effects.length ? `\nWhen it is completed, Hookka also:\n${plain.effects.map((x) => `- ${x}`).join("\n")}` : "") +
-    (!plain && p.notes?.length ? `\n${p.notes.map((n) => `Also: ${escCtl(plainText(n))}`).join("\n")}` : "") +
-    (warnings.length ? `\n${warnings.map((w) => `Warning: ${escCtl(plainText(w))}`).join("\n")}` : "") +
+    (!plain && p.notes?.length ? `\n${p.notes.map((n) => `Also: ${oneLine(plainText(n))}`).join("\n")}` : "") +
+    (warnings.length ? `\n${warnings.map((w) => `Warning: ${oneLine(plainText(w))}`).join("\n")}` : "") +
     `\n${closingLine(p.tier)}`
   );
 }

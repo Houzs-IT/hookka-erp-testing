@@ -311,14 +311,19 @@ async function isAddOfExistingColumn(sql: Sql, pgSql: string): Promise<boolean> 
   }
 }
 
+/** Told about every statement that ran, with the rows it touched (lib/ref-cache.ts). */
+export type OnWrite = (pgSql: string, rows?: number) => Promise<void> | void
+
 export class PgBoundStatement {
   readonly pgSql: string
   readonly params: unknown[]
   private sql: Sql
-  constructor(sql: Sql, pgSql: string, params: unknown[]) {
+  private onWrite?: OnWrite
+  constructor(sql: Sql, pgSql: string, params: unknown[], onWrite?: OnWrite) {
     this.sql = sql
     this.pgSql = pgSql
     this.params = params
+    this.onWrite = onWrite
   }
 
   // D1PreparedStatement shape compat — bind on an already-bound returns self,
@@ -330,6 +335,7 @@ export class PgBoundStatement {
     const rows = (await withConnRetry(() =>
       this.sql.unsafe(this.pgSql, this.params as never),
     )) as unknown as T[]
+    await this.onWrite?.(this.pgSql, (rows as { count?: number }).count)
     return rows
   }
 
@@ -338,6 +344,7 @@ export class PgBoundStatement {
     const rows = (await withConnRetry(() =>
       this.sql.unsafe(this.pgSql, this.params as never),
     )) as unknown as T[]
+    await this.onWrite?.(this.pgSql, (rows as { count?: number }).count)
     return {
       results: rows,
       success: true,
@@ -349,6 +356,7 @@ export class PgBoundStatement {
     const rows = (await withConnRetry(() =>
       this.sql.unsafe(this.pgSql, this.params as never),
     )) as unknown as T[]
+    await this.onWrite?.(this.pgSql, (rows as { count?: number }).count)
     return rows[0] ?? null
   }
 
@@ -363,6 +371,7 @@ export class PgBoundStatement {
       count?: number
     }
     const changes = typeof res.count === 'number' ? res.count : 0
+    await this.onWrite?.(this.pgSql, res.count ?? undefined)
     return {
       success: true,
       meta: { ...emptyMeta, changes, rows_written: changes, duration: Date.now() - t0 },
@@ -374,28 +383,30 @@ export class PgBoundStatement {
 export class PgPreparedStatement {
   readonly pgSql: string
   private sql: Sql
-  constructor(sql: Sql, pgSql: string) {
+  private onWrite?: OnWrite
+  constructor(sql: Sql, pgSql: string, onWrite?: OnWrite) {
     this.sql = sql
     this.pgSql = pgSql
+    this.onWrite = onWrite
   }
 
   bind(...params: unknown[]): PgBoundStatement {
-    return new PgBoundStatement(this.sql, this.pgSql, params)
+    return new PgBoundStatement(this.sql, this.pgSql, params, this.onWrite)
   }
 
   // Allow calling all/first/run/raw directly without bind() (D1 supports this
   // shape for param-free queries).
   all<T = unknown>() {
-    return new PgBoundStatement(this.sql, this.pgSql, []).all<T>()
+    return new PgBoundStatement(this.sql, this.pgSql, [], this.onWrite).all<T>()
   }
   first<T = unknown>() {
-    return new PgBoundStatement(this.sql, this.pgSql, []).first<T>()
+    return new PgBoundStatement(this.sql, this.pgSql, [], this.onWrite).first<T>()
   }
   run() {
-    return new PgBoundStatement(this.sql, this.pgSql, []).run()
+    return new PgBoundStatement(this.sql, this.pgSql, [], this.onWrite).run()
   }
   raw<T = unknown>() {
-    return new PgBoundStatement(this.sql, this.pgSql, []).raw<T>()
+    return new PgBoundStatement(this.sql, this.pgSql, [], this.onWrite).raw<T>()
   }
 }
 
@@ -412,6 +423,7 @@ export class SupabaseAdapter {
   private sql: Sql
   /** Set only on the adapter `transaction()` hands out. */
   private tx: TransactionSql | null
+  onWrite?: OnWrite
   constructor(sql: Sql, tx: TransactionSql | null = null) {
     this.sql = sql
     this.tx = tx
@@ -436,7 +448,8 @@ export class SupabaseAdapter {
    */
   async transaction<T>(fn: (db: SupabaseAdapter) => Promise<T>): Promise<T> {
     if (this.tx) return fn(this)
-    return (await this.sql.begin(async (tx) => {
+    const writes = this.heldWrites()
+    const result = (await this.sql.begin(async (tx) => {
       let chain: Promise<unknown> = Promise.resolve()
       const serial = <R>(f: () => Promise<R>): Promise<R> => {
         const p = chain.then(f, f)
@@ -450,8 +463,11 @@ export class SupabaseAdapter {
       } as unknown as Sql
       const db = new SupabaseAdapter(scoped, tx)
       db.inSavepoint = inSavepoint
+      db.onWrite = writes.hold
       return fn(db)
     })) as T
+    await writes.report()
+    return result
   }
 
   /**
@@ -460,7 +476,8 @@ export class SupabaseAdapter {
    * error: Postgres answers the COMMIT of a broken transaction with a silent ROLLBACK.
    */
   async allOrNothing<T>(fn: (db: SupabaseAdapter) => Promise<T>): Promise<T> {
-    return (await this.sql.begin(async (tx) => {
+    const writes = this.heldWrites()
+    const out = (await this.sql.begin(async (tx) => {
       let failure: unknown
       const scoped = {
         unsafe: async (q: string, p?: never) => {
@@ -476,23 +493,43 @@ export class SupabaseAdapter {
       } as unknown as Sql
       const db = new SupabaseAdapter(scoped, tx)
       db.inSavepoint = (f) => f(scoped as unknown as TransactionSql)
+      db.onWrite = writes.hold
       const result = await fn(db)
       if (failure) throw failure
       return result
     })) as T
+    await writes.report()
+    return out
+  }
+
+  private heldWrites() {
+    const held: [string, number | undefined][] = []
+    return {
+      hold: (pgSql: string, rows?: number) => {
+        held.push([pgSql, rows])
+      },
+      report: async () => {
+        for (const [pgSql, rows] of held) await this.onWrite?.(pgSql, rows)
+      },
+    }
   }
   private inSavepoint: (<R>(f: (s: TransactionSql) => Promise<R>) => Promise<R>) | null = null
 
   prepare(rawSql: string): PgPreparedStatement {
-    return new PgPreparedStatement(this.sql, translateSql(rawSql))
+    return new PgPreparedStatement(this.sql, translateSql(rawSql), this.onWrite)
   }
 
   async batch<T = unknown>(
     stmts: (PgBoundStatement | PgPreparedStatement | D1PreparedStatement)[],
   ): Promise<{ results: T[]; success: true; meta: D1Meta }[]> {
     // Inside transaction(): the batch is one savepoint, still all-or-nothing.
-    if (this.inSavepoint) return await this.inSavepoint((s) => runBatch<T>(s, stmts))
-    return await withConnRetry(() => this.sql.begin((tx) => runBatch<T>(tx, stmts)))
+    const out = this.inSavepoint
+      ? await this.inSavepoint((s) => runBatch<T>(s, stmts))
+      : await withConnRetry(() => this.sql.begin((tx) => runBatch<T>(tx, stmts)))
+    for (let i = 0; i < stmts.length; i++) {
+      await this.onWrite?.((stmts[i] as PgBoundStatement).pgSql, out[i]?.meta.changes)
+    }
+    return out
   }
 }
 

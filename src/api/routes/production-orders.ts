@@ -43,7 +43,7 @@ import { postJobCardLabor, consumeRawMaterialsForJobCard } from "../lib/po-cost-
 // RM at all — stock only moved at the PO-completion safety net. Same contract
 // as the PATCH path: idempotent per (PO, wipKey, dept); a failure is logged and
 // never fails the scan (the work physically happened).
-async function consumeRmForScannedJc(
+export async function consumeRmForScannedJc(
   db: D1Database,
   poId: string,
   jc: { id: string; wipKey?: string | null; departmentCode?: string | null },
@@ -64,8 +64,9 @@ async function consumeRmForScannedJc(
   }
 }
 import { resolveWorkerToken } from "./worker-auth";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, requireAnyRead } from "../lib/rbac";
 import { type SequenceCard } from "../lib/sequence-lock";
+import { foamPairCardsToComplete, readScanRules } from "../lib/scan-foam-pair";
 import { SEQUENCE_UNLOCK_ROLES } from "../lib/sequence-lock-scope";
 import { isRecordingGap, type UnlockReasonCode } from "../lib/sequence-unlock-reasons";
 import { filterPayload, foreignCustomerIds, isCustomerScoped, salesOrderScopeSql } from "../lib/customer-scope";
@@ -164,6 +165,7 @@ import {
 } from "../lib/outsource-issue";
 import { fanOutTarget, singleCardTarget } from "../lib/outsource-targets";
 import type { IssueHandover } from "../lib/outsource-issue";
+import { PRODUCTION_ORDERS_READ } from "../lib/read-gates";
 
 // ---------------------------------------------------------------------------
 // overdue-counts snapshot key — ONE definition, used by the route AND the warm
@@ -602,6 +604,8 @@ app.get("/sequence-unlocks", async (c) => {
 });
 
 app.get("/overdue-counts", async (c) => {
+  const refused = await requireAnyRead(c, PRODUCTION_ORDERS_READ, ["operations"]);
+  if (refused) return refused;
   // An aggregate, so nothing downstream can narrow it — the badge would keep
   // counting other people's overdue orders.
   const result = await computeOverdueCounts(c, c.req.query("dept") ?? null);
@@ -954,6 +958,8 @@ async function* poListJson(
 }
 
 app.get("/", async (c) => {
+  const refused = await requireAnyRead(c, PRODUCTION_ORDERS_READ, ["operations"]);
+  if (refused) return refused;
   const statusParam = c.req.query("status");
   const statuses = statusParam
     ? statusParam
@@ -1392,6 +1398,8 @@ app.get("/", async (c) => {
 // Distinct WIPs that have appeared in any JobCard to date.
 // ---------------------------------------------------------------------------
 app.get("/historical-wips", async (c) => {
+  const refused = await requireAnyRead(c, PRODUCTION_ORDERS_READ, ["operations"]);
+  if (refused) return refused;
   const orgId = getOrgId(c);
   // PR 7 follow-up 2026-05-21 — cache-aside snapshot. This endpoint scans
   // every PO + every job card via fetchAllPOs() then dedups into a small
@@ -1464,6 +1472,8 @@ app.get("/historical-wips", async (c) => {
 // GET /api/production-orders/historical-fgs
 // ---------------------------------------------------------------------------
 app.get("/historical-fgs", async (c) => {
+  const refused = await requireAnyRead(c, PRODUCTION_ORDERS_READ, ["operations"]);
+  if (refused) return refused;
   const orgId = getOrgId(c);
   // PR 7 follow-up 2026-05-21 — cache-aside snapshot (see historical-wips
   // above). Scans every PO via fetchAllPOs() then dedups into a small
@@ -2213,6 +2223,43 @@ app.post("/:id/scan-complete", async (c) => {
       409,
     );
   }
+  // TEMPORARY foam pair rule (owner 2026-12-26; src/api/lib/scan-foam-pair.ts):
+  // a Foam Bonding scan on a sofa cushion/armrest first completes the chain's
+  // unfinished Foam Cutting card — same worker, same instant, through the same
+  // completion machinery — so the sequence gate below sees it done. Any other
+  // unfinished upstream step still refuses exactly as before.
+  if ((scannedJc.departmentCode || "") === "FOAM") {
+    const rules = await readScanRules(db);
+    const pairSibs = rules.foamPairAutoComplete && rules.foamPairWipTypes.includes(scannedJc.wipType || "")
+      ? ((await db.prepare("SELECT * FROM job_cards WHERE productionOrderId = ?").bind(scannedId).all<JobCardRow>()).results ?? [])
+      : [];
+    const pairNowIso = new Date().toISOString();
+    const pairToday = todayYmdMY();
+    for (const cut of foamPairCardsToComplete(scannedJc, pairSibs, rules)) {
+      const cutJc = pairSibs.find((j) => j.id === cut.id);
+      if (!cutJc) continue;
+      await ensurePiecePicsForJc(db, cutJc);
+      const cutSlots = await db
+        .prepare("SELECT * FROM piece_pics WHERE jobCardId = ?")
+        .bind(cutJc.id)
+        .all<PiecePicRow>();
+      // The same person cut and glued — that is the whole rule — so PIC1 of
+      // every open piece is the scanning worker, exactly as the Foam Cutting
+      // schedule barcode would have recorded it.
+      for (const slot of cutSlots.results ?? []) await claimPieceSlot(db, slot.id, worker, pairNowIso);
+      const cutRoll = await rollupScannedCard(db, cutJc, { nowIso: pairNowIso, today: pairToday, startCard: true });
+      await recordScanEvents(db, cutRoll.eventsBefore, cutRoll.mergedJc, {
+        workerName: worker.name,
+        sessionUserId: ctxUserId,
+      });
+      scheduleFireAndForget(c, fireAndForgetSyncJc(c, cutRoll.mergedJc, scannedPo));
+      if (cutRoll.jcJustCompleted) {
+        await applyWipInventoryChange(db, scannedPo, cutRoll.mergedJc, "COMPLETED", pairSibs, cutJc.status, { orgId: scanOrgId(c), source: "SCAN" });
+        await postJobCardLabor(db, cutRoll.mergedJc.id, scannedId);
+        await consumeRmForScannedJc(db, scannedId, cutRoll.mergedJc);
+      }
+    }
+  }
   // ---- Upstream sequence lock (owner 2026-09-06) --------------------------
   // A scan completes the card, so it consumes upstream WIP — the same reason
   // the desktop PATCH path is gated in _helpers.ts. Gating one surface and not
@@ -2477,7 +2524,7 @@ app.post("/:id/scan-complete", async (c) => {
     if (took === 1) newCompletedAt = nowIso;
   }
 
-  // Rollup: all slots for this JC have pic1 → mark JC COMPLETED.
+  // Rollup: one scanned piece marks the JC COMPLETED (whole-WIP rule).
   const rollup = await rollupScannedCard(db, target.jc, {
     nowIso,
     today,
@@ -2645,6 +2692,29 @@ async function gateFanOutSequence(
   });
   return gate.response;
 }
+
+// Owner 2026-12-26: the repair's dry-run list, readable by an admin session
+// (the dispatch workflow prints counts only — the repo is public). Read-only:
+// the write stays behind CRON_SECRET in /api/internal/complete-partial-scans.
+app.get("/partial-scans", async (c) => {
+  const denied = await requirePermission(c, "production-orders", "read");
+  if (denied) return denied;
+  const { listPartialScans } = await import("../lib/complete-partial-scans");
+  const rows = await listPartialScans(c.var.DB);
+  return c.json({
+    success: true,
+    data: rows.map((r) => ({
+      po: r.poNo,
+      dept: r.departmentCode,
+      wip: r.wipLabel,
+      status: r.status,
+      scannedAt: r.firstScanAt,
+      by: r.firstScanBy,
+      held: (r.holdReason ?? "") !== "" ? true : undefined,
+      cancelled: (r.poStatus ?? "").toUpperCase() === "CANCELLED" ? true : undefined,
+    })),
+  });
+});
 
 app.post("/:id/scan-complete-dept", async (c) => {
   // Two auth paths (mirrors /scan-complete): a dashboard user (userId stamped
@@ -3240,8 +3310,8 @@ app.post("/:id/scan-complete-shared", async (c) => {
       .all<PiecePicRow>();
     // Per-piece: a "wk" sticker carries p=<pieceNo>, so bind ONLY that physical
     // piece's slot. Without pieceNo (legacy sticker) fill every slot at once.
-    // Completion is still judged over ALL slots (allSlotsRes below), so the card
-    // only flips COMPLETED once every piece has been scanned.
+    // Either way ONE filled slot completes the card (whole-WIP rule, owner
+    // 2026-12-26); a card this scan filled nothing on is left alone.
     const slotsToFill =
       pieceNo != null
         ? (slotsRes.results ?? []).filter((s) => s.pieceNo === pieceNo)

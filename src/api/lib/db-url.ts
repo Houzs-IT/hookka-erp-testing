@@ -31,9 +31,11 @@ export function isPreviewHostname(requestUrl: string): boolean {
   }
 }
 
+/**
+ * A test address without its own database gets none (worker.ts then answers with
+ * that error). It never falls back to the live one.
+ */
 export function pickDbUrl(env: Env["Bindings"], requestUrl: string): string | undefined {
-  if (isPreviewHostname(requestUrl) && env.HYPERDRIVE_STAGING?.connectionString) {
-    return env.HYPERDRIVE_STAGING.connectionString;
-  }
+  if (isPreviewHostname(requestUrl)) return env.HYPERDRIVE_STAGING?.connectionString;
   return env.HYPERDRIVE?.connectionString ?? env.DATABASE_URL;
 }

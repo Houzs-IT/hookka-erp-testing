@@ -211,7 +211,7 @@ function FormBody({ editId, seed }: { editId: string | null; seed: Seed }) {
 
   // Sofa lines from a saved order / copy / case have no model; fill it from the catalogue like desktop (create.tsx:521).
   const needsModel = lines.some((l) => l.itemCategory === "SOFA" && !l.baseModel.trim());
-  const catalogue = useCachedJson<{ data?: Array<Record<string, unknown>> }>(needsModel ? "/api/products" : null, 300);
+  const catalogue = useCachedJson<{ data?: Array<Record<string, unknown>> }>(needsModel ? "/api/products?view=list" : null, 300);
   useEffect(() => {
     const prods = catalogue.data?.data;
     if (!prods) return;

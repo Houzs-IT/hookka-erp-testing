@@ -16,7 +16,7 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
-import { hasPermission, requirePermission } from "../lib/rbac";
+import { hasPermission, requirePermission, requireAnyRead } from "../lib/rbac";
 import { buildAuditStatement, emitAudit, recordAuditCreatedMetric } from "../lib/audit";
 import { demoteOtherActiveBomsStatement, oneActivePerProduct } from "../lib/bom-single-active";
 import {
@@ -26,6 +26,7 @@ import {
 } from "../lib/bom-edit-card-sync";
 import { todayYmdMY } from "../../lib/utils";
 import { memoizeSelfApply, runSelfApply } from "../lib/self-apply";
+import { BOM_READ } from "../lib/read-gates";
 
 const app = new Hono<Env>();
 
@@ -206,6 +207,8 @@ async function hideBomCost<T extends { labourCost: number; materialCost: number;
 
 // GET /api/bom — list all BOM versions, optional ?productId= filter
 app.get("/", async (c) => {
+  const refused = await requireAnyRead(c, BOM_READ);
+  if (refused) return refused;
   const productId = c.req.query("productId");
   const sql = productId
     ? "SELECT * FROM bom_versions WHERE productId = ? ORDER BY id"
@@ -307,6 +310,8 @@ app.post("/", async (c) => {
 
 // GET /api/bom/templates — list templates, all filters are SQL WHERE clauses
 app.get("/templates", async (c) => {
+  const refused = await requireAnyRead(c, BOM_READ);
+  if (refused) return refused;
   const category = c.req.query("category");
   const baseModel = c.req.query("baseModel");
   const search = c.req.query("search");
@@ -379,6 +384,8 @@ app.get("/templates", async (c) => {
 // GET /api/bom/templates/:id — one template, in full. The AI connector reads it before and after an edit,
 // so every WIP, process and material there now can be checked (owner 2026-12-22).
 app.get("/templates/:id", async (c) => {
+  const refused = await requireAnyRead(c, BOM_READ);
+  if (refused) return refused;
   const row = await c.var.DB.prepare(
     `WITH _hd_now AS (SELECT NOW() AS _hd_uncached)
        SELECT bom_templates.* FROM bom_templates, _hd_now WHERE id = ?`,
@@ -1560,6 +1567,8 @@ app.post("/audit-contamination", async (c) => {
 
 // GET /api/bom/:id — single BOM version
 app.get("/:id", async (c) => {
+  const refused = await requireAnyRead(c, BOM_READ);
+  if (refused) return refused;
   const id = c.req.param("id");
   const row = await c.var.DB.prepare("SELECT * FROM bom_versions WHERE id = ?")
     .bind(id)

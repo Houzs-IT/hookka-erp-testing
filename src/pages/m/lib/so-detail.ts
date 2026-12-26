@@ -13,6 +13,7 @@
 
 // Relative (not "@/"): the node test runner resolves this file without the app
 // tsconfig's path alias.
+import { sentenceOf } from "../../../lib/change-words";
 import { specialWords } from "../../../lib/special-order-surcharge";
 import { cellFor, stageKind, DEPARTMENTS } from "../../production/utils";
 import type { ProductionOrder } from "../../production/types";
@@ -460,12 +461,16 @@ export function auditChangedFields(before: unknown, after: unknown): string[] {
   return out;
 }
 
-export type AuditEvent = { key: string; title: string; fields: string[]; by: string; at: string };
+export type AuditEvent = { key: string; title: string; sentence: string; fields: string[]; by: string; at: string };
 
 export function auditEvents(events: Row[]): AuditEvent[] {
   return events.map((e, i) => ({
     key: s(e, "id") || String(i),
     title: auditActionLabel(s(e, "action")),
+    sentence: sentenceOf(
+      { resource: s(e, "resource") || "sales-orders", action: s(e, "action"), before: e.before, after: e.after, actorUserName: s(e, "actorUserName", "actor_user_name"), source: s(e, "source") },
+      { hide: AUDIT_HIDDEN, labels: AUDIT_FIELD_LABELS },
+    ),
     fields: auditChangedFields(e.before, e.after),
     // /api/audit-events returns `actorUserName` (audit-events.ts).
     by: s(e, "actorUserName", "actor_user_name"),

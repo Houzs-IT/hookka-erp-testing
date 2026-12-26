@@ -18,6 +18,8 @@
   "login.forgotPin": "Lupa PIN?",
   "login.resetTitle": "Set Semula PIN",
   "login.phoneLast4": "4 digit terakhir nombor telefon",
+  "login.empNoRequired": "Masukkan nombor pekerja anda.",
+  "login.pinSixDigits": "PIN mesti 6 digit.",
   "login.phoneLast4Required": "Masukkan 4 digit terakhir nombor telefon anda",
   "login.resetSubmit": "Tetapkan PIN Baru",
   "login.pinChanged": "PIN anda telah ditukar. Log masuk dengan PIN baru.",
@@ -369,6 +371,7 @@
   "err.unknownDept": "Jabatan itu tidak dijumpai. Pilih yang lain.",
   "err.pinNeedsPhone": "Nombor telefon anda tiada dalam rekod. Minta pejabat tambah, kemudian tetapkan PIN.",
   "err.pinReset": "Tetapkan PIN anda semula sebelum log masuk.",
+  "err.pinOffice": "PIN anda sudah lama dan tiada nombor telefon dalam rekod. Minta pejabat beri anda PIN baharu.",
   "err.pinNotSet": "Anda belum ada PIN. Tetapkan PIN dahulu.",
   "err.wrongPin": "PIN salah. Cuba lagi.",
   "err.tellIt": "Sila beritahu IT",
@@ -405,5 +408,6 @@
   "tasks.retry": "Cuba lagi",
   "load.missing": "Sebahagian maklumat tidak dapat dimuatkan. Apa yang anda lihat mungkin tidak lengkap.",
   "load.retry": "Cuba lagi",
+  "load.slow": "Talian perlahan — masih mencuba.",
   "tasks.oldest": "Tertua"
 }

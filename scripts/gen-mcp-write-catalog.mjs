@@ -195,6 +195,7 @@ function tierFor(entry, auth) {
   const s = segs(entry.path);
   const mod = s[1] ?? "";
   if (/^\/api\/(mcp|mcp-admin|mcp-proactive)(\/|$)/.test(entry.path)) return { tier: "never", reason: "the AI connector's own settings and sign-in — the AI may never change its own access" };
+  if (/^\/api\/assistant\/actions\//.test(entry.path)) return { tier: "never", reason: "the Confirm button on an assistant card: only the person's own press in Hookka, never an AI" };
   if (/^\/api\/(worker|worker-auth)(\/|$)/.test(entry.path)) return { tier: "never", reason: "worker phone app (worker PIN token), not an office login" };
   if (/^\/api\/internal(\/|$)/.test(entry.path)) return { tier: "never", reason: "internal job (cron / service), not an employee action" };
   if (/^\/api\/auth(\/|$)/.test(entry.path) || /(password|2fa|totp|login|logout|impersonat)/i.test(entry.path) || /(^|\/|-)pin(\/|-|$)/i.test(entry.path)) return { tier: "never", reason: "sign-in, passwords and sessions" };

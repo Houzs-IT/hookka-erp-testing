@@ -100,6 +100,8 @@ type Props = {
   /** Departments to choose from — the SAME list the grid uses. */
   departments: DepartmentOption[];
   saving?: boolean;
+  /** Pay, identity and bank details were not sent to this account. */
+  payHidden?: boolean;
   onClose: () => void;
   onSave: (draft: EmployeeDraft) => void;
 };
@@ -141,6 +143,7 @@ export function EmployeeDrawer({
   employee,
   departments,
   saving,
+  payHidden,
   onClose,
   onSave,
 }: Props) {
@@ -402,6 +405,11 @@ export function EmployeeDrawer({
                   </Field>
                 )}
               </>
+            )}
+            {payHidden && (
+              <p role="status" className="text-[11px] text-[#6B7280]">
+                Pay and bank details are hidden for your account. Ask your administrator for payroll access.
+              </p>
             )}
             {/* Basic salary and days/month are the MONTHLY model and mean
                 nothing for someone paid per day — the day rate above is the

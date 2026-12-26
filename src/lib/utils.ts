@@ -113,6 +113,11 @@ export function todayYmdMY(): string {
   return new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
+/** This month as YYYY-MM in Malaysia time: todayYmdMY()'s month. */
+export function monthYmdMY(): string {
+  return todayYmdMY().slice(0, 7);
+}
+
 /**
  * The Malaysia wall clock as a Date whose UTC fields read Malaysian time.
  * Read it ONLY through getUTC* / setUTC* / toISOString — the local getters

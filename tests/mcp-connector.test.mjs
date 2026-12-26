@@ -173,8 +173,8 @@ test("rate limit: a batch is capped and the calls already made in this request c
   assert.equal(MAX_BATCH, 10);
   const mcp = read("src/api/routes/mcp.ts");
   assert.match(mcp, /if \(msgs\.length > MAX_BATCH\) \{/);
-  assert.match(mcp, /rateDecision\(n\.lastMinute \+ seen\.calls, n\.today \+ seen\.calls\)/);
-  assert.match(mcp, /seen\.calls\+\+;\n\s+return reply\(await callTool\(/);
+  assert.match(mcp, /rateDecision\(n\.lastMinute \+ seen\.calls\)/);
+  assert.match(mcp, /seen\.calls\+\+;\n\s+const result = await callTool\(/);
   // 59 logged + 1 already run in this request reaches the per-minute limit.
-  assert.equal(rateDecision(59 + 1, 0), RATE_MINUTE_MESSAGE);
+  assert.equal(rateDecision(59 + 1), RATE_MINUTE_MESSAGE);
 });

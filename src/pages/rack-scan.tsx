@@ -38,6 +38,7 @@ import {
 } from "lucide-react";
 import { QrCameraScanner } from "@/components/qr-camera-scanner";
 import { csrfHeaders } from "@/lib/csrf";
+import { RACK_STOCK_IN_MAX } from "@/lib/rack-stock-in-limit";
 
 // ── Backend shapes (API contract — see routes/public-rack-qr.ts) ──────────
 type RackContentItem = {
@@ -271,6 +272,7 @@ export default function RackScanPage() {
   // beep). A new QR value pushes one line at qty 1.
   const addPiece = useCallback((line: Line): boolean => {
     if (addedValuesRef.current.has(line.rawValue)) return false; // dup sticker
+    if (addedValuesRef.current.size >= RACK_STOCK_IN_MAX) return false;
     addedValuesRef.current.add(line.rawValue);
     setDoneMsg(null);
     setLines((prev) => [...prev, { ...line, qty: 1 }]);
@@ -382,7 +384,11 @@ export default function RackScanPage() {
           setScanMsg(`Added: ${desc}`);
           beep(true);
         } else {
-          setScanMsg("Already added — this piece is already in the list.");
+          setScanMsg(
+            addedValuesRef.current.size >= RACK_STOCK_IN_MAX
+              ? `The list is full (${RACK_STOCK_IN_MAX}). Tap Stock In, then carry on scanning.`
+              : "Already added — this piece is already in the list.",
+          );
           beep(false);
         }
       } catch {

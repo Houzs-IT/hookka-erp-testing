@@ -10,7 +10,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { checkProductDeleteLocked, lockedResponse } from "../lib/lock-helpers";
-import { requirePermission, hasPermission } from "../lib/rbac";
+import { requirePermission, hasPermission, requireAnyRead } from "../lib/rbac";
 import {
   incompleteSetupProducts,
   isSetupField,
@@ -26,6 +26,9 @@ import { todayYmdMY } from "../../lib/utils";
 import { mergeSeatHeightPrices } from "../lib/seat-height-merge";
 import { buildNewModels, NEW_MODELS_PRICE_NOTE, type NmCombo, type NmProduct } from "../../lib/new-models-export";
 import { getFile } from "../lib/supabase-storage";
+import { refCached } from "../lib/ref-cache";
+import { freshReads } from "../lib/db-reads";
+import { PRODUCTS_READ } from "../lib/read-gates";
 
 const app = new Hono<Env>();
 
@@ -483,7 +486,17 @@ async function stripSellingPrice<T>(c: Context<Env>, rows: T[]): Promise<T[]> {
   });
 }
 
+/** `?view=list`: the full row without the nested working times, prices per height and BOM lines. */
+export const LIST_VIEW_OMITS = ["deptWorkingTimes", "seatHeightPrices", "bomComponents"];
+function toListRow(p: object): Record<string, unknown> {
+  const out = { ...(p as Record<string, unknown>) };
+  for (const f of LIST_VIEW_OMITS) delete out[f];
+  return out;
+}
+
 app.get("/", async (c) => {
+  const refused = await requireAnyRead(c, PRODUCTS_READ);
+  if (refused) return refused;
   const orgId = getOrgId(c);
   // Global Ctrl+K palette: lightweight, index-backed search returning ONLY
   // matching products (id/code/name); skips the heavy BOM / working-time
@@ -499,23 +512,27 @@ app.get("/", async (c) => {
     return c.json({ success: true, data: matches.results ?? [] });
   }
   const today = todayYmdMY();
+  const tables = ["products", "bom_components", "dept_working_times", "bom_templates", "product_prices"] as const;
+  // `today` is in the key because a price can take effect on a date.
+  const data = await refCached(c, `products:${orgId}:${today}`, tables, async () => {
+  const db = freshReads(c.var.DB);
   const [products, boms, dwts, tpls, priceOverlays] = await Promise.all([
-    c.var.DB.prepare(
+    db.prepare(
       "SELECT * FROM products WHERE orgId = ? AND status = 'ACTIVE' ORDER BY code",
     )
       .bind(orgId)
       .all<ProductRow>(),
-    c.var.DB.prepare(
+    db.prepare(
       "SELECT b.* FROM bom_components b INNER JOIN products p ON p.id = b.productId WHERE p.orgId = ? AND p.status = 'ACTIVE'",
     )
       .bind(orgId)
       .all<BomComponentRow>(),
-    c.var.DB.prepare(
+    db.prepare(
       "SELECT d.* FROM dept_working_times d INNER JOIN products p ON p.id = d.productId WHERE p.orgId = ? AND p.status = 'ACTIVE'",
     )
       .bind(orgId)
       .all<DeptWorkingTimeRow>(),
-    c.var.DB.prepare(
+    db.prepare(
       `SELECT productCode, l1Processes, wipComponents, effectiveFrom
          FROM bom_templates
         WHERE UPPER(COALESCE(versionStatus,'DRAFT')) = 'ACTIVE'
@@ -526,7 +543,7 @@ app.get("/", async (c) => {
       wipComponents: string | null;
       effectiveFrom: string | null;
     }>(),
-    loadPriceOverlays(c.var.DB, today),
+    loadPriceOverlays(db, today),
   ]);
 
   // First-write-wins per productCode preserves the most-recent ACTIVE
@@ -572,6 +589,12 @@ app.get("/", async (c) => {
       priceOverlays.get(p.id),
     ),
   );
+  return data;
+  });
+  // Permission filtering after the cache: one stored list serves every role.
+  if (c.req.query("view") === "list") {
+    return c.json({ success: true, data: (await stripSellingPrice(c, data)).map(toListRow) });
+  }
   return c.json({ success: true, data: await stripSellingPrice(c, data) });
 });
 
@@ -1078,6 +1101,8 @@ app.post("/bulk-import", async (c) => {
 
 // GET /api/products/:id — single product + BOM + dept times
 app.get("/:id", async (c) => {
+  const refused = await requireAnyRead(c, PRODUCTS_READ);
+  if (refused) return refused;
   const product = await fetchProductWithChildren(c.var.DB, c.req.param("id"));
   if (!product) {
     return c.json({ success: false, error: "Product not found" }, 404);

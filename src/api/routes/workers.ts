@@ -10,6 +10,7 @@ import { syncWorkerPayroll } from "../lib/worker-payroll-sync";
 import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
+import { maySeeWorkerPrivate, withoutPrivate } from "../lib/worker-private";
 import { getOrgId } from "../lib/tenant";
 import { normalizePaymentMethod } from "../../lib/payment-method";
 import { ensurePaymentColumns } from "../lib/payment-columns";
@@ -20,10 +21,12 @@ import { ensureLeaveEntitlementColumns } from "../lib/ensure-leave-columns";
 import { ensurePayrollTaxColumns } from "../lib/payroll-tax-columns";
 import { effectiveSalarySenForMonth } from "../../lib/labor-engine";
 import { emitAudit } from "../lib/audit";
-import { hashPin } from "../lib/auth-utils";
+import { storedPin } from "../lib/auth-utils";
 import { clearWorkerSignInBlock } from "../lib/rate-limit";
 import { todayYmdMY } from "../../lib/utils";
 import { ensureHrmsColumns, normalizeHrmsEmployeeNo } from "../lib/ensure-hrms-columns";
+import { refCached } from "../lib/ref-cache";
+import { freshReads } from "../lib/db-reads";
 
 const app = new Hono<Env>();
 
@@ -277,21 +280,26 @@ app.get("/", async (c) => {
   if (denied) return denied;
   const departmentId = c.req.query("departmentId");
   const departmentCode = c.req.query("departmentCode");
-  let stmt: D1PreparedStatement;
-  if (departmentId) {
-    stmt = c.var.DB.prepare(
-      "SELECT * FROM workers WHERE departmentId = ? ORDER BY empNo",
-    ).bind(departmentId);
-  } else if (departmentCode) {
-    stmt = c.var.DB.prepare(
-      "SELECT * FROM workers WHERE departmentCode = ? ORDER BY empNo",
-    ).bind(departmentCode);
-  } else {
-    stmt = c.var.DB.prepare("SELECT * FROM workers ORDER BY empNo");
-  }
-  const res = await stmt.all<WorkerRow>();
-  const data = (res.results ?? []).map(rowToWorker);
-  return c.json({ success: true, data, total: data.length });
+  const variant = departmentId ? `id=${departmentId}` : departmentCode ? `code=${departmentCode}` : "all";
+  const data = await refCached(c, `workers:${variant}`, ["workers"], async () => {
+    const db = freshReads(c.var.DB);
+    let stmt: D1PreparedStatement;
+    if (departmentId) {
+      stmt = db.prepare(
+        "SELECT * FROM workers WHERE departmentId = ? ORDER BY empNo",
+      ).bind(departmentId);
+    } else if (departmentCode) {
+      stmt = db.prepare(
+        "SELECT * FROM workers WHERE departmentCode = ? ORDER BY empNo",
+      ).bind(departmentCode);
+    } else {
+      stmt = db.prepare("SELECT * FROM workers ORDER BY empNo");
+    }
+    const res = await stmt.all<WorkerRow>();
+    return (res.results ?? []).map(rowToWorker);
+  });
+  const shown = (await maySeeWorkerPrivate(c)) ? data : data.map(withoutPrivate);
+  return c.json({ success: true, data: shown, total: data.length });
 });
 
 // POST /api/workers — create
@@ -493,7 +501,8 @@ app.get("/:id", async (c) => {
   if (!row) {
     return c.json({ success: false, error: "Worker not found" }, 404);
   }
-  return c.json({ success: true, data: rowToWorker(row) });
+  const one = rowToWorker(row);
+  return c.json({ success: true, data: (await maySeeWorkerPrivate(c)) ? one : withoutPrivate(one) });
 });
 
 // PUT /api/workers/:id — update
@@ -1095,15 +1104,14 @@ app.delete("/:id", async (c) => {
 // empNo + phoneLast4) remains alive — both flows coexist.
 // ---------------------------------------------------------------------------
 
-function generateRandomPin(): string {
-  // 6-digit numeric PIN. Math.random is fine here because the entropy of any
-  // 6-digit PIN is bounded by the 10^6 search space (regardless of generator),
-  // and the worker portal already throttles login attempts at 10/15min via
-  // checkLoginRateLimit. crypto.getRandomValues would be marginally better
-  // but adds no real security gain for this use case.
-  return Math.floor(Math.random() * 1_000_000)
-    .toString()
-    .padStart(6, "0");
+export function generateRandomPin(): string {
+  // Secure random, every 6-digit PIN equally likely: a draw above the last
+  // whole multiple of 1,000,000 is thrown away instead of wrapped.
+  const limit = Math.floor(0x1_0000_0000 / 1_000_000) * 1_000_000;
+  const draw = new Uint32Array(1);
+  do crypto.getRandomValues(draw);
+  while (draw[0] >= limit);
+  return (draw[0] % 1_000_000).toString().padStart(6, "0");
 }
 
 // POST /api/workers/:id/set-pin
@@ -1144,7 +1152,7 @@ app.post("/:id/set-pin", async (c) => {
     cleartext = generateRandomPin();
   }
 
-  const hashed = await hashPin(cleartext);
+  const hashed = await storedPin(cleartext);
   const now = new Date().toISOString();
 
   // UPSERT — admin sets must_reset = false (no forced reset on first login;
@@ -1238,7 +1246,7 @@ app.post("/bulk-generate-pins", async (c) => {
 
   for (const t of targets) {
     const cleartext = generateRandomPin();
-    const hashed = await hashPin(cleartext);
+    const hashed = await storedPin(cleartext);
     await c.var.DB.prepare(
       `INSERT INTO worker_pins (workerId, pin, updatedAt, must_reset) VALUES (?, ?, ?, false)
        ON CONFLICT (workerId) DO UPDATE SET pin = EXCLUDED.pin, updatedAt = EXCLUDED.updatedAt, must_reset = false`,
@@ -1319,7 +1327,8 @@ app.get("/:id/salary-history", async (c) => {
     effectiveFrom: r.effectiveFrom,
     note: r.note ?? "",
   }));
-  return c.json({ success: true, data, total: data.length });
+  const shown = (await maySeeWorkerPrivate(c)) ? data : data.map(withoutPrivate);
+  return c.json({ success: true, data: shown, total: data.length });
 });
 
 // POST /:id/salary-history — record a salary change effective from a date.
@@ -1373,6 +1382,7 @@ app.get("/salary/effective", async (c) => {
   if (!/^\d{4}-\d{2}$/.test(period)) {
     return c.json({ success: false, error: "period (YYYY-MM) required" }, 400);
   }
+  if (!(await maySeeWorkerPrivate(c))) return c.json({ success: true, data: {}, payHidden: true });
   const [y, m] = period.split("-").map(Number);
   const phRow = await c.var.DB.prepare("SELECT value FROM kv_config WHERE key = ?")
     .bind("public_holidays")

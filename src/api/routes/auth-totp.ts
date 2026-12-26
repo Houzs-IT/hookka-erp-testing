@@ -55,6 +55,7 @@ import {
   checkPendingTotpToken,
   consumePendingTotpToken,
 } from "../lib/totp-pending";
+import { signInAsksForCode } from "../lib/two-step";
 
 const app = new Hono<Env>();
 
@@ -397,12 +398,12 @@ app.post("/setup-start", async (c) => {
 
   // Already enrolled? Force the rotation path so the old secret doesn't
   // silently survive. Matches /enroll's defensive behaviour.
-  if (user.totpEnrolledAt) {
+  if (signInAsksForCode(user.totpEnrolledAt)) {
     return c.json(
       {
         success: false,
         error:
-          "Two-factor sign-in is already on. Turn it off first before setting up again.",
+          "Two-step sign-in is already on. Turn it off first, then set it up again.",
       },
       409,
     );
@@ -410,8 +411,7 @@ app.post("/setup-start", async (c) => {
 
   // Generate or rotate the pending secret. We overwrite any prior pending
   // secret because the user may have abandoned the setup once and is now
-  // restarting it — no recovery codes are issued at this stage (the soft
-  // flow defers them to a future enhancement per spec).
+  // restarting it — the spare codes are made and shown once, at /setup-confirm.
   const secret = generateSecret();
   const otpauthUrl = enrollUrl(user.email, secret, TOTP_ISSUER);
   // Persist the pending secret. totpEnrolledAt stays NULL — /setup-confirm
@@ -488,11 +488,12 @@ app.post("/setup-confirm", async (c) => {
   }
 
   const nowIso = new Date().toISOString();
+  const spare = await generateRecoveryCodes(userId, 8);
   try {
     await c.var.DB.prepare(
-      "UPDATE users SET totpEnrolledAt = ? WHERE id = ?",
+      "UPDATE users SET totpEnrolledAt = ?, totpRecoveryHashes = ? WHERE id = ?",
     )
-      .bind(nowIso, userId)
+      .bind(nowIso, JSON.stringify(spare.hashes), userId)
       .run();
   } catch (err) {
     console.warn(
@@ -519,7 +520,7 @@ app.post("/setup-confirm", async (c) => {
     /* swallow */
   }
 
-  return c.json({ success: true, enabledAt: nowIso });
+  return c.json({ success: true, enabledAt: nowIso, recoveryCodes: spare.plaintext });
 });
 
 // ----- POST /api/auth/totp/dismiss-prompt ----------------------------------
@@ -547,6 +548,17 @@ app.post("/dismiss-prompt", async (c) => {
   return c.json({ success: true });
 });
 
+// ----- GET /api/auth/totp/status --------------------------------------------
+// Auth-required. The person's own switch, for the Two-step sign-in window.
+app.get("/status", async (c) => {
+  const userId = ctxUserId(c);
+  if (!userId) return c.json({ success: false, error: "Unauthorized" }, 401);
+  const user = await c.var.DB.prepare("SELECT * FROM users WHERE id = ?").bind(userId).first<UserRow>();
+  if (!user) return c.json({ success: false, error: "User not found" }, 404);
+  const on = signInAsksForCode(user.totpEnrolledAt);
+  return c.json({ success: true, data: { on, setUpAgain: !on && !!user.totpEnrolledAt } });
+});
+
 // ----- POST /api/auth/totp/disable -----------------------------------------
 // Auth-required + re-auth: body { password }. Nulls out the TOTP columns.
 app.post("/disable", async (c) => {
@@ -572,7 +584,8 @@ app.post("/disable", async (c) => {
 
   const ok = await verifyPassword(body.password, user.passwordHash);
   if (!ok) {
-    return c.json({ success: false, error: "Invalid password" }, 401);
+    // 400, not 401: the app treats a 401 as "signed out" and would leave the form.
+    return c.json({ success: false, error: "Your password is not right. Type it again." }, 400);
   }
 
   await c.var.DB.prepare(

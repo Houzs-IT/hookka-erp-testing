@@ -36,7 +36,6 @@ import {
 import {
   AnswerCache,
   CACHEABLE_TOOLS,
-  RATE_DAY_MESSAGE,
   RATE_MINUTE_MESSAGE,
   latencyByTool,
   myMidnightIso,
@@ -289,14 +288,11 @@ test("export: a real xlsx — header row, RM values, number format, widths", () 
   assert.ok(ws["!cols"] && ws["!cols"].length === 2);
 });
 
-test("rate limit: 60 a minute, 3,000 a day, plain messages", () => {
-  assert.equal(rateDecision(0, 0), null);
-  assert.equal(rateDecision(59, 2999), null);
-  assert.equal(rateDecision(60, 10), RATE_MINUTE_MESSAGE);
-  assert.equal(rateDecision(1, 3000), RATE_DAY_MESSAGE);
-  assert.match(RATE_DAY_MESSAGE, /3,000/);
+test("rate limit: 60 a minute, no daily limit, plain message", () => {
+  assert.equal(rateDecision(0), null);
+  assert.equal(rateDecision(59), null);
+  assert.equal(rateDecision(60), RATE_MINUTE_MESSAGE);
   assert.match(RATE_MINUTE_MESSAGE, /^Too many requests — wait a minute/);
-  assert.match(RATE_DAY_MESSAGE, /^Daily limit reached/);
   assert.equal(myMidnightIso(new Date("2026-11-26T03:00:00Z")), "2026-11-25T16:00:00.000Z");
   assert.equal(myMidnightIso(new Date("2026-11-25T17:00:00Z")), "2026-11-25T16:00:00.000Z");
 });

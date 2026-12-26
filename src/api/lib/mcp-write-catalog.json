@@ -3102,6 +3102,20 @@
   },
   {
    "method": "POST",
+   "path": "/api/assistant/actions/:id/:decision",
+   "module": "assistant",
+   "file": "src/api/routes/assistant.ts",
+   "permissions": [],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "route (after only)",
+   "tier": "never",
+   "reason": "the Confirm button on an assistant card: only the person's own press in Hookka, never an AI"
+  },
+  {
+   "method": "POST",
    "path": "/api/assistant/chat",
    "module": "assistant",
    "file": "src/api/routes/assistant.ts",
@@ -3305,7 +3319,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
    "tier": "never",
    "reason": "sign-in, passwords and sessions"
   },
@@ -4428,7 +4442,7 @@
    "readsBody": false,
    "bodyPassedOn": false,
    "beforePath": "/api/consignment-orders/:id",
-   "audit": "route (before+after)",
+   "audit": "watched (before+after)",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -4460,7 +4474,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/consignment-orders/:id",
-   "audit": "route (before+after)",
+   "audit": "watched (before+after)",
    "deletesRows": {
     "tables": [
      "consignment_order_items",
@@ -4541,7 +4555,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/consignment-orders/:id",
-   "audit": "route (before+after)",
+   "audit": "watched (before+after)",
    "deletesRows": {
     "tables": [
      "(dynamic)"
@@ -4939,7 +4953,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/customer-crm/onboarding?customerId={customerId}",
-   "audit": "none",
+   "audit": "watched (before+after)",
    "tier": "normal",
    "reason": "",
    "reviewed": true
@@ -5189,7 +5203,7 @@
    "readsBody": false,
    "bodyPassedOn": false,
    "beforePath": "/api/customers/:id",
-   "audit": "route (before+after)",
+   "audit": "watched (before+after)",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -5227,7 +5241,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/customers/:id",
-   "audit": "route (before+after)",
+   "audit": "watched (before+after)",
    "deletesRows": {
     "tables": [
      "delivery_hubs"
@@ -8432,6 +8446,20 @@
   },
   {
    "method": "POST",
+   "path": "/api/internal/complete-partial-scans",
+   "module": "internal",
+   "file": "src/api/worker.ts",
+   "permissions": [],
+   "bodyKeys": [],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "never",
+   "reason": "internal job (cron / service), not an employee action"
+  },
+  {
+   "method": "POST",
    "path": "/api/internal/delivery-agent/run-trigger",
    "module": "internal",
    "file": "src/api/routes/delivery-agent.ts",
@@ -8743,6 +8771,22 @@
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "never",
+   "reason": "internal job (cron / service), not an employee action"
+  },
+  {
+   "method": "POST",
+   "path": "/api/internal/warm-daily",
+   "module": "internal",
+   "file": "src/api/worker.ts",
+   "permissions": [],
+   "bodyKeys": [
+    "only"
+   ],
+   "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
@@ -16851,7 +16895,7 @@
    "readsBody": false,
    "bodyPassedOn": false,
    "beforePath": "/api/suppliers/:id",
-   "audit": "route (before+after)",
+   "audit": "watched (before+after)",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -16905,7 +16949,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/suppliers/:id",
-   "audit": "route (before+after)",
+   "audit": "watched (before+after)",
    "deletesRows": {
     "tables": [
      "supplier_materials"
@@ -17192,7 +17236,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/users/:id",
    "audit": "route (before+after)",
    "tier": "never",
@@ -17379,7 +17423,7 @@
    "readsBody": false,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (before+after)",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -17396,7 +17440,7 @@
    "readsBody": false,
    "bodyPassedOn": true,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
    "tier": "high",
    "reason": "users / roles / access / settings"
   },
@@ -17781,7 +17825,19 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
+   "deletesRows": {
+    "tables": [
+     "login_failures"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "login_failures"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "worker phone app (worker PIN token), not an office login"
   },
@@ -17825,14 +17881,16 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
    "deletesRows": {
     "tables": [
+     "login_failures",
      "worker_tokens"
     ],
     "soft": false,
     "allowed": [],
     "unallowed": [
+     "login_failures",
      "worker_tokens"
     ],
     "softAllowed": false,
@@ -18455,11 +18513,13 @@
    "audit": "route (after only)",
    "deletesRows": {
     "tables": [
+     "login_failures",
      "worker_tokens"
     ],
     "soft": false,
     "allowed": [],
     "unallowed": [
+     "login_failures",
      "worker_tokens"
     ],
     "softAllowed": false,
@@ -18483,11 +18543,13 @@
    "audit": "route (after only)",
    "deletesRows": {
     "tables": [
+     "login_failures",
      "worker_tokens"
     ],
     "soft": false,
     "allowed": [],
     "unallowed": [
+     "login_failures",
      "worker_tokens"
     ],
     "softAllowed": false,

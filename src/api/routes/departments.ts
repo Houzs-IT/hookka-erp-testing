@@ -15,6 +15,8 @@
 import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
+import { refCached } from "../lib/ref-cache";
+import { freshReads } from "../lib/db-reads";
 
 const app = new Hono<Env>();
 
@@ -215,18 +217,18 @@ const CODE_PATTERN = /^[A-Z][A-Z0-9_]*$/;
 
 // GET /api/departments
 app.get("/", async (c) => {
-  // Runtime self-apply — reaches existing prod because migrations are inert on
-  // deploy. Awaited BEFORE the read so the new FOAM_CUTTING / FIBRE rows + FOAM relabel
-  // are in the returned set.
-  await ensureFoamCuttingDept(c);
-  await ensureFibreDept(c.var.DB);
-  const res = await c.var.DB.prepare(
-    "SELECT * FROM departments ORDER BY sequence",
-  ).all<DepartmentRow>();
-  return c.json({
-    success: true,
-    data: (res.results ?? []).map(rowToDepartment),
+  const data = await refCached(c, "departments", ["departments"], async () => {
+    // Runtime self-apply — reaches existing prod because migrations are inert on
+    // deploy. Awaited BEFORE the read so the new FOAM_CUTTING / FIBRE rows + FOAM relabel
+    // are in the returned set. A cached answer is per deploy, so it still runs.
+    await ensureFoamCuttingDept(c);
+    await ensureFibreDept(c.var.DB);
+    const res = await freshReads(c.var.DB)
+      .prepare("SELECT * FROM departments ORDER BY sequence")
+      .all<DepartmentRow>();
+    return (res.results ?? []).map(rowToDepartment);
   });
+  return c.json({ success: true, data });
 });
 
 // POST /api/departments — create a new dept.

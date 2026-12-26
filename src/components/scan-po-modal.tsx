@@ -24,6 +24,7 @@ import { moneyFieldToSen } from "@/lib/money-field";
 import { toConsignmentOrderBody, hasCustomSpecials, type ScanTarget } from "@/lib/scan-po-target";
 import { todayYmdMY } from "@/lib/utils";
 import { specialWords } from "../lib/special-order-surcharge";
+import { openPdf } from "@/lib/open-pdf";
 
 // Background scan queue dispatch — shared with scan-supplier-modal. >2-file
 // drops POST to /api/scan-queue/upload + navigate to /scan-queue/<batchId>
@@ -3053,14 +3054,7 @@ function DoneStep({
 // ─── PDF Text Extraction ────────────────────────────────────────────────
 
 async function extractPdfText(file: File): Promise<string> {
-  // Dynamic import pdfjs-dist
-  const pdfjsLib = await import("pdfjs-dist");
-
-  // Set worker — use local copy in /public to avoid CDN issues
-  pdfjsLib.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
-
-  const arrayBuffer = await file.arrayBuffer();
-  const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+  const pdf = await openPdf(await file.arrayBuffer());
 
   const textParts: string[] = [];
 
@@ -3477,11 +3471,7 @@ async function splitPdfIntoPages(
 // attachment. Rendering scale = 1.5 keeps the image readable while staying
 // under ~200KB per page.
 async function renderPdfPagesToPng(file: File, pages: number[]): Promise<string> {
-  const pdfjsLib = await import("pdfjs-dist");
-  pdfjsLib.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
-
-  const arrayBuffer = await file.arrayBuffer();
-  const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+  const pdf = await openPdf(await file.arrayBuffer());
 
   const renderScale = 1.5;
   const sortedPages = [...new Set(pages)]
