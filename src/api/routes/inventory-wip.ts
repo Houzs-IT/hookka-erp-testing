@@ -43,7 +43,8 @@ import { planWipReset, wipItemType, type StoredWipRow } from "../lib/wip-reset";
 import { poWipStanding, reconcileWip, type WipJobCardLike } from "../lib/wip-expected";
 import { inBranchOrder, isSideStart } from "../lib/branch-upstream";
 import { getOrgId } from "../lib/tenant";
-import { loadDeadStockOrderIds } from "../lib/dead-stock-marks";
+import { keptFinishedWipSums, loadFinishedWipSums, loadNegativeWipChains, type FinishedChainCard } from "../lib/wip-finished-orders";
+import { ensureDeadStockTable } from "../lib/dead-stock-marks";
 import { ensureSpareWipTables, loadSpareHistory, loadSpareRows, spareByCode } from "../lib/spare-wip-store";
 
 const app = new Hono<Env>();
@@ -70,6 +71,12 @@ type POLite = {
   companySOId: string | null;
 };
 
+/** What the rows need of an order; a finished one is read with its cards. */
+type POForRow = Pick<POLite, "id" | "poNo" | "productCode" | "itemCategory" | "fabricCode" | "quantity" | "startDate" | "companySOId">;
+
+/** A card of the "which order caused this" walk, open or finished order. */
+type ChainCard = Pick<FinishedChainCard, "id" | "productionOrderId" | "departmentCode" | "sequence" | "status" | "completedDate" | "wipKey" | "wipLabel" | "wipQty" | "branchKey">;
+
 type JCLite = {
   id: string;
   productionOrderId: string;
@@ -94,6 +101,19 @@ type WipItemRow = {
   deptStatus: string | null;
   stockQty: number;
 };
+
+/** Cards by key, in the order they came. A card without a key is left out. */
+function groupInOrder<T>(cards: T[], keyOf: (card: T) => string): Map<string, T[]> {
+  const out = new Map<string, T[]>();
+  for (const card of cards) {
+    const key = keyOf(card);
+    if (!key) continue;
+    const arr = out.get(key);
+    if (arr) arr.push(card);
+    else out.set(key, [card]);
+  }
+  return out;
+}
 
 // ---------------------------------------------------------------------------
 // WIP type labels (mirrors WIP_TYPE_LABELS in inventory/index.tsx)
@@ -182,11 +202,18 @@ app.get("/", async (c) => {
   const denied = await requirePermission(c, "inventory", "read");
   if (denied) return denied;
 
-  return c.json({ success: true, data: await loadWipRows(freshReads(c.var.DB), getOrgId(c)) });
+  const db = freshReads(c.var.DB);
+  const orgId = getOrgId(c);
+  return c.json({ success: true, data: await loadWipRows(db, orgId, (codes) => keptFinishedWipSums(c, db, orgId, codes)) });
 });
 
-/** The WIP list. The stock take counts against the same rows. */
-export async function loadWipRows(db: D1Database, orgId: string): Promise<WIPRow[]> {
+/** The WIP list. The stock take counts against the same rows, worked out
+ *  completely; the pages take the kept part of the finished orders. */
+export async function loadWipRows(
+  db: D1Database,
+  orgId: string,
+  finishedOrders: (codes: string[]) => ReturnType<typeof loadFinishedWipSums> = () => loadFinishedWipSums(db, orgId),
+): Promise<WIPRow[]> {
   await ensureSpareWipTables(db);
   const spareRowsByCode = new Map<string, Awaited<ReturnType<typeof loadSpareRows>>>();
   for (const s of await loadSpareRows(db, orgId)) {
@@ -248,16 +275,11 @@ export async function loadWipRows(db: D1Database, orgId: string): Promise<WIPRow
   // which is then excluded from the active-status fetch below. Result:
   // jcsByLabel / jcsByPo don't contain the consumer JCs that triggered
   // the stub, so the WIP detail panel shows "0 PO(s)" for every stub.
-  // Fix: also fetch JCs from POs in COMPLETED/TRANSFERRED status — we
-  // index those separately so the chain walk for stub source attribution
-  // (around line 411) can find the trigger consumer JCs even after
-  // their PO graduated. Active-status fetches still drive everything
-  // else (positive-row sources, completedBy, age, cost roll-up) — those
-  // SHOULD only consider in-flight POs.
-  const stubAttrStatuses = ["COMPLETED", "TRANSFERRED"];
-  const stubPlaceholders = stubAttrStatuses.map(() => "?").join(",");
-
-  const [posRes, jcsRes, stubPosRes, stubJcsRes] = await Promise.all([
+  // So finished orders (COMPLETED / TRANSFERRED) count too, but they are never
+  // read as a whole (lib/wip-finished-orders.ts): the database adds their cards
+  // up per code, and whole cards come only for the codes with negative stock.
+  await ensureDeadStockTable(db);
+  const [posRes, jcsRes, finishedSums, negativeChains] = await Promise.all([
     db
       .prepare(
         `SELECT id, poNo, productId, productCode, productName, itemCategory,
@@ -281,45 +303,12 @@ export async function loadWipRows(db: D1Database, orgId: string): Promise<WIPRow
       )
       .bind(...activeStatuses)
       .all<JCLite>(),
-    // Stub-attribution-only: POs that have already graduated past active.
-    // Same column set as the active POs so they can share the POLite type.
-    db
-      .prepare(
-        `SELECT id, poNo, productId, productCode, productName, itemCategory,
-                sizeCode, sizeLabel, fabricCode, quantity,
-                gapInches, divanHeightInches, legHeightInches,
-                startDate, status, companySOId
-           FROM production_orders
-          WHERE status IN (${stubPlaceholders})`,
-      )
-      .bind(...stubAttrStatuses)
-      .all<POLite>(),
-    // Stub-attribution-only: ALL JCs of the graduated POs above. The
-    // chain walk needs both the producer JC (whose wipLabel matches the
-    // stub code — typically a FOAM/WEBBING upstream JC, may be WAITING)
-    // AND the trigger consumer JC (downstream UPH, COMPLETED). Both
-    // belong to a now-COMPLETED PO, so we must fetch the whole chain,
-    // not just UPH.
-    db
-      .prepare(
-        `SELECT jc.id, jc.productionOrderId, jc.departmentCode, jc.sequence,
-                jc.status, jc.completedDate, jc.productionTimeMinutes,
-                jc.wipKey, jc.wipCode, jc.wipType, jc.wipLabel, jc.wipQty,
-                jc.branchKey
-           FROM job_cards jc
-           JOIN production_orders po ON po.id = jc.productionOrderId
-          WHERE po.status IN (${stubPlaceholders})`,
-      )
-      .bind(...stubAttrStatuses)
-      .all<JCLite>(),
+    finishedOrders(wipItemRowsAll.map((w) => w.code)),
+    wipItemRowsAll.some((w) => w.stockQty < 0) ? loadNegativeWipChains(db) : [],
   ]);
 
   const pos: POLite[] = posRes.results ?? [];
   const jcs: JCLite[] = jcsRes.results ?? [];
-  // Finished dead stock was never made here: it is nobody's source and no cost.
-  const deadStock = await loadDeadStockOrderIds(db);
-  const stubPos: POLite[] = (stubPosRes.results ?? []).filter((p) => !deadStock.has(p.id));
-  const stubJcs: JCLite[] = (stubJcsRes.results ?? []).filter((j) => !deadStock.has(j.productionOrderId));
 
   // BUG-2026-04-27-009 NOTE: the prior code fetched `bom_templates` to
   // resolve a canonical baseModel for each PO and emit it on every
@@ -331,43 +320,30 @@ export async function loadWipRows(db: D1Database, orgId: string): Promise<WIPRow
   // the lookup here rather than fanning it out across the response.
 
   // Indexes for fast lookup.
-  const poById = new Map<string, POLite>();
+  const poById = new Map<string, POForRow>();
   for (const p of pos) poById.set(p.id, p);
-  // BUG-2026-04-27-034: stub-attribution PO lookup includes graduated
-  // (COMPLETED / TRANSFERRED) POs. Used only by the negative-row chain
-  // walk for source attribution. Does NOT participate in
-  // poFullyUphComplete (that's an active-PO concern) or in any other
-  // lookup keyed by `pos`.
-  for (const p of stubPos) {
-    if (!poById.has(p.id)) poById.set(p.id, p);
+  // BUG-2026-04-27-034: the finished orders behind negative rows, for the
+  // negative-row chain walk only.
+  for (const c of negativeChains) {
+    if (!poById.has(c.productionOrderId)) poById.set(c.productionOrderId, { ...c, id: c.productionOrderId });
   }
 
-  // jcsByPo / jcsByLabel must contain every JC the negative-row chain
-  // walk references — including JCs of POs that have already graduated
-  // to COMPLETED. Without the stub-PO JCs, jcsByLabel.get(stub.code)
-  // returns [] for any stub whose triggering UPH lived on a now-
-  // graduated PO → "0 PO(s)" in the WIP detail panel.
-  const allJcs: JCLite[] = [...jcs, ...stubJcs];
-  const jcsByPo = new Map<string, JCLite[]>();
-  for (const jc of allJcs) {
-    const arr = jcsByPo.get(jc.productionOrderId);
-    if (arr) arr.push(jc);
-    else jcsByPo.set(jc.productionOrderId, [jc]);
-  }
+  // The cards of open orders, then those of the finished orders behind
+  // negative rows. Without the latter a stub whose triggering UPH lived on a
+  // now-graduated PO shows "0 PO(s)" in the WIP detail panel. They are kept
+  // out of jcsByLabel: finishedSums has them already.
+  const chainJcs: ChainCard[] = [...jcs, ...negativeChains];
+  const jcsByPo = groupInOrder(jcs, (jc) => jc.productionOrderId);
+  const chainByPo = groupInOrder(chainJcs, (jc) => jc.productionOrderId);
   for (const [id, cards] of jcsByPo) jcsByPo.set(id, inBranchOrder(cards));
+  for (const [id, cards] of chainByPo) chainByPo.set(id, inBranchOrder(cards));
 
   // Group every JC by its wipLabel — both producer (same code) and
   // upstream (some other JC's code that this JC consumes from). Used
   // both for positive-row source aggregation and for negative-row
   // triggering-JC lookup.
-  const jcsByLabel = new Map<string, JCLite[]>();
-  for (const jc of allJcs) {
-    const label = jc.wipLabel || "";
-    if (!label) continue;
-    const arr = jcsByLabel.get(label);
-    if (arr) arr.push(jc);
-    else jcsByLabel.set(label, [jc]);
-  }
+  const jcsByLabel = groupInOrder(jcs, (jc) => jc.wipLabel || "");
+  const chainByLabel = groupInOrder(chainJcs, (jc) => jc.wipLabel || "");
 
   // BUG-2026-04-30-003: removed the UPH-row hide filter (formerly
   // BUG-2026-04-27-033 v2). The backend ledger (`wip_items`) now
@@ -415,15 +391,21 @@ export async function loadWipRows(db: D1Database, orgId: string): Promise<WIPRow
   // the same code has been used up, so its order is not a source of the stock.
   const holding = new Set(pos.flatMap((p) => poWipStanding(p, jcsByPo.get(p.id) ?? []).map((w) => w.card.id)));
 
-  const isDone = (j: JCLite) =>
+  const isDone = (j: { status: string }) =>
     j.status === "COMPLETED" || j.status === "TRANSFERRED";
+
+  const ageInDays = (day: string) =>
+    day ? Math.max(0, Math.floor((today.getTime() - new Date(day).getTime()) / 86400000)) : 0;
 
   const rows: WIPRow[] = [];
 
   for (const w of wipItemRows) {
     // Producer JCs: those whose own wipLabel matches this code AND
     // are completed. They populate sources/age/cost on positive rows.
+    // `matchedJcs` is of open orders; `finished` adds up the same cards of
+    // finished orders.
     const matchedJcs = jcsByLabel.get(w.code) ?? [];
+    const finished = finishedSums.get(w.code);
     const completedJcs = matchedJcs.filter(isDone);
     const isNegative = w.stockQty < 0;
 
@@ -431,7 +413,8 @@ export async function loadWipRows(db: D1Database, orgId: string): Promise<WIPRow
     // Prefer the JC join (gives accurate item_category from the PO);
     // fall back to wip_items.relatedProduct.
     const seedJc = matchedJcs[0];
-    const seedPo = seedJc ? poById.get(seedJc.productionOrderId) : undefined;
+    const seedPo = seedJc ? poById.get(seedJc.productionOrderId) : finished?.seed;
+    const seedWipType = seedJc ? seedJc.wipType : finished?.seed.wipType;
     const fallbackProductCode = w.relatedProduct || "";
     const productCode = seedPo?.productCode || fallbackProductCode;
     const spares = spareRowsByCode.get(w.code) ?? [];
@@ -450,8 +433,8 @@ export async function loadWipRows(db: D1Database, orgId: string): Promise<WIPRow
     // legacy path.
     const shortType = (w.type || "").toUpperCase();
     const wipTypeLabel =
-      WIP_TYPE_LABELS[shortType] || (seedJc?.wipType
-        ? WIP_TYPE_LABELS[(seedJc.wipType || "").toUpperCase()] || seedJc.wipType
+      WIP_TYPE_LABELS[shortType] || (seedWipType
+        ? WIP_TYPE_LABELS[seedWipType.toUpperCase()] || seedWipType
         : shortType || "");
 
     // ---- Sources, completedBy, age, cost ------------------------------
@@ -499,16 +482,16 @@ export async function loadWipRows(db: D1Database, orgId: string): Promise<WIPRow
       // chain only fires when each dept actually completes; in the
       // user's "skip-to-UPH" workflow nothing in the middle ever
       // executed, so the only attribution candidate is the UPH itself.
-      type TriggerEntry = { producer: JCLite; trigger: JCLite };
+      type TriggerEntry = { producer: ChainCard; trigger: ChainCard };
       const triggerEntries: TriggerEntry[] = [];
-      for (const producer of matchedJcs) {
+      for (const producer of chainByLabel.get(w.code) ?? []) {
         if (!producer.wipKey) continue;
-        const myJcs = jcsByPo.get(producer.productionOrderId) ?? [];
+        const myJcs = chainByPo.get(producer.productionOrderId) ?? [];
         // 1) Strict-immediate path (BUG-2026-04-27-015): if the JC at
         //    smallest sequence > producer is COMPLETED, it's the
         //    forward-consume trigger. This still wins for normal flow.
         const producerBk = producer.branchKey ?? "";
-        let immediate: JCLite | null = null;
+        let immediate: ChainCard | null = null;
         for (const candidate of myJcs) {
           if (candidate.id === producer.id) continue;
           if (candidate.wipKey !== producer.wipKey) continue;
@@ -528,7 +511,7 @@ export async function loadWipRows(db: D1Database, orgId: string): Promise<WIPRow
         //    this stub via a UPH branch-terminal consume. Look for any
         //    COMPLETED UPHOLSTERY JC in the same (PO, wipKey) at higher
         //    sequence. If found, that's the trigger — attribute to it.
-        let uphTrigger: JCLite | null = null;
+        let uphTrigger: ChainCard | null = null;
         for (const candidate of myJcs) {
           if (candidate.id === producer.id) continue;
           if (candidate.wipKey !== producer.wipKey) continue;
@@ -562,7 +545,7 @@ export async function loadWipRows(db: D1Database, orgId: string): Promise<WIPRow
           const fcPo = poById.get(producer.productionOrderId);
           if (fcPo) {
             const isSofa = (fcPo.itemCategory || "") === "SOFA";
-            for (const cand of allJcs) {
+            for (const cand of chainJcs) {
               if (cand.id === producer.id) continue;
               if (cand.departmentCode !== "FAB_SEW") continue;
               if (!isDone(cand)) continue;
@@ -595,15 +578,7 @@ export async function loadWipRows(db: D1Database, orgId: string): Promise<WIPRow
         if (!tpo) continue;
         const consumeQty = producer.wipQty || tpo.quantity || 0;
         const completedDate = trigger.completedDate || tpo.startDate || "";
-        const ageDays = completedDate
-          ? Math.max(
-              0,
-              Math.floor(
-                (today.getTime() - new Date(completedDate).getTime()) /
-                  86400000,
-              ),
-            )
-          : 0;
+        const ageDays = ageInDays(completedDate);
         sources.push({
           poCode: tpo.poNo,
           jobCardId: trigger.id,
@@ -629,15 +604,7 @@ export async function loadWipRows(db: D1Database, orgId: string): Promise<WIPRow
         const po = poById.get(cj.productionOrderId);
         if (!po) continue;
         const completedDate = cj.completedDate || po.startDate || "";
-        const ageDays = completedDate
-          ? Math.max(
-              0,
-              Math.floor(
-                (today.getTime() - new Date(completedDate).getTime()) /
-                  86400000,
-              ),
-            )
-          : 0;
+        const ageDays = ageInDays(completedDate);
         const qty = cj.wipQty || po.quantity || 0;
         if (holding.has(cj.id)) {
           sources.push({
@@ -665,11 +632,22 @@ export async function loadWipRows(db: D1Database, orgId: string): Promise<WIPRow
         const laborPerUnitSen = doneMinsPerUnit * todayLaborRatePerMinSen;
         estTotalValueSen += laborPerUnitSen * qty;
       }
+      // The same for the finished orders. None of them holds a piece any more,
+      // so none is a source.
+      if (finished) {
+        sourceCount += finished.doneCards;
+        sofaSourceCount += finished.doneSofaCards;
+        estTotalValueSen += finished.doneMinutes * todayLaborRatePerMinSen;
+      }
+      const oldestFinished = finished?.oldestDone;
+      const latestDept = oldestFinished && ageInDays(oldestFinished.day) > bestAge
+        ? oldestFinished.departmentCode
+        : bestCompletedJc?.departmentCode;
       // completedBy: dept_status from wip_items wins (it's what the
       // cascade writes); fall back to the latest completed JC's dept.
       completedBy =
         w.deptStatus ||
-        bestCompletedJc?.departmentCode ||
+        latestDept ||
         "";
       const totalQtyAbs = Math.abs(w.stockQty);
       estUnitCostSen = totalQtyAbs > 0 ? estTotalValueSen / totalQtyAbs : 0;
@@ -701,7 +679,7 @@ export async function loadWipRows(db: D1Database, orgId: string): Promise<WIPRow
       ordersQty: w.stockQty - spareQty,
       spareAnySize: spares.some((s) => s.anySize),
       spareAutoMatch: spares.every((s) => s.autoMatch),
-      inPairs: matchedJcs.length > 0 && matchedJcs.every((j) =>
+      inPairs: matchedJcs.length + (finished?.cards ?? 0) > 0 && !finished?.notInPairs && matchedJcs.every((j) =>
         (j.wipType || "").toUpperCase() === "DIVAN" && Number(j.wipQty) === 2 * (poById.get(j.productionOrderId)?.quantity || 1)),
       isAllSofa: sourceCount > 0 && sofaSourceCount === sourceCount,
       sources,

@@ -16,7 +16,7 @@ const SHARED = [
   // the sales order list, its counts and pages
   "so-list-server-filters", "phone-lists-ask-few",
   // stock adjustments, dead stock
-  "adjustment-orders", "dead-stock-fg", "dead-stock-audit", "dead-stock-first-use", "bulk-patch-dead-stock", "spare-wip-code", "spare-wip-flow", "spare-wip-routes", "fg-offer", "order-pieces", "order-pieces-out", "wip-source-orders",
+  "adjustment-orders", "dead-stock-fg", "dead-stock-audit", "dead-stock-first-use", "bulk-patch-dead-stock", "spare-wip-code", "spare-wip-flow", "spare-wip-routes", "fg-offer", "order-pieces", "order-pieces-out", "wip-source-orders", "wip-finished-orders",
   // work orders
   "work-orders", "work-orders-defects", "work-orders-features",
   // delivery orders and invoices

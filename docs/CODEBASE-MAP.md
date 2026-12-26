@@ -907,7 +907,7 @@ authoritative current detail.** New here? Start with [ONBOARDING-PATH.md](ONBOAR
 | Frontend page | API route | Primary tables | Tests |
 |---|---|---|---|
 | `src/pages/inventory/index.tsx` — 3-tab FG/WIP/RM grids (3994) | `src/api/routes/inventory.ts` — aggregate read + drill-downs (661) | `raw_materials` / `rm_batches` | `tests/production-wip-producer-output.test.mjs` |
-| `src/pages/inventory/adjustments.tsx` — stock adjustments (769) | `src/api/routes/inventory-wip.ts` — WIP derived view (761) | `fg_units` / `fg_batches` | `tests/cascade-fc-aggregator.test.mjs` |
+| `src/pages/inventory/adjustments.tsx` — stock adjustments (769) | `src/api/routes/inventory-wip.ts` — WIP derived view (906); `src/api/lib/wip-finished-orders.ts` — finished orders added up in SQL, the older ones kept for five minutes (`keptFinishedWipSums`) | `fg_units` / `fg_batches` | `tests/cascade-fc-aggregator.test.mjs` |
 | `src/pages/inventory/fabrics.tsx` — fabric tracking (707) | `src/api/routes/raw-materials.ts` — RM CRUD + dup-code toggle (776) | `fabric_trackings` / `fabrics` | `tests/hub-cascade-completeness.test.mjs` |
 | `src/pages/inventory/stock-value.tsx` — valuation snapshots (1037) | `src/api/routes/rm-batches.ts` — read-only (95) | `stock_adjustments` / `stock_movements` | |
 | | `src/api/routes/fg-units.ts` — FG lifecycle + backfills (1216) | `stock_accounts` / `monthly_stock_values` | |
