@@ -2559,11 +2559,7 @@ app.get("/payslips", async (c) => {
   // never touches EPF / SOCSO / EIS / PCB. For the in-progress month this is
   // the to-date estimate (only elapsed cards + keyed hours exist yet).
   const { start: effStart, end: effEnd } = monthBounds(period);
-  const effByWorker = await computeMonthlyEfficiencyByWorker(
-    db,
-    effStart,
-    effEnd,
-  );
+  const effByWorker = await computeMonthlyEfficiencyByWorker(db, effStart, effEnd, undefined, workerId);
   const effCfg = await db.prepare(
     "SELECT efficiencyAllowanceSen, efficiencyThresholdPct, leadershipAllowanceSen FROM workers WHERE id = ?",
   )
