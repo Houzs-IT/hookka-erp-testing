@@ -90,6 +90,7 @@ import {
   applyDeliveryOrderUpdate,
   buildDoUndeliverStatements,
   SO_DO_STAMP_HANDBACK_SQL,
+  validateDoComposition,
 } from "./delivery-orders/_helpers";
 import type {
   DeliveryOrderRow,
@@ -1777,6 +1778,108 @@ app.post("/:id/resolve-incomplete", async (c) => {
 // (the money is real — that is a credit note), an e-invoice already sent to
 // LHDN, or a Delivery Return that already took goods back from this DO.
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// POST /:id/revive — bring a CANCELLED delivery order back as a DRAFT
+// (owner 2026-12-26: "cancel 了不能 reverse" — a wrong cancel needed a whole
+// re-keyed DO before this). The cancel already returned every unit, movement
+// and ledger row to the warehouse, which is exactly the state a DRAFT expects,
+// so reviving writes NO stock: it only re-claims the lines' production orders.
+// The once-only-delivery guard counts items of non-cancelled DOs, so the flip
+// itself is the re-claim — which is why the SAME validation + advisory-lock
+// backstop as DO create must pass first (another live DO may have taken a PO
+// while this one lay cancelled; that refusal names each PO → DO in plain
+// words).
+// ---------------------------------------------------------------------------
+app.post("/:id/revive", async (c) => {
+  const denied = await requirePermission(c, "delivery-orders", "update");
+  if (denied) return denied;
+  const id = c.req.param("id");
+  const existing = await c.var.DB.prepare(
+    "SELECT id, doNo, status FROM delivery_orders WHERE id = ?",
+  )
+    .bind(id)
+    .first<{ id: string; doNo: string; status: string }>();
+  if (!existing) {
+    return c.json({ success: false, error: "Delivery order not found" }, 404);
+  }
+  if (existing.status !== "CANCELLED") {
+    return c.json(
+      {
+        success: false,
+        error: `Only a cancelled delivery order can be revived. ${existing.doNo} is ${existing.status}.`,
+      },
+      409,
+    );
+  }
+
+  const itemPoRes = await c.var.DB.prepare(
+    "SELECT DISTINCT productionOrderId FROM delivery_order_items WHERE deliveryOrderId = ? AND productionOrderId IS NOT NULL AND productionOrderId <> ''",
+  )
+    .bind(id)
+    .all<{ productionOrderId: string }>();
+  const poIds = (itemPoRes.results ?? []).map((r) => r.productionOrderId).sort();
+
+  // Plain-words pre-check (names each PO -> DO that would collide).
+  const comp = await validateDoComposition(c.var.DB, poIds, id);
+  if (!comp.ok) {
+    return c.json(
+      { success: false, error: `Cannot revive ${existing.doNo}: ${comp.error}` },
+      comp.status,
+    );
+  }
+
+  // Same race backstop as DO create: lock each PO, re-check, flip — one batch.
+  const now = new Date().toISOString();
+  const statements = [
+    ...poIds.map((poId) =>
+      c.var.DB.prepare(
+        `SELECT pg_advisory_xact_lock(hashtext('do_po:' || ?)::bigint)`,
+      ).bind(poId),
+    ),
+  ];
+  if (poIds.length > 0) {
+    statements.push(
+      c.var.DB.prepare(
+        `SELECT 1 / CASE WHEN EXISTS (
+           SELECT 1 FROM delivery_order_items di
+             JOIN delivery_orders d ON d.id = di.deliveryOrderId
+            WHERE di.productionOrderId IN (${poIds.map(() => "?").join(",")})
+              AND d.status != 'CANCELLED' AND d.id != ?
+         ) THEN 0 ELSE 1 END AS "poFree"`,
+      ).bind(...poIds, id),
+    );
+  }
+  statements.push(
+    c.var.DB.prepare(
+      `UPDATE delivery_orders
+          SET status = 'DRAFT', deliveredAt = NULL, updated_at = ?
+        WHERE id = ? AND status = 'CANCELLED'`,
+    ).bind(now, id),
+  );
+  try {
+    await c.var.DB.batch(statements);
+  } catch {
+    // The 1/0 raise fired: someone claimed a PO between the pre-check and the
+    // lock. Re-run the validator for the plain-words refusal.
+    const again = await validateDoComposition(c.var.DB, poIds, id);
+    return c.json(
+      {
+        success: false,
+        error: `Cannot revive ${existing.doNo}: ${again.ok ? "another delivery order claimed its production orders — refresh and try again." : again.error}`,
+      },
+      409,
+    );
+  }
+
+  await emitAudit(c, {
+    resource: "delivery-orders",
+    resourceId: id,
+    action: "revive",
+    after: { doNo: existing.doNo, status: "DRAFT", note: "Revived from CANCELLED to DRAFT; its production orders are claimed by this DO again." },
+  });
+  return c.json({ success: true, data: { id, doNo: existing.doNo, status: "DRAFT" } });
+});
+
 app.post("/:id/reverse-to-dispatched", async (c) => {
   const denied = await requirePermission(c, "delivery-orders", "update");
   if (denied) return denied;
