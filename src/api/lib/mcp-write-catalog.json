@@ -5825,7 +5825,7 @@
    "readsBody": false,
    "bodyPassedOn": false,
    "beforePath": "/api/delivery-orders/:id",
-   "audit": "route (after only)",
+   "audit": "route (before+after)",
    "tier": "normal",
    "reason": ""
   },

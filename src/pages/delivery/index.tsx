@@ -8,6 +8,7 @@ import { useUrlState, useUrlStateNumber, useUrlBatch } from "@/lib/use-url-state
 import { pageSlice } from "@/lib/delivery-list-filters";
 import { useToast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
+import { REVIVE_DO_LABEL, REVIVE_DO_MESSAGE, reviveDoDone, reviveDoTitle } from "@/lib/do-revive";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -4922,14 +4923,13 @@ export default function DeliveryPage() {
         // DRAFT under the SAME number. The backend re-runs the once-only-
         // delivery check first and refuses in plain words (naming which DO
         // took a production order meanwhile) — surface that reason verbatim.
-        label: "Revive as Draft",
+        label: REVIVE_DO_LABEL,
         icon: <RefreshCw className="h-3.5 w-3.5" />,
         action: async () => {
           if (
             !(await confirm({
-              title: `Revive ${row.doNo} as a draft?`,
-              message:
-                "The cancelled delivery order becomes a DRAFT again under the same number, and its lines claim their production orders back. If another delivery order took any of those production orders meanwhile, the revive is refused and names it.",
+              title: reviveDoTitle(row.doNo),
+              message: REVIVE_DO_MESSAGE,
             }))
           )
             return;
@@ -4959,7 +4959,7 @@ export default function DeliveryPage() {
               toast.error(parsedErr || `Failed to revive. ${httpWords(result.status)}`);
             } else toast.error(result.details);
           } else {
-            toast.success(`${row.doNo} is a draft again — its production orders are claimed back`);
+            toast.success(reviveDoDone(row.doNo));
           }
           fetchData();
         },

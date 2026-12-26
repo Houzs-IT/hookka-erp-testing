@@ -19,6 +19,7 @@
 // ===========================================================================
 
 import { soNumber } from "./so-number";
+import { REVIVE_DO_LABEL, REVIVE_DO_MESSAGE } from "../../../lib/do-revive";
 
 export type RawRow = Record<string, unknown>;
 
@@ -166,7 +167,7 @@ export function searchJumpTab(matchTabs: (DeliveryTab | null)[]): DeliveryTab | 
 // ---------------------------------------------------------------------------
 // DO detail actions (desktop detail.tsx STATUS_FLOW + extra buttons).
 // ---------------------------------------------------------------------------
-export type DoActionKey = "LOAD" | "DISPATCH" | "DELIVER" | "RESOLVE" | "CONVERT_INVOICE";
+export type DoActionKey = "LOAD" | "DISPATCH" | "DELIVER" | "RESOLVE" | "CONVERT_INVOICE" | "REVIVE";
 export type DoAction = { key: DoActionKey; label: string };
 
 export type DoDetailActions = {
@@ -196,6 +197,7 @@ export function doDetailActions(status: string, deliveryIncomplete: boolean, has
   if (status === "DELIVERED" && !deliveryIncomplete) {
     primary = { key: "CONVERT_INVOICE", label: "Convert to Invoice" };
   }
+  if (status === "CANCELLED") primary = { key: "REVIVE", label: REVIVE_DO_LABEL };
   return {
     primary,
     secondary,
@@ -246,13 +248,14 @@ export function staleStatusError(shown: string, live: string, label: (st: string
 }
 
 /** The status each action PUTs (RESOLVE posts /resolve-incomplete instead). */
-export const ACTION_TARGET: Record<Exclude<DoActionKey, "RESOLVE" | "CONVERT_INVOICE">, DOStatus> = {
+export const ACTION_TARGET: Record<Exclude<DoActionKey, "RESOLVE" | "CONVERT_INVOICE" | "REVIVE">, DOStatus> = {
   LOAD: "LOADED",
   DISPATCH: "IN_TRANSIT",
   DELIVER: "DELIVERED",
 };
 // CONVERT_INVOICE has no target status: it opens the New Invoice form
 // (BUG-2026-12-01-642). The server refuses a bare PUT status=INVOICED.
+// REVIVE has its own endpoint (POST /:id/revive), not a status PUT.
 
 /** Statuses the read-back accepts after each target (desktop advanceStatus:
  *  DELIVERED auto-creates the invoice and may land as INVOICED). */
@@ -285,6 +288,8 @@ export function actionConfirmLines(key: DoActionKey): ConfirmLine[] {
         { icon: "warning", text: "Confirms the paperwork is sorted." },
         { icon: "receipt", text: "Creates the sales invoice that was held back for this delivery." },
       ];
+    case "REVIVE":
+      return [{ icon: "info", text: REVIVE_DO_MESSAGE }];
   }
 }
 

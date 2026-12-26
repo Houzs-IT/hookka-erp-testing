@@ -119,9 +119,9 @@ export const SO_DO_STAMP_HANDBACK_SQL = `UPDATE sales_orders
 // a correct delivery note. Owner's rule: a conversion must never lock
 // permanently. CANCELLED is reachable from EVERY live status, and each one
 // carries the exact reversal of what its own progression wrote — see
-// buildDoCancelReleaseStatements below. It is terminal: a cancelled DO is
-// evidence, not a workspace; raise a fresh DO for the same POs (they are free
-// again the moment this one is cancelled).
+// buildDoCancelReleaseStatements below. No status change leads out of it: the
+// only way back is POST /:id/revive (delivery-orders.ts), which re-checks the
+// goods, the order and the customer and returns the DO to DRAFT.
 export const VALID_TRANSITIONS: Record<string, string[]> = {
   DRAFT: ["LOADED", "CANCELLED"],
   LOADED: ["DRAFT", "IN_TRANSIT", "DELIVERED", "CANCELLED"],
@@ -1409,14 +1409,11 @@ export async function buildDoCancelReleaseStatements(
   }
 
   // --- FIFO FG_DELIVERED COGS: give every consumed slice back -------------
-  // No-op (skipped) when this DO never reached DELIVERED, and idempotent on a
-  // retry. Refusal 2 above guarantees no return already took part of it.
+  // Nothing to give back when this DO holds no delivered cost (never reached
+  // DELIVERED, or already reversed). Refusal 2 above guarantees no return
+  // already took part of it.
   const cogs = await reverseFGForDoCancel(db, doRow.id, doRow.doNo, now);
-  let reversedCogsSen = 0;
-  if (!cogs.skipped && cogs.statements.length > 0) {
-    statements.push(...cogs.statements);
-    reversedCogsSen = cogs.reversedCogsSen;
-  }
+  statements.push(...cogs.statements);
 
   // --- sales orders: back to READY_TO_SHIP --------------------------------
   // Only the two statuses THIS DO's progression can have written (SHIPPED on
@@ -1465,7 +1462,7 @@ export async function buildDoCancelReleaseStatements(
     );
   }
 
-  return { ok: true, statements, reversedCogsSen, releasedSoIds };
+  return { ok: true, statements, reversedCogsSen: cogs.reversedCogsSen, releasedSoIds };
 }
 
 // ---------------------------------------------------------------------------

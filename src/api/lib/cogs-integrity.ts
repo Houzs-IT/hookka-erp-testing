@@ -32,6 +32,12 @@
 //   costed    = SUM(cost_ledger.qty) WHERE type = 'FG_DELIVERED'
 //                                      AND refType = 'DELIVERY_ORDER'
 //                                      AND refId  = <do id>
+//               minus what a cancel or a Reverse to Dispatched gave back
+//               (refType DELIVERY_ORDER_CANCEL / DELIVERY_ORDER_UNDELIVER)
+//
+// Net, because a DO can be delivered again after either one: its first,
+// given-back delivery must not make the second one look costed. A CANCELLED DO
+// is left out — its goods are back, so having no cost is right.
 //
 // A DO with `costed < delivered` shipped uncosted units. A DO with NO ledger
 // rows at all is reported separately (`kind: 'no_cost_at_all'`), because that
@@ -135,15 +141,17 @@ export async function checkCogsIntegrity(db: DbLike): Promise<CogsIssueRow[]> {
                 ) items ON items.do_ref = d.id
            LEFT JOIN (
                   SELECT refId AS do_ref,
-                         SUM(qty) AS qty,
-                         SUM(totalCostSen) AS sen
+                         SUM(CASE WHEN direction = 'IN' THEN -qty ELSE qty END) AS qty,
+                         SUM(CASE WHEN direction = 'IN' THEN -totalCostSen ELSE totalCostSen END) AS sen
                     FROM cost_ledger
-                   WHERE type = 'FG_DELIVERED'
-                     AND refType = 'DELIVERY_ORDER'
-                     AND direction = 'OUT'
+                   WHERE (type = 'FG_DELIVERED'
+                          AND refType = 'DELIVERY_ORDER'
+                          AND direction = 'OUT')
+                      OR refType IN ('DELIVERY_ORDER_CANCEL', 'DELIVERY_ORDER_UNDELIVER')
                    GROUP BY refId
                 ) led ON led.do_ref = d.id
           WHERE d.deliveredAt IS NOT NULL
+            AND d.status <> 'CANCELLED'
             AND COALESCE(items.qty, 0) > COALESCE(led.qty, 0)
           ORDER BY d.deliveredAt DESC`,
       )

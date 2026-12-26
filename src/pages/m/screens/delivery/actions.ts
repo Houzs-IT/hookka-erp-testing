@@ -5,6 +5,7 @@
 //   • proof of delivery      → PUT {proofOfDelivery[, status:"DELIVERED"]},
 //     as detail.tsx handleSubmitPOD;
 //   • paperwork complete     → POST /:id/resolve-incomplete, as detail.tsx;
+//   • revive a cancelled DO  → POST /:id/revive + read-back, as index.tsx;
 //   • lorry                  → PUT {lorryId}, as detail.tsx assignLorry;
 //   • bulk dispatch/deliver  → one PUT per DO, SEQUENTIALLY, with the credit
 //     override retry, as index.tsx runBulkDoTransition;
@@ -81,11 +82,27 @@ async function verifiedPut(
       result = await run({ ...body, creditOverride: { reason } });
     }
   }
+  return toWriteResult(result, failLabel);
+}
+
+function toWriteResult(result: Awaited<ReturnType<typeof verifiedSave<RawRow>>>, failLabel: string): WriteResult {
   if (result.ok) return { ok: true, data: result.data };
   if (result.reason === "unverified") return { ok: true, data: null, warning: result.details };
   if (result.reason === "mismatch") return { ok: false, error: formatMismatchError(result.diffs) };
   if (result.reason === "http") return { ok: false, error: errorFromBody(result.body, `${failLabel}. ${httpWords(result.status)}`) };
   return { ok: false, error: result.details };
+}
+
+/** Bring a cancelled DO back as a draft. The server's refusal is shown as is. */
+export async function reviveDo(id: string): Promise<WriteResult> {
+  const result = await verifiedSave<RawRow>({
+    endpoint: `/api/delivery-orders/${encodeURIComponent(id)}/revive`,
+    method: "POST",
+    body: {},
+    readback: () => readDo(id),
+    expect: { status: "DRAFT" },
+  });
+  return toWriteResult(result, "Failed to revive");
 }
 
 /** `fromStatus` = the status the screen showed when the user tapped. BUG-2026-12-01-654
