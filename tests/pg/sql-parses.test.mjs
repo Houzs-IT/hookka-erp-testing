@@ -25,12 +25,13 @@ test("Postgres understands every statement", async (t) => {
     }
   }
   t.diagnostic(`${queries.length} statements read, ${bad.length} refused, ${runtime} not read (put together at run time)`);
-  // The file and the words, not the line: lines move.
+  // The file, the words and how often, not the line: lines move.
   const key = (b) => `${b.at.replace(/:\d+$/, "")} | ${b.error}`;
-  const known = new Set(KNOWN.map((k) => `${k.file} | ${k.error}`));
-  const fresh = bad.filter((b) => !known.has(key(b)));
-  const gone = [...known].filter((k) => !bad.some((b) => key(b) === k));
-  for (const b of bad) console.log(`${known.has(key(b)) ? "known" : "NEW"}  ${b.at}\n  ${b.error}\n  ${b.sql}`);
+  const known = new Map(KNOWN.map((k) => [`${k.file} | ${k.error}`, k.times]));
+  const times = (k) => bad.filter((b) => key(b) === k).length;
+  const fresh = bad.filter((b) => times(key(b)) > (known.get(key(b)) ?? 0));
+  const gone = [...known].filter(([k, n]) => times(k) < n).map(([k]) => k);
+  for (const b of bad) console.log(`${fresh.includes(b) ? "NEW" : "known"}  ${b.at}\n  ${b.error}\n  ${b.sql}`);
   assert.ok(queries.length > 3000, "the search found the app's statements");
   assert.equal(fresh.length, 0, `${fresh.length} statements Postgres refuses, listed above`);
   assert.deepEqual(gone, [], "repaired: take them out of known-sql-faults.json");

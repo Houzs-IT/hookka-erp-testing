@@ -12,15 +12,15 @@ const SHARED = [
   // numbering, two saves at once
   "monthly-number", "number-race-same-job", "do-reinvoice-keeps-number",
   // scans, single and many in one save
-  "scan-bulk", "scan-batch", "scan-filled-step", "scan-shared-names", "complete-partial-scans", "worker-pack-scan-routes",
+  "scan-bulk", "scan-batch", "scan-filled-step", "scan-shared-names", "complete-partial-scans", "worker-pack-scan-routes", "scan-without-punch",
   // the sales order list, its counts and pages
-  "so-list-server-filters",
+  "so-list-server-filters", "phone-lists-ask-few",
   // stock adjustments, dead stock
   "adjustment-orders", "dead-stock-fg", "dead-stock-audit", "dead-stock-first-use", "bulk-patch-dead-stock", "spare-wip-code", "spare-wip-flow", "spare-wip-routes", "fg-offer", "order-pieces", "order-pieces-out", "wip-source-orders",
   // work orders
   "work-orders", "work-orders-defects", "work-orders-features",
   // delivery orders and invoices
-  "do-revive-draft", "cogs-integrity",
+  "do-revive-draft", "do-pick-list", "cogs-integrity",
   // the worker's phone
   "worker-pack-office-writes", "worker-pack-my-pay", "worker-replies-no-selfies", "worker-history-own-cards", "worker-history-own-efficiency", "worker-today-own-cards", "worker-team-stored-copy", "worker-server-small-fixes", "worker-private-fields", "worker-sign-in-rules",
   "rack-stock-in-record", "purchase-invoices-slim", "list-read-checks",

@@ -4,6 +4,7 @@
 // delivery and its invoice. Made-up names and prices.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { Hono } from "hono";
 import { SQL_ERROR, wholeApp, WORKER } from "./_app.mjs";
 
 const { db, call } = wholeApp();
@@ -121,4 +122,42 @@ test("a worker punches in and out; the lists come without the photos", async () 
   assert.equal(row.employeeId, "w1");
   assert.doesNotMatch(JSON.stringify([list.body, inn, out]), /AAAAAAAAAA/);
   ok(await call("GET", `/api/worker/history?from=${today}&to=${today}`, undefined, WORKER));
+});
+
+test("the driver ticks one of two lines as returned: a return is made and only the other line is billed", async () => {
+  const line = (quantity, unitPriceSen) => ({ productId: "p1", productCode: "PILLOW-X", productName: "Pillow X", itemCategory: "ACCESSORY", quantity, unitPriceSen, basePriceSen: unitPriceSen });
+  const so = ok(await call("POST", "/api/sales-orders", { customerId: "c1", customerPOId: "PO-10", customerState: "Johor", customerDeliveryDate: "2030-02-01", items: [line(2, 5000), line(1, 7000)] }));
+  const id = so.id ?? so.salesOrder?.id;
+  ok(await call("POST", `/api/sales-orders/${id}/confirm`, {}));
+  db.raw.prepare("UPDATE production_orders SET status = 'COMPLETED', stocked_in = 1 WHERE sales_order_id = ?").run(id);
+  db.raw.prepare("UPDATE sales_orders SET status = 'READY_TO_SHIP' WHERE id = ?").run(id);
+  const pos = db.raw.prepare("SELECT id, quantity FROM production_orders WHERE sales_order_id = ? ORDER BY quantity").all(id);
+  assert.deepEqual(pos.map((p) => p.quantity), [1, 2]);
+  const made = ok(await call("POST", "/api/delivery-orders", { productionOrderIds: pos.map((p) => p.id), deliveryDate: today, driverName: "Driver" }));
+  ok(await call("PUT", `/api/delivery-orders/${made.id}`, { status: "LOADED" }));
+  const { token } = ok(await call("GET", `/api/delivery-orders/${made.id}/qr-token`));
+  const res = ok(await call("POST", `/api/public/do-qr/${token}/advance`, { action: "DELIVER", returnItems: { [made.id]: [pos[0].id] } }, {}));
+  assert.deepEqual([res.done, res.failed], [1, 0]);
+  assert.equal(one("SELECT return_no AS n FROM delivery_returns WHERE delivery_order_id = ?", made.id)?.n, `DR-${ym}-001`);
+  assert.deepEqual(db.raw.prepare("SELECT production_order_id AS po, quantity AS q FROM delivery_return_items").all(), [{ po: pos[0].id, q: 1 }]);
+  assert.equal(one("SELECT subtotal_sen AS s FROM invoices WHERE delivery_order_id = ?", made.id)?.s, 2 * 5000);
+});
+
+test("the assistant's answers that Postgres used to refuse", async () => {
+  const { runTool } = await import("../../src/api/lib/assistant-tools.ts");
+  db.raw.exec("INSERT INTO fabrics (id, code, name, category) VALUES ('f1', 'FAB-1', 'Fabric One', 'B.M-FABR')");
+  const ask = async (name, args) => {
+    const tools = new Hono();
+    tools.get("/", async (c) => {
+      c.set("DB", db); c.set("orgId", "hookka"); c.set("userId", "u1"); c.set("userRole", "SUPER_ADMIN");
+      return c.json(await runTool(c, name, args));
+    });
+    const r = await (await tools.request("/", {}, {})).json();
+    assert.ok(r.ok && !r.result.error, JSON.stringify(r));
+    return r.result;
+  };
+  db.raw.exec("UPDATE sales_order_items SET fabric_code = 'FAB-1'; UPDATE sales_orders SET status = 'CONFIRMED'");
+  assert.equal((await ask("get_fabric", { code: "FAB-1" })).activeSalesOrders.length, 2);
+  assert.match(JSON.stringify(await ask("find_employee", { query: "worker" })), /Worker One/);
+  assert.match(JSON.stringify(await ask("get_dashboard_kpis", {})), /Shop One/);
 });
