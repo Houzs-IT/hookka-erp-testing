@@ -3,6 +3,7 @@ import { ChevronRight } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CATEGORY_FILTERS, filterCustomersByProduction, PRODUCTION_FILTERS } from "@/api/lib/customer-overdue-sets";
 import type { CategoryFilter, CustomerOverdueSets, OverdueSetsOrder, OverdueSetsSummary, ProductionFilter } from "@/api/lib/customer-overdue-sets";
+import { CATEGORY_FILTER_LABEL, PRODUCTION_FILTER_LABEL } from "./overdue-filter-labels";
 import { fmtN } from "./dashboard-shared-lib";
 import { OverdueOrderProgress } from "./OverdueOrderProgress";
 import { orderStages } from "./ops-floor-lib";
@@ -103,18 +104,6 @@ function OrderRow({ order }: { order: OverdueSetsOrder }) {
     </li>
   );
 }
-
-export const PRODUCTION_FILTER_LABEL: Record<ProductionFilter, string> = {
-  all: "All",
-  inProduction: "In production",
-  productionComplete: "Production complete",
-};
-
-export const CATEGORY_FILTER_LABEL: Record<CategoryFilter, string> = {
-  all: "All products",
-  BEDFRAME: "Bedframe",
-  SOFA: "Sofa",
-};
 
 function FilterChip({ label, count, isSelected, onClick }: { label: string; count: number; isSelected: boolean; onClick: () => void }) {
   return (
