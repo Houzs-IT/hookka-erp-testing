@@ -67,7 +67,7 @@ test("another range: an answer for the old range is never shown", async () => {
 test("the worker pages ask before they show", () => {
   const page = (f) => readFileSync(`src/pages/worker/${f}`, "utf8");
   assert.match(page("index.tsx"), /if \(j\.success && [^\n]*takeUnlessOlder\(todayOrder\.current, n\)\)/);
-  assert.match(page("index.tsx"), /isLastAsked\(historyOrder\.current, n\)\) setHist\(/);
-  assert.match(page("use-today.ts"), /takeUnlessOlder\(order\.current, n\)\) setToday\(/); // the figures on Scan
+  assert.match(page("index.tsx"), /isLastAsked\(historyOrder\.current, n\)\) \{\s+if \(j\.success\) \{\s+setHist\(/);
+  assert.match(page("use-today.ts"), /takeUnlessOlder\(order\.current, n\)\) \{\s+setToday\(/); // the figures on Scan
   assert.match(page("me.tsx"), /isLastAsked\(stdOrder\.current, n\)\) applyPayload\(/);
 });

@@ -176,3 +176,9 @@ test('the non-production request date defaults to the MALAYSIA date, not the UTC
   assert.match(me, /const \[npDate, setNpDate\] = useState\(\(\) => todayYmdMY\(\)\);/);
   assert.doesNotMatch(me, /toISOString\(\)\.slice\(0, ?10\)/, 'a UTC "today" is yesterday before 08:00 MYT');
 });
+
+test("no worker page reads out the browser's own error text", () => {
+  // "Failed to fetch" told a worker without internet nothing (owner 2026-12-26). lost.ts has the words.
+  const shown = pages.filter((p) => /\b(err|e|error)\??\.message\b/.test(read(p)));
+  assert.deepEqual(shown, []);
+});

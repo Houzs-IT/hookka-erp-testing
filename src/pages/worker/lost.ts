@@ -1,5 +1,5 @@
-// Why a request of the worker phone got no usable answer.
-import type { Lost } from "./scan-types";
+// Why a request of the worker phone got no usable answer, and the words for it.
+import type { Lost, T } from "./scan-types";
 
 export class LostAnswer extends Error {
   readonly why: Lost;
@@ -14,4 +14,14 @@ export function whyLost(e: unknown): Lost {
   if (e instanceof LostAnswer) return e.why;
   if (e instanceof Error && e.name === "AbortError") return "slow"; // api-client gives up after 30 s
   return e instanceof TypeError ? "line" : "busy";
+}
+
+/** Nothing could be loaded. */
+export const lostTitle = (t: T, why?: Lost): string =>
+  t(why === "line" ? "scan.noLineTitle" : why === "slow" ? "scan.slowTitle" : why === "signIn" ? "scan.signInTitle" : "scan.busyTitle");
+
+/** Something was not saved: no internet, or it did not work. */
+export function notSavedLine(t: T, e: unknown): string {
+  const why = whyLost(e);
+  return t(why === "line" || why === "slow" ? "scan.notSentTitle" : "common.error");
 }
