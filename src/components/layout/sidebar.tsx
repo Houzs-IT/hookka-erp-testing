@@ -65,6 +65,7 @@ import { prefetchRoute } from "@/lib/route-prefetch";
 import { markWorkspaceOpenIntent } from "@/lib/workspaceTabs";
 import { useMeetingsUnread } from "@/lib/meetings-unread";
 import { useMailWaiting } from "@/lib/mail-waiting";
+import { isUnread, tryLoadNotifications } from "@/lib/notifications-feed";
 import { saveLocal } from "@/lib/local-store";
 
 interface NavItem {
@@ -386,7 +387,6 @@ type OrgInfo = {
   name: string;
 };
 
-type NotificationsResponse = { notifications?: Array<{ isRead?: boolean }> };
 type OrganisationsResponse = { organisations?: OrgInfo[]; activeOrgId?: string };
 
 function asObj(v: unknown): Record<string, unknown> | null {
@@ -513,21 +513,9 @@ export function Sidebar({
   }, []);
 
   const fetchUnreadCount = useCallback(async () => {
-    try {
-      const res = await fetch("/api/notifications");
-      if (!res.ok) return;
-      const data = (await res.json()) as unknown;
-      const obj = asObj(data) as NotificationsResponse | null;
-      const notifications = Array.isArray(data)
-        ? (data as Array<{ isRead?: boolean }>)
-        : (obj?.notifications ?? []);
-      const count = notifications.filter(
-        (n: { isRead?: boolean }) => n.isRead === false
-      ).length;
-      setUnreadCount(count);
-    } catch {
-      // silently ignore fetch errors
-    }
+    const list = await tryLoadNotifications();
+    // A failed load keeps the last known count.
+    if (list) setUnreadCount(list.filter(isUnread).length);
   }, []);
 
   // A badge is a nudge, not a fact the page depends on: when the hub is not

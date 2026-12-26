@@ -283,9 +283,26 @@ async function liveKpis(
     ORDER BY bucket ASC
   `;
 
-  const [pctResp, sparkResp] = await Promise.all([
+  // Cache-hit ratio — emitCounter('cache.hit') and ('cache.miss') fire
+  // from src/api/lib/snapshot.ts withSnapshot when the wrapper has its
+  // `c` context plumbed through. As of 2026-05-27 sales-orders list +
+  // stats are wired; remaining snapshot callers will join over time
+  // (each just needs `c` passed as the 6th arg).
+  const sqlCache = `
+    SELECT blob1 AS kind, count() AS n
+    FROM ${DATASET}
+    WHERE (blob1 = 'cache.hit' OR blob1 = 'cache.miss')
+      AND timestamp > NOW() - ${WINDOW}
+    GROUP BY kind
+  `;
+
+  // Together: the health report and the mail drain both wait on this every
+  // 5 minutes, and their own time counts in the figures it reads.
+  const [pctResp, sparkResp, cacheResp] = await Promise.all([
     runAeSql(accountId, token, sqlPct),
     runAeSql(accountId, token, sqlSpark),
+    // The ratio is not worth failing the figures for.
+    runAeSql(accountId, token, sqlCache).catch(() => null),
   ]);
 
   // JS-side percentile + long-task counts. Pull all double1 values,
@@ -331,37 +348,19 @@ async function liveKpis(
     sparkline[idx] = Math.round(Number(row.n) || 0);
   }
 
-  // Cache-hit ratio — emitCounter('cache.hit') and ('cache.miss') fire
-  // from src/api/lib/snapshot.ts withSnapshot when the wrapper has its
-  // `c` context plumbed through. As of 2026-05-27 sales-orders list +
-  // stats are wired; remaining snapshot callers will join over time
-  // (each just needs `c` passed as the 6th arg).
-  //
   // ratio = hits / (hits + misses). Returns 0 when there's no data
   // (binding cold-start, no traffic yet, or counters not wired).
   let cacheHitRatio = 0;
-  try {
-    const sqlCache = `
-      SELECT blob1 AS kind, count() AS n
-      FROM ${DATASET}
-      WHERE (blob1 = 'cache.hit' OR blob1 = 'cache.miss')
-        AND timestamp > NOW() - ${WINDOW}
-      GROUP BY kind
-    `;
-    const cacheResp = await runAeSql(accountId, token, sqlCache);
-    let hits = 0;
-    let misses = 0;
-    for (const r of cacheResp.data ?? []) {
-      const row = r as Record<string, unknown>;
-      const n = Number(row.n) || 0;
-      if (row.kind === "cache.hit") hits = n;
-      else if (row.kind === "cache.miss") misses = n;
-    }
-    const total = hits + misses;
-    if (total > 0) cacheHitRatio = Math.round((hits / total) * 100) / 100;
-  } catch {
-    /* leave at 0 — non-fatal */
+  let hits = 0;
+  let misses = 0;
+  for (const r of cacheResp?.data ?? []) {
+    const row = r as Record<string, unknown>;
+    const n = Number(row.n) || 0;
+    if (row.kind === "cache.hit") hits = n;
+    else if (row.kind === "cache.miss") misses = n;
   }
+  const total = hits + misses;
+  if (total > 0) cacheHitRatio = Math.round((hits / total) * 100) / 100;
 
   return {
     p50,
@@ -2415,15 +2414,16 @@ export async function measureHealthBanner(env: unknown): Promise<
   }
   try {
     const { WINDOW } = rangeWindow("24h");
-    const [kpis, statuses, feErrors] = await Promise.all([
+    const [kpis, statuses, feErrors, probes] = await Promise.all([
       liveKpis(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN, "24h"),
       statusBreakdownRows(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN, WINDOW),
       feErrorRows(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN, WINDOW),
+      // C2-11: each outside key checked with a harmless read (cached 10 min).
+      // A probe failure must never stop the banner, so it degrades to "none".
+      runKeyProbes(env).catch(() => []),
     ]);
     if (kpis._mock) return { live: false, reason: "metrics are mock" };
-    // C2-11: each outside key checked with a harmless read (cached 10 min).
-    // A probe failure must never stop the banner, so it degrades to "none".
-    const keys = keyProblems(await runKeyProbes(env).catch(() => []));
+    const keys = keyProblems(probes);
     const inputs: HealthInputs = {
       p50: kpis.p50,
       p95: kpis.p95,
