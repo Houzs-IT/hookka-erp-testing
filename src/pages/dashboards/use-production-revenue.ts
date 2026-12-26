@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { cachedFetchJson } from "@/lib/cached-fetch";
+import { useShownAgainTick } from "@/lib/shown-again";
 import type { RevenueSplitResp } from "../dashboard-b/revenue-split";
 
 // Production revenue per day, read month by month from Department Revenue's
@@ -15,6 +16,7 @@ export type ProductionRevenue = { byDay: Map<string, DaySplit>; dept: Map<string
 export function useProductionRevenue(months: readonly string[]): ProductionRevenue | null {
   const key = months.join(",");
   const [state, setState] = useState<{ key: string; data: ProductionRevenue } | null>(null);
+  const shownAgain = useShownAgainTick(key);
   useEffect(() => {
     if (!key) return;
     let live = true;
@@ -40,7 +42,7 @@ export function useProductionRevenue(months: readonly string[]): ProductionReven
       setState({ key, data: { byDay, dept } });
     });
     return () => { live = false; };
-  }, [key]);
+  }, [key, shownAgain]);
   return state && state.key === key ? state.data : null;
 }
 

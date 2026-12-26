@@ -1336,6 +1336,34 @@ export async function fetchPiecesDoneByJc(
   return out;
 }
 
+// The same counts for the cards of these orders only. The orders are the ones the
+// list's own query returned, so nothing here repeats its conditions (status, the
+// 35 days a completed order stays, department, dates, scope). The whole history
+// keeps the one unfiltered count above.
+const PIECES_BY_ORDER_MAX = 3000;
+async function fetchPiecesDoneByOrders(
+  db: D1Database,
+  orgId: string,
+  poIds: string[],
+  jcSource: string,
+): Promise<Map<string, number>> {
+  const rows = await fetchInChunks<{ jobCardId: string; piecesDone: number }>(
+    db,
+    (holes) =>
+      `SELECT jobCardId, COUNT(*) AS "piecesDone"
+         FROM piece_pics
+        WHERE orgId = ?
+          AND pic1Id IS NOT NULL
+          AND jobCardId IN (SELECT id FROM ${jcSource} WHERE orgId = ? AND productionOrderId IN (${holes}))
+        GROUP BY jobCardId`,
+    poIds,
+    [orgId, orgId],
+    [],
+    500,
+  );
+  return new Map(rows.map((r) => [r.jobCardId, Number(r.piecesDone) || 0]));
+}
+
 export async function fetchAllPOs(
   db: D1Database,
   orgId: string,
@@ -2030,7 +2058,11 @@ async function* readPOBatches(
   } = await preparePoList(...args);
   const poRows = (await poStmt.all<ProductionOrderRow>()).results ?? [];
   if (poRows.length === 0) return;
-  const piecesDoneByJc = minimal ? await fetchPiecesDoneByJc(db, orgId, null) : new Map<string, number>();
+  const piecesDoneByJc = !minimal
+    ? new Map<string, number>()
+    : poRows.length > PIECES_BY_ORDER_MAX
+      ? await fetchPiecesDoneByJc(db, orgId, null)
+      : await fetchPiecesDoneByOrders(db, orgId, poRows.map((p) => p.id), jcSource);
   for (let i = 0; i < poRows.length; i += PO_BATCH) {
     const slice = poRows.slice(i, i + PO_BATCH);
     const poIds = slice.map((p) => p.id);
@@ -7041,6 +7073,20 @@ export function canSequenceUnlock(c: Context<Env>, actor: SequenceActor): boolea
   return !!role && SEQUENCE_UNLOCK_ROLES.has(role);
 }
 
+/**
+ * "An earlier step is not done yet", the one shape of it: the office dialog and
+ * the worker phone read the pieces, the departments and `canSelfUnlock` from it
+ * (asSequenceLockRefusal in src/lib/sequence-unlock.ts).
+ */
+export function upstreamRefusal(
+  c: Context<Env>,
+  blockedBy: SequenceBlocker[],
+  blockedCards: string[],
+  { error = blockerMessage(blockedBy), canSelfUnlock = false }: { error?: string; canSelfUnlock?: boolean } = {},
+): Response {
+  return c.json({ success: false, code: "UPSTREAM_INCOMPLETE", error, blockedBy, blockedCards, canSelfUnlock }, 409);
+}
+
 const SEQUENCE_DONE: ReadonlySet<string> = new Set(["COMPLETED", "TRANSFERRED"]);
 
 type SequenceGateInput = {
@@ -7112,17 +7158,7 @@ export async function gateJobCardSequence(
       productionOrderId,
     );
     return {
-      response: c.json(
-        {
-          success: false,
-          code: "UPSTREAM_INCOMPLETE",
-          error: blockerMessage(merged),
-          blockedBy: merged,
-          blockedCards: blocked.map((b) => b.jc.id),
-          canSelfUnlock: canUnlock,
-        },
-        409,
-      ),
+      response: upstreamRefusal(c, merged, blocked.map((b) => b.jc.id), { canSelfUnlock: canUnlock }),
       guardIds: [],
     };
   }
@@ -7313,19 +7349,11 @@ export async function sequenceRaceRefusal(
     .all<SequenceCard>();
   const all = await withCoveringFabCut(db, jc.productionOrderId ?? "", res.results ?? []);
   const blockers = await nameBlockers(db, enforcedSequenceBlockers(jc, all), jc.productionOrderId ?? "");
-  return c.json(
-    {
-      success: false,
-      code: "UPSTREAM_INCOMPLETE",
-      error: blockers.length
-        ? `${blockerMessage(blockers)} (an earlier step was reopened while you saved)`
-        : "An earlier step was reopened while you saved. Reload and try again.",
-      blockedBy: blockers,
-      blockedCards: [jc.id],
-      canSelfUnlock: false,
-    },
-    409,
-  );
+  return upstreamRefusal(c, blockers, [jc.id], {
+    error: blockers.length
+      ? `${blockerMessage(blockers)} (an earlier step was reopened while you saved)`
+      : "An earlier step was reopened while you saved. Reload and try again.",
+  });
 }
 
 /**

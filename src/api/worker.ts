@@ -904,11 +904,12 @@ app.post("/api/internal/health-hub-report", async (c) => {
   if (isPreviewHostname(c.req.url)) return c.json({ ok: true, sent: false, reason: "test site" });
   try {
     const { sendHealthToHub } = await import("./lib/health-hub");
-    const { measureHealthBanner, measureEndpoints } = await import("./routes/admin-health");
+    const { measureHealthBanner, measureEndpoints, measureSlowTimes } = await import("./routes/admin-health");
     const result = await sendHealthToHub(c.env, {
       db: c.var.DB,
       measureBanner: () => measureHealthBanner(c.env),
       measureEndpoints: () => measureEndpoints(c.env),
+      measureSlowTimes: () => measureSlowTimes(c.env, c.var.DB),
     });
     return c.json({ ok: true, ...result });
   } catch (e) {

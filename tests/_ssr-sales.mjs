@@ -77,10 +77,37 @@ export function listFixture(over = {}) {
   };
 }
 
+/** What GET /api/sales-orders?page= and /stats would answer from a full-list fixture (status filter only). */
+export function serverAnswers(list) {
+  const CS = new Set(["CONFIRMED", "IN_PRODUCTION", "READY_TO_SHIP", "SHIPPED", "DELIVERED", "INVOICED", "CLOSED"]);
+  const rows = list.data ?? [];
+  return {
+    "/api/sales-orders?": (url) => {
+      const q = new URLSearchParams(url.split("?")[1]);
+      const want = q.get("statusIs")?.split(",");
+      const data = want ? rows.filter((r) => want.includes(r.status)) : rows;
+      const limit = Number(q.get("limit")) || data.length;
+      return { success: true, data: data.slice((Number(q.get("page")) - 1) * limit).slice(0, limit), total: data.length };
+    },
+    "/api/sales-orders/stats": () => {
+      const byStatus = {};
+      const revenueByStatus = {};
+      for (const r of rows) {
+        byStatus[r.status] = (byStatus[r.status] ?? 0) + 1;
+        revenueByStatus[r.status] = (revenueByStatus[r.status] ?? 0) + r.totalSen;
+      }
+      const csRevenueSen = rows.filter((r) => CS.has(r.status)).reduce((a, r) => a + r.totalSen, 0);
+      return { success: true, total: rows.length, byStatus, revenueByStatus, csRevenueSen };
+    },
+  };
+}
+
 /** Render a screen at a given SHELL width (390 phone, 768 / 1024 / 1180 tablet), optionally inside a split pane. */
-export async function renderScreen(modulePath, exportName, { width = 390, fixture = soFixture(), list = listFixture(), pane, route = "/m/sales/so-0001", routePath = "/m/sales/:id", contentWidth, permissions } = {}) {
+export async function renderScreen(modulePath, exportName, { width = 390, fixture = soFixture(), list = listFixture(), pane, route = "/m/sales/so-0001", routePath = "/m/sales/:id", contentWidth, permissions, server = {} } = {}) {
   globalThis.__CACHED_FIXTURES__ = {
     "/api/sales-orders": list,
+    ...serverAnswers(list),
+    ...server,
     "/api/sales-orders/": fixture,
     "/api/audit-events": { data: [] },
     "/api/files": { data: [] },

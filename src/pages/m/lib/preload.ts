@@ -29,7 +29,7 @@
 import { cachedFetchJson, peekCache } from "@/lib/cached-fetch";
 import { hasPermissionIn } from "@/lib/use-permission";
 import { monthYmdMY } from "@/lib/utils";
-import { HOME_FEED_URL } from "../screens/dashboard/types";
+import { SALES_FEED_URL, SUMMARY_FEED_URL } from "@/lib/dashboard-feed-urls";
 
 /** How many Orders-due cards the /m Home renders (sent to the server as ?top=). */
 export const ORDERS_DUE_TOP = 6;
@@ -62,10 +62,11 @@ function buildEndpoints(): string[] {
   // Current "YYYY-MM" — the Home's default Command Center period.
   const ym = monthYmdMY();
   return [
-    // ---- Home v10 first paint: the two feeds its Sales view opens on (the month
-    // list + problem tiles, and the month's totals). Orders-due and Stock alerts
+    // ---- Home v10 first paint: the feeds its Sales view opens on (the month
+    // list + problem tiles, the Sales figures, and the month's totals). Orders-due and Stock alerts
     // belonged to the old Home presentation and are no longer drawn on /m. ----
-    HOME_FEED_URL,
+    SUMMARY_FEED_URL,
+    SALES_FEED_URL,
     `/api/dashboard/overview?period=${ym}`,
   ];
 }

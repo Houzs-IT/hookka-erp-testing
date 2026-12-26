@@ -14,6 +14,7 @@ import { useMemo, useState, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useNavigate } from "react-router-dom";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
+import { useSoSearch } from "@/lib/use-so-search";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -87,6 +88,16 @@ type SalesOrderApi = {
   reference?: string;
   items?: Array<{ id: string; productId: string; productCode: string; productName: string; quantity: number }>;
 };
+const soOption = (s: SalesOrderApi): SourceOrderOption => ({
+  id: s.id,
+  customerName: s.customerName,
+  status: s.status,
+  companyOrderId: s.companySOId ?? "",
+  customerPO: s.customerPOId ?? s.customerPO ?? "",
+  customerSO: s.customerSOId ?? s.customerSO ?? "",
+  reference: s.reference ?? "",
+  items: s.items ?? [],
+});
 type ConsignmentOrderApi = {
   id: string;
   customerName: string;
@@ -386,9 +397,13 @@ function CreateServiceOrderModal({
     { onClose, busy: submitting },
   );
 
-  // List of shipped SO/CO orders to choose from.
-  const { data: soResp } = useCachedJson<{ data?: SalesOrderApi[] }>(
-    "/api/sales-orders",
+  // Shipped SO/CO orders to choose from. Sales orders are searched on the server.
+  const so = useSoSearch<SalesOrderApi>(sourceType === "SO", sourceQuery, SHIPPED_STATUSES_SO);
+  // The chosen order stays chosen whatever is searched next, with its lines.
+  const [picked, setPicked] = useState<SourceOrderOption | null>(null);
+  // An order named by the page that opened this form is not in the searched rows: its detail is.
+  const { data: presetResp } = useCachedJson<{ data?: SalesOrderApi }>(
+    sourceType === "SO" && presetSourceId && sourceId === presetSourceId ? `/api/sales-orders/${presetSourceId}` : null,
   );
   const { data: coResp } = useCachedJson<{ data?: ConsignmentOrderApi[] }>(
     "/api/consignment-orders",
@@ -409,18 +424,9 @@ function CreateServiceOrderModal({
 
   const sourceOptions: SourceOrderOption[] = useMemo(() => {
     if (sourceType === "SO") {
-      return (soResp?.data ?? [])
+      return (so.rows ?? [])
         .filter((s) => SHIPPED_STATUSES_SO.includes(s.status))
-        .map((s) => ({
-          id: s.id,
-          customerName: s.customerName,
-          status: s.status,
-          companyOrderId: s.companySOId ?? "",
-          customerPO: s.customerPOId ?? s.customerPO ?? "",
-          customerSO: s.customerSOId ?? s.customerSO ?? "",
-          reference: s.reference ?? "",
-          items: s.items ?? [],
-        }));
+        .map(soOption);
     }
     return (coResp?.data ?? [])
       .filter((s) => SHIPPED_STATUSES_CO.includes(s.status))
@@ -434,11 +440,14 @@ function CreateServiceOrderModal({
         reference: s.reference ?? "",
         items: s.items ?? [],
       }));
-  }, [sourceType, soResp, coResp]);
+  }, [sourceType, so.rows, coResp]);
 
   const fgList = useMemo(() => invResp?.data?.finishedProducts ?? [], [invResp]);
 
-  const selectedSource = sourceOptions.find((s) => s.id === sourceId);
+  const preset = sourceType === "SO" && presetResp?.data?.id === sourceId ? presetResp.data : null;
+  const selectedSource =
+    sourceOptions.find((s) => s.id === sourceId) ??
+    (picked?.id === sourceId ? picked : preset && SHIPPED_STATUSES_SO.includes(preset.status) ? soOption(preset) : undefined);
   const sourceItems = selectedSource?.items ?? [];
 
   function togglePickLine(itemId: string, on: boolean) {
@@ -758,7 +767,9 @@ function CreateServiceOrderModal({
                   query={sourceQuery}
                   onQueryChange={setSourceQuery}
                   options={sourceOptions}
+                  searched={sourceType === "SO" ? { total: so.total, loading: so.loading, failed: so.failed } : undefined}
                   onPick={(id) => {
+                    setPicked(sourceOptions.find((o) => o.id === id) ?? null);
                     setSourceId(id);
                     setLinePicks({});
                   }}
@@ -1170,11 +1181,14 @@ function SourceSearchPicker({
   onQueryChange,
   options,
   onPick,
+  searched,
 }: {
   query: string;
   onQueryChange: (q: string) => void;
   options: SourceOrderOption[];
   onPick: (id: string) => void;
+  /** `options` are what the server found for `query` (sales orders); `total` is how many there are in all. */
+  searched?: { total: number; loading: boolean; failed: boolean };
 }) {
   const q = query.trim().toLowerCase();
   // Empty input → show NOTHING (don't dump the first 15 options as a teaser).
@@ -1183,6 +1197,7 @@ function SourceSearchPicker({
   // the search was widening as you typed. Empty = empty.
   const filtered = useMemo(() => {
     if (!q) return [];
+    if (searched) return options.slice(0, 15);
     const matches = options.filter(
       (o) =>
         o.companyOrderId.toLowerCase().includes(q) ||
@@ -1192,7 +1207,7 @@ function SourceSearchPicker({
         o.reference.toLowerCase().includes(q),
     );
     return matches.slice(0, 15);
-  }, [options, q]);
+  }, [options, q, searched]);
 
   return (
     <div className="space-y-1">
@@ -1200,12 +1215,16 @@ function SourceSearchPicker({
         type="text"
         value={query}
         onChange={(e) => onQueryChange(e.target.value)}
-        placeholder={`Type SO# / customer / customer PO / reference… (${options.length} shipped)`}
+        placeholder={`Type SO# / customer / customer PO / reference… (${searched?.total ?? options.length} shipped)`}
         className="h-8 text-sm"
       />
       {q && (
         <div className="max-h-48 overflow-y-auto rounded border border-[#E2DDD8] bg-white">
-          {filtered.length === 0 ? (
+          {searched?.loading ? (
+            <div className="p-2 text-xs text-[#9CA3AF]">Loading orders…</div>
+          ) : searched?.failed ? (
+            <div role="alert" className="p-2 text-xs text-[#9A3A2D]">Couldn't search the orders. Type again to retry.</div>
+          ) : filtered.length === 0 ? (
             <div className="p-2 text-xs text-[#9CA3AF]">
               No matches for "{q}". Try fewer characters or switch SO ↔ CO.
             </div>
@@ -1234,7 +1253,7 @@ function SourceSearchPicker({
               </button>
             ))
           )}
-          {options.length > 15 && filtered.length === 15 && (
+          {(searched?.total ?? options.length) > 15 && filtered.length === 15 && (
             <div className="px-2 py-1 text-[10px] text-[#9CA3AF] border-t border-[#F0ECE9]">
               Showing first 15 — type more to narrow down.
             </div>

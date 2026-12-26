@@ -21,6 +21,7 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
+import { inChunks } from "../lib/in-chunks";
 import type { Env } from "../worker";
 import { onProductionOrder, openOrdersHolding } from "../lib/work-order-tables";
 import {
@@ -593,15 +594,13 @@ app.get("/", async (c) => {
   // org-scoped SELECT, so no foreign order's lines can be named here. Same
   // reasoning /api/sales-orders documents for its `salesOrderId IN (...)` fetch.
   const coIds = orderRows.map((r) => r.id);
-  const itemRes = coIds.length
-    ? await c.var.DB
-        .prepare(
-          `SELECT * FROM consignment_order_items WHERE consignmentOrderId IN (${coIds.map(() => "?").join(", ")})`,
-        )
-        .bind(...coIds)
-        .all<ConsignmentOrderItemRow>()
-    : { results: [] as ConsignmentOrderItemRow[] };
-  const items = itemRes.results ?? [];
+  const items = await inChunks(coIds, async (chunk, ph) => {
+    const res = await c.var.DB
+      .prepare(`SELECT * FROM consignment_order_items WHERE consignmentOrderId IN (${ph})`)
+      .bind(...chunk)
+      .all<ConsignmentOrderItemRow>();
+    return res.results ?? [];
+  });
   // Bucket items by consignmentOrderId ONCE (was O(orders×items): rowToCOList
   // -> rowToCO BOTH re-filtered the whole items array per order). Byte-identical
   // — both still filter, now over the pre-scoped bucket (passthrough + sort).

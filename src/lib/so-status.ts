@@ -141,3 +141,6 @@ export function sumByStatuses(
   }
   return n;
 }
+
+/** Every stored sales order status. */
+export const SO_ALL_STATUSES: readonly string[] = ["DRAFT", "ON_HOLD", "CANCELLED", ...CONFIRMED_STATUSES];

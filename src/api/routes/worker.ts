@@ -774,22 +774,36 @@ app.get("/wip-times", async (c) => {
   });
 });
 
+/** The day facts for the scanner. Off shift a worker is in no department:
+ *  `currentDept` is empty, so nothing is held back (also on a page opened before
+ *  this rule), and `depts` says whose cards come first when a number has several.
+ *  A browser that is also signed in to the office completes as the office: it is
+ *  not told what a worker has to do first. */
+async function phoneDay(c: Context<Env>, worker: WorkerRow) {
+  const [dept, day] = await Promise.all([
+    getCurrentDeptForWorker(c.var.DB, worker.id, todayYmd(), worker.departmentCode),
+    phoneScanDay(c.var.DB, worker.id),
+  ]);
+  if (/(?:^|;\s*)hookka_session=/.test(c.req.header("cookie") ?? "")) delete day.first;
+  return {
+    sharedDept: sharedScanDept(worker),
+    ...day,
+    ...(day.offShift ? { currentDept: "", depts: day.depts ?? [dept] } : { currentDept: dept }),
+  };
+}
+
 // ============================================================
 // GET /api/worker/current-dept — the worker's CURRENT department (owner
 // 2026-06-26 unified scan model). The phone uses this to block scanning a
 // sticker that belongs to a DIFFERENT department (it shows the "wrong
 // department" popup instead of completing). Current dept = latest dept-QR scan
-// today → punch dept → home dept. After punch-out `okDepts` comes with it: every
-// department scanned today may still be completed (lib/scan-gate.ts).
+// today → punch dept → home dept. Without a punch, or after punch-out, it is
+// empty and `offShift` says which: any card may be completed (lib/scan-gate.ts).
 // ============================================================
 app.get("/current-dept", async (c) => {
   const auth = await getWorker(c);
   if (!auth.ok) return auth.response;
-  const [dept, day] = await Promise.all([
-    getCurrentDeptForWorker(c.var.DB, auth.workerId, todayYmd(), auth.worker.departmentCode),
-    phoneScanDay(c.var.DB, auth.workerId),
-  ]);
-  return c.json({ success: true, data: { currentDept: dept, sharedDept: sharedScanDept(auth.worker), ...day } });
+  return c.json({ success: true, data: await phoneDay(c, auth.worker) });
 });
 
 // ============================================================
@@ -1010,14 +1024,11 @@ app.get("/scan-lookup", async (c) => {
   }
   // The wrong-department check's answer comes along, so the phone asks once.
   // Without it the phone asks GET /current-dept itself.
-  const [currentDept, day] = await Promise.all([
-    getCurrentDeptForWorker(c.var.DB, auth.workerId, todayYmd(), auth.worker.departmentCode).catch((e) => {
-      console.warn("[scan-lookup] current department not read:", e);
-      return undefined;
-    }),
-    phoneScanDay(c.var.DB, auth.workerId),
-  ]);
-  return c.json({ success: true, data, currentDept, sharedDept: sharedScanDept(auth.worker), ...day });
+  const day = await phoneDay(c, auth.worker).catch((e) => {
+    console.warn("[scan-lookup] the worker's day not read:", e);
+    return {};
+  });
+  return c.json({ success: true, data, ...day });
 });
 
 // ============================================================
@@ -1032,9 +1043,10 @@ app.get("/racks", async (c) => {
   const auth = await getWorker(c);
   if (!auth.ok) return auth.response;
   const res = await c.var.DB.prepare(
-    "SELECT rack, status FROM rack_locations ORDER BY rack",
-  ).all<{ rack: string; status: string }>();
+    "SELECT id, rack, status FROM rack_locations ORDER BY rack",
+  ).all<{ id: string; rack: string; status: string }>();
   const racks = (res.results ?? []).map((r) => ({
+    id: r.id,
     rack: r.rack,
     occupied: r.status === "OCCUPIED",
   }));
@@ -1563,11 +1575,9 @@ app.post("/dept-scan", async (c) => {
     .bind(worker.id, date)
     .first<{ id: string; clockIn: string | null; clockOut: string | null }>();
   if (!att?.clockIn || att.clockOut) {
-    // Not punched in: the scan has no open day to attach to, the phone shows
-    // "punch in first". Punched out: the day is closed and this scan would open
-    // new hours, so the phone is told which cards can still be completed.
-    const { okDepts } = await phoneScanDay(c.var.DB, worker.id);
-    return c.json(okDepts ? { success: false, error: "PUNCHED_OUT", okDepts } : { success: false, error: "PUNCH_IN_FIRST" }, 400);
+    // No open day to put the hours of a department in. A job card is scanned all
+    // the same (lib/scan-gate.ts); the phone says so with this answer.
+    return c.json({ success: false, error: att?.clockIn ? "PUNCHED_OUT" : "PUNCH_IN_FIRST" }, 400);
   }
 
   const [hh, mm] = time.split(":").map(Number);
@@ -2549,11 +2559,7 @@ app.get("/payslips", async (c) => {
   // never touches EPF / SOCSO / EIS / PCB. For the in-progress month this is
   // the to-date estimate (only elapsed cards + keyed hours exist yet).
   const { start: effStart, end: effEnd } = monthBounds(period);
-  const effByWorker = await computeMonthlyEfficiencyByWorker(
-    db,
-    effStart,
-    effEnd,
-  );
+  const effByWorker = await computeMonthlyEfficiencyByWorker(db, effStart, effEnd, undefined, workerId);
   const effCfg = await db.prepare(
     "SELECT efficiencyAllowanceSen, efficiencyThresholdPct, leadershipAllowanceSen FROM workers WHERE id = ?",
   )
@@ -4585,13 +4591,15 @@ app.post("/rack-bulk-stock-in", async (c) => {
     // Rack existence check (audit M1) — a stale/deleted HKRACK token would
     // otherwise 500 on the rack_items FK; return a clean 404 instead.
     const rack = await c.var.DB.prepare(
-      "SELECT id FROM rack_locations WHERE id = ? LIMIT 1",
+      "SELECT id, rack FROM rack_locations WHERE id = ? LIMIT 1",
     )
       .bind(rackLocationId)
-      .first<{ id: string }>();
+      .first<{ id: string; rack: string | null }>();
     if (!rack) {
-      return c.json({ ok: false, error: "rack not found" }, 404);
+      return c.json({ ok: false, code: "RACK_GONE", error: "This rack is not in the system." }, 404);
     }
+    // The movement keeps the rack as people know it, not its id.
+    const rackLabel = rack.rack || rackLocationId;
 
     const today = todayYmdMY();
     const now = new Date().toISOString();
@@ -4634,7 +4642,7 @@ app.post("/rack-bulk-stock-in", async (c) => {
           genId("sm"),
           "STOCK_IN",
           rackLocationId,
-          rackLocationId,
+          rackLabel,
           poId,
           item.productCode ?? "",
           item.productName ?? "",

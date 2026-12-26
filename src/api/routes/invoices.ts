@@ -1348,6 +1348,37 @@ app.get("/", async (c) => {
 });
 
 // ---------------------------------------------------------------------------
+// GET /api/invoices/monthly-totals — invoiced value per month, for the Sales
+// forecast bars (desktop Sales tab and the phone Home), which used to add up
+// the whole invoice list. The rule is the chart's own: every invoice except
+// CANCELLED, by invoice date, drafts included. The dashboard overview's
+// monthlyInvoiced counts billed statuses only, so it is NOT the same figure.
+// Registered BEFORE /:id (Hono route ordering).
+// ---------------------------------------------------------------------------
+app.get("/monthly-totals", async (c) => {
+  const denied = await requirePermission(c, "invoices", "read");
+  if (denied) return denied;
+  // A customer-scoped caller's bars add up their own customers' invoices, as the list did.
+  const scope = await customerScopeSql(c, "customerId");
+  const res = await c.var.DB
+    .prepare(
+      `SELECT substr(invoiceDate::text, 1, 7) AS "month",
+              COALESCE(SUM(totalSen), 0)      AS "totalSen"
+         FROM invoices
+        WHERE orgId = ? AND COALESCE(status, '') <> 'CANCELLED'
+          AND COALESCE(invoiceDate::text, '') <> ''${scope.clause ? ` AND ${scope.clause}` : ""}
+        GROUP BY substr(invoiceDate::text, 1, 7)
+        ORDER BY substr(invoiceDate::text, 1, 7)`,
+    )
+    .bind(getOrgId(c), ...scope.binds)
+    .all<{ month: string; totalSen: number | string }>();
+  return c.json({
+    success: true,
+    data: (res.results ?? []).map((r) => ({ month: r.month, totalSen: Number(r.totalSen) || 0 })),
+  });
+});
+
+// ---------------------------------------------------------------------------
 // GET /api/invoices/stats — whole-dataset status bucket counts.
 //
 // Returns { byStatus: Record<string, number>, total }. Used by the invoices

@@ -28,6 +28,7 @@ import { NO_STALE_RUN, planStaleRetry, type StaleRun } from "./stale-refresh";
 import { COPY_MAX_AGE_MS, dropBigCopies, dropBigCopy, mayHaveBigCopies, readBigCopy, saveBigCopy } from "./big-copies";
 import { API_CACHE_PREFIX, dropSavedLists, onForgetApiCache } from "./local-store";
 import { reportPerf } from "./fe-rum";
+import { SHOWN_AGAIN_MAX_AGE_MS, useOnShownAgain } from "./shown-again";
 
 // Saved copies outlive a release. The name used to hold the build id, so every release emptied every
 // saved list on every phone and PC, also when it changed no screen: 13 releases on 2026-12-26 meant 13
@@ -488,7 +489,7 @@ export async function readJsonBody<T>(r: Response, url: string, reuseUnchanged: 
   return data;
 }
 
-function joinInflight<T>(url: string, reuseUnchanged = false): Promise<T> {
+function joinInflight<T>(url: string, reuseUnchanged = false, extraQuery = ""): Promise<T> {
   const existing = inflight.get(url);
   if (existing) {
     existing.refs++;
@@ -513,11 +514,12 @@ function joinInflight<T>(url: string, reuseUnchanged = false): Promise<T> {
         retryDelay(BIG_COPY_WAIT_MS, controller.signal).then(() => !controller.signal.aborted),
       ]);
     }
+    const plain = extraQuery ? `${url}${url.includes("?") ? "&" : "?"}${extraQuery}` : url;
     for (;;) {
       const held = reuseUnchanged ? lastBodies.get(url) : undefined;
       const ask = held?.version
-        ? `${url}${url.includes("?") ? "&" : "?"}ifVersion=${encodeURIComponent(held.version)}`
-        : url;
+        ? `${plain}${plain.includes("?") ? "&" : "?"}ifVersion=${encodeURIComponent(held.version)}`
+        : plain;
       const r = await fetch(ask, {
         signal: controller.signal,
         // P6.1 — W3C Trace Context. trace_id is sticky for the page session
@@ -754,6 +756,11 @@ export type UseCachedJsonOptions = {
    * stale-refresh.ts and reports `updating` meanwhile. Off by default.
    */
   retryStale?: boolean;
+  /**
+   * Called at every question; what it returns ("fresh=1") goes out with that
+   * question only. The answer is still kept under `url`. Pass a stable function.
+   */
+  askWith?: () => string;
 };
 
 // First reads of a page that is showing a saved copy meanwhile. Polls and
@@ -812,11 +819,21 @@ export function useCachedJson<T = unknown>(
   const fetchingRef = useRef(false);
   const reuseUnchanged = options.reuseUnchanged === true;
   const retryStale = options.retryStale === true;
+  const askWith = options.askWith;
   const [updating, setUpdating] = useState(false);
   const staleRun = useRef<StaleRun>(NO_STALE_RUN);
   const staleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // When the figures on screen last came from the server (0 = not yet for this
+  // URL), and whether the next read is a quiet one (see useOnShownAgain below).
+  const answeredAt = useRef(0);
+  const quietNext = useRef(false);
+  // Told that the figures changed while the kept tab was hidden: read when it is shown.
+  const missed = useRef(false);
 
   useEffect(() => {
+    const quiet = quietNext.current && lastUrl.current === url;
+    quietNext.current = false;
+    missed.current = false;
     if (!url) {
       // Reseed state when caller passes null URL (e.g. id not yet known).
       // eslint-disable-next-line react-hooks/set-state-in-effect -- url=null reset path; pre-existing pattern, separate cleanup task
@@ -844,6 +861,7 @@ export function useCachedJson<T = unknown>(
       setError(null);
       setFailure(null);
       staleRun.current = NO_STALE_RUN;
+      answeredAt.current = 0;
     }
 
     // retryStale: after each answer, ask again while the server says it
@@ -890,7 +908,7 @@ export function useCachedJson<T = unknown>(
       counted = false;
       countRevalidating(-1);
     };
-    const mine = joinInflight<T>(joinedUrl, reuseUnchanged);
+    const mine = joinInflight<T>(joinedUrl, reuseUnchanged, askWith?.());
     // No quick copy: a big list may have one on this device (big-copies.ts).
     // Shown only until the server has answered, or when it cannot.
     if (fromDevice && mayHaveBigCopies()) {
@@ -907,6 +925,13 @@ export function useCachedJson<T = unknown>(
       .then((raw) => {
         if (cancelled) return;
         answered = true;
+        // A quiet read that did not work out changes nothing on screen; the
+        // next time the tab is shown it is tried again.
+        if (quiet && isDegradedResponse(raw)) {
+          missed.current = true;
+          settleStale(null);
+          return;
+        }
         // Client-side timing — anything over 500ms gets a warn so slow
         // endpoints surface in devtools without adding a dashboard.
         const dur = Math.round(performance.now() - t0);
@@ -967,6 +992,7 @@ export function useCachedJson<T = unknown>(
         }
         setError(null);
         setFailure(null);
+        answeredAt.current = Date.now();
         settleStale(raw);
       })
       .catch((err) => {
@@ -981,6 +1007,11 @@ export function useCachedJson<T = unknown>(
         const f = classifyFetchFailure(err);
         // Not for this person any more, or gone: do not open on the old copy next time.
         if (f.status === 403 || f.status === 404) dropCopy(joinedUrl);
+        else if (quiet) {
+          missed.current = true;
+          settleStale(null);
+          return;
+        }
         setFailure(f);
         setError(f.message);
         settleStale(null);
@@ -1004,21 +1035,40 @@ export function useCachedJson<T = unknown>(
         staleTimer.current = null;
       }
     };
-  }, [url, ttlSec, tick, reuseUnchanged, retryStale]);
+  }, [url, ttlSec, tick, reuseUnchanged, retryStale, askWith]);
 
   const refresh = useCallback(() => {
     setTick((t) => t + 1);
   }, []);
   const isFetching = useCallback(() => fetchingRef.current, []);
 
+  // A dashboard tab kept behind the others is back on screen: figures older than
+  // five minutes are read again. The old ones stay until the new ones are here
+  // (no loading state), and stay if the read fails. A read that never answered
+  // is asked again too, as a remount did, unless this person may not see it.
+  const kept = useOnShownAgain(() => {
+    if (!url) return;
+    if (!missed.current) {
+      if (fetchingRef.current || failure?.status === 403) return;
+      if (Date.now() - answeredAt.current <= SHOWN_AGAIN_MAX_AGE_MS) return;
+    }
+    quietNext.current = answeredAt.current > 0;
+    setTick((t) => t + 1);
+  });
+
   // Subscribe to cache invalidations for this URL — fires when another
   // tab (or this tab's Maintenance Save) calls invalidateCache /
   // invalidateCachePrefix that matches this URL. Bumping the tick re-runs
-  // the fetch effect.
+  // the fetch effect. In a kept tab that is hidden the read waits until the tab
+  // is shown: the dashboard clears its whole feed every half hour, and each
+  // opened tab reads its own cut of it, all built by the server at once.
   useEffect(() => {
     if (!url) return;
-    return subscribeInvalidation(url, () => setTick((t) => t + 1));
-  }, [url]);
+    return subscribeInvalidation(url, () => {
+      if (kept?.isHidden()) missed.current = true;
+      else setTick((t) => t + 1);
+    });
+  }, [url, kept]);
 
   // Optional: revalidate when window regains focus. We gate on cache age
   // (>2s) so quick alt-tab roundtrips don't fire redundant requests, but

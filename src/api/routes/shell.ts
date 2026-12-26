@@ -22,38 +22,7 @@ import { delegatedWaitingCount } from "../lib/mcp-delegation";
 import { unreadCounts } from "./notifications";
 import { meetingsUnreadCount } from "./meetings";
 import { itUnreadCountForBadges } from "./it-support";
-
-/** Just under the screens' 60 s timer: at a full 60 s every second read would still get the old number. */
-const HUB_CACHE_MS = 55_000;
-/** The IT Hub is another system: past this, answer without its number. */
-export const HUB_WAIT_MS = 3_000;
-const hubCache = new Map<string, { n: number; at: number }>();
-
-async function hubCount(c: Context<Env>, key: string, fresh: boolean, read: () => Promise<number | null>): Promise<number | null> {
-  const hit = hubCache.get(key);
-  if (hit && !fresh && Date.now() - hit.at < HUB_CACHE_MS) return hit.n;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const tooSlow = new Promise<null>((resolve) => {
-    // eslint-disable-next-line no-restricted-syntax -- server code: a per-request time limit, cleared below
-    timer = setTimeout(() => resolve(null), HUB_WAIT_MS);
-  });
-  const answer = read()
-    .then((n) => {
-      if (n !== null) hubCache.set(key, { n, at: Date.now() });
-      return n;
-    })
-    .catch((e: unknown) => {
-      console.warn("[shell-badges] hub count:", e instanceof Error ? e.message : String(e));
-      return null;
-    });
-  try {
-    // A late answer is still kept for the next read, or a hub slower than the limit would never show a number.
-    c.executionCtx.waitUntil(answer);
-  } catch {
-    // No execution context (tests): the read carries on by itself.
-  }
-  return Promise.race([answer, tooSlow]).finally(() => clearTimeout(timer));
-}
+import { hubCount } from "../lib/hub-badge";
 
 async function mailCount(c: Context<Env>, userId: string): Promise<number> {
   if (await requirePermission(c, "mail-center", "read")) return 0;

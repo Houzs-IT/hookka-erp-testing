@@ -9,7 +9,7 @@ import { useCachedJson } from "@/lib/cached-fetch";
 import { usePermissions } from "@/lib/use-permission";
 import { M } from "../../theme";
 import type { Period } from "../../../dashboards/dashboard-shared-lib";
-import { parseDashPeriod } from "../../../../api/lib/dash-period";
+import { invoicesOfPeriodUrl, parseDashPeriod } from "../../../../api/lib/dash-period";
 import type { SalesAccess, SalesData } from "./home-data";
 import { rm, titleCase, type CustCat } from "./home-lib";
 import { ForecastCard, KpiSection, PipelineCard, RevenueCard, type KpiKind } from "./HomeSalesA";
@@ -130,8 +130,8 @@ function SoListDrill({ periodKey, onOpen }: { periodKey: string; onOpen: (() => 
 }
 
 function InvoiceListDrill({ periodKey, onOpen }: { periodKey: string; onOpen: (() => void) | null }) {
-  const { data, loading, failure } = useCachedJson<{ data?: { id?: string; invoiceNo?: string | null; customerName?: string | null; invoiceDate?: string | null; status: string; totalSen?: number | null }[] }>("/api/invoices");
   const dp = useMemo(() => parseDashPeriod(periodKey), [periodKey]);
+  const { data, loading, failure } = useCachedJson<{ data?: { id?: string; invoiceNo?: string | null; customerName?: string | null; invoiceDate?: string | null; status: string; totalSen?: number | null }[] }>(invoicesOfPeriodUrl(dp));
   const rows = useMemo<DocRow[]>(
     () => (data?.data ?? [])
       .filter((i) => i.status !== "CANCELLED" && dp.inYm(i.invoiceDate))

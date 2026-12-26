@@ -26,6 +26,7 @@ import { logHoursSpec, hubFormSpec, addAffectedProductSpec } from "./forms";
 import { DO_STATUS_LABEL, TIMELINE_STEPS } from "../lib/do-mobile";
 import { normalizeStoredPcbStatus, pcbHasFigure } from "@/lib/pcb";
 import { todayYmdMY } from "@/lib/utils";
+import { PEOPLE_FEED_URL } from "@/lib/dashboard-feed-urls";
 import { createElement, lazy, Suspense } from "react";
 import { latestPayslips, PAYSLIPS_URL } from "./payroll";
 import { EmployeesPayrollPanel } from "../screens/EmployeesPayrollPanel";
@@ -313,7 +314,7 @@ const salesSource: DataSource = {
     numCol("amount", "Amount", (r) => num(r, "totalSen")),
     enumCol("status", "Status", (r) => str(r, "status"), SO_STATUSES),
   ],
-  defaultSort: { key: "expectedDD", dir: "asc" },
+  // No defaultSort: the list opens newest first, the order the server pages in (owner 2026-12-27).
   subTabs: [
     { key: "all", label: "All", match: () => true },
     { key: "draft", label: "Draft", match: (r) => str(r, "status") === "DRAFT" },
@@ -472,7 +473,8 @@ export const salesConfig: ModuleConfig = {
 // Providers (/api/drivers → ThreePLProvider[]).
 // ---------------------------------------------------------------------------
 const deliveryOrdersSource: DataSource = {
-  url: "/api/delivery-orders",
+  // Only Search All reads it (the Delivery screen has its own lists), so just the text it matches.
+  url: "/api/delivery-orders?fields=pick&for=search",
   select: selectData,
   // Part of the delivery cross-source search group (DO side of an order's life).
   crossSearch: true,
@@ -2829,10 +2831,10 @@ function monthTitle(): string {
 }
 
 // Overview: the dashboard's Employees tab (department labour, efficiency, labour
-// cost, salary). Panel-only; its url is the dashboard feed the panel reads, so
-// the list engine's fetch and the panel share one cached request.
+// cost, salary). Panel-only; its url is the part of the dashboard feed the panel
+// reads, so the list engine's fetch and the panel share one cached request.
 const employeesOverviewSource: DataSource = {
-  url: "/api/dashboard/prototype",
+  url: PEOPLE_FEED_URL,
   select: () => [],
   toVM: (r): RowVM => ({ id: str(r, "id"), code: "", title: "" }),
   columns: [],

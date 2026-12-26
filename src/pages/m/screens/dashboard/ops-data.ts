@@ -6,6 +6,7 @@
 // from the real request lifecycle, never from a timer.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { cachedFetchJsonResult, useCachedJson, type CachedFetchFailure } from "@/lib/cached-fetch";
+import { useShownAgainTick } from "@/lib/shown-again";
 import { useLabourCost } from "../../../dashboards/use-labour-cost";
 import { ymd, type Period } from "../../../dashboards/dashboard-shared-lib";
 import { monthsOf, type DaySplit, type ProductionRevenue } from "../../../dashboards/use-production-revenue";
@@ -14,7 +15,7 @@ import {
   type ComplianceData, type CostStructure, type OpsFeed, type OpsOverview, type Pi, type SplitResp, type Status,
 } from "./ops-lib";
 import { costingFocusMonth } from "./home-lib";
-import { HOME_FEED_URL } from "./types";
+import { OPERATIONS_FEED_URL } from "@/lib/dashboard-feed-urls";
 
 /** What this user may read, from usePermissions (client-side; the server still decides). */
 export type OpsAccess = {
@@ -36,6 +37,7 @@ function useMonthlyRevenue(months: readonly string[], enabled: boolean) {
   const key = enabled ? months.join(",") : "";
   const [tick, setTick] = useState(0);
   const [st, setSt] = useState<{ key: string; tick: number; status: Status; byDay: Map<string, { total: number }> } | null>(null);
+  const shownAgain = useShownAgainTick(key);
   useEffect(() => {
     if (!key) return;
     let live = true;
@@ -43,7 +45,9 @@ function useMonthlyRevenue(months: readonly string[], enabled: boolean) {
       if (!live) return;
       const bad = rs.find((r) => !r.ok);
       if (bad && !bad.ok) {
-        setSt({ key, tick, status: bad.status === 401 || bad.status === 403 ? "denied" : "error", byDay: EMPTY_REV });
+        const next = { key, tick, status: (bad.status === 401 || bad.status === 403 ? "denied" : "error") as Status, byDay: EMPTY_REV };
+        // A read made again behind good figures (tab shown again) leaves them on screen when it fails.
+        setSt((prev) => (prev?.key === key && prev.tick === tick && prev.status === "ready" && next.status === "error" ? prev : next));
         return;
       }
       const byDay = new Map<string, { total: number }>();
@@ -51,7 +55,7 @@ function useMonthlyRevenue(months: readonly string[], enabled: boolean) {
       setSt({ key, tick, status: "ready", byDay });
     });
     return () => { live = false; };
-  }, [key, tick]);
+  }, [key, tick, shownAgain]);
   const cur = st && st.key === key && st.tick === tick ? st : null;
   const refresh = useCallback(() => setTick((t) => t + 1), []);
   return { status: (cur?.status ?? "loading") as Status, byDay: cur?.byDay ?? EMPTY_REV, refresh };
@@ -66,6 +70,7 @@ function useProdRevenueM(months: readonly string[], enabled: boolean) {
   const key = enabled ? months.join(",") : "";
   const [tick, setTick] = useState(0);
   const [st, setSt] = useState<{ key: string; tick: number; status: Status; data: ProductionRevenue | null } | null>(null);
+  const shownAgain = useShownAgainTick(key);
   useEffect(() => {
     if (!key) return;
     let live = true;
@@ -73,7 +78,8 @@ function useProdRevenueM(months: readonly string[], enabled: boolean) {
       if (!live) return;
       const bad = rs.find((r) => !r.ok);
       if (bad && !bad.ok) {
-        setSt({ key, tick, status: bad.status === 401 || bad.status === 403 ? "denied" : "error", data: null });
+        const next = { key, tick, status: (bad.status === 401 || bad.status === 403 ? "denied" : "error") as Status, data: null };
+        setSt((prev) => (prev?.key === key && prev.tick === tick && prev.status === "ready" && next.status === "error" ? prev : next));
         return;
       }
       const byDay = new Map<string, DaySplit>();
@@ -91,7 +97,7 @@ function useProdRevenueM(months: readonly string[], enabled: boolean) {
       setSt({ key, tick, status: "ready", data: { byDay, dept } });
     });
     return () => { live = false; };
-  }, [key, tick]);
+  }, [key, tick, shownAgain]);
   const cur = st && st.key === key && st.tick === tick ? st : null;
   const refresh = useCallback(() => setTick((t) => t + 1), []);
   return { status: (cur?.status ?? "loading") as Status, data: cur?.data ?? null, refresh };
@@ -104,8 +110,8 @@ export function useOpsData(a: { periodKey: string; period: Period; sub: "overvie
   const on = access.view && periodKey !== "";
   const overviewSub = sub === "overview";
 
-  // ---- the shared feed (also read by useProblemTiles; one cache entry) ------
-  const feed = useCachedJson<OpsFeed>(on ? HOME_FEED_URL : null, 300, { retryStale: true });
+  // ---- the feed, Operations' sections (the desktop tab's own URL) ------------
+  const feed = useCachedJson<OpsFeed>(on ? OPERATIONS_FEED_URL : null, 300, { retryStale: true });
   const feedStatus = slotStatus(feed as Slot<OpsFeed>, on);
   const production = sectionStatus(feedStatus, feed.data?.production, feed.data?.availability?.production);
   const lim = sectionStatus(feedStatus, feed.data?.lim, feed.data?.availability?.lim);

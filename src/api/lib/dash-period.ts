@@ -32,6 +32,17 @@ export type DashPeriod = {
   monthsSql: string;
 };
 
+/**
+ * GET /api/invoices for one period, not every invoice there is. `to` is the day
+ * AFTER the last one: an invoice date may carry a time, which sorts after the
+ * bare date. The reader still keeps only `inYm` rows.
+ */
+export function invoicesOfPeriodUrl(p: DashPeriod): string {
+  if (!p.startISO) return "/api/invoices";
+  const after = new Date(Date.parse(`${p.lastDayISO}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+  return `/api/invoices?from=${p.startISO}&to=${after}`;
+}
+
 const ym = (y: number, m: number) => `${y}-${String(m).padStart(2, "0")}`;
 const lastDay = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
 

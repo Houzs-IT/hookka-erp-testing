@@ -1,8 +1,8 @@
 // ---------------------------------------------------------------------------
 // Invoice detail › Customer statement body (Phase 7). Lazy-loaded by
 // InvoiceDetailScreen only once the section is opened, so the detail chunk does
-// not carry it. Reads the whole invoice list (cached) and shows the customer's
-// OTHER invoices, read-only (rules: customerStatementRows in invoices-mobile.ts).
+// not carry it. Reads the customer's invoices by customer id (the whole list only
+// for an invoice without one) and shows the customer's OTHER invoices, read-only (rules: customerStatementRows in invoices-mobile.ts).
 // ---------------------------------------------------------------------------
 import { useEffect, useState } from "react";
 import { useCachedJson } from "@/lib/cached-fetch";
@@ -13,15 +13,16 @@ import { InfoRow, MoreButton } from "./detail-parts";
 
 const NOTE = { padding: "8px 0 4px", fontSize: 12.5, color: M.ink } as const;
 
-export default function StatementBody({ customerName, excludeId, onOpen, onCount }: {
+export default function StatementBody({ customerId, customerName, excludeId, onOpen, onCount }: {
+  customerId: string;
   customerName: string;
   excludeId: string;
   onOpen: (invoiceId: string) => void;
   onCount: (n: number | undefined) => void;
 }) {
-  const stmt = useCachedJson<unknown>("/api/invoices");
+  const stmt = useCachedJson<unknown>(customerId ? `/api/invoices?customerId=${encodeURIComponent(customerId)}` : "/api/invoices");
   const [all, setAll] = useState(false);
-  const rows = customerStatementRows(stmt.data, customerName, excludeId);
+  const rows = customerStatementRows(stmt.data, customerName, excludeId, !!customerId);
   const count = stmt.data ? rows.length : undefined;
   // Summary count in the section header, once known.
   useEffect(() => { onCount(count); }, [count, onCount]);

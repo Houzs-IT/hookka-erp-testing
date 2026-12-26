@@ -1,6 +1,7 @@
 import { NUMBERS_NOT_LOADED } from "@/lib/load-failures";
 import { memo, useMemo, useState } from "react";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { SERVICE_FEED_URL } from "@/lib/dashboard-feed-urls";
 import { useRevalidateOnShow } from "./keep-alive";
 import { FrameCard, FrameTiles } from "@/components/ui/frame-card";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
@@ -71,7 +72,7 @@ const APPROVAL_STYLE: Record<string, string> = { PENDING: "#9C6F1E", APPROVED: "
 function ServiceViewImpl({
   period, sub, onPeriodChange,
 }: { period: Period; sub: ServiceSub; onPeriodChange: (p: Period) => void }) {
-  const { data, loading, error, refresh } = useCachedJson<Feed>("/api/dashboard/prototype", 300, { retryStale: true });
+  const { data, loading, error, refresh } = useCachedJson<Feed>(SERVICE_FEED_URL, 300, { retryStale: true });
   // A kept-alive tab shown again with nothing good retries, as a remount did.
   useRevalidateOnShow(!data || !!error, refresh);
   const [search, setSearch] = useState("");

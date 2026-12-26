@@ -18,6 +18,7 @@
 
 import { useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
+import { savesInFlight } from "./saves-in-flight";
 
 function extractFirstScriptHash(html: string): string | null {
   // Matches <script src="/assets/index-<hash>.js"> — both the entry and
@@ -98,6 +99,21 @@ export function useVersionCheck({
   }, [intervalMs]);
 }
 
+/** Load the new version, once what this tab has sent is answered. */
+function reload(): void {
+  if (savesInFlight() === 0) window.location.reload();
+  else window.setTimeout(reload, 300);
+}
+
+/** For an app whose page rarely changes (the worker's scan page): when a reload disturbs nobody. */
+export type QuietMoment = {
+  /** The phone was put away for this long; it reloads as it comes back. */
+  awayMs: number;
+  /** Nobody touched it for this long, nor used it in the way `usedAt` tells (ms since epoch). */
+  idleMs: number;
+  usedAt?: () => number;
+};
+
 /**
  * Version check that actually lands the new deploy: once a new build is seen,
  * the NEXT page change does a full reload (the router has already moved to
@@ -107,16 +123,52 @@ export function useVersionCheck({
  * the tab on old code for the rest of the day — a deployed fix (e.g. a
  * pricing fix) silently didn't reach that operator.
  */
-export function useAutoUpdateOnNavigate(onNewVersion?: () => void) {
+export function useAutoUpdateOnNavigate(onNewVersion?: () => void, quiet?: QuietMoment) {
   const { pathname } = useLocation();
   const staleRef = useRef(false);
+  const backAtRef = useRef(0); // came back from being put away, and nobody has touched it since
   useVersionCheck({
     onNewVersion: () => {
       staleRef.current = true;
-      onNewVersion?.();
+      if (Date.now() - backAtRef.current < 10_000) reload();
+      else onNewVersion?.();
     },
   });
   useEffect(() => {
-    if (staleRef.current) window.location.reload();
+    if (staleRef.current) reload();
   }, [pathname]);
+
+  const { awayMs, idleMs, usedAt } = quiet ?? {};
+  useEffect(() => {
+    if (!awayMs || !idleMs) return;
+    let hiddenAt = 0;
+    let touchedAt = Date.now();
+    const reloadIfStale = () => {
+      if (staleRef.current) reload();
+    };
+    const onVisible = () => {
+      if (document.hidden) {
+        hiddenAt = Date.now();
+        return;
+      }
+      touchedAt = Date.now();
+      if (touchedAt - hiddenAt < awayMs) return;
+      backAtRef.current = touchedAt; // the check that runs now may still find a new version
+      reloadIfStale();
+    };
+    const onTouch = () => {
+      backAtRef.current = 0;
+      touchedAt = Date.now();
+    };
+    const id = window.setInterval(() => {
+      if (!document.hidden && Date.now() - Math.max(touchedAt, usedAt?.() ?? 0) >= idleMs) reloadIfStale();
+    }, 60_000);
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("pointerdown", onTouch, true);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("pointerdown", onTouch, true);
+    };
+  }, [awayMs, idleMs, usedAt]);
 }

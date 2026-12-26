@@ -20,7 +20,7 @@ test("dashboard: a day counts the people employed THAT day; outsource is the fla
   assert.match(read("src/api/routes/dashboard-prototype.ts"), /countsToHeadcount: employedOn\(w, todayYmdMY\(\)\),\s*\n\s*joinDate: w\.joinDate \?\? null,/);
   assert.match(read("src/pages/dashboards/EmployeesDashboard.tsx"), /const onDay = roster\.filter\(\(w\) => countsOn\(w, anchor\)\);/);
   assert.match(read("src/pages/m/screens/dashboard/emp-lib.ts"), /const onDay = roster\.filter\(\(w\) => countsOn\(w, anchor\)\);/);
-  assert.match(read("src/pages/dashboards/use-problem-tiles.ts"), /countsOn\(w, day\)/);
+  assert.match(read("src/api/lib/dashboard-summary.ts"), /countsOn\(w, day\)/);
 });
 
 test("emails, Command Center history, Finance, accounting and Board Report use the rule", () => {

@@ -269,5 +269,12 @@ test('?sections= returns only the named sections, still redacted for the role', 
   assert.equal(cut.body.employee, null, 'FINANCE holds no workers grant: asking by name does not open it');
   assert.deepEqual(cut.body.sales, whole.body.sales);
   assert.deepEqual(cut.body.availability, whole.body.availability);
+  // The summary is made from the redacted feed: no employee or service numbers for a role without them.
+  const sum = await get('FINANCE', '/api/dashboard/prototype?sections=summary');
+  assert.deepEqual(Object.keys(sum.body).sort(), ['availability', 'meta', 'success', 'summary']);
+  assert.equal(sum.body.summary.absent, null);
+  assert.equal(sum.body.summary.efficiency, null);
+  assert.equal(whole.body.summary, undefined, 'a tab opened before the release gets the feed it knows');
+  assert.equal((await get('WAREHOUSE', '/api/dashboard/prototype?sections=summary')).status, 403);
   assert.equal((await get('WAREHOUSE', '/api/dashboard/prototype?sections=sales')).status, 403);
 });

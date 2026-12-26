@@ -3,7 +3,8 @@ import { useToast } from "@/components/ui/toast";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useSOMode, soBasePath, soSingularNoun } from "@/lib/so-mode";
 import { humanizeError, serverWords } from "@/lib/humanize-error";
-import { matchedOrderField } from "@/lib/order-lookup-match";
+import { matchedOrderField, type OrderLookupCandidate } from "@/lib/order-lookup-match";
+import { fetchAllPages } from "@/lib/fetch-all-pages";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -2509,36 +2510,26 @@ function CopyFromSourceModal({
     try {
       // Resolve the typed number to the underlying row id. The copy
       // endpoint takes a row id; the operator types a human document no.
-      const listUrl =
+      type Candidate = OrderLookupCandidate;
+      // Sales orders: every page of the server's search for the number, not the whole list.
+      // The SO-/CO-/SV- prefix is left off the search: it is optional when typing.
+      const candidates =
         sourceType === "SO"
-          ? `/api/sales-orders?isServiceOrder=all`
-          : `/api/consignment-orders`;
-      const listRes = await fetch(listUrl);
-      const listJson = (await listRes.json()) as {
-        success?: boolean;
-        data?: Array<{
-          id: string;
-          companySOId?: string;
-          companyCOId?: string;
-          customerPOId?: string;
-          customerSO?: string;
-          customerSOId?: string;
-          reference?: string;
-          customerName?: string;
-        }>;
-      };
-      const candidates = listJson.data ?? [];
+          ? await fetchAllPages<Candidate>(
+              `/api/sales-orders?isServiceOrder=all&search=${encodeURIComponent(sourceLookup.trim().replace(/^(SO|CO|SV)-?/i, ""))}`,
+            )
+          : ((await (await fetch(`/api/consignment-orders`)).json()) as { data?: Candidate[] }).data ?? [];
       const norm = (s?: string | null) => (s ?? "").trim().toUpperCase();
       const target = norm(sourceLookup);
       // Prefix-tolerant match: operators type "2605-001" for "SO-2605-001"
       // (Wei Siang 2026-07-02 — "why must I type the full number?"). The
       // resolver strips our SO-/CO-/SV- prefix on both sides for OUR ids;
       // customer PO / SO / reference stay exact. See @/lib/order-lookup-match.
-      const matchedField = (r: (typeof candidates)[number]): string | null =>
+      const matchedField = (r: Candidate): string | null =>
         matchedOrderField(r, sourceType, target);
       const matches = candidates
         .map((r) => ({ row: r, matched: matchedField(r) }))
-        .filter((m): m is { row: (typeof candidates)[number]; matched: string } => m.matched !== null);
+        .filter((m): m is { row: Candidate; matched: string } => m.matched !== null);
       if (matches.length === 0) {
         setError(
           sourceType === "SO"

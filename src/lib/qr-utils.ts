@@ -170,14 +170,20 @@ export function rackQrValue(rackId: string): string {
 
 /**
  * Parse a scanned rack QR back to its rack location id, or null when it isn't
- * one of ours (wrong prefix / empty). Symmetric with `rackQrValue`.
+ * one of ours. Both forms are on the racks: `HKRACK:<id>` (`rackQrValue`) and
+ * the page address `…/r/<id>` (`rackScanUrl`).
  */
 export function parseRackQr(value: string): string | null {
   if (!value) return null;
   const v = value.trim();
-  if (!v.startsWith(RACK_QR_PREFIX)) return null;
-  const id = v.slice(RACK_QR_PREFIX.length).trim();
-  return id || null;
+  if (v.startsWith(RACK_QR_PREFIX)) return v.slice(RACK_QR_PREFIX.length).trim() || null;
+  const page = /^https?:\/\/[^/]+\/r\/([^/?#]+)\/?(?:[?#].*)?$/i.exec(v);
+  if (!page) return null;
+  try {
+    return decodeURIComponent(page[1]).trim() || null;
+  } catch {
+    return null;
+  }
 }
 
 /**

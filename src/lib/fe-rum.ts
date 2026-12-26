@@ -54,6 +54,7 @@ type RumEvent =
       status: number; // 0 = aborted/timeout, otherwise HTTP status
       value: number; // duration ms
       ts: number;
+      who?: string; // see the stuck event
     }
   // Page-stuck heartbeat — fired at the 15s mark on a fresh route when the page
   // asked the server and NO /api/* call has returned 2xx, or when its own code
@@ -188,6 +189,7 @@ export function reportApiCall(opts: {
     status,
     value: Math.round(duration),
     ts: Date.now(),
+    who: workerWho(),
   });
 }
 

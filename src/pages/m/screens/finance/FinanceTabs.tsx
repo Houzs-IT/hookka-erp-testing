@@ -13,6 +13,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useBack } from "../../lib/use-back";
 import { CalendarDays, ChevronLeft, ChevronRight, LayoutGrid } from "lucide-react";
+import { useTabHidden } from "../../../dashboards/keep-alive";
 import { usePermissions } from "@/lib/use-permission";
 import { financeTabsFor } from "../../finance-menu";
 import { monthName } from "./m-finance-lib";
@@ -34,6 +35,8 @@ export function FinanceTabs({ initial = "dash", home = false }: { initial?: Tab;
   const navigate = useNavigate();
   const { isNavAllowed } = usePermissions();
   const can = financeTabsFor(isNavAllowed);
+  // Home keeps this view behind the others once opened: its scroll place and its stepper are then not on screen.
+  const hidden = useTabHidden();
   // The selection survives leaving for a report and coming back (Back from Material Trend, Cash Flow, …): kept for the tab session.
   const KEY = `m-fin-tabs:${home ? "home" : "screen"}`;
   const [sv] = useState(() => readSaved(KEY));
@@ -49,13 +52,14 @@ export function FinanceTabs({ initial = "dash", home = false }: { initial?: Tab;
   }, [KEY, tab, mode, pick]);
   useEffect(() => {
     write();
+    if (hidden) return;
     // The scroll position is tracked as it happens: by the time this unmounts, the next screen has already reset the page.
     const onScroll = () => { scrolls.current[tab] = window.scrollY; write(); };
     window.addEventListener("scroll", onScroll, { passive: true });
     // A tap that leaves for a report snapshots the position first (belt and braces: some webviews coalesce scroll events).
     document.addEventListener("pointerdown", onScroll, { capture: true, passive: true });
     return () => { window.removeEventListener("scroll", onScroll); document.removeEventListener("pointerdown", onScroll, { capture: true }); };
-  }, [write, tab]);
+  }, [write, tab, hidden]);
 
   const to = (t: Tab) => {
     if (t === tab) return;
@@ -63,6 +67,7 @@ export function FinanceTabs({ initial = "dash", home = false }: { initial?: Tab;
     setTab(t);
   };
   useEffect(() => {
+    if (hidden) return;
     // Restore after the cards have laid out (cached data paints at once, a first load a moment later): retry until reached.
     const want = scrolls.current[tab];
     if (!want) { window.scrollTo(0, 0); return; }
@@ -74,7 +79,7 @@ export function FinanceTabs({ initial = "dash", home = false }: { initial?: Tab;
     };
     step();
     return () => cancelAnimationFrame(id);
-  }, [tab]);
+  }, [tab, hidden]);
 
   const curLabel = d.sel >= 0 ? monthName(d.periods[d.sel]) : "—";
   const showStep = tab === "dash" && can.dash;
@@ -82,7 +87,7 @@ export function FinanceTabs({ initial = "dash", home = false }: { initial?: Tab;
   const goNext = d.sel >= 0 && d.sel < d.periods.length - 1 ? () => setPick(d.sel + 1) : undefined;
   useEffect(() => {
     if (!home) return;
-    setFinStepper(showStep ? { label: curLabel, onPrev: goPrev, onNext: goNext } : null);
+    setFinStepper(showStep && !hidden ? { label: curLabel, onPrev: goPrev, onNext: goNext } : null);
   });
   useEffect(() => () => { if (home) setFinStepper(null); }, [home]);
 

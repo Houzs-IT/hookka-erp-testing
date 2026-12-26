@@ -29,7 +29,7 @@ const table = (name, extra = "") => {
 const DDL = [
   table("customers"), table("delivery_hubs"), table("products", "pieces TEXT"),
   table("sales_orders", "isStock INTEGER DEFAULT 0"), table("sales_order_items"),
-  table("production_orders", "consignmentOrderId TEXT, serviceOrderId TEXT"), table("job_cards"),
+  table("production_orders", "consignmentOrderId TEXT, serviceOrderId TEXT, repairscope TEXT"), table("job_cards"),
   table("delivery_orders", "driverContactPerson TEXT, vehicleId TEXT, vehicleType TEXT, driverPhone TEXT, delivery_incomplete INTEGER DEFAULT 0, dispatchEmailAt TEXT, deliveredEmailAt TEXT"),
   table("delivery_order_items", "invoiced_qty INTEGER DEFAULT 0"),
   table("invoices", "customerAddress TEXT, attention TEXT, taxSen INTEGER, customerPhone TEXT, createdAt TEXT, isOpening INTEGER, reference TEXT, customerSO TEXT, customerPOId TEXT"),

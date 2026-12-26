@@ -10,6 +10,8 @@
 
 import type { Context } from "hono";
 import { runSelfApply, memoizeSelfApply } from "../../lib/self-apply";
+import { inChunks } from "../../lib/in-chunks";
+import { ensureRepairScopeColumn } from "../_shared/production-builder";
 import { isPillow } from "../../../lib/delivery-pipeline";
 import type { Env } from "../../worker";
 import {
@@ -483,8 +485,8 @@ export async function loadProductM3Map(
 }
 
 // productionOrderId → raw repairScope JSON, for the DO detail items' "Repair:
-// <parts> (code)" badge. SELECT * so the runtime-added repairScope column
-// round-trips the Postgres compat layer (read dual-key, lowercase-folded).
+// <parts> (code)" badge. Postgres folded the runtime-added column's name, so
+// it is named and read as `repairscope` (and still read dual-key).
 export async function loadRepairScopeByPo(
   db: D1Database,
   poIds: (string | null)[],
@@ -492,12 +494,15 @@ export async function loadRepairScopeByPo(
   const ids = Array.from(new Set(poIds.filter((x): x is string => !!x)));
   const out = new Map<string, string | null>();
   if (ids.length === 0) return out;
-  const ph = ids.map(() => "?").join(",");
-  const res = await db
-    .prepare(`SELECT * FROM production_orders WHERE id IN (${ph})`)
-    .bind(...ids)
-    .all<Record<string, unknown>>();
-  for (const row of res.results ?? []) {
+  await ensureRepairScopeColumn(db);
+  const rows = await inChunks(ids, async (chunk, ph) => {
+    const res = await db
+      .prepare(`SELECT id, repairscope FROM production_orders WHERE id IN (${ph})`)
+      .bind(...chunk)
+      .all<Record<string, unknown>>();
+    return res.results ?? [];
+  });
+  for (const row of rows) {
     const pid = String(row.id ?? "");
     if (!pid) continue;
     out.set(
