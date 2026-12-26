@@ -8,6 +8,7 @@ import { useUrlState, useUrlStateNumber, useUrlBatch } from "@/lib/use-url-state
 import { pageSlice } from "@/lib/delivery-list-filters";
 import { useToast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
+import { REVIVE_DO_LABEL, REVIVE_DO_MESSAGE, reviveDoDone, reviveDoTitle } from "@/lib/do-revive";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -4879,7 +4880,7 @@ export default function DeliveryPage() {
             !(await confirm({
               title: `Cancel ${row.doNo}?`,
               message:
-                "This reverses the delivery: the units go back to stock, the delivered COGS is credited back, the sales order returns to Ready to Ship, and the production orders become available for a new delivery order. The DO stays on record as Cancelled. This cannot be undone.",
+                "This reverses the delivery: the units go back to stock, the delivered COGS is credited back, the sales order returns to Ready to Ship, and the production orders become available for a new delivery order. The DO stays on record as Cancelled. If this turns out to be a mistake, Revive as Draft brings it back.",
               danger: true,
             }))
           )
@@ -4916,6 +4917,53 @@ export default function DeliveryPage() {
         },
         danger: true,
         disabled: row.status === "CANCELLED",
+      },
+      {
+        // Revive (owner 2026-12-26): a wrongly cancelled DO comes back as a
+        // DRAFT under the SAME number. The backend re-runs the once-only-
+        // delivery check first and refuses in plain words (naming which DO
+        // took a production order meanwhile) — surface that reason verbatim.
+        label: REVIVE_DO_LABEL,
+        icon: <RefreshCw className="h-3.5 w-3.5" />,
+        action: async () => {
+          if (
+            !(await confirm({
+              title: reviveDoTitle(row.doNo),
+              message: REVIVE_DO_MESSAGE,
+            }))
+          )
+            return;
+          const result = await verifiedSave<DeliveryOrder>({
+            endpoint: `/api/delivery-orders/${row.id}/revive`,
+            method: "POST",
+            body: {},
+            readback: async () => {
+              const r = await fetch(`/api/delivery-orders/${row.id}?_v=${Date.now()}`, {
+                credentials: "include",
+                cache: "no-store",
+              });
+              if (!r.ok) return null;
+              const j = (await r.json()) as { success?: boolean; data?: DeliveryOrder } | DeliveryOrder;
+              return (j as { data?: DeliveryOrder })?.data ?? (j as DeliveryOrder) ?? null;
+            },
+            expect: { status: "DRAFT" },
+          });
+          if (!result.ok) {
+            if (result.reason === "mismatch") toast.error(formatMismatchError(result.diffs));
+            else if (result.reason === "http") {
+              let parsedErr = result.body;
+              try {
+                const j = JSON.parse(result.body) as { error?: string };
+                if (j.error) parsedErr = j.error;
+              } catch { /* keep raw body */ }
+              toast.error(parsedErr || `Failed to revive. ${httpWords(result.status)}`);
+            } else toast.error(result.details);
+          } else {
+            toast.success(reviveDoDone(row.doNo));
+          }
+          fetchData();
+        },
+        disabled: row.status !== "CANCELLED",
       },
       { label: "", separator: true, action: () => {} },
       {

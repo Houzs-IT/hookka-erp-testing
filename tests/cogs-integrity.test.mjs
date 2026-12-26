@@ -19,6 +19,7 @@ import {
   checkCogsIntegrity,
   summarizeCogsIssues,
 } from "../src/api/lib/cogs-integrity.ts";
+import { doApp, needsSqlite } from "./_do-cycle-db.mjs";
 
 /** Minimal D1-shaped stub — the same shape compliance-report.ts passes in. */
 function db(rows, { throwOn = false } = {}) {
@@ -159,4 +160,28 @@ test("it is wired into the daily report AND reachable on demand", () => {
   // data, not yesterday's cached snapshot.
   const reports = readFileSync("src/api/routes/reports.ts", "utf8");
   assert.match(reports, /app\.get\("\/cogs-integrity\.json"/);
+});
+
+// The real query, over a real ledger.
+test("cost given back by a cancel or a reversal does not count as cost", needsSqlite, async () => {
+  const line = (id, over) => ({ id, type: "FG_DELIVERED", itemType: "FG", refType: "DELIVERY_ORDER", direction: "OUT", qty: 4, unitCostSen: 100, totalCostSen: 400, ...over });
+  const order = (id, status) => ({ id, doNo: id.toUpperCase(), status, deliveredAt: "2026-01-05" });
+  const a = doApp({
+    delivery_orders: [order("do-a", "DELIVERED"), order("do-b", "DELIVERED"), order("do-c", "CANCELLED")],
+    delivery_order_items: ["do-a", "do-b", "do-c"].map((id) => ({ id: `i-${id}`, deliveryOrderId: id, quantity: 4 })),
+    cost_ledger: [
+      // Delivered, reversed, delivered again with cost.
+      line("a1", { refId: "do-a" }),
+      line("a2", { refId: "do-a", type: "ADJUSTMENT", direction: "IN", refType: "DELIVERY_ORDER_UNDELIVER" }),
+      line("a3", { refId: "do-a" }),
+      // Delivered, cancelled, revived and delivered again with NO cost.
+      line("b1", { refId: "do-b" }),
+      line("b2", { refId: "do-b", type: "ADJUSTMENT", direction: "IN", refType: "DELIVERY_ORDER_CANCEL" }),
+      // Delivered and cancelled: having no cost left is right.
+      line("c1", { refId: "do-c" }),
+      line("c2", { refId: "do-c", type: "ADJUSTMENT", direction: "IN", refType: "DELIVERY_ORDER_CANCEL" }),
+    ],
+  });
+  const out = await checkCogsIntegrity(a.DB);
+  assert.deepEqual(out.map((r) => [r.doNo, r.kind, r.uncostedQty]), [["DO-B", "no_cost_at_all", 4]]);
 });

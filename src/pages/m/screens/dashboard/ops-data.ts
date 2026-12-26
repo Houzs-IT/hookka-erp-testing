@@ -168,7 +168,10 @@ export function useOpsData(a: { periodKey: string; period: Period; sub: "overvie
   const directShare = useMemo(() => new Map(labour.months.map((lm) => [lm.ym, lm.totalSen > 0 ? lm.split.directSen / lm.totalSen : 1])), [labour.months]);
 
   // ---- Purchasing -----------------------------------------------------------
-  const pis = useCachedJson<{ data?: Pi[] }>(outOn && access.invoices ? "/api/purchase-invoices" : null);
+  // ?slim=1 — the phone Operations view only sums spend per day / month from
+  // {invoiceDate, amountSen, status}; the slim header projection is a fraction
+  // of the full list (same change as the desktop Costing / Purchasing panels).
+  const pis = useCachedJson<{ data?: Pi[] }>(outOn && access.invoices ? "/api/purchase-invoices?slim=1" : null);
   const pisS = slotStatus(pis as Slot<{ data?: Pi[] }>, access.invoices);
 
   const refresh = () => {

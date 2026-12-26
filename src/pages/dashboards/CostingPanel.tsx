@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { Bar, CartesianGrid, ComposedChart, Legend, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { usePermissions } from "@/lib/use-permission";
@@ -60,7 +60,7 @@ function addTo(m: Map<string, Bucket>, key: string, k: keyof Bucket, v: number) 
   m.set(key, b);
 }
 
-export function CostingPanel({ period, costByDay, onPeriodChange }: { period: Period; costByDay: CostDay[]; onPeriodChange: (p: Period) => void }) {
+function CostingPanelImpl({ period, costByDay, onPeriodChange }: { period: Period; costByDay: CostDay[]; onPeriodChange: (p: Period) => void }) {
   const { hasPermission } = usePermissions();
   const canLabour = hasPermission("payroll", "read");
   const today = ymd(new Date());
@@ -81,7 +81,11 @@ export function CostingPanel({ period, costByDay, onPeriodChange }: { period: Pe
   const prodRev = useProductionRevenue(months);
   const revByDay = prodRev?.byDay ?? null;
   const { byWorkerDay, months: labourMonths, ready: labourReady } = useLabourCost(from, to, canLabour);
-  const { data: piResp } = useCachedJson<{ data?: Pi[] }>("/api/purchase-invoices");
+  // Slim projection — this panel only sums amountSen per invoice day for the
+  // "Purchases" reference line, so the full invoice list (remarks, FX, GRN
+  // refs…) is dead weight on every dashboard open. Same URL as the
+  // Purchasing panel so the two share ONE cached request per view.
+  const { data: piResp } = useCachedJson<{ data?: Pi[] }>("/api/purchase-invoices?slim=1");
   // P&L raw materials by month: this financial year, and the one before when
   // the 3-month window reaches back into it.
   const { data: csNow } = useCachedJson<CostStructure>("/api/accounting/cost-structure");
@@ -382,3 +386,7 @@ export function CostingPanel({ period, costByDay, onPeriodChange }: { period: Pe
     </div>
   );
 }
+
+// Memoised (dashboard memo pass, 2026-12-26): pure render-skip when props are
+// unchanged — no visual or behavioural change.
+export const CostingPanel = memo(CostingPanelImpl);

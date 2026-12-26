@@ -37,7 +37,7 @@ test("arms are never shared between models; a cut arm fits either side, a framed
   no(arm, { wipType: "SOFA_ARMREST", partName: "Right Arm" }, "Framing");
 });
 
-test("size: any size only at Wood Cut", () => {
+test("size: Wood Cut only cuts strips, so no sofa part has a size there; every later department has one", () => {
   no({ sizeCode: "24" }, {});
   yes({ sizeCode: "", anySize: true, deptCode: "WOOD_CUT" }, { sizeCode: "30", deptCode: "WOOD_CUT" });
   yes({ sizeCode: "24", deptCode: "WOOD_CUT" }, { sizeCode: "30", deptCode: "WOOD_CUT" });
@@ -49,14 +49,29 @@ test("bases: 5530/5531 share module for module; 5562/5563/5540 do not", () => {
   yes(base("5530", "1NA", "WEBBING"), base("5531", "1NA", "WEBBING"));
   no(base("5530", "1NA", "WEBBING"), base("5531", "2NA", "WEBBING"));
   no(base("5562", "1NA", "WEBBING"), base("5563", "1NA", "WEBBING"));
-  no(base("5530", "1NA", "WOOD_CUT", { sizeCode: "24" }), base("5531", "1NA", "WOOD_CUT"), "a base keeps its size at Wood Cut");
+  yes(base("5530", "1NA", "WOOD_CUT", { sizeCode: "24" }), base("5531", "1NA", "WOOD_CUT"), "no size at Wood Cut (owner 2026-12-26)");
+  no(base("5530", "1NA", "FRAMING", { sizeCode: "24" }), base("5531", "1NA", "FRAMING"));
 });
-test("bases at Wood Cut: 1A and 2A fit either side, after it the side matters", () => {
+test("bases at Wood Cut: any module can be mirrored and 1A is 2A; after it the side and the module matter", () => {
   yes(base("5531", "1A(LHF)", "WOOD_CUT"), base("5531", "1A(RHF)", "WOOD_CUT"));
   yes(base("5530", "2A(RHF)", "WOOD_CUT"), base("5531", "2A(LHF)", "WOOD_CUT"));
   no(base("5531", "1A(LHF)", "FRAMING"), base("5531", "1A(RHF)", "FRAMING"));
-  no(base("5531", "1A(LHF)", "WOOD_CUT"), base("5531", "2A(LHF)", "WOOD_CUT"), "1A does not become 2A");
-  no(base("5531", "L(LHF)", "WOOD_CUT"), base("5531", "L(RHF)", "WOOD_CUT"), "only 1A and 2A");
+  yes(base("5569", "1A(LHF)", "WOOD_CUT"), base("5569", "2A(RHF)", "WOOD_CUT"), "his count lists 1A/2A as one piece");
+  yes(base("5536", "L(LHF)", "WOOD_CUT", { sizeCode: "", anySize: true }), base("5536", "L(RHF)", "WOOD_CUT", { sizeCode: "32" }));
+  yes(base("5539", "1B(RHF)", "WOOD_CUT"), base("5539", "1B(LHF)", "WOOD_CUT"));
+  no(base("5536", "L(LHF)", "FRAMING"), base("5536", "L(RHF)", "FRAMING"));
+  no(base("5569", "1A(LHF)", "FRAMING"), base("5569", "2A(LHF)", "FRAMING"));
+  for (const other of ["1NA", "2NA", "1B(LHF)", "L(LHF)", "CNR"]) {
+    no(base("5569", "1A(LHF)", "WOOD_CUT"), base("5569", other, "WOOD_CUT"), `1A is not ${other}`);
+  }
+  no(base("5536", "L(LHF)", "WOOD_CUT"), base("5539", "L(LHF)", "WOOD_CUT"), "another model's strips");
+});
+test("a sofa without a seat size: DEFAULT and blank are the same size, a real size is not", () => {
+  for (const a of ["", "DEFAULT"]) {
+    for (const b of ["", "DEFAULT"]) yes(base("8212", "CURVE", "FOAM", { sizeCode: a }), base("8212", "CURVE", "FOAM", { sizeCode: b }));
+    no(base("8212", "CURVE", "FOAM", { sizeCode: a }), base("8212", "CURVE", "FOAM", { sizeCode: "28" }));
+    no(base("8212", "CURVE", "FOAM", { sizeCode: "28" }), base("8212", "CURVE", "FOAM", { sizeCode: a }));
+  }
 });
 
 const bedPart = (wipType, model, size, label, more = {}) => ({

@@ -52,6 +52,8 @@ const SKIP = new Set([
   "password_reset_tokens",
   "user_invites",
   "kpi_survey_tokens",
+  "push_subscriptions",
+  "mcp_tokens",
   "outbox_emails",
 ]);
 

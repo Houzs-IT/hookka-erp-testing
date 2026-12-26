@@ -101,6 +101,18 @@ export type FgProduct = {
   sizeCode: string | null;
 };
 
+/** The product fields an FG STICKER prints (generate-batch response) — a
+ *  superset of what the unit PLANNER needs (FgProduct above). Kept separate so
+ *  widening the sticker never widens what the completion cascades read. */
+type StickerProductRow = {
+  id: string;
+  code: string;
+  skuCode: string | null;
+  sizeCode: string | null;
+  fabricColor: string | null;
+  pieces: string | null;
+};
+
 type WorkerRow = {
   id: string;
   name: string;
@@ -899,6 +911,119 @@ app.post("/generate/:poId", async (c) => {
     generated: result.generated,
   };
   return result.generated ? c.json(body, 201) : c.json(body);
+});
+
+// POST /api/fg-units/generate-batch { poIds: string[] } — idempotent, the
+// many-orders form of /generate/:poId for the FG sticker screens. The sticker
+// loader used to call /generate/:poId + /api/products/:id once PER ORDER and
+// /api/sales-orders/:id once per SO (2N+S round trips — the owner's "load FG
+// sticker 很久"); this replaces the whole fan-out with ONE request built from
+// the SAME batched internals the per-PO route uses (loadFgOrders /
+// loadFgProducts / planFgUnits), so per-order semantics are unchanged.
+// Returns, per request:
+//   units      — every fg_unit of the requested POs (same rowToFGUnit shape
+//                as /generate/:poId), the caller groups by poId
+//   products   — poId → the sticker fields of that order's product, matched
+//                by productId ONLY (what GET /api/products/:id answered the
+//                old screen; the planner's code-fallback stays planner-only)
+//   salesOrders— soId → { customerSO, customerSOId } for the sticker's
+//                "Cust SO" line
+//   errors     — poId → message for orders whose unit planning failed
+//                (mirrors the per-PO route's 500, without failing the batch)
+//   notFound   — poIds with no production order
+app.post("/generate-batch", async (c) => {
+  const denied = await requirePermission(c, "fg-units", "create");
+  if (denied) return denied;
+  const body = (await c.req.json().catch(() => null)) as { poIds?: unknown } | null;
+  const poIds = Array.isArray(body?.poIds)
+    ? [...new Set(body.poIds.filter((x): x is string => typeof x === "string" && x !== ""))]
+    : [];
+  if (poIds.length === 0) {
+    return c.json({ success: false, error: "poIds[] is required" }, 400);
+  }
+  if (poIds.length > 400) {
+    return c.json({ success: false, error: "At most 400 poIds per call — send the rest in a second call" }, 400);
+  }
+  const db = c.var.DB;
+  const orders = await loadFgOrders(db, poIds);
+  const { statements, errors } = await planFgUnits(db, orders, await loadFgProducts(db, orders));
+  if (statements.length > 0) await db.batch(statements);
+  const foundIds = orders.map((po) => po.id);
+  const [unitsRes, productsRes, soRes] = await Promise.all([
+    foundIds.length
+      ? db
+          .prepare(`${UNIT_SQL} WHERE fg.poId IN (${marks(foundIds)}) ORDER BY fg.id ASC`)
+          .bind(...foundIds)
+          .all<FGUnitRow>()
+      : Promise.resolve({ results: [] as FGUnitRow[] }),
+    // The sticker needs more product fields than the planner (skuCode /
+    // fabricColor) — read them here rather than widening loadFgProducts,
+    // whose shape the completion cascades also consume. Matched by productId
+    // ONLY, exactly like the GET /api/products/:id the sticker screen used to
+    // make per order: a dangling productId must keep printing the sticker's
+    // own fallbacks (u.productCode / o.fabricCode), not switch to a
+    // code-matched catalog row — printed output stays byte-identical.
+    (() => {
+      const ids = [...new Set(orders.flatMap((po) => po.productId || []))];
+      if (ids.length === 0) {
+        return Promise.resolve({ results: [] as StickerProductRow[] });
+      }
+      return db
+        .prepare(
+          `SELECT id, code, skuCode, sizeCode, fabricColor, pieces FROM products
+            WHERE id IN (${marks(ids)})
+            ORDER BY id`,
+        )
+        .bind(...ids)
+        .all<StickerProductRow>();
+    })(),
+    (() => {
+      const soIds = [...new Set(orders.flatMap((po) => po.salesOrderId || []))];
+      if (soIds.length === 0) {
+        return Promise.resolve({ results: [] as { id: string; customerSO: string | null; customerSOId: string | null }[] });
+      }
+      return db
+        .prepare(`SELECT id, customerSO, customerSOId FROM sales_orders WHERE id IN (${marks(soIds)})`)
+        .bind(...soIds)
+        .all<{ id: string; customerSO: string | null; customerSOId: string | null }>();
+    })(),
+  ]);
+  const productRows = productsRes.results ?? [];
+  const products: Record<string, unknown> = {};
+  for (const po of orders) {
+    // By id only — the display parity rule on the SELECT above.
+    const p = productRows.find((row) => row.id === po.productId);
+    if (!p) continue;
+    let pieces: unknown = undefined;
+    if (p.pieces) {
+      try {
+        pieces = JSON.parse(p.pieces);
+      } catch {
+        // malformed catalog JSON — the sticker falls back to sizeCode rules
+      }
+    }
+    products[po.id] = { id: p.id, code: p.code, skuCode: p.skuCode, sizeCode: p.sizeCode, fabricColor: p.fabricColor, pieces };
+  }
+  const salesOrders: Record<string, { customerSO: string | null; customerSOId: string | null }> = {};
+  for (const so of soRes.results ?? []) {
+    salesOrders[so.id] = { customerSO: so.customerSO ?? null, customerSOId: so.customerSOId ?? null };
+  }
+  const errorsOut: Record<string, string> = {};
+  for (const [poId, err] of errors) {
+    errorsOut[poId] = err instanceof Error ? err.message : String(err);
+  }
+  const found = new Set(foundIds);
+  return c.json({
+    success: true,
+    data: {
+      units: (unitsRes.results ?? []).map(rowToFGUnit),
+      products,
+      salesOrders,
+      errors: errorsOut,
+      notFound: poIds.filter((id) => !found.has(id)),
+      generated: statements.length > 0,
+    },
+  });
 });
 
 // POST /api/fg-units/backfill-hub?execute=1

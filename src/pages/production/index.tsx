@@ -20,7 +20,7 @@ import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Plus, Lock, ExternalLink, Filter, ChevronDown } from "lucide-react";
 import { DataGrid } from "@/components/ui/data-grid";
 import type { Column, ContextMenuItem } from "@/components/ui/data-grid";
-import { getQRCodeDataURL } from "@/lib/qr-utils";
+import { getQRCodeDataURL, prewarmQRCodeDataURLs } from "@/lib/qr-utils";
 import { appOrigin } from "@/lib/app-origin";
 import { todayYmdMY } from "@/lib/utils";
 import { deriveBarcodeToken } from "@/lib/job-card-id";
@@ -5092,32 +5092,11 @@ export default function ProductionPage({
   ): Promise<FgSticker[]> => {
     if (ordersToProcess.length === 0) return [];
 
-    // Pre-fetch sales_orders for unique salesOrderIds in this batch — we
-    // need sales_orders.customerSO (the customer's own SO number, distinct
-    // from companySOId). Used on bedframe stickers per Wei Siang spec.
-    // production_orders does not carry customerSO so we fetch SOs directly.
-    const uniqueSoIds = Array.from(
-      new Set(ordersToProcess.map((o) => o.salesOrderId).filter(Boolean)),
-    );
+    // The customer's own SO number (sales_orders.customerSO / customerSOId,
+    // distinct from companySOId — bedframe stickers per Wei Siang spec) now
+    // arrives in the generate-batch response below; the legacy fallback still
+    // fills this map with the old per-SO fan-out.
     const customerSOBySo = new Map<string, string>();
-    await Promise.all(
-      uniqueSoIds.map(async (id) => {
-        try {
-          const r = await fetch(`/api/sales-orders/${encodeURIComponent(id)}`);
-          const j = (await r.json().catch(() => null)) as
-            | { success?: boolean; data?: { customerSO?: string | null; customerSOId?: string | null } }
-            | null;
-          if (j?.success && j.data) {
-            // Prefer the populated customerSOId column over the sparse
-            // customerSO column (same resolution as the Delivery page fix,
-            // commit 2c548b60).
-            customerSOBySo.set(id, customerSoOf(j.data));
-          }
-        } catch {
-          // tolerate single-fetch failure — sticker just shows "—"
-        }
-      }),
-    );
     // Whether a leg gets its own pack is now driven by the per-leg-height
     // "Pack leg separately" flag set once in the Product Catalog
     // (Maintenance > Leg Heights). When ticked, the leg gets its own pack,
@@ -5149,58 +5128,137 @@ export default function ProductionPage({
       // returns false, so legs simply don't split until the config loads.
     }
 
-    // Per-order sticker fetch. Each order makes the same two-call
-    // Promise.all as before (generate fg-units + fetch product). Returns
-    // that order's slice of stickers so the caller can place it back into
-    // its original position — preserving the exact order the old serial
-    // loop produced (nonSofa downstream keeps insertion order).
-    const buildStickersForOrder = async (
-      o: ProductionOrder,
-    ): Promise<FgSticker[]> => {
-      const slice: FgSticker[] = [];
-      const [gRes, pRes] = await Promise.all([
-        fetch(`/api/fg-units/generate/${encodeURIComponent(o.id)}`, { method: "POST" })
-          .then((r) => r.json() as Promise<{ success?: boolean; data?: FgUnitMini[] }>),
-        fetch(`/api/products/${encodeURIComponent(o.productId)}`)
-          .then((r) => r.json() as Promise<{ success?: boolean; data?: FgProductMini }>)
-          .catch(() => null),
-      ]);
-      const units: FgUnitMini[] = gRes?.success ? (gRes.data ?? []) : [];
-      const p: FgProductMini | undefined = pRes?.success ? pRes.data : undefined;
-      for (const u of units) {
-        slice.push(fgStickerFromUnit(u, o, p, customerSOBySo.get(o.salesOrderId) ?? ""));
-      }
-      return slice;
-    };
-
-    // Bounded-parallel fetch. The old code awaited each order INSIDE a
-    // for...of, so all ~138 orders ran fully sequentially (~12-22s). Run
-    // up to MAX_CONCURRENCY orders at once instead. Cap is intentionally
-    // modest (not unbounded 138) to stay within D1/Hyperdrive connection
-    // limits — each order already issues two backend calls. Results are
-    // written into their original index positions, so the flattened `all`
-    // array is identical to what the serial loop produced (nonSofa
-    // downstream relies on this insertion order).
-    const all: FgSticker[] = [];
-    try {
-      const MAX_CONCURRENCY = 10;
-      const slices: FgSticker[][] = new Array(ordersToProcess.length);
-      let nextIndex = 0;
-      const worker = async (): Promise<void> => {
-        for (;;) {
-          const i = nextIndex++;
-          if (i >= ordersToProcess.length) return;
-          slices[i] = await buildStickersForOrder(ordersToProcess[i]);
-        }
+    // ONE batched call replaces the old fan-out (2026-12-26, owner: "load FG
+    // sticker 很久"). The old shape was POST /api/fg-units/generate/:poId +
+    // GET /api/products/:id PER ORDER plus GET /api/sales-orders/:id per SO —
+    // 2N+S round trips, pooled 10 at a time, so ~138 orders still cost
+    // 28 request-waves before a single sticker could render. The batch route
+    // runs the SAME planner server-side (idempotent per PO, per-PO errors)
+    // and returns units + the sticker product fields + the customer SO
+    // numbers in one response. Chunked well under the server's 400-id cap.
+    type BatchResp = {
+      success?: boolean;
+      data?: {
+        units?: FgUnitMini[];
+        products?: Record<string, FgProductMini>;
+        salesOrders?: Record<string, { customerSO?: string | null; customerSOId?: string | null }>;
+        errors?: Record<string, string>;
+        notFound?: string[];
       };
-      const poolSize = Math.min(MAX_CONCURRENCY, ordersToProcess.length);
-      await Promise.all(Array.from({ length: poolSize }, () => worker()));
-      for (const slice of slices) {
-        if (slice) all.push(...slice);
+    };
+    const unitsByPo = new Map<string, FgUnitMini[]>();
+    const productByPo = new Map<string, FgProductMini>();
+    let batched = true;
+    try {
+      const CHUNK = 300;
+      for (let i = 0; i < ordersToProcess.length; i += CHUNK) {
+        const ids = ordersToProcess.slice(i, i + CHUNK).map((o) => o.id);
+        const r = await fetch("/api/fg-units/generate-batch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ poIds: ids }),
+        });
+        const j = (await r.json().catch(() => null)) as BatchResp | null;
+        if (!r.ok || !j?.success || !j.data) {
+          batched = false;
+          break;
+        }
+        for (const u of j.data.units ?? []) {
+          const arr = unitsByPo.get(u.poId);
+          if (arr) arr.push(u);
+          else unitsByPo.set(u.poId, [u]);
+        }
+        for (const [poId, p] of Object.entries(j.data.products ?? {})) productByPo.set(poId, p);
+        for (const [soId, so] of Object.entries(j.data.salesOrders ?? {})) {
+          // Prefer the populated customerSOId column over the sparse
+          // customerSO column (same resolution as the Delivery page fix,
+          // commit 2c548b60).
+          customerSOBySo.set(soId, customerSoOf(so));
+        }
+        for (const [poId, msg] of Object.entries(j.data.errors ?? {})) {
+          // Same net effect as the per-PO route's 500: that order prints no
+          // units. Logged so a planning defect is still visible.
+          console.error(`[fetchFgStickersForOrders] fg-unit planning failed for ${poId}:`, msg);
+        }
       }
     } catch (err) {
-      console.error("[fetchFgStickersForOrders] failed", err);
-      return [];
+      console.error("[fetchFgStickersForOrders] generate-batch failed — falling back to per-order fetches", err);
+      batched = false;
+    }
+
+    const all: FgSticker[] = [];
+    if (batched) {
+      // Same output order as the old per-order loop: ordersToProcess order,
+      // units within an order in fg.id ASC order (the batch read-back's
+      // ORDER BY — identical to /generate/:poId's) — nonSofa downstream
+      // relies on this insertion order.
+      for (const o of ordersToProcess) {
+        const units = unitsByPo.get(o.id) ?? [];
+        const p = productByPo.get(o.id);
+        const cso = customerSOBySo.get(o.salesOrderId) ?? "";
+        for (const u of units) all.push(fgStickerFromUnit(u, o, p, cso));
+      }
+    } else {
+      // ---- Legacy fallback (deploy skew / batch route unavailable) ----
+      // The pre-2026-12-26 fan-out, kept verbatim: per-SO customerSO fetch,
+      // then per order the same two-call Promise.all (generate fg-units +
+      // fetch product), pooled 10 at a time. Correct beats fast-but-wrong.
+      const uniqueSoIds = Array.from(
+        new Set(ordersToProcess.map((o) => o.salesOrderId).filter(Boolean)),
+      );
+      await Promise.all(
+        uniqueSoIds.map(async (id) => {
+          try {
+            const r = await fetch(`/api/sales-orders/${encodeURIComponent(id)}`);
+            const j = (await r.json().catch(() => null)) as
+              | { success?: boolean; data?: { customerSO?: string | null; customerSOId?: string | null } }
+              | null;
+            if (j?.success && j.data) {
+              customerSOBySo.set(id, customerSoOf(j.data));
+            }
+          } catch {
+            // tolerate single-fetch failure — sticker just shows "—"
+          }
+        }),
+      );
+      const buildStickersForOrder = async (
+        o: ProductionOrder,
+      ): Promise<FgSticker[]> => {
+        const slice: FgSticker[] = [];
+        const [gRes, pRes] = await Promise.all([
+          fetch(`/api/fg-units/generate/${encodeURIComponent(o.id)}`, { method: "POST" })
+            .then((r) => r.json() as Promise<{ success?: boolean; data?: FgUnitMini[] }>),
+          fetch(`/api/products/${encodeURIComponent(o.productId)}`)
+            .then((r) => r.json() as Promise<{ success?: boolean; data?: FgProductMini }>)
+            .catch(() => null),
+        ]);
+        const units: FgUnitMini[] = gRes?.success ? (gRes.data ?? []) : [];
+        const p: FgProductMini | undefined = pRes?.success ? pRes.data : undefined;
+        for (const u of units) {
+          slice.push(fgStickerFromUnit(u, o, p, customerSOBySo.get(o.salesOrderId) ?? ""));
+        }
+        return slice;
+      };
+      try {
+        const MAX_CONCURRENCY = 10;
+        const slices: FgSticker[][] = new Array(ordersToProcess.length);
+        let nextIndex = 0;
+        const worker = async (): Promise<void> => {
+          for (;;) {
+            const i = nextIndex++;
+            if (i >= ordersToProcess.length) return;
+            slices[i] = await buildStickersForOrder(ordersToProcess[i]);
+          }
+        };
+        const poolSize = Math.min(MAX_CONCURRENCY, ordersToProcess.length);
+        await Promise.all(Array.from({ length: poolSize }, () => worker()));
+        for (const slice of slices) {
+          if (slice) all.push(...slice);
+        }
+      } catch (err) {
+        console.error("[fetchFgStickersForOrders] failed", err);
+        return [];
+      }
     }
     return aggregateFgStickers(all, ordersToProcess, legHeightOptions, bedframeLegHeightOptions);
   }, []);
@@ -5734,6 +5792,44 @@ export default function ProductionPage({
     jobCardStickers.length === 0 ? null : 300,
   );
 
+  // Pre-generate every QR the FG / Foam print container will render (one per
+  // primary page — synthetic Legs/Pillow pairs print inside their primary and
+  // carry no QR of their own) into qr-utils' data-URL cache, THEN let the
+  // print timer run. Replaces the old blind fixed 1500ms delay, which was
+  // wrong in both directions: a 3-sticker print idled ~1.2s for nothing, and
+  // a several-hundred-sticker Print All could still LOSE the race (the eager
+  // <QRImg> tree encodes ~10-30ms per QR) and print gray placeholder boxes.
+  // The payload strings are built by the SAME packingStickerUrl the <QRImg>
+  // tree uses, at the same 600px/margin-2 encode — the QR CONTENT is
+  // untouched, only when it gets encoded changes.
+  const fgPrintSource = foamPrintRequested ? foamPrintStickers : visibleFgStickers;
+  const fgPrintQrsWanted = fgPrintRequested || foamPrintRequested;
+  const [fgPrintQrsReady, setFgPrintQrsReady] = useState(false);
+  /* eslint-disable react-hooks/set-state-in-effect -- async prewarm completion is an external event; the flag gates the print timer below */
+  useEffect(() => {
+    if (!fgPrintQrsWanted) {
+      setFgPrintQrsReady(false);
+      return;
+    }
+    // Empty source: flip ready so the timer runs its empty-cancel branch.
+    if (fgPrintSource.length === 0) {
+      setFgPrintQrsReady(true);
+      return;
+    }
+    let cancelled = false;
+    void prewarmQRCodeDataURLs(
+      fgPrintSource
+        .filter((s) => !s.isSyntheticLegs && !s.isSyntheticPillow)
+        .map((s) => packingStickerUrl(s)),
+    ).then(() => {
+      if (!cancelled) setFgPrintQrsReady(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [fgPrintQrsWanted, fgPrintSource, packingStickerUrl]);
+  /* eslint-enable react-hooks/set-state-in-effect */
+
   useTimeout(
     () => {
       // Use the grid-filter scoped count — when the operator narrows the
@@ -5749,20 +5845,18 @@ export default function ProductionPage({
       // eslint-disable-next-line no-restricted-syntax -- one-shot post-print state cleanup, fires from print callback
       setTimeout(() => setFgPrintRequested(false), 500);
     },
-    // 1500ms — gives the eager <QRImg> tree time to generate all QR data
-    // URLs before window.print() fires. Pre-2026-05-12 this was 300ms
-    // under the (incorrect) assumption that mounting the tree inside the
-    // hidden print container would let IntersectionObserver kick off QR
-    // generation. The observer never fires for `display: none` parents,
-    // so the QRs would stay as gray placeholders → operator-reported
-    // blank/broken FG sticker prints. The `eager` flag on the print-only
-    // <QRImg> instances below skips the observer; this bumped delay
-    // accommodates ~100 sequential 500px QR generations (~10-30ms each).
-    fgPrintRequested ? 1500 : null,
+    // 300ms once every QR data URL is already in the cache (the prewarm
+    // effect above) — the delay only covers React painting the hidden
+    // container from cached URLs, same budget as the job-card print path.
+    // History: this was a fixed 1500ms because the eager <QRImg> tree
+    // encoded every QR AFTER mount and IntersectionObserver never fires
+    // inside display:none (operator-reported blank FG prints 2026-05-12);
+    // the prewarm removes the race instead of betting on a bigger number.
+    fgPrintRequested && fgPrintQrsReady ? 300 : null,
   );
 
   // Foam-tab print timer — mirror of the PACKING-tab timer above. Same
-  // 1500ms QR-settle delay; clears `foamPrintStickers` after the dialog
+  // prewarm-gated settle delay; clears `foamPrintStickers` after the dialog
   // closes (the foam state is single-use per click, unlike `fgStickers`
   // which keeps the PACKING preview tiles alive between prints).
   useTimeout(
@@ -5778,7 +5872,7 @@ export default function ProductionPage({
         setFoamPrintStickers([]);
       }, 500);
     },
-    foamPrintRequested ? 1500 : null,
+    foamPrintRequested && fgPrintQrsReady ? 300 : null,
   );
 
   // Print the current filtered schedule as an A4 landscape listing. Opens

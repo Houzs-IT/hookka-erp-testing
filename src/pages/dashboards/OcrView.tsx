@@ -1,6 +1,7 @@
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { useCachedJson, isUnknownOutcome } from "@/lib/cached-fetch";
+import { useRevalidateOnShow } from "./keep-alive";
 import { formatTimestampMY } from "@/lib/utils";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { OcrAccuracyCard } from "../dashboard-b/OcrAccuracyCard";
@@ -92,10 +93,12 @@ function Section({ title, note, children }: { title: string; note?: string; chil
   );
 }
 
-export function OcrView({ period }: { period: Period }) {
+function OcrViewImpl({ period }: { period: Period }) {
   const range = ocrRange(period);
   const qs = range ? `?from=${range.from}&to=${range.to}` : "";
   const { data, loading, failure, refresh } = useCachedJson<Resp>(`/api/ocr-accuracy/models${qs}`);
+  // A kept-alive tab shown again with nothing good retries, as a remount did.
+  useRevalidateOnShow(!data || failure != null, refresh);
   const d = data?.data;
   // Only a 2xx body licenses "no scans" — a killed request is not an empty period (C15).
   const loadFailed = !d && failure != null && isUnknownOutcome(failure);
@@ -271,3 +274,7 @@ export function OcrView({ period }: { period: Period }) {
     </div>
   );
 }
+
+// Memoised (dashboard memo pass, 2026-12-26): pure render-skip when props are
+// unchanged — no visual or behavioural change.
+export const OcrView = memo(OcrViewImpl);

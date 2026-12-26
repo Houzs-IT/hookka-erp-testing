@@ -105,8 +105,8 @@ Owns the buy-side document chain: **Purchase Orders** (PO) → **Goods Receipt N
 | `resolveRmForGRNItem` | `src/api/routes/grn.ts:532` | Resolve GRN line → raw_material |
 | `app.post("/")` (GRN create) | `src/api/routes/grn.ts:1501` | GRN create; status derived from arrival |
 | `app.put("/:id/arrival")` | `src/api/routes/grn.ts:2546` | Arrival state transition (gate) |
-| `app.post("/")` (PI create) | `src/api/routes/purchase-invoices.ts:1451` | PI create + convert-chain + GL post |
-| `app.put("/:id")` (PI edit) | `src/api/routes/purchase-invoices.ts:2337` | PI edit (DRAFT/CONFIRMED/legacy APPROVED) + GL correction |
+| `app.post("/")` (PI create) | `src/api/routes/purchase-invoices.ts:1479` | PI create + convert-chain + GL post |
+| `app.put("/:id")` (PI edit) | `src/api/routes/purchase-invoices.ts:2365` | PI edit (DRAFT/CONFIRMED/legacy APPROVED) + GL correction |
 | `checkInvoicedQtyCeilingAfterEdit` | `src/api/routes/purchase-invoices.ts:912` | Ceiling on re-synced invoiced_qty |
 | `mapPurchaseLinesToAccounts` | `src/api/routes/purchase-invoices.ts:221` | PI lines → GL account buckets |
 | `autoReceivePiStock` | `src/api/lib/pi-auto-grn.ts:358` | PI confirm → system GRN → stock in |

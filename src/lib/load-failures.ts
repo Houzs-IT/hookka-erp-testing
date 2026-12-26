@@ -3,7 +3,7 @@
 
 /** Asked by the page shell itself every minute or so (bell, badges, who is here), not by the page somebody opened. */
 export const SHELL_READS =
-  /^\/api\/(notifications|presence|fe-rum|health|auth|assistant|dashboard\/overview\/missed-target|mcp-admin\/me\/approvals\/count|(meetings|it-support)\/unread-count|mail-center\/waiting-count)(\/|$)/;
+  /^\/api\/(notifications|shell\/badges|presence|fe-rum|health|auth|assistant|dashboard\/overview\/missed-target|mcp-admin\/me\/approvals\/count|(meetings|it-support)\/unread-count|mail-center\/waiting-count)(\/|$)/;
 
 const missing = new Map<string, number>();
 const listeners = new Set<() => void>();

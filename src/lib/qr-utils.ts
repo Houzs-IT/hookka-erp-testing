@@ -13,6 +13,19 @@ export function getQRCodeUrl(data: string, size: number = 150): string {
   return `https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&data=${encodeURIComponent(data)}`;
 }
 
+// Memo of generated data URLs, keyed on EXACTLY the encode inputs
+// (width|margin|payload — error level is fixed below). `qrcode`'s toDataURL
+// does NOT memoise (an old comment in qr-img.tsx believed it did), so before
+// this cache every re-render / preview→print hop re-encoded the same payload:
+// a Print All over a few hundred stickers burned seconds of main-thread CPU
+// re-drawing QRs that had already been drawn. The cache makes repeat renders
+// free and lets the print path pre-generate once, then reuse. FIFO-capped so
+// a long session can't hoard hundreds of MB of PNG data URLs.
+// THE ENCODED PAYLOAD IS NEVER TOUCHED — caching only skips re-encoding the
+// identical (payload, width, margin) triple.
+const qrDataUrlCache = new Map<string, Promise<string>>();
+const QR_CACHE_MAX = 800;
+
 /**
  * Generate a QR code as a base64 data URL entirely on the client.
  * Use this for batch sticker printing where dozens/hundreds of QRs are
@@ -20,8 +33,9 @@ export function getQRCodeUrl(data: string, size: number = 150): string {
  * rate-limits, timeouts, and blank print previews.
  *
  * Returns a Promise<string> of the form `data:image/png;base64,...`.
+ * Memoised per (data, size, margin) — see qrDataUrlCache above.
  */
-export async function getQRCodeDataURL(
+export function getQRCodeDataURL(
   data: string,
   // RENDER resolution in px. The caller's print CSS / PDF addImage sets the
   // DISPLAYED mm size, so a higher source just keeps the printed code crisp +
@@ -30,7 +44,12 @@ export async function getQRCodeDataURL(
   size: number = 600,
   margin: number = 2,
 ): Promise<string> {
-  return QRCode.toDataURL(data, {
+  const key = `${size}|${margin}|${data}`;
+  const hit = qrDataUrlCache.get(key);
+  if (hit) return hit;
+  // Promise.resolve().then(...) keeps a synchronous throw inside the library
+  // surfacing as a REJECTION, exactly as the old `async function` wrapper did.
+  const made = Promise.resolve().then(() => QRCode.toDataURL(data, {
     width: size,
     // A quiet zone (white border) is REQUIRED by the QR spec for a scanner to
     // lock on, and it makes the code tolerant of slight edge-clipping when a
@@ -45,7 +64,33 @@ export async function getQRCodeDataURL(
     // 2026-06-16). Q over H to keep the module count — and the print density —
     // sane on the small 50x75mm job-card stickers.
     errorCorrectionLevel: "Q",
-  });
+  }));
+  // A failed encode must not poison the cache with a rejected promise.
+  made.catch(() => qrDataUrlCache.delete(key));
+  if (qrDataUrlCache.size >= QR_CACHE_MAX) {
+    const oldest = qrDataUrlCache.keys().next().value;
+    if (oldest !== undefined) qrDataUrlCache.delete(oldest);
+  }
+  qrDataUrlCache.set(key, made);
+  return made;
+}
+
+/**
+ * Pre-generate (and cache) the data URLs for a batch of QR payloads in one
+ * pass — duplicates collapse onto one encode via the cache. The print flows
+ * await this BEFORE calling window.print(), replacing the old fixed “hope
+ * 1500 ms was enough” timer: a small batch prints without the artificial
+ * wait, and a big batch can no longer race the timer and print gray
+ * placeholder boxes. Encode failures are swallowed — a sticker with a blank
+ * QR placeholder is still a printable sticker, same as before.
+ */
+export async function prewarmQRCodeDataURLs(
+  payloads: Iterable<string>,
+  size: number = 600,
+  margin: number = 2,
+): Promise<void> {
+  const unique = [...new Set(payloads)].filter(Boolean);
+  await Promise.all(unique.map((p) => getQRCodeDataURL(p, size, margin).catch(() => "")));
 }
 
 /**

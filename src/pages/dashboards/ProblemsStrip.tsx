@@ -8,11 +8,12 @@
 // feed section is not available to it, is not shown.
 // ---------------------------------------------------------------------------
 
+import { memo } from "react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { FrameTiles } from "@/components/ui/frame-card";
 import { TILE_NAMES, TONE, useProblemTiles } from "./use-problem-tiles";
 
-export function ProblemsStrip({ visibleTabs, onOpen }: { visibleTabs: readonly string[]; onOpen: (tab: string, sub?: string, anchor?: string) => void }) {
+function ProblemsStripImpl({ visibleTabs, onOpen }: { visibleTabs: readonly string[]; onOpen: (tab: string, sub?: string, anchor?: string) => void }) {
   const tiles = useProblemTiles(visibleTabs);
   // Same URL as the hook, so no extra request: only says whether it has answered.
   const { loading } = useCachedJson("/api/dashboard/prototype", 300, { retryStale: true });
@@ -47,3 +48,7 @@ export function ProblemsStrip({ visibleTabs, onOpen }: { visibleTabs: readonly s
     </section>
   );
 }
+
+// Memoised (dashboard memo pass, 2026-12-26): pure render-skip when props are
+// unchanged — no visual or behavioural change.
+export const ProblemsStrip = memo(ProblemsStripImpl);
