@@ -17,6 +17,16 @@
          but the office start page, so the worker app opened at /m (BUG-2026-10-08-268).
          Service worker registers from src/main.tsx. -->
     <script>
+      // Stickers printed on the bare pages.dev host split phones across two
+      // hosts (stuck-board 2026-12-26). The server-side fold only guards
+      // Function routes — static page loads never reach it — so the fold has
+      // to live here, before anything else runs. Path, query and hash kept:
+      // every old sticker still resolves. /api is never served as a page.
+      if (location.hostname === 'hookka-erp-testing.pages.dev') {
+        location.replace('https://erp.hookka.com' + location.pathname + location.search + location.hash);
+      }
+    </script>
+    <script>
       // Right after a deploy the new page can arrive before all of its files. src/main.tsx
       // cannot recover from that: when one of its own imports 404s, it never runs. So reload
       // from here, for about 95 s in all, then ask the user to (BUG-2026-12-25-920).
