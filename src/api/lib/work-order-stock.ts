@@ -413,16 +413,28 @@ export function isOldStockOrder(po: Row, isExtra: boolean): boolean {
 // ---------------------------------------------------------------------------
 // Who made the piece an order took from stock (rule 7)
 // ---------------------------------------------------------------------------
-type MoveRow = { kind: string; qty: number; adjustmentId: string; useId: string; ref: string };
+export type SpareMoveRow = { kind: string; qty: number; adjustmentId: string; useId: string; ref: string };
+/** Pieces that came in together, by the adjustment that put them in. */
+export type SpareLot = { adjustmentId: string; ref: string; qty: number };
+export type SpareTrace = {
+  /** Still on the shelf. */
+  shelf: SpareLot[];
+  /** Use id → the pieces an order took. */
+  taken: Map<string, SpareLot[]>;
+  /** Uses whose pieces went back on the shelf. */
+  returned: Set<string>;
+  /** The adjustment that took pieces off → those pieces. */
+  off: Map<string, SpareLot[]>;
+};
 
-/** First in, first out over one piece's history: use id → the adjustments its
- *  pieces came in with. `moves` in time order. */
-export function traceSpareUses(moves: MoveRow[]): Map<string, string[]> {
-  type Lot = { adjustmentId: string; ref: string; qty: number };
-  let shelf: Lot[] = [];
-  const taken = new Map<string, Lot[]>();
-  const take = (qty: number): Lot[] => {
-    const out: Lot[] = [];
+/** First in, first out over one piece's history. `moves` in time order. */
+export function traceSpare(moves: SpareMoveRow[]): SpareTrace {
+  let shelf: SpareLot[] = [];
+  const taken = new Map<string, SpareLot[]>();
+  const returned = new Set<string>();
+  const off = new Map<string, SpareLot[]>();
+  const take = (qty: number): SpareLot[] => {
+    const out: SpareLot[] = [];
     while (qty > 0 && shelf.length > 0) {
       const n = Math.min(qty, shelf[0].qty);
       out.push({ ...shelf[0], qty: n });
@@ -437,12 +449,48 @@ export function traceSpareUses(moves: MoveRow[]): Map<string, string[]> {
     else if (m.kind === "OUT") {
       // An undone completion takes its own piece off, if it is still there.
       const own = shelf.findIndex((l) => l.ref !== "" && l.ref === m.ref && l.qty === m.qty);
-      if (own >= 0) shelf.splice(own, 1);
-      else take(m.qty);
+      off.set(m.adjustmentId, [...(off.get(m.adjustmentId) ?? []), ...(own >= 0 ? shelf.splice(own, 1) : take(m.qty))]);
     } else if (m.kind === "USE") taken.set(m.useId, take(m.qty));
-    else if (m.kind === "RETURN") shelf = [...(taken.get(m.useId) ?? []).map((l) => ({ ...l })), ...shelf];
+    else if (m.kind === "RETURN") {
+      returned.add(m.useId);
+      shelf = [...(taken.get(m.useId) ?? []).map((l) => ({ ...l })), ...shelf];
+    }
   }
-  return new Map([...taken].map(([useId, lots]) => [useId, [...new Set(lots.map((l) => l.adjustmentId))]]));
+  return { shelf, taken, returned, off };
+}
+
+/** Use id → the adjustments its pieces came in with. */
+export const traceSpareUses = (moves: SpareMoveRow[]): Map<string, string[]> =>
+  new Map([...traceSpare(moves).taken].map(([useId, lots]) => [useId, [...new Set(lots.map((l) => l.adjustmentId))]]));
+
+/** Every move of these pieces, in the order they happened. */
+export async function loadSpareMoves(
+  db: D1Database, spareIds: string[],
+): Promise<Map<string, (SpareMoveRow & { salesOrderId: string; salesOrderNo: string; poNo: string; at: string })[]>> {
+  const out = new Map<string, (SpareMoveRow & { salesOrderId: string; salesOrderNo: string; poNo: string; at: string })[]>();
+  const all = [...new Set(spareIds)];
+  for (let i = 0; i < all.length; i += 100) {
+    const ids = all.slice(i, i + 100);
+    const res = await db
+      .prepare(
+        `SELECT spare_id, kind, qty, adjustment_id, use_id, source_ref, sales_order_id, sales_order_no, po_no, created_at
+           FROM spare_wip_moves WHERE spare_id IN (${ids.map(() => "?").join(",")})
+          ORDER BY created_at, CASE WHEN kind = 'IN' THEN 0 ELSE 1 END, id`,
+      )
+      .bind(...ids)
+      .all<Row>();
+    for (const r of res.results ?? []) {
+      const spareId = str(col(r, "spare_id"));
+      const list = out.get(spareId) ?? [];
+      list.push({
+        kind: str(r.kind), qty: num(r.qty), adjustmentId: str(col(r, "adjustment_id")), useId: str(col(r, "use_id")),
+        ref: str(col(r, "source_ref")), salesOrderId: str(col(r, "sales_order_id")), salesOrderNo: str(col(r, "sales_order_no")),
+        poNo: str(col(r, "po_no")), at: str(col(r, "created_at")),
+      });
+      out.set(spareId, list);
+    }
+  }
+  return out;
 }
 
 /** Use id → who made that piece and when, for pieces made on a production order. */
@@ -469,30 +517,14 @@ export async function loadSpareMakers(
   }
   if (makers.size === 0) return out;
   const wanted = new Set(uses.map((u) => u.useId));
-  const spareIds = [...new Set(uses.map((u) => u.spareId))];
-  for (let i = 0; i < spareIds.length; i += 100) {
-    const ids = spareIds.slice(i, i + 100);
-    const res = await db
-      .prepare(
-        `SELECT spare_id, kind, qty, adjustment_id, use_id, source_ref FROM spare_wip_moves
-          WHERE spare_id IN (${ids.map(() => "?").join(",")})
-          ORDER BY created_at, CASE WHEN kind = 'IN' THEN 0 ELSE 1 END, id`,
-      )
-      .bind(...ids)
-      .all<Row>();
-    for (const spareId of ids) {
-      const moves = (res.results ?? []).filter((r) => str(col(r, "spare_id")) === spareId).map((r) => ({
-        kind: str(r.kind), qty: num(r.qty), adjustmentId: str(col(r, "adjustment_id")),
-        useId: str(col(r, "use_id")), ref: str(col(r, "source_ref")),
-      }));
-      for (const [useId, adjustments] of traceSpareUses(moves)) {
-        const found = adjustments.map((a) => makers.get(a)).filter((m): m is { name: string; date: string } => !!m);
-        if (!wanted.has(useId) || found.length === 0) continue;
-        out.set(useId, {
-          name: [...new Set(found.map((m) => m.name).filter(Boolean))].join(", "),
-          date: found.map((m) => m.date).sort().at(-1) ?? "",
-        });
-      }
+  for (const moves of (await loadSpareMoves(db, uses.map((u) => u.spareId))).values()) {
+    for (const [useId, adjustments] of traceSpareUses(moves)) {
+      const found = adjustments.map((a) => makers.get(a)).filter((m): m is { name: string; date: string } => !!m);
+      if (!wanted.has(useId) || found.length === 0) continue;
+      out.set(useId, {
+        name: [...new Set(found.map((m) => m.name).filter(Boolean))].join(", "),
+        date: found.map((m) => m.date).sort().at(-1) ?? "",
+      });
     }
   }
   return out;

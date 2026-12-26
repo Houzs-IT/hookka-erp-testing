@@ -36,6 +36,11 @@ const inches = (list: number[]): Choice[] => list.map((n) => ({ value: String(n)
 const plain = (list: string[]): Choice[] => list.map((v) => ({ value: v, label: v }));
 const uniq = (list: string[]): string[] => [...new Set(list)];
 const isSofa = (category: string): boolean => category === "SOFA";
+/** The entry of the sofa size list for a sofa without a seat size. */
+const NO_SEAT_SIZE = "DEFAULT";
+const seatChoices = (sizes: string[]): Choice[] =>
+  sizes.map((v) => ({ value: v, label: v === NO_SEAT_SIZE ? "No seat size" : `${v}"` }));
+const seatKey = (v: string): string => v.replace(/["”“']/g, "").trim().toUpperCase().replace(NO_SEAT_SIZE, "");
 
 /** The products of one model that this pick's Part narrows down to. A sofa is
  *  picked by module; a bed by size, unless two products share a size. */
@@ -71,7 +76,7 @@ export function spareChoices(catalog: SpareCatalog, p: SparePick): Record<PickFi
       dept: [{ value: "", label: "Finished" }],
       size: bySize
         ? all.filter((x) => x.sizeLabel).map((x) => ({ value: x.sizeLabel, label: x.sizeLabel }))
-        : asks?.seatSize ? inches(catalog.fg.sofaSizes.map(Number)) : product?.sizeLabel ? [{ value: product.sizeLabel, label: product.sizeLabel }] : none,
+        : asks?.seatSize ? seatChoices(catalog.fg.sofaSizes) : product?.sizeLabel ? [{ value: product.sizeLabel, label: product.sizeLabel }] : none,
       height: none,
       divan: asks?.divan ? inches(catalog.fg.divanHeights) : none,
       gap: asks?.totalHeight ? inches(catalog.fg.gaps) : none,
@@ -92,7 +97,8 @@ export function spareChoices(catalog: SpareCatalog, p: SparePick): Record<PickFi
     // Where the piece has no size on the floor, no size is asked.
     size: !dept?.needsSize ? none
       : dept.anySizeAllowed ? [{ value: ANY_SIZE, label: "Any size" }]
-      : (m?.sizes ?? []).filter((s) => isSofa(p.category) || made.has(s.code)).map((s) => ({ value: s.code, label: isSofa(p.category) ? `${s.label}"` : s.label })),
+      : isSofa(p.category) ? seatChoices((m?.sizes ?? []).map((s) => s.code))
+      : (m?.sizes ?? []).filter((s) => made.has(s.code)).map((s) => ({ value: s.code, label: s.label })),
     height: dept?.needsTotalHeight ? inches(catalog.config.totalHeights) : none,
     divan: dept?.needsDivanHeight ? inches(catalog.config.divanHeights) : none,
     gap: none,
@@ -156,7 +162,7 @@ export const shelfQtyOf = (
 ): number =>
   shelf.filter((f) =>
     f.productCode === l.productCode && f.fabricCode === (l.fabricCode ?? "") &&
-    (!l.seatSize || parseFloat(f.sizeCode || f.sizeLabel) === parseFloat(l.seatSize)) &&
+    (!l.seatSize || seatKey(f.sizeCode || f.sizeLabel) === seatKey(l.seatSize)) &&
     (f.divanHeightInches || 0) === (l.divanHeightInches || 0) && (f.gapInches || 0) === (l.gapInches || 0) &&
     (f.legHeightInches || 0) === (l.legHeightInches || 0) && specialKey(f.specialOrder) === specialKey(l.specials.join(";")),
   ).reduce((n, f) => n + f.qty, 0);
@@ -170,7 +176,7 @@ export function onHandOf(shelf: SpareOnHand[], p: SparePick): number {
   return shelf
     .filter((s) =>
       same(s.category, p.category) && same(s.model, p.model) && s.partId === p.part && s.deptCode === p.dept &&
-      (p.size === ANY_SIZE || !p.size ? s.anySize || !s.sizeCode : same(s.sizeCode, p.size)) &&
+      (p.size === ANY_SIZE || !p.size ? s.anySize || !s.sizeCode : !s.anySize && seatKey(s.sizeCode) === seatKey(p.size)) &&
       same(s.fabricCode, p.fabric) && num(p.divan) === s.divanHeightInches && num(p.height) === s.totalHeightInches &&
       specialKey(s.special) === specialKey(p.specials.join(";")))
     .reduce((n, s) => n + s.qty, 0);
