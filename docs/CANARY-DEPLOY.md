@@ -1,6 +1,6 @@
 # Canary Deploys on PR — Phase B.5
 
-> **Last verified: 2026-09-23** against `src/api/worker.ts` (`isPreviewHostname` / `pickDbUrl`) and `.github/workflows/deploy.yml` (canary step + PR comment).
+> **Last verified: 2026-12-26** (the number of test parts only) against `.github/workflows/deploy.yml`. Before that, **2026-09-23** against `src/api/worker.ts` (`isPreviewHostname` / `pickDbUrl`) and `.github/workflows/deploy.yml` (canary step + PR comment).
 > Changed 2026-09-23 (`fix/canary-prod-db`): PR canaries now use the **PRODUCTION** database. `isPreviewHostname` returns false for any `canary-*` host. Other previews (`staging.`, `claude/**` branch slugs, commit-hash URLs) still use staging.
 
 **Status:** Live as of 2026-04-25 (`feat(ci): canary deploy on PR`).
@@ -18,7 +18,7 @@ laptop, broke on prod."
 
 1. PR open / push to PR head → `.github/workflows/deploy.yml` runs.
 2. Same jobs as production, side by side: `test` (all of `npm test`, split in
-   4 parts) and `typecheck`, both BLOCKING. The `deploy` job waits for both,
+   6 parts) and `typecheck`, both BLOCKING. The `deploy` job waits for both,
    builds, and deploys; it turns red when one failed. The bundle-size budget
    step is non-blocking, and so is lint (its own workflow, `lint.yml`).
 3. On success, the workflow runs:
