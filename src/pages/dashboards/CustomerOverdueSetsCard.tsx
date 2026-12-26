@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { memo, useState } from "react";
+import { CATEGORY_FILTER_LABEL, PRODUCTION_FILTER_LABEL } from "./overdue-filter-labels";
 import { ChevronRight } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CATEGORY_FILTERS, filterCustomersByProduction, PRODUCTION_FILTERS } from "@/api/lib/customer-overdue-sets";
@@ -104,18 +105,6 @@ function OrderRow({ order }: { order: OverdueSetsOrder }) {
   );
 }
 
-export const PRODUCTION_FILTER_LABEL: Record<ProductionFilter, string> = {
-  all: "All",
-  inProduction: "In production",
-  productionComplete: "Production complete",
-};
-
-export const CATEGORY_FILTER_LABEL: Record<CategoryFilter, string> = {
-  all: "All products",
-  BEDFRAME: "Bedframe",
-  SOFA: "Sofa",
-};
-
 function FilterChip({ label, count, isSelected, onClick }: { label: string; count: number; isSelected: boolean; onClick: () => void }) {
   return (
     <button
@@ -179,7 +168,7 @@ function CardMessage({ text }: { text: string }) {
   return <p className="px-4 py-6 text-center text-sm text-[#6B7280]">{text}</p>;
 }
 
-export function CustomerOverdueSetsCard({ summary, isLoading, productionFilter: controlledFilter, onProductionFilterChange, categoryFilter: controlledCategory, onCategoryFilterChange }: CustomerOverdueSetsCardProps) {
+function CustomerOverdueSetsCardImpl({ summary, isLoading, productionFilter: controlledFilter, onProductionFilterChange, categoryFilter: controlledCategory, onCategoryFilterChange }: CustomerOverdueSetsCardProps) {
   const [localFilter, setLocalFilter] = useState<ProductionFilter>("all");
   const productionFilter = controlledFilter ?? localFilter;
   const setProductionFilter = onProductionFilterChange ?? setLocalFilter;
@@ -220,3 +209,7 @@ export function CustomerOverdueSetsCard({ summary, isLoading, productionFilter: 
     </Card>
   );
 }
+
+// Memoised (dashboard memo pass, 2026-12-26): pure render-skip when props are
+// unchanged — no visual or behavioural change.
+export const CustomerOverdueSetsCard = memo(CustomerOverdueSetsCardImpl);

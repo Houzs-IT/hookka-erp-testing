@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { Bar, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { formatCurrency } from "@/lib/utils";
@@ -50,7 +50,7 @@ function Stat({ label, value, sub, tone, onClick }: { label: string; value: stri
   );
 }
 
-export function PurchasingPanel({ period }: { period: Period }) {
+function PurchasingPanelImpl({ period }: { period: Period }) {
   const [today] = useState(() => ymd(new Date()));
   const key = widgetPeriod(period);
   const { months, prevMonths, dp } = useMemo(() => {
@@ -291,3 +291,7 @@ export function PurchasingPanel({ period }: { period: Period }) {
     </Card>
   );
 }
+
+// Memoised (dashboard memo pass, 2026-12-26): pure render-skip when props are
+// unchanged — no visual or behavioural change.
+export const PurchasingPanel = memo(PurchasingPanelImpl);

@@ -1,7 +1,8 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { useSeriesToggle } from "./use-series-toggle";
 import { Area, Bar, CartesianGrid, ComposedChart, Legend, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { useRevalidateOnShow } from "./keep-alive";
 import { FrameCard, FrameTiles } from "@/components/ui/frame-card";
 import { usePermissions } from "@/lib/use-permission";
 import { formatCurrency } from "@/lib/utils";
@@ -110,8 +111,10 @@ function Seg<T extends string>({ value, options, onChange }: { value: T; options
   );
 }
 
-export function EmployeesDashboard({ period }: { period: Period }) {
-  const { data, loading } = useCachedJson<Feed>("/api/dashboard/prototype", 300, { retryStale: true });
+function EmployeesDashboardImpl({ period }: { period: Period }) {
+  const { data, loading, refresh } = useCachedJson<Feed>("/api/dashboard/prototype", 300, { retryStale: true });
+  // A kept-alive tab shown again with nothing good retries, as a remount did.
+  useRevalidateOnShow(!data, refresh);
   const { hasPermission } = usePermissions();
   const tHours = useSeriesToggle();
   const canSalary = hasPermission("payroll", "read");
@@ -383,6 +386,10 @@ export function EmployeesDashboard({ period }: { period: Period }) {
     [days, costByWorkerDay],
   );
 
+  // One object identity for the attendance card's period, so the memoised
+  // card doesn't re-render on every unrelated state change in this view.
+  const attPeriod = useMemo(() => (anchor ? { ...period, day: anchor } : period), [anchor, period]);
+
   if (!employee && loading) {
     return (
       <div className="space-y-3">
@@ -614,7 +621,7 @@ export function EmployeesDashboard({ period }: { period: Period }) {
       {/* Attendance log: opens on the picked day (or the latest day with hours);
           not in first, late second, on time last. */}
       <div id="emp-attendance" className="scroll-mt-48">
-        <AttendanceLogCard employee={employee} period={anchor ? { ...period, day: anchor } : period} />
+        <AttendanceLogCard employee={employee} period={attPeriod} />
       </div>
       <p className="text-[11px]" style={{ color: MUTED, borderColor: BORDER }}>
         Labour = what payroll cost: gross pay plus employer EPF, SOCSO and EIS, outsource included. Each person's month is spread over their days by logged hours. <span style={{ color: TEAL }}>Efficiency</span> = production minutes ÷ working minutes.
@@ -718,3 +725,7 @@ export function EmployeesDashboard({ period }: { period: Period }) {
     </div>
   );
 }
+
+// Memoised (dashboard memo pass, 2026-12-26): pure render-skip when props are
+// unchanged — no visual or behavioural change.
+export const EmployeesDashboard = memo(EmployeesDashboardImpl);

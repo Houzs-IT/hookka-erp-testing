@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { memo, useMemo, useState, type ReactNode } from "react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { MUTED, inFocus, isOutsourced, countsOn, countsDuring, expectedWorkDays, periodLabel, stepDay, ymd, type Period } from "./dashboard-shared-lib";
 import type { EmployeeSlice } from "./EmployeesInsights";
@@ -29,7 +29,7 @@ const lateMin = (t: string | null) => {
 // single active worker should still read as the department view.
 // `below` renders under the card with the card's EFFECTIVE period, so a panel there
 // (the Time & attendance warning audit) follows the Today / Yesterday switch too.
-export function AttendanceLogCard({ employee, period: pagePeriod, perDay = false, below }: {
+function AttendanceLogCardImpl({ employee, period: pagePeriod, perDay = false, below }: {
   employee: EmployeeSlice; period: Period; perDay?: boolean; below?: (period: Period) => ReactNode;
 }) {
   // Today / Yesterday switch for THIS card only. "Today" is the browser's calendar day, the
@@ -309,3 +309,7 @@ export function AttendanceLogCard({ employee, period: pagePeriod, perDay = false
     </>
   );
 }
+
+// Memoised (dashboard memo pass, 2026-12-26): pure render-skip when props are
+// unchanged — no visual or behavioural change.
+export const AttendanceLogCard = memo(AttendanceLogCardImpl);
