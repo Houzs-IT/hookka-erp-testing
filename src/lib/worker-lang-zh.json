@@ -18,6 +18,8 @@
   "login.forgotPin": "忘记 PIN？",
   "login.resetTitle": "重置 PIN",
   "login.phoneLast4": "手机号后 4 位",
+  "login.empNoRequired": "请输入您的工号",
+  "login.pinSixDigits": "PIN 必须是 6 位数字",
   "login.phoneLast4Required": "请输入手机号后 4 位",
   "login.resetSubmit": "设置新 PIN",
   "login.pinChanged": "PIN 已更改，请用新 PIN 登录。",

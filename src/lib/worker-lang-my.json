@@ -18,6 +18,8 @@
   "login.forgotPin": "PIN မေ့နေပါသလား?",
   "login.resetTitle": "PIN ပြန်သတ်မှတ်",
   "login.phoneLast4": "ဖုန်းနံပါတ် နောက်ဆုံး ၄လုံး",
+  "login.empNoRequired": "သင့်ဝန်ထမ်းနံပါတ် ထည့်ပါ။",
+  "login.pinSixDigits": "PIN သည် ဂဏန်း ၆ လုံး ဖြစ်ရမည်။",
   "login.phoneLast4Required": "ဖုန်းနံပါတ် နောက်ဆုံး ၄လုံး ထည့်ပါ",
   "login.resetSubmit": "PIN အသစ်ထည့်ပါ",
   "login.pinChanged": "သင့် PIN ပြောင်းပြီးပါပြီ။ PIN အသစ်ဖြင့် ဝင်ပါ။",
