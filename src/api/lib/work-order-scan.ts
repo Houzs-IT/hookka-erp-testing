@@ -35,12 +35,12 @@ const STALE_MS = 2 * 60 * 1000;
 /** Stop taking new cards after this long and answer with what is saved. */
 const TIME_BUDGET_MS = 20 * 1000;
 /** Refusals about the worker, not the card: the next card gets the same. */
-const WORKER_CODES = new Set(["AUTH_MISMATCH", "PUNCH_IN_FIRST", "DEPT_SCAN_FIRST", "WRONG_DEPT", PIC2_NOT_READY.code]);
+const WORKER_CODES = new Set(["AUTH_MISMATCH", "PUNCH_IN_FIRST", "PUNCHED_OUT", "DEPT_SCAN_FIRST", "WRONG_DEPT", PIC2_NOT_READY.code]);
 
 export type ScanCount = { lineNo: number; qty: number };
 export type ScanOutcome =
   | { ok: true; result: WorkerWorkOrderComplete }
-  | { ok: false; status: 400 | 403 | 409; code?: string; error: string };
+  | { ok: false; status: 400 | 403 | 409; code?: string; error: string; okDepts?: string[] };
 
 export function readCounts(raw: unknown): ScanCount[] | string {
   if (!Array.isArray(raw) || raw.length === 0) return "Enter a quantity for at least one line.";

@@ -59,6 +59,7 @@
 // real dependency. The branch dimension is not optional.
 // ---------------------------------------------------------------------------
 
+import { deptLabel } from "../../lib/status-labels";
 import { branchEndsBelow, inBranchOrder, isSideStart } from "./branch-upstream";
 
 /** A step is finished for its department. Both statuses mean done — the same
@@ -84,6 +85,13 @@ export type SequenceBlocker = {
   id: string;
   departmentCode: string;
   status: string;
+  /** Added to a refusal by blocker-parts.ts: the piece ("Left Arm"), the code on
+   *  its sticker without the department, and the order it is on. */
+  part?: string;
+  code?: string;
+  orderNo?: string;
+  /** The step is on another order than the one being completed. */
+  elsewhere?: boolean;
 };
 
 function isDone(card: SequenceCard): boolean {
@@ -177,12 +185,32 @@ export function transitionConsumesUpstream(newStatus: string | null | undefined)
   return s === "IN_PROGRESS" || s === "COMPLETED" || s === "TRANSFERRED";
 }
 
-/** A one-line reason for the operator. UI copy is English (repo rule). */
-export function blockerMessage(blockers: SequenceBlocker[]): string {
-  if (blockers.length === 0) return "";
-  const names = [...new Set(blockers.map((b) => b.departmentCode))];
-  return names.length === 1
-    ? `${names[0]} must be completed first.`
-    : `These must be completed first: ${names.join(", ")}.`;
+/** The open steps, one entry per piece. Steps without a name (an old answer, a
+ *  merged Fab Cut card) stay together, so the departments still read as a list. */
+export type BlockedPart = { part: string; code: string; orderNo: string; steps: SequenceBlocker[] };
+export function blockedParts(blockers: SequenceBlocker[]): BlockedPart[] {
+  const out = new Map<string, BlockedPart>();
+  for (const b of blockers) {
+    const { part = "", code = "", orderNo = "" } = b;
+    const key = [orderNo, part, code].join("|");
+    const piece = out.get(key) ?? { part, code, orderNo, steps: [] };
+    piece.steps.push(b);
+    out.set(key, piece);
+  }
+  return [...out.values()];
 }
 
+/** A one-line reason for the operator: "Left Arm (Webbing, Foam Bonding) must be
+ *  completed first." UI copy is English (repo rule). */
+export function blockerMessage(blockers: SequenceBlocker[]): string {
+  const names = blockedParts(blockers).flatMap(({ part, orderNo, steps }) => {
+    const depts = [...new Set(steps.map((b) => deptLabel(b.departmentCode)))];
+    const where = steps[0].elsewhere && orderNo ? ` on ${orderNo}` : "";
+    return part ? [`${part} (${depts.join(", ")})${where}`] : depts.map((d) => d + where);
+  });
+  const list = [...new Set(names)];
+  if (list.length === 0) return "";
+  return list.length === 1
+    ? `${list[0]} must be completed first.`
+    : `These must be completed first: ${list.join(", ")}.`;
+}

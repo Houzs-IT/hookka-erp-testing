@@ -11,6 +11,7 @@ export const CODE_WORDS: Record<string, string> = {
   "not found": "This record was not found. It may have been removed — refresh and try again.",
   unknown_dept: "That department was not found. Choose another one.",
   punch_in_first: "Clock in first, then try again.",
+  punched_out: "This person has punched out for today. The office can complete the card.",
   pin_setup_needs_phone: "Your phone number is not on file yet. Ask the office to add it, then set your PIN.",
   pin_reset_required: "Your PIN has to be set again before you can sign in.",
   pin_not_set: "You have no PIN yet. Set your PIN first.",

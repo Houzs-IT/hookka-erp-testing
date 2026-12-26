@@ -73,6 +73,70 @@ for (const x of CASES) {
   });
 }
 
+// "Scan many": one sticker finishes its card and only its piece gets the name.
+t("together or by its own route, the same result: one sticker of a two-piece card", async () => {
+  const run = async (oneByOne) => {
+    const db = openWorkOrderDb();
+    const call = appFor(db);
+    const pos = [];
+    for (let i = 1; i <= 4; i++) pos.push((await order(db, `o${i}`, `2027-01-0${i}`, [ARM]))[0]);
+    const doc = await make(call, "WEBBING", 4);
+    await frames(call, db, doc);
+    punchIn(db, "w1", "WEBBING");
+    db.raw.exec("ALTER TABLE workers ADD COLUMN department_codes TEXT"); // live has it
+    const id = pos.map((poId) => arms(db, poId, "WEBBING").id);
+    const two = db.raw.prepare("UPDATE job_cards SET wip_qty = 2 WHERE id = ?");
+    for (const x of id.slice(0, 3)) two.run(x);
+    // The second card was opened before: its two empty pieces are there already.
+    const blank = db.raw.prepare("INSERT INTO piece_pics (job_card_id, piece_no, pic1_name, pic2_name) VALUES (?, ?, '', '')");
+    for (const n of [1, 2]) blank.run(id[1], n);
+    const scan = (i, pieceNo) => ({ key: `${i}/${pieceNo}`, poId: pos[i], route: "scan-complete", body: { jobCardId: id[i], ...(pieceNo ? { pieceNo } : {}) } });
+    let batches = 0;
+    const batch = db.batch;
+    db.batch = async (l) => {
+      const mine = l.some((st) => /UPDATE job_cards SET sequence = sequence/.test(st.text ?? ""));
+      if (mine && oneByOne) throw new Error("not together");
+      if (mine) batches++;
+      return batch(l);
+    };
+    const stickers = [scan(0, 2), scan(1, 2), scan(2, 1), scan(2, 2), scan(3)];
+    const data = ok(await call("POST", "/api/worker/work-order/complete", { stickers }, T1));
+    assert.deepEqual(data.map((x) => x.ok), stickers.map(() => true), JSON.stringify(data));
+    assert.equal(batches > 0, !oneByOne, "the two runs really went different ways");
+    const named = all(db, "SELECT job_card_id, piece_no FROM piece_pics WHERE pic1_id = 'w1' ORDER BY piece_no");
+    assert.deepEqual(id.map((x) => named.filter((r) => r.job_card_id === x).map((r) => Number(r.piece_no))), [[2], [2], [1, 2], [1]]);
+    return picture(db);
+  };
+  const [slow, fast] = [await run(true), await run(false)];
+  for (const name of TABLES) assert.deepEqual(fast[name], slow[name], name);
+});
+
+t("a piece taken by somebody else while saving is never overwritten", async (db, call) => {
+  const pos = [];
+  for (let i = 1; i <= 2; i++) pos.push((await order(db, `o${i}`, `2027-01-0${i}`, [ARM]))[0]);
+  const doc = await make(call, "WEBBING", 2);
+  await frames(call, db, doc);
+  for (const w of ["w1", "w2"]) punchIn(db, w, "WEBBING");
+  db.raw.exec("ALTER TABLE workers ADD COLUMN department_codes TEXT");
+  const id = pos.map((poId) => arms(db, poId, "WEBBING").id);
+  db.raw.exec("UPDATE job_cards SET wip_qty = 2 WHERE department_code = 'WEBBING'");
+  const batch = db.batch;
+  let armed = true;
+  db.batch = async (l) => {
+    if (armed && l.some((st) => /UPDATE job_cards SET sequence = sequence/.test(st.text ?? ""))) {
+      armed = false; // Siti signs the OTHER piece of the first card this very moment
+      db.raw.prepare("INSERT INTO piece_pics (job_card_id, piece_no, pic1_id, pic1_name, pic2_name) VALUES (?, 1, 'w2', 'Siti', ''), (?, 2, NULL, '', '')").run(id[0], id[0]);
+    }
+    return batch(l);
+  };
+  const stickers = pos.map((poId, i) => ({ key: `k${i}`, poId, route: "scan-complete", body: { jobCardId: id[i], pieceNo: 2 } }));
+  const data = ok(await call("POST", "/api/worker/work-order/complete", { stickers }, T1));
+  assert.equal(armed, false);
+  assert.deepEqual(data.map((x) => x.ok), [true, true], JSON.stringify(data));
+  const who = all(db, "SELECT piece_no, pic1_id FROM piece_pics WHERE job_card_id = ? ORDER BY piece_no", id[0]).map((r) => r.pic1_id);
+  assert.deepEqual(who, ["w2", "w1"]);
+});
+
 t("50 pieces cost about as much as one", async (db, call) => {
   for (let i = 1; i <= 51; i++) await order(db, `o${i}`, `2027-01-${String(1 + (i % 28)).padStart(2, "0")}`, [ARM]);
   const doc = await make(call, "WOOD_CUT", 51);

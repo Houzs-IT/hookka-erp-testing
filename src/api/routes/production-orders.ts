@@ -88,7 +88,7 @@ import {
   readCompletedAt,
 } from "../lib/job-card-completed-at";
 import { recordScanEvents } from "../lib/job-card-events";
-import { changed, claimPieceSlot, rollupScannedCard } from "../lib/scan-piece-claim";
+import { changed, claimPieceSlot, halfNamedCards, rollupScannedCard } from "../lib/scan-piece-claim";
 import { isPillow } from "../../lib/delivery-pipeline";
 import { getOrgId } from "../lib/tenant";
 import {
@@ -3002,6 +3002,8 @@ app.post("/:id/scan-complete-dept", async (c) => {
 //     UPHOLSTERY, same per-PO fan-out. Upholstery MAY be shared: 1st worker =
 //     pic1, a 2nd different worker = pic2 (minutes split 50/50 at read time),
 //     a 3rd = PIC_FULL.
+// One scan finishes the card and leaves the other pieces blank (owner
+// 2026-12-26); whoever scans a blank piece later adds only their name to it.
 // Each sofa variant is its OWN production_orders row, so the (po, dept) fan-out
 // completes ONLY that variant — never a sibling variant on the same customer PO.
 // Order protection: an UPHOLSTERY scan is blocked until ALL of this variant's
@@ -3085,11 +3087,16 @@ app.post("/:id/scan-complete-shared", async (c) => {
     return c.json({ success: false, error: "Worker not found" }, 400);
   }
 
+  // Which half of the sticker this worker completes (their own section); the
+  // rule is written out below.
+  const targetDept = sharedScanDept(worker);
   // Owner 2026-11-17: on the worker phone a card completes only after the
-  // worker punched in and scanned a department QR today (a Sew / Upholstery section sticker: any department scan) (outsource
-  // exempt). src/api/lib/scan-gate.ts. The office scanner is not gated.
+  // worker punched in and scanned a department QR today (a Sew / Upholstery
+  // section sticker: any department scan while they are at work; after punch-out
+  // the department it completes must be one of the day). Outsource exempt.
+  // src/api/lib/scan-gate.ts. The office scanner is not gated.
   if (!ctxUserId) {
-    const gateFail = await checkWorkerScanGate(db, workerId, null);
+    const gateFail = await checkWorkerScanGate(db, workerId, null, { sharedDept: targetDept });
     if (gateFail) return c.json({ success: false, ...gateFail }, 409);
   }
 
@@ -3117,7 +3124,6 @@ app.post("/:id/scan-complete-shared", async (c) => {
   // Foam, …) completes UPHOLSTERY. It NEVER auto-jumps to Upholstery just
   // because FAB_SEW is already done — a sew scan on a full/finished card now
   // reports "already done / full", not a silent jump to the next department.
-  const targetDept = sharedScanDept(worker);
   const targetDeptLabel =
     targetDept === "FAB_SEW" ? "Fabric Sewing" : "Upholstery";
 
@@ -3163,11 +3169,18 @@ app.post("/:id/scan-complete-shared", async (c) => {
     )
     .bind(...(wipKey ? [poId, targetDept, wipKey] : [poId, targetDept]))
     .all<JobCardRow>();
-  const cards = cardsRes.results ?? [];
+  const openCards = cardsRes.results ?? [];
+  // Nothing open any more, but one scan finished the card and left another
+  // piece blank: this person may still sign for that piece. Only their name is
+  // added; the card stays finished as it is (halfNamedCards says which cards).
+  const signOnly = openCards.length === 0;
+  const cards = signOnly
+    ? await halfNamedCards(db, { productionOrderId: poId, dept: targetDept, wipKey })
+    : openCards;
   // Upstream sequence lock (owner 2026-09-06). Placed AFTER the empty check
   // below would have been wrong: an already-finished compartment must still
   // report "already done", not "blocked" — the work is not being repeated.
-  if (cards.length > 0) {
+  if (!signOnly) {
     const gate = await gateFanOutSequence(db, c, poId, cards, body, worker);
     if (gate) return gate;
   }
@@ -3241,7 +3254,7 @@ app.post("/:id/scan-complete-shared", async (c) => {
 
   // Order protection: Upholstery cannot start before this variant's Sewing is
   // fully done (every FAB_SEW card on the PO completed).
-  if (targetDept === "UPHOLSTERY") {
+  if (targetDept === "UPHOLSTERY" && !signOnly) {
     // Per-compartment order protection: this compartment's Upholstery waits on
     // ITS OWN Fabric Sewing (same wipKey), not the whole variant — so a finished
     // Divan can move to upholstery while the Headboard is still being sewn.
@@ -3423,25 +3436,28 @@ app.post("/:id/scan-complete-shared", async (c) => {
   }
 
   // --- PO rollup + SO/CO cascade (mirror scan-complete-dept tail) ---
-  await refreshCurrentDepartment(db, poId, nowIso);
+  // A name added to a finished card moves nothing on the order.
+  if (!signOnly) {
+    await refreshCurrentDepartment(db, poId, nowIso);
 
-  let recomputed: Awaited<ReturnType<typeof recomputePoStatusAndProgress>> | null =
-    null;
-  try {
-    recomputed = await recomputePoStatusAndProgress(db, poId);
-  } catch (err) {
-    console.error("[recomputePoStatusAndProgress] scan-complete-shared failed", {
-      poId,
-      err: err instanceof Error ? err.message : String(err),
-    });
+    let recomputed: Awaited<ReturnType<typeof recomputePoStatusAndProgress>> | null =
+      null;
+    try {
+      recomputed = await recomputePoStatusAndProgress(db, poId);
+    } catch (err) {
+      console.error("[recomputePoStatusAndProgress] scan-complete-shared failed", {
+        poId,
+        err: err instanceof Error ? err.message : String(err),
+      });
+    }
+    if (recomputed?.after?.status === "COMPLETED") {
+      await postProductionOrderCompletion(db, poId);
+      await cascadePoCompletionToSO(db, [po.salesOrderId]);
+      await cascadePoCompletionToCO(db, [po.consignmentOrderId]);
+    }
+    await cascadeUpholsteryToSO(db, poId);
+    await cascadeUpholsteryToCO(db, poId);
   }
-  if (recomputed?.after?.status === "COMPLETED") {
-    await postProductionOrderCompletion(db, poId);
-    await cascadePoCompletionToSO(db, [po.salesOrderId]);
-    await cascadePoCompletionToCO(db, [po.consignmentOrderId]);
-  }
-  await cascadeUpholsteryToSO(db, poId);
-  await cascadeUpholsteryToCO(db, poId);
 
   await invalidateProductionCachesAfterScan(c);
 

@@ -41,6 +41,20 @@ test("Complete tapped again with the line down reports no answer and drops the o
   assert.deepEqual(keys(list), [["a", null]]);
 });
 
+test("a refused line gives its place to the row's other sticker; an open or saved one does not", async () => {
+  const list = createScanList(memory(), "w1");
+  const sticker = (label) => ({ ...line("row"), label });
+  list.add(sticker("piece 1"));
+  assert.equal(list.has("row"), true, "waiting for Complete");
+  await list.complete(async (_url, init) => answer(init, false));
+  assert.equal(list.has("row"), false, "refused: the other sticker may come");
+  list.add(sticker("piece 2"));
+  assert.deepEqual(list.lines().map((x) => [x.label, x.answer]), [["piece 2", undefined]]);
+  await list.complete(async (_url, init) => answer(init));
+  assert.equal(list.has("row"), true, "saved");
+  assert.equal(list.has("another row"), false);
+});
+
 test("the list comes back after the app is closed; only completed lines are resent", async () => {
   const store = memory();
   const first = createScanList(store, "w1");

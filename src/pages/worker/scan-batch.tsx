@@ -1,33 +1,23 @@
 // "Scan many": the stickers scanned into a list, and the one Complete for all.
 import { workerError } from "@/lib/worker-i18n";
 import type { ScanCall } from "./scan-call";
+import { lineText } from "./scan-words";
 
 export type BatchAnswer = {
   ok: boolean;
   already?: boolean;
+  /** `already`, and by this worker. */
+  mine?: boolean;
   pending?: boolean;
   notDone?: boolean;
   code?: string;
   error?: string;
   blockedBy?: unknown[];
+  okDepts?: string[];
+  currentDept?: string;
+  cardDept?: string;
 };
 export type BatchItem = ScanCall & { key: string; poId: string; label: string; answer?: BatchAnswer; queued?: boolean };
-
-/** The line's result in the worker's words. */
-function lineText(t: (id: string) => string, a: BatchAnswer): string {
-  if (a.ok) return a.pending ? t("scan.sentForApproval") : a.already ? t("scan.alreadyDone") : `${t("scan.complete")} ✓`;
-  if (a.blockedBy?.length) {
-    const names = a.blockedBy.map((b) => {
-      const x = b as { departmentName?: string; departmentCode?: string } | string;
-      return typeof x === "string" ? x : (x.departmentName ?? x.departmentCode ?? "");
-    });
-    return `${t("scan.blockedFinishFirst")} ${[...new Set(names)].filter(Boolean).join(", ")}`;
-  }
-  if (a.code === "PUNCH_IN_FIRST") return t("scan.deptNeedPunchIn");
-  if (a.code === "NOT_ISSUED_TO_YOU") return t("scan.notIssuedToYou");
-  if (a.code === "ISSUED_TO_OTHER") return t("scan.issuedToOther");
-  return workerError(t, a.error);
-}
 
 export function BatchCard({
   t, items, sending, error, onComplete, onMore, onRemove, onClose,

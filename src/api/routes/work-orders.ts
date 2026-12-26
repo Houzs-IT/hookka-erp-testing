@@ -452,7 +452,7 @@ worker.post("/complete", async (c) => {
   const out = await completeCounts(c, {
     orgId: DEFAULT_ORG_ID, order: open.order, workerId: open.workerId, pic2Id, requestId, counts, rawDb: rawDbs.get(c.var.DB) ?? c.var.DB,
   });
-  if (!out.ok) return c.json({ success: false, code: out.code, error: out.error }, out.status);
+  if (!out.ok) return c.json({ success: false, code: out.code, error: out.error, okDepts: out.okDepts }, out.status);
   return c.json({ success: true, data: out.result });
 });
 

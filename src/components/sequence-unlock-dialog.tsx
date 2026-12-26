@@ -25,10 +25,12 @@ import {
   UNLOCK_REASONS,
   OTHER_PREFIX,
   UNLOCK_REASON_MIN,
+  blockedParts,
   blockingDepartments,
   departmentName,
   type SequenceLockRefusal,
 } from "@/lib/sequence-unlock";
+import { statusLabel } from "@/lib/status-labels";
 
 export type SequenceUnlockChoice =
   | { action: "unlock"; reason: string }
@@ -82,13 +84,24 @@ export function SequenceUnlockDialog({
         <div className="space-y-4 px-5 py-4">
           <div>
             <p className="text-xs text-[#6B7280]">Finish first</p>
-            <ul className="mt-1 space-y-1">
-              {refusal.blockedBy.map((b) => (
-                <li key={b.id} className="text-sm font-medium text-[#1F1D1B]">
-                  {departmentName(b.departmentCode)}
-                  <span className="ml-2 text-xs font-normal text-[#8A8680]">
-                    {b.status.toLowerCase()}
-                  </span>
+            <ul className="mt-1 max-h-60 space-y-3 overflow-y-auto">
+              {blockedParts(refusal.blockedBy).map((p) => (
+                <li key={p.steps[0].id} className="text-sm text-[#1F1D1B]">
+                  {p.part || p.code ? (
+                    <p className="font-semibold">
+                      {p.part || p.code}
+                      {p.part && p.code ? <span className="ml-2 text-xs font-normal text-[#6B7280]">{p.code}</span> : null}
+                      {p.orderNo ? <span className="ml-2 whitespace-nowrap text-xs font-normal text-[#6B7280]">{p.orderNo}</span> : null}
+                    </p>
+                  ) : null}
+                  {p.steps.map((b) => (
+                    <p key={b.id} className="font-medium">
+                      {departmentName(b.departmentCode)}
+                      <span className="ml-2 text-xs font-normal text-[#8A8680]">
+                        {statusLabel("jobcard", b.status)}
+                      </span>
+                    </p>
+                  ))}
                 </li>
               ))}
             </ul>

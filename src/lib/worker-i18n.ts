@@ -421,6 +421,16 @@ const dict: Dict = {
   'scan.deptNeedPunchIn': {
     en: 'Please punch in first, then scan the department code.',
   },
+  'scan.needDeptScan': {
+    en: 'Scan the QR of your department first, then scan this sticker again.',
+  },
+  // After punch-out the cards of the day's departments can still be completed.
+  'scan.punchedOutDepts': {
+    en: 'You have punched out. You can still complete cards of {depts}. For another department, ask the office.',
+  },
+  'scan.punchedOutNoDept': {
+    en: 'You have punched out and no department was scanned today. Ask the office to complete this card.',
+  },
   'scan.notIssuedToYou': {
     en: 'This item was not issued to you. Ask the office to issue it first.',
   },
@@ -454,17 +464,28 @@ const dict: Dict = {
   'scan.pickOneWip': {
     en: 'This PO has multiple pieces — pick one',
   },
-  // Shown as a pill on the lookup card when the scanned sticker carries
-  // p=N&t=M in the QR — e.g. "Piece 2 of 3". Gives the worker a clear
-  // signal that qty=3 job cards need 3 separate scans.
+  // Pill on the lookup card when the sticker says which piece it is. Only where
+  // every piece is scanned by itself (Packing, outsource work); everywhere else
+  // one scan finishes the row and the pill says so (scan-words.ts).
   'scan.pieceOf': {
     en: 'Piece {i} of {n}',
+  },
+  'scan.oneScanAll': {
+    en: '{n} pieces · one scan finishes all',
+  },
+  // The second sticker of a row this worker has already finished.
+  'scan.rowDone': {
+    en: 'Already complete. Your one scan finished all {n} pieces. No need to scan again.',
   },
   // Shown when the current worker already occupies pic1 or pic2 on the
   // scanned job card — stops them from tapping Complete twice on the
   // same piece.
   'scan.alreadyDone': {
     en: 'You already scanned this — it is already done.',
+  },
+  // The same when somebody else finished it.
+  'scan.doneAlready': {
+    en: 'This is already complete. Nothing more to scan here.',
   },
   // Shown when the job card is already fully signed off by two other
   // workers (both PIC slots filled) — the Complete button is disabled.

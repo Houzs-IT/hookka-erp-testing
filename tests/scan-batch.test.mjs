@@ -61,13 +61,22 @@ t("one sticker of a two-piece card completes the whole card; the blank piece sta
   const [first] = await three(db, call);
   db.raw.prepare("UPDATE job_cards SET wip_qty = 2 WHERE id = ?").run(first.body.jobCardId);
   const seen = savedTogether(db);
-  const data = ok(await send(call, [{ ...first, body: { ...first.body, pieceNo: 1 } }]));
+  const data = ok(await send(call, [{ ...first, body: { ...first.body, pieceNo: 2 } }]));
   assert.equal(data[0].ok, true, JSON.stringify(data));
-  // Still NOT the whole-card save path: the other piece gets no invented PIC.
-  assert.equal(seen.n, 0, "not the whole-card save");
+  assert.equal(seen.n, 1, "saved together with the others");
   assert.equal(status(db, first.body.jobCardId), "COMPLETED");
-  assert.equal(all(db, "SELECT * FROM piece_pics WHERE job_card_id = ? AND pic1_id = 'w1'", first.body.jobCardId).length, 1);
-  assert.equal(all(db, "SELECT * FROM piece_pics WHERE job_card_id = ? AND (pic1_id IS NULL OR pic1_id = '')", first.body.jobCardId).length, 1);
+  // The piece nobody scanned gets no invented name.
+  const names = all(db, "SELECT piece_no, pic1_id FROM piece_pics WHERE job_card_id = ? ORDER BY piece_no", first.body.jobCardId);
+  assert.deepEqual(names.map((r) => [Number(r.piece_no), r.pic1_id || null]), [[1, null], [2, "w1"]]);
+});
+
+t("a sticker for a piece the card no longer has is refused, the others are saved", async (db, call) => {
+  const stickers = await three(db, call);
+  db.raw.prepare("UPDATE job_cards SET wip_qty = 2 WHERE id = ?").run(stickers[1].body.jobCardId);
+  const data = ok(await send(call, stickers.map((s, i) => (i === 1 ? { ...s, body: { ...s.body, pieceNo: 3 } } : s))));
+  assert.deepEqual(data.map((x) => x.ok), [true, false, true]);
+  assert.match(data[1].error, /isn't on this job card/);
+  assert.notEqual(status(db, stickers[1].body.jobCardId), "COMPLETED");
 });
 
 t("both pieces in one list finish the card", async (db, call) => {
@@ -90,5 +99,13 @@ test("one rule for what a sticker posts, single scan and list", () => {
   assert.deepEqual(buildScanCall(ctx("FAB_CUT")), { route: "scan-complete-dept", body: { deptCode: "FAB_CUT" } });
   assert.deepEqual(buildScanCall(ctx("UPHOLSTERY", { piece })), { route: "scan-complete-shared", body: { wipKey: "A::B::DIVAN", pieceNo: 2 } });
   assert.deepEqual(buildScanCall(ctx("FRAMING", { wholeCard: true })), { route: "scan-complete", body: { jobCardId: "jc1", completeWholeCard: true } });
-  assert.notEqual(scanKey(ctx("WEBBING", { piece })), scanKey(ctx("WEBBING", { piece: { pieceNo: 1, totalPieces: 2 } })));
+  // One scan finishes the row, so its second sticker is the same line; Packing
+  // racks every box, and an outsource worker hands back every sticker.
+  const other = { piece: { pieceNo: 1, totalPieces: 2 } };
+  const same = (dept, more = {}) => scanKey(ctx(dept, { piece, ...more })) === scanKey(ctx(dept, { ...other, ...more }));
+  assert.deepEqual([same("WEBBING"), same("FIBRE"), same("UPHOLSTERY"), same("PACKING"), same("FIBRE", { outsource: true })], [true, true, true, false, false]);
+  assert.notEqual(scanKey(ctx("WEBBING")), scanKey({ ...ctx("WEBBING"), jobCard: { id: "jc2", departmentCode: "WEBBING" } }));
+  // A finished row takes one more name per piece, so there each sticker counts.
+  const done = (more) => { const c = ctx("FIBRE", more); return { ...c, jobCard: { ...c.jobCard, status: "COMPLETED" } }; };
+  assert.notEqual(scanKey(done({ piece })), scanKey(done(other)));
 });

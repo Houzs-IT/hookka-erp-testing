@@ -69,6 +69,12 @@ export function createScanList(store: Store, workerId: string, changed: () => vo
     lines: () => lines,
     waiting: () => waiting,
     sending: () => sending,
+    /** The row is in the list. A line the server refused does not count: the
+     *  row's other sticker may be scanned again, and `add` puts it in its place. */
+    has(key: string): boolean {
+      const same = lines.find((x) => x.key === key);
+      return !!same && (!same.answer || same.answer.ok);
+    },
     add(item: BatchItem) {
       // A line saved before and finished again replaces itself.
       set({ lines: [...lines.filter((x) => x.key !== item.key), item] });

@@ -116,6 +116,31 @@ function withPeople(jc: JobCardRow, slotCount: number, piecePeople: { id: string
  * two racing scans only one sees jcJustCompleted and runs the completion
  * cascade. The other still records its PIC on the card.
  */
+/**
+ * Finished cards on which one piece has a name and another one has none. One
+ * scan finishes the whole card (owner 2026-12-26) and leaves the pieces nobody
+ * scanned blank, so the person who made the other piece can still put their name
+ * on it, as they could before that rule. A card with no name at all (finished in
+ * the office, filled from stock) or with every piece named takes no more names.
+ */
+export async function halfNamedCards(
+  db: D1Database,
+  p: { productionOrderId: string; dept: string; wipKey?: string },
+): Promise<JobCardRow[]> {
+  const named = (is: "<>" | "=") =>
+    `EXISTS (SELECT 1 FROM piece_pics pp WHERE pp.jobCardId = jc.id AND COALESCE(pp.pic1Id, '') ${is} '')`;
+  const res = await db
+    .prepare(
+      `SELECT jc.* FROM job_cards jc
+        WHERE jc.productionOrderId = ? AND jc.departmentCode = ? AND jc.status = 'COMPLETED'
+          ${p.wipKey ? "AND jc.wipKey = ?" : ""}
+          AND ${named("<>")} AND ${named("=")}`,
+    )
+    .bind(...[p.productionOrderId, p.dept, ...(p.wipKey ? [p.wipKey] : [])])
+    .all<JobCardRow>();
+  return res.results ?? [];
+}
+
 export async function rollupScannedCard(
   db: D1Database,
   jc: JobCardRow,
@@ -219,13 +244,14 @@ export const observedOn = (date: string, nowIso: string): string | null =>
  * claimPieceSlot + rollupScannedCard for whole cards nobody has worked on yet,
  * as statements for ONE transaction (lib/scan-bulk.ts, which runs the sequence
  * lock first). The first worker is PIC1 and the second, if any, PIC2 on every
- * piece. A piece taken by another scan meanwhile refuses the whole transaction
- * through `abortIf`.
+ * piece, or only on the `scanned` ones: the other pieces are done with nobody's
+ * name on them (owner 2026-12-26). A piece taken by another scan meanwhile
+ * refuses the whole transaction through `abortIf`.
  */
 export function completeWholeCardsStatements(
   db: D1Database,
   p: {
-    cards: { id: string; productionOrderId: string; pieces: number; hasSlots: boolean }[];
+    cards: { id: string; productionOrderId: string; pieces: number; hasSlots: boolean; scanned?: number[] }[];
     workers: { id: string; name: string }[];
     nowIso: string;
     today: string;
@@ -237,16 +263,33 @@ export function completeWholeCardsStatements(
   const { cards, workers: [one, two], nowIso, today } = p;
   const marks = (list: unknown[]) => list.map(() => "?").join(", ");
   const ids = cards.map((c) => c.id);
-  const old = cards.filter((c) => c.hasSlots).map((c) => c.id);
+  const old = cards.filter((c) => c.hasSlots);
   const pics = [one.id, one.name, two?.id ?? null, two?.name ?? ""];
   const at = p.byHand ? today : nowIso;
+  /** The pieces a sticker is kept for: the scanned ones, else the first. */
+  const bound = (c: (typeof cards)[number]) => c.scanned ?? [1];
   const slots = cards
     .filter((c) => !c.hasSlots)
     .flatMap((c) =>
-      Array.from({ length: c.pieces }, (_, i) => [
-        c.id, i + 1, ...pics, at, at, i === 0 && !p.byHand ? `${c.productionOrderId}::${c.id}::1` : null,
-      ]),
+      Array.from({ length: c.pieces }, (_, i) => {
+        const pieceNo = i + 1;
+        if (c.scanned && !c.scanned.includes(pieceNo)) return [c.id, pieceNo, null, "", null, "", null, null, null];
+        const key = bound(c).includes(pieceNo) && !p.byHand ? `${c.productionOrderId}::${c.id}::${pieceNo}` : null;
+        return [c.id, pieceNo, ...pics, at, at, key];
+      }),
     );
+  /** The piece rows of these cards: all of a card, or the numbers given for it. */
+  const rows = (list: typeof cards, pieceNos: (c: (typeof cards)[number]) => number[] | undefined) => {
+    const all = list.filter((c) => !pieceNos(c)).map((c) => c.id);
+    const some = list.flatMap((c) => (pieceNos(c) ? [{ id: c.id, nos: pieceNos(c)! }] : []));
+    return {
+      sql: `(${[
+        ...(all.length > 0 ? [`jobCardId IN (${marks(all)})`] : []),
+        ...some.map((c) => `(jobCardId = ? AND pieceNo IN (${marks(c.nos)}))`),
+      ].join(" OR ")})`,
+      binds: [...all, ...some.flatMap((c) => [c.id, ...c.nos])] as unknown[],
+    };
+  };
   const out: D1PreparedStatement[] = [];
   for (let i = 0; i < slots.length; i += 200) {
     const part = slots.slice(i, i + 200);
@@ -260,28 +303,34 @@ export function completeWholeCardsStatements(
     );
   }
   if (old.length > 0) {
+    const named = rows(old, (c) => c.scanned);
     out.push(
       db
         .prepare(
           `UPDATE piece_pics SET pic1Id = ?, pic1Name = ?, pic2Id = ?, pic2Name = ?, completedAt = ?, lastScanAt = ?
-            WHERE jobCardId IN (${marks(old)}) AND COALESCE(pic1Id, '') = '' AND COALESCE(pic2Id, '') = ''`,
+            WHERE ${named.sql} AND COALESCE(pic1Id, '') = '' AND COALESCE(pic2Id, '') = ''`,
         )
-        .bind(...pics, at, at, ...old),
+        .bind(...pics, at, at, ...named.binds),
     );
+    const kept = rows(old, bound);
     if (!p.byHand) out.push(
       db
         .prepare(
           `UPDATE piece_pics SET boundStickerKey =
-                  (SELECT jc.productionOrderId || '::' || jc.id || '::1' FROM job_cards jc WHERE jc.id = piece_pics.jobCardId)
-            WHERE jobCardId IN (${marks(old)}) AND pieceNo = 1`,
+                  (SELECT jc.productionOrderId || '::' || jc.id || '::' || piece_pics.pieceNo FROM job_cards jc WHERE jc.id = piece_pics.jobCardId)
+            WHERE ${kept.sql}`,
         )
-        .bind(...old),
+        .bind(...kept.binds),
     );
   }
+  // Every piece holds what was just written: our names on ours, nobody's on the rest.
+  const ours = rows(cards, (c) => c.scanned);
   out.push(
     p.abortIf(
-      `EXISTS (SELECT 1 FROM piece_pics pp WHERE pp.jobCardId IN (${marks(ids)}) AND (COALESCE(pp.pic1Id, '') <> ? OR COALESCE(pp.pic2Id, '') <> ?))`,
-      [...ids, one.id, two?.id ?? ""],
+      `EXISTS (SELECT 1 FROM piece_pics WHERE jobCardId IN (${marks(ids)}) AND (CASE WHEN ${ours.sql}
+         THEN COALESCE(pic1Id, '') <> ? OR COALESCE(pic2Id, '') <> ?
+         ELSE COALESCE(pic1Id, '') <> '' OR COALESCE(pic2Id, '') <> '' END))`,
+      [...ids, ...ours.binds, one.id, two?.id ?? ""],
     ),
     db
       .prepare(
