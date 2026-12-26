@@ -11,6 +11,7 @@ export const needsSqlite = DatabaseSync ? {} : { skip: "node:sqlite requires Nod
 export function sqliteD1(ddl, rows = {}) {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(ddl);
+  sqlite.function("now", () => new Date().toISOString());
   const insert = (table, row) => {
     const cols = Object.keys(row);
     sqlite.prepare(`INSERT INTO ${table} (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`)
