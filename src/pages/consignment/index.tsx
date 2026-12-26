@@ -932,7 +932,7 @@ export default function SalesPage() {
           {/* Pagination footer */}
           <div className="flex items-center justify-between border-t border-[#E2DDD8] pt-3 mt-3 text-sm text-[#6B7280]">
             <span>
-              {loading && totalOrdersServer === 0 ? "—" : totalOrdersServer.toLocaleString()} sales order
+              {(loading || listLoadError(ordersResp, ordersError)) && totalOrdersServer === 0 ? "—" : totalOrdersServer.toLocaleString()} sales order
               {totalOrdersServer === 1 ? "" : "s"}
             </span>
             <div className="flex items-center gap-3">

@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatDate, formatHours } from "@/lib/utils";
 import { againstCapacity, NO_CAPACITY } from "@/lib/screen-words";
+import { listLoadError } from "@/lib/list-load-error";
+import { LoadFailed } from "@/components/load-failed";
 import {
   Factory,
   TrendingUp,
@@ -491,7 +493,7 @@ export default function PlanningPage() {
   // the page-load spinner. Mirrors the Phase 4 fix on the Production
   // dept page. Server-side snapshot cache (Phase 6) also applies for
   // free since this hits the same /api/production-orders endpoint.
-  const { data: ordersResp, loading: ordersLoading, refresh: refreshOrders } = useCachedJson<{ data?: ProductionOrder[] }>("/api/production-orders?fields=minimal&include=jobCards-lite&excludeCompleted=true");
+  const { data: ordersResp, loading: ordersLoading, error: ordersError, refresh: refreshOrders } = useCachedJson<{ data?: ProductionOrder[] }>("/api/production-orders?fields=minimal&include=jobCards-lite&excludeCompleted=true");
   const { data: workersResp, loading: workersLoading, refresh: refreshWorkers } = useCachedJson<{ data?: Worker[] }>("/api/workers");
   const { data: schedResp, refresh: refreshSched } = useCachedJson<{ data?: ScheduleEntry[] }>("/api/scheduling");
   // Wei Siang 2026-05-15: Capacity Loading lists only production depts.
@@ -539,6 +541,8 @@ export default function PlanningPage() {
   // duplicating Target End).
   const schedules: ScheduleEntry[] = useMemo(() => schedResp?.data ?? [], [schedResp]);
   const loading = ordersLoading || workersLoading;
+  // Every figure here is worked out from the orders: unread is not "no capacity recorded".
+  const ordersUnread = !ordersResp?.data && !!listLoadError(ordersResp, ordersError);
   // Wei Siang 2026-05-15 Phase 1: /api/scheduling/capacity is no
   // longer consumed — Capacity Overview + Capacity Loading both
   // compute client-side from orders + workers with the new 14-day
@@ -1897,11 +1901,14 @@ export default function PlanningPage() {
       </div>
 
       {loading && <PlanningFrame tab={activeTab} />}
+      {!loading && ordersUnread && ["capacity", "loading", "tracker"].includes(activeTab) && (
+        <LoadFailed what="The production orders" onRetry={refreshOrders} />
+      )}
 
       {/* ═══════════════════════════════════════════ */}
       {/* TAB 1: CAPACITY OVERVIEW                   */}
       {/* ═══════════════════════════════════════════ */}
-      {!loading && activeTab === "capacity" && (
+      {!loading && !ordersUnread && activeTab === "capacity" && (
         <div className="space-y-6">
           {/* Scope toggle — Daily / Weekly / Monthly. Drives every
               card on the page. Daily = today only; Weekly = current
@@ -2389,7 +2396,7 @@ export default function PlanningPage() {
       {/* ═══════════════════════════════════════════ */}
       {/* TAB 6: CAPACITY LOADING                    */}
       {/* ═══════════════════════════════════════════ */}
-      {!loading && activeTab === "loading" && (
+      {!loading && !ordersUnread && activeTab === "loading" && (
         <div className="space-y-4">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <div className="flex items-center gap-2 flex-wrap">
@@ -2648,7 +2655,7 @@ export default function PlanningPage() {
       {/* ═══════════════════════════════════════════ */}
       {/* TAB: MASTER TRACKER                        */}
       {/* ═══════════════════════════════════════════ */}
-      {!loading && activeTab === "tracker" && (
+      {!loading && !ordersUnread && activeTab === "tracker" && (
         <div className="space-y-6">
           {/* Filters */}
           <Card>

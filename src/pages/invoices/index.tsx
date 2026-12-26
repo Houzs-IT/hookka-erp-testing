@@ -904,7 +904,7 @@ export default function InvoicesPage() {
                 All Invoices
                 {(filterStatus || filterCustomer || filterDateFrom || filterDateTo) && (
                   <span className="text-sm font-normal text-[#6B7280]">
-                    ({loading && totalInvoicesServer === 0 ? "—" : totalInvoicesServer.toLocaleString()} matching)
+                    ({(loading || listLoadError(invResp, invError)) && totalInvoicesServer === 0 ? "—" : totalInvoicesServer.toLocaleString()} matching)
                   </span>
                 )}
               </CardTitle>
@@ -1000,7 +1000,7 @@ export default function InvoicesPage() {
               {/* Pagination footer */}
               <div className="flex items-center justify-between border-t border-[#E2DDD8] pt-3 mt-3 text-sm text-[#6B7280]">
                 <span>
-                  {loading && totalInvoicesServer === 0 ? "—" : totalInvoicesServer.toLocaleString()} invoice
+                  {(loading || listLoadError(invResp, invError)) && totalInvoicesServer === 0 ? "—" : totalInvoicesServer.toLocaleString()} invoice
                   {totalInvoicesServer === 1 ? "" : "s"}
                   {loadedAll ? " · all loaded" : ""}
                 </span>

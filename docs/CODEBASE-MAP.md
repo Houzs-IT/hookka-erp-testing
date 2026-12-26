@@ -1383,7 +1383,7 @@ ADMIN / OFFICE per the code roles) gets it derived in `/api/auth/me/permissions`
 (`withDashboardAccess`, `src/api/lib/role-policy.ts`), and so does a role in
 `DASHBOARD_TABS_BY_ROLE` (same file; today PRODUCTION: Sales, Operations, Employees, Service).
 A listed role is tab-restricted: the endpoint returns `dashboardTabs`, the page and `/m` show only
-those tabs (others by URL render "Under maintenance"), and the feed (`dashboardReadsFor` in
+those tabs (others by URL say "You do not have access to this section"), and the feed (`dashboardReadsFor` in
 `rbac.ts`) hands it only those tabs' sections. `requireReadOrDashboardTab` (`rbac.ts`) opens
 `/api/delivery-orders/stats`, `/pending-value` and `GET /api/service-cases/approvals` for the tab.
 Route wrapped in `RequirePermission` (`src/dashboard-routes.tsx`) and the menu link mapped in

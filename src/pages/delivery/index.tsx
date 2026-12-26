@@ -4991,9 +4991,10 @@ export default function DeliveryPage() {
   );
 
   // ---------- Tab counts ----------
-  const tabCounts: Record<string, number> = {
-    planning: planningPOs.length,
-    pending_delivery: readyPOs.length,
+  const poUnread = !!poError && !rpRaw;
+  const tabCounts: Record<string, number | null> = {
+    planning: poUnread ? null : planningPOs.length,
+    pending_delivery: poUnread ? null : readyPOs.length,
     pending_dispatch: pendingDispatchCount,
     dispatched: dispatchedCount,
     delivered: uniqueDOsByStatus.delivered,
@@ -5031,7 +5032,7 @@ export default function DeliveryPage() {
   const statusTabs: StatusTabSpec[] = ALL_TABS.map((t) => ({
     key: t.key,
     label: t.label,
-    count: tabCounts[t.key] ?? 0,
+    count: tabCounts[t.key],
     valueSen: tabMoneySen[t.key] ?? null,
   }));
 

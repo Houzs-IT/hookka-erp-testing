@@ -16,6 +16,8 @@ const { ToastProvider } = await import("../src/components/ui/toast.tsx");
 const { DataGrid } = await import("../src/components/ui/data-grid.tsx");
 const { bomListEmptyText, againstCapacity } = await import("../src/lib/screen-words.ts");
 const { errorText } = await import("../src/pages/meetings/kit.ts");
+const { humanizeError, UNCLEAR_SAVE } = await import("../src/lib/humanize-error.ts");
+const { StatusTabStrip } = await import("../src/components/ui/status-tab-strip.tsx");
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
@@ -72,6 +74,29 @@ test("a figure against a capacity that was never recorded is a dash", () => {
 test("the meetings page never prints the browser's own words", () => {
   assert.equal(errorText(new TypeError("Failed to fetch")), "Network problem — please check your connection and try again.");
   assert.equal(errorText(new Error("That time is taken.")), "That time is taken.");
+});
+
+test("a save that timed out still says it may already be saved", () => {
+  // What api-client.ts throws when a save runs out of time.
+  const late = new DOMException(UNCLEAR_SAVE, "AbortError");
+  assert.equal(humanizeError(late, "Network error. Check your connection and try again."), UNCLEAR_SAVE);
+  assert.equal(errorText(late), UNCLEAR_SAVE);
+  assert.equal(humanizeError(new DOMException("signal is aborted without reason", "AbortError")), "That took too long. Please try again.");
+});
+
+test("a tab whose count could not be read shows a dash, a real zero stays 0", () => {
+  const html = renderToStaticMarkup(React.createElement(StatusTabStrip, {
+    tabs: [{ key: "a", label: "Planning", count: null }, { key: "b", label: "Delivered", count: 0 }],
+    value: "a", onChange: () => {}, moneyLabel: "Value",
+  })).replace(/<!-- -->/g, "");
+  assert.match(html, /Planning \(—\)/);
+  assert.match(html, /Delivered \(0\)/);
+});
+
+test("Planning does not call unread orders 'no capacity recorded'", () => {
+  const src = read("src/pages/planning/index.tsx");
+  assert.match(src, /!loading && ordersUnread && /);
+  for (const t of ["capacity", "loading", "tracker"]) assert.ok(src.includes(`!loading && !ordersUnread && activeTab === "${t}"`), t);
 });
 
 test("a blocked dashboard section says what to do", () => {
