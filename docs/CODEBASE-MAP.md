@@ -2768,7 +2768,7 @@ narrows the *tools* instead, in two independent places:
 
 1. Schema filter — non-super-admins are only offered `agent_overview`, `agent_control`,
    `teach_agent` (set at `src/api/routes/assistant.ts:588`, applied at
-   `src/api/routes/assistant.ts:952`).
+   `src/api/routes/assistant.ts:785`).
 2. Dispatch guard — even a hallucinated tool name is refused at the dispatcher for a
    non-super-admin (`src/api/routes/assistant.ts:915`).
 
