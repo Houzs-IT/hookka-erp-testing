@@ -235,7 +235,7 @@ test("somebody who joins a timer's running read gets the retries", () => rig(asy
 test("every timer that reads through the shared cache is a poll", () => {
   const read = (p) => readFileSync(new URL(`../src/pages/${p}`, import.meta.url), "utf8");
   const sheet = read("production/index.tsx");
-  const timers = sheet.slice(sheet.indexOf("const POLL_INTERVAL_MS = 8_000;"), sheet.indexOf("[pollOrders, ordersFetching, fullHistory]);\n\n  // Sync cached".replaceAll("\n", sheet.includes("\r\n") ? "\r\n" : "\n")));
+  const timers = sheet.slice(sheet.indexOf("const POLL_INTERVAL_MS = 8_000;"), sheet.indexOf("[pollOrders, ordersFetching]);\n\n  // Sync cached".replaceAll("\n", sheet.includes("\r\n") ? "\r\n" : "\n")));
   assert.ok(timers.length > 500);
   assert.equal(timers.match(/pollOrders\(\);/g)?.length, 2, "the 8 s tick and coming back to the window");
   assert.doesNotMatch(timers, /fetchOrders\(\)/);

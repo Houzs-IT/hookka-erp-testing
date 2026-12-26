@@ -78,9 +78,9 @@ const DEPT_COMMON: ScreenAction[] = [
     does: "Clears every page filter (search, customer, state, category, dates, overdue chip) and every column filter saved in the grid below.",
   },
   {
-    label: "Load all history",
+    label: "Show older",
     kind: "button",
-    does: "Clears the filters, then also loads older completed, transferred and cancelled orders. A large download that takes a while.",
+    does: "Clears the filters, then also shows finished, transferred and cancelled orders under the open ones, newest first, 500 at a time. Each further click adds the next 500; the button goes away when everything is loaded. To find one old order, search for it instead.",
   },
   {
     label: "Sent",
@@ -228,7 +228,7 @@ export const SCREENS: ScreenEntry[] = [
       DEPT_COMMON.find((a) => a.label === "Sofa ⚠")!,
       DEPT_COMMON.find((a) => a.label === "Clear overdue filter")!,
       DEPT_COMMON.find((a) => a.label === "Clear all")!,
-      DEPT_COMMON.find((a) => a.label === "Load all history")!,
+      DEPT_COMMON.find((a) => a.label === "Show older")!,
       { label: "Cards", kind: "toggle", does: "Shows each order as a card with one pill per department (default)." },
       { label: "Grid", kind: "toggle", does: "Shows the classic matrix: one row per order, one column per department, with sortable / filterable column headers." },
       {
