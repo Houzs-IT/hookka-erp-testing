@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { deadStockApp, deadStockDb } from "./_dead-stock-app.mjs";
 import { hasSqlite } from "./_spare-wip-db.mjs";
-import { soListQuery, soStatsFigures } from "../src/pages/m/lib/so-list-query.ts";
+import { freshPages, soListQuery, soStatsFigures, withPage } from "../src/pages/m/lib/so-list-query.ts";
 import { customerStatementRows } from "../src/pages/m/lib/invoices-mobile.ts";
 import { listFixture, renderScreen } from "./_ssr-sales.mjs";
 
@@ -60,6 +60,18 @@ test("chip counts and RM come from /stats as the desktop cards add them", () => 
   assert.equal(open.rev, 500);
   assert.equal(soStatsFigures(stats, "all", keys).rev, 500); // Confirmed Sales, not every order
   assert.equal(soStatsFigures(stats, "DRAFT", keys).rev, 10);
+});
+
+test("a later page asked for before the list was started again is dropped, so no page is left out", () => {
+  const one = freshPages("u");
+  const two = withPage({ ...one, busy: true }, one.run, 2, { rows: ["b"], total: 150 });
+  assert.deepEqual([two.rows, two.pages, two.total, two.busy], [["b"], 2, 150, false]);
+  // An edit starts the pages again while page 3 is on its way.
+  const again = freshPages("u");
+  assert.equal(withPage(again, one.run, 3, { rows: ["c"], total: 150 }), again);
+  assert.equal(withPage(again, again.run, 3, { rows: ["c"], total: 150 }), again);
+  assert.equal(withPage(two, one.run, 3, null).failed, true);
+  assert.deepEqual(withPage(two, one.run, 3, null).rows, ["b"]);
 });
 
 const it = (name, fn) => test(name, { skip: !hasSqlite && "needs node:sqlite" }, fn);

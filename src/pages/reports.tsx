@@ -243,14 +243,15 @@ function firstError(
 // Every sales order of the range, filtered by the server, 500 at a time (its page
 // ceiling). One failed page fails the whole read.
 async function fetchOrdersBetween(from: string, to: string) {
-  const all: SalesOrder[] = [];
+  // By id: an order added while the pages are read pushes a row onto the next one, and it must count once.
+  const all = new Map<string, SalesOrder>();
   for (let page = 1; ; page++) {
     const q = new URLSearchParams({ from, to, page: String(page), limit: "500" });
     const res = await cachedFetchJsonResult<{ data?: SalesOrder[]; total?: number }>(`/api/sales-orders?${q}`);
     if (!res.ok) return res;
     const rows = res.data?.data ?? [];
-    all.push(...rows);
-    if (rows.length < 500 || all.length >= (res.data?.total ?? 0)) return { ok: true as const, data: { data: all } };
+    for (const o of rows) all.set(o.id, o);
+    if (rows.length < 500 || page * 500 >= (res.data?.total ?? 0)) return { ok: true as const, data: { data: [...all.values()] } };
   }
 }
 

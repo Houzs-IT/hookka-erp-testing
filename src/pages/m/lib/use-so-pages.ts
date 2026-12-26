@@ -4,14 +4,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { cachedFetchJsonResult, subscribeInvalidation, useCachedJson } from "@/lib/cached-fetch";
 import { useKept } from "@/lib/use-so-search";
+import { freshPages, withPage, type LaterPages } from "./so-list-query";
 
 export const SO_PAGE_SIZE = 50;
 
 type Row = Record<string, unknown>;
 type Page = { success?: boolean; data?: Row[]; total?: number };
-type Extra = { url: string; rows: Row[]; pages: number; total: number; failed: boolean; busy: boolean };
 
-const fresh = (url: string): Extra => ({ url, rows: [], pages: 1, total: 0, failed: false, busy: false });
+const fresh = (url: string) => freshPages<Row>(url);
 
 /** `query` null = not in use (the screen is on the full list). */
 export function useSoPages(query: string | null) {
@@ -19,7 +19,7 @@ export function useSoPages(query: string | null) {
   const first = useCachedJson<Page>(query === null ? null : `${url}1&limit=${SO_PAGE_SIZE}`);
   const page1 = first.data && first.data.success !== false ? first.data : null;
   const shown = useKept(page1);
-  const [extra, setExtra] = useState<Extra>(() => fresh(url));
+  const [extra, setExtra] = useState<LaterPages<Row>>(() => fresh(url));
   if (extra.url !== url) setExtra(fresh(url));
   const own = extra.url === url ? extra : fresh(url);
 
@@ -45,16 +45,10 @@ export function useSoPages(query: string | null) {
 
   const load = () => {
     const next = own.pages + 1;
-    setExtra((e) => ({ ...e, busy: true, failed: false }));
+    const { run } = own;
+    setExtra((e) => (e.run === run ? { ...e, busy: true, failed: false } : e));
     void cachedFetchJsonResult<Page>(`${url}${next}&limit=${SO_PAGE_SIZE}`).then((r) => {
-      // An answer to a question no longer asked is dropped.
-      setExtra((e) =>
-        e.url !== url
-          ? e
-          : r.ok
-            ? { ...e, busy: false, pages: next, total: r.data.total ?? 0, rows: [...e.rows, ...(r.data.data ?? [])] }
-            : { ...e, busy: false, failed: true },
-      );
+      setExtra((e) => withPage(e, run, next, r.ok ? { rows: r.data.data ?? [], total: r.data.total ?? 0 } : null));
     });
   };
   return {

@@ -176,7 +176,7 @@ const app = new Hono<Env>();
 //     longer pulls every SO item row.
 //
 //   ?search ?status ?scope=open ?tab ?customerId ?from ?to ?ddFrom ?ddTo
-//   ?company ?category ?filter=late-to-customer&period=YYYY-MM
+//   ?company ?category ?statusIs ?expFrom ?expTo ?minSen ?maxSen ?sort (list only) ?filter=late-to-customer&period=YYYY-MM
 //     The Sales page's filters, done in SQL. They need ?page or ?limit; the
 //     full list ignores them, as it always has. `total` counts the filtered
 //     rows. /stats takes the same ones. Meanings: ../lib/so-list-filters.ts.

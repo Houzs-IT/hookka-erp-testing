@@ -78,6 +78,21 @@ export function soListQuery(
   return { list: list.toString(), counts: counts.toString() };
 }
 
+/** The pages under page 1. `run` changes whenever they are thrown away (another question, or an edit). */
+export type LaterPages<R> = { url: string; run: symbol; rows: R[]; pages: number; total: number; failed: boolean; busy: boolean };
+
+export const freshPages = <R>(url: string): LaterPages<R> => ({ url, run: Symbol(), rows: [], pages: 1, total: 0, failed: false, busy: false });
+
+/**
+ * `held` with the answer for page `page` added; null = it failed. An answer asked for by an earlier
+ * run is dropped: added to a list started again, it would leave out the pages before it.
+ */
+export function withPage<R>(held: LaterPages<R>, run: symbol, page: number, answer: { rows: R[]; total: number } | null): LaterPages<R> {
+  if (held.run !== run || page !== held.pages + 1) return held;
+  if (!answer) return { ...held, busy: false, failed: true };
+  return { ...held, busy: false, pages: page, total: answer.total, rows: [...held.rows, ...answer.rows] };
+}
+
 export type SoStats = {
   total?: number;
   byStatus?: Record<string, number>;
