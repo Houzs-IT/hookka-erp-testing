@@ -20,6 +20,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Hono } from "hono";
+import { isNumberRead } from "./_number-read.mjs";
 
 let DatabaseSync = null;
 try {
@@ -135,6 +136,7 @@ function makeDb() {
   }
 
   async function batch(stmts) {
+    if (isNumberRead(stmts)) return [await stmts[0].all()];
     batches++;
     sqlite.exec("BEGIN");
     try {
@@ -235,6 +237,29 @@ test("R3 a born-POSTED multi-PO create is ONE batch: receipt, stock, both counte
   assert.equal(poi(db, "poi-b").receivedQty, 40);
   assert.equal(po(db, "po-1").status, "RECEIVED");
   assert.equal(po(db, "po-2").status, "PARTIAL_RECEIVED");
+});
+
+test("a GRN number taken in the same moment: one receipt, its stock counted once, under the next number", needsSqlite, async () => {
+  const db = makeDb();
+  seedPos(db);
+  db.sqlite.exec("CREATE UNIQUE INDEX ux_grns_grn_number ON grns (grnNumber)");
+  let taken = null;
+  db.afterRead((sql) => {
+    if (!taken && /^SELECT grnNumber FROM grns WHERE .*LTRIM\(/.test(sql)) {
+      taken = `GRN-${new Date(Date.now() + 8 * 3600e3).toISOString().slice(2, 7).replace("-", "")}-001`;
+      db.sqlite.prepare("INSERT INTO grns (id, grnNumber) VALUES ('grn-other', ?)").run(taken);
+    }
+  });
+  const res = await mount(db).request("/", json("POST", createBody([["po-1", "poi-a", 10]])));
+  assert.equal(res.status, 201, await res.clone().text());
+  const grnId = (await res.json()).data.id;
+  const next = taken.replace(/1$/, "2");
+  assert.equal(db.rows("SELECT grnNumber FROM grns WHERE id = ?", grnId)[0].grnNumber, next);
+  assert.equal(rm(db, "rm-x").balanceQty, 10);
+  assert.equal(poi(db, "poi-a").receivedQty, 10);
+  const lots = db.rows("SELECT notes FROM rm_batches WHERE sourceRefId = ?", grnId);
+  assert.equal(lots.length, 1);
+  assert.match(lots[0].notes, new RegExp(next), "the stock row quotes the saved number");
 });
 
 test("R3 a failure inside the create batch leaves no receipt, no stock, no counter", needsSqlite, async () => {

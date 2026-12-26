@@ -21,6 +21,7 @@ import { emitAudit } from "../lib/audit";
 import { loadDoValueMap } from "../lib/do-value";
 import { getOrCreateQrToken, qrScanUrl } from "../lib/do-qr-token";
 import { mytYymm } from "../../lib/doc-number";
+import { nextMonthlyNumber, saveWithNumber } from "../lib/monthly-number";
 
 const app = new Hono<Env>();
 
@@ -106,19 +107,11 @@ function isMissingTable(e: unknown): boolean {
   return /relation .*packing_lists.* does not exist|no such table/i.test(msg);
 }
 
-async function genNextPackingNo(db: D1Database, orgId: string): Promise<string> {
+export async function genNextPackingNo(db: D1Database, orgId: string): Promise<string> {
   const yymm = mytYymm();
-  const prefix = `PL-${yymm}-`;
-  const res = await db
-    .prepare(
-      "SELECT packing_no FROM packing_lists WHERE org_id = ? AND packing_no LIKE ? ORDER BY packing_no DESC LIMIT 1",
-    )
-    .bind(orgId, `${prefix}%`)
-    .first<{ packingNo: string }>();
-  if (!res || !res.packingNo) return `${prefix}001`;
-  const seq = parseInt(res.packingNo.replace(prefix, ""), 10);
-  if (!Number.isFinite(seq)) return `${prefix}001`;
-  return `${prefix}${String(seq + 1).padStart(3, "0")}`;
+  return nextMonthlyNumber(db, { table: "packing_lists", column: "packing_no" }, `PL-${yymm}-`, {
+    scope: { column: "org_id", value: orgId },
+  });
 }
 
 const SELECT_COLS =
@@ -700,17 +693,17 @@ export async function createPackingListCore(
     const totalUnits = found.reduce((s, f) => s + (Number(f.totalItems) || 0), 0);
     const totalM3 = found.reduce((s, f) => s + (Number(f.totalM3) || 0), 0);
     const id = `pl-${crypto.randomUUID().slice(0, 8)}`;
-    const packingNo = await genNextPackingNo(c.var.DB, orgId);
+    const readNext = () => genNextPackingNo(c.var.DB, orgId);
     const now = new Date().toISOString();
     const remarks = (input.remarks || "").trim() || null;
 
-    await c.var.DB.prepare(
+    const { no: packingNo } = await saveWithNumber(await readNext(), readNext, (no) => c.var.DB.prepare(
       `INSERT INTO packing_lists (id, packing_no, status, do_ids, stop_count, total_units, total_m3, remarks, created_at, created_by, org_id)
        VALUES (?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
       .bind(
         id,
-        packingNo,
+        no,
         JSON.stringify(doIds),
         stopCount,
         totalUnits,
@@ -720,7 +713,7 @@ export async function createPackingListCore(
         null,
         orgId,
       )
-      .run();
+      .run());
 
     await emitAudit(c, {
       resource: "packing-lists",

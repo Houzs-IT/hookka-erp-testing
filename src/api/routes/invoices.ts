@@ -20,6 +20,7 @@ import { todayYmdMY } from "../../lib/utils";
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import { allWordsClause } from "../lib/search-words-sql";
+import { saveWithNumber } from "../lib/monthly-number";
 import type { Context } from "hono";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
 import type { Env } from "../worker";
@@ -2029,11 +2030,10 @@ app.post("/", async (c) => {
     const reclaimed = body.invoiceNo
       ? null
       : await reclaimVoidedInvoiceNo(c.var.DB, doRow, now);
-    const invoiceNo =
+    const readNextInvoiceNo = async (): Promise<string> =>
       body.invoiceNo || reclaimed?.invoiceNo || (await nextInvoiceNo(c.var.DB));
 
-    const statements: D1PreparedStatement[] = [
-      ...(reclaimed ? [reclaimed.release] : []),
+    const insertInvoice = (no: string) =>
       c.var.DB.prepare(
         // PR 5 — INSERT also captures customerAddress / attention /
         // customerPhone / customerPOId from the DO. These columns were
@@ -2047,7 +2047,7 @@ app.post("/", async (c) => {
          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).bind(
         id,
-        invoiceNo,
+        no,
         doRow.id,
         doRow.doNo,
         doRow.salesOrderId,
@@ -2074,7 +2074,8 @@ app.post("/", async (c) => {
         now,
         now,
         getOrgId(c),
-      ),
+      );
+    const statements: D1PreparedStatement[] = [
       ...items.map((item) =>
         c.var.DB.prepare(
           `INSERT INTO invoice_items (
@@ -2134,7 +2135,13 @@ app.post("/", async (c) => {
     }
 
     try {
-      await c.var.DB.batch(statements);
+      await saveWithNumber(await readNextInvoiceNo(), readNextInvoiceNo, (no) =>
+        c.var.DB.batch([
+          ...(reclaimed ? [reclaimed.release] : []),
+          insertInvoice(no),
+          ...statements,
+        ]),
+      );
     } catch (batchErr) {
       // The 0208 partial-unique index (uniq_invoice_active_delivery_order) is
       // the last line of defence against the double-invoice race: if a

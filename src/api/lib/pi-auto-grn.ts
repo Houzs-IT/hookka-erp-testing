@@ -28,6 +28,7 @@ import {
 } from "../routes/grn";
 import { todayYmdMY } from "../../lib/utils";
 import { sameUom } from "../../lib/material-variants";
+import { saveWithNumber } from "./monthly-number";
 
 export interface AutoGrnPiLine {
   id: string;
@@ -375,14 +376,14 @@ export async function autoReceivePiStock(db: D1Database, piId: string): Promise<
     const lines = await resolvePlannedRm(db, plan.lines, plan.skipped);
     if (lines.length === 0) return empty("no matched line", plan.skipped);
 
-    const grnNumber = await generateGrnNumber(db);
+    const readNextGrnNumber = () => generateGrnNumber(db);
     const receiveDate = String(pi.invoiceDate ?? "").slice(0, 10) || todayYmdMY();
     const headerPoId = poIds.length === 1 ? poIds[0] : null;
     const headerPoNo = headerPoId
       ? (await db.prepare("SELECT poNo FROM purchase_orders WHERE id = ?").bind(headerPoId).first<{ poNo: string }>())?.poNo ?? null
       : null;
     const totalAmount = Math.round(lines.reduce((s, l) => s + l.qty * l.unitPriceSen, 0));
-    const statements: D1PreparedStatement[] = [
+    const insertGrn = (no: string) =>
       db
         .prepare(
           `INSERT INTO grns (id, grnNumber, poId, poNumber, supplierId, supplierName, receiveDate,
@@ -391,7 +392,7 @@ export async function autoReceivePiStock(db: D1Database, piId: string): Promise<
         )
         .bind(
           grnId,
-          grnNumber,
+          no,
           headerPoId,
           headerPoNo,
           pi.supplierId,
@@ -401,7 +402,8 @@ export async function autoReceivePiStock(db: D1Database, piId: string): Promise<
           totalAmount,
           `Auto stock-in from purchase invoice ${pi.piNo ?? piId}`,
           pi.orgCode ?? "HOOKKA",
-        ),
+        );
+    const lineStatements = (): D1PreparedStatement[] => [
       ...lines.map((l) =>
         db
           .prepare(
@@ -413,19 +415,23 @@ export async function autoReceivePiStock(db: D1Database, piId: string): Promise<
       ),
       ...buildPiGrnLinkStatements(db, grnId, lines),
     ];
-    const stock = await buildGRNStockStatements(
-      db,
-      { id: grnId, grnNumber, receiveDate },
-      lines.map((l) => ({ acceptedQty: l.qty, materialCode: l.materialCode, materialName: l.stockName, unitPrice: l.unitPriceSen })),
-    );
-    statements.push(...stock.statements);
-    statements.push(
-      ...buildPoReceiptStatements(
+    // The stock rows quote the GRN number, so the whole batch is built per number.
+    const { no: grnNumber } = await saveWithNumber(await readNextGrnNumber(), readNextGrnNumber, async (no) => {
+      const stock = await buildGRNStockStatements(
         db,
-        lines.map((l) => ({ poId: l.poId, poItemId: l.poItemId, qty: l.poQty ?? l.qty })).filter((t) => t.qty > 0),
-      ),
-    );
-    await db.batch(statements);
+        { id: grnId, grnNumber: no, receiveDate },
+        lines.map((l) => ({ acceptedQty: l.qty, materialCode: l.materialCode, materialName: l.stockName, unitPrice: l.unitPriceSen })),
+      );
+      return db.batch([
+        insertGrn(no),
+        ...lineStatements(),
+        ...stock.statements,
+        ...buildPoReceiptStatements(
+          db,
+          lines.map((l) => ({ poId: l.poId, poItemId: l.poItemId, qty: l.poQty ?? l.qty })).filter((t) => t.qty > 0),
+        ),
+      ]);
+    });
     return { grnId, grnNumber, received: lines, skipped: plan.skipped };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);

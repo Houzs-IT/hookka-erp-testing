@@ -11,6 +11,7 @@
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { idempotent } from "../lib/idempotency";
+import { saveWithNumber } from "../lib/monthly-number";
 import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
 import { emitAudit } from "../lib/audit";
@@ -458,7 +459,8 @@ app.post("/", idempotent(), async (c) => {
     const totalAmount = parsedItems.reduce((sum, item) => sum + item.totalSen, 0);
 
     const id = genId();
-    const noteNumber = await nextCNNo(c.var.DB);
+    const readNextNoteNumber = () => nextCNNo(c.var.DB);
+    const noteNumber = await readNextNoteNumber();
     // The note's own date (owner 2026-11-17): blank = today.
     const latestInvDate = [...allocInvoices.values()]
       .map((v) => String(v.invoiceDate ?? v.invoice_date ?? "").slice(0, 10))
@@ -496,7 +498,7 @@ app.post("/", idempotent(), async (c) => {
     }
     if (parts.length > 1) await ensureCnAllocations(c.var.DB);
 
-    const statements: D1PreparedStatement[] = [
+    const insertNote = (no: string) =>
       c.var.DB.prepare(
         // PR 5 — INSERT carries customerState / customerAddress /
         // attention / customerPhone snapshotted from the invoice.
@@ -506,7 +508,7 @@ app.post("/", idempotent(), async (c) => {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).bind(
         id,
-        noteNumber,
+        no,
         invoice.id,
         cnInvoiceLabel(parts),
         invoice.customerId,
@@ -523,8 +525,8 @@ app.post("/", idempotent(), async (c) => {
         approvedBy,
         JSON.stringify(parsedItems),
         deliveryReturnId || null,
-      ),
-    ];
+      );
+    const statements: D1PreparedStatement[] = [];
     if (parts.length > 1) statements.push(...cnAllocationStatements(c.var.DB, id, parts, getOrgId(c), now));
     // The return points back at its note, so its page shows "Credit note".
     if (deliveryReturnId) {
@@ -591,7 +593,11 @@ app.post("/", idempotent(), async (c) => {
       }
     }
 
-    await c.var.DB.batch(statements);
+    const save = (no: string) => c.var.DB.batch([insertNote(no), ...statements]);
+    // A note born issued has its number in the ledger lines above, so only a
+    // draft can move on to the next number.
+    if (isIssuedStatus(requestedStatus)) await save(noteNumber);
+    else await saveWithNumber(noteNumber, readNextNoteNumber, save);
 
     const created = await c.var.DB.prepare(
       "SELECT * FROM credit_notes WHERE id = ?",

@@ -34,6 +34,7 @@ import {
 } from "../../lib/po-inactive-material";
 import { pickSupplierDateSlot, readSupplierDates } from "../../lib/po-supplier-dates";
 import { summarizePoGrns, type GrnHeaderLite, type GrnLineLink } from "../../lib/po-grn-refs";
+import { nextMonthlyNumber } from "../lib/monthly-number";
 
 const app = new Hono<Env>();
 
@@ -270,17 +271,9 @@ function genItemId(): string {
 
 // Compute the next-suffix poNo for the current YYMM prefix. Pure scan-and-
 // increment — concurrency safety lives in the retry wrapper below.
-async function nextPoNoCandidate(db: D1Database): Promise<string> {
+export async function nextPoNoCandidate(db: D1Database): Promise<string> {
   const yymm = mytYymm();
-  const prefix = `PO-${yymm}-`;
-  const res = await db
-    .prepare(
-      "SELECT poNo FROM purchase_orders WHERE poNo LIKE ? ORDER BY poNo DESC LIMIT 1",
-    )
-    .bind(`${prefix}%`)
-    .first<{ poNo: string }>();
-  const seq = res?.poNo ? Number(res.poNo.split("-").pop()) + 1 : 1;
-  return `${prefix}${String(seq).padStart(3, "0")}`;
+  return nextMonthlyNumber(db, { table: "purchase_orders", column: "poNo" }, `PO-${yymm}-`);
 }
 
 // 5.3 — concurrency-safe poNo generator. Two simultaneous POSTs in the

@@ -40,6 +40,7 @@ import {
 import { PO_ITEMS_ORDER, ensurePoItemLineNo } from "./purchase-orders";
 import { todayYmdMY } from "../../lib/utils";
 import { mytYymm } from "../../lib/doc-number";
+import { nextMonthlyNumber, saveWithNumber } from "../lib/monthly-number";
 
 const app = new Hono<Env>();
 
@@ -492,15 +493,7 @@ function genBatchId(grnId: string, lineIdx: number): string {
 // "GRN-YYMM-NNN" format.
 export async function generateGrnNumber(db: D1Database): Promise<string> {
   const yymm = mytYymm();
-  const prefix = `GRN-${yymm}-`;
-  const res = await db
-    .prepare(
-      "SELECT grnNumber FROM grns WHERE grnNumber LIKE ? ORDER BY grnNumber DESC LIMIT 1",
-    )
-    .bind(`${prefix}%`)
-    .first<{ grnNumber: string }>();
-  const seq = res?.grnNumber ? Number(res.grnNumber.split("-").pop()) + 1 : 1;
-  return `${prefix}${String(seq).padStart(3, "0")}`;
+  return nextMonthlyNumber(db, { table: "grns", column: "grnNumber" }, `GRN-${yymm}-`);
 }
 
 async function fetchGRN(db: D1Database, id: string) {
@@ -1558,7 +1551,8 @@ app.post("/", idempotent(), async (c) => {
     }
 
     const grnId = genGrnId();
-    const grnNumber = await generateGrnNumber(c.var.DB);
+    const readNextGrnNumber = () => generateGrnNumber(c.var.DB);
+    let grnNumber = await readNextGrnNumber();
     const receiveDate =
       body.receiveDate || todayYmdMY();
     const finalQcStatus = (qcStatus as string) || "PENDING";
@@ -1852,7 +1846,7 @@ app.post("/", idempotent(), async (c) => {
     }
     if (!purchaseOrgCode) purchaseOrgCode = "HOOKKA";
 
-    const statements: D1PreparedStatement[] = [
+    const insertGrn = (no: string) =>
       c.var.DB.prepare(
         `INSERT INTO grns (id, grnNumber, poId, poNumber, supplierId,
            supplierName, receiveDate, receivedBy, totalAmount, qcStatus,
@@ -1866,7 +1860,7 @@ app.post("/", idempotent(), async (c) => {
                  ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).bind(
         grnId,
-        grnNumber,
+        no,
         grnPoId,
         grnPoNumber,
         grnSupplierId,
@@ -1895,8 +1889,9 @@ app.post("/", idempotent(), async (c) => {
         body.landed_cost_sen ?? 0,
         body.supplier_do_no ?? null,
         purchaseOrgCode,
-      ),
-      ...grnItems.map((item) =>
+      );
+    const insertItems = () =>
+      grnItems.map((item) =>
         c.var.DB.prepare(
           `INSERT INTO grn_items (grnId, poItemIndex, po_id, po_item_id, materialCode, materialName,
              orderedQty, receivedQty, acceptedQty, rejectedQty,
@@ -1916,8 +1911,7 @@ app.post("/", idempotent(), async (c) => {
           item.rejectionReason,
           item.unitPrice,
         ),
-      ),
-    ];
+      );
 
     // ── Post to stock on a born-POSTED (arrived) GRN ─────────────────────────
     // Local / arrived goods are committed in the SAME batch as the receipt
@@ -1930,24 +1924,29 @@ app.post("/", idempotent(), async (c) => {
     let postSummary:
       | { batchesCreated: number; ledgerEntries: number; unresolvedLines: unknown[] }
       | undefined;
-    if (initialStatus === "POSTED") {
-      const stock = await buildGRNStockStatements(
-        c.var.DB,
-        { id: grnId, grnNumber, receiveDate },
-        grnItems,
-      );
-      statements.push(...stock.statements);
-      postSummary = {
-        batchesCreated: stock.batchesCreated,
-        ledgerEntries: stock.ledgerEntries,
-        unresolvedLines: stock.unresolvedLines,
-      };
-      const targets = await resolveGrnLineTargets(c.var.DB, grnId, grnPoId, grnItems);
-      statements.push(...buildPoReceiptStatements(c.var.DB, targets));
-    }
+    // The stock rows quote the GRN number, so the whole batch is built per number.
+    const saveReceipt = async (no: string) => {
+      const statements: D1PreparedStatement[] = [insertGrn(no), ...insertItems()];
+      if (initialStatus === "POSTED") {
+        const stock = await buildGRNStockStatements(
+          c.var.DB,
+          { id: grnId, grnNumber: no, receiveDate },
+          grnItems,
+        );
+        statements.push(...stock.statements);
+        postSummary = {
+          batchesCreated: stock.batchesCreated,
+          ledgerEntries: stock.ledgerEntries,
+          unresolvedLines: stock.unresolvedLines,
+        };
+        const targets = await resolveGrnLineTargets(c.var.DB, grnId, grnPoId, grnItems);
+        statements.push(...buildPoReceiptStatements(c.var.DB, targets));
+      }
+      return c.var.DB.batch(statements);
+    };
 
     try {
-      await c.var.DB.batch(statements);
+      ({ no: grnNumber } = await saveWithNumber(grnNumber, readNextGrnNumber, saveReceipt));
     } catch (e) {
       if (isPoOverReceiptRace(e)) {
         return c.json({ success: false, error: PO_OVER_RECEIPT_RACE_ERROR }, 409);

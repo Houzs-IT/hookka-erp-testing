@@ -11,6 +11,7 @@
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { idempotent } from "../lib/idempotency";
+import { saveWithNumber } from "../lib/monthly-number";
 import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
 import { emitAudit } from "../lib/audit";
@@ -225,10 +226,10 @@ app.post("/", idempotent(), async (c) => {
     const totalAmount = parsedItems.reduce((sum, item) => sum + item.totalSen, 0);
 
     const id = genId();
-    const noteNumber = await nextDNNo(c.var.DB);
+    const readNext = () => nextDNNo(c.var.DB);
     const date = todayYmdMY();
 
-    await c.var.DB.prepare(
+    await saveWithNumber(await readNext(), readNext, (no) => c.var.DB.prepare(
       // PR 5 — INSERT carries customerState / customerAddress /
       // attention / customerPhone snapshotted from the invoice.
       `INSERT INTO debit_notes (id, noteNumber, invoiceId, invoiceNumber, customerId,
@@ -238,7 +239,7 @@ app.post("/", idempotent(), async (c) => {
     )
       .bind(
         id,
-        noteNumber,
+        no,
         invoice.id,
         invoice.invoiceNo,
         invoice.customerId,
@@ -255,7 +256,7 @@ app.post("/", idempotent(), async (c) => {
         null,
         JSON.stringify(parsedItems),
       )
-      .run();
+      .run());
 
     const created = await c.var.DB.prepare(
       "SELECT * FROM debit_notes WHERE id = ?",
