@@ -1144,7 +1144,7 @@ const dict: Dict = {
     en: 'Please tell IT',
   },
   'common.error': {
-    en: 'Something went wrong',
+    en: 'That did not work. Please try again.',
   },
 
   // ---- Announcements (office → worker) ----
@@ -1234,14 +1234,8 @@ const dict: Dict = {
   'tasks.scanFinished': {
     en: 'Scan finished item',
   },
-  'tasks.loadError': {
-    en: 'Could not load your tasks.',
-  },
   'tasks.notAvailable': {
     en: 'My task is only for outsourced workers.',
-  },
-  'tasks.retry': {
-    en: 'Try again',
   },
   // ---- A page whose information did not come ----
   'load.missing': {
@@ -1283,7 +1277,7 @@ export function workerError(t: (id: string) => string, message: string | null | 
   if (!m) return fallback ?? t('common.error');
   const known = SERVER_WORDS[m.toLowerCase().replace(/[.!]$/, '')];
   if (known) return t(known);
-  if (/^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$|^HTTP \d{3}$/.test(m)) return `${fallback ?? t('common.error')}. ${t('err.tellIt')} (${m.replace(/^HTTP /, '')})`;
+  if (/^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$|^HTTP \d{3}$/.test(m)) return `${(fallback ?? t('common.error')).replace(/[.。။]$/, '')}. ${t('err.tellIt')} (${m.replace(/^HTTP /, '')})`;
   return m;
 }
 

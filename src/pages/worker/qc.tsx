@@ -34,6 +34,9 @@ import { ArrowLeft, Camera, CheckCircle2, ShieldCheck } from "lucide-react";
 import { useT, workerError } from "@/lib/worker-i18n";
 import { compressImage } from "@/lib/image-compress";
 import { workerFetch } from "@/layouts/WorkerLayout";
+import { WorkerNotLoaded, WorkerSlowLoad } from "@/components/worker/slow-load";
+import { LostAnswer, notSavedLine, whyLost } from "./lost";
+import type { Lost } from "./scan-types";
 
 type QcItem = {
   id: string;
@@ -79,20 +82,20 @@ export default function WorkerQcPage() {
   // rendering a failed fetch as "no production today" — the phone does not
   // repeat that.
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [lost, setLost] = useState<Lost | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
+    setLost(null);
     try {
       const res = await workerFetch("/api/worker/qc-today");
+      if (res.status >= 500) throw new LostAnswer(res.status);
       const json = (await res.json()) as { success?: boolean; error?: string; data?: QcToday };
-      if (!res.ok || !json.success || !json.data) {
-        throw new Error(workerError(t, json.error));
-      }
-      setData(json.data);
+      if (!res.ok || !json.success || !json.data) setLoadError(workerError(t, json.error));
+      else setData(json.data);
     } catch (err) {
-      // An answer that is not readable is not something to read out to a worker.
-      setLoadError(err instanceof Error && err.name !== "SyntaxError" ? err.message : t("common.error"));
+      setLost(whyLost(err));
     } finally {
       setLoading(false);
     }
@@ -106,7 +109,7 @@ export default function WorkerQcPage() {
   return (
     <div className="p-4 space-y-4">
       <div className="flex items-center gap-3">
-        <Link to="/worker" className="text-[#6B5C32]" aria-label="Back">
+        <Link to="/worker" className="text-[#6B5C32]" aria-label={t("common.back")}>
           <ArrowLeft className="h-5 w-5" />
         </Link>
         <h1 className="text-lg font-bold text-[#1F1D1B] flex items-center gap-2">
@@ -115,7 +118,8 @@ export default function WorkerQcPage() {
         </h1>
       </div>
 
-      {loading && <p className="text-sm text-[#8A8680]">…</p>}
+      <WorkerSlowLoad loading={loading} onRetry={load} t={t} />
+      {lost && <WorkerNotLoaded lost={lost} onRetry={load} t={t} />}
 
       {loadError && (
         <p className="rounded-lg bg-[#FBE9E7] px-3 py-2 text-sm font-medium text-[#9A3A2D]">
@@ -123,7 +127,7 @@ export default function WorkerQcPage() {
         </p>
       )}
 
-      {!loading && !loadError && data && (
+      {!loading && !loadError && !lost && data && (
         <>
           <p className="text-xs text-[#8A8680]">
             {t("qc.todayFor")} <span className="font-semibold text-[#1F1D1B]">{data.deptCode || "—"}</span>
@@ -224,11 +228,11 @@ function InspectionCard({
         }),
       });
       const json = (await res.json()) as { success?: boolean; error?: string };
-      if (!res.ok || !json.success) throw new Error(workerError(t, json.error));
+      if (!res.ok || !json.success) return setError(workerError(t, json.error));
       setSent(true);
       onDone();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "unknown error");
+      setError(notSavedLine(t, err));
     } finally {
       setSubmitting(false);
     }

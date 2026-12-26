@@ -6,10 +6,10 @@
 // from the bottom of the Pay page (owner 2026-10-05) so it has its own tab
 // right after Home.
 // ============================================================
-import { WorkerSlowLoad } from "@/components/worker/slow-load";
-import { useEffect, useState } from "react";
+import { WorkerNotLoaded, WorkerSlowLoad } from "@/components/worker/slow-load";
+import { useState } from "react";
 import { useT } from "@/lib/worker-i18n";
-import { workerFetch } from "@/layouts/WorkerLayout";
+import { useWorkerAnswer } from "./use-worker-answer";
 import { asMonthHistory, fmtHours, isStillIn, type MonthHistory } from "./hours-model";
 
 // ---------- helpers ----------
@@ -47,42 +47,12 @@ export default function WorkerHistoryPage() {
   const t = useT();
   const [months] = useState(last12Months);
   const [period, setPeriod] = useState(months[0]);
-  const [hist, setHist] = useState<MonthHistory | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [retryKey, setRetryKey] = useState(0);
-  const [error, setError] = useState(false);
-
-  /* eslint-disable react-hooks/set-state-in-effect -- loading/error flags reset synchronously when the month changes; setHist lands inside the async callback (same pattern as team.tsx) */
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setError(false);
-    (async () => {
-      try {
-        const [yy, mm] = period.split("-").map(Number);
-        const last = new Date(yy, mm, 0).getDate();
-        const res = await workerFetch(
-          `/api/worker/history?from=${period}-01&to=${period}-${String(last).padStart(2, "0")}`,
-        );
-        const j = asMonthHistory(await res.json());
-        if (!cancelled) {
-          setHist(j);
-          setError(!j);
-        }
-      } catch {
-        if (!cancelled) {
-          setHist(null);
-          setError(true);
-        }
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [period, retryKey]);
-  /* eslint-enable react-hooks/set-state-in-effect */
+  const [yy, mm] = period.split("-").map(Number);
+  const last = String(new Date(yy, mm, 0).getDate()).padStart(2, "0");
+  const { data: hist, loading, lost, again } = useWorkerAnswer(
+    `/api/worker/history?from=${period}-01&to=${period}-${last}`,
+    asMonthHistory,
+  );
 
   return (
     <div className="space-y-4 pt-2">
@@ -104,10 +74,10 @@ export default function WorkerHistoryPage() {
       </div>
 
       {loading ? (
-        <WorkerSlowLoad loading onRetry={() => setRetryKey((k) => k + 1)} t={t} />
-      ) : error ? (
-        <div className="pt-8 text-center text-[#9A3A2D]">{t("common.error")}</div>
-      ) : hist && hist.daily.length > 0 ? (
+        <WorkerSlowLoad loading onRetry={again} t={t} />
+      ) : !hist ? (
+        <WorkerNotLoaded lost={lost} onRetry={again} t={t} />
+      ) : hist.daily.length > 0 ? (
         <DailyAttendanceCard hist={hist} t={t} />
       ) : (
         <div className="bg-white rounded-xl p-6 text-center text-sm text-[#8A8680] border border-[#D8D2CC]">

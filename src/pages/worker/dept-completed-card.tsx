@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { workerFetch } from "@/layouts/WorkerLayout";
+import { useWorkerAnswer } from "./use-worker-answer";
 import { useT } from "@/lib/worker-i18n";
 
 type Dept = { code: string; name: string; bedframeUnits: number; sofaSets: number; usualBedframe: number; usualSofa: number };
@@ -31,11 +32,13 @@ const monthLabel = (ym: string) =>
 const dayLabel = (d: string) =>
   new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 
-async function load(month?: string): Promise<DeptCompletedData | null> {
+const readDepts = (answer: unknown): DeptCompletedData | null => {
+  const j = answer as { success?: boolean; data?: DeptCompletedData } | null;
+  return j?.success && Array.isArray(j.data?.depts) && Array.isArray(j.data.days) ? j.data : null;
+};
+async function load(month: string): Promise<DeptCompletedData | null> {
   try {
-    const res = await workerFetch(`/api/worker/dept-completed${month ? `?month=${month}` : ""}`);
-    const j = (await res.json()) as { success?: boolean; data?: DeptCompletedData };
-    return j.success && j.data ? j.data : null;
+    return readDepts(await (await workerFetch(`/api/worker/dept-completed?month=${month}`)).json());
   } catch {
     return null;
   }
@@ -55,13 +58,8 @@ function Figure({ label, n, usual }: { label: string; n: number; usual: number }
 
 export function DeptCompletedCard() {
   const t = useT();
-  const [data, setData] = useState<DeptCompletedData | null>(null);
+  const { data } = useWorkerAnswer("/api/worker/dept-completed", readDepts);
   const [open, setOpen] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    void load().then((d) => { if (alive) setData(d); });
-    return () => { alive = false; };
-  }, []);
   // An extra on the Scan screen: nothing to show (or an error) → no card.
   if (!data || data.depts.length === 0) return null;
   const single = data.depts.length === 1;
