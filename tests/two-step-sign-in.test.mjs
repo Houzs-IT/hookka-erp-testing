@@ -210,6 +210,11 @@ test("Connect sends a person with a temporary password to choose their own first
   assert.equal((await ask()).status, 200);
 });
 
+test("the mark is read under a name the database keeps", async () => {
+  const { readFileSync } = await import("node:fs");
+  assert.match(readFileSync("src/api/lib/auth-middleware.ts", "utf8"), /->> 'must_change_password'\) AS must_change\b/);
+});
+
 test("a temporary password opens only the account's own pages", async () => {
   const row = (mustChange) => ({ userId: "u-zz", expiresAt: "2999-01-01T00:00:00.000Z", role: "SALES", isActive: 1, orgId: "org-test", mustChange });
   const ask = async (path, mustChange) => {

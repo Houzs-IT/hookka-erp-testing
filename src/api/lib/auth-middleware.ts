@@ -479,7 +479,7 @@ export const authMiddleware: MiddlewareHandler<Env> = async (c, next) => {
       row = await c.var.DB.prepare(
         `SELECT s.userId AS userId, s.expiresAt AS expiresAt,
                 u.role AS role, u.isActive AS isActive, u.orgId AS orgId,
-                (to_jsonb(u) ->> 'must_change_password') AS mustChange
+                (to_jsonb(u) ->> 'must_change_password') AS must_change
            FROM user_sessions s
            JOIN users u ON u.id = s.userId
           WHERE s.token IN (?, ?)
