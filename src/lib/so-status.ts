@@ -97,6 +97,24 @@ export const CONFIRMED_STATUSES: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Does an INVOICED order still count as open? The owner has not decided yet, so
+ * this is what the Sales list shows today: Invoiced is shown. Flip this one
+ * line when he rules.
+ */
+export const INVOICED_COUNTS_AS_OPEN: boolean = true;
+
+/**
+ * The statuses `scope=open` leaves out (GET /api/sales-orders). Open = every
+ * order that is not delivered, closed or cancelled.
+ */
+export const NOT_OPEN_STATUSES: ReadonlySet<string> = new Set([
+  "DELIVERED",
+  "CLOSED",
+  "CANCELLED",
+  ...(INVOICED_COUNTS_AS_OPEN ? [] : ["INVOICED"]),
+]);
+
+/**
  * Test helpers — predicate form of the sets above. Use these in code
  * instead of `OUTSTANDING_STATUSES.has(s)` so the call site reads
  * naturally and the import stays narrow.

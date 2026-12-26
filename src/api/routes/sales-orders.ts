@@ -16,12 +16,14 @@ import {
   DEAD_STOCK_RACE_ERROR, ensureDeadStockTable, isDeadStockRace, loadDeadStockDays, loadDeadStockOrderIds, NOT_DEAD_STOCK_SQL,
 } from "../lib/dead-stock-marks";
 import { selfApplyForRead } from "../lib/self-apply";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission, requireReadOrDashboardTab } from "../lib/rbac";
 import { textCapError, SO_HEADER_CAPS, SO_ITEM_CAPS } from "../lib/text-caps";
 import { customerScopeSql, isCustomerScoped, denyForeignCustomerWrite } from "../lib/customer-scope";
 import { lateToCustomerOrders } from "../lib/kpi-metrics";
+import { soListFilter } from "../lib/so-list-filters";
+import { deliveredQtyBySo, loadSoProgress } from "../lib/so-list-progress";
 import { assertCustomerBillable } from "../lib/customer-stage";
 import { emitAudit, buildAuditStatement } from "../lib/audit";
 import { actorName } from "../lib/actor-name";
@@ -116,6 +118,7 @@ import {
   serializeCustomSpecials,
   rowToSO,
   rowToSOList,
+  SO_LIST_COLUMNS,
   soListToDeliveryRefs,
   soListToOrdersDue,
   ORDERS_DUE_DEFAULT_TOP,
@@ -171,6 +174,18 @@ const app = new Hono<Env>();
 //     Uses SQL LIMIT/OFFSET on sales_orders, then scopes
 //     sales_order_items to only the page's SO IDs — so a 50-row page no
 //     longer pulls every SO item row.
+//
+//   ?search ?status ?scope=open ?tab ?customerId ?from ?to ?ddFrom ?ddTo
+//   ?company ?category ?filter=late-to-customer&period=YYYY-MM
+//     The Sales page's filters, done in SQL. They need ?page or ?limit; the
+//     full list ignores them, as it always has. `total` counts the filtered
+//     rows. /stats takes the same ones. Meanings: ../lib/so-list-filters.ts.
+//     scope=open = every order that is not delivered, closed or cancelled
+//     (NOT_OPEN_STATUSES in src/lib/so-status.ts; whether INVOICED counts as
+//     open is the one constant INVOICED_COUNTS_AS_OPEN there).
+//
+//   ?include=progress
+//     With ?page/?limit: each row also gets `progress` (../lib/so-list-progress.ts).
 //
 //   ?includeArchive=true
 //     Phase-5 historical-report hook. When set, UNION ALL hot + archive
@@ -709,17 +724,8 @@ app.get("/", async (c) => {
   const limit = Math.min(500, Math.max(1, rawLimit));
   const offset = (page - 1) * limit;
 
-  // Optional server-side search — used by the global Ctrl+K palette (?search=).
-  // Index-backed (pg_trgm GIN, migration 0150) ILIKE '%term%' over the columns
-  // operators actually type: Company SO / Customer SO / Customer PO / customer
-  // name / reference. Partial match, so "8585" finds "POO-008585". Fires ONLY
-  // when `search` is present — the Sales LIST page's own search uses the
-  // non-paginated branch above and is completely untouched.
-  const searchTerm = (c.req.query("search") || c.req.query("q") || "").trim();
-  const searchClause = searchTerm
-    ? ` AND (company_so_id ILIKE ? OR customer_so_id ILIKE ? OR customer_po_id ILIKE ? OR customer_name ILIKE ? OR COALESCE(reference,'') ILIKE ?)`
-    : "";
-  const searchBinds = searchTerm ? Array(5).fill(`%${searchTerm}%`) : [];
+  const filter = await soListFilter((k) => c.req.query(k), itemsSourceSql, (period) => lateOrderIds(c, period));
+  if (!filter.ok) return c.json({ success: false, error: filter.error }, 400);
 
   // Narrow the PAGE and the COUNT with the same predicate. The response filter
   // downstream would have removed the foreign rows anyway, but it cannot fix
@@ -728,17 +734,26 @@ app.get("/", async (c) => {
   const listScope = await customerScopeSql(c, "customer_id");
   const scopeClause = listScope.clause ? ` AND ${listScope.clause}` : "";
 
-  const [countRes, pageRes] = await Promise.all([
-    db
-      .prepare(`SELECT COUNT(*) AS n FROM ${soSourceSql} ${orgWhere}${searchClause}${scopeClause}`)
-      .bind(...orgParams, ...searchBinds, ...listScope.binds)
-      .first<{ n: number }>(),
+  const readPage = (columns: string) =>
     db
       .prepare(
-        `SELECT * FROM ${soSourceSql} ${orgWhere}${searchClause}${scopeClause} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+        `SELECT ${columns} FROM ${soSourceSql} ${orgWhere}${filter.clause}${scopeClause} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
       )
-      .bind(...orgParams, ...searchBinds, ...listScope.binds, limit, offset)
-      .all<SalesOrderRow>(),
+      .bind(...orgParams, ...filter.binds, ...listScope.binds, limit, offset)
+      .all<SalesOrderRow>();
+  const [countRes, pageRes] = await Promise.all([
+    db
+      .prepare(`SELECT COUNT(*) AS n FROM ${soSourceSql} ${orgWhere}${filter.clause}${scopeClause}`)
+      .bind(...orgParams, ...filter.binds, ...listScope.binds)
+      .first<{ n: number }>(),
+    // Named columns leave the scanned PO picture in the database. Some of them
+    // are added at run time, so a database still missing one reads them all.
+    includeArchive
+      ? readPage("*")
+      : readPage(SO_LIST_COLUMNS).catch((err: unknown) => {
+          if (!/column .*does not exist/i.test(String(err))) throw err;
+          return readPage("*");
+        }),
   ]);
   const total = countRes?.n ?? 0;
   const soRows = pageRes.results ?? [];
@@ -762,8 +777,18 @@ app.get("/", async (c) => {
     else itemsBySO.set(it.salesOrderId, [it]);
   }
   const data = soRows.map((s) => rowToSOList(s, itemsBySO.get(s.id) ?? []));
+  if ((c.req.query("include") ?? "").split(",").includes("progress")) {
+    const progress = await loadSoProgress(db, getOrgId(c), data);
+    return c.json({ success: true, data: data.map((d) => ({ ...d, progress: progress.get(d.id) })), page, limit, total });
+  }
   return c.json({ success: true, data, page, limit, total });
 });
+
+/** The ids behind the "late to customer" KPI, as /late-to-customer lists them for this person. */
+async function lateOrderIds(c: Context<Env>, period: string): Promise<string[]> {
+  const rows = await lateToCustomerOrders(c, period, await customerScopeSql(c, "so.customerId"));
+  return rows.map((r) => r.id);
+}
 
 // ---------------------------------------------------------------------------
 // POST /api/sales-orders/backfill-hub-by-state?execute=1
@@ -1072,6 +1097,9 @@ app.get("/stats", async (c) => {
   // applied after, or the tab badges would still count other people's orders.
   const scope = await customerScopeSql(c, "customerId");
   const scopedWhere = [extraWhere, scope.clause].filter(Boolean).join(" AND ");
+  // The list's own filters, so the cards count the rows the filtered list has.
+  const filter = await soListFilter((k) => c.req.query(k), "sales_order_items", (period) => lateOrderIds(c, period));
+  if (!filter.ok) return c.json({ success: false, error: filter.error }, 400);
 
   const compute = async () => {
     const { whereSql: orgWhere, params: orgParams } = withOrgScope(
@@ -1085,10 +1113,10 @@ app.get("/stats", async (c) => {
                 COUNT(*)                      AS "n",
                 COALESCE(SUM(totalSen), 0)    AS "revenueSen"
            FROM sales_orders
-           ${orgWhere}
+           ${orgWhere}${filter.clause}
            GROUP BY status`,
       )
-      .bind(...orgParams, ...scope.binds)
+      .bind(...orgParams, ...scope.binds, ...filter.binds)
       .all<{ status: string; n: number; revenueSen: number }>();
     const byStatus: Record<string, number> = {};
     const revenueByStatus: Record<string, number> = {};
@@ -1106,8 +1134,11 @@ app.get("/stats", async (c) => {
     }
     // Service Orders are 0-amount by design, so the DO-value resolver
     // would always return 0 anyway — skip the extra reads in that mode.
-    const deliveredItemsSen =
-      serviceOrderFilter === "true"
+    // It values the WHOLE book, so under a filter it is not known: null, not a
+    // figure for other orders.
+    const deliveredItemsSen = filter.active
+      ? null
+      : serviceOrderFilter === "true"
         ? 0
         : await loadDeliveredItemsValueSen(c.var.DB, orgId);
     return {
@@ -1117,7 +1148,7 @@ app.get("/stats", async (c) => {
       totalRevenueSen,
       csRevenueSen,
       deliveredItemsSen,
-      outstandingItemsSen: Math.max(0, csRevenueSen - deliveredItemsSen),
+      outstandingItemsSen: deliveredItemsSen === null ? null : Math.max(0, csRevenueSen - deliveredItemsSen),
     };
   };
 
@@ -1129,7 +1160,8 @@ app.get("/stats", async (c) => {
   // written into it nor read from it — one salesperson's totals would become
   // everybody's. Compute fresh; there are few enough scoped users for that to
   // be the cheap option.
-  if (serviceOrderFilter !== "false" || scope.clause) {
+  // A filtered answer stays out of it for the same reason.
+  if (serviceOrderFilter !== "false" || scope.clause || filter.active) {
     return c.json({ success: true, ...(await compute()) });
   }
 
@@ -1175,28 +1207,7 @@ app.get("/stats", async (c) => {
 app.get("/delivery-progress", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "read");
   if (denied) return denied;
-  const orgId = getOrgId(c);
-  const res = await c.var.DB
-    .prepare(
-      `SELECT di.sales_order_no AS "so", COALESCE(SUM(di.quantity), 0) AS "qty"
-         FROM delivery_order_items di
-        WHERE di.orgId = ?
-          AND di.sales_order_no IS NOT NULL
-          AND di.sales_order_no <> ''
-          AND EXISTS (
-                SELECT 1 FROM delivery_orders d
-                 WHERE d.id = di.deliveryOrderId
-                   AND d.orgId = ?
-                   AND d.status IN ('DELIVERED', 'INVOICED')
-              )
-        GROUP BY di.sales_order_no`,
-    )
-    .bind(orgId, orgId)
-    .all<{ so: string; qty: number }>();
-  const delivered: Record<string, number> = {};
-  for (const r of res.results ?? []) {
-    if (r.so) delivered[r.so] = Number(r.qty) || 0;
-  }
+  const delivered = await deliveredQtyBySo(c.var.DB, getOrgId(c), null);
   return c.json({ success: true, delivered });
 });
 
