@@ -65,7 +65,8 @@ export async function consumeRmForScannedJc(
 }
 import { resolveWorkerToken } from "./worker-auth";
 import { requirePermission, requireAnyRead } from "../lib/rbac";
-import { type SequenceCard } from "../lib/sequence-lock";
+import { type SequenceBlocker, type SequenceCard } from "../lib/sequence-lock";
+import { nameBlockers } from "../lib/blocker-parts";
 import { foamPairCardsToComplete, readScanRules } from "../lib/scan-foam-pair";
 import { bumpWorkers } from "../lib/worker-pack-version";
 import { SEQUENCE_UNLOCK_ROLES } from "../lib/sequence-lock-scope";
@@ -90,6 +91,7 @@ import {
 import { recordScanEvents } from "../lib/job-card-events";
 import { changed, claimPieceSlot, halfNamedCards, rollupScannedCard } from "../lib/scan-piece-claim";
 import { isPillow } from "../../lib/delivery-pipeline";
+import { deptLabel } from "../../lib/status-labels";
 import { getOrgId } from "../lib/tenant";
 import {
   poListCacheVersion,
@@ -142,6 +144,7 @@ import {
   scheduleFireAndForget,
   schedulePoListBodyRefresh,
   slimJobCardsToPlanningLite,
+  upstreamRefusal,
   type PoUpdateBody,
 } from "./production-orders/_helpers";
 import type {
@@ -2070,7 +2073,7 @@ app.post("/:id/scan-complete", async (c) => {
     .bind(scannedId)
     .first<ProductionOrderRow>();
   if (!scannedPo) {
-    return c.json({ success: false, error: "Production order not found" }, 404);
+    return c.json({ success: false, code: "ORDER_GONE", error: "Production order not found" }, 404);
   }
 
   // ---- ON_HOLD / CANCELLED scan block ---------------------------------------
@@ -2152,7 +2155,7 @@ app.post("/:id/scan-complete", async (c) => {
     .bind(jobCardId, scannedId)
     .first<JobCardRow>();
   if (!scannedJc) {
-    return c.json({ success: false, error: "Job card not found" }, 404);
+    return c.json({ success: false, code: "CARD_GONE", error: "Job card not found" }, 404);
   }
 
   // Owner 2026-11-17: on the worker phone a card completes only after the
@@ -2174,7 +2177,7 @@ app.post("/:id/scan-complete", async (c) => {
     .bind(workerId)
     .first<{ id: string; name: string; isOutsource: unknown }>();
   if (!worker) {
-    return c.json({ success: false, error: "Worker not found" }, 400);
+    return c.json({ success: false, code: "WORKER_GONE", error: "Worker not found" }, 400);
   }
   // Two people reported on one phone (production order barcode): the second
   // passes the same check as if they had scanned the card themselves.
@@ -2344,6 +2347,7 @@ app.post("/:id/scan-complete", async (c) => {
     return c.json(
       {
         success: false,
+        code: "STICKER_PIECE_GONE",
         error: `This sticker is for piece ${pieceNo}, which isn't on this job card (it has ${slots.length}). Re-print the sticker.`,
       },
       400,
@@ -2719,6 +2723,15 @@ app.get("/partial-scans", async (c) => {
   });
 });
 
+/** A sticker of a department the order has no card for: the wrong sticker, or an
+ *  order that was made again. Nothing was finished and nothing is saved. */
+const noStepHere = (dept: string) => ({
+  success: false as const,
+  code: "NO_STEP_HERE",
+  cardDept: dept,
+  error: `This order has no ${deptLabel(dept)} step. Check that it is the right sticker.`,
+});
+
 app.post("/:id/scan-complete-dept", async (c) => {
   // Two auth paths (mirrors /scan-complete): a dashboard user (userId stamped
   // by auth-middleware) is authorised via RBAC; a shop-floor worker call
@@ -2745,7 +2758,7 @@ app.post("/:id/scan-complete-dept", async (c) => {
     .bind(poId)
     .first<ProductionOrderRow>();
   if (!po) {
-    return c.json({ success: false, error: "Production order not found" }, 404);
+    return c.json({ success: false, code: "ORDER_GONE", error: "Production order not found" }, 404);
   }
   if (po.status === "ON_HOLD") {
     return c.json(
@@ -2817,7 +2830,7 @@ app.post("/:id/scan-complete-dept", async (c) => {
     .bind(workerId)
     .first<{ id: string; name: string; isOutsource: unknown }>();
   if (!worker) {
-    return c.json({ success: false, error: "Worker not found" }, 400);
+    return c.json({ success: false, code: "WORKER_GONE", error: "Worker not found" }, 400);
   }
 
   // Owner 2026-11-17: on the worker phone a card completes only after the
@@ -2842,20 +2855,8 @@ app.post("/:id/scan-complete-dept", async (c) => {
     .bind(poId, deptCode)
     .all<JobCardRow>();
   const inDept = cardsRes.results ?? [];
-  if (inDept.length === 0) {
-    const freshEmpty = await fetchPO(db, poId);
-    return c.json({
-      success: true,
-      data: {
-        deptCode,
-        completedJcIds: [],
-        completedCount: 0,
-        alreadyComplete: true,
-        workerName: worker.name,
-        po: freshEmpty,
-      },
-    });
-  }
+  // Not "already complete": the order never had this step, or it was handed over.
+  if (inDept.length === 0) return c.json(noStepHere(deptCode), 409);
 
   // Cards filled from stock have no work to credit; the others go on as usual.
   const fromStock = await stockFilledAmong(db, inDept);
@@ -3084,7 +3085,7 @@ app.post("/:id/scan-complete-shared", async (c) => {
       departmentCodes: string | null;
     }>();
   if (!worker) {
-    return c.json({ success: false, error: "Worker not found" }, 400);
+    return c.json({ success: false, code: "WORKER_GONE", error: "Worker not found" }, 400);
   }
 
   // Which half of the sticker this worker completes (their own section); the
@@ -3132,7 +3133,7 @@ app.post("/:id/scan-complete-shared", async (c) => {
     .bind(poId)
     .first<ProductionOrderRow>();
   if (!po) {
-    return c.json({ success: false, error: "Production order not found" }, 404);
+    return c.json({ success: false, code: "ORDER_GONE", error: "Production order not found" }, 404);
   }
   if (po.status === "ON_HOLD") {
     return c.json(
@@ -3204,6 +3205,23 @@ app.post("/:id/scan-complete-shared", async (c) => {
         if (t && !doneBy.includes(t)) doneBy.push(t);
       }
     }
+    // Nobody on any of them: say so if it is because stock filled every one, or
+    // because the order has no such step at all.
+    let allFromStock = false;
+    if (doneBy.length === 0) {
+      const res = await db
+        .prepare(
+          wipKey
+            ? "SELECT id, status, pic1Id FROM job_cards WHERE productionOrderId = ? AND departmentCode = ? AND wipKey = ?"
+            : "SELECT id, status, pic1Id FROM job_cards WHERE productionOrderId = ? AND departmentCode = ?",
+        )
+        .bind(...(wipKey ? [poId, targetDept, wipKey] : [poId, targetDept]))
+        .all<JobCardRow>();
+      const all = res.results ?? [];
+      if (all.length === 0) return c.json(noStepHere(targetDept), 409);
+      const doneCards = all.filter((x) => x.status !== "TRANSFERRED");
+      allFromStock = doneCards.length > 0 && (await stockFilledAmong(db, doneCards)).size === doneCards.length;
+    }
     await closeHeldIssuesWhenDone(db, {
       orgId: scanOrgId(c),
       productionOrderId: poId,
@@ -3222,20 +3240,6 @@ app.post("/:id/scan-complete-shared", async (c) => {
         return fanOutTarget(doneCards.results ?? [], pieceNo ?? null);
       },
     });
-    // Nobody on any of them: say so if it is because stock filled every one.
-    let allFromStock = false;
-    if (doneBy.length === 0) {
-      const done = await db
-        .prepare(
-          wipKey
-            ? "SELECT id, status, pic1Id FROM job_cards WHERE productionOrderId = ? AND departmentCode = ? AND wipKey = ? AND status <> 'TRANSFERRED'"
-            : "SELECT id, status, pic1Id FROM job_cards WHERE productionOrderId = ? AND departmentCode = ? AND status <> 'TRANSFERRED'",
-        )
-        .bind(...(wipKey ? [poId, targetDept, wipKey] : [poId, targetDept]))
-        .all<JobCardRow>();
-      const doneCards = done.results ?? [];
-      allFromStock = doneCards.length > 0 && (await stockFilledAmong(db, doneCards)).size === doneCards.length;
-    }
     const freshEmpty = await fetchPO(db, poId);
     return c.json({
       success: true,
@@ -3262,21 +3266,15 @@ app.post("/:id/scan-complete-shared", async (c) => {
     const sewOpen = await db
       .prepare(
         wipKey
-          ? "SELECT 1 FROM job_cards WHERE productionOrderId = ? AND departmentCode = 'FAB_SEW' AND wipKey = ? AND status NOT IN ('COMPLETED','TRANSFERRED') LIMIT 1"
-          : "SELECT 1 FROM job_cards WHERE productionOrderId = ? AND departmentCode = 'FAB_SEW' AND status NOT IN ('COMPLETED','TRANSFERRED') LIMIT 1",
+          ? "SELECT id, departmentCode, status, sequence FROM job_cards WHERE productionOrderId = ? AND departmentCode = 'FAB_SEW' AND wipKey = ? AND status NOT IN ('COMPLETED','TRANSFERRED')"
+          : "SELECT id, departmentCode, status, sequence FROM job_cards WHERE productionOrderId = ? AND departmentCode = 'FAB_SEW' AND status NOT IN ('COMPLETED','TRANSFERRED')",
       )
       .bind(...(wipKey ? [poId, wipKey] : [poId]))
-      .first();
-    if (sewOpen) {
-      return c.json(
-        {
-          success: false,
-          code: "SEWING_NOT_DONE",
-          error: "Fabric Sewing for this item is not completed yet.",
-        },
-        409,
-      );
-    }
+      .all<SequenceBlocker>();
+    // Answered like every other step that is not done yet, so the phone says
+    // which piece Fabric Sewing still has to scan.
+    const blockedBy = await nameBlockers(db, sewOpen.results ?? [], poId);
+    if (blockedBy.length > 0) return upstreamRefusal(c, blockedBy, cards.map((x) => x.id));
   }
 
   const issueHandover = await checkIssueHandover(db, {

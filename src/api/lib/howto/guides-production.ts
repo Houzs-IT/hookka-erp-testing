@@ -235,7 +235,7 @@ export const GUIDES: HowToGuide[] = [
         page: "/worker/scan",
         highlight: "Complete",
         // src/api/routes/production-orders.ts:2407 / :3593 — max 2 PICs per piece / department
-        then: `The job card is completed with you as PIC (up to 2 workers can share one piece). Its standard minutes count to your production hours for today; the WIP moves on to the next department. When Fab Cut completes, the raw material is consumed; when Upholstery completes, the piece becomes finished-goods stock. On a Packing sticker the app then asks for the "Rack number" — pick it and tap "Save".`,
+        then: `The job card is completed with you as PIC (up to 2 workers can share one piece). Its standard minutes count to your production hours for today; the WIP moves on to the next department. When Fab Cut completes, the raw material is consumed; when Upholstery completes, the piece becomes finished-goods stock. On a Packing sticker the app then says "Choose the rack" — pick it and tap "Save".`,
       },
     ],
     checkBefore: [
@@ -260,11 +260,11 @@ export const GUIDES: HowToGuide[] = [
     // src/api/lib/scan-gate.ts decideScanGate — a punch-in of the same Malaysia day
     deadlines: `You need a clock-in for the same day (Malaysia time). After you clock out you can still complete cards of the departments you scanned that day, until midnight; for any other card ask the office.`,
     commonMistakes: [
-      { mistake: `Scan refused with "Please punch in first, then scan the department code."`, fix: `Tap "Clock in" on home, scan the department QR, then scan the sticker again.` },
-      { mistake: `"Wrong department" appears.`, fix: `Scan the department QR of the sticker's department first (if you really moved there), then scan the sticker again.` },
-      { mistake: `"Fabric Sewing for this item is not completed yet." on an Upholstery scan.`, fix: `Fab Sew must complete that piece first; ask the sewing line to scan it.` },
+      { mistake: `"Clock in first" or "Scan the QR of the department you are working in first".`, fix: `Tap "Clock in" on home, scan the department QR, then scan the sticker again.` },
+      { mistake: `"This sticker is for" another department.`, fix: `If you really moved there, tap "Scan department QR", scan the QR on the wall, then tap "Go on with my sticker". Otherwise leave the piece for that department.` },
+      { mistake: `"Cannot scan this yet" with a piece and a department.`, fix: `That department has not scanned this piece yet. Ask them to scan it first, then tap "Check again".` },
       { mistake: `"This Production Order is ON_HOLD. Supervisor must resume before scanning."`, fix: `Ask the supervisor to resume the order on the Sales Order, then scan again.` },
-      { mistake: `"You already scanned this — it is already done."`, fix: `Nothing to do — the piece is already yours. Scan the next one.` },
+      { mistake: `"Already complete".`, fix: `Nothing to do: the scan is already saved. Scan the next one.` },
     ],
     workedExample:
       `Ali (EMP-0088, Fab Sew) signs in, taps "Clock in", scans the Fab Sew department QR ("Now working in" Fabric Sewing), sews a divan cover, scans its sticker for PO-2611-0451-01 and taps "Complete". His 35 standard minutes are added to today's production hours.`,
@@ -285,7 +285,7 @@ export const GUIDES: HowToGuide[] = [
         differences: [
           `The department is decided by who scans: a Fab Sew / Fab Cut worker completes Fab Sew, any other worker completes Upholstery.`,
           // src/api/lib/scan-piece-claim.ts halfNamedCards — a blank piece of a finished card still takes a name
-          `Bed frame: each compartment (e.g. divan, headboard) is completed separately. One scan finishes all pieces of that compartment, whichever of its stickers is scanned; another person can still scan the other sticker to put their own name on the piece they made. Upholstery of a compartment is refused until its own Fab Sew is done ("Fabric Sewing for this item is not completed yet.").`,
+          `Bed frame: each compartment (e.g. divan, headboard) is completed separately. One scan finishes all pieces of that compartment, whichever of its stickers is scanned; another person can still scan the other sticker to put their own name on the piece they made. Upholstery of a compartment is refused until its own Fab Sew is done ("Cannot scan this yet").`,
           // src/api/routes/production-orders.ts:3174 — sofa compartments fan out to the whole department
           `Sofa: base, cushions and armrests are sewn as one set, so one scan completes the whole department for the sofa.`,
         ],
@@ -294,7 +294,7 @@ export const GUIDES: HowToGuide[] = [
         // src/api/routes/production-orders.ts:2245 — BLOCKED / CANCELLED pieces cannot be packed
         case: "Packing sticker",
         differences: [
-          `Completes exactly the scanned piece, then asks for the "Rack number". A piece that failed QC (BLOCKED) or was cancelled is refused.`,
+          `Completes exactly the scanned piece, then says "Choose the rack". A piece that failed QC (BLOCKED) or was cancelled is refused.`,
         ],
       },
       {

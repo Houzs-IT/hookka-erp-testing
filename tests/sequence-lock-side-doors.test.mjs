@@ -149,9 +149,12 @@ test("the gated paths call the ONE shared gate, and the count is pinned", () => 
   assert.match(sheets, /autoUnlock: \{/);
   assert.match(sheets, /code: "SHEETS_SYNC"/);
 
-  // No file keeps a private copy of the refusal: the only places that build a
-  // 409 UPSTREAM_INCOMPLETE are the gate and its write-guard companion.
-  assert.equal((helpers.match(/code: "UPSTREAM_INCOMPLETE"/g) ?? []).length, 2);
+  // No file keeps a private copy of the refusal: upstreamRefusal builds every 409
+  // UPSTREAM_INCOMPLETE, for the gate, for its write-guard companion, and for
+  // Upholstery before Sewing on the shared sticker.
+  assert.equal((helpers.match(/code: "UPSTREAM_INCOMPLETE"/g) ?? []).length, 1);
+  assert.equal((helpers.match(/upstreamRefusal\(c, /g) ?? []).length, 2);
+  assert.equal((po.match(/upstreamRefusal\(c, /g) ?? []).length, 1);
   assert.equal((po.match(/code: "UPSTREAM_INCOMPLETE"/g) ?? []).length, 0);
   assert.equal((sheets.match(/code: "UPSTREAM_INCOMPLETE"/g) ?? []).length, 0);
   assert.equal(/sequenceBlockers\(/.test(po), false, "the route file must not re-run the rule itself");

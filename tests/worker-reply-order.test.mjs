@@ -68,6 +68,6 @@ test("the worker pages ask before they show", () => {
   const page = (f) => readFileSync(`src/pages/worker/${f}`, "utf8");
   assert.match(page("index.tsx"), /if \(j\.success && [^\n]*takeUnlessOlder\(todayOrder\.current, n\)\)/);
   assert.match(page("index.tsx"), /isLastAsked\(historyOrder\.current, n\)\) setHist\(/);
-  assert.match(page("scan.tsx"), /takeUnlessOlder\(todayOrder\.current, n\)\) setToday\(/);
+  assert.match(page("use-today.ts"), /takeUnlessOlder\(order\.current, n\)\) setToday\(/); // the figures on Scan
   assert.match(page("me.tsx"), /isLastAsked\(stdOrder\.current, n\)\) applyPayload\(/);
 });

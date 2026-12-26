@@ -76,7 +76,7 @@ test("who may unlock is decided in ONE place on the server, not three hardcoded 
   assert.equal((code(helpers).match(/canSelfUnlock: true/g) ?? []).length, 0);
   assert.equal((code(po).match(/canSelfUnlock: true/g) ?? []).length, 0);
   assert.equal((helpers.match(/export function canSequenceUnlock\(/g) ?? []).length, 1);
-  assert.match(helpers, /canSelfUnlock: canUnlock,/);
+  assert.match(helpers, /canSelfUnlock: canUnlock \}/);
 });
 
 test("the shop-floor unlock names the worker, never 'unknown'", () => {
@@ -93,7 +93,7 @@ test("the shop-floor unlock names the worker, never 'unknown'", () => {
 });
 
 test("the phone offers the same reasons as the desktop", () => {
-  const phone = readFileSync("src/pages/worker/scan.tsx", "utf8");
+  const phone = readFileSync("src/pages/worker/scan-cards.tsx", "utf8");
   const dialog = readFileSync("src/components/sequence-unlock-dialog.tsx", "utf8");
   for (const src of [phone, dialog]) {
     assert.match(src, /UNLOCK_REASONS\.map\(\(r(, i)?\) => \(/);

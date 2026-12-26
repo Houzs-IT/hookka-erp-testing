@@ -40,8 +40,9 @@ export type ScanGateCode = "PUNCH_IN_FIRST" | "DEPT_SCAN_FIRST" | "WRONG_DEPT" |
 export type ScanGateFail = {
   code: ScanGateCode;
   error: string;
-  /** WRONG_DEPT only: where the person is, and the department of the card. */
+  /** WRONG_DEPT only: where the person is. */
   currentDept?: string;
+  /** WRONG_DEPT and PUNCHED_OUT: the department of the card, when it is known. */
   cardDept?: string;
   /** PUNCHED_OUT only: the departments whose cards this person may still complete today. */
   okDepts?: string[];
@@ -84,7 +85,7 @@ export function decideScanGate(f: ScanGateFacts): ScanGateFail | null {
     const card = norm(f.cardDept) || norm(f.sharedDept);
     const okDepts = scannedDepts(f);
     if (okDepts.length > 0 && (!card || okDepts.includes(card))) return null;
-    return { code: "PUNCHED_OUT", error: punchedOutSentence(okDepts), okDepts };
+    return { code: "PUNCHED_OUT", error: punchedOutSentence(okDepts), okDepts, ...(card ? { cardDept: card } : {}) };
   }
   const card = norm(f.cardDept);
   const last = f.deptScans.map(norm).filter(Boolean).at(-1);
@@ -151,15 +152,19 @@ export type PhoneScanDay = {
   okDepts?: string[];
   /** An outsource worker returns every sticker they were given, piece by piece. */
   outsource?: true;
+  /** What has to happen before any card counts, so the phone says it at once. */
+  first?: "PUNCH_IN_FIRST" | "DEPT_SCAN_FIRST";
 };
 
 /** Best effort: the phone's own check is a courtesy, the server decides again on Complete. */
 export async function phoneScanDay(db: Db, workerId: string, now: Date = new Date()): Promise<PhoneScanDay> {
   try {
     const day = await loadScanDay(db, workerId, now);
+    const stop = decideScanGate({ ...day, cardDept: null })?.code;
     return {
       ...(punchedOut(day) ? { okDepts: scannedDepts(day) } : {}),
       ...(day.isOutsource ? { outsource: true as const } : {}),
+      ...(stop === "PUNCH_IN_FIRST" || stop === "DEPT_SCAN_FIRST" ? { first: stop } : {}),
     };
   } catch (e) {
     console.warn("[scan-gate] could not read the worker's day for the phone:", e);

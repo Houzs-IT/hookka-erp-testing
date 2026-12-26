@@ -91,6 +91,9 @@ test("the phone is told what it may still complete, and that nothing is known wh
   assert.deepEqual(await phoneScanDay(fakeDb({ worker, att: { clockIn: "08:00", clockOut: "20:00" }, scans }), "w"), { okDepts: ["FOAM", "FAB_SEW"] });
   assert.deepEqual(await phoneScanDay(fakeDb({ worker, att: { clockIn: "08:00", clockOut: "20:00" } }), "w"), { okDepts: [] });
   assert.deepEqual(await phoneScanDay(fakeDb({ worker: { ...worker, isOutsource: true } }), "w"), { outsource: true });
+  // What has to come first is said before anybody taps Complete.
+  assert.deepEqual(await phoneScanDay(fakeDb({ worker }), "w"), { first: "PUNCH_IN_FIRST" });
+  assert.deepEqual(await phoneScanDay(fakeDb({ worker, att: { clockIn: "08:00" } }), "w"), { first: "DEPT_SCAN_FIRST" });
   assert.deepEqual(await phoneScanDay({ prepare: () => { throw new Error("no database"); } }, "w"), {});
 });
 
@@ -109,6 +112,7 @@ test("all three phone scan-complete endpoints apply the gate, only to worker cal
   assert.match(src, /checkWorkerScanGate\(db, workerId, deptCode\)/);
   assert.match(src, /checkWorkerScanGate\(db, workerId, null, \{ sharedDept: targetDept \}\)/);
   assert.equal((src.match(/if \(!ctxUserId\) \{\n\s+const gateFail = await checkWorkerScanGate/g) ?? []).length, 3);
+  // The phone turns the answer into a card of its own (tests/scan-notices.test.mjs).
   const phone = readFileSync("src/pages/worker/scan.tsx", "utf8");
-  assert.match(phone, /message: refusalText\(t, data\)/); // the words: tests/scan-words.test.mjs
+  assert.match(phone, /say\(refusalNotice\(t, j, hit\.jobCard\.departmentCode\), done\)/);
 });

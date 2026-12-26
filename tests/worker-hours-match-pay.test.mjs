@@ -241,7 +241,7 @@ test("hours are written exactly, and an older answer without the new fields stil
 
 test("Home, History and Scan print the full hours with the OT in them, in four languages", () => {
   const home = readFileSync("src/pages/worker/index.tsx", "utf8");
-  const scan = readFileSync("src/pages/worker/scan.tsx", "utf8");
+  const scan = readFileSync("src/pages/worker/scan-today.tsx", "utf8");
   const tab = readFileSync("src/pages/worker/history.tsx", "utf8");
   assert.match(home, /value=\{fmtHours\(hist\.totals\.totalMinutes \?\? hist\.totals\.workedMinutes\)\}\s+sub=\{hist\.totals\.overtimeMinutes > 0 \? t\("home\.inclOt"\)/);
   assert.match(scan, /value=\{fmtHours\(today\.totals\.totalMinutes \?\? today\.totals\.workedMinutes\)\}/);
