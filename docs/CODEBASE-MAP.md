@@ -2621,7 +2621,7 @@ and gets it right — cite it in the fix.
 *after* the global gate `app.use("/api/*", authMiddleware)` (`src/api/worker.ts:1248`), so a
 route is public only when its path is listed in `PUBLIC_PATHS` / `PUBLIC_PREFIXES` inside
 `src/api/lib/auth-middleware.ts`. `customerScopeMiddleware` (`src/api/worker.ts:29`),
-`tenantMiddleware` (`src/api/worker.ts:1271`) and `apiRateLimit` (`src/api/worker.ts:1286`)
+`tenantMiddleware` (`src/api/worker.ts:1283`) and `apiRateLimit` (`src/api/worker.ts:1298`)
 run after it, so **public routes still pass through the rate limiter** but reach the
 handler with no `userId`, no `userRole` and no orgId on the context.
 
@@ -2767,8 +2767,8 @@ the chat to all staff on 2026-07-28; the code now allows any authenticated calle
 narrows the *tools* instead, in two independent places:
 
 1. Schema filter — non-super-admins are only offered `agent_overview`, `agent_control`,
-   `teach_agent` (set at `src/api/routes/assistant.ts:568`, applied at
-   `src/api/routes/assistant.ts:738`).
+   `teach_agent` (set at `src/api/routes/assistant.ts:588`, applied at
+   `src/api/routes/assistant.ts:952`).
 2. Dispatch guard — even a hallucinated tool name is refused at the dispatcher for a
    non-super-admin (`src/api/routes/assistant.ts:915`).
 
