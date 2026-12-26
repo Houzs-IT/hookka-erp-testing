@@ -37,6 +37,7 @@
   "home.photoRequired": "请拍照后才能打卡",
   "home.punchFailed": "打卡没有成功——网络问题，请再打一次。",
   "home.punchUnclear": "没有收到回复。请先看上面有没有打卡记录，没有再打。",
+  "home.rangeTooLong": "请选择 92 天以内。",
   "home.lateBy": "迟到",
   "home.cameraBlockedHint": "相机没有打开？请到手机 设置 → 应用 → 浏览器 → 权限 → 相机 选择允许，然后再点一次按钮。",
   "home.openingCamera": "正在打开相机…",

@@ -100,6 +100,7 @@ import { cached } from "../lib/kv-cache";
 import { loadHolidaySet } from "../lib/agent-learning";
 import { dayRange, leaveWords, tellDeciders } from "../lib/worker-request-notice";
 import { operatorSafeError } from "../../lib/humanize-error";
+import { onceSelfApply } from "../lib/self-apply";
 
 const app = new Hono<Env>();
 
@@ -1085,22 +1086,15 @@ type DepartmentRow = { id: string; shortName: string };
 // deploy-time migration step. Additive + nullable + IF NOT EXISTS → a re-run is a
 // no-op, and a phone that denies/can't-get location just leaves them null. SOFT:
 // location is recorded for review, never blocks the punch.
-let _attendanceGeoMig = false;
-async function ensureAttendanceGeo(db: D1Database): Promise<void> {
-  if (_attendanceGeoMig) return;
-
-  const stmts = [
-    "ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS clockInLat DOUBLE PRECISION",
-    "ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS clockInLng DOUBLE PRECISION",
-    "ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS clockOutLat DOUBLE PRECISION",
-    "ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS clockOutLng DOUBLE PRECISION",
-    // Punch selfie (compressed JPEG data URL) — anti-buddy-punching evidence.
-    "ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS clockInPhoto TEXT",
-    "ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS clockOutPhoto TEXT",
-  ];
-  for (const s of stmts) await db.prepare(s).run();
-  _attendanceGeoMig = true;
-}
+export const ensureAttendanceGeo = onceSelfApply("worker-punch-geo", [
+  "ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS clockInLat DOUBLE PRECISION",
+  "ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS clockInLng DOUBLE PRECISION",
+  "ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS clockOutLat DOUBLE PRECISION",
+  "ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS clockOutLng DOUBLE PRECISION",
+  // Punch selfie (compressed JPEG data URL) — anti-buddy-punching evidence.
+  "ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS clockInPhoto TEXT",
+  "ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS clockOutPhoto TEXT",
+]);
 // Valid WGS84 coordinate or null (a denied/garbage reading must not be stored).
 function parseCoord(v: unknown): number | null {
   return typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 180
@@ -1597,6 +1591,8 @@ app.post("/dept-scan", async (c) => {
   });
 });
 
+const HISTORY_MAX_DAYS = 92;
+
 // ============================================================
 // GET /api/worker/history?from=YYYY-MM-DD&to=YYYY-MM-DD
 // Defaults: last 30 days inclusive of today.
@@ -1615,6 +1611,11 @@ app.get("/history", async (c) => {
   const defaultFrom = thirtyAgo.toISOString().slice(0, 10);
   const fromStr = (c.req.query("from") || defaultFrom).slice(0, 10);
   const toStr = (c.req.query("to") || defaultTo).slice(0, 10);
+  // Home has free date boxes: one look covers a quarter at most. NaN (not a
+  // date) is refused too.
+  if (!((Date.parse(toStr) - Date.parse(fromStr)) / 86400000 < HISTORY_MAX_DAYS)) {
+    return c.json({ success: false, code: "RANGE_TOO_LONG", error: `Choose ${HISTORY_MAX_DAYS} days or less.` }, 400);
+  }
 
   // Self-apply the perf indices + snapshot tables (migrations 0197/0199 don't
   // auto-replay on deploy — they reach prod via these CREATE … IF NOT EXISTS,
@@ -2201,11 +2202,13 @@ app.get("/payslips", async (c) => {
   // without it My Pay never showed the KPI line from a stored payslip.
   await ensureKpiAllowanceColumn(c.var.DB);
 
-  // Current-month key for the snapshot. Computed up front so the cache_key is
-  // stable for the whole request; the live compute below re-derives the same
-  // period from `now`.
-  const snapNow = new Date();
-  const snapPeriod = `${snapNow.getFullYear()}-${String(snapNow.getMonth() + 1).padStart(2, "0")}`;
+  // The current month, once, so the stored copy's key and the live compute below
+  // agree. The Malaysia month: the server clock is UTC, still on the old one
+  // until 08:00 on the 1st.
+  const monthNow = mytWallClock();
+  const year = monthNow.getUTCFullYear();
+  const monthNo = monthNow.getUTCMonth() + 1;
+  const snapPeriod = `${year}-${String(monthNo).padStart(2, "0")}`;
 
   let pieceLines: Awaited<ReturnType<typeof loadWorkerPieceLines>> = [];
   let piecePending: { completedDate: string; poNo: string; itemCode: string; quantity: number }[] = [];
@@ -2419,8 +2422,9 @@ app.get("/payslips", async (c) => {
   // pay. Never overrides `history`: once the admin generates the period's
   // payslip, the stored row is the source of truth and this is just a
   // preview. (Wei Siang 2026-05-22.)
+  // `now` is only the day the absence cutoff counts back from; the month is above.
   const now = new Date();
-  const period = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const period = snapPeriod;
   const monthPrefix = `${period}-`;
 
   // This worker's Working Hours rows for the current month.
@@ -2452,8 +2456,8 @@ app.get("/payslips", async (c) => {
   const effectiveSalarySen = effectiveSalarySenForMonth(
     salaryHistory,
     mine.basicSalarySen,
-    now.getFullYear(),
-    now.getMonth() + 1,
+    year,
+    monthNo,
     publicHolidays,
   );
 
@@ -2467,8 +2471,8 @@ app.get("/payslips", async (c) => {
   // Effective-dated grace — same source the office payroll uses.
   const workerPayRules = await loadPayRuleVersions(db);
   const absenceThroughDay = absenceCutoffDay(
-    now.getFullYear(),
-    now.getMonth() + 1,
+    year,
+    monthNo,
     now,
     resolvePayRulesAsOf(workerPayRules, now.toISOString().slice(0, 10))
       .absenceGraceWorkingDays,
@@ -2516,8 +2520,8 @@ app.get("/payslips", async (c) => {
       payMode: payWorker?.payMode,
       dailyRateSen: Number(payWorker?.dailyRateSen) || 0,
     },
-    year: now.getFullYear(),
-    month: now.getMonth() + 1,
+    year,
+    month: monthNo,
     days: dayRows,
     publicHolidays,
     absenceThroughDay,
@@ -2532,8 +2536,8 @@ app.get("/payslips", async (c) => {
   // lets My Pay drill the Absent / OT figures down to the specific dates.
   const dayDetail = computeAttendanceDayDetail({
     worker: { workingHoursPerDay: mine.workingHoursPerDay },
-    year: now.getFullYear(),
-    month: now.getMonth() + 1,
+    year,
+    month: monthNo,
     days: dayRows,
     publicHolidays,
     absenceThroughDay,
@@ -3415,13 +3419,8 @@ app.patch("/profile", async (c) => {
 // Runtime self-apply: the table reaches prod via this CREATE-IF-NOT-EXISTS
 // (migrations don't auto-replay on deploy). Awaited before the first read/write.
 // ============================================================
-let _nonprodReqMig = false;
-export async function ensureNonprodRequests(db: D1Database): Promise<void> {
-  if (_nonprodReqMig) return;
-
-  await db
-    .prepare(
-      `CREATE TABLE IF NOT EXISTS worker_nonprod_requests (
+export const ensureNonprodRequests = onceSelfApply("worker-nonprod-requests", [
+  `CREATE TABLE IF NOT EXISTS worker_nonprod_requests (
          id TEXT PRIMARY KEY,
          worker_id TEXT NOT NULL,
          date TEXT NOT NULL,
@@ -3434,33 +3433,15 @@ export async function ensureNonprodRequests(db: D1Database): Promise<void> {
          decided_by TEXT,
          entry_id TEXT
        )`,
-    )
-    .run();
-  await db
-    .prepare(
-      "CREATE INDEX IF NOT EXISTS idx_worker_nonprod_requests_worker ON worker_nonprod_requests(worker_id, date DESC)",
-    )
-    .run();
-  await db
-    .prepare(
-      "CREATE INDEX IF NOT EXISTS idx_worker_nonprod_requests_status ON worker_nonprod_requests(status, created_at DESC)",
-    )
-    .run();
+  "CREATE INDEX IF NOT EXISTS idx_worker_nonprod_requests_worker ON worker_nonprod_requests(worker_id, date DESC)",
+  "CREATE INDEX IF NOT EXISTS idx_worker_nonprod_requests_status ON worker_nonprod_requests(status, created_at DESC)",
   // Time-adjustment extension (migration 0196, owner 2026-06-26). Additive:
   //   kind        — 'NONPROD' (existing, default) | 'ADD_PROD' (extra production time)
   //   job_card_id — optional WIP/job ref for an ADD_PROD claim
   // Pre-existing 0110 rows default kind='NONPROD' / job_card_id=NULL, so their
   // behaviour is byte-identical. snake_case = no column-rename-map entry.
-  await db
-    .prepare(
-      "ALTER TABLE worker_nonprod_requests ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'NONPROD'",
-    )
-    .run();
-  await db
-    .prepare(
-      "ALTER TABLE worker_nonprod_requests ADD COLUMN IF NOT EXISTS job_card_id TEXT",
-    )
-    .run();
+  "ALTER TABLE worker_nonprod_requests ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'NONPROD'",
+  "ALTER TABLE worker_nonprod_requests ADD COLUMN IF NOT EXISTS job_card_id TEXT",
   // Reject-with-reason + partial-approve (owner 2026-07-04). Additive:
   //   reject_reason  — required note the office gives when REJECTing; shown
   //                    back to the worker on their portal so they know why.
@@ -3468,18 +3449,9 @@ export async function ensureNonprodRequests(db: D1Database): Promise<void> {
   //                    requested `hours`, e.g. asked 1h20m, approved 1h).
   //                    NULL for legacy / not-yet-approved rows → full `hours`.
   // snake_case = no column-rename-map entry needed.
-  await db
-    .prepare(
-      "ALTER TABLE worker_nonprod_requests ADD COLUMN IF NOT EXISTS reject_reason TEXT",
-    )
-    .run();
-  await db
-    .prepare(
-      "ALTER TABLE worker_nonprod_requests ADD COLUMN IF NOT EXISTS approved_hours DOUBLE PRECISION",
-    )
-    .run();
-  _nonprodReqMig = true;
-}
+  "ALTER TABLE worker_nonprod_requests ADD COLUMN IF NOT EXISTS reject_reason TEXT",
+  "ALTER TABLE worker_nonprod_requests ADD COLUMN IF NOT EXISTS approved_hours DOUBLE PRECISION",
+]);
 
 type NonprodRequestRow = {
   id: string;

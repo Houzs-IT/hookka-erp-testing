@@ -509,6 +509,7 @@ export default function WorkerHomePage() {
   });
   const [to, setTo] = useState<string>(() => ymd(new Date()));
   const [hist, setHist] = useState<HistoryData | null>(null);
+  const [rangeTooLong, setRangeTooLong] = useState(false);
   // Tap-to-expand share roster on Completed Products.
   const [openShare, setOpenShare] = useState<string | null>(null);
 
@@ -580,6 +581,12 @@ export default function WorkerHomePage() {
       const j = HistoryEnvelope.parse(raw);
       // Another range was chosen meanwhile: this answer is not for what is shown.
       if (j.success && isLastAsked(historyOrder.current, n)) setHist(j.data as HistoryData);
+      if (isLastAsked(historyOrder.current, n)) {
+        const tooLong = (j as { code?: unknown }).code === "RANGE_TOO_LONG";
+        setRangeTooLong(tooLong);
+        // Refused: the figures on screen belong to another range.
+        if (tooLong) setHist(null);
+      }
     } catch {
       /* leave hist as-is */
     }
@@ -1373,6 +1380,12 @@ export default function WorkerHomePage() {
           <Chip onClick={() => setPreset("lastMonth")}>{t("pay.lastMonth")}</Chip>
         </div>
       </div>
+
+      {rangeTooLong && (
+        <p role="alert" className="text-sm font-medium text-[#9A3A2D] text-center">
+          {t("home.rangeTooLong")}
+        </p>
+      )}
 
       {/* KPI row */}
       {hist && (

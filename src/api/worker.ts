@@ -582,6 +582,13 @@ app.post("/api/internal/rebuild-dashboard-snapshot", async (c) => {
     return c.json({ ok: false, error: "forbidden" }, 403);
   }
   const t0 = Date.now();
+  // The same nightly call clears the worker app's old stored copies.
+  try {
+    const { pruneWorkerSnapshots } = await import("./lib/worker-perf");
+    await pruneWorkerSnapshots(c.var.DB);
+  } catch (e) {
+    console.warn("[rebuild-dashboard-snapshot] worker copies not pruned:", e);
+  }
   try {
     // Wipe every tenant's dashboard_snapshot row. Next /api/dashboard/
     // overview read for each tenant re-computes and writes a fresh

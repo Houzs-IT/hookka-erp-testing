@@ -142,7 +142,7 @@ function tablesOf(stmts: string[]): string[] {
   return [...out];
 }
 
-async function readCatalog(db: Runner, tables: string[]): Promise<Catalog | null> {
+async function readCatalog(db: Runner, tables: string[], withIndexes: boolean): Promise<Catalog | null> {
   const rows = async (sql: string, args: unknown[]): Promise<Record<string, unknown>[]> => {
     const stmt = db.prepare(sql);
     const bound = typeof stmt.bind === "function" ? stmt.bind(...args) : (stmt as Runnable);
@@ -166,10 +166,9 @@ async function readCatalog(db: Runner, tables: string[]): Promise<Catalog | null
         cat.columns.set(`${t}.${String(r.c ?? "").toLowerCase()}`, String(r.d ?? ""));
       }
     }
-    for (const r of await rows(
-      `SELECT indexname AS "i" FROM pg_indexes WHERE schemaname = current_schema()`,
-      [],
-    )) {
+    for (const r of withIndexes
+      ? await rows(`SELECT indexname AS "i" FROM pg_indexes WHERE schemaname = current_schema()`, [])
+      : []) {
       cat.indexes.add(String(r.i ?? "").toLowerCase());
     }
     return cat;
@@ -203,7 +202,7 @@ export async function runSelfApply(
   stmts: string[],
 ): Promise<void> {
   const failures: { sql: string; msg: string }[] = [];
-  const cat = await readCatalog(db, tablesOf(stmts));
+  const cat = await readCatalog(db, tablesOf(stmts), stmts.some((s) => CREATE_INDEX.test(s) || DROP_INDEX.test(s)));
   const todo = cat ? statementsStillNeeded(stmts, cat) : stmts;
   for (const sql of todo) {
     try {
@@ -267,4 +266,21 @@ export function memoizeSelfApply(
   return run().then(() => {
     setMemo(SELF_APPLY_DONE);
   });
+}
+
+/**
+ * One fixed list of statements, run at most once per isolate and only for what
+ * the catalog says is still missing. Call the returned function before the first
+ * use of what the statements make.
+ */
+export function onceSelfApply(label: string, stmts: string[]): (db: Runner) => Promise<void> {
+  let memo: Promise<void> | null = null;
+  return (db) =>
+    memoizeSelfApply(
+      () => memo,
+      (p) => {
+        memo = p;
+      },
+      () => runSelfApply(db, label, stmts),
+    );
 }

@@ -93,7 +93,7 @@ Owns the whole workforce lifecycle: the **employee master** (workers + effective
 | `getWorker` (token gate) | `src/api/routes/worker.ts:179` | X-Worker-Token → ACTIVE worker or 401/403 |
 | `POST /clock` / `POST /dept-scan` | `src/api/routes/worker.ts:1270 / 1532` | Clock in/out + department scan |
 | `buildDeptDay` | `src/api/routes/worker.ts:278` | DEV-31 "Today's departments" payload (live or saved) |
-| `computeLiveDeptDay` | `src/api/lib/punch-autofill.ts:327` | Live split: punch-out maths with now as the end |
+| `computeLiveDeptDay` | `src/api/lib/punch-autofill.ts:313` | Live split: punch-out maths with now as the end |
 | `splitDayHours` / `currentStation` | `src/lib/dept-scan-split.ts:148 / 171` | Shared split (autofill + live) and where the worker is now |
 | `GET /salary/effective` | `src/api/routes/workers.ts:1385` | Day-weighted salary per period |
 | `POST /auto-from-punch` / `settle-period` | `src/api/routes/payroll-hour-deductions.ts:149 / 211` | Short-hour docks |
