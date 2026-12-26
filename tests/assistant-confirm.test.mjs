@@ -59,3 +59,10 @@ test("the chat loop runs tools only through the card gate, on computer and phone
   const ui = readFileSync("src/components/assistant/AssistantSlideOver.tsx", "utf8");
   assert.match(ui, /Don't do it/);
 });
+
+test("the AI connector may never press the button", () => {
+  const catalog = readFileSync("src/api/lib/mcp-write-catalog.json", "utf8");
+  const at = catalog.indexOf('"path": "/api/assistant/actions/:id/:decision"');
+  assert.ok(at > 0);
+  assert.match(catalog.slice(at, catalog.indexOf("}", at)), /"tier": "never"/);
+});

@@ -3102,6 +3102,20 @@
   },
   {
    "method": "POST",
+   "path": "/api/assistant/actions/:id/:decision",
+   "module": "assistant",
+   "file": "src/api/routes/assistant.ts",
+   "permissions": [],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "route (after only)",
+   "tier": "never",
+   "reason": "the Confirm button on an assistant card: only the person's own press in Hookka, never an AI"
+  },
+  {
+   "method": "POST",
    "path": "/api/assistant/chat",
    "module": "assistant",
    "file": "src/api/routes/assistant.ts",
