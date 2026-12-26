@@ -15,6 +15,9 @@ would.
 - Completes each through the scan's own machinery — `rollupScannedCard` +
   WIP/labour/material cascade + scan events — **dated the Malaysia day of the
   earliest scanned piece** (borrowed, never today).
+- The hold flag lives on the SALES order (production_orders has no such
+  column) — the selection LEFT JOINs sales_orders; a held or cancelled
+  order is skipped and listed.
 - Leaves blank pieces blank; skips and lists cards with no scan at all
   (records are backfilled, never invented), and cancelled / on-hold orders.
 
