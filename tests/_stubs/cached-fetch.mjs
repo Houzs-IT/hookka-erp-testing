@@ -14,10 +14,12 @@ function lookup(url) {
   return held.get(url);
 }
 // Optional, for tests that need them: every non-null URL a screen asks for is pushed onto globalThis.__CACHED_REQUESTS__ (when that
-// array exists), and a URL whose prefix is in globalThis.__CACHED_LOADING__ reads as "still loading" with no data.
+// array exists), and a URL whose prefix is in globalThis.__CACHED_LOADING__ reads as "still loading" with no data;
+// one whose prefix is in globalThis.__CACHED_FAILED__ reads as failed.
 export function useCachedJson(url) {
   if (url && Array.isArray(globalThis.__CACHED_REQUESTS__)) globalThis.__CACHED_REQUESTS__.push(url);
   if (url && (globalThis.__CACHED_LOADING__ || []).some((k) => url.startsWith(k))) return { data: null, loading: true, error: null, refresh() {}, isValidating: true };
+  if (url && (globalThis.__CACHED_FAILED__ || []).some((k) => url.startsWith(k))) return { data: null, loading: false, error: "down", failure: { kind: "server", status: 500, message: "down" }, refresh() {}, isValidating: false };
   const data = lookup(url);
   return { data: data ?? null, loading: false, error: null, refresh() {}, isValidating: false };
 }

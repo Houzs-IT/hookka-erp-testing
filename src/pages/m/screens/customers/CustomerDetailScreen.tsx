@@ -2,8 +2,9 @@
 // CustomerDetailScreen — L2 /m/customers/:id (Claude Design `Customers v3.dc.html`).
 // Same reads as the old generic detail (customerDetail in config/modules.ts):
 //   GET /api/customers/:id            customer + deliveryHubs[]
-//   GET /api/sales-orders?fields=customer-mini, GET /api/invoices
+//   GET /api/sales-orders?fields=customer-mini
 //     → matched to this customer by id OR name, first 20 (unchanged rule)
+//   GET /api/invoices?customerId=     this customer's own, first 20
 //   GET /api/users                    salespersonUserId → name (as desktop)
 // Tapping a hub still opens the existing Edit Hub form (hubFormSpec).
 // Visual-only changes: no "⋯" menu, stacked credit rows, wrapping values.
@@ -61,7 +62,7 @@ function CustomerDetail({ id }: { id: string }) {
   const resp = useCachedJson<unknown>(id ? `/api/customers/${encodeURIComponent(id)}` : null);
   const doc = resp.data ? selectDocData(resp.data, id) : null;
   const so = useCachedJson<{ data?: RawRow[] }>(doc ? "/api/sales-orders?fields=customer-mini" : null);
-  const inv = useCachedJson<{ data?: RawRow[] }>(doc ? "/api/invoices" : null);
+  const inv = useCachedJson<{ data?: RawRow[] }>(doc ? `/api/invoices?customerId=${encodeURIComponent(str(doc, "id"))}` : null);
   const users = useCachedJson<{ data?: Array<{ id?: string; displayName?: string; email?: string }> }>(doc ? "/api/users" : null);
 
   const [docTab, setDocTab] = useState<"orders" | "invoices">("orders");
