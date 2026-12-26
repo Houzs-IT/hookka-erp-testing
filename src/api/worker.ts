@@ -597,6 +597,45 @@ app.post("/api/internal/rebuild-dashboard-snapshot", async (c) => {
   }
 });
 
+// Once a night, build the report copies the morning's first readers would
+// otherwise wait for (.github/workflows/warm-daily.yml). Same CRON_SECRET
+// pattern as warm-lists; same compute and copy keys as the live handlers
+// (lib/warm-daily.ts), so no figure changes.
+app.post("/api/internal/warm-daily", async (c) => {
+  const expected = c.env.CRON_SECRET;
+  if (!expected || expected.length < 16) {
+    console.error("[warm-daily] CRON_SECRET unset or too short — refusing");
+    return c.json({ ok: false, error: "service unavailable" }, 503);
+  }
+  const given = c.req.header("x-cron-secret") || "";
+  if (!(await constantTimeEqual(given, expected))) {
+    return c.json({ ok: false, error: "forbidden" }, 403);
+  }
+  const t0 = Date.now();
+  const { DEFAULT_ORG_ID } = await import("./lib/tenant");
+  const { warmDaily, warmDailyPaths } = await import("./lib/warm-daily");
+  const { runningMonthYm } = await import("./lib/labour-to-date");
+  // One report per call when asked (?only=pl-trend or body {"only":[...]}):
+  // the cash flow forecast alone has measured 55-105s on prod, so the cron
+  // dispatches each target as its own request instead of one giant call.
+  let only: string[] = [];
+  try {
+    const body = (await c.req.json().catch(() => ({}))) as { only?: unknown };
+    if (Array.isArray(body.only)) only = body.only.map(String);
+  } catch { /* empty body */ }
+  const q = (c.req.query("only") || "").trim();
+  if (q) only = only.concat(q.split(","));
+  const paths = warmDailyPaths(runningMonthYm()).filter(
+    ([name]) => only.length === 0 || only.some((o) => name.startsWith(o)),
+  );
+  const { warmed, failed } = await warmDaily(c.var.DB, c.env, DEFAULT_ORG_ID, paths);
+  const elapsedMs = Date.now() - t0;
+  console.log(
+    `[warm-daily] ${elapsedMs}ms warmed=[${warmed.map((w) => `${w.name} ${w.ms}ms`).join(", ")}] failed=[${failed.map((f) => f.name).join(", ")}]`,
+  );
+  return c.json({ ok: true, elapsedMs, warmed, failed });
+});
+
 // Owner 2026-12-26: complete every job card someone DID scan but the old
 // every-piece rule left hanging ("以前旧卡 scan 到一半…全部 mark complete").
 // Dry-run by default — the owner reads the list, says the word, THEN the

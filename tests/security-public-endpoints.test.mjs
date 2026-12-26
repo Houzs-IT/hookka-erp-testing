@@ -229,6 +229,9 @@ const EXPECTED_PRE_AUTH_ROUTES = [
   // snapshots off the request path so users never hit the empty-snapshot cold
   // recompute. Stores byte-identical payloads (same compute, same keys).
   "POST /api/internal/warm-lists",
+  // Nightly report-copy warm (added 2026-12-26). CRON_SECRET-gated like
+  // warm-lists; same compute and copy keys as the live report routes.
+  "POST /api/internal/warm-daily",
   "POST /api/qc-pending/trigger",
   "POST /api/mail-center/inbound",
   // IT Hub ticket events (added 2026-10-13): the hub pushes IT replies and status
