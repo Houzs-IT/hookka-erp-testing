@@ -599,6 +599,9 @@ test("review should-fix + nits: the Approve page shows the full change; no contr
   assert.ok(ch.show("notes", long).length < 210);
   assert.equal(ch.show("notes", "a\nb"), "a\\nb");
   assert.equal(ch.show("notes", "a b\u0007"), "a\\u2028b\\u0007");
+  // A character that draws nothing, or turns the reading order round, is written out; names in any language stay.
+  for (const c of ["\u202e", "\u2066", "\u200b", "\u200f", "\ufeff", "\u2800", "\u0085"]) assert.equal(ch.show("notes", `RM 100${c}001`, true), `RM 100\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}001`);
+  for (const fine of ["林先生", "Café", "👨\u200d👩\u200d👧", "❤️", "தமிழ்"]) assert.equal(ch.show("notes", fine, true), fine);
   const admin = readFileSync("src/api/routes/mcp-admin.ts", "utf8");
   assert.match(admin, /changeLines\(p as ChangePayload, true\)/);
   assert.match(admin, /requests: state === "waiting" && technical && Array\.isArray\(p\.requests\) \? p\.requests\.map\(\(q\) => \(\{ method: q\.method, path: q\.path, body: q\.body \?\? null \}\)\)/);
