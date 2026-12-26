@@ -3305,7 +3305,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
    "tier": "never",
    "reason": "sign-in, passwords and sessions"
   },
@@ -17379,7 +17379,7 @@
    "readsBody": false,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (before+after)",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -17396,7 +17396,7 @@
    "readsBody": false,
    "bodyPassedOn": true,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
    "tier": "high",
    "reason": "users / roles / access / settings"
   },
@@ -17781,7 +17781,19 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
+   "deletesRows": {
+    "tables": [
+     "login_failures"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "login_failures"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "worker phone app (worker PIN token), not an office login"
   },
@@ -17825,14 +17837,16 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
    "deletesRows": {
     "tables": [
+     "login_failures",
      "worker_tokens"
     ],
     "soft": false,
     "allowed": [],
     "unallowed": [
+     "login_failures",
      "worker_tokens"
     ],
     "softAllowed": false,
@@ -18455,11 +18469,13 @@
    "audit": "route (after only)",
    "deletesRows": {
     "tables": [
+     "login_failures",
      "worker_tokens"
     ],
     "soft": false,
     "allowed": [],
     "unallowed": [
+     "login_failures",
      "worker_tokens"
     ],
     "softAllowed": false,
@@ -18483,11 +18499,13 @@
    "audit": "route (after only)",
    "deletesRows": {
     "tables": [
+     "login_failures",
      "worker_tokens"
     ],
     "soft": false,
     "allowed": [],
     "unallowed": [
+     "login_failures",
      "worker_tokens"
     ],
     "softAllowed": false,

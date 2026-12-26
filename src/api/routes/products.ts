@@ -10,7 +10,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { checkProductDeleteLocked, lockedResponse } from "../lib/lock-helpers";
-import { requirePermission, hasPermission } from "../lib/rbac";
+import { requirePermission, hasPermission, requireAnyRead } from "../lib/rbac";
 import {
   incompleteSetupProducts,
   isSetupField,
@@ -28,6 +28,7 @@ import { buildNewModels, NEW_MODELS_PRICE_NOTE, type NmCombo, type NmProduct } f
 import { getFile } from "../lib/supabase-storage";
 import { refCached } from "../lib/ref-cache";
 import { freshReads } from "../lib/db-reads";
+import { PRODUCTS_READ } from "../lib/read-gates";
 
 const app = new Hono<Env>();
 
@@ -494,6 +495,8 @@ function toListRow(p: object): Record<string, unknown> {
 }
 
 app.get("/", async (c) => {
+  const refused = await requireAnyRead(c, PRODUCTS_READ);
+  if (refused) return refused;
   const orgId = getOrgId(c);
   // Global Ctrl+K palette: lightweight, index-backed search returning ONLY
   // matching products (id/code/name); skips the heavy BOM / working-time
@@ -1098,6 +1101,8 @@ app.post("/bulk-import", async (c) => {
 
 // GET /api/products/:id — single product + BOM + dept times
 app.get("/:id", async (c) => {
+  const refused = await requireAnyRead(c, PRODUCTS_READ);
+  if (refused) return refused;
   const product = await fetchProductWithChildren(c.var.DB, c.req.param("id"));
   if (!product) {
     return c.json({ success: false, error: "Product not found" }, 404);

@@ -114,8 +114,8 @@ legacy path) plus component-level picks on `affectedProducts[].components`, all 
 | `ServiceOrderDetailPage` | `src/pages/service-orders/detail.tsx:129` | Plural SV-order detail (returns, repair scope) |
 | `app.post("/")` (case create) | `src/api/routes/service-cases.ts:685` | Create case + RCA/affected-products sanitize |
 | `app.put("/:id")` (case edit) | `src/api/routes/service-cases.ts:828` | Case edit (`ensureCaseLinkColumns` `:239`) |
-| `STATUS_TRANSITIONS` (case) | `src/api/routes/service-cases.ts:60` | Legal case status moves |
-| `sanitizeRootCauses` / `synthesizeRootCauses` | `src/api/routes/service-cases.ts:178 / 208` | RCA normalization |
+| `STATUS_TRANSITIONS` (case) | `src/api/routes/service-cases.ts:61` | Legal case status moves |
+| `sanitizeRootCauses` / `synthesizeRootCauses` | `src/api/routes/service-cases.ts:186 / 216` | RCA normalization |
 | `app.post("/")` (SV-order create) | `src/api/routes/service-orders.ts:556` | Plural SV order create (`ensureServiceOrderMigrations` `:531`) |
 | `app.put("/:id/mode")` | `src/api/routes/service-orders.ts:1222` | Set SV-order mode/scope |
 | `app.post("/:id/returns")` | `src/api/routes/service-orders.ts:1481` | Record a return line |

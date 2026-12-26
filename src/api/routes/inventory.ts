@@ -19,8 +19,8 @@
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { freshReads } from "../lib/worker-perf";
-import { hasAnyRead, hasPermission, requirePermission } from "../lib/rbac";
-import { STOCK_COST_READ } from "../lib/read-gates";
+import { hasAnyRead, hasPermission, requirePermission, requireAnyRead } from "../lib/rbac";
+import { STOCK_COST_READ, INVENTORY_READ } from "../lib/read-gates";
 import { SELLING_PRICE_FIELDS } from "./products";
 import { getOrgId } from "../lib/tenant";
 import { fetchFilteredPOs } from "./production-orders";
@@ -196,6 +196,8 @@ function parseBuckets(raw: string | undefined): Set<InventoryBucket> {
 }
 
 app.get("/", async (c) => {
+  const refused = await requireAnyRead(c, INVENTORY_READ, ["operations"]);
+  if (refused) return refused;
   const buckets = parseBuckets(c.req.query("buckets"));
 
   const [productsRes, wipRes, rmRes] = await Promise.all([
