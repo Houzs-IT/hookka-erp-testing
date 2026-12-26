@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useEffect, useRef, useState, useMemo } from "react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
@@ -137,11 +137,20 @@ export default function NotificationsPage() {
     filter === "ALL"
       ? notificationsUrl(limit)
       : notificationsUrl("all", filter === "UNREAD" ? undefined : filter);
-  const { data: fetched, loading } = useCachedJson<unknown>(url);
+  const { data: fetched, loading, refresh } = useCachedJson<unknown>(url);
   // Keep the rows on screen while a longer or different list is on its way.
   const [notifResp, setNotifResp] = useState<unknown>(fetched);
   if (fetched != null && fetched !== notifResp) setNotifResp(fetched);
-  const counts = useShellBadges().notifications;
+  const { notifications: counts, loaded: counted } = useShellBadges();
+  // The tiles follow the minute's count, so the rows must too. The first reading is only remembered.
+  const changed = `${counts.total}|${counts.latest}`;
+  const seenChange = useRef<string | null>(null);
+  useEffect(() => {
+    if (!counted) return;
+    const was = seenChange.current;
+    seenChange.current = changed;
+    if (was !== null && was !== changed) refresh();
+  }, [changed, counted, refresh]);
 
   const notifications: Notification[] = useMemo(() => {
     const list = parseNotificationList(notifResp);

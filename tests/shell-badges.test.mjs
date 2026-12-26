@@ -116,11 +116,40 @@ test("one reply carries every badge; a slow or broken count is null and the rest
     await ask("/api/shell/badges?only=meetings&fresh=1");
     assert.equal(hubAsks("/meetings/unread"), 2);
 
+    // A late answer is kept for the next read.
+    let answerLate;
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (url) =>
+      String(url).includes("/tickets/unread-count") ? new Promise((r) => (answerLate = r)) : realFetch(url);
+    const askLate = mount(makeDb(), "late-hub", env);
+    assert.equal((await (await askLate("/api/shell/badges?only=it")).json()).it, null);
+    answerLate(Response.json({ unread: 7 }));
+    await new Promise((r) => setImmediate(r));
+    assert.equal((await (await askLate("/api/shell/badges?only=it")).json()).it, 7);
+    globalThis.fetch = realFetch;
+
     slow = true;
     const late = await (await mount(makeDb(), "someone-else", env)("/api/shell/badges")).json();
     assert.equal(late.it, null);
     assert.equal(late.meetings, 2);
   } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test("the hub cache runs out before the screen's next minute read", needsSqlite, async () => {
+  const real = globalThis.fetch;
+  let asks = 0;
+  globalThis.fetch = async () => (asks++, Response.json({ unread: asks }));
+  mock.timers.enable({ apis: ["Date"], now: 5_000_000 });
+  try {
+    const ask = mount(makeDb(), "minute-user", { IT_HUB_URL: "https://hub.test", IT_HUB_API_KEY: "test-key" });
+    const it = async () => (await (await ask("/api/shell/badges?only=it")).json()).it;
+    assert.equal(await it(), 1);
+    mock.timers.tick(59_500); // the first answer took half a second
+    assert.equal(await it(), 2);
+  } finally {
+    mock.timers.reset();
     globalThis.fetch = real;
   }
 });
