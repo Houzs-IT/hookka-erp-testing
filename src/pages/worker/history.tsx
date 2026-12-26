@@ -6,6 +6,7 @@
 // from the bottom of the Pay page (owner 2026-10-05) so it has its own tab
 // right after Home.
 // ============================================================
+import { WorkerSlowLoad } from "@/components/worker/slow-load";
 import { useEffect, useState } from "react";
 import { useT } from "@/lib/worker-i18n";
 import { workerFetch } from "@/layouts/WorkerLayout";
@@ -48,6 +49,7 @@ export default function WorkerHistoryPage() {
   const [period, setPeriod] = useState(months[0]);
   const [hist, setHist] = useState<MonthHistory | null>(null);
   const [loading, setLoading] = useState(true);
+  const [retryKey, setRetryKey] = useState(0);
   const [error, setError] = useState(false);
 
   /* eslint-disable react-hooks/set-state-in-effect -- loading/error flags reset synchronously when the month changes; setHist lands inside the async callback (same pattern as team.tsx) */
@@ -79,7 +81,7 @@ export default function WorkerHistoryPage() {
     return () => {
       cancelled = true;
     };
-  }, [period]);
+  }, [period, retryKey]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   return (
@@ -102,7 +104,7 @@ export default function WorkerHistoryPage() {
       </div>
 
       {loading ? (
-        <div className="pt-8 text-center text-[#5A5550]">{t("common.loading")}</div>
+        <WorkerSlowLoad loading onRetry={() => setRetryKey((k) => k + 1)} t={t} />
       ) : error ? (
         <div className="pt-8 text-center text-[#9A3A2D]">{t("common.error")}</div>
       ) : hist && hist.daily.length > 0 ? (

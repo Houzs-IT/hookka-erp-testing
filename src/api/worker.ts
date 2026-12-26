@@ -177,6 +177,22 @@ export type Env = {
 
 const app = new Hono<Env>();
 
+// Stickers printed while a browser sat on the bare pages.dev domain carry
+// that origin, so floor phones split across two hosts (seen in the
+// 2026-12-26 stuck-board stack traces). Fold the bare domain back onto the
+// custom one — path and query kept, so every old sticker still resolves;
+// 308 keeps the method for any stale phone still POSTing here. Preview
+// deployments (staging.…pages.dev etc.) are subdomains and do not match.
+app.use("*", async (c, next) => {
+  const host = new URL(c.req.url).hostname;
+  if (host === "hookka-erp-testing.pages.dev") {
+    const u = new URL(c.req.url);
+    u.hostname = "erp.hookka.com";
+    return c.redirect(u.toString(), 308);
+  }
+  return next();
+});
+
 // CORS — allow the Pages origin + local Vite dev server. Override via
 // wrangler.toml [vars] API_CORS_ORIGIN for preview/prod.
 //
