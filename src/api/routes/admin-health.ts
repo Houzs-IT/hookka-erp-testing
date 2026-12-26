@@ -44,6 +44,8 @@ import { computeHealthStatus, type HealthInputs } from "../../lib/health-status"
 import { keyProblems } from "../../lib/key-probe";
 import { runKeyProbes } from "../lib/key-probes";
 import { todayInMalaysia } from "../lib/customer-overdue-sets";
+import { readErrorPlaces } from "../lib/error-places";
+import type { HubProblem } from "../lib/health-hub";
 import { readSlowTimes } from "../lib/slow-times-read";
 import type { SlowTimes } from "../../lib/slow-times";
 
@@ -1871,6 +1873,11 @@ app.get("/slow-times", async (c) => {
   const data = await withAe(c, (accountId, token) => readSlowTimes((sql) => runAeSql(accountId, token, sql), c.var.DB, day));
   return c.json({ success: true, data });
 });
+
+/** For the report to the IT Hub: where the errors of the last 24 hours were. */
+export async function measureErrorPlaces(env: unknown): Promise<HubProblem[] | null> {
+  return withAe({ env }, (accountId, token) => readErrorPlaces((sql) => runAeSql(accountId, token, sql)));
+}
 
 /** For the report to the IT Hub: today, and until 8 in the morning still the day before. */
 export async function measureSlowTimes(env: unknown, db: D1Database, now = new Date()): Promise<SlowTimes | null> {

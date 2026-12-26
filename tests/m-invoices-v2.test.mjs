@@ -1,9 +1,9 @@
 // m-invoices-v2.test.mjs — the phone Invoices list v2 (src/pages/m/lib/invoices-mobile.ts)
 // and the Invoice PDF card wiring. Rows mimic GET /api/invoices (rowToInvoiceList).
 //
-// Owner decisions 2026-10-21: desktop status colours; "Overdue" = backend
-// status, "Past due" = calculated from the due date and the balance, never
-// mixed; Outstanding = the /stats SQL; "PAID IN FULL" with no date; the PDF
+// Owner decisions 2026-10-21: desktop status colours; "Overdue" and "Past due"
+// are both calculated from the due date and the balance (no code sets the
+// OVERDUE status); Outstanding = the /stats SQL; "PAID IN FULL" with no date; the PDF
 // card is invoice-only and gated on invoices:read.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -106,10 +106,10 @@ test("search covers invoice no, customer, DO, SO and customer PO", () => {
   assert.equal(matchesInvoiceQuery(LIST[0], "  "), true);
 });
 
-test("status counts are backend statuses; summary uses the /stats outstanding set", () => {
-  const c = statusCounts(LIST);
-  assert.deepEqual(c, { "": 7, DRAFT: 1, SENT: 2, PARTIAL_PAID: 1, PAID: 1, OVERDUE: 1, CANCELLED: 1 });
-  assert.equal(statusCounts([inv({ status: "VOID" })])[""], 1, "legacy status counts under All only");
+test("Overdue is counted by date, the other chips by status; summary uses the /stats outstanding set", () => {
+  const c = statusCounts(LIST, TODAY);
+  assert.deepEqual(c, { "": 7, DRAFT: 1, SENT: 2, PARTIAL_PAID: 1, PAID: 1, OVERDUE: 2, CANCELLED: 1 }, "inv-7 is Sent and Overdue, once in All");
+  assert.equal(statusCounts([inv({ status: "VOID" })], TODAY)[""], 1, "legacy status counts under All only");
 
   const all = summarize(LIST, "", TODAY);
   assert.equal(all.count, 7);
@@ -127,10 +127,10 @@ test("status counts are backend statuses; summary uses the /stats outstanding se
   assert.equal(sent.pastDueSen, all.pastDueSen, "past due is independent of the chip");
 });
 
-test("the Past Due filter is separate from the Overdue status chip", () => {
+test("the Overdue chip lists what the Past Due filter lists", () => {
   const ids = (xs) => xs.map((r) => r.id);
   assert.deepEqual(ids(filterInvoices(LIST, { chip: "", pastDue: true, q: "", today: TODAY })), ["inv-3", "inv-7"]);
-  assert.deepEqual(ids(filterInvoices(LIST, { chip: "OVERDUE", pastDue: false, q: "", today: TODAY })), ["inv-3"]);
+  assert.deepEqual(ids(filterInvoices(LIST, { chip: "OVERDUE", pastDue: false, q: "", today: TODAY })), ["inv-3", "inv-7"]);
   assert.deepEqual(ids(filterInvoices(LIST, { chip: "SENT", pastDue: true, q: "", today: TODAY })), ["inv-7"]);
   assert.deepEqual(ids(filterInvoices(LIST, { chip: "", pastDue: false, q: "mewah", today: TODAY })), ["inv-1"]);
 });

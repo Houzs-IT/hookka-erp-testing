@@ -82,6 +82,8 @@ const SLOW_MS = 2000;
 // More than one page in twenty kept somebody waiting; a handful of waits on a quiet day is not a pattern.
 const SLOW_WAITS_SHARE = 0.05;
 const SLOW_WAITS_MIN = 20;
+/** Pages of the "When is it slow" figures named in the problem list. */
+const MAX_SLOW_PAGES = 8;
 const GB = 1024 ** 3;
 // Three quarters of the 8 GB disk that comes with the Supabase Pro plan; past 8 GB the extra is billed.
 const DB_SIZE_WARN_BYTES = 6 * GB;
@@ -288,6 +290,22 @@ function slowTimesCheck(t: SlowTimes | null): HubCheck | null {
   };
 }
 
+/** The pages people waited on most, with the requests behind it: that is where IT has to look. */
+function slowPageProblems(t: SlowTimes | null): HubProblem[] {
+  if (!t) return [];
+  const start = Date.parse(`${t.day}T00:00:00+08:00`);
+  return t.parts
+    .flatMap((part) => part.pages.map((page) => ({ part, page })))
+    .sort((a, b) => b.page.waits - a.page.waits)
+    .slice(0, MAX_SLOW_PAGES)
+    .map(({ part, page }) => ({
+      at: new Date(start + part.fromMin * 60_000).toISOString(),
+      what: `${part.label}: ${page.waits} wait${page.waits === 1 ? "" : "s"} longer than 3 seconds in ${page.opens} openings, up to ${(page.worstMs / 1000).toFixed(1)} s`,
+      where: page.name,
+      error: page.requests.map((r) => `${maskRoute(r.path)} ${r.n}x`).join(", ") || null,
+    }));
+}
+
 export function buildHealthReport(s: HubSignals, nowIso: string): HubHealthReport {
   const checks = [
     databaseCheck(s.db),
@@ -379,6 +397,8 @@ export interface HealthHubDeps {
   measureBanner: () => Promise<BannerMeasure>;
   measureEndpoints: () => Promise<EndpointRow[] | null>;
   measureSlowTimes: () => Promise<SlowTimes | null>;
+  /** Where the errors of the last day were (error-places.ts). */
+  measureErrorPlaces: () => Promise<HubProblem[] | null>;
   now?: Date;
 }
 
@@ -397,10 +417,11 @@ export async function collectSignals(deps: HealthHubDeps): Promise<HubSignals> {
     ? { ok: true, latency_ms: Date.now() - t0 }
     : { ok: false, latency_ms: null, error: "database did not answer" };
 
-  const [banner, endpoints, slowTimes] = await Promise.all([
+  const [banner, endpoints, slowTimes, errorPlaces] = await Promise.all([
     attempt("speed and errors", deps.measureBanner),
     attempt("endpoints", deps.measureEndpoints),
     attempt("slow times", deps.measureSlowTimes),
+    attempt("error places", deps.measureErrorPlaces),
   ]);
   const signals: HubSignals = { db: dbState, emails: null, history: null, scans: null, dbSizeBytes: null, banner, endpoints, slowTimes, problems: [] };
   if (!alive) {
@@ -503,7 +524,11 @@ export async function collectSignals(deps: HealthHubDeps): Promise<HubSignals> {
       error: scrubError(x.error),
     }));
   });
-  signals.problems = [...(emailProblems ?? []), ...(historyProblems ?? []), ...(scanProblems ?? [])].sort((a, b) => b.at.localeCompare(a.at));
+  const newestFirst = (a: HubProblem, b: HubProblem) => b.at.localeCompare(a.at);
+  const errors = [...(errorPlaces ?? []), ...slowPageProblems(slowTimes)];
+  // A day with many failed mails must not push these off the list.
+  const others = [...(emailProblems ?? []), ...(historyProblems ?? []), ...(scanProblems ?? [])].sort(newestFirst).slice(0, MAX_PROBLEMS - errors.length);
+  signals.problems = [...errors, ...others].sort(newestFirst);
   return signals;
 }
 

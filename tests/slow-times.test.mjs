@@ -39,8 +39,8 @@ test("one wait that lasts over the minute is one wait; two people waiting are tw
     slow("08:20", "/worker", "worker:A"), slow("08:01", "/worker", "worker:B"),
   ], [], SHIFT);
   const [home] = part(t, "start").pages;
-  assert.deepEqual({ ...home, request: "" }, { name: "Worker app · Home", waits: 3, blank: 1, people: 2, worstMs: 18700, opens: 0, request: "" });
-  assert.equal(home.request, "/api/worker/today", "the request that was slow most often");
+  assert.deepEqual({ ...home, requests: [] }, { name: "Worker app · Home", waits: 3, blank: 1, people: 2, worstMs: 18700, opens: 0, requests: [] });
+  assert.equal(home.requests[0].path, "/api/worker/today", "the request that was slow most often");
 });
 
 test("phones that did not say whose they are: one page asking three things at once is one wait, not three", () => {
