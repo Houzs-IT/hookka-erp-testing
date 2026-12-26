@@ -2693,6 +2693,29 @@ async function gateFanOutSequence(
   return gate.response;
 }
 
+// Owner 2026-12-26: the repair's dry-run list, readable by an admin session
+// (the dispatch workflow prints counts only — the repo is public). Read-only:
+// the write stays behind CRON_SECRET in /api/internal/complete-partial-scans.
+app.get("/partial-scans", async (c) => {
+  const denied = await requirePermission(c, "production-orders", "read");
+  if (denied) return denied;
+  const { listPartialScans } = await import("../lib/complete-partial-scans");
+  const rows = await listPartialScans(c.var.DB);
+  return c.json({
+    success: true,
+    data: rows.map((r) => ({
+      po: r.poNo,
+      dept: r.departmentCode,
+      wip: r.wipLabel,
+      status: r.status,
+      scannedAt: r.firstScanAt,
+      by: r.firstScanBy,
+      held: (r.holdReason ?? "") !== "" ? true : undefined,
+      cancelled: (r.poStatus ?? "").toUpperCase() === "CANCELLED" ? true : undefined,
+    })),
+  });
+});
+
 app.post("/:id/scan-complete-dept", async (c) => {
   // Two auth paths (mirrors /scan-complete): a dashboard user (userId stamped
   // by auth-middleware) is authorised via RBAC; a shop-floor worker call

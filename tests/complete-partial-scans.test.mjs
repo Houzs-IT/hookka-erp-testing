@@ -43,3 +43,17 @@ test("the endpoint is CRON_SECRET-gated and dry-run by default; the workflow is 
   assert.ok(!/\n\s*schedule:/.test(yml), "NEVER on a schedule — one-time repair");
   assert.ok(yml.includes("log-safe-body.jq"), "public log goes through the one canonical counts-only filter");
 });
+
+test("the selection SQL actually runs against the schema (hold lives on sales_orders)", async () => {
+  const { openWorkOrderDb } = await import("./_work-order-db.mjs");
+  const { listPartialScans } = await import("../src/api/lib/complete-partial-scans.ts");
+  const rows = await listPartialScans(openWorkOrderDb()); // throws on a wrong column
+  assert.ok(Array.isArray(rows));
+});
+
+test("the dry-run list has an admin read gated like its module; write stays CRON-gated", () => {
+  const po = readFileSync(new URL("../src/api/routes/production-orders.ts", import.meta.url), "utf8");
+  const i = po.indexOf('app.get("/partial-scans"');
+  assert.ok(i > 0, "admin reader exists");
+  assert.ok(po.slice(i, i + 400).includes('requirePermission(c, "production-orders", "read")'), "gated by the module's own registered resource");
+});
