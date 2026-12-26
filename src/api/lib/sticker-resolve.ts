@@ -1,8 +1,5 @@
-import {
-  deriveBarcodeToken,
-  deptOfBarcodeToken,
-  isBarcodeToken,
-} from "../../lib/job-card-id";
+import { isBarcodeToken } from "../../lib/job-card-id";
+import { cardOfBarcode } from "./card-barcodes";
 
 export type PoMatch = {
   productionOrderId: string;
@@ -71,7 +68,7 @@ export async function resolvePo(
   };
 
   // 1) PO number / PO id (exact — the sticker encodes the stored poNo verbatim).
-  let row = await db
+  const row = await db
     .prepare(
       `SELECT ${PO_COLS}
          FROM production_orders WHERE poNo = ? OR id = ? LIMIT 1`,
@@ -80,76 +77,33 @@ export async function resolvePo(
     .first<PoRow>();
   if (row) return toMatch(row);
 
-  // 2) Job-card id (other-dept per-piece stickers encode the jc id in op=).
-  // Pull the card's wipLabel so the racked piece reads as its WIP.
-  row = await db
-    .prepare(
-      `SELECT po.id AS id, po.poNo AS poNo, po.productName AS productName,
-              po.productCode AS productCode, po.sizeLabel AS sizeLabel,
-              po.salesOrderNo AS salesOrderNo, jc.wipLabel AS wipLabel
-         FROM production_orders po
-         JOIN job_cards jc ON jc.productionOrderId = po.id
-        WHERE jc.id = ? LIMIT 1`,
-    )
-    .bind(term)
-    .first<PoRow>();
-  // The job-card-id sticker IS this card, so stamp it by id: term is the jc id.
-  if (row) return { ...toMatch(row), jobCardId: term };
+  // 2) Job-card id (other-dept per-piece stickers encode the jc id in op=). The
+  // card's wipLabel comes along so the racked piece reads as its WIP, and its id
+  // so stock-in stamps exactly that card.
+  const byCard = async (cardId: string): Promise<PoMatch | null> => {
+    const r = await db
+      .prepare(
+        `SELECT po.id AS id, po.poNo AS poNo, po.productName AS productName,
+                po.productCode AS productCode, po.sizeLabel AS sizeLabel,
+                po.salesOrderNo AS salesOrderNo, jc.wipLabel AS wipLabel
+           FROM production_orders po
+           JOIN job_cards jc ON jc.productionOrderId = po.id
+          WHERE jc.id = ? LIMIT 1`,
+      )
+      .bind(cardId)
+      .first<PoRow>();
+    return r ? { ...toMatch(r), jobCardId: cardId } : null;
+  };
+  const card = await byCard(term);
+  if (card) return card;
 
-  // 3) SHORT schedule Code 128 token (b<deptNN><hash>) — not a stored id;
-  // re-derive deriveBarcodeToken across EVERY card in the token's department
-  // (the leading 2 digits) and match. Bounded by one dept's cards; works for
-  // new + old cards with no id rewrite. try/catch keeps any hiccup graceful.
+  // 3) The 10-digit code of a schedule line: not a stored id, it stands for one.
   if (isBarcodeToken(term)) {
-    const deptCode = deptOfBarcodeToken(term);
-    if (deptCode) {
-      try {
-        const cand =
-          (
-            await db
-              .prepare(
-                `SELECT id, productionOrderId, departmentCode, wipLabel
-                   FROM job_cards WHERE departmentCode = ?`,
-              )
-              .bind(deptCode)
-              .all<{
-                id: string;
-                productionOrderId: string;
-                departmentCode: string | null;
-                wipLabel: string | null;
-              }>()
-          ).results ?? [];
-        // BUG-2026-08-13-146, second site. Same non-unique key, and here the
-        // resolved card id is STAMPED onto a stock-in (`jobCardId: hit.id`), so
-        // a collision files someone else's piece into the rack. Exactly one
-        // claimant or nothing — see the twin in `worker.ts`.
-        const tokenHits = cand.filter(
-          (j) =>
-            deriveBarcodeToken(j.id, j.departmentCode ?? deptCode) === term,
-        );
-        if (tokenHits.length > 1) {
-          console.warn(
-            "[public-rack-qr] barcode token is ambiguous — refusing to guess:",
-            { term, count: tokenHits.length },
-          );
-        }
-        const hit = tokenHits.length === 1 ? tokenHits[0] : undefined;
-        if (hit) {
-          row = await db
-            .prepare(
-              `SELECT ${PO_COLS}
-                 FROM production_orders WHERE id = ? LIMIT 1`,
-            )
-            .bind(hit.productionOrderId)
-            .first<PoRow>();
-          // Carry the matched card's WIP label so the piece reads as its WIP,
-          // and its id so stock-in stamps that exact card.
-          if (row)
-            return { ...toMatch({ ...row, wipLabel: hit.wipLabel }), jobCardId: hit.id };
-        }
-      } catch (e) {
-        console.warn("[public-rack-qr] barcode-token resolve failed:", e);
-      }
+    try {
+      const hit = await cardOfBarcode(db, term);
+      if (hit) return await byCard(hit.id);
+    } catch (e) {
+      console.warn("[public-rack-qr] barcode-token resolve failed:", e);
     }
   }
   return null;

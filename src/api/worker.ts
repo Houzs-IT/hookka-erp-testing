@@ -791,6 +791,18 @@ app.post("/api/internal/warm-lists", async (c) => {
       }
     }]);
   }
+  // 6. The printed codes of the cards made since the last tick, so a scan finds
+  // its card without reading every card of the department.
+  steps.push(["barcodes", async () => {
+    try {
+      const { addMissingBarcodes } = await import("./lib/card-barcodes");
+      const r = await addMissingBarcodes(c.var.DB, hasTime);
+      out.barcodes = { ok: true, ...r };
+      note("barcodes", r.added > 0);
+    } catch (e) {
+      fail("barcodes", e);
+    }
+  }]);
   // No step starts past the budget; a different one goes first in each 5-minute
   // slot, so none is left out every time.
   const first = slot % steps.length;

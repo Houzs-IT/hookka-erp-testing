@@ -28,7 +28,8 @@ import { isShownInBrowser, servedType } from "../lib/served-file";
 import { computeMonthlyLabor, computeAttendanceDayDetail, absenceCutoffDay, effectiveSalarySenForMonth, loggedHours, otHoursOfDay, payDayType, workerPayrollDayRateSen } from "../../lib/labor-engine";
 import { creditCardToPics, jcMinutesTotal } from "../../lib/job-card-minutes";
 import { dayKey } from "../lib/workforce-perf";
-import { deriveBarcodeToken, deptOfBarcodeToken, isBarcodeToken } from "../../lib/job-card-id";
+import { isBarcodeToken } from "../../lib/job-card-id";
+import { cardOfBarcode } from "../lib/card-barcodes";
 import { computeMonthlyEfficiencyByWorker, helperWorkerIds, resolveEfficiencyAllowanceSen, monthBounds } from "../lib/efficiency-allowance";
 import { resolveLeadershipAllowanceSen } from "../lib/leadership-allowance";
 import { workerKpiPayoutsForPayroll } from "./kpi";
@@ -852,79 +853,23 @@ app.get("/scan-lookup", async (c) => {
       ).results ?? [];
   }
 
-  // Schedule Code 128: the printed barcode is the SHORT token b<deptNN><7hash>,
-  // which is NOT a stored id — resolve it by re-deriving deriveBarcodeToken
-  // across that department's OPEN cards (the token's 2 digits = dept code).
-  // Bounded by current WIP for one dept; works for new AND old cards alike, with
-  // no id rewrite and no new column.
+  // The 10-digit code of a schedule line. A finished card is found too, so a
+  // second scan says "already done" and not "Not found" (Wei Siang 2026-06-17).
   if (poRows.length === 0 && isBarcodeToken(term)) {
-    const deptCode = deptOfBarcodeToken(term);
-    if (deptCode) {
-      // Resolve the schedule Code 128 by re-deriving deriveBarcodeToken across
-      // EVERY card in the department — INCLUDING completed ones, so re-scanning
-      // a finished card surfaces it ("already done") instead of a baffling
-      // "Not found" (Wei Siang 2026-06-17: token 0319032601 was a COMPLETED
-      // WOOD_CUT card that the old `status <> 'COMPLETED'` filter hid → "Not
-      // found"). The earlier all-status 500 ("出错了 / something went wrong") was
-      // the `wipKey` column — a 60+ char BOM string pulled for every dept card,
-      // which blew up the payload; it is no longer selected here, so the
-      // candidate scan is just 3 small columns and safe at any status. The
-      // try/catch + the wrapped response build below keep any hiccup graceful
-      // (empty → "Not found"), never a 500.
-      try {
-        const cand =
+    try {
+      const card = await cardOfBarcode(c.var.DB, term);
+      if (card) {
+        poRows =
           (
             await c.var.DB.prepare(
-              `SELECT id, productionOrderId, departmentCode
-                 FROM job_cards
-                WHERE departmentCode = ?`,
+              "SELECT * FROM production_orders WHERE id = ? LIMIT 1",
             )
-              .bind(deptCode)
-              .all<{
-                id: string;
-                productionOrderId: string;
-                departmentCode: string | null;
-              }>()
+              .bind(card.productionOrderId)
+              .all<PoRowFull>()
           ).results ?? [];
-        // BUG-2026-08-13-152. COUNT the claimants — this was `.find(...)`,
-        // first-one-wins on a NON-UNIQUE key. `deriveBarcodeToken` is an
-        // 8-digit FNV-1a fold (`% 100_000_000`), and the comment above it
-        // justifies the collision risk as "bounded by current WIP for one
-        // dept". The SELECT here has NO status filter — deliberately, so a
-        // finished card reports "already done" instead of "Not found" — so the
-        // real population is every job card the department has EVER had, and
-        // the justification does not hold for it. Two cards folding to the same
-        // 8 digits made the scanner silently open the WRONG one, which then
-        // gets completed and paid.
-        //
-        // A collision is now a refusal: `hit` stays undefined, the lookup
-        // returns empty and the worker sees "Not found" and can retry with the
-        // QR. "Cannot resolve this barcode" is a bad day; "resolved to someone
-        // else's card" is a wrong stock movement and a wrong piece count.
-        const tokenHits = cand.filter(
-          (j) =>
-            deriveBarcodeToken(j.id, j.departmentCode ?? deptCode) === term,
-        );
-        if (tokenHits.length > 1) {
-          console.warn(
-            "[scan-lookup] barcode token is ambiguous — refusing to guess:",
-            { term, count: tokenHits.length },
-          );
-        }
-        const hit = tokenHits.length === 1 ? tokenHits[0] : undefined;
-        if (hit) {
-          poRows =
-            (
-              await c.var.DB.prepare(
-                "SELECT * FROM production_orders WHERE id = ? LIMIT 1",
-              )
-                .bind(hit.productionOrderId)
-                .all<PoRowFull>()
-            ).results ?? [];
-        }
-      } catch (e) {
-        console.warn("[scan-lookup] barcode-token resolve failed:", e);
       }
+    } catch (e) {
+      console.warn("[scan-lookup] barcode-token resolve failed:", e);
     }
   }
 
