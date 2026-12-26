@@ -33,16 +33,14 @@ export function useOverdueCounts<T>(url: string | null) {
     dueAt.current = now + OVERDUE_EVERY_MS;
     return now < freshUntil.current ? "fresh=1" : "";
   }, []);
-  const { data, refresh, failure, isFetching } = useCachedJson<T>(url, 300, { askWith });
+  const { data, refresh, poll, failedAt, isFetching } = useCachedJson<T>(url, 300, { askWith });
 
   // Asking again would cancel a recount that is still running.
   useInterval(() => {
-    if (url && Date.now() >= dueAt.current && !isFetching()) refresh();
+    if (!url || isFetching()) return;
+    if (failedAt() > 0) dueAt.current = Math.min(dueAt.current, failedAt() + OVERDUE_RETRY_MS);
+    if (Date.now() >= dueAt.current) poll();
   }, LOOK_EVERY_MS);
-
-  useEffect(() => {
-    if (failure) dueAt.current = Math.min(dueAt.current, Date.now() + OVERDUE_RETRY_MS);
-  }, [failure]);
 
   /** The viewer's own save has landed. */
   const afterOwnSave = useCallback(() => {

@@ -374,7 +374,7 @@ export default function InvoicesPage() {
       }
     } catch (err) {
       // Show the server's reason (e.g. "already invoiced") in the dialog.
-      setCreateError(err instanceof Error && err.message ? err.message : "Couldn't create the invoice. Please try again.");
+      setCreateError(humanizeError(err, "Couldn't create the invoice. Please try again."));
     } finally {
       setCreating(false);
     }
@@ -394,7 +394,7 @@ export default function InvoicesPage() {
         refreshInvStats();
       } else toast.error(paymentRefusalText((data as { error?: string }).error || "Couldn't change the status."));
     } catch (err) {
-      toast.error(err instanceof Error && err.message ? err.message : "Couldn't change the status."); refreshInvoices();
+      toast.error(humanizeError(err, "Couldn't change the status.")); refreshInvoices();
     }
   };
 
@@ -609,7 +609,7 @@ export default function InvoicesPage() {
       invalidateCachePrefix("/api/invoices");
       refreshInvoices();
       refreshInvStats();
-      toast.error(paymentRefusalText(err instanceof Error && err.message ? err.message : "Couldn't record the payment."));
+      toast.error(paymentRefusalText(humanizeError(err, "Couldn't record the payment.")));
     }
     setPaymentSubmitting(false);
   };
@@ -921,7 +921,7 @@ export default function InvoicesPage() {
                 All Invoices
                 {(filterStatus || filterCustomer || filterDateFrom || filterDateTo) && (
                   <span className="text-sm font-normal text-[#6B7280]">
-                    ({totalInvoicesServer.toLocaleString()} matching)
+                    ({(loading || listLoadError(invResp, invError)) && totalInvoicesServer === 0 ? "—" : totalInvoicesServer.toLocaleString()} matching)
                   </span>
                 )}
               </CardTitle>
@@ -1017,7 +1017,7 @@ export default function InvoicesPage() {
               {/* Pagination footer */}
               <div className="flex items-center justify-between border-t border-[#E2DDD8] pt-3 mt-3 text-sm text-[#6B7280]">
                 <span>
-                  {totalInvoicesServer.toLocaleString()} invoice
+                  {(loading || listLoadError(invResp, invError)) && totalInvoicesServer === 0 ? "—" : totalInvoicesServer.toLocaleString()} invoice
                   {totalInvoicesServer === 1 ? "" : "s"}
                   {loadedAll ? " · all loaded" : ""}
                 </span>

@@ -820,6 +820,18 @@ app.post("/api/internal/warm-lists", async (c) => {
       fail("finishedGoods", e);
     }
   }]);
+  // 8. What each department finished per day: the Scan page of every phone, Floor
+  // Live and the dashboards read this one copy.
+  steps.push(["deptCompleted", async () => {
+    try {
+      const { deptCompletedByDay } = await import("./lib/dept-completed");
+      const days = await deptCompletedByDay(c, DEFAULT_ORG_ID, { awaitStale: true });
+      out.deptCompleted = { ok: true, days: days.length };
+      note("deptCompleted", true);
+    } catch (e) {
+      fail("deptCompleted", e);
+    }
+  }]);
   // No step starts past the budget; a different one goes first in each 5-minute
   // slot, so none is left out every time.
   const first = slot % steps.length;

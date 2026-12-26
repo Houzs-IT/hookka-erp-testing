@@ -88,6 +88,26 @@ test("the order is delivered and billed", async () => {
   for (const p of ["/api/invoices?page=1&limit=20&search=INV", "/api/invoices/stats", `/api/invoices/${one("SELECT id FROM invoices").id}`]) ok(await call("GET", p));
 });
 
+test("finished orders come a page at a time, with and without a finished day", async () => {
+  const pos = db.raw.prepare("SELECT id FROM production_orders ORDER BY id").all().map((p) => p.id);
+  assert.equal(pos.length, 2);
+  db.raw.prepare("UPDATE production_orders SET status = 'COMPLETED', completed_date = '2026-01-05' WHERE id = ?").run(pos[0]);
+  db.raw.prepare("UPDATE production_orders SET status = 'CANCELLED', completed_date = NULL WHERE id = ?").run(pos[1]);
+  for (const q of ["fields=minimal&cards=overview", "fields=minimal&dept=WEBBING", "fields=minimal&cat=ACCESSORY&dueFrom=2020-01-01&dueTo=2099-01-01", "fields=minimal&includeArchive=true"]) {
+    const page = async (more) => {
+      const r = await call("GET", `/api/production-orders?${q}&history=1&limit=1${more}`);
+      ok(r);
+      return r.body;
+    };
+    const first = await page("");
+    assert.deepEqual(first.data.map((o) => o.id), [pos[1]], `${q}: cancelled today comes before finished in January`);
+    const second = await page(`&before=${encodeURIComponent(first.nextCursor)}`);
+    // The cancelled one changed a moment ago, so it comes along again.
+    assert.deepEqual(second.data.map((o) => o.id), [pos[1], pos[0]], q);
+    assert.equal(second.nextCursor, null, q);
+  }
+});
+
 test("one stock entry and the history list", async () => {
   ok(await call("POST", "/api/stock-adjustments", { type: "RM", itemId: "rm1", direction: "IN", quantity: 3, qtyDelta: 3, unitCostSen: 150, reason: "FOUND", notes: "" }));
   const list = ok(await call("GET", "/api/stock-adjustments"));

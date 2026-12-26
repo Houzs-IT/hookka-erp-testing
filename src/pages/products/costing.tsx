@@ -10,6 +10,7 @@
 // /api/product-costing/:id); this page only lays it out. The calculator uses
 // the same pure helpers so the numbers agree.
 // ---------------------------------------------------------------------------
+import { humanizeError } from "@/lib/humanize-error";
 import { useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import { isUnknownOutcome, useCachedJson } from "@/lib/cached-fetch";
@@ -252,7 +253,7 @@ export default function ProductCostingPage() {
   if (!c && isUnknownOutcome(failure) && failure) {
     return <RecordLoadError subject="product costing" failure={failure} onRetry={refresh} backTo="/products" backLabel="Back to Products" />;
   }
-  if (!c) return <div className="p-6 text-sm text-[#B91C1C]">{resp?.error || (error ? String(error) : "Costing not available")}</div>;
+  if (!c) return <div className="p-6 text-sm text-[#B91C1C]">{humanizeError(resp?.error || error, "Costing not available")}</div>;
 
   const total = c.totalSen;
   const price2 = prices.find((p) => p.label === "Price 2")?.sen ?? null;

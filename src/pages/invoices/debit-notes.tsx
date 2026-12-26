@@ -1,3 +1,4 @@
+import { humanizeError } from "@/lib/humanize-error";
 import { useState, useMemo, useEffect, useRef } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { FinancePageTitle } from "@/components/finance/page-title";
@@ -245,7 +246,7 @@ export default function DebitNotesPage() {
         refreshDebitNotes();
       }
     } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : "Could not save the debit note");
+      toast.error(humanizeError(e, "Could not save the debit note"));
     }
     setCreating(false);
   };

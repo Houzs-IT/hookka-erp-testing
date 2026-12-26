@@ -14,7 +14,7 @@
 // Money is integer sen. This screen only DISPLAYS rates — DO cost is computed
 // by the API (delivery-orders.ts), never here.
 // ===========================================================================
-import { httpWords } from "@/lib/humanize-error";
+import { httpWords, humanizeError } from "@/lib/humanize-error";
 import { invalidateCachePrefix } from "@/lib/cached-fetch";
 import { MALAYSIA_STATES } from "@/lib/malaysia-states";
 
@@ -181,7 +181,7 @@ export async function send(url: string, method: "POST" | "PUT" | "DELETE", body?
     }
     return { ok: true, data: json.data ?? null };
   } catch (e) {
-    return { ok: false, status: 0, error: e instanceof Error && e.message ? `Network error: ${e.message}` : "Network error. Check your connection and try again." };
+    return { ok: false, status: 0, error: humanizeError(e, "Network error. Check your connection and try again.") };
   }
 }
 

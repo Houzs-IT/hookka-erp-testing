@@ -131,7 +131,7 @@ test("owner 2026-11-10: headings share the rows' grid; a picked past day shows t
   assert.match(view, /const COLS = "grid grid-cols-\[minmax\(0,1fr\)_3rem_2\.25rem_2\.75rem\]/);
   assert.equal((view.match(/\$\{COLS\}/g) ?? []).length, 2, "header and rows use the same grid");
   // The completed strip (owner 2026-11-12) refreshes on the same tick, which stops while another dashboard tab is shown.
-  assert.match(view, /useInterval\(\(\) => \{ refresh\(\); completed\.refresh\(\); \}, pastDay \|\| tabHidden \? null : REFRESH_MS\)/);
+  assert.match(view, /useInterval\(\(\) => \{ poll\(\); completed\.poll\(\); \}, pastDay \|\| tabHidden \? null : REFRESH_MS\)/);
   assert.match(readFileSync("src/pages/dashboards/OperationsView.tsx", "utf8"), /<FloorLiveView period=\{period\} today=\{todayYmdMY\(\)\} onPeriodChange=\{onPeriodChange\} \/>/);
   const route = readFileSync("src/api/routes/floor-live.ts", "utf8");
   assert.match(route, /const asked = c\.req\.query\("date"\)/);

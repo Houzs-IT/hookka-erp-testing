@@ -20,7 +20,7 @@ import { requireReadOrDashboardTab } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
 import { summarizeFloorLive } from "../lib/floor-live";
 import { computeFloorLive, readFloorLiveSnapshot, readFloorLiveSnapshots } from "../lib/floor-live-data";
-import { loadDeptCompletedByDay, rangeCounts, shapeDeptCompleted, valueByDay, valueByDept } from "../lib/dept-completed";
+import { deptCompletedByDay, rangeCounts, shapeDeptCompleted, valueByDay, valueByDept } from "../lib/dept-completed";
 import { loadDeptRevenue } from "../lib/dept-revenue";
 import { cached } from "../lib/kv-cache";
 
@@ -114,7 +114,7 @@ app.get("/completed", async (c) => {
     // refreshes behind it (owner 2026-11-21: the first open waited ~28 s,
     // because the cache hard-expired after 12 quiet minutes and the value key
     // changed every day).
-    //   - the per-day history: one pass over every job card (~7 s cold).
+    //   - the per-day history (deptCompletedByDay, the copy every screen shares).
     //     The period counts are summed from it (rangeCounts) — the separate
     //     range query returned the same numbers and was a third heavy read;
     //   - production value (Department Revenue's rows) over the period and
@@ -126,7 +126,7 @@ app.get("/completed", async (c) => {
     const hiKey = to > `${month}-31` ? to : month;
     const DAY = 86400;
     const [days, revRows] = await Promise.all([
-      cached(c, `dept-completed:byday:${orgId}`, 120, () => loadDeptCompletedByDay(db, orgId), { staleSeconds: DAY }),
+      deptCompletedByDay(c, orgId),
       cached(c, `dept-completed:value:${orgId}:${lo}:${hiKey}`, 120, () => loadDeptRevenue(db, orgId, lo, hi), { staleSeconds: DAY }),
     ]);
     const range = rangeCounts(days, from, to);

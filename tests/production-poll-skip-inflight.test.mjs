@@ -81,5 +81,5 @@ test("with the isFetching guard each request lands and nothing is cancelled", as
 test("the /production poll tick checks the list request before refreshing", () => {
   const src = readFileSync(new URL("../src/pages/production/index.tsx", import.meta.url), "utf8");
   const tick = src.slice(src.indexOf("const POLL_INTERVAL_MS = 8_000;"), src.indexOf("setInterval(tick, POLL_INTERVAL_MS)"));
-  assert.match(tick, /if \(ordersFetching\(\)\) return;[\s\S]*fetchOrders\(\);/);
+  assert.match(tick, /if \(ordersFetching\(\)\) return;[\s\S]*pollOrders\(\);/);
 });

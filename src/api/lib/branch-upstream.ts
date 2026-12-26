@@ -34,6 +34,8 @@ type BranchCard = {
 
 /** Steps that start from raw material beside the main line of their branch. */
 const SIDE_START_DEPARTMENTS: ReadonlySet<string> = new Set(["FOAM_CUTTING"]);
+/** The same steps for `UPPER(department_code) IN (...)`. */
+export const SIDE_START_SQL = [...SIDE_START_DEPARTMENTS].map((d) => `'${d}'`).join(", ");
 
 const seqOf = (c: { sequence?: number | null }): number => Number(c.sequence ?? 0) || 0;
 

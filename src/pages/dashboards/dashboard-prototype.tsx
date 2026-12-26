@@ -103,7 +103,7 @@ export default function DashboardPrototypePage() {
   // The page itself reads only the small summary: `meta.months` — the months
   // that actually exist in the book, which bound the stepper — and the newest
   // day. "Today's problems" shares the same request.
-  const { data, refresh } = useCachedJson<{
+  const { data, poll } = useCachedJson<{
     meta?: { months?: string[]; monthsWithSales?: string[] };
     summary?: { latestDay?: string };
   }>(SUMMARY_FEED_URL, 300, { retryStale: true });
@@ -112,8 +112,8 @@ export default function DashboardPrototypePage() {
   // every 30 minutes on the server (owner 2026-10-19: "刷新半小时"); a page
   // left open refetches on the same beat instead of going stale.
   useInterval(() => {
-    invalidateCachePrefix("/api/dashboard/");
-    refresh();
+    invalidateCachePrefix("/api/dashboard/", { byTimer: true });
+    poll();
   }, 30 * 60 * 1000);
 
   // Driven by the months that actually HAVE SALES, not `meta.months` — that is
@@ -266,7 +266,7 @@ export default function DashboardPrototypePage() {
 
       {blocked && (
         <Card>
-          <CardContent className="py-12 text-center text-sm text-[#6B7280]">Under maintenance</CardContent>
+          <CardContent className="py-12 text-center text-sm text-[#6B7280]">You do not have access to this section. Ask an administrator.</CardContent>
         </Card>
       )}
       {/* Visited views stay mounted, hidden with display:none and frozen
