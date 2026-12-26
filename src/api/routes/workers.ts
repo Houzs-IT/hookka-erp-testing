@@ -10,6 +10,7 @@ import { syncWorkerPayroll } from "../lib/worker-payroll-sync";
 import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
+import { maySeeWorkerPrivate, withoutPrivate } from "../lib/worker-private";
 import { getOrgId } from "../lib/tenant";
 import { normalizePaymentMethod } from "../../lib/payment-method";
 import { ensurePaymentColumns } from "../lib/payment-columns";
@@ -297,7 +298,8 @@ app.get("/", async (c) => {
     const res = await stmt.all<WorkerRow>();
     return (res.results ?? []).map(rowToWorker);
   });
-  return c.json({ success: true, data, total: data.length });
+  const shown = (await maySeeWorkerPrivate(c)) ? data : data.map(withoutPrivate);
+  return c.json({ success: true, data: shown, total: data.length });
 });
 
 // POST /api/workers — create
@@ -499,7 +501,8 @@ app.get("/:id", async (c) => {
   if (!row) {
     return c.json({ success: false, error: "Worker not found" }, 404);
   }
-  return c.json({ success: true, data: rowToWorker(row) });
+  const one = rowToWorker(row);
+  return c.json({ success: true, data: (await maySeeWorkerPrivate(c)) ? one : withoutPrivate(one) });
 });
 
 // PUT /api/workers/:id — update
@@ -1325,7 +1328,8 @@ app.get("/:id/salary-history", async (c) => {
     effectiveFrom: r.effectiveFrom,
     note: r.note ?? "",
   }));
-  return c.json({ success: true, data, total: data.length });
+  const shown = (await maySeeWorkerPrivate(c)) ? data : data.map(withoutPrivate);
+  return c.json({ success: true, data: shown, total: data.length });
 });
 
 // POST /:id/salary-history — record a salary change effective from a date.
@@ -1379,6 +1383,7 @@ app.get("/salary/effective", async (c) => {
   if (!/^\d{4}-\d{2}$/.test(period)) {
     return c.json({ success: false, error: "period (YYYY-MM) required" }, 400);
   }
+  if (!(await maySeeWorkerPrivate(c))) return c.json({ success: true, data: {}, payHidden: true });
   const [y, m] = period.split("-").map(Number);
   const phRow = await c.var.DB.prepare("SELECT value FROM kv_config WHERE key = ?")
     .bind("public_holidays")

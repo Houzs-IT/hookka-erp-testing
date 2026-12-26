@@ -43,7 +43,8 @@ export function sqliteD1(ddl, rows = {}) {
     exec: async (sql) => sqlite.exec(sql),
     batch: async (list) => {
       const out = [];
-      for (const s of list) out.push(await s.run());
+      // A batched read answers with its rows, as D1 does.
+      for (const s of list) out.push(/^\s*(SELECT|WITH)\b/i.test(s.sql ?? "") ? { success: true, ...(await s.all()) } : await s.run());
       return out;
     },
   };

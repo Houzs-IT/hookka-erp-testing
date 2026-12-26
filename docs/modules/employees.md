@@ -1,6 +1,6 @@
 # Employees & Payroll — Module Guide
 
-> **Last verified: 2026-12-26** (branch `fix/second-security-pass`): worker sign-in (PIN storage, try limits, reset step, 30-day session) re-read from `worker-auth.ts`. Nothing else re-checked.
+> **Last verified: 2026-12-26** (branch `fix/second-security-pass`): worker sign-in (PIN storage, try limits, reset step, 30-day session) re-read from `worker-auth.ts`, and who is sent identity, pay and bank fields, from `workers.ts` / `worker-private.ts`. Nothing else re-checked.
 > **Last verified: 2026-10-16** (branch `fix/resigned-month-absence`, to `main`, BUG-2026-10-16-301): `labor-engine.ts` anchors re-derived after `postEmploymentAbsentDates` was added. Nothing else re-checked.
 > **Last verified: 2026-10-12** (branch `feat/labor-cost-incl-payroll-card`): `EmployeesPage` / `LeaveManagementTab` / `AttendanceTab` anchors re-derived after the Labor Cost tab grew a card ("Labor Cost incl. EPF & Allowances"). Nothing else re-checked.
 > **Last verified: 2026-10-08** (branch `fix/ot-hourly-rate-display`): the hourly-rate gotcha now names the seeded ÷9 rule from 2026-10-01 (`seedHoursOnlyRule`). Nothing else re-checked.
@@ -100,6 +100,8 @@ Owns the whole workforce lifecycle: the **employee master** (workers + effective
 | `POST /auto-from-punch` / `settle-period` | `src/api/routes/payroll-hour-deductions.ts:149 / 211` | Short-hour docks |
 
 ## Gotchas
+
+- Identity numbers, passport, pay and bank fields of a worker are sent only with `payroll:read`, `payslips:read` or `workers:update` (`src/api/lib/worker-private.ts`). Others get the record without them plus `payHidden`; a new endpoint that returns a worker record must use the same helper.
 - **A salary advance is neither an earning nor a statutory deduction.** `netPay = gross − totalDeductions − advance`, and `totalDeductionsSen` stays statutory-only — folding advances into it would inflate every YTD and statutory report. The advance is subtracted AFTER the statutory block, in both `payslips.ts POST /` and `GET /projected` (one shared helper, so the finalised slip and the estimate cannot disagree). Net pay is deliberately NOT clamped at zero: drawing more than the month earns shows a negative net pay (a debt) rather than silently writing the difference off. Approving a period settles its advances (locking edit/delete); reverting to DRAFT unlocks them.
 - **A worker penalty is neither an earning nor a statutory deduction** — same rule as the advance: `netPay = gross − totalDeductions − advance − penalty`, not clamped, `totalDeductionsSen` stays statutory-only. The payroll month lives on each LINE, not the header, so a multi-worker penalty can post for one worker and roll for another. A penalty approved after the month's drafts were generated is not in them until Regenerate, and approval of that month is refused (409) until it is.
 - **Piece wages sit inside `allowances_sen`, not beside it** (HK-0130) — the Payroll tab derives proration as Basic − Absence − (Gross − OT − allowances), so a gross that grew outside the bucket would read as a negative part-month figure. They are added after `calcStatutory`, so EPF / SOCSO / EIS / PCB do not move.
