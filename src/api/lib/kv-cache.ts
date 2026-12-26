@@ -53,6 +53,13 @@ function hardTtl(ttlSeconds: number): number {
   return Math.max(ttlSeconds * 6, ttlSeconds + 300);
 }
 
+// When this isolate last started to refresh a key. Every request that met a stale
+// copy used to recompute it by itself: thirty phones opening one page together ran
+// the same query thirty times, and kept doing so for up to a minute after the new
+// copy was written, because KV goes on serving the old one at the edge that long.
+const refreshStarted = new Map<string, number>();
+const ONE_REFRESH_SECONDS = 60;
+
 export async function cached<T>(
   c: Context<Env>,
   key: string,
@@ -81,12 +88,17 @@ export async function cached<T>(
   // revalidation just leaves the (still-served) stale value in place until it
   // hard-expires.
   const revalidate = (): void => {
+    const now = Date.now();
+    if (now - (refreshStarted.get(key) ?? 0) < Math.min(ONE_REFRESH_SECONDS, ttlSeconds) * 1000) return;
+    if (refreshStarted.size > 1000) refreshStarted.clear();
+    refreshStarted.set(key, now);
     c.executionCtx?.waitUntil(
       (async () => {
         try {
           await store(await fetcher());
         } catch {
-          /* keep serving stale until hard expiry */
+          // Keep serving stale until hard expiry; the next request tries again.
+          refreshStarted.delete(key);
         }
       })(),
     );
@@ -122,6 +134,8 @@ export async function invalidate(
   c: Context<Env>,
   ...keys: string[]
 ): Promise<void> {
+  // A refresh that began before this write may have read the old rows.
+  for (const k of keys) refreshStarted.delete(k);
   const kv = c.env.SESSION_CACHE;
   if (!kv) return;
   await Promise.all(keys.map((k) => kv.delete(k)));
