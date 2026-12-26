@@ -288,7 +288,7 @@ for (const [file, kind, Type] of [["src/pages/invoices/credit-notes.tsx", "credi
     assert.match(src, /confirmLabel: "Delete",\n\s+danger: true,/);
     assert.match(src, new RegExp(`await sendNote\\(\`/api/${kind}-notes/\\$\\{encodeURIComponent\\([a-z]+\\.id\\)\\}\`, \\{ method: "DELETE" \\},`));
     // A failed save says why (it used to be swallowed).
-    assert.match(src, new RegExp(`toast\\.error\\(e instanceof Error && e\\.message \\? e\\.message : "Could not save the ${kind} note"\\)`));
+    assert.match(src, new RegExp(`toast\\.error\\(humanizeError\\(e, "Could not save the ${kind} note"\\)\\)`));
     // On Edit the draft's own invoice stays in the pick.
     assert.match(src, /\|\| (inv\.id === keepInvoiceId|keepInvoiceIds\.has\(inv\.id\))\)\),/);
   });

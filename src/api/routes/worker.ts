@@ -96,8 +96,7 @@ import { ensureOutsourcePieceTables, loadWorkerPieceLines, syncScannedPieceRecor
 // phone block below for why the phone must not own a second copy.
 import { completeInspection } from "./qc-pending";
 import { todayYmdMY, mytWallClock } from "../../lib/utils";
-import { loadDeptCompletedByDay, usualDays } from "../lib/dept-completed";
-import { cached } from "../lib/kv-cache";
+import { deptCompletedByDay, usualDays } from "../lib/dept-completed";
 import { loadHolidaySet } from "../lib/agent-learning";
 import { dayRange, leaveWords, tellDeciders } from "../lib/worker-request-notice";
 import { operatorSafeError } from "../../lib/humanize-error";
@@ -370,7 +369,7 @@ app.get("/dept-completed", async (c) => {
   const month = /^\d{4}-\d{2}$/.test(askedMonth) && askedMonth <= today.slice(0, 7) ? askedMonth : today.slice(0, 7);
   try {
     const [days, names, holidays, deptDay, deptRows] = await Promise.all([
-      cached(c, "dept-completed:byday:all", 120, () => loadDeptCompletedByDay(db, null)),
+      deptCompletedByDay(c, DEFAULT_ORG_ID),
       loadDeptNames(db),
       loadHolidaySet(db),
       buildDeptDaySafe(db, auth.worker),

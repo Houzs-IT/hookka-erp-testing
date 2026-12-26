@@ -238,8 +238,8 @@ test("the DataGrid remembers the opened row and scrolls back to it", () => {
 
 test("status tab counts read — until the list arrives; real zeros unchanged", () => {
   const strip = read("src/components/ui/status-tab-strip.tsx");
-  assert.match(strip, /\{loading \? "—" : tab\.count\}/);
-  assert.match(strip, /\{tab\.label\} \(\{loading \? "—" : tab\.count\}\)/);
+  assert.match(strip, /\{loading \|\| tab\.count === null \? "—" : tab\.count\}/);
+  assert.match(strip, /\{tab\.label\} \(\{loading \|\| tab\.count === null \? "—" : tab\.count\}\)/);
   const wired = {
     "src/pages/sales/index.tsx": "loading && !ordersResp",
     "src/pages/invoices/index.tsx": "loading && !invResp",

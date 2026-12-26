@@ -25,7 +25,7 @@ Read-mostly stock visibility across the three stages of manufacturing: **Finishe
   - Routes registered in `src/dashboard-routes.tsx:391-394`
 - **API routes** (mounted in `src/api/worker.ts:1248-1249`; `/wip` MUST mount before `/inventory`)
   - Aggregate read + drill-downs → `src/api/routes/inventory.ts` (661 lines)
-  - WIP derived view → `src/api/routes/inventory-wip.ts` (761) — mounted at `/api/inventory/wip`
+  - WIP derived view → `src/api/routes/inventory-wip.ts` (906) — mounted at `/api/inventory/wip`; finished orders are added up in SQL by `src/api/lib/wip-finished-orders.ts`; the pages take the part finished more than three days ago from a kept copy, the stock take reads everything
   - RM CRUD + dup-code toggle → `src/api/routes/raw-materials.ts` (776)
   - FG lifecycle + backfills + scan → `src/api/routes/fg-units.ts` (1216)
   - Active fabric CRUD → `src/api/routes/fabric-tracking.ts` (466); DEPRECATED `fabrics.ts` (71, writes 410)
@@ -49,7 +49,7 @@ Read-mostly stock visibility across the three stages of manufacturing: **Finishe
 ## Core flows
 1. **3-tab aggregate read** — `GET /api/inventory` `inventory.ts:190` returns `{finishedProducts, wipItems, rawMaterials}`. `finishedProducts.stockQty` is deliberately **`null`** (`:215-227`) — NOT `0`. `0` asserts "nothing on hand"; `null` means "not computed by this endpoint". Consumers must render `—` and must NEVER coerce with `?? 0` (BUG-2026-08-13-014, which printed RM 0.00 on five screens). The real FG count comes from `/fg-stock`.
 2. **FG stock derivation** — `GET /api/inventory/fg-stock` `inventory.ts:537` runtime-creates `inventory_fg_stock_snapshot` (`CREATE TABLE IF NOT EXISTS` at `:556`) then serves a cache-aside snapshot (`withSnapshot`, `../lib/snapshot`) computed from `production_orders`/`fg_units`. FE consumes it as deltas — this replaced the old client-side `deriveFGStock` (now in shared `@/lib/fg-stock`).
-3. **WIP derivation** — `GET /api/inventory/wip` `inventory-wip.ts:174` projects non-zero `wip_items` rows, walking dept sequence. FE also derives its own view via `deriveWIPFromPO` (`index.tsx:333`) + `mergeSofaWIPSets` (`:556`, one synthetic row per SO+fabric for sofas).
+3. **WIP derivation** — `GET /api/inventory/wip` `inventory-wip.ts:209` projects non-zero `wip_items` rows, walking dept sequence. FE also derives its own view via `deriveWIPFromPO` (`index.tsx:333`) + `mergeSofaWIPSets` (`:556`, one synthetic row per SO+fabric for sofas).
 4. **Shortage forecast** — `GET /api/inventory/shortage-forecast` `inventory.ts:225` walks CONFIRMED/IN_PRODUCTION SOs, sums per-RM BOM consumption via `collectBomMaterials` (`:205`), subtracts `balanceQty`, adds incoming-PO qty (≤ today+14d), returns `shortBy > 0`.
 5. **Stock adjustment** — `POST /api/stock-adjustments` `stock-adjustments.ts:209` validates type (RM/WIP/FG) + reason, then writes `stock_adjustments` (`:392`) AND `stock_movements` (`:421`) in one batch; carries `unitCostSen`/`caseId`.
 6. **Drill-downs** — `GET /rm-source/:rmId` (`inventory.ts:460` — which `rm_batches`/GRNs stock this RM). The FG equivalent `/fg-source/:productCode` was **deleted 2026-08-08** (confirmed absent 2026-08-13): the Stock Breakdown panel's Movements-in lists the same production orders off the cost ledger, which is the copy that reconciles.
@@ -69,7 +69,7 @@ Read-mostly stock visibility across the three stages of manufacturing: **Finishe
 | `GET /shortage-forecast` | `inventory.ts:225` | SO-driven RM shortfall projection |
 | `collectBomMaterials` | `inventory.ts:205` | Recursive BOM material roll-up |
 | `GET /rm-source/:rmId` | `inventory.ts:460` | RM→batch drill-down (the FG twin was deleted 2026-08-08) |
-| `GET /` (WIP view) | `src/api/routes/inventory-wip.ts:174` | Derived WIP grid rows |
+| `GET /` (WIP view) | `src/api/routes/inventory-wip.ts:199` | Derived WIP grid rows |
 | RM CRUD | `raw-materials.ts:180/195/250/355/515` | list/get/POST/PUT/DELETE |
 | `_unlock` / `_relock-duplicate-codes` | `raw-materials.ts:707 / ~738` | One-shot dup-code index toggle |
 | `ensureDupCodesUnlocked` | `raw-materials.ts:47` | Keeps dup-code index OFF at runtime |
@@ -105,7 +105,7 @@ Read-mostly stock visibility across the three stages of manufacturing: **Finishe
 ## Common tasks (mini-playbook)
 - **Add an RM field** → snake_case column (+ rename-map if camelCase); persist in `raw-materials.ts` POST (`:250`)/PUT (`:355`); surface in `rowToApi` (`:108`) and `rmColumns` (`index.tsx:976`).
 - **Change how FG stock counts** → edit the `/fg-stock` snapshot source (`inventory.ts:537`) AND shared `@/lib/fg-stock` (kept byte-identical to the old client rule); verify with `tests/production-wip-producer-output.test.mjs`.
-- **Change WIP derivation** → the server view (`inventory-wip.ts:174`) and the client `deriveWIPFromPO` (`index.tsx:333`) must stay in lockstep; sofa merge in `mergeSofaWIPSets` (`:556`).
+- **Change WIP derivation** → the server view (`inventory-wip.ts:209`) and the client `deriveWIPFromPO` (`index.tsx:333`) must stay in lockstep; sofa merge in `mergeSofaWIPSets` (`:556`).
 - **Add an adjustment reason/type** → extend `VALID_TYPES`/`VALID_REASONS` and the POST handler (`stock-adjustments.ts:209`); keep the dual `stock_adjustments`+`stock_movements` write.
 - **Touch warehouse racks** → `warehouse.ts` (racks POST `:298`, movements POST `:497`); go through `replaceRackItems` (`:204`) + `computeRackStatus` (`:91`); never bypass `packingPieceIdentity`.
 

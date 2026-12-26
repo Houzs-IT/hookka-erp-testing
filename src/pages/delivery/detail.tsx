@@ -256,7 +256,7 @@ export default function DeliveryDetailPage() {
     } catch (e) {
       if (e instanceof FetchJsonError) {
         const body = e.body as { error?: string } | undefined;
-        toast.error(body?.error || e.message);
+        toast.error(humanizeError(body?.error || e.message));
       } else {
         toast.error(humanizeError(e));
       }
@@ -368,7 +368,7 @@ export default function DeliveryDetailPage() {
     } catch (e) {
       if (e instanceof FetchJsonError) {
         const body = e.body as { error?: string } | undefined;
-        toast.error(body?.error || e.message);
+        toast.error(humanizeError(body?.error || e.message));
       } else {
         toast.error(humanizeError(e));
       }
@@ -436,7 +436,7 @@ export default function DeliveryDetailPage() {
     } catch (e) {
       if (e instanceof FetchJsonError) {
         const errBody = e.body as { error?: string } | undefined;
-        toast.error(errBody?.error || e.message);
+        toast.error(humanizeError(errBody?.error || e.message));
       } else {
         toast.error(humanizeError(e));
       }

@@ -36,8 +36,8 @@ export type StatusTabSpec = {
   key: string;
   /** Visible label. UI is 100% English. */
   label: string;
-  /** How many documents are in this state. */
-  count: number;
+  /** How many documents are in this state; null = the read failed, shown as a dash. */
+  count: number | null;
   /**
    * Money those documents represent, in integer sen.
    *

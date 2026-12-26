@@ -1814,7 +1814,7 @@ export default function SalesPage() {
           {/* Pagination footer */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E2DDD8] pt-3 mt-3 text-sm text-[#6B7280]">
             <span>
-              {totalOrdersServer.toLocaleString()} sales order
+              {(loading || listLoadError(ordersResp, ordersError)) && totalOrdersServer === 0 ? "—" : totalOrdersServer.toLocaleString()} sales order
               {totalOrdersServer === 1 ? "" : "s"}
             </span>
             <div className="flex items-center gap-3">
@@ -2016,7 +2016,7 @@ export default function SalesPage() {
                           toast.error(d.error || "Failed to create Delivery Order.");
                         }
                       } catch (err) {
-                        toast.error(err instanceof Error && err.message ? err.message : "Failed to create Delivery Order.");
+                        toast.error(humanizeError(err, "Failed to create Delivery Order."));
                       } finally {
                         setTransferLoading(false);
                       }
@@ -2148,7 +2148,7 @@ export default function SalesPage() {
                           toast.error(d.error || "Failed to create Invoice.");
                         }
                       } catch (err) {
-                        toast.error(err instanceof Error && err.message ? err.message : "Failed to create Invoice.");
+                        toast.error(humanizeError(err, "Failed to create Invoice."));
                       } finally {
                         setTransferLoading(false);
                       }
