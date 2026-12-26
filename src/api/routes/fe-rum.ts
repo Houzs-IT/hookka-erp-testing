@@ -116,6 +116,7 @@ type StuckEv = {
   route: string;
   value: number;
   ts: number;
+  who?: string;
 };
 type AnyEv = ErrorEv | PerfEv | ApiEv | StuckEv;
 
@@ -214,7 +215,9 @@ app.post("/event", async (c) => {
             String(s.route ?? "").slice(0, 200),
             "",
             "",
-            userId.slice(0, 64),
+            // A worker phone has no dashboard user: take the worker's own
+            // name the client sent, so the stuck board names whose phone.
+            (userId || String(s.who ?? "")).slice(0, 64),
           ],
           doubles: [value],
         });

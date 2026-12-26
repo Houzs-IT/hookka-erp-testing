@@ -58,3 +58,11 @@ test("the bare pages.dev host folds onto the custom domain (stickers resolve on 
   assert.ok(w.includes('u.hostname = "erp.hookka.com"'), "redirect target is the custom domain");
   assert.match(w, /redirect\(u\.toString\(\), 308\)/);
 });
+
+test("stuck rows carry the worker's name when no dashboard user exists", () => {
+  const cli = read("src/lib/fe-rum.ts");
+  assert.match(cli, /who: workerWho\(\)/);
+  assert.match(cli, /hookka\.worker\.me/);
+  const srv = read("src/api/routes/fe-rum.ts");
+  assert.ok(srv.includes('(userId || String(s.who ?? "")).slice(0, 64)'), "server falls back to the worker name");
+});
