@@ -21,6 +21,7 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
+import { inChunks } from "../lib/in-chunks";
 import type { Env } from "../worker";
 import { onProductionOrder, openOrdersHolding } from "../lib/work-order-tables";
 import {
@@ -83,6 +84,7 @@ import { loadHeightsConfig, loadSpecialsConfig } from "../lib/specials-config";
 import { calculateUnitPrice, calculateLineTotalWithDiscount } from "../../lib/pricing";
 import { todayYmdMY, mytWallClock } from "../../lib/utils";
 import { mytYymm } from "../../lib/doc-number";
+import { nextMonthlyNumber } from "../lib/monthly-number";
 
 const app = new Hono<Env>();
 
@@ -375,7 +377,7 @@ function genItemId(): string {
   return `coi-${crypto.randomUUID().slice(0, 8)}`;
 }
 
-async function nextCompanyCOId(db: D1Database, now: Date): Promise<string> {
+export async function nextCompanyCOId(db: D1Database, now: Date): Promise<string> {
   // CO-YYMM-NNN format. Aligned with SO/PO/DO/GRN/PI per user 2026-04-28
   // numbering audit. Sequence is per (year, month) so January resets to
   // 001. Picks max-existing-suffix+1 (NOT count) so deletions don't
@@ -388,21 +390,7 @@ async function nextCompanyCOId(db: D1Database, now: Date): Promise<string> {
   // is a worse outcome than a tenant learning how many COs exist this month,
   // and this query returns no customer, money, or content. Revisit only
   // alongside a per-org number series.
-  const yymmMy = mytYymm(now);
-  const yy = yymmMy.slice(0, 2);
-  const mm = yymmMy.slice(2);
-  const prefix = `CO-${yy}${mm}-`;
-  const res = await db
-    .prepare(
-      "SELECT companyCOId FROM consignment_orders WHERE companyCOId LIKE ? ORDER BY companyCOId DESC LIMIT 1",
-    )
-    .bind(`${prefix}%`)
-    .first<{ companyCOId: string }>();
-  if (!res) return `${prefix}001`;
-  const tail = res.companyCOId.replace(prefix, "");
-  const seq = parseInt(tail, 10);
-  if (!Number.isFinite(seq)) return `${prefix}001`;
-  return `${prefix}${String(seq + 1).padStart(3, "0")}`;
+  return nextMonthlyNumber(db, { table: "consignment_orders", column: "companyCOId" }, `CO-${mytYymm(now)}-`);
 }
 
 // ---------------------------------------------------------------------------
@@ -606,15 +594,13 @@ app.get("/", async (c) => {
   // org-scoped SELECT, so no foreign order's lines can be named here. Same
   // reasoning /api/sales-orders documents for its `salesOrderId IN (...)` fetch.
   const coIds = orderRows.map((r) => r.id);
-  const itemRes = coIds.length
-    ? await c.var.DB
-        .prepare(
-          `SELECT * FROM consignment_order_items WHERE consignmentOrderId IN (${coIds.map(() => "?").join(", ")})`,
-        )
-        .bind(...coIds)
-        .all<ConsignmentOrderItemRow>()
-    : { results: [] as ConsignmentOrderItemRow[] };
-  const items = itemRes.results ?? [];
+  const items = await inChunks(coIds, async (chunk, ph) => {
+    const res = await c.var.DB
+      .prepare(`SELECT * FROM consignment_order_items WHERE consignmentOrderId IN (${ph})`)
+      .bind(...chunk)
+      .all<ConsignmentOrderItemRow>();
+    return res.results ?? [];
+  });
   // Bucket items by consignmentOrderId ONCE (was O(orders×items): rowToCOList
   // -> rowToCO BOTH re-filtered the whole items array per order). Byte-identical
   // — both still filter, now over the pre-scoped bucket (passthrough + sort).

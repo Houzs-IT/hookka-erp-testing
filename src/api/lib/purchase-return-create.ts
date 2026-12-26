@@ -16,6 +16,7 @@ import {
 import { roundUnitPriceSen } from "../../lib/unit-price";
 import { mytYymm } from "../../lib/doc-number";
 import { docNoGuardStatements, withDocNoRetry } from "./doc-no-guard";
+import { nextMonthlyNumber } from "./monthly-number";
 
 export type PRCreateItem = {
   purchaseInvoiceItemId?: string;
@@ -120,20 +121,7 @@ function genItemId(): string {
 // PR-YYMM-NNN, sequential within the current year-month (mirrors DR numbering).
 export async function nextPurchaseReturnNo(db: D1Database): Promise<string> {
   // The Malaysia month, like every other document number (#1247, P2).
-  const prefix = `PR-${mytYymm()}-`;
-  const row = await db
-    .prepare(
-      `SELECT return_no AS "returnNo" FROM purchase_returns
-        WHERE return_no LIKE ? ORDER BY return_no DESC LIMIT 1`,
-    )
-    .bind(`${prefix}%`)
-    .first<{ returnNo: string }>();
-  let n = 1;
-  if (row?.returnNo) {
-    const tail = Number(row.returnNo.slice(prefix.length));
-    if (Number.isFinite(tail)) n = tail + 1;
-  }
-  return `${prefix}${String(n).padStart(3, "0")}`;
+  return nextMonthlyNumber(db, { table: "purchase_returns", column: "return_no" }, `PR-${mytYymm()}-`);
 }
 
 // A PI line with a per-line discount (DEV-14) was billed at line_total / qty,
@@ -352,22 +340,9 @@ async function ensureSupplierDebitNoteTable(db: D1Database): Promise<void> {
     .run();
 }
 
-async function nextSupplierDnNo(db: D1Database): Promise<string> {
+export async function nextSupplierDnNo(db: D1Database): Promise<string> {
   // The Malaysia month, like every other document number (#1247, P2).
-  const prefix = `SDN-${mytYymm()}-`;
-  const row = await db
-    .prepare(
-      `SELECT note_number AS "noteNumber" FROM supplier_debit_notes
-        WHERE note_number LIKE ? ORDER BY note_number DESC LIMIT 1`,
-    )
-    .bind(`${prefix}%`)
-    .first<{ noteNumber: string }>();
-  let n = 1;
-  if (row?.noteNumber) {
-    const tail = Number(row.noteNumber.slice(prefix.length));
-    if (Number.isFinite(tail)) n = tail + 1;
-  }
-  return `${prefix}${String(n).padStart(3, "0")}`;
+  return nextMonthlyNumber(db, { table: "supplier_debit_notes", column: "note_number" }, `SDN-${mytYymm()}-`);
 }
 
 export async function issuePurchaseReturnDebitNote(

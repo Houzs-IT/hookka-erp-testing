@@ -43,6 +43,11 @@ import { getOrgId } from "../lib/tenant";
 import { computeHealthStatus, type HealthInputs } from "../../lib/health-status";
 import { keyProblems } from "../../lib/key-probe";
 import { runKeyProbes } from "../lib/key-probes";
+import { todayInMalaysia } from "../lib/customer-overdue-sets";
+import { readErrorPlaces } from "../lib/error-places";
+import type { HubProblem } from "../lib/health-hub";
+import { readSlowTimes } from "../lib/slow-times-read";
+import type { SlowTimes } from "../../lib/slow-times";
 
 const app = new Hono<Env>();
 
@@ -1857,6 +1862,28 @@ app.get("/fe-stuck", async (c) => {
   });
   return c.json({ success: true, data: data ?? [] });
 });
+
+// GET /slow-times?day=YYYY-MM-DD — on which pages people waited, by part of the working day. No `day` = today in
+// Malaysia. `data: null` = the measurements could not be read.
+app.get("/slow-times", async (c) => {
+  const day = c.req.query("day") || todayInMalaysia();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(Date.parse(day))) {
+    return c.json({ success: false, error: "Choose a date." }, 400);
+  }
+  const data = await withAe(c, (accountId, token) => readSlowTimes((sql) => runAeSql(accountId, token, sql), c.var.DB, day));
+  return c.json({ success: true, data });
+});
+
+/** For the report to the IT Hub: where the errors of the last 24 hours were. */
+export async function measureErrorPlaces(env: unknown): Promise<HubProblem[] | null> {
+  return withAe({ env }, (accountId, token) => readErrorPlaces((sql) => runAeSql(accountId, token, sql)));
+}
+
+/** For the report to the IT Hub: today, and until 8 in the morning still the day before. */
+export async function measureSlowTimes(env: unknown, db: D1Database, now = new Date()): Promise<SlowTimes | null> {
+  const day = todayInMalaysia(new Date(now.getTime() - 8 * 3_600_000));
+  return withAe({ env }, (accountId, token) => readSlowTimes((sql) => runAeSql(accountId, token, sql), db, day));
+}
 
 export default app;
 

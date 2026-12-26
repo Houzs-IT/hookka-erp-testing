@@ -12,6 +12,7 @@ import { capList } from "../lib/list-cap";
 import { todayYmdMY } from "../../lib/utils";
 import { mytYymm } from "../../lib/doc-number";
 import { QC_READ } from "../lib/read-gates";
+import { nextMonthlyNumber } from "../lib/monthly-number";
 
 const app = new Hono<Env>();
 
@@ -144,15 +145,9 @@ function genId(prefix: string): string {
   return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
 }
 
-async function getNextQCNo(db: D1Database): Promise<string> {
+export async function getNextQCNo(db: D1Database): Promise<string> {
   const yymm = mytYymm();
-  const prefix = `QC-${yymm}-`;
-  const res = await db
-    .prepare("SELECT COUNT(*) as n FROM qc_inspections WHERE inspectionNo LIKE ?")
-    .bind(`${prefix}%`)
-    .first<{ n: number }>();
-  const seq = (res?.n ?? 0) + 1;
-  return `${prefix}${String(seq).padStart(3, "0")}`;
+  return nextMonthlyNumber(db, { table: "qc_inspections", column: "inspectionNo" }, `QC-${yymm}-`);
 }
 
 // GET /api/qc-inspections

@@ -1,4 +1,5 @@
 import { mytYymm } from "../../lib/doc-number";
+import { nextMonthlyNumber } from "./monthly-number";
 // ---------------------------------------------------------------------------
 // packing-list-shared.ts — helpers shared by the two truck-run "packing list"
 // families:
@@ -60,15 +61,7 @@ export async function genNextPackingNo(
   now: Date = new Date(),
 ): Promise<string> {
   const yymm = mytYymm(now);
-  const full = `${prefix}-${yymm}-`;
-  const res = await db
-    .prepare(
-      `SELECT packing_no FROM ${table} WHERE org_id = ? AND packing_no LIKE ? ORDER BY packing_no DESC LIMIT 1`,
-    )
-    .bind(orgId, `${full}%`)
-    .first<{ packingNo: string }>();
-  if (!res || !res.packingNo) return `${full}001`;
-  const seq = parseInt(res.packingNo.replace(full, ""), 10);
-  if (!Number.isFinite(seq)) return `${full}001`;
-  return `${full}${String(seq + 1).padStart(3, "0")}`;
+  return nextMonthlyNumber(db, { table, column: "packing_no" }, `${prefix}-${yymm}-`, {
+    scope: { column: "org_id", value: orgId },
+  });
 }

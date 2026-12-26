@@ -12,7 +12,10 @@
 // No recipient, subject or file name leaves the system (they name customers).
 // ---------------------------------------------------------------------------
 import type { HealthInputs, HealthTone } from "../../lib/health-status";
+import type { SlowTimes } from "../../lib/slow-times";
 import { ensureAuditDlq, MAX_ATTEMPTS } from "./audit-replay";
+import { findOrdersLeft } from "./finish-left-orders";
+import { mytYmd } from "./on-time-delivery";
 
 export type HubStatus = "ok" | "warning" | "critical" | "off";
 
@@ -59,9 +62,13 @@ export interface HubSignals {
   history: { unsaved: number; oldestMinutes: number; givenUp: number } | null;
   dbSizeBytes: number | null;
   scans: { waiting: number; oldestMinutes: number; failed24h: number } | null;
+  /** Orders finished before today whose goods are still not in stock. */
+  goodsLeft: number | null;
   banner: BannerMeasure | null;
   /** null = not available (no live metrics), so the check is left out. */
   endpoints: EndpointRow[] | null;
+  /** Like `endpoints`: null leaves the check out. */
+  slowTimes: SlowTimes | null;
   problems: HubProblem[];
 }
 
@@ -76,6 +83,11 @@ const EMAIL_STUCK_MIN = 60;
 const SCAN_LATE_MIN = 60;
 // Same figure that turns the System Health banner red on its own (health-status.ts).
 const SLOW_MS = 2000;
+// More than one page in twenty kept somebody waiting; a handful of waits on a quiet day is not a pattern.
+const SLOW_WAITS_SHARE = 0.05;
+const SLOW_WAITS_MIN = 20;
+/** Pages of the "When is it slow" figures named in the problem list. */
+const MAX_SLOW_PAGES = 8;
 const GB = 1024 ** 3;
 // Three quarters of the 8 GB disk that comes with the Supabase Pro plan; past 8 GB the extra is billed.
 const DB_SIZE_WARN_BYTES = 6 * GB;
@@ -203,6 +215,18 @@ function scanCheck(s: HubSignals["scans"]): HubCheck {
   return { ...base, status: "ok", summary: "Scans are being read." };
 }
 
+function goodsCheck(left: number | null): HubCheck {
+  if (left === null) return unread("finished_goods", "Finished goods");
+  const base = { key: "finished_goods", label: "Finished goods", value: `${left} not in stock` };
+  return left > 0
+    ? {
+        ...base,
+        status: "warning",
+        summary: `${left} finished order(s) did not reach the finished goods stock, though the system tries again every 5 minutes. IT: look for "still not in stock" in the server log.`,
+      }
+    : { ...base, status: "ok", summary: "Every finished order is in the finished goods stock." };
+}
+
 function bannerCheck(b: BannerMeasure | null): HubCheck {
   const base = { key: "speed_errors", label: "Speed and errors (24 h)" };
   if (b && !b.live && /not configured/i.test(b.reason)) {
@@ -262,6 +286,42 @@ function endpointCheck(rows: EndpointRow[] | null): HubCheck | null {
   };
 }
 
+/** Which pages people waited on today, by part of the day: "Start of work 12 of 210: Worker app · Scan 7x up to 18.7 s". */
+function slowTimesCheck(t: SlowTimes | null): HubCheck | null {
+  if (!t) return null;
+  const total = (of: "waits" | "opens") => t.parts.reduce((n, p) => n + p[of], 0);
+  const waits = total("waits");
+  const opens = total("opens");
+  const slow = t.parts.filter((p) => p.waits > 0);
+  const worst = [...slow].sort((a, b) => b.waits - a.waits)[0];
+  const base = { key: "slow_times", label: "When is it slow", value: `${waits} waits, ${opens} pages opened` };
+  if (!worst) return { ...base, status: "ok", summary: `Nobody waited longer than 3 seconds for a page on ${t.day}.` };
+  return {
+    ...base,
+    status: waits >= SLOW_WAITS_MIN && waits > opens * SLOW_WAITS_SHARE ? "warning" : "ok",
+    summary: `On ${t.day} somebody waited longer than 3 seconds ${waits} times. Worst: ${worst.label.toLowerCase()}, ${worst.pages[0]!.name}.`,
+    detail: slow
+      .map((p) => `${p.label} ${p.waits} of ${p.opens}: ${p.pages.slice(0, 3).map((x) => `${x.name} ${x.waits}x up to ${(x.worstMs / 1000).toFixed(1)} s`).join(", ")}`)
+      .join(". "),
+  };
+}
+
+/** The pages people waited on most, with the requests behind it: that is where IT has to look. */
+function slowPageProblems(t: SlowTimes | null): HubProblem[] {
+  if (!t) return [];
+  const start = Date.parse(`${t.day}T00:00:00+08:00`);
+  return t.parts
+    .flatMap((part) => part.pages.map((page) => ({ part, page })))
+    .sort((a, b) => b.page.waits - a.page.waits)
+    .slice(0, MAX_SLOW_PAGES)
+    .map(({ part, page }) => ({
+      at: new Date(start + part.fromMin * 60_000).toISOString(),
+      what: `${part.label}: ${page.waits} wait${page.waits === 1 ? "" : "s"} longer than 3 seconds in ${page.opens} openings, up to ${(page.worstMs / 1000).toFixed(1)} s`,
+      where: page.name,
+      error: page.requests.map((r) => `${maskRoute(r.path)} ${r.n}x`).join(", ") || null,
+    }));
+}
+
 export function buildHealthReport(s: HubSignals, nowIso: string): HubHealthReport {
   const checks = [
     databaseCheck(s.db),
@@ -269,8 +329,10 @@ export function buildHealthReport(s: HubSignals, nowIso: string): HubHealthRepor
     emailCheck(s.emails),
     historyCheck(s.history),
     scanCheck(s.scans),
+    goodsCheck(s.goodsLeft),
     bannerCheck(s.banner),
     endpointCheck(s.endpoints),
+    slowTimesCheck(s.slowTimes),
   ]
     .filter((c): c is HubCheck => c !== null)
     .slice(0, MAX_CHECKS)
@@ -289,6 +351,7 @@ export function buildHealthReport(s: HubSignals, nowIso: string): HubHealthRepor
     db_size_gb: s.dbSizeBytes === null ? null : Math.round((s.dbSizeBytes / GB) * 100) / 100,
     scans_waiting: s.scans?.waiting ?? null,
     scans_failed_24h: s.scans?.failed24h ?? null,
+    finished_goods_not_in_stock: s.goodsLeft,
   };
   if (s.banner?.live) {
     counts.p95_ms_24h = s.banner.inputs.p95;
@@ -351,6 +414,9 @@ export interface HealthHubDeps {
   db: D1Database;
   measureBanner: () => Promise<BannerMeasure>;
   measureEndpoints: () => Promise<EndpointRow[] | null>;
+  measureSlowTimes: () => Promise<SlowTimes | null>;
+  /** Where the errors of the last day were (error-places.ts). */
+  measureErrorPlaces: () => Promise<HubProblem[] | null>;
   now?: Date;
 }
 
@@ -369,11 +435,13 @@ export async function collectSignals(deps: HealthHubDeps): Promise<HubSignals> {
     ? { ok: true, latency_ms: Date.now() - t0 }
     : { ok: false, latency_ms: null, error: "database did not answer" };
 
-  const [banner, endpoints] = await Promise.all([
+  const [banner, endpoints, slowTimes, errorPlaces] = await Promise.all([
     attempt("speed and errors", deps.measureBanner),
     attempt("endpoints", deps.measureEndpoints),
+    attempt("slow times", deps.measureSlowTimes),
+    attempt("error places", deps.measureErrorPlaces),
   ]);
-  const signals: HubSignals = { db: dbState, emails: null, history: null, scans: null, dbSizeBytes: null, banner, endpoints, problems: [] };
+  const signals: HubSignals = { db: dbState, emails: null, history: null, scans: null, goodsLeft: null, dbSizeBytes: null, banner, endpoints, slowTimes, problems: [] };
   if (!alive) {
     signals.problems.push({ at: nowIso, what: "The database did not answer the health check" });
     return signals;
@@ -432,6 +500,12 @@ export async function collectSignals(deps: HealthHubDeps): Promise<HubSignals> {
     return { waiting: num(waiting?.n), oldestMinutes: minutesSince(waiting?.oldest, now), failed24h: num(failed?.n) };
   });
 
+  signals.goodsLeft = await attempt("finished goods", async () => {
+    // Today's are left out: the five-minute job may still be on its way to them.
+    const today = mytYmd(nowIso);
+    return (await findOrdersLeft(db)).filter((po) => po.completedDate.slice(0, 10) < today).length;
+  });
+
   const emailProblems = await attempt("failed emails", async () => {
     const r = await db
       .prepare(
@@ -474,7 +548,11 @@ export async function collectSignals(deps: HealthHubDeps): Promise<HubSignals> {
       error: scrubError(x.error),
     }));
   });
-  signals.problems = [...(emailProblems ?? []), ...(historyProblems ?? []), ...(scanProblems ?? [])].sort((a, b) => b.at.localeCompare(a.at));
+  const newestFirst = (a: HubProblem, b: HubProblem) => b.at.localeCompare(a.at);
+  const errors = [...(errorPlaces ?? []), ...slowPageProblems(slowTimes)];
+  // A day with many failed mails must not push these off the list.
+  const others = [...(emailProblems ?? []), ...(historyProblems ?? []), ...(scanProblems ?? [])].sort(newestFirst).slice(0, MAX_PROBLEMS - errors.length);
+  signals.problems = [...errors, ...others].sort(newestFirst);
   return signals;
 }
 

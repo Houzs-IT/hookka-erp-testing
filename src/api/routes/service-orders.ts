@@ -48,6 +48,7 @@ import {
 import { capList } from "../lib/list-cap";
 import { mytYymm } from "../../lib/doc-number";
 import { SERVICE_CASES_READ } from "../lib/read-gates";
+import { nextMonthlyNumber } from "../lib/monthly-number";
 
 const app = new Hono<Env>();
 
@@ -267,22 +268,11 @@ function genReturnId(): string {
 // SVC-YYMM-NNN. The MM segment helps the user spot recent ones at a glance
 // (a year of service orders at the bottom of the list otherwise blends
 // into a wall of identical-looking IDs).
-async function nextServiceOrderNo(
+export async function nextServiceOrderNo(
   db: D1Database,
   now: Date,
 ): Promise<string> {
-  const yymmMy = mytYymm(now);
-  const yy = yymmMy.slice(0, 2);
-  const mm = yymmMy.slice(2);
-  const prefix = `SVC-${yy}${mm}`;
-  const res = await db
-    .prepare(
-      "SELECT COUNT(*) as n FROM service_orders WHERE serviceOrderNo LIKE ?",
-    )
-    .bind(`${prefix}-%`)
-    .first<{ n: number }>();
-  const seq = (res?.n ?? 0) + 1;
-  return `${prefix}-${String(seq).padStart(3, "0")}`;
+  return nextMonthlyNumber(db, { table: "service_orders", column: "serviceOrderNo" }, `SVC-${mytYymm(now)}-`);
 }
 
 function rowToApi(

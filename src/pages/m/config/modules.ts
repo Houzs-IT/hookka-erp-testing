@@ -314,7 +314,7 @@ const salesSource: DataSource = {
     numCol("amount", "Amount", (r) => num(r, "totalSen")),
     enumCol("status", "Status", (r) => str(r, "status"), SO_STATUSES),
   ],
-  defaultSort: { key: "expectedDD", dir: "asc" },
+  // No defaultSort: the list opens newest first, the order the server pages in (owner 2026-12-27).
   subTabs: [
     { key: "all", label: "All", match: () => true },
     { key: "draft", label: "Draft", match: (r) => str(r, "status") === "DRAFT" },
@@ -473,7 +473,8 @@ export const salesConfig: ModuleConfig = {
 // Providers (/api/drivers → ThreePLProvider[]).
 // ---------------------------------------------------------------------------
 const deliveryOrdersSource: DataSource = {
-  url: "/api/delivery-orders",
+  // Only Search All reads it (the Delivery screen has its own lists), so just the text it matches.
+  url: "/api/delivery-orders?fields=pick&for=search",
   select: selectData,
   // Part of the delivery cross-source search group (DO side of an order's life).
   crossSearch: true,

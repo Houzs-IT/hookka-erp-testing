@@ -16,6 +16,8 @@ import { employedDuring } from "../../lib/employment";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { runSelfApply, memoizeSelfApply, selfApplyForRead, onceSelfApply } from "../lib/self-apply";
+import { saveWithNumber } from "../lib/monthly-number";
+import { isUniqueViolation } from "../lib/supplier-binding-unique";
 import { countedRmMonths, rmStockKeys } from "../../lib/rm-closed-month";
 import { ensurePiReceivedDate, parsePurchaseBasis, purchaseDateFor, receivedDocDate } from "../lib/pi-received-date";
 import { roundUnitPriceSen } from "../../lib/unit-price";
@@ -373,7 +375,7 @@ function genId(prefix: string): string {
 }
 
 // JE-YYMM-NNNN — the prefix is Settings' (Document Numbering), the run the
-// month's count + 1 as always (nextSelfNumber).
+// month's highest + 1 (nextSelfNumber).
 async function nextJeNo(db: D1Database): Promise<string> {
   return nextSelfNumber(db, "JE");
 }
@@ -1534,7 +1536,7 @@ app.post("/journals", async (c) => {
     }
 
     const id = genId("je");
-    const entryNo = await nextJeNo(c.var.DB);
+    const readNext = () => nextJeNo(c.var.DB);
     const createdBy = body.createdBy || "admin";
     const orgId = getOrgId(c);
 
@@ -1542,12 +1544,12 @@ app.post("/journals", async (c) => {
     // read scoping without write stamping is only half a boundary: a second
     // tenant's journals would land labelled 'hookka' and then be hidden from
     // the tenant that created them.
-    await c.var.DB.prepare(
+    await saveWithNumber(await readNext(), readNext, (no) => c.var.DB.prepare(
       `INSERT INTO journal_entries (id, entryNo, date, description, reference, status, createdBy, orgId)
        VALUES (?, ?, ?, ?, ?, 'DRAFT', ?, ?)`,
     )
-      .bind(id, entryNo, date, description, normaliseReference(body.reference), createdBy, orgId)
-      .run();
+      .bind(id, no, date, description, normaliseReference(body.reference), createdBy, orgId)
+      .run());
 
     const inserts = lines.map(
       (l: {
@@ -1588,8 +1590,16 @@ app.post("/journals", async (c) => {
       { success: true, data: rowToJournal(entry!, lineRows.results ?? []) },
       201,
     );
-  } catch {
-    return c.json({ success: false, error: "Invalid request body" }, 400);
+  } catch (err) {
+    if (err instanceof SyntaxError) {
+      return c.json({ success: false, error: "Invalid request body" }, 400);
+    }
+    console.error("[POST /api/accounting/journals] failed:", err);
+    if (isUniqueViolation(err)) {
+      return c.json({ success: false, error: "Another journal took this number at the same moment. Nothing was saved. Save again." }, 409);
+    }
+    const reason = err instanceof Error ? err.message : String(err);
+    return c.json({ success: false, error: `Failed to save the journal: ${reason.slice(0, 300)}` }, 500);
   }
 });
 

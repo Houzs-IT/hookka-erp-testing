@@ -1190,7 +1190,7 @@ export default function ProductionPage({
   // by Phase 6 — server-side KV snapshot cache — which gives every
   // repeat fetch a <200ms response instead of trying to optimise the
   // first-fetch parse cost.
-  const { data: ordersResp, loading, failure: ordersFailure, refresh: refreshOrders, isFetching: ordersFetching } = useCachedJson<{ success?: boolean; data?: ProductionOrder[]; truncated?: boolean; limit?: number; canLoadMore?: boolean }>(
+  const { data: ordersResp, loading, failure: ordersFailure, refresh: refreshOrders, poll: pollOrders, isFetching: ordersFetching } = useCachedJson<{ success?: boolean; data?: ProductionOrder[]; truncated?: boolean; limit?: number; canLoadMore?: boolean }>(
     ordersUrl,
     300,
     // The 8 s poll below usually returns a byte-identical body — reuse the
@@ -1939,10 +1939,11 @@ export default function ProductionPage({
     { count: number; which: "schedule" | "total" | "excel" } | null
   >(null);
 
-  // Refetch the sheet. The overdue chips have their own clock
+  // Refetch the sheet for somebody who waits for it (the 8 s poll and the
+  // come-back-to-the-window refresh use pollOrders). The overdue chips have their own clock
   // (use-overdue-counts.ts). It used to also call
-  // invalidateCachePrefix("/api/production-orders"), and the 8 s poll and the
-  // come-back-to-the-window refresh both run through here, so every dept's
+  // invalidateCachePrefix("/api/production-orders"), and both of those
+  // ran through here, so every dept's
   // saved copy was wiped every 8 s (other browser tabs too, via the broadcast)
   // and each tab switch downloaded the whole sheet again (owner 2026-10-07).
   // The server's KV version already makes each refetch fresh. After a real
@@ -2047,11 +2048,12 @@ export default function ProductionPage({
       // The whole history is tens of MB: no polling it.
       if (fullHistory) return;
       lastFetchAtRef.current = Date.now();
-      fetchOrders();
+      // Not retried on a busy server: the next tick asks again.
+      pollOrders();
     };
     const id = setInterval(tick, POLL_INTERVAL_MS);
     return () => clearInterval(id);
-  }, [fetchOrders, ordersFetching, fullHistory]);
+  }, [pollOrders, ordersFetching, fullHistory]);
 
   // Warn the operator if they try to leave the page with edits that are typed
   // or still being sent (closing tab, navigating away, hitting back). Modern browsers
@@ -2084,13 +2086,13 @@ export default function ProductionPage({
       // Same two guards as the poll above.
       if (fullHistory || ordersFetching()) return;
       lastFetchAtRef.current = Date.now();
-      fetchOrders();
+      pollOrders();
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [fetchOrders, ordersFetching, fullHistory]);
+  }, [pollOrders, ordersFetching, fullHistory]);
 
   // Sync cached orders response into local state so optimistic PATCHes keep
   // working. When refetch lands while an optimistic PATCH is still in-flight

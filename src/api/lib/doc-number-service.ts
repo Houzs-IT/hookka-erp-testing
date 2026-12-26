@@ -1,6 +1,7 @@
 import type { Env } from "../worker";
-import { DOC_TYPES, formatDocNo, nextAfter, resolveTypePrefix, mytYymm, ymFromDate, resolveDocPrefix } from "../../lib/doc-number";
+import { DOC_TYPES, formatDocNo, resolveTypePrefix, mytYymm, ymFromDate, resolveDocPrefix } from "../../lib/doc-number";
 import type { DocDirection, DocPrefixMap, DocTypeKey, DocTypePrefixMap } from "../../lib/doc-number";
+import { nextMonthlyNumber } from "./monthly-number";
 
 /** The prefixes Finance set per document type (kv `doc_type_prefixes`). */
 export async function getDocTypePrefixes(db: Env["Variables"]["DB"]): Promise<DocTypePrefixMap> {
@@ -16,11 +17,12 @@ export async function docTypePrefix(db: Env["Variables"]["DB"], key: DocTypeKey)
   return resolveTypePrefix(await getDocTypePrefixes(db), key);
 }
 
-// Where each self-numbering document keeps its number. The journal counts
-// its month's entries (it has always done so); the others take the highest
-// number + 1. OCB / ODB run on doc_no_counters like the vouchers.
-const SELF_NUMBERED: Partial<Record<DocTypeKey, { table: string; column: string; count?: boolean }>> = {
-  JE: { table: "journal_entries", column: "entryNo", count: true },
+// Where each self-numbering document keeps its number. All of them take the
+// highest number + 1, the journal too: when it counted its entries, deleting
+// one draft gave the next journal a number already in use. OCB / ODB run on
+// doc_no_counters like the vouchers.
+const SELF_NUMBERED: Partial<Record<DocTypeKey, { table: string; column: string }>> = {
+  JE: { table: "journal_entries", column: "entryNo" },
   CN: { table: "credit_notes", column: "noteNumber" },
   DN: { table: "debit_notes", column: "noteNumber" },
   PI: { table: "purchase_invoices", column: "piNo" },
@@ -41,16 +43,7 @@ export async function nextSelfNumber(
   const prefix = await docTypePrefix(db, key);
   const yymm = opts.yymm ?? mytYymm();
   const digits = DOC_TYPES.find((d) => d.key === key)?.digits ?? 3;
-  const like = `${prefix}-${yymm}-%`;
-  if (t.count) {
-    const res = await db.prepare(`SELECT COUNT(*) AS c FROM ${t.table} WHERE ${t.column} LIKE ?`).bind(like).first<{ c: number }>();
-    return `${prefix}-${yymm}-${String(Number(res?.c ?? 0) + 1).padStart(digits, "0")}`;
-  }
-  const res = await db
-    .prepare(`SELECT ${t.column} AS seqno FROM ${t.table} WHERE ${t.column} LIKE ? ORDER BY ${t.column} DESC LIMIT 1`)
-    .bind(like)
-    .first<{ seqno: string }>();
-  return nextAfter(prefix, yymm, res?.seqno ? String(res.seqno) : null, digits);
+  return nextMonthlyNumber(db, t, `${prefix}-${yymm}-`, { digits });
 }
 
 /** The Settings preview: this month's voucher counters (Malaysia month — a

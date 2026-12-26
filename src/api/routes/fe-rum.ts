@@ -55,12 +55,16 @@ const app = new Hono<Env>();
 // regardless of bundle age — and it keeps the error feed honest so a REAL
 // scanner regression is not buried under this steady background hiss.
 //
+// The last one comes from a phone's own in-app browser, which adds a script of
+// its own to every page. Nothing in this app has that name.
+//
 // Deliberately narrow: exact substrings of documented-benign messages, so a
 // new/different camera error still surfaces.
 const BENIGN_FE_ERROR_PATTERNS = [
   "the associated track is in an invalid state",
   "unsupported focusmode",
   "setphotooptions failed",
+  "webviewjavascriptbridge is not defined",
 ];
 
 function isBenignFeError(msg: string): boolean {
@@ -90,7 +94,7 @@ type PerfEv = {
 //   blob2 = route (where on the app the call originated)
 //   blob3 = endpoint (/api/path, no query)
 //   blob4 = method (GET/POST/...)
-//   blob5 = userId
+//   blob5 = userId, or "worker:<name>" from a floor phone
 //   blob6 = status (string — 0 means aborted/timeout)
 //   double1 = duration_ms
 //   indexes = ["fe_api"]
@@ -102,6 +106,7 @@ type ApiEv = {
   status: number;
   value: number;
   ts: number;
+  who?: string;
 };
 // Page-stuck heartbeat — fires at 15s when a route's shell rendered but no
 // API call returned 2xx. The signal everyone's been missing: "user is sitting
@@ -199,7 +204,7 @@ app.post("/event", async (c) => {
             String(a.route ?? "").slice(0, 200),
             String(a.endpoint ?? "").slice(0, 200),
             String(a.method ?? "GET").slice(0, 8),
-            userId.slice(0, 64),
+            (userId || String(a.who ?? "")).slice(0, 64), // as for a stuck page below
             String(a.status ?? 0).slice(0, 8),
           ],
           doubles: [value],

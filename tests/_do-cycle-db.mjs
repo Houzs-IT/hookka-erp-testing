@@ -29,7 +29,7 @@ const table = (name, extra = "") => {
 const DDL = [
   table("customers"), table("delivery_hubs"), table("products", "pieces TEXT"),
   table("sales_orders", "isStock INTEGER DEFAULT 0"), table("sales_order_items"),
-  table("production_orders", "consignmentOrderId TEXT, serviceOrderId TEXT"), table("job_cards"),
+  table("production_orders", "consignmentOrderId TEXT, serviceOrderId TEXT, repairscope TEXT"), table("job_cards"),
   table("delivery_orders", "driverContactPerson TEXT, vehicleId TEXT, vehicleType TEXT, driverPhone TEXT, delivery_incomplete INTEGER DEFAULT 0, dispatchEmailAt TEXT, deliveredEmailAt TEXT"),
   table("delivery_order_items", "invoiced_qty INTEGER DEFAULT 0"),
   table("invoices", "customerAddress TEXT, attention TEXT, taxSen INTEGER, customerPhone TEXT, createdAt TEXT, isOpening INTEGER, reference TEXT, customerSO TEXT, customerPOId TEXT"),
@@ -54,7 +54,7 @@ const DDL = [
 ].join("\n");
 
 export function doApp(rows) {
-  const { DB: base, sqlite, all, insert } = sqliteD1(DDL, rows);
+  const { DB: base, sqlite, all, insert, postgres } = sqliteD1(DDL, rows);
   // The race locks: nothing to lock on one connection.
   sqlite.function("hashtext", (_key) => 0);
   sqlite.function("pg_advisory_xact_lock", (_lock) => 0);
@@ -92,7 +92,14 @@ export function doApp(rows) {
     };
   };
   const hooks = { beforeBatch: null };
-  const DB = {
+  const DB = postgres ? {
+    prepare: base.prepare,
+    batch: async (list) => {
+      const texts = list.map((s) => s.text);
+      if (hooks.beforeBatch && texts.some((s) => !/^\s*(SELECT|WITH)/i.test(s))) await hooks.beforeBatch(texts);
+      return base.batch(list);
+    },
+  } : {
     prepare: (sql) => {
       const lite = pg(sql);
       if (/^\s*(CREATE|ALTER|DO)\b|cust-factory-stock/i.test(lite)) return wrap(base.prepare("SELECT 1 WHERE 0"), lite);

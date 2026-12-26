@@ -136,6 +136,7 @@ import { wipItemType } from "../../lib/wip-reset";
 import { bumpWorkers, workersOnCards } from "../../lib/worker-pack-version";
 import { todayYmdMY } from "../../../lib/utils";
 import { mytYymm } from "../../../lib/doc-number";
+import { nextMonthlyNumber } from "../../lib/monthly-number";
 
 // Self-applying migrations for the production-orders / job-cards space.
 // Mirrors the pattern in src/api/routes/sales-orders.ts:1492 — each ALTER
@@ -2649,21 +2650,7 @@ export async function ensurePiecePicsForJc(
 
 // Month-based SOH counter.
 export async function nextSOHNumber(db: D1Database): Promise<string> {
-  const now = new Date();
-  const yymmMy = mytYymm(now);
-  const yy = yymmMy.slice(0, 2);
-  const mm = yymmMy.slice(2);
-  const prefix = `SOH-${yy}${mm}-`;
-  const res = await db
-    .prepare(
-      "SELECT companySOId FROM sales_orders WHERE companySOId LIKE ? ORDER BY companySOId DESC LIMIT 1",
-    )
-    .bind(`${prefix}%`)
-    .first<{ companySOId: string }>();
-  const seq = res?.companySOId
-    ? Number(res.companySOId.split("-").pop()) + 1
-    : 1;
-  return `${prefix}${String(seq).padStart(3, "0")}`;
+  return nextMonthlyNumber(db, { table: "sales_orders", column: "companySOId" }, `SOH-${mytYymm()}-`);
 }
 
 // ---------------------------------------------------------------------------
@@ -5339,11 +5326,15 @@ async function finishOrdersOf(save: PoSave, saved: SavingRow[]): Promise<void> {
   }
   const documents = planDocumentCascades(save, saved, rollUps);
   const finished = documents.flatMap((doc) => doc.completed);
-  const { failed, shortages } = await postProductionOrdersCompletion(db, finished.map((po) => po.id), save.consume);
+  const { failed, shortages, notTaken } = await postProductionOrdersCompletion(db, finished.map((po) => po.id), save.consume);
   // The row that finished an order is its last one.
-  const report = (poId: string, ...errors: string[]) =>
-    cards.findLast((row) => row.existing.id === poId)?.movementErrors.push(...errors);
+  const errorsOf = (poId: string) => cards.findLast((row) => row.existing.id === poId)?.movementErrors;
+  const report = (poId: string, ...errors: string[]) => errorsOf(poId)?.push(...errors);
   for (const [poId, short] of shortages) report(poId, ...short.map(shortageText));
+  for (const poId of notTaken.keys()) {
+    // That card's own step may have said it already.
+    if (!errorsOf(poId)?.includes(MATERIAL_NOT_TAKEN)) report(poId, MATERIAL_NOT_TAKEN);
+  }
   for (const [poId, err] of failed) {
     console.error("[postProductionOrdersCompletion] failed", { poId, err: errorText(err) });
     report(poId, `Finished goods not posted: ${errorText(err)}`);
@@ -6272,7 +6263,7 @@ async function postMaterial(
     // meters never left the roll in the books and no RM_ISSUE reached the
     // cost ledger, while the operator sees a clean save. Report it on the
     // response instead of only in a log nobody reads.
-    movementErrors.push(`Raw-material consumption failed: ${msg}`);
+    movementErrors.push(MATERIAL_NOT_TAKEN);
     return;
   }
   // A SHORTAGE is not an exception — the consume succeeds and returns
@@ -6286,6 +6277,7 @@ async function postMaterial(
   }
 }
 
+const MATERIAL_NOT_TAKEN = "Raw material was not taken from stock, so this job is under-costed.";
 const shortageText = (sh: ConsumeResult["shortages"][number]): string =>
   `Not enough ${sh.materialName} in stock — ${sh.shortageQty} short, so this job is under-costed.`;
 

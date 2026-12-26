@@ -3884,7 +3884,7 @@ const getFabric: ToolDefinition = {
     if (!fab) return { error: `Fabric not found: ${code}` };
     const [activeSos, activePos] = await Promise.all([
       c.var.DB.prepare(
-        `SELECT DISTINCT so.id, so.companySOId, so.customerName, so.status
+        `SELECT DISTINCT so.id, so.companySOId, so.customerName, so.status, so.created_at
          FROM sales_order_items soi
          JOIN sales_orders so ON so.id = soi.salesOrderId
          WHERE so.orgId = ? AND soi.fabricCode = ?
@@ -4282,10 +4282,10 @@ const findEmployee: ToolDefinition = {
     const matchRes = await c.var.DB.prepare(
       `SELECT id, empNo, name, departmentCode, position, status
        FROM workers
-       WHERE orgId = ? AND (LOWER(name) LIKE ? OR LOWER(empNo) LIKE ?)
+       WHERE (LOWER(name) LIKE ? OR LOWER(empNo) LIKE ?)
        ORDER BY (CASE WHEN UPPER(COALESCE(status,'')) = 'ACTIVE' THEN 0 ELSE 1 END), name
-       LIMIT 25`,
-    ).bind(orgId, like, like).all<{
+       LIMIT 25`, // workers has no org_id
+    ).bind(like, like).all<{
       id: string; empNo: string | null; name: string | null;
       departmentCode: string | null; position: string | null; status: string | null;
     }>();
@@ -4399,7 +4399,7 @@ const getDashboardKpis: ToolDefinition = {
       c.var.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(totalSen - COALESCE(paidAmount,0)),0) AS out_sen FROM invoices WHERE orgId = ? AND UPPER(status) IN (${AR_OPEN_STATUS_SQL}) AND totalSen > COALESCE(paidAmount,0) AND dueDate IS NOT NULL AND dueDate < ?`).bind(orgId, todayStr).first<{ n: number; outSen: number }>(),
       c.var.DB.prepare(`SELECT COALESCE(SUM(stockQty), 0) AS units FROM wip_items WHERE orgId = ?`).bind(orgId).first<{ units: number }>(),
       c.var.DB.prepare(`SELECT COALESCE(SUM(totalSen - COALESCE(paidAmount,0)), 0) AS out_sen FROM invoices WHERE orgId = ? AND UPPER(status) IN (${AR_OPEN_STATUS_SQL}) AND totalSen > COALESCE(paidAmount,0)`).bind(orgId).first<{ outSen: number }>(),
-      c.var.DB.prepare(`SELECT customerName, COALESCE(SUM(totalSen),0) AS rev_sen FROM invoices WHERE orgId = ? AND UPPER(status) IN (${REVENUE_STATUS_SQL}) AND invoiceDate >= ? AND invoiceDate <= ? GROUP BY customerName ORDER BY revSen DESC LIMIT 5`).bind(orgId, dateFrom, dateTo).all<{ customerName: string | null; revSen: number }>(),
+      c.var.DB.prepare(`SELECT customerName, COALESCE(SUM(totalSen),0) AS rev_sen FROM invoices WHERE orgId = ? AND UPPER(status) IN (${REVENUE_STATUS_SQL}) AND invoiceDate >= ? AND invoiceDate <= ? GROUP BY customerName ORDER BY rev_sen DESC LIMIT 5`).bind(orgId, dateFrom, dateTo).all<{ customerName: string | null; revSen: number }>(),
       c.var.DB.prepare(`SELECT ii.productCode AS productCode, COALESCE(SUM(ii.quantity), 0) AS units FROM invoice_items ii JOIN invoices i ON i.id = ii.invoiceId WHERE i.orgId = ? AND UPPER(i.status) IN (${REVENUE_STATUS_SQL}) AND i.invoiceDate >= ? AND i.invoiceDate <= ? GROUP BY ii.productCode ORDER BY units DESC LIMIT 5`).bind(orgId, dateFrom, dateTo).all<{ productCode: string | null; units: number }>(),
     ]);
 

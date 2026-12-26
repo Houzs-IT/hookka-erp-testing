@@ -113,14 +113,3 @@ export function mytYymm(now: Date = new Date()): string {
 export function utcYymm(now: Date = new Date()): string {
   return `${String(now.getUTCFullYear()).slice(2)}${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
 }
-
-/** The next number after the highest one on file: `<prefix>-<yymm>-` plus the
- *  last suffix + 1, padded. `last` is the highest number with that start, or
- *  null when the month has none. */
-export function nextAfter(prefix: string, yymm: string, last: string | null, digits = 3): string {
-  const start = `${prefix}-${yymm}-`;
-  if (!last) return `${start}${String(1).padStart(digits, "0")}`;
-  const seq = parseInt(last.replace(start, ""), 10);
-  if (!Number.isFinite(seq)) return `${start}${String(1).padStart(digits, "0")}`;
-  return `${start}${String(seq + 1).padStart(digits, "0")}`;
-}

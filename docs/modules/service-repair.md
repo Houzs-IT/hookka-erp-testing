@@ -109,17 +109,17 @@ legacy path) plus component-level picks on `affectedProducts[].components`, all 
 | `RootCausePanel` | `src/pages/service-cases/detail.tsx:1052` | Multi root-cause editor (manual Add/Save; verifiedSave ref impl) |
 | `StockTopUpPanel` | `src/pages/service-cases/detail.tsx:2448` | Records `SERVICE_REPLACEMENT` stock adjustments vs the case |
 | `SpawnServiceOrderModal` | `src/pages/service-cases/detail.tsx:3126` | Spawns a SV order (`isServiceOrder`+`caseId`) under the case |
-| `ServiceOrdersListPage` | `src/pages/service-orders/index.tsx:119` | Plural SV-order list |
+| `ServiceOrdersListPage` | `src/pages/service-orders/index.tsx:134` | Plural SV-order list |
 | `CreateServiceOrderModal` | `src/pages/service-orders/index.tsx:323` | Create a plural SV order |
 | `ServiceOrderDetailPage` | `src/pages/service-orders/detail.tsx:129` | Plural SV-order detail (returns, repair scope) |
 | `app.post("/")` (case create) | `src/api/routes/service-cases.ts:685` | Create case + RCA/affected-products sanitize |
 | `app.put("/:id")` (case edit) | `src/api/routes/service-cases.ts:828` | Case edit (`ensureCaseLinkColumns` `:239`) |
-| `STATUS_TRANSITIONS` (case) | `src/api/routes/service-cases.ts:61` | Legal case status moves |
+| `STATUS_TRANSITIONS` (case) | `src/api/routes/service-cases.ts:69` | Legal case status moves |
 | `sanitizeRootCauses` / `synthesizeRootCauses` | `src/api/routes/service-cases.ts:186 / 216` | RCA normalization |
-| `app.post("/")` (SV-order create) | `src/api/routes/service-orders.ts:565` | Plural SV order create (`ensureServiceOrderMigrations` `:531`) |
+| `app.post("/")` (SV-order create) | `src/api/routes/service-orders.ts:555` | Plural SV order create (`ensureServiceOrderMigrations` `:531`) |
 | `app.put("/:id/mode")` | `src/api/routes/service-orders.ts:1222` | Set SV-order mode/scope |
-| `app.post("/:id/returns")` | `src/api/routes/service-orders.ts:1489` | Record a return line |
-| `app.post("/:id/returns/:rid/scrap")` | `src/api/routes/service-orders.ts:1690` | Scrap a return → `stock_movements`/`cost_ledger` |
+| `app.post("/:id/returns")` | `src/api/routes/service-orders.ts:1479` | Record a return line |
+| `app.post("/:id/returns/:rid/scrap")` | `src/api/routes/service-orders.ts:1680` | Scrap a return → `stock_movements`/`cost_ledger` |
 | `deriveTopLevelWipKey` | `src/api/lib/bom-wip-breakdown.ts:125` | THE shared WIP-key formula (repair scope + job cards) |
 | `validateRepairScopeInput` | `src/lib/repair-scope.ts:292` | Strict write-side repair-scope validator |
 | `filterWipsByRepairScope` / `filterWipsByRepairComponents` | `src/lib/repair-scope.ts:410 / 443` | Job-card WIP filter by scope/components |

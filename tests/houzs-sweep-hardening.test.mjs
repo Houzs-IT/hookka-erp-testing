@@ -27,8 +27,10 @@ test("the database being briefly unreachable is not a 500", () => {
   ]) {
     assert.ok(isTransientDbError(new Error(m)), m);
   }
-  const byCode = Object.assign(new Error("x"), { code: "53300" });
-  assert.ok(isTransientDbError(byCode));
+  // The postgres driver's own: "write CONNECTION_CLOSED <host>".
+  for (const code of ["53300", "CONNECTION_CLOSED", "CONNECTION_DESTROYED", "CONNECTION_ENDED"]) {
+    assert.ok(isTransientDbError(Object.assign(new Error("x"), { code })), code);
+  }
 });
 
 test("a real bug is still a 500", () => {

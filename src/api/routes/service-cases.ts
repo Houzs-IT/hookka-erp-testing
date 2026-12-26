@@ -29,6 +29,7 @@ import { capList } from "../lib/list-cap";
 import { mytYymm } from "../../lib/doc-number";
 import { SERVICE_CASE_TARGETS_KEY, TARGET_STAGES, parseStageTargets, validateStageTargets } from "../../lib/service-case-sla";
 import { SERVICE_CASES_READ } from "../lib/read-gates";
+import { highestIssued } from "../lib/monthly-number";
 
 const app = new Hono<Env>();
 // Approval endpoints — registered first so "/approvals" wins over "/:id".
@@ -371,25 +372,19 @@ async function loadCoveredProductIdsForCase(
   }
 }
 
-async function nextCaseNo(db: D1Database, now: Date): Promise<string> {
+export async function nextCaseNo(db: D1Database, now: Date): Promise<string> {
   // 2026-04-29 operator request: rename Case # prefix from "CASE-YYMM-NNN" to
   // the more compact "SC-YYMM-NNN" so it's the same length as Sales Order #s
-  // (SO-YYMM-NNN). Existing CASE-YYMM-NNN rows stay as-is; we count BOTH
-  // prefixes for the current month so the sequence keeps incrementing
-  // monotonically across the rename without colliding visually.
-  const yymmMy = mytYymm(now);
-  const yy = yymmMy.slice(0, 2);
-  const mm = yymmMy.slice(2);
-  const prefix = `SC-${yy}${mm}`;
-  const legacyPrefix = `CASE-${yy}${mm}`;
-  const res = await db
-    .prepare(
-      "SELECT COUNT(*) as n FROM service_cases WHERE caseNo LIKE ? OR caseNo LIKE ?",
-    )
-    .bind(`${prefix}-%`, `${legacyPrefix}-%`)
-    .first<{ n: number }>();
-  const seq = (res?.n ?? 0) + 1;
-  return `${prefix}-${String(seq).padStart(3, "0")}`;
+  // (SO-YYMM-NNN). Existing CASE-YYMM-NNN rows stay as-is; the run continues
+  // from the highest of BOTH prefixes in the month, so a case never repeats
+  // the digits of an older CASE number.
+  const yymm = mytYymm(now);
+  const cases = { table: "service_cases", column: "caseNo" };
+  const highest = Math.max(
+    await highestIssued(db, cases, `SC-${yymm}-`),
+    await highestIssued(db, cases, `CASE-${yymm}-`),
+  );
+  return `SC-${yymm}-${String(highest + 1).padStart(3, "0")}`;
 }
 
 function rowToApi(

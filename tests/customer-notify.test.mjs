@@ -912,7 +912,7 @@ test("backend choke-point: manual 'Generate Invoice' (invoices.ts POST) also fir
   );
   // Fired AFTER the batch commits (DO is now INVOICED + the invoice row exists,
   // so queueDoCustomerNotice can resolve it) and BEFORE the success return.
-  const invBatchIdx = invRouteSrc.indexOf("await c.var.DB.batch(statements);");
+  const invBatchIdx = invRouteSrc.indexOf("await saveWithNumber(await readNextInvoiceNo(), readNextInvoiceNo,");
   const invFireIdx = invRouteSrc.indexOf(
     'fireCustomerNoticeBestEffort(c, doRow.id, "DELIVERED");',
   );

@@ -7,9 +7,11 @@
 // 2026-10-21 decisions:
 //   • Status colours = desktop getStatusColor (Overdue is WARNING_HIGH orange,
 //     Cancelled grey, Partial Paid amber).
-//   • "Overdue" = the BACKEND status. "Past due" = CALCULATED from the due date
-//     and the remaining balance. The two are never mixed: status chips count
-//     statuses only; the Past Due tile / filter / chip wording use the date.
+//   • "Overdue" and "Past due" are the same thing, CALCULATED from the due date
+//     and the remaining balance (src/lib/invoice-overdue.ts, shared with the
+//     desktop and the API): no code ever sets the status OVERDUE. The other
+//     chips count statuses, so an overdue invoice is also under Sent / Partial
+//     Paid, and once in All.
 //   • Outstanding = Σ(total − paid) over SENT / PARTIAL_PAID / OVERDUE — the
 //     exact /api/invoices/stats SQL (invoices.ts:1452).
 //   • A paid invoice shows "PAID IN FULL" with no date (list rows ship
@@ -19,6 +21,7 @@
 // ===========================================================================
 import { sentenceOf } from "../../../lib/change-words";
 import { formatCurrency, getStatusColor } from "../../../lib/utils";
+import { isInvoiceOverdue } from "../../../lib/invoice-overdue";
 import { invoiceIssuedSen, noteIsIssued } from "../../../lib/invoice-notes";
 import { n, rows, s, type RawRow } from "./do-mobile";
 import { docNoOrDash } from "../../../lib/status-labels";
@@ -102,15 +105,18 @@ export function daysUntil(due: string, today: string): number | null {
   return a == null || b == null ? null : Math.round(a - b);
 }
 
-/**
- * Past due = still owes money, has a due date, and that date is before today.
- * Independent of whether the backend status says OVERDUE.
- */
+/** Past due / Overdue: the shared rule, read off a list or detail row. */
 export function isPastDue(r: RawRow, today: string): boolean {
-  if (!OPEN_STATUSES.has(statusOf(r))) return false;
-  if (balanceSen(r) <= 0) return false;
-  const d = daysUntil(dueDateOf(r), today);
-  return d != null && d < 0;
+  return isInvoiceOverdue(
+    { status: statusOf(r), dueDate: dueDateOf(r), totalSen: totalSen(r), paidAmount: paidSen(r) },
+    today,
+  );
+}
+
+/** Is the invoice in this status chip? "" = All; Overdue goes by the date, the rest by status. */
+function inChip(r: RawRow, chip: string, today: string): boolean {
+  if (!chip) return true;
+  return chip === "OVERDUE" ? isPastDue(r, today) : statusOf(r) === chip;
 }
 
 // ---------------------------------------------------------------------------
@@ -196,14 +202,10 @@ export function matchesInvoiceQuery(r: RawRow, q: string): boolean {
     .includes(ql);
 }
 
-/** Count per backend status; "" = All (every row, legacy statuses included). */
-export function statusCounts(list: RawRow[]): Record<string, number> {
+/** Count per chip; "" = All (every row once, legacy statuses included). */
+export function statusCounts(list: RawRow[], today: string): Record<string, number> {
   const out: Record<string, number> = { "": list.length };
-  for (const x of INVOICE_STATUSES) out[x.key] = 0;
-  for (const r of list) {
-    const st = statusOf(r);
-    if (st in out && st !== "") out[st] += 1;
-  }
+  for (const x of INVOICE_STATUSES) out[x.key] = list.filter((r) => inChip(r, x.key, today)).length;
   return out;
 }
 
@@ -227,7 +229,7 @@ export function summarize(list: RawRow[], chip: string, today: string): InvoiceS
   let pastDueCount = 0;
   for (const r of list) {
     const st = statusOf(r);
-    if (!chip || st === chip) {
+    if (inChip(r, chip, today)) {
       count += 1;
       invoicedSen += totalSen(r);
     }
@@ -247,7 +249,7 @@ export function filterInvoices(
 ): RawRow[] {
   return list.filter(
     (r) =>
-      (!opts.chip || statusOf(r) === opts.chip) &&
+      inChip(r, opts.chip, opts.today) &&
       (!opts.pastDue || isPastDue(r, opts.today)) &&
       matchesInvoiceQuery(r, opts.q),
   );
@@ -739,11 +741,12 @@ export type StatementRow = { id: string; invoiceNo: string; status: string; bala
  * the same customer's OTHER invoices — matched by customer name, as the desktop
  * does — newest first. Money comes straight from the list rows (total − paid).
  */
-export function customerStatementRows(resp: unknown, customerName: string, excludeId: string): StatementRow[] {
+export function customerStatementRows(resp: unknown, customerName: string, excludeId: string, oneCustomer = false): StatementRow[] {
+  // `oneCustomer`: the rows were asked for by customer id, so an older name on them is the same customer.
   const name = customerName.trim();
-  if (!name) return [];
+  if (!oneCustomer && !name) return [];
   return invoiceList(resp)
-    .rows.filter((r) => s(r, "customerName", "customer_name").trim() === name && s(r, "id") !== excludeId)
+    .rows.filter((r) => (oneCustomer || s(r, "customerName", "customer_name").trim() === name) && s(r, "id") !== excludeId)
     .map((r) => ({
       id: s(r, "id"),
       invoiceNo: s(r, "invoiceNo", "invoice_no") || "—",

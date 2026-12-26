@@ -431,7 +431,7 @@ function InvoiceDetail({ id, inLinePane }: { id: string; inLinePane: boolean }) 
           >
             {stmtOpen ? (
               <Suspense fallback={<div style={{ padding: "8px 0 4px", fontSize: 12.5, color: M.ink }}>Loading…</div>}>
-                <StatementBody customerName={s(doc, "customerName")} excludeId={id} onOpen={(to) => open(`/m/invoices/${encodeURIComponent(to)}`)} onCount={setStmtCount} />
+                <StatementBody customerId={s(doc, "customerId")} customerName={s(doc, "customerName")} excludeId={id} onOpen={(to) => open(`/m/invoices/${encodeURIComponent(to)}`)} onCount={setStmtCount} />
               </Suspense>
             ) : null}
           </Collapsible>

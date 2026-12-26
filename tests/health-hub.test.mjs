@@ -9,6 +9,8 @@ import {
   scrubError,
   sendHealthToHub,
 } from "../src/api/lib/health-hub.ts";
+import { readErrorPlaces } from "../src/api/lib/error-places.ts";
+import { slowTimes } from "../src/lib/slow-times.ts";
 
 const NOW = "2026-12-26T04:00:00.000Z";
 const banner = (tone, inputs = {}) => ({
@@ -22,8 +24,10 @@ const healthy = () => ({
   history: { unsaved: 0, oldestMinutes: 0, givenUp: 0 },
   dbSizeBytes: 1.5 * 1024 ** 3,
   scans: { waiting: 0, oldestMinutes: 0, failed24h: 0 },
+  goodsLeft: 0,
   banner: banner("green"),
   endpoints: [{ route: "/api/a", hits: 10, p95: 200 }],
+  slowTimes: null,
   problems: [],
 });
 const check = (r, key) => r.checks.find((c) => c.key === key);
@@ -33,7 +37,7 @@ test("a healthy system reports ok, and waiting mail is not a problem", () => {
   assert.equal(r.ok, true);
   assert.equal(r.time, NOW);
   assert.deepEqual(r.db, { ok: true, latency_ms: 12 });
-  assert.deepEqual(r.checks.map((c) => c.key), ["database", "db_size", "email", "history", "scans", "speed_errors", "apis"]);
+  assert.deepEqual(r.checks.map((c) => c.key), ["database", "db_size", "email", "history", "scans", "finished_goods", "speed_errors", "apis"]);
   assert.ok(r.checks.every((c) => c.status === "ok"));
   assert.equal(r.counts.emails_waiting, 3);
 });
@@ -51,6 +55,10 @@ test("statuses say what was measured", () => {
   assert.equal(check(r, "speed_errors").status, "off");
   assert.equal(check(r, "apis"), undefined);
   assert.equal(r.counts.history_not_saved, null);
+
+  s.goodsLeft = 2;
+  assert.match(check(buildHealthReport(s, NOW), "finished_goods").summary, /^2 finished order/);
+  assert.equal(check(buildHealthReport(s, NOW), "finished_goods").status, "warning");
 
   s.banner = { live: false, reason: "AE SQL 500" };
   assert.equal(check(buildHealthReport(s, NOW), "speed_errors").status, "warning");
@@ -124,6 +132,8 @@ const deps = (db) => ({
   db,
   measureBanner: async () => banner("green"),
   measureEndpoints: async () => null,
+  measureSlowTimes: async () => null,
+  measureErrorPlaces: async () => null,
   now: new Date(NOW),
 });
 
@@ -173,6 +183,59 @@ test("a history record the replay job gave up on is named as such, with its erro
   assert.equal(body.counts.db_size_gb, 3);
   const problem = body.problems.find((p) => p.where === "audit_events.insert_failed");
   assert.equal(problem.error, "violates foreign key constraint");
+});
+
+const ERROR_ROWS = {
+  req: [
+    { route: "/api/things/th-1001", method: "PUT", msg: "no such column", n: 2, last_at: "2026-12-26 01:00:00" },
+    { route: "/api/things/th-1002", method: "PUT", msg: "no such column", n: 3, last_at: "2026-12-26 02:30:00" },
+    { route: "/api/things/th-1002", method: "PUT", msg: "busy", n: 1, last_at: "2026-12-26 00:30:00" },
+    ...Array.from({ length: 15 }, (_, i) => ({ route: `/api/other-${"abcdefghijklmno"[i]}`, method: "GET", msg: "", n: 1, last_at: "2026-12-25 05:00:00" })),
+  ],
+  fe_error: [{ route: "/worker/scan", msg: "x is not a function for a@b.com", n: 7, last_at: "2026-12-26 03:00:00" }],
+};
+const askErrors = async (sql) => ({ data: ERROR_ROWS[/blob1 = '(\w+)'/.exec(sql)[1]] });
+
+test("the report names where the errors were: one line per place, the most frequent, ids and addresses left out", async () => {
+  const found = await readErrorPlaces(askErrors);
+  assert.deepEqual(found[0], { at: "2026-12-26T02:30:00.000Z", what: "5 server errors in 24 hours", where: "PUT /api/things/:id", error: "no such column" });
+  assert.deepEqual([found[1].what, found[1].error, found[2].error], ["1 server error in 24 hours", "busy", null]);
+  assert.equal(found.filter((p) => /server/.test(p.what)).length, 10);
+  assert.deepEqual(found.at(-1), { at: "2026-12-26T03:00:00.000Z", what: "7 screen errors in 24 hours", where: "Worker app · Scan, /worker/scan", error: "x is not a function for [email]" });
+});
+
+test("a day of failed mails does not push the errors off the list", async (t) => {
+  const db = fakeDb();
+  for (let i = 0; i < 15; i++) {
+    db.raw.exec(`INSERT INTO outbox_emails VALUES ('FAILED','2026-12-26T03:00:00.000Z','2026-12-26T03:${10 + i}:00.000Z','refused');
+      INSERT INTO scan_queue VALUES ('failed','2026-12-26T03:00:00.000Z','2026-12-26T03:${10 + i}:00.000Z','unreadable');`);
+  }
+  let body;
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    body = JSON.parse(init.body);
+    return new Response("{}", { status: 201 });
+  });
+  await sendHealthToHub(ENV, { ...deps(db), measureErrorPlaces: () => readErrorPlaces(askErrors) });
+  assert.equal(body.problems.length, 30);
+  assert.equal(body.problems.filter((p) => /in 24 hours/.test(p.what)).length, 11);
+  assert.deepEqual(body.problems.map((p) => p.at), body.problems.map((p) => p.at).toSorted().reverse());
+});
+
+test("the slowest pages are named with what they were waiting for", async (t) => {
+  let body;
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    body = JSON.parse(init.body);
+    return new Response("{}", { status: 201 });
+  });
+  const wait = (at, endpoint, who) => ({ at: `2026-12-26 ${at}:00`, blank: false, route: "/worker/scan", who, endpoint, n: 1, worstMs: 4200 });
+  const day = slowTimes("2026-12-26", [wait("06:00", "/api/worker/cards/jc-1001", "a"), wait("06:05", "/api/worker/cards/jc-1001", "b"), wait("06:05", "/api/worker/me", "b")], [{ at: "2026-12-26 06:00:00", route: "/worker/scan", n: 40 }], { startMin: 480, endMin: 1080 });
+  await sendHealthToHub(ENV, { ...deps(fakeDb()), measureSlowTimes: async () => day });
+  assert.deepEqual(body.problems.find((p) => p.where === "Worker app · Scan"), {
+    at: "2026-12-26T05:00:00.000Z", // the afternoon starts at 13:00 in Malaysia
+    what: "Afternoon: 2 waits longer than 3 seconds in 40 openings, up to 4.2 s",
+    where: "Worker app · Scan",
+    error: "/api/worker/cards/:id 2x, /api/worker/me 1x",
+  });
 });
 
 test("without the address or the key nothing is read or sent", async (t) => {

@@ -43,6 +43,9 @@ export function invoicesOfPeriodUrl(p: DashPeriod): string {
   return `/api/invoices?from=${p.startISO}&to=${after}`;
 }
 
+/** The heads of all sales orders, without their lines: enough for the list behind the Sales figure. */
+export const ORDER_HEADS_URL = "/api/sales-orders?fields=customer-mini";
+
 const ym = (y: number, m: number) => `${y}-${String(m).padStart(2, "0")}`;
 const lastDay = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
 

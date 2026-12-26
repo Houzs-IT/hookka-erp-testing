@@ -240,6 +240,21 @@ function firstError(
   return null;
 }
 
+// Every sales order of the range, filtered by the server, 500 at a time (its page
+// ceiling). One failed page fails the whole read.
+async function fetchOrdersBetween(from: string, to: string) {
+  // By id: an order added while the pages are read pushes a row onto the next one, and it must count once.
+  const all = new Map<string, SalesOrder>();
+  for (let page = 1; ; page++) {
+    const q = new URLSearchParams({ from, to, page: String(page), limit: "500" });
+    const res = await cachedFetchJsonResult<{ data?: SalesOrder[]; total?: number }>(`/api/sales-orders?${q}`);
+    if (!res.ok) return res;
+    const rows = res.data?.data ?? [];
+    for (const o of rows) all.set(o.id, o);
+    if (rows.length < 500 || page * 500 >= (res.data?.total ?? 0)) return { ok: true as const, data: { data: [...all.values()] } };
+  }
+}
+
 // ── CSV helper ───────────────────────────────────────────────────────
 
 function downloadCSV(
@@ -465,8 +480,8 @@ function SalesReportTab() {
     setLoading(true);
     setError(null);
     const [soRes, invRes] = await Promise.all([
-      cachedFetchJsonResult<{ data?: SalesOrder[] }>("/api/sales-orders"),
-      cachedFetchJsonResult<{ data?: Invoice[] }>("/api/invoices"),
+      fetchOrdersBetween(from, to),
+      cachedFetchJsonResult<{ data?: Invoice[] }>(`/api/invoices?${new URLSearchParams({ from, to })}`),
     ]);
     // Half a report is still a wrong report — an invoice count computed over a
     // failed sales-order fetch reads as fact. Fail the whole tab.
@@ -477,12 +492,8 @@ function SalesReportTab() {
       setLoading(false);
       return;
     }
-    const orders: SalesOrder[] = (soRes.data?.data || []).filter(
-      (o: SalesOrder) => o.companySODate >= from && o.companySODate <= to
-    );
-    const invoices: Invoice[] = (invRes.data?.data || []).filter(
-      (i: Invoice) => i.invoiceDate >= from && i.invoiceDate <= to
-    );
+    const orders: SalesOrder[] = soRes.data?.data || [];
+    const invoices: Invoice[] = invRes.data?.data || [];
     setData({ orders, invoices });
     setLoading(false);
   }, [from, to]);
