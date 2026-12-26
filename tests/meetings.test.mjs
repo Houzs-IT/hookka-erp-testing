@@ -131,6 +131,26 @@ test("the hub refusing our key is not passed on as the user's session expiring",
   assert.equal(res.status, 502);
 });
 
+test("the badge never answers with a server error: unknown, then the last number it had", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  let up = false;
+  fakeHub(t, (url) => {
+    if (!url.endsWith("/unread")) return json({ mail: [] });
+    return up ? json({ unread: 2 }) : json({ error: "boom" }, 500);
+  });
+  const app = appAs("user-aina");
+  const ask = async () => {
+    const res = await app.request("/api/meetings/unread-count");
+    assert.equal(res.status, 200);
+    return res.json();
+  };
+  assert.deepEqual(await ask(), { state: "unknown" });
+  up = true;
+  assert.deepEqual(await ask(), { count: 2 });
+  up = false;
+  assert.deepEqual(await ask(), { state: "unknown", count: 2 });
+});
+
 test("the staff list keeps active users, named, as Hookka", () => {
   const people = directoryPeople([
     { id: "u1", email: "a@hookka.test", displayName: "Aina", department: "Sales", isActive: 1 },
