@@ -22,6 +22,7 @@ test("a day has each job once per slot and nothing on other minutes", () => {
   const times = day();
   assert.equal(times["waiting mails"].length, 288);
   assert.equal(times["scan queue"].length, 96);
+  assert.equal(times["health report"].length, 288);
   assert.equal(times["daily reports"].length, 96);
   assert.equal(times["audit replay"].length, 48);
   assert.ok(times["waiting mails"].every((t) => Number(t.slice(3)) % 5 === 0));
@@ -79,7 +80,7 @@ test("one failing job does not stop the others, and the tick fails with its name
   const { calls, failed, logs } = await tick(t, "*/5 * * * *", DAY, ENV, (url) =>
     url.endsWith("process-email-outbox") ? 500 : url.endsWith("scan-queue-sweep") ? 0 : 200,
   );
-  assert.equal(calls.filter((c) => c.url.startsWith("https://test.example")).length, 5);
+  assert.equal(calls.filter((c) => c.url.startsWith("https://test.example")).length, 6);
   assert.equal(failed.length, 1);
   assert.match(failed[0], /waiting mails: 500/);
   assert.match(failed[0], /scan queue: timed out/);

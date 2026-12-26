@@ -8508,6 +8508,20 @@
   },
   {
    "method": "POST",
+   "path": "/api/internal/health-hub-report",
+   "module": "internal",
+   "file": "src/api/worker.ts",
+   "permissions": [],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "never",
+   "reason": "internal job (cron / service), not an employee action"
+  },
+  {
+   "method": "POST",
    "path": "/api/internal/hrms/attendance-push",
    "module": "internal",
    "file": "src/api/routes/hrms-sync.ts",

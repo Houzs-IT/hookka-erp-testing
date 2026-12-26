@@ -2652,6 +2652,8 @@ Do not add a new direct `fetch("https://api.anthropic.com/...")`. Guard `tests/c
 
 Each call names its feature (`claudeFetch(init, "scan_po")`); `src/api/lib/ai-usage.ts` logs it to `ai_usage_events` (runtime self-apply) through a per-request scope set in the DB middleware in `src/api/worker.ts`. The agent heartbeat sends the last 7 UTC days, priced per feature, to the IT Hub (`POST /api/v1/sys/ai-usage`, `IT_HUB_URL` + `IT_HUB_API_KEY`) once a UTC day after 02:00, tracked in `kv_config['ai_usage_hub_sent']`. Guard `tests/ai-usage.test.mjs`.
 
+**Health report to the IT Hub.** `src/api/lib/health-hub.ts` builds Hookka's report (database, outgoing email, unsaved history, scans, the System Health banner verdict, slowest and busiest APIs); `POST /api/internal/health-hub-report` (CRON_SECRET) sends it, called every 5 minutes by `agent-heartbeat-worker`. Sends nothing without `IT_HUB_URL` + `IT_HUB_API_KEY`, or from a preview site. Guard `tests/health-hub.test.mjs`.
+
 ---
 
 ## Endpoints + auth posture
