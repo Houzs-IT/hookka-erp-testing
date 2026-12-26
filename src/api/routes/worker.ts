@@ -56,6 +56,7 @@ import { maybeApplyAutoPunchDock } from "../lib/attendance-deduct";
 // Shared with POST /api/attendance so both punch surfaces clear the unmeasured
 // metric columns through ONE definition (BUG-2026-08-13-103).
 import { metricsNullable } from "./attendance";
+import { attendanceRow, attendanceRows } from "../lib/attendance-read";
 import { applyPackingRack } from "../lib/packing-rack-write";
 import { aggregateWipTimes } from "../lib/wip-times-core";
 import {
@@ -611,11 +612,12 @@ app.get("/today", async (c) => {
   const today = todayYmd();
 
   // Today's attendance row, if any.
-  const attendance = await c.var.DB.prepare(
-    "SELECT * FROM attendance_records WHERE employeeId = ? AND date = ?",
-  )
-    .bind(workerId, today)
-    .first<AttendanceRow>();
+  const attendance = await attendanceRow<AttendanceRow>(
+    c.var.DB,
+    "WHERE employeeId = ? AND date = ?",
+    workerId,
+    today,
+  );
 
   // Only the cards counted below: open ones, and those finished today.
   const allJcs = await loadOwnCards<JobCardRow>(c.var.DB, workerId, openOrFinishedOn(today));
@@ -1304,11 +1306,12 @@ app.post("/clock", async (c) => {
   const date = my.toISOString().slice(0, 10);
   const time = my.toISOString().slice(11, 16);
 
-  const existing = await c.var.DB.prepare(
-    "SELECT * FROM attendance_records WHERE employeeId = ? AND date = ?",
-  )
-    .bind(worker.id, date)
-    .first<AttendanceRow>();
+  const existing = await attendanceRow<AttendanceRow>(
+    c.var.DB,
+    "WHERE employeeId = ? AND date = ?",
+    worker.id,
+    date,
+  );
 
   if (action === "CLOCK_IN") {
     // Self-heal a forgotten clock-out: close any PRIOR-day open punch (this
@@ -1319,12 +1322,12 @@ app.post("/clock", async (c) => {
     // (state is per calendar day, so this never blocks today's punch). Wei Siang
     // 2026-06-16. Best-effort — a hiccup must never break the clock-in.
     try {
-      const stale = await c.var.DB.prepare(
-        "SELECT * FROM attendance_records WHERE employeeId = ? AND date < ? AND clockIn IS NOT NULL AND clockOut IS NULL",
-      )
-        .bind(worker.id, date)
-        .all<AttendanceRow>();
-      const staleRows = stale.results ?? [];
+      const staleRows = await attendanceRows<AttendanceRow>(
+        c.var.DB,
+        "WHERE employeeId = ? AND date < ? AND clockIn IS NOT NULL AND clockOut IS NULL",
+        worker.id,
+        date,
+      );
       if (staleRows.length > 0) {
         let payRules: Awaited<ReturnType<typeof loadPayRuleVersions>> = [];
         try {
@@ -1365,11 +1368,7 @@ app.post("/clock", async (c) => {
       await bumpWorkerPackVer(c.var.DB, DEFAULT_ORG_ID, [worker.id]);
       await stampPunchGeo(c.var.DB, existing.id, "CLOCK_IN", lat, lng);
       await stampPunchPhoto(c.var.DB, existing.id, "CLOCK_IN", photo);
-      const row = await c.var.DB.prepare(
-        "SELECT * FROM attendance_records WHERE id = ?",
-      )
-        .bind(existing.id)
-        .first<AttendanceRow>();
+      const row = await attendanceRow<AttendanceRow>(c.var.DB, "WHERE id = ?", existing.id);
       return c.json({ success: true, data: row });
     }
 
@@ -1404,11 +1403,7 @@ app.post("/clock", async (c) => {
     await bumpWorkerPackVer(c.var.DB, DEFAULT_ORG_ID, [worker.id]);
     await stampPunchGeo(c.var.DB, id, "CLOCK_IN", lat, lng);
     await stampPunchPhoto(c.var.DB, id, "CLOCK_IN", photo);
-    const row = await c.var.DB.prepare(
-      "SELECT * FROM attendance_records WHERE id = ?",
-    )
-      .bind(id)
-      .first<AttendanceRow>();
+    const row = await attendanceRow<AttendanceRow>(c.var.DB, "WHERE id = ?", id);
     return c.json({ success: true, data: row });
   }
 
@@ -1524,11 +1519,7 @@ app.post("/clock", async (c) => {
     await bumpWorkerPackVer(c.var.DB, DEFAULT_ORG_ID, [worker.id]);
   }
 
-  const row = await c.var.DB.prepare(
-    "SELECT * FROM attendance_records WHERE id = ?",
-  )
-    .bind(existing.id)
-    .first<AttendanceRow>();
+  const row = await attendanceRow<AttendanceRow>(c.var.DB, "WHERE id = ?", existing.id);
   return c.json({ success: true, data: row });
 });
 
@@ -1673,11 +1664,13 @@ app.get("/history", async (c) => {
     async (db) => {
 
   // ---- attendance ----
-  const attRes = await db.prepare(
-    "SELECT * FROM attendance_records WHERE employeeId = ? AND date >= ? AND date <= ? ORDER BY date DESC",
-  )
-    .bind(workerId, fromStr, toStr)
-    .all<AttendanceRow>();
+  const attRows = await attendanceRows<AttendanceRow>(
+    db,
+    "WHERE employeeId = ? AND date >= ? AND date <= ? ORDER BY date DESC",
+    workerId,
+    fromStr,
+    toStr,
+  );
 
   // ---- working_hour_entries (manual admin grid) — source of truth for WORK HRS ----
   // Wei Siang fills hours via the admin Working Hours grid which writes to
@@ -1786,7 +1779,7 @@ app.get("/history", async (c) => {
   } catch {
     histPayRules = [];
   }
-  const attendance = (attRes.results ?? []).map((r) => {
+  const attendance = attRows.map((r) => {
     let lateMinutes = 0;
     if (r.clockIn) {
       const inMin = hhmmToMinutes(r.clockIn);

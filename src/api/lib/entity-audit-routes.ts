@@ -28,6 +28,7 @@ import type { Env } from "../worker";
 import { todayYmdMY } from "../../lib/utils";
 import { resolveWorkerToken } from "../routes/worker-auth";
 import { watchWrites, type Tracked, type Watch, type WatchPlan } from "./entity-audit";
+import { attendanceRows } from "./attendance-read";
 
 type Obj = Record<string, unknown>;
 type DB = D1Database;
@@ -200,7 +201,7 @@ export function attendanceWatch(d: DB, workerId: string, dates: string[]): Watch
       if (!workerId || !days.length) return [];
       const ph = days.map(() => "?").join(",");
       const [punches, hours, deductions] = await Promise.all([
-        rows(d, `SELECT * FROM attendance_records WHERE employeeId = ? AND date IN (${ph})`, workerId, ...days),
+        attendanceRows<Obj>(d, `WHERE employeeId = ? AND date IN (${ph})`, workerId, ...days),
         rows(d, `SELECT * FROM working_hour_entries WHERE workerId = ? AND date IN (${ph})`, workerId, ...days),
         rows(d, `SELECT * FROM payroll_hour_deductions WHERE workerId = ? AND date IN (${ph})`, workerId, ...days).catch(() => [] as Obj[]),
       ]);
