@@ -538,15 +538,17 @@ export const SCREENS: ScreenEntry[] = [
   {
     path: "/admin/health",
     title: "System Health",
-    purpose: "Super Admin monitoring: live load, slow pages / endpoints and failing requests for a chosen time range. Read-only.",
+    purpose: "Super Admin monitoring: when in the working day people waited and on which pages, live load, slow pages / endpoints and failing requests for a chosen time range. Read-only.",
     sidebar: "SYSTEM → System Health (shown to Super Admin only)",
-    sections: ["Right Now", "Speed — where it's slow", "Errors — what's failing"],
+    sections: ["When is it slow", "Right Now", "Speed — where it's slow", "Errors — what's failing"],
     actions: [
+      { label: "Yesterday", kind: "button", does: "When is it slow: shows yesterday; Today and the date field show another day." },
+      { label: "Show every page", kind: "button", does: "When is it slow: lists every page people waited on, not only the five slowest of each part of the day." },
       { label: "Clear", kind: "button", does: "Clears the module filter." },
       { label: "Dismiss", kind: "button", does: "Hides the cold-start hint." },
     ],
     detail: "basic",
-    keywords: ["system health", "monitoring", "errors", "系统健康", "监控", "kesihatan sistem"],
+    keywords: ["system health", "monitoring", "errors", "slow", "系统健康", "监控", "卡顿", "kesihatan sistem", "perlahan"],
   },
   {
     path: "/kpi",
