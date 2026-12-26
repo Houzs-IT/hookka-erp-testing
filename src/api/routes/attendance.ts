@@ -44,6 +44,7 @@ import { AUTO_DOCK_SOURCE, ensureDeductionSourceColumn, maybeApplyAutoPunchDock 
 import { isPayrollLocked, PAYROLL_LOCKED_ERROR } from "../lib/remove-worker-day";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
 import { bumpWorkers } from "../lib/worker-pack-version";
+import { attendanceRow, attendanceRows } from "../lib/attendance-read";
 
 const app = new Hono<Env>();
 
@@ -245,85 +246,10 @@ app.get("/", async (c) => {
     binds.push(employeeId);
   }
   const orderBy = date && !employeeId ? "employeeId" : "date DESC, employeeId";
-  // ---------------------------------------------------------------------
-  // BUG-2026-08-13-113 — do NOT `SELECT *` here.
-  //
-  // A punch selfie is REQUIRED to clock in or out (worker/index.tsx:669) and
-  // is stored INLINE on the row as a base64 JPEG data URL, capped at 600 KB
-  // (worker.ts:stampPunchPhoto). `SELECT *` therefore drags two image blobs
-  // per worker-day out of Postgres, across Hyperdrive, into the isolate — and
-  // then `rowToAttendance` throws them away and returns a boolean. The
-  // response is ~460 bytes/row; the READ behind it is orders of magnitude
-  // larger, which is why this endpoint costs ~1.2 ms per row for a payload
-  // that size (prod: 2,818 rows → 1.28 MB but 1.7–6.3 s).
-  //
-  // The Working Hours tab — the DEFAULT tab of /employees — asks for a whole
-  // month, so every visit used to pull a month of selfies for every worker.
-  //
-  // The projection is explicit and the aliases carry the has-flags. Two things
-  // make an explicit projection safe here even though the comment on
-  // `/:id/photo` warns against one:
-  //   * every STATIC column below is in column-rename-map.json, so
-  //     supabase-compat rewrites it to the right snake_case name, and the
-  //     driver's `transform.column.from` maps it back (db-pg.ts:57).
-  //   * the RUNTIME-added geo/photo columns are not in the map, so they pass
-  //     through bare and Postgres folds them to all-lowercase — which is
-  //     exactly the name they were CREATED with through this same path. The
-  //     `dual()` reads in rowToAttendance already expect the folded key.
-  // What an explicit projection cannot survive is a database where the runtime
-  // columns do not exist yet (nobody has punched): naming a missing column is
-  // a hard error where `SELECT *` simply omits it. Hence the fallback below —
-  // worst case is exactly today's behaviour, one wasted query later.
-  // ---------------------------------------------------------------------
-  const NARROW_COLS = [
-    "id",
-    "employeeId",
-    "employeeName",
-    "departmentCode",
-    "departmentName",
-    "date",
-    "clockIn",
-    "clockOut",
-    "status",
-    "workingMinutes",
-    "productionTimeMinutes",
-    "efficiencyPct",
-    "overtimeMinutes",
-    "deptBreakdown",
-    "notes",
-    "clockInLat",
-    "clockInLng",
-    "clockOutLat",
-    "clockOutLng",
-    "(clockInPhoto IS NOT NULL) AS hasclockinphoto",
-    "(clockOutPhoto IS NOT NULL) AS hasclockoutphoto",
-  ].join(", ");
+  // BUG-2026-08-13-113 — never `SELECT *` here: two selfies per worker-day, and
+  // the Working Hours tab asks for a whole month (lib/attendance-read.ts).
   const where = `WHERE ${clauses.join(" AND ")} ORDER BY ${orderBy}`;
-  let results: AttendanceRow[];
-  try {
-    const res = await c.var.DB.prepare(
-      `SELECT ${NARROW_COLS} FROM attendance_records ${where}`,
-    )
-      .bind(...binds)
-      .all<AttendanceRow>();
-    results = res.results ?? [];
-  } catch (e) {
-    // Fall back ONLY for "that column does not exist" (Postgres 42703) — a cold
-    // database where nobody has punched yet, so the runtime-added geo/photo
-    // columns have not been self-applied. A bare `catch {}` here would also
-    // swallow a transient pooler failure and answer it with a second heavy
-    // query instead of the 503 isTransientDbError() exists to produce, so
-    // anything else is rethrown unchanged.
-    const code = (e as { code?: string } | null)?.code ?? "";
-    const msg = e instanceof Error ? e.message : String(e);
-    if (code !== "42703" && !/column .* does not exist/i.test(msg)) throw e;
-    const res = await c.var.DB.prepare(
-      `SELECT * FROM attendance_records ${where}`,
-    )
-      .bind(...binds)
-      .all<AttendanceRow>();
-    results = res.results ?? [];
-  }
+  const results = await attendanceRows<AttendanceRow>(c.var.DB, where, ...binds);
   const data = results.map(rowToAttendance);
   return c.json({ success: true, data, total: data.length });
 });
@@ -638,11 +564,12 @@ app.post("/", async (c) => {
     const date = body.date || my.slice(0, 10);
     const time = body.time || my.slice(11, 16);
 
-    const existing = await c.var.DB.prepare(
-      "SELECT * FROM attendance_records WHERE employeeId = ? AND date = ?",
-    )
-      .bind(worker.id, date)
-      .first<AttendanceRow>();
+    const existing = await attendanceRow<AttendanceRow>(
+      c.var.DB,
+      "WHERE employeeId = ? AND date = ?",
+      worker.id,
+      date,
+    );
 
     if (body.action === "CLOCK_IN") {
       if (existing) {
@@ -656,11 +583,7 @@ app.post("/", async (c) => {
           .bind(time, existing.id)
           .run();
         await bumpWorkers(c.var.DB, [worker.id]);
-        const row = await c.var.DB.prepare(
-          "SELECT * FROM attendance_records WHERE id = ?",
-        )
-          .bind(existing.id)
-          .first<AttendanceRow>();
+        const row = await attendanceRow<AttendanceRow>(c.var.DB, "WHERE id = ?", existing.id);
         return c.json({ success: true, data: rowToAttendance(row!) });
       }
 
@@ -699,11 +622,7 @@ app.post("/", async (c) => {
         .run();
       await bumpWorkers(c.var.DB, [worker.id]);
 
-      const row = await c.var.DB.prepare(
-        "SELECT * FROM attendance_records WHERE id = ?",
-      )
-        .bind(id)
-        .first<AttendanceRow>();
+      const row = await attendanceRow<AttendanceRow>(c.var.DB, "WHERE id = ?", id);
       return c.json({ success: true, data: rowToAttendance(row!) }, 201);
     }
 
@@ -758,11 +677,7 @@ app.post("/", async (c) => {
         .run();
       await bumpWorkers(c.var.DB, [worker.id]);
 
-      const row = await c.var.DB.prepare(
-        "SELECT * FROM attendance_records WHERE id = ?",
-      )
-        .bind(existing.id)
-        .first<AttendanceRow>();
+      const row = await attendanceRow<AttendanceRow>(c.var.DB, "WHERE id = ?", existing.id);
       return c.json({ success: true, data: rowToAttendance(row!) });
     }
 

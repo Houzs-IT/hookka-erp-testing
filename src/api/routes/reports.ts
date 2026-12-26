@@ -64,6 +64,7 @@ import {
   saveReportSettings,
   type ReportKind,
 } from "../lib/report-settings";
+import { onceSelfApply } from "../lib/self-apply";
 
 const app = new Hono<Env>();
 export default app;
@@ -775,26 +776,25 @@ const COMPLIANCE_SOURCE_TABLES = [
   "grns",
 ] as const;
 
-async function ensureReportSnapshotTable(db: D1Database, tableName: string) {
-  await db
-    .prepare(
-      `CREATE TABLE IF NOT EXISTS ${tableName} (
-         org_id        TEXT NOT NULL,
-         cache_key     TEXT NOT NULL DEFAULT '',
-         data          JSONB NOT NULL,
-         built_from    TIMESTAMP NOT NULL,
-         built_at      TIMESTAMP NOT NULL DEFAULT NOW(),
-         refresh_count INTEGER NOT NULL DEFAULT 0,
-         PRIMARY KEY (org_id, cache_key)
-       )`,
-    )
-    .run();
-}
+const reportSnapshotTable = (tableName: string) =>
+  onceSelfApply(tableName, [
+    `CREATE TABLE IF NOT EXISTS ${tableName} (
+       org_id        TEXT NOT NULL,
+       cache_key     TEXT NOT NULL DEFAULT '',
+       data          JSONB NOT NULL,
+       built_from    TIMESTAMP NOT NULL,
+       built_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+       refresh_count INTEGER NOT NULL DEFAULT 0,
+       PRIMARY KEY (org_id, cache_key)
+     )`,
+  ]);
+export const ensureComplianceSnapshotTable = reportSnapshotTable("reports_compliance_snapshot");
+export const ensureBriefSnapshotTable = reportSnapshotTable("reports_brief_snapshot");
 
 async function buildComplianceCached(c: Context<Env>, orgId: string, swr = true, onBuild?: () => void) {
   const db = c.var.DB;
   const today = todayYmdSgt();
-  await ensureReportSnapshotTable(db, "reports_compliance_snapshot");
+  await ensureComplianceSnapshotTable(db);
   const { withSnapshot } = await import("../lib/snapshot");
   return withSnapshot<Record<string, unknown>>(
     db,
@@ -861,7 +861,7 @@ async function buildBriefHtmlCached(
 ): Promise<ReturnType<typeof buildBrief> extends Promise<infer R> ? R : never> {
   const db = c.var.DB;
   const date = parseDateParam(c.req.query("date"), todayYmdSgt);
-  await ensureReportSnapshotTable(db, "reports_brief_snapshot");
+  await ensureBriefSnapshotTable(db);
   const { withSnapshot } = await import("../lib/snapshot");
   // The snapshot layer round-trips through JSON, so it is typed as a plain
   // record; cast back to the brief shape the renderer expects (same round-trip

@@ -178,37 +178,7 @@
     },
     {
       "file": "src/api/routes/worker.ts",
-      "src": "const snapPeriod = `${snapNow.getFullYear()}-${String(snapNow.getMonth() + 1).padStart(2, \"0\")}`;",
-      "reason": "payroll: the worker portal live pay estimate must use the SAME clock as the office payroll engine; moving only the phone makes phone != payslip for 8 h a day. Fix with payroll (owner yes)"
-    },
-    {
-      "file": "src/api/routes/worker.ts",
-      "src": "const period = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, \"0\")}`;",
-      "reason": "payroll: the worker portal live pay estimate must use the SAME clock as the office payroll engine; moving only the phone makes phone != payslip for 8 h a day. Fix with payroll (owner yes)"
-    },
-    {
-      "file": "src/api/routes/worker.ts",
-      "src": "now.getFullYear(),",
-      "reason": "payroll: the worker portal live pay estimate must use the SAME clock as the office payroll engine; moving only the phone makes phone != payslip for 8 h a day. Fix with payroll (owner yes)"
-    },
-    {
-      "file": "src/api/routes/worker.ts",
-      "src": "now.getMonth() + 1,",
-      "reason": "payroll: the worker portal live pay estimate must use the SAME clock as the office payroll engine; moving only the phone makes phone != payslip for 8 h a day. Fix with payroll (owner yes)"
-    },
-    {
-      "file": "src/api/routes/worker.ts",
       "src": "resolvePayRulesAsOf(workerPayRules, now.toISOString().slice(0, 10))",
-      "reason": "payroll: the worker portal live pay estimate must use the SAME clock as the office payroll engine; moving only the phone makes phone != payslip for 8 h a day. Fix with payroll (owner yes)"
-    },
-    {
-      "file": "src/api/routes/worker.ts",
-      "src": "year: now.getFullYear(),",
-      "reason": "payroll: the worker portal live pay estimate must use the SAME clock as the office payroll engine; moving only the phone makes phone != payslip for 8 h a day. Fix with payroll (owner yes)"
-    },
-    {
-      "file": "src/api/routes/worker.ts",
-      "src": "month: now.getMonth() + 1,",
       "reason": "payroll: the worker portal live pay estimate must use the SAME clock as the office payroll engine; moving only the phone makes phone != payslip for 8 h a day. Fix with payroll (owner yes)"
     }
   ]
