@@ -20,7 +20,7 @@ import { ensureLeaveEntitlementColumns } from "../lib/ensure-leave-columns";
 import { ensurePayrollTaxColumns } from "../lib/payroll-tax-columns";
 import { effectiveSalarySenForMonth } from "../../lib/labor-engine";
 import { emitAudit } from "../lib/audit";
-import { hashPin } from "../lib/auth-utils";
+import { storedPin } from "../lib/auth-utils";
 import { clearWorkerSignInBlock } from "../lib/rate-limit";
 import { todayYmdMY } from "../../lib/utils";
 import { ensureHrmsColumns, normalizeHrmsEmployeeNo } from "../lib/ensure-hrms-columns";
@@ -1150,7 +1150,7 @@ app.post("/:id/set-pin", async (c) => {
     cleartext = generateRandomPin();
   }
 
-  const hashed = await hashPin(cleartext);
+  const hashed = await storedPin(cleartext);
   const now = new Date().toISOString();
 
   // UPSERT — admin sets must_reset = false (no forced reset on first login;
@@ -1244,7 +1244,7 @@ app.post("/bulk-generate-pins", async (c) => {
 
   for (const t of targets) {
     const cleartext = generateRandomPin();
-    const hashed = await hashPin(cleartext);
+    const hashed = await storedPin(cleartext);
     await c.var.DB.prepare(
       `INSERT INTO worker_pins (workerId, pin, updatedAt, must_reset) VALUES (?, ?, ?, false)
        ON CONFLICT (workerId) DO UPDATE SET pin = EXCLUDED.pin, updatedAt = EXCLUDED.updatedAt, must_reset = false`,

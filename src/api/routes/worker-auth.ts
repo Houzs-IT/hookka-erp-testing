@@ -6,22 +6,22 @@
 // tables in D1. The HTTP surface (login / reset-pin / logout / me) stays
 // identical so the /worker mobile portal needs no changes.
 //
-// PINs are stored as SHA-256 hex digests (see lib/auth-utils.ts). SHA-256 is
-// not salted — PIN space is only 10^4 so rainbow tables are trivial — but it
-// keeps raw PINs out of D1. Legacy cleartext rows (from before migration
-// 0012) are auto-upgraded in-place the first time the worker logs in
-// successfully with them.
+// PINs are stored as lib/auth-utils.ts says. A session ends after 30 days
+// without use; each day of use renews it (resolveWorkerToken).
 // ---------------------------------------------------------------------------
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { hashStoredToken, sessionLookupKeys, sessionRowKey } from "../lib/session-token-hash";
+import { emitAudit } from "../lib/audit";
+import { recordLoginFailure } from "../lib/login-guard";
+import { tellDeciders } from "../lib/worker-request-notice";
 import type { Env } from "../worker";
-import { hashPin, isPinHashed } from "../lib/auth-utils";
+import { pinMatches, pinNeedsUpgrade, storedPin } from "../lib/auth-utils";
 import { canUseWorkerApp } from "../../lib/employment";
 import { todayYmdMY } from "../../lib/utils";
 import {
   checkLoginRateLimit,
-  clearLoginRateLimit,
   clearWorkerSignInBlock,
+  clientIp,
 } from "../lib/rate-limit";
 import { empNoKey } from "../../lib/emp-no";
 
@@ -54,19 +54,14 @@ app.use("*", async (c, next) => {
   const path = new URL(c.req.url).pathname;
   if (WORKER_AUTH_PUBLIC.has(path)) return next();
 
-  // Inline mini-resolveWorkerToken instead of the exported helper
-  // below — at this point in the file the helper isn't defined yet
-  // and a forward import would be a cycle. The query is cheap.
   const token = c.req.header("x-worker-token");
-  if (!token) {
-    return c.json({ success: false, error: "Not authenticated" }, 401);
-  }
-  const row = await c.var.DB.prepare(
-    "SELECT workerId FROM worker_tokens WHERE token IN (?, ?)",
-  )
-    .bind(...(await sessionLookupKeys(token)))
-    .first<{ workerId: string }>();
-  if (!row) {
+  // Signing out only removes the row, so it needs the row and nothing more.
+  const known = path.endsWith("/logout")
+    ? token && (await c.var.DB.prepare("SELECT workerId FROM worker_tokens WHERE token IN (?, ?)")
+        .bind(...(await sessionLookupKeys(token)))
+        .first<{ workerId: string }>())
+    : await resolveWorkerToken(c.var.DB, token);
+  if (!known) {
     return c.json({ success: false, error: "Not authenticated" }, 401);
   }
   return next();
@@ -98,9 +93,31 @@ type PinRow = {
   // Sprint 2: PIN length grew from 4 → 6 digits. Existing 4-digit PINs are
   // flagged must_reset=true by migration 0079; they must reset to a 6-digit PIN
   // before they can sign in again. (Postgres boolean — old D1/SQLite era used 0/1.)
-  must_reset: boolean | number | null;
+  // The database driver hands the column over as mustReset.
+  mustReset?: boolean | number | null;
+  must_reset?: boolean | number | null;
 };
-type TokenRow = { token: string; workerId: string; issuedAt: number };
+/**
+ * Tries are counted in the database, one statement each, so two at once are two.
+ * Keys run narrowest first: a connection over its own limit adds nothing to the
+ * person's count. If the count cannot be written, the KV limiter decides.
+ */
+async function tooManyTries(c: Context<Env>, action: "login" | "reset", empNo: string): Promise<Response | null> {
+  const who = empNoKey(empNo);
+  const ip = clientIp(c);
+  const limits: [string, number][] =
+    action === "login"
+      ? [[`w1:login:${who}|${ip}`, 10], [`w1:login:${who}`, 30]]
+      : [[`w1:reset:${who}|${ip}`, 10], [`w1:reset|${ip}`, 20], [`w1:reset:${who}`, 10]];
+  for (const [key, max] of limits) {
+    const count = await recordLoginFailure(c.var.DB, key);
+    if (count === 0) return checkLoginRateLimit(c, `w${action}:${who}`);
+    if (count > max) {
+      return c.json({ success: false, error: "Too many login attempts. Please wait 15 minutes before trying again." }, 429);
+    }
+  }
+  return null;
+}
 
 /** The worker an entered number means: the exact number, else the only one it can be. */
 async function findWorker(db: D1Database, empNo: string): Promise<WorkerRow | null> {
@@ -154,11 +171,7 @@ app.post("/login", async (c) => {
   };
   if (!empNo) return c.json({ success: false, error: "empNo required" }, 400);
 
-  // Brute-force throttle — 10 attempts / 15 min keyed on empNo. PINs are
-  // 6 digits (10^6 search space) but a tight bot loop could still try every
-  // PIN against a stolen empNo within minutes — this caps the dollar cost.
-  const rlKey = `wlogin:${empNoKey(empNo)}`;
-  const rlDenied = await checkLoginRateLimit(c, rlKey);
+  const rlDenied = await tooManyTries(c, "login", empNo);
   if (rlDenied) return rlDenied;
 
   const worker = await findWorker(c.var.DB, empNo);
@@ -203,47 +216,34 @@ app.post("/login", async (c) => {
         401,
       );
     }
-    const hashed = await hashPin(firstTimePin);
+    const hashed = await storedPin(firstTimePin);
     await c.var.DB.prepare(
       "INSERT INTO worker_pins (workerId, pin, updatedAt, must_reset) VALUES (?, ?, ?, false)",
     )
       .bind(worker.id, hashed, new Date().toISOString())
       .run();
+    await emitAudit(c, { resource: "workers", resourceId: worker.id, action: "pin-first-setup" });
   } else {
-    // Sprint 2 — force-reset gate. Workers whose stored PIN is from the old
-    // 4-digit era (must_reset=1, set by migration 0079) must run the reset
-    // flow before logging in. The portal UI handles this by surfacing the
-    // reset-PIN screen when needsReset=true comes back.
-    if (existing.must_reset === 1 || existing.must_reset === true) {
+    // An old 4-digit PIN (migration 0079) is replaced through the reset step,
+    // which needs a phone number on file.
+    const mustReset = existing.mustReset ?? existing.must_reset;
+    if (mustReset === 1 || mustReset === true) {
+      const onFile = (worker.phone || "").replace(/\D/g, "").length >= 4;
       return c.json(
-        {
-          success: false,
-          error: "PIN_RESET_REQUIRED",
-          needsReset: true,
-        },
+        onFile
+          ? { success: false, error: "PIN_RESET_REQUIRED", needsReset: true }
+          : { success: false, error: "PIN_RESET_NEEDS_OFFICE" },
         200,
       );
     }
-    if (!pin) {
+    if (!pin || !(await pinMatches(pin, existing.pin))) {
       return c.json({ success: false, error: "Wrong PIN" }, 401);
     }
-    // Back-compat: rows predating the hashing migration still hold cleartext
-    // PINs. On a successful match rewrite them to SHA-256 so the next login
-    // takes the fast path. After a full rollout + cleanup this branch can be
-    // removed.
-    const submittedHash = await hashPin(pin);
-    const storedIsHashed = isPinHashed(existing.pin);
-    const matches = storedIsHashed
-      ? submittedHash === existing.pin
-      : pin === existing.pin;
-    if (!matches) {
-      return c.json({ success: false, error: "Wrong PIN" }, 401);
-    }
-    if (!storedIsHashed) {
+    if (pinNeedsUpgrade(existing.pin)) {
       await c.var.DB.prepare(
         "UPDATE worker_pins SET pin = ?, updatedAt = ? WHERE workerId = ?",
       )
-        .bind(submittedHash, new Date().toISOString(), worker.id)
+        .bind(await storedPin(pin), new Date().toISOString(), worker.id)
         .run();
     }
   }
@@ -255,15 +255,7 @@ app.post("/login", async (c) => {
     .bind(await sessionRowKey(token), worker.id, Date.now())
     .run();
 
-  // Reset the rate-limit counter on success. waitUntil is best-effort —
-  // when running outside a Worker (tests, local node), `executionCtx`
-  // throws on access, so we fall back to fire-and-forget. The cleanup is
-  // idempotent and a missed reset just costs the next 15-min window.
-  try {
-    c.executionCtx.waitUntil(clearLoginRateLimit(c, rlKey));
-  } catch {
-    void clearLoginRateLimit(c, rlKey).catch(() => {});
-  }
+  await clearWorkerSignInBlock(c, worker.empNo);
 
   return c.json({
     success: true,
@@ -290,15 +282,15 @@ app.post("/reset-pin", async (c) => {
     return c.json({ success: false, error: "PIN must be 6 digits" }, 400);
   }
 
-  // Brute-force throttle — 10 attempts / 15 min keyed on empNo. The
-  // phoneLast4 verifier only has 10^4 entropy so it must be rate-limited.
-  const rlKey = `wreset:${empNoKey(empNo)}`;
-  const rlDenied = await checkLoginRateLimit(c, rlKey);
+  const rlDenied = await tooManyTries(c, "reset", empNo);
   if (rlDenied) return rlDenied;
 
   const worker = await findWorker(c.var.DB, empNo);
   if (!worker) {
     return c.json({ success: false, error: "Employee not found" }, 404);
+  }
+  if (!canUseWorkerApp(worker, todayYmdMY())) {
+    return c.json({ success: false, error: "Employee account inactive" }, 403);
   }
 
   // Strip non-digits from stored phone, compare last 4.
@@ -310,7 +302,7 @@ app.post("/reset-pin", async (c) => {
     );
   }
 
-  const hashedNew = await hashPin(newPin);
+  const hashedNew = await storedPin(newPin);
   await c.var.DB.prepare(
     `INSERT INTO worker_pins (workerId, pin, updatedAt, must_reset) VALUES (?, ?, ?, false)
      ON CONFLICT (workerId) DO UPDATE SET pin = EXCLUDED.pin, updatedAt = EXCLUDED.updatedAt, must_reset = false`,
@@ -325,6 +317,16 @@ app.post("/reset-pin", async (c) => {
 
   // A new PIN works at once, however many tries came before it.
   await clearWorkerSignInBlock(c, worker.empNo);
+
+  await emitAudit(c, { resource: "workers", resourceId: worker.id, action: "pin-self-reset" });
+  await tellDeciders(c, {
+    workerId: worker.id,
+    resource: "workers",
+    action: "update",
+    title: "Worker PIN changed",
+    message: `${worker.name} (${worker.empNo}) set a new worker app PIN using their phone number. If this was not them, set a new PIN for them on the Employees page.`,
+    link: "/employees",
+  });
 
   return c.json({ success: true });
 });
@@ -351,22 +353,23 @@ app.get("/me", async (c) => {
   if (!token) {
     return c.json({ success: false, error: "Not authenticated" }, 401);
   }
-  const row = await c.var.DB.prepare(
-    "SELECT * FROM worker_tokens WHERE token IN (?, ?)",
-  )
-    .bind(...(await sessionLookupKeys(token)))
-    .first<TokenRow>();
-  if (!row) {
+  const workerId = await resolveWorkerToken(c.var.DB, token);
+  if (!workerId) {
     return c.json({ success: false, error: "Not authenticated" }, 401);
   }
   const worker = await c.var.DB.prepare("SELECT * FROM workers WHERE id = ?")
-    .bind(row.workerId)
+    .bind(workerId)
     .first<WorkerRow>();
   if (!worker) {
     return c.json({ success: false, error: "Worker vanished" }, 404);
   }
   return c.json({ success: true, worker: publicWorker(worker) });
 });
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+export const WORKER_IDLE_MS = 30 * DAY_MS;
+// Sessions from before this rule count their 30 days from the day it began.
+const IDLE_RULE_START = Date.parse("2026-12-27T00:00:00+08:00");
 
 // Helper used by other routes to authenticate worker requests.
 // Returns the workerId or null if the token is invalid/missing.
@@ -383,13 +386,20 @@ export async function resolveWorkerToken(
   // route can forget it.
   const row = await db
     .prepare(
-      `SELECT t.workerId AS "workerId", w.status AS "status", w.resignedAt AS "resignedAt", t.token AS "stored"
+      `SELECT t.workerId AS "workerId", w.status AS "status", w.resignedAt AS "resignedAt", t.token AS "stored", t.issuedAt AS "issuedAt"
          FROM worker_tokens t JOIN workers w ON w.id = t.workerId
         WHERE t.token IN (?, ?)`,
     )
     .bind(...(await sessionLookupKeys(token)))
-    .first<{ workerId: string; status: string | null; resignedAt: string | null; stored?: string }>();
+    .first<{ workerId: string; status: string | null; resignedAt: string | null; stored?: string; issuedAt?: number | string | null }>();
   if (!row) return null;
+  // issuedAt is when the session was last renewed.
+  const renewed = Number(row.issuedAt) || 0;
+  const now = Date.now();
+  if (now - Math.max(renewed, IDLE_RULE_START) > WORKER_IDLE_MS) return null;
+  if (now - renewed > DAY_MS && row.stored) {
+    await db.prepare("UPDATE worker_tokens SET issuedAt = ? WHERE token = ?").bind(now, row.stored).run().catch(() => undefined);
+  }
   if (row.stored === token) await hashStoredToken(db, "worker_tokens", token);
   return canUseWorkerApp(row, todayYmdMY()) ? row.workerId : null;
 }

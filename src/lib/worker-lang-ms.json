@@ -369,6 +369,7 @@
   "err.unknownDept": "Jabatan itu tidak dijumpai. Pilih yang lain.",
   "err.pinNeedsPhone": "Nombor telefon anda tiada dalam rekod. Minta pejabat tambah, kemudian tetapkan PIN.",
   "err.pinReset": "Tetapkan PIN anda semula sebelum log masuk.",
+  "err.pinOffice": "PIN anda sudah lama dan tiada nombor telefon dalam rekod. Minta pejabat beri anda PIN baharu.",
   "err.pinNotSet": "Anda belum ada PIN. Tetapkan PIN dahulu.",
   "err.wrongPin": "PIN salah. Cuba lagi.",
   "err.tellIt": "Sila beritahu IT",

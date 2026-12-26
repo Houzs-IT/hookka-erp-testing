@@ -369,6 +369,7 @@
   "err.unknownDept": "找不到这个部门。请选别的。",
   "err.pinNeedsPhone": "系统里没有你的电话号码。请办公室加上，再设置 PIN。",
   "err.pinReset": "请先重新设置 PIN 才能登录。",
+  "err.pinOffice": "你的 PIN 是旧的，系统里也没有你的电话号码。请办公室给你一个新的 PIN。",
   "err.pinNotSet": "你还没有 PIN。请先设置。",
   "err.wrongPin": "PIN 错误，请再试。",
   "err.tellIt": "请告诉 IT",
