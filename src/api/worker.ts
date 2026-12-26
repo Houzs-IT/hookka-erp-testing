@@ -791,6 +791,18 @@ app.post("/api/internal/warm-lists", async (c) => {
       }
     }]);
   }
+  // 6. The printed codes of the cards made since the last tick, so a scan finds
+  // its card without reading every card of the department.
+  steps.push(["barcodes", async () => {
+    try {
+      const { addMissingBarcodes } = await import("./lib/card-barcodes");
+      const r = await addMissingBarcodes(c.var.DB, hasTime);
+      out.barcodes = { ok: true, ...r };
+      note("barcodes", r.added > 0);
+    } catch (e) {
+      fail("barcodes", e);
+    }
+  }]);
   // No step starts past the budget; a different one goes first in each 5-minute
   // slot, so none is left out every time.
   const first = slot % steps.length;
@@ -904,12 +916,13 @@ app.post("/api/internal/health-hub-report", async (c) => {
   if (isPreviewHostname(c.req.url)) return c.json({ ok: true, sent: false, reason: "test site" });
   try {
     const { sendHealthToHub } = await import("./lib/health-hub");
-    const { measureHealthBanner, measureEndpoints, measureSlowTimes } = await import("./routes/admin-health");
+    const { measureHealthBanner, measureEndpoints, measureErrorPlaces, measureSlowTimes } = await import("./routes/admin-health");
     const result = await sendHealthToHub(c.env, {
       db: c.var.DB,
       measureBanner: () => measureHealthBanner(c.env),
       measureEndpoints: () => measureEndpoints(c.env),
       measureSlowTimes: () => measureSlowTimes(c.env, c.var.DB),
+      measureErrorPlaces: () => measureErrorPlaces(c.env),
     });
     return c.json({ ok: true, ...result });
   } catch (e) {
