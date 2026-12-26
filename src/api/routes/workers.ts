@@ -1104,15 +1104,14 @@ app.delete("/:id", async (c) => {
 // empNo + phoneLast4) remains alive — both flows coexist.
 // ---------------------------------------------------------------------------
 
-function generateRandomPin(): string {
-  // 6-digit numeric PIN. Math.random is fine here because the entropy of any
-  // 6-digit PIN is bounded by the 10^6 search space (regardless of generator),
-  // and the worker portal already throttles login attempts at 10/15min via
-  // checkLoginRateLimit. crypto.getRandomValues would be marginally better
-  // but adds no real security gain for this use case.
-  return Math.floor(Math.random() * 1_000_000)
-    .toString()
-    .padStart(6, "0");
+export function generateRandomPin(): string {
+  // Secure random, every 6-digit PIN equally likely: a draw above the last
+  // whole multiple of 1,000,000 is thrown away instead of wrapped.
+  const limit = Math.floor(0x1_0000_0000 / 1_000_000) * 1_000_000;
+  const draw = new Uint32Array(1);
+  do crypto.getRandomValues(draw);
+  while (draw[0] >= limit);
+  return (draw[0] % 1_000_000).toString().padStart(6, "0");
 }
 
 // POST /api/workers/:id/set-pin
