@@ -2417,7 +2417,6 @@ export default function WorkerScanPage() {
           respJc?.departmentCode ||
           ""
         ).toUpperCase();
-        const isPackingAlready = isAlreadyCode && respDept === "PACKING";
         // Shared Sew/Uph "already done / 2 people full" is NOT a hard error —
         // show the amber "already done" card stamped with the worker's OWN dept
         // and WHO holds the 2 slots, never a red error / dept jump (Wei Siang
@@ -2437,7 +2436,14 @@ export default function WorkerScanPage() {
             fromStock: true,
             detail: t("scan.stepFromStock"),
           });
-        } else if (isPackingAlready || isSharedFull) {
+        } else if (isAlreadyCode) {
+          // Owner 2026-12-26: one-scan-whole-card made "already yours /
+          // already full" a DAILY sight in EVERY department, and outside
+          // Packing + Sew/Uph it was still the red dead-end screen — the floor
+          // read it as "scan 不到". The piece is counted and the wage is
+          // recorded, so every department now gets the amber card (Packing
+          // keeps its rack picker there; Sew/Uph keeps the own-dept stamp).
+          // Red stays for real failures (not found, sequence block, network).
           const names = (data.data?.completedBy as string[] | undefined) ?? [];
           const deptLabel = (data.data?.deptLabel as string | undefined) || "";
           const detail =
