@@ -57,6 +57,7 @@ import { checkInvoiceLocked, issuedNotesLockMessage, issuedNotesOnInvoice, locke
 import { readIdempotencyKey, withIdempotency } from "../lib/idempotency";
 import { parseDebtorCode } from "../../lib/debtor";
 import { nextMonthDueDate } from "../../lib/terms";
+import { INVOICE_OVERDUE_SQL } from "../../lib/invoice-overdue";
 import { readGstRatePct } from "../lib/note-ledger";
 import { ensureInvoicePoLinkColumn, readInvoiceItemPoLink } from "../lib/invoice-po-link";
 // BUG-2026-08-13-096 — the per-line link back to the SALES ORDER line, which is
@@ -1249,6 +1250,11 @@ app.get("/", async (c) => {
     where.push("status = ?");
     params.push(status);
   }
+  // overdue=1: worked out from the due date and balance, not a stored status.
+  if (c.req.query("overdue") === "1") {
+    where.push(INVOICE_OVERDUE_SQL);
+    params.push(todayYmdMY());
+  }
   // Date range (owner 2026-06-27): the Invoices page date filter is applied
   // SERVER-SIDE so it spans the whole table, not just the loaded page — and so
   // the list agrees with the (also filter-aware) KPI cards.
@@ -1380,7 +1386,7 @@ app.get("/monthly-totals", async (c) => {
 // ---------------------------------------------------------------------------
 // GET /api/invoices/stats — whole-dataset status bucket counts.
 //
-// Returns { byStatus: Record<string, number>, total }. Used by the invoices
+// Returns { byStatus: Record<string, number>, total, overdueCount, overdueSen, … }. Used by the invoices
 // list page KPI cards so counts reflect the full table rather than only the
 // current paginated page. Registered BEFORE /:id (Hono route ordering).
 // ---------------------------------------------------------------------------
@@ -1403,7 +1409,8 @@ app.get("/stats", async (c) => {
   // never read or write the org-wide snapshot — the cards read 433 invoices and
   // RM 944,105.37 over an empty grid (owner 2026-08-05).
   const statScope = await customerScopeSql(c, "customerId");
-  const filtered = !!(fCustomer || fStatus || fFrom || fTo) || !!statScope.clause;
+  const fOverdue = c.req.query("overdue") === "1";
+  const filtered = !!(fCustomer || fStatus || fFrom || fTo || fOverdue) || !!statScope.clause;
   const fWhere: string[] = ["orgId = ?"];
   const fParams: unknown[] = [orgId];
   if (statScope.clause) { fWhere.push(statScope.clause); fParams.push(...statScope.binds); }
@@ -1411,7 +1418,31 @@ app.get("/stats", async (c) => {
   if (fStatus) { fWhere.push("status = ?"); fParams.push(fStatus); }
   if (fFrom) { fWhere.push("invoiceDate >= ?"); fParams.push(fFrom); }
   if (fTo) { fWhere.push("invoiceDate <= ?"); fParams.push(fTo); }
+  const today = todayYmdMY();
+  if (fOverdue) { fWhere.push(INVOICE_OVERDUE_SQL); fParams.push(today); }
   const fClause = `WHERE ${fWhere.join(" AND ")}`;
+
+  // Overdue changes at midnight with no invoice written, so it is counted on
+  // every call and never put in the stored copy below. These invoices are also
+  // in byStatus under their own status: do not add them to `total`.
+  const readOverdue = async () => {
+    const r = await c.var.DB
+      .prepare(
+        `SELECT COUNT(*)                                             AS "overdueCount",
+                COALESCE(SUM(totalSen - COALESCE(paidAmount, 0)), 0) AS "overdueSen",
+                COALESCE(SUM(totalSen), 0)                           AS "overdueTotalSen"
+           FROM invoices ${fClause} AND ${INVOICE_OVERDUE_SQL}`,
+      )
+      .bind(...fParams, today)
+      .first<{ overdueCount: number; overdueSen: number; overdueTotalSen: number }>();
+    return {
+      overdueCount: Number(r?.overdueCount ?? 0),
+      /** Still owed on them (total less paid). */
+      overdueSen: Number(r?.overdueSen ?? 0),
+      /** Their invoiced total, the money the status tabs show. */
+      overdueTotalSen: Number(r?.overdueTotalSen ?? 0),
+    };
+  };
 
   // PR 4 (2026-05-20) — cache-aside snapshot (UNFILTERED whole-dataset only).
   if (!filtered) {
@@ -1429,7 +1460,7 @@ app.get("/stats", async (c) => {
     // money until the next invoice write bumped the signature, so treat a
     // missing key as stale — one recompute, then the new shape is cached.
     if (isSnapshotFresh(snap, currentMax, sig.rowCount) && snap && snap.data.totalByStatus) {
-      return c.json({ success: true, ...snap.data });
+      return c.json({ success: true, ...snap.data, ...(await readOverdue()) });
     }
   }
 
@@ -1440,7 +1471,7 @@ app.get("/stats", async (c) => {
   // shrank as the user paginated. Two SQL round-trips in parallel — one
   // for the byStatus map, one for the cross-status money sums.
   const currentMonthLike = `${new Date().toISOString().slice(0, 7)}%`;
-  const [byStatusRes, sumsRes] = await Promise.all([
+  const [byStatusRes, sumsRes, overdue] = await Promise.all([
     c.var.DB
       .prepare(
         // The money per status rides on the SAME GROUP BY as the counts, so the
@@ -1477,6 +1508,7 @@ app.get("/stats", async (c) => {
       )
       .bind(...(filtered ? fParams : [currentMonthLike]))
       .first<{ outstandingSen: number; paidMTDSen: number }>(),
+    readOverdue(),
   ]);
   const byStatus: Record<string, number> = {};
   // Invoiced total per status, integer sen — the same figure the grid's "Total"
@@ -1515,7 +1547,7 @@ app.get("/stats", async (c) => {
     }
   }
 
-  return c.json({ success: true, ...payload });
+  return c.json({ success: true, ...payload, ...overdue });
 });
 
 // ---------------------------------------------------------------------------
@@ -1560,6 +1592,8 @@ app.get("/aging", async (c) => {
   const view = new URLSearchParams();
   if (fCustomer) view.set("customerId", fCustomer);
   if (fStatus) view.set("status", fStatus);
+  const fOverdue = c.req.query("overdue") === "1";
+  if (fOverdue) view.set("overdue", "1");
   if (fFrom) view.set("from", fFrom);
   if (fTo) view.set("to", fTo);
   if (fCustomer) { where.push("customerId = ?"); params.push(fCustomer); }
@@ -1575,6 +1609,7 @@ app.get("/aging", async (c) => {
   // not at 08:00 when UTC rolls over. The day is part of the copy's identity,
   // so yesterday's buckets are never served.
   const day = todayYmdMY();
+  if (fOverdue) { where.push(INVOICE_OVERDUE_SQL); params.push(day); }
   const compute = async (db: D1Database) => {
     const res = await db
       .prepare(
