@@ -7,6 +7,7 @@ import { foundByNumber, orderNumberTerm, shownOrderNo, sheetEmptyMessage, sheetH
 import { createSheetEdits, type SheetEdit } from "./sheet-edits";
 import { loadFabSewOrders } from "./fab-sew-orders";
 import { useOverdueCounts } from "./use-overdue-counts";
+import { useOlderOrders, withOlder } from "./older-orders";
 import { useState, useEffect, useLayoutEffect, useCallback, useDeferredValue, useMemo, useRef, useTransition, startTransition, createContext, useContext } from "react";
 import { savedJcIds } from "@/lib/bulk-patch-result";
 import { escapeHtml as escapeHtmlShared } from "@/lib/html-escape";
@@ -1138,18 +1139,16 @@ export default function ProductionPage({
   // with truly empty filter state. Resets on dept-tab change so navigating
   // to a different dept restores the first-visit hide-COMPLETED default.
   const [clearAllActive, setClearAllActive] = useState(false);
-  // The whole history is the slowest request here, so only the "Load all
-  // history" button asks for it. "Clear all" resets filters and nothing else.
-  const [loadHistory, setLoadHistory] = useState(false);
+  // Finished orders are not loaded until "Show older" asks for them, a page a
+  // click (older-orders.ts). "Clear all" resets filters and nothing else.
+  const [showOlder, setShowOlder] = useState(false);
   // Phase 4 (2026-05-24): drop COMPLETED / TRANSFERRED / CANCELLED rows at
   // SQL level by default. The Production grid's defaultExcludedValues
   // already hides those statuses client-side — shipping them just to
   // discard them after JSON.parse wastes ~60% of the wire payload + ~1.3s
   // of main-thread parse on tab switch (measured 2026-05-24 on /production/
-  // fab-sew: 7.6 MB decompressed → ~3 MB after this slim). "Load all history"
-  // drops the flag so the refetch ships completed rows too.
-  // When the operator is searching (top-bar search active) OR has loaded all
-  // history, drop the server-side excludeCompleted flag so a COMPLETED / old
+  // fab-sew: 7.6 MB decompressed → ~3 MB after this slim).
+  // When the operator is searching (top-bar search active), drop the server-side excludeCompleted flag so a COMPLETED / old
   // order can come back in the payload and be found client-side. The search is
   // purely client-side over haystackByPo, so the matching order MUST be in the
   // fetched payload first (gate 1 of 3 — see also dueFrag for gate 2, and on
@@ -1161,28 +1160,30 @@ export default function ProductionPage({
   // what returned 500 on prod. A 1-character term stays client-side.
   const searchActive = fltSearch.trim().length > 0;
   const serverSearch = fltSearch.trim().length >= 2;
-  // A search over the loaded history is a small list again.
-  const fullHistory = loadHistory && !serverSearch;
+  // A search answers for finished orders too; the older rows wait behind it.
+  const olderShown = showOlder && !serverSearch;
   // "Load more" raises the row limit for the term it was clicked on; a new
   // term starts again at the server's default.
   const [searchMore, setSearchMore] = useState({ q: "", rows: 0 });
   const searchRows = searchMore.q === fltSearch.trim() ? searchMore.rows : 0;
   const serverSearchFrag = serverSearch ? `&q=${encodeURIComponent(fltSearch.trim())}` : "";
   const searchLimitFrag = serverSearch && searchRows ? `&searchLimit=${searchRows}` : "";
-  const excludeCompletedFrag =
-    loadHistory || serverSearch ? "" : "&excludeCompleted=true";
+  const excludeCompletedFrag = serverSearch ? "" : "&excludeCompleted=true";
   // Same reasoning for the date window: on standalone dept routes the cold
   // start seeds from=to=today, which would drop a non-today order the operator
   // is searching for. Send NO date window while a search is active so the
   // match survives the server's dueFrom/dueTo filter (gate 2 of 3).
   const dueFrag = serverSearch ? "" : dueQueryFrag;
-  // Overview mode only: "full" mode's department tabs draw this same list and
-  // need every card field.
-  const cardsFrag = fullHistory && mode === "overview" ? "&cards=overview" : "";
-  const baseUrl =
+  const listUrl =
     mode === "dept" && deptCode
-      ? `/api/production-orders?fields=minimal&dept=${encodeURIComponent(deptCode)}${excludeCompletedFrag}${dueFrag}${serverCatFrag}${serverSearchFrag}${searchLimitFrag}`
-      : `/api/production-orders?fields=minimal${excludeCompletedFrag}${dueFrag}${serverCatFrag}${serverSearchFrag}${searchLimitFrag}${cardsFrag}`;
+      ? `/api/production-orders?fields=minimal&dept=${encodeURIComponent(deptCode)}`
+      : "/api/production-orders?fields=minimal";
+  const baseUrl = `${listUrl}${excludeCompletedFrag}${dueFrag}${serverCatFrag}${serverSearchFrag}${searchLimitFrag}`;
+  // Short cards in overview mode only: "full" mode's department tabs draw this
+  // same list and need every card field.
+  const olderQuery = showOlder
+    ? `${listUrl}${dueQueryFrag}${serverCatFrag}${mode === "overview" ? "&cards=overview" : ""}`
+    : null;
   const ordersUrl: string | null = datesSeeded ? baseUrl : null;
   // Phase 5 was reverted on 2026-05-24: the worker-parse path added
   // structured-clone overhead that ate the JSON.parse savings on desktop
@@ -1197,6 +1198,8 @@ export default function ProductionPage({
     // same object so an unchanged poll costs no re-render (see cached-fetch.ts).
     { reuseUnchanged: true },
   );
+  const { state: olderState, version: olderVersion, rows: olderRows, has: isOlder, showMore: showMoreOlder } =
+    useOlderOrders(olderQuery, ordersUrl, serverSearch ? null : ordersResp?.data ?? null, orders);
   // An order number typed in the sheet's own Search box: finished orders are
   // not loaded, so they are asked for by that number (sheet-search.ts).
   const [gridSearch, setGridSearch] = useState("");
@@ -1718,9 +1721,9 @@ export default function ProductionPage({
     [],
   );
   const clearEveryFilter = () => {
-    // Back to the normal list: clearing a search or date must never re-download
-    // the history. "Load all history" turns it on again after this.
-    setLoadHistory(false);
+    // Back to the normal list: clearing a search or date must never download
+    // finished orders. "Show older" turns them on again after this.
+    setShowOlder(false);
     // 1. Page-level filter bar (search / customer / state / category
     //    / date range) — URL-state-backed, atomic write.
     setUrlBatch({ q: "", state: "", customer: "", cat: "", from: "", to: "" });
@@ -1774,7 +1777,7 @@ export default function ProductionPage({
     // Tab change resets Clear All — re-entering a dept gets the
     // default-hide behaviour back.
     setClearAllActive(false);
-    setLoadHistory(false);
+    setShowOlder(false);
     // Switching dept = a fresh sheet; drop the force-show reveal so the new
     // dept opens with the clean default-hide view.
     setForceShowCompletedIds((prev) => (prev.size === 0 ? prev : new Set()));
@@ -2044,14 +2047,12 @@ export default function ProductionPage({
       if (editsRef.current.busy()) return;
       // A refresh cancels the running request, so a list slower than 8 s never landed.
       if (ordersFetching()) return;
-      // The whole history is tens of MB: no polling it.
-      if (fullHistory) return;
       lastFetchAtRef.current = Date.now();
       fetchOrders();
     };
     const id = setInterval(tick, POLL_INTERVAL_MS);
     return () => clearInterval(id);
-  }, [fetchOrders, ordersFetching, fullHistory]);
+  }, [fetchOrders, ordersFetching]);
 
   // Warn the operator if they try to leave the page with edits that are typed
   // or still being sent (closing tab, navigating away, hitting back). Modern browsers
@@ -2081,8 +2082,8 @@ export default function ProductionPage({
       // almost never fired, so the sheet sat stale. 3s still de-bounces rapid tab
       // flips; in-flight PATCHes are already skipped above, drafts via fetchOrders.
       if (Date.now() - lastFetchAtRef.current < 3_000) return;
-      // Same two guards as the poll above.
-      if (fullHistory || ordersFetching()) return;
+      // Same guard as the poll above.
+      if (ordersFetching()) return;
       lastFetchAtRef.current = Date.now();
       fetchOrders();
     };
@@ -2090,7 +2091,7 @@ export default function ProductionPage({
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [fetchOrders, ordersFetching, fullHistory]);
+  }, [fetchOrders, ordersFetching]);
 
   // Sync cached orders response into local state so optimistic PATCHes keep
   // working. When refetch lands while an optimistic PATCH is still in-flight
@@ -2104,11 +2105,12 @@ export default function ProductionPage({
     lastFetchAtRef.current = Date.now();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const d: any = ordersResp;
-    const listed: ProductionOrder[] = d?.success
+    const open: ProductionOrder[] = d?.success
       ? d.data
       : Array.isArray(d)
         ? d
         : [];
+    const listed = olderShown ? withOlder(open, olderRows()) : open;
     const found = foundByNumber(foundResp?.data ?? [], numberTerm, new Set(listed.map((o) => o.id)));
     const fresh = found.length ? [...listed, ...found] : listed;
     // Typed or on its way (BUG-2026-05-12-004): keep the local card.
@@ -2168,15 +2170,19 @@ export default function ProductionPage({
           }
         }
         if (prevJcMap.size === 0) return fresh;
-        return fresh.map((po) => ({
-          ...po,
-          jobCards: po.jobCards.map((jc) =>
-            prevJcMap.has(jc.id) ? (prevJcMap.get(jc.id) as JobCard) : jc,
-          ),
-        }));
+        return fresh.map((po) =>
+          !po.jobCards.some((jc) => prevJcMap.has(jc.id))
+            ? po
+            : {
+                ...po,
+                jobCards: po.jobCards.map((jc) =>
+                  prevJcMap.has(jc.id) ? (prevJcMap.get(jc.id) as JobCard) : jc,
+                ),
+              },
+        );
       });
     });
-  }, [ordersResp, foundResp, numberTerm]);
+  }, [ordersResp, foundResp, numberTerm, olderShown, olderVersion, olderRows]);
 
   // Fetch the 20 warehouse racks once so the Packing Rack dropdown is populated.
   const [lastSeenWarehouseResp, setLastSeenWarehouseResp] = useState<typeof warehouseResp>(null);
@@ -2906,8 +2912,6 @@ export default function ProductionPage({
   // no orders — licenses the number 0. `isUnknownOutcome` is the repo's single
   // decision for (3) and is reused here rather than inventing a second one.
   const ordersLoadFailed = ordersUrl != null && isUnknownOutcome(ordersFailure);
-  // The failure Retry was last pressed on; a new failure is a new object.
-  const [retriedFailure, setRetriedFailure] = useState<typeof ordersFailure>(null);
   const ordersObserved =
     ordersUrl != null && (orders.length > 0 || (!loading && !ordersLoadFailed));
   // Why the figures are unsourceable, in the operator's words — a count that
@@ -3125,8 +3129,8 @@ export default function ProductionPage({
           if (!stillOpen) return false;
         }
       }
-      // Hide CANCELLED POs unless explicitly opted in via ?showCancelled=1.
-      if (!showCancelled && o.status === "CANCELLED") return false;
+      // Hide CANCELLED POs unless "Show older" or ?showCancelled=1 asks for them.
+      if (!showCancelled && !olderShown && o.status === "CANCELLED") return false;
       // (Lifecycle filter removed 2026-04-27 — moved to per-column Status
       // filter on the grid. ON_HOLD / COMPLETED rows still get the colored
       // row background via rowClassName so they stay visually distinct in
@@ -3144,7 +3148,7 @@ export default function ProductionPage({
     deferredFltCategory,
     // Overdue chip filter — recompute when the active chip / its id-set changes.
     overduePoIdSet,
-    showCancelled,
+    showCancelled, olderShown,
     deferredIncompleteOnly,
     // activeTab drives the dueDate axis branch added 2026-05-07 (overview
     // → PO.targetEndDate, dept page → matching dept's JC.dueDate). Without
@@ -7322,18 +7326,11 @@ export default function ProductionPage({
       {/* Filter bar — applies to Overview matrix AND all dept sub-tabs.
           While the response is in-flight the page shows a spinner below.
           The "Refresh" button forces a re-fetch. */}
-      {fullHistory && ordersLoadFailed && orders.length > 0 && (
+      {olderShown && olderState === "failed" && (
         <div role="alert" className="text-xs text-amber-700 flex items-center gap-2">
-          Couldn't load the full history. The rows below are from an earlier load.
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              setRetriedFailure(ordersFailure);
-              fetchOrders();
-            }}
-          >
-            {retriedFailure === ordersFailure ? "Loading…" : "Retry"}
+          Couldn't load the older orders. The rows below are the ones loaded so far.
+          <Button size="sm" variant="outline" onClick={() => void showMoreOlder()}>
+            Retry
           </Button>
         </div>
       )}
@@ -7508,27 +7505,28 @@ export default function ProductionPage({
         >
           Clear all
         </button>
-        {(!fullHistory || loading) && (
+        {!(olderShown && olderState === "all") && (
           <button
             type="button"
-            disabled={fullHistory}
+            disabled={olderShown && olderState === "loading"}
             onClick={() => {
+              if (olderShown) return void showMoreOlder();
               clearEveryFilter();
               // Same transition as the URL filters, or one render fetches the
-              // history with the old filters still on.
-              startTransition(() => setLoadHistory(true));
+              // older orders with the old filters still on.
+              startTransition(() => setShowOlder(true));
             }}
             className="text-[10px] px-2 py-1 rounded border border-[#E6E0D9] text-[#6B5C32] hover:bg-[#FAF8F4] disabled:opacity-60"
-            title="Also load older completed, transferred and cancelled orders. Large download, takes a while."
+            title="Also show finished, transferred and cancelled orders, 500 at a time"
           >
-            {fullHistory ? "Loading history…" : "Load all history"}
+            {olderShown && olderState === "loading" ? "Loading older…" : "Show older"}
           </button>
         )}
         <span className="ml-auto text-[10px] text-[#8A7F73]">
           {updatingHint ? (
             <span className="text-[#9C6F1E] font-semibold">Updating…</span>
           ) : ordersObserved ? (
-            `${filteredOrders.length} of ${orders.length} orders`
+            `${filteredOrders.length} of ${orders.length} loaded orders`
           ) : (
             // BUG-2026-08-13-146 — a dead read printed "0 of 0 orders" here.
             <span title={ordersUnobservedReason ?? undefined}>
@@ -8344,7 +8342,7 @@ export default function ProductionPage({
         <div className="px-4 py-2 bg-[#FAF8F4] border-t border-[#E6E0D9] text-[10px] text-[#8A7F73] flex items-center justify-between">
           {ordersObserved ? (
             <>
-              <span>{visibleOrders.length} of {orders.length} work orders</span>
+              <span>{visibleOrders.length} of {orders.length} loaded work orders</span>
               <span>{overallDone}/{overallTotal} cells complete</span>
             </>
           ) : (
@@ -9766,6 +9764,8 @@ export default function ProductionPage({
             // Refetch — it is one request and it is the only honest picture.
             invalidateCachePrefix("/api/production-orders");
             fetchOrders();
+            // The refetch does not bring the older orders.
+            void mergeFreshPOs([...upstream, ...targets].filter((p) => isOlder(p.poId)).map((p) => ({ poId: p.poId, jcIds: [p.jobCardId] })));
           } catch (err) {
             toast.error(`Unlock failed: ${humanizeError(err)}`);
           } finally {
