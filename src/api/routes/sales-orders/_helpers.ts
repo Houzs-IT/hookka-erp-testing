@@ -312,6 +312,17 @@ export function rowToSO(row: SalesOrderRow, items: SalesOrderItemRow[] = []) {
 // + "Bulk Print PDF"), and that PDF needs every per-item price / spec field.
 // The detail endpoints keep the complete rowToSO payload (image included).
 // ---------------------------------------------------------------------------
+/**
+ * Every sales_orders column rowToSO reads, except the scanned customer PO: that
+ * picture is the bulk of the row and rowToSOList throws it away. A field added
+ * to rowToSO needs its column here (tests/so-list-server-filters.test.mjs).
+ */
+export const SO_LIST_COLUMNS = `id, customer_po, customer_po_id, customer_po_date, customer_so, customer_so_id,
+  reference, customer_id, customer_name, customer_state, hub_id, hub_name, company_so, company_so_id,
+  company_so_date, customer_delivery_date, hookka_expected_dd, hookka_delivery_order, subtotal_sen, total_sen,
+  status, overdue, notes, is_service_order, hold_reason, held_by, held_at, pre_hold_status, pre_cancel_status,
+  sales_org_code, created_at, updated_at`;
+
 export function rowToSOList(row: SalesOrderRow, items: SalesOrderItemRow[] = []) {
   return {
     ...rowToSO(row, items),
@@ -1435,6 +1446,8 @@ export function ensurePendingMigrations(db: D1Database): Promise<void> {
       // tables and the filter must resolve on both sides.
       "ALTER TABLE sales_orders ADD COLUMN IF NOT EXISTS is_stock BOOLEAN NOT NULL DEFAULT FALSE",
       "ALTER TABLE sales_orders_archive ADD COLUMN IF NOT EXISTS is_stock BOOLEAN NOT NULL DEFAULT FALSE",
+      // 0275 — one page of one company's orders, newest first (the list's ORDER BY).
+      "CREATE INDEX IF NOT EXISTS idx_sales_orders_org_created ON sales_orders (org_id, created_at DESC, id DESC)",
     ];
       await runSelfApply(db, "sales-orders", stmts);
     },

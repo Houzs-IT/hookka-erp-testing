@@ -150,7 +150,7 @@ test("no org-keyed snapshot is written from a scoped request", () => {
   // A narrowed payload in a shared cache is worse than no filter at all: it
   // would serve one salesperson's view to the whole factory.
   for (const [file, guard] of [
-    ["src/api/routes/sales-orders.ts", /if \(serviceOrderFilter !== "false" \|\| scope\.clause\)/],
+    ["src/api/routes/sales-orders.ts", /if \(serviceOrderFilter !== "false" \|\| scope\.clause \|\| filter\.active\)/],
     ["src/api/routes/delivery-orders.ts", /if \(!statsScope\.clause\)/],
     ["src/api/routes/invoices.ts", /\|\| !!statScope\.clause/],
     ["src/api/routes/production-orders.ts", /if \(isCustomerScoped\(c\)\)/],
