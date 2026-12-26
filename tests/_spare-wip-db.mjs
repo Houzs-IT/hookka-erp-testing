@@ -1,6 +1,7 @@
 // Real SQL against an in-memory SQLite, through the app's own SQL translator,
 // plus BOMs shaped like the live ones. node:sqlite is missing on CI's Node 20:
-// `openDb()` returns null there and the callers skip.
+// `openDb()` returns null there and the callers skip. `npm run test:pg` sets
+// PG_TEST_URL: then it is a real Postgres with the live tables (tests/pg).
 import { readFileSync } from "node:fs";
 import { translateSql } from "../src/api/lib/supabase-compat.ts";
 import { createProductionOrdersForOrder } from "../src/api/routes/_shared/production-builder.ts";
@@ -19,6 +20,7 @@ try {
 } catch {
   /* Node < 22 */
 }
+const pg = process.env.PG_TEST_URL ? await import("./pg/_pg-d1.mjs") : null;
 export const hasSqlite = DatabaseSync !== null;
 
 const SCHEMA = `
@@ -45,6 +47,11 @@ export function openDb() {
   resetSpareWipMemoForTests();
   resetWorkOrderMemoForTests();
   resetDeadStockMemoForTests();
+  if (pg) {
+    const db = pg.pgDatabase();
+    db.raw.exec(SCHEMA);
+    return db;
+  }
   const raw = new DatabaseSync(":memory:");
   // As on Postgres: NOW() is when the transaction began, clock_timestamp() is now
   // (the bulk card write of #1899 stamps writtenAt with it).

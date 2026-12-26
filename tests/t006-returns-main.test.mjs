@@ -13,6 +13,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { execPoReceiptSql } from "./_po-receipt-mock.mjs";
+import { isNumberRead } from "./_number-read.mjs";
 
 const load = (p) => import(pathToFileURL(resolve(process.cwd(), p)).href);
 const { createPurchaseReturn, purchaseReturnRestoreStatements } = await load("src/api/lib/purchase-return-create.ts");
@@ -84,7 +85,7 @@ function poDb(b) {
         bind: (...a) => ({ q, a, run: async () => exec(q, a), first: async () => first(q, a), all: async () => all(q, a) }),
       };
     },
-    batch: async (stmts) => stmts.map((s) => exec(s.q, s.a)),
+    batch: async (stmts) => isNumberRead(stmts) ? [{ results: [] }] : stmts.map((s) => exec(s.q, s.a)),
   };
 }
 

@@ -25,7 +25,7 @@ const client = readFileSync("src/lib/api-client.ts", "utf8");
 const toast = readFileSync("src/components/ui/toast.tsx", "utf8");
 
 test("a failed raw-material consume reaches the response", () => {
-  assert.match(po, /movementErrors\.push\(`Raw-material consumption failed: \$\{msg\}`\)/);
+  assert.match(po, /movementErrors\.push\(MATERIAL_NOT_TAKEN\)/);
   // Still caught — the job card stays committed.
   assert.match(po, /results = await consumeRawMaterials\(/);
 });

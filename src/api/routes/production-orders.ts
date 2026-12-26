@@ -1957,6 +1957,20 @@ app.get("/packing-rack-tokens", async (c) => {
 // B-flow piece-pic FIFO routing + sticker binding.
 // ---------------------------------------------------------------------------
 
+/** Goods of an order this scan finished. The scan itself is saved by now, so the
+ *  worker must not be told that it failed: goods that cannot be posted this
+ *  minute are posted by the five-minute job (lib/finish-left-orders.ts). */
+async function postScannedOrder(db: D1Database, poId: string): Promise<void> {
+  try {
+    await postProductionOrderCompletion(db, poId);
+  } catch (err) {
+    console.error("[postProductionOrderCompletion] scan path failed", {
+      poId,
+      err: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Pillow carton fan-out (owner 2026-11-20: 「pillow 全部都一箱」). The carton's
 // packing sticker carries ONE pillow's card; when that card completes, the
@@ -2634,7 +2648,7 @@ app.post("/:id/scan-complete", async (c) => {
     // Auto-generate FG units + fg_batches row on PO completion. Runs BEFORE
     // the SO/CO cascade so order progression sees the freshly created inventory.
     // Idempotent — safe on re-entry.
-    await postProductionOrderCompletion(db, target.po.id);
+    await postScannedOrder(db, target.po.id);
     await cascadePoCompletionToSO(db, [target.po.salesOrderId]);
     // CO-parity twin — fires on POs whose parent is a CO (consignmentOrderId
     // set, salesOrderId NULL). The SO call above no-ops in that case.
@@ -2978,7 +2992,7 @@ app.post("/:id/scan-complete-dept", async (c) => {
     });
   }
   if (recomputed?.after?.status === "COMPLETED") {
-    await postProductionOrderCompletion(db, poId);
+    await postScannedOrder(db, poId);
     await cascadePoCompletionToSO(db, [po.salesOrderId]);
     await cascadePoCompletionToCO(db, [po.consignmentOrderId]);
   }
@@ -3469,7 +3483,7 @@ app.post("/:id/scan-complete-shared", async (c) => {
       });
     }
     if (recomputed?.after?.status === "COMPLETED") {
-      await postProductionOrderCompletion(db, poId);
+      await postScannedOrder(db, poId);
       await cascadePoCompletionToSO(db, [po.salesOrderId]);
       await cascadePoCompletionToCO(db, [po.consignmentOrderId]);
     }

@@ -54,7 +54,7 @@ const DDL = [
 ].join("\n");
 
 export function doApp(rows) {
-  const { DB: base, sqlite, all, insert } = sqliteD1(DDL, rows);
+  const { DB: base, sqlite, all, insert, postgres } = sqliteD1(DDL, rows);
   // The race locks: nothing to lock on one connection.
   sqlite.function("hashtext", (_key) => 0);
   sqlite.function("pg_advisory_xact_lock", (_lock) => 0);
@@ -92,7 +92,14 @@ export function doApp(rows) {
     };
   };
   const hooks = { beforeBatch: null };
-  const DB = {
+  const DB = postgres ? {
+    prepare: base.prepare,
+    batch: async (list) => {
+      const texts = list.map((s) => s.text);
+      if (hooks.beforeBatch && texts.some((s) => !/^\s*(SELECT|WITH)/i.test(s))) await hooks.beforeBatch(texts);
+      return base.batch(list);
+    },
+  } : {
     prepare: (sql) => {
       const lite = pg(sql);
       if (/^\s*(CREATE|ALTER|DO)\b|cust-factory-stock/i.test(lite)) return wrap(base.prepare("SELECT 1 WHERE 0"), lite);

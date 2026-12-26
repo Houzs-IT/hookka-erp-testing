@@ -791,6 +791,35 @@ app.post("/api/internal/warm-lists", async (c) => {
       }
     }]);
   }
+  // 6. The printed codes of the cards made since the last tick, so a scan finds
+  // its card without reading every card of the department.
+  steps.push(["barcodes", async () => {
+    try {
+      const { addMissingBarcodes } = await import("./lib/card-barcodes");
+      const r = await addMissingBarcodes(c.var.DB, hasTime);
+      out.barcodes = { ok: true, ...r };
+      note("barcodes", r.added > 0);
+    } catch (e) {
+      fail("barcodes", e);
+    }
+  }]);
+  // 7. The goods of orders that were finished while the posting of those goods
+  // failed: without this they never show in stock.
+  steps.push(["finishedGoods", async () => {
+    try {
+      const { finishOrdersLeft } = await import("./lib/finish-left-orders");
+      const r = await finishOrdersLeft(c.var.DB);
+      if (r.done > 0) {
+        const { invalidateProductionCachesAfterScan } = await import("./routes/production-orders/_helpers");
+        await invalidateProductionCachesAfterScan(c);
+      }
+      out.finishedGoods = { ok: r.failed === 0, ...r };
+      if (r.failed > 0) warm.failed.push(`finishedGoods x${r.failed}`);
+      else note("finishedGoods", r.done > 0);
+    } catch (e) {
+      fail("finishedGoods", e);
+    }
+  }]);
   // No step starts past the budget; a different one goes first in each 5-minute
   // slot, so none is left out every time.
   const first = slot % steps.length;

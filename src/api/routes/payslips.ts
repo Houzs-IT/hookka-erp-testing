@@ -88,6 +88,7 @@ import {
   findPieceDrift,
 } from "../lib/outsource-piece";
 import { mytYymm } from "../../lib/doc-number";
+import { nextMonthlyNumber } from "../lib/monthly-number";
 
 // Data-entry grace before an unrecorded working day is treated as a confirmed
 // absence. Spec (Wei Siang, 2026-06-02): the office keys Working Hours a few
@@ -488,7 +489,7 @@ const NO_YTD: YtdPcbInputs = { remunerationSen: 0, epfSen: 0, pcbSen: 0 };
 // Now derives YYMM from the `period` (YYYY-MM) so all rows for a given
 // run share the same prefix and number monotonically inside it. Falls
 // back to the current month if the period is malformed.
-async function nextPayslipId(
+export async function nextPayslipId(
   db: D1Database,
   period: string,
 ): Promise<string> {
@@ -499,18 +500,7 @@ async function nextPayslipId(
   } else {
     yymm = mytYymm();
   }
-  const prefix = `PS-${yymm}-`;
-  const res = await db
-    .prepare(
-      "SELECT id FROM payslips WHERE id LIKE ? ORDER BY id DESC LIMIT 1",
-    )
-    .bind(`${prefix}%`)
-    .first<{ id: string }>();
-  if (!res) return `${prefix}001`;
-  const tail = res.id.replace(prefix, "");
-  const seq = parseInt(tail, 10);
-  if (!Number.isFinite(seq)) return `${prefix}001`;
-  return `${prefix}${String(seq + 1).padStart(3, "0")}`;
+  return nextMonthlyNumber(db, { table: "payslips", column: "id" }, `PS-${yymm}-`);
 }
 
 export const MISSING_PAYSLIP_SQL =

@@ -514,7 +514,7 @@ test("a single PATCH answers with the order, and names a stock movement that fai
   const partial = await w.patch("po1", { jobCardId: "jc1", ...DONE });
   assert.equal(partial.status, 200);
   assert.equal(partial.body.success, true);
-  assert.match(partial.body.movementErrors.join(), /Raw-material consumption failed/);
+  assert.match(partial.body.movementErrors.join(), /Raw material was not taken from stock/);
   assert.equal(w.card("jc1").status, "COMPLETED");
 });
 
@@ -523,7 +523,7 @@ test("a bulk save names a failed stock movement where the screen's toast reads i
   w.sqlite.exec("DROP TABLE rm_consume_marks");
   const { body } = await w.save([0, 1].map((i) => ({ poId: `po${i}`, jobCardId: `jc${i}`, ...DONE })));
   assert.deepEqual(body.results.map((r) => r.success), [true, true]);
-  assert.match(body.movementErrors.join(), /Raw-material consumption failed/);
+  assert.match(body.movementErrors.join(), /Raw material was not taken from stock/);
 });
 
 test("a save that would outlive the browser stops between chunks, and applying again finishes it", async (t) => {
@@ -1792,7 +1792,7 @@ test("one card whose material cannot be posted costs a few retries, not one per 
                  BEGIN SELECT RAISE(ABORT, 'ledger refused'); END`);
   const { body } = await w.save(patchAll(64, DONE));
   assert.deepEqual(body.results.flatMap((r) => (r.movementErrors ? [[r.jobCardId, r.movementErrors]] : [])), [
-    ["jc40", ["Raw-material consumption failed: ledger refused"]],
+    ["jc40", ["Raw material was not taken from stock, so this job is under-costed."]],
   ]);
   assert.equal(w.count("SELECT COUNT(*) n FROM cost_ledger WHERE type = 'RM_ISSUE'"), 63);
   const tries = w.db.log.filter((sql) => /INTO rm_consume_marks/.test(sql)).length;

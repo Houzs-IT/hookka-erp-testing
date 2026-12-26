@@ -55,12 +55,16 @@ const app = new Hono<Env>();
 // regardless of bundle age — and it keeps the error feed honest so a REAL
 // scanner regression is not buried under this steady background hiss.
 //
+// The last one comes from a phone's own in-app browser, which adds a script of
+// its own to every page. Nothing in this app has that name.
+//
 // Deliberately narrow: exact substrings of documented-benign messages, so a
 // new/different camera error still surfaces.
 const BENIGN_FE_ERROR_PATTERNS = [
   "the associated track is in an invalid state",
   "unsupported focusmode",
   "setphotooptions failed",
+  "webviewjavascriptbridge is not defined",
 ];
 
 function isBenignFeError(msg: string): boolean {
