@@ -54,7 +54,9 @@ jobs:
       matrix:
         # Every file runs in exactly one part. More parts = more numbers here,
         # nothing else (tests/deploy-workflow-gates.test.mjs checks the list).
-        shard: [1, 2, 3, 4]
+        # 6 since 2026-12-26: with 4, one part took 86-144 s and the others
+        # 59-94 s (3 runs that day); it held the longest file beside ~350 others.
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-node-modules
