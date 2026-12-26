@@ -95,6 +95,10 @@ database is the Cloudflare Hyperdrive config `hookka-erp-staging` (bound as
 from the SG project's Storage logs (an upload from staging shows `ObjectCreated` there; measured
 2026-09-29 17:47).
 
+- **The test site cannot reach outside the app**, whatever its settings hold: no email, phone
+  notification, company chat, IT Hub (tickets, meetings), HR clock records, Google Sheet or
+  System Health counters (`src/api/lib/site-scope.ts`, 2026-12-26). Those features answer
+  "not connected" there. A canary is a live site and keeps all of them.
 - **Fixes are finished and verified locally first.** Pushing is never a way to get something
   testable — if the only way to try a change is to deploy it, the change is not ready.
 - `.dev.vars` holds live credentials. **Never print it, cat it, echo it, paste it into a

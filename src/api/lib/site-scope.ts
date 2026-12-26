@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------------------
 // site-scope.ts — keeps the live site and the test site out of each other's
-// cache.
+// cache, and the test site away from everything outside the app.
 //
 // Both are deployments of one Pages project, so both are handed the same
 // SESSION_CACHE namespace, while each reads its own database (db-url.ts). Keys
@@ -25,6 +25,19 @@ export type SiteScope = "live" | "test";
 export function siteScope(requestUrl: string): SiteScope {
   return isPreviewHostname(requestUrl) ? "test" : "live";
 }
+
+/**
+ * What the test site is never handed, whatever the dashboard holds. Its records
+ * are copied from live, so with these it reaches real people and shared systems:
+ * phones (VAPID), mailboxes (RESEND, BREVO), the company chat (CONNECT), the IT
+ * Hub's tickets and meetings, the HR system's clock records, the production
+ * Google Sheet and the System Health counters with their alert email. Every
+ * feature here already answers "not connected" without its key.
+ */
+const LIVE_ONLY = [
+  "VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "RESEND_API_KEY", "BREVO_API_KEY", "CONNECT_LOGIN_KEY",
+  "IT_HUB_API_KEY", "HRMS_ATTENDANCE_KEY", "GOOGLE_SHEETS_SA_KEY", "ERP_METRICS",
+] as const;
 
 const wrappers = new WeakSet<object>();
 
@@ -55,6 +68,11 @@ export function scopedKv(kv: KVNamespace, scope: SiteScope): KVNamespace {
  * on what it was given, which is already scoped and stays as it is.
  */
 export function scopeEnv<T extends { SESSION_CACHE?: KVNamespace }>(env: T, requestUrl: string): T {
-  if (!env?.SESSION_CACHE || wrappers.has(env.SESSION_CACHE)) return env;
-  return { ...env, SESSION_CACHE: scopedKv(env.SESSION_CACHE, siteScope(requestUrl)) };
+  if (!env || (env.SESSION_CACHE && wrappers.has(env.SESSION_CACHE))) return env;
+  const scope = siteScope(requestUrl);
+  if (scope === "live" && !env.SESSION_CACHE) return env;
+  const own = { ...env };
+  if (env.SESSION_CACHE) own.SESSION_CACHE = scopedKv(env.SESSION_CACHE, scope);
+  if (scope === "test") for (const key of LIVE_ONLY) delete (own as Record<string, unknown>)[key];
+  return own;
 }

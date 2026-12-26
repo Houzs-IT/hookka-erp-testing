@@ -4,6 +4,7 @@
 // ---------------------------------------------------------------------------
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { siteScope, scopedKv, scopeEnv } from "../src/api/lib/site-scope.ts";
 import { pickDbUrl } from "../src/api/lib/db-url.ts";
 
@@ -122,6 +123,34 @@ test("the object Cloudflare hands us is never changed, and a missing cache stays
   const bare = { OTHER: 1 };
   assert.equal(scopeEnv(bare, LIVE), bare);
   assert.equal(scopeEnv(undefined, LIVE), undefined);
+});
+
+test("the test site is handed nothing that reaches real people or shared systems", () => {
+  const keys = {
+    VAPID_PUBLIC_KEY: "k", VAPID_PRIVATE_KEY: "k", RESEND_API_KEY: "k", BREVO_API_KEY: "k", CONNECT_LOGIN_KEY: "k",
+    IT_HUB_API_KEY: "k", HRMS_ATTENDANCE_KEY: "k", GOOGLE_SHEETS_SA_KEY: "k", ERP_METRICS: { writeDataPoint() {} },
+  };
+  const env = { ...keys, ANTHROPIC_API_KEY: "k", HYPERDRIVE_STAGING: { connectionString: "test-db" } };
+  // With or without a cache binding: losing one must not open the other.
+  for (const given of [env, { ...env, SESSION_CACHE: new Namespace() }]) {
+    const site = scopeEnv(given, TEST);
+    assert.deepEqual(Object.keys(keys).filter((k) => k in site), []);
+    assert.equal(site.ANTHROPIC_API_KEY, "k", "scanning a document can still be tried");
+    assert.equal(site.HYPERDRIVE_STAGING.connectionString, "test-db");
+    assert.equal(given.RESEND_API_KEY, "k", "the object Cloudflare hands us keeps them for the live site");
+    for (const url of [LIVE, "https://canary-490.hookka-erp-testing.pages.dev/api/x", "http://localhost:8788/api/x"]) {
+      assert.deepEqual(Object.keys(keys).filter((k) => !(k in scopeEnv(given, url))), [], url);
+    }
+  }
+});
+
+test("a copy of live brings no phone and no sign-in to the test site", () => {
+  const read = (name) => readFileSync(new URL(`../scripts/${name}`, import.meta.url), "utf8");
+  for (const table of ["push_subscriptions", "mcp_tokens", "user_sessions", "worker_tokens"]) {
+    for (const name of ["merge-prod-into-staging.mjs", "sanitize-staging.mjs"]) {
+      assert.ok(read(name).includes(`"${table}"`), `${name} must leave out ${table}`);
+    }
+  }
 });
 
 test("a test address without its own database gets none, never the live one", () => {
