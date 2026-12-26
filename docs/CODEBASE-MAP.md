@@ -2874,7 +2874,7 @@ deliberately not dropped.
 and never reads `inter_company_config`, so switching company has never rescoped a single
 query — despite `switchOrg` in `sidebar.tsx:495` doing a full `window.location.reload()`,
 which reads as though it should. `activeOrgId` drives exactly two things: the switcher's
-label + tick (`sidebar.tsx:894`/`:949`) and the highlight ring on Settings → Organisations
+label + tick (`sidebar.tsx:996`/`:1051`) and the highlight ring on Settings → Organisations
 (`settings/organisations.tsx:329`). **Open owner question:** `PUT /api/organisations` is
 gated on `organisations:update`, so SALES / HR / R&D see a switcher whose clicks 403 and are
 swallowed. That was defensible for a company-wide config; for a personal UI preference it is
