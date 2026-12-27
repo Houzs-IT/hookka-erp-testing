@@ -172,6 +172,16 @@ async function fileKeyOf(kv: KVNamespace): Promise<string> {
   return made;
 }
 
+/** "Request account removal" sends a ticket to the IT desk, which the copy
+ *  cannot reach. The stores require the button to work, so the copy answers it
+ *  itself and sends nothing. */
+const REMOVAL_PATHS = ["/api/worker/account-removal", "/api/it-support/account-removal"];
+const removalAnswer = (method: string) =>
+  Response.json(
+    { success: true, data: { sentAt: method === "POST" ? new Date().toISOString() : null } },
+    { status: method === "POST" ? 201 : 200 },
+  );
+
 const refuse = (status: number, error: string) => Response.json({ success: false, error }, { status });
 
 export function reviewHandler(
@@ -197,6 +207,7 @@ export function reviewHandler(
         }
         checkedAt = Date.now();
       }
+      if (REMOVAL_PATHS.includes(path)) return removalAnswer(request.method);
       const inner = await unmarked(request);
       if (env.REVIEW_FILES && !fileKey) fileKey = await fileKeyOf(env.SESSION_CACHE);
       const response = await app.fetch(inner, reviewEnv(env, fileKey) as never, ctx as never);

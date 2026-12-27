@@ -25,6 +25,7 @@ A review credential exists only in `review` and a real one only in `public`, so 
 
 - Email, push, Sheets, HR, IT Support, meetings, the company chat, AI and Google sign-in are off: the Worker hands the app no key or binding for them (`reviewEnv`).
 - Scheduled jobs, webhooks and connector routes answer 403 (`CLOSED_IN_REVIEW`). The Worker has no cron.
+- **Request account removal** answers as sent and sends nothing: the live one files an IT ticket, which the copy cannot do. The IT Support page says it is not connected.
 - **Files go to the copy's own R2 bucket** (`REVIEW_FILES`), never to the business's storage, whose key the copy does not have. Upload types and size limits are the app's own. The bucket stops at 200 MB or 500 files, and step 4 gives it an expiry rule. The clock-in selfie and a reported problem's photo are stored in the database, as on the live side.
 
 ## Limits worth knowing

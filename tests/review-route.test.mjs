@@ -170,6 +170,20 @@ test("the copy's files go to its own bucket, never over the network, and it cann
   await assert.rejects(storage.putFile(env, "one-more", new Uint8Array(1), "image/png"), /full/);
 });
 
+test("account removal works in the copy and sends nothing anywhere", async (t) => {
+  t.mock.method(globalThis, "fetch", async (url) => { throw new Error(`went out: ${url}`); });
+  let served = 0;
+  const handler = review.reviewHandler({ fetch: async () => (served++, new Response("{}")) }, async () => []);
+  const env = { HYPERDRIVE: { connectionString: "x" }, SESSION_CACHE: {} };
+  for (const path of ["/api/worker/account-removal", "/api/it-support/account-removal"]) {
+    assert.equal((await (await handler(req(path), env, {})).json()).data.sentAt, null);
+    const sent = await handler(req(path, { method: "POST" }), env, {});
+    assert.equal(sent.status, 201);
+    assert.ok((await sent.json()).data.sentAt);
+  }
+  assert.equal(served, 0);
+});
+
 test("the copy refuses machine routes, and everything when its login cannot be proved", async (t) => {
   t.mock.method(console, "error", () => {});
   let served = 0;

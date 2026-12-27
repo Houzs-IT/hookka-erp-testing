@@ -125,7 +125,9 @@ export async function seedReviewData(tx, { reviewerEmpNo, reviewerPhone }) {
     };
   }));
   await insert("job_cards", made.flatMap((o) => DEPARTMENTS.map(([code, name], d) => {
-    const done = o.status !== "IN_PRODUCTION" || d < 5;
+    // Upholstery is the reviewer's department, so every step before it is done
+    // and the first demo job can be completed rather than refused.
+    const done = o.status !== "IN_PRODUCTION" || d < DEPARTMENTS.findIndex(([c]) => c === "UPHOLSTERY");
     return {
       id: `rv-jc-${o.i + 1}-${d + 1}`, production_order_id: `rv-po-${o.i + 1}`, department_id: `rv-dept-${d + 1}`, department_code: code, department_name: name, sequence: d + 1,
       status: done ? "COMPLETED" : "WAITING", due_date: day(d - 3), wip_qty: o.quantity, prerequisite_met: 1, est_minutes: 30, category: o.p.category,
