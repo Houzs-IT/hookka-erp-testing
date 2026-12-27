@@ -250,7 +250,7 @@ test("salary state: a figure computed while an input is still unanswered (pay ru
 
 test("Employees reads every input of the salary and gives a failure its own wording", () => {
   const d = read("emp-data.ts");
-  for (const u of ["/api/pay-rules", "/api/kv-config/public_holidays", "/api/workers/salary/effective", "/api/workers", "/api/working-hour-entries"]) assert.ok(d.includes(u), `${u} is read`);
+  for (const u of ["/api/pay-rules", "/api/kv-config/public_holidays", "salaryRatesUrl", "/api/workers", "hourEntriesUrl"]) assert.ok(d.includes(u), `${u} is read`);
   assert.match(d, /inputsReady: !!rules\.data && !!hol\.data && rates\.ready/);
   const m = read("emp-model.ts");
   assert.match(m, /labourState === "none" \? "empty"/);

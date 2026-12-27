@@ -1,6 +1,5 @@
-import { useEffect, useState } from "react";
-import { cachedFetchJson } from "@/lib/cached-fetch";
-import { useShownAgainTick } from "@/lib/shown-again";
+import { useMemo } from "react";
+import { useKeptMany } from "@/lib/use-kept-many";
 import type { RevenueSplitResp } from "../dashboard-b/revenue-split";
 
 // Production revenue per day, read month by month from Department Revenue's
@@ -8,42 +7,37 @@ import type { RevenueSplitResp } from "../dashboard-b/revenue-split";
 // buckets). `total` is the Upholstery rule (an order's value on the day its
 // Upholstery cards complete) — the figure the Command Center, Costing and
 // Employees all use; `dept` carries every department's own daily value under
-// the same rule, split Bedframe / Sofa. Months are fetched in parallel and
-// cached; `null` until every month has answered.
+// the same rule, split Bedframe / Sofa. Months are fetched in parallel; the copies
+// of an earlier visit are shown first. `null` until every month has one.
 export type DaySplit = { total: number; bedframe: number; sofa: number };
 export type ProductionRevenue = { byDay: Map<string, DaySplit>; dept: Map<string, Map<string, DaySplit>> };
 
+/** Department Revenue's answers put together per day. A refused or failed month has no days. */
+export function productionRevenueOf(answers: readonly { data: RevenueSplitResp | null }[]): ProductionRevenue {
+  const byDay = new Map<string, DaySplit>();
+  const dept = new Map<string, Map<string, DaySplit>>();
+  for (const { data } of answers) {
+    const buckets = data?.revenue ?? [];
+    for (const b of buckets) {
+      byDay.set(b.bucket, { total: b.production?.total ?? 0, bedframe: b.production?.bedframe ?? 0, sofa: b.production?.sofa ?? 0 });
+    }
+    for (const d of data?.departments ?? []) {
+      const m = dept.get(d.code) ?? new Map<string, DaySplit>();
+      d.byBucket.forEach((s, i) => {
+        const day = buckets[i]?.bucket;
+        if (day) m.set(day, { total: s.total, bedframe: s.bedframe, sofa: s.sofa });
+      });
+      dept.set(d.code, m);
+    }
+  }
+  return { byDay, dept };
+}
+
+export const revenueSplitUrl = (ym: string) => `/api/dashboard/overview/revenue-split?period=${ym}`;
+
 export function useProductionRevenue(months: readonly string[]): ProductionRevenue | null {
-  const key = months.join(",");
-  const [state, setState] = useState<{ key: string; data: ProductionRevenue } | null>(null);
-  const shownAgain = useShownAgainTick(key);
-  useEffect(() => {
-    if (!key) return;
-    let live = true;
-    const ms = key.split(",");
-    void Promise.all(ms.map((ym) => cachedFetchJson<RevenueSplitResp>(`/api/dashboard/overview/revenue-split?period=${ym}`))).then((rs) => {
-      if (!live) return;
-      const byDay = new Map<string, DaySplit>();
-      const dept = new Map<string, Map<string, DaySplit>>();
-      for (const r of rs) {
-        const buckets = r?.revenue ?? [];
-        buckets.forEach((b) => {
-          byDay.set(b.bucket, { total: b.production?.total ?? 0, bedframe: b.production?.bedframe ?? 0, sofa: b.production?.sofa ?? 0 });
-        });
-        for (const d of r?.departments ?? []) {
-          const m = dept.get(d.code) ?? new Map<string, DaySplit>();
-          d.byBucket.forEach((s, i) => {
-            const day = buckets[i]?.bucket;
-            if (day) m.set(day, { total: s.total, bedframe: s.bedframe, sofa: s.sofa });
-          });
-          dept.set(d.code, m);
-        }
-      }
-      setState({ key, data: { byDay, dept } });
-    });
-    return () => { live = false; };
-  }, [key, shownAgain]);
-  return state && state.key === key ? state.data : null;
+  const { answers } = useKeptMany<RevenueSplitResp>(months.map(revenueSplitUrl));
+  return useMemo(() => (answers ? productionRevenueOf(answers) : null), [answers]);
 }
 
 /** Calendar months touched by a period, capped at the current month. */

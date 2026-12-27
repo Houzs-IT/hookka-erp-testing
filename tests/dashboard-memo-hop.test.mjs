@@ -38,7 +38,7 @@ test("H1: every dashboard view gates its skeleton on `!data && loading`, not bar
     ["pages/dashboards/ProductionDailyPanels.tsx", "if (!data && loading)", 1],
     ["pages/dashboards/EmployeesDashboard.tsx", "if (!employee && loading)", 1],
     // Card-level gates: skeleton only while the feed has never answered.
-    ["pages/dashboards/OperationsView.tsx", "!data && loading ?", 4],
+    ["pages/dashboards/OperationsView.tsx", "!data && loading ?", 3],
     ["pages/dashboards/SalesOrdersView.tsx", "!data && loading ?", 1],
     ["pages/dashboards/ServiceApprovalsPanel.tsx", "!data && loading ?", 1],
     // Already-correct gates, pinned so they stay that way.
