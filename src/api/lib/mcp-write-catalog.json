@@ -3374,6 +3374,7 @@
    "permissions": [],
    "bodyKeys": [
     "email",
+    "nativeApp",
     "password",
     "rememberMe"
    ],
@@ -3537,6 +3538,7 @@
    "permissions": [],
    "bodyKeys": [
     "code",
+    "nativeApp",
     "pendingToken",
     "rememberMe",
     "userId"
@@ -17871,7 +17873,8 @@
     "empNo",
     "firstTimePin",
     "phoneLast4",
-    "pin"
+    "pin",
+    "rememberMe"
    ],
    "readsBody": true,
    "bodyPassedOn": false,

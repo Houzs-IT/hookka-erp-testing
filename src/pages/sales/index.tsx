@@ -58,6 +58,7 @@ const SoDeliveryOrdersSchema = z
         customerName: z.string(),
         status: z.string(),
         deliveryIncomplete: z.boolean(),
+        nothingToInvoice: z.boolean().optional(),
         lineCount: z.number(),
         salesOrderNos: z.array(z.string()),
       }),

@@ -20,7 +20,7 @@ const SHARED = [
   // work orders
   "work-orders", "work-orders-defects", "work-orders-features",
   // delivery orders and invoices
-  "do-revive-draft", "do-pick-list", "cogs-integrity",
+  "do-revive-draft", "do-pick-list", "do-all-returned", "cogs-integrity",
   // what a department finished per day
   "dept-count-light", "finished-orders-since",
   // the lists of New stock production order, the change log of a day
@@ -29,6 +29,8 @@ const SHARED = [
   "grn-supplier-do",
   // the worker's phone
   "worker-pack-office-writes", "worker-pack-my-pay", "worker-replies-no-selfies", "worker-history-own-cards", "worker-history-own-efficiency", "worker-today-own-cards", "worker-team-stored-copy", "worker-server-small-fixes", "worker-private-fields", "worker-sign-in-rules",
+  // how long a sign-in lasts
+  "remember-me-sessions",
   "rack-stock-in-record", "purchase-invoices-slim", "list-read-checks", "voucher-lists", "lists-ask-few-2",
 ];
 
