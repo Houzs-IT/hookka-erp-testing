@@ -204,3 +204,35 @@ test("a department QR still needs an open day, because it counts hours", async (
   assert.deepEqual([late.status, late.body.error], [400, "PUNCHED_OUT"]);
   assert.equal(count(db, "dept_scan_events"), n, "nothing was written");
 });
+
+// Seen in a load test (28 Dec 2026): the database refused one question, and a person
+// without a punch was told they are at work in their own department. The phone then
+// stops them on every other card and keeps that answer until the page is opened again.
+test("a database that refuses is not a department", async () => {
+  const db = openPackDb();
+  const card = await divan(db, "WEBBING", "FIBRE");
+  let refused = /attendance_records|dept_scan_events/i;
+  const lost = async () => { throw Object.assign(new Error("write CONNECTION_CLOSED"), { code: "CONNECTION_CLOSED" }); };
+  // The refusal comes with the answer, as from the real adapter, never while asking.
+  const no = () => ({ bind: no, all: lost, first: lost, run: lost });
+  const busy = new Proxy(db, { get: (o, k) => (k === "prepare" ? (sql) => (refused.test(sql) ? no() : o.prepare(sql)) : typeof o[k] === "function" ? o[k].bind(o) : o[k]) });
+  const call = phone(busy);
+
+  const found = await call("GET", `/api/worker/scan-lookup?q=${card.id}`);
+  assert.ok(found.body.data.length > 0, "the card itself was found");
+  const told = (await call("GET", "/api/worker/current-dept")).body.data;
+  for (const day of [found.body, told]) {
+    assert.equal(day.currentDept, undefined, "not known, so nothing is held back; Complete decides");
+    assert.equal(day.offShift, undefined);
+    assert.equal(day.unknown, undefined, "a word for the server only");
+  }
+
+  refused = /FROM departments/i;
+  const app = new Hono();
+  let error;
+  app.use("*", async (c, next) => { c.set("DB", busy); await next(); });
+  app.route("/api/worker", worker);
+  app.onError((e, c) => { error = e; return c.json({}, 503); });
+  assert.equal((await app.request("/api/worker/dept-completed", { headers: T1 }, {})).status, 503, "worker.ts answers \"try again\", and the phone does");
+  assert.equal(error.code, "CONNECTION_CLOSED");
+});
