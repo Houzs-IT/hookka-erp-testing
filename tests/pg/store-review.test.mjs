@@ -369,7 +369,7 @@ test("without the binding, a reviewer's sign-in is just an unknown account on th
   const env = { ...liveEnv, REVIEW_APP: undefined };
   const r = await call("POST", "/api/auth/login", { env, body: { email: "reviewer@store-review.invalid", password: PASSWORD } });
   assert.equal(r.status, 401, r.text);
-  assert.equal((await call("POST", "/api/worker-auth/login", { env, body: { empNo: "REVIEW01", pin: "246810" } })).status, 404);
+  assert.equal((await call("POST", "/api/worker-auth/login", { env, body: { empNo: "REVIEW01", pin: "246810" } })).status, 401);
 });
 
 test("a rebuild follows a new column and keeps the reviewer's password and PIN", async () => {
