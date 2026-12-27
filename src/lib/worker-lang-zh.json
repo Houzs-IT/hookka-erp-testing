@@ -211,7 +211,7 @@
   "scan.sheetOldTitle": "这一行已经不在表上了",
   "scan.sheetOldBody": "请办公室给新的表。",
   "scan.secondTitle": "第二个人还不能算",
-  "scan.secondBody": "第二个人要先打卡上班，再扫这个部门的部门码。",
+  "scan.secondBody": "第二个人要先打卡上班。如果他是别的部门来帮忙的，还要扫这个部门的部门码。",
   "scan.oneScanDone": "扫一次，{n} 件全部完成。其他贴纸不用再扫。",
   "scan.oneMoment": "请稍等…",
   "scan.slowLine": "网络比较慢，请等一下。",
