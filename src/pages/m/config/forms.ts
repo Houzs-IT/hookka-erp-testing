@@ -876,16 +876,6 @@ function ccError(raw: string): string | null {
   return bad ? `"${bad}" is not a valid email address.` : null;
 }
 
-// ---------------------------------------------------------------------------
-// MAIL — reply inside a thread (T-012 R16). The API addresses the reply by
-// mode: "reply" → whoever wrote last; "reply_all" → everyone on that message.
-// POST /api/mail-center/threads/:id/reply.
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// MAIL — forward a thread as a new email (T-012 R16). Prefilled subject +
-// quoted body; the operator types the recipient. POST /api/mail-center/compose
-// with forwardOf so the audit row reads "forward".
-// ---------------------------------------------------------------------------
 // ===========================================================================
 // CUSTOMER — create + edit. Wires to /api/customers POST + PUT (the same
 // endpoints the desktop customers/index.tsx uses). The PUT also handles the

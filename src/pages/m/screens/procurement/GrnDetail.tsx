@@ -6,8 +6,7 @@
 //   Post to Stock (Draft / Approved, only once ARRIVED) · Create Invoice
 //   (Posted) · Download PDF · Cancel Receipt.
 // NOT here: Approve (BUG-2026-10-21-344 — it posts stock without drawing the
-// PO down), Mark Arrived, Edit Quantities, shipment / landed-cost editing,
-// purchase returns (all desktop; owner 2026-10-21).
+// PO down), purchase returns (desktop; owner 2026-10-21).
 // ===========================================================================
 import { useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";

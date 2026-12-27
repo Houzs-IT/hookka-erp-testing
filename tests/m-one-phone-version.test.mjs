@@ -97,6 +97,8 @@ test("planning: a due date for many orders is the date only, in the chosen depar
   assert.equal(dueDatePatches(orders, "ALL", "2026-03-09").length, 2);
   await withFetch(() => reply({ results: [{ success: true }, { success: false, error: "no" }] }), async () => assert.equal((await saveDueDates([])).failed.length, 1));
   await withFetch(() => reply({ missingPermission: "x" }, 403), () => assert.rejects(saveDueDates([]), /permission/));
+  // An answer that cannot be read is never shown as saved.
+  await withFetch(() => new Response("<html>", { status: 200 }), () => assert.rejects(saveDueDates([]), /could not be read/));
 });
 
 test("planning: only the lead times that were changed are sent", () => {

@@ -140,5 +140,7 @@ export async function saveDueDates(patches: DueDatePatch[]): Promise<{ failed: {
         : `Save failed. ${serverWords(j?.error, res.status)} Nothing was saved.`,
     );
   }
-  return { failed: (j?.results ?? []).filter((x) => !x.success) };
+  // An answer that cannot be read says nothing about the save: never report it as done.
+  if (!Array.isArray(j?.results)) throw new Error("The server's answer could not be read. Refresh and check the dates before you save again.");
+  return { failed: j.results.filter((x) => !x.success) };
 }
