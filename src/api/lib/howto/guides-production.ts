@@ -296,6 +296,8 @@ export const GUIDES: HowToGuide[] = [
         case: "Packing sticker",
         differences: [
           `Completes exactly the scanned piece, then says "Choose the rack". A piece that failed QC (BLOCKED) or was cancelled is refused.`,
+          // src/api/lib/fibre-with-packing.ts finishFibreWithPacking
+          `When the last box of an order is packed, its open Fibre step is finished too, on the same day and without a name. The Fibre worker can still scan the Fibre sticker later to put their name on it.`,
         ],
       },
       {

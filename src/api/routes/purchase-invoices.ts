@@ -51,6 +51,7 @@ import { autoReceiptItemIds, resolveUomsWithAutoReceipt } from "../lib/pi-auto-g
 import { rmUnitMap } from "../../lib/material-variants";
 import { todayYmdMY } from "../../lib/utils";
 import { buildSupplierPaymentCreate } from "./supplier-payments";
+import { normSupplierDocNo } from "../../lib/supplier-doc-no";
 
 // ---------------------------------------------------------------------------
 // Runtime schema self-apply — convert-chain columns (PO→GRN→PI). All
@@ -641,8 +642,7 @@ function supplierPairKey(materialCode: string | null, supplierSku: string | null
 // numbers compare with case and spaces ignored ("INV 001" = "inv001"), and
 // BOTH fields are searched because OCR sometimes files one under the other.
 // `excludeId` leaves the invoice being edited out of its own check.
-export const normSupplierDocNo = (v: string | null | undefined) =>
-  (v ?? "").toUpperCase().replace(/\s+/g, "");
+export { normSupplierDocNo };
 
 export async function findDuplicateSupplierDoc(
   db: D1Database,
@@ -2222,6 +2222,14 @@ export async function backfillPiGlPostings(
     .all<{ id: string; piNo: string | null; supplierName: string | null; amountSen: number | null; isOpening?: number | boolean | null; is_opening?: number | boolean | null }>();
   const pis = pisRes.results ?? [];
 
+  // Who already has ledger rows (hidden ones too, as ledgerHasSource sees them),
+  // asked once. Asked invoice by invoice it outlasted the nightly caller.
+  const inLedgerRes = await db
+    .prepare("SELECT DISTINCT sourceId FROM ledger_journal_entries WHERE orgId = ? AND sourceType = 'purchase_invoice'")
+    .bind(orgId)
+    .all<{ sourceId?: string; source_id?: string }>();
+  const inLedger = new Set((inLedgerRes.results ?? []).map((r) => r.sourceId ?? r.source_id));
+
   let scanned = 0, alreadyPosted = 0, openingSkipped = 0, posted = 0, postedSen = 0, failed = 0;
   const samples: { piNo: string; rm: number }[] = [];
   const failures: { piNo: string; error: string }[] = [];
@@ -2232,7 +2240,8 @@ export async function backfillPiGlPostings(
     if (pi.isOpening ?? pi.is_opening) { openingSkipped++; continue; }
     if (posted >= limit) break;
     try {
-      if (await ledgerHasSource(db, orgId, "purchase_invoice", pi.id)) { alreadyPosted++; continue; }
+      // One not in that list is asked again right before it is posted.
+      if (inLedger.has(pi.id) || (await ledgerHasSource(db, orgId, "purchase_invoice", pi.id))) { alreadyPosted++; continue; }
       const items = await loadItemsForPI(db, pi.id);
       // Stored items are ALREADY home MYR (toHome at create) → no conversion here.
       const lines = items.map((it) => ({

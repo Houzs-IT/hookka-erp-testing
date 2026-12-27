@@ -4832,7 +4832,19 @@ export async function sweepOtherPartyBillGl(
   const fixed: { billNo: string; totalSen: number }[] = [];
   const skippedOb: { billNo: string; reason: string }[] = [];
   const statements: D1PreparedStatement[] = [];
+  // Which bills have GL, asked once; only the others are looked at one by one.
+  const glRes = await db.prepare(
+    `SELECT sourceId, SUM(debitSen) AS d, SUM(creditSen) AS cr FROM ledger_journal_entries
+      WHERE hidden = 0 AND sourceType LIKE 'other_party_bill%'
+      GROUP BY sourceId`,
+  ).all<{ sourceId?: string; source_id?: string; d: number; cr: number }>();
+  const hasGl = new Set(
+    (glRes.results ?? [])
+      .filter((l) => (Number(l.d) || 0) !== 0 || (Number(l.cr) || 0) !== 0)
+      .map((l) => l.sourceId ?? l.source_id),
+  );
   for (const b of billsRes.results ?? []) {
+    if (hasGl.has(b.billNo)) continue;
     const legRes = await db.prepare(
       `SELECT COALESCE(SUM(debitSen),0) AS d, COALESCE(SUM(creditSen),0) AS cr FROM ledger_journal_entries
         WHERE sourceId = ? AND hidden = 0 AND sourceType LIKE 'other_party_bill%'`,

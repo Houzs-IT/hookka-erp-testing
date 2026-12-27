@@ -28,6 +28,7 @@
 import { Hono } from "hono";
 import { customerScopeMiddleware, customerScopeWriteGuard } from "./lib/customer-scope";
 import { isTransientDbError } from "./lib/supabase-compat";
+import { runNightlyGlPostings } from "./lib/nightly-gl-post";
 import { cors } from "hono/cors";
 
 export type Env = {
@@ -374,10 +375,7 @@ app.use("/api/*", async (c, next) => {
   const { refWriteTracker } = await import("./lib/ref-cache");
   const refWrites = refWriteTracker(c.env.SESSION_CACHE);
   base.onWrite = refWrites.onWrite;
-  // The test site's Hyperdrive keeps the answer to a plain SELECT for a minute,
-  // the live one keeps none: there every read goes inside a transaction.
-  const { freshReads } = await import("./lib/db-reads");
-  const adapter = (isPreviewHostname(c.req.url) ? freshReads(base) : base) as unknown as D1Database;
+  const adapter = base as unknown as D1Database;
   const timer = c.get("dbTimer"); // set by timingMiddleware
   c.set("DB", instrumentD1(adapter, new URL(c.req.url).pathname, timer, c.env));
   // Claude calls made while handling this request (or in its waitUntil work) are
@@ -817,12 +815,21 @@ app.post("/api/internal/warm-lists", async (c) => {
   steps.push(["finishedGoods", async () => {
     try {
       const { finishOrdersLeft } = await import("./lib/finish-left-orders");
+      const { finishFibreLeft } = await import("./lib/fibre-with-packing");
+      // Packed orders with only Fibre open come first: this finishes them. Goods
+      // that are left are posted also when that fails.
+      const fibre = await finishFibreLeft(c.var.DB, hasTime).catch((e) => {
+        console.error("[warm-lists] finishFibreLeft failed", e);
+        warm.failed.push("fibreWithPacking");
+        return { orders: 0, older: 0, cards: [] };
+      });
       const r = await finishOrdersLeft(c.var.DB);
-      if (r.done > 0) {
-        const { invalidateProductionCachesAfterScan } = await import("./routes/production-orders/_helpers");
+      if (r.done > 0 || fibre.cards.length > 0) {
+        const { fireAndForgetSyncJc, invalidateProductionCachesAfterScan } = await import("./routes/production-orders/_helpers");
+        for (const { po, card } of fibre.cards) await fireAndForgetSyncJc(c, card, po);
         await invalidateProductionCachesAfterScan(c);
       }
-      out.finishedGoods = { ok: r.failed === 0, ...r };
+      out.finishedGoods = { ok: r.failed === 0, ...r, fibreWithPacking: fibre.orders, fibreOlder: fibre.older };
       if (r.failed > 0) warm.failed.push(`finishedGoods x${r.failed}`);
       else note("finishedGoods", r.done > 0);
     } catch (e) {
@@ -1023,37 +1030,9 @@ app.post("/api/internal/nightly-pi-gl-backfill", async (c) => {
   if (!(await constantTimeEqual(given, expected))) {
     return c.json({ ok: false, error: "forbidden" }, 403);
   }
-  try {
-    const result = await backfillPiGlPostings(c.var.DB, "hookka", {});
-    if (result.failed > 0) {
-      console.error("[nightly-pi-gl-backfill] some PIs failed to post:", result.failures);
-    }
-    // GL self-heal sweeps (owner rule 2026-07-23 「以后不要有这个原因」):
-    // cancelled invoices whose reversal never landed (BUG-2026-07-23-002)
-    // and other-party bills whose creation GL never landed
-    // (BUG-2026-07-23-003). Both idempotent; best-effort so a sweep error
-    // never kills the PI backfill result.
-    let cancelSweep: unknown = null;
-    let opbSweep: unknown = null;
-    try {
-      const { sweepCancelledInvoiceReversals } = await import("./routes/invoices");
-      cancelSweep = await sweepCancelledInvoiceReversals(c.var.DB, true);
-    } catch (e) {
-      console.error("[nightly-gl-selfheal] cancel-reversal sweep failed:", e);
-      cancelSweep = { error: String(e) };
-    }
-    try {
-      const { sweepOtherPartyBillGl } = await import("./routes/accounting");
-      opbSweep = await sweepOtherPartyBillGl(c.var.DB, "hookka", true);
-    } catch (e) {
-      console.error("[nightly-gl-selfheal] other-party-bill sweep failed:", e);
-      opbSweep = { error: String(e) };
-    }
-    return c.json({ ok: true, ...result, cancelSweep, opbSweep });
-  } catch (e) {
-    console.error("[nightly-pi-gl-backfill] error:", e);
-    return c.json({ ok: false, error: "backfill failed" }, 500);
-  }
+  // Each part runs on its own and says so (lib/nightly-gl-post.ts).
+  const r = await runNightlyGlPostings(c.var.DB, "hookka");
+  return c.json(r, r.ok ? 200 : 500);
 });
 
 // Nightly AR/AP running-counter rebuild (owner rule 2026-07-06 「让他不会漂」).
@@ -1516,7 +1495,7 @@ import organisations from "./routes/organisations";
 import salesOrders from "./routes/sales-orders";
 import stockAllocations from "./routes/stock-allocations";
 import purchaseOrders from "./routes/purchase-orders";
-import purchaseInvoices, { backfillPiGlPostings } from "./routes/purchase-invoices";
+import purchaseInvoices from "./routes/purchase-invoices";
 import creditNotes from "./routes/credit-notes";
 import debitNotes from "./routes/debit-notes";
 import eInvoices from "./routes/e-invoices";
@@ -1609,6 +1588,7 @@ import floorLive from "./routes/floor-live";
 import dashboardFinance from "./routes/dashboard-finance";
 import kpi from "./routes/kpi";
 import itSupport from "./routes/it-support";
+import workerAccountRemoval from "./routes/worker-account-removal";
 import meetings, { publicMeetings, pushMeetingsDirectory } from "./routes/meetings";
 import connectLogin from "./routes/connect-login";
 // Phase C #4 quick-win — MDM duplicate-detection review queue.
@@ -1749,6 +1729,7 @@ app.route("/api/order-pieces", orderPieces);
 // Worker portal (mobile /worker pages). MUST mount AFTER /api/worker-auth so
 // the more-specific prefix wins matching — `/api/worker-auth/login` would
 // otherwise be a prefix-match for `/api/worker` if order flipped.
+app.route("/api/worker/account-removal", workerAccountRemoval);
 app.route("/api/worker", workerPortal);
 app.route("/api/departments", departments);
 app.route("/api/customer-hubs", customerHubs);
