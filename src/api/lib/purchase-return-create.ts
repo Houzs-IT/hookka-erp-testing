@@ -8,6 +8,7 @@
 // Tables are self-applied at runtime (deploy does not replay migration files).
 // snake_case columns; every write is org-scoped by the caller.
 // ---------------------------------------------------------------------------
+import { todayYmdMY } from "../../lib/utils";
 import {
   buildJournalEntryStatements,
   ledgerHasSource,
@@ -239,7 +240,7 @@ export async function applyPurchaseReturnStockOut(
     .all<Record<string, unknown>>();
   const items = itemsRes.results ?? [];
   const now = new Date().toISOString();
-  const today = now.slice(0, 10);
+  const today = todayYmdMY();
   const stmts: D1PreparedStatement[] = [];
   let ledgerN = 0;
   let reversedItems = 0;
@@ -416,7 +417,7 @@ export async function issuePurchaseReturnDebitNote(
         { id: `lje-${crypto.randomUUID().slice(0, 12)}`, sourceType: "purchase_return", sourceId: returnId, legNo: 1, accountCode: apCode, debitSen: amountSen, creditSen: 0, description: `${noteNumber} · AP debit (goods returned)`, actorUserId, orgId: org },
         { id: `lje-${crypto.randomUUID().slice(0, 12)}`, sourceType: "purchase_return", sourceId: returnId, legNo: 2, accountCode: expenseCode, debitSen: 0, creditSen: amountSen, description: `${noteNumber} · purchase return`, actorUserId, orgId: org },
       ];
-      const { statements: ls } = await buildJournalEntryStatements(db, org, legs, { docDate: now.slice(0, 10) });
+      const { statements: ls } = await buildJournalEntryStatements(db, org, legs, { docDate: todayYmdMY() });
       stmts.push(...ls);
     }
   }

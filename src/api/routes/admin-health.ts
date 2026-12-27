@@ -46,7 +46,7 @@ import { keyProblems } from "../../lib/key-probe";
 import { runKeyProbes } from "../lib/key-probes";
 import { todayInMalaysia } from "../lib/customer-overdue-sets";
 import { readErrorPlaces } from "../lib/error-places";
-import { OVER_AFTER_HOURS, type HubProblem, type RecentFigures } from "../lib/health-hub";
+import { OVER_AFTER_HOURS, errorFigures, type HubProblem, type RecentFigures } from "../lib/health-hub";
 import { readSlowTimes } from "../lib/slow-times-read";
 import type { ScanTimes } from "../../lib/scan-times";
 import { readScanTimes } from "../lib/scan-times-read";
@@ -2464,18 +2464,18 @@ async function recentFigures(accountId: string, token: string): Promise<RecentFi
   const [lately, errors] = await Promise.all([
     runAeSql(accountId, token, `SELECT double1 AS ms FROM hookka_erp_metrics WHERE blob1 = 'req' AND timestamp > NOW() - INTERVAL '${OVER_AFTER_HOURS}' HOUR`),
     runAeSql(accountId, token, `
-      SELECT toStartOfInterval(timestamp, INTERVAL '1' HOUR) AS hour, MAX(timestamp) AS last_at
+      SELECT toStartOfInterval(timestamp, INTERVAL '1' HOUR) AS hour, MAX(timestamp) AS last_at, SUM(_sample_interval) AS errors
       FROM hookka_erp_metrics
       WHERE blob1 = 'req' AND blob3 LIKE '5%' AND timestamp > NOW() - INTERVAL '1' DAY
       GROUP BY hour`),
   ]);
   const ms = (lately.data ?? []).map((r) => Number((r as Record<string, unknown>).ms)).filter(Number.isFinite).sort((a, b) => a - b);
-  const last = (errors.data ?? []).map((r) => String((r as Record<string, unknown>).last_at ?? "")).sort().at(-1);
+  const hours = (errors.data ?? []).map((r) => r as Record<string, unknown>)
+    .map((r) => ({ at: `${String(r.last_at ?? "").replace(" ", "T")}.000Z`, errors: Number(r.errors) || 1 }));
   return {
     requests: ms.length,
     p95: Math.round(ms[Math.min(ms.length - 1, Math.floor(ms.length * 0.95))] ?? 0),
-    lastErrorAt: last ? `${last.replace(" ", "T")}.000Z` : null,
-    errorHours: (errors.data ?? []).length,
+    ...errorFigures(hours, Date.now()),
   };
 }
 

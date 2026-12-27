@@ -114,6 +114,15 @@ export function todayYmdMY(): string {
   return new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
+/** The day in Malaysia of a stored moment ("2026-12-27T23:40:00.000Z" is 28 Dec).
+ *  Anything without a time zone (a plain date, a typed date and time) keeps its own day. */
+export function dayMY(at: string | null | undefined): string {
+  const s = String(at ?? "").trim();
+  if (!/T.*(Z|[+-]\d\d:?\d\d)$/.test(s)) return s.slice(0, 10);
+  const t = Date.parse(s);
+  return Number.isNaN(t) ? "" : new Date(t + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
 /** This month as YYYY-MM in Malaysia time: todayYmdMY()'s month. */
 export function monthYmdMY(): string {
   return todayYmdMY().slice(0, 7);

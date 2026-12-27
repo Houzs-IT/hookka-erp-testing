@@ -27,7 +27,7 @@ import { fetchFilteredPOs } from "./production-orders";
 import { loadUomConfig, uomNotAllowedMsg } from "./raw-materials";
 import { isUomAllowed } from "../../lib/material-variants";
 import { deriveFGStock, goodsStates, splitFgDeltas, type FgStockPO } from "../../lib/fg-stock";
-import { todayYmdMY } from "../../lib/utils";
+import { mytWallClock, todayYmdMY } from "../../lib/utils";
 import { deadStockQtyByProduct, type DeadStockBuild } from "../lib/dead-stock-fg";
 import { loadDeadStockOrderIds } from "../lib/dead-stock-marks";
 import { onceSelfApply } from "../lib/self-apply";
@@ -314,8 +314,8 @@ app.get("/shortage-forecast", async (c) => {
 
   const today = todayYmdMY();
   const horizonDate = (() => {
-    const d = new Date();
-    d.setDate(d.getDate() + 14);
+    const d = mytWallClock();
+    d.setUTCDate(d.getUTCDate() + 14);
     return d.toISOString().slice(0, 10);
   })();
 

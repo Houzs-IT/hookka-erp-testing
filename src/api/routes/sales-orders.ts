@@ -2371,7 +2371,7 @@ app.post("/", async (c) => {
     const orderDateForId =
       typeof body.companySODate === "string" && body.companySODate
         ? body.companySODate
-        : now.split("T")[0];
+        : todayYmdMY();
     // Storage-level uniqueness for the number about to be minted. The MAX+1
     // read-then-write in generateCompanySOId has a race window; this index is
     // what makes a collision fail loudly at INSERT instead of silently
@@ -2383,7 +2383,7 @@ app.post("/", async (c) => {
       orderDateForId,
     );
     const soId = genSoId();
-    const today = now.split("T")[0];
+    const today = todayYmdMY();
 
     // Invariant (BUG hub-vanishes, 2026-07-28): customer_state is authoritative
     // ONLY when it derives from the resolved hub. NEVER persist the raw OCR /

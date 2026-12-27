@@ -16,6 +16,7 @@
 // (snake_case); the in-memory type exposes `createdAt` (camelCase). The
 // row->API mappers handle the rename.
 // ---------------------------------------------------------------------------
+import { dayMY, monthYmdMY } from "../../lib/utils";
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
@@ -231,7 +232,7 @@ app.get("/summary", async (c) => {
   // row instead of serving stale May data. Old months' rows remain
   // valid for historical reads (no extra cleanup needed — they just
   // sit until nightly cron eventually wipes everything).
-  const cacheKey = new Date().toISOString().slice(0, 7);
+  const cacheKey = monthYmdMY();
   const data = await withSnapshot(
     c.var.DB,
     {
@@ -260,14 +261,9 @@ app.get("/summary", async (c) => {
         0,
       );
       const now = new Date();
+      const month = monthYmdMY();
       const entries = ledgerRes.results ?? [];
-      const inMonth = (iso: string) => {
-        const d = new Date(iso);
-        return (
-          d.getFullYear() === now.getFullYear() &&
-          d.getMonth() === now.getMonth()
-        );
-      };
+      const inMonth = (at: string) => dayMY(at).slice(0, 7) === month;
       const cogsThisMonthSen = entries
         .filter((e) => e.type === "FG_DELIVERED" && inMonth(e.date))
         .reduce((s, e) => s + Number(e.totalCostSen), 0);
