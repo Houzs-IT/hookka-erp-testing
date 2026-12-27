@@ -95,7 +95,13 @@ export function getSql(databaseUrl: string): OneTripSql {
 /** Test site only: the driver as it was. */
 export const plainSql = (databaseUrl: string) => connect(databaseUrl)
 
-function connect(databaseUrl: string): Sql {
+/** Test site only: the ways of asking side by side; "alone" = never two questions under way on one connection. */
+export function trialSql(databaseUrl: string, way: string): Sql {
+  const client = connect(databaseUrl, way.includes("alone") ? { max_pipeline: 0 } : {})
+  return way.includes("oneTrip") ? oneTrip(client) : client
+}
+
+function connect(databaseUrl: string, extra: { max_pipeline?: number } = {}): Sql {
   return isHyperdriveUrl(databaseUrl)
     ? postgres(databaseUrl, {
         // max:1 — one socket per request, Hyperdrive handles origin-side
@@ -106,6 +112,7 @@ function connect(databaseUrl: string): Sql {
         prepare: false,
         fetch_types: false,
         idle_timeout: 0,
+        ...extra,
         // 2026-06-04 EMERGENCY REVERT: connect_timeout removed from the
         // Hyperdrive (prod) branch. Under DB contention a 10s cap converted
         // slow-but-working requests into fast-fail 500s, which blanked the

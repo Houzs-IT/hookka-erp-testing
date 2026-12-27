@@ -433,6 +433,40 @@ app.get("/api/pg-ping", async (c) => {
     // Test site only: how long the ways of asking take, whether every answer is the right one, and where this ran.
     const report: Record<string, unknown> = {};
     let ranIn = "";
+    // Test site only: many questions at once; does every question get its own answer, and does the connection live?
+    if (isPreviewHostname(c.req.url) && c.req.query("mix")) {
+      const { trialSql } = await import("./lib/db-pg");
+      const way = String(c.req.query("mix"));
+      const named = way.includes("named");
+      const client = trialSql(url, way);
+      const size = Math.min(200, Number(c.req.query("size")) || 20);
+      const rounds = Math.min(20, Number(c.req.query("rounds")) || 5);
+      let right = 0;
+      let crossed = 0;
+      const codes: Record<string, number> = {};
+      const texts = [
+        "SELECT CAST($1 AS INTEGER) AS n, now() AS at, repeat('x', 200) AS filler",
+        "SELECT CAST($1 AS INTEGER) AS n, now() AS at, generate_series(1, 30) AS row_no",
+        "SELECT now() AS at, CAST($1 AS INTEGER) AS n FROM pg_tables WHERE schemaname = 'public' LIMIT 40",
+      ];
+      const question = async (at: number) => {
+        const k = 1 + Math.floor(Math.random() * 2_000_000_000);
+        try {
+          const rows = (await client.unsafe(texts[at % texts.length], [k], named ? { prepare: true } : undefined)) as unknown as { n: number }[];
+          if (rows.length && rows.every((r) => r.n === k)) right++;
+          else crossed++;
+        } catch (e) {
+          const code = String((e as { code?: string }).code ?? (e as Error).message).slice(0, 60);
+          codes[code] = (codes[code] ?? 0) + 1;
+        }
+      };
+      const a = Date.now();
+      for (let r = 0; r < rounds; r++) {
+        await Promise.all(Array.from({ length: size }, (_, i) => question(i)));
+        for (let i = 0; i < 3; i++) await question(i);
+      }
+      return c.json({ ok: true, way, right, crossed, codes, ms: Date.now() - a });
+    }
     // Test site only: which row counters stand behind the rows copied from live; ?counters=fix moves them on.
     if (isPreviewHostname(c.req.url) && c.req.query("counters")) {
       const owned = (await sql.unsafe(
