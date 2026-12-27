@@ -11,10 +11,11 @@
 // ============================================================
 import { WorkerAccountRemoval } from "@/components/worker/account-removal";
 import { deptLabel } from "@/lib/status-labels";
+import { PRIVACY_POLICY_URL } from "@/lib/privacy-policy";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { todayYmdMY } from "@/lib/utils";
-import { LogOut, Plus, Clock, Search, ChevronDown, Megaphone } from "lucide-react";
+import { LogOut, Plus, Clock, Search, ChevronDown, Megaphone, ShieldCheck } from "lucide-react";
 import {
   useT,
   useLangState,
@@ -600,11 +601,24 @@ export default function WorkerMePage() {
     </button>
   );
 
+  const privacyLink = (
+    <a
+      href={PRIVACY_POLICY_URL.worker}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="flex w-full min-h-12 items-center justify-center gap-2 rounded-lg border border-[#D8D2CC] bg-white font-semibold text-[#5A5550]"
+    >
+      <ShieldCheck className="h-4 w-4" />
+      {t("common.privacy")}
+    </a>
+  );
+
   if (!me) {
     return (
       <div className="space-y-8 pt-2">
         <h1 className="text-xl font-bold">{t("me.title")}</h1>
         {meLost ? <WorkerNotLoaded lost={meLost} onRetry={loadMe} t={t} /> : <WorkerSlowLoad loading onRetry={loadMe} t={t} />}
+        {privacyLink}
         {logoutButton}
       </div>
     );
@@ -1400,6 +1414,7 @@ export default function WorkerMePage() {
       </div>
 
       <WorkerAccountRemoval />
+      {privacyLink}
       {logoutButton}
     </div>
   );

@@ -61,7 +61,7 @@ Steps marked **owner** need someone with the database, Cloudflare and GitHub acc
 ## Keeping it in step
 
 - **Code:** the deploy of `main` publishes the review Worker too (step 6).
-- **Tables:** after a migration, run step 3 again (no `REVIEW_DB_PASSWORD` needed). It drops the schema, rebuilds it from the live structure and reseeds; the reviewer's password and PIN are kept, and whatever the reviewer had entered is gone. Do it before each store submission.
+- **Tables:** after a migration, run step 3 again (no `REVIEW_DB_PASSWORD` needed). It drops the schema, rebuilds it from the live structure and reseeds; the reviewer's password and PIN are kept, and whatever the reviewer had entered is gone. Do it before each store submission. The reviewer's payslip is dated the month of the build, and My Pay offers Print for the current month only, so rebuild again if a review runs into a new month.
 - **Backups:** the nightly dump now includes `review`. Restoring it elsewhere needs the `hookka_review` role to exist first, or `pg_restore --no-owner`.
 
 ## Tests
