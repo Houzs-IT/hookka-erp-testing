@@ -307,7 +307,7 @@ function CreatePurchaseOrderPage() {
       (bindingId
         ? getSortedBindingsForRM(rmItemCode).find((b) => b.id === bindingId)
         : undefined) ?? bindingForPick(rmItemCode);
-    const seedQty = mainBinding?.moq ?? 1;
+    const seedQty = mainBinding?.moq || 1; // 0 = no minimum given
     const newItem: POLineItem = {
       rmId: rm.id,
       rmCode: rm.itemCode,
@@ -423,7 +423,7 @@ function CreatePurchaseOrderPage() {
         supplierId: mainBinding?.supplierId ?? "",
         supplierName: mainBinding ? resolveSupplierName(mainBinding.supplierId) : "",
         supplierSku: mainBinding?.supplierSku ?? "",
-        quantity: current.quantity > 0 ? current.quantity : mainBinding?.moq ?? 1,
+        quantity: current.quantity > 0 ? current.quantity : mainBinding?.moq || 1,
         unitPriceSen: mainBinding?.unitPrice ?? 0,
         unit: rm.baseUOM,
         leadTimeDays: mainBinding?.leadTimeDays ?? 0,

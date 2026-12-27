@@ -2167,6 +2167,10 @@ function CreatePIWizard({
               materialCode: l.materialCode.trim() || null,
               materialName: (l.materialName || l.description).trim(),
               supplierSku: l.supplierSku.trim() || null,
+              // As printed: the wording this supplier's next document will carry again.
+              supplierDescription: l.description.trim() || null,
+              // Read off the paper; the server uses it only for a line with no order behind it.
+              readUnit: l.uom.trim() || null,
               qty: Number(l.qty) || 0,
               // HK-0169: the billed unit when it differs from the PO line's, and the PO-unit cover.
               uom: unit.uom,
@@ -4855,6 +4859,8 @@ function CreateGRNWizard({
             items: validLines.map((l) => ({
               materialName: (l.materialName || l.description).trim(),
               materialCode: l.materialCode.trim(),
+              supplierSku: l.supplierSku.trim() || null,
+              supplierDescription: l.description.trim() || null,
               receivedQty: Number(l.receivedQty) || 0,
               acceptedQty: Number(l.acceptedQty) || 0,
               rejectedQty: Number(l.rejectedQty) || 0,
