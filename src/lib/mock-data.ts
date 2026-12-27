@@ -13,7 +13,7 @@
 // This ensures backward compatibility for consumers importing from mock-data.
 export type {
   Department, Customer, DeliveryHub, MaterialSubstitute,
-  BOMComponent, DeptWorkingTime, Product, FabricItem, RawMaterial, Worker,
+  BOMComponent, Product, FabricItem, RawMaterial, Worker,
   ItemCategory,
   SOStatus, ProductionStatus, JobCardStatus, DeliveryStatus,
   AttendanceStatus, StockCategory,
@@ -21,7 +21,7 @@ export type {
 
 import type {
   Department, Customer, MaterialSubstitute,
-  DeptWorkingTime, Product, FabricItem, RawMaterial, Worker,
+  Product, FabricItem, RawMaterial, Worker,
   ItemCategory,
   SOStatus, ProductionStatus, JobCardStatus, DeliveryStatus,
   AttendanceStatus,
