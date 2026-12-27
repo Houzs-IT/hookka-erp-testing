@@ -11,7 +11,7 @@
 // A value equal to the default leaves no param, so a clean /m/sales stays clean.
 // ---------------------------------------------------------------------------
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 
 /** Encode for the URL: "" when it equals the default (the param is dropped). */
 export function encodeView<T>(value: T, def: T): string {
@@ -38,11 +38,12 @@ export function decodeView<T>(raw: string | null, def: T): T {
 
 export function useUrlViewState<T>(param: string, def: T, delayMs = 250): [T, Dispatch<SetStateAction<T>>] {
   const [searchParams, setSearchParams] = useSearchParams();
+  // The page this screen was drawn for. The address bar can already show the next one.
+  const page = useLocation().pathname;
   const [value, setValue] = useState<T>(() => decodeView(searchParams.get(param), def));
   const encoded = encodeView(value, def);
 
   useEffect(() => {
-    const page = window.location.pathname;
     const t = window.setTimeout(() => {
       if (window.location.pathname !== page) return; // Left already; the next page may still be loading.
       // Not setSearchParams(prev => …): its prev is the URL of an older render, which undid a tab tapped meanwhile.
@@ -53,7 +54,7 @@ export function useUrlViewState<T>(param: string, def: T, delayMs = 250): [T, Di
       setSearchParams(next, { replace: true });
     }, delayMs);
     return () => window.clearTimeout(t);
-    // Not setSearchParams: it changes on every URL change, which would restart the timer.
+    // Not setSearchParams or page: they change with the URL, which would restart the timer.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [encoded, param, delayMs]);
 
