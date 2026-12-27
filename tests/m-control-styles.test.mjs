@@ -1,5 +1,5 @@
 // Segmented switch + filter chips — one approved Claude Design handoff spec
-// (owner 2026-10-21) shared by Home, Products, Sales Orders and Delivery via
+// (owner 2026-10-21) shared by Products, Sales Orders and Delivery via
 // src/pages/m/lib/control-styles.ts. Pins the values and that each screen reads
 // them, so the four screens cannot drift apart again.
 import test from "node:test";
@@ -10,7 +10,7 @@ const read = (p) => readFileSync(new URL(`../src/pages/m/${p}`, import.meta.url)
 const cs = read("lib/control-styles.ts");
 const vars = read("theme-vars.css");
 const sw = read("components/SegmentedSwitch.tsx");
-const home = read("screens/Home.tsx");
+const warehouse = read("screens/WarehouseScreen.tsx");
 const products = read("screens/ProductsScreen.tsx");
 const sales = read("screens/SalesScreen.tsx");
 const delivery = read("screens/delivery/DeliveryScreen.tsx");
@@ -47,8 +47,8 @@ test("handoff tokens: light hex + dark equivalents; tokens only in the style mod
   assert.doesNotMatch(cs, /#[0-9A-Fa-f]{3,6}\b/);
 });
 
-test("Home: prominent switch is opt-in; the default SegmentedSwitch is unchanged", () => {
-  assert.match(home, /ariaLabel="Home view" variant="prominent"/);
+test("Warehouse: prominent switch is opt-in; the default SegmentedSwitch is unchanged", () => {
+  assert.match(warehouse, /variant="prominent" ariaLabel="Warehouse view"/);
   assert.match(sw, /variant = "default"/);
   assert.match(sw, /style=\{prominent \? segmentTrack\(options\.length\) : \{/);
   assert.match(sw, /style=\{prominent \? segmentButton\(on\) : \{/);

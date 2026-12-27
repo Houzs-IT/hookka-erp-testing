@@ -109,3 +109,33 @@ export function headlinePair<T extends { field: string; after: string }>(pairs: 
     pairs[0]
   );
 }
+
+type DecidedState = "waiting" | "approved" | "failed" | "rejected" | "expired" | "running" | "interrupted";
+const DONE: Record<DecidedState, { text: string; cls: string }> = {
+  waiting: { text: "", cls: "" },
+  approved: { text: "✓ Approved — done", cls: "text-[#15803D]" },
+  failed: { text: "Approved, but not saved", cls: "text-[#B42318]" },
+  rejected: { text: "Rejected — nothing changed", cls: "text-[#55534E]" },
+  expired: { text: "Expired — nothing changed", cls: "text-[#55534E]" },
+  running: { text: "Approved — running", cls: "text-[#8A6A1F]" },
+  interrupted: { text: "Stopped part way", cls: "text-[#B42318]" },
+};
+/** A bulk whose rows did not all go through says how many are done, never just "done". */
+export function doneLabel(r: { state: DecidedState; bulkRows?: number; rowResults?: { ok: boolean }[]; doneSince?: boolean }): { text: string; cls: string } {
+  if (r.state === "failed" && r.doneSince) return { text: "Not saved then — completed since", cls: "text-[#15803D]" };
+  const n = r.bulkRows ?? 0;
+  const ok = (r.rowResults ?? []).filter((x) => x.ok).length;
+  if (n > 0 && r.rowResults && ok < n && (r.state === "approved" || r.state === "running" || r.state === "interrupted")) {
+    if (r.state === "approved") return { text: `${ok} of ${n} rows done`, cls: "text-[#8A6A1F]" };
+    return { ...DONE[r.state], text: `${DONE[r.state].text} — ${ok} of ${n}` };
+  }
+  return DONE[r.state];
+}
+
+/** "5 min ago" / "3 h ago". */
+export function ago(iso: string): string {
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return "";
+  const m = Math.round((Date.now() - t) / 60000);
+  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`;
+}

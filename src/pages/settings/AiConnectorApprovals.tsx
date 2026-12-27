@@ -27,7 +27,7 @@ import { LoadFailed } from "@/components/load-failed";
 import { everyoneStatus, useEveryoneApprovals, type EveryoneRow } from "./useEveryoneApprovals";
 import { AiConnectorBulkPreview } from "./AiConnectorBulkPreview";
 import { pruneSelection, selectAllState, selectableIds, toggleAll, toggleOne } from "@/lib/ai-approval-select";
-import { PAGE, moduleCounts, niceField, noteLine, pairDoc, hasBefore, headlinePair, niceValue, shownPairs } from "@/lib/ai-approval-view";
+import { PAGE, ago, doneLabel, moduleCounts, niceField, noteLine, pairDoc, hasBefore, headlinePair, niceValue, shownPairs } from "@/lib/ai-approval-view";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32] focus-visible:ring-offset-1";
 const BTN = `inline-flex h-10 items-center justify-center whitespace-nowrap rounded-lg px-4 text-sm font-semibold disabled:opacity-50 ${FOCUS}`;
@@ -38,34 +38,6 @@ const DANGER = `${BTN} bg-[#9A3B2E] text-white hover:bg-[#82301F]`;
 const BTN_SM = `inline-flex h-7 items-center justify-center whitespace-nowrap rounded-md px-2.5 text-xs font-semibold disabled:opacity-50 ${FOCUS}`;
 const SECONDARY_SM = `${BTN_SM} border border-[#D9D4C7] bg-white text-[#1F1D1A] hover:bg-[#FAF8F3]`;
 const PRIMARY_SM = `${BTN_SM} bg-[#6B5C32] text-white hover:bg-[#574A27]`;
-
-const DONE: Record<Approval["state"], { text: string; cls: string }> = {
-  waiting: { text: "", cls: "" },
-  approved: { text: "✓ Approved — done", cls: "text-[#15803D]" },
-  failed: { text: "Approved, but not saved", cls: "text-[#B42318]" },
-  rejected: { text: "Rejected — nothing changed", cls: "text-[#55534E]" },
-  expired: { text: "Expired — nothing changed", cls: "text-[#55534E]" },
-  running: { text: "Approved — running", cls: "text-[#8A6A1F]" },
-  interrupted: { text: "Stopped part way", cls: "text-[#B42318]" },
-};
-/** A bulk whose rows did not all go through says how many are done, never just "done". */
-function doneLabel(r: Approval): { text: string; cls: string } {
-  if (r.state === "failed" && r.doneSince) return { text: "Not saved then — completed since", cls: "text-[#15803D]" };
-  const n = r.bulkRows ?? 0;
-  const ok = (r.rowResults ?? []).filter((x) => x.ok).length;
-  if (n > 0 && r.rowResults && ok < n && (r.state === "approved" || r.state === "running" || r.state === "interrupted")) {
-    if (r.state === "approved") return { text: `${ok} of ${n} rows done`, cls: "text-[#8A6A1F]" };
-    return { ...DONE[r.state], text: `${DONE[r.state].text} — ${ok} of ${n}` };
-  }
-  return DONE[r.state];
-}
-
-function ago(iso: string): string {
-  const t = Date.parse(iso);
-  if (Number.isNaN(t)) return "";
-  const m = Math.round((Date.now() - t) / 60000);
-  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`;
-}
 
 /** The plain-language view: Order / Stage, then each change before → after, then what else the ERP does. */
 export function PlainChange({ plain }: { plain: NonNullable<Approval["plain"]> }) {

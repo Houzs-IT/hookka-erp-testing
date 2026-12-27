@@ -5,10 +5,9 @@
 // due date), against the rolling daily capacity (the last ROLLING_WINDOW_DAYS
 // working days — a different window from the chart history). Same data and
 // colours as the desktop Capacity Loading tab. A future day lists its jobs
-// (each opens its production order); a past day shows the produced hours
-// only — the per-worker breakdown stays on desktop.
+// (each opens its production order); a past day shows the produced hours and
+// who made them (WorkDrill: worker, then job cards).
 // ===========================================================================
-import { FullPageButton } from "../../components/FullPageButton";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, X } from "lucide-react";
 import { Sheet } from "../../components";
@@ -18,6 +17,7 @@ import { buildLoading, futureBarTone, hoursLabel, pastBarTone, PLAN_DEPARTMENTS,
 import { longDate } from "../../lib/planning-schedule";
 import { SHADOW_MENU, SHADOW_SECTION, DL, sem, type Tone } from "../delivery/ui-tokens";
 import { laneTone } from "./tones";
+import { WorkDrill } from "./WorkDrill";
 
 const H = 96;
 const BAR_W = 26;
@@ -157,10 +157,13 @@ export function LoadingSheet({
               ) : null}
             </div>
             {selIsPast ? (
+              <>
               <div style={{ background: M.card, borderRadius: 14, padding: "13px 14px", fontSize: 13, color: DL.body, lineHeight: 1.5, boxShadow: SHADOW_MENU }}>
                 Produced <b style={{ color: M.raisin }}>{hoursLabel(selected.minutes)}</b>
-                {hasCap ? ` against ${hoursLabel(data.dailyCapacityMinutes)}/day` : ""}. <br /><FullPageButton to="/planning" label="Per worker and job" />
+                {hasCap ? ` against ${hoursLabel(data.dailyCapacityMinutes)}/day` : ""}.
               </div>
+              <WorkDrill key={`${data.deptCode}-${selDate}`} start={{ of: "work", date: selDate, dept: data.deptCode }} orders={orders} holidays={holidays} deptNames={{ [data.deptCode]: name }} onOpenOrder={onOpenOrder} />
+              </>
             ) : jobs.length === 0 ? (
               <div style={{ background: M.card, borderRadius: 14, padding: 18, textAlign: "center", fontSize: 13, color: M.ink, boxShadow: SHADOW_MENU }}>No jobs due this day.</div>
             ) : (

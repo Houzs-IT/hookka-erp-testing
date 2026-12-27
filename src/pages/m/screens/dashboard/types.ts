@@ -1,18 +1,5 @@
 // Shape of GET /api/dashboard/prototype (src/api/routes/dashboard-prototype.ts)
 // as the /m dashboard shell reads it. What each tab asks for: @/lib/dashboard-feed-urls.
-import type { Period } from "../../../dashboards/dashboard-shared-lib";
-import type { MobileTabKey } from "./dashboard-m-lib";
-
-/** Props the shell hands EVERY tab (see TAB_REGISTRY in registry.tsx). */
-export type DashboardTabProps = {
-  /** Resolved period (month set once the feed has months). Pass to inPeriod / inFocus. */
-  period: Period;
-  setPeriod: (p: Period) => void;
-  /** Months that have sales, oldest → newest. */
-  months: string[];
-  /** Jump to another tab keeping the period: openTab("sales"). */
-  openTab: (tab: MobileTabKey) => void;
-};
 
 export type FeedSalesOrder = {
   id: string;

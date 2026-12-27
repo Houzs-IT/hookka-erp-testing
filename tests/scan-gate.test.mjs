@@ -133,7 +133,7 @@ test("the phone is told whether they are on shift, and that nothing is known whe
   assert.deepEqual(await told({ att: { clockIn: "08:00", clockOut: "20:00" }, scans }), { ...own, offShift: "out", depts: ["FOAM", "FAB_SEW"] });
   assert.deepEqual(await told({ att: { clockIn: "08:00", clockOut: "20:00" } }), { ...own, offShift: "out" });
   assert.deepEqual(await told({ worker: { ...worker, isOutsource: true } }), { ...own, outsource: true });
-  assert.deepEqual(await phoneScanDay({ prepare: () => { throw new Error("no database"); } }, "w", "UPHOLSTERY"), own);
+  assert.deepEqual(await phoneScanDay({ prepare: () => { throw new Error("no database"); } }, "w", "UPHOLSTERY"), { ...own, unknown: true });
 });
 
 test("the second person of a phone report: who worked there today, also after punch-out", async () => {

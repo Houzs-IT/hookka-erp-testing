@@ -33,7 +33,7 @@ export const SCREENS: ScreenEntry[] = [
       { label: "Operations", kind: "tab", does: "Shows production, backlog and plant-load charts; has its own sub-tabs." },
       { label: "Employees", kind: "tab", does: "Shows worker efficiency and attendance charts; has its own sub-tabs." },
       { label: "Service", kind: "tab", does: "Shows service cases and approvals; has its own sub-tabs." },
-      { label: "OCR", kind: "tab", does: "Shows the accuracy of the purchase-order scanner models (GET /api/ocr-accuracy/models). Desktop only." },
+      { label: "OCR", kind: "tab", does: "Shows the accuracy of the purchase-order scanner models (GET /api/ocr-accuracy/models)." },
       { label: "Previous month", kind: "button", does: "Steps the period picker back one month (all tabs follow)." },
       { label: "Next month", kind: "button", does: "Steps the period picker forward one month." },
     ],
@@ -836,9 +836,9 @@ export const SCREENS: ScreenEntry[] = [
   {
     path: "/m/ai-approvals",
     title: "AI approvals (phone)",
-    purpose: "The AI changes you said yes to in Claude / ChatGPT that wait for your own Approve: before → after for each, then Reject or Approve. Same list as Settings › AI Connector › Approvals; the header shield shows how many wait.",
+    purpose: "The AI changes you said yes to in Claude / ChatGPT that wait for your own Approve: before → after for each, then Reject or Approve, one by one or all together. Done, Rejected and Expired ones are one tap away. Same list as Settings › AI Connector › Approvals, which opens this screen on a phone; the header shield shows how many wait.",
     sidebar: "Phone: the shield in the header (shown when something waits).",
-    sections: ["Waiting for your approval"],
+    sections: ["Waiting", "Done", "Rejected", "Expired"],
     actions: [
       { label: "Approve", kind: "button", does: "Does the change, as you; it is re-checked first and logged." },
       { label: "Reject", kind: "button", does: "Drops the change. Nothing is changed." },
@@ -849,7 +849,7 @@ export const SCREENS: ScreenEntry[] = [
   {
     path: "/m/finance",
     title: "Finance (phone menu)",
-    purpose: "Phone Finance app menu: lists only the finance screens your role may open and the phone has. Report screens are read-only; Payment Vouchers is the one screen that writes.",
+    purpose: "Phone Finance app menu: lists only the finance screens your role may open and the phone has. Report screens are read-only; Payment Vouchers is where payments are made and approved.",
     sidebar: "Phone: left drawer → Finance.",
     sections: ["Finance Dashboard", "Daily Cash Position", "Overview", "P&L", "Cash Flow", "Balance Sheet", "Debtor Aging", "Creditor Aging", "Payment Vouchers"],
     actions: [
@@ -866,6 +866,7 @@ export const SCREENS: ScreenEntry[] = [
     sections: [],
     actions: [
       { label: "Scan a bill to create a draft", kind: "button", does: "Vouchers screen: scans a bill into a draft payment voucher.", permission: "accounting:create" },
+      { label: "New payment", kind: "button", does: "Vouchers screen: a payment voucher or a transfer between own accounts, saved as a draft. AP payment opens the full page.", permission: "accounting:create" },
     ],
     detail: "basic",
     keywords: ["finance", "phone", "payment voucher", "财务", "付款单", "kewangan"],
@@ -873,7 +874,7 @@ export const SCREENS: ScreenEntry[] = [
   {
     path: "/m/finance/:screen/:id",
     title: "Payment voucher detail (phone)",
-    purpose: "One payment voucher on the phone with its approval ladder, edit (expense vouchers only) and documents.",
+    purpose: "One payment voucher on the phone with its approval ladder, edit (expenses and transfers), copy, reminder and documents. An older payment can be voided, deleted or restored. Editing an AP payment and printing open the full page.",
     sidebar: "Phone: Finance → Payment Vouchers → a voucher.",
     sections: [],
     actions: [
@@ -882,6 +883,8 @@ export const SCREENS: ScreenEntry[] = [
       { label: "Check", kind: "button", does: "Moves it to Checked and issues its formal number.", permission: "accounting:check" },
       { label: "Approve & post", kind: "button", does: "Approves the voucher and posts it to the ledger.", permission: "accounting:approve", sideEffects: "Posts to the ledger." },
       { label: "Void", kind: "button", does: "Voids the voucher; a posted one gets a reversal entry.", permission: "accounting:update" },
+      { label: "Remind approver", kind: "button", does: "Sends the people who may approve a checked voucher a notice.", permission: "accounting:update" },
+      { label: "Make a copy", kind: "button", does: "Starts a new draft from this voucher, dated today.", permission: "accounting:create" },
       { label: "Take a photo", kind: "button", does: "Attaches a photo to the voucher (POST …/payment-vouchers/:id/attachments)." },
       { label: "Upload a file", kind: "button", does: "Attaches a file to the voucher." },
     ],
