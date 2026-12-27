@@ -62,7 +62,7 @@ test("approvals: Approve all / Reject all only when more than one waits, each be
   assert.equal(lib.approveAllText(3, 2), "Approve 3 changes at once? 2 of them are high-risk. They run straight away, one after another, and each is logged.");
   assert.match(lib.rejectAllText(2, 1), /Reject 2 changes \(1 high-risk\)/);
   // server-side, own rows; the box lists the ones that did not go through (the rest are counted)
-  assert.match(hook, /"\/api\/mcp-admin\/me\/approvals\/bulk", \{ method: "POST", body: JSON\.stringify\(\{ action: what, ids: part \}\) \}/);
+  assert.match(hook, /"\/api\/mcp-admin\/me\/approvals\/bulk", \{ method: "POST", body: JSON\.stringify\(\{ action: what, ids: \[id\] \}\) \}/);
   assert.match(approvals, /\.filter\(\(b\) => !b\.ok\)\s*\.map\(\(b\) =>/);
 });
 

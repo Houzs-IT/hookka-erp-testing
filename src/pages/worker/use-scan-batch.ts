@@ -7,7 +7,8 @@ import { signal, type Taken } from "@/lib/scan/feedback";
 import type { Said } from "@/lib/scan/words";
 import { buildScanCall, oneScanFinishes, scanKey } from "./scan-call";
 import { createScanList } from "./scan-list";
-import { fill, shortNotice } from "./scan-notices";
+import { fill } from "@/lib/scan/rack-said";
+import { shortNotice } from "./scan-notices";
 import { wipNameFor, type Lost, type Result, type ScanHit, type T } from "./scan-types";
 
 // localStorage itself throws where storage is blocked, so reach it per call.

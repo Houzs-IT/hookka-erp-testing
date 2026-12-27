@@ -50,6 +50,7 @@ const DONE: Record<Approval["state"], { text: string; cls: string }> = {
 };
 /** A bulk whose rows did not all go through says how many are done, never just "done". */
 function doneLabel(r: Approval): { text: string; cls: string } {
+  if (r.state === "failed" && r.doneSince) return { text: "Not saved then — completed since", cls: "text-[#15803D]" };
   const n = r.bulkRows ?? 0;
   const ok = (r.rowResults ?? []).filter((x) => x.ok).length;
   if (n > 0 && r.rowResults && ok < n && (r.state === "approved" || r.state === "running" || r.state === "interrupted")) {
@@ -103,6 +104,11 @@ export function PlainChange({ plain }: { plain: NonNullable<Approval["plain"]> }
       )}
     </div>
   );
+}
+
+/** Why an approved change was not saved, on the list itself: "not saved" alone sent the owner asking (27 Dec 2026). */
+function WhyNotSaved({ r }: { r: { state: string; result?: string } }) {
+  return r.state === "failed" && r.result ? <p className="px-4 pb-1.5 pl-10 text-xs text-[#7A2E24]">{r.result}</p> : null;
 }
 
 /** One before -> after line; the document is left out when the title already names it (no repeats). */
@@ -201,6 +207,7 @@ export function ApprovalRow({ r, busy, mine = false, onDecide, onRepropose, onCo
           </>
         )}
       </div>
+      <WhyNotSaved r={r} />
       {waitingRow && r.blocked && (
         <p className="px-4 pb-1.5 pl-10 text-xs text-[#B42318]">
           You can't approve this: you do not have {blockedWords(r.blocked)}. It waits for {r.forOwner?.name ?? "the person"}.
@@ -216,7 +223,7 @@ export function ApprovalRow({ r, busy, mine = false, onDecide, onRepropose, onCo
             <p key={i}>{l}</p>
           ))}
           {!r.plain && r.notes.length > 0 && <p className="text-[#55534E]">{noteLine(r.notes, pairs.length > 0)}</p>}
-          {r.result && <p className="text-[#55534E]">{r.result}</p>}
+          {r.result && r.state !== "failed" && <p className="text-[#55534E]">{r.result}</p>}
           {waitingRow && (r.sent?.length ?? 0) > 0 && (
             <details className="text-xs text-[#6B5C32]">
               <summary className={`w-fit cursor-pointer ${FOCUS}`}>Everything that is sent</summary>
@@ -290,6 +297,7 @@ function EveryoneRowView({ r, busy, onStop, onMine }: { r: EveryoneRow; busy: bo
           </button>
         )}
       </div>
+      <WhyNotSaved r={r} />
       {open && (
         <div className="flex flex-col gap-1.5 bg-[#FCFBF8] px-4 pb-3 pl-10 pt-1 text-[13px] text-[#3D3B36]">
           <div className="text-xs text-[#5A5550]">

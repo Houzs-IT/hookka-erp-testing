@@ -813,7 +813,11 @@ async function buildComplianceCached(c: Context<Env>, orgId: string, swr = true,
     },
     today,
     c,
-    swr ? { staleWhileRevalidate: true } : undefined,
+    {
+      staleWhileRevalidate: swr,
+      // A report with a check that could not run is shown once, not kept for everyone.
+      shouldStore: (d) => !(d.unavailable as unknown[] | undefined)?.length,
+    },
   );
 }
 

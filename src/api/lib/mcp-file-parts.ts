@@ -1,4 +1,7 @@
-import { PDFDocument } from "pdf-lib";
+import type { PDFDocument } from "pdf-lib";
+
+// On first use, not at every server start.
+const pdfLib = () => import("pdf-lib");
 
 /** The most file bytes (before base64) one connector reply carries (owner 2026-12-13: the file itself, never a link; same as Houzs PR 6513). */
 export const PART_MAX_BYTES = 10 * 1024 * 1024;
@@ -88,7 +91,7 @@ export async function pdfPageGroups(src: PDFDocument, max: number): Promise<numb
 }
 
 async function pdfOfPages(src: PDFDocument, pages: number[]): Promise<Uint8Array> {
-  const doc = await PDFDocument.create();
+  const doc = await (await pdfLib()).PDFDocument.create();
   for (const p of await doc.copyPages(src, pages)) doc.addPage(p);
   return doc.save();
 }
@@ -97,7 +100,7 @@ type PdfSplit = { groups: number[][]; pageCount: number; bytes: Uint8Array | nul
 
 async function splitPdf(bytes: Uint8Array, part: number): Promise<PdfSplit | null> {
   try {
-    const src = await PDFDocument.load(bytes);
+    const src = await (await pdfLib()).PDFDocument.load(bytes);
     const groups = await pdfPageGroups(src, PART_MAX_BYTES);
     return { groups, pageCount: src.getPageCount(), bytes: part <= groups.length ? await pdfOfPages(src, groups[part - 1]) : null };
   } catch (e) {

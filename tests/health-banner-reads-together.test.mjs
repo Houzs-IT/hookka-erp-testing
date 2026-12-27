@@ -25,8 +25,8 @@ test("all reads start before any answers, and a failed cache read costs only the
   try {
     const result = measureHealthBanner(ENV);
     await new Promise((r) => setImmediate(r));
-    // percentiles, sparkline, cache ratio, statuses, screen errors, one key probe
-    assert.equal(open.length, 6);
+    // percentiles, sparkline, cache ratio, statuses, screen errors, one key probe, the last two hours, the hours with errors
+    assert.equal(open.length, 8);
     for (const q of open) {
       if (q.sql.includes("cache.hit")) q.done(new Response("no", { status: 422 }));
       else if (q.sql.includes("SELECT double1")) q.done(Response.json({ data: [{ double1: 100 }] }));

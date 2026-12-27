@@ -469,21 +469,25 @@ export default function BOMPage() {
   useEffect(() => {
     async function load() {
       try {
-        const [pRes, tRes] = await Promise.all([
-          cachedFetchJsonResult<{ success?: boolean; data?: Product[] }>("/api/products"),
-          cachedFetchJsonResult<{ success?: boolean; data?: BOMTemplate[] }>("/api/bom/templates"),
-        ]);
+        type Templates = { success?: boolean; data?: BOMTemplate[] };
+        const pRes = await cachedFetchJsonResult<{ success?: boolean; data?: Product[] }>("/api/products");
+        const products = pRes.data?.data ?? [];
+        const code = (products.find((p) => p.id === id) ?? products.find((p) => p.code === id))?.code;
+        // Only this product's BOMs (all of them together are 5 MB). None under its
+        // own code: the whole list, for the ones filed under its base model.
+        let tRes = code ? await cachedFetchJsonResult<Templates>(`/api/bom/templates?productCode=${encodeURIComponent(code)}`) : null;
+        if (tRes?.ok && !tRes.data?.data?.length) tRes = await cachedFetchJsonResult<Templates>("/api/bom/templates");
         // Either read failing means this page cannot state anything: without
         // the product list it cannot say the product is absent, and without
         // the templates it cannot say the product has no BOM.
-        const failed = !pRes.ok ? pRes : !tRes.ok ? tRes : null;
+        const failed = !pRes.ok ? pRes : tRes && !tRes.ok ? tRes : null;
         setFailure(
           failed
             ? { kind: failed.kind, status: failed.status, message: failed.error }
             : null,
         );
         const pData = pRes.data;
-        const tData = tRes.data;
+        const tData = tRes?.data;
 
         let foundProduct: Product | null = null;
         if (pData?.success) {

@@ -21,6 +21,7 @@ import { usePermissions } from "@/lib/use-permission";
 import { useSayWhyMoved } from "./use-say-why-moved";
 import { onPhonePage } from "@/lib/phone-page";
 import NoAccess from "./NoAccess";
+import AccessNotLoaded from "./AccessNotLoaded";
 
 type Props = {
   resource: string;
@@ -47,7 +48,7 @@ export default function RequirePermission({
   fallback,
   children,
 }: Props) {
-  const { hasPermission, loading, home } = usePermissions();
+  const { hasPermission, loading, failed, home } = usePermissions();
   const location = useLocation();
 
   // Not for the landing pages, where the move is the normal way home.
@@ -57,7 +58,7 @@ export default function RequirePermission({
 
   // First-load — no cached set yet. Render nothing rather than briefly
   // bouncing the user to /dashboard while the fetch is in flight.
-  if (loading) return null;
+  if (loading) return failed ? <AccessNotLoaded /> : null;
 
   if (!hasPermission(resource, action)) {
     if (fallback !== undefined) return <>{fallback}</>;

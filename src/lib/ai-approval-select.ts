@@ -5,9 +5,6 @@
 
 type Row = { id: string; state: string; forOwner?: unknown; blocked?: string };
 
-/** The server takes at most this many ids per bulk call (routes/mcp-admin.ts). */
-export const BULK_MAX = 50;
-
 /** Ids that may be ticked, in list order. */
 export function selectableIds(rows: readonly Row[]): string[] {
   return rows.filter((r) => r.state === "waiting" && !r.forOwner && !r.blocked).map((r) => r.id);
@@ -40,9 +37,32 @@ export function selectAllState(selected: ReadonlySet<string>, selectable: readon
   return n === 0 ? "none" : n === selectable.length ? "all" : "some";
 }
 
-/** Ids in list order, split into server-sized batches. */
-export function batches(ids: readonly string[], size = BULK_MAX): string[][] {
-  const out: string[][] = [];
-  for (let i = 0; i < ids.length; i += size) out.push(ids.slice(i, i + size));
-  return out;
+/**
+ * The order in which several changes are approved: as they were asked for, oldest first. The list shows the
+ * newest first, and going down it completed Upholstery before the Foam Bonding it waits for (27 Dec 2026).
+ */
+export function approveOrder(ids: readonly string[], rows: readonly { id: string; waitingSince: string }[]): string[] {
+  const at = new Map(rows.map((r) => [r.id, Date.parse(r.waitingSince) || 0]));
+  return [...ids].sort((a, b) => (at.get(a) ?? 0) - (at.get(b) ?? 0));
 }
+
+/**
+ * Runs each id, then again the ones that wait for an earlier step, as long as a round saved something:
+ * the step they waited for may be in the same list. The answers come back in the order of `ids`.
+ */
+export async function runInOrder<R extends { ok: boolean; waits?: boolean }>(ids: readonly string[], run: (id: string) => Promise<R>): Promise<R[]> {
+  const got = new Map<string, R>();
+  for (let left = [...ids]; left.length; ) {
+    let saved = false;
+    for (const id of left) {
+      const r = await run(id);
+      got.set(id, r);
+      saved ||= r.ok;
+    }
+    const waits = left.filter((id) => got.get(id)?.waits);
+    if (!saved) break;
+    left = waits;
+  }
+  return ids.flatMap((id) => got.get(id) ?? []);
+}
+

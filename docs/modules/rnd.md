@@ -62,13 +62,13 @@ Tracks new-model development as **R&D Projects** moving through a staged pipelin
 | `makeBlankIssuanceLine` / `MilestoneStatusChip` | `src/pages/rd/detail.tsx:135 / 154` | Issuance-line factory + milestone chip |
 | `getProjectHealth` / `getMilestoneHealth` | `src/pages/rd/health.ts:63 / 103` | Schedule/budget health scoring |
 | `RDMaintenancePage` | `src/pages/rd/maintenance.tsx:94` | Team Members CRUD grid |
-| `app.post("/")` (create) | `src/api/routes/rd-projects.ts:400` | Create project + seed milestones |
-| `app.put("/:id")` (edit) | `src/api/routes/rd-projects.ts:561` | Edit project (actualCost owned by issuance endpoints) |
+| `app.post("/")` (create) | `src/api/routes/rd-projects.ts:423` | Create project + seed milestones |
+| `app.put("/:id")` (edit) | `src/api/routes/rd-projects.ts:586` | Edit project (actualCost owned by issuance endpoints) |
 | start/hold/resume/complete/move-to-draft/reopen | `rd-projects.ts:818 / 884 / 937 / 998 / 1060 / 1120` | Status transitions (keep audit + started_at consistent) |
-| `app.post("/:id/issue-material")` | `src/api/routes/rd-projects.ts:1179` | Issue material → stock_movements + actualCost |
-| `app.delete("/:id/issuances/:issuanceId")` | `src/api/routes/rd-projects.ts:1829` | Reverse issuance (clean rollback) |
+| `app.post("/:id/issue-material")` | `src/api/routes/rd-projects.ts:1208` | Issue material → stock_movements + actualCost |
+| `app.delete("/:id/issuances/:issuanceId")` | `src/api/routes/rd-projects.ts:1860` | Reverse issuance (clean rollback) |
 | `computeLabourCostSummary` | `src/api/routes/rd-projects.ts:261` | FT-hourly + PT-fixed labour summary |
-| `app.patch("/:id/labour-cost")` | `src/api/routes/rd-projects.ts:2202` | Set/clear manual labour override |
+| `app.patch("/:id/labour-cost")` | `src/api/routes/rd-projects.ts:2227` | Set/clear manual labour override |
 | R&D Team Members CRUD | `src/api/routes/rd-team-members.ts:61 / 77 / 180 / 275` | GET / POST / PUT / DELETE |
 
 ## Gotchas

@@ -12,6 +12,12 @@ const access = await import("../src/api/lib/mcp-access.ts");
 const store = await import("../src/api/lib/mcp-store.ts");
 const policy = await import("../src/api/lib/role-policy.ts");
 
+test("the public holidays can be read by name; the other settings cannot", async () => {
+  assert.deepEqual(access.namedRead("/api/public-holidays"), { path: "/api/kv-config/public_holidays", resources: ["workers"] });
+  for (const p of ["/api/kv-config/public_holidays", "/api/kv-config/pnl_opening", "/api/public-holidays/x", "/api/sales-orders"]) assert.equal(access.namedRead(p), undefined, p);
+  assert.equal(access.classifyPath("/api/kv-config/public_holidays").ok, false);
+});
+
 test("module gate: auth / users / internal / MCP itself are never readable; unknown paths fail closed", () => {
   for (const p of ["/api/auth/me", "/api/users", "/api/users/u1", "/api/user-permissions/x", "/api/mcp", "/api/internal/reports/x", "/api/admin/health", "/api/worker/me", "/api/files/f1/stream", "/api/audit-events"]) {
     assert.equal(access.classifyPath(p).ok, false, p);

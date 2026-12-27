@@ -1899,9 +1899,11 @@ app.get("/", async (c) => {
     else itemsByInspection.set(it.inspectionId, [it]);
   }
 
-  const data = inspections.map((r) =>
-    rowToInspection(r, itemsByInspection.get(r.id) ?? []),
-  );
+  // The checklist goes out once, as `items`; the snapshot repeats the same texts.
+  const data = inspections.map((r) => ({
+    ...rowToInspection(r, itemsByInspection.get(r.id) ?? []),
+    templateSnapshot: undefined,
+  }));
   return c.json({
     success: true,
     data,

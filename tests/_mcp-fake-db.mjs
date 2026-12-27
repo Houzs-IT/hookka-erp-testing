@@ -120,6 +120,12 @@ export function fakeDb() {
           throw new Error(`unexpected all: ${q}`);
         },
         async first() {
+          if (q.startsWith("UPDATE mcp_pending_actions SET used_at = NULL")) {
+            const r = rows.get(args[0]);
+            if (!r || r.user_id !== args[1] || !r.used_at || r.cancelled_at || (r.result_status ?? null) !== null) return null;
+            r.used_at = null;
+            return { id: r.id };
+          }
           const live = (r, tok, user, now) => r && r.token_id === tok && r.user_id === user && !r.used_at && !r.cancelled_at && r.expires_at > now;
           if (q.startsWith("INSERT INTO mcp_bulk_row_results")) {
             const [id, row_no, user_id, record, total, started_at, done_at = null, row_json = null] = args;
