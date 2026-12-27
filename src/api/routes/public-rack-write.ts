@@ -90,7 +90,7 @@ export async function resolveCard(
   // falls back to the hot table literal on any introspection failure (no
   // regression vs the old hot-only resolve). The aliases/columns are unchanged.
   const jcSrc =
-    (await archiveUnionSource(db, "job_cards", "job_cards_archive")) ??
+    (await archiveUnionSource(db, "job_cards", "job_cards_archive", { replacedCards: true })) ??
     "job_cards";
   const poSrc =
     (await archiveUnionSource(

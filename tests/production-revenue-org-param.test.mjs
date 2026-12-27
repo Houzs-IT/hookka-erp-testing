@@ -9,7 +9,7 @@ test("loadProductionRevenue adds the tenant clause only when it has a tenant, ne
   const s = readFileSync("src/api/lib/production-revenue.ts", "utf8");
   assert.doesNotMatch(s, /\? IS NULL/);
   assert.match(s, /\$\{orgId \? "AND po\.orgId = \?" : ""\}/);
-  assert.match(s, /\.bind\(\.\.\.\(orgId \? \[orgId\] : \[\]\), from, to\)/);
+  assert.match(s, /\.bind\(from, \.\.\.\(orgId \? \[orgId\] : \[\]\), from, to\)/);
 });
 
 test("the bind count matches the placeholders with and without a tenant", async () => {

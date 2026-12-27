@@ -28,6 +28,8 @@ import type { Context } from "hono";
 import type { Env } from "../worker";
 import type { AnthropicTool } from "./anthropic-client";
 import { getOrgId } from "./tenant";
+import { INVOICE_OVERDUE_SQL } from "../../lib/invoice-overdue";
+import { productsUsingMaterial } from "./material-used-in";
 import { AR_AGING_BUCKETS, AR_OPEN_STATUS_SQL, REVENUE_STATUS_SQL, arAgingBucket } from "./invoice-status-sets";
 import { hasPermission } from "./rbac";
 import { emitAudit } from "./audit";
@@ -641,7 +643,11 @@ const listInvoices: ToolDefinition = {
     const params: unknown[] = [orgId];
 
     const status = strOrNull(args.status);
-    if (status) {
+    if (status?.toUpperCase() === "OVERDUE") {
+      // Never stored: worked out from the due date and what is still owed.
+      wheres.push(INVOICE_OVERDUE_SQL);
+      params.push(todayYmdMY());
+    } else if (status) {
       wheres.push("UPPER(status) = ?");
       params.push(status.toUpperCase());
     }
@@ -4770,18 +4776,12 @@ const findProductsUsingFabric: ToolDefinition = {
     const orgId = getOrgId(c);
     const code = strOrNull(args.fabricCode);
     if (!code) return { error: "fabricCode is required" };
-    const rows = await c.var.DB.prepare(
-      `SELECT DISTINCT p.code AS productCode, p.name AS productName, p.category AS category
-       FROM products p
-       JOIN bom_components bc ON bc.productId = p.id
-       WHERE p.orgId = ? AND (bc.materialCode = ? OR LOWER(bc.materialName) LIKE ?)
-       ORDER BY p.code LIMIT 100`,
-    ).bind(orgId, code, `%${code.toLowerCase()}%`).all<{ productCode: string; productName: string; category: string }>();
+    const products = await productsUsingMaterial(c.var.DB, orgId, code, { nameHas: code, limit: 100 });
     await emitAudit(c, { resource: "assistant-tool", resourceId: code, action: "find_products_using_fabric", after: { code }, source: "ui" });
     return {
       fabricCode: code,
-      count: rows.results?.length ?? 0,
-      products: rows.results ?? [],
+      count: products.length,
+      products,
     };
   },
 };

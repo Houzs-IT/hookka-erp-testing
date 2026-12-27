@@ -245,7 +245,7 @@ export async function backfillAllJobCards(
               -- emit the same customerPOId / reference shape that SO POs
               -- do. Without this, CO rows pushed to Sheets had blank
               -- customerPOId and soReference columns.
-              COALESCE(so.customerPOId, co.customerPOId) AS customerPOId,
+              COALESCE(so.customerPOId, co.customerCOId) AS customerPOId,
               COALESCE(so.reference, co.reference)       AS "soReference"
          FROM job_cards jc
          JOIN production_orders po ON po.id = jc.productionOrderId
