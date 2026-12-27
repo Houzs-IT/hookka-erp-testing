@@ -1,6 +1,7 @@
 // The page a packing sticker's QR opens (/p/<token>): anyone holding it may read,
 // setting or clearing the rack needs a sign-in and is recorded. Real route and
 // sign-in gate over SQLite; made-up data only.
+import { englishOnScreen, missingLangs } from "./worker-words.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
@@ -122,9 +123,9 @@ test("an office account needs the warehouse permission and the CSRF echo", needs
 test("the sticker page has its words in four languages and comes back to the sticker", () => {
   const src = (p) => readFileSync(resolve(process.cwd(), p), "utf8").replace(/\r\n/g, "\n");
   const page = src("src/pages/sticker-rack.tsx");
-  const words = src("src/lib/worker-i18n.ts") + ["zh", "ms", "my"].map((l) => src(`src/lib/worker-lang-${l}.json`)).join("");
-  const ids = [...new Set([...page.matchAll(/t\("(sticker\.[a-zA-Z]+)"\)/g)].map((m) => m[1]))];
-  assert.equal(ids.length, 3);
-  for (const id of [...ids, "login.networkBusy"]) assert.equal(words.split(id).length - 1, 4, id);
+  const ids = [...new Set([...page.matchAll(/"((?:sticker|rack|scan|common)\.[a-zA-Z]+)"/g)].map((m) => m[1]))];
+  assert.ok(ids.length > 12, `${ids.length}`);
+  for (const id of [...ids, "login.networkBusy"]) assert.deepEqual(missingLangs(id), [], id);
+  assert.deepEqual(englishOnScreen(page), []);
   assert.match(page, /useScanSignIn\(`\/p\/\$\{token \?\? ""\}\$\{window\.location\.search\}`\)/);
 });

@@ -8,7 +8,8 @@ import { OTHER_PREFIX, UNLOCK_REASONS, UNLOCK_REASON_MIN, type SequenceLockRefus
 import { deptLabel, statusLabel } from "@/lib/status-labels";
 import { BlockedParts } from "./blocked-parts";
 import { oneScanFinishes } from "./scan-call";
-import { blockedDepts, fill, pieceNote, type Notice } from "./scan-notices";
+import { fill } from "@/lib/scan/rack-said";
+import { blockedDepts, pieceNote, type Notice } from "./scan-notices";
 import { wipNameFor, type ScanHit, type T, type WipOption } from "./scan-types";
 
 export type Act = { label: string; onClick: () => void; camera?: boolean; busy?: boolean };

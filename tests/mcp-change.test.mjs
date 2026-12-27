@@ -127,6 +127,39 @@ const approveInApp = (erp, db, id, userId = "u1") => {
   return wa.approveInApp({ ...d, userId }, id);
 };
 
+test("a customer code Hookka refuses is told to the AI at once, not after the person's Approve", async () => {
+  const customers = [{ id: "c-1", code: "300-H", name: "Example One" }, { id: "c-2", code: "OLD", name: "Example Two" }];
+  let reads = 0;
+  const ask = (method, path, body, params = {}, status = 200) =>
+    ch.customerCodeError(async () => (reads++, { status, body: { success: true, data: customers } }), { method, path }, params, body);
+  const add = (body) => ask("POST", "/api/customers", body);
+  const wrong = await add({ name: "CUSTOMER", code: "CUSTOMER", customerStage: "POTENTIAL" });
+  assert.match(wrong.error, /must look like "300-X".*Example: 300-CASH/);
+  assert.deepEqual(wrong.ai.codesInUse, ["300-H", "OLD"]);
+  assert.match((await add({ name: "x", code: "300-H" })).error, /^The code 300-H already belongs to Example One/);
+  assert.match((await add({ name: "x" })).error, /required/);
+  assert.equal(await add({ name: "x", customerStage: "Potential" }), null);
+  assert.equal(await add({ name: "x", code: "300-CASH" }), null);
+  // an edit
+  const edit = (body, id = "c-2") => ask("PUT", "/api/customers/:id", body, { id });
+  assert.equal(await edit({ code: "OLD", phone: "1" }), null);
+  assert.match((await edit({ code: "NEW" })).error, /300-X/);
+  reads = 0;
+  assert.equal(await edit({ phone: "1" }), null);
+  assert.equal(await ask("POST", "/api/suppliers", { code: "x" }), null);
+  assert.equal(reads, 0, "nothing is read when no customer code is given");
+  assert.match((await ask("POST", "/api/customers", { code: "CUSTOMER" }, {}, 503)).error, /300-X/, "the form is checked also when the list cannot be read");
+});
+
+test("propose_change stops at the wrong customer code", async () => {
+  const r = await ch.buildGenericChange(
+    { read: async () => ({ status: 200, body: { success: true, data: [] } }), can: async () => true, role: "SUPER_ADMIN" },
+    { method: "POST", path: "/api/customers", body: { name: "CUSTOMER", code: "CUSTOMER" } },
+  );
+  assert.deepEqual([r.ok, r.status], [false, 400]);
+  assert.match(r.error, /300-CASH/);
+});
+
 // ── the catalog ─────────────────────────────────────────────────────────────
 
 test("catalog: generated from the source, up to date, every route tiered", () => {

@@ -65,6 +65,7 @@ const PERMISSIONS_URL = "/api/auth/me/permissions";
  * at all — this window only covers a role change made mid-session.
  */
 const PERMISSIONS_TTL_S = 30;
+const ASK_AGAIN_MS = 5_000;
 const SUPER_ADMIN_SENTINEL = "*";
 
 // Module-scoped memo so non-React callers (e.g. event handlers) can read the
@@ -103,6 +104,8 @@ function checkSet(
 type UsePermissionsResult = {
   permissions: PermissionMap;
   loading: boolean;
+  /** The set is still unknown because reading it failed; it is asked for again. */
+  failed: boolean;
   hasPermission: (resource: string, action: string) => boolean;
   /** Server-decided: may this menu link be shown? */
   isNavAllowed: (href: string) => boolean;
@@ -123,15 +126,23 @@ type UsePermissionsResult = {
  *   if (loading) return <Spinner />;
  *   if (!hasPermission("invoices", "post")) return null;
  *
- * `loading` is only true when there is no cached set yet (first visit).
+ * `loading` is only true when there is no cached set yet (first visit), and it
+ * stays true when that first read fails: not knowing is not "no access".
  * Subsequent calls render synchronously from the localStorage cache so the
  * UI doesn't flicker on every navigation.
  */
 export function usePermissions(): UsePermissionsResult {
-  const { data, loading } = useCachedJson<PermissionsResponse>(
+  const { data, failure, refresh } = useCachedJson<PermissionsResponse>(
     PERMISSIONS_URL,
     PERMISSIONS_TTL_S,
   );
+  const failed = !data && failure != null;
+  useEffect(() => {
+    if (!failed) return;
+    // eslint-disable-next-line no-restricted-syntax -- one-shot retry, cleared on unmount
+    const again = setTimeout(refresh, ASK_AGAIN_MS);
+    return () => clearTimeout(again);
+  }, [failed, failure, refresh]);
 
   const permissions = buildSet(data?.permissions);
   // Keep the module-scoped memo fresh so fetchPermissions() readers reflect
@@ -152,7 +163,8 @@ export function usePermissions(): UsePermissionsResult {
 
   return {
     permissions,
-    loading: loading && !data,
+    loading: !data,
+    failed,
     home,
     dashboardTabs: data?.dashboardTabs ?? null,
     role: data?.role ?? null,

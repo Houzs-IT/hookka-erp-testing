@@ -281,6 +281,25 @@ const SECTION_IDS = {
 } as const;
 type SectionKey = keyof typeof SECTION_IDS;
 
+// Each check by the name of its section.
+const CHECK_NAMES: Record<string, string> = {
+  doPendingDispatch: "Deliveries Pending Dispatch",
+  doNotDelivered: "Dispatched But Not Delivered",
+  doNotInvoiced: "Delivered But Not Invoiced",
+  soNoDo: "Sales Orders Without a Delivery Order",
+  soNoInvoice: "Sales Orders Without an Invoice",
+  overdueOrders: "Overdue Orders",
+  poNotReceived: "Purchase Orders Not Received",
+  lowEfficiencyWorkers: "Low-Efficiency Workers",
+  processSkips: "Production Out of Sequence",
+  missingWipTimes: "Missing WIP Times",
+  incompleteBoms: "Incomplete BOMs",
+  rdStalled: "R&D Projects Stalled",
+  pendingTimeAdjustments: "Time Adjustments to Approve",
+  pricingIssues: "Price Checks",
+  cogsIssues: "Cost Checks",
+};
+
 // ── Helpers ──────────────────────────────────────────────────────────────
 
 function formatDateLong(ymd: string): string {
@@ -1243,7 +1262,7 @@ export default function DailyReportPage() {
           <ul className="mt-2 space-y-0.5 text-[11px] text-[#52525B]">
             {(data.unavailable ?? []).map((u) => (
               <li key={u.check}>
-                <span className="font-semibold">{u.check}</span> — {u.message}
+                <span className="font-semibold">{CHECK_NAMES[u.check] ?? "Another check"}</span>: {u.message}
               </li>
             ))}
           </ul>

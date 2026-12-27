@@ -91,7 +91,7 @@ test("the sites fixed in P2 use the Malaysia day", () => {
 test("job card finish dates use the Malaysia day", () => {
   const src = (p) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
   const stamp = /const nowIso = new Date\(\)\.toISOString\(\);\n\s+const today = todayYmdMY\(\);/g;
-  assert.equal((src("src/api/routes/production-orders.ts").match(stamp) ?? []).length, 3);
+  assert.equal((src("src/api/routes/production-orders.ts").match(stamp) ?? []).length, 4);
   assert.equal((src("src/api/routes/production-orders/_helpers.ts").match(/const today = todayYmdMY\(\);/g) ?? []).length, 1);
   assert.match(src("src/api/lib/fg-completion.ts"), /po\.completedDate \|\| todayYmdMY\(\)/);
   assert.equal((src("src/api/routes/import-completion/_shared.ts").match(stamp) ?? []).length, 1);
