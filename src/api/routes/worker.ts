@@ -1120,8 +1120,8 @@ async function writeClockIn(db: D1Database, p: Punch, w: PunchWorker): Promise<P
       .bind(p.time, p.lat, p.lng, p.photo, p.workerId, p.date, mark, p.workerId, p.date)
       .first<PunchedRow>();
   // The hint only says which of the two is likely to be the right one. A row that came
-  // in between, another tap's or the office's, makes the insert write nothing (the same
-  // id, or the same worker and day), and the update finds it.
+  // in between makes the insert write nothing, and the update finds it: another tap's by
+  // its id, the office's by UNIQUE (employee_id, date), where the table has that rule.
   const order = w["was.id"] ? [update, insert, update] : [insert, update, insert];
   for (const write of order) {
     const row = await write();
