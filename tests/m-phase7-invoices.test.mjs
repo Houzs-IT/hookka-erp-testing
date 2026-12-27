@@ -138,7 +138,7 @@ test("Receipts: roles see only the kinds the server lets them read", () => {
 test("Receipts view: other-debtor / official / coa reads wait for accounting:read; no-access state when neither read is allowed", () => {
   const v = read("src/pages/m/screens/receivable/ReceiptsView.tsx");
   assert.match(v, /canAcct \? "\/api\/accounting\/other-party-payments\?type=DEBTOR" : null/);
-  assert.match(v, /canAcct \? "\/api\/accounting\/official-receipts" : null/);
+  assert.match(v, /canAcct \? OR_LIST : null/);
   assert.match(v, /canAcct \? "\/api\/accounting\/coa" : null/);
   assert.match(v, /!permLoading && !canCust && !canAcct/);
 });

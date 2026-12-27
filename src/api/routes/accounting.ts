@@ -181,6 +181,8 @@ import { buildSupplierPaymentCreate, buildSupplierPaymentLifecycle, buildSupplie
 // through its ONE upload/delete path, behind the voucher's own rules.
 import { storeUploadedFile, removeStoredFile } from "./files";
 import { capList } from "../lib/list-cap";
+import { rowsForIds } from "../lib/older-list";
+import { OR_FROM, OR_LISTED, PV_AP_VOIDED, PV_FROM, PV_LISTED, cutDocPage, readDocPage, receiptCounts, voucherCounts, voucherSummary, vouchersWithBill } from "../lib/voucher-lists";
 import { casGuardSql, isCasMiss } from "../lib/status-cas";
 import { grantsApprove, pvRemindLink, pvRemindNotificationId, remindTooSoonMessage, remindWaitMinutes } from "../lib/pv-remind";
 import { getUserOverride } from "../lib/user-permissions";
@@ -14013,41 +14015,66 @@ app.delete("/payment-vouchers/:id/attachments/:fileId", async (c) => {
   return c.json({ success: true });
 });
 
+// Self-check's two voucher lines, over every voucher (the list stops at a page).
+app.get("/payment-vouchers/summary", async (c) => {
+  const denied = await requirePermission(c, "accounting", "read");
+  if (denied) return denied;
+  await Promise.all([ensurePvApprovalCols(c.var.DB), ensurePvApColumns(c.var.DB)]).catch(() => {});
+  const weekAgo = new Date(Date.parse(todayYmdMY()) - 7 * 86400000).toISOString().slice(0, 10);
+  return c.json({ success: true, data: await voucherSummary(c.var.DB, weekAgo) });
+});
+
+// The chips' figures once the list is longer than a page.
+app.get("/payment-vouchers/counts", async (c) => {
+  const denied = await requirePermission(c, "accounting", "read");
+  if (denied) return denied;
+  await Promise.all([ensurePvApprovalCols(c.var.DB), ensurePvApColumns(c.var.DB)]).catch(() => {});
+  return c.json({ success: true, data: await voucherCounts(c.var.DB, getOrgId(c)) });
+});
+
+// ?no=<bill no.> (repeated) &payee= — the live vouchers that already hold it.
+app.get("/payment-vouchers/with-bill", async (c) => {
+  const denied = await requirePermission(c, "accounting", "read");
+  if (denied) return denied;
+  await Promise.all([ensurePvApprovalCols(c.var.DB), ensurePvApColumns(c.var.DB)]).catch(() => {});
+  return c.json({ success: true, data: await vouchersWithBill(c.var.DB, c.req.queries("no") ?? [], c.req.query("payee") ?? "") });
+});
+
 app.get("/payment-vouchers", async (c) => {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
+  const orgId = getOrgId(c);
+  const page = readDocPage(c, "pv", orgId);
+  if (page && "error" in page) return c.json({ success: false, error: page.error }, 400);
   try {
-    await ensurePvApColumns(c.var.DB).catch(() => {});
-    const orgId = getOrgId(c);
-    // An AP voucher's lifecycle lives on its settlement document (the supplier
-    // / other-party payment that carries paymentNo = pvNo) — that is what a
-    // void from the Supplier Payment page flips, so read it from there.
-    const [pvRes, lineRes, allocRes] = await Promise.all([
-      c.var.DB.prepare(
-        `SELECT payment_vouchers.*, dl.state AS lifecycleState, sdl.state AS settlement_state
-           FROM payment_vouchers
-           LEFT JOIN document_lifecycle dl
-             ON dl.sourceType = 'payment_voucher'
-            AND dl.sourceId = payment_vouchers.id
-           LEFT JOIN document_lifecycle sdl
-             ON sdl.sourceType IN ('supplier_payment', 'other_party_payment')
-            AND sdl.sourceId = payment_vouchers.pvNo
-            AND payment_vouchers.pv_kind = 'AP'
-          WHERE (dl.state IS NULL OR dl.state <> 'DELETED')
-            AND (sdl.state IS NULL OR sdl.state <> 'DELETED')
-          ORDER BY date DESC, pvNo DESC LIMIT 501`,
-      ).all(),
-      c.var.DB.prepare(
-        `SELECT * FROM payment_voucher_lines ORDER BY lineOrder`,
-      ).all(),
-      c.var.DB.prepare(
-        `SELECT a.voucher_id, a.doc_kind, a.doc_id, a.amount_sen, a.line_order, a.foreign_sen,
+    await Promise.all([ensurePvApprovalCols(c.var.DB), ensurePvApColumns(c.var.DB)]).catch(() => {});
+    const readPvs = (tail: string, binds: unknown[]) => c.var.DB.prepare(
+      `SELECT payment_vouchers.*, dl.state AS lifecycleState, sdl.state AS settlement_state,
+              CASE WHEN ${PV_AP_VOIDED} THEN 1 ELSE 0 END AS ap_voided
+         FROM ${PV_FROM} ${tail}`,
+    ).bind(...binds).all();
+    const linesSql = (where: string) => `SELECT * FROM payment_voucher_lines ${where} ORDER BY lineOrder`;
+    const allocsSql = (where: string) =>
+      `SELECT a.voucher_id, a.doc_kind, a.doc_id, a.amount_sen, a.line_order, a.foreign_sen,
                 pi.pi_no AS pi_no, pi.supplier_invoice_no AS pi_ref, b.billNo AS bill_no, b.referenceNo AS bill_ref
            FROM payment_voucher_allocs a
            LEFT JOIN purchase_invoices pi ON a.doc_kind = 'PI' AND pi.id = a.doc_id
            LEFT JOIN other_party_bills b ON a.doc_kind = 'AP' AND b.id = a.doc_id
-          ORDER BY a.line_order`,
-      ).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] })),
+          ${where} ORDER BY a.line_order`;
+    const noAllocs = () => ({ results: [] as Record<string, unknown>[] });
+    // The old call reads all three at once; a page reads the lines and bills of
+    // its own vouchers only.
+    const [pvRes, allLines, allAllocs] = await Promise.all([
+      page ? readPvs(page.sql, page.binds) : readPvs(`WHERE ${PV_LISTED} ORDER BY date DESC, pvNo DESC LIMIT 501`, []),
+      page ? null : c.var.DB.prepare(linesSql("")).all(),
+      page ? null : c.var.DB.prepare(allocsSql("")).all<Record<string, unknown>>().catch(noAllocs),
+    ]);
+    const cut = page ? cutDocPage(pvRes.results, "pv") : null;
+    const pvRows = cut ? cut.items : capList(c, pvRes.results, 500);
+    const pageIds = pvRows.map((v) => String((v as { id: string }).id));
+    const [lineRes, allocRes] = allLines && allAllocs ? [allLines, allAllocs] : await Promise.all([
+      rowsForIds(c.var.DB, (ids) => linesSql(`WHERE voucherId IN (${ids})`), pageIds).then((results) => ({ results })),
+      rowsForIds<Record<string, unknown>>(c.var.DB, (ids) => allocsSql(`WHERE a.voucher_id IN (${ids})`), pageIds).then((results) => ({ results })).catch(noAllocs),
     ]);
     const lines = (lineRes.results ?? []) as { voucherId: string }[];
     type AllocOut = { docKind: string; docId: string; docNo: string; docRef: string; amountSen: number; foreignSen?: number };
@@ -14068,7 +14095,6 @@ app.get("/payment-vouchers", async (c) => {
     }
     // Open (unapplied) advance per posted supplier AP voucher — the row's
     // "ADVANCE OPEN" state; knock-off decrements the advance row in place.
-    const pvRows = capList(c, pvRes.results, 500);
     const apAdvanceNos = pvRows
       .map((v) => v as Record<string, unknown>)
       .filter((r) => String(r.pvKind ?? r.pv_kind ?? "") === PV_KIND_AP && Math.round(Number(r.advanceSen ?? r.advance_sen) || 0) > 0)
@@ -14089,8 +14115,9 @@ app.get("/payment-vouchers", async (c) => {
     // loads on expand).
     const attachCountById = new Map<string, number>();
     const attRes = await c.var.DB.prepare(
-      "SELECT resourceId, COUNT(*) AS n_files FROM file_assets WHERE orgId = ? AND resourceType = ? GROUP BY resourceId",
-    ).bind(orgId, PV_ATTACH_RESOURCE).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
+      `SELECT resourceId, COUNT(*) AS n_files FROM file_assets WHERE orgId = ? AND resourceType = ?
+        ${cut && pageIds.length ? `AND resourceId IN (${pageIds.map(() => "?").join(",")})` : ""} GROUP BY resourceId`,
+    ).bind(orgId, PV_ATTACH_RESOURCE, ...(cut ? pageIds : [])).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
     for (const r of attRes.results ?? []) attachCountById.set(String(r.resourceId ?? r.resource_id ?? ""), Math.round(Number(r.nFiles ?? r.n_files) || 0));
     // Resolve the ladder actors to display names so the printed voucher can
     // carry "Prepared by / Checked by / Approved by" with real names.
@@ -14113,16 +14140,15 @@ app.get("/payment-vouchers", async (c) => {
     const resolveCode = await loadAccountResolver(c.var.DB);
     const rc = (v: unknown) => (typeof v === "string" && v ? resolveCode(v) : v);
     const data = pvRows.map((v) => {
-      const r = v as Record<string, unknown>;
+      const { apVoided: voided, ap_voided: voidedRaw, ...r } = v as Record<string, unknown>;
       const id = String(r.id);
       const isAp = String(r.pvKind ?? r.pv_kind ?? "") === PV_KIND_AP;
       const pvNo = String(r.pvNo ?? r.pv_no ?? "");
       const settlementState = (r.settlementState ?? r.settlement_state) as string | null | undefined;
-      // A posted AP voucher voided from its own page (Supplier Payment / Other
-      // Creditor Payments) must read VOID here too — one truth, two doors.
-      const apVoided = isAp && String(r.approvalState ?? r.approval_state ?? "APPROVED") === "APPROVED" && !!settlementState && settlementState !== "ACTIVE";
+      // The rule is PV_AP_VOIDED (lib/voucher-lists.ts), as in the summary.
+      const apVoided = Number(voided ?? voidedRaw) === 1;
       return {
-        ...(v as object),
+        ...r,
         status: apVoided ? "VOID" : r.status,
         lifecycleState: isAp ? (String(r.approvalState ?? r.approval_state ?? "APPROVED") === "APPROVED" ? (settlementState ?? "ACTIVE") : (r.status === "VOID" ? "VOID" : "ACTIVE")) : (r.lifecycleState ?? r.lifecycle_state ?? null),
         // A transfer keeps its kind (BUG-2026-10-17-309: it was read back as
@@ -14144,8 +14170,9 @@ app.get("/payment-vouchers", async (c) => {
         fxBankConfirmedByName: nm(r, "fxBankConfirmedBy", "fx_bank_confirmed_by"),
       };
     });
-    return c.json({ success: true, data });
-  } catch {
+    return c.json({ success: true, data, ...(cut ? { nextCursor: cut.nextCursor } : {}) });
+  } catch (e) {
+    if (page?.narrowed) throw e;
     return c.json({ success: true, data: [], migrationMissing: true });
   }
 });
@@ -15049,31 +15076,38 @@ app.get("/doc-trail", async (c) => {
   });
 });
 
+app.get("/official-receipts/counts", async (c) => {
+  const denied = await requirePermission(c, "accounting", "read");
+  if (denied) return denied;
+  return c.json({ success: true, data: await receiptCounts(c.var.DB) });
+});
+
 app.get("/official-receipts", async (c) => {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
+  const page = readDocPage(c, "or", getOrgId(c));
+  if (page && "error" in page) return c.json({ success: false, error: page.error }, 400);
   try {
-    const [orRes, lineRes] = await Promise.all([
-      c.var.DB.prepare(
-        `SELECT official_receipts.*, dl.state AS lifecycleState
-         FROM official_receipts
-         LEFT JOIN document_lifecycle dl
-           ON dl.sourceType = 'official_receipt'
-          AND dl.sourceId = official_receipts.id
-         WHERE (dl.state IS NULL OR dl.state <> 'DELETED')
-         ORDER BY date DESC, orNo DESC LIMIT 501`,
-      ).all(),
-      c.var.DB.prepare(
-        `SELECT * FROM official_receipt_lines ORDER BY lineOrder`,
-      ).all(),
+    const readOrs = (tail: string, binds: unknown[]) => c.var.DB.prepare(
+      `SELECT official_receipts.*, dl.state AS lifecycleState FROM ${OR_FROM} ${tail}`,
+    ).bind(...binds).all();
+    const linesSql = (where: string) => `SELECT * FROM official_receipt_lines ${where} ORDER BY lineOrder`;
+    const [orRes, allLines] = await Promise.all([
+      page ? readOrs(page.sql, page.binds) : readOrs(`WHERE ${OR_LISTED} ORDER BY date DESC, orNo DESC LIMIT 501`, []),
+      page ? null : c.var.DB.prepare(linesSql("")).all(),
     ]);
+    const cut = page ? cutDocPage(orRes.results, "or") : null;
+    const orRows = cut ? cut.items : capList(c, orRes.results, 500);
+    const lineRes = allLines ?? {
+      results: await rowsForIds(c.var.DB, (ids) => linesSql(`WHERE receiptId IN (${ids})`), orRows.map((r) => String((r as { id: string }).id))),
+    };
     // A receipt keeps the account code it was posted with; when the chart
     // later RENAMED that code, the edit form, popup and print must see
     // today's code (class C32 — HOR-2610-002's line said 407-0000, renamed
     // 440-0040, and the form showed an empty account).
     const resolve = await loadAccountResolver(c.var.DB);
     const lines = (lineRes.results ?? []) as { receiptId: string; accountCode: string }[];
-    const data = capList(c, orRes.results, 500).map((r) => {
+    const data = orRows.map((r) => {
       const row = r as { id: string; payTo?: string | null };
       return {
         ...(r as object),
@@ -15081,8 +15115,9 @@ app.get("/official-receipts", async (c) => {
         lines: lines.filter((l) => l.receiptId === row.id).map((l) => ({ ...l, accountCode: resolve(l.accountCode) })),
       };
     });
-    return c.json({ success: true, data });
-  } catch {
+    return c.json({ success: true, data, ...(cut ? { nextCursor: cut.nextCursor } : {}) });
+  } catch (e) {
+    if (page?.narrowed) throw e;
     return c.json({ success: true, data: [], migrationMissing: true });
   }
 });
