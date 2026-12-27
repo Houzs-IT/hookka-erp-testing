@@ -1099,11 +1099,7 @@ async function writeClockIn(db: D1Database, p: Punch, w: PunchWorker): Promise<P
                 NULL, 'PRESENT', 0, 0, '[]', '', CAST(? AS DOUBLE PRECISION), CAST(? AS DOUBLE PRECISION), CAST(? AS TEXT),
                 CASE WHEN ${OLDER_OPEN} THEN CAST(? AS TEXT) END
           WHERE NOT EXISTS (SELECT 1 FROM attendance_records WHERE employeeId = ? AND date = ?)
-         ON CONFLICT (id) DO UPDATE SET
-           clockIn = COALESCE(NULLIF(attendance_records.clockIn, ''), excluded.clockIn), status = 'PRESENT',
-           clockInLat = excluded.clockInLat, clockInLng = excluded.clockInLng,
-           clockInPhoto = excluded.clockInPhoto,
-           after_punch_open = COALESCE(attendance_records.after_punch_open, excluded.after_punch_open), ${BUMP_UPDATED_AT}
+         ON CONFLICT DO NOTHING
          ${PUNCH_REPLY}`,
       )
       .bind(
@@ -1123,7 +1119,9 @@ async function writeClockIn(db: D1Database, p: Punch, w: PunchWorker): Promise<P
       )
       .bind(p.time, p.lat, p.lng, p.photo, p.workerId, p.date, mark, p.workerId, p.date)
       .first<PunchedRow>();
-  // The hint only says which of the two is likely to be the right one.
+  // The hint only says which of the two is likely to be the right one. A row that came
+  // in between, another tap's or the office's, makes the insert write nothing (the same
+  // id, or the same worker and day), and the update finds it.
   const order = w["was.id"] ? [update, insert, update] : [insert, update, insert];
   for (const write of order) {
     const row = await write();
