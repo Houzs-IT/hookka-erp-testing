@@ -37,7 +37,7 @@ test("a big approval is not cut off at 30s, and a bulk sends one change per requ
   for (const p of ["/api/mcp-admin/me/approvals/bulk", "/api/mcp-admin/me/approvals/mcpa_1/approve", "/api/mcp-admin/me/delegated/mcpa_1/approve"]) assert.ok(re.test(p), p);
   assert.ok(!re.test("/api/mcp-admin/me/approvals"));
   const hook = readFileSync(new URL("../src/pages/settings/useAiApprovals.ts", import.meta.url), "utf8");
-  assert.match(hook, /for \(const part of batches\(ids, 1\)\)/);
+  assert.match(hook, /runInOrder\(ordered/);
   assert.match(hook, /window\.setInterval\(\(\) => void load\(\), 30_000\)/);
 });
 
@@ -89,4 +89,15 @@ test("field names read as words, never as code", async () => {
   assert.equal(v.niceField("effectiveFrom"), "starts from");
   assert.equal(v.niceField("someOtherFieldSen"), "some other field");
   assert.match(readFileSync("src/pages/settings/AiConnectorBulkPreview.tsx", "utf8"), /\{niceField\(p\.field\)\}/);
+});
+
+test("a failed change says why, a card completed since says so, and saved ones count under their module", async () => {
+  const o = await import("../src/api/lib/mcp-approval-oversight.ts");
+  const jc = (id, card, status, note) => ({ id, user_id: "u1", summary: "HIGH-RISK change\nMark the Upholstery job card of ZZ-1 as completed on 26 Dec 2026, done by ZZ.", payload_json: status === 200 ? "{}" : JSON.stringify({ name: "propose_job_card_complete", module: "production-orders", tier: "high", requests: [{ method: "PATCH", path: "/x", body: { jobCardId: card } }] }), awaiting_since: "2026-12-26T12:58:00Z", expires_at: "2026-12-26T13:58:00Z", used_at: "2026-12-26T12:59:00Z", cancelled_at: null, result_status: status, result_note: note });
+  const rows = [jc("a", "jc-1", 409, "Not done — Back Cushion (Foam Bonding) must be completed first."), jc("b", "jc-2", 409, "Not done — still open."), jc("c", "", 200, "Done")];
+  const db = { prepare: (sql) => { let args = []; const st = { bind: (...a) => ((args = a), st), run: async () => ({}), first: async () => null, all: async () => ({ results: sql.includes("FROM mcp_pending_actions") ? rows : sql.includes("FROM job_cards") ? args.filter((x) => x === "jc-1").map((id) => ({ id })) : [] }) }; return st; }, batch: async () => [] };
+  const res = await o.everyoneApprovals({ db, nameOf: async () => "ZZ", now: () => Date.parse("2026-12-27T10:00:00Z") }, { userId: "u1", role: "SUPER_ADMIN", viaAiToken: false });
+  assert.deepEqual(res.rows.map((r) => [r.state, r.module, !!r.doneSince]), [["failed", "production-orders", true], ["failed", "production-orders", false], ["approved", "production-orders", false]]);
+  assert.match(res.rows[0].result, /Foam Bonding\) must be completed first/);
+  assert.equal(res.rows[2].result, "");
 });

@@ -3,7 +3,8 @@ import { X } from "lucide-react";
 import { workerError } from "@/lib/worker-i18n";
 import type { ScanCall } from "./scan-call";
 import { NotClockedIn } from "./scan-cards";
-import { fill, lineNotice } from "./scan-notices";
+import { fill } from "@/lib/scan/rack-said";
+import { lineNotice } from "./scan-notices";
 import type { T } from "./scan-types";
 
 export type BatchAnswer = {

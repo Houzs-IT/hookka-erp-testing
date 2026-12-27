@@ -975,9 +975,9 @@ export const SCREENS: ScreenEntry[] = [
     title: "Rack Stock-In (rack QR)",
     purpose: "Page opened by scanning a physical rack's QR: see what is in the rack without signing in; scanning items into it and stocking them in needs a sign-in (worker app, or an office account allowed to add to the warehouse), and the movement records who did it.",
     sidebar: "Not in the sidebar — scan the QR label on the rack with a phone camera.",
-    sections: ["Rack Stock-In", "Items to stock in", "In this rack now"],
+    sections: ["Stock in to a rack", "To put on this rack", "On this rack now"],
     actions: [
-      { label: "Sign in", kind: "button", does: "Shown when nobody is signed in: opens the worker sign-in (or office sign-in) and comes back to this rack. The language is chosen on the same card." },
+      { label: "Sign in", kind: "button", does: "Shown when nobody is signed in: opens the worker sign-in (or office sign-in) and comes back to this rack. The page is in the language of the worker app (English, Malay, Burmese, Chinese)." },
       { label: "Not you? Change user", kind: "button", does: "Signs the worker out of the phone and opens the sign-in for the next person." },
       { label: "Scan items", kind: "button", does: "Opens the camera to scan packing stickers into the list, one after the other (GET /api/public/rack-qr/:rackId/item). An item that is on another rack is marked and moves here. The QR of another rack goes on with that rack; if items are still waiting, the page asks where they belong." },
       {
@@ -995,15 +995,15 @@ export const SCREENS: ScreenEntry[] = [
     title: "Assign Rack (packing sticker QR)",
     purpose: "Page opened by scanning a Packing sticker's QR: see which rack one packed piece is on, and set (or clear) it. Reading needs no login; changing needs a worker app sign-in or an office account that may add to the warehouse.",
     sidebar: "Not in the sidebar — scan the QR on a packing sticker with a phone camera.",
-    sections: ["Assign Rack", "Which rack did this go onto?"],
+    sections: ["Choose the rack", "Not on a rack yet"],
     actions: [
       {
-        label: "Save rack",
+        label: "Save",
         kind: "button",
-        does: "Saves the chosen rack for this piece (POST /api/public/rack-write/:token/rack) under the signed-in person. Clear rack removes it after a second tap.",
+        does: "Saves the chosen rack for this piece (POST /api/public/rack-write/:token/rack) under the signed-in person. \"Take it off the rack\" in the same list clears it.",
         sideEffects: "Changes the piece's rack location; it can be changed again by rescanning.",
       },
-      { label: "Cancel", kind: "button", does: "Backs out without saving." },
+      { label: "Try again", kind: "button", does: "Shown when the sticker could not be read: asks for it again." },
     ],
     detail: "basic",
     keywords: ["assign rack", "packing sticker", "货架", "放货架", "rak", "pelekat"],

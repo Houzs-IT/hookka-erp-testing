@@ -26,19 +26,18 @@ const ROUTE = read("src/api/routes/worker.ts");
 const PAGE = read("src/pages/worker/pay.tsx");
 const i18n = await import(pathToFileURL(resolve(process.cwd(), "src/lib/worker-i18n.ts")).href);
 
-const payslipsHandler = ROUTE.slice(ROUTE.indexOf('app.get("/payslips"'), ROUTE.indexOf("// Live current-month estimate"));
+const payslipsHandler = ROUTE.slice(ROUTE.indexOf("const payslipsCopy ="), ROUTE.indexOf("// Live current-month estimate"));
 
 test("the worker payslips history carries the stored advance and its dates", () => {
   assert.match(payslipsHandler, /otPhHours, advance_deduction_sen(, piece_wages_sen)?(,\s*kpi_allowance_sen)?\s+FROM payslips/);
   assert.match(payslipsHandler, /advanceDeductionSen: Number\(r\.advanceDeductionSen \?\? r\.advance_deduction_sen/);
   assert.match(payslipsHandler, /advanceDays: advancesByPeriod\.get\(r\.period\)/);
   // The column only exists after the self-apply has run.
-  assert.match(payslipsHandler, /await ensureAdvanceTables\(c\.var\.DB\)/);
+  assert.match(ROUTE, /ensureAdvanceTables\(db\)/);
 });
 
 test("a cached My Pay snapshot cannot hide the advance", () => {
-  assert.match(payslipsHandler, /"employee_advances",\s*\] as const/);
-  assert.match(payslipsHandler, /cacheKey: `\$\{workerId\}:\$\{snapPeriod\}:adv(:\w+)*(:\$\{payKey\})?`/);
+  assert.match(payslipsHandler, /sourceTables: \[[^\]]*"employee_advances"/);
 });
 
 test("the finished-month card shows a Salary advance line", () => {

@@ -3,9 +3,9 @@
 //
 // A CLASS test, not an instance test. This is the difference that matters.
 //
-// The dept sheets are served from two caches (a per-org KV body + the
-// production_orders_list_snapshot cache-aside layer). Neither notices a write,
-// so EVERY route that writes production_orders has to invalidate them. That
+// The dept sheets are answered from a stored list (production-orders/kept-list.ts)
+// that does not notice a write by itself for up to five minutes, so EVERY route
+// that writes production_orders has to announce it. That
 // rule was written down — PLAYBOOKS.md P5, "Fix all instances of the same
 // class, not just the flagged one" — and then broken three times, because
 // prose does not fail a build:
@@ -29,7 +29,7 @@ import { resolve } from "node:path";
 
 const ROUTES = resolve(process.cwd(), "src/api/routes");
 const WRITE = /UPDATE\s+production_orders|INSERT\s+INTO\s+production_orders|DELETE\s+FROM\s+production_orders/i;
-const INVALIDATES = /invalidateProductionListCaches|invalidateProductionCachesAfterScan|invalidateOrderCascadeSnapshots|bumpPoListCacheVersion/;
+const INVALIDATES = /invalidateProductionListCaches|invalidateProductionCachesAfterScan/;
 
 // file -> why it is allowed to write without invalidating
 const EXEMPT = {
@@ -57,24 +57,45 @@ test("every route that writes production_orders invalidates the dept-sheet cache
       `their change stays invisible to the shop floor until a TTL expires:\n  ` +
       missing.join("\n  ") +
       `\n\nCall invalidateProductionListCaches(c, orgId) from src/api/lib/po-list-cache.ts ` +
-      `after the write commits (wrapped in try/catch — a failed wipe must not roll back the ` +
+      `after the write commits (wrapped in try/catch — a failed cache write must not roll back the ` +
       `business write). If a writer genuinely does not need it, add it to EXEMPT with a reason.`,
   );
 });
 
-test("the invalidation helper wipes BOTH layers", () => {
-  const lib = readFileSync(
-    resolve(process.cwd(), "src/api/lib/po-list-cache.ts"),
-    "utf8",
-  );
-  const body = lib.slice(lib.indexOf("export async function invalidateProductionListCaches"));
-  assert.match(body, /bumpPoListCacheVersion\(c, orgId, version\)/, "must bump the KV version");
-  assert.match(
-    body,
-    /DELETE FROM production_orders_list_snapshot WHERE org_id = \?/,
-    "must DELETE the snapshot rows — marking them stale relies on a background " +
-      "revalidation that has already been proven unreliable (2026-06-24).",
-  );
+test("routes that write cards or orders through a helper are announced as a group", async () => {
+  const worker = readFileSync(resolve(process.cwd(), "src/api/worker.ts"), "utf8");
+  const [, groups] = worker.match(/for \(const group of \[([^\]]+)\]\) \{\s+app\.use\(`\/api\/\$\{group\}\/\*`, sheetsLookAfterSave\);/) ?? [];
+  assert.ok(groups, "the groups are gone from worker.ts");
+  for (const g of ["warehouse", "public/rack-qr", "public/rack-write", "outsource-issues", "worker/outsource-issues", "order-pieces", "planning",
+    "agents", "service-orders", "production-leadtimes", "production/leadtimes", "production/sync-jobcards-from-bom", "bom", "qc-pending"]) {
+    assert.ok(groups.includes(`"${g}"`), g);
+    assert.ok(worker.indexOf("sheetsLookAfterSave);") < worker.indexOf(`app.route("/api/${g}"`), `${g}: mounted before the group is watched`);
+  }
+
+  assert.match(worker, /app\.on\("DELETE", "\/api\/workers\/:id", sheetsLookAfterSave\)/);
+  const racks = worker.indexOf('app.on("POST", ["/api/worker/packing-rack", "/api/worker/rack-bulk-stock-in"], sheetsLookAfterSave)');
+  assert.ok(racks > 0 && racks < worker.indexOf('app.route("/api/worker", workerPortal)'), "a rack set on the phone is not announced");
+
+  const { Hono } = await import("hono");
+  const { sheetsLookAfterSave } = await import("../src/api/lib/po-list-cache.ts");
+  const kept = new Map();
+  const app = new Hono();
+  app.use("/r/*", sheetsLookAfterSave);
+  app.all("/r/:status", (c) => c.text("", Number(c.req.param("status"))));
+  const ask = (method, status) => app.request(`/r/${status}`, { method }, { SESSION_CACHE: { put: async (k, v) => void kept.set(k, v) } });
+  await ask("GET", 200);
+  await ask("POST", 409);
+  assert.equal(kept.size, 0, "nothing was saved");
+  await ask("POST", 200);
+  assert.deepEqual([...kept.keys()], ["pos:version:hookka"]);
+});
+
+test("confirming an order tells the sheets after its dead stock parts are handed out", () => {
+  const src = readFileSync(resolve(ROUTES, "sales-orders.ts"), "utf8");
+  const confirm = src.slice(src.indexOf('app.post("/:id/confirm"'));
+  const given = confirm.indexOf("await giveSpareToOrder(");
+  const told = confirm.indexOf("await invalidateProductionListCaches(");
+  assert.ok(given > 0 && told > given, "a sheet renewed in between would miss the parts, and the second notice can be refused");
 });
 
 test("the class is not empty — the enumeration is actually finding writers", () => {
@@ -88,11 +109,11 @@ test("the class is not empty — the enumeration is actually finding writers", (
   );
 });
 
-test("BUG-899: dead stock, Swap and Damaged clear both sheet caches, not only the KV version", () => {
+test("BUG-899: after dead stock, Swap and Damaged the one who saved gets the new sheet too", () => {
   for (const f of ["src/api/lib/spare-wip-hooks.ts", "src/api/routes/stock-adjustments.ts", "src/api/routes/stock-count.ts"]) {
     const src = readFileSync(resolve(process.cwd(), f), "utf8");
     assert.match(src, /await invalidateProductionListCaches\(/, f);
-    assert.doesNotMatch(src, /bumpPoListCacheVersion/, `${f}: the snapshot row would still serve the old sheet`);
+    assert.doesNotMatch(src, /bumpPoListCacheVersion/, `${f}: whoever saved would still be shown the old sheet`);
   }
 });
 

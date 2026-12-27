@@ -3626,13 +3626,13 @@ const getArOutstanding: ToolDefinition = {
       id: string; invoiceNo: string | null; customerName: string | null; customerId: string | null;
       totalSen: number | null; paidAmount: number | null; invoiceDate: string | null; dueDate: string | null;
     }>();
-    const today = new Date();
+    const today = todayYmdMY();
     const aged: Array<{ id: string; invoiceNo: string; customerName: string; customerId: string; outSen: number; ageDays: number; bucket: (typeof AR_AGING_BUCKETS)[number]; invoiceDate: string; dueDate: string }> = [];
     for (const r of rows.results ?? []) {
       const out = (r.totalSen ?? 0) - (r.paidAmount ?? 0);
       if (out <= 0) continue;
-      const due = r.dueDate ?? r.invoiceDate ?? today.toISOString().slice(0, 10);
-      const days = Math.max(0, Math.floor((today.getTime() - new Date(due).getTime()) / 86400000));
+      const due = r.dueDate ?? r.invoiceDate ?? today;
+      const days = Math.max(0, Math.floor((Date.parse(today) - new Date(due).getTime()) / 86400000));
       const b = arAgingBucket(r.invoiceDate, r.dueDate);
       if (bucket && b !== bucket) continue;
       aged.push({
@@ -5596,7 +5596,7 @@ const generateExcelTool: ToolDefinition = {
       return { ok: false, error: "sheets must contain at least one sheet." };
     }
     const filename = strOrNull(args.filename) ?? "export.xlsx";
-    const bytes = buildExcelWorkbook(sheets);
+    const bytes = await buildExcelWorkbook(sheets);
     const uploaded = await uploadExportAndSign(
       c.env,
       orgId,
@@ -5794,7 +5794,7 @@ const exportQueryToExcelTool: ToolDefinition = {
     const sheets: ExcelSheet[] = [
       { name: entity, rows: clampExportRows(rows), columns: requestedColumns },
     ];
-    const bytes = buildExcelWorkbook(sheets);
+    const bytes = await buildExcelWorkbook(sheets);
     const uploaded = await uploadExportAndSign(
       c.env,
       orgId,

@@ -1,4 +1,4 @@
-import { todayYmdMY } from "../../lib/utils";
+import { dayMY, monthYmdMY, todayYmdMY } from "../../lib/utils";
 // ---------------------------------------------------------------------------
 // D1-backed invoices route.
 //
@@ -60,6 +60,8 @@ import { checkInvoiceLocked, issuedNotesLockMessage, issuedNotesOnInvoice, locke
 import { readIdempotencyKey, withIdempotency } from "../lib/idempotency";
 import { parseDebtorCode } from "../../lib/debtor";
 import { nextMonthDueDate } from "../../lib/terms";
+import { termDueDate } from "../../lib/overdue-lock";
+import { dueDateForCustomer } from "../lib/invoice-due";
 import { INVOICE_OVERDUE_SQL } from "../../lib/invoice-overdue";
 import { readGstRatePct } from "../lib/note-ledger";
 import { ensureInvoicePoLinkColumn, readInvoiceItemPoLink } from "../lib/invoice-po-link";
@@ -677,7 +679,7 @@ async function orderInvoiceItemsLikeDo(
 
 // The header read carries the org; the child reads key off it and are dropped when it misses.
 async function fetchInvoiceWithChildren(db: D1Database, id: string, orgId: string) {
-  const [inv, itemsRes, paymentsRes] = await Promise.all([
+  const [inv, itemsRes, paymentsRes, customer] = await Promise.all([
     db
       .prepare("SELECT * FROM invoices WHERE id = ? AND orgId = ?")
       .bind(id, orgId)
@@ -690,13 +692,22 @@ async function fetchInvoiceWithChildren(db: D1Database, id: string, orgId: strin
       .prepare("SELECT * FROM invoice_payments WHERE invoiceId = ?")
       .bind(id)
       .all<InvoicePaymentRow>(),
+    // For the "Terms" line of the PDF only.
+    db
+      .prepare("SELECT creditTerms FROM customers WHERE id = (SELECT customerId FROM invoices WHERE id = ?)")
+      .bind(id)
+      .first<{ creditTerms?: string | null; credit_terms?: string | null }>()
+      .catch(() => null),
   ]);
   if (!inv) return null;
-  return rowToInvoice(
-    inv,
-    await orderInvoiceItemsLikeDo(db, itemsRes.results ?? []),
-    paymentsRes.results ?? [],
-  );
+  return {
+    ...rowToInvoice(
+      inv,
+      await orderInvoiceItemsLikeDo(db, itemsRes.results ?? []),
+      paymentsRes.results ?? [],
+    ),
+    customerTerms: customer?.creditTerms ?? customer?.credit_terms ?? null,
+  };
 }
 
 // GET /api/invoices — list all, nested items + payments. Optional filters.
@@ -1150,7 +1161,7 @@ app.post("/backfill-customer-fields", async (c) => {
 // every pre-fix invoice was dated "today" at creation. This walks each invoice
 // linked to a delivered DO and resets invoiceDate to that DO's delivered date
 // (deliveredAt → deliveryDate fallback). dueDate is re-derived as
-// deliveredDate + 30 days so terms stay anchored to the (corrected) date.
+// end of the customer's credit term so terms stay anchored to the (corrected) date.
 //
 //   ?dry=1 → preview only: how many would change + samples (old→new).
 // Idempotent: skips invoices whose date already equals the delivered date, and
@@ -1165,7 +1176,8 @@ app.post("/backfill-date-from-delivery", async (c) => {
 
   const invRes = await c.var.DB.prepare(
     `SELECT i.id, i.invoiceNo, i.invoiceDate AS old_date,
-            d.deliveredAt, d.deliveryDate, d.status AS do_status
+            d.deliveredAt, d.deliveryDate, d.status AS do_status,
+            (SELECT cu.creditTerms FROM customers cu WHERE cu.id = i.customerId) AS credit_terms
        FROM invoices i
        JOIN delivery_orders d ON d.id = i.deliveryOrderId
       WHERE i.orgId = ?
@@ -1180,6 +1192,7 @@ app.post("/backfill-date-from-delivery", async (c) => {
       deliveredAt: string | null;
       deliveryDate: string | null;
       doStatus: string;
+      creditTerms: string | null;
     }>();
   const invs = invRes.results ?? [];
 
@@ -1195,7 +1208,7 @@ app.post("/backfill-date-from-delivery", async (c) => {
 
   for (const inv of invs) {
     scanned++;
-    const newDate = datePart(inv.deliveredAt) || datePart(inv.deliveryDate);
+    const newDate = dayMY(inv.deliveredAt) || datePart(inv.deliveryDate);
     if (!newDate) {
       skippedNoDate++;
       continue;
@@ -1210,9 +1223,7 @@ app.post("/backfill-date-from-delivery", async (c) => {
       samples.push({ invoiceNo: inv.invoiceNo, oldDate, newDate });
     }
     if (!dry) {
-      const due = new Date(`${newDate}T00:00:00.000Z`);
-      due.setDate(due.getDate() + 30);
-      const dueDate = due.toISOString().split("T")[0];
+      const dueDate = termDueDate(newDate, inv.creditTerms ?? "NET30") ?? nextMonthDueDate(newDate);
       updates.push(
         c.var.DB.prepare(
           "UPDATE invoices SET invoiceDate = ?, dueDate = ? WHERE id = ?",
@@ -1520,7 +1531,7 @@ app.get("/stats", async (c) => {
   // with >200 invoices showed an undercounted Outstanding figure that
   // shrank as the user paginated. Two SQL round-trips in parallel — one
   // for the byStatus map, one for the cross-status money sums.
-  const currentMonthLike = `${new Date().toISOString().slice(0, 7)}%`;
+  const currentMonthLike = `${monthYmdMY()}%`;
   const [byStatusRes, sumsRes, overdue] = await Promise.all([
     c.var.DB
       .prepare(
@@ -2140,10 +2151,9 @@ app.post("/", async (c) => {
     // A re-issue (this DO's earlier invoice was cancelled) keeps the first
     // issue's date instead of today's (owner 2026-12-07).
     const invoiceDate =
-      (await cancelledInvoiceDateForDo(c.var.DB, doRow.id)) || now.split("T")[0];
-    // Owner term: fixed 1 month, by calendar month — due = end of next
-    // month (src/lib/terms.ts). Enforced server-side, not client-supplied.
-    const dueDate = nextMonthDueDate(invoiceDate);
+      (await cancelledInvoiceDateForDo(c.var.DB, doRow.id)) || todayYmdMY();
+    // By the customer's credit term, in whole months. Set here, not by the client.
+    const dueDate = await dueDateForCustomer(c.var.DB, doRow.customerId, invoiceDate);
     const id = genInvoiceId();
     const reclaimed = body.invoiceNo
       ? null
@@ -2626,7 +2636,7 @@ async function cnReleaseStatements(
 // PUT /api/invoices/:id/invoice-date { invoiceDate } — Finance re-dates an
 // issued invoice (owner 2026-12-07). Unpaid, un-noted, not e-invoiced only;
 // both the old and the new date must sit in an open financial year. The due
-// date follows the owner's term (end of the next month). No ledger re-post:
+// date follows the customer's credit term. No ledger re-post:
 // every report dates invoice legs by invoices.invoice_date (doc-date.ts).
 app.put("/:id/invoice-date", async (c) => {
   const denied = await requirePermission(c, "invoices", "update");
@@ -2637,9 +2647,9 @@ app.put("/:id/invoice-date", async (c) => {
   const newDate = normInvoiceDate(body.invoiceDate);
   if (!newDate) return c.json({ success: false, error: "invoiceDate must be a date in YYYY-MM-DD" }, 400);
   const inv = await db
-    .prepare("SELECT id, invoiceNo, status, paidAmount, invoiceDate, dueDate FROM invoices WHERE id = ? AND orgId = ?")
+    .prepare("SELECT id, invoiceNo, customerId, status, paidAmount, invoiceDate, dueDate FROM invoices WHERE id = ? AND orgId = ?")
     .bind(id, getOrgId(c))
-    .first<{ id: string; invoiceNo: string; status: string; paidAmount: number | null; invoiceDate: string | null; dueDate: string | null }>();
+    .first<{ id: string; customerId: string | null; invoiceNo: string; status: string; paidAmount: number | null; invoiceDate: string | null; dueDate: string | null }>();
   if (!inv) return c.json({ success: false, error: "Invoice not found" }, 404);
   const oldDate = String(inv.invoiceDate ?? "").slice(0, 10);
   if (oldDate === newDate) return c.json({ success: true, data: { invoiceDate: newDate, dueDate: inv.dueDate, unchanged: true } });
@@ -2658,7 +2668,7 @@ app.put("/:id/invoice-date", async (c) => {
   if (blocked) return c.json({ success: false, error: blocked }, 409);
   const closed = await closedYearError(db, [oldDate || null, newDate]);
   if (closed) return c.json({ success: false, error: closed }, 409);
-  const dueDate = nextMonthDueDate(newDate);
+  const dueDate = await dueDateForCustomer(db, inv.customerId, newDate);
   await db
     .prepare("UPDATE invoices SET invoiceDate = ?, dueDate = ?, updated_at = ? WHERE id = ?")
     .bind(newDate, dueDate, new Date().toISOString(), id)
@@ -2763,7 +2773,7 @@ app.put("/:id", async (c) => {
       if (paymentAmountSen > 0) {
         newInvoicePayment = {
           id: genInvoicePaymentId(),
-          date: body.paymentDate || now.split("T")[0],
+          date: body.paymentDate || todayYmdMY(),
           amountSen: paymentAmountSen,
           method: body.paymentMethod || "BANK_TRANSFER",
           reference: body.paymentReference || "",

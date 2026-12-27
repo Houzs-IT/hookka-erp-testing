@@ -683,15 +683,15 @@ app.post("/api/internal/complete-partial-scans", async (c) => {
   const { DEFAULT_ORG_ID } = await import("./lib/tenant");
   const { completePartialScans } = await import("./lib/complete-partial-scans");
   const t0 = Date.now();
-  const out = await completePartialScans(c.var.DB, DEFAULT_ORG_ID, apply);
-  if (out.completed.length > 0) {
+  const out = await completePartialScans(c.var.DB, DEFAULT_ORG_ID, apply, () => Date.now() - t0 < 60_000);
+  if (out.completed.length > 0 || out.finishedOrders.length > 0) {
     const { invalidateProductionListCaches } = await import("./lib/po-list-cache");
     await invalidateProductionListCaches(c, DEFAULT_ORG_ID).catch((err) =>
       console.warn("[complete-partial-scans] the sheets were not refreshed", err),
     );
   }
   console.log(
-    `[complete-partial-scans] dryRun=${out.dryRun} count=${out.count} completed=${out.completed.length} finished=${out.finishedOrders.length} posted=${out.goodsPosted} skipped=${out.skipped.length} in ${Date.now() - t0}ms`,
+    `[complete-partial-scans] dryRun=${out.dryRun} count=${out.count} completed=${out.completed.length} finished=${out.finishedOrders.length} posted=${out.goodsPosted} skipped=${out.skipped.length} left=${out.remaining} in ${Date.now() - t0}ms`,
   );
   return c.json({ ok: true, ...out });
 });
@@ -865,6 +865,20 @@ app.post("/api/internal/warm-lists", async (c) => {
       fail("deptCompleted", e);
     }
   }]);
+  // 9. Every worker's own Home, History and My Pay, before the shift starts.
+  steps.push(["workerPages", async () => {
+    try {
+      const { warmWorkerPages } = await import("./routes/worker");
+      const r = await warmWorkerPages(c.var.DB, hasTime);
+      if (!r) return;
+      out.workerPages = { ok: r.failed === 0, ...r };
+      if (r.failed > 0) warm.failed.push(`workerPages x${r.failed}`);
+      else note("workerPages", r.made > 0);
+      if (r.made + r.failed < r.due) warm.deferred.push(`workerPages x${r.due - r.made - r.failed}`);
+    } catch (e) {
+      fail("workerPages", e);
+    }
+  }]);
   // Hours and docks of punches whose work was cut off or failed. This is pay, so it
   // does not take turns with the others: always first, one short question when there
   // is nothing.
@@ -990,13 +1004,14 @@ app.post("/api/internal/health-hub-report", async (c) => {
   if (isPreviewHostname(c.req.url)) return c.json({ ok: true, sent: false, reason: "test site" });
   try {
     const { sendHealthToHub } = await import("./lib/health-hub");
-    const { measureHealthBanner, measureEndpoints, measureErrorPlaces, measureSlowTimes } = await import("./routes/admin-health");
+    const { measureHealthBanner, measureEndpoints, measureErrorPlaces, measureScanTimes, measureSlowTimes } = await import("./routes/admin-health");
     const result = await sendHealthToHub(c.env, {
       db: c.var.DB,
       measureBanner: () => measureHealthBanner(c.env),
       measureEndpoints: () => measureEndpoints(c.env),
       measureSlowTimes: () => measureSlowTimes(c.env, c.var.DB),
       measureErrorPlaces: () => measureErrorPlaces(c.env),
+      measureScanTimes: () => measureScanTimes(c.env),
     });
     return c.json({ ok: true, ...result });
   } catch (e) {
@@ -1726,10 +1741,22 @@ import { announcementsAdmin, announcementsWorker } from "./routes/announcements"
 import orderPieces from "./routes/order-pieces";
 import { workOrdersAdmin, workOrdersWorker } from "./routes/work-orders";
 import { registerEntityAudit } from "./lib/entity-audit-routes";
+import { sheetsLookAfterSave } from "./lib/po-list-cache";
 
 // Audit trail (owner 2026-12-13): who / when / what changed around the watched
 // writes. Must sit after auth + tenant and before the routes it watches.
 registerEntityAudit(app);
+
+// Their saves change cards or orders on the production sheets without saying so.
+for (const group of [
+  "warehouse", "public/rack-qr", "public/rack-write", "outsource-issues", "worker/outsource-issues", "order-pieces",
+  "planning", "agents", "service-orders", "production-leadtimes", "production/leadtimes",
+  "production/sync-jobcards-from-bom", "bom", "qc-pending",
+]) {
+  app.use(`/api/${group}/*`, sheetsLookAfterSave);
+}
+app.on("DELETE", "/api/workers/:id", sheetsLookAfterSave); // takes the name off the cards
+app.on("POST", ["/api/worker/packing-rack", "/api/worker/rack-bulk-stock-in"], sheetsLookAfterSave); // racks set on the phone
 
 app.route("/api/customers", customers);
 app.route("/api/mail-center", mailCenter);

@@ -391,7 +391,7 @@ test("the route touches nothing but the token and the reply", async () => {
   const token = db.mint();
   await call(db, "GET", token);
   await call(db, "POST", token, { answers: [5, 5, 5, 5, 5] });
-  const dml = db.seen.filter((s) => /^(SELECT|INSERT|UPDATE|DELETE)/i.test(s));
+  const dml = db.seen.filter((s) => /^(SELECT|INSERT|UPDATE|DELETE)/i.test(s) && !/FROM (information_schema\.|pg_)/.test(s)); // which columns exist: ensureKpiTables
   for (const s of dml) {
     assert.ok(
       /kpi_survey_tokens|kpi_survey_responses|kpi_assignments/.test(s),

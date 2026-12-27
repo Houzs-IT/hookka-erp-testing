@@ -55,7 +55,7 @@ const snakeToCamel: Record<string, string> = Object.fromEntries(
     ([camel, snake]) => [snake, camel],
   ),
 )
-const columnFrom = (col: string): string =>
+export const columnFrom = (col: string): string =>
   snakeToCamel[col] ?? postgres.toCamel(col)
 
 /**

@@ -271,10 +271,10 @@ test("export: every list is a readable module, paging plan, filters, columns, RM
   assert.ok(widths.every((w) => w >= 8 && w <= 50));
 });
 
-test("export: a real xlsx — header row, RM values, number format, widths", () => {
+test("export: a real xlsx — header row, RM values, number format, widths", async () => {
   const rows = [{ soNo: "SO-1", totalSen: 123456 }, { soNo: "SO-2", totalSen: 50 }];
   const cols = pickColumns(rows, ["soNo"]);
-  const bytes = buildXlsx("Sales orders", rows, cols);
+  const bytes = await buildXlsx("Sales orders", rows, cols);
   assert.equal(bytes[0], 0x50); // "PK" — a zip
   assert.equal(bytes[1], 0x4b);
   const wb = XLSX.read(bytes, { type: "array", cellStyles: true, cellNF: true });

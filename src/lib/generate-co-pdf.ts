@@ -12,6 +12,8 @@ import {
 type LooseOrder = Parameters<typeof downloadUnifiedConsignmentOrderPdf>[0];
 const addrOf = (c?: Customer | null): string | undefined =>
   (c as { companyAddress?: string } | null | undefined)?.companyAddress;
+const withTerms = (order: ConsignmentOrder, c?: Customer | null): LooseOrder =>
+  ({ ...order, customerTerms: (c as { creditTerms?: string } | null | undefined)?.creditTerms }) as unknown as LooseOrder;
 
 export async function generateCOPdf(
   order: ConsignmentOrder,
@@ -19,7 +21,7 @@ export async function generateCOPdf(
   // "view" opens the in-app preview instead of saving (review D1).
   mode: "download" | "view" = "download",
 ): Promise<void> {
-  await downloadUnifiedConsignmentOrderPdf(order as unknown as LooseOrder, addrOf(customer), mode);
+  await downloadUnifiedConsignmentOrderPdf(withTerms(order, customer), addrOf(customer), mode);
 }
 
 export async function generateCombinedCOPdf(
@@ -28,7 +30,7 @@ export async function generateCombinedCOPdf(
 ): Promise<void> {
   if (items.length === 0) return;
   await downloadCombinedUnifiedConsignmentOrderPdf(
-    items.map((i) => ({ order: i.order as unknown as LooseOrder, billAddress: addrOf(i.customer) })),
+    items.map((i) => ({ order: withTerms(i.order, i.customer), billAddress: addrOf(i.customer) })),
     filename,
   );
 }

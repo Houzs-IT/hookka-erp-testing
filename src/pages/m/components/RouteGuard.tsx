@@ -6,16 +6,18 @@ import type { ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { ShieldOff } from "lucide-react";
 import { usePermissions } from "@/lib/use-permission";
+import AccessNotLoaded from "@/components/auth/AccessNotLoaded";
 import { M } from "../theme";
 import { MORE_GROUPS, mobileRouteDecision } from "../nav";
 
 export function RouteGuard({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const { loading, isNavAllowed, role } = usePermissions();
+  const { loading, failed, isNavAllowed, role } = usePermissions();
   const decision = mobileRouteDecision(pathname, { loading, isNavAllowed, role });
   if (decision === "allow") return <>{children}</>;
   if (decision === "loading") {
+    if (failed) return <AccessNotLoaded />;
     return <div role="status" aria-busy="true" style={{ padding: "48px 24px", textAlign: "center", fontSize: 14, color: M.ink }}>Loading…</div>;
   }
   // The screen by its menu name, so the person can say which one they need.

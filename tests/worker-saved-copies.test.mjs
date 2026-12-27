@@ -140,6 +140,42 @@ test("without a connection the last figures stay; without any the page says why 
   page.close();
 });
 
+test("figures the server is making again are asked for once more, and a failed second look changes nothing", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  signIn("w1");
+  let asked = 0;
+  const replies = [() => answer({ net: 10, renewing: true }), () => answer({ net: 11, renewing: true })];
+  globalThis.fetch = async () => { const say = replies[asked]; asked += 1; return say(); };
+  let page = open("/api/worker/renewed");
+  await settle();
+  assert.deepEqual([page.now.data, asked], [10, 1], "shown at once");
+  t.mock.timers.tick(3_000);
+  await settle();
+  assert.deepEqual(page.seen, ["...", 10, 11], "replaced in place");
+  t.mock.timers.tick(60_000);
+  await settle();
+  assert.equal(asked, 2, "once, however busy the server is");
+  page.close();
+
+  replies.push(() => answer({ net: 12, renewing: true }), () => answer({ error: "boom" }, 503), () => answer({ net: 13, renewing: true }));
+  page = open("/api/worker/renewed");
+  await settle();
+  t.mock.timers.tick(3_000);
+  await settle();
+  assert.deepEqual([page.now.data, asked], [12, 4], "the figures stay");
+  page.close();
+
+  // Left before the second look: nothing is asked for a page nobody sees.
+  page = open("/api/worker/renewed");
+  await settle();
+  page.close();
+  t.mock.timers.tick(3_000);
+  await settle();
+  assert.equal(asked, 5);
+  forgetApiCache();
+  saveWorkerCopy("w1", PAY, { net: 7 });
+});
+
 test("what a worker may no longer see goes, also from the phone", async () => {
   globalThis.fetch = async () => answer({ success: false, error: "Leaders only" }, 403);
   const page = open(PAY);

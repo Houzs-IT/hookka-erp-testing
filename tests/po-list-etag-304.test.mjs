@@ -3,9 +3,9 @@
 //
 // /production polls the PO list every 8s and re-downloaded ~906 KB each time
 // (measured on prod 2026-10-15), almost always an identical body. The list now
-// carries an ETag and answers 304 when If-None-Match matches. Also pins the
-// background refresh reading the cache version BEFORE it builds the body, so a
-// write landing mid-build can't stamp the old body as fresh.
+// carries an ETag and answers 304 when If-None-Match matches. That a write
+// landing in the middle of a rebuild cannot stamp the old body as fresh is pinned in
+// tests/kept-list.test.mjs ("a save while the list is being read").
 // ---------------------------------------------------------------------------
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -20,7 +20,7 @@ try {
   /* native type-stripping handles the .ts import */
 }
 
-const { poListBodyHash, poListBodyResponse, schedulePoListBodyRefresh, inFlightPoListBodyRefreshes } =
+const { poListBodyHash, poListBodyResponse } =
   await import("../src/api/routes/production-orders/_helpers.ts");
 
 const BODY = JSON.stringify({ success: true, data: [{ id: "po-1" }], total: 1 });
@@ -50,32 +50,6 @@ test("an old KV entry with no hash sends no ETag", () => {
   const res = poListBodyResponse(`"anything"`, BODY, undefined, "HIT");
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("ETag"), null);
-});
-
-test("background refresh stamps the version read BEFORE the build", async () => {
-  const kvStore = new Map([["pos:version:org-1", "100"]]);
-  const puts = [];
-  const tasks = [];
-  const c = {
-    env: {
-      SESSION_CACHE: {
-        get: async (k) => kvStore.get(k) ?? null,
-        put: async (k, v, opts) => puts.push({ k, v, opts }),
-      },
-    },
-    executionCtx: { waitUntil: (p) => tasks.push(p) },
-  };
-  const payload = { success: true, data: [], total: 0 };
-  schedulePoListBodyRefresh(c, "org-1", "pos:body:org-1:x", async () => {
-    // A scan commits and bumps the version while the body is being built.
-    kvStore.set("pos:version:org-1", "200");
-    return payload;
-  });
-  await Promise.all(tasks);
-  assert.equal(inFlightPoListBodyRefreshes.size, 0);
-  assert.equal(puts.length, 1);
-  assert.equal(puts[0].opts.metadata.v, "100", "stamped the post-write version on a pre-write body");
-  assert.equal(puts[0].opts.metadata.h, await poListBodyHash(JSON.stringify(payload)));
 });
 
 test("worker: only ETag replies drop no-store", () => {

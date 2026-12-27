@@ -6,6 +6,9 @@
 // A rebuild throws the copy away and makes it again, so it follows whatever the
 // live tables have become. The reviewer's password and PIN are carried over.
 import { createHash, createHmac, pbkdf2Sync, randomBytes, randomInt, randomUUID } from "node:crypto";
+import { storedPin } from "../../src/api/lib/auth-utils.ts";
+import { hashPassword } from "../../src/api/lib/password.ts";
+import { validatePasswordStrength } from "../../src/api/lib/password-strength.ts";
 import { REVIEW_ROLE, REVIEW_SCHEMA, reviewLoginProblems } from "../../src/api/lib/review-db.ts";
 import { REVIEW_EMAIL_DOMAIN, REVIEW_PREFIX } from "../../src/api/lib/review-route.ts";
 import { assertStaysInside, readStructure, structureDifferences, writeStructure } from "./review-copy-schema.mjs";
@@ -109,7 +112,27 @@ async function keepSignIn(tx) {
   };
 }
 
-export async function buildReviewCopy(sql, { password = null, resetReviewer = false, appUrl = "https://erp.hookka.com" } = {}) {
+/**
+ * Why a chosen reviewer sign-in cannot be used; empty when it can. The office
+ * password meets the app's own rule, the worker PIN is the 6 digits the app asks
+ * for. Neither is ever quoted.
+ */
+export function signInProblems({ password, pin }) {
+  const problems = [];
+  const strength = validatePasswordStrength(password ?? "", REVIEWER_EMAIL);
+  if (!strength.ok) problems.push(`the reviewer's password: ${strength.error}`);
+  if (!/^\d{6}$/.test(pin ?? "")) problems.push("the reviewer's PIN must be exactly 6 digits");
+  return problems;
+}
+
+/**
+ * `signIn` ({ password, pin }) sets the reviewer's sign-in to exactly that and
+ * makes no invite link. Without it the earlier sign-in is carried over, or a new
+ * link is made.
+ */
+export async function buildReviewCopy(sql, { password = null, resetReviewer = false, signIn = null, appUrl = "https://erp.hookka.com" } = {}) {
+  const wrong = signIn ? signInProblems(signIn) : [];
+  if (wrong.length) throw new Error(wrong.join("; "));
   return sql.begin(async (tx) => {
     const before = await inspect(tx);
     if (before.schemaExists && before.schemaMark !== MARK) {
@@ -147,11 +170,23 @@ export async function buildReviewCopy(sql, { password = null, resetReviewer = fa
       // jsonb_populate_record drops keys the table no longer has.
       await tx.unsafe(`INSERT INTO ${table} SELECT * FROM jsonb_populate_record(NULL::${table}, $1::text::jsonb) ON CONFLICT DO NOTHING`, [JSON.stringify(row)]);
     };
-    for (const row of kept.users) await restore("users", row);
-    for (const row of kept.pins) await restore("worker_pins", row);
+    if (signIn) {
+      const now = new Date().toISOString();
+      await tx.unsafe(
+        `INSERT INTO users (id, email, password_hash, role, is_active, created_at, display_name, org_id)
+         VALUES ($1, $2, $3, 'SUPER_ADMIN', 1, $4, 'Store Reviewer', 'hookka')`,
+        [kept.users[0]?.id ?? `user-${randomUUID().slice(0, 8)}`, REVIEWER_EMAIL, await hashPassword(signIn.password), now],
+      );
+      const [worker] = await tx.unsafe("SELECT id FROM workers WHERE emp_no = $1", [REVIEWER_EMP_NO]);
+      if (!worker) throw new Error("the reviewer's worker row was not made");
+      await tx.unsafe("INSERT INTO worker_pins (worker_id, pin, updated_at, must_reset) VALUES ($1, $2, $3, false)", [worker.id, await storedPin(signIn.pin), now]);
+    } else {
+      for (const row of kept.users) await restore("users", row);
+      for (const row of kept.pins) await restore("worker_pins", row);
+    }
 
     let inviteUrl = null;
-    if (!kept.users.length) {
+    if (!signIn && !kept.users.length) {
       const token = randomUUID();
       const now = new Date();
       await tx.unsafe(
@@ -170,7 +205,7 @@ export async function buildReviewCopy(sql, { password = null, resetReviewer = fa
       seeded: seeded.counts,
       seedProblems: seeded.problems,
       inviteUrl,
-      pinToSet: !kept.pins.length,
+      pinToSet: !signIn && !kept.pins.length,
       phoneLast4,
     };
   });

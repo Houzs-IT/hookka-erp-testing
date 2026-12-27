@@ -49,7 +49,7 @@ export async function renderServerPdf(
     // extras = the customer record; its companyAddress is the page's "Bill To".
     const billAddress = typeof extras?.companyAddress === "string" && extras.companyAddress ? extras.companyAddress : undefined;
     const bytes = await buildUnifiedDocPdf(
-      { ...buildUnifiedSalesOrderData(salesOrderInputFromOrder(doc as never, billAddress), HOOKKA_LOGO_PNG_BASE64), cancelled: isCancelledStatus(doc.status as string) },
+      { ...buildUnifiedSalesOrderData(salesOrderInputFromOrder({ ...doc, customerTerms: extras?.creditTerms } as never, billAddress), HOOKKA_LOGO_PNG_BASE64), cancelled: isCancelledStatus(doc.status as string) },
       opts,
     );
     return { bytes, filename: pdfFileName(doc.companySOId as string, doc.customerName as string, "SO") };
@@ -82,5 +82,3 @@ export function renderPurchaseOrderPdf(
   if (!doc) throw new Error("The purchase order PDF could not be made.");
   return { bytes: new Uint8Array(doc.output("arraybuffer")), filename: pdfFileName(po.poNo as string, po.supplierName as string, "PO") };
 }
-
-export const XLSX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";

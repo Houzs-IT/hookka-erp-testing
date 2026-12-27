@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { formatCurrency, formatDate, todayYmdMY } from "@/lib/utils";
+import { isInvoiceOverdue } from "@/lib/invoice-overdue";
 import { useCachedJson, invalidateCache, invalidateCachePrefix, isUnknownOutcome } from "@/lib/cached-fetch";
 import { RecordLoadError } from "@/components/ui/record-load-error";
 import { LockBanner } from "@/components/ui/lock-banner";
@@ -735,8 +736,7 @@ export default function InvoiceDetailPage() {
                   </div>
                   <p
                     className={`font-medium ${
-                      new Date(invoice.dueDate) < new Date() &&
-                      !["PAID", "CANCELLED"].includes(invoice.status)
+                      isInvoiceOverdue(invoice, todayYmdMY())
                         ? "text-[#DC2626]"
                         : "text-[#1F1D1B]"
                     }`}
@@ -1667,7 +1667,7 @@ function InvoiceDateField({ invoiceId, value, onSaved }: { invoiceId: string; va
       <input type="date" value={draft} onChange={(e) => setDraft(e.target.value)} className="h-7 rounded border border-[#E2DDD8] px-1.5 text-sm" disabled={busy} />
       <button type="button" disabled={busy || !draft || draft === value} onClick={() => void save()} className="text-xs font-semibold text-[#6B5C32] hover:underline disabled:opacity-50">Save</button>
       <button type="button" disabled={busy} onClick={() => setEditing(false)} className="text-xs text-[#6B7280] hover:underline">Cancel</button>
-      <span className="w-full text-xs text-[#9CA3AF]">The due date moves to the end of the next month.</span>
+      <span className="w-full text-xs text-[#9CA3AF]">The due date follows the customer&apos;s credit term.</span>
     </span>
   );
 }

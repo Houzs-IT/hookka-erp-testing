@@ -28,6 +28,7 @@
 // can manually create the job_cards through the existing scan flow if
 // they want full WIP tracking — out of scope for v1.
 // ---------------------------------------------------------------------------
+import { todayYmdMY } from "../../lib/utils";
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { gateExchange } from "../lib/service-approval";
@@ -787,7 +788,7 @@ app.post("/", async (c) => {
               productCode ?? "",
               productName ?? "",
               qty,
-              nowIso.split("T")[0],
+              todayYmdMY(),
               nowIso,
               nowIso,
             ),
@@ -1367,7 +1368,7 @@ app.put("/:id/mode", async (c) => {
               resolved.productCode ?? "",
               resolved.productName ?? "",
               ln.qty,
-              nowIso.split("T")[0],
+              todayYmdMY(),
               nowIso,
               nowIso,
             ),
@@ -1756,7 +1757,7 @@ app.post("/:id/returns/:rid/scrap", async (c) => {
     const adjId = `adj-${crypto.randomUUID().slice(0, 8)}`;
     const totalCostSen = Math.round(unitCostSen);
     const nowIso = new Date().toISOString();
-    const today = nowIso.split("T")[0];
+    const today = todayYmdMY();
 
     const stmts: D1PreparedStatement[] = [
       // 1. stock_adjustments — the canonical record

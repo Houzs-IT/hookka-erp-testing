@@ -1857,7 +1857,7 @@ app.post("/", idempotent(), async (c) => {
   const now = new Date().toISOString();
   // Owner term: fixed 1 month, by calendar month — due = end of next
   // month (src/lib/terms.ts). Enforced server-side.
-  const piInvoiceDate = body.invoiceDate ?? now.split("T")[0];
+  const piInvoiceDate = body.invoiceDate ?? todayYmdMY();
   const piDueDate = nextMonthDueDate(piInvoiceDate);
 
   // When items[] is provided, the PI's amountSen is the sum of line totals

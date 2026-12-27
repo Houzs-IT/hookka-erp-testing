@@ -37,7 +37,7 @@ test("several photos: a rack or a box among them does not stop the ones behind i
 });
 
 test("the lookup brings the current department with it", () => {
-  assert.match(read("src/api/routes/worker.ts"), /const day = await phoneDay\(c, auth\.worker\)\.catch\([\s\S]{0,120}\}\);\n  return c\.json\(\{ success: true, data, \.\.\.day \}\);/);
+  assert.match(read("src/api/routes/worker.ts"), /return c\.json\(\{ success: true, data, \.\.\.\(await asked\) \}\);/);
   assert.match(scan, /if \(day\.currentDept !== undefined\) phoneDayRef\.current = day;/);
 });
 

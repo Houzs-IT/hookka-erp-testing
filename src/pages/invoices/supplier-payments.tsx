@@ -8,7 +8,7 @@ import { useRowMenu, lifecycleMenuItems, type RowMenuGroups } from "@/components
 import { useEscapeClose } from "@/lib/escape-stack";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { defaultBankCode } from "@/lib/default-bank";
-import { formatCurrency, formatDateDMY, formatRM, todayYmdMY } from "@/lib/utils";
+import { formatCurrency, formatDateDMY, formatRM, todayYmdMY, monthYmdMY } from "@/lib/utils";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { useIdempotencyKeys } from "@/lib/idempotency-key";
 import { fmtFxRate, fxMonthOf, fxRateFor, type FxSettings } from "@/lib/fx";
@@ -744,7 +744,7 @@ export default function SupplierPaymentsPage() {
   // Summary across active (non-void) payments — mirrors the customer page cards.
   const activePayments = history.filter((p) => (p.lifecycleState ?? "ACTIVE") === "ACTIVE");
   const totalPaidSen = activePayments.reduce((s, p) => s + (p.totalBankSen || 0), 0);
-  const ymNow = new Date().toISOString().slice(0, 7);
+  const ymNow = monthYmdMY();
   const thisMonthSen = activePayments
     .filter((p) => String(p.date).slice(0, 7) === ymNow)
     .reduce((s, p) => s + (p.totalBankSen || 0), 0);

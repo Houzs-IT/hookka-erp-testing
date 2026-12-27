@@ -44,5 +44,5 @@ test("My Pay shows the stored payslip for the current month once it exists, with
   assert.match(pay, /isCurrent && !slip\s*\?\s*liveMonthCard/);
   const route = readFileSync("src/api/routes/worker.ts", "utf8");
   assert.match(route, /piece_wages_sen,\s*kpi_allowance_sen\s*FROM payslips/);
-  assert.match(route, /await ensureKpiAllowanceColumn\(c\.var\.DB\);/);
+  assert.match(route, /"kpi-allowance": \(\) => ensureKpiAllowanceColumn\(db\)/);
 });

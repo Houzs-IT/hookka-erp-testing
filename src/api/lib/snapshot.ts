@@ -678,7 +678,6 @@ const HUB_CHANGE_SNAPSHOT_TABLES: Record<"sales" | "consignment", readonly strin
   sales: [
     "sales_orders_list_snapshot",
     "sales_orders_stats_snapshot",
-    "production_orders_list_snapshot",
     "dashboard_snapshot",
     "delivery_stats_snapshot",
     "delivery_po_values_snapshot",
@@ -687,7 +686,6 @@ const HUB_CHANGE_SNAPSHOT_TABLES: Record<"sales" | "consignment", readonly strin
   consignment: [
     "consignment_orders_stats_snapshot",
     "consignment_notes_stats_snapshot",
-    "production_orders_list_snapshot",
     "dashboard_snapshot",
   ],
 };

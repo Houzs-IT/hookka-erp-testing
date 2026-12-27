@@ -263,11 +263,27 @@ export function isTransientDbError(e: unknown): boolean {
   )
 }
 
-async function withConnRetry<T>(fn: () => Promise<T>): Promise<T> {
+/**
+ * One question that writes nothing, so asking it twice is harmless. In any doubt false: the word
+ * of a write anywhere (a WITH … INSERT, FOR UPDATE), a sequence, a lock, or a second statement.
+ */
+export function onlyReads(pgSql: string): boolean {
+  const bare = pgSql.replace(/'(?:[^']|'')*'/g, "''").replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, ' ').trim().replace(/;$/, '')
+  return /^(?:SELECT|WITH)\b/i.test(bare)
+    && !/;|\$\$|\b(?:INSERT|UPDATE|DELETE|MERGE|TRUNCATE|CREATE|ALTER|DROP|INTO|CALL|DO|LOCK|NOTIFY)\b|\b(?:nextval|setval|set_config|pg_\w*(?:lock|notify|terminate|cancel)\w*)\b/i.test(bare)
+}
+
+/** After this long the wait itself is the trouble: asking again would only add to it. */
+const READ_AGAIN_WITHIN_MS = 5_000
+
+async function withConnRetry<T>(fn: () => Promise<T>, pgSql = ''): Promise<T> {
+  const t0 = Date.now()
   try {
     return await fn()
   } catch (e) {
-    if (!isConnCreateError(e)) throw e
+    // The connection broke on the way: a read is asked once more, a write never (it may have been done).
+    const again = isConnCreateError(e) || (isTransientDbError(e) && Date.now() - t0 < READ_AGAIN_WITHIN_MS && onlyReads(pgSql))
+    if (!again) throw e
     // Short backoff, then ONE retry — the pooler usually has a warm slot by
     // the second attempt. If it fails again the error propagates as before.
     // eslint-disable-next-line no-restricted-syntax -- backend Worker module, not React; a one-shot backoff delay
@@ -373,8 +389,9 @@ export class PgBoundStatement {
     return this
   }
   async raw<T = unknown>(): Promise<T[]> {
-    const rows = (await withConnRetry(() =>
-      this.sql.unsafe(this.pgSql, this.params as never),
+    const rows = (await withConnRetry(
+      () => this.sql.unsafe(this.pgSql, this.params as never),
+      this.pgSql,
     )) as unknown as T[]
     await this.onWrite?.(this.pgSql, (rows as { count?: number }).count)
     return rows
@@ -382,8 +399,9 @@ export class PgBoundStatement {
 
   async all<T = unknown>(): Promise<{ results: T[]; success: true; meta: D1Meta }> {
     const t0 = Date.now()
-    const rows = (await withConnRetry(() =>
-      this.sql.unsafe(this.pgSql, this.params as never),
+    const rows = (await withConnRetry(
+      () => this.sql.unsafe(this.pgSql, this.params as never),
+      this.pgSql,
     )) as unknown as T[]
     await this.onWrite?.(this.pgSql, (rows as { count?: number }).count)
     return {
@@ -394,8 +412,9 @@ export class PgBoundStatement {
   }
 
   async first<T = unknown>(): Promise<T | null> {
-    const rows = (await withConnRetry(() =>
-      this.sql.unsafe(this.pgSql, this.params as never),
+    const rows = (await withConnRetry(
+      () => this.sql.unsafe(this.pgSql, this.params as never),
+      this.pgSql,
     )) as unknown as T[]
     await this.onWrite?.(this.pgSql, (rows as { count?: number }).count)
     return rows[0] ?? null
@@ -463,6 +482,8 @@ export class SupabaseAdapter {
   /** Set only on the adapter `transaction()` hands out. */
   private tx: TransactionSql | null
   onWrite?: OnWrite
+  /** joinedReads (db-reads.ts) may send many reads as one Postgres statement. */
+  readonly joinsReads = true
   constructor(sql: Sql, tx: TransactionSql | null = null) {
     this.sql = sql
     this.tx = tx

@@ -52,7 +52,7 @@ import {
   invalidateHubChangeSnapshots,
   invalidateOrderCascadeSnapshots,
 } from "../lib/snapshot";
-import { bumpPoListCacheVersion } from "../lib/po-list-cache";
+import { invalidateProductionListCaches } from "../lib/po-list-cache";
 import { ensureCoStatusChangesTable } from "./production-orders/_helpers";
 import {
   createEditLockOverride,
@@ -938,7 +938,7 @@ app.post("/", async (c) => {
         (body.hubName as string) ?? null,
         companyCOId,
         companyCOId,
-        (body.companyCODate as string) || nowIso.split("T")[0],
+        (body.companyCODate as string) || todayYmdMY(),
         (body.customerDeliveryDate as string) ?? null,
         (body.hookkaExpectedDD as string) ?? null,
         subtotalSen,
@@ -1792,6 +1792,7 @@ app.post("/:id/confirm", async (c) => {
   }
   if (stmts.length > 0) {
     await c.var.DB.batch(stmts);
+    await invalidateProductionListCaches(c, getOrgId(c));
   }
   if (!result.preExisting) {
     await emitAudit(c, { resource: "consignment-orders", resourceId: id, action: "confirm", before: { status: orderRow.status }, after: { status: "CONFIRMED" } });
@@ -2445,16 +2446,16 @@ app.put("/:id", async (c) => {
     await c.var.DB.batch(stmts);
 
     // Same reason as the SO side (sales-orders.ts, the ON_HOLD cascade
-    // comment): the dept sheets serve a cache-aside snapshot behind a KV body,
-    // and neither notices a production_orders.status write made from this
-    // module. Without this the CO hold stays invisible on the floor — the very
-    // symptom quoted in cascadeCOStatusToPOs ("my CO 设 ON_HOLD 但…"). Wipe both
-    // layers; best-effort, the cascade has already committed.
+    // comment): the dept sheets are answered from a stored list that does not
+    // notice a production_orders.status write made from this module. Without
+    // this the CO hold stays invisible on the floor — the very symptom quoted
+    // in cascadeCOStatusToPOs ("my CO 设 ON_HOLD 但…"). Best-effort, the
+    // cascade has already committed.
     if (cascadedPoCount > 0) {
       try {
         const orgId = getOrgId(c);
         await invalidateOrderCascadeSnapshots(c.var.DB, orgId, "consignment");
-        await bumpPoListCacheVersion(c, orgId);
+        await invalidateProductionListCaches(c, orgId);
       } catch (err) {
         console.warn(
           "[co-status-cascade] cache invalidation failed:",
@@ -2617,6 +2618,7 @@ app.post("/:id/cancel", async (c) => {
     ...cascade.statements,
   ];
   await c.var.DB.batch(stmts);
+  await invalidateProductionListCaches(c, getOrgId(c));
 
   const [updated, items] = await Promise.all([
     c.var.DB.prepare("SELECT * FROM consignment_orders WHERE id = ?")
@@ -2960,6 +2962,7 @@ app.patch("/:id/hub", async (c) => {
     //     failure must not fail the hub edit (the cascade has already
     //     committed).
     await invalidateHubChangeSnapshots(c.var.DB, getOrgId(c), "consignment");
+    await invalidateProductionListCaches(c, getOrgId(c));
 
     // 8. Return refreshed CO header + cascade counts.
     const updated = await c.var.DB

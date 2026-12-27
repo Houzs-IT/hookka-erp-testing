@@ -41,14 +41,28 @@ export function isFinishedPiece(po: FgStockPO, deadStockIds?: ReadonlySet<string
   return uph.every((jc) => jc.status === "COMPLETED" || jc.status === "TRANSFERRED");
 }
 
-// poStatusByDO: PO id → coarse warehouse state.
-//   DISPATCHED → out of warehouse, don't count anywhere
-//   DRAFT      → still ours but earmarked → reservedQty bucket
-//   (absent)   → free stock → stockQty bucket
+/** Where a finished order stands: DISPATCHED = left the factory, counted nowhere;
+ *  DRAFT = still here but on a paper, reservedQty; not in the map = free, stockQty. */
+export type GoodsState = "DRAFT" | "DISPATCHED";
+
+/**
+ * That state for every production order, from the status of each delivery order and
+ * consignment note it is on. A cancelled paper says nothing: its goods never left,
+ * or came back. An order on several papers is gone when one of them took it.
+ */
+export function goodsStates(papers: Iterable<{ poId: string | null; status: string | null | undefined; waiting: "DRAFT" | "ACTIVE" }>): Map<string, GoodsState> {
+  const out = new Map<string, GoodsState>();
+  for (const { poId, status, waiting } of papers) {
+    if (!poId || status === "CANCELLED" || out.get(poId) === "DISPATCHED") continue;
+    out.set(poId, status === waiting ? "DRAFT" : "DISPATCHED");
+  }
+  return out;
+}
+
 export function deriveFGStock(
   products: Product[],
   productionOrders: FgStockPO[],
-  poStatusByDO: Map<string, "DRAFT" | "DISPATCHED">,
+  poStatusByDO: Map<string, GoodsState>,
   deadStockIds?: ReadonlySet<string>,
 ): FGItem[] {
   const fgMap = new Map<string, FGItem>();

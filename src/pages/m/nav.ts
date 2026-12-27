@@ -291,9 +291,9 @@ export const MORE_GROUPS: ModuleGroup[] = [
   {
     title: "Accounting",
     items: [
-      books("Trial Balance", Scale, "tb"),
-      books("General Ledger", BookOpen, "gl"),
-      books("Stock Summary", Boxes, "stock"),
+      { label: "Trial Balance", icon: Scale, path: "/m/finance/tb", navGate: "/accounting?tab=tb" },
+      { label: "General Ledger", icon: BookOpen, path: "/m/finance/gl", navGate: "/accounting?tab=gl" },
+      { label: "Stock Summary", icon: Boxes, path: "/m/finance/stock", navGate: "/accounting?tab=stock" },
       books("Receipts", Receipt, "receipts"),
       books("Journal Entries", BookOpen, "journals"),
       books("Cash Book", Wallet, "cashbook"),
@@ -323,7 +323,7 @@ export const MORE_GROUPS: ModuleGroup[] = [
   {
     title: "Forecasting",
     items: [
-      page("Forecast P&L", TrendingUp, "/forecast"),
+      { label: "Forecast P&L", icon: TrendingUp, path: "/m/finance/forecast", navGate: "/forecast" },
       page("Board Report", Presentation, "/board-report"),
     ],
   },

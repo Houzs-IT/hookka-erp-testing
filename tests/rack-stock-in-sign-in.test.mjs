@@ -1,7 +1,7 @@
 // The page a rack's QR opens: anyone may read the rack, stocking in needs a
 // signed-in person, who is recorded. The real route behind the real sign-in
 // check, over SQLite. Made-up data only.
-import { missingLangs } from "./worker-words.mjs";
+import { englishOnScreen, missingLangs } from "./worker-words.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -134,8 +134,9 @@ test("the screen says what to do in all four languages, and sign-in comes back t
   const src = (p) => readFileSync(resolve(process.cwd(), p), "utf8").replace(/\r\n/g, "\n");
   // The card, the signed-in line and the way back are shared with the sticker page.
   const page = src("src/pages/rack-scan.tsx") + src("src/components/scan-sign-in.tsx");
-  const ids = [...new Set([...page.matchAll(/t\("(rack\.[a-zA-Z]+)"\)/g)].map((m) => m[1]))];
-  assert.equal(ids.length, 7);
+  const ids = [...new Set([...page.matchAll(/"((?:rack|scan|home|common)\.[a-zA-Z]+)"/g)].map((m) => m[1]))];
+  assert.ok(ids.length > 20, `${ids.length}`);
+  assert.deepEqual(englishOnScreen(src("src/pages/rack-scan.tsx")), []);
   for (const id of ids) assert.deepEqual(missingLangs(id), [], id);
   assert.match(page, /useScanSignIn\(`\/r\/\$\{openId \?\? rackId/);
   assert.match(src("src/lib/scan-session.ts"), /\?next=\$\{encodeURIComponent\(returnTo\)\}/);

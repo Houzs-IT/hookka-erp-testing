@@ -44,6 +44,7 @@ import { OutsourceTaskTile } from "./outsource-task-tile";
 import { fmtHours } from "./hours-model";
 import { ask, isLastAsked, replyOrder, takeUnlessOlder } from "./reply-order";
 import { whyLost } from "./lost";
+import { TRY_AGAIN_MS, isRenewing } from "./use-worker-answer";
 import type { Lost } from "./scan-types";
 import { deptLabel } from "@/lib/status-labels";
 import { todayYmdMY } from "@/lib/utils";
@@ -570,27 +571,36 @@ export default function WorkerHomePage() {
   const refreshHistory = useCallback(async (f: string, tto: string) => {
     const n = ask(historyOrder.current);
     const worker = signedInWorker();
-    try {
-      const res = await workerFetch(
-        `/api/worker/history?from=${encodeURIComponent(f)}&to=${encodeURIComponent(tto)}`,
-      );
-      const raw = await res.json();
-      const j = HistoryEnvelope.parse(raw);
-      // Another range was chosen meanwhile: this answer is not for what is shown.
-      if (isLastAsked(historyOrder.current, n)) {
-        if (j.success) {
-          setHist(j.data as HistoryData);
-          if (f === thisMonth.from && tto === thisMonth.to) saveWorkerCopy(worker, MONTH_COPY, j.data);
+    const load = async (last: boolean) => {
+      try {
+        const res = await workerFetch(
+          `/api/worker/history?from=${encodeURIComponent(f)}&to=${encodeURIComponent(tto)}`,
+        );
+        const raw = await res.json();
+        const j = HistoryEnvelope.parse(raw);
+        // Another range was chosen meanwhile: this answer is not for what is shown.
+        if (isLastAsked(historyOrder.current, n)) {
+          if (j.success) {
+            setHist(j.data as HistoryData);
+            if (f === thisMonth.from && tto === thisMonth.to) saveWorkerCopy(worker, MONTH_COPY, j.data);
+          }
+          const tooLong = (j as { code?: unknown }).code === "RANGE_TOO_LONG";
+          setRangeTooLong(tooLong);
+          // Refused: the figures on screen belong to another range.
+          if (tooLong) setHist(null);
+          if (isRenewing(raw) && !last) {
+            // eslint-disable-next-line no-restricted-syntax -- the one follow-up of an answer the server is making again
+            setTimeout(() => {
+              if (isLastAsked(historyOrder.current, n)) void load(true);
+            }, TRY_AGAIN_MS);
+          }
         }
-        const tooLong = (j as { code?: unknown }).code === "RANGE_TOO_LONG";
-        setRangeTooLong(tooLong);
-        // Refused: the figures on screen belong to another range.
-        if (tooLong) setHist(null);
+      } catch {
+        /* leave hist as-is */
+        if (isLastAsked(historyOrder.current, n)) setRangeTooLong(false);
       }
-    } catch {
-      /* leave hist as-is */
-      if (isLastAsked(historyOrder.current, n)) setRangeTooLong(false);
-    }
+    };
+    await load(false);
   }, [thisMonth]);
 
   // Active announcements — best-effort; a failure just leaves the banner empty
@@ -707,11 +717,9 @@ export default function WorkerHomePage() {
   }, []);
   /* eslint-enable react-hooks/set-state-in-effect */
 
-  /* eslint-disable react-hooks/set-state-in-effect -- refresh history when date range changes; setState lives inside the async callback */
   useEffect(() => {
     refreshHistory(from, to);
   }, [refreshHistory, from, to]);
-  /* eslint-enable react-hooks/set-state-in-effect */
 
   async function handleClock(action: "CLOCK_IN" | "CLOCK_OUT") {
     setClocking(true);

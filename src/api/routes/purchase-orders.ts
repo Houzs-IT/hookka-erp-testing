@@ -9,6 +9,7 @@
 // but the TS type exposes `createdAt`/`updatedAt` (camelCase); the row->API
 // mapper handles the rename.
 // ---------------------------------------------------------------------------
+import { todayYmdMY } from "../../lib/utils";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
@@ -603,7 +604,7 @@ app.post("/", idempotent(), async (c) => {
 
     const poId = genPoId();
     const now = new Date().toISOString();
-    const today = now.split("T")[0];
+    const today = todayYmdMY();
 
     const poItems = rawItems as Array<Record<string, unknown>>;
     for (let i = 0; i < poItems.length; i++) {
@@ -1506,7 +1507,7 @@ export async function createPurchaseOrdersAtomic(
     });
   }
   const now = new Date().toISOString();
-  const today = now.split("T")[0];
+  const today = todayYmdMY();
   let first = await generatePoNo(db);
   let poNos: string[] = [];
   let lastErr: unknown = null;

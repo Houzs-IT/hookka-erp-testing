@@ -249,17 +249,20 @@ export async function finishPunchQuietly(db: D1Database, id: string): Promise<bo
  * Before a worker's own page is worked out: what his last punch left open is
  * finished first, so the page never shows a punched-out day without its hours.
  * `reads`: a freshReads handle, asked in the same tick, so the question travels
- * with the page's own. The page has called ensureAttendanceGeo.
+ * with the page's own. The page has called ensureAttendanceGeo. True when something
+ * was finished: what the page has read about hours by then is out of date.
  */
-export async function finishOwnPunches(db: D1Database, workerId: string, reads: D1Database): Promise<void> {
+export async function finishOwnPunches(db: D1Database, workerId: string, reads: D1Database): Promise<boolean> {
   try {
     const open = await reads
       .prepare("SELECT id FROM attendance_records WHERE employeeId = ? AND after_punch_open IS NOT NULL AND after_punch_open NOT LIKE '%RETRY%'")
       .bind(workerId)
       .all<{ id: string }>();
     for (const r of open.results ?? []) await finishPunchQuietly(db, r.id);
+    return (open.results ?? []).length > 0;
   } catch (e) {
     console.warn("[after-punch] could not look for open work, the page is shown without it:", e);
+    return false;
   }
 }
 

@@ -35,8 +35,8 @@ test("nothing missing: nothing written, and the questions do not grow with the i
   assert.deepEqual([r.cancelSweep.scanned, r.cancelSweep.needingReversal], [MANY + 2, 0]);
   assert.deepEqual([r.opbSweep.scanned, r.opbSweep.missingGl, r.opbSweep.skipped], [MANY + 1, 0, [{ billNo: "OB-EMPTY", reason: "no line items" }]]);
   assert.deepEqual(legs(w), []);
-  // Two questions for the invoices, two for the cancelled ones, four for the bills (one has no lines).
-  assert.ok(w.asked.count <= 8, `asked ${w.asked.count}`);
+  // Two questions for the invoices, two for the cancelled ones, four for the bills (one has no lines), one for the due dates.
+  assert.ok(w.asked.count <= 9, `asked ${w.asked.count}`);
 });
 
 test("some missing: only those are posted, with the same legs; a second run adds nothing", needsSqlite, async () => {

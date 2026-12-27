@@ -85,10 +85,11 @@ export function formatMoneyText(rm: number): string {
 // most expensive formatting primitive (~tens of µs); the data grid calls
 // formatNumber for every visible numeric cell on every render, so a fresh
 // construct per call was a measurable chunk of the front-end jank
-// (longTaskCount). Output is byte-identical. (2026-06-04 perf pass.)
-const NUM_FMT = new Intl.NumberFormat("en-MY");
+// (longTaskCount). Output is byte-identical. (2026-06-04 perf pass.) On first use: the
+// server pays some 50 ms for the first formatter, at every start.
+let numFmt: Intl.NumberFormat | undefined;
 export function formatNumber(n: number): string {
-  return NUM_FMT.format(n);
+  return (numFmt ??= new Intl.NumberFormat("en-MY")).format(n);
 }
 
 export function formatDate(date: Date | string): string {
@@ -111,6 +112,15 @@ export function formatDate(date: Date | string): string {
  */
 export function todayYmdMY(): string {
   return new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+/** The day in Malaysia of a stored moment ("2026-12-27T23:40:00.000Z" is 28 Dec).
+ *  Anything without a time zone (a plain date, a typed date and time) keeps its own day. */
+export function dayMY(at: string | null | undefined): string {
+  const s = String(at ?? "").trim();
+  if (!/T.*(Z|[+-]\d\d:?\d\d)$/.test(s)) return s.slice(0, 10);
+  const t = Date.parse(s);
+  return Number.isNaN(t) ? "" : new Date(t + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
 /** This month as YYYY-MM in Malaysia time: todayYmdMY()'s month. */
@@ -293,13 +303,10 @@ export function formatDateDMY(dateStr: string | Date): string {
  */
 // Cached formatter (was `amount.toLocaleString(...)` per call, which builds an
 // internal Intl object each time). Output byte-identical. (2026-06-04 perf.)
-const RM_FMT = new Intl.NumberFormat("en-MY", {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
+let rmFmt: Intl.NumberFormat | undefined;
 export function formatRM(sen: number): string {
   const amount = sen / 100;
-  return `RM ${RM_FMT.format(amount)}`;
+  return `RM ${(rmFmt ??= new Intl.NumberFormat("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 })).format(amount)}`;
 }
 
 /**
