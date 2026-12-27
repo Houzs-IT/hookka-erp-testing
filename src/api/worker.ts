@@ -433,6 +433,25 @@ app.get("/api/pg-ping", async (c) => {
     // Test site only: how long the ways of asking take, whether every answer is the right one, and where this ran.
     const report: Record<string, unknown> = {};
     let ranIn = "";
+    // Test site only: which row counters stand behind the rows copied from live; ?counters=fix moves them on.
+    if (isPreviewHostname(c.req.url) && c.req.query("counters")) {
+      const owned = (await sql.unsafe(
+        `SELECT s.oid::regclass::text AS counter, t.oid::regclass::text AS tbl, quote_ident(a.attname) AS col
+           FROM pg_class s
+           JOIN pg_depend d ON d.objid = s.oid AND d.classid = 'pg_class'::regclass AND d.deptype IN ('a', 'i')
+           JOIN pg_class t ON t.oid = d.refobjid
+           JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = d.refobjsubid
+          WHERE s.relkind = 'S' AND t.relnamespace = 'public'::regnamespace`,
+      )) as unknown as { counter: string; tbl: string; col: string }[];
+      for (const { counter, tbl, col } of owned) {
+        const [now] = (await sql.unsafe(
+          `SELECT (SELECT last_value FROM ${counter})::float8 AS at, (SELECT COALESCE(MAX(${col}), 0) FROM ${tbl})::float8 AS top`,
+        )) as unknown as { at: number; top: number }[];
+        const behind = now.top > now.at;
+        if (behind && c.req.query("counters") === "fix") await sql.unsafe(`SELECT setval('${counter}', (SELECT MAX(${col}) FROM ${tbl}))`);
+        report[tbl] = [now.at, now.top, behind ? "behind" : "ok"];
+      }
+    }
     if (isPreviewHostname(c.req.url) && c.req.query("n")) {
       const { SupabaseAdapter } = await import("./lib/supabase-compat");
       const { freshReads } = await import("./lib/db-reads");
