@@ -54,7 +54,8 @@ export async function ensurePiecePicsRackingColumn(db: D1Database): Promise<void
 }
 
 export type PackingRackWriteResult =
-  | { ok: true; jobCardId: string; rackingNumber: string }
+  // perPiece: the rack went onto ONE piece's row, not the card.
+  | { ok: true; jobCardId: string; rackingNumber: string; perPiece: boolean }
   | {
       ok: false;
       code: "BAD_INPUT" | "NOT_FOUND" | "NOT_PACKING" | "UNKNOWN_RACK";
@@ -131,6 +132,51 @@ export async function rackCartonRiders(
   } catch (e) {
     console.warn("[rackCartonRiders] pillow carton fan-out skipped", e);
   }
+}
+
+/**
+ * The warehouse ledger's line for one change made by scanning a packing
+ * sticker: who, which piece, and which rack it left or went to. No change, no line.
+ */
+export async function recordRackChange(
+  db: D1Database,
+  change: {
+    productionOrderId: string | null;
+    productCode: string | null;
+    description: string;
+    from: string;
+    to: string;
+    performedBy: string;
+  },
+): Promise<void> {
+  const { from, to } = change;
+  if (from === to) return;
+  const rack = to || from;
+  const loc = await db
+    .prepare("SELECT id FROM rack_locations WHERE rack = ? ORDER BY position LIMIT 1")
+    .bind(rack)
+    .first<{ id: string }>();
+  await db
+    .prepare(
+      `INSERT INTO stock_movements (id, type, rackLocationId, rackLabel,
+         productionOrderId, productCode, productName, quantity, reason,
+         performedBy, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      `sm-${crypto.randomUUID().slice(0, 8)}`,
+      !to ? "STOCK_OUT" : from ? "TRANSFER" : "STOCK_IN",
+      loc?.id ?? null,
+      rack,
+      change.productionOrderId,
+      change.productCode ?? "",
+      change.description,
+      1,
+      from && to ? `Sticker scan: from ${from}` : "Sticker scan",
+      change.performedBy,
+      new Date().toISOString(),
+    )
+    .run();
 }
 
 /** Same rule as the DO dispatch: an emptied rack turns EMPTY / RESERVED again. */
@@ -486,7 +532,7 @@ async function applyPackingRackOne(
         console.warn("[applyPackingRack] per-piece occupancy mirror skipped", e);
       }
     }
-    return { ok: true, jobCardId, rackingNumber: rack };
+    return { ok: true, jobCardId, rackingNumber: rack, perPiece: true };
   }
 
   const jcUpd = await db
@@ -609,5 +655,5 @@ async function applyPackingRackOne(
     }
   }
 
-  return { ok: true, jobCardId, rackingNumber: rack };
+  return { ok: true, jobCardId, rackingNumber: rack, perPiece: false };
 }

@@ -343,6 +343,7 @@ export default function WorkerLoginPage() {
     if (message === "Phone last-4 does not match") return t("login.phoneMismatch");
     if (message?.startsWith("Too many login attempts")) return t("login.tooMany");
     if (message?.startsWith("Too many wrong tries")) return t("login.phoneLocked");
+    if (message?.startsWith("Too many PIN set-ups")) return t("login.networkBusy");
     return workerError(t, message);
   }
 
@@ -501,9 +502,9 @@ export default function WorkerLoginPage() {
     } catch {
       /* ignore */
     }
-    // Came from a rack's QR page: go back to that rack.
+    // Came from a rack or packing sticker QR page: go back to it.
     const next = safeNextPath(new URLSearchParams(window.location.search).get("next"));
-    navigate(next?.startsWith("/r/") ? next : "/worker", { replace: true });
+    navigate(next && /^\/[rp]\//.test(next) ? next : "/worker", { replace: true });
   }
 
   // ----- Keypad → PIN -----
