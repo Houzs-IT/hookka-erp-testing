@@ -67,7 +67,21 @@ export async function checkReviewLogin(connectionString: string): Promise<string
   }
 }
 
-const RECHECK_MS = 5 * 60 * 1000;
+const RECHECK_MS = 60 * 1000;
+const CHECK_TIMEOUT_MS = 5000;
+
+/** `work`, or a failure after CHECK_TIMEOUT_MS: a busy database refuses, it does not queue. */
+async function soon<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("the database did not answer in time")), ms);
+  });
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** The request as the app may see it: review credentials only, their mark removed. */
 export async function unmarked(request: Request): Promise<Request> {
@@ -143,7 +157,11 @@ export async function marked(path: string, response: Response): Promise<Response
 
 const refuse = (status: number, error: string) => Response.json({ success: false, error }, { status });
 
-export function reviewHandler(app: App, check: (connectionString: string) => Promise<string[]> = checkReviewLogin) {
+export function reviewHandler(
+  app: App,
+  check: (connectionString: string) => Promise<string[]> = checkReviewLogin,
+  timeoutMs = CHECK_TIMEOUT_MS,
+) {
   let checkedAt = 0;
   return async (request: Request, env: Bindings, ctx: unknown): Promise<Response> => {
     try {
@@ -154,7 +172,7 @@ export function reviewHandler(app: App, check: (connectionString: string) => Pro
       const url = env.HYPERDRIVE?.connectionString;
       if (!url || !env.SESSION_CACHE) return refuse(503, "The review copy is not set up.");
       if (Date.now() - checkedAt > RECHECK_MS) {
-        const problems = await check(url);
+        const problems = await soon(check(url), timeoutMs);
         if (problems.length) {
           console.error("[review] refusing to serve, the database login is not restricted:", problems.join("; "));
           return refuse(503, "The review copy is not set up.");

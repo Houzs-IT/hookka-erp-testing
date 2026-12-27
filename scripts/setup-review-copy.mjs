@@ -18,7 +18,7 @@
 // Neither is ever printed.
 // ---------------------------------------------------------------------------
 import postgres from "postgres";
-import { buildReviewCopy, planReviewCopy, REVIEWER_EMAIL, REVIEWER_EMP_NO } from "./lib/review-copy.mjs";
+import { adminTarget, buildReviewCopy, planReviewCopy, REVIEWER_EMAIL, REVIEWER_EMP_NO } from "./lib/review-copy.mjs";
 
 const args = process.argv.slice(2);
 const apply = args.includes("--apply");
@@ -32,10 +32,15 @@ if (apply && !confirmed) {
   console.error("--apply needs --confirm BUILD-REVIEW-COPY");
   process.exit(1);
 }
-const host = new URL(url).hostname;
-const local = host === "localhost" || host === "127.0.0.1";
-const sql = postgres(url, { max: 1, prepare: false, ssl: local ? false : "verify-full", onnotice() {} });
-console.log(`database host: ${host}`);
+let target;
+try {
+  target = adminTarget(url);
+} catch (err) {
+  console.error(err.message);
+  process.exit(1);
+}
+const sql = postgres(url, { max: 1, prepare: false, ssl: target.local ? false : "verify-full", onnotice() {} });
+console.log(`database host: ${target.host}`);
 try {
   if (!apply) {
     console.log("PLAN ONLY, nothing is changed:");

@@ -17,7 +17,7 @@ Apple and Google reviewers sign in on the live address. They get the same app ov
 | `/worker` sign-in, PIN reset | the employee number is `REVIEW<digits>` |
 | Invite link, password reset | the token starts `rv_` |
 | Anything signed in | the session or worker token starts `rv_` |
-| No sign-in at all | the cookie set at review sign-in is present |
+| No sign-in at all | the cookie set at review sign-in is present, except on `/api/auth/*` and `/api/worker-auth/*` |
 
 A review credential exists only in `review` and a real one only in `public`, so changing the mark gets a 401 either way. If the copy cannot answer, the request is refused (503); the real database is never tried.
 
@@ -29,7 +29,7 @@ A review credential exists only in `review` and a real one only in `public`, so 
 
 ## Limits worth knowing
 
-- Both sides share one database server. `hookka_review` is capped at 30 connections and 30 seconds per statement.
+- Both sides share one database server. `hookka_review` is capped at 10 connections, 15 seconds per statement and 3 seconds waiting on a lock. The review Worker proves its login again at most a minute after the last time, and gives that 5 seconds.
 - A database login can always read Postgres's own catalogs (names of tables and columns, approximate row counts), never their rows. The app gives the reviewer no way to run a query of their own.
 - Anyone on the internet who sends a marked token or cookie reaches the copy. All there is to see is invented.
 - Trigram search indexes are not copied.
@@ -39,12 +39,12 @@ A review credential exists only in `review` and a real one only in `public`, so 
 Steps marked **owner** need someone with the database, Cloudflare and GitHub accounts.
 
 1. **Owner.** Merge the pull request. Nothing changes: nothing is bound or deployed.
-2. **Owner.** Plan, from a clone of `main` after `npm ci`. It reads the catalog only:
+2. **Owner.** Plan, from a clone of `main` after `npm ci`. It reads the catalog only. Write `@ # / ?` in the password as `%40 %23 %2F %3F`:
    `REVIEW_ADMIN_DATABASE_URL=<admin connection, direct or session pooler> node --import tsx/esm scripts/setup-review-copy.mjs`
 3. **Owner.** Build, adding `REVIEW_DB_PASSWORD=<new random, 24+ characters>`:
    `... node --import tsx/esm scripts/setup-review-copy.mjs --apply --confirm BUILD-REVIEW-COPY`
    It writes only the role and the schema, in one transaction. Keep the printed invite link and phone digits. The invite lasts 3 days; `--apply ... --reset-reviewer` makes a new one.
-4. **Owner.** In Cloudflare, create a Hyperdrive config like the live one but logging in as `hookka_review` (through the Supabase pooler the user is `hookka_review.<project ref>`), **caching off**, origin connection limit 10. Create a new KV namespace.
+4. **Owner.** In Cloudflare, create a Hyperdrive config like the live one but logging in as `hookka_review` (through the Supabase pooler the user is `hookka_review.<project ref>`), **caching off**, origin connection limit 5. Create a new KV namespace.
 5. Put the two ids in `review-worker/wrangler.toml` (pull request, merge).
 6. **Owner.** Set the GitHub repository variable `REVIEW_WORKER_DEPLOY` to `true` and re-run the deploy of `main`. Check the Worker `hookka-erp-review` exists and has no route and no `workers.dev` address.
 7. Uncomment `[[services]]` (`REVIEW_APP`) in the root `wrangler.toml` (pull request, merge). This is the switch. It must come after step 6: binding a Worker that does not exist fails the deploy.

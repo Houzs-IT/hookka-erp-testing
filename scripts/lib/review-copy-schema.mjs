@@ -147,26 +147,48 @@ export async function writeStructure(tx, s) {
   return { skippedIndexes };
 }
 
-/** Nothing in the copy may point back at public. Run with search_path = review. */
-export async function assertNoPublicReference(tx) {
-  const hits = await tx.unsafe(`
-    SELECT what, name FROM (
-      SELECT 'column default' AS what, c.relname || '.' || a.attname AS name, pg_get_expr(d.adbin, d.adrelid) AS def
-        FROM pg_attrdef d JOIN pg_class c ON c.oid = d.adrelid JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = d.adnum
-       WHERE c.relnamespace = '${SCHEMA}'::regnamespace
-      UNION ALL SELECT 'column type', c.relname || '.' || a.attname, format_type(a.atttypid, a.atttypmod)
-        FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_type t ON t.oid = a.atttypid
-       WHERE c.relnamespace = '${SCHEMA}'::regnamespace AND a.attnum > 0 AND NOT a.attisdropped
-         AND t.typtype IN ('e', 'd', 'c')
-      UNION ALL SELECT 'constraint', conname::text, pg_get_constraintdef(oid) FROM pg_constraint WHERE connamespace = '${SCHEMA}'::regnamespace
-      UNION ALL SELECT 'view', relname::text, pg_get_viewdef(oid) FROM pg_class
-       WHERE relnamespace = '${SCHEMA}'::regnamespace AND relkind IN ('v', 'm')
-      UNION ALL SELECT 'function', proname::text, pg_get_functiondef(oid) FROM pg_proc
-       WHERE pronamespace = '${SCHEMA}'::regnamespace AND prokind IN ('f', 'p')
-      UNION ALL SELECT 'trigger', tgname::text, pg_get_triggerdef(g.oid) FROM pg_trigger g JOIN pg_class c ON c.oid = g.tgrelid
-       WHERE c.relnamespace = '${SCHEMA}'::regnamespace AND NOT tgisinternal
-    ) x WHERE def ~ '\\mpublic\\.'`);
-  if (hits.length) throw new Error(`the copy still points at public: ${hits.map((h) => `${h.what} ${h.name}`).join(", ")}`);
+const SYSTEM = `('${SCHEMA}', 'pg_catalog', 'information_schema')`;
+
+/**
+ * Nothing in the copy may reach another schema. Which schemas exist and what
+ * depends on what are asked of the database, so a schema added later counts.
+ */
+export async function assertStaysInside(tx) {
+  // Views, defaults, constraints, indexes, triggers and column types: the
+  // database records what each of them uses.
+  const used = await tx.unsafe(`
+    WITH mine (classid, objid, what) AS (
+      SELECT 'pg_rewrite'::regclass, r.oid, 'view ' || c.relname FROM pg_rewrite r JOIN pg_class c ON c.oid = r.ev_class WHERE c.relnamespace = '${SCHEMA}'::regnamespace
+      UNION ALL SELECT 'pg_attrdef'::regclass, d.oid, 'default on ' || c.relname FROM pg_attrdef d JOIN pg_class c ON c.oid = d.adrelid WHERE c.relnamespace = '${SCHEMA}'::regnamespace
+      UNION ALL SELECT 'pg_constraint'::regclass, oid, 'constraint ' || conname FROM pg_constraint WHERE connamespace = '${SCHEMA}'::regnamespace
+      UNION ALL SELECT 'pg_class'::regclass, oid, 'relation ' || relname FROM pg_class WHERE relnamespace = '${SCHEMA}'::regnamespace
+      UNION ALL SELECT 'pg_proc'::regclass, oid, 'function ' || proname FROM pg_proc WHERE pronamespace = '${SCHEMA}'::regnamespace
+      UNION ALL SELECT 'pg_trigger'::regclass, g.oid, 'trigger ' || g.tgname FROM pg_trigger g JOIN pg_class c ON c.oid = g.tgrelid WHERE c.relnamespace = '${SCHEMA}'::regnamespace AND NOT g.tgisinternal
+    ), theirs (classid, objid, ns) AS (
+      SELECT 'pg_class'::regclass, oid, relnamespace FROM pg_class
+      UNION ALL SELECT 'pg_proc'::regclass, oid, pronamespace FROM pg_proc
+      UNION ALL SELECT 'pg_type'::regclass, oid, typnamespace FROM pg_type
+    )
+    SELECT DISTINCT m.what, n.nspname AS schema
+      FROM mine m
+      JOIN pg_depend d ON d.classid = m.classid AND d.objid = m.objid
+      JOIN theirs t ON t.classid = d.refclassid AND t.objid = d.refobjid
+      JOIN pg_namespace n ON n.oid = t.ns
+     WHERE n.nspname NOT IN ${SYSTEM} AND n.nspname !~ '^pg_(toast|temp)'
+       AND NOT EXISTS (SELECT 1 FROM pg_depend e WHERE e.classid = t.classid AND e.objid = t.objid AND e.deptype = 'e')`);
+  // A function body is only text to the database, so it is read for the name of
+  // every schema that holds something of its own.
+  const named = await tx.unsafe(`
+    SELECT DISTINCT 'function ' || p.proname AS what, n.nspname AS schema
+      FROM pg_proc p
+      JOIN pg_namespace n ON n.nspname NOT IN ${SYSTEM} AND n.nspname !~ '^pg_(toast|temp)'
+       AND (EXISTS (SELECT 1 FROM pg_class c WHERE c.relnamespace = n.oid AND NOT ${ownedByExtension("pg_class", "c.oid")})
+            OR EXISTS (SELECT 1 FROM pg_proc f WHERE f.pronamespace = n.oid AND NOT ${ownedByExtension("pg_proc", "f.oid")}))
+     WHERE p.pronamespace = '${SCHEMA}'::regnamespace AND p.prokind IN ('f', 'p')
+       AND (p.prosrc ~* ('(\\m|")' || n.nspname || '"?\\s*\\.')
+            OR array_to_string(p.proconfig, ',') ~* ('search_path=.*\\m' || n.nspname || '\\M'))`);
+  const hits = [...used, ...named];
+  if (hits.length) throw new Error(`the copy still reaches outside: ${hits.map((h) => `${h.what} uses ${h.schema}`).join(", ")}`);
 }
 
 /** Tables and columns of public that the copy lacks or types differently. */

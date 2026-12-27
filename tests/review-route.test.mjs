@@ -44,6 +44,12 @@ const OURS = [
   req("/api/customers", { headers: { authorization: "Bearer abc" } }),
   req("/api/worker/today", { headers: { "x-worker-token": "abc", cookie: "hk_review=1" } }),
   req("/api/health"),
+  // A reviewer's cookies left in a browser do not take a real person's sign-in.
+  req("/api/auth/oauth/google/start", cookie("hk_review=1")),
+  req("/api/auth/oauth/google/callback?code=c", cookie("hk_review=1")),
+  post("/api/auth/totp/login-verify", { pendingToken: "real-pending", code: "1" }, { cookie: "hookka_session=rv_abc; hk_review=1" }),
+  post("/api/auth/reset-password", { token: "real-reset", password: "p" }, { cookie: "hookka_session=rv_abc; hk_review=1", "x-worker-token": "rv_abc" }),
+  post("/api/auth/forgot-password", { email: "boss@company.example" }, { cookie: "hk_review=1" }),
 ];
 
 test("what goes to the review copy and what stays", async () => {
@@ -164,7 +170,7 @@ test("nothing is bound or deployed by merging this", () => {
 test("catalog lookups ask about the schema the query will run in", async () => {
   const { readdirSync } = await import("node:fs");
   // These report on the whole database on purpose and are not reached by the copy.
-  const WHOLE_DATABASE = ["daily-backup", "assistant-tools"];
+  const WHOLE_DATABASE = ["daily-backup", "assistant-tools", "review-db"];
   const bad = [];
   for (const file of readdirSync("src/api", { recursive: true })) {
     if (!file.endsWith(".ts") || WHOLE_DATABASE.some((n) => file.includes(n))) continue;
@@ -173,4 +179,28 @@ test("catalog lookups ask about the schema the query will run in", async () => {
     if (/FROM pg_constraint WHERE conname/.test(text) && !/conrelid = '/.test(text)) bad.push(`${file}: constraint of any schema`);
   }
   assert.deepEqual(bad, []);
+});
+
+test("a database that does not answer refuses the reviewer quickly", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const never = review.reviewHandler({ fetch: async () => new Response("{}") }, () => new Promise(() => {}), 50);
+  const res = await never(req("/api/customers"), { HYPERDRIVE: { connectionString: "x" }, SESSION_CACHE: {} }, {});
+  assert.equal(res.status, 503);
+});
+
+test("the setup script repeats no part of a password, whatever is in it", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const parts = ["Zq7first", "Kx9second"];
+  for (const password of [parts.join("@"), parts.join("#"), parts.join("/"), parts.join("?"), parts.join(" "), parts.join(":@")]) {
+    for (const host of ["db.invalid", "db.invalid:5432"]) {
+      const run = spawnSync(process.execPath, ["--import", "tsx/esm", "scripts/setup-review-copy.mjs"], {
+        encoding: "utf8",
+        env: { ...process.env, REVIEW_ADMIN_DATABASE_URL: `postgres://admin:${password}@${host}/postgres` },
+      });
+      const said = run.stdout + run.stderr;
+      assert.notEqual(run.status, 0);
+      for (const part of parts) assert.ok(!said.includes(part) && !said.includes(part.toLowerCase()), `${password} ${host}: ${said}`);
+      assert.match(said, /not a usable postgres/);
+    }
+  }
 });

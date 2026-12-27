@@ -8,13 +8,36 @@
 import { createHash, createHmac, pbkdf2Sync, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { REVIEW_ROLE, REVIEW_SCHEMA, reviewLoginProblems } from "../../src/api/lib/review-db.ts";
 import { REVIEW_EMAIL_DOMAIN, REVIEW_PREFIX } from "../../src/api/lib/review-route.ts";
-import { assertNoPublicReference, readStructure, structureDifferences, writeStructure } from "./review-copy-schema.mjs";
+import { assertStaysInside, readStructure, structureDifferences, writeStructure } from "./review-copy-schema.mjs";
 import { seedReviewData } from "./review-copy-seed.mjs";
 
 export const MARK = "hookka store-review copy";
 export const REVIEWER_EMAIL = `reviewer${REVIEW_EMAIL_DOMAIN}`;
 export const REVIEWER_EMP_NO = "REVIEW01";
 const INVITE_DAYS = 3;
+export const REVIEW_CONNECTIONS = 10;
+
+/**
+ * The admin address, checked before anything can quote it. An unescaped "@",
+ * "/", "?" or "#" in a password moves part of it into the host name or into an
+ * error that prints the whole address, so such an address is turned away with a
+ * message that repeats none of it.
+ */
+export function adminTarget(url) {
+  const shape = /^postgres(ql)?:\/\/[^\s:@/?#]+(:[^\s@/?#]*)?@[^\s@/?#]+(\/[^\s@?#]*)?(\?[^\s@#]*)?$/;
+  let host = null;
+  if (shape.test(url)) {
+    try {
+      host = new URL(url).hostname;
+    } catch {
+      host = null;
+    }
+  }
+  if (!host) {
+    throw new Error('REVIEW_ADMIN_DATABASE_URL is not a usable postgres:// address. In the password write "@" as %40, "#" as %23, "/" as %2F and "?" as %3F.');
+  }
+  return { host, local: host === "localhost" || host === "127.0.0.1" };
+}
 
 /** The verifier Postgres stores, so the password itself is never sent or logged. */
 export function scramVerifier(password, salt = randomBytes(16), rounds = 4096) {
@@ -53,19 +76,23 @@ export async function planReviewCopy(sql) {
 async function ensureRole(tx, password) {
   const { roleExists } = await inspect(tx);
   if (!roleExists) {
-    await tx.unsafe(`CREATE ROLE ${REVIEW_ROLE} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT CONNECTION LIMIT 30`);
+    await tx.unsafe(`CREATE ROLE ${REVIEW_ROLE} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT`);
   }
   if (password) {
     if (password.length < 24) throw new Error("the review database password must be at least 24 characters");
     await tx.unsafe(`ALTER ROLE ${REVIEW_ROLE} PASSWORD '${scramVerifier(password)}'`);
   }
+  // Few connections and short waits: whoever is knocking on the review copy,
+  // the database stays free for staff.
+  await tx.unsafe(`ALTER ROLE ${REVIEW_ROLE} CONNECTION LIMIT ${REVIEW_CONNECTIONS}`);
   // The admin login makes objects as this role, and keeps reading them: the
   // nightly pg_dump of the whole database runs as that login.
   const [{ member }] = await tx`SELECT pg_has_role(current_user, ${REVIEW_ROLE}, 'USAGE') AS member`;
   if (!member) await tx.unsafe(`GRANT ${REVIEW_ROLE} TO CURRENT_USER`);
   await tx.unsafe(`ALTER ROLE ${REVIEW_ROLE} SET search_path = ${REVIEW_SCHEMA}`);
-  await tx.unsafe(`ALTER ROLE ${REVIEW_ROLE} SET statement_timeout = '30s'`);
-  await tx.unsafe(`ALTER ROLE ${REVIEW_ROLE} SET idle_in_transaction_session_timeout = '30s'`);
+  await tx.unsafe(`ALTER ROLE ${REVIEW_ROLE} SET statement_timeout = '15s'`);
+  await tx.unsafe(`ALTER ROLE ${REVIEW_ROLE} SET lock_timeout = '3s'`);
+  await tx.unsafe(`ALTER ROLE ${REVIEW_ROLE} SET idle_in_transaction_session_timeout = '10s'`);
   return !roleExists;
 }
 
@@ -100,7 +127,7 @@ export async function buildReviewCopy(sql, { password = null, resetReviewer = fa
     await tx.unsafe(`SET LOCAL search_path = ${REVIEW_SCHEMA}, public`);
     const { skippedIndexes } = await writeStructure(tx, structure);
     await tx.unsafe(`SET LOCAL search_path = ${REVIEW_SCHEMA}`);
-    await assertNoPublicReference(tx);
+    await assertStaysInside(tx);
     const differences = await structureDifferences(tx);
     if (differences.length) {
       throw new Error(`the copy differs from public: ${differences.slice(0, 10).map((d) => `${d.t}.${d.c}`).join(", ")}`);

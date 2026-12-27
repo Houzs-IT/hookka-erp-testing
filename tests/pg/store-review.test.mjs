@@ -342,6 +342,43 @@ test("a rebuild follows a new column and keeps the reviewer's password and PIN",
   assert.equal(worker.status, 200, worker.text);
 });
 
+test("the copy refuses to serve beside a view somebody else put in it", async () => {
+  await rows("CREATE VIEW review.peek AS SELECT name FROM public.customers");
+  try {
+    const r = await call("GET", "/api/customers", { jar: new Map(office), env: { ...liveEnv, REVIEW_APP: { fetch: (q) => reviewHandler(app)(q, reviewEnvVars, {}) } } });
+    assert.equal(r.status, 503, r.text);
+  } finally {
+    await rows("DROP VIEW review.peek");
+  }
+});
+
+test("a view or function that reaches another schema stops the build, whatever the schema is called", async () => {
+  await rows(`CREATE SCHEMA ledger_side; CREATE TABLE ledger_side.figures (n int); GRANT USAGE ON SCHEMA ledger_side TO PUBLIC; GRANT SELECT ON ledger_side.figures TO PUBLIC`);
+  const customers = await count("review.customers");
+  for (const [make, drop] of [
+    ["CREATE VIEW public.reaches AS SELECT n FROM ledger_side.figures", "DROP VIEW public.reaches"],
+    ["CREATE FUNCTION public.reaches() RETURNS int LANGUAGE plpgsql AS 'BEGIN RETURN (SELECT count(*) FROM ledger_side.figures); END'", "DROP FUNCTION public.reaches()"],
+    ["CREATE FUNCTION public.reaches() RETURNS int LANGUAGE sql SET search_path = ledger_side AS 'SELECT 1'", "DROP FUNCTION public.reaches()"],
+  ]) {
+    await rows(make);
+    await rows(`ALTER ${make.includes("VIEW") ? "VIEW public.reaches" : "FUNCTION public.reaches()"} OWNER TO ${ADMIN_ROLE}`);
+    try {
+      await assert.rejects(buildReviewCopy(admin, {}), /reaches outside: .*ledger_side/, make);
+      assert.equal(await count("review.customers"), customers, "the copy that was there is untouched");
+    } finally {
+      await rows(drop);
+    }
+  }
+  await rows("DROP SCHEMA ledger_side CASCADE");
+});
+
+test("the review login is held to a few connections and short waits", async () => {
+  const [role] = await rows("SELECT rolconnlimit AS n, rolconfig::text AS config FROM pg_roles WHERE rolname = 'hookka_review'");
+  assert.equal(role.n, 10);
+  assert.match(role.config, /statement_timeout=15s/);
+  assert.match(role.config, /lock_timeout=3s/);
+});
+
 test("a schema of that name made by someone else is left alone", async () => {
   await rows("COMMENT ON SCHEMA review IS 'something else'");
   try {

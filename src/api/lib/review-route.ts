@@ -17,7 +17,9 @@
 //   a one-time link   the token in it, marked "rv_" by the review side
 //   afterwards        the session or worker token, marked the same way
 //   no sign-in at all the cookie the review side set at sign-in (QR pages,
-//                     picture links)
+//                     picture links). Never for a sign-in address: a cookie
+//                     left behind must not take somebody's Google sign-in or
+//                     password reset to the copy.
 // None of it can move a request INTO the real data: a marked token exists only
 // in the review schema, and a real one only in the real one.
 // ---------------------------------------------------------------------------
@@ -95,6 +97,7 @@ export async function isReviewRequest(request: Request): Promise<boolean> {
   if (session) return isMarked(session);
   const bearer = /^Bearer\s+(.+)$/i.exec(request.headers.get("authorization") ?? "")?.[1]?.trim();
   if (bearer) return isMarked(bearer);
+  if (path.startsWith("/api/auth/") || path.startsWith("/api/worker-auth/")) return false;
   return cookieValue(cookies, REVIEW_MARKER) === "1";
 }
 

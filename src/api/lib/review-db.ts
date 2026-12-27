@@ -37,7 +37,7 @@ export async function reviewLoginProblems(query: Query): Promise<string[]> {
     "it can read or write",
     `SELECT n.nspname || '.' || c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE ${OUTSIDE} AND c.relkind IN ('r', 'p', 'v', 'm', 'f') AND ${NOT_EXTENSION("pg_class", "c.oid")}
-        AND has_schema_privilege(n.oid, 'USAGE')
+        AND (n.nspname = 'public' OR has_schema_privilege(n.oid, 'USAGE'))
         AND (has_table_privilege(c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE') OR has_any_column_privilege(c.oid, 'SELECT, INSERT, UPDATE'))
       ORDER BY 1 LIMIT 10`,
   );
@@ -58,6 +58,17 @@ export async function reviewLoginProblems(query: Query): Promise<string[]> {
   await found(
     "it can create things in schema",
     `SELECT n.nspname AS name FROM pg_namespace n WHERE ${OUTSIDE} AND has_schema_privilege(n.oid, 'CREATE') ORDER BY 1 LIMIT 10`,
+  );
+  // A view or a definer function runs with its owner's rights: one somebody
+  // else put in the review schema could read what this login cannot.
+  await found(
+    "another role owns",
+    `SELECT n.nspname || '.' || c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = '${REVIEW_SCHEMA}' AND c.relkind IN ('r', 'p', 'v', 'm', 'f') AND pg_get_userbyid(c.relowner) <> current_user
+     UNION ALL
+     SELECT n.nspname || '.' || p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname = '${REVIEW_SCHEMA}' AND p.prosecdef AND pg_get_userbyid(p.proowner) <> current_user
+      ORDER BY 1 LIMIT 10`,
   );
   return problems;
 }
