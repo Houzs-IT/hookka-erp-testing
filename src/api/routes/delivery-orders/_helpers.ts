@@ -1886,9 +1886,13 @@ export async function computeDoInvoiceLines(
   // unsafe the moment partial billing is in play: firing one on a SECOND
   // invoice would bill the whole sales order again on top of what the first
   // invoice already charged. Restrict them to what they were always for — the
-  // FIRST, whole-document bill of a delivery nothing has drawn on yet.
+  // FIRST, whole-document bill of a delivery nothing has drawn on yet. And of
+  // one nothing came back from: the order's own lines include what was returned,
+  // so a free item that stayed would cost the price of the returned goods.
   const freshWholeDo =
-    !select && doItems.every((di) => (Number(di.invoicedQty ?? di.invoiced_qty ?? 0) || 0) === 0);
+    !select &&
+    returned.length === 0 &&
+    doItems.every((di) => (Number(di.invoicedQty ?? di.invoiced_qty ?? 0) || 0) === 0);
 
   // Fallback 1: nothing priced at all → bill the linked SO lines directly.
   if (computedTotal === 0 && freshWholeDo) {

@@ -268,6 +268,18 @@ test("goods that stayed but have no price of their own still use the order's fig
   nothingBilled(back);
 });
 
+test("what was charged for came back and only a free item stayed: nothing is charged", needsSqlite, async () => {
+  const a = world((rows) => {
+    const free = rows.sales_order_items.find((l) => l.productCode === "BED2");
+    free.unitPriceSen = 0;
+    free.lineTotalSen = 0;
+  });
+  await scan(a, ["po1"]);
+  assert.deepEqual(billed(a), ["i2 BED2 1 x 0 = 0"]);
+  assert.deepEqual(invoices(a), ["SENT 0"]);
+  assert.equal(a.one("SELECT outstandingSen AS n FROM customers").n, 0);
+});
+
 // ── The rule and the reports ────────────────────────────────────────────────
 
 test("everythingCameBack", () => {
