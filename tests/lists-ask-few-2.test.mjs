@@ -90,6 +90,8 @@ test("each screen asks for the shorter list, and a closed window asks for nothin
   const payments = src("src/pages/invoices/payments.tsx");
   assert.doesNotMatch(payments, />\("\/api\/invoices"\)/);
   assert.match(payments, /selectedCustomerId \? `\/api\/invoices\?customerId=\$\{encodeURIComponent\(selectedCustomerId\)\}` : null/);
+  // A failed read must not read as "this customer owes nothing".
+  assert.match(payments, /invoicesFailure \? "Couldn't load this customer's invoices\./);
   for (const p of ["src/pages/invoices/credit-notes.tsx", "src/pages/invoices/debit-notes.tsx"]) {
     assert.match(src(p), /showCreateModal \? "\/api\/invoices\?fields=note-pick" : null/, p);
   }

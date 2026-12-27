@@ -59,7 +59,7 @@ export function CustomerReceiptForm({ editing, onSaved, onCancelEdit, copyFrom =
   const { data: custResp } = useCachedJson<{ success?: boolean; data?: { id: string; name: string }[] }>("/api/customers");
   // The customer picked on the form; only that customer's invoices are read.
   const [selectedCustomerId, setSelectedCustomerId] = useState(editing?.customerId ?? copyFrom?.customerId ?? receiveFor?.customerId ?? "");
-  const { data: invResp, loading: invoicesLoading, refresh: refreshInvoices } = useCachedJson<{ success?: boolean; data?: Invoice[] }>(
+  const { data: invResp, loading: invoicesLoading, failure: invoicesFailure, refresh: refreshInvoices } = useCachedJson<{ success?: boolean; data?: Invoice[] }>(
     selectedCustomerId ? `/api/invoices?customerId=${encodeURIComponent(selectedCustomerId)}` : null,
   );
   const customers: CustomerOption[] = useMemo(() => {
@@ -406,7 +406,7 @@ export function CustomerReceiptForm({ editing, onSaved, onCancelEdit, copyFrom =
               Allocate to Invoices
             </label>
             {customerInvoices.length === 0 ? (
-              <p className="text-sm text-gray-400 italic">{invoicesLoading ? "Loading…" : "No outstanding invoices for this customer"}</p>
+              <p className="text-sm text-gray-400 italic">{invoicesLoading ? "Loading…" : invoicesFailure ? "Couldn't load this customer's invoices. Clear the customer and pick it again." : "No outstanding invoices for this customer"}</p>
             ) : (
               <div className="border rounded-md overflow-hidden overflow-x-auto">
                 <table className="w-full text-sm">
