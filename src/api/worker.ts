@@ -399,9 +399,15 @@ app.use("/api/*", async (c, next) => {
 // ---------------------------------------------------------------------------
 
 // Health check — used by Pages build step and uptime monitors.
-app.get("/api/health", (c) =>
-  c.json({
+// Test site only: which server instance answered, and how old it is.
+const instance = { id: "", born: 0, asked: 0 };
+app.get("/api/health", (c) => {
+  instance.id ||= crypto.randomUUID().slice(0, 8);
+  instance.born ||= Date.now();
+  instance.asked++;
+  return c.json({
     ok: true,
+    instance: { ...instance, age: Date.now() - instance.born },
     runtime: "cloudflare-workers",
     env: c.env.ENVIRONMENT,
     isPreview: isPreviewHostname(c.req.url),
@@ -409,8 +415,8 @@ app.get("/api/health", (c) =>
     // The commit this deploy was built from (deploy.yml stamps it).
     commit: BUILD_COMMIT,
     ts: Date.now(),
-  }),
-);
+  });
+});
 
 // Heartbeat — used to monitor the Hyperdrive → Supabase path stays healthy.
 // Reveals only Postgres `NOW()` and a table count — no business data.  Kept
