@@ -12,6 +12,8 @@
 // ---------------------------------------------------------------------------
 import type { Context } from "hono";
 import type { Env } from "../worker";
+import { copyOrAsk } from "./behind-reply";
+import { UNCACHED } from "./db-reads";
 import { memoizeSelfApply } from "./self-apply";
 
 type PermSet = Set<string>;
@@ -60,7 +62,7 @@ export async function loadUserOverride(db: D1Database, userId: string): Promise<
   let row: { permissions?: string | null } | null;
   try {
     row = await db
-      .prepare("SELECT permissions FROM user_permissions WHERE user_id = ?")
+      .prepare(`SELECT permissions FROM user_permissions WHERE user_id = ? AND ${UNCACHED}`)
       .bind(userId)
       .first<{ permissions: string | null }>();
   } catch (err) {
@@ -80,24 +82,26 @@ export async function getUserOverride(c: Context<Env>, userId: string): Promise<
   if (hit && hit.expMs > now) return hit.set ? new Set(hit.set) : null;
 
   const kv = c.env?.SESSION_CACHE;
-  if (kv) {
-    const cached = await kv.get(cacheKey(userId), { type: "json" });
-    if (cached && typeof cached === "object" && "p" in (cached as object)) {
-      const p = (cached as { p: string[] | null }).p;
-      const set = p ? new Set(p) : null;
-      _memo.set(userId, { set, expMs: now + MEMO_TTL_MS });
-      return set ? new Set(set) : null;
-    }
-  }
-
-  const set = await loadUserOverride(c.var.DB, userId);
-  if (kv) {
-    c.executionCtx.waitUntil(
-      kv.put(cacheKey(userId), JSON.stringify({ p: set ? [...set] : null }), {
-        expirationTtl: CACHE_TTL_S,
-      }),
-    );
-  }
+  const key = cacheKey(userId);
+  const ask = async (): Promise<{ p: string[] | null }> => {
+    const own = await loadUserOverride(c.var.DB, userId);
+    return { p: own && [...own] };
+  };
+  const { p } = kv
+    ? await copyOrAsk(
+        c,
+        async () => {
+          const copy = await kv.get<{ p: string[] | null }>(key, { type: "json" });
+          return copy && typeof copy === "object" && "p" in copy ? copy : null;
+        },
+        ask,
+        {
+          put: (value) => kv.put(key, JSON.stringify(value), { expirationTtl: CACHE_TTL_S }),
+          drop: () => kv.delete(key),
+        },
+      )
+    : await ask();
+  const set = p && new Set(p);
   _memo.set(userId, { set: set ? new Set(set) : null, expMs: now + MEMO_TTL_MS });
   return set;
 }

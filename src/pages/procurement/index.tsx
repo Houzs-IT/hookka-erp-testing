@@ -211,10 +211,10 @@ function POFormDialog({
     // qtyOverride lets external triggers (e.g. shortage chip on Fabric
     // Module) seed the line with a specific quantity instead of the
     // binding's MOQ default. Falls back to MOQ when no override.
-    const defaultQty = mainBinding?.moq ?? 1;
+    const defaultQty = mainBinding?.moq || 1; // 0 = no minimum given
     const seedQty =
       qtyOverride != null && Number.isFinite(qtyOverride) && qtyOverride > 0
-        ? Math.max(qtyOverride, mainBinding?.moq ?? 1)
+        ? Math.max(qtyOverride, mainBinding?.moq || 1)
         : defaultQty;
 
     // No binding for this RM → leave supplierId empty. The line will render
@@ -319,7 +319,7 @@ function POFormDialog({
       // Keep the operator-entered quantity. If qty was 0 (default), seed
       // from the new binding's MOQ so the line is still actionable.
       quantity:
-        current.quantity > 0 ? current.quantity : mainBinding?.moq ?? 1,
+        current.quantity > 0 ? current.quantity : mainBinding?.moq || 1,
       unitPriceSen: mainBinding?.unitPrice ?? 0,
       unit: rm.baseUOM,
       leadTimeDays: mainBinding?.leadTimeDays ?? 0,
@@ -891,7 +891,7 @@ export default function ProcurementPage() {
   const { data: poStatsResp } = useCachedJson<{ success?: boolean; data?: PurchaseOrder[]; total?: number }>(
     "/api/purchase-orders/stats",
   );
-  const { data: invResp, loading: invLoading, refresh: refreshInventory } = useCachedJson<{ success?: boolean; data?: { rawMaterials?: RawMaterial[] } }>("/api/inventory");
+  const { data: invResp, loading: invLoading, refresh: refreshInventory } = useCachedJson<{ success?: boolean; data?: { rawMaterials?: RawMaterial[] } }>("/api/inventory?buckets=rawMaterials");
   const { data: bindingsResp, loading: bindingsLoading, refresh: refreshBindings } = useCachedJson<{ success?: boolean; data?: SupplierMaterialBinding[] } | SupplierMaterialBinding[]>("/api/supplier-materials");
   // 2.6 — forward-looking shortage forecast based on open SOs + BOM walk.
   // Lazy-fetched on first render; the card stays hidden if no shortages.
@@ -1541,7 +1541,7 @@ export default function ProcurementPage() {
         (b) => b.materialCode === rm.itemCode,
       );
       const main = cheapestBinding(bindings, todayYmdMY());
-      const moq = main?.moq ?? 1;
+      const moq = main?.moq || 1;
       const refill = Math.max((rm.maxStock ?? 0) - (rm.balanceQty ?? 0), moq);
       const sid = main?.supplierId ?? "";
       return {

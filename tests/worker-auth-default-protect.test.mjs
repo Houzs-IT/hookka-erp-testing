@@ -240,6 +240,8 @@ test('worker-auth sub-app: /reset-pin still works without auth', async () => {
     .prepare('INSERT INTO worker_pins (workerId, pin, updatedAt) VALUES (?, ?, ?)')
     .bind(WORKER.id, 'sha-of-something', '2026-01-01T00:00:00.000Z')
     .run();
+  // Only an old PIN that must be replaced is reset this way.
+  (await db.prepare('SELECT * FROM worker_pins WHERE workerId = ?').bind(WORKER.id).first()).mustReset = true;
 
   const mod = await import(
     pathToFileURL(

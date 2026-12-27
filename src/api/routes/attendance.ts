@@ -44,7 +44,9 @@ import { AUTO_DOCK_SOURCE, ensureDeductionSourceColumn, maybeApplyAutoPunchDock 
 import { isPayrollLocked, PAYROLL_LOCKED_ERROR } from "../lib/remove-worker-day";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
 import { bumpWorkers } from "../lib/worker-pack-version";
-import { attendanceRow, attendanceRows } from "../lib/attendance-read";
+import { attendanceRow, attendanceRows, ensureAttendanceGeo } from "../lib/attendance-read";
+import { loadScannedWithoutPunch } from "../lib/scanned-without-punch";
+import { todayYmdMY } from "../../lib/utils";
 
 const app = new Hono<Env>();
 
@@ -255,6 +257,21 @@ app.get("/", async (c) => {
 });
 
 // ---------------------------------------------------------------------------
+// GET /api/attendance/scanned-without-punch?date=YYYY-MM-DD (default today in
+// Malaysia) → who scanned job cards that day but did not clock in.
+// ---------------------------------------------------------------------------
+app.get("/scanned-without-punch", async (c) => {
+  const denied = await requirePermission(c, "attendance", "read");
+  if (denied) return denied;
+  const date = c.req.query("date") || todayYmdMY();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(`${date}T00:00:00Z`))) {
+    return c.json({ success: false, error: "date must be YYYY-MM-DD." }, 400);
+  }
+  const data = await loadScannedWithoutPunch(c.var.DB, getOrgId(c), date);
+  return c.json({ success: true, date, data, total: data.length });
+});
+
+// ---------------------------------------------------------------------------
 // DELETE /api/attendance/:id — remove one attendance record (admin cleanup,
 // e.g. test-account punches before go-live). Org-scoped; RBAC-gated.
 // ---------------------------------------------------------------------------
@@ -285,9 +302,12 @@ async function applyPunchTimes(
   }
   // Same rule as a punch-out: the measured columns are cleared, never computed.
   const clearMetrics = (await metricsNullable(c.var.DB)) ? "productionTimeMinutes = NULL, efficiencyPct = NULL," : "";
+  // Everything is worked out again below, so what a punch from the phone has left
+  // open on this day (lib/after-punch.ts) must not be worked out beside it.
+  const nothingLeft = await ensureAttendanceGeo(c.var.DB).then(() => "after_punch_open = NULL,", () => "");
   await c.var.DB.prepare(
     `UPDATE attendance_records
-       SET clockIn = ?, clockOut = ?, workingMinutes = ?, ${clearMetrics}
+       SET clockIn = ?, clockOut = ?, workingMinutes = ?, ${clearMetrics} ${nothingLeft}
            overtimeMinutes = ?, deptBreakdown = '[]',
            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
      WHERE id = ? AND orgId = ?`,
@@ -299,7 +319,7 @@ async function applyPunchTimes(
   // (owner 2026-12-20: the Out photo was still showing), so the next real punch-out starts clean.
   if (!newOut) {
     try {
-      // Built in a variable like worker.ts stampPunchGeo: these self-applied columns are not in column-rename-map.json.
+      // Built in a variable: these self-applied columns are not in column-rename-map.json.
       const cols = "clockOutLat = NULL, clockOutLng = NULL, clockOutPhoto = NULL";
       await c.var.DB.prepare(`UPDATE attendance_records SET ${cols}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND orgId = ?`).bind(id, orgId).run();
     } catch {

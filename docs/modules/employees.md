@@ -29,7 +29,7 @@ Owns the whole workforce lifecycle: the **employee master** (workers + effective
 - **API routes**
   - Employee master + effective-dated salary → `src/api/routes/workers.ts` (1266)
   - Worker mobile self-service backend → `src/api/routes/worker.ts` (4220)
-  - PIN auth (login / reset / logout / me) → `src/api/routes/worker-auth.ts` (349)
+  - PIN auth (login / reset / logout / me) → `src/api/routes/worker-auth.ts` (426)
   - Working-hour entries (efficiency source) → `src/api/routes/working-hour-entries.ts` (1643)
   - Payroll run header → `src/api/routes/payroll.ts` (205); payslip generate/read → `src/api/routes/payslips.ts` (1815)
   - Short-hour docks → `src/api/routes/payroll-hour-deductions.ts` (418)
@@ -37,6 +37,7 @@ Owns the whole workforce lifecycle: the **employee master** (workers + effective
   - Worker penalties (DEV-22) → `src/api/routes/worker-penalties.ts` (CRUD, `POST /:id/submit|approve|reject|revoke`, `GET /order-lookup[/:id]`); maths, payroll posting and runtime self-apply in `src/api/lib/worker-penalties.ts`; UI tab `src/components/worker-penalty-tab.tsx`; worker app reads `GET /api/worker/penalties`
   - Outsource piece wages (HK-0130) → `src/api/routes/outsource-piece.ts` (`/rates`, `/importable`, `/import`, `/records`, gated on `payroll`), `src/api/lib/outsource-piece.ts`, `src/lib/outsource-piece.ts`, tab `src/components/outsource-piece-tab.tsx`
   - Admin attendance → `src/api/routes/attendance.ts` (~671; `PUT /:id/times` corrects a day's punch times and reopens a day with `clockOut: null`, `POST /punch` keys a day for a worker who never punched (the Working Hours grid's own Save / Save All (when the in / out boxes changed; an emptied clock-out releases the day) and the Attendance tab's Edit times / Reopen day / Fix everyone shown call them), owner 2026-12-20: it recomputes the record's minutes, the "Auto from punch" working-hour rows and the automatic short-hour dock; hand-keyed rows are never touched; refused once payroll for the month is approved; Attendance tab: Edit times / Reopen day / "Fix everyone shown"); departments → `src/api/routes/departments.ts` (431)
+  - "Scanned a job card, did not clock in" reminder (owner 2026-12-27) → `GET /api/attendance/scanned-without-punch` in `attendance.ts`, rule in `src/api/lib/scanned-without-punch.ts`, words in `src/lib/scanned-without-punch.ts`; shown on the Attendance tab (desktop: a name opens that day on Working Hours) and `m/screens/employees/AttendanceSection.tsx`; test `tests/scanned-without-punch.test.mjs`
   - Read-only aggregate → `src/api/routes/department-performance.ts` (848); leaves → `src/api/routes/leaves.ts` (354)
 - **Engine libs**
   - `src/lib/labor-engine.ts` — THE payroll + costing engine (`computeMonthlyLabor`).
@@ -45,7 +46,7 @@ Owns the whole workforce lifecycle: the **employee master** (workers + effective
 ## Data model
 - `workers` — employee master (empNo, department codes/categories, `basicSalarySen`, `workingDaysPerMonth` default 26, `workingHoursPerDay`, `otMultiplier`, statutory toggles, `joinDate`/`resignedAt`).
 - `worker_salary_history` (mig 0153) — effective-dated salary; a worker's pay on any date is the latest row with `effectiveFrom <= date`. Never read a single "current" salary.
-- `worker_pins` / `worker_tokens` — PIN auth store. PINs are stored with salted PBKDF2 (`lib/password.ts`); older SHA-256 and digit rows verify and are rewritten at the next good sign-in. `worker_tokens.issuedAt` is when the session was last renewed.
+- `worker_pins` / `worker_tokens` — PIN auth store. PINs are stored with salted PBKDF2 (`lib/password.ts`); older SHA-256 and digit rows verify and are rewritten at the next good sign-in. `worker_tokens.expires_at` (ms) is the fixed end set at sign-in; NULL is a session from before 2026-12-27, for which `issuedAt` is when it was last renewed.
 - `working_hour_entries` — per-worker per-day production minutes by department (efficiency numerator/denominator source).
 - `attendance_records` — admin-side attendance (punch photos, dept breakdown JSON).
 - `payroll_records` / `payroll_payslips` — generated payslip rows per period; `payroll_hour_deductions` (mig 0152) = short-hour docks.
@@ -56,8 +57,8 @@ Owns the whole workforce lifecycle: the **employee master** (workers + effective
 - `departments` — department master (`isProduction` flag gates the efficiency denominator); `leaves`, `worker_issues`, `public_holidays` (via `kv_config['public_holidays']`).
 
 ## Core flows
-1. **PIN login → token** — `worker-auth.ts` `POST /login`. First login registers the PIN from `firstTimePin` **and `phoneLast4`** (no phone on file: the office issues one, `POST /api/workers/:id/set-pin`). `POST /reset-pin` takes the same proof, refuses a leaver, writes a record and tells the people who hold `workers:update`. Tries are counted in `login_failures` per person and connection, per person and (reset) per connection. A flagged PIN (`must_reset`) goes to the reset step. A session ends after 30 days without use and is renewed by use; `resolveWorkerToken` is the one reader, also for `/worker-auth/me`.
-2. **Clock / dept-scan** — `worker.ts` `POST /clock` **:1173** (CLOCK_IN/OUT, optional geo + selfie), `POST /dept-scan` **:1430**, `GET /today` **:480**. Feeds working-hour capture and attendance. **DEV-31:** `/today` and `/dept-scan` also return `deptDay` (`buildDeptDay`, `worker.ts:262`): while the punch is open it is `computeLiveDeptDay` (`punch-autofill.ts:327`), the punch-out split with "now" as the end (rules engine, minus approved non-production hours, then `splitDayHours`), so the phone shows what punch-out would save; once punched out it is the saved `working_hour_entries` rows. `/history` `daily[].deptHours` carries each day's rows by department (snapshot key `v2:`).
+1. **PIN login → token** — `worker-auth.ts` `POST /login`. First login registers the PIN from `firstTimePin` **and `phoneLast4`** (no phone on file: the office issues one, `POST /api/workers/:id/set-pin`). `POST /reset-pin` takes the same proof, for a forgotten PIN or a flagged one (`must_reset`), and signs out every device. Colleagues who know a worker's digits could use it (accepted by the owner). With no phone or the wrong one on file the office sets the PIN (`set-pin`). Five wrong phone digits lock first setup and reset for that employee number for a day (also counted per connection: past 20 in 15 minutes the answer says the network is busy with PIN set-ups, not that the person typed wrong); the office is told, and setting a PIN lifts it. A created, changed or locked PIN tells the people who hold `workers:update`. Login and the phone step answer an unknown number like a wrong PIN or wrong digits (a worker with no PIN yet is still offered setup). Sign-in tries are counted in `login_failures` per person and connection and per person. Changing the phone number on Me needs the current PIN. A sign-in lasts 30 days from the sign-in with "Remember me" ticked (ticked by default; also on first-time setup) and 12 hours without, never renewed; only an exact `rememberMe: true` counts. A session from before that rule (no `expires_at`) still ends after 30 days without use and is renewed by use. `resolveWorkerToken` is the one reader, also for `/worker-auth/me`.
+2. **Clock / dept-scan** — `worker.ts` `POST /clock` **:1173** (CLOCK_IN/OUT, location and selfie required), `POST /dept-scan` **:1430**, `GET /today` **:480**. Feeds working-hour capture and attendance. **DEV-31:** `/today` and `/dept-scan` also return `deptDay` (`buildDeptDay`, `worker.ts:262`): while the punch is open it is `computeLiveDeptDay` (`punch-autofill.ts:327`), the punch-out split with "now" as the end (rules engine, minus approved non-production hours, then `splitDayHours`), so the phone shows what punch-out would save; once punched out it is the saved `working_hour_entries` rows. `/history` `daily[].deptHours` carries each day's rows by department (snapshot key `v2:`).
 3. **Payslip generation (the engine)** — `payslips.ts` `POST /` **:1077** calls `computeMonthlyLabor` (`labor-engine.ts:602`) once per worker (`:1339`), then writes every payslip in ONE `batch()` transaction (a regenerate's DELETE of the old drafts included), so a request cut off part-way saves nothing (BUG-2026-11-05-425). `PUT /` **:1559** refuses to approve while `findWorkersMissingPayslip` (`:516`) lists an eligible worker with no payslip. `GET /projected` **:776** runs the IDENTICAL engine for all ACTIVE workers (`:924`). Salary resolved via `effectiveSalarySenForMonth` (`labor-engine.ts:408`); statutory via `calcStatutory` (`payslips.ts:328`); per-day absence/OT detail via `buildDayDetailForPeriod` (`:541`). **`payroll.ts POST /` (**:125**) is NOT a run-header guard — it is DISABLED.** After the `payroll:create` RBAC check it returns **501** unconditionally (`payroll.ts:125-139`), because it used to invent overtime hours with a random number generator instead of reading attendance; its own header calls it "a legacy duplicate" and says refusing is the fix. Payroll is generated only by `POST /api/payslips`. `GET`/`PUT` on `/api/payroll` are left working so existing rows stay readable.
 4. **Day-typed OT** — inside `computeMonthlyLabor` (`labor-engine.ts:602`), OT hours split into weekday(1.5×)/Sunday(2× to 2026-12-10, 1.5× from 2026-12-11 — pay-rule version)/holiday(3× to 2026-12-24, 1.5× from 2026-12-25 — pay-rule version) buckets; payslips persist `otWeekday/Sunday/HolidayPaySen`. Holidays from `kv_config['public_holidays']`.
 5. **Short-hour dock** — `payroll-hour-deductions.ts` `POST /auto-from-punch` **:149** derives docks from punches; `POST /settle-period` **:211** folds them into the period.
@@ -69,15 +70,15 @@ Owns the whole workforce lifecycle: the **employee master** (workers + effective
 ## Key functions / sections (locate-to-function)
 | Symbol / section | file:line | Role |
 |---|---|---|
-| `EmployeesPage` (shell + tab switch) | `src/pages/employees.tsx:12297` | 9-tab admin host (default export, at file tail) |
+| `EmployeesPage` (shell + tab switch) | `src/pages/employees.tsx:12334` | 9-tab admin host (default export, at file tail) |
 | `WorkingHoursTab` | `src/pages/employees.tsx:1052` | Tab 1 — flat working-hours grid |
-| `EmployeeMasterTab` | `src/pages/employees.tsx:2603` | Tab 2 — worker master + salary |
-| `EfficiencyOverviewTab` | `src/pages/employees.tsx:4108` | Tab 3 — efficiency overview |
-| `DepartmentLaborTab` | `src/pages/employees.tsx:4721` | Dept labor cost breakdown |
-| `EmployeeDetailTab` | `src/pages/employees.tsx:5620` | Tab 4 — guard-unmounted detail |
-| `PayrollTab` | `src/pages/employees.tsx:7044` | Tab 5 — payroll drafts |
-| `LaborCostTab` | `src/pages/employees.tsx:8976` | Tab 5b — labor cost + DepartmentsManager |
-| `LeaveManagementTab` / `AttendanceTab` | `src/pages/employees.tsx:10765 / 11900` | Leave + attendance tabs |
+| `EmployeeMasterTab` | `src/pages/employees.tsx:2618` | Tab 2 — worker master + salary |
+| `EfficiencyOverviewTab` | `src/pages/employees.tsx:4116` | Tab 3 — efficiency overview |
+| `DepartmentLaborTab` | `src/pages/employees.tsx:4729` | Dept labor cost breakdown |
+| `EmployeeDetailTab` | `src/pages/employees.tsx:5633` | Tab 4 — guard-unmounted detail |
+| `PayrollTab` | `src/pages/employees.tsx:7057` | Tab 5 — payroll drafts |
+| `LaborCostTab` | `src/pages/employees.tsx:8984` | Tab 5b — labor cost + DepartmentsManager |
+| `LeaveManagementTab` / `AttendanceTab` | `src/pages/employees.tsx:10778 / 11923` | Leave + attendance tabs |
 | `computeMonthlyLabor` | `src/lib/labor-engine.ts:602` | THE payroll + cost engine (both divisors) |
 | `effectiveSalarySenForMonth` / `salaryAsOfSen` | `src/lib/labor-engine.ts:453 / 427` | Day-weighted effective salary |
 | `countElapsedWorkingDays` | `src/lib/labor-engine.ts:135` | Cost-side divisor (real Mon–Sat − holidays) |
@@ -89,9 +90,9 @@ Owns the whole workforce lifecycle: the **employee master** (workers + effective
 | `WorkerPenaltyTab` | `src/components/worker-penalty-tab.tsx:153` | Worker Penalty tab (DEV-22) — list, editor, detail drawer |
 | `OutsourcePieceTab` | `src/components/outsource-piece-tab.tsx:126` | Outsource tab (HK-0130) — rates, import, wages report |
 | `payrollPeriodForApproval` / `findPenaltyDrift` / `postPenaltiesForPeriod` | `src/api/lib/worker-penalties.ts:303 / 449 / 502` | Penalty payroll month, approval drift guard, posting on payroll approval |
-| `POST /login` / `resolveWorkerToken` | `src/api/routes/worker-auth.ts:164 / 377` | PIN login + token resolution |
+| `POST /login` / `resolveWorkerToken` | `src/api/routes/worker-auth.ts:209 / 436` | PIN login + token resolution |
 | `getWorker` (token gate) | `src/api/routes/worker.ts:187` | X-Worker-Token → ACTIVE worker or 401/403 |
-| `POST /clock` / `POST /dept-scan` | `src/api/routes/worker.ts:1221 / 1485` | Clock in/out + department scan |
+| `POST /clock` / `POST /dept-scan` | `src/api/routes/worker.ts:1185 / 1485` | Clock in/out + department scan |
 | `buildDeptDay` | `src/api/routes/worker.ts:286` | DEV-31 "Today's departments" payload (live or saved) |
 | `computeLiveDeptDay` | `src/api/lib/punch-autofill.ts:313` | Live split: punch-out maths with now as the end |
 | `splitDayHours` / `currentStation` | `src/lib/dept-scan-split.ts:148 / 171` | Shared split (autofill + live) and where the worker is now |

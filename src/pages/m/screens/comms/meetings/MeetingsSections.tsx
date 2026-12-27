@@ -1,8 +1,8 @@
 // Meetings v3 — the other sections: My meetings (upcoming + notifications), Rooms
-// (cards), Guest links, Email and WhatsApp, Change log. Desktop MeetingsAdmin.tsx
+// (cards), Guest links, Email, Change log. Desktop MeetingsAdmin.tsx
 // decides what each shows; the prototype decides how it looks.
 import {
-  ArrowRightLeft, Bell, CalendarPlus, CalendarX, Check, CloudOff, Copy, DoorOpen, ExternalLink, History, Info, Link as LinkIcon, Mail, MapPin, MessageCircle, Pencil, Plus, Power, Video,
+  ArrowRightLeft, Bell, CalendarPlus, CalendarX, Check, CloudOff, Copy, DoorOpen, ExternalLink, History, Link as LinkIcon, Mail, MapPin, Pencil, Plus, Power, Video,
 } from "lucide-react";
 import { BTN, C, NUM, SH, Skeletons, StateCard } from "../comms-kit";
 import { daysLabel, guestLinkUrl, ms, occupancy, type GuestLink, type Meeting, type Notice, type Person, type Room } from "@/lib/meetings";
@@ -238,7 +238,7 @@ export function LinksPane({ links, error, rooms, people, now, origin, busyId, on
   );
 }
 
-// ---- Email and WhatsApp (information only, desktop EmailPage) ------------------------------------------------
+// ---- Email (information only, desktop EmailPage) ------------------------------------------------
 const MAIL_ROWS = [
   "Invitations when someone is added to a meeting",
   "Changes when the time, room or people change",
@@ -250,7 +250,7 @@ export function EmailPane() {
   return (
     <div style={{ padding: "8px 16px 32px", display: "flex", flexDirection: "column", gap: 10 }}>
       <div style={{ padding: "2px 4px" }}>
-        <div style={{ fontSize: 16, fontWeight: 700 }}>Email and WhatsApp</div>
+        <div style={{ fontSize: 16, fontWeight: 700 }}>Email</div>
         <div style={{ fontSize: 12, color: C.muted, marginTop: 2 }}>How meeting messages reach people · room managers only</div>
       </div>
       <section style={{ borderRadius: 20, padding: 14, background: "var(--mt-room-glass)", boxShadow: "var(--mt-room-sh)" }}>
@@ -266,17 +266,6 @@ export function EmailPane() {
           </div>
         ))}
         <div style={{ fontSize: 11.5, color: C.muted, marginTop: 6, lineHeight: 1.45 }}>They go to everyone in the meeting who has an email address, outside guests included, and also show as the bell notice in each person's own ERP and in My meetings. Each meeting's detail shows which emails were sent.</div>
-      </section>
-      <section style={{ borderRadius: 20, padding: 14, ...RINGCARD, overflow: "visible" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <Tile icon={MessageCircle} bg={C.track} fg="var(--c-muted)" size={36} radius={11} iconSize={16} />
-          <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: 15, fontWeight: 700 }}>WhatsApp</div><div style={{ fontSize: 12, color: C.muted, marginTop: 1 }}>Through Houzs Connect</div></div>
-          <TonePill label="Coming soon" tone="amber" dot={false} />
-        </div>
-        <div style={{ display: "flex", alignItems: "flex-start", gap: 6, marginTop: 10, fontSize: 11.5, lineHeight: 1.45, color: C.note }}>
-          <span style={{ flex: "none", display: "flex", height: 17, alignItems: "center" }}><Info size={14} strokeWidth={2} color="var(--c-note)" /></span>
-          <span>Nothing is sent by WhatsApp yet. The reminder option shows it as Coming soon.</span>
-        </div>
       </section>
     </div>
   );

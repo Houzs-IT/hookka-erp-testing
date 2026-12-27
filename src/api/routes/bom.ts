@@ -365,19 +365,30 @@ app.get("/templates", async (c) => {
   // unknown keys). Long-term fix: `wrangler hyperdrive update <id>
   // --caching-disabled` so every read on this binding bypasses the cache,
   // since this is a transactional ERP, not a read-only analytics workload.
+  // ?view=names: which products have a BOM. Without it each row carries its whole
+  // tree (5 MB for the list), which a drop-down never reads.
+  const namesOnly = c.req.query("view") === "names";
+  const cols = namesOnly ? "id, productCode, baseModel, category, versionStatus" : "bom_templates.*";
   const sql =
     where.length > 0
       ? `WITH _hd_now AS (SELECT NOW() AS _hd_uncached)
-           SELECT bom_templates.* FROM bom_templates, _hd_now
+           SELECT ${cols} FROM bom_templates, _hd_now
            WHERE ${where.join(" AND ")}
            ORDER BY productCode`
       : `WITH _hd_now AS (SELECT NOW() AS _hd_uncached)
-           SELECT bom_templates.* FROM bom_templates, _hd_now
+           SELECT ${cols} FROM bom_templates, _hd_now
            ORDER BY productCode`;
 
   const res = await c.var.DB.prepare(sql)
     .bind(...binds)
     .all<BOMTemplateRow>();
+  if (namesOnly) {
+    const data = (res.results ?? []).map((r) => {
+      const { id, productCode, baseModel, category, versionStatus } = rowToTemplateListItem(r);
+      return { id, productCode, baseModel, category, versionStatus };
+    });
+    return c.json({ success: true, data });
+  }
   const data = (res.results ?? []).map(rowToTemplateListItem);
   return c.json({ success: true, data });
 });

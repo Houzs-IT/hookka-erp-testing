@@ -25,7 +25,7 @@
 import type { Context } from "hono";
 import { normalizeStoredSessionToken, sessionRowKey } from "./session-token-hash";
 import type { Env } from "../worker";
-import { runSelfApply, memoizeSelfApply } from "./self-apply";
+import { runSelfApply, memoizeSelfApply, onceSelfApply } from "./self-apply";
 import { readCookie, SESSION_COOKIE, invalidateSessionCache } from "./auth-middleware";
 
 const UA_MAX = 500;
@@ -45,6 +45,29 @@ export function ensureSessionDeviceColumns(db: D1Database): Promise<void> {
         "ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS last_seen_at TEXT",
       ]),
   );
+}
+
+const ensureFixedEndColumn = onceSelfApply("user-sessions-fixed-end", [
+  "ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS fixed_end BOOLEAN",
+]);
+
+/**
+ * The INSERT for a new session. `fixedEnd` marks one that authMiddleware must
+ * never renew; without it the statement is the one every sign-in always ran.
+ */
+export async function sessionInsert(
+  db: D1Database,
+  row: { key: string; userId: string; createdAt: string; expiresAt: string },
+  fixedEnd: boolean,
+): Promise<D1PreparedStatement> {
+  if (fixedEnd) await ensureFixedEndColumn(db);
+  return db
+    .prepare(
+      fixedEnd
+        ? "INSERT INTO user_sessions (token, userId, createdAt, expiresAt, fixed_end) VALUES (?, ?, ?, ?, TRUE)"
+        : "INSERT INTO user_sessions (token, userId, createdAt, expiresAt) VALUES (?, ?, ?, ?)",
+    )
+    .bind(row.key, row.userId, row.createdAt, row.expiresAt);
 }
 
 /** The dashboard session token on this request: cookie first, then Bearer. */

@@ -80,6 +80,7 @@ function makeDb({ holidays = [], hours = [], punches = [], standardDay = 9 } = {
     const s = sql.replace(/\s+/g, " ").trim();
     let bound = [];
     const rows = () => {
+      if (/after_punch_open/.test(s)) return []; // no punch has work left
       if (/FROM attendance_records WHERE employeeId = \?/.test(s)) {
         st.builds++;
         return punches.filter((p) => p.date >= bound[1] && p.date <= bound[2]).sort((a, b) => b.date.localeCompare(a.date));

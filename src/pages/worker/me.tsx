@@ -9,11 +9,13 @@
 // No separate PIN-change screen here — workers already have
 // self-service reset from the login page.
 // ============================================================
+import { WorkerAccountRemoval } from "@/components/worker/account-removal";
 import { deptLabel } from "@/lib/status-labels";
+import { PRIVACY_POLICY_URL } from "@/lib/privacy-policy";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { todayYmdMY } from "@/lib/utils";
-import { LogOut, Plus, Clock, Search, ChevronDown, Megaphone } from "lucide-react";
+import { LogOut, Plus, Clock, Search, ChevronDown, Megaphone, ShieldCheck } from "lucide-react";
 import {
   useT,
   useLangState,
@@ -239,6 +241,7 @@ export default function WorkerMePage() {
   const [leavesLoading, setLeavesLoading] = useState(true);
   const [phone, setPhone] = useState(me?.phone || "");
   const [phoneDirty, setPhoneDirty] = useState(false);
+  const [phonePin, setPhonePin] = useState("");
   const [phoneSaving, setPhoneSaving] = useState(false);
   const [phoneError, setPhoneError] = useState<string | null>(null);
 
@@ -504,16 +507,21 @@ export default function WorkerMePage() {
   /* eslint-enable react-hooks/set-state-in-effect */
 
   async function handleSavePhone() {
+    if (!/^\d{6}$/.test(phonePin)) {
+      setPhoneError(t("me.phonePinNeeded"));
+      return;
+    }
     setPhoneSaving(true);
     setPhoneError(null);
     try {
       const res = await workerFetch("/api/worker/profile", {
         method: "PATCH",
-        body: JSON.stringify({ phone: phone.trim() }),
+        body: JSON.stringify({ phone: phone.trim(), pin: phonePin }),
       });
       const j = asWorkerActionResponse(await res.json());
       if (res.ok && j?.success) {
         setPhoneDirty(false);
+        setPhonePin("");
         if (me) {
           const next = { ...me, phone: phone.trim() };
           setMe(next);
@@ -593,11 +601,24 @@ export default function WorkerMePage() {
     </button>
   );
 
+  const privacyLink = (
+    <a
+      href={PRIVACY_POLICY_URL.worker}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="flex w-full min-h-12 items-center justify-center gap-2 rounded-lg border border-[#D8D2CC] bg-white font-semibold text-[#5A5550]"
+    >
+      <ShieldCheck className="h-4 w-4" />
+      {t("common.privacy")}
+    </a>
+  );
+
   if (!me) {
     return (
       <div className="space-y-8 pt-2">
         <h1 className="text-xl font-bold">{t("me.title")}</h1>
         {meLost ? <WorkerNotLoaded lost={meLost} onRetry={loadMe} t={t} /> : <WorkerSlowLoad loading onRetry={loadMe} t={t} />}
+        {privacyLink}
         {logoutButton}
       </div>
     );
@@ -645,6 +666,19 @@ export default function WorkerMePage() {
               </button>
             )}
           </div>
+          {phoneDirty && (
+            <input
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              maxLength={6}
+              value={phonePin}
+              onChange={(e) => setPhonePin(e.target.value.replace(/\D/g, ""))}
+              aria-label={t("me.phonePin")}
+              placeholder={t("me.phonePin")}
+              className="mt-2 w-full h-10 px-3 rounded border border-[#D8D2CC] bg-white text-base focus:outline-none focus:ring-2 focus:ring-[#6B5C32]"
+            />
+          )}
           {phoneError && <p className="mt-1 text-xs text-[#9A3A2D]">{phoneError}</p>}
         </label>
       </div>
@@ -1379,6 +1413,8 @@ export default function WorkerMePage() {
         )}
       </div>
 
+      <WorkerAccountRemoval />
+      {privacyLink}
       {logoutButton}
     </div>
   );

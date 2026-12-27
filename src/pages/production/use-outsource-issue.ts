@@ -13,6 +13,7 @@ import {
 } from "@/lib/cached-fetch";
 import { serverWords } from "@/lib/humanize-error";
 import { describeIssue } from "@/lib/outsource-issue-format";
+import { signal, type Taken } from "@/lib/scan/feedback";
 import { useDebounced } from "@/pages/m/lib/use-debounced";
 
 export type { IssueStatusCounts, OutsourceIssue, OutsourceIssueWithDone, OutsourceWorkerSummary };
@@ -46,7 +47,6 @@ interface ApiEnvelope<T> {
 const ISSUES_URL = "/api/outsource-issues";
 const WORKERS_URL = `${ISSUES_URL}/workers`;
 const ENFORCE_URL = "/api/kv-config/outsource_issue.enforce";
-const SAME_CODE_COOLDOWN_MS = 1500;
 const WARNING_CODES = new Set(["ALREADY_ISSUED", "ALREADY_DONE"]);
 
 export const LIST_CAP = 500;
@@ -87,7 +87,9 @@ export interface UseOutsourceIssueResult {
   selectedWorker: OutsourceWorkerSummary | null;
   selectWorker: (workerId: string) => void;
   isIssuing: boolean;
-  issueByScan: (qr: string) => Promise<void>;
+  /** Takes the code at once and issues it behind, so the next sticker can be scanned
+   *  meanwhile. `withSound` = it came from the camera: a refusal is heard. */
+  issueByScan: (qr: string, withSound?: boolean) => Taken;
   feedback: IssueFeedback | null;
   clearFeedback: () => void;
   sessionIssues: OutsourceIssue[];
@@ -115,9 +117,8 @@ export function useOutsourceIssue(): UseOutsourceIssueResult {
   const [isIssuing, setIsIssuing] = useState(false);
   const [undoingId, setUndoingId] = useState("");
   const [reviewingId, setReviewingId] = useState("");
-  const lastScanRef = useRef({ value: "", at: 0 });
-  const isBusyRef = useRef(false);
-  const pendingScanRef = useRef<string | null>(null);
+  /** Codes taken and not issued yet, each with the worker it was scanned for. */
+  const queueRef = useRef<{ workerId: string; qr: string; withSound: boolean }[]>([]);
   const [listReloadTick, setListReloadTick] = useState(0);
   const [listResult, setListResult] = useState<ListResult | null>(null);
 
@@ -181,7 +182,7 @@ export function useOutsourceIssue(): UseOutsourceIssueResult {
     setFiltersState((current) => ({ ...current, ...patch }));
   }, []);
 
-  const submitIssue = useCallback(async (workerId: string, qr: string): Promise<void> => {
+  const submitIssue = useCallback(async ({ workerId, qr, withSound }: (typeof queueRef.current)[number]): Promise<void> => {
     try {
       const response = await fetch(ISSUES_URL, {
         method: "POST",
@@ -200,59 +201,42 @@ export function useOutsourceIssue(): UseOutsourceIssueResult {
         setListReloadTick((current) => current + 1);
         return;
       }
+      const isDone = !!envelope?.code && WARNING_CODES.has(envelope.code);
+      if (withSound) signal(isDone ? "again" : "no");
       setFeedback({
-        tone: envelope?.code && WARNING_CODES.has(envelope.code) ? "warning" : "danger",
+        tone: isDone ? "warning" : "danger",
         message: failureMessage(envelope, response.status),
         code: envelope?.code,
       });
     } catch {
-      lastScanRef.current = { value: "", at: 0 };
+      if (withSound) signal("no");
       setFeedback({ tone: "danger", message: NETWORK_MESSAGE });
     }
   }, []);
 
   const issueByScan = useCallback(
-    async (rawText: string): Promise<void> => {
-      const firstCode = rawText.trim();
-      if (!firstCode) return;
+    (rawText: string, withSound = false): Taken => {
+      const qr = rawText.trim();
+      if (!qr) return "no";
       if (!selectedWorker) {
         setFeedback({ tone: "danger", message: "Pick a worker before scanning." });
-        return;
+        return "no";
       }
-      if (isBusyRef.current) {
-        pendingScanRef.current = firstCode;
-        return;
-      }
-      isBusyRef.current = true;
+      const queue = queueRef.current;
+      if (queue.some((item) => item.qr === qr)) return "again";
+      queue.push({ workerId: selectedWorker.id, qr, withSound });
+      if (queue.length > 1) return "more"; // the one before it is still being issued
       setIsIssuing(true);
-      let nextCode: string | null = firstCode;
-      try {
-        while (nextCode) {
-          const qr: string = nextCode;
-          nextCode = null;
-          const now = performance.now();
-          const last = lastScanRef.current;
-          if (qr === last.value && now - last.at < SAME_CODE_COOLDOWN_MS) {
-            last.at = now;
-          } else {
-            lastScanRef.current = { value: qr, at: now };
-            await submitIssue(selectedWorker.id, qr);
-          }
-          nextCode = pendingScanRef.current;
-          pendingScanRef.current = null;
-        }
-      } finally {
-        isBusyRef.current = false;
+      void (async () => {
+        for (; queue.length > 0; queue.shift()) await submitIssue(queue[0]);
         setIsIssuing(false);
-      }
+      })();
+      return "more";
     },
     [selectedWorker, submitIssue],
   );
 
-  const selectWorker = useCallback((workerId: string): void => {
-    pendingScanRef.current = null;
-    setSelectedWorkerId(workerId);
-  }, []);
+  const selectWorker = useCallback((workerId: string): void => setSelectedWorkerId(workerId), []);
 
   const undoIssue = useCallback(async (issue: OutsourceIssue): Promise<void> => {
     setUndoingId(issue.id);
@@ -264,7 +248,6 @@ export function useOutsourceIssue(): UseOutsourceIssueResult {
       if (response.ok || response.status === 404) {
         setSessionIssues((current) => current.filter((item) => item.id !== issue.id));
         setFeedback({ tone: "success", message: `Removed: ${describeIssue(issue)}` });
-        lastScanRef.current = { value: "", at: 0 };
         invalidateCachePrefix(ISSUES_URL);
         setListReloadTick((current) => current + 1);
         return;

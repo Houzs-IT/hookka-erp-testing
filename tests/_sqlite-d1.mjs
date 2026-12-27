@@ -26,7 +26,7 @@ export function sqliteD1(ddl, rows = {}) {
   const lite = (sql) => sql.replaceAll(' COLLATE "C"', "").replace(/\bGREATEST\(/g, "MAX(");
   const prepare = (sql) => {
     // The routes add their own columns and read the catalog; the tables here are complete already.
-    if (/ADD COLUMN IF NOT EXISTS|information_schema|pg_indexes/.test(sql)) {
+    if (/ADD COLUMN IF NOT EXISTS|(ADD|DROP) CONSTRAINT|information_schema|pg_indexes|pg_constraint|pg_advisory_xact_lock/.test(sql)) {
       const none = { bind: () => none, first: async () => null, all: async () => ({ results: [] }), run: async () => ({ success: true, meta: { changes: 0 } }) };
       return none;
     }
@@ -49,7 +49,7 @@ export function sqliteD1(ddl, rows = {}) {
     batch: async (list) => {
       const out = [];
       // A batched read answers with its rows, as D1 does.
-      for (const s of list) out.push(/^\s*(SELECT|WITH)\b/i.test(s.sql ?? "") ? { success: true, ...(await s.all()) } : await s.run());
+      for (const s of list) out.push(/^\s*(SELECT|WITH)\b|\bRETURNING\b/i.test(s.sql ?? "") ? { success: true, ...(await s.all()) } : await s.run());
       return out;
     },
   };

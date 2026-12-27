@@ -19,7 +19,8 @@
 // ---------------------------------------------------------------------------
 import { isPreviewHostname } from "./db-url";
 
-export type SiteScope = "live" | "test";
+/** "review" is the store-review copy's Worker (lib/review-app.ts). */
+export type SiteScope = "live" | "test" | "review";
 
 /** The same rule that picks the database, so a cache never outlives its data source. */
 export function siteScope(requestUrl: string): SiteScope {

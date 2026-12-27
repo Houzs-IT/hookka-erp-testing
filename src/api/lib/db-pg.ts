@@ -23,7 +23,6 @@
 // ---------------------------------------------------------------------------
 import postgres, { type Sql } from 'postgres'
 import renameMap from './column-rename-map.json' with { type: 'json' }
-import { oneTrip, type OneTripSql } from './pg-one-trip'
 
 // Postgres returns BIGINT (int8, OID 20) as a string by default — JS Number
 // can't safely hold the full int64 range so the driver bails to string.  But
@@ -88,20 +87,7 @@ export function isHyperdriveUrl(databaseUrl: string): boolean {
   return /hyperdrive\.local|\.workers\.alt[:/]/i.test(databaseUrl)
 }
 
-export function getSql(databaseUrl: string): OneTripSql {
-  return oneTrip(connect(databaseUrl))
-}
-
-/** Test site only: the driver as it was. */
-export const plainSql = (databaseUrl: string) => connect(databaseUrl)
-
-/** Test site only: the ways of asking side by side; "alone" = never two questions under way on one connection. */
-export function trialSql(databaseUrl: string, way: string): Sql {
-  const client = connect(databaseUrl, way.includes("alone") ? { max_pipeline: 0 } : {})
-  return way.includes("oneTrip") ? oneTrip(client) : client
-}
-
-function connect(databaseUrl: string, extra: { max_pipeline?: number } = {}): Sql {
+export function getSql(databaseUrl: string): Sql {
   return isHyperdriveUrl(databaseUrl)
     ? postgres(databaseUrl, {
         // max:1 — one socket per request, Hyperdrive handles origin-side
@@ -112,7 +98,6 @@ function connect(databaseUrl: string, extra: { max_pipeline?: number } = {}): Sq
         prepare: false,
         fetch_types: false,
         idle_timeout: 0,
-        ...extra,
         // 2026-06-04 EMERGENCY REVERT: connect_timeout removed from the
         // Hyperdrive (prod) branch. Under DB contention a 10s cap converted
         // slow-but-working requests into fast-fail 500s, which blanked the

@@ -893,14 +893,14 @@ app.post("/create-updated-at-indexes", async (c) => {
       `SELECT c.table_name AS "tableName",
               EXISTS (
                 SELECT 1 FROM pg_indexes i
-                 WHERE i.schemaname = 'public'
+                 WHERE i.schemaname = current_schema()
                    AND i.tablename = c.table_name
                    AND i.indexdef ILIKE '%(updated_at%'
               ) AS "hasIndex"
          FROM information_schema.columns c
          JOIN information_schema.tables t
            ON t.table_schema = c.table_schema AND t.table_name = c.table_name
-        WHERE c.table_schema = 'public'
+        WHERE c.table_schema = current_schema()
           AND c.column_name = 'updated_at'
           AND t.table_type = 'BASE TABLE'
         ORDER BY c.table_name`,

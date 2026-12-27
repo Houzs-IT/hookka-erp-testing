@@ -182,7 +182,7 @@ test("warn-only mode — request over cap falls through to next() (default postu
   assert.equal(out, undefined, "no 429 response — request flows through");
 });
 
-test("warn-only mode — no request waits for the count (BUG_ID)", async () => {
+test("warn-only mode — no request waits for the count (BUG-2026-12-27-115614)", async () => {
   // A worker phone (no userId), a save and the sign-in: a KV that never answers.
   const never = () => new Promise(() => {});
   const kv = { get: never, put: never, delete: never };

@@ -131,7 +131,7 @@ test("a printed packing sticker is still found after the order's production is r
   await edit(3);
   await scan(second, "the second sticker after a second rebuild");
   await scan(first, "the first sticker after a second rebuild");
-  ok(await call("POST", `/api/public/rack-write/${first.token}/rack`, { rackingNumber: "A1" }, {}));
+  ok(await call("POST", `/api/public/rack-write/${first.token}/rack`, { rackingNumber: "A1" }));
   const kept = all("SELECT qr_token AS t, status AS s, department_code AS d, archived_at AS a FROM job_cards_archive ORDER BY archived_at");
   assert.equal(kept.length, 2);
   assert.deepEqual(kept.map((k) => [k.t, k.d]), [[first.token, "PACKING"], [second.token, "PACKING"]]);

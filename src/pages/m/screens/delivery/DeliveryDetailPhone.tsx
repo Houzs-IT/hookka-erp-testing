@@ -34,6 +34,7 @@ import {
 } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { parseRepairScope, repairPartsLabel } from "@/lib/repair-scope";
+import { cameBackRefusal } from "@/lib/delivery-return-qty";
 import { REVIVE_DO_LABEL, reviveDoDone, reviveDoTitle } from "@/lib/do-revive";
 import { usePermissions } from "@/lib/use-permission";
 import type { ProofOfDelivery } from "@/types";
@@ -249,6 +250,10 @@ export function DeliveryDetailPhone() {
     // BUG-2026-12-01-642: Convert to Invoice opens the New Invoice form with this DO
     // picked, so the invoice is really created (POST /api/invoices) — the same path
     // desktop uses since BUG-2026-11-27-595. A bare PUT status=INVOICED is refused.
+    if (key === "CONVERT_INVOICE" && doc.nothingToInvoice === true) {
+      toast.show(cameBackRefusal(doNo), "warning");
+      return;
+    }
     if (key === "CONVERT_INVOICE") {
       setInvoiceSpec(newInvoiceSpec(docId));
       return;
@@ -434,7 +439,7 @@ export function DeliveryDetailPhone() {
                       >
                         {done ? <Check size={13} strokeWidth={3} /> : cur ? <span style={{ width: 8, height: 8, borderRadius: "50%", background: "#FFFFFF" }} /> : i + 1}
                       </span>
-                      <span style={{ marginTop: 7, maxWidth: "100%", textAlign: "center", fontSize: 10.5, lineHeight: 1.3, fontWeight: cur ? 700 : 600, color: pend ? M.ink : M.raisin }}>
+                      <span style={{ marginTop: 7, maxWidth: "100%", textAlign: "center", fontSize: "clamp(9.5px, 2.8vw, 10.5px)", lineHeight: 1.3, fontWeight: cur ? 700 : 600, color: pend ? M.ink : M.raisin }}>
                         {st.label}
                       </span>
                       {st.when ? <span style={{ marginTop: 2, fontSize: 10, color: M.ink, whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>{fmtShort(st.when)}</span> : null}

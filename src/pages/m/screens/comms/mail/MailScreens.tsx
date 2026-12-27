@@ -57,7 +57,7 @@ export function MailCenterScreen() {
   const outbox = params.get("outbox");
   if (outbox) {
     const detail = <MailOutboxDetail key={outbox} id={outbox} onBack={nav.toList} />;
-    return layout.canSplitDetail ? <CommsSplit left={<MailList />} right={detail} /> : detail;
+    return <CommsSplit split={layout.canSplitDetail} left={<MailList />} right={detail} />;
   }
   return <MailList />;
 }

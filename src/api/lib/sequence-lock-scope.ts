@@ -77,29 +77,48 @@ export type FabCutOrder = {
 };
 
 /**
- * The merged Fab Cut card(s), among `candidates`, that cut this order's fabric.
+ * The merged Fab Cut card(s), among `candidates`, that cut an order's fabric.
  * Bedframe / accessory: the card keyed by this order's own id. Sofa: the card
  * keyed by its SO (or CO) with the same fabric and base model.
+ *
+ * Sorts the candidates by the first part of their key once, so asking for every
+ * order of a sheet does not read every card again for each (4 seconds of a
+ * frozen Fab Sew sheet, BUG-2026-12-27-192034).
  */
-export function coveringFabCut(order: FabCutOrder, candidates: SequenceCard[]): SequenceCard[] {
-  const fabric = String(order.fabricCode ?? "");
-  const docs = new Set(
-    [order.companySOId, order.salesOrderId, order.companyCOId, order.consignmentOrderId]
-      .map((v) => String(v ?? ""))
-      .filter(Boolean),
-  );
-  const product = String(order.productCode ?? "");
-  const base = String(order.baseModel ?? "") || product.split("-")[0];
-  return candidates.filter((fc) => {
-    if (!isMergedFabCut(fc)) return false;
-    const [scope, fcBase, fcFabric] = String(fc.wipKey).split("::");
-    if (scope === order.id) return true;
-    if (!docs.has(scope) || fcFabric !== fabric) return false;
-    // Same base model. The key falls back to the joined product codes when a
-    // BOM has no base model, so accept a key that starts with this product too.
-    return fcBase === base || (product !== "" && fcBase.startsWith(product));
+export function fabCutFinder(candidates: SequenceCard[]): (order: FabCutOrder) => SequenceCard[] {
+  const byScope = new Map<string, { fc: SequenceCard; at: number; base: string; fabric: string }[]>();
+  candidates.forEach((fc, at) => {
+    if (!isMergedFabCut(fc)) return;
+    const [scope, base, fabric] = String(fc.wipKey).split("::");
+    const same = byScope.get(scope);
+    if (same) same.push({ fc, at, base, fabric });
+    else byScope.set(scope, [{ fc, at, base, fabric }]);
   });
+  return (order) => {
+    const fabric = String(order.fabricCode ?? "");
+    const product = String(order.productCode ?? "");
+    const base = String(order.baseModel ?? "") || product.split("-")[0];
+    const docs = new Set(
+      [order.companySOId, order.salesOrderId, order.companyCOId, order.consignmentOrderId]
+        .map((v) => String(v ?? ""))
+        .filter((v) => v && v !== order.id),
+    );
+    const found = [...(byScope.get(order.id) ?? [])];
+    for (const doc of docs) {
+      for (const card of byScope.get(doc) ?? []) {
+        // Same base model. The key falls back to the joined product codes when a
+        // BOM has no base model, so accept a key that starts with this product too.
+        const sameModel = card.base === base || (product !== "" && card.base.startsWith(product));
+        if (card.fabric === fabric && sameModel) found.push(card);
+      }
+    }
+    return found.sort((a, b) => a.at - b.at).map((card) => card.fc);
+  };
 }
+
+/** `fabCutFinder` for one order. */
+export const coveringFabCut = (order: FabCutOrder, candidates: SequenceCard[]): SequenceCard[] =>
+  fabCutFinder(candidates)(order);
 
 /** `sequenceBlockers`, minus the departments nothing waits for, plus the merged
  *  Fab Cut card(s) in `allCards` for a Fab Sew card. */

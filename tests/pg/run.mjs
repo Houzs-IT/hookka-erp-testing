@@ -12,7 +12,7 @@ const SHARED = [
   // numbering, two saves at once
   "monthly-number", "number-race-same-job", "do-reinvoice-keeps-number",
   // scans, single and many in one save
-  "scan-bulk", "scan-batch", "scan-filled-step", "scan-shared-names", "complete-partial-scans", "worker-pack-scan-routes", "scan-without-punch",
+  "scan-bulk", "scan-batch", "scan-filled-step", "scan-shared-names", "complete-partial-scans", "worker-pack-scan-routes", "scan-without-punch", "scanned-without-punch", "fibre-with-packing",
   // the sales order list, its counts and pages
   "so-list-server-filters", "phone-lists-ask-few",
   // stock adjustments, dead stock
@@ -20,14 +20,28 @@ const SHARED = [
   // work orders
   "work-orders", "work-orders-defects", "work-orders-features",
   // delivery orders and invoices
-  "do-revive-draft", "do-pick-list", "cogs-integrity",
+  "do-revive-draft", "do-pick-list", "do-all-returned", "cogs-integrity",
   // what a department finished per day
   "dept-count-light", "finished-orders-since",
   // the lists of New stock production order, the change log of a day
   "stock-item-history", "audit-window",
+  // one supplier delivery order number on two receipts
+  "grn-supplier-do",
   // the worker's phone
-  "worker-pack-office-writes", "worker-pack-my-pay", "worker-replies-no-selfies", "worker-history-own-cards", "worker-history-own-efficiency", "worker-today-own-cards", "worker-team-stored-copy", "worker-server-small-fixes", "worker-private-fields", "worker-sign-in-rules",
+  "worker-pack-office-writes", "worker-pack-my-pay", "worker-replies-no-selfies", "worker-history-own-cards", "worker-history-own-efficiency", "worker-today-own-cards", "worker-team-stored-copy", "worker-server-small-fixes", "worker-private-fields", "worker-sign-in-rules", "punch-answers-first",
+  // the daily check on stored material
+  "stored-material-check",
+  // how long a sign-in lasts
+  "remember-me-sessions",
+  // the nightly ledger posting
+  "nightly-gl-post",
+  // a save sent twice
+  "t006-r10-idempotency",
+  // non-production hours: what Remove gives back
+  "nonprod-give-back",
   "rack-stock-in-record", "purchase-invoices-slim", "list-read-checks", "voucher-lists", "lists-ask-few-2",
+  // a price nobody set, taken from the purchase invoice
+  "supplier-invoice-price", "supplier-binding-learn",
 ];
 
 const node = (args) => spawnSync(process.execPath, ["--import", "./tests/_tsx-own-cache.mjs", ...args], { stdio: "inherit" }).status;

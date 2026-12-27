@@ -28,6 +28,7 @@
 import { Hono } from "hono";
 import { customerScopeMiddleware, customerScopeWriteGuard } from "./lib/customer-scope";
 import { isTransientDbError } from "./lib/supabase-compat";
+import { runNightlyGlPostings } from "./lib/nightly-gl-post";
 import { cors } from "hono/cors";
 
 export type Env = {
@@ -277,18 +278,23 @@ app.use("/api/*", timingMiddleware);
 // catch regressions.
 app.use("/api/*", async (c, next) => {
   await next();
+  // Product photos only (routes/files.ts): a file id never gets another picture.
+  const kept = c.res.status === 200 && c.res.headers.get("Cache-Control") === KEPT_PICTURE;
   // An ETag reply (the production-orders list, and the polled lists tagged by
   // lib/poll-etag.ts) may be kept by this browser
   // only, and must be revalidated every time: the server answers 304 when it
   // is unchanged. Everything else stays no-store.
   c.res.headers.set(
     "Cache-Control",
-    c.res.headers.has("ETag")
-      ? "private, no-cache"
-      : "no-store, no-cache, must-revalidate, max-age=0",
+    kept ? KEPT_PICTURE
+      : c.res.headers.has("ETag")
+        ? "private, no-cache"
+        : "no-store, no-cache, must-revalidate, max-age=0",
   );
-  c.res.headers.set("Pragma", "no-cache");
-  c.res.headers.set("Expires", "0");
+  if (!kept) {
+    c.res.headers.set("Pragma", "no-cache");
+    c.res.headers.set("Expires", "0");
+  }
 
   // Don't sniff MIME — protects /api/files/:id/stream and any future
   // attachment-serving endpoint from polyglot files.
@@ -370,13 +376,13 @@ app.use("/api/*", async (c, next) => {
   const url = pickDbUrl(c.env, c.req.url);
   if (!url) throw new Error("No database connection string available (HYPERDRIVE or DATABASE_URL)");
   const base = new SupabaseAdapter(getSql(url));
-  // Every write to a reference table moves its cache version (lib/ref-cache.ts).
-  const { refWriteTracker } = await import("./lib/ref-cache");
-  const refWrites = refWriteTracker(c.env.SESSION_CACHE);
-  base.onWrite = refWrites.onWrite;
   const adapter = base as unknown as D1Database;
   const timer = c.get("dbTimer"); // set by timingMiddleware
   c.set("DB", instrumentD1(adapter, new URL(c.req.url).pathname, timer, c.env));
+  // Every write to a reference table moves its cache version (lib/ref-cache.ts).
+  const { refWriteTracker } = await import("./lib/ref-cache");
+  const refWrites = refWriteTracker(c.var.DB);
+  base.onWrite = refWrites.onWrite;
   // Claude calls made while handling this request (or in its waitUntil work) are
   // logged to ai_usage_events through this scope; see lib/ai-usage.ts.
   const { aiUsageScope } = await import("./lib/ai-usage");
@@ -399,15 +405,9 @@ app.use("/api/*", async (c, next) => {
 // ---------------------------------------------------------------------------
 
 // Health check — used by Pages build step and uptime monitors.
-// Test site only: which server instance answered, and how old it is.
-const instance = { id: "", born: 0, asked: 0 };
-app.get("/api/health", (c) => {
-  instance.id ||= crypto.randomUUID().slice(0, 8);
-  instance.born ||= Date.now();
-  instance.asked++;
-  return c.json({
+app.get("/api/health", (c) =>
+  c.json({
     ok: true,
-    instance: { ...instance, age: Date.now() - instance.born },
     runtime: "cloudflare-workers",
     env: c.env.ENVIRONMENT,
     isPreview: isPreviewHostname(c.req.url),
@@ -415,8 +415,8 @@ app.get("/api/health", (c) => {
     // The commit this deploy was built from (deploy.yml stamps it).
     commit: BUILD_COMMIT,
     ts: Date.now(),
-  });
-});
+  }),
+);
 
 // Heartbeat — used to monitor the Hyperdrive → Supabase path stays healthy.
 // Reveals only Postgres `NOW()` and a table count — no business data.  Kept
@@ -428,155 +428,10 @@ app.get("/api/pg-ping", async (c) => {
     if (!url) throw new Error("No database connection string");
     const sql = getSql(url);
     const t0 = Date.now();
-    const rows = (await sql`SELECT NOW() AS now, (SELECT count(*)::int FROM pg_tables WHERE schemaname = 'public') AS table_count`) as unknown as { now: unknown; tableCount: number }[];
+    const rows = (await sql`SELECT NOW() AS now, (SELECT count(*)::int FROM pg_tables WHERE schemaname = current_schema()) AS table_count`) as unknown as { now: unknown; tableCount: number }[];
     const ms = Date.now() - t0;
-    // Test site only: how long the ways of asking take, whether every answer is the right one, and where this ran.
-    const report: Record<string, unknown> = {};
-    let ranIn = "";
-    // Test site only: many questions at once; does every question get its own answer, and does the connection live?
-    if (isPreviewHostname(c.req.url) && c.req.query("mix")) {
-      const { trialSql } = await import("./lib/db-pg");
-      const way = String(c.req.query("mix"));
-      const named = way.includes("named");
-      const client = trialSql(url, way);
-      const size = Math.min(200, Number(c.req.query("size")) || 20);
-      const rounds = Math.min(20, Number(c.req.query("rounds")) || 5);
-      let right = 0;
-      let crossed = 0;
-      const codes: Record<string, number> = {};
-      const texts = [
-        "SELECT CAST($1 AS INTEGER) AS n, now() AS at, repeat('x', 200) AS filler",
-        "SELECT CAST($1 AS INTEGER) AS n, now() AS at, generate_series(1, 30) AS row_no",
-        "SELECT now() AS at, CAST($1 AS INTEGER) AS n FROM pg_tables WHERE schemaname = 'public' LIMIT 40",
-      ];
-      const question = async (at: number) => {
-        const k = 1 + Math.floor(Math.random() * 2_000_000_000);
-        try {
-          const rows = (await client.unsafe(texts[at % texts.length], [k], named ? { prepare: true } : undefined)) as unknown as { n: number }[];
-          if (rows.length && rows.every((r) => r.n === k)) right++;
-          else crossed++;
-        } catch (e) {
-          const code = `${(e as { code?: string }).code ?? ""} ${(e as Error).message}`.slice(0, 160);
-          codes[code] = (codes[code] ?? 0) + 1;
-        }
-      };
-      const a = Date.now();
-      for (let r = 0; r < rounds; r++) {
-        await Promise.all(Array.from({ length: size }, (_, i) => question(i)));
-        for (let i = 0; i < 3; i++) await question(i);
-      }
-      return c.json({ ok: true, way, right, crossed, codes, ms: Date.now() - a });
-    }
-    // Test site only: which row counters stand behind the rows copied from live; ?counters=fix moves them on.
-    if (isPreviewHostname(c.req.url) && c.req.query("counters")) {
-      const owned = (await sql.unsafe(
-        `SELECT s.oid::regclass::text AS counter, t.oid::regclass::text AS tbl, quote_ident(a.attname) AS col
-           FROM pg_class s
-           JOIN pg_depend d ON d.objid = s.oid AND d.classid = 'pg_class'::regclass AND d.deptype IN ('a', 'i')
-           JOIN pg_class t ON t.oid = d.refobjid
-           JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = d.refobjsubid
-          WHERE s.relkind = 'S' AND t.relnamespace = 'public'::regnamespace`,
-      )) as unknown as { counter: string; tbl: string; col: string }[];
-      for (const { counter, tbl, col } of owned) {
-        const [now] = (await sql.unsafe(
-          `SELECT (SELECT last_value FROM ${counter})::float8 AS at, (SELECT COALESCE(MAX(${col}), 0) FROM ${tbl})::float8 AS top`,
-        )) as unknown as { at: number; top: number }[];
-        const behind = now.top > now.at;
-        if (behind && c.req.query("counters") === "fix") await sql.unsafe(`SELECT setval('${counter}', (SELECT MAX(${col}) FROM ${tbl}))`);
-        report[tbl] = [now.at, now.top, behind ? "behind" : "ok"];
-      }
-    }
-    // Test site only: read nothing, write two rows, read them; as a card's first scan does.
-    if (isPreviewHostname(c.req.url) && c.req.query("again")) {
-      const { SupabaseAdapter } = await import("./lib/supabase-compat");
-      const { plainSql } = await import("./lib/db-pg");
-      const times = Math.min(60, Number(c.req.query("again")) || 0);
-      for (const [name, client] of [["oneTrip", sql], ["plainDriver", plainSql(url)]] as const) {
-        const db = new SupabaseAdapter(client) as unknown as D1Database;
-        const ways: [string, (q: string) => string][] = [
-          ["", (q) => q],
-          ["unused now()", (q) => `WITH fresh_ AS (SELECT now()) ${q}`],
-          ["used now()", (q) => q.replace("WHERE", "WHERE now() IS NOT NULL AND")],
-        ];
-        for (const [mark, way] of ways) {
-          const seen: unknown[] = [];
-          let bad = 0;
-          let badBare = 0;
-          for (let i = 0; i < times; i++) {
-            const id = `again:${name}:${Date.now()}:${i}`;
-            const read = async () => (await db.prepare(way("SELECT key, value FROM kv_config WHERE key LIKE ? ORDER BY key")).bind(`${id}%`).all<{ key: string }>()).results.length;
-            const bare = async () => (await db.prepare(way(`SELECT key, value FROM kv_config WHERE key LIKE '${id}%' ORDER BY key`)).all<{ key: string }>()).results.length;
-            const add = (k: number) => db.prepare("INSERT INTO kv_config (key, value) VALUES (?, ?) ON CONFLICT DO NOTHING").bind(`${id}:${k}`, "{}");
-            const before = [await read(), await bare()];
-            const changes = (await db.batch([add(1), add(2)])).map((r) => r.meta.changes);
-            const after = await read();
-            const afterBare = await bare();
-            if (afterBare !== 2) badBare++;
-            if (after !== 2) {
-              bad++;
-              const again = await read();
-              // eslint-disable-next-line no-restricted-syntax -- test site only
-              await new Promise((r) => setTimeout(r, 300));
-              const later = await read();
-              const other = (await db.prepare(`SELECT COUNT(*) AS n, now() AS at FROM kv_config WHERE key LIKE ?`).bind(`${id}%`).first<{ n: number }>())?.n;
-              seen.push([before, changes, after, again, later, other]);
-            }
-            await db.prepare("DELETE FROM kv_config WHERE key LIKE ?").bind(`${id}%`).run();
-          }
-          report[`${name} ${mark}`] = [`${bad} of ${times} wrong, without values ${badBare}`, ...seen.slice(0, 2)];
-        }
-      }
-    }
-    if (isPreviewHostname(c.req.url) && c.req.query("n")) {
-      const { SupabaseAdapter } = await import("./lib/supabase-compat");
-      const { freshReads } = await import("./lib/db-reads");
-      const db = new SupabaseAdapter(sql) as unknown as D1Database;
-      const n = Math.min(40, Number(c.req.query("n")) || 0);
-      const run = async (name: string, work: (i: number) => Promise<unknown>) => {
-        const each: number[] = [];
-        for (let i = 0; i < n; i++) {
-          const a = Date.now();
-          await work(i);
-          each.push(Date.now() - a);
-        }
-        report[name] = each;
-      };
-      const one = (h: D1Database, i: number) => h.prepare("SELECT CAST(? AS INTEGER) AS i").bind(i).first<{ i: number }>();
-      await run("driverAlone", async (i) => await sql`SELECT ${i}::int AS i`);
-      await run("oneTrip", (i) => one(db, i));
-      await run("freshRead", (i) => one(freshReads(db), i));
-      const kv = c.env.SESSION_CACHE;
-      if (kv) {
-        await kv.put("ping:hot", "1", { expirationTtl: 300 });
-        await run("kvGetHot", () => kv.get("ping:hot"));
-        await run("kvGetMissing", (i) => kv.get(`ping:none:${Date.now()}:${i}`));
-        await run("kvPut", (i) => kv.put(`ping:put:${i}`, String(Date.now()), { expirationTtl: 60 }));
-        await run("kvPutOneKey", () => kv.put("ping:one", String(Date.now()), { expirationTtl: 60 }).catch(() => undefined));
-      }
-      // Never from Hyperdrive's cache: the text holds a volatile function.
-      await run("oneTripUncached", (i) => db.prepare("SELECT CAST(? AS INTEGER) AS i, random() AS r").bind(i).first());
-      await run("driverAloneUncached", async (i) => await sql`SELECT ${i}::int AS i, random() AS r`);
-      const touch = (i: number) => db.prepare("UPDATE kv_config SET value = value WHERE key = ?").bind(`no-such-key-${i}`);
-      await run("batchOf5Writes", (i) => db.batch([touch(i), touch(i), touch(i), touch(i), touch(i)]));
-      await run("tenTogether", () => Promise.all(Array.from({ length: 10 }, (_, k) => one(db, k))));
-      let wrong = 0;
-      const ask = async (k: number) => {
-        const kind = (k * 7) % 5;
-        const want = kind === 1 ? "22012" : kind === 2 ? "22P02" : kind === 3 ? "UNDEFINED_VALUE" : k;
-        const text = kind === 1 ? "SELECT 10 / (CAST(? AS INTEGER) * 0) AS n" : "SELECT CAST(? AS INTEGER) AS n, repeat('x', 2000) AS filler";
-        const got = await db.prepare(text).bind(kind === 2 ? `${k}x` : kind === 3 ? undefined : k).first<{ n: number }>().then((r) => r?.n, (e) => (e as { code?: string }).code);
-        if (got !== want) wrong++;
-      };
-      for (let round = 0; round < 5; round++) await Promise.all(Array.from({ length: 200 }, (_, k) => ask(k + round)));
-      report.asked = 1000;
-      report.wrong = wrong;
-      const trace = await fetch("https://www.cloudflare.com/cdn-cgi/trace").then((r) => r.text());
-      ranIn = /colo=(\w+)/.exec(trace)?.[1] ?? "";
-    }
     return c.json({
       ok: true,
-      report,
-      ranIn,
       elapsedMs: ms,
       via: c.env.HYPERDRIVE ? "hyperdrive" : "direct",
       ...rows[0],
@@ -743,9 +598,16 @@ app.post("/api/internal/rebuild-dashboard-snapshot", async (c) => {
       "SELECT COUNT(*) AS n FROM dashboard_snapshot",
     ).first<{ n: number }>();
     await c.var.DB.prepare("DELETE FROM dashboard_snapshot").run();
+    // Rides along: the only nightly clean-up there is.
+    const { pruneIdempotencyKeys } = await import("./lib/idempotency");
+    const keysRemoved = await pruneIdempotencyKeys(c.var.DB).catch((err) => {
+      console.warn("[rebuild-dashboard-snapshot] idempotency keys not removed:", err);
+      return null;
+    });
     return c.json({
       ok: true,
       tenantsInvalidated: beforeRes?.n ?? 0,
+      keysRemoved,
       elapsedMs: Date.now() - t0,
       note: "Snapshots invalidated; next /api/dashboard/overview read re-computes per tenant.",
     });
@@ -965,12 +827,21 @@ app.post("/api/internal/warm-lists", async (c) => {
   steps.push(["finishedGoods", async () => {
     try {
       const { finishOrdersLeft } = await import("./lib/finish-left-orders");
+      const { finishFibreLeft } = await import("./lib/fibre-with-packing");
+      // Packed orders with only Fibre open come first: this finishes them. Goods
+      // that are left are posted also when that fails.
+      const fibre = await finishFibreLeft(c.var.DB, hasTime).catch((e) => {
+        console.error("[warm-lists] finishFibreLeft failed", e);
+        warm.failed.push("fibreWithPacking");
+        return { orders: 0, older: 0, cards: [] };
+      });
       const r = await finishOrdersLeft(c.var.DB);
-      if (r.done > 0) {
-        const { invalidateProductionCachesAfterScan } = await import("./routes/production-orders/_helpers");
+      if (r.done > 0 || fibre.cards.length > 0) {
+        const { fireAndForgetSyncJc, invalidateProductionCachesAfterScan } = await import("./routes/production-orders/_helpers");
+        for (const { po, card } of fibre.cards) await fireAndForgetSyncJc(c, card, po);
         await invalidateProductionCachesAfterScan(c);
       }
-      out.finishedGoods = { ok: r.failed === 0, ...r };
+      out.finishedGoods = { ok: r.failed === 0, ...r, fibreWithPacking: fibre.orders, fibreOlder: fibre.older };
       if (r.failed > 0) warm.failed.push(`finishedGoods x${r.failed}`);
       else note("finishedGoods", r.done > 0);
     } catch (e) {
@@ -989,6 +860,18 @@ app.post("/api/internal/warm-lists", async (c) => {
       fail("deptCompleted", e);
     }
   }]);
+  // Hours and docks of punches whose work was cut off or failed. This is pay, so it
+  // does not take turns with the others: always first, one short question when there
+  // is nothing.
+  try {
+    const { finishPunchesLeft } = await import("./lib/after-punch");
+    const r = await finishPunchesLeft(c.var.DB, hasTime);
+    out.punches = { ok: r.failed === 0, ...r };
+    if (r.failed > 0) warm.failed.push(`punches x${r.failed}`);
+    else note("punches", r.done > 0);
+  } catch (e) {
+    fail("punches", e);
+  }
   // No step starts past the budget; a different one goes first in each 5-minute
   // slot, so none is left out every time.
   const first = slot % steps.length;
@@ -1171,37 +1054,9 @@ app.post("/api/internal/nightly-pi-gl-backfill", async (c) => {
   if (!(await constantTimeEqual(given, expected))) {
     return c.json({ ok: false, error: "forbidden" }, 403);
   }
-  try {
-    const result = await backfillPiGlPostings(c.var.DB, "hookka", {});
-    if (result.failed > 0) {
-      console.error("[nightly-pi-gl-backfill] some PIs failed to post:", result.failures);
-    }
-    // GL self-heal sweeps (owner rule 2026-07-23 「以后不要有这个原因」):
-    // cancelled invoices whose reversal never landed (BUG-2026-07-23-002)
-    // and other-party bills whose creation GL never landed
-    // (BUG-2026-07-23-003). Both idempotent; best-effort so a sweep error
-    // never kills the PI backfill result.
-    let cancelSweep: unknown = null;
-    let opbSweep: unknown = null;
-    try {
-      const { sweepCancelledInvoiceReversals } = await import("./routes/invoices");
-      cancelSweep = await sweepCancelledInvoiceReversals(c.var.DB, true);
-    } catch (e) {
-      console.error("[nightly-gl-selfheal] cancel-reversal sweep failed:", e);
-      cancelSweep = { error: String(e) };
-    }
-    try {
-      const { sweepOtherPartyBillGl } = await import("./routes/accounting");
-      opbSweep = await sweepOtherPartyBillGl(c.var.DB, "hookka", true);
-    } catch (e) {
-      console.error("[nightly-gl-selfheal] other-party-bill sweep failed:", e);
-      opbSweep = { error: String(e) };
-    }
-    return c.json({ ok: true, ...result, cancelSweep, opbSweep });
-  } catch (e) {
-    console.error("[nightly-pi-gl-backfill] error:", e);
-    return c.json({ ok: false, error: "backfill failed" }, 500);
-  }
+  // Each part runs on its own and says so (lib/nightly-gl-post.ts).
+  const r = await runNightlyGlPostings(c.var.DB, "hookka");
+  return c.json(r, r.ok ? 200 : 500);
 });
 
 // Nightly AR/AP running-counter rebuild (owner rule 2026-07-06 「让他不会漂」).
@@ -1420,9 +1275,9 @@ app.post("/api/internal/backup-prune", async (c) => {
 // session — the same pattern as /api/qc-pending/trigger above. Closes every
 // prior-day forgotten punch (clocked in, never out) at shift end as a NORMAL
 // shift, flagged in Attendance — even for workers who are absent the next day
-// (the per-clock-in self-heal in routes/worker.ts can't reach those). Idempotent
+// (the per-clock-in self-heal can't reach those). Idempotent
 // via the `clockOut IS NULL` guard. Workflow: .github/workflows/auto-clockout.yml
-// (~00:30 MYT). Runtime logic is autoCloseStalePunches in routes/worker.ts.
+// (~00:30 MYT). Runtime logic is autoCloseStalePunches in lib/after-punch.ts.
 app.post("/api/internal/auto-clockout", async (c) => {
   const expected = c.env.CRON_SECRET;
   if (!expected || expected.length < 16) {
@@ -1434,7 +1289,7 @@ app.post("/api/internal/auto-clockout", async (c) => {
     return c.json({ ok: false, error: "forbidden" }, 403);
   }
   try {
-    const { autoCloseStalePunches } = await import("./routes/worker");
+    const { autoCloseStalePunches } = await import("./lib/after-punch");
     const result = await autoCloseStalePunches(c.var.DB);
     return c.json({ ok: true, ...result });
   } catch (err) {
@@ -1664,7 +1519,7 @@ import organisations from "./routes/organisations";
 import salesOrders from "./routes/sales-orders";
 import stockAllocations from "./routes/stock-allocations";
 import purchaseOrders from "./routes/purchase-orders";
-import purchaseInvoices, { backfillPiGlPostings } from "./routes/purchase-invoices";
+import purchaseInvoices from "./routes/purchase-invoices";
 import creditNotes from "./routes/credit-notes";
 import debitNotes from "./routes/debit-notes";
 import eInvoices from "./routes/e-invoices";
@@ -1678,9 +1533,9 @@ import packingLists from "./routes/packing-lists";
 // credential; auth bypass via PUBLIC_PREFIXES in lib/auth-middleware.ts).
 // Transitions reuse applyDeliveryOrderUpdate, the exact office PUT path.
 import publicDoQr from "./routes/public-do-qr";
-// Public rack STOCK-IN scan flow (no login — the token is the plain rack id;
-// auth bypass via PUBLIC_PREFIXES "/api/public/rack-qr/" in lib/auth-middleware.ts).
-// Writes via the SAME buildRackStockInStatements helper the worker route uses.
+// Rack STOCK-IN from a rack's QR page. Reads are public (PUBLIC_PREFIXES
+// "/api/public/rack-qr/" in lib/auth-middleware.ts); stock-in needs a sign-in.
+// Writes via the same stockInToRack (lib/rack-stock-in.ts) as the worker route.
 import publicRackQr from "./routes/public-rack-qr";
 // Public packing-sticker → RACK assignment (no login — the unguessable 64-hex
 // job_card qr_token IS the credential; auth bypass via PUBLIC_PREFIXES
@@ -1757,6 +1612,7 @@ import floorLive from "./routes/floor-live";
 import dashboardFinance from "./routes/dashboard-finance";
 import kpi from "./routes/kpi";
 import itSupport from "./routes/it-support";
+import workerAccountRemoval from "./routes/worker-account-removal";
 import meetings, { publicMeetings, pushMeetingsDirectory } from "./routes/meetings";
 import connectLogin from "./routes/connect-login";
 // Phase C #4 quick-win — MDM duplicate-detection review queue.
@@ -1764,7 +1620,7 @@ import mdm from "./routes/mdm";
 // Phase B.4 — file_assets storage (Supabase Storage-backed; was R2 before
 // the storage-supabase-migration). Returns 503 until SUPABASE_PROJECT_REF
 // + SUPABASE_SERVICE_KEY are configured; see docs/DR-RUNBOOK.md.
-import files from "./routes/files";
+import files, { KEPT_PICTURE } from "./routes/files";
 // Web Push — Worker Portal notifications. Mounted at /api/push BEFORE the auth
 // gate (each handler self-auths via worker token / push-cron secret).
 import push from "./routes/push";
@@ -1897,6 +1753,7 @@ app.route("/api/order-pieces", orderPieces);
 // Worker portal (mobile /worker pages). MUST mount AFTER /api/worker-auth so
 // the more-specific prefix wins matching — `/api/worker-auth/login` would
 // otherwise be a prefix-match for `/api/worker` if order flipped.
+app.route("/api/worker/account-removal", workerAccountRemoval);
 app.route("/api/worker", workerPortal);
 app.route("/api/departments", departments);
 app.route("/api/customer-hubs", customerHubs);
@@ -2265,8 +2122,6 @@ app.onError((err, c) => {
       success: false,
       error: "Something went wrong on our side. Please try again.",
       ref,
-      // Test site only: what broke, so that a trial there says it.
-      ...(isPreviewHostname(c.req.url) ? { raw, stack: err instanceof Error ? String(err.stack).slice(0, 900) : "" } : {}),
     },
     500,
   );

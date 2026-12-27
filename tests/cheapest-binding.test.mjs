@@ -51,6 +51,13 @@ test("nobody ordered from lately: the Main supplier still comes up", () => {
   assert.equal(cheapestBinding(list, today).id, "main");
 });
 
+test("a row without a price is never proposed before one with a price, unless it is Main", () => {
+  const empty = b("empty", 0);
+  const old = b("old", 900, { lastOrderedAt: "" });
+  assert.deepEqual(sortCheapestFirst([empty, old], today).map((x) => x.id), ["old", "empty"]);
+  assert.equal(cheapestBinding([empty, old, b("main", 0, { isMainSupplier: true })], today).id, "main");
+});
+
 test("four months back keeps to a real date", () => {
   assert.equal(monthsBefore("2026-11-07", 4), "2026-07-07");
   assert.equal(monthsBefore("2026-06-30", 4), "2026-02-28");

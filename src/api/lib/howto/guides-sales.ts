@@ -333,7 +333,7 @@ export const GUIDES: HowToGuide[] = [
       // src/api/routes/invoices.ts:1840-1844 — refuses a DO that is not DELIVERED
       "The delivery order is DELIVERED — the server refuses any other status (\"Only DELIVERED delivery orders can be invoiced\").",
       // src/api/routes/invoices.ts:1948 (nothing left to invoice), :2122 (invoice already exists for the DO)
-      "The DO still has un-invoiced lines (an invoice cannot bill the same goods twice).",
+      "The DO still has un-invoiced lines (an invoice cannot bill the same goods twice), and not everything on it came back on a delivery return (then there is nothing to invoice).",
     ],
     who: "Account / billing clerk",
     // src/api/routes/invoices.ts:1775 (POST create), :2502 (DRAFT → SENT needs invoices:post)

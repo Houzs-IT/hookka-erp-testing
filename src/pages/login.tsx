@@ -23,6 +23,8 @@ import { useMediaQuery } from "@/hooks/useMediaQuery";
 import LoginSnow from "@/components/login-snow";
 import { LoginCodeStep, type CodeStep } from "./login-code-step";
 import { explicitLoginTarget, needsFullLoad } from "@/lib/safe-next";
+import { isNativeApp } from "@/lib/native";
+import { PRIVACY_POLICY_URL } from "@/lib/privacy-policy";
 
 // ============================================================
 // MOBILE login design — ported 1:1 from the owner's design source
@@ -235,6 +237,7 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [codeStep, setCodeStep] = useState<CodeStep | null>(null);
+  const [code, setCode] = useState("");
   // Default ON: an unticked "Remember me" issues a SESSION cookie (no Max-Age)
   // + sessionStorage blob, both of which the browser drops on tab/window close
   // (brutal in incognito) → "mysteriously logged out" (owner 2026-06-27, staging).
@@ -301,6 +304,9 @@ export default function LoginPage() {
   async function landingPage(): Promise<string> {
     const explicit = getRedirectTarget();
     if (explicit) return explicit;
+    // The store app is the phone screens on every device; an iPad would
+    // otherwise be sent to the desktop site with no way back.
+    if (isNativeApp()) return "/m";
     try {
       const res = await fetch("/api/auth/me/permissions", {
         credentials: "include",
@@ -338,7 +344,8 @@ export default function LoginPage() {
         // survives browser restart) or session-only (cleared on browser close)
         // auth cookie. Checked → stay logged in across restarts; unchecked →
         // sign out when the browser closes. See src/api/routes/auth.ts.
-        body: JSON.stringify({ email: trimmedEmail, password, rememberMe }),
+        // `nativeApp`: in the phone app a ticked sign-in lasts 30 days, then asks again.
+        body: JSON.stringify({ email: trimmedEmail, password, rememberMe, nativeApp: isNativeApp() }),
       });
       const json = (await res.json()) as LoginResponse;
       if (!res.ok || !json.success) {
@@ -437,6 +444,7 @@ export default function LoginPage() {
 
   function leaveCodeStep() {
     setCodeStep(null);
+    setCode("");
     setPassword("");
   }
 
@@ -658,6 +666,8 @@ export default function LoginPage() {
             >
               <LoginCodeStep
                 step={codeStep}
+                code={code}
+                setCode={setCode}
                 rememberMe={rememberMe}
                 onDone={finishCodeStep}
                 onBack={leaveCodeStep}
@@ -899,6 +909,22 @@ export default function LoginPage() {
             />
           </form>
           )}
+          <a
+            href={PRIVACY_POLICY_URL.office}
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{
+              display: "block",
+              textAlign: "center",
+              marginBottom: "calc(env(safe-area-inset-bottom, 0px) + 12px)",
+              padding: "8px 0",
+              fontSize: "12px",
+              color: p.sub,
+              textDecoration: "underline",
+            }}
+          >
+            Privacy policy
+          </a>
         </div>
       </div>
     );
@@ -1011,6 +1037,8 @@ export default function LoginPage() {
             {codeStep ? (
               <LoginCodeStep
                 step={codeStep}
+                code={code}
+                setCode={setCode}
                 rememberMe={rememberMe}
                 onDone={finishCodeStep}
                 onBack={leaveCodeStep}

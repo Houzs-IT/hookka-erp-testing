@@ -3374,6 +3374,7 @@
    "permissions": [],
    "bodyKeys": [
     "email",
+    "nativeApp",
     "password",
     "rememberMe"
    ],
@@ -3537,6 +3538,7 @@
    "permissions": [],
    "bodyKeys": [
     "code",
+    "nativeApp",
     "pendingToken",
     "rememberMe",
     "userId"
@@ -6969,6 +6971,7 @@
     "poId",
     "purchaseOrgCode",
     "qcStatus",
+    "receiveAnyway",
     "receiveDate",
     "receivedBy",
     "shipped_date",
@@ -7036,8 +7039,10 @@
     "notes",
     "purchaseOrgCode",
     "qcStatus",
+    "receiveAnyway",
     "receivedBy",
     "status",
+    "supplierDoNo",
     "supplier_do_no"
    ],
    "readsBody": true,
@@ -9072,6 +9077,21 @@
    "audit": "none",
    "tier": "high",
    "reason": "money / payroll"
+  },
+  {
+   "method": "POST",
+   "path": "/api/it-support/account-removal",
+   "module": "it-support",
+   "file": "src/api/routes/it-support.ts",
+   "permissions": [],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything; only the person's own press in Hookka asks for their account to be removed",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -16633,6 +16653,25 @@
   },
   {
    "method": "POST",
+   "path": "/api/supplier-materials/price-gaps/fill",
+   "module": "supplier-materials",
+   "file": "src/api/routes/supplier-materials.ts",
+   "permissions": [
+    "supplier-materials:update",
+    "supplier-materials:create"
+   ],
+   "bodyKeys": [
+    "ids"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "route (after only)",
+   "tier": "normal",
+   "reason": ""
+  },
+  {
+   "method": "POST",
    "path": "/api/supplier-payments",
    "module": "supplier-payments",
    "file": "src/api/routes/supplier-payments.ts",
@@ -17868,7 +17907,8 @@
     "empNo",
     "firstTimePin",
     "phoneLast4",
-    "pin"
+    "pin",
+    "rememberMe"
    ],
    "readsBody": true,
    "bodyPassedOn": false,
@@ -18108,6 +18148,20 @@
   },
   {
    "method": "POST",
+   "path": "/api/worker/account-removal",
+   "module": "worker",
+   "file": "src/api/routes/worker-account-removal.ts",
+   "permissions": [],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "never",
+   "reason": "worker phone app (worker PIN token), not an office login"
+  },
+  {
+   "method": "POST",
    "path": "/api/worker/announcements/:id/ack",
    "module": "worker",
    "file": "src/api/routes/announcements.ts",
@@ -18126,23 +18180,16 @@
    "module": "worker",
    "file": "src/api/routes/worker.ts",
    "permissions": [],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "action",
+    "lat",
+    "lng",
+    "photo"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "watched (before+after)",
-   "deletesRows": {
-    "tables": [
-     "payroll_hour_deductions"
-    ],
-    "soft": false,
-    "allowed": [],
-    "unallowed": [
-     "payroll_hour_deductions"
-    ],
-    "softAllowed": false,
-    "replacesOwnLines": false
-   },
+   "audit": "none",
    "tier": "never",
    "reason": "worker phone app (worker PIN token), not an office login"
   },
@@ -18256,12 +18303,25 @@
    "file": "src/api/routes/worker.ts",
    "permissions": [],
    "bodyKeys": [
-    "phone"
+    "phone",
+    "pin"
    ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "login_failures"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "login_failures"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": true
+   },
    "tier": "never",
    "reason": "worker phone app (worker PIN token), not an office login"
   },
@@ -18294,9 +18354,21 @@
     "rackLocationId"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "rack_items"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "rack_items"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "worker phone app (worker PIN token), not an office login"
   },

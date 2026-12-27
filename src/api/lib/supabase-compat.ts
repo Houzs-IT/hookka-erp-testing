@@ -29,7 +29,6 @@
 // ---------------------------------------------------------------------------
 import type { Sql, TransactionSql } from 'postgres'
 import renameMapJson from './column-rename-map.json' with { type: 'json' }
-import { typesKnown, type OneTripSql } from './pg-one-trip'
 
 const renameMap = renameMapJson as Record<string, string>
 
@@ -294,26 +293,63 @@ function singleAddColumn(pgSql: string): [string, string] | null {
   return [m[1].toLowerCase(), m[2].toLowerCase()]
 }
 
+const CREATE_INDEX_IF_MISSING = /^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+IF\s+NOT\s+EXISTS\s+"?(\w+)"?\s+ON\s([^;]*);?\s*$/i
+const DROP_CONSTRAINT_IF_THERE =
+  /^\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?"?(\w+)"?\s+DROP\s+CONSTRAINT\s+IF\s+EXISTS\s+"?(\w+)"?\s*;?\s*$/i
+
 /**
- * BUG-2026-12-24-861: Postgres takes ACCESS EXCLUSIVE for every ALTER TABLE,
- * even an ADD COLUMN IF NOT EXISTS that changes nothing, and every query on
- * the table then queues behind it. True only when the catalog PROVES the
- * column is there; a failed catalog read sends the ALTER as before.
- * Not cached: another isolate may drop the column, and one index lookup is
- * cheaper than the ALTER it replaces.
+ * BUG-2026-12-24-861, BUG-2026-12-27-173843: Postgres takes ACCESS EXCLUSIVE for
+ * every ALTER TABLE and a SHARE lock for every CREATE INDEX, also when nothing
+ * changes, and every query on the table then queues behind it. True only when the
+ * catalog PROVES that nothing would change; a failed catalog read sends the
+ * statement as before. Not cached: another isolate may change the table, and one
+ * catalog look is cheaper than the lock it replaces.
  */
-async function isAddOfExistingColumn(sql: Sql, pgSql: string): Promise<boolean> {
-  const target = singleAddColumn(pgSql)
-  if (!target) return false
-  try {
-    const rows = await sql.unsafe(
-      'SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 AND column_name = $2',
-      target,
-    )
-    return rows.length > 0
-  } catch {
-    return false
+async function changesNothing(sql: Sql, pgSql: string): Promise<boolean> {
+  const proven = async (query: string, args: string[], when: (rows: number) => boolean): Promise<boolean> => {
+    try {
+      return when((await sql.unsafe(query, args)).length)
+    } catch {
+      return false
+    }
   }
+  const column = singleAddColumn(pgSql)
+  if (column) {
+    return proven(
+      'SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 AND column_name = $2',
+      column,
+      (n) => n > 0,
+    )
+  }
+  const index = CREATE_INDEX_IF_MISSING.exec(pgSql)
+  if (index) {
+    return proven('SELECT 1 FROM pg_indexes WHERE schemaname = current_schema() AND indexname = $1', [index[1].toLowerCase()], (n) => n > 0)
+  }
+  const constraint = DROP_CONSTRAINT_IF_THERE.exec(pgSql)
+  if (constraint) {
+    // The table must be there: without it Postgres says so, and callers rely on that.
+    return proven(
+      `SELECT 1 FROM pg_class t WHERE t.relnamespace = current_schema()::regnamespace AND t.relname = $1 AND t.relkind IN ('r','p')
+          AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conrelid = t.oid AND lower(k.conname) = $2)`,
+      [constraint[1].toLowerCase(), constraint[2].toLowerCase()],
+      (n) => n > 0,
+    )
+  }
+  return false
+}
+
+/** How long a change of a table may wait for its lock: everybody else on the table waits behind it. */
+export const DDL_LOCK_WAIT = '5s'
+const LOCKS_A_TABLE = /^\s*(?:ALTER\s+TABLE|DROP\s+(?:INDEX|TABLE)|CREATE\s+(?:UNIQUE\s+)?INDEX)\s(?!\s*CONCURRENTLY)/i
+
+/** Sends one statement; a change of a table gives up its lock after DDL_LOCK_WAIT (Postgres' own limit is two minutes). */
+async function send(sql: Sql, pgSql: string, params: unknown[]): Promise<unknown> {
+  // Inside a transaction the client has no begin(): that one keeps its own limits.
+  if (!LOCKS_A_TABLE.test(pgSql) || typeof sql.begin !== 'function') return sql.unsafe(pgSql, params as never)
+  return sql.begin(async (tx) => {
+    await tx.unsafe(`SET LOCAL lock_timeout = '${DDL_LOCK_WAIT}'`)
+    return tx.unsafe(pgSql, params as never)
+  })
 }
 
 /** Told about every statement that ran, with the rows it touched (lib/ref-cache.ts). */
@@ -366,13 +402,11 @@ export class PgBoundStatement {
   }
 
   async run(): Promise<{ success: true; meta: D1Meta; results: [] }> {
-    if (await isAddOfExistingColumn(this.sql, this.pgSql)) {
+    if (await changesNothing(this.sql, this.pgSql)) {
       return { success: true, meta: { ...emptyMeta }, results: [] }
     }
     const t0 = Date.now()
-    const res = (await withConnRetry(() =>
-      this.sql.unsafe(this.pgSql, this.params as never),
-    )) as unknown as {
+    const res = (await withConnRetry(() => send(this.sql, this.pgSql, this.params))) as {
       count?: number
     }
     const changes = typeof res.count === 'number' ? res.count : 0
@@ -425,7 +459,7 @@ export class PgPreparedStatement {
  * at runtime with a clear "not a function" error.
  */
 export class SupabaseAdapter {
-  private sql: Sql & Partial<Pick<OneTripSql, 'readTogether'>>
+  private sql: Sql
   /** Set only on the adapter `transaction()` hands out. */
   private tx: TransactionSql | null
   onWrite?: OnWrite
@@ -527,23 +561,10 @@ export class SupabaseAdapter {
   async batch<T = unknown>(
     stmts: (PgBoundStatement | PgPreparedStatement | D1PreparedStatement)[],
   ): Promise<{ results: T[]; success: true; meta: D1Meta }[]> {
-    const list = stmts.map(ownStatement)
-    const { readTogether } = this.sql
-    const t0 = Date.now()
-    const answers = this.inSavepoint
-      ? // Inside transaction(): the batch is one savepoint, still all-or-nothing.
-        await this.inSavepoint((s) => sendAll(s, list))
-      : await withConnRetry(() =>
-          readTogether && list.every((s) => changesNothing(s.pgSql))
-            ? readTogether(list.map((s) => [s.pgSql, s.params]))
-            : this.sql.begin((tx) => sendAll(tx, list)),
-        )
-    const duration = Date.now() - t0
-    const out = (answers as (T[] & { count?: number })[]).map((rows) => ({
-      results: rows as T[],
-      success: true as const,
-      meta: { ...emptyMeta, duration, changes: typeof rows.count === 'number' ? rows.count : rows.length, rows_read: rows.length },
-    }))
+    // Inside transaction(): the batch is one savepoint, still all-or-nothing.
+    const out = this.inSavepoint
+      ? await this.inSavepoint((s) => runBatch<T>(s, stmts))
+      : await withConnRetry(() => this.sql.begin((tx) => runBatch<T>(tx, stmts)))
     for (let i = 0; i < stmts.length; i++) {
       await this.onWrite?.((stmts[i] as PgBoundStatement).pgSql, out[i]?.meta.changes)
     }
@@ -551,31 +572,33 @@ export class SupabaseAdapter {
   }
 }
 
-type OwnStatement = Pick<PgBoundStatement, 'pgSql' | 'params'>
-
-function ownStatement(s: PgBoundStatement | PgPreparedStatement | D1PreparedStatement): OwnStatement {
-  if (s instanceof PgBoundStatement) return s
-  if (s instanceof PgPreparedStatement) return { pgSql: s.pgSql, params: [] }
-  // D1PreparedStatement from routes that still type-annotate locally —
-  // tolerated at runtime because our own prepare() emits PgPrepared* too.
-  throw new Error(
-    "SupabaseAdapter.batch: got a D1PreparedStatement from the real D1 API — mixing D1 and Supabase in one batch is not supported.",
-  )
-}
-
-/** In doubt false: a row lock (FOR UPDATE) or a WITH that writes needs its transaction. */
-const changesNothing = (pgSql: string) =>
-  /^\s*(?:SELECT|WITH)\b/i.test(pgSql) && !/\b(?:INSERT|UPDATE|DELETE|MERGE|SHARE|nextval|setval|pg_\w*lock\w*)\b/i.test(pgSql)
-
-/** Each statement goes out right behind the one before; the first failure stops the transaction and is the one thrown. */
-async function sendAll(tx: { unsafe: Sql['unsafe'] }, list: OwnStatement[]): Promise<unknown[]> {
-  const sent: Promise<unknown>[] = []
-  for (const { pgSql, params } of list) {
-    const known = typesKnown(pgSql, params)
-    sent.push(tx.unsafe(pgSql, params as never))
-    // The first answer of a text teaches the types to the same text further down.
-    // The driver has at most 100 questions on the way.
-    if (!known || sent.length % 100 === 0) await Promise.all(sent)
+async function runBatch<T>(
+  tx: { unsafe: Sql['unsafe'] },
+  stmts: (PgBoundStatement | PgPreparedStatement | D1PreparedStatement)[],
+): Promise<{ results: T[]; success: true; meta: D1Meta }[]> {
+  const out: { results: T[]; success: true; meta: D1Meta }[] = []
+  for (const s of stmts) {
+    // D1PreparedStatement from routes that still type-annotate locally —
+    // tolerated at runtime because our own prepare() emits PgPrepared* too.
+    if (!(s instanceof PgBoundStatement || s instanceof PgPreparedStatement)) {
+      throw new Error(
+        "SupabaseAdapter.batch: got a D1PreparedStatement from the real D1 API — mixing D1 and Supabase in one batch is not supported.",
+      )
+    }
+    const t0 = Date.now()
+    const params = s instanceof PgBoundStatement ? s.params : []
+    const rows = (await tx.unsafe(s.pgSql, params as never)) as unknown as T[]
+    const rowsCount = (rows as unknown as { count?: number }).count
+    out.push({
+      results: rows,
+      success: true,
+      meta: {
+        ...emptyMeta,
+        duration: Date.now() - t0,
+        changes: typeof rowsCount === 'number' ? rowsCount : rows.length,
+        rows_read: rows.length,
+      },
+    })
   }
-  return Promise.all(sent)
+  return out
 }

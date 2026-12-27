@@ -1,5 +1,7 @@
 import { DEAD_STOCK_LOCKED, isDeadStockOrder } from "../lib/dead-stock-marks";
 import { freshReads } from "../lib/db-reads";
+import { loadOrderProgress, PROGRESS_KINDS, type ProgressKind } from "../lib/order-list-progress";
+import { finishedWithPacking, finishFibreWithPacking } from "../lib/fibre-with-packing";
 import { STEP_FROM_STOCK, stockFilledAmong } from "../lib/spare-wip-store";
 import { resolveSearchLimit, SEARCH_ROW_MAX, splitSearchPage } from "./production-orders/po-search";
 import { historyLimit, parseHistoryCursor, type HistoryPage } from "./production-orders/po-history";
@@ -170,7 +172,7 @@ import {
 import { fanOutTarget, singleCardTarget } from "../lib/outsource-targets";
 import type { IssueHandover } from "../lib/outsource-issue";
 import { PRODUCTION_ORDERS_READ } from "../lib/read-gates";
-import { loadHistoricalFgs, loadHistoricalWips } from "../lib/stock-item-history";
+import { loadHistoricalFgs, loadHistoricalWips, loadStockItemChoices } from "../lib/stock-item-history";
 
 // ---------------------------------------------------------------------------
 // overdue-counts snapshot key — ONE definition, used by the route AND the warm
@@ -619,6 +621,18 @@ app.get("/overdue-counts", async (c) => {
   return c.json({ success: true, ...(result as object) });
 });
 
+// GET /api/production-orders/progress?of=sales|service|consignment
+app.get("/progress", async (c) => {
+  const refused = await requireAnyRead(c, PRODUCTION_ORDERS_READ, ["operations"]);
+  if (refused) return refused;
+  const of = c.req.query("of") as ProgressKind;
+  if (!PROGRESS_KINDS.includes(of)) {
+    return c.json({ success: false, error: "Say which orders: sales, service or consignment" }, 400);
+  }
+  const scope = await salesOrderScopeSql(c, "po.salesOrderId", "po.consignmentOrderId");
+  const data = await loadOrderProgress(c.var.DB, getOrgId(c), of, scope);
+  return c.json({ success: true, data });
+});
 
 // ---------------------------------------------------------------------------
 // GET /api/production-orders/tracker-summary
@@ -1419,47 +1433,28 @@ app.get("/", async (c) => {
 });
 
 // ---------------------------------------------------------------------------
-// GET /api/production-orders/historical-wips
-// Distinct WIPs that have appeared in any JobCard to date.
+// GET /api/production-orders/historical-wips and /historical-fgs
+// The picker of "New stock production order": every distinct item ever made, newest
+// first, the first 80 that match ?q= &category= &wipType= &size= &fabric=.
+// ?choices=1 adds what its drop-downs offer.
 // ---------------------------------------------------------------------------
+const STOCK_ITEMS_SHOWN = 80;
+async function stockItemList(c: Context<Env>, load: typeof loadHistoricalWips | typeof loadHistoricalFgs) {
+  const orgId = getOrgId(c);
+  const { q, category, wipType, size, fabric } = c.req.query();
+  const { rows, total } = await load(c.var.DB, orgId, { q, category, wipType, size, fabric, limit: STOCK_ITEMS_SHOWN });
+  const choices = c.req.query("choices") === "1" ? await loadStockItemChoices(c.var.DB, orgId) : undefined;
+  return c.json({ success: true, data: rows, total, truncated: total > rows.length, choices });
+}
 app.get("/historical-wips", async (c) => {
   const refused = await requireAnyRead(c, PRODUCTION_ORDERS_READ, ["operations"]);
   if (refused) return refused;
-  const orgId = getOrgId(c);
-  // PR 7 follow-up 2026-05-21 — cache-aside snapshot, like the other
-  // aggregation endpoints. cache_key='' (no query params).
-  const { withSnapshot } = await import("../lib/snapshot");
-  const result = await withSnapshot(
-    c.var.DB,
-    {
-      tableName: "historical_wips_snapshot",
-      sourceTables: ["production_orders", "job_cards"],
-    },
-    orgId,
-    async () => ({ success: true, data: await loadHistoricalWips(c.var.DB, orgId) }),
-  );
-  return c.json(result);
+  return stockItemList(c, loadHistoricalWips);
 });
-
-// ---------------------------------------------------------------------------
-// GET /api/production-orders/historical-fgs
-// ---------------------------------------------------------------------------
 app.get("/historical-fgs", async (c) => {
   const refused = await requireAnyRead(c, PRODUCTION_ORDERS_READ, ["operations"]);
   if (refused) return refused;
-  const orgId = getOrgId(c);
-  // Cache-aside snapshot (see historical-wips above).
-  const { withSnapshot } = await import("../lib/snapshot");
-  const result = await withSnapshot(
-    c.var.DB,
-    {
-      tableName: "historical_fgs_snapshot",
-      sourceTables: ["production_orders", "job_cards"],
-    },
-    orgId,
-    async () => ({ success: true, data: await loadHistoricalFgs(c.var.DB, orgId) }),
-  );
-  return c.json(result);
+  return stockItemList(c, loadHistoricalFgs);
 });
 
 // ---------------------------------------------------------------------------
@@ -1881,6 +1876,13 @@ async function postScannedOrder(db: D1Database, poId: string): Promise<void> {
   }
 }
 
+/** Packing of this order was just finished by a scan: its open Fibre goes with it. */
+async function finishFibreOf(c: Context<Env>, db: D1Database, poId: string): Promise<void> {
+  for (const { po, card } of await finishFibreWithPacking(db, [poId])) {
+    scheduleFireAndForget(c, fireAndForgetSyncJc(c, card, po));
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Pillow carton fan-out (owner 2026-11-20: 「pillow 全部都一箱」). The carton's
 // packing sticker carries ONE pillow's card; when that card completes, the
@@ -1978,6 +1980,7 @@ async function completeCartonPillows(
         touched = true;
       }
       if (!touched) continue;
+      await finishFibreOf(c, db, sib.id);
       const after = await recomputePoStatusAndProgress(db, sib.id);
       if (after?.after?.status === "COMPLETED") {
         await postProductionOrderCompletion(db, sib.id);
@@ -2474,6 +2477,11 @@ app.post("/:id/scan-complete", async (c) => {
     }
     assignedSlot = took;
     if (took === 1) newCompletedAt = nowIso;
+    // Fibre that was finished with Packing has nobody's name yet: one sticker
+    // signs the whole line (owner 2026-12-27).
+    if (took === 1 && slots.every((s) => !s.pic1Id) && (await finishedWithPacking(db, target.jc))) {
+      for (const s of slots) if (s.id !== target.slot.id) await claimPieceSlot(db, s.id, worker, nowIso);
+    }
   }
 
   // Rollup: one scanned piece marks the JC COMPLETED (whole-WIP rule).
@@ -2522,6 +2530,7 @@ app.post("/:id/scan-complete", async (c) => {
     // F2 — labor cost posting (idempotent per jobCardId).
     await postJobCardLabor(db, mergedJc.id, target.po.id);
     await consumeRmForScannedJc(db, target.po.id, mergedJc);
+    if ((target.jc.departmentCode || "").toUpperCase() === "PACKING") await finishFibreOf(c, db, target.po.id);
   }
 
   // PO progress rollup. currentDepartment is refreshed here (with a SOFA

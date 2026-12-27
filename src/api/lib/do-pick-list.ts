@@ -14,6 +14,7 @@
 // The caller checks delivery-orders:read and passes its customer scope in.
 // ---------------------------------------------------------------------------
 import { INVOICEABLE_DO_STATUS, isInvoiceableDo } from "../../lib/invoiceable-do";
+import { markNothingToInvoice } from "./do-all-returned";
 
 type Row = Record<string, unknown>;
 type Scope = { clause: string; binds: string[] };
@@ -71,7 +72,9 @@ export async function loadDoPickList(
     }));
   }
   const picked = rows.map(pickRow);
-  return pickFor === "invoice" ? picked.filter(isInvoiceableDo) : picked;
+  if (pickFor !== "invoice") return picked;
+  await markNothingToInvoice(db, picked);
+  return picked.filter(isInvoiceableDo);
 }
 
 /**
@@ -111,6 +114,7 @@ export async function loadDoPickListForSo(
     .all<Row>();
   const picked = (res.results ?? []).map(pickRow);
   if (picked.length === 0) return [];
+  await markNothingToInvoice(db, picked);
 
   const lines = await db
     .prepare(

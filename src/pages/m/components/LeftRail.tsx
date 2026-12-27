@@ -23,6 +23,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Monitor,
+  ShieldCheck,
 } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { M } from "../theme";
@@ -34,6 +35,7 @@ import { isCurrentRow, visibleModuleGroups, withMenuBadges, withRoleGates, type 
 import { useMenuBadges } from "../lib/use-menu-badges";
 import { unreadBadgeText, useUnreadNotificationCount } from "../lib/use-unread-count";
 import { statusLabel } from "@/lib/status-labels";
+import { PRIVACY_POLICY_URL } from "@/lib/privacy-policy";
 
 type RailEntry =
   | { kind: "section"; label: string }
@@ -282,6 +284,11 @@ export function LeftRail({
       <a href="/change-password" aria-label="Change password" title={compact ? "Change password" : undefined} style={{ display: "flex", alignItems: "center", justifyContent: compact ? "center" : "flex-start", gap: 8, minHeight: 44, padding: compact ? "8px" : "8px 10px", textDecoration: "none", color: M.raisin, fontSize: 12, fontWeight: 600 }}>
         <KeyRound size={16} color={M.taupe} strokeWidth={1.9} aria-hidden="true" />
         {compact ? null : "Change password"}
+      </a>
+
+      <a href={PRIVACY_POLICY_URL.office} target="_blank" rel="noopener noreferrer" aria-label="Privacy policy" title={compact ? "Privacy policy" : undefined} style={{ display: "flex", alignItems: "center", justifyContent: compact ? "center" : "flex-start", gap: 8, minHeight: 44, padding: compact ? "8px" : "8px 10px", textDecoration: "none", color: M.raisin, fontSize: 12, fontWeight: 600 }}>
+        <ShieldCheck size={16} color={M.taupe} strokeWidth={1.9} aria-hidden="true" />
+        {compact ? null : "Privacy policy"}
       </a>
 
       {/* Dark/Light mode toggle — CHANGELOG: "Fold 版在左栏底部". */}

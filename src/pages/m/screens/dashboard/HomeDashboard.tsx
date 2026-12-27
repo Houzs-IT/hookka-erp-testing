@@ -430,23 +430,22 @@ function ViewBar({
   );
 }
 
-// Dashboard picker: 2-column tiles (Home Sales v12). The list is the repo's own (what the role may open); the repo's
-// unbuilt OCR entry is left out of the picker, as in the design, but its ?view=ocr link still resolves.
+// Dashboard picker: 2-column tiles (Home Sales v12). The list is the repo's own (what the role may open); unbuilt
+// views are left out (app stores refuse placeholder screens), but their ?view= links still resolve.
 function ViewsSheet({ open, allowed, current, onPick, onClose }: { open: boolean; allowed: DashView[]; current: DashView | null; onPick: (v: DashView) => void; onClose: () => void }) {
   if (!open) return null;
   return (
     <SheetFrame open title="Dashboard" sub="Choose which dashboard to view" onClose={onClose}>
       <div role="radiogroup" aria-label="Dashboard" style={{ display: "grid", gridTemplateColumns: "repeat(2,minmax(0,1fr))", gap: 10, marginTop: 4 }}>
-        {DASHBOARD_VIEWS.filter((v) => v.key !== "ocr" && allowed.includes(v.key)).map((v) => {
+        {DASHBOARD_VIEWS.filter((v) => v.built && allowed.includes(v.key)).map((v) => {
           const Icon = VIEW_ICON[v.key];
           const on = v.key === current;
           return (
             <button key={v.key} type="button" role="radio" aria-checked={on} onClick={() => onPick(v.key)}
-              style={{ position: "relative", overflow: "hidden", minWidth: 0, display: "flex", alignItems: "center", gap: 10, minHeight: 58, padding: "10px 12px", border: "none", borderRadius: 16, background: on ? `linear-gradient(160deg, ${M.card}, color-mix(in srgb, ${M.card} 70%, transparent))` : `color-mix(in srgb, ${M.card} ${v.built ? 75 : 45}%, transparent)`, boxShadow: on ? "inset 0 0 0 1.5px #6B5C32, 0 10px 22px -14px rgba(107,92,50,.45)" : "inset 0 0 0 1px rgba(201,169,97,.2)", fontFamily: "inherit", textAlign: "left", cursor: "pointer", WebkitTapHighlightColor: "transparent" }}>
-              <span aria-hidden="true" style={{ width: 34, height: 34, flex: "none", borderRadius: 11, background: v.built ? ON_GRADIENT : M.divider, display: "flex", alignItems: "center", justifyContent: "center" }}><Icon size={16} strokeWidth={2.1} color={v.built ? "#FFFFFF" : M.faint} /></span>
+              style={{ position: "relative", overflow: "hidden", minWidth: 0, display: "flex", alignItems: "center", gap: 10, minHeight: 58, padding: "10px 12px", border: "none", borderRadius: 16, background: on ? `linear-gradient(160deg, ${M.card}, color-mix(in srgb, ${M.card} 70%, transparent))` : `color-mix(in srgb, ${M.card} 75%, transparent)`, boxShadow: on ? "inset 0 0 0 1.5px #6B5C32, 0 10px 22px -14px rgba(107,92,50,.45)" : "inset 0 0 0 1px rgba(201,169,97,.2)", fontFamily: "inherit", textAlign: "left", cursor: "pointer", WebkitTapHighlightColor: "transparent" }}>
+              <span aria-hidden="true" style={{ width: 34, height: 34, flex: "none", borderRadius: 11, background: ON_GRADIENT, display: "flex", alignItems: "center", justifyContent: "center" }}><Icon size={16} strokeWidth={2.1} color="#FFFFFF" /></span>
               <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 1 }}>
-                <span style={{ fontSize: 13.5, fontWeight: 700, color: v.built ? M.raisin : M.muted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{v.label}</span>
-                {!v.built ? <span style={{ fontSize: 11, fontWeight: 600, color: M.faint }}>Coming soon</span> : null}
+                <span style={{ fontSize: 13.5, fontWeight: 700, color: M.raisin, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{v.label}</span>
               </span>
               {on ? <span style={{ flex: "none", width: 20, height: 20, borderRadius: "50%", backgroundColor: "#6B5C32", display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 3px 8px -3px rgba(107,92,50,.8)" }}><Check size={12} strokeWidth={3} color="#FFFFFF" aria-hidden="true" /></span> : null}
             </button>

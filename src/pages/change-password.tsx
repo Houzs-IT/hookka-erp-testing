@@ -11,7 +11,9 @@ import { useNavigate } from "react-router-dom";
 import PasswordStrengthMeter from "@/components/PasswordStrengthMeter";
 import { PASSWORD_RULE, validatePasswordStrength } from "@/api/lib/password-strength";
 import { TwoStepCard } from "@/components/two-step-card";
+import { AccountRemovalCard } from "@/components/account-removal-card";
 import { clearAuth, getCurrentUser } from "@/lib/auth";
+import { PRIVACY_POLICY_URL } from "@/lib/privacy-policy";
 
 const INPUT = {
   background: "rgba(20, 18, 15, 0.6)",
@@ -144,6 +146,10 @@ export default function ChangePasswordPage() {
           </form>
         )}
         {!done && !forced && <TwoStepCard />}
+        {!done && !forced && <AccountRemovalCard />}
+        <a href={PRIVACY_POLICY_URL.office} target="_blank" rel="noopener noreferrer" className="block text-center mt-4 py-3 hover:underline" style={LINK}>
+          Privacy policy
+        </a>
       </div>
     </div>
   );

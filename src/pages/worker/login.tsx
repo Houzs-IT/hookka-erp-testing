@@ -4,7 +4,8 @@
 // Three screens share this page, swapped via local state:
 //   1. mode = "login" — enter empNo + PIN via the gold keypad (default)
 //   2. mode = "setup" — empNo found but no PIN yet → create one
-//   3. mode = "reset" — forgot PIN → verify with phone last-4
+//   3. mode = "reset" — forgot PIN, or an old PIN that must be replaced →
+//      verify with phone last-4
 //
 // The API's /login returns `needsSetup: true` (HTTP 200) when a
 // worker has no PIN on record — we flip to setup mode on that.
@@ -32,8 +33,10 @@ import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { IdCard, Delete, Sun, Moon } from "lucide-react";
 import { useT, workerError } from "@/lib/worker-i18n";
+import { safeNextPath } from "@/lib/safe-next";
 import { canonEmp } from "@/lib/emp-no";
 import { isTypingTarget } from "@/lib/typing-target";
+import { PRIVACY_POLICY_URL } from "@/lib/privacy-policy";
 import {
   WORKER_TOKEN_KEY,
   WORKER_ME_KEY,
@@ -333,11 +336,15 @@ export default function WorkerLoginPage() {
   // A plain message that is not a failure (PIN changed, choose a new PIN).
   const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  // Ticked: stay signed in for 30 days. Not ticked: 12 hours.
+  const [rememberMe, setRememberMe] = useState(true);
 
   // The server answers in English; these two have a translated sentence.
   function serverMessage(message: string | undefined): string {
     if (message === "Phone last-4 does not match") return t("login.phoneMismatch");
     if (message?.startsWith("Too many login attempts")) return t("login.tooMany");
+    if (message?.startsWith("Too many wrong tries")) return t("login.phoneLocked");
+    if (message?.startsWith("Too many PIN set-ups")) return t("login.networkBusy");
     return workerError(t, message);
   }
 
@@ -358,7 +365,7 @@ export default function WorkerLoginPage() {
       const res = await fetch("/api/worker-auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ empNo: empNo.trim(), pin: usePin }),
+        body: JSON.stringify({ empNo: empNo.trim(), pin: usePin, rememberMe }),
       });
       const data = asWorkerAuthResponse(await res.json());
       if (!data) {
@@ -422,6 +429,7 @@ export default function WorkerLoginPage() {
           empNo: empNo.trim(),
           firstTimePin: pin,
           phoneLast4,
+          rememberMe,
         }),
       });
       const data = asWorkerAuthResponse(await res.json());
@@ -495,7 +503,9 @@ export default function WorkerLoginPage() {
     } catch {
       /* ignore */
     }
-    navigate("/worker", { replace: true });
+    // Came from a rack or packing sticker QR page: go back to it.
+    const next = safeNextPath(new URLSearchParams(window.location.search).get("next"));
+    navigate(next && /^\/[rp]\//.test(next) ? next : "/worker", { replace: true });
   }
 
   // ----- Keypad → PIN -----
@@ -541,7 +551,7 @@ export default function WorkerLoginPage() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, empNo, pin]);
+  }, [mode, empNo, pin, rememberMe]);
 
   const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "back"];
 
@@ -887,6 +897,8 @@ export default function WorkerLoginPage() {
                 </p>
               )}
 
+              <RememberTick p={p} checked={rememberMe} onChange={setRememberMe} label={t("login.rememberMe")} />
+
               {/* keypad */}
               <div
                 style={{
@@ -935,9 +947,7 @@ export default function WorkerLoginPage() {
                 role="button"
                 style={{
                   textAlign: "center",
-                  margin: "16px 0",
-                  paddingBottom:
-                    "calc(env(safe-area-inset-bottom, 0px) + 8px)",
+                  margin: "16px 0 8px",
                   fontSize: "12.5px",
                   color: p.accent,
                   fontWeight: 600,
@@ -946,6 +956,21 @@ export default function WorkerLoginPage() {
               >
                 {t("login.forgotPin")}
               </div>
+              <a
+                href={PRIVACY_POLICY_URL.worker}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{
+                  display: "block",
+                  textAlign: "center",
+                  padding: "8px 0 calc(env(safe-area-inset-bottom, 0px) + 12px)",
+                  fontSize: "12px",
+                  color: p.sub,
+                  textDecoration: "underline",
+                }}
+              >
+                {t("common.privacy")}
+              </a>
             </div>
           )}
 
@@ -998,6 +1023,7 @@ export default function WorkerLoginPage() {
                   placeholder="••••••"
                 />
               </Field>
+              <RememberTick p={p} checked={rememberMe} onChange={setRememberMe} label={t("login.rememberMe")} />
               {error && <ErrorBanner>{error}</ErrorBanner>}
               <button type="submit" disabled={loading} className={btnPrimary}>
                 {loading ? t("common.loading") : t("login.submit")}
@@ -1122,6 +1148,28 @@ function keyStyle(p: Palette): React.CSSProperties {
     cursor: "pointer",
     userSelect: "none",
   };
+}
+
+function RememberTick({ p, checked, onChange, label }: {
+  p: Palette;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  label: string;
+}) {
+  return (
+    <label style={{ display: "flex", alignItems: "center", gap: "10px", minHeight: "44px", cursor: "pointer", fontSize: "13px", color: p.sub }}>
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(e) => {
+          onChange(e.target.checked);
+          e.target.blur(); // the PIN keys on a keyboard stand down while a box has focus
+        }}
+        style={{ width: "18px", height: "18px", accentColor: p.accent }}
+      />
+      {label}
+    </label>
+  );
 }
 
 function FieldLabel({

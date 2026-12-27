@@ -194,7 +194,7 @@ function CreatePurchaseInvoicePage() {
   const { data: invResp } = useCachedJson<{
     success?: boolean;
     data?: { rawMaterials?: RawMaterial[] };
-  }>("/api/inventory");
+  }>("/api/inventory?buckets=rawMaterials");
   const { data: bindingsResp } = useCachedJson<
     { success?: boolean; data?: SupplierMaterialBinding[] } | SupplierMaterialBinding[]
   >("/api/supplier-materials");

@@ -26,8 +26,7 @@
 import type { Context, Hono } from "hono";
 import type { Env } from "../worker";
 import { todayYmdMY } from "../../lib/utils";
-import { resolveWorkerToken } from "../routes/worker-auth";
-import { watchWrites, type Tracked, type Watch, type WatchPlan } from "./entity-audit";
+import { diffTracked, watchWrites, workerActor, writeChanges, type Tracked, type Watch, type WatchPlan } from "./entity-audit";
 import { attendanceRows } from "./attendance-read";
 
 type Obj = Record<string, unknown>;
@@ -228,6 +227,39 @@ export function attendanceWatch(d: DB, workerId: string, dates: string[]): Watch
   };
 }
 
+/**
+ * The journal entry of a phone punch, written behind its reply: the same entry a
+ * watch around the route would write, without its seven questions in front of it.
+ * `was`: today's row before the punch, null when there was none, its names in small
+ * letters. `work`: what the punch set off. It runs in here because its hours and
+ * dock belong into the entry; it runs whatever happens to the journal.
+ */
+export async function journalPunch(
+  c: Context<Env>,
+  punch: { workerId: string; name: string; empNo: string | null; date: string; action: string; was: Obj | null },
+  work: (() => Promise<unknown>) | null,
+): Promise<void> {
+  const watch = attendanceWatch(db(c), punch.workerId, [punch.date, yesterdayYmd(punch.date)]);
+  const look = () =>
+    watch.load().catch((e) => {
+      console.warn("[entity-audit] read failed resource=attendance:", e);
+      return null;
+    });
+  // The punch is in it, its hours and its dock are not yet.
+  const punched = await look();
+  if (work) await work();
+  const after = work ? await look() : punched;
+  if (!punched || !after) return;
+  const was = punch.was && photoMarks(punch.was);
+  const before = punched.flatMap((r) => {
+    if (r.key !== `att:${punch.date}`) return [r];
+    if (!was) return [];
+    const fields = Object.fromEntries(Object.entries(r.fields).map(([k, v]) => [k, k.toLowerCase() in was ? was[k.toLowerCase()] : v]));
+    return [{ ...r, fields }];
+  });
+  await writeChanges(c, diffTracked(watch.resource, before, after, punch.action), workerActor(punch.workerId, punch.name, punch.empNo), "scan");
+}
+
 export function payslipWatch(d: DB, period: string): Watch {
   return {
     resource: "payslips",
@@ -350,15 +382,7 @@ export function registerEntityAudit(app: Hono<Env>): void {
     const r = await db(c).prepare("SELECT employeeId, date FROM attendance_records WHERE id = ?").bind(c.req.param("id") ?? "").first<Obj>();
     return r ? { watches: [attendanceWatch(db(c), str(pick(r, "employeeId", "employee_id")), [str(r.date)])] } : null;
   }));
-  app.use("/api/worker/clock", watchWrites(["POST"], async (c) => {
-    const token = c.req.header("x-worker-token");
-    if (!token) return null;
-    const workerId = await resolveWorkerToken(db(c), token);
-    if (!workerId) return null;
-    const today = todayYmdMY();
-    const b = await body(c);
-    return { watches: [attendanceWatch(db(c), workerId, [today, yesterdayYmd(today)])], action: str(b.action).toLowerCase() || "punch", source: "scan" };
-  }));
+  // The phone punch (POST /api/worker/clock) journals itself behind its reply: journalPunch above.
   const byWorkerDate = async (c: Context<Env>): Promise<WatchPlan | null> => {
     const b = await body(c);
     let workerId = str(b.workerId);

@@ -71,7 +71,7 @@ Approach: build shared tooling first, pilot on **Delivery**, byte-identical veri
 - Kills the shape-version / drift / competing-hooks bug class structurally.
 
 ### Infra
-- Hyperdrive Smart Placement; reduce sequential per-request queries (batch/parallelize).
+- API pinned beside the database (`[placement] region` in wrangler.toml; "smart" chose a place 200 ms away on 2026-12-27); reduce sequential per-request queries (batch/parallelize).
 
 ## Rollout plan (each phase = own branch, staging-first, byte-identical + scan-realtime gate)
 

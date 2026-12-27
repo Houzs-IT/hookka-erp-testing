@@ -57,6 +57,7 @@ test("a small body is written to localStorage as before", async () => {
 test("a body over the quota is kept in memory without a write, and the old saved copy goes", async () => {
   await load("/api/x?b", { success: true, data: "old" });
   assert.equal([...store.keys()].filter((k) => k.endsWith("/api/x?b")).length, 1);
+  await new Promise((r) => setTimeout(r, 1100)); // within a second of an answer the next page does not ask
   const big = { success: true, data: "x".repeat(QUOTA + 1) };
   assert.equal((await load("/api/x?b", big)).data.length, QUOTA + 1);
   assert.deepEqual(writes, [], "no attempt to store a body that cannot fit");

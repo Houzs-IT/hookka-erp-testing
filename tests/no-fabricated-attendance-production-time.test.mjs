@@ -151,17 +151,19 @@ test("GET /api/attendance publishes the unmeasured fields as null, never a numbe
 });
 
 test("the phone punch and the forgotten-punch auto-close fabricate nothing either", () => {
+  // The punch, and what it sets off (the auto-close lives there since 2026-12-27).
   const src = read("src/api/routes/worker.ts");
+  const after = read("src/api/lib/after-punch.ts");
 
   for (const bad of FABRICATION_TOKENS) {
     assert.ok(
-      !src.includes(bad),
-      `worker.ts: "${bad}" is the same fabrication the office punch carried — ` +
+      !src.includes(bad) && !after.includes(bad),
+      `worker.ts / after-punch.ts: "${bad}" is the same fabrication the office punch carried — ` +
         "it lived here TWICE (POST /clock and autoCloseForgottenPunch).",
     );
   }
   assert.ok(
-    !/productionTimeMinutes\s*=\s*Math\./.test(src),
+    !/productionTimeMinutes\s*=\s*Math\./.test(src + after),
     "worker.ts: productionTimeMinutes must not be computed",
   );
   assert.ok(
@@ -173,11 +175,11 @@ test("the phone punch and the forgotten-punch auto-close fabricate nothing eithe
   // (a forgotten punch pays as a normal shift) survives — workingMinutes is
   // still the contracted shift and the row still says so in `notes`. Deleting
   // that would be the over-correction.
-  const auto = src.slice(
-    src.indexOf("async function autoCloseForgottenPunch"),
-    src.indexOf("// Midnight cron entry"),
+  const auto = after.slice(
+    after.indexOf("async function autoCloseForgottenPunch"),
+    after.indexOf("/** One step, inside its transaction"),
   );
-  assert.ok(auto.length > 200, "worker.ts: autoCloseForgottenPunch must exist");
+  assert.ok(auto.length > 200, "after-punch.ts: autoCloseForgottenPunch must exist");
   assert.ok(
     !auto.includes("prodMin"),
     "autoCloseForgottenPunch: the fabricated production-minutes variable must be gone",
@@ -203,12 +205,12 @@ test("the phone punch and the forgotten-punch auto-close fabricate nothing eithe
   // Both write paths clear through the ONE shared helper, so a future fix to
   // either surface cannot drift from the other.
   assert.ok(
-    src.includes('import { metricsNullable } from "./attendance"'),
-    "worker.ts: both punch surfaces must clear the columns through the shared " +
+    src.includes('import { metricsNullable } from "./attendance"') && after.includes('import { metricsNullable } from "../routes/attendance"'),
+    "worker.ts, after-punch.ts: both punch surfaces must clear the columns through the shared " +
       "metricsNullable definition in attendance.ts",
   );
   assert.equal(
-    (src.match(/productionTimeMinutes = NULL, efficiencyPct = NULL,/g) ?? []).length,
+    ((src + after).match(/productionTimeMinutes = NULL, efficiencyPct = NULL,/g) ?? []).length,
     2,
     "worker.ts: BOTH clock-out paths (the punch and the auto-close) must clear " +
       "the unmeasured columns",

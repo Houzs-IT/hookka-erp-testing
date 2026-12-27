@@ -227,7 +227,7 @@ export const UNINVOICED_STATUSES = "SIGNED,DELIVERED";
  * invoiceNo and valueSen). Age from the day it was delivered.
  */
 export function summariseUninvoiced(rows: Obj[], today: string, origin: string, truncated: boolean) {
-  const open = rows.filter((r) => !str(r.invoiceNo).trim() && str(r.status) !== "INVOICED");
+  const open = rows.filter((r) => !str(r.invoiceNo).trim() && str(r.status) !== "INVOICED" && !r.nothingToInvoice);
   const day = (r: Obj) => ymd(r.deliveredAt) || ymd(r.signedAt) || ymd(r.deliveryDate);
   const lines = open
     .map((r) => {
@@ -261,7 +261,7 @@ export function summariseUninvoiced(rows: Obj[], today: string, origin: string, 
     byCustomer.set(l.customer, g);
   }
   return {
-    note: "Delivered (signed or delivered) delivery orders with no invoice yet. Age = days since delivery. Value = the DO's value in RM.",
+    note: "Delivered (signed or delivered) delivery orders with no invoice yet; one whose goods all came back is left out (nothing to bill). Age = days since delivery. Value = the DO's value in RM.",
     count: lines.length,
     valueRm: money ? r2(lines.reduce((t, l) => t + (l.valueRm ?? 0), 0)) : null,
     byAgeDays: buckets,

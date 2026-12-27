@@ -7,6 +7,7 @@ import type { Notice } from "./scan-notices";
 
 export type T = (id: string) => string;
 
+
 export type PiecePic = {
   pieceNo: number;
   pic1Id: string | null;

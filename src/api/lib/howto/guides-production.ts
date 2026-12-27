@@ -221,7 +221,7 @@ export const GUIDES: HowToGuide[] = [
         then: `A green box shows "Now working in" with the department name. Your hours count to that department from now. Scan again when you move to another line.`,
       },
       {
-        do: `Scan the job-card sticker of the piece you finished: tap "Scan QR / Barcode" and point at the sticker QR. If the camera will not read it, use "Upload photo", or type the number under the barcode in "Manual entry" and tap the search button.`,
+        do: `Scan the job-card sticker of the piece you finished: tap "Scan QR / Barcode", put the line on the sticker's code and hold still. If the camera will not read it, use "Upload photo", or type the number under the barcode in "Manual entry" and tap the search button.`,
         page: "/worker/scan",
         highlight: "Scan QR / Barcode",
         fields: [
@@ -296,6 +296,8 @@ export const GUIDES: HowToGuide[] = [
         case: "Packing sticker",
         differences: [
           `Completes exactly the scanned piece, then says "Choose the rack". A piece that failed QC (BLOCKED) or was cancelled is refused.`,
+          // src/api/lib/fibre-with-packing.ts finishFibreWithPacking
+          `When the last box of an order is packed, its open Fibre step is finished too, on the same day and without a name. The Fibre worker can still scan the Fibre sticker later to put their name on it.`,
         ],
       },
       {
@@ -320,7 +322,7 @@ export const GUIDES: HowToGuide[] = [
     module: "Quality",
     companies: ["ALL"],
     purpose:
-      `Record the result of a scheduled quality inspection: PASS / FAIL / N/A for every checklist item, with a reason and a photo for every FAIL. The office QC page handles all stages (raw material on receipt, in-process, finished goods), skips and history; floor workers can also do today's in-process checks for their own department on the phone (see the variant).`,
+      `Record the result of a scheduled quality inspection: PASS / FAIL / N/A for every checklist item, with a reason and a photo for every FAIL. The office QC page handles all stages (raw material on receipt, stored material drawn for production that day, in-process, finished goods), skips and history; floor workers can also do today's in-process checks for their own department on the phone (see the variant).`,
     prerequisites: [
       `An active checklist template exists for the department / stage (QUALITY → QC / Quality, "Templates" tab).`,
       `An inspection slot is open (slots are raised automatically; the office can also press "Make today's checks").`,

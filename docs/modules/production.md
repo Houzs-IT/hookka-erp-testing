@@ -89,18 +89,19 @@ Owns the shop floor: a **dept-tabbed WIP board** (one production_order per confi
 | `gateFanOutSequence` / `GET /sequence-unlocks` | `production-orders.ts:2663 / 496` | Fan-out scan gate (thin wrapper, passes the worker) / weekly unlock report |
 | `applyPoUpdates` | `src/api/routes/production-orders/_helpers.ts` | every PUT / PATCH / bulk-patch save, any number of rows; one order's patches apply in order (the remedy completes upstream first) |
 | `validateUnlockReason` / `UNLOCK_REASON_OPTIONS` | `src/api/lib/sequence-unlock-reasons.ts` | Server validation + the shared reason vocabulary (desktop + phone) |
-| `requireAdmin` | `src/api/lib/rbac.ts:400` | SUPER_ADMIN / ADMIN only — the nine bulk status writers in `import-completion/*` |
+| `requireAdmin` | `src/api/lib/rbac.ts:410` | SUPER_ADMIN / ADMIN only — the nine bulk status writers in `import-completion/*` |
 | `fetchFilteredPOs` | `production-orders/_helpers.ts:2045` | Board list query |
 | `ensurePendingMigrations` | `production-orders/_helpers.ts:139` | Runtime column self-apply |
 | `app.post("/:id/scan-complete[-dept/-shared]")` | `production-orders.ts:1862 / 2460 / 2787` | Dept scan complete (3 dept/auth variants) |
 | `app.patch("/:id")` / `app.post("/stock")` | `production-orders.ts:3772 / 1187` | PO edit (rack-assign) / make-to-stock create |
 | `app.post("/packing-rack-tokens")` | `production-orders.ts:1642` | Authed /p/ piece-token mint (batched) |
 | `GET /overdue-counts` | `production-orders.ts:393` | Server overdue set behind the grid chips |
+| `GET /progress` | `production-orders.ts:626` | Short list behind the Outstanding / Current Dept / Progress columns of Sales, Service Orders and Consignment |
 | `deriveTopLevelWipKey` / `breakBomIntoWips` | `src/api/lib/bom-wip-breakdown.ts:125 / 350` | THE wipKey formula / BOM → job-card WIPs |
 | `consumeRawMaterialsForJobCard` / `consumeRawMaterialsForPO` / `postJobCardLabor` | `src/api/lib/po-cost-cascade.ts:1518 / 1386 / 1568` | RM deducted per WIP at each job-card completion (2026-11-23) / whole-PO repair (import-completion only; PO completion calls `consumeRawMaterials` for all its orders at once) / labour GL posting |
 | `computeRequiredLines` | `src/api/lib/po-cost-cascade.ts:951` | THE required-qty calculation shared by RM deduction and the MRP |
-| `applyPackingRack` | `src/api/lib/packing-rack-write.ts:79` | Rack set/clear + rack_items occupancy mirror |
-| `PUT /templates/:id` / `POST /templates/bulk-process-edit` | `src/api/routes/bom.ts:606 / 754` | BOM template update / batch process edit |
+| `applyPackingRack` | `src/api/lib/packing-rack-write.ts:93` | Rack set/clear + rack_items occupancy mirror |
+| `PUT /templates/:id` / `POST /templates/bulk-process-edit` | `src/api/routes/bom.ts:617 / 754` | BOM template update / batch process edit |
 | `GET /:id/events` | `src/api/routes/job-cards.ts:430` | Job-card event timeline |
 
 ## Gotchas
@@ -115,7 +116,7 @@ Owns the shop floor: a **dept-tabbed WIP board** (one production_order per confi
 - **Minute rates land in `bom_templates.wipComponents`** via the typed minutes box on every BOM process row (`MinutesInput` in `bom.tsx`; the CAT 1-14 dropdown was removed 2026-10-05) and via `wip-times.tsx` + `wip-times.ts`; they feed `productionCostRatePerMinuteSen` in the cost cascade. (An earlier version of this doc named a `ProductionTimesDialog` in `bom.tsx` — no such component exists in the tree as of 2026-08-13.)
 - **camelCase DB columns** are dual-keyed (`r.camelCase ?? r.snake_case`); db-pg `toCamel` can't recover folded-lowercase camelCase. New columns snake_case; a camelCase write column needs a `column-rename-map.json` entry or it 400s.
 - **CNC hierarchy is FE-derived.** `cnc_templates` has no category column (from `products.category`) and `total_height` doubles as sofa seat size — no migration for the Model→Size/Seat→Files hierarchy.
-- **Packing rack → warehouse occupancy.** Office PATCH `/:id` (`production-orders.ts:3813` — this said `:8419`, the PRE-SPLIT line, which is past the end of the 3,944-line file), the public /p/ scan, and worker scan ALL funnel through `applyPackingRack` (`packing-rack-write.ts:71`), which also mirrors ONE `rack_items` row per piece + recomputes `rack_locations.status`. Piece identity comes from the shared `packingPieceIdentity` (`packing-piece-identity.ts:48`) — don't re-inline the formula (BUG-2026-06-25-007).
+- **Packing rack → warehouse occupancy.** Office PATCH `/:id` (`production-orders.ts:3813` — this said `:8419`, the PRE-SPLIT line, which is past the end of the 3,944-line file), the public /p/ scan, and worker scan ALL funnel through `applyPackingRack` (`packing-rack-write.ts:82`), which also mirrors ONE `rack_items` row per piece + recomputes `rack_locations.status`. Piece identity comes from the shared `packingPieceIdentity` (`packing-piece-identity.ts:48`) — don't re-inline the formula (BUG-2026-06-25-007).
 - **Overdue chips filter the main grid** (owner 2026-06-23) — clicking "Bedframe ⚠ N" / "Sofa ⚠ N" narrows the grid (`overduePanelMode` state, `filteredOrders`) to the server overdue set from `/overdue-counts` (`production-orders.ts:393`); it does NOT pop a separate panel. Don't reintroduce the drill-down panel.
 - **Combo pricing is upstream.** Sofa-combo pricing is backend-unified in `sales-orders.ts`; production reads the already-priced SO — never re-price in the production layer.
 

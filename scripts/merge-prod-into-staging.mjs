@@ -55,6 +55,7 @@ const SKIP = new Set([
   "push_subscriptions",
   "mcp_tokens",
   "outbox_emails",
+  "idempotency_keys", // whole answers of saves, kept one day
 ]);
 
 const prodUrl = process.env.PROD_DATABASE_URL;

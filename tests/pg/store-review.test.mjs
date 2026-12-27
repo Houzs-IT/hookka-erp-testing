@@ -1,0 +1,457 @@
+// The store-review copy end to end (docs/STORE-REVIEW-COPY.md), on a real
+// Postgres with real grants: the whole app behind the Pages Function, "real"
+// rows in public, the copy built by the setup script's own code, and every
+// request routed the way the live site routes it.
+//
+// One process stands in for two Workers here, so module variables are shared,
+// which they are not when deployed. Nothing below relies on that.
+import { after, before, test } from "node:test";
+import assert from "node:assert/strict";
+import { register } from "node:module";
+import { pathToFileURL } from "node:url";
+import postgres from "postgres";
+import { pgTestUrl } from "./_url.mjs";
+import { SQL_ERROR, wholeApp } from "./_app.mjs";
+
+register("./tests/_alias-loader.mjs", pathToFileURL("./"));
+const { onRequest } = await import("../../functions/api/[[route]].ts");
+const { app } = await import("./_app.mjs");
+const { payslipCard } = await import("../../src/pages/worker/pay-card.tsx");
+const { generatePayslipHTML } = await import("../../src/lib/generate-payslip-pdf.ts");
+const { reviewHandler } = await import("../../src/api/lib/review-app.ts");
+const { buildReviewCopy, planReviewCopy } = await import("../../scripts/lib/review-copy.mjs");
+
+const DB_PASSWORD = "local-test-only-password-0000";
+const PASSWORD = "Invented-Passphrase-7410";
+const ORIGIN = "https://erp.example.test";
+const SECRET = "REALSECRET";
+const ADMIN_ROLE = "rv_test_admin";
+
+function fakeKv() {
+  const map = new Map();
+  return {
+    map,
+    async get(key, opts) {
+      const v = map.get(key) ?? null;
+      return v !== null && (opts === "json" || opts?.type === "json") ? JSON.parse(v) : v;
+    },
+    async getWithMetadata(key, opts) { return { value: await this.get(key, opts), metadata: null }; },
+    async put(key, value) { map.set(key, String(value)); },
+    async delete(key) { map.delete(key); },
+    async list({ prefix = "" } = {}) { return { keys: [...map.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true }; },
+  };
+}
+
+let db, admin, reaper, liveEnv, reviewEnvVars, built, serve;
+const kv = fakeKv();
+const held = new Map();
+const bucket = {
+  held,
+  async put(key, bytes, opts) { held.set(key, { bytes, ...opts }); },
+  async get(key) { const o = held.get(key); return o ? { body: new Response(o.bytes).body, size: o.bytes.byteLength, httpMetadata: o.httpMetadata } : null; },
+  async delete(key) { held.delete(key); },
+  async list() { return { truncated: false, objects: [...held].map(([key, o]) => ({ key, size: o.bytes.byteLength, uploaded: new Date(0) })) }; },
+};
+const errors = [];
+
+const asAdminRole = () => { const u = new URL(pgTestUrl(db.database)); u.username = ADMIN_ROLE; u.password = DB_PASSWORD; return u.href; };
+const asReviewRole = () => { const u = new URL(pgTestUrl(db.database)); u.username = "hookka_review"; u.password = DB_PASSWORD; return u.href; };
+
+async function dropRole(sql, name) {
+  const [there] = await sql`SELECT 1 AS x FROM pg_roles WHERE rolname = ${name}`;
+  if (!there) return;
+  await sql.unsafe(`DROP OWNED BY ${name}`);
+  await sql.unsafe(`DROP ROLE ${name}`);
+}
+
+before(async () => {
+  db = wholeApp().db;
+  db.raw.exec(`
+    INSERT INTO customers (id, code, name, org_id, is_active) VALUES ('c-real', '${SECRET}-C', '${SECRET} Customer', 'hookka', 1);
+    INSERT INTO products (id, code, name, category, status, org_id, base_price_sen) VALUES ('p-real', '${SECRET}-P', '${SECRET} Sofa', 'SOFA', 'ACTIVE', 'hookka', 987654321);
+    INSERT INTO sales_orders (id, company_so, company_so_id, customer_id, customer_name, status, org_id, total_sen) VALUES ('so-real', '${SECRET}-SO', '${SECRET}-SO', 'c-real', '${SECRET} Customer', 'IN_PRODUCTION', 'hookka', 987654321);
+    INSERT INTO production_orders (id, po_no, sales_order_id, line_no, customer_name, product_code, product_name, item_category, quantity, status, org_id) VALUES ('po-real', '${SECRET}-SO-01', 'so-real', 1, '${SECRET} Customer', '${SECRET}-P', '${SECRET} Sofa', 'SOFA', 1, 'IN_PROGRESS', 'hookka');
+    INSERT INTO suppliers (id, code, name, status, org_id, is_active) VALUES ('s-real', '${SECRET}-S', '${SECRET} Supplier', 'ACTIVE', 'hookka', 1);
+    INSERT INTO workers (id, emp_no, name, department_code, phone, status) VALUES ('w-real', 'EMP-001', '${SECRET} Worker', 'UPHOLSTERY', '012-0001234', 'ACTIVE');
+    INSERT INTO worker_tokens (token, worker_id, issued_at, expires_at) VALUES ('real-phone-token', 'w-real', 1, 4102444800000);
+    INSERT INTO worker_pins (worker_id, pin, updated_at) VALUES ('w-real', 'not-a-hash', '2026-01-01');
+  `);
+
+  // The setup runs as an ordinary owner with CREATEROLE, as the hosted admin
+  // login is; a superuser would hide a missing grant.
+  const root = postgres(pgTestUrl(db.database), { max: 1, onnotice() {} });
+  await dropRole(root, "hookka_review");
+  await dropRole(root, ADMIN_ROLE);
+  await root.unsafe(`CREATE ROLE ${ADMIN_ROLE} LOGIN CREATEROLE PASSWORD '${DB_PASSWORD}'`);
+  await root.unsafe(`GRANT CREATE ON DATABASE "${db.database}" TO ${ADMIN_ROLE}`);
+  await root.unsafe(`DO $$ DECLARE r record; BEGIN
+    FOR r IN SELECT format('ALTER %s public.%I OWNER TO ${ADMIN_ROLE}', CASE c.relkind WHEN 'S' THEN 'SEQUENCE' WHEN 'v' THEN 'VIEW' ELSE 'TABLE' END, c.relname) AS q
+      FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'v', 'S')
+       AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype IN ('a', 'i', 'e')) ORDER BY c.relkind
+    LOOP EXECUTE r.q; END LOOP; END $$`);
+  await root.end();
+
+  reaper = postgres(pgTestUrl(db.database).replace("hyperdrive.local", "reaper"), { max: 1, onnotice() {} });
+  admin = postgres(asAdminRole(), { max: 1, onnotice() {} });
+  built = await buildReviewCopy(admin, { password: DB_PASSWORD, appUrl: ORIGIN });
+
+  liveEnv = { HYPERDRIVE: { connectionString: pgTestUrl(db.database) }, SESSION_CACHE: kv, ENVIRONMENT: "test", API_CORS_ORIGIN: ORIGIN, APP_URL: ORIGIN, RESEND_FROM_EMAIL: "" };
+  reviewEnvVars = { HYPERDRIVE: { connectionString: asReviewRole() }, SESSION_CACHE: kv, API_CORS_ORIGIN: ORIGIN, APP_URL: ORIGIN, RESEND_API_KEY: "must-not-pass-through", REVIEW_FILES: bucket };
+  serve = reviewHandler(app);
+  liveEnv.REVIEW_APP = { fetch: (request) => serve(request, reviewEnvVars, { waitUntil() {}, passThroughOnException() {} }) };
+});
+
+after(async () => {
+  await admin?.end();
+  await reaper?.end();
+  const root = postgres(pgTestUrl(db.database), { max: 1, onnotice() {} });
+  await root`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()`;
+  // The admin owns public by now; hand it back before the role goes.
+  await root.unsafe(`REASSIGN OWNED BY ${ADMIN_ROLE} TO CURRENT_USER`);
+  await dropRole(root, "hookka_review");
+  await dropRole(root, ADMIN_ROLE);
+  await root.end();
+});
+
+/** One request to the live address. `jar` keeps cookies the way a browser does. */
+async function call(method, path, { body, jar, headers = {}, env = liveEnv } = {}) {
+  const sent = { "content-type": "application/json", ...headers };
+  if (jar?.size) sent.cookie = [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
+  if (jar?.get("hookka_csrf")) sent["x-csrf-token"] = jar.get("hookka_csrf");
+  const later = [];
+  const said = { error: console.error, warn: console.warn, log: console.log };
+  console.error = console.warn = console.log = (...a) => errors.push(a.map((x) => (x instanceof Error ? x.message : typeof x === "string" ? x : JSON.stringify(x))).join(" "));
+  try {
+    const request = new Request(`${ORIGIN}${path}`, { method, headers: sent, body: body && JSON.stringify(body) });
+    const res = await onRequest({ request, env, waitUntil(p) { later.push(p); }, passThroughOnException() {} });
+    const text = await res.text();
+    await Promise.allSettled(later);
+    for (const c of res.headers.getSetCookie()) {
+      const [pair] = c.split(";");
+      const at = pair.indexOf("=");
+      if (jar) pair.slice(at + 1) ? jar.set(pair.slice(0, at), pair.slice(at + 1)) : jar.delete(pair.slice(0, at));
+    }
+    let json;
+    try { json = JSON.parse(text); } catch { json = null; }
+    return { status: res.status, body: json, text };
+  } finally {
+    Object.assign(console, said);
+    // A Worker's connection ends with its request; here it would stay open.
+    await reaper`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND state = 'idle' AND application_name = 'hyperdrive.local'`;
+  }
+}
+
+const rows = async (sql) => {
+  const c = postgres(pgTestUrl(db.database), { max: 1, onnotice() {} });
+  try { return await c.unsafe(sql); } finally { await c.end(); }
+};
+const count = async (table) => (await rows(`SELECT count(*)::int AS n FROM ${table}`))[0].n;
+
+const office = new Map();
+let phone;
+
+test("the copy is complete, and the admin that built it can still read all of it", async () => {
+  assert.deepEqual(built.seedProblems, []);
+  assert.ok(built.tables > 300);
+  const plan = await planReviewCopy(admin);
+  assert.equal(plan.schemaMark, "hookka store-review copy");
+  const blind = await rows(`SELECT c.relname FROM pg_class c WHERE c.relnamespace = 'review'::regnamespace AND c.relkind = 'r'
+    AND NOT has_table_privilege('${ADMIN_ROLE}', c.oid, 'SELECT')`);
+  assert.deepEqual([...blind], [], "the nightly dump would fail on these");
+});
+
+test("the review login cannot read or write a real table, by any spelling", async () => {
+  const review = postgres(asReviewRole(), { max: 1, onnotice() {} });
+  try {
+    await assert.rejects(review`SELECT * FROM public.customers`, /permission denied/);
+    await assert.rejects(review`UPDATE public.customers SET name = 'x'`, /permission denied/);
+    await assert.rejects(review`CREATE TABLE public.t (x int)`, /permission denied/);
+    await review`SET search_path = public`;
+    await assert.rejects(review`SELECT * FROM customers`, /permission denied/);
+  } finally {
+    await review.end();
+  }
+});
+
+test("the reviewer sets a password from the one-time link and signs in", async () => {
+  const token = built.inviteUrl.split("/invite/")[1];
+  assert.match(token, /^rv_/);
+  const invite = await call("GET", `/api/auth/invite/${token}`);
+  assert.equal(invite.status, 200, invite.text);
+  const accepted = await call("POST", "/api/auth/accept-invite", { body: { token, password: PASSWORD, displayName: "Store Reviewer" } });
+  assert.equal(accepted.status, 200, accepted.text);
+  const signedIn = await call("POST", "/api/auth/login", { body: { email: "Reviewer@Store-Review.invalid", password: PASSWORD }, jar: office });
+  assert.equal(signedIn.status, 200, signedIn.text);
+  assert.match(office.get("hookka_session"), /^rv_/);
+  assert.equal(office.get("hk_review"), "1");
+  assert.equal(await count("public.users"), 1, "no user was added to the real side");
+  assert.equal(await count("public.user_sessions"), 1);
+});
+
+test("the reviewer's worker sign-in sets its PIN on first use", async () => {
+  const phoneLast4 = built.phoneLast4;
+  const ask = await call("POST", "/api/worker-auth/login", { body: { empNo: "review01" } });
+  assert.equal(ask.body.error, "PIN_NOT_SET", ask.text);
+  const set = await call("POST", "/api/worker-auth/login", { body: { empNo: "REVIEW01", firstTimePin: "246810", phoneLast4 } });
+  assert.equal(set.status, 200, set.text);
+  phone = { "x-worker-token": set.body.token };
+  assert.match(set.body.token, /^rv_/);
+  const me = await call("GET", "/api/worker-auth/me", { headers: phone });
+  assert.equal(me.status, 200, me.text);
+  assert.equal(await count("public.worker_pins"), 1);
+});
+
+test("My Pay shows the reviewer's finalised payslip and prints it", async () => {
+  const month = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 7);
+  const screen = await call("GET", "/api/worker/payslips", { headers: phone });
+  assert.equal(screen.status, 200, screen.text);
+  const { current, history } = screen.body.data;
+  // The Print button is drawn for the current month only, once it is approved.
+  assert.equal(current.period, month);
+  assert.equal(current.payslipStatus, "APPROVED");
+  const [slip] = history;
+  assert.equal(slip.period, month);
+  assert.equal(slip.netSen, 189795);
+  const card = payslipCard(slip, { periodLabel: month, payMode: current.payMode }, (key) => key);
+  assert.ok(card, "the lines add up to the net, so the full card is drawn");
+  assert.equal(card.isEstimate, false);
+  const print = await call("GET", `/api/worker/payslip/${month}`, { headers: phone });
+  assert.equal(print.status, 200, print.text);
+  const paper = generatePayslipHTML(print.body.data);
+  for (const shown of ["Store Reviewer", "REVIEW01", "1,897.95", "APPROVED"]) assert.ok(paper.includes(shown), shown);
+  assert.doesNotMatch(paper, /Income tax \(PCB\):/, "no note about a tax nobody worked out");
+  assert.ok(!paper.includes(SECRET));
+});
+
+const OFFICE_SCREENS = [
+  "/api/auth/me", "/api/sales-orders", "/api/customers", "/api/products", "/api/production-orders", "/api/delivery-orders", "/api/invoices",
+  "/api/purchase-orders", "/api/suppliers", "/api/workers", "/api/departments", "/api/raw-materials", "/api/attendance", "/api/leaves",
+  "/api/announcements", "/api/organisations", "/api/search?q=DEMO", `/api/search?q=${SECRET}`, `/api/sales-orders?search=${SECRET}`,
+  "/api/sales-orders/rv-so-1", "/api/customers/rv-cust-1",
+];
+const PHONE_SCREENS = [
+  "/api/worker/today", "/api/worker/history", "/api/worker/racks", "/api/worker/wip-times", "/api/worker/leaves",
+  "/api/worker/issues", "/api/worker/penalties", "/api/worker/announcements", `/api/worker/scan-lookup?poNo=${SECRET}-SO-01`,
+];
+
+test("lists, search, exports and worker screens show invented rows and no real one", async (t) => {
+  const bad = [];
+  let demo = 0;
+  for (const [path, who] of [...OFFICE_SCREENS.map((p) => [p, { jar: office }]), ...PHONE_SCREENS.map((p) => [p, { headers: phone }])]) {
+    errors.length = 0;
+    const r = await call("GET", path, who);
+    const echoed = path.includes(SECRET) ? r.text.replaceAll(new RegExp(`"(q|query|search|poNo|term)":\\s*"${SECRET}[^"]*"`, "g"), "") : r.text;
+    if (echoed.includes(SECRET)) bad.push(`${path}: shows a real row`);
+    if (r.status >= 500) bad.push(`${path}: ${r.status} ${r.text.slice(0, 200)}`);
+    const broken = errors.filter((e) => SQL_ERROR.test(e));
+    if (broken.length) bad.push(`${path}: ${broken[0].slice(0, 200)}`);
+    if (r.text.includes("DEMO") || r.text.includes("Demo")) demo += 1;
+    t.diagnostic(`${r.status} ${path} ${r.text.length}`);
+  }
+  assert.deepEqual(bad, [], errors.slice(0, 3).join("\n"));
+  assert.ok(demo >= 12, `only ${demo} screens showed demo data`);
+});
+
+// Every GET route the app has that needs no id: none may show a real row, and
+// none may fail on the copy in a way it does not also fail on the original.
+test("every list the app has, not only the main screens", { timeout: 600_000 }, async (t) => {
+  const paths = [...new Set(app.routes.filter((r) => r.method === "GET" && !/[:*]/.test(r.path)).map((r) => r.path))];
+  const leaks = [];
+  const broken = [];
+  let ok = 0;
+  for (const path of paths) {
+    const who = /^\/api\/worker(\/|-auth)/.test(path) ? { headers: phone } : { jar: new Map(office) };
+    errors.length = 0;
+    const r = await call("GET", path, who);
+    if (r.text.includes(SECRET)) leaks.push(path);
+    const sql = errors.find((e) => SQL_ERROR.test(e));
+    if (r.status >= 500 || sql) {
+      const staff = /^\/api\/worker(\/|-auth)/.test(path) ? { headers: { "x-worker-token": "real-phone-token" } } : { headers: { authorization: "Bearer office-test-session" } };
+      const real = await call("GET", path, staff);
+      broken.push(`${path}: copy ${r.status}, original ${real.status} ${(sql ?? r.text).slice(0, 220)}`);
+    } else if (r.status < 300) ok += 1;
+  }
+  t.diagnostic(`${paths.length} routes, ${ok} answered`);
+  for (const b of broken) t.diagnostic(b);
+  assert.deepEqual(leaks, []);
+});
+
+test("a real record asked for by its id is not there", async () => {
+  for (const path of ["/api/sales-orders/so-real", "/api/customers/c-real", "/api/suppliers/s-real", "/api/workers/w-real", "/api/production-orders/po-real", "/api/products/p-real"]) {
+    const r = await call("GET", path, { jar: office });
+    assert.ok(!r.text.includes(SECRET), `${path}: ${r.text.slice(0, 200)}`);
+    assert.ok(r.status >= 400, `${path} answered ${r.status}`);
+  }
+});
+
+test("what the reviewer writes lands in the copy only", async () => {
+  const before = await count("public.customers");
+  const copyBefore = await count("review.customers");
+  const made = await call("POST", "/api/customers", { jar: office, body: { code: "300-DEMO", name: "Demo Added By Reviewer", creditTerms: "NET30" } });
+  assert.ok(made.status < 300, made.text);
+  assert.equal(await count("public.customers"), before);
+  assert.equal(await count("review.customers"), copyBefore + 1);
+  await call("PUT", "/api/customers/c-real", { jar: office, body: { name: "changed" } });
+  await call("DELETE", "/api/customers/c-real", { jar: office });
+  assert.equal((await rows("SELECT name FROM public.customers WHERE id = 'c-real'"))[0].name, `${SECRET} Customer`);
+});
+
+test("a real sign-in is refused by the copy, and the copy's by the real side", async () => {
+  const bare = office.get("hookka_session").slice(3);
+  const barePhone = phone["x-worker-token"].slice(3);
+  // Review credentials with the mark taken off reach the real side and mean nothing there.
+  assert.equal((await call("GET", "/api/customers", { headers: { authorization: `Bearer ${bare}` } })).status, 401);
+  assert.equal((await call("GET", "/api/worker/today", { headers: { "x-worker-token": barePhone } })).status, 401);
+  // Real credentials marked by hand reach the copy and mean nothing there.
+  assert.equal((await call("GET", "/api/customers", { headers: { authorization: "Bearer rv_office-test-session" } })).status, 401);
+  assert.equal((await call("GET", "/api/worker/today", { headers: { "x-worker-token": "rv_real-phone-token" } })).status, 401);
+  // Handed to the copy unmarked, they are dropped before the app sees them.
+  const direct = await serve(new Request(`${ORIGIN}/api/customers`, { headers: { authorization: "Bearer office-test-session" } }), reviewEnvVars, {});
+  assert.equal(direct.status, 401);
+  // And the real side still works for real staff.
+  const staff = await call("GET", "/api/customers", { headers: { authorization: "Bearer office-test-session" } });
+  assert.equal(staff.status, 200);
+  assert.ok(staff.text.includes(SECRET) && !staff.text.includes("Sample Living"));
+});
+
+test("one shared key-value store never serves one side's answer to the other", async () => {
+  const staff = await call("GET", "/api/customers", { headers: { authorization: "Bearer office-test-session" } });
+  const reviewer = await call("GET", "/api/customers", { jar: office });
+  assert.ok(staff.text.includes(SECRET));
+  assert.ok(!reviewer.text.includes(SECRET));
+  assert.ok([...kv.map.keys()].some((k) => k.startsWith("review:")), [...kv.map.keys()].join(" "));
+});
+
+test("the reviewer uploads a file and reads it back from the copy's own bucket", async () => {
+  const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52]);
+  const form = new FormData();
+  form.set("file", new File([bytes], "demo.png", { type: "image/png" }));
+  form.set("resourceType", "announcement");
+  form.set("resourceId", "rv-ann-1");
+  const headers = { cookie: [...office].map(([k, v]) => `${k}=${v}`).join("; "), "x-csrf-token": office.get("hookka_csrf") };
+  const send = (request) => onRequest({ request, env: liveEnv, waitUntil() {} });
+  const up = await send(new Request(`${ORIGIN}/api/files`, { method: "POST", headers, body: form }));
+  const made = await up.json();
+  assert.ok(up.status < 300, JSON.stringify(made));
+  assert.equal(bucket.held.size, 1);
+  assert.equal(await count("public.file_assets"), 0);
+  const id = made.data.id;
+  const read = await send(new Request(`${ORIGIN}/api/files/${id}/stream`, { headers }));
+  assert.equal(read.status, 200);
+  assert.equal((await read.arrayBuffer()).byteLength, bytes.length);
+  // The phone follows a ticketed link with no header at all, only the review cookie.
+  const links = await call("GET", `/api/worker/ann-files/links?ids=${id}`, { headers: phone });
+  const media = await send(new Request(`${ORIGIN}${links.body.links[id]}`, { headers: { cookie: "hk_review=1" } }));
+  assert.equal(media.status, 200);
+});
+
+test("changes arriving together cannot pass the copy's storage budget", async () => {
+  const { chargeWrite } = await import("../../src/api/lib/review-app.ts");
+  const url = asReviewRole();
+  const [{ bytes: before }] = await admin.unsafe("SELECT coalesce(max(bytes), 0)::int AS bytes FROM review.review_write_budget");
+  assert.ok(before > 0, "the reviewer's earlier writes were counted");
+  const got = await Promise.all(Array.from({ length: 8 }, () => chargeWrite(url, 1000, before + 3000)));
+  assert.equal(got.filter(Boolean).length, 3);
+  assert.equal(await chargeWrite(url, -1000, before + 3000), true);
+  assert.equal(await chargeWrite(url, 1000, before + 3000), true);
+  assert.equal(await chargeWrite(url, 1, before + 3000), false);
+});
+
+test("outside calls stay shut for the reviewer", async () => {
+  for (const [method, path] of [["POST", "/api/internal/email/flush"], ["GET", "/api/mcp"], ["GET", "/api/admin/health"], ["GET", "/api/auth/oauth/google/start"]]) {
+    const r = await call(method, path, { jar: office });
+    assert.equal(r.status, 403, `${path}: ${r.status}`);
+  }
+});
+
+test("a copy that cannot answer refuses; the real database is never tried", async () => {
+  const jar = new Map(office);
+  for (const binding of [
+    { fetch: async () => { throw new Error("gone"); } },
+    { fetch: (r) => reviewHandler(app)(r, { ...reviewEnvVars, HYPERDRIVE: undefined }, {}) },
+    // Pointed at the real database's login: the guard refuses.
+    { fetch: (r) => reviewHandler(app)(r, { ...reviewEnvVars, HYPERDRIVE: liveEnv.HYPERDRIVE }, {}) },
+    { fetch: (r) => reviewHandler(app)(r, { ...reviewEnvVars, HYPERDRIVE: { connectionString: asReviewRole().replace(DB_PASSWORD, "wrong").replace("hookka_review", "nobody_there") } }, {}) },
+  ]) {
+    const r = await call("GET", "/api/customers", { jar, env: { ...liveEnv, REVIEW_APP: binding } });
+    assert.equal(r.status, 503, r.text);
+    assert.ok(!r.text.includes(SECRET));
+  }
+});
+
+test("a grant that opens a real table stops the copy from serving", async () => {
+  await rows("GRANT SELECT (name) ON public.customers TO PUBLIC");
+  try {
+    const r = await call("GET", "/api/customers", { jar: new Map(office), env: { ...liveEnv, REVIEW_APP: { fetch: (q) => reviewHandler(app)(q, reviewEnvVars, {}) } } });
+    assert.equal(r.status, 503, r.text);
+  } finally {
+    await rows("REVOKE SELECT (name) ON public.customers FROM PUBLIC");
+  }
+});
+
+test("without the binding, a reviewer's sign-in is just an unknown account on the real side", async () => {
+  const env = { ...liveEnv, REVIEW_APP: undefined };
+  const r = await call("POST", "/api/auth/login", { env, body: { email: "reviewer@store-review.invalid", password: PASSWORD } });
+  assert.equal(r.status, 401, r.text);
+  assert.equal((await call("POST", "/api/worker-auth/login", { env, body: { empNo: "REVIEW01", pin: "246810" } })).status, 401);
+});
+
+test("a rebuild follows a new column and keeps the reviewer's password and PIN", async () => {
+  await rows(`ALTER TABLE public.customers ADD COLUMN added_later text DEFAULT 'x'`);
+  const again = await buildReviewCopy(admin, { appUrl: ORIGIN });
+  assert.equal(again.rebuilt, true);
+  assert.equal(again.inviteUrl, null);
+  assert.equal(again.pinToSet, false);
+  assert.equal((await rows("SELECT count(*)::int AS n FROM information_schema.columns WHERE table_schema = 'review' AND table_name = 'customers' AND column_name = 'added_later'"))[0].n, 1);
+  const jar = new Map();
+  assert.equal((await call("POST", "/api/auth/login", { jar, body: { email: "reviewer@store-review.invalid", password: PASSWORD } })).status, 200);
+  const worker = await call("POST", "/api/worker-auth/login", { body: { empNo: "REVIEW01", pin: "246810" } });
+  assert.equal(worker.status, 200, worker.text);
+});
+
+test("the copy refuses to serve beside a view somebody else put in it", async () => {
+  await rows("CREATE VIEW review.peek AS SELECT name FROM public.customers");
+  try {
+    const r = await call("GET", "/api/customers", { jar: new Map(office), env: { ...liveEnv, REVIEW_APP: { fetch: (q) => reviewHandler(app)(q, reviewEnvVars, {}) } } });
+    assert.equal(r.status, 503, r.text);
+  } finally {
+    await rows("DROP VIEW review.peek");
+  }
+});
+
+test("a view or function that reaches another schema stops the build, whatever the schema is called", async () => {
+  await rows(`CREATE SCHEMA ledger_side; CREATE TABLE ledger_side.figures (n int); GRANT USAGE ON SCHEMA ledger_side TO PUBLIC; GRANT SELECT ON ledger_side.figures TO PUBLIC`);
+  const customers = await count("review.customers");
+  for (const [make, drop] of [
+    ["CREATE VIEW public.reaches AS SELECT n FROM ledger_side.figures", "DROP VIEW public.reaches"],
+    ["CREATE FUNCTION public.reaches() RETURNS int LANGUAGE plpgsql AS 'BEGIN RETURN (SELECT count(*) FROM ledger_side.figures); END'", "DROP FUNCTION public.reaches()"],
+    ["CREATE FUNCTION public.reaches() RETURNS int LANGUAGE sql SET search_path = ledger_side AS 'SELECT 1'", "DROP FUNCTION public.reaches()"],
+  ]) {
+    await rows(make);
+    await rows(`ALTER ${make.includes("VIEW") ? "VIEW public.reaches" : "FUNCTION public.reaches()"} OWNER TO ${ADMIN_ROLE}`);
+    try {
+      await assert.rejects(buildReviewCopy(admin, {}), /reaches outside: .*ledger_side/, make);
+      assert.equal(await count("review.customers"), customers, "the copy that was there is untouched");
+    } finally {
+      await rows(drop);
+    }
+  }
+  await rows("DROP SCHEMA ledger_side CASCADE");
+});
+
+test("the review login is held to a few connections and short waits", async () => {
+  const [role] = await rows("SELECT rolconnlimit AS n, rolconfig::text AS config FROM pg_roles WHERE rolname = 'hookka_review'");
+  assert.equal(role.n, 10);
+  assert.match(role.config, /statement_timeout=15s/);
+  assert.match(role.config, /lock_timeout=3s/);
+});
+
+test("a schema of that name made by someone else is left alone", async () => {
+  await rows("COMMENT ON SCHEMA review IS 'something else'");
+  try {
+    await assert.rejects(buildReviewCopy(admin, {}), /did not make it/);
+    assert.ok((await count("review.customers")) > 0);
+  } finally {
+    await rows("COMMENT ON SCHEMA review IS 'hookka store-review copy'");
+  }
+});

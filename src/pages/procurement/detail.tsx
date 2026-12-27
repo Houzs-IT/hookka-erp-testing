@@ -362,7 +362,7 @@ export default function PurchaseOrderDetailPage() {
         supplierId: sid,
         supplierName: sid ? resolveSupplierName(sid) : "",
         supplierSku: main?.supplierSku ?? "",
-        quantity: main?.moq ?? 1,
+        quantity: main?.moq || 1,
         unitPriceSen: main?.unitPrice ?? 0,
         unit: rm.baseUOM,
         materialCategory: rm.itemGroup,

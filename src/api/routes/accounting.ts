@@ -4832,7 +4832,19 @@ export async function sweepOtherPartyBillGl(
   const fixed: { billNo: string; totalSen: number }[] = [];
   const skippedOb: { billNo: string; reason: string }[] = [];
   const statements: D1PreparedStatement[] = [];
+  // Which bills have GL, asked once; only the others are looked at one by one.
+  const glRes = await db.prepare(
+    `SELECT sourceId, SUM(debitSen) AS d, SUM(creditSen) AS cr FROM ledger_journal_entries
+      WHERE hidden = 0 AND sourceType LIKE 'other_party_bill%'
+      GROUP BY sourceId`,
+  ).all<{ sourceId?: string; source_id?: string; d: number; cr: number }>();
+  const hasGl = new Set(
+    (glRes.results ?? [])
+      .filter((l) => (Number(l.d) || 0) !== 0 || (Number(l.cr) || 0) !== 0)
+      .map((l) => l.sourceId ?? l.source_id),
+  );
   for (const b of billsRes.results ?? []) {
+    if (hasGl.has(b.billNo)) continue;
     const legRes = await db.prepare(
       `SELECT COALESCE(SUM(debitSen),0) AS d, COALESCE(SUM(creditSen),0) AS cr FROM ledger_journal_entries
         WHERE sourceId = ? AND hidden = 0 AND sourceType LIKE 'other_party_bill%'`,
@@ -21975,11 +21987,14 @@ app.get("/stock-take/purchase-prices", async (c) => {
   const priceList: Record<string, { unitSen: number; supplier: string }> = {};
   try {
     const rows = (await c.var.DB.prepare(
-      `SELECT b.materialCode AS materialCode, b.unitPrice AS unitPrice, b.isMainSupplier AS isMainSupplier, s.name AS supplierName
+      `SELECT b.*, s.name AS supplierName
          FROM supplier_material_bindings b LEFT JOIN suppliers s ON s.id = b.supplierId
         WHERE b.orgId = ?`,
-    ).bind(orgId).all<{ materialCode: string | null; unitPrice: number | string | null; isMainSupplier: number | boolean | null; supplierName: string | null }>()).results ?? [];
+    ).bind(orgId).all<{ materialCode: string | null; unitPrice: number | string | null; isMainSupplier: number | boolean | null; supplierName: string | null; priceSource?: string | null; price_source?: string | null }>()).results ?? [];
     for (const r of rows) {
+      // A price the system took from an invoice is no price list: `prices` above
+      // already has that invoice, and only up to the count's own date.
+      if (r.priceSource ?? r.price_source) continue;
       const key = itemCodeKey(r.materialCode);
       // The price list keeps sen — the purchase-order screen takes it as its
       // unitPriceSen — so no ×100 (BUG-2026-10-09-273: hints read 100× high).

@@ -45,6 +45,7 @@ import { InvoiceSchema } from "@/lib/schemas/invoice";
 import { buildSoDetailListingAoa } from "@/lib/so-detail-listing";
 import { z } from "zod";
 import { figureOrDash } from "@/lib/loading-figure";
+import { orderProgressUrl, progressByOrder, type OrderProgress, type OrderProgressResp } from "@/lib/order-list-progress";
 import { deptLabel, statusLabel } from "@/lib/status-labels";
 import { specialWords } from "../../lib/special-order-surcharge";
 
@@ -58,6 +59,7 @@ const SoDeliveryOrdersSchema = z
         customerName: z.string(),
         status: z.string(),
         deliveryIncomplete: z.boolean(),
+        nothingToInvoice: z.boolean().optional(),
         lineCount: z.number(),
         salesOrderNos: z.array(z.string()),
       }),
@@ -90,15 +92,6 @@ const ReadyPlanningSchema = z
 type ReadyPORowForTransfer = z.infer<typeof ReadyPORowSchema>;
 const InvoiceMutationSchema = mutationWithData(InvoiceSchema);
 
-type LinkedPOSummary = {
-  soId: string;
-  poNo: string;
-  status: string;
-  currentDepartment: string;
-  progress: number;
-  quantity: number;
-};
-
 // Production dept order — mirrors DEPT_ORDER in src/api/lib/lead-times.ts
 // (inlined so the Service Orders panel doesn't pull a server lib into the
 // bundle). Used to pick a multi-PO service order's EARLIEST open department.
@@ -116,7 +109,7 @@ const SO_DEPT_ORDER = [
 // Aggregate a service order's linked production orders into one current-dept +
 // progress for the Service Orders panel (#13). Single-PO SVs (the common case)
 // collapse to that PO's exact values.
-function aggregateServiceOrderProgress(pos: LinkedPOSummary[]): {
+function aggregateServiceOrderProgress(pos: OrderProgress[] | undefined): {
   dept: string | null;
   progress: number | null;
 } {
@@ -367,15 +360,9 @@ export default function SalesPage() {
   // Multi-Company Phase 2 — company registry for the "Company" column (code →
   // name) and the company filter dropdown. Mirrors procurement/index.tsx.
   const { data: orgsResp } = useCachedJson<{ organisations?: Array<{ code?: string; name?: string; isActive?: boolean }> }>("/api/organisations");
-  // perf 2026-07-13: the SO list only needs per-SO production PROGRESS (6 fields:
-  // salesOrderId/poNo/status/currentDepartment/progress/quantity — see the map
-  // built below + aggregateProgress), NEVER job cards. The full payload was
-  // ~1.4MB/13s on every Sales page load. NOTE the endpoint's include rule
-  // (production-orders.ts ~L5348): `include` ABSENT still inlines jobCards
-  // (~19MB decoded!), so `?fields=minimal` alone is NOT slim — must pass an
-  // EXPLICIT EMPTY `include=` to drop jobCards → ~72kb, same 6 fields, values
-  // byte-identical (declared MinimalPOOut props). Mirrors warehouse.tsx.
-  const { data: productionOrdersResp, refresh: refreshProductionOrders } = useCachedJson<{ success?: boolean; data?: { salesOrderId: string; poNo: string; status: string; currentDepartment?: string; progress?: number; quantity?: number }[] }>("/api/production-orders?fields=minimal&include=");
+  // Only the production figures of the orders in this list, never the whole list
+  // of production orders.
+  const { data: productionOrdersResp, refresh: refreshProductionOrders } = useCachedJson<OrderProgressResp>(orderProgressUrl(isServiceOrderMode ? "service" : "sales"));
   // Per-SO delivered quantity (items on a DELIVERED/INVOICED DO), keyed by
   // companySOId. Paired with each SO's own total qty to show partial-delivery
   // progress in the Outstanding column. Best-effort: empty map if it fails.
@@ -419,23 +406,7 @@ export default function SalesPage() {
     }
     return { debtorCodeByCustomerId, agentByCustomerId };
   }, [customers, usersResp]);
-  const linkedPOMap = useMemo<Record<string, LinkedPOSummary[]>>(() => {
-    const map: Record<string, LinkedPOSummary[]> = {};
-    if (productionOrdersResp?.success && productionOrdersResp.data) {
-      for (const po of productionOrdersResp.data) {
-        if (!map[po.salesOrderId]) map[po.salesOrderId] = [];
-        map[po.salesOrderId].push({
-          soId: po.salesOrderId,
-          poNo: po.poNo,
-          status: po.status,
-          currentDepartment: po.currentDepartment ?? "",
-          progress: po.progress ?? 0,
-          quantity: po.quantity ?? 1,
-        });
-      }
-    }
-    return map;
-  }, [productionOrdersResp]);
+  const linkedPOMap = useMemo(() => progressByOrder(productionOrdersResp), [productionOrdersResp]);
   const [selectedRows, setSelectedRows] = useState<SalesOrder[]>([]);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [bulkConverting, setBulkConverting] = useState(false);
@@ -886,6 +857,7 @@ export default function SalesPage() {
         // operators rely on (filter still buckets it as "In production").
         if (row.status === "CONFIRMED" || row.status === "IN_PRODUCTION") {
           const totalQty = row.items.reduce((s, i) => s + i.quantity, 0);
+          if (!linkedPOMap) return <span className="text-[#9CA3AF]">—</span>;
           const linkedPOs = linkedPOMap[row.id] || [];
           const completedPOs = linkedPOs.filter(
             (p) => p.status === "COMPLETED",
@@ -973,7 +945,7 @@ export default function SalesPage() {
             type: "text" as const,
             width: "120px",
             render: (_value: unknown, row: SalesOrder) => {
-              const agg = aggregateServiceOrderProgress(linkedPOMap[row.id] ?? []);
+              const agg = aggregateServiceOrderProgress(linkedPOMap?.[row.id]);
               return agg.dept ? (
                 <span>{agg.dept}</span>
               ) : (
@@ -987,7 +959,7 @@ export default function SalesPage() {
             type: "number" as const,
             width: "130px",
             render: (_value: unknown, row: SalesOrder) => {
-              const agg = aggregateServiceOrderProgress(linkedPOMap[row.id] ?? []);
+              const agg = aggregateServiceOrderProgress(linkedPOMap?.[row.id]);
               if (agg.progress == null)
                 return <span className="text-[#9CA3AF]">—</span>;
               return (
