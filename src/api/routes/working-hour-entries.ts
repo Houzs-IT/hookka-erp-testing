@@ -1607,8 +1607,9 @@ app.post("/nonprod-requests/:id/remove", async (c) => {
   if (!record) giveBack(prod[0]?.id, approved);
   else {
     for (const t of JSON.parse(String(record)) as Taken[]) {
-      // No punch-out split since the approval: nothing was taken.
-      if (t.entryId === AT_PUNCH_OUT) giveBack(punched[0]?.id, t.hours);
+      // The split's row, or the office's own row when it changed the note or keyed the day again.
+      // Neither (no punch-out yet): nothing was taken.
+      if (t.entryId === AT_PUNCH_OUT) giveBack(punched[0]?.id ?? prod[0]?.id, t.hours);
       else giveBack(rest.some((r) => r.id === t.entryId) ? t.entryId : prod[0]?.id, t.hours);
     }
   }

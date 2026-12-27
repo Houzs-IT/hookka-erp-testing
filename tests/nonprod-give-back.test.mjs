@@ -137,6 +137,25 @@ t("approved before punch-out: the punch-out split took the hours, Remove gives t
   assert.deepEqual(byDept(db), [`WEBBING ${day}`]);
 });
 
+for (const [how, change] of [
+  ["wrote its own note on the punch-out row", async (call, row) => done(await call("PUT", `${BASE}/${row.id}`, { category: "SOFA", notes: "checked" }))],
+  ["deleted the punch-out row and keyed the day itself", async (call, row) => {
+    done(await call("DELETE", `${BASE}/${row.id}`));
+    await entry(call, "WEBBING", Number(row.hours));
+  }],
+]) {
+  t(`approved before punch-out, then the office ${how}: the day keeps its hours`, async (db, call) => {
+    ask(db, "r1", 2);
+    done(await approve(call, "r1", 1));
+    const att = one(db, "SELECT id FROM attendance_records WHERE employee_id = 'w1' AND date = ?", today()).id;
+    await autofillWorkingHoursFromPunch(db, { attendanceId: att, workerId: "w1", date: today(), clockIn: "08:00", clockOut: "18:00", homeDeptCode: "WEBBING" });
+    await change(call, rows(db).find((r) => r.department_code === "WEBBING"));
+    const day = total(db);
+    done(await remove(call, "r1"));
+    assert.deepEqual(byDept(db), [`WEBBING ${day}`]);
+  });
+}
+
 t("approved before punch-out and removed before it too: nothing was taken", async (db, call) => {
   ask(db, "r1", 2);
   done(await approve(call, "r1", 1));
