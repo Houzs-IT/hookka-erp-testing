@@ -577,6 +577,16 @@ async function buildCancelReversalStatements(
   actorUserId: string | null,
   fallbackOrgId: string,
 ): Promise<{ statements: D1PreparedStatement[]; reversedNetSen: number }> {
+  // Continue leg numbering after any existing invoice_void legs — the ledger
+  // is UNIQUE(orgId, sourceType, sourceId, legNo), and a partially-reversed
+  // invoice already owns the low leg numbers. Read BEFORE the net: when another run
+  // reverses the same invoice in between, the net is 0 or the numbers collide.
+  const maxRow = await db
+    .prepare(
+      "SELECT COALESCE(MAX(legNo), 0) AS m FROM ledger_journal_entries WHERE sourceType = 'invoice_void' AND sourceId = ?",
+    )
+    .bind(invoiceId)
+    .first<{ m: number }>();
   const cur =
     (
       await db
@@ -593,15 +603,6 @@ async function buildCancelReversalStatements(
     net.set(l.accountCode, (net.get(l.accountCode) ?? 0) + (Number(l.debitSen) || 0) - (Number(l.creditSen) || 0));
     if (!legOrg && l.orgId) legOrg = String(l.orgId);
   }
-  // Continue leg numbering after any existing invoice_void legs — the ledger
-  // is UNIQUE(orgId, sourceType, sourceId, legNo), and a partially-reversed
-  // invoice already owns the low leg numbers.
-  const maxRow = await db
-    .prepare(
-      "SELECT COALESCE(MAX(legNo), 0) AS m FROM ledger_journal_entries WHERE sourceType = 'invoice_void' AND sourceId = ?",
-    )
-    .bind(invoiceId)
-    .first<{ m: number }>();
   const legs: LedgerEntryInput[] = [];
   let legNo = (Number(maxRow?.m) || 0) + 1;
   let reversedNetSen = 0;
@@ -967,9 +968,23 @@ export async function sweepCancelledInvoiceReversals(
   const cancelled = await db.prepare(
     "SELECT id, invoiceNo, orgId FROM invoices WHERE status = 'CANCELLED'",
   ).all<{ id: string; invoiceNo?: string; invoice_no?: string; orgId?: string | null }>();
+  // Which of them still have something on the books, asked once: the others have
+  // nothing to reverse. The same rows buildCancelReversalStatements nets.
+  const netRes = await db.prepare(
+    `SELECT sourceId, accountCode, SUM(debitSen) AS d, SUM(creditSen) AS cr FROM ledger_journal_entries
+      WHERE hidden = 0 AND sourceType LIKE 'invoice%'
+        AND sourceId IN (SELECT id FROM invoices WHERE status = 'CANCELLED')
+      GROUP BY sourceId, accountCode`,
+  ).all<{ sourceId?: string; source_id?: string; d: number; cr: number }>();
+  const open = new Set(
+    (netRes.results ?? [])
+      .filter((l) => (Number(l.d) || 0) !== (Number(l.cr) || 0))
+      .map((l) => l.sourceId ?? l.source_id),
+  );
   const fixed: { invoiceNo: string; reversedNetSen: number }[] = [];
   const statements: D1PreparedStatement[] = [];
   for (const inv of cancelled.results ?? []) {
+    if (!open.has(inv.id)) continue;
     const r = await buildCancelReversalStatements(db, inv.id, null, String(inv.orgId ?? 'hookka'));
     if (r.statements.length === 0) continue;
     fixed.push({ invoiceNo: String(inv.invoiceNo ?? inv.invoice_no ?? inv.id), reversedNetSen: r.reversedNetSen });

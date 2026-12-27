@@ -41,16 +41,21 @@ jobs:
             exit 1
           fi
 
-          # 60s timeout -- a full scan + repost of every PI is one SELECT plus
-          # one D1 batch per un-posted PI; comfortably under that even for a
-          # large backlog. Cold start can stretch this.
-          response=$(curl --silent --show-error --write-out '\nHTTP_STATUS:%{http_code}' \
-            --max-time 60 \
-            --request POST \
-            --header "Content-Type: application/json" \
-            --header "x-cron-secret: $CRON_SECRET" \
-            --data '{}' \
-            'https://hookka-erp-testing.pages.dev/api/internal/nightly-pi-gl-backfill')
+          # 180s: with 60s most nights were cut off before the server had answered,
+          # so the two sweeps behind the backfill may not have run. A second try is
+          # safe, nothing is posted twice.
+          for try in 1 2; do
+            response=$(curl --silent --show-error --write-out '\nHTTP_STATUS:%{http_code}' \
+              --max-time 180 \
+              --request POST \
+              --header "Content-Type: application/json" \
+              --header "x-cron-secret: $CRON_SECRET" \
+              --data '{}' \
+              'https://hookka-erp-testing.pages.dev/api/internal/nightly-pi-gl-backfill') && break
+            if [ "$try" = 2 ]; then echo "::error::no answer within 180 s, twice"; exit 1; fi
+            echo "::warning::no answer within 180 s, trying once more"
+            sleep 20
+          done
 
           status=$(echo "$response" | tail -n1 | sed 's/HTTP_STATUS://')
           body=$(echo "$response" | sed '$d')

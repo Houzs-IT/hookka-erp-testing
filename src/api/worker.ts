@@ -28,6 +28,7 @@
 import { Hono } from "hono";
 import { customerScopeMiddleware, customerScopeWriteGuard } from "./lib/customer-scope";
 import { isTransientDbError } from "./lib/supabase-compat";
+import { runNightlyGlPostings } from "./lib/nightly-gl-post";
 import { cors } from "hono/cors";
 
 export type Env = {
@@ -1029,37 +1030,9 @@ app.post("/api/internal/nightly-pi-gl-backfill", async (c) => {
   if (!(await constantTimeEqual(given, expected))) {
     return c.json({ ok: false, error: "forbidden" }, 403);
   }
-  try {
-    const result = await backfillPiGlPostings(c.var.DB, "hookka", {});
-    if (result.failed > 0) {
-      console.error("[nightly-pi-gl-backfill] some PIs failed to post:", result.failures);
-    }
-    // GL self-heal sweeps (owner rule 2026-07-23 「以后不要有这个原因」):
-    // cancelled invoices whose reversal never landed (BUG-2026-07-23-002)
-    // and other-party bills whose creation GL never landed
-    // (BUG-2026-07-23-003). Both idempotent; best-effort so a sweep error
-    // never kills the PI backfill result.
-    let cancelSweep: unknown = null;
-    let opbSweep: unknown = null;
-    try {
-      const { sweepCancelledInvoiceReversals } = await import("./routes/invoices");
-      cancelSweep = await sweepCancelledInvoiceReversals(c.var.DB, true);
-    } catch (e) {
-      console.error("[nightly-gl-selfheal] cancel-reversal sweep failed:", e);
-      cancelSweep = { error: String(e) };
-    }
-    try {
-      const { sweepOtherPartyBillGl } = await import("./routes/accounting");
-      opbSweep = await sweepOtherPartyBillGl(c.var.DB, "hookka", true);
-    } catch (e) {
-      console.error("[nightly-gl-selfheal] other-party-bill sweep failed:", e);
-      opbSweep = { error: String(e) };
-    }
-    return c.json({ ok: true, ...result, cancelSweep, opbSweep });
-  } catch (e) {
-    console.error("[nightly-pi-gl-backfill] error:", e);
-    return c.json({ ok: false, error: "backfill failed" }, 500);
-  }
+  // Each part runs on its own and says so (lib/nightly-gl-post.ts).
+  const r = await runNightlyGlPostings(c.var.DB, "hookka");
+  return c.json(r, r.ok ? 200 : 500);
 });
 
 // Nightly AR/AP running-counter rebuild (owner rule 2026-07-06 「让他不会漂」).
@@ -1522,7 +1495,7 @@ import organisations from "./routes/organisations";
 import salesOrders from "./routes/sales-orders";
 import stockAllocations from "./routes/stock-allocations";
 import purchaseOrders from "./routes/purchase-orders";
-import purchaseInvoices, { backfillPiGlPostings } from "./routes/purchase-invoices";
+import purchaseInvoices from "./routes/purchase-invoices";
 import creditNotes from "./routes/credit-notes";
 import debitNotes from "./routes/debit-notes";
 import eInvoices from "./routes/e-invoices";
