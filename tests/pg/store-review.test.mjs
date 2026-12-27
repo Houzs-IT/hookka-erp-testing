@@ -44,7 +44,7 @@ let db, admin, reaper, liveEnv, reviewEnvVars, built, serve;
 const kv = fakeKv();
 const errors = [];
 
-const asAdminRole = () => { const u = new URL(pgTestUrl(db.database)); u.username = ADMIN_ROLE; return u.href; };
+const asAdminRole = () => { const u = new URL(pgTestUrl(db.database)); u.username = ADMIN_ROLE; u.password = DB_PASSWORD; return u.href; };
 const asReviewRole = () => { const u = new URL(pgTestUrl(db.database)); u.username = "hookka_review"; u.password = DB_PASSWORD; return u.href; };
 
 async function dropRole(sql, name) {
@@ -72,7 +72,7 @@ before(async () => {
   const root = postgres(pgTestUrl(db.database), { max: 1, onnotice() {} });
   await dropRole(root, "hookka_review");
   await dropRole(root, ADMIN_ROLE);
-  await root.unsafe(`CREATE ROLE ${ADMIN_ROLE} LOGIN CREATEROLE`);
+  await root.unsafe(`CREATE ROLE ${ADMIN_ROLE} LOGIN CREATEROLE PASSWORD '${DB_PASSWORD}'`);
   await root.unsafe(`GRANT CREATE ON DATABASE "${db.database}" TO ${ADMIN_ROLE}`);
   await root.unsafe(`DO $$ DECLARE r record; BEGIN
     FOR r IN SELECT format('ALTER %s public.%I OWNER TO ${ADMIN_ROLE}', CASE c.relkind WHEN 'S' THEN 'SEQUENCE' WHEN 'v' THEN 'VIEW' ELSE 'TABLE' END, c.relname) AS q
