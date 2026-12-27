@@ -104,6 +104,14 @@ const ORDER_PIECE = {
   "src/api/lib/order-pieces.ts": /status = (\?|'WAITING')/,
 };
 
+// Owner 2026-12-27: when every Packing card of an order is done its Fibre is done
+// too, whatever else is open. No order of steps to ask about: the boxes are packed
+// (Packing itself went through the gate). Fibre cards only, pinned in
+// tests/fibre-with-packing.test.mjs.
+const WITH_PACKING = {
+  "src/api/lib/fibre-with-packing.ts": /status = 'COMPLETED'/,
+};
+
 const files = walk(API).map((p) => relative(ROOT, p).replace(/\\/g, "/"));
 
 test("every job_cards status writer in src/api is accounted for, by name", () => {
@@ -111,7 +119,7 @@ test("every job_cards status writer in src/api is accounted for, by name", () =>
   for (const rel of files) {
     const writes = statusWrites(read(rel));
     if (writes.length === 0) continue;
-    const listed = rel in GATED || rel in ADMIN_ONLY || rel in VIA_CALLER || rel in SCAN_ROLLUP || rel in SPARE_PIECE || rel in ORDER_PIECE || rel in NOT_A_COMPLETION;
+    const listed = rel in GATED || rel in ADMIN_ONLY || rel in VIA_CALLER || rel in SCAN_ROLLUP || rel in SPARE_PIECE || rel in ORDER_PIECE || rel in WITH_PACKING || rel in NOT_A_COMPLETION;
     if (!listed) unlisted.push(`${rel}: ${writes.map((w) => w.setClause.slice(0, 60)).join(" | ")}`);
   }
   assert.deepEqual(
