@@ -290,7 +290,7 @@ for (const [label, src] of [
   ["sticker-resolve.ts (resolvePo, moved out of public-rack-qr.ts)", RACKQR],
 ]) {
   test(`-146 ${label} asks that one place and works no code out itself`, () => {
-    assert.match(src, /await cardOfBarcode\(/);
+    assert.match(src, /\bcardOfBarcode\(/);
     assert.doesNotMatch(src, /deriveBarcodeToken/);
   });
 }

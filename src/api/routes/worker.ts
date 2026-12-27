@@ -68,6 +68,7 @@ import { BUMP_UPDATED_AT, finishOwnPunches, finishPunchQuietly, punchMark } from
 import { metricsNullable } from "./attendance";
 import { behindReply } from "../lib/behind-reply";
 import { UNCACHED, joinedReads, memoReads } from "../lib/db-reads";
+import { marks } from "../lib/sql-values";
 import { journalPunch } from "../lib/entity-audit-routes";
 import { ATTENDANCE_NARROW_COLS, ATTENDANCE_WAS_COLS, attendanceRow, attendanceRows, ensureAttendanceGeo } from "../lib/attendance-read";
 import { applyPackingRack } from "../lib/packing-rack-write";
@@ -820,10 +821,10 @@ app.get("/wip-times", async (c) => {
  *  this rule), and `depts` says whose cards come first when a number has several.
  *  A browser that is also signed in to the office completes as the office: it is
  *  not told what a worker has to do first. */
-async function phoneDay(c: Context<Env>, worker: WorkerRow) {
+async function phoneDay(c: Context<Env>, worker: WorkerRow, db: D1Database = joinedReads(c.var.DB)) {
   const [dept, day] = await Promise.all([
-    getCurrentDeptForWorker(c.var.DB, worker.id, todayYmd(), worker.departmentCode),
-    phoneScanDay(c.var.DB, worker.id, sharedScanDept(worker)),
+    getCurrentDeptForWorker(db, worker.id, todayYmd(), worker.departmentCode),
+    phoneScanDay(db, worker.id, sharedScanDept(worker)),
   ]);
   if (/(?:^|;\s*)hookka_session=/.test(c.req.header("cookie") ?? "")) delete day.first;
   return {
@@ -845,6 +846,41 @@ app.get("/current-dept", async (c) => {
   if (!auth.ok) return auth.response;
   return c.json({ success: true, data: await phoneDay(c, auth.worker) });
 });
+
+/**
+ * The orders a scanned or typed term stands for, as ids; the first way that names one wins.
+ *
+ * 1. The order's number or id. 2. A job card's id (other-dept per-piece stickers carry
+ * it in op=). 3. The 10-digit code of a schedule line; a finished card is found too, so
+ * a second scan says "already done" and not "Not found" (Wei Siang 2026-06-17).
+ *
+ * 4. and 5. Only when those miss (owner 2026-06-26: "Not found: FG-PACKING /
+ * SO-2604-206-04"). The FG-PACKING sticker carries nothing but po=<poNo>. When the order
+ * got another number after printing, it is found by the number without its spaces and
+ * capitals, or by the finished unit that still has the old one: fg_units.poId stays.
+ */
+async function ordersOfTerm(db: D1Database, term: string): Promise<string[]> {
+  const ids = async (sql: string, ...args: string[]) =>
+    ((await db.prepare(sql).bind(...args).all<{ id: string }>()).results ?? []).map((r) => r.id);
+  const quietly = (what: string, found: Promise<string[]>) =>
+    found.catch((e) => {
+      console.warn(`[scan-lookup] ${what} failed:`, e);
+      return [] as string[];
+    });
+  const first = async (ways: Promise<string[]>[]) => (await Promise.all(ways)).find((found) => found.length > 0) ?? [];
+  const exact = await first([
+    ids("SELECT id FROM production_orders WHERE poNo = ? OR id = ? LIMIT 5", term, term),
+    ids("SELECT po.id FROM production_orders po JOIN job_cards jc ON jc.productionOrderId = po.id WHERE jc.id = ? LIMIT 5", term),
+    isBarcodeToken(term)
+      ? quietly("barcode-token resolve", cardOfBarcode(db, term).then((card) => (card ? [card.productionOrderId] : [])))
+      : Promise.resolve([]),
+  ]);
+  if (exact.length > 0) return exact;
+  return first([
+    ids("SELECT id FROM production_orders WHERE LOWER(TRIM(poNo)) = LOWER(TRIM(?)) LIMIT 5", term),
+    quietly("fg_units fallback", ids("SELECT po.id FROM production_orders po JOIN fg_units fu ON fu.poId = po.id WHERE fu.poNo = ? LIMIT 1", term)),
+  ]);
+}
 
 // ============================================================
 // GET /api/worker/scan-lookup?q=<poNo|orderId|jobCardId>&dept=<DEPT>
@@ -868,130 +904,33 @@ app.get("/scan-lookup", async (c) => {
   if (!term) return c.json({ success: true, data: [] });
   const deptHint = (c.req.query("dept") ?? "").trim().toUpperCase() || null;
 
-  // PO number / PO id first; fall back to a job-card id (other-dept per-piece
-  // stickers encode the jc id directly in op=).
-  let poRows =
-    (
-      await c.var.DB.prepare(
-        "SELECT * FROM production_orders WHERE poNo = ? OR id = ? LIMIT 5",
-      )
-        .bind(term, term)
-        .all<PoRowFull>()
-    ).results ?? [];
-
-  if (poRows.length === 0) {
-    poRows =
-      (
-        await c.var.DB.prepare(
-          `SELECT po.* FROM production_orders po
-             JOIN job_cards jc ON jc.productionOrderId = po.id
-            WHERE jc.id = ? LIMIT 5`,
-        )
-          .bind(term)
-          .all<PoRowFull>()
-      ).results ?? [];
-  }
-
-  // The 10-digit code of a schedule line. A finished card is found too, so a
-  // second scan says "already done" and not "Not found" (Wei Siang 2026-06-17).
-  if (poRows.length === 0 && isBarcodeToken(term)) {
-    try {
-      const card = await cardOfBarcode(c.var.DB, term);
-      if (card) {
-        poRows =
-          (
-            await c.var.DB.prepare(
-              "SELECT * FROM production_orders WHERE id = ? LIMIT 1",
-            )
-              .bind(card.productionOrderId)
-              .all<PoRowFull>()
-          ).results ?? [];
-      }
-    } catch (e) {
-      console.warn("[scan-lookup] barcode-token resolve failed:", e);
-    }
-  }
-
-  // FG-PACKING fallback (owner 2026-06-26: "Not found: FG-PACKING / SO-2604-206-04").
-  // That sticker carries ONLY po=<poNo> — unlike dept stickers (op=<job_card.id>,
-  // rescued by the jc-id path above), it has NO job-card-id to fall back on, and
-  // the matches above are exact poNo/id only. So if the printed poNo DRIFTED from
-  // the current production_orders.poNo (the SO was edited → pieces renumbered, a
-  // trailing space, a case difference), the scan dead-ends at "Not found".
-  // Recover it: (a) trim/case-insensitive poNo retry; then (b) resolve via
-  // fg_units — the sticker's po equals the UNIT's stored poNo, and fg_units.poId
-  // is the stable PO id, so the piece is found even after the poNo string moved.
-  // Only loads a LIVE production_order (a purged PO → nothing → honest Not-found
-  // → reprint). Additive: runs only after every existing path missed.
-  if (poRows.length === 0) {
-    poRows =
-      (
-        await c.var.DB.prepare(
-          "SELECT * FROM production_orders WHERE LOWER(TRIM(poNo)) = LOWER(TRIM(?)) LIMIT 5",
-        )
-          .bind(term)
-          .all<PoRowFull>()
-      ).results ?? [];
-  }
-  if (poRows.length === 0) {
-    try {
-      const fu = await c.var.DB.prepare(
-        "SELECT poId FROM fg_units WHERE poNo = ? AND poId IS NOT NULL LIMIT 1",
-      )
-        .bind(term)
-        .first<{ poId: string | null }>();
-      if (fu?.poId) {
-        poRows =
-          (
-            await c.var.DB.prepare(
-              "SELECT * FROM production_orders WHERE id = ? LIMIT 1",
-            )
-              .bind(fu.poId)
-              .all<PoRowFull>()
-          ).results ?? [];
-      }
-    } catch (e) {
-      console.warn("[scan-lookup] fg_units fallback failed:", e);
-    }
-  }
-
-  if (poRows.length === 0) return c.json({ success: true, data: [] });
-
-  const poIds = poRows.map((p) => p.id);
-  const placeholders = poIds.map(() => "?").join(", ");
-  let jcSql = `SELECT * FROM job_cards WHERE productionOrderId IN (${placeholders})`;
-  const binds: string[] = [...poIds];
-  if (deptHint) {
-    jcSql += " AND departmentCode = ?";
-    binds.push(deptHint);
-  }
-  const jcRows =
-    (await c.var.DB.prepare(jcSql).bind(...binds).all<JcRowFull>()).results ??
-    [];
+  // Two questions, not one for every way a sticker can name an order: a phone waited
+  // for up to eight of them, one after the other, before it showed the card.
+  // The wrong-department check's answer comes along, so the phone asks once.
+  // Without it the phone asks GET /current-dept itself.
+  const db = joinedReads(c.var.DB);
+  const asked = phoneDay(c, auth.worker, db).catch((e) => {
+    console.warn("[scan-lookup] the worker's day not read:", e);
+    return {};
+  });
+  const poIds = await ordersOfTerm(db, term);
+  if (poIds.length === 0) return c.json({ success: true, data: [] });
 
   // Per-piece slots for these JCs so the scan page can pre-check "already
   // done / limit reached" on a per-piece (PACKING) sticker BEFORE the worker
   // taps Complete. BUG-2026-06-08: without this the phone's pre-check is blind
   // (rowToMinimalPO omitted piecePics), so a rescan of a completed piece left
   // Complete enabled and the worker only hit a 409 AFTER tapping.
-  const jcIds = jcRows.map((j) => j.id);
+  const cardsOf = `FROM job_cards WHERE productionOrderId IN (${marks(poIds)})${deptHint ? " AND departmentCode = ?" : ""}`;
+  const binds = deptHint ? [...poIds, deptHint] : poIds;
+  const read = async <T,>(sql: string, args: string[]) => (await db.prepare(sql).bind(...args).all<T>()).results ?? [];
+  const [poRows, jcRows, picRows] = await Promise.all([
+    read<PoRowFull>(`SELECT * FROM production_orders WHERE id IN (${marks(poIds)})`, poIds),
+    read<JcRowFull>(`SELECT * ${cardsOf}`, binds),
+    read<ProdPiecePicRow>(`SELECT * FROM piece_pics WHERE jobCardId IN (SELECT id ${cardsOf})`, binds),
+  ]);
   const picsByJcId = new Map<string, ProdPiecePicRow[]>();
-  if (jcIds.length > 0) {
-    const ph = jcIds.map(() => "?").join(", ");
-    const picRows =
-      (
-        await c.var.DB.prepare(
-          `SELECT * FROM piece_pics WHERE jobCardId IN (${ph})`,
-        )
-          .bind(...jcIds)
-          .all<ProdPiecePicRow>()
-      ).results ?? [];
-    for (const p of picRows) {
-      const arr = picsByJcId.get(p.jobCardId);
-      if (arr) arr.push(p);
-      else picsByJcId.set(p.jobCardId, [p]);
-    }
-  }
+  for (const p of picRows) picsByJcId.set(p.jobCardId, [...(picsByJcId.get(p.jobCardId) ?? []), p]);
 
   // Belt-and-suspenders: rowToMinimalPO does per-PO derivations; if any single
   // PO row carries shape the converter doesn't expect, fail the lookup SOFTLY
@@ -1006,13 +945,7 @@ app.get("/scan-lookup", async (c) => {
     console.warn("[scan-lookup] response build failed:", e);
     return c.json({ success: true, data: [] });
   }
-  // The wrong-department check's answer comes along, so the phone asks once.
-  // Without it the phone asks GET /current-dept itself.
-  const day = await phoneDay(c, auth.worker).catch((e) => {
-    console.warn("[scan-lookup] the worker's day not read:", e);
-    return {};
-  });
-  return c.json({ success: true, data, ...day });
+  return c.json({ success: true, data, ...(await asked) });
 });
 
 // ============================================================
