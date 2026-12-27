@@ -106,7 +106,7 @@ Owns the buy-side document chain: **Purchase Orders** (PO) → **Goods Receipt N
 | `app.post("/")` (GRN create) | `src/api/routes/grn.ts:1560` | GRN create; status derived from arrival |
 | `app.put("/:id/arrival")` | `src/api/routes/grn.ts:2617` | Arrival state transition (gate) |
 | `app.post("/")` (PI create) | `src/api/routes/purchase-invoices.ts:1479` | PI create + convert-chain + GL post |
-| `app.put("/:id")` (PI edit) | `src/api/routes/purchase-invoices.ts:2365` | PI edit (DRAFT/CONFIRMED/legacy APPROVED) + GL correction |
+| `app.put("/:id")` (PI edit) | `src/api/routes/purchase-invoices.ts:2374` | PI edit (DRAFT/CONFIRMED/legacy APPROVED) + GL correction |
 | `checkInvoicedQtyCeilingAfterEdit` | `src/api/routes/purchase-invoices.ts:912` | Ceiling on re-synced invoiced_qty |
 | `mapPurchaseLinesToAccounts` | `src/api/routes/purchase-invoices.ts:221` | PI lines → GL account buckets |
 | `autoReceivePiStock` | `src/api/lib/pi-auto-grn.ts:358` | PI confirm → system GRN → stock in |
