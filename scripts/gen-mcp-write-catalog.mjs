@@ -321,12 +321,13 @@ function functionsOf(file) {
 }
 /**
  * Pure caches that mirror other data, not records anyone keeps: list
- * snapshots, caches, edit presence, "replying" markers, mirror logs. Clearing
+ * snapshots, caches, edit presence, "replying" markers, mirror logs, the keys
+ * that let a retried save find its first answer. Clearing
  * those is never a delete, on any route. Any other table a route deletes from
  * must be named for THAT route in mcp-write-overrides.json (allowDelete, with
  * the reason) — a table not named there still makes the route never.
  */
-const DERIVED_TABLE = /(_snapshot|_cache|_presence|_replying|_mirror_log)$/;
+const DERIVED_TABLE = /(_snapshot|_cache|_presence|_replying|_mirror_log)$|^idempotency_keys$/;
 /** Comments are not code: a DELETE FROM in a comment deletes nothing. */
 const stripComments = (t) => t.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
 const DEL_SQL = /\bDELETE\s+FROM\s+["`]?(\w+)/gi;

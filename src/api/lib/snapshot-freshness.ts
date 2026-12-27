@@ -60,7 +60,7 @@ async function resolveFreshnessColumns(
     .prepare(
       `SELECT table_name AS "tableName", column_name AS "columnName"
          FROM information_schema.columns
-        WHERE table_schema = 'public'
+        WHERE table_schema = current_schema()
           AND table_name IN (${placeholders})
           AND column_name IN ('updated_at', 'created_at')
           AND (

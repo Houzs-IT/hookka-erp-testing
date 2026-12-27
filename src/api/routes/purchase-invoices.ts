@@ -149,7 +149,7 @@ function ensurePiMigrations(db: D1Database): Promise<void> {
     // invoiced-vs-accepted check. Looked up first, because ADD CONSTRAINT takes
     // an exclusive lock on grn_items even when it then fails as a duplicate.
     const has = await db
-      .prepare(`SELECT 1 AS x FROM pg_constraint WHERE conname = '${GRN_INVOICED_QTY_CHECK}' LIMIT 1`)
+      .prepare(`SELECT 1 AS x FROM pg_constraint WHERE conname = '${GRN_INVOICED_QTY_CHECK}' AND conrelid = 'grn_items'::regclass LIMIT 1`)
       .first()
       .catch(() => null);
     if (!has) {

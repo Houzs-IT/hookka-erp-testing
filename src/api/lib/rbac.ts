@@ -27,6 +27,8 @@ import { permissionsForRole, dashboardTabsForRole, dashboardReadsForRole } from 
 // ---------------------------------------------------------------------------
 import type { Context } from "hono";
 import type { Env } from "../worker";
+import { copyOrAsk } from "./behind-reply";
+import { UNCACHED } from "./db-reads";
 import { getUserOverride } from "./user-permissions";
 
 const PERM_CACHE_TTL_S = 300;
@@ -95,7 +97,7 @@ async function loadRolePermissions(
            FROM role_permissions rp
            JOIN roles r       ON r.id  = rp.roleId
            JOIN permissions p ON p.id  = rp.permissionId
-          WHERE r.name = ?`,
+          WHERE r.name = ? AND ${UNCACHED}`,
       )
       .bind(role)
       .all<{ resource: string; action: string }>();
@@ -144,6 +146,10 @@ export async function getRolePermissions(
   c: Context<Env>,
   role: string,
 ): Promise<PermSet> {
+  // Written in code: there is nothing to look up, and no old copy to serve.
+  const coded = permissionsForRole(role);
+  if (coded) return coded;
+
   const kv = c.env.SESSION_CACHE;
   const key = permKey(role);
 
@@ -156,22 +162,23 @@ export async function getRolePermissions(
   const memoHit = _permMemo.get(role);
   if (memoHit && memoHit.expMs > nowMemo) return new Set(memoHit.set);
 
-  if (kv) {
-    const cached = await kv.get(key, { type: "json" });
-    if (Array.isArray(cached)) {
-      const set = new Set(cached as string[]);
-      _permMemo.set(role, { set, expMs: nowMemo + PERM_MEMO_TTL_MS });
-      return new Set(set);
-    }
-  }
-
-  const set = await loadRolePermissions(c.var.DB, role);
-
-  if (kv) {
-    c.executionCtx.waitUntil(
-      kv.put(key, JSON.stringify([...set]), { expirationTtl: PERM_CACHE_TTL_S }),
-    );
-  }
+  const ask = async (): Promise<string[]> => [...(await loadRolePermissions(c.var.DB, role))];
+  const set = new Set(
+    kv
+      ? await copyOrAsk(
+          c,
+          async () => {
+            const copy = await kv.get(key, { type: "json" });
+            return Array.isArray(copy) ? (copy as string[]) : null;
+          },
+          ask,
+          {
+            put: (value) => kv.put(key, JSON.stringify(value), { expirationTtl: PERM_CACHE_TTL_S }),
+            drop: () => kv.delete(key),
+          },
+        )
+      : await ask(),
+  );
   _permMemo.set(role, { set: new Set(set), expMs: nowMemo + PERM_MEMO_TTL_MS });
   return set;
 }
@@ -183,11 +190,14 @@ export async function getRolePermissions(
  */
 async function getEffectivePermissions(c: Context<Env>, role: string): Promise<PermSet> {
   const userId = (c as unknown as { get: (k: string) => string | undefined }).get("userId");
+  // Both at once; the role's answer is not needed when the account has its own list.
+  const ofRole = getRolePermissions(c, role);
+  ofRole.catch(() => undefined);
   if (userId) {
     const own = await getUserOverride(c, userId);
     if (own) return own;
   }
-  return getRolePermissions(c, role);
+  return ofRole;
 }
 
 /** Wildcard match — allow `*:*`, `*:action`, `resource:*` and the exact match. */

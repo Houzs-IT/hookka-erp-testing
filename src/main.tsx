@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { RouterProvider } from 'react-router-dom'
 import { router } from './router'
 import { ConfirmProvider } from './components/ui/confirm-dialog'
+import { ReviewCopyBanner } from './components/review-copy-banner'
 import './index.css'
 // Finance & Forecasting v2 look — every rule is scoped to [data-fin-ui], so it
 // only touches those pages (src/styles/finance-v2.css).
@@ -146,6 +147,7 @@ setTimeout(() => {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
+    <ReviewCopyBanner />
     <ConfirmProvider>
       <RouterProvider router={router} />
     </ConfirmProvider>
