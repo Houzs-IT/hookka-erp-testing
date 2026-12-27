@@ -1408,7 +1408,7 @@ app.post("/stock", async (c) => {
   }
 
   const nowIso = new Date().toISOString();
-  const today = nowIso.split("T")[0];
+  const today = todayYmdMY();
 
   // Generate SOH + new SO row.
   const sohNo = await nextSOHNumber(db);
