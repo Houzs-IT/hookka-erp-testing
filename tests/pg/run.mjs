@@ -35,6 +35,8 @@ const SHARED = [
   "remember-me-sessions",
   // the nightly ledger posting
   "nightly-gl-post",
+  // a save sent twice
+  "t006-r10-idempotency",
   // non-production hours: what Remove gives back
   "nonprod-give-back",
   "rack-stock-in-record", "purchase-invoices-slim", "list-read-checks", "voucher-lists", "lists-ask-few-2",

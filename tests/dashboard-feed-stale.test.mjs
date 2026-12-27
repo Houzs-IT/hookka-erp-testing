@@ -33,7 +33,7 @@ test("the overdue card's page asks again while the feed is stale", () => {
 });
 
 test("a DO status change drops the feed's KV copy", () => {
-  assert.match(doHelpers, /if \(existing\.status !== nextStatus\) \{\s*\/\/[^\n]*\n\s*await invalidate\(c, dashboardPrototypeKvKey\(getOrgId\(c\)\)\)\.catch\(/);
+  assert.match(doHelpers, /if \(existing\.status !== nextStatus\) \{\s*\/\/[^\n]*\n\s*behindReply\(c, invalidate\(c, dashboardPrototypeKvKey\(getOrgId\(c\)\)\)\)/);
 });
 
 test("the phone overdue card and the problem tile also ask again while the feed is stale", () => {

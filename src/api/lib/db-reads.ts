@@ -13,6 +13,13 @@
 // Writes pass through. A statement made by a wrapped handle can be handed to
 // that handle's own `batch`; the real adapter refuses foreign statements.
 // ---------------------------------------------------------------------------
+
+/**
+ * The same for ONE read, as a condition in its WHERE: Hyperdrive never keeps a
+ * query that calls NOW(). One round trip where `freshReads` needs three.
+ */
+export const UNCACHED = "NOW() IS NOT NULL";
+
 type Stmt = {
   bind(...args: unknown[]): Stmt;
   all(): Promise<{ results?: unknown[] }>;

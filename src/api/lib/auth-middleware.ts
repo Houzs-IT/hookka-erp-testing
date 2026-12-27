@@ -24,6 +24,8 @@
 import type { MiddlewareHandler } from "hono";
 import { hashStoredToken, sessionLookupKeys, SESSION_HASH_PREFIX } from "./session-token-hash";
 import type { Env } from "../worker";
+import { copyOrAsk } from "./behind-reply";
+import { UNCACHED } from "./db-reads";
 import { MCP_TOKEN_PREFIX, resolveAccessToken, revokeUserTokens, type McpIdentity } from "./mcp-store";
 import { MCP_ACTION_HEADER, MCP_APPROVED_HEADER, MCP_INNER_HEADER, isMcpInner, recallVerified, takeApprovedWrite, takeConfirmedAction } from "./mcp-inner";
 
@@ -468,64 +470,65 @@ export const authMiddleware: MiddlewareHandler<Env> = async (c, next) => {
     }
   }
 
-  // KV first — saves the Hyperdrive round trip on cache hit.
+  // The key store's copy first — saves the database round trip — but never waited for long.
   const cacheKey = await sessionCacheKey(token);
   let row: SessionJoinRow | null = null;
   const kv = c.env.SESSION_CACHE;
-  if (kv) {
-    const cached = await kv.get(cacheKey, { type: "json" });
-    if (cached) row = cached as SessionJoinRow;
-  }
-
-  if (!row) {
-    try {
-      row = await c.var.DB.prepare(
-        `SELECT s.userId AS userId, s.expiresAt AS expiresAt,
-                u.role AS role, u.isActive AS isActive, u.orgId AS orgId,
-                (to_jsonb(u) ->> 'must_change_password') AS must_change,
-                (to_jsonb(s) ->> 'fixed_end') AS fixed_end
-           FROM user_sessions s
-           JOIN users u ON u.id = s.userId
-          WHERE s.token IN (?, ?)
-          LIMIT 1`,
-      )
-        .bind(...(await sessionLookupKeys(token)))
-        .first<SessionJoinRow>();
-    } catch (err) {
-      // DB unreachable while verifying the session (the adapter already
-      // retried a transient connection-create failure once). This is NOT a
-      // "logged out" condition — returning 401 here would force-bounce an
-      // authenticated user to /login on a momentary DB blip (the weak-wifi
-      // "一直被登出"). Return a retriable 503 instead; the client keeps its
-      // session and retries. Public routes still fall through to next().
-      if (isPublic) return next();
-      console.warn(
-        "[auth] session verify failed (DB):",
-        err instanceof Error ? err.message : String(err),
-      );
-      return c.json(
-        { success: false, error: "Auth service busy — please retry." },
-        503,
-      );
-    }
-    if (row && kv) {
-      // expirationTtl capped at the session expiry to avoid serving a stale
-      // session past its real expiry.  min(300s, remaining-lifetime).
-      const remainingMs = new Date(row.expiresAt).getTime() - Date.now();
-      const ttl = Math.max(
-        1,
-        Math.min(SESSION_CACHE_TTL_S, Math.floor(remainingMs / 1000)),
-      );
-      // Fire-and-forget — don't block the request on cache writes.
-      c.executionCtx.waitUntil(
-        kv.put(cacheKey, JSON.stringify(row), { expirationTtl: ttl }),
-      );
-      // "Signed-in devices" last-active time (lib/user-sessions.ts). Only on a
-      // cache miss, so at most once per SESSION_CACHE_TTL_S per session, and
-      // never awaited — it cannot slow or fail this request.
-      c.executionCtx.waitUntil(touchLastSeen(c.var.DB, token));
-      c.executionCtx.waitUntil(hashStoredToken(c.var.DB, "user_sessions", token));
-    }
+  const askSession = async (): Promise<SessionJoinRow | null> =>
+    c.var.DB.prepare(
+      `SELECT s.userId AS userId, s.expiresAt AS expiresAt,
+              u.role AS role, u.isActive AS isActive, u.orgId AS orgId,
+              (to_jsonb(u) ->> 'must_change_password') AS must_change,
+              (to_jsonb(s) ->> 'fixed_end') AS fixed_end
+         FROM user_sessions s
+         JOIN users u ON u.id = s.userId
+        WHERE s.token IN (?, ?) AND ${UNCACHED}
+        LIMIT 1`,
+    )
+      .bind(...(await sessionLookupKeys(token)))
+      .first<SessionJoinRow>();
+  const keepSession = async (session: SessionJoinRow): Promise<void> => {
+    // expirationTtl capped at the session expiry to avoid serving a stale
+    // session past its real expiry.  min(300s, remaining-lifetime).
+    const remainingMs = new Date(session.expiresAt).getTime() - Date.now();
+    const ttl = Math.max(
+      1,
+      Math.min(SESSION_CACHE_TTL_S, Math.floor(remainingMs / 1000)),
+    );
+    // "Signed-in devices" last-active time (lib/user-sessions.ts). Only when
+    // there was no copy, so at most once per SESSION_CACHE_TTL_S per session,
+    // and never awaited — it cannot slow or fail this request.
+    await Promise.all([
+      kv.put(cacheKey, JSON.stringify(session), { expirationTtl: ttl }),
+      touchLastSeen(c.var.DB, token),
+      hashStoredToken(c.var.DB, "user_sessions", token),
+    ]);
+  };
+  try {
+    row = kv
+      ? await copyOrAsk<SessionJoinRow | null>(
+          c,
+          () => kv.get<SessionJoinRow>(cacheKey, { type: "json" }),
+          askSession,
+          { put: keepSession, drop: () => kv.delete(cacheKey) },
+        )
+      : await askSession();
+  } catch (err) {
+    // DB unreachable while verifying the session (the adapter already
+    // retried a transient connection-create failure once). This is NOT a
+    // "logged out" condition — returning 401 here would force-bounce an
+    // authenticated user to /login on a momentary DB blip (the weak-wifi
+    // "一直被登出"). Return a retriable 503 instead; the client keeps its
+    // session and retries. Public routes still fall through to next().
+    if (isPublic) return next();
+    console.warn(
+      "[auth] session verify failed (DB):",
+      err instanceof Error ? err.message : String(err),
+    );
+    return c.json(
+      { success: false, error: "Auth service busy — please retry." },
+      503,
+    );
   }
 
   if (!row) {
