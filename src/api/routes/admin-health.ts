@@ -2462,14 +2462,18 @@ app.get("/key-probes", async (c) => {
 /** Is the trouble of the last day still going on? null when it could not be read. */
 async function recentFigures(accountId: string, token: string): Promise<RecentFigures | null> {
   const [lately, errors] = await Promise.all([
-    runAeSql(accountId, token, `SELECT double1 AS ms FROM hookka_erp_metrics WHERE blob1 = 'req' AND timestamp > NOW() - INTERVAL '${OVER_AFTER_HOURS}' HOUR`),
+    runAeSql(accountId, token, `SELECT double1 AS ms, blob2 AS path FROM hookka_erp_metrics WHERE blob1 = 'req' AND timestamp > NOW() - INTERVAL '${OVER_AFTER_HOURS}' HOUR`),
     runAeSql(accountId, token, `
       SELECT toStartOfInterval(timestamp, INTERVAL '1' HOUR) AS hour, MAX(timestamp) AS last_at, SUM(_sample_interval) AS errors
       FROM hookka_erp_metrics
       WHERE blob1 = 'req' AND blob3 LIKE '5%' AND timestamp > NOW() - INTERVAL '1' DAY
       GROUP BY hour`),
   ]);
-  const ms = (lately.data ?? []).map((r) => Number((r as Record<string, unknown>).ms)).filter(Number.isFinite).sort((a, b) => a - b);
+  // What people waited for: the five-minute jobs take seconds, nobody waits for
+  // them, and at night they are a large part of the few requests there are.
+  const ms = (lately.data ?? []).map((r) => r as Record<string, unknown>)
+    .filter((r) => !String(r.path ?? "").startsWith("/api/internal/"))
+    .map((r) => Number(r.ms)).filter(Number.isFinite).sort((a, b) => a - b);
   const hours = (errors.data ?? []).map((r) => r as Record<string, unknown>)
     .map((r) => ({ at: `${String(r.last_at ?? "").replace(" ", "T")}.000Z`, errors: Number(r.errors) || 1 }));
   return {
