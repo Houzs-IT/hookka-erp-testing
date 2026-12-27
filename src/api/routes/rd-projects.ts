@@ -16,6 +16,8 @@ import { requirePermission } from "../lib/rbac";
 import { emitAudit } from "../lib/audit";
 import { todayYmdMY } from "../../lib/utils";
 import { mytYymm } from "../../lib/doc-number";
+import { coverAddress, pictureBytes } from "../lib/list-cover";
+import { KEPT_PICTURE } from "./files";
 
 const app = new Hono<Env>();
 
@@ -354,14 +356,20 @@ async function resolveFifoUnitCostSen(
   return estimateFIFOCost(itemCode, itemGroup);
 }
 
-/** A project for the lists: same cover the screens choose, milestones without photos. */
-export function toListProject<P extends { coverPhotoUrl: string | null; milestones: unknown[] }>(p: P) {
+const photosOf = (m: Record<string, unknown>) => (Array.isArray(m?.photos) ? (m.photos as unknown[]) : []);
+
+/** The cover the screens choose: the project's own, else the first milestone photo. */
+function coverOf(p: { coverPhotoUrl: string | null; milestones: unknown[] }): string | null {
+  const first = (p.milestones as Array<Record<string, unknown>>).map((m) => photosOf(m)[0]).find((x) => typeof x === "string" && x);
+  return p.coverPhotoUrl || (first as string | undefined) || null;
+}
+
+/** A project for the lists: the address of its cover, milestones without photos. */
+export function toListProject<P extends { id: string; coverPhotoUrl: string | null; milestones: unknown[] }>(p: P) {
   const ms = p.milestones as Array<Record<string, unknown>>;
-  const photosOf = (m: Record<string, unknown>) => (Array.isArray(m?.photos) ? (m.photos as unknown[]) : []);
-  const first = ms.map((m) => photosOf(m)[0]).find((x) => typeof x === "string" && x);
   return {
     ...p,
-    coverPhotoUrl: p.coverPhotoUrl || (first as string | undefined) || null,
+    coverPhotoUrl: coverAddress(coverOf(p), `/api/rd-projects/${encodeURIComponent(p.id)}/cover`),
     milestones: ms.map((m) => ({ ...m, photos: [], photosOmitted: photosOf(m).length })),
   };
 }
@@ -396,6 +404,19 @@ app.get("/", async (c) => {
     return slim ? toListProject(p) : p;
   });
   return c.json({ success: true, data });
+});
+
+// GET /api/rd-projects/:id/cover — the picture itself. Its address carries a mark
+// of the picture (coverAddress), so the browser may keep it.
+app.get("/:id/cover", async (c) => {
+  const denied = await requirePermission(c, "rd-projects", "read");
+  if (denied) return denied;
+  const row = await c.var.DB.prepare("SELECT * FROM rd_projects WHERE id = ?").bind(c.req.param("id")).first<ProjectRow>();
+  const picture = row ? pictureBytes(coverOf(rowToProject(row, []))) : null;
+  if (!picture) return c.json({ success: false, error: "This project has no cover photo." }, 404);
+  return new Response(picture.bytes, {
+    headers: { "Content-Type": picture.type, "X-Content-Type-Options": "nosniff", "Cache-Control": KEPT_PICTURE },
+  });
 });
 
 // POST /api/rd-projects
@@ -579,6 +600,10 @@ app.put("/:id", async (c) => {
     // Milestones out of the list carry no photos: saving them would delete the photos.
     if (Array.isArray(body.milestones) && body.milestones.some((m: Record<string, unknown> | null) => m != null && "photosOmitted" in m)) {
       return c.json({ success: false, error: "Open the project and try again: this copy has no photos." }, 409);
+    }
+    // The list's cover is only an address of the picture: saved, it would replace the picture.
+    if (typeof body.coverPhotoUrl === "string" && body.coverPhotoUrl.startsWith("/api/rd-projects/")) {
+      return c.json({ success: false, error: "Open the project and try again: this copy has no cover photo." }, 409);
     }
 
     // Note: prior versions of this handler watched body.materialIssuances for

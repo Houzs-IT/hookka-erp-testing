@@ -2,6 +2,7 @@
 // the worker's language, with Complete, "One by one / Scan many" and "Type number"
 // under the thumb.
 import { ScanOverlay } from "@/components/scan-overlay";
+import { cameraWords } from "@/lib/scan/rack-said";
 import type { ScanCamera } from "@/lib/scan/use-scan-camera";
 import type { Said } from "@/lib/scan/words";
 import type { T } from "./scan-types";
@@ -19,15 +20,8 @@ export function WorkerScanOverlay({ t, camera, title, said, main, many, onMany, 
   onType: () => void;
   onClose: () => void;
 }) {
-  const words = {
-    opening: t("scan.opening"),
-    aim: t("scan.aimHint"),
-    stuck: t("scan.notReading"),
-    light: t("scan.light"),
-    close: t("common.close"),
-  };
   return (
-    <ScanOverlay camera={camera} title={title} said={said} words={words} onClose={onClose}>
+    <ScanOverlay camera={camera} title={title} said={said} words={cameraWords(t)} onClose={onClose}>
       {main && (
         <button type="button" disabled={main.busy} onClick={main.onClick} className="min-h-16 w-full rounded-2xl bg-[#22c55e] px-4 py-2 text-xl font-bold leading-relaxed text-black active:bg-[#16a34a] disabled:opacity-60">
           {main.label}

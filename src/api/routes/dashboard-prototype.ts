@@ -73,6 +73,7 @@ import { buildPerfDays, num, dayKey } from "../lib/workforce-perf";
 import { ensureProductionOrderPriceColumns, FINISHED_PRODUCTION_ORDERS_CTE, PRODUCTION_ORDER_PRICE_JOINS_SQL, PRODUCTION_ORDER_UNIT_PRICE_SQL } from "../lib/production-revenue";
 import { helperWorkerIds, loadApprovedExtraTime } from "../lib/efficiency-allowance";
 import { withSnapshot } from "../lib/snapshot";
+import { goodsStates } from "../../lib/fg-stock";
 import { ensureFeedSnapshotTable, FEED_MAX_STALE_MS, FEED_SNAPSHOT_TABLE, pruneFeedSnapshots } from "../lib/dashboard-snapshot";
 
 // Every table the feed reads, here and in the helpers it calls. A write to any
@@ -1527,13 +1528,8 @@ app.get("/", async (c) => {
   // query. Consignment-note reservations are NOT included (this dashboard
   // doesn't fetch consignment_notes at all); a PO reserved only via a CN
   // will read as "available" here where the real page would show "reserved."
-  const doStateByPo = new Map<string, "DRAFT" | "DISPATCHED">();
-  for (const item of doItemsSec.rows) {
-    const st = doStatusById.get(item.deliveryOrderId);
-    const state: "DRAFT" | "DISPATCHED" = st === "DRAFT" ? "DRAFT" : "DISPATCHED";
-    if (doStateByPo.get(item.productionOrderId) === "DISPATCHED") continue;
-    doStateByPo.set(item.productionOrderId, state);
-  }
+  const doStateByPo = goodsStates(doItemsSec.rows.map((item) => (
+    { poId: item.productionOrderId, status: doStatusById.get(item.deliveryOrderId), waiting: "DRAFT" as const })));
   const fgByCode = new Map<string, { code: string; name: string; category: string | null; available: number; reserved: number }>();
   for (const po of prodOrdSec.rows) {
     const cards = jcByPoAll.get(po.id) ?? [];

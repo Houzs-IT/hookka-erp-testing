@@ -3,10 +3,10 @@
 import { useEffect, useState } from "react";
 import { Camera, X } from "lucide-react";
 import { workerFetch } from "@/layouts/WorkerLayout";
+import { fill, rackSaid } from "@/lib/scan/rack-said";
 import { knownRacks, loadRacks } from "./racks";
-import { fill } from "./scan-notices";
 import type { T } from "./scan-types";
-import { rackSaid, type StockIn } from "./use-stock-in";
+import type { StockIn } from "./use-stock-in";
 
 /** After a box is packed, or when its sticker is scanned again. Mount with key={jobCardId}. */
 export function RackPicker({ t, jobCardId }: { t: T; jobCardId: string }) {

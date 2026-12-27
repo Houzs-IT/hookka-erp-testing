@@ -50,7 +50,6 @@ import {
   fmtEmailDate,
 } from "../../lib/customer-notify";
 import { buildSimpleTablePdf } from "../../lib/assistant-exports";
-import { buildUnifiedDocPdf } from "../../lib/unified-do-invoice-pdf";
 import { workerCjkFontLoader } from "../../lib/worker-cjk-font";
 import {
   buildUnifiedDoData,
@@ -4529,6 +4528,7 @@ export async function queueDoCustomerNotice(
             .first<{ companyAddress: string | null }>();
           let bytes: Uint8Array;
           try {
+            const { buildUnifiedDocPdf } = await import("../../lib/unified-do-invoice-pdf"); // not at every server start
             bytes = await buildUnifiedDocPdf(
               buildUnifiedDoData(
                 {
@@ -4729,6 +4729,7 @@ export async function queueDoCustomerNotice(
             .first<{ companyAddress: string | null; creditTerms: string | null }>();
           let bytes: Uint8Array;
           try {
+            const { buildUnifiedDocPdf } = await import("../../lib/unified-do-invoice-pdf"); // not at every server start
             bytes = await buildUnifiedDocPdf(
               buildUnifiedInvoiceData(
                 {

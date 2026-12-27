@@ -210,6 +210,19 @@ function writeCache<T>(url: string, data: T): void {
   }
 }
 
+/** Keep an answer, or figures worked out from answers, for the next opening (`peekCache`). */
+export const keepAnswer = <T,>(url: string, data: T): void => writeCache(url, data);
+
+/** A page's own fetch that keeps a good answer. The answer comes back as it is, a refusal too. */
+export async function askAndKeep<T extends { success?: boolean }>(url: string, init?: RequestInit): Promise<T> {
+  const r = await fetch(url, init);
+  const answer = (await r.json()) as T;
+  if (r.ok && answer?.success) keepAnswer(url, answer);
+  // No right to it any more: what was kept goes too.
+  else if (r.status === 401 || r.status === 403) dropCopy(url);
+  return answer;
+}
+
 /** A polled sheet: write it once per body, and catch up at a later poll when it was too soon. */
 function keepBig(url: string, body: LastBody): void {
   if (body.saved || body.text.length <= ENTRY_MAX_CHARS) return;
