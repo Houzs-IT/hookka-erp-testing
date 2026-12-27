@@ -744,7 +744,7 @@ export default function SofaCombosPage() {
       </div>
 
       {/* Filters */}
-      <Card>
+      <Card data-phone-filters>
         <CardContent className="p-4">
           <div className="flex flex-wrap items-center gap-3">
             <select
