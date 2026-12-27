@@ -666,8 +666,14 @@ app.post("/api/internal/complete-partial-scans", async (c) => {
   const { completePartialScans } = await import("./lib/complete-partial-scans");
   const t0 = Date.now();
   const out = await completePartialScans(c.var.DB, DEFAULT_ORG_ID, apply);
+  if (out.completed.length > 0) {
+    const { invalidateProductionListCaches } = await import("./lib/po-list-cache");
+    await invalidateProductionListCaches(c, DEFAULT_ORG_ID).catch((err) =>
+      console.warn("[complete-partial-scans] the sheets were not refreshed", err),
+    );
+  }
   console.log(
-    `[complete-partial-scans] dryRun=${out.dryRun} count=${out.count} completed=${out.completed.length} skipped=${out.skipped.length} in ${Date.now() - t0}ms`,
+    `[complete-partial-scans] dryRun=${out.dryRun} count=${out.count} completed=${out.completed.length} finished=${out.finishedOrders.length} posted=${out.goodsPosted} skipped=${out.skipped.length} in ${Date.now() - t0}ms`,
   );
   return c.json({ ok: true, ...out });
 });

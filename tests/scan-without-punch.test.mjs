@@ -104,9 +104,9 @@ test("on shift the department still counts: it says where the hours go", async (
   assert.deepEqual([wrong.status, wrong.body.code, wrong.body.currentDept, wrong.body.cardDept], [409, "WRONG_DEPT", "FIBRE", "WEBBING"]);
   assert.equal((await call("GET", "/api/worker/current-dept")).body.data.currentDept, "FIBRE");
 
-  db.raw.exec("DELETE FROM dept_scan_events");
+  db.raw.exec("DELETE FROM dept_scan_events; UPDATE workers SET department_code = NULL; UPDATE attendance_records SET department_code = ''");
   const first = await complete();
-  assert.deepEqual([first.status, first.body.code], [409, "DEPT_SCAN_FIRST"]);
+  assert.deepEqual([first.status, first.body.code], [409, "DEPT_SCAN_FIRST"], "no QR, and no department on their record");
   const day = async (more) => (await call("GET", "/api/worker/current-dept", undefined, more)).body.data;
   assert.equal((await day()).first, "DEPT_SCAN_FIRST");
   assert.equal((await day({ cookie: "hookka_session=x" })).first, undefined, "an office browser completes as the office");
@@ -114,6 +114,28 @@ test("on shift the department still counts: it says where the hours go", async (
 
   goHome(db, "w1");
   assert.equal((await complete()).status, 200, "after punch-out it goes");
+});
+
+test("a punch puts a worker in their own department: no department QR needed (owner 2026-12-27)", async () => {
+  const db = openPackDb();
+  const card = await divan(db, "WEBBING", "WEBBING");
+  const call = phone(db);
+  onShift(db, "w1", "WEBBING");
+  db.raw.exec("DELETE FROM dept_scan_events");
+  const day = (await call("GET", "/api/worker/current-dept")).body.data;
+  assert.deepEqual([day.first, day.currentDept], [undefined, "WEBBING"], "the phone holds nothing back");
+  const before = hours(db);
+  const done = await call("POST", `/api/production-orders/${card.production_order_id}/scan-complete`, { workerId: "w1", jobCardId: card.id });
+  assert.equal(done.status, 200, JSON.stringify(done.body).slice(0, 400));
+  assert.deepEqual([cardOf(db, card).status, cardOf(db, card).pic1_id], ["COMPLETED", "w1"]);
+  assert.equal(hours(db), before);
+  assert.equal(count(db, "dept_scan_events"), 0, "the hours of the day already start in their own department");
+  // The card of another department still asks for that department's QR.
+  const other = db.raw.prepare("SELECT * FROM job_cards WHERE department_code = 'FRAMING' AND status = 'WAITING' LIMIT 1").get();
+  if (other) {
+    const r = await call("POST", `/api/production-orders/${other.production_order_id}/scan-complete`, { workerId: "w1", jobCardId: other.id });
+    assert.deepEqual([r.status, r.body.code, r.body.currentDept], [409, "WRONG_DEPT", "WEBBING"]);
+  }
 });
 
 test("off shift their own department comes first when a number has several cards", async () => {

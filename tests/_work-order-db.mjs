@@ -41,7 +41,7 @@ CREATE TABLE suppliers (id TEXT, name TEXT);
 CREATE TABLE job_card_events (id TEXT, job_card_id TEXT, production_order_id TEXT, event_type TEXT, payload TEXT, actor_user_id TEXT, actor_name TEXT, source TEXT, ts TEXT);
 CREATE TABLE outsource_issue_cards (issue_id TEXT, job_card_id TEXT, piece_no INTEGER, org_id TEXT);
 CREATE TABLE audit_events (id TEXT, actor_user_id TEXT, actor_user_name TEXT, actor_role TEXT, resource TEXT, resource_id TEXT, action TEXT, before_json TEXT, after_json TEXT, source TEXT, ip_address TEXT, user_agent TEXT);
-CREATE TABLE attendance_records (employee_id TEXT, date TEXT, clock_in TEXT, clock_out TEXT);
+CREATE TABLE attendance_records (employee_id TEXT, date TEXT, clock_in TEXT, clock_out TEXT, department_code TEXT);
 CREATE TABLE dept_scan_events (workerid TEXT, date TEXT, departmentcode TEXT, atmin INTEGER, createdat TEXT);
 CREATE TABLE consignment_orders (id TEXT, status TEXT, company_co_id TEXT, customer_delivery_date TEXT, hookka_expected_dd TEXT);
 CREATE TABLE delivery_orders (id TEXT, status TEXT);
@@ -108,7 +108,7 @@ export const one = (db, sql, ...a) => db.raw.prepare(sql).get(...a);
 /** Punch a worker in today and scan a department's QR. */
 export function punchIn(db, worker, dept) {
   const today = todayYmdMalaysia(new Date());
-  db.raw.prepare("INSERT INTO attendance_records VALUES (?, ?, '08:00', '')").run(worker, today);
+  db.raw.prepare("INSERT INTO attendance_records (employee_id, date, clock_in, clock_out) VALUES (?, ?, '08:00', '')").run(worker, today);
   db.raw.prepare("INSERT INTO dept_scan_events VALUES (?, ?, ?, 480, ?)").run(worker, today, dept, new Date().toISOString());
 }
 
