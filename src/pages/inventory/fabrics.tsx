@@ -1,3 +1,4 @@
+import { PhoneFilterButton } from "@/components/ui/phone-filter-button";
 import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useState, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
@@ -612,7 +613,7 @@ function InventoryTab({
           dropdown are kept for quick scoping (single-keystroke "show only
           PC151" filter is faster than opening the per-column filter UI). */}
       <div className="flex flex-col sm:flex-row gap-3">
-        <div className="relative flex-1">
+        <div className="flex flex-1 gap-2"><div className="relative flex-1">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
           <input
             type="text"
@@ -622,7 +623,8 @@ function InventoryTab({
             className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#6B5C32]/40 focus:border-[#6B5C32]"
           />
         </div>
-        <div className="flex items-center gap-2">
+        <PhoneFilterButton /></div>
+        <div data-phone-filters className="flex items-center gap-2">
           <Filter className="h-4 w-4 text-gray-400" />
           <select
             value={categoryFilter}

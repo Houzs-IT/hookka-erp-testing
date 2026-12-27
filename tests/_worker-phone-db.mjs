@@ -13,7 +13,7 @@ export const TODAY = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 1
 export const daysAgo = (n) => new Date(Date.now() + 8 * 3600000 - n * 86400000).toISOString().slice(0, 10);
 
 const TABLES = {
-  workers: ["id", "empNo", "name", "departmentId", "departmentCode", "departmentCodes", "categories", "position", "phone", "status", "resignedAt", "basicSalarySen", "workingHoursPerDay", "workingDaysPerMonth", "otMultiplier", "is_helper"],
+  workers: ["id", "empNo", "name", "departmentId", "departmentCode", "departmentCodes", "categories", "position", "phone", "status", "resignedAt", "basicSalarySen", "workingHoursPerDay", "workingDaysPerMonth", "otMultiplier", "is_helper", "isOutsource", "payMode", "dailyRateSen", "efficiencyAllowanceSen", "efficiencyThresholdPct", "leadershipAllowanceSen"],
   worker_tokens: ["token", "workerId", "issuedAt"],
   departments: ["id", "code", "name", "shortName", "isProduction"],
   kv_config: ["key", "value"],

@@ -192,7 +192,6 @@ test("the schema self-applies at runtime, because migrations are inert on deploy
   for (const [file, count] of [
     ["src/api/routes/payslips.ts", 2],
     ["src/api/routes/workers.ts", 2],
-    ["src/api/routes/worker.ts", 1],
   ]) {
     const calls = (src(file).match(/await ensurePayrollTaxColumns\(/g) ?? []).length;
     assert.ok(
@@ -200,6 +199,10 @@ test("the schema self-applies at runtime, because migrations are inert on deploy
       `${file} must await ensurePayrollTaxColumns at least ${count}x (found ${calls})`,
     );
   }
+  // The worker app awaits it with the other tables of its pages.
+  const worker = src("src/api/routes/worker.ts");
+  assert.match(worker, /"payroll-tax-columns": \(\) => ensurePayrollTaxColumns\(db\)/);
+  assert.match(worker.slice(worker.indexOf('app.get("/payslips"')), /await ensureWorkerPages\(/);
 });
 
 test("no tax-profile column is given a DEFAULT — NULL has to stay distinguishable", () => {

@@ -482,6 +482,8 @@ export class SupabaseAdapter {
   /** Set only on the adapter `transaction()` hands out. */
   private tx: TransactionSql | null
   onWrite?: OnWrite
+  /** joinedReads (db-reads.ts) may send many reads as one Postgres statement. */
+  readonly joinsReads = true
   constructor(sql: Sql, tx: TransactionSql | null = null) {
     this.sql = sql
     this.tx = tx

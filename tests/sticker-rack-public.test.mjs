@@ -372,7 +372,7 @@ test("worker.ts scan-lookup has the trim/CI + fg_units poNo fallback (the refere
   );
   assert.match(
     workerRoute,
-    /SELECT\s+poId\s+FROM\s+fg_units\s+WHERE\s+poNo\s*=\s*\?\s+AND\s+poId\s+IS\s+NOT\s+NULL/,
+    /JOIN fg_units fu ON fu\.poId = po\.id WHERE fu\.poNo = \?/,
     "scan-lookup must fall back to fg_units.poId",
   );
 });
