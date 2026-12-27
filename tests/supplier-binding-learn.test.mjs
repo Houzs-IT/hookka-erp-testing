@@ -22,7 +22,7 @@ import { learnSupplierBindings } from "../src/api/lib/supplier-binding-learn.ts"
 import { sqliteD1, needsSqlite } from "./_sqlite-d1.mjs";
 
 const DDL = `
-CREATE TABLE raw_materials (id TEXT PRIMARY KEY, itemCode TEXT, description TEXT, isActive INTEGER);
+CREATE TABLE raw_materials (id TEXT PRIMARY KEY, itemCode TEXT, description TEXT, isActive INTEGER, orgId TEXT);
 CREATE TABLE supplier_material_bindings (id TEXT PRIMARY KEY, orgId TEXT, supplierId TEXT, materialCode TEXT, materialName TEXT, supplierSku TEXT, supplierDescription TEXT,
   unitPrice REAL, currency TEXT, leadTimeDays INTEGER, paymentTerms TEXT, moq INTEGER, isMainSupplier INTEGER, made_from TEXT);
 `;

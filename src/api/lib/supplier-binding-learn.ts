@@ -102,8 +102,10 @@ export async function learnSupplierBindings(
   };
   for (const l of lines) {
     const code = (l.materialCode ?? "").trim();
-    // A running line number is not a supplier's code.
-    const sku = supplierCodeOf(l.supplierSku);
+    // A running line number is not a supplier's code, and neither is our own
+    // code: an order made from MRP carries it in that field.
+    const read = supplierCodeOf(l.supplierSku);
+    const sku = codeKey(read) === codeKey(code) ? "" : read;
     const desc = (l.supplierDescription ?? "").trim();
     if (code) {
       alsoFor("sku ", codeKey(sku), codeKey(code));
@@ -144,9 +146,9 @@ export async function learnSupplierBindings(
       fresh
         .prepare(
           `SELECT r.itemCode AS "itemCode", r.description AS "description" FROM raw_materials r
-            WHERE r.isActive = 1 AND (${codeKeySql("r.itemCode")} IN (${marks(codes.length)})${wordings.length ? ` OR UPPER(TRIM(r.description)) IN (${marks(wordings.length)})` : ""})`,
+            WHERE r.isActive = 1 AND (r.orgId = ? OR r.orgId IS NULL) AND (${codeKeySql("r.itemCode")} IN (${marks(codes.length)})${wordings.length ? ` OR UPPER(TRIM(r.description)) IN (${marks(wordings.length)})` : ""})`,
         )
-        .bind(...codes, ...wordings)
+        .bind(from.orgId, ...codes, ...wordings)
         .all<MaterialRow>()
         .then((r) => r.results ?? []),
       fresh
@@ -161,7 +163,8 @@ export async function learnSupplierBindings(
         .then((r) => r.results ?? []),
     ]);
 
-    const writes: { stmt: D1PreparedStatement; what: Learned; made: boolean }[] = [];
+    const add: { id: string; name: string; what: Learned }[] = [];
+    const fill: { id: string; what: Learned }[] = [];
     for (const [key, w] of byCode) {
       const fits = materials.filter((m) => codeKey(m.itemCode) === key);
       const material = fits.find((m) => word(m.itemCode) === word(w.code)) ?? (fits.length === 1 ? fits[0] : undefined);
@@ -179,8 +182,9 @@ export async function learnSupplierBindings(
       const wording = word(w.desc);
       const wordingKnown =
         !wording ||
-        // Our own name for an item says nothing about the supplier's.
+        // Our own name for an item says nothing about the supplier's. Order lines carry it as "CODE - name".
         codeKey(w.desc) === key ||
+        wording.startsWith(`${word(material.itemCode)} - `) ||
         materials.some((m) => word(m.description) === wording) ||
         (itemsOf.get(`wording ${wording}`)?.size ?? 0) > 1 ||
         bindings.some((b) => b.supplierId === supplierId && word(b.supplierDescription) === wording && codeKey(b.materialCode) !== key);
@@ -195,19 +199,7 @@ export async function learnSupplierBindings(
           out.skipped++;
           continue;
         }
-        writes.push({
-          made: false,
-          what: { item: existing.materialCode, supplierCode: newSku, supplierWording: newDesc },
-          // Only what is still blank: a person may have typed it in the meantime.
-          stmt: db
-            .prepare(
-              `UPDATE supplier_material_bindings
-                  SET supplierSku = CASE WHEN TRIM(COALESCE(supplierSku, '')) = '' THEN ? ELSE supplierSku END,
-                      supplierDescription = CASE WHEN TRIM(COALESCE(supplierDescription, '')) = '' THEN ? ELSE supplierDescription END
-                WHERE id = ?`,
-            )
-            .bind(newSku, newDesc, existing.id),
-        });
+        fill.push({ id: existing.id, what: { item: existing.materialCode, supplierCode: newSku, supplierWording: newDesc } });
         continue;
       }
       if (!w.sku && !desc) {
@@ -215,31 +207,54 @@ export async function learnSupplierBindings(
         continue;
       }
       const code = material.itemCode;
-      writes.push({
-        made: true,
+      add.push({
+        id: await bindingIdFor(from.orgId, supplierId, code),
+        name: (material.description ?? "").trim() || code,
         what: { item: code, supplierCode: w.sku, supplierWording: desc },
-        // Price, lead time and minimum order 0 = never given (BUG-2026-08-13-154).
-        stmt: db
+      });
+    }
+    // One statement per kind, however many lines: each statement is a trip to the database.
+    const writes: D1PreparedStatement[] = [];
+    if (add.length > 0) {
+      writes.push(
+        db
           .prepare(
+            // Price, lead time and minimum order 0 = never given (BUG-2026-08-13-154).
             `INSERT INTO supplier_material_bindings
                (id, orgId, supplierId, materialCode, materialName, supplierSku, supplierDescription,
                 unitPrice, currency, leadTimeDays, moq, isMainSupplier, made_from)
-             VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'MYR', 0, 0, 0, ?)
-             ON CONFLICT DO NOTHING`,
+             VALUES ${add.map(() => "(?, ?, ?, ?, ?, ?, ?, 0, 'MYR', 0, 0, 0, ?)").join(", ")}
+             ON CONFLICT DO NOTHING
+             RETURNING id`,
           )
-          .bind(await bindingIdFor(from.orgId, supplierId, code), from.orgId, supplierId, code, (material.description ?? "").trim() || code, w.sku, desc, from.document),
-      });
+          .bind(...add.flatMap(({ id, name, what }) => [id, from.orgId, supplierId, what.item, name, what.supplierCode, what.supplierWording, from.document])),
+      );
+    }
+    if (fill.length > 0) {
+      const pick = `CASE id ${fill.map(() => "WHEN ? THEN CAST(? AS TEXT)").join(" ")} END`;
+      writes.push(
+        db
+          .prepare(
+            // Only what is still blank: a person may have typed it in the meantime.
+            `UPDATE supplier_material_bindings
+                SET supplierSku = CASE WHEN TRIM(COALESCE(supplierSku, '')) = '' THEN ${pick} ELSE supplierSku END,
+                    supplierDescription = CASE WHEN TRIM(COALESCE(supplierDescription, '')) = '' THEN ${pick} ELSE supplierDescription END
+              WHERE id IN (${marks(fill.length)})
+              RETURNING id`,
+          )
+          .bind(...fill.flatMap((f) => [f.id, f.what.supplierCode]), ...fill.flatMap((f) => [f.id, f.what.supplierWording]), ...fill.map((f) => f.id)),
+      );
     }
     if (writes.length === 0) return out;
-    const res = await db.batch(writes.map((w) => w.stmt));
-    writes.forEach((w, i) => {
-      if (!(Number(res[i]?.meta?.changes ?? 0) > 0)) out.skipped++;
-      else {
-        out.learned.push(w.what);
-        if (w.made) out.created++;
-        else out.enriched++;
-      }
-    });
+    const written = new Set((await db.batch<{ id: string }>(writes)).flatMap((r) => (r.results ?? []).map((row) => row.id)));
+    const kept = (list: { id: string; what: Learned }[]) => {
+      const won = list.filter((x) => written.has(x.id));
+      out.learned.push(...won.map((x) => x.what));
+      out.skipped += list.length - won.length;
+      return won.length;
+    };
+    out.created = kept(add);
+    out.enriched = kept(fill);
   } catch (err) {
     // A binding that fails to save costs one future auto-match. A document
     // that fails to save costs the operator their work — so never let the

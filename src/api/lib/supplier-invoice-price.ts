@@ -242,8 +242,8 @@ export async function findInvoicePrices(rawDb: D1Database, orgId: string, scope?
   const [lines, materials, bindings] = await Promise.all([
     loadInvoicePriceLines(db, orgId, { confirmed: true, scope }),
     db
-      .prepare(`SELECT r.itemCode AS "itemCode", r.description AS "description", r.baseUOM AS "baseUOM" FROM raw_materials r WHERE r.isActive = 1${rmScope.sql}`)
-      .bind(...rmScope.binds)
+      .prepare(`SELECT r.itemCode AS "itemCode", r.description AS "description", r.baseUOM AS "baseUOM" FROM raw_materials r WHERE r.isActive = 1 AND (r.orgId = ? OR r.orgId IS NULL)${rmScope.sql}`)
+      .bind(orgId, ...rmScope.binds)
       .all<MaterialRow>()
       .then((r) => r.results ?? []),
     db
@@ -374,47 +374,65 @@ async function writeInvoicePrices(db: D1Database, orgId: string, list: readonly 
   const withId = await Promise.all(
     list.map(async (p) => ({ p, id: p.bindingId ?? (await bindingIdFor(orgId, p.supplierId, p.materialCode, attempt)) })),
   );
-  const res = await db.batch(
-    withId.map(({ p, id }) =>
-      p.bindingId
-        ? db
-            .prepare(
-              `UPDATE supplier_material_bindings
-                  SET unitPrice = ?, currency = 'MYR', effectiveFrom = ?, priceValidFrom = ?, price_source = ?
-                WHERE id = ? AND COALESCE(unitPrice, 0) = ? AND COALESCE(price_source, '') = ?
-                  AND COALESCE(currency, 'MYR') = 'MYR'`,
-            )
-            .bind(p.priceSen, p.effectiveFrom, p.effectiveFrom, p.invoiceNo, id, p.oldPriceSen, p.oldSource)
-        : // Lead time and minimum order stay 0 = never given (BUG-2026-08-13-154); never the main supplier.
-          db
-            .prepare(
-              `INSERT INTO supplier_material_bindings (id, orgId, supplierId, materialCode, materialName, supplierSku,
-                 supplierDescription, unitPrice, currency, leadTimeDays, moq, effectiveFrom, priceValidFrom,
-                 isMainSupplier, price_source, made_from)
-               VALUES (?, ?, ?, ?, ?, '', '', ?, 'MYR', 0, 0, ?, ?, 0, ?, ?)
-               ON CONFLICT DO NOTHING`,
-            )
-            .bind(id, orgId, p.supplierId, p.materialCode, p.materialName, p.priceSen, p.effectiveFrom, p.effectiveFrom, p.invoiceNo, p.invoiceNo),
-    ),
-  );
-  const won = withId.filter((_, i) => Number(res[i]?.meta?.changes ?? 0) > 0);
+  const made = withId.filter(({ p }) => !p.bindingId);
+  const changed = withId.filter(({ p }) => p.bindingId);
+  // One statement per kind, however many items: each statement is a trip to the database.
+  const writes: D1PreparedStatement[] = [];
+  if (made.length > 0) {
+    writes.push(
+      db
+        .prepare(
+          // Lead time and minimum order stay 0 = never given (BUG-2026-08-13-154); never the main supplier.
+          `INSERT INTO supplier_material_bindings (id, orgId, supplierId, materialCode, materialName, supplierSku,
+             supplierDescription, unitPrice, currency, leadTimeDays, moq, effectiveFrom, priceValidFrom,
+             isMainSupplier, price_source, made_from)
+           VALUES ${made.map(() => "(?, ?, ?, ?, ?, '', '', ?, 'MYR', 0, 0, ?, ?, 0, ?, ?)").join(", ")}
+           ON CONFLICT DO NOTHING
+           RETURNING id`,
+        )
+        .bind(...made.flatMap(({ p, id }) => [id, orgId, p.supplierId, p.materialCode, p.materialName, p.priceSen, p.effectiveFrom, p.effectiveFrom, p.invoiceNo, p.invoiceNo])),
+    );
+  }
+  if (changed.length > 0) {
+    const pick = (type: string) => `CASE id ${changed.map(() => `WHEN ? THEN CAST(? AS ${type})`).join(" ")} END`;
+    const values = (of: (p: InvoicePrice) => unknown) => changed.flatMap(({ p, id }) => [id, of(p)]);
+    writes.push(
+      db
+        .prepare(
+          `UPDATE supplier_material_bindings
+              SET unitPrice = ${pick("NUMERIC")}, currency = 'MYR', effectiveFrom = ${pick("TEXT")},
+                  priceValidFrom = ${pick("TEXT")}, price_source = ${pick("TEXT")}
+            WHERE COALESCE(currency, 'MYR') = 'MYR'
+              AND (${changed.map(() => "(id = ? AND COALESCE(unitPrice, 0) = ? AND COALESCE(price_source, '') = ?)").join(" OR ")})
+           RETURNING id`,
+        )
+        .bind(
+          ...values((p) => p.priceSen),
+          ...values((p) => p.effectiveFrom),
+          ...values((p) => p.effectiveFrom),
+          ...values((p) => p.invoiceNo),
+          ...changed.flatMap(({ p, id }) => [id, p.oldPriceSen, p.oldSource]),
+        ),
+    );
+  }
+  const written = new Set((await db.batch<{ id: string }>(writes)).flatMap((r) => (r.results ?? []).map((row) => row.id)));
+  const won = withId.filter(({ id }) => written.has(id));
   if (won.length > 0) {
     // The trail is best-effort, as on a person's save: the price is already in.
+    const day = todayYmdMY();
     await db
-      .batch(
-        won.map(({ p, id }) =>
-          db
-            .prepare(
-              `INSERT INTO price_histories (id, bindingId, supplierId, materialCode, oldPrice, newPrice, currency,
-                 changedDate, effectiveFrom, changedBy, reason, approvalStatus)
-               VALUES (?, ?, ?, ?, ?, ?, 'MYR', ?, ?, ?, ?, 'APPROVED')`,
-            )
-            .bind(
-              `ph-${crypto.randomUUID().slice(0, 13)}`, id, p.supplierId, p.materialCode, p.oldPriceSen, p.priceSen,
-              todayYmdMY(), p.effectiveFrom, changedBy, `Price taken from purchase invoice ${p.invoiceNo}`,
-            ),
-        ),
+      .prepare(
+        `INSERT INTO price_histories (id, bindingId, supplierId, materialCode, oldPrice, newPrice, currency,
+           changedDate, effectiveFrom, changedBy, reason, approvalStatus)
+         VALUES ${won.map(() => "(?, ?, ?, ?, ?, ?, 'MYR', ?, ?, ?, ?, 'APPROVED')").join(", ")}`,
       )
+      .bind(
+        ...won.flatMap(({ p, id }) => [
+          `ph-${crypto.randomUUID().slice(0, 13)}`, id, p.supplierId, p.materialCode, p.oldPriceSen, p.priceSen,
+          day, p.effectiveFrom, changedBy, `Price taken from purchase invoice ${p.invoiceNo}`,
+        ]),
+      )
+      .run()
       .catch((err) => console.warn("[supplier-invoice-price] price history not written:", err instanceof Error ? err.message : err));
   }
   return won.map(({ p }) => p);

@@ -76,7 +76,7 @@ function world(rows = {}) {
   app.use("*", async (c, next) => {
     c.set("DB", db.DB);
     c.set("userId", "u1");
-    c.set("userRole", "SUPER_ADMIN");
+    c.set("userRole", out.role);
     c.set("orgId", "hookka");
     await next();
   });
@@ -97,12 +97,14 @@ function world(rows = {}) {
     assert.ok(r.status < 300, `${method} ${path}: ${r.status} ${JSON.stringify(r.body)}`);
     return r.body;
   };
-  return {
+  const out = {
+    role: "SUPER_ADMIN",
     db, call, ok,
     bindings: () => db.all("SELECT *, supplierSku AS sku FROM supplier_material_bindings ORDER BY supplierId, materialCode"),
     history: () => db.all("SELECT * FROM price_histories ORDER BY newPrice"),
     invoice: async (over = {}) => (await ok("POST", "/pi", { supplierId: "sup-a", supplierName: "Alpha Supplies", invoiceDate: "2026-05-10", status: "CONFIRMED", items: [line()], ...over })).data,
   };
+  return out;
 }
 const line = (over = {}) => ({ materialCode: "PLY-9", materialName: "PLY-9 board", qty: 10, unitPriceSen: 2850, lineType: "STOCKED", ...over });
 const price = (b) => Number(b?.unitPrice);
@@ -302,16 +304,30 @@ test("one invoice of many lines asks no more than one of few", needsSqlite, asyn
     const w = world({ raw_materials: codes.map((c) => material(c)) });
     await w.invoice({ status: "DRAFT", items: codes.map((c) => line({ materialCode: c, materialName: c, supplierSku: `X-${c}` })) });
     w.db.sqlite.prepare("UPDATE purchase_invoices SET status = 'CONFIRMED'").run();
-    let trips = 0;
+    // Every statement of a batch is a trip of its own.
+    let asked = 0;
     const { DB } = w.db;
-    const counting = { prepare: (sql) => DB.prepare(sql), batch: (list) => (trips++, DB.batch(list)) };
+    const one = (s) => new Proxy(s, { get: (t, k) => (k === "bind" ? (...a) => one(t.bind(...a)) : k === "real" ? t : typeof t[k] !== "function" ? t[k] : (...a) => (asked++, t[k](...a))) });
+    const counting = { prepare: (sql) => one(DB.prepare(sql)), batch: (list) => ((asked += list.length), DB.batch(list.map((s) => s.real ?? s))) };
     const [{ id }] = w.db.all("SELECT id FROM purchase_invoices");
-    assert.equal((await takePricesFromInvoice(counting, "hookka", id)).length, n);
-    return trips;
+    const steps = [];
+    const step = async (work) => { asked = 0; await work(); steps.push(asked); };
+    const lines = (wording) => codes.map((c) => ({ materialCode: c, supplierSku: `Y-${c}`, supplierDescription: wording && `${wording} ${c}` }));
+    const learn = (wording) => learnSupplierBindings(counting, "sup-b", lines(wording), { orgId: "hookka", document: "PI-X" });
+    await step(() => learn(""));
+    await step(() => learn("Nails"));
+    assert.equal(w.bindings().filter((b) => b.sku.startsWith("Y-") && b.supplierDescription.startsWith("Nails NAIL-")).length, n);
+    await step(async () => assert.equal((await takePricesFromInvoice(counting, "hookka", id)).length, n));
+    w.db.sqlite.prepare("UPDATE purchase_invoice_items SET unit_price_sen = 2900").run();
+    await step(async () => assert.equal((await takePricesFromInvoice(counting, "hookka", id)).length, n));
+    assert.equal(w.bindings().filter((b) => price(b) === 2900 && b.price_source && b.effectiveFrom === "2026-05-10").length, n);
+    assert.equal(w.history().length, 2 * n);
+    return steps;
   };
   await count(1); // the columns are looked up once
-  assert.equal(await count(2), 3, "one trip to read, one for the prices, one for the price log");
-  assert.equal(await count(40), 3);
+  // Reading (two questions for the codes, three for the prices), one write; for a price also its log.
+  assert.deepEqual(await count(2), [3, 3, 5, 5]);
+  assert.deepEqual(await count(40), [3, 3, 5, 5]);
 });
 
 const past = (n, over = {}, item = {}) => [
@@ -420,6 +436,17 @@ test("the fill takes a list of ids only, and at most 500", needsSqlite, async ()
 });
 
 // --- the supplier's own code and wording --------------------------------------
+test("another company's item and a person without the right", needsSqlite, async () => {
+  const w = world({ raw_materials: [material("PLY-9", { id: "rm-other", orgId: "other", baseUOM: "ROLL" }), material("PLY-12")] });
+  await w.invoice();
+  assert.deepEqual(w.bindings(), []);
+  assert.deepEqual(await reasons(w), ["The item is not on the raw material list, or is switched off."]);
+  assert.equal((await learnSupplierBindings(w.db.DB, "sup-a", [{ materialCode: "PLY-9", supplierSku: "AL-9" }], { orgId: "hookka", document: "PI-X" })).created, 0);
+  w.role = "WORKER";
+  assert.equal((await w.call("GET", "/b/price-gaps")).status, 403);
+  assert.equal((await w.call("POST", "/b/price-gaps/fill", {})).status, 403);
+});
+
 test("the supplier's code and wording are remembered from an invoice", needsSqlite, async () => {
   const w = world();
   const pi = await w.invoice({ items: [line({ supplierSku: "AL-9", supplierDescription: "9MM PLYWOOD AB" })] });
@@ -455,6 +482,7 @@ test("a wrong pair is not learned", needsSqlite, async () => {
   assert.deepEqual(only(await learn({ materialCode: "PLY-9", supplierSku: "3" })), nothing, "a line number");
   assert.deepEqual(only(await learn({ materialCode: "PLY-9", supplierDescription: "PLY-12 board" })), nothing, "our own name for an item");
   assert.deepEqual(only(await learn({ materialCode: "PLY-9", supplierSku: "Q-1", learnable: false })), nothing);
+  assert.deepEqual(only(await learn({ materialCode: "PLY-9", supplierSku: "ply 9", supplierDescription: "PLY-9 - some older name" })), nothing, "our own code and the name our orders print");
   assert.equal((await learn({ materialCode: "PLY-9", supplierSku: "Q-1" })).created, 1);
 });
 
