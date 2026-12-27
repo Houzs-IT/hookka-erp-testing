@@ -103,10 +103,13 @@ export async function readPlan(db: Db): Promise<{ rows: PlanRow[]; preset: Prese
 
 export type SwitchChange = { key: string; label: string; from: boolean; to: boolean };
 
+/** More than every row the page has. */
+export const SWITCH_LIST_LIMIT = 200;
+
 /** Check a list from the page: known rows only, High only where the row has it. High implies Normal. */
 export function validateSwitchList(list: unknown): { ok: true; list: SwitchSet[] } | { ok: false; error: string } {
   if (!Array.isArray(list) || list.length === 0) return { ok: false, error: "switches must be a non-empty list of {module, normal, high}" };
-  if (list.length > 500) return { ok: false, error: "too many switches" };
+  if (list.length > SWITCH_LIST_LIMIT) return { ok: false, error: `At most ${SWITCH_LIST_LIMIT} modules in one go. Nothing was changed.` };
   const known = new Map(planModules().map((m) => [m.module, m]));
   const seen = new Set<string>();
   const out: SwitchSet[] = [];
