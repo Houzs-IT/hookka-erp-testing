@@ -6,7 +6,8 @@
 //               plain SELECT for 60 s and a write does not clear it. A query
 //               inside a transaction is not cached, so each read goes through
 //               `batch`. Reads started together share one transaction, because
-//               BEGIN and COMMIT cost a round trip each.
+//               BEGIN and COMMIT cost a round trip each. Every read of the test
+//               site goes this way (worker.ts): its proxy has that cache on.
 //   memoReads   the same SELECT with the same values is asked once. Only for
 //               one short job whose own writes do not touch what it reads.
 //

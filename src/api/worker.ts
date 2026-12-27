@@ -376,7 +376,10 @@ app.use("/api/*", async (c, next) => {
   const url = pickDbUrl(c.env, c.req.url);
   if (!url) throw new Error("No database connection string available (HYPERDRIVE or DATABASE_URL)");
   const base = new SupabaseAdapter(getSql(url));
-  const adapter = base as unknown as D1Database;
+  // The test site's Hyperdrive keeps the answer to a plain SELECT for a minute,
+  // the live one keeps none: there every read goes inside a transaction.
+  const { freshReads } = await import("./lib/db-reads");
+  const adapter = (isPreviewHostname(c.req.url) ? freshReads(base) : base) as unknown as D1Database;
   const timer = c.get("dbTimer"); // set by timingMiddleware
   c.set("DB", instrumentD1(adapter, new URL(c.req.url).pathname, timer, c.env));
   // Every write to a reference table moves its cache version (lib/ref-cache.ts).
