@@ -1495,7 +1495,7 @@ export default function MobileHome() {
   return (
     // Phones: MobileHeader owns the top safe-area inset; tablets keep the
     // original single-row header, which pads for it here.
-    <div style={{ paddingTop: mode === "phone" ? 0 : "env(safe-area-inset-top)" }}>
+    <div style={{ paddingTop: mode === "phone" ? 0 : "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))" }}>
       {mode === "phone" ? (
         <>
           {/* Phone (owner 2026-10-13, global header consistency): the shared

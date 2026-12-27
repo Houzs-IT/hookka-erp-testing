@@ -54,7 +54,7 @@ export default function PayslipPage({ row, monthLabel, estimate, onClose }: { ro
 
   return (
     <div role="dialog" aria-modal="true" aria-label="Payroll worker" style={{ position: "fixed", inset: 0, zIndex: 70, background: M.paper, display: "flex", flexDirection: "column" }}>
-      <div style={{ flex: "none", padding: "env(safe-area-inset-top, 0px) 14px 4px 8px", boxSizing: "border-box" }}>
+      <div style={{ flex: "none", padding: "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px)) 14px 4px 8px", boxSizing: "border-box" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 6, height: 44 }}>
           <button type="button" onClick={onClose} aria-label="Back" style={{ width: 44, height: 44, border: "none", background: "none", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: M.raisin }}>
             <ChevronLeft size={24} strokeWidth={1.9} />

@@ -51,7 +51,7 @@ export function MobileHeader({ title, onBack: onBackProp, trailing, menu = false
         borderBottom: glass ? "none" : `1px solid ${M.border}`,
         backdropFilter: glass ? "blur(12px)" : undefined,
         WebkitBackdropFilter: glass ? "blur(12px)" : undefined,
-        paddingTop: "env(safe-area-inset-top)",
+        paddingTop: "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))",
       }}
     >
       <div

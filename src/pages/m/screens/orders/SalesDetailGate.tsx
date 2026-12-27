@@ -14,7 +14,7 @@ export function SalesDetailGate() {
   if (loading && !data) {
     const skel = { background: "#EFEAE1" } as const;
     return (
-      <div aria-busy="true" aria-label="Loading order" style={{ display: "grid", gap: 14, padding: "calc(env(safe-area-inset-top, 0px) + 64px) 18px 40px", maxWidth: 720, margin: "0 auto" }}>
+      <div aria-busy="true" aria-label="Loading order" style={{ display: "grid", gap: 14, padding: "calc(calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px)) + 64px) 18px 40px", maxWidth: 720, margin: "0 auto" }}>
         <div style={{ ...skel, height: 190, borderRadius: 16 }} />
         <div style={{ ...skel, height: 34, borderRadius: 999 }} />
         <div style={{ ...skel, height: 150, borderRadius: 16 }} />

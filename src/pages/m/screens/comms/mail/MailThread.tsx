@@ -169,7 +169,7 @@ export function MailThread({ id, onBack, onReply, showBack = true }: { id: strin
 
   return (
     <CommsScreen>
-      <div style={{ position: "sticky", top: 0, zIndex: 20, background: C.paper, paddingTop: "env(safe-area-inset-top)" }}>
+      <div style={{ position: "sticky", top: 0, zIndex: 20, background: C.paper, paddingTop: "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 6, minHeight: 52, padding: "0 14px 0 12px" }}>
           {showBack ? (
             <button type="button" onClick={onBack} aria-label="Back to conversations" style={{ ...BTN, width: 44, height: 44, marginLeft: -10, background: "none", display: "flex", alignItems: "center", justifyContent: "center", color: C.ink }}>

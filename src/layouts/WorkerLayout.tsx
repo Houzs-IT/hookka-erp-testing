@@ -184,9 +184,9 @@ export default function WorkerLayout() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F0ECE9] flex flex-col text-[#1F1D1B]">
+    <div className="min-h-screen bg-[#F0ECE9] flex flex-col text-[#1F1D1B]" style={{ paddingTop: "var(--review-cover, 0px)" }}>
       {/* ----- Top bar ----- */}
-      <header className="bg-[#1F1D1B] text-white sticky top-0 z-30">
+      <header className="bg-[#1F1D1B] text-white sticky top-0 z-30" style={{ top: "var(--review-cover, 0px)" }}>
         <div className="max-w-md mx-auto px-4 h-14 flex items-center justify-between">
           <div className="flex items-center gap-2">
             {/* 黑底白字 (owner 2026-06-27): the real Hookka logo straight on the
