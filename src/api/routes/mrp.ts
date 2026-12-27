@@ -726,17 +726,13 @@ app.get("/stock-status", async (c) => {
     if (copy && isCurrent(copy)) {
       return c.json({ success: true, cached: true, ...copy.body });
     }
-    const rebuild = async (): Promise<StockStatusBody> => {
+    const rebuild = async (stored = (p: Promise<void>): Promise<void> | void => p): Promise<StockStatusBody> => {
       const epoch = stockStatusEpoch;
       const body = await buildStockStatus(db);
       if (epoch !== stockStatusEpoch) return body;
       stockStatusMemo = { at: Date.now(), body };
       if (kv) {
-        try {
-          await kv.put(STOCK_STATUS_KV_KEY, JSON.stringify(body), { expirationTtl: STOCK_STATUS_KEEP_S });
-        } catch {
-          /* best effort */
-        }
+        await stored(kv.put(STOCK_STATUS_KV_KEY, JSON.stringify(body), { expirationTtl: STOCK_STATUS_KEEP_S }).catch(() => undefined));
       }
       return body;
     };
@@ -757,7 +753,8 @@ app.get("/stock-status", async (c) => {
       }
       return c.json({ success: true, cached: true, stale: true, ...copy.body });
     }
-    const body = await rebuild();
+    // Nobody waits for the copy to be stored.
+    const body = await rebuild((p) => waitUntil?.(p));
     return c.json({ success: true, ...body });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

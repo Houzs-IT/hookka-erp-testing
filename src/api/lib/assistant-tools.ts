@@ -2807,6 +2807,8 @@ const FORBIDDEN_SQL_TABLES = [
   "users", "user_sessions", "user_invites", "password_reset_tokens",
   "worker_pins", "worker_tokens", "worker_sessions",
   "totp_attempts", "totp_pending_logins", "login_failures",
+  // Holds whole answers of saves, amounts included.
+  "idempotency_keys",
   "mcp_tokens", "mcp_oauth_codes", "mcp_oauth_clients", "mcp_proactive_keys",
   "oauth_identities", "kpi_survey_tokens",
   "pg_authid", "pg_shadow", "pg_user", "pg_roles", "pg_user_mappings", "pg_hba_file_rules",
