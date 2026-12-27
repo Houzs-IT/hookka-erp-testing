@@ -84,9 +84,8 @@ test("no hash (scoped user, old cache entry) never answers unchanged", async () 
 test("ifVersion is kept out of every cache key of the route", () => {
   const src = readFileSync("src/api/routes/production-orders.ts", "utf8");
   assert.match(src, /keyUrl\.searchParams\.delete\("ifVersion"\)/);
-  assert.match(src, /buildPoListBodyKey\(orgId, keyUrl\)/);
-  assert.match(src, /buildPoListCacheKey\(orgId, version, keyUrl\)/);
-  assert.match(src, /keyUrl\.searchParams\.toString\(\)/);
+  assert.match(src, /keptPoList\(c, orgId, keyUrl, /); // its store: tests/kept-list.test.mjs, first test
+  assert.match(src, /buildPoListCacheKey\(orgId, await poListCacheVersion\(c, orgId\), keyUrl\)/);
 });
 
 test("the health page does not show the sheet poll size or count as a time", () => {

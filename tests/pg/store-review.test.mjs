@@ -7,6 +7,10 @@
 // which they are not when deployed. Nothing below relies on that.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { register } from "node:module";
 import { pathToFileURL } from "node:url";
 import postgres from "postgres";
@@ -16,6 +20,8 @@ import { SQL_ERROR, wholeApp } from "./_app.mjs";
 register("./tests/_alias-loader.mjs", pathToFileURL("./"));
 const { onRequest } = await import("../../functions/api/[[route]].ts");
 const { app } = await import("./_app.mjs");
+const { payslipCard } = await import("../../src/pages/worker/pay-card.tsx");
+const { generatePayslipHTML } = await import("../../src/lib/generate-payslip-pdf.ts");
 const { reviewHandler } = await import("../../src/api/lib/review-app.ts");
 const { buildReviewCopy, planReviewCopy } = await import("../../scripts/lib/review-copy.mjs");
 
@@ -197,6 +203,28 @@ test("the reviewer's worker sign-in sets its PIN on first use", async () => {
   const me = await call("GET", "/api/worker-auth/me", { headers: phone });
   assert.equal(me.status, 200, me.text);
   assert.equal(await count("public.worker_pins"), 1);
+});
+
+test("My Pay shows the reviewer's finalised payslip and prints it", async () => {
+  const month = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 7);
+  const screen = await call("GET", "/api/worker/payslips", { headers: phone });
+  assert.equal(screen.status, 200, screen.text);
+  const { current, history } = screen.body.data;
+  // The Print button is drawn for the current month only, once it is approved.
+  assert.equal(current.period, month);
+  assert.equal(current.payslipStatus, "APPROVED");
+  const [slip] = history;
+  assert.equal(slip.period, month);
+  assert.equal(slip.netSen, 189795);
+  const card = payslipCard(slip, { periodLabel: month, payMode: current.payMode }, (key) => key);
+  assert.ok(card, "the lines add up to the net, so the full card is drawn");
+  assert.equal(card.isEstimate, false);
+  const print = await call("GET", `/api/worker/payslip/${month}`, { headers: phone });
+  assert.equal(print.status, 200, print.text);
+  const paper = generatePayslipHTML(print.body.data);
+  for (const shown of ["Store Reviewer", "REVIEW01", "1,897.95", "APPROVED"]) assert.ok(paper.includes(shown), shown);
+  assert.doesNotMatch(paper, /Income tax \(PCB\):/, "no note about a tax nobody worked out");
+  assert.ok(!paper.includes(SECRET));
 });
 
 const OFFICE_SCREENS = [
@@ -430,4 +458,122 @@ test("a schema of that name made by someone else is left alone", async () => {
   } finally {
     await rows("COMMENT ON SCHEMA review IS 'hookka store-review copy'");
   }
+});
+
+// ---------------------------------------------------------------------------
+// The owner's one command, `setup-review-copy.mjs --prompt`, as a process of its
+// own with its answers piped in and a stand-in for wrangler. Last in this file:
+// it rebuilds the copy and changes the review login's password.
+// ---------------------------------------------------------------------------
+const cfDir = mkdtempSync(join(tmpdir(), "review-prompt-test-"));
+const setupDir = join(cfDir, "private");
+const cloudflare = () => JSON.parse(readFileSync(join(cfDir, "cloudflare.json"), "utf8"));
+const setCloudflare = (patch) => writeFileSync(join(cfDir, "cloudflare.json"), JSON.stringify({ ...cloudflare(), ...patch }));
+const creates = () => cloudflare().calls.map((c) => c.command).filter((c) => / (create|add)$/.test(c));
+const verifier = async () => (await rows("SELECT rolpassword AS p FROM pg_authid WHERE rolname = 'hookka_review'"))[0]?.p;
+
+async function runPrompt(answers, args = [], dir = setupDir) {
+  setCloudflare({ calls: [] });
+  const child = spawn(process.execPath, ["--import", "tsx/esm", "scripts/setup-review-copy.mjs", "--prompt", ...args], {
+    env: { ...process.env, REVIEW_SETUP_DIR: dir, REVIEW_WRANGLER_CLI: join(process.cwd(), "tests/pg/_fake-wrangler.cjs"), FAKE_CF_DIR: cfDir, CLOUDFLARE_ACCOUNT_ID: "" },
+  });
+  let said = "";
+  child.stdout.on("data", (d) => (said += d));
+  child.stderr.on("data", (d) => (said += d));
+  child.stdin.end(answers.join("\n") + "\n");
+  const status = await new Promise((done) => child.on("close", done));
+  return { status, said };
+}
+
+/** Every password wrangler was given, and proof none of them can be seen. */
+function assertUnseen(said) {
+  for (const call of cloudflare().calls) {
+    const at = call.args.indexOf("--connection-string");
+    if (at < 0) continue;
+    const password = new URL(call.args[at + 1]).password;
+    assert.match(password, /^[A-Za-z0-9]{32}$/);
+    assert.ok(!said.includes(password), "the password was printed");
+    assert.ok(!call.visible.includes(password), "the password was on the command line");
+  }
+  assert.ok(!said.includes(DB_PASSWORD), "the admin password was printed");
+  assert.doesNotMatch(said, /\/invite\/|postgres(ql)?:\/\//);
+}
+
+before(() => writeFileSync(join(cfDir, "cloudflare.json"), JSON.stringify({ hyperdrives: [{ id: "b0fc9d10217c42bfa793b050d1abed65", name: "live" }], kv: [], buckets: [], calls: [] })));
+after(() => rmSync(cfDir, { recursive: true, force: true }));
+
+test("--prompt changes nothing without the confirm words, or without the right Cloudflare sign-in", async () => {
+  const before = await verifier();
+  const stopped = await runPrompt([asAdminRole(), "yes"]);
+  assert.equal(stopped.status, 1, stopped.said);
+  assert.match(stopped.said, /not confirmed\. Nothing was changed/);
+  assert.deepEqual(creates(), []);
+
+  setCloudflare({ signedOut: true });
+  const out = await runPrompt([asAdminRole(), "BUILD-REVIEW-COPY", "yes"]);
+  setCloudflare({ signedOut: false });
+  assert.equal(out.status, 1, out.said);
+  assert.match(out.said, /npx wrangler login[\s\S]*Nothing was changed/);
+  assert.equal(await verifier(), before);
+
+  const pooled = await runPrompt([asAdminRole().replace(/:\d+\//, ":6543/")]);
+  assert.match(pooled.said, /transaction pooler[\s\S]*Nothing was changed/);
+});
+
+test("--prompt stopping half way keeps what it made, and the next run finishes", async () => {
+  setCloudflare({ fail: "hyperdrive create" });
+  const first = await runPrompt([asAdminRole(), "BUILD-REVIEW-COPY", "yes"], ["--reset-reviewer"]);
+  setCloudflare({ fail: null });
+  assert.equal(first.status, 1, first.said);
+  assert.match(first.said, /hyperdrive create[\s\S]*Run the same command again/);
+  assert.deepEqual(creates(), ["kv namespace create", "r2 bucket create", "r2 bucket lifecycle add", "hyperdrive create"]);
+  assertUnseen(first.said);
+
+  const file = join(setupDir, "sign-in.txt");
+  assert.ok(first.said.includes(file), first.said);
+  assert.equal(statSync(setupDir).mode & 0o777, 0o700);
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.match(readFileSync(file, "utf8"), /\/invite\/rv_[\s\S]*enter \d{4} as the phone/);
+
+  const second = await runPrompt([asAdminRole(), "BUILD-REVIEW-COPY", "yes"]);
+  assert.equal(second.status, 0, second.said);
+  assert.deepEqual(creates(), ["hyperdrive create"]);
+  assertUnseen(second.said);
+  assert.match(second.said, new RegExp(`HYPERDRIVE id:\\s+${"c".repeat(32)}\\n\\s+SESSION_CACHE id:\\s+${"d".repeat(32)}`));
+  const cf = cloudflare();
+  const made = cf.hyperdrives.find((h) => h.name === "hookka-erp-review");
+  assert.equal(made.login, "hookka_review", "the password wrangler got signs the login in");
+  const call = cf.calls.find((c) => c.command === "hyperdrive create");
+  assert.ok(call.args.includes("--caching-disabled"));
+  assert.equal(call.args[call.args.indexOf("--origin-connection-limit") + 1], "5");
+  assert.equal(call.account, "b".repeat(32), "made in the account that runs the live site");
+  assert.deepEqual(cf.buckets, [{ name: "hookka-review-files", rules: ["expire-14-days"] }]);
+  const toml = readFileSync("review-worker/wrangler.toml", "utf8");
+  assert.ok(toml.includes('bucket_name = "hookka-review-files"'));
+});
+
+test("--prompt run again rebuilds the copy and leaves the password and Cloudflare alone", async () => {
+  const before = await verifier();
+  const again = await runPrompt([asAdminRole(), "BUILD-REVIEW-COPY"]);
+  assert.equal(again.status, 0, again.said);
+  assert.match(again.said, /Rebuilt/);
+  assert.deepEqual(creates(), []);
+  assert.equal(await verifier(), before);
+});
+
+test("--prompt never reuses or changes a Cloudflare piece it did not make", async () => {
+  const elsewhere = join(cfDir, "another-computer");
+  const before = await verifier();
+  const rebuilt = await runPrompt([asAdminRole(), "BUILD-REVIEW-COPY"], [], elsewhere);
+  assert.equal(rebuilt.status, 0, rebuilt.said);
+  assert.match(rebuilt.said, /were not made by this script[\s\S]*Hyperdrive config hookka-erp-review/);
+  assert.deepEqual(creates(), []);
+  assert.equal(await verifier(), before);
+
+  // And with no review login in the database, it is somebody else's: stop.
+  await rows("DROP SCHEMA review CASCADE; DROP OWNED BY hookka_review; DROP ROLE hookka_review");
+  const refused = await runPrompt([asAdminRole(), "BUILD-REVIEW-COPY"], [], elsewhere);
+  assert.equal(refused.status, 1, refused.said);
+  assert.match(refused.said, /cannot be its own\. Nothing was changed/);
+  assert.equal(await verifier(), undefined);
 });

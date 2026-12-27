@@ -175,6 +175,14 @@ export async function seedReviewData(tx, { reviewerEmpNo, reviewerPhone }) {
   await insert("attendance_records", workers.slice(1).flatMap((w, i) => [1, 2, 3].map((back) => ({
     id: `rv-att-${i + 1}-${back}`, employee_id: w.id, employee_name: w.name, department_code: w.department_code, date: day(-back), clock_in: "08:00", clock_out: "18:00", status: "PRESENT", working_minutes: 540, production_time_minutes: 420, efficiency_pct: 78, org_id: ORG,
   }))));
+  // The reviewer's payslip, finalised so My Pay shows it and offers Print. Only the month the
+  // screen calls "now" has that button, so it is dated the month the copy is built.
+  await insert("payslips", [{
+    id: "rv-pay-1", employee_id: workers[0].id, employee_name: workers[0].name, employee_no: reviewerEmpNo, department_code: workers[0].department_code,
+    period: day(0).slice(0, 7), status: "APPROVED", basic_salary_sen: 200000, working_days: 26, allowances_sen: 15000, gross_pay_sen: 215000,
+    epf_employee_sen: 23700, epf_employer_sen: 28000, socso_employee_sen: 1075, socso_employer_sen: 3760, eis_employee_sen: 430, eis_employer_sen: 430,
+    total_deductions_sen: 25205, net_pay_sen: 189795, pcb_status: "ZERO_PROVEN", created_at: stamp(0), updated_at: stamp(0), org_id: ORG,
+  }]);
   await insert("leave_records", [{ id: "rv-leave-1", worker_id: "rv-worker-02", worker_name: WORKERS[0], type: "ANNUAL", start_date: day(7), end_date: day(8), days: 2, status: "PENDING", reason: "Demo leave request", org_id: ORG }]);
   await insert("announcements", [{ id: "rv-ann-1", org_id: ORG, title: "Welcome to the demo factory", body: "Everything you see here is invented for app review.", is_active: true, created_by: ownerId, created_at: stamp(-1), updated_at: stamp(-1), target_type: "ALL", category: "GENERAL" }]);
 

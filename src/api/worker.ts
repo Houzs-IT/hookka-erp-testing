@@ -278,18 +278,23 @@ app.use("/api/*", timingMiddleware);
 // catch regressions.
 app.use("/api/*", async (c, next) => {
   await next();
+  // Product photos only (routes/files.ts): a file id never gets another picture.
+  const kept = c.res.status === 200 && c.res.headers.get("Cache-Control") === KEPT_PICTURE;
   // An ETag reply (the production-orders list, and the polled lists tagged by
   // lib/poll-etag.ts) may be kept by this browser
   // only, and must be revalidated every time: the server answers 304 when it
   // is unchanged. Everything else stays no-store.
   c.res.headers.set(
     "Cache-Control",
-    c.res.headers.has("ETag")
-      ? "private, no-cache"
-      : "no-store, no-cache, must-revalidate, max-age=0",
+    kept ? KEPT_PICTURE
+      : c.res.headers.has("ETag")
+        ? "private, no-cache"
+        : "no-store, no-cache, must-revalidate, max-age=0",
   );
-  c.res.headers.set("Pragma", "no-cache");
-  c.res.headers.set("Expires", "0");
+  if (!kept) {
+    c.res.headers.set("Pragma", "no-cache");
+    c.res.headers.set("Expires", "0");
+  }
 
   // Don't sniff MIME — protects /api/files/:id/stream and any future
   // attachment-serving endpoint from polyglot files.
@@ -1615,7 +1620,7 @@ import mdm from "./routes/mdm";
 // Phase B.4 — file_assets storage (Supabase Storage-backed; was R2 before
 // the storage-supabase-migration). Returns 503 until SUPABASE_PROJECT_REF
 // + SUPABASE_SERVICE_KEY are configured; see docs/DR-RUNBOOK.md.
-import files from "./routes/files";
+import files, { KEPT_PICTURE } from "./routes/files";
 // Web Push — Worker Portal notifications. Mounted at /api/push BEFORE the auth
 // gate (each handler self-auths via worker token / push-cron secret).
 import push from "./routes/push";
@@ -1716,10 +1721,22 @@ import { announcementsAdmin, announcementsWorker } from "./routes/announcements"
 import orderPieces from "./routes/order-pieces";
 import { workOrdersAdmin, workOrdersWorker } from "./routes/work-orders";
 import { registerEntityAudit } from "./lib/entity-audit-routes";
+import { sheetsLookAfterSave } from "./lib/po-list-cache";
 
 // Audit trail (owner 2026-12-13): who / when / what changed around the watched
 // writes. Must sit after auth + tenant and before the routes it watches.
 registerEntityAudit(app);
+
+// Their saves change cards or orders on the production sheets without saying so.
+for (const group of [
+  "warehouse", "public/rack-qr", "public/rack-write", "outsource-issues", "worker/outsource-issues", "order-pieces",
+  "planning", "agents", "service-orders", "production-leadtimes", "production/leadtimes",
+  "production/sync-jobcards-from-bom", "bom", "qc-pending",
+]) {
+  app.use(`/api/${group}/*`, sheetsLookAfterSave);
+}
+app.on("DELETE", "/api/workers/:id", sheetsLookAfterSave); // takes the name off the cards
+app.on("POST", ["/api/worker/packing-rack", "/api/worker/rack-bulk-stock-in"], sheetsLookAfterSave); // racks set on the phone
 
 app.route("/api/customers", customers);
 app.route("/api/mail-center", mailCenter);
