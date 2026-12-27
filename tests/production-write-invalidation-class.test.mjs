@@ -68,7 +68,7 @@ test("the invalidation helper wipes BOTH layers", () => {
     "utf8",
   );
   const body = lib.slice(lib.indexOf("export async function invalidateProductionListCaches"));
-  assert.match(body, /bumpPoListCacheVersion\(c, orgId\)/, "must bump the KV version");
+  assert.match(body, /bumpPoListCacheVersion\(c, orgId, version\)/, "must bump the KV version");
   assert.match(
     body,
     /DELETE FROM production_orders_list_snapshot WHERE org_id = \?/,

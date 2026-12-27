@@ -41,23 +41,39 @@ const LIVE_ONLY = [
 
 const wrappers = new WeakSet<object>();
 
+/** How long one request's calls to the key store took (Server-Timing, lib/observability.ts). */
+export type KvTimer = { calls: number; ms: number };
+const timers = new WeakMap<object, KvTimer>();
+export const kvTimerOf = (kv: KVNamespace | undefined): KvTimer | undefined => kv && timers.get(kv);
+
 /** `kv` seen through one site: every key it reads, writes or lists is that site's own. */
 export function scopedKv(kv: KVNamespace, scope: SiteScope): KVNamespace {
   if (wrappers.has(kv)) return kv;
   const prefix = `${scope}:`;
   const own = (key: string) => (scope === "live" && key.startsWith("idem:") ? key : prefix + key);
+  const timer: KvTimer = { calls: 0, ms: 0 };
+  const timed = async <R>(call: () => R): Promise<Awaited<R>> => {
+    const start = Date.now();
+    timer.calls++;
+    try {
+      return await call();
+    } finally {
+      timer.ms += Date.now() - start;
+    }
+  };
   const wrapper = {
-    get: (key: string, ...rest: unknown[]) => (kv.get as (...a: unknown[]) => unknown)(own(key), ...rest),
+    get: (key: string, ...rest: unknown[]) => timed(() => (kv.get as (...a: unknown[]) => unknown)(own(key), ...rest)),
     getWithMetadata: (key: string, ...rest: unknown[]) =>
-      (kv.getWithMetadata as (...a: unknown[]) => unknown)(own(key), ...rest),
-    put: (key: string, ...rest: unknown[]) => (kv.put as (...a: unknown[]) => unknown)(own(key), ...rest),
-    delete: (key: string) => kv.delete(own(key)),
+      timed(() => (kv.getWithMetadata as (...a: unknown[]) => unknown)(own(key), ...rest)),
+    put: (key: string, ...rest: unknown[]) => timed(() => (kv.put as (...a: unknown[]) => unknown)(own(key), ...rest)),
+    delete: (key: string) => timed(() => kv.delete(own(key))),
     list: async (options?: KVNamespaceListOptions) => {
       const found = await kv.list({ ...options, prefix: prefix + (options?.prefix ?? "") });
       return { ...found, keys: found.keys.map((k) => ({ ...k, name: k.name.slice(prefix.length) })) };
     },
   } as unknown as KVNamespace;
   wrappers.add(wrapper);
+  timers.set(wrapper, timer);
   return wrapper;
 }
 

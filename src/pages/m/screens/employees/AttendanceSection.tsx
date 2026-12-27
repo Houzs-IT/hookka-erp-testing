@@ -10,6 +10,7 @@ import { useSearchParams } from "react-router-dom";
 import { CalendarDays, CameraOff, ChevronRight, UserRound } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { todayYmdMY } from "@/lib/utils";
+import { noPunchDetail, noPunchHeadline, noPunchPeople, noPunchUrl } from "@/lib/scanned-without-punch";
 import { M } from "../../theme";
 import AttendanceDetail from "./AttendanceDetail";
 import DatePickButton from "./DatePickButton";
@@ -49,6 +50,9 @@ export default function AttendanceSection() {
   const { data, loading, error } = useCachedJson<unknown>(allowed ? attendanceUrl(period) : null, 60);
   const [photo, setPhoto] = useState<{ target: PunchPhotoTarget; which: "in" | "out" } | null>(null);
   const [detail, setDetail] = useState<AttRow | null>(null);
+  // Scanned job cards but never clocked in (one day only). Its own read: nothing shows until it answers, or if it cannot.
+  const { data: noPunchResp } = useCachedJson<unknown>(allowed && period.kind === "day" ? noPunchUrl(period.date) : null, 60);
+  const noPunch = noPunchPeople(noPunchResp);
 
   const rows = punchRows(rowsOf<AttRow>(data));
   const counts = locCounts(rows);
@@ -167,6 +171,18 @@ export default function AttendanceSection() {
           <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{label}</span>
         </DatePickButton>
       </div>
+
+      {noPunch.length > 0 ? (
+        <div role="status" style={{ ...CARD, margin: "0 18px 10px", padding: "10px 14px", fontSize: 12.5, color: M.ink, lineHeight: 1.4 }}>
+          <b style={{ display: "block", color: M.raisin, fontWeight: 700 }}>{noPunchHeadline(noPunch.length)}</b>
+          {noPunch.map((p) => (
+            <div key={p.employeeId} style={{ marginTop: 6 }}>
+              <span style={{ display: "block", color: M.raisin, fontWeight: 600 }}>{p.name}</span>
+              <span style={{ display: "block", fontVariantNumeric: "tabular-nums" }}>{noPunchDetail(p)}</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
 
       {data === null && loading ? <Status>Loading punches…</Status> : null}
       {data === null && !loading && error ? <Status>Couldn't load punches.</Status> : null}

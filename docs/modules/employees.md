@@ -37,6 +37,7 @@ Owns the whole workforce lifecycle: the **employee master** (workers + effective
   - Worker penalties (DEV-22) → `src/api/routes/worker-penalties.ts` (CRUD, `POST /:id/submit|approve|reject|revoke`, `GET /order-lookup[/:id]`); maths, payroll posting and runtime self-apply in `src/api/lib/worker-penalties.ts`; UI tab `src/components/worker-penalty-tab.tsx`; worker app reads `GET /api/worker/penalties`
   - Outsource piece wages (HK-0130) → `src/api/routes/outsource-piece.ts` (`/rates`, `/importable`, `/import`, `/records`, gated on `payroll`), `src/api/lib/outsource-piece.ts`, `src/lib/outsource-piece.ts`, tab `src/components/outsource-piece-tab.tsx`
   - Admin attendance → `src/api/routes/attendance.ts` (~671; `PUT /:id/times` corrects a day's punch times and reopens a day with `clockOut: null`, `POST /punch` keys a day for a worker who never punched (the Working Hours grid's own Save / Save All (when the in / out boxes changed; an emptied clock-out releases the day) and the Attendance tab's Edit times / Reopen day / Fix everyone shown call them), owner 2026-12-20: it recomputes the record's minutes, the "Auto from punch" working-hour rows and the automatic short-hour dock; hand-keyed rows are never touched; refused once payroll for the month is approved; Attendance tab: Edit times / Reopen day / "Fix everyone shown"); departments → `src/api/routes/departments.ts` (431)
+  - "Scanned a job card, did not clock in" reminder (owner 2026-12-27) → `GET /api/attendance/scanned-without-punch` in `attendance.ts`, rule in `src/api/lib/scanned-without-punch.ts`, words in `src/lib/scanned-without-punch.ts`; shown on the Attendance tab (desktop: a name opens that day on Working Hours) and `m/screens/employees/AttendanceSection.tsx`; test `tests/scanned-without-punch.test.mjs`
   - Read-only aggregate → `src/api/routes/department-performance.ts` (848); leaves → `src/api/routes/leaves.ts` (354)
 - **Engine libs**
   - `src/lib/labor-engine.ts` — THE payroll + costing engine (`computeMonthlyLabor`).
@@ -69,15 +70,15 @@ Owns the whole workforce lifecycle: the **employee master** (workers + effective
 ## Key functions / sections (locate-to-function)
 | Symbol / section | file:line | Role |
 |---|---|---|
-| `EmployeesPage` (shell + tab switch) | `src/pages/employees.tsx:12297` | 9-tab admin host (default export, at file tail) |
+| `EmployeesPage` (shell + tab switch) | `src/pages/employees.tsx:12334` | 9-tab admin host (default export, at file tail) |
 | `WorkingHoursTab` | `src/pages/employees.tsx:1052` | Tab 1 — flat working-hours grid |
-| `EmployeeMasterTab` | `src/pages/employees.tsx:2603` | Tab 2 — worker master + salary |
-| `EfficiencyOverviewTab` | `src/pages/employees.tsx:4108` | Tab 3 — efficiency overview |
-| `DepartmentLaborTab` | `src/pages/employees.tsx:4721` | Dept labor cost breakdown |
-| `EmployeeDetailTab` | `src/pages/employees.tsx:5620` | Tab 4 — guard-unmounted detail |
-| `PayrollTab` | `src/pages/employees.tsx:7044` | Tab 5 — payroll drafts |
-| `LaborCostTab` | `src/pages/employees.tsx:8976` | Tab 5b — labor cost + DepartmentsManager |
-| `LeaveManagementTab` / `AttendanceTab` | `src/pages/employees.tsx:10765 / 11900` | Leave + attendance tabs |
+| `EmployeeMasterTab` | `src/pages/employees.tsx:2618` | Tab 2 — worker master + salary |
+| `EfficiencyOverviewTab` | `src/pages/employees.tsx:4116` | Tab 3 — efficiency overview |
+| `DepartmentLaborTab` | `src/pages/employees.tsx:4729` | Dept labor cost breakdown |
+| `EmployeeDetailTab` | `src/pages/employees.tsx:5633` | Tab 4 — guard-unmounted detail |
+| `PayrollTab` | `src/pages/employees.tsx:7057` | Tab 5 — payroll drafts |
+| `LaborCostTab` | `src/pages/employees.tsx:8984` | Tab 5b — labor cost + DepartmentsManager |
+| `LeaveManagementTab` / `AttendanceTab` | `src/pages/employees.tsx:10778 / 11923` | Leave + attendance tabs |
 | `computeMonthlyLabor` | `src/lib/labor-engine.ts:602` | THE payroll + cost engine (both divisors) |
 | `effectiveSalarySenForMonth` / `salaryAsOfSen` | `src/lib/labor-engine.ts:453 / 427` | Day-weighted effective salary |
 | `countElapsedWorkingDays` | `src/lib/labor-engine.ts:135` | Cost-side divisor (real Mon–Sat − holidays) |
