@@ -400,7 +400,7 @@ export default function LeadsPage() {
               : "Drag a card between columns to move a deal. Click it to log everything — so anyone can take over."}
           </p>
         </div>
-        <div className="flex items-center gap-6">
+        <div className="flex items-center gap-6 max-md:w-full max-md:justify-between max-md:gap-2">
           {/* Board / List switch */}
           <div className="inline-flex bg-[#F3F4F6] rounded-lg p-0.5" role="group" aria-label="View">
             {([

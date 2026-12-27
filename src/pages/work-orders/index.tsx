@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { DataGrid, type Column } from "@/components/ui/data-grid";
 import { Input } from "@/components/ui/input";
+import { PhoneFilterButton } from "@/components/ui/phone-filter-button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
 import { invalidateCachePrefix, useCachedJson } from "@/lib/cached-fetch";
@@ -109,9 +110,10 @@ export default function ProductionOrdersPage() {
       </div>
       <Card><CardContent className="space-y-3 pt-4">
         <div className="flex flex-wrap items-center gap-2">
-          {TABS.map(([k, label]) => <button key={k} type="button" aria-pressed={status === k} onClick={() => { setStatus(k); setPage(1); }} className={`rounded-full border px-2.5 py-0.5 text-xs ${status === k ? "border-[#6B5C32] bg-[#6B5C32] text-white" : "border-[#E2DDD8] bg-white text-[#6B7280]"}`}>{label}{(k === "open" || k === "overdue") && data?.counts && ` (${data.counts[k]})`}</button>)}
-          <select aria-label="Department" value={dept} onChange={(e) => { setDept(e.target.value); setPage(1); }} className="h-8 rounded-md border border-[#E2DDD8] bg-white px-2 text-xs"><option value="">All departments</option>{DEPTS.map(([c, l]) => <option key={c} value={c}>{l}</option>)}</select>
-          <Input aria-label="Search" placeholder="Number, WIP or sales order" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} className="h-8 w-60 text-xs" />
+          <div data-tabs className="contents">{TABS.map(([k, label]) => <button key={k} type="button" aria-pressed={status === k} onClick={() => { setStatus(k); setPage(1); }} className={`rounded-full border px-2.5 py-0.5 text-xs ${status === k ? "border-[#6B5C32] bg-[#6B5C32] text-white" : "border-[#E2DDD8] bg-white text-[#6B7280]"}`}>{label}{(k === "open" || k === "overdue") && data?.counts && ` (${data.counts[k]})`}</button>)}</div>
+          <div data-phone-filters className="contents"><select aria-label="Department" value={dept} onChange={(e) => { setDept(e.target.value); setPage(1); }} className="h-8 rounded-md border border-[#E2DDD8] bg-white px-2 text-xs"><option value="">All departments</option>{DEPTS.map(([c, l]) => <option key={c} value={c}>{l}</option>)}</select></div>
+          <Input aria-label="Search" placeholder="Number, WIP or sales order" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} className="h-8 w-60 max-md:w-auto max-md:min-w-0 max-md:flex-[1_1_12rem] text-xs" />
+          <PhoneFilterButton />
         </div>
         {made.length > 1 && (
           <div className="flex flex-wrap items-center gap-2 rounded-md border border-[#D5E3C4] bg-[#EEF3E4] px-3 py-2 text-sm">

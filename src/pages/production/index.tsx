@@ -7232,9 +7232,9 @@ export default function ProductionPage({
         </div>
       )}
       {phoneDept && (
-        <button type="button" className="ml-auto block min-h-11 rounded-lg border border-[#D8D1C3] bg-white px-4 text-sm font-semibold text-[#374151]" aria-expanded={phoneTools} onClick={() => setPhoneTools((v) => !v)}>
-          {phoneTools ? "Hide tools" : "More"}
-        </button>
+        <div data-phone-head><button type="button" data-phone-fold className="ml-auto block min-h-11 rounded-lg border border-[#D8D1C3] bg-white px-4 text-sm font-semibold text-[#374151]" aria-expanded={phoneTools} onClick={() => setPhoneTools((v) => !v)}>
+          {phoneTools ? "Hide tools" : "Show the tools"}
+        </button></div>
       )}
       {(!phoneDept || phoneTools) && (
       <div className="flex flex-wrap items-center justify-between gap-2">

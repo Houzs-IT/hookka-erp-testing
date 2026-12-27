@@ -58,6 +58,7 @@
 // why; never a plausible-looking value.
 // ---------------------------------------------------------------------------
 import { useState, useMemo, useCallback, useDeferredValue } from "react";
+import { onPhonePage } from "@/lib/phone-page";
 import { useNavigate } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -196,6 +197,8 @@ export default function ConsignmentReturnPage() {
   // expensive filter pass runs at React's leisure (typically the next idle
   // slot). Saves ~1-2 frames per char on a 500-row consignment list.
   const [filterStatus, setFilterStatus] = useState("");
+  const [phone] = useState(onPhonePage);
+  const [showNotes, setShowNotes] = useState(false);
   const [filterCustomer, setFilterCustomer] = useState("");
   const deferredFilterCustomer = useDeferredValue(filterCustomer);
   const [filterDateFrom, setFilterDateFrom] = useState("");
@@ -516,7 +519,12 @@ export default function ConsignmentReturnPage() {
       {/* What this page can and cannot tell you. This replaced a four-stage
           PENDING → INSPECTED → ACCEPTED → RESTOCKED pipeline whose every value
           came out of Math.random(). */}
-      <Card>
+      {phone && (
+        <div data-phone-head>
+          <button type="button" data-phone-fold aria-expanded={showNotes} onClick={() => setShowNotes((v) => !v)}>About these figures</button>
+        </div>
+      )}
+      {(!phone || showNotes) && <Card>
         <CardContent className="p-4 flex gap-3">
           <Info className="h-4 w-4 text-[#6B5C32] shrink-0 mt-0.5" />
           <div className="space-y-1.5 text-xs text-[#6B7280]">
@@ -547,10 +555,10 @@ export default function ConsignmentReturnPage() {
             </p>
           </div>
         </CardContent>
-      </Card>
+      </Card>}
 
       {/* Filters */}
-      <div className="flex flex-wrap items-center gap-3">
+      <div data-phone-filters className="flex flex-wrap items-center gap-3">
         <select
           value={filterStatus}
           onChange={(e) => setFilterStatus(e.target.value)}
