@@ -34,6 +34,7 @@ import {
 } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { parseRepairScope, repairPartsLabel } from "@/lib/repair-scope";
+import { cameBackRefusal } from "@/lib/delivery-return-qty";
 import { REVIVE_DO_LABEL, reviveDoDone, reviveDoTitle } from "@/lib/do-revive";
 import { usePermissions } from "@/lib/use-permission";
 import type { ProofOfDelivery } from "@/types";
@@ -249,6 +250,10 @@ export function DeliveryDetailPhone() {
     // BUG-2026-12-01-642: Convert to Invoice opens the New Invoice form with this DO
     // picked, so the invoice is really created (POST /api/invoices) — the same path
     // desktop uses since BUG-2026-11-27-595. A bare PUT status=INVOICED is refused.
+    if (key === "CONVERT_INVOICE" && doc.nothingToInvoice === true) {
+      toast.show(cameBackRefusal(doNo), "warning");
+      return;
+    }
     if (key === "CONVERT_INVOICE") {
       setInvoiceSpec(newInvoiceSpec(docId));
       return;

@@ -1,5 +1,6 @@
 // Worker app sign-in: how a PIN is stored, how tries are counted, the reset step,
-// and how long a session lasts. The real handlers over SQLite. Made-up data only.
+// and how long a session from before "Remember me" lasts (the new lengths:
+// remember-me-sessions.test.mjs). The real handlers over SQLite. Made-up data only.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
@@ -21,7 +22,7 @@ const { hashPin } = await imp("src/api/lib/auth-utils.ts");
 const DDL = `
 CREATE TABLE workers (id TEXT PRIMARY KEY, empNo TEXT, name TEXT, departmentCode TEXT, position TEXT, phone TEXT, status TEXT, resignedAt TEXT, nationality TEXT);
 CREATE TABLE worker_pins (workerId TEXT PRIMARY KEY, pin TEXT, updatedAt TEXT, must_reset INTEGER);
-CREATE TABLE worker_tokens (token TEXT PRIMARY KEY, workerId TEXT, issuedAt INTEGER);
+CREATE TABLE worker_tokens (token TEXT PRIMARY KEY, workerId TEXT, issuedAt INTEGER, expires_at INTEGER);
 CREATE TABLE login_failures (account_key TEXT PRIMARY KEY, window_start TEXT, failures INTEGER);
 CREATE TABLE users (id TEXT, email TEXT, role TEXT, orgId TEXT, isActive INTEGER, displayName TEXT);
 CREATE TABLE org_reporting (person_key TEXT, manager_key TEXT);
@@ -125,12 +126,12 @@ test("tries are counted per person and connection, per person, and per connectio
   assert.deepEqual([codes.filter((c) => c === 401).length, codes.filter((c) => c === 429).length], [20, 5]);
 });
 
-test("a session lasts while it is used and ends after 30 days without use", needsSqlite, async (t) => {
+test("a session from before Remember me lasts while it is used and ends after 30 days without use", needsSqlite, async (t) => {
   const w = await world();
   const token = (await w.post("/login", signIn)).body.token;
   const start = Date.parse("2027-03-01T00:00:00Z");
   t.mock.timers.enable({ apis: ["Date"], now: start });
-  w.db.sqlite.prepare("UPDATE worker_tokens SET issuedAt = ?").run(start);
+  w.db.sqlite.prepare("UPDATE worker_tokens SET issuedAt = ?, expires_at = NULL").run(start);
   for (let day = 20; day <= 200; day += 20) {
     t.mock.timers.setTime(start + day * DAY);
     assert.equal(await resolveWorkerToken(w.db.DB, token), "w1", `day ${day}`);
@@ -144,7 +145,7 @@ test("a session lasts while it is used and ends after 30 days without use", need
 test("a session from before the rule has 30 days from the day the rule began", needsSqlite, async (t) => {
   const w = await world();
   const token = (await w.post("/login", signIn)).body.token;
-  w.db.sqlite.prepare("UPDATE worker_tokens SET issuedAt = ?").run(Date.parse("2026-01-01T00:00:00Z"));
+  w.db.sqlite.prepare("UPDATE worker_tokens SET issuedAt = ?, expires_at = NULL").run(Date.parse("2026-01-01T00:00:00Z"));
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-01-10T00:00:00Z") });
   assert.equal(await resolveWorkerToken(w.db.DB, token), "w1");
 });

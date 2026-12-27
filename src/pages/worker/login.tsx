@@ -333,6 +333,8 @@ export default function WorkerLoginPage() {
   // A plain message that is not a failure (PIN changed, choose a new PIN).
   const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  // Ticked: stay signed in for 30 days. Not ticked: 12 hours.
+  const [rememberMe, setRememberMe] = useState(true);
 
   // The server answers in English; these two have a translated sentence.
   function serverMessage(message: string | undefined): string {
@@ -358,7 +360,7 @@ export default function WorkerLoginPage() {
       const res = await fetch("/api/worker-auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ empNo: empNo.trim(), pin: usePin }),
+        body: JSON.stringify({ empNo: empNo.trim(), pin: usePin, rememberMe }),
       });
       const data = asWorkerAuthResponse(await res.json());
       if (!data) {
@@ -422,6 +424,7 @@ export default function WorkerLoginPage() {
           empNo: empNo.trim(),
           firstTimePin: pin,
           phoneLast4,
+          rememberMe,
         }),
       });
       const data = asWorkerAuthResponse(await res.json());
@@ -541,7 +544,7 @@ export default function WorkerLoginPage() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, empNo, pin]);
+  }, [mode, empNo, pin, rememberMe]);
 
   const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "back"];
 
@@ -887,6 +890,8 @@ export default function WorkerLoginPage() {
                 </p>
               )}
 
+              <RememberTick p={p} checked={rememberMe} onChange={setRememberMe} label={t("login.rememberMe")} />
+
               {/* keypad */}
               <div
                 style={{
@@ -1011,6 +1016,7 @@ export default function WorkerLoginPage() {
                   placeholder="••••••"
                 />
               </Field>
+              <RememberTick p={p} checked={rememberMe} onChange={setRememberMe} label={t("login.rememberMe")} />
               {error && <ErrorBanner>{error}</ErrorBanner>}
               <button type="submit" disabled={loading} className={btnPrimary}>
                 {loading ? t("common.loading") : t("login.submit")}
@@ -1135,6 +1141,28 @@ function keyStyle(p: Palette): React.CSSProperties {
     cursor: "pointer",
     userSelect: "none",
   };
+}
+
+function RememberTick({ p, checked, onChange, label }: {
+  p: Palette;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  label: string;
+}) {
+  return (
+    <label style={{ display: "flex", alignItems: "center", gap: "10px", minHeight: "44px", cursor: "pointer", fontSize: "13px", color: p.sub }}>
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(e) => {
+          onChange(e.target.checked);
+          e.target.blur(); // the PIN keys on a keyboard stand down while a box has focus
+        }}
+        style={{ width: "18px", height: "18px", accentColor: p.accent }}
+      />
+      {label}
+    </label>
+  );
 }
 
 function FieldLabel({

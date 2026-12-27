@@ -735,7 +735,7 @@ export const GUIDES: HowToGuide[] = [
         do: "Office: open the \"Attendance\" tab and pick the \"Date\".",
         page: "/employees",
         highlight: "Attendance",
-        then: "Each worker's \"Clock In\", \"Clock Out\", location (\"At factory\", \"Off-site\" or \"No GPS\") and selfie thumbnails are listed.",
+        then: "Each worker's \"Clock In\", \"Clock Out\", location (\"At factory\", \"Off-site\" or \"No GPS\") and selfie thumbnails are listed. A reminder above them names anyone who scanned job cards that day but did not clock in; on the computer, click a name to key the punch on \"Working Hours\".",
       },
       {
         do: "Office: open the \"Working Hours\" tab, set the date range, and check or key hours. Click \"Add Row\" for a missing entry, or \"Copy yesterday\" to start from yesterday's pattern.",

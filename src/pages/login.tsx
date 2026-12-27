@@ -23,6 +23,7 @@ import { useMediaQuery } from "@/hooks/useMediaQuery";
 import LoginSnow from "@/components/login-snow";
 import { LoginCodeStep, type CodeStep } from "./login-code-step";
 import { explicitLoginTarget, needsFullLoad } from "@/lib/safe-next";
+import { isNativeApp } from "@/lib/native";
 
 // ============================================================
 // MOBILE login design — ported 1:1 from the owner's design source
@@ -339,7 +340,8 @@ export default function LoginPage() {
         // survives browser restart) or session-only (cleared on browser close)
         // auth cookie. Checked → stay logged in across restarts; unchecked →
         // sign out when the browser closes. See src/api/routes/auth.ts.
-        body: JSON.stringify({ email: trimmedEmail, password, rememberMe }),
+        // `nativeApp`: in the phone app a ticked sign-in lasts 30 days, then asks again.
+        body: JSON.stringify({ email: trimmedEmail, password, rememberMe, nativeApp: isNativeApp() }),
       });
       const json = (await res.json()) as LoginResponse;
       if (!res.ok || !json.success) {

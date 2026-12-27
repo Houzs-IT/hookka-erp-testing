@@ -234,7 +234,7 @@ export default function InvoicesPage() {
   }, [statusStripResp]);
 
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const { data: doResp, refresh: refreshDOs } = useCachedJson<{ success?: boolean; data?: { id: string; doNo: string; customerName: string; status: string; deliveryIncomplete?: boolean | null }[] }>(showCreateModal ? "/api/delivery-orders?fields=pick&for=invoice" : null);
+  const { data: doResp, refresh: refreshDOs } = useCachedJson<{ success?: boolean; data?: { id: string; doNo: string; customerName: string; status: string; deliveryIncomplete?: boolean | null; nothingToInvoice?: boolean }[] }>(showCreateModal ? "/api/delivery-orders?fields=pick&for=invoice" : null);
   // Only the DOs the server will actually invoice (BUG-2026-11-27-591): the
   // list used to include LOADED ones, which POST /api/invoices refuses.
   const deliveryOrders = useMemo(() => {
@@ -1296,7 +1296,7 @@ export default function InvoicesPage() {
                 {preselectMissing && (
                   <p className="text-xs text-[#9A3A2D] mt-1" role="alert">
                     This delivery order can't be invoiced here: it is not DELIVERED, is held for
-                    missing paperwork, or is already fully invoiced.
+                    missing paperwork, is already fully invoiced, or everything on it came back.
                   </p>
                 )}
                 {createError && (

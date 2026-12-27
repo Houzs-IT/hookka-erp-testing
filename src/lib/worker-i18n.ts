@@ -107,6 +107,7 @@ const dict: Dict = {
     en: 'Employee No',
   },
   'login.pin': { en: 'PIN' },
+  'login.rememberMe': { en: 'Remember me' },
   'login.submit': {
     en: 'Sign in',
   },
@@ -941,6 +942,33 @@ const dict: Dict = {
   },
   'me.logout': {
     en: 'Log out',
+  },
+  'me.removal.title': {
+    en: "Request account removal",
+  },
+  'me.removal.to': {
+    en: "Your request goes to the company's IT team, who will contact you.",
+  },
+  'me.removal.removes': {
+    en: "The company removes your account and the personal details it no longer needs.",
+  },
+  'me.removal.keep': {
+    en: "Records the law requires the company to keep are kept until that period ends.",
+  },
+  'me.removal.send': {
+    en: "Send request",
+  },
+  'me.removal.cancel': {
+    en: "Cancel",
+  },
+  'me.removal.sent': {
+    en: "Request sent on",
+  },
+  'me.removal.contact': {
+    en: "IT will contact you.",
+  },
+  'me.removal.failed': {
+    en: "Your request was not sent. Try again, or email it@houzscentury.com.",
   },
 
   // ---- Non-production hours ----

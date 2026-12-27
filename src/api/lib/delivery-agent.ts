@@ -38,6 +38,7 @@ import { resolveStateCode } from "../../lib/malaysia-states";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
 import { loadHubStateMap } from "../routes/delivery-orders";
 import { loadDoValueMap } from "./do-value";
+import { loadDosAllReturned } from "./do-all-returned";
 import { askAgentBrain } from "./agent-brain";
 import { proposeConfigParam } from "./agent-learning";
 import { loadCsConfig } from "./cs-agent";
@@ -303,8 +304,10 @@ async function loadDeliveredNotInvoiced(
     const id = s(r.deliveryOrderId ?? r.delivery_order_id);
     if (id) invoiced.add(id);
   }
-  return dos
-    .filter((d) => !invoiced.has(s(d.id)))
+  const open = dos.filter((d) => !invoiced.has(s(d.id)));
+  const allBack = await loadDosAllReturned(db, open.map((d) => s(d.id)));
+  return open
+    .filter((d) => !allBack.has(s(d.id)))
     .map((d) => doRowToGap(d, todayYmd));
 }
 

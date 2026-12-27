@@ -43,6 +43,7 @@ import { PresenceBanner } from "@/components/presence-banner";
 import { FetchJsonError } from "@/lib/fetch-json";
 import { verifiedSave, formatMismatchError } from "@/lib/verified-save";
 import { invoiceFromDoPath } from "@/lib/invoiceable-do";
+import { cameBackRefusal } from "@/lib/delivery-return-qty";
 // Review C1-5: photos / videos / PDFs on the DO and on each line (a line also
 // shows its SO line's files, read-only).
 import { DeliveryQualityPhotos, FlowFilesCard, LineFilesButton } from "@/components/flow-files";
@@ -104,6 +105,7 @@ type DeliveryOrder = {
   // Delivered "with issues" — goods arrived but paperwork incomplete, so the
   // invoice is on hold until resolved (POST /:id/resolve-incomplete).
   deliveryIncomplete?: boolean;
+  nothingToInvoice?: boolean;
 };
 
 type LorryInfo = {
@@ -682,6 +684,10 @@ export default function DeliveryDetailPage() {
                 variant="primary"
                 size="sm"
                 onClick={() => {
+                  if (order.nothingToInvoice) {
+                    toast.warning(cameBackRefusal(order.doNo));
+                    return;
+                  }
                   // Opens the New Invoice dialog with this DO picked, so the
                   // invoice is really created (POST /api/invoices). It used to
                   // PUT status INVOICED, which created no invoice at all
