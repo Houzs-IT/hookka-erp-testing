@@ -860,6 +860,18 @@ app.post("/api/internal/warm-lists", async (c) => {
       fail("deptCompleted", e);
     }
   }]);
+  // Hours and docks of punches whose work was cut off or failed. This is pay, so it
+  // does not take turns with the others: always first, one short question when there
+  // is nothing.
+  try {
+    const { finishPunchesLeft } = await import("./lib/after-punch");
+    const r = await finishPunchesLeft(c.var.DB, hasTime);
+    out.punches = { ok: r.failed === 0, ...r };
+    if (r.failed > 0) warm.failed.push(`punches x${r.failed}`);
+    else note("punches", r.done > 0);
+  } catch (e) {
+    fail("punches", e);
+  }
   // No step starts past the budget; a different one goes first in each 5-minute
   // slot, so none is left out every time.
   const first = slot % steps.length;
@@ -1263,9 +1275,9 @@ app.post("/api/internal/backup-prune", async (c) => {
 // session — the same pattern as /api/qc-pending/trigger above. Closes every
 // prior-day forgotten punch (clocked in, never out) at shift end as a NORMAL
 // shift, flagged in Attendance — even for workers who are absent the next day
-// (the per-clock-in self-heal in routes/worker.ts can't reach those). Idempotent
+// (the per-clock-in self-heal can't reach those). Idempotent
 // via the `clockOut IS NULL` guard. Workflow: .github/workflows/auto-clockout.yml
-// (~00:30 MYT). Runtime logic is autoCloseStalePunches in routes/worker.ts.
+// (~00:30 MYT). Runtime logic is autoCloseStalePunches in lib/after-punch.ts.
 app.post("/api/internal/auto-clockout", async (c) => {
   const expected = c.env.CRON_SECRET;
   if (!expected || expected.length < 16) {
@@ -1277,7 +1289,7 @@ app.post("/api/internal/auto-clockout", async (c) => {
     return c.json({ ok: false, error: "forbidden" }, 403);
   }
   try {
-    const { autoCloseStalePunches } = await import("./routes/worker");
+    const { autoCloseStalePunches } = await import("./lib/after-punch");
     const result = await autoCloseStalePunches(c.var.DB);
     return c.json({ ok: true, ...result });
   } catch (err) {

@@ -18180,23 +18180,16 @@
    "module": "worker",
    "file": "src/api/routes/worker.ts",
    "permissions": [],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "action",
+    "lat",
+    "lng",
+    "photo"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "watched (before+after)",
-   "deletesRows": {
-    "tables": [
-     "payroll_hour_deductions"
-    ],
-    "soft": false,
-    "allowed": [],
-    "unallowed": [
-     "payroll_hour_deductions"
-    ],
-    "softAllowed": false,
-    "replacesOwnLines": false
-   },
+   "audit": "none",
    "tier": "never",
    "reason": "worker phone app (worker PIN token), not an office login"
   },

@@ -21,7 +21,7 @@
 // (0186_announcements.sql) is INERT on prod. The table reaches prod ONLY via
 // the runtime `CREATE TABLE IF NOT EXISTS` below, awaited at the TOP of every
 // handler before the first read/write. Same pattern as ensurePendingMigrations
-// in sales-orders.ts / ensureAttendanceGeo in worker.ts.
+// in sales-orders.ts / ensureAttendanceGeo in attendance-read.ts.
 // ============================================================
 import { todayYmdMY } from "../../lib/utils";
 import { employedOnParams, employedOnSql } from "../../lib/employment";

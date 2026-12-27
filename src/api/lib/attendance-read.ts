@@ -8,6 +8,23 @@
 // is read only by GET /api/attendance/:id/photo.
 // ---------------------------------------------------------------------------
 
+import { onceSelfApply } from "./self-apply";
+
+// Columns the phone punch writes, added at runtime. Additive, nullable and
+// IF NOT EXISTS, so a re-run is a no-op.
+export const ensureAttendanceGeo = onceSelfApply("worker-punch-geo", [
+  // Soft punch-geofence: the location is kept for review.
+  "ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS clockInLat DOUBLE PRECISION",
+  "ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS clockInLng DOUBLE PRECISION",
+  "ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS clockOutLat DOUBLE PRECISION",
+  "ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS clockOutLng DOUBLE PRECISION",
+  // Punch selfie (compressed JPEG data URL) — anti-buddy-punching evidence.
+  "ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS clockInPhoto TEXT",
+  "ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS clockOutPhoto TEXT",
+  // What a punch has set off and is not done yet (lib/after-punch.ts).
+  "ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS after_punch_open TEXT",
+]);
+
 export const ATTENDANCE_NARROW_COLS = [
   "id",
   "employeeId",
@@ -31,6 +48,12 @@ export const ATTENDANCE_NARROW_COLS = [
   "(clockInPhoto IS NOT NULL) AS hasclockinphoto",
   "(clockOutPhoto IS NOT NULL) AS hasclockoutphoto",
 ].join(", ");
+
+/** The same columns of a joined row `a`, each named "was.<name in small letters>". */
+export const ATTENDANCE_WAS_COLS = ATTENDANCE_NARROW_COLS.split(", ").map((col) => {
+  const [, photo, flag] = /^\((\w+) IS NOT NULL\) AS (\w+)$/.exec(col) ?? [];
+  return photo ? `(a.${photo} IS NOT NULL) AS "was.${flag}"` : `a.${col} AS "was.${col.toLowerCase()}"`;
+}).join(", ");
 
 type Db = { prepare(sql: string): { bind(...args: unknown[]): unknown } };
 type Bound<T> = { all(): Promise<{ results?: T[] }>; first(): Promise<T | null> };

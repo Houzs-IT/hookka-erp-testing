@@ -42,6 +42,9 @@ const ALLOW = new Set([
   // camelCase; Reverse to Dispatched (HK-0111) and Restore as Draft clear them.
   // Self-consistent.
   "deliveredEmailAt", "dispatchEmailAt",
+  // attendance_records — ensureAttendanceGeo (attendance-read.ts) ALTERs these in with
+  // this exact camelCase; attendance.ts reads both spellings. Self-consistent.
+  "clockInLat", "clockInLng", "clockInPhoto", "clockOutLat", "clockOutLng", "clockOutPhoto",
 ]);
 
 function walk(dir) {
