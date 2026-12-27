@@ -40,6 +40,7 @@ import { SaveBlockers, reportSaveBlockers } from "@/lib/save-blockers";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useToast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
+import { SUPPLIER_DO_DIALOG_TITLE, supplierDoWarningOf } from "@/lib/supplier-doc-no";
 import { savedDocHref, sourceBackLabel, sourceFromParams, sourceHref } from "@/lib/return-to-source";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -48,7 +49,7 @@ import { MoneyInput } from "@/components/ui/money-input";
 import { roundUnitPriceSen } from "@/lib/unit-price";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
-import { useIdempotencyKey } from "@/lib/idempotency-key";
+import { useIdempotencyKeys } from "@/lib/idempotency-key";
 import type { PurchaseOrder, Supplier, RawMaterial, SupplierMaterialBinding } from "@/types";
 import { ArrowLeft, Save, ScanLine, Plus, Trash2, ChevronDown, ChevronUp, Ship, FolderInput } from "lucide-react";
 import {
@@ -136,7 +137,7 @@ function GRNCreatePage() {
   const { toast } = useToast();
   // The server already honours the key (grn.ts POST); without it a retry after
   // a lost response could post the same goods twice.
-  const grnIdem = useIdempotencyKey();
+  const grnIdem = useIdempotencyKeys();
   const [searchParams] = useSearchParams();
   const { confirm } = useConfirm();
   // Review C2-6: a GRN raised from a PO offers "Back to PO" after save.
@@ -660,19 +661,31 @@ function GRNCreatePage() {
         };
       }
 
-      const res = await grnIdem.withKey((key) =>
-        fetch("/api/grn", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "Idempotency-Key": key },
-          body: JSON.stringify(body),
-        }),
-      );
-      const resBody = (await res.json().catch(() => ({}))) as {
-        success?: boolean;
-        error?: string;
-        data?: { id?: string; status?: string };
-        costing?: { unresolvedLines?: unknown[] };
+      const send = async (payload: Record<string, unknown>) => {
+        // "Receive anyway" keeps its own key: when its answer is lost, the next try
+        // asks again and then repeats that save instead of making another receipt.
+        const res = await grnIdem.withKey(payload.receiveAnyway ? "anyway" : "first", (key) =>
+          fetch("/api/grn", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+            body: JSON.stringify(payload),
+          }),
+        );
+        const resBody = (await res.json().catch(() => ({}))) as {
+          success?: boolean;
+          error?: string;
+          data?: { id?: string; status?: string };
+          costing?: { unresolvedLines?: unknown[] };
+        };
+        return { res, resBody };
       };
+      let { res, resBody } = await send(body);
+      const twice = supplierDoWarningOf(resBody);
+      if (twice) {
+        const go = await confirm({ title: SUPPLIER_DO_DIALOG_TITLE, message: twice, confirmLabel: "Receive anyway", cancelLabel: "Cancel" });
+        if (!go) return;
+        ({ res, resBody } = await send({ ...body, receiveAnyway: true }));
+      }
       if (!res.ok || !resBody.success) {
         toast.error(
           serverWords(resBody.error, res.status, "Failed to create GRN"),

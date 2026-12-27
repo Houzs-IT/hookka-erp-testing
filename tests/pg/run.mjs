@@ -12,7 +12,7 @@ const SHARED = [
   // numbering, two saves at once
   "monthly-number", "number-race-same-job", "do-reinvoice-keeps-number",
   // scans, single and many in one save
-  "scan-bulk", "scan-batch", "scan-filled-step", "scan-shared-names", "complete-partial-scans", "worker-pack-scan-routes", "scan-without-punch", "scanned-without-punch",
+  "scan-bulk", "scan-batch", "scan-filled-step", "scan-shared-names", "complete-partial-scans", "worker-pack-scan-routes", "scan-without-punch", "scanned-without-punch", "fibre-with-packing",
   // the sales order list, its counts and pages
   "so-list-server-filters", "phone-lists-ask-few",
   // stock adjustments, dead stock
@@ -25,10 +25,14 @@ const SHARED = [
   "dept-count-light", "finished-orders-since",
   // the lists of New stock production order, the change log of a day
   "stock-item-history", "audit-window",
+  // one supplier delivery order number on two receipts
+  "grn-supplier-do",
   // the worker's phone
   "worker-pack-office-writes", "worker-pack-my-pay", "worker-replies-no-selfies", "worker-history-own-cards", "worker-history-own-efficiency", "worker-today-own-cards", "worker-team-stored-copy", "worker-server-small-fixes", "worker-private-fields", "worker-sign-in-rules",
   // how long a sign-in lasts
   "remember-me-sessions",
+  // non-production hours: what Remove gives back
+  "nonprod-give-back",
   "rack-stock-in-record", "purchase-invoices-slim", "list-read-checks", "voucher-lists", "lists-ask-few-2",
   // a price nobody set, taken from the purchase invoice
   "supplier-invoice-price", "supplier-binding-learn",

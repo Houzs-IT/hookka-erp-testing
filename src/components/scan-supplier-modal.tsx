@@ -29,6 +29,7 @@ import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { useConfirm } from "@/components/ui/confirm-dialog";
+import { SUPPLIER_DO_DIALOG_TITLE, supplierDoWarningOf } from "@/lib/supplier-doc-no";
 import { MaterialPicker, type MaterialOption } from "@/components/material-picker";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import type { Supplier, RawMaterial, SupplierMaterialBinding, PurchaseOrder, POItem } from "@/types";
@@ -4879,16 +4880,29 @@ function CreateGRNWizard({
           if (card.purchaseOrderId) {
             payload.poId = card.purchaseOrderId;
           }
-          const res = await createGrnIdem.withKey(card.id, (key) =>
-            fetch("/api/grn", {
-              method: "POST",
-              headers: { "content-type": "application/json", "Idempotency-Key": key },
-              body: JSON.stringify(payload),
-            }),
-          );
-          const j = (await res.json().catch(() => null)) as
-            | { success?: boolean; error?: string; ref?: string; data?: { grnNumber?: string; grnNo?: string; id?: string } }
-            | null;
+          const send = async (sent: Record<string, unknown>) => {
+            const res = await createGrnIdem.withKey(card.id, (key) =>
+              fetch("/api/grn", {
+                method: "POST",
+                headers: { "content-type": "application/json", "Idempotency-Key": key },
+                body: JSON.stringify(sent),
+              }),
+            );
+            const j = (await res.json().catch(() => null)) as
+              | { success?: boolean; error?: string; ref?: string; data?: { grnNumber?: string; grnNo?: string; id?: string } }
+              | null;
+            return { res, j };
+          };
+          let { res, j } = await send(payload);
+          const twice = supplierDoWarningOf(j);
+          if (twice) {
+            const go = await confirm({ title: SUPPLIER_DO_DIALOG_TITLE, message: `${twice}\n\nFile: ${card.fileName}`, confirmLabel: "Receive anyway", cancelLabel: "Cancel" });
+            if (!go) {
+              patchCard(card.id, { creating: false, createError: j?.error ?? twice });
+              return;
+            }
+            ({ res, j } = await send({ ...payload, receiveAnyway: true }));
+          }
           if (!res.ok || !j?.success) {
             // Same as create-PI: without the ref a 500 is untraceable.
             patchCard(card.id, {
