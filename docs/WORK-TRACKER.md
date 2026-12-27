@@ -711,6 +711,9 @@ Ask (owner, 23 Nov): 「帮我检查…forecast trade finance 那一part」, the
 1. 🔵 GET /bs-forecast passes the Cash Flow page's plans from this month on; `forecastBsDeltas` settles a facility's legs (drawdown, interest owed, repayment) on the facility (`tfAccounts`), the planned interest's cost on the profit. The Forecast P&L's own trade-finance interest is no longer booked as depreciation: with a plan the plan's interest stands for it, without one it is owed to the facility. Tests: `tests/forecast-bs.test.mjs` (three new). ⚪ After deploy: the sheet's 310-0020 and cash month by month against the Cash Flow forecast on prod.
 2. ➜ Built after the owner settled it: see the next entry.
 
+## 🟢 Clock-in: factory fence 150 → 200 m (owner 2026-12-27)
+- Owner: 「你可以把那个地址从一百五十米调成两百米」. Server default and both Attendance views. A location stays required to punch (owner, same day: 「保持一定要位置」); off-site is still only flagged. Off-site is worked out when a page or report opens, so older punches 150 to 200 m away also stop showing as Off-site.
+
 ## 🟢 Clock-in: location required + 150 m fence (owner 2026-11-23)
 - Owner: 「能不能让他们强制access location 需要看地点才能打卡」→「先强制一定要有地点 然后缩小到150米」「没问题 我们再缩小」「打卡不到 记得要有弹窗 并且是跟着语言的」.
 - Done on branch fix/clockin-geofence-lock: POST /api/worker/clock refuses a punch with no coordinates (400 LOCATION_REQUIRED); worker app stops the punch and shows a popup in the worker's language (en/ms/zh/my) with Try again; fence 200 → 150 m (server default + both Attendance views; prod has no kv override). Off-site is still only flagged, not blocked. Owner plans to shrink further later.
