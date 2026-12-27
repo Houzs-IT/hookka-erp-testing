@@ -33,11 +33,12 @@ import {
 } from "../lib/delivery-return-create";
 import { returnableByLine } from "../../lib/delivery-return-qty";
 import {
+  deliveryReturnBucket,
   isStaleStatus,
   readExpectedStatus,
   staleReturnStatusMessage,
 } from "../../lib/delivery-return-status";
-import { capList } from "../lib/list-cap";
+import { BAD_CURSOR, cutPage, likeTest, olderPage, readListAsk, searchSql } from "../lib/older-list";
 
 const app = new Hono<Env>();
 export default app;
@@ -206,19 +207,47 @@ app.get("/", async (c) => {
   // A delivery return narrows to its customer like the delivery order it
   // reverses (owner 2026-08-05).
   const scope = await customerScopeSql(c, "customer_id");
-  const scopeClause = scope.clause ? ` AND ${scope.clause}` : "";
+  const ask = readListAsk(c);
+  if (ask.badCursor) return c.json(BAD_CURSOR, 400);
+  // Its number, the customer and their PO, the DO and the order it came from.
+  const search = searchSql(ask.words, ["return_no", "customer_name", "do_no", "company_so_id", "customer_po_id"].map(likeTest));
+  const page = olderPage(
+    ask,
+    ["org_id = ?", ...(scope.clause ? [scope.clause] : []), ...search.clauses],
+    [orgId, ...scope.binds, ...search.binds],
+  );
   const res = await c.var.DB
-    .prepare(
-      `SELECT ${HEADER_COLS} FROM delivery_returns
-        WHERE org_id = ?${scopeClause} ORDER BY created_at DESC LIMIT 501`,
-    )
-    .bind(orgId, ...scope.binds)
+    .prepare(`SELECT ${HEADER_COLS} FROM delivery_returns ${page.sql}`)
+    .bind(...page.binds)
     .all<ReturnHeaderRow>();
-  const headers = capList(c, res.results, 500);
+  const { items: headers, nextCursor } = cutPage(c, ask, res.results);
   // Attach a lightweight item summary per row (count + first problem).
   const itemsByReturn = await loadItemsByReturn(c.var.DB, headers.map((h) => h.id));
   const data = headers.map((h) => rowToReturn(h, itemsByReturn.get(h.id) ?? []));
-  return c.json({ success: true, data, total: data.length });
+  return c.json({ success: true, data, total: data.length, nextCursor });
+});
+
+// -- GET /counts — the three cards' figures when the list is cut --------------
+// Registered before GET /:id.
+app.get("/counts", async (c) => {
+  const denied = await requirePermission(c, "delivery-returns", "read");
+  if (denied) return denied;
+  await ensureDeliveryReturnTables(c.var.DB);
+  const scope = await customerScopeSql(c, "customer_id");
+  const res = await c.var.DB
+    .prepare(
+      `SELECT status, credit_note_id AS "creditNoteId",
+              (SELECT cn.status FROM credit_notes cn WHERE cn.id = delivery_returns.credit_note_id) AS "creditNoteStatus"
+         FROM delivery_returns WHERE org_id = ?${scope.clause ? ` AND ${scope.clause}` : ""}`,
+    )
+    .bind(getOrgId(c), ...scope.binds)
+    .all<{ status: string; creditNoteId: string | null; creditNoteStatus: string | null }>();
+  const data = { open: 0, inService: 0, closed: 0 };
+  for (const r of res.results ?? []) {
+    const bucket = deliveryReturnBucket(r);
+    if (bucket) data[bucket] += 1;
+  }
+  return c.json({ success: true, data });
 });
 
 // -- GET /do-items?doId= — a DO's lines, ENRICHED, for the "New return" picker --

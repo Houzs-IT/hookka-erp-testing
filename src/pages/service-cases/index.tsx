@@ -25,6 +25,8 @@ import {
   invalidateCachePrefix,
 } from "@/lib/cached-fetch";
 import { useSoSearch } from "@/lib/use-so-search";
+import { useOlderList } from "@/lib/use-older-list";
+import { ShowOlder } from "@/components/ui/show-older";
 import { SO_ALL_STATUSES } from "@/lib/so-status";
 import { serviceCaseCountedIn, validPeriod } from "@/lib/kpi-drill";
 import {
@@ -266,10 +268,13 @@ function ordersLabel(row: CaseRow): string {
 export default function ServiceCasesListPage() {
   const navigate = useNavigate();
   const { toast } = useToast();
-  const { data: resp, loading, refresh } = useCachedJson<{ data?: ServiceCaseListItem[] }>(
+  const { data: resp, loading, refresh } = useCachedJson<{ data?: ServiceCaseListItem[]; nextCursor?: string | null }>(
     "/api/service-cases",
   );
-  const cases = useMemo(() => resp?.data ?? [], [resp]);
+  // The grid's search box: it asks the server too once the list is cut.
+  const [search, setSearch] = useState("");
+  const list = useOlderList<ServiceCaseListItem>("/api/service-cases", resp, search);
+  const cases = list.rows;
 
   // Delivery + production dates feed the Case Pipeline derivation for EVERY
   // row (the Stage / Status Days columns), matched by salesOrderId against
@@ -365,6 +370,13 @@ export default function ServiceCasesListPage() {
       kpiPeriod ? cases.filter((c) => serviceCaseCountedIn(c, kpiPeriod)) : cases,
     [cases, kpiPeriod],
   );
+
+  // A cut list is not all the cases, so the chips read the server's count.
+  const { data: countsResp } = useCachedJson<{ data?: { all: number; byStatus: Record<string, number> } }>(
+    list.cut ? `/api/service-cases/counts${kpiPeriod ? `?period=${kpiPeriod}` : ""}` : null,
+  );
+  const counts = list.cut ? countsResp?.data : null;
+  const countsLoading = loading || (list.cut && !counts);
 
   // Index DOs / POs by salesOrderId once, so each row is an O(1) lookup
   // rather than scanning the full lists per case.
@@ -728,7 +740,7 @@ export default function ServiceCasesListPage() {
         <div className="rounded-lg border border-[#D9CEB3] bg-[#F4F0E8] px-3 py-2 flex flex-wrap items-center gap-2">
           <span className="text-xs text-[#5A5550]">
             <span className="font-semibold">KPI drill-down:</span> the{" "}
-            {casesInPeriod.length} case{casesInPeriod.length === 1 ? "" : "s"} the{" "}
+            {counts?.all ?? casesInPeriod.length} case{(counts?.all ?? casesInPeriod.length) === 1 ? "" : "s"} the{" "}
             {kpiPeriod} resolution average was taken over — closed that month,
             plus every case still open that was raised on or before it ended.
           </span>
@@ -756,9 +768,11 @@ export default function ServiceCasesListPage() {
           >
             {s === "ALL" ? "All" : statusLabel(null, s)}{" "}
             {s !== "ALL"
-              ? `(${figureOrDash(loading, casesInPeriod.filter((c) => c.status === s).length)})`
-              : `(${figureOrDash(loading, casesInPeriod.length)})`}
+              ? `(${figureOrDash(countsLoading, counts ? (counts.byStatus[s] ?? 0) : casesInPeriod.filter((c) => c.status === s).length)})`
+              : `(${figureOrDash(countsLoading, counts ? counts.all : casesInPeriod.length)})`}
             {(() => {
+              // Overdue is worked out from the loaded rows: no figure for a cut list.
+              if (list.cut) return null;
               const n = allRows.filter((r) => r.overdue && (s === "ALL" || r.status === s)).length;
               return n > 0 ? <span className="ml-1 text-[#9A3A2D] font-semibold">· {n} overdue</span> : null;
             })()}
@@ -774,7 +788,7 @@ export default function ServiceCasesListPage() {
           }`}
           title="Show only cases past their stage's target"
         >
-          Overdue only ({figureOrDash(loading, allRows.filter((r) => r.overdue).length)})
+          Overdue only{list.cut ? "" : ` (${figureOrDash(loading, allRows.filter((r) => r.overdue).length)})`}
         </button>
       </div>
 
@@ -800,16 +814,21 @@ export default function ServiceCasesListPage() {
             virtualize
             maxHeight="calc(100vh - 320px)"
             emptyMessage={
-              cases.length === 0
+              list.searchPending
+                ? "Searching older cases…"
+                : cases.length === 0
                 ? "No service cases yet — click 'New Service Case' to log the first one."
                 : "No cases in this status."
             }
             valueFilterKey={`${statusFilter}${overdueOnly ? ":overdue" : ""}`}
             onRowClick={(row) => navigate(`/service-cases/${row.id}`)}
             onFilteredDataChange={setExportRows}
+            onSearchChange={setSearch}
+            alwaysSearchKeys={list.cut ? ["customerPO", "externalRef"] : undefined}
           />
         </CardContent>
       </Card>
+      <ShowOlder list={list} />
 
       {targetsOpen && (
         <StageTargetsModal

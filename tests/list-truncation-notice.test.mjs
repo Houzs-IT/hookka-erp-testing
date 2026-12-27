@@ -25,13 +25,9 @@ test("the N+1th row means the list was cut: N rows back, header set", () => {
 // so the cut is reported instead of silent.
 const ROUTES = {
   "accounting.ts": 2,
-  "delivery-returns.ts": 1,
   "qc-inspections.ts": 1,
-  "stock-adjustments.ts": 1,
   "warehouse.ts": 1,
   "worker-penalties.ts": 1,
-  "service-orders.ts": 1,
-  "service-cases.ts": 1,
   "outsource-piece.ts": 1,
 };
 
@@ -41,6 +37,14 @@ test("capped list routes ask for N+1 and report the cut", () => {
     const calls = src.match(/capList\(c, /g) ?? [];
     assert.equal(calls.length, n, `${f}: capList calls`);
     assert.doesNotMatch(src, /DESC LIMIT 500`/, `${f}: a silent LIMIT 500 is left`);
+  }
+});
+
+// The lists with a way past the cap report it through cutPage (older-list.ts).
+test("lists with older pages report the cut through cutPage", () => {
+  assert.match(readFileSync("src/api/lib/older-list.ts", "utf8"), /capList\(c, all, OLDER_PAGE\)/);
+  for (const f of ["delivery-returns.ts", "stock-adjustments.ts", "service-orders.ts", "service-cases.ts"]) {
+    assert.match(readFileSync(`src/api/routes/${f}`, "utf8"), /cutPage\(c, ask, /, f);
   }
 });
 
