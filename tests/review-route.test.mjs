@@ -340,6 +340,9 @@ test("a real sign-in clears what a review visit left, and only then", async (t) 
   assert.deepEqual(cleared(await send(post("/api/worker-auth/login", { empNo: "EMP-001" }, left), new Response("{}"))), ["hk_review", "hk_review_ui"]);
   assert.deepEqual(cleared(await send(post("/api/auth/login", { email: "boss@company.example" }, left), new Response("{}", { status: 401 }))), []);
   assert.deepEqual(cleared(await send(post("/api/auth/login", { email: "boss@company.example" }), office())), []);
+  const stale = { cookie: "hookka_session=rv_abc" };
+  const worker = await send(post("/api/worker-auth/login", { empNo: "EMP-001" }, stale), new Response("{}"));
+  assert.match(worker.headers.getSetCookie().join("\n"), /^hookka_session=;.*Max-Age=0/);
 });
 
 test("changes are counted against the copy's storage, and a refused one is given back", async () => {

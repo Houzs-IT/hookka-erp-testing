@@ -145,13 +145,15 @@ export async function answerFromReview(binding: ReviewBinding | undefined, reque
 /** A real sign-in that succeeded ends what an earlier review visit left behind. */
 export function forgetReview(request: Request, response: Response): Response {
   const cookies = request.headers.get("cookie");
-  const left = [REVIEW_MARKER, REVIEW_BANNER_COOKIE].filter((n) => cookieValue(cookies, n) !== null);
-  if (!left.length) return response;
   const start = `${SESSION_COOKIE_NAME}=`;
-  const signedIn =
-    response.headers.getSetCookie().some((c) => c.startsWith(start) && !c.startsWith(`${start};`)) ||
-    (response.status === 200 && request.method === "POST" && routedPath(request.url) === "/api/worker-auth/login");
-  if (!signedIn) return response;
+  const office = response.headers.getSetCookie().some((c) => c.startsWith(start) && !c.startsWith(`${start};`));
+  const worker = response.status === 200 && request.method === "POST" && routedPath(request.url) === "/api/worker-auth/login";
+  if (!office && !worker) return response;
+  const left = [REVIEW_MARKER, REVIEW_BANNER_COOKIE].filter((n) => cookieValue(cookies, n) !== null);
+  // A worker sign-in does not replace the office cookie, and a review one left
+  // there would keep sending pages that need no sign-in to the copy.
+  if (!office && isMarked(cookieValue(cookies, SESSION_COOKIE_NAME))) left.push(SESSION_COOKIE_NAME);
+  if (!left.length) return response;
   const out = new Response(response.body, response);
   for (const name of left) out.headers.append("set-cookie", `${name}=; Secure; SameSite=Lax; Path=/; Max-Age=0`);
   return out;
