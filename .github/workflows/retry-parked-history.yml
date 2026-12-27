@@ -1,0 +1,60 @@
+name: Retry parked history rows
+
+# A history record the replay sweeper gave up on (10 tries) stays on the health
+# card "for a person". This hands such rows back to the sweeper by resetting
+# their try count — if the old fault was transient the record finally writes;
+# if not, the card shows the fresh error. scripts/retry-parked-history.mjs has
+# the full reasoning, the reversal and what a re-run does.
+#
+# PLAN writes nothing. APPLY needs the confirm phrase typed.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'plan (read-only) or apply (writes)'
+        required: true
+        default: plan
+        type: choice
+        options: [plan, apply]
+      confirm:
+        description: 'For apply only — type: RETRY PARKED HISTORY'
+        required: false
+        default: ''
+        type: string
+
+concurrency:
+  group: retry-parked-history
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Refuse an unconfirmed apply
+        if: inputs.mode == 'apply' && inputs.confirm != 'RETRY PARKED HISTORY'
+        run: |
+          echo "::error::apply needs the confirm phrase (RETRY PARKED HISTORY)."
+          exit 1
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '20'
+          cache: npm
+
+      - run: npm ci
+
+      - name: Plan
+        if: inputs.mode == 'plan'
+        env:
+          HOOKKA_PROD_DB_URL: ${{ secrets.PROD_DATABASE_URL }}
+        run: node scripts/retry-parked-history.mjs
+
+      - name: Apply
+        if: inputs.mode == 'apply'
+        env:
+          HOOKKA_PROD_DB_URL: ${{ secrets.PROD_DATABASE_URL }}
+        run: node scripts/retry-parked-history.mjs --apply --i-have-read-the-report
