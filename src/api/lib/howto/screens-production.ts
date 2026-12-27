@@ -629,7 +629,7 @@ export const SCREENS: ScreenEntry[] = [
   {
     path: "/quality",
     title: "QA / Quality Management",
-    purpose: "Quality inspections: incoming raw material (IQC, once per goods receipt), in-process checks (IPQC, twice daily per working department) and finished goods (OQC, sampled against the sales order). Record PASS / FAIL / N/A per checklist item, see history, and maintain the checklist templates.",
+    purpose: "Quality inspections: incoming raw material (IQC, once per goods receipt), stored material (daily, the oldest batches drawn for production, and the store itself), in-process checks (IPQC, twice daily per working department) and finished goods (OQC, sampled against the sales order). Record PASS / FAIL / N/A per checklist item, see history, and maintain the checklist templates.",
     sidebar: "QUALITY → QC / Quality",
     sections: ["QA / Quality Management", "Pending Inspections", "Inspection History", "Templates", "Subject (what was sampled)", "Overall notes (optional)"],
     actions: [

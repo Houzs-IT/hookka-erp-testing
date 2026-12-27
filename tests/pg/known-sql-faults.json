@@ -43,10 +43,5 @@
     "file": "src/api/routes/import-completion/so-co-do-backfills.ts",
     "error": "column \"production_order_id\" does not exist",
     "times": 1
-  },
-  {
-    "file": "src/api/routes/qc-pending.ts",
-    "error": "column rmat.item_name does not exist",
-    "times": 1
   }
 ]
