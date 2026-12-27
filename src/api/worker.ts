@@ -459,16 +459,25 @@ app.get("/api/pg-ping", async (c) => {
       const times = Math.min(60, Number(c.req.query("again")) || 0);
       for (const [name, client] of [["oneTrip", sql], ["plainDriver", plainSql(url)]] as const) {
         const db = new SupabaseAdapter(client) as unknown as D1Database;
-        for (const mark of ["", " /* now() */"]) {
+        const ways: [string, (q: string) => string][] = [
+          ["", (q) => q],
+          ["unused now()", (q) => `WITH fresh_ AS (SELECT now()) ${q}`],
+          ["used now()", (q) => q.replace("WHERE", "WHERE now() IS NOT NULL AND")],
+        ];
+        for (const [mark, way] of ways) {
           const seen: unknown[] = [];
           let bad = 0;
+          let badBare = 0;
           for (let i = 0; i < times; i++) {
             const id = `again:${name}:${Date.now()}:${i}`;
-            const read = async () => (await db.prepare(`SELECT key, value FROM kv_config WHERE key LIKE ? ORDER BY key${mark}`).bind(`${id}%`).all<{ key: string }>()).results.length;
+            const read = async () => (await db.prepare(way("SELECT key, value FROM kv_config WHERE key LIKE ? ORDER BY key")).bind(`${id}%`).all<{ key: string }>()).results.length;
+            const bare = async () => (await db.prepare(way(`SELECT key, value FROM kv_config WHERE key LIKE '${id}%' ORDER BY key`)).all<{ key: string }>()).results.length;
             const add = (k: number) => db.prepare("INSERT INTO kv_config (key, value) VALUES (?, ?) ON CONFLICT DO NOTHING").bind(`${id}:${k}`, "{}");
-            const before = await read();
+            const before = [await read(), await bare()];
             const changes = (await db.batch([add(1), add(2)])).map((r) => r.meta.changes);
             const after = await read();
+            const afterBare = await bare();
+            if (afterBare !== 2) badBare++;
             if (after !== 2) {
               bad++;
               const again = await read();
@@ -480,7 +489,7 @@ app.get("/api/pg-ping", async (c) => {
             }
             await db.prepare("DELETE FROM kv_config WHERE key LIKE ?").bind(`${id}%`).run();
           }
-          report[`${name}${mark}`] = [`${bad} of ${times} wrong`, ...seen.slice(0, 6)];
+          report[`${name} ${mark}`] = [`${bad} of ${times} wrong, without values ${badBare}`, ...seen.slice(0, 2)];
         }
       }
     }
