@@ -27,6 +27,8 @@ const SHARED = [
   "stock-item-history", "audit-window",
   // the worker's phone
   "worker-pack-office-writes", "worker-pack-my-pay", "worker-replies-no-selfies", "worker-history-own-cards", "worker-history-own-efficiency", "worker-today-own-cards", "worker-team-stored-copy", "worker-server-small-fixes", "worker-private-fields", "worker-sign-in-rules",
+  // how long a sign-in lasts
+  "remember-me-sessions",
   "rack-stock-in-record", "purchase-invoices-slim", "list-read-checks", "voucher-lists", "lists-ask-few-2",
 ];
 

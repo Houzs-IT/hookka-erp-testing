@@ -189,6 +189,9 @@ type SessionJoinRow = {
   // 'true' while the password is one someone else set. Read through to_jsonb so a
   // database without the column answers null instead of failing every request.
   mustChange?: string | null;
+  // 'true' for a session with a fixed end (ticked "Remember me" in the phone
+  // app): never renewed. Read through to_jsonb like mustChange.
+  fixedEnd?: string | null;
 };
 
 // KV session cache (Phase 2.6a).  Key = "sess:" + sha256(token) to avoid
@@ -479,7 +482,8 @@ export const authMiddleware: MiddlewareHandler<Env> = async (c, next) => {
       row = await c.var.DB.prepare(
         `SELECT s.userId AS userId, s.expiresAt AS expiresAt,
                 u.role AS role, u.isActive AS isActive, u.orgId AS orgId,
-                (to_jsonb(u) ->> 'must_change_password') AS must_change
+                (to_jsonb(u) ->> 'must_change_password') AS must_change,
+                (to_jsonb(s) ->> 'fixed_end') AS fixed_end
            FROM user_sessions s
            JOIN users u ON u.id = s.userId
           WHERE s.token IN (?, ?)
@@ -557,7 +561,7 @@ export const authMiddleware: MiddlewareHandler<Env> = async (c, next) => {
   // for that one request, but cheaper than wedging a stale expiry into
   // every cached entry).
   const remainingMs = expiresMs - nowMs;
-  if (remainingMs < SLIDING_REFRESH_THRESHOLD_MS) {
+  if (remainingMs < SLIDING_REFRESH_THRESHOLD_MS && row.fixedEnd !== "true") {
     const newExpires = new Date(nowMs + SESSION_TTL_MS).toISOString();
     // Fire-and-forget — extending a session is non-critical to the
     // current request. If it fails the user just gets a normal expiry
