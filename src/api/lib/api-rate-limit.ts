@@ -35,6 +35,7 @@
 import type { Context, MiddlewareHandler } from "hono";
 import type { Env } from "../worker";
 import { getRateLimitConfig } from "./api-rate-limit-config";
+import { currentTrial } from "./mcp-trial";
 
 /** Options for {@link apiRateLimit}. */
 export type ApiRateLimitOpts = {
@@ -112,7 +113,7 @@ export function apiRateLimit(opts: ApiRateLimitOpts = {}): MiddlewareHandler<Env
 
     // Fast path — never count requests for exempt endpoints. Saves a KV
     // round-trip on the hot health-check + cron paths.
-    if (isExempt(path, exempt)) return next();
+    if (isExempt(path, exempt) || currentTrial()) return next();
 
     // Pick the limit. Per-endpoint config wins; explicit opts on the factory
     // are a coarse override of the defaults. The minute/hour numbers we

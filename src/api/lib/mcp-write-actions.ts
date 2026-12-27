@@ -57,6 +57,7 @@ import { WRAPPERS } from "./mcp-change-wrappers";
 import { recordAiChange } from "./mcp-undo";
 import { BULK_TOOL, buildBulkChange, bulkSummary, bulkWeight, runBulkChange } from "./mcp-bulk";
 import { bulkGateRows, checkProposal } from "./mcp-propose-checks";
+import { refusalOf, type TrialResult } from "./mcp-trial";
 import { actionBodyAllowed, allowlistedAction } from "./mcp-inner";
 import { parseAddressList, replyRecipients, type ThreadMessageLite } from "./mail-threading";
 
@@ -326,6 +327,8 @@ export type ActionDeps = {
   read: (path: string, query?: Obj) => Promise<Reply>;
   /** The ONE armed in-process write, as the person (routes/mcp.ts innerAction). */
   write: (actionId: string, req: { method: string; path: string; body: unknown; upload?: import("./mcp-attachments").UploadSpec }) => Promise<Reply>;
+  /** The same request tried without saving (lib/mcp-trial.ts); not set or null = not tried. */
+  tryOut?: (req: { method: string; path: string; body: unknown; upload?: unknown }) => Promise<TrialResult | null>;
   /** The ERP's own permission check (rbac.ts hasPermission). */
   can: (resource: string, action: string) => Promise<boolean>;
   /** The ERP audit trail for a route that does not write one itself. */
@@ -425,6 +428,12 @@ export async function proposeWrite(deps: ActionDeps, kind: WriteKind, args: Obj)
   }
   if (!p.ok) return fail(p.error, p.status ?? 400);
   target = p.target;
+  // A mail reply is not tried: sending is all its route does.
+  if (deps.tryOut && kind !== "mail_reply") {
+    const req = await requestFor(deps, kind, p.payload);
+    const no = req.ok ? await wouldBeRefused(deps, req) : null;
+    if (no) return fail(no.text, no.status);
+  }
   const pend = await createPendingAction(deps.db, { tokenId: deps.tokenId, userId: deps.userId, kind, payload: p.payload, summary: p.summary }, deps.now?.());
   return { ok: true, text: "", status: 200, target, confirmationId: pend.id, summary: p.summary, warnings: p.warnings };
 }
@@ -459,6 +468,12 @@ async function requestFor(deps: ActionDeps, kind: ActionKind, payload: unknown):
   const kase = readCase(cur.body);
   if (!kase) return { ok: false, status: 502, text: "Not saved — the service case could not be read now." };
   return { ok: true, ...route, body: { actionLog: [...kase.actionLog, caseLogEntry(s(p.text), deps.userName, today, new Date(now).toISOString(), rand6())] } };
+}
+
+/** What Hookka would answer after Approve, when that is a refusal. A trial that fails never stops a proposal. */
+async function wouldBeRefused(deps: ActionDeps, req: { method: string; path: string; body: unknown; upload?: unknown }): Promise<{ text: string; status: number; said: string } | null> {
+  const no = refusalOf(await deps.tryOut?.(req).catch(() => null));
+  return no && { ...no, text: `Hookka would refuse this change: ${plainText(no.said).replace(/[.!]$/, "")}.` };
 }
 
 /** Where the person approves a high-risk AI change in Hookka (AiConnectorApprovals.tsx, id="ai-approvals"). */
@@ -712,6 +727,9 @@ export async function proposeChange(deps: ActionDeps, tool: string, args: Obj): 
   // Every pre-check, shared with the in-app re-propose of an interrupted bulk (lib/mcp-propose-checks.ts).
   const pre = await checkProposal(cd, p, tool);
   if (!pre.ok) return refused(pre.text, pre.status);
+  // The first request only: what a later one finds depends on what the first one saves.
+  const no = p.requests.length ? await wouldBeRefused(deps, p.requests[0]) : null;
+  if (no) return refused(`${p.bulkRows ? "Row 1: " : ""}${no.text}`, no.status, { hookkaAnswered: no.said, next: "Correct it, or ask the person, then propose again." });
   const summary = p.bulkRows ? bulkSummary(p, changeLines(p), b.warnings) : changeSummary(p, b.warnings);
   const pend = await createPendingAction(deps.db, { tokenId: deps.tokenId, userId: deps.userId, kind: "change", payload: p, summary, weight: p.bulkRows ? bulkWeight(p.bulkRows.length) : 1 }, deps.now?.());
   return { ok: true, text: "", status: 200, target, confirmationId: pend.id, summary, warnings: b.warnings, tier: p.tier };
