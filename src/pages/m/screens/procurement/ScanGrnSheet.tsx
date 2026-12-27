@@ -7,7 +7,7 @@
 // has no source-document column and the create endpoint takes no file, so unlike the invoice it cannot be linked at
 // create. That step is tracked (lib/scan-doc-recovery.ts), is safe to repeat (it first looks for the same file already
 // on the receipt) and a failed attach never undoes the receipt. The create carries an Idempotency-Key reused for a retry
-// of the same body, and the server refuses a second receipt with the same supplier DO number, so neither a dropped
+// of the same body, and the server asks before a second receipt with the same supplier DO number, so neither a dropped
 // connection nor a second scan makes another GRN.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -15,6 +15,7 @@ import { Camera, ChevronDown, ChevronRight, CircleCheck, FileImage, FileText, Fi
 import { usePermissions } from "@/lib/use-permission";
 import { teachPartyAlias } from "@/lib/party-alias-client";
 import { postScanQueueConsume } from "@/lib/scan-queue-client";
+import { SUPPLIER_DO_DIALOG_TITLE, supplierDoWarningOf } from "@/lib/supplier-doc-no";
 import { M, M_ACCENT } from "../../theme";
 import { mutateJson, refreshList } from "../../config/mutate";
 import { idempotencyKeyFor, type IdemStore } from "../../lib/scan-so";
@@ -26,6 +27,7 @@ import {
   type GrnCard, type GrnLine,
 } from "../../lib/scan-grn";
 import { SheetFrame } from "../dashboard/home-ui";
+import { useConfirmSheet } from "../delivery/ui-hooks";
 import { Field, Tag } from "../so/so-ui";
 import { card, ghost, input, miniLabel, primary, sectionLabel } from "../so/so-style";
 import { useScanQueue } from "../scan/useScanQueue";
@@ -61,6 +63,7 @@ export function ScanGrnSheet({ open, onClose }: { open: boolean; onClose: () => 
   const [rec, setRec] = useState<DocRecord | null>(null);
   const [following, setFollowing] = useState(false);
   const idemRef = useRef<IdemStore>({ body: null, key: null });
+  const confirmSheet = useConfirmSheet();
   const camRef = useRef<HTMLInputElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
@@ -176,8 +179,23 @@ export function ScanGrnSheet({ open, onClose }: { open: boolean; onClose: () => 
     setBusy(true);
     setCreateError("");
     const body = grnDraftBody(c, ctxRef.current, q.row.fileName || q.file?.name || "scan");
-    const key = idempotencyKeyFor(idemRef.current, body, () => crypto.randomUUID());
-    const res = await mutateJson<{ data?: { id?: string; grnNumber?: string } }>("/api/grn", "POST", body, { "Idempotency-Key": key });
+    const send = (payload: Record<string, unknown>) => {
+      const key = idempotencyKeyFor(idemRef.current, payload, () => crypto.randomUUID());
+      return mutateJson<{ data?: { id?: string; grnNumber?: string } }>("/api/grn", "POST", payload, { "Idempotency-Key": key });
+    };
+    let res = await send(body);
+    const twice = supplierDoWarningOf(res.body);
+    if (twice) {
+      // The server keeps that answer under this key: the next try must be judged again.
+      idemRef.current = { body: null, key: null };
+      const go = await confirmSheet.confirm({ title: SUPPLIER_DO_DIALOG_TITLE, lines: [{ icon: "warning", text: twice }], confirmLabel: "Receive anyway" });
+      if (!go) {
+        setBusy(false);
+        setCreateError(twice);
+        return;
+      }
+      res = await send({ ...body, receiveAnyway: true });
+    }
     if (!res.ok) {
       setBusy(false);
       setCreateError(res.error || "The receipt could not be created.");
@@ -363,7 +381,7 @@ export function ScanGrnSheet({ open, onClose }: { open: boolean; onClose: () => 
                 {!ctx.orgs.some((o) => o.code === c.purchaseOrgCode) ? <option value={c.purchaseOrgCode}>{c.purchaseOrgCode}</option> : null}
               </select>
             </Field>
-            <Field label="Supplier DO number" hint="A second receipt with this number for the same supplier is refused.">
+            <Field label="Supplier DO number" hint="If this number is already on a receipt of this supplier, you are asked before it is saved.">
               <input value={c.supplierDoNo} onChange={(e) => patch({ supplierDoNo: e.target.value })} aria-label="Supplier DO number" style={input()} />
             </Field>
             <div style={{ padding: "10px 0", borderTop: `1px solid ${M.divider}` }}>
@@ -472,6 +490,7 @@ export function ScanGrnSheet({ open, onClose }: { open: boolean; onClose: () => 
           </div>
         </div>
       ) : null}
+      {confirmSheet.node}
     </SheetFrame>
   );
 }
