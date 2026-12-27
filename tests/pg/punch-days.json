@@ -1,0 +1,2954 @@
+{
+ "normal": {
+  "replies": [
+   [
+    200,
+    {
+     "employeeId": "normal",
+     "employeeName": "Worker normal",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-02",
+     "clockIn": "08:00",
+     "clockOut": null,
+     "status": "PRESENT",
+     "workingMinutes": 0,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": null,
+     "clockoutlng": null,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": false
+    }
+   ],
+   [
+    200,
+    {
+     "employeeId": "normal",
+     "employeeName": "Worker normal",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-02",
+     "clockIn": "08:00",
+     "clockOut": "18:00",
+     "status": "PRESENT",
+     "workingMinutes": 600,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 60,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": 1.5,
+     "clockoutlng": 103.5,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": true
+    }
+   ]
+  ],
+  "attendance": [
+   {
+    "employee_id": "normal",
+    "employee_name": "Worker normal",
+    "department_code": "FAB_SEW",
+    "department_name": "Sew",
+    "date": "2027-03-02",
+    "clock_in": "08:00",
+    "clock_out": "18:00",
+    "status": "PRESENT",
+    "working_minutes": 600,
+    "production_time_minutes": null,
+    "efficiency_pct": null,
+    "overtime_minutes": 60,
+    "dept_breakdown": "[]",
+    "notes": "",
+    "org_id": "hookka",
+    "clockinlat": 1.5,
+    "clockinlng": 103.5,
+    "clockoutlat": 1.5,
+    "clockoutlng": 103.5,
+    "clockinphoto": "data:image/jpeg;base64,QUFB",
+    "clockoutphoto": "data:image/jpeg;base64,QUFB"
+   }
+  ],
+  "hours": [
+   {
+    "date": "2027-03-02",
+    "department_code": "FAB_SEW",
+    "category": "",
+    "hours": 9,
+    "notes": "Auto from punch — set category"
+   }
+  ],
+  "docks": [],
+  "journal": [
+   {
+    "action": "clock_in",
+    "source": "scan",
+    "actor_user_id": "worker:normal",
+    "actor_user_name": "Worker normal (E-normal), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-02.clockIn": null,
+     "2027-03-02.status": null
+    },
+    "after_json": {
+     "2027-03-02.clockIn": "08:00",
+     "2027-03-02.status": "PRESENT"
+    }
+   },
+   {
+    "action": "clock_out",
+    "source": "scan",
+    "actor_user_id": "worker:normal",
+    "actor_user_name": "Worker normal (E-normal), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-02.clockOut": null,
+     "2027-03-02.workingMinutes": 0,
+     "2027-03-02.overtimeMinutes": 0,
+     "2027-03-02.clockoutlat": null,
+     "2027-03-02.clockoutlng": null,
+     "2027-03-02.clockoutphoto": null,
+     "2027-03-02 hours FAB_SEW.hours": null
+    },
+    "after_json": {
+     "2027-03-02.clockOut": "18:00",
+     "2027-03-02.workingMinutes": 600,
+     "2027-03-02.overtimeMinutes": 60,
+     "2027-03-02.clockoutlat": 1.5,
+     "2027-03-02.clockoutlng": 103.5,
+     "2027-03-02.clockoutphoto": "[photo]",
+     "2027-03-02 hours FAB_SEW.hours": 9
+    }
+   }
+  ]
+ },
+ "late": {
+  "replies": [
+   [
+    200,
+    {
+     "employeeId": "late",
+     "employeeName": "Worker late",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-02",
+     "clockIn": "08:24",
+     "clockOut": null,
+     "status": "PRESENT",
+     "workingMinutes": 0,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": null,
+     "clockoutlng": null,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": false
+    }
+   ],
+   [
+    200,
+    {
+     "employeeId": "late",
+     "employeeName": "Worker late",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-02",
+     "clockIn": "08:24",
+     "clockOut": "18:00",
+     "status": "PRESENT",
+     "workingMinutes": 576,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 30,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": 1.5,
+     "clockoutlng": 103.5,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": true
+    }
+   ]
+  ],
+  "attendance": [
+   {
+    "employee_id": "late",
+    "employee_name": "Worker late",
+    "department_code": "FAB_SEW",
+    "department_name": "Sew",
+    "date": "2027-03-02",
+    "clock_in": "08:24",
+    "clock_out": "18:00",
+    "status": "PRESENT",
+    "working_minutes": 576,
+    "production_time_minutes": null,
+    "efficiency_pct": null,
+    "overtime_minutes": 30,
+    "dept_breakdown": "[]",
+    "notes": "",
+    "org_id": "hookka",
+    "clockinlat": 1.5,
+    "clockinlng": 103.5,
+    "clockoutlat": 1.5,
+    "clockoutlng": 103.5,
+    "clockinphoto": "data:image/jpeg;base64,QUFB",
+    "clockoutphoto": "data:image/jpeg;base64,QUFB"
+   }
+  ],
+  "hours": [
+   {
+    "date": "2027-03-02",
+    "department_code": "FAB_SEW",
+    "category": "",
+    "hours": 8.6,
+    "notes": "Auto from punch — set category"
+   }
+  ],
+  "docks": [
+   {
+    "date": "2027-03-02",
+    "hours": 0.4,
+    "note": "Auto: short 0.4h, late 24m (from punch)",
+    "source": "AUTO"
+   }
+  ],
+  "journal": [
+   {
+    "action": "clock_in",
+    "source": "scan",
+    "actor_user_id": "worker:late",
+    "actor_user_name": "Worker late (E-late), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-02.clockIn": null,
+     "2027-03-02.status": null
+    },
+    "after_json": {
+     "2027-03-02.clockIn": "08:24",
+     "2027-03-02.status": "PRESENT"
+    }
+   },
+   {
+    "action": "clock_out",
+    "source": "scan",
+    "actor_user_id": "worker:late",
+    "actor_user_name": "Worker late (E-late), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-02.clockOut": null,
+     "2027-03-02.workingMinutes": 0,
+     "2027-03-02.overtimeMinutes": 0,
+     "2027-03-02.clockoutlat": null,
+     "2027-03-02.clockoutlng": null,
+     "2027-03-02.clockoutphoto": null,
+     "2027-03-02 hours FAB_SEW.hours": null,
+     "2027-03-02 hours deducted.hours": null,
+     "2027-03-02 hours deducted.note": null
+    },
+    "after_json": {
+     "2027-03-02.clockOut": "18:00",
+     "2027-03-02.workingMinutes": 576,
+     "2027-03-02.overtimeMinutes": 30,
+     "2027-03-02.clockoutlat": 1.5,
+     "2027-03-02.clockoutlng": 103.5,
+     "2027-03-02.clockoutphoto": "[photo]",
+     "2027-03-02 hours FAB_SEW.hours": 8.6,
+     "2027-03-02 hours deducted.hours": 0.4,
+     "2027-03-02 hours deducted.note": "Auto: short 0.4h, late 24m (from punch)"
+    }
+   }
+  ]
+ },
+ "leftEarly": {
+  "replies": [
+   [
+    200,
+    {
+     "employeeId": "leftEarly",
+     "employeeName": "Worker leftEarly",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-02",
+     "clockIn": "08:00",
+     "clockOut": null,
+     "status": "PRESENT",
+     "workingMinutes": 0,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": null,
+     "clockoutlng": null,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": false
+    }
+   ],
+   [
+    200,
+    {
+     "employeeId": "leftEarly",
+     "employeeName": "Worker leftEarly",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-02",
+     "clockIn": "08:00",
+     "clockOut": "15:30",
+     "status": "PRESENT",
+     "workingMinutes": 450,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": 1.5,
+     "clockoutlng": 103.5,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": true
+    }
+   ]
+  ],
+  "attendance": [
+   {
+    "employee_id": "leftEarly",
+    "employee_name": "Worker leftEarly",
+    "department_code": "FAB_SEW",
+    "department_name": "Sew",
+    "date": "2027-03-02",
+    "clock_in": "08:00",
+    "clock_out": "15:30",
+    "status": "PRESENT",
+    "working_minutes": 450,
+    "production_time_minutes": null,
+    "efficiency_pct": null,
+    "overtime_minutes": 0,
+    "dept_breakdown": "[]",
+    "notes": "",
+    "org_id": "hookka",
+    "clockinlat": 1.5,
+    "clockinlng": 103.5,
+    "clockoutlat": 1.5,
+    "clockoutlng": 103.5,
+    "clockinphoto": "data:image/jpeg;base64,QUFB",
+    "clockoutphoto": "data:image/jpeg;base64,QUFB"
+   }
+  ],
+  "hours": [
+   {
+    "date": "2027-03-02",
+    "department_code": "FAB_SEW",
+    "category": "",
+    "hours": 6.5,
+    "notes": "Auto from punch — set category"
+   }
+  ],
+  "docks": [
+   {
+    "date": "2027-03-02",
+    "hours": 2.5,
+    "note": "Auto: short 2.5h (from punch)",
+    "source": "AUTO"
+   }
+  ],
+  "journal": [
+   {
+    "action": "clock_in",
+    "source": "scan",
+    "actor_user_id": "worker:leftEarly",
+    "actor_user_name": "Worker leftEarly (E-leftEarly), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-02.clockIn": null,
+     "2027-03-02.status": null
+    },
+    "after_json": {
+     "2027-03-02.clockIn": "08:00",
+     "2027-03-02.status": "PRESENT"
+    }
+   },
+   {
+    "action": "clock_out",
+    "source": "scan",
+    "actor_user_id": "worker:leftEarly",
+    "actor_user_name": "Worker leftEarly (E-leftEarly), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-02.clockOut": null,
+     "2027-03-02.workingMinutes": 0,
+     "2027-03-02.clockoutlat": null,
+     "2027-03-02.clockoutlng": null,
+     "2027-03-02.clockoutphoto": null,
+     "2027-03-02 hours FAB_SEW.hours": null,
+     "2027-03-02 hours deducted.hours": null,
+     "2027-03-02 hours deducted.note": null
+    },
+    "after_json": {
+     "2027-03-02.clockOut": "15:30",
+     "2027-03-02.workingMinutes": 450,
+     "2027-03-02.clockoutlat": 1.5,
+     "2027-03-02.clockoutlng": 103.5,
+     "2027-03-02.clockoutphoto": "[photo]",
+     "2027-03-02 hours FAB_SEW.hours": 6.5,
+     "2027-03-02 hours deducted.hours": 2.5,
+     "2027-03-02 hours deducted.note": "Auto: short 2.5h (from punch)"
+    }
+   }
+  ]
+ },
+ "overtime": {
+  "replies": [
+   [
+    200,
+    {
+     "employeeId": "overtime",
+     "employeeName": "Worker overtime",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-02",
+     "clockIn": "07:55",
+     "clockOut": null,
+     "status": "PRESENT",
+     "workingMinutes": 0,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": null,
+     "clockoutlng": null,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": false
+    }
+   ],
+   [
+    200,
+    {
+     "employeeId": "overtime",
+     "employeeName": "Worker overtime",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-02",
+     "clockIn": "07:55",
+     "clockOut": "20:10",
+     "status": "PRESENT",
+     "workingMinutes": 735,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 195,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": 1.5,
+     "clockoutlng": 103.5,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": true
+    }
+   ]
+  ],
+  "attendance": [
+   {
+    "employee_id": "overtime",
+    "employee_name": "Worker overtime",
+    "department_code": "FAB_SEW",
+    "department_name": "Sew",
+    "date": "2027-03-02",
+    "clock_in": "07:55",
+    "clock_out": "20:10",
+    "status": "PRESENT",
+    "working_minutes": 735,
+    "production_time_minutes": null,
+    "efficiency_pct": null,
+    "overtime_minutes": 195,
+    "dept_breakdown": "[]",
+    "notes": "",
+    "org_id": "hookka",
+    "clockinlat": 1.5,
+    "clockinlng": 103.5,
+    "clockoutlat": 1.5,
+    "clockoutlng": 103.5,
+    "clockinphoto": "data:image/jpeg;base64,QUFB",
+    "clockoutphoto": "data:image/jpeg;base64,QUFB"
+   }
+  ],
+  "hours": [
+   {
+    "date": "2027-03-02",
+    "department_code": "FAB_SEW",
+    "category": "",
+    "hours": 11,
+    "notes": "Auto from punch — set category"
+   }
+  ],
+  "docks": [],
+  "journal": [
+   {
+    "action": "clock_in",
+    "source": "scan",
+    "actor_user_id": "worker:overtime",
+    "actor_user_name": "Worker overtime (E-overtime), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-02.clockIn": null,
+     "2027-03-02.status": null
+    },
+    "after_json": {
+     "2027-03-02.clockIn": "07:55",
+     "2027-03-02.status": "PRESENT"
+    }
+   },
+   {
+    "action": "clock_out",
+    "source": "scan",
+    "actor_user_id": "worker:overtime",
+    "actor_user_name": "Worker overtime (E-overtime), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-02.clockOut": null,
+     "2027-03-02.workingMinutes": 0,
+     "2027-03-02.overtimeMinutes": 0,
+     "2027-03-02.clockoutlat": null,
+     "2027-03-02.clockoutlng": null,
+     "2027-03-02.clockoutphoto": null,
+     "2027-03-02 hours FAB_SEW.hours": null
+    },
+    "after_json": {
+     "2027-03-02.clockOut": "20:10",
+     "2027-03-02.workingMinutes": 735,
+     "2027-03-02.overtimeMinutes": 195,
+     "2027-03-02.clockoutlat": 1.5,
+     "2027-03-02.clockoutlng": 103.5,
+     "2027-03-02.clockoutphoto": "[photo]",
+     "2027-03-02 hours FAB_SEW.hours": 11
+    }
+   }
+  ]
+ },
+ "forgotOut": {
+  "replies": [
+   [
+    200,
+    {
+     "employeeId": "forgotOut",
+     "employeeName": "Worker forgotOut",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-01",
+     "clockIn": "08:05",
+     "clockOut": null,
+     "status": "PRESENT",
+     "workingMinutes": 0,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": null,
+     "clockoutlng": null,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": false
+    }
+   ],
+   [
+    200,
+    {
+     "employeeId": "forgotOut",
+     "employeeName": "Worker forgotOut",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-02",
+     "clockIn": "08:00",
+     "clockOut": null,
+     "status": "PRESENT",
+     "workingMinutes": 0,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": null,
+     "clockoutlng": null,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": false
+    }
+   ],
+   [
+    200,
+    {
+     "employeeId": "forgotOut",
+     "employeeName": "Worker forgotOut",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-02",
+     "clockIn": "08:00",
+     "clockOut": "18:00",
+     "status": "PRESENT",
+     "workingMinutes": 600,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 60,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": 1.5,
+     "clockoutlng": 103.5,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": true
+    }
+   ]
+  ],
+  "attendance": [
+   {
+    "employee_id": "forgotOut",
+    "employee_name": "Worker forgotOut",
+    "department_code": "FAB_SEW",
+    "department_name": "Sew",
+    "date": "2027-03-01",
+    "clock_in": "08:05",
+    "clock_out": "18:00",
+    "status": "PRESENT",
+    "working_minutes": 540,
+    "production_time_minutes": null,
+    "efficiency_pct": null,
+    "overtime_minutes": 0,
+    "dept_breakdown": "[]",
+    "notes": "Forgot to punch out — auto-counted as a normal shift",
+    "org_id": "hookka",
+    "clockinlat": 1.5,
+    "clockinlng": 103.5,
+    "clockoutlat": null,
+    "clockoutlng": null,
+    "clockinphoto": "data:image/jpeg;base64,QUFB",
+    "clockoutphoto": null
+   },
+   {
+    "employee_id": "forgotOut",
+    "employee_name": "Worker forgotOut",
+    "department_code": "FAB_SEW",
+    "department_name": "Sew",
+    "date": "2027-03-02",
+    "clock_in": "08:00",
+    "clock_out": "18:00",
+    "status": "PRESENT",
+    "working_minutes": 600,
+    "production_time_minutes": null,
+    "efficiency_pct": null,
+    "overtime_minutes": 60,
+    "dept_breakdown": "[]",
+    "notes": "",
+    "org_id": "hookka",
+    "clockinlat": 1.5,
+    "clockinlng": 103.5,
+    "clockoutlat": 1.5,
+    "clockoutlng": 103.5,
+    "clockinphoto": "data:image/jpeg;base64,QUFB",
+    "clockoutphoto": "data:image/jpeg;base64,QUFB"
+   }
+  ],
+  "hours": [
+   {
+    "date": "2027-03-01",
+    "department_code": "FAB_SEW",
+    "category": "",
+    "hours": 9,
+    "notes": "Auto from punch — set category (no punch-out — standard shift)"
+   },
+   {
+    "date": "2027-03-02",
+    "department_code": "FAB_SEW",
+    "category": "",
+    "hours": 9,
+    "notes": "Auto from punch — set category"
+   }
+  ],
+  "docks": [],
+  "journal": [
+   {
+    "action": "clock_in",
+    "source": "scan",
+    "actor_user_id": "worker:forgotOut",
+    "actor_user_name": "Worker forgotOut (E-forgotOut), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-01.clockIn": null,
+     "2027-03-01.status": null
+    },
+    "after_json": {
+     "2027-03-01.clockIn": "08:05",
+     "2027-03-01.status": "PRESENT"
+    }
+   },
+   {
+    "action": "clock_in",
+    "source": "scan",
+    "actor_user_id": "worker:forgotOut",
+    "actor_user_name": "Worker forgotOut (E-forgotOut), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-01.clockOut": null,
+     "2027-03-01.workingMinutes": 0,
+     "2027-03-01.notes": "",
+     "2027-03-02.clockIn": null,
+     "2027-03-02.status": null,
+     "2027-03-01 hours FAB_SEW.hours": null
+    },
+    "after_json": {
+     "2027-03-01.clockOut": "18:00",
+     "2027-03-01.workingMinutes": 540,
+     "2027-03-01.notes": "Forgot to punch out — auto-counted as a normal shift",
+     "2027-03-02.clockIn": "08:00",
+     "2027-03-02.status": "PRESENT",
+     "2027-03-01 hours FAB_SEW.hours": 9
+    }
+   },
+   {
+    "action": "clock_out",
+    "source": "scan",
+    "actor_user_id": "worker:forgotOut",
+    "actor_user_name": "Worker forgotOut (E-forgotOut), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-02.clockOut": null,
+     "2027-03-02.workingMinutes": 0,
+     "2027-03-02.overtimeMinutes": 0,
+     "2027-03-02.clockoutlat": null,
+     "2027-03-02.clockoutlng": null,
+     "2027-03-02.clockoutphoto": null,
+     "2027-03-02 hours FAB_SEW.hours": null
+    },
+    "after_json": {
+     "2027-03-02.clockOut": "18:00",
+     "2027-03-02.workingMinutes": 600,
+     "2027-03-02.overtimeMinutes": 60,
+     "2027-03-02.clockoutlat": 1.5,
+     "2027-03-02.clockoutlng": 103.5,
+     "2027-03-02.clockoutphoto": "[photo]",
+     "2027-03-02 hours FAB_SEW.hours": 9
+    }
+   }
+  ]
+ },
+ "forgotTwoDays": {
+  "replies": [
+   [
+    200,
+    {
+     "employeeId": "forgotTwoDays",
+     "employeeName": "Worker forgotTwoDays",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-02-26",
+     "clockIn": "08:05",
+     "clockOut": null,
+     "status": "PRESENT",
+     "workingMinutes": 0,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": null,
+     "clockoutlng": null,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": false
+    }
+   ],
+   [
+    200,
+    {
+     "employeeId": "forgotTwoDays",
+     "employeeName": "Worker forgotTwoDays",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-01",
+     "clockIn": "18:03",
+     "clockOut": null,
+     "status": "PRESENT",
+     "workingMinutes": 0,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": null,
+     "clockoutlng": null,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": false
+    }
+   ],
+   [
+    200,
+    {
+     "employeeId": "forgotTwoDays",
+     "employeeName": "Worker forgotTwoDays",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-02",
+     "clockIn": "08:00",
+     "clockOut": null,
+     "status": "PRESENT",
+     "workingMinutes": 0,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": null,
+     "clockoutlng": null,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": false
+    }
+   ]
+  ],
+  "attendance": [
+   {
+    "employee_id": "forgotTwoDays",
+    "employee_name": "Worker forgotTwoDays",
+    "department_code": "FAB_SEW",
+    "department_name": "Sew",
+    "date": "2027-02-26",
+    "clock_in": "08:05",
+    "clock_out": "18:00",
+    "status": "PRESENT",
+    "working_minutes": 540,
+    "production_time_minutes": null,
+    "efficiency_pct": null,
+    "overtime_minutes": 0,
+    "dept_breakdown": "[]",
+    "notes": "Forgot to punch out — auto-counted as a normal shift",
+    "org_id": "hookka",
+    "clockinlat": 1.5,
+    "clockinlng": 103.5,
+    "clockoutlat": null,
+    "clockoutlng": null,
+    "clockinphoto": "data:image/jpeg;base64,QUFB",
+    "clockoutphoto": null
+   },
+   {
+    "employee_id": "forgotTwoDays",
+    "employee_name": "Worker forgotTwoDays",
+    "department_code": "FAB_SEW",
+    "department_name": "Sew",
+    "date": "2027-03-01",
+    "clock_in": "18:03",
+    "clock_out": "18:00",
+    "status": "PRESENT",
+    "working_minutes": 540,
+    "production_time_minutes": null,
+    "efficiency_pct": null,
+    "overtime_minutes": 0,
+    "dept_breakdown": "[]",
+    "notes": "Forgot to punch out — auto-counted as a normal shift",
+    "org_id": "hookka",
+    "clockinlat": 1.5,
+    "clockinlng": 103.5,
+    "clockoutlat": null,
+    "clockoutlng": null,
+    "clockinphoto": "data:image/jpeg;base64,QUFB",
+    "clockoutphoto": null
+   },
+   {
+    "employee_id": "forgotTwoDays",
+    "employee_name": "Worker forgotTwoDays",
+    "department_code": "FAB_SEW",
+    "department_name": "Sew",
+    "date": "2027-03-02",
+    "clock_in": "08:00",
+    "clock_out": "18:00",
+    "status": "PRESENT",
+    "working_minutes": 540,
+    "production_time_minutes": null,
+    "efficiency_pct": null,
+    "overtime_minutes": 0,
+    "dept_breakdown": "[]",
+    "notes": "Forgot to punch out — auto-counted as a normal shift",
+    "org_id": "hookka",
+    "clockinlat": 1.5,
+    "clockinlng": 103.5,
+    "clockoutlat": null,
+    "clockoutlng": null,
+    "clockinphoto": "data:image/jpeg;base64,QUFB",
+    "clockoutphoto": null
+   }
+  ],
+  "hours": [
+   {
+    "date": "2027-02-26",
+    "department_code": "FAB_SEW",
+    "category": "",
+    "hours": 9,
+    "notes": "Auto from punch — set category (no punch-out — standard shift)"
+   },
+   {
+    "date": "2027-03-01",
+    "department_code": "FAB_SEW",
+    "category": "",
+    "hours": 9,
+    "notes": "Auto from punch — set category (no punch-out — standard shift)"
+   },
+   {
+    "date": "2027-03-02",
+    "department_code": "FAB_SEW",
+    "category": "",
+    "hours": 9,
+    "notes": "Auto from punch — set category (no punch-out — standard shift)"
+   }
+  ],
+  "docks": [],
+  "journal": [
+   {
+    "action": "clock_in",
+    "source": "scan",
+    "actor_user_id": "worker:forgotTwoDays",
+    "actor_user_name": "Worker forgotTwoDays (E-forgotTwoDays), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-02-26.clockIn": null,
+     "2027-02-26.status": null
+    },
+    "after_json": {
+     "2027-02-26.clockIn": "08:05",
+     "2027-02-26.status": "PRESENT"
+    }
+   },
+   {
+    "action": "clock_in",
+    "source": "scan",
+    "actor_user_id": "worker:forgotTwoDays",
+    "actor_user_name": "Worker forgotTwoDays (E-forgotTwoDays), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-01.clockIn": null,
+     "2027-03-01.status": null
+    },
+    "after_json": {
+     "2027-03-01.clockIn": "18:03",
+     "2027-03-01.status": "PRESENT"
+    }
+   },
+   {
+    "action": "clock_in",
+    "source": "scan",
+    "actor_user_id": "worker:forgotTwoDays",
+    "actor_user_name": "Worker forgotTwoDays (E-forgotTwoDays), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-01.clockOut": null,
+     "2027-03-01.workingMinutes": 0,
+     "2027-03-01.notes": "",
+     "2027-03-02.clockIn": null,
+     "2027-03-02.status": null,
+     "2027-03-01 hours FAB_SEW.hours": null
+    },
+    "after_json": {
+     "2027-03-01.clockOut": "18:00",
+     "2027-03-01.workingMinutes": 540,
+     "2027-03-01.notes": "Forgot to punch out — auto-counted as a normal shift",
+     "2027-03-02.clockIn": "08:00",
+     "2027-03-02.status": "PRESENT",
+     "2027-03-01 hours FAB_SEW.hours": 9
+    }
+   }
+  ]
+ },
+ "forgotAndStayedAway": {
+  "replies": [
+   [
+    200,
+    {
+     "employeeId": "forgotAndStayedAway",
+     "employeeName": "Worker forgotAndStayedAway",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-01",
+     "clockIn": "08:05",
+     "clockOut": null,
+     "status": "PRESENT",
+     "workingMinutes": 0,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": null,
+     "clockoutlng": null,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": false
+    }
+   ]
+  ],
+  "attendance": [
+   {
+    "employee_id": "forgotAndStayedAway",
+    "employee_name": "Worker forgotAndStayedAway",
+    "department_code": "FAB_SEW",
+    "department_name": "Sew",
+    "date": "2027-03-01",
+    "clock_in": "08:05",
+    "clock_out": "18:00",
+    "status": "PRESENT",
+    "working_minutes": 540,
+    "production_time_minutes": null,
+    "efficiency_pct": null,
+    "overtime_minutes": 0,
+    "dept_breakdown": "[]",
+    "notes": "Forgot to punch out — auto-counted as a normal shift",
+    "org_id": "hookka",
+    "clockinlat": 1.5,
+    "clockinlng": 103.5,
+    "clockoutlat": null,
+    "clockoutlng": null,
+    "clockinphoto": "data:image/jpeg;base64,QUFB",
+    "clockoutphoto": null
+   }
+  ],
+  "hours": [
+   {
+    "date": "2027-03-01",
+    "department_code": "FAB_SEW",
+    "category": "",
+    "hours": 9,
+    "notes": "Auto from punch — set category (no punch-out — standard shift)"
+   }
+  ],
+  "docks": [],
+  "journal": [
+   {
+    "action": "clock_in",
+    "source": "scan",
+    "actor_user_id": "worker:forgotAndStayedAway",
+    "actor_user_name": "Worker forgotAndStayedAway (E-forgotAndStayedAway), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-01.clockIn": null,
+     "2027-03-01.status": null
+    },
+    "after_json": {
+     "2027-03-01.clockIn": "08:05",
+     "2027-03-01.status": "PRESENT"
+    }
+   }
+  ]
+ },
+ "brokenPunch": {
+  "replies": [
+   [
+    200,
+    {
+     "employeeId": "brokenPunch",
+     "employeeName": "Worker brokenPunch",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-02",
+     "clockIn": "18:01",
+     "clockOut": null,
+     "status": "PRESENT",
+     "workingMinutes": 0,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": null,
+     "clockoutlng": null,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": false
+    }
+   ],
+   [
+    200,
+    {
+     "employeeId": "brokenPunch",
+     "employeeName": "Worker brokenPunch",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-02",
+     "clockIn": "18:01",
+     "clockOut": "18:02",
+     "status": "PRESENT",
+     "workingMinutes": 1,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": 1.5,
+     "clockoutlng": 103.5,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": true
+    }
+   ]
+  ],
+  "attendance": [
+   {
+    "employee_id": "brokenPunch",
+    "employee_name": "Worker brokenPunch",
+    "department_code": "FAB_SEW",
+    "department_name": "Sew",
+    "date": "2027-03-02",
+    "clock_in": "18:01",
+    "clock_out": "18:02",
+    "status": "PRESENT",
+    "working_minutes": 1,
+    "production_time_minutes": null,
+    "efficiency_pct": null,
+    "overtime_minutes": 0,
+    "dept_breakdown": "[]",
+    "notes": "",
+    "org_id": "hookka",
+    "clockinlat": 1.5,
+    "clockinlng": 103.5,
+    "clockoutlat": 1.5,
+    "clockoutlng": 103.5,
+    "clockinphoto": "data:image/jpeg;base64,QUFB",
+    "clockoutphoto": "data:image/jpeg;base64,QUFB"
+   }
+  ],
+  "hours": [
+   {
+    "date": "2027-03-02",
+    "department_code": "FAB_SEW",
+    "category": "",
+    "hours": 9,
+    "notes": "Auto from punch — set category (no punch-out — standard shift)"
+   }
+  ],
+  "docks": [],
+  "journal": [
+   {
+    "action": "clock_in",
+    "source": "scan",
+    "actor_user_id": "worker:brokenPunch",
+    "actor_user_name": "Worker brokenPunch (E-brokenPunch), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-02.clockIn": null,
+     "2027-03-02.status": null
+    },
+    "after_json": {
+     "2027-03-02.clockIn": "18:01",
+     "2027-03-02.status": "PRESENT"
+    }
+   },
+   {
+    "action": "clock_out",
+    "source": "scan",
+    "actor_user_id": "worker:brokenPunch",
+    "actor_user_name": "Worker brokenPunch (E-brokenPunch), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-02.clockOut": null,
+     "2027-03-02.workingMinutes": 0,
+     "2027-03-02.clockoutlat": null,
+     "2027-03-02.clockoutlng": null,
+     "2027-03-02.clockoutphoto": null,
+     "2027-03-02 hours FAB_SEW.hours": null
+    },
+    "after_json": {
+     "2027-03-02.clockOut": "18:02",
+     "2027-03-02.workingMinutes": 1,
+     "2027-03-02.clockoutlat": 1.5,
+     "2027-03-02.clockoutlng": 103.5,
+     "2027-03-02.clockoutphoto": "[photo]",
+     "2027-03-02 hours FAB_SEW.hours": 9
+    }
+   }
+  ]
+ },
+ "twoDepartments": {
+  "replies": [
+   [
+    200,
+    {
+     "employeeId": "twoDepartments",
+     "employeeName": "Worker twoDepartments",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-02",
+     "clockIn": "08:00",
+     "clockOut": null,
+     "status": "PRESENT",
+     "workingMinutes": 0,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": null,
+     "clockoutlng": null,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": false
+    }
+   ],
+   [
+    200,
+    {
+     "employeeId": "twoDepartments",
+     "employeeName": "Worker twoDepartments",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-02",
+     "clockIn": "08:00",
+     "clockOut": "18:00",
+     "status": "PRESENT",
+     "workingMinutes": 600,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 60,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": 1.5,
+     "clockoutlng": 103.5,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": true
+    }
+   ]
+  ],
+  "attendance": [
+   {
+    "employee_id": "twoDepartments",
+    "employee_name": "Worker twoDepartments",
+    "department_code": "FAB_SEW",
+    "department_name": "Sew",
+    "date": "2027-03-02",
+    "clock_in": "08:00",
+    "clock_out": "18:00",
+    "status": "PRESENT",
+    "working_minutes": 600,
+    "production_time_minutes": null,
+    "efficiency_pct": null,
+    "overtime_minutes": 60,
+    "dept_breakdown": "[]",
+    "notes": "",
+    "org_id": "hookka",
+    "clockinlat": 1.5,
+    "clockinlng": 103.5,
+    "clockoutlat": 1.5,
+    "clockoutlng": 103.5,
+    "clockinphoto": "data:image/jpeg;base64,QUFB",
+    "clockoutphoto": "data:image/jpeg;base64,QUFB"
+   }
+  ],
+  "hours": [
+   {
+    "date": "2027-03-02",
+    "department_code": "FAB_CUT",
+    "category": "SOFA",
+    "hours": 4.05,
+    "notes": "Auto from punch + line scan"
+   },
+   {
+    "date": "2027-03-02",
+    "department_code": "FAB_SEW",
+    "category": "",
+    "hours": 1.8,
+    "notes": "Auto from punch + dept scan — set category"
+   },
+   {
+    "date": "2027-03-02",
+    "department_code": "PACKING",
+    "category": "",
+    "hours": 3.15,
+    "notes": "Auto from punch + dept scan — set category"
+   }
+  ],
+  "docks": [],
+  "journal": [
+   {
+    "action": "clock_in",
+    "source": "scan",
+    "actor_user_id": "worker:twoDepartments",
+    "actor_user_name": "Worker twoDepartments (E-twoDepartments), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-02.clockIn": null,
+     "2027-03-02.status": null
+    },
+    "after_json": {
+     "2027-03-02.clockIn": "08:00",
+     "2027-03-02.status": "PRESENT"
+    }
+   },
+   {
+    "action": "clock_out",
+    "source": "scan",
+    "actor_user_id": "worker:twoDepartments",
+    "actor_user_name": "Worker twoDepartments (E-twoDepartments), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-02.clockOut": null,
+     "2027-03-02.workingMinutes": 0,
+     "2027-03-02.overtimeMinutes": 0,
+     "2027-03-02.clockoutlat": null,
+     "2027-03-02.clockoutlng": null,
+     "2027-03-02.clockoutphoto": null,
+     "2027-03-02 hours FAB_SEW.hours": null,
+     "2027-03-02 hours FAB_CUT/SOFA.hours": null,
+     "2027-03-02 hours PACKING.hours": null
+    },
+    "after_json": {
+     "2027-03-02.clockOut": "18:00",
+     "2027-03-02.workingMinutes": 600,
+     "2027-03-02.overtimeMinutes": 60,
+     "2027-03-02.clockoutlat": 1.5,
+     "2027-03-02.clockoutlng": 103.5,
+     "2027-03-02.clockoutphoto": "[photo]",
+     "2027-03-02 hours FAB_SEW.hours": 1.8,
+     "2027-03-02 hours FAB_CUT/SOFA.hours": 4.05,
+     "2027-03-02 hours PACKING.hours": 3.15
+    }
+   }
+  ]
+ },
+ "holiday": {
+  "replies": [
+   [
+    200,
+    {
+     "employeeId": "holiday",
+     "employeeName": "Worker holiday",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-03",
+     "clockIn": "08:00",
+     "clockOut": null,
+     "status": "PRESENT",
+     "workingMinutes": 0,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": null,
+     "clockoutlng": null,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": false
+    }
+   ],
+   [
+    200,
+    {
+     "employeeId": "holiday",
+     "employeeName": "Worker holiday",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-03",
+     "clockIn": "08:00",
+     "clockOut": "13:00",
+     "status": "PRESENT",
+     "workingMinutes": 300,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": 1.5,
+     "clockoutlng": 103.5,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": true
+    }
+   ]
+  ],
+  "attendance": [
+   {
+    "employee_id": "holiday",
+    "employee_name": "Worker holiday",
+    "department_code": "FAB_SEW",
+    "department_name": "Sew",
+    "date": "2027-03-03",
+    "clock_in": "08:00",
+    "clock_out": "13:00",
+    "status": "PRESENT",
+    "working_minutes": 300,
+    "production_time_minutes": null,
+    "efficiency_pct": null,
+    "overtime_minutes": 0,
+    "dept_breakdown": "[]",
+    "notes": "",
+    "org_id": "hookka",
+    "clockinlat": 1.5,
+    "clockinlng": 103.5,
+    "clockoutlat": 1.5,
+    "clockoutlng": 103.5,
+    "clockinphoto": "data:image/jpeg;base64,QUFB",
+    "clockoutphoto": "data:image/jpeg;base64,QUFB"
+   }
+  ],
+  "hours": [
+   {
+    "date": "2027-03-03",
+    "department_code": "FAB_SEW",
+    "category": "",
+    "hours": 4,
+    "notes": "Auto from punch — set category"
+   }
+  ],
+  "docks": [],
+  "journal": [
+   {
+    "action": "clock_in",
+    "source": "scan",
+    "actor_user_id": "worker:holiday",
+    "actor_user_name": "Worker holiday (E-holiday), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-03.clockIn": null,
+     "2027-03-03.status": null
+    },
+    "after_json": {
+     "2027-03-03.clockIn": "08:00",
+     "2027-03-03.status": "PRESENT"
+    }
+   },
+   {
+    "action": "clock_out",
+    "source": "scan",
+    "actor_user_id": "worker:holiday",
+    "actor_user_name": "Worker holiday (E-holiday), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-03.clockOut": null,
+     "2027-03-03.workingMinutes": 0,
+     "2027-03-03.clockoutlat": null,
+     "2027-03-03.clockoutlng": null,
+     "2027-03-03.clockoutphoto": null,
+     "2027-03-03 hours FAB_SEW.hours": null
+    },
+    "after_json": {
+     "2027-03-03.clockOut": "13:00",
+     "2027-03-03.workingMinutes": 300,
+     "2027-03-03.clockoutlat": 1.5,
+     "2027-03-03.clockoutlng": 103.5,
+     "2027-03-03.clockoutphoto": "[photo]",
+     "2027-03-03 hours FAB_SEW.hours": 4
+    }
+   }
+  ]
+ },
+ "sunday": {
+  "replies": [
+   [
+    200,
+    {
+     "employeeId": "sunday",
+     "employeeName": "Worker sunday",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-07",
+     "clockIn": "08:00",
+     "clockOut": null,
+     "status": "PRESENT",
+     "workingMinutes": 0,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": null,
+     "clockoutlng": null,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": false
+    }
+   ],
+   [
+    200,
+    {
+     "employeeId": "sunday",
+     "employeeName": "Worker sunday",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-07",
+     "clockIn": "08:00",
+     "clockOut": "13:00",
+     "status": "PRESENT",
+     "workingMinutes": 300,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": 1.5,
+     "clockoutlng": 103.5,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": true
+    }
+   ]
+  ],
+  "attendance": [
+   {
+    "employee_id": "sunday",
+    "employee_name": "Worker sunday",
+    "department_code": "FAB_SEW",
+    "department_name": "Sew",
+    "date": "2027-03-07",
+    "clock_in": "08:00",
+    "clock_out": "13:00",
+    "status": "PRESENT",
+    "working_minutes": 300,
+    "production_time_minutes": null,
+    "efficiency_pct": null,
+    "overtime_minutes": 0,
+    "dept_breakdown": "[]",
+    "notes": "",
+    "org_id": "hookka",
+    "clockinlat": 1.5,
+    "clockinlng": 103.5,
+    "clockoutlat": 1.5,
+    "clockoutlng": 103.5,
+    "clockinphoto": "data:image/jpeg;base64,QUFB",
+    "clockoutphoto": "data:image/jpeg;base64,QUFB"
+   }
+  ],
+  "hours": [
+   {
+    "date": "2027-03-07",
+    "department_code": "FAB_SEW",
+    "category": "",
+    "hours": 4,
+    "notes": "Auto from punch — set category"
+   }
+  ],
+  "docks": [],
+  "journal": [
+   {
+    "action": "clock_in",
+    "source": "scan",
+    "actor_user_id": "worker:sunday",
+    "actor_user_name": "Worker sunday (E-sunday), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-07.clockIn": null,
+     "2027-03-07.status": null
+    },
+    "after_json": {
+     "2027-03-07.clockIn": "08:00",
+     "2027-03-07.status": "PRESENT"
+    }
+   },
+   {
+    "action": "clock_out",
+    "source": "scan",
+    "actor_user_id": "worker:sunday",
+    "actor_user_name": "Worker sunday (E-sunday), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-07.clockOut": null,
+     "2027-03-07.workingMinutes": 0,
+     "2027-03-07.clockoutlat": null,
+     "2027-03-07.clockoutlng": null,
+     "2027-03-07.clockoutphoto": null,
+     "2027-03-07 hours FAB_SEW.hours": null
+    },
+    "after_json": {
+     "2027-03-07.clockOut": "13:00",
+     "2027-03-07.workingMinutes": 300,
+     "2027-03-07.clockoutlat": 1.5,
+     "2027-03-07.clockoutlng": 103.5,
+     "2027-03-07.clockoutphoto": "[photo]",
+     "2027-03-07 hours FAB_SEW.hours": 4
+    }
+   }
+  ]
+ },
+ "approvedMonth": {
+  "replies": [
+   [
+    200,
+    {
+     "employeeId": "approvedMonth",
+     "employeeName": "Worker approvedMonth",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-02-10",
+     "clockIn": "08:00",
+     "clockOut": null,
+     "status": "PRESENT",
+     "workingMinutes": 0,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": null,
+     "clockoutlng": null,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": false
+    }
+   ],
+   [
+    200,
+    {
+     "employeeId": "approvedMonth",
+     "employeeName": "Worker approvedMonth",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-02-10",
+     "clockIn": "08:00",
+     "clockOut": "15:00",
+     "status": "PRESENT",
+     "workingMinutes": 420,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": 1.5,
+     "clockoutlng": 103.5,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": true
+    }
+   ]
+  ],
+  "attendance": [
+   {
+    "employee_id": "approvedMonth",
+    "employee_name": "Worker approvedMonth",
+    "department_code": "FAB_SEW",
+    "department_name": "Sew",
+    "date": "2027-02-10",
+    "clock_in": "08:00",
+    "clock_out": "15:00",
+    "status": "PRESENT",
+    "working_minutes": 420,
+    "production_time_minutes": null,
+    "efficiency_pct": null,
+    "overtime_minutes": 0,
+    "dept_breakdown": "[]",
+    "notes": "",
+    "org_id": "hookka",
+    "clockinlat": 1.5,
+    "clockinlng": 103.5,
+    "clockoutlat": 1.5,
+    "clockoutlng": 103.5,
+    "clockinphoto": "data:image/jpeg;base64,QUFB",
+    "clockoutphoto": "data:image/jpeg;base64,QUFB"
+   }
+  ],
+  "hours": [
+   {
+    "date": "2027-02-10",
+    "department_code": "FAB_SEW",
+    "category": "",
+    "hours": 6,
+    "notes": "Auto from punch — set category"
+   }
+  ],
+  "docks": [],
+  "journal": [
+   {
+    "action": "clock_in",
+    "source": "scan",
+    "actor_user_id": "worker:approvedMonth",
+    "actor_user_name": "Worker approvedMonth (E-approvedMonth), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-02-10.clockIn": null,
+     "2027-02-10.status": null
+    },
+    "after_json": {
+     "2027-02-10.clockIn": "08:00",
+     "2027-02-10.status": "PRESENT"
+    }
+   },
+   {
+    "action": "clock_out",
+    "source": "scan",
+    "actor_user_id": "worker:approvedMonth",
+    "actor_user_name": "Worker approvedMonth (E-approvedMonth), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-02-10.clockOut": null,
+     "2027-02-10.workingMinutes": 0,
+     "2027-02-10.clockoutlat": null,
+     "2027-02-10.clockoutlng": null,
+     "2027-02-10.clockoutphoto": null,
+     "2027-02-10 hours FAB_SEW.hours": null
+    },
+    "after_json": {
+     "2027-02-10.clockOut": "15:00",
+     "2027-02-10.workingMinutes": 420,
+     "2027-02-10.clockoutlat": 1.5,
+     "2027-02-10.clockoutlng": 103.5,
+     "2027-02-10.clockoutphoto": "[photo]",
+     "2027-02-10 hours FAB_SEW.hours": 6
+    }
+   }
+  ]
+ },
+ "manualDock": {
+  "replies": [
+   [
+    200,
+    {
+     "employeeId": "manualDock",
+     "employeeName": "Worker manualDock",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-02",
+     "clockIn": "08:00",
+     "clockOut": null,
+     "status": "PRESENT",
+     "workingMinutes": 0,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": null,
+     "clockoutlng": null,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": false
+    }
+   ],
+   [
+    200,
+    {
+     "employeeId": "manualDock",
+     "employeeName": "Worker manualDock",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-02",
+     "clockIn": "08:00",
+     "clockOut": "15:00",
+     "status": "PRESENT",
+     "workingMinutes": 420,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": 1.5,
+     "clockoutlng": 103.5,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": true
+    }
+   ]
+  ],
+  "attendance": [
+   {
+    "employee_id": "manualDock",
+    "employee_name": "Worker manualDock",
+    "department_code": "FAB_SEW",
+    "department_name": "Sew",
+    "date": "2027-03-02",
+    "clock_in": "08:00",
+    "clock_out": "15:00",
+    "status": "PRESENT",
+    "working_minutes": 420,
+    "production_time_minutes": null,
+    "efficiency_pct": null,
+    "overtime_minutes": 0,
+    "dept_breakdown": "[]",
+    "notes": "",
+    "org_id": "hookka",
+    "clockinlat": 1.5,
+    "clockinlng": 103.5,
+    "clockoutlat": 1.5,
+    "clockoutlng": 103.5,
+    "clockinphoto": "data:image/jpeg;base64,QUFB",
+    "clockoutphoto": "data:image/jpeg;base64,QUFB"
+   }
+  ],
+  "hours": [
+   {
+    "date": "2027-03-02",
+    "department_code": "FAB_SEW",
+    "category": "",
+    "hours": 6,
+    "notes": "Auto from punch — set category"
+   }
+  ],
+  "docks": [
+   {
+    "date": "2027-03-02",
+    "hours": 2,
+    "note": "by hand",
+    "source": "MANUAL"
+   }
+  ],
+  "journal": [
+   {
+    "action": "clock_in",
+    "source": "scan",
+    "actor_user_id": "worker:manualDock",
+    "actor_user_name": "Worker manualDock (E-manualDock), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-02.clockIn": null,
+     "2027-03-02.status": null
+    },
+    "after_json": {
+     "2027-03-02.clockIn": "08:00",
+     "2027-03-02.status": "PRESENT"
+    }
+   },
+   {
+    "action": "clock_out",
+    "source": "scan",
+    "actor_user_id": "worker:manualDock",
+    "actor_user_name": "Worker manualDock (E-manualDock), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-02.clockOut": null,
+     "2027-03-02.workingMinutes": 0,
+     "2027-03-02.clockoutlat": null,
+     "2027-03-02.clockoutlng": null,
+     "2027-03-02.clockoutphoto": null,
+     "2027-03-02 hours FAB_SEW.hours": null
+    },
+    "after_json": {
+     "2027-03-02.clockOut": "15:00",
+     "2027-03-02.workingMinutes": 420,
+     "2027-03-02.clockoutlat": 1.5,
+     "2027-03-02.clockoutlng": 103.5,
+     "2027-03-02.clockoutphoto": "[photo]",
+     "2027-03-02 hours FAB_SEW.hours": 6
+    }
+   }
+  ]
+ },
+ "officeHours": {
+  "replies": [
+   [
+    200,
+    {
+     "employeeId": "officeHours",
+     "employeeName": "Worker officeHours",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-02",
+     "clockIn": "08:00",
+     "clockOut": null,
+     "status": "PRESENT",
+     "workingMinutes": 0,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": null,
+     "clockoutlng": null,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": false
+    }
+   ],
+   [
+    200,
+    {
+     "employeeId": "officeHours",
+     "employeeName": "Worker officeHours",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-02",
+     "clockIn": "08:00",
+     "clockOut": "18:00",
+     "status": "PRESENT",
+     "workingMinutes": 600,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 60,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": 1.5,
+     "clockoutlng": 103.5,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": true
+    }
+   ]
+  ],
+  "attendance": [
+   {
+    "employee_id": "officeHours",
+    "employee_name": "Worker officeHours",
+    "department_code": "FAB_SEW",
+    "department_name": "Sew",
+    "date": "2027-03-02",
+    "clock_in": "08:00",
+    "clock_out": "18:00",
+    "status": "PRESENT",
+    "working_minutes": 600,
+    "production_time_minutes": null,
+    "efficiency_pct": null,
+    "overtime_minutes": 60,
+    "dept_breakdown": "[]",
+    "notes": "",
+    "org_id": "hookka",
+    "clockinlat": 1.5,
+    "clockinlng": 103.5,
+    "clockoutlat": 1.5,
+    "clockoutlng": 103.5,
+    "clockinphoto": "data:image/jpeg;base64,QUFB",
+    "clockoutphoto": "data:image/jpeg;base64,QUFB"
+   }
+  ],
+  "hours": [
+   {
+    "date": "2027-03-02",
+    "department_code": "FAB_SEW",
+    "category": "",
+    "hours": 6,
+    "notes": "typed by the office"
+   }
+  ],
+  "docks": [],
+  "journal": [
+   {
+    "action": "clock_in",
+    "source": "scan",
+    "actor_user_id": "worker:officeHours",
+    "actor_user_name": "Worker officeHours (E-officeHours), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-02.clockIn": null,
+     "2027-03-02.status": null
+    },
+    "after_json": {
+     "2027-03-02.clockIn": "08:00",
+     "2027-03-02.status": "PRESENT"
+    }
+   },
+   {
+    "action": "clock_out",
+    "source": "scan",
+    "actor_user_id": "worker:officeHours",
+    "actor_user_name": "Worker officeHours (E-officeHours), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-02.clockOut": null,
+     "2027-03-02.workingMinutes": 0,
+     "2027-03-02.overtimeMinutes": 0,
+     "2027-03-02.clockoutlat": null,
+     "2027-03-02.clockoutlng": null,
+     "2027-03-02.clockoutphoto": null
+    },
+    "after_json": {
+     "2027-03-02.clockOut": "18:00",
+     "2027-03-02.workingMinutes": 600,
+     "2027-03-02.overtimeMinutes": 60,
+     "2027-03-02.clockoutlat": 1.5,
+     "2027-03-02.clockoutlng": 103.5,
+     "2027-03-02.clockoutphoto": "[photo]"
+    }
+   }
+  ]
+ },
+ "otherWorkApproved": {
+  "replies": [
+   [
+    200,
+    {
+     "employeeId": "otherWorkApproved",
+     "employeeName": "Worker otherWorkApproved",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-02",
+     "clockIn": "08:00",
+     "clockOut": null,
+     "status": "PRESENT",
+     "workingMinutes": 0,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": null,
+     "clockoutlng": null,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": false
+    }
+   ],
+   [
+    200,
+    {
+     "employeeId": "otherWorkApproved",
+     "employeeName": "Worker otherWorkApproved",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-02",
+     "clockIn": "08:00",
+     "clockOut": "18:00",
+     "status": "PRESENT",
+     "workingMinutes": 600,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 60,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": 1.5,
+     "clockoutlng": 103.5,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": true
+    }
+   ]
+  ],
+  "attendance": [
+   {
+    "employee_id": "otherWorkApproved",
+    "employee_name": "Worker otherWorkApproved",
+    "department_code": "FAB_SEW",
+    "department_name": "Sew",
+    "date": "2027-03-02",
+    "clock_in": "08:00",
+    "clock_out": "18:00",
+    "status": "PRESENT",
+    "working_minutes": 600,
+    "production_time_minutes": null,
+    "efficiency_pct": null,
+    "overtime_minutes": 60,
+    "dept_breakdown": "[]",
+    "notes": "",
+    "org_id": "hookka",
+    "clockinlat": 1.5,
+    "clockinlng": 103.5,
+    "clockoutlat": 1.5,
+    "clockoutlng": 103.5,
+    "clockinphoto": "data:image/jpeg;base64,QUFB",
+    "clockoutphoto": "data:image/jpeg;base64,QUFB"
+   }
+  ],
+  "hours": [
+   {
+    "date": "2027-03-02",
+    "department_code": "FAB_SEW",
+    "category": "",
+    "hours": 1.5,
+    "notes": "Non-production (approved): cleaning"
+   },
+   {
+    "date": "2027-03-02",
+    "department_code": "FAB_SEW",
+    "category": "",
+    "hours": 7.5,
+    "notes": "Auto from punch — set category"
+   }
+  ],
+  "docks": [],
+  "journal": [
+   {
+    "action": "clock_in",
+    "source": "scan",
+    "actor_user_id": "worker:otherWorkApproved",
+    "actor_user_name": "Worker otherWorkApproved (E-otherWorkApproved), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-02.clockIn": null,
+     "2027-03-02.status": null
+    },
+    "after_json": {
+     "2027-03-02.clockIn": "08:00",
+     "2027-03-02.status": "PRESENT"
+    }
+   },
+   {
+    "action": "clock_out",
+    "source": "scan",
+    "actor_user_id": "worker:otherWorkApproved",
+    "actor_user_name": "Worker otherWorkApproved (E-otherWorkApproved), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-02.clockOut": null,
+     "2027-03-02.workingMinutes": 0,
+     "2027-03-02.overtimeMinutes": 0,
+     "2027-03-02.clockoutlat": null,
+     "2027-03-02.clockoutlng": null,
+     "2027-03-02.clockoutphoto": null,
+     "2027-03-02 hours FAB_SEW.hours": null
+    },
+    "after_json": {
+     "2027-03-02.clockOut": "18:00",
+     "2027-03-02.workingMinutes": 600,
+     "2027-03-02.overtimeMinutes": 60,
+     "2027-03-02.clockoutlat": 1.5,
+     "2027-03-02.clockoutlng": 103.5,
+     "2027-03-02.clockoutphoto": "[photo]",
+     "2027-03-02 hours FAB_SEW.hours": 7.5
+    }
+   }
+  ]
+ },
+ "shortShift": {
+  "replies": [
+   [
+    200,
+    {
+     "employeeId": "shortShift",
+     "employeeName": "Worker shortShift",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-02",
+     "clockIn": "08:00",
+     "clockOut": null,
+     "status": "PRESENT",
+     "workingMinutes": 0,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": null,
+     "clockoutlng": null,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": false
+    }
+   ],
+   [
+    200,
+    {
+     "employeeId": "shortShift",
+     "employeeName": "Worker shortShift",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-02",
+     "clockIn": "08:00",
+     "clockOut": "16:30",
+     "status": "PRESENT",
+     "workingMinutes": 510,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 60,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": 1.5,
+     "clockoutlng": 103.5,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": true
+    }
+   ]
+  ],
+  "attendance": [
+   {
+    "employee_id": "shortShift",
+    "employee_name": "Worker shortShift",
+    "department_code": "FAB_SEW",
+    "department_name": "Sew",
+    "date": "2027-03-02",
+    "clock_in": "08:00",
+    "clock_out": "16:30",
+    "status": "PRESENT",
+    "working_minutes": 510,
+    "production_time_minutes": null,
+    "efficiency_pct": null,
+    "overtime_minutes": 60,
+    "dept_breakdown": "[]",
+    "notes": "",
+    "org_id": "hookka",
+    "clockinlat": 1.5,
+    "clockinlng": 103.5,
+    "clockoutlat": 1.5,
+    "clockoutlng": 103.5,
+    "clockinphoto": "data:image/jpeg;base64,QUFB",
+    "clockoutphoto": "data:image/jpeg;base64,QUFB"
+   }
+  ],
+  "hours": [
+   {
+    "date": "2027-03-02",
+    "department_code": "FAB_SEW",
+    "category": "",
+    "hours": 7.5,
+    "notes": "Auto from punch — set category"
+   }
+  ],
+  "docks": [],
+  "journal": [
+   {
+    "action": "clock_in",
+    "source": "scan",
+    "actor_user_id": "worker:shortShift",
+    "actor_user_name": "Worker shortShift (E-shortShift), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-02.clockIn": null,
+     "2027-03-02.status": null
+    },
+    "after_json": {
+     "2027-03-02.clockIn": "08:00",
+     "2027-03-02.status": "PRESENT"
+    }
+   },
+   {
+    "action": "clock_out",
+    "source": "scan",
+    "actor_user_id": "worker:shortShift",
+    "actor_user_name": "Worker shortShift (E-shortShift), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-02.clockOut": null,
+     "2027-03-02.workingMinutes": 0,
+     "2027-03-02.overtimeMinutes": 0,
+     "2027-03-02.clockoutlat": null,
+     "2027-03-02.clockoutlng": null,
+     "2027-03-02.clockoutphoto": null,
+     "2027-03-02 hours FAB_SEW.hours": null
+    },
+    "after_json": {
+     "2027-03-02.clockOut": "16:30",
+     "2027-03-02.workingMinutes": 510,
+     "2027-03-02.overtimeMinutes": 60,
+     "2027-03-02.clockoutlat": 1.5,
+     "2027-03-02.clockoutlng": 103.5,
+     "2027-03-02.clockoutphoto": "[photo]",
+     "2027-03-02 hours FAB_SEW.hours": 7.5
+    }
+   }
+  ]
+ },
+ "outTwice": {
+  "replies": [
+   [
+    200,
+    {
+     "employeeId": "outTwice",
+     "employeeName": "Worker outTwice",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-02",
+     "clockIn": "08:00",
+     "clockOut": null,
+     "status": "PRESENT",
+     "workingMinutes": 0,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": null,
+     "clockoutlng": null,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": false
+    }
+   ],
+   [
+    200,
+    {
+     "employeeId": "outTwice",
+     "employeeName": "Worker outTwice",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-02",
+     "clockIn": "08:00",
+     "clockOut": "15:00",
+     "status": "PRESENT",
+     "workingMinutes": 420,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": 1.5,
+     "clockoutlng": 103.5,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": true
+    }
+   ],
+   [
+    200,
+    {
+     "employeeId": "outTwice",
+     "employeeName": "Worker outTwice",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-02",
+     "clockIn": "08:00",
+     "clockOut": "18:00",
+     "status": "PRESENT",
+     "workingMinutes": 600,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 60,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": 1.5,
+     "clockoutlng": 103.5,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": true
+    }
+   ]
+  ],
+  "attendance": [
+   {
+    "employee_id": "outTwice",
+    "employee_name": "Worker outTwice",
+    "department_code": "FAB_SEW",
+    "department_name": "Sew",
+    "date": "2027-03-02",
+    "clock_in": "08:00",
+    "clock_out": "18:00",
+    "status": "PRESENT",
+    "working_minutes": 600,
+    "production_time_minutes": null,
+    "efficiency_pct": null,
+    "overtime_minutes": 60,
+    "dept_breakdown": "[]",
+    "notes": "",
+    "org_id": "hookka",
+    "clockinlat": 1.5,
+    "clockinlng": 103.5,
+    "clockoutlat": 1.5,
+    "clockoutlng": 103.5,
+    "clockinphoto": "data:image/jpeg;base64,QUFB",
+    "clockoutphoto": "data:image/jpeg;base64,QUFB"
+   }
+  ],
+  "hours": [
+   {
+    "date": "2027-03-02",
+    "department_code": "FAB_SEW",
+    "category": "",
+    "hours": 6,
+    "notes": "Auto from punch — set category"
+   }
+  ],
+  "docks": [],
+  "journal": [
+   {
+    "action": "clock_in",
+    "source": "scan",
+    "actor_user_id": "worker:outTwice",
+    "actor_user_name": "Worker outTwice (E-outTwice), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-02.clockIn": null,
+     "2027-03-02.status": null
+    },
+    "after_json": {
+     "2027-03-02.clockIn": "08:00",
+     "2027-03-02.status": "PRESENT"
+    }
+   },
+   {
+    "action": "clock_out",
+    "source": "scan",
+    "actor_user_id": "worker:outTwice",
+    "actor_user_name": "Worker outTwice (E-outTwice), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-02.clockOut": null,
+     "2027-03-02.workingMinutes": 0,
+     "2027-03-02.clockoutlat": null,
+     "2027-03-02.clockoutlng": null,
+     "2027-03-02.clockoutphoto": null,
+     "2027-03-02 hours FAB_SEW.hours": null,
+     "2027-03-02 hours deducted.hours": null,
+     "2027-03-02 hours deducted.note": null
+    },
+    "after_json": {
+     "2027-03-02.clockOut": "15:00",
+     "2027-03-02.workingMinutes": 420,
+     "2027-03-02.clockoutlat": 1.5,
+     "2027-03-02.clockoutlng": 103.5,
+     "2027-03-02.clockoutphoto": "[photo]",
+     "2027-03-02 hours FAB_SEW.hours": 6,
+     "2027-03-02 hours deducted.hours": 3,
+     "2027-03-02 hours deducted.note": "Auto: short 3h (from punch)"
+    }
+   },
+   {
+    "action": "clock_out",
+    "source": "scan",
+    "actor_user_id": "worker:outTwice",
+    "actor_user_name": "Worker outTwice (E-outTwice), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-02.clockOut": "15:00",
+     "2027-03-02.workingMinutes": 420,
+     "2027-03-02.overtimeMinutes": 0,
+     "2027-03-02 hours deducted": "present"
+    },
+    "after_json": {
+     "2027-03-02.clockOut": "18:00",
+     "2027-03-02.workingMinutes": 600,
+     "2027-03-02.overtimeMinutes": 60,
+     "2027-03-02 hours deducted": "removed"
+    }
+   }
+  ]
+ },
+ "inTwice": {
+  "replies": [
+   [
+    200,
+    {
+     "employeeId": "inTwice",
+     "employeeName": "Worker inTwice",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-02",
+     "clockIn": "08:00",
+     "clockOut": null,
+     "status": "PRESENT",
+     "workingMinutes": 0,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": null,
+     "clockoutlng": null,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": false
+    }
+   ],
+   [
+    200,
+    {
+     "employeeId": "inTwice",
+     "employeeName": "Worker inTwice",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-02",
+     "clockIn": "08:00",
+     "clockOut": null,
+     "status": "PRESENT",
+     "workingMinutes": 0,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": null,
+     "clockoutlng": null,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": false
+    }
+   ],
+   [
+    200,
+    {
+     "employeeId": "inTwice",
+     "employeeName": "Worker inTwice",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-02",
+     "clockIn": "08:00",
+     "clockOut": "18:00",
+     "status": "PRESENT",
+     "workingMinutes": 600,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 60,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": 1.5,
+     "clockoutlng": 103.5,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": true
+    }
+   ]
+  ],
+  "attendance": [
+   {
+    "employee_id": "inTwice",
+    "employee_name": "Worker inTwice",
+    "department_code": "FAB_SEW",
+    "department_name": "Sew",
+    "date": "2027-03-02",
+    "clock_in": "08:00",
+    "clock_out": "18:00",
+    "status": "PRESENT",
+    "working_minutes": 600,
+    "production_time_minutes": null,
+    "efficiency_pct": null,
+    "overtime_minutes": 60,
+    "dept_breakdown": "[]",
+    "notes": "",
+    "org_id": "hookka",
+    "clockinlat": 1.5,
+    "clockinlng": 103.5,
+    "clockoutlat": 1.5,
+    "clockoutlng": 103.5,
+    "clockinphoto": "data:image/jpeg;base64,QUFB",
+    "clockoutphoto": "data:image/jpeg;base64,QUFB"
+   }
+  ],
+  "hours": [
+   {
+    "date": "2027-03-02",
+    "department_code": "FAB_SEW",
+    "category": "",
+    "hours": 9,
+    "notes": "Auto from punch — set category"
+   }
+  ],
+  "docks": [],
+  "journal": [
+   {
+    "action": "clock_in",
+    "source": "scan",
+    "actor_user_id": "worker:inTwice",
+    "actor_user_name": "Worker inTwice (E-inTwice), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-02.clockIn": null,
+     "2027-03-02.status": null
+    },
+    "after_json": {
+     "2027-03-02.clockIn": "08:00",
+     "2027-03-02.status": "PRESENT"
+    }
+   },
+   {
+    "action": "clock_out",
+    "source": "scan",
+    "actor_user_id": "worker:inTwice",
+    "actor_user_name": "Worker inTwice (E-inTwice), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-02.clockOut": null,
+     "2027-03-02.workingMinutes": 0,
+     "2027-03-02.overtimeMinutes": 0,
+     "2027-03-02.clockoutlat": null,
+     "2027-03-02.clockoutlng": null,
+     "2027-03-02.clockoutphoto": null,
+     "2027-03-02 hours FAB_SEW.hours": null
+    },
+    "after_json": {
+     "2027-03-02.clockOut": "18:00",
+     "2027-03-02.workingMinutes": 600,
+     "2027-03-02.overtimeMinutes": 60,
+     "2027-03-02.clockoutlat": 1.5,
+     "2027-03-02.clockoutlng": 103.5,
+     "2027-03-02.clockoutphoto": "[photo]",
+     "2027-03-02 hours FAB_SEW.hours": 9
+    }
+   }
+  ]
+ },
+ "noDepartment": {
+  "replies": [
+   [
+    200,
+    {
+     "employeeId": "noDepartment",
+     "employeeName": "Worker noDepartment",
+     "departmentCode": "",
+     "departmentName": "",
+     "date": "2027-03-02",
+     "clockIn": "08:00",
+     "clockOut": null,
+     "status": "PRESENT",
+     "workingMinutes": 0,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": null,
+     "clockoutlng": null,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": false
+    }
+   ],
+   [
+    200,
+    {
+     "employeeId": "noDepartment",
+     "employeeName": "Worker noDepartment",
+     "departmentCode": "",
+     "departmentName": "",
+     "date": "2027-03-02",
+     "clockIn": "08:00",
+     "clockOut": "17:00",
+     "status": "PRESENT",
+     "workingMinutes": 540,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": 1.5,
+     "clockoutlng": 103.5,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": true
+    }
+   ]
+  ],
+  "attendance": [
+   {
+    "employee_id": "noDepartment",
+    "employee_name": "Worker noDepartment",
+    "department_code": "",
+    "department_name": "",
+    "date": "2027-03-02",
+    "clock_in": "08:00",
+    "clock_out": "17:00",
+    "status": "PRESENT",
+    "working_minutes": 540,
+    "production_time_minutes": null,
+    "efficiency_pct": null,
+    "overtime_minutes": 0,
+    "dept_breakdown": "[]",
+    "notes": "",
+    "org_id": "hookka",
+    "clockinlat": 1.5,
+    "clockinlng": 103.5,
+    "clockoutlat": 1.5,
+    "clockoutlng": 103.5,
+    "clockinphoto": "data:image/jpeg;base64,QUFB",
+    "clockoutphoto": "data:image/jpeg;base64,QUFB"
+   }
+  ],
+  "hours": [],
+  "docks": [],
+  "journal": [
+   {
+    "action": "clock_in",
+    "source": "scan",
+    "actor_user_id": "worker:noDepartment",
+    "actor_user_name": "Worker noDepartment (E-noDepartment), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-02.clockIn": null,
+     "2027-03-02.status": null
+    },
+    "after_json": {
+     "2027-03-02.clockIn": "08:00",
+     "2027-03-02.status": "PRESENT"
+    }
+   },
+   {
+    "action": "clock_out",
+    "source": "scan",
+    "actor_user_id": "worker:noDepartment",
+    "actor_user_name": "Worker noDepartment (E-noDepartment), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-02.clockOut": null,
+     "2027-03-02.workingMinutes": 0,
+     "2027-03-02.clockoutlat": null,
+     "2027-03-02.clockoutlng": null,
+     "2027-03-02.clockoutphoto": null
+    },
+    "after_json": {
+     "2027-03-02.clockOut": "17:00",
+     "2027-03-02.workingMinutes": 540,
+     "2027-03-02.clockoutlat": 1.5,
+     "2027-03-02.clockoutlng": 103.5,
+     "2027-03-02.clockoutphoto": "[photo]"
+    }
+   }
+  ]
+ },
+ "neverIn": {
+  "replies": [
+   [
+    400,
+    {
+     "success": false,
+     "error": "No clock-in record for today"
+    }
+   ]
+  ],
+  "attendance": [],
+  "hours": [],
+  "docks": [],
+  "journal": []
+ },
+ "officeRow": {
+  "replies": [
+   [
+    200,
+    {
+     "employeeId": "officeRow",
+     "employeeName": "Worker officeRow",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-02",
+     "clockIn": null,
+     "clockOut": "18:00",
+     "status": "PRESENT",
+     "workingMinutes": 0,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": null,
+     "clockinlng": null,
+     "clockoutlat": 1.5,
+     "clockoutlng": 103.5,
+     "hasclockinphoto": false,
+     "hasclockoutphoto": true
+    }
+   ]
+  ],
+  "attendance": [
+   {
+    "employee_id": "officeRow",
+    "employee_name": "Worker officeRow",
+    "department_code": "FAB_SEW",
+    "department_name": "Sew",
+    "date": "2027-03-02",
+    "clock_in": null,
+    "clock_out": "18:00",
+    "status": "PRESENT",
+    "working_minutes": 0,
+    "production_time_minutes": null,
+    "efficiency_pct": null,
+    "overtime_minutes": 0,
+    "dept_breakdown": "[]",
+    "notes": "",
+    "org_id": "hookka",
+    "clockinlat": null,
+    "clockinlng": null,
+    "clockoutlat": 1.5,
+    "clockoutlng": 103.5,
+    "clockinphoto": null,
+    "clockoutphoto": "data:image/jpeg;base64,QUFB"
+   }
+  ],
+  "hours": [],
+  "docks": [],
+  "journal": [
+   {
+    "action": "clock_out",
+    "source": "scan",
+    "actor_user_id": "worker:officeRow",
+    "actor_user_name": "Worker officeRow (E-officeRow), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-02.clockOut": null,
+     "2027-03-02.clockoutlat": null,
+     "2027-03-02.clockoutlng": null,
+     "2027-03-02.clockoutphoto": null
+    },
+    "after_json": {
+     "2027-03-02.clockOut": "18:00",
+     "2027-03-02.clockoutlat": 1.5,
+     "2027-03-02.clockoutlng": 103.5,
+     "2027-03-02.clockoutphoto": "[photo]"
+    }
+   }
+  ]
+ },
+ "officeRowThenIn": {
+  "replies": [
+   [
+    200,
+    {
+     "employeeId": "officeRowThenIn",
+     "employeeName": "Worker officeRowThenIn",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-02",
+     "clockIn": "08:10",
+     "clockOut": null,
+     "status": "PRESENT",
+     "workingMinutes": 0,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 0,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": null,
+     "clockoutlng": null,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": false
+    }
+   ],
+   [
+    200,
+    {
+     "employeeId": "officeRowThenIn",
+     "employeeName": "Worker officeRowThenIn",
+     "departmentCode": "FAB_SEW",
+     "departmentName": "Sew",
+     "date": "2027-03-02",
+     "clockIn": "08:10",
+     "clockOut": "17:30",
+     "status": "PRESENT",
+     "workingMinutes": 560,
+     "productionTimeMinutes": null,
+     "efficiencyPct": null,
+     "overtimeMinutes": 15,
+     "deptBreakdown": "[]",
+     "notes": "",
+     "clockinlat": 1.5,
+     "clockinlng": 103.5,
+     "clockoutlat": 1.5,
+     "clockoutlng": 103.5,
+     "hasclockinphoto": true,
+     "hasclockoutphoto": true
+    }
+   ]
+  ],
+  "attendance": [
+   {
+    "employee_id": "officeRowThenIn",
+    "employee_name": "Worker officeRowThenIn",
+    "department_code": "FAB_SEW",
+    "department_name": "Sew",
+    "date": "2027-03-02",
+    "clock_in": "08:10",
+    "clock_out": "17:30",
+    "status": "PRESENT",
+    "working_minutes": 560,
+    "production_time_minutes": null,
+    "efficiency_pct": null,
+    "overtime_minutes": 15,
+    "dept_breakdown": "[]",
+    "notes": "",
+    "org_id": "hookka",
+    "clockinlat": 1.5,
+    "clockinlng": 103.5,
+    "clockoutlat": 1.5,
+    "clockoutlng": 103.5,
+    "clockinphoto": "data:image/jpeg;base64,QUFB",
+    "clockoutphoto": "data:image/jpeg;base64,QUFB"
+   }
+  ],
+  "hours": [
+   {
+    "date": "2027-03-02",
+    "department_code": "FAB_SEW",
+    "category": "",
+    "hours": 8.5,
+    "notes": "Auto from punch — set category"
+   }
+  ],
+  "docks": [
+   {
+    "date": "2027-03-02",
+    "hours": 0.5,
+    "note": "Auto: short 0.5h (from punch)",
+    "source": "AUTO"
+   }
+  ],
+  "journal": [
+   {
+    "action": "clock_in",
+    "source": "scan",
+    "actor_user_id": "worker:officeRowThenIn",
+    "actor_user_name": "Worker officeRowThenIn (E-officeRowThenIn), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-02.clockIn": null,
+     "2027-03-02.clockinlat": null,
+     "2027-03-02.clockinlng": null,
+     "2027-03-02.clockinphoto": null
+    },
+    "after_json": {
+     "2027-03-02.clockIn": "08:10",
+     "2027-03-02.clockinlat": 1.5,
+     "2027-03-02.clockinlng": 103.5,
+     "2027-03-02.clockinphoto": "[photo]"
+    }
+   },
+   {
+    "action": "clock_out",
+    "source": "scan",
+    "actor_user_id": "worker:officeRowThenIn",
+    "actor_user_name": "Worker officeRowThenIn (E-officeRowThenIn), worker app",
+    "actor_role": "WORKER",
+    "before_json": {
+     "2027-03-02.clockOut": null,
+     "2027-03-02.workingMinutes": 0,
+     "2027-03-02.overtimeMinutes": 0,
+     "2027-03-02.clockoutlat": null,
+     "2027-03-02.clockoutlng": null,
+     "2027-03-02.clockoutphoto": null,
+     "2027-03-02 hours FAB_SEW.hours": null,
+     "2027-03-02 hours deducted.hours": null,
+     "2027-03-02 hours deducted.note": null
+    },
+    "after_json": {
+     "2027-03-02.clockOut": "17:30",
+     "2027-03-02.workingMinutes": 560,
+     "2027-03-02.overtimeMinutes": 15,
+     "2027-03-02.clockoutlat": 1.5,
+     "2027-03-02.clockoutlng": 103.5,
+     "2027-03-02.clockoutphoto": "[photo]",
+     "2027-03-02 hours FAB_SEW.hours": 8.5,
+     "2027-03-02 hours deducted.hours": 0.5,
+     "2027-03-02 hours deducted.note": "Auto: short 0.5h (from punch)"
+    }
+   }
+  ]
+ }
+}

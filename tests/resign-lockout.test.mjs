@@ -44,7 +44,7 @@ test("the token resolver joins the worker and applies the rule (locks every work
   const fn = AUTH.slice(AUTH.indexOf("export async function resolveWorkerToken"));
   assert.match(fn, /JOIN workers w ON w\.id = t\.workerId/);
   assert.match(fn, /w\.resignedAt AS "resignedAt"/);
-  assert.match(fn, /canUseWorkerApp\(row, todayYmdMY\(\)\) \? row\.workerId : null/);
+  assert.match(fn, /canUseWorkerApp\(row, todayYmdMY\(\)\) \? row : null/);
 });
 
 test("login and getWorker use the same rule, not status === ACTIVE", () => {

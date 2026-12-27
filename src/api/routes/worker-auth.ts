@@ -437,6 +437,18 @@ export async function resolveWorkerToken(
   db: D1Database,
   token: string | undefined,
 ): Promise<string | null> {
+  return (await resolveWorkerSession(db, token))?.workerId ?? null;
+}
+
+/**
+ * The same check for a route that needs more about the worker: `more` is read in
+ * the one question. `cols` start with a comma; `w` is the workers row.
+ */
+export async function resolveWorkerSession<T extends object>(
+  db: D1Database,
+  token: string | undefined,
+  more: { cols: string; joins: string; args: unknown[] } = { cols: "", joins: "", args: [] },
+): Promise<(T & { workerId: string }) | null> {
   if (!token) return null;
   // The token is only good while the worker may use the app: a leaver keeps
   // it up to and including their last working day, then every worker-token
@@ -447,12 +459,12 @@ export async function resolveWorkerToken(
     .prepare(
       // t.*: expires_at is read without naming it, so the query still answers
       // before the first sign-in after a release has added the column.
-      `SELECT t.*, t.workerId AS "workerId", w.status AS "status", w.resignedAt AS "resignedAt", t.token AS "stored", t.issuedAt AS "issuedAt"
-         FROM worker_tokens t JOIN workers w ON w.id = t.workerId
+      `SELECT t.*, t.workerId AS "workerId", w.status AS "status", w.resignedAt AS "resignedAt", t.token AS "stored", t.issuedAt AS "issuedAt"${more.cols}
+         FROM worker_tokens t JOIN workers w ON w.id = t.workerId${more.joins}
         WHERE t.token IN (?, ?)`,
     )
-    .bind(...(await sessionLookupKeys(token)))
-    .first<{ workerId: string; status: string | null; resignedAt: string | null; stored?: string; issuedAt?: number | string | null; expiresAt?: number | string | null; expires_at?: number | string | null }>();
+    .bind(...more.args, ...(await sessionLookupKeys(token)))
+    .first<T & { workerId: string; status: string | null; resignedAt: string | null; stored?: string; issuedAt?: number | string | null; expiresAt?: number | string | null; expires_at?: number | string | null }>();
   if (!row) return null;
   const now = Date.now();
   const end = Number(row.expiresAt ?? row.expires_at) || 0;
@@ -467,7 +479,7 @@ export async function resolveWorkerToken(
     }
   }
   if (row.stored === token) await hashStoredToken(db, "worker_tokens", token);
-  return canUseWorkerApp(row, todayYmdMY()) ? row.workerId : null;
+  return canUseWorkerApp(row, todayYmdMY()) ? row : null;
 }
 
 export default app;
