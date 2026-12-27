@@ -2,6 +2,7 @@ import { DEAD_STOCK_LOCKED, isDeadStockOrder } from "../lib/dead-stock-marks";
 import { freshReads } from "../lib/db-reads";
 import { STEP_FROM_STOCK, stockFilledAmong } from "../lib/spare-wip-store";
 import { resolveSearchLimit, SEARCH_ROW_MAX, splitSearchPage } from "./production-orders/po-search";
+import { historyLimit, parseHistoryCursor, type HistoryPage } from "./production-orders/po-history";
 // ---------------------------------------------------------------------------
 // D1-backed production-orders route.
 //
@@ -1123,14 +1124,32 @@ app.get("/", async (c) => {
     return c.json({ success: true, data, total: data.length });
   }
 
-  // History list ("Load all history" drops excludeCompleted): every order ever made
+  const fetchBatches =
+    c.req.query("cards") === "overview" && !deptFilter && minimal ? fetchOverviewPOBatches : fetchPOBatches;
+
+  // "Show older": the finished orders the open list leaves out, newest first, a page
+  // at a time. Rows follow the caller's customer scope, so no shared cache holds them.
+  if (c.req.query("history") === "1") {
+    const cursor = parseHistoryCursor(c.req.query("before"));
+    if (cursor === undefined) {
+      return c.json({ success: false, error: "Could not find where the older orders continue. Reload the page." }, 400);
+    }
+    const history: HistoryPage = { cursor, limit: historyLimit(c.req.query("limit")), nextCursor: null };
+    const data: object[] = [];
+    for await (const batch of fetchBatches(
+      c.var.DB, orgId, statuses, true, includeArchive, minimal,
+      deptFilter, dueFrom, dueTo, catFilter, false, null, poCustomerScope,
+      null, undefined, history,
+    )) data.push(...batch);
+    return c.json({ success: true, data, total: data.length, nextCursor: history.nextCursor });
+  }
+
+  // History list (no excludeCompleted; pages opened before "Show older"): every order ever made
   // with its cards. As one string it failed on prod (`Invalid string length`,
   // 7,851 orders / 105k cards, 2026-12-24), so it is streamed in batches and
   // skips the snapshot + KV caches, which both need the whole body. The list without
   // fields=minimal (80 MB) goes this way too: it ran the Worker out of memory.
   if (!paginate && includeJobCards && !jobCardsLite && !(minimal && excludeCompleted)) {
-    const fetchBatches =
-      c.req.query("cards") === "overview" && !deptFilter && minimal ? fetchOverviewPOBatches : fetchPOBatches;
     const chunks = poListJson(
       fetchBatches(
         c.var.DB, orgId, statuses, includeJobCards, includeArchive, minimal,

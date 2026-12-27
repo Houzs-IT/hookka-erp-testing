@@ -1,4 +1,4 @@
-// The page work after "Load all history" on the /production Overview (2026-12-25).
+// The page work with the finished orders on the /production Overview (2026-12-25).
 // Overview shows orders, not department rows, so it must not pay for the department sheet:
 // no copy of the list to the row worker, no QR stickers. The page needs a real browser to
 // render, so the worker effect is cut out of index.tsx and RUN here with fakes.
@@ -51,30 +51,34 @@ test("Overview builds no QR stickers; a department tab still builds one per shee
   assert.deepEqual(run("FAB_SEW"), [["SO-1-01", "FAB_SEW"]]);
 });
 
-function ordersUrl(state) {
+function ordersUrls(state) {
   const src = page.slice(page.indexOf("  const serverSearch = fltSearch"), page.indexOf("  const ordersUrl: string | null"));
-  const js = ts.transpileModule(`function f() {\n${src}\nreturn baseUrl;\n}`, { compilerOptions: { target: "ESNext" } }).outputText;
-  const s = { mode: "overview", deptCode: undefined, activeTab: "ALL", loadHistory: false, fltSearch: "", dueQueryFrag: "", serverCatFrag: "", ...state };
+  const js = ts.transpileModule(`function f() {\n${src}\nreturn [baseUrl, olderQuery];\n}`, { compilerOptions: { target: "ESNext" } }).outputText;
+  const s = { mode: "overview", deptCode: undefined, activeTab: "ALL", showOlder: false, fltSearch: "", dueQueryFrag: "", serverCatFrag: "", ...state };
   return new Function("useState", ...Object.keys(s), `${js}\nreturn f();`)((v) => [v, () => {}], ...Object.values(s));
 }
+const OPEN = "/api/production-orders?fields=minimal&excludeCompleted=true";
 
-test("only the Overview's whole-history request asks for the short cards", () => {
-  assert.equal(ordersUrl({ loadHistory: true }), "/api/production-orders?fields=minimal&cards=overview");
-  assert.equal(
-    ordersUrl({ loadHistory: true, dueQueryFrag: "&dueFrom=2026-12-01", serverCatFrag: "&category=SOFA" }),
-    "/api/production-orders?fields=minimal&dueFrom=2026-12-01&category=SOFA&cards=overview",
-  );
+test("Show older leaves the open list's address alone, so it is still polled and still small", () => {
+  assert.equal(ordersUrls({})[0], OPEN);
+  assert.equal(ordersUrls({ showOlder: true })[0], OPEN);
+  assert.equal(ordersUrls({ showOlder: true, fltSearch: "SO-26" })[0], "/api/production-orders?fields=minimal&q=SO-26");
+  assert.equal(ordersUrls({ mode: "dept", deptCode: "FAB_CUT", activeTab: "FAB_CUT", showOlder: true })[0], "/api/production-orders?fields=minimal&dept=FAB_CUT&excludeCompleted=true");
 });
 
-test("every other request keeps the URL it had, and a department screen never gets short cards", () => {
-  assert.equal(ordersUrl({}), "/api/production-orders?fields=minimal&excludeCompleted=true");
-  assert.equal(ordersUrl({ loadHistory: true, fltSearch: "SO-26" }), "/api/production-orders?fields=minimal&q=SO-26");
-  assert.equal(ordersUrl({ mode: "dept", deptCode: "FAB_CUT", activeTab: "FAB_CUT", loadHistory: true }), "/api/production-orders?fields=minimal&dept=FAB_CUT");
+test("the older orders follow the sheet's department, dates and category; only the Overview takes short cards", () => {
+  const older = (state) => ordersUrls({ showOlder: true, ...state })[1];
+  assert.equal(ordersUrls({})[1], null);
+  assert.equal(
+    older({ dueQueryFrag: "&dueFrom=2026-12-01", serverCatFrag: "&cat=SOFA" }),
+    "/api/production-orders?fields=minimal&dueFrom=2026-12-01&cat=SOFA&cards=overview",
+  );
   // The frame before the layout effect moves the tab: still a department request.
-  assert.equal(ordersUrl({ mode: "dept", deptCode: "FAB_CUT", loadHistory: true }), "/api/production-orders?fields=minimal&dept=FAB_CUT");
-  // "full" has tabs that share one list, so a tab opened from its Overview would draw the list already on screen.
-  for (const activeTab of ["ALL", "FAB_CUT"])
-    assert.equal(ordersUrl({ mode: "full", activeTab, loadHistory: true }), "/api/production-orders?fields=minimal");
+  for (const activeTab of ["ALL", "FAB_CUT"]) {
+    assert.equal(older({ mode: "dept", deptCode: "FAB_CUT", activeTab }), "/api/production-orders?fields=minimal&dept=FAB_CUT");
+    // "full" has tabs that share one list, so a tab opened from its Overview would draw the list already on screen.
+    assert.equal(older({ mode: "full", activeTab }), "/api/production-orders?fields=minimal");
+  }
 });
 
 test("finding a sofa set's shared Fab Cut card does not re-read the whole list for every order", () => {

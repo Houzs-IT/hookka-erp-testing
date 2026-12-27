@@ -6,6 +6,7 @@
 // ---------------------------------------------------------------------------
 import { combineSofaGroupSpecials, sofaGroupKey } from "../../../lib/sofa-group-specials";
 import { buildPoSearchClause, SEARCH_ROW_CAP } from "./po-search";
+import { FINISHED_ON, historyWhere, readHistoryIds, type HistoryPage } from "./po-history";
 import type { Context } from "hono";
 import { canAdvanceToReadyToShip, READY_TO_SHIP_FROM_SQL } from "../../lib/ready-to-ship-guard";
 import { cardsBeforePackingDone, isPillow } from "../../../lib/delivery-pipeline";
@@ -1659,6 +1660,8 @@ async function preparePoList(
   // Top-bar search (HK-0225): match the nine searchable fields in SQL. Null = no search.
   searchTerm: string | null = null,
   searchLimit: number = SEARCH_ROW_CAP,
+  // "Show older": one page of the finished orders excludeCompleted leaves out.
+  history: HistoryPage | null = null,
 ) {
   // Load the (category, deptCode) → days map once per request. Drives the
   // derived `expectedDueDate` field on each JC — the FE compares it
@@ -1787,7 +1790,9 @@ async function preparePoList(
   const completedCutoffIso = completedCutoffDate.toISOString().slice(0, 10);
   const excludeCompletedWhere = excludeCompleted
     ? ` AND (status NOT IN ('COMPLETED','TRANSFERRED','CANCELLED') OR (completedDate IS NOT NULL AND completedDate >= '${completedCutoffIso}'))`
-    : '';
+    : history
+      ? historyWhere(completedCutoffIso)
+      : '';
   // Phase 4: when a dept tab fetches, drop POs that have NO JC for the
   // requested dept (sibling chain still preserved via companySOId /
   // companyCOId — mirrors the existing jcWhereDept subquery so the SOFA
@@ -1848,7 +1853,14 @@ async function preparePoList(
   // proves a cut).
   const searchLimitSql = search ? ` LIMIT ${searchLimit + 1}` : "";
   const poSql = `SELECT * FROM ${poSource} WHERE ${poWhereSql} ORDER BY created_at DESC, id DESC${searchLimitSql}`;
-  const poStmt = db.prepare(poSql).bind(...poWhereBinds);
+  let poStmt = db.prepare(poSql).bind(...poWhereBinds);
+  if (history) {
+    const ids = await readHistoryIds(db, poSource, poWhereSql, poWhereBinds, history);
+    if (ids.length === 0) ids.push(""); // no order has this id
+    poStmt = db
+      .prepare(`SELECT * FROM ${poSource} WHERE orgId = ? AND id IN (${ids.map(() => "?").join(",")}) ORDER BY ${FINISHED_ON} DESC, id DESC`)
+      .bind(orgId, ...ids);
+  }
 
   // Dept-narrowing: when caller passes ?dept=FOAM (etc.), return JCs
   // whose wipKey appears in any wipKey that contains a matching-dept JC,
