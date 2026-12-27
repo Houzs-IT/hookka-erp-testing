@@ -61,6 +61,26 @@ test("the last card completes the order, and its goods are in stock on the Floor
   assert.equal((await completePartialScans(db, "hookka", true)).count, 0);
 });
 
+test("a run that was cut off: its open order is finished, and what there is no time for waits", async () => {
+  const db = openWithFloor();
+  const cutOff = await halfScanned(db, "PACKING", { id: "o1" });
+  db.raw.prepare("UPDATE job_cards SET status = 'COMPLETED', completed_date = '2026-12-20' WHERE production_order_id = ?").run(cutOff.po);
+  const next = await halfScanned(db, "UPHOLSTERY", { id: "o2" });
+  const dry = await completePartialScans(db, "hookka", false);
+  assert.deepEqual([dry.count, dry.unsettledCount, dry.remaining, dry.finishedOrders], [1, 1, 0, []]);
+  assert.notEqual(orderOf(db, cutOff.po).status, "COMPLETED");
+
+  let asked = 0;
+  const first = await completePartialScans(db, "hookka", true, () => asked++ === 0);
+  assert.deepEqual([first.finishedOrders, first.completed, first.goodsPosted, first.remaining], [[cutOff.po], [], 1, 1]);
+  assert.equal(goods(db, cutOff.po).lots, 1);
+  assert.notEqual(cardOf(db, next.card.id).status, "COMPLETED");
+
+  const second = await completePartialScans(db, "hookka", true);
+  assert.deepEqual([second.finishedOrders, second.completed, second.remaining, second.unsettledCount], [[next.po], [next.card.id], 0, 0]);
+  assert.equal(goods(db, cutOff.po).lots, 1, "not posted twice");
+});
+
 test("goods that already left are not put in stock again, and the invoiced order stays invoiced", async () => {
   const db = openWithFloor();
   const { po } = await halfScanned(db, "UPHOLSTERY");
