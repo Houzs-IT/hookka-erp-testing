@@ -424,8 +424,22 @@ app.get("/api/pg-ping", async (c) => {
     const t0 = Date.now();
     const rows = (await sql`SELECT NOW() AS now, (SELECT count(*)::int FROM pg_tables WHERE schemaname = 'public') AS table_count`) as unknown as { now: unknown; tableCount: number }[];
     const ms = Date.now() - t0;
+    // Test site only: how long one question takes when many follow each other, and where this ran.
+    const each: number[] = [];
+    let ranIn = "";
+    if (isPreviewHostname(c.req.url) && c.req.query("n")) {
+      for (let i = 0; i < Math.min(40, Number(c.req.query("n")) || 0); i++) {
+        const a = Date.now();
+        await sql`SELECT ${i}::int AS i`;
+        each.push(Date.now() - a);
+      }
+      const trace = await fetch("https://www.cloudflare.com/cdn-cgi/trace").then((r) => r.text());
+      ranIn = /colo=(\w+)/.exec(trace)?.[1] ?? "";
+    }
     return c.json({
       ok: true,
+      each,
+      ranIn,
       elapsedMs: ms,
       via: c.env.HYPERDRIVE ? "hyperdrive" : "direct",
       ...rows[0],
