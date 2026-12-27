@@ -3374,6 +3374,7 @@
    "permissions": [],
    "bodyKeys": [
     "email",
+    "nativeApp",
     "password",
     "rememberMe"
    ],
@@ -3537,6 +3538,7 @@
    "permissions": [],
    "bodyKeys": [
     "code",
+    "nativeApp",
     "pendingToken",
     "rememberMe",
     "userId"
@@ -6969,6 +6971,7 @@
     "poId",
     "purchaseOrgCode",
     "qcStatus",
+    "receiveAnyway",
     "receiveDate",
     "receivedBy",
     "shipped_date",
@@ -7036,8 +7039,10 @@
     "notes",
     "purchaseOrgCode",
     "qcStatus",
+    "receiveAnyway",
     "receivedBy",
     "status",
+    "supplierDoNo",
     "supplier_do_no"
    ],
    "readsBody": true,
@@ -17868,7 +17873,8 @@
     "empNo",
     "firstTimePin",
     "phoneLast4",
-    "pin"
+    "pin",
+    "rememberMe"
    ],
    "readsBody": true,
    "bodyPassedOn": false,
