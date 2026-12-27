@@ -254,11 +254,14 @@ export function isTransientDbError(e: unknown): boolean {
     'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE', '57P01', '57P03', '08006', '08003',
     // The postgres driver's own names; its message is "write CONNECTION_CLOSED <host>".
     'CONNECTION_CLOSED', 'CONNECTION_DESTROYED', 'CONNECTION_ENDED',
+    // Hyperdrive's own failures: "Failed to acquire a connection from the pool", "Timed out while waiting
+    // for an open slot in the pool" (developers.cloudflare.com/hyperdrive/observability/troubleshooting).
+    '58000',
   ].includes(code)) {
     return true
   }
   const msg = e instanceof Error ? e.message : String(e)
-  return /connection terminated|socket hang up|connection closed|server closed the connection|terminating connection|the database system is (starting up|shutting down)|fetch failed|network connection lost/i.test(
+  return /connection terminated|socket hang up|connection closed|server closed the connection|terminating connection|the database system is (starting up|shutting down)|open slot in the pool|(acquire a|check out) connection from the pool|server connection attempt failed|fetch failed|network connection lost/i.test(
     msg,
   )
 }

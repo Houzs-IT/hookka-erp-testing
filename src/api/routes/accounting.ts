@@ -189,6 +189,8 @@ import { grantsApprove, pvRemindLink, pvRemindNotificationId, remindTooSoonMessa
 import { getUserOverride } from "../lib/user-permissions";
 import { todayYmdMY, monthYmdMY, mytWallClock } from "../../lib/utils";
 import { CN_PER_INVOICE_SQL, ensureCnAllocations, foldCnRowsByNote } from "../lib/cn-allocations";
+import { isNoAnswer } from "../lib/supabase-compat";
+import { stopIfRefused, whole } from "../lib/refused-reads";
 
 const app = new Hono<Env>();
 
@@ -7923,7 +7925,10 @@ async function labourDeptAggFor(
         eisEmployeeSen: 0,
       }));
       return { byDept: tdByDept, map: tdMap };
-    } catch { /* unreadable → the whole-month figures below, as before */ }
+    } catch (e) {
+      if (isNoAnswer(e)) throw e; // a whole month's pay against part of a month's sales is a wrong profit
+      /* unreadable → the whole-month figures below, as before */
+    }
   }
   let byDept: LabourDeptAgg[] = [];
   let map: LabourMap | null = null;
@@ -7931,11 +7936,14 @@ async function labourDeptAggFor(
     const agg = await aggregateLabour(db, ym, orgId);
     byDept = agg.byDept;
     map = agg.map;
-  } catch { /* payslips table absent → dry-run below */ }
+  } catch (e) {
+    if (isNoAnswer(e)) throw e;
+    /* payslips table absent → dry-run below */
+  }
   if (!byDept.length) {
     try {
       if (!map) map = await getLabourMap(db);
-      const proj = await projectedLabourByDept(db, ym);
+      const proj = await whole(db, () => projectedLabourByDept(db, ym));
       byDept = proj.map((d) => ({
         departmentCode: d.departmentCode,
         account: (map as LabourMap).byDept[d.departmentCode] ?? (map as LabourMap).fallback,
@@ -7952,7 +7960,10 @@ async function labourDeptAggFor(
         socsoEmployeeSen: 0,
         eisEmployeeSen: 0,
       }));
-    } catch { byDept = []; }
+    } catch (e) {
+      if (isNoAnswer(e)) throw e;
+      byDept = [];
+    }
   }
   return { byDept, map };
 }
@@ -11939,7 +11950,10 @@ async function computeCashflowStatement(
         try {
           const { byDept } = await aggregateLabour(c.var.DB, ym, orgId);
           mix = byDept.filter((d) => d.costSen > 0).map((d) => ({ line: d.departmentCode, weight: d.costSen }));
-        } catch { mix = []; }
+        } catch (e) {
+          if (isNoAnswer(e)) throw e;
+          mix = [];
+        }
         mixCache.set(ym, mix);
       }
       return mix;
@@ -15982,7 +15996,8 @@ async function getLabourMap(db: Env["Variables"]["DB"]): Promise<LabourMap> {
         eisAccrual: parsed.eisAccrual || DEFAULT_LABOUR_MAP.eisAccrual,
       };
     }
-  } catch {
+  } catch (e) {
+    if (isNoAnswer(e)) throw e; // the default accounts would carry the labour instead of the chosen ones
     /* table/row absent — use defaults */
   }
   return DEFAULT_LABOUR_MAP;
@@ -15996,7 +16011,7 @@ async function getCashflowMap(
       .prepare("SELECT value FROM kv_config WHERE key = 'cashflow_account_map'")
       .first<{ value: string | null }>();
     if (row?.value) return JSON.parse(row.value) as CfMap;
-  } catch { /* absent → empty: engine falls back to defaults */ }
+  } catch (e) { if (isNoAnswer(e)) throw e; /* absent → empty: engine falls back to defaults */ }
   return {};
 }
 
@@ -16008,7 +16023,7 @@ async function getCashflowStockGroupMap(
       .prepare("SELECT value FROM kv_config WHERE key = 'cashflow_stockgroup_map'")
       .first<{ value: string | null }>();
     if (row?.value) return JSON.parse(row.value) as Record<string, string>;
-  } catch { /* absent → empty */ }
+  } catch (e) { if (isNoAnswer(e)) throw e; /* absent → empty */ }
   return {};
 }
 
@@ -17435,7 +17450,7 @@ app.get("/dashboard", async (c) => {
   const runYmDash = runningMonthYm();
   let toDateRun: Awaited<ReturnType<typeof loadLabourToDate>> = null;
   if (allMonths.includes(runYmDash)) {
-    try { toDateRun = await loadLabourToDate(db, orgIdDash, runYmDash); } catch { /* keep the payslips */ }
+    try { toDateRun = await loadLabourToDate(db, orgIdDash, runYmDash); } catch (e) { if (isNoAnswer(e)) throw e; /* else keep the payslips */ }
   }
   let salByMonth = new Map<string, { dept: string; costSen: number }[]>();
   try {
@@ -18263,6 +18278,7 @@ app.get("/forecast/dept-actuals", async (c) => {
     for (const k of Object.keys(m)) if (!m[k]) delete m[k];
     if (Object.keys(m).length) months[ym] = m;
   }
+  stopIfRefused(db); // payslips, hours or the department list unread: other figures per department
   return c.json({ success: true, data: { months } });
 });
 
