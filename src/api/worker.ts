@@ -25,10 +25,11 @@
 //                   BEFORE this line bypass auth by virtue of order.
 //   5. Route handlers — imported from routes/* (Supabase-backed).
 // ---------------------------------------------------------------------------
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { customerScopeMiddleware, customerScopeWriteGuard } from "./lib/customer-scope";
 import { currentTrial } from "./lib/mcp-trial";
 import { isTransientDbError } from "./lib/supabase-compat";
+import { refusedReads } from "./lib/refused-reads";
 import { runNightlyGlPostings } from "./lib/nightly-gl-post";
 import { cors } from "hono/cors";
 
@@ -362,6 +363,10 @@ app.use("*", async (c, next) => {
   }
 });
 
+/** The database was briefly away or too busy: "try again", which the screens do by themselves. */
+const databaseAway = (c: { json: Context<Env>["json"] }, ref?: string): Response =>
+  c.json({ success: false, error: "The database is briefly unavailable. Please try again.", transient: true, ref }, 503, { "Retry-After": "2" });
+
 // DB injection — wraps the Hyperdrive-pooled Supabase client in a D1-compatible
 // adapter and exposes it as `c.var.DB`.  Routes use this instead of raw D1.
 // Which database: see lib/db-url.ts.
@@ -406,6 +411,12 @@ app.use("/api/*", async (c, next) => {
     await aiUsageScope.run({ db: c.var.DB, waitUntil }, next);
   } finally {
     await refWrites.flush();
+  }
+  // A route that catches its own errors answers 500 also when the database was only
+  // too busy to answer. The screens ask a 503 again by themselves, a 500 never.
+  // Reads only: nobody may repeat a save because of this.
+  if (c.res.status === 500 && ["GET", "HEAD"].includes(c.req.method) && refusedReads(base).some(isTransientDbError)) {
+    c.res = databaseAway(c);
   }
 });
 
@@ -2137,16 +2148,7 @@ app.onError((err, c) => {
   // operator, to any uptime monitor, and in the error budget. 503 + Retry-After
   // says "try again", which is the truth.
   if (isTransientDbError(err)) {
-    return c.json(
-      {
-        success: false,
-        error: "The database is briefly unavailable. Please try again.",
-        transient: true,
-        ref,
-      },
-      503,
-      { "Retry-After": "2" },
-    );
+    return databaseAway(c, ref);
   }
 
   // Response SHAPE preserved so the frontend's existing FetchJsonError handling

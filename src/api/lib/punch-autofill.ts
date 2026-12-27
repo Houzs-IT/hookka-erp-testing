@@ -166,13 +166,9 @@ export async function autofillWorkingHoursFromPunch(
 
   // Day hours — IDENTICAL to the office grid's punch auto-fill: the
   // effective-dated rules engine (lunch, late ceiling, OT floors, same-day
-  // OT offset). The grid saves regular+OT as one Hours figure.
-  let versions: Awaited<ReturnType<typeof loadPayRuleVersions>> = [];
-  try {
-    versions = await loadPayRuleVersions(db);
-  } catch {
-    versions = [];
-  }
+  // OT offset). The grid saves regular+OT as one Hours figure. When the database does
+  // not answer this throws: the hours are stored, and must not come from other rules.
+  const versions = await loadPayRuleVersions(db);
   const rules = toAttendanceRules(resolvePayRulesAsOf(versions, args.date));
   // The window the dept/category SPLIT is carved from. A forgotten punch may
   // have no usable window (inverted times); fall back to the standard shift so
