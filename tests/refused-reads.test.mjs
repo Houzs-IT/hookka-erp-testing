@@ -8,12 +8,14 @@ import { Hono } from "hono";
 import { hasSqlite } from "./_spare-wip-db.mjs";
 import { all } from "./_work-order-db.mjs";
 import { openPackDb } from "./_worker-pack-db.mjs";
-import { freshReads, joinedReads } from "../src/api/lib/db-reads.ts";
+import { freshReads, joinedReads, memoReads } from "../src/api/lib/db-reads.ts";
 import { loadPayRuleVersions } from "../src/api/lib/pay-rules-store.ts";
 import { refusedReads, stopIfRefused } from "../src/api/lib/refused-reads.ts";
 import { withSnapshot } from "../src/api/lib/snapshot.ts";
-import { SupabaseAdapter } from "../src/api/lib/supabase-compat.ts";
-import payslips from "../src/api/routes/payslips.ts";
+import { loadLabourToDate } from "../src/api/lib/labour-to-date.ts";
+import { isNoAnswer, SupabaseAdapter } from "../src/api/lib/supabase-compat.ts";
+import attendance from "../src/api/routes/attendance.ts";
+import payslips, { refreshDraftPayslips } from "../src/api/routes/payslips.ts";
 import worker from "../src/api/routes/worker.ts";
 
 const busy = () => Object.assign(new Error("max clients reached in session mode"), { code: "EMAXCONNSESSION" });
@@ -60,6 +62,24 @@ test("a question asked again and answered is not a refused one", async () => {
   }
 });
 
+test("Hyperdrive's own failures are no answer either; a wrong statement is one", () => {
+  const e = (code, message) => Object.assign(new Error(message), { code });
+  assert.ok(isNoAnswer(e("58000", "Internal error.")));
+  assert.ok(isNoAnswer(e("XX000", "Failed to acquire a connection from the pool.")));
+  assert.ok(isNoAnswer(new Error("Timed out while waiting for an open slot in the pool")));
+  assert.ok(isNoAnswer(new Error("unable to check out connection from the pool due to timeout")));
+  assert.ok(!isNoAnswer(e("42703", 'column "pool" does not exist')));
+});
+
+test("a shared read that was refused is asked again by the next page", async () => {
+  let no = true;
+  const db = memoReads(adapter(() => (no ? busy() : null)));
+  const ask = () => db.prepare("SELECT 1 FROM t").all();
+  await assert.rejects(ask());
+  no = false;
+  assert.equal((await ask()).results.length, 1);
+});
+
 test("no pay rules table means the built-in rules; no answer does not", async () => {
   const rules = (e) => loadPayRuleVersions(adapter((sql) => (/SELECT \* FROM pay_rule_versions/i.test(sql) ? e() : null), []));
   assert.deepEqual(await rules(noTable), []);
@@ -84,19 +104,40 @@ test("a stored copy is not made from an answer with a hole in it", async () => {
 
 /** The test database, refusing what matches `state.no` the way the adapter does. */
 function refusing(db) {
-  const state = { no: null };
+  const state = { no: null, inside: false };
   const refused = [];
   const lost = async () => {
     const e = busy();
     refused.push(e);
     throw e;
   };
-  const LOST = { all: lost, first: lost, run: lost };
+  const LOST = { all: lost, first: lost };
   LOST.bind = () => LOST;
+  LOST.run = async () => { throw busy(); }; // a write is not a read: the caller hears of it anyway
   const handle = new Proxy(db, { get: (o, k) => {
     if (k === "refused") return refused;
+    if (k === "transaction") return async (work) => {
+      o.raw.exec("BEGIN");
+      state.inside = true;
+      try {
+        const out = await work(handle);
+        o.raw.exec("COMMIT");
+        return out;
+      } catch (e) {
+        o.raw.exec("ROLLBACK");
+        throw e;
+      } finally {
+        state.inside = false;
+      }
+    };
     if (k === "prepare") return (sql) => (state.no?.test(sql) ? LOST : o.prepare(sql));
-    if (k === "batch") return (list) => (list.includes(LOST) ? lost() : o.batch(list));
+    if (k === "batch") return async (list) => {
+      if (list.includes(LOST)) return lost();
+      if (!state.inside) return o.batch(list);
+      const out = []; // SQLite knows no transaction in a transaction
+      for (const one of list) out.push(await one.all());
+      return out;
+    };
     return typeof o[k] === "function" ? o[k].bind(o) : o[k];
   } });
   return { state, handle, forget: () => refused.splice(0) };
@@ -115,11 +156,13 @@ function site(db) {
   });
   app.route("/api/worker", worker);
   app.route("/api/payslips", payslips);
+  app.route("/api/attendance", attendance);
+  app.post("/refresh", async (c) => c.json(await refreshDraftPayslips(c)));
   app.onError((e, c) => c.json({ error: e.message }, e.code === "EMAXCONNSESSION" ? 503 : 500));
   return {
     on: on.state,
-    async ask(method, path, body) {
-      const r = await app.request(path, { method, headers: { "x-worker-token": "t1", "content-type": "application/json" }, body: body && JSON.stringify(body) }, {});
+    async ask(method, path, body, ctx) {
+      const r = await app.request(path, { method, headers: { "x-worker-token": "t1", "content-type": "application/json" }, body: body && JSON.stringify(body) }, {}, ctx);
       return { status: r.status, body: await r.json() };
     },
   };
@@ -171,4 +214,67 @@ t("payroll is not saved without the parts the database refused, and the drafts s
     assert.deepEqual(slips(), before, `${no}: nothing deleted, nothing changed`);
   }
   assert.equal((await make()).status, 201);
+});
+
+t("a refusal in one month does not stop the next one", async (db, { on, ask }) => {
+  const outcomes = async () => (await ask("POST", "/refresh")).body.map((m) => m.outcome);
+  assert.deepEqual(await outcomes(), ["refreshed", "refreshed"]);
+  let asked = 0;
+  on.no = { test: (sql) => /SELECT[\s\S]*employee_advances/i.test(sql) && asked++ === 0 };
+  assert.deepEqual(await outcomes(), ["failed", "refreshed"]);
+});
+
+t("a payslip does not leave out its late days", async (db, { on, ask }) => {
+  await ask("POST", "/api/payslips", { period: "2027-02" });
+  const [{ id }] = all(db, "SELECT id FROM payslips WHERE employee_id = 'w1'");
+  assert.equal((await ask("GET", `/api/payslips/${id}`)).status, 200);
+  on.no = /payroll_hour_deductions/i;
+  assert.equal((await ask("GET", `/api/payslips/${id}`)).status, 503);
+});
+
+t("My Pay from an old copy still needs its KPI pay", async (db, { on, ask }) => {
+  const later = [];
+  const ctx = { waitUntil: (p) => later.push(p), passThroughOnException() {} };
+  const open = () => ask("GET", "/api/worker/payslips", undefined, ctx);
+  await open();
+  await Promise.allSettled(later.splice(0));
+  const outdate = () => mock.timers.setTime(Date.now() + 20 * 60_000);
+  outdate();
+  assert.equal((await open()).status, 200);
+  assert.equal(all(db, "SELECT 1 FROM worker_payslips_snapshot").length, 1);
+  await Promise.allSettled(later.splice(0));
+  outdate();
+  on.no = /kpi_assignments/i;
+  assert.equal((await open()).status, 503);
+  await Promise.allSettled(later);
+});
+
+t("the office corrects a punch: the times, the hours and the dock, or nothing", async (db, { on, ask }) => {
+  db.raw.exec("INSERT INTO attendance_records (id, employee_id, employee_name, department_code, date, clock_in, clock_out, org_id) VALUES ('at1', 'w1', 'Ali', 'WEBBING', '2027-03-04', '08:00', '18:00', 'hookka')");
+  const put = (clockOut) => ask("PUT", "/api/attendance/at1/times", { clockIn: "08:00", clockOut });
+  const see = () => [
+    all(db, "SELECT clock_in, clock_out FROM attendance_records WHERE id = 'at1'"),
+    all(db, "SELECT hours FROM working_hour_entries WHERE attendance_id = 'at1'"),
+    all(db, "SELECT hours FROM payroll_hour_deductions WHERE worker_id = 'w1'"),
+  ];
+  const first = await put("16:00");
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  const before = see();
+  assert.ok(before[1].length > 0 && before[2].length > 0, JSON.stringify(before));
+  for (const no of [/SELECT \* FROM pay_rule_versions/i, /SELECT[\s\S]*dept_scan_events/i, /SELECT workingHoursPerDay/i]) {
+    on.no = no;
+    const got = await put("15:00");
+    on.no = null;
+    assert.equal(got.status, 503, `${no}: ${JSON.stringify(got.body)}`);
+    assert.deepEqual(see(), before, `${no}: nothing changed`);
+  }
+  assert.equal((await put("15:00")).status, 200);
+  assert.notDeepEqual(see(), before);
+});
+
+t("labour to date is not a figure without its docks", async (db) => {
+  const raw = refusing(db);
+  await loadLabourToDate(raw.handle, "hookka", "2027-03");
+  raw.state.no = /payroll_hour_deductions/i;
+  await assert.rejects(loadLabourToDate(raw.handle, "hookka", "2027-03"), /max clients/);
 });

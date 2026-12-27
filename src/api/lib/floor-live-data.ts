@@ -12,6 +12,7 @@ import { isTestWorker } from "../../lib/employment";
 import { buildPerfDays, dayKey } from "./workforce-perf";
 import { helperWorkerIds, loadApprovedExtraTime } from "./efficiency-allowance";
 import { ensureDeptScanEvents, liveOpenPunchRows } from "./punch-autofill";
+import { refusedReads, stopIfRefused } from "./refused-reads";
 import { buildFloorLive, piecesDoneByWorker, type FloorLiveDept, type FloorLiveWorker } from "./floor-live";
 
 const DAY = (col: string) => `SUBSTR(CAST(${col} AS TEXT), 1, 10)`;
@@ -187,7 +188,9 @@ export async function saveFloorLiveSnapshots(
         existing++;
         continue;
       }
+      const before = refusedReads(db).length;
       const day = await computeFloorLive(db, orgId, date, null);
+      stopIfRefused(db, before); // it is kept for good
       const r = await db
         .prepare(`INSERT INTO floor_live_snapshots (org_id, date, data, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (org_id, date) DO NOTHING`)
         .bind(orgId, date, JSON.stringify(day), new Date().toISOString())

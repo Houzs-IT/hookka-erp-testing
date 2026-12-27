@@ -89,7 +89,7 @@ import {
 } from "../lib/outsource-piece";
 import { mytYymm } from "../../lib/doc-number";
 import { nextMonthlyNumber } from "../lib/monthly-number";
-import { stopIfRefused } from "../lib/refused-reads";
+import { refusedReads, stopIfRefused } from "../lib/refused-reads";
 import { isNoAnswer } from "../lib/supabase-compat";
 
 // Data-entry grace before an unrecorded working day is treated as a confirmed
@@ -1137,6 +1137,8 @@ export async function generatePayslipsForPeriod(c: Context<Env>, body: GenerateB
   await ensurePayrollTaxColumns(c.var.DB);
   // The INSERT below binds payslips.kpi_allowance_sen (worker KPIs, 2026-12-01).
   await ensureKpiAllowanceColumn(c.var.DB);
+  // One request may make several months: a refusal in one must not stop the next.
+  const refusedBefore = refusedReads(c.var.DB).length;
   try {
     const { period, regenerate } = body;
     const onlyWorkerIds = Array.isArray(body.onlyWorkerIds)
@@ -1366,7 +1368,7 @@ export async function generatePayslipsForPeriod(c: Context<Env>, body: GenerateB
     // Before the first write. A table that does not exist yet still counts as "none"; a
     // read the database refused must not: the month would be paid without its advances,
     // penalties, docks or KPI pay.
-    stopIfRefused(c.var.DB);
+    stopIfRefused(c.var.DB, refusedBefore);
     const firstId = draftDeletions.length > 0 && !only ? nextId.replace(/\d+$/, "001") : nextId;
     const idPrefix = firstId.replace(/\d+$/, "");
     const firstSequence = Number(firstId.slice(idPrefix.length));
@@ -1631,8 +1633,8 @@ export async function generatePayslipsForPeriod(c: Context<Env>, body: GenerateB
     // []` that disguised a broken endpoint as "no data" earlier the same day.
     // Answered, not thrown: the onboarding hook notes the period and goes on to the next.
     if (isNoAnswer(e)) {
-      console.warn("[payslips.generate] the database refused a read, nothing saved:", e);
-      return c.json({ success: false, error: "The database is briefly unavailable. Nothing was saved, please try again." }, 503);
+      console.warn("[payslips.generate] the database did not answer:", e);
+      return c.json({ success: false, error: "The database is briefly unavailable. Please check the list and try again." }, 503);
     }
     const ref = crypto.randomUUID().slice(0, 8);
     const msg = e instanceof Error ? e.message : String(e);
@@ -1895,6 +1897,8 @@ app.get("/:id", async (c) => {
   } catch (e) {
     console.warn("[payslips/:id] advance detail skipped:", e);
   }
+  // A slip without its late days reads as a mistake in the pay.
+  stopIfRefused(c.var.DB);
 
   return c.json({
     success: true,

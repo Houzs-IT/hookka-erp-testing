@@ -180,6 +180,8 @@ export function memoReads<T extends object>(db: T): T {
     if (!p) {
       p = ask();
       seen.set(key, p);
+      // A failed read is asked again: the next page must meet the refusal itself, not a kept one.
+      p.catch(() => seen.delete(key));
     }
     return p;
   };

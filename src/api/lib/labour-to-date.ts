@@ -9,6 +9,7 @@ import { effectiveSalarySenForMonth } from "../../lib/labor-engine";
 import { computeLabourToDate, isOutsourceWorker, runningMonthYm, type LabourMonth, type LabourToDate, type TdEntry, type TdPayslip, type TdWorker } from "../../lib/labour-to-date";
 import { loadPayRuleVersions } from "./pay-rules-store";
 import { projectedPayslipsForMonth } from "./labour-projection";
+import { refusedReads, stopIfRefused } from "./refused-reads";
 import { requestMemo, timed } from "./step-timing";
 
 export { runningMonthYm } from "../../lib/labour-to-date";
@@ -146,11 +147,20 @@ async function loadLabourToDateUntimed(
   const payRuleVersions = await loadPayRuleVersions(db);
   return computeLabourToDate({ ym, entries, workers, payslips, deductions, holidays, payRuleVersions, factoryDeptCodes, productionDeptCodes, outsourceWorkerIds, finished });
 }
+
+/** Without its docks or its salary history it is another figure: then none at all. */
+async function whole<T>(db: object, work: () => Promise<T>): Promise<T> {
+  const before = refusedReads(db).length;
+  const out = await work();
+  stopIfRefused(db, before);
+  return out;
+}
+
 // Once per month per read request (2026-10-19, 「优化加载速度」): the P&L
 // statement's period and year-to-date windows both reach the running month and
 // asked for it at the same time — two identical loads.
 export const loadLabourToDate = (db: Env["Variables"]["DB"], orgId: string, ym: string): Promise<LabourToDate | null> =>
-  requestMemo(`labour-to-date:${orgId}:${ym}`, () => timed("labour-to-date", () => loadLabourToDateUntimed(db, orgId, ym)));
+  requestMemo(`labour-to-date:${orgId}:${ym}`, () => timed("labour-to-date", () => whole(db, () => loadLabourToDateUntimed(db, orgId, ym))));
 
 /**
  * The one labour figure for a month (owner 2026-11-06: 「全部 costing 都是
@@ -159,7 +169,7 @@ export const loadLabourToDate = (db: Env["Variables"]["DB"], orgId: string, ym: 
  */
 export async function loadLabourMonth(db: Env["Variables"]["DB"], orgId: string, ym: string): Promise<LabourMonth | null> {
   const finished = ym < runningMonthYm();
-  const td = await loadLabourToDateUntimed(db, orgId, ym, finished);
+  const td = await whole(db, () => loadLabourToDateUntimed(db, orgId, ym, finished));
   if (!td) return null;
   return {
     ym,
