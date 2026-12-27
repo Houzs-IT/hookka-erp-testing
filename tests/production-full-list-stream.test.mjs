@@ -1,4 +1,5 @@
-// "Load all history" on /production asks for the list WITHOUT excludeCompleted. On prod
+// "Load all history" on /production asked for the list WITHOUT excludeCompleted ("Show older"
+// replaced it on 2026-12-27; pages opened before that, and other callers, still ask). On prod
 // (2026-12-24: 7,851 orders, 105,093 job cards) that 500'd with
 // `RangeError: Invalid string length`: the whole reply was built as one string.
 // The engine limit is faked here by capping what JSON.stringify may return.
@@ -207,13 +208,13 @@ test("a database that dies halfway cuts the reply off instead of ending it as va
     await assert.rejects(get(query, { fail: (_sql, nth) => nth >= 2 }), /db down/);
 });
 
-// Loading the whole history is the slowest request on the page, so "Clear all" only
-// resets filters; a separate button asks for the history.
-test("Clear all does not ask for the whole history; Load all history does", () => {
+// "Clear all" only resets filters; a separate button asks for finished orders, and only
+// its first click clears the filters.
+test("Clear all does not ask for finished orders; Show older does", () => {
   const page = readFileSync(new URL("../src/pages/production/index.tsx", import.meta.url), "utf8");
-  assert.match(page, /const fullHistory = loadHistory && !serverSearch;/);
+  assert.match(page, /const olderShown = showOlder && !serverSearch;/);
   assert.match(page, /onClick=\{clearEveryFilter\}/);
-  assert.match(page, /clearEveryFilter\(\);\s*(?:\/\/[^\n]*\s*)*startTransition\(\(\) => setLoadHistory\(true\)\);/);
-  assert.match(page, /const clearEveryFilter = \(\) => \{[^;]*?setLoadHistory\(false\);/);
-  assert.equal((page.match(/setLoadHistory\(true\)/g) ?? []).length, 1);
+  assert.match(page, /if \(olderShown\) return void showMoreOlder\(\);\s*clearEveryFilter\(\);\s*(?:\/\/[^\n]*\s*)*startTransition\(\(\) => setShowOlder\(true\)\);/);
+  assert.match(page, /const clearEveryFilter = \(\) => \{[^;]*?setShowOlder\(false\);/);
+  assert.equal((page.match(/setShowOlder\(true\)/g) ?? []).length, 1);
 });

@@ -32,14 +32,9 @@ const ROUTES = {
   "files.ts": 1,
   "raw-materials.ts": 1,
   "schedule-proposals.ts": 1,
-  "working-hour-entries.ts": 1,
-  "delivery-returns.ts": 1,
   "qc-inspections.ts": 1,
-  "stock-adjustments.ts": 1,
   "warehouse.ts": 1,
   "worker-penalties.ts": 1,
-  "service-orders.ts": 1,
-  "service-cases.ts": 1,
   "outsource-piece.ts": 1,
 };
 
@@ -49,6 +44,14 @@ test("capped list routes ask for N+1 and report the cut", () => {
     const calls = src.match(/capList\(\s*c,/g) ?? [];
     assert.equal(calls.length, n, `${f}: capList calls`);
     assert.doesNotMatch(src, /DESC LIMIT (200|500|1000)["`]/, `${f}: a silent LIMIT is left`);
+  }
+});
+
+// The lists with a way past the cap report it through cutPage (older-list.ts).
+test("lists with older pages report the cut through cutPage", () => {
+  assert.match(readFileSync("src/api/lib/older-list.ts", "utf8"), /capList\(c, all, OLDER_PAGE\)/);
+  for (const f of ["delivery-returns.ts", "stock-adjustments.ts", "service-orders.ts", "service-cases.ts"]) {
+    assert.match(readFileSync(`src/api/routes/${f}`, "utf8"), /cutPage\(c, ask, /, f);
   }
 });
 

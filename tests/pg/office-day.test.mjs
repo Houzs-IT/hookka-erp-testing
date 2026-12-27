@@ -88,6 +88,26 @@ test("the order is delivered and billed", async () => {
   for (const p of ["/api/invoices?page=1&limit=20&search=INV", "/api/invoices/stats", `/api/invoices/${one("SELECT id FROM invoices").id}`]) ok(await call("GET", p));
 });
 
+test("finished orders come a page at a time, with and without a finished day", async () => {
+  const pos = db.raw.prepare("SELECT id FROM production_orders ORDER BY id").all().map((p) => p.id);
+  assert.equal(pos.length, 2);
+  db.raw.prepare("UPDATE production_orders SET status = 'COMPLETED', completed_date = '2026-01-05' WHERE id = ?").run(pos[0]);
+  db.raw.prepare("UPDATE production_orders SET status = 'CANCELLED', completed_date = NULL WHERE id = ?").run(pos[1]);
+  for (const q of ["fields=minimal&cards=overview", "fields=minimal&dept=WEBBING", "fields=minimal&cat=ACCESSORY&dueFrom=2020-01-01&dueTo=2099-01-01", "fields=minimal&includeArchive=true"]) {
+    const page = async (more) => {
+      const r = await call("GET", `/api/production-orders?${q}&history=1&limit=1${more}`);
+      ok(r);
+      return r.body;
+    };
+    const first = await page("");
+    assert.deepEqual(first.data.map((o) => o.id), [pos[1]], `${q}: cancelled today comes before finished in January`);
+    const second = await page(`&before=${encodeURIComponent(first.nextCursor)}`);
+    // The cancelled one changed a moment ago, so it comes along again.
+    assert.deepEqual(second.data.map((o) => o.id), [pos[1], pos[0]], q);
+    assert.equal(second.nextCursor, null, q);
+  }
+});
+
 test("one stock entry and the history list", async () => {
   ok(await call("POST", "/api/stock-adjustments", { type: "RM", itemId: "rm1", direction: "IN", quantity: 3, qtyDelta: 3, unitCostSen: 150, reason: "FOUND", notes: "" }));
   const list = ok(await call("GET", "/api/stock-adjustments"));
@@ -161,4 +181,37 @@ test("the assistant's answers that Postgres used to refuse", async () => {
   assert.equal((await ask("get_fabric", { code: "FAB-1" })).activeSalesOrders.length, 2);
   assert.match(JSON.stringify(await ask("find_employee", { query: "worker" })), /Worker One/);
   assert.match(JSON.stringify(await ask("get_dashboard_kpis", {})), /Shop One/);
+});
+
+test("older records of the capped lists: found by search, paged past 500, counted", async () => {
+  const at = "to_char(timestamp '2025-01-01' + n * interval '1 minute', 'YYYY-MM-DD\"T\"HH24:MI:SS.000\"Z\"')";
+  db.raw.exec(`
+    INSERT INTO service_cases (id, case_no, source_type, customer_id, customer_name, status, external_ref, created_at)
+      SELECT 'old-case-' || n, 'SC-OLD-' || n, 'EXTERNAL', 'c1', 'Shop One', 'OPEN', 'Ref ' || n, ${at} FROM generate_series(1, 501) n;
+    INSERT INTO service_orders (id, service_order_no, case_id, source_type, source_id, source_no, customer_id, customer_name, status, created_at)
+      SELECT 'old-svc-' || n, 'SVC-OLD-' || n, 'old-case-' || n, 'SO', 'x', 'SO-OLD-' || n, 'c1', 'Shop One', 'OPEN', CASE WHEN n > 1 THEN ${at} END FROM generate_series(1, 501) n;
+    INSERT INTO delivery_returns (id, org_id, return_no, do_no, customer_name, status, created_at)
+      SELECT 'old-dr-' || n, 'hookka', 'DR-OLD-' || n, 'DO-OLD-' || n, 'Shop One', 'OPEN', CASE WHEN n > 1 THEN ${at} END FROM generate_series(1, 501) n;
+    INSERT INTO stock_adjustments (id, org_id, type, item_id, item_code, item_name, qty_delta, direction, reason, adjusted_at)
+      SELECT 'old-adj-' || n, 'hookka', 'RM', 'rm1', 'WEB', 'Webbing', 1, 'IN', 'FOUND', ${at} FROM generate_series(1, 501) n;`);
+  for (const [list, table, q] of [["service-cases", "service_cases", "sc-old-1"], ["service-orders", "service_orders", "so-old-1"], ["delivery-returns", "delivery_returns", "do-old-1"], ["stock-adjustments", "stock_adjustments", null]]) {
+    const all = db.raw.prepare(`SELECT id FROM ${table}`).all().length;
+    const seen = [];
+    for (let more = ""; more !== null; ) {
+      const r = await call("GET", `/api/${list}${more}`);
+      seen.push(...ok(r).map((x) => x.id));
+      more = r.body.nextCursor ? `?before=${encodeURIComponent(r.body.nextCursor)}` : null;
+    }
+    assert.equal(seen.length, all, list);
+    assert.equal(new Set(seen).size, all, `${list}: each record once`);
+    assert.match(seen.at(-1), /^old-[a-z]+-1$/, `${list}: the oldest comes last`);
+    if (!q) continue;
+    assert.ok(ok(await call("GET", `/api/${list}?q=${q}`)).some((x) => /^old-[a-z]+-1$/.test(x.id)), `${list}: found`);
+    const counts = ok(await call("GET", `/api/${list}/counts`));
+    assert.equal(counts.all ?? counts.open + counts.inService + counts.closed, all, `${list}: counted`);
+  }
+  ok(await call("GET", "/api/service-cases/counts?period=2025-01"));
+  assert.equal(ok(await call("GET", "/api/service-cases?q=ref%20501")).length, 1);
+  assert.equal(ok(await call("GET", "/api/stock-adjustments?from=2025-01-01&to=2025-01-01")).length, 500);
+  assert.equal(ok(await call("GET", "/api/stock-adjustments?from=2025-01-02&to=2025-01-02")).length, 0);
 });

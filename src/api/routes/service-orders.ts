@@ -45,7 +45,7 @@ import {
   type SpawnLineInput,
   type ValidatedLine,
 } from "../../lib/service-order-modes";
-import { capList } from "../lib/list-cap";
+import { BAD_CURSOR, cutPage, likeTest, olderPage, readListAsk, rowsForIds, searchSql, statusCounts } from "../lib/older-list";
 import { mytYymm } from "../../lib/doc-number";
 import { SERVICE_CASES_READ } from "../lib/read-gates";
 import { nextMonthlyNumber } from "../lib/monthly-number";
@@ -424,6 +424,8 @@ app.get("/", async (c) => {
   const status = c.req.query("status");
   const customerId = c.req.query("customerId");
   const sourceType = c.req.query("sourceType");
+  const ask = readListAsk(c);
+  if (ask.badCursor) return c.json(BAD_CURSOR, 400);
   const clauses: string[] = [];
   const params: string[] = [];
   if (status) {
@@ -444,21 +446,37 @@ app.get("/", async (c) => {
     clauses.push(scope.clause);
     params.push(...scope.binds);
   }
-  const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+  const search = searchSql(ask.words, ["service_order_no", "customer_name", "source_no"].map(likeTest));
+  clauses.push(...search.clauses);
+  params.push(...search.binds);
+  const page = olderPage(ask, clauses, params);
 
-  const [orderRes, lineRes, returnRes] = await Promise.all([
-    c.var.DB.prepare(
-      `SELECT * FROM service_orders ${where} ORDER BY created_at DESC LIMIT 501`,
-    )
-      .bind(...params)
-      .all<ServiceOrderRow>(),
-    c.var.DB.prepare("SELECT * FROM service_order_lines").all<ServiceOrderLineRow>(),
-    c.var.DB.prepare("SELECT * FROM service_order_returns").all<ServiceOrderReturnRow>(),
+  const orderRes = await c.var.DB.prepare(`SELECT * FROM service_orders ${page.sql}`)
+    .bind(...page.binds)
+    .all<ServiceOrderRow>();
+  const { items: orders, nextCursor } = cutPage(c, ask, orderRes.results);
+  const ids = orders.map((r) => r.id);
+  const [lines, returns] = await Promise.all([
+    rowsForIds<ServiceOrderLineRow>(c.var.DB, (holes) => `SELECT * FROM service_order_lines WHERE serviceOrderId IN (${holes})`, ids),
+    rowsForIds<ServiceOrderReturnRow>(c.var.DB, (holes) => `SELECT * FROM service_order_returns WHERE serviceOrderId IN (${holes})`, ids),
   ]);
-  const lines = lineRes.results ?? [];
-  const returns = returnRes.results ?? [];
-  const data = capList(c, orderRes.results, 500).map((r) => rowToApi(r, lines, returns));
-  return c.json({ success: true, data, total: data.length });
+  const data = orders.map((r) => rowToApi(r, lines, returns));
+  return c.json({ success: true, data, total: data.length, nextCursor });
+});
+
+// ---------------------------------------------------------------------------
+// GET /api/service-orders/counts — per-status figures for a cut list.
+// Registered before "/:id".
+// ---------------------------------------------------------------------------
+app.get("/counts", async (c) => {
+  const denied = await requireAnyRead(c, SERVICE_CASES_READ);
+  if (denied) return denied;
+  const scope = await customerScopeSql(c, "customerId");
+  const res = await c.var.DB
+    .prepare(`SELECT status, COUNT(*) AS n FROM service_orders ${scope.clause ? `WHERE ${scope.clause}` : ""} GROUP BY status`)
+    .bind(...scope.binds)
+    .all<{ status: string; n: number | string }>();
+  return c.json({ success: true, data: statusCounts(res.results) });
 });
 
 // ---------------------------------------------------------------------------
