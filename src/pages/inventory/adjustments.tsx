@@ -19,6 +19,8 @@ import { useCallback, useMemo, useState, useRef } from "react";
 import { Link } from "react-router-dom";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
+import { useOlderList } from "@/lib/use-older-list";
+import { ShowOlder } from "@/components/ui/show-older";
 import { humanizeError } from "@/lib/humanize-error";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -256,16 +258,33 @@ export default function StockAdjustmentsPage() {
   );
   const shelfList = useMemo(() => shelfResp?.data ?? [], [shelfResp]);
   const spareOnHand = useMemo(() => onHandResp?.data ?? [], [onHandResp]);
+  // History dates (Malaysia days). Both empty = the newest 500.
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const range = new URLSearchParams([["from", from], ["to", to]].filter(([, v]) => v)).toString();
+  const historyUrl = `/api/stock-adjustments${range ? `?${range}` : ""}`;
   const { data: historyResp, loading: historyLoading, error: historyError, refresh: refreshHistory } = useCachedJson<{
     data?: AdjustmentRow[];
-  }>("/api/stock-adjustments");
+    nextCursor?: string | null;
+  }>(historyUrl);
+  const older = useOlderList<AdjustmentRow>(historyUrl, historyResp);
 
   const rmList = useMemo(
     () => (rmResp?.data ?? []).filter((r) => !r.itemCode.includes("~MERGED~")),
     [rmResp],
   );
   const wipList = useMemo(() => wipResp?.data ?? [], [wipResp]);
-  const history = useMemo(() => historyResp?.data ?? [], [historyResp]);
+  const history = older.rows;
+  const dateFields = (
+    <div className="flex flex-wrap items-center gap-2">
+      {([["From", from, setFrom], ["To", to, setTo]] as const).map(([label, value, set]) => (
+        <label key={label} className="flex items-center gap-1 text-xs text-[#6B7280]">
+          {label}
+          <Input type="date" value={value} onChange={(e) => set(e.target.value)} className="h-7 w-36 text-xs px-2" />
+        </label>
+      ))}
+    </div>
+  );
 
   // Window the adjustment-history table so a long ledger stays light.
   const historyScrollRef = useRef<HTMLDivElement>(null);
@@ -623,6 +642,9 @@ export default function StockAdjustmentsPage() {
             id: h.id, when: dateLabel(h.adjustedAt), code: h.itemCode, name: h.itemName, qty: h.direction === "IN" ? Math.abs(h.qtyDelta) : -Math.abs(h.qtyDelta),
             reason: REASON_OPTIONS.find((r) => r.value === h.reason)?.label ?? h.reason, by: h.adjustedByName, notes: h.notes, went: wentToLines(h.wentTo),
           }))}
+          historyDates={dateFields}
+          historyOlder={<ShowOlder list={older} />}
+          historyEmpty={range ? "No adjustments in these dates." : "No adjustments yet."}
         />
       ) : (
       <Card>
@@ -946,18 +968,19 @@ export default function StockAdjustmentsPage() {
       {/* ---------- History ---------- */}
       {!phone && <Card>
         <CardHeader className="pb-3">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between flex-wrap gap-2">
             <CardTitle className="flex items-center gap-2">
               <History className="h-4 w-4" /> Adjustment History
             </CardTitle>
-            <span className="text-xs text-[#6B7280]">Last {history.length} entries</span>
+            {dateFields}
+            <span className="text-xs text-[#6B7280]">{range ? `${history.length} entries` : `Last ${history.length} entries`}</span>
           </div>
         </CardHeader>
         <CardContent>
           {!historyResp && historyLoading ? (
             <p className="text-sm text-[#9CA3AF] py-8 text-center">Loading history…</p>
           ) : history.length === 0 ? (
-            <p className="text-sm text-[#9CA3AF] py-8 text-center">No adjustments yet.</p>
+            <p className="text-sm text-[#9CA3AF] py-8 text-center">{range ? "No adjustments in these dates." : "No adjustments yet."}</p>
           ) : (
             <div
               ref={historyScrollRef}
@@ -1063,6 +1086,7 @@ export default function StockAdjustmentsPage() {
               </table>
             </div>
           )}
+          <ShowOlder list={older} />
         </CardContent>
       </Card>}
     </div>

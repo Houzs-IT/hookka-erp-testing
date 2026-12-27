@@ -25,7 +25,8 @@ import { requirePermission, requireAnyRead } from "../lib/rbac";
 import { emitAudit } from "../lib/audit";
 import { customerScopeSql } from "../lib/customer-scope";
 import approvals from "./service-case-approvals";
-import { capList } from "../lib/list-cap";
+import { BAD_CURSOR, cutPage, likeTest, olderPage, readListAsk, rowsForIds, searchSql, statusCounts } from "../lib/older-list";
+import { periodBounds, validPeriod } from "../../lib/kpi-drill";
 import { mytYymm } from "../../lib/doc-number";
 import { SERVICE_CASE_TARGETS_KEY, TARGET_STAGES, parseStageTargets, validateStageTargets } from "../../lib/service-case-sla";
 import { SERVICE_CASES_READ } from "../lib/read-gates";
@@ -324,18 +325,15 @@ type SvOrderRow = {
 
 async function loadSvOrdersForCases(
   db: D1Database,
-  caseId?: string,
+  caseIds: string[],
 ): Promise<SvOrderRow[]> {
   await ensureCaseLinkColumns(db);
   try {
-    const sql = `SELECT id, companySOId AS "companySOId", status, caseid, created_at AS "createdAt" FROM sales_orders WHERE ${
-      caseId ? "caseid = ?" : "caseid IS NOT NULL"
-    }`;
-    const stmt = db.prepare(sql);
-    const res = caseId
-      ? await stmt.bind(caseId).all<SvOrderRow>()
-      : await stmt.all<SvOrderRow>();
-    return res.results ?? [];
+    return await rowsForIds<SvOrderRow>(
+      db,
+      (holes) => `SELECT id, companySOId AS "companySOId", status, caseid, created_at AS "createdAt" FROM sales_orders WHERE caseid IN (${holes})`,
+      caseIds,
+    );
   } catch {
     // Column missing (ALTER rejected) — degrade to "no SV orders" rather
     // than failing the whole case read.
@@ -523,12 +521,25 @@ const LIST_COLUMNS_WITHOUT_PHOTOS = `id, case_no, source_type, source_id, source
   prevention_action, prevention_status, prevention_owner, status, pre_cancel_status,
   external_ref, created_by, created_by_name, created_at, closed_at, notes`;
 
+// The list's search: case number, customer, source number, external reference,
+// and the source order's customer PO.
+const CASE_SEARCH = [
+  likeTest("case_no"),
+  likeTest("customer_name"),
+  likeTest("source_no"),
+  likeTest("external_ref"),
+  `(source_type = 'SO' AND source_id IN (SELECT id FROM sales_orders WHERE ${likeTest("customer_po_id")}))`,
+  `(source_type = 'CO' AND source_id IN (SELECT id FROM consignment_orders WHERE ${likeTest("customer_co_id")}))`,
+];
+
 app.get("/", async (c) => {
   const refused = await requireAnyRead(c, SERVICE_CASES_READ, ["service"]);
   if (refused) return refused;
   const status = c.req.query("status");
   const customerId = c.req.query("customerId");
   const sourceType = c.req.query("sourceType");
+  const ask = readListAsk(c);
+  if (ask.badCursor) return c.json(BAD_CURSOR, 400);
 
   const clauses: string[] = [];
   const params: (string | number)[] = [];
@@ -550,24 +561,64 @@ app.get("/", async (c) => {
     clauses.push(scope.clause);
     params.push(...scope.binds);
   }
-  const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+  const search = searchSql(ask.words, CASE_SEARCH);
+  clauses.push(...search.clauses);
+  params.push(...search.binds);
+  const page = olderPage(ask, clauses, params);
 
   // The column list names runtime-added columns, so they must exist first.
   await ensureCaseLinkColumns(c.var.DB);
-  const [caseRes, orderRes, svOrders] = await Promise.all([
-    c.var.DB.prepare(`SELECT ${LIST_COLUMNS_WITHOUT_PHOTOS} FROM service_cases ${where} ORDER BY created_at DESC LIMIT 501`)
-      .bind(...params)
-      .all<ServiceCaseRow>(),
-    c.var.DB.prepare("SELECT id, serviceOrderNo, caseId, sourceType, sourceId, sourceNo, customerId, customerName, mode, status, createdBy, createdByName, created_at as createdAt, closedAt, notes FROM service_orders").all<ServiceOrderRow>(),
-    loadSvOrdersForCases(c.var.DB),
+  const caseRes = await c.var.DB.prepare(`SELECT ${LIST_COLUMNS_WITHOUT_PHOTOS} FROM service_cases ${page.sql}`)
+    .bind(...page.binds)
+    .all<ServiceCaseRow>();
+  const { items: caseRows, nextCursor } = cutPage(c, ask, caseRes.results);
+  const caseIds = caseRows.map((r) => r.id);
+  const [orders, svOrders, poBySource] = await Promise.all([
+    rowsForIds<ServiceOrderRow>(
+      c.var.DB,
+      (holes) => `SELECT id, serviceOrderNo, caseId, sourceType, sourceId, sourceNo, customerId, customerName, mode, status, createdBy, createdByName, created_at as createdAt, closedAt, notes FROM service_orders WHERE caseId IN (${holes})`,
+      caseIds,
+    ),
+    loadSvOrdersForCases(c.var.DB, caseIds),
+    loadCustomerPoBySource(c.var.DB, caseRows),
   ]);
-  const caseRows = capList(c, caseRes.results, 500);
-  const poBySource = await loadCustomerPoBySource(c.var.DB, caseRows);
   const data = caseRows.map((r) => ({
-    ...rowToApi(r, orderRes.results ?? [], svOrders),
+    ...rowToApi(r, orders, svOrders),
     customerPO: poBySource.get(r.sourceId ?? "") ?? "",
   }));
-  return c.json({ success: true, data, total: data.length });
+  return c.json({ success: true, data, total: data.length, nextCursor });
+});
+
+// ---------------------------------------------------------------------------
+// GET /api/service-cases/counts — the status chips' figures when the list is
+// cut. `period` narrows as the KPI drill-down does (serviceCaseCountedIn).
+// Overdue is not here: the stage it is measured from is worked out on the page.
+// Registered before "/:id".
+// ---------------------------------------------------------------------------
+app.get("/counts", async (c) => {
+  const refused = await requireAnyRead(c, SERVICE_CASES_READ, ["service"]);
+  if (refused) return refused;
+  const clauses: string[] = [];
+  const params: string[] = [];
+  const scope = await customerScopeSql(c, "customerId");
+  if (scope.clause) {
+    clauses.push(scope.clause);
+    params.push(...scope.binds);
+  }
+  const period = validPeriod(c.req.query("period"));
+  if (period) {
+    const { start, end } = periodBounds(period);
+    const closed = "substr(COALESCE(closed_at, ''), 1, 10)";
+    clauses.push(
+      `COALESCE(created_at, '') <> '' AND ((${closed} <> '' AND ${closed} >= ? AND ${closed} <= ?) OR (${closed} = '' AND substr(created_at, 1, 10) <= ?))`,
+    );
+    params.push(start, end, end);
+  }
+  const res = await c.var.DB
+    .prepare(`SELECT status, COUNT(*) AS n FROM service_cases ${clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""} GROUP BY status`)
+    .bind(...params)
+    .all<{ status: string; n: number | string }>();
+  return c.json({ success: true, data: statusCounts(res.results) });
 });
 
 // Customer PO of each case's source order (SO → customerPOId, CO →
@@ -647,7 +698,7 @@ app.get("/:id", async (c) => {
       )
       .bind(id)
       .all<ServiceOrderRow>(),
-    loadSvOrdersForCases(c.var.DB, id),
+    loadSvOrdersForCases(c.var.DB, [id]),
   ]);
   if (!caseRow) {
     return c.json({ success: false, error: "Service case not found" }, 404);
@@ -983,7 +1034,7 @@ app.put("/:id", async (c) => {
         )
         .bind(id)
         .all<ServiceOrderRow>(),
-      loadSvOrdersForCases(c.var.DB, id),
+      loadSvOrdersForCases(c.var.DB, [id]),
     ]);
     if (!updated) {
       return c.json({ success: false, error: "Failed to reload after update" }, 500);

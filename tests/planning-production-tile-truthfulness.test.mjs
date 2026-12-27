@@ -300,7 +300,7 @@ test("the matrix footer prints '—' with a reason, not a confident 0/0", () => 
   // guard had been short-circuited out of the branch — the exact way a guard in
   // record-load-failure-class.test.mjs went green over a live bug.
   assert.ok(
-    /\{ordersObserved \? \(\s*<>\s*<span>\{visibleOrders\.length\} of \{orders\.length\} work orders<\/span>\s*<span>\{overallDone\}\/\{overallTotal\} cells complete<\/span>\s*<\/>\s*\) : \(/.test(
+    /\{ordersObserved \? \(\s*<>\s*<span>\{visibleOrders\.length\} of \{orders\.length\} loaded work orders<\/span>\s*<span>\{overallDone\}\/\{overallTotal\} cells complete<\/span>\s*<\/>\s*\) : \(/.test(
       src,
     ),
     "both footer counts must sit inside the observed branch of one gate",

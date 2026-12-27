@@ -322,6 +322,7 @@ export const SCREENS: ScreenEntry[] = [
       { label: "Add photos", kind: "button", does: "In the New Service Case form: attaches photos (compressed in the browser before saving)." },
       { label: "Stage targets", kind: "button", does: "Sets a target number of days for each stage; \"Save targets\" stores them with PUT /api/service-cases/stage-targets. Cases past their target are flagged Overdue.", permission: "service-cases:update" },
       { label: "Export CSV", kind: "button", does: "Downloads the rows currently shown in the grid as a CSV file." },
+      { label: "Show older", kind: "button", does: "Under the list, when there are more than 500 cases: adds the next 500 older ones. The search box then also searches the older cases on the server." },
       { label: "Overdue only", kind: "filter", does: "Shows only cases past their stage's target." },
       { label: "IN_PROGRESS", kind: "filter", does: "Status pills (ALL / OPEN / IN_PROGRESS / CLOSED / CANCELLED) filter the grid by case status." },
       { label: "Show all cases", kind: "button", does: "Appears when you arrived from the resolution-time KPI; clears that drill-down." },
@@ -366,6 +367,7 @@ export const SCREENS: ScreenEntry[] = [
     sections: ["Repair Orders"],
     actions: [
       { label: "New Service Order", kind: "button", does: "Opens the create form (type of service, source order type, source order, issue description, items); \"Create Service Order\" posts to POST /api/service-orders (the record-only type creates a service case instead).", permission: "service-orders:create" },
+      { label: "Show older", kind: "button", does: "Under the list, when there are more than 500 orders: adds the next 500 older ones, and a search box appears that searches all of them." },
       { label: "All", kind: "filter", does: "Status tabs (All, OPEN, IN_PRODUCTION, RESERVED, IN_REPAIR, READY_TO_SHIP, DELIVERED, CLOSED, CANCELLED) filter the list." },
     ],
     detail: "basic",
