@@ -28,6 +28,8 @@ import { NO_STALE_RUN, planStaleRetry, type StaleRun } from "./stale-refresh";
 import { COPY_MAX_AGE_MS, dropBigCopies, dropBigCopy, mayHaveBigCopies, readBigCopy, saveBigCopy } from "./big-copies";
 import { API_CACHE_PREFIX, dropSavedLists, onForgetApiCache } from "./local-store";
 import { reportPerf } from "./fe-rum";
+import { asksAgain } from "./load-failures";
+import { SHOWN_AGAIN_MAX_AGE_MS, useOnShownAgain } from "./shown-again";
 
 // Saved copies outlive a release. The name used to hold the build id, so every release emptied every
 // saved list on every phone and PC, also when it changed no screen: 13 releases on 2026-12-26 meant 13
@@ -265,18 +267,19 @@ function forgetBig(match: (url: string) => boolean): void {
 //
 // Pure additive — existing callers don't change.
 // ---------------------------------------------------------------------------
-type InvalidationListener = () => void;
+/** `byTimer`: a page's own clock cleared the lists, nobody pressed or saved anything. */
+type InvalidationListener = (byTimer: boolean) => void;
 const invalidationListeners = new Map<string, Set<InvalidationListener>>();
 
 function notifyInvalidation(url: string): void {
   const exact = invalidationListeners.get(url);
-  if (exact) for (const cb of exact) try { cb(); } catch { /* ignore */ }
+  if (exact) for (const cb of exact) try { cb(false); } catch { /* ignore */ }
 }
 
-function notifyInvalidationPrefix(prefix: string): void {
+function notifyInvalidationPrefix(prefix: string, byTimer: boolean): void {
   for (const [url, listeners] of invalidationListeners) {
     if (!url.startsWith(prefix)) continue;
-    for (const cb of listeners) try { cb(); } catch { /* ignore */ }
+    for (const cb of listeners) try { cb(byTimer); } catch { /* ignore */ }
   }
 }
 
@@ -299,7 +302,7 @@ export function subscribeInvalidation(url: string, listener: InvalidationListene
 // still on the previous one must hear of an edit too.
 type InvalidateMessage =
   | { kind: "url"; url: string }
-  | { kind: "prefix"; prefix: string };
+  | { kind: "prefix"; prefix: string; byTimer?: boolean };
 
 let bcast: BroadcastChannel | null = null;
 if (typeof window !== "undefined" && typeof BroadcastChannel !== "undefined") {
@@ -327,7 +330,7 @@ if (typeof window !== "undefined" && typeof BroadcastChannel !== "undefined") {
           }
           for (const k of toRemove) window.localStorage.removeItem(k);
         } catch { /* ignore */ }
-        notifyInvalidationPrefix(msg.prefix);
+        notifyInvalidationPrefix(msg.prefix, msg.byTimer === true);
       }
     });
   } catch {
@@ -348,7 +351,12 @@ export function invalidateCache(url: string): void {
   broadcast({ kind: "url", url });
 }
 
-export function invalidateCachePrefix(prefix: string): void {
+/**
+ * `byTimer: true` when a clock calls this instead of a person or a save: the
+ * reads it sets off are timer reads (see `poll` of useCachedJson).
+ */
+export function invalidateCachePrefix(prefix: string, opts?: { byTimer?: boolean }): void {
+  const byTimer = opts?.byTimer === true;
   if (typeof window === "undefined") return;
   dropMemPrefix(prefix);
   forgetBig((u) => u.startsWith(prefix));
@@ -364,8 +372,8 @@ export function invalidateCachePrefix(prefix: string): void {
   } catch {
     // ignore
   }
-  notifyInvalidationPrefix(prefix);
-  broadcast({ kind: "prefix", prefix });
+  notifyInvalidationPrefix(prefix, byTimer);
+  broadcast({ kind: "prefix", prefix, byTimer });
 }
 
 // ---------------------------------------------------------------------------
@@ -390,10 +398,12 @@ type InflightEntry = {
   promise: Promise<unknown>;
   controller: AbortController;
   refs: number;
+  /** Somebody is waiting for this answer, so a busy server is asked again. False: only a timer asked. */
+  retries: boolean;
 };
 const inflight = new Map<string, InflightEntry>();
 
-// Transient status codes worth one automatic retry. The backend returns a
+// Transient status codes worth an automatic retry. The backend returns a
 // RETRIABLE 503 ("Auth service busy — please retry") when a session-verify DB
 // query momentarily fails under the request burst a page fires on load — the
 // dept grid alone fetches ~12 endpoints at once and, with the DB adapter's
@@ -408,6 +418,25 @@ const RETRIABLE_STATUS = new Set([502, 503, 504]);
 const BIG_COPY_WAIT_MS = 1_500;
 let deviceTooSlow = false;
 const MAX_FETCH_RETRIES = 2;
+// Wait before retry 1 and 2, somewhere between the two numbers. It used to be
+// 0.2-0.35 s and 0.4-0.55 s: with the database connections all taken, every open
+// screen asked three times within a second and kept them taken. The wide spread
+// keeps screens that failed together from coming back together.
+const RETRY_WAIT_MS = [[600, 1_200], [2_500, 4_000]] as const;
+// A longer Retry-After is cut to this: somebody is looking at the page.
+const RETRY_AFTER_MAX_MS = 15_000;
+
+/** The wait before retry 1 or 2. `retryAfter` is the server's header: seconds, or a date. */
+export function retryWaitMs(attempt: number, retryAfter: string | null | undefined): number {
+  const [least, most] = RETRY_WAIT_MS[Math.min(attempt, RETRY_WAIT_MS.length) - 1];
+  const own = least + Math.random() * (most - least);
+  const said = retryAfter?.trim();
+  if (!said) return own;
+  const asked = /^\d+$/.test(said) ? Number(said) * 1_000 : Date.parse(said) - Date.now();
+  if (!(asked > own)) return own; // sooner than our own wait, in the past, or unreadable
+  // The server tells everybody the same number: spread them out behind it, behind the cut too.
+  return Math.min(asked, RETRY_AFTER_MAX_MS) + Math.random() * (most - least);
+}
 
 // Backoff that resolves early if the request is aborted (unmount / url change),
 // so a cancelled fetch never lingers through the retry wait.
@@ -488,13 +517,22 @@ export async function readJsonBody<T>(r: Response, url: string, reuseUnchanged: 
   return data;
 }
 
-function joinInflight<T>(url: string, reuseUnchanged = false): Promise<T> {
+/** A read that a timer makes: never retried, the next tick asks again. */
+type TimerRead = {
+  /** The one before it was answered: a single miss is not worth a line at the top of the page. */
+  firstMiss: boolean;
+};
+
+function joinInflight<T>(url: string, reuseUnchanged = false, extraQuery = "", timer?: TimerRead): Promise<T> {
   const existing = inflight.get(url);
   if (existing) {
     existing.refs++;
+    // Somebody now waits for what a timer asked: from here on it is retried.
+    if (!timer) existing.retries = true;
     return existing.promise as Promise<T>;
   }
   const controller = new AbortController();
+  const entry: Omit<InflightEntry, "promise"> = { controller, refs: 1, retries: !timer };
 
   // Every URL routed through here is an idempotent GET (SWR reads), so an
   // automatic retry can NEVER double-apply a write — writes use raw fetch(),
@@ -505,6 +543,10 @@ function joinInflight<T>(url: string, reuseUnchanged = false): Promise<T> {
   // 2026-06-04 "我的系统为什么东西空去了").
   const run = async (): Promise<T> => {
     let attempt = 0;
+    const willRetry = (status: number) =>
+      entry.retries && RETRIABLE_STATUS.has(status) && attempt < MAX_FETCH_RETRIES;
+    asksAgain.set(controller.signal, (status) =>
+      entry.retries ? willRetry(status) : timer?.firstMiss === true);
     // An earlier visit may have left this sheet on the device: with its version
     // in the question, an unchanged sheet costs 200 bytes instead of 6-12 MB.
     if (reuseUnchanged && !deviceTooSlow && !lastBodies.has(url) && mayHaveBigCopies()) {
@@ -513,11 +555,12 @@ function joinInflight<T>(url: string, reuseUnchanged = false): Promise<T> {
         retryDelay(BIG_COPY_WAIT_MS, controller.signal).then(() => !controller.signal.aborted),
       ]);
     }
+    const plain = extraQuery ? `${url}${url.includes("?") ? "&" : "?"}${extraQuery}` : url;
     for (;;) {
       const held = reuseUnchanged ? lastBodies.get(url) : undefined;
       const ask = held?.version
-        ? `${url}${url.includes("?") ? "&" : "?"}ifVersion=${encodeURIComponent(held.version)}`
-        : url;
+        ? `${plain}${plain.includes("?") ? "&" : "?"}ifVersion=${encodeURIComponent(held.version)}`
+        : plain;
       const r = await fetch(ask, {
         signal: controller.signal,
         // P6.1 — W3C Trace Context. trace_id is sticky for the page session
@@ -525,12 +568,9 @@ function joinInflight<T>(url: string, reuseUnchanged = false): Promise<T> {
         headers: { traceparent: buildTraceparent() },
       });
       if (!r.ok) {
-        if (RETRIABLE_STATUS.has(r.status) && attempt < MAX_FETCH_RETRIES) {
+        if (willRetry(r.status)) {
           attempt++;
-          await retryDelay(
-            200 * attempt + Math.floor(Math.random() * 150),
-            controller.signal,
-          );
+          await retryDelay(retryWaitMs(attempt, r.headers?.get("Retry-After")), controller.signal);
           if (controller.signal.aborted) {
             throw new DOMException("Aborted", "AbortError");
           }
@@ -577,7 +617,7 @@ function joinInflight<T>(url: string, reuseUnchanged = false): Promise<T> {
     // aborted request can settle after a newer one for this URL registered.
     if (inflight.get(url)?.promise === promise) inflight.delete(url);
   }) as Promise<T>;
-  inflight.set(url, { promise, controller, refs: 1 });
+  inflight.set(url, Object.assign(entry, { promise }));
   return promise;
 }
 
@@ -721,6 +761,15 @@ type UseCachedJsonResult<T> = {
   failure: CachedFetchFailure | null;
   refresh: () => void;
   /**
+   * `refresh()` for a timer that asks again anyway. Not retried when the server
+   * is busy (the next tick is the retry), and a miss leaves the figures on
+   * screen as they are, with no `error` or `failure`. Does nothing while a
+   * request of this hook is still running.
+   */
+  poll: () => void;
+  /** When the last read failed (ms since epoch), 0 when it was answered. Also set by a missed `poll()`. */
+  failedAt: () => number;
+  /**
    * True while this hook's own request has not settled. A poll checks it
    * before `refresh()`, because a refresh cancels the running request.
    */
@@ -754,6 +803,11 @@ export type UseCachedJsonOptions = {
    * stale-refresh.ts and reports `updating` meanwhile. Off by default.
    */
   retryStale?: boolean;
+  /**
+   * Called at every question; what it returns ("fresh=1") goes out with that
+   * question only. The answer is still kept under `url`. Pass a stable function.
+   */
+  askWith?: () => string;
 };
 
 // First reads of a page that is showing a saved copy meanwhile. Polls and
@@ -812,11 +866,36 @@ export function useCachedJson<T = unknown>(
   const fetchingRef = useRef(false);
   const reuseUnchanged = options.reuseUnchanged === true;
   const retryStale = options.retryStale === true;
+  const askWith = options.askWith;
   const [updating, setUpdating] = useState(false);
   const staleRun = useRef<StaleRun>(NO_STALE_RUN);
   const staleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // When the figures on screen last came from the server (0 = not yet for this
+  // URL), and whether the next read is a quiet one (see useOnShownAgain below).
+  const answeredAt = useRef(0);
+  const quietNext = useRef(false);
+  // Told that the figures changed while the kept tab was hidden: read when it is shown.
+  const missed = useRef(false);
+  // Who caused the next read. A person wins over a timer in the same moment.
+  const askedBy = useRef<{ person: boolean; timer: boolean }>({ person: false, timer: false });
+  const timerRunning = useRef(false);
+  const lastMissAt = useRef(0);
+  const ask = useCallback((byTimer: boolean) => {
+    askedBy.current[byTimer ? "timer" : "person"] = true;
+    setTick((t) => t + 1);
+  }, []);
 
   useEffect(() => {
+    const by = askedBy.current;
+    askedBy.current = { person: false, timer: false };
+    // A timer that cuts off a read somebody waits for takes over its retries too.
+    const timed = by.timer && !by.person && lastUrl.current === url
+      && (!fetchingRef.current || timerRunning.current);
+    timerRunning.current = timed;
+    const quiet = lastUrl.current === url && (quietNext.current || (timed && answeredAt.current > 0));
+    quietNext.current = false;
+    const firstMiss = quiet && lastMissAt.current === 0;
+    missed.current = false;
     if (!url) {
       // Reseed state when caller passes null URL (e.g. id not yet known).
       // eslint-disable-next-line react-hooks/set-state-in-effect -- url=null reset path; pre-existing pattern, separate cleanup task
@@ -844,6 +923,8 @@ export function useCachedJson<T = unknown>(
       setError(null);
       setFailure(null);
       staleRun.current = NO_STALE_RUN;
+      answeredAt.current = 0;
+      lastMissAt.current = 0;
     }
 
     // retryStale: after each answer, ask again while the server says it
@@ -857,7 +938,8 @@ export function useCachedJson<T = unknown>(
         // eslint-disable-next-line no-restricted-syntax -- one-shot retry scheduled from a fetch callback (no hook possible here); cleared in the effect's cleanup
         staleTimer.current = setTimeout(() => {
           staleTimer.current = null;
-          setTick((t) => t + 1);
+          // Not a poll: a failed one ends the run, nothing asks after it.
+          ask(false);
         }, next.retryInMs);
       }
     };
@@ -890,7 +972,7 @@ export function useCachedJson<T = unknown>(
       counted = false;
       countRevalidating(-1);
     };
-    const mine = joinInflight<T>(joinedUrl, reuseUnchanged);
+    const mine = joinInflight<T>(joinedUrl, reuseUnchanged, askWith?.(), timed ? { firstMiss } : undefined);
     // No quick copy: a big list may have one on this device (big-copies.ts).
     // Shown only until the server has answered, or when it cannot.
     if (fromDevice && mayHaveBigCopies()) {
@@ -907,6 +989,14 @@ export function useCachedJson<T = unknown>(
       .then((raw) => {
         if (cancelled) return;
         answered = true;
+        lastMissAt.current = isDegradedResponse(raw) ? Date.now() : 0;
+        // A quiet read that did not work out changes nothing on screen; the
+        // next time the tab is shown it is tried again.
+        if (quiet && isDegradedResponse(raw)) {
+          missed.current = true;
+          settleStale(null);
+          return;
+        }
         // Client-side timing — anything over 500ms gets a warn so slow
         // endpoints surface in devtools without adding a dashboard.
         const dur = Math.round(performance.now() - t0);
@@ -967,6 +1057,7 @@ export function useCachedJson<T = unknown>(
         }
         setError(null);
         setFailure(null);
+        answeredAt.current = Date.now();
         settleStale(raw);
       })
       .catch((err) => {
@@ -979,8 +1070,14 @@ export function useCachedJson<T = unknown>(
         // (BUG-2026-08-13-016).
         if (cancelled) return;
         const f = classifyFetchFailure(err);
+        lastMissAt.current = Date.now();
         // Not for this person any more, or gone: do not open on the old copy next time.
         if (f.status === 403 || f.status === 404) dropCopy(joinedUrl);
+        else if (quiet) {
+          missed.current = true;
+          settleStale(null);
+          return;
+        }
         setFailure(f);
         setError(f.message);
         settleStale(null);
@@ -1004,21 +1101,42 @@ export function useCachedJson<T = unknown>(
         staleTimer.current = null;
       }
     };
-  }, [url, ttlSec, tick, reuseUnchanged, retryStale]);
+  }, [url, ttlSec, tick, reuseUnchanged, retryStale, askWith, ask]);
 
-  const refresh = useCallback(() => {
-    setTick((t) => t + 1);
-  }, []);
+  const refresh = useCallback(() => ask(false), [ask]);
+  const poll = useCallback(() => {
+    if (!fetchingRef.current) ask(true);
+  }, [ask]);
+  const failedAt = useCallback(() => lastMissAt.current, []);
   const isFetching = useCallback(() => fetchingRef.current, []);
+
+  // A dashboard tab kept behind the others is back on screen: figures older than
+  // five minutes are read again. The old ones stay until the new ones are here
+  // (no loading state), and stay if the read fails. A read that never answered
+  // is asked again too, as a remount did, unless this person may not see it.
+  const kept = useOnShownAgain(() => {
+    if (!url) return;
+    if (!missed.current) {
+      if (fetchingRef.current || failure?.status === 403) return;
+      if (Date.now() - answeredAt.current <= SHOWN_AGAIN_MAX_AGE_MS) return;
+    }
+    quietNext.current = answeredAt.current > 0;
+    ask(false);
+  });
 
   // Subscribe to cache invalidations for this URL — fires when another
   // tab (or this tab's Maintenance Save) calls invalidateCache /
   // invalidateCachePrefix that matches this URL. Bumping the tick re-runs
-  // the fetch effect.
+  // the fetch effect. In a kept tab that is hidden the read waits until the tab
+  // is shown: the dashboard clears its whole feed every half hour, and each
+  // opened tab reads its own cut of it, all built by the server at once.
   useEffect(() => {
     if (!url) return;
-    return subscribeInvalidation(url, () => setTick((t) => t + 1));
-  }, [url]);
+    return subscribeInvalidation(url, (byTimer) => {
+      if (kept?.isHidden()) missed.current = true;
+      else ask(byTimer);
+    });
+  }, [url, kept, ask]);
 
   // Optional: revalidate when window regains focus. We gate on cache age
   // (>2s) so quick alt-tab roundtrips don't fire redundant requests, but
@@ -1030,7 +1148,7 @@ export function useCachedJson<T = unknown>(
     const onFocus = () => {
       const cached = readCache<T>(url);
       const age = cached ? Date.now() - cached.fetchedAt : Infinity;
-      if (age > 2000) setTick((t) => t + 1);
+      if (age > 2000) ask(false);
     };
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onFocus);
@@ -1038,9 +1156,9 @@ export function useCachedJson<T = unknown>(
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onFocus);
     };
-  }, [url, revalidateOnFocus]);
+  }, [url, revalidateOnFocus, ask]);
 
-  return { data, loading, error, failure, refresh, isFetching, updating };
+  return { data, loading, error, failure, refresh, poll, failedAt, isFetching, updating };
 }
 
 /**

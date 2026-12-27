@@ -11,7 +11,7 @@
 // Mounted at /api/dashboard/overview. Auth-gated globally; tenant-scoped.
 // ---------------------------------------------------------------------------
 import { employedOnParams, employedOnSql } from "../../lib/employment";
-import { loadDeptCompletedByDay, loadUpholsterySofaSets, type DeptDayCount } from "../lib/dept-completed";
+import { deptCompletedByDay, loadDeptCompletedByDay, loadUpholsterySofaSets, type DeptDayCount } from "../lib/dept-completed";
 import type { SetCount } from "../lib/dept-revenue";
 import { todayYmdMY } from "../../lib/utils";
 import { Hono, type Context } from "hono";
@@ -2248,8 +2248,8 @@ export async function warmRevenueSplit(c: Context<Env>, orgId: string, period: s
     // = 1 set on the day the order's LAST sofa piece is done in that department.
     // A stored copy is built from live counts: a cached one would be kept with it.
     const setDays = isClosedPeriod(period, todayISO)
-      ? await loadDeptCompletedByDay(db, orgId)
-      : await cached(c, `dept-completed:byday:${orgId}`, 120, () => loadDeptCompletedByDay(db, orgId), opts && { ...opts, staleSeconds: 86_400 });
+      ? await loadDeptCompletedByDay(db, orgId, from)
+      : await deptCompletedByDay(c, orgId, opts);
     const so = allocateDocsByCategory(soLines, buckets, bucketOf);
     const inv = allocateDocsByCategory(invLines, buckets, bucketOf);
     const prod = productionByCategory(deptRows, buckets, bucketOf);

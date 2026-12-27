@@ -10,11 +10,13 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { CircleHelp, CloudOff, Info, Lock, Route, X } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { useOlderList } from "@/lib/use-older-list";
+import { ShowOlder } from "@/components/ui/show-older";
 import { M } from "../../theme";
 import { useResponsiveLayout } from "../../lib/responsive-layout";
 import { CC, SH_CARD } from "../cases/case-style";
 import { Btn, Card, Chip, Msg, Pill, SearchField } from "../cases/case-ui";
-import { LEGACY_LIST_CAP, LEGACY_MODE_LABEL, LEGACY_STATUS_LABEL, fmtDM, legacyTone } from "./order-model";
+import { LEGACY_MODE_LABEL, LEGACY_STATUS_LABEL, fmtDM, legacyTone } from "./order-model";
 import { LEGACY_CHIPS, chipCounts, legacyDetailHref, filterLegacy, legacyUnits, normalizeChip, normalizeLegacyOrder, type LegacyOrder } from "./legacy-logic";
 import { MoreRows } from "../../components/MoreRows";
 import { useMoreRows } from "../../lib/use-more-rows";
@@ -39,7 +41,8 @@ export function LegacyOrderList() {
       return next;
     }, { replace: true });
 
-  const { data, loading, failure, refresh } = useCachedJson<{ data?: Record<string, unknown>[] }>("/api/service-orders");
+  const { data, loading, failure, refresh } = useCachedJson<{ data?: (Record<string, unknown> & { id: string })[]; nextCursor?: string | null }>("/api/service-orders");
+  const list = useOlderList("/api/service-orders", data, q);
   // The list rows carry only caseId; the case number comes from the (cached) case list.
   const { data: caseData } = useCachedJson<{ data?: CaseLite[] }>("/api/service-cases");
   const caseNoById = useMemo(() => {
@@ -49,17 +52,25 @@ export function LegacyOrderList() {
   }, [caseData]);
   const caseNoOf = (o: LegacyOrder) => caseNoById.get(o.caseId) ?? "";
 
-  const all = useMemo(() => (data?.data ?? []).map(normalizeLegacyOrder), [data]);
+  const all = useMemo(() => list.rows.map(normalizeLegacyOrder), [list.rows]);
   const { searched, rows } = useMemo(
     () => filterLegacy(all, q, chip, (o) => caseNoById.get(o.caseId) ?? ""),
     [all, q, chip, caseNoById],
   );
-  const counts = useMemo(() => chipCounts(searched), [searched]);
+  const loadedCounts = useMemo(() => chipCounts(searched), [searched]);
+  // A cut list is not all the orders: the chips take the server's count, or the
+  // whole answer of its search, or show no figure.
+  const { data: countsResp } = useCachedJson<{ data?: { all: number; byStatus: Record<string, number> } }>(
+    list.cut ? "/api/service-orders/counts" : null,
+  );
+  const server = countsResp?.data;
+  const counts: Record<string, number> | null = !list.cut || (q && list.foundAll)
+    ? loadedCounts
+    : !q && server ? { ...Object.fromEntries(LEGACY_CHIPS.map((k) => [k, server.byStatus[k] ?? 0])), ALL: server.all } : null;
   const page = useMoreRows(rows, `${chip}|${q}`);
 
   const showLoading = loading && !data;
   const showError = !data && !!failure;
-  const capped = all.length >= LEGACY_LIST_CAP;
 
   return (
     <div>
@@ -80,7 +91,7 @@ export function LegacyOrderList() {
             role="tab"
             label={k === "ALL" ? "All" : LEGACY_STATUS_LABEL[k]}
             on={chip === k}
-            count={showLoading ? undefined : counts[k] ?? 0}
+            count={showLoading || !counts ? undefined : counts[k] ?? 0}
             dot={k === "ALL" ? undefined : legacyTone(k).rail}
             onClick={() => setParam("lchip", k === "ALL" ? "" : k)}
           />
@@ -92,7 +103,7 @@ export function LegacyOrderList() {
           {rows.length} repair order{rows.length === 1 ? "" : "s"}
         </span>
         <span style={{ flex: 1, minWidth: 8, height: 1, background: "#E6E0D9" }} />
-        {all.length ? <span style={{ fontSize: 11.5, color: M.ink, whiteSpace: "nowrap" }}>{capped ? `Latest ${LEGACY_LIST_CAP} loaded` : `${all.length} loaded`}</span> : null}
+        {all.length ? <span style={{ fontSize: 11.5, color: M.ink, whiteSpace: "nowrap" }}>{all.length} loaded</span> : null}
       </div>
       <div style={{ margin: "4px 18px 0", display: "flex", gap: 8, alignItems: "flex-start", padding: "9px 12px", borderRadius: 12, background: CC.tile, fontSize: 12, lineHeight: 1.45, color: M.ink }}>
         <Info size={14} strokeWidth={2} color={CC.brown} style={{ flex: "none", marginTop: 2 }} />
@@ -113,8 +124,8 @@ export function LegacyOrderList() {
         </div>
       ) : rows.length === 0 ? (
         <div role="status" style={{ margin: "14px 18px 0", background: M.card, borderRadius: 16, boxShadow: SH_CARD, padding: "26px 20px", textAlign: "center" }}>
-          <div style={{ fontSize: 15, fontWeight: 700, color: M.raisin }}>{all.length ? "No repair orders match" : "No repair orders"}</div>
-          <div style={{ fontSize: 13, lineHeight: 1.5, color: M.ink, marginTop: 6 }}>{all.length ? "Try a different search or status." : "New ones are created from a Service Case."}</div>
+          <div style={{ fontSize: 15, fontWeight: 700, color: M.raisin }}>{list.searchPending ? "Searching…" : all.length ? "No repair orders match" : "No repair orders"}</div>
+          <div style={{ fontSize: 13, lineHeight: 1.5, color: M.ink, marginTop: 6 }}>{list.searchPending ? "Looking through the older orders too." : all.length ? "Try a different search or status." : "New ones are created from a Service Case."}</div>
         </div>
       ) : (
         <div role="list" aria-label="Repair orders" style={{ padding: "12px 18px 120px", display: "grid", gridTemplateColumns: mode === "phone" ? "minmax(0,1fr)" : "repeat(2,minmax(0,1fr))", gap: 11 }}>
@@ -126,6 +137,7 @@ export function LegacyOrderList() {
           <MoreRows hidden={page.hidden} onMore={page.more} />
         </div>
       )}
+      {!showError && !showLoading && page.hidden <= 0 ? <div style={{ paddingBottom: list.hasOlder || list.searchFailed ? 96 : 0 }}><ShowOlder list={list} /></div> : null}
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { ComposedChart, Area, Line, XAxis, YAxis, Tooltip, Legend, ReferenceLine, ResponsiveContainer } from "recharts";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { PEOPLE_FEED_URL } from "@/lib/dashboard-feed-urls";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { TimeAttendancePanels, EfficiencyPanels, DailyEfficiencyCard, DailyWarningAudit, type EmployeeSlice } from "./EmployeesInsights";
@@ -40,7 +41,7 @@ type Feed = {
 export function EmployeesView({
   period, sub, onPeriodChange,
 }: { period: Period; sub: PeopleSub; onPeriodChange: (p: Period) => void }) {
-  const { data, loading, error } = useCachedJson<Feed>("/api/dashboard/prototype", 300, { retryStale: true });
+  const { data, loading, error } = useCachedJson<Feed>(PEOPLE_FEED_URL, 300, { retryStale: true });
 
   const employee = data?.employee;
   const live = data?.availability?.employee?.live ?? false;

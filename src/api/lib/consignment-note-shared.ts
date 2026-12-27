@@ -18,6 +18,7 @@ import {
 } from "./fg-stock-events";
 import { memoizeSelfApply, runSelfApply } from "./self-apply";
 import { mytYymm } from "../../lib/doc-number";
+import { nextMonthlyNumber } from "./monthly-number";
 
 // ---------------------------------------------------------------------------
 // Shared row types + mappers for the consignment_notes / consignment_items
@@ -165,21 +166,7 @@ export async function nextConsignmentNoteNumber(
   db: D1Database,
   now: Date,
 ): Promise<string> {
-  const yymmMy = mytYymm(now);
-  const yy = yymmMy.slice(0, 2);
-  const mm = yymmMy.slice(2);
-  const prefix = `CGN-${yy}${mm}-`;
-  const res = await db
-    .prepare(
-      "SELECT noteNumber FROM consignment_notes WHERE noteNumber LIKE ? ORDER BY noteNumber DESC LIMIT 1",
-    )
-    .bind(`${prefix}%`)
-    .first<{ noteNumber: string }>();
-  if (!res) return `${prefix}001`;
-  const tail = res.noteNumber.replace(prefix, "");
-  const seq = parseInt(tail, 10);
-  if (!Number.isFinite(seq)) return `${prefix}001`;
-  return `${prefix}${String(seq + 1).padStart(3, "0")}`;
+  return nextMonthlyNumber(db, { table: "consignment_notes", column: "noteNumber" }, `CGN-${mytYymm(now)}-`);
 }
 
 // ---------------------------------------------------------------------------

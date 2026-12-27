@@ -7,6 +7,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { productionOverviewHref } from "@/pages/production/utils";
 import { useSOMode, soBasePath } from "@/lib/so-mode";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { FrameCard } from "@/components/ui/frame-card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { formatCurrency, formatDate, formatDateTime, todayYmdMY } from "@/lib/utils";
@@ -1143,7 +1144,15 @@ export default function SalesOrderDetailPage() {
     navigate(`${basePath}/create?clone=1`);
   };
 
-  if (loading) return <div className="flex items-center justify-center h-64 text-[#6B7280]">Loading...</div>;
+  if (loading)
+    return (
+      <div className="space-y-6 max-md:space-y-4">
+        <h1 className="text-xl font-bold text-[#1F1D1B]">{mode === "service-order" ? "Service Order" : "Sales Order"}</h1>
+        <p className="sr-only" role="status">Loading…</p>
+        <FrameCard title="Order Information" />
+        <FrameCard title="Items" columns={["Product", "Category", "Size", "Fabric", "Qty", "Total"]} />
+      </div>
+    );
   // A read that FAILED is not a record that is absent. Only an HTTP 404
   // licenses "not found" below — a 30 s timeout, a dropped connection or a
   // 5xx leaves existence unknown, and saying otherwise sends an operator off

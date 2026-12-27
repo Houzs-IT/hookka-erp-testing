@@ -8,7 +8,7 @@ import { useCachedJson, type CachedFetchFailure } from "@/lib/cached-fetch";
 import type { RevenueSplitResp } from "@/pages/dashboard-b/revenue-split";
 import type { StateKpis } from "@/pages/dashboards/dashboard-widgets-lib";
 import type { Aov, MonthAov, StateCatRow } from "./home-lib";
-import { HOME_FEED_URL } from "./types";
+import { SALES_FEED_URL } from "@/lib/dashboard-feed-urls";
 
 type Slice = {
   totalSen: number; customerCount: number; largestName: string | null; largestPct: number | null; largestSen: number;
@@ -46,11 +46,11 @@ export type DoStats = { valueByStatus?: Record<string, number> };
 export type ProtoFeed = {
   success?: boolean;
   meta?: { monthsWithSales?: string[]; months?: string[] };
-  sales?: { byDay: { date: string }[]; byStateCategory: StateCatRow[] };
+  sales?: { byStateCategory: StateCatRow[] };
 };
 export type ForecastResp = { data?: { months?: Record<string, { salesSen?: number }> } };
-export type InvoiceRow = { id?: string; invoiceNo?: string | null; customerName?: string | null; invoiceDate?: string | null; status: string; totalSen?: number | null };
-export type InvoicesResp = { data?: InvoiceRow[] };
+/** Invoiced per month, every invoice except cancelled ones (GET /api/invoices/monthly-totals). */
+export type InvoicedResp = { data?: { month: string; totalSen: number }[] };
 
 /** What this user may read, from usePermissions (client-side; server still decides). */
 export type SalesAccess = {
@@ -67,13 +67,13 @@ export type SalesAccess = {
 type Slot<T> = { data: T | null; loading: boolean; failure: CachedFetchFailure | null; error: string | null };
 
 export function useSalesData(periodKey: string, access: SalesAccess) {
-  const proto = useCachedJson<ProtoFeed>(access.view ? HOME_FEED_URL : null, 300, { retryStale: true });
+  const proto = useCachedJson<ProtoFeed>(access.view ? SALES_FEED_URL : null, 300, { retryStale: true });
   const overview = useCachedJson<Overview>(access.view ? `/api/dashboard/overview?period=${periodKey}` : null, 300, { retryStale: true });
   const split = useCachedJson<RevenueSplitResp>(access.view ? `/api/dashboard/overview/revenue-split?period=${periodKey}` : null);
   const soStats = useCachedJson<SoStats>(access.view ? "/api/sales-orders/stats" : null);
   const pending = useCachedJson<PendingValue>(access.view && access.delivery ? "/api/delivery-orders/pending-value" : null);
   const doStats = useCachedJson<DoStats>(access.view && access.delivery ? "/api/delivery-orders/stats" : null);
-  const invoices = useCachedJson<InvoicesResp>(access.view && access.invoices ? "/api/invoices" : null);
+  const invoices = useCachedJson<InvoicedResp>(access.view && access.invoices ? "/api/invoices/monthly-totals" : null);
   const forecast = useCachedJson<ForecastResp>(access.view && access.accounting ? "/api/accounting/forecast" : null);
 
   const refreshers = [proto, overview, split, soStats, pending, doStats, invoices, forecast].map((r) => r.refresh);

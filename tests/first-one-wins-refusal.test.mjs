@@ -52,6 +52,7 @@ const TWM = read("src/api/routes/three-way-match.ts");
 const SCAN = read("src/pages/worker/scan.tsx");
 const WORKER = read("src/api/routes/worker.ts");
 const RACKQR = read("src/api/lib/sticker-resolve.ts");
+const BARCODES = read("src/api/lib/card-barcodes.ts");
 const PROD = read("src/api/routes/production-orders.ts");
 
 // Two orders, deliberately with the SAME NUMBER OF LINES so a positional read
@@ -252,48 +253,45 @@ test("-144 the position is read against the SAME order the stock draw-down uses"
 test("-145 a schedule barcode resolves only to a SOLE match, never to matches[0]", () => {
   assert.match(
     SCAN,
-    /matches\.find\(\(m\) => m\.jobCard\.id === barcodeJcId\)\s*\?\?\s*\(matches\.length === 1 \? matches\[0\] : undefined\)/,
+    /found\.find\(\(m\) => m\.jobCard\.id === line\)\s*\?\?\s*\(found\.length === 1 \? found\[0\] : undefined\)/,
   );
   assert.doesNotMatch(
     SCAN,
-    /matches\.find\(\(m\) => m\.jobCard\.id === barcodeJcId\)\s*\?\?\s*matches\[0\];/,
-    "matches[0] on the PO-number branch is EVERY card on the order",
+    /found\.find\(\(m\) => m\.jobCard\.id === line\)\s*\?\?\s*found\[0\];/,
+    "found[0] on the PO-number branch is EVERY card on the order",
   );
 });
 
 test("-145 the whole-card completion still hangs off that single hit", () => {
   // The danger is the pairing, not either half: an arbitrary card marked
   // `wholeCard: true` completes work nobody scanned.
-  assert.match(SCAN, /setResult\(\{ kind: "lookup", \.\.\.hit, wholeCard: true \}\)/);
+  assert.match(SCAN, /return hit \? await offer\(\{ \.\.\.hit, wholeCard: true, raw \}, setResult\) : notFound\("sticker"\);/);
+  assert.equal((SCAN.match(/wholeCard: true/g) ?? []).length, 1);
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
 // BUG-2026-08-13-152 — an 8-digit hash is not an identity.
 // ═══════════════════════════════════════════════════════════════════════════
 
+test("-146 the one place that resolves a barcode counts the claimants instead of taking the first", () => {
+  // `deriveBarcodeToken` folds the job-card id to 8 digits (`% 100_000_000`), and
+  // the lookup has NO status filter (deliberately, so a finished card says
+  // "already done"): the population is every card the department has ever had.
+  // First-one-wins on that NON-UNIQUE key decides which physical piece a worker
+  // just handled. The behaviour itself: tests/card-barcodes.test.mjs.
+  assert.match(BARCODES, /return cards\.length === 1 \? cards\[0\] : null;/);
+  assert.doesNotMatch(BARCODES, /\.find\(/, "picking the first card that folds to the same 8 digits is the bug");
+  // A refusal that leaves no trace is a silent "Not found" nobody can debug.
+  assert.match(BARCODES, /code is ambiguous — refusing to guess/);
+});
+
 for (const [label, src] of [
   ["worker.ts scan-lookup", WORKER],
   ["sticker-resolve.ts (resolvePo, moved out of public-rack-qr.ts)", RACKQR],
 ]) {
-  test(`-146 ${label} counts the claimants on a barcode token instead of taking the first`, () => {
-    // `deriveBarcodeToken` folds the job-card id to 8 digits (`% 100_000_000`).
-    // Its own comment justifies that as "bounded by current WIP for one dept" —
-    // but the SELECT beneath it has NO status filter (deliberately, so a
-    // finished card says "already done"), so the real population is every card
-    // the department has ever had. `.find` over that is first-one-wins on a
-    // NON-UNIQUE key, deciding which physical piece a worker just handled.
-    assert.match(
-      src,
-      /const tokenHits = cand\.filter\([\s\S]{0,200}?deriveBarcodeToken\(j\.id, j\.departmentCode \?\? deptCode\) === term,[\s\S]{0,40}?\);/,
-    );
-    assert.match(src, /const hit = tokenHits\.length === 1 \? tokenHits\[0\] : undefined;/);
-    assert.doesNotMatch(
-      src,
-      /const hit = cand\.find\(/,
-      "picking the first card that folds to the same 8 digits is the bug",
-    );
-    // A refusal that leaves no trace is a silent "Not found" nobody can debug.
-    assert.match(src, /barcode token is ambiguous — refusing to guess/);
+  test(`-146 ${label} asks that one place and works no code out itself`, () => {
+    assert.match(src, /await cardOfBarcode\(/);
+    assert.doesNotMatch(src, /deriveBarcodeToken/);
   });
 }
 

@@ -7,8 +7,8 @@ import { useOutsourceTasks } from "./use-outsource-tasks";
 
 export function OutsourceTaskTile(): JSX.Element | null {
   const t = useT();
-  const { state } = useOutsourceTasks();
-  if (state.kind !== "ready") return null;
+  const { data } = useOutsourceTasks();
+  if (!data) return null;
   return (
     <Link
       to="/worker/tasks"
@@ -17,7 +17,7 @@ export function OutsourceTaskTile(): JSX.Element | null {
       <PackageOpen className="h-6 w-6 shrink-0" aria-hidden />
       <span className="min-w-0 flex-1">
         <span className="block font-bold">{t("tasks.title")}</span>
-        <span className="block text-sm text-[#5A5550]">{summarizeTasks(t, state.incomplete)}</span>
+        <span className="block text-sm text-[#5A5550]">{summarizeTasks(t, data.incomplete)}</span>
       </span>
       <ChevronRight className="h-5 w-5 shrink-0" aria-hidden />
     </Link>

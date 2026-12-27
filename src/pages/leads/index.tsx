@@ -6,7 +6,7 @@
 // keyed on the lead id — so a lead holds every detail and ANY salesperson can
 // take over. See docs/plans/2026-07-30-crm-unified-customer.md.
 // ---------------------------------------------------------------------------
-import { httpWords, serverWords } from "@/lib/humanize-error";
+import { httpWords, humanizeError, serverWords } from "@/lib/humanize-error";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Plus, Phone, Mail, Trash2, CalendarClock, X, GripVertical, Tag, LayoutGrid, List } from "lucide-react";
@@ -193,7 +193,7 @@ export default function LeadsPage() {
         setListError(null);
       })
       .catch((e: unknown) => {
-        if (!cancelled) setListError(e instanceof Error && e.message ? e.message : "Couldn't load the leads.");
+        if (!cancelled) setListError(humanizeError(e, "Couldn't load the leads."));
       })
       .finally(() => {
         if (!cancelled) setListLoading(false);

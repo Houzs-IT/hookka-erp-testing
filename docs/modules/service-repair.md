@@ -103,29 +103,31 @@ legacy path) plus component-level picks on `affectedProducts[].components`, all 
 ## Key functions / sections (locate-to-function)
 | Symbol / section | file:line | Role |
 |---|---|---|
-| `ServiceCasesListPage` | `src/pages/service-cases/index.tsx:259` | Case list |
+| `ServiceCasesListPage` | `src/pages/service-cases/index.tsx:268` | Case list |
 | `ServiceCaseDetailPage` | `src/pages/service-cases/detail.tsx:204` | Case command center (header/tabs/orchestration) |
 | `CasePipeline` | `src/pages/service-cases/detail.tsx:965` | Auto-computed display-only progress stepper |
 | `RootCausePanel` | `src/pages/service-cases/detail.tsx:1052` | Multi root-cause editor (manual Add/Save; verifiedSave ref impl) |
 | `StockTopUpPanel` | `src/pages/service-cases/detail.tsx:2448` | Records `SERVICE_REPLACEMENT` stock adjustments vs the case |
 | `SpawnServiceOrderModal` | `src/pages/service-cases/detail.tsx:3126` | Spawns a SV order (`isServiceOrder`+`caseId`) under the case |
-| `ServiceOrdersListPage` | `src/pages/service-orders/index.tsx:119` | Plural SV-order list |
-| `CreateServiceOrderModal` | `src/pages/service-orders/index.tsx:323` | Create a plural SV order |
+| `ServiceOrdersListPage` | `src/pages/service-orders/index.tsx:134` | Plural SV-order list |
+| `CreateServiceOrderModal` | `src/pages/service-orders/index.tsx:363` | Create a plural SV order |
 | `ServiceOrderDetailPage` | `src/pages/service-orders/detail.tsx:129` | Plural SV-order detail (returns, repair scope) |
-| `app.post("/")` (case create) | `src/api/routes/service-cases.ts:685` | Create case + RCA/affected-products sanitize |
-| `app.put("/:id")` (case edit) | `src/api/routes/service-cases.ts:828` | Case edit (`ensureCaseLinkColumns` `:239`) |
-| `STATUS_TRANSITIONS` (case) | `src/api/routes/service-cases.ts:61` | Legal case status moves |
+| `app.post("/")` (case create) | `src/api/routes/service-cases.ts:736` | Create case + RCA/affected-products sanitize |
+| `app.put("/:id")` (case edit) | `src/api/routes/service-cases.ts:879` | Case edit (`ensureCaseLinkColumns` `:239`) |
+| `STATUS_TRANSITIONS` (case) | `src/api/routes/service-cases.ts:69` | Legal case status moves |
 | `sanitizeRootCauses` / `synthesizeRootCauses` | `src/api/routes/service-cases.ts:186 / 216` | RCA normalization |
-| `app.post("/")` (SV-order create) | `src/api/routes/service-orders.ts:565` | Plural SV order create (`ensureServiceOrderMigrations` `:531`) |
-| `app.put("/:id/mode")` | `src/api/routes/service-orders.ts:1222` | Set SV-order mode/scope |
-| `app.post("/:id/returns")` | `src/api/routes/service-orders.ts:1489` | Record a return line |
-| `app.post("/:id/returns/:rid/scrap")` | `src/api/routes/service-orders.ts:1690` | Scrap a return → `stock_movements`/`cost_ledger` |
+| `app.post("/")` (SV-order create) | `src/api/routes/service-orders.ts:573` | Plural SV order create (`ensureServiceOrderMigrations` `:531`) |
+| `app.put("/:id/mode")` | `src/api/routes/service-orders.ts:1237` | Set SV-order mode/scope |
+| `app.post("/:id/returns")` | `src/api/routes/service-orders.ts:1497` | Record a return line |
+| `app.post("/:id/returns/:rid/scrap")` | `src/api/routes/service-orders.ts:1698` | Scrap a return → `stock_movements`/`cost_ledger` |
 | `deriveTopLevelWipKey` | `src/api/lib/bom-wip-breakdown.ts:125` | THE shared WIP-key formula (repair scope + job cards) |
 | `validateRepairScopeInput` | `src/lib/repair-scope.ts:292` | Strict write-side repair-scope validator |
 | `filterWipsByRepairScope` / `filterWipsByRepairComponents` | `src/lib/repair-scope.ts:410 / 443` | Job-card WIP filter by scope/components |
 | SV-order pricing skip | `src/api/routes/sales-orders.ts:1926` | Service orders keep the operator-typed price (0 = free); flag read at `:1841` |
 
 ## Gotchas
+
+- **The case, repair order and delivery return lists are one page of 500, newest first** (`src/api/lib/older-list.ts`): `?q=` searches all records, `?before=<nextCursor>` is the next page, `GET .../counts` gives the chip figures. Child rows are read for the ids on the page, so a new child table must be read the same way (`rowsForIds`).
 - **Dashboard "Top issues" (2026-09-21).** `src/api/lib/service-issue-stats.ts` is the single definition: a case with several root causes counts once per distinct cause (rows can sum past the case total; % = share of cases); no cause = the always-shown "Not yet analysed" row; avg close = whole days created to closed over CLOSED cases; prevention values are `PENDING`(shown "Planned")/`IN_PROGRESS`/`DONE`/`NOT_NEEDED`, none = "No prevention recorded". The slice self-applies `rootcauses`/`responsibleunit` (same idempotent ALTER as `service-cases.ts` `ensureCaseLinkColumns`) and falls back to legacy `root_cause_category`. How many live cases actually have a root cause is UNMEASURED.
 - **List stage reads are scoped.** Both lists (`index.tsx` and `src/pages/m/screens/cases/use-case-rows.ts`) read delivery orders (`fields=case-pipeline`) and production orders only for the cases' SV order ids, through `useScopedRows` (`src/lib/use-scoped-rows.ts`, 100 ids a request). Never fetch either list whole.
 - **List Source column (2026-09-23).** `index.tsx` builds `row.source` once (`sourceNo`, or `EXTERNAL (<externalRef>)` for external cases, same text as the detail header); the grid cell, sort, filter, search and CSV all read that field — change it there, not in the column `render`. The column is `noClip` so a long ref widens it instead of ending in an ellipsis. `externalRef` comes from the list API's `rowToApi`.

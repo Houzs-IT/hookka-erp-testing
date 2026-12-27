@@ -8672,7 +8672,7 @@ function ApInvoicesTab({ accounts }: { accounts: ChartOfAccount[] }) {
             actions={<>
               <Button variant="outline" size="sm" onClick={() => printVoucher(buildOtherPartyBillVoucher(b, accounts))}><Printer className="h-4 w-4" /> Print</Button>
               {(b.attachmentCount ?? 0) > 0 && (
-                <Button variant="outline" size="sm" onClick={() => void printBillWithFiles(b, accounts).catch((e: Error) => toast.error(`Not printed — ${e.message}`))}><Printer className="h-4 w-4" /> Print + files</Button>
+                <Button variant="outline" size="sm" onClick={() => void printBillWithFiles(b, accounts).catch((e: Error) => toast.error(`Not printed — ${humanizeError(e)}`))}><Printer className="h-4 w-4" /> Print + files</Button>
               )}
               {!voided && <Button variant="outline" size="sm" onClick={() => { close(); setBillPopup({ mode: "edit", bill: b }); }}>Edit</Button>}
               <Button variant="outline" size="sm" onClick={() => { close(); setBillPopup({ mode: "copy", bill: b }); }}>Copy</Button>
@@ -9120,7 +9120,7 @@ function ArInvoicesTab({ accounts }: { accounts: ChartOfAccount[] }) {
             actions={<>
               <Button variant="outline" size="sm" onClick={() => printVoucher(buildOtherPartyBillVoucher(b, accounts))}><Printer className="h-4 w-4" /> Print</Button>
               {(b.attachmentCount ?? 0) > 0 && (
-                <Button variant="outline" size="sm" onClick={() => void printBillWithFiles(b, accounts).catch((e: Error) => toast.error(`Not printed — ${e.message}`))}><Printer className="h-4 w-4" /> Print + files</Button>
+                <Button variant="outline" size="sm" onClick={() => void printBillWithFiles(b, accounts).catch((e: Error) => toast.error(`Not printed — ${humanizeError(e)}`))}><Printer className="h-4 w-4" /> Print + files</Button>
               )}
               {!voided && <Button variant="outline" size="sm" onClick={() => { close(); setBillPopup({ mode: "edit", bill: b }); }}>Edit</Button>}
               <Button variant="outline" size="sm" onClick={() => { close(); setBillPopup({ mode: "copy", bill: b }); }}>Copy</Button>
@@ -9608,7 +9608,7 @@ function OtherPartyBillsManager({ parties, accounts, side, formOnly }: { parties
       [{ label: "Open the bill", action: () => setDetailBillId(b.id) }],
       [
         { label: "Print", action: () => printVoucher(buildOtherPartyBillVoucher(b, accounts)) },
-        ...((b.attachmentCount ?? 0) > 0 ? [{ label: "Print + files", action: () => void printBillWithFiles(b, accounts).catch((e: Error) => toast.error(`Not printed — ${e.message}`)) }] : []),
+        ...((b.attachmentCount ?? 0) > 0 ? [{ label: "Print + files", action: () => void printBillWithFiles(b, accounts).catch((e: Error) => toast.error(`Not printed — ${humanizeError(e)}`)) }] : []),
       ],
       [
         ...(active ? [{ label: "Edit", action: () => editBill(b) }] : []),
@@ -9896,7 +9896,7 @@ function OtherPartyBillsManager({ parties, accounts, side, formOnly }: { parties
             actions={<>
               <Button variant="outline" size="sm" onClick={() => printVoucher(buildOtherPartyBillVoucher(b, accounts))}><Printer className="h-4 w-4" /> Print</Button>
               {(b.attachmentCount ?? 0) > 0 && (
-                <Button variant="outline" size="sm" onClick={() => void printBillWithFiles(b, accounts).catch((e: Error) => toast.error(`Not printed — ${e.message}`))}><Printer className="h-4 w-4" /> Print + files</Button>
+                <Button variant="outline" size="sm" onClick={() => void printBillWithFiles(b, accounts).catch((e: Error) => toast.error(`Not printed — ${humanizeError(e)}`))}><Printer className="h-4 w-4" /> Print + files</Button>
               )}
               {active && <Button variant="outline" size="sm" onClick={() => { close(); editBill(b); }}>Edit</Button>}
               <Button variant="outline" size="sm" onClick={() => { close(); copyBill(b); }}>Copy</Button>
@@ -11739,7 +11739,7 @@ function DocAttachmentsBlock({ base, docNo, voided, lockedNote, onChanged }: {
     let dead = false;
     fetchAttachments(base)
       .then((d) => { if (!dead) setList({ key, ...d }); })
-      .catch((e: Error) => { if (!dead) { setList({ key, rows: [], canAdd: false, canDelete: false }); toast.error(e.message); } });
+      .catch((e: Error) => { if (!dead) { setList({ key, rows: [], canAdd: false, canDelete: false }); toast.error(humanizeError(e)); } });
     return () => { dead = true; };
   }, [key, base, toast]);
   const loading = list?.key !== key;

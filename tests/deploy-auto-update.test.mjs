@@ -12,7 +12,7 @@ test("a new deploy reloads on the next page change (never mid-form)", () => {
   assert.match(hook, /export function useAutoUpdateOnNavigate/);
   assert.match(
     hook,
-    /useEffect\(\(\) => \{\s*if \(staleRef\.current\) window\.location\.reload\(\);\s*\}, \[pathname\]\);/,
+    /useEffect\(\(\) => \{\s*if \(staleRef\.current\) reload\(\);\s*\}, \[pathname\]\);/,
   );
 });
 
@@ -32,12 +32,9 @@ test("a new deploy shows a toast, not a blocking reload dialog", () => {
 });
 
 test("every app shell picks up a new deploy", () => {
-  for (const f of ["src/layouts/DashboardLayout.tsx", "src/pages/m/MobileLayout.tsx"]) {
+  // The worker portal too: it used to reload at once, also in the middle of a punch or a scan. How it
+  // waits for a quiet moment is in worker-saved-copies.test.mjs.
+  for (const f of ["src/layouts/DashboardLayout.tsx", "src/pages/m/MobileLayout.tsx", "src/layouts/WorkerLayout.tsx"]) {
     assert.match(readFileSync(f, "utf8"), /useAutoUpdateOnNavigate\(/, f);
   }
-  // The worker portal reloads immediately on detection (no long forms there).
-  assert.match(
-    readFileSync("src/layouts/WorkerLayout.tsx", "utf8"),
-    /useVersionCheck\(\{ onNewVersion: \(\) => window\.location\.reload\(\) \}\)/,
-  );
 });

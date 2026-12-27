@@ -30,6 +30,7 @@ import { hasPermission } from "../lib/rbac";
 import { apiRateLimit } from "../lib/api-rate-limit";
 import { checkLoginRateLimit, clientIp } from "../lib/rate-limit";
 import { mailSoon } from "../lib/meeting-mail";
+import { HUB_BADGE_TIMEOUT_MS, hubCount, lastHubCount } from "../lib/hub-badge";
 
 const app = new Hono<Env>();
 export const publicMeetings = new Hono<Env>();
@@ -91,11 +92,11 @@ async function hubFor(c: Context<Env>): Promise<Hub | Response> {
   };
 }
 
-function hubFetch(hub: Hub, path: string, init: RequestInit = {}): Promise<Response> {
+function hubFetch(hub: Hub, path: string, init: RequestInit = {}, timeoutMs = HUB_TIMEOUT_MS): Promise<Response> {
   const headers = new Headers(init.headers);
   headers.set("Authorization", `Bearer ${hub.key}`);
   for (const [k, v] of Object.entries(hub.headers)) headers.set(k, v);
-  return fetch(`${hub.base}/api/v1/sys/meetings${path}`, { ...init, headers, signal: AbortSignal.timeout(HUB_TIMEOUT_MS) });
+  return fetch(`${hub.base}/api/v1/sys/meetings${path}`, { ...init, headers, signal: AbortSignal.timeout(timeoutMs) });
 }
 
 /** One hub call answered to the browser. 400/403/404/409/413/429 carry the hub's own body. */
@@ -186,6 +187,19 @@ function maybePush(c: Context<Env>) {
   }
 }
 
+/** Unread meeting updates for the shared badge read; null when the hub is not connected or does not answer. */
+export async function meetingsUnreadCount(c: Context<Env>): Promise<number | null> {
+  const hub = await hubFor(c);
+  if (hub instanceof Response) return null;
+  const res = await hubFetch(hub, "/unread", {}, HUB_BADGE_TIMEOUT_MS);
+  if (!res.ok) {
+    console.warn(`[meetings] hub answered ${res.status} to the unread count`);
+    return null;
+  }
+  const n = Number(((await res.json()) as { unread?: unknown }).unread);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 /* ---------- signed-in routes ---------- */
 
 app.get("/status", async (c) => {
@@ -218,12 +232,15 @@ app.get("/mine", async (c) => {
 app.get("/unread-count", async (c) => {
   const hub = await hubFor(c);
   if (hub instanceof Response) return hub;
-  const res = await relay(c, hubFetch(hub, "/unread"));
-  if (!res.ok) return res;
+  const key = `meetings|${hub.headers["X-Reporter-Id"]}`;
+  const n = await hubCount(c, key, true, () => meetingsUnreadCount(c));
+  if (n === null) {
+    const last = lastHubCount(key);
+    return c.json(last === null ? { state: "unknown" } : { state: "unknown", count: last });
+  }
   // Every signed-in page polls this, so it also sends waiting meeting emails (reminders too), at most once a minute.
   mailSoon(c, true);
-  const n = Number(((await res.json()) as { unread?: unknown }).unread);
-  return c.json({ count: Number.isFinite(n) && n > 0 ? n : 0 });
+  return c.json({ count: n });
 });
 
 app.post("/notifications/read", async (c) => {

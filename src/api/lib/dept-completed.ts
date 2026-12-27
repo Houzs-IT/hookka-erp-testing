@@ -18,7 +18,12 @@
 // Read-only.
 // ---------------------------------------------------------------------------
 
-import { DEPT_DONE_CTES, type DeptRevenueRow } from "./dept-revenue";
+import type { Context } from "hono";
+import type { Env } from "../worker";
+import { mytWallClock } from "../../lib/utils";
+import { freshReads } from "./db-reads";
+import { DEPT_DONE_CTES, DEPT_DONE_SINCE_CTES, ORDERS_SINCE, ORDERS_SINCE_CTE, type DeptRevenueRow } from "./dept-revenue";
+import { cached } from "./kv-cache";
 
 type Db = {
   prepare(sql: string): { bind(...args: unknown[]): { all<T = unknown>(): Promise<{ results?: T[] }> } };
@@ -44,14 +49,15 @@ const ORDER_KEY = `COALESCE(po.salesOrderId, po.consignmentOrderId, po.id)`;
 // Active Jobs count a set (owner 2026-11-12: 「肯定是这样啊」). Before, an
 // order counted on every day one of its modules finished. A cancelled
 // production order that never finished doesn't hold the set open.
-const sofaSets = (orgFilter: string) => `
+const sofaSets = (orgFilter: string, ownOrders = "") => `
   po_dept_state AS (
     SELECT jc.productionOrderId,
            jc.departmentCode,
            MAX(CASE WHEN ${DONE} THEN jc.completedDate END) AS done_at,
            CASE WHEN SUM(CASE WHEN ${DONE} THEN 1 ELSE 0 END) = COUNT(*) THEN 1 ELSE 0 END AS all_done
       FROM job_cards jc
-     WHERE jc.departmentCode IS NOT NULL
+     WHERE jc.departmentCode IS NOT NULL${ownOrders && `
+       AND jc.productionOrderId IN (SELECT id FROM ${ownOrders})`}
      GROUP BY jc.productionOrderId, jc.departmentCode
   ),
   sofa_sets AS (
@@ -73,13 +79,13 @@ const num = (v: unknown) => {
   return Number.isFinite(n) ? n : 0;
 };
 
-/** Per department per day, every day on record (for the best day and the drill).
- *  orgId null = every org (the worker portal is single-org, like the rest of worker.ts). */
-export async function loadDeptCompletedByDay(db: Db, orgId: string | null): Promise<DeptDayCount[]> {
-  const orgFilter = orgId === null ? "TRUE" : "po.orgId = ?";
+/** Per department per day, every day on record (for the best day and the drill):
+ *  one pass over every job card, about 7 seconds on live. With `since`
+ *  (YYYY-MM-DD) only the days from then on, read from the orders worked on since. */
+export async function loadDeptCompletedByDay(db: Db, orgId: string, since?: string): Promise<DeptDayCount[]> {
   const res = await db
     .prepare(
-      `WITH ${PER_PO_DEPT}, ${sofaSets(orgFilter)}
+      `WITH ${since ? DEPT_DONE_SINCE_CTES : PER_PO_DEPT}, ${sofaSets("po.orgId = ?", since && ORDERS_SINCE)}
        SELECT x.dept AS "dept", x.day AS "day", SUM(x.bed) AS "bed", SUM(x.sofa) AS "sofa"
          FROM (
            SELECT d.departmentCode AS dept,
@@ -88,8 +94,9 @@ export async function loadDeptCompletedByDay(db: Db, orgId: string | null): Prom
                   0 AS sofa
              FROM dept_done d
              JOIN production_orders po ON po.id = d.productionOrderId
-            WHERE ${orgFilter}
-              AND d.done_at IS NOT NULL
+            WHERE po.orgId = ?
+              AND d.done_at IS NOT NULL${since ? `
+              AND substr(d.done_at::text, 1, 10) >= ?` : ""}
             GROUP BY d.departmentCode, substr(d.done_at::text, 1, 10)
            UNION ALL
            SELECT ss.departmentCode AS dept,
@@ -97,12 +104,13 @@ export async function loadDeptCompletedByDay(db: Db, orgId: string | null): Prom
                   0 AS bed,
                   COUNT(*) AS sofa
              FROM sofa_sets ss
-            WHERE ss.set_at IS NOT NULL
+            WHERE ss.set_at IS NOT NULL${since ? `
+              AND substr(ss.set_at::text, 1, 10) >= ?` : ""}
             GROUP BY ss.departmentCode, substr(ss.set_at::text, 1, 10)
          ) x
         GROUP BY x.dept, x.day`,
     )
-    .bind(...(orgId === null ? [] : [orgId, orgId]))
+    .bind(...(since ? [since, orgId, orgId, since, since] : [orgId, orgId]))
     .all<{ dept: string | null; day: string | null; bed: unknown; sofa: unknown }>();
   const out: DeptDayCount[] = [];
   for (const r of res.results ?? []) {
@@ -111,6 +119,33 @@ export async function loadDeptCompletedByDay(db: Db, orgId: string | null): Prom
     out.push({ dept: r.dept, date, bedframeUnits: num(r.bed), sofaSets: num(r.sofa) });
   }
   return out;
+}
+
+/** Days counted again on every refresh; the older ones come from the kept history. */
+const DAYS_COUNTED_AGAIN = 7;
+
+/**
+ * loadDeptCompletedByDay as the screens read it: ONE kept copy for the Scan page,
+ * Floor Live and the dashboards, two minutes fresh, never waited for once it
+ * exists. Every phone used to start the full pass by itself when the copy was two
+ * minutes old. Now a refresh counts the last week only; the full pass runs once an
+ * hour, so a correction of an older day shows within the hour. The five-minute job
+ * (POST /api/internal/warm-lists, `awaitStale`) keeps both copies there overnight.
+ */
+export async function deptCompletedByDay(c: Context<Env>, orgId: string, opts?: { awaitStale?: boolean }): Promise<DeptDayCount[]> {
+  // A kept copy is built from live counts, never from Hyperdrive's 60 s cache.
+  const db = freshReads(c.var.DB);
+  const keep = { ...opts, staleSeconds: 86_400 };
+  return cached(c, `dept-completed:byday:${orgId}`, 120, async () => {
+    const first = mytWallClock();
+    first.setUTCDate(first.getUTCDate() - DAYS_COUNTED_AGAIN);
+    const since = first.toISOString().slice(0, 10);
+    const [history, recent] = await Promise.all([
+      cached(c, `dept-completed:history:${orgId}`, 3600, () => loadDeptCompletedByDay(db, orgId), keep),
+      loadDeptCompletedByDay(db, orgId, since),
+    ]);
+    return [...history.filter((d) => d.date < since), ...recent];
+  }, keep);
 }
 
 /** One day straight from the per-day rows (same numbers as the range query for a single day). */
@@ -181,7 +216,7 @@ export async function loadDeptCompletedRange(db: Db, orgId: string, from: string
 export async function loadUpholsterySofaSets(db: Db, orgId: string, from: string, to: string): Promise<{ day: string; customerName: string }[]> {
   const res = await db
     .prepare(
-      `WITH ${sofaSets("po.orgId = ?")}
+      `WITH ${ORDERS_SINCE_CTE}, ${sofaSets("po.orgId = ?", ORDERS_SINCE)}
        SELECT substr(ss.set_at::text, 1, 10) AS "day", ss.customer_name AS "customerName"
          FROM sofa_sets ss
         WHERE ss.departmentCode = 'UPHOLSTERY'
@@ -189,7 +224,7 @@ export async function loadUpholsterySofaSets(db: Db, orgId: string, from: string
           AND substr(ss.set_at::text, 1, 10) >= ?
           AND substr(ss.set_at::text, 1, 10) <= ?`,
     )
-    .bind(orgId, from, to)
+    .bind(from, orgId, from, to)
     .all<{ day: string | null; customerName: string | null }>();
   return (res.results ?? []).filter((r) => r.day).map((r) => ({ day: String(r.day), customerName: r.customerName || "—" }));
 }

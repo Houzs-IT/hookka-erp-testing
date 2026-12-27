@@ -4,6 +4,7 @@ import { useSeriesToggle } from "./use-series-toggle";
 import { memo, useMemo, useState } from "react";
 import { Area, BarChart, Bar, CartesianGrid, ComposedChart, Line, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer, ReferenceLine } from "recharts";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { OPERATIONS_FEED_URL } from "@/lib/dashboard-feed-urls";
 import { useRevalidateOnShow } from "./keep-alive";
 import { formatCurrency } from "@/lib/utils";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
@@ -158,7 +159,7 @@ export function DeptEfficiencyCard({ employee, period, target }: { employee: Emp
 function ProductionDailyPanelsImpl({
   period, sub, onPeriodChange,
 }: { period: Period; sub: "plan" | "revenue"; onPeriodChange: (p: Period) => void }) {
-  const { data, loading, error, refresh } = useCachedJson<Feed>("/api/dashboard/prototype", 300, { retryStale: true });
+  const { data, loading, error, refresh } = useCachedJson<Feed>(OPERATIONS_FEED_URL, 300, { retryStale: true });
   // A kept-alive tab shown again with nothing good retries, as a remount did.
   useRevalidateOnShow(!data || !!error, refresh);
   const [metric, setMetric] = useState<"units" | "orders">("units");

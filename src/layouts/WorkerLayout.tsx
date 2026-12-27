@@ -21,7 +21,9 @@ import {
   LANG_LABELS,
   type WorkerLang,
 } from "@/lib/worker-i18n";
-import { useVersionCheck } from "@/lib/use-version-check";
+import { useAutoUpdateOnNavigate } from "@/lib/use-version-check";
+import { useDay } from "@/pages/worker/use-day";
+import { WORKER_ME_KEY, forgetWorkerCopies } from "@/lib/worker-copies";
 import { LoadNotice } from "@/components/layout/load-notice";
 import PwaInstallPrompt from "@/components/pwa-install-prompt";
 import { HighlightFromUrl } from "@/components/HighlightFromUrl";
@@ -29,7 +31,12 @@ import { HighlightFromUrl } from "@/components/HighlightFromUrl";
 // Keys used across the portal. Single source of truth so other
 // pages (e.g. login) can clear / set them consistently.
 export const WORKER_TOKEN_KEY = "hookka.worker.token";
-export const WORKER_ME_KEY = "hookka.worker.me";
+export { WORKER_ME_KEY };
+
+// When a phone may load a new version by itself: it comes back after 2 minutes in a pocket, or nobody touched it
+// for 10 minutes. A phone on a stand scans for hours without a touch, so a request counts as use too.
+let askedAt = 0;
+const WORKER_QUIET = { awayMs: 2 * 60_000, idleMs: 10 * 60_000, usedAt: () => askedAt };
 
 export type WorkerMe = {
   id: string;
@@ -62,6 +69,7 @@ export function clearWorkerAuth() {
   } catch {
     /* ignore */
   }
+  forgetWorkerCopies();
 }
 
 // Fetch wrapper that auto-attaches the X-Worker-Token header and
@@ -72,6 +80,7 @@ export async function workerFetch(
   input: string,
   init: RequestInit = {},
 ): Promise<Response> {
+  askedAt = Date.now();
   const token = getWorkerToken();
   const headers = new Headers(init.headers);
   if (token) headers.set("X-Worker-Token", token);
@@ -116,10 +125,11 @@ export default function WorkerLayout() {
   // worker portal never refreshed when a new deploy landed — a worker's phone
   // stayed stuck on whatever build it cached (owner 2026-06-18: a NEW phone,
   // refreshed, still showed the old aim-box barcode build instead of tap-to-pick,
-  // because nothing told it to update). Poll for a new deploy and reload silently:
-  // workers have no unsaved form state, so a refresh just gets them the latest
-  // scanner. No loop risk — after reload the loaded hash == the deployed hash.
-  useVersionCheck({ onNewVersion: () => window.location.reload() });
+  // because nothing told it to update). A new deploy is loaded with the next page,
+  // or when the phone comes back from the pocket: never in the middle of a punch
+  // or a scan (BUG-2026-12-26-211145).
+  useAutoUpdateOnNavigate(undefined, WORKER_QUIET);
+  const day = useDay();
 
   // Reactive token check — redirect to login if missing.
   const [token, setToken] = useState<string | null>(getWorkerToken());
@@ -200,7 +210,8 @@ export default function WorkerLayout() {
         {!isLogin && <PwaInstallPrompt />}
         <HighlightFromUrl />
         <LoadNotice message={t("load.missing")} action={t("load.retry")} className="mb-3" />
-        <Outlet />
+        {/* A phone left open overnight starts the day with a new page: yesterday's punch and dates are gone. */}
+        <Outlet key={day} />
       </main>
 
       {/* ----- Bottom tab bar (hidden on login) ----- */}

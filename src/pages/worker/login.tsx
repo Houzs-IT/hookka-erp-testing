@@ -39,6 +39,8 @@ import {
   WORKER_ME_KEY,
   type WorkerMe,
 } from "@/layouts/WorkerLayout";
+import { forgetWorkerCopies } from "@/lib/worker-copies";
+import { lostTitle, whyLost } from "./lost";
 
 type Mode = "login" | "setup" | "reset";
 type ThemeName = "dark" | "light";
@@ -385,8 +387,8 @@ export default function WorkerLoginPage() {
         return;
       }
       finalizeLogin(data);
-    } catch {
-      setError(t("common.error"));
+    } catch (e) {
+      setError(lostTitle(t, whyLost(e)));
       setPin("");
     } finally {
       setLoading(false);
@@ -428,8 +430,8 @@ export default function WorkerLoginPage() {
         return;
       }
       finalizeLogin(data);
-    } catch {
-      setError(t("common.error"));
+    } catch (e) {
+      setError(lostTitle(t, whyLost(e)));
     } finally {
       setLoading(false);
     }
@@ -476,8 +478,8 @@ export default function WorkerLoginPage() {
       setPhoneLast4("");
       setError(null);
       setNotice(t("login.pinChanged"));
-    } catch {
-      setError(t("common.error"));
+    } catch (e) {
+      setError(lostTitle(t, whyLost(e)));
     } finally {
       setLoading(false);
     }
@@ -485,6 +487,7 @@ export default function WorkerLoginPage() {
 
   // Shared happy-path — store token + worker, go home
   function finalizeLogin(data: { token: string; worker: WorkerMe }) {
+    forgetWorkerCopies(); // nothing the last worker on this phone read
     try {
       localStorage.setItem(WORKER_TOKEN_KEY, data.token);
       localStorage.setItem(WORKER_ME_KEY, JSON.stringify(data.worker));

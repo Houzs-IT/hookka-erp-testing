@@ -1,7 +1,6 @@
 import { PRODUCTION_ORDERS_ON } from "@/lib/production-orders-switch";
 import { Link, useLocation } from "react-router-dom";
 import { useState, useEffect, useCallback } from "react";
-import { BADGE_OFFSET_MS, everyMinute } from "@/lib/badge-schedule";
 import {
   Activity,
   Bot,
@@ -65,7 +64,7 @@ import { prefetchRoute } from "@/lib/route-prefetch";
 import { markWorkspaceOpenIntent } from "@/lib/workspaceTabs";
 import { useMeetingsUnread } from "@/lib/meetings-unread";
 import { useMailWaiting } from "@/lib/mail-waiting";
-import { isUnread, tryLoadNotifications } from "@/lib/notifications-feed";
+import { useShellBadges } from "@/lib/shell-badges";
 import { saveLocal } from "@/lib/local-store";
 
 interface NavItem {
@@ -433,8 +432,9 @@ export function Sidebar({
     return initial;
   });
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
-  const [unreadCount, setUnreadCount] = useState(0);
-  const [itUnread, setItUnread] = useState(0);
+  const badges = useShellBadges();
+  const unreadCount = badges.notifications.total;
+  const itUnread = badges.it;
   const meetingsUnread = useMeetingsUnread();
   const [orgs, setOrgs] = useState<OrgInfo[]>([]);
   const [activeOrgId, setActiveOrgId] = useState("");
@@ -512,45 +512,10 @@ export function Sidebar({
     }
   }, []);
 
-  const fetchUnreadCount = useCallback(async () => {
-    const list = await tryLoadNotifications();
-    // A failed load keeps the last known count.
-    if (list) setUnreadCount(list.filter(isUnread).length);
-  }, []);
-
-  // A badge is a nudge, not a fact the page depends on: when the hub is not
-  // connected (503) or is down (502) the last known count simply stays.
-  const fetchItUnread = useCallback(async () => {
-    try {
-      const res = await fetch("/api/it-support/unread-count");
-      if (!res.ok) return;
-      const body = (await res.json()) as { data?: { unread?: number } } | null;
-      setItUnread(Number(body?.data?.unread) || 0);
-    } catch {
-      // silently ignore fetch errors
-    }
-  }, []);
-
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- initial fetch on mount; pre-existing pattern, separate cleanup task
     fetchOrgs();
-    fetchUnreadCount();
-    fetchItUnread();
-  }, [fetchOrgs, fetchUnreadCount, fetchItUnread]);
-
-  // Both counts once a minute, each in its own slot, and not while the tab is hidden.
-  useEffect(() => {
-    const stopNotifications = everyMinute(BADGE_OFFSET_MS.notifications, () => {
-      if (!document.hidden) void fetchUnreadCount();
-    });
-    const stopItSupport = everyMinute(BADGE_OFFSET_MS.itSupport, () => {
-      if (!document.hidden) void fetchItUnread();
-    });
-    return () => {
-      stopNotifications();
-      stopItSupport();
-    };
-  }, [fetchUnreadCount, fetchItUnread]);
+  }, [fetchOrgs]);
 
   // P3.6 — load the current user's permission set so we can hide nav links
   // that would otherwise lead to a redirect or 403. SUPER_ADMIN gets ["*"]

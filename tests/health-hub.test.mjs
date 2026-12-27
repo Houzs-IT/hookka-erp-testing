@@ -9,6 +9,8 @@ import {
   scrubError,
   sendHealthToHub,
 } from "../src/api/lib/health-hub.ts";
+import { readErrorPlaces } from "../src/api/lib/error-places.ts";
+import { slowTimes } from "../src/lib/slow-times.ts";
 
 const NOW = "2026-12-26T04:00:00.000Z";
 const banner = (tone, inputs = {}) => ({
@@ -19,10 +21,13 @@ const banner = (tone, inputs = {}) => ({
 const healthy = () => ({
   db: { ok: true, latency_ms: 12 },
   emails: { waiting: 3, oldestMinutes: 4, failed24h: 0, failedTotal: 9 },
-  history: { unsaved: 0, oldestMinutes: 0 },
+  history: { unsaved: 0, oldestMinutes: 0, givenUp: 0 },
+  dbSizeBytes: 1.5 * 1024 ** 3,
   scans: { waiting: 0, oldestMinutes: 0, failed24h: 0 },
+  goodsLeft: 0,
   banner: banner("green"),
   endpoints: [{ route: "/api/a", hits: 10, p95: 200 }],
+  slowTimes: null,
   problems: [],
 });
 const check = (r, key) => r.checks.find((c) => c.key === key);
@@ -32,7 +37,7 @@ test("a healthy system reports ok, and waiting mail is not a problem", () => {
   assert.equal(r.ok, true);
   assert.equal(r.time, NOW);
   assert.deepEqual(r.db, { ok: true, latency_ms: 12 });
-  assert.deepEqual(r.checks.map((c) => c.key), ["database", "email", "history", "scans", "speed_errors", "apis"]);
+  assert.deepEqual(r.checks.map((c) => c.key), ["database", "db_size", "email", "history", "scans", "finished_goods", "speed_errors", "apis"]);
   assert.ok(r.checks.every((c) => c.status === "ok"));
   assert.equal(r.counts.emails_waiting, 3);
 });
@@ -50,6 +55,10 @@ test("statuses say what was measured", () => {
   assert.equal(check(r, "speed_errors").status, "off");
   assert.equal(check(r, "apis"), undefined);
   assert.equal(r.counts.history_not_saved, null);
+
+  s.goodsLeft = 2;
+  assert.match(check(buildHealthReport(s, NOW), "finished_goods").summary, /^2 finished order/);
+  assert.equal(check(buildHealthReport(s, NOW), "finished_goods").status, "warning");
 
   s.banner = { live: false, reason: "AE SQL 500" };
   assert.equal(check(buildHealthReport(s, NOW), "speed_errors").status, "warning");
@@ -100,19 +109,22 @@ test("slowest and busiest are three each, with ids and tokens masked", () => {
 function fakeDb() {
   const db = new DatabaseSync(":memory:");
   db.exec(`CREATE TABLE outbox_emails (status TEXT, created_at TEXT, last_attempt_at TEXT, last_error TEXT);
-    CREATE TABLE audit_dlq (attempted_at TEXT, replayed_at TEXT);
+    CREATE TABLE audit_dlq (attempted_at TEXT, replayed_at TEXT, attempts INTEGER, error_kind TEXT, error_message TEXT);
     CREATE TABLE scan_queue (status TEXT, created_at TEXT, completed_at TEXT, error TEXT);
     INSERT INTO outbox_emails VALUES ('PENDING','2026-12-26T03:30:00.000Z',NULL,NULL);
     INSERT INTO outbox_emails VALUES ('FAILED','2026-12-26T01:00:00.000Z','2026-12-26T01:10:00.000Z','bounced x@y.com');
     INSERT INTO outbox_emails VALUES ('FAILED','2026-11-01T01:00:00.000Z','2026-11-01T01:10:00.000Z','old');
-    INSERT INTO audit_dlq VALUES ('2026-12-26T02:00:00.000Z',NULL);
+    INSERT INTO audit_dlq VALUES ('2026-12-26T02:00:00.000Z',NULL,0,'audit_events.insert_failed','busy');
     INSERT INTO scan_queue VALUES ('queued','2026-11-01T00:00:00.000Z',NULL,NULL);`);
+  db.function("current_database", () => "test");
+  db.function("pg_database_size", (_name) => 3 * 1024 ** 3);
   const stmt = (sql, args = []) => ({
     bind: (...v) => stmt(sql, v),
+    run: async () => ({}),
     first: async () => db.prepare(sql).get(...args) ?? null,
     all: async () => ({ results: db.prepare(sql).all(...args) }),
   });
-  return { prepare: (sql) => stmt(sql) };
+  return { raw: db, prepare: (sql) => stmt(sql), batch: async () => [] };
 }
 
 const ENV = { IT_HUB_URL: "https://hub.test/", IT_HUB_API_KEY: "test-key" };
@@ -120,6 +132,8 @@ const deps = (db) => ({
   db,
   measureBanner: async () => banner("green"),
   measureEndpoints: async () => null,
+  measureSlowTimes: async () => null,
+  measureErrorPlaces: async () => null,
   now: new Date(NOW),
 });
 
@@ -141,6 +155,87 @@ test("reads the queues and posts the report with the hub key", async (t) => {
   assert.equal(r.checks.find((c) => c.key === "email").status, "warning");
   assert.equal(r.problems.length, 1);
   assert.equal(r.problems[0].error, "bounced [email]");
+});
+
+test("the database size is reported in GB and warns at 6 GB", () => {
+  const at = (bytes) => buildHealthReport({ ...healthy(), dbSizeBytes: bytes }, NOW);
+  assert.equal(check(at(1.5 * 1024 ** 3), "db_size").value, "1.50 GB");
+  assert.equal(check(at(1.5 * 1024 ** 3), "db_size").status, "ok");
+  assert.equal(at(1.5 * 1024 ** 3).counts.db_size_gb, 1.5);
+  assert.equal(check(at(6 * 1024 ** 3), "db_size").status, "warning");
+  assert.equal(at(6 * 1024 ** 3).ok, true);
+  assert.equal(check(at(null), "db_size").value, "Not read");
+});
+
+test("a history record the replay job gave up on is named as such, with its error", async (t) => {
+  const db = fakeDb();
+  db.raw.exec("UPDATE audit_dlq SET attempts = 10, attempted_at = '2026-06-03T00:00:00.000Z', error_message = 'violates foreign key constraint'");
+  let body;
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    body = JSON.parse(init.body);
+    return new Response("{}", { status: 201 });
+  });
+  await sendHealthToHub(ENV, deps(db));
+  const history = body.checks.find((c) => c.key === "history");
+  assert.equal(history.status, "warning");
+  assert.match(history.summary, /could not be written after 10 tries and are no longer retried/);
+  assert.equal(body.counts.history_given_up, 1);
+  assert.equal(body.counts.db_size_gb, 3);
+  const problem = body.problems.find((p) => p.where === "audit_events.insert_failed");
+  assert.equal(problem.error, "violates foreign key constraint");
+});
+
+const ERROR_ROWS = {
+  req: [
+    { route: "/api/things/th-1001", method: "PUT", msg: "no such column", n: 2, last_at: "2026-12-26 01:00:00" },
+    { route: "/api/things/th-1002", method: "PUT", msg: "no such column", n: 3, last_at: "2026-12-26 02:30:00" },
+    { route: "/api/things/th-1002", method: "PUT", msg: "busy", n: 1, last_at: "2026-12-26 00:30:00" },
+    ...Array.from({ length: 15 }, (_, i) => ({ route: `/api/other-${"abcdefghijklmno"[i]}`, method: "GET", msg: "", n: 1, last_at: "2026-12-25 05:00:00" })),
+  ],
+  fe_error: [{ route: "/worker/scan", msg: "x is not a function for a@b.com", n: 7, last_at: "2026-12-26 03:00:00" }],
+};
+const askErrors = async (sql) => ({ data: ERROR_ROWS[/blob1 = '(\w+)'/.exec(sql)[1]] });
+
+test("the report names where the errors were: one line per place, the most frequent, ids and addresses left out", async () => {
+  const found = await readErrorPlaces(askErrors);
+  assert.deepEqual(found[0], { at: "2026-12-26T02:30:00.000Z", what: "5 server errors in 24 hours", where: "PUT /api/things/:id", error: "no such column" });
+  assert.deepEqual([found[1].what, found[1].error, found[2].error], ["1 server error in 24 hours", "busy", null]);
+  assert.equal(found.filter((p) => /server/.test(p.what)).length, 10);
+  assert.deepEqual(found.at(-1), { at: "2026-12-26T03:00:00.000Z", what: "7 screen errors in 24 hours", where: "Worker app · Scan, /worker/scan", error: "x is not a function for [email]" });
+});
+
+test("a day of failed mails does not push the errors off the list", async (t) => {
+  const db = fakeDb();
+  for (let i = 0; i < 15; i++) {
+    db.raw.exec(`INSERT INTO outbox_emails VALUES ('FAILED','2026-12-26T03:00:00.000Z','2026-12-26T03:${10 + i}:00.000Z','refused');
+      INSERT INTO scan_queue VALUES ('failed','2026-12-26T03:00:00.000Z','2026-12-26T03:${10 + i}:00.000Z','unreadable');`);
+  }
+  let body;
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    body = JSON.parse(init.body);
+    return new Response("{}", { status: 201 });
+  });
+  await sendHealthToHub(ENV, { ...deps(db), measureErrorPlaces: () => readErrorPlaces(askErrors) });
+  assert.equal(body.problems.length, 30);
+  assert.equal(body.problems.filter((p) => /in 24 hours/.test(p.what)).length, 11);
+  assert.deepEqual(body.problems.map((p) => p.at), body.problems.map((p) => p.at).toSorted().reverse());
+});
+
+test("the slowest pages are named with what they were waiting for", async (t) => {
+  let body;
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    body = JSON.parse(init.body);
+    return new Response("{}", { status: 201 });
+  });
+  const wait = (at, endpoint, who) => ({ at: `2026-12-26 ${at}:00`, blank: false, route: "/worker/scan", who, endpoint, n: 1, worstMs: 4200 });
+  const day = slowTimes("2026-12-26", [wait("06:00", "/api/worker/cards/jc-1001", "a"), wait("06:05", "/api/worker/cards/jc-1001", "b"), wait("06:05", "/api/worker/me", "b")], [{ at: "2026-12-26 06:00:00", route: "/worker/scan", n: 40 }], { startMin: 480, endMin: 1080 });
+  await sendHealthToHub(ENV, { ...deps(fakeDb()), measureSlowTimes: async () => day });
+  assert.deepEqual(body.problems.find((p) => p.where === "Worker app · Scan"), {
+    at: "2026-12-26T05:00:00.000Z", // the afternoon starts at 13:00 in Malaysia
+    what: "Afternoon: 2 waits longer than 3 seconds in 40 openings, up to 4.2 s",
+    where: "Worker app · Scan",
+    error: "/api/worker/cards/:id 2x, /api/worker/me 1x",
+  });
 });
 
 test("without the address or the key nothing is read or sent", async (t) => {

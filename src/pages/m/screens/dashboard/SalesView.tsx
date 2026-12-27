@@ -9,7 +9,7 @@ import { useCachedJson } from "@/lib/cached-fetch";
 import { usePermissions } from "@/lib/use-permission";
 import { M } from "../../theme";
 import type { Period } from "../../../dashboards/dashboard-shared-lib";
-import { parseDashPeriod } from "../../../../api/lib/dash-period";
+import { invoicesOfPeriodUrl, ORDER_HEADS_URL, parseDashPeriod } from "../../../../api/lib/dash-period";
 import type { SalesAccess, SalesData } from "./home-data";
 import { rm, titleCase, type CustCat } from "./home-lib";
 import { ForecastCard, KpiSection, PipelineCard, RevenueCard, type KpiKind } from "./HomeSalesA";
@@ -117,21 +117,21 @@ function DocList({
 }
 
 function SoListDrill({ periodKey, onOpen }: { periodKey: string; onOpen: (() => void) | null }) {
-  const { data, loading, failure } = useCachedJson<{ data?: { id: string; companySOId?: string | null; companySO?: string | null; customerName?: string | null; companySODate?: string | null; createdAt?: string | null; status: string; totalSen?: number | null }[] }>("/api/sales-orders");
+  const { data, loading, failure } = useCachedJson<{ data?: { id: string; companySOId?: string | null; companySO?: string | null; customerName?: string | null; companySODate?: string | null; status: string; totalSen?: number | null }[] }>(ORDER_HEADS_URL);
   const dp = useMemo(() => parseDashPeriod(periodKey), [periodKey]);
   const rows = useMemo<DocRow[]>(
     () => (data?.data ?? [])
-      .filter((o) => !["DRAFT", "CANCELLED", "ON_HOLD"].includes(o.status) && dp.inYm(o.companySODate ?? o.createdAt))
-      .sort((a, b) => String(b.companySODate ?? b.createdAt).localeCompare(String(a.companySODate ?? a.createdAt)))
-      .map((o) => ({ id: o.id, no: o.companySOId ?? o.companySO ?? o.id, party: o.customerName ?? "—", date: String(o.companySODate ?? o.createdAt ?? "").slice(0, 10), status: o.status, total: o.totalSen ?? 0, real: true })),
+      .filter((o) => !["DRAFT", "CANCELLED", "ON_HOLD"].includes(o.status) && dp.inYm(o.companySODate))
+      .sort((a, b) => String(b.companySODate).localeCompare(String(a.companySODate)))
+      .map((o) => ({ id: o.id, no: o.companySOId ?? o.companySO ?? o.id, party: o.customerName ?? "—", date: String(o.companySODate ?? "").slice(0, 10), status: o.status, total: o.totalSen ?? 0, real: true })),
     [data, dp],
   );
   return <DocList kind="sales" rows={rows} loading={loading && !data} failed={!data && !!failure} onOpen={onOpen} note="This list leaves out service orders; the Sales tile includes them, so the tile can be a little higher." />;
 }
 
 function InvoiceListDrill({ periodKey, onOpen }: { periodKey: string; onOpen: (() => void) | null }) {
-  const { data, loading, failure } = useCachedJson<{ data?: { id?: string; invoiceNo?: string | null; customerName?: string | null; invoiceDate?: string | null; status: string; totalSen?: number | null }[] }>("/api/invoices");
   const dp = useMemo(() => parseDashPeriod(periodKey), [periodKey]);
+  const { data, loading, failure } = useCachedJson<{ data?: { id?: string; invoiceNo?: string | null; customerName?: string | null; invoiceDate?: string | null; status: string; totalSen?: number | null }[] }>(invoicesOfPeriodUrl(dp));
   const rows = useMemo<DocRow[]>(
     () => (data?.data ?? [])
       .filter((i) => i.status !== "CANCELLED" && dp.inYm(i.invoiceDate))

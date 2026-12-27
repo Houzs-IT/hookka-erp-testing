@@ -22,7 +22,7 @@ import { requirePermission, requireReadOrDashboardTab } from "../lib/rbac";
 import { textCapError, SO_HEADER_CAPS, SO_ITEM_CAPS } from "../lib/text-caps";
 import { customerScopeSql, isCustomerScoped, denyForeignCustomerWrite } from "../lib/customer-scope";
 import { lateToCustomerOrders } from "../lib/kpi-metrics";
-import { soListFilter } from "../lib/so-list-filters";
+import { soListFilter, soListOrder } from "../lib/so-list-filters";
 import { deliveredQtyBySo, loadSoProgress } from "../lib/so-list-progress";
 import { assertCustomerBillable } from "../lib/customer-stage";
 import { emitAudit, buildAuditStatement } from "../lib/audit";
@@ -176,7 +176,7 @@ const app = new Hono<Env>();
 //     longer pulls every SO item row.
 //
 //   ?search ?status ?scope=open ?tab ?customerId ?from ?to ?ddFrom ?ddTo
-//   ?company ?category ?filter=late-to-customer&period=YYYY-MM
+//   ?company ?category ?statusIs ?expFrom ?expTo ?minSen ?maxSen ?sort (list only) ?filter=late-to-customer&period=YYYY-MM
 //     The Sales page's filters, done in SQL. They need ?page or ?limit; the
 //     full list ignores them, as it always has. `total` counts the filtered
 //     rows. /stats takes the same ones. Meanings: ../lib/so-list-filters.ts.
@@ -726,6 +726,8 @@ app.get("/", async (c) => {
 
   const filter = await soListFilter((k) => c.req.query(k), itemsSourceSql, (period) => lateOrderIds(c, period));
   if (!filter.ok) return c.json({ success: false, error: filter.error }, 400);
+  const orderBy = soListOrder(c.req.query("sort"));
+  if (!orderBy) return c.json({ success: false, error: "sort must be expectedDD, orderDate, customer or amount, then :asc or :desc" }, 400);
 
   // Narrow the PAGE and the COUNT with the same predicate. The response filter
   // downstream would have removed the foreign rows anyway, but it cannot fix
@@ -737,7 +739,7 @@ app.get("/", async (c) => {
   const readPage = (columns: string) =>
     db
       .prepare(
-        `SELECT ${columns} FROM ${soSourceSql} ${orgWhere}${filter.clause}${scopeClause} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+        `SELECT ${columns} FROM ${soSourceSql} ${orgWhere}${filter.clause}${scopeClause} ORDER BY ${orderBy}, id DESC LIMIT ? OFFSET ?`,
       )
       .bind(...orgParams, ...filter.binds, ...listScope.binds, limit, offset)
       .all<SalesOrderRow>();
@@ -3188,7 +3190,8 @@ app.get("/:id", async (c) => {
   // connects. (Previously the diagram only drew a DO when the SO's
   // hookkaDeliveryOrder field was stamped, which the consolidated-DO create
   // path skips, and faked the Invoice/Payment nodes from SO status alone.)
-  const companySOId = so.companySOId ?? "";
+  // No company number: NULL matches no line, "" would match every blank one.
+  const companySOId = so.companySOId || null;
   const dosRes = await c.var.DB.prepare(
     `SELECT DISTINCT d.id, d.doNo, d.status,
             d.driverName, d.hookkaExpectedDD, d.dispatchedAt, d.deliveredAt
@@ -4937,7 +4940,7 @@ app.patch("/:id/hub", async (c) => {
     //    BOTH the direct FK (delivery_orders.salesOrderId) AND the
     //    per-item join (delivery_order_items.salesOrderNo = companySOId)
     //    so a consolidated DO catches the lock too.
-    const companySOId = so.companySOId ?? "";
+    const companySOId = so.companySOId || null;
     const shippedDoRes = await c.var.DB
       .prepare(
         `SELECT DISTINCT d.doNo, d.status
@@ -5641,7 +5644,7 @@ app.patch("/:id/customer", async (c) => {
       );
     }
 
-    const companySOId = so.companySOId ?? "";
+    const companySOId = so.companySOId || null;
     const shippedDo = await c.var.DB
       .prepare(
         `SELECT DISTINCT d.doNo, d.status

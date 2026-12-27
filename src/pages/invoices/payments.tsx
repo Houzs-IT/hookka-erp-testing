@@ -8,7 +8,7 @@ import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { defaultBankCode } from "@/lib/default-bank";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { useToast } from "@/components/ui/toast";
-import { UNCLEAR_SAVE } from "@/lib/humanize-error";
+import { humanizeError, UNCLEAR_SAVE } from "@/lib/humanize-error";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { LifecycleBadge } from "@/components/accounting/lifecycle-actions";
 import { CreditCard } from "lucide-react";
@@ -251,7 +251,7 @@ export function CustomerReceiptForm({ editing, onSaved, onCancelEdit, copyFrom =
       invalidateCachePrefix("/api/invoices");
       invalidateCachePrefix("/api/customers");
       refreshInvoices();
-      toast.error(err instanceof Error && err.message ? err.message : "Couldn't save the receipt.");
+      toast.error(humanizeError(err, "Couldn't save the receipt."));
     }
     setCreating(false);
   };

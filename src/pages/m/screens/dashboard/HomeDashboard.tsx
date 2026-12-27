@@ -17,6 +17,7 @@ import {
 import { getCurrentUser } from "@/lib/auth";
 import { todayYmdMY } from "@/lib/utils";
 import { usePermissions } from "@/lib/use-permission";
+import { useInterval } from "@/lib/scheduler";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { MobileHeader } from "../../components/MobileHeader";
 import { GlobalSearchSheet } from "../../components/GlobalSearchSheet";
@@ -25,14 +26,16 @@ import { MenuButton } from "../../components/MenuButton";
 import { useStickyBelowHeader } from "../../lib/header-geometry";
 import { fmtShort } from "../../lib/do-mobile";
 import { useResponsiveLayout } from "../../lib/responsive-layout";
-import { useNotificationFeed } from "../../lib/use-notification-feed";
+import { useUnreadNotificationCount } from "../../lib/use-unread-count";
 import { visibleModuleGroups, withRoleGates } from "../../nav";
 import { M } from "../../theme";
 import {
   monthLabel, quarterKeyOf, quarterPeriod, widgetPeriod, widgetPeriodLabel, yearsWithData, type Period,
 } from "../../../dashboards/dashboard-shared-lib";
 import { DASHBOARD_NAV_HREF } from "./dashboard-m-lib";
-import { HOME_FEED_URL } from "./types";
+import { SUMMARY_FEED_URL } from "@/lib/dashboard-feed-urls";
+import { KeepAlive } from "../../../dashboards/KeepAlive";
+import { useVisitedTabs } from "../../../dashboards/keep-alive";
 import { useDashboardPeriod, useDashboardSub } from "./hooks";
 import { writePeriod } from "./dashboard-m-lib";
 import { useSalesData, type ProtoFeed, type SalesAccess } from "./home-data";
@@ -51,7 +54,7 @@ import { ScanToCreate } from "./ScanToCreate";
 import { Label, SectionState, SheetCard, SheetFrame, SheetNote } from "./home-ui";
 import { DATA, SHADOW_CARD, SHADOW_SMALL, TNUM } from "./home-style";
 
-import { TONE, useProblemTiles, type Tile } from "../../../dashboards/use-problem-tiles";
+import { TONE, useProblemTiles, useSummaryRefresh, type Tile } from "../../../dashboards/use-problem-tiles";
 
 const VIEW_ICON: Record<DashView, LucideIcon> = { sales: TrendingUp, operations: Factory, people: Users, service: Wrench, finance: Landmark, ocr: ScanText };
 
@@ -93,7 +96,7 @@ function QuickTools({ unread, onSearch, onBell }: { unread: number; onSearch: ()
 
 function HomeTop({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
-  const { unread } = useNotificationFeed();
+  const unread = useUnreadNotificationCount();
   const phone = useResponsiveLayout().mode === "phone";
   const [searchOpen, setSearchOpen] = useState(false);
   const first = (getCurrentUser()?.displayName || "there").split(" ")[0];
@@ -556,6 +559,14 @@ function NotAvailable({ view, onFirst, firstLabel }: { view: DashView; onFirst: 
 // ---------------------------------------------------------------------------
 // The dashboard proper (mounted only for users who may open it)
 // ---------------------------------------------------------------------------
+/** The Sales view with its reads, so they live (and rest) with the view when it is kept behind the others. */
+function SalesPane({ access, period, periodKey, periodText, today }: { access: SalesAccess; period: Period; periodKey: string; periodText: string; today: string }) {
+  const data = useSalesData(periodKey, access);
+  const [refreshedAt, setRefreshedAt] = useState<Date | null>(null);
+  const refresh = () => { data.refresh(); setRefreshedAt(new Date()); };
+  return <SalesView data={data} access={access} period={period} periodKey={periodKey} periodText={periodText} curYm={today.slice(0, 7)} todayYmd={today} onRefresh={refresh} refreshedAt={refreshedAt} />;
+}
+
 function Dashboard() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -572,14 +583,13 @@ function Dashboard() {
     delivery: tabHas("sales") || hasPermission("delivery-orders", "read"),
   };
   const onSales = view === "sales";
-  const access: SalesAccess = { ...base, view: base.view && onSales };
 
   // Operations: the tab list for a tab-restricted role (PRODUCTION), else the feed's own front door
   // (sales-orders:read). Each section then gates itself (ops-data.ts); the server stays the authority.
   const onOps = view === "operations";
   const opsView = dashboardTabs ? tabHas("operations") : hasPermission("sales-orders", "read");
   const opsAccess: OpsAccess = {
-    view: opsView && onOps,
+    view: opsView,
     salesOrders: hasPermission("sales-orders", "read"),
     accounting: hasPermission("accounting", "read"),
     invoices: hasPermission("invoices", "read"),
@@ -593,7 +603,7 @@ function Dashboard() {
   const onPeople = view === "people";
   const peopleView = dashboardTabs ? tabHas("people") : hasPermission("workers", "read");
   const peopleAccess: EmpAccess = {
-    view: peopleView && onPeople,
+    view: peopleView,
     workers: hasPermission("workers", "read"),
     payroll: hasPermission("payroll", "read"),
     payslips: hasPermission("payslips", "read"),
@@ -611,8 +621,9 @@ function Dashboard() {
   const { sub: rawSub, setSub } = useDashboardSub("operations");
   const opsSub: HomeOpsSub = rawSub === "production" ? "production" : rawSub === "floor" ? "floor" : "overview";
 
-  // The month list drives the period model; it rides in the Home's cut of the prototype feed.
-  const proto = useCachedJson<ProtoFeed>((onSales && base.view) || (onOps && opsView) || (onPeople && peopleView) ? HOME_FEED_URL : null, 300, { retryStale: true });
+  // The month list drives the period model; it rides in the small summary cut of the prototype feed (shared with the tiles).
+  // Not tied to the view on screen: dropped on Finance, a kept view would lose its period and show its loading state on the way back.
+  const proto = useCachedJson<ProtoFeed>(base.view || opsView || peopleView ? SUMMARY_FEED_URL : null, 300, { retryStale: true });
   const months = useMemo(() => proto.data?.meta?.monthsWithSales ?? proto.data?.meta?.months ?? [], [proto.data]);
   const { period: rawPeriod, setPeriod } = useDashboardPeriod(months, view ?? "sales", rawSub);
   const period = effectivePeriod(view ?? "sales", rawPeriod);
@@ -621,29 +632,34 @@ function Dashboard() {
   const periodText = ready ? widgetPeriodLabel(period) : "";
   // Malaysia date, the clock the server uses for "today" (not the phone's own zone).
   const today = todayYmdMY();
-  // No fetch runs off an unresolved period (the month list has not loaded yet).
-  const data = useSalesData(periodKey, { ...access, view: access.view && ready });
+  useSummaryRefresh(view);
+  // The built view on screen, once it may be opened and its period is known (no fetch runs off an unresolved period).
+  const canFinance = hasPermission("accounting", "read");
+  const opened: DashView | null =
+    (onSales && base.view && ready) || (onOps && opsView && ready) || (onPeople && peopleView && ready) || (view === "finance" && canFinance) ? view : null;
+  const visited = useVisitedTabs<DashView>(opened);
+  const shows = (v: DashView) => opened === v || visited.has(v);
 
   // Service cases overdue is not shown on the phone Home (owner 2026-11-20); the desktop strip keeps it.
   // "Not in · 23 Dec", not the desktop strip's "12-23".
-  const tiles = useProblemTiles(allowed, HOME_FEED_URL).filter((t) => t.key !== "svc")
+  const tiles = useProblemTiles(allowed).filter((t) => t.key !== "svc")
     .map((t) => (t.date ? { ...t, label: `${t.label.split(" · ")[0]} · ${fmtShort(t.date)}` } : t));
   const [viewsOpen, setViewsOpen] = useState(false);
   const [problem, setProblem] = useState<Tile | null>(null);
-  // A tile that scrolls to a card: once the card is in the page (after the view and the data have rendered) go to it.
-  // The card a tile wants to scroll to; dropped after 8 s so a card that never renders (no access, feed failed) cannot leave it pending.
-  const scrollTo = useRef<{ id: string; until: number } | null>(null);
+  // A tile that scrolls to a card: once the card is on screen (after the view and the data have rendered) go to it. Looked for on
+  // a timer, as the views draw on their own; given up after 8 s so a card that never renders (no access, feed failed) cannot leave it pending.
+  const [scrollWant, setScrollWant] = useState<{ id: string; until: number } | null>(null);
   const goToCard = (id: string): boolean => {
     const el = document.getElementById(id);
-    if (!el) return false;
+    // Not in the page yet, or in a view kept behind the others.
+    if (!el || el.offsetParent === null) return false;
     el.style.scrollMarginTop = "80px";
     el.scrollIntoView({ behavior: "smooth", block: "start" });
     return true;
   };
-  useEffect(() => {
-    const want = scrollTo.current;
-    if (want && (goToCard(want.id) || Date.now() > want.until)) scrollTo.current = null;
-  });
+  useInterval(() => {
+    if (scrollWant && (goToCard(scrollWant.id) || Date.now() > scrollWant.until)) setScrollWant(null);
+  }, scrollWant ? 100 : null);
   useEffect(() => {
     if (!(logWant && onPeople && peopleView)) return;
     // A timer, not requestAnimationFrame: frames do not run while the tab is in the background, so the drill would open late.
@@ -658,7 +674,6 @@ function Dashboard() {
     const id = window.setTimeout(() => { setEffSignal((n) => n + 1); setEffWant(false); }, 0);
     return () => window.clearTimeout(id);
   }, [effWant, onPeople, peopleView]);
-  const [refreshedAt, setRefreshedAt] = useState<Date | null>(null);
   const closeViews = useCallback(() => setViewsOpen(false), []);
   const closeProblem = useCallback(() => setProblem(null), []);
 
@@ -670,14 +685,14 @@ function Dashboard() {
     // On Operations the overdue tile scrolls to the list behind its number (as on the desktop), not away from the dashboard.
     if (t.key === "overdue" && onOps && opsView) {
       if (opsSub === "overview" && goToCard("ops-overdue")) return;
-      scrollTo.current = { id: "ops-overdue", until: Date.now() + 8000 };
+      setScrollWant({ id: "ops-overdue", until: Date.now() + 8000 });
       setSub("overview");
       return;
     }
     // Customer sets overdue: the Sales card behind the number (scroll to it, switching to Sales first when needed).
     if (t.key === "overdueSets" && allowed.includes("sales")) {
       if (onSales && goToCard("sales-overdue-sets")) return;
-      scrollTo.current = { id: "sales-overdue-sets", until: Date.now() + 8000 };
+      setScrollWant({ id: "sales-overdue-sets", until: Date.now() + 8000 });
       if (!onSales) setView("sales");
       return;
     }
@@ -700,7 +715,6 @@ function Dashboard() {
     if (d.kind === "route" && isNavAllowed(d.navGate)) navigate(d.to);
     else setProblem(t);
   };
-  const refresh = () => { data.refresh(); setRefreshedAt(new Date()); };
   const firstAllowed = allowed[0];
   const firstLabel = DASHBOARD_VIEWS.find((v) => v.key === firstAllowed)?.label ?? "";
 
@@ -738,15 +752,7 @@ function Dashboard() {
               onRetry={proto.refresh} minHeight={240}
             />
           </div>
-        ) : (
-          opsSub === "floor" ? (
-            <div style={{ padding: "14px 16px 120px" }} data-testid="ops-floor-live">
-              <FloorLivePhone period={period} today={today} onPeriodChange={setPeriod} />
-            </div>
-          ) : (
-            <OpsView access={opsAccess} period={period} periodKey={periodKey} sub={opsSub} today={today} onPeriod={setPeriod} />
-          )
-        )
+        ) : null
       ) : onPeople ? (
         !peopleView ? (
           <NotAvailable view="people" onFirst={firstAllowed && firstAllowed !== "people" ? () => setView(firstAllowed) : null} firstLabel={firstLabel} />
@@ -758,18 +764,12 @@ function Dashboard() {
               onRetry={proto.refresh} minHeight={240}
             />
           </div>
-        ) : (
-          <EmpView access={peopleAccess} period={period} today={today} logSignal={logSignal} drill={{ logDate: drillDate, effSignal, effDate: drillDate }} />
-        )
+        ) : null
       ) : view === "finance" ? (
         // The Finance view reads /api/accounting/*, so it needs accounting:read (the desktop's gate); each tab inside keeps its own page gate.
-        !hasPermission("accounting", "read") ? (
+        !canFinance ? (
           <NotAvailable view="finance" onFirst={firstAllowed && firstAllowed !== "finance" ? () => setView(firstAllowed) : null} firstLabel={firstLabel} />
-        ) : (
-          <div style={{ padding: "14px 16px 120px", display: "flex", flexDirection: "column", gap: 12 }} data-testid="home-finance">
-            <Suspense fallback={<SectionState kind="loading" minHeight={240} />}><FinanceHomeView /></Suspense>
-          </div>
-        )
+        ) : null
       ) : view !== "sales" ? (
         <ComingSoon view={view!} onSales={allowed.includes("sales") ? () => setView("sales") : null} />
       ) : !base.view ? (
@@ -782,11 +782,36 @@ function Dashboard() {
             onRetry={proto.refresh} minHeight={240}
           />
         </div>
-      ) : (
-        <>
-          <SalesView data={data} access={access} period={period} periodKey={periodKey} periodText={periodText} curYm={today.slice(0, 7)} todayYmd={today} onRefresh={refresh} refreshedAt={refreshedAt} />
-        </>
-      )}
+      ) : null}
+      {/* A view opened once stays in the page (hidden, frozen), as on the desktop: hopping back shows it at once. */}
+      {shows("sales") ? (
+        <KeepAlive active={opened === "sales"}>
+          <SalesPane access={base} period={period} periodKey={periodKey} periodText={periodText} today={today} />
+        </KeepAlive>
+      ) : null}
+      {shows("operations") ? (
+        <KeepAlive active={opened === "operations"}>
+          {opsSub === "floor" ? (
+            <div style={{ padding: "14px 16px 120px" }} data-testid="ops-floor-live">
+              <FloorLivePhone period={period} today={today} onPeriodChange={setPeriod} />
+            </div>
+          ) : (
+            <OpsView access={opsAccess} period={period} periodKey={periodKey} sub={opsSub} today={today} onPeriod={setPeriod} />
+          )}
+        </KeepAlive>
+      ) : null}
+      {shows("people") ? (
+        <KeepAlive active={opened === "people"}>
+          <EmpView access={peopleAccess} period={period} today={today} logSignal={logSignal} drill={{ logDate: drillDate, effSignal, effDate: drillDate }} />
+        </KeepAlive>
+      ) : null}
+      {shows("finance") ? (
+        <KeepAlive active={opened === "finance"}>
+          <div style={{ padding: "14px 16px 120px", display: "flex", flexDirection: "column", gap: 12 }} data-testid="home-finance">
+            <Suspense fallback={<SectionState kind="loading" minHeight={240} />}><FinanceHomeView /></Suspense>
+          </div>
+        </KeepAlive>
+      ) : null}
       <ViewsSheet open={viewsOpen} allowed={allowed} current={view} onPick={setView} onClose={closeViews} />
       {problem ? <ProblemSheet tile={problem} onClose={closeProblem} onOpen={(to) => { setProblem(null); navigate(to); }} isNavAllowed={isNavAllowed} /> : null}
       </div>

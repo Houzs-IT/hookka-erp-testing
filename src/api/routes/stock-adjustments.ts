@@ -43,7 +43,7 @@ import { hasAnyRead, requireAnyRead, requirePermission } from "../lib/rbac";
 import { STOCK_ADJUSTMENT_VALUES_READ, STOCK_ADJUSTMENTS_READ, withoutMoney } from "../lib/read-gates";
 import { getOrgId } from "../lib/tenant";
 import { emitAudit } from "../lib/audit";
-import { capList } from "../lib/list-cap";
+import { BAD_CURSOR, cutPage, olderPage, readListAsk } from "../lib/older-list";
 import { loadWentTo } from "../lib/adjustment-orders";
 import { mytYymm } from "../../lib/doc-number";
 import { docNoGuardStatements, withDocNoRetry } from "../lib/doc-no-guard";
@@ -59,6 +59,7 @@ import { isDeadStockOrder } from "../lib/dead-stock-marks";
 import { describeGiven, type FinishedGiven } from "../lib/fg-offer";
 import { applyDeadStockFg, loadDeadStockOptions, loadDeadStockShelf, type DeadStockLine } from "../lib/dead-stock-fg";
 import { invalidateProductionListCaches } from "../lib/po-list-cache";
+import { nextMonthlyNumber } from "../lib/monthly-number";
 
 const app = new Hono<Env>();
 
@@ -126,20 +127,9 @@ function genId(): string {
 
 // ADJ-YYMM-NNN sequential, human-readable adjustment number. Added
 // 2026-04-28 — older rows have NULL adjNo until backfilled.
-async function nextAdjNo(db: D1Database): Promise<string> {
+export async function nextAdjNo(db: D1Database): Promise<string> {
   const yymm = mytYymm();
-  const prefix = `ADJ-${yymm}-`;
-  const res = await db
-    .prepare(
-      "SELECT adjNo FROM stock_adjustments WHERE adjNo LIKE ? ORDER BY adjNo DESC LIMIT 1",
-    )
-    .bind(`${prefix}%`)
-    .first<{ adjNo: string }>();
-  if (!res) return `${prefix}001`;
-  const tail = res.adjNo.replace(prefix, "");
-  const seq = parseInt(tail, 10);
-  if (!Number.isFinite(seq)) return `${prefix}001`;
-  return `${prefix}${String(seq + 1).padStart(3, "0")}`;
+  return nextMonthlyNumber(db, { table: "stock_adjustments", column: "adjNo" }, `ADJ-${yymm}-`);
 }
 
 function rowToApi(r: StockAdjustmentRow) {
@@ -164,6 +154,16 @@ function rowToApi(r: StockAdjustmentRow) {
   };
 }
 
+/**
+ * The instant a YYYY-MM-DD starts in Malaysia (`days` later), written as
+ * adjustedAt is (UTC ISO). Null for anything else, which is compared as sent.
+ */
+export function malaysiaMidnight(day: string, days = 0): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  const start = Date.parse(`${day}T00:00:00+08:00`);
+  return Number.isNaN(start) ? null : new Date(start + days * 86_400_000).toISOString();
+}
+
 // ---------------------------------------------------------------------------
 // GET /api/stock-adjustments — list, optionally filtered by type / itemId /
 // date range. Newest first.
@@ -177,6 +177,8 @@ app.get("/", async (c) => {
   const caseId = c.req.query("caseId");
   const from = c.req.query("from");
   const to = c.req.query("to");
+  const ask = { ...readListAsk(c), words: [] };
+  if (ask.badCursor) return c.json(BAD_CURSOR, 400);
   const orgId = getOrgId(c);
   const clauses: string[] = ["orgId = ?"];
   const params: string[] = [orgId];
@@ -194,25 +196,26 @@ app.get("/", async (c) => {
   }
   if (from) {
     clauses.push("adjustedAt >= ?");
-    params.push(from);
+    params.push(malaysiaMidnight(from) ?? from);
   }
   if (to) {
-    clauses.push("adjustedAt <= ?");
-    params.push(to);
+    // A plain date means the whole of that day, so stop before the next one.
+    const nextDay = malaysiaMidnight(to, 1);
+    clauses.push(nextDay ? "adjustedAt < ?" : "adjustedAt <= ?");
+    params.push(nextDay ?? to);
   }
-  const where = `WHERE ${clauses.join(" AND ")}`;
+  const page = olderPage(ask, clauses, params, "adjusted_at");
   const res = await c.var.DB
-    .prepare(
-      `SELECT * FROM stock_adjustments ${where} ORDER BY adjustedAt DESC LIMIT 501`,
-    )
-    .bind(...params)
+    .prepare(`SELECT * FROM stock_adjustments ${page.sql}`)
+    .bind(...page.binds)
     .all<StockAdjustmentRow>();
-  const list = capList(c, res.results, 500).map(rowToApi);
+  const cut = cutPage(c, ask, res.results, (r) => r.adjustedAt);
+  const list = cut.items.map(rowToApi);
   // Which order took the pieces, or that they are still dead stock.
   const went = await loadWentTo(freshReads(c.var.DB), list);
   const rows = list.map((r) => (went.has(r.id) ? { ...r, wentTo: went.get(r.id) } : r));
   const data = (await hasAnyRead(c, STOCK_ADJUSTMENT_VALUES_READ)) ? rows : withoutMoney(rows);
-  return c.json({ success: true, data, total: data.length });
+  return c.json({ success: true, data, total: data.length, nextCursor: cut.nextCursor });
 });
 
 // ---------------------------------------------------------------------------

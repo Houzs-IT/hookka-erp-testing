@@ -13,6 +13,7 @@ import React, {
   useState,
   useRef,
   useEffect,
+  useLayoutEffect,
   useCallback,
   useMemo,
   useDeferredValue,
@@ -38,7 +39,7 @@ import { readGridUrlState, sameParams, writeGridUrlState } from "@/lib/grid-url-
 import { GridSharedLayouts } from "@/components/ui/grid-shared-layouts";
 import { pageByGroup } from "@/lib/page-by-group";
 import { saveLocal } from "@/lib/local-store";
-import { rowCountLabel } from "@/lib/row-count-label";
+import { countUnknown, positionLabel, rowCountLabel } from "@/lib/row-count-label";
 import {
   flattenGroupedRows,
   flatItemHeight,
@@ -2007,6 +2008,27 @@ const EMPTY_FORCE_SHOW: ReadonlySet<string> = new Set();
 
 const PHONE_ROWS = 50;
 
+// A message row spans the whole table, which can be several screens wide: keep its words in the part on screen.
+function OnScreen({ children }: { children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState<number>();
+  useLayoutEffect(() => {
+    const box = ref.current?.closest("table")?.parentElement; // the box that scrolls
+    if (!box) return;
+    const measure = () => setWidth(box.clientWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, []);
+  return (
+    <div ref={ref} className="sticky left-0" style={width ? { width, maxWidth: "100%" } : undefined}>
+      {children}
+    </div>
+  );
+}
+
 export function DataGrid<T extends Record<string, any>>({
   columns,
   data,
@@ -3420,6 +3442,7 @@ export function DataGrid<T extends Record<string, any>>({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [colViewActive]);
   const partialView = colViewActive && totalRows !== undefined && totalRows > data.length && !loading;
+  const noCount = countUnknown(data.length, loading, !!error);
 
   const handleContextMenu = useCallback((e: React.MouseEvent, row: T) => {
     if (!contextMenuItems) return;
@@ -4036,7 +4059,7 @@ export function DataGrid<T extends Record<string, any>>({
         {/* Row count */}
         {!hideToolbarCount && (
           <span className="text-[10px] text-[#999] tabular-nums">
-            {rowCountLabel(sortedData.length, data.length, serverFrom, totalRows)}
+            {noCount ? "— records" : rowCountLabel(sortedData.length, data.length, serverFrom, totalRows)}
           </span>
         )}
       </div>
@@ -4280,6 +4303,7 @@ export function DataGrid<T extends Record<string, any>>({
               // Review G7: a failed list request is NOT an empty list.
               <tr>
                 <td colSpan={visibleColumns.length + (selectable ? 1 : 0) + (hasContextMenu ? 1 : 0)} className="py-8 text-center text-[12px]">
+                  <OnScreen>
                   <div data-dg="load-error" role="alert" className="flex flex-col items-center gap-2">
                     <span className="font-semibold text-[#9B1C1C]">Couldn&apos;t load this list</span>
                     <span className="text-[#666]">{error}</span>
@@ -4293,12 +4317,13 @@ export function DataGrid<T extends Record<string, any>>({
                       </button>
                     )}
                   </div>
+                  </OnScreen>
                 </td>
               </tr>
             ) : sortedData.length === 0 ? (
               <tr>
                 <td colSpan={visibleColumns.length + (selectable ? 1 : 0) + (hasContextMenu ? 1 : 0)} className="py-8 text-center text-[12px] text-[#999]">
-                  {emptyMessage}
+                  <OnScreen>{emptyMessage}</OnScreen>
                 </td>
               </tr>
             ) : (
@@ -4793,7 +4818,9 @@ export function DataGrid<T extends Record<string, any>>({
               );
               return visibleSelected > 0
                 ? `${visibleSelected} selected`
-                : `Record 1 of ${sortedData.length.toLocaleString()}`;
+                : noCount
+                  ? "—"
+                  : positionLabel(sortedData.length, data.length);
             })()}
           </span>
           {/* Range-sum readout (2026-11-08): 2+ numeric cells in the
@@ -4852,7 +4879,7 @@ export function DataGrid<T extends Record<string, any>>({
           )}
         </span>
         <span>
-          {data.length} total records
+          {noCount ? "—" : data.length} total records
           {activeFilterCount > 0 && ` · ${activeFilterCount} filter${activeFilterCount > 1 ? "s" : ""} active`}
         </span>
       </div>

@@ -1,11 +1,15 @@
-import { useState, useMemo } from "react";
+import { useEffect, useRef, useState, useMemo } from "react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
+  markAllNotificationsRead,
   markNotificationsRead,
+  NOTIFICATIONS_PAGE,
   notificationLinkLabel,
+  notificationsUrl,
   parseNotificationList,
 } from "@/lib/notifications-feed";
+import { useShellBadges } from "@/lib/shell-badges";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -126,7 +130,27 @@ export default function NotificationsPage() {
   const [params, setParams] = useSearchParams();
   const openId = params.get("open");
 
-  const { data: notifResp, loading } = useCachedJson<unknown>("/api/notifications");
+  // All = the newest rows plus "Show older"; a filter has to see every row.
+  const [pages, setPages] = useState(1);
+  const limit = pages * NOTIFICATIONS_PAGE;
+  const url =
+    filter === "ALL"
+      ? notificationsUrl(limit)
+      : notificationsUrl("all", filter === "UNREAD" ? undefined : filter);
+  const { data: fetched, loading, refresh } = useCachedJson<unknown>(url);
+  // Keep the rows on screen while a longer or different list is on its way.
+  const [notifResp, setNotifResp] = useState<unknown>(fetched);
+  if (fetched != null && fetched !== notifResp) setNotifResp(fetched);
+  const { notifications: counts, loaded: counted } = useShellBadges();
+  // The tiles follow the minute's count, so the rows must too. The first reading is only remembered.
+  const changed = `${counts.total}|${counts.latest}`;
+  const seenChange = useRef<string | null>(null);
+  useEffect(() => {
+    if (!counted) return;
+    const was = seenChange.current;
+    seenChange.current = changed;
+    if (was !== null && was !== changed) refresh();
+  }, [changed, counted, refresh]);
 
   const notifications: Notification[] = useMemo(() => {
     const list = parseNotificationList(notifResp);
@@ -152,17 +176,18 @@ export default function NotificationsPage() {
     setParams(openId === n.id ? {} : { open: n.id }, { replace: true });
   }
 
-  function markAllRead() {
-    const unreadIds = notifications.filter((n) => !n.isRead).map((n) => n.id);
-    if (unreadIds.length > 0) markAsRead(unreadIds);
+  async function markAllRead() {
+    if (!(await markAllNotificationsRead())) return;
+    setLocallyRead((prev) => new Set([...prev, ...notifications.map((n) => n.id)]));
   }
 
   // --- Derived data ---
 
-  const unreadCount = notifications.filter((n) => !n.isRead).length;
-  const criticalCount = notifications.filter((n) => n.severity === "CRITICAL" && !n.isRead).length;
-  const warningCount = notifications.filter((n) => n.severity === "WARNING" && !n.isRead).length;
-  const infoCount = notifications.filter((n) => n.severity === "INFO" && !n.isRead).length;
+  // Counted by the server: the list holds only the newest rows.
+  const unreadCount = counts.total;
+  const criticalCount = counts.critical;
+  const warningCount = counts.warning;
+  const infoCount = counts.info;
 
   const filtered =
     filter === "ALL"
@@ -191,7 +216,7 @@ export default function NotificationsPage() {
 
   // --- Loading state ---
 
-  if (loading) {
+  if (loading && notifResp == null) {
     return (
       <div className="flex items-center justify-center h-64">
         <Loader2 className="h-8 w-8 animate-spin text-[#6B5C32]" />
@@ -275,7 +300,9 @@ export default function NotificationsPage() {
       </div>
 
       {/* Notification List - Grouped by Date */}
-      {groups.length === 0 ? (
+      {groups.length === 0 && loading ? (
+        <Loader2 className="mx-auto h-8 w-8 animate-spin text-[#6B5C32]" />
+      ) : groups.length === 0 ? (
         <Card>
           <CardContent className="p-12 text-center">
             <Bell className="h-10 w-10 text-[#E2DDD8] mx-auto mb-3" />
@@ -376,6 +403,13 @@ export default function NotificationsPage() {
             </div>
           </div>
         ))
+      )}
+      {filter === "ALL" && parseNotificationList(notifResp).length >= limit && (
+        <div className="flex justify-center">
+          <Button variant="outline" size="sm" disabled={loading} onClick={() => setPages((n) => n + 1)}>
+            Show older
+          </Button>
+        </div>
       )}
     </div>
   );

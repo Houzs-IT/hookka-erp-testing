@@ -32,6 +32,7 @@ import { reportApiCall, reportApiStart } from "./fe-rum";
 import { isNoAnswer, noAnswerWords } from "./humanize-error";
 import { invalidateCachePrefix } from "./cached-fetch";
 import { noteRead } from "./load-failures";
+import { saveEnded, saveStarted } from "./saves-in-flight";
 import { uploadInvalidationPrefixes } from "./upload-cache-invalidation";
 import { API_TIMEOUT_MS, apiTimeoutMs } from "./api-timeout";
 
@@ -150,8 +151,10 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   if (t0) reportApiStart(pathOf(url));
   const askedOn = window.location.pathname;
   const readEnded = (status: number) => {
-    if (isApiRequest(url) && methodOf(input, init) === "GET" && window.location.pathname === askedOn) noteRead(pathOf(url), t0, status);
+    if (isApiRequest(url) && methodOf(input, init) === "GET" && window.location.pathname === askedOn) noteRead(pathOf(url), t0, status, init?.signal);
   };
+  const isSave = isApiRequest(url) && CSRF_METHODS.has(methodOf(input, init));
+  if (isSave) saveStarted();
   let response: Response;
   try {
     response = await originalFetch(input as RequestInfo, nextInit);
@@ -173,6 +176,8 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (isApiRequest(url) && aborted) throw new DOMException(noAnswerWords(methodOf(input, init), true), "AbortError");
     if (isApiRequest(url) && err instanceof TypeError && isNoAnswer(err.message)) throw new TypeError(noAnswerWords(methodOf(input, init), false), { cause: err });
     throw err;
+  } finally {
+    if (isSave) saveEnded();
   }
   if (timeoutId) clearTimeout(timeoutId);
   readEnded(aborted ? 0 : response.status);

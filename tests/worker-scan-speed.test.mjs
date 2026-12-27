@@ -17,7 +17,7 @@ test("a hit pauses the camera; only X, leaving and background stop it", () => {
 });
 
 test("the lookup brings the current department with it", () => {
-  assert.match(read("src/api/routes/worker.ts"), /return c\.json\(\{ success: true, data, currentDept, sharedDept: sharedScanDept\(auth\.worker\), \.\.\.day \}\);/);
+  assert.match(read("src/api/routes/worker.ts"), /const day = await phoneDay\(c, auth\.worker\)\.catch\([\s\S]{0,120}\}\);\n  return c\.json\(\{ success: true, data, \.\.\.day \}\);/);
   assert.match(scan, /if \(day\.currentDept !== undefined\) phoneDayRef\.current = day;/);
 });
 

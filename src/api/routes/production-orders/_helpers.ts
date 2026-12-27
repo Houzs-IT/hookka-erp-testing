@@ -6,6 +6,7 @@
 // ---------------------------------------------------------------------------
 import { combineSofaGroupSpecials, sofaGroupKey } from "../../../lib/sofa-group-specials";
 import { buildPoSearchClause, SEARCH_ROW_CAP } from "./po-search";
+import { FINISHED_ON, historyWhere, readHistoryIds, type HistoryPage } from "./po-history";
 import type { Context } from "hono";
 import { canAdvanceToReadyToShip, READY_TO_SHIP_FROM_SQL } from "../../lib/ready-to-ship-guard";
 import { cardsBeforePackingDone, isPillow } from "../../../lib/delivery-pipeline";
@@ -136,6 +137,7 @@ import { wipItemType } from "../../lib/wip-reset";
 import { bumpWorkers, workersOnCards } from "../../lib/worker-pack-version";
 import { todayYmdMY } from "../../../lib/utils";
 import { mytYymm } from "../../../lib/doc-number";
+import { nextMonthlyNumber } from "../../lib/monthly-number";
 
 // Self-applying migrations for the production-orders / job-cards space.
 // Mirrors the pattern in src/api/routes/sales-orders.ts:1492 — each ALTER
@@ -1335,33 +1337,36 @@ export async function fetchPiecesDoneByJc(
   return out;
 }
 
-export async function fetchAllPOs(
+// The same counts for the cards of these orders only. The orders are the ones the
+// list's own query returned, so nothing here repeats its conditions (status, the
+// 35 days a completed order stays, department, dates, scope). The whole history
+// keeps the one unfiltered count above.
+const PIECES_BY_ORDER_MAX = 3000;
+async function fetchPiecesDoneByOrders(
   db: D1Database,
   orgId: string,
-): Promise<ProductionOrderOut[]> {
-  const [pos, jcs, pics] = await Promise.all([
-    db
-      .prepare(
-        "SELECT * FROM production_orders WHERE orgId = ? ORDER BY created_at DESC, id DESC",
-      )
-      .bind(orgId)
-      .all<ProductionOrderRow>(),
-    db
-      .prepare("SELECT * FROM job_cards WHERE orgId = ?")
-      .bind(orgId)
-      .all<JobCardRow>(),
-    db
-      .prepare("SELECT * FROM piece_pics WHERE orgId = ?")
-      .bind(orgId)
-      .all<PiecePicRow>(),
-  ]);
-  // Tier B B1 (2026-05-21) — batched O(N+M) conversion. Same output as
-  // .map(rowToPO) but ~400× cheaper at current data scale.
-  return rowsToPOsBatch(pos.results ?? [], jcs.results ?? [], pics.results ?? []);
+  poIds: string[],
+  jcSource: string,
+): Promise<Map<string, number>> {
+  const rows = await fetchInChunks<{ jobCardId: string; piecesDone: number }>(
+    db,
+    (holes) =>
+      `SELECT jobCardId, COUNT(*) AS "piecesDone"
+         FROM piece_pics
+        WHERE orgId = ?
+          AND pic1Id IS NOT NULL
+          AND jobCardId IN (SELECT id FROM ${jcSource} WHERE orgId = ? AND productionOrderId IN (${holes}))
+        GROUP BY jobCardId`,
+    poIds,
+    [orgId, orgId],
+    [],
+    500,
+  );
+  return new Map(rows.map((r) => [r.jobCardId, Number(r.piecesDone) || 0]));
 }
 
-// Variant of fetchAllPOs that supports server-side status filtering and
-// optional omission of inlined jobCards. Used by the list endpoint so the
+// Loads the orders with server-side status filtering and optional omission
+// of inlined jobCards. Used by the list endpoint so the
 // Production page can avoid shipping every PO + every JC on mount.
 //
 // - statuses: if provided (non-empty), applies `WHERE status IN (...)` at the
@@ -1655,6 +1660,8 @@ async function preparePoList(
   // Top-bar search (HK-0225): match the nine searchable fields in SQL. Null = no search.
   searchTerm: string | null = null,
   searchLimit: number = SEARCH_ROW_CAP,
+  // "Show older": one page of the finished orders excludeCompleted leaves out.
+  history: HistoryPage | null = null,
 ) {
   // Load the (category, deptCode) → days map once per request. Drives the
   // derived `expectedDueDate` field on each JC — the FE compares it
@@ -1783,7 +1790,9 @@ async function preparePoList(
   const completedCutoffIso = completedCutoffDate.toISOString().slice(0, 10);
   const excludeCompletedWhere = excludeCompleted
     ? ` AND (status NOT IN ('COMPLETED','TRANSFERRED','CANCELLED') OR (completedDate IS NOT NULL AND completedDate >= '${completedCutoffIso}'))`
-    : '';
+    : history
+      ? historyWhere(completedCutoffIso)
+      : '';
   // Phase 4: when a dept tab fetches, drop POs that have NO JC for the
   // requested dept (sibling chain still preserved via companySOId /
   // companyCOId — mirrors the existing jcWhereDept subquery so the SOFA
@@ -1844,7 +1853,14 @@ async function preparePoList(
   // proves a cut).
   const searchLimitSql = search ? ` LIMIT ${searchLimit + 1}` : "";
   const poSql = `SELECT * FROM ${poSource} WHERE ${poWhereSql} ORDER BY created_at DESC, id DESC${searchLimitSql}`;
-  const poStmt = db.prepare(poSql).bind(...poWhereBinds);
+  let poStmt = db.prepare(poSql).bind(...poWhereBinds);
+  if (history) {
+    const ids = await readHistoryIds(db, poSource, poWhereSql, poWhereBinds, history);
+    if (ids.length === 0) ids.push(""); // no order has this id
+    poStmt = db
+      .prepare(`SELECT * FROM ${poSource} WHERE orgId = ? AND id IN (${ids.map(() => "?").join(",")}) ORDER BY ${FINISHED_ON} DESC, id DESC`)
+      .bind(orgId, ...ids);
+  }
 
   // Dept-narrowing: when caller passes ?dept=FOAM (etc.), return JCs
   // whose wipKey appears in any wipKey that contains a matching-dept JC,
@@ -2029,7 +2045,11 @@ async function* readPOBatches(
   } = await preparePoList(...args);
   const poRows = (await poStmt.all<ProductionOrderRow>()).results ?? [];
   if (poRows.length === 0) return;
-  const piecesDoneByJc = minimal ? await fetchPiecesDoneByJc(db, orgId, null) : new Map<string, number>();
+  const piecesDoneByJc = !minimal
+    ? new Map<string, number>()
+    : poRows.length > PIECES_BY_ORDER_MAX
+      ? await fetchPiecesDoneByJc(db, orgId, null)
+      : await fetchPiecesDoneByOrders(db, orgId, poRows.map((p) => p.id), jcSource);
   for (let i = 0; i < poRows.length; i += PO_BATCH) {
     const slice = poRows.slice(i, i + PO_BATCH);
     const poIds = slice.map((p) => p.id);
@@ -2617,21 +2637,7 @@ export async function ensurePiecePicsForJc(
 
 // Month-based SOH counter.
 export async function nextSOHNumber(db: D1Database): Promise<string> {
-  const now = new Date();
-  const yymmMy = mytYymm(now);
-  const yy = yymmMy.slice(0, 2);
-  const mm = yymmMy.slice(2);
-  const prefix = `SOH-${yy}${mm}-`;
-  const res = await db
-    .prepare(
-      "SELECT companySOId FROM sales_orders WHERE companySOId LIKE ? ORDER BY companySOId DESC LIMIT 1",
-    )
-    .bind(`${prefix}%`)
-    .first<{ companySOId: string }>();
-  const seq = res?.companySOId
-    ? Number(res.companySOId.split("-").pop()) + 1
-    : 1;
-  return `${prefix}${String(seq).padStart(3, "0")}`;
+  return nextMonthlyNumber(db, { table: "sales_orders", column: "companySOId" }, `SOH-${mytYymm()}-`);
 }
 
 // ---------------------------------------------------------------------------
@@ -5307,11 +5313,15 @@ async function finishOrdersOf(save: PoSave, saved: SavingRow[]): Promise<void> {
   }
   const documents = planDocumentCascades(save, saved, rollUps);
   const finished = documents.flatMap((doc) => doc.completed);
-  const { failed, shortages } = await postProductionOrdersCompletion(db, finished.map((po) => po.id), save.consume);
+  const { failed, shortages, notTaken } = await postProductionOrdersCompletion(db, finished.map((po) => po.id), save.consume);
   // The row that finished an order is its last one.
-  const report = (poId: string, ...errors: string[]) =>
-    cards.findLast((row) => row.existing.id === poId)?.movementErrors.push(...errors);
+  const errorsOf = (poId: string) => cards.findLast((row) => row.existing.id === poId)?.movementErrors;
+  const report = (poId: string, ...errors: string[]) => errorsOf(poId)?.push(...errors);
   for (const [poId, short] of shortages) report(poId, ...short.map(shortageText));
+  for (const poId of notTaken.keys()) {
+    // That card's own step may have said it already.
+    if (!errorsOf(poId)?.includes(MATERIAL_NOT_TAKEN)) report(poId, MATERIAL_NOT_TAKEN);
+  }
   for (const [poId, err] of failed) {
     console.error("[postProductionOrdersCompletion] failed", { poId, err: errorText(err) });
     report(poId, `Finished goods not posted: ${errorText(err)}`);
@@ -6240,7 +6250,7 @@ async function postMaterial(
     // meters never left the roll in the books and no RM_ISSUE reached the
     // cost ledger, while the operator sees a clean save. Report it on the
     // response instead of only in a log nobody reads.
-    movementErrors.push(`Raw-material consumption failed: ${msg}`);
+    movementErrors.push(MATERIAL_NOT_TAKEN);
     return;
   }
   // A SHORTAGE is not an exception — the consume succeeds and returns
@@ -6254,6 +6264,7 @@ async function postMaterial(
   }
 }
 
+const MATERIAL_NOT_TAKEN = "Raw material was not taken from stock, so this job is under-costed.";
 const shortageText = (sh: ConsumeResult["shortages"][number]): string =>
   `Not enough ${sh.materialName} in stock — ${sh.shortageQty} short, so this job is under-costed.`;
 
@@ -7054,6 +7065,20 @@ export function canSequenceUnlock(c: Context<Env>, actor: SequenceActor): boolea
   return !!role && SEQUENCE_UNLOCK_ROLES.has(role);
 }
 
+/**
+ * "An earlier step is not done yet", the one shape of it: the office dialog and
+ * the worker phone read the pieces, the departments and `canSelfUnlock` from it
+ * (asSequenceLockRefusal in src/lib/sequence-unlock.ts).
+ */
+export function upstreamRefusal(
+  c: Context<Env>,
+  blockedBy: SequenceBlocker[],
+  blockedCards: string[],
+  { error = blockerMessage(blockedBy), canSelfUnlock = false }: { error?: string; canSelfUnlock?: boolean } = {},
+): Response {
+  return c.json({ success: false, code: "UPSTREAM_INCOMPLETE", error, blockedBy, blockedCards, canSelfUnlock }, 409);
+}
+
 const SEQUENCE_DONE: ReadonlySet<string> = new Set(["COMPLETED", "TRANSFERRED"]);
 
 type SequenceGateInput = {
@@ -7125,17 +7150,7 @@ export async function gateJobCardSequence(
       productionOrderId,
     );
     return {
-      response: c.json(
-        {
-          success: false,
-          code: "UPSTREAM_INCOMPLETE",
-          error: blockerMessage(merged),
-          blockedBy: merged,
-          blockedCards: blocked.map((b) => b.jc.id),
-          canSelfUnlock: canUnlock,
-        },
-        409,
-      ),
+      response: upstreamRefusal(c, merged, blocked.map((b) => b.jc.id), { canSelfUnlock: canUnlock }),
       guardIds: [],
     };
   }
@@ -7326,19 +7341,11 @@ export async function sequenceRaceRefusal(
     .all<SequenceCard>();
   const all = await withCoveringFabCut(db, jc.productionOrderId ?? "", res.results ?? []);
   const blockers = await nameBlockers(db, enforcedSequenceBlockers(jc, all), jc.productionOrderId ?? "");
-  return c.json(
-    {
-      success: false,
-      code: "UPSTREAM_INCOMPLETE",
-      error: blockers.length
-        ? `${blockerMessage(blockers)} (an earlier step was reopened while you saved)`
-        : "An earlier step was reopened while you saved. Reload and try again.",
-      blockedBy: blockers,
-      blockedCards: [jc.id],
-      canSelfUnlock: false,
-    },
-    409,
-  );
+  return upstreamRefusal(c, blockers, [jc.id], {
+    error: blockers.length
+      ? `${blockerMessage(blockers)} (an earlier step was reopened while you saved)`
+      : "An earlier step was reopened while you saved. Reload and try again.",
+  });
 }
 
 /**

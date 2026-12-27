@@ -116,6 +116,7 @@ const OPEN_ON_PURPOSE = {
   "GET fg-units.ts /:id": "the page behind a unit's QR code; a reduced view without sign-in",
   "GET it-support.ts /tickets": "every login reports problems and reads its own; the reporter comes from the session",
   "GET it-support.ts /unread-count": "own tickets only",
+  "GET shell.ts /badges": "the signed-in person's own badge numbers; each count inside keeps its own route's rule (mail-center:read for mail)",
   "GET it-support.ts /tickets/:code": "own tickets only, scoped by the hub to the caller",
   "GET it-support.ts /attachments/:id": "own tickets only, scoped by the hub to the caller",
   "POST it-support.ts /tickets": "every login may report a problem",

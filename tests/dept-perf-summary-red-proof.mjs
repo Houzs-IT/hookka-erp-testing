@@ -63,14 +63,14 @@ const MUTATIONS = [
   },
   {
     name: 'M6 — GET /api/attendance goes back to SELECT * (BUG-2026-08-13-113)',
-    file: 'src/api/routes/attendance.ts',
-    find: '`SELECT ${NARROW_COLS} FROM attendance_records ${where}`',
-    replace: '`SELECT * FROM attendance_records ${where}`',
+    file: 'src/api/lib/attendance-read.ts',
+    find: 'return await run(ATTENDANCE_NARROW_COLS);',
+    replace: 'return await run("*");',
     mustFail: 'does not read the punch-selfie blobs',
   },
   {
     name: 'M7 — the 42703 fallback becomes a bare catch, swallowing transient DB errors (BUG-2026-08-13-113)',
-    file: 'src/api/routes/attendance.ts',
+    file: 'src/api/lib/attendance-read.ts',
     find: '    if (code !== "42703" && !/column .* does not exist/i.test(msg)) throw e;',
     replace: '    void code; void msg;',
     mustFail: 'transient DB error is NOT swallowed',

@@ -5,6 +5,9 @@ import { beforeDone } from "./dept-phone-rows";
 import { specialWords } from "../../lib/special-order-surcharge";
 import { foundByNumber, orderNumberTerm, shownOrderNo, sheetEmptyMessage, sheetHeadingNote, sheetIsWaiting, type RowsSource } from "./sheet-search";
 import { createSheetEdits, type SheetEdit } from "./sheet-edits";
+import { loadFabSewOrders } from "./fab-sew-orders";
+import { useOverdueCounts } from "./use-overdue-counts";
+import { useOlderOrders, withOlder } from "./older-orders";
 import { useState, useEffect, useLayoutEffect, useCallback, useDeferredValue, useMemo, useRef, useTransition, startTransition, createContext, useContext } from "react";
 import { savedJcIds } from "@/lib/bulk-patch-result";
 import { escapeHtml as escapeHtmlShared } from "@/lib/html-escape";
@@ -1136,18 +1139,16 @@ export default function ProductionPage({
   // with truly empty filter state. Resets on dept-tab change so navigating
   // to a different dept restores the first-visit hide-COMPLETED default.
   const [clearAllActive, setClearAllActive] = useState(false);
-  // The whole history is the slowest request here, so only the "Load all
-  // history" button asks for it. "Clear all" resets filters and nothing else.
-  const [loadHistory, setLoadHistory] = useState(false);
+  // Finished orders are not loaded until "Show older" asks for them, a page a
+  // click (older-orders.ts). "Clear all" resets filters and nothing else.
+  const [showOlder, setShowOlder] = useState(false);
   // Phase 4 (2026-05-24): drop COMPLETED / TRANSFERRED / CANCELLED rows at
   // SQL level by default. The Production grid's defaultExcludedValues
   // already hides those statuses client-side — shipping them just to
   // discard them after JSON.parse wastes ~60% of the wire payload + ~1.3s
   // of main-thread parse on tab switch (measured 2026-05-24 on /production/
-  // fab-sew: 7.6 MB decompressed → ~3 MB after this slim). "Load all history"
-  // drops the flag so the refetch ships completed rows too.
-  // When the operator is searching (top-bar search active) OR has loaded all
-  // history, drop the server-side excludeCompleted flag so a COMPLETED / old
+  // fab-sew: 7.6 MB decompressed → ~3 MB after this slim).
+  // When the operator is searching (top-bar search active), drop the server-side excludeCompleted flag so a COMPLETED / old
   // order can come back in the payload and be found client-side. The search is
   // purely client-side over haystackByPo, so the matching order MUST be in the
   // fetched payload first (gate 1 of 3 — see also dueFrag for gate 2, and on
@@ -1159,28 +1160,30 @@ export default function ProductionPage({
   // what returned 500 on prod. A 1-character term stays client-side.
   const searchActive = fltSearch.trim().length > 0;
   const serverSearch = fltSearch.trim().length >= 2;
-  // A search over the loaded history is a small list again.
-  const fullHistory = loadHistory && !serverSearch;
+  // A search answers for finished orders too; the older rows wait behind it.
+  const olderShown = showOlder && !serverSearch;
   // "Load more" raises the row limit for the term it was clicked on; a new
   // term starts again at the server's default.
   const [searchMore, setSearchMore] = useState({ q: "", rows: 0 });
   const searchRows = searchMore.q === fltSearch.trim() ? searchMore.rows : 0;
   const serverSearchFrag = serverSearch ? `&q=${encodeURIComponent(fltSearch.trim())}` : "";
   const searchLimitFrag = serverSearch && searchRows ? `&searchLimit=${searchRows}` : "";
-  const excludeCompletedFrag =
-    loadHistory || serverSearch ? "" : "&excludeCompleted=true";
+  const excludeCompletedFrag = serverSearch ? "" : "&excludeCompleted=true";
   // Same reasoning for the date window: on standalone dept routes the cold
   // start seeds from=to=today, which would drop a non-today order the operator
   // is searching for. Send NO date window while a search is active so the
   // match survives the server's dueFrom/dueTo filter (gate 2 of 3).
   const dueFrag = serverSearch ? "" : dueQueryFrag;
-  // Overview mode only: "full" mode's department tabs draw this same list and
-  // need every card field.
-  const cardsFrag = fullHistory && mode === "overview" ? "&cards=overview" : "";
-  const baseUrl =
+  const listUrl =
     mode === "dept" && deptCode
-      ? `/api/production-orders?fields=minimal&dept=${encodeURIComponent(deptCode)}${excludeCompletedFrag}${dueFrag}${serverCatFrag}${serverSearchFrag}${searchLimitFrag}`
-      : `/api/production-orders?fields=minimal${excludeCompletedFrag}${dueFrag}${serverCatFrag}${serverSearchFrag}${searchLimitFrag}${cardsFrag}`;
+      ? `/api/production-orders?fields=minimal&dept=${encodeURIComponent(deptCode)}`
+      : "/api/production-orders?fields=minimal";
+  const baseUrl = `${listUrl}${excludeCompletedFrag}${dueFrag}${serverCatFrag}${serverSearchFrag}${searchLimitFrag}`;
+  // Short cards in overview mode only: "full" mode's department tabs draw this
+  // same list and need every card field.
+  const olderQuery = showOlder
+    ? `${listUrl}${dueQueryFrag}${serverCatFrag}${mode === "overview" ? "&cards=overview" : ""}`
+    : null;
   const ordersUrl: string | null = datesSeeded ? baseUrl : null;
   // Phase 5 was reverted on 2026-05-24: the worker-parse path added
   // structured-clone overhead that ate the JSON.parse savings on desktop
@@ -1188,13 +1191,15 @@ export default function ProductionPage({
   // by Phase 6 — server-side KV snapshot cache — which gives every
   // repeat fetch a <200ms response instead of trying to optimise the
   // first-fetch parse cost.
-  const { data: ordersResp, loading, failure: ordersFailure, refresh: refreshOrders, isFetching: ordersFetching } = useCachedJson<{ success?: boolean; data?: ProductionOrder[]; truncated?: boolean; limit?: number; canLoadMore?: boolean }>(
+  const { data: ordersResp, loading, failure: ordersFailure, refresh: refreshOrders, poll: pollOrders, isFetching: ordersFetching } = useCachedJson<{ success?: boolean; data?: ProductionOrder[]; truncated?: boolean; limit?: number; canLoadMore?: boolean }>(
     ordersUrl,
     300,
     // The 8 s poll below usually returns a byte-identical body — reuse the
     // same object so an unchanged poll costs no re-render (see cached-fetch.ts).
     { reuseUnchanged: true },
   );
+  const { state: olderState, version: olderVersion, rows: olderRows, has: isOlder, showMore: showMoreOlder } =
+    useOlderOrders(olderQuery, ordersUrl, serverSearch ? null : ordersResp?.data ?? null, orders);
   // An order number typed in the sheet's own Search box: finished orders are
   // not loaded, so they are asked for by that number (sheet-search.ts).
   const [gridSearch, setGridSearch] = useState("");
@@ -1231,7 +1236,7 @@ export default function ProductionPage({
   const overdueCountsUrl: string | null = datesSeeded
     ? `/api/production-orders/overdue-counts${overdueDept ? `?dept=${encodeURIComponent(overdueDept)}` : ""}`
     : null;
-  const { data: overdueCountsResp, refresh: refreshOverdueCounts } = useCachedJson<{
+  const { data: overdueCountsResp, refresh: refreshOverdueCounts, afterOwnSave: refreshOverdueAfterSave } = useOverdueCounts<{
     success?: boolean;
     data?: {
       bedframeCount: number;
@@ -1716,9 +1721,9 @@ export default function ProductionPage({
     [],
   );
   const clearEveryFilter = () => {
-    // Back to the normal list: clearing a search or date must never re-download
-    // the history. "Load all history" turns it on again after this.
-    setLoadHistory(false);
+    // Back to the normal list: clearing a search or date must never download
+    // finished orders. "Show older" turns them on again after this.
+    setShowOlder(false);
     // 1. Page-level filter bar (search / customer / state / category
     //    / date range) — URL-state-backed, atomic write.
     setUrlBatch({ q: "", state: "", customer: "", cat: "", from: "", to: "" });
@@ -1772,7 +1777,7 @@ export default function ProductionPage({
     // Tab change resets Clear All — re-entering a dept gets the
     // default-hide behaviour back.
     setClearAllActive(false);
-    setLoadHistory(false);
+    setShowOlder(false);
     // Switching dept = a fresh sheet; drop the force-show reveal so the new
     // dept opens with the clean default-hide view.
     setForceShowCompletedIds((prev) => (prev.size === 0 ? prev : new Set()));
@@ -1937,17 +1942,18 @@ export default function ProductionPage({
     { count: number; which: "schedule" | "total" | "excel" } | null
   >(null);
 
-  // Refetch the sheet and the overdue chips. It used to also call
-  // invalidateCachePrefix("/api/production-orders"), and the 8 s poll and the
-  // come-back-to-the-window refresh both run through here, so every dept's
+  // Refetch the sheet for somebody who waits for it (the 8 s poll and the
+  // come-back-to-the-window refresh use pollOrders). The overdue chips have their own clock
+  // (use-overdue-counts.ts). It used to also call
+  // invalidateCachePrefix("/api/production-orders"), and both of those
+  // ran through here, so every dept's
   // saved copy was wiped every 8 s (other browser tabs too, via the broadcast)
   // and each tab switch downloaded the whole sheet again (owner 2026-10-07).
   // The server's KV version already makes each refetch fresh. After a real
   // edit, invalidate first, as the write paths in this file do.
   const fetchOrders = useCallback(() => {
     refreshOrders();
-    refreshOverdueCounts();
-  }, [refreshOrders, refreshOverdueCounts]);
+  }, [refreshOrders]);
 
   // Every edit from the keystroke until the server has answered. The cache merger
   // below skips those JCs when overlaying refetch results so a tab-switch refetch
@@ -2042,14 +2048,13 @@ export default function ProductionPage({
       if (editsRef.current.busy()) return;
       // A refresh cancels the running request, so a list slower than 8 s never landed.
       if (ordersFetching()) return;
-      // The whole history is tens of MB: no polling it.
-      if (fullHistory) return;
       lastFetchAtRef.current = Date.now();
-      fetchOrders();
+      // Not retried on a busy server: the next tick asks again.
+      pollOrders();
     };
     const id = setInterval(tick, POLL_INTERVAL_MS);
     return () => clearInterval(id);
-  }, [fetchOrders, ordersFetching, fullHistory]);
+  }, [pollOrders, ordersFetching]);
 
   // Warn the operator if they try to leave the page with edits that are typed
   // or still being sent (closing tab, navigating away, hitting back). Modern browsers
@@ -2079,16 +2084,16 @@ export default function ProductionPage({
       // almost never fired, so the sheet sat stale. 3s still de-bounces rapid tab
       // flips; in-flight PATCHes are already skipped above, drafts via fetchOrders.
       if (Date.now() - lastFetchAtRef.current < 3_000) return;
-      // Same two guards as the poll above.
-      if (fullHistory || ordersFetching()) return;
+      // Same guard as the poll above.
+      if (ordersFetching()) return;
       lastFetchAtRef.current = Date.now();
-      fetchOrders();
+      pollOrders();
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [fetchOrders, ordersFetching, fullHistory]);
+  }, [pollOrders, ordersFetching]);
 
   // Sync cached orders response into local state so optimistic PATCHes keep
   // working. When refetch lands while an optimistic PATCH is still in-flight
@@ -2102,11 +2107,12 @@ export default function ProductionPage({
     lastFetchAtRef.current = Date.now();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const d: any = ordersResp;
-    const listed: ProductionOrder[] = d?.success
+    const open: ProductionOrder[] = d?.success
       ? d.data
       : Array.isArray(d)
         ? d
         : [];
+    const listed = olderShown ? withOlder(open, olderRows()) : open;
     const found = foundByNumber(foundResp?.data ?? [], numberTerm, new Set(listed.map((o) => o.id)));
     const fresh = found.length ? [...listed, ...found] : listed;
     // Typed or on its way (BUG-2026-05-12-004): keep the local card.
@@ -2166,15 +2172,19 @@ export default function ProductionPage({
           }
         }
         if (prevJcMap.size === 0) return fresh;
-        return fresh.map((po) => ({
-          ...po,
-          jobCards: po.jobCards.map((jc) =>
-            prevJcMap.has(jc.id) ? (prevJcMap.get(jc.id) as JobCard) : jc,
-          ),
-        }));
+        return fresh.map((po) =>
+          !po.jobCards.some((jc) => prevJcMap.has(jc.id))
+            ? po
+            : {
+                ...po,
+                jobCards: po.jobCards.map((jc) =>
+                  prevJcMap.has(jc.id) ? (prevJcMap.get(jc.id) as JobCard) : jc,
+                ),
+              },
+        );
       });
     });
-  }, [ordersResp, foundResp, numberTerm]);
+  }, [ordersResp, foundResp, numberTerm, olderShown, olderVersion, olderRows]);
 
   // Fetch the 20 warehouse racks once so the Packing Rack dropdown is populated.
   const [lastSeenWarehouseResp, setLastSeenWarehouseResp] = useState<typeof warehouseResp>(null);
@@ -2591,6 +2601,7 @@ export default function ProductionPage({
     );
 
     for (const r of results) if (r.result.success) edits.saved(r.draft);
+    if (results.some((r) => r.result.success)) refreshOverdueAfterSave();
 
     // Roll back ONLY the permanent failures, and only the fields they carried.
     if (permanentFails.length > 0) {
@@ -2677,7 +2688,7 @@ export default function ProductionPage({
       .map((r) => ({ poId: r.draft.poId, jcIds: [r.draft.jcId] }));
     if (freshTargets.length > 0) void mergeFreshPOs(freshTargets);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- touchesPicOrCompletion is a pure module-stable helper (no closure deps); listing it would force a useless re-memo each render.
-  }, [sendOneDraft, flashCell, toast, mergeFreshPOs]);
+  }, [sendOneDraft, flashCell, toast, mergeFreshPOs, refreshOverdueAfterSave]);
 
   // Keep the retry-timer's reference to flushDrafts current (see flushDraftsRef).
   flushDraftsRef.current = flushDrafts;
@@ -2734,6 +2745,7 @@ export default function ProductionPage({
         const result = await sendOneDraft({ poId, jcId: jobCardId, patch });
         ended(result.success);
         if (result.success) {
+          refreshOverdueAfterSave();
           recentlyPatchedRef.current.set(jobCardId, {
             expiry: Date.now() + PATCH_PIN_MS,
             expect: { ...patch },
@@ -2785,7 +2797,7 @@ export default function ProductionPage({
       }, DEBOUNCE_MS);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- touchesPicOrCompletion is a pure module-stable helper (no closure deps); listing it would force a useless re-memo each render.
-    [sendOneDraft, flushDrafts, mergeFreshPOs],
+    [sendOneDraft, flushDrafts, mergeFreshPOs, refreshOverdueAfterSave],
   );
 
   // 2026-05-12 simplification: retryFailure / discardFailure /
@@ -2902,8 +2914,6 @@ export default function ProductionPage({
   // no orders — licenses the number 0. `isUnknownOutcome` is the repo's single
   // decision for (3) and is reused here rather than inventing a second one.
   const ordersLoadFailed = ordersUrl != null && isUnknownOutcome(ordersFailure);
-  // The failure Retry was last pressed on; a new failure is a new object.
-  const [retriedFailure, setRetriedFailure] = useState<typeof ordersFailure>(null);
   const ordersObserved =
     ordersUrl != null && (orders.length > 0 || (!loading && !ordersLoadFailed));
   // Why the figures are unsourceable, in the operator's words — a count that
@@ -3121,8 +3131,8 @@ export default function ProductionPage({
           if (!stillOpen) return false;
         }
       }
-      // Hide CANCELLED POs unless explicitly opted in via ?showCancelled=1.
-      if (!showCancelled && o.status === "CANCELLED") return false;
+      // Hide CANCELLED POs unless "Show older" or ?showCancelled=1 asks for them.
+      if (!showCancelled && !olderShown && o.status === "CANCELLED") return false;
       // (Lifecycle filter removed 2026-04-27 — moved to per-column Status
       // filter on the grid. ON_HOLD / COMPLETED rows still get the colored
       // row background via rowClassName so they stay visually distinct in
@@ -3140,7 +3150,7 @@ export default function ProductionPage({
     deferredFltCategory,
     // Overdue chip filter — recompute when the active chip / its id-set changes.
     overduePoIdSet,
-    showCancelled,
+    showCancelled, olderShown,
     deferredIncompleteOnly,
     // activeTab drives the dueDate axis branch added 2026-05-07 (overview
     // → PO.targetEndDate, dept page → matching dept's JC.dueDate). Without
@@ -4699,10 +4709,8 @@ export default function ProductionPage({
   // `&dept=FAB_CUT`, so the in-memory orders / baseRows contain ONLY
   // FAB_CUT job cards. There are zero FAB_SEW rows to find in memory, so
   // the old baseRows-sourced memo always produced "No Fab Sew job cards".
-  // We copy the Foam Bonding → Packing fix: on click, re-fetch
-  // /api/production-orders?fields=minimal&include=jobCards WITHOUT `&dept=`
-  // (so every department's job cards come back), scope to the SO ids
-  // currently visible in the Fab Cut grid, then build the FAB_SEW rows
+  // On click, fetch the visible orders WITHOUT `&dept=` (so every department's
+  // job cards come back), then build the FAB_SEW rows
   // client-side with the SAME pure builder the grid's worker runs
   // (buildBaseRows in "full" mode — all-dept output, tagged `_deptCode`).
   //
@@ -4733,102 +4741,14 @@ export default function ProductionPage({
     }
     setLoadingFabSew(true);
     try {
-      // Scoped fetch (2026-06-24 perf): pull ONLY the visible Fab Cut orders +
-      // their SO/CO group siblings, not the whole org. Two phases keep each
-      // request tiny. The Fab Cut grid merges a sofa's pieces into ONE anchor
-      // row, so phase 2 expands each visible SOFA anchor to its group — the
-      // siblings carry the OTHER pieces' Fab Sew job cards.
-      const FETCH_BASE =
-        "/api/production-orders?fields=minimal&include=jobCards";
-      const fetchScope = async (
-        tokens: string[],
-      ): Promise<ProductionOrder[]> => {
-        if (tokens.length === 0) return [];
-        const r = await fetch(
-          `${FETCH_BASE}&scope=${encodeURIComponent(tokens.join(","))}`,
-          { credentials: "include" },
-        );
-        const j = (await r.json().catch(() => null)) as
-          | { success?: boolean; data?: ProductionOrder[] }
-          | null;
-        return j?.success && Array.isArray(j.data) ? j.data : [];
-      };
-      let all = await fetchScope(Array.from(poIds));
-      const sofaGids = new Set<string>();
-      for (const o of all) {
-        if (o.itemCategory !== "SOFA" || !poIds.has(o.id)) continue;
-        const gid =
-          o.companySOId ||
-          o.salesOrderId ||
-          o.companyCOId ||
-          o.consignmentOrderId ||
-          "";
-        if (gid) sofaGids.add(gid);
-      }
-      if (sofaGids.size > 0) {
-        const seen = new Set(all.map((o) => o.id));
-        for (const sib of await fetchScope(Array.from(sofaGids))) {
-          if (!seen.has(sib.id)) {
-            all.push(sib);
-            seen.add(sib.id);
-          }
-        }
-      }
-      // Safety net: a scoped fetch that came back empty (unexpected backend
-      // hiccup) while rows ARE visible falls back to the full fetch so a print
-      // is never silently short. Slower, but correct beats fast-but-wrong.
-      if (all.length === 0) {
-        const r = await fetch(FETCH_BASE, { credentials: "include" });
-        const j = (await r.json().catch(() => null)) as
-          | { success?: boolean; data?: ProductionOrder[] }
-          | null;
-        all = j?.success && Array.isArray(j.data) ? j.data : [];
-      }
-      if (all.length === 0) {
-        toast.warning("Could not load production orders.");
-        return [];
-      }
-      // The Fab Cut grid MERGES a sofa's per-variant FC job cards into ONE
-      // anchor row (Option C), so a 2-piece sofa (e.g. SO-2605-225 = 1A(LHF) +
-      // 1A(RHF)) shows a single Fab Cut row carrying only the anchor PO's id.
-      // Its sibling POs hold the OTHER pieces' Fab Sew job cards — scoping by
-      // the visible poId alone would print only the anchor's Fab Sew sticker (1)
-      // instead of the full set the Fab Sew page shows (2). Expand each visible
-      // SOFA poId to its merge-group siblings using the SAME recipe as
-      // buildBaseRows' cross-PO scan (groupId = companySOId | salesOrderId |
-      // companyCOId | consignmentOrderId, then SOFA must also match base model +
-      // fabric), so "Print Fab Sew" produces exactly what the Fab Sew page does.
-      // BF/ACC keep their own per-PO FC rows, so this loop is a no-op for them —
-      // it does NOT regress the "don't pull the whole parent SO's lines" rule.
-      const byId = new Map(all.map((o) => [o.id, o] as const));
-      const groupIndex = new Map<string, ProductionOrder[]>();
-      for (const o of all) {
-        const gid =
-          o.companySOId || o.salesOrderId || o.companyCOId || o.consignmentOrderId || "";
-        if (!gid) continue;
-        const arr = groupIndex.get(gid);
-        if (arr) arr.push(o);
-        else groupIndex.set(gid, [o]);
-      }
-      const expandedIds = new Set(poIds);
-      for (const pid of Array.from(poIds)) {
-        const anchor = byId.get(pid);
-        if (!anchor || anchor.itemCategory !== "SOFA") continue;
-        const gid =
-          anchor.companySOId || anchor.salesOrderId || anchor.companyCOId || anchor.consignmentOrderId || "";
-        if (!gid) continue;
-        const myBase = (anchor.productCode || "").split("-")[0];
-        const myFabric = anchor.fabricCode || "";
-        for (const sib of groupIndex.get(gid) || []) {
-          if (sib.id === anchor.id) continue;
-          if ((sib.fabricCode || "") !== myFabric) continue;
-          if ((sib.productCode || "").split("-")[0] !== myBase) continue;
-          expandedIds.add(sib.id);
-        }
-      }
-      const scoped = all.filter((o) => expandedIds.has(o.id));
-      if (scoped.length === 0) {
-        toast.warning("Could not match the visible Fab Cut rows to any production orders.");
+      // Only the visible orders and their sofa siblings, 200 at a time
+      // (fab-sew-orders.ts). Any part missing: nothing is printed.
+      let scoped: ProductionOrder[];
+      try {
+        scoped = await loadFabSewOrders(poIds);
+      } catch (err) {
+        console.error("[loadFabSewStickers] orders not loaded", err);
+        toast.error("Could not load these orders. Try again.");
         return [];
       }
       // Build the all-dept DeptRow list for the scoped orders with the SAME
@@ -7411,18 +7331,11 @@ export default function ProductionPage({
       {/* Filter bar — applies to Overview matrix AND all dept sub-tabs.
           While the response is in-flight the page shows a spinner below.
           The "Refresh" button forces a re-fetch. */}
-      {fullHistory && ordersLoadFailed && orders.length > 0 && (
+      {olderShown && olderState === "failed" && (
         <div role="alert" className="text-xs text-amber-700 flex items-center gap-2">
-          Couldn't load the full history. The rows below are from an earlier load.
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              setRetriedFailure(ordersFailure);
-              fetchOrders();
-            }}
-          >
-            {retriedFailure === ordersFailure ? "Loading…" : "Retry"}
+          Couldn't load the older orders. The rows below are the ones loaded so far.
+          <Button size="sm" variant="outline" onClick={() => void showMoreOlder()}>
+            Retry
           </Button>
         </div>
       )}
@@ -7597,27 +7510,28 @@ export default function ProductionPage({
         >
           Clear all
         </button>
-        {(!fullHistory || loading) && (
+        {!(olderShown && olderState === "all") && (
           <button
             type="button"
-            disabled={fullHistory}
+            disabled={olderShown && olderState === "loading"}
             onClick={() => {
+              if (olderShown) return void showMoreOlder();
               clearEveryFilter();
               // Same transition as the URL filters, or one render fetches the
-              // history with the old filters still on.
-              startTransition(() => setLoadHistory(true));
+              // older orders with the old filters still on.
+              startTransition(() => setShowOlder(true));
             }}
             className="text-[10px] px-2 py-1 rounded border border-[#E6E0D9] text-[#6B5C32] hover:bg-[#FAF8F4] disabled:opacity-60"
-            title="Also load older completed, transferred and cancelled orders. Large download, takes a while."
+            title="Also show finished, transferred and cancelled orders, 500 at a time"
           >
-            {fullHistory ? "Loading history…" : "Load all history"}
+            {olderShown && olderState === "loading" ? "Loading older…" : "Show older"}
           </button>
         )}
         <span className="ml-auto text-[10px] text-[#8A7F73]">
           {updatingHint ? (
             <span className="text-[#9C6F1E] font-semibold">Updating…</span>
           ) : ordersObserved ? (
-            `${filteredOrders.length} of ${orders.length} orders`
+            `${filteredOrders.length} of ${orders.length} loaded orders`
           ) : (
             // BUG-2026-08-13-146 — a dead read printed "0 of 0 orders" here.
             <span title={ordersUnobservedReason ?? undefined}>
@@ -8433,7 +8347,7 @@ export default function ProductionPage({
         <div className="px-4 py-2 bg-[#FAF8F4] border-t border-[#E6E0D9] text-[10px] text-[#8A7F73] flex items-center justify-between">
           {ordersObserved ? (
             <>
-              <span>{visibleOrders.length} of {orders.length} work orders</span>
+              <span>{visibleOrders.length} of {orders.length} loaded work orders</span>
               <span>{overallDone}/{overallTotal} cells complete</span>
             </>
           ) : (
@@ -9855,6 +9769,8 @@ export default function ProductionPage({
             // Refetch — it is one request and it is the only honest picture.
             invalidateCachePrefix("/api/production-orders");
             fetchOrders();
+            // The refetch does not bring the older orders.
+            void mergeFreshPOs([...upstream, ...targets].filter((p) => isOlder(p.poId)).map((p) => ({ poId: p.poId, jcIds: [p.jobCardId] })));
           } catch (err) {
             toast.error(`Unlock failed: ${humanizeError(err)}`);
           } finally {

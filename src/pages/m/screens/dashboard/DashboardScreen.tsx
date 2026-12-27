@@ -1,3 +1,6 @@
+// NOT ON ANY ROUTE: /m/dashboard goes to the phone Home, and HomeDashboard.tsx is
+// what draws the dashboard on a phone. A change here is seen by nobody.
+//
 // DashboardScreen — the /m/dashboard/:tab shell: header (back + period chip),
 // the section strip (Sales · Operations · Employees · Service · OCR,
 // the desktop's tabs; it replaced a dropdown 2026-10-23), the active tab's own
@@ -37,9 +40,7 @@ export function DashboardBody({ tab, openTab, stickyTop, showPeriod = false }: {
 }) {
   const { dashboardTabs } = usePermissions();
   const tabs = dashboardTabs ? MOBILE_TABS.filter((t) => dashboardTabs.includes(t.key)) : MOBILE_TABS;
-  const { feed, months } = useDashboardFeed();
-  // Newest day that carries data: the period sheet anchors its presets to it.
-  const latestDay = (feed?.sales?.byDay ?? []).reduce((m, d) => (d.date > m ? d.date : m), "");
+  const { months, latestDay } = useDashboardFeed();
   const { period: rawPeriod, setPeriod } = useDashboardPeriod(months, tab);
   // Day view on Employees and Operations (same rule as the desktop page):
   // elsewhere a picked day reads as its month, and outside Employees a range
@@ -122,7 +123,7 @@ export function DashboardScreen() {
   // reached by URL shows "Under maintenance". Same rule as the desktop page.
   const tabs = dashboardTabs ? MOBILE_TABS.filter((t) => dashboardTabs.includes(t.key)) : MOBILE_TABS;
   const landing = tabs[0]?.key ?? "sales";
-  const { feed, months } = useDashboardFeed();
+  const { months, latestDay } = useDashboardFeed();
   const { period: rawPeriod, setPeriod } = useDashboardPeriod(months, tab);
   const dayTab = tab === "people" || tab === "operations";
   const period: Period = tab === "people"
@@ -130,7 +131,6 @@ export function DashboardScreen() {
     : rawPeriod.mode === "range" && !quarterOfPeriod(rawPeriod)
       ? { mode: "monthly", month: rawPeriod.month }
       : rawPeriod.day && !dayTab ? { ...rawPeriod, day: undefined } : rawPeriod;
-  const latestDay = (feed?.sales?.byDay ?? []).reduce((m, d) => (d.date > m ? d.date : m), "");
 
   const openTab = useCallback(
     (key: MobileTabKey) => navigate(`/m/dashboard/${key}${search}`),

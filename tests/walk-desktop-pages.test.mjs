@@ -28,10 +28,10 @@ test("a server page says which rows of how many", () => {
 
 test("counts and empty sentences wait for the first answer", () => {
   const orders = read("src/pages/service-orders/index.tsx");
-  assert.match(orders, /figureOrDash\(!listResp, orders\.length\)/);
+  assert.match(orders, /figureOrDash\(!listResp \|\| total === null, total \?\? 0\)/);
   assert.match(orders, /!listResp && loading \?/);
   assert.match(read("src/pages/inventory/adjustments.tsx"), /!historyResp && historyLoading \?/);
-  assert.match(read("src/pages/service-cases/index.tsx"), /figureOrDash\(loading, casesInPeriod\.length\)/);
+  assert.match(read("src/pages/service-cases/index.tsx"), /figureOrDash\(countsLoading, counts \? counts\.all : casesInPeriod\.length\)/);
   assert.match(read("src/pages/production/index.tsx"), /Total \(\{ordersObserved \? visible\.length : "—"\} rows\)/);
   assert.match(read("src/pages/meetings/index.tsx"), /!boot && !bootError/);
 });
@@ -43,7 +43,7 @@ test("dashboard, planning and employees draw the frame before the first answer",
   assert.doesNotMatch(planning, /\n {2}if \(loading\) \{/);
   assert.doesNotMatch(planning, /Loading production planning data/);
   assert.match(planning, /\{loading && <PlanningFrame tab=\{activeTab\} \/>\}/);
-  for (const tab of ["capacity", "loading", "leadtimes", "tracker"]) assert.ok(planning.includes(`{!loading && activeTab === "${tab}" && (`), tab);
+  for (const [tab, gate] of [["capacity", "!ordersUnread && "], ["loading", "!ordersUnread && "], ["leadtimes", ""], ["tracker", "!ordersUnread && "]]) assert.ok(planning.includes(`{!loading && ${gate}activeTab === "${tab}" && (`), tab);
 
   const employees = code("src/pages/employees.tsx");
   assert.doesNotMatch(employees, /^\s*Loading employee data/m);

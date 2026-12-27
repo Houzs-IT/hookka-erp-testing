@@ -33,7 +33,8 @@ import {
   sumByStatuses,
 } from "@/lib/so-status";
 import type { SalesOrder } from "@/types";
-import type { Customer, DeliveryOrder } from "@/types";
+import type { Customer } from "@/types";
+import { isInvoiceableDo, missingInvoiceStep, type SoDeliveryOrder } from "@/lib/invoiceable-do";
 import { fetchJson } from "@/lib/fetch-json";
 import { fetchAllPages } from "@/lib/fetch-all-pages";
 import { DocImportDialog } from "@/components/doc-import-dialog";
@@ -47,10 +48,20 @@ import { figureOrDash } from "@/lib/loading-figure";
 import { deptLabel, statusLabel } from "@/lib/status-labels";
 import { specialWords } from "../../lib/special-order-surcharge";
 
-const DOListSchema = z
+const SoDeliveryOrdersSchema = z
   .object({
     success: z.boolean().optional(),
-    data: z.array(DeliveryOrderSchema).optional(),
+    data: z.array(
+      z.object({
+        id: z.string(),
+        doNo: z.string(),
+        customerName: z.string(),
+        status: z.string(),
+        deliveryIncomplete: z.boolean(),
+        lineCount: z.number(),
+        salesOrderNos: z.array(z.string()),
+      }),
+    ),
   })
   .passthrough();
 const DOMutationSchema = mutationWithData(DeliveryOrderSchema);
@@ -457,7 +468,14 @@ export default function SalesPage() {
   const [doDriverName, setDoDriverName] = useState("");
   const [doVehicleNo, setDoVehicleNo] = useState("");
   const [transferSuccess, setTransferSuccess] = useState<{ type: "do" | "inv"; docNo: string } | null>(null);
-  const [matchedDO, setMatchedDO] = useState<DeliveryOrder | null>(null);
+  const [matchedDO, setMatchedDO] = useState<SoDeliveryOrder | null>(null);
+  // Several delivery orders of this order can be invoiced: the person picks.
+  const [pickableDOs, setPickableDOs] = useState<SoDeliveryOrder[]>([]);
+  const closeTransferInv = () => {
+    setTransferInvRow(null);
+    setMatchedDO(null);
+    setPickableDOs([]);
+  };
   // T-006 R1 — production orders for transferDORow's SO that are actually
   // ready to deliver (not yet on a DO). Drives both the preview table and
   // the productionOrderIds sent on submit — see ReadyPlanningSchema above.
@@ -1113,19 +1131,19 @@ export default function SalesPage() {
       action: async () => {
         setTransferLoading(true);
         try {
-          const d = await fetchJson("/api/delivery-orders", DOListSchema);
-          if (d.success && d.data) {
-            const found = d.data.find((dord) => dord.salesOrderId === row.id);
-            if (found) {
-              setMatchedDO(found as unknown as DeliveryOrder);
-              setTransferSuccess(null);
-              setTransferInvRow(row);
-            } else {
-              toast.warning("Please create a Delivery Order first before generating an invoice.");
-            }
-          } else {
-            toast.warning("Please create a Delivery Order first before generating an invoice.");
+          const { data: dos } = await fetchJson(
+            `/api/delivery-orders?fields=pick&salesOrderId=${encodeURIComponent(row.id)}`,
+            SoDeliveryOrdersSchema,
+          );
+          const fit = dos.filter(isInvoiceableDo);
+          if (fit.length === 0) {
+            toast.warning(missingInvoiceStep(row.companySOId, dos));
+            return;
           }
+          setMatchedDO(fit.length === 1 ? fit[0] : null);
+          setPickableDOs(fit);
+          setTransferSuccess(null);
+          setTransferInvRow(row);
         } catch {
           toast.error("Failed to check delivery orders. Please try again.");
         } finally {
@@ -1796,7 +1814,7 @@ export default function SalesPage() {
           {/* Pagination footer */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E2DDD8] pt-3 mt-3 text-sm text-[#6B7280]">
             <span>
-              {totalOrdersServer.toLocaleString()} sales order
+              {(loading || listLoadError(ordersResp, ordersError)) && totalOrdersServer === 0 ? "—" : totalOrdersServer.toLocaleString()} sales order
               {totalOrdersServer === 1 ? "" : "s"}
             </span>
             <div className="flex items-center gap-3">
@@ -1998,7 +2016,7 @@ export default function SalesPage() {
                           toast.error(d.error || "Failed to create Delivery Order.");
                         }
                       } catch (err) {
-                        toast.error(err instanceof Error && err.message ? err.message : "Failed to create Delivery Order.");
+                        toast.error(humanizeError(err, "Failed to create Delivery Order."));
                       } finally {
                         setTransferLoading(false);
                       }
@@ -2014,9 +2032,9 @@ export default function SalesPage() {
       )}
 
       {/* Transfer to Invoice Dialog */}
-      {transferInvRow && matchedDO && (
+      {transferInvRow && (matchedDO || pickableDOs.length > 0) && (
         <div className="fixed inset-0 z-50 flex items-center justify-center">
-          <div className="absolute inset-0 bg-black/40" onClick={() => { if (!transferLoading) { setTransferInvRow(null); setMatchedDO(null); } }} />
+          <div className="absolute inset-0 bg-black/40" onClick={() => { if (!transferLoading) closeTransferInv(); }} />
           <div className="relative bg-white rounded-xl shadow-2xl w-full max-w-lg mx-4 max-h-[90vh] overflow-y-auto border border-[#E2DDD8]">
             {/* Header */}
             <div className="flex items-center justify-between px-6 py-4 border-b border-[#E2DDD8]">
@@ -2030,7 +2048,7 @@ export default function SalesPage() {
                 </div>
               </div>
               <button
-                onClick={() => { if (!transferLoading) { setTransferInvRow(null); setMatchedDO(null); } }}
+                onClick={() => { if (!transferLoading) closeTransferInv(); }}
                 className="text-[#9CA3AF] hover:text-[#374151] transition-colors"
               >
                 <X className="h-5 w-5" />
@@ -2047,11 +2065,28 @@ export default function SalesPage() {
                   <p className="text-xs text-[#6B7280] mt-0.5">Invoice No: <span className="font-mono font-semibold text-[#6B5C32]">{transferSuccess.docNo}</span></p>
                 </div>
                 <div className="flex justify-center gap-3 pt-2">
-                  <Button variant="outline" onClick={() => { setTransferInvRow(null); setMatchedDO(null); setTransferSuccess(null); }}>Close</Button>
-                  <Button variant="primary" onClick={() => { setTransferInvRow(null); setMatchedDO(null); setTransferSuccess(null); navigate("/invoices"); }}>
+                  <Button variant="outline" onClick={() => { closeTransferInv(); setTransferSuccess(null); }}>Close</Button>
+                  <Button variant="primary" onClick={() => { closeTransferInv(); setTransferSuccess(null); navigate("/invoices"); }}>
                     Go to Invoices
                   </Button>
                 </div>
+              </div>
+            ) : !matchedDO ? (
+              <div className="px-6 py-4 space-y-3">
+                <p className="text-sm text-[#1F1D1B]">
+                  {pickableDOs.length} delivery orders of this order can be invoiced. Pick one:
+                </p>
+                {pickableDOs.map((d) => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => setMatchedDO(d)}
+                    className="w-full text-left bg-[#FAF9F7] rounded-lg px-4 py-3 border border-[#E2DDD8] text-sm hover:border-[#6B5C32]"
+                  >
+                    <span className="font-semibold text-[#1F1D1B]">{d.doNo}</span>
+                    <span className="block text-xs text-[#6B7280]">{d.customerName} · {d.lineCount} item(s)</span>
+                  </button>
+                ))}
               </div>
             ) : (
               <>
@@ -2074,18 +2109,23 @@ export default function SalesPage() {
                       </div>
                       <div>
                         <span className="text-[#9CA3AF]">Items</span>
-                        <p className="font-semibold text-[#1F1D1B]">{matchedDO.items.length} item(s)</p>
+                        <p className="font-semibold text-[#1F1D1B]">{matchedDO.lineCount} item(s)</p>
                       </div>
                     </div>
                   </div>
                   <p className="text-xs text-[#6B7280]">
                     This will generate an invoice based on the delivery order above. All items and pricing will be auto-populated from the sales order.
                   </p>
+                  {matchedDO.salesOrderNos.length > 1 && (
+                    <p className="text-xs text-[#6B7280]">
+                      This delivery order carries {matchedDO.salesOrderNos.join(", ")}: the invoice covers all of them.
+                    </p>
+                  )}
                 </div>
 
                 {/* Footer */}
                 <div className="px-6 py-4 border-t border-[#E2DDD8] flex justify-end gap-3">
-                  <Button variant="outline" onClick={() => { setTransferInvRow(null); setMatchedDO(null); }} disabled={transferLoading}>Cancel</Button>
+                  <Button variant="outline" onClick={closeTransferInv} disabled={transferLoading}>Cancel</Button>
                   <Button
                     variant="primary"
                     disabled={transferLoading}
@@ -2108,7 +2148,7 @@ export default function SalesPage() {
                           toast.error(d.error || "Failed to create Invoice.");
                         }
                       } catch (err) {
-                        toast.error(err instanceof Error && err.message ? err.message : "Failed to create Invoice.");
+                        toast.error(humanizeError(err, "Failed to create Invoice."));
                       } finally {
                         setTransferLoading(false);
                       }

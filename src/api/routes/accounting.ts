@@ -15,7 +15,9 @@
 import { employedDuring } from "../../lib/employment";
 import { Hono } from "hono";
 import type { Context } from "hono";
-import { runSelfApply, memoizeSelfApply, selfApplyForRead } from "../lib/self-apply";
+import { runSelfApply, memoizeSelfApply, selfApplyForRead, onceSelfApply } from "../lib/self-apply";
+import { saveWithNumber } from "../lib/monthly-number";
+import { isUniqueViolation } from "../lib/supplier-binding-unique";
 import { countedRmMonths, rmStockKeys } from "../../lib/rm-closed-month";
 import { ensurePiReceivedDate, parsePurchaseBasis, purchaseDateFor, receivedDocDate } from "../lib/pi-received-date";
 import { roundUnitPriceSen } from "../../lib/unit-price";
@@ -373,7 +375,7 @@ function genId(prefix: string): string {
 }
 
 // JE-YYMM-NNNN — the prefix is Settings' (Document Numbering), the run the
-// month's count + 1 as always (nextSelfNumber).
+// month's highest + 1 (nextSelfNumber).
 async function nextJeNo(db: D1Database): Promise<string> {
   return nextSelfNumber(db, "JE");
 }
@@ -1534,7 +1536,7 @@ app.post("/journals", async (c) => {
     }
 
     const id = genId("je");
-    const entryNo = await nextJeNo(c.var.DB);
+    const readNext = () => nextJeNo(c.var.DB);
     const createdBy = body.createdBy || "admin";
     const orgId = getOrgId(c);
 
@@ -1542,12 +1544,12 @@ app.post("/journals", async (c) => {
     // read scoping without write stamping is only half a boundary: a second
     // tenant's journals would land labelled 'hookka' and then be hidden from
     // the tenant that created them.
-    await c.var.DB.prepare(
+    await saveWithNumber(await readNext(), readNext, (no) => c.var.DB.prepare(
       `INSERT INTO journal_entries (id, entryNo, date, description, reference, status, createdBy, orgId)
        VALUES (?, ?, ?, ?, ?, 'DRAFT', ?, ?)`,
     )
-      .bind(id, entryNo, date, description, normaliseReference(body.reference), createdBy, orgId)
-      .run();
+      .bind(id, no, date, description, normaliseReference(body.reference), createdBy, orgId)
+      .run());
 
     const inserts = lines.map(
       (l: {
@@ -1588,8 +1590,16 @@ app.post("/journals", async (c) => {
       { success: true, data: rowToJournal(entry!, lineRows.results ?? []) },
       201,
     );
-  } catch {
-    return c.json({ success: false, error: "Invalid request body" }, 400);
+  } catch (err) {
+    if (err instanceof SyntaxError) {
+      return c.json({ success: false, error: "Invalid request body" }, 400);
+    }
+    console.error("[POST /api/accounting/journals] failed:", err);
+    if (isUniqueViolation(err)) {
+      return c.json({ success: false, error: "Another journal took this number at the same moment. Nothing was saved. Save again." }, 409);
+    }
+    const reason = err instanceof Error ? err.message : String(err);
+    return c.json({ success: false, error: `Failed to save the journal: ${reason.slice(0, 300)}` }, 500);
   }
 });
 
@@ -9614,19 +9624,39 @@ class ReportNotStored extends Error {
 }
 // The table must exist before withSnapshot reads it (readSnapshot is not
 // guarded) — the shape of the other accounting snapshots.
-export async function ensureReportSnapshotTable(db: D1Database): Promise<void> {
-  await db.prepare(
-    `CREATE TABLE IF NOT EXISTS ${REPORT_SNAPSHOT_TABLE} (
-       org_id TEXT NOT NULL,
-       cache_key TEXT NOT NULL DEFAULT '',
-       data TEXT NOT NULL,
-       built_from TEXT NOT NULL,
-       built_at TEXT NOT NULL DEFAULT '',
-       refresh_count INTEGER NOT NULL DEFAULT 0,
-       PRIMARY KEY (org_id, cache_key)
-     )`,
-  ).run();
-}
+export const ensureReportSnapshotTable = onceSelfApply("accounting-report-snapshot", [
+  `CREATE TABLE IF NOT EXISTS ${REPORT_SNAPSHOT_TABLE} (
+     org_id TEXT NOT NULL,
+     cache_key TEXT NOT NULL DEFAULT '',
+     data TEXT NOT NULL,
+     built_from TEXT NOT NULL,
+     built_at TEXT NOT NULL DEFAULT '',
+     refresh_count INTEGER NOT NULL DEFAULT 0,
+     PRIMARY KEY (org_id, cache_key)
+   )`,
+]);
+export const ensureOverviewSnapshotTable = onceSelfApply("accounting-overview-snapshot", [
+  `CREATE TABLE IF NOT EXISTS accounting_overview_snapshot (
+     org_id TEXT NOT NULL,
+     cache_key TEXT NOT NULL DEFAULT '',
+     data TEXT NOT NULL,
+     built_from TEXT NOT NULL,
+     built_at TEXT NOT NULL DEFAULT '',
+     refresh_count INTEGER NOT NULL DEFAULT 0,
+     PRIMARY KEY (org_id, cache_key)
+   )`,
+]);
+export const ensureDashboardSnapshotTable = onceSelfApply("accounting-dashboard-snapshot", [
+  `CREATE TABLE IF NOT EXISTS accounting_dashboard_snapshot (
+     org_id TEXT NOT NULL,
+     cache_key TEXT NOT NULL DEFAULT '',
+     data TEXT NOT NULL,
+     built_from TEXT NOT NULL,
+     built_at TEXT NOT NULL DEFAULT '',
+     refresh_count INTEGER NOT NULL DEFAULT 0,
+     PRIMARY KEY (org_id, cache_key)
+   )`,
+]);
 async function reportSnapshot(
   c: AccountingCtx,
   view: string,
@@ -10832,17 +10862,7 @@ app.get("/overview-trend", async (c) => {
   const { withSnapshot } = await import("../lib/snapshot");
   // The snapshot table must exist before withSnapshot reads it (readSnapshot
   // is not guarded) — the exact shape of the /dashboard snapshot table.
-  await db.prepare(
-    `CREATE TABLE IF NOT EXISTS accounting_overview_snapshot (
-       org_id TEXT NOT NULL,
-       cache_key TEXT NOT NULL DEFAULT '',
-       data TEXT NOT NULL,
-       built_from TEXT NOT NULL,
-       built_at TEXT NOT NULL DEFAULT '',
-       refresh_count INTEGER NOT NULL DEFAULT 0,
-       PRIMARY KEY (org_id, cache_key)
-     )`,
-  ).run();
+  await ensureOverviewSnapshotTable(db);
   const snapOrgId = getOrgId(c);
   // PAYLOAD VERSION — bump whenever the response SHAPE (or what a month's
   // figures mean) changes: the freshness probe watches the source TABLES, so a
@@ -17126,17 +17146,7 @@ app.get("/dashboard", async (c) => {
   // the other accounting snapshot tables (migration 0082). All-TEXT so it
   // round-trips cleanly through the d1-compat driver, DEFAULT '' because
   // writeSnapshot always sets built_at/built_from explicitly.
-  await c.var.DB.prepare(
-    `CREATE TABLE IF NOT EXISTS accounting_dashboard_snapshot (
-       org_id TEXT NOT NULL,
-       cache_key TEXT NOT NULL DEFAULT '',
-       data TEXT NOT NULL,
-       built_from TEXT NOT NULL,
-       built_at TEXT NOT NULL DEFAULT '',
-       refresh_count INTEGER NOT NULL DEFAULT 0,
-       PRIMARY KEY (org_id, cache_key)
-     )`,
-  ).run();
+  await ensureDashboardSnapshotTable(c.var.DB);
   const dashOrgId = getOrgId(c);
   // PAYLOAD VERSION — bump whenever this endpoint's response SHAPE changes.
   // The snapshot's freshness probe watches the source TABLES, so a pure code
