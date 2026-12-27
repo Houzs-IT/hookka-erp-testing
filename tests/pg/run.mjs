@@ -12,7 +12,7 @@ const SHARED = [
   // numbering, two saves at once
   "monthly-number", "number-race-same-job", "do-reinvoice-keeps-number",
   // scans, single and many in one save
-  "scan-bulk", "scan-batch", "scan-filled-step", "scan-shared-names", "complete-partial-scans", "worker-pack-scan-routes", "scan-without-punch", "scanned-without-punch",
+  "scan-bulk", "scan-batch", "scan-filled-step", "scan-shared-names", "complete-partial-scans", "worker-pack-scan-routes", "scan-without-punch", "scanned-without-punch", "fibre-with-packing",
   // the sales order list, its counts and pages
   "so-list-server-filters", "phone-lists-ask-few",
   // stock adjustments, dead stock
@@ -33,6 +33,8 @@ const SHARED = [
   "remember-me-sessions",
   // the nightly ledger posting
   "nightly-gl-post",
+  // non-production hours: what Remove gives back
+  "nonprod-give-back",
   "rack-stock-in-record", "purchase-invoices-slim", "list-read-checks", "voucher-lists", "lists-ask-few-2",
 ];
 

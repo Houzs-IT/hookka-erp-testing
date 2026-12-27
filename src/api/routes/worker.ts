@@ -3400,6 +3400,9 @@ export const ensureNonprodRequests = onceSelfApply("worker-nonprod-requests", [
   // snake_case = no column-rename-map entry needed.
   "ALTER TABLE worker_nonprod_requests ADD COLUMN IF NOT EXISTS reject_reason TEXT",
   "ALTER TABLE worker_nonprod_requests ADD COLUMN IF NOT EXISTS approved_hours DOUBLE PRECISION",
+  // What an approval took from which working hour entry, so Remove gives back
+  // exactly that (owner 2026-12-27). JSON [{entryId, hours}]; NULL = not recorded.
+  "ALTER TABLE worker_nonprod_requests ADD COLUMN IF NOT EXISTS taken_from TEXT",
 ]);
 
 type NonprodRequestRow = {

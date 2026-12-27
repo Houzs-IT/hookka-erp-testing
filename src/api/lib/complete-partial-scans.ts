@@ -29,6 +29,7 @@ import {
 } from "../routes/production-orders/_helpers";
 import { postJobCardLabor } from "./po-cost-cascade";
 import { consumeRmForScannedJc } from "../routes/production-orders";
+import { finishFibreWithPacking } from "./fibre-with-packing";
 import { finishOrdersLeft } from "./finish-left-orders";
 import { refreshCurrentDepartment } from "./po-current-department";
 import { freshReads } from "./db-reads";
@@ -121,6 +122,7 @@ export async function completePartialScans(
       else out.completed.push(r.jobCardId);
     }
     if (out.completed.length === done) continue;
+    if (cards.some((r) => r.departmentCode === "PACKING")) await finishFibreWithPacking(db, [poId]);
     const { finished, goodsPosted } = await settleOrder(db, poId);
     if (finished) out.finishedOrders.push(poId);
     out.goodsPosted += goodsPosted;
@@ -163,7 +165,7 @@ async function completeCard(db: D1Database, orgId: string, r: PartialRow): Promi
 
 /** What a scan does to the order after its card: department, status, finished
  *  goods, sales order or consignment. */
-async function settleOrder(db: D1Database, poId: string): Promise<{ finished: boolean; goodsPosted: number }> {
+export async function settleOrder(db: D1Database, poId: string): Promise<{ finished: boolean; goodsPosted: number }> {
   await refreshCurrentDepartment(db, poId, new Date().toISOString());
   const finished = (await recomputePoStatusAndProgress(db, poId)).after?.status === "COMPLETED";
   let goodsPosted = 0;

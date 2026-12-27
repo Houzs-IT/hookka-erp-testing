@@ -815,12 +815,21 @@ app.post("/api/internal/warm-lists", async (c) => {
   steps.push(["finishedGoods", async () => {
     try {
       const { finishOrdersLeft } = await import("./lib/finish-left-orders");
+      const { finishFibreLeft } = await import("./lib/fibre-with-packing");
+      // Packed orders with only Fibre open come first: this finishes them. Goods
+      // that are left are posted also when that fails.
+      const fibre = await finishFibreLeft(c.var.DB, hasTime).catch((e) => {
+        console.error("[warm-lists] finishFibreLeft failed", e);
+        warm.failed.push("fibreWithPacking");
+        return { orders: 0, older: 0, cards: [] };
+      });
       const r = await finishOrdersLeft(c.var.DB);
-      if (r.done > 0) {
-        const { invalidateProductionCachesAfterScan } = await import("./routes/production-orders/_helpers");
+      if (r.done > 0 || fibre.cards.length > 0) {
+        const { fireAndForgetSyncJc, invalidateProductionCachesAfterScan } = await import("./routes/production-orders/_helpers");
+        for (const { po, card } of fibre.cards) await fireAndForgetSyncJc(c, card, po);
         await invalidateProductionCachesAfterScan(c);
       }
-      out.finishedGoods = { ok: r.failed === 0, ...r };
+      out.finishedGoods = { ok: r.failed === 0, ...r, fibreWithPacking: fibre.orders, fibreOlder: fibre.older };
       if (r.failed > 0) warm.failed.push(`finishedGoods x${r.failed}`);
       else note("finishedGoods", r.done > 0);
     } catch (e) {

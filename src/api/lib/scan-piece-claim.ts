@@ -70,7 +70,7 @@ export type ScanRollup = {
 
 // Card-level PIC1/PIC2 = the DISTINCT people who scanned the pieces (Wei Siang
 // 2026-06-07), recomputed every scan so the card shows who did the work.
-async function readPiecePeople(db: D1Database, jcId: string) {
+export async function readPiecePeople(db: D1Database, jcId: string) {
   const allSlots = await db
     .prepare("SELECT * FROM piece_pics WHERE jobCardId = ?")
     .bind(jcId)
@@ -90,7 +90,7 @@ async function readPiecePeople(db: D1Database, jcId: string) {
   return { slotList, piecePeople };
 }
 
-function withPeople(jc: JobCardRow, slotCount: number, piecePeople: { id: string; name: string }[]): JobCardRow {
+export function withPeople(jc: JobCardRow, slotCount: number, piecePeople: { id: string; name: string }[]): JobCardRow {
   if (slotCount === 0) return { ...jc };
   return {
     ...jc,
