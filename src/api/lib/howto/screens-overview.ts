@@ -736,7 +736,7 @@ export const SCREENS: ScreenEntry[] = [
     path: "/m",
     title: "Phone Home (Dashboard)",
     purpose:
-      "The phone app's home: header with search and bell, greeting, Scan to Create tiles, a dashboard view selector and the period bar, then the chosen view. Sales, Operations and Employees are built; Service and Finance show Coming soon. A user without dashboard access gets a permission-filtered module list instead.",
+      "The phone app's home: header with search and bell, greeting, Scan to Create tiles, a dashboard view selector and the period bar, then the chosen view. Sales, Operations, Employees and Finance are built; Service is not in the view selector yet. A user without dashboard access gets a permission-filtered module list instead.",
     sidebar: "Phone: open the ERP on a phone (or /m); the left menu button opens the module drawer.",
     sections: ["Sales", "Operations", "Employees", "Service", "Finance"],
     actions: [

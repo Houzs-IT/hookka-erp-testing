@@ -146,11 +146,12 @@ export async function clearWorkerSignInBlock(c: Context<Env>, empNo: string): Pr
   const key = empNoKey(empNo);
   await clearLoginRateLimit(c, `wlogin:${key}`);
   await clearLoginRateLimit(c, `wreset:${key}`);
+  await clearLoginRateLimit(c, `wphone:${key}`);
   try {
     await c.var.DB.prepare(
-      "DELETE FROM login_failures WHERE account_key IN (?, ?) OR account_key LIKE ? OR account_key LIKE ?",
+      "DELETE FROM login_failures WHERE account_key IN (?, ?, ?) OR account_key LIKE ? OR account_key LIKE ?",
     )
-      .bind(`w1:login:${key}`, `w1:reset:${key}`, `w1:login:${key}|%`, `w1:reset:${key}|%`)
+      .bind(`w1:login:${key}`, `w1:reset:${key}`, `w1:phone:${key}`, `w1:login:${key}|%`, `w1:reset:${key}|%`)
       .run();
   } catch {
     /* no count table yet, or a blip: the window ends on its own */

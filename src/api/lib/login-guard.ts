@@ -63,12 +63,12 @@ export async function isLoginLocked(db: Db, key: string, nowMs: number = Date.no
   }
 }
 
-/** Count one failed password for `key`, atomically. Returns the count in the window (0 on error). */
-export async function recordLoginFailure(db: Db, key: string, nowMs: number = Date.now()): Promise<number> {
+/** Count one failed password for `key`, atomically. Returns the count in the window (0 on error). A window longer than a day would be pruned early. */
+export async function recordLoginFailure(db: Db, key: string, nowMs: number = Date.now(), windowMs: number = LOGIN_FAIL_WINDOW_MS): Promise<number> {
   try {
     await ensureLoginGuardSchema(db);
     const now = new Date(nowMs).toISOString();
-    const floor = new Date(nowMs - LOGIN_FAIL_WINDOW_MS).toISOString();
+    const floor = new Date(nowMs - windowMs).toISOString();
     const row = await db
       .prepare(
         `INSERT INTO login_failures (account_key, window_start, failures) VALUES (?, ?, 1)

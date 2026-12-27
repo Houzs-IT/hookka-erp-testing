@@ -356,7 +356,8 @@ test('reset-pin invalidates ALL of the workers tokens', async () => {
   );
   assert.equal(beforeReset.length, 2);
 
-  // Reset PIN — verify phone last 4.
+  // Reset PIN — verify phone last 4. Only an old PIN that must be replaced.
+  _state.pins.get(WORKER.id).mustReset = true;
   res = await callRoute(
     app,
     {

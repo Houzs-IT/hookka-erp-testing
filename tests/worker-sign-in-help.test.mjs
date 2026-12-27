@@ -11,7 +11,7 @@ const app = (await import("../src/api/routes/worker-auth.ts")).default;
 const { hashPin } = await import("../src/api/lib/auth-utils.ts");
 const { canonEmp, empNoKey } = await import("../src/lib/emp-no.ts");
 
-async function world(empNos) {
+async function world(empNos, mustReset = false) {
   const pin = await hashPin("123456");
   const workers = empNos.map((empNo, i) => ({ id: `w${i}`, empNo, name: empNo, departmentCode: "FAB_CUT", phone: "012-345 6789", status: "ACTIVE" }));
   const db = {
@@ -22,7 +22,7 @@ async function world(empNos) {
         async first() {
           if (/FROM workers WHERE LOWER\(empNo\)/.test(sql)) return workers.find((w) => w.empNo.toLowerCase() === String(bound[0]).toLowerCase()) ?? null;
           if (/FROM workers WHERE id = \?/.test(sql)) return workers.find((w) => w.id === bound[0]) ?? null;
-          if (/FROM worker_pins/.test(sql)) return { workerId: bound[0], pin, must_reset: false };
+          if (/FROM worker_pins/.test(sql)) return { workerId: bound[0], pin, must_reset: mustReset };
           return null;
         },
         async all() { return { results: /FROM workers/.test(sql) ? workers : [] }; },
@@ -62,11 +62,12 @@ test("the number is read with or without EMP- and zeros", async () => {
 test("an exact number wins, and a short form two people share matches neither", async () => {
   const w = await world(["EMP-088", "EMP-0088"]);
   assert.equal((await w.post("/login", { empNo: "EMP-0088", pin: "123456" })).body.worker.empNo, "EMP-0088");
-  assert.equal((await w.post("/login", { empNo: "88", pin: "123456" })).status, 404);
+  assert.equal((await w.post("/login", { empNo: "88", pin: "123456" })).status, 401);
 });
 
 test("every spelling shares one block, and a new PIN lifts it", async () => {
-  const w = await world(["EMP-088"]);
+  // An old PIN that must be replaced, so the reset step applies.
+  const w = await world(["EMP-088"], true);
   for (let i = 0; i < 10; i++) await w.post("/login", { empNo: i % 2 ? "88" : "EMP-088", pin: "000000" });
   assert.equal((await w.post("/login", { empNo: "0088", pin: "123456" })).status, 429);
   assert.equal((await w.post("/reset-pin", { empNo: "88", phoneLast4: "6789", newPin: "123456" })).body.success, true);

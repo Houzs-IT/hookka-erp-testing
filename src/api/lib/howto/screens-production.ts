@@ -725,7 +725,7 @@ export const SCREENS: ScreenEntry[] = [
   {
     path: "/worker/login",
     title: "Worker Portal — Sign in",
-    purpose: "Worker sign-in with employee number + 6-digit PIN, first-time PIN setup and forgotten-PIN reset. No ERP user account is involved.",
+    purpose: "Worker sign-in with employee number + 6-digit PIN and first-time PIN setup. A forgotten PIN is set by a supervisor or HR. No ERP user account is involved.",
     sidebar: "Not in the ERP sidebar. On the phone open the ERP website at /worker/login (add it to the home screen).",
     sections: ["Sign in", "First-time setup", "Reset PIN", "Employee No", "PIN"],
     actions: [
@@ -733,13 +733,13 @@ export const SCREENS: ScreenEntry[] = [
         label: "Employee No",
         kind: "filter",
         does: "Type your employee number from HR, then tap the 6 PIN digits on the keypad; the app signs in by itself after the 6th digit (POST /api/worker-auth/login). Backspace deletes a digit.",
-        sideEffects: "Too many wrong tries in a short time locks the employee number for a while.",
+        sideEffects: "Too many wrong tries in a short time locks the employee number for a while. Five wrong phone digits lock PIN setup for a day; the office lifts it by setting a PIN.",
       },
-      { label: "Forgot PIN?", kind: "link", does: "Opens Reset PIN: Employee No, Last 4 digits of your phone, New PIN, Confirm PIN." },
+      { label: "Forgot PIN?", kind: "link", does: "Says to ask your supervisor or HR for a new PIN. They set it on the Employees page (Set / Reset PIN)." },
       {
         label: "Set new PIN",
         kind: "button",
-        does: "Resets the PIN via POST /api/worker-auth/reset-pin — the last 4 digits must match the phone number HR has on file.",
+        does: "Shown only when an old PIN must be replaced: saves the new one (POST /api/worker-auth/reset-pin) if the last 4 digits match the phone number HR has on file.",
       },
       {
         label: "Sign in",
@@ -894,7 +894,7 @@ export const SCREENS: ScreenEntry[] = [
     sidebar: "Worker app (phone): Me in the bottom bar.",
     sections: ["Me", "My Leaves", "Leave history", "Language", "Time adjustment", "My requests", "Standard Times", "Past announcements"],
     actions: [
-      { label: "Phone", kind: "filter", does: "Edit your phone number and tap Save (PUT /api/worker/profile, worker's own PIN login)." },
+      { label: "Phone", kind: "filter", does: "Edit your phone number, type your current PIN and tap Save (PATCH /api/worker/profile, worker's own PIN login)." },
       {
         label: "Apply for leave",
         kind: "button",

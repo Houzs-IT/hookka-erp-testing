@@ -759,6 +759,10 @@ export default function WorkerHomePage() {
         error?: string;
       } | null;
       if (!res.ok || (j && j.success === false)) {
+        if ((j as { code?: string } | null)?.code === "PHOTO_REQUIRED") {
+          setClockErr(t("home.photoRequired"));
+          return;
+        }
         if ((j as { code?: string } | null)?.code === "LOCATION_REQUIRED") {
           setLocPopup(true);
           return;

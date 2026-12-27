@@ -192,8 +192,8 @@ export const ERRORS: ErrorEntry[] = [
     match: "Phone last-4 does not match",
     module: "Worker app login",
     meaning: "The last 4 phone digits you typed do not match the number on your employee record.",
-    cause: "PIN reset checks the last 4 digits against the phone saved on the worker record; a blank or old number fails.",
-    fix: "Ask HR to update your phone number on your worker record, then reset the PIN again.",
+    cause: "Setting a PIN with the phone checks the last 4 digits against the number saved on the worker record; a blank or old number fails. A forgotten PIN cannot be reset this way.",
+    fix: "Ask your supervisor or HR to set a new PIN for you on the Employees page.",
     keywords: ["phone", "电话", "telefon"],
   },
   {

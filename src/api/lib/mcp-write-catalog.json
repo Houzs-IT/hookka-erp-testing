@@ -18310,12 +18310,25 @@
    "file": "src/api/routes/worker.ts",
    "permissions": [],
    "bodyKeys": [
-    "phone"
+    "phone",
+    "pin"
    ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "login_failures"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "login_failures"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": true
+   },
    "tier": "never",
    "reason": "worker phone app (worker PIN token), not an office login"
   },

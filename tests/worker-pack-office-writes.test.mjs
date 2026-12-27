@@ -159,7 +159,7 @@ t("an attendance correction, and a punch taken away", async (db, call) => {
 
 t("the worker's own punch leaves everybody else's stored copy alone", async (db, call) => {
   await open(call);
-  done(await call("POST", "/api/worker/clock", { action: "CLOCK_IN", lat: 3.1, lng: 101.6 }, { "x-worker-token": "t1" }));
+  done(await call("POST", "/api/worker/clock", { action: "CLOCK_IN", lat: 3.1, lng: 101.6, photo: "data:image/jpeg;base64,QQ==" }, { "x-worker-token": "t1" }));
   const got = await open(call);
   assert.equal(got.w1.attendance.length, 1);
   const worked = Object.fromEntries(all(db, "SELECT cache_key, refresh_count AS n FROM worker_history_snapshot").map((r) => [r.cache_key.split(":")[1], r.n]));

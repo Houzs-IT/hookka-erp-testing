@@ -16,13 +16,16 @@
 //   POST   /leaves       file PENDING leave
 //   GET    /issues       my reported shop-floor issues
 //   POST   /issues       file new issue
-//   PATCH  /profile      update phone
+//   PATCH  /profile      update phone (needs the current PIN)
 // ============================================================
 import { canUseWorkerApp, employedOnParams, employedOnSql } from "../../lib/employment";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { resolveWorkerToken } from "./worker-auth";
+import { pinMatches } from "../lib/auth-utils";
+import { clearLoginFailures, recordLoginFailure } from "../lib/login-guard";
+import { empNoKey } from "../../lib/emp-no";
 import { fileTicket, readFileTicket } from "../lib/worker-file-ticket";
 import { isShownInBrowser, servedType } from "../lib/served-file";
 import { computeMonthlyLabor, computeAttendanceDayDetail, absenceCutoffDay, effectiveSalarySenForMonth, loggedHours, otHoursOfDay, payDayType, workerPayrollDayRateSen } from "../../lib/labor-engine";
@@ -1078,17 +1081,18 @@ async function stampPunchGeo(
     .bind(lat, lng, recId)
     .run();
 }
-// Store the punch SELFIE (a client-compressed JPEG data URL) for anti-buddy-
-// punching review. Optional — a worker who cancels/denies the camera leaves it
-// null and the punch still goes through. Guarded so a junk / oversized payload
-// can't bloat the row (≈640px JPEG ⇒ tens of KB; cap well above that).
+// The punch SELFIE is a client-compressed JPEG data URL, kept for anti-buddy-
+// punching review. A junk or oversized payload is not a photo (≈640px JPEG ⇒
+// tens of KB; cap well above that).
+const isPunchPhoto = (photo: unknown): photo is string =>
+  typeof photo === "string" && photo.startsWith("data:image/") && photo.length <= 600_000;
+
 async function stampPunchPhoto(
   db: D1Database,
   recId: string,
   action: "CLOCK_IN" | "CLOCK_OUT",
-  photo: string | null,
+  photo: string,
 ): Promise<void> {
-  if (!photo || !photo.startsWith("data:image/") || photo.length > 600_000) return;
   const col = action === "CLOCK_IN" ? "clockInPhoto" : "clockOutPhoto";
   await db
     .prepare(`UPDATE attendance_records SET ${col} = ?, ${BUMP_UPDATED_AT} WHERE id = ?`)
@@ -1242,11 +1246,19 @@ app.post("/clock", async (c) => {
       400,
     );
   }
-  // Optional punch selfie (anti-buddy-punching). Absent / cancelled → null.
-  const photo =
-    typeof (body as { photo?: unknown }).photo === "string"
-      ? (body as { photo: string }).photo
-      : null;
+  // The punch selfie is REQUIRED (anti-buddy-punching): the screen asks for it,
+  // and a request built by hand is refused before anything is written.
+  const photo = (body as { photo?: unknown }).photo;
+  if (!isPunchPhoto(photo)) {
+    return c.json(
+      {
+        success: false,
+        code: "PHOTO_REQUIRED",
+        error: "Take a photo of yourself to clock in or out.",
+      },
+      400,
+    );
+  }
   await ensureAttendanceGeo(c.var.DB);
 
   // Malaysia local date + HH:MM from ONE instant (so date and time can't split
@@ -3343,8 +3355,22 @@ app.patch("/profile", async (c) => {
   if (!auth.ok) return auth.response;
   const { worker } = auth;
   const body = await c.req.json().catch(() => ({}));
-  const { phone } = body as { phone?: string };
+  const { phone, pin } = body as { phone?: string; pin?: unknown };
   if (typeof phone === "string") {
+    // Changing the number takes the current PIN, so somebody who picks up an
+    // unlocked phone cannot change it. Never 401 here: the phone app signs out
+    // on 401.
+    const key = `w1:login:${empNoKey(worker.empNo)}|profile`;
+    if ((await recordLoginFailure(c.var.DB, key)) > 10) {
+      return c.json({ success: false, error: "Too many wrong tries. Wait 15 minutes and try again." }, 429);
+    }
+    const row = await c.var.DB.prepare("SELECT pin FROM worker_pins WHERE workerId = ?")
+      .bind(worker.id)
+      .first<{ pin: string }>();
+    if (typeof pin !== "string" || !row || !(await pinMatches(pin, row.pin))) {
+      return c.json({ success: false, error: "Enter your current PIN to change your phone number." }, 403);
+    }
+    await clearLoginFailures(c.var.DB, key);
     await c.var.DB.prepare("UPDATE workers SET phone = ? WHERE id = ?")
       .bind(phone, worker.id)
       .run();
