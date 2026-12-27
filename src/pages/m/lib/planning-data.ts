@@ -139,7 +139,7 @@ export function useScheduleSnapshots(selected: string) {
   return { entries, reload };
 }
 
-// ── Lead times (view only) — the view model lives in ./planning-leadtimes ───
+// ── Lead times — the view model lives in ./planning-leadtimes ───
 export function useLeadTimes(enabled = true) {
   const lead = useCachedJson<Envelope<LeadPayload>>(enabled ? "/api/production-leadtimes" : null, 60);
   const hist = useCachedJson<Envelope<LeadHistory>>(enabled ? "/api/production-leadtimes/history" : null, 60);
@@ -156,7 +156,7 @@ export function useLeadTimes(enabled = true) {
   };
 }
 
-// ── Schedule proposals (view only) ──────────────────────────────────────────
+// ── Schedule proposals ──────────────────────────────────────────
 export type ProposalRow = {
   id: string;
   generatedAt: string;

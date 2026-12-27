@@ -24,7 +24,6 @@
 // Responsive: phone column; tablet = a centred column, or the right pane of
 // the split view. The action bar is a fixed dock that follows its pane.
 // ===========================================================================
-import { FullPageButton } from "../../components/FullPageButton";
 import { useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
@@ -49,7 +48,7 @@ import {
 } from "../../lib/do-mobile";
 import { notifyCustomers, noticeToast, putLorry, putPod, putStatus, refreshDeliveryCaches, resolveIncomplete, reviveDo, type WriteResult } from "./actions";
 import { DeliveryPodSheet } from "./DeliveryPodSheet";
-import { newInvoiceSpec } from "../../config/forms";
+import { newInvoiceSpec, newLorrySpec } from "../../config/forms";
 import type { FormSpec } from "../../config/form-types";
 import { FlagPill, Notice, RadioRow, SheetFooter, SheetSub, Surface, TilePill } from "./ui";
 import { DL, SHADOW_BLOCK, SHADOW_MENU, SHADOW_ROUND, SHADOW_SECTION, T, pill, sem, toneOf } from "./ui-tokens";
@@ -858,6 +857,7 @@ function LorrySheet({
   const lorries = useCachedJson<{ success?: boolean; data?: RawRow[] } | RawRow[]>(open ? "/api/lorries" : null);
   const list = Array.isArray(lorries.data) ? (lorries.data as RawRow[]) : rows((lorries.data as { data?: RawRow[] } | null)?.data);
   const [pick, setPick] = useState("");
+  const [addSpec, setAddSpec] = useState<FormSpec | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [lastOpen, setLastOpen] = useState(open);
@@ -867,13 +867,15 @@ function LorrySheet({
     setErr(null);
   }
   const chosen = pick || current;
+  const { hasPermission } = usePermissions();
   return (
+    <>
     <Sheet open={open} onClose={busy ? () => undefined : onClose} title="Assign lorry">
       <SheetSub>{doNo}</SheetSub>
       {lorries.loading && !lorries.data ? (
         <div style={{ fontSize: 12.5, color: M.ink }}>Loading lorries…</div>
       ) : list.length === 0 ? (
-        <Notice>No lorries set up.<br /><FullPageButton to="/delivery" label="Add them on the full page" /></Notice>
+        <Notice>No lorries set up.</Notice>
       ) : (
         <div role="radiogroup" aria-label="Lorry" style={{ display: "grid", gap: 6 }}>
           {list.map((l) => (
@@ -887,6 +889,11 @@ function LorrySheet({
           ))}
         </div>
       )}
+      {hasPermission("lorries", "create") ? (
+        <button type="button" onClick={() => setAddSpec(newLorrySpec())} style={{ minHeight: 44, padding: 0, border: "none", background: "none", color: M.taupe, fontFamily: "inherit", fontSize: 13.5, fontWeight: 700, cursor: "pointer" }}>
+          + Add a lorry
+        </button>
+      ) : null}
       {err ? <div role="alert" style={{ marginTop: 10, fontSize: 12.5, fontWeight: 600, color: sem("danger") }}>{err}</div> : null}
       <SheetFooter
         onCancel={onClose}
@@ -908,5 +915,7 @@ function LorrySheet({
         }}
       />
     </Sheet>
+    <FormSheet open={!!addSpec} spec={addSpec} onClose={() => setAddSpec(null)} onSaved={() => lorries.refresh()} />
+    </>
   );
 }

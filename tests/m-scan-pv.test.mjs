@@ -54,14 +54,15 @@ test("a posted EXPENSE voucher is edited by restate, an unsettled accrual can be
   assert.ok(!pvActions({ ...posted, accrued: 1, settledAt: "2026-11-05" }).menu.includes("SETTLE"));
 });
 
-test("an AP payment and a fund transfer ride the ladder but are never edited, restated or settled on the phone", () => {
+test("an AP payment rides the ladder but its form stays on the computer page; a transfer is edited and restated here", () => {
   for (const pvKindValue of ["AP", "TRANSFER"]) {
     const draft = pvActions(V({ pvKind: pvKindValue }));
     assert.equal(pvKind(V({ pvKind: pvKindValue })), pvKindValue);
     assert.equal(draft.primary, "PREPARE");
-    assert.ok(!draft.menu.includes("EDIT"));
+    assert.equal(draft.menu.includes("EDIT"), pvKindValue === "TRANSFER");
     const posted = pvActions(V({ pvKind: pvKindValue, status: "POSTED", approvalState: "APPROVED", accrued: 1 }));
-    assert.ok(!posted.menu.includes("RESTATE") && !posted.menu.includes("SETTLE"));
+    assert.equal(posted.menu.includes("RESTATE"), pvKindValue === "TRANSFER");
+    assert.ok(!posted.menu.includes("SETTLE"));
   }
 });
 
@@ -207,7 +208,7 @@ test("the voucher screens: one ladder call per tap, reject needs a reason, appro
   assert.match(code, /approval`, \{ action, reason \}/);
   const run = code.slice(code.indexOf("const run = async"), code.indexOf("const onPickFile"));
   assert.equal((run.match(/await ladder\(/g) ?? []).length, 1, "a single ladder call site, no chaining prepare → check → approve");
-  assert.match(code, /restate`/);
+  assert.match(code, /restate"/);
   assert.match(code, /\/download\?inline=1/);
 });
 

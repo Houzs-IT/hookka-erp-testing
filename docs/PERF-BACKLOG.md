@@ -147,7 +147,7 @@ Needs an owner decision on which accounts roll into which bucket; do NOT invent
 that mapping to make the page look complete.
 
 ## P11 — Mobile home Pending-Delivery + orders-due  ✅ SHIPPED (BUG-2026-08-13-011/-013)
-`src/pages/m/screens/Home.tsx` still derives Pending Delivery in the browser from
+The phone Home of that time (`Home.tsx`, deleted 2026-12-28) derived Pending Delivery in the browser from
 the whole-org production-order fetch — the exact read that made the desktop tile
 spin forever. Desktop's fix is deployed: `GET /api/delivery-orders/pending-value`,
 measured **589 ms**, reconciling exactly with the Delivery page.

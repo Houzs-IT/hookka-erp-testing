@@ -7,7 +7,6 @@
 //   does the same); a failed/forbidden read just hides that meta item.
 // Read-only: "+" opens the existing New Customer form.
 // ===========================================================================
-import { FullPageButton } from "../../components/FullPageButton";
 import { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { BadgeCheck, Building2, ChevronRight, Clock, Info, Landmark, MapPin, ScanLine, Search, SlidersHorizontal, User, Wallet, Warehouse, X } from "lucide-react";
@@ -178,9 +177,7 @@ export function CustomersScreen() {
         <div role="note" style={{ display: "flex", gap: 10, alignItems: "flex-start", margin: "10px 18px 0", padding: "11px 13px", borderRadius: 14, background: "var(--m-inv-gold-box)" }}>
           <Info size={15} strokeWidth={2} color={M.taupe} aria-hidden style={{ flex: "none", marginTop: 1 }} />
           <span style={{ fontSize: 12.5, lineHeight: 1.45, color: M.ink }}>
-            Potential customers come from the Sales Pipeline. They can be quoted, but can’t be used on a sales order until confirmed.
-            <br />
-            <FullPageButton to="/customers" label="Confirm on the full page" />
+            Potential customers come from the Sales Pipeline. They can be quoted, but can’t be used on a sales order until confirmed. Open one and pick Confirm customer in its menu.
           </span>
         </div>
       ) : null}

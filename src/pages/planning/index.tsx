@@ -1,4 +1,4 @@
-import { humanizeError, serverWords } from "@/lib/humanize-error";
+import { humanizeError } from "@/lib/humanize-error";
 import { isPickableWorker } from "@/lib/worker";
 import { useEffect, useState, useCallback, useMemo, startTransition } from "react";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
@@ -36,8 +36,21 @@ import { LeadTimeHistoryDialog } from "./LeadTimeHistoryDialog";
 import { EffectiveDateConfirmModal } from "../products/MaintenanceConfigHistoryDialog";
 import { useToast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
-import { csrfHeaders } from "@/lib/csrf";
 import { jcMinutesTotal } from "@/lib/job-card-minutes";
+import { byDepartment, byWorker, finishedByDay, finishedWork, ofWorker, sumMinutes, waitingWork } from "@/lib/planning-work";
+import {
+  autoScheduleQuestion,
+  decidedWords,
+  decideProposals,
+  dueDatePatches,
+  generatedWords,
+  generateProposals,
+  RECALC_QUESTION,
+  recalcDueDates,
+  saveDueDates,
+  saveLeadTimes,
+  setAutoSchedule,
+} from "@/lib/planning-actions";
 import { BatchActionToolbar, ApplyBatchDueDateDialog } from "../production/components/BatchActionToolbar";
 import { statusLabel } from "@/lib/status-labels";
 import { specialWords } from "../../lib/special-order-surcharge";
@@ -710,28 +723,13 @@ export default function PlanningPage() {
   const persistLeadTimes = async (effectiveFrom: string, notes: string) => {
     setLtSaving(true);
     try {
-      const res = await fetch("/api/production/leadtimes", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...leadTimes,
-          hookkaDDBuffer,
-          effectiveFrom,
-          notes: notes || null,
-        }),
-      });
-      const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
-      // Don't show "Saved {time}" on a failed PUT — that was the silent-failure
-      // bug (lead times drive due-date scheduling factory-wide).
-      if (!res.ok || (j && j.success === false)) {
-        toast.error(serverWords(j?.error, res.status, "The lead times were not saved"));
-        return;
-      }
+      await saveLeadTimes({ ...leadTimes, hookkaDDBuffer }, effectiveFrom, notes);
       invalidateCachePrefix("/api/production/leadtimes");
       refreshLeadTimes();
       setLtSavedAt(new Date().toLocaleTimeString());
-    } catch {
-      toast.error("Save failed — network error. Lead times NOT saved.");
+    } catch (err) {
+      // Never "Saved {time}" on a failed PUT: lead times drive the due dates of the whole factory.
+      toast.error(`Lead times NOT saved. ${humanizeError(err)}`);
     } finally {
       setLtSaving(false);
     }
@@ -745,14 +743,7 @@ export default function PlanningPage() {
   // toggle). Confirmed → apply; cancelled → leave the switch untouched.
   const requestToggleAutoSchedule = async (next: boolean) => {
     if (autoScheduleSaving) return;
-    const ok = await confirm({
-      title: next ? "Turn auto-schedule ON?" : "Turn auto-schedule OFF?",
-      message: next
-        ? "New SO confirms will auto-compute job-card due dates from the lead times below. Existing orders are not changed until you Recalculate."
-        : "New SO confirms will leave job-card due dates blank for staff to fill in manually. Existing due dates are left untouched.",
-      confirmLabel: next ? "Turn ON" : "Turn OFF",
-      cancelLabel: "Cancel",
-    });
+    const ok = await confirm({ ...autoScheduleQuestion(next), cancelLabel: "Cancel" });
     if (!ok) return;
     await toggleAutoSchedule(next);
   };
@@ -761,20 +752,9 @@ export default function PlanningPage() {
     setAutoScheduleSaving(true);
     setAutoScheduleEnabled(next);
     try {
-      const res = await fetch("/api/production/leadtimes/settings", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ autoScheduleEnabled: next }),
-      });
-      const json = (await res.json().catch(() => null)) as {
-        success?: boolean;
-      } | null;
-      if (!json?.success) {
-        setAutoScheduleEnabled(!next); // rollback
-      } else {
-        invalidateCachePrefix("/api/production/leadtimes");
-        refreshLeadTimes();
-      }
+      await setAutoSchedule(next);
+      invalidateCachePrefix("/api/production/leadtimes");
+      refreshLeadTimes();
     } catch {
       setAutoScheduleEnabled(!next); // rollback
     } finally {
@@ -787,39 +767,14 @@ export default function PlanningPage() {
   // and then invalidate the production cache so the tracker picks up new
   // dates immediately.
   const recalcAllDueDates = async () => {
-    const ok = await confirm({
-      title: "Recalculate all due dates?",
-      message:
-        "Recalculate due dates on ALL existing production orders?\n\n" +
-        "This will change every job card's due date using the current lead " +
-        "times. Orders mid-production will see their department targets shift.",
-      danger: true,
-    });
+    const ok = await confirm({ ...RECALC_QUESTION, danger: true });
     if (!ok) return;
     setRecalcRunning(true);
     setRecalcResult(null);
     try {
-      const res = await fetch("/api/production/leadtimes/recalc-all", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-      });
-      const json = (await res.json().catch(() => null)) as {
-        success?: boolean;
-        updatedPOs?: number;
-        updatedJCs?: number;
-        skipped?: number;
-        error?: string;
-      } | null;
-      if (json?.success) {
-        setRecalcResult(
-          `Updated ${json.updatedPOs ?? 0} POs / ${json.updatedJCs ?? 0} job cards` +
-            (json.skipped ? ` (${json.skipped} skipped)` : ""),
-        );
-        invalidateCachePrefix("/api/production-orders");
-        refreshOrders();
-      } else {
-        setRecalcResult(`Failed: ${json?.error || "unknown error"}`);
-      }
+      setRecalcResult(await recalcDueDates());
+      invalidateCachePrefix("/api/production-orders");
+      refreshOrders();
     } catch (err) {
       const msg = humanizeError(err);
       setRecalcResult(`Failed: ${msg}`);
@@ -1456,13 +1411,7 @@ export default function PlanningPage() {
   // dueDate only — status is intentionally untouched (schedule vs progress).
   const applyTrackerBatchDueDate = async (date: string) => {
     setTrackerBatchDueDateOpen(false);
-    const patches: Array<{ poId: string; jobCardId: string; dueDate: string }> = [];
-    for (const order of selectedTrackerOrders) {
-      for (const jc of order.jobCards) {
-        if (trackerBatchDept !== "ALL" && jc.departmentCode !== trackerBatchDept) continue;
-        patches.push({ poId: order.id, jobCardId: jc.id, dueDate: date });
-      }
-    }
+    const patches = dueDatePatches(selectedTrackerOrders, trackerBatchDept, date);
     if (patches.length === 0) {
       toast.error(
         trackerBatchDept === "ALL"
@@ -1472,22 +1421,7 @@ export default function PlanningPage() {
       return;
     }
     try {
-      const res = await fetch("/api/production-orders/bulk-patch", {
-        method: "POST",
-        headers: csrfHeaders(),
-        body: JSON.stringify({ patches }),
-        credentials: "include",
-      });
-      const j = (await res.json()) as { results?: Array<{ success: boolean; error?: string }>; error?: string; missingPermission?: string };
-      if (!res.ok) {
-        toast.error(
-          j.missingPermission
-            ? "Save failed — you don't have permission to make this change. Nothing was saved."
-            : `Save failed. ${serverWords(j.error, res.status)} Nothing was saved.`,
-        );
-        return;
-      }
-      const failed = (j.results || []).filter((x) => !x.success);
+      const { failed } = await saveDueDates(patches);
       if (failed.length > 0) {
         toast.error(`${failed.length} of ${patches.length} failed: ${failed[0].error ?? "unknown"}`);
       } else {
@@ -1503,7 +1437,7 @@ export default function PlanningPage() {
       refreshOrders();
       setSelectedTrackerIds(new Set());
     } catch (err) {
-      toast.error(`Batch save failed: ${humanizeError(err)}`);
+      toast.error(humanizeError(err));
     }
   };
 
@@ -1526,42 +1460,10 @@ export default function PlanningPage() {
   // the rolling daily-avg.
   // Wei Siang 2026-05-15: × wipQty so multi-piece JCs aren't
   // under-counted (jc.estMinutes / actualMinutes are per-UNIT).
-  const capacityByDay = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const d of rollingWindowDates) m.set(d, 0);
-    for (const order of orders) {
-      for (const jc of order.jobCards) {
-        if (jc.status !== "COMPLETED" && jc.status !== "TRANSFERRED") continue;
-        if (!jc.completedDate) continue;
-        if (!m.has(jc.completedDate)) continue;
-        const mins = jcMinutesTotal(jc.actualMinutes ?? jc.estMinutes ?? 0, jc);
-        m.set(jc.completedDate, (m.get(jc.completedDate) ?? 0) + mins);
-      }
-    }
-    return m;
-  }, [orders, rollingWindowDates]);
+  const capacityByDay = useMemo(() => finishedByDay(orders, rollingWindowDates), [orders, rollingWindowDates]);
 
   // For a specific date, return per-dept total completed minutes.
-  const capacityForDate = useCallback(
-    (date: string) => {
-      const byDept = new Map<string, { sofa: number; bf: number; other: number; total: number }>();
-      for (const order of orders) {
-        for (const jc of order.jobCards) {
-          if (jc.status !== "COMPLETED" && jc.status !== "TRANSFERRED") continue;
-          if (jc.completedDate !== date) continue;
-          const mins = jcMinutesTotal(jc.actualMinutes ?? jc.estMinutes ?? 0, jc);
-          const existing = byDept.get(jc.departmentCode) ?? { sofa: 0, bf: 0, other: 0, total: 0 };
-          if (order.itemCategory === "SOFA") existing.sofa += mins;
-          else if (order.itemCategory === "BEDFRAME") existing.bf += mins;
-          else existing.other += mins;
-          existing.total += mins;
-          byDept.set(jc.departmentCode, existing);
-        }
-      }
-      return byDept;
-    },
-    [orders],
-  );
+  const capacityForDate = useCallback((date: string) => byDepartment(finishedWork(orders, date, date)), [orders]);
 
   // For "{Scope}'s Load" → JCs with dueDate inside scopeRange and
   // active (not completed/cancelled/transferred). Returns per-dept
@@ -1570,71 +1472,7 @@ export default function PlanningPage() {
   // Wei Siang 2026-05-15: Load filter is "dueDate <= scopeTo, still
   // active" — includes overdue JCs so the Load card reflects total
   // pressure on the dept, not just the strict scope bucket.
-  const loadByDept = useMemo(() => {
-    const byDept = new Map<string, { sofa: number; bf: number; total: number }>();
-    for (const order of orders) {
-      if (order.status !== "IN_PROGRESS" && order.status !== "PENDING") continue;
-      for (const jc of order.jobCards) {
-        if (jc.status === "COMPLETED" || jc.status === "CANCELLED" || jc.status === "TRANSFERRED") continue;
-        if (!jc.dueDate) continue;
-        if (jc.dueDate > scopeRange.to) continue;
-        const existing = byDept.get(jc.departmentCode) ?? { sofa: 0, bf: 0, total: 0 };
-        const mins = jcMinutesTotal(jc.estMinutes ?? 0, jc);
-        if (order.itemCategory === "SOFA") existing.sofa += mins;
-        else if (order.itemCategory === "BEDFRAME") existing.bf += mins;
-        existing.total += mins;
-        byDept.set(jc.departmentCode, existing);
-      }
-    }
-    return byDept;
-  }, [orders, scopeRange]);
-
-  // For a specific dept → list of JCs in the scope range, with assignee
-  // + product info.
-  const loadJCsForDept = useCallback(
-    (deptCode: string) => {
-      const rows: {
-        jcId: string;
-        dueDate: string;
-        pic1Name: string;
-        pic2Name: string;
-        productCode: string;
-        productName: string;
-        wipLabel: string | null;
-        poNo: string;
-        category: string;
-        customerName: string;
-        minutes: number;
-        status: string;
-      }[] = [];
-      for (const order of orders) {
-        if (order.status !== "IN_PROGRESS" && order.status !== "PENDING") continue;
-        for (const jc of order.jobCards) {
-          if (jc.departmentCode !== deptCode) continue;
-          if (jc.status === "COMPLETED" || jc.status === "CANCELLED" || jc.status === "TRANSFERRED") continue;
-          if (!jc.dueDate) continue;
-          if (jc.dueDate > scopeRange.to) continue;
-          rows.push({
-            jcId: jc.id,
-            dueDate: jc.dueDate,
-            pic1Name: jc.pic1Name || "",
-            pic2Name: jc.pic2Name || "",
-            productCode: order.productCode,
-            productName: order.productName,
-            wipLabel: jc.wipLabel ?? null,
-            poNo: order.poNo,
-            category: order.itemCategory,
-            customerName: order.customerName,
-            minutes: jcMinutesTotal(jc.estMinutes ?? 0, jc),
-            status: jc.status,
-          });
-        }
-      }
-      rows.sort((a, b) => (a.dueDate < b.dueDate ? -1 : a.dueDate > b.dueDate ? 1 : b.minutes - a.minutes));
-      return rows;
-    },
-    [orders, scopeRange],
-  );
+  const loadByDept = useMemo(() => byDepartment(waitingWork(orders, scopeRange.to)), [orders, scopeRange]);
 
   const deptNameByCode = useMemo(() => {
     const m = new Map<string, { name: string; color: string }>();
@@ -1655,34 +1493,7 @@ export default function PlanningPage() {
   // collapse under a single "(unassigned)" pseudo-worker so they're
   // not dropped from view.
   const capacityWorkersForDateDept = useCallback(
-    (date: string, deptCode: string) => {
-      const byWorker = new Map<string, { workerId: string; workerName: string; totalMinutes: number; jcCount: number }>();
-      const credit = (id: string, name: string, mins: number) => {
-        const key = id || "__unassigned__";
-        const display = id ? name : "(unassigned)";
-        const cell = byWorker.get(key) ?? { workerId: key, workerName: display, totalMinutes: 0, jcCount: 0 };
-        cell.totalMinutes += mins;
-        cell.jcCount += 1;
-        byWorker.set(key, cell);
-      };
-      for (const order of orders) {
-        for (const jc of order.jobCards) {
-          if (jc.status !== "COMPLETED" && jc.status !== "TRANSFERRED") continue;
-          if (jc.completedDate !== date) continue;
-          if (jc.departmentCode !== deptCode) continue;
-          const mins = jcMinutesTotal(jc.actualMinutes ?? jc.estMinutes ?? 0, jc);
-          const picCount = (jc.pic1Id ? 1 : 0) + (jc.pic2Id ? 1 : 0);
-          if (picCount === 0) {
-            credit("", "", mins);
-          } else {
-            const share = mins / picCount;
-            if (jc.pic1Id) credit(jc.pic1Id, jc.pic1Name || "", share);
-            if (jc.pic2Id) credit(jc.pic2Id, jc.pic2Name || "", share);
-          }
-        }
-      }
-      return Array.from(byWorker.values()).sort((a, b) => b.totalMinutes - a.totalMinutes);
-    },
+    (date: string, deptCode: string) => byWorker(finishedWork(orders, date, date, deptCode)),
     [orders],
   );
 
@@ -1690,49 +1501,22 @@ export default function PlanningPage() {
   // Reuses the same per-JC shape as capacityJCsForDateDept; the worker
   // filter is a string id match against pic1Id / pic2Id.
   const capacityJCsForDateDeptWorker = useCallback(
-    (date: string, deptCode: string, workerId: string) => {
-      const rows: {
-        jcId: string;
-        pic1Name: string;
-        pic2Name: string;
-        productCode: string;
-        productName: string;
-        wipLabel: string | null;
-        wipQty: number;
-        poNo: string;
-        category: string;
-        customerName: string;
-        minutes: number;
-      }[] = [];
-      const isUnassigned = workerId === "__unassigned__";
-      for (const order of orders) {
-        for (const jc of order.jobCards) {
-          if (jc.status !== "COMPLETED" && jc.status !== "TRANSFERRED") continue;
-          if (jc.completedDate !== date) continue;
-          if (jc.departmentCode !== deptCode) continue;
-          const matches = isUnassigned
-            ? !jc.pic1Id && !jc.pic2Id
-            : jc.pic1Id === workerId || jc.pic2Id === workerId;
-          if (!matches) continue;
-          const wipQty = Math.max(1, jc.wipQty ?? 1);
-          rows.push({
-            jcId: jc.id,
-            pic1Name: jc.pic1Name || "",
-            pic2Name: jc.pic2Name || "",
-            productCode: order.productCode,
-            productName: order.productName,
-            wipLabel: jc.wipLabel ?? null,
-            wipQty,
-            poNo: order.poNo,
-            category: order.itemCategory,
-            customerName: order.customerName,
-            minutes: jcMinutesTotal(jc.actualMinutes ?? jc.estMinutes ?? 0, jc),
-          });
-        }
-      }
-      rows.sort((a, b) => b.minutes - a.minutes);
-      return rows;
-    },
+    (date: string, deptCode: string, workerId: string): CapacityJCRow[] =>
+      ofWorker(finishedWork(orders, date, date, deptCode), workerId)
+        .map(({ order, jc, minutes }) => ({
+          jcId: jc.id,
+          pic1Name: jc.pic1Name || "",
+          pic2Name: jc.pic2Name || "",
+          productCode: order.productCode,
+          productName: order.productName,
+          wipLabel: jc.wipLabel ?? null,
+          wipQty: Math.max(1, jc.wipQty ?? 1),
+          poNo: order.poNo,
+          category: order.itemCategory,
+          customerName: order.customerName,
+          minutes,
+        }))
+        .sort((a, b) => b.minutes - a.minutes),
     [orders],
   );
 
@@ -1740,61 +1524,29 @@ export default function PlanningPage() {
   // ACTIVE JCs (dueDate in scopeRange, status not done) instead of
   // completed ones, and uses estMinutes as the work-content number.
   const loadWorkersForDept = useCallback(
-    (deptCode: string) => {
-      const byWorker = new Map<string, { workerId: string; workerName: string; totalMinutes: number; jcCount: number }>();
-      const credit = (id: string, name: string, mins: number) => {
-        const key = id || "__unassigned__";
-        const display = id ? name : "(unassigned)";
-        const cell = byWorker.get(key) ?? { workerId: key, workerName: display, totalMinutes: 0, jcCount: 0 };
-        cell.totalMinutes += mins;
-        cell.jcCount += 1;
-        byWorker.set(key, cell);
-      };
-      for (const order of orders) {
-        if (order.status !== "IN_PROGRESS" && order.status !== "PENDING") continue;
-        for (const jc of order.jobCards) {
-          if (jc.departmentCode !== deptCode) continue;
-          if (jc.status === "COMPLETED" || jc.status === "CANCELLED" || jc.status === "TRANSFERRED") continue;
-          if (!jc.dueDate) continue;
-          if (jc.dueDate > scopeRange.to) continue;
-          const mins = jcMinutesTotal(jc.estMinutes ?? 0, jc);
-          const picCount = (jc.pic1Id ? 1 : 0) + (jc.pic2Id ? 1 : 0);
-          if (picCount === 0) {
-            credit("", "", mins);
-          } else {
-            const share = mins / picCount;
-            if (jc.pic1Id) credit(jc.pic1Id, jc.pic1Name || "", share);
-            if (jc.pic2Id) credit(jc.pic2Id, jc.pic2Name || "", share);
-          }
-        }
-      }
-      return Array.from(byWorker.values()).sort((a, b) => b.totalMinutes - a.totalMinutes);
-    },
+    (deptCode: string) => byWorker(waitingWork(orders, scopeRange.to, deptCode)),
     [orders, scopeRange],
   );
 
   const loadJCsForDeptWorker = useCallback(
-    (deptCode: string, workerId: string) => {
-      const isUnassigned = workerId === "__unassigned__";
-      return loadJCsForDept(deptCode).filter((r) => {
-        // r.pic1Name / pic2Name are display strings, not ids — we need
-        // to re-check against pic1Id / pic2Id via the source orders.
-        // Cheaper: duplicate the filter against orders directly.
-        return isUnassigned ? r.pic1Name === "" && r.pic2Name === "" : true;
-      }).filter((r) => {
-        if (isUnassigned) return true;
-        // Find the source JC to compare ids.
-        for (const order of orders) {
-          for (const jc of order.jobCards) {
-            if (jc.id === r.jcId) {
-              return jc.pic1Id === workerId || jc.pic2Id === workerId;
-            }
-          }
-        }
-        return false;
-      });
-    },
-    [orders, loadJCsForDept],
+    (deptCode: string, workerId: string): LoadJCRow[] =>
+      ofWorker(waitingWork(orders, scopeRange.to, deptCode), workerId)
+        .map(({ order, jc, minutes }) => ({
+          jcId: jc.id,
+          dueDate: jc.dueDate,
+          pic1Name: jc.pic1Name || "",
+          pic2Name: jc.pic2Name || "",
+          productCode: order.productCode,
+          productName: order.productName,
+          wipLabel: jc.wipLabel ?? null,
+          poNo: order.poNo,
+          category: order.itemCategory,
+          customerName: order.customerName,
+          minutes,
+          status: jc.status,
+        }))
+        .sort((a, b) => (a.dueDate < b.dueDate ? -1 : a.dueDate > b.dueDate ? 1 : b.minutes - a.minutes)),
+    [orders, scopeRange],
   );
 
   // Wei Siang 2026-05-15: scope-aware completion — total production
@@ -1802,18 +1554,10 @@ export default function PlanningPage() {
   // scopeRange. Compared against {Scope}'s Load to show progress.
   // For Daily scope this is "today's actual production"; Weekly is
   // "this week's so-far"; Monthly is "this month's so-far".
-  const scopeCompletedMinutes = useMemo(() => {
-    let total = 0;
-    for (const order of orders) {
-      for (const jc of order.jobCards) {
-        if (jc.status !== "COMPLETED" && jc.status !== "TRANSFERRED") continue;
-        if (!jc.completedDate) continue;
-        if (jc.completedDate < scopeRange.from || jc.completedDate > scopeRange.to) continue;
-        total += jcMinutesTotal(jc.actualMinutes ?? jc.estMinutes ?? 0, jc);
-      }
-    }
-    return total;
-  }, [orders, scopeRange]);
+  const scopeCompletedMinutes = useMemo(
+    () => sumMinutes(finishedWork(orders, scopeRange.from, scopeRange.to)),
+    [orders, scopeRange],
+  );
   // Progress % = how much of the scope's scheduled load is already done.
   // Capped at 999 so an overshoot scope (workers ate into the next
   // bucket early) doesn't blow the bar layout.
@@ -3313,22 +3057,7 @@ function ScheduleProposalsTab() {
   const generate = async () => {
     setBusy(true);
     try {
-      const res = await fetch("/api/planning/proposals/generate", {
-        method: "POST",
-        headers: csrfHeaders(),
-        credentials: "include",
-      });
-      const j = (await res.json()) as {
-        success?: boolean;
-        error?: string;
-        data?: { proposed?: number; unscheduled?: number; overdue?: number; superseded?: number };
-      };
-      if (!res.ok || !j?.success) throw new Error(serverWords(j?.error, res.status));
-      const d = j.data ?? {};
-      toast.success(
-        `Generated ${d.proposed ?? 0} proposal${(d.proposed ?? 0) === 1 ? "" : "s"} ` +
-          `(${d.unscheduled ?? 0} unscheduled · ${d.overdue ?? 0} overdue · ${d.superseded ?? 0} superseded).`,
-      );
+      toast.success(generatedWords(await generateProposals()));
       load();
     } catch (err) {
       toast.error(`Generate failed: ${humanizeError(err)}`);
@@ -3337,48 +3066,12 @@ function ScheduleProposalsTab() {
     }
   };
 
-  // The API caps each request at 500 ids (one UPDATE per proposal — an
-  // unbounded batch is what killed the Worker mid-apply on 2026-07-16). Sending
-  // the whole selection in one call therefore used to apply the first 500 and
-  // silently drop the rest, so "select all -> Approve" reported success while
-  // leaving a backlog behind. Chunk below the cap and loop until every selected
-  // proposal has actually been decided.
-  const DECIDE_CHUNK = 200;
-
   const decide = async (action: "approve" | "reject") => {
     const ids = [...selected];
     if (ids.length === 0) return;
     setBusy(true);
     try {
-      let done = 0;
-      for (let i = 0; i < ids.length; i += DECIDE_CHUNK) {
-        const chunk = ids.slice(i, i + DECIDE_CHUNK);
-        const res = await fetch(`/api/planning/proposals/${action}`, {
-          method: "POST",
-          headers: csrfHeaders(),
-          body: JSON.stringify({ ids: chunk }),
-          credentials: "include",
-        });
-        const j = (await res.json()) as {
-          success?: boolean;
-          error?: string;
-          data?: { approved?: number; rejected?: number; dropped?: number };
-        };
-        if (!res.ok || !j?.success) throw new Error(serverWords(j?.error, res.status));
-        // Should be impossible now that chunks sit below the cap — surface it
-        // rather than let a silent truncation creep back in.
-        if ((j.data?.dropped ?? 0) > 0) {
-          throw new Error(
-            `Only ${chunk.length - (j.data?.dropped ?? 0)} of ${chunk.length} were saved. Do them in smaller groups.`,
-          );
-        }
-        done += (action === "approve" ? j.data?.approved : j.data?.rejected) ?? chunk.length;
-      }
-      if (action === "approve") {
-        toast.success(`Approved ${done} of ${ids.length} — job-card due dates updated.`);
-      } else {
-        toast.success(`Rejected ${done} of ${ids.length}.`);
-      }
+      toast.success(decidedWords(action, await decideProposals(action, ids), ids.length));
       load();
     } catch (err) {
       toast.error(

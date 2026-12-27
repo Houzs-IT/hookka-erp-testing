@@ -3,7 +3,7 @@ import { usePermissions } from "@/lib/use-permission";
 import { PV_COUNTS, PV_LIST, type DocCounts } from "@/lib/use-paged-docs";
 import { buildOlderPayments, type FundTransferLike, type OlderPayment, type OtherPaymentLike, type SupplierPaymentLike } from "../../lib/older-payments";
 
-// ---- the older money-out documents the desktop list merges in (read-only on the phone; see lib/older-payments.ts) ---------
+// ---- the older money-out documents the desktop list merges in (see lib/older-payments.ts) ---------
 
 type ArrOrEnv<T> = T[] | { success?: boolean; data?: T[] } | null;
 const unwrap = <T,>(j: ArrOrEnv<T>): T[] => (Array.isArray(j) ? j : j && j.success !== false ? j.data ?? [] : []);

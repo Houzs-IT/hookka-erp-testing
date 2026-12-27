@@ -1,20 +1,24 @@
 // ===========================================================================
-// Planning v2 — Schedule Proposals (CHANGES.md §5, VIEW ONLY). Generate /
-// Approve / Reject stay on desktop (approving is what updates dept due dates).
-// Reads GET /api/planning/proposals?status=… — one status per request, so "All"
+// Planning v2 — Schedule Proposals (CHANGES.md §5). Generate, tick and approve
+// or reject here (approving is what updates dept due dates); the saves are the
+// computer page's own (src/lib/planning-actions.ts) and need
+// production-orders:update. Reads GET /api/planning/proposals?status=… — one status per request, so "All"
 // is the three lists together. Needs production-orders:read, like the API.
 // ===========================================================================
-import { FullPageButton } from "../../components/FullPageButton";
 import { useMemo, useState } from "react";
 import { ArrowRight, TriangleAlert } from "lucide-react";
+import { invalidateCachePrefix } from "@/lib/cached-fetch";
+import { humanizeError } from "@/lib/humanize-error";
+import { decidedWords, decideProposals, generatedWords, generateProposals } from "@/lib/planning-actions";
+import { usePermissions } from "@/lib/use-permission";
 import { M } from "../../theme";
 import { CHIP_COUNT, CHIP_ROW, CHIP_ROW_CLASS, chip as chipStyle, chipDot } from "../../lib/control-styles";
 import { PROPOSAL_STATUSES, generatedLabel, proposalDeptName, useProposals, type ProposalRow } from "../../lib/planning-data";
 import { LANE_LABEL, diffDays, shortDate, laneOf } from "../../lib/planning-schedule";
 import { CAP_WARNING, PROPOSAL_PAGE, capState, chipCount, decidedLine, loadedLabel } from "../../lib/planning-proposals";
 import { sem, type Tone } from "../delivery/ui-tokens";
-import { CardTitleRow, EmptyState, ErrorState, NoAccessState, Pill, ProductLine, RailCard, RefChip, RefRow, SectionRow, SkeletonCards } from "./ui";
-import { ViewOnlyNote } from "./LeadTimesScreen";
+import { useConfirmSheet, useMobileToast } from "../delivery/ui-hooks";
+import { CardTitleRow, EmptyState, ErrorState, NoAccessState, Pill, ProductLine, RailCard, RefChip, RefRow, SectionRow, SelectBar, SkeletonCards, Tick, WideButton } from "./ui";
 
 export type ProposalFilter = "ALL" | (typeof PROPOSAL_STATUSES)[number];
 const CHIPS: { key: ProposalFilter; label: string; dot?: Tone }[] = [
@@ -39,6 +43,47 @@ export function ProposalsScreen({ canRead, filter, onFilter }: { canRead: boolea
   const [page, setPage] = useState({ filter, n: PROPOSAL_PAGE });
   const limit = page.filter === filter ? page.n : PROPOSAL_PAGE;
 
+  const { hasPermission } = usePermissions();
+  const canDecide = hasPermission("production-orders", "update");
+  const toast = useMobileToast();
+  const ask = useConfirmSheet();
+  const [busy, setBusy] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const pending = useMemo(() => shown.filter((p) => p.status === "PENDING"), [shown]);
+  // Only what is still pending: another person may have decided a ticked one.
+  const chosen = useMemo(() => pending.filter((p) => picked.has(p.id)).map((p) => p.id), [pending, picked]);
+  const toggle = (id: string) =>
+    setPicked((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  const run = async (work: () => Promise<string>) => {
+    setBusy(true);
+    try {
+      toast.show(await work(), "success");
+      setPicked(new Set());
+    } catch (err) {
+      toast.show(humanizeError(err), "error");
+    } finally {
+      // Also after a failure: the groups before it were saved.
+      invalidateCachePrefix("/api/planning/proposals");
+      invalidateCachePrefix("/api/production-orders");
+      refresh();
+      setBusy(false);
+    }
+  };
+  const decide = async (action: "approve" | "reject") => {
+    const n = chosen.length;
+    const what = `${n.toLocaleString("en-US")} proposal${n === 1 ? "" : "s"}`;
+    const ok = await ask.confirm({
+      title: action === "approve" ? `Approve ${what}?` : `Reject ${what}?`,
+      lines: [action === "approve" ? { icon: "warning", text: "The job cards get the proposed due dates." } : { icon: "info", text: "The due dates stay as they are." }],
+      confirmLabel: action === "approve" ? "Approve" : "Reject",
+    });
+    if (ok) await run(async () => decidedWords(action, await decideProposals(action, chosen), n));
+  };
+
   if (!canRead) {
     return (
       <div style={{ padding: "2px 18px 24px" }}>
@@ -49,8 +94,19 @@ export function ProposalsScreen({ canRead, filter, onFilter }: { canRead: boolea
   return (
     <div style={{ paddingBottom: 24 }}>
       <div style={{ margin: "2px 18px 0" }}>
-        <ViewOnlyNote>View only. Generating, approving and rejecting proposals is on the full page. Approving is what updates department due dates.</ViewOnlyNote>
-        <FullPageButton to="/planning" label="Open the full Planning page" />
+        <p style={{ margin: "0 0 10px", fontSize: 12.5, lineHeight: 1.45, color: M.ink }}>A proposed due date for every waiting job card that has none, is late or is off the plan. Nothing changes until you approve.</p>
+        {canDecide ? (
+          <div style={{ display: "flex", gap: 10 }}>
+            <WideButton label={busy ? "Working…" : "Generate"} disabled={busy} onClick={() => void run(async () => generatedWords(await generateProposals()))} />
+            {pending.length > 0 ? (
+              <WideButton
+                label={chosen.length === pending.length ? "Clear all" : `Select all ${pending.length.toLocaleString("en-US")}`}
+                disabled={busy}
+                onClick={() => setPicked(chosen.length === pending.length ? new Set() : new Set(pending.map((p) => p.id)))}
+              />
+            ) : null}
+          </div>
+        ) : null}
       </div>
       <div className={CHIP_ROW_CLASS} style={CHIP_ROW} role="group" aria-label="Proposal status">
         {CHIPS.map((c) => {
@@ -86,7 +142,7 @@ export function ProposalsScreen({ canRead, filter, onFilter }: { canRead: boolea
         ) : (
           <div style={{ display: "grid", gap: 10 }}>
             {shown.slice(0, limit).map((p) => (
-              <ProposalCard key={p.id} p={p} />
+              <ProposalCard key={p.id} p={p} picked={canDecide && p.status === "PENDING" ? picked.has(p.id) : undefined} onPick={() => toggle(p.id)} />
             ))}
             {shown.length > limit ? (
               <button type="button" onClick={() => setPage({ filter, n: limit + PROPOSAL_PAGE })} style={{ width: "100%", height: 44, border: "none", background: "none", color: M.taupe, fontFamily: "inherit", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>
@@ -96,11 +152,27 @@ export function ProposalsScreen({ canRead, filter, onFilter }: { canRead: boolea
           </div>
         )}
       </div>
+      {chosen.length > 0 && !busy ? (
+        <>
+          <div style={{ height: 72 }} />
+          <SelectBar
+            count={chosen.length}
+            onCancel={() => setPicked(new Set())}
+            actions={[
+              { label: "Reject", plain: true, onClick: () => void decide("reject") },
+              { label: "Approve", onClick: () => void decide("approve") },
+            ]}
+          />
+        </>
+      ) : null}
+      {ask.node}
+      {toast.node}
     </div>
   );
 }
 
-function ProposalCard({ p }: { p: ProposalRow }) {
+/** `picked` is given on a card that can be ticked. */
+function ProposalCard({ p, picked, onPick }: { p: ProposalRow; picked?: boolean; onPick: () => void }) {
   const tone = TONE[p.status] ?? "neutral";
   const shift = p.currentDue ? diffDays(p.proposedDue.slice(0, 10), p.currentDue.slice(0, 10)) : null;
   const shiftText = shift === null ? "" : shift > 0 ? ` · +${shift}d` : shift < 0 ? ` · ${shift}d` : "";
@@ -111,8 +183,17 @@ function ProposalCard({ p }: { p: ProposalRow }) {
     return shortDate(Number.isNaN(t) ? iso : new Date(t + 8 * 3600e3).toISOString());
   });
   return (
-    <RailCard tone={tone}>
-      <CardTitleRow code={p.soRef || "—"} pill={<Pill tone={tone} label={LABEL[p.status] ?? p.status} />} chevron={false} />
+    <RailCard tone={tone} onClick={picked === undefined ? undefined : onPick} ariaLabel={picked === undefined ? undefined : `${picked ? "Selected" : "Not selected"}, ${p.soRef || "no order"}, ${proposalDeptName(p.dept)}`}>
+      <CardTitleRow
+        code={p.soRef || "—"}
+        pill={
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+            <Pill tone={tone} label={LABEL[p.status] ?? p.status} />
+            {picked === undefined ? null : <Tick on={picked} />}
+          </span>
+        }
+        chevron={false}
+      />
       <ProductLine>{proposalDeptName(p.dept)}</ProductLine>
       <RefRow>
         {lane ? <RefChip k="Lane" v={LANE_LABEL[lane]} /> : null}

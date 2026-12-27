@@ -18,6 +18,7 @@ import { useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowDownUp, Calendar, CalendarX, Factory, Search, SearchX, TriangleAlert, X } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { PRODUCTION_ORDERS_ON } from "@/lib/production-orders-switch";
 import { todayISO } from "@/pages/production/utils";
 import { MobileHeader, Sheet } from "../components";
 import { DashLabel, StatusDotPill } from "../components/ProductionBits";
@@ -38,6 +39,7 @@ import {
   TINT_DANGER,
   TINT_WARNING,
 } from "../lib/production-ui";
+import { FullPageButton } from "../components/FullPageButton";
 import { MoreRows } from "../components/MoreRows";
 import { useMoreRows } from "../lib/use-more-rows";
 
@@ -342,6 +344,8 @@ export function ProductionScreen() {
             Bedframe counts pieces. Sofa counts sets (one sales order); the list shows each overdue piece.
           </div>
         </div>
+        {/* What each department was told to make is a page of its own; this is the one way in (owner 2026-12-27). */}
+        {PRODUCTION_ORDERS_ON ? <FullPageButton to="/production/orders" label="Orders given to departments" /> : null}
       </section>
 
       {/* "N ORDERS" ── round Sort/Filter button */}

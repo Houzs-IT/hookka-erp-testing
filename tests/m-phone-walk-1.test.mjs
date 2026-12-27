@@ -23,6 +23,8 @@ const approval = { id: "a1", state: "waiting", tier: "normal", module: "sales", 
 for (const [name, rows, want] of [["no rows", [], "All done."], ["one row", [approval], "Change one delivery date"]]) {
   test(`/m/ai-approvals opens with ${name}, inside the phone message box`, async () => {
     globalThis.__APPROVALS__ = rows;
+    globalThis.sessionStorage ??= { getItem: () => null, setItem() {}, removeItem() {} };
+    globalThis.localStorage ??= globalThis.sessionStorage;
     const html = await renderScreen("src/pages/m/screens/AiApprovalsScreen.tsx", "AiApprovalsScreen", { route: "/m/ai-approvals", routePath: "/m/ai-approvals" })
       .catch((e) => e);
     // Without a provider the screen throws: that was the crash.
