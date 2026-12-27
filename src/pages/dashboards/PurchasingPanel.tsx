@@ -75,7 +75,7 @@ function PurchasingPanelImpl({ period }: { period: Period }) {
   const { data: csResp } = useCachedJson<CostStructure>("/api/accounting/cost-structure");
   // Layer 2 (owner 2026-10-17: "点到那个数据都可以深挖"): each tile opens its rows.
   const [drill, setDrill] = useState<Drill>(null);
-  const { data: poResp } = useCachedJson<{ data?: Po[] }>(drill === "po" ? "/api/purchase-orders" : null);
+  const { data: poResp } = useCachedJson<{ data?: Po[] }>(drill === "po" ? "/api/purchase-orders/stats" : null);
   const prodRev = useProductionRevenue(revMonths);
   const t = useSeriesToggle();
 

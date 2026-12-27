@@ -76,7 +76,7 @@ export function DailyReportCard({ d }: { d: OpsData }) {
   // Procurement / Production screens): the report row carries neither a PO's Expected date nor an order's own status.
   const canPo = hasPermission("purchase-orders", "read");
   const canProd = hasPermission("production-orders", "read");
-  const poRead = useCachedJson<{ data?: { id: string; expectedDate?: string | null; status?: string }[] }>(key === "poNotReceived" && canPo ? "/api/purchase-orders" : null);
+  const poRead = useCachedJson<{ data?: { id: string; expectedDate?: string | null; status?: string }[] }>(key === "poNotReceived" && canPo ? "/api/purchase-orders/stats" : null);
   const boardRead = useCachedJson<{ data?: { id: string; status?: string }[] }>(key === "processSkips" && canProd ? "/api/production-orders/board" : null);
   const side = <T,>(want: boolean, allowed: boolean, r: { data: unknown; loading: boolean; failure: unknown }, rows: { id: string }[] | undefined, pick: (x: never) => T): DrSide<T> =>
     !want ? { state: "idle", byId: new Map() }

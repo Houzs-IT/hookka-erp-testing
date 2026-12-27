@@ -1287,6 +1287,29 @@ app.get("/", async (c) => {
   }
   const clause = `WHERE ${where.join(" AND ")}`;
 
+  // ?fields=note-pick — the Credit Note / Debit Note windows: EVERY invoice the
+  // caller may see (same filters, same order, no cut), only the columns they read.
+  if (!paginate && c.req.query("fields") === "note-pick") {
+    const res = await db
+      .prepare(
+        `SELECT id, invoiceNo, customerId, customerName, status, totalSen, paidAmount, invoiceDate
+           FROM invoices ${clause} ORDER BY created_at DESC, id DESC`,
+      )
+      .bind(...params)
+      .all<Record<string, unknown>>();
+    const data = (res.results ?? []).map((r) => ({
+      id: r.id,
+      invoiceNo: r.invoiceNo ?? r.invoice_no,
+      customerId: r.customerId ?? r.customer_id,
+      customerName: r.customerName ?? r.customer_name,
+      status: r.status,
+      totalSen: r.totalSen ?? r.total_sen,
+      paidAmount: r.paidAmount ?? r.paid_amount,
+      invoiceDate: r.invoiceDate ?? r.invoice_date ?? "",
+    }));
+    return c.json({ success: true, data, total: data.length });
+  }
+
   if (!paginate) {
     // List payload trim (2026-05-21): the Invoices list page never reads
     // any invoice's nested `items` / `payments` arrays (see rowToInvoiceList
