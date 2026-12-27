@@ -9,7 +9,7 @@
 // Every screen backs out to this menu.
 // ---------------------------------------------------------------------------
 import { lazy, Suspense, type ReactNode } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Navigate, useNavigate, useParams } from "react-router-dom";
 import { useBack } from "../../lib/use-back";
 import { Lock } from "lucide-react";
 import { usePermissions } from "@/lib/use-permission";
@@ -24,6 +24,12 @@ import { BalanceSheetScreen } from "./BalanceSheetScreen";
 import { FinanceTabsScreen } from "./FinanceTabs";
 import { CashScreen } from "./CashScreen";
 import { MaterialTrendScreen } from "./MaterialTrendScreen";
+import { FULL_PAGE_STATE } from "../../lib/phone-screens";
+// The reports opened less often load when they are opened.
+const TrialBalanceScreen = lazy(() => import("./TrialBalanceScreen").then((m) => ({ default: m.TrialBalanceScreen })));
+const StockSummaryScreen = lazy(() => import("./StockSummaryScreen").then((m) => ({ default: m.StockSummaryScreen })));
+const ForecastScreen = lazy(() => import("./ForecastScreen").then((m) => ({ default: m.ForecastScreen })));
+const GeneralLedgerScreen = lazy(() => import("./GeneralLedgerScreen").then((m) => ({ default: m.GeneralLedgerScreen })));
 // The Payment Voucher screens (the biggest Finance module: ladder, edit, scan, documents) load when a voucher page opens,
 // so the report screens and the menu do not download them (bundle gate, Phase 8).
 const VoucherListScreen = lazy(() => import("./VoucherScreens").then((m) => ({ default: m.VoucherListScreen })));
@@ -40,14 +46,21 @@ const SCREENS: Partial<Record<FinanceScreen, (back: () => void) => ReactNode>> =
   pl: () => <PlScreen />,
   cashflow: () => <CashFlowScreen />,
   bs: () => <BalanceSheetScreen />,
+  tb: (back) => <Suspense fallback={<Opening title="Trial Balance" onBack={back} />}><TrialBalanceScreen /></Suspense>,
+  stock: (back) => <Suspense fallback={<Opening title="Stock Summary" onBack={back} />}><StockSummaryScreen /></Suspense>,
+  forecast: (back) => <Suspense fallback={<Opening title="Forecast P&L" onBack={back} />}><ForecastScreen /></Suspense>,
+  gl: (back) => <Suspense fallback={<Opening title="General Ledger" onBack={back} />}><GeneralLedgerScreen /></Suspense>,
   debtors: (back) => <AgingScreen side="debtor" onBack={back} />,
   creditors: (back) => <AgingScreen side="creditor" onBack={back} />,
   vouchers: (back) => <Suspense fallback={<VoucherLoading onBack={back} />}><VoucherListScreen /></Suspense>,
 };
 
 function VoucherLoading({ onBack }: { onBack: () => void }) {
+  return <Opening title="Payment Vouchers" onBack={onBack} />;
+}
+function Opening({ title, onBack }: { title: string; onBack: () => void }) {
   return (
-    <FinScreen title="Payment Vouchers" onBack={onBack}>
+    <FinScreen title={title} onBack={onBack}>
       <FinSkel n={3} h={108} />
     </FinScreen>
   );
@@ -71,6 +84,8 @@ export default function FinanceRoute() {
   const menuBack = useBack("/m/more");
 
   if (screen) {
+    // The phone's forecast reads an accounting report: with the Forecast page alone, the full page is the screen.
+    if (screen === "forecast" && !isNavAllowed("/accounting") && isNavAllowed("/forecast")) return <Navigate to="/forecast" state={FULL_PAGE_STATE} replace />;
     const row = financeRowFor(screen, isNavAllowed);
     if (!row) return <FinanceNoAccessScreen title="Finance" onBack={back} />;
     if (row.screen === "vouchers" && id) return id.startsWith("pay:") ? <Suspense fallback={<VoucherLoading onBack={back} />}><OlderPaymentDetailScreen id={id} /></Suspense> : <Suspense fallback={<VoucherLoading onBack={back} />}><VoucherDetailScreen id={id} /></Suspense>;

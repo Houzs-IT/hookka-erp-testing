@@ -368,7 +368,7 @@ export function PhotoViewer({ src, title, onClose }: { src: string | null; title
   useLayer(!!src, onClose);
   if (!src) return null;
   return portal(
-    <div role="dialog" aria-modal="true" aria-label={title} onClick={onClose} style={{ position: "fixed", inset: 0, zIndex: 95, background: "rgba(14,13,11,.96)", color: "#FFFFFF", display: "flex", flexDirection: "column", paddingTop: "env(safe-area-inset-top)", paddingBottom: "env(safe-area-inset-bottom)" }}>
+    <div role="dialog" aria-modal="true" aria-label={title} onClick={onClose} style={{ position: "fixed", inset: 0, zIndex: 95, background: "rgba(14,13,11,.96)", color: "#FFFFFF", display: "flex", flexDirection: "column", paddingTop: "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))", paddingBottom: "env(safe-area-inset-bottom)" }}>
       <div onClick={(e) => e.stopPropagation()} style={{ flex: "none", display: "flex", alignItems: "center", gap: 8, minHeight: 56, padding: "0 8px 0 16px" }}>
         <span style={{ flex: 1, minWidth: 0, fontSize: 14.5, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{title}</span>
         <button type="button" onClick={onClose} aria-label="Close photo" style={{ width: 44, height: 44, border: "none", background: "rgba(255,255,255,.12)", borderRadius: "50%", color: "#FFFFFF", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>

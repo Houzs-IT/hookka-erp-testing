@@ -114,7 +114,7 @@ function HomeTop({ children }: { children: ReactNode }) {
           window never show a seam where the column ends. zIndex -1 puts it under the tablet rail and header too (the
           shell's outer box isolates it above the paper); at 0 it painted over the rail and hid it. */}
       <div aria-hidden="true" style={{ position: "fixed", inset: 0, zIndex: -1, pointerEvents: "none", background: `${PAGE_BG}, ${M.paper}` }} />
-      <div style={{ position: "relative", paddingTop: phone ? "env(safe-area-inset-top)" : 0, paddingBottom: 8, minHeight: "100%" }}>
+      <div style={{ position: "relative", paddingTop: phone ? "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))" : 0, paddingBottom: 8, minHeight: "100%" }}>
         <header>
           {/* Top bar sits directly on the page background (no card); only date + greeting are in the gold card. */}
           {phone ? (
@@ -370,7 +370,7 @@ function ViewBar({
       {dir === "prev" ? <ChevronLeft size={18} strokeWidth={2} aria-hidden="true" /> : <ChevronRight size={18} strokeWidth={2} aria-hidden="true" />}
     </button>
   );
-  const stickyTop = phone ? "env(safe-area-inset-top, 0px)" : top;
+  const stickyTop = phone ? "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))" : top;
   return (
     <div style={{ position: sticky ? "sticky" : "relative", ...(sticky ? { top: stickyTop } : null), zIndex: 30, margin: "6px 10px 0", padding: "12px 12px 6px", borderRadius: "22px 22px 0 0", background: `linear-gradient(180deg, color-mix(in srgb, ${M.card} 82%, transparent), color-mix(in srgb, ${M.card} 66%, transparent))`, backdropFilter: "blur(22px) saturate(170%)", WebkitBackdropFilter: "blur(22px) saturate(170%)", boxShadow: `inset 0 1px 0 ${M.card}, inset 1px 0 0 color-mix(in srgb, ${M.card} 55%, transparent), inset -1px 0 0 color-mix(in srgb, ${M.card} 55%, transparent)` }}>
       {/* Wraps on very narrow screens: the period picker drops to its own right-aligned line instead of overflowing. */}

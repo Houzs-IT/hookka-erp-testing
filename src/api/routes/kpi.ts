@@ -74,7 +74,7 @@ import {
 import { employedOnParams, employedOnSql } from "../../lib/employment";
 import { prorateKpiPayoutSen } from "../lib/kpi-allowance";
 import { DEFAULT_ORG_ID } from "../lib/tenant";
-import { todayYmdMY } from "../../lib/utils";
+import { todayYmdMY, monthYmdMY } from "../../lib/utils";
 import { refCached } from "../lib/ref-cache";
 import {
   newSurveyToken,
@@ -90,7 +90,7 @@ const ctxGet = (c: Context<Env>, k: string): string =>
 /** YYYY-MM, defaulting to the current month. */
 function periodOf(c: Context<Env>): string {
   const p = (c.req.query("period") ?? "").trim();
-  return /^\d{4}-\d{2}$/.test(p) ? p : new Date().toISOString().slice(0, 7);
+  return /^\d{4}-\d{2}$/.test(p) ? p : monthYmdMY();
 }
 
 interface AssignmentRow {
@@ -273,13 +273,15 @@ export async function workerKpiPayoutsForPayroll(
   c: Context<Env>,
   period: string,
   workers: PayrollWorkerRef[],
+  /** Asks who holds a KPI together with the caller's other questions (joinedReads). */
+  reads: D1Database = c.var.DB,
 ): Promise<Map<string, number>> {
   const out = new Map<string, number>();
   let holders: Set<string>;
   try {
     // Worker / department subjects exist only for the default org (workers
     // have no org_id), so this read needs no org of its own.
-    const res = await c.var.DB.prepare(
+    const res = await reads.prepare(
       `SELECT DISTINCT userId AS "subjectId" FROM kpi_assignments
         WHERE isActive = TRUE AND (userId LIKE 'worker:%' OR userId LIKE 'dept:%')`,
     ).all<{ subjectId: string }>();

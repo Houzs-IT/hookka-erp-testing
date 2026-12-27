@@ -11,6 +11,7 @@
 // Row mapping + carrier resolution lives in api/lib/consignment-note-shared.ts
 // so this file and consignment-notes.ts stay in lock-step.
 // ---------------------------------------------------------------------------
+import { todayYmdMY } from "../../lib/utils";
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
@@ -252,7 +253,7 @@ app.post("/", async (c) => {
         customer.id,
         customer.name,
         resolvedBranchName,
-        body.sentDate ?? now.toISOString().split("T")[0],
+        body.sentDate ?? todayYmdMY(),
         "ACTIVE",
         totalValue,
         body.notes ?? "",

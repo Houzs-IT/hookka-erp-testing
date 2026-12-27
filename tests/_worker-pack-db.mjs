@@ -15,6 +15,7 @@ import workers from "../src/api/routes/workers.ts";
 import departments from "../src/api/routes/departments.ts";
 import payRules from "../src/api/routes/pay-rules.ts";
 import payslips from "../src/api/routes/payslips.ts";
+import advances from "../src/api/routes/employee-advances.ts";
 import docks from "../src/api/routes/payroll-hour-deductions.ts";
 import { todayYmdMalaysia } from "../src/api/lib/worker-penalties.ts";
 
@@ -33,7 +34,7 @@ function completeSchema(raw) {
   for (const [table, live] of Object.entries(LIVE)) {
     const have = new Set(raw.prepare(`SELECT name FROM pragma_table_info('${table}')`).all().map((r) => r.name));
     // Added at run time, so the list of the live database may not have it yet.
-    const cols = live.includes("cache_key") ? [...new Set([...live, "source_rows", "pack_ver"])]
+    const cols = live.includes("cache_key") ? [...new Set([...live, "source_rows", "pack_ver", "made_for"])]
       : table === "attendance_records" ? [...new Set([...live, "after_punch_open"])] : live;
     if (have.size > 0) {
       for (const c of cols) if (!have.has(c)) raw.exec(`ALTER TABLE "${table}" ADD COLUMN ${column(c)}`);
@@ -83,7 +84,8 @@ export function openPackDb() {
   return db;
 }
 
-export function packApp(db) {
+/** `wait` false: do not wait for the work an answer leaves behind it (waitUntil). */
+export function packApp(db, { wait = true } = {}) {
   const app = new Hono();
   app.onError((e, c) => c.json({ success: false, error: String(e?.stack ?? e) }, 500));
   app.use("*", async (c, next) => {
@@ -107,12 +109,17 @@ export function packApp(db) {
   app.route("/api/pay-rules", payRules);
   app.route("/api/payslips", payslips);
   app.route("/api/payroll-hour-deductions", docks);
+  app.route("/api/employee-advances", advances);
   return async (method, path, body, headers = {}) => {
+    const later = [];
     const res = await app.request(
       path, { method, headers: { "Content-Type": "application/json", ...headers }, body: body && JSON.stringify(body) },
-      {}, { waitUntil(p) { p?.catch?.(() => {}); }, passThroughOnException() {} },
+      {}, { waitUntil(p) { later.push(p); }, passThroughOnException() {} },
     );
-    return { status: res.status, body: await res.json() };
+    const answer = await res.json();
+    if (wait) await Promise.allSettled(later);
+    else later.forEach((p) => p?.catch?.(() => {}));
+    return { status: res.status, body: answer };
   };
 }
 

@@ -39,7 +39,7 @@ import {
   resolveNoteDate,
 } from "../lib/note-edit";
 import { priceReturnLines, type InvoiceLineOfReturn, type InvoiceOfReturn, type ReturnLine } from "../../lib/cn-from-return";
-import { todayYmdMY } from "../../lib/utils";
+import { dayMY, todayYmdMY } from "../../lib/utils";
 import { cnInvoiceLabel, parseCnAllocations, planCnAllocations, type CnAllocInput, type CnAllocInvoice, type CnPart } from "../../lib/cn-allocation-plan";
 import { cnAllocationStatements, ensureCnAllocations, loadCnParts, loadCnPartsByNote } from "../lib/cn-allocations";
 
@@ -334,7 +334,7 @@ app.get("/from-returns", async (c) => {
       ?? (returnNo ? notes.find((n) => str(n, "reasonDetail", "reason_detail").trim() === `Delivery Return ${returnNo}`) : undefined);
     return {
       id, returnNo,
-      date: (str(h, "returnedAt", "returned_at") || str(h, "createdAt", "created_at")).slice(0, 10),
+      date: dayMY(str(h, "returnedAt", "returned_at") || str(h, "createdAt", "created_at")),
       customerId: str(h, "customerId", "customer_id"),
       customerName: str(h, "customerName", "customer_name"),
       status: str(h, "status", "status"),

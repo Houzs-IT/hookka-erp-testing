@@ -37,7 +37,7 @@ function fakeDb(rows) {
     bind(...a) { this.args = a; return this; },
     async all() { return { results: rows.map((r) => ({ ...r })) }; },
     async run() {
-      if (sql.startsWith("INSERT")) {
+      if (sql.startsWith("INSERT INTO pay_rule_versions")) {
         const [id, effectivefrom, rulesjson, note, createdat, createdby] = this.args;
         if (rows.some((r) => r.id === id)) return { meta: { changes: 0 } };
         rows.push({ id, effectivefrom, rulesjson, note, createdat, createdby });

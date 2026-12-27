@@ -8,6 +8,7 @@ import {
   maskRoute,
   scrubError,
   sendHealthToHub,
+  errorFigures,
 } from "../src/api/lib/health-hub.ts";
 import { readErrorPlaces } from "../src/api/lib/error-places.ts";
 import { slowTimes } from "../src/lib/slow-times.ts";
@@ -73,23 +74,35 @@ test("statuses say what was measured", () => {
 
 test("an incident that ended hours ago is told as over; one that goes on or comes back stays red", () => {
   const bad = { p95: 4814, fiveXX: 213 };
-  const calm = { requests: 400, p95: 230, lastErrorAt: "2026-12-26T01:57:00.000Z", errorHours: 1 }; // two hours and three minutes before NOW
+  const calm = { requests: 400, p95: 230, lastErrorAt: "2026-12-26T01:57:00.000Z", errorHours: 1, fewErrors: 0 }; // two hours and three minutes before NOW
   const said = (recent, inputs = {}) => {
     const r = buildHealthReport({ ...healthy(), banner: { ...banner("red", { ...bad, ...inputs }), recent } }, NOW);
     return { ok: r.ok, ...check(r, "speed_errors") };
   };
   const over = said(calm);
   assert.deepEqual([over.ok, over.status, over.value], [true, "ok", "Over"]);
-  assert.match(over.summary, /^Normal for the last 2 hours: 95% of requests within 230 ms, no server errors\. .*213 server errors, the last at 09:57\.$/);
+  assert.match(over.summary, /^Normal for the last 2 hours: 95% of requests within 230 ms, no server errors\. All 24 hours: .*213 server errors, most of them until 09:57\.$/);
+  const release = said({ ...calm, fewErrors: 2 });
+  assert.deepEqual([release.ok, release.value], [true, "Over"], "a release drops a request or two");
+  assert.match(release.summary, /within 230 ms, 2 server errors\. /);
   for (const [why, recent, inputs] of [
     ["not measured", null],
     ["still going on", { ...calm, lastErrorAt: "2026-12-26T02:30:00.000Z" }],
     ["still slow", { ...calm, p95: 1900 }],
     ["comes back all day", { ...calm, errorHours: 5 }],
     ["hardly anybody used it", { ...calm, requests: 3 }],
+    ["few people, and errors among them", { ...calm, requests: 40, fewErrors: 3 }],
     ["a key is refused", calm, { keysRefused: ["Brevo"] }],
     ["screens fail", calm, { feErrCount: 60 }],
   ]) assert.deepEqual([said(recent, inputs).ok, said(recent, inputs).status], [false, "critical"], why);
+});
+
+test("single errors are counted apart from an hour of trouble", () => {
+  const now = Date.parse("2026-12-28T01:50:00.000Z");
+  const hours = [{ at: "2026-12-27T14:58:00.000Z", errors: 213 }, { at: "2026-12-27T16:20:00.000Z", errors: 1 }, { at: "2026-12-28T01:31:00.000Z", errors: 2 }];
+  assert.deepEqual(errorFigures(hours, now), { lastErrorAt: "2026-12-27T14:58:00.000Z", errorHours: 1, fewErrors: 2 });
+  assert.deepEqual(errorFigures([{ at: "2026-12-28T01:31:00.000Z", errors: 5 }], now), { lastErrorAt: "2026-12-28T01:31:00.000Z", errorHours: 1, fewErrors: 0 });
+  assert.deepEqual(errorFigures([], now), { lastErrorAt: null, errorHours: 0, fewErrors: 0 });
 });
 
 test("a bad afternoon is no warning any more when the evening is quiet", () => {

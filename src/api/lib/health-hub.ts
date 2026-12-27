@@ -49,10 +49,25 @@ export interface HubHealthReport {
 export interface RecentFigures {
   requests: number;
   p95: number;
-  /** ISO time of the last server error of the day; null = none. */
+  /** ISO time of the last server error in an hour with trouble (TROUBLE_ERRORS_MIN); null = none. */
   lastErrorAt: string | null;
-  /** In how many different hours of the last day there were server errors. */
+  /** How many hours of the last day had trouble. */
   errorHours: number;
+  /** Server errors of the last OVER_AFTER_HOURS that came one by one, as during a release. */
+  fewErrors: number;
+}
+
+/** From this many server errors in one clock hour it is trouble; below it, single errors. */
+export const TROUBLE_ERRORS_MIN = 5;
+
+/** The day's server errors per hour (`at` = the last one) put into figures. */
+export function errorFigures(hours: { at: string; errors: number }[], nowMs: number): Pick<RecentFigures, "lastErrorAt" | "errorHours" | "fewErrors"> {
+  const trouble = hours.filter((h) => h.errors >= TROUBLE_ERRORS_MIN);
+  return {
+    lastErrorAt: trouble.map((h) => h.at).sort().at(-1) ?? null,
+    errorHours: trouble.length,
+    fewErrors: hours.filter((h) => h.errors < TROUBLE_ERRORS_MIN && !isOver(h.at, nowMs)).reduce((n, h) => n + h.errors, 0),
+  };
 }
 
 export type BannerMeasure =
@@ -252,6 +267,7 @@ export const isOver = (lastAt: string | null, nowMs: number): boolean => !lastAt
 /** Red for the day, but only because of something that ended. Trouble that comes back every few hours is not over. */
 function dayIsOver(i: HealthInputs, r: RecentFigures | null | undefined, nowMs: number): boolean {
   return !!r && r.requests >= OVER_REQUESTS_MIN && r.p95 < 1500 && isOver(r.lastErrorAt, nowMs) && r.errorHours <= 2
+    && r.fewErrors <= r.requests / 50
     && i.feErrCount <= 10 && !i.keysRefused?.length && !i.keysNoAnswer?.length;
 }
 
@@ -277,11 +293,12 @@ function bannerCheck(b: BannerMeasure | null, nowMs: number): HubCheck {
   const tone = b.status.tone;
   if (tone !== "green" && dayIsOver(i, b.recent, nowMs)) {
     const r = b.recent!;
+    const lately = r.fewErrors ? `${r.fewErrors} server error${r.fewErrors > 1 ? "s" : ""}` : "no server errors";
     return {
       ...base,
       value: "Over",
       status: "ok",
-      summary: `Normal for the last ${OVER_AFTER_HOURS} hours: 95% of requests within ${r.p95} ms, no server errors. Earlier in these 24 hours: 95% within ${i.p95} ms, ${i.fiveXX} server errors${r.lastErrorAt ? `, the last at ${clock(r.lastErrorAt)}` : ""}.`,
+      summary: `Normal for the last ${OVER_AFTER_HOURS} hours: 95% of requests within ${r.p95} ms, ${lately}. All 24 hours: 95% within ${i.p95} ms, ${i.fiveXX} server errors${r.lastErrorAt ? `, most of them until ${clock(r.lastErrorAt)}` : ""}.`,
       detail: b.status.detail,
     };
   }

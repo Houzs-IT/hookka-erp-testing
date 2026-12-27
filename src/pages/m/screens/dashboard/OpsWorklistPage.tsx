@@ -47,7 +47,7 @@ export function OpsWorklistPage({ target, orders, dueSoon, onClose }: { target: 
 
   return createPortal(
     <div role="dialog" aria-modal="true" aria-label={title} style={{ position: "fixed", inset: 0, zIndex: 200, background: BG, color: M.raisin, display: "flex", flexDirection: "column", fontFamily: "system-ui,-apple-system,'Segoe UI',Roboto,sans-serif" }}>
-      <div style={{ flex: "none", height: "env(safe-area-inset-top, 0px)" }} />
+      <div style={{ flex: "none", height: "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))" }} />
       <div style={{ flex: "none", display: "flex", alignItems: "center", gap: 6, padding: "4px 14px 6px 6px", width: "100%", maxWidth: 820, margin: "0 auto", boxSizing: "border-box" }}>
         <button type="button" onClick={onClose} aria-label="Back" style={{ width: 44, height: 44, border: "none", background: "none", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: M.raisin }}>
           <ChevronLeft size={24} strokeWidth={1.9} />

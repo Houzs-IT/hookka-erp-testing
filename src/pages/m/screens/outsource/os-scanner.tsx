@@ -60,7 +60,7 @@ export function ScannerOverlay({ issue, onClose }: { issue: UseOutsourceIssueRes
 
   const body = (
     <div data-os="" role="dialog" aria-modal="true" aria-label="Scan stickers"
-      style={{ position: "fixed", inset: 0, zIndex: 90, background: "#0E0D0B", color: "#FFFFFF", display: "flex", flexDirection: "column", paddingTop: "env(safe-area-inset-top)" }}>
+      style={{ position: "fixed", inset: 0, zIndex: 90, background: "#0E0D0B", color: "#FFFFFF", display: "flex", flexDirection: "column", paddingTop: "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))" }}>
       <style>{KEYFRAMES}</style>
       <div style={{ flex: "none", display: "flex", alignItems: "center", gap: 8, height: 56, padding: "0 14px" }}>
         <button type="button" onClick={onClose} aria-label="Close scanner"

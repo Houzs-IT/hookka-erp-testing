@@ -21,6 +21,28 @@ export function overdueGraceEnd(invoiceDate: string | null | undefined, creditTe
 
 export type OverdueInvoice = { invoiceNo: string; invoiceDate: string; dueDate: string; balanceSen: number; graceEnd: string };
 
+/** The due date of an invoice: last day of month M+N. Null when it has no date. */
+export function termDueDate(invoiceDate: string | null | undefined, creditTerms: string | null | undefined): string | null {
+  const graceEnd = overdueGraceEnd(invoiceDate, creditTerms);
+  return graceEnd && dueFromGrace(graceEnd);
+}
+
+/** A credit term in print: "NET60" is "NET 60"; none is "NET 30". */
+export function termsLabel(creditTerms: string | null | undefined): string {
+  return String(creditTerms ?? "").trim().toUpperCase().replace(/^NET\s*(\d+)$/, "NET $1") || "NET 30";
+}
+
+/**
+ * The term printed on an invoice: the customer's, when the due date on it follows
+ * from it. An older invoice keeps "NET 30", the term it was sent out with.
+ */
+export function printedTerms(
+  invoiceDate: string | null | undefined, dueDate: string | null | undefined, creditTerms: string | null | undefined,
+): string {
+  const due = String(dueDate ?? "").slice(0, 10);
+  return due && termDueDate(invoiceDate, creditTerms) === due ? termsLabel(creditTerms) : "NET 30";
+}
+
 /** Due date = last day of month M+N (the day before the grace month starts). */
 function dueFromGrace(graceEnd: string): string {
   const [y, m] = graceEnd.split("-").map(Number);

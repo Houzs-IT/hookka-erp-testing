@@ -938,7 +938,7 @@ app.post("/", async (c) => {
         (body.hubName as string) ?? null,
         companyCOId,
         companyCOId,
-        (body.companyCODate as string) || nowIso.split("T")[0],
+        (body.companyCODate as string) || todayYmdMY(),
         (body.customerDeliveryDate as string) ?? null,
         (body.hookkaExpectedDD as string) ?? null,
         subtotalSen,

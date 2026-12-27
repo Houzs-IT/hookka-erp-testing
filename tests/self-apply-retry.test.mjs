@@ -178,9 +178,10 @@ test("every converted site drops its memo when the round fails", async () => {
     if (f.endsWith("self-apply.ts")) continue;
     const src = readFileSync(f, "utf8");
     if (!src.includes("runSelfApply(")) continue;
-    // Either the explicit memoizeSelfApply wrapper, or the IIFE's .catch reset.
+    // The explicit memoizeSelfApply wrapper, the IIFE's .catch reset, or a flag that is
+    // only set after the round went through (runSelfApply throws before it).
     const guarded =
-      src.includes("memoizeSelfApply(") || /\)\(\)\.catch\(\(err\) => \{/.test(src);
+      src.includes("memoizeSelfApply(") || /\n {2}await runSelfApply\([\s\S]*\n {2}_\w+ = true;\n/.test(src) || /\)\(\)\.catch\(\(err\) => \{/.test(src);
     if (!guarded) missing.push(f);
   }
   assert.deepEqual(

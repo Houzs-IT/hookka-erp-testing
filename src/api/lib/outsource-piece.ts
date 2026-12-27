@@ -18,6 +18,7 @@
 // Tables reach prod ONLY through `ensureOutsourcePieceTables` — migration files
 // are inert on deploy in this repo.
 // ---------------------------------------------------------------------------
+import { runSelfApply } from "./self-apply";
 import { freshAll, freshFirst, loadLockedPayrollPeriods } from "./worker-penalties";
 import { orderRate, pieceAmountSen, pieceItemsForOrder, workerShareBp, type SewCard } from "../../lib/outsource-piece";
 
@@ -81,7 +82,7 @@ let _applied = false;
 /** Memoised as a BOOLEAN: a cached rejected promise would disable this for the isolate. */
 export async function ensureOutsourcePieceTables(db: Runner): Promise<void> {
   if (_applied) return;
-  for (const sql of DDL) await db.prepare(sql).run();
+  await runSelfApply(db, "outsource-piece", DDL);
   _applied = true;
 }
 

@@ -21,6 +21,8 @@
 // Memoised as a BOOLEAN, never as the in-flight promise (bug class C9).
 // ---------------------------------------------------------------------------
 
+import { runSelfApply } from "./self-apply";
+
 interface EnsureDbLike {
   prepare(sql: string): { run(): Promise<unknown> };
 }
@@ -29,7 +31,7 @@ let _applied = false;
 
 export async function ensurePayrollTaxColumns(db: EnsureDbLike): Promise<void> {
   if (_applied) return;
-  for (const sql of [
+  await runSelfApply(db, "payroll-tax-columns", [
     // 'RESIDENT' | 'NON_RESIDENT'. NULL = not declared.
     "ALTER TABLE workers ADD COLUMN IF NOT EXISTS tax_residency TEXT",
     // 'SINGLE' | 'MARRIED_SPOUSE_NOT_WORKING' | 'MARRIED_SPOUSE_WORKING'.
@@ -42,9 +44,7 @@ export async function ensurePayrollTaxColumns(db: EnsureDbLike): Promise<void> {
     // 'DISABLED' | 'COMPUTED' | 'ZERO_PROVEN' | 'UNKNOWN'. NULL = generated
     // before PCB was computed at all.
     "ALTER TABLE payslips ADD COLUMN IF NOT EXISTS pcb_status TEXT",
-  ]) {
-    await db.prepare(sql).run();
-  }
+  ]);
   _applied = true;
 }
 

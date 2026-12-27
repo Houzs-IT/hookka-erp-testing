@@ -22,7 +22,7 @@ const more = read("screens/More.tsx");
 
 test("custom Finance, Supplier and Outsource headers reserve the device inset above the row", () => {
   const css = read("theme-vars.css");
-  assert.match(css, /\.m-safe-area-header\s*\{[^}]*box-sizing: content-box;[^}]*padding-top: var\(--m-safe-top, env\(safe-area-inset-top, 0px\)\);/);
+  assert.match(css, /\.m-safe-area-header\s*\{[^}]*box-sizing: content-box;[^}]*padding-top: var\(--m-safe-top, calc\(env\(safe-area-inset-top, 0px\) \+ var\(--review-strip, 0px\)\)\);/);
   for (const [file, height] of [
     ["finance/fin-kit.tsx", 52],
     ["suppliers/sup-kit.tsx", 56],
@@ -162,10 +162,10 @@ test("phone header geometry is shared: one 44px leading slot, fixed 52px row, of
   assert.match(menuButton, /<Menu size=\{20\}/);
   assert.match(header, /<ChevronLeft size=\{phone \? 20 : 24\}/);
   assert.match(header, /phone \? \{ height: MOBILE_HEADER_ROW \}/, "fixed row on phones, no growth");
-  assert.match(header, /paddingTop: "env\(safe-area-inset-top\)"/);
+  assert.match(header, /paddingTop: "calc\(env\(safe-area-inset-top, 0px\) \+ var\(--review-strip, 0px\)\)"/);
   assert.match(header, /textOverflow: "ellipsis"/);
   assert.match(geometry, /MOBILE_HEADER_ROW = 52/);
-  assert.match(geometry, /calc\(\$\{MOBILE_HEADER_ROW\}px \+ env\(safe-area-inset-top, 0px\)\)/);
+  assert.match(geometry, /calc\(\$\{MOBILE_HEADER_ROW\}px \+ calc\(env\(safe-area-inset-top, 0px\) \+ var\(--review-strip, 0px\)\)\)/);
   // Sticky rows pin under the header through the shared hook, not a literal 52.
   assert.match(subTabs, /useStickyBelowHeader\(\)/);
   assert.doesNotMatch(subTabs, /top: 52/);

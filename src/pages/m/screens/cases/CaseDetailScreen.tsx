@@ -205,7 +205,7 @@ function CaseDetailInner({ id }: { id: string }) {
   return (
     <>
       {/* Header: back · case no + status pill · round "…" */}
-      <div style={{ position: "sticky", top: 0, zIndex: 40, background: "rgba(250,248,244,.95)", backdropFilter: "blur(12px)", WebkitBackdropFilter: "blur(12px)", paddingTop: "env(safe-area-inset-top, 0px)" }}>
+      <div style={{ position: "sticky", top: 0, zIndex: 40, background: "rgba(250,248,244,.95)", backdropFilter: "blur(12px)", WebkitBackdropFilter: "blur(12px)", paddingTop: "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 6, height: HEADER_H, padding: "0 14px 0 12px", boxSizing: "border-box" }}>
           <button type="button" onClick={back} aria-label="Back to Service Cases" style={{ width: 44, height: 44, marginLeft: -10, background: "none", border: "none", padding: 0, flex: "none", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: M.raisin }}>
             <ChevronLeft size={24} strokeWidth={1.9} />
@@ -251,7 +251,7 @@ function CaseDetailInner({ id }: { id: string }) {
         </div>
 
         {/* Pinned section tabs */}
-        <div ref={tabsRef} role="tablist" aria-label="Case sections" style={{ position: "sticky", top: `calc(${HEADER_H}px + env(safe-area-inset-top, 0px))`, zIndex: 5, display: "flex", gap: 8, overflowX: "auto", padding: "12px 18px 10px", background: M.paper, scrollbarWidth: "none" }}>
+        <div ref={tabsRef} role="tablist" aria-label="Case sections" style={{ position: "sticky", top: `calc(${HEADER_H}px + calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px)))`, zIndex: 5, display: "flex", gap: 8, overflowX: "auto", padding: "12px 18px 10px", background: M.paper, scrollbarWidth: "none" }}>
           {tabs.map(([k, l, n]) => {
             const on = tab === k;
             return (

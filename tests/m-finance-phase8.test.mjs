@@ -88,11 +88,13 @@ test("every finance report screen asks again for a stale snapshot and shows the 
 });
 
 // ---- P&L -------------------------------------------------------------------------------------------------------
-test("P&L: purchase basis sent as the desktop sends it, L4 on load, receipt shifts listed", () => {
+test("P&L: purchase basis sent as the desktop sends it, the levels one tap away, receipt shifts listed", () => {
   const pl = read(dir + "PlScreen.tsx");
-  assert.match(pl, /const basisQs = \(b: PurchaseBasis\) => \(b === "received" \? "&basis=received" : ""\);/);
-  assert.match(pl, /pl-monthly\?line=\$\{line\}&anchor=\$\{anchor\}\$\{fcOn \? "&forecast=1" : ""\}\$\{basisQs\(basis\)\}/);
-  assert.match(pl, /const \[level, setLevel\] = useState\(4\);/);
+  const data = read(dir + "pl-data.ts");
+  assert.match(data, /const basisQs = \(b: PurchaseBasis\) => \(b === "received" \? "&basis=received" : ""\);/);
+  assert.match(data, /pl-monthly\?line=\$\{line\}&anchor=\$\{[\w.]+\}\$\{\w+ \? "&forecast=1" : ""\}\$\{basisQs\(basis\)\}/);
+  // Owner 2026-12-27: the phone opens on the short ladder; L1-L4 stay under the three dots.
+  assert.match(pl, /levelItems\(/);
   assert.match(pl, /ReceiptShiftsCard shifts=/);
   const ui = read("src/pages/accounting/index.tsx");
   assert.match(ui, /\$\{basis === "received" \? "&basis=received" : ""\}/, "the desktop's own query");

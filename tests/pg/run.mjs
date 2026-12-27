@@ -28,7 +28,7 @@ const SHARED = [
   // one supplier delivery order number on two receipts
   "grn-supplier-do",
   // the worker's phone
-  "worker-pack-office-writes", "worker-pack-my-pay", "worker-replies-no-selfies", "worker-history-own-cards", "worker-history-own-efficiency", "worker-today-own-cards", "worker-team-stored-copy", "worker-server-small-fixes", "worker-private-fields", "worker-sign-in-rules", "punch-answers-first",
+  "worker-pack-office-writes", "worker-pack-my-pay", "worker-replies-no-selfies", "worker-history-own-cards", "worker-history-own-efficiency", "worker-today-own-cards", "worker-team-stored-copy", "worker-pages-kept", "worker-server-small-fixes", "worker-private-fields", "worker-sign-in-rules", "punch-answers-first",
   // the daily check on stored material
   "stored-material-check",
   // how long a sign-in lasts
