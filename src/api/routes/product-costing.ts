@@ -33,6 +33,7 @@ import { stripJsonFences } from "../lib/scan-engine";
 import { normaliseRdScan } from "../../lib/rd-scan";
 import { memoizeSelfApply, runSelfApply, selfApplyForRead } from "../lib/self-apply";
 import { todayYmdMY } from "../../lib/utils";
+import { loadSheetDefaults } from "../lib/material-used-in";
 import {
   computeCosting,
   normaliseFabricTiers,
@@ -78,25 +79,6 @@ async function loadTiersWithMeta(db: D1Database) {
 }
 async function loadTiers(db: D1Database) {
   return (await loadTiersWithMeta(db)).tiers;
-}
-
-async function loadSheetDefaults(db: D1Database): Promise<Record<string, { length: number; width: number }>> {
-  const out: Record<string, { length: number; width: number }> = {};
-  const row = await db
-    .prepare("SELECT value FROM kv_config WHERE key = ?")
-    .bind("variants-config")
-    .first<{ value: string }>()
-    .catch(() => null);
-  const sd = parse<{ sheetDefaults?: Record<string, { length?: unknown; width?: unknown }> }>(row?.value ?? null, {})
-    ?.sheetDefaults;
-  if (sd && typeof sd === "object") {
-    for (const [k, v] of Object.entries(sd)) {
-      const l = Number(v?.length);
-      const w = Number(v?.width);
-      if (l > 0 && w > 0) out[k.toUpperCase()] = { length: l, width: w };
-    }
-  }
-  return out;
 }
 
 app.get("/fabric-tiers", async (c) => {

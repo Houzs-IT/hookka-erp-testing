@@ -556,7 +556,7 @@ const dict: Dict = {
   'scan.sheetOldTitle': { en: 'This line is not on the sheet any more' },
   'scan.sheetOldBody': { en: 'Ask the office for the new sheet.' },
   'scan.secondTitle': { en: 'The second person is not ready' },
-  'scan.secondBody': { en: "They must clock in and scan this department's QR first." },
+  'scan.secondBody': { en: "They must clock in first. If they come from another department, they scan this department's QR too." },
   'scan.oneScanDone': { en: 'One scan finished all {n} pieces. No need to scan the others.' },
   'scan.oneMoment': { en: 'One moment…' },
   'scan.slowLine': { en: 'The internet is slow. Please wait.' },

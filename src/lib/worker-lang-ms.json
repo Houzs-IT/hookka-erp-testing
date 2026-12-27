@@ -211,7 +211,7 @@
   "scan.sheetOldTitle": "Baris ini tiada lagi pada helaian",
   "scan.sheetOldBody": "Minta helaian baharu daripada pejabat.",
   "scan.secondTitle": "Orang kedua belum sedia",
-  "scan.secondBody": "Dia perlu daftar masuk dan imbas QR jabatan ini dahulu.",
+  "scan.secondBody": "Dia perlu daftar masuk dahulu. Kalau dia dari jabatan lain, dia perlu imbas QR jabatan ini juga.",
   "scan.oneScanDone": "Satu imbasan siapkan semua {n} keping. Tidak perlu imbas yang lain.",
   "scan.oneMoment": "Sebentar…",
   "scan.slowLine": "Internet perlahan. Sila tunggu.",

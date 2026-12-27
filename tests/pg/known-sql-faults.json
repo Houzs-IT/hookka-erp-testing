@@ -1,18 +1,8 @@
 [
   {
-    "file": "src/api/lib/assistant-tools.ts",
-    "error": "column bc.material_code does not exist",
-    "times": 1
-  },
-  {
     "file": "src/api/lib/po-cost-cascade.ts",
     "error": "collation \"nocase\" for encoding \"UTF8\" does not exist",
     "times": 2
-  },
-  {
-    "file": "src/api/lib/sheets-sync.ts",
-    "error": "column co.customer_po_id does not exist",
-    "times": 1
   },
   {
     "file": "src/api/lib/supplier-binding-learn.ts",
@@ -57,11 +47,6 @@
   {
     "file": "src/api/routes/qc-pending.ts",
     "error": "column rmat.item_name does not exist",
-    "times": 1
-  },
-  {
-    "file": "src/api/routes/raw-materials.ts",
-    "error": "column bc.material_code does not exist",
     "times": 1
   }
 ]

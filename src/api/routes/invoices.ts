@@ -1247,7 +1247,11 @@ app.get("/", async (c) => {
     where.push("customerId = ?");
     params.push(customerId);
   }
-  if (status) {
+  if (status === "OVERDUE") {
+    // Never stored: worked out from the due date and what is still owed.
+    where.push(INVOICE_OVERDUE_SQL);
+    params.push(todayYmdMY());
+  } else if (status) {
     where.push("status = ?");
     params.push(status);
   }

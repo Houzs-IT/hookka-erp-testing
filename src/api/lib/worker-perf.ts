@@ -35,29 +35,37 @@ type DbLike = D1Database;
 
 let _perfIndicesMig: Promise<void> | null = null;
 /**
- * Self-apply the worker-portal perf indices (migration 0197). Memoized per
- * isolate; awaited at the top of /history + /payslips. CREATE INDEX IF NOT
- * EXISTS is a no-op once present, so this is cheap on the warm path.
+ * Self-apply the worker-portal perf indices (migrations 0197 + 0277). Memoized
+ * per isolate; awaited at the top of /history + /payslips. A warm database gets
+ * no CREATE INDEX, and a refused one never fails the page.
  *
  * Columns are the REAL snake_case schema names (the route SQL uses camelCase
- * which db-pg rewrites; the physical columns are snake_case per 0001_init).
- *   • job_cards(completed_date)              — efficiency / completed scan.
+ * which db-pg rewrites).
+ *   • job_cards(completed_date)              — efficiency range scan.
  *   • attendance_records(employee_id, date)  — /history's combined predicate.
- * piece_pics(job_card_id) is NOT added here — idx_piece_pics_jc already covers
- * it (verified against 0001_init.sql).
+ *   • piece_pics(pic1_id), (pic2_id)         — "the pieces this worker scanned"
+ *     (worker-own-cards.ts); without them every piece row is read.
+ *   • job_cards(finished day)                — the SAME expression finishedBetween
+ *     filters on. The plain completed_date index cannot serve it, so every job
+ *     card was read to list one worker's month.
  */
 export function ensureWorkerPerfIndices(db: DbLike): Promise<void> {
   // BUG-2026-12-24-861: runSelfApply reads the catalog, so a warm database gets no CREATE INDEX.
-  return memoizeSelfApply(
-    () => _perfIndicesMig,
-    (p) => {
-      _perfIndicesMig = p;
-    },
-    () =>
-      runSelfApply(db, "worker-perf-indices", [
-        "CREATE INDEX IF NOT EXISTS idx_job_cards_completed_date ON job_cards (completed_date)",
-        "CREATE INDEX IF NOT EXISTS idx_attendance_employee_date ON attendance_records (employee_id, date)",
-      ]),
+  return selfApplyForRead("worker-perf-indices", () =>
+    memoizeSelfApply(
+      () => _perfIndicesMig,
+      (p) => {
+        _perfIndicesMig = p;
+      },
+      () =>
+        runSelfApply(db, "worker-perf-indices", [
+          "CREATE INDEX IF NOT EXISTS idx_job_cards_completed_date ON job_cards (completed_date)",
+          "CREATE INDEX IF NOT EXISTS idx_attendance_employee_date ON attendance_records (employee_id, date)",
+          "CREATE INDEX IF NOT EXISTS idx_piece_pics_pic1 ON piece_pics (pic1_id) WHERE pic1_id IS NOT NULL",
+          "CREATE INDEX IF NOT EXISTS idx_piece_pics_pic2 ON piece_pics (pic2_id) WHERE pic2_id IS NOT NULL",
+          `CREATE INDEX IF NOT EXISTS idx_job_cards_completed_day ON job_cards ((substr(completed_date, 1, 10)) COLLATE "C")`,
+        ]),
+    ),
   );
 }
 

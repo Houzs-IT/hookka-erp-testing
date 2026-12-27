@@ -13,6 +13,8 @@
 // ---------------------------------------------------------------------------
 import { mytWallClock } from "../../lib/utils";
 import { loadDeadStockOrderIds } from "./dead-stock-marks";
+import { GOODS_STILL_HERE } from "./goods-left";
+import { marks } from "./sql-values";
 import { loadPartStockOrderIds } from "./work-order-tables";
 import { freshAll } from "./worker-penalties";
 
@@ -30,12 +32,14 @@ type LeftOrder = {
 };
 
 /**
- * Orders finished in the last days without an FG_COMPLETED row, newest first.
+ * Finished orders without an FG_COMPLETED row, newest first: those of the last
+ * days, or the ones asked for, however long ago they were finished.
  *
  * Goods that already left on a delivery order or a consignment note are not
  * among them: putting them in stock now would show them on the Floor for ever.
  */
-export async function findOrdersLeft(db: D1Database): Promise<LeftOrder[]> {
+export async function findOrdersLeft(db: D1Database, only?: string[]): Promise<LeftOrder[]> {
+  if (only?.length === 0) return [];
   const from = mytWallClock();
   from.setUTCDate(from.getUTCDate() - DAYS_BACK);
   const rows = await freshAll<LeftOrder>(
@@ -45,18 +49,13 @@ export async function findOrdersLeft(db: D1Database): Promise<LeftOrder[]> {
         `SELECT po.id AS "id", po.completedDate AS "completedDate",
                 po.salesOrderId AS "salesOrderId", po.consignmentOrderId AS "consignmentOrderId"
            FROM production_orders po
-          WHERE po.status = 'COMPLETED' AND po.completedDate >= ?
+          WHERE po.status = 'COMPLETED' AND ${only ? `po.id IN (${marks(only)})` : "po.completedDate >= ?"}
             AND NOT EXISTS (SELECT 1 FROM cost_ledger cl
                              WHERE cl.refType = 'PRODUCTION_ORDER' AND cl.refId = po.id AND cl.type = 'FG_COMPLETED')
-            AND NOT EXISTS (SELECT 1 FROM delivery_order_items di JOIN delivery_orders d ON d.id = di.deliveryOrderId
-                             WHERE di.productionOrderId = po.id AND d.status NOT IN ('DRAFT', 'CANCELLED'))
-            AND NOT EXISTS (SELECT 1 FROM consignment_items ci JOIN consignment_notes n ON n.id = ci.consignmentNoteId
-                             WHERE ci.productionOrderId = po.id AND n.status NOT IN ('ACTIVE', 'CANCELLED'))
-            AND NOT EXISTS (SELECT 1 FROM fg_units u
-                             WHERE u.poId = po.id AND u.status IN ('LOADED', 'DELIVERED', 'RETURNED'))
+            AND ${GOODS_STILL_HERE}
           ORDER BY po.completedDate DESC, po.id`,
       )
-      .bind(from.toISOString().slice(0, 10)),
+      .bind(...(only ?? [from.toISOString().slice(0, 10)])),
   );
   if (rows.length === 0) return [];
   // These two kinds have no completion to post (see finishOrders in fg-completion.ts).
@@ -66,8 +65,11 @@ export async function findOrdersLeft(db: D1Database): Promise<LeftOrder[]> {
 
 /** Puts the goods of those orders in stock and readies their sales order or
  *  consignment, as the scan that finished them would have done. */
-export async function finishOrdersLeft(db: D1Database): Promise<{ left: number; done: number; failed: number }> {
-  const left = await findOrdersLeft(db);
+export async function finishOrdersLeft(
+  db: D1Database,
+  only?: string[],
+): Promise<{ left: number; done: number; failed: number }> {
+  const left = await findOrdersLeft(db, only);
   const batch = left.slice(0, ORDERS_A_TIME);
   if (batch.length === 0) return { left: 0, done: 0, failed: 0 };
   // Loaded here: the health report asks findOrdersLeft only and needs neither.
