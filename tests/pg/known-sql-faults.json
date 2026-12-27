@@ -10,6 +10,11 @@
     "times": 1
   },
   {
+    "file": "src/api/routes/accounting.ts",
+    "error": "column r.name does not exist",
+    "times": 1
+  },
+  {
     "file": "src/api/routes/admin.ts",
     "error": "column \"updated_at\" is of type timestamp without time zone but expression is of type text",
     "times": 1

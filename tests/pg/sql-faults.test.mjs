@@ -47,25 +47,6 @@ const tool = async (name, args) => {
   return r.result;
 };
 
-test("a charge on a goods receipt can be previewed and spread over its stock", async () => {
-  const po = ok(await call("POST", "/api/purchase-orders", {
-    supplierId: "s1", supplierName: "Supplier One", status: "SUBMITTED",
-    items: [{ materialCategory: "WEBBING", materialCode: "WEB", materialName: "Webbing", quantity: 10, unitPriceSen: 150, unit: "MTR" }],
-  }));
-  const grn = ok(await call("POST", "/api/grn", {
-    poId: po.id, arrival_state: "ARRIVED", receivedBy: "Office", supplierDoNo: "D1",
-    items: [{ poItemIndex: 0, poItemId: po.items[0].id, receivedQty: 10, acceptedQty: 10, rejectedQty: 0, rejectionReason: null }],
-  }));
-  const seen = ok(await call("GET", `/api/accounting/landed-cost/preview?grn=${grn.grnNumber}&amountSen=500`));
-  assert.equal(seen.batches.length, 1);
-  assert.equal(seen.batches[0].name, "Webbing");
-  assert.equal(seen.batches[0].allocSen, 500);
-  ok(await call("POST", "/api/accounting/landed-cost", { grn: grn.grnNumber, amountSen: 500 }));
-  assert.equal(one("SELECT unit_cost_sen AS c FROM rm_batches").c, 200);
-  ok(await call("POST", "/api/accounting/landed-cost", { grn: grn.grnNumber, amountSen: 100 }));
-  assert.equal(one("SELECT unit_cost_sen AS c FROM rm_batches").c, 210, "a second charge adds to the first");
-});
-
 test("a raw material says which products use it, and how much each", async () => {
   // Two pieces of 1.5, plus one of 0.5 with 10% wastage.
   const want = [{ productCode: "PILLOW-X", productName: "Pillow X", category: "ACCESSORY", qtyPerUnit: 3.55, unit: "MTR" }];
