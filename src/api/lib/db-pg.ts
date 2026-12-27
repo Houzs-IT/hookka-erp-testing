@@ -23,6 +23,7 @@
 // ---------------------------------------------------------------------------
 import postgres, { type Sql } from 'postgres'
 import renameMap from './column-rename-map.json' with { type: 'json' }
+import { oneTrip, type OneTripSql } from './pg-one-trip'
 
 // Postgres returns BIGINT (int8, OID 20) as a string by default — JS Number
 // can't safely hold the full int64 range so the driver bails to string.  But
@@ -87,7 +88,11 @@ export function isHyperdriveUrl(databaseUrl: string): boolean {
   return /hyperdrive\.local|\.workers\.alt[:/]/i.test(databaseUrl)
 }
 
-export function getSql(databaseUrl: string): Sql {
+export function getSql(databaseUrl: string): OneTripSql {
+  return oneTrip(connect(databaseUrl))
+}
+
+function connect(databaseUrl: string): Sql {
   return isHyperdriveUrl(databaseUrl)
     ? postgres(databaseUrl, {
         // max:1 — one socket per request, Hyperdrive handles origin-side

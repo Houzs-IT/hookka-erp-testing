@@ -430,21 +430,47 @@ app.get("/api/pg-ping", async (c) => {
     const t0 = Date.now();
     const rows = (await sql`SELECT NOW() AS now, (SELECT count(*)::int FROM pg_tables WHERE schemaname = 'public') AS table_count`) as unknown as { now: unknown; tableCount: number }[];
     const ms = Date.now() - t0;
-    // Test site only: how long one question takes when many follow each other, and where this ran.
-    const each: number[] = [];
+    // Test site only: how long the ways of asking take, whether every answer is the right one, and where this ran.
+    const report: Record<string, unknown> = {};
     let ranIn = "";
     if (isPreviewHostname(c.req.url) && c.req.query("n")) {
-      for (let i = 0; i < Math.min(40, Number(c.req.query("n")) || 0); i++) {
-        const a = Date.now();
-        await sql`SELECT ${i}::int AS i`;
-        each.push(Date.now() - a);
-      }
+      const { SupabaseAdapter } = await import("./lib/supabase-compat");
+      const { freshReads } = await import("./lib/db-reads");
+      const db = new SupabaseAdapter(sql) as unknown as D1Database;
+      const n = Math.min(40, Number(c.req.query("n")) || 0);
+      const run = async (name: string, work: (i: number) => Promise<unknown>) => {
+        const each: number[] = [];
+        for (let i = 0; i < n; i++) {
+          const a = Date.now();
+          await work(i);
+          each.push(Date.now() - a);
+        }
+        report[name] = each;
+      };
+      const one = (h: D1Database, i: number) => h.prepare("SELECT CAST(? AS INTEGER) AS i").bind(i).first<{ i: number }>();
+      await run("driverAlone", async (i) => await sql`SELECT ${i}::int AS i`);
+      await run("oneTrip", (i) => one(db, i));
+      await run("freshRead", (i) => one(freshReads(db), i));
+      const touch = (i: number) => db.prepare("UPDATE kv_config SET value = value WHERE key = ?").bind(`no-such-key-${i}`);
+      await run("batchOf5Writes", (i) => db.batch([touch(i), touch(i), touch(i), touch(i), touch(i)]));
+      await run("tenTogether", () => Promise.all(Array.from({ length: 10 }, (_, k) => one(db, k))));
+      let wrong = 0;
+      const ask = async (k: number) => {
+        const kind = (k * 7) % 5;
+        const want = kind === 1 ? "22012" : kind === 2 ? "22P02" : kind === 3 ? "UNDEFINED_VALUE" : k;
+        const text = kind === 1 ? "SELECT 10 / (CAST(? AS INTEGER) * 0) AS n" : "SELECT CAST(? AS INTEGER) AS n, repeat('x', 2000) AS filler";
+        const got = await db.prepare(text).bind(kind === 2 ? `${k}x` : kind === 3 ? undefined : k).first<{ n: number }>().then((r) => r?.n, (e) => (e as { code?: string }).code);
+        if (got !== want) wrong++;
+      };
+      for (let round = 0; round < 5; round++) await Promise.all(Array.from({ length: 200 }, (_, k) => ask(k + round)));
+      report.asked = 1000;
+      report.wrong = wrong;
       const trace = await fetch("https://www.cloudflare.com/cdn-cgi/trace").then((r) => r.text());
       ranIn = /colo=(\w+)/.exec(trace)?.[1] ?? "";
     }
     return c.json({
       ok: true,
-      each,
+      report,
       ranIn,
       elapsedMs: ms,
       via: c.env.HYPERDRIVE ? "hyperdrive" : "direct",
