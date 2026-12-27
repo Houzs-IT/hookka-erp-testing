@@ -646,11 +646,22 @@ const fresh = async () => {
   setCloudflare({ hyperdrives: [{ id: "b0fc9d10217c42bfa793b050d1abed65", name: "live" }], kv: [], buckets: [], fail: null });
 };
 
+// Through the login and password the Hyperdrive config was given, as the deployed Worker would.
 async function signsIn() {
-  const jar = new Map();
-  assert.equal((await call("POST", "/api/auth/login", { jar, body: { email: "reviewer@store-review.invalid", password: CI_PASSWORD } })).status, 200);
-  const worker = await call("POST", "/api/worker-auth/login", { body: { empNo: "REVIEW01", pin: CI_PIN } });
-  assert.equal(worker.status, 200, worker.text);
+  const given = new URL(cloudflare().hyperdrives.at(-1).url);
+  const url = new URL(asReviewRole());
+  url.password = given.password;
+  const before = reviewEnvVars.HYPERDRIVE;
+  reviewEnvVars.HYPERDRIVE = { connectionString: url.href };
+  try {
+    const jar = new Map();
+    const office = await call("POST", "/api/auth/login", { jar, body: { email: "reviewer@store-review.invalid", password: CI_PASSWORD } });
+    assert.equal(office.status, 200, office.text);
+    const worker = await call("POST", "/api/worker-auth/login", { body: { empNo: "REVIEW01", pin: CI_PIN } });
+    assert.equal(worker.status, 200, worker.text);
+  } finally {
+    reviewEnvVars.HYPERDRIVE = before;
+  }
 }
 
 test("--ci plans by default, and changes nothing without the words, the secrets or the token's rights", async () => {
