@@ -96,6 +96,7 @@ Owns the shop floor: a **dept-tabbed WIP board** (one production_order per confi
 | `app.patch("/:id")` / `app.post("/stock")` | `production-orders.ts:3772 / 1187` | PO edit (rack-assign) / make-to-stock create |
 | `app.post("/packing-rack-tokens")` | `production-orders.ts:1642` | Authed /p/ piece-token mint (batched) |
 | `GET /overdue-counts` | `production-orders.ts:393` | Server overdue set behind the grid chips |
+| `GET /progress` | `production-orders.ts:626` | Short list behind the Outstanding / Current Dept / Progress columns of Sales, Service Orders and Consignment |
 | `deriveTopLevelWipKey` / `breakBomIntoWips` | `src/api/lib/bom-wip-breakdown.ts:125 / 350` | THE wipKey formula / BOM → job-card WIPs |
 | `consumeRawMaterialsForJobCard` / `consumeRawMaterialsForPO` / `postJobCardLabor` | `src/api/lib/po-cost-cascade.ts:1518 / 1386 / 1568` | RM deducted per WIP at each job-card completion (2026-11-23) / whole-PO repair (import-completion only; PO completion calls `consumeRawMaterials` for all its orders at once) / labour GL posting |
 | `computeRequiredLines` | `src/api/lib/po-cost-cascade.ts:951` | THE required-qty calculation shared by RM deduction and the MRP |
