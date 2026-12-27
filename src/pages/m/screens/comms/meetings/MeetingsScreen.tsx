@@ -413,7 +413,7 @@ export default function MeetingsScreen() {
   const moreItems: MoreItem[] = [
     { key: "links", label: "Guest links", sub: "Links outside people use to book", icon: MORE_ICONS.links, fg: "var(--c-teal)", bg: C.tealBg, on: sec === "links" },
     ...(canManage ? [
-      { key: "email", label: "Email and WhatsApp", sub: "How meeting messages are sent", icon: MORE_ICONS.email, fg: "var(--c-gold)", bg: C.cream, tag: "Room managers", on: sec === "email" },
+      { key: "email", label: "Email", sub: "How meeting messages are sent", icon: MORE_ICONS.email, fg: "var(--c-gold)", bg: C.cream, tag: "Room managers", on: sec === "email" },
       { key: "log", label: "Change log", sub: "Room and guest-link changes", icon: MORE_ICONS.log, fg: "var(--c-plum)", bg: C.plumBg, tag: "Room managers", on: sec === "log" },
     ] : []),
   ];

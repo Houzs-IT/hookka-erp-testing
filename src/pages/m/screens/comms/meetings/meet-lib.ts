@@ -50,7 +50,7 @@ export const isCalView = (v: string | null): v is CalView => !!v && (CAL_VIEWS a
 export const SECTIONS = ["calendar", "mine", "rooms", "links", "email", "log"] as const;
 export type Section = (typeof SECTIONS)[number];
 export const isSection = (v: string | null): v is Section => !!v && (SECTIONS as readonly string[]).includes(v);
-/** Email and WhatsApp and the change log are room managers' pages (desktop tabs `show: canManage`). */
+/** Email and the change log are room managers' pages (desktop tabs `show: canManage`). */
 export const sectionAllowed = (s: Section, canManage: boolean) => (s === "email" || s === "log" ? canManage : true);
 
 /** The window a view reads from /api/meetings/calendar. Search reads the desktop List range. */

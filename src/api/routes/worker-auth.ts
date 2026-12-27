@@ -122,6 +122,38 @@ async function tooManyTries(c: Context<Env>, action: "login" | "reset", empNo: s
   return null;
 }
 
+// The last 4 phone digits are all that stands between a stranger and a PIN, so
+// wrong ones lock that step for the employee number for a day. The office lifts
+// it by setting the PIN. Signing in with a PIN is not affected.
+const PHONE_TRIES = 5;
+const PHONE_LOCK_MS = 24 * 60 * 60 * 1000;
+
+/** Counted before the digits are compared, so two tries at once are two. `tries` is 0 when only the KV limiter could count. */
+async function phoneProofTry(c: Context<Env>, empNo: string): Promise<{ denied: Response | null; tries: number }> {
+  const who = empNoKey(empNo);
+  const locked = () => c.json({ success: false, error: "Too many wrong tries. Ask your supervisor or HR to set a new PIN for you." }, 429);
+  if ((await recordLoginFailure(c.var.DB, `w1:phone|${clientIp(c)}`)) > 20) return { denied: locked(), tries: 0 };
+  const tries = await recordLoginFailure(c.var.DB, `w1:phone:${who}`, Date.now(), PHONE_LOCK_MS);
+  if (tries === 0) return { denied: await checkLoginRateLimit(c, `wphone:${who}`, PHONE_TRIES, PHONE_LOCK_MS / 1000), tries };
+  return { denied: tries > PHONE_TRIES ? locked() : null, tries };
+}
+
+/** The one answer for every refused phone proof, so it does not say whether the number exists. */
+async function refusePhoneProof(c: Context<Env>, worker: WorkerRow | null, tries: number): Promise<Response> {
+  if (worker && tries === PHONE_TRIES) {
+    await emitAudit(c, { resource: "workers", resourceId: worker.id, action: "pin-phone-locked" });
+    await tellDeciders(c, {
+      workerId: worker.id,
+      resource: "workers",
+      action: "update",
+      title: "Worker PIN setup locked",
+      message: `Somebody typed wrong phone digits ${PHONE_TRIES} times for ${worker.name} (${worker.empNo}). Setting a PIN with the phone number is locked for a day. If it was them, set a new PIN for them on the Employees page.`,
+      link: "/employees",
+    });
+  }
+  return c.json({ success: false, error: "Phone last-4 does not match" }, 401);
+}
+
 /** The worker an entered number means: the exact number, else the only one it can be. */
 async function findWorker(db: D1Database, empNo: string): Promise<WorkerRow | null> {
   const exact = await db
@@ -183,46 +215,39 @@ app.post("/login", async (c) => {
   if (rlDenied) return rlDenied;
 
   const worker = await findWorker(c.var.DB, empNo);
-  if (!worker) {
-    return c.json({ success: false, error: "Employee not found" }, 404);
-  }
+  // A number nobody has is answered like a wrong PIN (and, on the setup screen,
+  // like wrong phone digits), so sign-in does not say which numbers exist.
+  const existing = worker
+    ? await c.var.DB.prepare("SELECT * FROM worker_pins WHERE workerId = ?").bind(worker.id).first<PinRow>()
+    : null;
   // A leaver keeps the app up to and including their last working day
   // (owner 2026-11-21); from the next day sign-in is refused.
-  if (!canUseWorkerApp(worker, todayYmdMY())) {
-    return c.json({ success: false, error: "Employee account inactive" }, 403);
-  }
-
-  const existing = await c.var.DB.prepare(
-    "SELECT * FROM worker_pins WHERE workerId = ?",
-  )
-    .bind(worker.id)
-    .first<PinRow>();
+  const active = !!worker && canUseWorkerApp(worker, todayYmdMY());
 
   // First-time registration path.
   if (!existing) {
     if (!firstTimePin || !/^\d{6}$/.test(firstTimePin)) {
+      if (!active) return c.json({ success: false, error: "Wrong PIN" }, 401);
       // 200 so the client treats it as info, not a failure, and shows the setup screen.
       return c.json(
         { success: false, error: "PIN_NOT_SET", needsSetup: true },
         200,
       );
     }
-    // Same verifier as /reset-pin, and refused on the same terms: a worker with
-    // no phone on file cannot self-onboard and is sent to HR, who can issue a
-    // PIN directly (POST /api/workers/:id/set-pin, gated by workers:update).
-    // Throttled above on empNo, which this path shares with /login.
-    const storedLast4 = (worker.phone || "").replace(/\D/g, "").slice(-4);
+    // Same verifier and lock as /reset-pin: a worker with no phone on file
+    // cannot self-onboard and is sent to HR, who can issue a PIN directly
+    // (POST /api/workers/:id/set-pin, gated by workers:update).
     if (!phoneLast4 || !/^\d{4}$/.test(phoneLast4)) {
       return c.json(
         { success: false, error: "PIN_SETUP_NEEDS_PHONE", needsSetup: true },
         200,
       );
     }
-    if (!storedLast4 || storedLast4 !== phoneLast4) {
-      return c.json(
-        { success: false, error: "Phone last-4 does not match" },
-        401,
-      );
+    const proof = await phoneProofTry(c, empNo);
+    if (proof.denied) return proof.denied;
+    const storedLast4 = (worker?.phone || "").replace(/\D/g, "").slice(-4);
+    if (!worker || !active || !storedLast4 || storedLast4 !== phoneLast4) {
+      return refusePhoneProof(c, worker, proof.tries);
     }
     const hashed = await storedPin(firstTimePin);
     await c.var.DB.prepare(
@@ -231,6 +256,16 @@ app.post("/login", async (c) => {
       .bind(worker.id, hashed, new Date().toISOString())
       .run();
     await emitAudit(c, { resource: "workers", resourceId: worker.id, action: "pin-first-setup" });
+    await tellDeciders(c, {
+      workerId: worker.id,
+      resource: "workers",
+      action: "update",
+      title: "Worker PIN created",
+      message: `${worker.name} (${worker.empNo}) created their first worker app PIN using their phone number. If this was not them, set a new PIN for them on the Employees page.`,
+      link: "/employees",
+    });
+  } else if (!worker) {
+    return c.json({ success: false, error: "Wrong PIN" }, 401);
   } else {
     // An old 4-digit PIN (migration 0079) is replaced through the reset step,
     // which needs a phone number on file.
@@ -246,6 +281,10 @@ app.post("/login", async (c) => {
     }
     if (!pin || !(await pinMatches(pin, existing.pin))) {
       return c.json({ success: false, error: "Wrong PIN" }, 401);
+    }
+    // Said only to somebody who knows the PIN.
+    if (!canUseWorkerApp(worker, todayYmdMY())) {
+      return c.json({ success: false, error: "Employee account inactive" }, 403);
     }
     if (pinNeedsUpgrade(existing.pin)) {
       await c.var.DB.prepare(
@@ -276,8 +315,12 @@ app.post("/login", async (c) => {
 
 // ----- POST /api/worker-auth/reset-pin -----
 // Body: { empNo, phoneLast4, newPin }
-// Poor-man's reset: verify empNo + last 4 digits of stored phone, then
-// overwrite stored PIN and invalidate all active tokens for this worker.
+// Self-service for a forgotten PIN, and for an old PIN that must be replaced.
+// The proof is the empNo and the last 4 digits of the stored phone. Colleagues
+// who know a worker's digits could use it (accepted by the owner), so wrong
+// digits lock for a day, every other device is signed out and the office is
+// told. With no phone or the wrong one on file, a supervisor or HR sets the PIN
+// (POST /api/workers/:id/set-pin).
 app.post("/reset-pin", async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const { empNo, phoneLast4, newPin } = body as {
@@ -295,21 +338,19 @@ app.post("/reset-pin", async (c) => {
   const rlDenied = await tooManyTries(c, "reset", empNo);
   if (rlDenied) return rlDenied;
 
-  const worker = await findWorker(c.var.DB, empNo);
-  if (!worker) {
-    return c.json({ success: false, error: "Employee not found" }, 404);
-  }
-  if (!canUseWorkerApp(worker, todayYmdMY())) {
-    return c.json({ success: false, error: "Employee account inactive" }, 403);
-  }
+  const proof = await phoneProofTry(c, empNo);
+  if (proof.denied) return proof.denied;
 
+  const worker = await findWorker(c.var.DB, empNo);
   // Strip non-digits from stored phone, compare last 4.
-  const storedLast4 = (worker.phone || "").replace(/\D/g, "").slice(-4);
-  if (!storedLast4 || storedLast4 !== phoneLast4) {
-    return c.json(
-      { success: false, error: "Phone last-4 does not match" },
-      401,
-    );
+  const storedLast4 = (worker?.phone || "").replace(/\D/g, "").slice(-4);
+  if (
+    !worker ||
+    !canUseWorkerApp(worker, todayYmdMY()) ||
+    !storedLast4 ||
+    storedLast4 !== phoneLast4
+  ) {
+    return refusePhoneProof(c, worker, proof.tries);
   }
 
   const hashedNew = await storedPin(newPin);

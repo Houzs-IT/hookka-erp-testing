@@ -303,6 +303,9 @@ export default function LoginPage() {
   async function landingPage(): Promise<string> {
     const explicit = getRedirectTarget();
     if (explicit) return explicit;
+    // The store app is the phone screens on every device; an iPad would
+    // otherwise be sent to the desktop site with no way back.
+    if (isNativeApp()) return "/m";
     try {
       const res = await fetch("/api/auth/me/permissions", {
         credentials: "include",

@@ -202,7 +202,7 @@ test("room managers only: Email and WhatsApp, Change log, add / edit room (boots
   assert.match(src["MeetingsSections.tsx"], /\{canManage \? \(\n\s+<button type="button" onClick=\{onAdd\}/);
   assert.match(src["MeetingsScreen.tsx"], /if \(!canManage \|\| \(roomParam !== "new" && !r\)\)/);
   assert.match(routes, /X-Can-Manage-Rooms/);
-  assert.match(src["MeetingsSections.tsx"], /Coming soon/);
+  assert.doesNotMatch(src["MeetingsSections.tsx"] + src["MeetingEditor.tsx"], /Coming soon/);
 });
 
 test("every endpoint the screens call exists in routes/meetings.ts; reads mark notices read and refresh the badge", () => {

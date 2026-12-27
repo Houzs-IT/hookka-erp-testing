@@ -146,12 +146,12 @@ export async function clearLoginRateLimitsStartingWith(
 export async function clearWorkerSignInBlock(c: Context<Env>, empNo: string): Promise<void> {
   const key = empNoKey(empNo);
   // Only counted there when the table below could not be written.
-  behindReply(c, Promise.all([clearLoginRateLimit(c, `wlogin:${key}`), clearLoginRateLimit(c, `wreset:${key}`)]));
+  behindReply(c, Promise.all(["wlogin", "wreset", "wphone"].map((k) => clearLoginRateLimit(c, `${k}:${key}`))));
   try {
     await c.var.DB.prepare(
-      "DELETE FROM login_failures WHERE account_key IN (?, ?) OR account_key LIKE ? OR account_key LIKE ?",
+      "DELETE FROM login_failures WHERE account_key IN (?, ?, ?) OR account_key LIKE ? OR account_key LIKE ?",
     )
-      .bind(`w1:login:${key}`, `w1:reset:${key}`, `w1:login:${key}|%`, `w1:reset:${key}|%`)
+      .bind(`w1:login:${key}`, `w1:reset:${key}`, `w1:phone:${key}`, `w1:login:${key}|%`, `w1:reset:${key}|%`)
       .run();
   } catch {
     /* no count table yet, or a blip: the window ends on its own */

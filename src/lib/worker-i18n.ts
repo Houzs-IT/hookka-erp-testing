@@ -160,6 +160,9 @@ const dict: Dict = {
   'login.tooMany': {
     en: 'Too many tries. Wait 15 minutes, or ask your supervisor to set a new PIN for you.',
   },
+  'login.phoneLocked': {
+    en: 'Too many wrong tries. Ask your supervisor or HR to set a new PIN for you.',
+  },
   'login.pinMismatch': {
     en: 'PINs do not match',
   },
@@ -930,6 +933,8 @@ const dict: Dict = {
   'me.changePin': {
     en: 'Change PIN',
   },
+  'me.phonePin': { en: 'Your current PIN' },
+  'me.phonePinNeeded': { en: 'Enter your current PIN to change your phone number.' },
   'me.phone': { en: 'Phone' },
   'me.dept': {
     en: 'Department',
@@ -1164,7 +1169,7 @@ const dict: Dict = {
     en: 'You have no PIN yet. Set your PIN first.',
   },
   'err.wrongPin': {
-    en: 'Wrong PIN. Try again.',
+    en: 'Wrong employee number or PIN. Try again.',
   },
   'err.tellIt': {
     en: 'Please tell IT',
@@ -1290,7 +1295,7 @@ export function translateFor(lang: WorkerLang, id: string): string {
 const SERVER_WORDS: Record<string, string> = {
   unauthorized: 'err.signIn', unauthenticated: 'err.signIn', 'not authenticated': 'err.signIn', forbidden: 'err.forbidden',
   'not found': 'err.notFound', 'worker not found': 'err.workerNotFound', punch_in_first: 'err.punchInFirst', unknown_dept: 'err.unknownDept',
-  pin_setup_needs_phone: 'err.pinNeedsPhone', pin_reset_required: 'err.pinReset', pin_reset_needs_office: 'err.pinOffice', pin_not_set: 'err.pinNotSet', 'wrong pin': 'err.wrongPin',
+  'enter your current pin to change your phone number': 'me.phonePinNeeded', pin_setup_needs_phone: 'err.pinNeedsPhone', pin_reset_required: 'err.pinReset', pin_reset_needs_office: 'err.pinOffice', pin_not_set: 'err.pinNotSet', 'wrong pin': 'err.wrongPin',
 };
 
 /**

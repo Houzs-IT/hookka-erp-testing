@@ -88,9 +88,10 @@ test("a first PIN and a reset PIN are stored the stronger way and recorded", nee
   assert.match(storedPin(w.db), /^pbkdf2-sha256\$/);
   assert.deepEqual(w.db.all("SELECT action FROM audit_events").map((r) => r.action), ["pin-first-setup", "pin-self-reset"]);
   const notice = w.db.all("SELECT user_id, message FROM notifications");
-  assert.equal(notice.length, 1);
-  assert.equal(notice[0].user_id, "boss");
-  assert.match(notice[0].message, /ZZ One \(EMP-001\) set a new worker app PIN/);
+  assert.equal(notice.length, 2);
+  assert.equal(notice[1].user_id, "boss");
+  assert.match(notice[0].message, /ZZ One \(EMP-001\) created their first worker app PIN/);
+  assert.match(notice[1].message, /ZZ One \(EMP-001\) set a new worker app PIN/);
 });
 
 test("a flagged PIN goes to the reset step, or to the office when there is no phone", needsSqlite, async () => {
@@ -103,9 +104,11 @@ test("a flagged PIN goes to the reset step, or to the office when there is no ph
 });
 
 test("a leaver cannot set a new PIN", needsSqlite, async () => {
-  const w = await world({ workers: [worker({ status: "RESIGNED", resignedAt: "2026-01-01" })] });
+  const w = await world({ workers: [worker({ status: "RESIGNED", resignedAt: "2026-01-01" })], mustReset: 1 });
+  const before = storedPin(w.db);
   const r = await w.post("/reset-pin", { empNo: "EMP-001", phoneLast4: "6789", newPin: "333444" });
-  assert.equal(r.status, 403);
+  assert.equal(r.status, 401);
+  assert.equal(storedPin(w.db), before);
 });
 
 test("tries are counted per person and connection, per person, and per connection", needsSqlite, async () => {

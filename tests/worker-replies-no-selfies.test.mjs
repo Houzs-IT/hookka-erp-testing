@@ -48,8 +48,8 @@ const noPhotoRead = (read) => {
 const CALLS = [
   ["today", "/today"],
   ["history", `/history?from=${daysAgo(7)}&to=${TODAY}`],
-  ["clock in", "/clock", { action: "CLOCK_IN", lat: 1.5, lng: 2.5 }],
-  ["clock out", "/clock", { action: "CLOCK_OUT", lat: 1.5, lng: 2.5 }],
+  ["clock in", "/clock", { action: "CLOCK_IN", lat: 1.5, lng: 2.5, photo: PHOTO }],
+  ["clock out", "/clock", { action: "CLOCK_OUT", lat: 1.5, lng: 2.5, photo: PHOTO }],
   ["office clock in", "/office", { action: "CLOCK_IN", employeeId: "w1", date: TODAY }],
   ["office clock out", "/office", { action: "CLOCK_OUT", employeeId: "w1", date: TODAY, time: "18:00" }],
 ];
@@ -66,7 +66,7 @@ for (const [name, path, body] of CALLS) {
 
 test("the punch reply keeps every other field of the row", needsSqlite, async () => {
   const { call } = setup();
-  const data = JSON.parse((await call("/clock", { action: "CLOCK_IN", lat: 1.5, lng: 2.5 })).text).data;
+  const data = JSON.parse((await call("/clock", { action: "CLOCK_IN", lat: 1.5, lng: 2.5, photo: PHOTO })).text).data;
   const { clockInPhoto, clockOutPhoto, ...want } = row("att-today", TODAY, null);
   for (const [k, v] of Object.entries(want)) assert.equal(data[k], v, k);
   assert.ok(clockInPhoto && clockOutPhoto && data.hasclockinphoto);
