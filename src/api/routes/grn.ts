@@ -30,6 +30,7 @@ import { makeLedgerEntry } from "../../lib/costing";
 import { emitAudit } from "../lib/audit";
 import { ensurePurchaseReturnTables } from "../lib/purchase-return-create";
 import { learnSupplierBindings } from "../lib/supplier-binding-learn";
+import { getOrgId } from "../lib/tenant";
 import { availableQty as computeAvailableQty, clampDecrement } from "../../lib/convert-chain";
 import {
   checkGrnLineQtyEdit,
@@ -1626,6 +1627,8 @@ app.post("/", idempotent(), async (c) => {
 
     let grnPoId: string | null = null;
     let grnPoNumber: string | null = null;
+    /** Our code on the order line of each receipt line, for the supplier list. */
+    let orderedCodes: string[] = [];
     let grnSupplierId: string | null = null;
     let grnSupplierName: string | null = null;
     let grnItems: Array<{
@@ -1785,6 +1788,11 @@ app.post("/", idempotent(), async (c) => {
         return c.json({ success: false, error: overReceipt }, 400);
       }
 
+      // Rows come back from Postgres as `materialCode`, whatever their type says.
+      orderedCodes = (items as Parameters<typeof resolvePoItem>[0][]).map((item) => {
+        const hit = resolvePoItem(item) as (PurchaseOrderItemRow & { materialCode?: string | null }) | undefined;
+        return hit?.materialCode ?? hit?.material_code ?? "";
+      });
       grnPoId = po.id;
       grnPoNumber = po.poNo;
       grnSupplierId = po.supplierId;
@@ -2025,19 +2033,25 @@ app.post("/", idempotent(), async (c) => {
         .map((i) => String((i as { materialCode?: string }).materialCode ?? "").trim().toUpperCase())
         .filter(Boolean),
     );
-    await learnSupplierBindings(
+    // No price: a receipt says what came, not what it costs.
+    const sent = items as Array<{ materialCode?: string | null; supplierSku?: string | null; supplierDescription?: string | null }>;
+    const { learned } = await learnSupplierBindings(
       c.var.DB,
       grnSupplierId,
-      grnItems.map((i) => ({
-        materialCode: i.materialCode,
-        materialName: i.materialName,
-        supplierSku: (i as { supplierSku?: string | null }).supplierSku ?? null,
-        supplierDescription: i.materialName,
-        unitPriceSen: i.unitPrice,
-        learnable: !unverifiedCodes.has((i.materialCode ?? "").trim().toUpperCase()),
-      })),
-      genGrnId,
-    ).catch(() => undefined);
+      grnItems.map((line, i) => {
+        const itemCode = orderedCodes[i] || line.materialCode || "";
+        const code = itemCode.trim().toUpperCase();
+        const sentCode = String(sent[i]?.materialCode ?? "").trim().toUpperCase();
+        return {
+          materialCode: itemCode,
+          supplierSku: sent[i]?.supplierSku ?? null,
+          supplierDescription: sent[i]?.supplierDescription || line.materialName,
+          // The order line decides the item received; a wording read for another item says nothing about it.
+          learnable: !unverifiedCodes.has(code) && (!sentCode || sentCode === code),
+        };
+      }),
+      { orgId: getOrgId(c), document: grnNumber },
+    );
 
     // The receipt is committed from here on. A failed read-back must not turn
     // into a 500, because a 500 invites a retry and a retry is a second GRN.
@@ -2050,7 +2064,7 @@ app.post("/", idempotent(), async (c) => {
       resource: "grn",
       resourceId: grnId,
       action: "create",
-      after: created,
+      after: learned.length ? { ...created, supplierCodesLearned: learned } : created,
     });
     return c.json({ success: true, data: created, costing: postSummary }, 201);
   } catch (err) {

@@ -21987,11 +21987,14 @@ app.get("/stock-take/purchase-prices", async (c) => {
   const priceList: Record<string, { unitSen: number; supplier: string }> = {};
   try {
     const rows = (await c.var.DB.prepare(
-      `SELECT b.materialCode AS materialCode, b.unitPrice AS unitPrice, b.isMainSupplier AS isMainSupplier, s.name AS supplierName
+      `SELECT b.*, s.name AS supplierName
          FROM supplier_material_bindings b LEFT JOIN suppliers s ON s.id = b.supplierId
         WHERE b.orgId = ?`,
-    ).bind(orgId).all<{ materialCode: string | null; unitPrice: number | string | null; isMainSupplier: number | boolean | null; supplierName: string | null }>()).results ?? [];
+    ).bind(orgId).all<{ materialCode: string | null; unitPrice: number | string | null; isMainSupplier: number | boolean | null; supplierName: string | null; priceSource?: string | null; price_source?: string | null }>()).results ?? [];
     for (const r of rows) {
+      // A price the system took from an invoice is no price list: `prices` above
+      // already has that invoice, and only up to the count's own date.
+      if (r.priceSource ?? r.price_source) continue;
       const key = itemCodeKey(r.materialCode);
       // The price list keeps sen — the purchase-order screen takes it as its
       // unitPriceSen — so no ×100 (BUG-2026-10-09-273: hints read 100× high).

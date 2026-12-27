@@ -11,6 +11,7 @@ import {
 import { type SuppliersFromHistoryBody, type BindingsFromHistoryBody, type BackfillBody, type BackfillBindingsBody, type BackfillBindingsMultiBody, type BackfillPhantomGrnsBody, type BackfillExpectedUnit, type LinenoFixRow } from "./_shared";
 import { todayYmdMY } from "../../../lib/utils";
 import { demoteOtherMainsStatement } from "../../lib/supplier-main-binding";
+import { ensureSupplierPriceColumns } from "../../lib/supplier-invoice-price";
 
 const app = new Hono<Env>();
 
@@ -231,6 +232,7 @@ app.post("/supplier-bindings-from-history", async (c) => {
   }
 
   const db = c.var.DB;
+  await ensureSupplierPriceColumns(db);
   let inserted = 0;
   let updated = 0;
   let skipped = 0;
@@ -316,7 +318,7 @@ app.post("/supplier-bindings-from-history", async (c) => {
           .prepare(
             `UPDATE supplier_material_bindings
                 SET supplierSku = ?, unitPrice = ?, isMainSupplier = ?,
-                    materialName = ?
+                    materialName = ?, price_source = NULL, made_from = NULL
               WHERE id = ?`,
           )
           .bind(supplierSKU, unitPrice, isMain, materialName, existing.id);

@@ -40,6 +40,8 @@ const SHARED = [
   // non-production hours: what Remove gives back
   "nonprod-give-back",
   "rack-stock-in-record", "purchase-invoices-slim", "list-read-checks", "voucher-lists", "lists-ask-few-2",
+  // a price nobody set, taken from the purchase invoice
+  "supplier-invoice-price", "supplier-binding-learn",
 ];
 
 const node = (args) => spawnSync(process.execPath, ["--import", "./tests/_tsx-own-cache.mjs", ...args], { stdio: "inherit" }).status;

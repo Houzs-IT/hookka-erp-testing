@@ -205,6 +205,19 @@ export type MrpExtraOrder = {
  *  no materials on its BOM. */
 export type MrpOrderState = Map<string, "COUNTED" | "DEDUCTED" | "NO_BOM">;
 
+/**
+ * The plan proposes the first supplier: Main, then by name. A row the system made
+ * from an invoice or a receipt comes after the ones a person made, so remembering
+ * a supplier never changes which one is proposed.
+ */
+export function compareBoundSuppliers(x: MrpBoundSupplier, y: MrpBoundSupplier, madeBySystem: ReadonlySet<MrpBoundSupplier>): number {
+  return (
+    Number(y.isMain) - Number(x.isMain) ||
+    Number(madeBySystem.has(x)) - Number(madeBySystem.has(y)) ||
+    x.name.localeCompare(y.name)
+  );
+}
+
 export async function buildMrpPlan(
   db: D1Database, extras: MrpExtraOrder[] = [], orderState: MrpOrderState = new Map(),
 ): Promise<MrpPlan> {
@@ -243,7 +256,8 @@ export async function buildMrpPlan(
       )
       .all<Record<string, unknown>>(),
     db
-      .prepare("SELECT supplierId, materialCode, isMainSupplier, unitPrice, leadTimeDays, moq FROM supplier_material_bindings")
+      // Every column: made_from may not exist yet on a database nothing was saved on.
+      .prepare("SELECT * FROM supplier_material_bindings")
       .all<Record<string, unknown>>(),
     db.prepare("SELECT * FROM suppliers").all<Record<string, unknown>>(),
   ]);
@@ -417,13 +431,14 @@ export async function buildMrpPlan(
     if (id) supplierById.set(id, { id, name: str(r, "name"), code: str(r, "code") });
   }
   const boundByCode = new Map<string, MrpBoundSupplier[]>();
+  const madeBySystem = new Set<MrpBoundSupplier>();
   for (const b of bindRes.results ?? []) {
     const code = str(b, "materialCode", "material_code");
     const sup = supplierById.get(str(b, "supplierId", "supplier_id"));
     if (!code || !sup) continue;
     const arr = boundByCode.get(code) ?? [];
     if (arr.some((x) => x.supplierId === sup.id)) continue;
-    arr.push({
+    const bound: MrpBoundSupplier = {
       supplierId: sup.id,
       name: sup.name,
       code: sup.code,
@@ -431,10 +446,12 @@ export async function buildMrpPlan(
       leadTimeDays: Math.max(0, Math.round(num(b, "leadTimeDays", "lead_time_days"))),
       moq: Math.max(0, num(b, "moq")),
       isMain: num(b, "isMainSupplier", "is_main_supplier") === 1,
-    });
+    };
+    arr.push(bound);
+    if (str(b, "madeFrom", "made_from")) madeBySystem.add(bound);
     boundByCode.set(code, arr);
   }
-  for (const arr of boundByCode.values()) arr.sort((x, y) => Number(y.isMain) - Number(x.isMain) || x.name.localeCompare(y.name));
+  for (const arr of boundByCode.values()) arr.sort((x, y) => compareBoundSuppliers(x, y, madeBySystem));
 
   // Index RM rows by id once.
   const rmById = new Map<string, Record<string, unknown>>();

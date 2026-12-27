@@ -16653,6 +16653,25 @@
   },
   {
    "method": "POST",
+   "path": "/api/supplier-materials/price-gaps/fill",
+   "module": "supplier-materials",
+   "file": "src/api/routes/supplier-materials.ts",
+   "permissions": [
+    "supplier-materials:update",
+    "supplier-materials:create"
+   ],
+   "bodyKeys": [
+    "ids"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "route (after only)",
+   "tier": "normal",
+   "reason": ""
+  },
+  {
+   "method": "POST",
    "path": "/api/supplier-payments",
    "module": "supplier-payments",
    "file": "src/api/routes/supplier-payments.ts",
