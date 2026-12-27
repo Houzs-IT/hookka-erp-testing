@@ -22,10 +22,15 @@
 //     trios from past POs.
 // Only SKUs previously produced show up — this is intentional so we don't
 // have to maintain a separate "stockable items" catalog.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { humanizeError } from "@/lib/humanize-error";
+import { useDebounced } from "../../m/lib/use-debounced";
 import type { HistoricalFg, HistoricalWip } from "../types";
+
+type Choices = { categories: string[]; wipTypes: string[]; sizes: string[]; fabrics: string[] };
+const NO_CHOICES: Choices = { categories: [], wipTypes: [], sizes: [], fabrics: [] };
+type ItemsResp = { success?: boolean; error?: string; data?: unknown[]; total?: number; choices?: Choices };
 
 export function CreateStockPODialog({
   open,
@@ -39,6 +44,9 @@ export function CreateStockPODialog({
   const [type, setType] = useState<"WIP" | "FG">("WIP");
   const [wips, setWips] = useState<HistoricalWip[]>([]);
   const [fgs, setFgs] = useState<HistoricalFg[]>([]);
+  const [total, setTotal] = useState(0);
+  const [filterOptions, setFilterOptions] = useState<Choices>(NO_CHOICES);
+  const [listError, setListError] = useState("");
   const [loadingList, setLoadingList] = useState(false);
   const [search, setSearch] = useState("");
   // Dropdown filters layered on top of the search box. Category ("BEDFRAME"
@@ -63,10 +71,7 @@ export function CreateStockPODialog({
   const [submitting, setSubmitting] = useState(false);
   const [err, setErr] = useState<string>("");
 
-  // Load whichever list is active (WIP or FG) whenever the dialog opens
-  // or the Type toggle changes. Keeps the picker data fresh — if the user
-  // just created a new PO, its wipLabels should show up on the next open.
-  /* eslint-disable react-hooks/set-state-in-effect -- reset filters + fetch the picker list when the dialog opens or type toggles */
+  /* eslint-disable react-hooks/set-state-in-effect -- reset filters when the dialog opens or type toggles, then fetch what matches */
   useEffect(() => {
     if (!open) return;
     setSelectedKey("");
@@ -76,112 +81,72 @@ export function CreateStockPODialog({
     setFilterSize("");
     setFilterFabric("");
     setErr("");
+    setWips([]);
+    setFgs([]);
+    setTotal(0);
+  }, [open, type]);
+
+  // The server picks the newest 80 that match, so every opening shows items made a
+  // moment ago and nothing has to download the whole history. The drop-downs' choices
+  // come with the first answer after opening.
+  const asked = useDebounced(search.trim(), 300);
+  const choicesFor = useRef("");
+  useEffect(() => {
+    if (!open) {
+      choicesFor.current = "";
+      return;
+    }
+    const stop = new AbortController();
+    const params = new URLSearchParams();
+    if (asked) params.set("q", asked);
+    if (filterCategory) params.set("category", filterCategory);
+    if (type === "WIP" && filterWipType) params.set("wipType", filterWipType);
+    if (filterSize) params.set("size", filterSize);
+    if (filterFabric) params.set("fabric", filterFabric);
+    if (!choicesFor.current) params.set("choices", "1");
     setLoadingList(true);
-    const url = type === "WIP"
-      ? "/api/production-orders/historical-wips"
-      : "/api/production-orders/historical-fgs";
-    fetch(url)
-      .then((r) => r.json() as Promise<{ success?: boolean; data?: unknown[] }>)
-      .then((d) => {
-        if (!d?.success) {
-          setWips([]); setFgs([]); setLoadingList(false); return;
+    setListError("");
+    fetch(`/api/production-orders/${type === "WIP" ? "historical-wips" : "historical-fgs"}?${params}`, { signal: stop.signal })
+      .then(async (r) => {
+        const d = (await r.json()) as ItemsResp;
+        if (stop.signal.aborted) return;
+        if (!r.ok || !d?.success) throw Object.assign(new Error(d?.error), { status: r.status });
+        if (type === "WIP") setWips((d.data ?? []) as HistoricalWip[]);
+        else setFgs((d.data ?? []) as HistoricalFg[]);
+        setTotal(d.total ?? 0);
+        if (d.choices) {
+          setFilterOptions(d.choices);
+          choicesFor.current = "all";
         }
-        if (type === "WIP") { setWips((d.data || []) as HistoricalWip[]); setFgs([]); }
-        else { setFgs((d.data || []) as HistoricalFg[]); setWips([]); }
         setLoadingList(false);
       })
-      .catch(() => setLoadingList(false));
-  }, [open, type]);
+      .catch((e) => {
+        if (stop.signal.aborted) return;
+        setListError(humanizeError(e, "Couldn't load the items. Please try again."));
+        setLoadingList(false);
+      });
+    return () => stop.abort();
+  }, [open, type, asked, filterCategory, filterWipType, filterSize, filterFabric]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
-  // Unique value lists used to populate the dropdown filters. Computed off
-  // whichever pane (WIP / FG) is active so the options always match what's
-  // pickable — e.g. the wipType dropdown is empty on the FG pane since FGs
-  // don't carry one.
-  const filterOptions = useMemo(() => {
-    const cats = new Set<string>();
-    const types = new Set<string>();
-    const sizes = new Set<string>();
-    const fabrics = new Set<string>();
-    const source = type === "WIP" ? wips : fgs;
-    for (const row of source) {
-      const r = row as HistoricalWip & { itemCategory?: string };
-      if (r.itemCategory) cats.add(r.itemCategory);
-      if ("wipType" in r && r.wipType) types.add(r.wipType);
-      if (r.sizeCode) sizes.add(r.sizeCode);
-      if (r.fabricCode) fabrics.add(r.fabricCode);
-    }
-    return {
-      categories: [...cats].sort(),
-      wipTypes: [...types].sort(),
-      sizes: [...sizes].sort(),
-      fabrics: [...fabrics].sort(),
-    };
-  }, [type, wips, fgs]);
-
-  // Filtered list for the picker. Dropdown filters narrow the pool first,
-  // then the free-text search runs against the label / product / size /
-  // fabric strings so the operator can still type "Divan" or "QN" to hit
-  // their target quickly.
-  const filteredOptions = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const matchFilters = (
-      cat: string | undefined,
-      wt: string | undefined,
-      sz: string,
-      fab: string,
-    ) =>
-      (!filterCategory || cat === filterCategory) &&
-      (!filterWipType || wt === filterWipType) &&
-      (!filterSize || sz === filterSize) &&
-      (!filterFabric || fab === filterFabric);
-
-    if (type === "WIP") {
-      const rows = wips
-        .filter((w) =>
-          matchFilters(w.itemCategory, w.wipType, w.sizeCode, w.fabricCode),
-        )
-        .map((w) => ({
-          key: `${w.sourcePoId}::${w.sourceJcId}`,
-          label: w.wipLabel,
-          sub: `${w.productName} · ${w.sizeLabel} · ${w.fabricCode || "—"}`,
-          ref: w.sourcePoNo,
-        }));
-      return q
-        ? rows.filter((r) =>
-            (r.label + " " + r.sub).toLowerCase().includes(q))
-        : rows;
-    } else {
-      const rows = fgs
-        .filter((f) =>
-          matchFilters(
-            (f as HistoricalFg & { itemCategory?: string }).itemCategory,
-            undefined,
-            f.sizeCode,
-            f.fabricCode,
-          ),
-        )
-        .map((f) => ({
-          key: f.sourcePoId,
-          label: `${f.productCode} — ${f.productName}`,
-          sub: `${f.sizeLabel} · ${f.fabricCode || "—"}`,
-          ref: f.sourcePoNo,
-        }));
-      return q
-        ? rows.filter((r) =>
-            (r.label + " " + r.sub).toLowerCase().includes(q))
-        : rows;
-    }
-  }, [
-    type,
-    wips,
-    fgs,
-    search,
-    filterCategory,
-    filterWipType,
-    filterSize,
-    filterFabric,
-  ]);
+  const options = useMemo(
+    () =>
+      type === "WIP"
+        ? wips.map((w) => ({
+            key: `${w.sourcePoId}::${w.sourceJcId}`,
+            label: w.wipLabel,
+            sub: `${w.productName} · ${w.sizeLabel} · ${w.fabricCode || "—"}`,
+            ref: w.sourcePoNo,
+          }))
+        : fgs.map((f) => ({
+            key: f.sourcePoId,
+            label: `${f.productCode} — ${f.productName}`,
+            sub: `${f.sizeLabel} · ${f.fabricCode || "—"}`,
+            ref: f.sourcePoNo,
+          })),
+    [type, wips, fgs],
+  );
+  const narrowed = !!(asked || filterCategory || filterWipType || filterSize || filterFabric);
 
   async function handleSubmit() {
     if (!selectedKey) { setErr("Pick an item first."); return; }
@@ -285,8 +250,7 @@ export function CreateStockPODialog({
               className="w-full mt-1 px-3 py-2 text-sm border border-[#E2DDD8] rounded-md bg-[#FAF9F7] focus:outline-none focus:ring-2 focus:ring-[#6B5C32]/40"
             />
             {/* Dropdown filters — layered on top of the search box. Options
-              * come from the current list's own values so the dropdowns only
-              * ever show selectable choices. WIP Type hides on the FG pane
+              * come from everything ever made. WIP Type hides on the FG pane
               * because FGs don't carry one. */}
             <div className="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-2">
               <select
@@ -333,16 +297,20 @@ export function CreateStockPODialog({
               </select>
             </div>
             <div className="mt-2 max-h-[260px] overflow-y-auto border border-[#E2DDD8] rounded-md divide-y divide-[#E2DDD8]">
-              {loadingList ? (
+              {listError ? (
+                <div className="px-4 py-6 text-center text-sm text-[#9A3A2D]">{listError}</div>
+              ) : loadingList && options.length === 0 ? (
                 <div className="px-4 py-6 text-center text-sm text-gray-400">Loading…</div>
-              ) : filteredOptions.length === 0 ? (
+              ) : options.length === 0 ? (
                 <div className="px-4 py-6 text-center text-sm text-gray-400">
-                  {type === "WIP"
+                  {narrowed
+                    ? "Nothing matches this search."
+                    : type === "WIP"
                     ? "No WIPs produced yet — create a normal PO first, or switch to FG."
                     : "No finished goods produced yet — create a normal PO first."}
                 </div>
               ) : (
-                filteredOptions.slice(0, 80).map((opt) => (
+                options.map((opt) => (
                   <button
                     key={opt.key}
                     type="button"
@@ -362,8 +330,8 @@ export function CreateStockPODialog({
                 ))
               )}
             </div>
-            {filteredOptions.length > 80 && (
-              <p className="text-xs text-gray-400 mt-1">Showing first 80 of {filteredOptions.length}</p>
+            {total > options.length && !listError && (
+              <p className="text-xs text-gray-400 mt-1">Showing first {options.length} of {total}. Search to find the others.</p>
             )}
           </div>
 

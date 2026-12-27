@@ -171,7 +171,7 @@ import {
 import { fanOutTarget, singleCardTarget } from "../lib/outsource-targets";
 import type { IssueHandover } from "../lib/outsource-issue";
 import { PRODUCTION_ORDERS_READ } from "../lib/read-gates";
-import { loadHistoricalFgs, loadHistoricalWips } from "../lib/stock-item-history";
+import { loadHistoricalFgs, loadHistoricalWips, loadStockItemChoices } from "../lib/stock-item-history";
 
 // ---------------------------------------------------------------------------
 // overdue-counts snapshot key — ONE definition, used by the route AND the warm
@@ -1420,47 +1420,28 @@ app.get("/", async (c) => {
 });
 
 // ---------------------------------------------------------------------------
-// GET /api/production-orders/historical-wips
-// Distinct WIPs that have appeared in any JobCard to date.
+// GET /api/production-orders/historical-wips and /historical-fgs
+// The picker of "New stock production order": every distinct item ever made, newest
+// first, the first 80 that match ?q= &category= &wipType= &size= &fabric=.
+// ?choices=1 adds what its drop-downs offer.
 // ---------------------------------------------------------------------------
+const STOCK_ITEMS_SHOWN = 80;
+async function stockItemList(c: Context<Env>, load: typeof loadHistoricalWips | typeof loadHistoricalFgs) {
+  const orgId = getOrgId(c);
+  const { q, category, wipType, size, fabric } = c.req.query();
+  const { rows, total } = await load(c.var.DB, orgId, { q, category, wipType, size, fabric, limit: STOCK_ITEMS_SHOWN });
+  const choices = c.req.query("choices") === "1" ? await loadStockItemChoices(c.var.DB, orgId) : undefined;
+  return c.json({ success: true, data: rows, total, truncated: total > rows.length, choices });
+}
 app.get("/historical-wips", async (c) => {
   const refused = await requireAnyRead(c, PRODUCTION_ORDERS_READ, ["operations"]);
   if (refused) return refused;
-  const orgId = getOrgId(c);
-  // PR 7 follow-up 2026-05-21 — cache-aside snapshot, like the other
-  // aggregation endpoints. cache_key='' (no query params).
-  const { withSnapshot } = await import("../lib/snapshot");
-  const result = await withSnapshot(
-    c.var.DB,
-    {
-      tableName: "historical_wips_snapshot",
-      sourceTables: ["production_orders", "job_cards"],
-    },
-    orgId,
-    async () => ({ success: true, data: await loadHistoricalWips(c.var.DB, orgId) }),
-  );
-  return c.json(result);
+  return stockItemList(c, loadHistoricalWips);
 });
-
-// ---------------------------------------------------------------------------
-// GET /api/production-orders/historical-fgs
-// ---------------------------------------------------------------------------
 app.get("/historical-fgs", async (c) => {
   const refused = await requireAnyRead(c, PRODUCTION_ORDERS_READ, ["operations"]);
   if (refused) return refused;
-  const orgId = getOrgId(c);
-  // Cache-aside snapshot (see historical-wips above).
-  const { withSnapshot } = await import("../lib/snapshot");
-  const result = await withSnapshot(
-    c.var.DB,
-    {
-      tableName: "historical_fgs_snapshot",
-      sourceTables: ["production_orders", "job_cards"],
-    },
-    orgId,
-    async () => ({ success: true, data: await loadHistoricalFgs(c.var.DB, orgId) }),
-  );
-  return c.json(result);
+  return stockItemList(c, loadHistoricalFgs);
 });
 
 // ---------------------------------------------------------------------------
