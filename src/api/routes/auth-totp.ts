@@ -46,10 +46,12 @@ import {
   clearLoginRateLimit,
 } from "../lib/rate-limit";
 import { emitAudit } from "../lib/audit";
-import { stampSessionDevice } from "../lib/user-sessions";
+import { sessionInsert, stampSessionDevice } from "../lib/user-sessions";
 import {
   sessionCookieHeader,
   csrfCookieHeader,
+  isAppRemembered,
+  APP_REMEMBERED_TTL_S,
 } from "../lib/session-cookie";
 import {
   checkPendingTotpToken,
@@ -202,12 +204,14 @@ app.post("/login-verify", async (c) => {
     userId?: string;
     code?: string;
     rememberMe?: boolean;
+    nativeApp?: boolean;
     pendingToken?: string;
   };
-  const { userId, code, rememberMe, pendingToken } = body;
+  const { userId, code, rememberMe, nativeApp, pendingToken } = body;
   // Carry "Remember me" through the 2FA step so an enrolled user gets the
   // same persist-or-session cookie choice a password-only user gets.
   const persistSession = rememberMe === true;
+  const appRemembered = isAppRemembered(rememberMe, nativeApp);
   if (!userId || !code) {
     return c.json(
       { success: false, error: "userId and code required" },
@@ -306,13 +310,14 @@ app.post("/login-verify", async (c) => {
   const sessionToken = crypto.randomUUID();
   const csrfToken = crypto.randomUUID();
   const now = new Date();
-  const expires = new Date(now.getTime() + SESSION_TTL_MS);
+  const expires = new Date(now.getTime() + (appRemembered ? APP_REMEMBERED_TTL_S * 1000 : SESSION_TTL_MS));
+  const insertSession = await sessionInsert(
+    c.var.DB,
+    { key: await sessionRowKey(sessionToken), userId, createdAt: now.toISOString(), expiresAt: expires.toISOString() },
+    appRemembered,
+  );
   await c.var.DB.batch([
-    c.var.DB
-      .prepare(
-        "INSERT INTO user_sessions (token, userId, createdAt, expiresAt) VALUES (?, ?, ?, ?)",
-      )
-      .bind(await sessionRowKey(sessionToken), userId, now.toISOString(), expires.toISOString()),
+    insertSession,
     c.var.DB
       .prepare("UPDATE users SET lastLoginAt = ? WHERE id = ?")
       .bind(now.toISOString(), userId),
@@ -344,8 +349,9 @@ app.post("/login-verify", async (c) => {
   });
 
   // Sprint 7: set the two auth cookies; body keeps user + csrfToken only.
-  c.header("Set-Cookie", sessionCookieHeader(sessionToken, persistSession), { append: true });
-  c.header("Set-Cookie", csrfCookieHeader(csrfToken, persistSession), { append: true });
+  const maxAgeS = appRemembered ? APP_REMEMBERED_TTL_S : undefined;
+  c.header("Set-Cookie", sessionCookieHeader(sessionToken, persistSession, maxAgeS), { append: true });
+  c.header("Set-Cookie", csrfCookieHeader(csrfToken, persistSession, maxAgeS), { append: true });
   return c.json({
     success: true,
     data: {

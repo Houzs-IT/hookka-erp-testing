@@ -374,7 +374,10 @@ app.use("/api/*", async (c, next) => {
   const { refWriteTracker } = await import("./lib/ref-cache");
   const refWrites = refWriteTracker(c.env.SESSION_CACHE);
   base.onWrite = refWrites.onWrite;
-  const adapter = base as unknown as D1Database;
+  // The test site's Hyperdrive keeps the answer to a plain SELECT for a minute,
+  // the live one keeps none: there every read goes inside a transaction.
+  const { freshReads } = await import("./lib/db-reads");
+  const adapter = (isPreviewHostname(c.req.url) ? freshReads(base) : base) as unknown as D1Database;
   const timer = c.get("dbTimer"); // set by timingMiddleware
   c.set("DB", instrumentD1(adapter, new URL(c.req.url).pathname, timer, c.env));
   // Claude calls made while handling this request (or in its waitUntil work) are

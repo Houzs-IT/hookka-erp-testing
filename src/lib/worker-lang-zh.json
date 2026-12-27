@@ -9,6 +9,7 @@
   "login.title": "登录",
   "login.empNo": "工号",
   "login.pin": "PIN 密码",
+  "login.rememberMe": "记住我",
   "login.submit": "登录",
   "login.setupTitle": "首次登录",
   "login.signInDesc": "请输入您的工号和 6 位 PIN 密码。",

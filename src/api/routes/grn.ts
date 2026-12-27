@@ -38,12 +38,77 @@ import {
   grnLineInvoicedQty,
 } from "../../lib/purchase-edit-rules";
 import { PO_ITEMS_ORDER, ensurePoItemLineNo } from "./purchase-orders";
-import { todayYmdMY } from "../../lib/utils";
+import { formatDate, todayYmdMY } from "../../lib/utils";
+import { supplierDoKey } from "../../lib/supplier-doc-no";
 import { mytYymm } from "../../lib/doc-number";
 import { nextMonthlyNumber, saveWithNumber } from "../lib/monthly-number";
 import { freshReads } from "../lib/db-reads";
 
 const app = new Hono<Env>();
+
+// ---------------------------------------------------------------------------
+// The same supplier delivery order number on a second receipt (owner
+// 2026-12-27): WARN, never lock — one supplier DO can truly belong to two
+// receipts (two purchase orders on one delivery, the rest received later). The
+// first try answers 409 and saves nothing; `receiveAnyway: true` saves it.
+// ---------------------------------------------------------------------------
+
+/** The screens send supplier_do_no, the AI connector supplierDoNo. undefined = neither was sent. */
+function sentSupplierDoNo(snake: unknown, camel: unknown): string | null | undefined {
+  const v = snake !== undefined ? snake : camel;
+  return v === undefined ? undefined : String(v ?? "").trim() || null;
+}
+
+type SupplierDoReceipt = { grnNumber: string; receiveDate: string | null; status: string };
+
+/** This supplier's receipts, cancelled ones aside, that already carry the number. */
+async function receiptsOfSupplierDo(
+  db: D1Database,
+  supplierId: string | null,
+  doNo: string | null,
+  excludeId: string | null = null,
+): Promise<SupplierDoReceipt[]> {
+  const wanted = supplierDoKey(doNo);
+  if (!supplierId || !wanted) return [];
+  // Compared here, not in SQL: trimming marks has no spelling both engines share.
+  const res = await db
+    .prepare(
+      `SELECT grnNumber, receiveDate, status, supplier_do_no FROM grns
+        WHERE supplierId = ? AND supplier_do_no IS NOT NULL AND COALESCE(status, '') <> 'CANCELLED'
+          ${excludeId ? "AND id <> ?" : ""}
+        ORDER BY grnNumber`,
+    )
+    .bind(supplierId, ...(excludeId ? [excludeId] : []))
+    .all<{ grnNumber: string; receiveDate?: string | null; receive_date?: string | null; status: string | null; supplierDoNo?: string | null; supplier_do_no?: string | null }>();
+  return (res.results ?? [])
+    .filter((r) => supplierDoKey(r.supplierDoNo ?? r.supplier_do_no) === wanted)
+    .map((r) => ({ grnNumber: r.grnNumber, receiveDate: r.receiveDate ?? r.receive_date ?? null, status: r.status ?? "DRAFT" }));
+}
+
+const SUPPLIER_DO_STATUS_WORDS: Record<string, string> = { DRAFT: "draft", CONFIRMED: "confirmed", POSTED: "posted" };
+
+function supplierDoSentence(doNo: string, receipts: SupplierDoReceipt[]): string {
+  const named = receipts
+    .slice(0, 5)
+    .map((r) => `${r.grnNumber} (${r.receiveDate ? `${formatDate(r.receiveDate)}, ` : ""}${SUPPLIER_DO_STATUS_WORDS[r.status] ?? "saved"})`)
+    .join(", ");
+  const more = receipts.length > 5 ? ` and ${receipts.length - 5} more` : "";
+  return `Supplier DO "${doNo}" is already on ${named}${more} for this supplier`;
+}
+
+/** The 409: `warning` is what the pages ask with; `error` is read by tabs opened before this and by the AI connector. */
+function supplierDoReply(doNo: string, receipts: SupplierDoReceipt[], edit: boolean) {
+  const said = supplierDoSentence(doNo, receipts);
+  const button = edit ? "Save anyway" : "Receive anyway";
+  return {
+    success: false,
+    error: `${said}, so nothing was saved. If this is correct, refresh the page, try again and choose ${button}.`,
+    warning: `${said}. Nothing is saved yet. Continue only if this is another delivery or order under the same supplier DO.`,
+    duplicateSupplierDo: true,
+    duplicateOf: receipts[0].grnNumber,
+    duplicates: receipts,
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Runtime schema self-apply — runs once per isolate boot.
@@ -1525,37 +1590,7 @@ app.post("/", idempotent(), async (c) => {
       );
     }
 
-    // Duplicate-document guard (owner 2026-07): a supplier DO number already on a
-    // GRN for this supplier is almost always a re-scan / double-receipt — block
-    // it with a clear message so we never silently create a duplicate GRN.
-    const grnSupplierDoNo =
-      body.supplierDoNo == null || String(body.supplierDoNo).trim() === ""
-        ? null
-        : String(body.supplierDoNo).trim();
-    const grnOfSupplierDo = (db: D1Database, supplierDoNo: string) =>
-      db
-        .prepare(
-          "SELECT grnNumber FROM grns WHERE supplierId = ? AND supplier_do_no = ? LIMIT 1",
-        )
-        .bind(bodySupplierId, supplierDoNo)
-        .first<{ grnNumber: string }>();
-    if (grnSupplierDoNo && bodySupplierId) {
-      const dup = await grnOfSupplierDo(c.var.DB, grnSupplierDoNo);
-      if (dup) {
-        return c.json(
-          {
-            success: false,
-            error: `Supplier DO "${grnSupplierDoNo}" is already on ${dup.grnNumber} for this supplier — looks like a duplicate. Delete that GRN first, or change the number if it's genuinely a different document.`,
-            duplicateOf: dup.grnNumber,
-          },
-          409,
-        );
-      }
-    }
-
     const grnId = genGrnId();
-    const readNextGrnNumber = () => generateGrnNumber(c.var.DB);
-    let grnNumber = await readNextGrnNumber();
     const receiveDate =
       body.receiveDate || todayYmdMY();
     const finalQcStatus = (qcStatus as string) || "PENDING";
@@ -1789,7 +1824,7 @@ app.post("/", idempotent(), async (c) => {
           orderedQty: poItem?.quantity ?? 0,
           receivedQty: item.receivedQty,
           acceptedQty: item.acceptedQty,
-          rejectedQty: item.rejectedQty,
+          rejectedQty: item.rejectedQty ?? 0, // the AI connector sends none
           rejectionReason: item.rejectionReason || null,
           unitPrice: poItem?.unitPriceSen ?? 0,
         };
@@ -1822,7 +1857,7 @@ app.post("/", idempotent(), async (c) => {
         orderedQty: item.receivedQty,
         receivedQty: item.receivedQty,
         acceptedQty: item.acceptedQty,
-        rejectedQty: item.rejectedQty,
+        rejectedQty: item.rejectedQty ?? 0, // the AI connector sends none
         rejectionReason: item.rejectionReason || null,
         unitPrice: item.unitPriceSen ?? 0,
       }));
@@ -1848,6 +1883,17 @@ app.post("/", idempotent(), async (c) => {
       if (supOrg && String(supOrg).trim()) purchaseOrgCode = String(supOrg).trim();
     }
     if (!purchaseOrgCode) purchaseOrgCode = "HOOKKA";
+
+    // Judged on the resolved supplier: a PO-linked body names none, the PO does.
+    const supplierDoNo = sentSupplierDoNo(body.supplier_do_no, body.supplierDoNo) ?? null;
+    const receiveAnyway = body.receiveAnyway === true;
+    const sameDo = () => receiptsOfSupplierDo(freshReads(c.var.DB), grnSupplierId, supplierDoNo);
+    if (supplierDoNo && !receiveAnyway) {
+      const dups = await sameDo();
+      if (dups.length) return c.json(supplierDoReply(supplierDoNo, dups, false), 409);
+    }
+    const readNextGrnNumber = () => generateGrnNumber(c.var.DB);
+    let grnNumber = await readNextGrnNumber();
 
     const insertGrn = (no: string) =>
       c.var.DB.prepare(
@@ -1890,7 +1936,7 @@ app.post("/", idempotent(), async (c) => {
         body.exchange_rate ?? null,
         body.currency ?? null,
         body.landed_cost_sen ?? 0,
-        body.supplier_do_no ?? null,
+        supplierDoNo,
         purchaseOrgCode,
       );
     const insertItems = () =>
@@ -1948,13 +1994,16 @@ app.post("/", idempotent(), async (c) => {
       return c.var.DB.batch(statements);
     };
 
+    // Set when two saves of the same supplier DO met on one GRN number: the
+    // other one won, so this one is answered with the warning, not renumbered.
+    let metTwin: SupplierDoReceipt[] = [];
     try {
       ({ no: grnNumber } = await saveWithNumber(grnNumber, readNextGrnNumber, saveReceipt, async () => {
-        // The pages send it as supplier_do_no.
-        const doNo = grnSupplierDoNo ?? String(body.supplier_do_no ?? "").trim();
-        return !!doNo && !!bodySupplierId && !!(await grnOfSupplierDo(freshReads(c.var.DB), doNo));
+        if (!receiveAnyway) metTwin = await sameDo();
+        return metTwin.length > 0;
       }));
     } catch (e) {
+      if (supplierDoNo && metTwin.length) return c.json(supplierDoReply(supplierDoNo, metTwin, false), 409);
       if (isPoOverReceiptRace(e)) {
         return c.json({ success: false, error: PO_OVER_RECEIPT_RACE_ERROR }, 409);
       }
@@ -2014,6 +2063,18 @@ app.post("/", idempotent(), async (c) => {
   }
 });
 
+// GET /api/grn/supplier-do-check?supplierId&no — the receipts already carrying a
+// supplier's DO number, so the AI connector can say so before its draft is
+// confirmed. Registered before /:id.
+app.get("/supplier-do-check", async (c) => {
+  const denied = await requirePermission(c, "grn", "read");
+  if (denied) return denied;
+  await ensureGrnMigrations(c.var.DB);
+  const no = (c.req.query("no") ?? "").trim();
+  const duplicates = await receiptsOfSupplierDo(c.var.DB, c.req.query("supplierId") ?? null, no);
+  return c.json({ success: true, data: { duplicates, warning: duplicates.length ? supplierDoSentence(no, duplicates) : null } });
+});
+
 // GET /api/grn/:id — single GRN + items
 app.get("/:id", async (c) => {
   const denied = await requirePermission(c, "grn", "read");
@@ -2067,10 +2128,8 @@ app.put("/:id", async (c) => {
     // → null. Read existing dual-keyed (toCamel folds the snake_case column).
     const existingSupplierDoNo =
       (existing as GRNRow).supplierDoNo ?? existing.supplier_do_no ?? null;
-    const newSupplierDoNo =
-      body.supplier_do_no !== undefined
-        ? (String(body.supplier_do_no ?? "").trim() || null)
-        : existingSupplierDoNo;
+    const sentDoNo = sentSupplierDoNo(body.supplier_do_no, body.supplierDoNo);
+    const newSupplierDoNo = sentDoNo !== undefined ? sentDoNo : existingSupplierDoNo;
     // Purchase company override — keep existing value unless body provides a
     // non-empty string; never null (HOOKKA fallback applied below).
     const existingOrgCode =
@@ -2094,6 +2153,12 @@ app.put("/:id", async (c) => {
         },
         409,
       );
+    }
+
+    // A changed number is warned like a new receipt's; an untouched one is not re-judged.
+    if (sentDoNo && body.receiveAnyway !== true && supplierDoKey(sentDoNo) !== supplierDoKey(existingSupplierDoNo)) {
+      const dups = await receiptsOfSupplierDo(freshReads(c.var.DB), existing.supplierId, sentDoNo, id);
+      if (dups.length) return c.json(supplierDoReply(sentDoNo, dups, true), 409);
     }
 
     // ── Un-posting is not a status flip; it is Cancel Receipt ────────────

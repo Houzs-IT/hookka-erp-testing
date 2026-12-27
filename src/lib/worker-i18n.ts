@@ -107,6 +107,7 @@ const dict: Dict = {
     en: 'Employee No',
   },
   'login.pin': { en: 'PIN' },
+  'login.rememberMe': { en: 'Remember me' },
   'login.submit': {
     en: 'Sign in',
   },

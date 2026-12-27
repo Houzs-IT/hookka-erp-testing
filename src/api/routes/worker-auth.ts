@@ -6,8 +6,10 @@
 // tables in D1. The HTTP surface (login / reset-pin / logout / me) stays
 // identical so the /worker mobile portal needs no changes.
 //
-// PINs are stored as lib/auth-utils.ts says. A session ends after 30 days
-// without use; each day of use renews it (resolveWorkerToken).
+// PINs are stored as lib/auth-utils.ts says. A session ends at a fixed time set
+// at sign-in: 30 days with "Remember me" ticked, 12 hours without, never renewed
+// (owner 2026-12-27). A session from before that has no end time and keeps the
+// old rule: 30 days without use, renewed by use (resolveWorkerToken).
 // ---------------------------------------------------------------------------
 import { Hono, type Context } from "hono";
 import { hashStoredToken, sessionLookupKeys, sessionRowKey } from "../lib/session-token-hash";
@@ -16,6 +18,7 @@ import { recordLoginFailure } from "../lib/login-guard";
 import { tellDeciders } from "../lib/worker-request-notice";
 import type { Env } from "../worker";
 import { pinMatches, pinNeedsUpgrade, storedPin } from "../lib/auth-utils";
+import { onceSelfApply } from "../lib/self-apply";
 import { canUseWorkerApp } from "../../lib/employment";
 import { todayYmdMY } from "../../lib/utils";
 import {
@@ -134,6 +137,10 @@ async function findWorker(db: D1Database, empNo: string): Promise<WorkerRow | nu
   return db.prepare("SELECT * FROM workers WHERE id = ?").bind(matches[0].id).first<WorkerRow>();
 }
 
+const ensureTokenExpiry = onceSelfApply("worker-token-expiry", [
+  "ALTER TABLE worker_tokens ADD COLUMN IF NOT EXISTS expires_at BIGINT",
+]);
+
 function newToken(): string {
   // 32 char random hex — opaque bearer token for the worker portal.
   const bytes = new Uint8Array(16);
@@ -154,7 +161,7 @@ function publicWorker(w: WorkerRow) {
 }
 
 // ----- POST /api/worker-auth/login -----
-// Body: { empNo, pin, firstTimePin?, phoneLast4? }
+// Body: { empNo, pin, firstTimePin?, phoneLast4?, rememberMe? }
 // Returns: { token, worker: { id, empNo, name, departmentCode, position, phone, nationality } }
 //
 // First-time login (no PIN set yet): body must carry `firstTimePin` AND
@@ -163,7 +170,8 @@ function publicWorker(w: WorkerRow) {
 // authenticate one, so it is never the only thing a PIN write rests on.
 app.post("/login", async (c) => {
   const body = await c.req.json().catch(() => ({}));
-  const { empNo, pin, firstTimePin, phoneLast4 } = body as {
+  const { empNo, pin, firstTimePin, phoneLast4, rememberMe } = body as {
+    rememberMe?: unknown;
     empNo?: string;
     pin?: string;
     firstTimePin?: string;
@@ -249,10 +257,12 @@ app.post("/login", async (c) => {
   }
 
   const token = newToken();
+  await ensureTokenExpiry(c.var.DB);
+  const now = Date.now();
   await c.var.DB.prepare(
-    "INSERT INTO worker_tokens (token, workerId, issuedAt) VALUES (?, ?, ?)",
+    "INSERT INTO worker_tokens (token, workerId, issuedAt, expires_at) VALUES (?, ?, ?, ?)",
   )
-    .bind(await sessionRowKey(token), worker.id, Date.now())
+    .bind(await sessionRowKey(token), worker.id, now, now + (rememberMe === true ? WORKER_REMEMBERED_MS : WORKER_SHORT_MS))
     .run();
 
   await clearWorkerSignInBlock(c, worker.empNo);
@@ -368,6 +378,8 @@ app.get("/me", async (c) => {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const WORKER_IDLE_MS = 30 * DAY_MS;
+const WORKER_REMEMBERED_MS = 30 * DAY_MS;
+const WORKER_SHORT_MS = 12 * 60 * 60 * 1000;
 // Sessions from before this rule count their 30 days from the day it began.
 const IDLE_RULE_START = Date.parse("2026-12-27T00:00:00+08:00");
 
@@ -386,19 +398,26 @@ export async function resolveWorkerToken(
   // route can forget it.
   const row = await db
     .prepare(
-      `SELECT t.workerId AS "workerId", w.status AS "status", w.resignedAt AS "resignedAt", t.token AS "stored", t.issuedAt AS "issuedAt"
+      // t.*: expires_at is read without naming it, so the query still answers
+      // before the first sign-in after a release has added the column.
+      `SELECT t.*, t.workerId AS "workerId", w.status AS "status", w.resignedAt AS "resignedAt", t.token AS "stored", t.issuedAt AS "issuedAt"
          FROM worker_tokens t JOIN workers w ON w.id = t.workerId
         WHERE t.token IN (?, ?)`,
     )
     .bind(...(await sessionLookupKeys(token)))
-    .first<{ workerId: string; status: string | null; resignedAt: string | null; stored?: string; issuedAt?: number | string | null }>();
+    .first<{ workerId: string; status: string | null; resignedAt: string | null; stored?: string; issuedAt?: number | string | null; expiresAt?: number | string | null; expires_at?: number | string | null }>();
   if (!row) return null;
-  // issuedAt is when the session was last renewed.
-  const renewed = Number(row.issuedAt) || 0;
   const now = Date.now();
-  if (now - Math.max(renewed, IDLE_RULE_START) > WORKER_IDLE_MS) return null;
-  if (now - renewed > DAY_MS && row.stored) {
-    await db.prepare("UPDATE worker_tokens SET issuedAt = ? WHERE token = ?").bind(now, row.stored).run().catch(() => undefined);
+  const end = Number(row.expiresAt ?? row.expires_at) || 0;
+  if (end) {
+    if (now >= end) return null;
+  } else {
+    // A session from before "Remember me": issuedAt is when it was last renewed.
+    const renewed = Number(row.issuedAt) || 0;
+    if (now - Math.max(renewed, IDLE_RULE_START) > WORKER_IDLE_MS) return null;
+    if (now - renewed > DAY_MS && row.stored) {
+      await db.prepare("UPDATE worker_tokens SET issuedAt = ? WHERE token = ?").bind(now, row.stored).run().catch(() => undefined);
+    }
   }
   if (row.stored === token) await hashStoredToken(db, "worker_tokens", token);
   return canUseWorkerApp(row, todayYmdMY()) ? row.workerId : null;
