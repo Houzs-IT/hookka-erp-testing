@@ -1328,13 +1328,13 @@ async function checkRdStalled(
 }
 
 // 14. Time-adjustment requests still waiting for a yes or a no.
-const PENDING_ADJUSTMENT_ROWS = 500; // rows listed; the count is not capped
 //
 // Owner 2026-08-07: "either reject or approve 而不是 hanging 在那边." A pending
 // request is worse than a rejected one — the worker does not know whether the
 // minutes count, and neither does the efficiency figure that pays their
 // allowance. There is no grace window: the whole point is that these are
 // answered, and an answer takes seconds.
+const PENDING_ADJUSTMENT_ROWS = 500; // rows listed; the count is not capped
 async function checkPendingTimeAdjustments(
   db: DbLike,
   todayYmd: string,
