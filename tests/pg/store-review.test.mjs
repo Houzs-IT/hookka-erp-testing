@@ -42,6 +42,14 @@ function fakeKv() {
 
 let db, admin, reaper, liveEnv, reviewEnvVars, built, serve;
 const kv = fakeKv();
+const held = new Map();
+const bucket = {
+  held,
+  async put(key, bytes, opts) { held.set(key, { bytes, ...opts }); },
+  async get(key) { const o = held.get(key); return o ? { body: new Response(o.bytes).body, size: o.bytes.byteLength, httpMetadata: o.httpMetadata } : null; },
+  async delete(key) { held.delete(key); },
+  async list() { return { truncated: false, objects: [...held].map(([key, o]) => ({ key, size: o.bytes.byteLength, uploaded: new Date(0) })) }; },
+};
 const errors = [];
 
 const asAdminRole = () => { const u = new URL(pgTestUrl(db.database)); u.username = ADMIN_ROLE; u.password = DB_PASSWORD; return u.href; };
@@ -86,7 +94,7 @@ before(async () => {
   built = await buildReviewCopy(admin, { password: DB_PASSWORD, appUrl: ORIGIN });
 
   liveEnv = { HYPERDRIVE: { connectionString: pgTestUrl(db.database) }, SESSION_CACHE: kv, ENVIRONMENT: "test", API_CORS_ORIGIN: ORIGIN, APP_URL: ORIGIN, RESEND_FROM_EMAIL: "" };
-  reviewEnvVars = { HYPERDRIVE: { connectionString: asReviewRole() }, SESSION_CACHE: kv, API_CORS_ORIGIN: ORIGIN, APP_URL: ORIGIN, RESEND_API_KEY: "must-not-pass-through" };
+  reviewEnvVars = { HYPERDRIVE: { connectionString: asReviewRole() }, SESSION_CACHE: kv, API_CORS_ORIGIN: ORIGIN, APP_URL: ORIGIN, RESEND_API_KEY: "must-not-pass-through", REVIEW_FILES: bucket };
   serve = reviewHandler(app);
   liveEnv.REVIEW_APP = { fetch: (request) => serve(request, reviewEnvVars, { waitUntil() {}, passThroughOnException() {} }) };
 });
@@ -288,6 +296,29 @@ test("one shared key-value store never serves one side's answer to the other", a
   assert.ok(staff.text.includes(SECRET));
   assert.ok(!reviewer.text.includes(SECRET));
   assert.ok([...kv.map.keys()].some((k) => k.startsWith("review:")), [...kv.map.keys()].join(" "));
+});
+
+test("the reviewer uploads a file and reads it back from the copy's own bucket", async () => {
+  const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52]);
+  const form = new FormData();
+  form.set("file", new File([bytes], "demo.png", { type: "image/png" }));
+  form.set("resourceType", "announcement");
+  form.set("resourceId", "rv-ann-1");
+  const headers = { cookie: [...office].map(([k, v]) => `${k}=${v}`).join("; "), "x-csrf-token": office.get("hookka_csrf") };
+  const send = (request) => onRequest({ request, env: liveEnv, waitUntil() {} });
+  const up = await send(new Request(`${ORIGIN}/api/files`, { method: "POST", headers, body: form }));
+  const made = await up.json();
+  assert.ok(up.status < 300, JSON.stringify(made));
+  assert.equal(bucket.held.size, 1);
+  assert.equal(await count("public.file_assets"), 0);
+  const id = made.data.id;
+  const read = await send(new Request(`${ORIGIN}/api/files/${id}/stream`, { headers }));
+  assert.equal(read.status, 200);
+  assert.equal((await read.arrayBuffer()).byteLength, bytes.length);
+  // The phone follows a ticketed link with no header at all, only the review cookie.
+  const links = await call("GET", `/api/worker/ann-files/links?ids=${id}`, { headers: phone });
+  const media = await send(new Request(`${ORIGIN}${links.body.links[id]}`, { headers: { cookie: "hk_review=1" } }));
+  assert.equal(media.status, 200);
 });
 
 test("outside calls stay shut for the reviewer", async () => {

@@ -126,12 +126,48 @@ test("the copy marks what it hands out", async () => {
 
 test("the copy gets no key to anything outside, whatever its settings hold", () => {
   const given = { HYPERDRIVE: {}, SESSION_CACHE: {}, API_CORS_ORIGIN: "o", APP_URL: "u", RESEND_FROM_EMAIL: "f" };
-  const secrets = ["RESEND_API_KEY", "VAPID_PRIVATE_KEY", "CONNECT_LOGIN_KEY", "SUPABASE_SERVICE_KEY", "CRON_SECRET", "ANTHROPIC_API_KEY", "CLAUDE_FORWARDER", "HYPERDRIVE_STAGING", "IT_HUB_URL", "HRMS_API_KEY"];
+  const secrets = ["RESEND_API_KEY", "VAPID_PRIVATE_KEY", "CONNECT_LOGIN_KEY", "SUPABASE_SERVICE_KEY", "SUPABASE_PROJECT_REF", "CRON_SECRET", "ANTHROPIC_API_KEY", "CLAUDE_FORWARDER", "HYPERDRIVE_STAGING", "IT_HUB_URL", "HRMS_API_KEY"];
   for (const name of secrets) given[name] = "set";
-  assert.deepEqual(
-    Object.keys(review.reviewEnv(given)).sort(),
-    ["API_CORS_ORIGIN", "APP_URL", "ASSISTANT_ENABLED", "ENVIRONMENT", "HYPERDRIVE", "RESEND_FROM_EMAIL", "SESSION_CACHE"],
-  );
+  const PLAIN = ["API_CORS_ORIGIN", "APP_URL", "ASSISTANT_ENABLED", "ENVIRONMENT", "HYPERDRIVE", "RESEND_FROM_EMAIL", "SESSION_CACHE"];
+  assert.deepEqual(Object.keys(review.reviewEnv(given)).sort(), PLAIN);
+  const stored = review.reviewEnv({ ...given, REVIEW_FILES: {} }, "made-here");
+  assert.deepEqual(Object.keys(stored).sort(), [...PLAIN, "REVIEW_FILES", "SUPABASE_PROJECT_REF", "SUPABASE_SERVICE_KEY"].sort());
+  assert.equal(stored.SUPABASE_PROJECT_REF, "review.invalid");
+  assert.equal(stored.SUPABASE_SERVICE_KEY, "made-here");
+});
+
+/** The parts of an R2 bucket the storage helper uses. */
+function fakeBucket() {
+  const held = new Map();
+  return {
+    held,
+    async put(key, bytes, opts) { held.set(key, { bytes, ...opts }); },
+    async get(key) {
+      const o = held.get(key);
+      return o ? { body: new Response(o.bytes).body, size: o.bytes.byteLength, httpMetadata: o.httpMetadata } : null;
+    },
+    async delete(key) { held.delete(key); },
+    async list({ prefix = "" } = {}) {
+      return { truncated: false, objects: [...held].filter(([k]) => k.startsWith(prefix)).map(([key, o]) => ({ key, size: o.bytes.byteLength, uploaded: new Date(0) })) };
+    },
+  };
+}
+
+test("the copy's files go to its own bucket, never over the network, and it cannot grow without end", async (t) => {
+  const storage = await import("../src/api/lib/supabase-storage.ts");
+  t.mock.method(globalThis, "fetch", async (url) => { throw new Error(`went out: ${url}`); });
+  const env = review.reviewEnv({ HYPERDRIVE: {}, SESSION_CACHE: {}, REVIEW_FILES: fakeBucket() }, "k");
+  await storage.putFile(env, "a/b.png", new Uint8Array([1, 2, 3]), "image/png");
+  const got = await storage.getFile(env, "a/b.png");
+  assert.equal(got.contentType, "image/png");
+  assert.equal((await new Response(got.body).arrayBuffer()).byteLength, 3);
+  assert.equal(await storage.signedDownloadUrl(env, "a/b.png"), null);
+  assert.deepEqual((await storage.listFiles(env, "a/")).map((f) => f.key), ["a/b.png"]);
+  await storage.deleteFile(env, "a/b.png");
+  assert.equal(await storage.getFile(env, "a/b.png"), null);
+  await assert.rejects(storage.putFile(env, "big", new Uint8Array(storage.REVIEW_FILES_MAX_BYTES + 1), "image/png"), /full/);
+  for (let i = 0; i < storage.REVIEW_FILES_MAX_OBJECTS; i++) await storage.putFile(env, `n/${i}`, new Uint8Array(1), "image/png");
+  await assert.rejects(storage.putFile(env, "one-more", new Uint8Array(1), "image/png"), /full/);
 });
 
 test("the copy refuses machine routes, and everything when its login cannot be proved", async (t) => {

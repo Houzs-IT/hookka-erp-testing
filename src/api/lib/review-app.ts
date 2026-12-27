@@ -6,7 +6,8 @@
 //     schema (review-db.ts);
 //   * it is handed a short list of settings, so no key to mail, push, the HR
 //     system, the IT Hub, Sheets, AI, the chat or file storage can reach it,
-//     whatever the dashboard holds;
+//     whatever the dashboard holds. Files go to a bucket of its own
+//     (REVIEW_FILES), never to the business's storage;
 //   * the routes that machines call (scheduled jobs, webhooks, connectors) are
 //     closed;
 //   * sessions and tokens carry the "rv_" mark outside and lose it inside, and
@@ -43,10 +44,12 @@ export const CLOSED_IN_REVIEW = [
 /** Everything else in the Worker's settings is left out. */
 const KEPT = ["API_CORS_ORIGIN", "APP_URL", "RESEND_FROM_EMAIL"] as const;
 
-type Bindings = Record<string, unknown> & { HYPERDRIVE?: { connectionString?: string }; SESSION_CACHE?: KVNamespace };
+type Bindings = Record<string, unknown> & { HYPERDRIVE?: { connectionString?: string }; SESSION_CACHE?: KVNamespace; REVIEW_FILES?: R2Bucket };
+/** Routes ask for these two before touching storage, and sign phone file links with the key. */
+const NO_PROJECT = "review.invalid";
 type App = { fetch(request: Request, env: never, ctx: never): Response | Promise<Response> };
 
-export function reviewEnv(env: Bindings): Record<string, unknown> {
+export function reviewEnv(env: Bindings, fileKey = ""): Record<string, unknown> {
   const own: Record<string, unknown> = {
     HYPERDRIVE: env.HYPERDRIVE,
     SESSION_CACHE: scopedKv(env.SESSION_CACHE as KVNamespace, "review"),
@@ -54,6 +57,11 @@ export function reviewEnv(env: Bindings): Record<string, unknown> {
     ASSISTANT_ENABLED: "false",
   };
   for (const key of KEPT) own[key] = env[key] ?? "";
+  if (env.REVIEW_FILES && fileKey) {
+    own.REVIEW_FILES = env.REVIEW_FILES;
+    own.SUPABASE_PROJECT_REF = NO_PROJECT;
+    own.SUPABASE_SERVICE_KEY = fileKey;
+  }
   return own;
 }
 
@@ -155,6 +163,15 @@ export async function marked(path: string, response: Response): Promise<Response
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
+/** A key made on first use and kept in the copy's own key-value store. */
+async function fileKeyOf(kv: KVNamespace): Promise<string> {
+  const held = await kv.get("review-file-key");
+  if (held) return held;
+  const made = crypto.randomUUID() + crypto.randomUUID();
+  await kv.put("review-file-key", made);
+  return made;
+}
+
 const refuse = (status: number, error: string) => Response.json({ success: false, error }, { status });
 
 export function reviewHandler(
@@ -163,6 +180,7 @@ export function reviewHandler(
   timeoutMs = CHECK_TIMEOUT_MS,
 ) {
   let checkedAt = 0;
+  let fileKey = "";
   return async (request: Request, env: Bindings, ctx: unknown): Promise<Response> => {
     try {
       const path = new URL(request.url).pathname;
@@ -180,7 +198,8 @@ export function reviewHandler(
         checkedAt = Date.now();
       }
       const inner = await unmarked(request);
-      const response = await app.fetch(inner, reviewEnv(env) as never, ctx as never);
+      if (env.REVIEW_FILES && !fileKey) fileKey = await fileKeyOf(env.SESSION_CACHE);
+      const response = await app.fetch(inner, reviewEnv(env, fileKey) as never, ctx as never);
       return await marked(path, response);
     } catch (err) {
       console.error("[review] request failed:", err instanceof Error ? err.message : String(err));

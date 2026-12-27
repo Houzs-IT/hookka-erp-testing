@@ -25,7 +25,7 @@ A review credential exists only in `review` and a real one only in `public`, so 
 
 - Email, push, Sheets, HR, IT Support, meetings, the company chat, AI and Google sign-in are off: the Worker hands the app no key or binding for them (`reviewEnv`).
 - Scheduled jobs, webhooks and connector routes answer 403 (`CLOSED_IN_REVIEW`). The Worker has no cron.
-- **Files cannot be uploaded or downloaded.** The copy has no storage key, because that key opens every real file. Photo and attachment actions answer that storage is unavailable.
+- **Files go to the copy's own R2 bucket** (`REVIEW_FILES`), never to the business's storage, whose key the copy does not have. Upload types and size limits are the app's own. The bucket stops at 200 MB or 500 files, and step 4 gives it an expiry rule. The clock-in selfie and a reported problem's photo are stored in the database, as on the live side.
 
 ## Limits worth knowing
 
@@ -44,7 +44,7 @@ Steps marked **owner** need someone with the database, Cloudflare and GitHub acc
 3. **Owner.** Build, adding `REVIEW_DB_PASSWORD=<new random, 24+ characters>`:
    `... node --import tsx/esm scripts/setup-review-copy.mjs --apply --confirm BUILD-REVIEW-COPY`
    It writes only the role and the schema, in one transaction. Keep the printed invite link and phone digits. The invite lasts 3 days; `--apply ... --reset-reviewer` makes a new one.
-4. **Owner.** In Cloudflare, create a Hyperdrive config like the live one but logging in as `hookka_review` (through the Supabase pooler the user is `hookka_review.<project ref>`), **caching off**, origin connection limit 5. Create a new KV namespace.
+4. **Owner.** In Cloudflare, create a Hyperdrive config like the live one but logging in as `hookka_review` (through the Supabase pooler the user is `hookka_review.<project ref>`), **caching off**, origin connection limit 5. Create a new KV namespace, and a new R2 bucket `hookka-review-files` with a lifecycle rule that deletes objects after 14 days. Never reuse a bucket or namespace that holds anything else.
 5. Put the two ids in `review-worker/wrangler.toml` (pull request, merge).
 6. **Owner.** Set the GitHub repository variable `REVIEW_WORKER_DEPLOY` to `true` and re-run the deploy of `main`. Check the Worker `hookka-erp-review` exists and has no route and no `workers.dev` address.
 7. Uncomment `[[services]]` (`REVIEW_APP`) in the root `wrangler.toml` (pull request, merge). This is the switch. It must come after step 6: binding a Worker that does not exist fails the deploy.

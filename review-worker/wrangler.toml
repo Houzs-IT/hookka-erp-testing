@@ -5,6 +5,8 @@
 # Never put the live site's id here: the Worker checks its login and refuses to
 # serve with one that can read anything outside the review schema.
 #
+# The KV namespace and the R2 bucket are new and used by nothing else.
+#
 # No secrets and no other bindings, on purpose: the Worker passes the app only
 # the settings it names (src/api/lib/review-app.ts).
 name = "hookka-erp-review"
@@ -21,6 +23,12 @@ id = "REPLACE_WITH_REVIEW_HYPERDRIVE_ID"
 [[kv_namespaces]]
 binding = "SESSION_CACHE"
 id = "REPLACE_WITH_REVIEW_KV_ID"
+
+# Its own bucket, for this copy only. The business's files are in Supabase
+# Storage, which this Worker has no key to.
+[[r2_buckets]]
+binding = "REVIEW_FILES"
+bucket_name = "hookka-review-files"
 
 [placement]
 mode = "smart"
