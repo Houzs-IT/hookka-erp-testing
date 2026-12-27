@@ -140,8 +140,8 @@ export const router = createBrowserRouter([
   // drivers mark Dispatched/Delivered here; token is the credential)
   { path: '/d/:token', element: <S><DoScan /></S> },
 
-  // Public rack stock-in page (standalone, no auth, mobile-friendly — staff
-  // scan a physical rack's QR to open /r/:rackId, then scan items into it)
+  // Rack stock-in page (standalone, mobile-friendly — staff scan a physical
+  // rack's QR to open /r/:rackId; reading is open, stocking in needs a sign-in)
   { path: '/r/:rackId', element: <S><RackScan /></S> },
 
   // Public packing-sticker rack-assignment page (standalone, no auth,

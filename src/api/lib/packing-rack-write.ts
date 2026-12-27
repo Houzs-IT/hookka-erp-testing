@@ -53,8 +53,20 @@ export async function ensurePiecePicsRackingColumn(db: D1Database): Promise<void
   piecePicsRackingColumnEnsured = true;
 }
 
+/**
+ * The warehouse row of one box, bound as (name, notes, order, order). Two equal
+ * beds of one sales order share name and notes: only the order tells them apart
+ * (BUG-2026-12-27-170452). A row without an order, or of an order that is gone (made again,
+ * archived), still counts as this box.
+ */
+export const ROW_OF_BOX = `productName = ? AND notes = ?
+   AND (productionOrderId = ? OR productionOrderId IS NULL OR productionOrderId = ''
+        OR NOT EXISTS (SELECT 1 FROM production_orders own WHERE own.id = rack_items.productionOrderId))
+ ORDER BY CASE WHEN productionOrderId = ? THEN 0 ELSE 1 END, id DESC LIMIT 1`;
+
 export type PackingRackWriteResult =
-  | { ok: true; jobCardId: string; rackingNumber: string }
+  // perPiece: the rack went onto ONE piece's row, not the card.
+  | { ok: true; jobCardId: string; rackingNumber: string; perPiece: boolean }
   | {
       ok: false;
       code: "BAD_INPUT" | "NOT_FOUND" | "NOT_PACKING" | "UNKNOWN_RACK";
@@ -133,8 +145,53 @@ export async function rackCartonRiders(
   }
 }
 
+/**
+ * The warehouse ledger's line for one change made by scanning a packing
+ * sticker: who, which piece, and which rack it left or went to. No change, no line.
+ */
+export async function recordRackChange(
+  db: D1Database,
+  change: {
+    productionOrderId: string | null;
+    productCode: string | null;
+    description: string;
+    from: string;
+    to: string;
+    performedBy: string;
+  },
+): Promise<void> {
+  const { from, to } = change;
+  if (from === to) return;
+  const rack = to || from;
+  const loc = await db
+    .prepare("SELECT id FROM rack_locations WHERE rack = ? ORDER BY position LIMIT 1")
+    .bind(rack)
+    .first<{ id: string }>();
+  await db
+    .prepare(
+      `INSERT INTO stock_movements (id, type, rackLocationId, rackLabel,
+         productionOrderId, productCode, productName, quantity, reason,
+         performedBy, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      `sm-${crypto.randomUUID().slice(0, 8)}`,
+      !to ? "STOCK_OUT" : from ? "TRANSFER" : "STOCK_IN",
+      loc?.id ?? null,
+      rack,
+      change.productionOrderId,
+      change.productCode ?? "",
+      change.description,
+      1,
+      from && to ? `Sticker scan: from ${from}` : "Sticker scan",
+      change.performedBy,
+      new Date().toISOString(),
+    )
+    .run();
+}
+
 /** Same rule as the DO dispatch: an emptied rack turns EMPTY / RESERVED again. */
-function rackStatusStatement(db: D1Database, rackIds: string[]): D1PreparedStatement {
+export function rackStatusStatement(db: D1Database, rackIds: string[]): D1PreparedStatement {
   return db
     .prepare(
       `UPDATE rack_locations SET status = CASE
@@ -436,10 +493,9 @@ async function applyPackingRackOne(
         });
         const curRow = await db
           .prepare(
-            `SELECT id, rackLocationId FROM rack_items
-              WHERE productName = ? AND notes = ? ORDER BY id DESC LIMIT 1`,
+            `SELECT id, rackLocationId FROM rack_items WHERE ${ROW_OF_BOX}`,
           )
-          .bind(description, notes)
+          .bind(description, notes, jc.productionOrderId, jc.productionOrderId)
           .first<{ id: number; rackLocationId: string }>();
         const stmts: D1PreparedStatement[] = [];
         const affected = new Set<string>();
@@ -486,7 +542,7 @@ async function applyPackingRackOne(
         console.warn("[applyPackingRack] per-piece occupancy mirror skipped", e);
       }
     }
-    return { ok: true, jobCardId, rackingNumber: rack };
+    return { ok: true, jobCardId, rackingNumber: rack, perPiece: true };
   }
 
   const jcUpd = await db
@@ -555,10 +611,9 @@ async function applyPackingRackOne(
       // The piece's current rack_items row, by the shared identity.
       const curRow = await db
         .prepare(
-          `SELECT id, rackLocationId FROM rack_items
-            WHERE productName = ? AND notes = ? ORDER BY id DESC LIMIT 1`,
+          `SELECT id, rackLocationId FROM rack_items WHERE ${ROW_OF_BOX}`,
         )
-        .bind(description, notes)
+        .bind(description, notes, jc.productionOrderId, jc.productionOrderId)
         .first<{ id: number; rackLocationId: string }>();
       const stmts: D1PreparedStatement[] = [];
       const affected = new Set<string>();
@@ -609,5 +664,5 @@ async function applyPackingRackOne(
     }
   }
 
-  return { ok: true, jobCardId, rackingNumber: rack };
+  return { ok: true, jobCardId, rackingNumber: rack, perPiece: false };
 }

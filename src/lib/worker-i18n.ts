@@ -163,9 +163,24 @@ const dict: Dict = {
   'login.phoneLocked': {
     en: 'Too many wrong tries. Ask your supervisor or HR to set a new PIN for you.',
   },
+  'login.networkBusy': {
+    en: 'Many people are setting PINs from this network. Wait 15 minutes, or ask the office.',
+  },
   'login.pinMismatch': {
     en: 'PINs do not match',
   },
+
+  // ---- Rack QR page (/r/) ----
+  'rack.signInTitle': { en: 'Sign in to stock in' },
+  'rack.signInBody': { en: 'Tap Sign in. Type your employee number and your 6-digit PIN. You will come back to this rack.' },
+  'rack.signInButton': { en: 'Sign in' },
+  'rack.officeSignIn': { en: 'Office staff: sign in with email' },
+  'rack.signedInAs': { en: 'Signed in as' },
+  'rack.changeUser': { en: 'Not you? Change user' },
+  'rack.noPermission': { en: 'Your office account cannot stock in. Sign in with an employee number.' },
+  'sticker.signInTitle': { en: 'Sign in to set the rack' },
+  'sticker.signInBody': { en: 'Tap Sign in. Type your employee number and your 6-digit PIN. You will come back to this sticker.' },
+  'sticker.noPermission': { en: 'Your office account cannot change racks. Sign in with an employee number.' },
 
   // ---- Home ----
   'home.hello': { en: 'Hello' },
@@ -264,6 +279,9 @@ const dict: Dict = {
     en: 'Saved: {ok} · Not saved: {no}',
   },
   'scan.batchNotSent': { en: 'Saved on this phone. Waiting for the internet.' },
+  'scan.batchNotIn': { en: 'Not in the list yet. Tap one to see why.' },
+  'scan.batchChecking': { en: 'Checking…' },
+  'scan.batchSaved': { en: '{n} saved' },
   'scan.batchClear': {
     en: 'Clear list',
   },
@@ -273,33 +291,7 @@ const dict: Dict = {
   'scan.liveScan': {
     en: 'Scan QR / Barcode',
   },
-  'scan.aimHint': {
-    en: 'Point at the QR — it reads automatically, or tap the QR to scan it.',
-  },
-  'scan.aimHintBarcode': {
-    en: 'Aim at the barcode you want, then tap it to scan. On a stacked list, tap the exact row.',
-  },
-  'scan.tapHintBarcode': {
-    en: 'Tap to scan',
-  },
-  'scan.tapHintBarcodeReady': {
-    en: 'Detected — tap to scan',
-  },
-  'scan.modeQr': {
-    en: 'QR mode',
-  },
-  'scan.modeBarcode': {
-    en: 'Barcode mode',
-  },
-  'scan.switchToBarcode': {
-    en: 'Barcode',
-  },
-  'scan.switchToQr': {
-    en: 'QR',
-  },
-  'scan.cancel': {
-    en: 'Cancel',
-  },
+  'scan.aimHint': { en: 'Put the line on the code and hold still.' },
   'scan.cameraFail': { en: 'Close other apps that use the camera. Or take a photo, or type the number.' },
   'scan.cameraDenied': { en: 'Tap the lock next to the web address, allow Camera, then tap Try again. Or take a photo, or type the number.' },
   'scan.deptScanOk': {
@@ -565,7 +557,9 @@ const dict: Dict = {
   'scan.oneMoment': { en: 'One moment…' },
   'scan.slowLine': { en: 'The internet is slow. Please wait.' },
   'scan.nextPhoto': { en: 'Next photo' },
-  'scan.notReading': { en: 'Not reading? Go closer, wipe the sticker, turn on the light, or type the number.' },
+  'scan.notReading': { en: 'Not reading? Hold the phone about a hand span above the code, straight. Press creased plastic flat. Or tap the code on the screen.' },
+  'scan.opening': { en: 'Opening the camera…' },
+  'scan.light': { en: 'Light' },
   'scan.batchSticker': { en: 'Sticker {n}' },
   'scan.chooseRack': { en: 'Choose the rack' },
   'scan.rackInUse': { en: '(in use)' },
@@ -577,7 +571,16 @@ const dict: Dict = {
   'scan.stockIn': { en: 'Stock in ({n})' },
   'scan.stockInDone': { en: '{n} put into {rack}' },
   'scan.stockInFail': { en: 'Not saved. Tap Stock in again.' },
-  'scan.stockInUnknown': { en: 'Not in the system: {x}' },
+  'scan.rackBoxGone': { en: 'Not saved yet. This item is no longer in the system, so it was taken off the list. Scan its sticker again, then tap Stock in.' },
+  'scan.rackFrom': { en: 'Now on {rack}, will move here' },
+  'scan.rackHere': { en: 'Already on {rack}' },
+  'scan.rackNext': { en: 'Scan the next rack, or more items.' },
+  'scan.rackAsk': { en: '{n} scanned for {a}, not saved yet.' },
+  'scan.rackAskSave': { en: 'Put them on {a}, then go on with {b}' },
+  'scan.rackAskMove': { en: 'Put them on {b} instead' },
+  'scan.rackFull': { en: 'The list is full. Tap Stock in first, then go on.' },
+  'scan.rackNoLine': { en: 'The list stays on this phone. Tap Stock in again when the internet is back.' },
+  'scan.rackLeave': { en: '{n} not saved yet. Tap Exit again to leave them out.' },
   'scan.doneToday': { en: 'Completed today ({n})' },
   'scan.doneTodayNone': { en: 'Nothing completed yet.' },
   'scan.minutes': { en: '{n} min' },
@@ -944,6 +947,9 @@ const dict: Dict = {
   },
   'me.leaves': {
     en: 'My Leaves',
+  },
+  'common.privacy': {
+    en: 'Privacy policy',
   },
   'me.logout': {
     en: 'Log out',

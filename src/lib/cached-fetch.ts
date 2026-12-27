@@ -191,6 +191,7 @@ function keepInMemory(url: string, entry: CacheEntry<unknown>): void {
 function writeCache<T>(url: string, data: T): void {
   if (typeof window === "undefined") return;
   const fetchedAt = Date.now();
+  justAnswered = { url, at: fetchedAt };
   memCache.delete(url);
   const last = lastBodies.get(url);
   let text = textOf(url, data);
@@ -418,6 +419,10 @@ const RETRIABLE_STATUS = new Set([502, 503, 504]);
 const BIG_COPY_WAIT_MS = 1_500;
 let deviceTooSlow = false;
 const MAX_FETCH_RETRIES = 2;
+// A component that opens this soon after the answer came does not ask again. Only
+// answers this open page got itself count, never a copy found on the device.
+const JUST_ANSWERED_MS = 1_000;
+let justAnswered = { url: "", at: 0 };
 // Wait before retry 1 and 2, somewhere between the two numbers. It used to be
 // 0.2-0.35 s and 0.4-0.55 s: with the database connections all taken, every open
 // screen asked three times within a second and kept them taken. The wide spread
@@ -925,6 +930,15 @@ export function useCachedJson<T = unknown>(
       staleRun.current = NO_STALE_RUN;
       answeredAt.current = 0;
       lastMissAt.current = 0;
+      // A gate or a parent asked for this very URL a moment ago and then drew this
+      // component. The phone opened every sales order with the same question twice,
+      // one after the other. A save drops the copy, so nothing older gets through.
+      const age = justAnswered.url === url && justAnswered.at === cached?.fetchedAt ? Date.now() - justAnswered.at : -1;
+      if (cached && age >= 0 && age < JUST_ANSWERED_MS && !retryStale && !askWith) {
+        answeredAt.current = cached.fetchedAt;
+        fetchingRef.current = false;
+        return;
+      }
     }
 
     // retryStale: after each answer, ask again while the server says it

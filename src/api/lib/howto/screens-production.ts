@@ -759,9 +759,10 @@ export const SCREENS: ScreenEntry[] = [
     sidebar: "Worker app (phone): tap Scan in the bottom bar (opens the camera directly) or SCAN JOB CARD on Home.",
     sections: ["Scan Job Card", "Manual entry", "Completed today"],
     actions: [
-      { label: "Scan QR / Barcode", kind: "button", does: "Opens the live camera; it reads a QR automatically or tap the code to scan (QR mode / Barcode mode switch)." },
-      { label: "Scan many", kind: "button", does: "In the camera: every sticker read goes into a list, then one Complete sends them all. Each line says whether it was saved, and if not, why." },
-      { label: "Upload photo", kind: "button", does: "Reads the QR from one or more photos instead of the live camera." },
+      { label: "Scan QR / Barcode", kind: "button", does: "Opens the camera. Put the line on the code and hold still: a sticker is read at once; on a sheet with many barcodes only the row under the line counts, after about half a second. Tapping a code on the screen reads that one. It beeps, buzzes and flashes green when it is read." },
+      { label: "One at a time", kind: "button", does: "At the bottom of the camera: after each code its card is shown with Complete. The phone remembers which of the two you used last." },
+      { label: "Scan many", kind: "button", does: "At the bottom of the camera: every code read goes into a list at once and the camera goes on; the same code again sounds different and is not added twice. One Complete sends them all. Each line says whether it was saved, and if not, why." },
+      { label: "Upload photo", kind: "button", does: "Reads the QR or the barcode from one or more photos instead of the live camera." },
       {
         label: "Manual entry",
         kind: "filter",
@@ -790,8 +791,8 @@ export const SCREENS: ScreenEntry[] = [
       {
         label: "Stock in",
         kind: "button",
-        does: "After scanning a rack QR: keep scanning packing stickers (each adds one), then Stock in posts them to /api/worker/rack-bulk-stock-in.",
-        sideEffects: "Puts the scanned pieces onto that rack in stock.",
+        does: "After scanning a rack QR: keep scanning packing stickers (each adds one), then Stock in posts them to /api/worker/rack-bulk-stock-in. The camera stays open: scan the next rack and go on.",
+        sideEffects: "Puts the scanned pieces onto that rack in stock, takes them off the rack they were on, and writes the rack on their Packing card.",
       },
       { label: "Cancel", kind: "button", does: "Discards the current scan result without completing anything." },
       { label: "Cannot scan this yet", kind: "row-action", does: "Message, not a button: an earlier step is not scanned yet. It names the piece and the department that still has to scan it. Tell them to scan it, then tap Check again: no need to scan the sticker a second time." },
@@ -972,19 +973,19 @@ export const SCREENS: ScreenEntry[] = [
   {
     path: "/r/:rackId",
     title: "Rack Stock-In (rack QR)",
-    purpose: "Public page opened by scanning a physical rack's QR: scan items into the rack and stock them in, and see what is in the rack now. No login.",
+    purpose: "Page opened by scanning a physical rack's QR: see what is in the rack without signing in; scanning items into it and stocking them in needs a sign-in (worker app, or an office account allowed to add to the warehouse), and the movement records who did it.",
     sidebar: "Not in the sidebar — scan the QR label on the rack with a phone camera.",
     sections: ["Rack Stock-In", "Items to stock in", "In this rack now"],
     actions: [
-      { label: "Scan items", kind: "button", does: "Opens the camera to scan item stickers into the list (GET /api/public/rack-qr/:rackId/item)." },
-      { label: "Move here", kind: "button", does: "When a scanned item already sits on another rack: moves it to this rack (Skip leaves it)." },
+      { label: "Sign in", kind: "button", does: "Shown when nobody is signed in: opens the worker sign-in (or office sign-in) and comes back to this rack. The language is chosen on the same card." },
+      { label: "Not you? Change user", kind: "button", does: "Signs the worker out of the phone and opens the sign-in for the next person." },
+      { label: "Scan items", kind: "button", does: "Opens the camera to scan packing stickers into the list, one after the other (GET /api/public/rack-qr/:rackId/item). An item that is on another rack is marked and moves here. The QR of another rack goes on with that rack; if items are still waiting, the page asks where they belong." },
       {
         label: "Stock In",
         kind: "button",
-        does: "Tap twice to confirm; posts the list to /api/public/rack-qr/:rackId/stock-in.",
-        sideEffects: "Puts the items on this rack in stock.",
+        does: "Posts the list to /api/public/rack-qr/:rackId/stock-in. Then scan the next rack, or more items.",
+        sideEffects: "Puts the items on this rack in stock and takes them off the rack they were on.",
       },
-      { label: "Cancel", kind: "button", does: "Backs out of the confirm." },
     ],
     detail: "basic",
     keywords: ["rack", "stock in", "货架", "入库", "rak", "masuk stok"],
@@ -992,14 +993,14 @@ export const SCREENS: ScreenEntry[] = [
   {
     path: "/p/:token",
     title: "Assign Rack (packing sticker QR)",
-    purpose: "Public page opened by scanning a Packing sticker's QR: set (or clear) the rack that one packed piece is on. No login — the token is the credential.",
+    purpose: "Page opened by scanning a Packing sticker's QR: see which rack one packed piece is on, and set (or clear) it. Reading needs no login; changing needs a worker app sign-in or an office account that may add to the warehouse.",
     sidebar: "Not in the sidebar — scan the QR on a packing sticker with a phone camera.",
     sections: ["Assign Rack", "Which rack did this go onto?"],
     actions: [
       {
         label: "Save rack",
         kind: "button",
-        does: "Saves the chosen rack for this piece (POST /api/public/rack-write/:token/rack). Clear rack removes it after a second tap.",
+        does: "Saves the chosen rack for this piece (POST /api/public/rack-write/:token/rack) under the signed-in person. Clear rack removes it after a second tap.",
         sideEffects: "Changes the piece's rack location; it can be changed again by rescanning.",
       },
       { label: "Cancel", kind: "button", does: "Backs out without saving." },

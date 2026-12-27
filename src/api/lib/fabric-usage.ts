@@ -31,15 +31,20 @@ import { todayYmdMY } from "../../lib/utils";
 // Pre-load every ACTIVE bom_templates row's wipComponents JSON into a
 // productCode → parsed-tree map. Called once per request (production-orders
 // list, fabric-tracking GET, MRP) so per-PO fabric usage stays O(1).
+// `onlyCodes`: the templates of these products.
 // ---------------------------------------------------------------------------
 export async function fetchBomWipComponentsByCode(
   db: D1Database,
+  onlyCodes?: string[],
 ): Promise<Map<string, unknown>> {
   const out = new Map<string, unknown>();
+  if (onlyCodes?.length === 0) return out;
+  const only = onlyCodes ? ` AND productCode IN (${onlyCodes.map(() => "?").join(",")})` : "";
   const res = await db
     .prepare(
-      "SELECT productCode, wipComponents FROM bom_templates WHERE versionStatus = 'ACTIVE'",
+      `SELECT productCode, wipComponents FROM bom_templates WHERE versionStatus = 'ACTIVE'${only} ORDER BY id`,
     )
+    .bind(...(onlyCodes ?? []))
     .all<{ productCode: string | null; wipComponents: string | null }>();
   for (const row of res.results ?? []) {
     if (!row.productCode || !row.wipComponents) continue;
@@ -228,6 +233,8 @@ export function sofaSiblingGroupKey(
 // SQL JOINs bom_templates so baseModel rides along with the same query —
 // avoids a second roundtrip. For products with no ACTIVE BOM template, the
 // row still goes into the bucket (baseModel falls back to productCode).
+// `onlyParents`: the groups of these company SO / CO numbers. The rows come in one
+// fixed order: metres are added up in it, and the last digits depend on it.
 // ---------------------------------------------------------------------------
 export type SofaSiblingsIndex = {
   byGroupKey: Map<string, SiblingPo[]>;
@@ -237,9 +244,12 @@ export type SofaSiblingsIndex = {
 export async function fetchSofaSiblingsByGroupKey(
   db: D1Database,
   orgId?: string | null,
+  onlyParents?: string[],
 ): Promise<SofaSiblingsIndex> {
   const byGroupKey = new Map<string, SiblingPo[]>();
   const baseModelByProductCode = new Map<string, string>();
+  if (onlyParents?.length === 0) return { byGroupKey, baseModelByProductCode };
+  const holes = onlyParents?.map(() => "?").join(",");
   const sql =
     `SELECT po.productCode, po.quantity, po.itemCategory, po.gapInches,
             po.divanHeightInches, po.legHeightInches, po.sizeCode, po.sizeLabel,
@@ -251,8 +261,10 @@ export async function fetchSofaSiblingsByGroupKey(
       WHERE po.itemCategory = 'SOFA'
         AND po.fabricCode IS NOT NULL AND po.fabricCode <> ''
         AND (po.companySOId IS NOT NULL OR po.companyCOId IS NOT NULL)` +
-    (orgId ? " AND po.orgId = ?" : "");
-  const stmt = orgId ? db.prepare(sql).bind(orgId) : db.prepare(sql);
+    (orgId ? " AND po.orgId = ?" : "") +
+    (onlyParents ? ` AND (po.companySOId IN (${holes}) OR po.companyCOId IN (${holes}))` : "") +
+    " ORDER BY po.id, bt.id";
+  const stmt = db.prepare(sql).bind(...(orgId ? [orgId] : []), ...(onlyParents ?? []), ...(onlyParents ?? []));
   const res = await stmt.all<{
     productCode: string | null;
     quantity: number;

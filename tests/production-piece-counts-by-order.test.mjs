@@ -13,7 +13,7 @@ const DDL = `
   CREATE TABLE job_cards (id TEXT PRIMARY KEY, orgId TEXT, productionOrderId TEXT, departmentCode TEXT, wipKey TEXT, sequence INTEGER,
     status TEXT, dueDate TEXT, completedDate TEXT, wipQty INTEGER);
   CREATE TABLE piece_pics (id INTEGER PRIMARY KEY, orgId TEXT, jobCardId TEXT, pic1Id TEXT);
-  CREATE TABLE bom_templates (productCode TEXT, baseModel TEXT, versionStatus TEXT, wipComponents TEXT);`;
+  CREATE TABLE bom_templates (id TEXT, productCode TEXT, baseModel TEXT, versionStatus TEXT, wipComponents TEXT);`;
 
 function world() {
   const w = sqliteD1(DDL);

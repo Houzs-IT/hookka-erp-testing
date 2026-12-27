@@ -95,6 +95,13 @@ test("reconcileCompletedAt keeps an observation only while it still describes th
   );
 });
 
+test("reconcileCompletedAt compares the Malaysia day of the instant, not the UTC one", () => {
+  // 00:15 on 28 December in Malaysia is still the 27th in UTC.
+  const night = "2026-12-27T16:15:00.000Z";
+  assert.equal(reconcileCompletedAt("2026-12-28", night), night);
+  assert.equal(reconcileCompletedAt("2026-12-27", night), null);
+});
+
 test("reconcileCompletedAt returns the input instant or null — never anything else", () => {
   const dates = [
     null,

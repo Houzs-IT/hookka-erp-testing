@@ -124,3 +124,18 @@ test("changing the phone number takes the current PIN, and a wrong one does not 
   assert.equal((await patch({ phone: "011-111 1111", pin: "123456" })).body.success, true);
   assert.equal(phone(), "011-111 1111");
 });
+
+// Twenty set-ups or resets from one network in 15 minutes: nobody typed anything
+// wrong, so the answer must not say so.
+test("a full network is told it is the network, on set-up and on reset", needsSqlite, async () => {
+  const busy = "Too many PIN set-ups from this network. Wait 15 minutes or ask the office.";
+  const setup = (w, i) => w.call("/api/worker-auth/login", { empNo: `EMP-${100 + i}`, firstTimePin: "111111", phoneLast4: "6789" });
+  const reset = (w, i) => w.call("/api/worker-auth/reset-pin", { empNo: `EMP-${100 + i}`, phoneLast4: "6789", newPin: "999999" });
+  for (const ask of [setup, reset]) {
+    const w = await world();
+    for (let i = 0; i < 20; i++) assert.equal((await ask(w, i)).status, 401);
+    const r = await ask(w, 20);
+    assert.equal(r.status, 429);
+    assert.equal(r.body.error, busy);
+  }
+});

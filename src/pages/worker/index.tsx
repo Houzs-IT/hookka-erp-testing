@@ -236,7 +236,7 @@ async function getPunchLocation(
     // enableHighAccuracy:false → uses wifi/cell, not just GPS satellites, so a
     // fix arrives INDOORS (high-accuracy GPS often times out on a factory floor
     // and left every punch with null location). ±50-100m is usually enough for the
-    // factory fence (150 m). Longer timeout so a slow first fix still lands.
+    // factory fence (200 m). Longer timeout so a slow first fix still lands.
     // maximumAge:60000 → reuse a fix from the last 60s instead of spinning a
     // fresh GPS request on a rapid second punch.
     navigator.geolocation.getCurrentPosition(

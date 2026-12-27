@@ -91,7 +91,7 @@ const EXPECTED_PREFIXES = [
   // token is the plain rack_locations.id (stock-in is additive/low-risk; the
   // worker endpoint already accepts a bare rack id). GET exposes only the rack
   // label + item count; POST /stock-in writes via the shared
-  // buildRackStockInStatements helper. See routes/public-rack-qr.ts.
+  // stockInToRack. See routes/public-rack-qr.ts.
   "/api/public/rack-qr/",
   // 2026-06-24 — public packing-sticker → RACK assignment (the ITEM→RACK
   // direction). A storekeeper scans the QR on a Packing sticker with a normal

@@ -4536,7 +4536,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/consignment-orders/:id",
    "audit": "route (before+after)",
    "tier": "normal",
@@ -18180,23 +18180,16 @@
    "module": "worker",
    "file": "src/api/routes/worker.ts",
    "permissions": [],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "action",
+    "lat",
+    "lng",
+    "photo"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "watched (before+after)",
-   "deletesRows": {
-    "tables": [
-     "payroll_hour_deductions"
-    ],
-    "soft": false,
-    "allowed": [],
-    "unallowed": [
-     "payroll_hour_deductions"
-    ],
-    "softAllowed": false,
-    "replacesOwnLines": false
-   },
+   "audit": "none",
    "tier": "never",
    "reason": "worker phone app (worker PIN token), not an office login"
   },
@@ -18361,9 +18354,21 @@
     "rackLocationId"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "rack_items"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "rack_items"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "worker phone app (worker PIN token), not an office login"
   },

@@ -100,6 +100,10 @@ type PinRow = {
   mustReset?: boolean | number | null;
   must_reset?: boolean | number | null;
 };
+// The per-connection limit on setting and resetting PINs: it counts everybody on
+// the network, so it must not say the reader typed anything wrong.
+const NETWORK_BUSY = "Too many PIN set-ups from this network. Wait 15 minutes or ask the office.";
+
 /**
  * Tries are counted in the database, one statement each, so two at once are two.
  * Keys run narrowest first: a connection over its own limit adds nothing to the
@@ -108,15 +112,15 @@ type PinRow = {
 async function tooManyTries(c: Context<Env>, action: "login" | "reset", empNo: string): Promise<Response | null> {
   const who = empNoKey(empNo);
   const ip = clientIp(c);
-  const limits: [string, number][] =
+  const limits: [string, number, string?][] =
     action === "login"
       ? [[`w1:login:${who}|${ip}`, 10], [`w1:login:${who}`, 30]]
-      : [[`w1:reset:${who}|${ip}`, 10], [`w1:reset|${ip}`, 20], [`w1:reset:${who}`, 10]];
-  for (const [key, max] of limits) {
+      : [[`w1:reset:${who}|${ip}`, 10], [`w1:reset|${ip}`, 20, NETWORK_BUSY], [`w1:reset:${who}`, 10]];
+  for (const [key, max, message] of limits) {
     const count = await recordLoginFailure(c.var.DB, key);
     if (count === 0) return checkLoginRateLimit(c, `w${action}:${who}`);
     if (count > max) {
-      return c.json({ success: false, error: "Too many login attempts. Please wait 15 minutes before trying again." }, 429);
+      return c.json({ success: false, error: message ?? "Too many login attempts. Please wait 15 minutes before trying again." }, 429);
     }
   }
   return null;
@@ -132,7 +136,9 @@ const PHONE_LOCK_MS = 24 * 60 * 60 * 1000;
 async function phoneProofTry(c: Context<Env>, empNo: string): Promise<{ denied: Response | null; tries: number }> {
   const who = empNoKey(empNo);
   const locked = () => c.json({ success: false, error: "Too many wrong tries. Ask your supervisor or HR to set a new PIN for you." }, 429);
-  if ((await recordLoginFailure(c.var.DB, `w1:phone|${clientIp(c)}`)) > 20) return { denied: locked(), tries: 0 };
+  if ((await recordLoginFailure(c.var.DB, `w1:phone|${clientIp(c)}`)) > 20) {
+    return { denied: c.json({ success: false, error: NETWORK_BUSY }, 429), tries: 0 };
+  }
   const tries = await recordLoginFailure(c.var.DB, `w1:phone:${who}`, Date.now(), PHONE_LOCK_MS);
   if (tries === 0) return { denied: await checkLoginRateLimit(c, `wphone:${who}`, PHONE_TRIES, PHONE_LOCK_MS / 1000), tries };
   return { denied: tries > PHONE_TRIES ? locked() : null, tries };
@@ -431,6 +437,18 @@ export async function resolveWorkerToken(
   db: D1Database,
   token: string | undefined,
 ): Promise<string | null> {
+  return (await resolveWorkerSession(db, token))?.workerId ?? null;
+}
+
+/**
+ * The same check for a route that needs more about the worker: `more` is read in
+ * the one question. `cols` start with a comma; `w` is the workers row.
+ */
+export async function resolveWorkerSession<T extends object>(
+  db: D1Database,
+  token: string | undefined,
+  more: { cols: string; joins: string; args: unknown[] } = { cols: "", joins: "", args: [] },
+): Promise<(T & { workerId: string }) | null> {
   if (!token) return null;
   // The token is only good while the worker may use the app: a leaver keeps
   // it up to and including their last working day, then every worker-token
@@ -441,12 +459,12 @@ export async function resolveWorkerToken(
     .prepare(
       // t.*: expires_at is read without naming it, so the query still answers
       // before the first sign-in after a release has added the column.
-      `SELECT t.*, t.workerId AS "workerId", w.status AS "status", w.resignedAt AS "resignedAt", t.token AS "stored", t.issuedAt AS "issuedAt"
-         FROM worker_tokens t JOIN workers w ON w.id = t.workerId
+      `SELECT t.*, t.workerId AS "workerId", w.status AS "status", w.resignedAt AS "resignedAt", t.token AS "stored", t.issuedAt AS "issuedAt"${more.cols}
+         FROM worker_tokens t JOIN workers w ON w.id = t.workerId${more.joins}
         WHERE t.token IN (?, ?)`,
     )
-    .bind(...(await sessionLookupKeys(token)))
-    .first<{ workerId: string; status: string | null; resignedAt: string | null; stored?: string; issuedAt?: number | string | null; expiresAt?: number | string | null; expires_at?: number | string | null }>();
+    .bind(...more.args, ...(await sessionLookupKeys(token)))
+    .first<T & { workerId: string; status: string | null; resignedAt: string | null; stored?: string; issuedAt?: number | string | null; expiresAt?: number | string | null; expires_at?: number | string | null }>();
   if (!row) return null;
   const now = Date.now();
   const end = Number(row.expiresAt ?? row.expires_at) || 0;
@@ -461,7 +479,7 @@ export async function resolveWorkerToken(
     }
   }
   if (row.stored === token) await hashStoredToken(db, "worker_tokens", token);
-  return canUseWorkerApp(row, todayYmdMY()) ? row.workerId : null;
+  return canUseWorkerApp(row, todayYmdMY()) ? row : null;
 }
 
 export default app;

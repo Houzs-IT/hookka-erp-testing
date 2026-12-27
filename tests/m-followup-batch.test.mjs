@@ -105,7 +105,8 @@ test("M7: a failed meeting upload is retried on its own meeting id, never by sav
 
 test("M13: lone small controls use the existing m-hit class (no new component)", () => {
   assert.match(read("src/pages/m/components/QrModal.tsx"), /className="m-hit"\s+onClick=\{onClose\}/);
-  assert.match(read("src/pages/m/components/ScanSheet.tsx"), /className="m-hit"\s+onClick=\{onClose\}/);
+  // The camera screen is shared by all scanners: 48 px buttons.
+  assert.match(read("src/components/scan-overlay.tsx"), /const ROUND = "flex h-12 w-12 /);
   const sheets = read("src/pages/m/screens/comms/meetings/MeetSheets.tsx");
   assert.match(sheets, /className="m-hit" onClick=\{\(\) => onRoomFilter/);
   assert.match(sheets, /className="m-hit" disabled=\{saving\} onClick=\{\(\) => onMove/);

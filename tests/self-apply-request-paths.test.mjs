@@ -4,7 +4,8 @@
 // the report tables were on every request.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ensureAttendanceGeo, ensureNonprodRequests } from "../src/api/routes/worker.ts";
+import { ensureNonprodRequests } from "../src/api/routes/worker.ts";
+import { ensureAttendanceGeo } from "../src/api/lib/attendance-read.ts";
 import { ensureDeptScanEvents } from "../src/api/lib/punch-autofill.ts";
 import { ensureClosedMonthTable } from "../src/api/lib/closed-month.ts";
 import { ensureFeedSnapshotTable } from "../src/api/lib/dashboard-snapshot.ts";
@@ -18,7 +19,7 @@ const ENSURES = {
   ensureComplianceSnapshotTable, ensureBriefSnapshotTable, ensureFgStockSnapshotTable,
 };
 
-const COLUMNS = ["id", "clockinlat", "clockinlng", "clockoutlat", "clockoutlng", "clockinphoto", "clockoutphoto", "category", "kind", "job_card_id", "reject_reason", "approved_hours", "taken_from"];
+const COLUMNS = ["id", "clockinlat", "clockinlng", "clockoutlat", "clockoutlng", "clockinphoto", "clockoutphoto", "after_punch_open", "category", "kind", "job_card_id", "reject_reason", "approved_hours", "taken_from"];
 const INDEXES = ["idx_worker_nonprod_requests_worker", "idx_worker_nonprod_requests_status", "idx_dept_scan_events_worker_date"];
 
 /** A database that has everything, or one whose catalog is empty and refuses DDL. */

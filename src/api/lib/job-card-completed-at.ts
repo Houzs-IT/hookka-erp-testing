@@ -120,8 +120,9 @@ export function observedCompletionAt(nowIso: string): string {
  *                                   day, and a timestamp contradicting its own
  *                                   date column is worse than no timestamp
  *
- * Both sides are compared on their leading `YYYY-MM-DD`, which is how the rest
- * of this codebase compares a completion date (`substr(completedDate,1,10)`).
+ * `completedDate` is a Malaysia date and the instant is stored in UTC, so the
+ * instant is read as its Malaysia day: between 00:00 and 08:00 in Malaysia the
+ * two calendars differ.
  */
 export function reconcileCompletedAt(
   completedDate: string | null | undefined,
@@ -130,6 +131,8 @@ export function reconcileCompletedAt(
   if (!completedDate) return null;
   if (!priorCompletedAt) return null;
   const dayOfDate = String(completedDate).slice(0, 10);
-  const dayOfInstant = String(priorCompletedAt).slice(0, 10);
+  const at = Date.parse(String(priorCompletedAt));
+  if (Number.isNaN(at)) return null;
+  const dayOfInstant = new Date(at + 8 * 3600 * 1000).toISOString().slice(0, 10);
   return dayOfDate === dayOfInstant ? String(priorCompletedAt) : null;
 }

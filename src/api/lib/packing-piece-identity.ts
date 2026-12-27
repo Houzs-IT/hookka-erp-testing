@@ -8,7 +8,7 @@
 //   • the office Packing-sheet rack dropdown + the /p/ piece-sticker scan + the
 //     worker scan   → all funnel through applyPackingRack (packing-rack-write.ts)
 //   • the /r/ rack-QR "scan items" stock-in  → public-rack-qr.ts (resolve +
-//     buildRackStockInStatements + currentRackOfPiece)
+//     stockInToRack)
 //
 // They previously each in-lined the same description/notes formula, which is
 // exactly the kind of duplicated rule that drifts. This is the single source.
