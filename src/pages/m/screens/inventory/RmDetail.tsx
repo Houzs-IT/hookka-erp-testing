@@ -30,6 +30,7 @@ import { useInvToast } from "./inv-toast";
 import { ReduceStockSheet } from "./ReduceStockSheet";
 
 const MOVES_PAGE = 20;
+const USED_PAGE = 20;
 
 export function RmDetail({ id }: { id: string }) {
   const perms = useInvPerms();
@@ -40,6 +41,7 @@ export function RmDetail({ id }: { id: string }) {
   const usedRes = useCachedJson<{ data?: { products?: unknown } }>(rm ? URLS.usedIn(id) : null);
   const supRes = useCachedJson<unknown>(rm && rm.itemCode !== "—" ? URLS.suppliers(rm.itemCode) : null);
   const [movesShown, setMovesShown] = useState(MOVES_PAGE);
+  const [usedShown, setUsedShown] = useState(USED_PAGE);
   const [reducing, setReducing] = useState(false);
   const showDock = !!rm && !perms.loading && perms.module;
   const toast = useInvToast(showDock);
@@ -146,11 +148,12 @@ export function RmDetail({ id }: { id: string }) {
         <>
           <Label t="USED IN PRODUCTS" r={String(usedIn.length)} />
           <Rows
-            rows={usedIn.map((p) => ({
+            rows={usedIn.slice(0, usedShown).map((p) => ({
               k: str(p, "productCode", "product_code"),
               v: [str(p, "productName", "product_name"), num(p, "qtyPerUnit") > 0 ? `${num(p, "qtyPerUnit")} ${str(p, "unit")}`.trim() + " each" : ""].filter(Boolean).join(" · "),
             }))}
           />
+          {usedIn.length > usedShown ? <MoreButton left={usedIn.length - usedShown} onTap={() => setUsedShown((v) => v + USED_PAGE)} /> : null}
         </>
       ) : usedRes.failure && usedRes.failure.status !== 403 ? (
         <>

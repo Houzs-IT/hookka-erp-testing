@@ -62,6 +62,8 @@ test("a charge on a goods receipt can be previewed and spread over its stock", a
   assert.equal(seen.batches[0].allocSen, 500);
   ok(await call("POST", "/api/accounting/landed-cost", { grn: grn.grnNumber, amountSen: 500 }));
   assert.equal(one("SELECT unit_cost_sen AS c FROM rm_batches").c, 200);
+  ok(await call("POST", "/api/accounting/landed-cost", { grn: grn.grnNumber, amountSen: 100 }));
+  assert.equal(one("SELECT unit_cost_sen AS c FROM rm_batches").c, 210, "a second charge adds to the first");
 });
 
 test("a raw material says which products use it, and how much each", async () => {
@@ -153,6 +155,19 @@ test("a printed packing sticker is still found after the order's production is r
   assert.equal(kept.length, 2);
   assert.deepEqual(kept.map((k) => [k.t, k.d]), [[first.token, "PACKING"], [second.token, "PACKING"]]);
   for (const k of kept) assert.match(String(k.a), /^\d{4}-\d\d-\d\dT/);
+
+  // The kept copies carry the ids of the cards that replaced them: they are for
+  // finding a sticker only and must not count again.
+  const card = one("SELECT jc.id AS id, jc.wip_qty AS q FROM job_cards jc JOIN production_orders po ON po.id = jc.production_order_id WHERE jc.department_code = 'PACKING' AND po.po_no = ?", first.poNo);
+  assert.equal(one("SELECT COUNT(*) AS n FROM job_cards_archive WHERE id = ?", card.id).n, 2);
+  const made = ok(await call("POST", "/api/work-orders", { dept: "PACKING", source: "SCHEDULE", requestId: "packing-after-rebuild", lines: [{ jobCardIds: [card.id] }] }));
+  const wo = ok(await call("GET", `/api/work-orders/${made.id}?materials=0`));
+  const oneCard = Number(one("SELECT SUM(qty) AS q FROM work_order_cards WHERE work_order_id = ?", made.id).q);
+  assert.equal(wo.qty, oneCard, "the order's quantity");
+  assert.equal(wo.lines[0].cards.length, 1, "the order's cards");
+  const withOld = ok(await call("GET", "/api/production-orders?includeArchive=true"));
+  const packing = withOld.find((p) => p.poNo === first.poNo).jobCards.filter((j) => j.departmentCode === "PACKING");
+  assert.equal(packing.length, 1, "the production order's packing cards");
 });
 
 test("an order with no company number is not linked to every line without one", async () => {

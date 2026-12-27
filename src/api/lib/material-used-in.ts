@@ -60,7 +60,7 @@ export async function productsUsingMaterial(
         `SELECT b.*, p.code AS "usedCode", p.name AS "usedName", p.category AS "usedCategory"
            FROM bom_templates b
            JOIN products p ON p.code = b.productCode
-          WHERE p.orgId = ? AND b.versionStatus = 'ACTIVE'
+          WHERE p.orgId = ? AND COALESCE(b.orgId, p.orgId) = p.orgId AND b.versionStatus = 'ACTIVE'
           ORDER BY p.code, b.effectiveFrom DESC`,
       )
       .bind(orgId)
@@ -79,7 +79,7 @@ export async function productsUsingMaterial(
 
   const code = itemCode.trim().toUpperCase();
   const nameHas = opts.nameHas?.trim().toLowerCase();
-  const limit = opts.limit ?? 200;
+  const limit = opts.limit ?? Infinity;
   const seen = new Set<string>();
   const out: ProductUsingMaterial[] = [];
   for (const t of bomRes.results ?? []) {

@@ -18282,9 +18282,11 @@ type LandedBatchRow = {
 };
 
 async function landedBatchesForGrn(
-  db: Env["Variables"]["DB"],
+  rawDb: Env["Variables"]["DB"],
   grnKey: string,
 ): Promise<{ grnId: string; grnNumber: string; batches: LandedBatchRow[] } | null> {
+  // Fresh: a second charge within a minute must build on the first one's cost.
+  const db = freshReads(rawDb);
   const grn = await db
     .prepare("SELECT id, grnNumber FROM grns WHERE id = ? OR grnNumber = ?")
     .bind(grnKey, grnKey)

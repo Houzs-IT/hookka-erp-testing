@@ -183,20 +183,29 @@ export async function archiveColumnList(
 /**
  * Build the `includeArchive` UNION source for a (hot, archive) table pair, or
  * null on failure (caller falls back to the legacy SELECT * literal).
+ *
+ * An order edit that rebuilds production keeps a copy of each card with a printed
+ * sticker (buildProductionRebuild), and the new card gets the same id. Such a copy
+ * is left out, or the card would count twice; only the reads that look a sticker
+ * up ask for it with `replacedCards`.
  */
 export async function archiveUnionSource(
   db: D1Database,
   hot: string,
   archive: string,
+  opts: { replacedCards?: boolean } = {},
 ): Promise<string | null> {
   const list = await archiveColumnList(db, hot, archive);
   if (!list) return null;
+  const only = hot === "job_cards" && !opts.replacedCards
+    ? ` WHERE NOT EXISTS (SELECT 1 FROM production_orders p WHERE p.id = ${archive}.production_order_id)`
+    : "";
   // Hot side projects '' archivedAt (hot has no such column); archive side
   // surfaces its native archived_at under the same camelCase alias, so the
   // exposed field name stays `archivedAt` exactly as before.
   return (
     `(SELECT ${list}, '' AS "archivedAt" FROM ${hot}` +
     ` UNION ALL ` +
-    `SELECT ${list}, "archived_at" AS "archivedAt" FROM ${archive})`
+    `SELECT ${list}, "archived_at" AS "archivedAt" FROM ${archive}${only})`
   );
 }
