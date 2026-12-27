@@ -17,6 +17,8 @@ import { groupSoDos } from "../../lib/so-sent-dos";
 import { loadUnappliedCustomerAdvancesUntimed } from "../lib/customer-advances";
 import { loadOverdueLocks, overdueLockBody } from "../lib/overdue-lock";
 import { freshReads } from "../lib/db-reads";
+import { loadDosAllReturned, markNothingToInvoice } from "../lib/do-all-returned";
+import { cameBackRefusal } from "../../lib/delivery-return-qty";
 import { isDoPickFor, loadDoPickList, loadDoPickListForSo, type DoPickFor } from "../lib/do-pick-list";
 import { casGuardSql, isCasMiss, staleStatusMessage } from "../lib/status-cas";
 import { ensureStockOrderSchema } from "../lib/stock-orders";
@@ -294,6 +296,7 @@ app.get("/", async (c) => {
       order.invoiceNo = invoiceMap.get(o.id) ?? "";
       return order;
     });
+    await markNothingToInvoice(db, data);
     return c.json({ success: true, data, total: data.length });
   }
 
@@ -393,6 +396,7 @@ app.get("/", async (c) => {
     order.invoiceNo = invoiceMap.get(o.id) ?? "";
     return order;
   });
+  await markNothingToInvoice(db, data);
   return c.json({ success: true, data, page, limit, total });
 });
 
@@ -2257,6 +2261,7 @@ app.get("/:id/billable-lines", async (c) => {
   // would not exist. Migration files are inert here (CLAUDE.md).
   await ensureDoPartialInvoiceColumns(c.var.DB);
   const st = await loadDoBillingState(c.var.DB, id);
+  const allBack = (await loadDosAllReturned(freshReads(c.var.DB), [id])).has(id);
   return c.json({
     success: true,
     data: {
@@ -2272,7 +2277,7 @@ app.get("/:id/billable-lines", async (c) => {
       // that one invoice. The dialog says so instead of offering a picker that
       // could not be honoured.
       legacyInvoiceNo: st.legacyInvoice?.invoiceNo ?? null,
-      refusal: doBillingRefusal(doRow.doNo, st),
+      refusal: doBillingRefusal(doRow.doNo, st) ?? (allBack ? cameBackRefusal(doRow.doNo) : null),
     },
   });
 });

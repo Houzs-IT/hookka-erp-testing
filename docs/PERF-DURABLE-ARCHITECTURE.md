@@ -51,6 +51,10 @@ Approach: build shared tooling first, pilot on **Delivery**, byte-identical veri
 - **Hyperdrive**: Smart Placement (Worker near DB — sequential queries cost 20–30ms each far, 1–3ms
   near), it caches query results; avoid long transactions (block pool reuse). [cloudflare docs]
 
+- **One trip per question (2026-12-27, BUG-2026-12-27-121352):** `src/api/lib/pg-one-trip.ts`. A question with values
+  takes one round trip from its second time on a server instance (before: two), `batch` takes three whatever its length,
+  a batch that only reads takes one. Questions that do not need each other's answer should be started together.
+
 ## Target architecture — two pillars + infra
 
 ### Pillar 1 — Server: never load the whole org
