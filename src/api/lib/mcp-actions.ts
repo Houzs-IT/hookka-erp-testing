@@ -24,7 +24,7 @@
 //                        kept only while it waits for the person's yes.
 // The owner switch is kv_config['mcp_actions_enabled'] = {"enabled": true|false}.
 // ---------------------------------------------------------------------------
-import { memoizeSelfApply } from "./self-apply";
+import { memoizeSelfApply, runSelfApply } from "./self-apply";
 import { invalidAddresses, parseAddressList } from "./mail-threading";
 
 type Db = D1Database;
@@ -83,8 +83,9 @@ const MAX_AHEAD_MS = 366 * 24 * 3600_000;
 let _ready: Promise<void> | null = null;
 
 export function ensureActionTables(db: Db): Promise<void> {
-  return memoizeSelfApply(() => _ready, (p) => { _ready = p; }, async () => {
-    const stmts = [
+  // The menu's counts ask for this every minute on every open page: only what is missing is sent.
+  return memoizeSelfApply(() => _ready, (p) => { _ready = p; }, () =>
+    runSelfApply(db, "mcp-actions", [
       `CREATE TABLE IF NOT EXISTS mcp_pending_actions (
          id            TEXT PRIMARY KEY,
          token_id      TEXT NOT NULL,
@@ -104,9 +105,7 @@ export function ensureActionTables(db: Db): Promise<void> {
       `ALTER TABLE mcp_pending_actions ADD COLUMN IF NOT EXISTS awaiting_since TEXT`,
       // PR E review (2026-12-17): a bulk change counts as several actions in the day's action count (NULL = 1).
       `ALTER TABLE mcp_pending_actions ADD COLUMN IF NOT EXISTS weight INTEGER`,
-    ];
-    for (const s of stmts) await db.prepare(s).run();
-  });
+    ]));
 }
 
 export function _resetActionStoreForTests(): void {

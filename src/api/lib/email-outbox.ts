@@ -13,6 +13,7 @@
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { sendMail, type EmailAttachment } from "./email";
+import { memoizeSelfApply, runSelfApply, selfApplyForRead } from "./self-apply";
 import { tryGetOrgId } from "./tenant";
 import { DEFAULT_BUCKET, getFile, putFile } from "./supabase-storage";
 
@@ -305,21 +306,8 @@ export function sanitizeAttachments(
 // attachments_json is snake_case like its sibling columns, so it passes
 // translateSql() untouched and lands exactly as spelled.
 // ---------------------------------------------------------------------------
-let outboxMigrations = false;
+let outboxMigrations: Promise<void> | null = null;
 async function ensureOutboxMigrations(db: D1Database): Promise<void> {
-  if (outboxMigrations) return;
-
-  try {
-    await db
-      .prepare(
-        "ALTER TABLE outbox_emails ADD COLUMN IF NOT EXISTS attachments_json TEXT",
-      )
-      .run();
-  } catch {
-    // ignore — column may already exist or DDL transiently rejected; a
-    // real schema error resurfaces on the INSERT/SELECT with a clearer
-    // message.
-  }
   // Widen the status CHECK to allow 'SENDING' — the atomic-claim status the
   // drain sets on a row BEFORE contacting the provider (the per-row lock that
   // stops the eager push racing the cron into a double-send). Migration 0081
@@ -327,29 +315,18 @@ async function ensureOutboxMigrations(db: D1Database): Promise<void> {
   // outbox_emails_status_check and THREW, 500ing the ENTIRE drain on the very
   // first row — the queue never delivered (2026-06-24: 50 customer DO/Invoice
   // notices stuck PENDING for 12h+, surfaced by the new Auto-sent view).
-  // Postgres has no ADD CONSTRAINT IF NOT EXISTS, so drop + re-add; both are
-  // wrapped so a transient DDL rejection never poisons the cached promise.
-  // The new set is a superset of every status already in the table, so the
-  // re-ADD validates cleanly. Runs once per isolate boot (cached promise).
-  try {
-    await db
-      .prepare(
+  //
+  // Through runSelfApply: once the CHECK lists these statuses nothing is sent.
+  // Before, every server that started dropped it and made it again, and the
+  // whole mail queue waited for the lock (BUG-2026-12-27-173843).
+  await selfApplyForRead("email-outbox", () =>
+    memoizeSelfApply(() => outboxMigrations, (p) => { outboxMigrations = p; }, () =>
+      runSelfApply(db, "email-outbox", [
+        "ALTER TABLE outbox_emails ADD COLUMN IF NOT EXISTS attachments_json TEXT",
         "ALTER TABLE outbox_emails DROP CONSTRAINT IF EXISTS outbox_emails_status_check",
-      )
-      .run();
-  } catch {
-    /* ignore — constraint absent / transient DDL rejection */
-  }
-  try {
-    await db
-      .prepare(
         "ALTER TABLE outbox_emails ADD CONSTRAINT outbox_emails_status_check CHECK (status IN ('PENDING','SENDING','RETRYING','SENT','FAILED'))",
-      )
-      .run();
-  } catch {
-    /* ignore — already present, or a concurrent isolate re-added it */
-  }
-  outboxMigrations = true;
+      ])),
+  );
 }
 
 /**
