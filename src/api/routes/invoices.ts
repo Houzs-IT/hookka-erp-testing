@@ -577,6 +577,16 @@ async function buildCancelReversalStatements(
   actorUserId: string | null,
   fallbackOrgId: string,
 ): Promise<{ statements: D1PreparedStatement[]; reversedNetSen: number }> {
+  // Continue leg numbering after any existing invoice_void legs — the ledger
+  // is UNIQUE(orgId, sourceType, sourceId, legNo), and a partially-reversed
+  // invoice already owns the low leg numbers. Read BEFORE the net: when another run
+  // reverses the same invoice in between, the net is 0 or the numbers collide.
+  const maxRow = await db
+    .prepare(
+      "SELECT COALESCE(MAX(legNo), 0) AS m FROM ledger_journal_entries WHERE sourceType = 'invoice_void' AND sourceId = ?",
+    )
+    .bind(invoiceId)
+    .first<{ m: number }>();
   const cur =
     (
       await db
@@ -593,15 +603,6 @@ async function buildCancelReversalStatements(
     net.set(l.accountCode, (net.get(l.accountCode) ?? 0) + (Number(l.debitSen) || 0) - (Number(l.creditSen) || 0));
     if (!legOrg && l.orgId) legOrg = String(l.orgId);
   }
-  // Continue leg numbering after any existing invoice_void legs — the ledger
-  // is UNIQUE(orgId, sourceType, sourceId, legNo), and a partially-reversed
-  // invoice already owns the low leg numbers.
-  const maxRow = await db
-    .prepare(
-      "SELECT COALESCE(MAX(legNo), 0) AS m FROM ledger_journal_entries WHERE sourceType = 'invoice_void' AND sourceId = ?",
-    )
-    .bind(invoiceId)
-    .first<{ m: number }>();
   const legs: LedgerEntryInput[] = [];
   let legNo = (Number(maxRow?.m) || 0) + 1;
   let reversedNetSen = 0;

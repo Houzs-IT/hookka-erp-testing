@@ -11,6 +11,7 @@ globalThis.fetch = async () => {
 };
 
 const { runNightlyGlPostings } = await imp("src/api/lib/nightly-gl-post.ts");
+const { sweepCancelledInvoiceReversals } = await imp("src/api/routes/invoices.ts");
 const { backfillPiGlPostings } = await imp("src/api/routes/purchase-invoices.ts");
 
 const MANY = process.env.PG_TEST_URL ? 20 : 300;
@@ -73,6 +74,30 @@ test("two runs at the same moment post each document once", needsSqlite, async (
   const keys = w.written().map((r) => `${r.sourceType ?? r.source_type} ${r.sourceId ?? r.source_id} ${r.accountCode ?? r.account_code}`);
   assert.equal(new Set(keys).size, keys.length, "no document has a leg twice");
   assert.equal(keys.length, 2 * 3 + 2 * 2 + 2 * 2);
+});
+
+test("a second run that reverses an invoice while the first is reading it does not reverse it twice", needsSqlite, async () => {
+  const w = world({ posted: 0, missing: 1 });
+  // The other run does its whole work after the first of the two reads about the invoice.
+  let other = null;
+  const slow = (s) => new Proxy(s, {
+    get: (t, k) => {
+      if (k === "bind") return (...a) => slow(t.bind(...a));
+      if (k !== "all" && k !== "first") return typeof t[k] === "function" ? t[k].bind(t) : t[k];
+      return async (...a) => {
+        const out = await t[k](...a);
+        if (!other) await (other = sweepCancelledInvoiceReversals(w.DB, true));
+        return out;
+      };
+    },
+  });
+  const DB = {
+    ...w.DB,
+    prepare: (sql) => (/FROM ledger_journal_entries\s+WHERE source(Id|Type) = .*(sourceId = \?|'invoice%')/s.test(sql) ? slow(w.DB.prepare(sql)) : w.DB.prepare(sql)),
+  };
+  await sweepCancelledInvoiceReversals(DB, true).catch(() => {});
+  assert.equal((await other)?.needingReversal, 1, "the other run did its work in between");
+  assert.equal(w.written().length, 2, "one reversal, two legs");
 });
 
 for (const [broken, sql, ran] of [
