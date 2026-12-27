@@ -320,7 +320,7 @@ export const GUIDES: HowToGuide[] = [
     module: "Quality",
     companies: ["ALL"],
     purpose:
-      `Record the result of a scheduled quality inspection: PASS / FAIL / N/A for every checklist item, with a reason and a photo for every FAIL. The office QC page handles all stages (raw material on receipt, in-process, finished goods), skips and history; floor workers can also do today's in-process checks for their own department on the phone (see the variant).`,
+      `Record the result of a scheduled quality inspection: PASS / FAIL / N/A for every checklist item, with a reason and a photo for every FAIL. The office QC page handles all stages (raw material on receipt, stored material drawn for production that day, in-process, finished goods), skips and history; floor workers can also do today's in-process checks for their own department on the phone (see the variant).`,
     prerequisites: [
       `An active checklist template exists for the department / stage (QUALITY → QC / Quality, "Templates" tab).`,
       `An inspection slot is open (slots are raised automatically; the office can also press "Make today's checks").`,

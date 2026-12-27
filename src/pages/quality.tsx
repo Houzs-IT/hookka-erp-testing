@@ -339,7 +339,7 @@ function PendingTab() {
         created?: number; skipped?: number; skippedNoActivity?: number;
         rmCreated?: number; rmReceipts?: number; rmNoTemplate?: number;
         fgCreated?: number; fgUnits?: number; fgUnresolved?: number;
-        storedCreated?: number; storedBatchesIssued?: number; checksFailed?: number;
+        storedCreated?: number; storedBatchesIssued?: number; storedNoTemplate?: number; checksFailed?: number;
       };
       if (!res.ok || !json.success) throw new Error(json.error ?? "Generate failed");
       invalidateCachePrefix("/api/qc-pending");
@@ -357,6 +357,9 @@ function PendingTab() {
           ? `${json.rmNoTemplate} receipt line group(s) matched NO checklist — tell QC.`
           : "",
         `Stored material: ${json.storedCreated ?? 0} new, ${json.storedBatchesIssued ?? 0} batch(es) drawn today.`,
+        (json.storedNoTemplate ?? 0) > 0
+          ? `${json.storedNoTemplate} stored-material check(s) matched NO checklist — tell QC.`
+          : "",
         (json.checksFailed ?? 0) > 0
           ? `${json.checksFailed} kind(s) of check could not be made because of an error — tell IT.`
           : "",
@@ -854,8 +857,8 @@ function DoInspectionForm({
                   <>
                     This batch has been in the store for{" "}
                     <strong>{insp.sourceBatchAgeDays} day{insp.sourceBatchAgeDays === 1 ? "" : "s"}</strong>
-                    {insp.sourceGrnNo ? ` — it arrived on ${insp.sourceGrnNo}` : ""}. It passed on
-                    arrival; this check asks whether it is still good now.
+                    {insp.sourceGrnNo ? ` — it arrived on ${insp.sourceGrnNo}` : ""}. This check asks
+                    whether it is still good now.
                   </>
                 ) : (
                   <>A daily look at the store itself, not at one batch.</>

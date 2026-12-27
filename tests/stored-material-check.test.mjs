@@ -122,11 +122,33 @@ test("a FAIL tags the batch and leaves its stock alone; a skip is kept", needsSq
   assert.equal((await send("/trigger", { slot: SLOT_16 })).body.storedCreated, 0);
 });
 
-test("a question that fails is counted in the reply, and nothing is raised twice", needsSqlite, async () => {
+test("a question that fails is counted in the reply", needsSqlite, async () => {
   const { lite, send } = world();
   lite.sqlite.exec("DROP TABLE cost_ledger");
   const r = (await send("/trigger", { slot: SLOT_12 })).body;
   assert.equal(r.ok, true);
   assert.equal(r.checksFailed, 1);
   assert.equal(r.storedCreated, 0);
+});
+
+test("when the already-checked question fails, a second run raises nothing twice", needsSqlite, async () => {
+  const { lite, send } = world();
+  await send("/trigger", { slot: SLOT_12 });
+  const prepare = lite.DB.prepare.bind(lite.DB);
+  lite.DB.prepare = (sql) => {
+    if (sql.includes("rm_check_kind = 'STORED' AND inspectionDate")) throw new Error("no answer");
+    return prepare(sql);
+  };
+  const r = (await send("/trigger", { slot: SLOT_16 })).body;
+  assert.equal(r.checksFailed, 1);
+  assert.equal(r.storedCreated, 0);
+});
+
+test("without the stored checklists the reply says how many checks had none", needsSqlite, async () => {
+  const { lite, send } = world();
+  lite.sqlite.exec("DELETE FROM qc_templates WHERE id <> 'qct-st-warehouse'");
+  const r = (await send("/trigger", { slot: SLOT_12 })).body;
+  assert.equal(r.storedNoTemplate, 4, "one per batch drawn");
+  assert.equal(r.storedCreated, 1, "the store");
+  assert.equal(r.checksFailed, 0);
 });
