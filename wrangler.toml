@@ -230,12 +230,15 @@ service = "hookka-claude-forwarder"
 #     OAUTH_GOOGLE_CLIENT_SECRET
 #     JWT_SECRET                     — HMAC secret for OAuth CSRF state token
 
-# Smart Placement (Houzs review list, owner 2026-11-08): Cloudflare runs the
-# API Function near the Supabase database when that is faster than running it
-# near the user, which cuts the per-query round trip of a DB-heavy request.
-# Cloudflare measures before moving anything and falls back on its own.
+# Where the API runs. The database is in Singapore (aws ap-southeast-1) and one
+# request asks it many questions, one after another, so the API runs beside the
+# database and the user's phone makes only one trip.
+# "smart" (owner 2026-11-08) never moved it: Smart Placement only considers
+# places the Function has already run in, and nearly all of our traffic enters
+# at Kuala Lumpur. Seen 2026-12-27: every reply said `cf-placement: local-KUL`.
+# Check with `curl -sI <site>/api/health`: it must say `remote-SIN`.
 [placement]
-mode = "smart"
+region = "aws:ap-southeast-1"
 
 [vars]
 ENVIRONMENT = "production"

@@ -14,8 +14,8 @@ test("/api/health reports the deployed commit; deploy stamps it before pages dep
   assert.match(wf, /echo "export const BUILD_COMMIT = \\"\$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}\\";" > src\/api\/build-stamp\.ts/);
 });
 
-test("Smart Placement is on for the API Function", () => {
-  assert.match(read("wrangler.toml"), /\[placement\]\r?\nmode = "smart"/);
+test("the API Function runs in Singapore, beside the database", () => {
+  assert.match(read("wrangler.toml"), /\[placement\]\r?\nregion = "aws:ap-southeast-1"/);
 });
 
 test("the announcements admin list is capped and flags the cut", () => {
