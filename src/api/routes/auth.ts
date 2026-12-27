@@ -38,7 +38,7 @@ import {
 } from "../lib/rate-limit";
 import { emitAudit } from "../lib/audit";
 import { hashResetToken, resetTokenCandidates, retireResetTokens } from "../lib/reset-token";
-import { stampSessionDevice } from "../lib/user-sessions";
+import { sessionInsert, stampSessionDevice } from "../lib/user-sessions";
 import { provisionPersonalMailbox } from "../lib/mail-provision";
 import { issuePendingTotpToken } from "../lib/totp-pending";
 import { signInAsksForCode } from "../lib/two-step";
@@ -57,6 +57,8 @@ import {
 import {
   sessionCookieHeader,
   csrfCookieHeader,
+  isAppRemembered,
+  APP_REMEMBERED_TTL_S,
 } from "../lib/session-cookie";
 import { tellConnectPasswordChanged } from "../lib/connect-notify";
 
@@ -97,9 +99,9 @@ function newCsrfToken(): string {
 // `persistent` defaults to true so any caller that doesn't opt in keeps the
 // pre-"Remember me" behaviour (a 7-day persistent cookie). Only the password
 // login passes it through from the checkbox.
-function issueSessionCookies(c: { header: (k: string, v: string, opts?: { append?: boolean }) => void }, sessionToken: string, csrfToken: string, persistent = true): void {
-  c.header("Set-Cookie", sessionCookieHeader(sessionToken, persistent), { append: true });
-  c.header("Set-Cookie", csrfCookieHeader(csrfToken, persistent), { append: true });
+function issueSessionCookies(c: { header: (k: string, v: string, opts?: { append?: boolean }) => void }, sessionToken: string, csrfToken: string, persistent = true, maxAgeS?: number): void {
+  c.header("Set-Cookie", sessionCookieHeader(sessionToken, persistent, maxAgeS), { append: true });
+  c.header("Set-Cookie", csrfCookieHeader(csrfToken, persistent, maxAgeS), { append: true });
 }
 
 type UserRow = {
@@ -167,16 +169,18 @@ function sessionTokenFrom(req: Request): string | null {
 // Returns: { success, data: { token, user } }
 app.post("/login", async (c) => {
   const body = await c.req.json().catch(() => ({}));
-  const { email, password, rememberMe } = body as {
+  const { email, password, rememberMe, nativeApp } = body as {
     email?: string;
     password?: string;
     rememberMe?: boolean;
+    nativeApp?: boolean;
   };
   // "Remember me" → persistent (on-disk) cookie that survives a browser
   // restart. Unchecked / absent → session cookie cleared when the browser
   // closes. Coerce to a strict boolean so a missing/odd value falls back to
   // the safer session-only behaviour.
   const persistSession = rememberMe === true;
+  const appRemembered = isAppRemembered(rememberMe, nativeApp);
   if (!email || !password) {
     return c.json(
       { success: false, error: "email and password are required" },
@@ -327,13 +331,16 @@ app.post("/login", async (c) => {
   const token = crypto.randomUUID();
   const csrfToken = newCsrfToken();
   const now = new Date();
-  const expires = new Date(now.getTime() + SESSION_TTL_MS);
+  const expires = new Date(now.getTime() + (appRemembered ? APP_REMEMBERED_TTL_S * 1000 : SESSION_TTL_MS));
+  const insertSession = await sessionInsert(
+    c.var.DB,
+    { key: await sessionRowKey(token), userId: user.id, createdAt: now.toISOString(), expiresAt: expires.toISOString() },
+    appRemembered,
+  );
 
   // Atomic: write session + update lastLoginAt in one batch.
   await c.var.DB.batch([
-    c.var.DB.prepare(
-      "INSERT INTO user_sessions (token, userId, createdAt, expiresAt) VALUES (?, ?, ?, ?)",
-    ).bind(await sessionRowKey(token), user.id, now.toISOString(), expires.toISOString()),
+    insertSession,
     c.var.DB.prepare("UPDATE users SET lastLoginAt = ? WHERE id = ?").bind(
       now.toISOString(),
       user.id,
@@ -368,7 +375,7 @@ app.post("/login", async (c) => {
   // and the CSRF token come back in the JSON body. The CSRF token is also
   // available via the non-HttpOnly cookie — we mirror it in the body so
   // tests / curl users can grab it without parsing Set-Cookie.
-  issueSessionCookies(c, token, csrfToken, persistSession);
+  issueSessionCookies(c, token, csrfToken, persistSession, appRemembered ? APP_REMEMBERED_TTL_S : undefined);
   // Soft 2FA prompt fields are folded into the existing data envelope so
   // the FE can read response.data.totpPromptRequired / severity. When the
   // helper returned null (computation failed) we omit both keys — the FE

@@ -2092,6 +2092,8 @@ under `src/pages/` (§4, §5); say so in the map or the next reader will hunt fo
 `GET /api/auth/me/permissions` (`:295`, inside `landingPage()`),
 `POST /api/auth/totp/dismiss-prompt` (`:394`, fire-and-forget).
 
+**How long a sign-in lasts (owner 2026-12-27).** In a browser "Remember me" only decides whether the cookie survives closing it; the server row is 7 days (two-step code step: 30) and is renewed by use. Ticked inside the phone app (`isNativeApp()`, sent as `nativeApp: true`): 30 days from the sign-in, `user_sessions.fixed_end`, which `authMiddleware` never renews. Rule `isAppRemembered` in `src/api/lib/session-cookie.ts`, insert `sessionInsert` in `src/api/lib/user-sessions.ts`. Google sign-in and invite acceptance have no box and are as before. Worker app: `docs/modules/employees.md`. Guard `tests/remember-me-sessions.test.mjs`.
+
 **Why a login page is 1,288 lines.** The auth logic is ~110 lines (`LoginPage` L227 →
 `handleSubmit` end L417). The other ~90% is **two complete, independent presentations plus
 their palettes**, all inlined:

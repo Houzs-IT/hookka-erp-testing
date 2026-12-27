@@ -9,6 +9,7 @@
   "login.title": "Log masuk",
   "login.empNo": "No. Pekerja",
   "login.pin": "PIN",
+  "login.rememberMe": "Ingat saya",
   "login.submit": "Log masuk",
   "login.setupTitle": "Persediaan kali pertama",
   "login.signInDesc": "Masukkan nombor pekerja dan PIN 6 digit anda.",
