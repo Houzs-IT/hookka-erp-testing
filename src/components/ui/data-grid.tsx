@@ -8,6 +8,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { onPhonePage } from "@/lib/phone-page";
+import { PhoneFilterButton } from "./phone-filter-button";
 import { humanizeError } from "@/lib/humanize-error";
 import React, {
   useState,
@@ -3661,7 +3662,7 @@ export function DataGrid<T extends Record<string, any>>({
   const stickyEndKey = lastVisibleColumn?.stickyEnd ? lastVisibleColumn.key : null;
 
   return (
-    <div className={cn("flex flex-col", className)}>
+    <div data-grid-box className={cn("flex flex-col", className)}>
       {/* Toolbar */}
       {/* Tablet UX: bumped from py-1.5 / text-[11px] / h-~26px to h-9 (36px)
           search + h-9 buttons. Per-control sizing notes inline below. */}
@@ -3690,6 +3691,9 @@ export function DataGrid<T extends Record<string, any>>({
           )}
         </div>
 
+        <PhoneFilterButton />
+        {/* "contents": the computer's toolbar is one row as before. A phone shows this box as the sheet behind "Filter". */}
+        <div data-phone-filters data-filters-set={phone ? activeFilterCount - (searchText ? 1 : 0) : undefined} className="contents">
         {/* A phone has no headings to press: one "Sort by", and the rest behind "More". */}
         {phone && (
           <>
@@ -4062,6 +4066,7 @@ export function DataGrid<T extends Record<string, any>>({
             {noCount ? "— records" : rowCountLabel(sortedData.length, data.length, serverFrom, totalRows)}
           </span>
         )}
+        </div>
       </div>
 
       {/* Review G3: a column sort / filter / grouping on a grid that holds one

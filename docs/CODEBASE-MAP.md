@@ -3156,6 +3156,15 @@ fixed-row-height windowing is off there (`src/lib/phone-page.ts`). A phone butto
 that also has a phone screen uses `components/FullPageButton.tsx`. MRP has its own phone layout
 (`src/pages/planning/mrp-phone.tsx`, data and actions from `mrp.tsx`). Tablets are unchanged.
 
+The look of a full page on a phone is one set of rules: `lib/phone-head.ts` marks tab rows, the button row, number
+cards and filter boxes; `lib/card-tables.ts` marks the rows of a list (one observer, attributes only, changed rows only);
+`phone-look.css` draws them; `lib/use-phone-page.ts` and `components/PhonePageSheets.tsx` hold the "+", the "⋯" and the
+sheets. A sheet line presses the page's own hidden button. When the marks guess wrong, the page says it itself:
+`data-tabs` (this row is tabs), `data-phone-head` (these buttons go behind "⋯"), `data-phone-fold` (always behind "⋯"),
+`data-phone-filters` (only in the Filter sheet, with `components/ui/phone-filter-button.tsx` beside the search;
+`data-filters-set` when the box counts itself), `data-phone-hide`. They do nothing on
+a computer.
+
 Department pages (`src/pages/production/dept-phone.tsx`, late first; rules in `dept-phone-rows.ts`), Stock Adjustments
 (`src/pages/inventory/adjustments-phone.tsx`) and Stock Take (`stock-take-phone.tsx`) have their own phone layouts over
 the computer page's data and saves. The shared grid (`components/ui/data-grid.tsx`) shows one "Sort by", 50 rows then

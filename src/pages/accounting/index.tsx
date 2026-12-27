@@ -18,6 +18,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SearchableSelect } from "@/components/ui/searchable-select";
+import { PhoneFilterButton } from "@/components/ui/phone-filter-button";
 import { DataGrid, type Column, type ContextMenuItem } from "@/components/ui/data-grid";
 import { MoneyInput } from "@/components/ui/money-input";
 import { KEYED_MONTHS, addMonthsYm, clearKeyedCode, keyedInputGroups, planTfFill, tfAutoTicks, tfDefaultTicks, tfToggleOffRow, tfPlanSchedule, tfSupplierLabel, tfTickRows, tfTickedPlan, tfToggleRow, tfToggleTick, type TfForecastSupplier, type TfTicks } from "@/lib/cashflow-forecast";
@@ -8621,6 +8622,7 @@ function ApInvoicesTab({ accounts }: { accounts: ChartOfAccount[] }) {
           value={kind}
           onChange={setKind}
         />
+        <div data-phone-filters className="contents">
         <SegmentedChips
           options={AP_STATUS_CHIPS.map((ch) => ({ key: ch.key, label: ch.label, count: statusCount(ch.key) }))}
           value={status}
@@ -8628,6 +8630,7 @@ function ApInvoicesTab({ accounts }: { accounts: ChartOfAccount[] }) {
         />
         <div className="w-64">
           <SearchableSelect value={supplier} onChange={setSupplier} options={supplierOpts} placeholder="All suppliers" allowClear />
+        </div>
         </div>
       </div>
       {/* Tick rows → print them (bills as vouchers, purchase invoices as their PDF) or take them to Excel. */}
@@ -9069,6 +9072,7 @@ function ArInvoicesTab({ accounts }: { accounts: ChartOfAccount[] }) {
           value={kind}
           onChange={setKind}
         />
+        <div data-phone-filters className="contents">
         <SegmentedChips
           options={AR_STATUS_CHIPS.map((ch) => ({ key: ch.key, label: ch.label, count: statusCount(ch.key) }))}
           value={status}
@@ -9076,6 +9080,7 @@ function ArInvoicesTab({ accounts }: { accounts: ChartOfAccount[] }) {
         />
         <div className="w-64">
           <SearchableSelect value={customer} onChange={setCustomer} options={customerOpts} placeholder="All customers / debtors" allowClear />
+        </div>
         </div>
       </div>
       {/* Tick rows → print them (bills as vouchers, invoices as their PDF) or take them to Excel. */}
@@ -11058,7 +11063,8 @@ function GeneralLedgerTab({ accounts }: { accounts: ChartOfAccount[] }) {
         </FinanceTitleActions>
       )}
 
-      <div className="flex flex-wrap items-end gap-3">
+      <PhoneFilterButton />
+      <div data-phone-filters className="flex flex-wrap items-end gap-3">
         {scopeSelect}
         <GlField label="View">
           <select aria-label="View" value={view} onChange={(e) => { setView(e.target.value as typeof view); }} className={GL_CTRL}>

@@ -531,7 +531,7 @@ export default function KpiPage() {
       </div>
 
       {isSuperAdmin && (
-        <div className="flex gap-1 flex-wrap">
+        <div data-tabs className="flex gap-1 flex-wrap">
           {([["library", "Library"], ["people", "People"], ["mine", viewUserId ? "Card" : "My KPI"]] as const).map(
             ([id, label]) => (
               <button

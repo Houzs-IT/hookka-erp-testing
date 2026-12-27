@@ -64,4 +64,4 @@ body[data-phone-full-page] [data-bulk-bar] { bottom: calc(96px + env(safe-area-i
 /* One search box on a page: the page's own wins over the table's. */
 [data-full-page] [data-second-search] { display: none; }
 /* The bar above already names the page, so its title and description line are not repeated. */
-[data-full-page] h1[data-repeats-bar], [data-full-page] h1[data-repeats-bar] + p { display: none; }
+[data-full-page] :is(h1, h2, h3, div)[data-repeats-bar], [data-full-page] h1[data-repeats-bar] + p { display: none; }
