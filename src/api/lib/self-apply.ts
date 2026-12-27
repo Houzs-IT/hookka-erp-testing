@@ -87,6 +87,9 @@ const COLUMN_TYPE_TEXT = /^\s*ALTER\s+TABLE\s+"?(\w+)"?\s+ALTER\s+COLUMN\s+"?(\w
 const CREATE_INDEX = /^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+IF\s+NOT\s+EXISTS\s+"?(\w+)"?/i;
 const DROP_INDEX = /^\s*DROP\s+INDEX\s+IF\s+EXISTS\s+"?(\w+)"?\s*;?\s*$/i;
 const CREATE_TABLE = /^\s*CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+"?(\w+)"?/i;
+const DROP_CONSTRAINT = /^\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?"?(\w+)"?\s+DROP\s+CONSTRAINT\s+IF\s+EXISTS\s+"?(\w+)"?\s*;?\s*$/i;
+const ADD_CHECK = /^\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?"?(\w+)"?\s+ADD\s+CONSTRAINT\s+"?(\w+)"?\s+CHECK\s*\(([\s\S]*)\)\s*(?:NOT\s+VALID)?\s*;?\s*$/i;
+const LOOSEN_COLUMN = /^\s*ALTER\s+TABLE\s+"?(\w+)"?\s+ALTER\s+COLUMN\s+"?(\w+)"?\s+DROP\s+(NOT\s+NULL|DEFAULT)\s*;?\s*$/i;
 
 /** The adapter stores camelCase columns snake_case; unquoted names fold to lower case. */
 function columnNames(name: string): string[] {
@@ -98,15 +101,64 @@ type Catalog = {
   tables: Set<string>;
   columns: Map<string, string>; // "table.column" -> data_type
   indexes: Set<string>;
+  /** "table.constraint" -> its definition. Missing = not read. */
+  constraints?: Map<string, string>;
+  /** "table.column" of columns that take NULL / that have a default. */
+  nullable?: Set<string>;
+  defaults?: Set<string>;
 };
+
+/** The values a CHECK lists, sorted: Postgres writes `IN ('A','B')` back as `= ANY (ARRAY['A'::text, …])`. */
+const listed = (check: string): string => [...new Set(check.match(/'(?:[^']|'')*'/g) ?? [])].sort().join();
+
+/**
+ * Constraints whose DROP + ADD in this list would only make the same one again.
+ * A list of values is compared; any other rule under the same name is rebuilt
+ * when the list also drops it, as before.
+ */
+function checksInPlace(stmts: string[], there: Map<string, string>): Set<string> {
+  const same = new Set<string>();
+  for (const sql of stmts) {
+    const m = ADD_CHECK.exec(sql);
+    if (!m) continue;
+    const key = `${m[1]}.${m[2]}`.toLowerCase();
+    const def = there.get(key);
+    if (def !== undefined && listed(m[3]) && listed(def) === listed(m[3])) same.add(key);
+  }
+  return same;
+}
 
 /**
  * Which statements still need to run, given the catalog. Exported for tests.
  * A statement is dropped only when the catalog PROVES it would change nothing.
  */
 export function statementsStillNeeded(stmts: string[], cat: Catalog): string[] {
+  const there = cat.constraints;
+  const inPlace = there ? checksInPlace(stmts, there) : new Set<string>();
+  const dropped = new Set(stmts.flatMap((sql) => {
+    const m = DROP_CONSTRAINT.exec(sql);
+    return m ? [`${m[1]}.${m[2]}`.toLowerCase()] : [];
+  }));
   return stmts.filter((sql) => {
-    let m = ADD_COLUMN.exec(sql);
+    let m = DROP_CONSTRAINT.exec(sql);
+    if (m) {
+      const key = `${m[1]}.${m[2]}`.toLowerCase();
+      return !there || (there.has(key) && !inPlace.has(key));
+    }
+    m = ADD_CHECK.exec(sql);
+    if (m) {
+      const key = `${m[1]}.${m[2]}`.toLowerCase();
+      // Already there and not dropped here: Postgres would lock the table only to refuse it.
+      return !there || !(inPlace.has(key) || (there.has(key) && !dropped.has(key)));
+    }
+    m = LOOSEN_COLUMN.exec(sql);
+    if (m) {
+      const t = m[1].toLowerCase();
+      const keys = columnNames(m[2]).map((c) => `${t}.${c}`).filter((k) => cat.columns.has(k));
+      if (keys.length === 0 || !cat.nullable || !cat.defaults) return true;
+      return /NULL/i.test(m[3]) ? !keys.some((k) => cat.nullable!.has(k)) : keys.some((k) => cat.defaults!.has(k));
+    }
+    m = ADD_COLUMN.exec(sql);
     if (m) {
       const t = m[1].toLowerCase();
       return !(cat.tables.has(t) && columnNames(m[2]).some((c) => cat.columns.has(`${t}.${c}`)));
@@ -136,13 +188,14 @@ export function statementsStillNeeded(stmts: string[], cat: Catalog): string[] {
 function tablesOf(stmts: string[]): string[] {
   const out = new Set<string>();
   for (const sql of stmts) {
-    const m = ADD_COLUMN.exec(sql) || DROP_COLUMN.exec(sql) || COLUMN_TYPE_TEXT.exec(sql) || CREATE_TABLE.exec(sql);
+    const m = ADD_COLUMN.exec(sql) || DROP_COLUMN.exec(sql) || COLUMN_TYPE_TEXT.exec(sql) || CREATE_TABLE.exec(sql) ||
+      DROP_CONSTRAINT.exec(sql) || ADD_CHECK.exec(sql) || LOOSEN_COLUMN.exec(sql);
     if (m) out.add(m[1].toLowerCase());
   }
   return [...out];
 }
 
-async function readCatalog(db: Runner, tables: string[], withIndexes: boolean): Promise<Catalog | null> {
+async function readCatalog(db: Runner, tables: string[], withIndexes: boolean, withConstraints: boolean): Promise<Catalog | null> {
   const rows = async (sql: string, args: unknown[]): Promise<Record<string, unknown>[]> => {
     const stmt = db.prepare(sql);
     const bound = typeof stmt.bind === "function" ? stmt.bind(...args) : (stmt as Runnable);
@@ -155,7 +208,7 @@ async function readCatalog(db: Runner, tables: string[], withIndexes: boolean): 
     if (tables.length > 0) {
       const ph = tables.map(() => "?").join(",");
       for (const r of await rows(
-        `SELECT table_name AS "t", column_name AS "c", data_type AS "d"
+        `SELECT table_name AS "t", column_name AS "c", data_type AS "d", is_nullable AS "n", column_default AS "f"
            FROM information_schema.columns
           WHERE table_schema = current_schema() AND table_name IN (${ph})`,
         tables,
@@ -163,7 +216,28 @@ async function readCatalog(db: Runner, tables: string[], withIndexes: boolean): 
         const t = String(r.t ?? "").toLowerCase();
         if (!t) continue;
         cat.tables.add(t);
-        cat.columns.set(`${t}.${String(r.c ?? "").toLowerCase()}`, String(r.d ?? ""));
+        const key = `${t}.${String(r.c ?? "").toLowerCase()}`;
+        cat.columns.set(key, String(r.d ?? ""));
+        if (r.n === undefined) continue;
+        cat.nullable ??= new Set();
+        cat.defaults ??= new Set();
+        if (r.n === "YES") cat.nullable.add(key);
+        if (r.f != null) cat.defaults.add(key);
+      }
+      if (withConstraints) {
+        const constraints = new Map<string, string>();
+        let readable = true;
+        for (const r of await rows(
+          `SELECT t.relname AS "t", k.conname AS "k", pg_get_constraintdef(k.oid) AS "d"
+             FROM pg_constraint k JOIN pg_class t ON t.oid = k.conrelid
+            WHERE t.relnamespace = current_schema()::regnamespace AND t.relname IN (${ph})`,
+          tables,
+        )) {
+          constraints.set(`${String(r.t)}.${String(r.k)}`.toLowerCase(), String(r.d ?? ""));
+          // An answer without names proves nothing: every statement runs.
+          readable &&= r.t != null && r.k != null;
+        }
+        if (readable) cat.constraints = constraints;
       }
     }
     for (const r of withIndexes
@@ -202,7 +276,12 @@ export async function runSelfApply(
   stmts: string[],
 ): Promise<void> {
   const failures: { sql: string; msg: string }[] = [];
-  const cat = await readCatalog(db, tablesOf(stmts), stmts.some((s) => CREATE_INDEX.test(s) || DROP_INDEX.test(s)));
+  const cat = await readCatalog(
+    db,
+    tablesOf(stmts),
+    stmts.some((s) => CREATE_INDEX.test(s) || DROP_INDEX.test(s)),
+    stmts.some((s) => DROP_CONSTRAINT.test(s) || ADD_CHECK.test(s)),
+  );
   const todo = cat ? statementsStillNeeded(stmts, cat) : stmts;
   for (const sql of todo) {
     try {

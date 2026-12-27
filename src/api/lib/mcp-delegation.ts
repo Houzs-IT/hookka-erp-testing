@@ -31,7 +31,7 @@
 //                             sets stopped_at / stopped_by.
 //   mcp_delegated_decisions   one row per Approve / Reject made for someone.
 // ---------------------------------------------------------------------------
-import { memoizeSelfApply } from "./self-apply";
+import { memoizeSelfApply, runSelfApply } from "./self-apply";
 import { approvalsFor, ensureActionTables, isWaitingApproval, rejectApproval, type ApprovalRow } from "./mcp-actions";
 import { matchRoute, missingRoutePermission, type ChangePayload } from "./mcp-change";
 import { makeRedactor, REDACTION_RULES } from "./mcp-access";
@@ -90,9 +90,7 @@ export const DELEGATION_DDL = [
 ];
 
 export function ensureDelegationTables(db: Db): Promise<void> {
-  return memoizeSelfApply(() => _ready, (p) => { _ready = p; }, async () => {
-    for (const s of DELEGATION_DDL) await db.prepare(s).run();
-  });
+  return memoizeSelfApply(() => _ready, (p) => { _ready = p; }, () => runSelfApply(db, "mcp-delegation", DELEGATION_DDL));
 }
 
 export function _resetDelegationStoreForTests(): void {
