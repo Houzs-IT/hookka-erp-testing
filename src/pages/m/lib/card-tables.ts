@@ -5,7 +5,8 @@
 // Only attributes are written (the page's own React tree is never changed):
 // each cell gets its column's name, empty cells are hidden, and a row shows its
 // first four values with the rest behind "Show all details". The styling is in
-// pages/m/card-tables.css. Tables of three columns or fewer stay tables.
+// pages/m/card-tables.css. Tables of three columns or fewer stay tables,
+// and so do those inside [data-swipe-tables] (a report whose columns are read across).
 // ---------------------------------------------------------------------------
 
 /** Values a card shows before "Show all details" (the title counts as one). */
@@ -78,7 +79,7 @@ function markRow(tr: HTMLTableRowElement, labels: string[]): void {
 function markTables(root: HTMLElement): void {
   for (const table of root.querySelectorAll("table")) {
     const labels = labelsOf(table);
-    if (labels.length <= 3) {
+    if (labels.length <= 3 || table.closest("[data-swipe-tables]")) {
       table.removeAttribute("data-cards");
       continue;
     }

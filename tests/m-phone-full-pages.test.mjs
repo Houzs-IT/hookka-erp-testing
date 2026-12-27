@@ -26,7 +26,7 @@ const PHONE = {
   "/inventory": "/m/inventory", "/products": "/m/products", "/customers": "/m/customers", "/employees": "/m/employees",
   "/warehouse": "/m/warehouse", "/accounting": "/m/finance/overview", "/planning": "/m/planning", "/service-cases": "/m/servicecases",
   "/service-cases/:id": "/m/servicecases/x-1", "/service-orders": "/m/serviceorders", "/service-orders/:id": "/m/serviceorders/x-1",
-  "/rd": "/m/rd", "/rd/:id": "/m/rd/x-1", "/finance-dashboard": "/m/finance/dashboard", "/notifications": "/m/updates",
+  "/rd": "/m/rd", "/rd/:id": "/m/rd/x-1", "/finance-dashboard": "/m/finance/dashboard", "/forecast": "/m/finance/forecast", "/notifications": "/m/updates",
   "/announcements": "/m/announcements", "/mail-center": "/m/mail-center", "/mail-center/:id": "/m/mail-center/x-1",
   "/settings/users": "/m/usermgmt", "/it-support": "/m/it-support", "/meetings": "/m/meetings",
 };
@@ -44,7 +44,7 @@ test("a prefix never claims a page: the look-alikes stay full pages", () => {
   for (const p of ["/inventory/stock-take", "/inventory/fabrics", "/production/fab-cut", "/invoices/price-summary", "/invoices/credit-notes", "/delivery-returns", "/delivery-returns/dr-1", "/planning/mrp", "/bom", "/procurement/create", "/procurement/grn/create", "/procurement/pi/create", "/sales/create", "/sales/x-1/edit", "/rd/maintenance", "/reports/daily", "/settings/ai-connector"]) {
     assert.equal(phoneScreenFor(p), null, p);
   }
-  assert.equal(phoneScreenFor("/accounting", "?tab=tb"), null);
+  assert.equal(phoneScreenFor("/accounting", "?tab=journal"), null);
   assert.equal(phoneScreenFor("/accounting", "?tab=ap"), "/m/finance/creditors");
   assert.equal(phoneScreenFor("/accounting", "?tab=payments&pv=pv-9"), "/m/finance/vouchers/pv-9");
   assert.equal(phoneScreenFor("/procurement/maintenance", "?tab=price-comparison"), null);
@@ -86,7 +86,7 @@ test("a full page is listed only for people who may open it", () => {
   const paths = (perms, role) => rows(perms, role).map((i) => i.path);
   const sales = paths(["sales-orders:read", "invoices:read", "notifications:read"]);
   assert.ok(sales.includes("/invoices/price-summary"));
-  for (const p of ["/planning/mrp", "/accounting?tab=tb", "/inventory/stock-take", "/production/fab-cut", "/quality", "/settings/email-reports", "/admin/health"]) assert.ok(!sales.includes(p), p);
+  for (const p of ["/planning/mrp", "/m/finance/tb", "/inventory/stock-take", "/production/fab-cut", "/quality", "/settings/email-reports", "/admin/health"]) assert.ok(!sales.includes(p), p);
   const buyer = paths(["scheduling:read", "mrp:read", "purchase-orders:read", "grn:read"]);
   assert.ok(buyer.includes("/planning/mrp") && buyer.includes("/m/procurement?sec=grn"));
   assert.ok(!buyer.includes("/m/procurement?sec=pi"));

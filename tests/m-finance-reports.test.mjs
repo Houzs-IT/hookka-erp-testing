@@ -52,9 +52,9 @@ test("each screen reads its desktop endpoint", () => {
   const pl = read(dir + "PlScreen.tsx");
   assert.match(pl, /useCachedJson<StmtResp>\(url, undefined, \{ retryStale: true \}\)/);
   assert.match(pl, /`\/api\/accounting\/pl-statement\?period=\$\{period\}&line=\$\{line\}\$\{basisQs\(basis\)\}`/);
-  assert.match(pl, /const shown = foldStatementRows\(rows, folded\);/);
+  assert.match(pl, /plLadder\(rows, /, "the server's rows, arranged as lines that open");
   assert.match(pl, /const head = plHeadline\(rows, net\);/);
-  assert.match(pl, /company|COMPANY\.HOOKKA\.name/);
+  assert.match(pl, /plStatementAoa\(/, "the files are the computer page's");
   const cf = read(dir + "CashFlowScreen.tsx");
   assert.match(cf, /`\/api\/accounting\/cashflow-statement\?period=\$\{period\}`/);
   assert.match(cf, /const ci = stmt \? cfColumnIndex\(stmt\.columns, period\) : -1;/);
@@ -63,7 +63,7 @@ test("each screen reads its desktop endpoint", () => {
   assert.match(bs, /`\/api\/accounting\/pl\?period=\$\{period\}`/);
   assert.match(bs, /const sides = bsSides\(entries\);/);
   assert.match(bs, /sides\.diff === 0 \? "Balanced ✓" : checkLabel\(sides\.diff\)/);
-  for (const t of ["CURRENT ASSETS LESS CURRENT LIABILITIES", "FINANCED BY", "TOTAL EQUITY + NON-CURRENT LIABILITIES"]) assert.ok(bs.includes(t), t);
+  for (const t of ["CURRENT ASSETS LESS CURRENT LIABILITIES", "FINANCED BY", "TOTAL EQUITY + NON-CURRENT LIABILITIES"]) assert.ok(read("src/lib/finance-report-exports.ts").includes(t), `${t}: the file keeps the sheet's arrangement`);
   const ov = read(dir + "OverviewScreen.tsx");
   // Batch 3: the prototype's bar cards — the same read and the desktop's own share and explanation.
   assert.match(ov, /\/api\/accounting\/overview-trend\?months=/);

@@ -15,7 +15,7 @@ import { useCachedJson } from "@/lib/cached-fetch";
 import { cashForecastByBucket, dashCashForecast } from "@/lib/dashboard-forecast";
 import type { CfStatementRow } from "@/lib/cashflow-card";
 import { cfColumnIndex, cfSectionTotals, monthsBefore } from "./m-finance-lib";
-import { FinCard, FinChips, FinSheet } from "./fin-kit";
+import { FinCard, FinSheet } from "./fin-kit";
 import { FinTable } from "./fin-table";
 import { F, monYear, rm, rmShort } from "./fin-format";
 import type { DashFullRow } from "./DashSections";
@@ -29,8 +29,8 @@ type Mo = { ym: string; fc: boolean; cin: number | null; cout: number | null; ne
 
 const mon3 = (ym: string) => monYear(ym).slice(0, 3);
 
-export function CfRange({ end, latest, stmt, forecast, setForecast }: {
-  end: string; latest: string; stmt: Stmt | undefined; forecast: boolean; setForecast: (v: boolean) => void;
+export function CfRange({ end, latest, stmt, forecast }: {
+  end: string; latest: string; stmt: Stmt | undefined; forecast: boolean;
 }) {
   const [set, setSet] = useState<Set>("flow");
   const [sheet, setSheet] = useState<Mo | null>(null);
@@ -93,7 +93,6 @@ export function CfRange({ end, latest, stmt, forecast, setForecast }: {
 
   return (
     <>
-      {canFc ? <FinChips opts={[{ k: "fc", l: "Forecast" }]} cur={null} on={() => forecast} set={() => setForecast(!forecast)} /> : null}
       <FinCard
         title="Six-month totals"
         icon={Sigma}
@@ -146,7 +145,7 @@ export function CfRange({ end, latest, stmt, forecast, setForecast }: {
           cells: m.fc ? (set === "flow" ? [{ t: "—" }, { t: "—" }, { t: m.net === null ? "—" : rmShort(m.net) }] : set === "bal" ? [{ t: "—" }, { t: m.net === null ? "—" : rmShort(m.net) }, { t: "—" }] : [{ t: "—" }, { t: "—" }, { t: "—" }]) : cells(m),
           onTap: m.fc ? undefined : () => setSheet(m),
         }))}
-        note={`${ahead.length ? "F = forecast: only the net is forecast. " : forecast ? "" : "Turn on Forecast to add the months the desktop forecast reaches. "}Amounts in RM (k = thousand, M = million). Latest month first.`}
+        note={`${ahead.length ? "F = forecast: only the net is forecast. " : forecast ? "" : "Forecast, under ⋯, adds the months the desktop forecast reaches. "}Amounts in RM (k = thousand, M = million). Latest month first.`}
       />
       <FinSheet open={!!sheet} onClose={() => setSheet(null)} title={sheet ? monYear(sheet.ym) : ""} sub="Cash flow by section"
         rows={sheet ? [

@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const ui = readFileSync("src/pages/accounting/index.tsx", "utf8").replace(/\r\n/g, "\n");
+const ui = readFileSync("src/lib/finance-reports.ts", "utf8").replace(/\r\n/g, "\n");
 const fn = ui.slice(ui.indexOf("function sourceHref("), ui.indexOf("\n}\n", ui.indexOf("function sourceHref(")));
 
 test("a purchase invoice leg opens that invoice; a supplier payment opens the supplier-payment page", () => {
