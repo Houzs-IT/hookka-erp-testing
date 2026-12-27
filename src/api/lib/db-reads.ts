@@ -18,6 +18,7 @@
 // ---------------------------------------------------------------------------
 
 import { columnFrom } from "./db-pg";
+import { askedAgain } from "./refused-reads";
 
 /**
  * The same for ONE read, as a condition in its WHERE: Hyperdrive never keeps a
@@ -72,6 +73,7 @@ async function askBatch(raw: Handle, now: Waiting[]): Promise<void> {
   } catch (e) {
     if (now.length === 1) return now[0].fail(e);
     // One bad query must not fail the others that happened to travel with it.
+    askedAgain(raw, e);
     for (const w of now) {
       try {
         w.done((await batch([w.stmt]))[0]?.results ?? []);
@@ -121,6 +123,7 @@ async function askJoined(raw: Handle, now: Waiting[]): Promise<void> {
   } catch (e) {
     // Cut off for taking too long: asking again one by one takes longer still.
     if ((e as { code?: string } | null)?.code === "57014") return now.forEach((w) => w.fail(e));
+    askedAgain(raw, e);
     return askBatch(raw, now);
   }
   now.forEach((w, i) => {
@@ -177,6 +180,8 @@ export function memoReads<T extends object>(db: T): T {
     if (!p) {
       p = ask();
       seen.set(key, p);
+      // A failed read is asked again: the next page must meet the refusal itself, not a kept one.
+      p.catch(() => seen.delete(key));
     }
     return p;
   };

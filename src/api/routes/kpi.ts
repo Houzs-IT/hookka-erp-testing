@@ -81,6 +81,7 @@ import {
   surveyLinkUrl,
   clampTokenDays,
 } from "../lib/kpi-survey-token";
+import { isNoAnswer } from "../lib/supabase-compat";
 
 const app = new Hono<Env>();
 
@@ -286,7 +287,8 @@ export async function workerKpiPayoutsForPayroll(
         WHERE isActive = TRUE AND (userId LIKE 'worker:%' OR userId LIKE 'dept:%')`,
     ).all<{ subjectId: string }>();
     holders = new Set((res.results ?? []).map((r) => String(r.subjectId)));
-  } catch {
+  } catch (e) {
+    if (isNoAnswer(e)) throw e; // a payslip without the KPI pay is a wrong payslip
     return out; // no KPI tables yet: nobody carries a KPI
   }
   if (holders.size === 0) return out;

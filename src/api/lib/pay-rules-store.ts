@@ -14,6 +14,7 @@ import {
   resolvePayRulesAsOf,
 } from "../../lib/pay-rules";
 import { runSelfApply } from "./self-apply";
+import { isNoAnswer } from "./supabase-compat";
 import { bumpAllWorkers } from "./worker-pack-version";
 
 let _mig = false;
@@ -190,8 +191,10 @@ export async function seedHolidayOtRule(db: D1Database, versions?: PayRuleVersio
   return rules !== null;
 }
 
-/** All versions, defaults-normalised, unsorted. Resilient: any failure →
- *  empty list → every consumer falls back to DEFAULT_PAY_RULES. */
+/** All versions, defaults-normalised, unsorted. A database without the table → empty
+ *  list → every consumer falls back to DEFAULT_PAY_RULES. A database that gives no
+ *  answer throws: the built-in rules are not the owner's (Sunday and holiday OT, the
+ *  hour rate, the grace), so pay worked out with them is wrong. */
 export async function loadPayRuleVersions(
   db: D1Database,
 ): Promise<PayRuleVersion[]> {
@@ -202,6 +205,7 @@ export async function loadPayRuleVersions(
       .all<Row>();
     return (res.results ?? []).map(toVersion);
   } catch (e) {
+    if (isNoAnswer(e)) throw e;
     console.warn("[pay-rules] load skipped (defaults apply):", e);
     return [];
   }
