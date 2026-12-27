@@ -904,7 +904,7 @@ export default function WipTimesPage() {
       </div>
 
       {/* Filter bar */}
-      <Card>
+      <Card data-phone-filters>
         <CardContent className="p-4">
           <div className="flex items-center flex-wrap gap-4">
             <div className="flex items-center gap-2">

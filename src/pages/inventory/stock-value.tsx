@@ -408,7 +408,7 @@ function EntryTab({
   return (
     <div className="space-y-4">
       {/* Period selector + action buttons */}
-      <div className="flex items-center justify-between">
+      <div data-phone-head className="flex items-center justify-between max-md:flex-wrap max-md:gap-2">
         <div className="flex items-center gap-3">
           <label className="text-sm font-medium text-[#1F1D1B]">Period:</label>
           <select
