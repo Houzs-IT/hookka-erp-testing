@@ -15,6 +15,8 @@ import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Camera, CircleAlert, CircleCheck, Copy, FileText, Files, FileX, Info, RotateCw, ScanLine, TriangleAlert, Upload } from "lucide-react";
+import { PV_LIST } from "@/lib/use-paged-docs";
+import { vouchersWithBill } from "@/lib/vouchers-with-bill";
 import { usePermissions } from "@/lib/use-permission";
 import { mutateJson, refreshList } from "../../config/mutate";
 import { fileProblem, idempotencyKeyFor, type IdemStore } from "../../lib/scan-so";
@@ -105,7 +107,7 @@ export function ScanPvSheet({ open, onClose }: { open: boolean; onClose: () => v
       fd.append("file", f);
       const [res, vouchers, bills, invoices] = await Promise.all([
         fetch("/api/scan-finance/extract", { method: "POST", body: fd, credentials: "include", signal: ac.signal }),
-        getRows("/api/accounting/payment-vouchers"),
+        getRows(PV_LIST),
         getRows("/api/accounting/other-party-bills?type=CREDITOR"),
         hasPermission("purchase-invoices", "read") ? getRows("/api/purchase-invoices") : Promise.resolve([] as PvRaw[]),
       ]);
@@ -116,8 +118,11 @@ export function ScanPvSheet({ open, onClose }: { open: boolean; onClose: () => v
         setStep("fail");
         return;
       }
-      memoryRef.current = buildMemory(vouchers, bills, invoices);
       const docs = j.data.docs?.length ? j.data.docs : [j.data];
+      // The list holds only the newest vouchers: these bill numbers are looked up over all of them.
+      const memory = buildMemory(vouchers, bills, invoices);
+      memoryRef.current = { history: memory.history, known: [...memory.known, ...await vouchersWithBill(docs.map((d) => d.docNo))] };
+      if (ac.signal.aborted) return;
       const list = docs.map((doc, idx) => ({ doc, idx })).filter(({ doc }) => (doc.lines ?? []).length > 0 || (doc.totalSen ?? 0) > 0);
       if (list.length === 0) { setFailText("No amount was read from this document."); setStep("fail"); return; }
       setFound(list);
@@ -142,7 +147,7 @@ export function ScanPvSheet({ open, onClose }: { open: boolean; onClose: () => v
     const body = pvBody(c as PvForm, true);
     // After an unknown outcome, look before sending again: the same draft may already exist.
     if (ambiguousRef.current) {
-      const twin = findDraftTwin(await getRows("/api/accounting/payment-vouchers"), body);
+      const twin = findDraftTwin(await getRows(`${PV_LIST}&status=DRAFT`), body);
       if (twin) { await finish({ id: String(twin.id), pvNo: String(twin.pvNo ?? ""), adopted: true }, cur); return; }
     }
     // The server de-duplicates on this key (a retry of the same body replays the first answer). The look-for-the-draft step

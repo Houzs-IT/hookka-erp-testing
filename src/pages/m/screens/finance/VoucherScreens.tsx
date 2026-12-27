@@ -18,6 +18,8 @@ import {
   Ban, BadgeCheck, Camera, ClipboardCheck, Clock, CloudOff, Database, ExternalLink, FileSearch, FileText, ListOrdered, Lock, Monitor,
   Paperclip, Pencil, RefreshCw, RotateCcw, ScanLine, Send, Trash2, Undo, Undo2, Upload, Wallet, type LucideIcon, Ellipsis } from "lucide-react";
 import { useCachedJson, invalidateCachePrefix, isUnknownOutcome } from "@/lib/cached-fetch";
+import { PV_LIST, usePagedDocs } from "@/lib/use-paged-docs";
+import { ShowOlder } from "@/components/ui/show-older";
 import { usePermissions } from "@/lib/use-permission";
 import {
   PV_ACTION_LABEL, PV_ACTION_PERM, PV_CHIP_LABEL, bankAccounts, pvActions, pvAdvanceSen, pvAllocs, pvBillNo, pvBody, pvChip, pvFormBlockers, pvFormFromRow, pvIsPosted, pvKind,
@@ -34,7 +36,8 @@ import { ScanPvSheet } from "./ScanPvSheet";
 // Loaded only when the Older payments tab opens: it keeps the list, detail and merge code out of the Finance chunk.
 const OlderPaymentsPane = lazy(() => import("./OlderPayments").then((m) => ({ default: m.OlderPaymentsPane })));
 
-type ListResp = { success?: boolean; data?: PvRaw[]; migrationMissing?: boolean };
+type PvListRow = PvRaw & { id: string };
+type ListResp = { success?: boolean; data?: PvListRow[]; nextCursor?: string | null; migrationMissing?: boolean };
 const LIST_URL = "/api/accounting/payment-vouchers";
 const s = (v: unknown): string => (v == null ? "" : String(v));
 const n = (v: unknown): number => Math.round(Number(v) || 0);
@@ -66,7 +69,7 @@ export function VoucherListScreen() {
   const navigate = useNavigate();
   const { hasPermission } = usePermissions();
   const { coa } = useCoa();
-  const { data, loading, error, refresh } = useCachedJson<ListResp>(LIST_URL);
+  const { data, loading, error, refresh } = useCachedJson<ListResp>(PV_LIST);
   const [filter, setFilter] = useState<Filter>("ALL");
   // Vouchers = the desktop's payment vouchers; Older payments = its supplier / creditor payments and old fund transfers (read-only).
   // In the address (?tab=older) so backing out of an older payment lands on the same list.
@@ -75,8 +78,11 @@ export function VoucherListScreen() {
   const setTab = (t: Tab) => setParams(t === "older" ? { tab: "older" } : {}, { replace: true });
   const [q, setQ] = useState("");
   const [scanOpen, setScanOpen] = useState(false);
-  const all = data?.data ?? [];
-  const advanceOpenCount = all.filter((r) => pvChip(r) === "APPROVED" && n(r.advanceOpenSen) > 0).length;
+  // The search and the chip ask the server too once there are more vouchers than the list first holds.
+  const list = usePagedDocs<PvListRow>(PV_LIST, data, { status: filter === "ALL" ? null : filter, search: q });
+  const all = list.rows;
+  const { counts } = list;
+  const advanceOpenCount = counts ? counts.byStatus.ADVANCE_OPEN ?? 0 : all.filter((r) => pvChip(r) === "APPROVED" && n(r.advanceOpenSen) > 0).length;
   const rows = useMemo(() => {
     const t = q.trim().toLowerCase();
     return all
@@ -113,7 +119,7 @@ export function VoucherListScreen() {
               ...FILTERS.map((f) => ({
                 k: f as Filter,
                 l: f === "ALL" ? "All" : PV_CHIP_LABEL[f],
-                n: f === "ALL" ? all.length : all.filter((r) => pvChip(r) === f).length,
+                n: counts ? (f === "ALL" ? counts.all : counts.byStatus[f] ?? 0) : f === "ALL" ? all.length : all.filter((r) => pvChip(r) === f).length,
                 dot: f === "ALL" ? undefined : PVST[f][0],
               })),
               ...(advanceOpenCount > 0 ? [{ k: "ADVANCE_OPEN" as Filter, l: "Advance open", n: advanceOpenCount }] : []),
@@ -121,10 +127,10 @@ export function VoucherListScreen() {
             cur={filter}
             set={setFilter}
           />
-          <FinLabel l={`${rows.length} ${rows.length === 1 ? "VOUCHER" : "VOUCHERS"}`} r={rm(rows.reduce((t, r) => t + n(r.totalSen), 0))} />
+          <FinLabel l={`${rows.length} ${rows.length === 1 ? "VOUCHER" : "VOUCHERS"}${list.hasOlder ? " LOADED" : ""}`} r={rm(rows.reduce((t, r) => t + n(r.totalSen), 0))} />
           <FinNote mt={0}>Payment vouchers only. Older supplier payments, other creditor payments and fund transfers are under Older payments.</FinNote>
           {rows.length === 0 ? (
-            <FinState icon={FileSearch} bg={F.cream} c={F.gold} t="No vouchers" s={q.trim() ? "Nothing matches your search." : "No vouchers in this status."} />
+            <FinState icon={FileSearch} bg={F.cream} c={F.gold} t={list.searchPending ? "Searching…" : "No vouchers"} s={list.searchPending ? "Looking through the older vouchers too." : q.trim() ? "Nothing matches your search." : "No vouchers in this status."} />
           ) : (
             rows.map((r) => {
               const chip = pvChip(r);
@@ -160,6 +166,7 @@ export function VoucherListScreen() {
               );
             })
           )}
+          <ShowOlder list={list} />
         </>
       )}
       {scanOpen ? <ScanPvSheet open onClose={() => { setScanOpen(false); refresh(); }} /> : null}
@@ -179,8 +186,9 @@ export function VoucherDetailScreen({ id }: { id: string }) {
   const navigate = useNavigate();
   const { hasPermission } = usePermissions();
   const { coa } = useCoa();
-  const { data, loading, error, failure, refresh } = useCachedJson<ListResp>(LIST_URL);
-  const r = useMemo(() => (data?.data ?? []).find((x) => s(x.id) === id) ?? null, [data, id]);
+  const { data, loading, error, failure, refresh } = useCachedJson<ListResp>(PV_LIST);
+  const { rows: held, opening } = usePagedDocs<PvListRow>(PV_LIST, data, { openId: id });
+  const r = useMemo(() => held.find((x) => s(x.id) === id) ?? null, [held, id]);
   const toast = useFinToast();
   const dialog = useFinDialog();
   const [busy, setBusy] = useState(false);
@@ -308,7 +316,7 @@ export function VoucherDetailScreen({ id }: { id: string }) {
   if (!r) {
     return (
       <FinScreen title="Payment Voucher" onBack={back}>
-        {loading && !data ? (
+        {(loading && !data) || opening ? (
           <FinSkel n={3} h={108} />
         ) : (error || isUnknownOutcome(failure)) && !data ? (
           <FinState icon={CloudOff} bg="#FBE7E3" c={F.neg} t="Couldn't load the voucher" s="Could not load the voucher." btn={{ l: "Try again", onTap: () => refresh() }} />

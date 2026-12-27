@@ -17,7 +17,7 @@ const sc = body("SelfCheckTab");
 const corr = body("CorrectionsTab");
 
 test("Self-check: the same probes; a result pill per check; items open under the row; fix links kept", () => {
-  for (const p of ["/api/accounting/ap-control", "/api/accounting/ar-control", "/api/accounting/ap-reconciliation", "/api/accounting/ar-reconciliation", "/api/accounting/trial-balance", "/api/accounting/payment-vouchers", "/api/accounting/coa"]) {
+  for (const p of ["/api/accounting/ap-control", "/api/accounting/ar-control", "/api/accounting/ap-reconciliation", "/api/accounting/ar-reconciliation", "/api/accounting/trial-balance", "/api/accounting/payment-vouchers/summary", "/api/accounting/coa"]) {
     assert.ok(sc.includes(`"${p}"`), p);
   }
   assert.match(sc, /ok === true \? <FinPill tone="ok">OK<\/FinPill> : ok === false \? <FinPill tone="err">FIX<\/FinPill> : <FinPill tone="warn">CHECK<\/FinPill>/);
