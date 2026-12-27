@@ -8,7 +8,7 @@
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { deliveryReturnStatus } from "../src/lib/delivery-return-status.ts";
+import { deliveryReturnStatus, deliveryReturnBucket } from "../src/lib/delivery-return-status.ts";
 import { returnCandidateBlock } from "../src/lib/cn-from-return.ts";
 
 const read = (p) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
@@ -46,7 +46,10 @@ test("the API returns the linked note's status; both pages label from it", () =>
   assert.doesNotMatch(detail, /const STATUS_LABEL/);
   const list = read("src/pages/delivery-returns/index.tsx");
   assert.match(list, /const v = deliveryReturnStatus\(row\);/);
-  assert.match(list, /if \(deliveryReturnStatus\(r\)\.awaitingCreditNote\) c\.open \+= 1;/);
+  // The cards and GET /counts share one rule.
+  assert.match(list, /const bucket = deliveryReturnBucket\(r\);/);
+  assert.match(api, /const bucket = deliveryReturnBucket\(r\);/);
+  assert.equal(deliveryReturnBucket({ status: "CN_ISSUED" }), "open");
   assert.doesNotMatch(list, /const STATUS_LABEL/);
 });
 
