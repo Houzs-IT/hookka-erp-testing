@@ -1,32 +1,28 @@
 // ---------------------------------------------------------------------------
-// public-rack-qr.ts — PUBLIC (no-login) rack STOCK-IN flow for the warehouse.
+// public-rack-qr.ts — rack STOCK-IN flow for the warehouse, opened by a rack QR.
 //
 // A worker scans a printed rack QR (HKRACK:<rack_locations.id>) with a normal
-// phone camera — no login — then scans each finished/loose item to stock it
-// into that rack. Mirrors the Public DO QR flow (routes/public-do-qr.ts):
-// the token IS the credential, there is no session, and only a minimal,
-// price-free view is exposed.
+// phone camera. Anyone may see what is in the rack; stocking in needs a worker
+// app session or an office session with warehouse:create, and the movement
+// records who did it.
 //
 //   GET  /api/public/rack-qr/:rackId             → { rackId, rackLabel, itemCount }
 //   GET  /api/public/rack-qr/:rackId/item?code=… → resolve a scanned sticker to a PO
 //   POST /api/public/rack-qr/:rackId/stock-in    → write the batch (move-aware, idempotent)
 //
-// Security model (the token IS the credential):
-//   • The token is the plain rack_locations.id. Stock-in is additive / low-risk
-//     and the existing worker endpoint (POST /api/worker/rack-bulk-stock-in)
-//     already accepts a bare rackLocationId, so a plain id is the same trust
-//     level — there is nothing price/customer-sensitive to leak via a rack.
+// Security model:
+//   • The token is the plain rack_locations.id and opens the READS only.
 //   • Exposure is limited to the rack LABEL + a current item COUNT, and (for a
 //     resolved item) the production order's number + product name. No prices,
 //     no customers, no addresses.
 //   • Auth bypass is via PUBLIC_PREFIXES ("/api/public/rack-qr/") in
-//     lib/auth-middleware.ts; the shared apiRateLimit middleware still applies
-//     (keyed by client IP) so the endpoint can't be hammered.
+//     lib/auth-middleware.ts (reads; a change without a worker token meets the
+//     office session gate); the shared apiRateLimit middleware still applies.
 //
 // Write reuse: the INSERT block (rack_items + STOCK_IN stock_movements + flip
 // rack OCCUPIED) is the SHARED helper buildRackStockInStatements below — the
 // EXACT same statements the worker route builds — so the two paths can never
-// drift. performedBy is "Public scan" here (no worker identity on this route).
+// drift. performedBy is the signed-in person.
 //
 // SCHEMA NOTE (deviation from the original spec — see the agent report): the
 // rack tables (rack_locations / rack_items / stock_movements) are NOT org-
@@ -55,6 +51,8 @@ import { packingPieceIdentity } from "../lib/packing-piece-identity";
 import { ensurePiecePicsRackingColumn, rackCartonRiders } from "../lib/packing-rack-write";
 import { resolveCard as resolvePackingCardByToken } from "./public-rack-write";
 import { todayYmdMY } from "../../lib/utils";
+import { hasPermission } from "../lib/rbac";
+import { resolveWorkerToken } from "./worker-auth";
 import { archiveUnionSource } from "../lib/archive-union";
 import { RACK_STOCK_IN_MAX } from "../../lib/rack-stock-in-limit";
 
@@ -114,7 +112,7 @@ export type RackStockInItem = {
 // `orgId` is accepted for signature stability (the worker route can call this
 // verbatim) but is intentionally NOT bound into the INSERTs — the rack tables
 // have no orgId column in this schema (see the SCHEMA NOTE above). `performedBy`
-// is the human who scanned: the worker's name on the portal, "Public scan" here.
+// is the signed-in human who scanned.
 //
 // rack_items.id is BIGSERIAL — NOT supplied. production_order_id is stored NULL
 // (not "") when absent so the movements-view PO JOIN reads "no document".
@@ -413,6 +411,28 @@ async function recordedPiece(
   };
 }
 
+// Who may stock in from this page: a worker app session, else an office session
+// that may add to the warehouse. A worker token that is sent must be good.
+async function stockInActor(c: Context<Env>): Promise<{ name: string | null; noPermission: boolean }> {
+  const nobody = { name: null, noPermission: false };
+  const token = c.req.header("x-worker-token");
+  if (token) {
+    const workerId = await resolveWorkerToken(c.var.DB, token);
+    if (!workerId) return nobody;
+    const w = await c.var.DB.prepare("SELECT name, empNo FROM workers WHERE id = ?")
+      .bind(workerId)
+      .first<{ name: string | null; empNo: string | null }>();
+    return { name: w?.name || w?.empNo || workerId, noPermission: false };
+  }
+  const userId = (c as unknown as { get: (k: string) => string | undefined }).get("userId");
+  if (!userId) return nobody;
+  if (!(await hasPermission(c, "warehouse", "create"))) return { name: null, noPermission: true };
+  const u = await c.var.DB.prepare("SELECT displayName, email FROM users WHERE id = ?")
+    .bind(userId)
+    .first<{ displayName: string | null; email: string | null }>();
+  return { name: u?.displayName || u?.email || userId, noPermission: false };
+}
+
 // GET /api/public/rack-qr/:rackId — minimal rack summary for the scan page.
 app.get("/:rackId", async (c: Context<Env>) => {
   const rackId = (c.req.param("rackId") || "").trim();
@@ -472,7 +492,10 @@ app.get("/:rackId", async (c: Context<Env>) => {
     } catch (e) {
       console.warn("[rack-qr summary] contents query failed:", e);
     }
+    const actor = await stockInActor(c);
     return c.json({
+      signedInAs: actor.name,
+      noPermission: actor.noPermission,
       rackId: rack.id,
       rackLabel: rack.rack,
       itemCount: Number(countRow?.n) || 0,
@@ -659,14 +682,22 @@ app.get("/:rackId/item", async (c: Context<Env>) => {
 // PER-PIECE: every entry is one UNIQUE scanned sticker, so this writes ONE
 // rack_items row per entry (qty forced to 1) — never an aggregated ×N line. Each
 // row stores its description (as productName) + its SO number (in notes, "SO …").
-// Writes via buildRackStockInStatements (performedBy="Public scan", flips the
-// rack OCCUPIED). An item whose productionOrderId is already in a DIFFERENT
+// Needs a signed-in person (stockInActor), who is recorded as performedBy.
+// Writes via buildRackStockInStatements (flips the rack OCCUPIED). An item whose productionOrderId is already in a DIFFERENT
 // rack is MOVED — the old rack_items row(s) are deleted first, in the SAME
 // atomic batch. Manual items (productionOrderId null) always add. The page
 // already de-dups a re-scanned sticker, so each posted piece is distinct.
 app.post("/:rackId/stock-in", async (c: Context<Env>) => {
   const rackId = (c.req.param("rackId") || "").trim();
   try {
+    // 403, not 401: the app's fetch wrapper sends a 401 to the office sign-in,
+    // which is the wrong screen for a worker whose session has ended.
+    const actor = await stockInActor(c);
+    if (!actor.name) {
+      return actor.noPermission
+        ? c.json({ error: "Your account cannot stock in.", code: "NO_PERMISSION" }, 403)
+        : c.json({ error: "Sign in to stock in.", code: "SIGN_IN_REQUIRED" }, 403);
+    }
     const rack = await findRack(c.var.DB, rackId);
     if (!rack) return c.json({ error: "rack not found" }, 404);
 
@@ -799,7 +830,7 @@ app.post("/:rackId/stock-in", async (c: Context<Env>) => {
       null,
       rackId,
       items,
-      "Public scan",
+      actor.name,
     );
 
     // Auto-stamp each scanned piece's Rack onto its job card so the Packing

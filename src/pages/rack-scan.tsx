@@ -1,10 +1,9 @@
 // Public rack stock-in page — opened by warehouse staff scanning the QR
 // printed on a physical rack (/r/<rackId>). Intentionally standalone (no
-// dashboard / worker-portal chrome), mobile-first, NO LOGIN — the rack id in
-// the URL is the entry point, and the backend (/api/public/rack-qr) only
-// performs the one forward action (stock items INTO this rack) the office
-// rack-overview page already allows. Mirrors the public /d/:token DO-scan
-// page's mounting + visual style.
+// dashboard / worker-portal chrome), mobile-first. Anyone may see what is in
+// the rack; stocking in needs a worker app or office sign-in, and sign-in comes
+// back to this rack. Mirrors the public /d/:token DO-scan page's mounting +
+// visual style.
 //
 // Flow:
 //   1. On mount, GET the rack summary (label + current item count).
@@ -25,7 +24,7 @@
 // held sticker adds exactly once.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import {
   AlertTriangle,
   Boxes,
@@ -39,6 +38,14 @@ import {
 import { QrCameraScanner } from "@/components/qr-camera-scanner";
 import { csrfHeaders } from "@/lib/csrf";
 import { RACK_STOCK_IN_MAX } from "@/lib/rack-stock-in-limit";
+import { LANG_LABELS, useLangState, useT, type WorkerLang } from "@/lib/worker-i18n";
+import { clearWorkerAuth, getWorkerToken } from "@/layouts/WorkerLayout";
+
+// The worker app session, when this phone has one.
+function workerHeader(): Record<string, string> {
+  const token = getWorkerToken();
+  return token ? { "X-Worker-Token": token } : {};
+}
 
 // ── Backend shapes (API contract — see routes/public-rack-qr.ts) ──────────
 type RackContentItem = {
@@ -55,6 +62,9 @@ type RackSummary = {
   itemCount: number;
   // Owner 2026-06-25: show WHAT is in the rack, not just the count.
   items?: RackContentItem[];
+  // Who the server will record for a stock-in; null = nobody is signed in.
+  signedInAs?: string | null;
+  noPermission?: boolean;
 };
 
 type ItemLookup = {
@@ -114,6 +124,10 @@ type PendingMove = {
 
 export default function RackScanPage() {
   const { rackId } = useParams();
+  const navigate = useNavigate();
+  const t = useT();
+  const [lang, setLang] = useLangState();
+  const listKey = `hk.rack.lines:${rackId ?? ""}`;
 
   // ── Rack summary (mount fetch) ───────────────────────────────────────────
   const [summary, setSummary] = useState<RackSummary | null>(null);
@@ -124,7 +138,13 @@ export default function RackScanPage() {
   const [contentsOpen, setContentsOpen] = useState(true);
 
   // ── Accumulated stock-in list ────────────────────────────────────────────
-  const [lines, setLines] = useState<Line[]>([]);
+  const [lines, setLines] = useState<Line[]>(() => {
+    try {
+      return JSON.parse(sessionStorage.getItem(listKey) || "[]") as Line[];
+    } catch {
+      return [];
+    }
+  });
   // The cross-rack Move/Skip prompt for the most recent ambiguous scan.
   const [pendingMove, setPendingMove] = useState<PendingMove | null>(null);
   // Transient one-line scan feedback (recognised / not-recognised / bumped).
@@ -223,14 +243,24 @@ export default function RackScanPage() {
   const load = useCallback(async () => {
     if (!rackId) return;
     try {
-      const r = await fetch(
-        `/api/public/rack-qr/${encodeURIComponent(rackId)}`,
-        { cache: "no-store" },
-      );
-      setLoadError(null);
-      const j = (await r.json().catch(() => ({}))) as Partial<RackSummary> & {
-        error?: string;
+      const ask = async () => {
+        const r = await fetch(
+          `/api/public/rack-qr/${encodeURIComponent(rackId)}`,
+          { cache: "no-store", headers: workerHeader() },
+        );
+        const j = (await r.json().catch(() => ({}))) as Partial<RackSummary> & {
+          error?: string;
+        };
+        return { r, j };
       };
+      let { r, j } = await ask();
+      // The worker session on this phone has ended: forget it and ask again, so
+      // an office session on the same phone still counts.
+      if (r.ok && !j.signedInAs && getWorkerToken()) {
+        clearWorkerAuth();
+        ({ r, j } = await ask());
+      }
+      setLoadError(null);
       if (!r.ok || !j.rackId) {
         setSummary(null);
         setLoadError(
@@ -239,6 +269,8 @@ export default function RackScanPage() {
         );
       } else {
         setSummary({
+          signedInAs: j.signedInAs ?? null,
+          noPermission: j.noPermission === true,
           rackId: j.rackId,
           rackLabel: j.rackLabel || j.rackId,
           itemCount: j.itemCount ?? 0,
@@ -264,7 +296,7 @@ export default function RackScanPage() {
   // async/batched, so reading `lines` here would be stale) — this is what makes
   // "already added?" a reliable yes/no even for two back-to-back camera frames.
   // Kept in sync on add (here), on remove, and on submit-clear.
-  const addedValuesRef = useRef<Set<string>>(new Set());
+  const addedValuesRef = useRef<Set<string>>(new Set(lines.map((x) => x.rawValue)));
 
   // Add ONE unique piece, keyed by its raw QR value. PER-PIECE: a QR value
   // already recorded is a re-scan of the SAME physical sticker → NOT added and
@@ -483,7 +515,7 @@ export default function RackScanPage() {
           // csrfHeaders: cookieless public users send no CSRF header (silently
           // omitted); a logged-in staff phone carries the session cookie and the
           // backend then requires the echo — include it so both paths work.
-          headers: csrfHeaders(),
+          headers: csrfHeaders(workerHeader()),
           body: JSON.stringify({
             // PER-PIECE: one entry per unique scanned sticker, qty 1. Send the
             // description (what the rack row will read) + the SO number so the
@@ -509,7 +541,13 @@ export default function RackScanPage() {
         ok?: boolean;
         count?: number;
         error?: string;
+        code?: string;
       };
+      // The session ended while scanning: show the sign-in card, keep the list.
+      if (j.code === "SIGN_IN_REQUIRED") {
+        await load();
+        return;
+      }
       if (!r.ok || !j.ok) {
         // Keep the list so the worker can retry.
         setSubmitError(j.error || "Stock-in failed. Please try again.");
@@ -553,7 +591,30 @@ export default function RackScanPage() {
       setArmed(false);
       setSubmitting(false);
     }
-  }, [rackId, submitting, lines, armed, totalQty, summary]);
+  }, [rackId, submitting, lines, armed, totalQty, summary, load]);
+
+  // ── Sign-in ──────────────────────────────────────────────────────────────
+  // The list is kept for this tab, so going to sign in does not lose it.
+  useEffect(() => {
+    try {
+      if (lines.length) sessionStorage.setItem(listKey, JSON.stringify(lines));
+      else sessionStorage.removeItem(listKey);
+    } catch {
+      /* private mode: the list just is not kept */
+    }
+  }, [listKey, lines]);
+
+  const goSignIn = (page: "/worker/login" | "/login") =>
+    navigate(`${page}?next=${encodeURIComponent(`/r/${rackId ?? ""}`)}`);
+
+  const changeUser = async () => {
+    const headers = workerHeader();
+    if (headers["X-Worker-Token"]) {
+      await fetch("/api/worker-auth/logout", { method: "POST", headers }).catch(() => undefined);
+      clearWorkerAuth();
+    }
+    goSignIn("/worker/login");
+  };
 
   // ─────────────────────────────────────────────────────────────────────────
   return (
@@ -608,163 +669,222 @@ export default function RackScanPage() {
               </p>
             </div>
 
-            {/* Success banner (last stock-in). */}
-            {doneMsg && (
-              <div className="rounded-xl bg-[#4F7C3A] text-white p-5 text-center shadow-sm">
-                <CheckCircle2 className="h-12 w-12 mx-auto" strokeWidth={2.5} />
-                <p className="text-lg font-bold mt-2">{doneMsg}</p>
-                <p className="text-sm opacity-90 mt-1">
-                  Scan more items to keep stocking this rack.
-                </p>
-              </div>
-            )}
-
-            {/* ── Camera scanner ──────────────────────────────────────────── */}
-            {scanning ? (
-              <QrCameraScanner
-                onDecode={(text) => void handleDecoded(text)}
-                onClose={stopScan}
-                onError={(message) => {
-                  setCameraError(message);
-                  setScanning(false);
-                }}
-                onUserGesture={primeAudio}
-                statusText={scanMsg ?? undefined}
-              />
-            ) : (
-              <button
-                type="button"
-                onClick={startScan}
-                className="w-full rounded-xl bg-[#6B5C32] active:bg-[#5a4d2a] text-white py-4 text-lg font-bold shadow-sm flex items-center justify-center gap-2"
-              >
-                <Camera className="h-5 w-5" />
-                {lines.length > 0 ? "Scan more items" : "Scan items"}
-              </button>
-            )}
-
-            {/* Camera error (permission / no camera). */}
-            {cameraError && (
-              <div className="rounded-xl bg-white p-4 shadow-sm border border-[#E8B2A1]">
-                <p className="text-sm text-[#9A3A2D]">{cameraError}</p>
-              </div>
-            )}
-
-            {/* Cross-rack Move / Skip prompt. */}
-            {pendingMove && (
-              <div className="rounded-xl bg-[#FBF1DF] p-4 shadow-sm border border-[#E8D3A1] space-y-3">
-                <div className="flex items-start gap-2 text-sm text-[#9C6F1E]">
-                  <AlertTriangle className="h-5 w-5 shrink-0 mt-px" />
-                  <p>
-                    <span className="font-semibold">
-                      {pendingMove.line.productName}
-                    </span>{" "}
-                    is currently in Rack{" "}
-                    <span className="font-semibold">
-                      {pendingMove.currentRackLabel}
-                    </span>
-                    . Move it into {summary.rackLabel}?
-                  </p>
-                </div>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => resolveMove(true)}
-                    className="flex-1 rounded-xl bg-[#9C6F1E] active:bg-[#835D19] text-white py-3 text-sm font-bold"
-                  >
-                    Move here
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => resolveMove(false)}
-                    className="flex-1 rounded-xl bg-white border border-[#E6E0D9] text-gray-600 py-3 text-sm font-semibold"
-                  >
-                    Skip
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* ── Accumulated stock-in list ──────────────────────────────── */}
-            <div className="rounded-xl bg-white shadow-sm border border-[#E6E0D9] p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <p className="text-base font-bold text-[#1F1D1B]">
-                  Items to stock in
-                </p>
-                {totalQty > 0 && (
-                  <span className="text-sm font-semibold text-[#6B5C32]">
-                    {totalQty} item{totalQty === 1 ? "" : "s"}
+            {summary.signedInAs ? (
+              <>
+                <div className="flex items-center justify-between gap-2 px-1 text-sm">
+                  <span className="min-w-0 break-words text-[#1F1D1B]">
+                    {t("rack.signedInAs")}{" "}
+                    <span className="font-bold">{summary.signedInAs}</span>
                   </span>
-                )}
-              </div>
+                  <button
+                    type="button"
+                    onClick={() => void changeUser()}
+                    className="shrink-0 py-2 font-semibold text-[#6B5C32] underline"
+                  >
+                    {t("rack.changeUser")}
+                  </button>
+                </div>
 
-              {lines.length === 0 ? (
-                <p className="text-sm text-gray-500 py-2">
-                  Nothing scanned yet. Tap{" "}
-                  <span className="font-medium">Scan items</span> and point at an
-                  item QR — each scan adds one.
-                </p>
-              ) : (
-                <ul className="divide-y divide-[#EFEAE5]">
-                  {/* PER-PIECE: one row per unique sticker, keyed by its raw QR
-                      value. No ×qty badge — each row IS one piece. Shows the
-                      description + the piece's Sales Order number. */}
-                  {lines.map((it) => (
-                    <li
-                      key={it.rawValue}
-                      className="flex items-center gap-2 py-2"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-medium text-[#1F1D1B]">
-                          {it.productName}
-                        </p>
-                        {(it.salesOrderNo || it.poNo) && (
-                          <p className="truncate text-xs text-gray-500">
-                            {it.salesOrderNo || it.poNo}
-                          </p>
-                        )}
-                      </div>
+                {/* Success banner (last stock-in). */}
+                {doneMsg && (
+                  <div className="rounded-xl bg-[#4F7C3A] text-white p-5 text-center shadow-sm">
+                    <CheckCircle2 className="h-12 w-12 mx-auto" strokeWidth={2.5} />
+                    <p className="text-lg font-bold mt-2">{doneMsg}</p>
+                    <p className="text-sm opacity-90 mt-1">
+                      Scan more items to keep stocking this rack.
+                    </p>
+                  </div>
+                )}
+
+                {/* ── Camera scanner ──────────────────────────────────────────── */}
+                {scanning ? (
+                  <QrCameraScanner
+                    onDecode={(text) => void handleDecoded(text)}
+                    onClose={stopScan}
+                    onError={(message) => {
+                      setCameraError(message);
+                      setScanning(false);
+                    }}
+                    onUserGesture={primeAudio}
+                    statusText={scanMsg ?? undefined}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    onClick={startScan}
+                    className="w-full rounded-xl bg-[#6B5C32] active:bg-[#5a4d2a] text-white py-4 text-lg font-bold shadow-sm flex items-center justify-center gap-2"
+                  >
+                    <Camera className="h-5 w-5" />
+                    {lines.length > 0 ? "Scan more items" : "Scan items"}
+                  </button>
+                )}
+
+                {/* Camera error (permission / no camera). */}
+                {cameraError && (
+                  <div className="rounded-xl bg-white p-4 shadow-sm border border-[#E8B2A1]">
+                    <p className="text-sm text-[#9A3A2D]">{cameraError}</p>
+                  </div>
+                )}
+
+                {/* Cross-rack Move / Skip prompt. */}
+                {pendingMove && (
+                  <div className="rounded-xl bg-[#FBF1DF] p-4 shadow-sm border border-[#E8D3A1] space-y-3">
+                    <div className="flex items-start gap-2 text-sm text-[#9C6F1E]">
+                      <AlertTriangle className="h-5 w-5 shrink-0 mt-px" />
+                      <p>
+                        <span className="font-semibold">
+                          {pendingMove.line.productName}
+                        </span>{" "}
+                        is currently in Rack{" "}
+                        <span className="font-semibold">
+                          {pendingMove.currentRackLabel}
+                        </span>
+                        . Move it into {summary.rackLabel}?
+                      </p>
+                    </div>
+                    <div className="flex gap-2">
                       <button
                         type="button"
-                        onClick={() => removeLine(it)}
-                        className="shrink-0 text-gray-400 active:text-[#9A3A2D] p-1"
-                        aria-label={`Remove ${it.productName}`}
+                        onClick={() => resolveMove(true)}
+                        className="flex-1 rounded-xl bg-[#9C6F1E] active:bg-[#835D19] text-white py-3 text-sm font-bold"
                       >
-                        <Trash2 className="h-4 w-4" />
+                        Move here
                       </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-
-              {submitError && (
-                <p className="text-sm text-[#9A3A2D]">{submitError}</p>
-              )}
-
-              <button
-                type="button"
-                disabled={lines.length === 0 || submitting}
-                onClick={() => void handleStockIn()}
-                className="w-full rounded-xl bg-[#9C6F1E] active:bg-[#835D19] text-white py-4 text-lg font-bold shadow-sm flex items-center justify-center gap-2 disabled:opacity-50"
-              >
-                {submitting ? (
-                  <span className="h-5 w-5 rounded-full border-2 border-current border-t-transparent animate-spin" />
-                ) : (
-                  <PackageCheck className="h-5 w-5" />
+                      <button
+                        type="button"
+                        onClick={() => resolveMove(false)}
+                        className="flex-1 rounded-xl bg-white border border-[#E6E0D9] text-gray-600 py-3 text-sm font-semibold"
+                      >
+                        Skip
+                      </button>
+                    </div>
+                  </div>
                 )}
-                {armed
-                  ? `Tap again to confirm — Stock In (${totalQty})`
-                  : `Stock In (${totalQty})`}
-              </button>
-              {armed && !submitting && (
+
+                {/* ── Accumulated stock-in list ──────────────────────────────── */}
+                <div className="rounded-xl bg-white shadow-sm border border-[#E6E0D9] p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <p className="text-base font-bold text-[#1F1D1B]">
+                      Items to stock in
+                    </p>
+                    {totalQty > 0 && (
+                      <span className="text-sm font-semibold text-[#6B5C32]">
+                        {totalQty} item{totalQty === 1 ? "" : "s"}
+                      </span>
+                    )}
+                  </div>
+
+                  {lines.length === 0 ? (
+                    <p className="text-sm text-gray-500 py-2">
+                      Nothing scanned yet. Tap{" "}
+                      <span className="font-medium">Scan items</span> and point at an
+                      item QR — each scan adds one.
+                    </p>
+                  ) : (
+                    <ul className="divide-y divide-[#EFEAE5]">
+                      {/* PER-PIECE: one row per unique sticker, keyed by its raw QR
+                          value. No ×qty badge — each row IS one piece. Shows the
+                          description + the piece's Sales Order number. */}
+                      {lines.map((it) => (
+                        <li
+                          key={it.rawValue}
+                          className="flex items-center gap-2 py-2"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-medium text-[#1F1D1B]">
+                              {it.productName}
+                            </p>
+                            {(it.salesOrderNo || it.poNo) && (
+                              <p className="truncate text-xs text-gray-500">
+                                {it.salesOrderNo || it.poNo}
+                              </p>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => removeLine(it)}
+                            className="shrink-0 text-gray-400 active:text-[#9A3A2D] p-1"
+                            aria-label={`Remove ${it.productName}`}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+
+                  {submitError && (
+                    <p className="text-sm text-[#9A3A2D]">{submitError}</p>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={lines.length === 0 || submitting}
+                    onClick={() => void handleStockIn()}
+                    className="w-full rounded-xl bg-[#9C6F1E] active:bg-[#835D19] text-white py-4 text-lg font-bold shadow-sm flex items-center justify-center gap-2 disabled:opacity-50"
+                  >
+                    {submitting ? (
+                      <span className="h-5 w-5 rounded-full border-2 border-current border-t-transparent animate-spin" />
+                    ) : (
+                      <PackageCheck className="h-5 w-5" />
+                    )}
+                    {armed
+                      ? `Tap again to confirm — Stock In (${totalQty})`
+                      : `Stock In (${totalQty})`}
+                  </button>
+                  {armed && !submitting && (
+                    <button
+                      type="button"
+                      onClick={() => setArmed(false)}
+                      className="w-full rounded-xl bg-white border border-[#E6E0D9] text-gray-600 py-2.5 text-sm font-medium"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
+              </>
+            ) : (
+              <div className="rounded-xl bg-white p-4 shadow-sm border border-[#E8D3A1] space-y-3">
+                <div className="flex flex-wrap gap-2">
+                  {(Object.keys(LANG_LABELS) as WorkerLang[]).map((code) => (
+                    <button
+                      key={code}
+                      type="button"
+                      onClick={() => setLang(code)}
+                      className={`rounded-full border px-3 py-1.5 text-sm ${
+                        code === lang
+                          ? "border-[#6B5C32] bg-[#6B5C32] text-white"
+                          : "border-[#E6E0D9] text-gray-600"
+                      }`}
+                    >
+                      {LANG_LABELS[code]}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-lg font-bold text-[#1F1D1B]">
+                  {t("rack.signInTitle")}
+                </p>
+                <p className="text-sm text-[#1F1D1B]">
+                  {summary.noPermission
+                    ? t("rack.noPermission")
+                    : t("rack.signInBody")}
+                </p>
                 <button
                   type="button"
-                  onClick={() => setArmed(false)}
-                  className="w-full rounded-xl bg-white border border-[#E6E0D9] text-gray-600 py-2.5 text-sm font-medium"
+                  onClick={() => goSignIn("/worker/login")}
+                  className="w-full rounded-xl bg-[#6B5C32] active:bg-[#5a4d2a] text-white py-4 text-lg font-bold shadow-sm"
                 >
-                  Cancel
+                  {t("rack.signInButton")}
                 </button>
-              )}
-            </div>
+                <button
+                  type="button"
+                  onClick={() => goSignIn("/login")}
+                  className="w-full py-2 text-sm font-semibold text-[#6B5C32] underline"
+                >
+                  {t("rack.officeSignIn")}
+                </button>
+              </div>
+            )}
 
             {/* In this rack now — the rack's CURRENT contents (owner 2026-06-25):
                 description + Sales Order + stocked-in date. The whole page scrolls

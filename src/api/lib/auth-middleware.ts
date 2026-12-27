@@ -102,10 +102,10 @@ const PUBLIC_PREFIXES = [
   "/api/public/do-qr/",
   // 2026-06-17 — public rack STOCK-IN scan flow. A worker scans a printed rack
   // QR (HKRACK:<rack id>) with a normal phone camera — no session — then scans
-  // items to stock them into that rack. The token is the plain rack id (stock-in
-  // is additive/low-risk; the worker endpoint already accepts a bare rack id).
-  // GET exposes only the rack label + item count; POST /stock-in writes via the
-  // SAME helper the worker route uses. See routes/public-rack-qr.ts.
+  // items to stock them into that rack. The token is the plain rack id. Only the
+  // reads are open: POST /stock-in needs a worker or office session (see
+  // isPublicPath below) and writes via the SAME helper the worker route uses.
+  // See routes/public-rack-qr.ts.
   "/api/public/rack-qr/",
   // 2026-06-24 — public packing-sticker → RACK assignment (the ITEM→RACK
   // direction). A storekeeper scans the QR on a Packing (FG) sticker with a
@@ -163,7 +163,11 @@ const WORKER_SCAN_COMPLETE_SHARED_RE =
 const WORKER_SCAN_COMPLETE_RE =
   /^\/api\/production-orders\/[^/]+\/scan-complete$/;
 
-function isPublicPath(path: string, method: string): boolean {
+function isPublicPath(path: string, method: string, hasWorkerToken: boolean): boolean {
+  // Rack stock-in: reading is open, a change needs somebody signed in. With no
+  // worker token the office session gate below applies; a worker token is
+  // checked by the handler.
+  if (path.startsWith("/api/public/rack-qr/") && method !== "GET" && method !== "HEAD" && !hasWorkerToken) return false;
   if (PUBLIC_PATHS.includes(path)) return true;
   if (method === "GET" && FG_UNIT_PUBLIC_GET_RE.test(path)) return true;
   if (method === "POST" && WORKER_SCAN_COMPLETE_DEPT_RE.test(path)) return true;
@@ -403,7 +407,7 @@ export const authMiddleware: MiddlewareHandler<Env> = async (c, next) => {
     return next();
   }
 
-  const isPublic = isPublicPath(path, c.req.method);
+  const isPublic = isPublicPath(path, c.req.method, !!c.req.header("x-worker-token"));
 
   // -------- Token resolution -------------------------------------------
   // Sprint 7: prefer the HttpOnly `hookka_session` cookie. Fall back to the

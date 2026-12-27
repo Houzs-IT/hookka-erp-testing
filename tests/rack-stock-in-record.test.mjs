@@ -1,4 +1,4 @@
-// No-login rack stock-in: the piece's name and order come from its own record,
+// Rack stock-in from the rack QR page: the piece's name and order come from its own record,
 // only that piece is moved, and one request is bounded. Real route over SQLite.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -20,6 +20,7 @@ CREATE TABLE rack_locations (id TEXT, rack TEXT, status TEXT);
 CREATE TABLE production_orders (id TEXT, poNo TEXT, productName TEXT, productCode TEXT, sizeLabel TEXT, salesOrderNo TEXT);
 CREATE TABLE job_cards (id TEXT, productionOrderId TEXT, wipLabel TEXT, rackingNumber TEXT, updated_at TEXT);
 CREATE TABLE rack_items (id INTEGER PRIMARY KEY AUTOINCREMENT, rackLocationId TEXT, productionOrderId TEXT, productCode TEXT, productName TEXT, sizeLabel TEXT, customerName TEXT, qty INTEGER, stockedInDate TEXT, notes TEXT);
+CREATE TABLE users (id TEXT, email TEXT, displayName TEXT);
 CREATE TABLE stock_movements (id TEXT, type TEXT, rackLocationId TEXT, rackLabel TEXT, productionOrderId TEXT, productCode TEXT, productName TEXT, quantity INTEGER, reason TEXT, performedBy TEXT, created_at TEXT);
 `;
 const seed = () =>
@@ -37,6 +38,8 @@ async function stockIn(d, items) {
   const app = new Hono();
   app.use("*", async (c, next) => {
     c.set("DB", d.DB);
+    c.set("userId", "u1");
+    c.set("userRole", "SUPER_ADMIN");
     await next();
   });
   app.route("/", route);

@@ -972,10 +972,12 @@ export const SCREENS: ScreenEntry[] = [
   {
     path: "/r/:rackId",
     title: "Rack Stock-In (rack QR)",
-    purpose: "Public page opened by scanning a physical rack's QR: scan items into the rack and stock them in, and see what is in the rack now. No login.",
+    purpose: "Page opened by scanning a physical rack's QR: see what is in the rack without signing in; scanning items into it and stocking them in needs a sign-in (worker app, or an office account allowed to add to the warehouse), and the movement records who did it.",
     sidebar: "Not in the sidebar — scan the QR label on the rack with a phone camera.",
     sections: ["Rack Stock-In", "Items to stock in", "In this rack now"],
     actions: [
+      { label: "Sign in", kind: "button", does: "Shown when nobody is signed in: opens the worker sign-in (or office sign-in) and comes back to this rack. The language is chosen on the same card." },
+      { label: "Not you? Change user", kind: "button", does: "Signs the worker out of the phone and opens the sign-in for the next person." },
       { label: "Scan items", kind: "button", does: "Opens the camera to scan item stickers into the list (GET /api/public/rack-qr/:rackId/item)." },
       { label: "Move here", kind: "button", does: "When a scanned item already sits on another rack: moves it to this rack (Skip leaves it)." },
       {
