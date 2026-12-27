@@ -8,7 +8,7 @@ import { loadLeadTimes, type LeadTimeMap } from "../../lib/lead-times";
 import { getOrgId } from "../../lib/tenant";
 import { ensureJobCardCompletedAt } from "../../lib/job-card-completed-at";
 import { bumpCardWorkers, bumpWorkers, workersOnCards } from "../../lib/worker-pack-version";
-import { type RequestBody, type PicWarning, type ErrorEntry, type WorkerCache, findJobCardsByPO, loadProductionOrderById, processRow, CASCADE_DATE_CLAMP, cascadeAllowed, type CandidateRow, type AnchorRow, type CandidatePlan, addDaysISO, type LeakAnchorRow, type LeakCandidatePlan } from "./_shared";
+import { type RequestBody, type PicWarning, type ErrorEntry, type WorkerCache, findJobCardsByPO, loadProductionOrderById, processRow, loadWorkerAliases, CASCADE_DATE_CLAMP, cascadeAllowed, type CandidateRow, type AnchorRow, type CandidatePlan, addDaysISO, type LeakAnchorRow, type LeakCandidatePlan } from "./_shared";
 import { todayYmdMY } from "../../../lib/utils";
 
 const app = new Hono<Env>();
@@ -54,6 +54,7 @@ app.post("/job-card-completion", async (c) => {
 
   const db = c.var.DB;
   const workerCache: WorkerCache = new Map();
+  const aliases = await loadWorkerAliases(db);
 
   let matched = 0;
   let noSoMatch = 0;
@@ -67,7 +68,7 @@ app.post("/job-card-completion", async (c) => {
     const absoluteIdx = startIdx + i;
     const r = slice[i];
     try {
-      const res = await processRow(db, absoluteIdx, r, workerCache, dryRun, getOrgId(c));
+      const res = await processRow(db, absoluteIdx, r, workerCache, aliases, dryRun, getOrgId(c));
       if (res.matched) matched++;
       if (res.noSoMatch) noSoMatch++;
       if (res.noJcMatch) noJcMatch++;

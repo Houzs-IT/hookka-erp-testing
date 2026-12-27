@@ -19,50 +19,39 @@ import { bumpCardWorkers } from "../../lib/worker-pack-version";
 
 
 // ---------------------------------------------------------------------------
-// Worker name map — Google Sheets short name → workers.name lookup value.
-// Embedded in code (not DB) since this is a one-shot import.
+// Worker aliases — Google Sheets short name → workers.name lookup value.
 //
-// Ambiguous entries: the GS short matches multiple workers in the roster.
-// We pick the documented first match per Wei Siang's note. The importer
-// surfaces a picWarnings entry for each one so the caller knows which
-// JCs were resolved on the ambiguous branch.
+// The list names real people, so it is data, not source: kv_config key
+// `import_worker_aliases`, shaped { "SHORT": { "name": "...", "ambiguous"?: true } }.
+// Written with PUT /api/kv-config/import_worker_aliases; reading it needs users:read.
+//
+// An `ambiguous` entry is one whose short name matches several workers; it
+// resolves to the stored pick and surfaces a picWarnings entry so the caller
+// can spot-check those JCs. A full name typed as-is needs no entry.
 // ---------------------------------------------------------------------------
-export const WORKER_NAME_MAP: Record<string, { name: string; ambiguous?: boolean }> = {
-  PHOO: { name: "EI PHOO WEI" },
-  ZIN: { name: "ZIN MIN NWE" },
-  ANN: { name: "ANN" },
-  YEE: { name: "OO SAN YEE" },
-  PHYU: { name: "PHYU SIN MOE" },
-  KHIN: { name: "KHIN AYE MU" },
-  SHEIN: { name: "OHN MAR SHEIN" },
-  LIN: { name: "KHIN MAUNG LIN" },
-  "KYAW OO": { name: "KYAW OO" },
-  // AUNG KO — disambiguated per dept at extraction time; the data file
-  // sends explicit "AUNG KO OO" for framing rows and "AUNG KO MYINT" for
-  // upholstery rows. The bare "AUNG KO" key still defaults to MYINT in
-  // case any source row leaks through unprocessed.
-  "AUNG KO": { name: "AUNG KO MYINT" },
-  "AUNG KO OO": { name: "AUNG KO OO" },
-  "AUNG KO MYINT": { name: "AUNG KO MYINT" },
-  AZAW: { name: "MYINT TUN" },
-  THAR: { name: "NYEIN CHAN AUNG" },
-  "ZAW LIN": { name: "ZAW LIN" },
-  ZAWLIN: { name: "ZAW LIN" }, // alias for missing-space typo
-  MIN: { name: "HLAING MIN AUNG" },
-  "ZAW MOE": { name: "ZAW MOE TUN" },
-  "YE LI SOE": { name: "YE LI SOE" },
-  "YE LIN SOE": { name: "YE LI SOE" }, // alias for typo
-  "YEE LIN SOE": { name: "YE LI SOE" }, // alias for typo
-  KYAW: { name: "AUNG KYAW SOE" }, // user disambiguation 2026-04-30: KYAW = AUNG KYAW SOE; KYAW OO is its own short name above
-  AUNG: { name: "AUNG THEIN WIN" },
-  AMANG: { name: "A MANG" },
-  // 2026-04-30 prod-CSV import: full-name passthroughs for workers the user
-  // typed verbatim into the per-dept Production Sheet. Self-referencing so
-  // the script can ship full names directly without a reverse map.
-  "KYAR TUN HLA": { name: "KYAR TUN HLA" },
-  "CHAE KO KO": { name: "CHAE KO KO" },
-  "KYAW ZIN OO": { name: "KYAW ZIN OO" },
-};
+export const WORKER_ALIASES_KEY = "import_worker_aliases";
+export type WorkerAliases = Map<string, { name: string; ambiguous?: boolean }>;
+
+export async function loadWorkerAliases(db: D1Database): Promise<WorkerAliases> {
+  const aliases: WorkerAliases = new Map();
+  const row = await db
+    .prepare("SELECT value FROM kv_config WHERE key = ?")
+    .bind(WORKER_ALIASES_KEY)
+    .first<{ value: string }>();
+  if (!row) return aliases;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(row.value);
+  } catch {
+    return aliases;
+  }
+  for (const [short, entry] of Object.entries(parsed ?? {})) {
+    const e = entry as { name?: unknown; ambiguous?: unknown } | null;
+    if (typeof e?.name !== "string" || !e.name) continue;
+    aliases.set(short.trim().toUpperCase(), { name: e.name, ambiguous: e.ambiguous === true });
+  }
+  return aliases;
+}
 
 // ---------------------------------------------------------------------------
 // Request / response shapes
@@ -131,22 +120,29 @@ export async function lookupWorkerByName(
 // Resolve a Google-Sheets short name → workers row. Returns:
 //   { worker: row|null, warning: optional message }
 // The `warning` is non-null whenever:
-//   - short name is not in WORKER_NAME_MAP (skip-and-warn)
+//   - short name is neither a stored alias nor a worker's full name (skip-and-warn)
 //   - short name maps to a full name that doesn't exist in workers (skip-and-warn)
 //   - short name is documented as ambiguous (resolve to first match, warn)
 export async function resolvePic(
   db: D1Database,
   shortName: string,
   cache: WorkerCache,
+  aliases: WorkerAliases,
 ): Promise<{ worker: WorkerLookupRow | null; warning: string | null }> {
   const trimmed = shortName.trim();
   if (!trimmed) return { worker: null, warning: null };
   const upper = trimmed.toUpperCase();
-  const entry = WORKER_NAME_MAP[upper];
+  const entry = aliases.get(upper);
   if (!entry) {
+    const own = await db
+      .prepare("SELECT id, name FROM workers WHERE UPPER(name) = ? LIMIT 1")
+      .bind(upper)
+      .first<WorkerLookupRow>();
+    if (own) return { worker: own, warning: null };
+    const unloaded = aliases.size === 0 ? " (the alias list is empty)" : "";
     return {
       worker: null,
-      warning: `short name "${trimmed}" not in WORKER_NAME_MAP`,
+      warning: `short name "${trimmed}" is not a worker name or a stored alias${unloaded}`,
     };
   }
   const worker = await lookupWorkerByName(db, entry.name, cache);
@@ -333,6 +329,7 @@ export async function processRow(
   rowIndex: number,
   input: InputRow,
   workerCache: WorkerCache,
+  aliases: WorkerAliases,
   dryRun: boolean,
   // Threaded from the handler so the WIP cascade's wip_cascade_log
   // idempotency guard engages (2026-07-03 audit: backfill re-runs /
@@ -387,7 +384,7 @@ export async function processRow(
   let pic1: WorkerLookupRow | null = null;
   let pic2: WorkerLookupRow | null = null;
   if (input.pic1Name) {
-    const r = await resolvePic(db, input.pic1Name, workerCache);
+    const r = await resolvePic(db, input.pic1Name, workerCache, aliases);
     pic1 = r.worker;
     if (r.warning) {
       result.warnings.push({
@@ -398,7 +395,7 @@ export async function processRow(
     }
   }
   if (input.pic2Name) {
-    const r = await resolvePic(db, input.pic2Name, workerCache);
+    const r = await resolvePic(db, input.pic2Name, workerCache, aliases);
     pic2 = r.worker;
     if (r.warning) {
       result.warnings.push({
@@ -1098,7 +1095,7 @@ export type LeakCandidatePlan = {
 // POST /api/import/fix-misparsed-dates
 //
 // One-shot fix for misparsed completedDate values from the 2026-04-30 CSV
-// import (`import-prod-completions-2026-04-30.mjs`). The importer parsed CSV
+// import (a one-off script, since removed). The importer parsed CSV
 // dates like `4/1/2026` ambiguously: it tried dd/mm first and kept that if
 // the result was <= today. Edge case — when BOTH interpretations are past
 // (e.g. `4/1/2026` is 4 Jan AND 1 Apr 2026), dd/mm wins by default. Result:

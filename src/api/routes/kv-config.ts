@@ -64,6 +64,8 @@ export const GATED_KEYS: { test: (key: string) => boolean; resource: string }[] 
   { test: (k) => k.startsWith("board_report_"), resource: "accounting" },
   { test: (k) => k.startsWith("pnl_"), resource: "accounting" },
   { test: (k) => k === "forecast_pnl" || k.startsWith("cashflow_forecast_"), resource: "forecasts" },
+  // Worker names, used by the job-card completion import.
+  { test: (k) => k === "import_worker_aliases", resource: "users" },
 ];
 
 app.get("/:key", async (c) => {

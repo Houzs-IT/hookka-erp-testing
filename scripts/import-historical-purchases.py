@@ -17,7 +17,7 @@
 #       (per-supplier sheets w/ description -> internal_code mapping)
 #
 # Auth: logs in via POST /api/auth/login and reuses the bearer token. Same
-# pattern as scripts/import-prod-completions-2026-04-30.mjs. Override creds
+# pattern as the April 2026 completions importer (since removed). Override creds
 # with HOOKKA_EMAIL / HOOKKA_PASSWORD env vars; override target with
 # HOOKKA_API_BASE (default points at the prod Pages deployment).
 #
