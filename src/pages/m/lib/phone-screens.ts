@@ -89,6 +89,8 @@ export function phoneScreenFor(pathname: string, search = ""): string | null {
   if (path === "/accounting") {
     const tab = q.get("tab") ?? "overview";
     const pv = q.get("pv");
+    // "Pay this bill" (pay=) fills the AP payment form, which only the full page has.
+    if (tab === "payments" && q.get("pay")) return null;
     if (tab === "payments" && pv && pv !== "." && pv !== "..") return `/m/finance/vouchers/${encodeURIComponent(pv)}`;
     return Object.prototype.hasOwnProperty.call(ACCOUNTING_SCREENS, tab) ? ACCOUNTING_SCREENS[tab] : null;
   }

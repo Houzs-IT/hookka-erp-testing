@@ -1,17 +1,16 @@
 // The /m Home (Home v10). Replaces the old Home presentation: header, greeting,
 // Scan to Create tiles, a six-view selector (no Today's problems — owner 2026-11-11) and the period bar, then
-// the selected view. Sales, Operations and Employees are built; the other three show one Coming Soon
-// state. Access follows the desktop dashboard (nav gate + tab list); a user with
+// the selected view. Service and OCR draw the computer dashboard's own views (tabs/MergedTabs.tsx), so there is
+// no second, "full" dashboard to send anyone to. Access follows the desktop dashboard (nav gate + tab list); a user with
 // no dashboard access gets a permission-filtered module list instead.
 //
 // URL: /m?view=<sales|operations|people|service|finance|ocr>&mode&month&from&to&lbl&day
 // (period scheme = the desktop's, so a phone link and a desktop link agree).
 // Old /m/dashboard[/:tab] links are redirected here by LegacyDashboardRedirect.
-import { FullPageButton } from "../../components/FullPageButton";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
-  ArrowUpRight, Bell, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Factory, Landmark, Moon, ScanText, Search, Sun, Sunrise, TrendingUp, Users, Wrench, Hourglass,
+  ArrowUpRight, Bell, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Factory, Landmark, Moon, ScanText, Search, Sun, Sunrise, TrendingUp, Users, Wrench,
   type LucideIcon,
 } from "lucide-react";
 import { getCurrentUser } from "@/lib/auth";
@@ -48,6 +47,8 @@ import { FloorLivePhone } from "./FloorLivePhone";
 import { EmpView } from "./EmpView";
 import { useFinStepper } from "../finance/fin-stepper-store";
 const FinanceHomeView = lazy(() => import("./FinanceHomeView"));
+const ServiceTab = lazy(() => import("./tabs/MergedTabs").then((m) => ({ default: m.ServiceTab })));
+const OcrTab = lazy(() => import("./tabs/MergedTabs").then((m) => ({ default: m.OcrTab })));
 import type { EmpAccess } from "./emp-data";
 import type { OpsAccess } from "./ops-data";
 import { ScanToCreate } from "./ScanToCreate";
@@ -430,14 +431,13 @@ function ViewBar({
   );
 }
 
-// Dashboard picker: 2-column tiles (Home Sales v12). The list is the repo's own (what the role may open); unbuilt
-// views are left out (app stores refuse placeholder screens), but their ?view= links still resolve.
+// Dashboard picker: 2-column tiles (Home Sales v12). The list is the repo's own (what the role may open).
 function ViewsSheet({ open, allowed, current, onPick, onClose }: { open: boolean; allowed: DashView[]; current: DashView | null; onPick: (v: DashView) => void; onClose: () => void }) {
   if (!open) return null;
   return (
     <SheetFrame open title="Dashboard" sub="Choose which dashboard to view" onClose={onClose}>
       <div role="radiogroup" aria-label="Dashboard" style={{ display: "grid", gridTemplateColumns: "repeat(2,minmax(0,1fr))", gap: 10, marginTop: 4 }}>
-        {DASHBOARD_VIEWS.filter((v) => v.built && allowed.includes(v.key)).map((v) => {
+        {DASHBOARD_VIEWS.filter((v) => allowed.includes(v.key)).map((v) => {
           const Icon = VIEW_ICON[v.key];
           const on = v.key === current;
           return (
@@ -511,10 +511,9 @@ function ProblemSheet({ tile, onClose, onOpen, isNavAllowed }: { tile: Tile; onC
         <div style={{ fontSize: 13, color: M.ink, lineHeight: 1.5, marginTop: 6 }}>
           {blockedRoute
             ? `Your role can't open ${d.where} on mobile, so the list behind this number is not available here.`
-            : `The detailed ${d.where.toLowerCase()} list is on the full dashboard. The Employees list shows people, not today’s attendance or efficiency.`}
+            : `The detailed ${d.where.toLowerCase()} list is in the Employees dashboard, which your role cannot open. The Employees list shows people, not today’s attendance or efficiency.`}
         </div>
       </SheetCard>
-      {!blockedRoute ? <FullPageButton to="/dashboard-experimental" label="Open the full dashboard" /> : null}
       {!blockedRoute && canEmployees ? (
         <button type="button" onClick={() => onOpen("/m/employees")} style={{ marginTop: 12, width: "100%", height: 44, border: "none", borderRadius: 12, backgroundColor: M.taupe, color: M.paper, fontFamily: "inherit", fontSize: 14, fontWeight: 700, cursor: "pointer" }}>Open Employees</button>
       ) : null}
@@ -523,25 +522,8 @@ function ProblemSheet({ tile, onClose, onOpen, isNavAllowed }: { tile: Tile; onC
 }
 
 // ---------------------------------------------------------------------------
-// Coming Soon / blocked view
+// Blocked view
 // ---------------------------------------------------------------------------
-function ComingSoon({ view, onSales }: { view: DashView; onSales: (() => void) | null }) {
-  const meta = DASHBOARD_VIEWS.find((v) => v.key === view)!;
-  const Icon = VIEW_ICON[view];
-  return (
-    <div style={{ padding: "16px 16px 120px" }}>
-      <div data-testid="dash-coming-soon" role="status" style={{ backgroundColor: M.card, borderRadius: 16, boxShadow: SHADOW_CARD, padding: "28px 20px", textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
-        <span aria-hidden="true" style={{ width: 52, height: 52, borderRadius: 16, backgroundColor: M.divider, display: "flex", alignItems: "center", justifyContent: "center", color: M.taupe }}><Icon size={24} strokeWidth={1.75} /></span>
-        <span style={{ height: 22, display: "inline-flex", alignItems: "center", gap: 5, padding: "0 10px", borderRadius: 999, backgroundColor: M.divider, color: M.taupe, fontSize: 11, fontWeight: 700, letterSpacing: 0.4 }}><Hourglass size={12} strokeWidth={2} aria-hidden="true" />COMING SOON</span>
-        <div style={{ fontSize: 15, fontWeight: 700, color: M.raisin }}>{meta.label} dashboard</div>
-        <div style={{ fontSize: 13, lineHeight: 1.5, color: M.ink, maxWidth: 280 }}>The mobile {meta.label} dashboard is being designed. Your access is unchanged, and the full dashboard has it today.</div>
-        <FullPageButton to="/dashboard-experimental" label="Open the full dashboard" />
-        {onSales ? <button type="button" onClick={onSales} style={{ marginTop: 6, height: 40, padding: "0 18px", border: "none", borderRadius: 999, backgroundColor: M.taupe, color: M.paper, fontFamily: "inherit", fontSize: 13.5, fontWeight: 700, cursor: "pointer" }}>Back to Sales</button> : null}
-      </div>
-    </div>
-  );
-}
-
 function NotAvailable({ view, onFirst, firstLabel }: { view: DashView; onFirst: (() => void) | null; firstLabel: string }) {
   const meta = DASHBOARD_VIEWS.find((v) => v.key === view)!;
   return (
@@ -620,9 +602,12 @@ function Dashboard() {
   const { sub: rawSub, setSub } = useDashboardSub("operations");
   const opsSub: HomeOpsSub = rawSub === "production" ? "production" : rawSub === "floor" ? "floor" : "overview";
 
+  // Service and OCR: the tab list alone decides, as on the computer; each reads its own feed and says so when refused.
+  const onShared = view === "service" || view === "ocr";
+
   // The month list drives the period model; it rides in the small summary cut of the prototype feed (shared with the tiles).
   // Not tied to the view on screen: dropped on Finance, a kept view would lose its period and show its loading state on the way back.
-  const proto = useCachedJson<ProtoFeed>(base.view || opsView || peopleView ? SUMMARY_FEED_URL : null, 300, { retryStale: true });
+  const proto = useCachedJson<ProtoFeed>(base.view || opsView || peopleView || onShared ? SUMMARY_FEED_URL : null, 300, { retryStale: true });
   const months = useMemo(() => proto.data?.meta?.monthsWithSales ?? proto.data?.meta?.months ?? [], [proto.data]);
   const { period: rawPeriod, setPeriod } = useDashboardPeriod(months, view ?? "sales", rawSub);
   const period = effectivePeriod(view ?? "sales", rawPeriod);
@@ -635,7 +620,7 @@ function Dashboard() {
   // The built view on screen, once it may be opened and its period is known (no fetch runs off an unresolved period).
   const canFinance = hasPermission("accounting", "read");
   const opened: DashView | null =
-    (onSales && base.view && ready) || (onOps && opsView && ready) || (onPeople && peopleView && ready) || (view === "finance" && canFinance) ? view : null;
+    (onSales && base.view && ready) || (onOps && opsView && ready) || (onPeople && peopleView && ready) || (onShared && ready) || (view === "finance" && canFinance) ? view : null;
   const visited = useVisitedTabs<DashView>(opened);
   const shows = (v: DashView) => opened === v || visited.has(v);
 
@@ -728,7 +713,7 @@ function Dashboard() {
         view={view ?? (resolved.kind === "blocked" ? resolved.view : "sales")}
         canSwitch={allowed.length > 1}
         onViews={() => setViewsOpen(true)}
-        period={((onSales && base.view) || (onOps && opsView) || (onPeople && peopleView)) && ready ? period : null}
+        period={((onSales && base.view) || (onOps && opsView) || (onPeople && peopleView) || onShared) && ready ? period : null}
         months={months}
         today={today}
         onPeriod={setPeriod}
@@ -769,15 +754,13 @@ function Dashboard() {
         !canFinance ? (
           <NotAvailable view="finance" onFirst={firstAllowed && firstAllowed !== "finance" ? () => setView(firstAllowed) : null} firstLabel={firstLabel} />
         ) : null
-      ) : view !== "sales" ? (
-        <ComingSoon view={view!} onSales={allowed.includes("sales") ? () => setView("sales") : null} />
-      ) : !base.view ? (
+      ) : !onShared && !base.view ? (
         <NotAvailable view="sales" onFirst={null} firstLabel="" />
       ) : !ready ? (
         <div style={{ padding: "14px 16px 120px" }}>
           <SectionState
             kind={proto.loading || (!proto.data && !proto.failure) ? "loading" : proto.failure ? "error" : "empty"}
-            text={proto.loading || (!proto.data && !proto.failure) ? undefined : proto.failure ? "Could not load the list of sales months." : "No sales have been recorded yet."}
+            text={proto.loading || (!proto.data && !proto.failure) ? undefined : proto.failure ? "Could not load the list of months." : "No sales have been recorded yet, so there is no period to show."}
             onRetry={proto.refresh} minHeight={240}
           />
         </div>
@@ -809,6 +792,16 @@ function Dashboard() {
           <div style={{ padding: "14px 16px 120px", display: "flex", flexDirection: "column", gap: 12 }} data-testid="home-finance">
             <Suspense fallback={<SectionState kind="loading" minHeight={240} />}><FinanceHomeView /></Suspense>
           </div>
+        </KeepAlive>
+      ) : null}
+      {shows("service") ? (
+        <KeepAlive active={opened === "service"}>
+          <Suspense fallback={<SectionState kind="loading" minHeight={240} />}><ServiceTab period={period} setPeriod={setPeriod} /></Suspense>
+        </KeepAlive>
+      ) : null}
+      {shows("ocr") ? (
+        <KeepAlive active={opened === "ocr"}>
+          <Suspense fallback={<SectionState kind="loading" minHeight={240} />}><OcrTab period={period} setPeriod={setPeriod} /></Suspense>
         </KeepAlive>
       ) : null}
       <ViewsSheet open={viewsOpen} allowed={allowed} current={view} onPick={setView} onClose={closeViews} />

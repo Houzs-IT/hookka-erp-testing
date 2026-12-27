@@ -116,6 +116,7 @@ import { buildCustomerPaymentVoucher, hasUnallocated, unallocatedSen } from "@/l
 // The Payments hub lists this page's own vouchers PLUS the two payment
 // documents recorded on their own pages, and prints each through its own
 // builder (owner 2026-09-28 「other creditor 的 payment 没出现在 payment voucher?」).
+import { fundTransferReference } from "@/lib/pv-transfer";
 import { buildSupplierPaymentVoucher } from "@/lib/supplier-payment-voucher";
 import type { SupplierPaymentGroup } from "@/lib/supplier-payment-alloc";
 import type { PaymentRecord } from "@/types";
@@ -14261,11 +14262,7 @@ type FtRow = {
 // Only the text after "Transfer <no> ·" changes (PUT …/description rewrites the
 // two ledger legs' text); the accounts, amount and date stay as posted — to
 // change those, void and post again.
-const ftReferenceOf = (t: FtRow): string => {
-  const d = String(t.description ?? "");
-  const head = `Transfer ${t.no}`;
-  return d === head ? "" : d.startsWith(`${head} · `) ? d.slice(head.length + 3) : d;
-};
+const ftReferenceOf = (t: FtRow): string => fundTransferReference(t.no, t.description);
 // Confirm bank amount (Currency & FX step 4, owner 2026-10-20): the RM the bank
 // actually debited for a foreign-currency AP payment that posted at the
 // payment's rate. The server re-states the settlement under the same number —

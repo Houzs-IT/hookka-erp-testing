@@ -105,6 +105,6 @@ mailbox an admin gave them as owner. Reassign such a mailbox before disabling th
 
 ## Not covered here / known gaps
 
-- The phone screen (`src/pages/m/screens/MailCenterScreen.tsx`) does not show the reply guard or the
+- The phone screen (`src/pages/m/screens/comms/mail/MailScreens.tsx`) does not show the reply guard or the
   delivery chip yet; a queued reply there simply reports success.
 - Brevo live polling was not exercised against the real API when this was written (see the PR).

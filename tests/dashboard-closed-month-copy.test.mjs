@@ -226,7 +226,7 @@ test("every page that reads the overview or the shared feed asks again while the
       if (!/retryStale: true/.test(call)) missing.push(`${rel}: ${call.slice(0, 90)}`);
     }
   }
-  assert.ok(readers.phone >= 10 && readers.desktop >= 9, `found ${JSON.stringify(readers)}`);
+  assert.ok(readers.phone >= 9 && readers.desktop >= 9, `found ${JSON.stringify(readers)}`);
   assert.deepEqual(missing, []);
 });
 

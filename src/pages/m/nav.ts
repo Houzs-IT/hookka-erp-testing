@@ -58,7 +58,6 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { FINANCE_NAV_GATES } from "./finance-menu";
-import { PRODUCTION_ORDERS_ON } from "../../lib/production-orders-switch.ts";
 
 export type TabKey = "home" | "sales" | "products" | "production" | "delivery" | "procure" | "warehouse";
 
@@ -242,7 +241,6 @@ export const MORE_GROUPS: ModuleGroup[] = [
       { label: "Warehouse", icon: Warehouse, path: "/m/warehouse", navGate: MOBILE_NAV_GATE["warehouse"] },
       page("R&D Maintenance", Wrench, "/rd/maintenance"),
       page("Quality", ShieldCheck, "/quality"),
-      ...(PRODUCTION_ORDERS_ON ? [page("Production Orders (all)", ClipboardList, "/production/orders")] : []),
       { label: "R&D Projects", icon: FlaskConical, path: "/m/rd", navGate: MOBILE_NAV_GATE["rd"] },
     ],
   },

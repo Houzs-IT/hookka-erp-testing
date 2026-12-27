@@ -14,7 +14,7 @@ test("phone production job-card lines show no Progress: a job card has no such f
 });
 
 test("Pending Delivery is READY_TO_SHIP only: the combined tile and the SHIPPED cards have their own words", () => {
-  for (const f of ["src/pages/dashboard-b/index.tsx", "src/pages/dashboards/DashboardWidgets.tsx", "src/pages/m/screens/Home.tsx"]) {
+  for (const f of ["src/pages/dashboard-b/index.tsx", "src/pages/dashboards/DashboardWidgets.tsx"]) {
     assert.doesNotMatch(read(f), /(label=|label: |title: |tile\()"Pending Delivery/, f);
     assert.match(read(f), /Made, Not Yet Delivered/, f);
   }

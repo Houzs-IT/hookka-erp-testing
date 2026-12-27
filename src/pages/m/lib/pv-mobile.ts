@@ -11,8 +11,10 @@
 //   void / delete / unvoid   POST /:id/lifecycle (accounting:update)
 //   settle                   a POSTED voucher that was ACCRUED and not yet settled (accounting:update)
 //
-// The phone creates and edits the EXPENSE kind (payee + account lines). An AP payment (pays creditor bills) and a fund
-// TRANSFER are shown and can ride the ladder, but their forms stay on the desktop. A scan only ever creates a DRAFT.
+//   remind                   a CHECKED voucher: a notice to those who may approve (accounting:update)
+//
+// The phone creates and edits an expense (payee + account lines) and a TRANSFER between two own accounts. An AP payment
+// (pays creditor bills) rides the ladder here; its form is on the computer page. A new voucher is always a DRAFT.
 // Pure — no network.
 // ---------------------------------------------------------------------------
 import { moneyFieldToSen } from "../../../lib/money-field";
@@ -50,15 +52,15 @@ export function pvAllocs(r: PvRaw): PvAllocRow[] {
 /** Money paid beyond the bills (a supplier advance), sen. */
 export const pvAdvanceSen = (r: PvRaw): number => Math.round(Number((r as { advanceSen?: unknown }).advanceSen) || 0);
 
-export type PvActionKey = "EDIT" | "PREPARE" | "WITHDRAW" | "REJECT" | "CHECK" | "APPROVE" | "RESTATE" | "SETTLE" | "VOID" | "DELETE" | "UNVOID";
+export type PvActionKey = "EDIT" | "PREPARE" | "WITHDRAW" | "REJECT" | "CHECK" | "APPROVE" | "RESTATE" | "SETTLE" | "VOID" | "DELETE" | "UNVOID" | "REMIND";
 export const PV_ACTION_PERM: Record<PvActionKey, [string, string]> = {
   EDIT: ["accounting", "update"], PREPARE: ["accounting", "update"], WITHDRAW: ["accounting", "update"],
   REJECT: ["accounting", "check"], CHECK: ["accounting", "check"], APPROVE: ["accounting", "approve"],
-  RESTATE: ["accounting", "update"], SETTLE: ["accounting", "update"], VOID: ["accounting", "update"], DELETE: ["accounting", "update"], UNVOID: ["accounting", "update"],
+  RESTATE: ["accounting", "update"], SETTLE: ["accounting", "update"], VOID: ["accounting", "update"], DELETE: ["accounting", "update"], UNVOID: ["accounting", "update"], REMIND: ["accounting", "update"],
 };
 export const PV_ACTION_LABEL: Record<PvActionKey, string> = {
   EDIT: "Edit voucher", PREPARE: "Prepare", WITHDRAW: "Withdraw", REJECT: "Reject to draft", CHECK: "Check", APPROVE: "Approve & post",
-  RESTATE: "Edit posted voucher", SETTLE: "Settle accrual", VOID: "Void voucher", DELETE: "Delete voucher", UNVOID: "Restore voucher",
+  RESTATE: "Edit posted voucher", SETTLE: "Settle accrual", VOID: "Void voucher", DELETE: "Delete voucher", UNVOID: "Restore voucher", REMIND: "Remind approver",
 };
 
 /** The actions the desktop offers for this row's state, before the user's permissions are applied. `primary` is the next ladder rung. */
@@ -72,10 +74,10 @@ export function pvActions(r: PvRaw): { primary: PvActionKey | null; menu: PvActi
     if (st === "DRAFT") primary = "PREPARE";
     if (st === "PREPARED") primary = "CHECK";
     if (st === "CHECKED") primary = "APPROVE";
-    if ((st === "DRAFT" || st === "PREPARED") && kind === "EXPENSE") menu.push("EDIT");
+    if ((st === "DRAFT" || st === "PREPARED") && kind !== "AP") menu.push("EDIT");
     if (st === "PREPARED") menu.push("WITHDRAW", "REJECT");
-    if (st === "CHECKED") menu.push("REJECT");
-    if (st === "APPROVED" && kind === "EXPENSE") menu.push("RESTATE");
+    if (st === "CHECKED") menu.push("REJECT", "REMIND");
+    if (st === "APPROVED" && kind !== "AP") menu.push("RESTATE");
     if (st === "APPROVED" && kind === "EXPENSE" && Number(r.accrued) === 1 && !get(r, "settledAt", "settled_at")) menu.push("SETTLE");
   }
   // lifecycle (lifecycleMenuItems): a cancelled voucher can be restored or deleted; a live one voided or deleted
@@ -85,13 +87,15 @@ export function pvActions(r: PvRaw): { primary: PvActionKey | null; menu: PvActi
   return { primary, menu };
 }
 
-// ---- the edit form (EXPENSE kind) -----------------------------------------------------------------------------------
+// ---- the edit form (an expense or a transfer) -----------------------------------------------------------------------------------
 export type PvFormLine = { key: string; accountCode: string; description: string; amount: string };
 export type PvForm = {
   date: string; payee: string; description: string; billNo: string; billDate: string; notes: string;
   /** The TT / cheque no. (desktop's Reference). Always sent: the server stores a missing value as NULL. */
   reference: string;
   accrued: boolean; payFrom: string; accrualAccount: string; lines: PvFormLine[];
+  /** A transfer between two own accounts: the receiving account and the amount, in place of payee, bill and lines. */
+  transfer?: { to: string; amount: string };
 };
 export type CoaAccount = { code: string; name: string; type?: string; specialAccountType?: string | null; isPostable?: boolean | number | null; isActive?: boolean | number | null };
 
@@ -112,6 +116,18 @@ export function pvFormFromRow(r: PvRaw): PvForm {
     date: str(r.date).slice(0, 10), payee: str(r.payee), description: str(r.description), reference: str(r.reference), billNo: pvBillNo(r), billDate: str(get(r, "billDate", "bill_date")).slice(0, 10), notes: str(r.notes),
     accrued: Number(r.accrued) === 1, payFrom: str(get(r, "payFrom", "pay_from")), accrualAccount: str(get(r, "accrualAccount", "accrual_account")),
     lines: lines.map((l, i) => ({ key: `l${i}`, accountCode: str(l.accountCode), description: str(l.description), amount: senToField(Number(l.amountSen) || 0) })),
+    ...(pvKind(r) === "TRANSFER" ? { transfer: { to: str(lines[0]?.accountCode), amount: senToField(Number(r.totalSen) || 0) } } : {}),
+  };
+}
+
+/** An empty form for a new voucher, or a copy of `from` (today's date; no reference, notes or bill, as the desktop's Duplicate). */
+export function newPvForm(kind: "EXPENSE" | "TRANSFER", today: string, payFrom: string, from?: PvRaw): PvForm {
+  const copy = from ? pvFormFromRow(from) : null;
+  return {
+    date: today, payee: copy?.payee ?? "", description: copy?.description ?? "", reference: "", billNo: "", billDate: "", notes: "",
+    accrued: copy?.accrued ?? false, payFrom: copy?.payFrom || payFrom, accrualAccount: copy?.accrualAccount ?? "",
+    lines: copy && copy.lines.length > 0 ? copy.lines : [newPvLine("l0")],
+    ...(kind === "TRANSFER" ? { transfer: copy?.transfer ?? { to: "", amount: "" } } : {}),
   };
 }
 
@@ -121,6 +137,13 @@ export const pvFormTotalSen = (f: PvForm): number => f.lines.reduce((s, l) => s 
 export function pvFormBlockers(f: PvForm, coa: CoaAccount[]): string[] {
   const out: string[] = [];
   if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date)) out.push("Enter the voucher date.");
+  if (f.transfer) {
+    if (!f.payFrom) out.push("Pick the account the money leaves.");
+    if (!f.transfer.to) out.push("Pick the account that receives the money.");
+    else if (f.transfer.to === f.payFrom) out.push("Pick two different accounts.");
+    if ((moneyFieldToSen(f.transfer.amount) ?? 0) <= 0) out.push("Enter an amount above zero.");
+    return out;
+  }
   if (!f.payee.trim()) out.push("Enter the payee.");
   if (f.lines.length === 0) out.push("Add at least one line.");
   const ok = new Set(lineAccounts(coa).map((a) => a.code));
@@ -139,7 +162,10 @@ export function pvFormBlockers(f: PvForm, coa: CoaAccount[]): string[] {
 
 /** The POST / PUT / restate body the desktop sends for a payment voucher. `draft` is only meaningful on create. */
 export function pvBody(f: PvForm, draft: boolean): Record<string, unknown> {
-  const body: Record<string, unknown> = {
+  const body: Record<string, unknown> = f.transfer ? {
+    date: f.date, description: f.description, reference: f.reference, notes: f.notes,
+    kind: "TRANSFER", payFrom: f.payFrom, transferTo: f.transfer.to, amountSen: moneyFieldToSen(f.transfer.amount) ?? 0,
+  } : {
     date: f.date, payee: f.payee.trim(), description: f.description, reference: f.reference, notes: f.notes, billNo: f.billNo.trim(), billDate: f.billDate || undefined,
     accrued: f.accrued, payFrom: f.accrued ? undefined : f.payFrom, accrualAccount: f.accrued ? f.accrualAccount : undefined,
     lines: f.lines.map((l) => ({ accountCode: l.accountCode, description: l.description, amountSen: moneyFieldToSen(l.amount) ?? 0 })),

@@ -62,7 +62,7 @@ function FleetFields({
         {fleet.providersLoading ? (
           <div style={{ fontSize: 12.5, color: M.ink }}>Loading providers…</div>
         ) : fleet.providers.length === 0 ? (
-          <div style={{ fontSize: 12.5, color: M.ink }}>No active 3PL providers.<br /><FullPageButton to="/delivery" label="Add one on the full page" /></div>
+          <div style={{ fontSize: 12.5, color: M.ink }}>No active 3PL providers.<br /><FullPageButton to="/m/logistics" label="Add one in 3PL Providers" /></div>
         ) : (
           <div role="radiogroup" aria-label="3PL provider" style={{ display: "grid", gap: 6 }}>
             {fleet.providers.map((p) => {

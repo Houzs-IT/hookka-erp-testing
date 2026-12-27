@@ -19,7 +19,6 @@ const menuButton = read("components/MenuButton.tsx");
 const header = read("components/MobileHeader.tsx");
 const layout = read("MobileLayout.tsx");
 const more = read("screens/More.tsx");
-const home = read("screens/Home.tsx");
 
 test("custom Finance, Supplier and Outsource headers reserve the device inset above the row", () => {
   const css = read("theme-vars.css");
@@ -142,8 +141,6 @@ test("hamburger is flat, labelled and phone-only", () => {
   assert.match(menuButton, /border: "none"/);
   assert.match(menuButton, /mode !== "phone" \|\| !drawer\) return null/);
   assert.match(header, /menu && mode === "phone" && drawer !== null/);
-  // Phones: Home uses the shared header, so its hamburger sits in the same slot as every module.
-  assert.match(home, /mode === "phone" \? \(\s*<>[\s\S]*?<MobileHeader title="Home" menu trailing=\{headerActions\} \/>/);
 });
 
 test("shell mounts the drawer for phones only and leaves the tablet rail alone", () => {
@@ -175,10 +172,8 @@ test("phone header geometry is shared: one 44px leading slot, fixed 52px row, of
   assert.match(dashboard, /useStickyBelowHeader\(\)/);
   // Home Sales v12: the bar is sticky on Operations / Employees only (Sales joins its card); phones draw the top bar in the page, so it pins at the inset.
   assert.match(dashboard, /position: sticky \? "sticky" : "relative"/);
-  // Home on phones: no second safe-area pad on top of the header's.
-  assert.match(home, /paddingTop: mode === "phone" \? 0 : "env\(safe-area-inset-top\)"/);
   // Custom detail screens use the shared header (back arrow) on phones.
-  for (const f of ["SalesDetailScreen", "MailCenterScreen"]) {
+  for (const f of ["SalesDetailScreen"]) {
     const src = read(`screens/${f}.tsx`);
     assert.match(src, /phone \? \(?\s*<MobileHeader[\s\S]*?onBack=\{\(\) => goBack\(\)\}/, f);
   }

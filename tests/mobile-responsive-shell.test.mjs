@@ -12,7 +12,7 @@ const mobileLayoutSource = readFileSync(
   "utf8",
 );
 const homeSource = readFileSync(
-  new URL("../src/pages/m/screens/Home.tsx", import.meta.url),
+  new URL("../src/pages/m/screens/dashboard/HomeDashboard.tsx", import.meta.url),
   "utf8",
 );
 
