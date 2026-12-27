@@ -75,6 +75,7 @@ function schemaDb() {
       notes TEXT, auto_actions TEXT, org_id TEXT NOT NULL DEFAULT 'hookka');
     CREATE TABLE IF NOT EXISTS labor_post_marks (job_card_id TEXT PRIMARY KEY, created_at TEXT);
     ALTER TABLE wip_items ADD COLUMN org_id TEXT NOT NULL DEFAULT 'hookka';
+    ALTER TABLE consignment_items ADD COLUMN productionOrderId TEXT;
     CREATE UNIQUE INDEX uniq_wip_items_org_code ON wip_items (org_id, code);
   `);
   // Self-applied once per process, and every case has its own database.
