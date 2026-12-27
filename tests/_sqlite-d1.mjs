@@ -26,7 +26,7 @@ export function sqliteD1(ddl, rows = {}) {
   const lite = (sql) => sql.replaceAll(' COLLATE "C"', "").replace(/\bGREATEST\(/g, "MAX(");
   const prepare = (sql) => {
     // The routes add their own columns and read the catalog; the tables here are complete already.
-    if (/ADD COLUMN IF NOT EXISTS|information_schema|pg_indexes/.test(sql)) {
+    if (/ADD COLUMN IF NOT EXISTS|(ADD|DROP) CONSTRAINT|information_schema|pg_indexes|pg_constraint|pg_advisory_xact_lock/.test(sql)) {
       const none = { bind: () => none, first: async () => null, all: async () => ({ results: [] }), run: async () => ({ success: true, meta: { changes: 0 } }) };
       return none;
     }

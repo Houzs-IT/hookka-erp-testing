@@ -572,6 +572,7 @@ export const ACTION_TITLES: Record<string, Title> = {
 
   // Suppliers and supplier payments
   "POST /api/supplier-materials": "Link a material to a supplier with a price",
+  "POST /api/supplier-materials/price-gaps/fill": "Fill supplier prices nobody set from the purchase invoices",
   "PUT /api/supplier-materials/:id": "Change a supplier's material price {who}",
   "POST /api/supplier-payments": "Record a supplier payment",
   "POST /api/supplier-payments/:paymentNo/lifecycle": voidOrBack("supplier payment"),

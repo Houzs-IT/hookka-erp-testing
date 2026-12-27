@@ -132,6 +132,7 @@ export function grnDraftBody(card: GrnCard, ctx: PiContext, fileName: string): R
       materialName: (l.materialName || l.description).trim(),
       materialCode: l.materialCode.trim(),
       supplierSku: l.supplierSku.trim() || null,
+      supplierDescription: l.description.trim() || null,
       receivedQty: num(l.qty),
       acceptedQty: num(l.acceptedQty),
       rejectedQty: num(l.rejectedQty),

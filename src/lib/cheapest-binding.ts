@@ -38,7 +38,7 @@ const competes = (b: Binding, today: string): boolean => {
   );
 };
 
-/** Cheapest first; the bindings that cannot compete follow, Main first. */
+/** Cheapest first; the bindings that cannot compete follow: Main first, then the ones with a price at all. */
 export function sortCheapestFirst<T extends Binding>(bindings: readonly T[], today: string): T[] {
   return [...bindings].sort((a, b) => {
     const [ca, cb] = [competes(a, today), competes(b, today)];
@@ -47,7 +47,10 @@ export function sortCheapestFirst<T extends Binding>(bindings: readonly T[], tod
       const diff = Number(a.unitPrice) - Number(b.unitPrice);
       if (diff !== 0) return diff;
     }
-    return Number(!!b.isMainSupplier) - Number(!!a.isMainSupplier);
+    return (
+      Number(!!b.isMainSupplier) - Number(!!a.isMainSupplier) ||
+      Number(Number(b.unitPrice) > 0) - Number(Number(a.unitPrice) > 0)
+    );
   });
 }
 

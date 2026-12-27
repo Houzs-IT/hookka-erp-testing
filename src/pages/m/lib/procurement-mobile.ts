@@ -754,9 +754,9 @@ export function materialPickerRows(rawMaterials: RawRow[], bindings: RawRow[], a
   return out;
 }
 
-/** Desktop `binding?.moq ?? 1`: a missing binding or MOQ → 1, but a stored 0 stays 0. */
+/** Desktop `binding?.moq || 1`: no binding, or no minimum given (0) → 1. */
 export function moqOrOne(b: RawRow | undefined): number {
-  return b && b.moq != null && b.moq !== "" ? n(b, "moq") : 1;
+  return (b && n(b, "moq")) || 1;
 }
 
 let uidSeq = 0;
@@ -788,11 +788,11 @@ export function lowStockRms(rawMaterials: RawRow[]): RawRow[] {
     .filter((rm) => !!rm.isActive && n(rm, "minStock") > 0 && n(rm, "balanceQty") <= n(rm, "minStock"))
     .sort((a, b) => s(a, "itemGroup").localeCompare(s(b, "itemGroup")) || s(a, "itemCode").localeCompare(s(b, "itemCode")));
 }
-/** index.tsx buildLowStockPrefill: main binding (else first), qty = max(maxStock − balance, MOQ). */
+/** index.tsx buildLowStockPrefill: main binding (else the first with a price, else the first), qty = max(maxStock − balance, MOQ). */
 export function lowStockLines(rawMaterials: RawRow[], bindings: RawRow[], nameOf: (supplierId: string) => string): PoLine[] {
   return lowStockRms(rawMaterials).map((rm) => {
     const bs = bindings.filter((b) => s(b, "materialCode") === s(rm, "itemCode"));
-    const main = bs.find((b) => b.isMainSupplier === true) ?? bs[0];
+    const main = bs.find((b) => b.isMainSupplier === true) ?? bs.find((b) => n(b, "unitPrice") > 0) ?? bs[0];
     const moq = moqOrOne(main);
     const sid = main ? s(main, "supplierId") : "";
     return {

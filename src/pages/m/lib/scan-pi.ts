@@ -526,6 +526,10 @@ export function piDraftBody(card: PiCard, ctx: PiContext, fileName: string, sour
       materialCode: l.materialCode.trim() || null,
       materialName: (l.materialName || l.description).trim(),
       supplierSku: l.supplierSku.trim() || null,
+      // As printed: the wording this supplier's next document will carry again.
+      supplierDescription: l.description.trim() || null,
+      // Read off the paper; the server uses it only for a line with no order behind it.
+      readUnit: l.uom.trim() || null,
       qty: num(l.qty),
       // A RATE, not an amount: keep the sub-cent digits (RM 0.055 must not become RM 0.06).
       unitPriceSen: roundUnitPriceSen(num(l.unitPriceRm) * 100),

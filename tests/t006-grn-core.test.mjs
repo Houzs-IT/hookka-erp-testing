@@ -135,8 +135,8 @@ function makeDb() {
   }
 
   async function batch(stmts) {
-    // A fresh read (lib/db-reads.ts) comes in as a batch of its own.
-    if (stmts.length === 1 && /^\s*SELECT/i.test(stmts[0].sql)) return [await stmts[0].all()];
+    // Fresh reads (lib/db-reads.ts) come in as a batch of their own.
+    if (stmts.every((s) => /^\s*SELECT/i.test(s.sql))) return Promise.all(stmts.map((s) => s.all()));
     batches++;
     sqlite.exec("BEGIN");
     try {
