@@ -24,6 +24,7 @@
 import { isPillow } from "../../lib/delivery-pipeline";
 import { packingPieceIdentity } from "./packing-piece-identity";
 import { todayYmdMY } from "../../lib/utils";
+import { GOODS_STILL_HERE } from "./goods-left";
 import { halves } from "./halves";
 import { freshAll } from "./worker-penalties";
 import { marks, tuples } from "./sql-values";
@@ -171,6 +172,9 @@ const UNRACKED_CARDS = `
  * show in the warehouse straight away; the operator picks the real rack later.
  * A pillow takes the order's sticker-less pillows along, as rackCartonRiders does.
  *
+ * An order can be finished after its goods went out (a step scanned late). Those
+ * goods are not on the Floor, and no delivery would ever take them off it.
+ *
  * Only blank cards are touched, so a rack picked by hand stays. Best-effort: a
  * warehouse hiccup must never block the completion.
  */
@@ -194,7 +198,7 @@ async function rackOnFloor(db: D1Database, poIds: string[]): Promise<void> {
   if (!floor) return;
   const own = await freshAll<UnrackedCard>(
     db,
-    db.prepare(`${UNRACKED_CARDS} AND po.id IN (${marks(poIds)}) ORDER BY jc.id`).bind(...poIds),
+    db.prepare(`${UNRACKED_CARDS} AND po.id IN (${marks(poIds)}) AND ${GOODS_STILL_HERE} ORDER BY jc.id`).bind(...poIds),
   );
   if (own.length === 0) return;
   const cards = new Map([...own, ...(await unrackedRiders(db, own))].map((card) => [card.cardId, card]));
