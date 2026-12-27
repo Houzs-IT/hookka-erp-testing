@@ -24,6 +24,7 @@
 
 import { BUILD_COMMIT } from "../build-stamp";
 import { freshReads } from "./db-reads";
+import { refusedReads, stopIfRefused } from "./refused-reads";
 import { memoizeSelfApply, runSelfApply, selfApplyForRead } from "./self-apply";
 import { getSourceSignature } from "./snapshot-freshness";
 import { sha256Hex } from "./mcp-store";
@@ -357,11 +358,18 @@ export function askWorkerCopy(db: DbLike, opts: WorkerCopy) {
       computeFresh: (db: DbLike) => Promise<T>,
     ): Promise<T> {
       const [snap, packVer, sig] = await asked;
-      if (packVer === null) return computeFresh(fresh);
+      // Pay and hours: a read the database refused must not become a figure, stored or not.
+      const compute = async (): Promise<T> => {
+        const before = refusedReads(fresh).length;
+        const data = await computeFresh(fresh);
+        stopIfRefused(fresh, before);
+        return data;
+      };
+      if (packVer === null) return compute();
 
       const make = async (): Promise<{ data: T; stored: Promise<void> }> => {
         askedMs = Date.now();
-        const data = await computeFresh(fresh);
+        const data = await compute();
         const builtAt = new Date(askedMs).toISOString();
         const copy: CopyToStore = {
           tableName: opts.tableName,
