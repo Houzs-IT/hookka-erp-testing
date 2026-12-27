@@ -308,6 +308,9 @@ export interface DeptSamples {
  * is per WORKING day; Sunday output is exceptional and must not raise the
  * everyday budget), and days with no output are simply absent, which is what
  * lets zero-days drop out naturally.
+ *
+ * `completedDate >= ?` leaves out nothing the day test keeps (a text is never below
+ * its own first ten characters); it is there for the index on that column.
  */
 export async function collectCapacitySamples(
   db: DbLike,
@@ -326,11 +329,12 @@ export async function collectCapacitySamples(
                          ELSE COALESCE(jc.actualMinutes, jc.estMinutes, 0) * COALESCE(jc.wipQty, 1) END) AS minutes
            FROM job_cards jc
           WHERE jc.status IN ('COMPLETED','TRANSFERRED')
+            AND jc.completedDate >= ?
             AND substr(jc.completedDate::text,1,10) >= ?
             AND substr(jc.completedDate::text,1,10) < ?
           GROUP BY 1, 2`,
       )
-      .bind(since, today)
+      .bind(since, since, today)
       .all<{ dept: string; day: string; minutes: number | string }>();
 
     for (const r of res.results ?? []) {

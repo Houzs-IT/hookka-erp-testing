@@ -40,6 +40,7 @@
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { getOrgId } from "../lib/tenant";
+import { auditTsNear } from "../lib/audit-window";
 import { computeHealthStatus, type HealthInputs } from "../../lib/health-status";
 import { keyProblems } from "../../lib/key-probe";
 import { runKeyProbes } from "../lib/key-probes";
@@ -209,6 +210,10 @@ function parseRange(raw: string | undefined): Range {
   if (raw === "7d" || raw === "30d" || raw === "90d") return raw;
   return "24h";
 }
+const rangeMs = (range: Range) => {
+  const { BUCKETS, MS_PER_BUCKET } = rangeWindow(range);
+  return BUCKETS * MS_PER_BUCKET;
+};
 function rangeWindow(range: Range): {
   WINDOW: string;
   BUCKETS: number;
@@ -1338,12 +1343,14 @@ app.get("/audit-feed", async (c) => {
     return c.json({ success: true, data: [], summary: { byAction: [], byResource: [] } });
   }
 
-  const params: unknown[] = [orgId];
+  const near = auditTsNear(Date.now() - rangeMs(range));
+  const params: unknown[] = [orgId, ...near.binds];
   let sql = `
     SELECT id, actorUserId, actorUserName, actorRole,
            resource, resourceId, action, source, ts
       FROM audit_events
      WHERE orgId = ?
+       AND ${near.sql}
        AND ts::timestamptz > NOW() - INTERVAL '${pgInterval}'
   `;
   if (resourceFilter) {
@@ -1498,11 +1505,13 @@ app.get("/security-events", async (c) => {
   // low, so one query + JS grouping is cheaper than 4 grouped queries.
   let rows: Row[] = [];
   try {
+    const near = auditTsNear(Date.now() - rangeMs(range));
     const sql = `
       SELECT id, actorUserId, actorUserName, actorRole,
              resource, resourceId, action, source, ipAddress, ts
         FROM audit_events
        WHERE orgId = ?
+         AND ${near.sql}
          AND ts::timestamptz > NOW() - INTERVAL '${pgInterval}'
          AND ${inScope}
        ORDER BY ts DESC
@@ -1510,7 +1519,7 @@ app.get("/security-events", async (c) => {
     `;
     const res = await c.var.DB
       .prepare(sql)
-      .bind(orgId)
+      .bind(orgId, ...near.binds)
       .all<Row>();
     rows = res.results ?? [];
   } catch (err) {

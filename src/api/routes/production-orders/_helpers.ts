@@ -1364,33 +1364,8 @@ async function fetchPiecesDoneByOrders(
   return new Map(rows.map((r) => [r.jobCardId, Number(r.piecesDone) || 0]));
 }
 
-export async function fetchAllPOs(
-  db: D1Database,
-  orgId: string,
-): Promise<ProductionOrderOut[]> {
-  const [pos, jcs, pics] = await Promise.all([
-    db
-      .prepare(
-        "SELECT * FROM production_orders WHERE orgId = ? ORDER BY created_at DESC, id DESC",
-      )
-      .bind(orgId)
-      .all<ProductionOrderRow>(),
-    db
-      .prepare("SELECT * FROM job_cards WHERE orgId = ?")
-      .bind(orgId)
-      .all<JobCardRow>(),
-    db
-      .prepare("SELECT * FROM piece_pics WHERE orgId = ?")
-      .bind(orgId)
-      .all<PiecePicRow>(),
-  ]);
-  // Tier B B1 (2026-05-21) — batched O(N+M) conversion. Same output as
-  // .map(rowToPO) but ~400× cheaper at current data scale.
-  return rowsToPOsBatch(pos.results ?? [], jcs.results ?? [], pics.results ?? []);
-}
-
-// Variant of fetchAllPOs that supports server-side status filtering and
-// optional omission of inlined jobCards. Used by the list endpoint so the
+// Loads the orders with server-side status filtering and optional omission
+// of inlined jobCards. Used by the list endpoint so the
 // Production page can avoid shipping every PO + every JC on mount.
 //
 // - statuses: if provided (non-empty), applies `WHERE status IN (...)` at the
