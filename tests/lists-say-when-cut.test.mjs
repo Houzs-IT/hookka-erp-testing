@@ -6,6 +6,7 @@ import { register } from "node:module";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 import { Hono } from "hono";
+import { hasSqlite } from "./_spare-wip-db.mjs";
 
 register("./tests/_alias-loader.mjs", pathToFileURL("./"));
 const load = (p) => import(pathToFileURL(resolve(process.cwd(), p)).href);
@@ -104,4 +105,20 @@ test("the daily report counts pending time adjustments in SQL, not from the list
     assert.equal(d.counts.total, n);
     assert.equal(d.groups.pendingTimeAdjustments.length, Math.min(n, 500));
   }
+});
+
+test("one worker's approved extra time is whole although the list of everybody is full", { skip: !hasSqlite && "needs node:sqlite" }, async () => {
+  const { openPackDb, packApp } = await load("tests/_worker-pack-db.mjs");
+  const db = openPackDb();
+  const call = packApp(db);
+  const add = db.raw.prepare("INSERT INTO worker_nonprod_requests (id, worker_id, date, department_code, hours, status, kind, created_at) VALUES (?, ?, ?, 'WEBBING', 1.5, 'APPROVED', 'ADD_PROD', ?)");
+  add.run("july", "w1", "2026-07-03", "2026-07-03T10:00:00.000Z");
+  add.run("august", "w1", "2026-08-03", "2026-08-03T10:00:00.000Z");
+  for (let i = 0; i < 205; i++) add.run(`later-${i}`, "w2", "2026-07-20", `2026-09-01T10:00:00.${String(i).padStart(3, "0")}Z`);
+  const ask = async (query) => (await call("GET", `/api/working-hour-entries/nonprod-requests?status=APPROVED${query}`)).body.data.map((r) => r.id);
+  const everybody = await ask("");
+  assert.equal(everybody.length, 200);
+  assert.ok(!everybody.includes("july"));
+  assert.deepEqual(await ask("&workerId=w1&from=2026-07-01&to=2026-07-31"), ["july"]);
+  assert.equal((await ask("&workerId=w2&from=2026-07-01&to=2026-07-31")).length, 205);
 });
