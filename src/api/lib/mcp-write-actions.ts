@@ -48,6 +48,7 @@ import {
   approvalsFor,
   isWaitingApproval,
   rejectApproval,
+  APPROVAL_WAIT,
   type ActionKind,
 } from "./mcp-actions";
 import { codeWords, companyName, dateWords, permissionWords, plainText } from "./mcp-words";
@@ -473,7 +474,7 @@ export function awaitingApprovalText(title: string | undefined, origin?: string)
     `HIGH-RISK — not done yet. ${plainText(title ?? "")}\n` +
     `Tell the person, word for word: "Open this link and press Approve; nothing changes until you do. ${link}"\n` +
     `It waits for the person's own Approve in Hookka (Settings → AI Connector → "AI changes waiting for your approval"); they can also Reject it there. ` +
-    "You cannot approve it, and nothing more needs to be called. It waits 60 minutes."
+    `You cannot approve it, and nothing more needs to be called. It waits ${APPROVAL_WAIT}.`
   );
 }
 

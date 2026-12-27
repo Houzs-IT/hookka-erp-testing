@@ -26,12 +26,14 @@ export function isPhoneViewport(): boolean {
   return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 767px)").matches;
 }
 
-/** "56 min left" / "expired" for an approval's expiresAt. */
+/** "2 h 56 min left" / "56 min left" / "expired" for an approval's expiresAt. */
 export function timeLeft(expiresAt: string, now = Date.now()): string {
   const t = Date.parse(expiresAt);
   if (Number.isNaN(t)) return "";
   const mins = Math.ceil((t - now) / 60000);
-  return mins <= 0 ? "expired" : `${mins} min left`;
+  if (mins <= 0) return "expired";
+  const h = Math.floor(mins / 60);
+  return h === 0 ? `${mins} min left` : `${h} h ${mins % 60} min left`;
 }
 
 /** "Expires 18:35" — Malaysia clock time of an ISO instant (the same instant the server compares). */

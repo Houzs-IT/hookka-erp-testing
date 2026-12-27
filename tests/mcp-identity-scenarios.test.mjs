@@ -216,7 +216,7 @@ test("after the access token is refreshed the AI still runs as the same account"
   assert.equal(id.tokenId, tok.tokenId);
 });
 
-test("an approval left past its 60 minutes cannot be approved, and the reason says it expired", async () => {
+test("an approval left past its time cannot be approved, and the reason says it expired", async () => {
   const db = prodDb();
   const id = await store.resolveAccessToken(db, (await connect(db, "zz-violet", "zz-chatgpt")).accessToken);
   const pid = await proposeHighRisk(db, id, T0);

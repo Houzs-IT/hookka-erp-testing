@@ -39,25 +39,32 @@ test("Approve refused: a clear reason — not confirmed yet, someone else's, exp
   // Someone else (e.g. a Super Admin) — never approves another person's change.
   assert.equal(await actions.claimApproval(db, id, "zz-lim", T0 + 60_000), null);
   assert.match(await actions.approvalRefusal(db, id, "zz-lim", T0 + 60_000), /requested by someone else/);
-  // 60 minutes after the confirm, in Malaysia time (UTC 09:35 + 60 min = 18:35 MYT).
-  assert.equal(await actions.claimApproval(db, id, "zz-violet", T0 + 61 * 60_000), null);
-  assert.match(await actions.approvalRefusal(db, id, "zz-violet", T0 + 61 * 60_000), /expired at 18:35 \(Malaysia time\)/);
-  // Within the hour the owner's claim works; a second press says it was already approved.
+  // Three hours after the confirm, in Malaysia time (UTC 09:35 + 3 h = 20:35 MYT).
+  assert.equal(await actions.claimApproval(db, id, "zz-violet", T0 + 181 * 60_000), null);
+  assert.match(await actions.approvalRefusal(db, id, "zz-violet", T0 + 181 * 60_000), /expired at 20:35 \(Malaysia time\), 3 hours after/);
+  // Within the three hours the owner's claim works; a second press says it was already approved.
   const { db: db2, id: id2 } = await seeded();
   await actions.markAwaitingApproval(db2, id2, "tok-zz-violet", "zz-violet", T0);
-  assert.ok(await actions.claimApproval(db2, id2, "zz-violet", T0 + 59 * 60_000));
-  assert.match(await actions.approvalRefusal(db2, id2, "zz-violet", T0 + 59 * 60_000), /already approved/);
+  assert.ok(await actions.claimApproval(db2, id2, "zz-violet", T0 + 179 * 60_000));
+  assert.match(await actions.approvalRefusal(db2, id2, "zz-violet", T0 + 179 * 60_000), /already approved/);
   // The single-row Approve returns that reason.
   assert.match(src("src/api/lib/mcp-write-actions.ts"), /if \(!act\) return fail\(await approvalRefusal\(deps\.db, id, deps\.userId, deps\.now\?\.\(\)\), 404\);/);
 });
 
-test("expiry: 10 minutes to say yes, then 60 minutes for the Approve, all UTC ISO; the page shows the Malaysia clock time", () => {
+test("expiry: 10 minutes to say yes, then 3 hours for the Approve (owner 2026-12-27), all UTC ISO; the page shows the Malaysia clock time", () => {
   assert.equal(actions.ACTION_TTL_MS, 10 * 60_000);
-  assert.equal(actions.APPROVAL_TTL_MS, 60 * 60_000);
+  assert.equal(actions.APPROVAL_TTL_MS, 180 * 60_000);
+  // Every text that names the time says the same.
+  assert.equal(actions.APPROVAL_WAIT, "3 hours");
+  assert.match(src("src/pages/settings/AiConnectorApprovals.tsx"), /Expires after 3 hours\./);
+  assert.match(src("src/api/lib/mcp-write-actions.ts"), /It waits \$\{APPROVAL_WAIT\}\./);
   assert.equal(lib.expiresClock("2026-12-17T10:35:00.000Z"), "18:35");
   assert.equal(lib.expiresClock("2026-12-17T16:05:00.000Z"), "00:05");
   assert.equal(actions.myClock("2026-12-17T10:35:00.000Z"), "18:35");
   assert.equal(lib.timeLeft("2026-12-17T10:35:00.000Z", Date.parse("2026-12-17T10:00:00Z")), "35 min left");
+  assert.equal(lib.timeLeft("2026-12-17T12:35:00.000Z", Date.parse("2026-12-17T10:00:00Z")), "2 h 35 min left");
+  assert.equal(lib.timeLeft("2026-12-17T13:00:00.000Z", Date.parse("2026-12-17T10:00:00Z")), "3 h 0 min left");
+  assert.equal(lib.timeLeft("2026-12-17T10:00:00.000Z", Date.parse("2026-12-17T10:00:00Z")), "expired");
 });
 
 test("Requested by: name (login) on every row — Mine, a stand-in's view, Everyone, mobile", () => {

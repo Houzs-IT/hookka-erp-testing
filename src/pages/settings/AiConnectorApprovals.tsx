@@ -412,7 +412,7 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
             AI changes waiting for your approval
             {rows ? ` (${waitingCount})` : ""}
           </h2>
-          <span className="text-[13px] text-[#5A5550]">Changes you said yes to in Claude or ChatGPT. Nothing changes until you approve. Expires after 60 min.</span>
+          <span className="text-[13px] text-[#5A5550]">Changes you said yes to in Claude or ChatGPT. Nothing changes until you approve. Expires after 3 hours.</span>
         </div>
         {!everyone && modWaiting.length > 1 && filter === "waiting" && (
           <div className="flex gap-2">
