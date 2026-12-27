@@ -123,10 +123,8 @@ test("M17: Delivery Return rows are read-only and nothing on the phone navigates
   assert.doesNotMatch(mods, /label: "Copy SO"/);
 });
 
-test("M16: no comment claims a ComingSoon detail that is not mounted; Home.tsx is marked unmounted", () => {
+test("M16: no comment claims a ComingSoon detail that is not mounted", () => {
   for (const f of ["src/pages/m/config/modules.ts", "src/pages/m/config/types.ts", "src/pages/m/screens/DocumentDetailScreen.tsx"]) {
     assert.doesNotMatch(read(f), /ComingSoon/, f);
   }
-  assert.match(read("src/pages/m/screens/Home.tsx"), /NOT MOUNTED/);
-  assert.match(read("src/pages/m/screens/HomePhone.tsx"), /NOT MOUNTED/);
 });

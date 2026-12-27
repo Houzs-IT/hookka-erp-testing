@@ -139,7 +139,7 @@ test("the phone Home keeps its views the way the desktop does", () => {
   for (const v of ["sales", "operations", "people", "finance"]) {
     assert.ok(home.includes(`{shows("${v}") ? (\n        <KeepAlive active={opened === "${v}"}>`), v);
   }
-  assert.match(home, /base\.view \|\| opsView \|\| peopleView \? SUMMARY_FEED_URL : null/, "the months stay while Finance is on screen, or the way back shows a loading state");
+  assert.match(home, /base\.view \|\| opsView \|\| peopleView \|\| onShared \? SUMMARY_FEED_URL : null/, "the months stay while Finance is on screen, or the way back shows a loading state");
   // Nothing of a kept view may act on the page while another is on screen.
   assert.match(read("m/screens/dashboard/FloorLivePhone.tsx"), /pastDay \|\| tabHidden \? null : REFRESH_MS/);
   assert.match(read("m/components/Sheet.tsx"), /const open = wanted && !tabHidden;/);
