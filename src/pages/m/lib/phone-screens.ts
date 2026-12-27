@@ -97,7 +97,8 @@ export function phoneScreenFor(pathname: string, search = ""): string | null {
     if (tab === "gl") {
       const keep = new URLSearchParams();
       for (const k of ["account", "from", "to"]) { const v = q.get(k); if (v) keep.set(k, v); }
-      return `/m/finance/gl${keep.size ? `?${keep}` : ""}`;
+      const kept = keep.toString(); // not keep.size: older iPhones lack it
+      return `/m/finance/gl${kept ? `?${kept}` : ""}`;
     }
     return Object.prototype.hasOwnProperty.call(ACCOUNTING_SCREENS, tab) ? ACCOUNTING_SCREENS[tab] : null;
   }

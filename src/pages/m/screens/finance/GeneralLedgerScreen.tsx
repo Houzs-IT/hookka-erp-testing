@@ -39,13 +39,18 @@ type Entry = { key: string; day: string; l: string; s: string; dr: number; cr: n
 type Book = { key: string; title: string; code: string; open: string; close: string; dr: number; cr: number; rows: Entry[] };
 
 export function GeneralLedgerScreen() {
-  const back = useBack("/m/finance");
-  const navigate = useNavigate();
   const today = todayYmdMY();
   const [qs] = useSearchParams();
   const linked = qs.get("account");
   const start: GlFilter = { scope: "all", accounts: [], from: `${today.slice(0, 7)}-01`, to: "", view: "grouped" };
   const [f, setF] = useState<GlFilter>(linked ? { ...start, accounts: [linked], from: qs.get("from") ?? "", to: qs.get("to") ?? "" } : start);
+  // A new read is a new page: the ledgers' answers differ in shape, so the last filter's answer is never drawn as this one's.
+  return <Ledger key={glRead(f).url} f={f} setF={setF} />;
+}
+
+function Ledger({ f, setF }: { f: GlFilter; setF: (f: GlFilter) => void }) {
+  const back = useBack("/m/finance");
+  const navigate = useNavigate();
   const [filterOpen, setFilterOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const { url, kind } = glRead(f);
@@ -76,9 +81,8 @@ export function GeneralLedgerScreen() {
         : [];
   const list: Entry[] = flat ? flat.rows.map((r, i) => leg(r, i, String(r.postedAt).slice(0, 10), `${r.accountCode} ${r.accountName}`, null)) : [];
 
-  // Closed until tapped; one account asked for opens by itself. A new filter starts again.
-  const [seen, setSeen] = useState<{ url: string; open: Record<string, number>; books: number; list: number }>({ url: "", open: {}, books: 1, list: 1 });
-  const cur = seen.url === url ? seen : { url, open: {} as Record<string, number>, books: 1, list: 1 };
+  // Closed until tapped; one account asked for opens by itself.
+  const [cur, setSeen] = useState<{ open: Record<string, number>; books: number; list: number }>({ open: {}, books: 1, list: 1 });
   const pagesOf = (b: Book) => cur.open[b.key] ?? (books.length === 1 ? 1 : 0);
   const setPages = (k: string, n: number) => setSeen({ ...cur, open: { ...cur.open, [k]: n } });
 

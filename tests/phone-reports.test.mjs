@@ -220,6 +220,8 @@ test("General Ledger: the filter asks the computer tab's reads and rows are draw
   assert.equal(glPeriodText(f, (d) => d), "2026-12-01 – today");
   const src = read(dir + "GeneralLedgerScreen.tsx");
   assert.match(src, /portion\(b\.rows, pages\)/);
+  // The four reads answer in different shapes: drawn from the last filter's answer the page broke on Show.
+  assert.match(src, /<Ledger key=\{glRead\(f\)\.url\}/, "each read starts its own page");
   assert.match(src, /portion\(books, cur\.books\)/);
   assert.equal(sourceHref("purchase_invoice", "pi 1"), "/procurement/pi/pi%201");
 });
@@ -229,6 +231,10 @@ test("the reports open on the phone's own screens, from a link and from the menu
   assert.equal(phoneScreenFor("/accounting", "?tab=stock"), "/m/finance/stock");
   assert.equal(phoneScreenFor("/accounting", "?tab=gl"), "/m/finance/gl");
   assert.equal(phoneScreenFor("/accounting", "?tab=gl&account=300-1&from=2026-11-01&to=2026-11-30&x=1"), "/m/finance/gl?account=300-1&from=2026-11-01&to=2026-11-30");
+  // Safari before 17 has no URLSearchParams.size: the link must keep its account there too.
+  const size = Object.getOwnPropertyDescriptor(URLSearchParams.prototype, "size");
+  delete URLSearchParams.prototype.size;
+  try { assert.equal(phoneScreenFor("/accounting", "?tab=gl&account=300-1"), "/m/finance/gl?account=300-1"); } finally { if (size) Object.defineProperty(URLSearchParams.prototype, "size", size); }
   assert.equal(phoneScreenFor("/forecast"), "/m/finance/forecast");
   assert.equal(phoneScreenFor("/board-report"), null, "the Board Report is one page at two widths");
   const items = MORE_GROUPS.flatMap((g) => g.items);
