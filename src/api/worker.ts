@@ -2147,6 +2147,8 @@ app.onError((err, c) => {
   // message is logged in full right here — it just doesn't travel to a browser.
   const ref = crypto.randomUUID().slice(0, 8);
   console.error(`[onError ${ref}] ${c.req.method} ${url} -> ${raw}`);
+  // TEST SITE ONLY, never merged to main: which error the load test runs into.
+  c.header("x-err", `${(err as { code?: string }).code ?? ""} ${raw}`.replace(/[^\x20-\x7e]/g, " ").slice(0, 160));
 
   // The DATABASE being briefly unreachable is not an application bug, and
   // answering 500 for it is why every cold-pool blip looked like one — to the
