@@ -17,7 +17,7 @@ const TABLES = {
   worker_tokens: ["token", "workerId", "issuedAt"],
   departments: ["id", "code", "name", "shortName", "isProduction"],
   kv_config: ["key", "value"],
-  attendance_records: ["id", "employeeId", "employeeName", "departmentCode", "departmentName", "date", "clockIn", "clockOut", "status", "workingMinutes", "productionTimeMinutes", "efficiencyPct", "overtimeMinutes", "deptBreakdown", "notes", "clockInLat", "clockInLng", "clockOutLat", "clockOutLng", "clockInPhoto", "clockOutPhoto", "after_punch_open", "updated_at"],
+  attendance_records: ["id", "employeeId", "employeeName", "departmentCode", "departmentName", "date", "clockIn", "clockOut", "status", "workingMinutes", "productionTimeMinutes", "efficiencyPct", "overtimeMinutes", "deptBreakdown", "notes", "clockInLat", "clockInLng", "clockOutLat", "clockOutLng", "clockInPhoto", "clockOutPhoto", "clock_in_no_location", "clock_out_no_location", "after_punch_open", "updated_at"],
   working_hour_entries: ["attendanceId", "workerId", "date", "hours", "departmentCode", "category", "notes"],
   worker_pack_version: ["org_id", "worker_id", "ver"],
   worker_nonprod_requests: ["id", "worker_id", "date", "department_code", "hours", "approved_hours", "status", "kind", "job_card_id"],

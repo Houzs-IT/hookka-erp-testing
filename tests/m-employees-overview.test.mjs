@@ -13,6 +13,8 @@ import {
   needsAction,
   offsitePeek,
   offsiteRecords,
+  noLocationPeek,
+  noLocationRecords,
   overviewLabel,
   pendingPeek,
   shortDay,
@@ -115,7 +117,7 @@ test("the destination: Off-site chip, the same month-to-date range as the card",
   assert.equal(attendanceUrl({ kind: "range", from: r.from, to: r.to }), "/api/attendance?from=2026-11-01&to=2026-11-16");
   const hook = src("use-overview.ts");
   assert.match(hook, /attendanceUrl\(\{ kind: "range", from: range\.from, to: range\.to \}\)/);
-  assert.match(src("OverviewSection.tsx"), /attendanceLink\(\{ loc: "offsite", from: range\.from, to: range\.to \}\)/);
+  assert.match(src("OverviewSection.tsx"), /attendanceLink\(\{ loc: key === "nolocation" \? "nogps" : "offsite", from: range\.from, to: range\.to \}\)/);
 });
 
 test("peeks follow the HTML: pending = name, department, 'd Mon · N min'; exception = name, 'Off-site · dist', 'd Mon · hh:mm'", () => {
@@ -129,6 +131,16 @@ test("peeks follow the HTML: pending = name, department, 'd Mon · N min'; excep
   assert.deepEqual(offsitePeek(recs), { a: "Lim Wei Jie", b: "Off-site · 1.4 km", c: "4 Nov · 07:52" });
   // the time shown is the punch that is off-site: an out-punch away -> the clock-out time
   assert.equal(offsitePeek(offsiteRecords([A("x", "2026-11-05", "Out only", { ...at, ...far, clockOut: "17:41" })])).c, "5 Nov · 17:41");
+});
+
+test("punches without location are their own line, equal to the No location list", () => {
+  const phoneNoPlace = { hasClockInPhoto: true, clockInLat: null, clockInLng: null, clockOut: null };
+  const rows = [A("n1", "2026-11-04", "Lim Wei Jie", phoneNoPlace), A("n2", "2026-11-05", "Office keyed", { clockInLat: null, clockInLng: null })];
+  assert.equal(noLocationRecords(rows).length, filterByLoc(punchRows(rows), "nogps").length);
+  const line = needsAction(ok([]), ok(rows), deptName).rows.find((r) => r.key === "nolocation");
+  assert.equal(line.count, "1");
+  assert.deepEqual(line.peek, { a: "Lim Wei Jie", b: "No location", c: "4 Nov · 07:52" });
+  assert.equal(noLocationPeek([]), null);
 });
 
 test("the pending count is the shell's list (same as the tab badge), '200+' at the server cap", () => {

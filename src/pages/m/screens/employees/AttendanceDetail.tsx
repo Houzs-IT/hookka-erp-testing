@@ -4,12 +4,13 @@
 // "Attendance is read-only, as on desktop." The HTML's "Distance" is its sample text there; here it is worked out from the
 // punch's real GPS with the same fence maths as the badge (`rowDistance`).
 import DetailSheet from "./DetailSheet";
+import { noLocationDetail } from "../../../../lib/punch-location";
 import { LOC_LABEL, rowDistance, rowLocation } from "./attendance-location";
 import type { AttRow } from "./attendance-model";
 import { dayHeading } from "./employees-format";
 import { TONE } from "./employees-styles";
 
-const PILL = { factory: TONE.green, offsite: TONE.red, nogps: TONE.grey } as const;
+const PILL = { factory: TONE.green, offsite: TONE.red, nogps: TONE.amber, office: TONE.grey } as const;
 
 export default function AttendanceDetail({
   row,
@@ -20,7 +21,8 @@ export default function AttendanceDetail({
   onClose: () => void;
   onViewPhotos: (which: "in" | "out") => void;
 }) {
-  const loc = row ? rowLocation(row) : "nogps";
+  const loc = row ? rowLocation(row) : "office";
+  const noLocation = row ? noLocationDetail(row) : "";
   const hasIn = !!row?.hasClockInPhoto;
   const hasOut = !!row?.hasClockOutPhoto;
   return (
@@ -37,6 +39,7 @@ export default function AttendanceDetail({
               ["Clock out", row.clockOut ?? "—"],
               ["Location", LOC_LABEL[loc]],
               ["Distance", rowDistance(row)],
+              ...(noLocation ? [["No location", noLocation] as [string, string]] : []),
               ["Photos", hasIn && hasOut ? "In · Out (tap to view)" : hasIn ? "In only" : hasOut ? "Out only" : "None"],
             ]
           : []

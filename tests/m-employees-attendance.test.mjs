@@ -54,16 +54,20 @@ test("one punch: inside the 200 m fence, outside it, or no usable coordinates", 
 
 const at = { clockInLat: ATT_FENCE.lat, clockInLng: ATT_FENCE.lng };
 const far = { clockOutLat: ATT_FENCE.lat + 0.01, clockOutLng: ATT_FENCE.lng };
-const nogps = { clockInLat: null, clockInLng: null, clockOutLat: null, clockOutLng: null };
+// A phone punch (it has its selfie) saved without a location.
+const nogps = { clockIn: "08:00", hasClockInPhoto: true, clockInLat: null, clockInLng: null, clockOutLat: null, clockOutLng: null };
+const office = { clockIn: "08:00", hasClockInPhoto: false, clockInLat: null, clockInLng: null };
 
-test("row rule: Off-site when EITHER punch is outside; At factory when one is inside and none outside; else No GPS", () => {
+test("row rule: Off-site when EITHER punch is outside; a phone punch without one is No location; else At factory; an office time is neither", () => {
   assert.equal(rowLocation({ ...at }), "factory");
   assert.equal(rowLocation({ ...far }), "offsite");
   assert.equal(rowLocation({ ...at, ...far }), "offsite"); // in-punch at factory, out-punch away → Off-site
   assert.equal(rowLocation({ clockInLat: far.clockOutLat, clockInLng: far.clockOutLng, clockOutLat: ATT_FENCE.lat, clockOutLng: ATT_FENCE.lng }), "offsite");
   assert.equal(rowLocation(nogps), "nogps");
   assert.equal(rowLocation({ ...at, clockOutLat: null, clockOutLng: null }), "factory"); // clocked in only, still on site
-  assert.deepEqual({ ...LOC_LABEL }, { factory: "At factory", offsite: "Off-site", nogps: "No GPS" });
+  assert.equal(rowLocation(office), "office");
+  assert.equal(rowLocation({ ...at, clockOut: "18:00", hasClockOutPhoto: true }), "nogps"); // in at factory, out without a location
+  assert.deepEqual({ ...LOC_LABEL }, { factory: "At factory", offsite: "Off-site", nogps: "No location", office: "Office entry" });
 });
 
 test("chip counts, filter results and the badge all come from the same rule", () => {
@@ -73,16 +77,20 @@ test("chip counts, filter results and the badge all come from the same rule", ()
     { id: "3", ...far },
     { id: "4", ...nogps },
     { id: "5", ...at },
+    { id: "6", ...office },
   ];
   const c = locCounts(rows);
-  assert.deepEqual(c, { all: 5, factory: 2, offsite: 2, nogps: 1 });
+  assert.deepEqual(c, { all: 6, factory: 2, offsite: 2, nogps: 1 });
   for (const f of ["factory", "offsite", "nogps"]) {
     const list = filterByLoc(rows, f);
     assert.equal(list.length, c[f], `${f}: list length equals chip count`);
     assert.ok(list.every((r) => rowLocation(r) === f), `${f}: every row's badge matches the chip`);
   }
-  assert.equal(filterByLoc(rows, "all").length, 5);
-  assert.equal(c.factory + c.offsite + c.nogps, c.all);
+  assert.equal(filterByLoc(rows, "all").length, 6);
+  // Off-site and without a location in one day: listed and counted under both.
+  const both = { id: "7", ...far, clockIn: "08:00", hasClockInPhoto: true };
+  assert.deepEqual(locCounts([both]), { all: 1, factory: 0, offsite: 1, nogps: 1 });
+  assert.equal(rowLocation(both), "offsite");
 });
 
 test("loc param", () => {
@@ -148,7 +156,7 @@ test("the Attendance UI shows no distance and reads no sample data", () => {
 import { PUNCH_LABEL, fmtDistance, rowDistance } from "../src/pages/m/screens/employees/attendance-location.ts";
 
 test("per-punch words match the row words", () => {
-  assert.deepEqual({ ...PUNCH_LABEL }, { in: "At factory", out: "Off-site", none: "No GPS" });
+  assert.deepEqual({ ...PUNCH_LABEL }, { in: "At factory", out: "Off-site", none: "No location" });
 });
 
 test("distance: real GPS through the same fence maths; HTML wording", () => {
@@ -159,7 +167,7 @@ test("distance: real GPS through the same fence maths; HTML wording", () => {
   assert.equal(rowDistance({ clockInLat: ATT_FENCE.lat + 0.0003, clockInLng: ATT_FENCE.lng, clockOutLat: ATT_FENCE.lat + 0.0006, clockOutLng: ATT_FENCE.lng }), "67 m"); // farthest on-site punch
   assert.equal(rowDistance({ clockInLat: ATT_FENCE.lat + 0.0123, clockInLng: ATT_FENCE.lng }), "1.4 km from factory"); // off-site
   assert.equal(rowDistance({ clockInLat: ATT_FENCE.lat, clockInLng: ATT_FENCE.lng, clockOutLat: ATT_FENCE.lat + 0.0045, clockOutLng: ATT_FENCE.lng }), "500 m from factory"); // mixed: in at factory, out away
-  assert.equal(rowDistance({ clockInLat: null, clockInLng: null }), "No GPS reading");
+  assert.equal(rowDistance({ clockInLat: null, clockInLng: null }), "No reading");
 });
 
 test("an Attendance row (its name or the row) opens the read-only punch detail; the photo buttons stay independent", () => {

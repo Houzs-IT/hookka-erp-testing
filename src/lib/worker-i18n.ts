@@ -1210,21 +1210,21 @@ const dict: Dict = {
     en: 'No past announcements',
   },
 
-  // ---- Location prompt (Feature B — cut "No GPS" punches) ----
+  // ---- Location (asked at every punch, never required) ----
   'home.locationNeededTitle': {
     en: 'Turn on location',
   },
   'home.locationNeededBody': {
-    en: 'Location is required to clock in and out. Please allow location.',
-  },
-  'home.locationRequired': {
-    en: 'Turn on location to clock in. Your location is needed for every punch.',
+    en: 'You can still clock in and out. The office will see that there is no location.',
   },
   'home.locationHowTo': {
-    en: 'Tap the lock icon in your browser address bar → Location → Allow.',
+    en: 'Open your phone Settings, switch Location on, and allow it for this app or browser.',
   },
   'home.locationRetry': {
     en: 'Try again',
+  },
+  'home.savedNoLocation': {
+    en: 'Your clock was saved without a location; to add it next time, switch Location on in your phone Settings and allow it for this app or browser.',
   },
   'tasks.title': {
     en: 'My task',

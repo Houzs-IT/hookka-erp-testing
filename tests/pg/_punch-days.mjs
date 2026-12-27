@@ -39,6 +39,8 @@ export const PLAN = {
   officeRowThenIn: [["ROW", TUE], ["IN", TUE, "08:10"], ["OUT", TUE, "17:30"]],
 };
 
+// Columns added after punch-days.json was made (why a punch has no location): these days all carry one.
+const NEWER = ["clockInNoLocation", "clockOutNoLocation", "clock_in_no_location", "clock_out_no_location"];
 const no = (row, ...keys) => Object.fromEntries(Object.entries(row).filter(([k]) => !keys.includes(k)));
 
 export async function playDays() {
@@ -70,7 +72,7 @@ export async function playDays() {
           const res = what === "SCAN"
             ? await call("POST", "/api/worker/dept-scan", { departmentCode: b, category: cat }, { "x-worker-token": `t-${n}` })
             : await call("POST", "/api/worker/clock", { action: `CLOCK_${what}`, ...AT, photo: PHOTO }, { "x-worker-token": `t-${n}` });
-          if (what !== "SCAN") replies.push([res.status, res.body.data ? no(res.body.data, "id") : res.body]);
+          if (what !== "SCAN") replies.push([res.status, res.body.data ? no(res.body.data, "id", ...NEWER) : res.body]);
         }
       }
       out[n] = { replies };
@@ -79,7 +81,7 @@ export async function playDays() {
     await call("POST", "/api/internal/auto-clockout", {}, { "x-cron-secret": SECRET });
     const rows = (sql, n) => db.raw.prepare(sql).all(n);
     for (const n of names) {
-      out[n].attendance = rows("SELECT * FROM attendance_records WHERE employee_id = ? ORDER BY date", n).map((r) => no(r, "id", "created_at", "updated_at", "after_punch_open"));
+      out[n].attendance = rows("SELECT * FROM attendance_records WHERE employee_id = ? ORDER BY date", n).map((r) => no(r, "id", "created_at", "updated_at", "after_punch_open", ...NEWER));
       out[n].hours = rows("SELECT date, department_code, category, hours, notes FROM working_hour_entries WHERE worker_id = ? ORDER BY date, department_code, category", n);
       out[n].docks = rows("SELECT date, hours, note, source FROM payroll_hour_deductions WHERE worker_id = ? ORDER BY date", n);
     }

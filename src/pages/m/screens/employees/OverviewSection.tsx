@@ -46,8 +46,8 @@ export default function OverviewSection({
     deptName,
   );
 
-  const open = (key: "pending" | "attendance") =>
-    key === "pending" ? onGo("working-hours") : navigate(attendanceLink({ loc: "offsite", from: range.from, to: range.to }));
+  const open = (key: "pending" | "attendance" | "nolocation") =>
+    key === "pending" ? onGo("working-hours") : navigate(attendanceLink({ loc: key === "nolocation" ? "nogps" : "offsite", from: range.from, to: range.to }));
 
   return (
     <>

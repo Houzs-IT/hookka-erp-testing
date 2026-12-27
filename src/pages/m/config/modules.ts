@@ -58,6 +58,7 @@ import {
   selectFromListById,
 } from "./helpers";
 import { statusLabel, deptLabel } from "@/lib/status-labels";
+import { noLocationPunches, type LocationMarkRow } from "@/lib/punch-location";
 
 // ---------------------------------------------------------------------------
 // Detail helpers — terse field-grid + line-item + flow builders shared across
@@ -2358,7 +2359,8 @@ const attendanceSource: DataSource = {
     const gps = num(r, "clockInLat") !== 0 || num(r, "clockInLng") !== 0;
     const photo = read(r, "hasClockInPhoto") === true;
     const dept = str(r, "departmentName", "departmentCode");
-    const flags = [gps ? "📍 GPS" : "", photo ? "📸 Photo" : ""].filter(Boolean).join(" · ");
+    const noLocation = noLocationPunches(r as LocationMarkRow).length > 0 ? "No location" : "";
+    const flags = [gps ? "📍 GPS" : "", noLocation, photo ? "📸 Photo" : ""].filter(Boolean).join(" · ");
     const workingMins = num(r, "workingMinutes");
     return {
       id: str(r, "id"),

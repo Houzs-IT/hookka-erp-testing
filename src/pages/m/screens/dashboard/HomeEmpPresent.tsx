@@ -15,11 +15,11 @@ import { dLab, hhmm, lateMin } from "./emp-lib";
 import type { EmpModel } from "./emp-model";
 import AttendanceDetail from "../employees/AttendanceDetail";
 import PunchPhotoViewer, { type PunchPhotoTarget } from "../employees/PunchPhotoViewer";
-import { LOC_LABEL, filterByLoc, locCounts, rowLocation, type LocFilter, type RowLoc } from "../employees/attendance-location";
+import { LOC_LABEL, filterByLoc, hasNoLocation, locCounts, rowLocation, type LocFilter, type RowLoc } from "../employees/attendance-location";
 import type { AttRow } from "../employees/attendance-model";
 
-const LOC_TONE: Record<RowLoc, string> = { factory: "#4F7C3A", offsite: "#9A3A2D", nogps: "#6B6358" };
-const CHIPS: readonly (readonly [LocFilter, string, string | null])[] = [["all", "All", null], ["factory", "At factory", "#4F7C3A"], ["offsite", "Off-site", "#9A3A2D"], ["nogps", "No GPS", "#9A9082"]];
+const LOC_TONE: Record<RowLoc, string> = { factory: "#4F7C3A", offsite: "#9A3A2D", nogps: "#85600F", office: "#6B6358" };
+const CHIPS: readonly (readonly [LocFilter, string, string | null])[] = [["all", "All", null], ["factory", "At factory", "#4F7C3A"], ["offsite", "Off-site", "#9A3A2D"], ["nogps", "No location", "#9C6F1E"]];
 
 /** A punch selfie as a 38 px circle that opens the viewer (camera-off circle when there is no photo). */
 function Thumb({ label, has, src, onClick }: { label: string; has: boolean; src: string; onClick: () => void }) {
@@ -78,14 +78,15 @@ export function PresentSheetBody({ m }: { m: EmpModel }) {
       </div>
       <div style={capsLabel(M.taupe)}>{shown.length} · PUNCHES</div>
       {shown.length === 0 ? (
-        <div style={{ ...box, padding: 22, textAlign: "center", fontSize: 13, color: M.ink }}>{loc === "all" ? `No punches on ${day ? dLab(day) : "this day"}.` : `No ${LOC_LABEL[loc as RowLoc].toLowerCase()} punches on ${day ? dLab(day) : "this day"}.`}</div>
+        <div style={{ ...box, padding: 22, textAlign: "center", fontSize: 13, color: M.ink }}>{loc === "all" ? `No punches on ${day ? dLab(day) : "this day"}.` : loc === "nogps" ? `No punches without a location on ${day ? dLab(day) : "this day"}.` : `No ${LOC_LABEL[loc as RowLoc].toLowerCase()} punches on ${day ? dLab(day) : "this day"}.`}</div>
       ) : (
         <div style={box}>
           {shown.map((r, i) => {
             const lc = rowLocation(r);
+            const also = lc === "offsite" && hasNoLocation(r);
             const lm = lateMin(r.clockIn);
             return (
-              <div key={r.id} role="button" tabIndex={0} aria-label={`${r.employeeName}, in ${hhmm(r.clockIn)}, out ${hhmm(r.clockOut)}, ${LOC_LABEL[lc]}. Open details`}
+              <div key={r.id} role="button" tabIndex={0} aria-label={`${r.employeeName}, in ${hhmm(r.clockIn)}, out ${hhmm(r.clockOut)}, ${LOC_LABEL[lc]}${also ? ", No location" : ""}. Open details`}
                 onClick={() => setDetail(r)} onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); setDetail(r); } }}
                 style={{ display: "flex", alignItems: "center", gap: 12, minHeight: 60, padding: "10px 14px", borderTop: i ? `1px solid ${ROW_DIV}` : "none", cursor: "pointer", WebkitTapHighlightColor: "transparent" }}>
                 <span style={{ flex: "none", display: "flex", gap: 6 }}>
@@ -97,6 +98,7 @@ export function PresentSheetBody({ m }: { m: EmpModel }) {
                   <span style={{ display: "block", fontSize: 12.5, color: M.ink, marginTop: 3, whiteSpace: "nowrap", ...TNUM }}>
                     <span style={{ color: lm > 0 ? "#9C6F1E" : M.ink, fontWeight: 600 }}>In {hhmm(r.clockIn)}</span> · Out {hhmm(r.clockOut)}
                   </span>
+                  {also ? <span style={{ display: "block", marginTop: 2, color: LOC_TONE.nogps, fontSize: 11, fontWeight: 700 }}>{LOC_LABEL.nogps}</span> : null}
                   {lm > 0 ? <span style={{ display: "inline-flex", alignItems: "center", height: 18, marginTop: 4, padding: "0 7px", borderRadius: 999, background: tint("#C9A24B", 24), color: "#85600F", fontSize: 10.5, fontWeight: 700 }}>{lm}m late</span> : null}
                 </span>
                 <span style={{ flex: "none", height: 20, display: "inline-flex", alignItems: "center", padding: "0 8px", borderRadius: 999, background: tint(LOC_TONE[lc], 13), color: LOC_TONE[lc], fontSize: 10.5, fontWeight: 700, whiteSpace: "nowrap" }}>{LOC_LABEL[lc]}</span>

@@ -18,6 +18,7 @@
 // ---------------------------------------------------------------------------
 import { employedOnParams, employedOnSql } from "../../lib/employment";
 import { DEFAULT_FACTORY_GEOFENCE, evalPunchLocation } from "./geofence";
+import { punchWithoutLocation } from "../../lib/punch-location";
 import { creditCardToPics, jcMinutesTotal } from "../../lib/job-card-minutes";
 import { helperWorkerIds, loadApprovedExtraTime } from "./efficiency-allowance";
 import { loadClosedDayPerf } from "./floor-live-data";
@@ -60,6 +61,8 @@ export interface WorkerSummary {
   jobsCompleted: number;
   // Soft geofence: a clock in or out was recorded OUTSIDE the factory radius.
   punchOutOfArea: boolean;
+  /** A phone clock in or out was saved without a location. */
+  punchNoLocation: boolean;
 }
 
 export interface DepartmentSummary {
@@ -139,6 +142,8 @@ type AttendanceRow = {
   clockInLng?: number | null;
   clockOutLat?: number | null;
   clockOutLng?: number | null;
+  hasclockinphoto?: boolean;
+  hasclockoutphoto?: boolean;
 };
 
 export async function collectEfficiencyData(
@@ -180,7 +185,9 @@ export async function collectEfficiencyData(
     const attRes = await db
       .prepare(
         `SELECT employeeId, clockIn, clockOut, status,
-                clockInLat, clockInLng, clockOutLat, clockOutLng
+                clockInLat, clockInLng, clockOutLat, clockOutLng,
+                (clockInPhoto IS NOT NULL) AS hasclockinphoto,
+                (clockOutPhoto IS NOT NULL) AS hasclockoutphoto
            FROM attendance_records WHERE date = ?`,
       )
       .bind(dateYmd)
@@ -344,6 +351,9 @@ export async function collectEfficiencyData(
           att?.clockOutLng,
           DEFAULT_FACTORY_GEOFENCE,
         ) === "out",
+      punchNoLocation:
+        punchWithoutLocation(att?.clockIn, att?.hasclockinphoto, att?.clockInLat, att?.clockInLng) ||
+        punchWithoutLocation(att?.clockOut, att?.hasclockoutphoto, att?.clockOutLat, att?.clockOutLng),
     });
   }
   workerRows.sort((a, b) => {
@@ -543,6 +553,10 @@ export function renderEfficiencyHtml(
         w.punchOutOfArea
           ? `<span style="display:inline-block;margin-left:6px;padding:1px 5px;font-size:8pt;font-weight:700;color:#B91C1C;background:#FEE2E2;border-radius:3px;">OFF-SITE</span>`
           : ""
+      }${
+        w.punchNoLocation
+          ? `<span style="display:inline-block;margin-left:6px;padding:1px 5px;font-size:8pt;font-weight:700;color:#7A5512;background:#FDF0D5;border-radius:3px;">NO LOCATION</span>`
+          : ""
       }</td>
       <td class="m-inline" style="padding:5px 8px;border-bottom:1px solid #F0ECE9;font-size:9.5pt;text-align:right;"><span class="m-lbl">Work </span>${formatHours(w.workingMinutes)}</td>
       <td class="m-inline" style="padding:5px 8px;border-bottom:1px solid #F0ECE9;font-size:9.5pt;text-align:right;"><span class="m-lbl">Prod </span>${formatHours(w.productionMinutes)}</td>
@@ -550,6 +564,8 @@ export function renderEfficiencyHtml(
     </tr>`);
   }
   flushDept();
+
+  const noLocationCount = workers.filter((w) => w.punchNoLocation).length;
 
   return `<!doctype html>
 <html lang="en">
@@ -670,6 +686,7 @@ export function renderEfficiencyHtml(
   </table>
 
   <h2>Employee Detail</h2>
+  ${noLocationCount ? `<div class="meta">${noLocationCount} clocked in or out without a location (marked NO LOCATION).</div>` : ""}
   <table class="data emp">
     <thead><tr>
       <th>Emp No.</th>

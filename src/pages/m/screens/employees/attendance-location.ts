@@ -5,9 +5,11 @@
 // a 12k-line component, so it cannot be imported); tests/m-employees-attendance.test.mjs pins the constants to the desktop
 // source and checks the maths with worked distances.
 //
-// ONE row rule drives the row badge, the chip counts and the filtered list (owner 2026-11-16): a row is Off-site when
-// EITHER punch is outside the fence. (Desktop's row badge uses the in-punch only, while its header count uses either
-// punch; mobile uses the count's rule everywhere so a chip and its list can never disagree.)
+// ONE rule drives the row badge, the chip counts and the filtered list (owner 2026-11-16): a row is Off-site when
+// EITHER punch is outside the fence, and has No location when either phone punch was saved without one
+// (src/lib/punch-location.ts, owner 2026-12-27). A row can be both: it is counted and listed under both.
+
+import { noLocationPunches, type LocationMarkRow } from "../../../../lib/punch-location";
 
 export const ATT_FENCE = { lat: 3.187681, lng: 101.570928, radiusM: 150 } as const;
 
@@ -31,27 +33,26 @@ export function punchLoc(lat: unknown, lng: unknown): PunchLoc {
   return metersFromFactory(lat, lng) <= ATT_FENCE.radiusM ? "in" : "out";
 }
 
-export type RowLoc = "factory" | "offsite" | "nogps";
-export type LocFilter = "all" | RowLoc;
+/** "nogps" (the name in saved links) = a phone punch without a location; "office" = no phone punch to place. */
+export type RowLoc = "factory" | "offsite" | "nogps" | "office";
+export type LocFilter = "all" | "factory" | "offsite" | "nogps";
 
-export type LocPunch = {
-  clockInLat?: number | null;
-  clockInLng?: number | null;
-  clockOutLat?: number | null;
-  clockOutLng?: number | null;
-};
+export type LocPunch = LocationMarkRow;
 
-/** Off-site if either punch is outside; else At factory if any punch is inside; else No GPS. */
+const punches = (r: LocPunch) => [punchLoc(r.clockInLat, r.clockInLng), punchLoc(r.clockOutLat, r.clockOutLng)];
+
+export const hasNoLocation = (r: LocPunch): boolean => noLocationPunches(r).length > 0;
+
+/** The row's badge: Off-site first, then No location, then At factory. */
 export function rowLocation(r: LocPunch): RowLoc {
-  const a = punchLoc(r.clockInLat, r.clockInLng);
-  const b = punchLoc(r.clockOutLat, r.clockOutLng);
-  if (a === "out" || b === "out") return "offsite";
-  if (a === "in" || b === "in") return "factory";
-  return "nogps";
+  const p = punches(r);
+  if (p.includes("out")) return "offsite";
+  if (hasNoLocation(r)) return "nogps";
+  return p.includes("in") ? "factory" : "office";
 }
 
 /** One punch, in words (the detail card shows the clock-in and clock-out separately). */
-export const PUNCH_LABEL: Record<PunchLoc, string> = { in: "At factory", out: "Off-site", none: "No GPS" };
+export const PUNCH_LABEL: Record<PunchLoc, string> = { in: "At factory", out: "Off-site", none: "No location" };
 
 /** Distance of the farthest punch with usable GPS, in metres; null when there is none. */
 export function rowFarthestMeters(r: LocPunch): number | null {
@@ -73,13 +74,13 @@ export function fmtDistance(meters: number): string {
 
 /**
  * The detail card's "Distance" row, from the punch's real GPS (the same fence maths as the badge; no new data):
- * Off-site → the farthest punch, "1.4 km from factory"; At factory → "38 m"; no usable coordinates → "No GPS reading".
+ * Off-site → the farthest punch, "1.4 km from factory"; At factory → "38 m"; no usable coordinates → "No reading".
  */
 export function rowDistance(r: LocPunch): string {
   const ms: number[] = [];
   if (punchLoc(r.clockInLat, r.clockInLng) !== "none") ms.push(metersFromFactory(r.clockInLat as number, r.clockInLng as number));
   if (punchLoc(r.clockOutLat, r.clockOutLng) !== "none") ms.push(metersFromFactory(r.clockOutLat as number, r.clockOutLng as number));
-  if (ms.length === 0) return "No GPS reading";
+  if (ms.length === 0) return "No reading";
   const far = Math.max(...ms);
   return rowLocation(r) === "offsite" ? `${fmtDistance(far)} from factory` : fmtDistance(far);
 }
@@ -87,19 +88,26 @@ export function rowDistance(r: LocPunch): string {
 export const LOC_LABEL: Record<RowLoc, string> = {
   factory: "At factory",
   offsite: "Off-site",
-  nogps: "No GPS",
+  nogps: "No location",
+  office: "Office entry",
 };
 
 export type LocCounts = Record<LocFilter, number>;
 
-export function locCounts<T extends LocPunch>(rows: readonly T[]): LocCounts {
-  const out: LocCounts = { all: rows.length, factory: 0, offsite: 0, nogps: 0 };
-  for (const r of rows) out[rowLocation(r)] += 1;
-  return out;
+export function filterByLoc<T extends LocPunch>(rows: readonly T[], filter: LocFilter): T[] {
+  if (filter === "all") return [...rows];
+  if (filter === "nogps") return rows.filter(hasNoLocation);
+  if (filter === "offsite") return rows.filter((r) => punches(r).includes("out"));
+  return rows.filter((r) => rowLocation(r) === "factory");
 }
 
-export function filterByLoc<T extends LocPunch>(rows: readonly T[], filter: LocFilter): T[] {
-  return filter === "all" ? [...rows] : rows.filter((r) => rowLocation(r) === filter);
+export function locCounts<T extends LocPunch>(rows: readonly T[]): LocCounts {
+  return {
+    all: rows.length,
+    factory: filterByLoc(rows, "factory").length,
+    offsite: filterByLoc(rows, "offsite").length,
+    nogps: filterByLoc(rows, "nogps").length,
+  };
 }
 
 export function parseLocFilter(raw: string | null | undefined): LocFilter {

@@ -1,9 +1,9 @@
 // AttendanceSection — Employees → Attendance (Employees 3.dc.html), view-only (HK-0125 Phase 2).
 //
-// A date chip (default today in Malaysia, past dates allowed), the location chips (All · At factory · Off-site · No GPS,
+// A date chip (default today in Malaysia, past dates allowed), the location chips (All · At factory · Off-site · No location,
 // each with its count) and one row per punch: In / Out photo buttons, name, "In hh:mm · Out hh:mm" and a location pill.
 // The row badge, the chip counts and the filtered list all use ONE rule (attendance-location.ts: Off-site = either punch
-// outside the factory fence). The Overview's month-to-date "Attendance exceptions" link (Phase 3) opens the same screen
+// outside the factory fence; No location = either phone punch saved without one). The Overview's month-to-date "Attendance exceptions" link (Phase 3) opens the same screen
 // with `loc=offsite&afrom&ato`; the active range is shown in a banner. No distance is shown (desktop shows none).
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -23,7 +23,7 @@ import {
   punchRows,
   type AttRow,
 } from "./attendance-model";
-import { LOC_LABEL, filterByLoc, locCounts, rowLocation, type LocFilter, type RowLoc } from "./attendance-location";
+import { LOC_LABEL, filterByLoc, hasNoLocation, locCounts, rowLocation, type LocFilter, type RowLoc } from "./attendance-location";
 import { MIN_DATE } from "./employees-dates";
 import { CARD, TONE } from "./employees-styles";
 import PunchPhotoViewer, { type PunchPhotoTarget } from "./PunchPhotoViewer";
@@ -34,12 +34,13 @@ const CHIPS: { key: LocFilter; label: string; dot: string | null }[] = [
   { key: "all", label: "All", dot: null },
   { key: "factory", label: "At factory", dot: TONE.green.dot },
   { key: "offsite", label: "Off-site", dot: TONE.red.dot },
-  { key: "nogps", label: "No GPS", dot: TONE.grey.dot },
+  { key: "nogps", label: "No location", dot: TONE.amber.dot },
 ];
 const PILL: Record<RowLoc, { bg: string; fg: string }> = {
   factory: TONE.green,
   offsite: TONE.red,
-  nogps: TONE.grey,
+  nogps: TONE.amber,
+  office: TONE.grey,
 };
 
 export default function AttendanceSection() {
@@ -101,7 +102,7 @@ export default function AttendanceSection() {
   }
 
   const where = isRange ? "in this period" : `on ${label}`;
-  const emptyText = loc !== "all" ? `No ${LOC_LABEL[loc as RowLoc].toLowerCase()} punches ${where}.` : `No punches ${where}.`;
+  const emptyText = loc === "nogps" ? `No punches without a location ${where}.` : loc !== "all" ? `No ${LOC_LABEL[loc as RowLoc].toLowerCase()} punches ${where}.` : `No punches ${where}.`;
 
   return (
     <>
@@ -222,11 +223,13 @@ function Status({ children }: { children: React.ReactNode }) {
 function PunchRow({ r, first, onDetail, onOpen }: { r: AttRow; first: boolean; onDetail: () => void; onOpen: (w: "in" | "out") => void }) {
   const loc = rowLocation(r);
   const pill = PILL[loc];
+  // An off-site row can also have a punch without a location: said beside the pill.
+  const also = loc === "offsite" && hasNoLocation(r);
   return (
     <div
       role="button"
       tabIndex={0}
-      aria-label={`${r.employeeName}, in ${r.clockIn ?? "none"}, out ${r.clockOut ?? "none"}, ${LOC_LABEL[loc]}. Open details`}
+      aria-label={`${r.employeeName}, in ${r.clockIn ?? "none"}, out ${r.clockOut ?? "none"}, ${LOC_LABEL[loc]}${also ? ", No location" : ""}. Open details`}
       onClick={onDetail}
       onKeyDown={(e) => {
         if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
@@ -247,6 +250,7 @@ function PunchRow({ r, first, onDetail, onOpen }: { r: AttRow; first: boolean; o
         <span style={{ display: "block", fontSize: 12.5, color: M.ink, marginTop: 3, whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
           In {r.clockIn ?? "—"} · Out {r.clockOut ?? "—"}
         </span>
+        {also ? <span style={{ display: "block", fontSize: 11, fontWeight: 700, color: TONE.amber.fg, marginTop: 2 }}>{LOC_LABEL.nogps}</span> : null}
       </span>
       <span style={{ flex: "none", height: 20, display: "inline-flex", alignItems: "center", padding: "0 8px", borderRadius: 999, background: pill.bg, color: pill.fg, fontSize: 10.5, fontWeight: 700, whiteSpace: "nowrap" }}>
         {LOC_LABEL[loc]}

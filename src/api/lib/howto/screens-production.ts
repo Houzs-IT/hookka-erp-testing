@@ -690,7 +690,7 @@ export const SCREENS: ScreenEntry[] = [
       {
         label: "Clock in",
         kind: "button",
-        does: "Opens the camera for a punch photo, reads GPS and posts the punch to /api/worker/clock (worker's own PIN login). Refused without location.",
+        does: "Opens the camera for a punch photo, reads GPS and posts the punch to /api/worker/clock (worker's own PIN login). Without a location the punch is still saved, marked for the office.",
         sideEffects: "Starts today's attendance; a department QR counts only from here. Job cards can be scanned without it.",
       },
       {
@@ -699,7 +699,7 @@ export const SCREENS: ScreenEntry[] = [
         does: "Same photo + location punch to /api/worker/clock to end the day (worker's own PIN login).",
         sideEffects: "Ends today's attendance and saves your hours by department; a department QR no longer counts today, job cards can still be scanned. The worker cannot undo a punch.",
       },
-      { label: "Try again", kind: "button", does: "In the Turn on location box: asks the browser for location again." },
+      { label: "Try again", kind: "button", does: "In the Turn on location banner (shown when the phone refuses or finds no location; it stops nothing): asks for location again." },
       { label: "SCAN JOB CARD", kind: "link", does: "Opens Scan (/worker/scan)." },
       { label: "Quality Check", kind: "link", does: "Shown only when your department has a check due today; opens /worker/qc." },
       { label: "Report Problem", kind: "link", does: "Opens Report a Problem (/worker/issue)." },

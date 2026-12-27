@@ -63,6 +63,7 @@ import { metricsNullable } from "./attendance";
 import { behindReply } from "../lib/behind-reply";
 import { UNCACHED } from "../lib/db-reads";
 import { journalPunch } from "../lib/entity-audit-routes";
+import { parseNoLocationReason, punchWithoutLocation } from "../../lib/punch-location";
 import { ATTENDANCE_NARROW_COLS, ATTENDANCE_WAS_COLS, attendanceRow, attendanceRows, ensureAttendanceGeo } from "../lib/attendance-read";
 import { applyPackingRack } from "../lib/packing-rack-write";
 import { stockInToRack, type ScannedBox } from "../lib/rack-stock-in";
@@ -701,6 +702,7 @@ app.get("/today", async (c) => {
         ? {
             clockIn: attendance.clockIn,
             clockOut: attendance.clockOut,
+            noLocation: lastPunchWithoutLocation(attendance),
             // Live computation: when worker is clocked IN but not OUT yet,
             // workingMinutes = 0 in DB until clockOut runs. Show ticking
             // working time (Malaysia clock) on the home page instead of a 0.
@@ -1044,6 +1046,16 @@ app.post("/packing-rack", async (c) => {
 // POST /api/worker/clock
 // Body: { action: 'CLOCK_IN' | 'CLOCK_OUT' }
 // ============================================================
+/** The latest punch of the row came from the phone without a location (Home says so). Both key spellings: see attendance.ts. */
+function lastPunchWithoutLocation(a: object): boolean {
+  const r = a as Record<string, unknown>;
+  const [time, photo, flag, lat, lng] = r.clockOut
+    ? ["clockOut", "clockOutPhoto", "hasclockoutphoto", "clockOutLat", "clockOutLng"]
+    : ["clockIn", "clockInPhoto", "hasclockinphoto", "clockInLat", "clockInLng"];
+  const get = (k: string) => r[k] ?? r[k.toLowerCase()];
+  return punchWithoutLocation(get(time), r[flag] ?? get(photo), get(lat), get(lng));
+}
+
 // Valid WGS84 coordinate or null (a denied/garbage reading must not be stored).
 function parseCoord(v: unknown): number | null {
   return typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 180
@@ -1075,13 +1087,17 @@ const PUNCH_REPLY = `RETURNING ${ATTENDANCE_NARROW_COLS}, after_punch_open AS "a
 /** A day before `date` that this worker never punched out of. */
 const OLDER_OPEN = `EXISTS (SELECT 1 FROM attendance_records o WHERE o.employeeId = ? AND o.date < ? AND o.clockIn IS NOT NULL AND o.clockOut IS NULL)`;
 
-type Punch = { workerId: string; date: string; time: string; lat: number; lng: number; photo: string };
+type Punch = { workerId: string; date: string; time: string; lat: number | null; lng: number | null; noLocation: string | null; photo: string };
+
+/** The row already holds the worker's own clock-in: its place (or its lack) stays with that time. */
+const PHONE_IN_KEPT = `COALESCE(clockIn, '') <> '' AND clockInPhoto IS NOT NULL`;
 
 /**
  * Clock in, one statement. No row yet: insert one, under an id made of the worker
  * and the day. Postgres lets an id in once, so of two taps at the same moment the
  * second waits for the first and lands on its row. A row that is there (the office
- * made it, or the punch is sent again) keeps its clock-in.
+ * made it, or the punch is sent again) keeps its clock-in, and a phone clock-in keeps
+ * the location it was taken with: a later position is not given to an earlier time.
  */
 async function writeClockIn(db: D1Database, p: Punch, w: PunchWorker): Promise<PunchedRow | null> {
   const mark = punchMark("OLDER");
@@ -1093,31 +1109,35 @@ async function writeClockIn(db: D1Database, p: Punch, w: PunchWorker): Promise<P
         // as an empty array.
         `INSERT INTO attendance_records (
            id, employeeId, employeeName, departmentCode, departmentName, date, clockIn, clockOut, status,
-           workingMinutes, overtimeMinutes, deptBreakdown, notes, clockInLat, clockInLng, clockInPhoto, after_punch_open
+           workingMinutes, overtimeMinutes, deptBreakdown, notes, clockInLat, clockInLng, clockInPhoto, after_punch_open,
+           clock_in_no_location
          )
          SELECT CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT),
                 NULL, 'PRESENT', 0, 0, '[]', '', CAST(? AS DOUBLE PRECISION), CAST(? AS DOUBLE PRECISION), CAST(? AS TEXT),
-                CASE WHEN ${OLDER_OPEN} THEN CAST(? AS TEXT) END
+                CASE WHEN ${OLDER_OPEN} THEN CAST(? AS TEXT) END, CAST(? AS TEXT)
           WHERE NOT EXISTS (SELECT 1 FROM attendance_records WHERE employeeId = ? AND date = ?)
          ON CONFLICT DO NOTHING
          ${PUNCH_REPLY}`,
       )
       .bind(
         `att-${p.workerId}-${p.date}`, p.workerId, w.name, w.departmentCode ?? "", w.deptShortName ?? "", p.date, p.time,
-        p.lat, p.lng, p.photo, p.workerId, p.date, mark, p.workerId, p.date,
+        p.lat, p.lng, p.photo, p.workerId, p.date, mark, p.noLocation, p.workerId, p.date,
       )
       .first<PunchedRow>();
   const update = () =>
     db
       .prepare(
         `UPDATE attendance_records
-            SET clockIn = COALESCE(NULLIF(clockIn, ''), ?), status = 'PRESENT', clockInLat = ?, clockInLng = ?,
+            SET clockIn = COALESCE(NULLIF(clockIn, ''), ?), status = 'PRESENT',
+                clockInLat = CASE WHEN ${PHONE_IN_KEPT} THEN clockInLat ELSE CAST(? AS DOUBLE PRECISION) END,
+                clockInLng = CASE WHEN ${PHONE_IN_KEPT} THEN clockInLng ELSE CAST(? AS DOUBLE PRECISION) END,
+                clock_in_no_location = CASE WHEN ${PHONE_IN_KEPT} THEN clock_in_no_location ELSE CAST(? AS TEXT) END,
                 clockInPhoto = ?,
                 after_punch_open = COALESCE(after_punch_open, CASE WHEN ${OLDER_OPEN} THEN CAST(? AS TEXT) END), ${BUMP_UPDATED_AT}
           WHERE id = ${DAY_ROW}
          ${PUNCH_REPLY}`,
       )
-      .bind(p.time, p.lat, p.lng, p.photo, p.workerId, p.date, mark, p.workerId, p.date)
+      .bind(p.time, p.lat, p.lng, p.noLocation, p.photo, p.workerId, p.date, mark, p.workerId, p.date)
       .first<PunchedRow>();
   // The hint only says which of the two is likely to be the right one. A row that came
   // in between, another tap's or the office's, makes the insert write nothing (the same
@@ -1160,7 +1180,7 @@ async function writeClockOut(db: D1Database, p: Punch, w: PunchWorker): Promise<
       .prepare(
         `UPDATE attendance_records
             SET clockOut = ?, workingMinutes = ?, ${clockOutClear}
-                overtimeMinutes = ?, clockOutLat = ?, clockOutLng = ?, clockOutPhoto = ?,
+                overtimeMinutes = ?, clockOutLat = ?, clockOutLng = ?, clock_out_no_location = ?, clockOutPhoto = ?,
                 after_punch_open = CASE WHEN COALESCE(clockIn, '') = '' THEN after_punch_open
                                         WHEN after_punch_open LIKE '%OLDER%' THEN CAST(? AS TEXT) ELSE CAST(? AS TEXT) END,
                 ${BUMP_UPDATED_AT}
@@ -1168,7 +1188,7 @@ async function writeClockOut(db: D1Database, p: Punch, w: PunchWorker): Promise<
          ${PUNCH_REPLY}`,
       )
       .bind(
-        p.time, workingMinutes, overtimeMinutes, p.lat, p.lng, p.photo,
+        p.time, workingMinutes, overtimeMinutes, p.lat, p.lng, p.noLocation, p.photo,
         punchMark("HOURS", "DOCK", "OLDER"), punchMark("HOURS", "DOCK"), known.id, known.clockIn ?? "",
       )
       .first<PunchedRow>();
@@ -1202,28 +1222,21 @@ app.post("/clock", async (c) => {
     args: [date],
   });
   if (!worker) return c.json({ success: false, error: "Not authenticated" }, 401);
-  const body = (await c.req.json().catch(() => ({}))) as { action?: string; lat?: unknown; lng?: unknown; photo?: unknown };
+  const body = (await c.req.json().catch(() => ({}))) as { action?: string; lat?: unknown; lng?: unknown; noLocation?: unknown; photo?: unknown };
   const { action } = body;
   if (action !== "CLOCK_IN" && action !== "CLOCK_OUT") {
     return c.json({ success: false, error: "Invalid action" }, 400);
   }
 
-  // Punch location is REQUIRED (owner 2026-11-23: 「先强制一定要有地点」).
-  // A punch with no coordinates — location denied, off, or no fix — is
-  // refused, so "No GPS" punches can no longer happen. The fence itself stays
-  // soft for now: an off-site punch is recorded and flagged red, not blocked.
-  const lat = parseCoord(body.lat);
-  const lng = parseCoord(body.lng);
-  if (lat == null || lng == null) {
-    return c.json(
-      {
-        success: false,
-        code: "LOCATION_REQUIRED",
-        error: "Location is required to clock in or out. Turn on location and try again.",
-      },
-      400,
-    );
-  }
+  // Location is asked for, never required (owner 2026-12-27, replaces 2026-11-23):
+  // a phone that gives none (refused, off, no signal inside the factory) still
+  // punches. The row is saved without coordinates, which marks it for the office,
+  // with the reason when the phone told it. Half a position is no position.
+  const at = { lat: parseCoord(body.lat), lng: parseCoord(body.lng) };
+  const located = at.lat != null && at.lng != null;
+  const lat = located ? at.lat : null;
+  const lng = located ? at.lng : null;
+  const noLocation = located ? null : parseNoLocationReason(body.noLocation);
 
   // The punch selfie is REQUIRED (anti-buddy-punching): the screen asks for it,
   // and a request built by hand is refused before anything is written.
@@ -1239,7 +1252,7 @@ app.post("/clock", async (c) => {
     );
   }
 
-  const punch: Punch = { workerId: worker.workerId, date, time, lat, lng, photo };
+  const punch: Punch = { workerId: worker.workerId, date, time, lat, lng, noLocation, photo };
   const written = action === "CLOCK_IN" ? await writeClockIn(db, punch, worker) : await writeClockOut(db, punch, worker);
   if (written === "none") {
     return c.json({ success: false, error: "No clock-in record for today" }, 400);

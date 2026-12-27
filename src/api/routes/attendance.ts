@@ -109,6 +109,8 @@ type AttendanceRow = {
   clockInLng: number | null;
   clockOutLat: number | null;
   clockOutLng: number | null;
+  clockInNoLocation?: string | null;
+  clockOutNoLocation?: string | null;
   clockInPhoto: string | null;
   clockOutPhoto: string | null;
   status: string;
@@ -166,12 +168,14 @@ function rowToAttendance(r: AttendanceRow) {
     date: r.date,
     clockIn: r.clockIn,
     clockOut: r.clockOut,
-    // Soft-geofence punch coordinates (null when the phone gave no GPS). The
-    // Attendance view flags out-of-fence punches from these.
+    // Soft-geofence punch coordinates (null when the phone gave no location). The
+    // Attendance view flags out-of-fence punches and punches without one from these.
     clockInLat: dual(r.clockInLat, "clockinlat"),
     clockInLng: dual(r.clockInLng, "clockinlng"),
     clockOutLat: dual(r.clockOutLat, "clockoutlat"),
     clockOutLng: dual(r.clockOutLng, "clockoutlng"),
+    clockInNoLocation: dual(r.clockInNoLocation, "clock_in_no_location"),
+    clockOutNoLocation: dual(r.clockOutNoLocation, "clock_out_no_location"),
     // Punch selfies: the list returns only a HAS-flag (the base64 image is heavy,
     // fetched on demand via GET /:id/photo when the operator clicks to view).
     //

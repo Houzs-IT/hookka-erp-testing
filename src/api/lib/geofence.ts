@@ -3,8 +3,8 @@
 //
 // "Soft" = we only RECORD the punch location and FLAG punches that fall outside
 // the factory radius (so the operator can spot home-punching). It never blocks a
-// punch for being off-site. Since 2026-11-23 a punch WITHOUT a location is
-// refused by POST /api/worker/clock (location is mandatory).
+// punch for being off-site, and since 2026-12-27 not for having no location
+// either: such a punch is saved and marked (src/lib/punch-location.ts).
 //
 // The factory centre defaults to Hookka Manufacturing Sdn Bhd, Shah Alam (the
 // coordinates Wei Siang gave on 2026-06-09). It can be overridden per-tenant by

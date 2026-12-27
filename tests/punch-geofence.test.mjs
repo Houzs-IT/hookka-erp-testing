@@ -62,6 +62,7 @@ const WORKER_HOME = readFileSync(
   resolve(process.cwd(), "src/pages/worker/index.tsx"),
   "utf8",
 );
+const PUNCH_PLACE = readFileSync(resolve(process.cwd(), "src/pages/worker/punch-place.ts"), "utf8");
 const REPORT = readFileSync(
   resolve(process.cwd(), "src/api/lib/efficiency-report.ts"),
   "utf8",
@@ -75,21 +76,16 @@ test("punch route adds geo columns at runtime + stamps the punch location", () =
   );
   assert.ok(
     WORKER_API.includes("ensureAttendanceGeo(db)") &&
-      /clockInLat = \?, clockInLng = \?/.test(WORKER_API) &&
+      /clockInLat = CASE WHEN[^\n]*ELSE CAST\(\? AS DOUBLE PRECISION\) END,/.test(WORKER_API) &&
       /clockOutLat = \?, clockOutLng = \?/.test(WORKER_API),
     "the punch must write the captured lat/lng onto the record",
   );
 });
 
-test("worker app requires a location: no location = no punch (owner 2026-11-23)", () => {
-  assert.ok(
-    WORKER_HOME.includes("navigator.geolocation.getCurrentPosition"),
-    "the worker app must request the punch location",
-  );
-  // Was soft (a denial still punched). Now a missing location stops the punch
-  // and opens the translated popup; lat/lng always travel with the punch.
-  assert.match(WORKER_HOME, /if \(!loc\) \{[\s\S]{0,200}setLocPopup\(true\);\s*return;/);
-  assert.match(WORKER_HOME, /const payload: Record<string, unknown> = \{ action, photo, lat: loc\.lat, lng: loc\.lng \};/);
+test("worker app asks for the location and sends the punch with what it got", () => {
+  assert.ok(PUNCH_PLACE.includes("navigator.geolocation.getCurrentPosition"), "the worker app must request the punch location");
+  assert.match(WORKER_HOME, /const place = await getPunchLocation\(\);/);
+  assert.match(WORKER_HOME, /const payload: Record<string, unknown> = \{ action, photo, \.\.\.place \};/);
 });
 
 const ATT_API = readFileSync(

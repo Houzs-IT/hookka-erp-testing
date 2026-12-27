@@ -712,6 +712,7 @@ Ask (owner, 23 Nov): 「帮我检查…forecast trade finance 那一part」, the
 2. ➜ Built after the owner settled it: see the next entry.
 
 ## 🟢 Clock-in: location required + 150 m fence (owner 2026-11-23)
+- Location is no longer required (owner 2026-12-27): see `docs/work/2026-12-27-clock-in-and-out-without-a-location-marked-for-the-office-ow.md`. The fence stands.
 - Owner: 「能不能让他们强制access location 需要看地点才能打卡」→「先强制一定要有地点 然后缩小到150米」「没问题 我们再缩小」「打卡不到 记得要有弹窗 并且是跟着语言的」.
 - Done on branch fix/clockin-geofence-lock: POST /api/worker/clock refuses a punch with no coordinates (400 LOCATION_REQUIRED); worker app stops the punch and shows a popup in the worker's language (en/ms/zh/my) with Try again; fence 200 → 150 m (server default + both Attendance views; prod has no kv override). Off-site is still only flagged, not blocked. Owner plans to shrink further later.
 ## 🟡 Clock-in location lock? (owner 2026-11-23 「我们打卡的地点lock了吗？」)

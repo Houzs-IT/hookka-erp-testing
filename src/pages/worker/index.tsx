@@ -47,6 +47,7 @@ import { whyLost } from "./lost";
 import type { Lost } from "./scan-types";
 import { deptLabel } from "@/lib/status-labels";
 import { todayYmdMY } from "@/lib/utils";
+import { getPunchLocation, queryLocationPermission, type LocationState } from "./punch-place";
 
 // workerFetch handles auth + 401 redirect, but we still want runtime-typed
 // JSON parsing on top — cast through a passthrough envelope schema.
@@ -70,6 +71,8 @@ type TodayData = {
     clockOut: string | null;
     workingMinutes: number;
     status: string;
+    /** The latest punch was saved without a location. */
+    noLocation?: boolean;
   } | null;
   pending: number;
   inProgress: number;
@@ -203,50 +206,6 @@ function fmtDay(iso: string): string {
   if (isNaN(d.getTime())) return iso;
   return d.toLocaleDateString("en-MY", { day: "2-digit", month: "short" });
 }
-// Punch location. Resolves to null when the device has no geolocation, the
-// worker denies permission, or it times out — and since 2026-11-23 a null
-// location STOPS the punch (location is mandatory; off-site is still only
-// flagged, not blocked).
-//
-// Permission-aware (BUG-2026-06-27): the punch used to call getCurrentPosition
-// UNCONDITIONALLY on every punch, which on some phones re-surfaces the OS
-// location prompt each time. We now consult the Permissions API FIRST:
-//   - 'denied'  → skip getCurrentPosition entirely (it would only re-prompt /
-//                 reject); punch goes through unstamped.
-//   - 'granted' / 'prompt' / unsupported → proceed to getCurrentPosition. A
-//                 granted state resolves silently on any browser that persists
-//                 the grant; 'prompt' is the one legitimate ask.
-// The home page already proactively probes location on mount and passes its
-// known state in (`hint`) so we don't even pay for a second permissions.query
-// when the answer is already settled.
-async function getPunchLocation(
-  hint?: LocationState,
-): Promise<{ lat: number; lng: number } | null> {
-  if (typeof navigator === "undefined" || !navigator.geolocation) {
-    return null;
-  }
-  // Resolve the effective permission state: trust a settled hint, otherwise
-  // probe passively (no prompt). A 'denied' state means getCurrentPosition can
-  // only re-prompt or reject — skip it so we never re-trigger the OS dialog.
-  let state: LocationState | null =
-    hint === "granted" || hint === "denied" ? hint : null;
-  if (!state) state = await queryLocationPermission();
-  if (state === "denied") return null;
-  return new Promise((resolve) => {
-    // enableHighAccuracy:false → uses wifi/cell, not just GPS satellites, so a
-    // fix arrives INDOORS (high-accuracy GPS often times out on a factory floor
-    // and left every punch with null location). ±50-100m is usually enough for the
-    // factory fence (150 m). Longer timeout so a slow first fix still lands.
-    // maximumAge:60000 → reuse a fix from the last 60s instead of spinning a
-    // fresh GPS request on a rapid second punch.
-    navigator.geolocation.getCurrentPosition(
-      (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-      () => resolve(null),
-      { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 },
-    );
-  });
-}
-
 // ---------- announcements "seen" tracking (localStorage, v1) ----------
 // We don't keep a per-worker read table server-side; the unread dot is purely
 // a phone-local memory of which announcement ids this device has opened.
@@ -353,34 +312,7 @@ function writeAckAnnouncements(m: Map<string, number>): void {
 // permission prompt for a worker who hasn't decided yet (so their next punch
 // stamps "At factory" instead of "No GPS"). Browsers REMEMBER a hard deny and
 // won't re-prompt, so the realistic UX is: request on open + a persistent nudge
-// banner when not granted. Since 2026-11-23 a punch without a location is
-// refused, so this banner is the worker's way back to a working clock-in.
-type LocationState = "unknown" | "granted" | "denied" | "unavailable";
-
-// PWA permission re-ask suppression. Before ever calling getCurrentPosition
-// (which can re-surface the OS prompt and burns a GPS fix), consult the
-// Permissions API. When it reports a settled state we use it directly:
-//   - 'granted' → "granted" with NO prompt and NO GPS spin-up.
-//   - 'denied'  → "denied" with NO prompt (the browser wouldn't ask again anyway).
-//   - 'prompt'  → unknown → null, so the caller falls through to the live request.
-// Returns null when the API is unsupported (iOS Safari, older browsers) — also
-// a fall-through to the live request.
-async function queryLocationPermission(): Promise<LocationState | null> {
-  try {
-    if (typeof navigator === "undefined" || !navigator.permissions?.query) {
-      return null;
-    }
-    const status = await navigator.permissions.query({
-      name: "geolocation" as PermissionName,
-    });
-    if (status.state === "granted") return "granted";
-    if (status.state === "denied") return "denied";
-    return null; // 'prompt' — let the caller decide whether to ask.
-  } catch {
-    return null; // some browsers throw on the geolocation query — fall through.
-  }
-}
-
+// banner when not granted.
 // Request a position once. Resolves the resulting permission state. A success
 // means the worker granted (or had already granted) location; a failure with
 // PERMISSION_DENIED means denied; anything else (no geolocation API, timeout,
@@ -494,7 +426,6 @@ export default function WorkerHomePage() {
   const [clockErr, setClockErr] = useState<string | null>(null);
   // Punch refused for having no location → a popup in the worker's language
   // (owner 2026-11-23: 「打卡不到 记得要有弹窗 并且是跟着语言的」).
-  const [locPopup, setLocPopup] = useState(false);
 
   // Dashboard date range — defaults to THIS MONTH (owner 2026-06-12), so the
   // stat cards read as the month-to-date the worker's pay estimate covers.
@@ -725,18 +656,10 @@ export default function WorkerHomePage() {
         setClockErr(t("home.photoRequired"));
         return;
       }
-      // Location is REQUIRED to punch (owner 2026-11-23). Denied / off / no
-      // fix → no punch: say so and show the turn-on-location banner. The server
-      // refuses a coordinate-less punch too (LOCATION_REQUIRED), so this is the
-      // friendly early stop, not the only guard. Pass the state probed on mount
-      // so a known-'denied' worker is not re-prompted.
-      const loc = await getPunchLocation(locState);
-      if (!loc) {
-        setLocState((s) => (s === "granted" ? "unavailable" : s === "unknown" ? "denied" : s));
-        setLocPopup(true);
-        return;
-      }
-      const payload: Record<string, unknown> = { action, photo, lat: loc.lat, lng: loc.lng };
+      // The location is asked for first; without one the punch still goes.
+      const place = await getPunchLocation();
+      setLocState("lat" in place ? "granted" : place.noLocation === "denied" ? "denied" : "unavailable");
+      const payload: Record<string, unknown> = { action, photo, ...place };
       // Weak-wifi hardening (2026-07-03): the POST previously had no timeout
       // (a dead connection spun forever) and no catch/status check (a failed
       // punch showed NOTHING — the worker walked away believing they'd
@@ -761,10 +684,6 @@ export default function WorkerHomePage() {
       if (!res.ok || (j && j.success === false)) {
         if ((j as { code?: string } | null)?.code === "PHOTO_REQUIRED") {
           setClockErr(t("home.photoRequired"));
-          return;
-        }
-        if ((j as { code?: string } | null)?.code === "LOCATION_REQUIRED") {
-          setLocPopup(true);
           return;
         }
         // An unreadable reply (gateway error) is not a refusal: the punch may be saved.
@@ -934,7 +853,9 @@ export default function WorkerHomePage() {
   // Show the location nudge whenever we did NOT end up granted (denied OR the
   // device couldn't get a fix). Never shown while "unknown" (the probe is still
   // running / the worker hasn't answered the prompt yet) so it can't flash.
-  const showLocNudge = locState === "denied" || locState === "unavailable";
+  // After a punch saved without a location the line under the clock says it.
+  const savedWithoutLocation = !!data.attendance?.noLocation;
+  const showLocNudge = !savedWithoutLocation && (locState === "denied" || locState === "unavailable");
 
   return (
     <div className="space-y-4 pt-2">
@@ -992,43 +913,6 @@ export default function WorkerHomePage() {
                 className="h-12 w-full rounded-xl bg-[#6B5C32] text-base font-bold text-white transition-colors hover:bg-[#5a4d2a] active:translate-y-[1px]"
               >
                 {t("home.announcementGotIt")}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Location-required popup — shown when a punch is refused because the
-          phone gave no location. Every string follows the worker's language. */}
-      {locPopup && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-labelledby="loc-popup-title">
-          <div className="w-full max-w-sm overflow-hidden rounded-2xl bg-white shadow-xl">
-            <div className="flex items-center gap-2 bg-[#9C6F1E] px-4 py-3 text-white">
-              <MapPin className="h-5 w-5 shrink-0" />
-              <span id="loc-popup-title" className="text-base font-bold">{t("home.locationNeededTitle")}</span>
-            </div>
-            <div className="px-4 py-3">
-              <p className="text-base font-semibold text-[#1F1D1B]">{t("home.locationRequired")}</p>
-              <p className="mt-2 text-sm text-[#5A5550]">{t("home.locationHowTo")}</p>
-            </div>
-            <div className="flex gap-2 px-4 pb-4 pt-1">
-              <button
-                type="button"
-                onClick={() => setLocPopup(false)}
-                className="h-12 flex-1 rounded-xl border border-[#D8D1C3] bg-white text-base font-semibold text-[#374151]"
-              >
-                {t("common.cancel")}
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  const st = await requestLocationPermission();
-                  setLocState(st);
-                  if (st === "granted") setLocPopup(false);
-                }}
-                className="h-12 flex-1 rounded-xl bg-[#9C6F1E] text-base font-bold text-white active:translate-y-[1px]"
-              >
-                {t("home.locationRetry")}
               </button>
             </div>
           </div>
@@ -1143,8 +1027,7 @@ export default function WorkerHomePage() {
       )}
 
       {/* Location nudge (Feature B) — shown when location is denied/unavailable.
-          Location is required to punch (2026-11-23), so this explains how to
-          turn it on. */}
+          It stops nothing; it says how to turn location on. */}
       {showLocNudge && (
         <div className="bg-[#FFF6E9] border border-[#E5C98A] rounded-xl p-3.5">
           <div className="flex items-start gap-2.5">
@@ -1256,6 +1139,14 @@ export default function WorkerHomePage() {
               {t("home.cameraBlockedHint")}
             </p>
           </div>
+        )}
+        {/* Saved, so said calmly: from the day's row, so a lost reply or a
+            reload still shows it. */}
+        {savedWithoutLocation && (
+          <p role="status" className="flex items-start gap-2 rounded-xl border border-[#D8D2CC] bg-[#FAF8F4] px-3 py-2.5 text-xs text-[#5A5550]">
+            <MapPin className="h-4 w-4 shrink-0 text-[#8A8680]" />
+            <span>{t("home.savedNoLocation")}</span>
+          </p>
         )}
       </div>
       )}

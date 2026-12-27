@@ -6,6 +6,7 @@ import { usePermissions } from "@/lib/use-permission";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { laborCostInclPayroll, loggedDayShare } from "@/lib/labor-cost-incl-payroll";
 import { isOutsourceWorker, sumOutsourceOffProduction } from "@/lib/labour-to-date";
+import { noLocationDetail } from "@/lib/punch-location";
 import { noPunchDetail, noPunchHeadline, noPunchPeople, noPunchUrl } from "@/lib/scanned-without-punch";
 import { dailyPaidDayEntryCostsSen, dayTypedOt, payslipOtCostSen, premiumDayMults, workerDayEntryCostsSen } from "@/lib/labor-day-cost";
 import { humanizeError, httpWords, serverWords } from "@/lib/humanize-error";
@@ -11845,7 +11846,8 @@ const TABS: { key: TabKey; label: string; icon: React.ReactNode }[] = [
 // ============================================================
 // Attendance tab — worker PHONE punches (clock in/out) for a day, with a soft
 // geofence badge (At factory ✓ / Off-site ⚠ / No GPS —) against the 150 m
-// factory fence, so the owner can spot home- / proxy-punching. Photos land here
+// factory fence, so the owner can spot home- / proxy-punching. A phone punch saved
+// without a location is marked (lib/punch-location.ts). Photos land here
 // next. Location is judged client-side from the punch's stored GPS — soft only,
 // never blocks a punch (matches the worker-side behaviour).
 // ============================================================
@@ -11871,7 +11873,30 @@ function AttLocBadge({ status }: { status: "in" | "out" | "none" }) {
     return <span className="inline-flex items-center rounded-full bg-[#EEF3E4] px-2 py-0.5 text-xs font-medium text-[#4F7C3A]">✓ At factory</span>;
   if (status === "out")
     return <span className="inline-flex items-center rounded-full bg-[#F9E1DA] px-2 py-0.5 text-xs font-medium text-[#9A3A2D]">⚠ Off-site</span>;
-  return <span className="inline-flex items-center rounded-full bg-[#F0ECE9] px-2 py-0.5 text-xs text-[#8A8680]">— No GPS</span>;
+  return <span className="inline-flex items-center rounded-full bg-[#F0ECE9] px-2 py-0.5 text-xs text-[#8A8680]">— Office entry</span>;
+}
+// Both marks of a day: off-site and saved-without-a-location are counted and filtered on their own.
+type AttLocFilter = "all" | "offsite" | "noloc";
+const attOffSite = (r: AttPunchRow) =>
+  attPunchLoc(r.clockInLat, r.clockInLng) === "out" || attPunchLoc(r.clockOutLat, r.clockOutLng) === "out";
+function AttLocCell({ r }: { r: AttPunchRow }) {
+  const offSite = attOffSite(r);
+  const why = noLocationDetail(r);
+  if (!offSite && !why) {
+    const placed = [attPunchLoc(r.clockInLat, r.clockInLng), attPunchLoc(r.clockOutLat, r.clockOutLng)].includes("in");
+    return <AttLocBadge status={placed ? "in" : "none"} />;
+  }
+  return (
+    <div className="flex flex-col items-start gap-1">
+      {offSite && <AttLocBadge status="out" />}
+      {why && (
+        <>
+          <span className="inline-flex items-center rounded-full bg-[#FAEFCB] px-2 py-0.5 text-xs font-medium text-[#85600F]">⚠ No location</span>
+          <span className="text-[11px] text-[#85600F]">{why}</span>
+        </>
+      )}
+    </div>
+  );
 }
 type AttPunchRow = {
   id: string;
@@ -11884,6 +11909,8 @@ type AttPunchRow = {
   clockInLng: number | null;
   clockOutLat: number | null;
   clockOutLng: number | null;
+  clockInNoLocation?: string | null;
+  clockOutNoLocation?: string | null;
   hasClockInPhoto?: boolean;
   hasClockOutPhoto?: boolean;
 };
@@ -12013,12 +12040,12 @@ function AttendanceTab({
     if (failed.length) toast.error(`${targets.length - failed.length} updated, ${failed.length} skipped: ${failed.slice(0, 3).join("; ")}${failed.length > 3 ? "…" : ""}`);
     else toast.success(`${targets.length} updated`);
   };
-  const rows = (data?.data ?? []).filter((r) => r.clockIn || r.clockOut);
-  const offSiteCount = rows.filter(
-    (r) =>
-      attPunchLoc(r.clockInLat, r.clockInLng) === "out" ||
-      attPunchLoc(r.clockOutLat, r.clockOutLng) === "out",
-  ).length;
+  const dayRows = (data?.data ?? []).filter((r) => r.clockIn || r.clockOut);
+  const offSiteCount = dayRows.filter(attOffSite).length;
+  const noLocationCount = dayRows.filter((r) => noLocationDetail(r)).length;
+  const [locFilter, setLocFilter] = useState<AttLocFilter>("all");
+  // What the table lists, and what "Fix everyone shown" changes.
+  const rows = dayRows.filter((r) => locFilter === "all" || (locFilter === "offsite" ? attOffSite(r) : !!noLocationDetail(r)));
 
   // ---- Whole-month KPI dashboard (owner 2026-07-04) --------------------------
   // The Attendance tab now opens on a month dashboard (not just the day's
@@ -12144,11 +12171,27 @@ function AttendanceTab({
         <p className="mt-1 text-xs text-[#6B7280]">
           When a worker punches in / out on their phone it lands here, with their location vs the {ATT_FENCE.radiusM}&nbsp;m factory fence.{" "}
           <span className="font-medium text-[#9A3A2D]">Off-site</span> = punched away from the factory;{" "}
-          <span className="text-[#8A8680]">No GPS</span> = the phone gave no location.
+          <span className="font-medium text-[#85600F]">No location</span> = the phone gave none (refused, off or no signal); the punch is saved.
           {offSiteCount > 0 && (
             <span className="ml-1 font-medium text-[#9A3A2D]">{offSiteCount} off-site today.</span>
           )}
+          {noLocationCount > 0 && (
+            <span className="ml-1 font-medium text-[#85600F]">{noLocationCount} without location today.</span>
+          )}
         </p>
+        <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Filter punches by location">
+          {([["all", "All", dayRows.length], ["offsite", "Off-site", offSiteCount], ["noloc", "No location", noLocationCount]] as const).map(([key, label, n]) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={locFilter === key}
+              onClick={() => setLocFilter(key)}
+              className={`rounded-full border px-2.5 py-1 text-xs font-semibold ${locFilter === key ? "border-[#6B5C32] bg-[#6B5C32] text-white" : "border-[#D9D4C7] bg-white text-[#374151] hover:bg-[#FAF8F3]"}`}
+            >
+              {label} ({n})
+            </button>
+          ))}
+        </div>
       </CardHeader>
       <CardContent>
         {noPunch.length > 0 && (
@@ -12205,14 +12248,11 @@ function AttendanceTab({
               {rows.length === 0 && (
                 <tr>
                   <td colSpan={6} className="h-20 text-center text-[#9CA3AF]">
-                    No phone punches on {date}.
+                    {dayRows.length === 0 ? `No phone punches on ${date}.` : "No punches match this filter."}
                   </td>
                 </tr>
               )}
               {rows.map((r) => {
-                const inLoc = attPunchLoc(r.clockInLat, r.clockInLng);
-                const outLoc = attPunchLoc(r.clockOutLat, r.clockOutLng);
-                const loc = inLoc !== "none" ? inLoc : outLoc;
                 return (
                   <tr key={r.id} className="border-b border-[#E2DDD8] hover:bg-[#FAF9F7]">
                     <td className="px-3 py-2 text-[#1F1D1B]">{r.employeeName}</td>
@@ -12230,7 +12270,7 @@ function AttendanceTab({
                         (r.clockOut ?? "—")
                       )}
                     </td>
-                    <td className="px-3 py-2"><AttLocBadge status={loc} /></td>
+                    <td className="px-3 py-2"><AttLocCell r={r} /></td>
                     <td className="px-3 py-2">
                       <div className="flex items-center gap-2">
                         <PunchThumb

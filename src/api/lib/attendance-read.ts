@@ -21,6 +21,9 @@ export const ensureAttendanceGeo = onceSelfApply("worker-punch-geo", [
   // Punch selfie (compressed JPEG data URL) — anti-buddy-punching evidence.
   "ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS clockInPhoto TEXT",
   "ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS clockOutPhoto TEXT",
+  // Why a phone punch carries no location (lib/punch-location.ts): denied, unavailable or timeout.
+  "ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS clock_in_no_location TEXT",
+  "ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS clock_out_no_location TEXT",
   // What a punch has set off and is not done yet (lib/after-punch.ts).
   "ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS after_punch_open TEXT",
 ]);
@@ -45,6 +48,8 @@ export const ATTENDANCE_NARROW_COLS = [
   "clockInLng",
   "clockOutLat",
   "clockOutLng",
+  "clock_in_no_location",
+  "clock_out_no_location",
   "(clockInPhoto IS NOT NULL) AS hasclockinphoto",
   "(clockOutPhoto IS NOT NULL) AS hasclockoutphoto",
 ].join(", ");

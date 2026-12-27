@@ -123,7 +123,7 @@ t("a punch that cannot be written is an error, never a success", async (db, st) 
   st.fail = null;
   assert.equal(day(db), undefined);
   assert.equal((await st.punch("CLOCK_OUT")).status, 400);
-  assert.equal((await st.punch("CLOCK_IN", { lat: null })).body.code, "LOCATION_REQUIRED");
+  assert.equal((await st.punch("CLOCK_IN", { photo: "" })).body.code, "PHOTO_REQUIRED");
 });
 
 failing("cut off behind the reply: the mark stays, the five-minute job does it, once", async (db, st) => {

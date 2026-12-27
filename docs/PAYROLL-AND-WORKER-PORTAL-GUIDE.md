@@ -48,12 +48,16 @@ Workers log in with their employee PIN at `/worker`. Pages:
 - One big **Clock In / Clock Out** button. Punching **requires a selfie**
   (front camera opens automatically; cancelling the camera cancels the punch)
   — this is the anti-buddy-punching control.
-- Location is **required** to punch (owner 2026-11-23): a phone that gives no
-  location (permission denied, location off, no fix) cannot clock in or out and
-  gets a popup in the worker's language explaining how to turn location on.
+- Location is **asked for, never required** (owner 2026-12-27; from 2026-11-23
+  until then a punch without one was refused). The phone is asked before every
+  punch, with a short wait. A phone that gives none (refused, location off, no
+  signal inside the factory) still clocks in and out with the selfie: the punch
+  is saved without coordinates, never with an old or made-up position, the worker
+  sees one line saying so and how to turn location on, and the office sees
+  **No location** with the reason when the phone told it (Attendance, computer
+  and phone, with a filter and a count; the daily efficiency report).
   Inside the **150 m** factory fence (was 200 m) → **At factory**; outside →
-  **Off-site** (flagged to the office, still not blocked). **No GPS** only
-  remains on punches recorded before 2026-11-23.
+  **Off-site** (flagged to the office, still not blocked).
 - The punch time uses Malaysia time and lands instantly in the office's
   **Attendance** tab (time + location badge + the two selfies) and pre-fills
   the **Working Hours** grid's Punch column.

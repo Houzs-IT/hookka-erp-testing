@@ -5,9 +5,10 @@
 // Avg Efficiency), from `GET /api/department-performance?view=summary` (`data.totals`) and the worker list.
 // Needs action: Pending time adjustments (the shell's pending list — the same list as the Working Hours tab badge) and
 // Attendance exceptions (Off-site punch records this month, each record once, the same rule and range the Attendance
-// screen's Off-site list uses).
+// screen's Off-site list uses) and Punches without location (the same, for the No location list).
 import { employedDuring } from "../../../../lib/employment";
-import { fmtDistance, offsitePunchTime, rowFarthestMeters, rowLocation } from "./attendance-location";
+import { noLocationPunches } from "../../../../lib/punch-location";
+import { filterByLoc, fmtDistance, offsitePunchTime, rowFarthestMeters } from "./attendance-location";
 import { punchRows, type AttRow } from "./attendance-model";
 import { monthLabel, monthShort, type YmdRange } from "./employees-dates";
 import { fmtMin } from "./employees-format";
@@ -147,8 +148,7 @@ export function pendingPeek(rows: readonly NonprodReq[], deptName: (code: string
 
 /** Off-site punch records, each attendance record once, newest first. */
 export function offsiteRecords(raw: readonly AttRow[] | null | undefined): AttRow[] {
-  return punchRows(raw)
-    .filter((r) => rowLocation(r) === "offsite")
+  return filterByLoc(punchRows(raw), "offsite")
     .sort((a, b) => b.date.localeCompare(a.date) || (offsitePunchTime(b) ?? "").localeCompare(offsitePunchTime(a) ?? ""));
 }
 
@@ -164,6 +164,18 @@ export function offsitePeek(records: readonly AttRow[]): Peek | null {
   };
 }
 
+/** Records with a phone punch saved without a location, newest first. */
+export function noLocationRecords(raw: readonly AttRow[] | null | undefined): AttRow[] {
+  return filterByLoc(punchRows(raw), "nogps").sort((a, b) => b.date.localeCompare(a.date) || (b.clockIn ?? "").localeCompare(a.clockIn ?? ""));
+}
+
+export function noLocationPeek(records: readonly AttRow[]): Peek | null {
+  const r = records[0];
+  if (!r) return null;
+  const punch = noLocationPunches(r)[0];
+  return { a: r.employeeName || r.employeeId, b: "No location", c: `${shortDay(r.date)} · ${(punch?.which === "out" ? r.clockOut : r.clockIn) ?? "—"}` };
+}
+
 /** What one source (a request list) looks like to the Overview. */
 export type SourceState<T> = {
   /** The role may read it (otherwise nothing was requested). */
@@ -176,7 +188,7 @@ export type SourceState<T> = {
 };
 
 export type NeedRow = {
-  key: "pending" | "attendance";
+  key: "pending" | "attendance" | "nolocation";
   label: string;
   count: string;
   tone: "amber" | "red";
@@ -217,6 +229,10 @@ export function needsAction(
     const records = offsiteRecords(attendance.rows as AttRow[] | null);
     if (records.length > 0) {
       rows.push({ key: "attendance", label: "Attendance exceptions", count: String(records.length), tone: "red", peek: offsitePeek(records) });
+    }
+    const unplaced = noLocationRecords(attendance.rows as AttRow[] | null);
+    if (unplaced.length > 0) {
+      rows.push({ key: "nolocation", label: "Punches without location", count: String(unplaced.length), tone: "amber", peek: noLocationPeek(unplaced) });
     }
   }
 

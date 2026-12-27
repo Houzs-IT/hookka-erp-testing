@@ -714,8 +714,8 @@ export const GUIDES: HowToGuide[] = [
     purpose:
       "Workers punch in and out on the worker app; the office checks punches on the Attendance tab and keys or verifies hours on the Working Hours tab, which is what payroll uses.",
     prerequisites: [
-      // src/api/routes/worker.ts:1276-1287 — punch without location refused; src/pages/worker/index.tsx:687-693 — selfie required in the app
-      "Worker: an employee number and PIN for the worker app, a phone with camera and location turned on.",
+      // src/api/routes/worker.ts:1231-1255 — a punch without location is saved and marked; src/pages/worker/index.tsx:717-721 — selfie required in the app
+      "Worker: an employee number and PIN for the worker app, a phone with a camera; location turned on where the phone can.",
       // src/api/lib/nav-permissions.ts:120 — /employees maps to workers; src/api/routes/attendance.ts:217 — list needs attendance:read
       "Office: access to HR & OPERATIONS → Employees and read permission on attendance; keying hours also needs attendance create / update.",
     ],
@@ -728,14 +728,14 @@ export const GUIDES: HowToGuide[] = [
         do: "Worker: open the worker app, sign in with \"Employee No\" and \"PIN\", then on Home tap \"Clock in\" (and \"Clock out\" at the end of the day).",
         page: "/worker",
         highlight: "Clock in",
-        check: "A selfie is required (cancelling the camera cancels the punch) and location must be on, or the punch is refused.",
+        check: "A selfie is required (cancelling the camera cancels the punch). Location is asked for every time; without it the punch is still saved, marked \"No location\", and the worker is told how to turn location on.",
         then: "The punch time (Malaysia time), location badge and selfie go straight to the office Attendance tab and pre-fill the Working Hours punch column. On clock-out the day's Working Hours rows are created automatically.",
       },
       {
         do: "Office: open the \"Attendance\" tab and pick the \"Date\".",
         page: "/employees",
         highlight: "Attendance",
-        then: "Each worker's \"Clock In\", \"Clock Out\", location (\"At factory\", \"Off-site\" or \"No GPS\") and selfie thumbnails are listed. A reminder above them names anyone who scanned job cards that day but did not clock in; on the computer, click a name to key the punch on \"Working Hours\".",
+        then: "Each worker's \"Clock In\", \"Clock Out\", location (\"At factory\", \"Off-site\" or \"No location\" with the reason the phone gave; the \"Off-site\" and \"No location\" buttons filter the list) and selfie thumbnails are listed. A reminder above them names anyone who scanned job cards that day but did not clock in; on the computer, click a name to key the punch on \"Working Hours\".",
       },
       {
         do: "Office: open the \"Working Hours\" tab, set the date range, and check or key hours. Click \"Add Row\" for a missing entry, or \"Copy yesterday\" to start from yesterday's pattern.",
@@ -761,7 +761,7 @@ export const GUIDES: HowToGuide[] = [
       },
     ],
     checkBefore: [
-      "Off-site punches are explained by the supervisor.",
+      "Off-site punches and punches without a location are explained by the supervisor.",
       "Each worker's daily total matches the punch (the chip over 9h shows OT in amber).",
     ],
     result:
@@ -778,7 +778,8 @@ export const GUIDES: HowToGuide[] = [
       "Edit or delete a Working Hours row (the row's delete action) and save; a wrong automatic late/short deduction can be undone in the under-recorded review on the \"Labor Cost\" tab. Needs attendance update / delete permission.",
     deadlines: "Hours must be verified before payroll is finalised with Generate at month-end; after that the payslip is locked.",
     commonMistakes: [
-      { mistake: "Worker refuses camera or location, so the punch never records.", fix: "Allow camera and location in the phone settings and tap \"Clock in\" again." },
+      { mistake: "Worker refuses the camera, so the punch never records.", fix: "Allow the camera in the phone settings and tap \"Clock in\" again." },
+      { mistake: "Punches are marked \"No location\".", fix: "On the phone, switch Location on and allow it for the app or browser; the next punch carries it." },
       { mistake: "Editing rows and leaving without saving.", fix: "Click \"Save All\" — the button shows how many rows are unsaved." },
     ],
     workedExample:
