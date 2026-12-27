@@ -456,7 +456,7 @@ app.get("/api/pg-ping", async (c) => {
           if (rows.length && rows.every((r) => r.n === k)) right++;
           else crossed++;
         } catch (e) {
-          const code = String((e as { code?: string }).code ?? (e as Error).message).slice(0, 60);
+          const code = `${(e as { code?: string }).code ?? ""} ${(e as Error).message}`.slice(0, 160);
           codes[code] = (codes[code] ?? 0) + 1;
         }
       };
