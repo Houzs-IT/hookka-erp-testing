@@ -251,3 +251,15 @@ export function monthsBefore(ym: string, n: number): string {
 /** Net assets as the Six months table shows them: the sheet's fixed + current − current liabilities − non-current
  *  liabilities (bsSides().left − longLiab), the figure equity must equal when the sheet balances. */
 export const netAssets = (s: ReturnType<typeof bsSides>): number => s.left - s.longLiab;
+
+/** Cash Flow rows worth showing (the desktop's cleanRows): a line with no amount in any column stays out, a group stays
+ *  while any line under it has one. The gaps between the blocks are for the files only. */
+export function cfCleanRows<R extends { kind: string; groupId?: string; values: readonly (number | null)[] }>(rows: readonly R[], gaps = false): R[] {
+  const has = (r: R) => r.values.some((v) => !!v);
+  const alive = new Set<string>();
+  for (const r of rows) if (r.kind === "line" && r.groupId && has(r)) {
+    const parts = r.groupId.split(">");
+    for (let i = 1; i <= parts.length; i++) alive.add(parts.slice(0, i).join(">"));
+  }
+  return rows.filter((r) => (gaps || r.kind !== "gap") && !(r.kind === "line" && !has(r)) && !(r.kind === "group" && !has(r) && !alive.has(r.groupId ?? "")));
+}

@@ -154,7 +154,7 @@ function OperationsViewImpl({
 
       {sub === "production" && (
         <>
-          {!data && loading ? <FrameCard title="Costing vs production revenue" /> : <CostingPanel period={period} costByDay={production?.productionCost?.byDay ?? EMPTY} onPeriodChange={onPeriodChange} />}
+          <CostingPanel period={period} onPeriodChange={onPeriodChange} />
           <ProductionDailyPanels period={period} sub="plan" onPeriodChange={onPeriodChange} />
           <PurchasingPanel period={period} />
           <CommandCenterSections period={period} sections={SEC_FABRIC} />

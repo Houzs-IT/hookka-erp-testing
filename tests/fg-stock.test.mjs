@@ -14,6 +14,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   deriveFGStock,
+  goodsStates,
   splitFgDeltas,
   mergeFgDeltas,
 } from "../src/lib/fg-stock.ts";
@@ -54,6 +55,21 @@ test("UPH all completed, no DO state → free stock", () => {
   const a = items.find((i) => i.id === "p1");
   assert.equal(a.stockQty, 3);
   assert.equal(a.reservedQty, 0);
+});
+
+test("goods on a cancelled delivery order are still here", () => {
+  const on = (...papers) => goodsStates(papers.map(([poId, status, waiting = "DRAFT"]) => ({ poId, status, waiting })));
+  assert.deepEqual([...on(["po1", "CANCELLED"])], [], "cancelled: free again, as if there were no paper");
+  assert.deepEqual([...on(["po1", "CANCELLED"], ["po1", "DRAFT"])], [["po1", "DRAFT"]], "and reserved again by the new one");
+  assert.deepEqual([...on(["po1", "DRAFT"], ["po1", "CANCELLED"])], [["po1", "DRAFT"]]);
+  assert.deepEqual([...on(["po1", "CANCELLED", "ACTIVE"], ["po2", "ACTIVE", "ACTIVE"], ["po3", "FULLY_SOLD", "ACTIVE"])], [["po2", "DRAFT"], ["po3", "DISPATCHED"]]);
+  for (const gone of ["LOADED", "DISPATCHED", "IN_TRANSIT", "SIGNED", "DELIVERED", "INVOICED"])
+    assert.deepEqual([...on(["po1", gone], ["po1", "DRAFT"], ["po1", "CANCELLED"])], [["po1", "DISPATCHED"]], gone);
+  assert.deepEqual([...on([null, "DRAFT"], ["", "DRAFT"])], []);
+
+  const items = deriveFGStock([prod("p1", "A")], [po("po1", "p1", "A", 3, ["COMPLETED"]), po("po2", "p1", "A", 2, ["COMPLETED"])],
+    on(["po1", "CANCELLED"], ["po2", "CANCELLED"], ["po2", "DRAFT"]));
+  assert.deepEqual([items[0].stockQty, items[0].reservedQty], [3, 2]);
 });
 
 test("DRAFT DO earmark → reserved, not free stock", () => {

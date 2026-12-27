@@ -102,16 +102,18 @@ const PUBLIC_PREFIXES = [
   "/api/public/do-qr/",
   // 2026-06-17 — public rack STOCK-IN scan flow. A worker scans a printed rack
   // QR (HKRACK:<rack id>) with a normal phone camera — no session — then scans
-  // items to stock them into that rack. The token is the plain rack id (stock-in
-  // is additive/low-risk; the worker endpoint already accepts a bare rack id).
-  // GET exposes only the rack label + item count; POST /stock-in writes via the
-  // SAME helper the worker route uses. See routes/public-rack-qr.ts.
+  // items to stock them into that rack. The token is the plain rack id. Only the
+  // reads are open: POST /stock-in needs a worker or office session (see
+  // isPublicPath below) and writes via the SAME helper the worker route uses.
+  // See routes/public-rack-qr.ts.
   "/api/public/rack-qr/",
   // 2026-06-24 — public packing-sticker → RACK assignment (the ITEM→RACK
   // direction). A storekeeper scans the QR on a Packing (FG) sticker with a
   // normal phone camera — no session — and lands on /p/<token> to set the rack
-  // for THAT piece. The gate is the unguessable 64-hex job_card qr_token
-  // (migration 0187), minted lazily only by the AUTHED sticker-print endpoint.
+  // for THAT piece. The sticker is the unguessable 64-hex job_card qr_token
+  // (migration 0187), minted lazily only by the AUTHED sticker-print endpoint,
+  // and opens the read only: POST /rack needs a worker or office session (see
+  // isScanPageWrite below).
   // GET returns a minimal no-price summary; POST /rack performs ONLY set/clear
   // of the rackingNumber on the one token-resolved PACKING card, via the SAME
   // applyPackingRack helper the worker /packing-rack path uses. See
@@ -163,7 +165,17 @@ const WORKER_SCAN_COMPLETE_SHARED_RE =
 const WORKER_SCAN_COMPLETE_RE =
   /^\/api\/production-orders\/[^/]+\/scan-complete$/;
 
-function isPublicPath(path: string, method: string): boolean {
+// The scanned warehouse pages (rack QR, packing sticker): reading is open, a
+// change needs somebody signed in.
+function isScanPageWrite(path: string, method: string): boolean {
+  if (method === "GET" || method === "HEAD") return false;
+  return path.startsWith("/api/public/rack-qr/") || path.startsWith("/api/public/rack-write/");
+}
+
+function isPublicPath(path: string, method: string, hasWorkerToken: boolean): boolean {
+  // With no worker token the office session gate below applies to a change from
+  // a scanned page; a worker token is checked by the handler.
+  if (isScanPageWrite(path, method) && !hasWorkerToken) return false;
   if (PUBLIC_PATHS.includes(path)) return true;
   if (method === "GET" && FG_UNIT_PUBLIC_GET_RE.test(path)) return true;
   if (method === "POST" && WORKER_SCAN_COMPLETE_DEPT_RE.test(path)) return true;
@@ -403,7 +415,13 @@ export const authMiddleware: MiddlewareHandler<Env> = async (c, next) => {
     return next();
   }
 
-  const isPublic = isPublicPath(path, c.req.method);
+  const isPublic = isPublicPath(path, c.req.method, !!c.req.header("x-worker-token"));
+  // Not 401 for a scanned page's change: the app's fetch wrapper would leave for
+  // the office sign-in; the page shows its own sign-in card and keeps its list.
+  const noSession = () =>
+    isScanPageWrite(path, c.req.method)
+      ? c.json({ success: false, error: "Sign in first.", code: "SIGN_IN_REQUIRED" }, 403)
+      : c.json({ success: false, error: "Unauthorized" }, 401);
 
   // -------- Token resolution -------------------------------------------
   // Sprint 7: prefer the HttpOnly `hookka_session` cookie. Fall back to the
@@ -419,7 +437,7 @@ export const authMiddleware: MiddlewareHandler<Env> = async (c, next) => {
   }
   if (!token) {
     if (isPublic) return next();
-    return c.json({ success: false, error: "Unauthorized" }, 401);
+    return noSession();
   }
 
   // -------- MCP connector token (docs/plans/mcp-connector.md) ----------
@@ -533,11 +551,11 @@ export const authMiddleware: MiddlewareHandler<Env> = async (c, next) => {
 
   if (!row) {
     if (isPublic) return next();
-    return c.json({ success: false, error: "Unauthorized" }, 401);
+    return noSession();
   }
   if (row.isActive !== 1) {
     if (isPublic) return next();
-    return c.json({ success: false, error: "Unauthorized" }, 401);
+    return noSession();
   }
 
   // Rollup: keep S4's millisecond-style time comparison (sliding-refresh
@@ -547,7 +565,7 @@ export const authMiddleware: MiddlewareHandler<Env> = async (c, next) => {
   const expiresMs = new Date(row.expiresAt).getTime();
   if (expiresMs <= nowMs) {
     if (isPublic) return next();
-    return c.json({ success: false, error: "Unauthorized" }, 401);
+    return noSession();
   }
 
   // A password someone else set opens only the account's own pages (change it, sign

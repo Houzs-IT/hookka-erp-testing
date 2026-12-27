@@ -3,6 +3,7 @@
 // ============================================================
 import QRCode from "qrcode";
 import { appOrigin, canonicalizeOrigin } from "./app-origin";
+import { isBarcodeToken } from "./job-card-id";
 
 /**
  * Generate a QR code image URL using the free qrserver.com API.
@@ -131,8 +132,8 @@ export function jobCardBarcodeValue(jobCardId: string): string {
 /**
  * Parse a scanned schedule code back to a WIP barcode token, or null when it
  * isn't one of ours. The schedule token is ALL-NUMERIC `<deptNN><8 digits>` =
- * 10 digits (see deriveBarcodeToken); the leading 2 digits are the dept (01–08),
- * which keeps a stray courier barcode (EAN-8 = 8 digits, EAN-13 = 13) AND our
+ * 10 digits (see deriveBarcodeToken); the leading 2 digits are the dept (01–08,
+ * 14 Foam Cutting, 15 Fibre), which keeps a stray courier barcode (EAN-8 = 8 digits, EAN-13 = 13) AND our
  * own QR URLs from matching. The legacy `HKJC:jc-…` Code-128 form (printed
  * before the 2026-06-24 switch to QR) is still accepted. Symbology-agnostic —
  * the same token resolves whether it was scanned off a QR or an old 1D barcode.
@@ -140,7 +141,7 @@ export function jobCardBarcodeValue(jobCardId: string): string {
 export function parseJobCardBarcode(value: string): string | null {
   if (!value) return null;
   const v = value.trim();
-  if (/^0[1-8]\d{8}$/.test(v)) return v; // new 10-digit numeric token
+  if (isBarcodeToken(v)) return v; // new 10-digit numeric token
   if (v.startsWith(JC_BARCODE_PREFIX)) {
     const id = v.slice(JC_BARCODE_PREFIX.length).trim();
     return /^jc-/.test(id) ? id : null; // legacy HKJC:jc-… token

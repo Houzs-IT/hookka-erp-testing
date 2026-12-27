@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { foldPlan, isFigure, isTabRow, mainButton, statColumns } from "../src/pages/m/lib/phone-head.ts";
-import { compactCells, needsLabel, needsSide } from "../src/pages/m/lib/card-tables.ts";
+import { compactCells, isTypedIn, needsLabel, needsSide } from "../src/pages/m/lib/card-tables.ts";
 
 const read = (p) => readFileSync(new URL(`../src/${p}`, import.meta.url), "utf8");
 const b = (word, variant, extra = {}) => ({ word, cls: "", variant, ...extra });
@@ -93,6 +93,22 @@ test("a ledger line says whether its amount is a debit or a credit", () => {
   assert.match(read("pages/m/phone-look.css"), /data-card="figure"\]\[data-money\]:not\(\[data-side\]\)::before \{ display: none/);
 });
 
+test("a table people fill in keeps its boxes and ticks in sight", () => {
+  const row = (boxes, typing = false, tick = false) => ({ boxes, typing, tick });
+  assert.ok(isTypedIn([row(1, true, true), row(1, true, true)], false), "a payment against its invoices: an amount and a Full tick in every row");
+  assert.ok(isTypedIn([row(1, true), row(1, true)], false), "a stock count: one box in every row");
+  assert.ok(isTypedIn([row(0, false, true)], false), "rows whose tick is the job itself");
+  assert.ok(isTypedIn([row(2)], true), "two drop-downs in a row");
+  assert.ok(!isTypedIn([row(0, false, true), row(0, false, true)], true), "a list whose ticks are for choosing records");
+  assert.ok(!isTypedIn([row(0), row(1, true), row(0)], true), "one value being changed in place");
+  assert.ok(!isTypedIn([row(1), row(1)], true), "one drop-down in a row");
+  assert.ok(!isTypedIn([], false), "an empty list");
+});
+
+test("the marks of number cards count only while the group is a strip", () => {
+  for (const line of read("pages/m/phone-look.css").split("\n")) if (/\[data-stat(?:-note|-icon)?\]/.test(line)) assert.match(line, /\[data-stats\]/, line.slice(0, 90));
+});
+
 test("the computer never sees any of it", () => {
   const css = read("pages/m/phone-look.css").replace(/\/\*[\s\S]*?\*\//g, "").replace(/@layer base \{([^{}]*\{[^{}]*\})\s*\}/g, "$1");
   for (const rule of css.split("}")) {
@@ -113,8 +129,9 @@ test("the page's own controls are used: hidden buttons are pressed, filter boxes
     assert.doesNotMatch(f, /appendChild|insertBefore|cloneNode|innerHTML|\.append\(|\.prepend\(|\.replaceWith\(/, "React keeps its own nodes");
   }
   assert.match(head, /data-folded/);
-  // The observer does not watch attributes, so the marks never wake it.
-  assert.match(read("pages/m/lib/card-tables.ts"), /observer\.observe\(root, \{ childList: true, subtree: true, characterData: true \}\)/);
+  // The only attribute the observer watches is the page's own "disabled", so the marks never wake it.
+  assert.match(read("pages/m/lib/card-tables.ts"), /observer\.observe\(root, \{[^}]*attributeFilter: \["disabled"\] \}\)/);
+  assert.doesNotMatch(head + read("pages/m/lib/card-tables.ts"), /setAttribute\("disabled"|toggleAttribute\("disabled"|\.disabled = /);
 });
 
 test("pages with filters of their own put them behind the one Filter button", () => {

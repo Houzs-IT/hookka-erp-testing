@@ -26,7 +26,7 @@ import { getOrgId } from "../lib/tenant";
 import { fetchFilteredPOs } from "./production-orders";
 import { loadUomConfig, uomNotAllowedMsg } from "./raw-materials";
 import { isUomAllowed } from "../../lib/material-variants";
-import { deriveFGStock, splitFgDeltas, type FgStockPO } from "../../lib/fg-stock";
+import { deriveFGStock, goodsStates, splitFgDeltas, type FgStockPO } from "../../lib/fg-stock";
 import { todayYmdMY } from "../../lib/utils";
 import { deadStockQtyByProduct, type DeadStockBuild } from "../lib/dead-stock-fg";
 import { loadDeadStockOrderIds } from "../lib/dead-stock-marks";
@@ -635,22 +635,10 @@ export async function loadFgStockInputs(db: D1Database, orgId: string) {
       .all<{ poId: string; status: string }>(),
   ]);
 
-  // poStatusByDO: PO id → coarse warehouse state, DISPATCHED wins over DRAFT,
-  // merged across DO + CN sources — mirrors fetchDOStates + fetchCNStates in
-  // src/pages/inventory/index.tsx. DO: DRAFT→DRAFT else DISPATCHED.
-  // CN: ACTIVE→DRAFT else DISPATCHED.
-  const poStatusByDO = new Map<string, "DRAFT" | "DISPATCHED">();
-  const put = (poId: string, state: "DRAFT" | "DISPATCHED") => {
-    if (!poId) return;
-    if (poStatusByDO.get(poId) === "DISPATCHED") return;
-    poStatusByDO.set(poId, state);
-  };
-  for (const r of doStateRes.results ?? []) {
-    put(r.poId, r.status === "DRAFT" ? "DRAFT" : "DISPATCHED");
-  }
-  for (const r of cnStateRes.results ?? []) {
-    put(r.poId, r.status === "ACTIVE" ? "DRAFT" : "DISPATCHED");
-  }
+  const poStatusByDO = goodsStates([
+    ...(doStateRes.results ?? []).map((r) => ({ ...r, waiting: "DRAFT" as const })),
+    ...(cnStateRes.results ?? []).map((r) => ({ ...r, waiting: "ACTIVE" as const })),
+  ]);
   return { products: prodRes.results ?? [], pos: pos as unknown as FgOnHandPO[], poStatusByDO };
 }
 

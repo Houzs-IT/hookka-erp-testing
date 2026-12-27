@@ -617,6 +617,15 @@ export function wantsInline(flag: string | undefined, contentType: string | null
   return flag === "1" && ALLOWED_MIME.has(String(contentType ?? "").toLowerCase());
 }
 
+// A product photo stays in the person's own browser for a week: nothing private is
+// on it, and a file id never gets another picture (a new photo is a new file).
+// Every other file is asked for again each time, with its rights check.
+export const KEPT_PICTURE = "private, max-age=604800, immutable";
+export function isProductPicture(resourceType: string | null | undefined, contentType: string | null | undefined): boolean {
+  return ["modular", "PRODUCT"].includes(String(resourceType ?? ""))
+    && /^image\//i.test(String(contentType ?? "")) && ALLOWED_MIME.has(String(contentType).toLowerCase());
+}
+
 // ---------------------------------------------------------------------------
 // GET /api/files/:id/download — 302 to a presigned URL.
 // ---------------------------------------------------------------------------
@@ -695,6 +704,7 @@ app.get("/:id/stream", async (c) => {
         // Belt-and-braces: tell the browser not to MIME-sniff in case the
         // upload validator missed a polyglot file.
         "X-Content-Type-Options": "nosniff",
+        ...(isProductPicture(row.resourceType, row.contentType) ? { "Cache-Control": KEPT_PICTURE } : {}),
       },
     });
   } catch (err) {

@@ -33,6 +33,7 @@ import { PettyCashScanButton, PettyScanSummary, ReceiptMark, type PettyScanResul
 import type { OpeningCredits } from "@/lib/aging-opening-credits";
 import { useVirtualRows } from "@/components/ui/virtual-rows";
 import { DeferredBlock } from "@/components/ui/deferred-block";
+import { useIncrementalList } from "@/components/ui/incremental-list";
 import { formatDateTime, formatCurrency, formatDateDMY, formatRM, roundSen, todayYmdMY } from "@/lib/utils";
 import { docNoFromDescription, monthLabel as drillMonthLabel, shortBankName } from "@/lib/ledger-drill";
 import { comboCandidates, pickAction, pickCandidates, pickState, suggestionFor, PICK_MAX } from "@/lib/bank-pick";
@@ -125,6 +126,7 @@ import { useFiscalYears } from "./use-fiscal-years";
 import { fyKey, fyqKey, fyQuarters } from "@/lib/fiscal-year";
 import { TfDrawDetail, TfRepaidRows, type TfDrawRow, type TfRepaidDraw, type TfSourceRow } from "./tabs/TradeFinanceBlock";
 import { groupBsEntries } from "@/lib/bs-groups";
+import { balanceSheetExport, cashFlowAoa, glAccountExport, glFlatExport, glGroupedExport, plMonthlyAoa, plStatementAoa, plStatementNames, stockSummaryExport, stockTotals, trialBalanceExport, type StockSummaryData } from "@/lib/finance-report-exports";
 import { tfLineSummary } from "@/lib/trade-finance";
 import { TradeFinanceLinesCard } from "./tabs/TradeFinanceLinesCard";
 import { FxTab } from "./tabs/FxTab";
@@ -146,7 +148,7 @@ import { SegmentedChips } from "@/components/finance/segmented-chips";
 import { fmtDocDate, activeTotalSen, pvStatus, foreignPayStatus, receiptStatus, pendingReceiptsFirst, weekdayOf, type FinStatus, type FinTone } from "@/lib/finance-daily";
 import { drawCashPositionImage, tfDueByMonthEnd } from "@/lib/cash-position-image";
 import { financePage } from "@/lib/finance-nav";
-import { glLink, monthEnd, asAtDate, monthOptions, tbSections, fmtAmt, fmtLedgerBal, fmtPctOfSales, checkLabel, periodLabel, periodMonths, foldStatementRows, plMonthHeads, type TbSectionKey } from "@/lib/finance-reports";
+import { glLink, monthEnd, asAtDate, monthOptions, tbSections, fmtAmt, fmtLedgerBal, fmtPctOfSales, checkLabel, periodLabel, periodMonths, foldStatementRows, plMonthHeads, sourceHref, type TbSectionKey } from "@/lib/finance-reports";
 import { ReportToolbar, PeriodStepper, DetailLevels, DownloadMenu, CheckStrip, ReportFrame, AccountMultiPicker, SegmentedSwitch, EditLayoutToggle, EditLayoutBanner, KpiCards, StatusBanner, ForecastToggle, HidePastMonthsToggle } from "@/components/finance/report-shell";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
 import { statusLabel, deptLabel } from "@/lib/status-labels";
@@ -6406,20 +6408,8 @@ function MonthlyPlTab({ line }: { line: PlLine }) {
   const lastGrand = rows.filter((r) => r.kind === "grandtotal").pop();
   const toggle = (gid: string) => { setLevel(null); setCollapsed((s) => { const n = new Set(s); if (n.has(gid)) n.delete(gid); else n.add(gid); return n; }); };
 
-  const buildExport = (): (string | number)[][] => {
-    // Each column → two cells: RM amount + % of net sales (beside, not below).
-    // The columns on screen only (Hide past months), so the file says what the page shows.
-    const header: (string | number)[] = ["Item"];
-    for (const [c] of vis) { header.push(c.forecast ? `${c.label} Forecast` : c.label, "%"); }
-    const aoa: (string | number)[][] = [header];
-    for (const r of rows) {
-      if (r.kind === "gap") continue;
-      const row: (string | number)[] = [r.label];
-      for (const [, j] of vis) row.push(((r.values[j] ?? 0) / 100).toFixed(2), `${(r.pctValues[j] ?? 0).toFixed(1)}%`);
-      aoa.push(row);
-    }
-    return aoa;
-  };
+  // The columns on screen only (Hide past months), so the file says what the page shows.
+  const buildExport = (): Aoa => plMonthlyAoa(vis, rows);
   const fileBase = `monthly-pl-${data?.anchor ?? anchor}-${line}${basis === "received" ? "-received" : ""}`;
   const exportSub = `${data?.fyLabel ?? ""} · ${line}${pastNote}${basis === "received" ? " · Purchases by goods received" : ""}`;
   const downloads = [
@@ -6999,27 +6989,8 @@ function PLStatementTab({ line }: { line: PlLine }) {
   const lastGrand = rows.filter((r) => r.kind === "grandtotal").pop();
 
   // Export: every row (indented by depth), with both money columns.
-  const buildExport = (): Aoa => {
-    const aoa: Aoa = [["ITEM", "FY YTD (RM)", "YTD %", `${periodLabel(period, "")} (RM)`, "%"]];
-    for (const r of rows) {
-      if (r.kind === "gap") { aoa.push(["", "", "", "", ""]); continue; }
-      const indent = "  ".repeat(r.depth) + (r.kind === "group" ? "› " : "");
-      aoa.push([
-        indent + r.label,
-        r.ytdSen === undefined ? "" : (r.ytdSen / 100).toFixed(2),
-        r.ytdSen === undefined || !(ytdNet > 0) ? "" : `${((r.ytdSen / ytdNet) * 100).toFixed(1)}%`,
-        r.periodSen === undefined ? "" : (r.periodSen / 100).toFixed(2),
-        r.periodSen === undefined || !(net > 0) ? "" : `${((r.periodSen / net) * 100).toFixed(1)}%`,
-      ]);
-    }
-    return aoa;
-  };
-  const lineName = line === "all" ? "Overall" : line === "sofa" ? "Sofa" : "Bedframe";
-  const exportTitle = `P&L ${lineName}`;
-  // The period's own words (a financial-year key reads "Q1 FY 2026/27"),
-  // and a file name without the key's ":" (item 9).
-  const exportSub = `Period: ${periodLabel(period, "")} · ${data?.fyLabel ?? ""}${basis === "received" ? " · Purchases by goods received" : ""}`;
-  const fileBase = `PL-${line}-${period.replace(/[^0-9A-Za-z-]+/g, "_")}${basis === "received" ? "-received" : ""}`;
+  const buildExport = (): Aoa => plStatementAoa({ rows, period, net, ytdNet });
+  const { title: exportTitle, sub: exportSub, file: fileBase } = plStatementNames({ line, period, fyLabel: data?.fyLabel, received: basis === "received" });
   const downloads = [
     { label: "Export to Excel", onSelect: () => { void exportReportXlsx(`${fileBase}.xlsx`, exportTitle.slice(0, 28), buildExport()); } },
     { label: "Print / PDF", onSelect: () => { void exportReportPdf(`${fileBase}.pdf`, exportTitle, exportSub, buildExport(), { print: true }); } },
@@ -10438,32 +10409,6 @@ type GlRow = {
   runningSen: number;
 };
 
-// Best-effort deep link for a ledger leg's source document.
-function sourceHref(sourceType: string, sourceId: string): string | null {
-  switch (sourceType) {
-    case "invoice":
-    case "invoice_void":
-      return `/invoices/${sourceId}`;
-    case "payment":
-    case "payment_bounce":
-      return "/invoices/payments";
-    case "credit_note":
-      return "/invoices/credit-notes";
-    case "debit_note":
-      return "/invoices/debit-notes";
-    // A purchase invoice opens ITSELF, not the list (owner 2026-09-29 「直接点开
-    // invoice，而不是跳去 purchase invoice list」 — same rule as AP Invoices);
-    // the leg's sourceId is the PI's id. A supplier payment goes to the page
-    // that lists supplier payments.
-    case "purchase_invoice":
-      return `/procurement/pi/${encodeURIComponent(sourceId)}`;
-    case "supplier_payment":
-      return "/invoices/supplier-payments";
-    default:
-      return null; // manual / manual_reversal / year_close — no doc page
-  }
-}
-
 // Phase 2 follow-up (owner): Trial Balance is its OWN tab now — just the
 // statement, no inquiry attached.
 function TrialBalanceTab() {
@@ -10514,21 +10459,7 @@ function TrialBalanceTab() {
   ]];
 
   // The download carries what is on screen (folded sections as one line).
-  const buildExport = (): { aoa: Aoa; kinds: PdfRowKind[] } => {
-    const aoa: Aoa = [["Code", "Account", "Debit (RM)", "Credit (RM)"]];
-    const kinds: PdfRowKind[] = [];
-    const push = (row: (string | number)[], kind: PdfRowKind) => { aoa.push(row); kinds.push(kind); };
-    const n = (sen: number) => (sen ? sen / 100 : "");
-    for (const s of secs) {
-      const open = isOpen(s.key);
-      push(["", s.label, open ? "" : n(s.debitSen), open ? "" : n(s.creditSen)], "section");
-      if (!open) continue;
-      for (const r of s.rows) push([r.accountCode, `  ${r.accountName}`, n(r.debitSen), n(r.creditSen)], undefined);
-      push(["", `Total ${s.label}`, n(s.debitSen), n(s.creditSen)], "subtotal");
-    }
-    if (tb) push(["", "TOTAL", tb.totalDr / 100, tb.totalCr / 100], "grand");
-    return { aoa, kinds };
-  };
+  const buildExport = () => trialBalanceExport(secs, isOpen, tb);
   const fileBase = `trial-balance-${asOf}`;
   const downloads = [
     { label: "Export to Excel", onSelect: () => { void exportReportXlsx(`${fileBase}.xlsx`, "Trial Balance", buildExport().aoa, { moneyFormat: true }); } },
@@ -10857,6 +10788,45 @@ type GlGrouped = {
     rows: { id: string; day: string; description: string; sourceType: string; sourceId: string; deDesc: string; debitSen: number; creditSen: number; runningSen: number }[];
   }[];
 };
+// One account's entries. A big account (848 in one month) is drawn as the reader
+// scrolls; a filler of the same height keeps the scrollbar right.
+function LedgerLines({ rows, openSource, sourceCell }: {
+  rows: GlGrouped["accounts"][number]["rows"];
+  openSource: (href: string | null) => (() => void) | undefined;
+  sourceCell: (sourceType: string, sourceId: string, href: string | null) => ReactNode;
+}) {
+  const { count, hasMore, sentinelRef } = useIncrementalList<HTMLTableRowElement>({ total: rows.length, enabled: rows.length > 80 });
+  return (
+    <>
+      {rows.slice(0, count).map((r) => {
+        const href = sourceHref(r.sourceType, r.sourceId);
+        return (
+          <tr
+            key={r.id}
+            data-row="line"
+            style={{ height: GL_ROW_PX }}
+            onDoubleClick={openSource(href)}
+            title={href ? "Double-click to open the source" : undefined}
+            className={href ? "cursor-pointer" : undefined}
+          >
+            <td className="text-[12px] text-[#6B7280]">{fmtDocDate(r.day)}</td>
+            <td className="text-[#1F1D1B]">{r.description}</td>
+            <td className="text-[12px] text-[#6B7280]">{r.deDesc}</td>
+            <td className="text-[12px]">{sourceCell(r.sourceType, r.sourceId, href)}</td>
+            <td data-cell="num split">{r.debitSen ? formatCurrency(r.debitSen) : ""}</td>
+            <td data-cell="num">{r.creditSen ? formatCurrency(r.creditSen) : ""}</td>
+            <td data-cell="num">{fmtLedgerBal(r.runningSen)}</td>
+          </tr>
+        );
+      })}
+      {hasMore && (
+        <tr ref={sentinelRef} aria-hidden="true">
+          <td colSpan={7} style={{ height: (rows.length - count) * GL_ROW_PX, padding: 0 }} />
+        </tr>
+      )}
+    </>
+  );
+}
 type GlOne = {
   account: { code: string; name: string; type: string };
   debitNormal?: boolean;
@@ -10987,33 +10957,11 @@ function GeneralLedgerTab({ accounts }: { accounts: ChartOfAccount[] }) {
 
   // The download carries the view on screen.
   const period = `${from ? fmtDocDate(from) : "From the start"} – ${to ? fmtDocDate(to) : "today"}${ledger !== "all" ? ` · ${ledger === "general" ? "General" : ledger}` : ""}`;
-  const buildExport = (): { aoa: Aoa; kinds: PdfRowKind[] } | null => {
-    const n = (sen: number) => (sen ? sen / 100 : "");
-    const kinds: PdfRowKind[] = [];
-    if (account && gl) {
-      const aoa: Aoa = [["Date", "Description", "Source", "Debit (RM)", "Credit (RM)", "Balance (RM)"]];
-      aoa.push(["", "Balance B/F", "", "", "", drCr(gl.openingSen) / 100]); kinds.push("section");
-      for (const r of gl.rows) { aoa.push([String(r.postedAt).slice(0, 10), r.description, `${r.sourceType} ${r.sourceId}`, n(r.debitSen), n(r.creditSen), drCr(r.runningSen) / 100]); kinds.push(undefined); }
-      aoa.push(["", "Total", "", (gl.totalDebitSen ?? 0) / 100, (gl.totalCreditSen ?? 0) / 100, drCr(gl.closingSen) / 100]); kinds.push("grand");
-      return { aoa, kinds };
-    }
-    if (view === "grouped" && report) {
-      const aoa: Aoa = [["Account", "Date", "Description", "DE Account", "Source", "Debit (RM)", "Credit (RM)", "Balance (RM)"]];
-      for (const a of report.accounts) {
-        aoa.push([`${a.code} ${a.name}`, "", "Balance B/F", "", "", "", "", a.openingSen / 100]); kinds.push("section");
-        for (const r of a.rows) { aoa.push(["", r.day, r.description, r.deDesc, `${r.sourceType} ${r.sourceId}`, n(r.debitSen), n(r.creditSen), r.runningSen / 100]); kinds.push(undefined); }
-        aoa.push([`${a.code} total`, "", "", "", "", a.totalDr / 100, a.totalCr / 100, a.closingSen / 100]); kinds.push("subtotal");
-      }
-      aoa.push(["TOTAL", "", "", "", "", report.grandDr / 100, report.grandCr / 100, ""]); kinds.push("grand");
-      return { aoa, kinds };
-    }
-    if (view === "flat" && all) {
-      const aoa: Aoa = [["Date", "Account", "Description", "Source", "Debit (RM)", "Credit (RM)"]];
-      for (const r of all.rows) { aoa.push([String(r.postedAt).slice(0, 10), `${r.accountCode} ${r.accountName}`, r.description, `${r.sourceType} ${r.sourceId}`, n(r.debitSen), n(r.creditSen)]); kinds.push(undefined); }
-      return { aoa, kinds };
-    }
-    return null;
-  };
+  const buildExport = () =>
+    account && gl ? glAccountExport(gl, drCr)
+    : view === "grouped" && report ? glGroupedExport(report)
+    : view === "flat" && all ? glFlatExport(all)
+    : null;
   const fileBase = `general-ledger${account ? `-${account}` : ""}${from ? `-${from}` : ""}${to ? `-${to}` : ""}`;
   const downloads = [
     { label: "Export to Excel", onSelect: () => { const x = buildExport(); if (x) void exportReportXlsx(`${fileBase}.xlsx`, "General Ledger", x.aoa, { moneyFormat: true }); } },
@@ -11150,27 +11098,7 @@ function GeneralLedgerTab({ accounts }: { accounts: ChartOfAccount[] }) {
                               <td colSpan={6}>Balance B/F</td>
                               <td data-cell="num">{fmtLedgerBal(a.openingSen)}</td>
                             </tr>
-                            {a.rows.map((r) => {
-                              const href = sourceHref(r.sourceType, r.sourceId);
-                              return (
-                                <tr
-                                  key={r.id}
-                                  data-row="line"
-                                  style={{ height: GL_ROW_PX }}
-                                  onDoubleClick={openSource(href)}
-                                  title={href ? "Double-click to open the source" : undefined}
-                                  className={href ? "cursor-pointer" : undefined}
-                                >
-                                  <td className="text-[12px] text-[#6B7280]">{fmtDocDate(r.day)}</td>
-                                  <td className="text-[#1F1D1B]">{r.description}</td>
-                                  <td className="text-[12px] text-[#6B7280]">{r.deDesc}</td>
-                                  <td className="text-[12px]">{sourceCell(r.sourceType, r.sourceId, href)}</td>
-                                  <td data-cell="num split">{r.debitSen ? formatCurrency(r.debitSen) : ""}</td>
-                                  <td data-cell="num">{r.creditSen ? formatCurrency(r.creditSen) : ""}</td>
-                                  <td data-cell="num">{fmtLedgerBal(r.runningSen)}</td>
-                                </tr>
-                              );
-                            })}
+                            <LedgerLines rows={a.rows} openSource={openSource} sourceCell={sourceCell} />
                             <tr data-row="sub" style={{ height: GL_ROW_PX }}>
                               <td colSpan={4}>Total</td>
                               <td data-cell="num split">{formatCurrency(a.totalDr)}</td>
@@ -14719,13 +14647,7 @@ function StockSummaryTab() {
   const today = todayYmdMY();
   const [month, setMonth] = useState(() => today.slice(0, 7));
   const monthOpts = useMemo(() => monthOptions(today.slice(0, 7), 18), [today]);
-  const report = useReport<{
-    rows: { group: string; description: string; openingSen: number; purchasesSen: number; consumptionSen: number; closingSen: number; balanced: boolean; accounts: { stock: string; opening: string; closing: string } }[];
-    wip: { openingSen: number; closingSen: number };
-    fg: { openingSen: number; closingSen: number };
-    totals: { openingSen: number; purchasesSen: number; consumptionSen: number; closingSen: number };
-    posted: boolean;
-  }>(`/api/accounting/stock-summary?period=${month}`);
+  const report = useReport<StockSummaryData>(`/api/accounting/stock-summary?period=${month}`);
   const data = report.current ? report.data : null;
 
   const lineReport = useReport<{
@@ -14748,20 +14670,8 @@ function StockSummaryTab() {
   const amt = (sen: number) => (sen === 0 ? "-" : fmtAmt(sen));
   // TOTAL STOCK = raw materials + work in progress + finished goods, each the
   // server's own figure (the design's total line).
-  const stockOpening = data ? data.totals.openingSen + data.wip.openingSen + data.fg.openingSen : 0;
-  const stockClosing = data ? data.totals.closingSen + data.wip.closingSen + data.fg.closingSen : 0;
-  const buildExport = (): { aoa: Aoa; kinds: PdfRowKind[] } => {
-    const aoa: Aoa = [["Code", "Material Group", "Opening (RM)", "Purchases (RM)", "Consumption (RM)", "Closing (RM)"]];
-    const kinds: PdfRowKind[] = [];
-    if (!data) return { aoa, kinds };
-    const n = (sen: number) => sen / 100;
-    for (const r of data.rows) { aoa.push([r.accounts.stock, r.description, n(r.openingSen), n(r.purchasesSen), n(r.consumptionSen), n(r.closingSen)]); kinds.push(undefined); }
-    aoa.push(["", "RAW MATERIAL TOTAL", n(data.totals.openingSen), n(data.totals.purchasesSen), n(data.totals.consumptionSen), n(data.totals.closingSen)]); kinds.push("subtotal");
-    aoa.push(["330-8000", "WORK IN PROGRESS", n(data.wip.openingSen), "", "", n(data.wip.closingSen)]); kinds.push(undefined);
-    aoa.push(["330-9000", "FINISHED GOODS", n(data.fg.openingSen), "", "", n(data.fg.closingSen)]); kinds.push(undefined);
-    aoa.push(["", "TOTAL STOCK", n(stockOpening), n(data.totals.purchasesSen), n(data.totals.consumptionSen), n(stockClosing)]); kinds.push("grand");
-    return { aoa, kinds };
-  };
+  const { openingSen: stockOpening, closingSen: stockClosing } = stockTotals(data);
+  const buildExport = () => stockSummaryExport(data);
   const fileBase = `stock-summary-${month}`;
   const downloads = [
     { label: "Export to Excel", onSelect: () => { void exportReportXlsx(`${fileBase}.xlsx`, "Stock Summary", buildExport().aoa, { moneyFormat: true }); } },
@@ -18925,35 +18835,7 @@ function BalanceSheetTab() {
 
   // The download carries the sheet in the same arrangement, every account —
   // a parent's row with its subtotal, its accounts under it (as on screen at L4).
-  const buildExport = (): { aoa: Aoa; kinds: PdfRowKind[] } => {
-    const aoa: Aoa = [["Code", "Account", "Amount (RM)"]];
-    const kinds: PdfRowKind[] = [];
-    const push = (row: (string | number)[], kind: PdfRowKind) => { aoa.push(row); kinds.push(kind); };
-    const sec = (title: string, entries: BalanceSheetEntry[], total: number) => {
-      push(["", title, ""], "section");
-      for (const it of groupBsEntries(entries)) {
-        if (it.kind === "line") {
-          const e = it.entry;
-          push([e.accountCode === "NP-CURRENT" ? "" : e.accountCode, `  ${e.accountName}`, e.balance / 100], undefined);
-          continue;
-        }
-        push([it.code, `  ${it.name}`, it.totalSen / 100], "group");
-        for (const e of it.members) push([e.accountCode, `      ${e.accountName}`, e.balance / 100], undefined);
-      }
-      push(["", `Total ${title.replace("Less: ", "")}`, total / 100], "subtotal");
-    };
-    sec("Fixed Assets (Net)", fixedAssets, totalFixedAssets);
-    push(["", "CURRENT ASSETS LESS CURRENT LIABILITIES", ""], "section");
-    sec("Current Assets", currentAssets, totalCurrentAssets);
-    sec("Less: Current Liabilities", currentLiabilities, totalCurrentLiab);
-    push(["", "Net Current Assets", netCurrent / 100], "subtotal");
-    push(["", "FIXED ASSETS + CURRENT ASSETS − CURRENT LIABILITIES", leftTotal / 100], "grand");
-    push(["", "FINANCED BY", ""], "section");
-    sec("Equity", equityItems, totalEquity);
-    sec("Non-Current Liabilities", longTermLiabilities, totalLongTermLiab);
-    push(["", "TOTAL EQUITY + NON-CURRENT LIABILITIES", rightTotal / 100], "grand");
-    return { aoa, kinds };
-  };
+  const buildExport = () => balanceSheetExport(bsData);
   const fileBase = `balance-sheet-${period}${company ? `-${company}` : ""}`;
   const asAtLabel = `As At End Of ${periodLabel(period, today)}`;
   const downloads = [
@@ -20400,17 +20282,8 @@ function CashFlowTab() {
   };
   const visibleRows = (edit ? rows : cleanRows).filter((r) => !hiddenByCollapse(r));
 
-  const buildExport = (): Aoa => {
-    // With the forecast on, each month has up to three columns: say which is which.
-    const head: (string | number)[] = ["ITEM", ...cols.map((c) => (fcData && !c.accum ? `${c.label} ${cfColWord(c)}` : c.label))];
-    const aoa: Aoa = [head];
-    for (const r of cleanRows) {
-      if (r.kind === "gap") { aoa.push([]); continue; }
-      const indent = "  ".repeat(r.depth) + (r.kind === "group" ? "› " : "");
-      aoa.push([indent + r.label, ...r.values.map((v) => (v === null ? "" : (v / 100).toFixed(2)))]);
-    }
-    return aoa;
-  };
+  // With the forecast on, each month has up to three columns: the head says which is which.
+  const buildExport = (): Aoa => cashFlowAoa(cols, cleanRows, fcData ? cfColWord : null);
 
   const isDropTarget = (r: CfApiRow) => edit && (r.kind === "group" || r.kind === "section") && !!r.section;
 

@@ -53,6 +53,7 @@ import { emitAudit } from "../lib/audit";
 import { requirePermission } from "../lib/rbac";
 import { idempotent } from "../lib/idempotency";
 import { customerScopeSql } from "../lib/customer-scope";
+import { dueDateForCustomer } from "../lib/invoice-due";
 import { enqueueEmail } from "../lib/email-outbox";
 import { staleStatusMessage } from "../lib/status-cas";
 import {
@@ -1634,9 +1635,7 @@ app.post("/:id/convert-to-invoice", idempotent(), async (c) => {
 
     const now = new Date().toISOString();
     const invoiceDate = now.split("T")[0];
-    const due = new Date();
-    due.setDate(due.getDate() + 30);
-    const dueDate = due.toISOString().split("T")[0];
+    const dueDate = await dueDateForCustomer(c.var.DB, cn.customerId, invoiceDate);
     const invoiceId = `inv-${crypto.randomUUID().slice(0, 8)}`;
     const invoiceNo = await nextInvoiceNo(c.var.DB);
 

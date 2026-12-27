@@ -25,6 +25,9 @@ export type EveryoneRow = {
   expiresAt: string;
   decidedBy: string;
   decidedAs: "" | "person" | "stand-in" | "super-admin";
+  /** Why it was not saved. */
+  result?: string;
+  doneSince?: boolean;
 };
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
@@ -75,6 +78,7 @@ export function everyoneStatus(r: EveryoneRow): { text: string; cls: string } {
   const of = r.bulkRows ? ` — ${r.rowsDone ?? 0} of ${r.bulkRows} rows` : "";
   if (r.state === "running") return { text: `Running for ${r.ownerName}${of}`, cls: "text-[#8A6A1F]" };
   if (r.state === "interrupted") return { text: `Stopped part way${of}; ${r.ownerName} can continue it`, cls: "text-[#B42318]" };
+  if (r.state === "failed" && r.doneSince) return { text: "Not saved then — completed since", cls: "text-[#15803D]" };
   if (r.state === "failed") return { text: `Approved${by}, but not saved`, cls: "text-[#B42318]" };
   return { text: r.decidedAs === "super-admin" ? `Stopped by Super Admin ${r.decidedBy}` : `Rejected${by}`, cls: "text-[#5A5550]" };
 }

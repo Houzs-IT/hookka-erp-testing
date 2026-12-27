@@ -9,7 +9,8 @@
 // is none; the row's buttons sit behind a small "⋯" and the ticks appear once
 // "Select" is chosen. Tables that are typed in, and tables in a dialog, show
 // four values with the rest behind "Show all details" (cardCells). The styling
-// is in pages/m/card-tables.css. Tables of three columns or fewer stay tables.
+// is in pages/m/card-tables.css. Tables of three columns or fewer stay tables,
+// and so do those inside [data-swipe-tables] (a report whose columns are read across).
 // ---------------------------------------------------------------------------
 
 import { markFade, markPageHead, pressHidden, refreshFilterCounts, type HeadState } from "./phone-head.ts";
@@ -147,9 +148,27 @@ function markRow(tr: HTMLTableRowElement, labels: string[], compact: boolean): v
   tr.toggleAttribute("data-row-more", tools || (opens && cells.some((_, i) => kinds[i] === "extra" && facts[i].hasControl)));
 }
 
-/** A table that is typed in keeps its boxes in sight: two or more in a row. */
+/** A box for words or a number. A drop-down or a date is changed now and then, not filled in line by line. */
+const TYPING = 'textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="date"])';
+
+export type RowBoxes = { boxes: number; typing: boolean; tick: boolean };
+
+/** A table people fill in keeps its boxes in sight: several boxes in a row, an amount or a count to type in every row
+ *  (a payment against its invoices, a stock count), or ticks that are the job itself (matching the bank). A list
+ *  whose one value is being changed in place stays a list. */
+export const isTypedIn = (rows: readonly RowBoxes[], ticksChoose: boolean): boolean =>
+  rows.some((r) => r.boxes > 1) || (rows.length > 0 && rows.every((r) => r.typing)) || (!ticksChoose && rows.some((r) => r.tick));
+
 const typedIn = (table: HTMLTableElement): boolean =>
-  [...(table.tBodies[0]?.rows ?? [])].slice(0, 4).some((tr) => [...tr.cells].filter((td) => td.querySelector(isBox)).length > 1);
+  isTypedIn(
+    [...(table.tBodies[0]?.rows ?? [])].filter((tr) => tr.cells.length > 1).slice(0, 4).map((tr) => ({
+      boxes: [...tr.cells].filter((td) => td.querySelector(isBox)).length,
+      typing: !!tr.querySelector(TYPING),
+      tick: !!tr.querySelector('input[type="checkbox"]'),
+    })),
+    // The shared grid's ticks, and those a heading ticks all at once, choose records of a list.
+    !!table.closest("[data-grid-box]") || !!table.tHead?.querySelector('input[type="checkbox"]'),
+  );
 
 /** `rows`: only these have changed; none given means the whole page. */
 function markTables(root: HTMLElement, rows?: ReadonlySet<HTMLTableRowElement>): void {
@@ -166,7 +185,7 @@ function markTables(root: HTMLElement, rows?: ReadonlySet<HTMLTableRowElement>):
   }
   for (const table of root.querySelectorAll("table")) {
     const labels = labelsOf(table);
-    if (labels.length <= 3) {
+    if (labels.length <= 3 || table.closest("[data-swipe-tables]")) {
       table.removeAttribute("data-cards");
       table.removeAttribute("data-compact");
       continue;
@@ -282,7 +301,8 @@ export function watchPhonePage(root: HTMLElement, onHead: (h: HeadState) => void
     else pending = rows;
     frame ||= requestAnimationFrame(run);
   });
-  observer.observe(root, { childList: true, subtree: true, characterData: true });
+  // "disabled": the "+" of the bar follows the page's own button, which may only change that.
+  observer.observe(root, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["disabled"] });
   all();
 
   const cardOf = (t: EventTarget | null) => (t as HTMLElement).closest<HTMLTableRowElement>("table[data-compact] :is(tbody, tfoot) tr");
@@ -306,6 +326,7 @@ export function watchPhonePage(root: HTMLElement, onHead: (h: HeadState) => void
   let held: number | undefined;
   let heldAt: HTMLElement | null = null;
   let swallow = 0;
+  let pressed = false;
   // Before the page's own handlers: the marks drawn by the row itself, and a tap while rows are being ticked.
   const first = (e: MouseEvent) => {
     const target = e.target as HTMLElement;
@@ -343,11 +364,18 @@ export function watchPhonePage(root: HTMLElement, onHead: (h: HeadState) => void
     // eslint-disable-next-line no-restricted-syntax -- a DOM listener, not a component
     held = window.setTimeout(() => {
       heldAt = null;
+      pressed = true;
       select(true);
       const box = tickOf(tr);
       if (box) pressTick(box);
       swallow = Date.now() + 700;
     }, 500);
+  };
+  // The click of a finger that stayed down long must not take the tick away again.
+  const lift = () => {
+    if (pressed) swallow = Date.now() + 400;
+    pressed = false;
+    drop();
   };
   const noMenu = (e: MouseEvent) => {
     if (!heldAt && Date.now() >= swallow) return;
@@ -360,8 +388,8 @@ export function watchPhonePage(root: HTMLElement, onHead: (h: HeadState) => void
   root.addEventListener("click", openOnTap);
   root.addEventListener("touchstart", hold, { passive: true });
   root.addEventListener("touchmove", drop, { passive: true });
-  root.addEventListener("touchend", drop, { passive: true });
-  root.addEventListener("touchcancel", drop, { passive: true });
+  root.addEventListener("touchend", lift, { passive: true });
+  root.addEventListener("touchcancel", lift, { passive: true });
   root.addEventListener("contextmenu", noMenu, true);
   root.addEventListener("scroll", slid, { capture: true, passive: true });
   root.addEventListener("change", counted);
@@ -378,8 +406,8 @@ export function watchPhonePage(root: HTMLElement, onHead: (h: HeadState) => void
       root.removeEventListener("click", openOnTap);
       root.removeEventListener("touchstart", hold);
       root.removeEventListener("touchmove", drop);
-      root.removeEventListener("touchend", drop);
-      root.removeEventListener("touchcancel", drop);
+      root.removeEventListener("touchend", lift);
+      root.removeEventListener("touchcancel", lift);
       root.removeEventListener("contextmenu", noMenu, true);
       root.removeEventListener("scroll", slid, true);
       root.removeEventListener("change", counted);

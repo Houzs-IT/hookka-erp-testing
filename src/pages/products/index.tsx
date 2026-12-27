@@ -1059,7 +1059,7 @@ function MaintenanceView() {
         (v?.variantBomDefaults as Record<string, { defaultBom?: string; unitM3?: number }> | undefined) ?? {},
       );
     });
-    void cachedFetchJson<{ data?: { productCode: string; category: string }[] }>("/api/bom/templates")
+    void cachedFetchJson<{ data?: { productCode: string; category: string }[] }>("/api/bom/templates?view=names")
       .then((d) => setBomTemplateList(d?.data ?? []))
       .catch(() => {});
     void cachedFetchJson<{ data?: { itemCode: string; description: string }[] }>("/api/raw-materials?status=ACTIVE")

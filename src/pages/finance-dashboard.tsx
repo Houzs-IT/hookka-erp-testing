@@ -27,7 +27,6 @@ import {
   ComposedChart,
   LabelList,
   Line,
-  ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
@@ -50,9 +49,12 @@ import {
   salaryDeptSplit,
 } from "@/lib/finance-dashboard-calc";
 import { BarChart3, ChevronDown, ChevronRight, Loader2 } from "lucide-react";
+import { askAndKeep, keepAnswer, peekCache } from "@/lib/cached-fetch";
 import { NO_STALE_RUN, planStaleRetry } from "@/lib/stale-refresh";
 import { SLOW_AFTER_MS, reportStamp } from "@/lib/report-loader";
 import { CH, CS_COLOURS, FORECAST_DASH, dashBucketStartYm, dashPeriodBefore, dashPeriodLabel, dashPeriods, dashRowLabel, periodStartYm, ratioTick, yAxisWidthFor, type DashSpan } from "@/lib/finance-chart-look";
+import { ChartFrame } from "@/components/finance/chart-frame";
+import { pictureOf } from "@/components/finance/chart-picture";
 import { activeDotOf, anim, dotOf, gridProps, liftBar, useChartHover, xAxisProps, yAxisProps } from "@/components/finance/chart-look";
 // Cash Flow and Balance Sheet forecasts on their cards (owner 2026-11-23).
 import {
@@ -74,6 +76,15 @@ const estimatedOf = (s: Slice | null | undefined): number => (s as (Slice & { es
 // Income-card tabs (owner 2026-07-29: not just sales — break the cost side
 // down). materials + labour + overhead + stock movement = COGS;
 // staff cost + other opex = operating expenses.
+// The answers this page asks for, as they are kept on the device.
+type DashAnswer = { success?: boolean; data?: { rows: Row[] }; stale?: unknown; builtAt?: string; error?: string };
+type CashAnswer = { success?: boolean; stale?: unknown; builtAt?: string; data?: { columns: { key: string }[]; rows: CfStatementRow[] } };
+type BsAnswer = { success?: boolean; stale?: unknown; builtAt?: string; data?: BsForecastPayload };
+type MonthEndAnswer = { success?: boolean; data?: { balanceSheet?: BsMonthEntry[] } };
+// The Forecast Balance Sheet is worked out from two answers. The figures are kept, not the
+// month's whole books: those would push other pages' copies off the device.
+type KeptBs = { figures: Record<string, DashBsFigures>; builtAt: string | null };
+const keptBsKey = (startYm = "") => `/api/accounting/bs-forecast${startYm ? `?start=${startYm}` : ""}#finance-dashboard`;
 const PL_TABS: { key: keyof Slice; label: string }[] = [
   { key: "sales", label: "Revenue" },
   { key: "cogs", label: "COGS" },
@@ -355,7 +366,7 @@ function SalaryDeptCard({
         <ShowChips names={depts} hidden={hidden} onToggle={(d) => setHidden((prev) => toggled(prev, d))}
           onShowAll={() => setHidden(new Set())} onClear={() => setHidden(new Set(depts))} />
         <div className="h-64">
-          <ResponsiveContainer width="100%" height="100%">
+          <ChartFrame height={256} picture={pictureOf(rowsData, depts, hidden, hover, amtWidth, title, showDenominators)}>
             <ComposedChart data={rowsData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }} {...chartProps}>
               <CartesianGrid {...gridProps} />
               <XAxis dataKey="label" {...xAxisProps} />
@@ -393,7 +404,7 @@ function SalaryDeptCard({
                   strokeWidth={2} strokeLinecap="round" dot={dotOf(CH.green)} activeDot={activeDotOf(CH.green)} connectNulls={false} {...anim} />
               )}
             </ComposedChart>
-          </ResponsiveContainer>
+          </ChartFrame>
         </div>
         <div className="overflow-x-auto">
           <table data-fin-list data-fin-stick className="w-full">
@@ -597,7 +608,7 @@ function ChartCard({
           )}
         </div>
         <div className="h-56">
-          <ResponsiveContainer width="100%" height="100%">
+          <ChartFrame height={224} picture={pictureOf(data, bars, line, extraLines, fadeKey, hover, leftWidth, fmtY(1))}>
             <ComposedChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }} {...chartProps}>
               <CartesianGrid {...gridProps} />
               <XAxis dataKey="label" {...xAxisProps} />
@@ -644,7 +655,7 @@ function ChartCard({
                 />
               ))}
             </ComposedChart>
-          </ResponsiveContainer>
+          </ChartFrame>
         </div>
         <div className="overflow-x-auto">{footer}</div>
       </CardContent>
@@ -711,9 +722,13 @@ export default function FinanceDashboardPage() {
     const fail = (message: string) => setFailure({ asked: `${granularity} ${fromYm} ${toYm} ${round}`, message });
     const range = fromYm && toYm && fromYm <= toYm ? `&from=${dashPeriodBefore(fromYm, granularity)}&to=${toYm}` : "";
     const url = `/api/accounting/dashboard?granularity=${granularity}&periods=${granularity === "quarter" ? 8 : 12}${range}`;
+    const kept = peekCache<DashAnswer>(url);
+    if (kept?.success && kept.data) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- the copy this device kept, until the answer comes
+      setRows(kept.data.rows); setBuiltAt(kept.builtAt ?? null); setUpdating(true);
+    }
     const load = () => {
-      fetch(url)
-        .then((r) => r.json() as Promise<{ success?: boolean; data?: { rows: Row[] }; stale?: unknown; builtAt?: string; error?: string }>)
+      askAndKeep<DashAnswer>(url)
         .then((j) => {
           if (cancelled) return;
           if (j?.success && j.data) { setRows(j.data.rows); setBuiltAt(j.builtAt ?? null); fail(""); }
@@ -744,8 +759,7 @@ export default function FinanceDashboardPage() {
   useEffect(() => {
     if (granularity !== "quarter") return;
     let cancelled = false;
-    fetch("/api/accounting/dashboard?granularity=month&periods=12")
-      .then((r) => r.json() as Promise<{ success?: boolean; data?: { rows: Row[] } }>)
+    askAndKeep<DashAnswer>("/api/accounting/dashboard?granularity=month&periods=12")
       .then((j) => { if (!cancelled && j?.success && j.data) setMonthRows(j.data.rows); })
       .catch(() => { /* the quarter keeps its actual-to-date figures */ });
     return () => { cancelled = true; };
@@ -778,18 +792,25 @@ export default function FinanceDashboardPage() {
     // Each answer may be the server's older copy while it rebuilds behind
     // (reportSnapshot): show it, then ask again on the shared schedule until
     // the new one lands (src/lib/stale-refresh.ts), as the dashboard's own load.
+    const showCash = (j: CashAnswer | null) => {
+      if (!j?.success || !j.data) return false;
+      setCashFc(dashCashForecast(j.data));
+      setCashFcAt(j.builtAt ?? null);
+      setCashLines(dashCashForecastLines(j.data));
+      setLineGroups(dashCashLineGroups(j.data));
+      return true;
+    };
+    // What this device kept from the last visit, until the answers come.
+    showCash(peekCache<CashAnswer>("/api/accounting/cashflow-forecast"));
+    const keptBs = peekCache<KeptBs>(keptBsKey());
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the kept copy is shown once, before the answers of this same load
+    if (keptBs) { setBsFc(keptBs.figures); setBsFcAt(keptBs.builtAt); }
     const loadCash = (run = NO_STALE_RUN) => {
       void (async () => {
         try {
-          const r = await fetch("/api/accounting/cashflow-forecast", { cache: "no-store" });
-          const j = (await r.json()) as { success?: boolean; stale?: unknown; builtAt?: string; data?: { columns: { key: string }[]; rows: CfStatementRow[] } };
+          const j = await askAndKeep<CashAnswer>("/api/accounting/cashflow-forecast", { cache: "no-store" });
           if (cancelled) return;
-          if (j?.success && j.data) {
-            setCashFc(dashCashForecast(j.data));
-            setCashFcAt(j.builtAt ?? null);
-            setCashLines(dashCashForecastLines(j.data));
-            setLineGroups(dashCashLineGroups(j.data));
-          } else setCashFc((prev) => prev ?? {});
+          if (!showCash(j)) setCashFc((prev) => prev ?? {});
           const next = planStaleRetry(run, j);
           // eslint-disable-next-line no-restricted-syntax -- one-shot retry scheduled from a fetch callback (no hook possible here); cleared in this effect's cleanup
           if (next.retryInMs !== null) timers.push(setTimeout(() => loadCash(next.run), next.retryInMs));
@@ -802,14 +823,17 @@ export default function FinanceDashboardPage() {
       void (async () => {
         try {
           const r = await fetch("/api/accounting/bs-forecast", { cache: "no-store" });
-          const j = (await r.json()) as { success?: boolean; stale?: unknown; builtAt?: string; data?: BsForecastPayload };
+          const j = (await r.json()) as BsAnswer;
           if (cancelled) return;
           if (!j?.success || !j.data?.months?.length) { setBsFc((prev) => prev ?? {}); return; }
           const o = await fetch(`/api/accounting/pl?period=${j.data.startYm}`);
-          const oj = (await o.json()) as { success?: boolean; data?: { balanceSheet?: BsMonthEntry[] } };
+          const oj = (await o.json()) as MonthEndAnswer;
           if (cancelled) return;
-          if (oj?.success && Array.isArray(oj.data?.balanceSheet)) { setBsFc(dashBsForecast(j.data, oj.data.balanceSheet)); setBsFcAt(j.builtAt ?? null); }
-          else setBsFc((prev) => prev ?? {});
+          if (oj?.success && Array.isArray(oj.data?.balanceSheet)) {
+            const now: KeptBs = { figures: dashBsForecast(j.data, oj.data.balanceSheet), builtAt: j.builtAt ?? null };
+            setBsFc(now.figures); setBsFcAt(now.builtAt);
+            keepAnswer(keptBsKey(), now);
+          } else setBsFc((prev) => prev ?? {});
           const next = planStaleRetry(run, j);
           // eslint-disable-next-line no-restricted-syntax -- one-shot retry scheduled from a fetch callback (no hook possible here); cleared in this effect's cleanup
           if (next.retryInMs !== null) timers.push(setTimeout(() => loadBs(next.run), next.retryInMs));
@@ -857,18 +881,27 @@ export default function FinanceDashboardPage() {
   useEffect(() => {
     let cancelled = false;
     const want = pastBsKeysJoined ? pastBsKeysJoined.split(",") : [];
+    const kept: Record<string, DashBsFigures> = {};
+    for (const ym of want) {
+      const fig = peekCache<KeptBs>(keptBsKey(ym))?.figures[ym];
+      if (fig) kept[ym] = fig;
+    }
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the copies this device kept, all at once, until the answers come
+    if (Object.keys(kept).length > 0) setPastBs((prev) => ({ ...kept, ...prev }));
     void (async () => {
       for (const ym of want) {
         if (cancelled) return;
         try {
           const r = await fetch(`/api/accounting/bs-forecast?start=${ym}`, { cache: "no-store" });
-          const j = (await r.json()) as { success?: boolean; data?: BsForecastPayload };
+          const j = (await r.json()) as BsAnswer;
           if (!j?.success || !j.data?.months?.includes(ym)) continue;
           const o = await fetch(`/api/accounting/pl?period=${j.data.startYm}`);
-          const oj = (await o.json()) as { success?: boolean; data?: { balanceSheet?: BsMonthEntry[] } };
+          const oj = (await o.json()) as MonthEndAnswer;
           if (cancelled || !oj?.success || !Array.isArray(oj.data?.balanceSheet)) continue;
           const fig = dashBsForecast(j.data, oj.data.balanceSheet)[ym];
-          if (fig) setPastBs((prev) => ({ ...prev, [ym]: fig }));
+          if (!fig) continue;
+          setPastBs((prev) => ({ ...prev, [ym]: fig }));
+          keepAnswer(keptBsKey(ym), { figures: { [ym]: fig }, builtAt: j.builtAt ?? null } satisfies KeptBs);
         } catch { /* that month stays without a forecast */ }
       }
     })();
@@ -1512,7 +1545,7 @@ export default function FinanceDashboardPage() {
                 <ShowChips names={csCats} hidden={csHidden} onToggle={(c) => setCsHidden((prev) => toggled(prev, c))}
                   onShowAll={() => setCsHidden(new Set())} onClear={() => setCsHidden(new Set(csCats))} />
                 <div className="h-64">
-                  <ResponsiveContainer width="100%" height="100%">
+                  <ChartFrame height={256} picture={pictureOf(csData, csCats, csHidden, csHover.hover, csAxisWidth)}>
                     <ComposedChart data={csData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }} {...csHover.chartProps}>
                       <CartesianGrid {...gridProps} />
                       <XAxis dataKey="label" {...xAxisProps} />
@@ -1543,7 +1576,7 @@ export default function FinanceDashboardPage() {
                       <Line type="monotone" dataKey="__fctotal__" name="Forecast" stroke={CH.fc}
                         strokeWidth={2} strokeDasharray={FORECAST_DASH} strokeLinecap="round" dot={dotOf(CH.fc)} activeDot={activeDotOf(CH.fc)} connectNulls={false} {...anim} />
                     </ComposedChart>
-                  </ResponsiveContainer>
+                  </ChartFrame>
                 </div>
                 <div className="overflow-x-auto">
                   <table data-fin-list data-fin-stick className="w-full">

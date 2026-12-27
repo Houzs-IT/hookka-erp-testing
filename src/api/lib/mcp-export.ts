@@ -15,10 +15,10 @@
 // Everything here except buildXlsx's XLSX call is pure and unit-tested
 // (tests/mcp-round3.test.mjs).
 // ---------------------------------------------------------------------------
-import * as XLSX from "xlsx";
 
 type Obj = Record<string, unknown>;
 
+export const XLSX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 export const EXPORT_MAX_ROWS = 5000;
 export const EXPORT_PAGE_SIZE = 500; // every paginated list caps limit at 500
 export const EXPORT_MAX_COLUMNS = 60;
@@ -200,7 +200,8 @@ export function sheetData(rows: Obj[], cols: Column[]): { aoa: (string | number 
 }
 
 /** The .xlsx bytes: header row frozen with a filter, widths set, RM columns as #,##0.00. */
-export function buildXlsx(sheetName: string, rows: Obj[], cols: Column[]): Uint8Array {
+export async function buildXlsx(sheetName: string, rows: Obj[], cols: Column[]): Promise<Uint8Array> {
+  const XLSX = await import("xlsx"); // on first use, not at every server start
   const { aoa, widths } = sheetData(rows, cols);
   const ws = XLSX.utils.aoa_to_sheet(aoa);
   ws["!cols"] = widths.map((wch) => ({ wch }));

@@ -278,18 +278,23 @@ app.use("/api/*", timingMiddleware);
 // catch regressions.
 app.use("/api/*", async (c, next) => {
   await next();
+  // Product photos only (routes/files.ts): a file id never gets another picture.
+  const kept = c.res.status === 200 && c.res.headers.get("Cache-Control") === KEPT_PICTURE;
   // An ETag reply (the production-orders list, and the polled lists tagged by
   // lib/poll-etag.ts) may be kept by this browser
   // only, and must be revalidated every time: the server answers 304 when it
   // is unchanged. Everything else stays no-store.
   c.res.headers.set(
     "Cache-Control",
-    c.res.headers.has("ETag")
-      ? "private, no-cache"
-      : "no-store, no-cache, must-revalidate, max-age=0",
+    kept ? KEPT_PICTURE
+      : c.res.headers.has("ETag")
+        ? "private, no-cache"
+        : "no-store, no-cache, must-revalidate, max-age=0",
   );
-  c.res.headers.set("Pragma", "no-cache");
-  c.res.headers.set("Expires", "0");
+  if (!kept) {
+    c.res.headers.set("Pragma", "no-cache");
+    c.res.headers.set("Expires", "0");
+  }
 
   // Don't sniff MIME — protects /api/files/:id/stream and any future
   // attachment-serving endpoint from polyglot files.
@@ -673,15 +678,15 @@ app.post("/api/internal/complete-partial-scans", async (c) => {
   const { DEFAULT_ORG_ID } = await import("./lib/tenant");
   const { completePartialScans } = await import("./lib/complete-partial-scans");
   const t0 = Date.now();
-  const out = await completePartialScans(c.var.DB, DEFAULT_ORG_ID, apply);
-  if (out.completed.length > 0) {
+  const out = await completePartialScans(c.var.DB, DEFAULT_ORG_ID, apply, () => Date.now() - t0 < 60_000);
+  if (out.completed.length > 0 || out.finishedOrders.length > 0) {
     const { invalidateProductionListCaches } = await import("./lib/po-list-cache");
     await invalidateProductionListCaches(c, DEFAULT_ORG_ID).catch((err) =>
       console.warn("[complete-partial-scans] the sheets were not refreshed", err),
     );
   }
   console.log(
-    `[complete-partial-scans] dryRun=${out.dryRun} count=${out.count} completed=${out.completed.length} finished=${out.finishedOrders.length} posted=${out.goodsPosted} skipped=${out.skipped.length} in ${Date.now() - t0}ms`,
+    `[complete-partial-scans] dryRun=${out.dryRun} count=${out.count} completed=${out.completed.length} finished=${out.finishedOrders.length} posted=${out.goodsPosted} skipped=${out.skipped.length} left=${out.remaining} in ${Date.now() - t0}ms`,
   );
   return c.json({ ok: true, ...out });
 });
@@ -855,6 +860,18 @@ app.post("/api/internal/warm-lists", async (c) => {
       fail("deptCompleted", e);
     }
   }]);
+  // Hours and docks of punches whose work was cut off or failed. This is pay, so it
+  // does not take turns with the others: always first, one short question when there
+  // is nothing.
+  try {
+    const { finishPunchesLeft } = await import("./lib/after-punch");
+    const r = await finishPunchesLeft(c.var.DB, hasTime);
+    out.punches = { ok: r.failed === 0, ...r };
+    if (r.failed > 0) warm.failed.push(`punches x${r.failed}`);
+    else note("punches", r.done > 0);
+  } catch (e) {
+    fail("punches", e);
+  }
   // No step starts past the budget; a different one goes first in each 5-minute
   // slot, so none is left out every time.
   const first = slot % steps.length;
@@ -968,13 +985,14 @@ app.post("/api/internal/health-hub-report", async (c) => {
   if (isPreviewHostname(c.req.url)) return c.json({ ok: true, sent: false, reason: "test site" });
   try {
     const { sendHealthToHub } = await import("./lib/health-hub");
-    const { measureHealthBanner, measureEndpoints, measureErrorPlaces, measureSlowTimes } = await import("./routes/admin-health");
+    const { measureHealthBanner, measureEndpoints, measureErrorPlaces, measureScanTimes, measureSlowTimes } = await import("./routes/admin-health");
     const result = await sendHealthToHub(c.env, {
       db: c.var.DB,
       measureBanner: () => measureHealthBanner(c.env),
       measureEndpoints: () => measureEndpoints(c.env),
       measureSlowTimes: () => measureSlowTimes(c.env, c.var.DB),
       measureErrorPlaces: () => measureErrorPlaces(c.env),
+      measureScanTimes: () => measureScanTimes(c.env),
     });
     return c.json({ ok: true, ...result });
   } catch (e) {
@@ -1258,9 +1276,9 @@ app.post("/api/internal/backup-prune", async (c) => {
 // session — the same pattern as /api/qc-pending/trigger above. Closes every
 // prior-day forgotten punch (clocked in, never out) at shift end as a NORMAL
 // shift, flagged in Attendance — even for workers who are absent the next day
-// (the per-clock-in self-heal in routes/worker.ts can't reach those). Idempotent
+// (the per-clock-in self-heal can't reach those). Idempotent
 // via the `clockOut IS NULL` guard. Workflow: .github/workflows/auto-clockout.yml
-// (~00:30 MYT). Runtime logic is autoCloseStalePunches in routes/worker.ts.
+// (~00:30 MYT). Runtime logic is autoCloseStalePunches in lib/after-punch.ts.
 app.post("/api/internal/auto-clockout", async (c) => {
   const expected = c.env.CRON_SECRET;
   if (!expected || expected.length < 16) {
@@ -1272,7 +1290,7 @@ app.post("/api/internal/auto-clockout", async (c) => {
     return c.json({ ok: false, error: "forbidden" }, 403);
   }
   try {
-    const { autoCloseStalePunches } = await import("./routes/worker");
+    const { autoCloseStalePunches } = await import("./lib/after-punch");
     const result = await autoCloseStalePunches(c.var.DB);
     return c.json({ ok: true, ...result });
   } catch (err) {
@@ -1516,9 +1534,9 @@ import packingLists from "./routes/packing-lists";
 // credential; auth bypass via PUBLIC_PREFIXES in lib/auth-middleware.ts).
 // Transitions reuse applyDeliveryOrderUpdate, the exact office PUT path.
 import publicDoQr from "./routes/public-do-qr";
-// Public rack STOCK-IN scan flow (no login — the token is the plain rack id;
-// auth bypass via PUBLIC_PREFIXES "/api/public/rack-qr/" in lib/auth-middleware.ts).
-// Writes via the SAME buildRackStockInStatements helper the worker route uses.
+// Rack STOCK-IN from a rack's QR page. Reads are public (PUBLIC_PREFIXES
+// "/api/public/rack-qr/" in lib/auth-middleware.ts); stock-in needs a sign-in.
+// Writes via the same stockInToRack (lib/rack-stock-in.ts) as the worker route.
 import publicRackQr from "./routes/public-rack-qr";
 // Public packing-sticker → RACK assignment (no login — the unguessable 64-hex
 // job_card qr_token IS the credential; auth bypass via PUBLIC_PREFIXES
@@ -1603,7 +1621,7 @@ import mdm from "./routes/mdm";
 // Phase B.4 — file_assets storage (Supabase Storage-backed; was R2 before
 // the storage-supabase-migration). Returns 503 until SUPABASE_PROJECT_REF
 // + SUPABASE_SERVICE_KEY are configured; see docs/DR-RUNBOOK.md.
-import files from "./routes/files";
+import files, { KEPT_PICTURE } from "./routes/files";
 // Web Push — Worker Portal notifications. Mounted at /api/push BEFORE the auth
 // gate (each handler self-auths via worker token / push-cron secret).
 import push from "./routes/push";
@@ -1704,10 +1722,22 @@ import { announcementsAdmin, announcementsWorker } from "./routes/announcements"
 import orderPieces from "./routes/order-pieces";
 import { workOrdersAdmin, workOrdersWorker } from "./routes/work-orders";
 import { registerEntityAudit } from "./lib/entity-audit-routes";
+import { sheetsLookAfterSave } from "./lib/po-list-cache";
 
 // Audit trail (owner 2026-12-13): who / when / what changed around the watched
 // writes. Must sit after auth + tenant and before the routes it watches.
 registerEntityAudit(app);
+
+// Their saves change cards or orders on the production sheets without saying so.
+for (const group of [
+  "warehouse", "public/rack-qr", "public/rack-write", "outsource-issues", "worker/outsource-issues", "order-pieces",
+  "planning", "agents", "service-orders", "production-leadtimes", "production/leadtimes",
+  "production/sync-jobcards-from-bom", "bom", "qc-pending",
+]) {
+  app.use(`/api/${group}/*`, sheetsLookAfterSave);
+}
+app.on("DELETE", "/api/workers/:id", sheetsLookAfterSave); // takes the name off the cards
+app.on("POST", ["/api/worker/packing-rack", "/api/worker/rack-bulk-stock-in"], sheetsLookAfterSave); // racks set on the phone
 
 app.route("/api/customers", customers);
 app.route("/api/mail-center", mailCenter);

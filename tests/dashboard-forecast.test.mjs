@@ -66,7 +66,7 @@ test("the periods ahead: those not yet happened that a forecast covers, in order
 
 test("the dashboard: two dashed forecast lines and their rows on Cash Flow, the forecast sheet ahead on Balance Sheet", () => {
   const page = read("src/pages/finance-dashboard.tsx");
-  assert.match(page, /fetch\("\/api\/accounting\/cashflow-forecast", \{ cache: "no-store" \}\)/);
+  assert.match(page, /askAndKeep<CashAnswer>\("\/api\/accounting\/cashflow-forecast", \{ cache: "no-store" \}\)/);
   assert.match(page, /fetch\("\/api\/accounting\/bs-forecast", \{ cache: "no-store" \}\)/);
   assert.match(page, /fetch\(`\/api\/accounting\/pl\?period=\$\{j\.data\.startYm\}`\)/);
   // Since 2026-11-23 「Both follow the tab」: the chart's lines are the tab picked, actual and both forecasts.

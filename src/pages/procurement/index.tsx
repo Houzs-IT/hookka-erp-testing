@@ -891,7 +891,7 @@ export default function ProcurementPage() {
   const { data: poStatsResp } = useCachedJson<{ success?: boolean; data?: PurchaseOrder[]; total?: number }>(
     "/api/purchase-orders/stats",
   );
-  const { data: invResp, loading: invLoading, refresh: refreshInventory } = useCachedJson<{ success?: boolean; data?: { rawMaterials?: RawMaterial[] } }>("/api/inventory");
+  const { data: invResp, loading: invLoading, refresh: refreshInventory } = useCachedJson<{ success?: boolean; data?: { rawMaterials?: RawMaterial[] } }>("/api/inventory?buckets=rawMaterials");
   const { data: bindingsResp, loading: bindingsLoading, refresh: refreshBindings } = useCachedJson<{ success?: boolean; data?: SupplierMaterialBinding[] } | SupplierMaterialBinding[]>("/api/supplier-materials");
   // 2.6 — forward-looking shortage forecast based on open SOs + BOM walk.
   // Lazy-fetched on first render; the card stays hidden if no shortages.

@@ -256,3 +256,36 @@ test("Approvals page: the plain view, no 'Exactly what runs' for it; Approve for
   assert.match(ui, /useState<"mine" \| "all">\("mine"\)/);
   assert.match(ui, /\["mine", "Mine", waitingCount\]/);
 });
+
+// 26 Dec 2026: seven completions were approved in one go, newest first. Upholstery was tried before the Foam Bonding
+// it waits for, was refused, and the approval was used up: "Approved, but not saved", nine times.
+test("approved before its earlier step: nothing is saved, it still waits, and the same Approve goes through later", async () => {
+  const h = await harness();
+  const p = await wa.proposeChange(h.deps, "propose_job_card_complete", ARGS);
+  assert.equal(await actions.markAwaitingApproval(h.deps.db, p.confirmationId, "t1", "zztest-office", h.deps.now()), true);
+  const row = () => h.deps.db.rows.get(p.confirmationId);
+  const save = h.deps.write;
+  h.deps.write = async () => ({ status: 409, body: { success: false, code: "UPSTREAM_INCOMPLETE", error: "ZZTEST Arm (Framing) must be completed first." } });
+  const early = await wa.approveInApp(h.deps, p.confirmationId);
+  assert.equal(early.ok, false);
+  assert.equal(early.waits, true);
+  assert.equal(early.text, "Not saved yet — ZZTEST Arm (Framing) must be completed first. Approve that step first. This one still waits here.");
+  assert.equal(row().used_at, null, "not used up");
+  assert.equal(row().result_status ?? null, null);
+  assert.equal(h.audits.length, 0);
+  h.deps.write = save;
+  const later = await wa.approveInApp(h.deps, p.confirmationId);
+  assert.equal(later.ok, true, later.text);
+  assert.equal(h.w.orders["zz-po-1"].jobCards[4].status, "COMPLETED");
+  assert.equal((await wa.approveInApp(h.deps, p.confirmationId)).status, 404, "still single use");
+});
+
+test("any other refusal ends the approval as before", async () => {
+  const h = await harness();
+  const p = await wa.proposeChange(h.deps, "propose_job_card_complete", ARGS);
+  await actions.markAwaitingApproval(h.deps.db, p.confirmationId, "t1", "zztest-office", h.deps.now());
+  h.deps.write = async () => ({ status: 409, body: { success: false, error: "ZZTEST somebody saved it first" } });
+  const o = await wa.approveInApp(h.deps, p.confirmationId);
+  assert.equal(o.waits, undefined);
+  assert.equal(h.deps.db.rows.get(p.confirmationId).result_status, 409);
+});

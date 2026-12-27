@@ -1,0 +1,98 @@
+name: Store review copy
+
+# Builds or rebuilds the store-review copy of the database and its Cloudflare
+# pieces with the stored secrets (docs/STORE-REVIEW-COPY.md). Manual only, plan
+# by default. Safe to run again: the login's password, the Cloudflare pieces and
+# the reviewer's sign-ins stay the same.
+#
+# THIS REPOSITORY IS PUBLIC, so this log is too. The script prints no address,
+# host, password, PIN or link, and nothing is kept as an artifact.
+#
+# Secrets: PROD_DATABASE_URL, CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID,
+# REVIEW_OFFICE_PASSWORD, REVIEW_WORKER_PIN
+# (scripts/review-signin-secrets.mjs stores the last two).
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'plan (changes nothing) or apply (builds)'
+        required: true
+        default: plan
+        type: choice
+        options: [plan, apply]
+      confirm:
+        description: 'For apply only. Type: BUILD-REVIEW-COPY'
+        required: false
+        default: ''
+        type: string
+      kv_id:
+        description: 'Only if the KV namespace was made from the Mac: its id'
+        required: false
+        default: ''
+        type: string
+      bucket_made:
+        description: 'Only if the R2 bucket was made from the Mac'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: review-copy
+  cancel-in-progress: false
+
+jobs:
+  review-copy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Only from main, and no apply without the confirm words
+        env:
+          MODE: ${{ inputs.mode }}
+          CONFIRM: ${{ inputs.confirm }}
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "::error::run this from main."
+            exit 1
+          fi
+          if [ "$MODE" = "apply" ] && [ "$CONFIRM" != "BUILD-REVIEW-COPY" ]; then
+            echo "::error::apply needs the confirm words (BUILD-REVIEW-COPY)."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-node-modules
+
+      # The database's certificate is checked against Supabase's own root, which
+      # Node does not carry. It is public; this is the file the dashboard's "SSL
+      # Configuration" downloads, fetched over HTTPS.
+      - name: Supabase root certificate
+        run: |
+          mkdir -m 700 "$RUNNER_TEMP/review"
+          curl --fail --silent --show-error --proto '=https' --tlsv1.2 --retry 3 \
+            -o "$RUNNER_TEMP/review/database-ca.crt" \
+            https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt
+          openssl x509 -in "$RUNNER_TEMP/review/database-ca.crt" -noout -subject -enddate -fingerprint -sha256
+
+      - name: Build the review copy (plan unless apply)
+        env:
+          MODE: ${{ inputs.mode }}
+          CONFIRM: ${{ inputs.confirm }}
+          REVIEW_KV_ID: ${{ inputs.kv_id }}
+          REVIEW_BUCKET_MADE: ${{ inputs.bucket_made }}
+          REVIEW_ADMIN_DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          REVIEW_OFFICE_PASSWORD: ${{ secrets.REVIEW_OFFICE_PASSWORD }}
+          REVIEW_WORKER_PIN: ${{ secrets.REVIEW_WORKER_PIN }}
+        run: |
+          export REVIEW_SETUP_DIR="$RUNNER_TEMP/review"
+          if [ "$MODE" = "apply" ]; then
+            node --import tsx/esm scripts/setup-review-copy.mjs --ci --apply --confirm "$CONFIRM"
+          else
+            node --import tsx/esm scripts/setup-review-copy.mjs --ci
+          fi

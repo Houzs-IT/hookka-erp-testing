@@ -2,6 +2,7 @@
 // the foreign keys and required columns of the real tables: purchase order, goods
 // received, sales order and its lists, stock entries, notices, a punch, a
 // delivery and its invoice. Made-up names and prices.
+import { termDueDate } from "../../src/lib/overdue-lock.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Hono } from "hono";
@@ -77,6 +78,7 @@ test("the order is delivered and billed", async () => {
   const made = ok(await call("POST", "/api/delivery-orders", { productionOrderIds: pos.map((p) => p.id), deliveryDate: today, driverName: "Driver" }));
   assert.equal(made.doNo, `DO-${ym}-001`);
   ok(await call("PUT", `/api/delivery-orders/${made.id}`, { status: "LOADED" }));
+  db.raw.exec("UPDATE customers SET credit_terms = 'NET60' WHERE id = 'c1'");
   ok(await call("PUT", `/api/delivery-orders/${made.id}`, { status: "DELIVERED" }));
   for (const p of ["/api/delivery-orders?page=1&limit=20&search=DO", "/api/delivery-orders/stats", `/api/delivery-orders/${made.id}`]) ok(await call("GET", p));
   // What the driver's "returned" tick and the office's New return both read first.
@@ -85,6 +87,8 @@ test("the order is delivered and billed", async () => {
   if (!one("SELECT id FROM invoices")) ok(await call("POST", "/api/invoices", { deliveryOrderId: made.id }));
   else assert.ok([400, 409].includes((await call("POST", "/api/invoices", { deliveryOrderId: made.id })).status));
   assert.equal(one("SELECT invoice_no AS n FROM invoices").n, `INV-${ym}-001`);
+  const bill = one("SELECT invoice_date AS d, due_date AS due FROM invoices");
+  assert.equal(bill.due, termDueDate(bill.d, "NET60"), "due by the customer's credit term");
   for (const p of ["/api/invoices?page=1&limit=20&search=INV", "/api/invoices/stats", `/api/invoices/${one("SELECT id FROM invoices").id}`]) ok(await call("GET", p));
 });
 

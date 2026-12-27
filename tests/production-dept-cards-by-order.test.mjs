@@ -28,7 +28,7 @@ function openDb() {
       wipType TEXT, branchKey TEXT, sequence INTEGER, status TEXT, dueDate TEXT, completedDate TEXT, pic1Id TEXT, pic1Name TEXT, wipQty INTEGER);
     CREATE TABLE piece_pics (id TEXT PRIMARY KEY, orgId TEXT, jobCardId TEXT, pic1Id TEXT);
     CREATE TABLE sales_orders (id TEXT PRIMARY KEY, customerId TEXT);
-    CREATE TABLE bom_templates (productCode TEXT, baseModel TEXT, versionStatus TEXT, wipComponents TEXT);`);
+    CREATE TABLE bom_templates (id TEXT, productCode TEXT, baseModel TEXT, versionStatus TEXT, wipComponents TEXT);`);
   const log = [];
   const stmt = (sql, args = []) => ({
     bind: (...a) => stmt(sql, a),

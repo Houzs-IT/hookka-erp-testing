@@ -30,7 +30,7 @@ import { applySwitchList, presetSwitches, readPlan, validateSwitchList, type Pre
 import { approveInApp, bulkDecide, continueBulk } from "../lib/mcp-write-actions";
 import { viewForDelegate, decideAsDelegate, decisionsForOwner, delegatedWaiting, delegatedWaitingCount, activeDelegationOf, delegationsToMe, startDelegation, stopDelegation, type AuditFn } from "../lib/mcp-delegation";
 import type { ApprovalRow } from "../lib/mcp-actions";
-import { everyoneApprovals, moduleOfSummary, stopOthers } from "../lib/mcp-approval-oversight";
+import { cardsDoneSince, everyoneApprovals, moduleOfSummary, stopOthers } from "../lib/mcp-approval-oversight";
 import { armApprovedWrite, MCP_APPROVED_HEADER } from "../lib/mcp-inner";
 import { plainText, valueWords } from "../lib/mcp-words";
 import { changeLines, changePairs, modulesYouCanChange, type ChangePayload } from "../lib/mcp-change";
@@ -267,6 +267,8 @@ app.get("/me/approvals", async (c) => {
     const progress = bulkProgress(n, list);
     return { ...d, state, bulkRows: n, rowResults: list, bulkProgress: progress, reproposable: d.state === "running" && state === "interrupted" && progress.notRun.length > 0 };
   });
+  const since = await cardsDoneSince(c.var.DB, rows.filter((r) => data.some((d) => d.id === r.id && d.state === "failed")).map((r) => ({ id: r.id, payload: (r.payload ?? {}) as Partial<ChangePayload> })));
+  for (const d of out) if (since.has(String(d.id))) Object.assign(d, { doneSince: true, retryable: false });
   await nameCustomers(c, out);
   await nameProducts(c, out);
   return c.json({ success: true, data: { approvals: out } });

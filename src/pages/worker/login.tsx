@@ -33,8 +33,10 @@ import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { IdCard, Delete, Sun, Moon } from "lucide-react";
 import { useT, workerError } from "@/lib/worker-i18n";
+import { safeNextPath } from "@/lib/safe-next";
 import { canonEmp } from "@/lib/emp-no";
 import { isTypingTarget } from "@/lib/typing-target";
+import { PRIVACY_POLICY_URL } from "@/lib/privacy-policy";
 import {
   WORKER_TOKEN_KEY,
   WORKER_ME_KEY,
@@ -342,6 +344,7 @@ export default function WorkerLoginPage() {
     if (message === "Phone last-4 does not match") return t("login.phoneMismatch");
     if (message?.startsWith("Too many login attempts")) return t("login.tooMany");
     if (message?.startsWith("Too many wrong tries")) return t("login.phoneLocked");
+    if (message?.startsWith("Too many PIN set-ups")) return t("login.networkBusy");
     return workerError(t, message);
   }
 
@@ -500,7 +503,9 @@ export default function WorkerLoginPage() {
     } catch {
       /* ignore */
     }
-    navigate("/worker", { replace: true });
+    // Came from a rack or packing sticker QR page: go back to it.
+    const next = safeNextPath(new URLSearchParams(window.location.search).get("next"));
+    navigate(next && /^\/[rp]\//.test(next) ? next : "/worker", { replace: true });
   }
 
   // ----- Keypad → PIN -----
@@ -952,7 +957,7 @@ export default function WorkerLoginPage() {
                 {t("login.forgotPin")}
               </div>
               <a
-                href="https://houzs-it.github.io/houzs-mobile/privacy/hookka-worker.html"
+                href={PRIVACY_POLICY_URL.worker}
                 target="_blank"
                 rel="noopener noreferrer"
                 style={{
@@ -964,7 +969,7 @@ export default function WorkerLoginPage() {
                   textDecoration: "underline",
                 }}
               >
-                Privacy policy
+                {t("common.privacy")}
               </a>
             </div>
           )}

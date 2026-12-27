@@ -14,14 +14,14 @@
 
 export type Geofence = { lat: number; lng: number; radiusM: number };
 
-// Hookka Manufacturing Sdn Bhd, Shah Alam. Radius 150 m (owner 2026-11-23,
-// was 200 m; "we will shrink it further later"). Indoor GPS under a metal roof
-// can wander tens of metres, so tighten in steps and watch the Off-site flags.
+// Hookka Manufacturing Sdn Bhd, Shah Alam. Radius 200 m (owner 2026-12-27;
+// it was 150 m from 2026-11-23). Indoor GPS under a metal roof can wander tens
+// of metres. The two Attendance views carry the same number; a test pins all three.
 // Override via kv_config 'factory_geofence' to fine-tune.
 export const DEFAULT_FACTORY_GEOFENCE: Geofence = {
   lat: 3.187681,
   lng: 101.570928,
-  radiusM: 150,
+  radiusM: 200,
 };
 
 interface DbLike {

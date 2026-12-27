@@ -11844,12 +11844,12 @@ const TABS: { key: TabKey; label: string; icon: React.ReactNode }[] = [
 
 // ============================================================
 // Attendance tab — worker PHONE punches (clock in/out) for a day, with a soft
-// geofence badge (At factory ✓ / Off-site ⚠ / No GPS —) against the 150 m
+// geofence badge (At factory ✓ / Off-site ⚠ / No GPS —) against the 200 m
 // factory fence, so the owner can spot home- / proxy-punching. Photos land here
 // next. Location is judged client-side from the punch's stored GPS — soft only,
 // never blocks a punch (matches the worker-side behaviour).
 // ============================================================
-const ATT_FENCE = { lat: 3.187681, lng: 101.570928, radiusM: 150 };
+const ATT_FENCE = { lat: 3.187681, lng: 101.570928, radiusM: 200 };
 function attMetersFromFactory(lat: number, lng: number): number {
   const R = 6_371_000;
   const toRad = (d: number) => (d * Math.PI) / 180;

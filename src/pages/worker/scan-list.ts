@@ -1,10 +1,12 @@
-// The "Scan many" list and the stickers the line could not look up. Kept on the
-// phone per worker, so closing the app or losing the line loses nothing.
+// The "Scan many" list and the stickers that are not in it yet: just read, or read
+// without a line. Kept on the phone per worker from the moment they are read, so
+// closing the app or losing the line loses nothing.
 import type { BatchItem } from "./scan-batch";
 import { sendBatch, type Post } from "./scan-send";
 
-/** A decoded sticker not yet in the list. `note` = the server answered, but a person is needed. */
-export type Waiting = { raw: string; note?: string };
+/** A sticker not in the list yet. `note` = the server answered, but a person is
+ *  needed. `dept` = only a department QR was missing. */
+export type Waiting = { raw: string; note?: string; dept?: true };
 type Saved = { lines: BatchItem[]; waiting: Waiting[] };
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
@@ -82,9 +84,13 @@ export function createScanList(store: Store, workerId: string, changed: () => vo
     remove: (key: string) => set({ lines: lines.filter((x) => x.key !== key) }),
     dropSaved: () => set({ lines: lines.filter((x) => !x.answer?.ok) }),
     clear: () => set({ lines: [] }),
-    keep(raw: string, note?: string) {
-      const one = { raw, note };
+    keep(raw: string, note?: string, dept?: boolean) {
+      const one: Waiting = { raw, note, ...(dept ? { dept } : {}) };
       set({ waiting: waiting.some((w) => w.raw === raw) ? waiting.map((w) => (w.raw === raw ? one : w)) : [...waiting, one] });
+    },
+    /** A department QR was scanned: the stickers that waited for one are looked up again. */
+    askAgain() {
+      if (waiting.some((w) => w.dept)) set({ waiting: waiting.map((w) => (w.dept ? { raw: w.raw } : w)) });
     },
     forget(raw: string) {
       if (waiting.some((w) => w.raw === raw)) set({ waiting: waiting.filter((w) => w.raw !== raw) });

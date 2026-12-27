@@ -9,7 +9,7 @@ import { onShift, openPackDb, packApp, packVer, today } from "./_worker-pack-db.
 import { Hono } from "hono";
 import { writeCardMinutesChanges } from "../src/api/lib/bom-edit-card-sync.ts";
 import { writeZeroMinuteFills } from "../src/api/lib/fill-zero-minutes.ts";
-import { autoCloseStalePunches } from "../src/api/routes/worker.ts";
+import { autoCloseStalePunches } from "../src/api/lib/after-punch.ts";
 
 const PEOPLE = ["w1", "w2", "w3"];
 const t = (name, fn) => test(name, { skip: !hasSqlite && "needs node:sqlite" }, async () => {

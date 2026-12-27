@@ -4,7 +4,7 @@ import { useT } from "@/lib/worker-i18n";
 import { deptLabel } from "@/lib/status-labels";
 import { deriveWipName } from "@/lib/wip-name";
 import { fmtHours } from "./hours-model";
-import { fill } from "./scan-notices";
+import { fill } from "@/lib/scan/rack-said";
 import type { TodaySnapshot } from "./use-today";
 
 const tone = (pct: number) => (pct >= 80 ? "text-[#2A6B4A]" : pct >= 60 ? "text-[#9C6F1E]" : "text-[#9A3A2D]");

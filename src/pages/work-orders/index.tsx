@@ -109,7 +109,7 @@ export default function ProductionOrdersPage() {
         <div className="flex flex-wrap items-center gap-2">
           <div data-tabs className="contents">{TABS.map(([k, label]) => <button key={k} type="button" aria-pressed={status === k} onClick={() => { setStatus(k); setPage(1); }} className={`rounded-full border px-2.5 py-0.5 text-xs ${status === k ? "border-[#6B5C32] bg-[#6B5C32] text-white" : "border-[#E2DDD8] bg-white text-[#6B7280]"}`}>{label}{(k === "open" || k === "overdue") && data?.counts && ` (${data.counts[k]})`}</button>)}</div>
           <div data-phone-filters className="contents"><select aria-label="Department" value={dept} onChange={(e) => { setDept(e.target.value); setPage(1); }} className="h-8 rounded-md border border-[#E2DDD8] bg-white px-2 text-xs"><option value="">All departments</option>{DEPTS.map(([c, l]) => <option key={c} value={c}>{l}</option>)}</select></div>
-          <Input aria-label="Search" placeholder="Number, WIP or sales order" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} className="h-8 w-60 max-md:w-auto max-md:min-w-0 max-md:flex-1 text-xs" />
+          <Input aria-label="Search" placeholder="Number, WIP or sales order" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} className="h-8 w-60 max-md:w-auto max-md:min-w-0 max-md:flex-[1_1_12rem] text-xs" />
           <PhoneFilterButton />
         </div>
         {picked.length > 0 && (

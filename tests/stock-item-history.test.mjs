@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { openPackDb } from "./_worker-pack-db.mjs";
 import { hasSqlite } from "./_spare-wip-db.mjs";
-import { loadHistoricalFgs, loadHistoricalWips } from "../src/api/lib/stock-item-history.ts";
+import { loadHistoricalFgs, loadHistoricalWips, loadStockItemChoices } from "../src/api/lib/stock-item-history.ts";
 
 const skip = hasSqlite ? { timeout: 240_000 } : { skip: "node:sqlite requires Node 22+" };
 function dice(seed) {
@@ -69,8 +69,8 @@ test("the items, the order each was last seen on and the order of the list are a
     insert(db, "job_cards", JC, w.cards);
     const want = walk(w);
     items += want.wips.length + want.fgs.length;
-    assert.deepEqual(plain(await loadHistoricalWips(db, "hookka")), plain(want.wips), `WIPs, seed ${seed}`);
-    assert.deepEqual(plain(await loadHistoricalFgs(db, "hookka")), plain(want.fgs), `finished goods, seed ${seed}`);
+    assert.deepEqual(plain((await loadHistoricalWips(db, "hookka")).rows), plain(want.wips), `WIPs, seed ${seed}`);
+    assert.deepEqual(plain((await loadHistoricalFgs(db, "hookka")).rows), plain(want.fgs), `finished goods, seed ${seed}`);
   }
   assert.ok(items > 100, `only ${items} items compared`);
 });
@@ -79,8 +79,44 @@ test("no order, card or scanned piece is loaded whole", skip, async () => {
   const db = openPackDb();
   const asked = [];
   const spy = { prepare: (sql) => (asked.push(sql), db.prepare(sql)) };
-  assert.deepEqual(await loadHistoricalWips(spy, "hookka"), []);
-  assert.deepEqual(await loadHistoricalFgs(spy, "hookka"), []);
+  assert.deepEqual(await loadHistoricalWips(spy, "hookka"), { rows: [], total: 0 });
+  assert.deepEqual(await loadHistoricalFgs(spy, "hookka"), { rows: [], total: 0 });
   assert.equal(asked.length, 2, "one statement each");
   for (const sql of asked) assert.doesNotMatch(sql, /piece_pics|SELECT \* FROM (production_orders|job_cards)/);
+});
+
+test("search and filters answer what the window used to pick out of the whole list", skip, async () => {
+  const w = world(3);
+  const db = openPackDb();
+  insert(db, "production_orders", PO, w.pos);
+  insert(db, "job_cards", JC, w.cards);
+  const all = walk(w);
+  const words = {
+    wips: (r) => `${r.wipLabel} ${r.productName} · ${r.sizeLabel} · ${r.fabricCode || "—"}`,
+    fgs: (r) => `${r.productCode} — ${r.productName} ${r.sizeLabel} · ${r.fabricCode || "—"}`,
+  };
+  const load = { wips: loadHistoricalWips, fgs: loadHistoricalFgs };
+  const picks = [{ q: "BASE" }, { q: "back+" }, { q: "_" }, { q: "%" }, { q: "—" }, { q: "alpha · Queen" }, { category: "BEDFRAME" }, { category: "SOFA", size: "Q" }, { fabric: "F2", q: "a" }, { wipType: "ARM" }];
+  const id = (r) => `${r.sourcePoId}|${r.sourceJcId ?? ""}`;
+  let found = 0;
+  for (const kind of ["wips", "fgs"]) {
+    for (const pick of picks) {
+      if (kind === "fgs" && pick.wipType) continue;
+      const want = all[kind].filter((r) =>
+        (!pick.category || r.itemCategory === pick.category) && (!pick.wipType || r.wipType === pick.wipType) &&
+        (!pick.size || r.sizeCode === pick.size) && (!pick.fabric || r.fabricCode === pick.fabric) &&
+        (!pick.q || words[kind](r).toLowerCase().includes(pick.q.toLowerCase())));
+      const got = await load[kind](db, "hookka", pick);
+      assert.deepEqual(got.rows.map(id), want.map(id), `${kind} ${JSON.stringify(pick)}`);
+      assert.equal(got.total, want.length);
+      found += want.length;
+      const few = await load[kind](db, "hookka", { ...pick, limit: 3 });
+      assert.equal(few.total, want.length, "the total counts every match");
+      assert.equal(few.rows.length, Math.min(3, want.length));
+      assert.deepEqual(few.rows.map((r) => r.lastSeen), want.slice(0, 3).map((r) => r.lastSeen), "the newest ones");
+    }
+  }
+  assert.ok(found > 50);
+  const choices = await loadStockItemChoices(db, "hookka");
+  assert.deepEqual(choices, { categories: ["BEDFRAME", "SOFA"], sizes: ["K", "Q"], fabrics: ["F1", "F2"], wipTypes: ["ARM"] });
 });

@@ -9,6 +9,8 @@
 // PDF = the browser's print to PDF: every <BrPage> is exactly one A4 page
 // (board-report.css: @page A4, a page break after each), app chrome is
 // hidden in print by DashboardLayout, and "Download PDF" calls window.print().
+// On a phone (owner 2026-12-27) the same pages read as one page at phone width: the .brp-phone rules in the css, screen
+// only. Download PDF puts the A4 sheets back first, so the file is the computer's.
 // Page 13 (notes) is no longer rendered (owner review 2026-11-15); notes stay stored in
 // kv_config `board_report_notes:<YYYY-MM>` via PUT /api/reports/board/notes.
 // ---------------------------------------------------------------------------
@@ -19,6 +21,7 @@ import { FileDown, RefreshCw } from "lucide-react";
 import { FinancePageTitle } from "@/components/finance/page-title";
 import { responseErrorMessage } from "@/lib/response-error";
 import { addMonths, lastClosedMonth, longMonth, YM_RE, type BoardReport } from "@/lib/board-report";
+import { onPhonePage } from "@/lib/phone-page";
 import { todayYmdMY } from "@/lib/utils";
 import { CoverPage, IncomePage, LabourPage, MaterialsPage, TrendPage, BalancePage, CashFlowPage } from "./pages-finance";
 import { CashForecastPage, CustomersPage, NewModelsPage, OperationsPage, OutlookPage } from "./pages-business";
@@ -51,6 +54,26 @@ export default function BoardReportPage() {
   const loading = current === null;
   const data = current?.data ?? null;
   const error = current?.error ?? null;
+
+  // Phone width until the PDF is asked for: the A4 sheets are laid out, their charts measured again, then printed.
+  const [phone] = useState(onPhonePage);
+  const [printing, setPrinting] = useState(false);
+  useEffect(() => {
+    if (!printing) return;
+    const back = () => setPrinting(false);
+    window.addEventListener("afterprint", back);
+    // eslint-disable-next-line no-restricted-syntax -- one-shot wait for the charts to draw at A4 size; cleared on unmount
+    const t = setTimeout(() => {
+      window.print();
+      // A browser that never says "afterprint" goes back to the phone page at the next touch.
+      window.addEventListener("pointerdown", back, { once: true });
+    }, 400);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener("afterprint", back);
+      window.removeEventListener("pointerdown", back);
+    };
+  }, [printing]);
 
   // The twelve months up to the running one, newest first.
   const months = useMemo(() => Array.from({ length: 13 }, (_, i) => addMonths(today.slice(0, 7), -i)), [today]);
@@ -99,7 +122,7 @@ export default function BoardReportPage() {
   }, [reqKey, poll]);
 
   return (
-    <div className="brp-root" data-theme="light">
+    <div className="brp-root" data-theme="light" data-swipe-tables>
       <div className="print:hidden">
         <FinancePageTitle
           title="Board Report"
@@ -126,7 +149,7 @@ export default function BoardReportPage() {
               >
                 <RefreshCw size={14} /> Refresh
               </button>
-              <button type="button" className="brp-btn" onClick={() => window.print()} disabled={!data || loading}>
+              <button type="button" className="brp-btn" onClick={() => (phone ? setPrinting(true) : window.print())} disabled={!data || loading}>
                 <FileDown size={14} /> Download PDF
               </button>
             </div>
@@ -155,7 +178,7 @@ export default function BoardReportPage() {
         </div>
       )}
       {!loading && data && (
-        <div className="brp-pages">
+        <div className={`brp-pages${phone && !printing ? " brp-phone" : ""}`}>
           <CoverPage r={data} />
           <IncomePage r={data} />
           <LabourPage r={data} />

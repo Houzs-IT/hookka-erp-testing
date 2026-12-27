@@ -65,7 +65,7 @@ import {
 } from "@/lib/fg-stickers";
 import { labelPrintCss } from "@/lib/label-print-css";
 import { type SequenceCard, type SequenceBlocker } from "@/api/lib/sequence-lock";
-import { coveringFabCut, enforcedSequenceBlockers, isMergedFabCut, SEQUENCE_UNLOCK_ROLES } from "@/api/lib/sequence-lock-scope";
+import { enforcedSequenceBlockers, fabCutFinder, isMergedFabCut, SEQUENCE_UNLOCK_ROLES } from "@/api/lib/sequence-lock-scope";
 import { asSequenceLockRefusal, departmentName, type SequenceLockRefusal } from "@/lib/sequence-unlock";
 import { SequenceUnlockDialog } from "@/components/sequence-unlock-dialog";
 import { jcMinutesTotal } from "@/lib/job-card-minutes";
@@ -3581,12 +3581,13 @@ export default function ProductionPage({
       activeTab === "FAB_SEW"
         ? orders.flatMap((o) => (o.jobCards as unknown as SequenceCard[]).filter(isMergedFabCut))
         : [];
+    const coveringFabCut = fabCutFinder(mergedFc);
     for (const o of filteredOrders) {
       const own = o.jobCards as unknown as SequenceCard[];
       const cards = mergedFc.length
         ? [
             ...own,
-            ...coveringFabCut(o as unknown as Parameters<typeof coveringFabCut>[0], mergedFc).filter(
+            ...coveringFabCut(o as unknown as Parameters<typeof coveringFabCut>[0]).filter(
               (fc) => !own.some((x) => x.id === fc.id),
             ),
           ]
