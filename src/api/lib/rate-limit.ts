@@ -35,6 +35,7 @@
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { empNoKey } from "../../lib/emp-no";
+import { behindReply } from "./behind-reply";
 
 const RL_PREFIX = "ratelimit:login:";
 
@@ -144,8 +145,8 @@ export async function clearLoginRateLimitsStartingWith(
 /** Lift the worker sign-in and PIN-reset blocks for one employee number. */
 export async function clearWorkerSignInBlock(c: Context<Env>, empNo: string): Promise<void> {
   const key = empNoKey(empNo);
-  await clearLoginRateLimit(c, `wlogin:${key}`);
-  await clearLoginRateLimit(c, `wreset:${key}`);
+  // Only counted there when the table below could not be written.
+  behindReply(c, Promise.all([clearLoginRateLimit(c, `wlogin:${key}`), clearLoginRateLimit(c, `wreset:${key}`)]));
   try {
     await c.var.DB.prepare(
       "DELETE FROM login_failures WHERE account_key IN (?, ?) OR account_key LIKE ? OR account_key LIKE ?",

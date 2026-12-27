@@ -26,6 +26,7 @@ import { validatePasswordStrength } from "../lib/password-strength";
 import { inviteEmailTemplate, sendMail } from "../lib/email";
 import { enqueueEmail } from "../lib/email-outbox";
 import { emitAudit, viaConnector } from "../lib/audit";
+import { behindReply } from "../lib/behind-reply";
 import { checkLoginRateLimit, clearLoginRateLimit, clearLoginRateLimitsStartingWith } from "../lib/rate-limit";
 import { addNotice } from "../lib/app-notice";
 import { clearAccountSignInBlock } from "../lib/login-guard";
@@ -232,7 +233,6 @@ app.get("/", async (c) => {
   // RBAC gate (P3.3-followup) — users:read.
   const denied = await requirePermission(c, "users", "read");
   if (denied) return denied;
-  await seedRoleGrantsOncePerDeploy(c);
   const data = await refCached(c, "users", ["users"], async () => {
     // Make sure the org-chart columns exist before SELECT * reads them (first
     // call on a fresh isolate adds them; later calls are a no-op).
@@ -242,6 +242,8 @@ app.get("/", async (c) => {
       .all<UserRow>();
     return (res.results ?? []).map(publicUser);
   });
+  // After the list, which does not depend on it.
+  behindReply(c, seedRoleGrantsOncePerDeploy(c));
   return c.json({ success: true, data });
 });
 
@@ -911,7 +913,7 @@ app.post("/:id/reset-2fa", async (c) => {
     action: "totp.admin-reset",
   });
   await notifyTwoStepReset(c, existing);
-  await clearLoginRateLimit(c, rlKey);
+  behindReply(c, clearLoginRateLimit(c, rlKey));
   return c.json({ success: true });
 });
 

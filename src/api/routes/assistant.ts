@@ -55,6 +55,7 @@ import {
   bumpDailyUsage,
   secondsUntilSgtMidnight,
 } from "../lib/assistant-daily-quota";
+import { behindReply } from "../lib/behind-reply";
 import { pressAction, runAssistantTool } from "../lib/assistant-confirm";
 
 const app = new Hono<Env>();
@@ -815,7 +816,7 @@ app.post("/chat", async (c) => {
   // early-return gate and is about to reach the model. One bump per POST.
   // Best-effort — a KV write failure won't block the answer (fail-open).
   if (dailyLimit > 0 && quotaUserId) {
-    await bumpDailyUsage(c.env.SESSION_CACHE, quotaUserId, nowMs);
+    behindReply(c, bumpDailyUsage(c.env.SESSION_CACHE, quotaUserId, nowMs));
   }
 
   // Stream response back to the browser.
