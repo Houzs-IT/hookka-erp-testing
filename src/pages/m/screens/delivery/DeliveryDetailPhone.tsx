@@ -439,7 +439,7 @@ export function DeliveryDetailPhone() {
                       >
                         {done ? <Check size={13} strokeWidth={3} /> : cur ? <span style={{ width: 8, height: 8, borderRadius: "50%", background: "#FFFFFF" }} /> : i + 1}
                       </span>
-                      <span style={{ marginTop: 7, maxWidth: "100%", textAlign: "center", fontSize: 10.5, lineHeight: 1.3, fontWeight: cur ? 700 : 600, color: pend ? M.ink : M.raisin }}>
+                      <span style={{ marginTop: 7, maxWidth: "100%", textAlign: "center", fontSize: "clamp(9.5px, 2.8vw, 10.5px)", lineHeight: 1.3, fontWeight: cur ? 700 : 600, color: pend ? M.ink : M.raisin }}>
                         {st.label}
                       </span>
                       {st.when ? <span style={{ marginTop: 2, fontSize: 10, color: M.ink, whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>{fmtShort(st.when)}</span> : null}

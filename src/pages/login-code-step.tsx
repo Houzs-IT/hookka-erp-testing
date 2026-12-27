@@ -7,14 +7,16 @@ import type { AuthUser } from "@/lib/auth";
 
 export type CodeStep = { userId: string; pendingToken?: string };
 
-export function LoginCodeStep({ step, rememberMe, onDone, onBack, colors }: {
+export function LoginCodeStep({ step, code, setCode, rememberMe, onDone, onBack, colors }: {
   step: CodeStep;
+  /** Held by the sign-in page: its phone and desktop layouts swap when a tablet turns. */
+  code: string;
+  setCode: (v: string) => void;
   rememberMe: boolean;
   onDone: (user: AuthUser) => Promise<void>;
   onBack: () => void;
   colors: { text: string; soft: string; field: string; border: string; accent: string };
 }) {
-  const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

@@ -94,6 +94,7 @@ export function QrModal({ open, onClose, title, choices, downloadName }: Props) 
 
   return (
     <div
+      data-overlay-backdrop
       onClick={onClose}
       style={{
         position: "fixed",
