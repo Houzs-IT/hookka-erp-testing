@@ -51,6 +51,7 @@ import { autoReceiptItemIds, resolveUomsWithAutoReceipt } from "../lib/pi-auto-g
 import { rmUnitMap } from "../../lib/material-variants";
 import { todayYmdMY } from "../../lib/utils";
 import { buildSupplierPaymentCreate } from "./supplier-payments";
+import { normSupplierDocNo } from "../../lib/supplier-doc-no";
 
 // ---------------------------------------------------------------------------
 // Runtime schema self-apply — convert-chain columns (PO→GRN→PI). All
@@ -641,8 +642,7 @@ function supplierPairKey(materialCode: string | null, supplierSku: string | null
 // numbers compare with case and spaces ignored ("INV 001" = "inv001"), and
 // BOTH fields are searched because OCR sometimes files one under the other.
 // `excludeId` leaves the invoice being edited out of its own check.
-export const normSupplierDocNo = (v: string | null | undefined) =>
-  (v ?? "").toUpperCase().replace(/\s+/g, "");
+export { normSupplierDocNo };
 
 export async function findDuplicateSupplierDoc(
   db: D1Database,

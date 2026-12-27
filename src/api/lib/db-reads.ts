@@ -5,8 +5,8 @@
 //               cache (bug class C29, docs/BUG-CLASSES.md): the proxy keeps a
 //               plain SELECT for 60 s and a write does not clear it. A query
 //               inside a transaction is not cached, so each read goes through
-//               `batch`. Reads started together share one transaction, and
-//               BEGIN, the reads and COMMIT share one round trip (pg-one-trip.ts).
+//               `batch`. Reads started together share one transaction, because
+//               BEGIN and COMMIT cost a round trip each.
 //   memoReads   the same SELECT with the same values is asked once. Only for
 //               one short job whose own writes do not touch what it reads.
 //

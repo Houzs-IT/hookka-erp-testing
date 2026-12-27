@@ -11,6 +11,7 @@ import { useNavigate } from "react-router-dom";
 import PasswordStrengthMeter from "@/components/PasswordStrengthMeter";
 import { PASSWORD_RULE, validatePasswordStrength } from "@/api/lib/password-strength";
 import { TwoStepCard } from "@/components/two-step-card";
+import { AccountRemovalCard } from "@/components/account-removal-card";
 import { clearAuth, getCurrentUser } from "@/lib/auth";
 
 const INPUT = {
@@ -144,6 +145,7 @@ export default function ChangePasswordPage() {
           </form>
         )}
         {!done && !forced && <TwoStepCard />}
+        {!done && !forced && <AccountRemovalCard />}
       </div>
     </div>
   );
