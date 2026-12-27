@@ -68,6 +68,16 @@ test("no copy: one is kept behind the answer, and taken away again when the answ
   await Promise.all(behind);
 });
 
+test("a store that keeps the copy and then reports an error: it is still taken away when the answer changed", async () => {
+  const { c, behind } = context();
+  const answers = ["now", null];
+  let drops = 0;
+  const keep = { put: async () => { throw new Error("timed out"); }, drop: async () => drops++ };
+  assert.equal(await copyOrAsk(c, async () => null, async () => answers.shift(), keep), "now");
+  await Promise.all(behind);
+  assert.equal(drops, 1);
+});
+
 // ---- the real checks -------------------------------------------------------
 
 const user = { userId: "u1", role: "TEST_ROLE", isActive: 1, orgId: "hookka", expiresAt: "2099-01-01T00:00:00.000Z" };

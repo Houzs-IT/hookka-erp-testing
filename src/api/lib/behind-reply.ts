@@ -52,7 +52,8 @@ export async function copyOrAsk<T>(
     (async () => {
       const value = await asked.catch(() => null);
       if (value === null || value === undefined || (await found) !== null) return;
-      await keep.put(value);
+      // Refused or not: it may have been stored all the same, so always asked again.
+      await keep.put(value).catch((err) => console.warn("[copy-or-ask] copy not kept", err));
       // Somebody blocked or changed since we asked: their delete of the copy may have
       // come before our put. Asked again after it, the database tells.
       const now = await ask().catch(() => null);
