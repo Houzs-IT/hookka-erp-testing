@@ -37,7 +37,6 @@ export function makeDb(rows) {
     const ins = sqlite.prepare(`INSERT INTO ${table} VALUES (${cols.map(() => "?").join(",")})`);
     for (const r of rows[table] ?? []) ins.run(...cols.map((c) => r[c] ?? null));
   }
-  sqlite.exec("CREATE UNIQUE INDEX attendance_records_pkey ON attendance_records (id)");
   const log = [];
   const prepare = (sql) => {
     // SQLite's default text order is the "C" order; GREATEST is its two-value MAX.

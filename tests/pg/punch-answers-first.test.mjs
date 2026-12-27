@@ -59,6 +59,23 @@ test("five taps at the same moment: one row, the same row five times", async () 
   assert.equal(left("taps")[0].length, 1);
 });
 
+test("a row for the day appears while the punch is being written: that row takes the punch, no error", async () => {
+  person("race");
+  db.raw.exec("BEGIN");
+  db.raw.exec(`INSERT INTO attendance_records (id, employee_id, employee_name, department_code, department_name, date, status, working_minutes, overtime_minutes, dept_breakdown, notes)
+    VALUES ('a-office', 'race', 'x', 'FAB_SEW', 'Sew', '${new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10)}', 'PRESENT', 0, 0, '[]', '')`);
+  const later = [];
+  const reply = punch("race", "CLOCK_IN", later);
+  await new Promise((ok) => setTimeout(ok, 3000)); // by now the punch waits for that row
+  db.raw.exec("COMMIT");
+  const res = await reply;
+  await Promise.all(later);
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.equal(res.body.data.id, "a-office");
+  assert.ok(res.body.data.clockIn);
+  assert.equal(all("SELECT id FROM attendance_records WHERE employee_id = 'race'").length, 1);
+});
+
 test("the punch, a page and the five-minute job finish one day together: once", async () => {
   shortDay("together");
   const hands = [db, db.another(), db.another()];
