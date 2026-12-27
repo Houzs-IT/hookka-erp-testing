@@ -56,7 +56,7 @@ test("keepDaysWithin reads the date from worker-day and worker-day-department ke
 test("the dashboard hook reads whole months of hours before it scales", () => {
   const source = readFileSync("src/pages/dashboards/use-labour-cost.ts", "utf8");
   assert.match(source, /wholeMonthsAround\(from, to\)/);
-  assert.match(source, /working-hour-entries\?from=\$\{hoursRange\.from\}&to=\$\{hoursRange\.to\}/);
+  assert.match(source, /working-hour-entries\?from=\$\{months\.from\}&to=\$\{months\.to\}/);
   assert.match(source, /keepDaysWithin\(scaled\.byWorkerDay, from, to\)/);
 });
 

@@ -36,6 +36,7 @@ import { useT, workerError } from "@/lib/worker-i18n";
 import { safeNextPath } from "@/lib/safe-next";
 import { canonEmp } from "@/lib/emp-no";
 import { isTypingTarget } from "@/lib/typing-target";
+import { PRIVACY_POLICY_URL } from "@/lib/privacy-policy";
 import {
   WORKER_TOKEN_KEY,
   WORKER_ME_KEY,
@@ -956,7 +957,7 @@ export default function WorkerLoginPage() {
                 {t("login.forgotPin")}
               </div>
               <a
-                href="https://houzs-it.github.io/houzs-mobile/privacy/hookka-worker.html"
+                href={PRIVACY_POLICY_URL.worker}
                 target="_blank"
                 rel="noopener noreferrer"
                 style={{
@@ -968,7 +969,7 @@ export default function WorkerLoginPage() {
                   textDecoration: "underline",
                 }}
               >
-                Privacy policy
+                {t("common.privacy")}
               </a>
             </div>
           )}

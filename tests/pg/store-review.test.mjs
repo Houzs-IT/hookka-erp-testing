@@ -16,6 +16,8 @@ import { SQL_ERROR, wholeApp } from "./_app.mjs";
 register("./tests/_alias-loader.mjs", pathToFileURL("./"));
 const { onRequest } = await import("../../functions/api/[[route]].ts");
 const { app } = await import("./_app.mjs");
+const { payslipCard } = await import("../../src/pages/worker/pay-card.tsx");
+const { generatePayslipHTML } = await import("../../src/lib/generate-payslip-pdf.ts");
 const { reviewHandler } = await import("../../src/api/lib/review-app.ts");
 const { buildReviewCopy, planReviewCopy } = await import("../../scripts/lib/review-copy.mjs");
 
@@ -197,6 +199,28 @@ test("the reviewer's worker sign-in sets its PIN on first use", async () => {
   const me = await call("GET", "/api/worker-auth/me", { headers: phone });
   assert.equal(me.status, 200, me.text);
   assert.equal(await count("public.worker_pins"), 1);
+});
+
+test("My Pay shows the reviewer's finalised payslip and prints it", async () => {
+  const month = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 7);
+  const screen = await call("GET", "/api/worker/payslips", { headers: phone });
+  assert.equal(screen.status, 200, screen.text);
+  const { current, history } = screen.body.data;
+  // The Print button is drawn for the current month only, once it is approved.
+  assert.equal(current.period, month);
+  assert.equal(current.payslipStatus, "APPROVED");
+  const [slip] = history;
+  assert.equal(slip.period, month);
+  assert.equal(slip.netSen, 189795);
+  const card = payslipCard(slip, { periodLabel: month, payMode: current.payMode }, (key) => key);
+  assert.ok(card, "the lines add up to the net, so the full card is drawn");
+  assert.equal(card.isEstimate, false);
+  const print = await call("GET", `/api/worker/payslip/${month}`, { headers: phone });
+  assert.equal(print.status, 200, print.text);
+  const paper = generatePayslipHTML(print.body.data);
+  for (const shown of ["Store Reviewer", "REVIEW01", "1,897.95", "APPROVED"]) assert.ok(paper.includes(shown), shown);
+  assert.doesNotMatch(paper, /Income tax \(PCB\):/, "no note about a tax nobody worked out");
+  assert.ok(!paper.includes(SECRET));
 });
 
 const OFFICE_SCREENS = [

@@ -22,7 +22,7 @@ import { canUseWorkerApp, employedOnParams, employedOnSql } from "../../lib/empl
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
-import { resolveWorkerToken } from "./worker-auth";
+import { resolveWorkerSession, resolveWorkerToken } from "./worker-auth";
 import { pinMatches } from "../lib/auth-utils";
 import { clearLoginFailures, recordLoginFailure } from "../lib/login-guard";
 import { empNoKey } from "../../lib/emp-no";
@@ -52,21 +52,23 @@ import {
   loadActiveBomRowsMemoized,
   WORKER_TEAM_SNAPSHOT,
 } from "../lib/worker-perf";
-import { bumpWorkerPackVer } from "../lib/worker-pack-version";
+import { bumpWorkerPackVer, ensureWorkerPackVersion } from "../lib/worker-pack-version";
 import { phoneScanDay } from "../lib/scan-gate";
 import { sharedScanDept } from "../lib/sewing-scope";
 import { finishedBetween, loadOwnCards, openOrFinishedOn } from "../lib/worker-own-cards";
-import { maybeApplyAutoPunchDock } from "../lib/attendance-deduct";
+import { BUMP_UPDATED_AT, finishOwnPunches, finishPunchQuietly, punchMark } from "../lib/after-punch";
 // Shared with POST /api/attendance so both punch surfaces clear the unmeasured
 // metric columns through ONE definition (BUG-2026-08-13-103).
 import { metricsNullable } from "./attendance";
-import { attendanceRow, attendanceRows } from "../lib/attendance-read";
+import { behindReply } from "../lib/behind-reply";
+import { UNCACHED } from "../lib/db-reads";
+import { journalPunch } from "../lib/entity-audit-routes";
+import { ATTENDANCE_NARROW_COLS, ATTENDANCE_WAS_COLS, attendanceRow, attendanceRows, ensureAttendanceGeo } from "../lib/attendance-read";
 import { applyPackingRack } from "../lib/packing-rack-write";
 import { stockInToRack, type ScannedBox } from "../lib/rack-stock-in";
 import { aggregateWipTimes } from "../lib/wip-times-core";
 import {
   recordDeptScan,
-  autofillWorkingHoursFromPunch,
   computeLiveDeptDay,
 } from "../lib/punch-autofill";
 import { loadPayRuleVersions } from "../lib/pay-rules-store";
@@ -104,7 +106,7 @@ import { deptCompletedByDay, usualDays } from "../lib/dept-completed";
 import { loadHolidaySet } from "../lib/agent-learning";
 import { dayRange, leaveWords, tellDeciders } from "../lib/worker-request-notice";
 import { operatorSafeError } from "../../lib/humanize-error";
-import { onceSelfApply } from "../lib/self-apply";
+import { onceSelfApply, selfApplyForRead } from "../lib/self-apply";
 
 const app = new Hono<Env>();
 
@@ -289,10 +291,11 @@ const minToHhmm = (m: number) =>
 async function buildDeptDay(
   db: D1Database,
   worker: { id: string; departmentCode?: string | null },
+  known?: Pick<AttendanceRow, "id" | "clockIn" | "clockOut"> | null,
 ) {
   const my = malaysiaNow();
   const date = my.toISOString().slice(0, 10);
-  const att = await db
+  const att = known !== undefined ? known : await db
     .prepare(
       "SELECT id, clockIn, clockOut FROM attendance_records WHERE employeeId = ? AND date = ? ORDER BY clockIn DESC LIMIT 1",
     )
@@ -433,9 +436,10 @@ app.get("/dept-completed", async (c) => {
 async function buildDeptDaySafe(
   db: D1Database,
   worker: { id: string; departmentCode?: string | null },
+  known?: Pick<AttendanceRow, "id" | "clockIn" | "clockOut"> | null,
 ) {
   try {
-    return await buildDeptDay(db, worker);
+    return await buildDeptDay(db, worker, known);
   } catch (err) {
     console.error("[worker] deptDay failed:", err);
     return null;
@@ -616,13 +620,15 @@ app.get("/today", async (c) => {
   const { workerId, worker } = auth;
   const today = todayYmd();
 
-  // Today's attendance row, if any.
-  const attendance = await attendanceRow<AttendanceRow>(
-    c.var.DB,
-    "WHERE employeeId = ? AND date = ?",
-    workerId,
-    today,
-  );
+  // Today's attendance row, if any. Fresh: the phone asks right after a punch, and a
+  // kept answer from a minute ago would show that it did not count. Hours the last
+  // punch still has to write are written first.
+  await selfApplyForRead("worker-punch-geo", () => ensureAttendanceGeo(c.var.DB));
+  const fresh = freshReads(c.var.DB);
+  const [attendance] = await Promise.all([
+    attendanceRow<AttendanceRow>(fresh, "WHERE employeeId = ? AND date = ? ORDER BY clockIn IS NULL, clockIn DESC", workerId, today),
+    finishOwnPunches(c.var.DB, workerId, fresh),
+  ]);
 
   // Only the cards counted below: open ones, and those finished today.
   const allJcs = await loadOwnCards<JobCardRow>(c.var.DB, workerId, openOrFinishedOn(today));
@@ -710,7 +716,7 @@ app.get("/today", async (c) => {
       doneToday,
       doneByDept,
       earningsSen,
-      deptDay: await buildDeptDaySafe(c.var.DB, worker),
+      deptDay: await buildDeptDaySafe(fresh, worker, attendance),
     },
   });
 });
@@ -1038,49 +1044,11 @@ app.post("/packing-rack", async (c) => {
 // POST /api/worker/clock
 // Body: { action: 'CLOCK_IN' | 'CLOCK_OUT' }
 // ============================================================
-type DepartmentRow = { id: string; shortName: string };
-
-// Soft punch-geofence. Geo columns are added at runtime (the ensurePendingMigrations
-// pattern used elsewhere) so a punch can stamp the worker's location without a
-// deploy-time migration step. Additive + nullable + IF NOT EXISTS → a re-run is a
-// no-op, and a phone that denies/can't-get location just leaves them null. SOFT:
-// location is recorded for review, never blocks the punch.
-export const ensureAttendanceGeo = onceSelfApply("worker-punch-geo", [
-  "ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS clockInLat DOUBLE PRECISION",
-  "ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS clockInLng DOUBLE PRECISION",
-  "ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS clockOutLat DOUBLE PRECISION",
-  "ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS clockOutLng DOUBLE PRECISION",
-  // Punch selfie (compressed JPEG data URL) — anti-buddy-punching evidence.
-  "ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS clockInPhoto TEXT",
-  "ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS clockOutPhoto TEXT",
-]);
 // Valid WGS84 coordinate or null (a denied/garbage reading must not be stored).
 function parseCoord(v: unknown): number | null {
   return typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 180
     ? v
     : null;
-}
-// Every write to attendance_records bumps updated_at: it is half of the
-// /history snapshot's freshness probe, and a clock-out that adds no row moves
-// nothing else (BUG-2026-10-01-245). Same ISO text the column default and
-// attendance.ts write, so the per-table MAX stays comparable.
-const BUMP_UPDATED_AT = "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')";
-async function stampPunchGeo(
-  db: D1Database,
-  recId: string,
-  action: "CLOCK_IN" | "CLOCK_OUT",
-  lat: number | null,
-  lng: number | null,
-): Promise<void> {
-  if (lat === null || lng === null) return;
-  const cols =
-    action === "CLOCK_IN"
-      ? "clockInLat = ?, clockInLng = ?"
-      : "clockOutLat = ?, clockOutLng = ?";
-  await db
-    .prepare(`UPDATE attendance_records SET ${cols}, ${BUMP_UPDATED_AT} WHERE id = ?`)
-    .bind(lat, lng, recId)
-    .run();
 }
 // The punch SELFIE is a client-compressed JPEG data URL, kept for anti-buddy-
 // punching review. A junk or oversized payload is not a photo (≈640px JPEG ⇒
@@ -1088,145 +1056,154 @@ async function stampPunchGeo(
 const isPunchPhoto = (photo: unknown): photo is string =>
   typeof photo === "string" && photo.startsWith("data:image/") && photo.length <= 600_000;
 
-async function stampPunchPhoto(
-  db: D1Database,
-  recId: string,
-  action: "CLOCK_IN" | "CLOCK_OUT",
-  photo: string,
-): Promise<void> {
-  const col = action === "CLOCK_IN" ? "clockInPhoto" : "clockOutPhoto";
-  await db
-    .prepare(`UPDATE attendance_records SET ${col} = ?, ${BUMP_UPDATED_AT} WHERE id = ?`)
-    .bind(photo, recId)
-    .run();
+/** What one sign-in question brings for a punch. The row in it is for the journal and a
+ *  hint: another tap may come in between, the write itself decides. */
+type PunchWorker = {
+  name: string;
+  departmentCode: string | null;
+  workingHoursPerDay: number | null;
+  deptShortName: string | null;
+  empNo: string | null;
+  /** Today's row before the punch, `was.<column>`; all null when there is none. */
+  [was: `was.${string}`]: unknown;
+};
+type PunchedRow = AttendanceRow & { afterPunch: string | null };
+
+/** The day's row. Two rows of one day exist on old data: the one Home shows. */
+const DAY_ROW = `(SELECT id FROM attendance_records WHERE employeeId = ? AND date = ? ORDER BY clockIn IS NULL, clockIn DESC LIMIT 1)`;
+const PUNCH_REPLY = `RETURNING ${ATTENDANCE_NARROW_COLS}, after_punch_open AS "afterPunch"`;
+/** A day before `date` that this worker never punched out of. */
+const OLDER_OPEN = `EXISTS (SELECT 1 FROM attendance_records o WHERE o.employeeId = ? AND o.date < ? AND o.clockIn IS NOT NULL AND o.clockOut IS NULL)`;
+
+type Punch = { workerId: string; date: string; time: string; lat: number; lng: number; photo: string };
+
+/**
+ * Clock in, one statement. No row yet: insert one, under an id made of the worker
+ * and the day. Postgres lets an id in once, so of two taps at the same moment the
+ * second waits for the first and lands on its row. A row that is there (the office
+ * made it, or the punch is sent again) keeps its clock-in.
+ */
+async function writeClockIn(db: D1Database, p: Punch, w: PunchWorker): Promise<PunchedRow | null> {
+  const mark = punchMark("OLDER");
+  const insert = () =>
+    db
+      .prepare(
+        // Mirrors POST /api/attendance (BUG-2026-08-13-103): the unmeasured metric
+        // columns are omitted rather than seeded with 0, and deptBreakdown starts
+        // as an empty array.
+        `INSERT INTO attendance_records (
+           id, employeeId, employeeName, departmentCode, departmentName, date, clockIn, clockOut, status,
+           workingMinutes, overtimeMinutes, deptBreakdown, notes, clockInLat, clockInLng, clockInPhoto, after_punch_open
+         )
+         SELECT CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT),
+                NULL, 'PRESENT', 0, 0, '[]', '', CAST(? AS DOUBLE PRECISION), CAST(? AS DOUBLE PRECISION), CAST(? AS TEXT),
+                CASE WHEN ${OLDER_OPEN} THEN CAST(? AS TEXT) END
+          WHERE NOT EXISTS (SELECT 1 FROM attendance_records WHERE employeeId = ? AND date = ?)
+         ON CONFLICT DO NOTHING
+         ${PUNCH_REPLY}`,
+      )
+      .bind(
+        `att-${p.workerId}-${p.date}`, p.workerId, w.name, w.departmentCode ?? "", w.deptShortName ?? "", p.date, p.time,
+        p.lat, p.lng, p.photo, p.workerId, p.date, mark, p.workerId, p.date,
+      )
+      .first<PunchedRow>();
+  const update = () =>
+    db
+      .prepare(
+        `UPDATE attendance_records
+            SET clockIn = COALESCE(NULLIF(clockIn, ''), ?), status = 'PRESENT', clockInLat = ?, clockInLng = ?,
+                clockInPhoto = ?,
+                after_punch_open = COALESCE(after_punch_open, CASE WHEN ${OLDER_OPEN} THEN CAST(? AS TEXT) END), ${BUMP_UPDATED_AT}
+          WHERE id = ${DAY_ROW}
+         ${PUNCH_REPLY}`,
+      )
+      .bind(p.time, p.lat, p.lng, p.photo, p.workerId, p.date, mark, p.workerId, p.date)
+      .first<PunchedRow>();
+  // The hint only says which of the two is likely to be the right one. A row that came
+  // in between, another tap's or the office's, makes the insert write nothing (the same
+  // id, or the same worker and day), and the update finds it.
+  const order = w["was.id"] ? [update, insert, update] : [insert, update, insert];
+  for (const write of order) {
+    const row = await write();
+    if (row) return row;
+  }
+  return null;
 }
 
-// ── Forgotten clock-out auto-close ──────────────────────────────────────────
-// A worker who clocks IN but never OUT leaves an open punch. Per Wei Siang
-// 2026-06-16: once it's past midnight with no clock-out it counts as a forgotten
-// punch — that day STILL pays as a NORMAL shift (standard hours, NO overtime, NO
-// short-hour dock; a missed punch isn't a real short/long day) and is FLAGGED in
-// Attendance so the office sees it. Two triggers close these, sharing this one
-// helper so the rule never drifts:
-//   1. The worker's NEXT clock-in (self-heal in POST /clock) — but only fires if
-//      they actually return the next day.
-//   2. The midnight cron (autoCloseStalePunches) — closes them even when the
-//      worker is absent the next day.
-// Idempotent via the `clockOut IS NULL` guard, so the two can never double-close.
-async function autoCloseForgottenPunch(
-  db: D1Database,
-  row: AttendanceRow,
-  payRules: Awaited<ReturnType<typeof loadPayRuleVersions>>,
-  workingHoursPerDay: number,
-): Promise<void> {
-  if (!row.clockIn || row.clockOut) return;
-  const rules = toAttendanceRules(
-    resolvePayRulesAsOf(payRules, (row.date || "").slice(0, 10)),
-  );
-  const endMin = rules.endMin;
-  const outTime = `${String(Math.floor(endMin / 60)).padStart(2, "0")}:${String(endMin % 60).padStart(2, "0")}`;
-  const stdMin = (workingHoursPerDay || 9) * 60;
-  // BUG-2026-08-13-103 (C15). This used to also derive production minutes as
-  // 85% of `stdMin`, then divide THAT by `stdMin` again for an efficiency — so
-  // EVERY auto-closed day was stamped with a flat 85% that could not vary:
-  // both sides came from the same number, so the ratio was constant by
-  // construction. workingMinutes = stdMin stays, because
-  // that one is the owner's stated RULE for a forgotten punch (2026-06-16: it
-  // pays as a normal shift, no OT, no short-hour dock) and the row says so in
-  // `notes`. A policy figure that names itself is not a fabricated measurement.
-  const clearMetrics = (await metricsNullable(db))
-    ? "productionTimeMinutes = NULL, efficiencyPct = NULL,"
-    : "";
-  await db
-    .prepare(
-      `UPDATE attendance_records
-         SET clockOut = ?, workingMinutes = ?, ${clearMetrics}
-             overtimeMinutes = 0, ${BUMP_UPDATED_AT},
-             notes = CASE WHEN notes IS NULL OR notes = '' THEN ? ELSE notes END
-       WHERE id = ? AND clockOut IS NULL`,
-    )
-    .bind(
-      outTime,
-      stdMin,
-      "Forgot to punch out — auto-counted as a normal shift",
-      row.id,
-    )
-    .run();
-  const workerId = row.employeeId ?? (row as { employee_id?: string }).employee_id ?? "";
-  await bumpWorkerPackVer(db, DEFAULT_ORG_ID, [workerId]);
-
-  // BUG-2026-08-01-004 — closing the punch was never enough. Pay reads
-  // working_hour_entries, NOT attendance_records: a day with no entries is an
-  // ABSENCE and docks a full day (salary ÷ 26). Both auto-close paths used to
-  // stop at the UPDATE above, so every forgotten punch-out silently cost the
-  // worker a full day — the exact opposite of "auto-counted as a normal shift"
-  // (25 worker-days / ~RM2,100 in 2026-07 alone; ANN EMP-004 lost 9 of 9 days).
-  // fixedHours = the CONTRACTED shift, so a late/inverted punch can't shrink it
-  // and no short-hour dock follows. Never overwrites office-keyed rows (the
-  // helper's own gate). Best-effort: a hiccup here must not undo the close.
-  try {
-    const r = row as AttendanceRow & {
-      department_code?: string;
-    };
-    await autofillWorkingHoursFromPunch(db, {
-      attendanceId: row.id,
-      workerId,
-      date: (row.date || "").slice(0, 10),
-      clockIn: row.clockIn ?? "",
-      clockOut: outTime,
-      homeDeptCode: row.departmentCode ?? r.department_code ?? null,
-      fixedHours: stdMin / 60,
-    });
-    await bumpWorkerPackVer(db, DEFAULT_ORG_ID, [workerId]);
-  } catch (e) {
-    console.warn("[auto-clockout] working-hours auto-fill skipped", row.id, e);
-  }
-}
-
-// Midnight cron entry: close EVERY worker's prior-day open punch (date < today
-// MYT, clocked in, never out) — even workers who don't return the next day, the
-// gap the per-clock-in self-heal can't cover. Joins `workers` for each one's
-// standard shift length. Best-effort per row so one bad row never aborts the
-// batch; returns a small tally for the cron log. Exposed via the CRON_SECRET-
-// gated POST /api/internal/auto-clockout in worker.ts (the app entry).
-export async function autoCloseStalePunches(
-  db: D1Database,
-): Promise<{ scanned: number; closed: number }> {
-  const today = malaysiaNow().toISOString().slice(0, 10);
-  const stale = await db
-    .prepare(
-      `SELECT a.*, COALESCE(w.workingHoursPerDay, 9) AS whpd
-         FROM attendance_records a
-         LEFT JOIN workers w ON w.id = a.employeeId
-        WHERE a.date < ? AND a.clockIn IS NOT NULL AND a.clockOut IS NULL`,
-    )
-    .bind(today)
-    .all<AttendanceRow & { whpd: number }>();
-  const rows = stale.results ?? [];
-  let payRules: Awaited<ReturnType<typeof loadPayRuleVersions>> = [];
-  try {
-    payRules = await loadPayRuleVersions(db);
-  } catch {
-    payRules = [];
-  }
-  let closed = 0;
-  for (const r of rows) {
-    try {
-      await autoCloseForgottenPunch(db, r, payRules, Number(r.whpd) || 9);
-      closed++;
-    } catch (e) {
-      console.warn("[auto-clockout] skip row", r.id, e);
+/**
+ * Clock out, one statement: the minutes are worked out from the clock-in the
+ * sign-in brought along, and the write only counts when the row still has that one.
+ * "none": there is no row for the day.
+ */
+async function writeClockOut(db: D1Database, p: Punch, w: PunchWorker): Promise<PunchedRow | "none" | null> {
+  // Cleared, never recomputed (BUG-2026-08-13-103).
+  const clockOutClear = (await metricsNullable(db)) ? "productionTimeMinutes = NULL, efficiencyPct = NULL," : "";
+  let known = w["was.id"] ? { id: String(w["was.id"]), clockIn: (w["was.clockin"] ?? null) as string | null } : null;
+  for (let i = 0; i < 3; i++) {
+    if (!known) {
+      known = await freshReads(db)
+        .prepare(`SELECT id, clockIn FROM attendance_records WHERE id = ${DAY_ROW}`)
+        .bind(p.workerId, p.date)
+        .first<{ id: string; clockIn: string | null }>();
+      if (!known) return "none";
     }
+    let workingMinutes = 0;
+    let overtimeMinutes = 0;
+    if (known.clockIn) {
+      const [inH, inM] = known.clockIn.split(":").map(Number);
+      const [outH, outM] = p.time.split(":").map(Number);
+      const total = outH * 60 + outM - (inH * 60 + inM);
+      workingMinutes = Math.max(0, total);
+      overtimeMinutes = otMinutesAtLeastMinimum(total - (w.workingHoursPerDay || 9) * 60);
+    }
+    const row = await db
+      .prepare(
+        `UPDATE attendance_records
+            SET clockOut = ?, workingMinutes = ?, ${clockOutClear}
+                overtimeMinutes = ?, clockOutLat = ?, clockOutLng = ?, clockOutPhoto = ?,
+                after_punch_open = CASE WHEN COALESCE(clockIn, '') = '' THEN after_punch_open
+                                        WHEN after_punch_open LIKE '%OLDER%' THEN CAST(? AS TEXT) ELSE CAST(? AS TEXT) END,
+                ${BUMP_UPDATED_AT}
+          WHERE id = ? AND COALESCE(clockIn, '') = ?
+         ${PUNCH_REPLY}`,
+      )
+      .bind(
+        p.time, workingMinutes, overtimeMinutes, p.lat, p.lng, p.photo,
+        punchMark("HOURS", "DOCK", "OLDER"), punchMark("HOURS", "DOCK"), known.id, known.clockIn ?? "",
+      )
+      .first<PunchedRow>();
+    if (row) return row;
+    known = null;
   }
-  return { scanned: rows.length, closed };
+  return null;
 }
 
+// The owner's words (2026-12-27): let them punch first, work the hours out after.
+// Three questions before the reply: sign-in with everything about the worker and
+// the day, the punch in ONE statement, the number that retires his stored pages.
+// Closing a forgotten day, Working Hours and the short-hour dock run behind the
+// reply; the punch leaves a mark for them on its row (lib/after-punch.ts).
 app.post("/clock", async (c) => {
-  const auth = await getWorker(c);
-  if (!auth.ok) return auth.response;
-  const { worker } = auth;
-  const body = await c.req.json().catch(() => ({}));
-  const action = (body as { action?: string }).action;
+  const db = c.var.DB;
+  // Malaysia local date + HH:MM from ONE instant (so date and time can't split
+  // across midnight). UTC fields of the +8h-shifted time = Malaysia wall clock.
+  const my = malaysiaNow();
+  const date = my.toISOString().slice(0, 10);
+  const time = my.toISOString().slice(11, 16);
+
+  // Once per server instance, together: nobody waits for one after the other.
+  await Promise.all([ensureAttendanceGeo(db), ensureWorkerPackVersion(db).catch(() => undefined), metricsNullable(db)]);
+
+  const worker = await resolveWorkerSession<PunchWorker>(db, c.req.header("x-worker-token"), {
+    cols: `, w.name AS "name", w.departmentCode AS "departmentCode", w.workingHoursPerDay AS "workingHoursPerDay",
+              w.empNo AS "empNo", d.shortName AS "deptShortName", ${ATTENDANCE_WAS_COLS}`,
+    joins: ` LEFT JOIN departments d ON d.id = w.departmentId
+         LEFT JOIN attendance_records a ON a.id = (SELECT x.id FROM attendance_records x WHERE x.employeeId = t.workerId AND x.date = ? ORDER BY x.clockIn IS NULL, x.clockIn DESC LIMIT 1) AND ${UNCACHED}`,
+    args: [date],
+  });
+  if (!worker) return c.json({ success: false, error: "Not authenticated" }, 401);
+  const body = (await c.req.json().catch(() => ({}))) as { action?: string; lat?: unknown; lng?: unknown; photo?: unknown };
+  const { action } = body;
   if (action !== "CLOCK_IN" && action !== "CLOCK_OUT") {
     return c.json({ success: false, error: "Invalid action" }, 400);
   }
@@ -1235,8 +1212,8 @@ app.post("/clock", async (c) => {
   // A punch with no coordinates — location denied, off, or no fix — is
   // refused, so "No GPS" punches can no longer happen. The fence itself stays
   // soft for now: an off-site punch is recorded and flagged red, not blocked.
-  const lat = parseCoord((body as { lat?: unknown }).lat);
-  const lng = parseCoord((body as { lng?: unknown }).lng);
+  const lat = parseCoord(body.lat);
+  const lng = parseCoord(body.lng);
   if (lat == null || lng == null) {
     return c.json(
       {
@@ -1247,9 +1224,10 @@ app.post("/clock", async (c) => {
       400,
     );
   }
+
   // The punch selfie is REQUIRED (anti-buddy-punching): the screen asks for it,
   // and a request built by hand is refused before anything is written.
-  const photo = (body as { photo?: unknown }).photo;
+  const { photo } = body;
   if (!isPunchPhoto(photo)) {
     return c.json(
       {
@@ -1260,228 +1238,31 @@ app.post("/clock", async (c) => {
       400,
     );
   }
-  await ensureAttendanceGeo(c.var.DB);
 
-  // Malaysia local date + HH:MM from ONE instant (so date and time can't split
-  // across midnight). UTC fields of the +8h-shifted time = Malaysia wall clock.
-  const my = malaysiaNow();
-  const date = my.toISOString().slice(0, 10);
-  const time = my.toISOString().slice(11, 16);
+  const punch: Punch = { workerId: worker.workerId, date, time, lat, lng, photo };
+  const written = action === "CLOCK_IN" ? await writeClockIn(db, punch, worker) : await writeClockOut(db, punch, worker);
+  if (written === "none") {
+    return c.json({ success: false, error: "No clock-in record for today" }, 400);
+  }
+  // The row changed under every attempt: nothing is written, so never a success.
+  if (!written) throw new Error("the punch could not be written");
+  // Directly after the write: his Home and My Pay must not come from an older copy.
+  await bumpWorkerPackVer(db, DEFAULT_ORG_ID, [worker.workerId]);
 
-  const existing = await attendanceRow<AttendanceRow>(
-    c.var.DB,
-    "WHERE employeeId = ? AND date = ?",
-    worker.id,
-    date,
+
+  const { afterPunch, ...row } = written;
+  const was = Object.entries(worker).flatMap(([k, v]) => (k.startsWith("was.") ? [[k.slice(4), v]] : []));
+  const work = journalPunch(
+    c,
+    { ...worker, date, action: action.toLowerCase(), was: worker["was.id"] ? Object.fromEntries(was) : null },
+    afterPunch ? () => finishPunchQuietly(db, row.id) : null,
   );
-
-  if (action === "CLOCK_IN") {
-    // Self-heal a forgotten clock-out: close any PRIOR-day open punch (this
-    // worker, date < today, clocked in but never out) at its shift end — 18:00
-    // by the day's pay rules — running the SAME auto short-hour dock + Working-
-    // Hours autofill a manual clock-out does, so the forgotten day still counts
-    // for pay instead of sitting at 0h. The worker then clocks in fresh today
-    // (state is per calendar day, so this never blocks today's punch). Wei Siang
-    // 2026-06-16. Best-effort — a hiccup must never break the clock-in.
-    try {
-      const staleRows = await attendanceRows<AttendanceRow>(
-        c.var.DB,
-        "WHERE employeeId = ? AND date < ? AND clockIn IS NOT NULL AND clockOut IS NULL",
-        worker.id,
-        date,
-      );
-      if (staleRows.length > 0) {
-        let payRules: Awaited<ReturnType<typeof loadPayRuleVersions>> = [];
-        try {
-          payRules = await loadPayRuleVersions(c.var.DB);
-        } catch {
-          payRules = [];
-        }
-        // Same rule as the midnight cron — close each at shift end, normal
-        // hours, flagged. Shared helper so the two paths can never drift.
-        for (const s of staleRows) {
-          await autoCloseForgottenPunch(
-            c.var.DB,
-            s,
-            payRules,
-            worker.workingHoursPerDay || 9,
-          );
-        }
-      }
-    } catch (e) {
-      console.warn("[worker/clock] prior-day auto clock-out skipped:", e);
-    }
-    if (existing) {
-      // Idempotent — if a clockIn already exists, leave it; just ensure
-      // status is PRESENT.
-      if (!existing.clockIn) {
-        await c.var.DB.prepare(
-          `UPDATE attendance_records SET clockIn = ?, status = 'PRESENT', ${BUMP_UPDATED_AT} WHERE id = ?`,
-        )
-          .bind(time, existing.id)
-          .run();
-      } else {
-        await c.var.DB.prepare(
-          `UPDATE attendance_records SET status = 'PRESENT', ${BUMP_UPDATED_AT} WHERE id = ?`,
-        )
-          .bind(existing.id)
-          .run();
-      }
-      await bumpWorkerPackVer(c.var.DB, DEFAULT_ORG_ID, [worker.id]);
-      await stampPunchGeo(c.var.DB, existing.id, "CLOCK_IN", lat, lng);
-      await stampPunchPhoto(c.var.DB, existing.id, "CLOCK_IN", photo);
-      const row = await attendanceRow<AttendanceRow>(c.var.DB, "WHERE id = ?", existing.id);
-      return c.json({ success: true, data: row });
-    }
-
-    const dept = worker.departmentId
-      ? await c.var.DB.prepare(
-          "SELECT id, shortName FROM departments WHERE id = ?",
-        )
-          .bind(worker.departmentId)
-          .first<DepartmentRow>()
-      : null;
-    const id = genId("att");
-    // Mirrors POST /api/attendance (BUG-2026-08-13-103): the unmeasured metric
-    // columns are omitted rather than seeded with 0, and deptBreakdown starts
-    // as an empty array instead of one zero-minute home-department entry.
-    await c.var.DB.prepare(
-      `INSERT INTO attendance_records (
-         id, employeeId, employeeName, departmentCode, departmentName,
-         date, clockIn, clockOut, status, workingMinutes,
-         overtimeMinutes, deptBreakdown, notes
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'PRESENT', 0, 0, '[]', '')`,
-    )
-      .bind(
-        id,
-        worker.id,
-        worker.name,
-        worker.departmentCode ?? "",
-        dept?.shortName ?? "",
-        date,
-        time,
-      )
-      .run();
-    await bumpWorkerPackVer(c.var.DB, DEFAULT_ORG_ID, [worker.id]);
-    await stampPunchGeo(c.var.DB, id, "CLOCK_IN", lat, lng);
-    await stampPunchPhoto(c.var.DB, id, "CLOCK_IN", photo);
-    const row = await attendanceRow<AttendanceRow>(c.var.DB, "WHERE id = ?", id);
-    return c.json({ success: true, data: row });
+  behindReply(c, work);
+  try {
+    void c.executionCtx;
+  } catch {
+    await work; // no ExecutionContext (tests): nothing runs on behind a reply
   }
-
-  // CLOCK_OUT
-  if (!existing) {
-    return c.json(
-      { success: false, error: "No clock-in record for today" },
-      400,
-    );
-  }
-  let workingMinutes = 0;
-  let overtimeMinutes = 0;
-  if (existing.clockIn) {
-    const [inH, inM] = existing.clockIn.split(":").map(Number);
-    const [outH, outM] = time.split(":").map(Number);
-    const total = outH * 60 + outM - (inH * 60 + inM);
-    workingMinutes = Math.max(0, total);
-    const standardMinutes = (worker.workingHoursPerDay || 9) * 60;
-    overtimeMinutes = otMinutesAtLeastMinimum(total - standardMinutes);
-  }
-  // The SECOND copy of the same fabrication (BUG-2026-08-13-103): the phone
-  // punch computed `total × 0.85` exactly as the office punch did, so fixing
-  // only POST /api/attendance would have left every worker-app clock-out still
-  // writing it. Cleared here too — never recomputed.
-  const clockOutClear = (await metricsNullable(c.var.DB))
-    ? "productionTimeMinutes = NULL, efficiencyPct = NULL,"
-    : "";
-  await c.var.DB.prepare(
-    `UPDATE attendance_records
-       SET clockOut = ?, workingMinutes = ?, ${clockOutClear}
-           overtimeMinutes = ?, ${BUMP_UPDATED_AT}
-     WHERE id = ?`,
-  )
-    .bind(
-      time,
-      workingMinutes,
-      overtimeMinutes,
-      existing.id,
-    )
-    .run();
-  await bumpWorkerPackVer(c.var.DB, DEFAULT_ORG_ID, [worker.id]);
-  await stampPunchGeo(c.var.DB, existing.id, "CLOCK_OUT", lat, lng);
-  await stampPunchPhoto(c.var.DB, existing.id, "CLOCK_OUT", photo);
-
-  // Auto short-hour dock (real money). Now that we have BOTH a clock-in and a
-  // clock-out, apply the shift rules (late past grace / short of 9h) and, if
-  // warranted, dock the shortfall — so the owner doesn't have to do it by hand.
-  // Heavily guarded inside the helper (no clock-out → skip, finalised month →
-  // skip, never overrides a manual dock). Best-effort: a dock hiccup must NEVER
-  // fail the punch, and "no dock" is always the safe fallback.
-  if (existing.clockIn) {
-    // Auto-fill Working Hours from the punch + today's dept scans (owner
-    // 2026-06-11): default = the worker's home department; scans re-route
-    // stretches of the day; category follows the dept's actual job cards.
-    // Never overwrites office-keyed rows; best-effort like the dock.
-    //
-    // MUST run BEFORE the dock. The dock's "never charge an absent day twice"
-    // guard (BUG-2026-08-01-005) reads this day's logged hours — with the old
-    // order those rows didn't exist yet, so every live punch-out would look
-    // like an absent day and no short-hour dock would ever apply again.
-    try {
-      // BROKEN PUNCH (owner 2026-08-01, 「前期我们松一点通融点」). A worker who
-      // forgot the morning punch and tapped in AND out at knock-off leaves a
-      // window with no payable minutes (18:01 in / 18:02 out). The normal path
-      // writes nothing for it, so the day logs 0h and counts as a full absence
-      // — for someone who was demonstrably at the factory to punch at all.
-      // When `brokenPunchCreditsFullDay` is on, credit the contracted shift
-      // instead, exactly as a forgotten punch-OUT already is. Flip the rule
-      // off from a chosen date (it is effective-dated) to go back to
-      // "absence, charged once".
-      const brokenIn = hhmmToMinutes(existing.clockIn);
-      const brokenOut = hhmmToMinutes(time);
-      let credit = 0;
-      try {
-        const cfg = resolvePayRulesAsOf(await loadPayRuleVersions(c.var.DB), date);
-        if (cfg.brokenPunchCreditsFullDay) {
-          const broken =
-            brokenIn == null ||
-            brokenOut == null ||
-            brokenOut <= brokenIn ||
-            (() => {
-              const day = computeAttendanceDay(brokenIn, brokenOut, toAttendanceRules(cfg));
-              return day.regularWorkMin <= 0 && day.otMin <= 0;
-            })();
-          if (broken) credit = worker.workingHoursPerDay || 9;
-        }
-      } catch {
-        /* rules unreadable → no credit, the pre-rule behaviour */
-      }
-      await autofillWorkingHoursFromPunch(c.var.DB, {
-        attendanceId: existing.id,
-        workerId: worker.id,
-        date,
-        clockIn: existing.clockIn,
-        clockOut: time,
-        homeDeptCode: worker.departmentCode,
-        fixedHours: credit || null,
-      });
-    } catch (e) {
-      console.warn("[worker/clock] working-hours auto-fill skipped:", e);
-    }
-    try {
-      await maybeApplyAutoPunchDock(c.var.DB, {
-        workerId: worker.id,
-        date,
-        clockIn: existing.clockIn,
-        clockOut: time,
-      });
-    } catch (e) {
-      console.warn("[worker/clock] auto short-hour dock skipped:", e);
-    }
-    // Again: the hours and the dock just written are what My Pay counts.
-    await bumpWorkerPackVer(c.var.DB, DEFAULT_ORG_ID, [worker.id]);
-  }
-
-  const row = await attendanceRow<AttendanceRow>(c.var.DB, "WHERE id = ?", existing.id);
   return c.json({ success: true, data: row });
 });
 
@@ -1588,19 +1369,19 @@ app.get("/history", async (c) => {
   // memoized per isolate so the warm path is a no-op).
   await ensureWorkerPerfIndices(c.var.DB);
   await ensureWorkerSnapshotTables(c.var.DB);
+  await selfApplyForRead("worker-punch-geo", () => ensureAttendanceGeo(c.var.DB));
 
   // The marked public holidays decide which hours are OT. They live in kv_config,
   // where many other settings are saved too, so that table is not a source of the
   // snapshot below; the holidays of the range are part of its key instead, and a
   // date marked later gives a new copy at once.
-  const publicHolidays = parsePublicHolidays(
-    (
-      await freshReads(c.var.DB)
-        .prepare("SELECT value FROM kv_config WHERE key = ?")
-        .bind("public_holidays")
-        .first<{ value: string | null }>()
-    )?.value ?? null,
-  );
+  // Hours the last punch still has to write are written before the page is made.
+  const fresh = freshReads(c.var.DB);
+  const [holidayRow] = await Promise.all([
+    fresh.prepare("SELECT value FROM kv_config WHERE key = ?").bind("public_holidays").first<{ value: string | null }>(),
+    finishOwnPunches(c.var.DB, workerId, fresh),
+  ]);
+  const publicHolidays = parsePublicHolidays(holidayRow?.value ?? null);
   const holidaysInRange = [...publicHolidays].filter((d) => d >= fromStr && d <= toStr).sort();
 
   // Cache-aside snapshot (lazy recompute-on-READ): any write to this worker's
@@ -2167,6 +1948,7 @@ app.get("/payslips", async (c) => {
   // The history SELECT names payslips.kpi_allowance_sen (worker KPI, 2026-12-01):
   // without it My Pay never showed the KPI line from a stored payslip.
   await ensureKpiAllowanceColumn(c.var.DB);
+  await selfApplyForRead("worker-punch-geo", () => ensureAttendanceGeo(c.var.DB));
 
   // The current month, once, so the stored copy's key and the live compute below
   // agree. The Malaysia month: the server clock is UTC, still on the old one
@@ -2189,6 +1971,8 @@ app.get("/payslips", async (c) => {
       .bind(workerId)
       .first<WorkerRow & { is_outsource?: unknown; isOutsource?: unknown }>(),
     freshDb.prepare("SELECT value FROM kv_config WHERE key = ?").bind("public_holidays").first<{ value: string | null }>(),
+    // Hours and dock the last punch still has to write are pay: first those, then the page.
+    finishOwnPunches(c.var.DB, workerId, freshDb),
   ]);
   // The pay below is worked out from THIS row, never from auth.worker: that one is a
   // plain read, up to a minute old, and pay from old settings would be stored under

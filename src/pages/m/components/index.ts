@@ -25,7 +25,7 @@ export {
   ThemeToggleCard,
   ModuleGroupList,
   DesktopAppLink,
-  SignedInDevicesCard, ChangePasswordCard,
+  SignedInDevicesCard, ChangePasswordCard, PrivacyPolicyCard,
 } from "./ModuleMenu";
 export { useSignOut } from "./SignOutSheet";
 export { MenuButton } from "./MenuButton";

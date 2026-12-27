@@ -32,6 +32,7 @@ import { PettyCashScanButton, PettyScanSummary, ReceiptMark, type PettyScanResul
 import type { OpeningCredits } from "@/lib/aging-opening-credits";
 import { useVirtualRows } from "@/components/ui/virtual-rows";
 import { DeferredBlock } from "@/components/ui/deferred-block";
+import { useIncrementalList } from "@/components/ui/incremental-list";
 import { formatDateTime, formatCurrency, formatDateDMY, formatRM, roundSen, todayYmdMY } from "@/lib/utils";
 import { docNoFromDescription, monthLabel as drillMonthLabel, shortBankName } from "@/lib/ledger-drill";
 import { comboCandidates, pickAction, pickCandidates, pickState, suggestionFor, PICK_MAX } from "@/lib/bank-pick";
@@ -10852,6 +10853,45 @@ type GlGrouped = {
     rows: { id: string; day: string; description: string; sourceType: string; sourceId: string; deDesc: string; debitSen: number; creditSen: number; runningSen: number }[];
   }[];
 };
+// One account's entries. A big account (848 in one month) is drawn as the reader
+// scrolls; a filler of the same height keeps the scrollbar right.
+function LedgerLines({ rows, openSource, sourceCell }: {
+  rows: GlGrouped["accounts"][number]["rows"];
+  openSource: (href: string | null) => (() => void) | undefined;
+  sourceCell: (sourceType: string, sourceId: string, href: string | null) => ReactNode;
+}) {
+  const { count, hasMore, sentinelRef } = useIncrementalList<HTMLTableRowElement>({ total: rows.length, enabled: rows.length > 80 });
+  return (
+    <>
+      {rows.slice(0, count).map((r) => {
+        const href = sourceHref(r.sourceType, r.sourceId);
+        return (
+          <tr
+            key={r.id}
+            data-row="line"
+            style={{ height: GL_ROW_PX }}
+            onDoubleClick={openSource(href)}
+            title={href ? "Double-click to open the source" : undefined}
+            className={href ? "cursor-pointer" : undefined}
+          >
+            <td className="text-[12px] text-[#6B7280]">{fmtDocDate(r.day)}</td>
+            <td className="text-[#1F1D1B]">{r.description}</td>
+            <td className="text-[12px] text-[#6B7280]">{r.deDesc}</td>
+            <td className="text-[12px]">{sourceCell(r.sourceType, r.sourceId, href)}</td>
+            <td data-cell="num split">{r.debitSen ? formatCurrency(r.debitSen) : ""}</td>
+            <td data-cell="num">{r.creditSen ? formatCurrency(r.creditSen) : ""}</td>
+            <td data-cell="num">{fmtLedgerBal(r.runningSen)}</td>
+          </tr>
+        );
+      })}
+      {hasMore && (
+        <tr ref={sentinelRef} aria-hidden="true">
+          <td colSpan={7} style={{ height: (rows.length - count) * GL_ROW_PX, padding: 0 }} />
+        </tr>
+      )}
+    </>
+  );
+}
 type GlOne = {
   account: { code: string; name: string; type: string };
   debitNormal?: boolean;
@@ -11144,27 +11184,7 @@ function GeneralLedgerTab({ accounts }: { accounts: ChartOfAccount[] }) {
                               <td colSpan={6}>Balance B/F</td>
                               <td data-cell="num">{fmtLedgerBal(a.openingSen)}</td>
                             </tr>
-                            {a.rows.map((r) => {
-                              const href = sourceHref(r.sourceType, r.sourceId);
-                              return (
-                                <tr
-                                  key={r.id}
-                                  data-row="line"
-                                  style={{ height: GL_ROW_PX }}
-                                  onDoubleClick={openSource(href)}
-                                  title={href ? "Double-click to open the source" : undefined}
-                                  className={href ? "cursor-pointer" : undefined}
-                                >
-                                  <td className="text-[12px] text-[#6B7280]">{fmtDocDate(r.day)}</td>
-                                  <td className="text-[#1F1D1B]">{r.description}</td>
-                                  <td className="text-[12px] text-[#6B7280]">{r.deDesc}</td>
-                                  <td className="text-[12px]">{sourceCell(r.sourceType, r.sourceId, href)}</td>
-                                  <td data-cell="num split">{r.debitSen ? formatCurrency(r.debitSen) : ""}</td>
-                                  <td data-cell="num">{r.creditSen ? formatCurrency(r.creditSen) : ""}</td>
-                                  <td data-cell="num">{fmtLedgerBal(r.runningSen)}</td>
-                                </tr>
-                              );
-                            })}
+                            <LedgerLines rows={a.rows} openSource={openSource} sourceCell={sourceCell} />
                             <tr data-row="sub" style={{ height: GL_ROW_PX }}>
                               <td colSpan={4}>Total</td>
                               <td data-cell="num split">{formatCurrency(a.totalDr)}</td>

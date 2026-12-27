@@ -278,18 +278,23 @@ app.use("/api/*", timingMiddleware);
 // catch regressions.
 app.use("/api/*", async (c, next) => {
   await next();
+  // Product photos only (routes/files.ts): a file id never gets another picture.
+  const kept = c.res.status === 200 && c.res.headers.get("Cache-Control") === KEPT_PICTURE;
   // An ETag reply (the production-orders list, and the polled lists tagged by
   // lib/poll-etag.ts) may be kept by this browser
   // only, and must be revalidated every time: the server answers 304 when it
   // is unchanged. Everything else stays no-store.
   c.res.headers.set(
     "Cache-Control",
-    c.res.headers.has("ETag")
-      ? "private, no-cache"
-      : "no-store, no-cache, must-revalidate, max-age=0",
+    kept ? KEPT_PICTURE
+      : c.res.headers.has("ETag")
+        ? "private, no-cache"
+        : "no-store, no-cache, must-revalidate, max-age=0",
   );
-  c.res.headers.set("Pragma", "no-cache");
-  c.res.headers.set("Expires", "0");
+  if (!kept) {
+    c.res.headers.set("Pragma", "no-cache");
+    c.res.headers.set("Expires", "0");
+  }
 
   // Don't sniff MIME — protects /api/files/:id/stream and any future
   // attachment-serving endpoint from polyglot files.
@@ -855,6 +860,18 @@ app.post("/api/internal/warm-lists", async (c) => {
       fail("deptCompleted", e);
     }
   }]);
+  // Hours and docks of punches whose work was cut off or failed. This is pay, so it
+  // does not take turns with the others: always first, one short question when there
+  // is nothing.
+  try {
+    const { finishPunchesLeft } = await import("./lib/after-punch");
+    const r = await finishPunchesLeft(c.var.DB, hasTime);
+    out.punches = { ok: r.failed === 0, ...r };
+    if (r.failed > 0) warm.failed.push(`punches x${r.failed}`);
+    else note("punches", r.done > 0);
+  } catch (e) {
+    fail("punches", e);
+  }
   // No step starts past the budget; a different one goes first in each 5-minute
   // slot, so none is left out every time.
   const first = slot % steps.length;
@@ -1258,9 +1275,9 @@ app.post("/api/internal/backup-prune", async (c) => {
 // session — the same pattern as /api/qc-pending/trigger above. Closes every
 // prior-day forgotten punch (clocked in, never out) at shift end as a NORMAL
 // shift, flagged in Attendance — even for workers who are absent the next day
-// (the per-clock-in self-heal in routes/worker.ts can't reach those). Idempotent
+// (the per-clock-in self-heal can't reach those). Idempotent
 // via the `clockOut IS NULL` guard. Workflow: .github/workflows/auto-clockout.yml
-// (~00:30 MYT). Runtime logic is autoCloseStalePunches in routes/worker.ts.
+// (~00:30 MYT). Runtime logic is autoCloseStalePunches in lib/after-punch.ts.
 app.post("/api/internal/auto-clockout", async (c) => {
   const expected = c.env.CRON_SECRET;
   if (!expected || expected.length < 16) {
@@ -1272,7 +1289,7 @@ app.post("/api/internal/auto-clockout", async (c) => {
     return c.json({ ok: false, error: "forbidden" }, 403);
   }
   try {
-    const { autoCloseStalePunches } = await import("./routes/worker");
+    const { autoCloseStalePunches } = await import("./lib/after-punch");
     const result = await autoCloseStalePunches(c.var.DB);
     return c.json({ ok: true, ...result });
   } catch (err) {
@@ -1603,7 +1620,7 @@ import mdm from "./routes/mdm";
 // Phase B.4 — file_assets storage (Supabase Storage-backed; was R2 before
 // the storage-supabase-migration). Returns 503 until SUPABASE_PROJECT_REF
 // + SUPABASE_SERVICE_KEY are configured; see docs/DR-RUNBOOK.md.
-import files from "./routes/files";
+import files, { KEPT_PICTURE } from "./routes/files";
 // Web Push — Worker Portal notifications. Mounted at /api/push BEFORE the auth
 // gate (each handler self-auths via worker token / push-cron secret).
 import push from "./routes/push";

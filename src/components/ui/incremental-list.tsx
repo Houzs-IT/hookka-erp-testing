@@ -42,9 +42,13 @@ export type UseIncrementalListOptions = {
    * current list (folder + filter + search term).
    */
   resetKey?: string;
+  /** False = every item is rendered, as if the list were short. */
+  enabled?: boolean;
+  /** The box the list scrolls in. Leave out when it scrolls with the page. */
+  rootRef?: React.RefObject<HTMLElement | null>;
 };
 
-export type UseIncrementalListResult = {
+export type UseIncrementalListResult<E extends HTMLElement> = {
   /** Render `items.slice(0, count)`. */
   count: number;
   /** True when items remain beyond `count`. */
@@ -53,17 +57,29 @@ export type UseIncrementalListResult = {
    * Attach to an element placed AFTER the last rendered item. When it comes
    * into view, the next step is added.
    */
-  sentinelRef: React.RefObject<HTMLDivElement | null>;
+  sentinelRef: React.RefObject<E | null>;
+  /** Render at least this many, e.g. to bring one item into view. */
+  showAtLeast: (n: number) => void;
 };
 
-export function useIncrementalList({
+// A list that first appears because of a print (DeferredBlock mounts on
+// beforeprint) comes too late for its own listener: it starts complete.
+let printing = false;
+if (typeof window !== "undefined") {
+  window.addEventListener("beforeprint", () => { printing = true; });
+  window.addEventListener("afterprint", () => { printing = false; });
+}
+
+export function useIncrementalList<E extends HTMLElement = HTMLDivElement>({
   total,
   initial = 50,
   step = 50,
   resetKey = "",
-}: UseIncrementalListOptions): UseIncrementalListResult {
-  const [rawCount, setCount] = React.useState(initial);
-  const sentinelRef = React.useRef<HTMLDivElement>(null);
+  enabled = true,
+  rootRef,
+}: UseIncrementalListOptions): UseIncrementalListResult<E> {
+  const [rawCount, setCount] = React.useState(() => (printing ? total : initial));
+  const sentinelRef = React.useRef<E>(null);
 
   // Switching folder/mailbox/search is a different list, so the slice rewinds
   // to the first screenful. Adjusted during render (React's documented
@@ -79,7 +95,7 @@ export function useIncrementalList({
   // strand the reader with no way to reach the rest of the list. Derived, not
   // pushed into state, so there is no render where the list is truncated with
   // no way to extend it.
-  const canObserve = typeof IntersectionObserver !== "undefined";
+  const canObserve = enabled && typeof IntersectionObserver !== "undefined";
   const count = canObserve ? Math.min(rawCount, total) : total;
   const hasMore = count < total;
 
@@ -95,11 +111,13 @@ export function useIncrementalList({
       },
       // Extend before the reader actually hits the end, so the list feels
       // continuous rather than paged.
-      { rootMargin: "600px 0px" },
+      { root: rootRef?.current ?? null, rootMargin: "600px 0px" },
     );
     io.observe(el);
     return () => io.disconnect();
-  }, [hasMore, step, total]);
+    // `count`: watch again after each step. An end that is still in view (a jump
+    // to the bottom, a tall filler) reports no change of its own.
+  }, [hasMore, step, total, rootRef, count]);
 
   // Ctrl-P must not silently print a partial list.
   React.useEffect(() => {
@@ -109,5 +127,7 @@ export function useIncrementalList({
     return () => window.removeEventListener("beforeprint", showAll);
   }, [hasMore, total]);
 
-  return { count, hasMore, sentinelRef };
+  const showAtLeast = React.useCallback((n: number) => setCount((c) => Math.max(c, n)), []);
+
+  return { count, hasMore, sentinelRef, showAtLeast };
 }

@@ -948,6 +948,9 @@ const dict: Dict = {
   'me.leaves': {
     en: 'My Leaves',
   },
+  'common.privacy': {
+    en: 'Privacy policy',
+  },
   'me.logout': {
     en: 'Log out',
   },

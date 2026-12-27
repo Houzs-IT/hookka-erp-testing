@@ -28,7 +28,7 @@ type DbLike = D1Database;
 type MaybeId = string | null | undefined;
 
 let _packVerMig: Promise<void> | null = null;
-function ensureWorkerPackVersion(db: DbLike): Promise<void> {
+export function ensureWorkerPackVersion(db: DbLike): Promise<void> {
   return memoizeSelfApply(
     () => _packVerMig,
     (p) => {

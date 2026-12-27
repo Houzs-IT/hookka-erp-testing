@@ -24,6 +24,7 @@ import LoginSnow from "@/components/login-snow";
 import { LoginCodeStep, type CodeStep } from "./login-code-step";
 import { explicitLoginTarget, needsFullLoad } from "@/lib/safe-next";
 import { isNativeApp } from "@/lib/native";
+import { PRIVACY_POLICY_URL } from "@/lib/privacy-policy";
 
 // ============================================================
 // MOBILE login design — ported 1:1 from the owner's design source
@@ -909,7 +910,7 @@ export default function LoginPage() {
           </form>
           )}
           <a
-            href="https://houzs-it.github.io/houzs-mobile/privacy/hookka-erp.html"
+            href={PRIVACY_POLICY_URL.office}
             target="_blank"
             rel="noopener noreferrer"
             style={{

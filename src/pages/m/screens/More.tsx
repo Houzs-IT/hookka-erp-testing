@@ -15,6 +15,7 @@ import {
   DesktopAppLink,
   SignedInDevicesCard,
   ChangePasswordCard,
+  PrivacyPolicyCard,
 } from "../components";
 import { visibleModuleGroups, withMenuBadges, withRoleGates } from "../nav";
 import { useMenuBadges } from "../lib/use-menu-badges";
@@ -34,6 +35,7 @@ export default function MobileMore() {
         <ThemeToggleCard />
         <ChangePasswordCard />
         <SignedInDevicesCard />
+        <PrivacyPolicyCard />
         <InstallAppCard />
         <ModuleGroupList
           groups={withMenuBadges(withRoleGates(visibleModuleGroups(isNavAllowed), role), badges)}
