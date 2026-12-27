@@ -14,16 +14,19 @@
 //     an unmarked one is dropped before the app sees it.
 // ---------------------------------------------------------------------------
 import { getSql } from "./db-pg";
-import { reviewLoginProblems } from "./review-db";
+import { REVIEW_SCHEMA, reviewLoginProblems } from "./review-db";
 import {
   INVITE_PATH,
   REVIEW_MARKER,
   REVIEW_PREFIX,
   SESSION_COOKIE_NAME,
+  SIGN_IN_BY_NAME,
   SIGN_IN_BY_TOKEN,
   isMarked,
+  routedPath,
 } from "./review-route";
 import { scopedKv } from "./site-scope";
+import { REVIEW_BANNER_COOKIE } from "../../lib/review-cookie";
 
 /** Prefixes nobody may reach on the review copy. */
 export const CLOSED_IN_REVIEW = [
@@ -104,7 +107,7 @@ export async function unmarked(request: Request): Promise<Request> {
   const cookies = (headers.get("cookie") ?? "").split(";").flatMap((part) => {
     const eq = part.indexOf("=");
     const name = part.slice(0, eq).trim();
-    if (eq < 0 || name === REVIEW_MARKER) return [];
+    if (eq < 0 || name === REVIEW_MARKER || name === REVIEW_BANNER_COOKIE) return [];
     if (name !== SESSION_COOKIE_NAME) return [part.trim()];
     const value = part.slice(eq + 1).trim();
     return isMarked(value) ? [`${name}=${value.slice(REVIEW_PREFIX.length)}`] : [];
@@ -112,11 +115,12 @@ export async function unmarked(request: Request): Promise<Request> {
   if (cookies.length) headers.set("cookie", cookies.join("; "));
   else headers.delete("cookie");
 
-  if (url.pathname.startsWith(INVITE_PATH)) {
-    const token = url.pathname.slice(INVITE_PATH.length);
+  const path = routedPath(request.url) ?? "";
+  if (path.startsWith(INVITE_PATH)) {
+    const token = path.slice(INVITE_PATH.length);
     url.pathname = INVITE_PATH + (isMarked(token) ? token.slice(REVIEW_PREFIX.length) : "");
   }
-  const field = request.method === "POST" ? SIGN_IN_BY_TOKEN[url.pathname] : undefined;
+  const field = request.method === "POST" ? SIGN_IN_BY_TOKEN[path] : undefined;
   if (field) {
     const body = ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>;
     const token = body[field];
@@ -130,8 +134,21 @@ export async function unmarked(request: Request): Promise<Request> {
 const marker = (on: boolean) =>
   `${REVIEW_MARKER}=${on ? "1" : ""}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${on ? 43200 : 0}`;
 
+const banner = (on: boolean) =>
+  `${REVIEW_BANNER_COOKIE}=${on ? "1" : ""}; Secure; SameSite=Lax; Path=/; Max-Age=${on ? 43200 : 0}`;
+const SIGN_OUT = ["/api/auth/logout", "/api/worker-auth/logout"];
+
 /** The app's answer with what it handed out marked as the review copy's. */
 export async function marked(path: string, response: Response): Promise<Response> {
+  const out = await markTokens(path, response);
+  // A refused credential or a sign-out ends the visit; anything else renews it.
+  const over = out.status === 401 || SIGN_OUT.includes(path);
+  if (over) out.headers.append("set-cookie", marker(false));
+  out.headers.append("set-cookie", banner(!over));
+  return out;
+}
+
+async function markTokens(path: string, response: Response): Promise<Response> {
   const headers = new Headers(response.headers);
   const set = response.headers.getSetCookie();
   const sessionStart = `${SESSION_COOKIE_NAME}=`;
@@ -159,7 +176,6 @@ export async function marked(path: string, response: Response): Promise<Response
       return new Response(JSON.stringify(body), { status: response.status, headers });
     }
   }
-  if (path === "/api/worker-auth/logout") headers.append("set-cookie", marker(false));
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
@@ -182,18 +198,50 @@ const removalAnswer = (method: string) =>
     { status: method === "POST" ? 201 : 200 },
   );
 
+/** What the copy will store between rebuilds: the bytes of every change sent to
+ *  it, files and pictures kept in the database alike. Counted in the copy's own
+ *  database in one statement, so uploads arriving together cannot pass it. */
+export const WRITE_BUDGET_BYTES = 200 * 1024 * 1024;
+const MIN_CHARGE = 2048;
+
+/** Takes `bytes` from the budget (gives them back when negative). False: full. */
+export async function chargeWrite(connectionString: string, bytes: number, limit = WRITE_BUDGET_BYTES): Promise<boolean> {
+  const n = Math.trunc(bytes);
+  if (n > limit) return false;
+  const table = `${REVIEW_SCHEMA}.review_write_budget`;
+  const sql = getSql(connectionString);
+  try {
+    const rows = await sql.unsafe(
+      n < 0
+        ? `UPDATE ${table} SET bytes = greatest(0, bytes + (${n})) WHERE id = 1 RETURNING 1 AS ok`
+        : `INSERT INTO ${table} AS b (id, bytes) VALUES (1, ${n})
+           ON CONFLICT (id) DO UPDATE SET bytes = b.bytes + ${n} WHERE b.bytes + ${n} <= ${Math.trunc(limit)} RETURNING 1 AS ok`,
+    );
+    return n < 0 || rows.length > 0;
+  } finally {
+    await sql.end({ timeout: 1 }).catch(() => {});
+  }
+}
+
+/** Signing in and out stays possible when the copy is full. */
+const changesData = (method: string, path: string) =>
+  !["GET", "HEAD", "OPTIONS"].includes(method) &&
+  !(path in SIGN_IN_BY_NAME) && !(path in SIGN_IN_BY_TOKEN) && !SIGN_OUT.includes(path);
+
 const refuse = (status: number, error: string) => Response.json({ success: false, error }, { status });
 
 export function reviewHandler(
   app: App,
   check: (connectionString: string) => Promise<string[]> = checkReviewLogin,
   timeoutMs = CHECK_TIMEOUT_MS,
+  charge: (connectionString: string, bytes: number) => Promise<boolean> = chargeWrite,
 ) {
   let checkedAt = 0;
   let fileKey = "";
   return async (request: Request, env: Bindings, ctx: unknown): Promise<Response> => {
     try {
-      const path = new URL(request.url).pathname;
+      const path = routedPath(request.url);
+      if (path === null) return refuse(400, "This address cannot be read.");
       if (CLOSED_IN_REVIEW.some((p) => path === p || path.startsWith(p.endsWith("/") ? p : `${p}/`))) {
         return refuse(403, "This is not available in the review copy.");
       }
@@ -208,9 +256,17 @@ export function reviewHandler(
         checkedAt = Date.now();
       }
       if (REMOVAL_PATHS.includes(path)) return removalAnswer(request.method);
+      let taken = 0;
+      if (changesData(request.method, path)) {
+        const size = Number(request.headers.get("content-length")) || (await request.clone().arrayBuffer()).byteLength;
+        taken = Math.max(size, MIN_CHARGE);
+        if (!(await soon(charge(url, taken), timeoutMs))) return refuse(413, "The review copy is full until it is rebuilt.");
+      }
       const inner = await unmarked(request);
       if (env.REVIEW_FILES && !fileKey) fileKey = await fileKeyOf(env.SESSION_CACHE);
       const response = await app.fetch(inner, reviewEnv(env, fileKey) as never, ctx as never);
+      // A refused change stored nothing.
+      if (taken && response.status >= 400) await soon(charge(url, -taken), timeoutMs).catch(() => false);
       return await marked(path, response);
     } catch (err) {
       console.error("[review] request failed:", err instanceof Error ? err.message : String(err));

@@ -117,7 +117,7 @@ test("the copy marks what it hands out", async () => {
   headers.append("set-cookie", "hookka_session=abc; HttpOnly; Path=/");
   headers.append("set-cookie", "hookka_csrf=c; Path=/");
   const out = await review.marked("/api/auth/login", new Response("{}", { headers }));
-  assert.deepEqual(out.headers.getSetCookie().map((c) => c.split(";")[0]), ["hookka_session=rv_abc", "hookka_csrf=c", "hk_review=1"]);
+  assert.deepEqual(out.headers.getSetCookie().map((c) => c.split(";")[0]), ["hookka_session=rv_abc", "hookka_csrf=c", "hk_review=1", "hk_review_ui=1"]);
   const cleared = await review.marked("/api/auth/logout", new Response("{}", { headers: { "set-cookie": "hookka_session=; Max-Age=0; Path=/" } }));
   assert.match(cleared.headers.getSetCookie().join("\n"), /hookka_session=;[\s\S]*hk_review=;.*Max-Age=0/);
   const worker = await review.marked("/api/worker-auth/login", Response.json({ success: true, token: "abc" }));
@@ -210,8 +210,12 @@ test("nothing is bound or deployed by merging this", () => {
   const own = readFileSync("review-worker/wrangler.toml", "utf8").split("\n").filter((l) => !l.trim().startsWith("#")).join("\n");
   assert.doesNotMatch(own, /crons|\[triggers\]|\[\[services\]\]/);
   const workflow = readFileSync(".github/workflows/deploy.yml", "utf8");
-  const at = workflow.indexOf("- name: Deploy the store-review Worker");
-  assert.match(workflow.slice(at, at + 300), /if: github\.event_name == 'push' && github\.ref == 'refs\/heads\/main' && vars\.REVIEW_WORKER_DEPLOY == 'true'/);
+  // A job of its own after the release, so its failure cannot skip a release step.
+  const job = workflow.slice(workflow.indexOf("\n  review-worker:"));
+  assert.match(job, /needs: \[deploy\]/);
+  assert.match(job, /needs\.deploy\.result == 'success' && github\.event_name == 'push' && github\.ref == 'refs\/heads\/main' && vars\.REVIEW_WORKER_DEPLOY == 'true'/);
+  assert.equal(workflow.split("review-worker/wrangler.toml").length, 2);
+  assert.ok(job.includes("review-worker/wrangler.toml"));
 });
 
 // The copy's login sees schema "review", so a catalog lookup that names public
@@ -253,4 +257,109 @@ test("the setup script repeats no part of a password, whatever is in it", async 
       assert.match(said, /not a usable postgres/);
     }
   }
+});
+
+const APP_PATHS = ["/api/%69nternal/x", "/api/%61uth/login", "/api/auth/%6Cogin", "/api/a%2Fb", "/api/100%25", "/api/%E4%B8%AD", "/api/plain"];
+
+test("paths are decided on as the router matches them", async () => {
+  const { Hono } = await import("hono");
+  const router = new Hono();
+  router.all("*", (c) => c.text(c.req.path));
+  for (const path of APP_PATHS) {
+    assert.equal(route.routedPath(`${ORIGIN}${path}`), await (await router.fetch(req(path))).text(), path);
+  }
+  assert.equal(route.routedPath(`${ORIGIN}/api/%A4`), null);
+  // An encoded sign-in address is still a sign-in: the cookie does not decide it.
+  assert.equal(await route.isReviewRequest(req("/api/%61uth/oauth/google/start", cookie("hk_review=1"))), false);
+  assert.equal(await route.isReviewRequest(post("/api/%61uth/login", { email: "reviewer@store-review.invalid" })), true);
+  assert.equal(await route.isReviewRequest(post("/api/%61uth/login", { email: "boss@company.example" }, { cookie: "hk_review=1" })), false);
+  const binding = { fetch: async () => new Response("copy") };
+  assert.equal((await route.answerFromReview(binding, req("/api/%A4", cookie("hk_review=1")))).status, 400);
+});
+
+test("the copy closes its machine routes however they are spelled", async () => {
+  let served = 0;
+  const handler = review.reviewHandler({ fetch: async () => (served++, new Response("{}")) }, async () => []);
+  const env = { HYPERDRIVE: { connectionString: "x" }, SESSION_CACHE: {} };
+  for (const path of ["/api/%69nternal/run", "/api/%6Dcp", "/api/admin/%68ealth"]) {
+    assert.equal((await handler(req(path), env, {})).status, 403, path);
+  }
+  assert.equal((await handler(req("/api/%A4"), env, {})).status, 400);
+  assert.equal(served, 0);
+});
+
+test("a review sign-in does not replace a real person's session", async () => {
+  let asked = 0;
+  const binding = { fetch: async () => (asked++, new Response("copy")) };
+  const real = { cookie: "hookka_session=real-abc" };
+  for (const r of [
+    post("/api/auth/login", { email: "reviewer@store-review.invalid" }, real),
+    post("/api/worker-auth/login", { empNo: "REVIEW01" }, real),
+    post("/api/auth/accept-invite", { token: "rv_abc" }, real),
+    post("/api/auth/%6Cogin", { email: "reviewer@store-review.invalid" }, real),
+  ]) {
+    const res = await route.answerFromReview(binding, r);
+    assert.equal(res.status, 409, r.url);
+    assert.match((await res.json()).error, /signed in to the company system/);
+    assert.deepEqual(res.headers.getSetCookie(), []);
+  }
+  assert.equal(asked, 0);
+  // A review session in the browser may sign in again.
+  await route.answerFromReview(binding, post("/api/auth/login", { email: "reviewer@store-review.invalid" }, { cookie: "hookka_session=rv_abc" }));
+  assert.equal(asked, 1);
+});
+
+const cleared = (res) => res.headers.getSetCookie().filter((c) => /^hk_review(_ui)?=;/.test(c)).map((c) => c.split("=")[0]).sort();
+
+test("the copy shows its banner, and a refused credential or a sign-out ends it", async () => {
+  const ok = await review.marked("/api/customers", new Response("{}"));
+  assert.ok(ok.headers.getSetCookie().some((c) => c.startsWith("hk_review_ui=1;") && !c.includes("HttpOnly")));
+  for (const res of [
+    await review.marked("/api/customers", new Response("{}", { status: 401 })),
+    await review.marked("/api/auth/logout", new Response("{}")),
+    await review.marked("/api/worker-auth/logout", new Response("{}")),
+  ]) {
+    assert.deepEqual(cleared(res), ["hk_review", "hk_review_ui"]);
+  }
+  const { REVIEW_BANNER_COOKIE } = await import("../src/lib/review-cookie.ts");
+  assert.equal(REVIEW_BANNER_COOKIE, "hk_review_ui");
+  assert.match(readFileSync("src/main.tsx", "utf8"), /<ReviewCopyBanner \/>/);
+});
+
+test("a real sign-in clears what a review visit left, and only then", async (t) => {
+  const answers = [];
+  t.mock.method(app, "fetch", async () => answers.shift());
+  const env = { REVIEW_APP: { fetch: async () => new Response("copy") } };
+  const left = { cookie: "hk_review=1; hk_review_ui=1" };
+  const send = async (request, answer) => {
+    answers.push(answer);
+    return onRequest({ request, env, waitUntil() {} });
+  };
+  const office = () => new Response("{}", { headers: { "set-cookie": "hookka_session=abc; Path=/" } });
+  assert.deepEqual(cleared(await send(post("/api/auth/login", { email: "boss@company.example" }, left), office())), ["hk_review", "hk_review_ui"]);
+  assert.deepEqual(cleared(await send(post("/api/worker-auth/login", { empNo: "EMP-001" }, left), new Response("{}"))), ["hk_review", "hk_review_ui"]);
+  assert.deepEqual(cleared(await send(post("/api/auth/login", { email: "boss@company.example" }, left), new Response("{}", { status: 401 }))), []);
+  assert.deepEqual(cleared(await send(post("/api/auth/login", { email: "boss@company.example" }), office())), []);
+});
+
+test("changes are counted against the copy's storage, and a refused one is given back", async () => {
+  const taken = [];
+  let room = true;
+  const charge = async (_url, n) => (taken.push(n), n < 0 || room);
+  let status = 200;
+  const handler = review.reviewHandler({ fetch: async () => new Response("{}", { status }) }, async () => [], 1000, charge);
+  const env = { HYPERDRIVE: { connectionString: "x" }, SESSION_CACHE: {} };
+  const send = (path, size = 10) => handler(req(path, { method: "POST", body: { p: "x".repeat(size) } }), env, {});
+  await send("/api/worker/issues", 50000);
+  assert.ok(taken[0] > 50000);
+  status = 400;
+  await send("/api/worker/issues");
+  assert.deepEqual(taken.slice(1), [2048, -2048]);
+  status = 200;
+  await handler(req("/api/customers"), env, {});
+  await send("/api/auth/login");
+  await send("/api/worker-auth/logout");
+  assert.equal(taken.length, 3);
+  room = false;
+  assert.equal((await send("/api/worker/issues")).status, 413);
 });

@@ -321,6 +321,18 @@ test("the reviewer uploads a file and reads it back from the copy's own bucket",
   assert.equal(media.status, 200);
 });
 
+test("changes arriving together cannot pass the copy's storage budget", async () => {
+  const { chargeWrite } = await import("../../src/api/lib/review-app.ts");
+  const url = asReviewRole();
+  const [{ bytes: before }] = await admin.unsafe("SELECT coalesce(max(bytes), 0)::int AS bytes FROM review.review_write_budget");
+  assert.ok(before > 0, "the reviewer's earlier writes were counted");
+  const got = await Promise.all(Array.from({ length: 8 }, () => chargeWrite(url, 1000, before + 3000)));
+  assert.equal(got.filter(Boolean).length, 3);
+  assert.equal(await chargeWrite(url, -1000, before + 3000), true);
+  assert.equal(await chargeWrite(url, 1000, before + 3000), true);
+  assert.equal(await chargeWrite(url, 1, before + 3000), false);
+});
+
 test("outside calls stay shut for the reviewer", async () => {
   for (const [method, path] of [["POST", "/api/internal/email/flush"], ["GET", "/api/mcp"], ["GET", "/api/admin/health"], ["GET", "/api/auth/oauth/google/start"]]) {
     const r = await call(method, path, { jar: office });

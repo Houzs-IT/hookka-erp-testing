@@ -126,6 +126,8 @@ export async function buildReviewCopy(sql, { password = null, resetReviewer = fa
     await tx.unsafe(`SET LOCAL ROLE ${REVIEW_ROLE}`);
     await tx.unsafe(`SET LOCAL search_path = ${REVIEW_SCHEMA}, public`);
     const { skippedIndexes } = await writeStructure(tx, structure);
+    // The copy's storage budget (chargeWrite in src/api/lib/review-app.ts).
+    await tx.unsafe(`CREATE TABLE ${REVIEW_SCHEMA}.review_write_budget (id integer PRIMARY KEY, bytes bigint NOT NULL)`);
     await tx.unsafe(`SET LOCAL search_path = ${REVIEW_SCHEMA}`);
     await assertStaysInside(tx);
     const differences = await structureDifferences(tx);

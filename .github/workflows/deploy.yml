@@ -306,17 +306,6 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy dist --project-name=hookka-erp-testing --branch=${{ github.ref_name }}
 
-      # The store-review copy (docs/STORE-REVIEW-COPY.md) runs the same code in a
-      # second Worker, so it is published with each release to stay in step.
-      # Off until the repository variable is set. Never on a pull request.
-      - name: Deploy the store-review Worker
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.REVIEW_WORKER_DEPLOY == 'true'
-        uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: deploy --config review-worker/wrangler.toml
-
       - name: Save assets for the next deploy
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         uses: actions/cache/save@v6
@@ -424,3 +413,26 @@ jobs:
                 body,
               });
             }
+
+  # The store-review copy (docs/STORE-REVIEW-COPY.md) runs the same code in a
+  # second Worker, so it is published after each release to stay in step. A job
+  # of its own: its failure shows red and leaves the release's own steps alone.
+  # Off until the repository variable is set. Never on a pull request.
+  review-worker:
+    needs: [deploy]
+    if: ${{ !cancelled() && needs.deploy.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.REVIEW_WORKER_DEPLOY == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-node-modules
+      - name: Stamp build commit for /api/health
+        run: echo "export const BUILD_COMMIT = \"${{ github.sha }}\";" > src/api/build-stamp.ts
+      - name: Deploy the store-review Worker
+        uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: deploy --config review-worker/wrangler.toml

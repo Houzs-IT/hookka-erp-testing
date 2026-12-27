@@ -1,7 +1,6 @@
 // ============================================================
 // HOOKKA ERP - Shared Mutable Mock Data Store
-// Types and helpers from before the database. The sample records were removed:
-// this repository is public.
+// Types and helpers from before the database. It holds no sample records.
 // Matches Google Sheet "Production Sheet" structure
 // ============================================================
 

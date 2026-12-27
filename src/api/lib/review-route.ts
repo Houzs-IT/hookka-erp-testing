@@ -24,6 +24,7 @@
 // in the review schema, and a real one only in the real one.
 // ---------------------------------------------------------------------------
 import { empNoKey } from "../../lib/emp-no";
+import { REVIEW_BANNER_COOKIE } from "../../lib/review-cookie";
 
 export const REVIEW_PREFIX = "rv_";
 export const REVIEW_MARKER = "hk_review";
@@ -42,7 +43,7 @@ export const isReviewEmpNo = (v: unknown): boolean => typeof v === "string" && /
 export const isMarked = (v: unknown): v is string => typeof v === "string" && v.startsWith(REVIEW_PREFIX);
 
 /** Sign-in by an account: the body field that names it. */
-const SIGN_IN_BY_NAME: Record<string, ["email" | "empNo", (v: unknown) => boolean]> = {
+export const SIGN_IN_BY_NAME: Record<string, ["email" | "empNo", (v: unknown) => boolean]> = {
   "/api/auth/login": ["email", isReviewEmail],
   "/api/auth/forgot-password": ["email", isReviewEmail],
   "/api/worker-auth/login": ["empNo", isReviewEmpNo],
@@ -78,8 +79,23 @@ async function peek(request: Request): Promise<Record<string, unknown>> {
   return body && typeof body === "object" ? (body as Record<string, unknown>) : {};
 }
 
+/** The path the router will match (Hono decodes before it routes), or null when
+ *  it cannot be decoded. */
+export function routedPath(url: string): string | null {
+  const { pathname } = new URL(url);
+  try {
+    return decodeURI(pathname.replace(/%25/g, "%2525"));
+  } catch {
+    return null;
+  }
+}
+
+/** The sign-in steps that hand out a session. */
+const STARTS_SESSION = ["/api/auth/login", "/api/worker-auth/login", ...Object.keys(SIGN_IN_BY_TOKEN)];
+
 export async function isReviewRequest(request: Request): Promise<boolean> {
-  const path = new URL(request.url).pathname;
+  const path = routedPath(request.url);
+  if (path === null) return false;
   if (request.method === "POST" && path in SIGN_IN_BY_NAME) {
     const [field, matches] = SIGN_IN_BY_NAME[path];
     return matches((await peek(request))[field]);
@@ -109,11 +125,34 @@ export type ReviewBinding = { fetch(request: Request): Promise<Response> };
  * by the real database.
  */
 export async function answerFromReview(binding: ReviewBinding | undefined, request: Request): Promise<Response | null> {
-  if (!binding || !(await isReviewRequest(request))) return null;
+  if (!binding) return null;
+  const path = routedPath(request.url);
+  if (path === null) return Response.json({ success: false, error: "This address cannot be read." }, { status: 400 });
+  if (!(await isReviewRequest(request))) return null;
+  const session = cookieValue(request.headers.get("cookie"), SESSION_COOKIE_NAME);
+  if (request.method === "POST" && STARTS_SESSION.includes(path) && session && !isMarked(session)) {
+    const error = "This browser is signed in to the company system. Sign out there first, or use a private window.";
+    return Response.json({ success: false, error }, { status: 409 });
+  }
   try {
     return await binding.fetch(request);
   } catch (err) {
     console.error("[review] the review copy did not answer:", err instanceof Error ? err.message : String(err));
     return Response.json({ success: false, error: "The review copy is not available right now." }, { status: 503 });
   }
+}
+
+/** A real sign-in that succeeded ends what an earlier review visit left behind. */
+export function forgetReview(request: Request, response: Response): Response {
+  const cookies = request.headers.get("cookie");
+  const left = [REVIEW_MARKER, REVIEW_BANNER_COOKIE].filter((n) => cookieValue(cookies, n) !== null);
+  if (!left.length) return response;
+  const start = `${SESSION_COOKIE_NAME}=`;
+  const signedIn =
+    response.headers.getSetCookie().some((c) => c.startsWith(start) && !c.startsWith(`${start};`)) ||
+    (response.status === 200 && request.method === "POST" && routedPath(request.url) === "/api/worker-auth/login");
+  if (!signedIn) return response;
+  const out = new Response(response.body, response);
+  for (const name of left) out.headers.append("set-cookie", `${name}=; Secure; SameSite=Lax; Path=/; Max-Age=0`);
+  return out;
 }

@@ -57,22 +57,12 @@ test("the seed never invents a bank account", async () => {
   // payslips table, so 67 stored payslips would have PRINTED an account that
   // does not exist. Blanking prod fixes the rows that are there; this stops a
   // re-seed from putting them back (owner: 「假的acc就不要放了 放空都好过放假的」).
-  //
-  // Scanned as source text rather than imported: mock-data.ts resolves "@/lib"
-  // through the Vite alias, which the test runner has no idea about.
+  // There are no sample payslips at all now.
   const src = await readFile(resolve(process.cwd(), "src/lib/mock-data.ts"), "utf8");
-  // Object-literal assignments only — `bankAccount: string;` in the type is a
-  // declaration, not a value, and matching it would fail on nothing real.
-  const assignments = [...src.matchAll(/^\s*bankAccount:\s*(.+?),\s*$/gm)].map((m) =>
-    m[1].trim(),
-  );
-  // The sample payslips are gone; anything that brings them back must stay blank.
-  for (const value of assignments) {
-    assert.ok(
-      value === '""' || value === "''",
-      `seed must not invent a bank account, got bankAccount: ${value}`,
-    );
-  }
+  assert.match(src, /export const payslipDetails[^=]*=\s*\[\];/);
+  assert.doesNotMatch(src, /bankAccount:\s*["'`][^"'`]+["'`]/);
+  const seed = await readFile(resolve(process.cwd(), "scripts/seed.sql"), "utf8");
+  assert.doesNotMatch(seed, /INSERT (OR \w+ )?INTO payslip_details/);
 });
 
 test("a transfer with nothing set SAYS so — never a silent blank", () => {
