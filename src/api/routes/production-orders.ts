@@ -5,6 +5,7 @@ import { finishedWithPacking, finishFibreWithPacking } from "../lib/fibre-with-p
 import { STEP_FROM_STOCK, stockFilledAmong } from "../lib/spare-wip-store";
 import { resolveSearchLimit, SEARCH_ROW_MAX, splitSearchPage } from "./production-orders/po-search";
 import { historyLimit, parseHistoryCursor, type HistoryPage } from "./production-orders/po-history";
+import { keptPoList } from "./production-orders/kept-list";
 // ---------------------------------------------------------------------------
 // D1-backed production-orders route.
 //
@@ -98,8 +99,7 @@ import { deptLabel } from "../../lib/status-labels";
 import { getOrgId } from "../lib/tenant";
 import {
   poListCacheVersion,
-  bumpPoListCacheVersion,
-  predatesOwnPoWrite,
+  sheetsLookAfterSave,
 } from "../lib/po-list-cache";
 import { loadLeadTimeSettings } from "../lib/lead-times";
 import { refreshCurrentDepartment } from "../lib/po-current-department";
@@ -109,7 +109,6 @@ import {
 } from "../lib/fabric-validation";
 // Helpers extracted to ./production-orders/_helpers (behaviour-preserving split).
 import {
-  PO_LIST_BODY_TTL_S,
   applyPoStatusChange,
   applyPoUpdate,
   applyPoUpdates,
@@ -117,7 +116,6 @@ import {
   resolveSequenceActor,
   applyWipInventoryChange,
   attachCustomerSO,
-  buildPoListBodyKey,
   buildPoListCacheKey,
   cascadePoCompletionToCO,
   cascadePoCompletionToSO,
@@ -144,7 +142,6 @@ import {
   recomputePoStatusAndProgress,
   scanOrgId,
   scheduleFireAndForget,
-  schedulePoListBodyRefresh,
   slimJobCardsToPlanningLite,
   upstreamRefusal,
   type PoUpdateBody,
@@ -1205,191 +1202,47 @@ app.get("/", async (c) => {
   keyUrl.searchParams.delete("ifVersion");
   const ifVersion = c.req.query("ifVersion");
 
-  // Builds the full non-paginated list payload through the snapshot layer.
-  // `swr` selects serve-stale-while-revalidate: true on the user-facing path
-  // (a stale snapshot returns instantly, refresh runs in background); false
-  // on the KV background refresh (already off the request path — wait for
-  // fresh data so the stored body is current, and skip the version bump).
-  const buildListPayload = async (swr: boolean) => {
-    // The snapshot is keyed by org + query string, not by user, so a scoped
-    // payload must never enter it — one salesperson's narrowed list would be
-    // served to the whole factory. Few enough scoped users to just compute.
-    if (isCustomerScoped(c)) {
-      const data = await fetchFilteredPOs(
-        c.var.DB, orgId, statuses, includeJobCards, includeArchive, minimal,
-        deptFilter, dueFrom, dueTo, catFilter, excludeCompleted, null,
-        poCustomerScope,
-      );
-      await attachCustomerSO(
-        c.var.DB,
-        data as Array<{ salesOrderId: string; consignmentOrderId: string; customerSO: string }>,
-      );
-      return { success: true as const, data: data as unknown[], total: data.length };
+  if (!paginate) {
+    // Everybody who may see every order shares one stored copy. A list narrowed to a
+    // salesperson's customers never enters it: its key carries no user (BUG-2026-10-16-296).
+    if (c.env.SESSION_CACHE && !isCustomerScoped(c) && minimal && !includeArchive) {
+      const filter = { statuses, deptFilter, dueFrom, dueTo, catFilter, excludeCompleted };
+      return keptPoList(c, orgId, keyUrl, { filter, cards: includeJobCards, lite: jobCardsLite }, ifVersion);
     }
-    const { withSnapshot } = await import("../lib/snapshot");
-    // The version token is NOT decoration. A stored snapshot row is only
-    // rebuilt when a source table changes, so a change to the payload's SHAPE
-    // keeps being served from rows built by the previous code until somebody
-    // happens to touch a production order. v2 (2026-09-23, DEV-05): the
-    // projection gained isStock + stockOriginSoId, and without a bump the
-    // Delivery page kept reading a payload that had neither — the same
-    // BUG-2026-09-23-184 symptom a second time, from a different cause.
-    // v4 (2026-12-23): other departments' cards carry wipType (divan padlock).
-    // v5 (2026-12-25): other departments' cards lost expectedDueDate and prerequisiteMet, Fab Cut cards became slim.
-    // Bump this on ANY payload shape change; `overdueCountsCacheKey` carries
-    // its own vN for exactly this reason.
-    const snapshotCacheKey =
-      "v5&" +
-      keyUrl.searchParams.toString().split("&").sort().join("&");
-    return withSnapshot<{
-      success: true;
-      data: unknown[];
-      total: number;
-    }>(
-      c.var.DB,
-      {
-        tableName: "production_orders_list_snapshot",
-        sourceTables: ["production_orders", "job_cards", "sales_orders", "consignment_orders"],
-      },
-      orgId,
-      async () => {
-        const data = await fetchFilteredPOs(
-          c.var.DB,
-          orgId,
-          statuses,
-          includeJobCards,
-          includeArchive,
-          minimal,
-          deptFilter,
-          dueFrom,
-          dueTo,
-          catFilter,
-          excludeCompleted,
-          null,
-          poCustomerScope,
-        );
-        await attachCustomerSO(
-          c.var.DB,
-          data as Array<{
-            salesOrderId: string;
-            consignmentOrderId: string;
-            customerSO: string;
-          }>,
-        );
-        // Planning's include=jobCards-lite → slim each JC to its 12 read fields
-        // BEFORE the snapshot stores the body (so the cached body is already the
-        // slim shape). Only touches the lite request; the full include=jobCards
-        // path is byte-identical.
-        if (jobCardsLite) slimJobCardsToPlanningLite(data);
-        return { success: true, data, total: data.length };
-      },
-      snapshotCacheKey,
-      c,
-      swr
-        ? {
-            // Serve-stale-while-revalidate: a stale dept sheet is returned
-            // instantly (no ~2-3s recompute wait) and refreshed in the
-            // background. onRevalidated bumps this endpoint's KV version when
-            // the refresh lands so the edge cache stops serving the stale body
-            // it cached during the SWR window.
-            staleWhileRevalidate: true,
-            onRevalidated: () => bumpPoListCacheVersion(c, orgId),
-          }
-        : undefined,
+    const data = await fetchFilteredPOs(
+      c.var.DB, orgId, statuses, includeJobCards, includeArchive, minimal,
+      deptFilter, dueFrom, dueTo, catFilter, excludeCompleted, null,
+      poCustomerScope,
     );
-  };
-
-  // Cache check. Non-paginated list: stable body key + version-in-metadata so
-  // a version mismatch serves the previous body instantly (X-Cache: STALE)
-  // and refreshes in the background — see the buildPoListBodyKey comment.
-  // Paginated path keeps the original versioned-key behaviour. Scoped users skip KV (keys carry no user, BUG-2026-10-16-296).
-  const kvCache = c.env.SESSION_CACHE;
-  let cacheKeyForWrite: string | null = null;
-  let bodyKeyForWrite: string | null = null;
-  let versionAtRead: string | null = null;
-  let afterOwnWrite = false;
-  if (kvCache && !isCustomerScoped(c)) {
-    const version = await poListCacheVersion(c, orgId);
-    versionAtRead = version;
-    if (!paginate) {
-      const bodyKey = buildPoListBodyKey(orgId, keyUrl);
-      bodyKeyForWrite = bodyKey;
-      try {
-        const got = (await kvCache.getWithMetadata(bodyKey)) as {
-          value: string | null;
-          metadata: { v?: string; h?: string } | null;
-        } | null;
-        const isFresh = got?.metadata?.v === version;
-        afterOwnWrite =
-          !isFresh && (await predatesOwnPoWrite(c, orgId, got?.metadata?.v));
-        if (got && got.value !== null && !afterOwnWrite) {
-          if (!isFresh) {
-            schedulePoListBodyRefresh(c, orgId, bodyKey, () =>
-              buildListPayload(false),
-            );
-          }
-          // No ETag for scoped users: the response middleware narrows this
-          // shared body per user, so its hash does not name what they get.
-          return poListBodyResponse(
-            c.req.header("If-None-Match"),
-            got.value,
-            isCustomerScoped(c) ? undefined : got.metadata?.h,
-            isFresh ? "HIT" : "STALE",
-            ifVersion,
-          );
-        }
-      } catch (err) {
-        console.error("[poList cache] kv get failed", err);
-      }
-    } else {
-      const cacheKey = buildPoListCacheKey(orgId, version, keyUrl);
-      try {
-        const cached = await kvCache.get(cacheKey);
-        if (cached !== null) {
-          return new Response(cached, {
-            status: 200,
-            headers: {
-              "Content-Type": "application/json",
-              "X-Cache": "HIT",
-            },
-          });
-        }
-      } catch (err) {
-        console.error("[poList cache] kv get failed", err);
-      }
-      cacheKeyForWrite = cacheKey;
-    }
+    await attachCustomerSO(
+      c.var.DB,
+      data as Array<{ salesOrderId: string; consignmentOrderId: string; customerSO: string }>,
+    );
+    if (jobCardsLite) slimJobCardsToPlanningLite(data);
+    const body = JSON.stringify({ success: true, data, total: data.length });
+    // No ETag for scoped users: the response middleware narrows this body once more,
+    // so its hash does not name what they get.
+    const h = isCustomerScoped(c) ? undefined : await poListBodyHash(body);
+    return poListBodyResponse(c.req.header("If-None-Match"), body, h, "MISS", ifVersion);
   }
 
-  if (!paginate) {
-    // Phase 6 (2026-05-24): the heavy fetch runs through the cache-aside
-    // snapshot pattern — see buildListPayload above. The snapshot cache key
-    // encodes every query param so dept tabs / category filters /
-    // completed-toggle each get their own entry; source tables =
-    // production_orders + job_cards so the next read after any PO/JC write
-    // auto-recomputes. The KV layer above sits in front as the edge cache;
-    // since 2026-07-03 it stores the body under a stable key with the org
-    // version in metadata so version mismatches serve stale instantly.
-    const cached = await buildListPayload(!afterOwnWrite);
-    const body = JSON.stringify(cached);
-    const h = await poListBodyHash(body);
-    if (bodyKeyForWrite && kvCache) {
-      const writePromise = kvCache
-        .put(bodyKeyForWrite, body, {
-          expirationTtl: PO_LIST_BODY_TTL_S,
-          metadata: { v: versionAtRead ?? "0", h },
-        })
-        .catch((err) => console.error("[poList cache] kv put failed", err));
-      if (c.executionCtx?.waitUntil) c.executionCtx.waitUntil(writePromise);
-      else void writePromise;
+  // One page: kept for a minute under a key with the list version in it.
+  const kvCache = c.env.SESSION_CACHE;
+  let cacheKeyForWrite: string | null = null;
+  if (kvCache && !isCustomerScoped(c)) {
+    const cacheKey = buildPoListCacheKey(orgId, await poListCacheVersion(c, orgId), keyUrl);
+    try {
+      const cached = await kvCache.get(cacheKey);
+      if (cached !== null) {
+        return new Response(cached, {
+          status: 200,
+          headers: { "Content-Type": "application/json", "X-Cache": "HIT" },
+        });
+      }
+    } catch (err) {
+      console.error("[poList cache] kv get failed", err);
     }
-    return poListBodyResponse(
-      c.req.header("If-None-Match"),
-      body,
-      isCustomerScoped(c) ? undefined : h,
-      "MISS",
-      ifVersion,
-    );
+    cacheKeyForWrite = cacheKey;
   }
 
   const page = Math.max(1, parseInt(pageParam ?? "1", 10) || 1);
@@ -1464,6 +1317,7 @@ app.get("/historical-fgs", async (c) => {
 // for FG mode), resets worker-side state, generates a placeholder SOH SO,
 // and creates a new PO linked to it.
 // ---------------------------------------------------------------------------
+app.use("/stock", sheetsLookAfterSave);
 app.post("/stock", async (c) => {
   const denied = await requirePermission(c, "production-orders", "create");
   if (denied) return denied;
@@ -1663,6 +1517,7 @@ app.post("/stock", async (c) => {
 // the diffs in either mode, so the caller can verify scope before
 // committing.
 // ---------------------------------------------------------------------------
+app.use("/resync-po-numbers", sheetsLookAfterSave);
 app.post("/resync-po-numbers", async (c) => {
   const denied = await requirePermission(c, "production-orders", "update");
   if (denied) return denied;
@@ -3949,6 +3804,8 @@ app.patch("/:id", async (c) => {
 //            stay COMPLETED — re-dating finished work is wrong and
 //            would orphan fg_units + cost_ledger entries.
 // ---------------------------------------------------------------------------
+
+for (const action of ["hold", "resume", "cancel", "uncancel"]) app.use(`/:id/${action}`, sheetsLookAfterSave);
 
 app.post("/:id/hold", async (c) => {
   const denied = await requirePermission(c, "production-orders", "update");

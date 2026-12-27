@@ -34,5 +34,7 @@ test("it still warms the answers that pages do read", () => {
 test("no production list is stored under a hand-written key", () => {
   const routes = read("src/api/routes/production-orders.ts") + read("src/api/routes/production-orders/_helpers.ts");
   assert.doesNotMatch(routes, /["'`]excludeCompleted=true&fields=minimal/);
-  assert.match(routes, /"v\d+&" \+/, "the route's versioned key moved: check who else builds one");
+  const kept = read("src/api/routes/production-orders/kept-list.ts");
+  assert.equal((routes + kept + worker).match(/pos:kept:/g)?.length, 1, "somebody else spells the key of the stored list");
+  assert.match(kept, /const key = buildPoListBodyKey\(orgId, keyUrl\);/);
 });

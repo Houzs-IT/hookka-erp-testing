@@ -23,22 +23,17 @@ function listHandler() {
   return next < 0 ? after : after.slice(0, next + 1);
 }
 
-test("the list's KV block is skipped entirely for customer-scoped users", () => {
+test("the stored lists are skipped entirely for customer-scoped users", () => {
+  // What they are handed and what is stored is tested in tests/kept-list.test.mjs
+  // ("a salesperson's own list never meets the stored one").
   const h = listHandler();
-  const guard = h.search(/if \(kvCache && !isCustomerScoped\(c\)\) \{/);
-  assert.ok(
-    guard > 0,
-    "GET / must open its KV block with `if (kvCache && !isCustomerScoped(c))`: the KV keys carry no user scope, so a scoped user's narrowed list would be written to the shared org entry",
-  );
-  // Every KV read, write key and the background refresh must sit behind it.
-  for (const marker of [
-    "bodyKeyForWrite = bodyKey",
-    "cacheKeyForWrite = cacheKey",
-    "schedulePoListBodyRefresh(",
-    "kvCache.getWithMetadata(",
-    "kvCache.get(cacheKey)",
-  ]) {
-    const at = h.indexOf(marker);
-    assert.ok(at > guard, `\`${marker}\` must come after the scoped-user guard`);
+  const stored = h.search(/if \(c\.env\.SESSION_CACHE && !isCustomerScoped\(c\) && [^)]*\) \{/);
+  assert.ok(stored > 0, "the stored list must be behind `!isCustomerScoped(c)`: its key carries no user");
+  assert.equal(h.split("keptPoList(").length, 2);
+  assert.ok(h.indexOf("keptPoList(") > stored);
+  const page = h.search(/if \(kvCache && !isCustomerScoped\(c\)\) \{/);
+  assert.ok(page > 0, "the stored page must be behind the same question");
+  for (const marker of ["kvCache.get(cacheKey)", "cacheKeyForWrite = cacheKey"]) {
+    assert.ok(h.indexOf(marker) > page, `\`${marker}\` must come after the scoped-user guard`);
   }
 });
