@@ -133,6 +133,13 @@ test("the office corrects the times while the database gives up half way: all of
   assert.ok(cut.status >= 500, JSON.stringify(cut)); // a question cut off for its length is a 500, a busy database a 503
   assert.deepEqual([left("desk"), out()], [DONE, "15:00"]);
   db.raw.exec("DROP VIEW dept_scan_events; ALTER TABLE scans_kept RENAME TO dept_scan_events");
+  // The same while the new hours are being written: a refused write is not on the adapter's list of refused reads.
+  db.raw.prepare("CREATE FUNCTION no_answer_row() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'canceling statement due to statement timeout' USING ERRCODE = '57014'; END $$").run();
+  db.raw.exec("CREATE TRIGGER no_hours BEFORE INSERT ON working_hour_entries FOR EACH ROW EXECUTE FUNCTION no_answer_row()");
+  const cutWriting = await put("16:00");
+  assert.ok(cutWriting.status >= 500, JSON.stringify(cutWriting));
+  assert.deepEqual([left("desk"), out()], [DONE, "15:00"]);
+  db.raw.exec("DROP TRIGGER no_hours ON working_hour_entries");
   const done = await put("16:00");
   assert.equal(done.status, 200, JSON.stringify(done.body));
   assert.deepEqual([left("desk"), out()], [[[7], [[2, "AUTO"]], null], "16:00"]);

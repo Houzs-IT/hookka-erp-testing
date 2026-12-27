@@ -31,6 +31,7 @@ import { mutateJson, refreshList, refreshOne, newIdOf } from "./mutate";
 import { todayYmdMY } from "@/lib/utils";
 import { resultAnswered } from "@/lib/idempotency-key";
 import { isInvoiceableDo } from "@/lib/invoiceable-do";
+import { SHIPMENT_FIELDS, landedCostBody, shipmentBody, type ShipmentEdit } from "@/lib/grn-shipment";
 
 // ---------------------------------------------------------------------------
 // Small shared helpers.
@@ -875,113 +876,6 @@ function ccError(raw: string): string | null {
   return bad ? `"${bad}" is not a valid email address.` : null;
 }
 
-// ---------------------------------------------------------------------------
-// MAIL — reply inside a thread (T-012 R16). The API addresses the reply by
-// mode: "reply" → whoever wrote last; "reply_all" → everyone on that message.
-// POST /api/mail-center/threads/:id/reply.
-// ---------------------------------------------------------------------------
-export function replyMailSpec(threadId: string, counterparty: string): FormSpec {
-  return {
-    title: "Reply",
-    submitLabel: "Send reply",
-    fields: [
-      {
-        name: "mode",
-        label: "Reply to",
-        kind: "select" as const,
-        required: true,
-        full: true,
-        options: [
-          { value: "reply", label: counterparty ? `${counterparty} (whoever wrote last)` : "Whoever wrote last" },
-          { value: "reply_all", label: "Everyone on the latest message" },
-        ],
-      },
-      { name: "cc", label: "Extra Cc", kind: "text" as const, full: true, placeholder: "a@x.com, b@y.com", hint: "Optional, comma-separated" },
-      { name: "text", label: "Message", kind: "textarea" as const, required: true, full: true },
-    ],
-    initial: { mode: "reply", cc: "", text: "" },
-    validate: (v) => ccError(s(v.cc)),
-    submit: async (v) => {
-      const body: Record<string, unknown> = {
-        mode: s(v.mode) === "reply_all" ? "reply_all" : "reply",
-        text: s(v.text),
-      };
-      // Only send cc when typed: an absent cc lets the API derive it from
-      // the mode (reply-all), a present one replaces the derived set.
-      if (s(v.cc).trim()) body.cc = s(v.cc).trim();
-      const res = await mutateJson(
-        `/api/mail-center/threads/${encodeURIComponent(threadId)}/reply`,
-        "POST",
-        body,
-      );
-      if (!res.ok) return { ok: false, error: res.error };
-      refreshOne(`/api/mail-center/threads/${encodeURIComponent(threadId)}`);
-      refreshList("/api/mail-center/threads");
-      return { ok: true };
-    },
-  };
-}
-
-// ---------------------------------------------------------------------------
-// MAIL — forward a thread as a new email (T-012 R16). Prefilled subject +
-// quoted body; the operator types the recipient. POST /api/mail-center/compose
-// with forwardOf so the audit row reads "forward".
-// ---------------------------------------------------------------------------
-export function forwardMailSpec(args: {
-  threadId: string;
-  fromAddress: string;
-  subject: string;
-  body: string;
-}): FormSpec {
-  const subject = /^fwd?:/i.test(args.subject.trim())
-    ? args.subject.trim()
-    : `Fwd: ${args.subject.trim() || "(no subject)"}`;
-  return {
-    title: "Forward",
-    submitLabel: "Send",
-    fields: [
-      {
-        name: "fromAddress",
-        label: "From",
-        kind: "select" as const,
-        required: true,
-        full: true,
-        placeholder: "Select mailbox…",
-        optionsUrl: "/api/mail-center/addresses",
-        optionsSelect: (resp: unknown): unknown[] => (Array.isArray(resp) ? resp : []),
-        optionsMap: (r: unknown): SelectOption => {
-          const o = (r ?? {}) as Record<string, unknown>;
-          const addr = s(o.address);
-          return { value: addr, label: s(o.label) ? `${s(o.label)} <${addr}>` : addr };
-        },
-      },
-      { name: "to", label: "To", kind: "text" as const, required: true, full: true, placeholder: "name@example.com" },
-      { name: "cc", label: "Cc", kind: "text" as const, full: true, placeholder: "a@x.com, b@y.com", hint: "Optional, comma-separated" },
-      { name: "subject", label: "Subject", kind: "text" as const, required: true, full: true },
-      { name: "text", label: "Message", kind: "textarea" as const, required: true, full: true },
-    ],
-    initial: { fromAddress: args.fromAddress, to: "", cc: "", subject, text: args.body },
-    validate: (v) => ccError(s(v.to)) ?? ccError(s(v.cc)),
-    submit: async (v) => {
-      const res = await mutateJson("/api/mail-center/compose", "POST", {
-        fromAddress: s(v.fromAddress),
-        to: s(v.to).trim(),
-        cc: s(v.cc).trim(),
-        subject: s(v.subject),
-        text: s(v.text),
-        forwardOf: args.threadId,
-      });
-      if (!res.ok) return { ok: false, error: res.error };
-      refreshList("/api/mail-center/threads");
-      const id = newIdOf(res.body);
-      return {
-        ok: true,
-        navigateTo: id ? `/m/mail-center/${encodeURIComponent(id)}` : undefined,
-      };
-    },
-  };
-}
-
 // ===========================================================================
 // CUSTOMER — create + edit. Wires to /api/customers POST + PUT (the same
 // endpoints the desktop customers/index.tsx uses). The PUT also handles the
@@ -1096,6 +990,160 @@ export function editCustomerSpec(doc: Record<string, unknown>, id: string): Form
       return { ok: true };
     },
   };
+}
+
+/**
+ * Confirm a potential customer (computer: Sales Pipeline, "Confirm customer"). The SAME account becomes CONFIRMED, then the
+ * lead it came from is marked won, so its contacts and prices move over. A retry after a half-done save is safe.
+ */
+export function confirmCustomerSpec(doc: Record<string, unknown>, id: string): FormSpec {
+  return {
+    title: "Confirm Customer",
+    submitLabel: "Confirm",
+    note: "After this the customer can be used on sales orders.",
+    fields: [
+      { name: "code", label: "Credit Code", kind: "text" as const, required: true, full: true },
+      { name: "name", label: "Customer Name", kind: "text" as const, required: true, full: true },
+      { name: "ssmNo", label: "SSM No.", kind: "text" as const, full: true },
+      { name: "creditTerms", label: "Terms", kind: "select" as const, options: TERMS_OPTS, full: true },
+      { name: "creditLimitSen", label: "Credit Limit (RM)", kind: "money" as const, full: true },
+      { name: "contactName", label: "PIC name", kind: "text" as const, full: true },
+      { name: "phone", label: "PIC contact", kind: "text" as const, full: true },
+      { name: "email", label: "Email", kind: "text" as const, full: true },
+    ],
+    initial: {
+      code: "",
+      name: s(doc.name),
+      ssmNo: s(doc.ssmNo),
+      creditTerms: s(doc.creditTerms) || "NET30",
+      creditLimitSen: n(doc.creditLimitSen),
+      contactName: s(doc.contactName),
+      phone: s(doc.phone),
+      email: s(doc.email),
+    },
+    submit: async (v) => {
+      const res = await mutateJson(`/api/customers/${encodeURIComponent(id)}`, "PUT", {
+        id,
+        code: s(v.code).trim(),
+        name: s(v.name).trim(),
+        ssmNo: s(v.ssmNo).trim(),
+        creditTerms: s(v.creditTerms) || "NET30",
+        creditLimitSen: n(v.creditLimitSen),
+        contactName: s(v.contactName).trim(),
+        phone: s(v.phone).trim(),
+        email: s(v.email).trim(),
+        customerStage: "CONFIRMED",
+      });
+      if (!res.ok) return { ok: false, error: res.error };
+      const lead = await winLeadOf(id);
+      refreshOne(`/api/customers/${encodeURIComponent(id)}`);
+      refreshList("/api/customers", "/api/sales-leads");
+      return lead ? { ok: false, error: `The customer is confirmed, but the lead was not marked won: ${lead}` } : { ok: true };
+    },
+  };
+}
+
+/** Marks the open lead behind a potential customer as won. Returns an error text, or null (also when there is no lead). */
+async function winLeadOf(customerId: string): Promise<string | null> {
+  try {
+    for (let offset = 0, total = 1; offset < total; offset += 500) {
+      const res = await fetch(`/api/sales-leads?limit=500&offset=${offset}`);
+      const j = (await res.json().catch(() => null)) as { success?: boolean; data?: Record<string, unknown>[]; total?: number } | null;
+      if (!res.ok || !j?.success) return "the pipeline could not be read. Tap Confirm again.";
+      const lead = (j.data ?? []).find((l) => s(l.customer_id ?? l.customerId) === customerId && s(l.stage) !== "WON");
+      if (lead) {
+        const won = await mutateJson(`/api/sales-leads/${encodeURIComponent(s(lead.id))}/convert`, "POST", { customerId });
+        return won.ok ? null : won.error ?? "try again.";
+      }
+      total = Number(j.total ?? 0);
+    }
+    return null;
+  } catch {
+    return "no connection. Tap Confirm again.";
+  }
+}
+
+/** Add one of our own lorries (POST /api/lorries). */
+export function newLorrySpec(): FormSpec {
+  return {
+    title: "Add Lorry",
+    submitLabel: "Add",
+    fields: [
+      { name: "name", label: "Name", kind: "text" as const, required: true, full: true, placeholder: "e.g. Lorry 3" },
+      { name: "plateNumber", label: "Plate number", kind: "text" as const, full: true },
+      { name: "capacity", label: "Capacity (m³)", kind: "number" as const, full: true },
+      { name: "driverName", label: "Driver", kind: "text" as const, full: true },
+      { name: "driverContact", label: "Driver phone", kind: "text" as const, full: true },
+    ],
+    initial: { name: "", plateNumber: "", capacity: 0, driverName: "", driverContact: "" },
+    submit: async (v) => {
+      const res = await mutateJson("/api/lorries", "POST", {
+        name: s(v.name).trim(),
+        plateNumber: s(v.plateNumber).trim(),
+        capacity: n(v.capacity),
+        driverName: s(v.driverName).trim(),
+        driverContact: s(v.driverContact).trim(),
+      });
+      if (!res.ok) return { ok: false, error: res.error };
+      refreshList("/api/lorries");
+      return { ok: true };
+    },
+  };
+}
+
+/** Shipment details of a goods receipt (computer: "Edit Shipment Details"). */
+export function grnShipmentSpec(g: Record<string, unknown>, onDone: () => void): FormSpec {
+  const pick = (name: string, label: string, none: string, opts: string[]) => ({
+    name, label, kind: "select" as const, full: true, options: [{ value: "", label: none }, ...opts.map((o) => ({ value: o, label: o.charAt(0) + o.slice(1).toLowerCase() }))],
+  });
+  const initial = Object.fromEntries(SHIPMENT_FIELDS.map((k) => [k, /_arrival$|_date$/.test(k) ? s(g[k]).slice(0, 10) : s(g[k])])) as ShipmentEdit;
+  return {
+    title: "Shipment details",
+    submitLabel: "Save",
+    fields: [
+      pick("shipping_method", "Shipping method", "Not set", ["SEA", "AIR", "LAND", "COURIER"]),
+      { name: "carrier_name", label: "Carrier", kind: "text" as const, full: true },
+      { name: "tracking_number", label: "Tracking no.", kind: "text" as const, full: true },
+      { name: "container_number", label: "Container no.", kind: "text" as const, full: true },
+      { name: "expected_arrival", label: "Expected arrival", kind: "date" as const, full: true },
+      { name: "actual_arrival", label: "Actual arrival", kind: "date" as const, full: true },
+      pick("customs_status", "Customs status", "N/A", ["PENDING", "CLEARED", "HELD"]),
+      { name: "customs_clearance_date", label: "Customs clearance", kind: "date" as const, full: true },
+    ],
+    initial,
+    submit: (v) => saveGrnArrival(g, shipmentBody(s(g.arrival_state), Object.fromEntries(SHIPMENT_FIELDS.map((k) => [k, s(v[k])])) as ShipmentEdit), onDone),
+  };
+}
+
+/** Shipping cost, duty and currency of a goods receipt (computer: "Landed Cost"). */
+export function grnLandedCostSpec(g: Record<string, unknown>, onDone: () => void): FormSpec {
+  return {
+    title: "Landed cost",
+    submitLabel: "Save",
+    note: "Landed cost = products + shipping + customs duty.",
+    fields: [
+      { name: "shipping_cost_sen", label: "Shipping cost (RM)", kind: "money" as const, full: true },
+      { name: "customs_duty_sen", label: "Customs duty (RM)", kind: "money" as const, full: true },
+      { name: "currency", label: "Currency", kind: "select" as const, full: true, options: [{ value: "", label: "MYR" }, ...["CNY", "USD", "EUR"].map((c) => ({ value: c, label: c }))] },
+      { name: "exchange_rate", label: "Exchange rate (to MYR)", kind: "number" as const, full: true },
+    ],
+    initial: {
+      shipping_cost_sen: n(g.shipping_cost_sen),
+      customs_duty_sen: n(g.customs_duty_sen),
+      currency: s(g.currency) === "MYR" ? "" : s(g.currency),
+      exchange_rate: g.exchange_rate != null ? n(g.exchange_rate) : "",
+    },
+    submit: (v) => saveGrnArrival(g, landedCostBody(s(g.arrival_state), n(g.totalAmount), {
+      shipping_cost_sen: n(v.shipping_cost_sen), customs_duty_sen: n(v.customs_duty_sen), currency: s(v.currency), exchange_rate: s(v.exchange_rate),
+    }), onDone),
+  };
+}
+
+async function saveGrnArrival(g: Record<string, unknown>, body: Record<string, unknown>, onDone: () => void): Promise<{ ok: boolean; error?: string }> {
+  const res = await mutateJson(`/api/grn/${encodeURIComponent(s(g.id))}/arrival`, "PUT", body);
+  if (!res.ok) return { ok: false, error: res.error };
+  onDone();
+  return { ok: true };
 }
 
 /**

@@ -25,8 +25,8 @@ const OPS_FILES = ["OpsView.tsx", "HomeOpsA.tsx", "HomeOpsD.tsx", "HomeOpsP.tsx"
 const PROD_TABS = ["sales", "operations", "people", "service"];
 
 // ---- Sales <-> Operations --------------------------------------------------
-test("Operations is built (with Sales, Employees and Finance); the other two views still say Soon", () => {
-  assert.deepEqual(DASHBOARD_VIEWS.filter((v) => v.built).map((v) => v.key), ["sales", "operations", "people", "finance"]);
+test("every dashboard view is built on the phone, Service and OCR included", () => {
+  assert.deepEqual(DASHBOARD_VIEWS.map((v) => v.key), ["sales", "operations", "people", "service", "finance", "ocr"]);
 });
 
 test("Sales <-> Operations: each view keeps its own period rule and Sales never reads a day", () => {

@@ -1,6 +1,6 @@
 // ===========================================================================
 // Planning v2 — the ⋯ "More" sheet (CHANGES.md §Navigation, §6, §7): Lead Times
-// and Schedule Proposals (both view only) and the two existing server-rendered
+// and Schedule Proposals and the two existing server-rendered
 // reports. The reports only show for production-orders:read — the API answers
 // raw JSON 401/403 to anyone else.
 // ===========================================================================
@@ -10,7 +10,7 @@ import { M } from "../../theme";
 import { pendingSub } from "../../lib/planning-proposals";
 import { DL, SHADOW_MENU } from "../delivery/ui-tokens";
 
-type Item = { key: string; label: string; sub: string; tag: string; icon: LucideIcon; chevron: boolean; onClick: () => void };
+type Item = { key: string; label: string; sub: string; tag?: string; icon: LucideIcon; chevron: boolean; onClick: () => void };
 
 export function MoreSheet({
   open,
@@ -30,14 +30,13 @@ export function MoreSheet({
   onReport: (which: "schedule" | "overdue") => void;
 }) {
   const items: Item[] = [
-    { key: "lead", label: "Lead Times", sub: "Department lead days, DD buffer and history", tag: "View only", icon: Clock, chevron: true, onClick: onLeadTimes },
+    { key: "lead", label: "Lead Times", sub: "Department lead days, DD buffer and history", icon: Clock, chevron: true, onClick: onLeadTimes },
     ...(canRead
       ? [
           {
             key: "props",
             label: "Schedule Proposals",
             sub: pendingSub(pendingCount),
-            tag: "View only",
             icon: CalendarClock,
             chevron: true,
             onClick: onProposals,
@@ -71,7 +70,7 @@ export function MoreSheet({
                 <span style={{ display: "block", fontSize: 14, fontWeight: 700, color: M.raisin }}>{m.label}</span>
                 <span style={{ display: "block", fontSize: 12, color: M.ink, marginTop: 2 }}>{m.sub}</span>
               </span>
-              <span style={{ flex: "none", height: 22, display: "inline-flex", alignItems: "center", padding: "0 8px", borderRadius: 999, background: DL.track, color: M.ink, fontSize: 11, fontWeight: 700, whiteSpace: "nowrap" }}>{m.tag}</span>
+              {m.tag ? <span style={{ flex: "none", height: 22, display: "inline-flex", alignItems: "center", padding: "0 8px", borderRadius: 999, background: DL.track, color: M.ink, fontSize: 11, fontWeight: 700, whiteSpace: "nowrap" }}>{m.tag}</span> : null}
               {m.chevron ? <ChevronRight size={18} strokeWidth={1.9} color={DL.icon} aria-hidden /> : null}
             </button>
           ))}

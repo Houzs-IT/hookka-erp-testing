@@ -55,10 +55,10 @@ Owns production **planning, scheduling, MRP and lead times** — the read-mostly
 ## Key functions / sections (locate-to-function)
 | Symbol / section | file:line | Role |
 |---|---|---|
-| `PlanningPage` | `src/pages/planning/index.tsx:471` | Default export; 5 tab-gated render blocks keyed off `activeTab` |
-| `TABS` def | `src/pages/planning/index.tsx:204` | capacity · loading · leadtimes · tracker · proposals |
-| `ScheduleProposalsTab` | `src/pages/planning/index.tsx:3282` | Proposals list + approve/reject UI |
-| `DrilldownModal` | `src/pages/planning/index.tsx:3592` | Per-cell schedule drilldown |
+| `PlanningPage` | `src/pages/planning/index.tsx:487` | Default export; 5 tab-gated render blocks keyed off `activeTab` |
+| `TABS` def | `src/pages/planning/index.tsx:221` | capacity · loading · leadtimes · tracker · proposals |
+| `ScheduleProposalsTab` | `src/pages/planning/index.tsx:3026` | Proposals list + approve/reject UI |
+| `DrilldownModal` | `src/pages/planning/index.tsx:3285` | Per-cell schedule drilldown |
 | `computeChainWithAssignments` | `src/api/routes/planning-schedule.ts:610` | Phase-2 chain engine with per-(card,day) assignment collector |
 | `GET /schedule/:dept` | `src/api/routes/planning-schedule.ts:693` | Per-dept daily schedule data (`fabric-cutting` special at `:107`) |
 | `computeChain` | `src/api/lib/planning-chain.ts:2468` | Pure chain engine; takes OPTIONAL `collect` callback |

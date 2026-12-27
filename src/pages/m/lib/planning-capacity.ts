@@ -48,6 +48,10 @@ export type PlanJobCard = {
   actualMinutes?: number | null;
   wipLabel?: string | null;
   wipQty?: number | null;
+  pic1Id?: string | null;
+  pic1Name?: string | null;
+  pic2Id?: string | null;
+  pic2Name?: string | null;
 };
 
 export type PlanOrder = {

@@ -27,6 +27,7 @@
 // ---------------------------------------------------------------------------
 import { Hono, type Context } from "hono";
 import { customerScopeMiddleware, customerScopeWriteGuard } from "./lib/customer-scope";
+import { currentTrial } from "./lib/mcp-trial";
 import { isTransientDbError } from "./lib/supabase-compat";
 import { refusedReads } from "./lib/refused-reads";
 import { runNightlyGlPostings } from "./lib/nightly-gl-post";
@@ -373,6 +374,14 @@ const databaseAway = (c: { json: Context<Env>["json"] }, ref?: string): Response
 // The adapter is further wrapped in instrumentD1 so every prepare/all/first/
 // run/batch emits a [slow-query] line when it exceeds SLOW_QUERY_MS.
 app.use("/api/*", async (c, next) => {
+  // A proposed AI change that is only tried (lib/mcp-trial.ts): its own read-only
+  // handle, no cache versions to move, and never the scope of the request around it.
+  const trial = currentTrial();
+  if (trial) {
+    c.set("DB", trial.db);
+    const { aiUsageScope } = await import("./lib/ai-usage");
+    return aiUsageScope.run({ db: trial.db, waitUntil: null }, next);
+  }
   const { SupabaseAdapter } = await import("./lib/supabase-compat");
   const { getSql } = await import("./lib/db-pg");
   const { instrumentD1 } = await import("./lib/observability");

@@ -190,6 +190,7 @@ import { getUserOverride } from "../lib/user-permissions";
 import { todayYmdMY, monthYmdMY, mytWallClock } from "../../lib/utils";
 import { CN_PER_INVOICE_SQL, ensureCnAllocations, foldCnRowsByNote } from "../lib/cn-allocations";
 import { isNoAnswer } from "../lib/supabase-compat";
+import { stopIfRefused, whole } from "../lib/refused-reads";
 
 const app = new Hono<Env>();
 
@@ -7942,7 +7943,7 @@ async function labourDeptAggFor(
   if (!byDept.length) {
     try {
       if (!map) map = await getLabourMap(db);
-      const proj = await projectedLabourByDept(db, ym);
+      const proj = await whole(db, () => projectedLabourByDept(db, ym));
       byDept = proj.map((d) => ({
         departmentCode: d.departmentCode,
         account: (map as LabourMap).byDept[d.departmentCode] ?? (map as LabourMap).fallback,
@@ -15995,7 +15996,8 @@ async function getLabourMap(db: Env["Variables"]["DB"]): Promise<LabourMap> {
         eisAccrual: parsed.eisAccrual || DEFAULT_LABOUR_MAP.eisAccrual,
       };
     }
-  } catch {
+  } catch (e) {
+    if (isNoAnswer(e)) throw e; // the default accounts would carry the labour instead of the chosen ones
     /* table/row absent — use defaults */
   }
   return DEFAULT_LABOUR_MAP;
@@ -16009,7 +16011,7 @@ async function getCashflowMap(
       .prepare("SELECT value FROM kv_config WHERE key = 'cashflow_account_map'")
       .first<{ value: string | null }>();
     if (row?.value) return JSON.parse(row.value) as CfMap;
-  } catch { /* absent → empty: engine falls back to defaults */ }
+  } catch (e) { if (isNoAnswer(e)) throw e; /* absent → empty: engine falls back to defaults */ }
   return {};
 }
 
@@ -16021,7 +16023,7 @@ async function getCashflowStockGroupMap(
       .prepare("SELECT value FROM kv_config WHERE key = 'cashflow_stockgroup_map'")
       .first<{ value: string | null }>();
     if (row?.value) return JSON.parse(row.value) as Record<string, string>;
-  } catch { /* absent → empty */ }
+  } catch (e) { if (isNoAnswer(e)) throw e; /* absent → empty */ }
   return {};
 }
 
@@ -18276,6 +18278,7 @@ app.get("/forecast/dept-actuals", async (c) => {
     for (const k of Object.keys(m)) if (!m[k]) delete m[k];
     if (Object.keys(m).length) months[ym] = m;
   }
+  stopIfRefused(db); // payslips, hours or the department list unread: other figures per department
   return c.json({ success: true, data: { months } });
 });
 

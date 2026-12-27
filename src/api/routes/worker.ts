@@ -60,6 +60,7 @@ import {
 } from "../lib/worker-perf";
 import { bumpWorkerPackVer, ensureWorkerPackVersion } from "../lib/worker-pack-version";
 import { phoneScanDay } from "../lib/scan-gate";
+import { isTransientDbError } from "../lib/supabase-compat";
 import { sharedScanDept } from "../lib/sewing-scope";
 import { finishedBetween, loadOwnCards, openOrFinishedOn } from "../lib/worker-own-cards";
 import { BUMP_UPDATED_AT, finishOwnPunches, finishPunchQuietly, punchMark } from "../lib/after-punch";
@@ -460,6 +461,7 @@ app.get("/dept-completed", async (c) => {
       .map((d) => ({ ...d, dept: d.dept.toUpperCase() }));
     return c.json({ success: true, data: { today, shownDate, isWorkDay, now, isLeader, depts, month, days: inMonth } });
   } catch (err) {
+    if (isTransientDbError(err)) throw err; // 503 "try again", and the phone does
     console.error("[worker] dept-completed failed:", err);
     return c.json({ success: false, error: "Could not load the department count" }, 500);
   }
@@ -829,6 +831,8 @@ async function phoneDay(c: Context<Env>, worker: WorkerRow, db: D1Database = joi
     phoneScanDay(db, worker.id, sharedScanDept(worker)),
   ]);
   if (/(?:^|;\s*)hookka_session=/.test(c.req.header("cookie") ?? "")) delete day.first;
+  // Not "at work in their own department": somebody who had gone home was told so while the database was busy.
+  if (day.unknown) return { sharedDept: day.sharedDept };
   return {
     ...day,
     ...(day.offShift ? { currentDept: "", depts: day.depts ?? [dept] } : { currentDept: dept }),
