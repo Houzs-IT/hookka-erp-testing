@@ -66,7 +66,7 @@ test("the seed never invents a bank account", async () => {
   const assignments = [...src.matchAll(/^\s*bankAccount:\s*(.+?),\s*$/gm)].map((m) =>
     m[1].trim(),
   );
-  assert.ok(assignments.length > 0, "no bankAccount assignment found — has it moved?");
+  // The sample payslips are gone; anything that brings them back must stay blank.
   for (const value of assignments) {
     assert.ok(
       value === '""' || value === "''",

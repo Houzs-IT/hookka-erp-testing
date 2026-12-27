@@ -66,19 +66,7 @@ export const customers: Customer[] = [];
 
 // Helper BOM builders
 // Product-specific department working times from Google Sheet
-const HILTON_DEPT_TIMES: DeptWorkingTime[] = [
-  { departmentCode: "FAB_CUT", minutes: 40, category: "CAT 4" },
-  { departmentCode: "FAB_SEW", minutes: 150, category: "CAT 2" },
-  { departmentCode: "WOOD_CUT", minutes: 20, category: "CAT 3" },
-  { departmentCode: "FOAM", minutes: 25, category: "CAT 3" },
-  { departmentCode: "FRAMING", minutes: 40, category: "CAT 4" },
-  { departmentCode: "WEBBING", minutes: 15, category: "CAT 3" },
-  { departmentCode: "UPHOLSTERY", minutes: 40, category: "CAT 4" },
-  { departmentCode: "PACKING", minutes: 15, category: "CAT 2" },
-];
 
-// Legacy constants kept for backward compatibility (unused but referenced nowhere else)
-const BEDFRAME_DEPT_TIMES: DeptWorkingTime[] = HILTON_DEPT_TIMES;
 
 // Seat height pricing tiers for sofa modules (in sen = RM * 100)
 // Re-exported from @/lib/pricing-options so pages can import the constant
@@ -2036,60 +2024,6 @@ export function getNextPayslipId(): string {
   return `PS-${String(_payslipIdCounter++).padStart(5, "0")}`;
 }
 
-function generatePayslipForWorker(
-  worker: Worker,
-  period: string,
-  otWeekday: number,
-  otSunday: number,
-  otPH: number,
-  allowances: number,
-  status: "DRAFT" | "APPROVED" | "PAID" = "DRAFT"
-): PayslipDetail {
-  const hourlyRate = calcHourlyRate(worker.basicSalarySen);
-  const ot = calcOT(hourlyRate, otWeekday, otSunday, otPH);
-  const grossPay = worker.basicSalarySen + ot.total + allowances;
-  const stat = calcStatutory(worker.basicSalarySen);
-  const totalDeductions = stat.epfEmployee + stat.socsoEmployee + stat.eisEmployee + stat.pcb;
-  const netPay = grossPay - totalDeductions;
-
-  return {
-    id: getNextPayslipId(),
-    employeeId: worker.id,
-    employeeName: worker.name,
-    employeeNo: worker.empNo,
-    departmentCode: worker.departmentCode,
-    period,
-    basicSalary: worker.basicSalarySen,
-    workingDays: worker.workingDaysPerMonth,
-    otWeekdayHours: otWeekday,
-    otSundayHours: otSunday,
-    otPHHours: otPH,
-    hourlyRate,
-    otWeekdayAmount: ot.weekday,
-    otSundayAmount: ot.sunday,
-    otPHAmount: ot.ph,
-    totalOT: ot.total,
-    allowances,
-    grossPay,
-    epfEmployee: stat.epfEmployee,
-    epfEmployer: stat.epfEmployer,
-    socsoEmployee: stat.socsoEmployee,
-    socsoEmployer: stat.socsoEmployer,
-    eisEmployee: stat.eisEmployee,
-    eisEmployer: stat.eisEmployer,
-    pcb: stat.pcb,
-    pcbStatus: stat.pcbStatus,
-    totalDeductions,
-    netPay,
-    // Blank, never invented. This used to emit `CIMB-<empNo>XXXX`, which the
-    // seed carried into the real payslips table, and a payslip that prints a
-    // made-up account is worse than one that prints nothing (owner 2026-08-01:
-    // 「假的acc就不要放了 放空都好过放假的」). A real account arrives via the
-    // worker record; until then the document says so.
-    bankAccount: "",
-    status,
-  };
-}
 
 // Pre-populated payslip data for March & February 2026
 export const payslipDetails: PayslipDetail[] = [];
@@ -2165,7 +2099,6 @@ export type BOMVersion = {
   totalCost: number;
 };
 
-const LABOUR_RATE_SEN_PER_MIN = 14.6;
 
 export const bomVersions: BOMVersion[] = [];
 
