@@ -30,8 +30,11 @@ import { invalidAddresses, parseAddressList } from "./mail-threading";
 type Db = D1Database;
 
 export const ACTION_TTL_MS = 10 * 60 * 1000;
-/** How long a high-risk change waits for the person's Approve in Hookka (Settings › AI Connector). */
-export const APPROVAL_TTL_MS = 60 * 60 * 1000;
+/** How long a high-risk change waits for the person's Approve in Hookka (Settings › AI
+ *  Connector). Owner 2026-12-27: three hours, he is not always at the screen. */
+export const APPROVAL_TTL_MS = 3 * 60 * 60 * 1000;
+/** The same time in words, for every text that names it. */
+export const APPROVAL_WAIT = "3 hours";
 export const ACTIONS_SWITCH_KEY = "mcp_actions_enabled";
 export const ACTIONS_OFF_MESSAGE = "AI actions are switched off by your admin.";
 /**
@@ -250,7 +253,7 @@ export async function actionWeight(db: Db, id: string, userId: string): Promise<
 
 /**
  * A change prepared IN Hookka (an Undo, owner 2026-12-16 PR B) rather than by an
- * AI app: stored already waiting for the person's own Approve (60 minutes), so
+ * AI app: stored already waiting for the person's own Approve (APPROVAL_WAIT), so
  * it shows in Approvals and runs only through approveInApp. No AI token.
  */
 export async function createAwaitingChange(db: Db, a: { userId: string; payload: unknown; summary: string; weight?: number }, now = Date.now()): Promise<{ id: string; expiresAt: string }> {
@@ -479,7 +482,7 @@ export async function approvalRefusal(db: Db, id: string, userId: string, now = 
   if (str(r, "cancelled_at", "cancelledAt")) return "This change was already rejected or stopped. Nothing was changed.";
   if (!str(r, "awaiting_since", "awaitingSince")) return "This change was not confirmed in the chat yet: say yes to the AI first, then approve it here.";
   const exp = str(r, "expires_at", "expiresAt");
-  if (Date.parse(exp) <= now) return `This change expired at ${myClock(exp)} (Malaysia time), 60 minutes after it was confirmed in the chat. Nothing was changed. Ask the AI to prepare it again.`;
+  if (Date.parse(exp) <= now) return `This change expired at ${myClock(exp)} (Malaysia time), ${APPROVAL_WAIT} after it was confirmed in the chat. Nothing was changed. Ask the AI to prepare it again.`;
   return "This change is no longer waiting. Ask the AI to prepare it again.";
 }
 
