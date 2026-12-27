@@ -102,16 +102,6 @@
       "reason": "money/stock: consignment invoice due date, sent date and month-to-date (UTC) — needs the owner yes"
     },
     {
-      "file": "src/api/routes/consignment-notes.ts",
-      "src": "due.setDate(due.getDate() + 30);",
-      "reason": "money/stock: consignment invoice due date, sent date and month-to-date (UTC) — needs the owner yes"
-    },
-    {
-      "file": "src/api/routes/consignment-notes.ts",
-      "src": "const dueDate = due.toISOString().split(\"T\")[0];",
-      "reason": "money/stock: consignment invoice due date, sent date and month-to-date (UTC) — needs the owner yes"
-    },
-    {
       "file": "src/api/routes/consignments.ts",
       "src": "body.sentDate ?? now.toISOString().split(\"T\")[0],",
       "reason": "stock: consignment sent-date default (UTC day) — same batch as consignment-notes.ts"

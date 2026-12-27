@@ -34,6 +34,7 @@ test("bill to: reads the company address from the existing customer endpoint", a
   });
   assert.equal(url, "/api/customers/cus%201");
   assert.deepEqual(res, { state: "ready", address: "1 Jalan Satu, KL" });
+  assert.deepEqual(await lookupBillTo({ customerId: "c" }, okFetch({ companyAddress: "1 Jalan Satu", creditTerms: "NET60" })), { state: "ready", address: "1 Jalan Satu", terms: "NET60" });
 });
 
 test("bill to: every way of having no address is 'missing', never silently ready", async () => {
@@ -48,16 +49,18 @@ test("bill to: every way of having no address is 'missing', never silently ready
 test("download: passes the same order payload and the address to the desktop generator", async () => {
   const calls = [];
   const doc = { id: "so1", companySOId: "SO-2610-0001" };
-  const res = await downloadSoPdf(doc, "1 Jalan Satu", async (o, c) => void calls.push([o, c]));
+  const res = await downloadSoPdf(doc, "1 Jalan Satu", undefined, async (o, c) => void calls.push([o, c]));
   assert.deepEqual(res, { ok: true });
   assert.equal(calls[0][0], doc);
   assert.deepEqual(calls[0][1], { companyAddress: "1 Jalan Satu" });
-  await downloadSoPdf(doc, "", async (o, c) => void calls.push([o, c]));
+  await downloadSoPdf(doc, "", undefined, async (o, c) => void calls.push([o, c]));
   assert.equal(calls[1][1], null, "the confirmed address-less PDF passes no customer");
+  await downloadSoPdf(doc, "", "NET60", async (o, c) => void calls.push([o, c]));
+  assert.deepEqual(calls[2][1], { companyAddress: "", creditTerms: "NET60" }, "the credit term is printed without an address too");
 });
 
 test("download: a generator failure becomes a message, never an exception", async () => {
-  const res = await downloadSoPdf({}, "x", async () => { throw new Error("pdf-lib"); });
+  const res = await downloadSoPdf({}, "x", undefined, async () => { throw new Error("pdf-lib"); });
   assert.deepEqual(res, { ok: false, error: PDF_FAILED });
 });
 
@@ -97,7 +100,7 @@ test("Download PDF only lives in the ⋯ menu: no PDF card, no View PDF, a warni
   assert.ok(detail.includes("Download without address"));
   // The lookup comes first; a missing address stops and asks (setBillTo) instead of downloading.
   const run = detail.slice(detail.indexOf("const found = await lookupBillTo(doc);"));
-  assert.ok(run.indexOf("setBillTo(found)") < run.indexOf("downloadSoPdf(doc, found.address)"));
+  assert.ok(run.indexOf("setBillTo(found)") < run.indexOf("downloadSoPdf(doc, found.address, found.terms)"));
 });
 
 test("v4 header and overview: plain page header, gold ORDER TOTAL dash, RM 30px, Delivery Hub in the grid", async () => {

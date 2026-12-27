@@ -5,11 +5,12 @@ import { todayYmdMY } from "./utils";
 // of next month is the payment window, so due date = last day of M+1. It is
 // "current" through the end of M+1 for DUE-DATE purposes. AGING, however, is
 // reported by CALENDAR month (owner rule 2026-06-30): this month = current,
-// last month = 1 month, etc. — see monthsOverdue below. The same 1-month term
-// governs the due date stamped on both sales invoices and purchase invoices.
+// last month = 1 month, etc. — see monthsOverdue below.
 //
-// Single source of truth — imported by invoices.ts / purchase-invoices.ts
-// (stamp dueDate) and accounting.ts (aging buckets) so the rule can't drift.
+// Since 2026-12-28 the fixed month is for PURCHASE invoices only. A sales invoice
+// is due by the customer's own credit term: src/api/lib/invoice-due.ts.
+//
+// Imported by purchase-invoices.ts and accounting.ts (due date, aging buckets).
 // ---------------------------------------------------------------------------
 
 /** Parse a YYYY-MM(-DD…) string → { y, m } (m is 1-based). null if unparseable. */

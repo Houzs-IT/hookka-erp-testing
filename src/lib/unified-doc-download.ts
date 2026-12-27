@@ -5,6 +5,7 @@
 // This is what makes "edit the template in ONE place" real: download and email
 // share unified-do-invoice-pdf.ts.
 // ---------------------------------------------------------------------------
+import { printedTerms, termsLabel } from "./overdue-lock";
 import {
   buildUnifiedDoData,
   buildUnifiedInvoiceData,
@@ -138,6 +139,8 @@ type AnyInvoice = Record<string, unknown> & {
   invoiceDate?: string;
   dueDate?: string;
   terms?: string;
+  /** The credit term of the customer today. */
+  customerTerms?: string | null;
   customerName?: string;
   billingAddress?: string;
   subtotalSen?: number;
@@ -153,7 +156,7 @@ export function invoiceInputFromInvoice(inv: AnyInvoice, extras: AnyExtras): Uni
     doNo: s(inv.doNo),
     docDate: s(inv.invoiceDate),
     dueDate: s(inv.dueDate),
-    terms: s(inv.terms) || "NET 30",
+    terms: s(inv.terms) || printedTerms(inv.invoiceDate, inv.dueDate, inv.customerTerms),
     customerName: s(inv.customerName),
     billAddress: extras?.deliveryAddress || s(inv.billingAddress),
     contactName: extras?.hubContactName || s((inv as { contactPerson?: string }).contactPerson),
@@ -274,7 +277,7 @@ export function salesOrderInputFromOrder(order: AnyOrder, billAddress?: string):
     customerPOId: s(o.customerPOId),
     customerSOId: s(o.customerSOId ?? o.customerSO),
     reference: s(o.reference),
-    terms: "NET 30",
+    terms: termsLabel(o.customerTerms as string | null | undefined),
     items: pricedItemsFromOrder(o),
     subtotalSen: Number(o.subtotalSen) || Number(o.totalSen) || 0,
     totalSen: Number(o.totalSen) || 0,
@@ -321,7 +324,7 @@ export function consignmentOrderInputFromOrder(order: AnyOrder, billAddress?: st
     customerPOId: s(o.customerPOId),
     customerCOId: s(o.customerCOId ?? o.customerCO),
     reference: s(o.reference),
-    terms: "NET 30",
+    terms: termsLabel(o.customerTerms as string | null | undefined),
     items: pricedItemsFromOrder(o),
     subtotalSen: Number(o.subtotalSen) || Number(o.totalSen) || 0,
     totalSen: Number(o.totalSen) || 0,

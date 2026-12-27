@@ -219,7 +219,7 @@ function SvOrderDetailInner({ id }: { id: string }) {
     setPdfBusy(true);
     const found = await lookupBillTo(doc);
     if (found.state === "missing") { setPdfBusy(false); setBillTo(found); return; }
-    const res = await downloadSoPdf(doc, found.address);
+    const res = await downloadSoPdf(doc, found.address, found.terms);
     setPdfBusy(false);
     if (!res.ok) toast.show(res.error, "error");
   };
@@ -646,7 +646,7 @@ function SvOrderDetailInner({ id }: { id: string }) {
         <div style={{ fontSize: 12, color: M.ink, marginTop: 6 }}>You can download the PDF without it, or cancel and fix the customer first.</div>
         <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
           <Btn kind="secondary" full onClick={() => setBillTo(null)}>Cancel</Btn>
-          <Btn full onClick={async () => { setBillTo(null); setPdfBusy(true); const r = await downloadSoPdf(doc, ""); setPdfBusy(false); if (!r.ok) toast.show(r.error, "error"); }}>Download anyway</Btn>
+          <Btn full onClick={async () => { setBillTo(null); setPdfBusy(true); const r = await downloadSoPdf(doc, "", billTo?.terms); setPdfBusy(false); if (!r.ok) toast.show(r.error, "error"); }}>Download anyway</Btn>
         </div>
         <div style={{ height: 8 }} />
       </Sheet>
