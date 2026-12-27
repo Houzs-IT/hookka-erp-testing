@@ -48,7 +48,7 @@ test("the route is gated, org-scoped, year-checked and audited", () => {
   assert.match(body, /orgId = \?/);
   assert.match(body, /invoiceDateEditBlock\(/);
   assert.match(body, /closedYearError\(db, \[oldDate \|\| null, newDate\]\)/);
-  assert.match(body, /nextMonthDueDate\(newDate\)/);
+  assert.match(body, /dueDateForCustomer\(db, inv\.customerId, newDate\)/);
   assert.match(body, /action: "set-invoice-date"/);
 });
 
