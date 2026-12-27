@@ -81,7 +81,8 @@ test("without a sign-in nothing is stocked in; the rack can still be read", need
   const w = await world();
   for (const headers of [{}, worker("made-up"), worker(""), { authorization: "Bearer made-up" }]) {
     const r = await w.stockIn(headers);
-    assert.ok(r.status === 401 || r.status === 403, `${JSON.stringify(headers)} -> ${r.status}`);
+    assert.equal(r.status, 403, JSON.stringify(headers));
+    assert.equal(r.body.code, "SIGN_IN_REQUIRED", JSON.stringify(headers));
   }
   assert.equal(w.racked(), 0);
   assert.deepEqual(w.written(), []);
@@ -116,12 +117,27 @@ test("an office session needs the warehouse permission, the CSRF echo, and is re
   assert.deepEqual(w.written(), ["ZZ boss"]);
 });
 
+// The app's fetch wrapper leaves the page on a 401, so an office session that
+// ends while the list is being scanned must not answer one.
+test("an office session that ended mid-scan is asked to sign in, not refused as Unauthorized", needsSqlite, async () => {
+  const w = await world();
+  w.d.sqlite.exec("UPDATE user_sessions SET expiresAt = '2000-01-01T00:00:00.000Z'");
+  for (const headers of [office("boss"), office("gone")]) {
+    const r = await w.stockIn(headers);
+    assert.equal(r.status, 403, headers.cookie);
+    assert.equal(r.body.code, "SIGN_IN_REQUIRED", headers.cookie);
+  }
+  assert.equal(w.racked(), 0);
+});
+
 test("the screen says what to do in all four languages, and sign-in comes back to the rack", () => {
   const src = (p) => readFileSync(resolve(process.cwd(), p), "utf8").replace(/\r\n/g, "\n");
-  const page = src("src/pages/rack-scan.tsx");
+  // The card, the signed-in line and the way back are shared with the sticker page.
+  const page = src("src/pages/rack-scan.tsx") + src("src/components/scan-sign-in.tsx");
   const ids = [...new Set([...page.matchAll(/t\("(rack\.[a-zA-Z]+)"\)/g)].map((m) => m[1]))];
   assert.equal(ids.length, 7);
   for (const id of ids) assert.deepEqual(missingLangs(id), [], id);
-  assert.match(page, /\?next=\$\{encodeURIComponent\(`\/r\/\$\{rackId/);
-  assert.match(src("src/pages/worker/login.tsx"), /navigate\(next\?\.startsWith\("\/r\/"\) \? next : "\/worker"/);
+  assert.match(page, /useScanSignIn\(`\/r\/\$\{rackId/);
+  assert.match(src("src/lib/scan-session.ts"), /\?next=\$\{encodeURIComponent\(returnTo\)\}/);
+  assert.match(src("src/pages/worker/login.tsx"), /navigate\(next && \/\^\\\/\[rp\]\\\/\/\.test\(next\) \? next : "\/worker"/);
 });

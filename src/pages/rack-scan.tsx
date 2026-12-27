@@ -24,7 +24,7 @@
 // held sticker adds exactly once.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import {
   AlertTriangle,
   Boxes,
@@ -38,14 +38,9 @@ import {
 import { QrCameraScanner } from "@/components/qr-camera-scanner";
 import { csrfHeaders } from "@/lib/csrf";
 import { RACK_STOCK_IN_MAX } from "@/lib/rack-stock-in-limit";
-import { LANG_LABELS, useLangState, useT, type WorkerLang } from "@/lib/worker-i18n";
-import { clearWorkerAuth, getWorkerToken } from "@/layouts/WorkerLayout";
-
-// The worker app session, when this phone has one.
-function workerHeader(): Record<string, string> {
-  const token = getWorkerToken();
-  return token ? { "X-Worker-Token": token } : {};
-}
+import { useT } from "@/lib/worker-i18n";
+import { askSignedIn, useScanSignIn, workerHeader } from "@/lib/scan-session";
+import { SignInCard, SignedInBar } from "@/components/scan-sign-in";
 
 // ── Backend shapes (API contract — see routes/public-rack-qr.ts) ──────────
 type RackContentItem = {
@@ -124,9 +119,8 @@ type PendingMove = {
 
 export default function RackScanPage() {
   const { rackId } = useParams();
-  const navigate = useNavigate();
   const t = useT();
-  const [lang, setLang] = useLangState();
+  const { goSignIn, changeUser } = useScanSignIn(`/r/${rackId ?? ""}`);
   const listKey = `hk.rack.lines:${rackId ?? ""}`;
 
   // ── Rack summary (mount fetch) ───────────────────────────────────────────
@@ -243,23 +237,9 @@ export default function RackScanPage() {
   const load = useCallback(async () => {
     if (!rackId) return;
     try {
-      const ask = async () => {
-        const r = await fetch(
-          `/api/public/rack-qr/${encodeURIComponent(rackId)}`,
-          { cache: "no-store", headers: workerHeader() },
-        );
-        const j = (await r.json().catch(() => ({}))) as Partial<RackSummary> & {
-          error?: string;
-        };
-        return { r, j };
-      };
-      let { r, j } = await ask();
-      // The worker session on this phone has ended: forget it and ask again, so
-      // an office session on the same phone still counts.
-      if (r.ok && !j.signedInAs && getWorkerToken()) {
-        clearWorkerAuth();
-        ({ r, j } = await ask());
-      }
+      const { r, j } = await askSignedIn<Partial<RackSummary> & { error?: string }>(
+        `/api/public/rack-qr/${encodeURIComponent(rackId)}`,
+      );
       setLoadError(null);
       if (!r.ok || !j.rackId) {
         setSummary(null);
@@ -604,18 +584,6 @@ export default function RackScanPage() {
     }
   }, [listKey, lines]);
 
-  const goSignIn = (page: "/worker/login" | "/login") =>
-    navigate(`${page}?next=${encodeURIComponent(`/r/${rackId ?? ""}`)}`);
-
-  const changeUser = async () => {
-    const headers = workerHeader();
-    if (headers["X-Worker-Token"]) {
-      await fetch("/api/worker-auth/logout", { method: "POST", headers }).catch(() => undefined);
-      clearWorkerAuth();
-    }
-    goSignIn("/worker/login");
-  };
-
   // ─────────────────────────────────────────────────────────────────────────
   return (
     <div className="min-h-screen bg-[#F0ECE9]">
@@ -671,19 +639,7 @@ export default function RackScanPage() {
 
             {summary.signedInAs ? (
               <>
-                <div className="flex items-center justify-between gap-2 px-1 text-sm">
-                  <span className="min-w-0 break-words text-[#1F1D1B]">
-                    {t("rack.signedInAs")}{" "}
-                    <span className="font-bold">{summary.signedInAs}</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => void changeUser()}
-                    className="shrink-0 py-2 font-semibold text-[#6B5C32] underline"
-                  >
-                    {t("rack.changeUser")}
-                  </button>
-                </div>
+                <SignedInBar name={summary.signedInAs} onChangeUser={() => void changeUser()} />
 
                 {/* Success banner (last stock-in). */}
                 {doneMsg && (
@@ -844,46 +800,11 @@ export default function RackScanPage() {
                 </div>
               </>
             ) : (
-              <div className="rounded-xl bg-white p-4 shadow-sm border border-[#E8D3A1] space-y-3">
-                <div className="flex flex-wrap gap-2">
-                  {(Object.keys(LANG_LABELS) as WorkerLang[]).map((code) => (
-                    <button
-                      key={code}
-                      type="button"
-                      onClick={() => setLang(code)}
-                      className={`rounded-full border px-3 py-1.5 text-sm ${
-                        code === lang
-                          ? "border-[#6B5C32] bg-[#6B5C32] text-white"
-                          : "border-[#E6E0D9] text-gray-600"
-                      }`}
-                    >
-                      {LANG_LABELS[code]}
-                    </button>
-                  ))}
-                </div>
-                <p className="text-lg font-bold text-[#1F1D1B]">
-                  {t("rack.signInTitle")}
-                </p>
-                <p className="text-sm text-[#1F1D1B]">
-                  {summary.noPermission
-                    ? t("rack.noPermission")
-                    : t("rack.signInBody")}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => goSignIn("/worker/login")}
-                  className="w-full rounded-xl bg-[#6B5C32] active:bg-[#5a4d2a] text-white py-4 text-lg font-bold shadow-sm"
-                >
-                  {t("rack.signInButton")}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => goSignIn("/login")}
-                  className="w-full py-2 text-sm font-semibold text-[#6B5C32] underline"
-                >
-                  {t("rack.officeSignIn")}
-                </button>
-              </div>
+              <SignInCard
+                title={t("rack.signInTitle")}
+                body={summary.noPermission ? t("rack.noPermission") : t("rack.signInBody")}
+                onSignIn={goSignIn}
+              />
             )}
 
             {/* In this rack now — the rack's CURRENT contents (owner 2026-06-25):

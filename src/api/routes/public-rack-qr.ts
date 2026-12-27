@@ -51,8 +51,7 @@ import { packingPieceIdentity } from "../lib/packing-piece-identity";
 import { ensurePiecePicsRackingColumn, rackCartonRiders } from "../lib/packing-rack-write";
 import { resolveCard as resolvePackingCardByToken } from "./public-rack-write";
 import { todayYmdMY } from "../../lib/utils";
-import { hasPermission } from "../lib/rbac";
-import { resolveWorkerToken } from "./worker-auth";
+import { scanPageActor } from "../lib/scan-page-actor";
 import { archiveUnionSource } from "../lib/archive-union";
 import { RACK_STOCK_IN_MAX } from "../../lib/rack-stock-in-limit";
 
@@ -411,28 +410,6 @@ async function recordedPiece(
   };
 }
 
-// Who may stock in from this page: a worker app session, else an office session
-// that may add to the warehouse. A worker token that is sent must be good.
-async function stockInActor(c: Context<Env>): Promise<{ name: string | null; noPermission: boolean }> {
-  const nobody = { name: null, noPermission: false };
-  const token = c.req.header("x-worker-token");
-  if (token) {
-    const workerId = await resolveWorkerToken(c.var.DB, token);
-    if (!workerId) return nobody;
-    const w = await c.var.DB.prepare("SELECT name, empNo FROM workers WHERE id = ?")
-      .bind(workerId)
-      .first<{ name: string | null; empNo: string | null }>();
-    return { name: w?.name || w?.empNo || workerId, noPermission: false };
-  }
-  const userId = (c as unknown as { get: (k: string) => string | undefined }).get("userId");
-  if (!userId) return nobody;
-  if (!(await hasPermission(c, "warehouse", "create"))) return { name: null, noPermission: true };
-  const u = await c.var.DB.prepare("SELECT displayName, email FROM users WHERE id = ?")
-    .bind(userId)
-    .first<{ displayName: string | null; email: string | null }>();
-  return { name: u?.displayName || u?.email || userId, noPermission: false };
-}
-
 // GET /api/public/rack-qr/:rackId — minimal rack summary for the scan page.
 app.get("/:rackId", async (c: Context<Env>) => {
   const rackId = (c.req.param("rackId") || "").trim();
@@ -492,7 +469,7 @@ app.get("/:rackId", async (c: Context<Env>) => {
     } catch (e) {
       console.warn("[rack-qr summary] contents query failed:", e);
     }
-    const actor = await stockInActor(c);
+    const actor = await scanPageActor(c);
     return c.json({
       signedInAs: actor.name,
       noPermission: actor.noPermission,
@@ -682,7 +659,7 @@ app.get("/:rackId/item", async (c: Context<Env>) => {
 // PER-PIECE: every entry is one UNIQUE scanned sticker, so this writes ONE
 // rack_items row per entry (qty forced to 1) — never an aggregated ×N line. Each
 // row stores its description (as productName) + its SO number (in notes, "SO …").
-// Needs a signed-in person (stockInActor), who is recorded as performedBy.
+// Needs a signed-in person (scanPageActor), who is recorded as performedBy.
 // Writes via buildRackStockInStatements (flips the rack OCCUPIED). An item whose productionOrderId is already in a DIFFERENT
 // rack is MOVED — the old rack_items row(s) are deleted first, in the SAME
 // atomic batch. Manual items (productionOrderId null) always add. The page
@@ -692,7 +669,7 @@ app.post("/:rackId/stock-in", async (c: Context<Env>) => {
   try {
     // 403, not 401: the app's fetch wrapper sends a 401 to the office sign-in,
     // which is the wrong screen for a worker whose session has ended.
-    const actor = await stockInActor(c);
+    const actor = await scanPageActor(c);
     if (!actor.name) {
       return actor.noPermission
         ? c.json({ error: "Your account cannot stock in.", code: "NO_PERMISSION" }, 403)

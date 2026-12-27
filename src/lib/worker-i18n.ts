@@ -163,6 +163,9 @@ const dict: Dict = {
   'login.phoneLocked': {
     en: 'Too many wrong tries. Ask your supervisor or HR to set a new PIN for you.',
   },
+  'login.networkBusy': {
+    en: 'Many people are setting PINs from this network. Wait 15 minutes, or ask the office.',
+  },
   'login.pinMismatch': {
     en: 'PINs do not match',
   },
@@ -175,6 +178,9 @@ const dict: Dict = {
   'rack.signedInAs': { en: 'Signed in as' },
   'rack.changeUser': { en: 'Not you? Change user' },
   'rack.noPermission': { en: 'Your office account cannot stock in. Sign in with an employee number.' },
+  'sticker.signInTitle': { en: 'Sign in to set the rack' },
+  'sticker.signInBody': { en: 'Tap Sign in. Type your employee number and your 6-digit PIN. You will come back to this sticker.' },
+  'sticker.noPermission': { en: 'Your office account cannot change racks. Sign in with an employee number.' },
 
   // ---- Home ----
   'home.hello': { en: 'Hello' },

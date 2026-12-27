@@ -994,14 +994,14 @@ export const SCREENS: ScreenEntry[] = [
   {
     path: "/p/:token",
     title: "Assign Rack (packing sticker QR)",
-    purpose: "Public page opened by scanning a Packing sticker's QR: set (or clear) the rack that one packed piece is on. No login — the token is the credential.",
+    purpose: "Page opened by scanning a Packing sticker's QR: see which rack one packed piece is on, and set (or clear) it. Reading needs no login; changing needs a worker app sign-in or an office account that may add to the warehouse.",
     sidebar: "Not in the sidebar — scan the QR on a packing sticker with a phone camera.",
     sections: ["Assign Rack", "Which rack did this go onto?"],
     actions: [
       {
         label: "Save rack",
         kind: "button",
-        does: "Saves the chosen rack for this piece (POST /api/public/rack-write/:token/rack). Clear rack removes it after a second tap.",
+        does: "Saves the chosen rack for this piece (POST /api/public/rack-write/:token/rack) under the signed-in person. Clear rack removes it after a second tap.",
         sideEffects: "Changes the piece's rack location; it can be changed again by rescanning.",
       },
       { label: "Cancel", kind: "button", does: "Backs out without saving." },
