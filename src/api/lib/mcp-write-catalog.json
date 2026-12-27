@@ -18184,6 +18184,7 @@
     "action",
     "lat",
     "lng",
+    "noLocation",
     "photo"
    ],
    "readsBody": true,
