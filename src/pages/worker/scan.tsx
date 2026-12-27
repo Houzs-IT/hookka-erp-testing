@@ -379,10 +379,10 @@ export default function WorkerScanPage() {
   // It stays on the screen until the worker taps: a bare scan that completed by
   // itself was too easy to set off (owner 2026-06-04).
   // On shift a worker finishes cards of the department they are in now (owner
-  // 2026-06-26), off shift any card (2026-12-27). `anyDept` = a shared Sew /
-  // Upholstery sticker, which goes with any department scan of the day.
+  // 2026-06-26), off shift any card (2026-12-27). `half` = a shared Sew /
+  // Upholstery sticker, and which of the two is theirs.
   const offer = useCallback(
-    async (hit: ScanHit, show: (r: Result) => void, anyDept = false) => {
+    async (hit: ScanHit, show: (r: Result) => void, half = "") => {
       const { order, jobCard, piece, outsource, wholeCard } = hit;
       // A sticker of one piece asks about that piece only: the card's own names
       // belong to the other pieces too.
@@ -390,7 +390,7 @@ export default function WorkerScanPage() {
       const day = await askDay();
       const notice =
         stoppedNotice(t, order, jobCard) ??
-        wrongDept(t, day, anyDept ? "" : jobCard.departmentCode) ??
+        wrongDept(t, day, half || jobCard.departmentCode, !!half) ??
         nothingLeft(t, jobCard, slot, { workerId, piece, outsource, wholeCard });
       show(notice ? { kind: "notice", notice, hit, raw: hit.raw } : { kind: "lookup", ...hit, notIn: day.offShift === "notIn" });
     },
@@ -517,7 +517,7 @@ export default function WorkerScanPage() {
             ?? (isSewWorker || (!isUphWorker && sew && !isDone(sew.jobCard)) ? "FAB_SEW" : "UPHOLSTERY");
           const card = of(half) ?? sew ?? of("UPHOLSTERY") ?? cards[0];
           if (card) {
-            return await offer({ ...card, piece, wipKey: card.jobCard.wipKey || parsed.wipKey, raw }, setResult, true);
+            return await offer({ ...card, piece, wipKey: card.jobCard.wipKey || parsed.wipKey, raw }, setResult, half);
           }
         }
         // Whole-item sticker "FG-<DEPT>": every card of that department on the

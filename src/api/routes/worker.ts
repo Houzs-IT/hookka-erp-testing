@@ -782,11 +782,10 @@ app.get("/wip-times", async (c) => {
 async function phoneDay(c: Context<Env>, worker: WorkerRow) {
   const [dept, day] = await Promise.all([
     getCurrentDeptForWorker(c.var.DB, worker.id, todayYmd(), worker.departmentCode),
-    phoneScanDay(c.var.DB, worker.id),
+    phoneScanDay(c.var.DB, worker.id, sharedScanDept(worker)),
   ]);
   if (/(?:^|;\s*)hookka_session=/.test(c.req.header("cookie") ?? "")) delete day.first;
   return {
-    sharedDept: sharedScanDept(worker),
     ...day,
     ...(day.offShift ? { currentDept: "", depts: day.depts ?? [dept] } : { currentDept: dept }),
   };

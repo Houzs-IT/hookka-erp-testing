@@ -247,7 +247,7 @@ export const GUIDES: HowToGuide[] = [
       `Completing a job card moves WIP stock and credits production time — only scan pieces that are really finished.`,
       `Fab Cut completion consumes the raw material for that production order.`,
       // src/api/lib/scan-gate.ts decideScanGate — on shift, card department must equal the own department or the last QR scanned
-      `While you are clocked in, the card must belong to the department you are in (your own, or the one whose QR you scanned last); otherwise it is refused until you scan that department's QR. Without a clock-in and after clock-out there is no such check.`,
+      `While you are clocked in, the card must belong to the department you are in (your own, or the one whose QR you scanned last), also with a shared Sew / Upholstery sticker; otherwise it is refused until you scan that department's QR. Without a clock-in and after clock-out there is no such check.`,
       // src/api/routes/production-orders.ts:2354 / :2407 — same worker cannot take both slots; no third PIC
       `You cannot scan the same piece twice, and a third person cannot scan a piece that already has 2 PICs.`,
       // src/api/routes/qc-pending.ts:2309-2314 — a WIP QC FAIL resets the card to BLOCKED and zeroes its production time
@@ -280,10 +280,11 @@ export const GUIDES: HowToGuide[] = [
         ],
       },
       {
-        // src/api/routes/production-orders.ts:3266-3270 — department resolved by who scans; :3400 — Upholstery waits for Fab Sew
+        // src/api/lib/scan-gate.ts decideSharedScan — which half, and the refusal; src/api/routes/production-orders.ts — Upholstery waits for Fab Sew
         case: "Shared Sew / Upholstery sticker — bed frame vs sofa",
         differences: [
-          `The department is decided by who scans: a Fab Sew / Fab Cut worker completes Fab Sew, any other worker completes Upholstery.`,
+          `While you are clocked in, the department you are in decides: in Fab Cut or Fab Sew it completes Fab Sew, in Upholstery it completes Upholstery, and in any other department (Warehouse, Framing, Webbing, ...) it is refused until you scan the QR of the department you work on.`,
+          `Without a clock-in and after clock-out your own section decides: a Fab Sew / Fab Cut worker completes Fab Sew, any other worker completes Upholstery.`,
           // src/api/lib/scan-piece-claim.ts halfNamedCards — a blank piece of a finished card still takes a name
           `Bed frame: each compartment (e.g. divan, headboard) is completed separately. One scan finishes all pieces of that compartment, whichever of its stickers is scanned; another person can still scan the other sticker to put their own name on the piece they made. Upholstery of a compartment is refused until its own Fab Sew is done ("Cannot scan this yet").`,
           // src/api/routes/production-orders.ts:3174 — sofa compartments fan out to the whole department
