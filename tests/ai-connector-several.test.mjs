@@ -264,6 +264,15 @@ test("the AI can reach none of the list forms", async () => {
   for (const p of ["admin/requests/decide", "admin/access/remove", "admin/revoke", "me/revoke"]) assert.equal(matchRoute("POST", `/api/mcp-admin/${p}`)?.route.tier ?? "never", "never", p);
 });
 
+test("on a phone only the round bar is as wide as its words: Proceed PO on the MRP page stays full width", () => {
+  const css = read("pages/m/card-tables.css");
+  const wide = css.split("\n").filter((l) => l.includes("[data-bulk-bar") && l.includes("width: max-content"));
+  assert.equal(wide.length, 1);
+  assert.match(wide[0], /\[data-bulk-bar="round"\]/);
+  assert.match(read("components/ui/bulk-action-bar.tsx"), /data-bulk-bar="round"/);
+  assert.match(read("pages/planning/mrp-phone.tsx"), /<div data-bulk-bar className="fixed inset-x-3/);
+});
+
 test("every list of the page has ticks, and each action is asked first", () => {
   const page = read("pages/settings/AiConnector.tsx");
   for (const list of ["my-apps", "requests", "apps", "people"]) assert.ok(page.includes(`picksOf("${list}"`), list);
