@@ -182,6 +182,46 @@ test("warn-only mode — request over cap falls through to next() (default postu
   assert.equal(out, undefined, "no 429 response — request flows through");
 });
 
+test("warn-only mode — no request waits for the count (BUG_ID)", async () => {
+  // A worker phone (no userId), a save and the sign-in: a KV that never answers.
+  const never = () => new Promise(() => {});
+  const kv = { get: never, put: never, delete: never };
+  const mw = apiRateLimit();
+  const requests = [
+    { path: "/api/worker/today", method: "GET" },
+    { path: "/api/worker/clock", method: "POST" },
+    { path: "/api/production-orders/x/scan-complete", method: "POST" },
+    { path: "/api/auth/login", method: "POST" },
+    { path: "/api/sales-orders", method: "PUT", userId: "saver" },
+  ];
+  for (const request of requests) {
+    const ctx = makeCtx({ kv, ...request });
+    ctx.env.API_RATE_LIMIT_MODE = undefined;
+    const first = await Promise.race([callMw(mw, ctx), new Promise((r) => setTimeout(r, 500, "waited"))]);
+    assert.notEqual(first, "waited", `${request.method} ${request.path} waits for KV`);
+    assert.equal(first.nextCalled, true);
+  }
+});
+
+test("warn-only mode — a runaway loop is named in the log and let through", async () => {
+  const mw = apiRateLimit();
+  const lines = [];
+  const warn = console.warn;
+  console.warn = (line) => lines.push(String(line));
+  try {
+    let last;
+    for (let i = 0; i < 601; i++) {
+      const ctx = makeCtx({ path: "/api/worker/today", ip: "7.7.7.7", kv: makeKv(), method: "GET" });
+      ctx.env.API_RATE_LIMIT_MODE = undefined;
+      last = await callMw(mw, ctx);
+    }
+    assert.equal(last.nextCalled, true);
+  } finally {
+    console.warn = warn;
+  }
+  assert.deepEqual(lines.map((l) => /WOULD-429 .*ident=ip:7\.7\.7\.7/.test(l)), [true]);
+});
+
 test("exempt paths bypass limits even when over cap", async () => {
   const kv = makeKv();
   const mw = apiRateLimit({ exempt: ["/api/custom-exempt"] });

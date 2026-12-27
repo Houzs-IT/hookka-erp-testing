@@ -451,6 +451,17 @@ app.get("/api/pg-ping", async (c) => {
       await run("driverAlone", async (i) => await sql`SELECT ${i}::int AS i`);
       await run("oneTrip", (i) => one(db, i));
       await run("freshRead", (i) => one(freshReads(db), i));
+      const kv = c.env.SESSION_CACHE;
+      if (kv) {
+        await kv.put("ping:hot", "1", { expirationTtl: 300 });
+        await run("kvGetHot", () => kv.get("ping:hot"));
+        await run("kvGetMissing", (i) => kv.get(`ping:none:${Date.now()}:${i}`));
+        await run("kvPut", (i) => kv.put(`ping:put:${i}`, String(Date.now()), { expirationTtl: 60 }));
+        await run("kvPutOneKey", () => kv.put("ping:one", String(Date.now()), { expirationTtl: 60 }).catch(() => undefined));
+      }
+      // Never from Hyperdrive's cache: the text holds a volatile function.
+      await run("oneTripUncached", (i) => db.prepare("SELECT CAST(? AS INTEGER) AS i, random() AS r").bind(i).first());
+      await run("driverAloneUncached", async (i) => await sql`SELECT ${i}::int AS i, random() AS r`);
       const touch = (i: number) => db.prepare("UPDATE kv_config SET value = value WHERE key = ?").bind(`no-such-key-${i}`);
       await run("batchOf5Writes", (i) => db.batch([touch(i), touch(i), touch(i), touch(i), touch(i)]));
       await run("tenTogether", () => Promise.all(Array.from({ length: 10 }, (_, k) => one(db, k))));
@@ -2160,6 +2171,8 @@ app.onError((err, c) => {
       success: false,
       error: "Something went wrong on our side. Please try again.",
       ref,
+      // Test site only: what broke, so that a trial there says it.
+      ...(isPreviewHostname(c.req.url) ? { raw, stack: err instanceof Error ? String(err.stack).slice(0, 900) : "" } : {}),
     },
     500,
   );
