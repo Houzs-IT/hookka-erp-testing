@@ -251,6 +251,7 @@ test("the five-minute job finishes packed orders with only Fibre open, a few at 
   const orders = [];
   for (let i = 1; i <= 6; i++) orders.push(await left(db, { id: `o${i}` }));
   const other = await left(db, { id: "o7", open: ["UPHOLSTERY"] });
+  assert.equal((await finishFibreLeft(db, () => false)).orders, 0);
   const first = await finishFibreLeft(db);
   assert.equal(first.orders, 5);
   assert.equal((await finishFibreLeft(db)).orders, 1);
@@ -322,4 +323,47 @@ test("taking Packing back leaves Fibre finished", async () => {
   // Packed again: Fibre is not booked a second time.
   okay(await office(db, po, packing, { status: "COMPLETED", completedDate: today() }));
   assert.deepEqual([moves(db, fibre.id), labour(db, fibre.id).length], [1, 1]);
+});
+
+test("a headboard-only bed: the divan cards nobody works on hold nothing back and stay as they are", async () => {
+  for (const way of ["scan", "job"]) {
+    const db = open();
+    const { po, fibre, packing } = way === "scan" ? await packedBut(db) : await left(db);
+    db.raw.prepare("UPDATE production_orders SET item_category = 'BEDFRAME', special_order = 'Headboard Only' WHERE id = ?").run(po);
+    const divan = [fibre, packing].map((card) => secondBox(db, { ...card, status: "WAITING", completed_date: null, wip_type: "DIVAN" }));
+    onShift(db, "w1", "PACKING");
+    if (way === "scan") okay(await scan(db, po, packing, "w1", T1));
+    else assert.equal((await finishFibreLeft(db)).orders, 1);
+    assert.equal(state(db, fibre.id).status, "COMPLETED", way);
+    assert.deepEqual(divan.map((card) => state(db, card.id).status), ["WAITING", "WAITING"], way);
+    assert.deepEqual([poOf(db, po).status, boxes(db, po)], ["COMPLETED", 1], way);
+  }
+});
+
+test("a complete bed whose divan is not packed yet is not read card by card by the job", async () => {
+  const db = open();
+  const { po, fibre, packing } = await left(db);
+  db.raw.prepare("UPDATE production_orders SET item_category = 'BEDFRAME' WHERE id = ?").run(po);
+  secondBox(db, { ...packing, status: "WAITING", completed_date: null, wip_type: "DIVAN" });
+  const asked = [];
+  const prepare = db.prepare;
+  db.prepare = (sql) => (asked.push(sql), prepare(sql));
+  assert.equal((await finishFibreLeft(db)).orders, 0);
+  assert.equal(asked.length, 1);
+  assert.equal(state(db, fibre.id).status, "WAITING");
+});
+
+test("Packing and Fibre dated in one save: the name given for Fibre stays, in either order", async () => {
+  for (const turn of [0, 1]) {
+    const db = open();
+    const { po, fibre, packing } = await packedBut(db);
+    const patches = [
+      { poId: po, jobCardId: packing.id, status: "COMPLETED", completedDate: today() },
+      { poId: po, jobCardId: fibre.id, status: "COMPLETED", completedDate: YESTERDAY, pic1Id: "w2" },
+    ];
+    okay(await packApp(db)("POST", "/api/production-orders/bulk-patch", { patches: turn ? patches.reverse() : patches }));
+    const card = state(db, fibre.id);
+    assert.deepEqual([card.status, card.day, card.who], ["COMPLETED", YESTERDAY, "w2"]);
+    assert.deepEqual([poOf(db, po).status, moves(db, fibre.id), labour(db, fibre.id).length], ["COMPLETED", 1, 1]);
+  }
 });

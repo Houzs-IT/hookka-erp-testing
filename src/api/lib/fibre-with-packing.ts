@@ -203,9 +203,12 @@ export async function finishedWithPacking(db: D1Database, card: JobCardRow): Pro
  * For the five-minute job: orders with every Packing card finished and only Fibre
  * open, however that came about (a save that went another way, a try that failed,
  * or an order from before this rule). Each is finished and settled as after a scan.
+ * No further order is begun once `hasTime` says no: one that was finished but not
+ * settled would not be found again.
  */
-export async function finishFibreLeft(db: D1Database): Promise<{ orders: number; cards: FibreDone[] }> {
-  // A DIVAN card does not count on a headboard-only bed: fibreToFinish decides.
+export async function finishFibreLeft(db: D1Database, hasTime = () => true): Promise<{ orders: number; cards: FibreDone[] }> {
+  // An open DIVAN card does not count on a headboard-only bed. Only an order with a
+  // special request can be one: fibreToFinish decides.
   const rows = await freshReads(db)
     .prepare(
       `SELECT po.id AS "id" FROM production_orders po
@@ -215,7 +218,7 @@ export async function finishFibreLeft(db: D1Database): Promise<{ orders: number;
           AND EXISTS (SELECT 1 FROM job_cards p WHERE p.productionOrderId = po.id AND p.departmentCode = 'PACKING'
                          AND p.status IN ('COMPLETED', 'TRANSFERRED'))
           AND NOT EXISTS (SELECT 1 FROM job_cards x WHERE x.productionOrderId = po.id AND x.departmentCode <> 'FIBRE'
-                             AND x.status NOT IN ('COMPLETED', 'TRANSFERRED') AND COALESCE(x.wipType, '') <> 'DIVAN')
+                             AND x.status NOT IN ('COMPLETED', 'TRANSFERRED') AND (COALESCE(x.wipType, '') <> 'DIVAN' OR COALESCE(po.specialOrder, '') = ''))
         ORDER BY po.id`,
     )
     .all<{ id: string }>();
@@ -224,7 +227,7 @@ export async function finishFibreLeft(db: D1Database): Promise<{ orders: number;
   const { settleOrder } = await import("./complete-partial-scans");
   for (const { id } of rows.results ?? []) {
     // An order that is left alone (outside, dead stock) does not use up a place.
-    if (out.orders === ORDERS_A_TIME) break;
+    if (out.orders === ORDERS_A_TIME || !hasTime()) break;
     const cards = await finishFibreWithPacking(db, [id]);
     if (cards.length === 0) continue;
     out.orders++;

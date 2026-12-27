@@ -817,7 +817,7 @@ app.post("/api/internal/warm-lists", async (c) => {
       const { finishFibreLeft } = await import("./lib/fibre-with-packing");
       // Packed orders with only Fibre open come first: this finishes them. Goods
       // that are left are posted also when that fails.
-      const fibre = await finishFibreLeft(c.var.DB).catch((e) => {
+      const fibre = await finishFibreLeft(c.var.DB, hasTime).catch((e) => {
         console.error("[warm-lists] finishFibreLeft failed", e);
         warm.failed.push("fibreWithPacking");
         return { orders: 0, cards: [] };
