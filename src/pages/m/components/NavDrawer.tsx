@@ -194,7 +194,7 @@ export function NavDrawer({ open, onClose }: Props) {
           transform: open ? "translateX(0)" : "translateX(-100%)",
           transition,
           outline: "none",
-          paddingTop: "env(safe-area-inset-top)",
+          paddingTop: "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))",
           paddingLeft: "env(safe-area-inset-left)",
         }}
       >

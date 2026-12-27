@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { REVIEW_BANNER_COOKIE } from "@/lib/review-cookie";
 import { useInterval } from "@/lib/scheduler";
 
@@ -9,6 +9,18 @@ export function ReviewCopyBanner() {
   const [show, setShow] = useState(inReviewCopy);
   // Cookies raise no event; sign-in and sign-out happen without a page load.
   useInterval(() => setShow(inReviewCopy()), 1000);
+  // The strip is fixed over the top of the page, so /worker and /m leave room for it. --review-strip is the text
+  // line, for headers that already pad by the status bar; --review-cover is the whole strip, for those that do not.
+  useLayoutEffect(() => {
+    if (!show) return;
+    const root = document.documentElement.style;
+    root.setProperty("--review-strip", "16px");
+    root.setProperty("--review-cover", "calc(env(safe-area-inset-top, 0px) + 16px)");
+    return () => {
+      root.removeProperty("--review-strip");
+      root.removeProperty("--review-cover");
+    };
+  }, [show]);
   if (!show) return null;
   return (
     <div

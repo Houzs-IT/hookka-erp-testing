@@ -7,6 +7,7 @@
 import { backfillPiGlPostings } from "../routes/purchase-invoices";
 import { sweepCancelledInvoiceReversals } from "../routes/invoices";
 import { sweepOtherPartyBillGl } from "../routes/accounting";
+import { moveDueDatesToTerm } from "./invoice-due";
 
 async function part<T>(name: string, run: () => Promise<T>): Promise<{ ran: boolean; out: T | { error: string } }> {
   try {
@@ -24,6 +25,8 @@ export async function runNightlyGlPostings(db: D1Database, orgId: string) {
   }
   const cancel = await part("cancel-reversal sweep", () => sweepCancelledInvoiceReversals(db, true));
   const opb = await part("other-party-bill sweep", () => sweepOtherPartyBillGl(db, orgId, true));
+  // Not a posting: unpaid sales invoices that still carry a due date of the old rule.
+  const due = await part("due dates by credit term", () => moveDueDatesToTerm(db, orgId));
   return {
     // A failed invoice backfill still answers 500, as before: the workflow goes red.
     ok: pi.ran,
@@ -33,5 +36,7 @@ export async function runNightlyGlPostings(db: D1Database, orgId: string) {
     piBackfillRan: pi.ran,
     cancelSweepRan: cancel.ran,
     opbSweepRan: opb.ran,
+    dueDates: due.out,
+    dueDatesRan: due.ran,
   };
 }

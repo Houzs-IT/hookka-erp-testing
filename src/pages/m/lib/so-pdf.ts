@@ -18,8 +18,8 @@ export type SoPdfResult = { ok: true } | { ok: false; error: string };
 
 /** Outcome of looking up the Bill To address. */
 export type BillTo =
-  | { state: "ready"; address: string }
-  | { state: "missing"; reason: "no-customer" | "lookup-failed" | "no-address" };
+  | { state: "ready"; address: string; terms?: string }
+  | { state: "missing"; reason: "no-customer" | "lookup-failed" | "no-address"; terms?: string };
 
 export const BILL_TO_MESSAGE: Record<"no-customer" | "lookup-failed" | "no-address", string> = {
   "no-customer": "This order has no customer on file, so the Bill To address would be empty.",
@@ -43,7 +43,9 @@ export async function lookupBillTo(doc: RawRow, fetcher: Fetcher = defaultFetch)
     const body = (await res.json()) as { success?: boolean; data?: RawRow };
     if (!body?.success || !body.data) return { state: "missing", reason: "lookup-failed" };
     const address = String(body.data.companyAddress ?? body.data.company_address ?? "").trim();
-    return address ? { state: "ready", address } : { state: "missing", reason: "no-address" };
+    const creditTerms = String(body.data.creditTerms ?? body.data.credit_terms ?? "").trim();
+    const terms = creditTerms ? { terms: creditTerms } : {};
+    return address ? { state: "ready", address, ...terms } : { state: "missing", reason: "no-address", ...terms };
   } catch {
     return { state: "missing", reason: "lookup-failed" };
   }
@@ -51,12 +53,14 @@ export async function lookupBillTo(doc: RawRow, fetcher: Fetcher = defaultFetch)
 
 /**
  * Builds and downloads `<SO number>.pdf` through the desktop generator. `address` is
- * the looked-up Bill To ("" only after the user confirmed an incomplete PDF).
+ * the looked-up Bill To ("" only after the user confirmed an incomplete PDF), `terms`
+ * the customer's credit term.
  */
 export async function downloadSoPdf(
   doc: RawRow,
   address: string,
-  generate?: (order: RawRow, customer: { companyAddress: string } | null) => Promise<void>,
+  terms?: string,
+  generate?: (order: RawRow, customer: { companyAddress: string; creditTerms?: string } | null) => Promise<void>,
 ): Promise<SoPdfResult> {
   try {
     const gen =
@@ -65,7 +69,7 @@ export async function downloadSoPdf(
         const { generateSOPdf } = await import("@/lib/generate-so-pdf");
         await generateSOPdf(order as never, customer as never);
       });
-    await gen(doc, address ? { companyAddress: address } : null);
+    await gen(doc, address || terms ? { companyAddress: address, ...(terms ? { creditTerms: terms } : {}) } : null);
     return { ok: true };
   } catch {
     return { ok: false, error: PDF_FAILED };

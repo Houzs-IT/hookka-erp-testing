@@ -11,6 +11,7 @@
 // Row mapping + carrier resolution lives in api/lib/consignment-note-shared.ts
 // so this file and consignments.ts stay in lock-step.
 // ---------------------------------------------------------------------------
+import { monthYmdMY, todayYmdMY } from "../../lib/utils";
 import { Hono } from "hono";
 import { allWordsClause } from "../lib/search-words-sql";
 import type { Env } from "../worker";
@@ -53,6 +54,7 @@ import { emitAudit } from "../lib/audit";
 import { requirePermission } from "../lib/rbac";
 import { idempotent } from "../lib/idempotency";
 import { customerScopeSql } from "../lib/customer-scope";
+import { dueDateForCustomer } from "../lib/invoice-due";
 import { enqueueEmail } from "../lib/email-outbox";
 import { staleStatusMessage } from "../lib/status-cas";
 import {
@@ -517,10 +519,8 @@ app.get("/stats", async (c) => {
       for (const row of aggRes.results ?? []) {
         byStatus[row.status] = Number(row.n) || 0;
       }
-      const now = new Date();
-      const startOfMonth = new Date(
-        Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1),
-      ).toISOString();
+      // deliveredAt is a UTC instant: the month starts at midnight in Malaysia.
+      const startOfMonth = new Date(`${monthYmdMY()}-01T00:00:00+08:00`).toISOString();
       // Second query, same treatment — deliveredMTD is a separate SELECT and
       // would have stayed org-wide if only the GROUP BY above were narrowed.
       const { whereSql: mtdWhere, params: mtdParams } = withOrgScope(
@@ -993,7 +993,7 @@ app.post("/", async (c) => {
         body.customerId ?? "",
         body.customerName ?? "",
         resolvedBranchName,
-        body.sentDate ?? now.toISOString().split("T")[0],
+        body.sentDate ?? todayYmdMY(),
         "ACTIVE",
         totalValue,
         body.notes ?? "",
@@ -1633,10 +1633,8 @@ app.post("/:id/convert-to-invoice", idempotent(), async (c) => {
     }
 
     const now = new Date().toISOString();
-    const invoiceDate = now.split("T")[0];
-    const due = new Date();
-    due.setDate(due.getDate() + 30);
-    const dueDate = due.toISOString().split("T")[0];
+    const invoiceDate = todayYmdMY();
+    const dueDate = await dueDateForCustomer(c.var.DB, cn.customerId, invoiceDate);
     const invoiceId = `inv-${crypto.randomUUID().slice(0, 8)}`;
     const invoiceNo = await nextInvoiceNo(c.var.DB);
 

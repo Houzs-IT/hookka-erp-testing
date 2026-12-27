@@ -14,6 +14,10 @@
 // After its cards the ORDER is brought up to date, as after a scan: status and
 // progress, the sales order or consignment, and the finished goods. An order
 // whose goods already left only gets its status: they are no longer in stock.
+//
+// On 27 Dec 2026 the first run was cut off after 125 seconds: some cards done,
+// one order with every card done and itself still open. So a run begins no order
+// past its time, says how many it left, and settles orders like that one.
 // ---------------------------------------------------------------------------
 import { rollupScannedCard } from "./scan-piece-claim";
 import { recordScanEvents } from "./job-card-events";
@@ -77,6 +81,22 @@ export async function listPartialScans(db: D1Database): Promise<PartialRow[]> {
   return res.results ?? [];
 }
 
+/** Orders with every card done that are still open: a run was cut off between the two. */
+async function listUnsettledOrders(db: D1Database): Promise<string[]> {
+  const res = await freshReads(db)
+    .prepare(
+      `SELECT po.id AS "id" FROM production_orders po
+        WHERE po.status NOT IN ('COMPLETED', 'ON_HOLD', 'CANCELLED')
+          AND EXISTS (SELECT 1 FROM job_cards jc WHERE jc.productionOrderId = po.id AND jc.status = 'COMPLETED')
+          AND NOT EXISTS (SELECT 1 FROM job_cards jc WHERE jc.productionOrderId = po.id
+                             AND jc.status NOT IN ('COMPLETED', 'TRANSFERRED', 'CANCELLED'))
+          AND NOT EXISTS (SELECT 1 FROM sales_orders so WHERE so.id = po.salesOrderId AND so.hold_reason <> '')
+        ORDER BY po.id`,
+    )
+    .all<{ id: string }>();
+  return (res.results ?? []).map((r) => r.id);
+}
+
 export type PartialOutcome = {
   dryRun: boolean;
   count: number;
@@ -85,6 +105,9 @@ export type PartialOutcome = {
   /** Orders this finished, and of how many the goods went into stock. */
   finishedOrders: string[];
   goodsPosted: number;
+  /** Orders whose cards were all done before this run, and orders it had no time for. */
+  unsettledCount: number;
+  remaining: number;
   skipped: Array<{ po: string; dept: string; why: string }>;
 };
 
@@ -92,8 +115,10 @@ export async function completePartialScans(
   db: D1Database,
   orgId: string,
   apply: boolean,
+  /** Asked before each order: false = leave it to the next run. */
+  hasTime: () => boolean = () => true,
 ): Promise<PartialOutcome> {
-  const rows = await listPartialScans(db);
+  const [rows, unsettled] = await Promise.all([listPartialScans(db), listUnsettledOrders(db)]);
   const out: PartialOutcome = {
     dryRun: !apply,
     count: rows.length,
@@ -107,6 +132,8 @@ export async function completePartialScans(
     completed: [],
     finishedOrders: [],
     goodsPosted: 0,
+    unsettledCount: unsettled.length,
+    remaining: 0,
     skipped: [],
   };
   if (!apply) return out;
@@ -114,7 +141,20 @@ export async function completePartialScans(
   // the one behind it (the list is ordered).
   const byOrder = new Map<string, PartialRow[]>();
   for (const r of rows) byOrder.set(r.productionOrderId, [...(byOrder.get(r.productionOrderId) ?? []), r]);
+  const settle = async (poId: string) => {
+    const { finished, goodsPosted } = await settleOrder(db, poId);
+    if (finished) out.finishedOrders.push(poId);
+    out.goodsPosted += goodsPosted;
+  };
+  for (const poId of unsettled) {
+    if (hasTime()) await settle(poId);
+    else out.remaining++;
+  }
   for (const [poId, cards] of byOrder) {
+    if (!hasTime()) {
+      out.remaining++;
+      continue;
+    }
     const done = out.completed.length;
     for (const r of cards) {
       const why = await completeCard(db, orgId, r);
@@ -123,9 +163,7 @@ export async function completePartialScans(
     }
     if (out.completed.length === done) continue;
     if (cards.some((r) => r.departmentCode === "PACKING")) await finishFibreWithPacking(db, [poId]);
-    const { finished, goodsPosted } = await settleOrder(db, poId);
-    if (finished) out.finishedOrders.push(poId);
-    out.goodsPosted += goodsPosted;
+    await settle(poId);
   }
   return out;
 }

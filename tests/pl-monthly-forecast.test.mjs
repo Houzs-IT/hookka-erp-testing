@@ -53,7 +53,7 @@ test("the page: a Forecast switch for Overall, off on every load; a month over i
   assert.match(tab, /\{c\.forecast \? "Forecast" : "Actual"\}/);
   assert.match(tab, /\$\{c\.forecast \? " fc fp" : ""\}/, "the Forecast P&L's colour, lavender as on Cash Flow (2026-11-09: no red)");
   assert.match(tab, /Forecast \(purple\)<\/span>/);
-  assert.match(tab, /c\.forecast \? `\$\{c\.label\} Forecast` : c\.label/, "the export says which column is which");
+  assert.match(readFileSync("src/lib/finance-report-exports.ts", "utf8"), /c\.forecast \? `\$\{c\.label\} Forecast` : c\.label/, "the export says which column is which");
   assert.match(tab, /Net profit is the Forecast P&amp;L&apos;s/, "the footnote");
   const drill = slice(ui, "function PlMonthlyDrillRows(", "\nfunction ");
   assert.match(drill, /const months = cols\.filter\(\(c\) => !c\.accum && !c\.forecast\)/);

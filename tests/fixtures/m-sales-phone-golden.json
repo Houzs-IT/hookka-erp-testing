@@ -1,21 +1,21 @@
 {
   "_note": "sha256/16 of the server-rendered markup of the APPROVED phone Sales Order screens (fixture data, shell width 390/600), captured from upstream/staging c36fa4ddc BEFORE the Sales responsive migration. A phone-mode change must not alter these; if a phone change is intended, regenerate and have it reviewed. The three list entries were regenerated on 2026-10-26/27 for the Sales Orders v3 listing (intended) and are rendered under a frozen clock (GOLDEN_NOW in tests/_ssr-sales.mjs) because the cards show an Expected DD countdown; the detail entries are unchanged. The 11 detail entries were regenerated on 2026-10-27 for the Sales Order Detail v4 visual redesign (intended) and are also rendered under the frozen clock, because the overview shows a countdown to Hookka Expected DD.",
   "detail": {
-    "detail-390-CANCELLED": "9fcfccb906535ce4",
-    "detail-390-CONFIRMED": "0d1132cef241556f",
-    "detail-390-DELIVERED": "e88853e2b3a18f67",
-    "detail-390-DRAFT": "09ab2401de9f4b02",
-    "detail-390-IN_PRODUCTION": "5446803d99416463",
-    "detail-390-ON_HOLD": "31a878b867e94ac1",
-    "detail-390-READY_TO_SHIP": "dcfad8a6cac3da07",
-    "detail-390-longnotes": "0d1132cef241556f",
-    "detail-390-noitems": "b2d640a98a6e462f",
-    "detail-390-nonotes": "0d1132cef241556f",
-    "detail-600-CONFIRMED": "0d1132cef241556f"
+    "detail-390-CANCELLED": "8d7171424743be0a",
+    "detail-390-CONFIRMED": "3538875e87fc0d9f",
+    "detail-390-DELIVERED": "8709871e33061f46",
+    "detail-390-DRAFT": "3ca57f3aac58d538",
+    "detail-390-IN_PRODUCTION": "47923a3d8e54ab3f",
+    "detail-390-ON_HOLD": "c115671517611c81",
+    "detail-390-READY_TO_SHIP": "ac91187313c1b7c3",
+    "detail-390-longnotes": "3538875e87fc0d9f",
+    "detail-390-noitems": "ff6d67810378bdb3",
+    "detail-390-nonotes": "3538875e87fc0d9f",
+    "detail-600-CONFIRMED": "3538875e87fc0d9f"
   },
   "list": {
-    "list-390-empty": "8ba5c7a5104b6ff6",
-    "list-390": "20f4d969cac34a0d",
-    "list-600": "20f4d969cac34a0d"
+    "list-390-empty": "166ddfb9b2a4c198",
+    "list-390": "5e936d8bd92bc69c",
+    "list-600": "5e936d8bd92bc69c"
   }
 }

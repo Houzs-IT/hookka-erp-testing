@@ -99,8 +99,7 @@ test("only a window that reaches the running month carries them, added to a copy
   assert.match(fn, /overheadLines\.push\(\{ code, name: meta\.name, amountSen: Math\.round\(v \* \(isAll \? 1 : R\)\), \.\.\.estPart\(code\) \}\);/);
   assert.match(fn, /salary: bucket === "OPEX_SALARIES", \.\.\.estPart\(code\) \}\);/);
   const rows = slice(API, "function buildPnlRows(", "\n}\n");
-  assert.match(rows, /markEst\(p\.overheadLines\[i\]\);/);
-  assert.equal((rows.match(/markEst\(l\);/g) ?? []).length, 2, "salary and other expense lines");
+  assert.equal((rows.match(/markEst\(l\);/g) ?? []).length, 3, "overhead, salary and other expense lines");
 });
 
 test("the drill lists the estimate as its own row, so it still adds up to the line", () => {
