@@ -19,6 +19,8 @@
 //   - both allowances stand: the efficiency allowance is untouched.
 // ---------------------------------------------------------------------------
 
+import { runSelfApply } from "./self-apply";
+
 interface DbLike {
   prepare(sql: string): { run(): Promise<unknown> };
 }
@@ -32,7 +34,7 @@ let _columnApplied = false;
 /** Awaited before the first payslip INSERT that binds kpi_allowance_sen. */
 export async function ensureKpiAllowanceColumn(db: DbLike): Promise<void> {
   if (_columnApplied) return;
-  await db.prepare(KPI_ALLOWANCE_COLUMN_DDL).run();
+  await runSelfApply(db, "kpi-allowance", [KPI_ALLOWANCE_COLUMN_DDL]);
   _columnApplied = true;
 }
 

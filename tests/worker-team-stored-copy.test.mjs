@@ -57,7 +57,7 @@ t("the stored answer is the live answer, field for field", async (db, open) => {
   assert.deepEqual(d.daily[0].jobs[0].workers.map((w) => w.id).sort(), ["w1", "w3"]);
 });
 
-t("new work shows after five minutes; a range that is over keeps for thirty", async (db, open) => {
+t("new work shows after five minutes; a range that is over keeps for thirty", async (db, open, get) => {
   for (const page of PAGES) {
     db.raw.exec("DELETE FROM worker_team_snapshot");
     const past = `?from=${dayBefore(20)}&to=${dayBefore(1)}`;
@@ -68,10 +68,19 @@ t("new work shows after five minutes; a range that is over keeps for thirty", as
     older(db, 4);
     assert.equal(minutesOf(page, await open(page)), now, "a few minutes old is fine");
     older(db, 6);
-    assert.equal(minutesOf(page, await open(page)), now + 120);
+    // The old figures at once, with word that new ones are being made behind them.
+    const old = (await get(page)).body;
+    assert.deepEqual([minutesOf(page, old.data), old.renewing], [now, true]);
+    const next = (await get(page)).body;
+    assert.deepEqual([minutesOf(page, next.data), next.renewing], [now + 120, undefined]);
     assert.equal(minutesOf(page, await open(page, "w1", past)), then);
     older(db, 31);
+    assert.equal(minutesOf(page, await open(page, "w1", past)), then);
     assert.equal(minutesOf(page, await open(page, "w1", past)), then + 60);
+    // Nobody looked for more than an hour: worked out while the leader waits.
+    worked(db, "w1", today(), "WEBBING", "SOFA", 1);
+    older(db, 61);
+    assert.equal(minutesOf(page, await open(page)), now + 180);
   }
 });
 

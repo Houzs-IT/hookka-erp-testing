@@ -91,9 +91,9 @@ Owns the whole workforce lifecycle: the **employee master** (workers + effective
 | `OutsourcePieceTab` | `src/components/outsource-piece-tab.tsx:126` | Outsource tab (HK-0130) — rates, import, wages report |
 | `payrollPeriodForApproval` / `findPenaltyDrift` / `postPenaltiesForPeriod` | `src/api/lib/worker-penalties.ts:303 / 449 / 502` | Penalty payroll month, approval drift guard, posting on payroll approval |
 | `POST /login` / `resolveWorkerToken` | `src/api/routes/worker-auth.ts:209 / 436` | PIN login + token resolution |
-| `getWorker` (token gate) | `src/api/routes/worker.ts:187` | X-Worker-Token → ACTIVE worker or 401/403 |
-| `POST /clock` / `POST /dept-scan` | `src/api/routes/worker.ts:1185 / 1485` | Clock in/out + department scan |
-| `buildDeptDay` | `src/api/routes/worker.ts:286` | DEV-31 "Today's departments" payload (live or saved) |
+| `getWorker` (token gate) | `src/api/routes/worker.ts:201` | X-Worker-Token → ACTIVE worker or 401/403 |
+| `POST /clock` / `POST /dept-scan` | `src/api/routes/worker.ts:1241 / 1308` | Clock in/out + department scan |
+| `buildDeptDay` | `src/api/routes/worker.ts:317` | DEV-31 "Today's departments" payload (live or saved) |
 | `computeLiveDeptDay` | `src/api/lib/punch-autofill.ts:313` | Live split: punch-out maths with now as the end |
 | `splitDayHours` / `currentStation` | `src/lib/dept-scan-split.ts:148 / 171` | Shared split (autofill + live) and where the worker is now |
 | `GET /salary/effective` | `src/api/routes/workers.ts:1385` | Day-weighted salary per period |

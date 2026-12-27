@@ -6256,7 +6256,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "watched (before+after)",
    "tier": "never",
@@ -6276,7 +6276,7 @@
     "note"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/employee-advances",
    "audit": "watched (before+after)",
    "tier": "high",
@@ -8857,6 +8857,18 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "(dynamic)"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "internal job (cron / service), not an employee action"
   },
@@ -11874,18 +11886,6 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "watched (before+after)",
-   "deletesRows": {
-    "tables": [
-     "(dynamic)"
-    ],
-    "soft": false,
-    "allowed": [
-     "(dynamic)"
-    ],
-    "unallowed": [],
-    "softAllowed": false,
-    "replacesOwnLines": false
-   },
    "tier": "high",
    "reason": "money / payroll",
    "allowDelete": {
@@ -18204,6 +18204,18 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "(dynamic)"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "worker phone app (worker PIN token), not an office login"
   },

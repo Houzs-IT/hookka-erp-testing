@@ -37,18 +37,20 @@ export async function loadOwnCards<T extends { id: string }>(
   workerId: string,
   filter: OwnCardFilter,
 ): Promise<T[]> {
-  const bySlot = await db
-    .prepare(`SELECT * FROM job_cards WHERE (pic1Id = ? OR pic2Id = ?) AND ${filter.sql}`)
-    .bind(workerId, workerId, ...filter.binds)
-    .all<T>();
-  const byPiece = await db
-    .prepare(
-      `SELECT * FROM job_cards
+  const [bySlot, byPiece] = await Promise.all([
+    db
+      .prepare(`SELECT * FROM job_cards WHERE (pic1Id = ? OR pic2Id = ?) AND ${filter.sql}`)
+      .bind(workerId, workerId, ...filter.binds)
+      .all<T>(),
+    db
+      .prepare(
+        `SELECT * FROM job_cards
         WHERE id IN (SELECT jobCardId FROM piece_pics WHERE pic1Id = ? OR pic2Id = ?)
           AND ${filter.sql}`,
-    )
-    .bind(workerId, workerId, ...filter.binds)
-    .all<T>();
+      )
+      .bind(workerId, workerId, ...filter.binds)
+      .all<T>(),
+  ]);
   const cards = bySlot.results ?? [];
   const seen = new Set(cards.map((c) => c.id));
   return [...cards, ...(byPiece.results ?? []).filter((c) => !seen.has(c.id))];

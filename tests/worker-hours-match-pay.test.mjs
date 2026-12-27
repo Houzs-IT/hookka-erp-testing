@@ -105,7 +105,7 @@ function makeDb({ holidays = [], hours = [], punches = [], standardDay = 9 } = {
       },
       all: async () => ({ results: rows() }),
       run: async () => {
-        if (/^INSERT INTO worker_(history|payslips)_snapshot/.test(s)) st.snapshots.set(bound[1], { data: bound[2], builtFrom: bound[3], builtAt: bound[4], sourceRows: null, packVer: bound[6] });
+        if (/^INSERT INTO worker_(history|payslips)_snapshot/.test(s)) st.snapshots.set(bound[1], { data: bound[2], builtFrom: bound[3], builtAt: bound[4], sourceRows: null, packVer: bound[6], madeFor: bound[7] });
         return { meta: { changes: 1 } };
       },
     };
@@ -186,10 +186,13 @@ test("My Pay: a changed salary or standard day shows on the next look, and no ke
   st.worker.basicSalarySen = 280000;
   assert.equal((await ask(db, "/payslips")).data.current.fullSalarySen, 280000);
   st.worker.workingHoursPerDay = 8;
+  const madeFor = [...st.snapshots.values()][0].madeFor;
   await ask(db, "/payslips");
   await ask(db, "/payslips");
-  assert.equal(st.snapshots.size, 3);
-  for (const key of st.snapshots.keys()) assert.doesNotMatch(key, /260000|280000/);
+  assert.equal(st.snapshots.size, 1, "one row, replaced");
+  const [key, row] = [...st.snapshots][0];
+  assert.notEqual(row.madeFor, madeFor);
+  for (const text of [key, row.madeFor, madeFor]) assert.doesNotMatch(text, /260000|280000/);
 });
 
 test("a finished punch without logged hours is a day of 0 hours, as in payroll", async () => {
