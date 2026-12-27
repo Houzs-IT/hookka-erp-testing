@@ -61,20 +61,17 @@ import { preloadMobileCritical } from "./lib/preload";
 import { useAutoUpdateOnNavigate } from "@/lib/use-version-check";
 import { bootstrapMobileTheme } from "./lib/theme-mode";
 import {
-  PaneProvider,
   ResponsiveLayoutProvider,
-  estimatePaneWidths,
   hasRailExpandedPreference,
   railToggleOutcome,
   readRailExpandedPreference,
-  resolveContainerLayout,
   resolveRailExpanded,
   resolveResponsiveLayout,
   shouldAutoCompactRail,
   useObservedWidth,
-  useResponsiveLayout,
   writeRailExpandedPreference,
 } from "./lib/responsive-layout";
+import { SplitPane } from "./lib/split-pane";
 import "./theme-vars.css";
 import "./touch-targets.css";
 import { HighlightFromUrl } from "@/components/HighlightFromUrl";
@@ -610,7 +607,7 @@ export default function MobileLayout({ page }: { page?: ReactNode } = {}) {
           {/* SV Service Orders (sales_orders, isServiceOrder=true): detail + full-screen create / edit. */}
           <Route path="serviceorders/sv/new" element={<SvOrderForm />} />
           <Route path="serviceorders/sv/:id/edit" element={<SvOrderForm />} />
-          <Route path="serviceorders/sv/:id" element={layout.canSplitDetail ? <TwoPane left={<ServiceOrdersScreen />} right={<SvOrderDetail />} /> : <SvOrderDetail />} />
+          <Route path="serviceorders/sv/:id" element={<TwoPane key="serviceorders-sv" split={layout.canSplitDetail} left={<ServiceOrdersScreen />} right={<SvOrderDetail />} />} />
 
           {MODULE_CONFIGS.filter((cfg) => cfg.slug !== "receivables").map((cfg) => {
             const CustomL1 = CUSTOM_L1[cfg.slug];
@@ -632,11 +629,7 @@ export default function MobileLayout({ page }: { page?: ReactNode } = {}) {
                 path={`${cfg.slug}/:id`}
                 element={
                   L2 ? (
-                    layout.canSplitDetail ? (
-                      <TwoPane left={L1} right={L2} />
-                    ) : (
-                      L2
-                    )
+                    <TwoPane key={cfg.slug} split={layout.canSplitDetail} left={L1} right={L2} />
                   ) : (
                     <NotFoundScreen returnTo={`/m/${cfg.slug}`} returnLabel={`Back to ${cfg.title}`} />
                   )
@@ -646,17 +639,15 @@ export default function MobileLayout({ page }: { page?: ReactNode } = {}) {
                 <Route
                   path={`${cfg.slug}/:id/item/:itemId`}
                   element={
-                    layout.canSplitDetail ? (
-                      <TwoPane
-                        // Invoices only: the left pane is the dedicated Invoices v2
-                        // detail (owner 2026-10-22); every other module keeps the
-                        // generic detail. The right pane is unchanged.
-                        left={cfg.slug === "invoices" && CustomL2 ? <CustomL2 /> : <DocumentDetailScreen config={cfg} />}
-                        right={cfg.slug === "invoices" ? <Suspense fallback={null}><InvoiceLineItemScreen config={cfg} /></Suspense> : <LineItemDetailScreen config={cfg} />}
-                      />
-                    ) : (
-                      cfg.slug === "invoices" ? <Suspense fallback={null}><InvoiceLineItemScreen config={cfg} /></Suspense> : <LineItemDetailScreen config={cfg} />
-                    )
+                    <TwoPane
+                      key={cfg.slug}
+                      split={layout.canSplitDetail}
+                      // Invoices only: the left pane is the dedicated Invoices v2
+                      // detail (owner 2026-10-22); every other module keeps the
+                      // generic detail. The right pane is unchanged.
+                      left={cfg.slug === "invoices" && CustomL2 ? <CustomL2 /> : <DocumentDetailScreen config={cfg} />}
+                      right={cfg.slug === "invoices" ? <Suspense fallback={null}><InvoiceLineItemScreen config={cfg} /></Suspense> : <LineItemDetailScreen config={cfg} />}
+                    />
                   }
                 />
               ) : null}
@@ -681,44 +672,8 @@ export default function MobileLayout({ page }: { page?: ReactNode } = {}) {
 }
 
 /** Fold-only 2-pane shell — list (~320px) left, detail right, independent
- * scrollbars. dc13 v13 Fold layout. Each pane reports its own measured width
- * (PaneProvider), so a screen inside it arranges itself for the pane, not for
- * the whole shell. */
-function TwoPane({ left, right }: { left: ReactNode; right: ReactNode }) {
-  const estimate = estimatePaneWidths(useResponsiveLayout());
-  const [leftRef, leftWidth] = useObservedWidth<HTMLDivElement>(estimate.list);
-  const [rightRef, rightWidth] = useObservedWidth<HTMLDivElement>(estimate.detail);
-  const leftPane = useMemo(() => resolveContainerLayout(leftWidth, "list"), [leftWidth]);
-  const rightPane = useMemo(() => resolveContainerLayout(rightWidth, "detail"), [rightWidth]);
-  return (
-    <div
-      data-mobile-split-view
-      style={{ display: "flex", height: "100dvh", overflow: "hidden" }}
-    >
-      <div
-        ref={leftRef}
-        style={{
-          width: "clamp(320px, 38%, 340px)",
-          flex: "none",
-          borderRight: `1px solid ${M.border}`,
-          overflowY: "auto",
-          overflowX: "hidden",
-          background: M.paper,
-        }}
-      >
-        <PaneProvider value={leftPane}>{left}</PaneProvider>
-      </div>
-      <div
-        ref={rightRef}
-        style={{
-          flex: 1,
-          minWidth: 0,
-          overflowY: "auto",
-          overflowX: "hidden",
-        }}
-      >
-        <PaneProvider value={rightPane}>{right}</PaneProvider>
-      </div>
-    </div>
-  );
+ * scrollbars. dc13 v13 Fold layout. Always mounted on a detail route: SplitPane
+ * decides what shows, so a fold does not remount the detail. */
+function TwoPane({ split, left, right }: { split: boolean; left: ReactNode; right: ReactNode }) {
+  return <SplitPane split={split} view="mobile" divider={M.border} listBackground={M.paper} left={left} right={right} />;
 }

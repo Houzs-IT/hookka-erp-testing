@@ -57,10 +57,10 @@ is enforced by hand in the handler, not by the middleware.
 
 ## Core flows
 1. **QC cron → PENDING inspections** — external cron hits `POST /api/qc-pending/trigger` (`worker.ts:757`,
-   own CRON_SECRET check) → `generatePendingForSlot` (`qc-pending.ts:1699`) using `currentSlotIso`
+   own CRON_SECRET check) → `generatePendingForSlot` (`qc-pending.ts:1720`) using `currentSlotIso`
    (`:310`, UTC+8 slots: 12:00 / 16:00, else yesterday 16:00). One PENDING inspection per active
    template per slot; the `scheduledSlotAt` dedupe set (`:1710`) makes re-triggers idempotent.
-2. **QC inspect → complete** — `POST /:id/start` (`qc-pending.ts:1994`) → `POST /:id/complete` (`:2434`)
+2. **QC inspect → complete** — `POST /:id/start` (`qc-pending.ts:2015`) → `POST /:id/complete` (`:2459`)
    records PASS/FAIL/NA per item and writes one `qc_tags` row per FAIL — those tags stay hidden.
 3. **Rack stock-in (public `/r/`)** — `POST /api/public/rack-qr/:rackId/stock-in` (`public-rack-qr.ts:633`)
    → `findRack` (`:208`) → PER-PIECE: each scanned sticker = one `rack_items` row, qty forced to 1 →
@@ -79,9 +79,9 @@ is enforced by hand in the handler, not by the middleware.
 | Symbol / handler | file:line | Role |
 |---|---|---|
 | `currentSlotIso` | `src/api/routes/qc-pending.ts:310` | UTC+8 12:00/16:00 slot resolver |
-| `generatePendingForSlot` | `src/api/routes/qc-pending.ts:1699` | Insert one PENDING inspection per active template |
-| `POST /:id/start` | `src/api/routes/qc-pending.ts:1994` | Begin an inspection |
-| `POST /:id/complete` | `src/api/routes/qc-pending.ts:2442` | Record results + write qc_tags on FAIL |
+| `generatePendingForSlot` | `src/api/routes/qc-pending.ts:1720` | Insert one PENDING inspection per active template |
+| `POST /:id/start` | `src/api/routes/qc-pending.ts:2015` | Begin an inspection |
+| `POST /:id/complete` | `src/api/routes/qc-pending.ts:2459` | Record results + write qc_tags on FAIL |
 | `POST /` (inspection create) | `src/api/routes/qc-inspections.ts:263` | Ad-hoc QC inspection CRUD |
 | `POST /` (template create) | `src/api/routes/qc-templates.ts:164` | Checklist template + items |
 | `GET /` (racks list) | `src/api/routes/warehouse.ts:248` | Rack grid + occupancy read |

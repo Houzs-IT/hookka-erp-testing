@@ -100,7 +100,7 @@ function DailyAttendanceCard({ hist, t }: { hist: MonthHistory; t: Translate }) 
         </p>
       </div>
       <div className="px-4 pb-2">
-        <div className="grid grid-cols-[auto_1fr_1fr_1fr_1fr] gap-2 py-2 text-[10px] font-semibold uppercase tracking-wide text-[#8A8680] border-b border-[#E5E0DB]">
+        <div className="grid grid-cols-[auto_1fr_1fr_1fr_1fr] gap-2 py-2 text-[10px] max-[380px]:text-[9px] max-[380px]:tracking-normal font-semibold uppercase tracking-wide text-[#8A8680] border-b border-[#E5E0DB]">
           <span>{t("pay.colDate")}</span>
           <span className="text-right">{t("home.colWorkingHrs")}</span>
           <span className="text-right">{t("home.colProductionHrs")}</span>

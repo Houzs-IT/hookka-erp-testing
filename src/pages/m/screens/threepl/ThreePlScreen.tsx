@@ -17,6 +17,7 @@ import { ArrowDownUp, CloudOff, IdCard, MapPin, Pencil, Phone, Plus, Search, Sea
 import { useCachedJson } from "@/lib/cached-fetch";
 import { MobileHeader, ResponsiveGrid } from "../../components";
 import { useResponsiveLayout } from "../../lib/responsive-layout";
+import { useAutoOpenFirst } from "../../lib/touch";
 import { SEGMENT_WRAP } from "../../lib/control-styles";
 import { SectionSwitch } from "../delivery/ui";
 import { FormStack, type Frame } from "./tpl-forms";
@@ -91,9 +92,10 @@ export function ThreePlScreen({ onDeliveries }: { onDeliveries?: () => void } = 
 
   // Tablet split (prototype): the first provider opens beside the list.
   const first = list[0]?.id;
+  const autoOpen = useAutoOpenFirst(layout.canSplitDetail);
   useEffect(() => {
-    if (!embedded && layout.canSplitDetail && !openId && first) navigate(`/m/logistics/${encodeURIComponent(first)}`, { replace: true });
-  }, [embedded, layout.canSplitDetail, openId, first, navigate]);
+    if (!embedded && autoOpen && !openId && first) navigate(`/m/logistics/${encodeURIComponent(first)}`, { replace: true });
+  }, [embedded, autoOpen, openId, first, navigate]);
 
   const open = (p: Provider) => navigate(`/m/logistics/${encodeURIComponent(p.id)}`);
   const goDeliveries = () => (onDeliveries ? onDeliveries() : navigate("/m/delivery"));

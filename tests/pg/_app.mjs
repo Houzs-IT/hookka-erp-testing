@@ -15,13 +15,13 @@ export { app };
 const OFFICE = "office-test-session";
 export const WORKER = { "x-worker-token": "phone-test-token" };
 
-export function wholeApp() {
+export function wholeApp(vars = {}) {
   const db = pgDatabase(STRICT_TABLES);
   db.raw.exec(`
     INSERT INTO organisations (id, code, name) VALUES ('hookka', 'HOOKKA', 'Test Factory');
     INSERT INTO users (id, email, role, is_active, display_name, org_id) VALUES ('u1', 'office@example.test', 'SUPER_ADMIN', 1, 'Office', 'hookka');
     INSERT INTO user_sessions (token, user_id, expires_at) VALUES ('${OFFICE}', 'u1', '2099-01-01T00:00:00.000Z');`);
-  const env = { HYPERDRIVE: { connectionString: pgTestUrl(db.database) }, ENVIRONMENT: "test", API_CORS_ORIGIN: "", APP_URL: "http://localhost", RESEND_FROM_EMAIL: "" };
+  const env = { HYPERDRIVE: { connectionString: pgTestUrl(db.database) }, ENVIRONMENT: "test", API_CORS_ORIGIN: "", APP_URL: "http://localhost", RESEND_FROM_EMAIL: "", ...vars };
   /** `errors`: what the app wrote to its log while answering, the database's own words included. */
   const call = async (method, path, body, headers = { authorization: `Bearer ${OFFICE}` }) => {
     const later = [];

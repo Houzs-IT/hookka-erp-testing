@@ -107,7 +107,7 @@ export function ConfirmDialog({
 }) {
   if (!open) return null;
   return (
-    <div style={{ position: "fixed", inset: 0, zIndex: 92, background: "rgba(31,29,27,.5)", display: "flex", alignItems: "center", justifyContent: "center", padding: 24 }}>
+    <div data-overlay-backdrop style={{ position: "fixed", inset: 0, zIndex: 92, background: "rgba(31,29,27,.5)", display: "flex", alignItems: "center", justifyContent: "center", padding: 24 }}>
       <div role="alertdialog" aria-modal="true" aria-label={title} style={{ width: "100%", maxWidth: 340, background: M.card, borderRadius: 18, padding: "18px 18px 14px", boxShadow: "0 20px 50px -20px rgba(31,29,27,.5)" }}>
         <div style={{ fontSize: 16, fontWeight: 700, color: M.raisin }}>{title}</div>
         <div style={{ fontSize: 13, lineHeight: 1.5, color: M.ink, marginTop: 6 }}>{text}</div>

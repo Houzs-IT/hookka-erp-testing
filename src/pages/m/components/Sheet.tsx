@@ -100,6 +100,7 @@ export function Sheet({ open: wanted, onClose, title, children, bare = false, ph
     <>
     {backToClose && <BackToClose onClose={onClose} />}
     <div
+      data-overlay-backdrop
       onClick={onClose}
       style={{
         position: "fixed",

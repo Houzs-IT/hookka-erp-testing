@@ -509,7 +509,7 @@ export default function MeetingsScreen() {
       <MeetingDetail key={mId} id={mId} seed={seed} tick={tick} me={me} rooms={rooms} people={people} colourOf={colourFn} busy={dialogBusy}
         onBack={() => go({ m: null })} onAct={onAct} onFile={openFile} />
     );
-    return <>{layout.canSplitDetail ? <CommsSplit left={main} right={detail} /> : detail}{dialogs}</>;
+    return <><CommsSplit split={layout.canSplitDetail} left={main} right={detail} />{dialogs}</>;
   }
   return <>{main}{dialogs}</>;
 }

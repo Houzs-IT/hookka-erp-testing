@@ -105,7 +105,7 @@ export function BottomTabBar() {
                 maxWidth: "100%",
                 // 10.5px from 375px up; shrinks to 9.5px on 320–360px phones so
                 // "Procurement" still fits its fifth of the pill.
-                fontSize: "clamp(9.5px, 2.8vw, 10.5px)",
+                fontSize: "clamp(9px, 2.7vw, 10.5px)",
                 fontWeight: isActive ? 700 : 600,
                 color: isActive ? "var(--m-nav-active-label)" : "var(--m-nav-inactive)",
                 overflow: "hidden",
