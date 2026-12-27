@@ -88,8 +88,9 @@ import {
   type FgEventActor,
 } from "../../lib/fg-stock-events";
 import { availableQty } from "../../../lib/convert-chain";
-import { returnableByLine } from "../../../lib/delivery-return-qty";
-import { loadReturnedQtyByPo } from "../../lib/delivery-return-create";
+import { cameBackRefusal, everythingCameBack, returnableByLine, returnedQtyByPo } from "../../../lib/delivery-return-qty";
+import { loadDosAllReturned, loadReturnedLines, markNothingToInvoice } from "../../lib/do-all-returned";
+import { freshReads } from "../../lib/db-reads";
 import { mytYymm } from "../../../lib/doc-number";
 import { podAfterUndo, podEarlierForNewWrite, splitStoredPod } from "../../../lib/pod-history";
 import { loadPodPhotosByIds, MAX_POD_PHOTOS } from "../../lib/pod-photos";
@@ -1808,15 +1809,17 @@ export async function computeDoInvoiceLines(
   // Partial-delivery: what went into a Delivery Return is NOT delivered, so it
   // is not billed. HK-0110: returns can be partial, so only the RETURNED qty
   // drops out (return 1 of 3 still bills 2); the line used to drop out whole on
-  // any return. Best-effort — if the delivery_return tables don't exist yet (no
-  // returns raised on this deployment), the query throws and we bill all.
-  let returnedByPo = new Map<string, number>();
-  try {
-    returnedByPo = await loadReturnedQtyByPo(db, doId);
-  } catch {
-    /* delivery_return tables not present — nothing to exclude */
+  // any return. Read fresh: the driver's "Returned" tick opens the return a
+  // moment before this runs, and a cached read still says nothing came back.
+  let returned = await loadReturnedLines(freshReads(db), [doId]);
+  // Everything came back: nothing to bill, and the fallbacks below must not
+  // bill the sales order instead (owner 2026-12-27). What was repaired and
+  // delivered again is with the customer, so it is billed.
+  if (everythingCameBack(doItems, returned)) {
+    returned = returned.filter((r) => !r.redelivered);
+    if (everythingCameBack(doItems, returned)) return { invItems: [], computedTotal: 0, draws: [] };
   }
-  const deliveredNet = returnableByLine(doItems, returnedByPo);
+  const deliveredNet = returnableByLine(doItems, returnedQtyByPo(returned));
 
   // How much of each line this invoice is allowed to take. Default: everything
   // still un-invoiced. With a `select`, only what was ticked — clamped to the
@@ -2422,7 +2425,9 @@ export async function fetchOrderWithItems(db: D1Database, id: string) {
     loadRepairScopeByPo(db, items.map((i) => i.productionOrderId)),
     loadSoRefsMap(db, items.map((i) => i.salesOrderNo)),
   ]);
-  return rowToOrder(order, items, m3Map, hubStateMap, repairScopeByPo, soRefs);
+  const out = rowToOrder(order, items, m3Map, hubStateMap, repairScopeByPo, soRefs);
+  await markNothingToInvoice(freshReads(db), [out]);
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -4971,6 +4976,9 @@ export async function applyDeliveryOrderUpdate(
         const billing = await loadDoBillingState(c.var.DB, id);
         const refusal = bareInvoicedFlipRefusal(existing.doNo, billing);
         if (refusal) {
+          if ((await loadDosAllReturned(freshReads(c.var.DB), [id])).has(id)) {
+            return c.json({ success: false, error: cameBackRefusal(existing.doNo) }, 409);
+          }
           return c.json({ success: false, error: refusal }, 409);
         }
       }

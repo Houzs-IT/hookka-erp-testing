@@ -42,6 +42,7 @@
 // ---------------------------------------------------------------------------
 
 import { inBranchOrder, isSideStart } from "./branch-upstream";
+import { loadDosAllReturned } from "./do-all-returned";
 import {
   collectOverdueData,
   type OverdueRow,
@@ -540,8 +541,10 @@ async function checkDoNotInvoiced(
       if (r.deliveryOrderId) invoicedDoIds.add(r.deliveryOrderId);
     }
 
-    return dos
-      .filter((d) => !invoicedDoIds.has(d.id))
+    const open = dos.filter((d) => !invoicedDoIds.has(d.id));
+    const allBack = await loadDosAllReturned(db, open.map((d) => d.id));
+    return open
+      .filter((d) => !allBack.has(d.id))
       .map((d) => ({
         id: d.id,
         doNo: d.doNo ?? "",
@@ -824,8 +827,27 @@ async function checkSoNoInvoice(
       }
     }
 
+    // An order whose delivered goods all came back has nothing to bill until
+    // they go out again. Another delivery of it that stayed keeps it here.
+    const openDoIds = allDoIds.filter((doId) =>
+      [...(doIdToSoIds.get(doId) ?? [])].some((soId) => !invoicedSoIds.has(soId)),
+    );
+    const allBack = await loadDosAllReturned(db, openDoIds);
+    const nothingToBill = new Set<string>();
+    if (allBack.size > 0) {
+      const ph = openDoIds.map(() => "?").join(",");
+      const r = await db
+        .prepare(`SELECT id FROM delivery_orders WHERE id IN (${ph}) AND status IN ('SIGNED','DELIVERED','INVOICED')`)
+        .bind(...openDoIds)
+        .all<{ id: string }>();
+      for (const doId of allBack) for (const soId of doIdToSoIds.get(doId) ?? []) nothingToBill.add(soId);
+      for (const x of r.results ?? []) {
+        if (!allBack.has(x.id)) for (const soId of doIdToSoIds.get(x.id) ?? []) nothingToBill.delete(soId);
+      }
+    }
+
     return sos
-      .filter((s) => !invoicedSoIds.has(s.id))
+      .filter((s) => !invoicedSoIds.has(s.id) && !nothingToBill.has(s.id))
       .map((s) => {
         // Clock-start = latest deliveredAt across the SO's DOs. A DELIVERED SO
         // SHOULD have one, but in practice the deliveredAt timestamp is often

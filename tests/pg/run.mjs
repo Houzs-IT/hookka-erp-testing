@@ -20,7 +20,7 @@ const SHARED = [
   // work orders
   "work-orders", "work-orders-defects", "work-orders-features",
   // delivery orders and invoices
-  "do-revive-draft", "do-pick-list", "cogs-integrity",
+  "do-revive-draft", "do-pick-list", "do-all-returned", "cogs-integrity",
   // what a department finished per day
   "dept-count-light", "finished-orders-since",
   // the lists of New stock production order, the change log of a day
