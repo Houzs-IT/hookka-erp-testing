@@ -38,7 +38,7 @@ export function WorkerAccountRemoval() {
   if (sentAt) {
     return (
       <p role="status" className="bg-white rounded-xl p-4 border border-[#D8D2CC] text-sm">
-        {t("me.removal.sent")} {new Date(sentAt).toLocaleDateString("en-GB")}
+        {t("me.removal.sent")} {new Date(sentAt).toLocaleDateString("en-GB")}. {t("me.removal.contact")}
       </p>
     );
   }
@@ -53,9 +53,8 @@ export function WorkerAccountRemoval() {
     <div className="bg-white rounded-xl p-4 border border-[#D8D2CC] space-y-2 text-sm">
       <p className="font-semibold">{t("me.removal.title")}</p>
       <p>{t("me.removal.to")}</p>
-      <p>{t("me.removal.signin")}</p>
+      <p>{t("me.removal.removes")}</p>
       <p>{t("me.removal.keep")}</p>
-      <p>{t("me.removal.job")}</p>
       {failed && <p role="alert" className="text-[#9A3A2D]">{t("me.removal.failed")}</p>}
       <button type="button" onClick={() => void send()} disabled={busy} className="w-full h-12 rounded-lg bg-[#6B5C32] text-white font-semibold disabled:opacity-50">
         {t("me.removal.send")}

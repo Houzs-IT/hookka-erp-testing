@@ -48,7 +48,7 @@ export function AccountRemovalCard() {
     <div className="mt-6 pt-4 space-y-2" style={{ borderTop: "1px solid rgba(139, 122, 78, 0.2)" }}>
       {sentAt ? (
         <p role="status" style={LINE}>
-          Account removal: request sent on {new Date(sentAt).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}. IT will answer within 30 days.
+          Account removal: request sent on {new Date(sentAt).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}. IT will contact you.
         </p>
       ) : !asking ? (
         <button type="button" onClick={() => setAsking(true)} className="w-full rounded-md" style={BUTTON}>
@@ -56,10 +56,9 @@ export function AccountRemovalCard() {
         </button>
       ) : (
         <>
-          <p style={LINE}>Your request goes to the company's IT team, who will answer within 30 days.</p>
-          <p style={LINE}>If your account is removed, your sign-in will be closed.</p>
-          <p style={LINE}>Some records (payroll, attendance, orders, signed documents) must be kept by law or for the accounts. They are then no longer used.</p>
-          <p style={LINE}>Asking does not end your job. Nothing changes until IT acts on it.</p>
+          <p style={LINE}>Your request goes to the company's IT team, who will contact you.</p>
+          <p style={LINE}>The company removes your account and the personal details it no longer needs.</p>
+          <p style={LINE}>Records the law requires the company to keep are kept until that period ends.</p>
           {failed && <p role="alert" style={{ color: "#E8AFA4", fontSize: "13px" }}>{FAILED}</p>}
           <button type="button" onClick={() => void send()} disabled={busy} className="w-full rounded-md disabled:opacity-50" style={BUTTON}>
             {busy ? "Sending..." : "Send request"}

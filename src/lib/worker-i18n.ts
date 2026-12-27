@@ -947,16 +947,13 @@ const dict: Dict = {
     en: "Request account removal",
   },
   'me.removal.to': {
-    en: "Your request goes to the company's IT team, who will answer within 30 days.",
+    en: "Your request goes to the company's IT team, who will contact you.",
   },
-  'me.removal.signin': {
-    en: "If your account is removed, your sign-in will be closed.",
+  'me.removal.removes': {
+    en: "The company removes your account and the personal details it no longer needs.",
   },
   'me.removal.keep': {
-    en: "Some records (payroll, attendance, orders, signed documents) must be kept by law or for the accounts. They are then no longer used.",
-  },
-  'me.removal.job': {
-    en: "Asking does not end your job. Nothing changes until IT acts on it.",
+    en: "Records the law requires the company to keep are kept until that period ends.",
   },
   'me.removal.send': {
     en: "Send request",
@@ -966,6 +963,9 @@ const dict: Dict = {
   },
   'me.removal.sent': {
     en: "Request sent on",
+  },
+  'me.removal.contact': {
+    en: "IT will contact you.",
   },
   'me.removal.failed': {
     en: "Your request was not sent. Try again, or email it@houzscentury.com.",

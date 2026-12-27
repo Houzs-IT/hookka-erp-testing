@@ -295,7 +295,6 @@ export const ACTION_TITLES: Record<string, Title> = {
   "POST /api/invoices/backfill-so-item-links": "IT job: check invoices not linked to SO lines (nothing changes)",
 
   // IT support, KPI
-  "POST /api/it-support/account-removal": "Ask IT to remove your account",
   "POST /api/it-support/tickets": "Report a problem to IT support",
   "POST /api/it-support/tickets/:code/confirm": "Confirm IT ticket {who} is fixed",
   "POST /api/it-support/tickets/:code/replies": "Reply on IT ticket {who}",

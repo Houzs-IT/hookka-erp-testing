@@ -280,7 +280,7 @@ export async function fileAccountRemoval(
 
   const out = new FormData();
   out.set("title", REMOVAL_TITLE);
-  out.set("description", `${who.name} (${who.ref}) asks for their account and data to be removed. Please answer within 30 days. Nothing has been deleted or switched off.`);
+  out.set("description", `${who.name} (${who.ref}) asks for their account to be removed. Please contact them. Nothing has been deleted or switched off.`);
   out.set("type", "development");
   out.set("priority", "medium");
   out.set("reporter_name", who.name);

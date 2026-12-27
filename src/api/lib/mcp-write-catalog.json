@@ -9084,22 +9084,14 @@
    "module": "it-support",
    "file": "src/api/routes/it-support.ts",
    "permissions": [],
-   "bodyKeys": [
-    "author_kind",
-    "body",
-    "event_id",
-    "kind",
-    "reporter_id",
-    "ticket_code",
-    "ticket_title",
-    "to_status"
-   ],
-   "readsBody": true,
+   "bodyKeys": [],
+   "readsBody": false,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "no permission check found in the route (any signed-in user can call it in the ERP)"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything; only the person's own press in Hookka asks for their account to be removed",
+   "reviewed": true
   },
   {
    "method": "POST",
