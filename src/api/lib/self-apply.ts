@@ -40,6 +40,7 @@
 // clearer message. The only thing that changes is that the next request gets
 // another chance.
 // ---------------------------------------------------------------------------
+import { isTransientDbError } from "./supabase-compat";
 
 /** Errors these statements are WRITTEN to produce — re-running is the normal case. */
 const BENIGN =
@@ -279,7 +280,7 @@ export async function runSelfApply(
   label: string,
   stmts: string[],
 ): Promise<void> {
-  const failures: { sql: string; msg: string }[] = [];
+  const failures: { sql: string; msg: string; err: unknown }[] = [];
   const cat = await readCatalog(
     db,
     tablesOf(stmts),
@@ -293,16 +294,20 @@ export async function runSelfApply(
     } catch (err) {
       if (isBenignSelfApplyError(err)) continue;
       const msg = err instanceof Error ? err.message : String(err);
-      failures.push({ sql, msg });
+      failures.push({ sql, msg, err });
       // Log per statement: which ALTER failed is the whole diagnosis.
       console.error(`[self-apply:${label}] FAILED: ${sql}\n  → ${msg}`);
     }
   }
   if (failures.length > 0) {
-    throw new Error(
+    const error = new Error(
       `self-apply "${label}" failed on ${failures.length} statement(s); ` +
         `first: ${failures[0].sql} → ${failures[0].msg}`,
     );
+    // A database that was only busy is answered "please try again" (503), as for any
+    // other question; one statement it really refused keeps this an error of ours.
+    if (failures.every((f) => isTransientDbError(f.err))) throw Object.assign(error, { code: (failures[0].err as { code?: string }).code });
+    throw error;
   }
 }
 
