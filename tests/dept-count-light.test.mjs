@@ -103,6 +103,9 @@ function request(db, kv = new Map()) {
 }
 
 test("one kept copy: a refresh counts the last week, the pass over every card runs once an hour", { ...skip, timeout: 120_000 }, async (t) => {
+  // Noon in Malaysia: run at 23:58, the three minutes below used to end on another day.
+  const start = Date.parse(`${dayBefore(0)}T04:00:00Z`);
+  t.mock.timers.enable({ apis: ["Date"], now: start });
   const db = openPackDb();
   fill(db, 21);
   const seen = { every: 0, week: 0 };
@@ -112,8 +115,6 @@ test("one kept copy: a refresh counts the last week, the pass over every card ru
     return prepare(sql);
   };
   const live = async () => sorted(await loadDeptCompletedByDay({ prepare }, "hookka"));
-  const start = Date.now();
-  t.mock.timers.enable({ apis: ["Date"], now: start });
   const c = request(db);
   assert.deepEqual(sorted(await deptCompletedByDay(c, "hookka")), await live());
   await c.settle();
