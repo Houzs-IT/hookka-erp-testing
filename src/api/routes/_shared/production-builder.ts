@@ -26,6 +26,7 @@
 // ---------------------------------------------------------------------------
 
 import { abortIf, ensureWorkOrderTables } from "../../lib/work-order-tables";
+import { archiveColumnList } from "../../lib/archive-union";
 import {
   ensureLeadTimesSeeded,
   loadLeadTimes,
@@ -1095,10 +1096,13 @@ export async function buildProductionRebuild(
   const fk = order.sourceType === "SO" ? "salesOrderId" : "consignmentOrderId";
   const built = await createProductionOrdersForOrder(db, order, items, { forceRebuild: true });
   try {
+    // By name: the archive does not have the same columns in the same order.
+    const columns = await archiveColumnList(db, "job_cards", "job_cards_archive");
+    if (!columns) throw new Error("the archive's columns could not be read");
     await db
       .prepare(
-        `INSERT INTO job_cards_archive
-           SELECT jc.*, ? AS "archivedAt"
+        `INSERT INTO job_cards_archive (${columns}, "archived_at")
+           SELECT ${columns}, ?
              FROM job_cards jc
             WHERE jc.productionOrderId IN (
                     SELECT id FROM production_orders WHERE ${fk} = ?${keep})

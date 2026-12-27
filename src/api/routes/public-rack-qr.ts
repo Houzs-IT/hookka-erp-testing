@@ -398,7 +398,7 @@ async function recordedPiece(
   if (!po) return null;
   let wipLabel: string | null = null;
   if (jobCardId) {
-    const jcSrc = (await archiveUnionSource(db, "job_cards", "job_cards_archive")) ?? "job_cards";
+    const jcSrc = (await archiveUnionSource(db, "job_cards", "job_cards_archive", { replacedCards: true })) ?? "job_cards";
     const card = await db
       .prepare(`SELECT jc.wipLabel AS wipLabel FROM ${jcSrc} jc WHERE jc.id = ? AND jc.productionOrderId = ? LIMIT 1`)
       .bind(jobCardId, productionOrderId)

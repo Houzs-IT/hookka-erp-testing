@@ -177,11 +177,12 @@ async function collectRollingSets(
                 SUM(COALESCE(jc.wipQty, 1)) AS sets
            FROM job_cards jc
           WHERE jc.status IN ('COMPLETED','TRANSFERRED')
+            AND jc.completedDate >= ?
             AND substr(jc.completedDate::text,1,10) >= ?
             AND substr(jc.completedDate::text,1,10) < ?
           GROUP BY 1`,
       )
-      .bind(since, today)
+      .bind(since, since, today)
       .all<{ dept: string; sets: number | string }>();
     for (const r of res.results ?? []) {
       out.set(r.dept, Number(r.sets) || 0);

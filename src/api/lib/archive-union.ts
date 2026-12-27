@@ -36,7 +36,7 @@ import { DEFAULT_ORG_ID } from "./tenant";
 
 type ColInfo = { name: string; ord: number; dataType: string };
 
-// One SQL string per (hot|archive) pair per isolate, reusable across requests.
+// One column list per (hot|archive) pair per isolate, reusable across requests.
 // The SETTLED string, never the in-flight promise: a pending promise belongs to
 // the request that made it, and if that request ends first every other request
 // awaiting it fails (BUG-2026-11-24-553). A failed build (null) is not cached.
@@ -102,10 +102,11 @@ function alterType(dataType: string): string {
 }
 
 /**
- * Build the `includeArchive` UNION source for a (hot, archive) table pair, or
- * null on failure (caller falls back to the legacy SELECT * literal). Memoized.
+ * The columns both tables of a pair have, quoted and in the hot table's order,
+ * after adding to the archive the ones it lacks. Null when they cannot be read.
+ * Memoized. For copying rows into an archive by name.
  */
-export async function archiveUnionSource(
+export async function archiveColumnList(
   db: D1Database,
   hot: string,
   archive: string,
@@ -172,18 +173,39 @@ export async function archiveUnionSource(
       .filter((c) => archSet.has(c.name.toLowerCase()))
       .map((c) => `"${c.name}"`);
     if (cols.length === 0) return null;
-    const list = cols.join(", ");
-
-    // Hot side projects '' archivedAt (hot has no such column); archive side
-    // surfaces its native archived_at under the same camelCase alias, so the
-    // exposed field name stays `archivedAt` exactly as before.
-    return (
-      `(SELECT ${list}, '' AS "archivedAt" FROM ${hot}` +
-      ` UNION ALL ` +
-      `SELECT ${list}, "archived_at" AS "archivedAt" FROM ${archive})`
-    );
+    return cols.join(", ");
   })();
 
   if (sql) specCache.set(key, sql);
   return sql;
+}
+
+/**
+ * Build the `includeArchive` UNION source for a (hot, archive) table pair, or
+ * null on failure (caller falls back to the legacy SELECT * literal).
+ *
+ * An order edit that rebuilds production keeps a copy of each card with a printed
+ * sticker (buildProductionRebuild), and the new card gets the same id. Such a copy
+ * is left out, or the card would count twice; only the reads that look a sticker
+ * up ask for it with `replacedCards`.
+ */
+export async function archiveUnionSource(
+  db: D1Database,
+  hot: string,
+  archive: string,
+  opts: { replacedCards?: boolean } = {},
+): Promise<string | null> {
+  const list = await archiveColumnList(db, hot, archive);
+  if (!list) return null;
+  const only = hot === "job_cards" && !opts.replacedCards
+    ? ` WHERE NOT EXISTS (SELECT 1 FROM production_orders p WHERE p.id = ${archive}.production_order_id)`
+    : "";
+  // Hot side projects '' archivedAt (hot has no such column); archive side
+  // surfaces its native archived_at under the same camelCase alias, so the
+  // exposed field name stays `archivedAt` exactly as before.
+  return (
+    `(SELECT ${list}, '' AS "archivedAt" FROM ${hot}` +
+    ` UNION ALL ` +
+    `SELECT ${list}, "archived_at" AS "archivedAt" FROM ${archive}${only})`
+  );
 }
