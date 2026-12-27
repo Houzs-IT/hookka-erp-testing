@@ -39,6 +39,10 @@ import { COA_SECTIONS, COA_SECTION_BAND, codeCheck, coaSectionOf, defaultCashFlo
 import { clearFaQueue, faRemarkFor, fixedAssetPrefills, putFaQueue, readFaQueue, withoutRegistered, type FaPrefill } from "@/lib/fixed-asset-prompt";
 import { addDays as tfAddDays, tfLineRoom, tfOverLimitWarning } from "@/lib/trade-finance";
 import { guessAccount, findDuplicate, linesWithTax, normPayee, normDocNo, type LearnedLine, type AccountGuess, type KnownDoc } from "@/lib/scan-account-learn";
+import { vouchersWithBill } from "@/lib/vouchers-with-bill";
+import { OR_LIST, PV_LIST, usePagedDocs } from "@/lib/use-paged-docs";
+import type { ListReply } from "@/lib/use-older-list";
+import { ShowOlder } from "@/components/ui/show-older";
 // Every money field on this page is `type="text" inputMode="decimal"` — the
 // browser lets a comma through, and `parseFloat("12,000")` is 12. One parser,
 // and a null the caller must refuse. See src/lib/parse-money.ts.
@@ -7691,7 +7695,13 @@ function ScanPrefillButton({ label, onResult, allDocs, startOpen }: { label: str
 type ScanMemory = { history: LearnedLine[]; known: KnownDoc[] };
 let scanMemoryPromise: Promise<ScanMemory> | null = null;
 function forgetScanMemory() { scanMemoryPromise = null; }
-function loadScanMemory(): Promise<ScanMemory> {
+// `billNos`: the numbers about to be checked. The voucher list holds only the
+// newest vouchers, so these are looked up over all of them.
+async function loadScanMemory(billNos: (string | null | undefined)[]): Promise<ScanMemory> {
+  const [memory, found] = await Promise.all([readScanMemory(), vouchersWithBill(billNos)]);
+  return found.length ? { history: memory.history, known: [...memory.known, ...found] } : memory;
+}
+function readScanMemory(): Promise<ScanMemory> {
   if (!scanMemoryPromise) {
     scanMemoryPromise = (async () => {
       const get = async <T,>(url: string): Promise<T[]> => {
@@ -7702,7 +7712,7 @@ function loadScanMemory(): Promise<ScanMemory> {
         } catch { return []; }
       };
       const [pvs, bills, pis] = await Promise.all([
-        get<PvRow>("/api/accounting/payment-vouchers"),
+        get<PvRow>(PV_LIST),
         get<OtherPartyBill>("/api/accounting/other-party-bills?type=CREDITOR"),
         // A purchase invoice keyed from the same supplier bill is a duplicate
         // too. Finance accounts without purchase-invoice access just skip it.
@@ -7804,7 +7814,7 @@ function ScanVouchers({ accounts, bankCash, onDone, onOpenInForm }: {
     const run = ++runRef.current;
     setPhase("scanning");
     setProgress(files.map((f) => ({ name: f.name, state: "queued" })));
-    const memory = await loadScanMemory();
+    const memory = await readScanMemory();
     const already = vouchers.flatMap((v) => v.docs);
     const found: ScanVoucher[] = [];
     for (let i = 0; i < files.length; i++) {
@@ -7816,6 +7826,7 @@ function ScanVouchers({ accounts, bankCash, onDone, onOpenInForm }: {
         const j = (await res.json()) as { success?: boolean; error?: string; data?: ScanFinanceResult };
         if (!j?.success || !j.data) throw new Error(j?.error || "scan failed");
         const docs: ScanFinanceDoc[] = j.data.docs?.length ? j.data.docs : [j.data];
+        const known = [...memory.known, ...await vouchersWithBill(docs.map((d) => d.docNo))];
         let unread = 0;
         docs.forEach((d, k) => {
           const printed = d.lines.length ? d.lines : d.totalSen ? [{ description: d.docNo ?? files[i].name, amountSen: d.totalSen }] : [];
@@ -7827,7 +7838,7 @@ function ScanVouchers({ accounts, bankCash, onDone, onOpenInForm }: {
             return { description: l.description, amountSen: l.amountSen, accountCode: guess?.accountCode ?? "", guess };
           });
           // Already on the books, or the same receipt twice in this table.
-          const dup = findDuplicate(memory.known, d.docNo, payee)
+          const dup = findDuplicate(known, d.docNo, payee)
             ?? findDuplicate([...already, ...found.flatMap((v) => v.docs)].map((o) => ({ docNo: o.billNo, payee: o.payee, ref: `${o.fileName} (this scan)` })), d.docNo, payee);
           const doc: ScanDoc = {
             key: `${run}:${i}:${k}`, file: files[i], fileName: files[i].name, docIndex: k, docCount: docs.length,
@@ -8127,14 +8138,15 @@ function SelfCheckTab() {
     type Recon = { driftSen: number; items: { kind: string; kindLabel?: string; ref: string; supplierName?: string; customerName?: string; contributionSen: number; note?: string }[]; unexplainedResidualSen: number };
     type Ctrl = { driftControlVsPiSen?: number; driftControlVsInvoicesSen?: number; tradeControlSen: number; netOutstandingSen: number };
     type Tb = { totalDr: number; totalCr: number; balanced: boolean };
-    type Pv = { id: string; pvNo: string; date: string; totalSen: number; status: string; approvalState?: string | null; approval_state?: string | null; accrued: number; settledAt: string | null; payee: string | null }[];
+    type PvItem = { pvNo: string; date: string; totalSen: number; approvalState: string; payee: string | null };
+    type PvSummary = { waiting: { count: number; totalSen: number; stale: number; items: PvItem[] }; accruedUnpaid: { count: number; totalSen: number; items: PvItem[] } };
     type Cp = { tickWarnings: { account: string; day: string; sourceId: string; amountSen: number }[]; awaitingApproval?: { pvNo: string; state: string; amountSen: number }[] };
     type Chain = { months: { month: string }[]; issues: { kind: string; month: string; detail: string }[] };
     type Coa = { code: string; name: string; specialAccountType: string | null }[];
     const [apC, arC, apR, arR, tb, pvs, cp, coa] = await Promise.all([
       g<Ctrl>("/api/accounting/ap-control"), g<Ctrl>("/api/accounting/ar-control"),
       g<Recon>("/api/accounting/ap-reconciliation"), g<Recon>("/api/accounting/ar-reconciliation"),
-      g<Tb>("/api/accounting/trial-balance"), g<Pv>("/api/accounting/payment-vouchers"),
+      g<Tb>("/api/accounting/trial-balance"), g<PvSummary>("/api/accounting/payment-vouchers/summary"),
       g<Cp>(`/api/accounting/cash-position?date=${todayYmdMY()}`), g<Coa>("/api/accounting/coa"),
     ]);
     const banks = (coa ?? []).filter((a) => a.specialAccountType === "SBK" || a.specialAccountType === "SCH");
@@ -8159,21 +8171,20 @@ function SelfCheckTab() {
       headline: !tb ? "Could not load" : tb.balanced ? `ΣDR = ΣCR = ${formatCurrency(tb.totalDr)}` : `ΣDR ${formatCurrency(tb.totalDr)} ≠ ΣCR ${formatCurrency(tb.totalCr)} — off by ${formatCurrency(Math.abs(tb.totalDr - tb.totalCr))}`,
       fixHref: "/accounting?tab=tb", fixLabel: "Open Trial Balance",
     });
-    const pending = (pvs ?? []).filter((v) => v.status !== "VOID" && ((v.approvalState ?? v.approval_state) ?? "APPROVED") !== "APPROVED");
-    const stale = pending.filter((v) => v.date < new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10));
+    const pending = pvs?.waiting;
     out.push({
       key: "pv", title: "Payment vouchers waiting on the approval ladder",
-      ok: pending.length === 0 ? true : stale.length === 0 ? null : false,
-      headline: pending.length === 0 ? "Nothing waiting" : `${pending.length} not posted yet · ${formatCurrency(pending.reduce((s, v) => s + v.totalSen, 0))}${stale.length ? ` · ${stale.length} older than 7 days` : ""}`,
-      items: pending.slice(0, 12).map((v) => ({ label: `${v.pvNo} · ${v.date} · ${v.payee ?? ""} · ${((v.approvalState ?? v.approval_state) ?? "").toLowerCase()}`, amount: v.totalSen })),
+      ok: !pending ? null : pending.count === 0 ? true : pending.stale === 0 ? null : false,
+      headline: !pending ? "Could not load" : pending.count === 0 ? "Nothing waiting" : `${pending.count} not posted yet · ${formatCurrency(pending.totalSen)}${pending.stale ? ` · ${pending.stale} older than 7 days` : ""}`,
+      items: pending?.items.map((v) => ({ label: `${v.pvNo} · ${v.date} · ${v.payee ?? ""} · ${v.approvalState.toLowerCase()}`, amount: v.totalSen })),
       fixHref: "/accounting?tab=payments", fixLabel: "Open Payment Vouchers",
     });
-    const accruedOpen = (pvs ?? []).filter((v) => v.status !== "VOID" && v.accrued === 1 && !v.settledAt && ((v.approvalState ?? v.approval_state) ?? "APPROVED") === "APPROVED");
+    const accruedOpen = pvs?.accruedUnpaid;
     out.push({
       key: "accrued", title: "Accrued vouchers not yet paid",
-      ok: accruedOpen.length === 0 ? true : null,
-      headline: accruedOpen.length === 0 ? "None outstanding" : `${accruedOpen.length} accrued, unpaid · ${formatCurrency(accruedOpen.reduce((s, v) => s + v.totalSen, 0))}`,
-      items: accruedOpen.slice(0, 12).map((v) => ({ label: `${v.pvNo} · ${v.date} · ${v.payee ?? ""}`, amount: v.totalSen })),
+      ok: accruedOpen?.count === 0 ? true : null,
+      headline: !accruedOpen ? "Could not load" : accruedOpen.count === 0 ? "None outstanding" : `${accruedOpen.count} accrued, unpaid · ${formatCurrency(accruedOpen.totalSen)}`,
+      items: accruedOpen?.items.map((v) => ({ label: `${v.pvNo} · ${v.date} · ${v.payee ?? ""}`, amount: v.totalSen })),
       fixHref: "/accounting?tab=payments", fixLabel: "Settle on Payment Vouchers",
     });
     const tw = cp?.tickWarnings ?? [];
@@ -9531,7 +9542,7 @@ function OtherPartyBillsManager({ parties, accounts, side, formOnly }: { parties
     // earlier bills and vouchers (owner 2026-10-01, plan batch 3) — the
     // register's name first, then the letterhead; the party's last account
     // stays the fallback, and is all a debtor bill uses.
-    const memory = side === "CREDITOR" ? await loadScanMemory() : null;
+    const memory = side === "CREDITOR" ? await loadScanMemory([d.docNo]) : null;
     if (memory) setScanMemory(memory);
     const acctFor = (desc: string): { counterAccount: string; hint?: ScanHint } => {
       if (!memory) return { counterAccount: lastAcct };
@@ -9731,7 +9742,7 @@ function OtherPartyBillsManager({ parties, accounts, side, formOnly }: { parties
             <div>
               <label className="text-xs font-medium text-[#6B7280] mb-1 block">Reference No</label>
               <input type="text" value={form.referenceNo} onChange={(e) => setForm({ ...form, referenceNo: e.target.value })}
-                onBlur={() => { if (side === "CREDITOR" && form.referenceNo.trim()) void loadScanMemory().then(setScanMemory); }}
+                onBlur={() => { if (side === "CREDITOR" && form.referenceNo.trim()) void loadScanMemory([form.referenceNo]).then(setScanMemory); }}
                 placeholder="their invoice / DO no" className="w-full rounded-md border border-[#E2DDD8] px-3 py-2 text-sm" />
               {refDup && <p className="text-[11px] text-[#9A3A2D] font-semibold mt-0.5">Already recorded: {knownRefLabel(refDup.ref)}</p>}
             </div>
@@ -11558,11 +11569,12 @@ const payDoorChip = (d: PayDoor) => (
 const spAdvanceOpenSen = (g: SupplierPaymentGroup) =>
   g.lines.filter((l) => !l.purchaseInvoiceId && l.amountSen > 0).reduce((s, l) => s + l.amountSen, 0);
 
-function buildPayRows(pv: PvRow[] | null, sp: SupplierPaymentGroup[] | null, ocp: PaymentGroup[] | null, ft: FtRow[] | null = null): PayRow[] {
+function buildPayRows(pv: PvRow[] | null, sp: SupplierPaymentGroup[] | null, ocp: PaymentGroup[] | null, ft: FtRow[] | null = null, olderApNos: readonly string[] = []): PayRow[] {
   // An AP voucher's settlement document carries the voucher's own number — it
   // is the same payment seen from the other side, so it is listed once, as the
   // voucher (which owns the ladder trail and the attachments).
-  const pvNos = new Set((pv ?? []).map((r) => r.pvNo).filter(Boolean));
+  // `olderApNos`: so is one whose voucher is on an older page, not loaded yet.
+  const pvNos = new Set([...(pv ?? []).map((r) => r.pvNo).filter(Boolean), ...olderApNos]);
   const rows: PayRow[] = (pv ?? []).map((r) => ({
     door: r.pvKind === "AP" ? "AP" : r.pvKind === "TRANSFER" ? "TR" : "PV",
     key: `v:${r.id}`, no: r.pvNo, date: String(r.date ?? "").slice(0, 10),
@@ -11820,7 +11832,7 @@ type PvLineDraft = { accountCode: string; description: string; amount: string; h
 function PaymentsTab({ accounts }: { accounts: ChartOfAccount[] }) {
   const { toast } = useToast();
   const { confirm } = useConfirm();
-  const [rows, setRows] = useState<PvRow[] | null>(null);
+  const [firstPvs, setFirstPvs] = useState<ListReply<PvRow> | null>(null);
   // The two payment documents recorded on their own pages — listed here too
   // (owner 2026-09-28). Read-only on this page apart from print / void, which
   // go to their own endpoints.
@@ -11852,6 +11864,9 @@ function PaymentsTab({ accounts }: { accounts: ChartOfAccount[] }) {
   // The status chip; search, dates, bank and door are the grid's own search
   // box and column funnels (finance v2).
   const [statusFilter, setStatusFilter] = useState<PvStatusChip>("ALL");
+  // The grid's search box and the chip ask the server too once there are more
+  // vouchers than the page first reads.
+  const [listSearch, setListSearch] = useState("");
   // The ticked rows — the grid owns the ticks (only the checkbox changes
   // them); a batch clears them by bumping the token.
   const [picked, setPicked] = useState<PayGridRow[]>([]);
@@ -11860,6 +11875,10 @@ function PaymentsTab({ accounts }: { accounts: ChartOfAccount[] }) {
   // Ladder actions in flight (single or batch) — buttons disable meanwhile.
   const [ladderBusy, setLadderBusy] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const pvList = usePagedDocs<PvRow>(PV_LIST, firstPvs, {
+    status: statusFilter === "ALL" ? null : statusFilter, search: listSearch, openId: editingId ?? confirmBankId ?? detailPvId,
+  });
+  const rows = firstPvs ? pvList.rows : null;
   // Duplicate (owner 2026-10-20 「duplicate 可以做」): the number of the
   // document a NEW voucher was copied from (shown in the form's title).
   const [copyOf, setCopyOf] = useState<string | null>(null);
@@ -11981,11 +12000,13 @@ function PaymentsTab({ accounts }: { accounts: ChartOfAccount[] }) {
   );
 
   const load = useCallback(() => {
-    fetch("/api/accounting/payment-vouchers")
-      .then((r) => r.json() as Promise<{ success?: boolean; data?: PvRow[]; migrationMissing?: boolean }>)
+    // The older pages, the search answer and the counts are read again too.
+    invalidateCachePrefix("/api/accounting/payment-vouchers");
+    fetch(PV_LIST)
+      .then((r) => r.json() as Promise<ListReply<PvRow> & { migrationMissing?: boolean }>)
       .then((j) => {
         if (j?.success) {
-          setRows(j.data ?? []);
+          setFirstPvs(j);
           setMigrationMissing(!!j.migrationMissing);
         }
       })
@@ -12041,14 +12062,20 @@ function PaymentsTab({ accounts }: { accounts: ChartOfAccount[] }) {
   // Every money-out door in one list, newest first (owner 2026-09-28). A
   // foreign door has no ladder — it posts when it is saved — so it reads as
   // Approved on the chips, Cancelled once voided.
-  const payRows = useMemo(() => buildPayRows(rows, spRows, ocpRows, ftRows), [rows, spRows, ocpRows, ftRows]);
-  const payLoading = rows === null || spRows === null || ocpRows === null || ftRows === null;
+  const olderApNos = pvList.counts?.apNos;
+  const payRows = useMemo(() => buildPayRows(rows, spRows, ocpRows, ftRows, olderApNos), [rows, spRows, ocpRows, ftRows, olderApNos]);
+  const payLoading = rows === null || spRows === null || ocpRows === null || ftRows === null || pvList.countsLoading;
   const matchesChip = (row: PayRow, chip: PvStatusChip) => {
     if (chip === "ALL") return true;
     if (chip === "ADVANCE_OPEN") return row.state === "ACTIVE" && row.advanceOpen && (!row.pv || isPosted(row.pv));
     return (row.state !== "ACTIVE" ? "CANCELLED" : row.pv ? chipOf(row.pv) : "APPROVED") === chip;
   };
-  const chipCount = (chip: PvStatusChip) => payRows.filter((r) => matchesChip(r, chip)).length;
+  // Vouchers not loaded yet are counted by the server; the other doors are whole.
+  const chipCount = (chip: PvStatusChip) => {
+    const inChip = payRows.filter((r) => matchesChip(r, chip));
+    const { counts } = pvList;
+    return counts ? (chip === "ALL" ? counts.all : counts.byStatus[chip] ?? 0) + inChip.filter((r) => !r.pv).length : inChip.length;
+  };
   const doorCount = (d: PayDoor) => payRows.filter((r) => r.door === d).length;
   // The list (finance v2): the chip narrows it here; the grid's search (with
   // the settled bill numbers) and its funnels do the rest. A supplier payment
@@ -12681,9 +12708,9 @@ function PaymentsTab({ accounts }: { accounts: ChartOfAccount[] }) {
   };
 
   const applyScan = async (d: ScanFinanceResult, file: File) => {
-    const memory = await loadScanMemory();
-    setScanMemory(memory);
     const docs: ScanFinanceDoc[] = d.docs?.length ? d.docs : [d];
+    const memory = await loadScanMemory([form.billNo, ...docs.map((x) => x.docNo)]);
+    setScanMemory(memory);
     const scanned: PvLineDraft[] = docs.flatMap((doc) => {
       const printed = doc.lines.length ? doc.lines : doc.totalSen ? [{ description: doc.docNo ?? file.name, amountSen: doc.totalSen }] : [];
       return linesWithTax(printed, doc.taxSen, doc.totalSen).map((l): PvLineDraft => {
@@ -13230,7 +13257,7 @@ function PaymentsTab({ accounts }: { accounts: ChartOfAccount[] }) {
                         <>
                           <div>
                             <label className={fieldLabel}>Bill no. <span className="normal-case font-normal text-[#9CA3AF]">(the supplier's own)</span></label>
-                            <input type="text" placeholder="Filled when the bill is scanned" value={form.billNo} onChange={(e) => setForm({ ...form, billNo: e.target.value })} onBlur={() => { if (form.billNo.trim()) void loadScanMemory().then(setScanMemory); }} className={`${selCls} w-full`} />
+                            <input type="text" placeholder="Filled when the bill is scanned" value={form.billNo} onChange={(e) => setForm({ ...form, billNo: e.target.value })} onBlur={() => { if (form.billNo.trim()) void loadScanMemory([form.billNo]).then(setScanMemory); }} className={`${selCls} w-full`} />
                             {billDups.length > 0 && <div className="text-[11px] text-[#9A3A2D] font-semibold mt-1">Already recorded: {billDups.map((k) => `${k.docNo} → ${knownRefLabel(k.ref)}`).join(" · ")}</div>}
                           </div>
                           <div>
@@ -13434,17 +13461,22 @@ function PaymentsTab({ accounts }: { accounts: ChartOfAccount[] }) {
             headerMenu
             reorderableHeaders
             exportName="Payment Vouchers"
+            onSearchChange={setListSearch}
+            fetchAllRows={pvList.cut
+              ? async () => buildPayRows(await pvList.readAll(), spRows, ocpRows, ftRows, olderApNos).filter((row) => matchesChip(row, statusFilter)).map((row) => payGridRow(row, accounts))
+              : undefined}
             footerLabel={(shown) => (
-              <span title={`Every payment out, whichever page it was recorded on: ${doorCount("PV")} voucher · ${doorCount("AP")} AP · ${doorCount("TR")} transfer · ${doorCount("SP")} supplier · ${doorCount("OCP")} other creditor · ${doorCount("FT")} old fund transfer`}>
-                Total · {shown} shown <span className="text-[11px] font-normal">of {payRows.length}</span>
+              <span title={`${pvList.cut ? "Loaded so far" : "Every payment out"}, whichever page it was recorded on: ${doorCount("PV")} voucher · ${doorCount("AP")} AP · ${doorCount("TR")} transfer · ${doorCount("SP")} supplier · ${doorCount("OCP")} other creditor · ${doorCount("FT")} old fund transfer`}>
+                Total · {shown} shown <span className="text-[11px] font-normal">of {chipCount("ALL")}</span>
               </span>
             )}
-            emptyMessage="No payments match"
+            emptyMessage={pvList.searchPending ? "Searching older payments…" : "No payments match"}
             loading={payLoading}
             maxHeight="calc(100vh - 260px)"
           />
         </CardContent>
       </Card>
+      <ShowOlder list={pvList} />
 
       {detailPvId && (() => {
         const r = (rows ?? []).find((x) => x.id === detailPvId);
@@ -13860,12 +13892,23 @@ function ReceiptsHubTab({ accounts }: { accounts: ChartOfAccount[] }) {
   const parties = useOtherPartiesList();
   const [cust, setCust] = useState<PaymentRecord[] | null>(null);
   const [od, setOd] = useState<PaymentGroup[] | null>(null);
-  const [ors, setOrs] = useState<OrRow[] | null>(null);
+  const [firstOrs, setFirstOrs] = useState<ListReply<OrRow> | null>(null);
+  const [chip, setChip] = useState<ReceiptChip>("ALL");
+  // Double-click → detail popup (resolved from `rows` by key so it refreshes).
+  const [detailKey, setDetailKey] = useState<string | null>(null);
+  // The grid's search box and the Cancelled chip ask the server too once there
+  // are more official receipts than the page first reads.
+  const [listSearch, setListSearch] = useState("");
+  const orList = usePagedDocs<OrRow>(OR_LIST, firstOrs, {
+    status: chip === "CANCELLED" ? "CANCELLED" : null, search: listSearch, openId: detailKey?.startsWith("r:") ? detailKey.slice(2) : null,
+  });
+  const ors = firstOrs ? orList.rows : null;
   const [ver, setVer] = useState(0);
   const reload = useCallback(() => {
     invalidateCachePrefix("/api/payments");
     invalidateCachePrefix("/api/invoices");
     invalidateCachePrefix("/api/customers");
+    invalidateCachePrefix("/api/accounting/official-receipts");
     setVer((v) => v + 1);
   }, []);
   useEffect(() => {
@@ -13875,8 +13918,8 @@ function ReceiptsHubTab({ accounts }: { accounts: ChartOfAccount[] }) {
       .then((j) => { if (!dead) setCust(Array.isArray(j) ? j : (j?.success ? j.data ?? [] : [])); }).catch(() => { if (!dead) setCust([]); });
     fetch(`/api/accounting/other-party-payments?type=DEBTOR&${bust}`, { cache: "no-store" }).then((r) => r.json() as Promise<{ success?: boolean; data?: PaymentGroup[] }>)
       .then((j) => { if (!dead) setOd(j?.success ? j.data ?? [] : []); }).catch(() => { if (!dead) setOd([]); });
-    fetch(`/api/accounting/official-receipts?${bust}`, { cache: "no-store" }).then((r) => r.json() as Promise<{ success?: boolean; data?: OrRow[] }>)
-      .then((j) => { if (!dead) setOrs(j?.success ? j.data ?? [] : []); }).catch(() => { if (!dead) setOrs([]); });
+    fetch(`${OR_LIST}&${bust}`, { cache: "no-store" }).then((r) => r.json() as Promise<ListReply<OrRow>>)
+      .then((j) => { if (!dead) setFirstOrs(j?.success ? j : { data: [] }); }).catch(() => { if (!dead) setFirstOrs({ data: [] }); });
     return () => { dead = true; };
   }, [ver]);
 
@@ -13899,7 +13942,7 @@ function ReceiptsHubTab({ accounts }: { accounts: ChartOfAccount[] }) {
   const openDoor = (k: ReceiptKind) => { clearForms(); setDoor(door === k ? null : k); };
   const closeDoor = () => { setDoor(null); clearForms(); };
 
-  const rows = useMemo<ReceiptHubRow[]>(() => [
+  const hubRows = useCallback((orRows: OrRow[] | null): ReceiptHubRow[] => [
     ...(cust ?? []).map((p): ReceiptHubRow => ({
       kind: "CUSTOMER", key: `c:${p.id}`, no: p.receiptNumber, date: String(p.date ?? "").slice(0, 10), from: p.customerName ?? "",
       via: String(p.method ?? "").replace(/_/g, " "), totalSen: Number(p.amount) || 0, lifecycleState: p.lifecycleState ?? "ACTIVE",
@@ -13910,17 +13953,24 @@ function ReceiptsHubTab({ accounts }: { accounts: ChartOfAccount[] }) {
       via: g.bankAccount ?? "", totalSen: g.totalSen, lifecycleState: g.lifecycleState ?? "ACTIVE",
       note: `${g.lines.length} bill${g.lines.length === 1 ? "" : "s"}`, od: g,
     })),
-    ...(ors ?? []).map((r): ReceiptHubRow => ({
+    ...(orRows ?? []).map((r): ReceiptHubRow => ({
       kind: "OFFICIAL", key: `r:${r.id}`, no: r.orNo, date: String(r.date ?? "").slice(0, 10), from: r.receivedFrom ?? "",
       via: r.payTo ?? "", totalSen: r.totalSen, lifecycleState: r.status === "VOID" ? "VOID" : (r.lifecycleState ?? "ACTIVE"),
       note: r.description ?? "", or: r,
     })),
-  ].sort((a, b) => b.date.localeCompare(a.date) || b.no.localeCompare(a.no)), [cust, od, ors]);
+  ].sort((a, b) => b.date.localeCompare(a.date) || b.no.localeCompare(a.no)), [cust, od]);
+  const rows = useMemo(() => hubRows(ors), [hubRows, ors]);
   const loading = cust === null || od === null || ors === null;
 
-  const [chip, setChip] = useState<ReceiptChip>("ALL");
   const matches = (r: ReceiptHubRow, c: ReceiptChip) => c === "ALL" ? true : c === "CANCELLED" ? r.lifecycleState !== "ACTIVE" : r.kind === c;
-  const chipCount = (c: ReceiptChip) => rows.filter((r) => matches(r, c)).length;
+  // Official receipts not loaded yet are counted by the server; the other two are whole.
+  const chipCount = (c: ReceiptChip) => {
+    const inChip = rows.filter((r) => matches(r, c));
+    const { counts } = orList;
+    if (!counts) return inChip.length;
+    const official = c === "CANCELLED" ? counts.byStatus.CANCELLED : c === "ALL" || c === "OFFICIAL" ? counts.all : 0;
+    return official + inChip.filter((r) => !r.or).length;
+  };
   // The list (finance v2): the chip narrows it; the grid's search and column
   // funnels do the rest (dates are the Date funnel). Memoised — the grid's
   // selection emission compares row identity (BUG-CLASSES C24).
@@ -13928,8 +13978,6 @@ function ReceiptsHubTab({ accounts }: { accounts: ChartOfAccount[] }) {
     () => rows.filter((r) => matches(r, chip)).map((r) => receiptGridRow(r, accounts)),
     [rows, chip, accounts],
   );
-  // Double-click → detail popup (resolved from `rows` by key so it refreshes).
-  const [detailKey, setDetailKey] = useState<string | null>(null);
   // The ticked rows — the grid owns the ticks (only the checkbox changes them).
   const [picked, setPicked] = useState<ReceiptGridRow[]>([]);
   const [clearPickedToken, setClearPickedToken] = useState(0);
@@ -14119,15 +14167,20 @@ function ReceiptsHubTab({ accounts }: { accounts: ChartOfAccount[] }) {
             headerMenu
             reorderableHeaders
             exportName="Receipts"
+            onSearchChange={setListSearch}
+            fetchAllRows={orList.cut
+              ? async () => hubRows(await orList.readAll()).filter((r) => matches(r, chip)).map((r) => receiptGridRow(r, accounts))
+              : undefined}
             footerLabel={(shown) => (
-              <span>Total · {shown} shown <span className="text-[11px] font-normal">of {rows.length}</span></span>
+              <span>Total · {shown} shown <span className="text-[11px] font-normal">of {chipCount("ALL")}</span></span>
             )}
-            emptyMessage="No receipts match"
+            emptyMessage={orList.searchPending ? "Searching older receipts…" : "No receipts match"}
             loading={loading}
             maxHeight="calc(100vh - 260px)"
           />
         </CardContent>
       </Card>
+      <ShowOlder list={orList} />
 
       {detailKey && (() => {
         const r = rows.find((x) => x.key === detailKey);

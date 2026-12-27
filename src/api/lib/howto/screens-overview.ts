@@ -183,6 +183,7 @@ export const SCREENS: ScreenEntry[] = [
       { label: "Remind approver", kind: "row-action", does: "Payment Vouchers: POST /api/accounting/payment-vouchers/:id/remind — nudges the approver.", permission: "accounting:update", sideEffects: "Sends a notification." },
       { label: "Settle", kind: "row-action", does: "Payment Vouchers: settles an accrued posted voucher (POST /api/accounting/payment-vouchers/:id/settle).", permission: "accounting:update", sideEffects: "Posts the bank leg to the ledger." },
       { label: "Confirm bank amount", kind: "row-action", does: "Payment Vouchers: for a foreign-currency voucher, records the RM amount the bank actually debited." , permission: "accounting:update" },
+      { label: "Show older", kind: "button", does: "Under the Payment Vouchers / Receipts list, when there are more than 500 vouchers or official receipts: adds the next 500 older ones. The search box, the status chips and the export then also cover the older ones." },
       { label: "Print + files", kind: "row-action", does: "Payment Vouchers: prints the voucher together with its attached documents." },
       { label: "Edit description", kind: "row-action", does: "Payment Vouchers: edits the description of a fund-transfer row listed on the hub." },
       { label: "Open on its page ↗", kind: "link", does: "Payment Vouchers: opens a row that belongs to another page (e.g. supplier payment, fund transfer) on that page." },
