@@ -19,6 +19,8 @@ import { useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { Banknote, FileText, Link2, ListOrdered, Receipt, Sigma } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { OR_LIST, usePagedDocs } from "@/lib/use-paged-docs";
+import { ShowOlder } from "@/components/ui/show-older";
 import { usePermissions } from "@/lib/use-permission";
 import type { PaymentRecord } from "@/types";
 import { receiptStatus } from "@/lib/finance-daily";
@@ -50,13 +52,14 @@ function pillOf(label: string): { label: string; fg: string; bg: string } {
   return { label: words(label), fg: "#6B7280", bg: "#F5F2ED" };
 }
 
-function useReceipts() {
+function useReceipts(ask: { status?: string | null; search?: string; openId?: string | null }) {
   const { hasPermission, loading: permLoading } = usePermissions();
   const canCust = !permLoading && hasPermission("payments", "read");
   const canAcct = !permLoading && hasPermission("accounting", "read");
   const cust = useCachedJson<unknown>(canCust ? "/api/payments" : null);
   const od = useCachedJson<{ success?: boolean; data?: OdPay[] }>(canAcct ? "/api/accounting/other-party-payments?type=DEBTOR" : null);
-  const ors = useCachedJson<{ success?: boolean; data?: OrRow[] }>(canAcct ? "/api/accounting/official-receipts" : null);
+  const ors = useCachedJson<{ success?: boolean; data?: OrRow[]; nextCursor?: string | null }>(canAcct ? OR_LIST : null);
+  const orList = usePagedDocs<OrRow>(OR_LIST, ors.data?.success ? ors.data : null, ask);
   const coa = useCachedJson<{ success?: boolean; data?: Coa[] }>(canAcct ? "/api/accounting/coa" : null);
   const bankName = (code: string) => {
     const nm = coa.data?.data?.find((a) => a.code === code)?.name;
@@ -82,7 +85,7 @@ function useReceipts() {
         pill: pillOf(receiptStatus({ state }).label), onAccountSen: 0, od: g,
       });
     }
-    for (const r of ors.data?.success ? ors.data.data ?? [] : []) {
+    for (const r of orList.rows) {
       const state = r.status === "VOID" ? "VOID" : r.lifecycleState ?? "ACTIVE";
       out.push({
         kind: "official", id: r.id, no: r.orNo, date: String(r.date ?? "").slice(0, 10), from: r.receivedFrom ?? "",
@@ -92,19 +95,28 @@ function useReceipts() {
     }
     return out.sort((a, b) => b.date.localeCompare(a.date) || b.no.localeCompare(a.no));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- bankName reads coa
-  }, [cust.data, od.data, ors.data, coa.data]);
+  }, [cust.data, od.data, orList.rows, coa.data]);
   const loading = permLoading || (canCust && !cust.data && cust.loading) || (canAcct && ((!od.data && od.loading) || (!ors.data && ors.loading)));
   const failed = (canCust && failedOf(cust.data, cust.error)) || (canAcct && (failedOf(od.data, od.error) || failedOf(ors.data, ors.error)));
   const retry = () => { if (canCust) cust.refresh(); if (canAcct) { od.refresh(); ors.refresh(); } };
-  return { rows, loading, failed, retry, canCust, canAcct, permLoading, bankName };
+  return { rows, orList, loading, failed, retry, canCust, canAcct, permLoading, bankName };
 }
 
 export function ReceiptsView({ nav, onBack }: { nav: ReactNode; onBack: () => void }) {
   const navigate = useNavigate();
-  const { rows, loading, failed, retry, canCust, canAcct, permLoading } = useReceipts();
   const [cat, setCat] = useState<"all" | Kind | "cancelled">("all");
   const [q, setQ] = useState("");
+  // The search and the Cancelled chip ask the server too once there are more official receipts than the list first holds.
+  const { rows, orList, loading, failed, retry, canCust, canAcct, permLoading } = useReceipts({ status: cat === "cancelled" ? "CANCELLED" : null, search: q });
   const match = (r: Hub, c: typeof cat) => (c === "all" ? true : c === "cancelled" ? r.state !== "ACTIVE" : r.kind === c);
+  // Official receipts not loaded yet are counted by the server; the other two are whole.
+  const count = (c: typeof cat) => {
+    const inCat = rows.filter((r) => match(r, c));
+    const { counts } = orList;
+    if (!counts) return inCat.length;
+    const official = c === "cancelled" ? counts.byStatus.CANCELLED : c === "all" || c === "official" ? counts.all : 0;
+    return official + inCat.filter((r) => !r.or).length;
+  };
   const kw = q.trim().toLowerCase();
   const list = rows.filter((r) => match(r, cat) && (!kw || `${r.no} ${r.from} ${r.note} ${r.via}`.toLowerCase().includes(kw)));
   const live = list.filter((r) => r.state === "ACTIVE");
@@ -125,9 +137,9 @@ export function ReceiptsView({ nav, onBack }: { nav: ReactNode; onBack: () => vo
       {nav}
       <LoadOr loading={loading} failed={failed} retry={retry} what="the receipts">
         <FinSearch v={q} on={setQ} ph="Receipt no., from, note, bank" />
-        <FinChips opts={cats.map((c) => ({ k: c.k, l: c.l, n: rows.filter((r) => match(r, c.k)).length }))} cur={cat} set={setCat} />
+        <FinChips opts={cats.map((c) => ({ k: c.k, l: c.l, n: count(c.k) }))} cur={cat} set={setCat} />
         {list.length === 0 ? (
-          <FinState icon={Banknote} bg={F.cream} c={F.gold} t="No receipts" s={rows.length ? "Nothing matches your search or filter." : "Money received appears here."} />
+          <FinState icon={Banknote} bg={F.cream} c={F.gold} t={orList.searchPending ? "Searching…" : "No receipts"} s={orList.searchPending ? "Looking through the older receipts too." : rows.length ? "Nothing matches your search or filter." : "Money received appears here."} />
         ) : (
           list.map((r) => (
             <FinDoc
@@ -148,7 +160,8 @@ export function ReceiptsView({ nav, onBack }: { nav: ReactNode; onBack: () => vo
             />
           ))
         )}
-        <FinCard title="Totals" icon={Sigma} sub="Active receipts only" val={{ v: rm(liveSum), s: `${live.length} receipt${live.length === 1 ? "" : "s"}` }} />
+        <ShowOlder list={orList} />
+        <FinCard title="Totals" icon={Sigma} sub={orList.hasOlder ? "Active receipts loaded so far" : "Active receipts only"} val={{ v: rm(liveSum), s: `${live.length} receipt${live.length === 1 ? "" : "s"}` }} />
       </LoadOr>
     </FinScreen>
   );
@@ -156,10 +169,10 @@ export function ReceiptsView({ nav, onBack }: { nav: ReactNode; onBack: () => vo
 
 /** One receipt, laid out for its kind (the prototype's three details). */
 export function ReceiptDetail({ ref_, onBack }: { ref_: string; onBack: () => void }) {
-  const { rows, loading, failed, retry, bankName } = useReceipts();
   const i = ref_.indexOf(":");
   const kind = ref_.slice(0, i) as Kind;
   const id = ref_.slice(i + 1);
+  const { rows, orList, loading, failed, retry, bankName } = useReceipts({ openId: kind === "official" ? id : null });
   const r = rows.find((x) => x.kind === kind && x.id === id);
   let body: ReactNode = null;
   if (r) {
@@ -203,7 +216,7 @@ export function ReceiptDetail({ ref_, onBack }: { ref_: string; onBack: () => vo
   }
   return (
     <FinScreen title="Receipt" onBack={onBack}>
-      <LoadOr loading={loading && !r} failed={failed && !r} retry={retry} what="the receipt">
+      <LoadOr loading={(loading || orList.opening) && !r} failed={failed && !r} retry={retry} what="the receipt">
         {r ? body : <NotFound what="This receipt" />}
       </LoadOr>
     </FinScreen>

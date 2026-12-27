@@ -654,7 +654,7 @@ only — what each switch does is unchanged):
   approval" (anchor `#ai-approvals`), with an empty state that says what it is
   for. confirm_action's answer for a high-risk change now carries the direct link
   `<origin>/settings/ai-connector#ai-approvals` and the sentence "Open this link
-  and press Approve; nothing changes until you do." (`awaitingApprovalText`).
+  and press Approve; nothing changes until you do." (`awaitingApprovalText`). It waits three hours (`APPROVAL_TTL_MS`, owner 2026-12-27; it was one hour); a record somebody changed meanwhile is still refused.
 - top bar: "N AI changes waiting for your approval" badge (hidden at 0), linking
   there; it polls `GET /api/mcp-admin/me/approvals/count` once a minute (own
   session only, never an AI token). The AI Connector menu link is always shown.

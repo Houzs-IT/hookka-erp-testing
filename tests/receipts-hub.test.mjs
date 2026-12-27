@@ -40,7 +40,7 @@ test("three doors, one list: the hub is what the Receipts tab renders", () => {
   }
   assert.match(hub, /fetch\(`\/api\/payments\?\$\{bust\}`/);
   assert.match(hub, /fetch\(`\/api\/accounting\/other-party-payments\?type=DEBTOR&\$\{bust\}`/);
-  assert.match(hub, /fetch\(`\/api\/accounting\/official-receipts\?\$\{bust\}`/);
+  assert.match(hub, /fetch\(`\$\{OR_LIST\}&\$\{bust\}`/);
   const chips = block(ui, "const RECEIPT_CHIPS", "function ReceiptsHubTab(");
   for (const k of ['"CUSTOMER"', '"OTHER"', '"OFFICIAL"', '"CANCELLED"']) assert.match(chips, new RegExp(`\\{ key: ${k}, label:`));
 });
