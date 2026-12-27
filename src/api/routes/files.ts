@@ -59,6 +59,7 @@ import {
   normalizeFileRow,
 } from "../../lib/flow-files";
 import { resolveFlowLineScope, loadFilesForRefs } from "../lib/flow-line-files";
+import { capList } from "../lib/list-cap";
 
 const app = new Hono<Env>();
 
@@ -492,12 +493,12 @@ app.get("/", async (c) => {
     sql += " AND resourceId = ?";
     binds.push(resourceId);
   }
-  sql += " ORDER BY uploadedAt DESC LIMIT 500";
+  sql += " ORDER BY uploadedAt DESC LIMIT 501";
 
   const res = await c.var.DB.prepare(sql)
     .bind(...binds)
     .all<FileAssetRow>();
-  let data = res.results ?? [];
+  let data = capList(c, res.results, 500);
   if (!resourceType) {
     // Unfiltered list: drop the files this reader may not see.
     const allowed = new Map<string, boolean>();

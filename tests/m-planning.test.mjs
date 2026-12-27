@@ -571,7 +571,9 @@ test("proposals: a list at the server cap is shown as loaded, never as complete"
   assert.equal(P.decidedLine({ status: "APPROVED", decidedAt: "2026-10-01", decidedBy: "AGENT_AUTO" }, fmt), "Decided 2026-10-01 · Auto");
   assert.equal(P.decidedLine({ status: "PENDING", decidedAt: "2026-10-01" }, fmt), "");
   // The server cap this mirrors.
-  assert.match(read("src/api/routes/schedule-proposals.ts"), /ORDER BY so_ref, dept, jc_id\s+LIMIT 1000/);
+  // One row more than the cap is read, and capList hands back the cap.
+  assert.match(read("src/api/routes/schedule-proposals.ts"), /ORDER BY so_ref, dept, jc_id\s+LIMIT 1001/);
+  assert.match(read("src/api/routes/schedule-proposals.ts"), /capList\(c, res\.results, 1000\)/);
   const SCREEN = read("src/pages/m/screens/planning/ProposalsScreen.tsx");
   assert.match(SCREEN, /unscheduled/);
   assert.doesNotMatch(SCREEN, /"Not set"/);

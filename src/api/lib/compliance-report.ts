@@ -1328,6 +1328,7 @@ async function checkRdStalled(
 }
 
 // 14. Time-adjustment requests still waiting for a yes or a no.
+const PENDING_ADJUSTMENT_ROWS = 500; // rows listed; the count is not capped
 //
 // Owner 2026-08-07: "either reject or approve 而不是 hanging 在那边." A pending
 // request is worse than a rejected one — the worker does not know whether the
@@ -1345,7 +1346,7 @@ async function checkPendingTimeAdjustments(
            FROM worker_nonprod_requests
           WHERE status = 'PENDING'
           ORDER BY createdAt ASC
-          LIMIT 500`,
+          LIMIT ${PENDING_ADJUSTMENT_ROWS}`,
       )
       .bind()
       .all<{
@@ -1377,6 +1378,15 @@ async function checkPendingTimeAdjustments(
     console.error("[compliance] pendingTimeAdjustments failed:", err);
     throw err;
   }
+}
+
+/** Every pending request, for when the list above is full. */
+async function countPendingTimeAdjustments(db: DbLike): Promise<number> {
+  const res = await db
+    .prepare(`SELECT COUNT(*) AS n FROM worker_nonprod_requests WHERE status = 'PENDING'`)
+    .bind()
+    .all<{ n: number | string }>();
+  return Number(res.results?.[0]?.n) || 0;
 }
 
 // ─── Top-level collector ───────────────────────────────────────────────────
@@ -1420,6 +1430,7 @@ export async function collectComplianceData(
   // Load per-category grace windows once (kv_config `daily-report-config`),
   // merged with the bundled defaults so every key is present.
   const graceDays = await loadGraceDays(db);
+  let pendingAdjustmentTotal = 0;
 
   const [
     doPendingDispatch,
@@ -1466,9 +1477,12 @@ export async function collectComplianceData(
     runCheck("rdStalled", () => checkRdStalled(db, todayYmd)),
     runCheck("pricingIssues", () => checkPricingIntegrity(db)),
     runCheck("cogsIssues", () => checkCogsIntegrity(db)),
-    runCheck("pendingTimeAdjustments", () =>
-      checkPendingTimeAdjustments(db, todayYmd),
-    ),
+    runCheck("pendingTimeAdjustments", async () => {
+      const listed = await checkPendingTimeAdjustments(db, todayYmd);
+      pendingAdjustmentTotal =
+        listed.length < PENDING_ADJUSTMENT_ROWS ? listed.length : await countPendingTimeAdjustments(db);
+      return listed;
+    }),
   ]);
 
   const unavailable: ComplianceCheckFailure[] = [];
@@ -1499,6 +1513,9 @@ export async function collectComplianceData(
     cogsIssues: n("cogsIssues", cogsIssues),
     pendingTimeAdjustments: n("pendingTimeAdjustments", pendingTimeAdjustments),
   };
+
+  // Counted in SQL: the listed rows stop at PENDING_ADJUSTMENT_ROWS.
+  if (pendingTimeAdjustments.ok) perCheck.pendingTimeAdjustments = pendingAdjustmentTotal;
 
   const checkKeys = Object.keys(perCheck) as ComplianceCheckKey[];
   const counts: ComplianceCounts = {

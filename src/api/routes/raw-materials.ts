@@ -54,6 +54,7 @@ import {
 } from "../lib/stock-group-accounts";
 import { buildRmRenameStatements } from "../lib/rm-rename";
 import { RAW_MATERIALS_READ } from "../lib/read-gates";
+import { capList } from "../lib/list-cap";
 
 const app = new Hono<Env>();
 
@@ -294,16 +295,17 @@ app.get("/:id/used-in", async (c) => {
        FROM products p
        JOIN bom_components bc ON bc.productId = p.id
       WHERE p.orgId = ? AND bc.materialCode = ?
-   ORDER BY p.code LIMIT 200`,
+   ORDER BY p.code LIMIT 201`,
   )
     .bind(orgId, code)
     .all<{ productCode: string; productName: string; category: string }>();
+  const products = capList(c, rows.results, 200);
   return c.json({
     success: true,
     data: {
       itemCode: code,
-      products: rows.results ?? [],
-      count: rows.results?.length ?? 0,
+      products,
+      count: products.length,
     },
   });
 });

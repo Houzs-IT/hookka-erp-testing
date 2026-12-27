@@ -5546,14 +5546,15 @@ app.get("/audit-log", async (c) => {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
   const orgId = getOrgId(c);
-  const rows =
+  const rows = capList(
+    c,
     (
       await c.var.DB.prepare(
         `SELECT id, sourceType, sourceId, state, actionAt, actorUserId
            FROM document_lifecycle
           WHERE orgId = ? AND state <> 'ACTIVE'
           ORDER BY actionAt DESC
-          LIMIT 1000`,
+          LIMIT 1001`,
       )
         .bind(orgId)
         .all<{
@@ -5564,7 +5565,9 @@ app.get("/audit-log", async (c) => {
           actionAt: string | null;
           actorUserId: string | null;
         }>()
-    ).results ?? [];
+    ).results,
+    1000,
+  );
 
   // Enrich each entry with the human-readable reference + party/amount/date by
   // looking up the source document per type. sourceId is the doc id for

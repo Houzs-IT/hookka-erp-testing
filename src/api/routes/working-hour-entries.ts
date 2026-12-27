@@ -34,6 +34,7 @@ import { isPayrollLocked, PAYROLL_LOCKED_ERROR, punchCleanupStatements } from ".
 import { mytWallClock } from "../../lib/utils";
 import { ensureNonprodRequests } from "./worker";
 import { loadProductionRevenue } from "../lib/production-revenue";
+import { capList } from "../lib/list-cap";
 
 const app = new Hono<Env>();
 
@@ -1159,16 +1160,16 @@ app.get("/nonprod-requests", async (c) => {
   const rows = ["PENDING", "APPROVED", "REJECTED"].includes(status)
     ? await c.var.DB
         .prepare(
-          "SELECT * FROM worker_nonprod_requests WHERE status = ? ORDER BY created_at DESC LIMIT 200",
+          "SELECT * FROM worker_nonprod_requests WHERE status = ? ORDER BY created_at DESC LIMIT 201",
         )
         .bind(status)
         .all<NonprodReqRow>()
     : await c.var.DB
         .prepare(
-          "SELECT * FROM worker_nonprod_requests ORDER BY created_at DESC LIMIT 200",
+          "SELECT * FROM worker_nonprod_requests ORDER BY created_at DESC LIMIT 201",
         )
         .all<NonprodReqRow>();
-  const reqs = (rows.results ?? []).map((r) =>
+  const reqs = capList(c, rows.results, 200).map((r) =>
     reqRowToJson(r as NonprodReqRow & Record<string, unknown>),
   );
   // Attach worker names so the office sees who applied (cheap one-shot lookup).
