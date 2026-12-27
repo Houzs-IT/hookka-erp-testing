@@ -167,6 +167,15 @@ const dict: Dict = {
     en: 'PINs do not match',
   },
 
+  // ---- Rack QR page (/r/) ----
+  'rack.signInTitle': { en: 'Sign in to stock in' },
+  'rack.signInBody': { en: 'Tap Sign in. Type your employee number and your 6-digit PIN. You will come back to this rack.' },
+  'rack.signInButton': { en: 'Sign in' },
+  'rack.officeSignIn': { en: 'Office staff: sign in with email' },
+  'rack.signedInAs': { en: 'Signed in as' },
+  'rack.changeUser': { en: 'Not you? Change user' },
+  'rack.noPermission': { en: 'Your office account cannot stock in. Sign in with an employee number.' },
+
   // ---- Home ----
   'home.hello': { en: 'Hello' },
   'home.clockIn': {

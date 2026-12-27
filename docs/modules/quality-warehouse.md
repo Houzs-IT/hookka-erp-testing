@@ -34,7 +34,7 @@ is enforced by hand in the handler, not by the middleware.
   - QC cron/pending generation → `src/api/routes/qc-pending.ts` (2494 lines)
   - QC inspections CRUD → `src/api/routes/qc-inspections.ts` · templates → `qc-templates.ts`
   - Warehouse racks + movements → `src/api/routes/warehouse.ts` (801)
-  - PUBLIC rack stock-in (`/r/`) → `src/api/routes/public-rack-qr.ts` (838)
+  - Rack QR stock-in (`/r/`; reads public) → `src/api/routes/public-rack-qr.ts` (838)
   - PUBLIC piece-sticker → rack (`/p/`) → `src/api/routes/public-rack-write.ts` (283)
   - PUBLIC DO dispatch/deliver → `src/api/routes/public-do-qr.ts` (1013)
   - Session auth → `src/api/routes/auth.ts` (1201) · gate + CSRF → `src/api/lib/auth-middleware.ts` (517)
@@ -62,7 +62,7 @@ is enforced by hand in the handler, not by the middleware.
    template per slot; the `scheduledSlotAt` dedupe set (`:1710`) makes re-triggers idempotent.
 2. **QC inspect → complete** — `POST /:id/start` (`qc-pending.ts:2015`) → `POST /:id/complete` (`:2459`)
    records PASS/FAIL/NA per item and writes one `qc_tags` row per FAIL — those tags stay hidden.
-3. **Rack stock-in (public `/r/`)** — `POST /api/public/rack-qr/:rackId/stock-in` (`public-rack-qr.ts:633`)
+3. **Rack stock-in (`/r/`; reading open, stock-in needs a worker app session or `warehouse:create`, recorded as `performedBy`)** — `POST /api/public/rack-qr/:rackId/stock-in` (`public-rack-qr.ts:633`)
    → `findRack` (`:208`) → PER-PIECE: each scanned sticker = one `rack_items` row, qty forced to 1 →
    `buildRackStockInStatements` (`:128`) is move-aware + idempotent (also touches `fg_units`/`job_cards`).
 4. **Piece-sticker → rack (public `/p/`)** — `POST /api/public/rack-write/:token/rack` (`public-rack-write.ts:228`)
@@ -88,7 +88,7 @@ is enforced by hand in the handler, not by the middleware.
 | `replaceRackItems` | `src/api/routes/warehouse.ts:204` | Rewrite a rack's `rack_items` set |
 | `POST /movements` | `src/api/routes/warehouse.ts:497` | Stock in/out movement ledger write |
 | `buildRackStockInStatements` | `src/api/routes/public-rack-qr.ts:128` | Move-aware idempotent per-piece stock-in |
-| `POST /:rackId/stock-in` | `src/api/routes/public-rack-qr.ts:667` | Public rack QR stock-in handler |
+| `POST /:rackId/stock-in` | `src/api/routes/public-rack-qr.ts:690` | Rack QR stock-in handler (signed-in only) |
 | `resolveCard` | `src/api/routes/public-rack-write.ts:80` | Archive-aware token → packing card |
 | `POST /:token/rack` | `src/api/routes/public-rack-write.ts:228` | Public `/p/` set/clear rackingNumber |
 | `POST /:token/advance` | `src/api/routes/public-do-qr.ts:715` | Public DO forward transition (dispatch/deliver) |
@@ -104,6 +104,7 @@ is enforced by hand in the handler, not by the middleware.
 | `requireSuperAdmin` | `src/api/lib/rbac.ts:354` | Hard SUPER_ADMIN-only gate for account mgmt |
 
 ## Gotchas
+- **`/api/public/rack-qr/` is open for reads only.** A change there needs a session: without a worker token the office gate applies, and the handler checks the token or `warehouse:create` (`stockInActor`).
 - **`public-rack-qr.ts` / `public-rack-write.ts` / `public-do-qr.ts` are auth-BYPASSED** via `PUBLIC_PREFIXES`
   (`auth-middleware.ts:66`). Any new endpoint under `/api/public/rack-qr/`, `/rack-write/`, `/do-qr/` is exposed
   with NO login — guard tenancy + idempotency by hand. Covered by `tests/security-public-endpoints.test.mjs`.

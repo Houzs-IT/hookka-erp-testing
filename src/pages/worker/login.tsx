@@ -33,6 +33,7 @@ import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { IdCard, Delete, Sun, Moon } from "lucide-react";
 import { useT, workerError } from "@/lib/worker-i18n";
+import { safeNextPath } from "@/lib/safe-next";
 import { canonEmp } from "@/lib/emp-no";
 import { isTypingTarget } from "@/lib/typing-target";
 import {
@@ -500,7 +501,9 @@ export default function WorkerLoginPage() {
     } catch {
       /* ignore */
     }
-    navigate("/worker", { replace: true });
+    // Came from a rack's QR page: go back to that rack.
+    const next = safeNextPath(new URLSearchParams(window.location.search).get("next"));
+    navigate(next?.startsWith("/r/") ? next : "/worker", { replace: true });
   }
 
   // ----- Keypad → PIN -----
