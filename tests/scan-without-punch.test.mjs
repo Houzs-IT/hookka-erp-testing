@@ -138,6 +138,48 @@ test("a punch puts a worker in their own department: no department QR needed (ow
   }
 });
 
+// Owner 2026-12-27: "nobody who is in Warehouse for the hours scans his WIP there".
+test("on shift the shared Sew / Upholstery sticker needs its department too", async () => {
+  const shared = async (home, here, dept) => {
+    const db = openPackDb();
+    const card = await divan(db, dept, home);
+    onShift(db, "w1", here);
+    const call = phone(db);
+    const before = hours(db);
+    const post = { workerId: "w1", wipKey: card.wip_key, pieceNo: 1 };
+    const one = await call("POST", `/api/production-orders/${card.production_order_id}/scan-complete-shared`, post);
+    const after = cardOf(db, card);
+    // "Scan many" answers the same for the same sticker.
+    const many = await call("POST", "/api/worker/work-order/complete", {
+      stickers: [{ key: "k1", poId: card.production_order_id, route: "scan-complete-shared", body: { wipKey: card.wip_key, pieceNo: 1 } }],
+    });
+    const day = (await call("GET", "/api/worker/current-dept")).body.data;
+    assert.equal(hours(db), before);
+    return { one, after, many: many.body.data[0], half: day.sharedDept };
+  };
+  // In Warehouse, Framing or R&D nobody finishes a card of the two sections.
+  for (const [home, here, half] of [
+    ["UPHOLSTERY", "WAREHOUSING", "UPHOLSTERY"], ["FRAMING", "FRAMING", "UPHOLSTERY"], ["UPHOLSTERY", "R_AND_D", "UPHOLSTERY"],
+    ["FAB_SEW", "WAREHOUSING", "FAB_SEW"], ["FAB_CUT", "PACKING", "FAB_SEW"],
+  ]) {
+    const r = await shared(home, here, half);
+    assert.deepEqual([r.one.status, r.one.body.code, r.one.body.currentDept, r.one.body.cardDept], [409, "WRONG_DEPT", here, half], `${home} in ${here}`);
+    assert.deepEqual([r.after.status, r.after.pic1_id], ["WAITING", null], `${home} in ${here}`);
+    assert.deepEqual([r.many.ok, r.many.code], [false, "WRONG_DEPT"], `${home} in ${here}`);
+    assert.equal(r.half, half);
+  }
+  // Where they are is what they finish: their own section, or the one whose QR they scanned.
+  for (const [home, here, half] of [
+    ["UPHOLSTERY", "UPHOLSTERY", "UPHOLSTERY"], ["FAB_SEW", "FAB_SEW", "FAB_SEW"], ["FAB_CUT", "FAB_CUT", "FAB_SEW"],
+    ["FRAMING", "UPHOLSTERY", "UPHOLSTERY"], ["FAB_SEW", "UPHOLSTERY", "UPHOLSTERY"], ["UPHOLSTERY", "FAB_SEW", "FAB_SEW"],
+  ]) {
+    const r = await shared(home, here, half);
+    assert.equal(r.one.status, 200, `${home} in ${here}: ${JSON.stringify(r.one.body).slice(0, 300)}`);
+    assert.deepEqual([r.after.status, r.after.pic1_id], ["COMPLETED", "w1"], `${home} in ${here}`);
+    assert.equal(r.half, half, "the phone shows the same half");
+  }
+});
+
 test("off shift their own department comes first when a number has several cards", async () => {
   const db = openPackDb();
   db.raw.exec("UPDATE workers SET department_code = 'FOAM'");
