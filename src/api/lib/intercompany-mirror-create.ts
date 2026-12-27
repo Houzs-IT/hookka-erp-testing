@@ -36,6 +36,7 @@
 // is the safe, side-effect-free foundation to build that on.
 // ---------------------------------------------------------------------------
 
+import { todayYmdMY } from "../../lib/utils";
 import {
   decidePurchaseOrderMirror,
   DEFAULT_COMPANY_CODE,
@@ -271,7 +272,7 @@ export async function createPurchaseOrderMirror(
   });
   const subtotalSen = items.reduce((s, it) => s + it.lineTotalSen, 0);
   const companySOId = await nextMirrorCompanySOId(db, po.orderDate);
-  const today = now.split("T")[0];
+  const today = todayYmdMY();
   const notes = `Inter-company mirror of ${po.purchaseOrgCode ?? DEFAULT_COMPANY_CODE} purchase order ${po.poNo} (${po.id}). Auto-generated — Multi-Company Phase 3.`;
 
   const statements: D1PreparedStatement[] = [

@@ -1036,7 +1036,7 @@ export function poStatusStatements(
   qtyMayHaveDropped = false,
 ): D1PreparedStatement[] {
   const nowIso = new Date().toISOString();
-  const today = nowIso.split("T")[0];
+  const today = todayYmdMY();
   if (!qtyMayHaveDropped) {
     // A cancelled / closed PO is never reopened by a receipt (a draft GRN posted after the cancel).
     const notShut = "status NOT IN ('CANCELLED','CLOSED')";

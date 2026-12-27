@@ -160,7 +160,7 @@ export function TplPage({ title, sub, dirty, err, active, onCancel, saveL, busy,
       className="tpl-anim"
       style={{
         position: "fixed", inset: 0, zIndex: 70, display: "flex", flexDirection: "column", background: X.bg, color: X.ink, outline: "none",
-        animation: "tpl-sheet .22s ease-out", paddingTop: "env(safe-area-inset-top)", fontFamily: "inherit",
+        animation: "tpl-sheet .22s ease-out", paddingTop: "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))", fontFamily: "inherit",
       }}
     >
       <TplStyles />

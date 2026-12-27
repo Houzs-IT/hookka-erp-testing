@@ -659,7 +659,7 @@ export default function WorkerLoginPage() {
         aria-label="Toggle theme"
         style={{
           position: "absolute",
-          top: "calc(env(safe-area-inset-top, 0px) + 16px)",
+          top: "calc(calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px)) + 16px)",
           right: "20px",
           zIndex: 26,
           width: "40px",
@@ -699,7 +699,7 @@ export default function WorkerLoginPage() {
             position: "relative",
             flex: "none",
             padding:
-              "calc(env(safe-area-inset-top, 0px) + 68px) 28px 22px",
+              "calc(calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px)) + 68px) 28px 22px",
             display: "flex",
             flexDirection: "column",
             alignItems: "center",

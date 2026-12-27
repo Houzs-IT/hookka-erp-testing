@@ -22,7 +22,7 @@ const t = (name, fn) => test(name, { skip: !hasSqlite && "needs node:sqlite" }, 
 });
 const done = (r, status = 200) => { assert.equal(r.status, status, JSON.stringify(r.body).slice(0, 1200)); return r.body; };
 const built = (db) => all(db, "SELECT cache_key, refresh_count AS n FROM worker_payslips_snapshot").reduce((m, r) => {
-  const w = r.cache_key.split(":")[0];
+  const w = r.cache_key.split(":")[1];
   return { ...m, [w]: (m[w] ?? 0) + r.n };
 }, {});
 /** The next opening, which must be what a live answer says. */

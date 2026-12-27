@@ -1309,7 +1309,7 @@ app.post("/:id/issue-material", async (c) => {
         rm.baseUOM,
         unitCostSen,
         totalCostSen,
-        nowIso.slice(0, 10),
+        todayYmdMY(),
         issuedBy ?? null,
         notes ?? null,
         stockMovementId,
@@ -1345,7 +1345,7 @@ app.post("/:id/issue-material", async (c) => {
       unit: rm.baseUOM,
       unitCostSen,
       totalCostSen,
-      issuedDate: nowIso.slice(0, 10),
+      issuedDate: todayYmdMY(),
       issuedBy: issuedBy ?? "System",
       notes: notes ?? "",
     };
@@ -1542,7 +1542,7 @@ app.post("/:id/issuances", async (c) => {
         rm.baseUOM,
         unitCostSen,
         totalCostSen,
-        nowIso.slice(0, 10),
+        todayYmdMY(),
         issuedBy ?? null,
         notes ?? null,
         stockMovementId,
@@ -1637,7 +1637,7 @@ app.post("/:id/issuances/batch", async (c) => {
     const issuedAt =
       typeof body.issuedAt === "string" && body.issuedAt
         ? body.issuedAt
-        : nowIso.slice(0, 10);
+        : todayYmdMY();
     const issuedBy =
       typeof body.issuedBy === "string" && body.issuedBy.trim()
         ? body.issuedBy.trim()

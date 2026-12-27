@@ -16,6 +16,7 @@
 //
 // An ordinary user has only the third, so they never see the strip.
 // ---------------------------------------------------------------------------
+import { monthYmdMY } from "@/lib/utils";
 import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { statusLabel } from "@/lib/status-labels";
 import { useMemo, useState } from "react";
@@ -164,7 +165,7 @@ export default function KpiPage() {
   const me = getCurrentUser();
   const { confirm } = useConfirm();
   const isSuperAdmin = (me?.role ?? "").toUpperCase() === "SUPER_ADMIN";
-  const [period, setPeriod] = useState(() => new Date().toISOString().slice(0, 7));
+  const [period, setPeriod] = useState(() => monthYmdMY());
   const months = useMemo(() => monthsBack(12), []);
 
   type Tab = "library" | "people" | "mine";
@@ -531,7 +532,7 @@ export default function KpiPage() {
       </div>
 
       {isSuperAdmin && (
-        <div className="flex gap-1 flex-wrap">
+        <div data-tabs className="flex gap-1 flex-wrap">
           {([["library", "Library"], ["people", "People"], ["mine", viewUserId ? "Card" : "My KPI"]] as const).map(
             ([id, label]) => (
               <button

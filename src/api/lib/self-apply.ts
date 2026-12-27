@@ -205,14 +205,25 @@ async function readCatalog(db: Runner, tables: string[], withIndexes: boolean, w
   };
   try {
     const cat: Catalog = { tables: new Set(), columns: new Map(), indexes: new Set() };
-    if (tables.length > 0) {
-      const ph = tables.map(() => "?").join(",");
-      for (const r of await rows(
+    const ph = tables.map(() => "?").join(",");
+    // Asked together: over joinedReads they are one question.
+    const [columnRows, constraintRows, indexRows] = await Promise.all([
+      tables.length > 0 ? rows(
         `SELECT table_name AS "t", column_name AS "c", data_type AS "d", is_nullable AS "n", column_default AS "f"
            FROM information_schema.columns
           WHERE table_schema = current_schema() AND table_name IN (${ph})`,
         tables,
-      )) {
+      ) : [],
+      tables.length > 0 && withConstraints ? rows(
+        `SELECT t.relname AS "t", k.conname AS "k", pg_get_constraintdef(k.oid) AS "d"
+           FROM pg_constraint k JOIN pg_class t ON t.oid = k.conrelid
+          WHERE t.relnamespace = current_schema()::regnamespace AND t.relname IN (${ph})`,
+        tables,
+      ) : [],
+      withIndexes ? rows(`SELECT indexname AS "i" FROM pg_indexes WHERE schemaname = current_schema()`, []) : [],
+    ]);
+    if (tables.length > 0) {
+      for (const r of columnRows) {
         const t = String(r.t ?? "").toLowerCase();
         if (!t) continue;
         cat.tables.add(t);
@@ -227,12 +238,7 @@ async function readCatalog(db: Runner, tables: string[], withIndexes: boolean, w
       if (withConstraints) {
         const constraints = new Map<string, string>();
         let readable = true;
-        for (const r of await rows(
-          `SELECT t.relname AS "t", k.conname AS "k", pg_get_constraintdef(k.oid) AS "d"
-             FROM pg_constraint k JOIN pg_class t ON t.oid = k.conrelid
-            WHERE t.relnamespace = current_schema()::regnamespace AND t.relname IN (${ph})`,
-          tables,
-        )) {
+        for (const r of constraintRows) {
           constraints.set(`${String(r.t)}.${String(r.k)}`.toLowerCase(), String(r.d ?? ""));
           // An answer without names proves nothing: every statement runs.
           readable &&= r.t != null && r.k != null;
@@ -240,9 +246,7 @@ async function readCatalog(db: Runner, tables: string[], withIndexes: boolean, w
         if (readable) cat.constraints = constraints;
       }
     }
-    for (const r of withIndexes
-      ? await rows(`SELECT indexname AS "i" FROM pg_indexes WHERE schemaname = current_schema()`, [])
-      : []) {
+    for (const r of indexRows) {
       cat.indexes.add(String(r.i ?? "").toLowerCase());
     }
     return cat;

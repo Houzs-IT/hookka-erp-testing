@@ -64,10 +64,7 @@ function makeDb(over = {}) {
 
     // worker-auth token resolution
     if (/FROM worker_tokens|worker_sessions|FROM worker_auth/i.test(s)) {
-      return { rows: state.tokenValid ? [{ workerId: state.worker.id, workerid: state.worker.id, expiresAt: null, status: state.worker.status ?? "ACTIVE", resignedAt: state.worker.resignedAt ?? null }] : [], changes: 0 };
-    }
-    if (/^SELECT id, empNo, name, departmentId/i.test(s)) {
-      return { rows: args[0] === state.worker.id ? [{ ...state.worker }] : [], changes: 0 };
+      return { rows: state.tokenValid ? [{ ...state.worker, workerId: state.worker.id, workerid: state.worker.id, expiresAt: null, status: state.worker.status ?? "ACTIVE", resignedAt: state.worker.resignedAt ?? null }] : [], changes: 0 };
     }
     // current-dept derivation — no scan, no punch: falls back to home dept.
     if (/FROM dept_scan_events/i.test(s)) return { rows: [], changes: 0 };

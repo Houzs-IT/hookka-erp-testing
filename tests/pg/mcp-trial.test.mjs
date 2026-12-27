@@ -156,6 +156,21 @@ test("a route that swallows errors, or does not wait, still changes nothing and 
   nothingChanged();
 });
 
+test("filling up old rows ends a trial only while there is a row to fill", async () => {
+  unchanged = everything();
+  const fill = (name) => async () => { await currentTrial().db.prepare(`UPDATE customers SET phone = '111' WHERE name = '${name}'`).run(); return reply(400, "Pick a supplier"); };
+  assert.deepEqual(await trial("POST", "/api/customers", {}, { send: fill("Nobody") }), { answered: true, status: 400, body: { success: false, error: "Pick a supplier" } });
+  assert.equal((await trial("POST", "/api/customers", {}, { send: fill("Shop One") })).why, "write");
+  // Both routes tidy old rows before they look at the change.
+  const order = await trial("POST", "/api/sales-orders", { customerId: "c1", hookkaExpectedDD: "Test", items: [{ productId: "p1", quantity: 1 }] });
+  assert.deepEqual([order.status, /not a valid date/.test(order.body?.error)], [400, true], JSON.stringify(order));
+  runSync(db.database, "DROP INDEX IF EXISTS idx_rm_item_code_unique");
+  unchanged = everything();
+  const material = await trial("POST", "/api/raw-materials", {});
+  assert.equal(material.status, 400, JSON.stringify(material));
+  nothingChanged();
+});
+
 test("Postgres itself refuses a write that looks like a read", async () => {
   runSync(db.database, "CREATE FUNCTION t_sneaky() RETURNS int LANGUAGE sql AS $f$ INSERT INTO kv_config (key, value) VALUES ('sneaky', '1'); SELECT 1 $f$");
   unchanged = everything();

@@ -120,7 +120,7 @@ export function CommsHeader({ title, badge, trailing, onBack }: { title: string;
   const drawer = useNavDrawer();
   const showMenu = phone && drawer !== null;
   return (
-    <header style={{ position: "sticky", top: 0, zIndex: 20, background: C.paper, paddingTop: "env(safe-area-inset-top)" }}>
+    <header style={{ position: "sticky", top: 0, zIndex: 20, background: C.paper, paddingTop: "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 6, height: 52, padding: "0 14px 0 12px", boxSizing: "border-box" }}>
         {showMenu ? <MenuButton /> : onBack ? <BackButton onClick={onBack} label="Back" /> : <span style={{ width: 6 }} />}
         <div style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 8 }}>
@@ -136,7 +136,7 @@ export function CommsHeader({ title, badge, trailing, onBack }: { title: string;
 /** Sub-page header: back chevron + title (+ optional right slot). */
 export function PageBar({ title, onBack, backLabel, right, sticky = true }: { title: ReactNode; onBack: () => void; backLabel: string; right?: ReactNode; sticky?: boolean }) {
   return (
-    <div style={{ position: sticky ? "sticky" : undefined, top: 0, zIndex: 20, background: C.paper, paddingTop: "env(safe-area-inset-top)" }}>
+    <div style={{ position: sticky ? "sticky" : undefined, top: 0, zIndex: 20, background: C.paper, paddingTop: "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 52, padding: "0 16px" }}>
         <BackButton onClick={onBack} label={backLabel} />
         <div style={{ flex: 1, minWidth: 0, fontSize: 16, fontWeight: 700, color: C.ink, ...NUM }}>{title}</div>
@@ -149,7 +149,7 @@ export function PageBar({ title, onBack, backLabel, right, sticky = true }: { ti
 /** Form header: Cancel · centred title · spacer, hairline below. */
 export function FormBar({ title, onCancel, cancelDisabled }: { title: string; onCancel: () => void; cancelDisabled?: boolean }) {
   return (
-    <div style={{ position: "sticky", top: 0, zIndex: 20, background: C.paper, paddingTop: "env(safe-area-inset-top)", borderBottom: `1px solid ${C.hair}` }}>
+    <div style={{ position: "sticky", top: 0, zIndex: 20, background: C.paper, paddingTop: "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))", borderBottom: `1px solid ${C.hair}` }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 52, padding: "0 16px" }}>
         <button type="button" onClick={onCancel} disabled={cancelDisabled} style={{ ...BTN, height: 44, marginLeft: -6, padding: "0 6px", background: "none", fontSize: 14, fontWeight: 600, color: C.muted, opacity: cancelDisabled ? 0.5 : 1 }}>
           Cancel

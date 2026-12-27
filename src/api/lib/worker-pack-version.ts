@@ -72,6 +72,17 @@ export async function getWorkerPackVer(db: DbLike, orgId: string, workerId?: str
   }
 }
 
+/** getWorkerPackVer for everybody, in one question. */
+export async function getAllPackVers(db: DbLike, orgId: string): Promise<(workerId?: string) => number> {
+  await ensureWorkerPackVersion(db);
+  const res = await db
+    .prepare("SELECT worker_id, ver FROM worker_pack_version WHERE org_id = ?")
+    .bind(orgId)
+    .all<{ workerId?: string; worker_id?: string; ver: number | string }>();
+  const ver = new Map((res.results ?? []).map((r) => [r.workerId ?? r.worker_id, Number(r.ver) || 0]));
+  return (workerId) => (ver.get(EVERYBODY) ?? 0) + (workerId ? (ver.get(workerId) ?? 0) : 0);
+}
+
 /** Best-effort: a failed bump must never fail the write that caused it. */
 export async function bumpWorkerPackVer(db: DbLike, orgId: string, workerIds: Iterable<MaybeId>): Promise<void> {
   // One order for everybody, so two bumps of the same people cannot deadlock.

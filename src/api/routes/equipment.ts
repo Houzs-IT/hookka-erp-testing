@@ -172,7 +172,7 @@ app.post("/", async (c) => {
     const body = await c.req.json();
     const id = genId("eq");
     const now = new Date().toISOString();
-    const today = now.split("T")[0];
+    const today = todayYmdMY();
     await c.var.DB.prepare(
       `INSERT INTO equipment (id, code, name, department, type, status,
          lastMaintenanceDate, nextMaintenanceDate, maintenanceCycleDays,
@@ -259,7 +259,7 @@ app.put("/:id", async (c) => {
     // ── Log-maintenance path ──
     if (body.logMaintenance) {
       const lm = body.logMaintenance;
-      const today = now.split("T")[0];
+      const today = todayYmdMY();
       const logDate = lm.date || today;
       const logId = genId("ml");
       await c.var.DB.prepare(

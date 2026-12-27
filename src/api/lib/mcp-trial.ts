@@ -11,7 +11,9 @@
 // Why a trial changes nothing:
 //   1. Database: a client of its own, one READ ONLY transaction that Postgres
 //      itself guards and that must say so before the route starts. A statement
-//      that does more than read is not even sent (`onlyReads`).
+//      that does more than read is not even sent (`onlyReads`). One that the
+//      database shows would change nothing (a table that is there, old rows that
+//      are filled already) is answered as done, also without sending it.
 //   2. A stop is a promise that never settles, not an error: the route does not
 //      get another line further, so a route that swallows errors cannot go on,
 //      and no module remembers a table or column as made that was not. That is
@@ -95,6 +97,35 @@ export function trialEnv(env: Record<string, unknown>, outside: Trial["outside"]
 
 type Ask = (sql: string, params?: unknown[]) => Promise<unknown[]>;
 const CREATE_TABLE = /^\s*CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+"?(\w+)"?\s*\([^;]*\)\s*;?\s*$/i;
+const DROP_INDEX = /^\s*DROP\s+INDEX\s+IF\s+EXISTS\s+"?(\w+)"?\s*;?\s*$/i;
+const LOCK_WAIT = /^SET LOCAL lock_timeout = '\d+s'$/;
+
+/**
+ * Many modules fill up old rows once per server before their first save (the line
+ * numbers of a purchase order, the state of a payment voucher). Such an UPDATE has
+ * no values of its own and matches nothing on a filled database. This is the
+ * question whether it would touch a row; null = not understood, so it is a write.
+ */
+export function rowsOfFillUp(q: string): string | null {
+  const head = /^\s*UPDATE\s+(\w+(?:\s+(?:AS\s+)?(?!SET\b)\w+)?)\s+SET\s/i.exec(q);
+  if (!head || /[;$"\\]|--|\/\*|\bRETURNING\b/i.test(q)) return null;
+  const token = /'(?:[^']|'')*'|[()]|\b(?:(?:DISTINCT\s+)?FROM|WHERE)\b/gi;
+  token.lastIndex = head[0].length;
+  let depth = 0;
+  let from = "";
+  let start = -1;
+  for (let t = token.exec(q); t; t = token.exec(q)) {
+    const word = t[0].toUpperCase();
+    if (word === "(") depth++;
+    else if (word === ")") depth--;
+    else if (depth === 0 && word === "FROM" && start < 0) start = token.lastIndex;
+    else if (depth === 0 && word === "WHERE") {
+      if (start >= 0) from = `, ${q.slice(start, t.index)}`;
+      return `SELECT 1 FROM ${head[1]}${from} WHERE ${q.slice(token.lastIndex)} LIMIT 1`;
+    }
+  }
+  return null;
+}
 
 export async function tryWithoutSaving(o: {
   tokenId: string;
@@ -153,11 +184,22 @@ export async function tryWithoutSaving(o: {
     const unsafe = async (q: string, p?: unknown[]): Promise<unknown[]> => {
       if (over || end) return never();
       if (onlyReads(q)) return read(q, p);
+      // The adapter's own limit before a change of a table: the change itself decides, below.
+      if (LOCK_WAIT.test(q)) return Object.assign([], { count: 0 });
+      // An UPDATE that would touch no row is no write.
+      const fill = p?.length ? null : rowsOfFillUp(q);
+      if (fill && onlyReads(fill) && !(await read(fill)).length) return Object.assign([], { count: 0 });
       // A table that is there already: Postgres would do nothing. (Columns, indexes and constraints: `changesNothing` in the adapter.)
       const table = CREATE_TABLE.exec(q)?.[1];
       if (table) {
         const there = await read("SELECT 1 FROM pg_class WHERE relnamespace = current_schema()::regnamespace AND relkind IN ('r','p') AND relname = $1", [table.toLowerCase()]);
         if (there.length) return Object.assign([], { count: 0 });
+      }
+      // An index that is gone already: the same.
+      const index = DROP_INDEX.exec(q)?.[1];
+      if (index) {
+        const there = await read("SELECT 1 FROM pg_class WHERE relnamespace = current_schema()::regnamespace AND relname = $1", [index.toLowerCase()]);
+        if (!there.length) return Object.assign([], { count: 0 });
       }
       return stop("write", q);
     };

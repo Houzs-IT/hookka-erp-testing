@@ -8,6 +8,7 @@
 // depend on.
 // ---------------------------------------------------------------------------
 
+import { todayYmdMY, dayMY } from "../../../lib/utils";
 import type { Context } from "hono";
 import { runSelfApply, memoizeSelfApply } from "../../lib/self-apply";
 import { inChunks } from "../../lib/in-chunks";
@@ -2197,10 +2198,10 @@ export async function buildDoDeliveredSoAndInvoice(
     const reissueDate = await cancelledInvoiceDateForDo(db, doRow.id);
     const shipDate =
       reissueDate ||
-      (doRow.dispatchedAt && doRow.dispatchedAt.split("T")[0]) ||
-      (doRow.deliveredAt && doRow.deliveredAt.split("T")[0]) ||
+      dayMY(doRow.dispatchedAt) ||
+      dayMY(doRow.deliveredAt) ||
       (doRow.deliveryDate && doRow.deliveryDate.split("T")[0]) ||
-      now.split("T")[0];
+      todayYmdMY();
     const invoiceDate = shipDate;
     // By the customer's credit term, counted from the invoice (dispatch) date.
     const dueDate = await dueDateForCustomer(db, doRow.customerId, invoiceDate);

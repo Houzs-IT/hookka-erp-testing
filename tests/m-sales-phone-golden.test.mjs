@@ -15,6 +15,9 @@
 // bar and its note left the page for the header's ⋯ "More actions" sheet, so every detail case that showed
 // the bar changed (all but READY_TO_SHIP / DELIVERED). Proven: with HEAD's SalesOrderActionBar rendered back
 // in, all 15 cases match the previous hashes.)
+// (Re-captured 2026-12-28: all 15. The header's status-bar padding now also adds var(--review-strip, 0px), room
+// for the store-review strip; it is 0 elsewhere. Proven: with that text put back to the old
+// env(safe-area-inset-top), all 15 match the previous hashes.)
 // The approved layout must not change while the tablet layouts are migrated. This server-renders the ENTRY screens in phone mode with
 // fixture data and compares the markup fingerprint with the one captured from
 // upstream/staging before the migration (tests/fixtures/m-sales-phone-golden.json).

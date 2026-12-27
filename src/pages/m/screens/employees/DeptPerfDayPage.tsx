@@ -57,7 +57,7 @@ export default function DeptPerfDayPage({
 
   return (
     <div role="dialog" aria-modal="true" aria-label={`${title}, ${dmy(date)}`} style={{ position: "fixed", inset: 0, zIndex: 70, background: M.paper, display: "flex", flexDirection: "column" }}>
-      <div style={{ flex: "none", display: "flex", alignItems: "center", gap: 4, minHeight: 52, padding: "env(safe-area-inset-top, 0px) 14px 0 8px", boxSizing: "border-box" }}>
+      <div style={{ flex: "none", display: "flex", alignItems: "center", gap: 4, minHeight: 52, padding: "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px)) 14px 0 8px", boxSizing: "border-box" }}>
         <button type="button" onClick={onClose} aria-label="Back" style={{ width: 44, height: 44, border: "none", background: "none", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: M.raisin }}>
           <ChevronLeft size={24} strokeWidth={1.9} />
         </button>
