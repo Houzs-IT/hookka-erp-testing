@@ -71,9 +71,10 @@ export function SplitFrame({ split, touch, keepList, view, divider, background, 
       {split || keepList ? (
         <ListPane split={split} divider={divider} background={listBackground}>{left}</ListPane>
       ) : null}
-      {/* A dialog the hidden list opened stays visible. */}
+      {/* A dialog the hidden list opened stays visible, and so does its backdrop:
+          a hidden backdrop takes no tap, which would fall through to the detail. */}
       {!split && keepList ? (
-        <style>{`[data-split-list-hidden] [role="dialog"],[data-split-list-hidden] [role="alertdialog"]{visibility:visible}`}</style>
+        <style>{`[data-split-list-hidden] [role="dialog"],[data-split-list-hidden] [role="alertdialog"],[data-split-list-hidden] [data-overlay-backdrop]{visibility:visible}`}</style>
       ) : null}
       <DetailPane split={split}>{right}</DetailPane>
     </div>

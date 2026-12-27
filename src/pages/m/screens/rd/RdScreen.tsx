@@ -106,7 +106,7 @@ export function RdScreen() {
     if (autoOpen && !openId && first) navigate(`/m/rd/${encodeURIComponent(first)}${qs}`, { replace: true });
   }, [autoOpen, openId, first, qs, navigate]);
   const setTab = (k: Tab) => {
-    const f = wide ? listFor(k)[0]?.id : undefined;
+    const f = autoOpen ? listFor(k)[0]?.id : undefined;
     navigate(f ? `/m/rd/${encodeURIComponent(f)}?tab=${k}` : `/m/rd?tab=${k}`, { replace: true });
   };
   const clearFilters = () => {

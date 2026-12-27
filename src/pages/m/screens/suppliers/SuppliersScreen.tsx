@@ -13,7 +13,7 @@ import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { BadgeCheck, Ban, CloudOff, Factory, SearchX, Star } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { useResponsiveLayout } from "../../lib/responsive-layout";
-import { useAutoOpenFirst } from "../../lib/touch";
+import { showsTabletGrid, useAutoOpenFirst } from "../../lib/touch";
 import { useDebounced } from "../../lib/use-debounced";
 import { useUrlViewState } from "../../lib/use-url-view-state";
 import {
@@ -37,7 +37,7 @@ export function SuppliersScreen() {
   const { id: openId } = useParams();
   const inPane = layout.canSplitDetail && !!openId;
   const autoOpen = useAutoOpenFirst(layout.canSplitDetail);
-  const tabletGrid = layout.mode !== "phone" && !inPane && !autoOpen;
+  const tabletGrid = showsTabletGrid(layout.mode, inPane, autoOpen);
   const perms = useSupPerms();
   const orgs = useOrgOptions();
   const toast = useSupToast();
