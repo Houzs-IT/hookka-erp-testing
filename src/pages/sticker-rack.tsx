@@ -17,8 +17,7 @@
 //      rack) + the warehouse rack catalog.
 //   2. Pick a rack from the dropdown (natural-sorted like worker/scan.tsx), or
 //      pick "— Clear rack —" to remove it.
-//   3. Two-tap Save (arm → confirm, like the DO/rack-scan buttons) POSTs the
-//      rack as the signed-in person (lib/scan-session.ts).
+//   3. Save POSTs the rack as the signed-in person (lib/scan-session.ts).
 
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
@@ -29,6 +28,7 @@ import {
   PackageCheck,
 } from "lucide-react";
 import { csrfHeaders } from "@/lib/csrf";
+import { fill } from "@/lib/scan/rack-said";
 import { useT } from "@/lib/worker-i18n";
 import { askSignedIn, useScanSignIn, workerHeader } from "@/lib/scan-session";
 import { SignInCard, SignedInBar } from "@/components/scan-sign-in";
@@ -58,14 +58,13 @@ export default function StickerRackPage() {
   // ── Piece summary (mount fetch) ──────────────────────────────────────────
   const [summary, setSummary] = useState<PieceSummary | null>(null);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<"scan.notFoundTitle" | "scan.noLineTitle" | null>(null);
 
-  // ── Rack selection + save (two-tap arm → confirm) ────────────────────────
+  // ── Rack selection + save ───────────────────────────────────────────────
   // selected: "" = nothing chosen yet, CLEAR = remove rack, else a rack value.
   const [selected, setSelected] = useState<string>("");
-  const [armed, setArmed] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState(false);
   const [doneMsg, setDoneMsg] = useState<string | null>(null);
 
   // ── Mount: load the piece summary + rack catalog ─────────────────────────
@@ -77,17 +76,13 @@ export default function StickerRackPage() {
       const { r, j } = await askSignedIn<{
         success?: boolean;
         data?: PieceSummary;
-        error?: string;
         signedInAs?: string | null;
         noPermission?: boolean;
       }>(`/api/public/rack-write/${encodeURIComponent(token)}`);
       setLoadError(null);
       if (!r.ok || !j.success || !j.data) {
         setSummary(null);
-        setLoadError(
-          j.error ||
-            "This QR is not valid. Please ask the Hookka office for a freshly printed sticker.",
-        );
+        setLoadError(r.status === 404 ? "scan.notFoundTitle" : "scan.noLineTitle");
       } else {
         // Natural-sort the rack picker (Rack 1, 2, 3 … 10 — not lexical) just
         // like the worker scan page.
@@ -100,7 +95,7 @@ export default function StickerRackPage() {
       }
     } catch {
       setSummary(null);
-      setLoadError("Network error. Please check your connection and try again.");
+      setLoadError("scan.noLineTitle");
     } finally {
       setLoading(false);
     }
@@ -111,20 +106,14 @@ export default function StickerRackPage() {
     void load();
   }, [load]);
 
-  // ── Save the rack onto THIS piece (two-tap arm → confirm) ────────────────
+  // ── Save the rack onto THIS piece ───────────────────────────────────────
   const handleSave = useCallback(async () => {
     if (!token || saving || !summary) return;
     if (selected === "") return; // nothing chosen
-    // First tap arms, second tap confirms — same guard as the DO/rack-scan
-    // buttons.
-    if (!armed) {
-      setArmed(true);
-      return;
-    }
     // CLEAR sends an empty string (the backend treats "" as clear-the-rack).
     const rackingNumber = selected === CLEAR ? "" : selected;
     setSaving(true);
-    setSaveError(null);
+    setSaveError(false);
     try {
       const r = await fetch(
         `/api/public/rack-write/${encodeURIComponent(token)}/rack`,
@@ -139,7 +128,6 @@ export default function StickerRackPage() {
       const j = (await r.json().catch(() => ({}))) as {
         success?: boolean;
         data?: { rackingNumber?: string };
-        error?: string;
         code?: string;
       };
       // The session ended since the page loaded: show the sign-in card.
@@ -148,20 +136,19 @@ export default function StickerRackPage() {
         return;
       }
       if (!r.ok || !j.success) {
-        setSaveError(j.error || "Could not save. Please try again.");
+        setSaveError(true);
         return;
       }
       const saved = j.data?.rackingNumber ?? "";
-      setDoneMsg(saved ? `✓ Rack set to ${saved}` : "✓ Rack cleared");
+      setDoneMsg(`✓ ${saved ? fill(t("scan.rackSaved"), { rack: saved }) : t("sticker.cleared")}`);
       // Reflect the new rack in the summary header.
       setSummary((s) => (s ? { ...s, rackingNumber: saved } : s));
     } catch {
-      setSaveError("Network error. Please check your connection and try again.");
+      setSaveError(true);
     } finally {
-      setArmed(false);
       setSaving(false);
     }
-  }, [token, saving, summary, selected, armed, load]);
+  }, [token, saving, summary, selected, load, t]);
 
   // ─────────────────────────────────────────────────────────────────────────
   return (
@@ -173,7 +160,7 @@ export default function StickerRackPage() {
             <MapPin className="h-5 w-5" />
           </div>
           <div>
-            <h1 className="text-lg font-bold leading-tight">Assign Rack</h1>
+            <h1 className="text-lg font-bold leading-relaxed">{t("scan.chooseRack")}</h1>
             <p className="text-xs text-gray-400">HOOKKA INDUSTRIES</p>
           </div>
         </div>
@@ -183,7 +170,7 @@ export default function StickerRackPage() {
         {loading && (
           <div className="rounded-xl bg-white p-8 text-center shadow-sm border border-[#E6E0D9]">
             <div className="h-8 w-8 mx-auto rounded-full border-4 border-[#6B5C32] border-t-transparent animate-spin" />
-            <p className="mt-3 text-sm text-gray-500">Looking up this piece...</p>
+            <p className="mt-3 text-sm text-gray-500">{t("common.loading")}</p>
           </div>
         )}
 
@@ -192,10 +179,15 @@ export default function StickerRackPage() {
             <div className="flex items-start gap-3">
               <AlertTriangle className="h-6 w-6 text-[#9A3A2D] shrink-0 mt-0.5" />
               <div>
-                <p className="font-semibold text-[#9A3A2D]">QR not valid</p>
-                <p className="text-sm text-[#9A3A2D] mt-1">{loadError}</p>
+                <p className="font-semibold text-[#9A3A2D]">{t(loadError)}</p>
+                {loadError === "scan.notFoundTitle" && <p className="mt-1 text-sm leading-relaxed text-[#9A3A2D]">{t("scan.notFoundBody")}</p>}
               </div>
             </div>
+            {loadError === "scan.noLineTitle" && (
+              <button type="button" onClick={() => void load()} className="mt-3 min-h-12 w-full rounded-xl border border-[#E8B2A1] font-bold text-[#9A3A2D]">
+                {t("scan.tryAgain")}
+              </button>
+            )}
           </div>
         )}
 
@@ -203,25 +195,14 @@ export default function StickerRackPage() {
           <>
             {/* Piece header card — what is being racked (no prices). */}
             <div className="rounded-xl bg-[#1F1D1B] text-white p-4 shadow-sm">
-              <p className="text-xs uppercase tracking-widest text-gray-400">
-                Packing piece
-              </p>
-              <p className="text-xl font-bold mt-0.5 leading-snug">
-                {summary.description || summary.poNo || "Item"}
+              <p className="text-xl font-bold leading-snug">
+                {summary.description || summary.poNo}
               </p>
               {(summary.poNo || summary.salesOrderNo) && (
-                <div className="mt-2 text-xs text-gray-300">
-                  <span className="text-gray-500">Sales Order</span>{" "}
-                  <span className="font-semibold text-white">
-                    {summary.poNo || summary.salesOrderNo}
-                  </span>
-                </div>
+                <p className="mt-1 text-sm font-semibold">{summary.poNo || summary.salesOrderNo}</p>
               )}
-              <p className="text-xs text-gray-400 mt-2">
-                Current rack:{" "}
-                <span className="font-semibold text-white">
-                  {summary.rackingNumber || "— none —"}
-                </span>
+              <p className="mt-1 text-sm leading-relaxed text-gray-300">
+                {summary.rackingNumber ? fill(t("sticker.now"), { rack: summary.rackingNumber }) : t("sticker.none")}
               </p>
             </div>
 
@@ -234,9 +215,6 @@ export default function StickerRackPage() {
                   <div className="rounded-xl bg-[#4F7C3A] text-white p-5 text-center shadow-sm">
                     <CheckCircle2 className="h-12 w-12 mx-auto" strokeWidth={2.5} />
                     <p className="text-lg font-bold mt-2">{doneMsg}</p>
-                    <p className="text-sm opacity-90 mt-1">
-                      You can change it again any time by re-scanning this sticker.
-                    </p>
                   </div>
                 )}
 
@@ -246,61 +224,45 @@ export default function StickerRackPage() {
                     htmlFor="rack-select"
                     className="block text-base font-bold text-[#1F1D1B]"
                   >
-                    Which rack did this go onto?
+                    {t("scan.chooseRack")}
                   </label>
                   <select
                     id="rack-select"
                     value={selected}
                     onChange={(e) => {
                       setSelected(e.target.value);
-                      setArmed(false);
                       setDoneMsg(null);
                     }}
                     className="w-full rounded-xl border border-[#E6E0D9] bg-white px-3 py-3 text-base text-[#1F1D1B] focus:outline-none focus:ring-2 focus:ring-[#6B5C32]"
                   >
-                    <option value="">— Choose a rack —</option>
+                    <option value="">…</option>
                     {summary.racks.map((r) => (
                       <option key={r.rack} value={r.rack}>
                         {r.rack}
-                        {r.occupied ? " (occupied)" : ""}
+                        {r.occupied ? ` ${t("scan.rackInUse")}` : ""}
                       </option>
                     ))}
                     {/* Clear is offered only when a rack is currently set. */}
                     {summary.rackingNumber && (
-                      <option value={CLEAR}>— Clear rack —</option>
+                      <option value={CLEAR}>{t("sticker.clear")}</option>
                     )}
                   </select>
 
-                  {saveError && <p className="text-sm text-[#9A3A2D]">{saveError}</p>}
+                  {saveError && <p role="alert" className="text-sm font-semibold leading-relaxed text-[#9A3A2D]">{t("scan.rackNotSaved")}</p>}
 
                   <button
                     type="button"
                     disabled={selected === "" || saving}
                     onClick={() => void handleSave()}
-                    className="w-full rounded-xl bg-[#9C6F1E] active:bg-[#835D19] text-white py-4 text-lg font-bold shadow-sm flex items-center justify-center gap-2 disabled:opacity-50"
+                    className="flex min-h-16 w-full items-center justify-center gap-2 rounded-xl bg-[#9C6F1E] px-4 py-3 text-lg font-bold text-white shadow-sm active:bg-[#835D19] disabled:opacity-50"
                   >
                     {saving ? (
                       <span className="h-5 w-5 rounded-full border-2 border-current border-t-transparent animate-spin" />
                     ) : (
                       <PackageCheck className="h-5 w-5" />
                     )}
-                    {armed
-                      ? selected === CLEAR
-                        ? "Tap again to confirm — Clear rack"
-                        : `Tap again to confirm — Save to ${selected}`
-                      : selected === CLEAR
-                        ? "Clear rack"
-                        : "Save rack"}
+                    {t("common.save")}
                   </button>
-                  {armed && !saving && (
-                    <button
-                      type="button"
-                      onClick={() => setArmed(false)}
-                      className="w-full rounded-xl bg-white border border-[#E6E0D9] text-gray-600 py-2.5 text-sm font-medium"
-                    >
-                      Cancel
-                    </button>
-                  )}
                 </div>
               </>
             ) : (
@@ -311,9 +273,7 @@ export default function StickerRackPage() {
               />
             )}
 
-            <p className="text-[10px] text-center text-gray-400">
-              For other changes, contact the Hookka office.
-            </p>
+            <p className="text-center text-xs leading-relaxed text-gray-500">{t("rack.otherChanges")}</p>
           </>
         )}
       </main>

@@ -37,6 +37,7 @@ import { plainJobCard, plainLines } from "./mcp-job-card-plain";
 import { alsoHappens } from "./mcp-also-happens";
 import { oneLine } from "./mcp-safe-text";
 import { actionHeadline, areaWords, companyName, fieldWords, ID_KEY, isRecordId, keyWords, nounOf, permissionWords, plainText, recordName, shortId, valueWords } from "./mcp-words";
+import { parseDebtorCode } from "../../lib/debtor";
 
 type Db = D1Database;
 type Obj = Record<string, unknown>;
@@ -346,7 +347,9 @@ export function routeRegex(pattern: string): { re: RegExp; names: string[] } {
 }
 
 // Most literal segments first, then constrained params (":key{variants-config…}") before bare ones, like Hono's order.
-const COMPILED = CATALOG.map((r) => {
+// Compiled on first use, not at every server start.
+let compiled: ReturnType<typeof compileRoutes> | undefined;
+const compileRoutes = () => CATALOG.map((r) => {
   const segs = r.path.split("/").filter(Boolean);
   return { r, ...routeRegex(r.path), literals: segs.filter((x) => !x.startsWith(":")).length * 2 + segs.filter((x) => x.startsWith(":") && x.includes("{")).length };
 });
@@ -356,7 +359,7 @@ export function matchRoute(method: string, rawPath: string): { route: CatalogRou
   const path = rawPath.split("?")[0].replace(/\/+$/, "") || "/";
   const m = method.toUpperCase();
   let best: { route: CatalogRoute; params: Record<string, string>; literals: number } | null = null;
-  for (const c of COMPILED) {
+  for (const c of (compiled ??= compileRoutes())) {
     if (c.r.method !== m) continue;
     const hit = c.re.exec(path);
     if (!hit) continue;
@@ -1288,6 +1291,30 @@ function jobCardEdit(order: Obj | null, body: Obj): { ok: true; keys: string[]; 
   return { ok: true, ...(completion ? { completion } : {}), keys: ["jobCardId", ...keys], card: id, number: `${s(order.poNo) || s(order.id)} ${s(card.departmentCode)}`, fields: keys.map((k) => ({ label: `${s(card.departmentCode)} ${name[k]}`, get: `jobCards[id=${id}].${k}`, intended: body[k], before: undefined })) };
 }
 
+/**
+ * A customer code Hookka will refuse is told while the AI can still ask for another one, not after the person's
+ * Approve (owner 2026-12-27: four tries with the code "CUSTOMER"). The route checks again. null = fine.
+ */
+export async function customerCodeError(read: ChangeDeps["read"], route: CatalogRoute, params: Record<string, string>, body: unknown): Promise<{ error: string; ai: Obj } | null> {
+  const adds = route.method === "POST" && route.path === "/api/customers";
+  if (!(adds || (route.method === "PUT" && route.path === "/api/customers/:id")) || !isPlain(body)) return null;
+  const code = s(body.code).trim();
+  // A Potential customer may wait for its code.
+  if (!code && (!adds || s(body.customerStage ?? body.customer_stage).toUpperCase() === "POTENTIAL")) return null;
+  const list = await read("/api/customers");
+  const data = list.status === 200 ? obj(list.body).data : null;
+  const rows = (Array.isArray(data) ? data : []).filter(isPlain);
+  // An old code that stays as it is may keep its old form.
+  if (rows.some((r) => s(r.id) === params.id && s(r.code) === code)) return null;
+  const parsed = parseDebtorCode(code);
+  const taken = rows.find((r) => s(r.code) === code && s(r.id) !== params.id);
+  if (parsed.ok && !taken) return null;
+  return {
+    error: parsed.ok ? `The code ${code} already belongs to ${s(taken?.name)}. Choose another one.` : `${parsed.error} Example: 300-CASH.`,
+    ai: { code: "Ask the person which code to use, then propose again.", codesInUse: rows.map((r) => s(r.code)).filter(Boolean).slice(0, 100) },
+  };
+}
+
 export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{ ok: true; payload: ChangePayload; warnings: string[] } | { ok: false; error: string; status: number; ai?: Obj }> {
   const method = s(args.method).toUpperCase();
   let path = s(args.path).trim();
@@ -1359,6 +1386,8 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
   if (removal) return { ok: false, status: 403, error: removal };
   const grant = await accessGrantError(deps, route, body, currentDoc);
   if (grant) return { ok: false, status: 403, error: grant };
+  const code = await customerCodeError(deps.read, route, hit.params, body);
+  if (code) return { ok: false, status: 400, ...code };
   const own = await ownLinesError(deps, route, hit.params, body);
   if (own) return { ok: false, status: 403, error: own };
   const state = await beforeStateError(deps, route, hit.params);
@@ -1446,7 +1475,8 @@ export function numberOf(body: unknown): string {
   return s(d.id);
 }
 
-export type ChangeOutcome = { ok: boolean; status: number; text: string };
+/** waits: nothing was saved because an earlier production step is still open. Not a failure: the change can go on waiting. */
+export type ChangeOutcome = { ok: boolean; status: number; text: string; waits?: true };
 
 /**
  * Which module switch a change needs NOW (#1778 review, defence in depth for
@@ -1540,6 +1570,10 @@ export async function runChange(deps: ChangeDeps, cid: string, payload: ChangePa
     if (reply.status < 200 || reply.status >= 300) {
       const b = obj(reply.body);
       const said = s(b.error) || s(b.message);
+      // The order lock refuses before anything is written (gateJobCardSequence).
+      if (!done.length && reply.status === 409 && s(b.code) === "UPSTREAM_INCOMPLETE") {
+        return { ok: false, status: 409, waits: true, text: `Not saved yet — ${plainText(said).replace(/[.!]$/, "")}.` };
+      }
       const why =
         reply.status === 403
           ? b.missingPermission

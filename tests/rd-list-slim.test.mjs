@@ -76,3 +76,54 @@ test("both list screens ask for the list view", () => {
   const phone = readFileSync(new URL("../src/pages/m/screens/rd/RdScreen.tsx", import.meta.url), "utf8");
   assert.match(phone, /useCachedJson<Envelope>\(LIST_READ_URL\)/);
 });
+
+const JPEG = "data:image/jpeg;base64," + Buffer.from("not really a jpeg").toString("base64");
+const as = async (row, path, init) => {
+  const log = [];
+  const app = new Hono();
+  app.use("*", async (c, next) => {
+    c.set("DB", {
+      prepare(sql) {
+        log.push(sql);
+        const stmt = { bind: () => stmt, first: async () => row, all: async () => ({ results: [] }), run: async () => ({ success: true, meta: { changes: 0 } }) };
+        return stmt;
+      },
+    });
+    c.set("userRole", "SUPER_ADMIN");
+    c.set("userId", "test-user");
+    c.set("orgId", "org-test");
+    await next();
+  });
+  app.route("/", rdApp);
+  return { res: await app.request(path, init), log };
+};
+
+test("the list carries the address of a stored picture, and that address answers with the picture", async () => {
+  const own = toListProject(full(JPEG, ["a"])).coverPhotoUrl;
+  assert.match(own, /^\/api\/rd-projects\/rd-1\/cover\?v=/);
+  assert.notEqual(toListProject(full(JPEG.replace("bm90", "bm91"), [])).coverPhotoUrl, own, "another picture, another address");
+  assert.equal(toListProject(full(null, [JPEG])).coverPhotoUrl, own, "a milestone photo is found the same way");
+
+  for (const row of [
+    { id: "rd-1", coverPhotoUrl: JPEG, milestones: "[]" },
+    { id: "rd-1", coverPhotoUrl: null, milestones: JSON.stringify([ms("S0", []), ms("S1", [JPEG])]) },
+  ]) {
+    const { res } = await as(row, "/rd-1/cover?v=1");
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("content-type"), "image/jpeg");
+    assert.match(res.headers.get("cache-control"), /^private, max-age=/);
+    assert.equal(await res.text(), "not really a jpeg");
+  }
+  assert.equal((await as({ id: "rd-1", coverPhotoUrl: "data:text/html;base64,PGI+", milestones: "[]" }, "/rd-1/cover")).res.status, 404);
+  assert.equal((await as(null, "/rd-1/cover")).res.status, 404);
+});
+
+test("the address of a cover is never saved over the picture", async () => {
+  const { res, log } = await as({ id: "rd-1", coverPhotoUrl: JPEG, milestones: "[]" }, "/rd-1", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ coverPhotoUrl: toListProject(full(JPEG)).coverPhotoUrl }),
+  });
+  assert.equal(res.status, 409);
+  assert.ok(!log.some((sql) => /^\s*(UPDATE|INSERT|DELETE)/i.test(sql)));
+});

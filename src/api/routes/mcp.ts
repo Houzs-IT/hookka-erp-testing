@@ -33,7 +33,7 @@ import type { Context } from "hono";
 import type { Env } from "../worker";
 import { hasPermission } from "../lib/rbac";
 import { readCookie, SESSION_COOKIE, CSRF_COOKIE } from "../lib/auth-middleware";
-import { classifyPath, isCanonicalInnerTarget, makeRedactor, moduleCatalog, MCP_PREFIX_RESOURCES, userAdminBeforeRead, pickSafeFields } from "../lib/mcp-access";
+import { classifyPath, namedRead, isCanonicalInnerTarget, makeRedactor, moduleCatalog, MCP_PREFIX_RESOURCES, userAdminBeforeRead, pickSafeFields } from "../lib/mcp-access";
 import { maskLoginLinksDeep } from "../lib/mail-outbox-mask";
 import { CATALOG, moduleSwitches } from "../lib/mcp-change";
 import { kindAllowed, meetingsEmailEnabled } from "../lib/mcp-actions";
@@ -128,18 +128,16 @@ import { runSystemChanges, SYSTEM_CHANGES_TOOL } from "../lib/mcp-system-changes
 import { booksCheckMonth, METRIC_DEFINITION_TOOL, METRIC_RULE, metricById, metricDefinitionAnswer, staleChecks, TOOL_METRICS, withGapOwners, withMetricsResult } from "../lib/mcp-metrics";
 import { findRouteFile, parseRouteFileId, ROUTE_FILES, routeFileKindFor, routeFileList } from "../lib/mcp-route-files";
 import { decodeDataUrl, dedupeRefs, documentDigest, FILE_SOURCES, fileList, findFile, type FileRef, parseFileRefId, pickDocument, refsFromDataUrls, refsFromFileRows, refsFromLineFiles } from "../lib/mcp-document";
-import { renderPurchaseOrderPdf, renderServerPdf, SERVER_PDF_KINDS, XLSX_CONTENT_TYPE, type PdfKind } from "../lib/mcp-pdf";
+import type { PdfKind } from "../lib/mcp-pdf";
 import { base64, FILE_MAX_BYTES, filePart, fileUri, partArg, type FileInput, type ResourceItem } from "../lib/mcp-file-parts";
 import type { OrgRegistryRow } from "../../lib/generate-purchase-order-pdf";
-import { buildJobCardStickerPdf } from "../lib/jobcard-sticker-pdf";
 import { FG_STICKER_DEPTS, jobCardStickersFor, oemMark, planFgStickers, planFibreStickers, planStickers, readOemMarks, resolveStickerScope, STICKER_MAX, type StickerRead, type StickerVariants } from "../lib/mcp-stickers";
-import { buildFgStickerPdf, buildFibreStickerPdf, fgStickerPages } from "../lib/fg-sticker-pdf";
 import { packingStickerUrl } from "../../lib/fg-stickers";
 import { oemMarkForSticker } from "../../lib/jobcard-stickers";
 import { canonicalizeOrigin } from "../../lib/app-origin";
 import { componentBadgeLabel } from "../../lib/wip-types";
 import { workerCjkFontLoader } from "../lib/worker-cjk-font";
-import { buildXlsx, EXPORT_LISTS, EXPORT_MAX_ROWS, EXPORT_PAGE_SIZE, exportFileName, exportRows, exportTotal, filterRows, pagesToRead, pickColumns } from "../lib/mcp-export";
+import { buildXlsx, EXPORT_LISTS, EXPORT_MAX_ROWS, EXPORT_PAGE_SIZE, exportFileName, exportRows, exportTotal, filterRows, pagesToRead, pickColumns, XLSX_CONTENT_TYPE } from "../lib/mcp-export";
 import { ALL_PAGES_MAX_ROWS, joinedReply, readAllPages } from "../lib/mcp-all-pages";
 import { MY_ALERTS_TOOL, myAlertsAnswer } from "./mcp-alerts";
 import { tellUnusualUse } from "../lib/mcp-usage-notice";
@@ -161,6 +159,11 @@ import {
 } from "../lib/mcp-store";
 import { clientVersionOf, errorClassOf, questionOf, reportWrongAnswer, WRONG_ANSWER_TOOL, type HubConfig } from "../lib/mcp-wrong-answer";
 import { loadReporter } from "./it-support";
+
+// The PDF makers load when a PDF is asked for, not at every server start.
+const documentPdfs = () => import("../lib/mcp-pdf");
+const cardStickers = () => import("../lib/jobcard-sticker-pdf");
+const packingStickers = () => import("../lib/fg-sticker-pdf");
 
 const app = new Hono<Env>();
 
@@ -1360,7 +1363,8 @@ const AUDIT_EVENTS_PATH = "/api/audit-events";
 const AUDIT_FEED_PATH = "/api/audit-events/feed";
 
 /** Read one endpoint as the person: gated, then redacted. Shared by erp_get and the quick answers. */
-async function readValue(c: Context<Env>, token: string, rawPath: string, query: Record<string, unknown> | undefined, fixed?: FixedRead): Promise<ReadValue> {
+async function readValue(c: Context<Env>, token: string, rawPath: string, query: Record<string, unknown> | undefined, asked?: FixedRead): Promise<ReadValue> {
+  const fixed = asked ?? namedRead(rawPath);
   const d = fixed ? { ok: true as const, path: fixed.path, resources: fixed.resources } : classifyPath(rawPath);
   if (!d.ok) return { ok: false, status: 400, message: d.reason, note: "blocked path", target: rawPath };
   const qs = new URLSearchParams();
@@ -2291,7 +2295,7 @@ async function exportExcel(c: Context<Env>, token: string, args: Record<string, 
   if (!f.rows.length) return { result: text(JSON.stringify({ list: listName, rows: 0, note: "No rows match, so no file was made." })), status: 200, target: `${target} rows=0`, note: [...hidden].join(",") };
   if (!cols.length) return fail("None of the requested fields exist in this list.", 400);
   const filename = exportFileName(listName, myToday());
-  const bytes = buildXlsx(spec.label, f.rows, cols);
+  const bytes = await buildXlsx(spec.label, f.rows, cols);
   target = `${target} rows=${f.rows.length}${truncated ? " truncated" : ""}`;
   const same = Object.fromEntries(Object.entries({ list: listName, search: argText(args.search), status: argText(args.status), from: argText(args.from), to: argText(args.to), fields: fields.length ? fields : "" }).filter(([, v]) => v !== ""));
   const callFor = (k: number) => `export_excel ${JSON.stringify({ ...same, part: k })}`;
@@ -2326,8 +2330,9 @@ async function docPdf(c: Context<Env>, token: string, kind: DocPdfKind, docId: s
     const supRow = sup?.ok ? ((sup.value as { data?: { purchaseOrgCode?: string } }).data ?? null) : null;
     const orgs = await readValue(c, token, "/api/organisations", undefined);
     const registry = orgs.ok ? (orgs.value as { organisations?: OrgRegistryRow[] }).organisations : undefined;
-    return { ok: true, ...renderPurchaseOrderPdf(doc, supRow?.purchaseOrgCode || "HOOKKA", registry) };
+    return { ok: true, ...(await documentPdfs()).renderPurchaseOrderPdf(doc, supRow?.purchaseOrgCode || "HOOKKA", registry) };
   }
+  const { SERVER_PDF_KINDS, renderServerPdf } = await documentPdfs();
   const spec = SERVER_PDF_KINDS[kind];
   const d = classifyPath(`${spec.api}/${docId}`);
   if (!d.ok || !(await canAny(c, d.resources))) return { ok: false, status: 403, message: "Not available to your role." };
@@ -2462,6 +2467,7 @@ async function stickerPdfTool(c: Context<Env>, token: string, args: Record<strin
     const plan = await planFgStickers(read, scope, await variantsRead());
     if (!plan.ok) return fail(plan.message, plan.status);
     const marks = await readOemMarks(read, plan.stickers);
+    const { buildFgStickerPdf, fgStickerPages } = await packingStickers();
     const pages = fgStickerPages(plan.stickers, (s) => packingStickerUrl(origin, s), (s) => oemMarkForSticker({ customerName: s.customerName, category: s.itemCategory }, marks));
     if (pages.length > STICKER_MAX) return fail(`${pages.length} stickers is more than ${STICKER_MAX}; ask for one production order at a time.`, 400);
     const bytes = await buildFgStickerPdf(pages, workerCjkFontLoader(c.env, c.req.url));
@@ -2473,7 +2479,7 @@ async function stickerPdfTool(c: Context<Env>, token: string, args: Record<strin
     if (!plan.ok) return fail(plan.message, plan.status);
     if (plan.stickers.length > STICKER_MAX) return fail(`${plan.stickers.length} stickers is more than ${STICKER_MAX}; ask for one production order at a time.`, 400);
     const pages = plan.stickers.map((s) => ({ header: s.header, qrPayload: s.qrPayload, componentLabel: componentBadgeLabel(s, variants?.wipTypes), setPosition: s.setPosition }));
-    const bytes = await buildFibreStickerPdf(pages, workerCjkFontLoader(c.env, c.req.url));
+    const bytes = await (await packingStickers()).buildFibreStickerPdf(pages, workerCjkFontLoader(c.env, c.req.url));
     return send(bytes, `${scope.label}-FIBRE-stickers.pdf`, pages.length, {
       kind: "Fibre stickers",
       note: plan.withoutPackingData.length ? `No FG units yet for ${plan.withoutPackingData.join(", ")}: those stickers carry the Fibre job card details, as the Production page does when it has no packing data.` : undefined,
@@ -2487,7 +2493,7 @@ async function stickerPdfTool(c: Context<Env>, token: string, args: Record<strin
   }
   if (plan.stickers.length > STICKER_MAX) return fail(`${plan.stickers.length} stickers is more than ${STICKER_MAX}; pass department to print one department at a time.`, 400);
   const marks = await readOemMarks(read, plan.stickers);
-  const bytes = await buildJobCardStickerPdf(plan.stickers, marks, (await variantsRead())?.wipTypes, oemMark, workerCjkFontLoader(c.env, c.req.url));
+  const bytes = await (await cardStickers()).buildJobCardStickerPdf(plan.stickers, marks, (await variantsRead())?.wipTypes, oemMark, workerCjkFontLoader(c.env, c.req.url));
   return send(bytes, `${plan.label}${want ? `-${want}` : ""}-stickers.pdf`, plan.stickers.length, {
     departments: [...new Set(plan.stickers.map((s) => s.deptCode))],
     notIncluded: plan.skipped.length ? `${plan.skipped.join(", ")}: FG / fibre stickers; ask again with department PACKING or FIBRE` : undefined,
@@ -2516,7 +2522,7 @@ async function getDocumentTool(c: Context<Env>, token: string, number: string, w
     if (plan.ok && plan.stickers.length > 0 && plan.stickers.length <= STICKER_MAX) {
       const wip = await readValue(c, token, "/api/kv-config/variants-config", undefined, { path: "/api/kv-config/variants-config", resources: ["production-orders"] });
       const wipValue = wip.ok ? (wip.value as { data?: { wipTypes?: unknown } | null }).data?.wipTypes : undefined;
-      const bytes = await buildJobCardStickerPdf(plan.stickers, await readOemMarks(reader, plan.stickers), wipValue, oemMark, workerCjkFontLoader(c.env, c.req.url));
+      const bytes = await (await cardStickers()).buildJobCardStickerPdf(plan.stickers, await readOemMarks(reader, plan.stickers), wipValue, oemMark, workerCjkFontLoader(c.env, c.req.url));
       pdf = { ok: true, bytes, filename: `${plan.order.poNo}-stickers.pdf` };
     } else {
       pdf = { ok: false, status: plan.ok ? 404 : plan.status, message: plan.ok ? "No job-card stickers to print for this order." : plan.message };

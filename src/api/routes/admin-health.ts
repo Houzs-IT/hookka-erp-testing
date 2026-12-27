@@ -46,8 +46,10 @@ import { keyProblems } from "../../lib/key-probe";
 import { runKeyProbes } from "../lib/key-probes";
 import { todayInMalaysia } from "../lib/customer-overdue-sets";
 import { readErrorPlaces } from "../lib/error-places";
-import type { HubProblem } from "../lib/health-hub";
+import { OVER_AFTER_HOURS, type HubProblem, type RecentFigures } from "../lib/health-hub";
 import { readSlowTimes } from "../lib/slow-times-read";
+import type { ScanTimes } from "../../lib/scan-times";
+import { readScanTimes } from "../lib/scan-times-read";
 import type { SlowTimes } from "../../lib/slow-times";
 
 const app = new Hono<Env>();
@@ -1883,6 +1885,17 @@ app.get("/slow-times", async (c) => {
   return c.json({ success: true, data });
 });
 
+// GET /scan-times?day=YYYY-MM-DD — how long each step of a scan took on the phones. No `day` = today in Malaysia.
+// `data: null` = the measurements could not be read.
+app.get("/scan-times", async (c) => {
+  const day = c.req.query("day") || todayInMalaysia();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(Date.parse(day))) {
+    return c.json({ success: false, error: "Choose a date." }, 400);
+  }
+  const data = await withAe(c, (accountId, token) => readScanTimes((sql) => runAeSql(accountId, token, sql), day));
+  return c.json({ success: true, data });
+});
+
 /** For the report to the IT Hub: where the errors of the last 24 hours were. */
 export async function measureErrorPlaces(env: unknown): Promise<HubProblem[] | null> {
   return withAe({ env }, (accountId, token) => readErrorPlaces((sql) => runAeSql(accountId, token, sql)));
@@ -1892,6 +1905,12 @@ export async function measureErrorPlaces(env: unknown): Promise<HubProblem[] | n
 export async function measureSlowTimes(env: unknown, db: D1Database, now = new Date()): Promise<SlowTimes | null> {
   const day = todayInMalaysia(new Date(now.getTime() - 8 * 3_600_000));
   return withAe({ env }, (accountId, token) => readSlowTimes((sql) => runAeSql(accountId, token, sql), db, day));
+}
+
+/** For the report to the IT Hub: the same day as measureSlowTimes. */
+export async function measureScanTimes(env: unknown, now = new Date()): Promise<ScanTimes | null> {
+  const day = todayInMalaysia(new Date(now.getTime() - 8 * 3_600_000));
+  return withAe({ env }, (accountId, token) => readScanTimes((sql) => runAeSql(accountId, token, sql), day));
 }
 
 export default app;
@@ -2440,8 +2459,28 @@ app.get("/key-probes", async (c) => {
 // reads this. `live: false` when Analytics Engine is not wired or a query
 // failed: the page shows MOCK numbers then, and nobody is emailed about them.
 // ---------------------------------------------------------------------------
+/** Is the trouble of the last day still going on? null when it could not be read. */
+async function recentFigures(accountId: string, token: string): Promise<RecentFigures | null> {
+  const [lately, errors] = await Promise.all([
+    runAeSql(accountId, token, `SELECT double1 AS ms FROM hookka_erp_metrics WHERE blob1 = 'req' AND timestamp > NOW() - INTERVAL '${OVER_AFTER_HOURS}' HOUR`),
+    runAeSql(accountId, token, `
+      SELECT toStartOfInterval(timestamp, INTERVAL '1' HOUR) AS hour, MAX(timestamp) AS last_at
+      FROM hookka_erp_metrics
+      WHERE blob1 = 'req' AND blob3 LIKE '5%' AND timestamp > NOW() - INTERVAL '1' DAY
+      GROUP BY hour`),
+  ]);
+  const ms = (lately.data ?? []).map((r) => Number((r as Record<string, unknown>).ms)).filter(Number.isFinite).sort((a, b) => a - b);
+  const last = (errors.data ?? []).map((r) => String((r as Record<string, unknown>).last_at ?? "")).sort().at(-1);
+  return {
+    requests: ms.length,
+    p95: Math.round(ms[Math.min(ms.length - 1, Math.floor(ms.length * 0.95))] ?? 0),
+    lastErrorAt: last ? `${last.replace(" ", "T")}.000Z` : null,
+    errorHours: (errors.data ?? []).length,
+  };
+}
+
 export async function measureHealthBanner(env: unknown): Promise<
-  | { live: true; inputs: HealthInputs; status: ReturnType<typeof computeHealthStatus> }
+  | { live: true; inputs: HealthInputs; status: ReturnType<typeof computeHealthStatus>; recent: RecentFigures | null }
   | { live: false; reason: string }
 > {
   const e = env as { ERP_METRICS?: unknown; CF_ACCOUNT_ID?: string; AE_QUERY_TOKEN?: string };
@@ -2450,13 +2489,14 @@ export async function measureHealthBanner(env: unknown): Promise<
   }
   try {
     const { WINDOW } = rangeWindow("24h");
-    const [kpis, statuses, feErrors, probes] = await Promise.all([
+    const [kpis, statuses, feErrors, probes, recent] = await Promise.all([
       liveKpis(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN, "24h"),
       statusBreakdownRows(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN, WINDOW),
       feErrorRows(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN, WINDOW),
       // C2-11: each outside key checked with a harmless read (cached 10 min).
       // A probe failure must never stop the banner, so it degrades to "none".
       runKeyProbes(env).catch(() => []),
+      recentFigures(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN).catch(() => null),
     ]);
     if (kpis._mock) return { live: false, reason: "metrics are mock" };
     const keys = keyProblems(probes);
@@ -2470,7 +2510,7 @@ export async function measureHealthBanner(env: unknown): Promise<
       keysRefused: keys.refused,
       keysNoAnswer: keys.noAnswer,
     };
-    return { live: true, inputs, status: computeHealthStatus(inputs) };
+    return { live: true, inputs, status: computeHealthStatus(inputs), recent };
   } catch (err) {
     return { live: false, reason: err instanceof Error ? err.message : String(err) };
   }

@@ -44,7 +44,7 @@ import {
   readMailboxes,
   markAwaitingApproval,
   approvalRefusal,
-  claimApproval,
+  claimApproval, releaseApproval,
   approvalsFor,
   isWaitingApproval,
   rejectApproval,
@@ -343,7 +343,8 @@ export type ActionDeps = {
   now?: () => number;
 };
 /** more: a bulk change ran one part and has rows left (continueBulk runs the next). */
-export type Outcome = { ok: boolean; text: string; status: number; target: string; more?: boolean };
+/** waits: an earlier production step is still open; nothing was saved and the change still waits for Approve. */
+export type Outcome = { ok: boolean; text: string; status: number; target: string; more?: boolean; waits?: true };
 
 const myToday = (now: number) => new Date(now + 8 * 3600_000).toISOString().slice(0, 10);
 const rand6 = () => Math.random().toString(36).slice(2, 8).padEnd(6, "0");
@@ -602,6 +603,9 @@ export async function approveInApp(deps: Omit<ActionDeps, "tokenId">, id: string
     return runBulkPart(deps, id, cp, target);
   }
   const o = await runChange(cdeps, id, cp);
+  if (o.waits && (await releaseApproval(deps.db, id, deps.userId).catch(() => false))) {
+    return { ok: false, text: `${o.text} Approve that step first. This one still waits here.`, status: o.status, target: `${target} ${s(cp.name)}`, waits: true };
+  }
   await finishPendingAction(deps.db, id, o.status, o.text);
   if (o.ok) await recordAiChange(deps, id, cp);
   return { ok: o.ok, text: o.text, status: o.status, target: `${target} ${s(cp.name)}` };
@@ -642,7 +646,7 @@ export async function continueBulk(deps: Omit<ActionDeps, "tokenId">, id: string
   return runBulkPart(deps, id, cp, target);
 }
 
-export type BulkRowResult = { id: string; ok: boolean; status: number; message: string; more?: boolean };
+export type BulkRowResult = { id: string; ok: boolean; status: number; message: string; more?: boolean; waits?: true };
 
 /**
  * "Approve all" / "Reject all" (owner 2026-12-16): only the caller's own rows
@@ -671,7 +675,7 @@ export async function bulkDecide(
       continue;
     }
     const o = await approve(id);
-    out.push({ id, ok: o.ok, status: o.status, message: o.text.split("\n")[0].slice(0, 300), ...(o.more ? { more: true } : {}) });
+    out.push({ id, ok: o.ok, status: o.status, message: o.text.split("\n")[0].slice(0, 300), ...(o.more ? { more: true } : {}), ...(o.waits ? { waits: true as const } : {}) });
   }
   return out;
 }

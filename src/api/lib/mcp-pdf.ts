@@ -82,5 +82,3 @@ export function renderPurchaseOrderPdf(
   if (!doc) throw new Error("The purchase order PDF could not be made.");
   return { bytes: new Uint8Array(doc.output("arraybuffer")), filename: pdfFileName(po.poNo as string, po.supplierName as string, "PO") };
 }
-
-export const XLSX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";

@@ -85,10 +85,11 @@ export function formatMoneyText(rm: number): string {
 // most expensive formatting primitive (~tens of µs); the data grid calls
 // formatNumber for every visible numeric cell on every render, so a fresh
 // construct per call was a measurable chunk of the front-end jank
-// (longTaskCount). Output is byte-identical. (2026-06-04 perf pass.)
-const NUM_FMT = new Intl.NumberFormat("en-MY");
+// (longTaskCount). Output is byte-identical. (2026-06-04 perf pass.) On first use: the
+// server pays some 50 ms for the first formatter, at every start.
+let numFmt: Intl.NumberFormat | undefined;
 export function formatNumber(n: number): string {
-  return NUM_FMT.format(n);
+  return (numFmt ??= new Intl.NumberFormat("en-MY")).format(n);
 }
 
 export function formatDate(date: Date | string): string {
@@ -293,13 +294,10 @@ export function formatDateDMY(dateStr: string | Date): string {
  */
 // Cached formatter (was `amount.toLocaleString(...)` per call, which builds an
 // internal Intl object each time). Output byte-identical. (2026-06-04 perf.)
-const RM_FMT = new Intl.NumberFormat("en-MY", {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
+let rmFmt: Intl.NumberFormat | undefined;
 export function formatRM(sen: number): string {
   const amount = sen / 100;
-  return `RM ${RM_FMT.format(amount)}`;
+  return `RM ${(rmFmt ??= new Intl.NumberFormat("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 })).format(amount)}`;
 }
 
 /**

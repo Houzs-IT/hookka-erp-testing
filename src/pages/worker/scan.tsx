@@ -41,10 +41,11 @@ import { findCards } from "./scan-lookup";
 import { WorkerScanOverlay } from "./scan-overlay";
 import { RackPicker, StockInPanel } from "./scan-racks";
 import { TodayFigures } from "./scan-today";
-import { rackSaid, useStockIn } from "./use-stock-in";
+import { fill, rackSaid } from "@/lib/scan/rack-said";
+import { useStockIn } from "./use-stock-in";
 import { useToday } from "./use-today";
 import {
-  cameraNotice, doneNotice, fill, fromStockNotice, looseItemNotice, lostNotice, noCodeNotice, notFoundNotice,
+  cameraNotice, doneNotice, fromStockNotice, looseItemNotice, lostNotice, noCodeNotice, notFoundNotice,
   notSentNotice, nothingLeft, refusalNotice, savedNotice, stoppedNotice, wrongDept, type Notice,
 } from "./scan-notices";
 import { LostAnswer, whyLost } from "./lost";

@@ -499,6 +499,15 @@ export async function rejectApproval(db: Db, id: string, userId: string, now = D
   return !!r;
 }
 
+/** Back to waiting: the change ran into an open earlier step and saved nothing. Its time to expire does not move. */
+export async function releaseApproval(db: Db, id: string, userId: string): Promise<boolean> {
+  const r = await db
+    .prepare("UPDATE mcp_pending_actions SET used_at = NULL WHERE id = ? AND user_id = ? AND used_at IS NOT NULL AND result_status IS NULL AND cancelled_at IS NULL RETURNING id")
+    .bind(id, userId)
+    .first();
+  return !!r;
+}
+
 /** How long the body of an expired or failed approval is kept for Retry (the list shows 7 days too). */
 export const RETRY_KEEP_MS = 7 * 86_400_000;
 

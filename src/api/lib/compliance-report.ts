@@ -1424,14 +1424,14 @@ async function runCheck<T>(
   key: ComplianceCheckKey,
   fn: () => Promise<T[]>,
 ): Promise<CheckOutcome<T>> {
-  try {
-    return { ok: true, rows: await fn() };
-  } catch (err) {
-    console.error(`[compliance] check '${key}' unavailable:`, err);
-    return {
-      ok: false,
-      message: err instanceof Error ? err.message : String(err),
-    };
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return { ok: true, rows: await fn() };
+    } catch (err) {
+      console.error(`[compliance] check '${key}' unavailable (try ${attempt}):`, err);
+      // A dropped connection is over a moment later: one more try.
+      if (attempt === 2) return { ok: false, message: "The system gave no answer. Open the report again in a few minutes." };
+    }
   }
 }
 
