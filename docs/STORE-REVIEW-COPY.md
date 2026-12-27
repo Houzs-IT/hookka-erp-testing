@@ -1,6 +1,6 @@
 # Store-review copy
 
-> **Last verified: 2026-12-27** against `src/api/lib/review-route.ts`, `review-app.ts`, `review-db.ts`, `review-worker/`, `scripts/setup-review-copy.mjs`, on a local Postgres 16; the Cloudflare commands of `--prompt` with wrangler 4.172.1 against a stand-in API, not against Cloudflare. Not yet switched on anywhere.
+> **Last verified: 2026-12-28** against `src/api/lib/review-route.ts`, `review-app.ts`, `review-db.ts`, `review-worker/`, `scripts/setup-review-copy.mjs`, `.github/workflows/review-copy.yml`, on a local Postgres 16 with a stand-in wrangler and Cloudflare API. **Never run against the live database or Cloudflare; not switched on anywhere.** Unmeasured until the first plan run: that the certificate check passes on the stored connection, and which rights the stored Cloudflare token has.
 
 Apple and Google reviewers sign in on the live address. They get the same app over invented data, and nothing they do touches the business's records.
 
@@ -40,41 +40,40 @@ A review credential exists only in `review` and a real one only in `public`, so 
 
 ## Switching it on
 
-Each step says who does it. **Owner** steps need a person with the database, Cloudflare and GitHub accounts; **Claude** does the rest when the owner says so.
+The normal way is the GitHub workflow **Store review copy** (`.github/workflows/review-copy.yml`). It uses the database connection and Cloudflare token already stored as repository secrets, so nobody pastes a connection string.
 
-1. **Claude**, on the owner's word. Merge the pull request. Nothing changes: nothing is bound or deployed.
-2. **Claude.** On the Mac the owner will use, make a clean copy of `main` and run `npm ci` in it (Node 22.12 or newer).
-3. **Owner.** In that folder, once: `npx wrangler login`, and sign in with the Cloudflare account that runs erp.hookka.com. Then in Supabase, **Database Settings**, **SSL Configuration**, click to download the certificate, and tell Claude. Nothing else to do with the file.
-   **Claude** moves it from Downloads to `~/.hookka-review/database-ca.crt` (the folder is hidden from Finder; make it with mode 700). The certificate is public, not a secret. Without it step 4 is likely to stop at its first question (not run against the live database).
-4. **Owner.** In that folder:
+1. **Claude**, on the owner's word. Merge the pull request. Nothing changes: nothing runs on its own.
+2. **Claude**, on the owner's word, once, from the Mac: `node --import tsx/esm scripts/review-signin-secrets.mjs --apply`. It chooses the reviewer's office password and worker PIN, stores them as the secrets `REVIEW_OFFICE_PASSWORD` and `REVIEW_WORKER_PIN`, and writes them to `~/.hookka-review/store-sign-in.txt`, readable only by that user. Nothing is printed. (Or the owner types the two secrets on GitHub, **Settings**, **Secrets and variables**, **Actions**: the password needs 12+ characters with a capital, a small letter, a number and a symbol and not the word "reviewer"; the PIN is 6 digits.)
+3. **Claude.** Run the workflow in **plan** mode: `gh workflow run review-copy.yml`. It changes nothing. It checks the database certificate, says what it would build, and says what the Cloudflare token may do (Hyperdrive, KV, R2), found out without creating anything (an empty create request that Cloudflare must refuse either way).
+4. **If the token lacks a right** the plan says which and the run stops before writing anything.
+   - **KV or R2:** **Claude** makes them from the Mac, where wrangler is signed in (`npx wrangler kv namespace create hookka-review-sessions`; `npx wrangler r2 bucket create hookka-review-files` and `npx wrangler r2 bucket lifecycle add hookka-review-files expire-14-days --expire-days 14`), then passes `-f kv_id=<id>` and `-f bucket_made=true` on the run.
+   - **Hyperdrive:** it holds the login's password, so only the run can make it. The **owner** adds **Hyperdrive: Edit** to the token in the Cloudflare dashboard (**My Profile**, **API Tokens**, edit the token; the stored secret stays the same).
+5. **Claude**, on the owner's word: `gh workflow run review-copy.yml -f mode=apply -f confirm=BUILD-REVIEW-COPY`. In one transaction it builds the schema and the login and sets the two reviewer sign-ins; then it makes the Hyperdrive config `hookka-erp-review` (logging in as `hookka_review`, **caching off**, connection limit 5), the KV namespace `hookka-review-sessions` and the R2 bucket `hookka-review-files` with a 14-day expiry, and reads everything back on a new connection. The log prints the two ids.
+6. **Claude.** Put the two printed ids (not secrets) in `review-worker/wrangler.toml` (pull request, merge on the owner's word).
+7. **Claude**, checking with the owner. The review Worker is about 3.8 MB compressed, over the 3 MB limit of the Workers Free plan, so the account must be on a paid plan. The `CLOUDFLARE_API_TOKEN` secret must also be allowed to edit Workers scripts and to bind KV, R2 and Hyperdrive, not only to deploy Pages. A right it lacks only the **owner** can add.
+8. **Claude**, on the owner's word. Set the GitHub repository variable `REVIEW_WORKER_DEPLOY` to `true` and re-run the deploy of `main`. Check the Worker `hookka-erp-review` exists and has no route and no `workers.dev` address.
+9. **Claude**, on the owner's word. Uncomment `[[services]]` (`REVIEW_APP`) in the root `wrangler.toml` (pull request, merge). This is the switch. It must come after step 8: binding a Worker that does not exist fails the deploy.
+10. **Owner.** Open `~/.hookka-review/store-sign-in.txt`. In a private window sign in at erp.hookka.com with the office sign-in, then on `/worker` with `REVIEW01` and the PIN. Check the office account lists only invented records and a real account still works; sign out of both.
+11. **Owner.** Give the store review forms the two sign-ins from that file. Keep it for the next submission.
 
-       node --import tsx/esm scripts/setup-review-copy.mjs --prompt
+**What the log shows.** The repository is public. The script prints no address, host, project reference, password, PIN or link, masks them for GitHub, and keeps no artifact. The record of the Cloudflare pieces it made (ids only) is the comment on the login `hookka_review`, since a runner keeps no files.
 
-   - Paste the database's admin connection string when asked (Supabase, **Connect**, **Session pooler**, with the database password filled in; write `@ # / ?` in it as `%40 %23 %2F %3F`). Nothing shows as you paste. Do not paste it anywhere else.
-   - Read the plan, then type `BUILD-REVIEW-COPY`.
-   - Type `yes` to make the Cloudflare pieces.
+**The certificate.** The workflow fetches Supabase's public root certificate over HTTPS and the connection is checked against it, including the host name. If the stored connection string is the transaction pooler (port 6543) the run uses the same pooler's session port 5432.
 
-   The script builds the copy (role and schema only, in one transaction), makes the login's password itself without showing it, and through wrangler makes the Hyperdrive config `hookka-erp-review` (logging in as `hookka_review`, **caching off**, connection limit 5), the KV namespace `hookka-review-sessions` and the R2 bucket `hookka-review-files` with a 14-day expiry. It prints two ids. It writes the reviewer's one-time invite link and phone digits to `~/.hookka-review/sign-in.txt`, readable only by your user.
+### Without GitHub: from one computer
 
-   **If it stops half way**, run the same command again: it keeps what it made. It never reuses or changes a Cloudflare piece it has no record of making; if it names one and this is the first setup, delete that piece in the Cloudflare dashboard and run again. If it says the database's certificate could not be checked, the file of step 3 is missing or wrong: download it again, have **Claude** put it in place, and run again.
-5. **Claude.** Put the two printed ids (not secrets) in `review-worker/wrangler.toml` (pull request, merge on the owner's word).
-6. **Owner.** Check two things. The review Worker is about 3.8 MB compressed, over the 3 MB limit of the Workers Free plan, so the account must be on a paid plan. The token in the `CLOUDFLARE_API_TOKEN` GitHub secret must be allowed to edit Workers scripts and to bind KV, R2 and Hyperdrive, not only to deploy Pages.
-7. **Claude**, on the owner's word. Set the GitHub repository variable `REVIEW_WORKER_DEPLOY` to `true` and re-run the deploy of `main`. Check the Worker `hookka-erp-review` exists and has no route and no `workers.dev` address.
-8. **Claude**, on the owner's word. Uncomment `[[services]]` (`REVIEW_APP`) in the root `wrangler.toml` (pull request, merge). This is the switch. It must come after step 7: binding a Worker that does not exist fails the deploy.
-9. **Owner.** Open `~/.hookka-review/sign-in.txt`. In a private window open the invite link and choose the password. Then `/worker`, `REVIEW01`, the four digits, choose a PIN. The link lasts 3 days; if it has expired, run step 4 again.
-10. **Owner.** Check: the office account lists only invented records; a real account still works; signing out and in as yourself shows real data. Then sign out of the worker app as well, so your browser and phone are not left in the copy.
-11. **Owner.** Give the store review forms the two sign-ins, then delete `sign-in.txt`.
+`node --import tsx/esm scripts/setup-review-copy.mjs --prompt` still works: it asks for the database's admin connection string (Supabase, **Connect**, **Session pooler**; write `@ # / ?` in the password as `%40 %23 %2F %3F`), needs `npx wrangler login` with the account that runs erp.hookka.com and the certificate from Supabase's **SSL Configuration** saved as `~/.hookka-review/database-ca.crt`, keeps its record in `~/.hookka-review`, and writes an invite link and phone digits to `sign-in.txt` there instead of using the two secrets.
 
-**Switching off:** **Claude** removes the `[[services]]` block and deploys. Reviewer sign-ins then fail as unknown accounts; nothing else changes. To remove the data the **owner** runs `DROP SCHEMA review CASCADE; DROP ROLE hookka_review;` and deletes the Hyperdrive config (it holds that login's password; setting up again needs it gone).
+**Switching off:** **Claude** removes the `[[services]]` block and deploys. Reviewer sign-ins then fail as unknown accounts; nothing else changes. To remove the data someone with database access runs `DROP SCHEMA review CASCADE; DROP ROLE hookka_review;` and deletes the Hyperdrive config (it holds that login's password; setting up again needs it gone).
 
 ## Keeping it in step
 
 - **Code:** the deploy of `main` publishes the review Worker too (step 7).
-- **Tables:** after a migration the **owner** runs the command of step 4 again, on the same Mac, from an up-to-date `main`. It drops the schema, rebuilds it from the live structure and reseeds; the login's password, the Cloudflare pieces, the reviewer's password and PIN are kept, and whatever the reviewer had entered is gone. `--reset-reviewer` also drops the reviewer's password and PIN and writes a new sign-in file. Do it before each store submission. The reviewer's payslip is dated the month of the build, and My Pay offers Print for the current month only, so rebuild again if a review runs into a new month.
+- **Tables:** after a migration, and before each store submission, **Claude** runs step 5 again (`main`, nothing needed from the owner). It drops the schema, rebuilds it from the live structure and reseeds; the login's password, the Cloudflare pieces and the two sign-ins are kept, and whatever the reviewer had entered is gone. To change the sign-ins run step 2 with `--new`, then step 5. The reviewer's payslip is dated the month of the build, and My Pay offers Print for the current month only, so rebuild again if a review runs into a new month.
 - **Backups:** the nightly dump now includes `review`. Restoring it elsewhere needs the `hookka_review` role to exist first, or `pg_restore --no-owner`.
 
-Without `--prompt` the script reads `REVIEW_ADMIN_DATABASE_URL` and `REVIEW_DB_PASSWORD` from the environment and only plans unless given `--apply --confirm BUILD-REVIEW-COPY`; it prints the invite link and makes nothing in Cloudflare. Setting `REVIEW_DB_PASSWORD` there, once the Hyperdrive config exists, cuts the copy off until the config is given the same password.
+Without `--prompt` or `--ci` the script reads `REVIEW_ADMIN_DATABASE_URL` and `REVIEW_DB_PASSWORD` from the environment and only plans unless given `--apply --confirm BUILD-REVIEW-COPY`; it prints the invite link and makes nothing in Cloudflare. Setting `REVIEW_DB_PASSWORD` there, once the Hyperdrive config exists, cuts the copy off until the config is given the same password.
 
 ## Tests
 
-`tests/review-route.test.mjs` (routing, marks, settings, refusals) and `tests/pg/store-review.test.mjs` (the copy built by the setup code, the whole app on it, real grants, and `--prompt` run as a process with a stand-in wrangler, `tests/pg/_fake-wrangler.cjs`).
+`tests/review-route.test.mjs` (routing, marks, settings, refusals) and `tests/pg/store-review.test.mjs` (the copy built by the setup code, the whole app on it, real grants, and `--prompt` and `--ci` run as processes with a stand-in wrangler, `tests/pg/_fake-wrangler.cjs`); `tests/review-copy-workflow.test.mjs` (the workflow's shape).

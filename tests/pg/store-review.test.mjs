@@ -7,8 +7,9 @@
 // which they are not when deployed. Nothing below relies on that.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { register } from "node:module";
@@ -576,4 +577,199 @@ test("--prompt never reuses or changes a Cloudflare piece it did not make", asyn
   assert.equal(refused.status, 1, refused.said);
   assert.match(refused.said, /cannot be its own\. Nothing was changed/);
   assert.equal(await verifier(), undefined);
+});
+
+// ---------------------------------------------------------------------------
+// The normal way, `--ci`, as .github/workflows/review-copy.yml runs it: its
+// inputs from the environment, the stand-in wrangler, a stand-in for the two
+// Cloudflare API calls, and a log that must give nothing away.
+// ---------------------------------------------------------------------------
+const CI_PASSWORD = "Sample-Appraiser-Phrase-5521";
+const CI_PIN = "913572";
+const tokenMay = { hyperdrive: "write", kv: "write", r2: "write" };
+let api, apiUrl;
+const posted = [];
+
+before(async () => {
+  api = createServer((req, res) => {
+    const kind = req.url.includes("/hyperdrive/") ? "hyperdrive" : req.url.includes("/kv/") ? "kv" : "r2";
+    const send = (status, body = {}) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
+    const may = tokenMay[kind];
+    if (may === "none") return send(403);
+    if (req.method === "POST") {
+      let text = "";
+      req.on("data", (d) => (text += d));
+      req.on("end", () => { posted.push(text); send(may === "write" ? 400 : 403); });
+      return;
+    }
+    const id = /hyperdrive\/configs\/([0-9a-f]{32})$/.exec(req.url)?.[1];
+    if (!id) return send(200, { result: [] });
+    const config = cloudflare().hyperdrives.find((h) => h.id === id);
+    send(config ? 200 : 404, { result: config && { origin: { user: new URL(config.url).username, host: "db.invalid" }, caching: { disabled: true } } });
+  });
+  await new Promise((done) => api.listen(0, "127.0.0.1", done));
+  apiUrl = `http://127.0.0.1:${api.address().port}`;
+});
+after(() => api?.close());
+
+async function runCi(args = [], env = {}) {
+  setCloudflare({ calls: [] });
+  const child = spawn(process.execPath, ["--import", "tsx/esm", "scripts/setup-review-copy.mjs", "--ci", ...args], {
+    env: {
+      ...process.env, GITHUB_ACTIONS: "true", REVIEW_WRANGLER_CLI: join(process.cwd(), "tests/pg/_fake-wrangler.cjs"), FAKE_CF_DIR: cfDir, REVIEW_CF_API: apiUrl,
+      CLOUDFLARE_API_TOKEN: "invented-token-value", CLOUDFLARE_ACCOUNT_ID: "b".repeat(32), REVIEW_ADMIN_DATABASE_URL: asAdminRole(),
+      REVIEW_OFFICE_PASSWORD: CI_PASSWORD, REVIEW_WORKER_PIN: CI_PIN, REVIEW_KV_ID: "", REVIEW_BUCKET_MADE: "false", REVIEW_SETUP_DIR: "", ...env,
+    },
+  });
+  let said = "";
+  child.stdout.on("data", (d) => (said += d));
+  child.stderr.on("data", (d) => (said += d));
+  const status = await new Promise((done) => child.on("close", done));
+  // What the runner shows: a mask command is taken out of the log.
+  const shown = said.split("\n").filter((l) => !l.startsWith("::add-mask::")).join("\n");
+  const masked = said.split("\n").filter((l) => l.startsWith("::add-mask::")).map((l) => l.slice(12));
+  const passwords = cloudflare().calls.flatMap((c) => (c.args.includes("--connection-string") ? [new URL(c.args[c.args.indexOf("--connection-string") + 1]).password] : []));
+  for (const secret of [CI_PASSWORD, CI_PIN, DB_PASSWORD, "localhost", "127.0.0.1", ADMIN_ROLE, "reviewer@store-review.invalid", "invented-token-value", "b".repeat(32), ...passwords]) {
+    assert.ok(!shown.includes(secret), `printed: ${secret.slice(0, 4)}...\n${shown}`);
+  }
+  assert.doesNotMatch(shown, /\/invite\/|postgres(ql)?:\/\//);
+  for (const password of passwords) {
+    assert.ok(masked.includes(password), "the new password was not masked");
+    for (const call of cloudflare().calls) assert.ok(!call.visible.includes(password), "the password was on the command line");
+  }
+  return { status, shown };
+}
+const APPLY = ["--apply", "--confirm", "BUILD-REVIEW-COPY"];
+const fresh = async () => {
+  await rows("DROP SCHEMA IF EXISTS review CASCADE");
+  if (await verifier()) await rows("DROP OWNED BY hookka_review; DROP ROLE hookka_review");
+  setCloudflare({ hyperdrives: [{ id: "b0fc9d10217c42bfa793b050d1abed65", name: "live" }], kv: [], buckets: [], fail: null });
+};
+
+// Through the login and password the Hyperdrive config was given, as the deployed Worker would.
+async function signsIn() {
+  const given = new URL(cloudflare().hyperdrives.at(-1).url);
+  const url = new URL(asReviewRole());
+  url.password = given.password;
+  const before = reviewEnvVars.HYPERDRIVE;
+  reviewEnvVars.HYPERDRIVE = { connectionString: url.href };
+  try {
+    const jar = new Map();
+    const office = await call("POST", "/api/auth/login", { jar, body: { email: "reviewer@store-review.invalid", password: CI_PASSWORD } });
+    assert.equal(office.status, 200, office.text);
+    const worker = await call("POST", "/api/worker-auth/login", { body: { empNo: "REVIEW01", pin: CI_PIN } });
+    assert.equal(worker.status, 200, worker.text);
+  } finally {
+    reviewEnvVars.HYPERDRIVE = before;
+  }
+}
+
+test("--ci plans by default, and changes nothing without the words, the secrets or the token's rights", async () => {
+  await fresh();
+  const plan = await runCi();
+  assert.equal(plan.status, 0, plan.shown);
+  assert.match(plan.shown, /to make[\s\S]*PLAN ONLY, nothing was changed/);
+  assert.match(plan.shown, /Hyperdrive write, KV write, R2 write/);
+
+  for (const [args, env, why] of [
+    [["--apply"], {}, /confirm words/],
+    [APPLY, { REVIEW_WORKER_PIN: "" }, /not set: REVIEW_WORKER_PIN/],
+    [APPLY, { REVIEW_OFFICE_PASSWORD: "short" }, /at least 12 characters/],
+    [APPLY, { REVIEW_WORKER_PIN: "1234567" }, /exactly 6 digits/],
+    [APPLY, { GITHUB_ACTIONS: "" }, /GitHub workflow/],
+    [APPLY, { CLOUDFLARE_ACCOUNT_ID: "a".repeat(32) }, /not the one that runs/],
+  ]) {
+    const r = await runCi(args, env);
+    assert.equal(r.status, 1, r.shown);
+    assert.match(r.shown, why);
+  }
+  for (const [kind, may, why] of [["hyperdrive", "read", /needs "Hyperdrive: Edit"/], ["kv", "none", /needs "Workers KV Storage: Edit"[\s\S]*kv_id/], ["r2", "read", /needs "Workers R2 Storage: Edit"[\s\S]*bucket_made/]]) {
+    tokenMay[kind] = may;
+    const r = await runCi(APPLY);
+    tokenMay[kind] = "write";
+    assert.equal(r.status, 1, r.shown);
+    assert.match(r.shown, why);
+    assert.match(r.shown, /Nothing was changed/);
+  }
+  assert.equal(await verifier(), undefined);
+  assert.deepEqual(creates(), []);
+  assert.deepEqual([...new Set(posted)], ["{}"], "the probe asks for nothing to be made");
+});
+
+test("--ci builds, sets both sign-ins, reads back, and a second and third run change nothing else", async () => {
+  await fresh();
+  setCloudflare({ fail: "hyperdrive create" });
+  const half = await runCi(APPLY);
+  assert.equal(half.status, 1, half.shown);
+  assert.match(half.shown, /database copy is built[\s\S]*safe/);
+  setCloudflare({ fail: null });
+
+  const first = await runCi(APPLY);
+  assert.equal(first.status, 0, first.shown);
+  assert.deepEqual(creates(), ["hyperdrive create"]);
+  assert.match(first.shown, /Read back on a new connection/);
+  assert.match(first.shown, new RegExp(`HYPERDRIVE id:\\s+${"c".repeat(32)}`));
+  assert.equal(cloudflare().hyperdrives.at(-1).login, "hookka_review");
+  assert.equal(await count("review.user_invites"), 0);
+  await signsIn();
+
+  const before = await verifier();
+  const again = await runCi(APPLY);
+  assert.equal(again.status, 0, again.shown);
+  assert.match(again.shown, /Rebuilt/);
+  assert.deepEqual(creates(), []);
+  assert.equal(await verifier(), before);
+  await signsIn();
+
+  // A rebuild needs no Cloudflare right at all once everything is recorded.
+  Object.assign(tokenMay, { hyperdrive: "none", kv: "none", r2: "none" });
+  const bare = await runCi(APPLY);
+  Object.assign(tokenMay, { hyperdrive: "write", kv: "write", r2: "write" });
+  assert.equal(bare.status, 0, bare.shown);
+  assert.equal(await verifier(), before);
+});
+
+test("--ci takes a KV namespace and a bucket made from the Mac, and only on the dispatcher's word", async () => {
+  await fresh();
+  const kv = "e".repeat(32);
+  setCloudflare({ kv: [{ id: kv, title: "hookka-review-sessions" }], buckets: [{ name: "hookka-review-files", rules: ["expire-14-days"] }] });
+  const unsaid = await runCi(APPLY);
+  assert.equal(unsaid.status, 1, unsaid.shown);
+  assert.match(unsaid.shown, /no record that this setup made them[\s\S]*Nothing was changed/);
+  const wrong = await runCi(APPLY, { REVIEW_KV_ID: "f".repeat(32), REVIEW_BUCKET_MADE: "true" });
+  assert.match(wrong.shown, /kv_id is not the id/);
+  assert.equal(await verifier(), undefined);
+
+  Object.assign(tokenMay, { kv: "read", r2: "none" });
+  const taken = await runCi(APPLY, { REVIEW_KV_ID: kv, REVIEW_BUCKET_MADE: "true" });
+  Object.assign(tokenMay, { kv: "write", r2: "write" });
+  assert.equal(taken.status, 0, taken.shown);
+  assert.deepEqual(creates(), ["hyperdrive create"]);
+  assert.match(taken.shown, new RegExp(`SESSION_CACHE id:\\s+${kv}`));
+
+  // The record is kept: the next run needs no inputs.
+  const next = await runCi(APPLY);
+  assert.equal(next.status, 0, next.shown);
+  assert.deepEqual(creates(), []);
+});
+
+test("the sign-in secrets reach gh on standard input and a private file, never the screen", () => {
+  const dir = join(cfDir, "signin");
+  const gh = join(cfDir, "gh.cjs");
+  writeFileSync(gh, `const fs=require("node:fs");fs.appendFileSync(${JSON.stringify(join(cfDir, "gh.log"))},JSON.stringify({args:process.argv.slice(2),value:fs.readFileSync(0,"utf8")})+"\\n")`);
+  const run = (...args) => spawnSync(process.execPath, ["--import", "tsx/esm", "scripts/review-signin-secrets.mjs", ...args], { env: { ...process.env, REVIEW_SETUP_DIR: dir, REVIEW_GH: gh }, encoding: "utf8" });
+  const plan = run();
+  assert.match(plan.stdout, /PLAN ONLY/);
+  const first = run("--apply");
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(run("--apply").status, 0);
+  const calls = readFileSync(join(cfDir, "gh.log"), "utf8").trim().split("\n").map(JSON.parse);
+  assert.deepEqual(calls.map((c) => c.args[2]), ["REVIEW_OFFICE_PASSWORD", "REVIEW_WORKER_PIN", "REVIEW_OFFICE_PASSWORD", "REVIEW_WORKER_PIN"]);
+  assert.equal(calls[0].value, calls[2].value, "a second run stores the same sign-in");
+  assert.match(calls[1].value, /^\d{6}$/);
+  for (const c of calls) {
+    assert.ok(!first.stdout.includes(c.value) && !c.args.includes(c.value));
+    assert.ok(readFileSync(join(dir, "store-sign-in.txt"), "utf8").includes(c.value));
+  }
+  assert.equal(statSync(join(dir, "store-sign-in.txt")).mode & 0o777, 0o600);
 });

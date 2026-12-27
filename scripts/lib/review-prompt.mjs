@@ -66,7 +66,7 @@ export function privateDir() {
   return dir;
 }
 
-function writePrivate(path, text) {
+export function writePrivate(path, text) {
   const part = `${path}.part`;
   rmSync(part, { force: true });
   writeFileSync(part, text, { mode: 0o600, flag: "wx" });
