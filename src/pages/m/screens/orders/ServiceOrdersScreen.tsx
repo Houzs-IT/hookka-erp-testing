@@ -13,7 +13,8 @@ import { prettyDept } from "@/lib/job-card-stations";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowDownUp, Archive, ChevronRight, CloudOff, Copy, Ellipsis, EllipsisVertical, Factory, Download, FileCheck, ListChecks, RefreshCw, FilePlus2, Info, LifeBuoy, Lock, Package, Plus, SearchX, Inbox, Wrench, X, Check } from "lucide-react";
-import { cachedFetchJson, useCachedJson } from "@/lib/cached-fetch";
+import { useCachedJson } from "@/lib/cached-fetch";
+import { useKeptMany } from "@/lib/use-kept-many";
 import { exportToCsv } from "@/lib/export-csv";
 import { getCurrentUser } from "@/lib/auth";
 import { usePermissions } from "@/lib/use-permission";
@@ -186,16 +187,13 @@ function SvList({ sp, setSp, family, setFamily }: { sp: URLSearchParams; setSp: 
 
   // Production progress: scoped reads, chunked at 100 (same fetch the Service Cases list makes).
   const prodIds = useMemo(() => rows.filter((r) => !["DRAFT", "CANCELLED"].includes(r.status)).map((r) => r.id).sort(), [rows]);
-  const [posBySo, setPosBySo] = useState<Map<string, PoLite[]>>(new Map());
-  useEffect(() => {
-    let off = false;
+  const progressUrls = useMemo(() => {
     const urls: string[] = [];
     for (let i = 0; i < prodIds.length; i += 100) urls.push("/api/production-orders?fields=minimal&include=jobCards&scope=" + prodIds.slice(i, i + 100).map(encodeURIComponent).join(","));
-    void Promise.all(urls.map((u) => cachedFetchJson<{ data?: PoLite[] }>(u))).then((rs) => {
-      if (!off) setPosBySo(groupPosBySo(rs.flatMap((r) => r?.data ?? [])));
-    });
-    return () => { off = true; };
+    return urls;
   }, [prodIds]);
+  const { answers: progress } = useKeptMany<{ data?: PoLite[] }>(progressUrls);
+  const posBySo = useMemo(() => groupPosBySo((progress ?? []).flatMap((r) => r.data?.data ?? [])), [progress]);
 
   const tabRows = useMemo(() => rows.filter((r) => inTab(r.status, tab)), [rows, tab]);
   const counts = useMemo(() => {
