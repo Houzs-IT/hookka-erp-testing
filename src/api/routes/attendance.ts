@@ -45,6 +45,8 @@ import { isPayrollLocked, PAYROLL_LOCKED_ERROR } from "../lib/remove-worker-day"
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
 import { bumpWorkers } from "../lib/worker-pack-version";
 import { attendanceRow, attendanceRows } from "../lib/attendance-read";
+import { loadScannedWithoutPunch } from "../lib/scanned-without-punch";
+import { todayYmdMY } from "../../lib/utils";
 
 const app = new Hono<Env>();
 
@@ -252,6 +254,21 @@ app.get("/", async (c) => {
   const results = await attendanceRows<AttendanceRow>(c.var.DB, where, ...binds);
   const data = results.map(rowToAttendance);
   return c.json({ success: true, data, total: data.length });
+});
+
+// ---------------------------------------------------------------------------
+// GET /api/attendance/scanned-without-punch?date=YYYY-MM-DD (default today in
+// Malaysia) → who scanned job cards that day but did not clock in.
+// ---------------------------------------------------------------------------
+app.get("/scanned-without-punch", async (c) => {
+  const denied = await requirePermission(c, "attendance", "read");
+  if (denied) return denied;
+  const date = c.req.query("date") || todayYmdMY();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(`${date}T00:00:00Z`))) {
+    return c.json({ success: false, error: "date must be YYYY-MM-DD." }, 400);
+  }
+  const data = await loadScannedWithoutPunch(c.var.DB, getOrgId(c), date);
+  return c.json({ success: true, date, data, total: data.length });
 });
 
 // ---------------------------------------------------------------------------
