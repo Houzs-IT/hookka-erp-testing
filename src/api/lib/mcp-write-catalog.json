@@ -10497,6 +10497,31 @@
   },
   {
    "method": "POST",
+   "path": "/api/mcp-admin/admin/access/remove",
+   "module": "mcp-admin",
+   "file": "src/api/routes/mcp-admin.ts",
+   "permissions": [
+    "gate:requireSuperAdmin"
+   ],
+   "bodyKeys": [
+    "userIds"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "mcp_access"
+    ],
+    "soft": false,
+    "inserts": []
+   },
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
+  },
+  {
+   "method": "POST",
    "path": "/api/mcp-admin/admin/actions",
    "module": "mcp-admin",
    "file": "src/api/routes/mcp-admin.ts",
@@ -10570,6 +10595,25 @@
   },
   {
    "method": "POST",
+   "path": "/api/mcp-admin/admin/requests/decide",
+   "module": "mcp-admin",
+   "file": "src/api/routes/mcp-admin.ts",
+   "permissions": [
+    "gate:requireSuperAdmin"
+   ],
+   "bodyKeys": [
+    "decision",
+    "ids"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "never",
+   "reason": "the AI connector's own settings and sign-in — the AI may never change its own access"
+  },
+  {
+   "method": "POST",
    "path": "/api/mcp-admin/admin/revoke",
    "module": "mcp-admin",
    "file": "src/api/routes/mcp-admin.ts",
@@ -10578,6 +10622,7 @@
    ],
    "bodyKeys": [
     "tokenId",
+    "tokenIds",
     "userId"
    ],
    "readsBody": true,
@@ -10835,7 +10880,8 @@
    "file": "src/api/routes/mcp-admin.ts",
    "permissions": [],
    "bodyKeys": [
-    "tokenId"
+    "tokenId",
+    "tokenIds"
    ],
    "readsBody": true,
    "bodyPassedOn": false,

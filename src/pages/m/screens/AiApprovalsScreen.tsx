@@ -14,12 +14,14 @@ import { useToast } from "@/components/ui/toast";
 import { getCurrentUser } from "@/lib/auth";
 import { AiConnectorBulkPreview } from "@/pages/settings/AiConnectorBulkPreview";
 import { AiDelegationPanel } from "@/pages/settings/AiDelegationPanel";
-import { pruneSelection, selectAllState, selectableIds, toggleAll, toggleOne } from "@/lib/ai-approval-select";
+import { retryableIds, selectableIds } from "@/lib/ai-approval-select";
 import { APPROVAL_FILTERS, approveAllText, expiresClock, niceModule, rejectAllText, requestedByText, timeLeft, type ApprovalFilter } from "@/lib/ai-approvals";
+import { usePicks, type Pick } from "@/pages/settings/ai-pick";
 import { useAiApprovals, type Approval } from "@/pages/settings/useAiApprovals";
 import { PAGE, niceField, noteLine, pairDoc, hasBefore, headlinePair, niceValue, shownPairs } from "@/lib/ai-approval-view";
 import { forOwnerTag } from "@/lib/ai-delegation";
 import { MobileHeader } from "../components/MobileHeader";
+import { PickAll, PickFrame, PickRoom, RowTick, SelectButton } from "../components/PhonePick";
 import { SegmentedSwitch } from "../components/SegmentedSwitch";
 import { CHIP_ROW, CHIP_ROW_CLASS, chip } from "../lib/control-styles";
 import { M } from "../theme";
@@ -46,19 +48,30 @@ export function AiApprovalsScreen() {
       (m) => toast.success(m),
       (e: unknown) => toast.error(humanizeError(e)),
     );
-  // Tick several, or Select all, then one Approve / Reject (owner 2026-12-19). Own changes only.
-  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
+  // Select, tick several or all, then one Approve / Reject (owner 2026-12-19). Own changes only.
+  const picksOf = usePicks(true);
   const [ask, setAsk] = useState<"approve" | "reject" | null>(null);
   const [limit, setLimit] = useState(PAGE);
   const selectable = selectableIds(ownWaiting);
-  const sel = pruneSelection(picked, selectable);
-  const multi = selectable.length > 1;
-  const allBox = selectAllState(sel, selectable);
+  const own = picksOf("decide", selectable);
+  const pick: Pick = {
+    ...own,
+    select: (on) => { setAsk(null); own.select(on); },
+    toggle: (id) => { setAsk(null); own.toggle(id); },
+    toggleAll: () => { setAsk(null); own.toggleAll(); },
+  };
+  const sel = pick.picked;
+  const again = picksOf("retry", retryableIds(unfinished.slice(0, PAGE)));
+  const sendAgain = (ids: string[]) =>
+    void retry(ids).then((o) => {
+      if (o.done) toast.success(o.message);
+      for (const m of [...new Set(o.errors)].slice(0, 3)) toast.error(m);
+    });
   const high = ownWaiting.filter((r) => sel.has(r.id) && r.tier === "high").length;
   const many = (what: "approve" | "reject") => {
     const ids = selectable.filter((id) => sel.has(id));
     setAsk(null);
-    setPicked(new Set());
+    pick.select(false);
     decideAll(ids, what).then(
       (res) => {
         const ok = res.filter((x) => x.ok).length;
@@ -74,7 +87,10 @@ export function AiApprovalsScreen() {
       <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 14 }}>
         {mineNow && (
           <div>
-            <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: M.raisin }}>Waiting for your approval</h1>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: M.raisin }}>Waiting for your approval</h1>
+              <SelectButton pick={pick} />
+            </div>
             <p style={{ margin: "2px 0 0", fontSize: 13, color: M.ink }}>You said yes in Claude. Nothing changes until you press Approve.</p>
           </div>
         )}
@@ -124,24 +140,9 @@ export function AiApprovalsScreen() {
             <b style={{ color: M.raisin }}>All done.</b> New requests from Claude show up here and in the header.
           </div>
         )}
-        {mineNow && multi && (
-          <div style={{ position: "sticky", top: 0, zIndex: 5, background: M.card, border: "1px solid #EADFC2", borderRadius: 12, padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
-            <label style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 15, fontWeight: 600, color: M.raisin, minHeight: 32 }}>
-              <input
-                type="checkbox"
-                checked={allBox === "all"}
-                ref={(el) => {
-                  if (el) el.indeterminate = allBox === "some";
-                }}
-                disabled={busy !== null}
-                onChange={() => {
-                  setAsk(null);
-                  setPicked(toggleAll(sel, selectable));
-                }}
-                style={{ width: 22, height: 22, accentColor: "#6B5C32" }}
-              />
-              Select all ({selectable.length}){sel.size > 0 ? ` · ${sel.size} selected` : ""}
-            </label>
+        {mineNow && pick.on && (
+          <PickFrame>
+            <PickAll pick={pick} busy={busy !== null} />
             {sel.size > 0 && !ask && (
               <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8 }}>
                 <button type="button" disabled={busy !== null} onClick={() => setAsk("reject")} style={{ height: 44, borderRadius: 10, border: "1px solid #D9D4C7", background: "#fff", color: M.raisin, fontFamily: "inherit", fontSize: 14, fontWeight: 600 }}>
@@ -165,7 +166,7 @@ export function AiApprovalsScreen() {
                 </div>
               </div>
             )}
-          </div>
+          </PickFrame>
         )}
         {mineNow && waiting.slice(0, limit).map((r) => (
           <PhoneRow
@@ -173,14 +174,7 @@ export function AiApprovalsScreen() {
             r={r}
             busy={busy}
             selected={sel.has(r.id)}
-            onSelect={
-              multi && selectable.includes(r.id)
-                ? () => {
-                    setAsk(null);
-                    setPicked(toggleOne(sel, r.id));
-                  }
-                : undefined
-            }
+            onSelect={pick.on && selectable.includes(r.id) ? () => pick.toggle(r.id) : undefined}
             onDecide={(id, what) => void go(id, what)}
           />
         ))}
@@ -191,7 +185,29 @@ export function AiApprovalsScreen() {
         )}
         {mineNow && unfinished.length > 0 && (
           <section aria-label="Not finished" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-            <h2 style={{ margin: "8px 0 0", fontSize: 16, fontWeight: 700, color: M.raisin }}>Not finished ({unfinished.length})</h2>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 8 }}>
+              <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: M.raisin }}>Not finished ({unfinished.length})</h2>
+              <SelectButton pick={again} />
+            </div>
+            {again.on && (
+              <PickFrame>
+                <PickAll pick={again} busy={busy !== null} />
+                {again.picked.size > 0 && (
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={() => {
+                      sendAgain([...again.picked]);
+                      again.select(false);
+                    }}
+                    style={{ height: 44, borderRadius: 10, border: 0, background: "#6B5C32", color: "#fff", fontFamily: "inherit", fontSize: 14, fontWeight: 600 }}
+                  >
+                    Retry {again.picked.size}
+                  </button>
+                )}
+                <div style={{ fontSize: 12, color: M.ink }}>Each one is checked again and waits for your Approve. Nothing changes yet.</div>
+              </PickFrame>
+            )}
             {unfinished.slice(0, PAGE).map((r) => (
               <UnfinishedRow
                 key={r.id}
@@ -203,7 +219,9 @@ export function AiApprovalsScreen() {
                     (e: unknown) => toast.error(humanizeError(e)),
                   )
                 }
-                onRetry={() => void retry([r.id]).then((o) => (o.done ? toast.success(o.message) : toast.error(o.errors[0])))}
+                selected={again.picked.has(r.id)}
+                onSelect={again.on && again.shown.includes(r.id) ? () => again.toggle(r.id) : undefined}
+                onRetry={() => sendAgain([r.id])}
               />
             ))}
           </section>
@@ -211,18 +229,22 @@ export function AiApprovalsScreen() {
         <div style={{ margin: "0 -20px" }}>
           <AiDelegationPanel />
         </div>
+        {mineNow && (pick.on || again.on) && <PickRoom />}
       </div>
     </>
   );
 }
 
 /** A change that stopped part way (Continue) or expired / failed (Retry → it waits for Approve again). */
-function UnfinishedRow({ r, busy, onContinue, onRetry }: { r: Approval; busy: string | null; onContinue: () => void; onRetry: () => void }) {
+function UnfinishedRow({ r, busy, selected, onSelect, onContinue, onRetry }: { r: Approval; busy: string | null; selected: boolean; onSelect?: () => void; onContinue: () => void; onRetry: () => void }) {
   const ok = (r.rowResults ?? []).filter((x) => x.ok).length;
   const why = r.reproposable ? "Stopped part way" : r.state === "expired" ? "Expired, nothing changed" : r.state === "approved" ? "Partly done" : "Not done";
   return (
-    <div style={{ background: M.card, border: `1px solid ${M.border}`, borderRadius: 10, padding: "10px 12px", display: "flex", flexDirection: "column", gap: 6 }}>
-      <div style={{ fontSize: 14, fontWeight: 600, color: M.raisin, lineHeight: 1.35, wordBreak: "break-word" }}>{r.title}</div>
+    <div style={{ background: selected ? "#FBF7EC" : M.card, border: `1px solid ${M.border}`, borderRadius: 10, padding: "10px 12px", display: "flex", flexDirection: "column", gap: 6 }}>
+      <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+        {onSelect && <RowTick name={r.title} checked={selected} busy={busy !== null} onSelect={onSelect} />}
+        <div style={{ minWidth: 0, fontSize: 14, fontWeight: 600, color: M.raisin, lineHeight: 1.35, wordBreak: "break-word" }}>{r.title}</div>
+      </div>
       <div style={{ fontSize: 12, color: "#B42318", wordBreak: "break-word" }}>
         {why}
         {r.bulkRows && r.rowResults ? ` — ${ok} of ${r.bulkRows} rows done` : ""}
@@ -248,7 +270,7 @@ function PhoneRow({ r, busy, selected, onSelect, onDecide }: { r: Approval; busy
   return (
     <div style={{ background: selected ? "#FBF7EC" : M.card, border: "1px solid #EADFC2", borderRadius: 10, padding: "10px 12px", display: "flex", flexDirection: "column", gap: 6 }}>
       <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
-        {onSelect && <input type="checkbox" checked={selected} disabled={busy !== null} onChange={onSelect} aria-label={`Select: ${r.title}`} style={{ width: 20, height: 20, marginTop: 1, flexShrink: 0, accentColor: "#6B5C32" }} />}
+        {onSelect && <RowTick name={r.title} checked={selected} busy={busy !== null} onSelect={onSelect} />}
         <div style={{ minWidth: 0, flex: 1, fontSize: 14, fontWeight: 600, color: M.raisin, lineHeight: 1.35 }}>
           {r.tier === "high" && <span style={{ marginRight: 6, padding: "0 6px", borderRadius: 4, fontSize: 11, fontWeight: 700, background: HIGH.bg, color: HIGH.fg }}>HIGH</span>}
           {r.forOwner && <span style={{ marginRight: 6, padding: "0 6px", borderRadius: 4, fontSize: 11, fontWeight: 700, background: "rgba(37,99,235,.1)", color: "#1E40AF" }}>{forOwnerTag(r.forOwner.name)}</span>}

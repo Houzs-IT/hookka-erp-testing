@@ -1,8 +1,8 @@
 // useEveryoneApprovals — Super Admin "Everyone" view of Settings › AI Connector
 // › Approvals (owner 2026-12-17): every person's AI changes, and Stop on
-// someone else's waiting one. The server refuses anyone but a Super Admin and
+// someone else's waiting one, or several. The server refuses anyone but a Super Admin and
 // any AI token (lib/mcp-approval-oversight.ts); it never approves for others.
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useCallback, useEffect, useState } from "react";
 import { AI_APPROVALS_CHANGED } from "@/lib/ai-approvals";
 
@@ -66,7 +66,29 @@ export function useEveryoneApprovals(enabled: boolean) {
     },
     [load],
   );
-  return { rows, failed, load, busy, stop };
+  /** The ticked ones, each through the same Stop; one that is refused does not hold up the others. */
+  const stopMany = useCallback(
+    async (ids: string[]): Promise<{ done: number; errors: string[] }> => {
+      setBusy("*");
+      const errors: string[] = [];
+      try {
+        for (const id of ids) {
+          try {
+            await call(`/api/mcp-admin/me/approvals/${encodeURIComponent(id)}/stop`, { method: "POST", body: "{}" });
+          } catch (e) {
+            errors.push(humanizeError(e));
+          }
+        }
+        return { done: ids.length - errors.length, errors };
+      } finally {
+        setBusy(null);
+        await load();
+        window.dispatchEvent(new Event(AI_APPROVALS_CHANGED));
+      }
+    },
+    [load],
+  );
+  return { rows, failed, load, busy, stop, stopMany };
 }
 
 /** "✓ Approved by Ali (stand-in)" / "Stopped by Super Admin Wei" / "Waiting for Violet". */
