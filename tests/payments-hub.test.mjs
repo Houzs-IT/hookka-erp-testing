@@ -23,18 +23,18 @@ test("the three doors are read and merged into one list, newest first", () => {
   // The two foreign doors load with the vouchers, cache-busted like the Receipts hub.
   assert.match(tab, /fetch\(`\/api\/supplier-payments\?\$\{bust\}`, \{ cache: "no-store" \}\)/);
   assert.match(tab, /fetch\(`\/api\/accounting\/other-party-payments\?type=CREDITOR&\$\{bust\}`, \{ cache: "no-store" \}\)/);
-  assert.match(tab, /const payRows = useMemo\(\(\) => buildPayRows\(rows, spRows, ocpRows, ftRows\), \[rows, spRows, ocpRows, ftRows\]\);/);
+  assert.match(tab, /const payRows = useMemo\(\(\) => buildPayRows\(rows, spRows, ocpRows, ftRows, olderApNos\), \[rows, spRows, ocpRows, ftRows, olderApNos\]\);/);
   // The old Fund Transfer page's entries are listed too (2026-10-01).
   assert.match(tab, /fetch\(`\/api\/accounting\/fund-transfers\?\$\{bust\}`, \{ cache: "no-store" \}\)/);
   assert.match(merge, /return rows\.sort\(\(a, b\) => b\.date\.localeCompare\(a\.date\) \|\| b\.no\.localeCompare\(a\.no\)\);/);
   // The list waits for all three — a half-loaded merge would read as "missing".
-  assert.match(tab, /const payLoading = rows === null \|\| spRows === null \|\| ocpRows === null \|\| ftRows === null;/);
+  assert.match(tab, /const payLoading = rows === null \|\| spRows === null \|\| ocpRows === null \|\| ftRows === null \|\| pvList\.countsLoading;/);
 });
 
 test("an AP voucher's settlement document is listed once, as the voucher", () => {
   // The settlement written at APPROVE carries paymentNo = pvNo — the same
   // payment seen from the other side. Skip it in both foreign loops.
-  assert.match(merge, /const pvNos = new Set\(\(pv \?\? \[\]\)\.map\(\(r\) => r\.pvNo\)\.filter\(Boolean\)\);/);
+  assert.match(merge, /const pvNos = new Set\(\[\.\.\.\(pv \?\? \[\]\)\.map\(\(r\) => r\.pvNo\)\.filter\(Boolean\), \.\.\.olderApNos\]\);/);
   assert.equal((merge.match(/if \(pvNos\.has\(g\.paymentNo\)\) continue;/g) ?? []).length, 2, "supplier AND other-creditor loops both dedupe");
 });
 

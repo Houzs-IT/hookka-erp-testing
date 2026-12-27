@@ -56,7 +56,7 @@ test("the list is a DataGrid with the v2 rules and today's behaviour", () => {
   for (const p of [
     "data={gridRows}", 'keyField="key"', 'gridId="accounting-payments"', "selectable", "checkboxSelectOnly",
     "onSelectionChange={setPicked}", "clearSelectionToken={clearPickedToken}", "headerMenu", "reorderableHeaders",
-    'exportName="Payment Vouchers"', 'searchPlaceholder="Search PV no / payee / bill no"', 'emptyMessage="No payments match"',
+    'exportName="Payment Vouchers"', 'searchPlaceholder="Search PV no / payee / bill no"', '"Searching older payments…" : "No payments match"}',
   ]) {
     assert.ok(g.includes(p), `DataGrid ${p}`);
   }
@@ -83,9 +83,19 @@ test("the columns, in the design's order, with the money and the funnels right",
 
 test("the footer counts every payment; the batch bars read the grid's ticks and clear after", () => {
   assert.match(tab, /footerLabel=\{\(shown\) => \(/);
-  assert.match(tab, /of \{payRows\.length\}/);
+  assert.match(tab, /of \{chipCount\("ALL"\)\}/);
   assert.match(tab, /const ids = picked\.map\(\(r\) => r\.pv\?\.id\)\.filter\(\(id\): id is string => !!id\);/, "the ladder takes vouchers only");
   assert.match(tab, /clearPicked\(\);\s*load\(\);/, "the selection clears after a batch");
   assert.match(tab, /count=\{picked\.length\}\s*onClear=\{clearPicked\}\s*onPrint=\{\(\) => void printPayRows\(picked\)\}/);
   assert.doesNotMatch(tab, /pvSel\./, "the old hand-made selection is gone");
+});
+
+test("past the newest 500: search, Show older, export and the Receipts list use the server's pages", () => {
+  const receipts = ui.slice(ui.indexOf("function ReceiptsHubTab("), ui.indexOf("// =============== TAB: FUND TRANSFER"));
+  for (const [body, list] of [[tab, "pvList"], [receipts, "orList"]]) {
+    assert.ok(body.includes("onSearchChange={setListSearch}"), list);
+    assert.ok(body.includes(`<ShowOlder list={${list}} />`), list);
+    assert.match(body, new RegExp(`fetchAllRows=\\{${list}\\.cut\\s*\\?`), "a cut list exports every page");
+    assert.ok(body.includes(`await ${list}.readAll()`), list);
+  }
 });

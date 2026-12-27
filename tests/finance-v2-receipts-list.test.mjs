@@ -27,7 +27,7 @@ test("title row: New Official Receipt · New Other Debtor Receipt · New Custome
 
 test("the list is a DataGrid; no expand; rows and columns are stable", () => {
   assert.doesNotMatch(tab, /setExpanded|expanded\[r\.key\]/, "no click-to-expand any more");
-  assert.match(tab, /const rows = useMemo<ReceiptHubRow\[\]>\(/);
+  assert.match(tab, /const rows = useMemo\(\(\) => hubRows\(ors\), \[hubRows, ors\]\);/);
   assert.match(tab, /const gridRows = useMemo\(/);
   assert.match(tab, /const receiptColumns = useMemo<Column<ReceiptGridRow>\[\]>\(/);
   const at = tab.indexOf("<DataGrid");
@@ -35,7 +35,7 @@ test("the list is a DataGrid; no expand; rows and columns are stable", () => {
   for (const p of [
     "data={gridRows}", 'keyField="key"', 'gridId="accounting-receipts"', "selectable", "checkboxSelectOnly",
     "onSelectionChange={setPicked}", "clearSelectionToken={clearPickedToken}", "headerMenu", "reorderableHeaders",
-    'exportName="Receipts"', 'searchPlaceholder="Search no / from / reference"', 'emptyMessage="No receipts match"',
+    'exportName="Receipts"', 'searchPlaceholder="Search no / from / reference"', '"Searching older receipts…" : "No receipts match"}',
     "onDoubleClick={(r) => setDetailKey(r.key)}", "contextMenuItems={(r) => rowMenuItems(receiptRowMenu(r))}",
   ]) {
     assert.ok(g.includes(p), `DataGrid ${p}`);

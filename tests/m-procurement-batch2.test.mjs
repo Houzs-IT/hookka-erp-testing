@@ -177,7 +177,7 @@ test("PI line unit = desktop: uom || poUnit, and 'for N <PO unit>' only when bil
 test("PI payments link to their voucher only when the voucher is readable and found by its number", () => {
   const SRC = read("src/pages/m/screens/procurement/PiDetail.tsx");
   assert.match(SRC, /hasPermission\("accounting", "read"\) && !!financeRowFor\("vouchers", isNavAllowed\)/, "both gates of /m/finance/vouchers");
-  assert.match(SRC, /canOpenPv && payments\.length \? "\/api\/accounting\/payment-vouchers" : null/, "no read without the permission");
+  assert.match(SRC, /canOpenPv && payNos\.length \? `\$\{PV_LIST\}\$\{payNos\.map\(.*&no=.* : null/, "no read without the permission");
   assert.match(SRC, /pvIdByNo\.get\(s\(pay, "paymentNo", "payment_no"\)\)/, "matched on the unique voucher number, else a plain row");
   assert.match(SRC, /\/m\/finance\/vouchers\/\$\{encodeURIComponent/);
 });

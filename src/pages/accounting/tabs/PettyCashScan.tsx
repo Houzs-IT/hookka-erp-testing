@@ -77,7 +77,7 @@ type PvForHistory = { payee?: string | null; description?: string | null; date?:
 
 /** What the account guess learns from: debit lines of posted journals that credit petty cash, and approved voucher lines. */
 async function loadHistory(): Promise<{ jv: LearnedLine[]; pv: LearnedLine[] }> {
-  const [jvs, pvs] = await Promise.all([readJson<JvForHistory>("/api/accounting/journals"), readJson<PvForHistory>("/api/accounting/payment-vouchers")]);
+  const [jvs, pvs] = await Promise.all([readJson<JvForHistory>("/api/accounting/journals"), readJson<PvForHistory>("/api/accounting/payment-vouchers?paged=1")]);
   const jv: LearnedLine[] = [];
   for (const e of jvs) {
     if (e.status !== "POSTED" || (e.lifecycleState ?? "ACTIVE") !== "ACTIVE") continue;

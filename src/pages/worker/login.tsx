@@ -935,9 +935,7 @@ export default function WorkerLoginPage() {
                 role="button"
                 style={{
                   textAlign: "center",
-                  margin: "16px 0",
-                  paddingBottom:
-                    "calc(env(safe-area-inset-bottom, 0px) + 8px)",
+                  margin: "16px 0 8px",
                   fontSize: "12.5px",
                   color: p.accent,
                   fontWeight: 600,
@@ -946,6 +944,21 @@ export default function WorkerLoginPage() {
               >
                 {t("login.forgotPin")}
               </div>
+              <a
+                href="https://houzs-it.github.io/houzs-mobile/privacy/hookka-worker.html"
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{
+                  display: "block",
+                  textAlign: "center",
+                  padding: "8px 0 calc(env(safe-area-inset-bottom, 0px) + 12px)",
+                  fontSize: "12px",
+                  color: p.sub,
+                  textDecoration: "underline",
+                }}
+              >
+                Privacy policy
+              </a>
             </div>
           )}
 

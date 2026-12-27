@@ -63,7 +63,7 @@ read-only/append-only. Money is integer sen throughout.
 - `purchase_invoices` / `supplier_payments` / `purchase_credit_notes` — payables side.
 - `document_lifecycle` — void/unvoid/delete state; **JOIN is load-bearing** on every list endpoint.
 - `cost_ledger` / `stock_accounts` / `monthly_stock_values` — append-only cost data; read-only from accounting.
-- `payment_vouchers` / `official_receipts` / `other_parties` — non-trade counterparty docs.
+- `payment_vouchers` / `official_receipts` / `other_parties` — non-trade counterparty docs. The voucher and receipt lists hold the newest 500 (`src/api/lib/voucher-lists.ts`): never add up or look something up in the list; use `/summary`, `/counts`, `/with-bill`, or `?paged=1` with `q` / `before`. `PV_AP_VOIDED` there is the one rule for a cancelled AP voucher.
 - `credit_notes` / `debit_notes`, `rm_batches` / `fg_batches`.
 
 ## Core flows

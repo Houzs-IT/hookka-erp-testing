@@ -44,7 +44,7 @@ test("invalidateProductionListCaches DELETEs the snapshot (not mark-stale)", () 
   );
   const start = LIB.indexOf("export async function invalidateProductionListCaches");
   assert.ok(start >= 0, "invalidateProductionListCaches must exist");
-  const body = LIB.slice(start, start + 700);
+  const body = LIB.slice(start, LIB.indexOf("\n// Read-your-own-writes", start));
   assert.match(
     body,
     /DELETE FROM production_orders_list_snapshot WHERE org_id = \?/,
@@ -59,7 +59,7 @@ test("invalidateProductionListCaches DELETEs the snapshot (not mark-stale)", () 
   );
   assert.match(
     body,
-    /bumpPoListCacheVersion\(c, orgId\)/,
+    /bumpPoListCacheVersion\(c, orgId, version\)/,
     "Must also bump the 60s KV list-cache version.",
   );
 });
