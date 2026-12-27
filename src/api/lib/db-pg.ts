@@ -92,6 +92,9 @@ export function getSql(databaseUrl: string): OneTripSql {
   return oneTrip(connect(databaseUrl))
 }
 
+/** Test site only: the driver as it was. */
+export const plainSql = (databaseUrl: string) => connect(databaseUrl)
+
 function connect(databaseUrl: string): Sql {
   return isHyperdriveUrl(databaseUrl)
     ? postgres(databaseUrl, {

@@ -101,11 +101,7 @@ export function oneTrip(client: Sql): OneTripSql {
       const work = args.pop() as (scope: Scope) => unknown;
       return run(...(args as string[]), (inner: Scope) => work(teach(inner)));
     };
-    scope.unsafe = (plain, values, options) => {
-      // Test site only: its Hyperdrive keeps the answer of a plain SELECT for a
-      // minute, the live one keeps nothing. A text naming a volatile function,
-      // also in a comment, is not kept.
-      const text = /^\s*(?:select|with)\b/i.test(plain) ? `${plain} /* now() */` : plain;
+    scope.unsafe = (text, values, options) => {
       const question = values?.length && !options ? ask(unsafe, write, text, values) : unsafe(text, values, options);
       question.execute?.();
       return question;

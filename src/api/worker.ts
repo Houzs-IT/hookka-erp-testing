@@ -452,6 +452,38 @@ app.get("/api/pg-ping", async (c) => {
         report[tbl] = [now.at, now.top, behind ? "behind" : "ok"];
       }
     }
+    // Test site only: read nothing, write two rows, read them; as a card's first scan does.
+    if (isPreviewHostname(c.req.url) && c.req.query("again")) {
+      const { SupabaseAdapter } = await import("./lib/supabase-compat");
+      const { plainSql } = await import("./lib/db-pg");
+      const times = Math.min(60, Number(c.req.query("again")) || 0);
+      for (const [name, client] of [["oneTrip", sql], ["plainDriver", plainSql(url)]] as const) {
+        const db = new SupabaseAdapter(client) as unknown as D1Database;
+        for (const mark of ["", " /* now() */"]) {
+          const seen: unknown[] = [];
+          let bad = 0;
+          for (let i = 0; i < times; i++) {
+            const id = `again:${name}:${Date.now()}:${i}`;
+            const read = async () => (await db.prepare(`SELECT key, value FROM kv_config WHERE key LIKE ? ORDER BY key${mark}`).bind(`${id}%`).all<{ key: string }>()).results.length;
+            const add = (k: number) => db.prepare("INSERT INTO kv_config (key, value) VALUES (?, ?) ON CONFLICT DO NOTHING").bind(`${id}:${k}`, "{}");
+            const before = await read();
+            const changes = (await db.batch([add(1), add(2)])).map((r) => r.meta.changes);
+            const after = await read();
+            if (after !== 2) {
+              bad++;
+              const again = await read();
+              // eslint-disable-next-line no-restricted-syntax -- test site only
+              await new Promise((r) => setTimeout(r, 300));
+              const later = await read();
+              const other = (await db.prepare(`SELECT COUNT(*) AS n, now() AS at FROM kv_config WHERE key LIKE ?`).bind(`${id}%`).first<{ n: number }>())?.n;
+              seen.push([before, changes, after, again, later, other]);
+            }
+            await db.prepare("DELETE FROM kv_config WHERE key LIKE ?").bind(`${id}%`).run();
+          }
+          report[`${name}${mark}`] = [`${bad} of ${times} wrong`, ...seen.slice(0, 6)];
+        }
+      }
+    }
     if (isPreviewHostname(c.req.url) && c.req.query("n")) {
       const { SupabaseAdapter } = await import("./lib/supabase-compat");
       const { freshReads } = await import("./lib/db-reads");
