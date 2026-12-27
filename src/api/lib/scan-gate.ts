@@ -8,9 +8,12 @@
 // that the piece is done. It opens no hours and changes none.
 //
 // Only while a worker is ON SHIFT (punched in, not yet out) does a scan also
-// say where the hours of the day go, so there the rule of 2026-11-17 stays:
-//   1. a department QR was scanned today               → else DEPT_SCAN_FIRST
-//   2. the card is of the department they last scanned → else WRONG_DEPT
+// say where the hours of the day go, so there the card has to be of the
+// department they are in → else WRONG_DEPT (rule of 2026-11-17). A punch puts
+// them in their OWN department, no QR needed (owner 2026-12-27: 「每一次他们一
+// 打卡，他们就有进他们自己部门的」), exactly as the hours of the day are split;
+// a department QR moves them to another one. Only somebody without a department
+// on their record still has to scan one first → DEPT_SCAN_FIRST.
 //
 // Outsource workers (worker flag, OSC… employee number, OUTSOURCE… name — the
 // payroll rule) skip both. The office scanner (a signed-in dashboard user) is
@@ -42,6 +45,8 @@ export interface ScanDay {
   isOutsource: boolean;
   clockIn: string | null | undefined;
   clockOut: string | null | undefined;
+  /** Their own department: where a punch puts them until they scan another one. */
+  homeDept?: string | null;
   /** Every department QR scanned today, oldest first; the last one is where they are. */
   deptScans: readonly (string | null | undefined)[];
 }
@@ -55,8 +60,13 @@ export interface ScanGateFacts extends ScanDay {
 const norm = (s: string | null | undefined) => String(s ?? "").trim().toUpperCase();
 const filled = (s: string | null | undefined) => String(s ?? "").trim() !== "";
 
-/** The departments scanned that day, in the order of the day. */
-const scannedDepts = (day: ScanDay): string[] => day.deptScans.map(norm).filter(Boolean);
+/** Where they worked that day, in order: the departments they scanned, or their
+ *  own as long as they scanned none. */
+const workedDepts = (day: ScanDay): string[] => {
+  const scanned = day.deptScans.map(norm).filter(Boolean);
+  const home = norm(day.homeDept);
+  return scanned.length > 0 || !home ? scanned : [home];
+};
 
 /** At work: punched in and not yet out. Outsource workers do not punch. */
 const onShift = (day: ScanDay): boolean => !day.isOutsource && filled(day.clockIn) && !filled(day.clockOut);
@@ -65,16 +75,16 @@ const onShift = (day: ScanDay): boolean => !day.isOutsource && filled(day.clockI
 export function decideScanGate(f: ScanGateFacts): ScanGateFail | null {
   if (!onShift(f)) return null;
   const card = norm(f.cardDept);
-  const last = scannedDepts(f).at(-1);
-  if (!last) {
+  const here = workedDepts(f).at(-1);
+  if (!here) {
     return { code: "DEPT_SCAN_FIRST", error: "Scan your department QR first, then scan the card." };
   }
-  if (card && card !== last) {
-    const [mine, here] = [deptLabel(card), deptLabel(last)];
+  if (card && card !== here) {
+    const theirs = deptLabel(card);
     return {
       code: "WRONG_DEPT",
-      error: `This card belongs to ${mine}, but your last department scan is ${here}. Scan the ${mine} QR first.`,
-      currentDept: last,
+      error: `This card belongs to ${theirs}, but you are working in ${deptLabel(here)} now. Scan the ${theirs} QR first.`,
+      currentDept: here,
       cardDept: card,
     };
   }
@@ -84,19 +94,26 @@ export function decideScanGate(f: ScanGateFacts): ScanGateFail | null {
 /** Worked in this department today: they are there now, or were before they went home. */
 export function workedAtDept(day: ScanDay, dept: string): boolean {
   if (day.isOutsource || !filled(day.clockIn)) return false;
-  const depts = scannedDepts(day);
+  const depts = workedDepts(day);
   return onShift(day) ? depts.at(-1) === norm(dept) : depts.includes(norm(dept));
 }
 
 const truthy = (v: unknown) => v === true || v === 1 || v === "1" || v === "t" || v === "true";
 
+type Row = Record<string, unknown>;
+/** The department on today's punch, else the one on the worker's record. */
+const homeDeptOf = (punch: Row | null | undefined, worker: Row | null | undefined): string | null => {
+  const of = (r: Row | null | undefined) => norm((r?.departmentCode ?? r?.department_code) as string | null);
+  return of(punch) || of(worker) || null;
+};
+
 /** Today's facts for one worker, read together. */
 export async function loadScanDay(db: Db, workerId: string, now: Date = new Date()): Promise<ScanDay> {
   const date = todayYmdMalaysia(now);
   const [w, att, scans] = await Promise.all([
-    db.prepare("SELECT empNo, name, isOutsource FROM workers WHERE id = ?").bind(workerId).first<Record<string, unknown>>(),
+    db.prepare("SELECT empNo, name, isOutsource, departmentCode FROM workers WHERE id = ?").bind(workerId).first<Record<string, unknown>>(),
     db
-      .prepare("SELECT clockIn, clockOut FROM attendance_records WHERE employeeId = ? AND date = ? ORDER BY clockIn DESC LIMIT 1")
+      .prepare("SELECT clockIn, clockOut, departmentCode FROM attendance_records WHERE employeeId = ? AND date = ? ORDER BY clockIn DESC LIMIT 1")
       .bind(workerId, date)
       .first<Record<string, unknown>>(),
     db
@@ -111,6 +128,7 @@ export async function loadScanDay(db: Db, workerId: string, now: Date = new Date
       isOutsourceWorker({ empNo: (w?.empNo ?? w?.emp_no) as string | null, name: w?.name as string | null }),
     clockIn: (att?.clockIn ?? att?.clock_in) as string | null,
     clockOut: (att?.clockOut ?? att?.clock_out) as string | null,
+    homeDept: homeDeptOf(att, w),
     deptScans: (scans.results ?? []).map((r) => (r.departmentcode ?? r.departmentCode ?? null) as string | null),
   };
 }
@@ -130,9 +148,9 @@ export type PhoneScanDay = {
   outsource?: true;
   /** Not on shift: any card may be completed. `notIn` = no punch today, which the phone mentions. */
   offShift?: "notIn" | "out";
-  /** The departments scanned today: their cards come first when a number has several. */
+  /** Where they worked today: the cards of these departments come first when a number has several. */
   depts?: string[];
-  /** On shift, and no department QR scanned yet: the phone says so at once. */
+  /** On shift, without a department of their own and no QR scanned yet: the phone says so at once. */
   first?: "DEPT_SCAN_FIRST";
 };
 
@@ -141,7 +159,7 @@ export async function phoneScanDay(db: Db, workerId: string, now: Date = new Dat
   try {
     const day = await loadScanDay(db, workerId, now);
     if (day.isOutsource) return { outsource: true };
-    const depts = [...new Set(scannedDepts(day))];
+    const depts = [...new Set(workedDepts(day))];
     if (!onShift(day)) return { offShift: filled(day.clockIn) ? "out" : "notIn", ...(depts.length > 0 ? { depts } : {}) };
     return depts.length > 0 ? {} : { first: "DEPT_SCAN_FIRST" };
   } catch (e) {
@@ -151,8 +169,8 @@ export async function phoneScanDay(db: Db, workerId: string, now: Date = new Dat
 }
 
 /**
- * Who worked in this department today: punched in with the last department scan
- * here, or punched out after working here. Used for the second person of a phone
+ * Who worked in this department today: punched in and here now (their own
+ * department, or the last one they scanned), or punched out after working here. Used for the second person of a phone
  * report. Active staff only, no outsource workers: their work is counted through
  * their own scan.
  */
@@ -166,12 +184,12 @@ export async function loadWorkersAtDept(db: D1Database, dept: string, now: Date 
   const [people, punches, deptScans] = await Promise.all([
     db
       .prepare(
-        `SELECT id, empNo, name, isOutsource FROM workers
+        `SELECT id, empNo, name, isOutsource, departmentCode FROM workers
           WHERE status = 'ACTIVE' AND id IN (SELECT a.employeeId FROM attendance_records a WHERE a.date = ?) ORDER BY name, id`,
       )
       .bind(date)
       .all<Record<string, unknown>>(),
-    db.prepare("SELECT employeeId, clockIn, clockOut FROM attendance_records WHERE date = ? ORDER BY clockIn").bind(date).all<Record<string, unknown>>(),
+    db.prepare("SELECT employeeId, clockIn, clockOut, departmentCode FROM attendance_records WHERE date = ? ORDER BY clockIn").bind(date).all<Record<string, unknown>>(),
     scans,
   ]);
   // Later rows win: the latest punch, as in the check above.
@@ -187,7 +205,7 @@ export async function loadWorkersAtDept(db: D1Database, dept: string, now: Date 
     const outsource = truthy(w.isOutsource ?? w.is_outsource) || isOutsourceWorker({ empNo: (w.empNo ?? w.emp_no) as string | null, name });
     const p = punchOf.get(id);
     const day: ScanDay = {
-      isOutsource: outsource, deptScans: scansOf.get(id) ?? [],
+      isOutsource: outsource, homeDept: homeDeptOf(p, w), deptScans: scansOf.get(id) ?? [],
       clockIn: (p?.clockIn ?? p?.clock_in) as string | null, clockOut: (p?.clockOut ?? p?.clock_out) as string | null,
     };
     return workedAtDept(day, dept) ? [{ id, name }] : [];
@@ -196,5 +214,5 @@ export async function loadWorkersAtDept(db: D1Database, dept: string, now: Date 
 
 export const PIC2_NOT_READY = {
   code: "PIC2_NOT_READY",
-  error: "The second person must have punched in and scanned this department's QR today.",
+  error: "The second person must have punched in today and work in this department.",
 } as const;

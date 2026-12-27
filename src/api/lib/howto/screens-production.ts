@@ -796,7 +796,7 @@ export const SCREENS: ScreenEntry[] = [
       { label: "Cancel", kind: "button", does: "Discards the current scan result without completing anything." },
       { label: "Cannot scan this yet", kind: "row-action", does: "Message, not a button: an earlier step is not scanned yet. It names the piece and the department that still has to scan it. Tell them to scan it, then tap Check again: no need to scan the sticker a second time." },
       { label: "Check again", kind: "button", does: "On that message: asks the server again and completes the piece if the earlier step is scanned by now." },
-      { label: "Scan department QR", kind: "button", does: "On the message that a sticker is for another department (or that no department QR was scanned today): opens the camera for the QR on the wall. Afterwards Go on with my sticker finishes the sticker that was refused." },
+      { label: "Scan department QR", kind: "button", does: "On the message that a sticker is for another department (or that no department is known): opens the camera for the QR on the wall. Afterwards Go on with my sticker finishes the sticker that was refused." },
       { label: "You have clocked out", kind: "row-action", does: "Message, not a button: after punching out you can still complete stickers of every department you scanned that day; for any other sticker ask the office." },
       { label: "Saved on your phone", kind: "row-action", does: "Message, not a button: there is no internet; the scan is kept on the phone and sent by itself when the internet is back." },
     ],
