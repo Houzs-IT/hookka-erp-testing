@@ -4,27 +4,41 @@
 // first, then two big buttons. The approval link the AI gives opens this on a
 // phone (AiConnector.tsx sends #ai-approvals here). Same server calls as the
 // desktop tab (useAiApprovals): each decision is claimed, re-read, run and
-// audited on the server.
+// audited on the server. It is the only approvals screen on a phone (owner
+// 2026-12-27): the 7-day history, delegation and a Super Admin's Everyone view
+// are here too, and the computer page's Approvals tab opens this one.
 import { humanizeError } from "@/lib/humanize-error";
 import { blockedWords } from "@/lib/error-words";
 import { useState } from "react";
 import { useToast } from "@/components/ui/toast";
+import { getCurrentUser } from "@/lib/auth";
+import { AiConnectorBulkPreview } from "@/pages/settings/AiConnectorBulkPreview";
+import { AiDelegationPanel } from "@/pages/settings/AiDelegationPanel";
 import { pruneSelection, selectAllState, selectableIds, toggleAll, toggleOne } from "@/lib/ai-approval-select";
-import { approveAllText, expiresClock, niceModule, rejectAllText, requestedByText, timeLeft } from "@/lib/ai-approvals";
+import { APPROVAL_FILTERS, approveAllText, expiresClock, niceModule, rejectAllText, requestedByText, timeLeft, type ApprovalFilter } from "@/lib/ai-approvals";
 import { useAiApprovals, type Approval } from "@/pages/settings/useAiApprovals";
 import { PAGE, niceField, noteLine, pairDoc, hasBefore, headlinePair, niceValue, shownPairs } from "@/lib/ai-approval-view";
 import { forOwnerTag } from "@/lib/ai-delegation";
 import { MobileHeader } from "../components/MobileHeader";
+import { SegmentedSwitch } from "../components/SegmentedSwitch";
+import { CHIP_ROW, CHIP_ROW_CLASS, chip } from "../lib/control-styles";
 import { M } from "../theme";
 import { ErrorCard } from "./procurement/parts";
 import { useBack } from "../lib/use-back";
+import { EveryoneApprovals, PastApprovals } from "./AiApprovalsPast";
 
 const HIGH = { bg: "#FBF1EF", fg: "#7A2E24" };
 
 export function AiApprovalsScreen() {
   const goBack = useBack("/m");
   const { toast } = useToast();
-  const { rows, failed, waiting, ownWaiting, busy, working, load, decide, decideAll, resume, retry } = useAiApprovals();
+  const { rows, failed, waiting, ownWaiting, busy, working, bulk, load, decide, decideAll, repropose, resume, retry } = useAiApprovals();
+  const [filter, setFilter] = useState<ApprovalFilter>("waiting");
+  // Super Admin only, as on the computer; the server refuses anyone else.
+  const admin = getCurrentUser()?.role === "SUPER_ADMIN";
+  const [who, setWho] = useState<"mine" | "all">("mine");
+  const mineNow = who === "mine" && filter === "waiting";
+  const notDone = (bulk ?? []).filter((b) => !b.ok);
   // Stopped, expired or failed, and still possible to finish (owner 2026-12-22).
   const unfinished = (rows ?? []).filter((r) => r.reproposable || r.retryable);
   const go = (id: string, what: "approve" | "reject") =>
@@ -58,9 +72,19 @@ export function AiApprovalsScreen() {
     <>
       <MobileHeader title="Approvals" onBack={goBack} />
       <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 14 }}>
-        <div>
-          <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: M.raisin }}>Waiting for your approval</h1>
-          <p style={{ margin: "2px 0 0", fontSize: 13, color: M.ink }}>You said yes in Claude. Nothing changes until you press Approve.</p>
+        {mineNow && (
+          <div>
+            <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: M.raisin }}>Waiting for your approval</h1>
+            <p style={{ margin: "2px 0 0", fontSize: 13, color: M.ink }}>You said yes in Claude. Nothing changes until you press Approve.</p>
+          </div>
+        )}
+        {admin && <SegmentedSwitch ariaLabel="Whose" value={who} onChange={setWho} options={[{ key: "mine", label: "Mine" }, { key: "all", label: "Everyone" }]} />}
+        <div role="group" aria-label="Show" className={CHIP_ROW_CLASS} style={{ ...CHIP_ROW, margin: "0 -16px", padding: "2px 16px 5px" }}>
+          {APPROVAL_FILTERS.map((f) => (
+            <button key={f.key} type="button" aria-pressed={filter === f.key} onClick={() => setFilter(f.key)} style={chip(filter === f.key)}>
+              {f.label}
+            </button>
+          ))}
         </div>
         {working && (
           <div role="status" aria-live="polite" style={{ position: "sticky", top: 0, zIndex: 6, background: "#FFF8E1", border: "1px solid #E9D9A6", borderRadius: 10, padding: "10px 12px", fontSize: 14, fontWeight: 600, color: "#7A5410" }}>
@@ -73,12 +97,34 @@ export function AiApprovalsScreen() {
             Loading…
           </div>
         )}
-        {rows && !failed && waiting.length === 0 && (
+        {notDone.length > 0 && (
+          <div role="status" style={{ background: M.card, border: `1px solid ${M.border}`, borderRadius: 10, padding: "10px 12px", fontSize: 13, color: "#B42318", display: "flex", flexDirection: "column", gap: 4, wordBreak: "break-word" }}>
+            {notDone.map((b) => <div key={b.id}>{(rows ?? []).find((r) => r.id === b.id)?.title ?? "One change"}: {b.message}</div>)}
+          </div>
+        )}
+        {who === "all" && <EveryoneApprovals key={filter} filter={filter} />}
+        {who === "mine" && filter !== "waiting" && rows && !failed && (
+          <PastApprovals
+            key={filter}
+            rows={rows}
+            filter={filter}
+            onRepropose={(id) =>
+              void repropose(id).then(
+                (m) => {
+                  toast.success(m);
+                  setFilter("waiting");
+                },
+                (e: unknown) => toast.error(humanizeError(e)),
+              )
+            }
+          />
+        )}
+        {mineNow && rows && !failed && waiting.length === 0 && (
           <div data-testid="ai-approvals-empty" style={{ background: M.card, border: `1px solid ${M.border}`, borderRadius: 12, padding: 16, fontSize: 14, color: M.ink }}>
             <b style={{ color: M.raisin }}>All done.</b> New requests from Claude show up here and in the header.
           </div>
         )}
-        {multi && (
+        {mineNow && multi && (
           <div style={{ position: "sticky", top: 0, zIndex: 5, background: M.card, border: "1px solid #EADFC2", borderRadius: 12, padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
             <label style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 15, fontWeight: 600, color: M.raisin, minHeight: 32 }}>
               <input
@@ -121,7 +167,7 @@ export function AiApprovalsScreen() {
             )}
           </div>
         )}
-        {waiting.slice(0, limit).map((r) => (
+        {mineNow && waiting.slice(0, limit).map((r) => (
           <PhoneRow
             key={r.id}
             r={r}
@@ -138,12 +184,12 @@ export function AiApprovalsScreen() {
             onDecide={(id, what) => void go(id, what)}
           />
         ))}
-        {waiting.length > limit && (
+        {mineNow && waiting.length > limit && (
           <button type="button" onClick={() => setLimit((n) => n + PAGE)} style={{ height: 44, borderRadius: 10, border: "1px solid #D9D4C7", background: "#fff", color: M.raisin, fontFamily: "inherit", fontSize: 14, fontWeight: 600 }}>
             Show {Math.min(PAGE, waiting.length - limit)} more ({waiting.length - limit} not shown)
           </button>
         )}
-        {unfinished.length > 0 && (
+        {mineNow && unfinished.length > 0 && (
           <section aria-label="Not finished" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             <h2 style={{ margin: "8px 0 0", fontSize: 16, fontWeight: 700, color: M.raisin }}>Not finished ({unfinished.length})</h2>
             {unfinished.slice(0, PAGE).map((r) => (
@@ -162,6 +208,9 @@ export function AiApprovalsScreen() {
             ))}
           </section>
         )}
+        <div style={{ margin: "0 -20px" }}>
+          <AiDelegationPanel />
+        </div>
       </div>
     </>
   );
@@ -217,7 +266,7 @@ function PhoneRow({ r, busy, selected, onSelect, onDecide }: { r: Approval; busy
       {open && (
         <div style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13, color: M.ink, wordBreak: "break-word" }}>
           <div style={small}>{[r.module ? niceModule(r.module) : "", `Expires ${expiresClock(r.expiresAt)}`, requestedByText(r.requestedBy)].filter(Boolean).join(" · ")}</div>
-          {pairs.map((p, i) => (
+          {(r.bulkRows ?? 0) > 0 ? <AiConnectorBulkPreview title={r.title} rows={r.bulkRows!} pairs={pairs} /> : pairs.map((p, i) => (
             <div key={i}>
               {[pairDoc(p.doc, r.title), niceField(p.field)].filter(Boolean).join(" · ")}: {hasBefore(p.before) && (<><span style={{ textDecoration: "line-through" }}>{niceValue(p.before, false, p.field)}</span> → </>)}<b style={{ color: "#4D4224" }}>{niceValue(p.after, false, p.field)}</b>
             </div>
@@ -229,6 +278,15 @@ function PhoneRow({ r, busy, selected, onSelect, onDecide }: { r: Approval; busy
               <summary style={{ cursor: "pointer", color: "#6B5C32" }}>Everything that is sent</summary>
               {r.sent!.map((s, i) => (
                 <div key={i} style={{ marginTop: 4, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{s}</div>
+              ))}
+            </details>
+          )}
+          {/* Super Admin only: the server sends the raw calls to nobody else. */}
+          {(r.requests?.length ?? 0) > 0 && (
+            <details>
+              <summary style={{ cursor: "pointer", color: "#6B5C32" }}>Technical details</summary>
+              {r.requests!.map((q, i) => (
+                <pre key={i} style={{ margin: "4px 0 0", maxHeight: 320, overflow: "auto", whiteSpace: "pre-wrap", wordBreak: "break-all", fontSize: 11 }}>{`${q.method} ${q.path}\n${JSON.stringify(q.body, null, 2)}`}</pre>
               ))}
             </details>
           )}

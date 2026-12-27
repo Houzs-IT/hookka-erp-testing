@@ -275,7 +275,7 @@ test("source guard: the dashboard tile no longer pulls the whole PO dataset", ()
 
 test("source guard: the MOBILE Home takes Pending Delivery from the server's pre-summed figure, never the whole ready-planning row set", () => {
   const src = readFileSync(
-    resolve(process.cwd(), "src/pages/m/screens/Home.tsx"),
+    resolve(process.cwd(), "src/pages/m/screens/dashboard/home-data.ts"),
     "utf8",
   );
   // BUG-2026-08-13-011 kept the phone off the whole /ready-planning row set. Home v10 replaces the

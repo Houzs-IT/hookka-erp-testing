@@ -2,9 +2,12 @@
 // Planning v2 — Tracker tab (CHANGES.md §3). Desktop Master Tracker: the same
 // production-orders read, the desktop's search fields, department-cell rules and
 // Late logic (getOverdueDisplay) — see ../../lib/planning-tracker.ts. Mobile
-// additions from the design: the "Late only" chip and the Target End sort.
+// additions from the design: the "Late only" chip and the Target End sort. Select
+// ticks orders and gives them one due date, as the computer page does.
 // ===========================================================================
 import { useMemo, useState } from "react";
+import { invalidateCachePrefix } from "@/lib/cached-fetch";
+import { usePermissions } from "@/lib/use-permission";
 import { Calendar, CalendarX, Search, X } from "lucide-react";
 import { M, titleCaseStatus } from "../../theme";
 import { CHIP_COUNT, CHIP_ROW, CHIP_ROW_CLASS, chip as chipStyle, chipDot } from "../../lib/control-styles";
@@ -15,7 +18,11 @@ import type { PlanOrder } from "../../lib/planning-capacity";
 import { deptLabel, filterTracker, progressOf, segments, targetState, trackerCount, type SegState, type TrackerCategory } from "../../lib/planning-tracker";
 import { INPUT, SHADOW_FIELD, sem, type Tone } from "../delivery/ui-tokens";
 import { ResponsiveGrid } from "../../components";
-import { Cell, CardTitleRow, EmptyState, ErrorState, InlineSpinner, NoAccessState, Pill, ProductLine, RailCard, RefChip, RefRow, SectionRow, SkeletonCards } from "./ui";
+import { FormSheet } from "../../components/FormSheet";
+import type { FormSpec } from "../../config/form-types";
+import { dueDateSpec } from "../../lib/planning-forms";
+import { useMobileToast } from "../delivery/ui-hooks";
+import { Cell, CardTitleRow, EmptyState, ErrorState, InlineSpinner, NoAccessState, Pill, ProductLine, RailCard, RefChip, RefRow, SectionRow, SelectBar, SkeletonCards, Tick } from "./ui";
 
 const CHIPS: { key: TrackerCategory; label: string; dot?: Tone }[] = [
   { key: "ALL", label: "All" },
@@ -55,6 +62,25 @@ export function TrackerTab({
   const { orders, loading, error, hasData, refresh } = usePlanningOrders(canRead);
 
   const rows = useMemo(() => filterTracker(orders, dq, cat), [orders, dq, cat]);
+
+  const { hasPermission } = usePermissions();
+  const canEdit = hasPermission("production-orders", "update");
+  const toast = useMobileToast();
+  const [picked, setPicked] = useState<Set<string> | null>(null);
+  const [form, setForm] = useState<FormSpec | null>(null);
+  // Only orders still in the list: one that was finished meanwhile drops out.
+  const chosen = useMemo(() => (picked ? orders.filter((o) => picked.has(o.id)) : []), [orders, picked]);
+  const toggle = (id: string) =>
+    setPicked((prev) => {
+      const next = new Set(prev ?? []);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  const link = (label: string, onClick: () => void) => (
+    <button type="button" onClick={onClick} style={{ minHeight: 44, margin: "-14px 0", padding: "0 6px", border: "none", background: "none", color: M.taupe, fontFamily: "inherit", fontSize: 12.5, fontWeight: 700, cursor: "pointer" }}>
+      {label}
+    </button>
+  );
 
   if (!canRead) {
     return (
@@ -97,7 +123,21 @@ export function TrackerTab({
         })}
       </div>
 
-      <SectionRow left={`${rows.length} PRODUCTION ORDER${rows.length === 1 ? "" : "S"}`} right="By Target End" />
+      <SectionRow left={`${rows.length} PRODUCTION ORDER${rows.length === 1 ? "" : "S"}`} right={
+          canEdit && rows.length > 0 ? (
+            picked ? (
+              <>
+                {link("Select all", () => setPicked(new Set(rows.map((o) => o.id))))}
+                {link("Cancel", () => setPicked(null))}
+              </>
+            ) : (
+              <>By Target End {link("Select", () => setPicked(new Set()))}</>
+            )
+          ) : (
+            "By Target End"
+          )
+        }
+      />
 
       <div style={{ padding: "0 18px 24px" }}>
         {loading && !hasData ? (
@@ -109,17 +149,43 @@ export function TrackerTab({
         ) : (
           <ResponsiveGrid maxColumns={gridMaxColumns} gap={10}>
             {rows.map((o) => (
-              <TrackerCard key={o.id} o={o} onOpen={() => onOpenOrder(o.id)} />
+              <TrackerCard key={o.id} o={o} picked={picked ? picked.has(o.id) : undefined} onOpen={() => (picked ? toggle(o.id) : onOpenOrder(o.id))} />
             ))}
           </ResponsiveGrid>
         )}
         {loading && hasData ? <InlineSpinner label="Refreshing…" /> : null}
       </div>
+      {chosen.length > 0 && !form ? (
+        <>
+          <div style={{ height: 72 }} />
+          <SelectBar
+            count={chosen.length}
+            onCancel={() => setPicked(null)}
+            actions={[
+              {
+                label: "Set due date",
+                onClick: () =>
+                  setForm(
+                    dueDateSpec(chosen, (text, partly) => {
+                      toast.show(text, partly ? "error" : "success");
+                      invalidateCachePrefix("/api/production-orders");
+                      refresh();
+                      setPicked(null);
+                    }),
+                  ),
+              },
+            ]}
+          />
+        </>
+      ) : null}
+      <FormSheet open={!!form} onClose={() => setForm(null)} spec={form} />
+      {toast.node}
     </div>
   );
 }
 
-function TrackerCard({ o, onOpen }: { o: PlanOrder; onOpen: () => void }) {
+/** `picked` is given while orders are being chosen. */
+function TrackerCard({ o, picked, onOpen }: { o: PlanOrder; picked?: boolean; onOpen: () => void }) {
   const tone = STATUS_TONE[o.status] ?? "neutral";
   const segs = segments(o);
   const prog = progressOf(o);
@@ -129,8 +195,13 @@ function TrackerCard({ o, onOpen }: { o: PlanOrder; onOpen: () => void }) {
   const so = o.salesOrderNo || o.companySOId || "";
   const product = o.productName || o.productCode || "—";
   return (
-    <RailCard tone={tone} onClick={onOpen} ariaLabel={`${o.poNo}, ${product}, ${titleCaseStatus(o.status)}`}>
-      <CardTitleRow code={o.poNo} pill={<Pill tone={tone} label={titleCaseStatus(o.status)} />} />
+    <RailCard tone={tone} onClick={onOpen} ariaLabel={`${picked === undefined ? "" : picked ? "Selected, " : "Not selected, "}${o.poNo}, ${product}, ${titleCaseStatus(o.status)}`}>
+      <CardTitleRow code={o.poNo} chevron={picked === undefined} pill={
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+            <Pill tone={tone} label={titleCaseStatus(o.status)} />
+            {picked === undefined ? null : <Tick on={picked} />}
+          </span>
+        } />
       <ProductLine>{product}</ProductLine>
       <RefRow>
         {so ? <RefChip k="SO" v={so} /> : null}

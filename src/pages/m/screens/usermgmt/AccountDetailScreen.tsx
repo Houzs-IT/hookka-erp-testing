@@ -11,14 +11,15 @@
 //   dock      PUT /api/users/:id { isActive }      Switch off / on — never on your own account.
 //             The server is the authority on the self and last-Super-Admin guards;
 //             its 400 text is shown as written.
-// Not on mobile: change role, edit profile, permission matrix, mailbox access, org chart.
+//   rights    the computer page's own UserPermissionsPanel (GET/PUT/DELETE /api/user-permissions/:id)
+// Not on mobile: change role, edit profile, mailbox access, org chart.
 // ===========================================================================
-import { FullPageButton } from "../../components/FullPageButton";
 import { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { CircleX, CloudOff, KeyRound, Link2Off, Lock, Shield, ShieldCheck, ShieldOff, SlidersHorizontal, UserCheck, UserRound, UserX } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
-import { MobileHeader } from "../../components";
+import { UserPermissionsPanel } from "@/components/user-permissions-panel";
+import { MobileHeader, Sheet } from "../../components";
 import { useContainerLayout } from "../../lib/responsive-layout";
 import {
   accessUrl, disableErrorText, fmtDateTime, nameOf, roleChip, toAccess, toAccount, UNKNOWN_ACCOUNT, userUrl, type RawRow,
@@ -54,6 +55,7 @@ export function AccountDetailScreen() {
   const [pw, setPw] = useState<{ v: string; busy: boolean; err: string } | null>(null);
   // Reset two-step sign-in form: null when closed.
   const [two, setTwo] = useState<{ v: string; busy: boolean; err: string } | null>(null);
+  const [permOpen, setPermOpen] = useState(false);
   // The toast rises above the Switch off / on bar whenever that bar shows.
   const toast = useUmToast(!!a && a.id !== access.myId);
 
@@ -184,7 +186,7 @@ export function AccountDetailScreen() {
   ) : summary.kind === "full" ? (
     <Note tone="ok" icon={ShieldCheck}>Full access (always).</Note>
   ) : summary.kind === "custom" ? (
-    <Note tone="info" icon={SlidersHorizontal}>Custom access — This account has its own permission list.<br /><FullPageButton to="/settings/users" label="Edit permissions" /></Note>
+    <Note tone="info" icon={SlidersHorizontal}>Custom access — This account has its own permission list.</Note>
   ) : (
     <Note tone="neu" icon={Shield}>Follows the {roleChip(summary.role || a.role)} role.</Note>
   );
@@ -246,6 +248,16 @@ export function AccountDetailScreen() {
 
         <SectionTitle>ACCESS SUMMARY</SectionTitle>
         {accessBlock}
+        {summary && summary.kind !== "full" ? (
+          <button
+            type="button"
+            onClick={() => setPermOpen(true)}
+            style={{ ...SECTION, border: "none", height: 48, display: "flex", alignItems: "center", justifyContent: "center", gap: 8, fontFamily: "inherit", fontSize: 14, fontWeight: 700, color: U.pri, cursor: "pointer" }}
+          >
+            <SlidersHorizontal size={16} strokeWidth={2.1} />
+            Edit permissions
+          </button>
+        ) : null}
 
         {me ? <Note tone="neu" icon={Lock}>You can't switch off your own account.</Note> : null}
       </div>
@@ -291,6 +303,14 @@ export function AccountDetailScreen() {
         </TplPage>
       ) : null}
 
+      <Sheet open={permOpen} onClose={() => { setPermOpen(false); accRes.refresh(); }} title="Permissions">
+        <UserPermissionsPanel
+          users={[{ id: a.id, email: a.email, displayName: a.displayName, role: a.role, isActive: a.isActive }]}
+          currentUserId={access.myId}
+          onFlash={(m, kind) => toast.show(m, kind === "ok" ? "ok" : "err")}
+          onlyUserId={a.id}
+        />
+      </Sheet>
       <TplDialog spec={dlg?.spec ?? null} busy={dlg?.busy} err={dlg?.err} onCancel={() => setDlg(null)} onOk={() => void dlg?.spec.onOk()} />
       {toast.node}
     </>

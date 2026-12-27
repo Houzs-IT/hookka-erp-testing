@@ -28,18 +28,18 @@ export function chipCount(n: number, capped: boolean): string {
   return capped ? `${n.toLocaleString("en-US")} loaded` : String(n);
 }
 
-/** Capacity tab banner: "5 schedule proposals" + "pending · review on desktop"; a capped Pending list says it is incomplete. */
+/** Capacity tab banner: "5 schedule proposals" + "pending · tap to review"; a capped Pending list says it is incomplete. */
 export function pendingBanner(n: number): { bold: string; rest: string } {
   if (isCapped(n)) {
     return { bold: `${n.toLocaleString("en-US")} schedule proposals loaded`, rest: "· the server limit may hide more" };
   }
-  return { bold: `${n} schedule proposal${n === 1 ? "" : "s"}`, rest: "pending · review on desktop" };
+  return { bold: `${n} schedule proposal${n === 1 ? "" : "s"}`, rest: "pending · tap to review" };
 }
 
 /** More-sheet sub line for the Schedule Proposals row. */
 export function pendingSub(n: number): string {
   if (isCapped(n)) return `${n.toLocaleString("en-US")} loaded, may be incomplete`;
-  return n > 0 ? `${n} pending · approve on desktop` : "No pending proposals";
+  return n > 0 ? `${n} pending` : "No pending proposals";
 }
 
 /** Which statuses came back at the cap, and the warning to show for the current filter. */

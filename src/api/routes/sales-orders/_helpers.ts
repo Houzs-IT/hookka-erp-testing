@@ -367,8 +367,8 @@ export type SOListRefLike = {
 // ---------------------------------------------------------------------------
 // soListToOrdersDue — GET /api/sales-orders?fields=orders-due projection.
 //
-// The /m Home screen's "Orders due this week" card (src/pages/m/screens/
-// Home.tsx) fetched the WHOLE bare SO list — measured on prod 2026-08-13:
+// The "Orders due this week" card of the phone Home before Home v10 (removed;
+// an old open tab still asks) fetched the WHOLE bare SO list — measured on prod 2026-08-13:
 // 2.16 MB decoded / 1,342 rows, 4,108 ms on the cold first load of /m — and
 // then kept SIX rows and SEVEN fields of them. Every other byte was decoded,
 // JSON.parsed and retained on a factory phone's main thread for nothing.

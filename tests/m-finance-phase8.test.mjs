@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------------------
 // m-finance-phase8.test.mjs — Phase 8 (Finance on the phone): Daily Cash's three toggles / future-date planned payments /
 // tick warnings, the P&L's purchase basis and L4 default, the "as at" freshness line, AP payment "Bills settled", the
-// read-only Older payments list, the Overview additions, and the Finance Dashboard's second gate. Made-up figures.
+// Older payments list, the Overview additions, and the Finance Dashboard's second gate. Made-up figures.
 // ---------------------------------------------------------------------------
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -10,7 +10,7 @@ import { cashAfterRepayReceive, cashAvailableForDate, cashScopedTotals, plannedD
 import { freshnessOf, fmtStamp } from "../src/pages/m/screens/finance/fin-freshness.ts";
 import { agingPartiesInBucket } from "../src/pages/m/screens/finance/fin-overview-lib.ts";
 import { pvAdvanceSen, pvAllocs } from "../src/pages/m/lib/pv-mobile.ts";
-import { OLDER_PAYMENT_ACTIONS, buildOlderPayments, olderChipMatches, olderRouteId, parseOlderRouteId } from "../src/pages/m/lib/older-payments.ts";
+import { buildOlderPayments, olderActionUrl, olderActions, olderPerm, olderChipMatches, olderRouteId, parseOlderRouteId } from "../src/pages/m/lib/older-payments.ts";
 
 const read = (p) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
 const dir = "src/pages/m/screens/finance/";
@@ -116,7 +116,7 @@ test("an AP voucher shows the bills it settled and any advance", () => {
   assert.match(src, /kind === "AP" && lines\.length === 0 \? null/, "no empty Account lines card on an AP payment");
 });
 
-// ---- Older payments (read-only) --------------------------------------------------------------------------------
+// ---- Older payments --------------------------------------------------------------------------------
 const sp = [
   { paymentNo: "SP-1", supplierName: "Timber Co", date: "2026-09-02", totalBankSen: 10000, lifecycleState: "ACTIVE", bankAccount: "HLBB", lines: [{ piNo: "PI-1", purchaseInvoiceId: "p1", amountSen: 10000 }] },
   { paymentNo: "SP-2", supplierName: "Foam Co", date: "2026-10-26", totalBankSen: 5000, lifecycleState: "VOID", lines: [{ purchaseInvoiceId: "", amountSen: 5000 }] },
@@ -166,12 +166,18 @@ test("older payments: the route id round-trips to the right record type, and rej
   assert.match(route, /lazy\(\(\) => import\("\.\/OlderPayments"\)/, "loaded on demand, not in the Finance chunk");
 });
 
-test("older payments are READ-ONLY: no actions, no write calls, the desktop's own sources, permissions respected", () => {
-  assert.deepEqual(OLDER_PAYMENT_ACTIONS, []);
+test("older payments: void, delete and restore go to each document's own address, with its own right and the desktop's sources", () => {
+  assert.deepEqual(olderActions("ACTIVE"), ["void", "delete"]);
+  assert.deepEqual(olderActions("VOID"), ["unvoid", "delete"]);
+  assert.deepEqual(olderActions("DELETED"), ["unvoid"]);
+  assert.equal(olderActionUrl({ door: "SP", no: "SP-1" }), "/api/supplier-payments/SP-1/lifecycle");
+  assert.equal(olderActionUrl({ door: "OCP", no: "OCP/1" }), "/api/accounting/other-party-payments/OCP%2F1/lifecycle");
+  assert.equal(olderActionUrl({ door: "FT", no: "FT-1" }), "/api/accounting/fund-transfers/FT-1/lifecycle");
+  assert.deepEqual(olderPerm("SP"), ["invoices", "update"]);
+  assert.deepEqual(olderPerm("FT"), ["accounting", "update"]);
   const ui = read(dir + "OlderPayments.tsx");
-  assert.doesNotMatch(ui, /method:|fetch\(|\/lifecycle|\/void|\/allocat/i, "no request is made from this file");
+  assert.match(ui, /const may = hasPermission\(\.\.\.olderPerm\(p\.door\)\);/, "no action without the server's own right");
   assert.doesNotMatch(read(dir + "older-data.ts").split("useOlderPayments")[1] ?? "", /method:|fetch\(/, "the hook only reads");
-  assert.doesNotMatch(ui, /FinDock|More actions/);
   const data = read(dir + "older-data.ts");
   assert.match(data, /SP_URL = "\/api\/supplier-payments"/);
   assert.match(data, /OCP_URL = "\/api\/accounting\/other-party-payments\?type=CREDITOR"/);

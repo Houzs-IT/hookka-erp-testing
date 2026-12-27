@@ -1,21 +1,16 @@
-// The /m dashboard tabs ARE the desktop merged-dashboard views (owner
-// 2026-10-17: "手机版本你也可以调整"). The phone used to carry its own copy of
-// every tab (~2,800 lines) that had drifted from the desktop — different KPI
-// definitions, no costing, no progressive revenue, the old Overview. Rendering
-// the same components means a figure on the phone is the figure on the desktop,
-// by construction. They are responsive (2-column tiles, scrolling tables), and
-// sit on a light surface because their colours are the desktop palette.
-// Sub-tabs keep the /m pill strip and the same ?sub= keys as the desktop.
+// The computer dashboard's own views on the phone (owner 2026-10-17: "手机版本你也可以调整"): the same components, so a
+// figure on the phone is the figure on the computer. Service and OCR are the phone dashboard's views
+// (HomeDashboard.tsx); PeopleTab is Employees > Overview. They sit on a light surface because their colours are the
+// computer palette. Sub-tabs keep the same ?sub= keys as the computer.
 import type { ReactNode } from "react";
-import { SalesOrdersView } from "../../../../dashboards/SalesOrdersView";
-import { OperationsView } from "../../../../dashboards/OperationsView";
 import { EmployeesDashboard } from "../../../../dashboards/EmployeesDashboard";
 import { ServiceView } from "../../../../dashboards/ServiceView";
 import { OcrView } from "../../../../dashboards/OcrView";
-import type { OpsSub, ServiceSub } from "../../../../dashboards/dashboard-shared-lib";
+import type { Period, ServiceSub } from "../../../../dashboards/dashboard-shared-lib";
 import { useDashboardSub } from "../hooks";
 import { MSubPills } from "../primitives";
-import type { DashboardTabProps } from "../types";
+
+type DashboardTabProps = { period: Period; setPeriod: (p: Period) => void };
 
 function Surface({ children }: { children: ReactNode }) {
   return (
@@ -32,21 +27,7 @@ function Surface({ children }: { children: ReactNode }) {
   );
 }
 
-export function SalesTab({ period, setPeriod, months }: DashboardTabProps) {
-  return <Surface><SalesOrdersView period={period} months={months} onPeriodChange={setPeriod} /></Surface>;
-}
-
-export function OperationsTab({ period, setPeriod }: DashboardTabProps) {
-  const { sub, setSub, subs } = useDashboardSub("operations");
-  return (
-    <>
-      <MSubPills subs={subs} active={sub} onChange={setSub} />
-      <Surface><OperationsView period={period} sub={sub as OpsSub} onPeriodChange={setPeriod} /></Surface>
-    </>
-  );
-}
-
-export function PeopleTab({ period }: DashboardTabProps) {
+export function PeopleTab({ period }: { period: Period }) {
   return <Surface><EmployeesDashboard period={period} /></Surface>;
 }
 

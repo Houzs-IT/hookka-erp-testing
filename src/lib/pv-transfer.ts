@@ -12,6 +12,13 @@
 
 export const PV_KIND_TRANSFER = "TRANSFER";
 
+/** What a person typed on an old Fund Transfer: its ledger text without the "Transfer <no>" the system puts in front. */
+export const fundTransferReference = (no: string, description: string | null | undefined): string => {
+  const d = String(description ?? "");
+  const head = `Transfer ${no}`;
+  return d === head ? "" : d.startsWith(`${head} · `) ? d.slice(head.length + 3) : d;
+};
+
 export type TransferCoaRow = { specialAccountType: string | null; isPostable: number | null };
 
 export type PvTransfer = {

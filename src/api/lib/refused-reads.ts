@@ -19,6 +19,14 @@ export function stopIfRefused(db: object, before = 0): void {
   if (refused.length > before) throw refused[before];
 }
 
+/** A figure worked out from many reads: without one of them it is another figure, then none at all. */
+export async function whole<T>(db: object, work: () => Promise<T>): Promise<T> {
+  const before = refusedReads(db).length;
+  const out = await work();
+  stopIfRefused(db, before);
+  return out;
+}
+
 /** The same question is being asked again: only that answer counts. */
 export function askedAgain(db: object, e: unknown): void {
   const refused = (db as { refused?: unknown[] }).refused;

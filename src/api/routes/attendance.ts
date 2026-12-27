@@ -41,7 +41,7 @@ import { emitAudit } from "../lib/audit";
 import { autofillWorkingHoursFromPunch, ensureDeptScanEvents } from "../lib/punch-autofill";
 import { ensurePayRuleVersions } from "../lib/pay-rules-store";
 import { refusedReads, stopIfRefused } from "../lib/refused-reads";
-import type { SupabaseAdapter } from "../lib/supabase-compat";
+import { isNoAnswer, type SupabaseAdapter } from "../lib/supabase-compat";
 import { hhmmToMinutes } from "../../lib/attendance-rules";
 import { AUTO_DOCK_SOURCE, ensureDeductionSourceColumn, maybeApplyAutoPunchDock } from "../lib/attendance-deduct";
 import { isPayrollLocked, PAYROLL_LOCKED_ERROR } from "../lib/remove-worker-day";
@@ -365,7 +365,8 @@ async function applyPunchTimes(
       try {
         const made = await autofillWorkingHoursFromPunch(tx, { attendanceId: id, workerId: row.employeeId, date: row.date, clockIn: newIn, clockOut: newOut, homeDeptCode: row.departmentCode });
         hoursRefreshed = made.created > 0;
-      } catch {
+      } catch (e) {
+        if (isNoAnswer(e)) throw e; // cut off half way: undo the times too, a day without hours counts as absent
         /* best-effort, like the punch itself: the times are saved; the office can key the hours */
       }
     }
@@ -374,7 +375,8 @@ async function applyPunchTimes(
     if (newOut) {
       try {
         await maybeApplyAutoPunchDock(tx, { workerId: row.employeeId, date: row.date, clockIn: newIn, clockOut: newOut });
-      } catch {
+      } catch (e) {
+        if (isNoAnswer(e)) throw e;
         /* "no dock" is the safe fallback */
       }
     }

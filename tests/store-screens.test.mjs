@@ -8,7 +8,7 @@ const read = (p) => readFileSync(new URL(`../src/pages/${p}`, import.meta.url), 
 
 test("the dashboard picker lists built views only", () => {
   const src = read("m/screens/dashboard/HomeDashboard.tsx");
-  assert.match(src, /DASHBOARD_VIEWS\.filter\(\(v\) => v\.built && allowed\.includes\(v\.key\)\)/);
+  assert.match(src, /DASHBOARD_VIEWS\.filter\(\(v\) => allowed\.includes\(v\.key\)\)/);
   assert.doesNotMatch(src, />Coming soon</);
 });
 

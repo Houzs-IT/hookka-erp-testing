@@ -59,7 +59,9 @@ type Overview = {
 type WrongAnswer = { id: string; at: string; staffId: string; name: string; kind: string; metricId: string; question: string; mcpValue: string; staffValue: string; status: string; ticket: string };
 type Tab = "approvals" | "perms" | "connect" | "activity";
 const TAB_HASH: Record<Tab, string> = { approvals: "#ai-approvals", perms: "#ai-permissions", connect: "#ai-connect", activity: "#ai-activity" };
-const tabFromHash = (h: string): Tab => (Object.entries(TAB_HASH).find(([, v]) => v === h)?.[0] as Tab | undefined) ?? "approvals";
+/** On a phone the approvals have their own screen (/m/ai-approvals), so this page opens on Connect there. */
+const homeTab = (): Tab => (isPhoneViewport() ? "connect" : "approvals");
+const tabFromHash = (h: string): Tab => (Object.entries(TAB_HASH).find(([, v]) => v === h)?.[0] as Tab | undefined) ?? homeTab();
 type UserOpt = { id: string; name: string };
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32] focus-visible:ring-offset-1";
@@ -421,6 +423,7 @@ export default function AiConnectorPage() {
     if (location.hash) setTabState(tabFromHash(location.hash));
   }, [location.key, location.hash]);
   const setTab = (t: Tab) => {
+    if (t === "approvals" && isPhoneViewport()) return navigate(AI_APPROVALS_MOBILE_HREF);
     setTabState(t);
     window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${TAB_HASH[t]}`);
   };
@@ -495,7 +498,7 @@ export default function AiConnectorPage() {
       ? `You can change: ${(me.myChangeModules ?? []).map(niceModule).join(", ")}`
       : "You can change: nothing yet";
   const tabs: [Tab, string][] = ([["approvals", "Approvals"], ["perms", "AI permissions"], ["connect", "Connect"], ["activity", "Activity"]] as [Tab, string][]).filter(([k]) => admin || k !== "perms");
-  const shownTab: Tab = !admin && tab === "perms" ? "approvals" : tab;
+  const shownTab: Tab = !admin && tab === "perms" ? homeTab() : tab;
   const subs: ["changes" | "wrong" | "usage", string][] = ([["changes", "AI changes"], ["wrong", "Wrong answers"], ["usage", "Usage & checks"]] as ["changes" | "wrong" | "usage", string][]).filter(([k]) => admin || k !== "usage");
   const shownSub = !admin && sub === "usage" ? "changes" : sub;
 

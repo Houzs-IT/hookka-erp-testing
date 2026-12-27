@@ -265,7 +265,7 @@ test("Employees reads every input of the salary and gives a failure its own word
 
 // ---- shell + gating (source guards) --------------------------------------------------------------------------------------
 test("Employees is built and is a Day view on the same period rule as Operations", () => {
-  assert.equal(DASHBOARD_VIEWS.find((v) => v.key === "people").built, true);
+  assert.ok(DASHBOARD_VIEWS.some((v) => v.key === "people"));
   assert.equal(viewAllowsDay("people"), true);
   const day = { mode: "monthly", month: "2026-10", day: "2026-10-23" };
   assert.equal(effectivePeriod("people", day).day, "2026-10-23");

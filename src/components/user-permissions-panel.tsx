@@ -12,7 +12,7 @@
 // access and are shown read-only.
 // ---------------------------------------------------------------------------
 import { humanizeError, serverWords } from "@/lib/humanize-error";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Search, Save, RotateCcw, Lock, Loader2 } from "lucide-react";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { roleLabel } from "@/lib/role-labels";
@@ -53,10 +53,13 @@ export function UserPermissionsPanel({
   users,
   currentUserId,
   onFlash,
+  onlyUserId,
 }: {
   users: PanelUser[];
   currentUserId: string | undefined;
   onFlash: (msg: string, kind: "ok" | "err") => void;
+  /** The phone's account page: open this account at once, without the list of accounts. */
+  onlyUserId?: string;
 }) {
   const { data: catalogResp } = useCachedJson<{ data?: CatalogEntry[] }>("/api/user-permissions/catalog");
   const catalog = useMemo(() => catalogResp?.data ?? [], [catalogResp]);
@@ -113,6 +116,13 @@ export function UserPermissionsPanel({
     },
     [catalog, confirm, dirty, onFlash],
   );
+
+  const openedRef = useRef(false);
+  useEffect(() => {
+    if (!onlyUserId || !catalog.length || openedRef.current) return;
+    openedRef.current = true;
+    void open(onlyUserId);
+  }, [onlyUserId, catalog, open]);
 
   const toggle = (key: string) =>
     setDraft((d) => {
@@ -201,10 +211,10 @@ export function UserPermissionsPanel({
   const locked = !!access?.locked;
 
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[280px_1fr]">
+    <div className={`grid grid-cols-1 gap-4 ${onlyUserId ? "" : "lg:grid-cols-[280px_1fr]"}`}>
       {confirmDialog}
       {/* Accounts */}
-      <div className="rounded-lg border border-[#E2DDD8] bg-white">
+      {onlyUserId ? null : <div className="rounded-lg border border-[#E2DDD8] bg-white">
         <div className="border-b border-[#E2DDD8] p-3">
           <div className="relative">
             <Search className="absolute left-2 top-2.5 h-4 w-4 text-[#9CA3AF]" />
@@ -245,7 +255,7 @@ export function UserPermissionsPanel({
             </li>
           ))}
         </ul>
-      </div>
+      </div>}
 
       {/* Access grid */}
       <div className="rounded-lg border border-[#E2DDD8] bg-white">

@@ -40,7 +40,9 @@ import { kindAllowed, meetingsEmailEnabled } from "../lib/mcp-actions";
 import { summariseCustomer, summariseServiceCases } from "../lib/mcp-round5-read";
 import { WRAPPERS, WRAPPER_MODULE } from "../lib/mcp-change-wrappers";
 import { pendingApprovals } from "../lib/mcp-approvals";
-import { kvReadPaths } from "../lib/mcp-change";
+import { kvReadPaths, shownPath } from "../lib/mcp-change";
+import { canBeTried, tryWithoutSaving, type TrialResult } from "../lib/mcp-trial";
+import { pickDbUrl } from "../lib/db-url";
 import { MCP_ACTION_HEADER, MCP_INNER_HEADER, armConfirmedAction, mcpInnerSecret, rememberVerified } from "../lib/mcp-inner";
 import { emitAudit } from "../lib/audit";
 import { APPROVALS_PATH, confirmPending, proposeChange, proposeWrite, WRITE_PERMISSIONS, type ActionDeps, type WriteKind } from "../lib/mcp-write-actions";
@@ -1643,6 +1645,33 @@ async function innerAction(c: Context<Env>, id: McpIdentity, token: string, acti
   return { status: res.status, body: await res.json().catch(() => null) };
 }
 
+/** A proposed change tried without saving, as the person (lib/mcp-trial.ts). null = not tried. */
+async function innerTrial(c: Context<Env>, id: McpIdentity, token: string, route: { method: string; path: string; body: unknown; upload?: unknown }): Promise<TrialResult | null> {
+  const dbUrl = pickDbUrl(c.env, c.req.url);
+  if (!appRef || !dbUrl || route.upload || !canBeTried(route.path) || !isCanonicalInnerTarget(route.path)) return null;
+  const app = appRef;
+  const r = await tryWithoutSaving({
+    tokenId: id.tokenId,
+    request: new Request(originOf(c) + route.path, {
+      method: route.method,
+      headers: { authorization: `Bearer ${token}`, [MCP_INNER_HEADER]: mcpInnerSecret(), "content-type": "application/json", accept: "application/json" },
+      body: route.body === undefined || route.body === null ? undefined : JSON.stringify(route.body),
+    }),
+    env: c.env as unknown as Record<string, unknown>,
+    dbUrl,
+    send: (req, env, ctx) => app.fetch(req, env, ctx),
+    keepAlive: (p) => {
+      try {
+        c.executionCtx.waitUntil(p);
+      } catch {
+        /* no ExecutionContext (tests): it runs all the same */
+      }
+    },
+  });
+  if (!r.answered) console.log(`[mcp-trial] ${route.method} ${shownPath(route.path)} not decided: ${r.why}`);
+  return r;
+}
+
 /** Mail Center reads used only by propose_mail_reply (not reachable through erp_get). */
 const MAIL_FIXED = /^\/api\/mail-center\/(threads\/[A-Za-z0-9._-]{1,80}|addresses)$/;
 
@@ -1665,6 +1694,7 @@ function actionDeps(c: Context<Env>, id: McpIdentity, token: string): ActionDeps
       return r.ok ? { status: 200, body: r.value } : { status: r.status, body: { error: r.message } };
     },
     write: (actionId, req) => innerAction(c, id, token, actionId, req),
+    tryOut: (req) => innerTrial(c, id, token, req),
     can: (resource, action) => hasPermission(c, resource, action),
     audit: async (kind, ref, after) => {
       await emitAudit(c, { resource: kind === "case_note" ? "service-cases" : "purchase-orders", resourceId: ref, action: "update", after, source: "ai-connector" });

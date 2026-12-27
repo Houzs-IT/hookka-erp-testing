@@ -9,7 +9,7 @@ import { effectiveSalarySenForMonth } from "../../lib/labor-engine";
 import { computeLabourToDate, isOutsourceWorker, runningMonthYm, type LabourMonth, type LabourToDate, type TdEntry, type TdPayslip, type TdWorker } from "../../lib/labour-to-date";
 import { loadPayRuleVersions } from "./pay-rules-store";
 import { projectedPayslipsForMonth } from "./labour-projection";
-import { refusedReads, stopIfRefused } from "./refused-reads";
+import { whole } from "./refused-reads";
 import { requestMemo, timed } from "./step-timing";
 
 export { runningMonthYm } from "../../lib/labour-to-date";
@@ -146,14 +146,6 @@ async function loadLabourToDateUntimed(
 
   const payRuleVersions = await loadPayRuleVersions(db);
   return computeLabourToDate({ ym, entries, workers, payslips, deductions, holidays, payRuleVersions, factoryDeptCodes, productionDeptCodes, outsourceWorkerIds, finished });
-}
-
-/** Without its docks or its salary history it is another figure: then none at all. */
-async function whole<T>(db: object, work: () => Promise<T>): Promise<T> {
-  const before = refusedReads(db).length;
-  const out = await work();
-  stopIfRefused(db, before);
-  return out;
 }
 
 // Once per month per read request (2026-10-19, 「优化加载速度」): the P&L

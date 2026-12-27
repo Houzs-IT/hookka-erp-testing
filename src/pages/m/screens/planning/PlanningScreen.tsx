@@ -3,8 +3,9 @@
 //
 // Visuals: Claude Design `Planning v2.dc.html`; behaviour: CHANGES.md §1-7 and
 // the desktop Planning page. Three views in place (?tab=schedule|capacity|
-// tracker) plus two view-only screens from the ⋯ menu (?screen=lead-times|
-// proposals). Lead Times and Proposals never write; the two reports are the
+// tracker) plus two screens from the ⋯ menu (?screen=lead-times|proposals).
+// Everything the computer page does is here (saves: src/lib/planning-actions.ts;
+// who did what: src/lib/planning-work.ts); the two reports are the
 // existing server-rendered pages, opened in a new tab.
 //
 //   Schedule  GET /api/planning/schedule/:dept        (scheduler-assigned days)
@@ -100,7 +101,7 @@ export function PlanningScreen() {
   };
   const closeScreen = () => setUrl({ screen: null, pstatus: null });
 
-  // Lead Times / Proposals are reading pages: keep them a readable column on tablet.
+  // Lead Times / Proposals: a readable column on tablet.
   // The three tabs use the full width (their card lists go multi-column instead).
   const column = (children: React.ReactNode) => (
     <div style={{ maxWidth: tablet ? 760 : undefined, margin: "0 auto", boxSizing: "border-box" }}>{children}</div>
@@ -160,6 +161,7 @@ export function PlanningScreen() {
               gridMaxColumns={gridMaxColumns}
               onOpenProposals={() => setUrl({ screen: "proposals", pstatus: "PENDING" })}
               onOpenLoading={setLoadingDept}
+              onOpenOrder={openOrder}
             />
           )
         ) : null}
