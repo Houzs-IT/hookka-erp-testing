@@ -175,11 +175,6 @@
       "file": "src/api/routes/production-orders/_helpers.ts",
       "src": "const completedCutoffIso = completedCutoffDate.toISOString().slice(0, 10);",
       "reason": "coarse 35-day look-back filter; one day either way is inside its margin"
-    },
-    {
-      "file": "src/api/routes/worker.ts",
-      "src": "resolvePayRulesAsOf(workerPayRules, now.toISOString().slice(0, 10))",
-      "reason": "payroll: the worker portal live pay estimate must use the SAME clock as the office payroll engine; moving only the phone makes phone != payslip for 8 h a day. Fix with payroll (owner yes)"
     }
   ]
 }

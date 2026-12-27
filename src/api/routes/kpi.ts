@@ -273,13 +273,15 @@ export async function workerKpiPayoutsForPayroll(
   c: Context<Env>,
   period: string,
   workers: PayrollWorkerRef[],
+  /** Asks who holds a KPI together with the caller's other questions (joinedReads). */
+  reads: D1Database = c.var.DB,
 ): Promise<Map<string, number>> {
   const out = new Map<string, number>();
   let holders: Set<string>;
   try {
     // Worker / department subjects exist only for the default org (workers
     // have no org_id), so this read needs no org of its own.
-    const res = await c.var.DB.prepare(
+    const res = await reads.prepare(
       `SELECT DISTINCT userId AS "subjectId" FROM kpi_assignments
         WHERE isActive = TRUE AND (userId LIKE 'worker:%' OR userId LIKE 'dept:%')`,
     ).all<{ subjectId: string }>();

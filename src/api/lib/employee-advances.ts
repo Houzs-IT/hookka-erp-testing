@@ -29,6 +29,8 @@
 // camelCased, so every read here is dual-keyed.
 // ---------------------------------------------------------------------------
 
+import { runSelfApply } from "./self-apply";
+
 /** The subset of D1Database this module needs (kept narrow so tests can stub). */
 interface Runner {
   prepare(sql: string): {
@@ -144,7 +146,7 @@ let _applied = false;
  */
 export async function ensureAdvanceTables(db: Runner): Promise<void> {
   if (_applied) return;
-  for (const sql of DDL) await db.prepare(sql).run();
+  await runSelfApply(db, "employee-advances", DDL);
   _applied = true;
 }
 

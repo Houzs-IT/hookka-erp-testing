@@ -308,22 +308,41 @@ export async function computeMonthlyEfficiencyByWorker(
   const { sql: jcScopeSql, binds: jcScopeBinds } = scopeFilter(scope, "departmentCode", PO_IN_CATEGORY);
   const { sql: wheScopeSql, binds: wheScopeBinds } = scopeFilter(scope, "departmentCode", "category = ?");
 
+  // None of these needs another's answer: asked together, used below one by one.
+  const [deptRes, jcRes, addProdByWorker, wheRes, allHelpers] = await Promise.all([
+    db
+      .prepare("SELECT code, isProduction FROM departments")
+      .bind()
+      .all<{ code: string; isProduction: number | boolean | null }>(),
+    db
+      .prepare(jcProdMinutesSql(jcScopeSql, Boolean(workerId)))
+      .bind(periodStart, periodEnd, ...jcScopeBinds, ...one, periodStart, periodEnd, ...jcScopeBinds, ...one)
+      .all<{ workerId: string; productionMinutes: number | string | null }>(),
+    computeApprovedAddProdMinutesByWorker(db, periodStart, periodEnd, scope, workerId),
+    db
+      .prepare(
+        `SELECT workerId, departmentCode, date, hours
+         FROM working_hour_entries
+        WHERE date >= ? AND date <= ?${wheScopeSql}${workerId ? " AND workerId = ?" : ""}`,
+      )
+      .bind(periodStart, periodEnd, ...wheScopeBinds, ...one)
+      .all<{
+        workerId: string;
+        departmentCode: string;
+        date: string;
+        hours: number | string | null;
+      }>(),
+    helperWorkerIds(db),
+  ]);
+
   // 1. Which departments count toward the efficiency denominator. Truthy
   //    isProduction (1 / true) only — same test the Overview uses.
-  const deptRes = await db
-    .prepare("SELECT code, isProduction FROM departments")
-    .bind()
-    .all<{ code: string; isProduction: number | boolean | null }>();
   const productionDeptCodes = new Set<string>();
   for (const d of deptRes.results ?? []) {
     if (d.isProduction) productionDeptCodes.add(d.code);
   }
 
   // 2. Production minutes per worker (numerator).
-  const jcRes = await db
-    .prepare(jcProdMinutesSql(jcScopeSql, Boolean(workerId)))
-    .bind(periodStart, periodEnd, ...jcScopeBinds, ...one, periodStart, periodEnd, ...jcScopeBinds, ...one)
-    .all<{ workerId: string; productionMinutes: number | string | null }>();
   const prodMinByWorker = new Map<string, number>();
   for (const r of jcRes.results ?? []) {
     prodMinByWorker.set(
@@ -336,13 +355,6 @@ export async function computeMonthlyEfficiencyByWorker(
   // A worker who legitimately spent longer than the WIP standard on a job gets
   // that approved extra time credited as production output. Excluded entirely
   // when there are no approved claims (map empty) → unchanged efficiency.
-  const addProdByWorker = await computeApprovedAddProdMinutesByWorker(
-    db,
-    periodStart,
-    periodEnd,
-    scope,
-    workerId,
-  );
   for (const [wid, mins] of addProdByWorker) {
     prodMinByWorker.set(wid, (prodMinByWorker.get(wid) ?? 0) + mins);
   }
@@ -350,23 +362,9 @@ export async function computeMonthlyEfficiencyByWorker(
   // 3. Working-hour rows for the window — sum production-dept hours (the
   //    denominator) and count distinct entry-days per worker. Raw rows are
   //    aggregated in JS so the distinct-date count is exact across depts.
-  const wheRes = await db
-    .prepare(
-      `SELECT workerId, departmentCode, date, hours
-         FROM working_hour_entries
-        WHERE date >= ? AND date <= ?${wheScopeSql}${workerId ? " AND workerId = ?" : ""}`,
-    )
-    .bind(periodStart, periodEnd, ...wheScopeBinds, ...one)
-    .all<{
-      workerId: string;
-      departmentCode: string;
-      date: string;
-      hours: number | string | null;
-    }>();
   // Helpers (owner 2026-11-18 「当他们scan了 就代表那天不是helper了」): a helper
   // is a worker on a day he scanned — those days' hours are his efficiency's
   // denominator; a day with no scan is a helper day and stays out.
-  const allHelpers = await helperWorkerIds(db);
   const helpers = workerId ? new Set(one.filter((id) => allHelpers.has(id))) : allHelpers;
   // Not caught: payslips read this, and a lost scan day would drop hours but keep their minutes.
   const extraTime = helpers.size ? await loadApprovedExtraTime(db, periodStart, periodEnd, workerId) : [];

@@ -860,6 +860,20 @@ app.post("/api/internal/warm-lists", async (c) => {
       fail("deptCompleted", e);
     }
   }]);
+  // 9. Every worker's own Home, History and My Pay, before the shift starts.
+  steps.push(["workerPages", async () => {
+    try {
+      const { warmWorkerPages } = await import("./routes/worker");
+      const r = await warmWorkerPages(c.var.DB, hasTime);
+      if (!r) return;
+      out.workerPages = { ok: r.failed === 0, ...r };
+      if (r.failed > 0) warm.failed.push(`workerPages x${r.failed}`);
+      else note("workerPages", r.made > 0);
+      if (r.made + r.failed < r.due) warm.deferred.push(`workerPages x${r.due - r.made - r.failed}`);
+    } catch (e) {
+      fail("workerPages", e);
+    }
+  }]);
   // Hours and docks of punches whose work was cut off or failed. This is pay, so it
   // does not take turns with the others: always first, one short question when there
   // is nothing.

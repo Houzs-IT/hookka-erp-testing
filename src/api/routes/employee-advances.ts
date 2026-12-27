@@ -297,6 +297,7 @@ app.put("/:id", async (c) => {
   )
     .bind(date, amountSen, note || null, id)
     .run();
+  await bumpWorkerPackVerCtx(c, [current.workerId]);
   const row = await c.var.DB.prepare(
     `SELECT ${SELECT_COLS} FROM employee_advances WHERE id = ?`,
   )
@@ -330,6 +331,7 @@ app.delete("/:id", async (c) => {
     );
   }
   await c.var.DB.prepare("DELETE FROM employee_advances WHERE id = ?").bind(id).run();
+  await bumpWorkerPackVerCtx(c, [rowToAdvance(existing).workerId]);
   return c.json({ success: true, data: { id } });
 });
 

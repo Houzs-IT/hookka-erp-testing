@@ -11,7 +11,7 @@
 //   PUT  /api/payslips                        → bulk status update for period
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
-import { bumpWorkerPackVerCtx } from "../lib/worker-pack-version";
+import { bumpAllWorkers, bumpWorkerPackVerCtx } from "../lib/worker-pack-version";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
@@ -1713,6 +1713,8 @@ app.put("/", async (c) => {
     )
       .bind(status, period)
       .run();
+    // Every worker sees his approved month at once.
+    await bumpAllWorkers(c.var.DB);
     // Approving (or paying) a month makes its advances a signed-off fact —
     // lock them. Putting it back to DRAFT hands them back to the office. This
     // is what "editable and deletable while unsettled" actually keys on.
