@@ -8424,7 +8424,7 @@ My first fix "batched" the 300 statements. It deployed, and the beat kept dying.
 `SupabaseAdapter.batch()` (`lib/supabase-compat.ts`) opens ONE transaction then loops
 `await tx.unsafe(...)` **per statement**. It buys ATOMICITY, not fewer round-trips.
 **Anywhere in this codebase reaching for `db.batch()` expecting a perf win is getting
-none.** Only FEWER STATEMENTS help — which is what CHUNK 40→500 really did.
+none** (until 2026-12-27: since BUG-2026-12-27-121352 a batch goes out as a whole). Only FEWER STATEMENTS help — which is what CHUNK 40→500 really did.
 
 **Fix:** set-based — `UPDATE job_cards SET dueDate = CASE id WHEN … END WHERE id IN (…)`
 plus one `UPDATE schedule_proposals … WHERE id IN (…)`. Two statements per 200-row
