@@ -154,9 +154,6 @@ function rowToApi(r: StockAdjustmentRow) {
   };
 }
 
-// ---------------------------------------------------------------------------
-// GET /api/stock-adjustments — list, optionally filtered by type / itemId /
-// date range. Newest first.
 /**
  * The instant a YYYY-MM-DD starts in Malaysia (`days` later), written as
  * adjustedAt is (UTC ISO). Null for anything else, which is compared as sent.
@@ -167,6 +164,9 @@ export function malaysiaMidnight(day: string, days = 0): string | null {
   return Number.isNaN(start) ? null : new Date(start + days * 86_400_000).toISOString();
 }
 
+// ---------------------------------------------------------------------------
+// GET /api/stock-adjustments — list, optionally filtered by type / itemId /
+// date range. Newest first.
 // ---------------------------------------------------------------------------
 app.get("/", async (c) => {
   const denied = await requireAnyRead(c, STOCK_ADJUSTMENTS_READ);

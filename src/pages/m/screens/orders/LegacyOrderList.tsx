@@ -124,8 +124,8 @@ export function LegacyOrderList() {
         </div>
       ) : rows.length === 0 ? (
         <div role="status" style={{ margin: "14px 18px 0", background: M.card, borderRadius: 16, boxShadow: SH_CARD, padding: "26px 20px", textAlign: "center" }}>
-          <div style={{ fontSize: 15, fontWeight: 700, color: M.raisin }}>{all.length ? "No repair orders match" : "No repair orders"}</div>
-          <div style={{ fontSize: 13, lineHeight: 1.5, color: M.ink, marginTop: 6 }}>{all.length ? "Try a different search or status." : "New ones are created from a Service Case."}</div>
+          <div style={{ fontSize: 15, fontWeight: 700, color: M.raisin }}>{list.searchPending ? "Searching…" : all.length ? "No repair orders match" : "No repair orders"}</div>
+          <div style={{ fontSize: 13, lineHeight: 1.5, color: M.ink, marginTop: 6 }}>{list.searchPending ? "Looking through the older orders too." : all.length ? "Try a different search or status." : "New ones are created from a Service Case."}</div>
         </div>
       ) : (
         <div role="list" aria-label="Repair orders" style={{ padding: "12px 18px 120px", display: "grid", gridTemplateColumns: mode === "phone" ? "minmax(0,1fr)" : "repeat(2,minmax(0,1fr))", gap: 11 }}>

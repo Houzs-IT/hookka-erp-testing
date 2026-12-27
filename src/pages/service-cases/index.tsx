@@ -814,7 +814,9 @@ export default function ServiceCasesListPage() {
             virtualize
             maxHeight="calc(100vh - 320px)"
             emptyMessage={
-              cases.length === 0
+              list.searchPending
+                ? "Searching older cases…"
+                : cases.length === 0
                 ? "No service cases yet — click 'New Service Case' to log the first one."
                 : "No cases in this status."
             }

@@ -182,7 +182,7 @@ export default function DeliveryReturnsPage() {
         loading={loading}
         gridId="delivery-returns"
         onRowClick={(row) => navigate(`/delivery-returns/${row.id}`)}
-        emptyMessage="No delivery returns yet."
+        emptyMessage={list.searchPending ? "Searching older returns…" : "No delivery returns yet."}
         onSearchChange={setSearch}
         alwaysSearchKeys={list.cut ? ["customerName", "companySOId", "doNo", "customerPOId"] : undefined}
       />

@@ -110,7 +110,9 @@ export function ServiceCasesScreen() {
   if (filters.overdue) activeChips.push({ label: "Overdue only", clear: () => setFilters({ ...filters, overdue: false }) });
   if (filters.sort !== "created") activeChips.push({ label: `Sort: ${SORT_LABEL[filters.sort]}`, clear: () => setFilters({ ...filters, sort: "created" }) });
 
-  const emptyCopy = narrowed
+  const emptyCopy = list.searchPending
+    ? { icon: SearchX, title: "Searching…", text: "Looking through the older cases too." }
+    : narrowed
     ? { icon: SearchX, title: "No cases match", text: list.cut ? "Try a different search or clear the filters." : "Try a different search or clear the filters. Only loaded cases are searched." }
     : rows.length === 0
       ? { icon: LifeBuoy, title: "No service cases yet", text: "Cases you open from a sales order, consignment order or external report will show here." }
@@ -157,7 +159,7 @@ export function ServiceCasesScreen() {
 
           <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 18px 4px" }}>
             <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: "1px", color: CC.brown, whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
-              {shown.length} CASE{shown.length === 1 ? "" : "S"}{list.cut ? " LOADED" : ""}{!list.cut && stageTargets.status === "ready" && overdueCount > 0 ? <span style={{ color: CC.danger }}> · {overdueCount} OVERDUE</span> : null}
+              {shown.length} CASE{shown.length === 1 ? "" : "S"}{list.cut && !narrowed ? " LOADED" : ""}{!list.cut && stageTargets.status === "ready" && overdueCount > 0 ? <span style={{ color: CC.danger }}> · {overdueCount} OVERDUE</span> : null}
             </span>
             <span style={{ flex: 1, minWidth: 8, height: 1, background: "#E6E0D9" }} />
             <button
