@@ -62,7 +62,7 @@ test("ensureWorkerPerfIndices: indexes already there send no CREATE INDEX", asyn
   const { ensureWorkerPerfIndices } = await load("worker-perf.ts");
   const ran = [];
   const all = async (sql) => ({
-    results: /pg_indexes/.test(sql) ? [{ i: "idx_job_cards_completed_date" }, { i: "idx_attendance_employee_date" }] : [],
+    results: /pg_indexes/.test(sql) ? [{ i: "idx_job_cards_completed_date" }, { i: "idx_attendance_employee_date" }, { i: "idx_piece_pics_pic1" }, { i: "idx_piece_pics_pic2" }, { i: "idx_job_cards_completed_day" }] : [],
   });
   await ensureWorkerPerfIndices({
     prepare: (sql) => ({ bind: () => ({ all: () => all(sql) }), all: () => all(sql), run: async () => { ran.push(sql); } }),
