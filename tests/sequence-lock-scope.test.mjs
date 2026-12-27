@@ -14,6 +14,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   coveringFabCut,
+  fabCutFinder,
   enforcedSequenceBlockers,
   SEQUENCE_LOCK_NOT_ENFORCED_UPSTREAM,
   SEQUENCE_UNLOCK_ROLES,
@@ -310,5 +311,51 @@ test("server gate, race re-check and desktop padlock all add the covering Fab Cu
   assert.match(helpers, /all = await withCoveringFabCut\(db, productionOrderId, all\);/);
   assert.match(helpers, /const all = await withCoveringFabCut\(db, jc\.productionOrderId \?\? "", res\.results \?\? \[\]\);/);
   const page = readFileSync(new URL("../src/pages/production/index.tsx", import.meta.url), "utf8");
-  assert.match(page, /coveringFabCut\(o as unknown as Parameters<typeof coveringFabCut>\[0\], mergedFc\)/);
+  assert.match(page, /const coveringFabCut = fabCutFinder\(mergedFc\);\s+for \(const o of filteredOrders\)/);
+  assert.match(page, /coveringFabCut\(o as unknown as Parameters<typeof coveringFabCut>\[0\]\)/);
+});
+
+// ---------------------------------------------------------------------------
+// A whole Fab Sew sheet at once: the finder answers like the rule written out,
+// and does not read every cut card again for every order (BUG-2026-12-27-192034).
+// ---------------------------------------------------------------------------
+const writtenOut = (order, candidates) => {
+  const docs = [order.companySOId, order.salesOrderId, order.companyCOId, order.consignmentOrderId].filter(Boolean);
+  const base = order.baseModel || order.productCode.split("-")[0];
+  return candidates.filter((fc) => {
+    const [scope, fcBase, fcFabric, last] = fc.wipKey.split("::");
+    if (last !== "FAB_CUT" || fc.departmentCode !== "FAB_CUT") return false;
+    if (scope === order.id) return true;
+    return docs.includes(scope) && fcFabric === order.fabricCode && (fcBase === base || fcBase.startsWith(order.productCode));
+  });
+};
+
+test("fabCutFinder gives every order of a sheet the same cards as the written-out rule", () => {
+  const orders = [], cards = [];
+  for (let i = 0; i < 300; i++) {
+    const so = `SO-${i % 90}`, model = ["5530", "5562", "1013"][i % 3], fabric = `F${i % 4}`;
+    const productCode = `${model}-${i % 5}A`;
+    orders.push({ id: `po-${i}`, companySOId: so, salesOrderId: `so-${i % 90}`, companyCOId: i % 7 ? null : `CO-${i}`, productCode, fabricCode: fabric });
+    const scope = [so, `po-${i}`, `so-${i % 90}`, `CO-${i}`][i % 4];
+    cards.push({ id: `fc-${i}`, departmentCode: "FAB_CUT", status: "WAITING", sequence: 0,
+      wipKey: `${scope}::${i % 6 ? model : `${productCode}+x`}::${fabric}::FAB_CUT` });
+    cards.push({ id: `own-${i}`, departmentCode: "FAB_CUT", status: "WAITING", sequence: 0, wipKey: `${so}::${model}::${fabric}` });
+  }
+  const find = fabCutFinder(cards);
+  let some = 0;
+  for (const o of orders) {
+    const want = writtenOut(o, cards).map((c) => c.id);
+    some += want.length;
+    assert.deepEqual(find(o).map((c) => c.id), want, o.id);
+  }
+  assert.ok(some > 100, "the sheet has covered orders");
+});
+
+test("a sheet of orders reads each cut card's key once, not once per order", () => {
+  let reads = 0;
+  const cards = Array.from({ length: 500 }, (_, i) => ({ id: `fc-${i}`, departmentCode: "FAB_CUT", status: "WAITING", sequence: 0,
+    get wipKey() { reads++; return `SO-${i}::5530::F::FAB_CUT`; } }));
+  const find = fabCutFinder(cards);
+  for (let i = 0; i < 500; i++) assert.equal(find({ id: `po-${i}`, companySOId: `SO-${i}`, productCode: "5530-1A", fabricCode: "F" }).length, 1);
+  assert.ok(reads <= 1000, `${reads} reads`);
 });
