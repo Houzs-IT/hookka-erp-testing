@@ -91,6 +91,8 @@ test("600 vouchers: the old call is unchanged, every voucher is reached and foun
     assert.deepEqual((await read(w, `/payment-vouchers?paged=1&q=${encodeURIComponent(q)}`)).data.map((r) => r.id), ["v0001"], q);
   }
   assert.deepEqual((await read(w, "/payment-vouchers?paged=1&id=v0001")).data.map((r) => r.id), ["v0001"]);
+  const byNo = await read(w, "/payment-vouchers?paged=1&no=HPV-T-0001&no=HPV-T-0600&no=HPV-T-9999");
+  assert.deepEqual(byNo.data.map((r) => r.id), ["v0600", "v0001"], "asked by number, as the purchase invoice does");
   assert.equal((await read(w, "/payment-vouchers?paged=1&q=%25%25")).data.length, 0, "% is not a wildcard");
   const days = await read(w, `/payment-vouchers?paged=1&from=${day(3)}&to=${day(3)}`);
   assert.deepEqual(days.data.map((r) => r.id), ["v0005", "v0004", "v0003"], "both days are included");

@@ -83,7 +83,7 @@ const OR_SEARCH = [
 ];
 
 // ---- the paged request -----------------------------------------------------
-const PAGE_PARAMS = ["paged", "before", "q", "from", "to", "status", "id"];
+const PAGE_PARAMS = ["paged", "before", "q", "from", "to", "status", "id", "no"];
 const LISTS = {
   pv: { table: "payment_vouchers", no: "pvNo", listed: PV_LISTED, chips: PV_CHIPS, search: PV_SEARCH },
   or: { table: "official_receipts", no: "orNo", listed: OR_LISTED, chips: OR_CHIPS, search: OR_SEARCH },
@@ -125,6 +125,12 @@ export function readDocPage(c: Context, kind: ListKind, orgId: string): DocPage 
   if (id) {
     clauses.push(`${table}.id = ?`);
     binds.push(id);
+  }
+  // ?no= (repeated): the documents with these numbers.
+  const nos = (c.req.queries("no") ?? []).filter(Boolean).slice(0, 100);
+  if (nos.length) {
+    clauses.push(`${table}.${no} IN (${nos.map(() => "?").join(",")})`);
+    binds.push(...nos);
   }
   const found = searchSql(ask.words, search);
   clauses.push(...found.clauses);
