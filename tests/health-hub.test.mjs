@@ -71,6 +71,37 @@ test("statuses say what was measured", () => {
   assert.equal(check(r, "database").status, "critical");
 });
 
+test("an incident that ended hours ago is told as over; one that goes on or comes back stays red", () => {
+  const bad = { p95: 4814, fiveXX: 213 };
+  const calm = { requests: 400, p95: 230, lastErrorAt: "2026-12-26T01:57:00.000Z", errorHours: 1 }; // two hours and three minutes before NOW
+  const said = (recent, inputs = {}) => {
+    const r = buildHealthReport({ ...healthy(), banner: { ...banner("red", { ...bad, ...inputs }), recent } }, NOW);
+    return { ok: r.ok, ...check(r, "speed_errors") };
+  };
+  const over = said(calm);
+  assert.deepEqual([over.ok, over.status, over.value], [true, "ok", "Over"]);
+  assert.match(over.summary, /^Normal for the last 2 hours: 95% of requests within 230 ms, no server errors\. .*213 server errors, the last at 09:57\.$/);
+  for (const [why, recent, inputs] of [
+    ["not measured", null],
+    ["still going on", { ...calm, lastErrorAt: "2026-12-26T02:30:00.000Z" }],
+    ["still slow", { ...calm, p95: 1900 }],
+    ["comes back all day", { ...calm, errorHours: 5 }],
+    ["hardly anybody used it", { ...calm, requests: 3 }],
+    ["a key is refused", calm, { keysRefused: ["Brevo"] }],
+    ["screens fail", calm, { feErrCount: 60 }],
+  ]) assert.deepEqual([said(recent, inputs).ok, said(recent, inputs).status], [false, "critical"], why);
+});
+
+test("a bad afternoon is no warning any more when the evening is quiet", () => {
+  const part = (key, opens, waits) => ({ key, label: key, fromMin: 0, hours: "", opens, waits, pages: waits ? [{ name: "Sales Orders", waits, blank: 0, people: 1, worstMs: 30000, opens, requests: [] }] : [] });
+  const at = (...parts) => check(buildHealthReport({ ...healthy(), slowTimes: { day: "2026-12-26", parts } }, NOW), "slow_times");
+  const evening = at(part("Afternoon", 200, 66), part("Evening", 90, 1));
+  assert.equal(evening.status, "ok");
+  assert.match(evening.summary, /67 times\. Worst: afternoon/);
+  assert.equal(at(part("Afternoon", 200, 66), part("Evening", 90, 20)).status, "warning");
+  assert.equal(at(part("Morning", 100, 1), part("Afternoon", 200, 66), part("Evening", 0, 0)).status, "warning");
+});
+
 test("the hub's caps are kept", () => {
   const s = healthy();
   s.problems = Array.from({ length: 50 }, () => ({ at: NOW, what: "x".repeat(500), error: "e ".repeat(500) }));
@@ -197,10 +228,13 @@ const ERROR_ROWS = {
 const askErrors = async (sql) => ({ data: ERROR_ROWS[/blob1 = '(\w+)'/.exec(sql)[1]] });
 
 test("the report names where the errors were: one line per place, the most frequent, ids and addresses left out", async () => {
-  const found = await readErrorPlaces(askErrors);
+  const found = await readErrorPlaces(askErrors, Date.parse("2026-12-26T03:00:00Z"));
   assert.deepEqual(found[0], { at: "2026-12-26T02:30:00.000Z", what: "5 server errors in 24 hours", where: "PUT /api/things/:id", error: "no such column" });
-  assert.deepEqual([found[1].what, found[1].error, found[2].error], ["1 server error in 24 hours", "busy", null]);
+  assert.deepEqual([found[1].what, found[1].error, found[2].error], ["Over: 1 server error in 24 hours, none in the last 2", "busy", null]);
   assert.equal(found.filter((p) => /server/.test(p.what)).length, 10);
+  const later = await readErrorPlaces(askErrors, Date.parse("2026-12-26T04:45:00Z"));
+  assert.equal(later[0].what, "Over: 5 server errors in 24 hours, none in the last 2");
+  assert.equal(later.at(-1).what, "7 screen errors in 24 hours");
   assert.deepEqual(found.at(-1), { at: "2026-12-26T03:00:00.000Z", what: "7 screen errors in 24 hours", where: "Worker app · Scan, /worker/scan", error: "x is not a function for [email]" });
 });
 

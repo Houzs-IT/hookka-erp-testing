@@ -1435,7 +1435,7 @@ export function SalesOrderDetail() {
                 setBillTo(found);
                 return;
               }
-              const res = await downloadSoPdf(doc, found.address);
+              const res = await downloadSoPdf(doc, found.address, found.terms);
               setPdfBusy(false);
               if (!res.ok) toast.show(res.error, "error");
             }}
@@ -1494,7 +1494,7 @@ export function SalesOrderDetail() {
             onClick={async () => {
               setBillTo(null);
               setPdfBusy(true);
-              const res = await downloadSoPdf(doc, "");
+              const res = await downloadSoPdf(doc, "", billTo?.terms);
               setPdfBusy(false);
               if (!res.ok) toast.show(res.error, "error");
             }}

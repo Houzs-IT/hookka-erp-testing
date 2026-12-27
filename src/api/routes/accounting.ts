@@ -17,6 +17,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { runSelfApply, memoizeSelfApply, selfApplyForRead, onceSelfApply } from "../lib/self-apply";
 import { saveWithNumber } from "../lib/monthly-number";
+import { dueDateForCustomer } from "../lib/invoice-due";
 import { isUniqueViolation } from "../lib/supplier-binding-unique";
 import { countedRmMonths, rmStockKeys } from "../../lib/rm-closed-month";
 import { ensurePiReceivedDate, parsePurchaseBasis, purchaseDateFor, receivedDocDate } from "../lib/pi-received-date";
@@ -21502,7 +21503,7 @@ app.post("/opening-balance/ar", async (c) => {
     }
     const now = new Date().toISOString();
     const id = `inv-ob-${crypto.randomUUID().slice(0, 8)}`;
-    const dueDate = body.dueDate || nextMonthDueDate(invoiceDate);
+    const dueDate = body.dueDate || (await dueDateForCustomer(c.var.DB, cust.id, invoiceDate));
     await c.var.DB.batch([
       c.var.DB.prepare(
         `INSERT INTO invoices (

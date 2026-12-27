@@ -270,7 +270,7 @@ test("no answer: no internet, a slow line, a busy server and a sign-in that ende
 });
 
 test("a box that is no longer in the system: said in the worker's language, with its name", async () => {
-  const { rackSaid } = await import("../src/pages/worker/use-stock-in.ts");
+  const { rackSaid } = await import("../src/lib/scan/rack-said.ts");
   const said = {};
   everyLanguage((t, lang) => {
     const { tone, text: words } = rackSaid(t, { what: "boxGone", names: ["Divan 6FT · SO-7"] });

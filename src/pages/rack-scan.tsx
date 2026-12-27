@@ -15,12 +15,12 @@ import { ScanOverlay } from "@/components/scan-overlay";
 import { SignedInBar, SignInCard } from "@/components/scan-sign-in";
 import { csrfHeaders } from "@/lib/csrf";
 import { parseRackQr } from "@/lib/qr-utils";
-import { RACK_STOCK_IN_MAX } from "@/lib/rack-stock-in-limit";
 import { askSignedIn, useScanSignIn, workerHeader } from "@/lib/scan-session";
 import { boxesToSend, type Box, type Post, type RackEvent } from "@/lib/scan/rack-list";
+import { cameraWords, fill, rackSaid } from "@/lib/scan/rack-said";
 import { useRackList } from "@/lib/scan/use-rack-list";
 import { useScanCamera } from "@/lib/scan/use-scan-camera";
-import { noCameraText, type Said } from "@/lib/scan/words";
+import type { Said } from "@/lib/scan/words";
 import { useT } from "@/lib/worker-i18n";
 
 /** What is on the rack now (routes/public-rack-qr.ts). */
@@ -36,8 +36,6 @@ interface Summary {
 }
 
 const urlOf = (rackId: string) => `/api/public/rack-qr/${encodeURIComponent(rackId)}`;
-const NO_RACK = "This rack is not in the system. Ask the Hookka office for a new rack QR.";
-const NO_LINE = "No internet connection. Please try again.";
 
 async function post(rackId: string, boxes: Box[]): Promise<Post> {
   const res = await fetch(`${urlOf(rackId)}/stock-in`, {
@@ -45,34 +43,14 @@ async function post(rackId: string, boxes: Box[]): Promise<Post> {
     headers: csrfHeaders(workerHeader()), // the phone of somebody signed in to the office sends its cookie along
     body: JSON.stringify({ items: boxesToSend(boxes) }),
   });
-  const j = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; gone?: number[] };
-  return { ok: res.ok && !!j.ok, error: j.error, gone: j.gone };
+  const j = (await res.json().catch(() => ({}))) as { ok?: boolean; gone?: number[] };
+  return { ok: res.ok && !!j.ok, gone: j.gone };
 }
 
-function saidOf(e: RackEvent): Said {
-  switch (e.what) {
-    case "added":
-      return { tone: "ok", text: `Added: ${e.name}${e.from ? `\nNow in ${e.from}, will move here` : ""}` };
-    case "already":
-      return { tone: "again", text: `Already in the list${e.name ? `\n${e.name}` : ""}` };
-    case "here":
-      return { tone: "again", text: `Already in this rack${e.from ? ` (${e.from})` : ""}\n${e.name}` };
-    case "saved":
-      return { tone: "ok", text: `✓ ${e.n} put on ${e.rack || "the rack"}\nScan the next rack, or more boxes.` };
-    case "failed":
-      return { tone: "no", text: e.error || "Could not stock in. Please try again." };
-    case "boxGone":
-      return { tone: "no", text: `Not saved yet. No longer in the system, so taken off the list:\n${e.names.join("\n")}\nScan its sticker again, then tap Stock In.` };
-    case "unknown":
-      return { tone: "no", text: "Not recognised. Scan the sticker on the box." };
-    case "noRack":
-      return { tone: "no", text: NO_RACK };
-    case "full":
-      return { tone: "no", text: `The list is full (${RACK_STOCK_IN_MAX}). Tap Stock In, then carry on scanning.` };
-    case "noLine":
-      return { tone: "no", text: `${NO_LINE}\nThe scanned boxes stay in the list.` };
-  }
-}
+/** The rack itself is unknown: this page has no Scan screen to send the reader to. */
+const saidOf = (t: (id: string) => string, e: RackEvent): Said =>
+  e.what === "noRack" ? { tone: "no", text: t("rack.notFound") } : rackSaid(t, e);
+
 const ON_PAGE: Record<Said["tone"], string> = {
   ok: "border-[#BFD3B2] bg-[#EFF5EA] text-[#3B5E2B]",
   again: "border-[#E8D3A1] bg-[#FBF1DF] text-[#7A5610]",
@@ -85,8 +63,8 @@ export default function RackScanPage() {
   const { list, state } = useRackList("hookka.rackList.page", post);
   const { rack, next, boxes, saving, last } = state;
   const [racks, setRacks] = useState<Record<string, Summary>>({});
-  const [loadError, setLoadError] = useState("");
-  const [noCamera, setNoCamera] = useState("");
+  const [loadError, setLoadError] = useState<"" | "rack.notFound" | "scan.noLineTitle">("");
+  const [noCamera, setNoCamera] = useState<"" | "home.cameraBlockedHint" | "scan.cameraFailTitle">("");
   const [showContents, setShowContents] = useState(true);
 
   const openRack = (id: string) => list.open({ id, name: racks[id]?.rackLabel ?? "" });
@@ -96,7 +74,7 @@ export default function RackScanPage() {
       const other = parseRackQr(raw);
       return other ? openRack(other) : list.read(raw);
     },
-    onNoCamera: (refused) => setNoCamera(noCameraText(refused)),
+    onNoCamera: (refused) => setNoCamera(refused ? "home.cameraBlockedHint" : "scan.cameraFailTitle"),
   });
   const scan = () => {
     setNoCamera("");
@@ -106,18 +84,18 @@ export default function RackScanPage() {
   const load = useCallback(
     async (id: string) => {
       try {
-        const { r: res, j } = await askSignedIn<Partial<Summary> & { error?: string }>(urlOf(id));
+        const { r: res, j } = await askSignedIn<Partial<Summary>>(urlOf(id));
         if (res.ok && j.rackId) {
           const got = { rackId: id, rackLabel: j.rackLabel || id, itemCount: j.itemCount ?? 0, items: j.items ?? [], signedInAs: j.signedInAs ?? null, noPermission: j.noPermission === true };
           setLoadError("");
           setRacks((all) => ({ ...all, [id]: got }));
           return list.name(id, got.rackLabel);
         }
-        if (res.status !== 404) return setLoadError(j.error || NO_LINE);
-        setLoadError(NO_RACK);
+        if (res.status !== 404) return setLoadError("scan.noLineTitle");
+        setLoadError("rack.notFound");
         list.gone(id);
       } catch {
-        setLoadError(NO_LINE);
+        setLoadError("scan.noLineTitle");
       }
     },
     [list],
@@ -140,8 +118,9 @@ export default function RackScanPage() {
   }, [nextId, load]);
 
   const summary = openId ? racks[openId] : undefined;
-  const said = last && saidOf(last);
+  const said = last && saidOf(t, last);
   const n = boxes.length;
+  const names = { n, a: rack?.name || "…", b: next?.name || "…" };
 
   // Nobody signed in: the scanned boxes stay in the list, the page asks for the sign-in.
   const stranger = !!summary && !summary.signedInAs;
@@ -159,7 +138,7 @@ export default function RackScanPage() {
             <Boxes className="h-5 w-5" />
           </div>
           <div>
-            <h1 className="text-lg font-bold leading-tight">Rack Stock-In</h1>
+            <h1 className="text-lg font-bold leading-relaxed">{t("rack.title")}</h1>
             <p className="text-xs text-gray-400">HOOKKA INDUSTRIES</p>
           </div>
         </div>
@@ -169,7 +148,7 @@ export default function RackScanPage() {
         {!summary && !loadError && (
           <div className="rounded-xl border border-[#E6E0D9] bg-white p-8 text-center shadow-sm">
             <div className="mx-auto h-8 w-8 animate-spin rounded-full border-4 border-[#6B5C32] border-t-transparent" />
-            <p className="mt-3 text-sm text-gray-500">Looking up rack...</p>
+            <p className="mt-3 text-sm text-gray-500">{t("common.loading")}</p>
           </div>
         )}
 
@@ -177,10 +156,10 @@ export default function RackScanPage() {
           <div role="alert" className="space-y-3 rounded-xl border border-[#E8B2A1] bg-white p-6 text-[#9A3A2D] shadow-sm">
             <p className="flex items-start gap-3 font-semibold">
               <AlertTriangle className="mt-0.5 h-6 w-6 shrink-0" />
-              {loadError}
+              {t(loadError)}
             </p>
             <button type="button" onClick={() => (openId ? void load(openId) : openRack(rackId))} className="min-h-12 w-full rounded-xl border border-[#E8B2A1] font-bold">
-              Try again
+              {t("scan.tryAgain")}
             </button>
           </div>
         )}
@@ -191,25 +170,22 @@ export default function RackScanPage() {
           // The next rack was scanned while boxes still wait for this one.
           <div role="alert" className="space-y-3 rounded-xl border border-[#E8D3A1] bg-[#FBF1DF] p-4 text-[#7A5610] shadow-sm">
             <p className="text-lg font-bold">
-              {n} item{n === 1 ? " was" : "s were"} scanned for {rack?.name || "the rack before"}, not saved yet.
+              {fill(t("scan.rackAsk"), names)}
             </p>
             {said && <p className="whitespace-pre-line text-sm font-semibold text-[#9A3A2D]">{said.text}</p>}
             <button type="button" disabled={saving} onClick={() => void list.saveThenNext().then((went) => went && scan())} className="min-h-14 w-full rounded-xl bg-[#9C6F1E] px-4 py-2 text-base font-bold text-white active:bg-[#835D19] disabled:opacity-50">
-              {saving ? "One moment…" : `Put them on ${rack?.name || "that rack"}, then go on with ${next.name || "the new one"}`}
+              {saving ? t("scan.oneMoment") : fill(t("scan.rackAskSave"), names)}
             </button>
             <button type="button" disabled={saving} onClick={() => { list.moveToNext(); scan(); }} className="min-h-14 w-full rounded-xl border-2 border-[#9C6F1E] bg-white px-4 py-2 text-base font-bold disabled:opacity-50">
-              Put them on {next.name || "the new rack"} instead
+              {fill(t("scan.rackAskMove"), names)}
             </button>
           </div>
         ) : (
           summary && (
             <>
               <div className="rounded-xl bg-[#1F1D1B] p-4 text-white shadow-sm">
-                <p className="text-xs uppercase tracking-widest text-gray-400">Rack</p>
-                <p className="mt-0.5 text-2xl font-bold">{summary.rackLabel}</p>
-                <p className="mt-1 text-xs text-gray-400">
-                  Currently holds <span className="font-semibold text-white">{summary.itemCount}</span> item{summary.itemCount === 1 ? "" : "s"}.
-                </p>
+                <p className="text-2xl font-bold">{summary.rackLabel}</p>
+                <p className="mt-1 text-sm leading-relaxed text-gray-300">{fill(t("rack.holds"), { n: summary.itemCount })}</p>
               </div>
 
               {!stranger && (
@@ -218,30 +194,28 @@ export default function RackScanPage() {
 
                   <button type="button" onClick={scan} className="flex min-h-16 w-full items-center justify-center gap-2 rounded-xl bg-[#6B5C32] px-4 py-3 text-lg font-bold text-white shadow-sm active:bg-[#5a4d2a]">
                     <Camera className="h-5 w-5" />
-                    {n > 0 ? "Scan more items" : "Scan items"}
+                    {t("scan.scanNext")}
                   </button>
-                  {noCamera && <p role="alert" className="rounded-xl border border-[#E8B2A1] bg-white p-4 text-sm text-[#9A3A2D] shadow-sm">{noCamera}</p>}
+                  {noCamera && <p role="alert" className="rounded-xl border border-[#E8B2A1] bg-white p-4 text-sm text-[#9A3A2D] shadow-sm">{t(noCamera)}</p>}
                   {said && <p role="status" className={`whitespace-pre-line rounded-xl border p-4 text-base font-semibold shadow-sm ${ON_PAGE[said.tone]}`}>{said.text}</p>}
 
                   <div className="space-y-3 rounded-xl border border-[#E6E0D9] bg-white p-4 shadow-sm">
                     <div className="flex items-center justify-between">
-                      <p className="text-base font-bold text-[#1F1D1B]">Items to stock in</p>
-                      {n > 0 && <span className="text-sm font-semibold text-[#6B5C32]">{n} item{n === 1 ? "" : "s"}</span>}
+                      <p className="text-base font-bold text-[#1F1D1B]">{t("rack.toPut")}</p>
+                      {n > 0 && <span className="text-sm font-semibold text-[#6B5C32]">{n}</span>}
                     </div>
                     {n === 0 ? (
-                      <p className="py-2 text-sm text-gray-500">
-                        Nothing scanned yet. Tap <span className="font-medium">Scan items</span>, then scan box after box. Scan another rack&apos;s QR to go on with that rack.
-                      </p>
+                      <p className="py-2 text-sm leading-relaxed text-gray-500">{t("scan.stockInHow")}</p>
                     ) : (
                       <ul className="divide-y divide-[#EFEAE5]">
                         {[...boxes].reverse().map((box) => (
                           <li key={box.key} className="flex items-center gap-2 py-2">
                             <div className="min-w-0 flex-1">
-                              <p className="break-words text-sm font-medium text-[#1F1D1B]">{box.name || "Checking…"}</p>
+                              <p className="break-words text-sm font-medium text-[#1F1D1B]">{box.name || t("scan.batchChecking")}</p>
                               {box.orderNo && <p className="text-xs text-gray-500">{box.orderNo}</p>}
-                              {box.from && <p className="text-xs font-semibold text-[#9C6F1E]">Now in {box.from}, will move here</p>}
+                              {box.from && <p className="text-xs font-semibold text-[#9C6F1E]">{fill(t("scan.rackFrom"), { rack: box.from })}</p>}
                             </div>
-                            <button type="button" disabled={saving} onClick={() => list.remove(box.key)} aria-label={`Remove ${box.name || "this one"}`} className="-mr-2 flex h-11 w-11 shrink-0 items-center justify-center text-gray-400 active:text-[#9A3A2D] disabled:opacity-50">
+                            <button type="button" disabled={saving} onClick={() => list.remove(box.key)} aria-label={`${t("common.cancel")} ${box.name}`} className="-mr-2 flex h-11 w-11 shrink-0 items-center justify-center text-gray-400 active:text-[#9A3A2D] disabled:opacity-50">
                               <Trash2 className="h-4 w-4" />
                             </button>
                           </li>
@@ -250,7 +224,7 @@ export default function RackScanPage() {
                     )}
                     <button type="button" disabled={n === 0 || saving} onClick={() => void list.save()} className="flex min-h-16 w-full items-center justify-center gap-2 rounded-xl bg-[#9C6F1E] px-4 py-3 text-lg font-bold text-white shadow-sm active:bg-[#835D19] disabled:opacity-50">
                       {saving ? <span className="h-5 w-5 animate-spin rounded-full border-2 border-current border-t-transparent" /> : <PackageCheck className="h-5 w-5" />}
-                      Stock In ({n})
+                      {fill(t("scan.stockIn"), { n })}
                     </button>
                   </div>
                 </>
@@ -259,7 +233,7 @@ export default function RackScanPage() {
               {(summary.items?.length ?? 0) > 0 && (
                 <div>
                   <button type="button" onClick={() => setShowContents((v) => !v)} aria-expanded={showContents} className="flex min-h-11 w-full items-center justify-between px-1 py-2">
-                    <span className="text-base font-bold text-[#1F1D1B]">In this rack now</span>
+                    <span className="text-base font-bold text-[#1F1D1B]">{t("rack.inNow")}</span>
                     <span className="flex items-center gap-2 text-sm text-gray-500">
                       <span className="inline-flex min-w-[24px] items-center justify-center rounded-full bg-[#E7E1D8] px-2 py-0.5 text-xs font-semibold text-[#5F5A52]">{summary.items?.length ?? 0}</span>
                       {showContents ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
@@ -274,7 +248,7 @@ export default function RackScanPage() {
                             <p className="mt-0.5 break-words text-xs text-[#1F1D1B]">{[it.customerName, it.customerPO].filter(Boolean).join(" · ")}</p>
                           )}
                           {(it.salesOrderNo || it.stockedInDate) && (
-                            <p className="mt-0.5 text-xs text-gray-500">{[it.salesOrderNo, it.stockedInDate && `stocked in ${it.stockedInDate}`].filter(Boolean).join(" · ")}</p>
+                            <p className="mt-0.5 text-xs text-gray-500">{[it.salesOrderNo, it.stockedInDate && fill(t("rack.since"), { date: it.stockedInDate })].filter(Boolean).join(" · ")}</p>
                           )}
                         </li>
                       ))}
@@ -283,16 +257,16 @@ export default function RackScanPage() {
                 </div>
               )}
 
-              <p className="text-center text-[10px] text-gray-400">For other changes, contact the Hookka office.</p>
+              <p className="text-center text-xs leading-relaxed text-gray-500">{t("rack.otherChanges")}</p>
             </>
           )
         )}
       </main>
 
-      <ScanOverlay camera={camera} title={`Stock in to ${rack?.name || "…"}`} said={said} onClose={camera.stop}>
+      <ScanOverlay camera={camera} title={fill(t("scan.stockInTo"), { rack: rack?.name || "…" })} said={said} words={cameraWords(t)} onClose={camera.stop}>
         {n > 0 && (
           <button type="button" disabled={saving} onClick={() => void list.save()} className="min-h-16 w-full rounded-2xl bg-[#22c55e] px-4 py-2 text-xl font-bold text-black active:bg-[#16a34a] disabled:opacity-60">
-            {saving ? "One moment…" : `Stock In (${n})`}
+            {saving ? t("scan.oneMoment") : fill(t("scan.stockIn"), { n })}
           </button>
         )}
       </ScanOverlay>

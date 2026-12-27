@@ -5596,7 +5596,7 @@ const generateExcelTool: ToolDefinition = {
       return { ok: false, error: "sheets must contain at least one sheet." };
     }
     const filename = strOrNull(args.filename) ?? "export.xlsx";
-    const bytes = buildExcelWorkbook(sheets);
+    const bytes = await buildExcelWorkbook(sheets);
     const uploaded = await uploadExportAndSign(
       c.env,
       orgId,
@@ -5794,7 +5794,7 @@ const exportQueryToExcelTool: ToolDefinition = {
     const sheets: ExcelSheet[] = [
       { name: entity, rows: clampExportRows(rows), columns: requestedColumns },
     ];
-    const bytes = buildExcelWorkbook(sheets);
+    const bytes = await buildExcelWorkbook(sheets);
     const uploaded = await uploadExportAndSign(
       c.env,
       orgId,

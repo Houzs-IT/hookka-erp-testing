@@ -37,6 +37,7 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
+import { phoneKind } from "../../lib/scan-times";
 
 const app = new Hono<Env>();
 
@@ -160,6 +161,7 @@ app.post("/event", async (c) => {
       | string
       | undefined) ?? "";
 
+  const phone = phoneKind(c.req.header("user-agent"));
   for (const ev of trimmed) {
     if (!ev || typeof ev !== "object") continue;
     try {
@@ -188,7 +190,7 @@ app.post("/event", async (c) => {
             "fe_perf",
             String(p.route ?? "").slice(0, 200),
             String(p.metric ?? "").slice(0, 32),
-            "",
+            phone, // iPhone, Android or Other: lib/scan-times.ts
             userId.slice(0, 64),
           ],
           doubles: [value],

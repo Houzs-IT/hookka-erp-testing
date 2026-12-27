@@ -49,7 +49,7 @@ export function AiApprovalsScreen() {
       (res) => {
         const ok = res.filter((x) => x.ok).length;
         if (ok === res.length) toast.success(what === "approve" ? `${ok} approved` : `${ok} rejected`);
-        else toast.error(`${ok} of ${res.length} done`);
+        else toast.error(`${ok} of ${res.length} done. ${res.find((x) => !x.ok)?.message ?? ""}`.trim());
       },
       (e: unknown) => toast.error(humanizeError(e)),
     );

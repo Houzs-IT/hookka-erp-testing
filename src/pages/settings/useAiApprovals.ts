@@ -6,7 +6,7 @@
 import { humanizeError } from "@/lib/humanize-error";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AI_APPROVALS_CHANGED } from "@/lib/ai-approvals";
-import { batches } from "@/lib/ai-approval-select";
+import { approveOrder, runInOrder } from "@/lib/ai-approval-select";
 
 export type ApprovalState = "waiting" | "approved" | "failed" | "rejected" | "expired" | "running" | "interrupted";
 export type Approval = {
@@ -45,9 +45,11 @@ export type Approval = {
   reproposable?: boolean;
   /** Expired or failed, and its details are still kept: Retry makes a new change that waits for Approve. */
   retryable?: boolean;
+  /** Not saved when it was approved, and completed since (a job card). */
+  doneSince?: boolean;
 };
 /** more: a bulk change ran one part and has rows left. */
-export type BulkResult = { id: string; ok: boolean; status: number; message: string; more?: boolean };
+export type BulkResult = { id: string; ok: boolean; status: number; message: string; more?: boolean; waits?: boolean };
 type Ran = { message: string; more?: boolean };
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
@@ -160,26 +162,25 @@ export function useAiApprovals() {
         // One change per request, one after another (owner 2026-12-22): a change can carry hundreds of rows,
         // and 50 of them in one request ran past what the server and browser allow. One that fails is
         // reported on its own line and the rest still run.
-        const results: BulkResult[] = [];
-        let n = 0;
-        for (const part of batches(ids, 1)) {
-          n++;
+        const ordered = approveOrder(ids, rows ?? []);
+        const results = await runInOrder(ordered, async (id): Promise<BulkResult> => {
+          const n = ordered.indexOf(id) + 1;
           setWorking(`${what === "approve" ? "Approving" : "Rejecting"} ${n} of ${ids.length}… Keep this page open.`);
           try {
-            const d = await call<{ results: BulkResult[] }>("/api/mcp-admin/me/approvals/bulk", { method: "POST", body: JSON.stringify({ action: what, ids: part }) });
+            const d = await call<{ results: BulkResult[] }>("/api/mcp-admin/me/approvals/bulk", { method: "POST", body: JSON.stringify({ action: what, ids: [id] }) });
             const r = d.results[0];
-            results.push(r?.more ? { ...r, more: false, message: await runToEnd(r.id, r, load, (m) => setWorking(`Approving ${n} of ${ids.length}: ${m} Keep this page open.`)) } : r);
+            return r?.more ? { ...r, more: false, message: await runToEnd(r.id, r, load, (m) => setWorking(`Approving ${n} of ${ids.length}: ${m} Keep this page open.`)) } : r;
           } catch (e) {
-            results.push({ id: part[0], ok: false, status: 0, message: `${humanizeError(e)} Look at it under Done before you try again.` });
+            return { id, ok: false, status: 0, message: `${humanizeError(e)} Look at it under Done before you try again.` };
           }
-        }
+        });
         setBulk(results);
         return results;
       } finally {
         await after();
       }
     },
-    [after, load],
+    [after, load, rows],
   );
 
   /** A bulk that stopped part way: the rows that did not run become a NEW proposal (never the uncertain ones). */

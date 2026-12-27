@@ -25,6 +25,7 @@
 // a parallel wrapper for ConsignmentOrderRow.
 // ---------------------------------------------------------------------------
 
+import { todayYmdMY } from "../../../lib/utils";
 import { abortIf, ensureWorkOrderTables } from "../../lib/work-order-tables";
 import { archiveColumnList } from "../../lib/archive-union";
 import {
@@ -496,7 +497,7 @@ export async function createProductionOrdersForOrder(
   }
 
   const nowIso = new Date().toISOString();
-  const today = nowIso.split("T")[0];
+  const today = todayYmdMY();
   const statements: D1PreparedStatement[] = [];
   const created: CreatedProductionOrder[] = [];
   const sortedItems = [...items].sort((a, b) => a.lineNo - b.lineNo);

@@ -22,7 +22,7 @@ import { ensureDelegationTables } from "./mcp-delegation";
 import { changePairs, type ChangePayload } from "./mcp-change";
 import { neverShownPairs } from "./mcp-delegation";
 import { BULK_CLOSED_STATUS, bulkResultsFor, bulkRunState } from "./mcp-bulk";
-import { plainJobCard } from "./mcp-job-card-plain";
+import { JOB_CARD_TOOL, plainJobCard } from "./mcp-job-card-plain";
 
 type Db = D1Database;
 type Obj = Record<string, unknown>;
@@ -61,7 +61,33 @@ export type EveryoneRow = {
   decidedBy: string;
   /** "person" | "stand-in" | "super-admin" | "". */
   decidedAs: string;
+  /** Why it was not saved, or how far it came; "" otherwise. */
+  result: string;
+  /** A job card this change could not complete and that has been completed since. */
+  doneSince?: boolean;
 };
+
+/** The approvals (failed job card completions) whose card is completed by now: "not saved" alone would send people looking. */
+export async function cardsDoneSince(db: Db, failed: readonly { id: string; payload: Partial<ChangePayload> }[]): Promise<Set<string>> {
+  const cardOf = new Map<string, string>();
+  for (const f of failed) {
+    const card = f.payload.name === JOB_CARD_TOOL ? (f.payload.requests?.[0]?.body as Obj | null | undefined)?.jobCardId : "";
+    if (typeof card === "string" && card) cardOf.set(f.id, card);
+  }
+  const cards = [...new Set(cardOf.values())];
+  if (!cards.length) return new Set();
+  try {
+    const res = await db
+      .prepare(`SELECT id FROM job_cards WHERE status IN ('COMPLETED','TRANSFERRED') AND id IN (${cards.map(() => "?").join(",")})`)
+      .bind(...cards)
+      .all<Obj>();
+    const done = new Set((res.results ?? []).map((r) => str(r, "id")));
+    return new Set([...cardOf].filter(([, card]) => done.has(card)).map(([id]) => id));
+  } catch (e) {
+    console.warn("[mcp-oversight] cards done since:", e instanceof Error ? e.message : String(e));
+    return new Set();
+  }
+}
 
 function refuse(o: Overseer): { status: number; error: string } | null {
   if (o.viaAiToken) return { status: 403, error: AI_TOKEN_REFUSED };
@@ -69,8 +95,15 @@ function refuse(o: Overseer): { status: number; error: string } | null {
   return null;
 }
 
+/** Changes whose summary is a plain sentence. Without these the saved ones counted under no module, and only the failed ones under theirs. */
+const SENTENCES: readonly (readonly [RegExp, string])[] = [
+  [/^(?:Mark|Change) the .+ job card of /m, "production-orders"],
+  [/^Change line prices on sales order /m, "sales-orders"],
+  [/^Adjust WIP stock\./m, "stock-adjustments"],
+];
+
 /** The module of a decided change whose details are gone, from its summary ("Change in x: …", "… in x (40 rows)"). */
-export const moduleOfSummary = (t: string): string => /^(?:Change|Create) in ([a-z][a-z-]*):/m.exec(t)?.[1] ?? /^Bulk change: .* in ([a-z][a-z-]*) \(\d+ rows\)/m.exec(t)?.[1] ?? "";
+export const moduleOfSummary = (t: string): string => /^(?:Change|Create) in ([a-z][a-z-]*):/m.exec(t)?.[1] ?? /^Bulk change: .* in ([a-z][a-z-]*) \(\d+ rows\)/m.exec(t)?.[1] ?? SENTENCES.find(([re]) => re.test(t))?.[1] ?? "";
 
 /** Every person's high-risk AI changes of the last 7 days. Super Admin only. */
 export async function everyoneApprovals(
@@ -106,6 +139,7 @@ export async function everyoneApprovals(
     return logins.get(id)!;
   };
   const rows: EveryoneRow[] = [];
+  const failed: { id: string; payload: Partial<ChangePayload> }[] = [];
   for (const r of res.results ?? []) {
     let p: Partial<ChangePayload> = {};
     try {
@@ -155,8 +189,12 @@ export async function everyoneApprovals(
       expiresAt: str(r, "expires_at", "expiresAt"),
       decidedBy,
       decidedAs,
+      result: state === "failed" || state === "interrupted" ? note : "",
     });
+    if (state === "failed") failed.push({ id, payload: p });
   }
+  const doneSince = await cardsDoneSince(deps.db, failed);
+  for (const r of rows) if (doneSince.has(r.id)) r.doneSince = true;
   return { ok: true, rows };
 }
 

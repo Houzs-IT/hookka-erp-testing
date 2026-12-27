@@ -254,6 +254,11 @@ export function isCanonicalInnerTarget(pathWithQuery: string): boolean {
   return isCanonicalApiPath(q === -1 ? s : s.slice(0, q));
 }
 
+/** Kept among the settings, which erp_get does not read; the AI asks for it under this plain name. */
+export function namedRead(raw: string): { path: string; resources: string[] } | undefined {
+  return String(raw).trim() === "/api/public-holidays" ? { path: "/api/kv-config/public_holidays", resources: ["workers"] } : undefined;
+}
+
 export function classifyPath(raw: string): PathDecision {
   let p = String(raw || "").trim();
   if (!p.startsWith("/")) p = "/" + p;

@@ -50,7 +50,6 @@ import {
   fmtEmailDate,
 } from "../../lib/customer-notify";
 import { buildSimpleTablePdf } from "../../lib/assistant-exports";
-import { buildUnifiedDocPdf } from "../../lib/unified-do-invoice-pdf";
 import { workerCjkFontLoader } from "../../lib/worker-cjk-font";
 import {
   buildUnifiedDoData,
@@ -58,6 +57,8 @@ import {
 } from "../../../lib/build-unified-doc-data";
 import { HOOKKA_LOGO_PNG_BASE64 } from "../../lib/hookka-logo-base64";
 import { computeInvoicePrintExtras } from "../../lib/invoice-print-extras";
+import { dueDateForCustomer } from "../../lib/invoice-due";
+import { printedTerms } from "../../../lib/overdue-lock";
 import { ensureInvoicePoLinkColumn } from "../../lib/invoice-po-link";
 // The per-line link back to the SALES ORDER line (BUG-2026-08-13-096) — what
 // makes an SO↔invoice audit able to see more than the 1.5% of the book that
@@ -2201,11 +2202,8 @@ export async function buildDoDeliveredSoAndInvoice(
       (doRow.deliveryDate && doRow.deliveryDate.split("T")[0]) ||
       now.split("T")[0];
     const invoiceDate = shipDate;
-    // Due date stays relative to the invoice (dispatch) date so terms remain
-    // consistent with when the invoice is dated.
-    const due = new Date(`${shipDate}T00:00:00.000Z`);
-    due.setDate(due.getDate() + 30);
-    const dueDate = due.toISOString().split("T")[0];
+    // By the customer's credit term, counted from the invoice (dispatch) date.
+    const dueDate = await dueDateForCustomer(db, doRow.customerId, invoiceDate);
     // Combined invoice spans multiple SOs — anchor the header SO to the
     // DO's own (legacy single-SO) or the first resolved one so the row
     // isn't orphaned; the authoritative link is deliveryOrderId.
@@ -4530,6 +4528,7 @@ export async function queueDoCustomerNotice(
             .first<{ companyAddress: string | null }>();
           let bytes: Uint8Array;
           try {
+            const { buildUnifiedDocPdf } = await import("../../lib/unified-do-invoice-pdf"); // not at every server start
             bytes = await buildUnifiedDocPdf(
               buildUnifiedDoData(
                 {
@@ -4724,12 +4723,13 @@ export async function queueDoCustomerNotice(
           const taxSen = Math.max(0, totalSen - subtotalSen);
           // Pull customer's billing address for the Bill To block.
           const custRow = await c.var.DB.prepare(
-            "SELECT company_address AS \"companyAddress\" FROM customers WHERE id = ?",
+            "SELECT company_address AS \"companyAddress\", credit_terms AS \"creditTerms\" FROM customers WHERE id = ?",
           )
             .bind(doRow.customerId)
-            .first<{ companyAddress: string | null }>();
+            .first<{ companyAddress: string | null; creditTerms: string | null }>();
           let bytes: Uint8Array;
           try {
+            const { buildUnifiedDocPdf } = await import("../../lib/unified-do-invoice-pdf"); // not at every server start
             bytes = await buildUnifiedDocPdf(
               buildUnifiedInvoiceData(
                 {
@@ -4737,7 +4737,7 @@ export async function queueDoCustomerNotice(
                   doNo: doRow.doNo,
                   docDate: inv.invoiceDate ?? "",
                   dueDate: dueRow?.dueDate ?? "",
-                  terms: "NET 30",
+                  terms: printedTerms(inv.invoiceDate, dueRow?.dueDate, custRow?.creditTerms),
                   customerName: doRow.customerName,
                   billAddress: custRow?.companyAddress ?? "",
                   fallbackCustomerSO: printExtras?.customerSO || doRow.customerSO || "",

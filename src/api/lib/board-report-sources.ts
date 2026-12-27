@@ -124,7 +124,8 @@ export async function loadBoardSources(c: Context<Env>, month: string, todayYmd:
       const people = workerEfficiencyPcts(perfDays, (d) => d.startsWith(month), (id) => counted.has(id), EFFICIENCY_MIN_RANK_MINUTES);
       bands = countEfficiencyBands(people.map((x) => x.pct));
     } catch (e) {
-      bandsError = e instanceof Error ? e.message : String(e);
+      console.error("[board-report] efficiency bands:", e);
+      bandsError = "the system gave no answer";
     }
     return {
       ok: true,

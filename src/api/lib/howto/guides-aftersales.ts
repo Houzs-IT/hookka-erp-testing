@@ -703,6 +703,51 @@ export const GUIDES: HowToGuide[] = [
 
   // -------------------------------------------------------------------------
   {
+    id: "public-holidays",
+    title: "Add or remove a public holiday",
+    keywords: [
+      "public holiday", "public holidays", "holiday", "PH", "holiday list",
+      "公共假期", "公假", "假期", "加公共假期",
+      "cuti umum", "hari cuti",
+    ],
+    module: "HR / Employees",
+    purpose: "Keep the list of public holidays that payroll, leave days and working-day counts read.",
+    prerequisites: [
+      // src/api/routes/kv-config.ts PUT /:key — users:update
+      "Your role may change users and settings (users update). Everybody else can only read the list.",
+    ],
+    who: "HR / payroll staff with settings access, Super Admin.",
+    permission: ["users:update"],
+    page: "/employees",
+    sidebar: "HR & OPERATIONS → Employees",
+    steps: [
+      {
+        do: "Open the \"Working Hours\" tab and find the \"Public Holidays\" card near the top.",
+        highlight: "Working Hours",
+        check: "The dates already in the list are shown on the card.",
+      },
+      {
+        do: "Pick the date and click \"Add\".",
+        highlight: "Add",
+        then: "The date joins the list at once.",
+      },
+      {
+        do: "To take a wrong date off, click × beside it and click \"Remove\".",
+      },
+    ],
+    checkBefore: ["The year is right: the list holds full dates, so next year's holidays are added again."],
+    result: "Workers are not deducted for staying home on the date, and whoever works is paid every hour as OT.",
+    warnings: ["It changes pay: check the date before the month's payroll is approved."],
+    undo: "Remove the date again on the same card.",
+    commonMistakes: [
+      { mistake: "The holiday was added after the month's payslips were approved.", fix: "Check those payslips again before they are paid." },
+    ],
+    workedExample: "HR picks 2027-01-01 on the \"Public Holidays\" card and clicks \"Add\"; the date appears in the list.",
+    related: ["attendance-working-hours"],
+    contact: "HR / payroll officer",
+    companies: ["ALL"],
+  },
+  {
     id: "attendance-working-hours",
     title: "Record and check attendance and working hours",
     keywords: [

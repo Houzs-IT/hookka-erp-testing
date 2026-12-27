@@ -178,7 +178,7 @@ const SITES = [
     name: 'qc-pending GET / — checklist items per pending inspection',
     file: 'src/api/routes/qc-pending.ts',
     buckets: ['const itemsByInspection = new Map<'],
-    mapperCall: 'rowToInspection(r, itemsByInspection.get(r.id) ?? []),',
+    mapperCall: '...rowToInspection(r, itemsByInspection.get(r.id) ?? []),',
     mustNotContain: ['inspections.map((r) => rowToInspection(r, itemsResults))'],
     // 2,839 PENDING/IN_PROGRESS rows (measured on prod 2026-08-01, recorded in
     // quality.tsx's slot-card geometry note) x ~28,000 checklist items

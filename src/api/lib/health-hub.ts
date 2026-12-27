@@ -12,6 +12,7 @@
 // No recipient, subject or file name leaves the system (they name customers).
 // ---------------------------------------------------------------------------
 import type { HealthInputs, HealthTone } from "../../lib/health-status";
+import type { ScanTimes } from "../../lib/scan-times";
 import type { SlowTimes } from "../../lib/slow-times";
 import { ensureAuditDlq, MAX_ATTEMPTS } from "./audit-replay";
 import { findOrdersLeft } from "./finish-left-orders";
@@ -44,8 +45,18 @@ export interface HubHealthReport {
   problems: HubProblem[];
 }
 
+/** The last hours next to the last day: is it still going on, or over? */
+export interface RecentFigures {
+  requests: number;
+  p95: number;
+  /** ISO time of the last server error of the day; null = none. */
+  lastErrorAt: string | null;
+  /** In how many different hours of the last day there were server errors. */
+  errorHours: number;
+}
+
 export type BannerMeasure =
-  | { live: true; inputs: HealthInputs; status: { tone: HealthTone; detail: string } }
+  | { live: true; inputs: HealthInputs; status: { tone: HealthTone; detail: string }; recent?: RecentFigures | null }
   | { live: false; reason: string };
 
 export interface EndpointRow {
@@ -69,6 +80,7 @@ export interface HubSignals {
   endpoints: EndpointRow[] | null;
   /** Like `endpoints`: null leaves the check out. */
   slowTimes: SlowTimes | null;
+  scanTimes?: ScanTimes | null;
   problems: HubProblem[];
 }
 
@@ -83,9 +95,17 @@ const EMAIL_STUCK_MIN = 60;
 const SCAN_LATE_MIN = 60;
 // Same figure that turns the System Health banner red on its own (health-status.ts).
 const SLOW_MS = 2000;
+/** Quiet for this long = over. */
+export const OVER_AFTER_HOURS = 2;
+const OVER_AFTER_MS = OVER_AFTER_HOURS * 3_600_000;
+/** Fewer requests than this in those hours prove nothing. */
+const OVER_REQUESTS_MIN = 20;
 // More than one page in twenty kept somebody waiting; a handful of waits on a quiet day is not a pattern.
 const SLOW_WAITS_SHARE = 0.05;
 const SLOW_WAITS_MIN = 20;
+/** Fewer scans than this say nothing about a day. */
+const SCANS_MIN = 20;
+const SLOW_SAVE_MS = 3000;
 /** Pages of the "When is it slow" figures named in the problem list. */
 const MAX_SLOW_PAGES = 8;
 const GB = 1024 ** 3;
@@ -227,7 +247,18 @@ function goodsCheck(left: number | null): HubCheck {
     : { ...base, status: "ok", summary: "Every finished order is in the finished goods stock." };
 }
 
-function bannerCheck(b: BannerMeasure | null): HubCheck {
+export const isOver = (lastAt: string | null, nowMs: number): boolean => !lastAt || nowMs - Date.parse(lastAt) >= OVER_AFTER_MS;
+
+/** Red for the day, but only because of something that ended. Trouble that comes back every few hours is not over. */
+function dayIsOver(i: HealthInputs, r: RecentFigures | null | undefined, nowMs: number): boolean {
+  return !!r && r.requests >= OVER_REQUESTS_MIN && r.p95 < 1500 && isOver(r.lastErrorAt, nowMs) && r.errorHours <= 2
+    && i.feErrCount <= 10 && !i.keysRefused?.length && !i.keysNoAnswer?.length;
+}
+
+/** Malaysia time, HH:MM. */
+const clock = (at: string) => new Date(Date.parse(at) + 8 * 3_600_000).toISOString().slice(11, 16);
+
+function bannerCheck(b: BannerMeasure | null, nowMs: number): HubCheck {
   const base = { key: "speed_errors", label: "Speed and errors (24 h)" };
   if (b && !b.live && /not configured/i.test(b.reason)) {
     return { ...base, value: "Off", status: "off", summary: "Speed and error measuring is not set up on this site." };
@@ -244,6 +275,16 @@ function bannerCheck(b: BannerMeasure | null): HubCheck {
   const i = b.inputs;
   const figures = `95% of requests within ${i.p95} ms, ${i.fiveXX} server errors, ${i.feErrCount} screen errors`;
   const tone = b.status.tone;
+  if (tone !== "green" && dayIsOver(i, b.recent, nowMs)) {
+    const r = b.recent!;
+    return {
+      ...base,
+      value: "Over",
+      status: "ok",
+      summary: `Normal for the last ${OVER_AFTER_HOURS} hours: 95% of requests within ${r.p95} ms, no server errors. Earlier in these 24 hours: 95% within ${i.p95} ms, ${i.fiveXX} server errors${r.lastErrorAt ? `, the last at ${clock(r.lastErrorAt)}` : ""}.`,
+      detail: b.status.detail,
+    };
+  }
   return {
     ...base,
     value: tone === "green" ? "Green" : tone === "amber" ? "Amber" : "Red",
@@ -294,14 +335,36 @@ function slowTimesCheck(t: SlowTimes | null): HubCheck | null {
   const opens = total("opens");
   const slow = t.parts.filter((p) => p.waits > 0);
   const worst = [...slow].sort((a, b) => b.waits - a.waits)[0];
+  const many = (p: { waits: number; opens: number }) => p.waits >= SLOW_WAITS_MIN && p.waits > p.opens * SLOW_WAITS_SHARE;
+  // A bad afternoon is over when the evening is quiet.
+  const latest = t.parts.filter((p) => p.opens > 0).at(-1);
   const base = { key: "slow_times", label: "When is it slow", value: `${waits} waits, ${opens} pages opened` };
   if (!worst) return { ...base, status: "ok", summary: `Nobody waited longer than 3 seconds for a page on ${t.day}.` };
   return {
     ...base,
-    status: waits >= SLOW_WAITS_MIN && waits > opens * SLOW_WAITS_SHARE ? "warning" : "ok",
+    status: many({ waits, opens }) && latest && latest.waits > latest.opens * SLOW_WAITS_SHARE ? "warning" : "ok",
     summary: `On ${t.day} somebody waited longer than 3 seconds ${waits} times. Worst: ${worst.label.toLowerCase()}, ${worst.pages[0]!.name}.`,
     detail: slow
       .map((p) => `${p.label} ${p.waits} of ${p.opens}: ${p.pages.slice(0, 3).map((x) => `${x.name} ${x.waits}x up to ${(x.worstMs / 1000).toFixed(1)} s`).join(", ")}`)
+      .join(". "),
+  };
+}
+
+/** How long one scan takes on the phones; a warning when saving is slow or many cameras are closed without a code. */
+function scanTimesCheck(t: ScanTimes | null | undefined): HubCheck | null {
+  if (!t) return null;
+  const base = { key: "scan_times", label: "How long a scan takes" };
+  const opened = t.phones.reduce((n, p) => n + p.opened, 0);
+  const gaveUp = t.phones.reduce((n, p) => n + p.gaveUp, 0);
+  if (!opened) return { ...base, value: "No scans", status: "ok", summary: `Nobody opened the scan camera on ${t.day}.` };
+  const slowSaves = t.phones.some((p) => p.steps.some((s) => s.metric === "scan_post_ms" && s.count >= SCANS_MIN && s.usualMs > SLOW_SAVE_MS));
+  return {
+    ...base,
+    value: `${opened} openings, ${gaveUp} read nothing`,
+    status: slowSaves || (opened >= SCANS_MIN && gaveUp * 3 > opened) ? "warning" : "ok",
+    summary: `On ${t.day} the scan camera was opened ${opened} times and closed ${gaveUp} times without reading a code.`,
+    detail: t.phones
+      .map((p) => `${p.phone === "Other" ? "Phone not known" : p.phone}: ${p.steps.filter((s) => s.count).map((s) => `${s.label.toLowerCase()} ${(s.usualMs / 1000).toFixed(1)} s, slow ${(s.slowMs / 1000).toFixed(1)} s`).join("; ")}`)
       .join(". "),
   };
 }
@@ -330,9 +393,10 @@ export function buildHealthReport(s: HubSignals, nowIso: string): HubHealthRepor
     historyCheck(s.history),
     scanCheck(s.scans),
     goodsCheck(s.goodsLeft),
-    bannerCheck(s.banner),
+    bannerCheck(s.banner, Date.parse(nowIso)),
     endpointCheck(s.endpoints),
     slowTimesCheck(s.slowTimes),
+    scanTimesCheck(s.scanTimes),
   ]
     .filter((c): c is HubCheck => c !== null)
     .slice(0, MAX_CHECKS)
@@ -415,6 +479,7 @@ export interface HealthHubDeps {
   measureBanner: () => Promise<BannerMeasure>;
   measureEndpoints: () => Promise<EndpointRow[] | null>;
   measureSlowTimes: () => Promise<SlowTimes | null>;
+  measureScanTimes?: () => Promise<ScanTimes | null>;
   /** Where the errors of the last day were (error-places.ts). */
   measureErrorPlaces: () => Promise<HubProblem[] | null>;
   now?: Date;
@@ -435,13 +500,14 @@ export async function collectSignals(deps: HealthHubDeps): Promise<HubSignals> {
     ? { ok: true, latency_ms: Date.now() - t0 }
     : { ok: false, latency_ms: null, error: "database did not answer" };
 
-  const [banner, endpoints, slowTimes, errorPlaces] = await Promise.all([
+  const [banner, endpoints, slowTimes, errorPlaces, scanTimes] = await Promise.all([
     attempt("speed and errors", deps.measureBanner),
     attempt("endpoints", deps.measureEndpoints),
     attempt("slow times", deps.measureSlowTimes),
     attempt("error places", deps.measureErrorPlaces),
+    attempt("scan times", async () => deps.measureScanTimes?.() ?? null),
   ]);
-  const signals: HubSignals = { db: dbState, emails: null, history: null, scans: null, goodsLeft: null, dbSizeBytes: null, banner, endpoints, slowTimes, problems: [] };
+  const signals: HubSignals = { db: dbState, emails: null, history: null, scans: null, goodsLeft: null, dbSizeBytes: null, banner, endpoints, slowTimes, scanTimes, problems: [] };
   if (!alive) {
     signals.problems.push({ at: nowIso, what: "The database did not answer the health check" });
     return signals;

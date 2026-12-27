@@ -4,6 +4,7 @@
 // same situation reads the same everywhere. No raw code, id or English server
 // sentence reaches the worker when the reason is known.
 import { asSequenceLockRefusal, blockedParts, type SequenceLockRefusal } from "@/lib/sequence-unlock";
+import { fill } from "@/lib/scan/rack-said";
 import { workerError } from "@/lib/worker-i18n";
 import { deptLabel } from "@/lib/status-labels";
 import type { BatchAnswer } from "./scan-batch";
@@ -34,9 +35,6 @@ export type Refused = {
 
 type Slot = { pic1Id?: string | null; pic2Id?: string | null };
 type Card = Slot & { id?: string; departmentCode: string; status?: string; piecePics?: Slot[] };
-
-export const fill = (text: string, values: Record<string, string | number>): string =>
-  text.replace(/\{([a-zA-Z]+)\}/g, (all, key: string) => (key in values ? String(values[key]) : all));
 
 const code = (s: string | null | undefined) => (s ?? "").trim().toUpperCase();
 const deptNames = (depts: readonly string[]) => [...new Set(depts.map((d) => deptLabel(d)))].join(", ");
