@@ -29,6 +29,7 @@
 // ---------------------------------------------------------------------------
 import type { Sql, TransactionSql } from 'postgres'
 import renameMapJson from './column-rename-map.json' with { type: 'json' }
+import { typesKnown, type OneTripSql } from './pg-one-trip'
 
 const renameMap = renameMapJson as Record<string, string>
 
@@ -424,7 +425,7 @@ export class PgPreparedStatement {
  * at runtime with a clear "not a function" error.
  */
 export class SupabaseAdapter {
-  private sql: Sql
+  private sql: Sql & Partial<Pick<OneTripSql, 'readTogether'>>
   /** Set only on the adapter `transaction()` hands out. */
   private tx: TransactionSql | null
   onWrite?: OnWrite
@@ -526,10 +527,23 @@ export class SupabaseAdapter {
   async batch<T = unknown>(
     stmts: (PgBoundStatement | PgPreparedStatement | D1PreparedStatement)[],
   ): Promise<{ results: T[]; success: true; meta: D1Meta }[]> {
-    // Inside transaction(): the batch is one savepoint, still all-or-nothing.
-    const out = this.inSavepoint
-      ? await this.inSavepoint((s) => runBatch<T>(s, stmts))
-      : await withConnRetry(() => this.sql.begin((tx) => runBatch<T>(tx, stmts)))
+    const list = stmts.map(ownStatement)
+    const { readTogether } = this.sql
+    const t0 = Date.now()
+    const answers = this.inSavepoint
+      ? // Inside transaction(): the batch is one savepoint, still all-or-nothing.
+        await this.inSavepoint((s) => sendAll(s, list))
+      : await withConnRetry(() =>
+          readTogether && list.every((s) => changesNothing(s.pgSql))
+            ? readTogether(list.map((s) => [s.pgSql, s.params]))
+            : this.sql.begin((tx) => sendAll(tx, list)),
+        )
+    const duration = Date.now() - t0
+    const out = (answers as (T[] & { count?: number })[]).map((rows) => ({
+      results: rows as T[],
+      success: true as const,
+      meta: { ...emptyMeta, duration, changes: typeof rows.count === 'number' ? rows.count : rows.length, rows_read: rows.length },
+    }))
     for (let i = 0; i < stmts.length; i++) {
       await this.onWrite?.((stmts[i] as PgBoundStatement).pgSql, out[i]?.meta.changes)
     }
@@ -537,33 +551,31 @@ export class SupabaseAdapter {
   }
 }
 
-async function runBatch<T>(
-  tx: { unsafe: Sql['unsafe'] },
-  stmts: (PgBoundStatement | PgPreparedStatement | D1PreparedStatement)[],
-): Promise<{ results: T[]; success: true; meta: D1Meta }[]> {
-  const out: { results: T[]; success: true; meta: D1Meta }[] = []
-  for (const s of stmts) {
-    // D1PreparedStatement from routes that still type-annotate locally —
-    // tolerated at runtime because our own prepare() emits PgPrepared* too.
-    if (!(s instanceof PgBoundStatement || s instanceof PgPreparedStatement)) {
-      throw new Error(
-        "SupabaseAdapter.batch: got a D1PreparedStatement from the real D1 API — mixing D1 and Supabase in one batch is not supported.",
-      )
-    }
-    const t0 = Date.now()
-    const params = s instanceof PgBoundStatement ? s.params : []
-    const rows = (await tx.unsafe(s.pgSql, params as never)) as unknown as T[]
-    const rowsCount = (rows as unknown as { count?: number }).count
-    out.push({
-      results: rows,
-      success: true,
-      meta: {
-        ...emptyMeta,
-        duration: Date.now() - t0,
-        changes: typeof rowsCount === 'number' ? rowsCount : rows.length,
-        rows_read: rows.length,
-      },
-    })
+type OwnStatement = Pick<PgBoundStatement, 'pgSql' | 'params'>
+
+function ownStatement(s: PgBoundStatement | PgPreparedStatement | D1PreparedStatement): OwnStatement {
+  if (s instanceof PgBoundStatement) return s
+  if (s instanceof PgPreparedStatement) return { pgSql: s.pgSql, params: [] }
+  // D1PreparedStatement from routes that still type-annotate locally —
+  // tolerated at runtime because our own prepare() emits PgPrepared* too.
+  throw new Error(
+    "SupabaseAdapter.batch: got a D1PreparedStatement from the real D1 API — mixing D1 and Supabase in one batch is not supported.",
+  )
+}
+
+/** In doubt false: a row lock (FOR UPDATE) or a WITH that writes needs its transaction. */
+const changesNothing = (pgSql: string) =>
+  /^\s*(?:SELECT|WITH)\b/i.test(pgSql) && !/\b(?:INSERT|UPDATE|DELETE|MERGE|SHARE|nextval|setval|pg_\w*lock\w*)\b/i.test(pgSql)
+
+/** Each statement goes out right behind the one before; the first failure stops the transaction and is the one thrown. */
+async function sendAll(tx: { unsafe: Sql['unsafe'] }, list: OwnStatement[]): Promise<unknown[]> {
+  const sent: Promise<unknown>[] = []
+  for (const { pgSql, params } of list) {
+    const known = typesKnown(pgSql, params)
+    sent.push(tx.unsafe(pgSql, params as never))
+    // The first answer of a text teaches the types to the same text further down.
+    // The driver has at most 100 questions on the way.
+    if (!known || sent.length % 100 === 0) await Promise.all(sent)
   }
-  return out
+  return Promise.all(sent)
 }

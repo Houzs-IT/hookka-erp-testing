@@ -5,6 +5,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { Hono } from "hono";
+import { timingMiddleware } from "../src/api/lib/observability.ts";
 import { siteScope, scopedKv, scopeEnv } from "../src/api/lib/site-scope.ts";
 import { pickDbUrl } from "../src/api/lib/db-url.ts";
 
@@ -177,4 +179,25 @@ test("the whole app: every cache key a request touches carries its own site", as
   assert.ok(site.some((k) => k.startsWith("test:sess:")), `test keys: ${site}`);
   assert.deepEqual(live.filter((k) => !k.startsWith("live:")), []);
   assert.deepEqual(site.filter((k) => !k.startsWith("test:")), []);
+});
+
+test("an answer says how long it waited for the key store", async () => {
+  const slow = { get: () => new Promise((r) => setTimeout(r, 30, null)), put: async () => {} };
+  const app = new Hono();
+  app.use("*", async (c, next) => {
+    c.env = scopeEnv(c.env, c.req.url);
+    await next();
+  });
+  app.use("*", timingMiddleware);
+  app.get("/api/asks", async (c) => {
+    await c.env.SESSION_CACHE.get("a");
+    await c.env.SESSION_CACHE.put("a", "1");
+    return c.text("ok");
+  });
+  app.get("/api/asks-nothing", (c) => c.text("ok"));
+  const timing = async (path) => (await app.request(LIVE.replace("/api/x", path), {}, { SESSION_CACHE: slow })).headers.get("Server-Timing");
+  const [, ms, calls] = /kv;dur=(\d+);desc="(\d+) calls"/.exec(await timing("/api/asks"));
+  assert.ok(Number(ms) >= 25, ms);
+  assert.equal(calls, "2");
+  assert.doesNotMatch(await timing("/api/asks-nothing"), /kv;/, "each request counts its own calls");
 });

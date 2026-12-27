@@ -360,6 +360,7 @@ The non-UI heart of the app. A selected tour:
 | `journal-hash.ts`             | Append-only SHA-256 ledger, `verifyJournalChain` helper    |
 | `email-outbox.ts`             | `enqueueEmail` + `processOutbox` (retry-with-backoff)      |
 | `supabase-compat.ts`          | D1-shaped facade over `postgres.js`; batch = transaction   |
+| `pg-one-trip.ts`              | One round trip per question; a batch is sent as a whole    |
 | `monitoring.ts`               | Optional toucan-js error capture in worker                 |
 
 ### Currency and dates

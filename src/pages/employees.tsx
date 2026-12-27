@@ -6,6 +6,7 @@ import { usePermissions } from "@/lib/use-permission";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { laborCostInclPayroll, loggedDayShare } from "@/lib/labor-cost-incl-payroll";
 import { isOutsourceWorker, sumOutsourceOffProduction } from "@/lib/labour-to-date";
+import { noPunchDetail, noPunchHeadline, noPunchPeople, noPunchUrl } from "@/lib/scanned-without-punch";
 import { dailyPaidDayEntryCostsSen, dayTypedOt, payslipOtCostSen, premiumDayMults, workerDayEntryCostsSen } from "@/lib/labor-day-cost";
 import { humanizeError, httpWords, serverWords } from "@/lib/humanize-error";
 import { verifiedSave, formatMismatchError } from "@/lib/verified-save";
@@ -1055,6 +1056,7 @@ function WorkingHoursTab({
   departments,
   productionDeptCodes,
   onDateChange,
+  openFor,
 }: {
   workers: Worker[];
   refreshAttendance: (date: string) => void;
@@ -1063,6 +1065,8 @@ function WorkingHoursTab({
   // Reports this tab's selected date range up to EmployeesPage so the
   // page-level summary cards follow the operator's date pick.
   onDateChange?: (from: string, to: string) => void;
+  // Opened from the Attendance reminder: show this person's day, with a row to key the punch in.
+  openFor?: { workerId: string; name: string; date: string };
 }) {
   // Fall back to seed if API hasn't loaded — avoids dropdown flash on first
   // render. After /api/departments resolves, the prop wins and any new
@@ -1096,10 +1100,10 @@ function WorkingHoursTab({
   // window they were last working on instead of being snapped back to
   // today every visit.
   const [dateFrom, setDateFrom] = useState<string>(() =>
-    readPersistedDateRangeThisMonth("employees:working-hours:dateRange").from
+    openFor?.date ?? readPersistedDateRangeThisMonth("employees:working-hours:dateRange").from
   );
   const [dateTo, setDateTo] = useState<string>(() =>
-    readPersistedDateRangeThisMonth("employees:working-hours:dateRange").to
+    openFor?.date ?? readPersistedDateRangeThisMonth("employees:working-hours:dateRange").to
   );
   useEffect(() => {
     writePersistedDateRange("employees:working-hours:dateRange", dateFrom, dateTo);
@@ -1261,6 +1265,10 @@ function WorkingHoursTab({
         });
       }
 
+      if (openFor && lo === openFor.date && hi === openFor.date && !drafts.some((d) => d.workerId === openFor.workerId)) {
+        drafts.push({ workerId: openFor.workerId, date: openFor.date, departmentCode: "", category: "", hours: 0, notes: "", saving: false, saved: false });
+      }
+
       setRows(drafts);
     } catch {
       // Rows of another date range must not stay under this one; the page's notice says it did not load.
@@ -1268,7 +1276,7 @@ function WorkingHoursTab({
     } finally {
       setLoading(false);
     }
-  }, [dateFrom, dateTo, attRulesFor]);
+  }, [dateFrom, dateTo, attRulesFor, openFor]);
 
   // One-shot sync of server entries into local EntryDraft rows on date
   // change. setState here is intentional — the source is external (fetch).
@@ -1704,7 +1712,7 @@ function WorkingHoursTab({
   // These filters narrow the VIEW only — they never change what's saved. An
   // empty, unsaved draft always stays visible so a freshly added row isn't
   // hidden while you're typing into it.
-  const [fltEmployee, setFltEmployee] = useState("");
+  const [fltEmployee, setFltEmployee] = useState(openFor?.name ?? "");
   const [fltDept, setFltDept] = useState("");
   const [fltDate, setFltDate] = useState("");
   const filtersActive = !!(fltEmployee.trim() || fltDept || fltDate);
@@ -11915,9 +11923,11 @@ function PunchThumb({
 function AttendanceTab({
   workers,
   productionDeptCodes,
+  onOpenHours,
 }: {
   workers: Worker[];
   productionDeptCodes: Set<string>;
+  onOpenHours: (target: { workerId: string; name: string; date: string }) => void;
 }) {
   const [date, setDate] = useState<string>(() => {
     // Malaysia (UTC+8) "today" so the default matches the worker's punch date.
@@ -11937,6 +11947,9 @@ function AttendanceTab({
   const { data, refresh: refreshPunches } = useCachedJson<{ data?: AttPunchRow[] }>(
     `/api/attendance?date=${date}`,
   );
+  // Scanned job cards but never clocked in. Its own read: nothing shows until it answers, or if it cannot.
+  const { data: noPunchResp } = useCachedJson<unknown>(date ? noPunchUrl(date) : null, 60);
+  const noPunch = noPunchPeople(noPunchResp);
   // Correct a day's punch times from the office (owner 2026-12-20): a phone that punched everyone at
   // 12:00 is put back to 08:00; clockOut null reopens a day punched out by a double tap (the clock-in
   // stays, the worker can scan and punch out again). The server recomputes minutes, the "Auto from
@@ -12137,6 +12150,25 @@ function AttendanceTab({
         </p>
       </CardHeader>
       <CardContent>
+        {noPunch.length > 0 && (
+          <div role="status" className="mb-3 rounded-md border border-[#E2DDD8] bg-[#FAF9F7] px-3 py-2 text-xs text-[#6B7280]">
+            <p className="font-medium text-[#1F1D1B]">{noPunchHeadline(noPunch.length)}</p>
+            <ul className="mt-1 max-h-48 overflow-y-auto">
+              {noPunch.map((p) => (
+                <li key={p.employeeId}>
+                  <button
+                    type="button"
+                    title="Open this day on the Working Hours tab to key the punch"
+                    onClick={() => onOpenHours({ workerId: p.employeeId, name: p.name, date })}
+                    className="py-0.5 text-left hover:underline"
+                  >
+                    <span className="font-medium text-[#1F1D1B]">{p.name}</span> · {noPunchDetail(p)}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {rows.length > 0 && (
           <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md bg-[#F7F5F0] px-3 py-2 text-sm">
             <span className="font-medium text-[#374151]">Fix everyone shown ({rows.length}):</span>
@@ -12353,6 +12385,13 @@ export default function EmployeesPage() {
   // Only the figures and tab bodies wait for the worker list; the frame does not.
   const loading = workersLoading;
 
+  // The person and day picked on the Attendance reminder; forgotten when another tab is opened.
+  const [openHoursFor, setOpenHoursFor] = useState<{ workerId: string; name: string; date: string } | undefined>(undefined);
+  const openHours = useCallback((target: { workerId: string; name: string; date: string }) => {
+    setOpenHoursFor(target);
+    setActiveTab("working-hours");
+  }, []);
+
   // ── Summary-card date — mirrors the Working Hours tab's date picker so the
   //    four cards at the top reflect the day the operator selected, instead
   //    of a hard-coded "today". Seeded from the same persisted range.
@@ -12546,7 +12585,11 @@ export default function EmployeesPage() {
           {TABS.map((tab) => (
             <button
               key={tab.key}
-              onClick={() => startTransition(() => setActiveTab(tab.key))}
+              onClick={() => startTransition(() => {
+                // Not on the tab that is open: Working Hours would load again and drop what was typed.
+                if (tab.key !== activeTab) setOpenHoursFor(undefined);
+                setActiveTab(tab.key);
+              })}
               className={`flex items-center gap-1 px-2.5 py-2 text-[11px] font-medium border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
                 activeTab === tab.key
                   ? "border-[#6B5C32] text-[#6B5C32]"
@@ -12580,11 +12623,12 @@ export default function EmployeesPage() {
           departments={departments}
           productionDeptCodes={productionDeptCodes}
           onDateChange={handleSummaryDateChange}
+          openFor={openHoursFor}
         />
       )}
 
       {activeTab === "attendance" && (
-        <AttendanceTab workers={workers} productionDeptCodes={productionDeptCodes} />
+        <AttendanceTab workers={workers} productionDeptCodes={productionDeptCodes} onOpenHours={openHours} />
       )}
 
       {activeTab === "employee-master" && (

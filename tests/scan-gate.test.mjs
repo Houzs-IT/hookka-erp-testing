@@ -6,14 +6,38 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { decideScanGate, checkWorkerScanGate, loadWorkersAtDept, phoneScanDay, workedAtDept } from "../src/api/lib/scan-gate.ts";
+import { decideScanGate, decideSharedScan, checkWorkerScanGate, loadWorkersAtDept, phoneScanDay, workedAtDept } from "../src/api/lib/scan-gate.ts";
 
 const base = { isOutsource: false, clockIn: "08:01", clockOut: null, deptScans: ["FAB_SEW"], cardDept: "FAB_SEW" };
 
 test("punched in + scanned this department → allowed", () => {
   assert.equal(decideScanGate(base), null);
   assert.equal(decideScanGate({ ...base, cardDept: "fab_sew " }), null);
-  assert.equal(decideScanGate({ ...base, cardDept: null }), null); // shared Sew / Upholstery sticker: any dept scan
+});
+
+// Owner 2026-12-27: whoever is in Warehouse for the hours does not finish WIP there.
+test("shared Sew / Upholstery sticker: on shift the half they are in, and neither from another department", () => {
+  const at = (deptScans, more = {}) => ({ ...base, deptScans, ...more });
+  for (const own of ["FAB_SEW", "UPHOLSTERY"]) {
+    for (const [here, half] of [["FAB_SEW", "FAB_SEW"], ["fab_cut ", "FAB_SEW"], ["UPHOLSTERY", "UPHOLSTERY"]]) {
+      assert.deepEqual(decideSharedScan(at([here]), own), { dept: half, refused: null }, `${own} in ${here}`);
+      assert.deepEqual(decideSharedScan(at([], { homeDept: here }), own), { dept: half, refused: null }, `${own}, punched in at ${here}`);
+      assert.deepEqual(decideSharedScan(at(["WAREHOUSING", here]), own), { dept: half, refused: null }, "the last QR says where they are");
+    }
+    for (const here of ["WAREHOUSING", "REPAIR", "MAINTENANCE", "R_AND_D", "FRAMING", "WEBBING", "PACKING"]) {
+      for (const day of [at([here]), at([own, here]), at([], { homeDept: here })]) {
+        const r = decideSharedScan(day, own);
+        assert.deepEqual([r.dept, r.refused.code, r.refused.currentDept, r.refused.cardDept], [own, "WRONG_DEPT", here, own]);
+      }
+    }
+    // Nothing is asked off shift or of an outsource worker: their own half.
+    for (const day of [{ clockIn: null }, { clockOut: "20:00" }, { isOutsource: true }]) {
+      for (const deptScans of [[], ["WAREHOUSING"], ["FAB_SEW"], ["UPHOLSTERY"]]) {
+        assert.deepEqual(decideSharedScan(at(deptScans, day), own), { dept: own, refused: null });
+      }
+    }
+    assert.equal(decideSharedScan(at([]), own).refused.code, "DEPT_SCAN_FIRST", "no department on their record");
+  }
 });
 
 test("off shift every card goes: no punch today, no department QR, any department", () => {
@@ -22,7 +46,7 @@ test("off shift every card goes: no punch today, no department QR, any departmen
     { clockOut: "20:00" }, // gone home
   ]) {
     for (const deptScans of [[], ["FAB_SEW"], ["WEBBING", "FOAM"]]) {
-      for (const cardDept of ["FAB_SEW", "UPHOLSTERY", "PACKING", null]) {
+      for (const cardDept of ["FAB_SEW", "UPHOLSTERY", "PACKING"]) {
         assert.equal(decideScanGate({ ...base, ...day, deptScans, cardDept }), null, JSON.stringify({ day, deptScans, cardDept }));
       }
     }
@@ -32,7 +56,6 @@ test("off shift every card goes: no punch today, no department QR, any departmen
 test("punched in, no department QR yet → they are in their own department", () => {
   const punched = { ...base, deptScans: [], homeDept: "webbing " };
   assert.equal(decideScanGate({ ...punched, cardDept: "WEBBING" }), null);
-  assert.equal(decideScanGate({ ...punched, cardDept: null }), null); // shared Sew / Upholstery sticker
   const other = decideScanGate({ ...punched, cardDept: "FOAM" });
   assert.deepEqual([other.code, other.currentDept, other.cardDept], ["WRONG_DEPT", "WEBBING", "FOAM"]);
   // A QR moves them: from then on it is the scanned department, not their own.
@@ -44,7 +67,6 @@ test("punched in, no department QR yet → they are in their own department", ()
 test("punched in, no QR and no department on the record → DEPT_SCAN_FIRST", () => {
   for (const homeDept of [undefined, null, "", "  "]) {
     assert.equal(decideScanGate({ ...base, deptScans: [], homeDept }).code, "DEPT_SCAN_FIRST");
-    assert.equal(decideScanGate({ ...base, deptScans: [], homeDept, cardDept: null }).code, "DEPT_SCAN_FIRST");
   }
 });
 
@@ -95,21 +117,23 @@ test("loader: outsource by OSC number / OUTSOURCE name / flag, and today's punch
     assert.equal((await checkWorkerScanGate(fakeDb({ worker, att }), "w", "FOAM")).currentDept, dept);
   }
   const gone = { worker: staff, att: { clock_in: "08:00", clock_out: "20:00" }, scans: [{ departmentcode: "FOAM" }, { departmentcode: "FAB_SEW" }] };
-  for (const dept of ["FOAM", "WEBBING", null]) assert.equal(await checkWorkerScanGate(fakeDb(gone), "w", dept), null, "gone home");
+  for (const dept of ["FOAM", "WEBBING"]) assert.equal(await checkWorkerScanGate(fakeDb(gone), "w", dept), null, "gone home");
 });
 
 test("the phone is told whether they are on shift, and that nothing is known when the read fails", async () => {
   const worker = { empNo: "HK3", name: "D", isOutsource: false };
   const scans = [{ departmentcode: "FOAM" }, { departmentcode: "FAB_SEW" }, { departmentcode: "FOAM" }];
-  const told = (rows) => phoneScanDay(fakeDb({ worker, ...rows }), "w");
-  assert.deepEqual(await told({ att: { clockIn: "08:00" }, scans }), {});
-  assert.deepEqual(await told({ att: { clockIn: "08:00" } }), { first: "DEPT_SCAN_FIRST" }, "said before anybody taps Complete");
-  assert.deepEqual(await told({ worker: { ...worker, departmentCode: "FOAM" }, att: { clockIn: "08:00" } }), {}, "a punch puts them in their own department");
-  assert.deepEqual(await told({}), { offShift: "notIn" });
-  assert.deepEqual(await told({ att: { clockIn: "08:00", clockOut: "20:00" }, scans }), { offShift: "out", depts: ["FOAM", "FAB_SEW"] });
-  assert.deepEqual(await told({ att: { clockIn: "08:00", clockOut: "20:00" } }), { offShift: "out" });
-  assert.deepEqual(await told({ worker: { ...worker, isOutsource: true } }), { outsource: true });
-  assert.deepEqual(await phoneScanDay({ prepare: () => { throw new Error("no database"); } }, "w"), {});
+  const told = (rows) => phoneScanDay(fakeDb({ worker, ...rows }), "w", "UPHOLSTERY");
+  const own = { sharedDept: "UPHOLSTERY" }; // their half of a shared Sew / Upholstery sticker
+  assert.deepEqual(await told({ att: { clockIn: "08:00" }, scans }), own);
+  assert.deepEqual(await told({ att: { clockIn: "08:00" }, scans: [{ departmentcode: "FAB_SEW" }] }), { sharedDept: "FAB_SEW" }, "helping in Fabric Sewing now");
+  assert.deepEqual(await told({ att: { clockIn: "08:00" } }), { ...own, first: "DEPT_SCAN_FIRST" }, "said before anybody taps Complete");
+  assert.deepEqual(await told({ worker: { ...worker, departmentCode: "FOAM" }, att: { clockIn: "08:00" } }), own, "a punch puts them in their own department");
+  assert.deepEqual(await told({}), { ...own, offShift: "notIn" });
+  assert.deepEqual(await told({ att: { clockIn: "08:00", clockOut: "20:00" }, scans }), { ...own, offShift: "out", depts: ["FOAM", "FAB_SEW"] });
+  assert.deepEqual(await told({ att: { clockIn: "08:00", clockOut: "20:00" } }), { ...own, offShift: "out" });
+  assert.deepEqual(await told({ worker: { ...worker, isOutsource: true } }), { ...own, outsource: true });
+  assert.deepEqual(await phoneScanDay({ prepare: () => { throw new Error("no database"); } }, "w", "UPHOLSTERY"), own);
 });
 
 test("the second person of a phone report: who worked there today, also after punch-out", async () => {
@@ -127,10 +151,11 @@ test("the second person of a phone report: who worked there today, also after pu
 
 test("all three phone scan-complete endpoints apply the gate, only to worker callers", () => {
   const src = readFileSync("src/api/routes/production-orders.ts", "utf8");
-  assert.match(src, /checkWorkerScanGate\(db, workerId, scannedJc\.departmentCode\)/);
+  assert.match(src, /checkWorkerScanGate\(db, workerId, scannedJc\.departmentCode \?\? ""\)/);
   assert.match(src, /checkWorkerScanGate\(db, workerId, deptCode\)/);
-  assert.match(src, /checkWorkerScanGate\(db, workerId, null\)/);
-  assert.equal((src.match(/if \(!ctxUserId\) \{\n\s+const gateFail = await checkWorkerScanGate/g) ?? []).length, 3);
+  assert.equal((src.match(/if \(!ctxUserId\) \{\n\s+const gateFail = await checkWorkerScanGate/g) ?? []).length, 2);
+  // The shared Sew / Upholstery sticker has no "any department will do" any more.
+  assert.match(src, /if \(!ctxUserId\) \{\n\s+const now = await sharedScanGate\(db, workerId, targetDept\);\n\s+if \(now\.refused\) return/);
   // The phone turns the answer into a card of its own (tests/scan-notices.test.mjs).
   const phone = readFileSync("src/pages/worker/scan.tsx", "utf8");
   assert.match(phone, /say\(refusalNotice\(t, j, hit\.jobCard\.departmentCode\), done\)/);

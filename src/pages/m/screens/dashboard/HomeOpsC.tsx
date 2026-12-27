@@ -126,7 +126,7 @@ function PuSheet({ icon, scope, scope2, tiles, head, sort, rows, none, notes, to
 }
 
 function PoSheetBody({ allowed, count, items, valueSen }: { allowed: boolean; count: number | null; items: number | null; valueSen: number | null }) {
-  const { data, failure } = useCachedJson<{ data?: Po[] }>(allowed ? "/api/purchase-orders" : null);
+  const { data, failure } = useCachedJson<{ data?: Po[] }>(allowed ? "/api/purchase-orders/stats" : null);
   if (!allowed) return <StatusBlock status="denied" what="The purchase-order list" need="purchase-orders access" />;
   if (!data) return <StatusBlock status={failure ? (failure.status === 403 ? "denied" : "error") : "loading"} what="The purchase-order list" need="purchase-orders access" />;
   const list = (data.data ?? []).filter((p) => !["RECEIVED", "CLOSED", "CANCELLED"].includes(p.status)).sort((a, b) => String(b.orderDate ?? "").localeCompare(String(a.orderDate ?? "")));
