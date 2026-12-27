@@ -2912,11 +2912,11 @@ app.post("/:id/confirm", async (c) => {
     await cascadePoCompletionToSO(fresh, [id]);
     await invalidateOrderCascadeSnapshots(c.var.DB, getOrgId(c), "sales");
   }
-  await invalidateProductionListCaches(c, getOrgId(c));
 
   // Finished floor pieces no order owns go to this order now. After the batch
   // on purpose: the order is confirmed whether this works or not.
   const spare = await giveSpareToOrder(c, id, statusChangeId);
+  await invalidateProductionListCaches(c, getOrgId(c)); // last: a second write to one key within a second may be refused
 
   const order = await fetchSOWithItems(fresh, id);
 

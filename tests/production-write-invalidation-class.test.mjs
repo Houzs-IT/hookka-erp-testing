@@ -90,6 +90,14 @@ test("routes that write cards or orders through a helper are announced as a grou
   assert.deepEqual([...kept.keys()], ["pos:version:hookka"]);
 });
 
+test("confirming an order tells the sheets after its dead stock parts are handed out", () => {
+  const src = readFileSync(resolve(ROUTES, "sales-orders.ts"), "utf8");
+  const confirm = src.slice(src.indexOf('app.post("/:id/confirm"'));
+  const given = confirm.indexOf("await giveSpareToOrder(");
+  const told = confirm.indexOf("await invalidateProductionListCaches(");
+  assert.ok(given > 0 && told > given, "a sheet renewed in between would miss the parts, and the second notice can be refused");
+});
+
 test("the class is not empty — the enumeration is actually finding writers", () => {
   // Guards against a regex that silently stops matching and turns this whole
   // file into a no-op that passes forever.
