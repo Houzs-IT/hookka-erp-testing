@@ -51,6 +51,8 @@ import { nextSelfNumber } from "../lib/doc-number-service";
 import { ensureReportSnapshotTable, getOpeningDate, REPORT_SNAPSHOT_TABLE } from "./accounting";
 import { withSnapshot } from "../lib/snapshot";
 import { freshReads } from "../lib/db-reads";
+import { loadDosAllReturned } from "../lib/do-all-returned";
+import { cameBackRefusal } from "../../lib/delivery-return-qty";
 import { runningMonthYm } from "../lib/labour-to-date";
 import { getOrgId } from "../lib/tenant";
 import { loadSoLinePriceIndex } from "../lib/do-value";
@@ -2015,6 +2017,9 @@ app.post("/", async (c) => {
         },
         409,
       );
+    }
+    if ((await loadDosAllReturned(freshReads(c.var.DB), [doRow.id])).has(doRow.id)) {
+      return c.json({ success: false, error: cameBackRefusal(doRow.doNo) }, 409);
     }
     // Delivered-with-issues hold: the goods arrived but the paperwork was
     // incomplete, so billing is withheld until an operator resolves it
