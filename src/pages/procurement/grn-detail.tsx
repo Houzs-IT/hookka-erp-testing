@@ -32,6 +32,7 @@ import { ObjectPageHeader } from "@/components/ui/object-page-header";
 import { PurchaseLineageBar } from "@/components/ui/purchase-lineage-bar";
 import { useToast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
+import { SUPPLIER_DO_DIALOG_TITLE, supplierDoWarningOf } from "@/lib/supplier-doc-no";
 import { useCachedJson, invalidateCachePrefix, isUnknownOutcome } from "@/lib/cached-fetch";
 import { RecordLoadError } from "@/components/ui/record-load-error";
 import { formatCurrency, formatDate, todayYmdMY } from "@/lib/utils";
@@ -265,12 +266,22 @@ export default function GRNDetailPage() {
     if (!grn || supplierDoEdit === null) return;
     setBusy(true);
     try {
-      const res = await fetch(`/api/grn/${grn.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ supplier_do_no: supplierDoEdit.trim() || null }),
-      });
-      const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
+      const send = async (anyway: boolean) => {
+        const res = await fetch(`/api/grn/${grn.id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ supplier_do_no: supplierDoEdit.trim() || null, ...(anyway ? { receiveAnyway: true } : {}) }),
+        });
+        const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
+        return { res, j };
+      };
+      let { res, j } = await send(false);
+      const twice = supplierDoWarningOf(j);
+      if (twice) {
+        const go = await confirm({ title: SUPPLIER_DO_DIALOG_TITLE, message: twice, confirmLabel: "Save anyway", cancelLabel: "Cancel" });
+        if (!go) return;
+        ({ res, j } = await send(true));
+      }
       if (!res.ok || !j?.success) {
         toast.error(j?.error || "Save Supplier DO No. failed");
         return;

@@ -46,6 +46,12 @@
   }
  ],
  "routes": {
+    "POST /api/it-support/account-removal": {
+      "tier": "never",
+      "reason": "delete / remove: the AI connector never deletes anything; only the person's own press in Hookka asks for their account to be removed",
+      "bodyKeys": [],
+      "noBody": true
+    },
   "POST /api/accounting/payment-vouchers/:id/approval": {
    "reason": "voucher approval: the route checks the accounting right for the step (update, check or approve)"
   },
