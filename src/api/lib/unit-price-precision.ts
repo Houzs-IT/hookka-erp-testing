@@ -76,7 +76,7 @@ export async function readUnitPricePrecision(
     .prepare(
       `SELECT table_name, column_name, data_type, numeric_scale
          FROM information_schema.columns
-        WHERE table_schema = 'public'
+        WHERE table_schema = current_schema()
           AND table_name IN (${tables.map(() => "?").join(",")})`,
     )
     .bind(...tables)

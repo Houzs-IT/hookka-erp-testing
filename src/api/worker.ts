@@ -423,7 +423,7 @@ app.get("/api/pg-ping", async (c) => {
     if (!url) throw new Error("No database connection string");
     const sql = getSql(url);
     const t0 = Date.now();
-    const rows = (await sql`SELECT NOW() AS now, (SELECT count(*)::int FROM pg_tables WHERE schemaname = 'public') AS table_count`) as unknown as { now: unknown; tableCount: number }[];
+    const rows = (await sql`SELECT NOW() AS now, (SELECT count(*)::int FROM pg_tables WHERE schemaname = current_schema()) AS table_count`) as unknown as { now: unknown; tableCount: number }[];
     const ms = Date.now() - t0;
     return c.json({
       ok: true,

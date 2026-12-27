@@ -1998,7 +1998,7 @@ app.get("/db-indexes", async (c) => {
     const res = await c.var.DB.prepare(
       `SELECT tablename, indexname, indexdef
          FROM pg_indexes
-        WHERE schemaname = 'public' AND tablename IN (${placeholders})`,
+        WHERE schemaname = current_schema() AND tablename IN (${placeholders})`,
     )
       .bind(...tables)
       .all<{ tablename: string; indexname: string; indexdef: string }>();
@@ -2018,7 +2018,7 @@ app.get("/db-indexes", async (c) => {
   const counts = new Map<string, number>();
   try {
     const res = await c.var.DB.prepare(
-      `SELECT relname, reltuples FROM pg_class WHERE relname IN (${placeholders})`,
+      `SELECT relname, reltuples FROM pg_class WHERE relnamespace = current_schema()::regnamespace AND relname IN (${placeholders})`,
     )
       .bind(...tables)
       .all<{ relname: string; reltuples: number }>();
