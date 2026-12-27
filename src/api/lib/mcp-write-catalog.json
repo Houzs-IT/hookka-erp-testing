@@ -4536,7 +4536,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/consignment-orders/:id",
    "audit": "route (before+after)",
    "tier": "normal",

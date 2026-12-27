@@ -74,7 +74,7 @@ import {
   invalidateHubChangeSnapshots,
   invalidateOrderCascadeSnapshots,
 } from "../lib/snapshot";
-import { bumpPoListCacheVersion } from "../lib/po-list-cache";
+import { invalidateProductionListCaches } from "../lib/po-list-cache";
 import { describeReturn, ensureSpareWipTables, loadSpareMarks, NOT_FROM_SPARE_SQL, planSpareReturn } from "../lib/spare-wip-store";
 import { giveSpareToOrder, offerStockToOrders, spareActor, type SpareResult } from "../lib/spare-wip-hooks";
 import { onProductionOrder, openOrdersHolding } from "../lib/work-order-tables";
@@ -2912,6 +2912,7 @@ app.post("/:id/confirm", async (c) => {
     await cascadePoCompletionToSO(fresh, [id]);
     await invalidateOrderCascadeSnapshots(c.var.DB, getOrgId(c), "sales");
   }
+  await invalidateProductionListCaches(c, getOrgId(c));
 
   // Finished floor pieces no order owns go to this order now. After the batch
   // on purpose: the order is confirmed whether this works or not.
@@ -4579,7 +4580,6 @@ app.put("/:id", async (c) => {
     if (deadStockTaken > 0) {
       await cascadePoCompletionToSO(fresh, [id]);
       await invalidateOrderCascadeSnapshots(c.var.DB, getOrgId(c), "sales");
-      await bumpPoListCacheVersion(c, getOrgId(c));
     }
 
     // A new, revived or resumed order takes the spare pieces that fit.
@@ -4598,9 +4598,9 @@ app.put("/:id", async (c) => {
     //
     // cascadeSOStatusToPOs has just rewritten production_orders.status for
     // every downstream PO, but the dept sheets do NOT read that table live —
-    // they read (1) the production_orders_list_snapshot cache-aside layer and
-    // (2) a KV body keyed by a per-org version. Neither notices a write made
-    // from THIS module, so the shop floor kept seeing the pre-hold rows:
+    // they read a stored list that is looked at again when the per-org version
+    // changes (lib/po-list-cache.ts). It does not notice a write made from
+    // THIS module, so the shop floor kept seeing the pre-hold rows:
     //
     //   2026-07-22 — SO-2607-120 went ON_HOLD at 14:22:26Z and all 6 POs
     //   followed in the same batch, yet the Fab Sew sheet (snapshot built
@@ -4612,9 +4612,8 @@ app.put("/:id", async (c) => {
     // The snapshot layer's own freshness probe is documented as unreliable
     // (mixed TEXT/TIMESTAMP updated_at compares — see snapshot.ts), which is
     // why the hub-change path already wipes explicitly rather than trusting
-    // it. Do the same here, and bump the KV version too: wiping only the
-    // snapshot still leaves a warm KV body serving X-Cache: HIT for the rest
-    // of its 5-minute TTL (BUG-2026-06-09-005, "doing only one layer").
+    // it. Do the same here, and tell the stored production list too: without
+    // that the sheets keep the old rows for up to five minutes.
     //
     // Gated on the cascade actually touching POs so an ordinary field edit
     // pays nothing. Best-effort — the cascade has already committed, so a
@@ -4623,7 +4622,7 @@ app.put("/:id", async (c) => {
       try {
         const orgId = getOrgId(c);
         await invalidateOrderCascadeSnapshots(c.var.DB, orgId, "sales");
-        await bumpPoListCacheVersion(c, orgId);
+        await invalidateProductionListCaches(c, orgId);
       } catch (err) {
         console.warn(
           "[so-status-cascade] cache invalidation failed:",
@@ -4752,7 +4751,6 @@ app.put("/:id", async (c) => {
           if (plan.deadStockTaken > 0) await cascadePoCompletionToSO(fresh, [id]);
           if (heldBack.held.length > 0 || plan.deadStockTaken > 0) {
             await invalidateOrderCascadeSnapshots(c.var.DB, getOrgId(c), "sales");
-            await bumpPoListCacheVersion(c, getOrgId(c));
           }
           spare = await giveSpareToOrder(c, id);
           spare.notes.unshift(...plan.notes, ...describeReturn(back));
@@ -4808,7 +4806,13 @@ app.put("/:id", async (c) => {
       );
     }
 
-    const updated = await fetchSOWithItems(fresh, id);
+    // The sheets show this order's lines, dates, numbers and remarks: they look again
+    // whatever was edited, and the one who saved gets the new list.
+    const onSheets = isDraftToConfirmed || (existing.status !== "DRAFT" && existing.status !== "PENDING");
+    const [updated] = await Promise.all([
+      fetchSOWithItems(fresh, id),
+      onSheets ? invalidateProductionListCaches(c, getOrgId(c)) : null,
+    ]);
     // The general edit path — items, prices, customer, dates — was the single
     // biggest audit blind spot in the module: create, confirm, hub-change and
     // company-reassign were all logged, but a plain PUT rewriting 1,400 lines'
@@ -5519,6 +5523,7 @@ app.patch("/:id/hub", async (c) => {
     //     per-snapshot errors — a wipe failure must not fail the hub edit
     //     (the cascade has already committed).
     await invalidateHubChangeSnapshots(c.var.DB, getOrgId(c), "sales");
+    await invalidateProductionListCaches(c, getOrgId(c));
 
     // 8. Return refreshed SO header + cascade counts.
     const updated = await c.var.DB
@@ -5931,7 +5936,7 @@ app.patch("/:id/customer", async (c) => {
     try {
       const orgId = getOrgId(c);
       await invalidateHubChangeSnapshots(c.var.DB, orgId, "sales");
-      await bumpPoListCacheVersion(c, orgId);
+      await invalidateProductionListCaches(c, orgId);
     } catch (err) {
       console.warn(
         "[PATCH /api/sales-orders/:id/customer] cache invalidation failed:",
@@ -6190,7 +6195,7 @@ app.patch("/:id/dates", async (c) => {
     try {
       const orgId = getOrgId(c);
       await invalidateHubChangeSnapshots(c.var.DB, orgId, "sales");
-      await bumpPoListCacheVersion(c, orgId);
+      await invalidateProductionListCaches(c, orgId);
     } catch (err) {
       console.warn(
         "[PATCH /api/sales-orders/:id/dates] cache invalidation failed:",
@@ -6381,7 +6386,7 @@ app.patch("/:id/fabric", async (c) => {
     try {
       const orgId = getOrgId(c);
       await invalidateHubChangeSnapshots(db, orgId, "sales");
-      await bumpPoListCacheVersion(c, orgId);
+      await invalidateProductionListCaches(c, orgId);
     } catch (err) {
       console.warn("[PATCH /api/sales-orders/:id/fabric] cache invalidation failed:", err instanceof Error ? err.message : String(err));
     }

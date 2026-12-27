@@ -153,7 +153,7 @@ test("no org-keyed snapshot is written from a scoped request", () => {
     ["src/api/routes/sales-orders.ts", /if \(serviceOrderFilter !== "false" \|\| scope\.clause \|\| filter\.active\)/],
     ["src/api/routes/delivery-orders.ts", /if \(!statsScope\.clause\)/],
     ["src/api/routes/invoices.ts", /\|\| !!statScope\.clause/],
-    ["src/api/routes/production-orders.ts", /if \(isCustomerScoped\(c\)\)/],
+    ["src/api/routes/production-orders.ts", /SESSION_CACHE && !isCustomerScoped\(c\) && minimal && !includeArchive\) \{[^}]*\};?\s+return keptPoList/],
   ]) {
     assert.match(read(file), guard, `${file} may poison its snapshot`);
   }

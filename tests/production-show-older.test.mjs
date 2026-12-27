@@ -19,7 +19,7 @@ const DDL = `
   CREATE TABLE job_cards (id TEXT PRIMARY KEY, orgId TEXT, productionOrderId TEXT, departmentCode TEXT, wipKey TEXT, wipType TEXT,
     sequence INTEGER, status TEXT, dueDate TEXT, completedDate TEXT, wipQty INTEGER, productionTimeMinutes INTEGER, estMinutes INTEGER);
   CREATE TABLE piece_pics (id TEXT PRIMARY KEY, orgId TEXT, jobCardId TEXT, pic1Id TEXT);
-  CREATE TABLE bom_templates (productCode TEXT, baseModel TEXT, versionStatus TEXT, wipComponents TEXT);
+  CREATE TABLE bom_templates (id TEXT, productCode TEXT, baseModel TEXT, versionStatus TEXT, wipComponents TEXT);
   CREATE TABLE sales_orders (id TEXT PRIMARY KEY, customer_id TEXT);
   CREATE TABLE consignment_orders (id TEXT PRIMARY KEY, customer_id TEXT);`;
 // The other tables of the list (lead times, piece counts, delivery dates…) are empty.
@@ -54,7 +54,8 @@ function world() {
   const empty = (rows = []) => ({ bind: () => empty(rows), all: async () => ({ results: rows }), first: async () => null, run: async () => ({ meta: { changes: 0 } }) });
   const DB = {
     ...lite.DB,
-    prepare: (sql) => /FROM customers WHERE salesperson/.test(sql) ? empty([{ id: "c-theirs", name: "Theirs" }]) : KNOWN.test(sql.replace(/\s+/g, " ")) ? asPostgres(lite.DB.prepare(sql)) : empty(),
+    // The marks of the stored list are Postgres' own row stamps: without them it is read whole.
+    prepare: (sql) => /xmin/.test(sql) ? { bind: () => ({ all: async () => { throw new Error("no row stamps here"); } }) } : /FROM customers WHERE salesperson/.test(sql) ? empty([{ id: "c-theirs", name: "Theirs" }]) : KNOWN.test(sql.replace(/\s+/g, " ")) ? asPostgres(lite.DB.prepare(sql)) : empty(),
     batch: async (list) => { const out = []; for (const s of list) out.push(await s.all()); return out; },
   };
   // db-pg.ts turns the name of a computed column into camelCase.

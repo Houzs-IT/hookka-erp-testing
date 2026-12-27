@@ -1704,10 +1704,22 @@ import { announcementsAdmin, announcementsWorker } from "./routes/announcements"
 import orderPieces from "./routes/order-pieces";
 import { workOrdersAdmin, workOrdersWorker } from "./routes/work-orders";
 import { registerEntityAudit } from "./lib/entity-audit-routes";
+import { sheetsLookAfterSave } from "./lib/po-list-cache";
 
 // Audit trail (owner 2026-12-13): who / when / what changed around the watched
 // writes. Must sit after auth + tenant and before the routes it watches.
 registerEntityAudit(app);
+
+// Their saves change cards or orders on the production sheets without saying so.
+for (const group of [
+  "warehouse", "public/rack-qr", "public/rack-write", "outsource-issues", "worker/outsource-issues", "order-pieces",
+  "planning", "agents", "service-orders", "production-leadtimes", "production/leadtimes",
+  "production/sync-jobcards-from-bom", "bom", "qc-pending",
+]) {
+  app.use(`/api/${group}/*`, sheetsLookAfterSave);
+}
+app.on("DELETE", "/api/workers/:id", sheetsLookAfterSave); // takes the name off the cards
+app.on("POST", ["/api/worker/packing-rack", "/api/worker/rack-bulk-stock-in"], sheetsLookAfterSave); // racks set on the phone
 
 app.route("/api/customers", customers);
 app.route("/api/mail-center", mailCenter);

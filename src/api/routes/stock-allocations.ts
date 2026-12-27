@@ -46,7 +46,7 @@ import { freshReads } from "../lib/worker-perf";
 import { deliveryNos, linesLeftShort, loadDeliveryHolds, planPiecesBack } from "../lib/order-stock";
 import { giveSpareToOrder, spareActor } from "../lib/spare-wip-hooks";
 import { invalidateOrderCascadeSnapshots } from "../lib/snapshot";
-import { bumpPoListCacheVersion } from "../lib/po-list-cache";
+import { invalidateProductionListCaches } from "../lib/po-list-cache";
 import { lastPoNumber } from "./_shared/production-builder";
 import {
   createProductionOrdersForSO, genStatusId, type SalesOrderItemRow, type SalesOrderRow,
@@ -446,7 +446,7 @@ app.post("/release", async (c) => {
   await db.batch(writes);
   if (deadBack.length > 0) {
     await invalidateOrderCascadeSnapshots(c.var.DB, orgId, "sales");
-    await bumpPoListCacheVersion(c, orgId);
+    await invalidateProductionListCaches(c, orgId);
   }
   // The new production orders look for dead stock parts like any other.
   if (created.length > 0) await giveSpareToOrder(c, salesOrderId, statusChangeId);
