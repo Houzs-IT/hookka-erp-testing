@@ -447,7 +447,7 @@ Ask: one mobile-only PR from `upstream/main` for B11-1..8 plus the product-name 
 2. ✅ B11-2 Comments no longer cite the non-existent `docs/WAREHOUSE-STOCK-LIMITATIONS.md`.
 3. ✅ B11-3 RM inactive / `~MERGED~` rows get a badge and stay in the list. Summary follows the DESKTOP rule (owner 2026-12-08): every row counts in Total / Low / Zero (snapshot 648 / 46 / 330); the badges only identify.
 3b. ✅ FG list: cleaned titles (sizes kept in the sub line), "In stock" chip, redundant Active badge dropped when every row is active. Rack sheet and stock-out picker use the same title with a SKU + size identity line; the small rack tile keeps the full name.
-4. ✅ B11-4 RM "Used in products" shows "Product usage is currently unavailable." and no longer calls the endpoint (server joins a column `bom_components` lacks; backend fix needed, flip `USED_IN_AVAILABLE` in `RmDetail.tsx`).
+4. ✅ B11-4 RM "Used in products" shows "Product usage is currently unavailable." and no longer calls the endpoint (server joins a column `bom_components` lacks; backend fix needed, flip `USED_IN_AVAILABLE` in `RmDetail.tsx`). Fixed and switched on again (BUG-2026-12-27-074806).
 5. ✅ B11-5 (mobile part) WIP KPIs show pieces in stock and negative rows instead of the net quantity; WIP detail has a neutral loading note. 🟡 The 8.1 MB cold-link read stays open for a backend per-id / paged endpoint.
 6. ✅ B11-6 Rack sheet contents page 50 at a time.
 7. ✅ B11-7 Titles drop trailing size groups that are shown as chips; size-only names fall back to "<model> <Category>" and sort last; family title is the model; full-name search unchanged; description hidden only when it repeats the name.

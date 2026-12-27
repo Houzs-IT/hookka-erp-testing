@@ -3190,7 +3190,8 @@ app.get("/:id", async (c) => {
   // connects. (Previously the diagram only drew a DO when the SO's
   // hookkaDeliveryOrder field was stamped, which the consolidated-DO create
   // path skips, and faked the Invoice/Payment nodes from SO status alone.)
-  const companySOId = so.companySOId ?? "";
+  // No company number: NULL matches no line, "" would match every blank one.
+  const companySOId = so.companySOId || null;
   const dosRes = await c.var.DB.prepare(
     `SELECT DISTINCT d.id, d.doNo, d.status,
             d.driverName, d.hookkaExpectedDD, d.dispatchedAt, d.deliveredAt
@@ -4939,7 +4940,7 @@ app.patch("/:id/hub", async (c) => {
     //    BOTH the direct FK (delivery_orders.salesOrderId) AND the
     //    per-item join (delivery_order_items.salesOrderNo = companySOId)
     //    so a consolidated DO catches the lock too.
-    const companySOId = so.companySOId ?? "";
+    const companySOId = so.companySOId || null;
     const shippedDoRes = await c.var.DB
       .prepare(
         `SELECT DISTINCT d.doNo, d.status
@@ -5643,7 +5644,7 @@ app.patch("/:id/customer", async (c) => {
       );
     }
 
-    const companySOId = so.companySOId ?? "";
+    const companySOId = so.companySOId || null;
     const shippedDo = await c.var.DB
       .prepare(
         `SELECT DISTINCT d.doNo, d.status

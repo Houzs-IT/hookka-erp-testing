@@ -18293,7 +18293,7 @@ async function landedBatchesForGrn(
   const res = await db
     .prepare(
       `SELECT b.id, b.rmId, b.originalQty, b.remainingQty, b.unitCostSen,
-              r.itemCode, r.name AS rm_name
+              r.itemCode, r.description AS rm_name
          FROM rm_batches b LEFT JOIN raw_materials r ON r.id = b.rmId
         WHERE b.source = 'GRN' AND b.sourceRefId = ?
         ORDER BY b.id`,
