@@ -48,7 +48,7 @@ export function ScanOverlay({ camera, title, said, words = ENGLISH, problem, onR
   // phone is too low for three rows, so they stand next to each other.
   return createPortal(
     <div role="dialog" aria-modal="true" aria-label={title} className="fixed inset-0 z-[100] flex flex-col bg-black text-white [@media(max-height:480px)]:flex-row">
-      <div className="flex shrink-0 items-center gap-2 px-4 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] [@media(max-height:480px)]:w-20 [@media(max-height:480px)]:flex-col [@media(max-height:480px)]:px-2">
+      <div className="flex shrink-0 items-center gap-2 px-4 pb-2 pt-[max(0.5rem,calc(env(safe-area-inset-top,0px)+var(--review-strip,0px)))] [@media(max-height:480px)]:w-20 [@media(max-height:480px)]:flex-col [@media(max-height:480px)]:px-2">
         <p className="min-w-0 flex-1 break-words text-base font-bold leading-relaxed [@media(max-height:480px)]:text-sm">{title}</p>
         {camera.torch.has && (
           <button type="button" onClick={() => void camera.toggleTorch()} aria-label={words.light} aria-pressed={camera.torch.on} className={`${ROUND} ${camera.torch.on ? "bg-[#f5b301] text-black" : "bg-white/15"}`}>

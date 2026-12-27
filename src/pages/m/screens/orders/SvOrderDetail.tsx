@@ -121,7 +121,7 @@ function SvOrderDetailInner({ id }: { id: string }) {
 
   const back = useBack(ORDERS_LIST);
   const topBar = (title: string) => (
-    <div style={{ position: "sticky", top: 0, zIndex: 40, background: "rgba(250,248,244,.95)", backdropFilter: "blur(12px)", WebkitBackdropFilter: "blur(12px)", paddingTop: "env(safe-area-inset-top, 0px)" }}>
+    <div style={{ position: "sticky", top: 0, zIndex: 40, background: "rgba(250,248,244,.95)", backdropFilter: "blur(12px)", WebkitBackdropFilter: "blur(12px)", paddingTop: "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 6, height: HEADER_H, padding: "0 14px 0 12px", boxSizing: "border-box" }}>
         <BackBtn onClick={back} />
         <span style={{ fontSize: 18, fontWeight: 700, color: M.raisin }}>{title}</span>
@@ -257,7 +257,7 @@ function SvOrderDetailInner({ id }: { id: string }) {
 
   return (
     <>
-      <div style={{ position: "sticky", top: 0, zIndex: 40, background: "rgba(250,248,244,.95)", backdropFilter: "blur(12px)", WebkitBackdropFilter: "blur(12px)", paddingTop: "env(safe-area-inset-top, 0px)" }}>
+      <div style={{ position: "sticky", top: 0, zIndex: 40, background: "rgba(250,248,244,.95)", backdropFilter: "blur(12px)", WebkitBackdropFilter: "blur(12px)", paddingTop: "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 6, height: HEADER_H, padding: "0 14px 0 12px", boxSizing: "border-box" }}>
           <BackBtn onClick={back} />
           <div style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 8 }}>
@@ -296,7 +296,7 @@ function SvOrderDetailInner({ id }: { id: string }) {
           </Card>
         </div>
 
-        <div ref={tabsRef} role="tablist" aria-label="Order sections" style={{ position: "sticky", top: `calc(${HEADER_H}px + env(safe-area-inset-top, 0px))`, zIndex: 5, display: "flex", gap: 8, overflowX: "auto", padding: "12px 18px 10px", background: M.paper, scrollbarWidth: "none" }}>
+        <div ref={tabsRef} role="tablist" aria-label="Order sections" style={{ position: "sticky", top: `calc(${HEADER_H}px + calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px)))`, zIndex: 5, display: "flex", gap: 8, overflowX: "auto", padding: "12px 18px 10px", background: M.paper, scrollbarWidth: "none" }}>
           {TABS.map(([k, l]) => {
             const on = tab === k;
             return (
