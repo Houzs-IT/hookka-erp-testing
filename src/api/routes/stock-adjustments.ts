@@ -47,7 +47,7 @@ import { BAD_CURSOR, cutPage, olderPage, readListAsk } from "../lib/older-list";
 import { loadWentTo } from "../lib/adjustment-orders";
 import { mytYymm } from "../../lib/doc-number";
 import { docNoGuardStatements, withDocNoRetry } from "../lib/doc-no-guard";
-import { roundSen } from "../../lib/utils";
+import { roundSen, todayYmdMY } from "../../lib/utils";
 import {
   applySpareAdjustments, MAX_SPARE_LINES, loadSpareCatalog, loadSpareOnHand, loadSpareVariantConfig, modelOptions, spareModels,
   type ShortLine, type SpareAdjustmentLine, type SpareAdjustmentOutcome,
@@ -557,7 +557,7 @@ app.post("/", idempotent(), async (c) => {
     let adjNo = await nextAdjNo(c.var.DB);
     const direction: "IN" | "OUT" = qtyDelta > 0 ? "IN" : "OUT";
     const nowIso = new Date().toISOString();
-    const today = nowIso.split("T")[0];
+    const today = todayYmdMY();
 
     // FIFO consumption plan for RM OUT — walk rm_batches in receivedDate
     // ASC, id ASC and decide how much to take from each layer. We do this

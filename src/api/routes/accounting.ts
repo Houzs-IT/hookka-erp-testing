@@ -187,7 +187,7 @@ import { OR_FROM, OR_LISTED, PV_AP_VOIDED, PV_FROM, PV_LISTED, cutDocPage, readD
 import { casGuardSql, isCasMiss } from "../lib/status-cas";
 import { grantsApprove, pvRemindLink, pvRemindNotificationId, remindTooSoonMessage, remindWaitMinutes } from "../lib/pv-remind";
 import { getUserOverride } from "../lib/user-permissions";
-import { todayYmdMY } from "../../lib/utils";
+import { todayYmdMY, monthYmdMY, mytWallClock } from "../../lib/utils";
 import { CN_PER_INVOICE_SQL, ensureCnAllocations, foldCnRowsByNote } from "../lib/cn-allocations";
 
 const app = new Hono<Env>();
@@ -2547,7 +2547,7 @@ app.post("/purchase-credit-notes", async (c) => {
     const now = new Date().toISOString();
     const cnDate = /^\d{4}-\d{2}-\d{2}$/.test(body.date ?? "")
       ? (body.date as string)
-      : now.slice(0, 10);
+      : todayYmdMY();
     await c.var.DB.prepare(
       `INSERT INTO purchase_credit_notes
          (id, noteNumber, supplierId, supplierName, purchaseInvoiceId, piNo,
@@ -5073,7 +5073,7 @@ app.get("/corrections", async (c) => {
   if (denied) return denied;
   const orgId = getOrgId(c);
   const month = c.req.query("month") || ""; // YYYY-MM of the correction (postedAt), blank = last 90 days
-  const since = month && /^\d{4}-\d{2}$/.test(month) ? `${month}-01` : new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10);
+  const since = month && /^\d{4}-\d{2}$/.test(month) ? `${month}-01` : new Date(mytWallClock().getTime() - 90 * 86400000).toISOString().slice(0, 10);
   const until = month && /^\d{4}-\d{2}$/.test(month) ? `${month}-31T23:59:59` : "9999-12-31";
   const res = await c.var.DB.prepare(
     `SELECT sourceType, sourceId, actorUserId, MIN(postedAt) AS posted_at,
@@ -7329,7 +7329,7 @@ async function stockSummaryRange(
   fg: { openingSen: number; closingSen: number };
   totals: { openingSen: number; purchasesSen: number; consumptionSen: number; closingSen: number };
 }> {
-  const lastYm = endYm ?? new Date().toISOString().slice(0, 7);
+  const lastYm = endYm ?? monthYmdMY();
   const data = await loadMaterialCostData(db, orgId, lastYm);
   const w = materialWindow(data, startYm, endYm);
   // A month-end the Stock Take leaves blank: the same production-order FG / WIP
@@ -7434,7 +7434,7 @@ app.post("/stock/close-post", async (c) => {
     if (!/^\d{4}-\d{2}$/.test(month)) {
       return c.json({ success: false, error: "month must be YYYY-MM" }, 400);
     }
-    const today = new Date().toISOString().slice(0, 7);
+    const today = monthYmdMY();
     if (month > today) {
       return c.json({ success: false, error: `Cannot close stock for a future month (${month})` }, 400);
     }
@@ -8101,7 +8101,7 @@ async function glWindowSignedUntimed(
     startYm,
     endYm,
     openingYm: obDate ? obDate.slice(0, 7) : null,
-    nowYm: new Date().toISOString().slice(0, 7),
+    nowYm: monthYmdMY(),
     recordedYms: new Set(), // recording is handled per account below
   })) {
     dc.labourMemo ??= new Map();
@@ -9541,9 +9541,21 @@ function buildPnlRows(p: PnlWindow, y: PnlWindow, editable = false) {
     r.estFrom = l.estFrom;
   };
 
-  // SALES
+  // An account is paired with its year amount by code, never by position. One
+  // that has an amount this year but none in the period gets its line too, or
+  // the year column's lines do not add up to its total.
+  type Acct = { code: string; name: string; amountSen: number };
+  const ofYear = (list: Acct[], code: string) => list.find((x) => x.code === code)?.amountSen ?? 0;
+  const withYear = <L extends Acct>(inPeriod: L[], inYear: L[]): L[] => {
+    const have = new Set(inPeriod.map((l) => l.code));
+    return [...inPeriod, ...inYear.filter((l) => l.amountSen !== 0 && !have.has(l.code)).map((l) => ({ ...l, amountSen: 0, estSen: 0 }))];
+  };
+
+  // SALES, in the year's order: the order of the Monthly P&L.
   g("SALES", 0, p.netSalesSen, y.netSalesSen, "NET SALES", "REVENUE");
-  for (let i = 0; i < p.revLines.length; i++) line(p.revLines[i].name, 1, p.revLines[i].amountSen, y.revLines[i]?.amountSen ?? 0, p.revLines[i].code, "REVENUE");
+  const place = new Map(y.revLines.map((l, i) => [l.code, i]));
+  const sales = withYear(p.revLines, y.revLines).sort((a, b) => (place.get(a.code) ?? 999) - (place.get(b.code) ?? 999));
+  for (const l of sales) line(l.name, 1, l.amountSen, ofYear(y.revLines, l.code), l.code, "REVENUE");
   rows.push({ kind: "gap", depth: 0, label: "" });
 
   // COST OF GOODS SOLD
@@ -9551,8 +9563,9 @@ function buildPnlRows(p: PnlWindow, y: PnlWindow, editable = false) {
   line("OPENING STOCK - FINISHED GOODS", 1, p.fgOpen, y.fgOpen);
   // Raw materials sub-group
   g("RAW MATERIALS", 1, p.rmConsumedSen, y.rmConsumedSen, "TOTAL RAW MATERIALS");
-  for (let i = 0; i < p.rmGroups.length; i++) {
-    const pg = p.rmGroups[i];
+  const boughtThisYear = y.rmGroups.filter((x) => !p.rmGroups.some((pg) => pg.group === x.group))
+    .map((x) => ({ ...x, openingSen: 0, purchasesSen: 0, closingSen: 0 }));
+  for (const pg of [...p.rmGroups, ...boughtThisYear].sort((a, b) => a.group.localeCompare(b.group))) {
     const yg = y.rmGroups.find((x) => x.group === pg.group);
     g(pg.description, 2, pg.openingSen + pg.purchasesSen - pg.closingSen, yg ? yg.openingSen + yg.purchasesSen - yg.closingSen : 0, `TOTAL ${pg.description}`);
     line("OPENING STOCK", 3, pg.openingSen, yg?.openingSen ?? 0);
@@ -9563,10 +9576,10 @@ function buildPnlRows(p: PnlWindow, y: PnlWindow, editable = false) {
   line("SST CHARGES", 1, p.sstSen, y.sstSen, undefined, undefined, "706-0000");
   // Direct labour
   g("DIRECT LABOUR", 1, p.labourSen, y.labourSen, "TOTAL DIRECT LABOUR", "DIRECT_LABOUR");
-  for (let i = 0; i < p.labourLines.length; i++) line(p.labourLines[i].name, 2, p.labourLines[i].amountSen, y.labourLines.find((x) => x.code === p.labourLines[i].code)?.amountSen ?? 0, p.labourLines[i].code, "DIRECT_LABOUR");
+  for (const l of withYear(p.labourLines, y.labourLines)) line(l.name, 2, l.amountSen, ofYear(y.labourLines, l.code), l.code, "DIRECT_LABOUR");
   // Factory overhead
   g("FACTORY OVERHEAD", 1, p.overheadSen, y.overheadSen, "TOTAL FACTORY OVERHEAD", "FACTORY_OVERHEAD");
-  for (let i = 0; i < p.overheadLines.length; i++) { line(p.overheadLines[i].name, 2, p.overheadLines[i].amountSen, y.overheadLines.find((x) => x.code === p.overheadLines[i].code)?.amountSen ?? 0, p.overheadLines[i].code, "FACTORY_OVERHEAD"); markEst(p.overheadLines[i]); }
+  for (const l of withYear(p.overheadLines, y.overheadLines)) { line(l.name, 2, l.amountSen, ofYear(y.overheadLines, l.code), l.code, "FACTORY_OVERHEAD"); markEst(l); }
   // WIP movement
   g("WORK IN PROGRESS", 1, p.wipOpen - p.wipClose, y.wipOpen - y.wipClose, "WIP MOVEMENT (net)");
   line("WIP - OPENING", 2, p.wipOpen, y.wipOpen);
@@ -9577,20 +9590,22 @@ function buildPnlRows(p: PnlWindow, y: PnlWindow, editable = false) {
   rows.push({ kind: "gap", depth: 0, label: "" });
 
   // OTHER INCOME
-  if (editable || p.otherIncomeLines.length > 0 || p.otherIncomeSen !== 0) {
+  const otherIncome = withYear(p.otherIncomeLines, y.otherIncomeLines);
+  if (editable || otherIncome.length > 0 || p.otherIncomeSen !== 0) {
     g("OTHER INCOME", 0, p.otherIncomeSen, y.otherIncomeSen, "TOTAL OTHER INCOME", "OTHER_INCOME");
-    for (let i = 0; i < p.otherIncomeLines.length; i++) line(p.otherIncomeLines[i].name, 1, p.otherIncomeLines[i].amountSen, y.otherIncomeLines.find((x) => x.code === p.otherIncomeLines[i].code)?.amountSen ?? 0, p.otherIncomeLines[i].code, "OTHER_INCOME");
+    for (const l of otherIncome) line(l.name, 1, l.amountSen, ofYear(y.otherIncomeLines, l.code), l.code, "OTHER_INCOME");
   }
 
   // OPERATING EXPENSES — Salaries & Contribution grouped, rest as lines.
   g("OPERATING EXPENSES", 0, p.expenseSen, y.expenseSen, "TOTAL EXPENSES", "OPERATING_EXPENSE");
-  const pSal = p.expenseLines.filter((l) => l.salary);
+  const expenses = withYear(p.expenseLines, y.expenseLines);
+  const pSal = expenses.filter((l) => l.salary);
   const ySalSum = y.expenseLines.filter((l) => l.salary).reduce((s, l) => s + l.amountSen, 0);
   if (editable || pSal.length > 0) {
     g("SALARIES & CONTRIBUTION", 1, pSal.reduce((s, l) => s + l.amountSen, 0), ySalSum, "TOTAL SALARIES & CONTRIBUTION", "OPEX_SALARIES");
-    for (const l of pSal) { line(l.name, 2, l.amountSen, y.expenseLines.find((x) => x.code === l.code)?.amountSen ?? 0, l.code, "OPEX_SALARIES"); markEst(l); }
+    for (const l of pSal) { line(l.name, 2, l.amountSen, ofYear(y.expenseLines, l.code), l.code, "OPEX_SALARIES"); markEst(l); }
   }
-  for (const l of p.expenseLines.filter((x) => !x.salary)) { line(l.name, 1, l.amountSen, y.expenseLines.find((x) => x.code === l.code)?.amountSen ?? 0, l.code, "OPERATING_EXPENSE"); markEst(l); }
+  for (const l of expenses.filter((x) => !x.salary)) { line(l.name, 1, l.amountSen, ofYear(y.expenseLines, l.code), l.code, "OPERATING_EXPENSE"); markEst(l); }
   rows.push({ kind: "grandtotal", depth: 0, label: "NET PROFIT / (LOSS)", periodSen: p.netProfitSen, ytdSen: y.netProfitSen });
   return rows;
 }
@@ -9616,7 +9631,7 @@ export const REPORT_SNAPSHOT_TABLE = "accounting_report_snapshot";
 // Bump when a view's response SHAPE (or what its figures mean) changes — the
 // freshness probe watches tables, so a code change alone retires no copy.
 // v2: the Balance Sheet's accounts carry their Chart of Accounts parent (2026-10-21).
-const REPORT_SNAPSHOT_V = "v2";
+const REPORT_SNAPSHOT_V = "v3";
 const REPORT_SNAPSHOT_MAX_AGE_MS = 15 * 60 * 1000;
 // The P&L replay's tables plus what the statements, the Balance Sheet and the
 // material replay read besides (a table with no timestamp column is skipped by
@@ -9803,7 +9818,7 @@ async function costStructureResponse(c: AccountingCtx) {
   // RM_RECEIPT/RM_ISSUE feed, which stopped being fed after 2026-03 (PUR read
   // blank from April even though the GL had the purchases).
   await ensurePnlHistorical(db);
-  const nowYm = new Date().toISOString().slice(0, 7);
+  const nowYm = monthYmdMY();
   const orgIdCs = getOrgId(c);
   const overrideCs = await getPnlSectionMap(db);
   const lastComputeYm = cols[0] > nowYm ? null : (nowYm < cols[11] ? nowYm : cols[11]);
@@ -9917,7 +9932,7 @@ app.get("/cost-expense-classes", async (c) => {
       startYm,
       endYm,
       openingYm: obDateCec ? obDateCec.slice(0, 7) : null,
-      nowYm: new Date().toISOString().slice(0, 7),
+      nowYm: monthYmdMY(),
       recordedYms: new Set(),
     })) {
       const idx = cols.indexOf(ym);
@@ -9983,7 +9998,7 @@ app.get("/pl-trend", async (c) => {
   const lineParam = (c.req.query("line") || "all").toLowerCase();
   const line: "all" | "sofa" | "bedframe" = lineParam === "sofa" ? "sofa" : lineParam === "bedframe" ? "bedframe" : "all";
   const months = Math.min(24, Math.max(3, parseInt(c.req.query("months") || "6", 10) || 6));
-  const anchor = c.req.query("anchor") || new Date().toISOString().slice(0, 7);
+  const anchor = c.req.query("anchor") || monthYmdMY();
   const [ay, am] = anchor.split("-").map((n) => parseInt(n, 10));
   const orgId = getOrgId(c);
   // Every month below asks for the same tables: read each once (shared-reads.ts).
@@ -10041,7 +10056,7 @@ async function plStatementResponse(c: AccountingCtx) {
   if (denied) return denied;
   // Task 3.1 — ensure table exists before first read.
   await ensurePnlHistorical(c.var.DB);
-  const period = c.req.query("period") || new Date().toISOString().slice(0, 7);
+  const period = c.req.query("period") || monthYmdMY();
   const lineParam = (c.req.query("line") || "all").toLowerCase();
   const line: "all" | "sofa" | "bedframe" = lineParam === "sofa" ? "sofa" : lineParam === "bedframe" ? "bedframe" : "all";
   const editable = c.req.query("editable") === "1";
@@ -10049,12 +10064,12 @@ async function plStatementResponse(c: AccountingCtx) {
   const startYm = periodStartYm(period);
   const endYm = periodEndYm(period);
   // FY-YTD window = FY start (per fye_month) → period end.
-  const endForFy = new Date(`${endYm ?? new Date().toISOString().slice(0, 7)}-15T00:00:00Z`);
+  const endForFy = new Date(`${endYm ?? monthYmdMY()}-15T00:00:00Z`);
   const fyWin = fyWindowAt(endForFy, await getFySchedule(c.var.DB));
   const fyStartYm = fyWin.startIso.slice(0, 7);
   const orgId = getOrgId(c);
   // FIFO checkpoints once — period end is the latest month either window needs.
-  const matLoaded = await loadMaterialCostData(c.var.DB, orgId, endYm ?? new Date().toISOString().slice(0, 7));
+  const matLoaded = await loadMaterialCostData(c.var.DB, orgId, endYm ?? monthYmdMY());
   // Purchase basis (owner 2026-12-02): "received" dates each supplier invoice's
   // purchase by when its goods arrived (received_date, else the invoice date),
   // so goods counted at a month-end but invoiced in the next month land in the
@@ -10487,7 +10502,7 @@ app.get("/pl-drill", async (c) => {
   if (denied) return denied;
   await ensurePnlHistorical(c.var.DB);
   const db = c.var.DB;
-  const period = c.req.query("period") || new Date().toISOString().slice(0, 7);
+  const period = c.req.query("period") || monthYmdMY();
   const accountParam = (c.req.query("account") || "").trim();
   if (!accountParam) return c.json({ success: false, error: "account is required" }, 400);
   const orgId = getOrgId(c);
@@ -10555,7 +10570,7 @@ app.get("/bs-drill", async (c) => {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
   const db = c.var.DB;
-  const period = c.req.query("period") || new Date().toISOString().slice(0, 7);
+  const period = c.req.query("period") || monthYmdMY();
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) return c.json({ success: false, error: "period must be YYYY-MM" }, 400);
   const accountParam = (c.req.query("account") || "").trim();
   if (!accountParam) return c.json({ success: false, error: "account is required" }, 400);
@@ -10666,7 +10681,7 @@ async function plMonthlyResponse(c: AccountingCtx) {
   const line: "all" | "sofa" | "bedframe" = lineParam === "sofa" || lineParam === "bedframe" ? lineParam : "all";
   const anchor = c.req.query("anchor");
 
-  const anchorYm = /^\d{4}-\d{2}$/.test(anchor ?? "") ? (anchor as string) : new Date().toISOString().slice(0, 7);
+  const anchorYm = /^\d{4}-\d{2}$/.test(anchor ?? "") ? (anchor as string) : monthYmdMY();
   const anchorDate = new Date(`${anchorYm}-01T00:00:00Z`);
   const fy = fyWindowAt(anchorDate, await getFySchedule(c.var.DB));
   const fyStartYm = fy.startIso.slice(0, 7);
@@ -12151,7 +12166,7 @@ async function computeCashflowStatement(
 app.get("/cashflow-statement", async (c) => {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
-  const period = c.req.query("period") || new Date().toISOString().slice(0, 7);
+  const period = c.req.query("period") || monthYmdMY();
   const editable = c.req.query("editable") === "1";
   const orgId = getOrgId(c);
   const statementOf = async (db: D1Database) => {
@@ -12173,7 +12188,7 @@ app.get("/cashflow-statement", async (c) => {
 app.get("/cashflow-drill", async (c) => {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
-  const period = c.req.query("period") || new Date().toISOString().slice(0, 7);
+  const period = c.req.query("period") || monthYmdMY();
   const key = (c.req.query("key") || "").trim();
   if (!key || !key.includes("|")) return c.json({ success: false, error: "key is required (SECTION|label)" }, 400);
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) return c.json({ success: false, error: "period must be YYYY-MM" }, 400);
@@ -15772,7 +15787,7 @@ app.post("/contra", async (c) => {
         .prepare("UPDATE customers SET outstandingSen = outstandingSen - ? WHERE id = ?")
         .bind(totalSen, customerId),
     );
-    const today = now.slice(0, 10);
+    const today = todayYmdMY();
     // Per-supplier relief, so the creditor counter drops by exactly what this
     // contra settled for that supplier (BUG-2026-08-13-081).
     const reliefBySupplier = new Map<string, number>();
@@ -16354,7 +16369,7 @@ app.post("/labor/post", async (c) => {
     if (!/^\d{4}-\d{2}$/.test(month)) {
       return c.json({ success: false, error: "month must be YYYY-MM" }, 400);
     }
-    const today = new Date().toISOString().slice(0, 7);
+    const today = monthYmdMY();
     if (month > today) {
       return c.json({ success: false, error: `Cannot post labour for a future month (${month})` }, 400);
     }
@@ -17176,7 +17191,7 @@ app.get("/dashboard", async (c) => {
   const db = sharedReads(c.var.DB);
   const quarterly = (c.req.query("granularity") ?? "month") === "quarter";
   const wanted = Math.min(24, Math.max(2, parseInt(c.req.query("periods") ?? "12", 10) || 12));
-  const nowYm = new Date().toISOString().slice(0, 7);
+  const nowYm = monthYmdMY();
 
   // Cache-aside + serve-stale-while-revalidate. This endpoint replays
   // computePnlWindow for up to 12 months plus a per-month cost-structure pass,
@@ -18188,7 +18203,7 @@ app.get("/forecast/dept-actuals", async (c) => {
     startYm: from,
     endYm: to,
     openingYm: obDate ? String(obDate).slice(0, 7) : null,
-    nowYm: new Date().toISOString().slice(0, 7),
+    nowYm: monthYmdMY(),
     recordedYms: new Set(),
   });
   const nonProd = new Set<string>();
@@ -18980,7 +18995,7 @@ app.post("/fixed-assets/depreciation-run", async (c) => {
     if (!/^\d{4}-\d{2}$/.test(month)) {
       return c.json({ success: false, error: "month must be YYYY-MM" }, 400);
     }
-    const today = new Date().toISOString().slice(0, 7);
+    const today = monthYmdMY();
     if (month > today) {
       return c.json({ success: false, error: `Cannot depreciate a future month (${month})` }, 400);
     }

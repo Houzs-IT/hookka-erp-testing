@@ -33,7 +33,7 @@ import type { OpeningCredits } from "@/lib/aging-opening-credits";
 import { useVirtualRows } from "@/components/ui/virtual-rows";
 import { DeferredBlock } from "@/components/ui/deferred-block";
 import { useIncrementalList } from "@/components/ui/incremental-list";
-import { formatDateTime, formatCurrency, formatDateDMY, formatRM, roundSen, todayYmdMY } from "@/lib/utils";
+import { formatDateTime, formatCurrency, formatDateDMY, formatRM, roundSen, todayYmdMY, monthYmdMY } from "@/lib/utils";
 import { docNoFromDescription, monthLabel as drillMonthLabel, shortBankName } from "@/lib/ledger-drill";
 import { comboCandidates, pickAction, pickCandidates, pickState, suggestionFor, PICK_MAX } from "@/lib/bank-pick";
 import { COA_SECTIONS, COA_SECTION_BAND, codeCheck, coaSectionOf, defaultCashFlowFor, groupParentsIn, isPnlType, nextFreeCode, normalBalanceOf } from "@/lib/coa-form";
@@ -1737,7 +1737,7 @@ function StockTakeTab() {
   const { confirm } = useConfirm();
   const [groups, setGroups] = useState<string[] | null>(null);
   const [entries, setEntries] = useState<{ itemGroup: string; ym: string; valueSen: number }[]>([]);
-  const [ym, setYm] = useState(() => new Date().toISOString().slice(0, 7));
+  const [ym, setYm] = useState(() => monthYmdMY());
   // Edits keyed by `${ym}::${itemGroup}` (not by group alone) so switching the
   // month never needs an effect to reset stale values from another month — the
   // displayed value is derived straight from state + `entries` on every render.

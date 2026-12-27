@@ -74,7 +74,7 @@ import {
 import { employedOnParams, employedOnSql } from "../../lib/employment";
 import { prorateKpiPayoutSen } from "../lib/kpi-allowance";
 import { DEFAULT_ORG_ID } from "../lib/tenant";
-import { todayYmdMY } from "../../lib/utils";
+import { todayYmdMY, monthYmdMY } from "../../lib/utils";
 import { refCached } from "../lib/ref-cache";
 import {
   newSurveyToken,
@@ -90,7 +90,7 @@ const ctxGet = (c: Context<Env>, k: string): string =>
 /** YYYY-MM, defaulting to the current month. */
 function periodOf(c: Context<Env>): string {
   const p = (c.req.query("period") ?? "").trim();
-  return /^\d{4}-\d{2}$/.test(p) ? p : new Date().toISOString().slice(0, 7);
+  return /^\d{4}-\d{2}$/.test(p) ? p : monthYmdMY();
 }
 
 interface AssignmentRow {

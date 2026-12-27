@@ -16,6 +16,7 @@
 // owner-entered valuation. Stored in kv_config key `company_valuation_sen`
 // (integer sen, same store as `rm_valuation_mode`); written by accounting
 // `update` permission, exactly like the other accounting settings.
+import { monthYmdMY } from "../../lib/utils";
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { getOrgId } from "../lib/tenant";
@@ -49,7 +50,7 @@ app.get("/", async (c) => {
     return c.json({ success: false, error: "month must be YYYY-MM" }, 400);
   }
   const mode: Mode = c.req.query("mode") === "ytd" ? "ytd" : "monthly";
-  const nowYm = new Date().toISOString().slice(0, 7);
+  const nowYm = monthYmdMY();
   // YTD is the picker's whole calendar year, but months that have not happened
   // yet carry no ledger — the window ends at the current month for this year.
   const year = month.slice(0, 4);

@@ -95,7 +95,7 @@ test("/pl: every balance-sheet account carries its parent; the copies of the old
   assert.match(api, /parent: a\.parentCode \?\? \(a as \{ parent_code\?: string \| null \}\)\.parent_code \?\? null,/);
   assert.match(api, /const parent = acct\.parent \? resolveAcct\(acct\.parent\) : null;\n\s*const parentCode = parent && parent !== code \? parent : null;/);
   assert.match(api, /parentName: parentCode \? coa\.get\(parentCode\)\?\.name \?\? null : null,/);
-  assert.match(api, /const REPORT_SNAPSHOT_V = "v2";/, "a stored copy without the parents is not served");
+  assert.match(api, /const REPORT_SNAPSHOT_V = "v3";/, "a stored copy without the parents is not served");
 });
 
 test("the sheet: parents fold like sections (L3 folded, L4 open), Edit Layout flat, the download grouped", () => {

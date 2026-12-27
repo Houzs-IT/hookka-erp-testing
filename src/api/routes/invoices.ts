@@ -1,4 +1,4 @@
-import { todayYmdMY } from "../../lib/utils";
+import { dayMY, monthYmdMY, todayYmdMY } from "../../lib/utils";
 // ---------------------------------------------------------------------------
 // D1-backed invoices route.
 //
@@ -1208,7 +1208,7 @@ app.post("/backfill-date-from-delivery", async (c) => {
 
   for (const inv of invs) {
     scanned++;
-    const newDate = datePart(inv.deliveredAt) || datePart(inv.deliveryDate);
+    const newDate = dayMY(inv.deliveredAt) || datePart(inv.deliveryDate);
     if (!newDate) {
       skippedNoDate++;
       continue;
@@ -1531,7 +1531,7 @@ app.get("/stats", async (c) => {
   // with >200 invoices showed an undercounted Outstanding figure that
   // shrank as the user paginated. Two SQL round-trips in parallel — one
   // for the byStatus map, one for the cross-status money sums.
-  const currentMonthLike = `${new Date().toISOString().slice(0, 7)}%`;
+  const currentMonthLike = `${monthYmdMY()}%`;
   const [byStatusRes, sumsRes, overdue] = await Promise.all([
     c.var.DB
       .prepare(
@@ -2151,7 +2151,7 @@ app.post("/", async (c) => {
     // A re-issue (this DO's earlier invoice was cancelled) keeps the first
     // issue's date instead of today's (owner 2026-12-07).
     const invoiceDate =
-      (await cancelledInvoiceDateForDo(c.var.DB, doRow.id)) || now.split("T")[0];
+      (await cancelledInvoiceDateForDo(c.var.DB, doRow.id)) || todayYmdMY();
     // By the customer's credit term, in whole months. Set here, not by the client.
     const dueDate = await dueDateForCustomer(c.var.DB, doRow.customerId, invoiceDate);
     const id = genInvoiceId();
@@ -2773,7 +2773,7 @@ app.put("/:id", async (c) => {
       if (paymentAmountSen > 0) {
         newInvoicePayment = {
           id: genInvoicePaymentId(),
-          date: body.paymentDate || now.split("T")[0],
+          date: body.paymentDate || todayYmdMY(),
           amountSen: paymentAmountSen,
           method: body.paymentMethod || "BANK_TRANSFER",
           reference: body.paymentReference || "",
