@@ -18,7 +18,7 @@ const ENSURES = {
   ensureComplianceSnapshotTable, ensureBriefSnapshotTable, ensureFgStockSnapshotTable,
 };
 
-const COLUMNS = ["id", "clockinlat", "clockinlng", "clockoutlat", "clockoutlng", "clockinphoto", "clockoutphoto", "category", "kind", "job_card_id", "reject_reason", "approved_hours"];
+const COLUMNS = ["id", "clockinlat", "clockinlng", "clockoutlat", "clockoutlng", "clockinphoto", "clockoutphoto", "category", "kind", "job_card_id", "reject_reason", "approved_hours", "taken_from"];
 const INDEXES = ["idx_worker_nonprod_requests_worker", "idx_worker_nonprod_requests_status", "idx_dept_scan_events_worker_date"];
 
 /** A database that has everything, or one whose catalog is empty and refuses DDL. */
