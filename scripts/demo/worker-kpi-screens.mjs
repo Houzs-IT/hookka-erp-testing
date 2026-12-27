@@ -23,7 +23,7 @@ const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).h
 const { generatePayslipHTML } = await import(pathToFileURL(resolve("src/lib/generate-payslip-pdf.ts")).href);
 const fx = (name) => JSON.parse(readFileSync(join(fixDir, `${name}.json`), "utf8"));
 
-// ANN's live month on her phone: the running month's KPI payout so far.
+// AVA's live month on her phone: the running month's KPI payout so far.
 const annPay = {
   current: {
     period: "2026-12", workedDays: 1, absentDays: 0, otMinutes: 0, fullSalarySen: 200000, absenceDeductionSen: 0,
@@ -46,7 +46,7 @@ function answer(url) {
   if (p === "/api/kpi/workers") return fx("kpi-workers");
   const w = /^\/api\/kpi\/workers\/([\w-]+)$/.exec(p);
   if (w && existsSync(join(fixDir, `kpi-worker-${w[1]}.json`))) return fx(`kpi-worker-${w[1]}`);
-  if (p === "/api/kpi/users/u-chee") return fx("kpi-user-chee");
+  if (p === "/api/kpi/users/u-cora") return fx("kpi-user-cora");
   if (p === "/api/kpi/me") {
     return { success: true, data: { period: "2026-11", locked: false, lines: [], rawScore: null, score: null, gateFailed: false, gateCap: 60, weightMeasured: 0, weightUnbuilt: 0 } };
   }
@@ -64,7 +64,7 @@ async function session(viewport, worker = false) {
       sessionStorage.setItem("hookka_auth", JSON.stringify({ user: u }));
       if (isWorker) {
         localStorage.setItem("hookka.worker.token", "demo-token");
-        localStorage.setItem("hookka.worker.me", JSON.stringify({ id: "W-ANN", empNo: "EMP-004", name: "ANN", departmentCode: "FAB_SEW" }));
+        localStorage.setItem("hookka.worker.me", JSON.stringify({ id: "W-AVA", empNo: "EMP-004", name: "AVA", departmentCode: "FAB_SEW" }));
       }
     } catch { /* ignore */ }
   }, { u: owner, isWorker: worker });
@@ -86,7 +86,7 @@ for (const [label, vp] of [["desktop", { width: 1366, height: 1000 }], ["phone",
   await page.goto(`${base}/kpi`, { waitUntil: "networkidle" });
   await page.locator("select").first().selectOption("2026-11");
 
-  // 1. Library: pick Department efficiency, give it to ANN, scoped to Fabric Sewing.
+  // 1. Library: pick Department efficiency, give it to AVA, scoped to Fabric Sewing.
   await visible(page.getByText("Department efficiency", { exact: true })).click();
   const ann = visible(page.locator("label", { hasText: "EMP-004" }));
   await ann.scrollIntoViewIfNeeded();
@@ -100,20 +100,20 @@ for (const [label, vp] of [["desktop", { width: 1366, height: 1000 }], ["phone",
   await visible(page.getByText("Factory employees", { exact: true })).scrollIntoViewIfNeeded();
   await shot(page, `${label}-2-people-factory`);
 
-  // 3. ANN's card: Chee's card plus the attendance line.
+  // 3. AVA's card: Cora's card plus the attendance line.
   await page.getByRole("button", { name: "My KPI", exact: true }).click();
-  await page.locator("select").nth(1).selectOption("worker:W-ANN");
+  await page.locator("select").nth(1).selectOption("worker:W-AVA");
   await visible(page.getByText(/After attendance/)).waitFor();
   await page.evaluate(() => window.scrollTo(0, 0));
   await shot(page, `${label}-3-worker-card-ann`);
 
-  // 4. Chee's card, unchanged (the owner's reference).
-  await page.locator("select").nth(1).selectOption("u-chee");
+  // 4. Cora's card, unchanged (the owner's reference).
+  await page.locator("select").nth(1).selectOption("u-cora");
   await visible(page.getByText("Earns this month")).waitFor();
-  await shot(page, `${label}-4-office-card-chee-unchanged`);
+  await shot(page, `${label}-4-office-card-cora-unchanged`);
   await page.context().close();
 
-  // 5. ANN's phone: My Pay shows the KPI allowance next to her efficiency allowance.
+  // 5. AVA's phone: My Pay shows the KPI allowance next to her efficiency allowance.
   const wp = await session(vp, true);
   await wp.goto(`${base}/worker/pay`, { waitUntil: "networkidle" });
   await visible(wp.getByText("KPI allowance")).waitFor();
@@ -121,10 +121,10 @@ for (const [label, vp] of [["desktop", { width: 1366, height: 1000 }], ["phone",
   await wp.context().close();
 }
 
-// 6. ANN's November payslip: KPI allowance RM 300 × 24/26 = RM 276.92, and her
+// 6. AVA's November payslip: KPI allowance RM 300 × 24/26 = RM 276.92, and her
 // efficiency allowance RM 150 × 24/26 = RM 138.46, both inside allowances.
 const slip = {
-  id: "PS-2611-004", employeeId: "W-ANN", employeeName: "ANN", employeeNo: "EMP-004", departmentCode: "FAB_SEW",
+  id: "PS-2611-004", employeeId: "W-AVA", employeeName: "AVA", employeeNo: "EMP-004", departmentCode: "FAB_SEW",
   period: "2026-11", basicSalary: 200000, workingDays: 26, absentDays: 2, absenceDeductionSen: 15385,
   otWeekdayHours: 0, otSundayHours: 0, otPHHours: 0, hourlyRate: 0, otWeekdayAmount: 0, otSundayAmount: 0, otPHAmount: 0,
   totalOT: 0, allowances: 27692 + 13846, kpiAllowanceSen: 27692, grossPay: 200000 - 15385 + 27692 + 13846,

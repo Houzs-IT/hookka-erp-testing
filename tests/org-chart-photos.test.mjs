@@ -55,7 +55,7 @@ const USERS = [
   { id: 'u-1', displayName: 'Violet', email: 'violet@hookka.com', department: 'Office', position: 'GM', reportsTo: null, isActive: 1, photoFileId: null },
 ];
 const WORKERS = [
-  { id: 'w-1', empNo: 'E001', name: 'Ye Li Soe', position: 'Operator', status: 'ACTIVE', departmentCode: 'WOOD_CUT', photoFileId: 'file-existing' },
+  { id: 'w-1', empNo: 'E001', name: 'Yavo Lavo Sema', position: 'Operator', status: 'ACTIVE', departmentCode: 'WOOD_CUT', photoFileId: 'file-existing' },
 ];
 const photo = (resourceId, orgId = 'hookka') => ({ orgId, resourceType: 'org-photo', resourceId });
 const FILE_ASSETS = new Map([

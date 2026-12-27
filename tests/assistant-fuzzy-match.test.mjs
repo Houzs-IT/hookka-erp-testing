@@ -125,14 +125,14 @@ test('generateLookupPatterns — single-digit number does NOT explode', () => {
 // Universal lookup (2026-05-31): smart_lookup now scans people / products /
 // fabrics / materials too. For a NAME query (no digits) the pattern generator
 // must still emit usable contains-patterns so the worker/product scans match.
-// Triggered by Wei Siang's "check zaw lin last week performance" complaint —
+// Triggered by Wei Siang's "check zavo lilu last week performance" complaint —
 // the assistant used to ask for department + emp id instead of looking up.
 // ---------------------------------------------------------------------------
 
-test('generateLookupPatterns — person name "Zaw Lin" yields name patterns for the worker scan', () => {
-  const patterns = generateLookupPatterns('Zaw Lin', '2605');
-  assert.ok(patterns.includes('%Zaw Lin%'), 'should keep the raw name as a contains-match');
-  assert.ok(patterns.includes('%ZawLin%'), 'should add a space-stripped variant for "ZawLin"');
+test('generateLookupPatterns — person name "Zavo Lilu" yields name patterns for the worker scan', () => {
+  const patterns = generateLookupPatterns('Zavo Lilu', '2605');
+  assert.ok(patterns.includes('%Zavo Lilu%'), 'should keep the raw name as a contains-match');
+  assert.ok(patterns.includes('%ZavoLilu%'), 'should add a space-stripped variant for "ZavoLilu"');
   // No digits → must NOT manufacture document-number guesses.
   assert.ok(!patterns.some((p) => p.includes('PO-')), 'a name must not emit PO- document guesses');
 });

@@ -6,7 +6,7 @@
 //
 // Non-destructive by design: every parser tolerates the legacy free-text values
 // already in the DB, so nothing breaks on first render — a stored
-// "011-6151 1613" simply shows under the default +60 dial code until re-saved.
+// "012-3456 7893" simply shows under the default +60 dial code until re-saved.
 // ---------------------------------------------------------------------------
 
 /** Dial codes offered in the phone country picker. Malaysia (+60) is default;
@@ -44,8 +44,8 @@ const DIAL_CODES_SORTED = [...COUNTRY_DIAL_CODES]
 /** Clean a number destined for the LOCAL field (dial code lives separately).
  *  Two real bugs it fixes, both of which read to the operator as the phone
  *  "format blown up" (`+60` shown against a national-format number):
- *    1. Leading national trunk 0 — a MY number is stored/typed "011-6151 1613"
- *       but under a "+60" it must read "11-6151 1613" (international drops the 0).
+ *    1. Leading national trunk 0 — a MY number is stored/typed "012-3456 7893"
+ *       but under a "+60" it must read "12-3456 7893" (international drops the 0).
  *    2. A dial code that leaked INTO the local field — a paste of "+60123..." or
  *       a re-save of an already-combined value would otherwise stack to
  *       "+60 +60123...". Strip any leading "+<known code>" (or a bare "+").

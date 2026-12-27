@@ -6,8 +6,8 @@ Branch `feat/worker-kpi`, 2026-12-01. **Needs the owner's approval before merge.
 
 ## What and why
 
-The owner (2026-12-01): 「类似 chee 的 KPI 我要 set 给员工也是啊 根据部门」. KPIs like the
-office ones (Chee's) are now set for factory employees (the `workers` table) too, organised
+The owner (2026-12-01): 「类似 cora 的 KPI 我要 set 给员工也是啊 根据部门」. KPIs like the
+office ones (Cora's) are now set for factory employees (the `workers` table) too, organised
 by department.
 
 **Admin side only.** Super Admin sets and views worker KPIs on the existing KPI page
@@ -20,19 +20,19 @@ worker PIN token.
 | Where | What changed |
 | --- | --- |
 | Card tab, person dropdown | Office accounts under "Office accounts", then active workers under "Factory · Upholstery", "Factory · Fabric Sewing", ... |
-| Library, assign panel ("Who carries them") | One list: **Office accounts** first (unchanged), then each department as "Factory · Fabric Sewing" with a **Whole department** row (one click: everyone in it now and anyone who joins) and its workers underneath. A search box narrows the list. A line says "Applies to N people now, including all of X and anyone who joins later". Any KPI can go to a worker, including **Department efficiency with a department scope**, exactly as for Chee. Workers are not filtered by position (a leader such as ANN, "Operator Leader", is listed). |
+| Library, assign panel ("Who carries them") | One list: **Office accounts** first (unchanged), then each department as "Factory · Fabric Sewing" with a **Whole department** row (one click: everyone in it now and anyone who joins) and its workers underneath. A search box narrows the list. A line says "Applies to N people now, including all of X and anyone who joins later". Any KPI can go to a worker, including **Department efficiency with a department scope**, exactly as for Cora. Workers are not filtered by position (a leader such as AVA, "Operator Leader", is listed). |
 | Library, KPI chips | Department chip "All of Upholstery · 4 workers (excluded: Eko)", worker chip "Ahmad Faiz · Upholstery". The × removes as before. |
 | Library list | The four worker KPIs sit under a "Factory employees" heading. They show no company figure ("Per worker: open a worker's card"). |
 | People tab | A second table, "Factory employees", every active worker grouped by department, with KPI count, last month and score. The office table is unchanged. |
-| A worker's card | The same card as Chee's (same lines, same "Set bonus & bands", same "Earns this month RM X"), plus one line under it: **"After attendance (24 of 26 days): RM Y — paid in Allowance"** (from the month's payslip; before the payslip exists it says the amount is worked out then). Department lines carry a "from Fabric Sewing" badge and a **Remove for this worker** link (per-worker exclusion). Office cards are unchanged. |
+| A worker's card | The same card as Cora's (same lines, same "Set bonus & bands", same "Earns this month RM X"), plus one line under it: **"After attendance (24 of 26 days): RM Y — paid in Allowance"** (from the month's payslip; before the payslip exists it says the amount is worked out then). Department lines carry a "from Fabric Sewing" badge and a **Remove for this worker** link (per-worker exclusion). Office cards are unchanged. |
 
 Screenshots: `docs/screenshots/worker-kpi/`, `desktop-*` at 1366 px and `phone-*` at 390 px,
 normal viewport captures on the local dev server. The API answers come from the real KPI routes
 over an in-memory demo DB (no database), using the owner's own case:
-1 Library "Who carries them" with ANN ticked under Factory · Fabric Sewing and Department
-efficiency scoped to Fabric Sewing, 2 People factory table, 3 ANN's card (RM 300, after attendance
-24 of 26 days RM 276.92), 4 Chee's card unchanged (85.7 → 50% band → RM 100), 5 ANN's My Pay with
-the KPI allowance next to her efficiency allowance, 6 ANN's payslip (KPI allowance RM 276.92,
+1 Library "Who carries them" with AVA ticked under Factory · Fabric Sewing and Department
+efficiency scoped to Fabric Sewing, 2 People factory table, 3 AVA's card (RM 300, after attendance
+24 of 26 days RM 276.92), 4 Cora's card unchanged (85.7 → 50% band → RM 100), 5 AVA's My Pay with
+the KPI allowance next to her efficiency allowance, 6 AVA's payslip (KPI allowance RM 276.92,
 Allowance RM 138.46). Re-create with `scripts/demo/worker-kpi-fixtures.mjs` then
 `scripts/demo/worker-kpi-screens.mjs` (headers in each file).
 
@@ -109,7 +109,7 @@ Payout and bonus bands are the office mechanism unchanged (`kpi_user_settings` k
 
 ## KPI payout on the payslip: automatic, like the efficiency allowance
 
-Owner 2026-12-02: 「不要 settle，跟效率 allowance 一样自动」 and 「我做给 chee 的 我也要做给 ann」.
+Owner 2026-12-02: 「不要 settle，跟效率 allowance 一样自动」 and 「我做给 cora 的 我也要做给 ann」.
 There is **no settle step**. A worker's KPI pay is worked out every time a payslip is made, exactly
 where the efficiency allowance is worked out:
 
@@ -130,7 +130,7 @@ where the efficiency allowance is worked out:
    portal shows no KPI card.
 6. Workers only: payroll passes workers, never office accounts. Office cards are unchanged.
 
-**Owner's example (a named test):** ANN, EMP-004, Fabric Sewing, assigned Department efficiency
+**Owner's example (a named test):** AVA, EMP-004, Fabric Sewing, assigned Department efficiency
 (scope Fabric Sewing), target 100%, bonus RM 300. Fabric Sewing's month efficiency ≥ 100% → score
 100 → 90+ band → RM 300. She worked 24 of 26 days → RM 300 × 24 ÷ 26 = **RM 276.92** in her
 payslip Allowance. Her efficiency allowance (RM 150 at 100%) still pays as before.
@@ -148,7 +148,7 @@ payslip Allowance. Her efficiency allowance (RM 150 at 100%) still pays as befor
 
 Code: `src/api/lib/kpi-allowance.ts` (`prorateKpiPayoutSen`, `ensureKpiAllowanceColumn`),
 `workerKpiPayoutsForPayroll` in `src/api/routes/kpi.ts`. Tests:
-`tests/kpi-allowance-payslip.test.mjs` (includes the ANN example).
+`tests/kpi-allowance-payslip.test.mjs` (includes the AVA example).
 
 ## API (all Super Admin)
 

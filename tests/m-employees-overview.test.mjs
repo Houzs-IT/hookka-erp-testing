@@ -80,7 +80,7 @@ const F = ATT_FENCE;
 const far = { clockOutLat: F.lat + 0.0123, clockOutLng: F.lng };
 const at = { clockInLat: F.lat, clockInLng: F.lng };
 const A = (id, date, name, extra = {}) => ({ id, employeeId: id, employeeName: name, date, clockIn: "07:52", clockOut: "17:30", ...extra });
-const P = (id, date, name = "MA SAN PAY OO", extra = {}) => ({ id, workerId: "w", workerName: name, date, departmentCode: "FAB_SEW", hours: 51 / 60, note: "", status: "PENDING", kind: "ADD_PROD", ...extra });
+const P = (id, date, name = "MAVO SAVO PILU OILU", extra = {}) => ({ id, workerId: "w", workerName: name, date, departmentCode: "FAB_SEW", hours: 51 / 60, note: "", status: "PENDING", kind: "ADD_PROD", ...extra });
 const deptName = (c) => (c === "FAB_SEW" ? "Fab Sew" : c);
 const ok = (rows) => ({ allowed: true, rows, loading: false, error: false });
 
@@ -120,7 +120,7 @@ test("the destination: Off-site chip, the same month-to-date range as the card",
 
 test("peeks follow the HTML: pending = name, department, 'd Mon · N min'; exception = name, 'Off-site · dist', 'd Mon · hh:mm'", () => {
   assert.equal(shortDay("2026-11-04"), "4 Nov");
-  assert.deepEqual(pendingPeek([P("p1", "2026-11-11"), P("p2", "2026-11-10")], deptName), { a: "MA SAN PAY OO", b: "Fab Sew", c: "11 Nov · 51 min" });
+  assert.deepEqual(pendingPeek([P("p1", "2026-11-11"), P("p2", "2026-11-10")], deptName), { a: "MAVO SAVO PILU OILU", b: "Fab Sew", c: "11 Nov · 51 min" });
   assert.equal(pendingPeek([], deptName), null);
   const recs = offsiteRecords([
     A("old", "2026-11-03", "Earlier", { ...far, ...at }),

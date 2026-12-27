@@ -298,7 +298,7 @@ const BANK = [
 
   // ---- People / HR -------------------------------------------------------
   {
-    q: "zaw lin 上礼拜的 performance 怎样",
+    q: "zavo lilu 上礼拜的 performance 怎样",
     module: "People",
     accept: ["find_employee"],
     why: "named person's recent work -> find_employee (resolves AND returns perf)",
@@ -316,7 +316,7 @@ const BANK = [
     why: "payroll -> get_payroll",
   },
   {
-    q: "zaw lin 从 5月1号到5月15号的效率给我",
+    q: "zavo lilu 从 5月1号到5月15号的效率给我",
     module: "People",
     accept: ["get_employee_efficiency", "find_employee"],
     why: "one worker's efficiency over a CUSTOM range -> get_employee_efficiency (find_employee fine as the resolve-first step)",
@@ -388,7 +388,7 @@ const BANK = [
     why: "bare number -> smart_lookup (look up first, don't ask)",
   },
   {
-    q: "帮我找一下 zaw lin",
+    q: "帮我找一下 zavo lilu",
     module: "Fuzzy",
     accept: ["find_employee", "smart_lookup"],
     why: "bare name -> find_employee / smart_lookup, not a clarifying question",

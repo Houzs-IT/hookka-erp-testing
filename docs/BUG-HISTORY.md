@@ -7398,7 +7398,7 @@ A hash of the worker's **primary key**. Deterministic, so each person carried th
 
 Prod for 2026-06-14 → 2026-08-13 returns **38 workers spanning 28% – 186% efficiency and 312 – 2,270 job cards**, range total **81%** — it varies with the factory, which the hash never did.
 
-**Why Attendance Rate is a dash and not a number.** `attendance_records` gets a row only when somebody punches, so every row is a presence: **2,780 of 2,780 records across all of 2026 carry status `PRESENT`, and the table contains no `ABSENT` row at all.** `present ÷ records` is therefore 100% by construction. Absence is derived elsewhere — `labor-engine.ts` calls a day absent when it has no logged hours — and is never materialised here. The card is gone; the Overview row reads `"—"` and states this. Two workers in the live range (`Violet`, `MYINT TUN`) clocked no minutes at all: they render `"—"`, not `0%`.
+**Why Attendance Rate is a dash and not a number.** `attendance_records` gets a row only when somebody punches, so every row is a presence: **2,780 of 2,780 records across all of 2026 carry status `PRESENT`, and the table contains no `ABSENT` row at all.** `present ÷ records` is therefore 100% by construction. Absence is derived elsewhere — `labor-engine.ts` calls a day absent when it has no logged hours — and is never materialised here. The card is gone; the Overview row reads `"—"` and states this. Two workers in the live range (`Violet`, `MOZA TINO`) clocked no minutes at all: they render `"—"`, not `0%`.
 
 **`view=summary` is a projection, never a second computation.** The full `/api/department-performance` payload carries `daily[].jobs` and `daily[].workers[].jobs`, one entry per card per day — **9.5 MB for a 61-day range**, which the /employees drilldown needs and a report does not. `projectPerformanceSummary` drops the two drilldown arrays and folds the per-day worker rows the handler already produced into range totals: **9,573 KB → 10 KB, a 957× reduction**, with byte-identical figures (verified by running the projection over the live payload in the browser). The efficiency formula is not re-expressed — the range value is the same `productionMinutes ÷ workingMinutes`, so a per-worker row cannot disagree with the daily rows it was folded from. It is applied at BOTH return points; applying it only to the fresh-compute path would have let a snapshot hit silently return 9.5 MB. It is deliberately NOT in the snapshot `cacheKey` — one cached full payload serves both views.
 
@@ -7853,7 +7853,7 @@ One test needed a real accommodation rather than a loosened pin: `tests/co-statu
 
 ## BUG-2026-08-04-002 — Phone field "blew up": +60 shown against a national-format number, and dial codes stacked on paste `ui-frontend` 🟢
 
-**Symptom.** The PhoneInput on the customer dialog rendered a garbled number (e.g. "+60" beside "011-6151 1613"); operators had to close and reopen the dialog.
+**Symptom.** The PhoneInput on the customer dialog rendered a garbled number (e.g. "+60" beside "012-3456 7893"); operators had to close and reopen the dialog.
 
 **Root cause.** `splitPhone`/`joinPhone` (`src/lib/contact-format.ts`) kept the national trunk `0` under a dial code (MY numbers read "11…" under +60, not "011…"), and never stripped a dial code that leaked into the local field, so a pasted "+60123…" or a re-save stacked to "+60 +60123…".
 
@@ -8000,11 +8000,11 @@ statement it was written for and passed. Class recorded as **C8** in `docs/BUG-C
 > as an absence AND docked again: **0 rows**.
 
 
-**Symptom:** KYAW ZIN OO (EMP-022) 2026-07-01 punched 18:01 IN / 18:02 OUT — he forgot the
+**Symptom:** KEMA ZILU OILU (EMP-022) 2026-07-01 punched 18:01 IN / 18:02 OUT — he forgot the
 morning punch and did both at knock-off. The day was charged **twice**: absence RM78.85 (no
 logged hours) *and* a 9h short-hour dock RM70.96 = **RM149.81 for a day he was at the
-factory**. Three more days had the same shape (THI THI AYE 7/01, YE YINT AUNG 7/02,
-NYEIN CHAN AUNG 6/22).
+factory**. Three more days had the same shape (TEMA TEMA AILU 7/01, YAVO YESH AAVO 7/02,
+NOVI CILU AAVO 6/22).
 
 **Root cause:** two gaps that compound.
 1. `computePunchShortfallHours` treated any `out > in` window as valid evidence. An 18:01→18:02
@@ -8046,9 +8046,9 @@ every row reconciles.
 > (`empNo NOT LIKE 'TEST%'`). Zero real staff affected.
 
 
-**Symptom:** Owner: 「Eiphoowei 为什么扣那么多钱」. Her 2026-07 estimate showed 7 absent days she
+**Symptom:** Owner: 「Eavopeshwilu 为什么扣那么多钱」. Her 2026-07 estimate showed 7 absent days she
 had actually come in and punched for. Factory-wide, **35 worker-days** across 2026-05/06/07 —
-EI PHOO WEI and KYAR TUN HLA 7 days each. Total wrongly deducted: **RM2,467.31**.
+EAVO PESH WILU and KOVI TINO HAVO 7 days each. Total wrongly deducted: **RM2,467.31**.
 
 **Root cause:** Pay reads `working_hour_entries`, NOT `attendance_records`. A day with no
 entries is an ABSENCE and docks salary ÷ 26. Both forgotten-punch auto-close paths — the
@@ -8457,7 +8457,7 @@ is what hid it.
 and migrated rows resolve; an empty result now `console.warn`s loudly.
 **⏸ NEEDS THE OWNER before the next 08:00 cron:** the fix resolves to **5 active
 SUPER_ADMINs** — weisiang329@, hookka.manufacturing@, nicochoong93@,
-violet.chan.hookka@, and **chew.acchouzs@gmail.com (appears to be Houzs — a DOWNSTREAM
+vera.demo.hookka@, and **someone@example.com (appears to be Houzs — a DOWNSTREAM
 fork that copies our system; the brief carries output/overdue/CNC-minute/efficiency
 internals)**. nijammohd12@ is inactive → excluded. Going from "nobody" to "5 people"
 including a possible outsider is the owner's call — offer `DAILY_REPORT_RECIPIENTS` to
@@ -9480,7 +9480,7 @@ comparing before (numbers at top) vs after (numbers centred beside each item).
 
 🟢 **Fixed on main (ff591ab3) + 7 bitten days repaired live on prod (one-shot 848f259b), verified**
 
-**Symptom (owner screenshots):** AUNG KYAW SOE punched 07:32→18:02 (a full
+**Symptom (owner screenshots):** AAVO KEMA SEMA punched 07:32→18:02 (a full
 9-hour day) but his day showed only "R&D 1.33h — Non-production (approved)";
 several workers had confusing 0.01h/0.09h fragment rows; owner also corrected
 the OT rule — OT counts only from 30 minutes past 18:00 (code paid from >15).
@@ -9495,7 +9495,7 @@ scan-boundary fragments into the largest bucket (totals still exact).
 
 **Repair:** audit-first one-shot `POST /api/import/backfill-punch-autofill-blocked`
 found exactly 7 bitten days (2026-06-30 → 07-03, 6 workers) → applied → 13
-rows created → re-audit 0 remaining. Spot-check: AUNG KYAW SOE 2026-07-01 now
+rows created → re-audit 0 remaining. Spot-check: AAVO KEMA SEMA 2026-07-01 now
 totals exactly 9.00h (R&D 1.33 kept + UPH 7.13 + WHS 0.54). NOTE: July's
 pre-fix OT tails (15-29 min) get renormalised in the upcoming full-auto
 payroll staging recalc (owner-approved).
@@ -11453,10 +11453,10 @@ Owner directives ("无论减了还是添加了,都要重新以 Combo 的 Price �
 
 ## BUG-2026-06-11-003 — Mid-month joiner's projected payslip showed a scary near-zero (counted only days already served)
 
-**Status:** 🟢 Fixed + LIVE on prod (2026-06-11, deploy green, live-verified: KINM MG HLA June estimate RM396 → RM1,954). 49/49 engine tests green (new test locks both halves).
+**Status:** 🟢 Fixed + LIVE on prod (2026-06-11, deploy green, live-verified: KILU MUNO HAVO June estimate RM396 → RM1,954). 49/49 engine tests green (new test locks both halves).
 **Category:** ui-frontend
 
-Symptom: a worker who joined mid-month (e.g. KINM MG HLA, joined 2026-06-02) showed a June ESTIMATE of RM396 with a "Part-month −RM1,599" line, while full-month colleagues showed their optimistic full salary minus confirmed absences. Owner: "past month 是什么意思?为什么会扣那么多钱呢?" — the RM1,599 was just the not-yet-elapsed days, not a real deduction.
+Symptom: a worker who joined mid-month (e.g. KILU MUNO HAVO, joined 2026-06-02) showed a June ESTIMATE of RM396 with a "Part-month −RM1,599" line, while full-month colleagues showed their optimistic full salary minus confirmed absences. Owner: "past month 是什么意思?为什么会扣那么多钱呢?" — the RM1,599 was just the not-yet-elapsed days, not a real deduction.
 
 Root cause: `src/lib/labor-engine.ts` `prorateToService` paid only `workedWithinWindow × costingDailyRateSen` — days already served — so mid-month the estimate excluded all future days; full-month workers' estimate implicitly assumes future days are worked.
 
@@ -11552,7 +11552,7 @@ Root cause: THREE layers. (1) After a write, the cached LIST refetch served the 
 
 Fix: `src/api/routes/production-orders.ts` + `src/pages/production/index.tsx`. (a) New cache-bypassing single-PO read `GET /api/production-orders/:id?fresh=1` (`fetchFreshMinimalPO`) — reads the one PO + its job_cards straight from the DB (no KV, no snapshot, no serve-stale), in the same minimal shape the list returns. (b) PIC clear now stores real NULL (pic1Id/pic1Name = null), and a PIC removal UNCONDITIONALLY clears the matching `piece_pics` stamp (scoped `WHERE picXId = <old>`, gated `!swapHandledRemoval` so it never double-runs with the completed-card swap branch). (c) Frontend: after a PIC/Completion write, `mergeFreshPOs` fetches `?fresh=1` for that PO, merges the authoritative row in, and pins from the FRESH values so the stale list refetch can't clobber it. Drafts buffer + May-12 transient-retry untouched; due-date / racking keep the pin-only path.
 
-Verification: live on prod — cleared SO-2605-304's Fab Sew PIC via the same `applyPoUpdate` path: `?fresh=1` returned `pic1Id: null` (cleared, real NULL) while the list snapshot STILL returned "PHYU SIN MOE" (the stale value that used to pop back); then restored cleanly. Endpoint live-checked: 200, 14 job cards, `X-Cache: BYPASS`, Customer SO enrichment intact. typecheck + eslint + 650 tests green. NOTE: a same-session duplicate of BUG-2026-06-10-003 (a `periodWorkingDays` today-cap in employees.tsx) was committed then reverted on realising that fix had already shipped — single source of truth kept.
+Verification: live on prod — cleared SO-2605-304's Fab Sew PIC via the same `applyPoUpdate` path: `?fresh=1` returned `pic1Id: null` (cleared, real NULL) while the list snapshot STILL returned "POVI SOVI MINO" (the stale value that used to pop back); then restored cleanly. Endpoint live-checked: 200, 14 job cards, `X-Cache: BYPASS`, Customer SO enrichment intact. typecheck + eslint + 650 tests green. NOTE: a same-session duplicate of BUG-2026-06-10-003 (a `periodWorkingDays` today-cap in employees.tsx) was committed then reverted on realising that fix had already shipped — single source of truth kept.
 
 ---
 
@@ -11620,7 +11620,7 @@ Fix:
 - `src/pages/dashboard-b/index.tsx` — `isMonthScoped` drives `pipeConfirmed/pipeDelivered/pipeOutstanding` + rate + title ("Order Pipeline — YYYY-MM") + footer from the month figures; all-time path unchanged; the live Outstanding KPI tile stays on `so.*`. (commit e2bfa2f7)
 - `src/pages/dashboard-b/index.tsx` — Sales/Delivered tiles pass `delta={isMonthScoped ? null : …}`; the period-over-period chip now shows only for all-time. (commit b74007ea)
 
-Verification: on the deployed bundle (`index-FpSfefwJ.js`, cache-busted), April/May/June each show daily revenue points (past months full month, current month to yesterday) and "Order Pipeline — <month>" with that month's figures; the delta chip is gone in month view, present for all-time. Worker Efficiency confirmed month-isolated (April top EI PHOO WEI 3878% ≠ June top KYAW OO 288%, no cross-month blend). NOTE (expected, not a bug): per-month Delivered can exceed Confirmed (May 141%, June 107%, April 0%) because monthly Confirmed = that month's *new* SO value while monthly Delivered = that month's *dispatched* value, and the factory ships prior-month orders; the same-cohort funnel is the all-time view (66.9%).
+Verification: on the deployed bundle (`index-FpSfefwJ.js`, cache-busted), April/May/June each show daily revenue points (past months full month, current month to yesterday) and "Order Pipeline — <month>" with that month's figures; the delta chip is gone in month view, present for all-time. Worker Efficiency confirmed month-isolated (April top EAVO PESH WILU 3878% ≠ June top KEMA OILU 288%, no cross-month blend). NOTE (expected, not a bug): per-month Delivered can exceed Confirmed (May 141%, June 107%, April 0%) because monthly Confirmed = that month's *new* SO value while monthly Delivered = that month's *dispatched* value, and the factory ships prior-month orders; the same-cohort funnel is the all-time view (66.9%).
 
 ---
 
@@ -11935,7 +11935,7 @@ Three parts (branch `feat/in-progress-month-accrual`):
 2. New **`GET /api/payslips/projected?period=`** (`payslips.ts`) — live estimate for ALL active workers using the IDENTICAL engine + statutory + effective-salary + join/resign + grace-cutoff logic as the POST generation, returned WITHOUT storing (status DRAFT, response `projected:true`). POST untouched; reuses the same pure fns + output shape. Verified it reproduces stored May exactly.
 3. `employees.tsx` PayrollTab — when no stored payslips AND month not over, fetches `/projected` and shows it (table + totals) behind an "Estimate · month in progress" banner. Approve/Regenerate gated on STORED rows (a preview can't be approved); Generate stays as "Generate (finalise)".
 
-Note (NOT a bug): 3 recent joiners (CHAU 5/12, Lim 6/5, Violet 6/6) show RM0 estimate because their basic salary isn't set in Employee Master — data, owner handles. Also confirmed working (no change needed): join/resign proration (SAN LIN AUNG 5/29 → 2d×2050÷24 = RM170.83), Sundays/holidays excluded from working days. Known still-open: costing divisor uses the worker's fixed `workingDaysPerMonth` (26) − holidays, not a fresh per-month Mon-Sat count — coincidentally exact for May & June 2026 (both 26 Mon-Sat days), would drift in a 27/24-Mon-Sat month; Labor Cost still ties to Payroll regardless (de-prioritised by owner).
+Note (NOT a bug): 3 recent joiners (CHAU 5/12, Lim 6/5, Violet 6/6) show RM0 estimate because their basic salary isn't set in Employee Master — data, owner handles. Also confirmed working (no change needed): join/resign proration (SAVO LILU AAVO 5/29 → 2d×2050÷24 = RM170.83), Sundays/holidays excluded from working days. Known still-open: costing divisor uses the worker's fixed `workingDaysPerMonth` (26) − holidays, not a fresh per-month Mon-Sat count — coincidentally exact for May & June 2026 (both 26 Mon-Sat days), would drift in a 27/24-Mon-Sat month; Labor Cost still ties to Payroll regardless (de-prioritised by owner).
 
 ---
 
@@ -12084,7 +12084,7 @@ Surfaced during Wei Siang's real-device testing of the worker QR scan portal. Fi
 
 **Files:** migration `0152_payroll_hour_deductions`; `labor-engine.ts` (`shortHourDeductionHours` → `shortHourDeductionSen` off basic, ÷working-days hourly); `payslips.ts` (reads the period's docks, try/catch-resilient if the table is absent); new `payroll-hour-deductions.ts` route (GET / POST-upsert / DELETE, `payslips` perms) + `worker.ts` mount; `employees.tsx` (per-day Idle/Deduct buttons in the drill-in + "Docked this month" undo list).
 
-**Verified live (May 2026):** Deduct 4h on ZAW MOE TUN 2026-05-20 → Paid RM2,155.12 → RM2,117.16 (−RM37.96 = 4 × 2050÷24÷9), Gap RM189.81 → RM151.85, Under-recorded residual RM463.24 → RM425.28, Total Payroll Cost RM62,775.52 → RM62,737.56, "Docked this month" list showed the dock. Undo → all restored exactly. 509 tests, typecheck (API+app), build all green.
+**Verified live (May 2026):** Deduct 4h on ZAVO MINO TINO 2026-05-20 → Paid RM2,155.12 → RM2,117.16 (−RM37.96 = 4 × 2050÷24÷9), Gap RM189.81 → RM151.85, Under-recorded residual RM463.24 → RM425.28, Total Payroll Cost RM62,775.52 → RM62,737.56, "Docked this month" list showed the dock. Undo → all restored exactly. 509 tests, typecheck (API+app), build all green.
 
 ---
 
@@ -12119,7 +12119,7 @@ Surfaced during Wei Siang's real-device testing of the worker QR scan portal. Fi
 - `src/pages/employees.tsx` (Labor Cost reconciliation) — new line "Non-productive paid (absence)" = Σ absentDays × (÷working-days − ÷26 day rate), carved OUT of the residual; the "Under-recorded hours" residual is now pure (came-but-short only); per-worker under-logged gaps exclude their own absence leniency. Reconciled-sum check updated so the "Reconciled · 0" badge holds.
 - `tests/labor-engine.test.mjs` — absence test back to ÷26 (deduction 20385, basic 244615); new lock test: part-month prorate stays ÷working-days.
 
-**Verified (May 2026, live on prod):** absence deduction dropped 1622.93 → RM1,498.09 (÷26); "Non-productive paid (absence)" = RM124.84; "Under-recorded hours" = RM463.24 (pure under-logging); Total Payroll Cost RM62,775.52 = sum of all lines; "Reconciled · 0 difference" green. Part-month proration confirmed live: SAN LIN AUNG = 2 days × (2050÷24) = RM170.83 (join/resign dates honoured).
+**Verified (May 2026, live on prod):** absence deduction dropped 1622.93 → RM1,498.09 (÷26); "Non-productive paid (absence)" = RM124.84; "Under-recorded hours" = RM463.24 (pure under-logging); Total Payroll Cost RM62,775.52 = sum of all lines; "Reconciled · 0 difference" green. Part-month proration confirmed live: SAVO LILU AAVO = 2 days × (2050÷24) = RM170.83 (join/resign dates honoured).
 
 ---
 
@@ -12145,7 +12145,7 @@ Surfaced during Wei Siang's real-device testing of the worker QR scan portal. Fi
 
 **Symptom:** On Employees → Payroll, the totals row didn't add up by eye: Basic (RM 61,900) + OT (RM 4,364) − Absence (RM 1,498) = RM 64,766, but Gross showed RM 61,849 — off by RM 2,917. Owner flagged "上下对不上".
 
-**Root cause:** Display, NOT a calc error. Payslip generation correctly prorates a mid-month joiner/resigner to days served (`src/api/routes/payslips.ts:354-399` sets `prorateToService` from `joinDate`/`resignedAt`; the engine pays days-served × rate, and pre-join/post-resign days are NOT charged as absence). So for those workers Gross < full Basic, but that reduction sat in neither the Basic column (showed full salary) nor the Absence column (proration isn't absence) — no column carried it, so the table looked un-addable. The RM 2,917.30 was the combined proration of 3 part-month workers (e.g. SAN LIN AUNG: 1 day served = RM 78.85 vs full RM 2,050).
+**Root cause:** Display, NOT a calc error. Payslip generation correctly prorates a mid-month joiner/resigner to days served (`src/api/routes/payslips.ts:354-399` sets `prorateToService` from `joinDate`/`resignedAt`; the engine pays days-served × rate, and pre-join/post-resign days are NOT charged as absence). So for those workers Gross < full Basic, but that reduction sat in neither the Basic column (showed full salary) nor the Absence column (proration isn't absence) — no column carried it, so the table looked un-addable. The RM 2,917.30 was the combined proration of 3 part-month workers (e.g. SAVO LILU AAVO: 1 day served = RM 78.85 vs full RM 2,050).
 
 **Fix:** `src/pages/employees.tsx` — added a "Part-month" column = `Basic − Absence − (Gross − OT − allowances)` (zero for full-month workers) to the header, every row, the totals row, and the per-row Pay Summary. Every row now reads Basic − Absence − Part-month + OT = Gross and the totals tie out exactly. Display only — no change to pay math.
 

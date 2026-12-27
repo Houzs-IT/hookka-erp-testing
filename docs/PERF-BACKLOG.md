@@ -315,7 +315,7 @@ Identical hash before/after = the projection genuinely did not change the data.
 CLOUDFLARE_ACCOUNT_ID=27cd35c9d93a9f81daa809d0b800b059 \
   npx wrangler pages deploy dist --project-name=hookka-erp-testing --branch=main --commit-dirty=true
 ```
-`hookka-erp-testing` (→ erp.hookka.com) lives on the **Weisiang329@gmail.com**
+`hookka-erp-testing` (→ erp.hookka.com) lives on the **someone@example.com**
 Cloudflare account, NOT hello@houzscentury.com (which only has houzs-erp*). Wrangler
 pins a stale account id even after re-login, so `CLOUDFLARE_ACCOUNT_ID` must be set
 explicitly or it 404s "Project not found". Run the CI gates locally first.

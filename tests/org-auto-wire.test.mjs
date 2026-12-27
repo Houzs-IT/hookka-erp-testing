@@ -72,7 +72,7 @@ test("a department can be pointed at a head it is not filed under", () => {
 });
 
 test("a leader is a peer of every other leader, wherever they are FILED", () => {
-  // ZAW LIN's primary department is Upholstery but he heads Framing. Checking
+  // ZAVO LILU's primary department is Upholstery but he heads Framing. Checking
   // only his OWN department made him a report of Upholstery's head — one
   // Operator Leader under another, a rank nobody stated.
   const src = readFileSync("src/api/routes/org-chart.ts", "utf8");

@@ -287,7 +287,7 @@ export async function collectEfficiencyData(
   const helpers = await helperWorkerIds(db);
   // Owner 2026-11-13 (「1要一样」): efficiency = the shared rule Floor Live and
   // the Employees dashboard use, so the three never disagree. Measured before:
-  // 20 of 35 workers on 12 Nov differed (KHIN MAUNG LIN 81% here vs 74% on
+  // 20 of 35 workers on 12 Nov differed (KAVO MOVI LILU 81% here vs 74% on
   // Floor Live). The report's own sums stay only as a fallback.
   let shared: Awaited<ReturnType<typeof loadClosedDayPerf>> | null = null;
   try {

@@ -144,7 +144,7 @@ export function computePunchShortfallHours(
   const day = computeAttendanceDay(inMin, outMin, rules);
   // A window that yields NO payable minutes at all is a broken punch, not a
   // zero-hour day: the worker who produced it was physically here to punch.
-  // KYAW ZIN OO 2026-07-01 punched 18:01 IN / 18:02 OUT (forgot the morning
+  // KEMA ZILU OILU 2026-07-01 punched 18:01 IN / 18:02 OUT (forgot the morning
   // punch, did both at knock-off) — technically "valid" (out > in), and the
   // shift maths turned it into a FULL 9h shortfall, docked on top of the
   // absence the same day already carried: RM149.81 for one attended day.
@@ -361,7 +361,7 @@ export async function maybeApplyAutoDayDock(
   // The payroll engine defines an absence as "an elapsed working day with no
   // LOGGED HOURS" and docks the full ÷26 day rate for it. So a day with zero
   // logged hours is ALREADY fully charged — any hour dock on top is a second
-  // deduction for the same day (KYAW ZIN OO 2026-07-01: RM78.85 absence +
+  // deduction for the same day (KEMA ZILU OILU 2026-07-01: RM78.85 absence +
   // RM70.96 hour dock = RM149.81 for one attended day).
   //
   // This lives in the shared core on purpose: all three auto paths funnel

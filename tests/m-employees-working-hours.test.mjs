@@ -182,9 +182,9 @@ test("every request shows its WORK date first, written as the HTML writes it", (
 });
 
 test("history search matches name, date, department, note, job and reason", () => {
-  const r = R({ workerName: "Khin Maung", note: "left drawer", jobCardId: "PO-9", rejectReason: "wrong date" });
+  const r = R({ workerName: "Kavo Movi", note: "left drawer", jobCardId: "PO-9", rejectReason: "wrong date" });
   assert.equal(matchesQuery(r, ""), true);
-  assert.equal(matchesQuery(r, "khin"), true);
+  assert.equal(matchesQuery(r, "kavo"), true);
   assert.equal(matchesQuery(r, "10 nov"), true);
   assert.equal(matchesQuery(r, "WRONG DATE"), true);
   assert.equal(matchesQuery(r, "zzz"), false);
@@ -302,10 +302,10 @@ test("full approval sends no body; partial sends approvedHours (rounded by the s
 });
 
 test("the confirmation explains the REAL effect per kind", () => {
-  const np = R({ kind: "NONPROD", hours: 51 / 60, workerName: "KHIN MAUNG LIN", date: "2026-11-10" });
-  const ap = R({ kind: "ADD_PROD", hours: 80 / 60, workerName: "ZAW MOE TUN", date: "2026-11-10" });
+  const np = R({ kind: "NONPROD", hours: 51 / 60, workerName: "KAVO MOVI LILU", date: "2026-11-10" });
+  const ap = R({ kind: "ADD_PROD", hours: 80 / 60, workerName: "ZAVO MINO TINO", date: "2026-11-10" });
   const a = approveConfirm(np, "Warehousing", 51);
-  assert.match(a, /^Approve 51 of 51 min for KHIN MAUNG LIN \(Warehousing, 10 Nov 2026\)\?/);
+  assert.match(a, /^Approve 51 of 51 min for KAVO MOVI LILU \(Warehousing, 10 Nov 2026\)\?/);
   assert.match(a, /records 51 min under Warehousing on 10 Nov 2026/);
   assert.match(a, /takes the same time off their production-department hours/);
   assert.match(a, /efficiency goes up/);

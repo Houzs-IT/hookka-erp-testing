@@ -2210,7 +2210,7 @@ const smart_lookup: ToolDefinition = {
   schema: {
     name: "smart_lookup",
     description:
-      "UNIVERSAL FUZZY LOOKUP — your FIRST call for ANY thing the operator names, whether it's a document number OR a person / product / fabric / material. Handles ambiguous identifiers like 'PO9003', 'PO 9003', 'PO03 9003', 'houzs 9003', '9003', 'SO 2605 51' AND plain words like 'Zaw Lin', 'model 1003', 'grey suede'. For numbers it strips the digits and tries width-padded format guesses (PO-9003 / PO-09003 / PO-009003 for Houzs Customer POs; PO-YYMM-NNN for internal Production Orders). It scans EVERY entity: sales_orders (companySOId + customerPOId), consignment_orders, production_orders, delivery_orders, invoices, customers, suppliers, workers/employees (name + emp no), products (code + name), fabrics (code + name), raw_materials/accessories (item code + description). Returns matches GROUPED by entity type with disambiguating context. NEVER ask 'which department' or 'what's the id' before calling this — look up first. If zero matches, ASK a clarifying question; never just say 'not found'.",
+      "UNIVERSAL FUZZY LOOKUP — your FIRST call for ANY thing the operator names, whether it's a document number OR a person / product / fabric / material. Handles ambiguous identifiers like 'PO9003', 'PO 9003', 'PO03 9003', 'houzs 9003', '9003', 'SO 2605 51' AND plain words like 'Zavo Lilu', 'model 1003', 'grey suede'. For numbers it strips the digits and tries width-padded format guesses (PO-9003 / PO-09003 / PO-009003 for Houzs Customer POs; PO-YYMM-NNN for internal Production Orders). It scans EVERY entity: sales_orders (companySOId + customerPOId), consignment_orders, production_orders, delivery_orders, invoices, customers, suppliers, workers/employees (name + emp no), products (code + name), fabrics (code + name), raw_materials/accessories (item code + description). Returns matches GROUPED by entity type with disambiguating context. NEVER ask 'which department' or 'what's the id' before calling this — look up first. If zero matches, ASK a clarifying question; never just say 'not found'.",
     input_schema: {
       type: "object",
       properties: {
@@ -2344,7 +2344,7 @@ const smart_lookup: ToolDefinition = {
           .all<{ id: string; code: string | null; name: string | null }>()
           .then((r) => r.results ?? []),
         // Workers / employees — resolve a PERSON by name or emp number.
-        // This is what was missing: "Zaw Lin" had no path to a record so
+        // This is what was missing: "Zavo Lilu" had no path to a record so
         // the model used to ask "which department / emp id" instead of
         // looking up first.
         runColumnSearch(
@@ -4211,7 +4211,7 @@ const getDepartmentEfficiency: ToolDefinition = {
 // HR — find_employee (resolve a PERSON by name, + their recent performance)
 //
 // This is the "look up first, don't be lazy" tool. When the operator names
-// a worker ("check zaw lin last week performance") the model should resolve
+// a worker ("check zavo lilu last week performance") the model should resolve
 // the person FIRST and — when there's exactly one match — get their recent
 // completed work + efficiency in the SAME call, so it can answer without
 // asking for a department or employee id.
@@ -4258,13 +4258,13 @@ const findEmployee: ToolDefinition = {
   schema: {
     name: "find_employee",
     description:
-      "Resolve a PERSON by name or employee number. ALWAYS call this FIRST whenever the operator names a worker — e.g. 'Zaw Lin', 'check zaw lin performance', 'how is Ali doing', 'zawlin last week'. Fuzzy-matches the workers table on name + emp no. When EXACTLY ONE worker matches, it ALSO returns their performance for the period (DEFAULT: last 7 days) — completed job cards, planned vs actual minutes, efficiency % — so you can answer immediately WITHOUT asking the operator for a department or employee id. If 0 match: ask the operator to check spelling or give the emp no. If 2+ match: list them with department/role and ask which one. Do NOT ask clarifying questions before calling this.",
+      "Resolve a PERSON by name or employee number. ALWAYS call this FIRST whenever the operator names a worker — e.g. 'Zavo Lilu', 'check zavo lilu performance', 'how is Ali doing', 'zavolilu last week'. Fuzzy-matches the workers table on name + emp no. When EXACTLY ONE worker matches, it ALSO returns their performance for the period (DEFAULT: last 7 days) — completed job cards, planned vs actual minutes, efficiency % — so you can answer immediately WITHOUT asking the operator for a department or employee id. If 0 match: ask the operator to check spelling or give the emp no. If 2+ match: list them with department/role and ask which one. Do NOT ask clarifying questions before calling this.",
     input_schema: {
       type: "object",
       properties: {
         query: {
           type: "string",
-          description: "Name or employee number as typed, e.g. 'Zaw Lin', 'zawlin', 'EMP012'.",
+          description: "Name or employee number as typed, e.g. 'Zavo Lilu', 'zavolilu', 'EMP012'.",
         },
         periodFrom: { type: "string", description: "YYYY-MM-DD. Default: 7 days ago." },
         periodTo: { type: "string", description: "YYYY-MM-DD. Default: today." },

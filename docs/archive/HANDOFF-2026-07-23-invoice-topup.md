@@ -32,7 +32,7 @@ missing an id, every target equals the SO unit.
 **Run it (in your own terminal — the committed login password was rotated):**
 
 ```powershell
-$env:HOOKKA_EMAIL="weisiang329@gmail.com"
+$env:HOOKKA_EMAIL="someone@example.com"
 $env:HOOKKA_PASSWORD="<the current login password>"
 node scripts/exec-invoice-topup-2026-07-23.mjs             # dry run — lists each invoice + delta
 node scripts/exec-invoice-topup-2026-07-23.mjs --execute   # writes, via PUT /api/invoices

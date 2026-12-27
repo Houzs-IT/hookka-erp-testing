@@ -1,5 +1,5 @@
 // Owner 2026-11-21: onboarding / offboarding must reach payroll on their own.
-// SOE SHWE (joined 2026-11-20) was missing from November and December because
+// SEMA SESH (joined 2026-11-20) was missing from November and December because
 // those payslips were generated before he was created and nothing added him.
 import test from "node:test";
 import assert from "node:assert/strict";

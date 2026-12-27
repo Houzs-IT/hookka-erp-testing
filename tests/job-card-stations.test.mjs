@@ -76,7 +76,7 @@ test("the roll-up aggregates dates, people and minutes without losing any", () =
       departmentCode: "WEBBING",
       status: "COMPLETED",
       completedDate: "2026-07-23",
-      pic1Name: "TUN TUN NAING",
+      pic1Name: "TINO TINO NAVO",
       estMinutes: 40,
       actualMinutes: 45,
     }),
@@ -84,14 +84,14 @@ test("the roll-up aggregates dates, people and minutes without losing any", () =
       departmentCode: "WEBBING",
       status: "COMPLETED",
       completedDate: "2026-07-31",
-      pic1Name: "TUN TUN NAING",
-      pic2Name: "MIN KO KO",
+      pic1Name: "TINO TINO NAVO",
+      pic2Name: "MARL KESH KESH",
       estMinutes: 18,
       actualMinutes: 10,
     }),
   ]);
   assert.equal(s.completedDate, "2026-07-31", "the station finishes with its LAST card");
-  assert.deepEqual(s.who, ["TUN TUN NAING", "MIN KO KO"], "names de-duplicated, order kept");
+  assert.deepEqual(s.who, ["TINO TINO NAVO", "MARL KESH KESH"], "names de-duplicated, order kept");
   assert.equal(s.estMinutes, 58);
   assert.equal(s.actualMinutes, 55);
 });

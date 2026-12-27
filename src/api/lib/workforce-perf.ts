@@ -75,7 +75,7 @@ export function buildPerfDays(input: {
   // meaning — it is "Prod Hours" downstream). `allDeptMinutes` is new: EVERY
   // clocked hour that day regardless of department. The difference between
   // the two is time clocked OUTSIDE a production department — MEASURED
-  // 2026-08-27 (WANNA HLAING, 2026-08-17): 9.0h all-dept (8.9h under R_AND_D
+  // 2026-08-27 (WAVO HERRA, 2026-08-17): 9.0h all-dept (8.9h under R_AND_D
   // + 0.1h under FOAM) vs 0.1h production-dept-only. Without allDeptMinutes
   // there was no way to show that 8.9h anywhere; "Non-Prod Hours" was instead
   // computed as clocked-minus-earned, which is a DIFFERENT quantity (a

@@ -1837,9 +1837,9 @@ class Component extends DCLogic {
         ] },
       employees: { title: 'Employees', crumb: 'HR & Operations', tabs: [['hours', 'Working Hours'], ['att', 'Attendance'], ['labor', 'Labor Cost'], ['eff', 'Efficiency'], ['deptlabor', 'Dept Labor'], ['perf', 'Employee Perf.'], ['deptperf', 'Dept Perf.'], ['pay', 'Payroll'], ['master', 'Employee Master']],
         cards: [
-          M('AUNG THEIN WIN', 'Aung Thein Win', 'Packing · 11.0h · OT', 'Present', [['Hours', '11.0h'], ['Punch', '08:00–20:00']], 'hours'),
-          M('KYAR TUN HLA', 'Kyar Tun Hla', 'Fab Sew · 7.3h', 'Present', [['Hours', '7.3h'], ['Punch', '08:00–15:18']], 'hours'),
-          M('MIN KO KO', 'Min Ko Ko', 'Upholstery · 10.3h', 'Present', [['Hours', '10.3h'], ['Punch', '08:00–18:18']], 'hours'),
+          M('AAVO TESH WESH', 'Aavo Tesh Wesh', 'Packing · 11.0h · OT', 'Present', [['Hours', '11.0h'], ['Punch', '08:00–20:00']], 'hours'),
+          M('KOVI TINO HAVO', 'Kovi Tino Havo', 'Fab Sew · 7.3h', 'Present', [['Hours', '7.3h'], ['Punch', '08:00–15:18']], 'hours'),
+          M('MARL KESH KESH', 'Marl Kesh Kesh', 'Upholstery · 10.3h', 'Present', [['Hours', '10.3h'], ['Punch', '08:00–18:18']], 'hours'),
           M('ATT-0102', 'Ahmad bin Razak', 'Clock-in 07:58 · Delivery', 'Present', [['In', '07:58'], ['Out', '—']], 'att'),
           M('ATT-0140', 'Lim Wei Jie', 'Annual leave · approved', 'On Leave', [['In', '—'], ['Out', '—']], 'att'),
           M('LC-UPH', 'Upholstery', '11 workers · 302.0h', 'Active', [['Cost', 'RM 2,791'], ['Hours', '302h']], 'labor'),
@@ -1883,7 +1883,7 @@ class Component extends DCLogic {
           M('300-T', 'The Conts', 'Mr Raja Kumar · 1 hub', 'Active', [['Terms', '30 days'], ['Credit', 'RM 80K'], ['AR', 'RM 36.5K']], 'active'),
           M('300-2', '2990 HOME SDN BHD', 'Ms Tan Sue Lin · 1 hub', 'Active', [['Terms', '30 days'], ['Credit', 'RM 60K'], ['AR', 'RM 27.3K']], 'active'),
           M('300-CF', 'Casa Furnishings KL', 'Ms Wong · 3 hubs', 'Active', [['Terms', '30 days'], ['Credit', 'RM 150K'], ['AR', 'RM 80.1K']], 'active'),
-          M('300-S', 'SOON', 'Mr Soon Chee Keong · 1 hub', 'Inactive', [['Terms', 'COD'], ['Credit', 'RM 20K'], ['AR', 'RM 0.4K']], 'inactive'),
+          M('300-S', 'SOON', 'Mr Soon Cora Keong · 1 hub', 'Inactive', [['Terms', 'COD'], ['Credit', 'RM 20K'], ['AR', 'RM 0.4K']], 'inactive'),
         ] },
       suppliers: { title: 'Suppliers', crumb: 'Procurement', tabs: [['all', 'All'], ['active', 'Active'], ['inactive', 'Inactive']],
         cards: [
@@ -1931,10 +1931,10 @@ class Component extends DCLogic {
         ] },
       announcements: { title: 'Announcements', crumb: 'Overview', tabs: [['all', 'All'], ['pinned', 'Pinned']],
         cards: [
-          M('ANN-2606-014', 'Hari Raya Haji holiday schedule', 'Factory closed 7–9 Jun. Production resumes 10 Jun.', 'New', [['Posted', '24 Jun'], ['By', 'HR Dept']], 'pinned'),
-          M('ANN-2606-013', 'New QR job-card scanning SOP', 'All departments must scan job cards at each stage.', 'New', [['Posted', '22 Jun'], ['By', 'Operations']], 'all'),
-          M('ANN-2606-012', 'Canteen menu update', 'New rotating menu effective 1 July.', 'Read', [['Posted', '20 Jun'], ['By', 'Admin']], 'all'),
-          M('ANN-2606-011', 'Safety briefing — Wood Cut', 'Mandatory refresher this Friday 4pm.', 'Read', [['Posted', '18 Jun'], ['By', 'Safety']], 'all'),
+          M('AVA-2606-014', 'Hari Raya Haji holiday schedule', 'Factory closed 7–9 Jun. Production resumes 10 Jun.', 'New', [['Posted', '24 Jun'], ['By', 'HR Dept']], 'pinned'),
+          M('AVA-2606-013', 'New QR job-card scanning SOP', 'All departments must scan job cards at each stage.', 'New', [['Posted', '22 Jun'], ['By', 'Operations']], 'all'),
+          M('AVA-2606-012', 'Canteen menu update', 'New rotating menu effective 1 July.', 'Read', [['Posted', '20 Jun'], ['By', 'Admin']], 'all'),
+          M('AVA-2606-011', 'Safety briefing — Wood Cut', 'Mandatory refresher this Friday 4pm.', 'Read', [['Posted', '18 Jun'], ['By', 'Safety']], 'all'),
         ] },
       mailcenter: { title: 'Mail Center', crumb: 'Overview', tabs: [['inbox', 'Inbox'], ['sent', 'Sent']],        cards: [
           M('MAIL-3391', 'Casa Furnishings KL', 'Re: SO-2606-0142 delivery date confirmation', 'Unread', [['From', 'procurement@casa.my'], ['Date', '26 Jun']], 'inbox'),
@@ -2059,8 +2059,8 @@ class Component extends DCLogic {
     const pipelineMeta = { rate: '3.1%', note: 'RM 274,476.00 still to ship of RM 283,166.00 confirmed · 2026-06' };
 
     // -- Worker Efficiency --
-    const weTop = [['ANN', 'Fabric Sewing', 173], ['PHYU SIN MOE', 'Fabric Sewing', 142], ['YE LI SOE', 'Wood Cutting', 133], ['KYAR TUN HLA', 'Wood Cutting', 126], ['KHIN AYE MU', 'Fabric Sewing', 124]];
-    const weLow = [['CHIT KO KO AUNG', 'Framing', 0], ['MYO MIN AUNG', 'Framing', 0], ['WANNA HLAING', 'Foam Bonding', 26], ['MIN KO KO', 'Foam Bonding', 28], ['NAY MYO AUNG', 'Foam Bonding', 31]];
+    const weTop = [['AVA', 'Fabric Sewing', 173], ['POVI SOVI MINO', 'Fabric Sewing', 142], ['YAVO LAVO SEMA', 'Wood Cutting', 133], ['KOVI TINO HAVO', 'Wood Cutting', 126], ['KAVO AILU MEKI', 'Fabric Sewing', 124]];
+    const weLow = [['CESH KESH KESH AAVO', 'Framing', 0], ['MANI MARL AAVO', 'Framing', 0], ['WAVO HERRA', 'Foam Bonding', 26], ['MARL KESH KESH', 'Foam Bonding', 28], ['NILU MANI AAVO', 'Foam Bonding', 31]];
     const weRow = (good) => (r) => ({ name: r[0], dept: r[1], pct: r[2] + '%', pctColor: good ? '#4F7C3A' : '#9A3A2D' });
     const workerEff = { top: weTop.map(weRow(true)), low: weLow.map(weRow(false)) };
 
@@ -2136,9 +2136,9 @@ class Component extends DCLogic {
         if (q) tabCards = tabCards.filter(c => (c.title + ' ' + c.sub).toLowerCase().indexOf(q) > -1);
       } else if (segActive === 'att') {
         const reqs = [
-          { id: 'STA-2606-014', name: 'Min Ko Ko', dept: 'Upholstery', type: 'Standard time adjustment', detail: 'Clock-out 18:18 → 18:00 (−18m)', date: '27 Jun' },
-          { id: 'STA-2606-013', name: 'Kyar Tun Hla', dept: 'Fab Sew', type: 'Leave request', detail: 'Annual leave · 30 Jun (1 day)', date: '26 Jun' },
-          { id: 'STA-2606-011', name: 'Aung Thein Win', dept: 'Packing', type: 'OT adjustment', detail: 'Add 1.0h OT · 26 Jun', date: '26 Jun' },
+          { id: 'STA-2606-014', name: 'Marl Kesh Kesh', dept: 'Upholstery', type: 'Standard time adjustment', detail: 'Clock-out 18:18 → 18:00 (−18m)', date: '27 Jun' },
+          { id: 'STA-2606-013', name: 'Kovi Tino Havo', dept: 'Fab Sew', type: 'Leave request', detail: 'Annual leave · 30 Jun (1 day)', date: '26 Jun' },
+          { id: 'STA-2606-011', name: 'Aavo Tesh Wesh', dept: 'Packing', type: 'OT adjustment', detail: 'Add 1.0h OT · 26 Jun', date: '26 Jun' },
         ];
         empLeave = { reqs: reqs.map(r => { const st2 = (this.state.leaveAppr || {})[r.id]; return { ...r, decided: st2 ? 1 : 0, decision: st2 || '', badgeStyle: this.badge(st2 === 'Approved' ? 'Approved' : st2 === 'Rejected' ? 'Rejected' : 'Pending'), badgeLabel: st2 || 'Pending', approve: () => this.setState(p => ({ leaveAppr: { ...p.leaveAppr, [r.id]: 'Approved' } })), reject: () => this.setState(p => ({ leaveAppr: { ...p.leaveAppr, [r.id]: 'Rejected' } })) }; }) };
       }
@@ -2150,7 +2150,7 @@ class Component extends DCLogic {
         empReport = { title: 'Attendance · phone punches', sub: '28 Jun 2026 · GPS geofenced', dateLabel: '28 Jun 2026',
           cards: [sc('Present', '34', '#4F7C3A'), sc('Late', '3', '#9C6F1E'), sc('Off-site', '2', '#9A3A2D'), sc('No GPS', '1', '#9A3A2D')],
           cols: ['Employee', 'In', 'Out', 'Location'],
-          rows: [['Ann · Fab Sew', '07:58', '18:02', '✓ On-site'], ['Min Ko Ko · Uphol', '08:05', '18:18', '✓ On-site'], ['Kumar · Wood Cut', '07:51', '17:46', '✓ On-site'], ['Ahmad · Packing', '08:22', '—', '⚠ Off-site 2.4km'], ['Suresh · Delivery', '06:40', '19:10', '⚠ No GPS'], ['Lily · Office', '08:59', '18:01', '✓ On-site']].map(r => ({ cells: r, warn: r[3].indexOf('⚠') > -1 ? 1 : 0 })),
+          rows: [['Ava · Fab Sew', '07:58', '18:02', '✓ On-site'], ['Marl Kesh Kesh · Uphol', '08:05', '18:18', '✓ On-site'], ['Kumar · Wood Cut', '07:51', '17:46', '✓ On-site'], ['Ahmad · Packing', '08:22', '—', '⚠ Off-site 2.4km'], ['Suresh · Delivery', '06:40', '19:10', '⚠ No GPS'], ['Lily · Office', '08:59', '18:01', '✓ On-site']].map(r => ({ cells: r, warn: r[3].indexOf('⚠') > -1 ? 1 : 0 })),
           printLabel: 'Print Attendance' };
       } else if (segActive === 'labor') {
         empReport = { title: 'Labor Cost vs Revenue', sub: '2026-06 · cost recovery', dateLabel: '2026-06',
@@ -2170,7 +2170,7 @@ class Component extends DCLogic {
         empReport = { title: 'Working Hours', sub: '28 Jun 2026 · editable', dateLabel: '28 Jun 2026', editable: 1,
           cards: [sc('Logged', '6,180h'), sc('OT', '212h', '#9C6F1E'), sc('Rows', '46')],
           cols: ['Employee · Dept', 'Category', 'In–Out', 'Hrs'],
-          rows: [['Aung Thein Win · Packing', 'Packing', '08:00–20:00', '11.0h'], ['Ann · Fab Sew', 'Sewing', '08:00–18:00', '9.0h'], ['Min Ko Ko · Uphol', 'Repair', '08:00–18:18', '9.3h'], ['Kumar · Wood Cut', 'Cutting', '08:00–17:46', '8.8h']].map((r, i) => ({ cells: r, warn: 0, onEdit: () => this.listToastFn('Adjust hours · ' + r[0].split(' · ')[0]) })),
+          rows: [['Aavo Tesh Wesh · Packing', 'Packing', '08:00–20:00', '11.0h'], ['Ava · Fab Sew', 'Sewing', '08:00–18:00', '9.0h'], ['Marl Kesh Kesh · Uphol', 'Repair', '08:00–18:18', '9.3h'], ['Kumar · Wood Cut', 'Cutting', '08:00–17:46', '8.8h']].map((r, i) => ({ cells: r, warn: 0, onEdit: () => this.listToastFn('Adjust hours · ' + r[0].split(' · ')[0]) })),
           addRow: () => this.listToastFn('Add working-hours row'),
           printLabel: 'Print Timesheet' };
       }
@@ -2335,9 +2335,9 @@ class Component extends DCLogic {
           };
         } else if (mm === 'announcements') {
           const acked = !!this.state.ackSet[c.code];
-          const ackedNames = ['Ann', 'Ye Yint Aung', 'Pa Thar Hla', 'Khin Maung Lin', 'Violet', 'Kyaw Oo', 'Wanna Hlaing', 'Min Ko Ko', 'Kyaw Zin Oo', 'Zin Min Nwe', 'Kyar Tun Hla', 'Chau', 'Ei Phoo Wei', 'Nay Myo Aung', 'Myo Min Aung'];
+          const ackedNames = ['Ava', 'Yavo Yesh Aavo', 'Pavo Tilu Havo', 'Kavo Movi Lilu', 'Vera', 'Kema Oilu', 'Wavo Herra', 'Marl Kesh Kesh', 'Kema Zilu Oilu', 'Zilu Marl Nesh', 'Kovi Tino Havo', 'Carl', 'Eavo Pesh Wilu', 'Nilu Mani Aavo', 'Mani Marl Aavo'];
           const ackTimes = ['27 Jun, 12:18pm', '27 Jun, 08:09am', '26 Jun, 08:28pm', '26 Jun, 07:52pm', '26 Jun, 06:32pm', '26 Jun, 06:28pm', '26 Jun, 06:13pm', '26 Jun, 06:11pm', '26 Jun, 06:08pm', '26 Jun, 06:05pm', '26 Jun, 06:03pm', '26 Jun, 06:02pm', '26 Jun, 06:02pm', '26 Jun, 06:02pm', '26 Jun, 06:01pm'];
-          const notYet = ['Mew Thu', 'Tun Tun Naing'];
+          const notYet = ['Mema Tuno', 'Tino Tino Navo'];
           detail = { ...base, isPost: 1,
             fields: [{ label: 'Posted', value: c.metas[0] ? c.metas[0][1] : '—' }, { label: 'Author', value: c.metas[1] ? c.metas[1][1] : '—' }, { label: 'Audience', value: 'All staff' }, { label: 'Status', value: acked ? 'Acknowledged' : c.status }],
             body: [{ text: c._body || c.sub }, { text: 'Please take note of the above and inform your team. Acknowledge this announcement once read so HR can track coverage across all departments.' }, { text: 'For any questions, contact the issuing department directly or reply via Mail Center.' }],
@@ -2384,7 +2384,7 @@ class Component extends DCLogic {
             replParts: [['Seat foam 32D', 'RM-FOM-32D', '×1', 'RM'], ['Webbing strap', 'RM-WEB-STD', '×2', 'RM'], ['Cushion zip 60cm', 'RM-ZIP-60', '×1', 'WIP']].map(p => ({ name: p[0], sku: p[1], qty: p[2], src: p[3] })),
             rootCause: ce.rootCause || 'Foam density below spec on incoming batch; QC sampling missed the affected lot from supplier 400-FT.',
             prevention: ce.prevention || 'Add durometer check on foam GRN; flag supplier lot for review; tighten AQL sampling on foam intake.',
-            actionLog: [['24 Jun 14:20', 'Case opened', 'Aida (CS)'], ['25 Jun 09:05', 'Investigated · confirmed foam defect', 'Kumar (QC)'], ['25 Jun 16:40', 'Service order ' + (order || 'SV-…') + ' raised', 'Kumar (QC)'], ['26 Jun 11:15', 'Repair started · foam + webbing replaced', 'Min Ko Ko (Upholstery)']].map(a => ({ time: a[0], text: a[1], who: a[2] })),
+            actionLog: [['24 Jun 14:20', 'Case opened', 'Aida (CS)'], ['25 Jun 09:05', 'Investigated · confirmed foam defect', 'Kumar (QC)'], ['25 Jun 16:40', 'Service order ' + (order || 'SV-…') + ' raised', 'Kumar (QC)'], ['26 Jun 11:15', 'Repair started · foam + webbing replaced', 'Marl Kesh Kesh (Upholstery)']].map(a => ({ time: a[0], text: a[1], who: a[2] })),
             linked: (soMatch ? [docRow('Source SO', 'shopping-cart', 'sales', soMatch)] : []),
             caseToastMsg: this.state.caseToast || '', hasCaseToast: !!this.state.caseToast,
             startLabel, startWork: () => this.setCaseStatus(c.code, startTo),
@@ -2537,7 +2537,7 @@ class Component extends DCLogic {
         detail = { kind: 'svorder', isOrder: 1, isDoc: 0, isEmployee: 0, isWarehouse: 0, isItem: 0, isPayslip: 0, isMovement: 0, isCase: 0, isCustomer: 0, isSupplier: 0, isLogistics: 0, isUser: 0,
           code: code, title: 'Service Order', sub: cust, status: 'In Progress', badgeStyle: this.badge('In Progress'),
           steps: mkSteps(['Raised', 'Parts issued', 'Repair', 'QC', 'Delivered'], 2),
-          fields: [['Service Order', code], ['From Case', top.caseCode || '—'], ['Customer', cust], ['Type', 'Warranty repair'], ['Raised', '25 Jun 2026'], ['Target done', '29 Jun 2026'], ['Assigned', 'Upholstery · Min Ko Ko'], ['Status', 'In Progress']].map(f => ({ label: f[0], value: f[1] })),
+          fields: [['Service Order', code], ['From Case', top.caseCode || '—'], ['Customer', cust], ['Type', 'Warranty repair'], ['Raised', '25 Jun 2026'], ['Target done', '29 Jun 2026'], ['Assigned', 'Upholstery · Marl Kesh Kesh'], ['Status', 'In Progress']].map(f => ({ label: f[0], value: f[1] })),
           items: svItems.map(tap), total: 'RM 0.00 (warranty)',
           summaryRows: [['Parts cost', 'RM 84.00'], ['Labour (est)', 'RM 60.00'], ['Charge to customer', 'RM 0.00 (warranty)']].map(s => ({ label: s[0], value: s[1] })), hasSummary: true,
           linkedProdRows: [{ label: 'Foam pull · WIP', icon: 'factory', code: 'PRD-2606-0140', onClick: () => this.pushNode({ kind: 'doc', module: 'production', code: 'PRD-2606-0140' }) }], hasLinkedProd: true,
@@ -2727,7 +2727,7 @@ class Component extends DCLogic {
   delItem(i) { this.setState(p => ({ editor: { ...p.editor, items: p.editor.items.filter((_, j) => j !== i) } })); }
   closeEditor() { this.setState(p => ({ editor: { ...p.editor, open: false } })); }
   editorTotal() { const it = (this.state.editor.items) || []; return it.reduce((a, x) => a + (parseFloat(x.price) || 0) * (parseFloat(x.qty) || 0), 0); }
-  genCode(m) { const pfx = { sales: 'SO', delivery: 'DO', procurement: 'PO', invoices: 'INV', announcements: 'ANN', mailcenter: 'MAIL', employees: 'EMP', servicecases: 'SC', rnd: 'RND', suppliers: '400', logistics: '3PL', serviceorders: 'SV' }[m] || 'DOC'; const n = ((this.state.userDocs[m] || []).length); if (m === 'employees') return pfx + '-0' + String(900 + n).padStart(3, '0'); if (m === 'servicecases') return pfx + '-2606-' + String(11 + n).padStart(3, '0'); return pfx + '-2606-' + String(900 + n).padStart(4, '0'); }
+  genCode(m) { const pfx = { sales: 'SO', delivery: 'DO', procurement: 'PO', invoices: 'INV', announcements: 'AVA', mailcenter: 'MAIL', employees: 'EMP', servicecases: 'SC', rnd: 'RND', suppliers: '400', logistics: '3PL', serviceorders: 'SV' }[m] || 'DOC'; const n = ((this.state.userDocs[m] || []).length); if (m === 'employees') return pfx + '-0' + String(900 + n).padStart(3, '0'); if (m === 'servicecases') return pfx + '-2606-' + String(11 + n).padStart(3, '0'); return pfx + '-2606-' + String(900 + n).padStart(4, '0'); }
   cardFromEditor(m, code, f, amount) { const rm = 'RM ' + Number(amount || 0).toLocaleString('en-US');
     if (m === 'sales') return { code, title: f.customer || 'New customer', sub: f.deliveryHub || '', status: 'Draft', metas: [['Expected DD', f.expectedDD || '—'], ['Amount', rm]], tab: 'draft' };
     if (m === 'delivery') return { code, title: f.customer || 'New customer', sub: (f.deliveryHub || 'Hub') + ' · ' + (f.truck || '—'), status: 'Draft', metas: [['Dispatch', f.dispatchDate || '—'], ['SO', f.soRef || '—']], tab: 'orders' };
