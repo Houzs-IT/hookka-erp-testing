@@ -98,9 +98,20 @@ t("a card the office finished takes no name from a scan", async (db) => {
   assert.ok(!cardOf(db, card).pic1_id);
 });
 
-t("at work any department scan of the day will do for the shared sticker, as before", async (db) => {
+// Owner 2026-12-27: at work a card is scanned in its own department. A name on a
+// piece brings the piece's minutes, so signing for a second one is no way round.
+t("at work in another department neither the scan nor a second name goes", async (db) => {
   const card = await divan(db, "UPHOLSTERY");
-  db.raw.exec("UPDATE dept_scan_events SET departmentcode = 'WEBBING'");
-  assert.equal((await phone(db, card)(ALI, 1)).status, 200);
-  assert.equal(cardOf(db, card).status, "COMPLETED");
+  const scan = phone(db, card);
+  const move = (dept) => db.raw.prepare("UPDATE dept_scan_events SET departmentcode = ?").run(dept);
+  move("WEBBING");
+  const early = await scan(ALI, 1);
+  assert.deepEqual([early.status, early.body.code, early.body.currentDept, early.body.cardDept], [409, "WRONG_DEPT", "WEBBING", "UPHOLSTERY"]);
+  assert.equal(cardOf(db, card).status, "WAITING");
+  move("UPHOLSTERY");
+  assert.equal((await scan(ALI, 1)).status, 200);
+  move("WAREHOUSING");
+  const second = await scan(SITI, 2);
+  assert.deepEqual([second.status, second.body.code], [409, "WRONG_DEPT"]);
+  assert.deepEqual(pieces(db, card), [[1, "w1", ""], [2, "", ""]]);
 });

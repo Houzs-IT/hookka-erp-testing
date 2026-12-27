@@ -142,8 +142,10 @@ test("lifecycle of a posted AP voucher delegates to the settlement document's co
 
 test("list: AP kind reads its lifecycle from the settlement document and reports open advance", () => {
   const g = handler(acc, 'app.get("/payment-vouchers", async (c) => {');
-  assert.match(g, /sdl\.sourceType IN \('supplier_payment', 'other_party_payment'\)/);
-  assert.match(g, /AND payment_vouchers\.pv_kind = 'AP'/);
+  assert.match(g, /FROM \$\{PV_FROM\}/);
+  const from = readFileSync("src/api/lib/voucher-lists.ts", "utf8");
+  assert.match(from, /sdl\.sourceType IN \('supplier_payment', 'other_party_payment'\)/);
+  assert.match(from, /AND payment_vouchers\.pv_kind = 'AP'/);
   assert.match(g, /purchase_invoice_id IS NULL AND COALESCE\(method, ''\) = 'BANK_TRANSFER'/);
   assert.match(g, /status: apVoided \? "VOID" : r\.status/);
 });

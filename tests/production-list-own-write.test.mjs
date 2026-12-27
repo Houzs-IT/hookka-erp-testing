@@ -83,6 +83,33 @@ test("after my own write the list is rebuilt, not served from before the write",
   assert.deepEqual((await mine.json()).data, [], "editor was served the pre-save list");
 });
 
+test("a scan answers before the version stamp is stored, an office save after it", async () => {
+  const stored = [];
+  let store;
+  const slow = new Promise((done) => (store = done));
+  const kv = { get: async () => null, put: async (key, value) => { await slow; stored.push([key, value]); } };
+  const wiped = [];
+  const db = { prepare: (sql) => ({ bind: (org) => ({ run: async () => void wiped.push([sql.split(" ")[0], org]) }) }) };
+  const write = (userId) => {
+    const behind = [];
+    const c = { env: { SESSION_CACHE: kv }, var: { DB: db }, get: () => userId, executionCtx: { waitUntil: (p) => behind.push(p) } };
+    return { behind, done: invalidateProductionListCaches(c, "hookka") };
+  };
+
+  const scan = write(undefined);
+  await scan.done;
+  assert.deepEqual([wiped, stored, scan.behind.length], [[["DELETE", "hookka"]], [], 1]);
+
+  const office = write("editor");
+  assert.equal(await Promise.race([office.done.then(() => "answered"), new Promise((r) => setTimeout(r, 30, "waits"))]), "waits");
+  assert.equal(office.behind.length, 0);
+  store();
+  await Promise.all([office.done, ...scan.behind]);
+  assert.deepEqual(stored.map(([key]) => key).sort(), ["pos:version:hookka", "pos:version:hookka", "pos:wrote:hookka:editor"]);
+  const [version, wrote] = [stored.filter(([k]) => k === "pos:version:hookka").at(-1)[1], stored.find(([k]) => k.startsWith("pos:wrote"))[1]];
+  assert.equal(version, wrote, "a list built from now on is new enough for the one who saved");
+});
+
 test("a caller that sees newer data does not join the older rebuild", async () => {
   let max = "2030-01-01T00:00:00.000Z";
   const db = {

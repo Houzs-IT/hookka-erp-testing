@@ -899,6 +899,22 @@ export default function LoginPage() {
             />
           </form>
           )}
+          <a
+            href="https://houzs-it.github.io/houzs-mobile/privacy/hookka-erp.html"
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{
+              display: "block",
+              textAlign: "center",
+              marginBottom: "calc(env(safe-area-inset-bottom, 0px) + 12px)",
+              padding: "8px 0",
+              fontSize: "12px",
+              color: p.sub,
+              textDecoration: "underline",
+            }}
+          >
+            Privacy policy
+          </a>
         </div>
       </div>
     );

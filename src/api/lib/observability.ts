@@ -20,6 +20,7 @@
 // Tune thresholds below. Start loud; turn down once the noisy offenders are fixed.
 // ---------------------------------------------------------------------------
 import type { Context, Next } from "hono";
+import { kvTimerOf } from "./site-scope";
 import { stepTimingEntries, withStepTiming, type StepMark } from "./step-timing";
 
 export const SLOW_REQUEST_MS = 200;
@@ -231,6 +232,10 @@ export async function timingMiddleware(c: Context, next: Next): Promise<void> {
     if (dbTimer.count > 0) {
       parts.push(`db;dur=${dbTimer.total};desc="${dbTimer.count} queries"`);
     }
+    // A write to the key store takes ~350 ms and a read of a key nobody asked for
+    // lately ~190 ms (2026-12-27); only what ended before the answer is counted.
+    const kv = kvTimerOf((c.env as { SESSION_CACHE?: KVNamespace } | undefined)?.SESSION_CACHE);
+    if (kv?.calls) parts.push(`kv;dur=${kv.ms};desc="${kv.calls} calls"`);
     if (colo) parts.push(`cf-country;desc="${colo}"`);
     parts.push(...stepTimingEntries(stepMarks));
     c.res.headers.set("Server-Timing", parts.join(", "));

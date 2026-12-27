@@ -47,17 +47,30 @@ export async function poListCacheVersion(
  * and fails when a new one forgets. Best-effort by contract: callers own the
  * try/catch, because a failed cache wipe must never roll back a committed
  * business write.
+ *
+ * Whoever saved in the office reads the list next, so their answer waits until
+ * the new version is stored. A worker who scanned does not read it: the store
+ * takes ~350 ms and runs behind their answer.
  */
 export async function invalidateProductionListCaches(
   c: Context<Env>,
   orgId: string,
 ): Promise<void> {
-  await bumpPoListCacheVersion(c, orgId);
-  await markOwnPoWrite(c, orgId);
+  const version = String(Date.now());
+  const own = ownWriteKey(c, orgId);
+  const stored = Promise.all([bumpPoListCacheVersion(c, orgId, version), own && markOwnPoWrite(c, own, version)]);
+  if (!own) {
+    try {
+      c.executionCtx.waitUntil(stored);
+    } catch {
+      /* no ExecutionContext (tests): it runs all the same */
+    }
+  }
   await c.var.DB
     .prepare(`DELETE FROM production_orders_list_snapshot WHERE org_id = ?`)
     .bind(orgId)
     .run();
+  if (own) await stored;
 }
 
 // Read-your-own-writes. The list serves the previous body after a write and
@@ -68,13 +81,12 @@ function ownWriteKey(c: Context<Env>, orgId: string): string | null {
   return userId ? `pos:wrote:${orgId}:${userId}` : null;
 }
 
-async function markOwnPoWrite(c: Context<Env>, orgId: string): Promise<void> {
+async function markOwnPoWrite(c: Context<Env>, key: string, version: string): Promise<void> {
   const kv = c.env.SESSION_CACHE;
-  const key = ownWriteKey(c, orgId);
-  if (!kv || !key) return;
+  if (!kv) return;
   try {
     // 300 = PO_LIST_BODY_TTL_S: no older body survives longer than that.
-    await kv.put(key, await poListCacheVersion(c, orgId), { expirationTtl: 300 });
+    await kv.put(key, version, { expirationTtl: 300 });
   } catch (err) {
     console.error("[markOwnPoWrite] kv write failed", err);
   }
@@ -99,10 +111,10 @@ export async function predatesOwnPoWrite(
 export async function bumpPoListCacheVersion(
   c: Context<Env>,
   orgId: string,
+  version = String(Date.now()),
 ): Promise<void> {
   const kv = c.env.SESSION_CACHE;
   if (!kv) return;
-  const v = String(Date.now());
   // BUG-2026-05-12: original implementation fired the kv.put via waitUntil so
   // the response would return faster, but that meant the operator's NEXT GET
   // (typically <100 ms later when the auto-refresh kicks in or they navigate
@@ -110,10 +122,9 @@ export async function bumpPoListCacheVersion(
   // key, and hit the OLD cached payload — i.e. the date the operator just
   // saved looked "missing". Contributes to the operator-reported "set then
   // gone" symptom. Block on the put to guarantee the very next read sees the
-  // new version. KV writes are ~10–30 ms at the writing edge, which is well
-  // below the Worker request budget, so the latency cost is acceptable.
+  // new version (~350 ms, measured 2026-12-27; a scan does not wait for it).
   try {
-    await kv.put(`pos:version:${orgId}`, v, { expirationTtl: 86400 });
+    await kv.put(`pos:version:${orgId}`, version, { expirationTtl: 86400 });
   } catch (err) {
     console.error("[bumpPoListCacheVersion] kv write failed", err);
   }
