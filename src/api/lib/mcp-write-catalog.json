@@ -6971,6 +6971,7 @@
     "poId",
     "purchaseOrgCode",
     "qcStatus",
+    "receiveAnyway",
     "receiveDate",
     "receivedBy",
     "shipped_date",
@@ -7038,8 +7039,10 @@
     "notes",
     "purchaseOrgCode",
     "qcStatus",
+    "receiveAnyway",
     "receivedBy",
     "status",
+    "supplierDoNo",
     "supplier_do_no"
    ],
    "readsBody": true,
