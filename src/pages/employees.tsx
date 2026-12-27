@@ -1100,10 +1100,10 @@ function WorkingHoursTab({
   // window they were last working on instead of being snapped back to
   // today every visit.
   const [dateFrom, setDateFrom] = useState<string>(() =>
-    readPersistedDateRangeThisMonth("employees:working-hours:dateRange").from
+    openFor?.date ?? readPersistedDateRangeThisMonth("employees:working-hours:dateRange").from
   );
   const [dateTo, setDateTo] = useState<string>(() =>
-    readPersistedDateRangeThisMonth("employees:working-hours:dateRange").to
+    openFor?.date ?? readPersistedDateRangeThisMonth("employees:working-hours:dateRange").to
   );
   useEffect(() => {
     writePersistedDateRange("employees:working-hours:dateRange", dateFrom, dateTo);
@@ -11948,7 +11948,7 @@ function AttendanceTab({
     `/api/attendance?date=${date}`,
   );
   // Scanned job cards but never clocked in. Its own read: nothing shows until it answers, or if it cannot.
-  const { data: noPunchResp } = useCachedJson<unknown>(noPunchUrl(date), 60);
+  const { data: noPunchResp } = useCachedJson<unknown>(date ? noPunchUrl(date) : null, 60);
   const noPunch = noPunchPeople(noPunchResp);
   // Correct a day's punch times from the office (owner 2026-12-20): a phone that punched everyone at
   // 12:00 is put back to 08:00; clockOut null reopens a day punched out by a double tap (the clock-in
@@ -12385,11 +12385,9 @@ export default function EmployeesPage() {
   // Only the figures and tab bodies wait for the worker list; the frame does not.
   const loading = workersLoading;
 
-  // The person and day picked on the Attendance reminder; forgotten on the next tab click.
+  // The person and day picked on the Attendance reminder; forgotten when another tab is opened.
   const [openHoursFor, setOpenHoursFor] = useState<{ workerId: string; name: string; date: string } | undefined>(undefined);
   const openHours = useCallback((target: { workerId: string; name: string; date: string }) => {
-    // The Working Hours tab starts on the date range kept here.
-    writePersistedDateRange("employees:working-hours:dateRange", target.date, target.date);
     setOpenHoursFor(target);
     setActiveTab("working-hours");
   }, []);
@@ -12587,7 +12585,11 @@ export default function EmployeesPage() {
           {TABS.map((tab) => (
             <button
               key={tab.key}
-              onClick={() => startTransition(() => { setOpenHoursFor(undefined); setActiveTab(tab.key); })}
+              onClick={() => startTransition(() => {
+                // Not on the tab that is open: Working Hours would load again and drop what was typed.
+                if (tab.key !== activeTab) setOpenHoursFor(undefined);
+                setActiveTab(tab.key);
+              })}
               className={`flex items-center gap-1 px-2.5 py-2 text-[11px] font-medium border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
                 activeTab === tab.key
                   ? "border-[#6B5C32] text-[#6B5C32]"

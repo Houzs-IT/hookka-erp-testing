@@ -1,6 +1,7 @@
 // The Attendance reminder "scanned a job card, but did not clock in" (owner
 // 2026-12-27): GET /api/attendance/scanned-without-punch.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { Hono } from "hono";
 import { all, one, order, T1 } from "./_work-order-db.mjs";
@@ -152,4 +153,13 @@ test("the words of the notice; no reply means nobody", () => {
   assert.equal(noPunchDetail(p), "E1 · Webbing · 1 card · scanned 07:12");
   assert.equal(noPunchDetail({ ...p, cards: 2, lastScan: "19:40" }), "E1 · Webbing · 2 cards · scanned 07:12 to 19:40");
   for (const reply of [null, undefined, { success: false }, { data: null }]) assert.deepEqual(noPunchPeople(reply), []);
+});
+
+test("a click on a name opens Working Hours on exactly that day, also one of last month, and keeps typed rows", () => {
+  const src = readFileSync(new URL("../src/pages/employees.tsx", import.meta.url), "utf8");
+  // The kept range is dropped when it is not of this month, so the picked day must not go through it.
+  for (const end of ["from", "to"]) {
+    assert.ok(src.includes(`openFor?.date ?? readPersistedDateRangeThisMonth("employees:working-hours:dateRange").${end}`), end);
+  }
+  assert.match(src, /if \(tab\.key !== activeTab\) setOpenHoursFor\(undefined\)/);
 });
