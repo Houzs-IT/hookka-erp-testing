@@ -85,7 +85,7 @@ test("the Packing scan finishes the open Fibre card without a name, and with it 
   ]);
   // Again: nothing left to do.
   assert.deepEqual(await finishFibreWithPacking(db, [po]), []);
-  assert.deepEqual(await finishFibreLeft(db), { orders: 0, cards: [] });
+  assert.deepEqual(await finishFibreLeft(db), { orders: 0, older: 0, cards: [] });
   assert.equal(moves(db, fibre.id), 1);
 });
 
@@ -263,6 +263,19 @@ test("the five-minute job finishes packed orders with only Fibre open, a few at 
   }
   assert.equal(one(db, "SELECT status FROM sales_orders WHERE id = 'o1'").status, "READY_TO_SHIP");
   assert.equal(state(db, other.fibre.id).status, "WAITING");
+});
+
+test("an order packed in an earlier month is only counted: its goods would change a closed month", async () => {
+  const db = open();
+  const old = await left(db, { id: "o1" });
+  const fresh = await left(db, { id: "o2" });
+  const packedOn = (po, day) => db.raw.prepare("UPDATE job_cards SET completed_date = ? WHERE production_order_id = ? AND department_code = 'PACKING'").run(day, po);
+  const daysAgo = (n) => new Date(Date.parse(`${today()}T00:00:00Z`) - n * 86400e3).toISOString().slice(0, 10);
+  packedOn(old.po, daysAgo(40));
+  packedOn(fresh.po, daysAgo(6)); // in the week before, also over a change of month
+  const { orders, older } = await finishFibreLeft(db);
+  assert.deepEqual([orders, older], [1, 1]);
+  assert.deepEqual([state(db, old.fibre.id).status, state(db, fresh.fibre.id).day, boxes(db, old.po)], ["WAITING", daysAgo(6), 0]);
 });
 
 test("asked twice at the same moment, over two connections, one of them finishes the card", async () => {

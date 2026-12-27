@@ -205,13 +205,18 @@ export async function finishedWithPacking(db: D1Database, card: JobCardRow): Pro
  * or an order from before this rule). Each is finished and settled as after a scan.
  * No further order is begun once `hasTime` says no: one that was finished but not
  * settled would not be found again.
+ *
+ * Goods and labour are booked on the day of Packing. An order packed before this
+ * month (and more than a week ago) would change a month that is closed: it is only
+ * counted (`older`), the owner decides about those.
  */
-export async function finishFibreLeft(db: D1Database, hasTime = () => true): Promise<{ orders: number; cards: FibreDone[] }> {
+export async function finishFibreLeft(db: D1Database, hasTime = () => true): Promise<{ orders: number; older: number; cards: FibreDone[] }> {
   // An open DIVAN card does not count on a headboard-only bed. Only an order with a
   // special request can be one: fibreToFinish decides.
   const rows = await freshReads(db)
     .prepare(
-      `SELECT po.id AS "id" FROM production_orders po
+      `SELECT po.id AS "id", (SELECT MAX(d.completedDate) FROM job_cards d WHERE d.productionOrderId = po.id AND d.departmentCode = 'PACKING') AS "packed"
+         FROM production_orders po
         WHERE po.status IN ('PENDING', 'IN_PROGRESS')
           AND EXISTS (SELECT 1 FROM job_cards f WHERE f.productionOrderId = po.id AND f.departmentCode = 'FIBRE'
                          AND f.status IN ('WAITING', 'IN_PROGRESS', 'PAUSED'))
@@ -221,11 +226,16 @@ export async function finishFibreLeft(db: D1Database, hasTime = () => true): Pro
                              AND x.status NOT IN ('COMPLETED', 'TRANSFERRED') AND (COALESCE(x.wipType, '') <> 'DIVAN' OR COALESCE(po.specialOrder, '') = ''))
         ORDER BY po.id`,
     )
-    .all<{ id: string }>();
-  const out = { orders: 0, cards: [] as FibreDone[] };
+    .all<{ id: string; packed: string | null }>();
+  const today = todayYmdMY();
+  const weekAgo = new Date(Date.parse(`${today}T00:00:00Z`) - 7 * 86_400_000).toISOString().slice(0, 10);
+  const from = weekAgo < `${today.slice(0, 7)}-01` ? weekAgo : `${today.slice(0, 7)}-01`;
+  const isOld = (r: { packed: string | null }) => !!r.packed && r.packed < from;
+  const found = rows.results ?? [];
+  const out = { orders: 0, older: found.filter(isOld).length, cards: [] as FibreDone[] };
   // Loaded here: it brings the whole production order route with it.
   const { settleOrder } = await import("./complete-partial-scans");
-  for (const { id } of rows.results ?? []) {
+  for (const { id } of found.filter((r) => !isOld(r))) {
     // An order that is left alone (outside, dead stock) does not use up a place.
     if (out.orders === ORDERS_A_TIME || !hasTime()) break;
     const cards = await finishFibreWithPacking(db, [id]);
