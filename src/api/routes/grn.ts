@@ -207,17 +207,21 @@ async function ensureGrnCancelSchema(db: D1Database): Promise<void> {
   // a no-op, the ADD is caught by the try/catch, the old CHECK survives, and
   // the first cancel a user attempts 500s on a constraint violation. A guessed
   // identifier is not a migration.
+  let checkStands = false;
   try {
     const found = await db
       .prepare(
-        `SELECT conname AS "conname"
+        `SELECT conname AS "conname", pg_get_constraintdef(oid) AS "def"
            FROM pg_constraint
           WHERE conrelid = 'grns'::regclass
             AND contype = 'c'
             AND pg_get_constraintdef(oid) ILIKE '%status%'`,
       )
-      .all<{ conname: string }>();
-    for (const r of found.results ?? []) {
+      .all<{ conname: string; def: string }>();
+    const checks = found.results ?? [];
+    // Every status CHECK takes CANCELLED already: making it again would only lock the table.
+    checkStands = checks.length > 0 && checks.every((r) => String(r.def ?? "").includes("'CANCELLED'"));
+    for (const r of checkStands ? [] : checks) {
       if (r.conname) {
         statements.push(`ALTER TABLE grns DROP CONSTRAINT IF EXISTS "${r.conname}"`);
       }
@@ -232,10 +236,12 @@ async function ensureGrnCancelSchema(db: D1Database): Promise<void> {
       "ALTER TABLE grns DROP CONSTRAINT IF EXISTS grns_status_chk_v2",
     );
   }
-  statements.push(
-    "ALTER TABLE grns ADD CONSTRAINT grns_status_chk_v2 " +
-      "CHECK (status IN ('DRAFT','CONFIRMED','POSTED','CANCELLED'))",
-  );
+  if (!checkStands) {
+    statements.push(
+      "ALTER TABLE grns ADD CONSTRAINT grns_status_chk_v2 " +
+        "CHECK (status IN ('DRAFT','CONFIRMED','POSTED','CANCELLED'))",
+    );
+  }
 
   // Each statement is caught on its own: an ADD CONSTRAINT that trips over a
   // legacy row must not take every other GRN write down with it.

@@ -1,4 +1,5 @@
 import type { Env } from "../worker";
+import { memoizeSelfApply, runSelfApply, selfApplyForRead } from "./self-apply";
 
 /**
  * The ONE definition of which statuses a purchase invoice may hold.
@@ -49,22 +50,22 @@ export const PI_STATUS_CHECK_SQL: string[] = [
 // the legacy algorithm, writers surface the real constraint error (same as
 // before). Call this before any code path that reads/writes those columns or
 // sets status='PARTIAL_PAID'.
+let _ready: Promise<void> | null = null;
 export async function ensurePartialPaymentColumns(
   db: Env["Variables"]["DB"],
 ): Promise<void> {
-  for (const sql of [
-    "ALTER TABLE purchase_invoices ADD COLUMN IF NOT EXISTS paid_amount_sen INTEGER DEFAULT 0",
-    "ALTER TABLE supplier_payments ADD COLUMN IF NOT EXISTS booked_sen INTEGER",
-    "ALTER TABLE supplier_payments ADD COLUMN IF NOT EXISTS foreign_sen INTEGER",
-    "ALTER TABLE supplier_payments ADD COLUMN IF NOT EXISTS pay_fx_rate DOUBLE PRECISION",
-    // BUG-2026-07-29-001 / BUG-2026-08-04: the status CHECK. See
-    // PI_STATUS_CHECK_SQL above — one list, shared, so it cannot drift again.
-    ...PI_STATUS_CHECK_SQL,
-  ]) {
-    try {
-      await db.prepare(sql).run();
-    } catch {
-      /* table missing / no DDL perms — the readers below fall back gracefully */
-    }
-  }
+  // Failures are left to the readers and writers below, as before. runSelfApply
+  // sends only what is missing: the DROP + ADD used to lock the table each time.
+  await selfApplyForRead("partial-payment", () =>
+    memoizeSelfApply(() => _ready, (p) => { _ready = p; }, () =>
+      runSelfApply(db as unknown as Parameters<typeof runSelfApply>[0], "partial-payment", [
+        "ALTER TABLE purchase_invoices ADD COLUMN IF NOT EXISTS paid_amount_sen INTEGER DEFAULT 0",
+        "ALTER TABLE supplier_payments ADD COLUMN IF NOT EXISTS booked_sen INTEGER",
+        "ALTER TABLE supplier_payments ADD COLUMN IF NOT EXISTS foreign_sen INTEGER",
+        "ALTER TABLE supplier_payments ADD COLUMN IF NOT EXISTS pay_fx_rate DOUBLE PRECISION",
+        // BUG-2026-07-29-001 / BUG-2026-08-04: the status CHECK. See
+        // PI_STATUS_CHECK_SQL above — one list, shared, so it cannot drift again.
+        ...PI_STATUS_CHECK_SQL,
+      ])),
+  );
 }
