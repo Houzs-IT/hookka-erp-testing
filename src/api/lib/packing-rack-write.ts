@@ -53,6 +53,17 @@ export async function ensurePiecePicsRackingColumn(db: D1Database): Promise<void
   piecePicsRackingColumnEnsured = true;
 }
 
+/**
+ * The warehouse row of one box, bound as (name, notes, order, order). Two equal
+ * beds of one sales order share name and notes: only the order tells them apart
+ * (BUG-2026-12-27-170452). A row without an order, or of an order that is gone (made again,
+ * archived), still counts as this box.
+ */
+export const ROW_OF_BOX = `productName = ? AND notes = ?
+   AND (productionOrderId = ? OR productionOrderId IS NULL OR productionOrderId = ''
+        OR NOT EXISTS (SELECT 1 FROM production_orders own WHERE own.id = rack_items.productionOrderId))
+ ORDER BY CASE WHEN productionOrderId = ? THEN 0 ELSE 1 END, id DESC LIMIT 1`;
+
 export type PackingRackWriteResult =
   // perPiece: the rack went onto ONE piece's row, not the card.
   | { ok: true; jobCardId: string; rackingNumber: string; perPiece: boolean }
@@ -180,7 +191,7 @@ export async function recordRackChange(
 }
 
 /** Same rule as the DO dispatch: an emptied rack turns EMPTY / RESERVED again. */
-function rackStatusStatement(db: D1Database, rackIds: string[]): D1PreparedStatement {
+export function rackStatusStatement(db: D1Database, rackIds: string[]): D1PreparedStatement {
   return db
     .prepare(
       `UPDATE rack_locations SET status = CASE
@@ -482,10 +493,9 @@ async function applyPackingRackOne(
         });
         const curRow = await db
           .prepare(
-            `SELECT id, rackLocationId FROM rack_items
-              WHERE productName = ? AND notes = ? ORDER BY id DESC LIMIT 1`,
+            `SELECT id, rackLocationId FROM rack_items WHERE ${ROW_OF_BOX}`,
           )
-          .bind(description, notes)
+          .bind(description, notes, jc.productionOrderId, jc.productionOrderId)
           .first<{ id: number; rackLocationId: string }>();
         const stmts: D1PreparedStatement[] = [];
         const affected = new Set<string>();
@@ -601,10 +611,9 @@ async function applyPackingRackOne(
       // The piece's current rack_items row, by the shared identity.
       const curRow = await db
         .prepare(
-          `SELECT id, rackLocationId FROM rack_items
-            WHERE productName = ? AND notes = ? ORDER BY id DESC LIMIT 1`,
+          `SELECT id, rackLocationId FROM rack_items WHERE ${ROW_OF_BOX}`,
         )
-        .bind(description, notes)
+        .bind(description, notes, jc.productionOrderId, jc.productionOrderId)
         .first<{ id: number; rackLocationId: string }>();
       const stmts: D1PreparedStatement[] = [];
       const affected = new Set<string>();

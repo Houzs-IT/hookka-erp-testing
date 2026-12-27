@@ -18361,9 +18361,21 @@
     "rackLocationId"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "rack_items"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "rack_items"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "worker phone app (worker PIN token), not an office login"
   },

@@ -221,7 +221,7 @@ export const GUIDES: HowToGuide[] = [
         then: `A green box shows "Now working in" with the department name. Your hours count to that department from now. Scan again when you move to another line.`,
       },
       {
-        do: `Scan the job-card sticker of the piece you finished: tap "Scan QR / Barcode" and point at the sticker QR. If the camera will not read it, use "Upload photo", or type the number under the barcode in "Manual entry" and tap the search button.`,
+        do: `Scan the job-card sticker of the piece you finished: tap "Scan QR / Barcode", put the line on the sticker's code and hold still. If the camera will not read it, use "Upload photo", or type the number under the barcode in "Manual entry" and tap the search button.`,
         page: "/worker/scan",
         highlight: "Scan QR / Barcode",
         fields: [

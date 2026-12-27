@@ -233,7 +233,7 @@ costing model. See `docs/BUG-CLASSES.md`.
   The base `tsconfig.json` is LOOSER and misses errors the deploy gate fails on.
   **Measured 2026-08-13 on a clean `npm install`: exit 0, ZERO errors.** This entry used to
   say "ignore exactly 3 known sandbox module errors" (jsbarcode in `production/index.tsx`,
-  @zxing/library in `rack-scan.tsx` / `worker/scan.tsx`). That carve-out did not reproduce.
+  @zxing/library in the scan pages). That carve-out did not reproduce.
   A standing "ignore these N errors" instruction is how a real error gets waved through —
   if you see any, treat them as yours until proven otherwise.
 - **Verify live on prod after every deploy — read AND write path.** Deploy exit 0

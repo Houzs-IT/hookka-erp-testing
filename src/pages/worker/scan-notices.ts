@@ -17,7 +17,9 @@ export type Notice = {
   title: string;
   lines: string[];
   /** The big button. Left out = scan the next one. */
-  button?: "scanDept" | "again" | "home" | "signIn";
+  button?: "scanDept" | "again" | "camera" | "home" | "signIn";
+  /** Not a Hookka code: "Scan many" says so and does not keep it. */
+  foreign?: true;
   /** Offer the photo and the number under the card. */
   input?: true;
 };
@@ -143,7 +145,7 @@ export function nothingLeft(
 /** Read, but nothing in the system has this number. */
 export function notFoundNotice(t: T, how: "sticker" | "typed" | "foreign"): Notice {
   if (how === "typed") return say(t, "wait", "scan.numberTitle", "scan.numberBody", { input: true });
-  if (how === "foreign") return say(t, "wait", "scan.foreignTitle", "scan.foreignBody");
+  if (how === "foreign") return say(t, "wait", "scan.foreignTitle", "scan.foreignBody", { foreign: true });
   return say(t, "wait", "scan.notFoundTitle", "scan.notFoundBody");
 }
 
@@ -153,8 +155,8 @@ export const looseItemNotice = (t: T, name: string): Notice => ({
 
 export const cameraNotice = (t: T, blocked: boolean): Notice =>
   blocked
-    ? say(t, "wait", "scan.cameraBlockedTitle", "scan.cameraDenied", { button: "again", input: true })
-    : say(t, "wait", "scan.cameraFailTitle", "scan.cameraFail", { button: "again", input: true });
+    ? say(t, "wait", "scan.cameraBlockedTitle", "scan.cameraDenied", { button: "camera", input: true })
+    : say(t, "wait", "scan.cameraFailTitle", "scan.cameraFail", { button: "camera", input: true });
 
 export const noCodeNotice = (t: T): Notice => say(t, "wait", "scan.noCodeTitle", "scan.decodeFail", { input: true });
 

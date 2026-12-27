@@ -24,7 +24,7 @@ test("Scan screen carries the card; history pages through months; every string i
   // On top when Scan opens, under the green card after each Complete, one card
   // that stays on the page (it reads once).
   const scan = read("src/pages/worker/scan.tsx");
-  assert.match(scan, /<div className=\{calm && !stockIn\.rack \? "order-first" : result\.kind === "success" \? "" : "hidden"\}>\n\s+<DeptCompletedCard \/>/);
+  assert.match(scan, /<div className=\{calm && !rack \? "order-first" : result\.kind === "success" \? "" : "hidden"\}>\n\s+<DeptCompletedCard \/>/);
   assert.equal((scan.match(/<DeptCompletedCard \/>/g) ?? []).length, 1);
   const card = read("src/pages/worker/dept-completed-card.tsx");
   assert.match(card, /\/api\/worker\/dept-completed/);

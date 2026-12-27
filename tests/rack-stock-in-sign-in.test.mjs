@@ -22,7 +22,7 @@ const { authMiddleware } = await imp("src/api/lib/auth-middleware.ts");
 const { sessionRowKey } = await imp("src/api/lib/session-token-hash.ts");
 
 const DDL = `
-CREATE TABLE rack_locations (id TEXT, rack TEXT, status TEXT);
+CREATE TABLE rack_locations (id TEXT, rack TEXT, status TEXT, position TEXT, reserved INTEGER DEFAULT 0, productCode TEXT);
 CREATE TABLE production_orders (id TEXT, poNo TEXT, productName TEXT, productCode TEXT, sizeLabel TEXT, salesOrderNo TEXT, customerName TEXT, customerPOId TEXT);
 CREATE TABLE job_cards (id TEXT, productionOrderId TEXT, wipLabel TEXT, rackingNumber TEXT, updated_at TEXT);
 CREATE TABLE rack_items (id INTEGER PRIMARY KEY AUTOINCREMENT, rackLocationId TEXT, productionOrderId TEXT, productCode TEXT, productName TEXT, sizeLabel TEXT, customerName TEXT, qty INTEGER, stockedInDate TEXT, notes TEXT);
@@ -137,7 +137,7 @@ test("the screen says what to do in all four languages, and sign-in comes back t
   const ids = [...new Set([...page.matchAll(/t\("(rack\.[a-zA-Z]+)"\)/g)].map((m) => m[1]))];
   assert.equal(ids.length, 7);
   for (const id of ids) assert.deepEqual(missingLangs(id), [], id);
-  assert.match(page, /useScanSignIn\(`\/r\/\$\{rackId/);
+  assert.match(page, /useScanSignIn\(`\/r\/\$\{openId \?\? rackId/);
   assert.match(src("src/lib/scan-session.ts"), /\?next=\$\{encodeURIComponent\(returnTo\)\}/);
   assert.match(src("src/pages/worker/login.tsx"), /navigate\(next && \/\^\\\/\[rp\]\\\/\/\.test\(next\) \? next : "\/worker"/);
 });

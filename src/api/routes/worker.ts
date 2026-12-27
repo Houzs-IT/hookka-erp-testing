@@ -62,6 +62,7 @@ import { maybeApplyAutoPunchDock } from "../lib/attendance-deduct";
 import { metricsNullable } from "./attendance";
 import { attendanceRow, attendanceRows } from "../lib/attendance-read";
 import { applyPackingRack } from "../lib/packing-rack-write";
+import { stockInToRack, type ScannedBox } from "../lib/rack-stock-in";
 import { aggregateWipTimes } from "../lib/wip-times-core";
 import {
   recordDeptScan,
@@ -4523,116 +4524,33 @@ app.get("/department-performance", async (c) => {
 // ============================================================
 // POST /api/worker/rack-bulk-stock-in
 //
-// Worker-portal bulk RACK STOCK-IN. The phone scans a rack + a batch of
-// pieces, then posts them all at once. For each item we write one rack_items
-// row AND one STOCK_IN stock_movements row, then flip the rack to OCCUPIED.
+// The Scan page's stock-in: a rack and the boxes scanned for it, written by
+// stockInToRack exactly as the public rack page does (one row per box, moved from
+// the rack it stood on, its rack on its Packing card).
 //
-// Mirrors the admin-side stock-in write in routes/warehouse.ts: the SQL uses
-// the same camelCase identifiers (rackLocationId / productionOrderId /
-// productCode / productName / sizeLabel / customerName / rackLabel /
-// performedBy) that the supabase-compat rename map translates to snake_case.
-// rack_items.id is BIGSERIAL, so the INSERT does NOT supply id.
-//
-// Body: { rackLocationId, items: [{ productCode, productName?,
-//          productionOrderId?, sizeLabel?, customerName?, qty? }] }
+// Body: { rackLocationId, items: [{ productionOrderId?, jobCardId?, pieceNo?,
+//         totalPieces?, productName?, productCode?, qty? }] }
 // ============================================================
 app.post("/rack-bulk-stock-in", async (c) => {
   const auth = await getWorker(c);
   if (!auth.ok) return auth.response;
-  const { worker } = auth;
   try {
-    const body = await c.req.json().catch(() => ({}));
-    const { rackLocationId, items } = body as {
+    const { rackLocationId, items } = (await c.req.json().catch(() => ({}))) as {
       rackLocationId?: string;
-      items?: Array<{
-        productCode?: string;
-        productName?: string;
-        productionOrderId?: string;
-        sizeLabel?: string;
-        customerName?: string;
-        qty?: number;
-      }>;
+      items?: ScannedBox[];
     };
     if (!rackLocationId || !Array.isArray(items) || items.length === 0) {
-      return c.json(
-        { ok: false, error: "rackLocationId and a non-empty items array are required" },
-        400,
-      );
+      return c.json({ ok: false, error: "rackLocationId and a non-empty items array are required" }, 400);
     }
-
-    // Rack existence check (audit M1) — a stale/deleted HKRACK token would
-    // otherwise 500 on the rack_items FK; return a clean 404 instead.
-    const rack = await c.var.DB.prepare(
-      "SELECT id, rack FROM rack_locations WHERE id = ? LIMIT 1",
-    )
+    // A stale or deleted rack code gets a clean 404, not a foreign key error (audit M1).
+    const rack = await c.var.DB.prepare("SELECT id, rack FROM rack_locations WHERE id = ? LIMIT 1")
       .bind(rackLocationId)
       .first<{ id: string; rack: string | null }>();
     if (!rack) {
       return c.json({ ok: false, code: "RACK_GONE", error: "This rack is not in the system." }, 404);
     }
-    // The movement keeps the rack as people know it, not its id.
-    const rackLabel = rack.rack || rackLocationId;
-
-    const today = todayYmdMY();
-    const now = new Date().toISOString();
-    // Atomic (audit H1): build EVERY write into one db.batch() so a mid-loop
-    // failure can't half-stock the rack, and a retry can't double-insert
-    // (inflating inventory). Mirrors the admin replaceRackItems pattern
-    // (routes/warehouse.ts), which uses the same transactional batch.
-    const statements: D1PreparedStatement[] = [];
-    for (const item of items) {
-      const qty = item.qty ?? 1;
-      // production_order_id stored NULL (not "") when absent, consistent with the
-      // movement row + so the movements-view PO JOIN reads "no document".
-      const poId = item.productionOrderId || null;
-      // rack_items.id is BIGSERIAL — not supplied here.
-      statements.push(
-        c.var.DB.prepare(
-          `INSERT INTO rack_items (rackLocationId, productionOrderId,
-             productCode, productName, sizeLabel, customerName, qty,
-             stockedInDate, notes)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).bind(
-          rackLocationId,
-          poId,
-          item.productCode ?? "",
-          item.productName ?? "",
-          item.sizeLabel ?? "",
-          item.customerName ?? "",
-          qty,
-          today,
-          "",
-        ),
-      );
-      statements.push(
-        c.var.DB.prepare(
-          `INSERT INTO stock_movements (id, type, rackLocationId, rackLabel,
-             productionOrderId, productCode, productName, quantity, reason,
-             performedBy, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).bind(
-          genId("sm"),
-          "STOCK_IN",
-          rackLocationId,
-          rackLabel,
-          poId,
-          item.productCode ?? "",
-          item.productName ?? "",
-          qty,
-          "Bulk stock-in (scan)",
-          worker.name,
-          now,
-        ),
-      );
-    }
-    statements.push(
-      c.var.DB
-        .prepare("UPDATE rack_locations SET status = 'OCCUPIED' WHERE id = ?")
-        .bind(rackLocationId),
-    );
-    await c.var.DB.batch(statements);
-
-    return c.json({ ok: true, count: items.length });
+    const res = await stockInToRack(c.var.DB, rack, items, auth.worker.name);
+    return res.ok ? c.json(res) : c.json(res, 400);
   } catch (error) {
     console.error("rack-bulk-stock-in failed", error);
     return c.json({ ok: false, error: operatorSafeError(error, "Stock-in failed, please retry") }, 500);
