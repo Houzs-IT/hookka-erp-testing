@@ -33,7 +33,8 @@ function completeSchema(raw) {
   for (const [table, live] of Object.entries(LIVE)) {
     const have = new Set(raw.prepare(`SELECT name FROM pragma_table_info('${table}')`).all().map((r) => r.name));
     // Added at run time, so the list of the live database may not have it yet.
-    const cols = live.includes("cache_key") ? [...new Set([...live, "source_rows", "pack_ver"])] : live;
+    const cols = live.includes("cache_key") ? [...new Set([...live, "source_rows", "pack_ver"])]
+      : table === "attendance_records" ? [...new Set([...live, "after_punch_open"])] : live;
     if (have.size > 0) {
       for (const c of cols) if (!have.has(c)) raw.exec(`ALTER TABLE "${table}" ADD COLUMN ${column(c)}`);
       continue;

@@ -29,6 +29,11 @@ export type Actor = { id: string | null; name: string | null; role: string | nul
 
 const get = (c: Context<Env>, k: string): unknown => (c as unknown as { get: (k: string) => unknown }).get(k);
 
+export const workerActor = (id: string, workerName: string | null | undefined, empNo: string | null | undefined): Actor => {
+  const name = [workerName, empNo ? `(${empNo})` : ""].filter(Boolean).join(" ") || id;
+  return { id: `worker:${id}`, name: `${name}, worker app`, role: "WORKER", fromUsers: false };
+};
+
 /** Who did it: the session user, else the worker behind X-Worker-Token, else the hook's public label. */
 export async function resolveActor(c: Context<Env>, publicActor?: string): Promise<Actor> {
   const userId = get(c, "userId");
@@ -44,8 +49,7 @@ export async function resolveActor(c: Context<Env>, publicActor?: string): Promi
         const w = await c.var.DB.prepare("SELECT name, empNo FROM workers WHERE id = ?")
           .bind(workerId)
           .first<{ name: string | null; empNo: string | null }>();
-        const name = [w?.name, w?.empNo ? `(${w.empNo})` : ""].filter(Boolean).join(" ") || workerId;
-        return { id: `worker:${workerId}`, name: `${name}, worker app`, role: "WORKER", fromUsers: false };
+        return workerActor(workerId, w?.name, w?.empNo);
       }
     } catch (e) {
       console.warn("[entity-audit] worker lookup failed:", e);
