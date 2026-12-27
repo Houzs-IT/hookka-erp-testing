@@ -111,8 +111,8 @@ test("the sheet: parents fold like sections (L3 folded, L4 open), Edit Layout fl
   assert.match(bs, /tips=\{\{ 1: "Totals only", 2: "Sections", 3: "Parent accounts", 4: "Every account", 5: "Every account with its ledger lines" \}\}/);
   assert.match(bs, /onChange=\{\(L\) => \{ setLevel\(L\); setOpenSec\(\{\}\); setOpenGrp\(\{\}\); setBsDrillOpen\(new Set\(\)\); \}\}/);
   // The download: the parent's row (bold in the PDF) with its subtotal, its accounts under it.
-  assert.match(bs, /push\(\[it\.code, `  \$\{it\.name\}`, it\.totalSen \/ 100\], "group"\);/);
-  assert.match(bs, /for \(const e of it\.members\) push\(\[e\.accountCode, `      \$\{e\.accountName\}`, e\.balance \/ 100\], undefined\);/);
+  assert.match(readFileSync("src/lib/finance-report-exports.ts", "utf8"), /push\(\[it\.code, `  \$\{it\.name\}`, it\.totalSen \/ 100\], "group"\);/);
+  assert.match(readFileSync("src/lib/finance-report-exports.ts", "utf8"), /for \(const e of it\.members\) push\(\[e\.accountCode, `      \$\{e\.accountName\}`, e\.balance \/ 100\], undefined\);/);
   const pdf = read("src/lib/export-report.ts");
   assert.match(pdf, /export type PdfRowKind = "section" \| "subtotal" \| "grand" \| "group" \| undefined;/);
   assert.match(pdf, /\} else if \(k === "group"\) \{\n\s*d\.cell\.styles\.fontStyle = "bold";/);

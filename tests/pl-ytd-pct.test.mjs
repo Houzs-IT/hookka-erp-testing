@@ -29,7 +29,7 @@ test("every YTD % on screen divides by the FY-to-date net sales; the period's by
 });
 
 test("the download's YTD % too", () => {
-  assert.match(st, /r\.ytdSen === undefined \|\| !\(ytdNet > 0\) \? "" : `\$\{\(\(r\.ytdSen \/ ytdNet\) \* 100\)\.toFixed\(1\)\}%`,/);
+  assert.match(readFileSync("src/lib/finance-report-exports.ts", "utf8"), /r\.ytdSen === undefined \|\| !\(ytdNet > 0\) \? "" : `\$\{\(\(r\.ytdSen \/ ytdNet\) \* 100\)\.toFixed\(1\)\}%`,/);
   assert.doesNotMatch(st, /r\.ytdSen \/ net\b/);
 });
 

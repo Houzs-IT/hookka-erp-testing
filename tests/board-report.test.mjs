@@ -315,7 +315,7 @@ test("the page prints as A4: one page per section, page breaks, Download PDF = w
   assert.match(css, /break-after: page/);
   assert.match(css, /\.brp-body \{[^}]*overflow: hidden/);
   const page = read("src/pages/board-report/index.tsx");
-  assert.match(page, /onClick=\{\(\) => window\.print\(\)\}/);
+  assert.match(page, /onClick=\{\(\) => \(phone \? setPrinting\(true\) : window\.print\(\)\)\}/);
   assert.match(page, /\/api\/reports\/board\?month=/);
   for (const p of ["CoverPage", "IncomePage", "LabourPage", "MaterialsPage", "TrendPage", "BalancePage", "CashFlowPage", "CashForecastPage", "CustomersPage", "NewModelsPage", "OperationsPage", "OutlookPage", "Appendices"]) {
     assert.ok(page.includes(`<${p} r={data} />`), p);
