@@ -1,0 +1,176 @@
+// Store-review copy: which requests leave for it, and what it lets through
+// (docs/STORE-REVIEW-COPY.md). The database half is tests/pg/store-review.test.mjs.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { register } from "node:module";
+import { pathToFileURL } from "node:url";
+import { readFileSync } from "node:fs";
+
+register("./tests/_alias-loader.mjs", pathToFileURL("./"));
+const { default: app } = await import("../src/api/worker.ts");
+const { onRequest } = await import("../functions/api/[[route]].ts");
+const route = await import("../src/api/lib/review-route.ts");
+const review = await import("../src/api/lib/review-app.ts");
+
+const ORIGIN = "https://erp.example.test";
+const req = (path, { method = "GET", headers = {}, body } = {}) =>
+  new Request(`${ORIGIN}${path}`, { method, headers: { ...(body && { "content-type": "application/json" }), ...headers }, body: body && JSON.stringify(body) });
+const post = (path, body, headers) => req(path, { method: "POST", body, headers });
+const cookie = (c) => ({ headers: { cookie: c } });
+
+const THEIRS = [
+  post("/api/auth/login", { email: " Reviewer@Store-Review.invalid " }),
+  post("/api/auth/forgot-password", { email: "reviewer@store-review.invalid" }),
+  post("/api/worker-auth/login", { empNo: "review01" }),
+  post("/api/worker-auth/reset-pin", { empNo: "REVIEW 1" }),
+  post("/api/auth/accept-invite", { token: "rv_abc" }),
+  post("/api/auth/totp/login-verify", { pendingToken: "rv_abc" }),
+  req("/api/auth/invite/rv_abc"),
+  req("/api/customers", cookie("hookka_session=rv_abc; hk_review=1")),
+  req("/api/customers", { headers: { authorization: "Bearer rv_abc" } }),
+  req("/api/worker/today", { headers: { "x-worker-token": "rv_abc" } }),
+  req("/api/public/do-qr/x", cookie("hk_review=1")),
+];
+const OURS = [
+  post("/api/auth/login", { email: "boss@company.example" }),
+  // The account typed decides a sign-in, not what the browser still holds.
+  post("/api/auth/login", { email: "boss@company.example" }, { cookie: "hookka_session=rv_abc; hk_review=1" }),
+  post("/api/worker-auth/login", { empNo: "EMP-001" }, { "x-worker-token": "rv_abc" }),
+  post("/api/worker-auth/login", { empNo: "OSC-001" }),
+  post("/api/auth/login", undefined),
+  post("/api/auth/accept-invite", { token: "0b4c-real" }),
+  req("/api/auth/invite/0b4c-real", cookie("hk_review=1")),
+  req("/api/customers", cookie("hookka_session=abc; hk_review=1")),
+  req("/api/customers", { headers: { authorization: "Bearer abc" } }),
+  req("/api/worker/today", { headers: { "x-worker-token": "abc", cookie: "hk_review=1" } }),
+  req("/api/health"),
+];
+
+test("what goes to the review copy and what stays", async () => {
+  for (const r of THEIRS) assert.equal(await route.isReviewRequest(r), true, `${r.method} ${r.url} ${[...r.headers]}`);
+  for (const r of OURS) assert.equal(await route.isReviewRequest(r), false, `${r.method} ${r.url} ${[...r.headers]}`);
+});
+
+test("the cookie name matches the app's", async () => {
+  const { SESSION_COOKIE } = await import("../src/api/lib/auth-middleware.ts");
+  assert.equal(route.SESSION_COOKIE_NAME, SESSION_COOKIE);
+});
+
+test("not switched on: the app gets the very same request, unread", async (t) => {
+  const seen = [];
+  t.mock.method(app, "fetch", async (request) => {
+    seen.push(request);
+    return new Response("app");
+  });
+  for (const request of [...THEIRS, ...OURS].map((r) => r.clone())) {
+    const res = await onRequest({ request, env: {}, waitUntil() {} });
+    assert.equal(await res.text(), "app");
+    assert.equal(seen.at(-1), request);
+    assert.equal(request.bodyUsed, false);
+  }
+});
+
+test("switched on: real staff still get the same request; the reviewer never reaches this app", async (t) => {
+  const here = [];
+  const there = [];
+  t.mock.method(app, "fetch", async (r) => (here.push(r), new Response("here")));
+  const REVIEW_APP = { fetch: async (r) => (there.push(r), new Response("there")) };
+  for (const r of OURS) {
+    const request = r.clone();
+    await onRequest({ request, env: { REVIEW_APP }, waitUntil() {} });
+    assert.equal(here.at(-1), request);
+    assert.equal(request.bodyUsed, false);
+  }
+  for (const r of THEIRS) await onRequest({ request: r.clone(), env: { REVIEW_APP }, waitUntil() {} });
+  assert.equal(here.length, OURS.length);
+  assert.equal(there.length, THEIRS.length);
+  const said = t.mock.method(console, "error", () => {});
+  const broken = await onRequest({ request: THEIRS[0].clone(), env: { REVIEW_APP: { fetch: async () => { throw new Error("gone"); } } }, waitUntil() {} });
+  assert.equal(broken.status, 503);
+  assert.equal(here.length, OURS.length);
+  assert.equal(said.mock.callCount(), 1);
+});
+
+test("the copy strips its mark and drops every unmarked credential", async () => {
+  const inner = await review.unmarked(req("/api/x", { headers: { cookie: "hookka_session=rv_abc; hk_review=1; hookka_csrf=c", authorization: "Bearer real", "x-worker-token": "real" } }));
+  assert.equal(inner.headers.get("cookie"), "hookka_session=abc; hookka_csrf=c");
+  assert.equal(inner.headers.get("authorization"), null);
+  assert.equal(inner.headers.get("x-worker-token"), null);
+  const bare = await review.unmarked(req("/api/x", { headers: { cookie: "hookka_session=real" } }));
+  assert.equal(bare.headers.get("cookie"), null);
+  const body = await review.unmarked(post("/api/auth/accept-invite", { token: "rv_t1", password: "p" }));
+  assert.deepEqual(await body.json(), { token: "t1", password: "p" });
+  const unmarkedBody = await review.unmarked(post("/api/auth/accept-invite", { token: "t1" }));
+  assert.deepEqual(await unmarkedBody.json(), { token: "" });
+  assert.equal(new URL((await review.unmarked(req("/api/auth/invite/rv_t1"))).url).pathname, "/api/auth/invite/t1");
+  assert.equal(new URL((await review.unmarked(req("/api/auth/invite/t1"))).url).pathname, "/api/auth/invite/");
+});
+
+test("the copy marks what it hands out", async () => {
+  const headers = new Headers();
+  headers.append("set-cookie", "hookka_session=abc; HttpOnly; Path=/");
+  headers.append("set-cookie", "hookka_csrf=c; Path=/");
+  const out = await review.marked("/api/auth/login", new Response("{}", { headers }));
+  assert.deepEqual(out.headers.getSetCookie().map((c) => c.split(";")[0]), ["hookka_session=rv_abc", "hookka_csrf=c", "hk_review=1"]);
+  const cleared = await review.marked("/api/auth/logout", new Response("{}", { headers: { "set-cookie": "hookka_session=; Max-Age=0; Path=/" } }));
+  assert.match(cleared.headers.getSetCookie().join("\n"), /hookka_session=;[\s\S]*hk_review=;.*Max-Age=0/);
+  const worker = await review.marked("/api/worker-auth/login", Response.json({ success: true, token: "abc" }));
+  assert.equal((await worker.json()).token, "rv_abc");
+});
+
+test("the copy gets no key to anything outside, whatever its settings hold", () => {
+  const given = { HYPERDRIVE: {}, SESSION_CACHE: {}, API_CORS_ORIGIN: "o", APP_URL: "u", RESEND_FROM_EMAIL: "f" };
+  const secrets = ["RESEND_API_KEY", "VAPID_PRIVATE_KEY", "CONNECT_LOGIN_KEY", "SUPABASE_SERVICE_KEY", "CRON_SECRET", "ANTHROPIC_API_KEY", "CLAUDE_FORWARDER", "HYPERDRIVE_STAGING", "IT_HUB_URL", "HRMS_API_KEY"];
+  for (const name of secrets) given[name] = "set";
+  assert.deepEqual(
+    Object.keys(review.reviewEnv(given)).sort(),
+    ["API_CORS_ORIGIN", "APP_URL", "ASSISTANT_ENABLED", "ENVIRONMENT", "HYPERDRIVE", "RESEND_FROM_EMAIL", "SESSION_CACHE"],
+  );
+});
+
+test("the copy refuses machine routes, and everything when its login cannot be proved", async (t) => {
+  t.mock.method(console, "error", () => {});
+  let served = 0;
+  const inner = { fetch: async () => (served++, new Response("{}")) };
+  const env = { HYPERDRIVE: { connectionString: "x" }, SESSION_CACHE: {} };
+  const ok = review.reviewHandler(inner, async () => []);
+  for (const path of review.CLOSED_IN_REVIEW) assert.equal((await ok(req(path), env, {})).status, 403, path);
+  assert.equal(served, 0);
+  assert.equal((await ok(req("/api/customers"), env, {})).status, 200);
+  for (const [handler, bindings] of [
+    [review.reviewHandler(inner, async () => ["it can read or write public.customers"]), env],
+    [review.reviewHandler(inner, async () => { throw new Error("no database"); }), env],
+    [ok, { SESSION_CACHE: {} }],
+    [ok, { HYPERDRIVE: env.HYPERDRIVE }],
+  ]) {
+    assert.equal((await handler(req("/api/customers"), bindings, {})).status, 503);
+  }
+  assert.equal(served, 1);
+});
+
+test("nothing is bound or deployed by merging this", () => {
+  const toml = readFileSync("wrangler.toml", "utf8").split("\n").filter((l) => !l.trim().startsWith("#")).join("\n");
+  assert.doesNotMatch(toml, /REVIEW_APP|hookka-erp-review/);
+  const own = readFileSync("review-worker/wrangler.toml", "utf8").split("\n").filter((l) => !l.trim().startsWith("#")).join("\n");
+  assert.doesNotMatch(own, /crons|\[triggers\]|\[\[services\]\]/);
+  const workflow = readFileSync(".github/workflows/deploy.yml", "utf8");
+  const at = workflow.indexOf("- name: Deploy the store-review Worker");
+  assert.match(workflow.slice(at, at + 300), /if: github\.event_name == 'push' && github\.ref == 'refs\/heads\/main' && vars\.REVIEW_WORKER_DEPLOY == 'true'/);
+});
+
+// The copy's login sees schema "review", so a catalog lookup that names public
+// finds nothing there, and one that names no schema answers for whichever it
+// meets first.
+test("catalog lookups ask about the schema the query will run in", async () => {
+  const { readdirSync } = await import("node:fs");
+  // These report on the whole database on purpose and are not reached by the copy.
+  const WHOLE_DATABASE = ["daily-backup", "assistant-tools"];
+  const bad = [];
+  for (const file of readdirSync("src/api", { recursive: true })) {
+    if (!file.endsWith(".ts") || WHOLE_DATABASE.some((n) => file.includes(n))) continue;
+    const text = readFileSync(`src/api/${file}`, "utf8");
+    if (/(table_schema|schemaname|nspname) = 'public'/.test(text)) bad.push(`${file}: names public`);
+    if (/FROM pg_constraint WHERE conname/.test(text) && !/conrelid = '/.test(text)) bad.push(`${file}: constraint of any schema`);
+  }
+  assert.deepEqual(bad, []);
+});

@@ -1,0 +1,172 @@
+// ---------------------------------------------------------------------------
+// review-app.ts: the app as the store-review copy serves it (review-worker/).
+//
+// The app itself is unchanged. Around it:
+//   * it starts only if its database login can touch nothing but the review
+//     schema (review-db.ts);
+//   * it is handed a short list of settings, so no key to mail, push, the HR
+//     system, the IT Hub, Sheets, AI, the chat or file storage can reach it,
+//     whatever the dashboard holds;
+//   * the routes that machines call (scheduled jobs, webhooks, connectors) are
+//     closed;
+//   * sessions and tokens carry the "rv_" mark outside and lose it inside, and
+//     an unmarked one is dropped before the app sees it.
+// ---------------------------------------------------------------------------
+import { getSql } from "./db-pg";
+import { reviewLoginProblems } from "./review-db";
+import {
+  INVITE_PATH,
+  REVIEW_MARKER,
+  REVIEW_PREFIX,
+  SESSION_COOKIE_NAME,
+  SIGN_IN_BY_TOKEN,
+  isMarked,
+} from "./review-route";
+import { scopedKv } from "./site-scope";
+
+/** Prefixes nobody may reach on the review copy. */
+export const CLOSED_IN_REVIEW = [
+  "/api/internal/", // scheduled jobs
+  "/api/mcp", // AI apps, connectors
+  "/api/mcp-proactive",
+  "/api/connect/", // the company chat
+  "/api/sheets-sync/", // Google Sheets
+  "/api/mail-center/inbound", // the mail worker
+  "/api/it-support/hub-events", // the IT Hub
+  "/api/public/meetings", // the IT Hub's rooms
+  "/api/auth/oauth/", // Google sign-in
+  "/api/admin/health", // reads the database's catalog, which names the real tables
+  "/api/qc-pending/trigger",
+  "/api/push/clock-reminder",
+] as const;
+
+/** Everything else in the Worker's settings is left out. */
+const KEPT = ["API_CORS_ORIGIN", "APP_URL", "RESEND_FROM_EMAIL"] as const;
+
+type Bindings = Record<string, unknown> & { HYPERDRIVE?: { connectionString?: string }; SESSION_CACHE?: KVNamespace };
+type App = { fetch(request: Request, env: never, ctx: never): Response | Promise<Response> };
+
+export function reviewEnv(env: Bindings): Record<string, unknown> {
+  const own: Record<string, unknown> = {
+    HYPERDRIVE: env.HYPERDRIVE,
+    SESSION_CACHE: scopedKv(env.SESSION_CACHE as KVNamespace, "review"),
+    ENVIRONMENT: "production",
+    ASSISTANT_ENABLED: "false",
+  };
+  for (const key of KEPT) own[key] = env[key] ?? "";
+  return own;
+}
+
+/** The login's problems, asked of the database itself. */
+export async function checkReviewLogin(connectionString: string): Promise<string[]> {
+  const sql = getSql(connectionString);
+  try {
+    return await reviewLoginProblems(async (text) => (await sql.unsafe(text)) as unknown as Record<string, unknown>[]);
+  } finally {
+    await sql.end({ timeout: 1 }).catch(() => {});
+  }
+}
+
+const RECHECK_MS = 5 * 60 * 1000;
+
+/** The request as the app may see it: review credentials only, their mark removed. */
+export async function unmarked(request: Request): Promise<Request> {
+  const url = new URL(request.url);
+  const headers = new Headers(request.headers);
+  const workerToken = headers.get("x-worker-token");
+  if (isMarked(workerToken)) headers.set("x-worker-token", workerToken.slice(REVIEW_PREFIX.length));
+  else headers.delete("x-worker-token");
+  const bearer = /^Bearer\s+(.+)$/i.exec(headers.get("authorization") ?? "")?.[1]?.trim();
+  if (isMarked(bearer)) headers.set("authorization", `Bearer ${bearer.slice(REVIEW_PREFIX.length)}`);
+  else headers.delete("authorization");
+  const cookies = (headers.get("cookie") ?? "").split(";").flatMap((part) => {
+    const eq = part.indexOf("=");
+    const name = part.slice(0, eq).trim();
+    if (eq < 0 || name === REVIEW_MARKER) return [];
+    if (name !== SESSION_COOKIE_NAME) return [part.trim()];
+    const value = part.slice(eq + 1).trim();
+    return isMarked(value) ? [`${name}=${value.slice(REVIEW_PREFIX.length)}`] : [];
+  });
+  if (cookies.length) headers.set("cookie", cookies.join("; "));
+  else headers.delete("cookie");
+
+  if (url.pathname.startsWith(INVITE_PATH)) {
+    const token = url.pathname.slice(INVITE_PATH.length);
+    url.pathname = INVITE_PATH + (isMarked(token) ? token.slice(REVIEW_PREFIX.length) : "");
+  }
+  const field = request.method === "POST" ? SIGN_IN_BY_TOKEN[url.pathname] : undefined;
+  if (field) {
+    const body = ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+    const token = body[field];
+    body[field] = isMarked(token) ? token.slice(REVIEW_PREFIX.length) : "";
+    headers.delete("content-length");
+    return new Request(url.toString(), { method: request.method, headers, body: JSON.stringify(body) });
+  }
+  return new Request(new Request(url.toString(), request), { headers });
+}
+
+const marker = (on: boolean) =>
+  `${REVIEW_MARKER}=${on ? "1" : ""}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${on ? 43200 : 0}`;
+
+/** The app's answer with what it handed out marked as the review copy's. */
+export async function marked(path: string, response: Response): Promise<Response> {
+  const headers = new Headers(response.headers);
+  const set = response.headers.getSetCookie();
+  const sessionStart = `${SESSION_COOKIE_NAME}=`;
+  if (set.some((c) => c.startsWith(sessionStart))) {
+    headers.delete("set-cookie");
+    let signedIn = false;
+    for (const c of set) {
+      if (!c.startsWith(sessionStart)) headers.append("set-cookie", c);
+      else if (c.slice(sessionStart.length).startsWith(";")) headers.append("set-cookie", c);
+      else {
+        signedIn = true;
+        headers.append("set-cookie", sessionStart + REVIEW_PREFIX + c.slice(sessionStart.length));
+      }
+    }
+    headers.append("set-cookie", marker(signedIn));
+  }
+  const tokenField = path === "/api/worker-auth/login" ? "token" : path === "/api/auth/login" ? "pendingToken" : null;
+  if (tokenField) {
+    const body = (await response.clone().json().catch(() => null)) as Record<string, unknown> | null;
+    const token = body?.[tokenField];
+    if (body && typeof token === "string" && token) {
+      body[tokenField] = REVIEW_PREFIX + token;
+      headers.delete("content-length");
+      if (tokenField === "token") headers.append("set-cookie", marker(true));
+      return new Response(JSON.stringify(body), { status: response.status, headers });
+    }
+  }
+  if (path === "/api/worker-auth/logout") headers.append("set-cookie", marker(false));
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+const refuse = (status: number, error: string) => Response.json({ success: false, error }, { status });
+
+export function reviewHandler(app: App, check: (connectionString: string) => Promise<string[]> = checkReviewLogin) {
+  let checkedAt = 0;
+  return async (request: Request, env: Bindings, ctx: unknown): Promise<Response> => {
+    try {
+      const path = new URL(request.url).pathname;
+      if (CLOSED_IN_REVIEW.some((p) => path === p || path.startsWith(p.endsWith("/") ? p : `${p}/`))) {
+        return refuse(403, "This is not available in the review copy.");
+      }
+      const url = env.HYPERDRIVE?.connectionString;
+      if (!url || !env.SESSION_CACHE) return refuse(503, "The review copy is not set up.");
+      if (Date.now() - checkedAt > RECHECK_MS) {
+        const problems = await check(url);
+        if (problems.length) {
+          console.error("[review] refusing to serve, the database login is not restricted:", problems.join("; "));
+          return refuse(503, "The review copy is not set up.");
+        }
+        checkedAt = Date.now();
+      }
+      const inner = await unmarked(request);
+      const response = await app.fetch(inner, reviewEnv(env) as never, ctx as never);
+      return await marked(path, response);
+    } catch (err) {
+      console.error("[review] request failed:", err instanceof Error ? err.message : String(err));
+      return refuse(503, "The review copy is not available right now.");
+    }
+  };
+}

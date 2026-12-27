@@ -51,7 +51,7 @@ async function introspect(db: D1Database, table: string): Promise<ColInfo[]> {
     .prepare(
       `SELECT column_name, ordinal_position, data_type
          FROM information_schema.columns
-        WHERE table_schema = 'public' AND table_name = ?
+        WHERE table_schema = current_schema() AND table_name = ?
         ORDER BY ordinal_position`,
     )
     .bind(table)

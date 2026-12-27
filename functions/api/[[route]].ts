@@ -6,6 +6,7 @@
 // ---------------------------------------------------------------------------
 import app from "../../src/api/worker";
 import { setClaudeForwarder } from "../../src/api/lib/claude-fetch";
+import { answerFromReview, type ReviewBinding } from "../../src/api/lib/review-route";
 
 // Bindings type — D1 + env vars exposed to the Worker at runtime.
 // Extend this as we add KV, R2, secrets, etc.
@@ -19,9 +20,14 @@ export interface Env {
   SENTRY_DSN?: string;
   // Service binding to claude-forwarder-worker (wrangler.toml [[services]]).
   CLAUDE_FORWARDER?: Fetcher;
+  // The store-review copy (review-worker/, docs/STORE-REVIEW-COPY.md). Not bound:
+  // every request is served here.
+  REVIEW_APP?: ReviewBinding;
 }
 
 export const onRequest: PagesFunction<Env> = async (ctx) => {
+  const review = ctx.env.REVIEW_APP && (await answerFromReview(ctx.env.REVIEW_APP, ctx.request as unknown as Request));
+  if (review) return review as unknown as Awaited<ReturnType<PagesFunction>>;
   setClaudeForwarder(ctx.env.CLAUDE_FORWARDER);
   return app.fetch(ctx.request, ctx.env, ctx);
 };

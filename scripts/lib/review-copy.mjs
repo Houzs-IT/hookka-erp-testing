@@ -1,0 +1,148 @@
+// Builds (or rebuilds) the store-review copy: the hookka_review login, the
+// `review` schema as a structural copy of public, and invented demo data. All in
+// one transaction: it lands whole or not at all. Driven by
+// scripts/setup-review-copy.mjs; docs/STORE-REVIEW-COPY.md.
+//
+// A rebuild throws the copy away and makes it again, so it follows whatever the
+// live tables have become. The reviewer's password and PIN are carried over.
+import { createHash, createHmac, pbkdf2Sync, randomBytes, randomInt, randomUUID } from "node:crypto";
+import { REVIEW_ROLE, REVIEW_SCHEMA, reviewLoginProblems } from "../../src/api/lib/review-db.ts";
+import { REVIEW_EMAIL_DOMAIN, REVIEW_PREFIX } from "../../src/api/lib/review-route.ts";
+import { assertNoPublicReference, readStructure, structureDifferences, writeStructure } from "./review-copy-schema.mjs";
+import { seedReviewData } from "./review-copy-seed.mjs";
+
+export const MARK = "hookka store-review copy";
+export const REVIEWER_EMAIL = `reviewer${REVIEW_EMAIL_DOMAIN}`;
+export const REVIEWER_EMP_NO = "REVIEW01";
+const INVITE_DAYS = 3;
+
+/** The verifier Postgres stores, so the password itself is never sent or logged. */
+export function scramVerifier(password, salt = randomBytes(16), rounds = 4096) {
+  const salted = pbkdf2Sync(password, salt, rounds, 32, "sha256");
+  const hmac = (key, text) => createHmac("sha256", key).update(text).digest();
+  const stored = createHash("sha256").update(hmac(salted, "Client Key")).digest("base64");
+  return `SCRAM-SHA-256$${rounds}:${salt.toString("base64")}$${stored}:${hmac(salted, "Server Key").toString("base64")}`;
+}
+
+async function inspect(sql) {
+  const [role] = await sql`SELECT 1 AS x FROM pg_roles WHERE rolname = ${REVIEW_ROLE}`;
+  const [schema] = await sql`
+    SELECT obj_description(oid, 'pg_namespace') AS mark FROM pg_namespace WHERE nspname = ${REVIEW_SCHEMA}`;
+  return { roleExists: Boolean(role), schemaExists: Boolean(schema), schemaMark: schema?.mark ?? null };
+}
+
+/** What a run would do. Reads the catalog only, in a read-only transaction. */
+export async function planReviewCopy(sql) {
+  return sql.begin("READ ONLY", async (tx) => {
+    const found = await inspect(tx);
+    const s = await readStructure(tx);
+    return {
+      ...found,
+      tables: s.tables.length,
+      columns: s.columns.length,
+      constraints: s.constraints.length,
+      indexes: s.indexes.length,
+      sequences: s.sequences.length,
+      views: s.views.length,
+      functions: s.functions.length,
+      triggers: s.triggers.length,
+    };
+  });
+}
+
+async function ensureRole(tx, password) {
+  const { roleExists } = await inspect(tx);
+  if (!roleExists) {
+    await tx.unsafe(`CREATE ROLE ${REVIEW_ROLE} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT CONNECTION LIMIT 30`);
+  }
+  if (password) {
+    if (password.length < 24) throw new Error("the review database password must be at least 24 characters");
+    await tx.unsafe(`ALTER ROLE ${REVIEW_ROLE} PASSWORD '${scramVerifier(password)}'`);
+  }
+  // The admin login makes objects as this role, and keeps reading them: the
+  // nightly pg_dump of the whole database runs as that login.
+  const [{ member }] = await tx`SELECT pg_has_role(current_user, ${REVIEW_ROLE}, 'USAGE') AS member`;
+  if (!member) await tx.unsafe(`GRANT ${REVIEW_ROLE} TO CURRENT_USER`);
+  await tx.unsafe(`ALTER ROLE ${REVIEW_ROLE} SET search_path = ${REVIEW_SCHEMA}`);
+  await tx.unsafe(`ALTER ROLE ${REVIEW_ROLE} SET statement_timeout = '30s'`);
+  await tx.unsafe(`ALTER ROLE ${REVIEW_ROLE} SET idle_in_transaction_session_timeout = '30s'`);
+  return !roleExists;
+}
+
+/** The reviewer's sign-in from the copy about to be replaced. */
+async function keepSignIn(tx) {
+  const read = async (table, where) => {
+    const [there] = await tx`SELECT to_regclass(${`${REVIEW_SCHEMA}.${table}`}) AS t`;
+    return there.t ? tx.unsafe(`SELECT to_jsonb(x) AS row FROM ${REVIEW_SCHEMA}.${table} x WHERE ${where}`) : [];
+  };
+  return {
+    users: (await read("users", `lower(x.email) = '${REVIEWER_EMAIL}'`)).map((r) => r.row),
+    workers: (await read("workers", `x.emp_no = '${REVIEWER_EMP_NO}'`)).map((r) => r.row),
+    pins: (await read("worker_pins", `x.worker_id IN (SELECT id FROM ${REVIEW_SCHEMA}.workers WHERE emp_no = '${REVIEWER_EMP_NO}')`)).map((r) => r.row),
+  };
+}
+
+export async function buildReviewCopy(sql, { password = null, resetReviewer = false, appUrl = "https://erp.hookka.com" } = {}) {
+  return sql.begin(async (tx) => {
+    const before = await inspect(tx);
+    if (before.schemaExists && before.schemaMark !== MARK) {
+      throw new Error(`a schema called "${REVIEW_SCHEMA}" exists and this script did not make it; nothing was changed`);
+    }
+    const createdRole = await ensureRole(tx, password);
+    const structure = await readStructure(tx);
+    const kept = before.schemaExists && !resetReviewer ? await keepSignIn(tx) : { users: [], workers: [], pins: [] };
+
+    if (before.schemaExists) await tx.unsafe(`DROP SCHEMA ${REVIEW_SCHEMA} CASCADE`);
+    await tx.unsafe(`CREATE SCHEMA ${REVIEW_SCHEMA} AUTHORIZATION ${REVIEW_ROLE}`);
+    await tx.unsafe(`COMMENT ON SCHEMA ${REVIEW_SCHEMA} IS '${MARK}'`);
+
+    await tx.unsafe(`SET LOCAL ROLE ${REVIEW_ROLE}`);
+    await tx.unsafe(`SET LOCAL search_path = ${REVIEW_SCHEMA}, public`);
+    const { skippedIndexes } = await writeStructure(tx, structure);
+    await tx.unsafe(`SET LOCAL search_path = ${REVIEW_SCHEMA}`);
+    await assertNoPublicReference(tx);
+    const differences = await structureDifferences(tx);
+    if (differences.length) {
+      throw new Error(`the copy differs from public: ${differences.slice(0, 10).map((d) => `${d.t}.${d.c}`).join(", ")}`);
+    }
+    const problems = await reviewLoginProblems((text) => tx.unsafe(text));
+    if (problems.length) throw new Error(`the ${REVIEW_ROLE} login is not restricted: ${problems.join("; ")}`);
+
+    const phoneLast4 = kept.workers[0]?.phone?.slice(-4) ?? String(randomInt(1000, 10000));
+    const seeded = await seedReviewData(tx, {
+      reviewerEmpNo: REVIEWER_EMP_NO,
+      reviewerPhone: `+60 00-000 ${phoneLast4}`,
+      keptWorker: kept.workers[0] ?? null,
+    });
+    const restore = async (table, row) => {
+      // jsonb_populate_record drops keys the table no longer has.
+      await tx.unsafe(`INSERT INTO ${table} SELECT * FROM jsonb_populate_record(NULL::${table}, $1::text::jsonb) ON CONFLICT DO NOTHING`, [JSON.stringify(row)]);
+    };
+    for (const row of kept.users) await restore("users", row);
+    for (const row of kept.pins) await restore("worker_pins", row);
+
+    let inviteUrl = null;
+    if (!kept.users.length) {
+      const token = randomUUID();
+      const now = new Date();
+      await tx.unsafe(
+        `INSERT INTO user_invites (token, email, role, display_name, invited_by, created_at, expires_at)
+         VALUES ($1, $2, 'SUPER_ADMIN', 'Store Reviewer', $3, $4, $5)`,
+        [token, REVIEWER_EMAIL, seeded.ownerId, now.toISOString(), new Date(now.getTime() + INVITE_DAYS * 86400_000).toISOString()],
+      );
+      inviteUrl = `${appUrl.replace(/\/$/, "")}/invite/${REVIEW_PREFIX}${token}`;
+    }
+    await tx.unsafe("RESET ROLE");
+    return {
+      createdRole,
+      rebuilt: before.schemaExists,
+      tables: structure.tables.length,
+      skippedIndexes,
+      seeded: seeded.counts,
+      seedProblems: seeded.problems,
+      inviteUrl,
+      pinToSet: !kept.pins.length,
+      phoneLast4,
+    };
+  });
+}

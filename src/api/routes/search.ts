@@ -75,7 +75,7 @@ async function loadColumns(
       .prepare(
         `SELECT table_name, column_name
            FROM information_schema.columns
-          WHERE table_schema = 'public' AND table_name IN (${placeholders})`,
+          WHERE table_schema = current_schema() AND table_name IN (${placeholders})`,
       )
       .bind(...tables)
       .all<{ table_name?: string; tableName?: string; column_name?: string; columnName?: string }>();
