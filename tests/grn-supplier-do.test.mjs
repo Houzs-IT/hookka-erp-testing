@@ -53,8 +53,15 @@ function world(receipts = [receipt("g1", "GRN-TEST-001", "sup-1", "DO 77a")]) {
     await next();
   });
   app.route("/", grnApp);
-  const send = async (path, method, body) => {
-    const res = await app.request(path, method === "GET" ? {} : { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) }, {});
+  const kept = new Map();
+  const SESSION_CACHE = {
+    get: async (k) => (kept.has(k) ? JSON.parse(kept.get(k)) : null),
+    put: async (k, v) => void kept.set(k, v),
+    delete: async (k) => void kept.delete(k),
+  };
+  const send = async (path, method, body, key) => {
+    const headers = { "content-type": "application/json", ...(key ? { "Idempotency-Key": key } : {}) };
+    const res = await app.request(path, method === "GET" ? {} : { method, headers, body: JSON.stringify(body) }, key ? { SESSION_CACHE } : {});
     return { status: res.status, body: await res.json() };
   };
   const rows = async () =>
@@ -95,6 +102,20 @@ for (const spelling of ["supplier_do_no", "supplierDoNo"]) {
     assert.equal((await w.rows()).length, 2);
   });
 }
+
+test("Receive anyway whose answer was lost: the next try is asked again, then repeats that save", needsSqlite, async () => {
+  const w = world();
+  const body = manual({ supplier_do_no: "DO 77a" });
+  assert.equal((await w.send("/", "POST", body, "first-1")).status, 409);
+  const lost = await w.send("/", "POST", { ...body, receiveAnyway: true }, "anyway-1");
+  assert.equal(lost.status, 201, JSON.stringify(lost.body));
+  const again = await w.send("/", "POST", body, "first-2");
+  assert.equal(again.status, 409);
+  assert.equal(again.body.duplicates.length, 2, "the receipt just made is named");
+  const repeat = await w.send("/", "POST", { ...body, receiveAnyway: true }, "anyway-1");
+  assert.equal(repeat.body.data.id, lost.body.data.id);
+  assert.equal((await w.rows()).length, 2, "no third receipt");
+});
 
 test("a receipt against a purchase order is judged on the order's supplier", needsSqlite, async () => {
   const w = world();
@@ -140,6 +161,7 @@ test("the AI connector's draft says so in its summary and the yes receives it an
   const built = await intake.buildFromDocument({ read }, args);
   assert.equal(built.ok, true, built.error);
   assert.match(built.payload.title, /WARNING: Supplier DO "do77A" is already on GRN-TEST-001/);
+  assert.deepEqual(built.warnings, [], "said once: the summary already carries the title");
   const body = built.payload.requests[0].body;
   assert.equal(body.receiveAnyway, true);
   assert.equal((await w.send("/", "POST", body)).status, 201);

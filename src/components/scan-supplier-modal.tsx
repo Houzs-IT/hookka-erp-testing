@@ -4892,7 +4892,7 @@ function CreateGRNWizard({
           if (twice) {
             const go = await confirm({ title: SUPPLIER_DO_DIALOG_TITLE, message: `${twice}\n\nFile: ${card.fileName}`, confirmLabel: "Receive anyway", cancelLabel: "Cancel" });
             if (!go) {
-              patchCard(card.id, { creating: false, createError: twice });
+              patchCard(card.id, { creating: false, createError: j?.error ?? twice });
               return;
             }
             ({ res, j } = await send({ ...payload, receiveAnyway: true }));

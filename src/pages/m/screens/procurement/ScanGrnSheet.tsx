@@ -15,6 +15,7 @@ import { Camera, ChevronDown, ChevronRight, CircleCheck, FileImage, FileText, Fi
 import { usePermissions } from "@/lib/use-permission";
 import { teachPartyAlias } from "@/lib/party-alias-client";
 import { postScanQueueConsume } from "@/lib/scan-queue-client";
+import { resultAnswered } from "@/lib/idempotency-key";
 import { SUPPLIER_DO_DIALOG_TITLE, supplierDoWarningOf } from "@/lib/supplier-doc-no";
 import { M, M_ACCENT } from "../../theme";
 import { mutateJson, refreshList } from "../../config/mutate";
@@ -63,6 +64,7 @@ export function ScanGrnSheet({ open, onClose }: { open: boolean; onClose: () => 
   const [rec, setRec] = useState<DocRecord | null>(null);
   const [following, setFollowing] = useState(false);
   const idemRef = useRef<IdemStore>({ body: null, key: null });
+  const anywayRef = useRef<IdemStore>({ body: null, key: null });
   const confirmSheet = useConfirmSheet();
   const camRef = useRef<HTMLInputElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -180,7 +182,9 @@ export function ScanGrnSheet({ open, onClose }: { open: boolean; onClose: () => 
     setCreateError("");
     const body = grnDraftBody(c, ctxRef.current, q.row.fileName || q.file?.name || "scan");
     const send = (payload: Record<string, unknown>) => {
-      const key = idempotencyKeyFor(idemRef.current, payload, () => crypto.randomUUID());
+      // "Receive anyway" keeps its own key: when its answer is lost, the next try asks again and then repeats that
+      // save instead of making another receipt.
+      const key = idempotencyKeyFor(payload.receiveAnyway ? anywayRef.current : idemRef.current, payload, () => crypto.randomUUID());
       return mutateJson<{ data?: { id?: string; grnNumber?: string } }>("/api/grn", "POST", payload, { "Idempotency-Key": key });
     };
     let res = await send(body);
@@ -195,6 +199,7 @@ export function ScanGrnSheet({ open, onClose }: { open: boolean; onClose: () => 
         return;
       }
       res = await send({ ...body, receiveAnyway: true });
+      if (resultAnswered(res)) anywayRef.current = { body: null, key: null };
     }
     if (!res.ok) {
       setBusy(false);

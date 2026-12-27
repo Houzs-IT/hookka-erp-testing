@@ -226,7 +226,7 @@ export async function buildFromDocument(deps: ChangeDeps, args: Obj): Promise<Bu
       title: `Create a DRAFT goods receipt from supplier DO ${dr.documentNo || "(no number read)"} of ${s(party.name)}: ${items.length} line(s)${po.poNo ? `, against ${s(po.poNo)}` : ""}. Stock moves only when someone receives it in the ERP.${twice}`,
       notes: lines.map((l) => `${l.line}. ${s(obj(l.matched).materialCode)} ${s(obj(l.matched).materialName)} × ${l.read.qty}`),
     },
-    warnings: twice ? [...warnings, twice.trim()] : warnings,
+    warnings,
   };
 }
 

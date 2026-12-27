@@ -49,7 +49,7 @@ import { MoneyInput } from "@/components/ui/money-input";
 import { roundUnitPriceSen } from "@/lib/unit-price";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
-import { useIdempotencyKey } from "@/lib/idempotency-key";
+import { useIdempotencyKeys } from "@/lib/idempotency-key";
 import type { PurchaseOrder, Supplier, RawMaterial, SupplierMaterialBinding } from "@/types";
 import { ArrowLeft, Save, ScanLine, Plus, Trash2, ChevronDown, ChevronUp, Ship, FolderInput } from "lucide-react";
 import {
@@ -137,7 +137,7 @@ function GRNCreatePage() {
   const { toast } = useToast();
   // The server already honours the key (grn.ts POST); without it a retry after
   // a lost response could post the same goods twice.
-  const grnIdem = useIdempotencyKey();
+  const grnIdem = useIdempotencyKeys();
   const [searchParams] = useSearchParams();
   const { confirm } = useConfirm();
   // Review C2-6: a GRN raised from a PO offers "Back to PO" after save.
@@ -662,7 +662,9 @@ function GRNCreatePage() {
       }
 
       const send = async (payload: Record<string, unknown>) => {
-        const res = await grnIdem.withKey((key) =>
+        // "Receive anyway" keeps its own key: when its answer is lost, the next try
+        // asks again and then repeats that save instead of making another receipt.
+        const res = await grnIdem.withKey(payload.receiveAnyway ? "anyway" : "first", (key) =>
           fetch("/api/grn", {
             method: "POST",
             headers: { "Content-Type": "application/json", "Idempotency-Key": key },
