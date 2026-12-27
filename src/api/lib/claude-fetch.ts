@@ -8,6 +8,7 @@
 // how the IT Hub splits Hookka's AI cost by module. Keep the names stable.
 
 import { recordAiCall } from "./ai-usage";
+import { currentTrial } from "./mcp-trial";
 
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 
@@ -27,6 +28,9 @@ export function setClaudeForwarder(f: Fetcher | undefined): void {
 }
 
 export async function claudeFetch(init: RequestInit, feature: string): Promise<Response> {
+  // The forwarder is no plain fetch: a change that is only tried stops here (mcp-trial.ts).
+  const trial = currentTrial();
+  if (trial) return trial.outside("claude");
   const res = await (forwarder ? forwarder.fetch(ANTHROPIC_URL, init) : fetch(ANTHROPIC_URL, init));
   recordAiCall(feature, init, res);
   return res;

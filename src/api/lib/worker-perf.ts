@@ -22,6 +22,7 @@
 // ---------------------------------------------------------------------------
 
 import { freshReads } from "./db-reads";
+import { currentTrial } from "./mcp-trial";
 import { memoizeSelfApply, runSelfApply, selfApplyForRead } from "./self-apply";
 import { getSourceSignature } from "./snapshot-freshness";
 import { pickSourceRows } from "./snapshot";
@@ -130,6 +131,8 @@ let bomMemo: { at: number; p: Promise<BomRow[]> } | null = null;
 export function loadActiveBomRowsMemoized(db: DbLike): Promise<BomRow[]> {
   const now = Date.now();
   if (bomMemo && now - bomMemo.at < BOM_MEMO_TTL_MS) return bomMemo.p;
+  // A trial can stop in the middle of a read (mcp-trial.ts): nobody else may wait for it.
+  if (currentTrial()) return loadActiveBomRows(db, null, null);
   const p = loadActiveBomRows(db, null, null);
   bomMemo = { at: now, p };
   void p.catch(() => {
