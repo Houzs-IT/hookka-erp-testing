@@ -77,7 +77,7 @@ export default function ItSupportScreen() {
   const list = <TicketList rows={rows} error={listError} onRetry={loadList} selected={ticket} onOpen={openTicket} onNew={openNew} />;
   if (ticket) {
     const detail = <ItTicket key={ticket} code={ticket} onChanged={loadList} onBack={() => go({})} onNew={openNew} />;
-    return layout.canSplitDetail ? <CommsSplit left={list} right={detail} /> : detail;
+    return <CommsSplit split={layout.canSplitDetail} left={list} right={detail} />;
   }
   return list;
 }

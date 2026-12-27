@@ -169,13 +169,14 @@ test("PageContainer centres and caps; it adds no padding of its own", () => {
 // ---- wiring and guard rails ------------------------------------------------
 
 test("TwoPane measures each pane and provides its width", () => {
+  const split = src("lib/split-pane.tsx");
+  assert.match(split, /<PaneProvider value=\{pane\}>/);
+  assert.match(split, /<PaneProvider value=\{split \? pane : null\}>/);
+  assert.match(split, /resolveContainerLayout\(width, "list"\)/);
+  assert.match(split, /resolveContainerLayout\(width, "detail"\)/);
   const layout = src("MobileLayout.tsx");
-  assert.match(layout, /<PaneProvider value=\{leftPane\}>/);
-  assert.match(layout, /<PaneProvider value=\{rightPane\}>/);
-  assert.match(layout, /resolveContainerLayout\(leftWidth, "list"\)/);
-  assert.match(layout, /resolveContainerLayout\(rightWidth, "detail"\)/);
-  // TwoPane is still only mounted when the split view is allowed, so a phone never reaches it.
-  assert.match(layout, /layout\.canSplitDetail \? \(\s*<TwoPane/);
+  // A phone still never mounts the list: splitFrame only adds it once split (tests/mobile-fold-keeps-work.test.mjs).
+  assert.match(layout, /<TwoPane key=\{cfg\.slug\} split=\{layout\.canSplitDetail\}/);
   // The shell chrome keeps deciding from the SHELL layout.
   assert.match(layout, /layout\.hasBottomNavigation/);
 });

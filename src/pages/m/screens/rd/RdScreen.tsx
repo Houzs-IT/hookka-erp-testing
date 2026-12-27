@@ -19,6 +19,7 @@ import { useCachedJson } from "@/lib/cached-fetch";
 import { todayYmdMY } from "@/lib/utils";
 import { MobileHeader, ResponsiveGrid } from "../../components";
 import { useResponsiveLayout } from "../../lib/responsive-layout";
+import { useAutoOpenFirst } from "../../lib/touch";
 import { StateCard, TplSheet, TplStyles } from "../threepl/tpl-kit";
 import { CHIP_BTN, PLUS_BTN } from "../threepl/tpl-style";
 import { useRdLifecycle } from "./rd-actions";
@@ -100,9 +101,10 @@ export function RdScreen() {
       ? sortProjects(tabPool(all, t), "target")
       : sortProjects(baseFilter(tabPool(all, t), q, type).filter((p) => cat === "all" || p.productCategory === cat), sort);
   const first = listFor(tab)[0]?.id;
+  const autoOpen = useAutoOpenFirst(wide);
   useEffect(() => {
-    if (wide && !openId && first) navigate(`/m/rd/${encodeURIComponent(first)}${qs}`, { replace: true });
-  }, [wide, openId, first, qs, navigate]);
+    if (autoOpen && !openId && first) navigate(`/m/rd/${encodeURIComponent(first)}${qs}`, { replace: true });
+  }, [autoOpen, openId, first, qs, navigate]);
   const setTab = (k: Tab) => {
     const f = wide ? listFor(k)[0]?.id : undefined;
     navigate(f ? `/m/rd/${encodeURIComponent(f)}?tab=${k}` : `/m/rd?tab=${k}`, { replace: true });

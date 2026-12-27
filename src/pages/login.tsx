@@ -235,6 +235,7 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [codeStep, setCodeStep] = useState<CodeStep | null>(null);
+  const [code, setCode] = useState("");
   // Default ON: an unticked "Remember me" issues a SESSION cookie (no Max-Age)
   // + sessionStorage blob, both of which the browser drops on tab/window close
   // (brutal in incognito) → "mysteriously logged out" (owner 2026-06-27, staging).
@@ -437,6 +438,7 @@ export default function LoginPage() {
 
   function leaveCodeStep() {
     setCodeStep(null);
+    setCode("");
     setPassword("");
   }
 
@@ -658,6 +660,8 @@ export default function LoginPage() {
             >
               <LoginCodeStep
                 step={codeStep}
+                code={code}
+                setCode={setCode}
                 rememberMe={rememberMe}
                 onDone={finishCodeStep}
                 onBack={leaveCodeStep}
@@ -1027,6 +1031,8 @@ export default function LoginPage() {
             {codeStep ? (
               <LoginCodeStep
                 step={codeStep}
+                code={code}
+                setCode={setCode}
                 rememberMe={rememberMe}
                 onDone={finishCodeStep}
                 onBack={leaveCodeStep}
