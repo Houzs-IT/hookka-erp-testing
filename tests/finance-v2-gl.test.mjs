@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 
 const read = (p) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
 const ui = read("src/pages/accounting/index.tsx");
-const gl = ui.slice(ui.indexOf("function GeneralLedgerTab("), ui.indexOf("// =============== TAB: PAYMENT / EXPENSE (Phase 3.2)"));
+const gl = ui.slice(ui.indexOf("function LedgerLines("), ui.indexOf("// =============== TAB: PAYMENT / EXPENSE (Phase 3.2)"));
 const shell = read("src/components/finance/report-shell.tsx");
 const picker = shell.slice(shell.indexOf("export function AccountMultiPicker("));
 const css = read("src/styles/finance-v2.css");

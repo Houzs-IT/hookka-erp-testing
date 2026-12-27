@@ -25,6 +25,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { fetchJson, passthrough } from "@/lib/fetch-json";
 import { useToast } from "@/components/ui/toast";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useIncrementalList } from "@/components/ui/incremental-list";
 import { buildListingAoa, exportFilename, type ExportColumn } from "@/lib/grid-export";
 import { exportReportCsv, exportReportPdf, exportReportXlsx, type Aoa } from "@/lib/export-report";
 import { bindContextMenuRow } from "@/lib/context-menu-bind";
@@ -2007,6 +2008,8 @@ const EMPTY_SEARCH_KEYS: string[] = [];
 const EMPTY_FORCE_SHOW: ReadonlySet<string> = new Set();
 
 const PHONE_ROWS = 50;
+// Longer lists that are not windowed are drawn as the reader scrolls.
+const DRAW_ALL_UP_TO = 80;
 
 // A message row spans the whole table, which can be several screens wide: keep its words in the part on screen.
 function OnScreen({ children }: { children: React.ReactNode }) {
@@ -3202,6 +3205,16 @@ export function DataGrid<T extends Record<string, any>>({
     overscan: 8,
   });
 
+  // A long list that is not windowed (rows of different heights, short lists that
+  // grew) draws its first rows and goes on as the reader scrolls. Everything else
+  // (search, totals, select all, export) reads the whole list. Drawing 419 payment
+  // rows at once froze the page for 0.9 s.
+  const { count: drawn, hasMore: moreToDraw, sentinelRef: drawMoreRef, showAtLeast } = useIncrementalList<HTMLTableRowElement>({
+    total: displayedData.length,
+    enabled: !virtualize && !phone && !groupOn && displayedData.length > DRAW_ALL_UP_TO,
+    rootRef: scrollRef,
+  });
+
   // ── Back returns to the row you opened (review pass 2 C1-8) ──
   // The last row clicked / double-clicked is remembered per page + grid; on a
   // Back / Forward the grid scrolls it into view once the data has it and
@@ -3226,6 +3239,7 @@ export function DataGrid<T extends Record<string, any>>({
     if (virtualizationActive && displayedData.length >= 30) {
       rowVirtualizer.scrollToIndex(idx, { align: "center" });
     }
+    showAtLeast(idx + 30);
     // The windowed row is drawn a frame after scrollToIndex; the plain body
     // has it already. Either way bring it (and the grid) into view. Not
     // cancelled by a re-render (a poll landing meanwhile must not stop it);
@@ -3235,7 +3249,7 @@ export function DataGrid<T extends Record<string, any>>({
       scrollRef.current?.querySelector(rowKeySelector(returnToKey))?.scrollIntoView({ block: "center" });
     }, 60);
     setFlashKey(returnToKey);
-  }, [returnToKey, displayedData, keyField, virtualizationActive, rowVirtualizer]);
+  }, [returnToKey, displayedData, keyField, virtualizationActive, rowVirtualizer, showAtLeast]);
   useEffect(() => {
     if (!flashKey) return;
     // eslint-disable-next-line no-restricted-syntax -- clears the mark; cleared in this effect's cleanup
@@ -4734,7 +4748,7 @@ export function DataGrid<T extends Record<string, any>>({
                 const rows: React.ReactNode[] = [];
                 let lastGroup: string | null = null;
 
-                displayedData.forEach((row, index) => {
+                (moreToDraw ? displayedData.slice(0, drawn) : displayedData).forEach((row, index) => {
                   // Group header
                   if (groupBy && groupEnabled) {
                     const gv = String(getNestedValue(row, groupBy) ?? "—");
@@ -4748,6 +4762,15 @@ export function DataGrid<T extends Record<string, any>>({
 
                   rows.push(renderDataRow(row, index));
                 });
+                if (moreToDraw) {
+                  rows.push(
+                    <tr key="__more" ref={drawMoreRef}>
+                      <td colSpan={visibleColumns.length + (selectable ? 1 : 0) + (hasContextMenu ? 1 : 0)} className="px-2 py-2 text-[11px] text-[#777]">
+                        {(displayedData.length - drawn).toLocaleString()} more below
+                      </td>
+                    </tr>,
+                  );
+                }
                 return rows;
               })()
             )}
