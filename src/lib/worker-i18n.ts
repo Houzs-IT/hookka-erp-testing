@@ -942,6 +942,33 @@ const dict: Dict = {
   'me.logout': {
     en: 'Log out',
   },
+  'me.removal.title': {
+    en: "Request account removal",
+  },
+  'me.removal.to': {
+    en: "Your request goes to the company's IT team, who will answer within 30 days.",
+  },
+  'me.removal.signin': {
+    en: "If your account is removed, your sign-in will be closed.",
+  },
+  'me.removal.keep': {
+    en: "Some records (payroll, attendance, orders, signed documents) must be kept by law or for the accounts. They are then no longer used.",
+  },
+  'me.removal.job': {
+    en: "Asking does not end your job. Nothing changes until IT acts on it.",
+  },
+  'me.removal.send': {
+    en: "Send request",
+  },
+  'me.removal.cancel': {
+    en: "Cancel",
+  },
+  'me.removal.sent': {
+    en: "Request sent on",
+  },
+  'me.removal.failed': {
+    en: "Your request was not sent. Try again, or email it@houzscentury.com.",
+  },
 
   // ---- Non-production hours ----
   'nonprod.title': {

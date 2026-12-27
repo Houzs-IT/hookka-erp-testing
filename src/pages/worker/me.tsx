@@ -9,6 +9,7 @@
 // No separate PIN-change screen here — workers already have
 // self-service reset from the login page.
 // ============================================================
+import { WorkerAccountRemoval } from "@/components/worker/account-removal";
 import { deptLabel } from "@/lib/status-labels";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -1379,6 +1380,7 @@ export default function WorkerMePage() {
         )}
       </div>
 
+      <WorkerAccountRemoval />
       {logoutButton}
     </div>
   );

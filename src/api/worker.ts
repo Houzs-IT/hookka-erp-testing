@@ -1606,6 +1606,7 @@ import floorLive from "./routes/floor-live";
 import dashboardFinance from "./routes/dashboard-finance";
 import kpi from "./routes/kpi";
 import itSupport from "./routes/it-support";
+import workerAccountRemoval from "./routes/worker-account-removal";
 import meetings, { publicMeetings, pushMeetingsDirectory } from "./routes/meetings";
 import connectLogin from "./routes/connect-login";
 // Phase C #4 quick-win — MDM duplicate-detection review queue.
@@ -1746,6 +1747,7 @@ app.route("/api/order-pieces", orderPieces);
 // Worker portal (mobile /worker pages). MUST mount AFTER /api/worker-auth so
 // the more-specific prefix wins matching — `/api/worker-auth/login` would
 // otherwise be a prefix-match for `/api/worker` if order flipped.
+app.route("/api/worker/account-removal", workerAccountRemoval);
 app.route("/api/worker", workerPortal);
 app.route("/api/departments", departments);
 app.route("/api/customer-hubs", customerHubs);
