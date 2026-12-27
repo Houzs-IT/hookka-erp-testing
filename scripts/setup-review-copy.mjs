@@ -16,8 +16,12 @@
 //       A later run throws the schema away and builds it again (after new
 //       migrations), keeping the reviewer's password and PIN.
 //       --reset-reviewer also drops those and prints a new sign-in link.
+//   node --import tsx/esm scripts/setup-review-copy.mjs --ci [--apply --confirm BUILD-REVIEW-COPY]
+//       the normal way, run by .github/workflows/review-copy.yml with the stored
+//       secrets (scripts/lib/review-ci.mjs). Its log is public, so it prints no
+//       address, host, password, PIN or link.
 //
-// Environment (not used with --prompt):
+// Environment (not used with --prompt or --ci):
 //   REVIEW_ADMIN_DATABASE_URL  the database's admin connection (required)
 //   REVIEW_DB_PASSWORD         password for hookka_review, 24+ characters;
 //                              needed on the first run, optional later
@@ -28,6 +32,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import postgres from "postgres";
 import { REVIEW_ROLE, REVIEW_SCHEMA } from "../src/api/lib/review-db.ts";
+import { runCi } from "./lib/review-ci.mjs";
 import { BUCKET_NAME, createMissing, findAccount, HYPERDRIVE_NAME, KV_NAME, survey } from "./lib/review-cloudflare.mjs";
 import { ask, privateDir, readState, recordState, writeSignIn } from "./lib/review-prompt.mjs";
 import { adminTarget, buildReviewCopy, MARK, planReviewCopy, REVIEWER_EMAIL, REVIEWER_EMP_NO } from "./lib/review-copy.mjs";
@@ -214,7 +219,10 @@ async function withEnvironment() {
   }
 }
 
-if (args.includes("--prompt")) {
+if (args.includes("--ci")) {
+  const confirmed = args.includes("--confirm") && args[args.indexOf("--confirm") + 1] === CONFIRM_WORDS;
+  process.exitCode = await runCi({ apply: args.includes("--apply"), confirmed, liveIds: liveHyperdriveIds(), connect, newPassword });
+} else if (args.includes("--prompt")) {
   try {
     await withPrompt();
   } catch (err) {

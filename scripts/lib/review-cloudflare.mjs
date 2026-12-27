@@ -31,7 +31,8 @@ function scrub(text, secrets) {
   return out.trim().split("\n").filter((l) => l.trim()).slice(-12).join("\n");
 }
 
-function run(args, { account = null, secrets = [] } = {}) {
+/** One wrangler command, its arguments on standard input; returns what it printed. */
+export function runWrangler(args, { account = null, secrets = [] } = {}) {
   // An empty folder: the site's own wrangler.toml and .env files stay out of it.
   const cwd = mkdtempSync(join(tmpdir(), "review-wrangler-"));
   try {
@@ -71,7 +72,7 @@ function jsonIn(out, open, what) {
 }
 
 export function listHyperdrives(account) {
-  const out = run(["hyperdrive", "list"], { account });
+  const out = runWrangler(["hyperdrive", "list"], { account });
   if (!out.includes("Listing Hyperdrive configs")) throw unreadable("list of Hyperdrive configs");
   const rows = out.split("\n").filter((l) => l.includes("│")).map((l) => l.split("│").slice(1, -1).map((c) => c.trim()));
   if (rows.length && !(rows[0][0] === "id" && rows[0][1] === "name")) throw unreadable("list of Hyperdrive configs");
@@ -79,11 +80,11 @@ export function listHyperdrives(account) {
 }
 
 export function listKvNamespaces(account) {
-  return jsonIn(run(["kv", "namespace", "list"], { account }), "[", "list of KV namespaces").map(({ id, title }) => ({ id, name: title }));
+  return jsonIn(runWrangler(["kv", "namespace", "list"], { account }), "[", "list of KV namespaces").map(({ id, title }) => ({ id, name: title }));
 }
 
 export function listBuckets(account) {
-  const out = run(["r2", "bucket", "list"], { account });
+  const out = runWrangler(["r2", "bucket", "list"], { account });
   if (!out.includes("Listing buckets")) throw unreadable("list of R2 buckets");
   return [...out.matchAll(/^name:\s+(\S+)\s*$/gm)].map((m) => m[1]);
 }
@@ -95,7 +96,7 @@ export function listBuckets(account) {
 export function findAccount(liveHyperdriveIds) {
   let who;
   try {
-    who = jsonIn(run(["whoami", "--json"]), "{", "sign-in");
+    who = jsonIn(runWrangler(["whoami", "--json"]), "{", "sign-in");
   } catch (err) {
     throw new Error(`wrangler is not signed in to Cloudflare. Run \`npx wrangler login\`, then this again.\n${err.message}`);
   }
@@ -145,22 +146,22 @@ export function survey(account, state) {
 export function createMissing({ account, ours, origin, record, say }) {
   const made = { ...ours };
   if (!made.kv) {
-    run(["kv", "namespace", "create", KV_NAME], { account });
+    runWrangler(["kv", "namespace", "create", KV_NAME], { account });
     made.kv = listKvNamespaces(account).find((n) => n.name === KV_NAME)?.id ?? null;
     if (!made.kv) throw unreadable("new KV namespace");
     record({ account, kv: made.kv });
     say("KV namespace: created.");
   }
   if (!made.bucket) {
-    run(["r2", "bucket", "create", BUCKET_NAME], { account });
+    runWrangler(["r2", "bucket", "create", BUCKET_NAME], { account });
     made.bucket = true;
     record({ account, bucket: true, expiry: false });
     say("R2 bucket: created.");
   }
   if (!made.expiry) {
-    const rules = run(["r2", "bucket", "lifecycle", "list", BUCKET_NAME], { account });
+    const rules = runWrangler(["r2", "bucket", "lifecycle", "list", BUCKET_NAME], { account });
     if (!new RegExp(`^name:\\s+${EXPIRY_RULE}\\s*$`, "m").test(rules)) {
-      run(["r2", "bucket", "lifecycle", "add", BUCKET_NAME, EXPIRY_RULE, "--expire-days", String(EXPIRY_DAYS), "--force"], { account });
+      runWrangler(["r2", "bucket", "lifecycle", "add", BUCKET_NAME, EXPIRY_RULE, "--expire-days", String(EXPIRY_DAYS), "--force"], { account });
     }
     made.expiry = true;
     record({ account, expiry: true });
@@ -173,7 +174,7 @@ export function createMissing({ account, ours, origin, record, say }) {
     url.username = origin.user;
     url.password = origin.password;
     url.pathname = `/${origin.database}`;
-    run([
+    runWrangler([
       "hyperdrive", "create", HYPERDRIVE_NAME,
       "--connection-string", url.href,
       "--caching-disabled",
