@@ -44,7 +44,8 @@ Each step says who does it. **Owner** steps need a person with the database, Clo
 
 1. **Claude**, on the owner's word. Merge the pull request. Nothing changes: nothing is bound or deployed.
 2. **Claude.** On the Mac the owner will use, make a clean copy of `main` and run `npm ci` in it (Node 22.12 or newer).
-3. **Owner.** In that folder, once: `npx wrangler login`, and sign in with the Cloudflare account that runs erp.hookka.com.
+3. **Owner.** In that folder, once: `npx wrangler login`, and sign in with the Cloudflare account that runs erp.hookka.com. Then in Supabase, **Database Settings**, **SSL Configuration**, click to download the certificate, and tell Claude. Nothing else to do with the file.
+   **Claude** moves it from Downloads to `~/.hookka-review/database-ca.crt` (the folder is hidden from Finder; make it with mode 700). The certificate is public, not a secret. Without it step 4 is likely to stop at its first question (not run against the live database).
 4. **Owner.** In that folder:
 
        node --import tsx/esm scripts/setup-review-copy.mjs --prompt
@@ -55,7 +56,7 @@ Each step says who does it. **Owner** steps need a person with the database, Clo
 
    The script builds the copy (role and schema only, in one transaction), makes the login's password itself without showing it, and through wrangler makes the Hyperdrive config `hookka-erp-review` (logging in as `hookka_review`, **caching off**, connection limit 5), the KV namespace `hookka-review-sessions` and the R2 bucket `hookka-review-files` with a 14-day expiry. It prints two ids. It writes the reviewer's one-time invite link and phone digits to `~/.hookka-review/sign-in.txt`, readable only by your user.
 
-   **If it stops half way**, run the same command again: it keeps what it made. It never reuses or changes a Cloudflare piece it has no record of making; if it names one and this is the first setup, delete that piece in the Cloudflare dashboard and run again. If it says the database's certificate could not be checked, download the certificate (Supabase, **Database Settings**, **SSL Configuration**), save it as `~/.hookka-review/database-ca.crt` and run again.
+   **If it stops half way**, run the same command again: it keeps what it made. It never reuses or changes a Cloudflare piece it has no record of making; if it names one and this is the first setup, delete that piece in the Cloudflare dashboard and run again. If it says the database's certificate could not be checked, the file of step 3 is missing or wrong: download it again, have **Claude** put it in place, and run again.
 5. **Claude.** Put the two printed ids (not secrets) in `review-worker/wrangler.toml` (pull request, merge on the owner's word).
 6. **Owner.** Check two things. The review Worker is about 3.8 MB compressed, over the 3 MB limit of the Workers Free plan, so the account must be on a paid plan. The token in the `CLOUDFLARE_API_TOKEN` GitHub secret must be allowed to edit Workers scripts and to bind KV, R2 and Hyperdrive, not only to deploy Pages.
 7. **Claude**, on the owner's word. Set the GitHub repository variable `REVIEW_WORKER_DEPLOY` to `true` and re-run the deploy of `main`. Check the Worker `hookka-erp-review` exists and has no route and no `workers.dev` address.
