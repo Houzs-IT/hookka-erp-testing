@@ -346,7 +346,7 @@ test("the hub key is read from the environment and appears in no response", asyn
 test("every handler takes the reporter from the session", () => {
   const src = readFileSync(resolve(process.cwd(), "src/api/routes/it-support.ts"), "utf8");
   const handlers = [...src.matchAll(/^app\.(get|post|put|patch|delete)\("([^"]+)"/gm)];
-  assert.equal(handlers.length, 7);
+  assert.equal(handlers.length, 9);
   for (let i = 0; i < handlers.length; i++) {
     const body = src.slice(handlers[i].index, handlers[i + 1]?.index ?? src.length);
     assert.match(body, /const hub = hubFor\(c\);\s*if \(hub instanceof Response\) return hub;/, `${handlers[i][1]} ${handlers[i][2]}`);

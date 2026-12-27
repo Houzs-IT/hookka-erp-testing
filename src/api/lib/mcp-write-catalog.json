@@ -9080,6 +9080,21 @@
   },
   {
    "method": "POST",
+   "path": "/api/it-support/account-removal",
+   "module": "it-support",
+   "file": "src/api/routes/it-support.ts",
+   "permissions": [],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything; only the person's own press in Hookka asks for their account to be removed",
+   "reviewed": true
+  },
+  {
+   "method": "POST",
    "path": "/api/it-support/hub-events",
    "module": "it-support",
    "file": "src/api/worker.ts",
@@ -18111,6 +18126,20 @@
    "audit": "route (after only)",
    "tier": "high",
    "reason": "money / payroll"
+  },
+  {
+   "method": "POST",
+   "path": "/api/worker/account-removal",
+   "module": "worker",
+   "file": "src/api/routes/worker-account-removal.ts",
+   "permissions": [],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "never",
+   "reason": "worker phone app (worker PIN token), not an office login"
   },
   {
    "method": "POST",
