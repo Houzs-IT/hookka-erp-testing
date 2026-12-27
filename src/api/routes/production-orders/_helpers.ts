@@ -134,6 +134,7 @@ import {
 } from "../../lib/wip-expected";
 import { branchEndsBelow, directUpstreamInBranch, isSideStart } from "../../lib/branch-upstream";
 import { wipItemType } from "../../lib/wip-reset";
+import { finishFibreWithPacking } from "../../lib/fibre-with-packing";
 import { bumpWorkers, workersOnCards } from "../../lib/worker-pack-version";
 import { todayYmdMY } from "../../../lib/utils";
 import { mytYymm } from "../../../lib/doc-number";
@@ -4713,6 +4714,9 @@ const LAST_CHUNK_END_MS = 21_000;
 // shortcut: one Sheets sync per card, capped at the old bulk maximum (Google
 // allows about 60 writes a minute). Batch the writes per tab to lift it.
 const SHEET_SYNC_CAP = 50;
+// Fibre is finished card by card. What a very large Packing save has no time for
+// is left to the five-minute job (lib/fibre-with-packing.ts).
+const FIBRE_MS = 4_000;
 const MAX_WRITE_ATTEMPTS = 3;
 
 type TransactingDb = D1Database & Partial<Pick<SupabaseAdapter, "allOrNothing">>;
@@ -5286,6 +5290,14 @@ async function finishOrdersOf(save: PoSave, saved: SavingRow[]): Promise<void> {
     }
   }
   const poIds = [...new Set(saved.map((row) => row.existing.id))];
+  // Packing done here takes the order's open Fibre with it, before the roll-up
+  // reads the cards.
+  const packed = cards.filter(({ change }) => {
+    const { departmentCode, status } = change.updated;
+    return (departmentCode || "").toUpperCase() === "PACKING" && isDoneStatus(status) && !isDoneStatus(change.jcRow.status);
+  });
+  const fibre = await finishFibreWithPacking(db, [...new Set(packed.map((row) => row.existing.id))], Date.now() + FIBRE_MS);
+  for (const { po, card } of fibre.slice(0, SHEET_SYNC_CAP)) scheduleFireAndForget(save.c, fireAndForgetSyncJc(save.c, card, po));
   let reads: RollUpReads | undefined;
   try {
     reads = await loadRollUpReads(db, poIds);

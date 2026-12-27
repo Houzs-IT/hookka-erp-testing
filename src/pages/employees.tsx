@@ -5727,7 +5727,8 @@ function EmployeeDetailTab({
       if (r.kind !== "ADD_PROD") continue;
       if (r.status !== "APPROVED") continue;
       if (!r.date || r.date < dateFrom || r.date > dateTo) continue;
-      mins += Math.round((Number(r.hours) || 0) * 60);
+      // The approved amount, not the asked one (the office may approve less).
+      mins += Math.round((Number(r.approvedHours ?? r.hours) || 0) * 60);
     }
     return mins;
   }, [addProdResp, selectedEmployeeId, dateFrom, dateTo]);
