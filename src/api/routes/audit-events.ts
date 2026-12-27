@@ -22,6 +22,7 @@ import type { Env } from "../worker";
 import { hasPermission, requirePermission } from "../lib/rbac";
 import { maySeeWorkerPrivate, withoutPrivate } from "../lib/worker-private";
 import { mayReadAudit } from "../lib/audit-modules";
+import { auditTsNear } from "../lib/audit-window";
 import { getOrgId } from "../lib/tenant";
 
 const app = new Hono<Env>();
@@ -166,8 +167,9 @@ app.get("/feed", async (c) => {
       return c.json({ success: false, error: "from must be before to, at most 400 days apart (YYYY-MM-DD, Malaysia days)" }, 400);
     }
   }
-  const base = "(orgId = ? OR orgId IS NULL) AND ts::timestamptz >= ?::timestamptz AND ts::timestamptz < ?::timestamptz";
-  const baseArgs = [orgId, fromIso, toIso];
+  const near = auditTsNear(fromIso, toIso);
+  const base = `(orgId = ? OR orgId IS NULL) AND ${near.sql} AND ts::timestamptz >= ?::timestamptz AND ts::timestamptz < ?::timestamptz`;
+  const baseArgs = [orgId, ...near.binds, fromIso, toIso];
 
   // Which resources changed in the window, and which of them the caller may read.
   const present = await c.var.DB.prepare(`SELECT resource, COUNT(*) AS n FROM audit_events WHERE ${base} GROUP BY resource`)
