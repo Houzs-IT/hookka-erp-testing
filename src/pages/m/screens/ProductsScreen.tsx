@@ -24,6 +24,7 @@
 // Setup completeness and the prototype's ⋮ menu are deliberately not here.
 // Pure logic lives in ../lib/products-hub.ts (tests/m-products-hub.test.mjs).
 // ===========================================================================
+import { productPicture } from "@/lib/product-picture";
 import { failureRole } from "../../../lib/load-failures";
 import { useCallback, useMemo, useState, type CSSProperties } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -1015,7 +1016,7 @@ function FamilyPhoto({
     <>
       {showImg ? (
         <img
-          src={`/api/files/${encodeURIComponent(coverId)}/download`}
+          src={productPicture(coverId)}
           alt={name}
           loading="lazy"
           decoding="async"
@@ -1602,7 +1603,7 @@ function FamilySheetBody({
       <div style={{ position: "relative", aspectRatio: "16 / 10", background: tone.ph, overflow: "hidden" }}>
         {showImg ? (
           <img
-            src={`/api/files/${encodeURIComponent(coverId as string)}/download`}
+            src={productPicture(coverId as string)}
             alt={name}
             decoding="async"
             className="m-no-invert"

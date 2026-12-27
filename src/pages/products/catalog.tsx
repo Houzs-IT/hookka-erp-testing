@@ -15,6 +15,7 @@
 // Rendered as a third view mode on the Products page (SKU Master · Catalog ·
 // Maintenance). Click a tile to manage its photos and see the SKUs under it.
 // ---------------------------------------------------------------------------
+import { productPicture } from "@/lib/product-picture";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Box, Images, Upload, Trash2, Loader2, X, FileText, Star } from "lucide-react";
@@ -288,7 +289,7 @@ function ModelTile({
       <div className="relative aspect-[4/3] bg-[#FAF9F7] flex items-center justify-center overflow-hidden">
         {cover && !imgFailed ? (
           <img
-            src={`/api/files/${cover.id}/download`}
+            src={productPicture(cover.id)}
             alt={group.familyKey}
             loading="lazy"
             onError={() => setImgFailed(true)}
@@ -511,7 +512,7 @@ function ModelDetailDialog({
                   <div key={f.id} className="relative group rounded-md overflow-hidden border border-[#E2DDD8] bg-[#FAF9F7]">
                     <a href={`/api/files/${f.id}/download`} target="_blank" rel="noreferrer" title={f.filename}>
                       <img
-                        src={`/api/files/${f.id}/download`}
+                        src={productPicture(f.id)}
                         alt={f.filename}
                         loading="lazy"
                         className="aspect-square w-full object-contain"

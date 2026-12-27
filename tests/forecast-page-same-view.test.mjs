@@ -49,7 +49,7 @@ test("a forecast month can be removed: the × asks first and the month goes on S
 
 test("arrow keys and Enter move between the keyed boxes, as the old page did; Up / Down never nudge a number", () => {
   assert.match(editor, /import \{ caretEdges, nextCell, type CellPos \} from "@\/lib\/grid-keys";/);
-  assert.match(editor, /const onCellKey = \(e: KeyboardEvent<HTMLInputElement>\) => \{/);
+  assert.match(editor, /const onSheetKeyDown = \(e: KeyboardEvent<HTMLTableElement>\) => \{/);
   assert.match(editor, /if \(e\.key === "ArrowUp" \|\| e\.key === "ArrowDown"\) e\.preventDefault\(\);/);
   // Every box knows its column: the RM box at 2 × the column's place, the % box beside it.
   assert.match(editor, /data-fc-col=\{col\}/);
