@@ -315,9 +315,12 @@ app.post("/login", async (c) => {
 
 // ----- POST /api/worker-auth/reset-pin -----
 // Body: { empNo, phoneLast4, newPin }
-// Only for an old PIN that must be replaced (must_reset). Phone digits are known
-// to colleagues, so they never replace a PIN that works: a forgotten PIN is set
-// by a supervisor or HR (POST /api/workers/:id/set-pin).
+// Self-service for a forgotten PIN, and for an old PIN that must be replaced.
+// The proof is the empNo and the last 4 digits of the stored phone. Colleagues
+// who know a worker's digits could use it (accepted by the owner), so wrong
+// digits lock for a day, every other device is signed out and the office is
+// told. With no phone or the wrong one on file, a supervisor or HR sets the PIN
+// (POST /api/workers/:id/set-pin).
 app.post("/reset-pin", async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const { empNo, phoneLast4, newPin } = body as {
@@ -339,16 +342,11 @@ app.post("/reset-pin", async (c) => {
   if (proof.denied) return proof.denied;
 
   const worker = await findWorker(c.var.DB, empNo);
-  const existing = worker
-    ? await c.var.DB.prepare("SELECT * FROM worker_pins WHERE workerId = ?").bind(worker.id).first<PinRow>()
-    : null;
-  const mustReset = existing?.mustReset ?? existing?.must_reset;
   // Strip non-digits from stored phone, compare last 4.
   const storedLast4 = (worker?.phone || "").replace(/\D/g, "").slice(-4);
   if (
     !worker ||
     !canUseWorkerApp(worker, todayYmdMY()) ||
-    !(mustReset === 1 || mustReset === true) ||
     !storedLast4 ||
     storedLast4 !== phoneLast4
   ) {

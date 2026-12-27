@@ -160,9 +160,6 @@ const dict: Dict = {
   'login.tooMany': {
     en: 'Too many tries. Wait 15 minutes, or ask your supervisor to set a new PIN for you.',
   },
-  'login.forgotHelp': {
-    en: 'Ask your supervisor or HR to give you a new PIN. Then sign in with it here.',
-  },
   'login.phoneLocked': {
     en: 'Too many wrong tries. Ask your supervisor or HR to set a new PIN for you.',
   },

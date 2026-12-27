@@ -28,7 +28,6 @@
   "login.noPinHint": "Belum ada PIN? Taip nombor pekerja dan mana-mana 6 digit untuk membuatnya, atau tanya penyelia anda.",
   "login.phoneMismatch": "4 digit ini tidak sama dengan nombor telefon dalam rekod. Minta penyelia anda tetapkan PIN baru.",
   "login.tooMany": "Terlalu banyak percubaan. Tunggu 15 minit, atau minta penyelia anda tetapkan PIN baru.",
-  "login.forgotHelp": "Minta penyelia atau HR beri anda PIN baru. Kemudian log masuk di sini.",
   "login.phoneLocked": "Terlalu banyak cubaan salah. Minta penyelia atau HR tetapkan PIN baru untuk anda.",
   "login.pinMismatch": "PIN tidak sepadan",
   "home.hello": "Hai",

@@ -28,7 +28,6 @@
   "login.noPinHint": "还没有 PIN？输入工号和任意 6 个数字即可创建，或向主管索取。",
   "login.phoneMismatch": "这 4 位数字与记录中的手机号不符。请让主管为您设置新 PIN。",
   "login.tooMany": "尝试次数过多。请等 15 分钟，或请主管为您设置新 PIN。",
-  "login.forgotHelp": "请让主管或人事部给您一个新 PIN，然后在这里登录。",
   "login.phoneLocked": "错误次数太多。请让主管或人事部为您设置新 PIN。",
   "login.pinMismatch": "两次输入的 PIN 不一致",
   "home.hello": "你好",

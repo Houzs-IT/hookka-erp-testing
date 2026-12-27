@@ -21,3 +21,10 @@ test('the sign-in sentence exists in all four languages', () => {
   assert.deepEqual(missingLangs("login.signInDesc"), []);
   assert.doesNotMatch(i18n.translateFor("en", "login.signInDesc"), /Create a 6-digit PIN/);
 });
+
+test('Forgot PIN opens the self-service reset, in all four languages', () => {
+  assert.match(page, /setMode\("reset"\);\n\s*setNotice\(null\);/);
+  for (const id of ['login.forgotPin', 'login.resetTitle', 'login.resetSubmit', 'login.phoneLast4', 'login.phoneLocked']) {
+    assert.deepEqual(missingLangs(id), [], id);
+  }
+});

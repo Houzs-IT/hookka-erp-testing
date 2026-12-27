@@ -84,7 +84,6 @@ test("a first PIN and a reset PIN are stored the stronger way and recorded", nee
   const w = await world({ pin: null });
   assert.equal((await w.post("/login", { empNo: "EMP-001", firstTimePin: "111222", phoneLast4: "6789" })).body.success, true);
   assert.match(storedPin(w.db), /^pbkdf2-sha256\$/);
-  w.db.sqlite.prepare("UPDATE worker_pins SET must_reset = TRUE").run();
   assert.equal((await w.post("/reset-pin", { empNo: "EMP-001", phoneLast4: "6789", newPin: "333444" })).body.success, true);
   assert.match(storedPin(w.db), /^pbkdf2-sha256\$/);
   assert.deepEqual(w.db.all("SELECT action FROM audit_events").map((r) => r.action), ["pin-first-setup", "pin-self-reset"]);

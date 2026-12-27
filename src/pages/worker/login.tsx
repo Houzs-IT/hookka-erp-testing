@@ -4,8 +4,8 @@
 // Three screens share this page, swapped via local state:
 //   1. mode = "login" — enter empNo + PIN via the gold keypad (default)
 //   2. mode = "setup" — empNo found but no PIN yet → create one
-//   3. mode = "reset" — an old PIN that must be replaced → verify with phone last-4
-//      (a forgotten PIN is set by a supervisor or HR)
+//   3. mode = "reset" — forgot PIN, or an old PIN that must be replaced →
+//      verify with phone last-4
 //
 // The API's /login returns `needsSetup: true` (HTTP 200) when a
 // worker has no PIN on record — we flip to setup mode on that.
@@ -933,7 +933,8 @@ export default function WorkerLoginPage() {
               {/* Forgot PIN? */}
               <div
                 onClick={() => {
-                  setNotice(t("login.forgotHelp"));
+                  setMode("reset");
+                  setNotice(null);
                   setPin("");
                   setPin2("");
                   setError(null);

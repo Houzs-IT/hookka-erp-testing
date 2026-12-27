@@ -1,7 +1,8 @@
-// The last 4 digits of a phone are known to colleagues. They must not replace a
-// working PIN, guessing them locks for a day, sign-in does not say which employee
-// numbers exist, and changing the number takes the PIN. Real handlers over
-// SQLite; made-up data only.
+// The last 4 digits of a phone are known to colleagues, and they reset a PIN
+// (owner's decision). So guessing them locks for a day, a reset signs out every
+// device and tells the office, sign-in does not say which employee numbers
+// exist, and changing the number takes the PIN. Real handlers over SQLite;
+// made-up data only.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
@@ -63,11 +64,24 @@ async function world() {
   return { db, call };
 }
 
-test("the phone digits never replace a PIN that works", needsSqlite, async () => {
+test("a forgotten PIN is reset with the phone digits, which signs out every device and tells the office", needsSqlite, async () => {
+  const w = await world();
+  const signIn = (pin) => w.call("/api/worker-auth/login", { empNo: "EMP-001", pin });
+  await signIn("123456");
+  const r = await w.call("/api/worker-auth/reset-pin", { empNo: "EMP-001", phoneLast4: "6789", newPin: "999999" });
+  assert.equal(r.body.success, true);
+  assert.equal(w.db.all("SELECT token FROM worker_tokens").length, 0);
+  assert.match(w.db.all("SELECT message FROM notifications")[0].message, /ZZTEST w1 \(EMP-001\) set a new worker app PIN/);
+  assert.equal((await signIn("123456")).status, 401);
+  assert.equal((await signIn("999999")).body.success, true);
+});
+
+test("five wrong digits on the reset step lock it, and the PIN stays", needsSqlite, async () => {
   const w = await world();
   const before = w.db.all("SELECT pin FROM worker_pins")[0].pin;
-  const r = await w.call("/api/worker-auth/reset-pin", { empNo: "EMP-001", phoneLast4: "6789", newPin: "999999" });
-  assert.equal(r.body.success, false);
+  const reset = (phoneLast4) => w.call("/api/worker-auth/reset-pin", { empNo: "EMP-001", phoneLast4, newPin: "999999" });
+  for (let i = 0; i < 5; i++) assert.equal((await reset("0000")).status, 401);
+  assert.equal((await reset("6789")).status, 429);
   assert.equal(w.db.all("SELECT pin FROM worker_pins")[0].pin, before);
 });
 
