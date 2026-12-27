@@ -1,7 +1,7 @@
 // The pure half of use-older-list.ts.
 
 /** `params` added to a list address that may already carry its own. */
-export function withParam(url: string, name: "q" | "before", value: string): string {
+export function withParam(url: string, name: "q" | "before" | "status" | "id", value: string): string {
   return `${url}${url.includes("?") ? "&" : "?"}${name}=${encodeURIComponent(value)}`;
 }
 

@@ -15,6 +15,10 @@
 // a department QR moves them to another one. Only somebody without a department
 // on their record still has to scan one first → DEPT_SCAN_FIRST.
 //
+// The shared Sew / Upholstery sticker is held to the same rule (owner
+// 2026-12-27: nobody whose hours go to Warehouse finishes production WIP there):
+// `sharedScanGate` below says which half it is, and whether they are in it.
+//
 // Outsource workers (worker flag, OSC… employee number, OUTSOURCE… name — the
 // payroll rule) skip both. The office scanner (a signed-in dashboard user) is
 // not gated here.
@@ -51,10 +55,9 @@ export interface ScanDay {
   deptScans: readonly (string | null | undefined)[];
 }
 export interface ScanGateFacts extends ScanDay {
-  /** The department of the card being completed; null = the shared Sew /
-   *  Upholstery sticker, whose department follows the person who scans it: any
-   *  department scan of the day will do. */
-  cardDept: string | null | undefined;
+  /** The department of the card being completed ("" = the card has none on
+   *  record, which holds nobody back). A shared sticker has `decideSharedScan`. */
+  cardDept: string;
 }
 
 const norm = (s: string | null | undefined) => String(s ?? "").trim().toUpperCase();
@@ -134,16 +137,40 @@ export async function loadScanDay(db: Db, workerId: string, now: Date = new Date
 }
 
 /** Load today's facts for a worker and apply the rule. */
-export async function checkWorkerScanGate(
-  db: Db,
-  workerId: string,
-  cardDept: string | null | undefined,
-): Promise<ScanGateFail | null> {
+export async function checkWorkerScanGate(db: Db, workerId: string, cardDept: string): Promise<ScanGateFail | null> {
   return decideScanGate({ ...(await loadScanDay(db, workerId)), cardDept });
+}
+
+/** The two halves of a shared sticker. */
+export type SharedHalf = "FAB_SEW" | "UPHOLSTERY";
+
+/**
+ * Which half of a shared Sew / Upholstery sticker this person finishes now, and
+ * the refusal when they are at work somewhere else. `own` = the half of their own
+ * section (sewing-scope.ts `sharedScanDept`; owner 2026-06-15: it never moves on
+ * to the other half because the first one is done).
+ *
+ * On shift it is the half they are in: in Fabric Cutting or Fabric Sewing the
+ * sewing (cut and sew work as one section), in Upholstery the upholstery. In any
+ * other department neither: they first scan the QR of the half they work on.
+ * Off shift, and for outsource workers, it is their own half and nothing is asked.
+ */
+export function decideSharedScan(day: ScanDay, own: SharedHalf): { dept: SharedHalf; refused: ScanGateFail | null } {
+  const here = onShift(day) ? workedDepts(day).at(-1) : undefined;
+  if (here === "FAB_SEW" || here === "FAB_CUT") return { dept: "FAB_SEW", refused: null };
+  if (here === "UPHOLSTERY") return { dept: "UPHOLSTERY", refused: null };
+  return { dept: own, refused: decideScanGate({ ...day, cardDept: own }) };
+}
+
+/** Load today's facts and say it for one worker. */
+export async function sharedScanGate(db: Db, workerId: string, own: SharedHalf) {
+  return decideSharedScan(await loadScanDay(db, workerId), own);
 }
 
 /** What the phone needs to know before it sends a Complete. */
 export type PhoneScanDay = {
+  /** Which half of a shared Sew / Upholstery sticker is theirs now. */
+  sharedDept: SharedHalf;
   /** An outsource worker returns every sticker they were given, piece by piece. */
   outsource?: true;
   /** Not on shift: any card may be completed. `notIn` = no punch today, which the phone mentions. */
@@ -155,16 +182,17 @@ export type PhoneScanDay = {
 };
 
 /** Best effort: the phone's own check is a courtesy, the server decides again on Complete. */
-export async function phoneScanDay(db: Db, workerId: string, now: Date = new Date()): Promise<PhoneScanDay> {
+export async function phoneScanDay(db: Db, workerId: string, own: SharedHalf, now: Date = new Date()): Promise<PhoneScanDay> {
   try {
     const day = await loadScanDay(db, workerId, now);
-    if (day.isOutsource) return { outsource: true };
+    const sharedDept = decideSharedScan(day, own).dept;
+    if (day.isOutsource) return { sharedDept, outsource: true };
     const depts = [...new Set(workedDepts(day))];
-    if (!onShift(day)) return { offShift: filled(day.clockIn) ? "out" : "notIn", ...(depts.length > 0 ? { depts } : {}) };
-    return depts.length > 0 ? {} : { first: "DEPT_SCAN_FIRST" };
+    if (!onShift(day)) return { sharedDept, offShift: filled(day.clockIn) ? "out" : "notIn", ...(depts.length > 0 ? { depts } : {}) };
+    return depts.length > 0 ? { sharedDept } : { sharedDept, first: "DEPT_SCAN_FIRST" };
   } catch (e) {
     console.warn("[scan-gate] could not read the worker's day for the phone:", e);
-    return {};
+    return { sharedDept: own };
   }
 }
 

@@ -156,7 +156,7 @@ import type {
   ProductionOrderRow,
 } from "./production-orders/_helpers";
 import { todayYmdMY, mytWallClock } from "../../lib/utils";
-import { checkWorkerScanGate, loadWorkersAtDept, PIC2_NOT_READY } from "../lib/scan-gate";
+import { checkWorkerScanGate, loadWorkersAtDept, PIC2_NOT_READY, sharedScanGate } from "../lib/scan-gate";
 import { resolveSewingScope, sharedScanDept } from "../lib/sewing-scope";
 import {
   checkIssueHandover,
@@ -2116,7 +2116,7 @@ app.post("/:id/scan-complete", async (c) => {
   // department they scanned last; off shift any card goes (owner 2026-12-27).
   // src/api/lib/scan-gate.ts. The office scanner is not gated.
   if (!ctxUserId) {
-    const gateFail = await checkWorkerScanGate(db, workerId, scannedJc.departmentCode);
+    const gateFail = await checkWorkerScanGate(db, workerId, scannedJc.departmentCode ?? "");
     if (gateFail) return c.json({ success: false, ...gateFail }, 409);
   }
   // Worker-token scan-complete is open to ALL departments (Wei Siang
@@ -2952,14 +2952,15 @@ app.post("/:id/scan-complete-dept", async (c) => {
 // The shared Sew/Uph sticker — the EXISTING per-variant Fabric Sewing sticker
 // (one QR per sofa variant / bedframe piece). The QR carries only `po` (the
 // variant's own production order); the completing DEPARTMENT is decided by WHO
-// scans, from their Employee-Master dept coverage:
+// scans, from their Employee-Master dept coverage (on shift: from the department
+// they are in, and refused in any third one; src/api/lib/scan-gate.ts):
 //   - Sewing section (covers FAB_SEW / FAB_CUT — the cut+sew group cross within
 //     their section) → completes this variant's FABRIC SEWING. One scan fans
 //     out across every compartment card (BASE + CUSHION + ARMREST) of FAB_SEW
 //     on the PO; sewing is ALSO 2-person now (1st = pic1, 2nd different worker
 //     = pic2, minutes split 50/50) — owner 2026-06-26 removed the single-PIC
 //     rule everywhere, so the slot loop fills pic2 the same as upholstery.
-//   - Upholstery section (covers UPHOLSTERY) → completes this variant's
+//   - Everybody else → completes this variant's
 //     UPHOLSTERY, same per-PO fan-out. Upholstery MAY be shared: 1st worker =
 //     pic1, a 2nd different worker = pic2 (minutes split 50/50 at read time),
 //     a 3rd = PIC_FULL.
@@ -3048,16 +3049,16 @@ app.post("/:id/scan-complete-shared", async (c) => {
     return c.json({ success: false, code: "WORKER_GONE", error: "Worker not found" }, 400);
   }
 
-  // Which half of the sticker this worker completes (their own section); the
-  // rule is written out below.
-  const targetDept = sharedScanDept(worker);
-  // On the worker phone, somebody who is on shift must have scanned a department
-  // QR today; any department will do for a Sew / Upholstery section sticker. Off
-  // shift it always goes (owner 2026-12-27). src/api/lib/scan-gate.ts. The office
-  // scanner is not gated.
+  // Which half of the sticker this worker completes: their own section; the rule
+  // is written out below. On the worker phone somebody who is on shift completes
+  // the half they are in now, and neither from another department (Warehouse,
+  // Framing, …): the scan also says where the hours go. Off shift it always goes
+  // (owner 2026-12-27). src/api/lib/scan-gate.ts. The office scanner is not gated.
+  let targetDept = sharedScanDept(worker);
   if (!ctxUserId) {
-    const gateFail = await checkWorkerScanGate(db, workerId, null);
-    if (gateFail) return c.json({ success: false, ...gateFail }, 409);
+    const now = await sharedScanGate(db, workerId, targetDept);
+    if (now.refused) return c.json({ success: false, ...now.refused }, 409);
+    targetDept = now.dept;
   }
 
   if (await isDeadStockOrder(db, poId)) return c.json(DEAD_STOCK_LOCKED, 409);
@@ -3080,8 +3081,9 @@ app.post("/:id/scan-complete-shared", async (c) => {
   // neither named section got a 403 — wrong; they should land on UPHOLSTERY.
   // The shared sew/uph sticker resolves the department STRICTLY from the
   // worker's own section (Wei Siang 2026-06-15): a Sewing-section worker (女工部)
-  // ONLY ever completes FAB_SEW; everyone else (男工部 — Upholstery, Framing,
-  // Foam, …) completes UPHOLSTERY. It NEVER auto-jumps to Upholstery just
+  // completes FAB_SEW; everyone else (男工部 — Upholstery, Framing, Foam, …)
+  // completes UPHOLSTERY. On shift the department whose QR they scanned last says
+  // it (2026-12-27, above). It NEVER auto-jumps to Upholstery just
   // because FAB_SEW is already done — a sew scan on a full/finished card now
   // reports "already done / full", not a silent jump to the next department.
   const targetDeptLabel =

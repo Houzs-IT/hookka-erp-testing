@@ -97,6 +97,14 @@ test("which card may be finished now: on shift, off shift, outsource, unknown", 
   // On shift with no department scanned: said before anybody taps Complete.
   assert.equal(n.wrongDept(en, day({ first: "DEPT_SCAN_FIRST" }), "UPHOLSTERY").button, "scanDept");
   assert.equal(n.wrongDept(en, day({ first: "DEPT_SCAN_FIRST" }), "").title, en("scan.deptFirstTitle"));
+  // A shared Sew / Upholstery sticker: Fabric Cutting and Sewing are one section,
+  // and from any other department it is stopped like every card (owner 2026-12-27).
+  const cutting = readPhoneDay({ currentDept: "FAB_CUT" });
+  assert.equal(n.wrongDept(en, cutting, "FAB_SEW", true), null);
+  assert.equal(n.wrongDept(en, cutting, "FAB_SEW").button, "scanDept", "a line of Fabric Sewing itself is not shared");
+  assert.equal(n.wrongDept(en, day(), "UPHOLSTERY", true), null);
+  assert.match(text(n.wrongDept(en, readPhoneDay({ currentDept: "WAREHOUSING" }), "UPHOLSTERY", true)), /^This sticker is for Upholstery\nYou are in Warehous/);
+  assert.equal(n.wrongDept(en, readPhoneDay({ currentDept: "WAREHOUSING", offShift: "out" }), "UPHOLSTERY", true), null);
   // Nothing known is never a reason to stop somebody.
   assert.equal(n.wrongDept(en, readPhoneDay(null), "FOAM"), null);
   assert.equal(n.wrongDept(en, readPhoneDay({ currentDept: "" }), "FOAM"), null);

@@ -59,10 +59,12 @@ const wrongDeptNotice = (t: T, current: string, sticker: string): Notice => {
  * again on Complete, this only tells them before they tap. Outsource workers are
  * not asked for a department, and an unknown department is never held back.
  */
-export function wrongDept(t: T, day: PhoneDay, cardDept: string): Notice | null {
+export function wrongDept(t: T, day: PhoneDay, cardDept: string, shared = false): Notice | null {
   if (day.outsource || day.offShift) return null;
   if (day.first) return refusalNotice(t, { code: day.first });
-  const [current, sticker] = [code(day.currentDept), code(cardDept)];
+  const sticker = code(cardDept);
+  // A shared Sew / Upholstery sticker: cutting and sewing work as one section.
+  const current = shared && code(day.currentDept) === "FAB_CUT" ? "FAB_SEW" : code(day.currentDept);
   return current && sticker && current !== sticker ? wrongDeptNotice(t, current, sticker) : null;
 }
 
