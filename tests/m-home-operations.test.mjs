@@ -449,7 +449,7 @@ test("endpoints are the desktop's and none is new", () => {
   assert.ok(read("HomeOpsC.tsx").includes("/api/purchase-orders"));
   for (const f of OPS_FILES) {
     for (const m of read(f).matchAll(/["'`](\/api\/[^"'`$?]*)/g)) {
-      assert.ok(["/api/dashboard/prototype", "/api/dashboard/overview", "/api/dashboard/overview/revenue-split", "/api/reports/compliance.json", "/api/accounting/cost-structure", "/api/purchase-invoices", "/api/purchase-orders", "/api/production-orders/board", "/api/workers", "/api/working-hour-entries"].includes(m[1]), `${f}: ${m[1]}`);
+      assert.ok(["/api/dashboard/prototype", "/api/dashboard/overview", "/api/dashboard/overview/revenue-split", "/api/reports/compliance.json", "/api/accounting/cost-structure", "/api/purchase-invoices", "/api/purchase-orders/stats", "/api/production-orders/board", "/api/workers", "/api/working-hour-entries"].includes(m[1]), `${f}: ${m[1]}`);
     }
   }
 });
@@ -682,7 +682,7 @@ test("the four details have the design's sort hints and labels only where the se
 
 test("the details read the PO list and the production board only when that list is opened, behind their permissions", () => {
   const a = read("HomeOpsA.tsx");
-  assert.match(a, /key === "poNotReceived" && canPo \? "\/api\/purchase-orders" : null/);
+  assert.match(a, /key === "poNotReceived" && canPo \? "\/api\/purchase-orders\/stats" : null/);
   assert.match(a, /key === "processSkips" && canProd \? "\/api\/production-orders\/board" : null/);
   assert.match(a, /hasPermission\(DR_NEED\[c\.link\.kind\], "read"\)/, "each Open footer is gated by its own resource");
   assert.match(read("dr-status.ts"), /STATUS_MAPS\.so/, "pill colours come from the repo's status maps");
