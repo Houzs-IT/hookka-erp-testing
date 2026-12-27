@@ -19,10 +19,8 @@
 > **unsigned** archive, and has no Apple Developer account wired. Neither store has a
 > shipped app.
 >
-> ⚠️ **Security:** the "App access" section below puts a live-format employee number and
-> 6-digit PIN in plain text in a repo that `ios-build.yml` describes as PUBLIC. Confirm
-> `Test-001` / `123456` is a throwaway reviewer account with no real data access, or move
-> these to a Play Console field only and delete them here.
+> **Reviewer sign-in:** the two sign-ins of the store-review copy (`docs/STORE-REVIEW-COPY.md`).
+> No sign-in is written in this file.
 
 Two apps from the same PWA, wrapped as **TWAs** (Trusted Web Activity):
 
@@ -83,9 +81,7 @@ For an internal tool, "Add to Home Screen" already installs both apps with the c
 **Pricing:** the $25 is a **one-time developer-account fee** — it covers BOTH apps (and any future ones). Not per-app.
 
 **App access (CRITICAL — login-gated app, reviewer must sign in or it's rejected):**
-- Provide these test credentials in Play Console → *App access* → "All or some functionality is restricted":
-  - **Username / Employee No:** `Test-001`
-  - **Password / PIN:** `123456`
+- Play Console → *App access* → "All or some functionality is restricted": enter the two sign-ins of the store-review copy (`docs/STORE-REVIEW-COPY.md`, step 11). Invented data only; never a sign-in of the live system.
 - Note to reviewer: "Internal business tool. Sign in with the test account above. Worker app: enter the employee number + PIN on the keypad."
 
 **Data safety (declare honestly):**
