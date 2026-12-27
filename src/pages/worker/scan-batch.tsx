@@ -107,7 +107,7 @@ function stickerName(t: T, raw: string, i: number): string {
   return /^[\w -]{1,24}$/.test(raw) ? raw : fill(t("scan.batchSticker"), { n: i + 1 });
 }
 
-/** Stickers read while the line was down, or read later and needing a person. */
+/** Stickers read while the line was down, and those that need a person. */
 export function WaitingCard({
   t, items, onOpen, onRemove,
 }: {
@@ -118,7 +118,7 @@ export function WaitingCard({
 }) {
   return (
     <div className="space-y-1 rounded-xl border border-[#D8D2CC] bg-white p-4 leading-relaxed">
-      {items.some((w) => !w.note) && <p className="text-base font-bold">{t("scan.batchNotSent")}</p>}
+      <p className="text-base font-bold">{t(items.some((w) => !w.note) ? "scan.batchNotSent" : "scan.batchNotIn")}</p>
       <ul className="divide-y divide-[#EFEAE5]">
         {items.map((w, i) => (
           <li key={w.raw} className="flex items-center justify-between gap-2">

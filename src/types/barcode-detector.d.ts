@@ -13,6 +13,9 @@
 interface DetectedBarcode {
   rawValue: string;
   format: string;
+  boundingBox?: { x: number; y: number; width: number; height: number };
+  /** Clockwise from the top left corner of the code itself. */
+  cornerPoints?: { x: number; y: number }[];
 }
 
 interface BarcodeDetectorLike {

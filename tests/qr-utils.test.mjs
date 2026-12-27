@@ -19,6 +19,7 @@ import {
   JC_BARCODE_PREFIX,
   qrBitmapPx,
 } from '../src/lib/qr-utils.ts';
+import { DEPT_CODE2, deriveBarcodeToken } from '../src/lib/job-card-id.ts';
 import QRCode from 'qrcode';
 
 // --- QR density guard -------------------------------------------------------
@@ -128,6 +129,14 @@ test('jobCardBarcodeValue round-trips through parseJobCardBarcode', () => {
   const v = jobCardBarcodeValue('jc-abc-123');
   assert.equal(v, `${JC_BARCODE_PREFIX}jc-abc-123`);
   assert.equal(parseJobCardBarcode(v), 'jc-abc-123');
+});
+
+// Foam Cutting (14) and Fibre (15) were printed and not read back (BUG-2026-12-27-170450).
+test('the barcode of every department that is printed is read back', () => {
+  for (const dept of Object.keys(DEPT_CODE2)) {
+    const token = deriveBarcodeToken(`jc-abc-${DEPT_CODE2[dept]}`, dept);
+    assert.equal(parseJobCardBarcode(token), token, dept);
+  }
 });
 
 test('parseJobCardBarcode tolerates surrounding whitespace from the scanner', () => {

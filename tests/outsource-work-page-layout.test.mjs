@@ -10,7 +10,7 @@ const grid = readLf("src/components/ui/data-grid.tsx");
 test("issuing on PC: scanner Enter, an Issue button and Scan QR all issue; the field clears", () => {
   assert.match(page, /<Button type="submit"[^>]*>\s*<ArrowRight[^>]*\/>\s*Issue\s*<\/Button>/);
   assert.match(page, /<ScanLine[^>]*\/>\s*Scan QR/);
-  assert.match(page, /<QrCameraScanner\s+onDecode=\{\(text\) => void issue\.issueByScan\(text\)\}/);
+  assert.match(page, /<QrCameraScanner\s+onDecode=\{\(text\) => issue\.issueByScan\(text, true\)\}/);
   assert.match(page, /onSubmit=\{\(event\) => \{\s*event\.preventDefault\(\);\s*submitScan\(\);/);
   assert.match(page, /setScanText\(""\);\s*void issue\.issueByScan\(text\);/);
   assert.match(page, /if \(selectedWorkerId && !isIssuing && !isCameraOpen\) scanInputRef\.current\?\.focus\(\);/);

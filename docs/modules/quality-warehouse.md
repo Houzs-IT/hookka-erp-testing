@@ -64,7 +64,7 @@ is enforced by hand in the handler, not by the middleware.
    records PASS/FAIL/NA per item and writes one `qc_tags` row per FAIL — those tags stay hidden.
 3. **Rack stock-in (`/r/`; reading open, stock-in needs a worker app session or `warehouse:create`, recorded as `performedBy`)** — `POST /api/public/rack-qr/:rackId/stock-in` (`public-rack-qr.ts:667`)
    → `findRack` (`:208`) → PER-PIECE: each scanned sticker = one `rack_items` row, qty forced to 1 →
-   `buildRackStockInStatements` (`:128`) is move-aware + idempotent (also touches `fg_units`/`job_cards`).
+   `stockInToRack` (`src/api/lib/rack-stock-in.ts:214`) is move-aware + idempotent (also touches `fg_units`/`job_cards`).
 4. **Piece-sticker → rack (`/p/`; reading open, set/clear needs a worker app session or `warehouse:create`, each change written to `stock_movements` with that name)** — `POST /api/public/rack-write/:token/rack` (`public-rack-write.ts:237`)
    → `resolveCard` (`:85`, archive-aware) → `applyPackingRack` (`packing-rack-write.ts:82`) sets/clears the
    rackingNumber AND mirrors `rack_items`. Both `/r/` and `/p/` (plus office + worker) build the move-match
@@ -87,13 +87,13 @@ is enforced by hand in the handler, not by the middleware.
 | `GET /` (racks list) | `src/api/routes/warehouse.ts:248` | Rack grid + occupancy read |
 | `replaceRackItems` | `src/api/routes/warehouse.ts:204` | Rewrite a rack's `rack_items` set |
 | `POST /movements` | `src/api/routes/warehouse.ts:497` | Stock in/out movement ledger write |
-| `buildRackStockInStatements` | `src/api/routes/public-rack-qr.ts:128` | Move-aware idempotent per-piece stock-in |
-| `POST /:rackId/stock-in` | `src/api/routes/public-rack-qr.ts:667` | Rack QR stock-in handler (signed-in only) |
+| `stockInToRack` | `src/api/lib/rack-stock-in.ts:214` | Move-aware idempotent per-piece stock-in |
+| `POST /:rackId/stock-in` | `src/api/routes/public-rack-qr.ts:481` | Rack QR stock-in handler (signed-in only) |
 | `resolveCard` | `src/api/routes/public-rack-write.ts:85` | Archive-aware token → packing card |
 | `POST /:token/rack` | `src/api/routes/public-rack-write.ts:237` | `/p/` set/clear rackingNumber (signed-in only) |
 | `POST /:token/advance` | `src/api/routes/public-do-qr.ts:715` | Public DO forward transition (dispatch/deliver) |
 | `resolveToken` | `src/api/routes/public-do-qr.ts:181` | 64-hex qrtoken → DO(s) resolver |
-| `applyPackingRack` | `src/api/lib/packing-rack-write.ts:82` | Rack set/clear + `rack_items` occupancy mirror |
+| `applyPackingRack` | `src/api/lib/packing-rack-write.ts:93` | Rack set/clear + `rack_items` occupancy mirror |
 | `ensurePiecePicsRackingColumn` | `src/api/lib/packing-rack-write.ts:41` | Shared mig-0192 DDL self-apply |
 | `packingPieceIdentity` | `src/api/lib/packing-piece-identity.ts:48` | Shared description + notes move-match key |
 | `POST /login` | `src/api/routes/auth.ts:164` | Session + CSRF cookie issue (TOTP-aware) |
@@ -137,7 +137,7 @@ is enforced by hand in the handler, not by the middleware.
 - **Change the QC cron slot logic** → edit `currentSlotIso` (`qc-pending.ts:310`) and keep `generatePendingForSlot`
   (`:1699`) dedupe on `scheduledSlotAt`; verify the trigger in `worker.ts:757` still does its CRON_SECRET check.
 - **Touch a rack stock-in path** → change the shared `applyPackingRack` (`packing-rack-write.ts:82`) /
-  `buildRackStockInStatements` (`public-rack-qr.ts:128`); NEVER re-implement `packingPieceIdentity`. Verify with
+  `stockInToRack` (`src/api/lib/rack-stock-in.ts:214`); NEVER re-implement `packingPieceIdentity`. Verify with
   `tests/rack-qr-per-piece.test.mjs` / `tests/packing-piece-identity.test.mjs`.
 - **Add a public (no-login) scan endpoint** → add it under an existing `PUBLIC_PREFIXES` entry ONLY with a manual
   token/secret gate + idempotency; add a case to `tests/security-public-endpoints.test.mjs`.
