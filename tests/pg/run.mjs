@@ -42,6 +42,8 @@ const SHARED = [
   "rack-stock-in-record", "purchase-invoices-slim", "list-read-checks", "voucher-lists", "lists-ask-few-2",
   // a price nobody set, taken from the purchase invoice
   "supplier-invoice-price", "supplier-binding-learn",
+  // AI Connector: several requests, people, apps or modules in one save
+  "ai-connector-several",
 ];
 
 const node = (args) => spawnSync(process.execPath, ["--import", "./tests/_tsx-own-cache.mjs", ...args], { stdio: "inherit" }).status;

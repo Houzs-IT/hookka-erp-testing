@@ -679,6 +679,11 @@ PR A of A–F):
   (AI token → 403; only the caller's own waiting rows, others → per-row 404; each
   row runs the single Approve path — claim, stale re-read (409), run, audit — one
   after another; the result of every row is returned and shown).
+- Several at once (owner 2026-12-27): every list has ticks (on a phone after "Select") and one bar of actions, asked
+  once with how many and what changes. Modules (also "Select all shown" of a search) go to Off / Normal / + High-risk
+  in one `/admin/switches` call; `POST /admin/requests/decide {ids, decision}`, `POST /admin/access/remove {userIds}`,
+  `/admin/revoke` and `/me/revoke` `{tokenIds}`: ≤ 200, all or none, one audit entry each (`lib/mcp-people-lists.ts`).
+  Everyone › Waiting: Stop; Done and Expired: Retry, for rows that offer it. Rejected has no Retry, so no ticks.
 - AI permissions: presets Read-only (all Off) / Everyday (all Normal) / Full
   access (High where the module has high-risk; asks first), with "Current" or
   "Custom"; Everyday and Full also switch the main switch on, Read-only leaves it.
@@ -694,7 +699,7 @@ PR A of A–F):
   **Meetings & email** (`mcp_action_meetings_email`, NEW, **default ON**:
   `propose_meeting` / `propose_email` need it and the main switch). One call:
   `POST /api/mcp-admin/admin/switches` (Super Admin; `{preset}` or `{switches:
-  [{module, normal, high}]}` ≤ 500) → `lib/mcp-switch-plan.ts applySwitchList`
+  [{module, normal, high}]}` ≤ 200) → `lib/mcp-switch-plan.ts applySwitchList`
   writes only what changes in ONE `db.batch` (one transaction), with one audit
   row per changed switch (`ai-connector`, `switch:<key>`) in the same batch.
   `/admin/overview` returns `plan` (rows, preset, main). The old single-switch
