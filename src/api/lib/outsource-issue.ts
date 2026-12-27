@@ -360,6 +360,28 @@ export async function loadIssuedCards(db: Runner, orgId: string, cardIds: string
   return new Set((res.results ?? []).map((row) => text(row.jobCardId, row.job_card_id)));
 }
 
+/** Of these cards, the ones that are at an outsource worker and not back yet. */
+export async function cardsStillOutside(db: Runner, cardIds: string[]): Promise<Set<string>> {
+  if (cardIds.length === 0) return new Set();
+  const cards = (
+    await withTable(db, () =>
+      db
+        .prepare(`SELECT issue_id, job_card_id FROM outsource_issue_cards WHERE job_card_id IN (${placeholders(cardIds.length)})`)
+        .bind(...cardIds)
+        .all<Row>(),
+    )
+  ).results ?? [];
+  if (cards.length === 0) return new Set();
+  const issueOf = (row: Row) => text(row.issueId, row.issue_id);
+  const issues = [...new Set(cards.map(issueOf))];
+  const open = await db
+    .prepare(`SELECT id FROM outsource_issues WHERE id IN (${placeholders(issues.length)}) AND status <> 'COMPLETED'`)
+    .bind(...issues)
+    .all<Row>();
+  const notBack = new Set((open.results ?? []).map((row) => text(row.id)));
+  return new Set(cards.filter((row) => notBack.has(issueOf(row))).map((row) => text(row.jobCardId, row.job_card_id)));
+}
+
 async function findIssueById(db: Runner, orgId: string, id: string): Promise<OutsourceIssue | null> {
   const row = await freshFirst<Row>(
     db,

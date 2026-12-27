@@ -1,5 +1,6 @@
 import { DEAD_STOCK_LOCKED, isDeadStockOrder } from "../lib/dead-stock-marks";
 import { freshReads } from "../lib/db-reads";
+import { finishedWithPacking, finishFibreWithPacking } from "../lib/fibre-with-packing";
 import { STEP_FROM_STOCK, stockFilledAmong } from "../lib/spare-wip-store";
 import { resolveSearchLimit, SEARCH_ROW_MAX, splitSearchPage } from "./production-orders/po-search";
 import { historyLimit, parseHistoryCursor, type HistoryPage } from "./production-orders/po-history";
@@ -1881,6 +1882,13 @@ async function postScannedOrder(db: D1Database, poId: string): Promise<void> {
   }
 }
 
+/** Packing of this order was just finished by a scan: its open Fibre goes with it. */
+async function finishFibreOf(c: Context<Env>, db: D1Database, poId: string): Promise<void> {
+  for (const { po, card } of await finishFibreWithPacking(db, [poId])) {
+    scheduleFireAndForget(c, fireAndForgetSyncJc(c, card, po));
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Pillow carton fan-out (owner 2026-11-20: 「pillow 全部都一箱」). The carton's
 // packing sticker carries ONE pillow's card; when that card completes, the
@@ -1978,6 +1986,7 @@ async function completeCartonPillows(
         touched = true;
       }
       if (!touched) continue;
+      await finishFibreOf(c, db, sib.id);
       const after = await recomputePoStatusAndProgress(db, sib.id);
       if (after?.after?.status === "COMPLETED") {
         await postProductionOrderCompletion(db, sib.id);
@@ -2474,6 +2483,11 @@ app.post("/:id/scan-complete", async (c) => {
     }
     assignedSlot = took;
     if (took === 1) newCompletedAt = nowIso;
+    // Fibre that was finished with Packing has nobody's name yet: one sticker
+    // signs the whole line (owner 2026-12-27).
+    if (took === 1 && slots.every((s) => !s.pic1Id) && (await finishedWithPacking(db, target.jc))) {
+      for (const s of slots) if (s.id !== target.slot.id) await claimPieceSlot(db, s.id, worker, nowIso);
+    }
   }
 
   // Rollup: one scanned piece marks the JC COMPLETED (whole-WIP rule).
@@ -2522,6 +2536,7 @@ app.post("/:id/scan-complete", async (c) => {
     // F2 — labor cost posting (idempotent per jobCardId).
     await postJobCardLabor(db, mergedJc.id, target.po.id);
     await consumeRmForScannedJc(db, target.po.id, mergedJc);
+    if ((target.jc.departmentCode || "").toUpperCase() === "PACKING") await finishFibreOf(c, db, target.po.id);
   }
 
   // PO progress rollup. currentDepartment is refreshed here (with a SOFA
