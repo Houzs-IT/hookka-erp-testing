@@ -301,12 +301,7 @@ app.post("/settle-period", async (c) => {
   }
 
   // Effective-dated rules for the punch shortfall (resolved per date).
-  let versions: Awaited<ReturnType<typeof loadPayRuleVersions>> = [];
-  try {
-    versions = await loadPayRuleVersions(c.var.DB);
-  } catch {
-    versions = [];
-  }
+  const versions = await loadPayRuleVersions(c.var.DB);
 
   const tally: Record<string, number> = {
     applied: 0,

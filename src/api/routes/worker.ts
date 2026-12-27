@@ -115,6 +115,8 @@ import { loadHolidaySet } from "../lib/agent-learning";
 import { dayRange, leaveWords, tellDeciders } from "../lib/worker-request-notice";
 import { operatorSafeError } from "../../lib/humanize-error";
 import { onceSelfApply, selfApplyForRead } from "../lib/self-apply";
+import { stopIfRefused } from "../lib/refused-reads";
+import { isNoAnswer } from "../lib/supabase-compat";
 
 const app = new Hono<Env>();
 
@@ -2418,6 +2420,7 @@ app.get("/payslips", async (c) => {
         .filter((p) => p.kind === "NO_RATE" && p.workerIds.includes(workerId))
         .map((p) => ({ completedDate: p.completedDate, poNo: p.poNo, itemCode: p.missing.join(", "), quantity: p.quantity }));
     } catch (e) {
+      if (isNoAnswer(e)) throw e;
       console.error(`[worker/payslips] piece sync failed for ${workerId} ${snapPeriod}, showing saved piece wages only:`, e);
     }
     pieceLines = await loadWorkerPieceLines(c.var.DB, workerId, snapPeriod);
@@ -2440,6 +2443,8 @@ app.get("/payslips", async (c) => {
     ? await kpiRead
     : await workerKpiPayoutsForPayroll(c, snapPeriod, [{ id: workerId, departmentCode: mine.departmentCode ?? null }]);
   const kpiAllowanceSen = kpiOf.get(workerId) ?? 0;
+  // With an old copy the renewal behind it reads too; that one looks for itself.
+  if (!old) stopIfRefused(c.var.DB);
 
   return c.json({
     success: true,
@@ -2536,7 +2541,7 @@ async function buildWorkerDayDetail(
       .prepare("SELECT value FROM kv_config WHERE key = ?")
       .bind("public_holidays")
       .first<{ value: string | null }>(),
-    loadPayRuleVersions(db).catch(() => []),
+    loadPayRuleVersions(db),
     db
       .prepare("SELECT date, hours FROM payroll_hour_deductions WHERE workerId = ? AND date LIKE ? ORDER BY date")
       .bind(workerId, `${period}-%`)
