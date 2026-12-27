@@ -1,5 +1,6 @@
 import { DEAD_STOCK_LOCKED, isDeadStockOrder } from "../lib/dead-stock-marks";
 import { freshReads } from "../lib/db-reads";
+import { loadOrderProgress, PROGRESS_KINDS, type ProgressKind } from "../lib/order-list-progress";
 import { finishedWithPacking, finishFibreWithPacking } from "../lib/fibre-with-packing";
 import { STEP_FROM_STOCK, stockFilledAmong } from "../lib/spare-wip-store";
 import { resolveSearchLimit, SEARCH_ROW_MAX, splitSearchPage } from "./production-orders/po-search";
@@ -620,6 +621,18 @@ app.get("/overdue-counts", async (c) => {
   return c.json({ success: true, ...(result as object) });
 });
 
+// GET /api/production-orders/progress?of=sales|service|consignment
+app.get("/progress", async (c) => {
+  const refused = await requireAnyRead(c, PRODUCTION_ORDERS_READ, ["operations"]);
+  if (refused) return refused;
+  const of = c.req.query("of") as ProgressKind;
+  if (!PROGRESS_KINDS.includes(of)) {
+    return c.json({ success: false, error: "Say which orders: sales, service or consignment" }, 400);
+  }
+  const scope = await salesOrderScopeSql(c, "po.salesOrderId", "po.consignmentOrderId");
+  const data = await loadOrderProgress(c.var.DB, getOrgId(c), of, scope);
+  return c.json({ success: true, data });
+});
 
 // ---------------------------------------------------------------------------
 // GET /api/production-orders/tracker-summary

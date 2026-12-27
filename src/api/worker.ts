@@ -1518,7 +1518,7 @@ import packingLists from "./routes/packing-lists";
 import publicDoQr from "./routes/public-do-qr";
 // Rack STOCK-IN from a rack's QR page. Reads are public (PUBLIC_PREFIXES
 // "/api/public/rack-qr/" in lib/auth-middleware.ts); stock-in needs a sign-in.
-// Writes via the SAME buildRackStockInStatements helper the worker route uses.
+// Writes via the same stockInToRack (lib/rack-stock-in.ts) as the worker route.
 import publicRackQr from "./routes/public-rack-qr";
 // Public packing-sticker → RACK assignment (no login — the unguessable 64-hex
 // job_card qr_token IS the credential; auth bypass via PUBLIC_PREFIXES

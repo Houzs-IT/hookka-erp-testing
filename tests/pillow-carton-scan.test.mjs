@@ -47,8 +47,8 @@ test("stickers already printed are not affected: a pillow with its own sticker t
 });
 
 test("the /r/ rack page's scan-in racks the carton's riders too", () => {
-  const q = readFileSync("src/api/routes/public-rack-qr.ts", "utf8");
-  assert.match(q, /await rackCartonRiders\(c\.var\.DB, it\.jobCardId, rackLabel\);/);
+  const q = readFileSync("src/api/lib/rack-stock-in.ts", "utf8");
+  assert.match(q, /await rackCartonRiders\(db, cardId, rackLabel\);/);
   const w = readFileSync("src/api/lib/packing-rack-write.ts", "utf8");
   assert.match(w, /export async function rackCartonRiders\(/);
   assert.match(w, /if \(res\.ok && jobCardId\) await rackCartonRiders\(db, jobCardId, rackingNumber \?\? ""\);/);

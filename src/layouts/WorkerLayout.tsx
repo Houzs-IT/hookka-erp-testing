@@ -24,6 +24,7 @@ import {
 import { useAutoUpdateOnNavigate } from "@/lib/use-version-check";
 import { useDay } from "@/pages/worker/use-day";
 import { WORKER_ME_KEY, forgetWorkerCopies } from "@/lib/worker-copies";
+import { armSound } from "@/lib/scan/feedback";
 import { LoadNotice } from "@/components/layout/load-notice";
 import PwaInstallPrompt from "@/components/pwa-install-prompt";
 import { HighlightFromUrl } from "@/components/HighlightFromUrl";
@@ -37,6 +38,9 @@ export { WORKER_ME_KEY };
 // for 10 minutes. A phone on a stand scans for hours without a touch, so a request counts as use too.
 let askedAt = 0;
 const WORKER_QUIET = { awayMs: 2 * 60_000, idleMs: 10 * 60_000, usedAt: () => askedAt };
+
+// The first tap anywhere in the app lets the scanner beep.
+armSound();
 
 export type WorkerMe = {
   id: string;

@@ -202,6 +202,10 @@ test("a sentence that names a button uses the button's own word", () => {
     "scan.rackNotSaved": ["common.save"],
     "scan.stockInHow": ["scan.stockIn"],
     "scan.stockInFail": ["scan.stockIn"],
+    "scan.rackFull": ["scan.stockIn"],
+    "scan.rackBoxGone": ["scan.stockIn"],
+    "scan.rackNoLine": ["scan.stockIn"],
+    "scan.rackLeave": ["common.exit"],
   };
   const label = (t, key) => t(key).replace(/\s*[(（]\{n\}[)）]/, "");
   everyLanguage((t, lang) => {
@@ -263,4 +267,17 @@ test("no answer: no internet, a slow line, a busy server and a sign-in that ende
       n.doneNotice(t, { fullDept: "Upholstery", by: ["A", "B"] }), n.doneNotice(t, { mine: true, pieces: 3 }),
     ]) clean(text(notice), lang);
   });
+});
+
+test("a box that is no longer in the system: said in the worker's language, with its name", async () => {
+  const { rackSaid } = await import("../src/pages/worker/use-stock-in.ts");
+  const said = {};
+  everyLanguage((t, lang) => {
+    const { tone, text: words } = rackSaid(t, { what: "boxGone", names: ["Divan 6FT · SO-7"] });
+    assert.equal(tone, "no");
+    assert.ok(words.endsWith("\nDivan 6FT · SO-7"), lang);
+    clean(words, lang);
+    said[lang] = words;
+  });
+  assert.equal(new Set(Object.values(said)).size, 4);
 });
