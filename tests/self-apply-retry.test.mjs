@@ -24,6 +24,7 @@ import {
   memoizeSelfApply,
   isBenignSelfApplyError,
 } from "../src/api/lib/self-apply.ts";
+import { isTransientDbError } from "../src/api/lib/supabase-compat.ts";
 
 function db(failOn = () => null) {
   const ran = [];
@@ -78,6 +79,22 @@ test("a real failure names the statement that failed", async () => {
     assert.match(e.message, /boom/);
     return true;
   });
+});
+
+test("a database that was only busy is told apart from a refused statement", async () => {
+  const closed = () => Object.assign(new Error("write CONNECTION_CLOSED db.example:5432"), { code: "CONNECTION_CLOSED" });
+  const failWith = async (failOn) => {
+    try {
+      await runSelfApply(db(failOn), "t", ["A", "B"]);
+    } catch (e) {
+      return isTransientDbError(e);
+    }
+    assert.fail("should have thrown");
+  };
+  assert.equal(await failWith(closed), true, "the request says: please try again");
+  assert.equal(await failWith(() => new Error("max clients reached in session mode")), true);
+  assert.equal(await failWith((sql) => (sql === "B" ? new Error("permission denied") : closed())), false);
+  assert.equal(await failWith(() => new Error("permission denied")), false);
 });
 
 test("THE BUG: a failed round is not remembered as done", async () => {
