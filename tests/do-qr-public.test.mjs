@@ -120,7 +120,7 @@ test("public advance reuses the office PUT core + notice core (no second write p
     "must import queueDoCustomerNotice from routes/delivery-orders",
   );
   assert.match(publicRoute, /applyDeliveryOrderUpdate\(c,\s*d\.id,/);
-  assert.match(publicRoute, /queueDoCustomerNotice\(c,\s*d\.id,/);
+  assert.match(publicRoute, /queueDoCustomerNotice\(c,\s*id,/);
   // No UPDATE/INSERT/DELETE statements of its own — reads only.
   assert.ok(
     !/\b(UPDATE|INSERT|DELETE)\b/.test(publicRoute.replace(/\/\/[^\n]*/g, "")),

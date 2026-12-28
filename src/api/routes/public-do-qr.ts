@@ -40,6 +40,7 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
+import { behindReply } from "../lib/behind-reply";
 import { ensureQrTokenColumns } from "../lib/do-qr-token";
 import {
   applyDeliveryOrderUpdate,
@@ -856,6 +857,7 @@ app.post("/:token/advance", async (c) => {
 
     const step = STEP[action];
     const results: AdvanceResult[] = [];
+    const notices: string[] = [];
     for (const d of resolved.dos) {
       const from = (d.status || "").toUpperCase();
       // Edit mode: only dispatch the DOs the user kept items on. A DRAFT DO not
@@ -974,23 +976,7 @@ app.post("/:token/advance", async (c) => {
       // lines invoice + send the normal notice.)
       if (incomplete) continue;
 
-      // Queue the SAME customer notice the office click queues (dispatch
-      // notice / invoice notice). Best-effort — the transition is already
-      // committed; a notice hiccup must not fail the scan. The endpoint is
-      // idempotent (dispatchEmailAt / deliveredEmailAt claims), so an
-      // office re-click later cannot double-send.
-      try {
-        const noticeRes = await queueDoCustomerNotice(c, d.id, {
-          kind: step.kind,
-        });
-        // Consume the body so the Response doesn't leak.
-        await noticeRes.json().catch(() => undefined);
-      } catch (noticeErr) {
-        console.warn(
-          `[public-do-qr] ${d.doNo}: customer notice after ${action} failed:`,
-          noticeErr instanceof Error ? noticeErr.message : noticeErr,
-        );
-      }
+      notices.push(d.id);
     }
 
     // Fresh summary so the page can re-render the new statuses without a
@@ -1006,6 +992,12 @@ app.post("/:token/advance", async (c) => {
       blocked: results.filter((r) => r.outcome === "BLOCKED").length,
       failed: results.filter((r) => r.outcome === "FAILED").length,
     };
+    // After the answer: drawing and storing each PDF held the driver up for seconds
+    // (HK-0225). One at a time; fireCustomerNoticeBestEffort is the second try, inside
+    // the same 30 s that work after an answer gets.
+    behindReply(c, (async () => {
+      for (const id of notices) await queueDoCustomerNotice(c, id, { kind: step.kind });
+    })());
     return c.json({ success: true, data: { action, results, ...tally, summary } });
   } catch (err) {
     console.error("[POST /api/public/do-qr/:token/advance] failed:", err);
