@@ -5,10 +5,10 @@
 // all their codes out again.
 //
 // `job_card_barcodes` keeps the codes. The five-minute job adds the cards that
-// are not in it yet; a scan only reads it. A code it does not know (a card made in
-// the last minutes, a database where the job has not run) is looked up among all
-// cards of the department as before: a late or missing table makes a scan slower,
-// it never makes a card impossible to find.
+// are not in it yet; a scan reads it together with the few cards it does not hold
+// yet, so a new card counts from the moment it is made. A code found in neither (or
+// no table at all) is looked up among all cards of the department as before: a late
+// or missing table makes a scan slower, never a card impossible to find.
 // ---------------------------------------------------------------------------
 import { deptOfBarcodeToken, deriveBarcodeToken } from "../../lib/job-card-id";
 import { onceSelfApply } from "./self-apply";
@@ -33,15 +33,23 @@ const ensureTable = onceSelfApply("card-barcodes", [
 export async function cardOfBarcode(db: D1Database, code: string): Promise<Card | null> {
   const deptCode = deptOfBarcodeToken(code);
   if (!deptCode) return null;
-  const claims = async (sql: string, value: string) =>
-    ((await db.prepare(sql).bind(value).all<Card>()).results ?? []).filter(
+  const claims = async (sql: string, ...values: string[]) =>
+    ((await db.prepare(sql).bind(...values).all<Card>()).results ?? []).filter(
       (j) => deriveBarcodeToken(j.id, j.departmentCode ?? deptCode) === code,
     );
+  // The second half: cards made since the last run. One of them may share the code
+  // of a kept card, and then neither may be opened.
   const kept = await claims(
     `SELECT jc.id, jc.productionOrderId, jc.departmentCode
        FROM job_card_barcodes b JOIN job_cards jc ON jc.id = b.job_card_id
-      WHERE b.token = ?`,
+      WHERE b.token = ?
+     UNION ALL
+     SELECT jc.id, jc.productionOrderId, jc.departmentCode
+       FROM job_cards jc
+      WHERE jc.departmentCode = ?
+        AND NOT EXISTS (SELECT 1 FROM job_card_barcodes b WHERE b.job_card_id = jc.id)`,
     code,
+    deptCode,
   ).catch(() => []);
   // Every status: a finished card scanned again has to say "already done".
   // Three short columns only: with wipKey in it this list once broke the scan.
