@@ -47,7 +47,8 @@ import { whyLost } from "./lost";
 import { TRY_AGAIN_MS, isRenewing } from "./use-worker-answer";
 import type { Lost } from "./scan-types";
 import { deptLabel } from "@/lib/status-labels";
-import { todayYmdMY } from "@/lib/utils";
+import { mytWallClock, todayYmdMY } from "@/lib/utils";
+import { clockOutIsEarly } from "@/lib/punch-early";
 
 // workerFetch handles auth + 401 redirect, but we still want runtime-typed
 // JSON parsing on top — cast through a passthrough envelope schema.
@@ -496,6 +497,8 @@ export default function WorkerHomePage() {
   // Punch refused for having no location → a popup in the worker's language
   // (owner 2026-11-23: 「打卡不到 记得要有弹窗 并且是跟着语言的」).
   const [locPopup, setLocPopup] = useState(false);
+  // Clock Out tapped within the first hour: asked first, see lib/punch-early.ts.
+  const [askOut, setAskOut] = useState(false);
 
   // Dashboard date range — defaults to THIS MONTH (owner 2026-06-12), so the
   // stat cards read as the month-to-date the worker's pay estimate covers.
@@ -1043,6 +1046,40 @@ export default function WorkerHomePage() {
         </div>
       )}
 
+      {/* Clocking out so soon is mostly a second tap on the button that was Clock In. */}
+      {askOut && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-labelledby="early-out-title">
+          <div className="w-full max-w-sm overflow-hidden rounded-2xl bg-white shadow-xl">
+            <div className="flex items-center gap-2 bg-[#9C6F1E] px-4 py-3 text-white">
+              <Clock className="h-5 w-5 shrink-0" />
+              <span id="early-out-title" className="text-base font-bold">{t("home.earlyOutTitle")}</span>
+            </div>
+            <p className="px-4 py-3 text-base font-semibold text-[#1F1D1B]">
+              {t("home.earlyOutText").replace("{time}", data.attendance?.clockIn ?? "")}
+            </p>
+            <div className="space-y-2 px-4 pb-4 pt-1">
+              <button
+                type="button"
+                onClick={() => setAskOut(false)}
+                className="min-h-14 w-full rounded-xl bg-[#3E6570] px-3 py-2 text-base font-bold text-white active:translate-y-[1px]"
+              >
+                {t("home.earlyOutStay")}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAskOut(false);
+                  void handleClock("CLOCK_OUT");
+                }}
+                className="min-h-12 w-full rounded-xl border border-[#D8D1C3] bg-white px-3 py-2 text-base font-semibold text-[#374151]"
+              >
+                {t("home.earlyOutGo")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Greeting */}
       <div>
         <p className="text-sm text-[#5A5550]">{t("home.hello")},</p>
@@ -1231,7 +1268,10 @@ export default function WorkerHomePage() {
             {!clockedOut && (
               <button
                 type="button"
-                onClick={() => handleClock("CLOCK_OUT")}
+                onClick={() => {
+                  if (clockOutIsEarly(data.attendance?.clockIn, mytWallClock().toISOString().slice(11, 16))) setAskOut(true);
+                  else void handleClock("CLOCK_OUT");
+                }}
                 disabled={clocking}
                 className="block w-full h-20 rounded-xl bg-[#3E6570] hover:bg-[#355863] text-white text-xl font-bold tracking-wide shadow-md active:shadow-sm active:translate-y-[1px] transition-all disabled:opacity-60"
               >
