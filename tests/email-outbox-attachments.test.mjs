@@ -53,6 +53,20 @@ test("storeOutboxAttachments keeps the inline shape when Storage is not configur
   assert.deepEqual(out, inline);
 });
 
+// BUG-2026-12-28-111942: the order is stamped as emailed before the upload, and work
+// after an answer is cut at 30 s, so a hung upload lost the email for good.
+test("an upload that hangs is given up, and the file goes inline", { timeout: 5_000 }, async (t) => {
+  const waits = [];
+  t.mock.method(AbortSignal, "timeout", (ms) => { waits.push(ms); return AbortSignal.abort(); });
+  t.mock.method(globalThis, "fetch", (_url, init) => new Promise((_, no) => {
+    if (init.signal?.aborted) no(init.signal.reason);
+  }));
+  const inline = [{ filename: "a.pdf", contentBase64: "JVBERi0=" }];
+  const out = await storeOutboxAttachments({ SUPABASE_PROJECT_REF: "x", SUPABASE_SERVICE_KEY: "x" }, "oe-test", inline);
+  assert.deepEqual(out, inline);
+  assert.ok(waits[0] <= 10_000, `gave up only after ${waits[0]} ms`);
+});
+
 const outbox = readFileSync(
   new URL("../src/api/lib/email-outbox.ts", import.meta.url),
   "utf8",
