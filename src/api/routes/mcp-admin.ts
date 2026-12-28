@@ -17,6 +17,8 @@ import type { Env } from "../worker";
 import { requireSuperAdmin } from "../lib/rbac";
 import { buildAuditStatement, emitAudit } from "../lib/audit";
 import { DEFAULT_ORG_ID } from "../lib/tenant";
+import { freshReads } from "../lib/db-reads";
+import { decideRequests, disconnectApps, idList, removeAccess, type AuditStatement } from "../lib/mcp-people-lists";
 import { ensureNotificationsUserColumn } from "./it-support";
 import { appLabel, ensureMcpTables, hasMcpAccess, listWrongAnswers, issueTokens, randomToken, revokeToken, revokeUserTokens } from "../lib/mcp-store";
 import { listAiChanges, proposeUndo } from "../lib/mcp-undo";
@@ -86,7 +88,7 @@ app.get("/me", async (c) => {
   await ensureMcpTables(db);
   const me = uid(c);
   const allowed = await hasMcpAccess(db, me, role(c));
-  const toks = await db
+  const toks = await freshReads(db)
     .prepare(
       `SELECT t.id, t.user_id, t.created_at, t.last_used_at, cl.client_name
          FROM mcp_tokens t LEFT JOIN mcp_oauth_clients cl ON cl.client_id = t.client_id
@@ -163,8 +165,18 @@ app.post("/me/request", async (c) => {
   return c.json({ success: true, data: { pending: true } });
 });
 
+const auditStatement = (c: Context<Env>): AuditStatement => (e) => buildAuditStatement(c, e);
+
+/** Several apps at once: all or none, one audit entry each (lib/mcp-people-lists.ts). */
+async function disconnectList(c: Context<Env>, tokenIds: unknown, owner?: string): Promise<Response> {
+  const list = idList(tokenIds, "app");
+  const r = list.ok ? await disconnectApps(c.var.DB, list.ids, auditStatement(c), owner) : list;
+  return r.ok ? c.json({ success: true, data: { revoked: r.revoked } }) : c.json({ success: false, error: r.error }, r.status);
+}
+
 app.post("/me/revoke", async (c) => {
-  const body = (await c.req.json().catch(() => ({}))) as { tokenId?: unknown };
+  const body = (await c.req.json().catch(() => ({}))) as { tokenId?: unknown; tokenIds?: unknown };
+  if (body.tokenIds !== undefined) return disconnectList(c, body.tokenIds, uid(c));
   const tokenId = typeof body.tokenId === "string" ? body.tokenId : "";
   if (!tokenId) return c.json({ success: false, error: "tokenId required" }, 400);
   const nRevoked = await revokeToken(c.var.DB, tokenId, uid(c));
@@ -684,6 +696,8 @@ app.get("/admin/overview", async (c) => {
   if (denied) return denied;
   const db = c.var.DB;
   await ensureMcpTables(db);
+  // Who is connected, allowed and asking, and the switches: read again right after each change (C29).
+  const fresh = freshReads(db);
   const now = new Date();
   const nowIso = now.toISOString();
   const myDay = new Date(now.getTime() + 8 * 3600 * 1000).toISOString().slice(0, 10); // Malaysia date
@@ -695,7 +709,7 @@ app.get("/admin/overview", async (c) => {
   const eightDaysAgo = new Date(now.getTime() - 8 * 24 * 3600 * 1000).toISOString();
   const monthAgo = new Date(now.getTime() - 30 * 24 * 3600 * 1000).toISOString();
   const [conns, allowedRows, reqs, calls, today, week, timing, gaps] = await Promise.all([
-    db
+    fresh
       .prepare(
         `SELECT t.id, t.user_id, t.created_at, t.last_used_at, cl.client_name, u.displayName AS display_name, u.email, u.role
            FROM mcp_tokens t
@@ -706,13 +720,13 @@ app.get("/admin/overview", async (c) => {
       )
       .bind(nowIso)
       .all<Record<string, unknown>>(),
-    db
+    fresh
       .prepare(
         `SELECT a.user_id, a.approved_at, u.displayName AS display_name, u.email, u.role
            FROM mcp_access a LEFT JOIN users u ON u.id = a.user_id ORDER BY a.approved_at DESC`,
       )
       .all<Record<string, unknown>>(),
-    db
+    fresh
       .prepare(
         `SELECT r.id, r.user_id, r.reason, r.status, r.created_at, u.displayName AS display_name, u.email, u.role
            FROM mcp_access_requests r LEFT JOIN users u ON u.id = r.user_id
@@ -775,7 +789,7 @@ app.get("/admin/overview", async (c) => {
       changeModules: catalogModules().map((m) => ({ ...m })),
       moduleSwitches: await moduleSwitches(db),
       // AI permissions tab (redesign 2026-12-16): every row, its level, and which preset matches.
-      plan: await readPlan(db),
+      plan: await readPlan(fresh),
       limits: LIMITS,
       latency: {
         last24h: latencyByTool(timingRows.filter((r) => r.at >= dayAgo)),
@@ -819,22 +833,46 @@ async function grant(c: Context<Env>, userId: string): Promise<void> {
     .run();
 }
 
-async function notifyUser(c: Context<Env>, userId: string, title: string, message: string): Promise<void> {
+async function notifyUsers(c: Context<Env>, userIds: string[], title: string, message: string): Promise<void> {
   try {
     const db = c.var.DB;
     await ensureNotificationsUserColumn(db);
-    const u = await db.prepare("SELECT orgId FROM users WHERE id = ?").bind(userId).first<Record<string, unknown>>();
-    await db
-      .prepare(
-        `INSERT INTO notifications (id, type, title, message, severity, is_read, link, created_at, org_id, user_id)
-         VALUES (?, 'SYSTEM', ?, ?, 'INFO', 0, '/settings/ai-connector', ?, ?, ?)`,
-      )
-      .bind(`mcpn_${randomToken(10)}`, title, message, new Date().toISOString(), (u && s(u, "orgId", "orgid")) || DEFAULT_ORG_ID, userId)
-      .run();
+    const us = await db.prepare(`SELECT id, orgId FROM users WHERE id IN (${userIds.map(() => "?").join(",")})`).bind(...userIds).all<Record<string, unknown>>();
+    const orgOf = new Map((us.results ?? []).map((u) => [s(u, "id"), s(u, "orgId", "orgid")]));
+    const at = new Date().toISOString();
+    await db.batch(
+      userIds.map((userId) =>
+        db
+          .prepare(
+            `INSERT INTO notifications (id, type, title, message, severity, is_read, link, created_at, org_id, user_id)
+             VALUES (?, 'SYSTEM', ?, ?, 'INFO', 0, '/settings/ai-connector', ?, ?, ?)`,
+          )
+          .bind(`mcpn_${randomToken(10)}`, title, message, at, orgOf.get(userId) || DEFAULT_ORG_ID, userId),
+      ),
+    );
   } catch (e) {
     console.warn("[mcp-admin] notify failed:", e instanceof Error ? e.message : String(e));
   }
 }
+
+/** The person hears what was decided about their request. */
+const tellDecision = (c: Context<Env>, userIds: string[], decision: "approve" | "reject"): Promise<void> =>
+  decision === "approve"
+    ? notifyUsers(c, userIds, "AI Connector approved", "You can now connect Claude or ChatGPT to Hookka ERP. Open Settings › AI Connector for the steps.")
+    : notifyUsers(c, userIds, "AI Connector request declined", "Your admin declined the AI Connector request.");
+
+/** Several requests at once: all or none, one audit entry each (lib/mcp-people-lists.ts). */
+app.post("/admin/requests/decide", async (c) => {
+  const denied = requireSuperAdmin(c);
+  if (denied) return denied;
+  const body = (await c.req.json().catch(() => ({}))) as { ids?: unknown; decision?: unknown };
+  if (body.decision !== "approve" && body.decision !== "reject") return c.json({ success: false, error: "approve or reject" }, 400);
+  const list = idList(body.ids, "request");
+  const r = list.ok ? await decideRequests(c.var.DB, list.ids, body.decision, uid(c), auditStatement(c)) : list;
+  if (!r.ok) return c.json({ success: false, error: r.error }, r.status);
+  await tellDecision(c, r.userIds, body.decision);
+  return c.json({ success: true, data: { decided: list.ok ? list.ids.length : 0 } });
+});
 
 app.post("/admin/requests/:id/:decision", async (c) => {
   const denied = requireSuperAdmin(c);
@@ -850,12 +888,8 @@ app.post("/admin/requests/:id/:decision", async (c) => {
     .first<Record<string, unknown>>();
   if (!r) return c.json({ success: false, error: "Request not found or already decided" }, 404);
   const userId = s(r, "user_id", "userId");
-  if (decision === "approve") {
-    await grant(c, userId);
-    await notifyUser(c, userId, "AI Connector approved", "You can now connect Claude or ChatGPT to Hookka ERP. Open Settings › AI Connector for the steps.");
-  } else {
-    await notifyUser(c, userId, "AI Connector request declined", "Your admin declined the AI Connector request.");
-  }
+  if (decision === "approve") await grant(c, userId);
+  await tellDecision(c, [userId], decision);
   await emitAudit(c, { resource: "ai-connector", resourceId: userId, action: "update", after: { request: id, decision } });
   return c.json({ success: true });
 });
@@ -870,7 +904,7 @@ app.post("/admin/access", async (c) => {
   if (!u) return c.json({ success: false, error: "User not found" }, 404);
   await grant(c, userId);
   await c.var.DB.prepare("UPDATE mcp_access_requests SET status = 'APPROVED', decided_by = ?, decided_at = ? WHERE user_id = ? AND status = 'PENDING'").bind(uid(c), new Date().toISOString(), userId).run();
-  await notifyUser(c, userId, "AI Connector turned on", "You can now connect Claude or ChatGPT to Hookka ERP. Open Settings › AI Connector for the steps.");
+  await notifyUsers(c, [userId], "AI Connector turned on", "You can now connect Claude or ChatGPT to Hookka ERP. Open Settings › AI Connector for the steps.");
   await emitAudit(c, { resource: "ai-connector", resourceId: userId, action: "create", after: { access: true } });
   return c.json({ success: true });
 });
@@ -886,10 +920,21 @@ app.delete("/admin/access/:userId", async (c) => {
   return c.json({ success: true, data: { revoked } });
 });
 
+/** Take access from several people at once: all or none, one audit entry each. */
+app.post("/admin/access/remove", async (c) => {
+  const denied = requireSuperAdmin(c);
+  if (denied) return denied;
+  const body = (await c.req.json().catch(() => ({}))) as { userIds?: unknown };
+  const list = idList(body.userIds, "person");
+  const r = list.ok ? await removeAccess(c.var.DB, list.ids, auditStatement(c)) : list;
+  return r.ok ? c.json({ success: true, data: { removed: r.removed } }) : c.json({ success: false, error: r.error }, r.status);
+});
+
 app.post("/admin/revoke", async (c) => {
   const denied = requireSuperAdmin(c);
   if (denied) return denied;
-  const body = (await c.req.json().catch(() => ({}))) as { tokenId?: unknown; userId?: unknown };
+  const body = (await c.req.json().catch(() => ({}))) as { tokenId?: unknown; userId?: unknown; tokenIds?: unknown };
+  if (body.tokenIds !== undefined) return disconnectList(c, body.tokenIds);
   let revoked = 0;
   if (typeof body.tokenId === "string" && body.tokenId) revoked = await revokeToken(c.var.DB, body.tokenId);
   else if (typeof body.userId === "string" && body.userId) revoked = await revokeUserTokens(c.var.DB, body.userId);
@@ -961,11 +1006,13 @@ app.post("/admin/switches", async (c) => {
     if (!v.ok) return c.json({ success: false, error: v.error }, 400);
     list = v.list;
   }
+  // What is on now decides what is written, so it is never a remembered read (C29).
+  const db = freshReads(c.var.DB);
   // One audit row per changed switch, in the same transaction as the switches.
-  const changes = await applySwitchList(c.var.DB, list, uid(c), main, (ch) =>
+  const changes = await applySwitchList(db, list, uid(c), main, (ch) =>
     buildAuditStatement(c, { resource: "ai-connector", resourceId: `switch:${ch.key}`, action: "update", before: { [ch.label]: ch.from }, after: { [ch.label]: ch.to } }),
   );
-  return c.json({ success: true, data: { changed: changes.length, plan: await readPlan(c.var.DB) } });
+  return c.json({ success: true, data: { changed: changes.length, plan: await readPlan(db) } });
 });
 
 // ── leak check (Super Admin) ────────────────────────────────────────────────

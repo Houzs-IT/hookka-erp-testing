@@ -26,7 +26,9 @@ import { forOwnerTag } from "@/lib/ai-delegation";
 import { LoadFailed } from "@/components/load-failed";
 import { everyoneStatus, useEveryoneApprovals, type EveryoneRow } from "./useEveryoneApprovals";
 import { AiConnectorBulkPreview } from "./AiConnectorBulkPreview";
-import { pruneSelection, selectAllState, selectableIds, toggleAll, toggleOne } from "@/lib/ai-approval-select";
+import { retryableIds, selectableIds, stoppableIds } from "@/lib/ai-approval-select";
+import { usePicks, type Pick } from "./ai-pick";
+import { PickAllLine, PickBar, PickBox, type Ask, type PickAction } from "./AiPickParts";
 import { PAGE, ago, doneLabel, moduleCounts, niceField, noteLine, pairDoc, hasBefore, headlinePair, niceValue, shownPairs } from "@/lib/ai-approval-view";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32] focus-visible:ring-offset-1";
@@ -222,7 +224,7 @@ export function ApprovalRow({ r, busy, mine = false, onDecide, onRepropose, onCo
 }
 
 /** One line of the Super Admin "Everyone" view: who raised it, title, first before -> after, status, Stop. Click to open the rest. */
-function EveryoneRowView({ r, busy, onStop, onMine }: { r: EveryoneRow; busy: boolean; onStop: (id: string) => void; onMine: () => void }) {
+function EveryoneRowView({ r, busy, pick, onStop, onMine }: { r: EveryoneRow; busy: boolean; pick: Pick; onStop: (id: string) => void; onMine: () => void }) {
   const [open, setOpen] = useState(false);
   const st = everyoneStatus(r);
   const by = raisedByParts(r.ownerName, r.ownerLogin);
@@ -231,6 +233,7 @@ function EveryoneRowView({ r, busy, onStop, onMine }: { r: EveryoneRow; busy: bo
   return (
     <div className="border-t border-[#EFEBE2]">
       <div className="flex items-center gap-2.5 px-4 py-1.5">
+        <PickBox pick={pick} id={r.id} name={r.title} busy={busy} />
         <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className={`flex min-w-0 flex-1 items-center gap-2 text-left ${FOCUS}`}>
           <span aria-hidden="true" className={`shrink-0 text-[10px] text-[#8A8580] transition-transform ${open ? "rotate-90" : ""}`}>
             ▶
@@ -296,8 +299,7 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
   const ev = useEveryoneApprovals(everyone);
   const everyoneWaiting = (ev.rows ?? []).filter((r) => r.state === "waiting").length;
   const [confirm, setConfirm] = useState<"approve" | "reject" | null>(null);
-  // Ticked rows (owner 2026-12-19): only the person's own waiting changes they may approve.
-  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
+  const picksOf = usePicks();
   // Hundreds of rows (owner 2026-12-19): narrow to one module, and show PAGE lines at a time.
   const [mod, setMod] = useState("");
   const [limit, setLimit] = useState(PAGE);
@@ -348,16 +350,30 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
     });
   };
   const modWaiting = waiting.filter(inMod);
-  const selectable = selectableIds(modWaiting);
-  const sel = pruneSelection(picked, selectable);
-  const multi = !everyone && filter === "waiting" && selectable.length > 1;
-  const some = multi && sel.size > 0;
+  const shown = (rows ?? []).filter((r) => inFilter(r.state, filter) && inMod(r));
+  const evShown = (ev.rows ?? []).filter((r) => inFilter(r.state, filter) && inMod(r));
+  // Ticked rows: the person's own waiting changes they may approve (owner 2026-12-19); under Done and Expired the
+  // ones Retry can prepare again; in Everyone other people's waiting ones, to stop (owner 27 Dec 2026).
+  const deciding = !everyone && filter === "waiting";
+  const ticks = everyone ? picksOf("stop", stoppableIds(evShown)) : deciding ? picksOf("decide", selectableIds(modWaiting)) : picksOf("retry", retryableIds(shown));
+  const pick: Pick = {
+    ...ticks,
+    toggle: (id) => {
+      setConfirm(null);
+      ticks.toggle(id);
+    },
+    toggleAll: () => {
+      setConfirm(null);
+      ticks.toggleAll();
+    },
+  };
+  const sel = pick.picked;
+  const some = deciding && sel.size > 0;
   // With rows ticked the buttons act on those; with none ticked, on every waiting change (as before).
   const target = some ? modWaiting.filter((r) => sel.has(r.id)) : modWaiting;
-  const allBox = selectAllState(sel, selectable);
   const all = (what: "approve" | "reject") => {
     setConfirm(null);
-    setPicked(new Set());
+    pick.clear();
     decideAll(
       target.map((r) => r.id),
       what,
@@ -375,14 +391,47 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
   const targetCount = target.length;
   const inView = ((everyone ? ev.rows : rows) ?? []).filter((r) => inFilter(r.state, filter));
   const modules = moduleCounts(inView);
-  const shown = (rows ?? []).filter((r) => inFilter(r.state, filter) && inMod(r));
-  const evShown = (ev.rows ?? []).filter((r) => inFilter(r.state, filter) && inMod(r));
   const retryIds = everyone || filter === "waiting" ? [] : shown.filter((r) => r.retryable).map((r) => r.id);
   const listed = everyone ? evShown.length : shown.length;
   const reset = () => {
     setConfirm(null);
     setLimit(PAGE);
   };
+  /** "Approve 3 changes at once? 2 of them ..." as the heading and the words of the question. */
+  const asked = (text: string, yes: string, danger = false): Ask => {
+    const cut = text.indexOf("?") + 1;
+    return { title: text.slice(0, cut), notes: [text.slice(cut).trim()], yes, danger };
+  };
+  const now = (fn: () => void) => async () => {
+    fn();
+    return true;
+  };
+  const plural = `${sel.size} change${sel.size === 1 ? "" : "s"}`;
+  const pickActions: PickAction[] = everyone
+    ? [
+        {
+          label: "Stop",
+          ask: () => ({ title: `Stop ${plural}?`, lines: evShown.filter((r) => sel.has(r.id)).map((r) => `${r.ownerName || "Not recorded"}: ${r.title}`), notes: ["Nothing is changed. Each person is told."], yes: `Yes, stop ${sel.size}`, danger: true }),
+          run: async () => {
+            const o = await ev.stopMany([...sel]);
+            for (const m of [...new Set(o.errors)].slice(0, 3)) toast.error(m);
+            if (o.done) toast.success(`${o.done} stopped. Nothing was changed.`);
+            return o.errors.length === 0;
+          },
+        },
+      ]
+    : deciding
+      ? [
+          { label: "Reject", ask: () => asked(rejectAllText(targetCount, highCount), `Yes, reject ${targetCount}`), run: now(() => all("reject")) },
+          { label: "Approve", ask: () => asked(approveAllText(targetCount, highCount), `Yes, approve ${targetCount}`, highCount > 0), run: now(() => all("approve")) },
+        ]
+      : [
+          {
+            label: "Retry",
+            ask: () => ({ title: `Retry ${plural}?`, lines: shown.filter((r) => sel.has(r.id)).map((r) => r.title), notes: ["Each one is checked again and waits for your Approve. Nothing changes yet."], yes: `Yes, retry ${sel.size}` }),
+            run: now(() => sendAgain([...sel])),
+          },
+        ];
   const titleOf = new Map((rows ?? []).map((r) => [r.id, r.title]));
   return (
     <section ref={ref} id="ai-approvals" aria-labelledby="ai-approvals-title" className="scroll-mt-20 overflow-hidden rounded-xl border border-[#E2DDD8] bg-white shadow-sm">
@@ -462,6 +511,8 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
           {working}
         </div>
       )}
+
+      <PickBar pick={pick} noun="change" busy={busy !== null || ev.busy !== null} actions={pickActions} />
 
       <AiDelegationPanel />
 
@@ -544,6 +595,7 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
           {ev.failed && <div className="px-5 py-4"><LoadFailed onRetry={() => void ev.load()} /></div>}
           {!ev.rows && !ev.failed && <p className="px-5 py-4 text-sm text-[#6B6B66]">Loading…</p>}
           {ev.rows && !ev.failed && ev.rows.filter((r) => inFilter(r.state, filter)).length === 0 && <p className="border-t border-[#EFEBE2] px-5 py-4 text-sm text-[#6B6B66]">Nothing here in the last 7 days.</p>}
+          <PickAllLine pick={pick} busy={ev.busy !== null} />
           {evShown
             .slice(0, limit)
             .map((r) => (
@@ -551,6 +603,7 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
                 key={r.id}
                 r={r}
                 busy={ev.busy !== null}
+                pick={pick}
                 onMine={() => {
                   setWho("mine");
                   setFilter("waiting");
@@ -585,25 +638,7 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
               </div>
             </div>
           )}
-          {multi && (
-            <label className="flex cursor-pointer items-center gap-2.5 border-t border-[#EFEBE2] bg-[#FAF8F3] px-4 py-1.5 text-xs font-semibold text-[#4D4224]">
-              <input
-                type="checkbox"
-                checked={allBox === "all"}
-                ref={(el) => {
-                  if (el) el.indeterminate = allBox === "some";
-                }}
-                disabled={busy !== null}
-                onChange={() => {
-                  setConfirm(null);
-                  setPicked(toggleAll(sel, selectable));
-                }}
-                className={`h-4 w-4 cursor-pointer accent-[#6B5C32] ${FOCUS}`}
-              />
-              Select all ({selectable.length})
-              {sel.size > 0 && <span className="font-normal text-[#5A5550]">· {sel.size} selected</span>}
-            </label>
-          )}
+          <PickAllLine pick={pick} busy={busy !== null} />
           {retryIds.length > 1 && (
             <div className="flex flex-wrap items-center gap-3 border-t border-[#EFEBE2] bg-[#FAF8F3] px-4 py-1.5 text-xs text-[#5A5550]">
               <button type="button" disabled={busy !== null} className={SECONDARY_SM} onClick={() => sendAgain(retryIds)}>
@@ -624,14 +659,7 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
               onContinue={goOn}
               onRetry={(id) => sendAgain([id])}
               selected={sel.has(r.id)}
-              onSelect={
-                multi && selectable.includes(r.id)
-                  ? () => {
-                      setConfirm(null);
-                      setPicked(toggleOne(sel, r.id));
-                    }
-                  : undefined
-              }
+              onSelect={pick.on && pick.shown.includes(r.id) ? () => pick.toggle(r.id) : undefined}
             />
           ))}
         </div>
