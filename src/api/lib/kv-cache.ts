@@ -34,6 +34,7 @@ interface SwrEnvelope<T> {
   __swr: 1;
   v: T;
   soft: number; // epoch ms; value is fresh while Date.now() < soft
+  at?: number; // epoch ms the count behind v began
 }
 
 function isEnvelope<T>(x: unknown): x is SwrEnvelope<T> {
@@ -69,20 +70,28 @@ export async function cached<T>(
    *  background) before it hard-expires. Default: hardTtl(ttlSeconds). */
   // awaitStale: recompute a stale value before returning, for a cron whose work
   // outlasts the 30 s a Worker gives waitUntil.
-  opts?: { staleSeconds?: number; awaitStale?: boolean },
+  // notBefore: a kept value made before this moment (epoch ms) is made again for
+  // this answer, waited for and kept: the reader knows of a save that it may lack.
+  opts?: { staleSeconds?: number; awaitStale?: boolean; notBefore?: number },
 ): Promise<T> {
   const kv = c.env.SESSION_CACHE;
   if (!kv) return fetcher();
 
-  const store = async (value: T): Promise<void> => {
+  const store = async (value: T, at: number): Promise<void> => {
     const env: SwrEnvelope<T> = {
       __swr: 1,
       v: value,
       soft: Date.now() + ttlSeconds * 1000,
+      at,
     };
     await kv.put(key, JSON.stringify(env), {
       expirationTtl: Math.max(hardTtl(ttlSeconds), opts?.staleSeconds ?? 0),
     });
+  };
+  /** A new value, with the moment its reading began. */
+  const make = async (): Promise<{ value: T; at: number }> => {
+    const at = Date.now();
+    return { value: await fetcher(), at };
   };
   // Recompute + repersist off the response path. Swallow errors — a failed
   // revalidation just leaves the (still-served) stale value in place until it
@@ -95,7 +104,8 @@ export async function cached<T>(
     c.executionCtx?.waitUntil(
       (async () => {
         try {
-          await store(await fetcher());
+          const { value, at } = await make();
+          await store(value, at);
         } catch {
           // Keep serving stale until hard expiry; the next request tries again.
           refreshStarted.delete(key);
@@ -106,11 +116,18 @@ export async function cached<T>(
 
   const hit = await kv.get(key, { type: "json" });
 
+  if (opts?.notBefore !== undefined && hit !== null && !(isEnvelope<T>(hit) && (hit.at ?? 0) >= opts.notBefore)) {
+    const { value, at } = await make();
+    // A copy that could not be written still answers this reader.
+    await store(value, at).catch(() => {});
+    return value;
+  }
+
   if (isEnvelope<T>(hit)) {
     if (Date.now() < hit.soft) return hit.v; // fresh
     if (opts?.awaitStale) {
-      const value = await fetcher();
-      await store(value);
+      const { value, at } = await make();
+      await store(value, at);
       return value;
     }
     revalidate(); // stale → serve now, refresh in background
@@ -124,8 +141,8 @@ export async function cached<T>(
   }
 
   // Cold miss — block once, then persist for everyone after us.
-  const value = await fetcher();
-  c.executionCtx?.waitUntil(store(value));
+  const { value, at } = await make();
+  c.executionCtx?.waitUntil(store(value, at));
   return value;
 }
 

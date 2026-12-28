@@ -319,3 +319,39 @@ test("a new version waits: not under the worker's hands, not while a save is on 
   assert.ok(reloads >= 1);
   root.unmount();
 });
+
+test("asking again keeps the figure on the screen, asks what it is told to and keeps the copy under the page's own name", async () => {
+  signIn("w-count");
+  let url = PAY;
+  const ask = () => url;
+  const asked = [];
+  let reply = answer({ net: 5 });
+  globalThis.fetch = async (path) => { asked.push(path); return reply; };
+  const seen = [];
+  let now;
+  const root = createRoot(container(), { onUncaughtError: noop });
+  function Page() {
+    now = useWorkerAnswer(PAY, read, ask);
+    const shown = now.loading ? "..." : now.data;
+    if (seen.at(-1) !== shown) seen.push(shown);
+    return null;
+  }
+  root.render(React.createElement(Page));
+  await until(() => now?.data === 5);
+
+  url = `${PAY}?saved=1500`;
+  reply = answer({ net: 6 });
+  now.again();
+  await until(() => now.data === 6);
+  assert.deepEqual(seen, ["...", 5, 6], "no blank in between");
+  assert.equal(asked.at(-1), url);
+  assert.equal(workerCopy(PAY)?.net, 6);
+
+  // The server is down: the figure stays.
+  reply = answer({}, 503);
+  now.again();
+  await until(() => now.failed);
+  assert.equal(now.data, 6);
+  assert.deepEqual(seen, ["...", 5, 6]);
+  root.unmount();
+});
