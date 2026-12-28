@@ -531,7 +531,7 @@ const DO_FIELDS = [
     required: true,
     full: true,
     placeholder: "Select a completed production order…",
-    optionsUrl: "/api/production-orders",
+    optionsUrl: "/api/production-orders?fields=minimal&include=", // no job cards: the box shows a number and a name
     optionsSelect: (resp: unknown): unknown[] => newestFirst(resp),
     optionsMap: (r: unknown): SelectOption => {
       const o = (r ?? {}) as Record<string, unknown>;
