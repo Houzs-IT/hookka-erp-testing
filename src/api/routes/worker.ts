@@ -2662,6 +2662,9 @@ app.get("/payslip/:period", async (c) => {
     lateDays.push(...detail.lateDays);
     shortHourDeductionSen = detail.shortHourDeductionSen;
   } catch (e) {
+    // A slip without its late and absent days reads as a mistake in the pay:
+    // when the database did not answer, the phone tries again.
+    if (isNoAnswer(e)) throw e;
     console.warn("[worker/payslip] day detail skipped:", e);
   }
 

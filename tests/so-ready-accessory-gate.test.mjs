@@ -21,6 +21,7 @@ const {
   cascadeUpholsteryToSO,
   cascadeUpholsteryToCO,
   cascadeUpholsteryRollbackToSO,
+  upholsteryOutcome,
 } = await import("../src/api/routes/production-orders/_helpers.ts");
 
 function fakeDb({ orders, pos, jcs }) {
@@ -175,6 +176,30 @@ test("a CANCELLED pillow does not hold the SO back", async () => {
   const s = soScenario({ pillowStatus: "CANCELLED" });
   await cascadeUpholsteryToSO(fakeDb(s), "po-sofa");
   assert.equal(s.orders[0].status, "READY_TO_SHIP");
+});
+
+test("a cancelled sofa, its cards cancelled with it, neither holds the order back nor pulls it back", async () => {
+  // Finished dead stock given to a line cancels that line's own production.
+  const mk = (soStatus) => {
+    const s = soScenario({ soStatus });
+    s.pos[1] = { ...s.pos[1], itemCategory: "SOFA", productCode: "5530", status: "CANCELLED" };
+    s.jcs.push(uph("po-pillow", "CANCELLED"));
+    return s;
+  };
+  for (const from of ["IN_PRODUCTION", "READY_TO_SHIP"]) {
+    const s = mk(from);
+    await cascadeUpholsteryToSO(fakeDb(s), "po-sofa");
+    assert.equal(s.orders[0].status, "READY_TO_SHIP", from);
+    assert.deepEqual(s.pos.map((p) => p.stockedIn), [1, 0]);
+  }
+  // The same rule for Scan many.
+  const many = mk("IN_PRODUCTION");
+  assert.deepEqual(upholsteryOutcome("IN_PRODUCTION", many.pos, many.jcs), { stockedIn: ["po-sofa"], status: "READY_TO_SHIP" });
+  // Work still open on the other sofa: not ready. Nothing but cancelled ones: nothing to say.
+  const open = soScenario({ sofaUph: "IN_PROGRESS", pillowStatus: "CANCELLED" });
+  await cascadeUpholsteryToSO(fakeDb(open), "po-sofa");
+  assert.equal(open.orders[0].status, "IN_PRODUCTION");
+  assert.deepEqual(upholsteryOutcome("IN_PRODUCTION", [many.pos[1]], many.jcs), { stockedIn: [], status: null });
 });
 
 test("an SO already wrongly at READY_TO_SHIP drops back on the next cascade while the pillow is unfinished", async () => {

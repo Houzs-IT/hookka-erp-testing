@@ -25,6 +25,7 @@
 // ---------------------------------------------------------------------------
 import { isOutsourceWorker } from "../../lib/labour-to-date";
 import { deptLabel } from "../../lib/status-labels";
+import { isNoAnswer } from "./supabase-compat";
 import { todayYmdMalaysia } from "./worker-penalties";
 
 type Db = {
@@ -110,6 +111,13 @@ const homeDeptOf = (punch: Row | null | undefined, worker: Row | null | undefine
   return of(punch) || of(worker) || null;
 };
 
+/** No table yet = no scan. A busy database is not "no scan": the worker would
+ *  be told to scan a department QR that they already scanned. */
+const noScans = (e: unknown): { results: Row[] } => {
+  if (isNoAnswer(e)) throw e;
+  return { results: [] };
+};
+
 /** Today's facts for one worker, read together. */
 export async function loadScanDay(db: Db, workerId: string, now: Date = new Date()): Promise<ScanDay> {
   const date = todayYmdMalaysia(now);
@@ -123,7 +131,7 @@ export async function loadScanDay(db: Db, workerId: string, now: Date = new Date
       .prepare("SELECT departmentcode FROM dept_scan_events WHERE workerid = ? AND date = ? ORDER BY atmin, createdat")
       .bind(workerId, date)
       .all<Record<string, unknown>>()
-      .catch(() => ({ results: [] as Record<string, unknown>[] })), // no table yet = no scan
+      .catch(noScans),
   ]);
   return {
     isOutsource:
@@ -210,7 +218,7 @@ export async function loadWorkersAtDept(db: D1Database, dept: string, now: Date 
     .prepare("SELECT workerid, departmentcode FROM dept_scan_events WHERE date = ? ORDER BY atmin, createdat")
     .bind(date)
     .all<Record<string, unknown>>()
-    .catch(() => ({ results: [] as Record<string, unknown>[] })); // no table yet = no scan
+    .catch(noScans);
   const [people, punches, deptScans] = await Promise.all([
     db
       .prepare(
