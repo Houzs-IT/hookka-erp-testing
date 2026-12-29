@@ -526,9 +526,9 @@ export function ScanSoSheet({ open, onClose }: { open: boolean; onClose: () => v
                 {(cat?.customers ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
             </Field>
-            <Field label="Delivery hub" flag={flags.hubCheck ? "check" : undefined} hint={customer && customer.hubs.length === 0 ? "This customer has no delivery hubs set up." : "Leave blank and the system picks the customer’s hub for its state, or its default hub."}>
+            <Field label="Delivery hub" flag={flags.hubCheck ? "check" : undefined} hint={customer && customer.hubs.length === 0 ? "This customer has no delivery hubs set up." : "Pick the hub this PO is delivered to. If the customer has several hubs and you pick none, the draft cannot be confirmed."}>
               <select value={draft.hubId} onChange={(e) => patch({ hubId: e.target.value })} disabled={!customer || customer.hubs.length === 0} aria-label="Delivery hub" style={input(flags.hubCheck ? "check" : undefined)}>
-                <option value="">{customer ? "Let the system choose" : "Choose the customer first"}</option>
+                <option value="">{customer ? "No hub picked" : "Choose the customer first"}</option>
                 {(customer?.hubs ?? []).map((h) => <option key={h.id} value={h.id}>{h.shortName}{h.state ? ` · ${h.state}` : ""}</option>)}
               </select>
             </Field>

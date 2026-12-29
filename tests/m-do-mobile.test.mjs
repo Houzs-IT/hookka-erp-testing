@@ -12,7 +12,7 @@ import {
   doDetailActions, ACTION_TARGET, acceptedAfter, actionConfirmLines, bulkConfirmLines,
   calculateOverdueDays, overdueBadgeDays, timeline,
   POD_MAX_PHOTOS, POD_MAX_JSON_BYTES, podCanSubmit, podSizeError, podOversizeFileError,
-  poSelectable, setStatusLabel, oneCustomerError, buildDrops, createDoBody, plFirstBody, EMPTY_CREATE_FORM,
+  pendingRows, sentDoLines, poSelectable, setStatusLabel, oneCustomerError, buildDrops, createDoBody, plFirstBody, EMPTY_CREATE_FORM,
   estDeliveryCostSen, plFirstCostSen, bulkEligible, plNoneEligibleMessage, plStatusCounts,
   fmtDate, fmtShort, totalQty, totalM3, m3,
 } from "../src/pages/m/lib/do-mobile.ts";
@@ -191,6 +191,17 @@ test("Pending Delivery: incomplete sofa sets are not selectable; prototype set p
   assert.equal(setStatusLabel({ itemCategory: "BEDFRAME", setComplete: true, setTotalSiblings: 1, setReadySiblings: 1 }), "");
   assert.equal(setStatusLabel({ itemCategory: "ACCESSORY", setComplete: false, setTotalSiblings: 7, setReadySiblings: 3 }), "Set 3 / 7 ready");
   assert.match(LIST, /rows\.filter\(\(r\) => r\.setComplete\)/);
+});
+
+test("a piece left behind says which DO took the rest, as on desktop (owner 2026-12-29)", () => {
+  const ready = [{ id: "sofa", salesOrderNo: "SO-1" }, { id: "pillow", salesOrderNo: "SO-1" }, { id: "bed", salesOrderNo: "SO-2" }];
+  const linked = { poIds: ["sofa"], soDos: { "SO-1": [{ doNo: "DO-9", status: "DELIVERED" }, { doNo: "DO-10", status: "DRAFT" }] } };
+  const shown = pendingRows(ready, linked);
+  assert.deepEqual(shown.map((r) => r.id), ["pillow", "bed"]);
+  assert.deepEqual(shown.map(sentDoLines), [["Sent: DO-9", "On DO (not sent): DO-10"], []]);
+  // Not answered yet: the list as it is.
+  assert.deepEqual(pendingRows(ready, undefined).map((r) => r.id), ["sofa", "pillow", "bed"]);
+  for (const words of ["Sent: {sent.join", "On DO (not sent): {draft.join"]) assert.ok(LIST.includes(words), words);
 });
 
 test("confirm lines carry the prototype icons", () => {

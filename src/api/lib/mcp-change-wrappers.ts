@@ -250,7 +250,7 @@ export async function buildSalesOrder(deps: ChangeDeps, args: Obj): Promise<Buil
   const warnings: string[] = [];
   const hubs = arr(cust.deliveryHubs);
   const hubQ = s(args.hub).trim().toLowerCase();
-  const hub = hubQ ? hubs.find((h) => [s(h.code), s(h.shortName), s(h.id)].some((x) => x.toLowerCase() === hubQ)) : hubs.find((h) => h.isDefault === true) ?? (hubs.length === 1 ? hubs[0] : undefined);
+  const hub = hubQ ? hubs.find((h) => [s(h.code), s(h.shortName), s(h.id)].some((x) => x.toLowerCase() === hubQ)) : hubs.length === 1 ? hubs[0] : undefined;
   if (hubQ && !hub) return bad(`${s(cust.name)} has no hub "${s(args.hub)}". Hubs: ${hubs.map((h) => s(h.shortName) || s(h.code)).join(", ") || "none"}.`);
   if (hub) body.hubId = s(hub.id);
   else if (hubs.length) warnings.push("No delivery hub picked: the draft saves, but it needs a hub before it can be confirmed.");

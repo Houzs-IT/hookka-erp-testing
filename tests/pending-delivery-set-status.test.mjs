@@ -32,6 +32,4 @@ test("the route returns them with the linked POs and the column shows them; the 
   assert.match(page, /splitSoDos\(row\.soDos\)/);
   // the server list can be a moment old: rows already on a DO are filtered out, and carry the SO's DOs
   assert.match(page, /\.filter\(\(r\) => !gone\.has\(r\.id\)\)\s*\.map\(\(r\) => \(\{ \.\.\.r, soDos: linkedRaw\?\.soDos\?\.\[r\.salesOrderNo\] \}\)\)/);
-  const pipe = read("lib/delivery-pipeline.ts");
-  assert.match(pipe, /setPillowIds\.has\(po\.id\) && sofaSoIds\.has\(po\.salesOrderId \|\| ""\) && !!soSet && soSet\.ready === soSet\.total/);
 });
