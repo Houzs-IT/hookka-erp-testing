@@ -70,15 +70,15 @@ Owns the whole workforce lifecycle: the **employee master** (workers + effective
 ## Key functions / sections (locate-to-function)
 | Symbol / section | file:line | Role |
 |---|---|---|
-| `EmployeesPage` (shell + tab switch) | `src/pages/employees.tsx:12334` | 9-tab admin host (default export, at file tail) |
+| `EmployeesPage` (shell + tab switch) | `src/pages/employees.tsx:12343` | 9-tab admin host (default export, at file tail) |
 | `WorkingHoursTab` | `src/pages/employees.tsx:1052` | Tab 1 — flat working-hours grid |
 | `EmployeeMasterTab` | `src/pages/employees.tsx:2618` | Tab 2 — worker master + salary |
 | `EfficiencyOverviewTab` | `src/pages/employees.tsx:4116` | Tab 3 — efficiency overview |
 | `DepartmentLaborTab` | `src/pages/employees.tsx:4729` | Dept labor cost breakdown |
 | `EmployeeDetailTab` | `src/pages/employees.tsx:5633` | Tab 4 — guard-unmounted detail |
-| `PayrollTab` | `src/pages/employees.tsx:7057` | Tab 5 — payroll drafts |
-| `LaborCostTab` | `src/pages/employees.tsx:8984` | Tab 5b — labor cost + DepartmentsManager |
-| `LeaveManagementTab` / `AttendanceTab` | `src/pages/employees.tsx:10778 / 11923` | Leave + attendance tabs |
+| `PayrollTab` | `src/pages/employees.tsx:7066` | Tab 5 — payroll drafts |
+| `LaborCostTab` | `src/pages/employees.tsx:8993` | Tab 5b — labor cost + DepartmentsManager |
+| `LeaveManagementTab` / `AttendanceTab` | `src/pages/employees.tsx:10787 / 11923` | Leave + attendance tabs |
 | `computeMonthlyLabor` | `src/lib/labor-engine.ts:602` | THE payroll + cost engine (both divisors) |
 | `effectiveSalarySenForMonth` / `salaryAsOfSen` | `src/lib/labor-engine.ts:453 / 427` | Day-weighted effective salary |
 | `countElapsedWorkingDays` | `src/lib/labor-engine.ts:135` | Cost-side divisor (real Mon–Sat − holidays) |
@@ -92,7 +92,7 @@ Owns the whole workforce lifecycle: the **employee master** (workers + effective
 | `payrollPeriodForApproval` / `findPenaltyDrift` / `postPenaltiesForPeriod` | `src/api/lib/worker-penalties.ts:303 / 449 / 502` | Penalty payroll month, approval drift guard, posting on payroll approval |
 | `POST /login` / `resolveWorkerToken` | `src/api/routes/worker-auth.ts:209 / 436` | PIN login + token resolution |
 | `getWorker` (token gate) | `src/api/routes/worker.ts:201` | X-Worker-Token → ACTIVE worker or 401/403 |
-| `POST /clock` / `POST /dept-scan` | `src/api/routes/worker.ts:1241 / 1308` | Clock in/out + department scan |
+| `POST /clock` / `POST /dept-scan` | `src/api/routes/worker.ts:1251 / 1308` | Clock in/out + department scan |
 | `buildDeptDay` | `src/api/routes/worker.ts:317` | DEV-31 "Today's departments" payload (live or saved) |
 | `computeLiveDeptDay` | `src/api/lib/punch-autofill.ts:313` | Live split: punch-out maths with now as the end |
 | `splitDayHours` / `currentStation` | `src/lib/dept-scan-split.ts:148 / 171` | Shared split (autofill + live) and where the worker is now |

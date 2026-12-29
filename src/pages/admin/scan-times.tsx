@@ -15,7 +15,7 @@ function Phone({ p }: { p: ScanPhone }) {
       <h4 className="text-sm font-semibold text-[#1F1D1B]">{p.phone === "Other" ? "Phone type not known" : p.phone}</h4>
       <p className="mb-2 text-[11px] text-[#8B8580]">
         Camera opened {p.opened} {p.opened === 1 ? "time" : "times"}
-        {p.gaveUp > 0 && <span className="text-[#9A3A2D]"> · {p.gaveUp} closed without reading a code</span>}
+        {p.gaveUp > 0 && <span className="text-[#9A3A2D]"> · {p.gaveUp} closed without reading a code, usually after {seconds(p.gaveUpMs)}</span>}
       </p>
       <table className="w-full text-xs text-[#1F1D1B]">
         <thead>

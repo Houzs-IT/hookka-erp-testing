@@ -13,6 +13,8 @@ export function phoneKind(userAgent: string | null | undefined): PhoneKind {
 export const SCAN_STEPS = [
   { metric: "scan_cam_ms", label: "Camera opens" },
   { metric: "scan_decode_ms", label: "First code is read" },
+  { metric: "scan_qr_ms", label: "First code, a QR sticker" },
+  { metric: "scan_bar_ms", label: "First code, a barcode" },
   { metric: "scan_next_ms", label: "Next code is read" },
   { metric: "scan_lookup_ms", label: "Its card shows" },
   { metric: "scan_post_ms", label: "Complete is saved" },
@@ -23,7 +25,7 @@ export const SCAN_METRICS: readonly string[] = [...SCAN_STEPS.map((s) => s.metri
 
 export type ScanReport = { metric: string; phone: string; ms: number };
 export type ScanStep = { metric: string; label: string; count: number; usualMs: number; slowMs: number };
-export type ScanPhone = { phone: PhoneKind; opened: number; gaveUp: number; steps: ScanStep[] };
+export type ScanPhone = { phone: PhoneKind; opened: number; gaveUp: number; gaveUpMs: number; steps: ScanStep[] };
 export type ScanTimes = { day: string; phones: ScanPhone[] };
 
 const at = (sorted: number[], share: number): number => Math.round(sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))] ?? 0);
@@ -36,6 +38,7 @@ export function scanTimes(day: string, reports: ScanReport[]): ScanTimes {
       phone,
       opened: of("scan_cam_ms").length,
       gaveUp: of(GAVE_UP).length,
+      gaveUpMs: at(of(GAVE_UP), 0.5),
       steps: SCAN_STEPS.map(({ metric, label }) => {
         const all = of(metric);
         return { metric, label, count: all.length, usualMs: at(all, 0.5), slowMs: at(all, 0.9) };

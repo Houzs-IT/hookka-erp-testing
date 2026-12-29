@@ -2,11 +2,13 @@
 // 2026-11-12, design https://claude.ai/artifact/VGJkETK2UuzsMjcYqMZshE).
 // The department's count (bedframe units / sofa sets) beside its average over
 // the last 12 working days; several departments = one row each, the one scanned into now first.
-// Tap = Department history (any month). Data: GET /api/worker/dept-completed.
+// Tap = Department history (any month). Data: GET /api/worker/dept-completed,
+// asked again after each saved scan (dept-count-saves.ts).
 import { useCallback, useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { workerFetch } from "@/layouts/WorkerLayout";
 import { useWorkerAnswer } from "./use-worker-answer";
+import { COUNT_PATH, countUrl, onCountDue } from "./dept-count-saves";
 import { useT } from "@/lib/worker-i18n";
 
 type Dept = { code: string; name: string; bedframeUnits: number; sofaSets: number; usualBedframe: number; usualSofa: number };
@@ -58,7 +60,9 @@ function Figure({ label, n, usual }: { label: string; n: number; usual: number }
 
 export function DeptCompletedCard() {
   const t = useT();
-  const { data } = useWorkerAnswer("/api/worker/dept-completed", readDepts);
+  const { data, again } = useWorkerAnswer(COUNT_PATH, readDepts, countUrl);
+  // The figure stays on the screen until the new one is here.
+  useEffect(() => onCountDue(again), [again]);
   const [open, setOpen] = useState(false);
   // An extra on the Scan screen: nothing to show (or an error) → no card.
   if (!data || data.depts.length === 0) return null;

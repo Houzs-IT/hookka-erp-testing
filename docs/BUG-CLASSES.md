@@ -1799,6 +1799,7 @@ re-queues; it never re-kicks under waitUntil.
 |---|---|---|
 | 1 | `scan-queue.ts` `processBatch` under waitUntil (upload, retry, both sweepers) | ✅ 2026-09-22 (BUG-2026-09-22-178) — browser-driven `/work`, all kicks removed, guarded |
 | 2 | `fireCustomerNoticeBestEffort` (delivery-orders.ts) — one email under waitUntil | ⬜ fits in 30 s; fine as long as it stays one call |
+| 4 | `public-do-qr.ts` driver scan (BUG-2026-12-28-111942) — one PDF and email per order of a packing list, one after another | ⬜ fits: at most 5 orders a list on the live site (28 Dec 2026), about 1 s each on a local copy; past 30 s the rest are lost |
 | 3 | every other `waitUntil(` in `src/api` | ⬜ not audited for duration; grep and check the slowest |
 
 Test: `tests/scan-queue-client-driven.test.mjs` (no `waitUntil(` in scan-queue.ts).

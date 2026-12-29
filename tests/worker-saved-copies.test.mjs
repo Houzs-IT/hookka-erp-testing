@@ -57,7 +57,8 @@ const { saveEnded, saveStarted } = await import("../src/lib/saves-in-flight.ts")
 const signIn = (id) => store.set("hookka.worker.me", JSON.stringify({ id, name: id }));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (ok) => {
-  for (let i = 0; i < 200 && !ok(); i++) await wait(5);
+  // By the clock: 200 turns of 5 ms are 3 s on Windows and 1 s on Linux, shorter than the page's own second try.
+  for (const end = Date.now() + 10_000; !ok() && Date.now() < end;) await wait(5);
   assert.ok(ok(), "never happened");
 };
 const settle = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); };
@@ -317,5 +318,41 @@ test("a new version waits: not under the worker's hands, not while a save is on 
   assert.equal(reloads, 0);
   await pass(2 * 60_000);
   assert.ok(reloads >= 1);
+  root.unmount();
+});
+
+test("asking again keeps the figure on the screen, asks what it is told to and keeps the copy under the page's own name", async () => {
+  signIn("w-count");
+  let url = PAY;
+  const ask = () => url;
+  const asked = [];
+  let reply = answer({ net: 5 });
+  globalThis.fetch = async (path) => { asked.push(path); return reply; };
+  const seen = [];
+  let now;
+  const root = createRoot(container(), { onUncaughtError: noop });
+  function Page() {
+    now = useWorkerAnswer(PAY, read, ask);
+    const shown = now.loading ? "..." : now.data;
+    if (seen.at(-1) !== shown) seen.push(shown);
+    return null;
+  }
+  root.render(React.createElement(Page));
+  await until(() => now?.data === 5);
+
+  url = `${PAY}?saved=1500`;
+  reply = answer({ net: 6 });
+  now.again();
+  await until(() => now.data === 6);
+  assert.deepEqual(seen, ["...", 5, 6], "no blank in between");
+  assert.equal(asked.at(-1), url);
+  assert.equal(workerCopy(PAY)?.net, 6);
+
+  // The server is down: the figure stays.
+  reply = answer({}, 503);
+  now.again();
+  await until(() => now.failed);
+  assert.equal(now.data, 6);
+  assert.deepEqual(seen, ["...", 5, 6]);
   root.unmount();
 });

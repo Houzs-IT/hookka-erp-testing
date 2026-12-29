@@ -408,7 +408,7 @@ export async function computeWorkerMetric(
         qcFails: t.fails,
         qcInspected: t.inspected,
         penalties: pen.get(worker.id) ?? 0,
-        hadOutput: (eff.get(worker.id)?.prodMinutes ?? 0) > 0,
+        hadOutput: (eff.get(worker.id)?.prodMinutes ?? 0) + (eff.get(worker.id)?.uncountedMinutes ?? 0) > 0,
       });
     }
     default:

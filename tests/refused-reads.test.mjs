@@ -230,6 +230,18 @@ t("a payslip does not leave out its late days", async (db, { on, ask }) => {
   assert.equal((await ask("GET", `/api/payslips/${id}`)).status, 200);
   on.no = /payroll_hour_deductions/i;
   assert.equal((await ask("GET", `/api/payslips/${id}`)).status, 503);
+  on.no = null;
+  // The worker's own, for Save as PDF.
+  db.raw.exec("UPDATE payslips SET status = 'APPROVED'");
+  const own = () => ask("GET", "/api/worker/payslip/2027-02");
+  const right = await own();
+  assert.equal(right.status, 200, JSON.stringify(right.body));
+  for (const no of [/payroll_hour_deductions/i, /pay_rule_versions/i]) {
+    on.no = no;
+    assert.equal((await own()).status, 503, String(no));
+    on.no = null;
+    assert.deepEqual((await own()).body, right.body);
+  }
 });
 
 t("My Pay from an old copy still needs its KPI pay", async (db, { on, ask }) => {

@@ -408,9 +408,13 @@ app.get("/dept-completed", async (c) => {
   const today = malaysiaNow().toISOString().slice(0, 10);
   const askedMonth = (c.req.query("month") || "").trim();
   const month = /^\d{4}-\d{2}$/.test(askedMonth) && askedMonth <= today.slice(0, 7) ? askedMonth : today.slice(0, 7);
+  // `saved`: how long ago, in milliseconds, the phone heard that a scan was saved.
+  // A length of time, not the phone's clock, which can be hours wrong.
+  const saved = c.req.query("saved") ?? "";
+  const notBefore = /^\d+$/.test(saved) ? Date.now() - Number(saved) : undefined;
   try {
     const [days, names, holidays, deptDay, deptRows] = await Promise.all([
-      deptCompletedByDay(c, DEFAULT_ORG_ID),
+      deptCompletedByDay(c, DEFAULT_ORG_ID, { notBefore }),
       loadDeptNames(db),
       loadHolidaySet(db),
       buildDeptDaySafe(db, auth.worker),
@@ -1833,7 +1837,8 @@ async function buildHistory(reads: D1Database, { workerId, from: fromStr, to: to
     // Production Hours (prod-dept hours) and Standard Production Duration (credited minutes)
     // that divide to exactly the Efficiency % beside them.
     prodDeptMinutes: exactMinutes((myEff?.prodHours ?? 0) * 60),
-    effProductionMinutes: myEff?.prodMinutes ?? 0,
+    // Without any hours there is no efficiency: then all finished work is shown.
+    effProductionMinutes: (myEff?.prodMinutes ?? 0) + (myEff?.prodHours ? 0 : myEff?.uncountedMinutes ?? 0),
   };
 
   return {
@@ -2662,6 +2667,9 @@ app.get("/payslip/:period", async (c) => {
     lateDays.push(...detail.lateDays);
     shortHourDeductionSen = detail.shortHourDeductionSen;
   } catch (e) {
+    // A slip without its late and absent days reads as a mistake in the pay:
+    // when the database did not answer, the phone tries again.
+    if (isNoAnswer(e)) throw e;
     console.warn("[worker/payslip] day detail skipped:", e);
   }
 

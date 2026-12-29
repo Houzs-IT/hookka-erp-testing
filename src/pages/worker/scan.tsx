@@ -31,6 +31,7 @@ import { asSequenceLockRefusal } from "@/lib/sequence-unlock";
 import { deptLabel } from "@/lib/status-labels";
 import { DeptDayCard, type DeptDay } from "./dept-day-card";
 import { DeptCompletedCard } from "./dept-completed-card";
+import { countSaved } from "./dept-count-saves";
 import { WorkOrderScan } from "./work-order-scan";
 import { buildScanCall } from "./scan-call";
 import { createLater, createScanClock, createTurns } from "./scan-clock";
@@ -469,6 +470,7 @@ export default function WorkerScanPage() {
           : say(refusalNotice(t, j, hit.jobCard.departmentCode), done);
       }
       void loadToday();
+      countSaved();
       if (d.fromStock) return say(fromStockNotice(t), done);
       if (d.alreadyComplete) return say(doneNotice(t, { mine: !!d.workerName && by.includes(d.workerName), by }), done);
       setResult({ kind: "success", hit: done, by: by.length > 0 ? by : d.workerName ? [d.workerName] : [], pending: d.pendingApproval });

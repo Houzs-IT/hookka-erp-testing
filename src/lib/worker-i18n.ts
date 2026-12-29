@@ -219,6 +219,18 @@ const dict: Dict = {
   'home.punchUnclear': {
     en: 'No answer. Check above whether your punch is there before you tap again.',
   },
+  'home.earlyOutTitle': {
+    en: 'Finish work now?',
+  },
+  'home.earlyOutText': {
+    en: 'You clocked in at {time}. Clock out only when you go home.',
+  },
+  'home.earlyOutStay': {
+    en: 'No, I am still working',
+  },
+  'home.earlyOutGo': {
+    en: 'Yes, clock out',
+  },
   'home.rangeTooLong': {
     en: 'Choose 92 days or less.',
   },

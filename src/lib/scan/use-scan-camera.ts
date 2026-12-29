@@ -177,11 +177,16 @@ export function useScanCamera(options: Options) {
     wait();
     const running = startSession(v, lens, {
       many: () => latest.current.many,
-      onRead(text) {
+      onRead(text, kind) {
         const now = performance.now();
         const t = times.current;
         // The first code from the first picture on; later ones from code to code.
-        if (t.seenAt) reportPerf(t.reads ? "scan_next_ms" : "scan_decode_ms", Math.min(119_000, now - t.seenAt));
+        if (t.seenAt) {
+          const ms = Math.min(119_000, now - t.seenAt);
+          reportPerf(t.reads ? "scan_next_ms" : "scan_decode_ms", ms);
+          // A sticker counts at once, a barcode only after the line has rested on its row.
+          if (!t.reads) reportPerf(kind === "qr" ? "scan_qr_ms" : "scan_bar_ms", ms);
+        }
         t.reads++;
         t.seenAt = now;
         wait();

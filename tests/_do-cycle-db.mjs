@@ -93,6 +93,7 @@ export function doApp(rows) {
   };
   const hooks = { beforeBatch: null };
   const DB = postgres ? {
+    joinsReads: postgres.joinsReads,
     prepare: base.prepare,
     batch: async (list) => {
       const texts = list.map((s) => s.text);
@@ -137,5 +138,5 @@ export function doApp(rows) {
     await Promise.allSettled(later);
     return out;
   };
-  return { DB, call, all, insert, hooks, one: (sql, ...a) => all(sql, ...a)[0], exec: (sql) => sqlite.exec(sql) };
+  return { DB, call, all, insert, hooks, postgres, one: (sql, ...a) => all(sql, ...a)[0], exec: (sql) => sqlite.exec(sql) };
 }

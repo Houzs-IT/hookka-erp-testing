@@ -92,7 +92,7 @@ is enforced by hand in the handler, not by the middleware.
 | `resolveCard` | `src/api/routes/public-rack-write.ts:85` | Archive-aware token → packing card |
 | `POST /:token/rack` | `src/api/routes/public-rack-write.ts:237` | `/p/` set/clear rackingNumber (signed-in only) |
 | `POST /:token/advance` | `src/api/routes/public-do-qr.ts:715` | Public DO forward transition (dispatch/deliver) |
-| `resolveToken` | `src/api/routes/public-do-qr.ts:181` | 64-hex qrtoken → DO(s) resolver |
+| `resolveToken` | `src/api/routes/public-do-qr.ts:190` | 64-hex qrtoken → DO(s) resolver |
 | `applyPackingRack` | `src/api/lib/packing-rack-write.ts:93` | Rack set/clear + `rack_items` occupancy mirror |
 | `ensurePiecePicsRackingColumn` | `src/api/lib/packing-rack-write.ts:41` | Shared mig-0192 DDL self-apply |
 | `packingPieceIdentity` | `src/api/lib/packing-piece-identity.ts:48` | Shared description + notes move-match key |
