@@ -9,8 +9,8 @@
 // existing server-rendered pages, opened in a new tab.
 //
 //   Schedule  GET /api/planning/schedule/:dept        (scheduler-assigned days)
-//   Capacity  GET /api/production-orders (lite) + public holidays   (computed)
-//   Tracker   GET /api/production-orders (lite); Hookka DD = the order's own hookkaExpectedDD
+//   Capacity  GET /api/production-orders (planning=load, people) + public holidays   (computed)
+//   Tracker   GET /api/production-orders (planning=tracker); Hookka DD = the order's own hookkaExpectedDD
 //   Lead Times GET /api/production-leadtimes (+ /history)
 //   Proposals GET /api/planning/proposals?status=
 // ===========================================================================
@@ -18,12 +18,14 @@ import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { CalendarDays, ClipboardList, Gauge } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { usePlanningList } from "@/lib/use-planning-list";
 import { usePermissions } from "@/lib/use-permission";
 import { useUrlBatch, useUrlState } from "@/lib/use-url-state";
 import { MobileHeader } from "../../components";
 import { useResponsiveLayout } from "../../lib/responsive-layout";
 import { SEGMENT_ICON, SEGMENT_WRAP, segmentButton, segmentTrack } from "../../lib/control-styles";
-import { useHolidays, usePendingProposalCount, usePlanningOrders, useProductionDepartments } from "../../lib/planning-data";
+import { useHolidays, usePendingProposalCount, useProductionDepartments } from "../../lib/planning-data";
+import type { LoadOrder } from "../../lib/planning-capacity";
 import { SCHEDULE_DEPTS } from "../../lib/planning-schedule";
 import { useMobileToast } from "../delivery/ui-hooks";
 import { CapacityTab } from "./CapacityTab";
@@ -83,7 +85,7 @@ export function PlanningScreen() {
 
   const [moreOpen, setMoreOpen] = useState(false);
   const [loadingDept, setLoadingDept] = useState<string | null>(null);
-  const { orders } = usePlanningOrders(tab === "capacity" && canRead);
+  const { orders } = usePlanningList<LoadOrder>("load", tab === "capacity" && canRead);
   const holidays = useHolidays(tab === "capacity" && canRead);
   const prodDepts = useProductionDepartments(tab === "capacity" && canRead);
   const pendingCount = usePendingProposalCount(canRead && moreOpen);

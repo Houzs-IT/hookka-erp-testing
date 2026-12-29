@@ -6,6 +6,8 @@ import { STEP_FROM_STOCK, stockFilledAmong } from "../lib/spare-wip-store";
 import { resolveSearchLimit, SEARCH_ROW_MAX, splitSearchPage } from "./production-orders/po-search";
 import { historyLimit, parseHistoryCursor, type HistoryPage } from "./production-orders/po-history";
 import { keptPoList } from "./production-orders/kept-list";
+import { planningRows } from "./production-orders/planning-rows";
+import { planningPart } from "../../lib/planning-list";
 // ---------------------------------------------------------------------------
 // D1-backed production-orders route.
 //
@@ -1003,6 +1005,8 @@ app.get("/", async (c) => {
         includeList.includes("jobCards-lite");
   const jobCardsLite =
     includeList !== null && includeList.includes("jobCards-lite");
+  // Planning asks per tab for what that tab draws (src/lib/planning-list.ts).
+  const planning = jobCardsLite && c.req.query("fields") === "minimal" ? planningPart(c.req.query("planning")) : null;
 
   const pageParam = c.req.query("page");
   const limitParam = c.req.query("limit");
@@ -1207,7 +1211,7 @@ app.get("/", async (c) => {
     // salesperson's customers never enters it: its key carries no user (BUG-2026-10-16-296).
     if (c.env.SESSION_CACHE && !isCustomerScoped(c) && minimal && !includeArchive) {
       const filter = { statuses, deptFilter, dueFrom, dueTo, catFilter, excludeCompleted };
-      return keptPoList(c, orgId, keyUrl, { filter, cards: includeJobCards, lite: jobCardsLite }, ifVersion);
+      return keptPoList(c, orgId, keyUrl, { filter, cards: includeJobCards, lite: jobCardsLite, planning }, ifVersion);
     }
     const data = await fetchFilteredPOs(
       c.var.DB, orgId, statuses, includeJobCards, includeArchive, minimal,
@@ -1219,7 +1223,8 @@ app.get("/", async (c) => {
       data as Array<{ salesOrderId: string; consignmentOrderId: string; customerSO: string }>,
     );
     if (jobCardsLite) slimJobCardsToPlanningLite(data);
-    const body = JSON.stringify({ success: true, data, total: data.length });
+    const rows = planning ? await planningRows(c, data, planning, deptFilter) : data;
+    const body = JSON.stringify({ success: true, data: rows, total: rows.length });
     // No ETag for scoped users: the response middleware narrows this body once more,
     // so its hash does not name what they get.
     const h = isCustomerScoped(c) ? undefined : await poListBodyHash(body);

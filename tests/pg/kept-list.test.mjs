@@ -23,6 +23,9 @@ const LISTS = {
   "one day of Packing": `${OPEN}&dept=PACKING&dueFrom=2026-12-01&dueTo=2026-12-31&cat=SOFA`,
   Overview: OPEN,
   Planning: `${OPEN}&include=jobCards-lite`,
+  "Planning's minutes": `${OPEN}&include=jobCards-lite&planning=load`,
+  "Planning's people": `${OPEN}&include=jobCards-lite&planning=people&dept=FAB_SEW`,
+  "Planning's tracker": `${OPEN}&include=jobCards-lite&planning=tracker`,
   "every order without cards": "fields=minimal&include=",
 };
 
