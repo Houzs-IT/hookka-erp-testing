@@ -1,4 +1,4 @@
-# The store-review copy. NOT deployed until it is switched on; the steps are in
+# The store-review copy, reached only through REVIEW_APP in the root wrangler.toml. Steps:
 # docs/STORE-REVIEW-COPY.md.
 #
 # HYPERDRIVE here is a SECOND Hyperdrive config that logs in as hookka_review.

@@ -204,9 +204,10 @@ test("the copy refuses machine routes, and everything when its login cannot be p
   assert.equal(served, 1);
 });
 
-test("nothing is bound or deployed by merging this", () => {
+test("the live site reaches the copy through one binding, and the copy reaches nothing back", () => {
   const toml = readFileSync("wrangler.toml", "utf8").split("\n").filter((l) => !l.trim().startsWith("#")).join("\n");
-  assert.doesNotMatch(toml, /REVIEW_APP|hookka-erp-review/);
+  assert.equal(toml.match(/REVIEW_APP|hookka-erp-review/g)?.length, 2);
+  assert.match(toml, /\[\[services\]\]\s*binding = "REVIEW_APP"\s*service = "hookka-erp-review"/);
   const own = readFileSync("review-worker/wrangler.toml", "utf8").split("\n").filter((l) => !l.trim().startsWith("#")).join("\n");
   assert.doesNotMatch(own, /crons|\[triggers\]|\[\[services\]\]/);
   const workflow = readFileSync(".github/workflows/deploy.yml", "utf8");
