@@ -39,7 +39,7 @@ import {
 } from "../lib/do-value";
 import { requirePermission, requireReadOrDashboardTab } from "../lib/rbac";
 import { idempotent } from "../lib/idempotency";
-import { customerScopeSql, salesOrderScopeSql, isCustomerScoped } from "../lib/customer-scope";
+import { customerScopeSql, salesOrderScopeSql, isCustomerScoped, foreignRecordIds } from "../lib/customer-scope";
 import { getOrgId } from "../lib/tenant";
 import { emitAudit } from "../lib/audit";
 import { checkDeliveryOrderLocked, issuedNotesOnInvoice } from "../lib/lock-helpers";
@@ -986,6 +986,10 @@ app.post("/packing-list-first", async (c) => {
         { success: false, error: "Select at least one production order." },
         400,
       );
+    }
+
+    if ((await foreignRecordIds(c, "production_order", productionOrderIds)).size > 0) {
+      return c.json({ success: false, error: "Not found" }, 404);
     }
 
     // ---- Step 1: load the POs --------------------------------------------

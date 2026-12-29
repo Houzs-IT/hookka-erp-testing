@@ -25,7 +25,7 @@ import type { Context } from "hono";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
-import { customerScopeSql, denyForeignRecord } from "../lib/customer-scope";
+import { customerScopeSql, denyForeignRecord, requireAllCustomers } from "../lib/customer-scope";
 import { computeInvoicePrintExtras } from "../lib/invoice-print-extras";
 import { INVOICEABLE_DO_STATUS } from "../../lib/invoiceable-do";
 import { invoiceLineUnitSen } from "../../lib/invoice-line-price";
@@ -749,7 +749,7 @@ async function fetchInvoiceWithChildren(db: D1Database, id: string, orgId: strin
 // requires an explicit OPT-IN to write, never an opt-out).
 // Registered BEFORE /:id (Hono static-before-wildcard ordering).
 app.post("/backfill-po-links", async (c) => {
-  const denied = await requirePermission(c, "invoices", "update");
+  const denied = (await requirePermission(c, "invoices", "update")) ?? requireAllCustomers(c);
   if (denied) return denied;
   const execute = c.req.query("execute") === "1";
   await ensureInvoicePoLinkColumn(c.var.DB as never);
@@ -868,7 +868,7 @@ app.post("/backfill-po-links", async (c) => {
 // price or status is touched by construction (owner 2026-07-23, on the sibling
 // backfill: <<切记不要动到金额>>).
 app.post("/backfill-so-item-links", async (c) => {
-  const denied = await requirePermission(c, "invoices", "update");
+  const denied = (await requirePermission(c, "invoices", "update")) ?? requireAllCustomers(c);
   if (denied) return denied;
   const execute = c.req.query("execute") === "1";
   // `exact` (default) writes only tier-1 links — one SO line matching on
@@ -1018,7 +1018,7 @@ export async function sweepCancelledInvoiceReversals(
 // org-agnostic, idempotent (net 0 → nothing to post). DEFAULTS TO DRY-RUN;
 // ?execute=1 writes. Registered BEFORE /:id.
 app.post("/backfill-cancel-reversals", async (c) => {
-  const denied = await requirePermission(c, "invoices", "update");
+  const denied = (await requirePermission(c, "invoices", "update")) ?? requireAllCustomers(c);
   if (denied) return denied;
   const execute = c.req.query("execute") === "1";
   const r = await sweepCancelledInvoiceReversals(c.var.DB, execute);
@@ -1026,7 +1026,7 @@ app.post("/backfill-cancel-reversals", async (c) => {
 });
 
 app.post("/backfill-customer-fields", async (c) => {
-  const denied = await requirePermission(c, "invoices", "update");
+  const denied = (await requirePermission(c, "invoices", "update")) ?? requireAllCustomers(c);
   if (denied) return denied;
   const orgId = getOrgId(c);
   const dry = c.req.query("dry") === "1" || c.req.query("dry") === "true";
@@ -1169,7 +1169,7 @@ app.post("/backfill-customer-fields", async (c) => {
 // Registered BEFORE /:id (Hono static-before-wildcard ordering).
 // ---------------------------------------------------------------------------
 app.post("/backfill-date-from-delivery", async (c) => {
-  const denied = await requirePermission(c, "invoices", "update");
+  const denied = (await requirePermission(c, "invoices", "update")) ?? requireAllCustomers(c);
   if (denied) return denied;
   const orgId = getOrgId(c);
   const dry = c.req.query("dry") === "1" || c.req.query("dry") === "true";

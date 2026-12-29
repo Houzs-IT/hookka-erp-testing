@@ -575,7 +575,7 @@ export function forcedSalespersonOnCreate(c: Context<Env>): string | null {
 
 /**
  * Document tables a write under each prefix acts on. The first path segment is
- * the document (its id, or for SO / DO also its number); every "?" binds it.
+ * the document (its id, or for SO / CO / DO also its number); every "?" binds it.
  */
 const byId = (table: string) => `SELECT customer_id FROM ${table} WHERE id = ?`;
 const WRITE_SCOPED: Array<{ prefix: string; sql: string }> = [
@@ -589,7 +589,7 @@ const WRITE_SCOPED: Array<{ prefix: string; sql: string }> = [
   // /api/consignments acts on consignment notes.
   { prefix: "/api/consignments/", sql: byId("consignment_notes") },
   { prefix: "/api/consignment-notes/", sql: byId("consignment_notes") },
-  { prefix: "/api/consignment-orders/", sql: byId("consignment_orders") },
+  { prefix: "/api/consignment-orders/", sql: "SELECT customer_id FROM consignment_orders WHERE id = ? OR company_co_id ILIKE ?" },
   { prefix: "/api/production-orders/", sql: `SELECT customer_id FROM (${RECORD_CUSTOMER.production_order} (?)) po` },
 ];
 
@@ -636,4 +636,11 @@ export async function customerScopeWriteGuard(
     }
   }
   return next();
+}
+
+/** For a job that runs over every customer's records: 403 for a scoped role. */
+export function requireAllCustomers(c: Context<Env>): Response | null {
+  return isCustomerScoped(c)
+    ? c.json({ success: false, error: "This covers every customer. Ask the office to run it." }, 403)
+    : null;
 }
