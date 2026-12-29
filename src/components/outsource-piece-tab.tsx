@@ -71,13 +71,15 @@ type PendingPiece = {
   poNo: string;
   workerIds: string[];
   missing: string[];
+  paidTo?: string;
 };
 
 const shareText = (shareBp: number): string => (shareBp === 5000 ? "½" : `${shareBp / 100}%`);
 
 function pendingText(pending: PendingPiece[], locked: boolean): string[] {
   const noRate = pending.filter((p) => p.kind === "NO_RATE");
-  const shared = pending.filter((p) => p.kind === "TWO_OUTSOURCE");
+  const shared = pending.filter((p) => p.kind === "TWO_OUTSOURCE" && !p.paidTo);
+  const paid = pending.filter((p) => p.kind === "TWO_OUTSOURCE" && p.paidTo);
   const lines: string[] = [];
   if (noRate.length > 0) {
     const items = [...new Set(noRate.flatMap((p) => p.missing))].join(", ");
@@ -85,6 +87,9 @@ function pendingText(pending: PendingPiece[], locked: boolean): string[] {
   }
   if (shared.length > 0) {
     lines.push(`${shared.length} scanned order${shared.length === 1 ? " is" : "s are"} shared by 2 outsource workers (${shared.map((p) => p.poNo).join(", ")}). Import ${shared.length === 1 ? "it" : "them"} manually.`);
+  }
+  if (paid.length > 0) {
+    lines.push(`${paid.length} scanned order${paid.length === 1 ? " is" : "s are"} shared by 2 outsource workers, but one of them has the wage for all of it (${paid.map((p) => `${p.poNo}: ${p.paidTo}`).join(", ")}). ${locked ? "This month is approved: settle it in an open month." : `Remove that wage below, then import ${paid.length === 1 ? "the order" : "the orders"} manually.`}`);
   }
   return lines;
 }
@@ -472,6 +477,7 @@ function WagesPanel({ period, canEdit }: { period: string; canEdit: boolean }) {
   const locked = Boolean(resp?.locked);
   const drift = resp?.drift ?? [];
   const pendingLines = pendingText(resp?.pending ?? [], locked);
+  const sharedPoNos = new Set((resp?.pending ?? []).filter((p) => p.paidTo).map((p) => p.poNo));
 
   const byWorker = useMemo(() => {
     const map = new Map<string, { name: string; empNo: string; rows: PieceRecord[]; totalSen: number }>();
@@ -565,7 +571,7 @@ function WagesPanel({ period, canEdit }: { period: string; canEdit: boolean }) {
                   <td className={`${TD} text-right`}>{formatCurrency(r.amountSen)}</td>
                   <td className={TD}>{r.source === "SCAN" ? "Scan" : "Import"}</td>
                   <td className={`${TD} text-right`}>
-                    {canEdit && !locked && r.source === "IMPORT" && (
+                    {canEdit && !locked && (r.source === "IMPORT" || sharedPoNos.has(r.poNo)) && (
                       <button type="button" aria-label={`Remove ${r.poNo}`} onClick={() => remove(r)}>
                         <Trash2 className="h-4 w-4 text-[#9A3A2D]" />
                       </button>
