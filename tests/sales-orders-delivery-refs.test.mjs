@@ -42,9 +42,8 @@ try {
 
 const { soListToDeliveryRefs } = mod;
 
-// The exact set of keys the Delivery grid's soRefMap + soMap + soPriceByProduct
-// read. If the projection ever drops one, the DO grids silently show blank
-// Customer PO/SO or an RM0 Sales Figure. `items` carries the price fallback.
+// The keys the Delivery grid's soRefMap reads. If the projection ever drops one,
+// the DO grids silently show blank Customer PO/SO.
 const EXPECTED_KEYS = [
   "id",
   "companySOId",
@@ -55,10 +54,9 @@ const EXPECTED_KEYS = [
   "customerPOId",
   "reference",
   "hookkaExpectedDD",
-  "items",
 ].sort();
 
-test("soListToDeliveryRefs projects the ref keys + slim items (no scan image, no other line fields)", () => {
+test("soListToDeliveryRefs projects the ref keys only (no lines, no scan image)", () => {
   const out = soListToDeliveryRefs([
     {
       id: "so-1",
@@ -70,7 +68,7 @@ test("soListToDeliveryRefs projects the ref keys + slim items (no scan image, no
       customerPOId: "CPO-1-ID",
       reference: "REF-1",
       hookkaExpectedDD: "2026-07-10",
-      // A full line item — only productCode + unitPriceSen must survive.
+      // The page stopped pricing rows itself on 2026-07-13: no line may come along.
       items: [
         {
           productCode: "X",
@@ -87,8 +85,6 @@ test("soListToDeliveryRefs projects the ref keys + slim items (no scan image, no
   ]);
   assert.equal(out.length, 1);
   assert.deepEqual(Object.keys(out[0]).sort(), EXPECTED_KEYS);
-  // Slim items: ONLY productCode + unitPriceSen (the price-fallback join).
-  assert.deepEqual(out[0].items, [{ productCode: "X", unitPriceSen: 100 }]);
   // No scan image / totals carried through.
   assert.equal(out[0].customerPOImageB64, undefined);
   assert.equal(out[0].totalSen, undefined);
@@ -125,9 +121,6 @@ test("soListToDeliveryRefs defaults missing string fields to '' (keeps customerI
   // customerId is passed through as-is (the grid keys hub lookups off it and
   // tolerates undefined) — NOT coerced to "".
   assert.equal(row.customerId, undefined);
-  // Missing items → empty array (not undefined) so the price-map builder can
-  // iterate without a guard.
-  assert.deepEqual(row.items, []);
 });
 
 test("soListToDeliveryRefs preserves order and values byte-for-byte", () => {
