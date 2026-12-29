@@ -336,9 +336,9 @@ function makeDb() {
     }
 
     // The invoice's posted legs, and the highest leg number per source.
-    if (/FROM ledger_journal_entries WHERE sourceId = \? AND hidden = 0 AND sourceType LIKE 'purchase_invoice%'/i.test(sql)) {
+    if (/FROM ledger_journal_entries WHERE \(sourceId = \? OR sourceId LIKE \?\) AND hidden = 0 AND sourceType LIKE 'purchase_invoice%'/i.test(sql)) {
       return (tables.ledger_journal_entries ?? []).filter(
-        (l) => l.sourceId === binds[0] && !Number(l.hidden) && String(l.sourceType).startsWith("purchase_invoice"),
+        (l) => (l.sourceId === binds[0] || l.sourceId.startsWith(binds[1].slice(0, -1))) && !Number(l.hidden) && String(l.sourceType).startsWith("purchase_invoice"),
       );
     }
     if (/SELECT COALESCE\(MAX\(legNo\), 0\) AS m FROM ledger_journal_entries WHERE sourceType = \? AND sourceId = \?/i.test(sql)) {

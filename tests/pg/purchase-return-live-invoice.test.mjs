@@ -488,3 +488,22 @@ test("a posted invoice's amount moves only with its lines, and the ledger with i
   await nightly();
   assert.deepEqual([balance(s), ledger(s)], [1000, 1000]);
 });
+
+test("an edited invoice cancels to nothing, restores to its edited amount, and re-sync finds nothing to move", async () => {
+  for (const [qty, sen] of [[6, 6000], [10, 10000]]) {
+    const s = received();
+    const pi = await bill(s, { qty: qty === 6 ? 10 : 6 });
+    await ok("PUT", `/api/purchase-invoices/${pi.id}`, { items: lines(s, qty) });
+    const sync = await ok("POST", `/api/purchase-invoices/${pi.id}/resync-gl?dryRun=true`);
+    assert.deepEqual([sync.alreadyInSync, ledger(s)], [true, sen]);
+    for (let i = 0; i < 2; i++) {
+      await cancel(pi);
+      await nightly();
+      assert.deepEqual([balance(s), ledger(s)], [0, 0]);
+      assert.ok(legsOf(s).every((l) => Number(l.owed) === 0));
+      await ok("POST", `/api/purchase-invoices/${pi.id}/unvoid`);
+      await nightly();
+      assert.deepEqual([balance(s), ledger(s)], [sen, sen]);
+    }
+  }
+});

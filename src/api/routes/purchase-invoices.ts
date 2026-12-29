@@ -3378,9 +3378,10 @@ async function loadPiLedgerNet(
   const res = await db
     .prepare(
       `SELECT accountCode, sourceType, debitSen, creditSen, orgId FROM ledger_journal_entries
-        WHERE sourceId = ? AND hidden = 0 AND sourceType LIKE 'purchase_invoice%'`,
+        WHERE (sourceId = ? OR sourceId LIKE ?) AND hidden = 0 AND sourceType LIKE 'purchase_invoice%'`,
     )
-    .bind(piId)
+    // An edit posts its correction under '<id>:edit-<stamp>'.
+    .bind(piId, `${piId}:edit-%`)
     .all<{ accountCode: string; sourceType: string; debitSen: number; creditSen: number; orgId: string }>();
   const rows = res.results ?? [];
   const base = new Map<string, number>();
