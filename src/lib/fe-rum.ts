@@ -183,9 +183,10 @@ export function reportApiCall(opts: {
   // read as "a 40s request happened", which is a different lie.
   if (duration > MAX_PLAUSIBLE_CALL_MS) return;
 
-  // Any answer in the 2xx/3xx range proves the page is getting data, a fast one
-  // too. Marked before fast calls are dropped below (BUG-2026-12-25-958).
-  if (status >= 200 && status < 400) markRouteAlive();
+  // Any answer proves the page is not waiting, a fast one too, and a refusal as well: a
+  // wrong password on the sign-in page is no "stuck for 15 seconds". Only no answer or a
+  // broken server leaves it waiting. Marked before fast calls are dropped below (BUG-2026-12-25-958).
+  if (status >= 200 && status < 500) markRouteAlive();
 
   // Nobody waits in front of a locked phone or another tab.
   const now = performance.now();
