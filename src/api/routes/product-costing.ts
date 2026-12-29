@@ -247,14 +247,14 @@ function ensureStandardTable(db: D1Database): Promise<void> {
 
 type StandardRow = {
   id: string;
-  labour_sen: number;
-  material_sen: number;
-  total_sen: number;
-  fabric_tier: string | null;
+  labourSen: number;
+  materialSen: number;
+  totalSen: number;
+  fabricTier: string | null;
   snapshot: string | null;
-  missing_lines: number;
-  set_at: string;
-  set_by: string | null;
+  missingLines: number;
+  setAt: string;
+  setBy: string | null;
 };
 
 async function latestStandard(db: D1Database, productId: string) {
@@ -271,13 +271,13 @@ async function latestStandard(db: D1Database, productId: string) {
   const snap = parse<StandardSnapshot>(row.snapshot, { linePrices: {}, tierMaterialSen: {} });
   return {
     id: row.id,
-    labourSen: Number(row.labour_sen),
-    materialSen: Number(row.material_sen),
-    totalSen: Number(row.total_sen),
-    tier: row.fabric_tier,
-    missingLines: Number(row.missing_lines),
-    setAt: row.set_at,
-    setBy: row.set_by,
+    labourSen: Number(row.labourSen),
+    materialSen: Number(row.materialSen),
+    totalSen: Number(row.totalSen),
+    tier: row.fabricTier,
+    missingLines: Number(row.missingLines),
+    setAt: row.setAt,
+    setBy: row.setBy,
     ...snap,
   };
 }
