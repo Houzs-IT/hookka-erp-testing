@@ -40,15 +40,28 @@ test("only a path that looks like a build asset is eligible", () => {
   assert.match(src, /if \(!ASSET_EXT\.test\(url\.pathname\)\) return res;/);
 });
 
-test("a real response is never touched", () => {
-  const src = readFileSync(FN, "utf8");
-  // Only a 200 that came back as HTML is a miss — that is the SPA fallback
-  // answering. Anything else (a real asset, a real 404, a redirect) passes
-  // through untouched.
-  assert.match(
-    src,
-    /if \(res\.status !== 200 \|\| !type\.toLowerCase\(\)\.includes\("text\/html"\)\) return res;/,
-  );
+const { onRequest } = await import("../functions/assets/[[path]].ts");
+const ask = (path, res) => onRequest({ request: new Request(`https://erp.test${path}`), next: async () => res });
+const page = (status) => new Response("<!DOCTYPE html>", { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "max-age=14400" } });
+
+test("a real response is never touched", async () => {
+  const js = new Response("export{}", { headers: { "content-type": "application/javascript", "cache-control": "immutable" } });
+  assert.equal(await ask("/assets/a-1.js", js), js);
+  const same = new Response(null, { status: 304 });
+  assert.equal(await ask("/assets/a-1.js", same), same);
+  const other = page(200);
+  assert.equal(await ask("/assets/folder", other), other);
+});
+
+test("no browser may keep a missing file: not the app shell, not the host's own page, not an outage", async () => {
+  for (const status of [200, 404]) {
+    const res = await ask("/assets/input-1.js", page(status));
+    assert.equal(res.status, 404);
+    assert.equal(res.headers.get("cache-control"), "no-store");
+  }
+  const away = await ask("/assets/input-1.js", page(503));
+  assert.equal(away.status, 503);
+  assert.equal(away.headers.get("cache-control"), "no-store");
 });
 
 test("the 404 itself is never cached", () => {
