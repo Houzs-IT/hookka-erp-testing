@@ -1580,6 +1580,10 @@
     "workerId": "string"
    }
   },
+  "POST /api/delivery-orders/bulk-status": {
+   "tier": "never",
+   "reason": "one call moves several delivery orders, and the connector's checks would not see each delivery order: change delivery orders one by one"
+  },
   "POST /api/production-orders/bulk-patch": {
    "tier": "never",
    "reason": "one call changes any number of job cards, and the connector's checks would not see each job-card body: change job cards one by one"

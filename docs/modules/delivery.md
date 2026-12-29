@@ -91,11 +91,11 @@ the optional "Capture POD" button on the DO page.
 ## Core flows
 1. **Create DO from POs** — `app.post("/")` `delivery-orders.ts:852` → `createDeliveryOrderForPOs` (`_helpers.ts:2223`), after
    `validateDoComposition` (`_helpers.ts:2094`) enforces the once-only-delivery, customer and hub guards over every production order in `productionOrderIds` AND in `items` (BUG-2026-09-30-223). An SO-linked create with none is refused 400. PL-first variant: `app.post("/packing-list-first")` (`delivery-orders.ts:899`).
-2. **Status transition + edit** — `app.put("/:id")` `delivery-orders.ts:2113` → `applyDeliveryOrderUpdate` (`_helpers.ts:4194`); every
+2. **Status transition + edit** — `app.put("/:id")` `delivery-orders.ts:2404` → `applyDeliveryOrderUpdate` (`_helpers.ts:4194`); every
    move is checked against `VALID_TRANSITIONS[existing.status]` (`_helpers.ts:4249`). Bulk moves come from FE `runBulkDoTransition`
-   (`delivery/index.tsx:3002`). DELIVERED→INVOICED builds SO + invoice via `buildDoDeliveredSoAndInvoice` (`_helpers.ts:1558`) /
+   (`delivery/index.tsx:3211`) through `app.post("/bulk-status")` (`delivery-orders.ts:945`): five DOs per request, saved one after the other by the same `applyDeliveryOrderUpdate` (HK-0225). DELIVERED→INVOICED builds SO + invoice via `buildDoDeliveredSoAndInvoice` (`_helpers.ts:1558`) /
    `computeDoInvoiceLines` (`_helpers.ts:1342`).
-2b. **Reverse to Dispatched (HK-0111)** — `app.post("/:id/reverse-to-dispatched")` `delivery-orders.ts:1735`. A DELIVERED / INVOICED DO
+2b. **Reverse to Dispatched (HK-0111)** — `app.post("/:id/reverse-to-dispatched")` `delivery-orders.ts:2025`. A DELIVERED / INVOICED DO
    marked delivered by mistake goes back to LOADED under the same DO number (then Reverse to Pending Dispatch → edit lines → deliver again).
    One batch: every live invoice of the DO is voided through `buildInvoiceVoidStatements` (`invoices.ts:2188`, the invoice PUT's own void
    minus the CN release, which a DO invoice never has), then `buildDoUndeliverStatements` (`_helpers.ts:1266`) moves fg_units DELIVERED→LOADED,
@@ -119,13 +119,13 @@ the optional "Capture POD" button on the DO page.
 ## Key functions / sections (locate-to-function)
 | Symbol / section | file:line | Role |
 |---|---|---|
-| `DeliveryPage` | `src/pages/delivery/index.tsx:918` | DO workbench + 3PL + agent, `pageTab` toggle |
-| `runBulkDoTransition` | `src/pages/delivery/index.tsx:3206` | FE bulk status move (all guards/cascades) |
-| `resendCustomerNotice` / `warnIfNoCustomerEmail` | `delivery/index.tsx:3075 / :3057` | Feature A per-DO resend / Feature B no-email warning |
+| `DeliveryPage` | `src/pages/delivery/index.tsx:925` | DO workbench + 3PL + agent, `pageTab` toggle |
+| `runBulkDoTransition` | `src/pages/delivery/index.tsx:3211` | FE bulk status move (all guards/cascades) |
+| `resendCustomerNotice` / `warnIfNoCustomerEmail` | `delivery/index.tsx:3102 / :3084` | Feature A per-DO resend / Feature B no-email warning |
 | `columns` (DataGrid) | `src/pages/delivery/index.tsx` (~3.9k) | DO grid column defs |
 | `getContextMenuItems` | `src/pages/delivery/index.tsx` (~4.4k) | THE DO status table — row menu **and** the drawer's action bar |
-| `detailLive` | `src/pages/delivery/index.tsx:3896` | Drawer's document re-read from the list; its bar filtered from the row menu |
-| `lineSpec` | `src/pages/delivery/index.tsx:3929` | One-line build spec per DO line, via the shared `buildSpec` |
+| `detailLive` | `src/pages/delivery/index.tsx:3883` | Drawer's document re-read from the list; its bar filtered from the row menu |
+| `lineSpec` | `src/pages/delivery/index.tsx:3916` | One-line build spec per DO line, via the shared `buildSpec` |
 | `drawerActionBar` / `drawerLineSpec` / `DRAWER_DOC_CONFIG` | `src/lib/document-drawer.ts` | Drawer model: full-page route, action-bar filter, spec-line delegation |
 | `DocumentDetailDrawer` | `src/components/ui/document-detail-drawer.tsx` | Shared slide-over chrome (chrome only, no domain knowledge) |
 | 3PL Providers block | `src/pages/delivery/index.tsx` (~6.5k) | `pageTab==="3pl"` list + Create/Edit dialog |
@@ -138,7 +138,8 @@ the optional "Capture POD" button on the DO page.
 | `applyDeliveryOrderUpdate` | `delivery-orders/_helpers.ts:4194` | DO edit + transition apply |
 | `buildDoDeliveredSoAndInvoice` / `computeDoInvoiceLines` | `delivery-orders/_helpers.ts:1558 / 1342` | DELIVERED→INVOICED SO + invoice build |
 | `queueDoCustomerNotice` | `delivery-orders/_helpers.ts:3637` | Recipient chain + idempotent email claim |
-| `app.post("/packing-list-first")` | `src/api/routes/delivery-orders.ts:951` | PL-first auto-split create |
+| `app.post("/bulk-status")` | `src/api/routes/delivery-orders.ts:945` | Bulk Mark Dispatched / Delivered, 1 to 5 DOs, one answer per DO |
+| `app.post("/packing-list-first")` | `src/api/routes/delivery-orders.ts:1025` | PL-first auto-split create |
 | `createPackingListCore` | `src/api/routes/packing-lists.ts:637` | Truck-run packing-list build |
 | `collectDeliveryBrief` / `generateDeliveryProposals` | `src/api/lib/delivery-agent.ts:633 / 868` | Agent brief + proposals |
 | `cheapestForState` / `loadStateRateCard` | `src/api/lib/delivery-agent.ts` | Cheapest-3PL routing |
@@ -178,7 +179,7 @@ the optional "Capture POD" button on the DO page.
 
 ## Common tasks (mini-playbook)
 - **Add a field to a DO** → runtime `ALTER … ADD COLUMN IF NOT EXISTS` (pattern `ensureNotifyEmailColumns` `_helpers.ts:3567`)
-  awaited before the first write in `app.put("/:id")` (`delivery-orders.ts:2113`); persist in `applyDeliveryOrderUpdate` (`_helpers.ts:4194`); surface in
+  awaited before the first write in `app.put("/:id")` (`delivery-orders.ts:2404`); persist in `applyDeliveryOrderUpdate` (`_helpers.ts:4194`); surface in
   `rowToOrder` (`_helpers.ts:461`) / `rowToOrderList` (`:595`); render in the `delivery/index.tsx` grid columns. snake_case + rename-map if camelCase. Mirror in CN if applicable.
 - **Change the DO status cascade** → edit `VALID_TRANSITIONS` (`_helpers.ts:87`) + `applyDeliveryOrderUpdate` (`_helpers.ts:4194`); keep the
   DELIVERED→INVOICED build (`buildDoDeliveredSoAndInvoice` `_helpers.ts:1558`) and `fireCustomerNoticeBestEffort` (`_helpers.ts:131`) in sync.

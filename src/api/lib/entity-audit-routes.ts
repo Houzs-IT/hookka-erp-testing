@@ -340,6 +340,7 @@ export function registerEntityAudit(app: Hono<Env>): void {
 
   // Delivery orders: every PUT (status, driver, lorry, dates, lines, POD), POD photos, customer notices.
   app.use("/api/delivery-orders/:id", watchWrites(["PUT"], plan((c) => ({ watches: [deliveryOrderWatch(db(c), c.req.param("id") ?? "")] }))));
+  // POST /api/delivery-orders/bulk-status watches each order around its own save, inside the route.
   app.use("/api/delivery-orders/:id/pod-photos", watchWrites(["POST"], plan((c) => ({ watches: [deliveryOrderWatch(db(c), c.req.param("id") ?? "")], action: "pod-photo" }))));
   app.use("/api/delivery-orders/:id/pod-photos/:photoId", watchWrites(["DELETE"], plan((c) => ({ watches: [deliveryOrderWatch(db(c), c.req.param("id") ?? "")], action: "pod-photo" }))));
   for (const p of ["notify-customer", "resend-notice"]) {

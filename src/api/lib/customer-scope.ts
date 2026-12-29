@@ -461,8 +461,13 @@ export async function customerScopeWriteGuard(
   c: Context<Env>,
   next: Next,
 ): Promise<Response | void> {
-  if (c.req.method === "GET" || c.req.method === "HEAD" || !isCustomerScoped(c)) return next();
-  const path = new URL(c.req.url).pathname;
+  if (c.req.method === "GET" || c.req.method === "HEAD") return next();
+  return (await denyForeignDocumentWrite(c, new URL(c.req.url).pathname)) ?? next();
+}
+
+/** The same refusal for a document named elsewhere than in the address (a list of ids in the body). */
+export async function denyForeignDocumentWrite(c: Context<Env>, path: string): Promise<Response | null> {
+  if (!isCustomerScoped(c)) return null;
   const hit = WRITE_SCOPED.find((w) => path.startsWith(w.prefix));
   if (hit) {
     const raw = path.slice(hit.prefix.length).split("/")[0] ?? "";
@@ -486,5 +491,5 @@ export async function customerScopeWriteGuard(
       }
     }
   }
-  return next();
+  return null;
 }
