@@ -152,6 +152,7 @@ export const ACTION_TITLES: Record<string, Title> = {
 
   // Announcements and attendance
   "POST /api/announcements": "Post an announcement",
+  "POST /api/content-reports": "Report a message or a person to the management",
   "PATCH /api/announcements/:id": "Change announcement {who}",
   "POST /api/attendance": "Clock a worker in or out",
   "PUT /api/attendance/:id/times": "Correct the clock in and out times[ of {who}]",

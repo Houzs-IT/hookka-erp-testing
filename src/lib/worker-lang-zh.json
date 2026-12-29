@@ -532,5 +532,15 @@
   "load.missing": "部分资料无法加载。您看到的内容可能不完整。",
   "load.retry": "重试",
   "load.slow": "网络慢，还在试。",
-  "tasks.oldest": "最久"
+  "tasks.oldest": "最久",
+  "report.message": "举报这条消息",
+  "report.person": "举报此人",
+  "report.rude": "粗鲁或威胁",
+  "report.sexual": "色情内容",
+  "report.spam": "与工作无关或垃圾信息",
+  "report.other": "其他",
+  "report.note": "补充说明（可不填）",
+  "report.send": "提交举报",
+  "report.thanks": "谢谢。您的举报已发给管理层。",
+  "report.failed": "举报没有发出去，请再试一次。"
 }

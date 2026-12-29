@@ -35,6 +35,7 @@ import {
   AnnouncementMedia,
   type Announcement,
 } from "./announcement-media";
+import { ReportAnnouncement } from "./report-announcement";
 import { AnnouncementCategoryBadge } from "@/components/announcement-category-badge";
 import { deriveWipName } from "@/lib/wip-name";
 import { compressImage } from "@/lib/image-compress";
@@ -1178,6 +1179,7 @@ export default function WorkerHomePage() {
                         </p>
                       )}
                       <AnnouncementMedia attachments={a.attachments} />
+                      <ReportAnnouncement id={a.id} />
                     </div>
                   )}
                 </li>
