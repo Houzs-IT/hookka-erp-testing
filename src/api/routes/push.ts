@@ -352,10 +352,13 @@ export async function pushKeepingDevices(
       .all<SubscriptionRow>();
     subs = r.results ?? [];
   } else {
+    // "Everyone" is everyone still employed.
     const r = await db
       .prepare(
-        "SELECT id, worker_id, endpoint, p256dh, auth FROM push_subscriptions",
+        `SELECT id, worker_id, endpoint, p256dh, auth FROM push_subscriptions
+          WHERE worker_id IN (SELECT id FROM workers WHERE ${employedOnSql("")})`,
       )
+      .bind(...employedOnParams(todayYmdMY()))
       .all<SubscriptionRow>();
     subs = r.results ?? [];
   }

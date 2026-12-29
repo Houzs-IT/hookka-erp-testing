@@ -371,6 +371,112 @@ export async function denyForeignCustomerWrite(
 }
 
 /**
+ * The customer behind a record, by the record's id. Each entry answers
+ * (id, customer_id); add the table here rather than writing a second lookup.
+ */
+const viaHeader = (items: string, header: string, fk: string) =>
+  `SELECT i.id AS id, h.customer_id AS customer_id FROM ${items} i JOIN ${header} h ON h.id = i.${fk} WHERE i.id IN`;
+const direct = (table: string, col = "customer_id") =>
+  `SELECT id, ${col} AS customer_id FROM ${table} WHERE id IN`;
+
+const RECORD_CUSTOMER = {
+  customer: direct("customers", "id"),
+  sales_order: direct("sales_orders"),
+  sales_order_line: viaHeader("sales_order_items", "sales_orders", "sales_order_id"),
+  delivery_order: direct("delivery_orders"),
+  delivery_order_line: viaHeader("delivery_order_items", "delivery_orders", "delivery_order_id"),
+  delivery_return: direct("delivery_returns"),
+  delivery_return_line: viaHeader("delivery_return_items", "delivery_returns", "delivery_return_id"),
+  invoice: direct("invoices"),
+  invoice_line: viaHeader("invoice_items", "invoices", "invoice_id"),
+  service_case: direct("service_cases"),
+  service_order: direct("service_orders"),
+  consignment_note: direct("consignment_notes"),
+  consignment_order: direct("consignment_orders"),
+  production_order:
+    `SELECT p.id AS id, COALESCE(s.customer_id, k.customer_id) AS customer_id FROM production_orders p ` +
+    `LEFT JOIN sales_orders s ON s.id = p.sales_order_id ` +
+    `LEFT JOIN consignment_orders k ON k.id = p.consignment_order_id WHERE p.id IN`,
+  job_card:
+    `SELECT j.id AS id, COALESCE(s.customer_id, k.customer_id) AS customer_id FROM job_cards j ` +
+    `JOIN production_orders p ON p.id = j.production_order_id ` +
+    `LEFT JOIN sales_orders s ON s.id = p.sales_order_id ` +
+    `LEFT JOIN consignment_orders k ON k.id = p.consignment_order_id WHERE j.id IN`,
+  customer_product: direct("customer_products"),
+  customer_product_price:
+    `SELECT r.id AS id, cp.customer_id AS customer_id FROM customer_product_prices r ` +
+    `JOIN customer_products cp ON cp.id = r.customer_product_id WHERE r.id IN`,
+  customer_contact: direct("customer_contacts"),
+  customer_activity: direct("customer_activities"),
+  sofa_combo: direct("sofa_combo_rules"),
+} as const;
+
+export type RecordKind = keyof typeof RECORD_CUSTOMER;
+
+async function recordCustomers(
+  c: Context<Env>,
+  kind: RecordKind,
+  ids: string[],
+): Promise<Array<{ id: string; customerId: string | null }>> {
+  const res = await c.var.DB.prepare(`${RECORD_CUSTOMER[kind]} (${ids.map(() => "?").join(", ")})`)
+    .bind(...ids)
+    .all<{ id: unknown; customerId?: string | null; customer_id?: string | null }>();
+  return (res.results ?? []).map((r) => ({
+    id: String(r.id),
+    customerId: r.customerId ?? r.customer_id ?? null,
+  }));
+}
+
+/** Of these records, the ids that belong to another salesperson's customer. */
+export async function foreignRecordIds(
+  c: Context<Env>,
+  kind: RecordKind,
+  ids: string[],
+): Promise<Set<string>> {
+  const scope = await foreignCustomerIds(c);
+  if (scope === null || ids.length === 0) return new Set();
+  if (scope.denyAll) return new Set(ids);
+  if (scope.forbidden.size === 0) return new Set();
+  const rows = await recordCustomers(c, kind, [...new Set(ids)]);
+  return new Set(
+    rows.filter((r) => r.customerId && scope.forbidden.has(String(r.customerId))).map((r) => r.id),
+  );
+}
+
+/**
+ * denyForeignCustomerWrite for a record id: 404 when the record belongs to
+ * another salesperson's customer, else null (a missing record is left to the
+ * handler's own answer). Serves reads as well as writes.
+ */
+export async function denyForeignRecord(
+  c: Context<Env>,
+  kind: RecordKind,
+  id: string,
+): Promise<Response | null> {
+  if (!isCustomerScoped(c)) return null;
+  const foreign = await foreignRecordIds(c, kind, [id]);
+  return foreign.size ? c.json({ success: false, error: "Not found" }, 404) : null;
+}
+
+/**
+ * For a change history: null when a scoped actor may read it, "foreign" when
+ * the record is another salesperson's, "unknown" when the record cannot be
+ * found (a deleted one can no longer be attributed, so it is not shown).
+ */
+export async function scopedRecordRefusal(
+  c: Context<Env>,
+  kind: RecordKind,
+  id: string,
+): Promise<"foreign" | "unknown" | null> {
+  const scope = await foreignCustomerIds(c);
+  if (scope === null) return null;
+  if (scope.denyAll) return "foreign";
+  const rows = await recordCustomers(c, kind, [id]);
+  if (rows.length === 0) return "unknown";
+  return rows.some((r) => r.customerId && scope.forbidden.has(String(r.customerId))) ? "foreign" : null;
+}
+
+/**
  * Which packing lists this actor must not see or touch.
  *
  * A packing list has no customer of its own: it groups delivery orders (or
@@ -440,16 +546,26 @@ export function forcedSalespersonOnCreate(c: Context<Env>): string | null {
 
 /**
  * Document tables a write under each prefix acts on. The first path segment is
- * the document (its id, or its number — the handlers accept both).
+ * the document (its id, or for SO / DO also its number); every "?" binds it.
  */
+const byId = (table: string) => `SELECT customer_id FROM ${table} WHERE id = ?`;
 const WRITE_SCOPED: Array<{ prefix: string; sql: string }> = [
   { prefix: "/api/sales-orders/", sql: "SELECT customer_id FROM sales_orders WHERE id = ? OR company_so_id ILIKE ?" },
   { prefix: "/api/delivery-orders/", sql: "SELECT customer_id FROM delivery_orders WHERE id = ? OR do_no ILIKE ?" },
+  { prefix: "/api/customers/", sql: "SELECT id AS customer_id FROM customers WHERE id = ?" },
+  { prefix: "/api/invoices/", sql: byId("invoices") },
+  { prefix: "/api/service-cases/", sql: byId("service_cases") },
+  { prefix: "/api/service-orders/", sql: byId("service_orders") },
+  { prefix: "/api/delivery-returns/", sql: byId("delivery_returns") },
+  // /api/consignments acts on consignment notes.
+  { prefix: "/api/consignments/", sql: byId("consignment_notes") },
+  { prefix: "/api/consignment-notes/", sql: byId("consignment_notes") },
+  { prefix: "/api/consignment-orders/", sql: byId("consignment_orders") },
 ];
 
 /**
- * Write middleware: refuse a non-GET on another salesperson's Sales Order or
- * Delivery Order. Owner 2026-08-04: "他只是不能操作其他人的顾客".
+ * Write middleware: refuse a non-GET on another salesperson's customer or
+ * document. Owner 2026-08-04: "他只是不能操作其他人的顾客".
  *
  * Gated on the path like the read filter, so every `/:id/...` write under
  * these routes (PUT, DELETE, confirm, hub, dates, prices, POD photos …) is
@@ -476,7 +592,7 @@ export async function customerScopeWriteGuard(
       // Every match, not the first: an ILIKE key with % or _ can match several
       // documents, and the handler may pick a different one than we did.
       const res = await c.var.DB.prepare(hit.sql)
-        .bind(key, key)
+        .bind(...Array<string>(hit.sql.split("?").length - 1).fill(key))
         .all<{ customerId?: string | null; customer_id?: string | null }>();
       for (const row of res.results ?? []) {
         const cid = row.customerId ?? row.customer_id;

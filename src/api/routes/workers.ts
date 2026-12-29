@@ -273,6 +273,15 @@ function genId(): string {
 // GET /api/workers?departmentId=dept-1
 //   ?departmentCode=FAB_CUT — alternative when caller has the code (e.g.
 //   the Service Case root-cause form picks dept by code, not id).
+/** A leaver's phones stop receiving notices. The table is made by the first subscribe. */
+async function forgetWorkerPhones(db: D1Database, workerId: string): Promise<void> {
+  await db
+    .prepare("DELETE FROM push_subscriptions WHERE worker_id = ?")
+    .bind(workerId)
+    .run()
+    .catch((e) => console.warn("[workers] push subscriptions not removed:", e instanceof Error ? e.message : e));
+}
+
 app.get("/", async (c) => {
   await ensurePaymentColumns(c.var.DB);
   await ensurePayrollTaxColumns(c.var.DB);
@@ -876,6 +885,7 @@ app.put("/:id", async (c) => {
       await c.var.DB.prepare("DELETE FROM worker_tokens WHERE workerId = ?")
         .bind(id)
         .run();
+      await forgetWorkerPhones(c.var.DB, id);
     }
 
     // Keep the salary-history in sync with an inline salary edit: correct the
@@ -1079,6 +1089,7 @@ app.delete("/:id", async (c) => {
   // finish; afterwards resolveWorkerToken refuses the token regardless.
   if (!updated || !canUseWorkerApp(updated, lastDay)) {
     await c.var.DB.prepare("DELETE FROM worker_tokens WHERE workerId = ?").bind(id).run();
+    await forgetWorkerPhones(c.var.DB, id);
   }
   // Offboarding reaches payroll: the last month is re-prorated, later drafts go.
   const leftMonth = String(updated?.resignedAt ?? lastDay).slice(0, 7);

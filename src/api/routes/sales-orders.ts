@@ -1297,6 +1297,12 @@ app.get("/missing-original", async (c) => {
     sql += " AND so.createdAt >= ?";
     binds.push(since);
   }
+  // In SQL: the response filter cannot see rows nested under data.orders.
+  const mine = await customerScopeSql(c, "so.customerId");
+  if (mine.clause) {
+    sql += ` AND ${mine.clause}`;
+    binds.push(...mine.binds);
+  }
   // Capped, and the cap is REPORTED. Silent truncation is how a list like
   // this lies: 1000 rows back with no flag reads as "that is all of them",
   // and the first call (no ?since) hit the cap exactly.
@@ -3758,6 +3764,8 @@ app.put("/:id", async (c) => {
     let hubName = existing.hubName ?? "";
 
     if (body.customerId) {
+      const notTheirs = await denyForeignCustomerWrite(c, String(body.customerId));
+      if (notTheirs) return notTheirs;
       const customer = await c.var.DB.prepare(
         "SELECT id, name FROM customers WHERE id = ?",
       )
@@ -5587,6 +5595,8 @@ app.patch("/:id/customer", async (c) => {
     if (!newCustomerId) {
       return c.json({ success: false, error: "customerId is required" }, 400);
     }
+    const notTheirs = await denyForeignCustomerWrite(c, newCustomerId);
+    if (notTheirs) return notTheirs;
 
     const so = await c.var.DB
       .prepare(
