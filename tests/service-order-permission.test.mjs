@@ -17,10 +17,12 @@ import { canUseServiceOrders } from "../src/pages/m/lib/service-order-access.ts"
 
 const ROWS = {
   "so-sv": { id: "so-sv", company_so_id: "SV-2612-001", is_service_order: true, status: "DRAFT" },
+  "so-cancelled-draft": { id: "so-cancelled-draft", company_so_id: "SV-2612-002", is_service_order: true, status: "CANCELLED", pre_cancel_status: "DRAFT" },
+  "so-cancelled-confirmed": { id: "so-cancelled-confirmed", company_so_id: "SV-2612-003", is_service_order: true, status: "CANCELLED", pre_cancel_status: "IN_PRODUCTION" },
   "so-normal": { id: "so-normal", company_so_id: "SO-2612-001", is_service_order: false, status: "DRAFT" },
 };
 
-function makeDb() {
+function makeDb(ownList) {
   const seen = [];
   const find = (args) => Object.values(ROWS).filter((r) => args.includes(r.id) || args.includes(r.company_so_id));
   return {
@@ -29,6 +31,7 @@ function makeDb() {
       seen.push(sql);
       let args = [];
       const rows = () => {
+        if (/FROM user_permissions\b/i.test(sql)) return ownList ? [{ permissions: JSON.stringify(ownList) }] : [];
         if (/FROM invoices i\b/i.test(sql)) return [{ id: "inv1", invoiceNo: "INV-1", status: "PAID", totalSen: 500, paidAmount: 500 }];
         if (/FROM payment_records/i.test(sql)) return [{ id: "p1", receiptNumber: "OR-1", amount: 500, status: "CLEARED" }];
         return /FROM sales_orders\b/i.test(sql) ? find(args) : [];
@@ -46,13 +49,14 @@ function makeDb() {
   };
 }
 
-async function call(role, method, path, body, base = "/api/sales-orders") {
-  const db = makeDb();
+async function call(role, method, path, body, base = "/api/sales-orders", ownList = null) {
+  const db = makeDb(ownList);
   const app = new Hono();
   app.use("*", async (c, next) => {
     c.set("orgId", "hookka");
     c.set("DB", db);
     c.set("userRole", role);
+    if (ownList) c.set("userId", `own-${ownList.join()}`);
     await next();
   });
   app.route("/api/sales-orders", salesOrders);
@@ -165,6 +169,24 @@ test("QA cannot turn a service order into a sales order", async () => {
     const res = await call("QA", "PUT", "/so-sv", { isServiceOrder });
     assert.equal(res.status, 403, JSON.stringify(isServiceOrder));
   }
+});
+
+test("an account that may edit but not confirm service orders cannot confirm one by editing its status", async () => {
+  const mayEdit = ["product-pricing:read", "service-orders:update"];
+  const put = (body, list, id = "so-sv") => call("QA", "PUT", `/${id}`, body, "/api/sales-orders", list);
+  for (const status of ["CONFIRMED", "IN_PRODUCTION"]) {
+    const refused = await put({ status }, mayEdit);
+    assert.equal(refused.status, 403, status);
+    assert.equal(refused.db.seen.some((q) => /^\s*(INSERT INTO|UPDATE|DELETE FROM)/i.test(q)), false, status);
+    assert.notEqual((await put({ status }, [...mayEdit, "service-orders:confirm"])).status, 403, status);
+  }
+  // Cancelling the draft first is no way round it; undoing the cancel of a confirmed one stays open.
+  for (const status of ["CONFIRMED", "IN_PRODUCTION", "READY_TO_SHIP", "DRAFT"]) {
+    assert.equal((await put({ status }, mayEdit, "so-cancelled-draft")).status, 403, `cancelled draft to ${status}`);
+  }
+  assert.notEqual((await put({ status: "IN_PRODUCTION" }, mayEdit, "so-cancelled-confirmed")).status, 403);
+  assert.notEqual((await put({ notes: "x" }, mayEdit)).status, 403);
+  assert.notEqual((await put({ status: "CANCELLED" }, mayEdit)).status, 403);
 });
 
 test("the help tool says who can use the service order pages", async () => {

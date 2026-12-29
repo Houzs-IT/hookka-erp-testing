@@ -3596,6 +3596,13 @@ app.put("/:id", async (c) => {
       isDraftToConfirmed =
         (existing.status === "DRAFT" || existing.status === "PENDING") &&
         (newStatus === "CONFIRMED" || newStatus === "IN_PRODUCTION");
+      // Service order accounts need `confirm` here too, as on POST /:id/confirm. An order
+      // cancelled as a draft was never confirmed; bringing it back with lines starts production.
+      const before = existing.status === "CANCELLED"
+        ? existing.preCancelStatus ?? existing.pre_cancel_status ?? "DRAFT"
+        : existing.status;
+      if (denied && (before === "DRAFT" || before === "PENDING") && newStatus !== "CANCELLED" &&
+        !(await mayUseServiceOrders(c, "confirm"))) return denied;
 
       // ON HOLD reason gate (0185). Putting an order on hold REQUIRES a
       // non-empty reason — the FE hold modal enforces this too; this is the
