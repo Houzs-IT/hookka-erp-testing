@@ -1,6 +1,6 @@
 // saved-whole.ts: one card with everything behind it, in one transaction. A fake
 // postgres.js client, so it also runs on CI's Node 20. The real thing, broken at
-// every statement, is in tests/pg/scan-saved-whole.test.mjs.
+// every statement, is in tests/pg/scan-saved-whole-*.test.mjs.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { SupabaseAdapter } from "../src/api/lib/supabase-compat.ts";

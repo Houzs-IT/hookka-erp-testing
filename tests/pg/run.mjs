@@ -53,4 +53,6 @@ const files = only.length ? only : [
   ...readdirSync("tests/pg").filter((f) => f.endsWith(".test.mjs")).map((f) => `tests/pg/${f}`),
   ...SHARED.map((n) => `tests/${n}.test.mjs`),
 ];
-process.exit(node(["--test", "--test-force-exit", "--test-concurrency=4", ...files]));
+// PG_TEST_PART=2/3: the second of three parts (postgres.yml); without it, everything.
+const part = process.env.PG_TEST_PART;
+process.exit(node(["--test", "--test-force-exit", "--test-concurrency=4", ...(part ? [`--test-shard=${part}`] : []), ...files]));
