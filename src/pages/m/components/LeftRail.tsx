@@ -91,6 +91,7 @@ export function LeftRail({
 
   return (
     <nav
+      data-left-rail
       style={{
         width: compact ? 72 : 198,
         // Eases the auto-compact / manual toggle; --m-motion-standard is 0.01ms under

@@ -57,11 +57,6 @@ const PENDING_MS = 5 * 60 * 1000; // enough for a slow handler
 const MAX_KEY_LENGTH = 200;
 const MAX_BODY_CHARS = 200_000;
 
-// A phone that retries across the release which moved the keys to the database would
-// save twice if the old store were not asked. It holds a key for 24 hours, so after
-// this moment nothing is left there and nobody waits for it any more.
-const OLD_STORE_UNTIL = Date.parse("2026-12-30T00:00:00+08:00");
-
 export const ensureIdempotencyTable = onceSelfApply("idempotency", [
   `CREATE TABLE IF NOT EXISTS idempotency_keys (
      k           TEXT PRIMARY KEY,
@@ -149,19 +144,6 @@ function answerFrom(entry: Entry, bodyHash: string): Response {
   );
 }
 
-/** What the key store still holds from before the release (OLD_STORE_UNTIL). */
-async function fromOldStore(c: Context<Env>, k: string): Promise<Entry | null> {
-  if (Date.now() >= OLD_STORE_UNTIL) return null;
-  try {
-    const old = await c.env.SESSION_CACHE?.get<{ state: string; bodyHash: string; status?: number; body?: unknown }>(k, { type: "json" });
-    return old
-      ? { state: old.state, bodyHash: old.bodyHash, status: old.status ?? null, body: JSON.stringify(old.body ?? null) }
-      : null;
-  } catch {
-    return null;
-  }
-}
-
 /** Takes the key. True: this request runs the handler. False: somebody has it. */
 async function claim(db: D1Database, k: string, bodyHash: string, startedAt: string): Promise<boolean> {
   const now = Date.parse(startedAt);
@@ -186,7 +168,6 @@ async function claim(db: D1Database, k: string, bodyHash: string, startedAt: str
  */
 async function claimOrAnswer(c: Context<Env>, k: string, bodyHash: string, startedAt: string): Promise<Response | null> {
   const db = c.var.DB;
-  const old = fromOldStore(c, k);
   let taken = false;
   try {
     await ensureIdempotencyTable(db);
@@ -216,10 +197,7 @@ async function claimOrAnswer(c: Context<Env>, k: string, bodyHash: string, start
   } catch (err) {
     console.warn("[idempotency] table not usable, running without it", err);
   }
-  const before = await old;
-  if (!before) return null;
-  if (taken) await letGo(db, k, startedAt);
-  return answerFrom(before, bodyHash);
+  return null;
 }
 
 /** Forgets our claim (never one that was taken over from us). */

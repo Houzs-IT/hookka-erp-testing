@@ -10469,7 +10469,7 @@ function TrialBalanceTab() {
       onSelect: () => {
         const { aoa, kinds } = buildExport();
         void exportReportPdf(`${fileBase}.pdf`, "Trial Balance", `As at ${fmtDocDate(asOf)}`, aoa, {
-          rowKind: (_r, i) => kinds[i + 1],
+          rowKind: (_r, i) => kinds[i],
           leftCols: [1],
           company: COMPANY.HOOKKA.name,
           print: true,

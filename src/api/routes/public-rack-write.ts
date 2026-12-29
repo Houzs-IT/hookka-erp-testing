@@ -202,6 +202,7 @@ app.get("/:token", async (c) => {
       if (pr.exists) currentRack = pr.rack;
     }
     const actor = await scanPageActor(c);
+    if (actor.busy) return actor.busy;
     return c.json({
       success: true,
       signedInAs: actor.name,
@@ -240,6 +241,7 @@ app.post("/:token/rack", async (c) => {
 
   // 403, not 401: see auth-middleware.ts (isScanPageWrite).
   const actor = await scanPageActor(c);
+  if (actor.busy) return actor.busy;
   if (!actor.name) {
     return actor.noPermission
       ? c.json({ success: false, error: "Your account cannot change racks.", code: "NO_PERMISSION" }, 403)

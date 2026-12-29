@@ -2,7 +2,8 @@
 //
 // While a sheet is open it holds ONE history entry on the same URL. Back pops that entry and the sheet closes; closing the
 // sheet by its own X / backdrop / Esc pops the entry it pushed, so the history never grows. Opt-in per sheet (the shared
-// <Sheet> takes `backToClose`), used on the Home dashboard sheets only.
+// <Sheet> takes `backToClose`), used on the Home dashboard,
+// Employees and new purchase order / invoice sheets.
 //
 // One window listener serves every open sheet through a stack: Back closes the TOP one only, and the pop a sheet makes when
 // it closes itself is swallowed (`ignore`) so it cannot close the sheet beneath it. A sheet that goes away because the page
