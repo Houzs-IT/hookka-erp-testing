@@ -18,6 +18,7 @@ import { useKeptMany } from "@/lib/use-kept-many";
 import { exportToCsv } from "@/lib/export-csv";
 import { getCurrentUser } from "@/lib/auth";
 import { usePermissions } from "@/lib/use-permission";
+import { canUseServiceOrders } from "../../lib/service-order-access";
 import { MobileHeader, ResponsiveActionDock, Sheet } from "../../components";
 import { useResponsiveLayout } from "../../lib/responsive-layout";
 import { useDebounced } from "../../lib/use-debounced";
@@ -121,9 +122,9 @@ function SvList({ sp, setSp, family, setFamily }: { sp: URLSearchParams; setSp: 
   const goBack = useBack();
   const { mode } = useResponsiveLayout();
   const { hasPermission } = usePermissions();
-  const canCreate = hasPermission("sales-orders", "create");
-  const canConfirm = hasPermission("sales-orders", "confirm");
-  const canDelete = hasPermission("sales-orders", "delete");
+  const canCreate = canUseServiceOrders(hasPermission, "create");
+  const canConfirm = canUseServiceOrders(hasPermission, "confirm");
+  const canDelete = canUseServiceOrders(hasPermission, "delete");
   const toast = useMobileToast();
   const confirmSheet = useConfirmSheet();
 
@@ -296,7 +297,7 @@ function SvList({ sp, setSp, family, setFamily }: { sp: URLSearchParams; setSp: 
       <div style={{ maxWidth: 1100, margin: "0 auto" }}>
         <FamilySwitch family={family} setFamily={setFamily} />
         {forbidden ? (
-          <Msg icon={Lock} text="You don’t have access to Service Orders" sub="SV orders use Sales Orders access. Ask an admin if you need it." />
+          <Msg icon={Lock} text="You don’t have access to Service Orders" sub="Ask an admin if you need it." />
         ) : error && !data ? (
           <Msg icon={CloudOff} tone="danger" text="Couldn’t load SV orders" sub="This is a load failure, not an empty list. Check your connection and try again." action={<Btn onClick={() => refresh()}>Try again</Btn>} />
         ) : (
@@ -454,7 +455,7 @@ function SvList({ sp, setSp, family, setFamily }: { sp: URLSearchParams; setSp: 
         <div style={{ background: M.card, borderRadius: 16, overflow: "hidden", boxShadow: SH_CARD }}>
           {([
             ["Blank SV", "Start with an empty form", FilePlus2, SV_NEW_PATH],
-            ["Copy from sales order", "Copies customer and lines", Copy, `${SV_NEW_PATH}?from=so`],
+            ...(hasPermission("sales-orders", "read") ? [["Copy from sales order", "Copies customer and lines", Copy, `${SV_NEW_PATH}?from=so`]] : []),
             ["Copy from consignment order", "Copies customer and lines", Package, `${SV_NEW_PATH}?from=co`],
             ["From a service case", "Keeps the case link · prefills affected items", LifeBuoy, `${SV_NEW_PATH}?from=case`],
           ] as [string, string, typeof Copy, string][]).map(([t, sub, , path], i) => (

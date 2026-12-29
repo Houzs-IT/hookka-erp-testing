@@ -39,6 +39,7 @@ export const SPECIAL_ACTIONS: Record<string, string[]> = {
   "purchase-orders": ["approve", "receive"],
   "sales-orders": ["confirm", "edit"],
   "service-cases": ["approve"],
+  "service-orders": ["confirm"],
   users: ["role-change"],
   "worker-penalties": ["approve"],
 };

@@ -400,13 +400,14 @@ export const GUIDES: HowToGuide[] = [
       "The original Sales Order or Consignment Order exists, to copy the lines from.",
       // src/api/lib/nav-permissions.ts:107 — /service-order page maps to service-orders
       "To open QUALITY → Service Order you need service-orders read access.",
-      // src/api/routes/sales-orders.ts:1773 — POST /api/sales-orders gated by sales-orders:create
-      "Your role has create permission on sales orders (a service order is saved as a sales order).",
+      // src/api/lib/service-order-access.ts — sales-orders:create, or service-orders:create, opens it
+      "Your role has create permission on service orders (create on sales orders also covers it).",
       // src/pages/service-cases/detail.tsx:804 — spawn button only while the case is not CLOSED / CANCELLED
       "When starting from a case, the case must still be open or in progress.",
     ],
     who: "After-sales / customer service staff, sales coordinators.",
-    permission: ["sales-orders:create"],
+    permission: ["product-pricing:read"],
+    permissionAny: ["service-orders:create", "sales-orders:create"],
     page: "/service-order",
     sidebar: "QUALITY → Service Order",
     steps: [
@@ -417,7 +418,7 @@ export const GUIDES: HowToGuide[] = [
         then: "You land on the \"New Service Order\" page; when it came from a case the header says it is linked to that case.",
       },
       {
-        do: "If the lines were not pre-filled, click \"Copy from SO/CO\", choose \"Sales Order\" or \"Consignment Order\", type the order number (our SO, customer PO, customer SO or CO number), click \"Next\", tick the lines and adjust Copy Qty, then click \"Copy Selected\".",
+        do: "If the lines were not pre-filled, click \"Copy from SO/CO\", choose \"Sales Order\" or \"Consignment Order\", type the order number (our SO, customer PO, customer SO or CO number), click \"Next\", tick the lines and adjust Copy Qty, then click \"Copy Selected\". Finding a sales order here needs Sales Orders access; without it, start from the service case.",
         page: "/service-order/create",
         highlight: "Copy from SO/CO",
         then: "The customer, hub and the chosen lines are filled in; all prices are reset to 0.",

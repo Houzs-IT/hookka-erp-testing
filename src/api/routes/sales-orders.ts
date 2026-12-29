@@ -18,7 +18,8 @@ import {
 import { selfApplyForRead } from "../lib/self-apply";
 import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
-import { requirePermission, requireReadOrDashboardTab } from "../lib/rbac";
+import { hasPermission, requirePermission, requireReadOrDashboardTab } from "../lib/rbac";
+import { mayUseServiceOrder, mayUseServiceOrders } from "../lib/service-order-access";
 import { textCapError, SO_HEADER_CAPS, SO_ITEM_CAPS } from "../lib/text-caps";
 import { customerScopeSql, isCustomerScoped, denyForeignCustomerWrite } from "../lib/customer-scope";
 import { lateToCustomerOrders } from "../lib/kpi-metrics";
@@ -210,7 +211,7 @@ const app = new Hono<Env>();
 // the moment a second tenant is seeded.
 app.get("/", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "read");
-  if (denied) return denied;
+  if (denied && !(c.req.query("isServiceOrder") === "true" && (await mayUseServiceOrders(c, "read")))) return denied;
   const db = c.var.DB;
   // This list filters on is_stock, which a fresh DB may not have yet — no SO
   // write need ever have run here. Memoized per isolate, so only the first
@@ -1060,7 +1061,7 @@ app.get("/status-changes", async (c) => {
 app.get("/stats", async (c) => {
   // The Sales dashboard tab shows these figures to a tab-limited role.
   const denied = await requireReadOrDashboardTab(c, "sales-orders", "sales");
-  if (denied) return denied;
+  if (denied && !(c.req.query("isServiceOrder") === "true" && (await mayUseServiceOrders(c, "read")))) return denied;
   const orgId = getOrgId(c);
   // Reads is_stock — ensure it exists on this DB first, same as GET / above.
   await selfApplyForRead("sales-orders", () => ensurePendingMigrations(c.var.DB)); // a READ (BUG-2026-11-21)
@@ -1366,7 +1367,7 @@ app.get("/late-to-customer", async (c) => {
 // ---------------------------------------------------------------------------
 app.get("/empty-wip", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "read");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrders(c, "read"))) return denied;
   const codes = (c.req.query("productCodes") ?? "").split(",");
   const data = await findEmptyWipProducts(c.var.DB, codes);
   return c.json({ success: true, data });
@@ -1394,7 +1395,7 @@ app.get("/empty-wip", async (c) => {
 // ---------------------------------------------------------------------------
 app.get("/repair-components", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "read");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrders(c, "read"))) return denied;
   const productCode = (c.req.query("productCode") ?? "").trim();
   if (!productCode) {
     return c.json({ success: false, error: "productCode is required" }, 400);
@@ -1484,7 +1485,7 @@ async function canStopReadyOrder(db: D1Database, id: string): Promise<boolean> {
 
 app.get("/:id/edit-eligibility", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "read");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "read"))) return denied;
   const id = c.req.param("id");
   // Read right after a cancel, release or edit to decide the page's buttons.
   const fresh = freshReads(c.var.DB);
@@ -1830,7 +1831,7 @@ app.post("/:id/override-edit-lock", async (c) => {
 app.post("/", async (c) => {
   // RBAC gate (P3.3) — only roles with sales-orders:create may create SOs.
   const denied = await requirePermission(c, "sales-orders", "create");
-  if (denied) return denied;
+  if (denied && !((await c.req.json().catch(() => null))?.isServiceOrder === true && (await mayUseServiceOrders(c, "create")))) return denied;
   await ensurePendingMigrations(c.var.DB);
 
   // Sprint 3 #4 — idempotency. If the client sends an `Idempotency-Key`
@@ -2597,7 +2598,7 @@ app.post("/:id/confirm", async (c) => {
   // Reuses the dedicated confirm action so a "create-only" role can be
   // configured separately from "create + confirm".
   const denied = await requirePermission(c, "sales-orders", "confirm");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "confirm"))) return denied;
 
   // Sprint 3 #4 — idempotency. Confirm is mutating (writes
   // production_orders, cascades job_cards). Wrap so a duplicate retry
@@ -3067,7 +3068,7 @@ app.get("/:ref/footprint", async (c) => {
 
 app.get("/:id", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "read");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "read"))) return denied;
   let id = c.req.param("id");
   // Doc-chain callers (the DO / Invoice relationship graph, incl. consolidated
   // DOs that carry no salesOrderId) may anchor on the SO NUMBER rather than its
@@ -3276,7 +3277,10 @@ app.get("/:id", async (c) => {
       paidAmount: number | null;
       paymentDate: string | null;
     }>();
-  const linkedInvoices = (invRes.results ?? []).map((i) => ({
+  // Opened on service-orders alone (`denied`): invoice and payment money needs its own right.
+  const mayInvoices = !denied || (await hasPermission(c, "invoices", "read"));
+  const mayPayments = !denied || (await hasPermission(c, "payments", "read"));
+  const linkedInvoices = (mayInvoices ? (invRes.results ?? []) : []).map((i) => ({
     id: i.id,
     invoiceNo: i.invoiceNo ?? "",
     status: i.status ?? "",
@@ -3295,7 +3299,7 @@ app.get("/:id", async (c) => {
     status: string;
   }> = [];
   const invIds = linkedInvoices.map((i) => i.id);
-  if (invIds.length > 0) {
+  if (mayPayments && invIds.length > 0) {
     const payRes = await c.var.DB.prepare(
       `SELECT DISTINCT id, receiptNumber, date, amount, status
          FROM payment_records
@@ -3420,7 +3424,7 @@ app.get("/:id", async (c) => {
 // ---------------------------------------------------------------------------
 app.put("/:id", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "update");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "update"))) return denied;
   // Self-applying columns (incl. 0160 repairScope) — PUT replaces items via
   // DELETE+INSERT, so the column must exist before the INSERT runs on a
   // fresh isolate that never served a POST.
@@ -3450,6 +3454,8 @@ app.put("/:id", async (c) => {
     let deadStockTaken = 0;
     const lockMsg = await checkSalesOrderLocked(fresh, id);
     const body = await c.req.json();
+    // Only a sales-orders role may turn a service order into a normal one.
+    if (denied && (body?.isServiceOrder ?? true) !== true) return denied;
     // BUG-2026-12-01-656 (mobile QA polish 7): the status history names the signed-in user. Screens
     // sent changedBy "Admin" (desktop bulk confirm) or nothing, so the timeline said "by Admin".
     if (body && typeof body === "object") body.changedBy = await actorName(c, body.changedBy);
@@ -4875,7 +4881,7 @@ app.put("/:id", async (c) => {
 // ---------------------------------------------------------------------------
 app.patch("/:id/hub", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "update");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "update"))) return denied;
   const idParam = c.req.param("id");
   try {
     const body = await c.req.json().catch(() => ({}));
@@ -5567,7 +5573,7 @@ app.patch("/:id/hub", async (c) => {
 // ---------------------------------------------------------------------------
 app.patch("/:id/customer", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "update");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "update"))) return denied;
   if (isCustomerScoped(c)) {
     return c.json({ success: false, error: "Forbidden" }, 403);
   }
@@ -6119,7 +6125,7 @@ async function soDatesLockReason(db: D1Database, soId: string, status: string): 
 
 app.patch("/:id/dates", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "update");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "update"))) return denied;
   if (isCustomerScoped(c)) {
     return c.json({ success: false, error: "Forbidden" }, 403);
   }
@@ -6242,7 +6248,7 @@ app.patch("/:id/dates", async (c) => {
 // ---------------------------------------------------------------------------
 app.patch("/:id/fabric", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "update");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "update"))) return denied;
   if (isCustomerScoped(c)) {
     return c.json({ success: false, error: "Forbidden" }, 403);
   }
@@ -6418,7 +6424,7 @@ app.patch("/:id/fabric", async (c) => {
 // ---------------------------------------------------------------------------
 app.patch("/:id/prices", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "update");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "update"))) return denied;
   if (isCustomerScoped(c)) {
     return c.json({ success: false, error: "Forbidden" }, 403);
   }
@@ -6493,7 +6499,7 @@ app.patch("/:id/prices", async (c) => {
 // ---------------------------------------------------------------------------
 app.delete("/:id", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "delete");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "delete"))) return denied;
   const id = c.req.param("id");
   const existing = await c.var.DB.prepare(
     "SELECT id, companySOId, status FROM sales_orders WHERE id = ?",
@@ -6599,7 +6605,7 @@ app.delete("/:id", async (c) => {
 // ---------------------------------------------------------------------------
 app.post("/copy-for-service-order", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "create");
-  if (denied) return denied;
+  if (denied && !(await mayUseServiceOrders(c, "create"))) return denied;
   try {
     const body = await c.req.json();
     const sourceType: string =

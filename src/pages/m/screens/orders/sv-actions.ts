@@ -14,10 +14,10 @@ export type SvActionKey =
   | "change-customer" | "change-hub" | "open-case";
 
 export type SvPerms = {
-  update: boolean; // sales-orders:update
-  confirm: boolean; // sales-orders:confirm
-  create: boolean; // sales-orders:create (clone)
-  del: boolean; // sales-orders:delete
+  update: boolean; // canUseServiceOrders: update
+  confirm: boolean; // canUseServiceOrders: confirm
+  create: boolean; // canUseServiceOrders: create (clone)
+  del: boolean; // canUseServiceOrders: delete
   deliveryCreate: boolean; // delivery-orders:create
   invoiceCreate: boolean; // invoices:create
   caseCreate: boolean; // service-cases:create
