@@ -858,12 +858,14 @@ app.post("/api/internal/warm-lists", async (c) => {
         return { orders: 0, older: 0, cards: [] };
       });
       const r = await finishOrdersLeft(c.var.DB);
+      const { takeLeftGoodsOffFloor } = await import("./lib/floor-left");
+      const offFloor = await takeLeftGoodsOffFloor(c.var.DB);
       if (r.done > 0 || fibre.cards.length > 0) {
         const { fireAndForgetSyncJc, invalidateProductionCachesAfterScan } = await import("./routes/production-orders/_helpers");
         for (const { po, card } of fibre.cards) await fireAndForgetSyncJc(c, card, po);
         await invalidateProductionCachesAfterScan(c);
       }
-      out.finishedGoods = { ok: r.failed === 0, ...r, fibreWithPacking: fibre.orders, fibreOlder: fibre.older };
+      out.finishedGoods = { ok: r.failed === 0, ...r, offFloor, fibreWithPacking: fibre.orders, fibreOlder: fibre.older };
       if (r.failed > 0) warm.failed.push(`finishedGoods x${r.failed}`);
       else note("finishedGoods", r.done > 0);
     } catch (e) {
