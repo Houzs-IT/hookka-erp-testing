@@ -1,5 +1,5 @@
 # The store-review copy. NOT deployed until it is switched on; the steps are in
-# docs/STORE-REVIEW-COPY.md. The two ids below are placeholders until then.
+# docs/STORE-REVIEW-COPY.md.
 #
 # HYPERDRIVE here is a SECOND Hyperdrive config that logs in as hookka_review.
 # Never put the live site's id here: the Worker checks its login and refuses to
@@ -18,11 +18,11 @@ preview_urls = false
 
 [[hyperdrive]]
 binding = "HYPERDRIVE"
-id = "REPLACE_WITH_REVIEW_HYPERDRIVE_ID"
+id = "cfe400e8b4434496ab4430e0afa61325"
 
 [[kv_namespaces]]
 binding = "SESSION_CACHE"
-id = "REPLACE_WITH_REVIEW_KV_ID"
+id = "7c5d4d5a6b5c409492e39b08ff30b560"
 
 # Its own bucket, for this copy only. The business's files are in Supabase
 # Storage, which this Worker has no key to.
