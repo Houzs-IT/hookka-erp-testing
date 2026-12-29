@@ -1,7 +1,7 @@
 // Swap and Damaged: a finished piece goes to another order, or is written off.
 import assert from "node:assert/strict";
 import { all, ARM, appFor, arms, balance, count, create, frames, make, need, ok, one, order, patch, punchIn, report, rid, spare, status, stockIn, t, webbing } from "./_work-order-db.mjs";
-import { backfillFGBatchCost } from "../src/api/lib/po-cost-cascade.ts";
+import { postProductionOrderCompletion } from "../src/api/lib/fg-completion.ts";
 import { todayYmdMalaysia } from "../src/api/lib/worker-penalties.ts";
 
 const inDays = (n) => todayYmdMalaysia(new Date(Date.now() + n * 86400000));
@@ -29,6 +29,20 @@ const finish = async (call, db, po, upTo, more = { pic1Id: "w1", pic2Id: "w2", c
 const labour = (db) => ({ ...one(db, "SELECT COUNT(*) AS n, SUM(total_cost_sen) AS sen, SUM(qty) AS min FROM cost_ledger WHERE type = 'LABOR_POSTED'") });
 const output = (db) => all(db, `SELECT pic1_id AS a, pic2_id AS b, completed_date AS d, department_code AS dept, SUM(production_time_minutes * wip_qty) AS min
   FROM job_cards WHERE status = 'COMPLETED' GROUP BY 1, 2, 3, 4 ORDER BY 4`).map((r) => ({ ...r }));
+/** What the finished goods lot is written to. */
+const lotTables = (db) => {
+  db.raw.exec(`CREATE TABLE IF NOT EXISTS fg_batches (id TEXT, product_id TEXT, production_order_id TEXT, original_qty INTEGER, remaining_qty INTEGER, completed_date TEXT, unit_cost_sen INTEGER, material_cost_sen INTEGER, labor_cost_sen INTEGER, overhead_cost_sen INTEGER, created_at TEXT);
+    CREATE TABLE IF NOT EXISTS delivery_hubs (id TEXT, customer_id TEXT, short_name TEXT);`);
+  if (process.env.PG_TEST_URL) return;
+  db.raw.exec(`DROP TABLE IF EXISTS fg_units;
+    CREATE TABLE fg_units (id TEXT PRIMARY KEY, unit_serial TEXT, short_code TEXT, so_id TEXT, so_no TEXT, so_line_no INTEGER, po_id TEXT, po_no TEXT, product_code TEXT, product_name TEXT, unit_no INTEGER, total_units INTEGER, piece_no INTEGER, total_pieces INTEGER, piece_name TEXT, customer_name TEXT, customer_hub TEXT, mfd_date TEXT, status TEXT, batch_id TEXT);`);
+  const has = (t, c) => all(db, `SELECT name FROM pragma_table_info('${t}')`).some((r) => r.name === c);
+  for (const [t, c] of [["consignment_orders", "hub_name"], ["consignment_orders", "customer_id"], ["sales_orders", "hub_name"], ["sales_orders", "customer_id"], ["products", "pieces"]]) {
+    if (!has(t, c)) db.raw.exec(`ALTER TABLE ${t} ADD COLUMN ${c} TEXT`);
+  }
+  const prepare = db.prepare;
+  db.prepare = (sql) => prepare(sql.replace(" FOR UPDATE", "")); // SQLite has no row locks
+};
 const issues = (db, po) => one(db, "SELECT COALESCE(SUM(qty), 0) AS q FROM cost_ledger WHERE type = 'RM_ISSUE' AND ref_id = ?", po).q;
 
 t("a finished piece goes to the other order with its steps, people, labour and material", async (db, call) => {
@@ -255,10 +269,16 @@ t("a damaged piece leaves WIP, is needed again, and is made again with new mater
   assert.deepEqual([webbing(db), issues(db, a)], [96, 4], "material twice");
   assert.equal(labour(db).min, before.min * 2);
   assert.deepEqual(await balance(db), []);
-  db.raw.exec("CREATE TABLE fg_batches (id TEXT, product_id TEXT, production_order_id TEXT, original_qty INTEGER, completed_date TEXT, unit_cost_sen INTEGER, material_cost_sen INTEGER, labor_cost_sen INTEGER, overhead_cost_sen INTEGER)");
-  db.raw.prepare("INSERT INTO fg_batches (id, product_id, production_order_id, original_qty) VALUES ('fg', 'p', ?, 1)").run(a);
-  const cost = await backfillFGBatchCost(db, a);
-  assert.deepEqual([cost.materialCostSen, cost.laborCostSen], [40, labour(db).sen], "the order carries both pieces");
+  const both = labour(db).sen;
+  assert.equal(both, before.sen * 2);
+  // Another order's damaged piece is not this order's cost.
+  db.raw.exec("INSERT INTO cost_ledger (id, date, type, item_type, item_id, qty, direction, unit_cost_sen, total_cost_sen, ref_type, ref_id) VALUES ('other', '2026-12-01', 'LABOR_POSTED', 'WIP', 'another-order', 1, 'IN', 999, 999, 'JOB_CARD', 'damaged:x:y')");
+  lotTables(db);
+  await postProductionOrderCompletion(db, a);
+  await postProductionOrderCompletion(db, a);
+  assert.deepEqual(all(db, "SELECT material_cost_sen AS m, labor_cost_sen AS l, unit_cost_sen AS u FROM fg_batches").map((r) => ({ ...r })),
+    [{ m: 40, l: both, u: 40 + both }], "the finished goods lot carries both pieces");
+  assert.equal(one(db, "SELECT total_cost_sen AS sen FROM cost_ledger WHERE type = 'FG_COMPLETED'").sen, 40 + both);
 });
 
 t("damaged: used pieces name the step to pick; lines are saved together or not at all", async (db, call) => {
