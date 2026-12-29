@@ -287,6 +287,7 @@ app.get("/:rackId", async (c: Context<Env>) => {
       console.warn("[rack-qr summary] contents query failed:", e);
     }
     const actor = await scanPageActor(c);
+    if (actor.busy) return actor.busy;
     return c.json({
       signedInAs: actor.name,
       noPermission: actor.noPermission,
@@ -484,6 +485,7 @@ app.post("/:rackId/stock-in", async (c: Context<Env>) => {
     // 403, not 401: the app's fetch wrapper sends a 401 to the office sign-in,
     // which is the wrong screen for a worker whose session has ended.
     const actor = await scanPageActor(c);
+    if (actor.busy) return actor.busy;
     if (!actor.name) {
       return actor.noPermission
         ? c.json({ error: "Your account cannot stock in.", code: "NO_PERMISSION" }, 403)

@@ -24,7 +24,7 @@ import { F, dayMon } from "./fin-format";
 import { MoreSheet, PickRow, ShowButton, SmallNote } from "./report-kit";
 import { fileItems, moreAction } from "./report-actions";
 import { drCrText, fig } from "./report-ladder";
-import { GL_SCOPES, glPeriodText, glRead, portion, type GlFilter } from "./gl-filter";
+import { GL_SCOPES, glFromQuery, glPeriodText, glRead, glToQuery, portion, type GlFilter } from "./gl-filter";
 import { useBack } from "../../lib/use-back";
 
 type Leg = { id: string; description: string; sourceType: string; sourceId: string; debitSen: number; creditSen: number };
@@ -39,11 +39,10 @@ type Entry = { key: string; day: string; l: string; s: string; dr: number; cr: n
 type Book = { key: string; title: string; code: string; open: string; close: string; dr: number; cr: number; rows: Entry[] };
 
 export function GeneralLedgerScreen() {
-  const today = todayYmdMY();
-  const [qs] = useSearchParams();
-  const linked = qs.get("account");
-  const start: GlFilter = { scope: "all", accounts: [], from: `${today.slice(0, 7)}-01`, to: "", view: "grouped" };
-  const [f, setF] = useState<GlFilter>(linked ? { ...start, accounts: [linked], from: qs.get("from") ?? "", to: qs.get("to") ?? "" } : start);
+  // The filter lives in the address: Back from a document opened here finds it as it was.
+  const [qs, setQs] = useSearchParams();
+  const f = glFromQuery(qs, todayYmdMY());
+  const setF = (n: GlFilter) => setQs(glToQuery(n), { replace: true });
   // A new read is a new page: the ledgers' answers differ in shape, so the last filter's answer is never drawn as this one's.
   return <Ledger key={glRead(f).url} f={f} setF={setF} />;
 }

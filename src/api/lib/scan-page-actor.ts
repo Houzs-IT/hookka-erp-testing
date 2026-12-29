@@ -3,10 +3,17 @@
 // the warehouse. A worker token that is sent must be good.
 import type { Context } from "hono";
 import type { Env } from "../worker";
-import { hasPermission } from "./rbac";
+import { requirePermission } from "./rbac";
 import { resolveWorkerToken } from "../routes/worker-auth";
 
-export async function scanPageActor(c: Context<Env>): Promise<{ name: string | null; noPermission: boolean }> {
+type Actor = {
+  name: string | null;
+  noPermission: boolean;
+  /** The rights could not be read: answer this (503, try again), never "no permission". */
+  busy?: Response;
+};
+
+export async function scanPageActor(c: Context<Env>): Promise<Actor> {
   const nobody = { name: null, noPermission: false };
   const token = c.req.header("x-worker-token");
   if (token) {
@@ -19,7 +26,9 @@ export async function scanPageActor(c: Context<Env>): Promise<{ name: string | n
   }
   const userId = (c as unknown as { get: (k: string) => string | undefined }).get("userId");
   if (!userId) return nobody;
-  if (!(await hasPermission(c, "warehouse", "create"))) return { name: null, noPermission: true };
+  const denied = await requirePermission(c, "warehouse", "create");
+  if (denied?.status === 503) return { ...nobody, busy: denied };
+  if (denied) return { name: null, noPermission: true };
   const u = await c.var.DB.prepare("SELECT displayName, email FROM users WHERE id = ?")
     .bind(userId)
     .first<{ displayName: string | null; email: string | null }>();
