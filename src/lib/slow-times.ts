@@ -58,6 +58,9 @@ export function pageName(route: string): string {
   return phone ? `${name} (phone)` : name;
 }
 
+/** Nobody waits for these: the numbers in the menu, and the AI reading a scanned order while its list shows how far it is. */
+const BEHIND_THE_PAGE = /^\/api\/(shell\/badges|scan-queue\/batch\/[^/]+\/work)$/;
+
 type Acc = { opens: number; worstMs: number; asked: Map<string, number>; known: Map<string, { all: Set<number>; blank: Set<number> }>; unknown: Map<number, Map<string, number>>; unknownBlank: number };
 const emptyAcc = (): Acc => ({ opens: 0, worstMs: 0, asked: new Map(), known: new Map(), unknown: new Map(), unknownBlank: 0 });
 
@@ -102,6 +105,7 @@ export function slowTimes(day: string, waits: WaitRow[], opens: OpenRow[], shift
     if (a) a.opens += o.n;
   }
   for (const w of waits) {
+    if (!w.blank && BEHIND_THE_PAGE.test(w.endpoint)) continue;
     const a = acc(w.at, w.route);
     if (!a) continue;
     const minute = minuteUtc(w.at);

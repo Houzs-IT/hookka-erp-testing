@@ -51,6 +51,17 @@ test("phones that did not say whose they are: one page asking three things at on
   assert.equal(part(t, "start").pages[0].people, 0);
 });
 
+test("what runs behind the page is not a wait; the same page waiting for its own list is", () => {
+  const row = { at: "2026-12-28 02:00:00", blank: false, route: "/delivery", who: "u1", n: 1, worstMs: 37000 };
+  const day = (endpoints) => slowTimes("2026-12-28", endpoints.map((endpoint) => ({ ...row, endpoint })), [], { startMin: 480, endMin: 1080 });
+  const waits = (t) => t.parts.reduce((n, p) => n + p.waits, 0);
+  assert.equal(waits(day(["/api/shell/badges", "/api/scan-queue/batch/sqb-1/work"])), 0);
+  const t = day(["/api/shell/badges", "/api/delivery-orders"]);
+  assert.equal(waits(t), 1);
+  assert.deepEqual(t.parts.find((p) => p.waits).pages[0].requests, [{ path: "/api/delivery-orders", n: 1 }]);
+  assert.equal(waits(day(["/api/scan-queue/batch/sqb-1"])), 1);
+});
+
 test("pages carry the names in the menu, and no code or record id", () => {
   assert.equal(pageName("/production/fab-cut"), "Production · Fab Cut");
   assert.equal(pageName("/production/foam?x=1"), "Production · Foam Bonding");

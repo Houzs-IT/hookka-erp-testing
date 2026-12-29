@@ -56,6 +56,7 @@ import { cameBackRefusal, restCameBackRefusal } from "../../lib/delivery-return-
 import { runningMonthYm } from "../lib/labour-to-date";
 import { getOrgId } from "../lib/tenant";
 import { loadSoLinePriceIndex } from "../lib/do-value";
+import { noPriceRefusal } from "../lib/do-no-price";
 import { checkInvoiceLocked, issuedNotesLockMessage, issuedNotesOnInvoice, lockedResponse } from "../lib/lock-helpers";
 import { readIdempotencyKey, withIdempotency } from "../lib/idempotency";
 import { parseDebtorCode } from "../../lib/debtor";
@@ -2119,12 +2120,15 @@ app.post("/", async (c) => {
         400,
       );
     }
-    const { invItems, computedTotal, draws } = await computeDoInvoiceLines(
+    const { invItems, computedTotal, draws, noPrice } = await computeDoInvoiceLines(
       c.var.DB,
       doRow.id,
       soIdsForInvoice,
       requestedLines,
     );
+    if (noPrice) {
+      return c.json({ success: false, error: noPriceRefusal(doRow.doNo, noPrice) }, 409);
+    }
     if (invItems.length === 0 && computedTotal === 0) {
       const { stayed } = await loadStayedQty(freshReads(c.var.DB), doRow.id, billing.lines);
       if (billing.lines.every((l, i) => l.invoicedQty >= stayed[i])) {

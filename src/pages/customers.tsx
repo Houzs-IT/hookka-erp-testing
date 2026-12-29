@@ -4055,6 +4055,7 @@ export default function CustomersPage() {
       // customer with no limit (e.g. CASH terms) has no meaningful headroom.
       key: "availableSen",
       label: "Available",
+      noFilter: true,
       width: "130px",
       sortable: true,
       align: "right",

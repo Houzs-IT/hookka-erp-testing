@@ -18,7 +18,8 @@
 // Lorry: DRAFT / LOADED. Capture POD: LOADED / IN_TRANSIT / DELIVERED w/o POD.
 // Customer notices follow a move to Dispatched / Delivered, as on the desktop
 // list; a toast says "emailed" only when the server queued one.
-// Edit / Cancel DO / Reverse status are on desktop only for now.
+// Ways back, in their own block below: Reverse to Pending Dispatch (LOADED / IN_TRANSIT),
+// Reverse to Dispatched (DELIVERED / INVOICED), Cancel. Edit is on desktop only for now.
 // Actions show only with delivery-orders:update; the API still decides.
 //
 // Responsive: phone column; tablet = a centred column, or the right pane of
@@ -27,9 +28,9 @@
 import { useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
-  ArchiveRestore, Box, Building2, CalendarCheck, CalendarClock, Check, ChevronRight, CircleCheck, ClipboardList, CloudOff, Download, Ellipsis,
+  ArchiveRestore, Box, Building2, CalendarCheck, CalendarClock, Check, ChevronRight, CircleCheck, CircleX, ClipboardList, CloudOff, Download, Ellipsis,
   FileSignature, Files, Image, Lock, MapPin, MapPinned, Package, PackageCheck, PenLine, Phone, QrCode, ReceiptText, Send, Truck,
-  TriangleAlert, User,
+  TriangleAlert, Undo2, User,
 } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { parseRepairScope, repairPartsLabel } from "@/lib/repair-scope";
@@ -46,7 +47,7 @@ import {
   rows, s, timeline, totalM3, totalQty,
   type DoActionKey, type RawRow,
 } from "../../lib/do-mobile";
-import { notifyCustomers, noticeToast, putLorry, putPod, putStatus, refreshDeliveryCaches, resolveIncomplete, reviveDo, type WriteResult } from "./actions";
+import { notifyCustomers, noticeToast, putLorry, putPod, putStatus, refreshDeliveryCaches, resolveIncomplete, reverseToDispatched, reviveDo, type WriteResult } from "./actions";
 import { DeliveryPodSheet } from "./DeliveryPodSheet";
 import { newInvoiceSpec, newLorrySpec } from "../../config/forms";
 import type { FormSpec } from "../../config/form-types";
@@ -66,6 +67,9 @@ const ACTION_ICON: Record<DoActionKey, typeof Send> = {
   RESOLVE: CircleCheck,
   CONVERT_INVOICE: ReceiptText,
   REVIVE: ArchiveRestore,
+  TO_DRAFT: Undo2,
+  TO_DISPATCHED: Undo2,
+  CANCEL: CircleX,
 };
 
 const CONFIRM_TITLE: Record<DoActionKey, string> = {
@@ -75,6 +79,9 @@ const CONFIRM_TITLE: Record<DoActionKey, string> = {
   RESOLVE: "Mark documents complete & invoice",
   CONVERT_INVOICE: "Convert to Invoice",
   REVIVE: REVIVE_DO_LABEL,
+  TO_DRAFT: "Reverse to Pending Dispatch?",
+  TO_DISPATCHED: "Reverse to Dispatched?",
+  CANCEL: "Cancel this delivery order?",
 };
 
 const CONFIRM_LABEL: Record<DoActionKey, string> = {
@@ -84,6 +91,9 @@ const CONFIRM_LABEL: Record<DoActionKey, string> = {
   RESOLVE: "Complete & invoice",
   CONVERT_INVOICE: "Convert to Invoice",
   REVIVE: REVIVE_DO_LABEL,
+  TO_DRAFT: "Reverse",
+  TO_DISPATCHED: "Reverse",
+  CANCEL: "Yes, cancel DO",
 };
 
 export function DeliveryDetailPhone() {
@@ -232,6 +242,8 @@ export function DeliveryDetailPhone() {
     refresh();
     const st = s(res.data, "status");
     toast.show(res.warning ?? okMsg(st), res.warning ? "warning" : "success");
+    const held = s(res.data, "invoiceHeld");
+    if (held) toast.show(held, "warning");
     if (notify) {
       void notifyCustomers([res.data ?? doc], notify).then((queued) => {
         const msg = noticeToast(queued, notify);
@@ -251,6 +263,10 @@ export function DeliveryDetailPhone() {
     // desktop uses since BUG-2026-11-27-595. A bare PUT status=INVOICED is refused.
     if (key === "CONVERT_INVOICE" && doc.nothingToInvoice === true) {
       toast.show(cameBackRefusal(doNo), "warning");
+      return;
+    }
+    if (key === "CONVERT_INVOICE" && s(doc, "invoiceHeld")) {
+      toast.show(s(doc, "invoiceHeld"), "warning");
       return;
     }
     if (key === "CONVERT_INVOICE") {
@@ -274,13 +290,22 @@ export function DeliveryDetailPhone() {
       await after(res, () => reviveDoDone(doNo));
       return;
     }
+    if (key === "TO_DISPATCHED") {
+      const res = await reverseToDispatched(docId);
+      setBusy(false);
+      if (!res.ok) refresh();
+      await after(res, () => `${doNo} is back in Dispatched`);
+      return;
+    }
     const res = await putStatus(docId, ACTION_TARGET[key], credit.ask, status);
     if (!res.ok && res.error.startsWith("Someone else already moved")) refresh();
     setBusy(false);
-    const msg: Record<Exclude<DoActionKey, "RESOLVE" | "CONVERT_INVOICE" | "REVIVE">, (st: string) => string> = {
+    const msg: Record<Exclude<DoActionKey, "RESOLVE" | "CONVERT_INVOICE" | "REVIVE" | "TO_DISPATCHED">, (st: string) => string> = {
       LOAD: () => `${doNo} dispatched`,
       DISPATCH: () => `${doNo} in transit`,
       DELIVER: (st) => (st === "INVOICED" ? `${doNo} delivered — invoice created` : `${doNo} delivered`),
+      TO_DRAFT: () => `${doNo} is back in Pending Dispatch`,
+      CANCEL: () => `${doNo} cancelled. Its items can go on a new delivery order.`,
     };
     await after(res, msg[key], key === "LOAD" ? "DISPATCHED" : key === "DELIVER" ? "DELIVERED" : undefined);
   };
@@ -639,6 +664,23 @@ export function DeliveryDetailPhone() {
           <MenuRow icon={Download} label="Download DO PDF" onClick={() => void downloadDo()} />
           <MenuRow icon={ClipboardList} label="Print packing list" onClick={() => void printPacking()} />
         </div>
+        {canUpdate && acts.back.length > 0 ? (
+          <div aria-label="Undo this delivery order" style={{ background: M.card, borderRadius: 16, overflow: "hidden", boxShadow: SHADOW_MENU, marginTop: 12 }}>
+            {acts.back.map((a, i) => (
+              <MenuRow
+                key={a.key}
+                icon={ACTION_ICON[a.key]}
+                label={busy ? "Working…" : a.label}
+                first={i === 0}
+                disabled={busy}
+                onClick={() => {
+                  setMoreOpen(false);
+                  void run(a.key);
+                }}
+              />
+            ))}
+          </div>
+        ) : null}
       </Sheet>
 
       <Sheet open={photosOpen} onClose={() => setPhotosOpen(false)} title="Delivery photos">

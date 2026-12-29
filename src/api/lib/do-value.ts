@@ -91,17 +91,22 @@ function priceFromOwnOrder(
   return null;
 }
 
-export function priceForItem(
+/** The item's price; null when no order line matched, which is not the same as a free item. */
+export function findItemPrice(
   idx: PriceLookupIndex,
   productionOrderId: string | null | undefined,
   fallbackSoId: string | null | undefined,
   productCode: string | null | undefined,
-): number {
+): number | null {
   return (
     priceFromOwnOrder(idx, productionOrderId, fallbackSoId, productCode) ??
     idx.byAnyCode.get(productCode ?? "") ??
-    0
+    null
   );
+}
+
+export function priceForItem(...item: Parameters<typeof findItemPrice>): number {
+  return findItemPrice(...item) ?? 0;
 }
 
 export type PieceSoItem = {
