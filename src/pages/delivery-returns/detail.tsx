@@ -65,6 +65,7 @@ interface DeliveryReturn {
   /** The linked note's own status (DRAFT / APPROVED / POSTED), "" when none. */
   creditNoteStatus?: string;
   reason: string;
+  returnedAt?: string | null;
   items: DRItem[];
 }
 type Resp = { success?: boolean; data?: DeliveryReturn };
@@ -182,6 +183,7 @@ export default function DeliveryReturnDetail() {
           onClick={() =>
             generateDeliveryReturnPdf({
               returnNo: dr.returnNo,
+              returnedOn: dr.returnedAt,
               companySOId: dr.companySOId,
               doNo: dr.doNo,
               customerName: dr.customerName,

@@ -2923,6 +2923,7 @@ export default function DeliveryPage() {
         pl.packingNo,
         false,
         plQrDataUrl,
+        pl.createdAt,
       );
     } catch (e) {
       toast.error(humanizeError(e, "Failed to generate packing list"));
