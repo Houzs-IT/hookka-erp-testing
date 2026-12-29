@@ -59,7 +59,7 @@ type RMBatchRow = {
   originalQty: number;
   remainingQty: number;
   unitCostSen: number;
-  created_at: string | null;
+  createdAt: string | null;
   notes: string | null;
 };
 
@@ -1306,7 +1306,7 @@ async function planFifo(
         originalQty: b.originalQty,
         remainingQty: b.remainingQty,
         unitCostSen: b.unitCostSen,
-        createdAt: b.created_at ?? "",
+        createdAt: b.createdAt ?? "",
         notes: b.notes ?? undefined,
       });
     }
@@ -1406,7 +1406,7 @@ const toRmBatch = (b: RMBatchRow): RMBatch => ({
   originalQty: b.originalQty,
   remainingQty: b.remainingQty,
   unitCostSen: b.unitCostSen,
-  createdAt: b.created_at ?? "",
+  createdAt: b.createdAt ?? "",
   notes: b.notes ?? undefined,
 });
 

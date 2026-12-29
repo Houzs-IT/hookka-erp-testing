@@ -26,6 +26,7 @@ function browser(t, path, document) {
   const settle = async () => { await Promise.resolve(); await Promise.resolve(); };
   return { sent, observers, listeners, location, settle, tick: async (ms) => { await settle(); t.mock.timers.tick(ms); await settle(); } };
 }
+const later = async () => { const t = performance.now() + 5; while (performance.now() < t) await new Promise((r) => setImmediate(r)); };
 const kinds = (sent, kind) => sent.filter((e) => e.kind === kind);
 
 test("routeAt: the page open at that moment", () => {
@@ -124,6 +125,29 @@ test("a locked phone is not stuck; back in front, its clock starts over", async 
   assert.deepEqual(kinds(b.sent, "stuck").map((e) => e.route), ["/worker/scan"]);
 });
 
+test("only the time somebody looked at the page is a wait, and an answer that never came says why", async (t) => {
+  const document = { visibilityState: "visible", querySelector: () => null };
+  const b = browser(t, "/worker/scan", document);
+  let clock = 100_000;
+  t.mock.method(performance, "now", () => clock);
+  const show = (state) => { document.visibilityState = state; for (const fn of b.listeners.visibilitychange) fn(); };
+  const call = (endpoint, ms, status, why) => reportApiCall({ endpoint, method: "GET", status, duration: ms, ...(why ? { why } : {}) });
+  call("/a", 5_000, 200);
+  call("/b", 30_000, 0, "late");
+  call("/c", 900, 0, "broken"); // fails at once: told, however short
+  call("/d", 900, 0, "left"); // the page asked again or was left: nothing lost
+  call("/e", 6_000, 0, "left"); // but six seconds were waited
+  show("hidden");
+  clock += 9_000;
+  call("/f", 10_000, 0, "broken"); // the phone was locked one second after asking
+  call("/g", 14_000, 200); // locked after five seconds
+  show("visible");
+  clock += 4_000;
+  call("/h", 4_000, 200); // asked after it was opened again
+  await b.tick(10_000);
+  assert.deepEqual(kinds(b.sent, "api").map((e) => [e.endpoint, e.value, e.why ?? ""]), [["/a", 5000, ""], ["/b", 30000, "late"], ["/c", 900, "broken"], ["/e", 6000, "left"], ["/g", 5000, ""], ["/h", 4000, ""]]);
+});
+
 test("every request the page sends is announced, and every loading page is marked", async () => {
   const { readFileSync } = await import("node:fs");
   const read = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
@@ -131,4 +155,18 @@ test("every request the page sends is announced, and every loading page is marke
   assert.equal(read("router.tsx").match(/data-page-loading/g).length, 2);
   assert.match(read("components/layout/route-loading.tsx"), /data-page-loading/);
   assert.match(read("pages/m/MobileLayout.tsx"), /data-page-loading/);
+});
+
+test("an open print window is not a freeze; a real one before or after it is", async (t) => {
+  const b = browser(t, "/production/packing");
+  const at = performance.now();
+  await later();
+  b.listeners.beforeprint[0]();
+  const during = performance.now();
+  await later();
+  b.listeners.afterprint[0]();
+  await later();
+  b.observers.longtask([{ startTime: at, duration: 1 }, { startTime: during, duration: 24_000 }, { startTime: performance.now(), duration: 300 }]);
+  await b.tick(10_000);
+  assert.deepEqual(kinds(b.sent, "perf").map((e) => e.value), [1, 300]);
 });

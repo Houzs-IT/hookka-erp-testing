@@ -213,7 +213,7 @@ test("the database size is reported in GB and warns at 6 GB", () => {
 
 test("a history record the replay job gave up on is named as such, with its error", async (t) => {
   const db = fakeDb();
-  db.raw.exec("UPDATE audit_dlq SET attempts = 10, attempted_at = '2026-06-03T00:00:00.000Z', error_message = 'violates foreign key constraint'");
+  db.raw.exec("UPDATE audit_dlq SET attempts = 20, attempted_at = '2026-06-03T00:00:00.000Z', error_message = 'violates foreign key constraint'");
   let body;
   t.mock.method(globalThis, "fetch", async (_url, init) => {
     body = JSON.parse(init.body);
@@ -222,7 +222,7 @@ test("a history record the replay job gave up on is named as such, with its erro
   await sendHealthToHub(ENV, deps(db));
   const history = body.checks.find((c) => c.key === "history");
   assert.equal(history.status, "warning");
-  assert.match(history.summary, /could not be written after 10 tries and are no longer retried/);
+  assert.match(history.summary, /could not be written after 20 tries and are no longer retried/);
   assert.equal(body.counts.history_given_up, 1);
   assert.equal(body.counts.db_size_gb, 3);
   const problem = body.problems.find((p) => p.where === "audit_events.insert_failed");

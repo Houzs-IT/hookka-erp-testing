@@ -340,6 +340,11 @@ test("a part came back and what stayed has no price: held with the reason, never
   await giveBack(office, [ALL[1]]);
   assert.equal((await deliver(office)).data.invoiceHeld, HELD);
   await says(office);
+  const ticked = world(noMatch);
+  await giveBack(ticked, [ALL[1]]);
+  assert.deepEqual(ok(await ticked.send("POST", "/do/bulk-status", { ids: ["do1"], status: "DELIVERED" })).data.results,
+    [{ id: "do1", ok: true, status: 200, error: null, invoiceHeld: HELD }]);
+  await says(ticked);
   const later = world(noMatch);
   await deliver(later, { deliveryIncomplete: true });
   await giveBack(later, [ALL[1]]);

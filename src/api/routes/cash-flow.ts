@@ -204,7 +204,8 @@ app.get("/", async (c) => {
 
   const arByWeek: Record<string, number> = {};
   invoices.forEach((inv) => {
-    if (inv.status === "PAID" || inv.status === "CANCELLED") return;
+    // A draft has not been sent: nobody owes it yet.
+    if (inv.status === "PAID" || inv.status === "CANCELLED" || inv.status === "DRAFT") return;
     const remaining = (inv.totalSen || 0) - (inv.paidAmount || 0);
     if (remaining <= 0) return;
     const wk = getWeekStart(inv.dueDate);
