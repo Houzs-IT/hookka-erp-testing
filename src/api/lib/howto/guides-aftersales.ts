@@ -418,7 +418,7 @@ export const GUIDES: HowToGuide[] = [
         then: "You land on the \"New Service Order\" page; when it came from a case the header says it is linked to that case.",
       },
       {
-        do: "If the lines were not pre-filled, click \"Copy from SO/CO\", choose \"Sales Order\" or \"Consignment Order\", type the order number (our SO, customer PO, customer SO or CO number), click \"Next\", tick the lines and adjust Copy Qty, then click \"Copy Selected\". The button and its choices show only with Sales Orders or Consignments access; without them, start from the service case.",
+        do: "If the lines were not pre-filled, click \"Copy from SO/CO\", choose \"Sales Order\" or \"Consignment Order\", type the order number (our SO, customer PO, customer SO or CO number), click \"Next\", tick the lines and adjust Copy Qty, then click \"Copy Selected\". The \"Sales Order\" choice shows only with Sales Orders access; without it, start from the service case.",
         page: "/service-order/create",
         highlight: "Copy from SO/CO",
         then: "The customer, hub and the chosen lines are filled in; all prices are reset to 0.",

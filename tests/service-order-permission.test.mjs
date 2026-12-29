@@ -7,6 +7,7 @@ import { Hono } from "hono";
 import { explainScreen } from "../src/api/lib/mcp-screens.ts";
 
 import salesOrders from "../src/api/routes/sales-orders.ts";
+import consignmentOrders from "../src/api/routes/consignment-orders.ts";
 import stockAllocations from "../src/api/routes/stock-allocations.ts";
 import { readFileSync } from "node:fs";
 import * as access from "../src/pages/m/lib/service-order-access.ts";
@@ -56,6 +57,7 @@ async function call(role, method, path, body, base = "/api/sales-orders") {
   });
   app.route("/api/sales-orders", salesOrders);
   app.route("/api/stock-allocations", stockAllocations);
+  app.route("/api/consignment-orders", consignmentOrders);
   const res = await app.request(
     `${base}${path}`,
     { method, ...(body ? { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } } : {}) },
@@ -74,6 +76,7 @@ const service = [
   ["GET", "/so-sv/edit-eligibility"],
   ["POST", "", { isServiceOrder: true }],
   ["POST", "/copy-for-service-order", { sourceType: "SO", sourceId: "so-normal" }],
+  ["POST", "/copy-for-service-order", { sourceType: "CO", sourceId: "co-normal" }],
   ["POST", "/so-sv/confirm", {}],
   ["PUT", "/so-sv", { notes: "x" }],
   ["PATCH", "/so-sv/hub", { hubId: "h" }],
@@ -139,12 +142,15 @@ test("QA confirming a service order is asked about matching stock; a normal orde
   assert.equal(await matches("R_AND_D", "so-sv"), 403);
 });
 
-test("Copy from SO/CO offers only the orders the account may open; QA gets no button", () => {
+test("Copy from SO/CO offers only the orders the account may open; QA gets consignment orders", async () => {
   const may = (...resources) => access.copySourceTypes((r, a) => a === "read" && resources.includes(r));
   assert.deepEqual(may("sales-orders", "consignments"), ["SO", "CO"]);
   assert.deepEqual(may("consignments"), ["CO"]);
+  assert.deepEqual(may("products"), []);
+  assert.deepEqual(may("sales-orders"), ["SO", "CO"]);
   const qa = new Set(permissionsForRole("QA"));
-  assert.deepEqual(access.copySourceTypes((r, a) => hasPermissionIn(qa, r, a)), []);
+  assert.deepEqual(access.copySourceTypes((r, a) => hasPermissionIn(qa, r, a)), ["CO"]);
+  assert.equal((await call("QA", "GET", "", undefined, "/api/consignment-orders")).status, 200);
 
   const desktop = readFileSync("src/pages/sales/create.tsx", "utf8");
   assert.match(desktop, /isServiceOrderMode && copySources\.length > 0 && \(\s*<Button/);

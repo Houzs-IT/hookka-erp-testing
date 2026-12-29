@@ -2779,11 +2779,16 @@ function CopyFromSourceModal({
         {step === 1 ? (
           <>
             <p className="text-xs text-[#6B7280]">
-              For Sales Orders you can enter <span className="font-medium">our SO</span> (e.g.{" "}
-              <span className="font-mono">SO-2605-014</span>), the{" "}
-              <span className="font-medium">customer&apos;s PO</span> or the{" "}
-              <span className="font-medium">customer&apos;s SO</span> number — whichever
-              document the customer quoted. Consignment lookups use our CO number
+              {sources.includes("SO") && (
+                <>
+                  For Sales Orders you can enter <span className="font-medium">our SO</span> (e.g.{" "}
+                  <span className="font-mono">SO-2605-014</span>), the{" "}
+                  <span className="font-medium">customer&apos;s PO</span> or the{" "}
+                  <span className="font-medium">customer&apos;s SO</span> number — whichever
+                  document the customer quoted.{" "}
+                </>
+              )}
+              Consignment lookups use our CO number
               (e.g. <span className="font-mono">CO-2605-003</span>). The next step lets
               you pick which lines to copy. All prices reset to 0 — edit each
               line&apos;s price before saving.
