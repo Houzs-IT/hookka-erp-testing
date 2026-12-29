@@ -49,23 +49,17 @@ export const longMonth = (ym: string): string => `${MONTHS_LONG[parseInt(ym.slic
 /** The last closed month = the month before today's (Malaysia) month. */
 export const lastClosedMonth = (todayYmd: string): string => addMonths(todayYmd.slice(0, 7), -1);
 
-/** Owner 2026-11-17 「每个月最后一天…重新generate 然后7号 10号 15号 也是重新generate
- *  所以我不需要去点」: the last closed month's kept report is renewed on these
- *  days of the month (Malaysia date). */
-export const BOARD_REFRESH_DAYS = [1, 7, 10, 15] as const;
-/** 00:00 Malaysia time of the latest refresh day on or before today. */
-export function boardRefreshPoint(todayYmd: string): string {
-  const d = Number(todayYmd.slice(8, 10));
-  const day = Math.max(...BOARD_REFRESH_DAYS.filter((x) => x <= d));
-  return new Date(`${todayYmd.slice(0, 8)}${String(day).padStart(2, "0")}T00:00:00+08:00`).toISOString();
+/** Of any month: a bill, a payroll or a stock-take posted later changes a month that is over (owner 2026-12-30). */
+export const BOARD_RENEW_AFTER_MS = 10 * 60_000;
+/** The page shows the kept report and collects the newest figures behind it. */
+export function boardIsOld(kept: { generatedAt?: string | null; incomplete?: boolean }, nowMs: number): boolean {
+  const at = kept.generatedAt ? Date.parse(kept.generatedAt) : NaN;
+  return !!kept.incomplete || !Number.isFinite(at) || nowMs - at > BOARD_RENEW_AFTER_MS;
 }
-/** A kept copy of the last closed month built before the latest refresh day
- *  is out of date: the first open after that day rebuilds it. */
-export function boardKeptIsStale(month: string, todayYmd: string, generatedAt: string | null | undefined): boolean {
-  if (month !== lastClosedMonth(todayYmd)) return false;
-  const at = generatedAt ? Date.parse(generatedAt) : NaN;
-  return !Number.isFinite(at) || at < Date.parse(boardRefreshPoint(todayYmd));
-}
+/** The figures that are kept as copies of their own. Each is made up to date in a request of its own before the
+ *  report is put together: all of them in one request outlast the time a request gets (BUG-2026-11-17-531). */
+export const BOARD_PARTS = ["dashboard", "plMonthly", "plCur", "plPrev", "cashflow", "cashForecast", "overview", "revSplitCur", "revSplitPrev", "bsForecast"] as const;
+export type BoardPart = (typeof BOARD_PARTS)[number];
 /** Last day of a month as YYYY-MM-DD. */
 export function monthEnd(ym: string): string {
   const [y, m] = ym.split("-").map((x) => parseInt(x, 10));

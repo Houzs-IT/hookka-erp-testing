@@ -178,6 +178,8 @@ export type Env = {
     dbTimer: import("./lib/observability").DbTimer;
     /** Set by a streamed list that already dropped other salespeople's rows. */
     rowsCustomerScoped?: true;
+    /** This reader waits for an up-to-date answer: no older copy with the rebuild behind it. */
+    freshCopy?: true;
   };
 };
 
