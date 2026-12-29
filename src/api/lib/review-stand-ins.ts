@@ -382,14 +382,14 @@ async function sendMail(request: Request, path: string, user: StandInUser, q: Qu
 
 async function demoOrder(q: Query) {
   const [c] = await q("SELECT code, name FROM customers WHERE id = 'rv-cust-1'");
-  const [p] = await q("SELECT code, name FROM products WHERE id = 'rv-prod-1'");
+  const [p] = await q("SELECT code, name FROM products WHERE id = 'rv-prod-3'");
   return {
     customerPO: "DEMO-PO-1001",
     customerName: String(c?.name ?? "Sample Living Gallery"),
     customerCode: String(c?.code ?? "DEMO-C1"),
     customerId: c ? "rv-cust-1" : null,
     deliveryDate: at(21).slice(0, 10),
-    items: [{ productCode: String(p?.code ?? ""), productName: String(p?.name ?? "Demo product"), description: `${DEMO}invented line`, quantity: 1, unitPrice: 100, unitPriceSen: 10_000, basePriceSen: 10_000, specialNotes: `${DEMO}the file was not read` }],
+    items: [{ category: "BEDFRAME", fabricCode: "DEMO-FAB-01", productCode: String(p?.code ?? ""), productName: String(p?.name ?? "Demo product"), description: `${DEMO}invented line`, quantity: 1, unitPrice: 100, unitPriceSen: 10_000, basePriceSen: 10_000, specialNotes: `${DEMO}the file was not read` }],
   };
 }
 const demoSupplierDoc = () => ({
@@ -498,8 +498,10 @@ function handlerFor(method: string, path: string): Handler | null {
   }
   if (path.startsWith("/api/meetings/")) return (r, p, { user, q, can }) => meetings(r, p, user, q, can("meeting-rooms:update"));
   if (path.startsWith("/api/it-support/")) return (r, p, { user, q }) => itSupport(r, p, user, q);
-  if (method === "GET" && (path === "/api/mail-center/visibility" || path === "/api/mail-center/threads")) {
+  if (method === "GET" && ["/api/mail-center/visibility", "/api/mail-center/threads", "/api/mail-center/addresses"].includes(path)) {
     return async (_r, _p, ctx) => {
+      // The seed cannot name the reviewer's user, which is made after it: the demo mailbox goes to whoever opens mail.
+      await ctx.q("UPDATE email_addresses SET assigned_user_id = $1 WHERE id = 'rv-mailbox-1' AND assigned_user_id IS NULL", [ctx.user.id]);
       const [mailbox] = await mailboxesOf(ctx);
       if (mailbox) await seedMail(ctx.q, mailbox);
       return ctx.app();

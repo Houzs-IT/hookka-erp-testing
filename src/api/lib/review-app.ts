@@ -10,6 +10,8 @@
 //     (REVIEW_FILES), never to the business's storage;
 //   * the routes that machines call (scheduled jobs, webhooks, connectors) are
 //     closed;
+//   * the two shared reviewer sign-ins cannot be changed or removed, and wrong
+//     tries elsewhere do not lock them (review-sign-ins.ts);
 //   * sessions and tokens carry the "rv_" mark outside and lose it inside, and
 //     an unmarked one is dropped before the app sees it.
 // ---------------------------------------------------------------------------
@@ -27,6 +29,7 @@ import {
 } from "./review-route";
 import { scopedKv } from "./site-scope";
 import { REVIEW_BANNER_COOKIE } from "../../lib/review-cookie";
+import { forgetSharedTries, keepSharedSignIns } from "./review-sign-ins";
 import { isStandInRead, queryOn, standIn, type Query } from "./review-stand-ins";
 
 /** Prefixes nobody may reach on the review copy. */
@@ -259,6 +262,9 @@ export function reviewHandler(
         checkedAt = Date.now();
       }
       if (REMOVAL_PATHS.includes(path)) return removalAnswer(request.method);
+      const kept = await keepSharedSignIns(request, path, query(url));
+      if (kept) return await marked(path, kept);
+      await forgetSharedTries(request, path, query(url));
       let taken = 0;
       if (changesData(request.method, path)) {
         const size = Number(request.headers.get("content-length")) || (await request.clone().arrayBuffer()).byteLength;
