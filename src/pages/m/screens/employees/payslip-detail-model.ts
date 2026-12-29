@@ -11,6 +11,7 @@
 // "Piece wages" shows only when the API sends a figure. Advance dates and penalty references are chips built from the period's advance /
 // penalty lists; the page requests them only where the existing permission allows (use-payslip-detail.ts).
 import { formatRM } from "../../../../lib/utils";
+import { deptLabel } from "../../../../lib/status-labels";
 import { PCB_STATUS_NOTE, normalizeStoredPcbStatus, pcbHasFigure } from "../../../../lib/pcb";
 import { payrollHourDivisor, resolvePayRulesAsOf, type PayRuleVersion } from "../../../../lib/pay-rules";
 import { monthShort } from "./employees-dates";
@@ -135,7 +136,7 @@ export function summaryRows(p: DetailRow): Kv[] {
 export function head(p: DetailRow, month: string) {
   return {
     name: p.employeeName || "—",
-    sub: `${p.employeeNo || "—"}${p.departmentCode ? ` - ${p.departmentCode}` : ""} · ${month}`,
+    sub: `${p.employeeNo || "—"}${p.departmentCode ? ` - ${deptLabel(p.departmentCode)}` : ""} · ${month}`,
     net: sen(p.netPay),
     netFg: n(p.netPay) < 0 ? "#9A3A2D" : "#1F1D1B",
     total: formatRM(totalPayOf(p)),

@@ -195,3 +195,12 @@ test("the order screen saves through the same checks as desktop: blockers, PUT w
   assert.match(detail, /edit: actions\.openEdit,/);
   assert.doesNotMatch(detail, /<SalesOrderActionBar/);
 });
+
+test("another product or fabric at an untouched price: no price is sent, the server takes the list price", () => {
+  assert.equal("basePriceSen" in body(BED, (x) => ({ ...x, productCode: "HB-5002-Q" })), false);
+  assert.equal("basePriceSen" in body(BED, (x) => ({ ...x, fabricCode: "VELVET-RED" })), false);
+  // Typed along with the change: the person's price goes out.
+  assert.equal(body(BED, (x) => ({ ...x, productCode: "HB-5002-Q", priceRm: "1700" })).basePriceSen, 170000);
+  // Anything else changed: the stored price stays.
+  assert.equal(body(BED, (x) => ({ ...x, qty: "9", notes: "x" })).basePriceSen, 189000);
+});
