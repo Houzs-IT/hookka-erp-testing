@@ -93,6 +93,7 @@ import {
   loadServiceOrderHubMeta,
   createDeliveryOrderForPOs,
   computeDoPrintExtras,
+  noPriceHold,
   ensureNotifyEmailColumns,
   ensureDeliveryIncompleteColumn,
   queueDoCustomerNotice,
@@ -2257,13 +2258,15 @@ app.get("/:id/billable-lines", async (c) => {
   if (denied) return denied;
   const id = c.req.param("id");
   const doRow = await c.var.DB.prepare(
-    "SELECT id, doNo, status FROM delivery_orders WHERE id = ?",
+    "SELECT id, doNo, status, salesOrderId FROM delivery_orders WHERE id = ?",
   )
     .bind(id)
-    .first<{ id: string; doNo: string; status: string }>();
+    .first<{ id: string; doNo: string; status: string; salesOrderId: string | null }>();
   if (!doRow) {
     return c.json({ success: false, error: "Delivery order not found" }, 404);
   }
+  const held = await noPriceHold(c.var.DB, doRow);
+  if (held) return c.json({ success: false, error: held }, 409);
   // The read has to self-apply too: this is the first thing the invoice dialog
   // touches, and on a deployment where nothing has invoiced yet the columns
   // would not exist. Migration files are inert here (CLAUDE.md).

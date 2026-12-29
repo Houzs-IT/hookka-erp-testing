@@ -232,6 +232,8 @@ export function DeliveryDetailPhone() {
     refresh();
     const st = s(res.data, "status");
     toast.show(res.warning ?? okMsg(st), res.warning ? "warning" : "success");
+    const held = s(res.data, "invoiceHeld");
+    if (held) toast.show(held, "warning");
     if (notify) {
       void notifyCustomers([res.data ?? doc], notify).then((queued) => {
         const msg = noticeToast(queued, notify);
@@ -251,6 +253,10 @@ export function DeliveryDetailPhone() {
     // desktop uses since BUG-2026-11-27-595. A bare PUT status=INVOICED is refused.
     if (key === "CONVERT_INVOICE" && doc.nothingToInvoice === true) {
       toast.show(cameBackRefusal(doNo), "warning");
+      return;
+    }
+    if (key === "CONVERT_INVOICE" && s(doc, "invoiceHeld")) {
+      toast.show(s(doc, "invoiceHeld"), "warning");
       return;
     }
     if (key === "CONVERT_INVOICE") {
