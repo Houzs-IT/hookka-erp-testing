@@ -136,13 +136,15 @@ app.get("/", async (c) => {
     allowed.map(async (s) => {
       const cols = columns.get(s.table)!;
       // A salesperson's results follow their lists. No customer column in the
-      // schema means nothing can be narrowed, so that source is left out.
-      const mine = !s.customerCol
+      // schema means nothing can be narrowed, so that source is left out; a
+      // lead without one has no customer yet (the column arrives with the first).
+      const unlinkedLeads = s.kind === "lead" && !cols.has("customer_id");
+      const mine = !s.customerCol || unlinkedLeads
         ? { clause: "", binds: [] }
         : s.table === "production_orders"
           ? await salesOrderScopeSql(c, "sales_order_id", "consignment_order_id")
           : await customerScopeSql(c, s.customerCol);
-      if (mine.clause && s.customerCol && !cols.has(s.customerCol)) {
+      if (mine.clause && !cols.has(s.customerCol!)) {
         return { kind: s.kind, group: s.groupLabel, items: [] };
       }
       const { sql, binds: bindKinds } = buildSourceSql(
