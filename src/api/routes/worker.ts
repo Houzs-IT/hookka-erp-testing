@@ -1837,7 +1837,8 @@ async function buildHistory(reads: D1Database, { workerId, from: fromStr, to: to
     // Production Hours (prod-dept hours) and Standard Production Duration (credited minutes)
     // that divide to exactly the Efficiency % beside them.
     prodDeptMinutes: exactMinutes((myEff?.prodHours ?? 0) * 60),
-    effProductionMinutes: myEff?.prodMinutes ?? 0,
+    // Without any hours there is no efficiency: then all finished work is shown.
+    effProductionMinutes: (myEff?.prodMinutes ?? 0) + (myEff?.prodHours ? 0 : myEff?.uncountedMinutes ?? 0),
   };
 
   return {
