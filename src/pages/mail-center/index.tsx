@@ -2236,6 +2236,9 @@ function OutboxPanel() {
             <p className="text-sm text-muted-foreground">
               No auto-sent emails {statusFilter ? "in this filter" : "yet"}.
             </p>
+            <p className="text-xs text-muted-foreground">
+              Emails you sent or that were sent to your mailboxes show here.
+            </p>
           </div>
         ) : (
           <ul className="divide-y divide-border">

@@ -35,7 +35,7 @@ import { initMonitoring } from './lib/monitoring'
 // FE RUM — captures unhandled JS errors + Core Web Vitals + longtasks
 // and posts them to /api/fe-rum/event for the /admin/health dashboard.
 // Companion to backend observability in src/api/lib/observability.ts.
-import { initFeRum } from './lib/fe-rum'
+import { initFeRum, reportPageBroken } from './lib/fe-rum'
 import { purgeServiceWorkerAndCaches } from './lib/stale-chunk-recovery'
 // Mouse wheel over a focused number input scrolls the page instead of
 // silently stepping the value (src/lib/number-input-wheel-guard.ts).
@@ -87,6 +87,7 @@ function recoverFromStaleChunk(reason: string) {
   sessionStorage.setItem(STALE_RELOAD_KEY, String(Date.now()))
   sessionStorage.setItem(STALE_ATTEMPTS_KEY, String(attempts + 1))
   console.warn('[stale-chunk] hard-reloading:', reason)
+  reportPageBroken(`A page file is missing, reload ${attempts + 1}`)
   void purgeServiceWorkerAndCaches(attempts === 0).finally(() => window.location.reload())
 }
 
