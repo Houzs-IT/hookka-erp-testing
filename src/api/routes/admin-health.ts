@@ -49,6 +49,7 @@ import { readErrorPlaces } from "../lib/error-places";
 import { OVER_AFTER_HOURS, errorFigures, type HubProblem, type RecentFigures } from "../lib/health-hub";
 import { readSlowTimes } from "../lib/slow-times-read";
 import type { ScanTimes } from "../../lib/scan-times";
+import { halfSavedCards } from "../lib/half-saved-cards";
 import { readScanTimes } from "../lib/scan-times-read";
 import type { SlowTimes } from "../../lib/slow-times";
 
@@ -1894,6 +1895,13 @@ app.get("/scan-times", async (c) => {
   }
   const data = await withAe(c, (accountId, token) => readScanTimes((sql) => runAeSql(accountId, token, sql), day));
   return c.json({ success: true, data });
+});
+
+// GET /half-saved-cards?month=YYYY-MM: cards a scan completed whose stock, labour or material never followed. Reads only.
+app.get("/half-saved-cards", async (c) => {
+  const month = c.req.query("month") || todayInMalaysia().slice(0, 7);
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return c.json({ success: false, error: "Choose a month." }, 400);
+  return c.json({ success: true, data: await halfSavedCards(c.var.DB, month) });
 });
 
 /** For the report to the IT Hub: where the errors of the last 24 hours were. */
