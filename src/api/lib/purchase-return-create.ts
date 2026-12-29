@@ -364,15 +364,18 @@ export async function issuePurchaseReturnDebitNote(
   if (String(header.status ?? "OPEN") !== "STOCK_OUT") {
     return { ok: false, error: "confirm the stock reversal first (must be STOCK_OUT)" };
   }
-  if (header.debit_note_id) return { ok: false, error: "a debit note was already issued" };
+  // The database hands the columns back camelCased; read both spellings.
+  const field = (snake: string, camel: string): string => String(header[snake] ?? header[camel] ?? "").trim();
+  if (field("debit_note_id", "debitNoteId")) return { ok: false, error: "a debit note was already issued" };
+  const piId = field("purchase_invoice_id", "purchaseInvoiceId");
   // A GRN-sourced return (no PI) was never invoiced — there is no supplier AP to
   // debit, so no Debit Note is issued (the stock reversal already happened).
   // A no-invoice return (old document not in the ERP) is a stock-only return,
   // like a GRN one (owner 2026-11-30: "no need PI, standard GR").
-  if (!String(header.purchase_invoice_id ?? "").trim()) {
+  if (!piId) {
     return {
       ok: false,
-      error: String(header.grn_id ?? "").trim()
+      error: field("grn_id", "grnId")
         ? "this return is from a Goods Receipt (not invoiced) — no supplier Debit Note to issue"
         : "this return has no purchase invoice in the ERP — no supplier Debit Note to issue",
     };
@@ -385,9 +388,8 @@ export async function issuePurchaseReturnDebitNote(
   const amountSen = Math.round(Number(agg?.total ?? 0));
   if (!(amountSen > 0)) return { ok: false, error: "nothing to debit (0 amount)" };
 
-  const piId = String(header.purchase_invoice_id ?? "");
-  const supplierId = String(header.supplier_id ?? "");
-  const supplierName = String(header.supplier_name ?? "");
+  const supplierId = field("supplier_id", "supplierId");
+  const supplierName = field("supplier_name", "supplierName");
   const org = orgId ?? "";
   const now = new Date().toISOString();
   const dnId = `sdn-${crypto.randomUUID().slice(0, 8)}`;
@@ -395,7 +397,7 @@ export async function issuePurchaseReturnDebitNote(
   const stmts: D1PreparedStatement[] = [];
 
   // GL — reverse the PI's posting via its OWN accounts (balanced by construction).
-  if (piId && !(await ledgerHasSource(db, org, "purchase_return", returnId))) {
+  if (!(await ledgerHasSource(db, org, "purchase_return", returnId))) {
     const piLegs =
       (
         await db
@@ -448,21 +450,45 @@ export async function issuePurchaseReturnDebitNote(
   return { ok: true, noteNumber, amountSen };
 }
 
+const overCap = (name: string, qty: number, label: string, cap: number, already: number): string =>
+  `Line "${name}": returning ${qty} would exceed what was ${label} (${cap}, already returned ${already}).`;
+
 // HK-0096 — a return can never send back more than came in. Cumulative across
 // every return already raised on the same source line:
 //   • per GRN line : returns made from the GRN <= its UNBILLED part (accepted -
 //                    invoiced); billed goods go back from the invoice, else
 //                    loadGrnReturnedBeforeBilling would shrink what the PI may bill
 //   • per PI line  : all returns on it <= the qty that invoice line billed
+//   • a line of THIS invoice also names its GRN line. Those goods are billed, so
+//     the unbilled cap is not theirs: all returns of that GRN line on this
+//     invoice <= what this invoice bills of it
+//   • per GRN line, billed or not: every earlier return, off the receipt or off
+//     any invoice, plus this one <= accepted. Goods leave once, and an edited or
+//     re-billed invoice has new line ids, so it is counted by the receipt line
+// sourcePiId is the invoice the return is raised from, null for a GRN or
+// no-document return. A line counts as billed only if that invoice holds it
+// with the same GRN line, never on the request's say-so.
 // Lines with no source id (a free-typed line) have nothing to cap against.
 // Returns the error text, or null when every line fits.
 export async function checkPurchaseReturnQty(
   db: D1Database,
   items: PRCreateItem[],
+  sourcePiId: string | null,
 ): Promise<string | null> {
-  const sum = (key: "grnItemId" | "purchaseInvoiceItemId") => {
-    const m = new Map<string, { qty: number; name: string }>();
+  const billed = new Set<PRCreateItem>();
+  if (sourcePiId) {
     for (const it of items) {
+      if (!it.grnItemId || !it.purchaseInvoiceItemId) continue;
+      const line = await db
+        .prepare("SELECT grn_item_id FROM purchase_invoice_items WHERE id = ? AND pi_id = ?")
+        .bind(String(it.purchaseInvoiceItemId), sourcePiId)
+        .first<{ grnItemId?: string | number | null; grn_item_id?: string | number | null }>();
+      if (String(line?.grnItemId ?? line?.grn_item_id ?? "") === String(it.grnItemId)) billed.add(it);
+    }
+  }
+  const sum = (key: "grnItemId" | "purchaseInvoiceItemId", from: PRCreateItem[]) => {
+    const m = new Map<string, { qty: number; name: string }>();
+    for (const it of from) {
       const id = it[key];
       const qty = Number(it.quantity) || 0;
       if (!id || qty <= 0) continue;
@@ -471,9 +497,11 @@ export async function checkPurchaseReturnQty(
     }
     return m;
   };
+  const offGrnOnly = " AND purchase_return_id IN (SELECT id FROM purchase_returns WHERE COALESCE(purchase_invoice_id, '') = '')";
   const checks: Array<[Map<string, { qty: number; name: string }>, string, string, string, string]> = [
-    [sum("grnItemId"), "SELECT acceptedQty - COALESCE(invoiced_qty, 0) AS cap FROM grn_items WHERE id = ?", "grn_item_id", "received and not yet billed (return billed goods from the invoice)", " AND purchase_return_id IN (SELECT id FROM purchase_returns WHERE COALESCE(purchase_invoice_id, '') = '')"],
-    [sum("purchaseInvoiceItemId"), "SELECT qty AS cap FROM purchase_invoice_items WHERE id = ?", "purchase_invoice_item_id", "invoiced", ""],
+    [sum("grnItemId", items.filter((it) => !billed.has(it))), "SELECT acceptedQty - COALESCE(invoiced_qty, 0) AS cap FROM grn_items WHERE id = ?", "grn_item_id", "received and not yet billed (return billed goods from the invoice)", offGrnOnly],
+    [sum("grnItemId", items), "SELECT acceptedQty AS cap FROM grn_items WHERE id = ?", "grn_item_id", "received", ""],
+    [sum("purchaseInvoiceItemId", items), "SELECT qty AS cap FROM purchase_invoice_items WHERE id = ?", "purchase_invoice_item_id", "invoiced", ""],
   ];
   for (const [want, capSql, col, label, priorFilter] of checks) {
     for (const [id, { qty, name }] of want) {
@@ -485,10 +513,21 @@ export async function checkPurchaseReturnQty(
         .first<{ qty: number | null }>();
       const cap = Number(src.cap) || 0;
       const already = Number(prior?.qty) || 0;
-      if (already + qty > cap) {
-        return `Line "${name}": returning ${qty} would exceed what was ${label} (${cap}, already returned ${already}).`;
-      }
+      if (already + qty > cap) return overCap(name, qty, label, cap, already);
     }
+  }
+  for (const [grnItemId, { qty, name }] of sum("grnItemId", [...billed])) {
+    const invoice = await db
+      .prepare("SELECT COALESCE(SUM(qty), 0) AS cap FROM purchase_invoice_items WHERE pi_id = ? AND grn_item_id = ?")
+      .bind(sourcePiId, grnItemId)
+      .first<{ cap: number | null }>();
+    const prior = await db
+      .prepare("SELECT COALESCE(SUM(quantity), 0) AS qty FROM purchase_return_items WHERE grn_item_id = ? AND purchase_return_id IN (SELECT id FROM purchase_returns WHERE purchase_invoice_id = ?)")
+      .bind(grnItemId, sourcePiId)
+      .first<{ qty: number | null }>();
+    const cap = Number(invoice?.cap) || 0;
+    const already = Number(prior?.qty) || 0;
+    if (already + qty > cap) return overCap(name, qty, "invoiced", cap, already);
   }
   return null;
 }
