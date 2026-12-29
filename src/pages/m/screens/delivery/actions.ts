@@ -6,6 +6,7 @@
 //     as detail.tsx handleSubmitPOD;
 //   • paperwork complete     → POST /:id/resolve-incomplete, as detail.tsx;
 //   • revive a cancelled DO  → POST /:id/revive + read-back, as index.tsx;
+//   • undo a delivery        → POST /:id/reverse-to-dispatched + read-back, as index.tsx;
 //   • lorry                  → PUT {lorryId}, as detail.tsx assignLorry;
 //   • bulk dispatch/deliver  → one PUT per DO, SEQUENTIALLY, with the credit
 //     override retry, as index.tsx runBulkDoTransition;
@@ -103,6 +104,18 @@ export async function reviveDo(id: string): Promise<WriteResult> {
     expect: { status: "DRAFT" },
   });
   return toWriteResult(result, "Failed to revive");
+}
+
+/** Undo a delivery marked by mistake. The server's refusal (payment, note, return) is shown as is. */
+export async function reverseToDispatched(id: string): Promise<WriteResult> {
+  const result = await verifiedSave<RawRow>({
+    endpoint: `/api/delivery-orders/${encodeURIComponent(id)}/reverse-to-dispatched`,
+    method: "POST",
+    body: {},
+    readback: () => readDo(id),
+    expect: { status: "LOADED" },
+  });
+  return toWriteResult(result, "Failed to reverse");
 }
 
 /** `fromStatus` = the status the screen showed when the user tapped. BUG-2026-12-01-654
