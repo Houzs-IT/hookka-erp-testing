@@ -1,6 +1,6 @@
 # Store-review copy
 
-> **Last verified: 2026-12-28** against `src/api/lib/review-route.ts`, `review-app.ts`, `review-db.ts`, `review-worker/`, `scripts/setup-review-copy.mjs`, `.github/workflows/review-copy.yml`, on a local Postgres 16 with a stand-in wrangler and Cloudflare API. **Never run against the live database or Cloudflare; not switched on anywhere.** Unmeasured until the first plan run: that the certificate check passes on the stored connection, and which rights the stored Cloudflare token has. The section "What the Worker reviewer sees" was checked 2026-12-29 against `scripts/lib/review-copy-seed.mjs` on a local Postgres 16.
+> **Last verified: 2026-12-28** against `src/api/lib/review-route.ts`, `review-app.ts`, `review-db.ts`, `review-worker/`, `scripts/setup-review-copy.mjs`, `.github/workflows/review-copy.yml`, on a local Postgres 16 with a stand-in wrangler and Cloudflare API. **Never run against the live database or Cloudflare; not switched on anywhere.** Unmeasured until the first plan run: that the certificate check passes on the stored connection, and which rights the stored Cloudflare token has. The section "What the Worker reviewer sees" was checked 2026-12-29 against `scripts/lib/review-copy-seed.mjs` and `tests/pg/store-review.test.mjs` on a local Postgres 16.
 
 Apple and Google reviewers sign in on the live address. They get the same app over invented data, and nothing they do touches the business's records.
 
@@ -35,12 +35,13 @@ A review credential exists only in `review` and a real one only in `public`, so 
 
 `scripts/lib/review-copy-seed.mjs` makes these, all invented. The window is 60 days starting on the day of the build.
 
-- `REVIEW01` is an **Operator Leader** of Upholstery with four other invented people in it, so the **Team** tab has figures. Their hours and finished job cards run from 31 days before the build to the end of the window (Sundays off, except the 1st of a month).
-- **Quality check:** one pending check dated each day of the window, so the Home tile is there on any of them.
-- **Outsource papers:** `REVIEW01` is marked outsourced, which is what the Home tile and `/worker/tasks` need. Two papers are still to do; one finished paper shows for the app's usual recent period after the build.
+- `REVIEW01` is an **Operator Leader** of Upholstery with four other invented people in it, so the **Team** tab has figures. The four have hours and finished job cards from 31 days before the build to the end of the window (Sundays off, except the 1st of a month). `REVIEW01`'s own stop the day before the build, so no day counts for the reviewer before it has happened.
+- **Jobs to scan:** 20 open Upholstery jobs with no outsource paper, `SO-DEMO-J01-01` to `SO-DEMO-J20-01`. Type the number on the Scan screen, pick the Upholstery line and complete it. A finished one stays finished until a rebuild.
+- **Quality check:** three pending checks dated each day of the window. Apple and Google share `REVIEW01`, and a submitted check is gone for both, so a day covers three submissions.
+- **Outsource papers:** `REVIEW01` is marked outsourced, which is what the Home tile and `/worker/tasks` need. Two papers are still to do (`SO-DEMO-P1-01`, `SO-DEMO-P2-01`); one finished paper shows for the app's usual recent period after the build. Scanning a job with a paper does not complete it: it is sent to the office for approval, and nobody approves it on the copy unless someone signs in to the office side and does.
 - **Standard Times** on the Me tab comes from four invented bills of materials.
 - **Clock In** is left for the reviewer: no punch is seeded on the day of the build or after it.
-- Hours and job cards after today are already in the copy, so **History** (current month) also lists days that have not come yet, and the office screens of the copy show them too.
+- **History** and the live pay figure for `REVIEW01` show the days before the build, plus what the reviewer does. In a month after the build month they start empty, so rebuild just before submitting. The other four people's days run ahead of today, and the office screens of the copy show them.
 - After the month of the build, My Pay shows the build month's payslip in its month list, without Print.
 
 ## Limits worth knowing

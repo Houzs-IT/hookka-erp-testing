@@ -234,13 +234,14 @@ test("the reviewer leads a team, has a quality check, outsource papers and stand
   assert.equal(me.body.worker.position, "Operator Leader", me.text);
   const clock = await call("GET", "/api/worker/today", { headers: phone });
   assert.ok(!clock.body.data.attendance?.clockIn, "Clock In is there to try");
+  assert.equal(clock.body.data.doneToday, 0, clock.text);
   const team = await call("GET", "/api/worker/department-performance", { headers: phone });
   assert.equal(team.body.data.isLeader, true, team.text);
   assert.ok(team.body.data.totals.workerCount >= 4, team.text);
   assert.ok(team.body.data.totals.workingMinutes > 0 && team.body.data.totals.productionMinutes > 0, team.text);
   const qc = await call("GET", "/api/worker/qc-today", { headers: phone });
   assert.equal(qc.body.data.date, today, qc.text);
-  assert.equal(qc.body.data.inspections.length, 1, qc.text);
+  assert.equal(qc.body.data.inspections.length, 3, qc.text);
   assert.equal(qc.body.data.inspections[0].items.length, 3);
   assert.ok(qc.body.data.subjects.length > 0, "an open job to check");
   const papers = await call("GET", "/api/worker/outsource-issues", { headers: phone });
@@ -249,10 +250,57 @@ test("the reviewer leads a team, has a quality check, outsource papers and stand
   assert.equal(papers.body.data.completedRecent.length, 1, papers.text);
   const times = await call("GET", "/api/worker/wip-times", { headers: phone });
   assert.ok(times.body.data.rows.length > 0, times.text);
-  const month = await call("GET", `/api/worker/history?from=${today.slice(0, 7)}-01&to=${today}`, { headers: phone });
+  // The fortnight before today: on the 1st, the running month has nothing of the reviewer's yet.
+  const earlier = new Date(Date.now() + 8 * 3600_000 - 14 * 86400_000).toISOString().slice(0, 10);
+  const month = await call("GET", `/api/worker/history?from=${earlier}&to=${today}`, { headers: phone });
   assert.ok(month.body.data.daily.length > 0 && month.body.data.totals.productionMinutes > 0, month.text);
   const counted = await call("GET", "/api/worker/dept-completed", { headers: phone });
   assert.equal(counted.status, 200, counted.text);
+});
+
+test("History and the pay estimate hold no day still to come", async () => {
+  const at = Date.now() + 8 * 3600_000;
+  const today = new Date(at).toISOString().slice(0, 10);
+  const ahead = new Date(at + 45 * 86400_000).toISOString().slice(0, 10);
+  const history = await call("GET", `/api/worker/history?from=${today}&to=${ahead}`, { headers: phone });
+  assert.equal(history.status, 200, history.text);
+  assert.deepEqual(history.body.data.daily.filter((d) => d.date >= today), [], history.text);
+  const [{ hours }] = await rows(`SELECT count(*)::int AS hours FROM review.working_hour_entries WHERE worker_id = 'rv-worker-01' AND date::text >= '${today}'`);
+  assert.equal(hours, 0);
+  const pay = await call("GET", "/api/worker/payslips", { headers: phone });
+  const [{ past }] = await rows(`SELECT count(DISTINCT date)::int AS past FROM review.working_hour_entries WHERE worker_id = 'rv-worker-01' AND date::text LIKE '${today.slice(0, 7)}%'`);
+  assert.equal(pay.body.data.current.workedDays, past, pay.text);
+});
+
+test("the reviewer's scan of a job with no outsource paper completes it", async () => {
+  const me = await call("GET", "/api/worker-auth/me", { headers: phone });
+  const found = await call("GET", "/api/worker/scan-lookup?q=SO-DEMO-J01-01", { headers: phone });
+  assert.equal(found.status, 200, found.text);
+  const card = found.body.data[0].jobCards.find((j) => j.departmentCode === "UPHOLSTERY");
+  const done = await call("POST", `/api/production-orders/${found.body.data[0].id}/scan-complete`, { headers: phone, body: { jobCardId: card.id, workerId: me.body.worker.id } });
+  assert.equal(done.status, 200, done.text);
+  const [row] = await rows(`SELECT status FROM review.job_cards WHERE id = '${card.id}'`);
+  assert.equal(row.status, "COMPLETED");
+  // A job with a paper only goes to the office for approval.
+  const held = (await call("GET", "/api/worker/scan-lookup?q=SO-DEMO-P1-01", { headers: phone })).body.data[0];
+  const sent = await call("POST", `/api/production-orders/${held.id}/scan-complete`, { headers: phone, body: { jobCardId: held.jobCards.find((j) => j.departmentCode === "UPHOLSTERY").id, workerId: me.body.worker.id } });
+  assert.equal(sent.status, 202, sent.text);
+});
+
+test("the reviewer's clock in and clock out are what gets counted", async () => {
+  const at = { lat: 3.1, lng: 101.6, photo: "data:image/jpeg;base64,QQ==" };
+  const before = await call("GET", "/api/worker/today", { headers: phone });
+  assert.ok(!before.body.data.attendance?.clockIn, before.text);
+  const inn = await call("POST", "/api/worker/clock", { headers: phone, body: { action: "CLOCK_IN", ...at } });
+  assert.equal(inn.status, 200, inn.text);
+  // As if the punch had been at midnight, so there is time to count whenever this runs.
+  await rows("UPDATE review.attendance_records SET clock_in = '00:00' WHERE employee_id = 'rv-worker-01' AND clock_in IS NOT NULL AND date::text = to_char(now() AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD')");
+  const out = await call("POST", "/api/worker/clock", { headers: phone, body: { action: "CLOCK_OUT", ...at } });
+  assert.equal(out.status, 200, out.text);
+  const after = (await call("GET", "/api/worker/today", { headers: phone })).body.data.attendance;
+  const [h, m] = after.clockOut.split(":").map(Number);
+  assert.equal(after.clockIn, "00:00");
+  assert.equal(after.workingMinutes, h * 60 + m);
 });
 
 const OFFICE_SCREENS = [

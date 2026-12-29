@@ -15,6 +15,10 @@ const n2 = (n) => String(n).padStart(2, "0");
 export const REVIEW_DAYS = 60;
 /** Days of work before the build, so the month the copy is built in has its days. */
 const PAST_DAYS = 31;
+/** Open jobs for the reviewer to scan, none with an outsource paper. A scanned one stays done until a rebuild. */
+export const SCAN_JOBS = 20;
+/** Pending quality checks on each day of the window: a submitted one is gone for everyone on that sign-in. */
+export const CHECKS_PER_DAY = 3;
 /** The reviewer leads this department; the screens of a leader show only its people. */
 const TEAM_DEPT = "UPHOLSTERY";
 
@@ -131,21 +135,29 @@ export async function seedReviewData(tx, { reviewerEmpNo, reviewerPhone }) {
   })));
 
   const made = orders.filter((o) => !["DRAFT", "CONFIRMED"].includes(o.status));
-  await insert("production_orders", made.map((o) => {
-    const done = o.status !== "IN_PRODUCTION";
-    return {
-      id: `rv-po-${o.i + 1}`, po_no: `${o.no}-01`, sales_order_id: o.id, sales_order_no: o.no, company_so_id: o.no, line_no: 1, customer_name: o.c.name, customer_state: CUSTOMERS[o.i % 4][1],
-      product_id: o.p.id, product_code: o.p.code, product_name: o.p.name, item_category: o.p.category, size_code: "STD", size_label: "Standard", fabric_code: "DEMO-FAB-01",
-      quantity: o.quantity, status: done ? "COMPLETED" : "IN_PROGRESS", current_department: done ? "PACKING" : "UPHOLSTERY", progress: done ? 100 : 60,
-      start_date: day(-10), target_end_date: day(2 + o.i), completed_date: done ? day(-2) : null, created_at: stamp(-12), updated_at: stamp(-1), org_id: ORG,
-    };
-  }));
-  await insert("job_cards", made.flatMap((o) => DEPARTMENTS.map(([code, name], d) => {
+  // Jobs with no sales order behind them: the outsource papers have their own,
+  // because a scan of a job with a paper only sends it for approval.
+  const loose = (key, poNo, i, done) => ({ i, key, poNo, soNo: poNo.slice(0, -3), c: customers[i % customers.length], p: products[i % 4], quantity: 1, done });
+  const paperOpen = [1, 2].map((n) => loose(`p${n}`, `SO-DEMO-P${n}-01`, n - 1, false));
+  const paperDone = loose("p3", "SO-DEMO-P3-01", 2, true);
+  const jobs = [
+    ...made.map((o) => ({ ...o, key: o.i + 1, poNo: `${o.no}-01`, soId: o.id, soNo: o.no, done: o.status !== "IN_PRODUCTION" })),
+    ...paperOpen,
+    paperDone,
+    ...Array.from({ length: SCAN_JOBS }, (_, i) => loose(`j${n2(i + 1)}`, `SO-DEMO-J${n2(i + 1)}-01`, i, false)),
+  ];
+  await insert("production_orders", jobs.map((o) => ({
+    id: `rv-po-${o.key}`, po_no: o.poNo, sales_order_id: o.soId ?? null, sales_order_no: o.soNo, company_so_id: o.soNo, line_no: 1, customer_name: o.c.name, customer_state: CUSTOMERS[o.i % 4][1],
+    product_id: o.p.id, product_code: o.p.code, product_name: o.p.name, item_category: o.p.category, size_code: "STD", size_label: "Standard", fabric_code: "DEMO-FAB-01",
+    quantity: o.quantity, status: o.done ? "COMPLETED" : "IN_PROGRESS", current_department: o.done ? "PACKING" : "UPHOLSTERY", progress: o.done ? 100 : 60,
+    start_date: day(-10), target_end_date: day(2 + (o.i % 8)), completed_date: o.done ? day(-2) : null, created_at: stamp(-12), updated_at: stamp(-1), org_id: ORG,
+  })));
+  await insert("job_cards", jobs.flatMap((o) => DEPARTMENTS.map(([code, name], d) => {
     // Upholstery is the reviewer's department, so every step before it is done
-    // and the first demo job can be completed rather than refused.
-    const done = o.status !== "IN_PRODUCTION" || d < DEPARTMENTS.findIndex(([c]) => c === "UPHOLSTERY");
+    // and an open job can be completed rather than refused.
+    const done = o.done || d < DEPARTMENTS.findIndex(([c]) => c === TEAM_DEPT);
     return {
-      id: `rv-jc-${o.i + 1}-${d + 1}`, production_order_id: `rv-po-${o.i + 1}`, department_id: `rv-dept-${d + 1}`, department_code: code, department_name: name, sequence: d + 1,
+      id: `rv-jc-${o.key}-${d + 1}`, production_order_id: `rv-po-${o.key}`, department_id: `rv-dept-${d + 1}`, department_code: code, department_name: name, sequence: d + 1,
       status: done ? "COMPLETED" : "WAITING", due_date: day(d - 3), wip_qty: o.quantity, prerequisite_met: 1, est_minutes: 30, category: o.p.category,
       pic1_id: done ? `rv-worker-${n2((d % 6) + 2)}` : null, pic1_name: done ? WORKERS[d % 6] : null, completed_date: done ? day(-3) : null, org_id: ORG, updated_at: stamp(-1),
     };
@@ -216,14 +228,18 @@ export async function seedReviewData(tx, { reviewerEmpNo, reviewerPhone }) {
     item_category: p.category, size_code: "STD", size_label: "Standard", quantity: 1, status: "COMPLETED", current_department: "PACKING", progress: 100, is_stock: false,
     start_date: day(offset - 2), target_end_date: day(offset), completed_date: day(offset), created_at: stamp(Math.min(offset, 0)), updated_at: stamp(Math.min(offset, 0)), org_id: ORG,
   })));
+  // The reviewer's own figures stop the day before the build: from then on they
+  // come from what the reviewer does, and no day counts before it has happened.
+  const onRecord = (w, offset) => w.id !== workers[0].id || offset < 0;
   await insert("job_cards", madeOn.flatMap(({ offset, key, p }) => team.map((w, t) => ({
     id: `rv-wjc-${key}-${t + 1}`, production_order_id: `rv-wpo-${key}`, department_id: teamDept, department_code: TEAM_DEPT, department_name: "Upholstery", sequence: t + 1,
     wip_key: `DEMO-PART-${t + 1}`, wip_label: `Demo part ${t + 1}`, status: "COMPLETED", due_date: day(offset), completed_date: day(offset), wip_qty: 1, prerequisite_met: 1,
     est_minutes: 390 + ((key + t * 7) % 9) * 10, category: p.category, pic1_id: w.id, pic1_name: w.name, org_id: ORG, updated_at: stamp(Math.min(offset, 0)),
-  }))));
-  // Hour entries hang off an attendance row. Punches stop before the build day, so the
-  // reviewer's Clock In is there to try on any day: a row without a clock-in counts as not in.
-  const teamDays = madeOn.flatMap(({ offset, key, p }) => team.map((w, t) => ({ offset, p, w, attendance: `rv-watt-${key}-${t + 1}`, hours: `rv-whe-${key}-${t + 1}` })));
+  })).filter((_, t) => onRecord(team[t], offset))));
+  // Hour entries hang off an attendance row. Punches stop before the build day: a row
+  // without a clock-in counts as not in.
+  const teamDays = madeOn.flatMap(({ offset, key, p }) => team.map((w, t) => ({ offset, p, w, attendance: `rv-watt-${key}-${t + 1}`, hours: `rv-whe-${key}-${t + 1}` })))
+    .filter(({ w, offset }) => onRecord(w, offset));
   await insert("attendance_records", teamDays.map(({ offset, w, attendance }) => ({
     id: attendance, employee_id: w.id, employee_name: w.name, department_code: TEAM_DEPT, date: day(offset), status: "PRESENT",
     ...(offset < 0 ? { clock_in: "08:00", clock_out: "18:00", working_minutes: 540 } : {}), org_id: ORG,
@@ -233,11 +249,11 @@ export async function seedReviewData(tx, { reviewerEmpNo, reviewerPhone }) {
     created_at: stamp(Math.min(offset, 0)), updated_at: stamp(Math.min(offset, 0)),
   })));
 
-  // The phone asks for the checks of its own department dated today, so each day of the window has one.
-  const checks = Array.from({ length: REVIEW_DAYS }, (_, offset) => ({ offset, id: `rv-qc-${offset + 1}` }));
-  await insert("qc_inspections", checks.map(({ offset, id }) => ({
-    id, inspection_no: `QC-DEMO-${n2(offset + 1)}`, stage: "WIP", department: TEAM_DEPT, item_category: "SOFA", status: "PENDING", inspection_date: day(offset),
-    scheduled_slot_at: `${day(offset)}T03:00:00.000Z`, trigger_type: "SCHEDULED", created_at: stamp(0), org_id: ORG,
+  // The phone asks for the checks of its own department dated today, so each day of the window has some.
+  const checks = Array.from({ length: REVIEW_DAYS * CHECKS_PER_DAY }, (_, i) => ({ offset: Math.floor(i / CHECKS_PER_DAY), id: `rv-qc-${i + 1}`, no: `QC-DEMO-${n2(i + 1)}`, slot: i % CHECKS_PER_DAY }));
+  await insert("qc_inspections", checks.map(({ offset, id, no, slot }) => ({
+    id, inspection_no: no, stage: "WIP", department: TEAM_DEPT, item_category: "SOFA", status: "PENDING", inspection_date: day(offset),
+    scheduled_slot_at: `${day(offset)}T${n2(3 + slot * 2)}:00:00.000Z`, trigger_type: "SCHEDULED", created_at: stamp(0), org_id: ORG,
   })));
   await insert("qc_inspection_items", checks.flatMap(({ id }) => [["Demo: seams are straight", "No loose thread along the seam", "MINOR"], ["Demo: cover is tight", "No crease on the seat", "MAJOR"], ["Demo: legs are fixed", "No movement when pushed", "CRITICAL"]]
     .map(([item_name, criteria, severity], n) => ({ id: `${id}-${n + 1}`, inspection_id: id, sequence: n + 1, item_name, criteria, severity, is_mandatory: 1, org_id: ORG }))));
@@ -245,12 +261,10 @@ export async function seedReviewData(tx, { reviewerEmpNo, reviewerPhone }) {
   // Outsource papers: two still to do on open jobs, one finished.
   const paper = (n, order, status, issued) => ({
     id: `rv-issue-${n}`, org_id: ORG, worker_id: workers[0].id, emp_no: reviewerEmpNo, worker_name: workers[0].name, item_key: `rv-item-${n}`, qr_raw: `rv-item-${n}`,
-    production_order_id: `rv-po-${order.i + 1}`, po_no: `${order.no}-01`, product_code: order.p.code, product_name: order.p.name, item_label: order.p.name, department_code: TEAM_DEPT,
+    production_order_id: `rv-po-${order.key}`, po_no: order.poNo, product_code: order.p.code, product_name: order.p.name, item_label: order.p.name, department_code: TEAM_DEPT,
     status, issued_at: stamp(issued), issued_by: "Demo Office", completed_at: status === "COMPLETED" ? stamp(-1) : null,
   });
-  const open = made.filter((o) => o.status === "IN_PRODUCTION");
-  const finished = made.filter((o) => o.status !== "IN_PRODUCTION");
-  const papers = [paper(1, open[0], "INCOMPLETE", -2), paper(2, open[1], "INCOMPLETE", -1), paper(3, finished[0], "COMPLETED", -6)];
+  const papers = [paper(1, paperOpen[0], "INCOMPLETE", -2), paper(2, paperOpen[1], "INCOMPLETE", -1), paper(3, paperDone, "COMPLETED", -6)];
   await insert("outsource_issues", papers);
   const card = DEPARTMENTS.findIndex(([c]) => c === TEAM_DEPT) + 1;
   await insert("outsource_issue_cards", papers.map((x) => ({ issue_id: x.id, job_card_id: `rv-jc-${x.production_order_id.slice("rv-po-".length)}-${card}`, org_id: ORG })));
