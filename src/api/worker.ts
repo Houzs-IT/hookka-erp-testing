@@ -900,6 +900,15 @@ app.post("/api/internal/warm-lists", async (c) => {
       fail("workerPages", e);
     }
   }]);
+  // 10. A bulk change of the AI that stopped part way: the person is told, once.
+  steps.push(["aiStopped", async () => {
+    try {
+      const { tellStoppedBulks } = await import("./lib/mcp-bulk-stopped");
+      note("aiStopped", (await tellStoppedBulks(c.var.DB)) > 0);
+    } catch (e) {
+      fail("aiStopped", e);
+    }
+  }]);
   // Hours and docks of punches whose work was cut off or failed. This is pay, so it
   // does not take turns with the others: always first, one short question when there
   // is nothing.
