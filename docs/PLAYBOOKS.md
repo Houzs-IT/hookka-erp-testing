@@ -76,3 +76,11 @@ Never hand-roll header/footer/fonts. Use the shared helpers in `src/lib/pdf-util
 2. These pages branch on `activeTab` / `viewMode`; confirm WHICH code path your change is in (one tab ≠ all).
 3. Keep denormalized snapshots in sync if you change a write (`*_list_snapshot` tables).
 *Refs: `CODEBASE-MAP.md`.*
+
+## P9 — Repair data straight in the database
+*When: a value is corrected by SQL (console or script), not through the app.*
+1. Make the repair.
+2. If the table is one of `REF_TABLES` in `src/api/lib/ref-cache.ts`, move its version, or the lists keep the old value for up to a day:
+   `INSERT INTO ref_versions (table_name, version) VALUES ('<table>', 'manual-' || extract(epoch from now())) ON CONFLICT (table_name) DO UPDATE SET version = EXCLUDED.version;`
+3. Open the screen and check the new value shows.
+*Refs: `HOOKKA-GOTCHAS.md` (Schema / migrations).*

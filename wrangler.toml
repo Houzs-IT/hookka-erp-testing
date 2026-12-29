@@ -128,12 +128,11 @@ dataset = "hookka_erp_metrics"
 binding = "CLAUDE_FORWARDER"
 service = "hookka-claude-forwarder"
 
-# The store-review copy (review-worker/). Commented out until it is switched on:
-# binding a Worker that does not exist yet fails the deploy. Steps:
-# docs/STORE-REVIEW-COPY.md.
-# [[services]]
-# binding = "REVIEW_APP"
-# service = "hookka-erp-review"
+# The store-review copy (review-worker/). The Worker must exist before this binding:
+# without it the deploy fails. Steps, and switching off: docs/STORE-REVIEW-COPY.md.
+[[services]]
+binding = "REVIEW_APP"
+service = "hookka-erp-review"
 
 # ---------------------------------------------------------------------------
 # TODO: Cron Trigger for dashboard materialized views.

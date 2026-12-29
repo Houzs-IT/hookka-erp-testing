@@ -44,6 +44,14 @@ test("every SPA route gets frame, HSTS, nosniff and a report-only content policy
   }
 });
 
+test("the worker sends the same report-only content policy as the static files", async () => {
+  const { default: app } = await imp("src/api/worker.ts");
+  const name = "Content-Security-Policy-Report-Only";
+  const served = headersFor("/").find((l) => l.startsWith(`${name}: `)).slice(name.length + 2);
+  const res = await app.request("/zz-not-an-api-route", {}, {});
+  assert.equal(res.headers.get(name), served);
+});
+
 test("the heartbeat fetch trigger refuses callers without the cron secret and calls nothing", async () => {
   const { default: worker } = await imp("agent-heartbeat-worker/src/index.ts");
   const calls = [];

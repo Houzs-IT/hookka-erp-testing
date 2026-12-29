@@ -918,8 +918,7 @@ export function ScanPOModal({ open, onClose, onCreated, target = "SO" }: Props) 
     }
 
     // Hub gate (BUG-2026-07-27-002): a PO that resolves NO delivery hub
-    // creates a hub-less SO whose State silently falls back to the raw PDF
-    // text — the whole SO-2607-19x Houzs batch shipped that way unnoticed.
+    // creates a hub-less SO — the whole SO-2607-19x Houzs batch shipped that way unnoticed.
     // Surface it loudly BEFORE creating; the operator must explicitly accept.
     const hubless: string[] = [];
     for (const row of selectedClaude) {
@@ -928,8 +927,7 @@ export function ScanPOModal({ open, onClose, onCreated, target = "SO" }: Props) 
       // warning can never disagree with what the operator sees or with what
       // actually lands on the SO.
       const { hubId } = resolveScanParty(catalog?.customers, po, customerAliases);
-      const legacyHubId = mapDeliveryHub(po.customerName, po.customerState ?? "").hubId;
-      if (!(hubId || legacyHubId)) hubless.push(po.customerPO || "(no PO no.)");
+      if (!hubId) hubless.push(po.customerPO || "(no PO no.)");
     }
     for (const po of selectedFallback) {
       const hub = mapDeliveryHub(po.customerName, po.deliveryHub);
@@ -942,9 +940,10 @@ export function ScanPOModal({ open, onClose, onCreated, target = "SO" }: Props) 
         confirmLabel: "Create without hub",
         message:
           `${hubless.length} PO(s) matched NO delivery hub:\n\n${hubless.join(", ")}\n\n` +
-          `Their ${isCO ? "COs" : "SOs"} would be created WITHOUT a hub — State falls back to the raw PDF text, ` +
-          `and DO grouping / 3PL rates won't resolve it. Pick a hub in the Delivery Hub ` +
-          `dropdown (or add the hub under Customers, then re-open this scan) before creating.\n\n` +
+          `Their ${isCO ? "COs" : "SOs"} would be created WITHOUT a hub. ` +
+          (isCO ? "" : `An SO cannot be confirmed until a hub is picked. `) +
+          `DO grouping and 3PL rates need the hub too.\n\n` +
+          `Pick one in the Delivery Hub dropdown, or add it under Customers and re-open this scan.\n\n` +
           `Create WITHOUT hub anyway?`,
       });
       if (!ok) return;
@@ -1017,12 +1016,7 @@ export function ScanPOModal({ open, onClose, onCreated, target = "SO" }: Props) 
         //   2. The hub name PRINTED ON THE PO, matched against this customer's
         //      real hubs (resolveScanParty — the same call the preview picker
         //      renders from, so the created SO carries exactly the hub shown).
-        //   3. mapDeliveryHub heuristic — legacy fallback, kept so nothing that
-        //      resolves today can start failing. It only ever fires when 1+2
-        //      found nothing.
-        const hub = mapDeliveryHub(po.customerName, po.customerState ?? "");
-        const resolvedHubId =
-          resolveScanParty(catalog?.customers, po, customerAliases).hubId || hub.hubId || null;
+        const resolvedHubId = resolveScanParty(catalog?.customers, po, customerAliases).hubId;
 
         // OCR rule: only productCode + variant numerics + fabricCode +
         // specialOrder go into the SO body. EVERYTHING ELSE (productName,
@@ -1135,7 +1129,6 @@ export function ScanPOModal({ open, onClose, onCreated, target = "SO" }: Props) 
         const catalogCustomerState =
           catalogCust?.hubs.find((h) => h.id === resolvedHubId)?.state ??
           po.customerState ??
-          hub.state ??
           "";
 
         const body = {
@@ -1180,8 +1173,7 @@ export function ScanPOModal({ open, onClose, onCreated, target = "SO" }: Props) 
             isCO
               ? toConsignmentOrderBody(
                   body,
-                  catalogCust?.hubs.find((h) => h.id === resolvedHubId)?.shortName ??
-                    (resolvedHubId && hub.hubId === resolvedHubId ? hub.hubName : null),
+                  catalogCust?.hubs.find((h) => h.id === resolvedHubId)?.shortName ?? null,
                 )
               : body,
           ),

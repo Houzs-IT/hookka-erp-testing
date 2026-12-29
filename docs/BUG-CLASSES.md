@@ -339,8 +339,13 @@ share one hub, so the lookup is safe.
 |---|---|---|---|
 | 1 | FG sticker `customerHub` | 2026-06-05 | every box label printed "Houzs KL", incl. Sabah / Sarawak |
 | 2 | service-order DO | 2026-06-11 | service DO printed a blank / wrong Deliver-To |
-| 3 | SO create hub resolution | — | correct: `body.hubId` → customer default only when absent |
+| 3 | SO create hub resolution | ✅ 2026-12-29 (HK-0228) | took the hub in the state of the customer's own letterhead, so a scan with no readable hub was saved on the KL hub |
 | 4 | **consolidated DO header** (`delivery-orders.ts`) | ✅ 2026-07-23 | 15 post-guard DOs whose lines are 100% PG/SRW/SBH were labelled "Houzs KL" |
+| 5 | AI connector `propose_sales_order` / `propose_from_document` | ✅ 2026-12-29 (HK-0228) | no hub named → the default hub, with no warning that it was a guess |
+| 6 | desktop AI scan (`scan-po-modal.tsx`) | ✅ 2026-12-29 (HK-0228) | no hub read → a hard-coded table turned the letterhead state into a hub before the server was asked, and silenced the "No delivery hub" warning |
+| 7 | `POST /api/sales-orders/backfill-hub-by-state` | open | gives an order the hub in its stored state, which on older scans is the letterhead's; dry run unless `execute=1` |
+| 8 | consignment note (`src/pages/consignment/note.tsx`) | open | a consignment order can be confirmed with no hub; the note then takes the hub in its state, the default or the first |
+| 9 | template scan, `parseCaressPO` and `mapDeliveryHub` (`src/lib/po-parser.ts`) | open | always gives two customers their KL hub without reading the document |
 
 Row 4 is now derived from the SO lines (DISTINCT hub across the DO's SOs, accepted only when
 there is exactly one — the composition guard's invariant), before the default-hub fallback.
@@ -348,6 +353,7 @@ The 15 already-shipped DOs were deliberately left as-is per the owner: **fix for
 relabel shipped documents**. The printed address was always correct; only the header label was
 wrong, so the damage was to reporting (delivery planning, 3PL state rates), not deliveries.
 Pinned by `tests/do-consolidated-hub.test.mjs`.
+Rows 3 and 5 are pinned by `tests/so-create-hub-not-guessed.test.mjs`.
 
 **Not the same as** a mixed-hub DO. Different hubs on one DO is blocked by the composition
 guard (BUG-2026-06-11-008) and that guard works — zero mixed DOs since it landed.
@@ -1626,6 +1632,7 @@ Same family as C15 (*"`0` is a claim, not a blank"*): in both, a value that
 | 4 | `GET /api/production-orders` KV keys carry no user scope: both `buildPoListBodyKey` (full list) and `buildPoListCacheKey` (paged) are org + query string, so a customer-scoped user's MISS or stale refresh wrote their narrowed list (5 of 5,012 orders on prod) into the shared org entry for every other user. The snapshot layer already kept scoped payloads out; the KV layer in front of it did not | ✅ 2026-10-16 on branch `fix/po-list-cache-staging` (BUG-2026-10-16-296): the KV block is skipped for scoped users; `tests/po-list-kv-scoped-user.test.mjs`. Whether a SALES user hit these URLs on prod is UNMEASURED |
 | 5 | finance table widths (`src/lib/use-resizable-tables.ts`): a report's width key names its description column only (so a dragged width survives new months), and the enhancer reused it as its "header changed" signature. Cash Flow's Forecast toggle turned 5 columns into 35 under the same key; the 5-column `<colgroup>` stayed and the other 30 columns shrank to nothing | ✅ 2026-11-10 (BUG-2026-11-10-462): the enhancer compares `colLayoutSig` (width key + every top header cell and its span); `tests/finance-tables-drills.test.mjs`. A coarse key is right for storage and wrong as a change detector |
 | 6 | every `SESSION_CACHE` key: the test site and the live site are given one namespace and no key named the site, so a list or figure stored on one could be served on the other | ✅ 2026-12-26 (BUG-2026-12-26-173435): `src/api/lib/site-scope.ts` puts the site in front of every key, once, before any route runs; `tests/site-scoped-cache.test.mjs` |
+| 7 | stored copies whose figures move on the 1st with nothing written: accounting ageing and consignment note stats keys had no month, the invoice stats copy ("Collected (MTD)") no mark of it | ✅ 2026-12-28 (BUG-2026-12-28-080919): `tests/month-start-copies.test.mjs`. Not changed, they depend on the day and not only the month: the finance dashboard and overview trend copies (running-month labour to date), the all-time dashboard overview copy (today's figures) and the unread trade-finance totals inside the ageing copy |
 
 Row 2 is why this is a class and not a line in the bug entry: the fix repaired
 the two builders that existed, and nothing stops the third.

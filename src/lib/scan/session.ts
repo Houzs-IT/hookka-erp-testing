@@ -9,7 +9,7 @@ export interface SessionEvents {
   /** One code after the other: a code passed on the way does not count. */
   many: () => boolean;
   /** True = go on with the next code. */
-  onRead: (text: string) => boolean;
+  onRead: (text: string, kind: "qr" | "bar") => boolean;
   onView: (view: View) => void;
   onStuck: (stuck: boolean) => void;
   onTorch: (on: boolean) => void;
@@ -53,7 +53,7 @@ export function startSession(video: HTMLVideoElement, lens: Lens, on: SessionEve
     if (todo.read) {
       lens.stay();
       reader.forget();
-      if (!on.onRead(todo.read.text)) close();
+      if (!on.onRead(todo.read.text, todo.read.kind)) close();
     }
   }
 

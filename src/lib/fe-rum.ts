@@ -120,6 +120,10 @@ function pushEvent(ev: RumEvent): void {
 // dropped to keep the AE stream signal-rich.
 const API_SLOW_MS = 3000;
 
+// One file of a scanned batch read by the AI: held open 10 to 60 s on purpose
+// while the list shows its progress (scan-queue-client.ts). Nobody waits on it.
+const FILE_BEING_READ = /^\/api\/scan-queue\/batch\/[^/]+\/work$/;
+
 // The beacon's own path. Reporting it would feed the queue with events about
 // emptying the queue — see reportApiCall.
 const RUM_ENDPOINT = "/api/fe-rum/event";
@@ -178,7 +182,7 @@ export function reportApiCall(opts: {
   // too. Marked before fast calls are dropped below (BUG-2026-12-25-958).
   if (status >= 200 && status < 400) markRouteAlive();
 
-  const slow = duration >= API_SLOW_MS;
+  const slow = duration >= API_SLOW_MS && !FILE_BEING_READ.test(endpoint);
   const failed = status === 0 || status >= 400;
   if (!slow && !failed) return;
   pushEvent({

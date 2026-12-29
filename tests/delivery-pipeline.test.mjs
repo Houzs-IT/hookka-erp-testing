@@ -942,10 +942,12 @@ test("HK-0153: armrest ships once the whole 8211 set is ready", () => {
   assert.equal(ready.find((r) => r.id === "arm").setComplete, true);
 });
 
-test("HK-0153: other sofa models' armrests still ship per piece", () => {
+test("a ready armrest waits for the sofa of any model (owner 2026-12-29)", () => {
   const sofa5540 = { ...sofaPiece("a"), jobCards: UPH_OPEN, productCode: "5540-1A(LHF)" };
   const { ready } = dp.buildReadyPlanning(setInputs([sofa5540, accPO("arm", "so-1", UPH_DONE)]));
-  assert.equal(ready.find((r) => r.id === "arm").setComplete, true);
+  const arm = ready.find((r) => r.id === "arm");
+  assert.deepEqual([arm.setReadySiblings, arm.setTotalSiblings, arm.setComplete], [1, 2, false]);
+  assert.equal(arm.setPendingItems.length, 1);
 });
 
 test("HK-0153: accessory-only SO still ships per piece", () => {
@@ -957,10 +959,14 @@ test("HK-0153: accessory-only SO still ships per piece", () => {
   assert.equal(arm.setComplete, true);
 });
 
-test("HK-0141: non-pillow accessory does not join the sofa set", () => {
-  const cushion = { ...pillowPO("IN_PROGRESS", "IN_PROGRESS"), productName: "SEAT CUSHION" };
+test("every accessory of a sofa order is counted in its set (owner 2026-12-29)", () => {
+  const cushion = { ...pillowPO("IN_PROGRESS", "IN_PROGRESS"), id: "cushion", productName: "SEAT CUSHION" };
   const { ready } = dp.buildReadyPlanning(setInputs([sofaPiece("a"), cushion]));
-  assert.equal(ready.find((r) => r.id === "a").setTotalSiblings, 1);
+  const sofa = ready.find((r) => r.id === "a");
+  assert.deepEqual([sofa.setReadySiblings, sofa.setTotalSiblings, sofa.setComplete], [1, 2, false]);
+  // One that has no step to make, such as a charge, keeps nobody waiting.
+  const charge = { ...cushion, jobCards: [] };
+  assert.equal(dp.buildReadyPlanning(setInputs([sofaPiece("a"), charge])).ready.find((r) => r.id === "a").setTotalSiblings, 1);
 });
 
 // HK-0153 follow-up: ticking a row of an incomplete set does nothing, so the
@@ -994,12 +1000,18 @@ test("pillow of a ready sofa set shows the set's count too", () => {
   assert.equal(pillow.setComplete, true);
 });
 
-test("pillow of an unfinished sofa set keeps its own row (never locked by another model's set)", () => {
-  const unfinished = { ...sofaPiece("c"), jobCards: UPH_OPEN };
-  const { ready } = dp.buildReadyPlanning(setInputs([sofaPiece("a"), sofaPiece("b"), unfinished, pillowPO("COMPLETED", "COMPLETED")]));
-  const pillow = ready.find((r) => r.itemCategory === "ACCESSORY");
-  assert.equal(pillow.setTotalSiblings, 1);
-  assert.equal(pillow.setComplete, true);
+test("two sofa pieces and three pillows are one set of five (owner 2026-12-29)", () => {
+  const pillows = ["p1", "p2", "p3"].map((id) => ({ ...pillowPO("COMPLETED", "COMPLETED"), id }));
+  const shown = (second) =>
+    dp.buildReadyPlanning(setInputs([sofaPiece("a"), second, ...pillows])).ready.map((r) => `${r.setReadySiblings}/${r.setTotalSiblings} ${r.setComplete}`);
+  assert.deepEqual(shown({ ...sofaPiece("b"), jobCards: UPH_OPEN }), Array(4).fill("4/5 false"));
+  assert.deepEqual(shown(sofaPiece("b")), Array(5).fill("5/5 true"));
+});
+
+test("a pillow whose sofa has left on a DO is not kept waiting", () => {
+  const inputs = setInputs([sofaPiece("a"), sofaPiece("b"), pillowPO("COMPLETED", "COMPLETED")]);
+  const { ready } = dp.buildReadyPlanning({ ...inputs, linkedPOIds: new Set(["a", "b"]) });
+  assert.deepEqual(ready.map((r) => [r.id, r.setTotalSiblings, r.setComplete]), [["pillow", 1, true]]);
 });
 
 test("an incomplete set says what it is waiting for (owner 2026-12-21)", () => {

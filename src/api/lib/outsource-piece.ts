@@ -75,6 +75,9 @@ const DDL: string[] = [
   `ALTER TABLE outsource_piece_records ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'IMPORT'`,
   `ALTER TABLE outsource_piece_records ADD COLUMN IF NOT EXISTS share_bp INTEGER NOT NULL DEFAULT 10000`,
   `ALTER TABLE outsource_piece_records ADD COLUMN IF NOT EXISTS completed_date TEXT`,
+  // 1 = saved since a second outsource sewer takes the wage off again (owner
+  // 2026-12-29: from then on only). An older one stays as it is and is shown.
+  `ALTER TABLE outsource_piece_records ADD COLUMN IF NOT EXISTS office_divides INTEGER NOT NULL DEFAULT 0`,
 ];
 
 let _applied = false;
@@ -187,6 +190,9 @@ export type PendingPiece = {
   completedDate: string;
   workerIds: string[];
   missing: string[];
+  /** The whole order is on this worker's wage, and stays there: the month is approved, or it was saved
+   *  before the office divided such orders. */
+  paidTo?: string;
 };
 
 type Row = Record<string, unknown>;
@@ -330,6 +336,7 @@ export async function syncScannedPieceRecords(
     completedDate: string;
   };
   const toDelete: { id: string; orderId: string }[] = [];
+  const keptShared = new Set<string>();
   const toUpdate: { id: string; quantity: number; shareBp: number; amountSen: number }[] = [];
 
   for (const r of monthScans) {
@@ -338,10 +345,16 @@ export async function syncScannedPieceRecords(
     const order = orders.get(orderId);
     const workerId = text(r.workerId, r.worker_id);
     const shareBp = entry ? workerShareBp(entry.cards, workerId) : 0;
-    if (!entry || shareBp === 0) {
+    // One scan finishes the whole card, so the first sewer may have been recorded
+    // before the second one scanned: with two, the office divides it.
+    const isShared = order !== undefined && entry !== undefined && shareBp > 0 &&
+      [...outsource.keys()].some((id) => id !== workerId && workerShareBp(entry.cards, id) > 0);
+    const isRemovable = Number(r.officeDivides ?? r.office_divides) === 1;
+    if (!entry || shareBp === 0 || (isShared && isRemovable)) {
       toDelete.push({ id: text(r.id), orderId });
       continue;
     }
+    if (isShared) keptShared.add(orderId);
     if (!order) continue;
     const quantity = Number(order.quantity) || 0;
     const amountSen = pieceAmountSen(quantity, Number(r.rateSen ?? r.rate_sen) || 0, shareBp);
@@ -360,12 +373,16 @@ export async function syncScannedPieceRecords(
   for (const [orderId, entry] of byOrder) {
     if (!orders.has(orderId)) continue;
     const existing = recordByOrder.get(orderId);
-    if (existing && !toDelete.some((d) => d.id === text(existing.id))) continue;
+    if (existing && !keptShared.has(orderId) && !toDelete.some((d) => d.id === text(existing.id))) continue;
     const workers = new Map<string, number>();
     for (const workerId of outsource.keys()) {
       const shareBp = workerShareBp(entry.cards, workerId);
       if (shareBp > 0) workers.set(workerId, shareBp);
     }
+    // Also when that worker has left since: the order is still not one person's.
+    const recordedId = existing ? text(existing.workerId, existing.worker_id) : "";
+    const recordedShare = recordedId ? workerShareBp(entry.cards, recordedId) : 0;
+    if (recordedShare > 0) workers.set(recordedId, recordedShare);
     if (workers.size > 0) newOrders.push({ orderId, workers });
   }
   const rateWorkerIds = [...new Set(newOrders.flatMap((o) => [...o.workers.keys()]))];
@@ -385,6 +402,7 @@ export async function syncScannedPieceRecords(
       ratesByWorker.set(id, rates);
     }
   }
+  const isLocked = (await loadLockedPayrollPeriods(db)).has(period);
   for (const { orderId, workers } of newOrders) {
     const entry = byOrder.get(orderId) as OrderCards;
     const order = orders.get(orderId) as Row;
@@ -399,7 +417,11 @@ export async function syncScannedPieceRecords(
       workerIds: [...workers.keys()],
     };
     if (workers.size > 1) {
-      result.pending.push({ kind: "TWO_OUTSOURCE", ...base, missing: [] });
+      const paid = isLocked || keptShared.has(orderId) ? recordByOrder.get(orderId) : undefined;
+      result.pending.push({
+        kind: "TWO_OUTSOURCE", ...base, missing: [],
+        ...(paid ? { paidTo: text(paid.workerName, paid.worker_name) || text(paid.workerId, paid.worker_id) } : {}),
+      });
       continue;
     }
     const [[workerId, shareBp]] = [...workers];
@@ -412,7 +434,7 @@ export async function syncScannedPieceRecords(
     derived.push({ order, workerId, itemCode: items.join(" + "), quantity, rateSen, shareBp, completedDate: entry.completedDate });
   }
 
-  if ((await loadLockedPayrollPeriods(db)).has(period)) return result;
+  if (isLocked) return result;
 
   for (const { id } of toDelete) {
     await db.prepare("DELETE FROM outsource_piece_records WHERE id = ?").bind(id).run();
@@ -432,8 +454,8 @@ export async function syncScannedPieceRecords(
         `INSERT INTO outsource_piece_records
            (id, worker_id, emp_no, worker_name, production_order_id, po_no, sales_order_no, customer_po_id,
             product_code, item_code, quantity, rate_sen, amount_sen, payroll_period, org_id,
-            source, share_bp, completed_date)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SCAN', ?, ?)
+            source, share_bp, completed_date, office_divides)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SCAN', ?, ?, 1)
          ON CONFLICT (production_order_id) DO NOTHING`,
       )
       .bind(

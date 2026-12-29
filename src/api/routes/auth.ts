@@ -22,7 +22,8 @@ import { Hono } from "hono";
 import { sessionLookupKeys, sessionRowKey } from "../lib/session-token-hash";
 import { invalidateSessionCache, purgeUserSessions } from "../lib/auth-middleware";
 import { permissionsForRole, withDashboardAccess, dashboardTabsForRole } from "../lib/role-policy";
-import { requirePermission } from "../lib/rbac";
+import { busyReply, requirePermission } from "../lib/rbac";
+import { isNoAnswer } from "../lib/supabase-compat";
 import { getUserOverride } from "../lib/user-permissions";
 import { hiddenNavPrefixes, hiddenNavForRole, homeForPermissions } from "../lib/nav-permissions";
 import type { Context } from "hono";
@@ -684,6 +685,9 @@ app.get("/me/permissions", async (c) => {
         err instanceof Error ? err.message : String(err)
       }`,
     );
+    // No answer is not "no rights": an empty list here overwrote the saved one
+    // and sent people to Settings.
+    if (isNoAnswer(err)) return busyReply(c);
     // Fallback: legacy users.role TEXT lookup. Same query the
     // auth-middleware already runs to stamp userRole on the context.
     let legacyRole: string | null = null;
@@ -694,7 +698,8 @@ app.get("/me/permissions", async (c) => {
         .bind(userId)
         .first<{ role: string | null }>();
       if (r?.role) legacyRole = r.role.toUpperCase();
-    } catch {
+    } catch (e) {
+      if (isNoAnswer(e)) return busyReply(c);
       // Even the legacy lookup failed — the role is unknown, so it gets nothing.
     }
     if (legacyRole === "SUPER_ADMIN" || legacyRole === "ADMIN") {

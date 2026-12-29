@@ -358,57 +358,40 @@ export function buildReadyPlanning(inputs: ReadyPlanningInputs): {
     );
   };
   const siblingsBySo = new Map<string, { total: number; ready: number; pending: string[] }>();
-  // HK-0153: in an SO with an 8211 / 8210 sofa, every piece counted in the set
-  // (armrests, sandbacks, cushions with an UPHOLSTERY card) waits for the whole
-  // set, so 1 SO = 1 DO. Other sofa models: only the sofa rows wait (Violet named
-  // these two models only).
-  const BOUND_SOFA_MODEL = /^821[01](?!\d)/;
+  // A sofa order goes out as one set, its accessories with it (owner 2026-12-29: "5/5"):
+  // every piece counted here shows the set's count and waits for the whole set.
   const setMemberIds = new Set<string>();
-  const boundSofaSoIds = new Set<string>();
   const sofaSoIds = new Set<string>();
-  const setPillowIds = new Set<string>();
   for (const po of allPOs) {
     if (po.status === "CANCELLED") continue;
     if (po.consignmentOrderId) continue;
     if (linkedPOIds.has(po.id)) continue;
     const uphCards = pickRelevantUphCards(po);
-    // HK-0141: the SO's pillow ships packed with the last sofa compartment
-    // (same rule as the FG sticker pairing in pages/production), so it is part
-    // of the set. It has no UPHOLSTERY card; it is ready once Pending Delivery
-    // would list it.
-    const pillow =
+    // An accessory without an UPHOLSTERY card (pillow, cushion) is ready once Pending
+    // Delivery lists it. One without any card is not made here: nothing to wait for.
+    const accessory =
       uphCards.length === 0 &&
       (po.itemCategory || "").toUpperCase() === "ACCESSORY" &&
-      /pillow/i.test(`${po.productName ?? ""} ${po.productCode ?? ""}`);
-    if (uphCards.length === 0 && !pillow) continue;
+      (po.jobCards ?? []).length > 0;
+    if (uphCards.length === 0 && !accessory) continue;
     const soId = po.salesOrderId || "";
     if (!siblingsBySo.has(soId)) siblingsBySo.set(soId, { total: 0, ready: 0, pending: [] });
     const slot = siblingsBySo.get(soId)!;
     slot.total += 1;
     setMemberIds.add(po.id);
-    if (pillow) setPillowIds.add(po.id);
     if (soId && (po.itemCategory || "").toUpperCase() === "SOFA") sofaSoIds.add(soId);
-    if (
-      soId &&
-      (po.itemCategory || "").toUpperCase() === "SOFA" &&
-      BOUND_SOFA_MODEL.test(po.productCode || "")
-    )
-      boundSofaSoIds.add(soId);
-    if (pillow ? poReadyForDelivery(po, linkedPOIds) : allUphDone(po)) slot.ready += 1;
+    if (accessory ? poReadyForDelivery(po, linkedPOIds) : allUphDone(po)) slot.ready += 1;
     else slot.pending.push([po.poNo, po.productCode, po.productName].filter(Boolean).join(" · "));
   }
 
   const mapPO = (po: ReadyPlanningPO): ReadyPORow => {
     const soInfo = soMap.get(po.salesOrderId || "");
     const isSofa = (po.itemCategory || "").toUpperCase() === "SOFA";
-    // A sofa's pillows show the set's count too once the whole set is ready (owner 2026-12-21: the sofa
-    // rows said 7/7 while the four pillows counted in it showed nothing). Only when complete: an incomplete
-    // set still does not lock a pillow row (only sofa rows wait, outside the 8210 / 8211 models).
-    const soSet = siblingsBySo.get(po.salesOrderId || "");
-    const pillowOfReadySet =
-      setPillowIds.has(po.id) && sofaSoIds.has(po.salesOrderId || "") && !!soSet && soSet.ready === soSet.total;
     const inSofaSet =
-      isSofa || (setMemberIds.has(po.id) && boundSofaSoIds.has(po.salesOrderId || "")) || pillowOfReadySet;
+      isSofa ||
+      ((po.itemCategory || "").toUpperCase() === "ACCESSORY" &&
+        setMemberIds.has(po.id) &&
+        sofaSoIds.has(po.salesOrderId || ""));
     const sib = inSofaSet
       ? siblingsBySo.get(po.salesOrderId || "") ?? { total: 1, ready: 1, pending: [] }
       : { total: 1, ready: 1, pending: [] };

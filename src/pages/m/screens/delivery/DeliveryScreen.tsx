@@ -38,7 +38,7 @@ import { useResponsiveLayout } from "../../lib/responsive-layout";
 import { useDebounced } from "../../lib/use-debounced";
 import {
   DELIVERY_TABS, DO_PAGE_SIZE, PO_SEARCH_KEYS, PO_TABS, TAB_DO_STATUSES,
-  bulkConfirmLines, bulkEligible, doBrowseUrl, doSearchUrl, m3, matchesSearch, oneCustomerError, plNoneEligibleMessage, poSelectable,
+  bulkConfirmLines, bulkEligible, doBrowseUrl, doSearchUrl, m3, matchesSearch, oneCustomerError, pendingRows, plNoneEligibleMessage, poSelectable,
   rows, s, searchJumpTab, tabCounts, tabForStatus, totalM3,
   type BulkTarget, type DeliveryTab, type RawRow,
 } from "../../lib/do-mobile";
@@ -100,12 +100,13 @@ export function DeliveryScreen() {
   // ---- reads (desktop's) ----
   const stats = useCachedJson<{ byStatus?: Record<string, number> }>(isDel ? "/api/delivery-orders/stats" : null);
   const rp = useCachedJson<{ ready?: RawRow[]; planning?: RawRow[] }>(isDel ? "/api/delivery-orders/ready-planning" : null);
+  const linked = useCachedJson<Parameters<typeof pendingRows>[1]>(isDel ? "/api/delivery-orders/linked-po-ids" : null);
   const browse = useCachedJson<Envelope>(isDel && !searching ? doBrowseUrl(tab, page) : isDel && isPL ? doBrowseUrl(tab, 1) : null);
   const found = useCachedJson<Envelope>(isDel && searching ? doSearchUrl(dq) : null);
   const pls = useCachedJson<Envelope>(isDel && !isPO ? "/api/packing-lists" : null);
 
   const planning = useMemo(() => rows(rp.data?.planning), [rp.data]);
-  const ready = useMemo(() => rows(rp.data?.ready), [rp.data]);
+  const ready = useMemo(() => pendingRows(rows(rp.data?.ready), linked.data), [rp.data, linked.data]);
   const packingLists = useMemo(() => rows(pls.data?.data), [pls.data]);
   const browseRows = useMemo(() => rows(browse.data?.data).filter((d) => !s(d, "id").startsWith("virt-")), [browse.data]);
   const foundRows = useMemo(() => rows(found.data?.data).filter((d) => !s(d, "id").startsWith("virt-")), [found.data]);
@@ -279,7 +280,7 @@ export function DeliveryScreen() {
 
   const togglePo = (po: RawRow) => {
     if (!poSelectable(po)) {
-      toast.show("Sofa set incomplete — all compartments must be ready before it can go on a DO", "warning");
+      toast.show("Sofa set incomplete — every piece and its accessories must be ready before it can go on a DO", "warning");
       return;
     }
     const id = s(po, "id");
@@ -460,6 +461,7 @@ export function DeliveryScreen() {
           setCreateOpen(false);
           clearSelection();
           rp.refresh();
+          linked.refresh();
           stats.refresh();
           toast.show(msg, "success");
         }}
@@ -473,6 +475,7 @@ export function DeliveryScreen() {
           setPlFirstOpen(false);
           clearSelection();
           rp.refresh();
+          linked.refresh();
           stats.refresh();
           goTab("packing_list");
           toast.show(msg, "success");
