@@ -227,7 +227,7 @@ export function WipNeed({ source }: { source: "MRP" | "MANUAL" }) {
     { key: "nowQty", label: "To make", width: "95px", align: "right", sortable: true, render: (_v, r) => <><b className={r.nowQty ? "text-[#9A3A2D]" : "text-[#4F7C3A]"}>{r.nowQty}</b>{r.nowQty !== r.toMakeQty && <span className="text-xs text-[#6B7280]" title="All dates"> of {r.toMakeQty}</span>}</> },
     { key: "firstDue", label: "Expected DD", width: "110px", sortable: true, render: (_v, r) => dmy(r.firstDue) },
     { key: "firstDelivery", label: "Customer DD", width: "115px", sortable: true, render: (_v, r) => dmy(r.firstDelivery) },
-    ...(canCreate ? [{ key: "make", label: "Make now", width: "170px", render: (_v: unknown, r: Row) => {
+    ...(canCreate ? [{ key: "make", noFilter: true, label: "Make now", width: "170px", render: (_v: unknown, r: Row) => {
       const t = typed[idOf(r.key)], n = whole(t?.qty ?? "") ?? 0, over = n - r.toMakeQty, bad = problem(t);
       return (
         <div onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>

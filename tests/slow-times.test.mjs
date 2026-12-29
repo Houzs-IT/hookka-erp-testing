@@ -39,7 +39,7 @@ test("one wait that lasts over the minute is one wait; two people waiting are tw
     slow("08:20", "/worker", "worker:A"), slow("08:01", "/worker", "worker:B"),
   ], [], SHIFT);
   const [home] = part(t, "start").pages;
-  assert.deepEqual({ ...home, requests: [] }, { name: "Worker app · Home", waits: 3, blank: 1, people: 2, worstMs: 18700, opens: 0, requests: [] });
+  assert.deepEqual({ ...home, requests: [] }, { name: "Worker app · Home", waits: 3, blank: 1, lost: 0, people: 2, worstMs: 18700, opens: 0, requests: [] });
   assert.equal(home.requests[0].path, "/api/worker/today", "the request that was slow most often");
 });
 
@@ -49,6 +49,17 @@ test("phones that did not say whose they are: one page asking three things at on
   ], [], SHIFT);
   assert.equal(part(t, "start").pages[0].waits, 5);
   assert.equal(part(t, "start").pages[0].people, 0);
+});
+
+test("what runs behind the page is not a wait; the same page waiting for its own list is", () => {
+  const row = { at: "2026-12-28 02:00:00", blank: false, route: "/delivery", who: "u1", n: 1, worstMs: 37000 };
+  const day = (endpoints) => slowTimes("2026-12-28", endpoints.map((endpoint) => ({ ...row, endpoint })), [], { startMin: 480, endMin: 1080 });
+  const waits = (t) => t.parts.reduce((n, p) => n + p.waits, 0);
+  assert.equal(waits(day(["/api/shell/badges", "/api/scan-queue/batch/sqb-1/work"])), 0);
+  const t = day(["/api/shell/badges", "/api/delivery-orders"]);
+  assert.equal(waits(t), 1);
+  assert.deepEqual(t.parts.find((p) => p.waits).pages[0].requests, [{ path: "/api/delivery-orders", n: 1 }]);
+  assert.equal(waits(day(["/api/scan-queue/batch/sqb-1"])), 1);
 });
 
 test("pages carry the names in the menu, and no code or record id", () => {
@@ -123,4 +134,21 @@ test("a slow answer on a worker's phone says whose phone it was, in the beacon a
   assert.equal((await post(sent)).status, 200);
   assert.deepEqual(points[0].blobs, ["fe_api", "/worker/scan", "/api/worker/today", "GET", "worker:Aung", "200"]);
   assert.deepEqual(points[0].doubles, [5200]);
+});
+
+test("waits in which no answer ever came are told apart from slow answers", async () => {
+  const lost = (at, who, extra = {}) => slow(at, "/worker", who, { lost: true, ...extra });
+  const t = slowTimes("2026-12-27", [
+    lost("08:00", "worker:A"), slow("08:01", "/worker", "worker:A"), // one wait over two minutes, an answer missing in it
+    slow("08:10", "/worker", "worker:A"), // an answer, only slow
+    slow("08:20", "/worker", "worker:B"), lost("08:21", "worker:B"),
+    lost("08:30", "", { n: 2 }), lost("08:30", "", { endpoint: "/api/worker/history" }), // two phones without a name
+  ], [], SHIFT);
+  const part = t.parts.find((p) => p.key === "start");
+  assert.deepEqual([part.waits, part.lost, part.pages[0].lost], [5, 4, 4]);
+
+  const rows = [{ bucket: utc("08:00"), kind: "fe_api", route: "/worker", endpoint: "/api/worker/today", who: "worker:A", status: "0", n: "1", worst: 12000 },
+    { bucket: utc("09:30"), kind: "fe_api", route: "/worker", endpoint: "/api/worker/today", who: "worker:A", status: "200", n: "1", worst: 4000 }];
+  const day = await readSlowTimes(async (sql) => ({ data: /fe_stuck/.test(sql) ? rows : [] }), { prepare: () => ({ all: () => Promise.reject(new Error("x")), bind() { return this; } }) }, "2026-12-27");
+  assert.deepEqual(day.parts.map((p) => [p.waits, p.lost]).slice(0, 2), [[1, 1], [1, 0]]);
 });

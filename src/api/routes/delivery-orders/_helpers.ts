@@ -21,7 +21,8 @@ import {
   reverseFGForDoCancel,
   reverseFGForDoUndeliver,
 } from "../../lib/do-cost-cascade";
-import { addAnyOrderPrices, loadSoLinePriceIndex, priceForItem } from "../../lib/do-value";
+import { addAnyOrderPrices, findItemPrice, loadSoLinePriceIndex } from "../../lib/do-value";
+import { hadReturn, noPriceRefusal, productNames } from "../../lib/do-no-price";
 import { getOrgId } from "../../lib/tenant";
 import { behindReply } from "../../lib/behind-reply";
 import { invalidate } from "../../lib/kv-cache";
@@ -135,7 +136,7 @@ export const SO_DO_STAMP_HANDBACK_SQL = `UPDATE sales_orders
 export const VALID_TRANSITIONS: Record<string, string[]> = {
   DRAFT: ["LOADED", "CANCELLED"],
   LOADED: ["DRAFT", "IN_TRANSIT", "DELIVERED", "CANCELLED"],
-  IN_TRANSIT: ["DELIVERED", "CANCELLED"],
+  IN_TRANSIT: ["DRAFT", "DELIVERED", "CANCELLED"],
   DELIVERED: ["INVOICED", "CANCELLED"],
   CANCELLED: [],
   // INVOICED → DELIVERED (2026-08-07). INVOICED used to be a DEAD END: the
@@ -1313,16 +1314,16 @@ export async function buildDoCancelReleaseStatements(
         // fg_units back in one batch) - it is neutral and must not block the
         // cancel (owner 2026-12-26: DO-2612-113 stayed uncancellable behind
         // its own cancelled DR-2612-001).
-        `SELECT id AS "id", status AS "status"
+        `SELECT return_no AS "no"
            FROM delivery_returns WHERE delivery_order_id = ? AND status <> 'CANCELLED' LIMIT 1`,
       )
       .bind(doRow.id)
-      .first<{ id: string; status: string }>();
+      .first<{ no: string }>();
     if (ret) {
       return {
         ok: false,
         status: 409,
-        error: `Cannot cancel ${doRow.doNo}: a Delivery Return (${ret.id}, ${ret.status}) has already returned goods from it, and that return has already credited FG stock and COGS back. Cancelling now would credit the same goods twice. Handle the remaining lines through the return instead.`,
+        error: `Cannot cancel ${doRow.doNo}: delivery return ${ret.no} already took goods back from it, so cancelling now would put the same goods in stock twice. If that return was a mistake, cancel it first; otherwise use a delivery return for the other lines too.`,
       };
     }
   } catch {
@@ -1781,6 +1782,8 @@ export async function computeDoInvoiceLines(
   invItems: InvItem[];
   computedTotal: number;
   draws: DoLineSelection[];
+  /** Held: part came back, and these products have no price (do-no-price.ts). */
+  noPrice?: string;
 }> {
   // BUG-2026-07-17-001 — the single choke point every invoice INSERT flows
   // through, so the runtime ALTER lives here: awaited before any caller writes
@@ -1862,6 +1865,7 @@ export async function computeDoInvoiceLines(
 
   const draws: DoLineSelection[] = [];
   let invItems: InvItem[] = [];
+  const unpriced: typeof doItems = [];
   for (const [i, di] of doItems.entries()) {
     const delivered = deliveredNet[i];
     const already = Number(di.invoicedQty ?? di.invoiced_qty ?? 0) || 0;
@@ -1871,12 +1875,14 @@ export async function computeDoInvoiceLines(
       : remaining;
     if (billQty <= 0) continue;
     // Identical call to loadDoValueMap → invoice total == DO value.
-    const unitPriceSen = priceForItem(
+    const found = findItemPrice(
       idx,
       di.productionOrderId,
       doSoId,
       di.productCode,
     );
+    if (found === null) unpriced.push(di);
+    const unitPriceSen = found ?? 0;
     invItems.push({
       id: genInvoiceItemId(),
       productionOrderId: di.productionOrderId ?? null,
@@ -1915,6 +1921,10 @@ export async function computeDoInvoiceLines(
     !select &&
     !someAway &&
     doItems.every((di) => (Number(di.invoicedQty ?? di.invoiced_qty ?? 0) || 0) === 0);
+
+  if (computedTotal === 0 && !freshWholeDo && unpriced.length > 0 && (await hadReturn(freshReads(db), doId))) {
+    return { invItems: [], computedTotal: 0, draws: [], noPrice: productNames(unpriced) };
+  }
 
   // Fallback 1: nothing priced at all → bill the linked SO lines directly.
   if (computedTotal === 0 && freshWholeDo) {
@@ -2456,6 +2466,19 @@ export async function buildDoDeliveredSoAndInvoice(
   };
 }
 
+/** Why this delivered order has no invoice, when it is held for a missing price. */
+export async function noPriceHold(
+  db: D1Database,
+  doRow: { id: string; doNo: string; status: string; salesOrderId: string | null },
+): Promise<string | null> {
+  if (doRow.status !== "DELIVERED" || !(await hadReturn(freshReads(db), doRow.id))) return null;
+  await ensureDoPartialInvoiceColumns(db);
+  if ((await loadDoBillingState(db, doRow.id)).fullyInvoiced) return null;
+  const soIds = await resolveDoSalesOrderIds(db, doRow.id, doRow.salesOrderId);
+  const { noPrice } = await computeDoInvoiceLines(db, doRow.id, soIds);
+  return noPrice ? noPriceRefusal(doRow.doNo, noPrice) : null;
+}
+
 export async function fetchOrderWithItems(db: D1Database, id: string) {
   const [order, itemsRes] = await Promise.all([
     db
@@ -2477,7 +2500,12 @@ export async function fetchOrderWithItems(db: D1Database, id: string) {
   ]);
   const out = rowToOrder(order, items, m3Map, hubStateMap, repairScopeByPo, soRefs);
   await markNothingToInvoice(freshReads(db), [out]);
-  return out;
+  // Only a message: the invoice itself checks again, so the page must not fail on it.
+  const invoiceHeld = await noPriceHold(db, order).catch((err) => {
+    console.warn(`[delivery-orders] ${order.doNo}: price check failed:`, err instanceof Error ? err.message : err);
+    return null;
+  });
+  return invoiceHeld ? { ...out, invoiceHeld } : out;
 }
 
 // ---------------------------------------------------------------------------
@@ -5719,7 +5747,7 @@ export async function applyDeliveryOrderUpdate(
     // shows the round-trip.
     // -------------------------------------------------------------------
     const revertedToDraft =
-      existing.status === "LOADED" && nextStatus === "DRAFT";
+      (existing.status === "LOADED" || existing.status === "IN_TRANSIT") && nextStatus === "DRAFT";
     if (revertedToDraft) {
       const stampedPosRes = await c.var.DB.prepare(
         `SELECT DISTINCT poId FROM fg_units WHERE doId = ?`,

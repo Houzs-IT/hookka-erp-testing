@@ -3332,6 +3332,7 @@ function EmployeeMasterTab({
         key: "statutory",
         defaultHidden: true,
         label: "Statutory",
+        filterAccessor: (row) => row.epfEnabled !== false && row.socsoEnabled !== false && row.eisEnabled !== false && row.pcbEnabled !== false ? "Yes" : "No",
         align: "center",
         width: "90px",
         render: (_value, row) => {
@@ -3394,6 +3395,7 @@ function EmployeeMasterTab({
       {
         key: "_actions",
         label: "Actions",
+        noFilter: true,
         width: "120px",
         align: "center",
         // No pencil: editing a person happens in the drawer, which is the only
@@ -4317,6 +4319,7 @@ function EfficiencyOverviewTab({
       {
         key: "productionMinutes",
         label: "Earned time",
+        noFilter: true,
         align: "right",
         sortable: true,
         sortAccessor: (row) => prodMinsByWorker.get(row.workerId) ?? 0,
@@ -4342,6 +4345,7 @@ function EfficiencyOverviewTab({
       {
         key: "prodHours",
         label: "Hours worked",
+        noFilter: true,
         align: "right",
         sortable: true,
         sortAccessor: (row) =>
@@ -4370,6 +4374,7 @@ function EfficiencyOverviewTab({
       {
         key: "nonProdHours",
         label: "Non-Prod Hrs",
+        noFilter: true,
         align: "right",
         sortable: true,
         defaultHidden: isTablet,
@@ -4405,6 +4410,7 @@ function EfficiencyOverviewTab({
       {
         key: "efficiencyPct",
         label: "Efficiency %",
+        noFilter: true,
         align: "right",
         sortable: true,
         sortAccessor: (row) => {

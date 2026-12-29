@@ -412,7 +412,7 @@ app.get("/board", async (c) => {
   if (denied) return denied;
   try {
     const { resolveBoardMonth, shapeBoardReport, notesKey, parseNotes } = await import("../../lib/board-report");
-    const { loadBoardSources } = await import("../lib/board-report-sources");
+    const { loadBoardSources, boardHasGaps, boardLacksRights } = await import("../lib/board-report-sources");
     const cache = await import("../lib/board-report-cache");
     const today = todayYmdSgt();
     const month = resolveBoardMonth(c.req.query("month"), today);
@@ -428,28 +428,23 @@ app.get("/board", async (c) => {
       return { ...r, notes: { ...r.notes, text: n.text, updatedAt: n.updatedAt, updatedBy: n.updatedBy } };
     };
 
-    // A poll after Refresh must wait for the NEW build: while that build's
-    // lock is fresh, answer "building" instead of the old copy — before this,
-    // the first poll got the previous report straight back and the page showed
-    // stale figures as if Refresh did nothing (owner 2026-11-13: October net
-    // profit RM 136,673 on the board vs RM 93,618 live; the copy predated the
-    // month's payroll posting).
-    if (!rebuild && c.req.query("poll") === "1") {
+    // A poll waits for the running build. It never starts one, so a build that
+    // fails cannot run round in circles.
+    const poll = !rebuild && c.req.query("poll") === "1";
+    if (poll) {
       const started = await cache.buildStartedAt(db, month);
       if (started && Date.now() - Date.parse(started) < cache.LOCK_STALE_MS) {
         return c.json({ success: true, building: true, startedAt: started }, 202);
       }
     }
 
+    // The kept report is answered at once; `old` tells the page to collect the
+    // newest figures behind it (/board/part, then rebuild=1).
+    const kept = await cache.readBoardCache<Report & { incomplete?: boolean }>(db, month);
     if (!rebuild) {
-      const kept = await cache.readBoardCache<Report>(db, month);
-      // On the 1st, 7th, 10th and 15th the first open renews the last closed
-      // month's copy (owner 2026-11-17), the same way Refresh does — the
-      // scheduled pre-build cannot finish a build on its own (BUG-2026-11-17-531).
-      // A poll never triggers it, so a failed build cannot loop.
-      const { boardKeptIsStale } = await import("../../lib/board-report");
-      const renew = !!kept && c.req.query("poll") !== "1" && boardKeptIsStale(month, today, (kept as { generatedAt?: string }).generatedAt);
-      if (kept && !renew) return c.json({ success: true, data: { ...(await withFreshNotes(kept)), canEditNotes, cached: true } });
+      const { boardIsOld } = await import("../../lib/board-report");
+      if (kept) return c.json({ success: true, data: { ...(await withFreshNotes(kept)), canEditNotes, cached: true, old: boardIsOld(kept, Date.now()) } });
+      if (poll || c.req.query("kept") === "1") return c.json({ success: true, none: true });
     }
 
     if (!(await cache.takeBuildLock(db, month))) {
@@ -460,8 +455,9 @@ app.get("/board", async (c) => {
     const build = (async () => {
       try {
         const sources = await loadBoardSources(c, month, today);
-        const report = shapeBoardReport(sources, month, today, new Date().toISOString());
-        await cache.writeBoardCache(db, month, report);
+        const report = { ...shapeBoardReport(sources, month, today, new Date().toISOString()), incomplete: boardHasGaps(sources) };
+        // A reader without every right gets their own report; the kept one stays.
+        if (!kept || !boardLacksRights(sources)) await cache.writeBoardCache(db, month, report);
         return report;
       } finally {
         await cache.releaseBuildLock(db, month).catch(() => {});
@@ -483,6 +479,19 @@ app.get("/board", async (c) => {
 });
 
 // Finance's note for one month, without building the report, so an AI edit can show it before the change.
+// GET /api/reports/board/part?month=YYYY-MM&part=… — make one of the copies the report reads up to date.
+app.get("/board/part", async (c) => {
+  const denied = await requirePermission(c, "accounting", "read");
+  if (denied) return denied;
+  const { resolveBoardMonth, BOARD_PARTS } = await import("../../lib/board-report");
+  const part = BOARD_PARTS.find((p) => p === c.req.query("part"));
+  if (!part) return c.json({ success: false, error: "Unknown part of the board report" }, 400);
+  const { refreshBoardPart } = await import("../lib/board-report-sources");
+  const today = todayYmdSgt();
+  const r = await refreshBoardPart(c, resolveBoardMonth(c.req.query("month"), today), today, part);
+  return c.json({ success: true, part, current: r.ok });
+});
+
 app.get("/board/notes", async (c) => {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;

@@ -115,7 +115,7 @@ test("the department SQL keeps the Production Revenue gate (all cards done, full
   assert.match(src, /GROUP BY productionOrderId, departmentCode/);
   assert.match(src, /CASE WHEN MIN\(CASE WHEN [\s\S]*?THEN 1 ELSE 0 END\) > 0/);
   assert.match(src, /\$\{PRODUCTION_ORDER_UNIT_PRICE_SQL\}/);
-  assert.match(src, /\* po\.quantity AS "totalSen"/);
+  assert.match(src, /\* po\.quantity AS total_sen/);
   assert.match(src, /WHERE po\.orgId = \?/);
 });
 
@@ -168,5 +168,5 @@ test("one rule for every department: a combined card covers its sibling modules 
   assert.match(src, /AND od\.category = spo\.itemCategory/);
   assert.match(src, /NOT EXISTS \(SELECT 1 FROM job_cards sj\s+WHERE sj\.productionOrderId = spo\.id AND sj\.departmentCode = od\.dept\)/);
   assert.match(src, /WHERE od\.done_at IS NOT NULL\s+AND spo\.status <> 'CANCELLED'/);
-  assert.match(src, /FROM dept_done d\s+JOIN production_orders po/);
+  assert.match(src, /FROM dept_done\s+WHERE done_at IS NOT NULL[\s\S]*FROM days d\s+JOIN priced p ON p\.po_id = d\.po_id/);
 });
