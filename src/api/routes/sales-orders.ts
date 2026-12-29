@@ -3967,11 +3967,9 @@ app.put("/:id", async (c) => {
       const isServiceOrder = existing.isServiceOrder === true;
       const newItems = await Promise.all(rawItems.map(async (item, idx) => {
         const lineNo = idx + 1;
-        const oldItem = oldItems.find(
-          (oi) =>
-            oi.id === item.id ||
-            (oi.productId === item.productId && oi.lineNo === lineNo),
-        );
+        // By id. A line without a known id is found by product and place, but never as a line sent under its own id.
+        const oldItem = oldItems.find((oi) => oi.id === item.id) ?? oldItems.find((oi) =>
+          oi.productId === item.productId && oi.lineNo === lineNo && !rawItems.some((other) => other.id === oi.id));
         // OCR back-door closure (BUG-001 fix, 2026-05-09): catalog wins on
         // every PUT just like POST (cd6a417). When productCode resolves to a
         // catalog product, that product is the source of truth for productId,
@@ -4114,18 +4112,6 @@ app.put("/:id", async (c) => {
         const lineTotalSen = Math.max(0, calculateLineTotal(unitPriceSen, quantity) - discountSen);
         const lineSuffix = `-${String(lineNo).padStart(2, "0")}`;
 
-        const priceOverride =
-          oldItem && oldItem.unitPriceSen !== unitPriceSen
-            ? {
-                id: genOverrideId(),
-                originalPrice: oldItem.unitPriceSen,
-                overridePrice: unitPriceSen,
-                reason:
-                  (item.priceOverrideReason as string) || "No reason provided",
-                approvedBy: (body.changedBy as string) || "Admin",
-              }
-            : null;
-
         // 2026-05-09: fabricId resolve removed (matches POST path). Persist
         // null — column being dropped in a follow-up migration.
         const incomingFabricCode = String(item.fabricCode ?? "");
@@ -4168,7 +4154,7 @@ app.put("/:id", async (c) => {
           notes: (item.notes as string) || "",
           // Canonical Repair Scope from the gate above (null = FULL).
           repairScope: repairScopeByLine[idx] ?? null,
-          _priceOverride: priceOverride,
+          _oldPriceSen: oldItem?.unitPriceSen,
           _lineIndex: idx,
         };
       }));
@@ -4214,8 +4200,12 @@ app.put("/:id", async (c) => {
         item.specialOrderPriceSen, item.totalHeightPriceSen, serializeCustomSpecials(item.customSpecials),
         item.basePriceSen, item.unitPriceSen, item.discountSen, item.lineTotalSen, item.notes, item.repairScope,
       ]);
-      const overrideRows = newItems.flatMap(({ _priceOverride: o, _lineIndex }) =>
-        o ? [[o.id, id, existing.companySOId ?? "", _lineIndex, o.originalPrice, o.overridePrice, o.reason, o.approvedBy, now]] : []);
+      // Compared here, after the sofa set price is applied, so the history holds the price that is saved.
+      const overrideRows = newItems.flatMap(({ _oldPriceSen: old, unitPriceSen: price, _lineIndex }) =>
+        old === undefined || old === price ? [] : [[
+          genOverrideId(), id, existing.companySOId ?? "", _lineIndex, old, price,
+          (rawItems[_lineIndex].priceOverrideReason as string) || "No reason provided", (body.changedBy as string) || "Admin", now,
+        ]]);
       if (newItems.length > 0) {
         statements.push(
           c.var.DB.prepare(

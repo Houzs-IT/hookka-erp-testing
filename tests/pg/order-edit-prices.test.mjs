@@ -122,3 +122,70 @@ test("earned time: a day with finished work but no production hours is left out,
   assert.deepEqual(await earned("2026-12-01", "2026-12-12"), { w1: 420, w2: 30 });
   assert.ok(today >= "2026-12-13");
 });
+
+/** The price history of an order: [line, price before, price after]. */
+const history = (id) => db.raw.prepare("SELECT line_index, original_price, override_price FROM price_overrides WHERE so_id = ? ORDER BY timestamp, line_index").all(id)
+  .map((o) => [Number(o.line_index), Number(o.original_price), Number(o.override_price)]);
+const resend = async (id, items) => { good(await call("PUT", `/api/sales-orders/${id}`, { items })); return (await lines(id)).map((l) => l.unitPriceSen); };
+
+/** A made-up sofa: two pieces, 600 + 1,100 at seat 28, sold as a set for 1,500 (seat 32: 700 + 1,300 for 1,710). */
+function sofaSet() {
+  const seats = (small, large) => JSON.stringify([{ height: "28", priceSen: small, tier: "PRICE_2" }, { height: "32", priceSen: large, tier: "PRICE_2" }]);
+  db.raw.exec(`
+    INSERT INTO products (id, code, name, category, base_model, size_code, size_label, status, seat_height_prices) VALUES
+      ('sf1', 'SF-1A', 'Sofa 1A', 'SOFA', 'SF', '1A', '1A', 'ACTIVE', '${seats(60000, 70000)}'), ('sf2', 'SF-2A', 'Sofa 2A', 'SOFA', 'SF', '2A', '2A', 'ACTIVE', '${seats(110000, 130000)}')
+      ON CONFLICT DO NOTHING;
+    INSERT INTO kv_config (key, value) VALUES ('variants-config', '{"sofaSizes":["28","32","DEFAULT"]}') ON CONFLICT (key) DO UPDATE SET value = excluded.value;
+    INSERT INTO sofa_combo_rules (id, base_model, component_sizes, fabric_tier, prices_by_height, effective_from) VALUES ('cr1', 'SF', '["1A","2A"]', 'ANY', '{"28":150000,"32":171000}', '2026-01-01') ON CONFLICT DO NOTHING;`);
+}
+const piece = (n) => ({ productId: `sf${n}`, productCode: `SF-${n}A`, productName: `Sofa ${n}A`, itemCategory: "SOFA", fabricCode: "FAB-2", seatHeight: "28", sizeCode: "28", sizeLabel: "28", quantity: 1 });
+const bed = (id, code, basePriceSen) => ({ productId: id, productCode: code, productName: code, itemCategory: "BEDFRAME", fabricCode: "FAB-2", quantity: 1, basePriceSen });
+const made = async (items) => {
+  const o = good(await call("POST", "/api/sales-orders", { customerId: "c1", customerState: "Johor", customerDeliveryDate: "2030-02-01", items }));
+  return o.id ?? o.salesOrder?.id;
+};
+
+test("price history: a sofa set saved again without a price change adds no row", async () => {
+  sofaSet();
+  const id = await made([piece(1), piece(2)]);
+  assert.deepEqual(await resend(id, (await lines(id)).map((l) => ({ ...l, notes: "gate 3" }))), [52900, 97100]);
+  assert.deepEqual(history(id), []);
+});
+
+test("price history: a new price of a sofa set is logged as it is saved", async () => {
+  sofaSet();
+  const id = await made([piece(1), piece(2)]);
+  assert.deepEqual(await resend(id, (await lines(id)).map((l) => ({ ...l, seatHeight: "32", sizeCode: "32", sizeLabel: "32" }))), [59900, 111100]);
+  assert.deepEqual(history(id), [[0, 52900, 59900], [1, 97100, 111100]]);
+});
+
+test("price history: the piece that completes a sofa set logs the lower price of the other", async () => {
+  sofaSet();
+  const id = await made([piece(1)]);
+  assert.deepEqual(await resend(id, [...await lines(id), piece(2)]), [52900, 97100]);
+  assert.deepEqual(history(id), [[0, 60000, 52900]]);
+});
+
+test("price history: of two lines of one product, the line left after a delete is compared with itself", async () => {
+  const id = await made([bed("pa", "BED-A", 45000), bed("pa", "BED-A", 47000)]);
+  assert.deepEqual(await resend(id, (await lines(id)).slice(1)), [47000]);
+  assert.deepEqual(history(id), []);
+});
+
+test("of two lines of one product, the line left after a delete keeps its own price when none is sent", async () => {
+  const id = await made([bed("pc", "BED-C", 33300), bed("pc", "BED-C", 44400)]);
+  const [, { basePriceSen: _, ...left }] = await lines(id);
+  assert.deepEqual(await resend(id, [left]), [44400]);
+});
+
+test("a line sent without its id is still found by its product and place", async () => {
+  const id = await made([bed("pc", "BED-C", 33300)]);
+  const [{ id: _, basePriceSen: __, ...line }] = await lines(id);
+  assert.deepEqual(await resend(id, [line]), [33300]);
+});
+
+test("price history: a new line is not compared with a line that moved up from its place", async () => {
+  const id = await made([bed("pa", "BED-A", 45000), bed("pa", "BED-A", 47000)]);
+  assert.deepEqual(await resend(id, [(await lines(id))[1], bed("pa", "BED-A", 51000)]), [47000, 51000]);
+  assert.deepEqual(history(id), []);
+});
