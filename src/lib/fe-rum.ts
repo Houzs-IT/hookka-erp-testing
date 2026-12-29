@@ -440,6 +440,26 @@ function installSpaNavTiming(): void {
   armStuckTimer();
 }
 
+// The first 4 lines of a stack are enough to find the place; all of it would balloon the AE blob.
+const errorEvent = (msg: string, stack: string): RumEvent => ({
+  kind: "error",
+  route: currentRoute(),
+  msg: msg.slice(0, 200),
+  stack: stack.split("\n").slice(0, 4).join(" | ").slice(0, 400),
+  ts: Date.now(),
+});
+
+/**
+ * A page that broke without the browser saying so: React catches the crash behind "Something went wrong",
+ * and a missing build file ends in a reload. Neither reaches the listeners below. Sent at once, since a
+ * reload may follow.
+ */
+export function reportPageBroken(what: string, err?: unknown): void {
+  const e = err instanceof Error ? err : null;
+  pushEvent(errorEvent(e ? `${what}: ${e.message}` : what, e?.stack ?? ""));
+  void flush();
+}
+
 /**
  * Initialise FE RUM. Idempotent — safe to call multiple times; second
  * call no-ops.
@@ -462,15 +482,7 @@ export function initFeRum(): void {
     const msg =
       (err instanceof Error ? err.message : null) ?? ev.message ?? "Error";
     const stack = err instanceof Error && err.stack ? err.stack : "";
-    pushEvent({
-      kind: "error",
-      route: currentRoute(),
-      msg: String(msg).slice(0, 200),
-      // First 4 lines of stack are usually enough to identify the
-      // location; full stack would balloon the AE blob.
-      stack: stack.split("\n").slice(0, 4).join(" | ").slice(0, 400),
-      ts: Date.now(),
-    });
+    pushEvent(errorEvent(String(msg), stack));
   });
 
   // Unhandled promise rejections — async errors that no .catch() saw.
@@ -484,13 +496,7 @@ export function initFeRum(): void {
           : "UnhandledRejection";
     const stack =
       reason instanceof Error && reason.stack ? reason.stack : "";
-    pushEvent({
-      kind: "error",
-      route: currentRoute(),
-      msg: String(msg).slice(0, 200),
-      stack: stack.split("\n").slice(0, 4).join(" | ").slice(0, 400),
-      ts: Date.now(),
-    });
+    pushEvent(errorEvent(String(msg), stack));
   });
 
   // longtask: any task that blocked the main thread for >= 50ms. This
