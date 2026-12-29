@@ -30,6 +30,7 @@ import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
 import { getOrgId, DEFAULT_ORG_ID } from "../lib/tenant";
 import { requirePermission } from "../lib/rbac";
+import { requireAllCustomers } from "../lib/customer-scope";
 import { emitAudit } from "../lib/audit";
 import {
   ensureDeliveryAgentTables,
@@ -139,6 +140,9 @@ async function readIds(c: { req: { json: () => Promise<unknown> } }): Promise<st
     .filter((x): x is string => typeof x === "string" && x.length > 0)
     .slice(0, 500);
 }
+
+// Briefs, proposals and runs cover every customer's orders, values included.
+app.use("*", async (c, next) => requireAllCustomers(c) ?? next());
 
 // ── Brief ────────────────────────────────────────────────────────────────────
 

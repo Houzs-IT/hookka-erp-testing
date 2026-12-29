@@ -20,9 +20,10 @@
 // read action so a scan operator who can create the document can also read the
 // map they are about to extend.
 // ---------------------------------------------------------------------------
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
+import { denyForeignRecord, isCustomerScoped } from "../lib/customer-scope";
 import { getOrgId } from "../lib/tenant";
 import {
   ensurePartyAliasTable,
@@ -40,6 +41,23 @@ const RESOURCE: Record<PartyType, string> = {
   CUSTOMER: "customers",
   OTHER_PARTY: "accounting",
 };
+
+/** 404 when the taught customer, or the one the name already stands for, is another salesperson's. */
+async function denyForeignAlias(c: Context<Env>, partyType: PartyType, norm: string, partyId?: string): Promise<Response | null> {
+  if (partyType !== "CUSTOMER" || !isCustomerScoped(c)) return null;
+  await ensurePartyAliasTable(c.var.DB as unknown as Parameters<typeof ensurePartyAliasTable>[0]);
+  const held = await c.var.DB.prepare(
+    `SELECT party_id AS "partyId" FROM party_name_aliases
+      WHERE party_type = ? AND alias_norm = ? AND (org_id = ? OR org_id IS NULL)`,
+  )
+    .bind(partyType, norm, getOrgId(c))
+    .all<{ partyId: string }>();
+  for (const id of [partyId, ...(held.results ?? []).map((h) => h.partyId)]) {
+    const notMine = id ? await denyForeignRecord(c, "customer", id) : null;
+    if (notMine) return notMine;
+  }
+  return null;
+}
 
 function readType(c: { req: { query: (k: string) => string | undefined } }): PartyType | null {
   const t = (c.req.query("type") ?? "").toUpperCase();
@@ -117,6 +135,8 @@ app.post("/", async (c) => {
       400,
     );
   }
+  const notMine = await denyForeignAlias(c, partyType, aliasKey(rawName), partyId);
+  if (notMine) return notMine;
   const r = await recordPartyAlias(
     c.var.DB as unknown as Parameters<typeof recordPartyAlias>[0],
     {
@@ -152,6 +172,8 @@ app.delete("/", async (c) => {
   if (!norm) {
     return c.json({ success: false, error: "aliasNorm or rawName is required" }, 400);
   }
+  const notMine = await denyForeignAlias(c, partyType, norm);
+  if (notMine) return notMine;
   await ensurePartyAliasTable(
     c.var.DB as unknown as Parameters<typeof ensurePartyAliasTable>[0],
   );

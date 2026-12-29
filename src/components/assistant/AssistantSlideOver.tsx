@@ -27,6 +27,8 @@ import {
   Trash2,
 } from "lucide-react";
 import { HookkaAILogo } from "@/components/assistant/HookkaAILogo";
+import { ReportContent } from "@/components/report-content";
+import { REPORT_WORDS } from "@/lib/content-report";
 import { humanizeError } from "@/lib/humanize-error";
 import { responseErrorMessage } from "@/lib/response-error";
 
@@ -57,6 +59,8 @@ type PendingAttachment = {
   // For images, an object URL for the thumbnail.
   previewUrl?: string;
 };
+
+const AI_REPORT_WORDS = { ...REPORT_WORDS, message: "Report this answer" };
 
 type ChatRole = "user" | "assistant";
 
@@ -385,7 +389,7 @@ function DownloadCardView({ card }: { card: DownloadCard }) {
   );
 }
 
-function MessageBubble({ message }: { message: ChatMessage }) {
+function MessageBubble({ message, report }: { message: ChatMessage; report: React.ReactNode }) {
   const isUser = message.role === "user";
   return (
     <div className={`flex ${isUser ? "justify-end" : "justify-start"}`}>
@@ -457,6 +461,7 @@ function MessageBubble({ message }: { message: ChatMessage }) {
             </div>
           );
         })}
+        {report}
       </div>
     </div>
   );
@@ -1262,8 +1267,17 @@ export function AssistantSlideOver({ open, onClose }: AssistantSlideOverProps) {
             </p>
           </div>
         )}
-        {messages.map((m) => (
-          <MessageBubble key={m.id} message={m} />
+        {messages.map((m, i) => (
+          <MessageBubble
+            key={m.id}
+            message={m}
+            report={
+              // Not while it is still being written: the server reads the saved chat.
+              m.role === "assistant" && m.blocks.some((b) => b.type === "text") && !(busy && i === messages.length - 1) ? (
+                <ReportContent kind="ai_answer" target={m.id} conversationId={activeConvId} personToo={false} words={AI_REPORT_WORDS} />
+              ) : null
+            }
+          />
         ))}
         {busy && (
           <div className="flex items-center gap-2 text-xs text-[#6B7280] pl-10">

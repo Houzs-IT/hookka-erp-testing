@@ -12,7 +12,7 @@ const SHARED = [
   // numbering, two saves at once
   "monthly-number", "number-race-same-job", "do-reinvoice-keeps-number",
   // scans, single and many in one save
-  "scan-bulk", "scan-batch", "scan-filled-step", "scan-shared-names", "complete-partial-scans", "worker-pack-scan-routes", "scan-without-punch", "scanned-without-punch", "fibre-with-packing",
+  "scan-bulk", "scan-bulk-packing", "scan-batch", "scan-filled-step", "scan-shared-names", "complete-partial-scans", "worker-pack-scan-routes", "scan-without-punch", "scanned-without-punch", "fibre-with-packing",
   // the sales order list, its counts and pages
   "so-list-server-filters", "phone-lists-ask-few",
   // stock adjustments, dead stock
@@ -53,4 +53,6 @@ const files = only.length ? only : [
   ...readdirSync("tests/pg").filter((f) => f.endsWith(".test.mjs")).map((f) => `tests/pg/${f}`),
   ...SHARED.map((n) => `tests/${n}.test.mjs`),
 ];
-process.exit(node(["--test", "--test-force-exit", "--test-concurrency=4", ...files]));
+// PG_TEST_PART=2/3: the second of three parts (postgres.yml); without it, everything.
+const part = process.env.PG_TEST_PART;
+process.exit(node(["--test", "--test-force-exit", "--test-concurrency=4", ...(part ? [`--test-shard=${part}`] : []), ...files]));

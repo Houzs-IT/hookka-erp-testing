@@ -35,7 +35,7 @@ import { noteRead } from "./load-failures";
 import { saveEnded, saveStarted } from "./saves-in-flight";
 import { uploadInvalidationPrefixes } from "./upload-cache-invalidation";
 import { API_TIMEOUT_MS, apiTimeoutMs } from "./api-timeout";
-import { askRead } from "./unanswered-read";
+import { askRead, askSave } from "./unanswered-read";
 
 const originalFetch = window.fetch.bind(window);
 
@@ -162,7 +162,9 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     response =
       isApiRequest(url) && methodOf(input, init) === "GET"
         ? await askRead(ask, (status, duration) => reportApiCall({ endpoint: pathOf(url), method: "GET", status, duration }))
-        : await ask();
+        : isSave && !(input instanceof Request) && !(init?.body instanceof ReadableStream)
+          ? await askSave(ask)
+          : await ask();
   } catch (err) {
     if (timeoutId) clearTimeout(timeoutId);
     // A page that stopped its own request (left, or asked again) has not lost anything.

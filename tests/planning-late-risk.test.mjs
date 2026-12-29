@@ -107,7 +107,7 @@ test("an order the plan finishes after its deadline is reported as late", () => 
 });
 
 test("an order with plenty of room is not flagged", async () => {
-  const dd = "2026-12-31";
+  const dd = new Date(Date.now() + 120 * 86_400_000).toISOString().slice(0, 10);
   const db = makeDb({
     jobCards: [jc("SO-EASY", { mins: 60, dd })],
     orders: [order("SO-EASY", dd)],

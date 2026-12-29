@@ -39,7 +39,7 @@ import {
 } from "../lib/do-value";
 import { requirePermission, requireReadOrDashboardTab } from "../lib/rbac";
 import { idempotent } from "../lib/idempotency";
-import { customerScopeSql, salesOrderScopeSql, isCustomerScoped, denyForeignRecord } from "../lib/customer-scope";
+import { customerScopeSql, salesOrderScopeSql, isCustomerScoped, denyForeignRecord, foreignRecordIds, denyForeignSourceOrders } from "../lib/customer-scope";
 import { DO_STATUS_BATCH } from "../../lib/bulk-do-status";
 import { getOrgId } from "../lib/tenant";
 import { runWatched } from "../lib/entity-audit";
@@ -920,6 +920,8 @@ app.post("/", idempotent(), async (c) => {
 
   try {
     const body = await c.req.json();
+    const notMine = await denyForeignSourceOrders(c, body);
+    if (notMine) return notMine;
     // The whole former inline body lives in createDeliveryOrderForPOs —
     // same guards, same error shapes, same audit emit. Map 1:1 back onto
     // the original HTTP responses.
@@ -1055,6 +1057,10 @@ app.post("/packing-list-first", async (c) => {
         { success: false, error: "Select at least one production order." },
         400,
       );
+    }
+
+    if ((await foreignRecordIds(c, "production_order", productionOrderIds)).size > 0) {
+      return c.json({ success: false, error: "Not found" }, 404);
     }
 
     // ---- Step 1: load the POs --------------------------------------------
@@ -2426,6 +2432,8 @@ app.put("/:id", async (c) => {
   } catch {
     return c.json({ success: false, error: "Invalid JSON in request body" }, 400);
   }
+  const notMine = await denyForeignSourceOrders(c, body);
+  if (notMine) return notMine;
   return applyDeliveryOrderUpdate(c, id, body);
 });
 

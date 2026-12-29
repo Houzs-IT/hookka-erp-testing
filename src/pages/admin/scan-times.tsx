@@ -80,6 +80,16 @@ export function ScanTimesCard() {
         ) : (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">{figures.phones.map((p) => <Phone key={p.phone} p={p} />)}</div>
         )}
+        {!error && !!figures?.refused?.length && (
+          <div className="mt-3 text-xs text-[#1F1D1B]">
+            <h4 className="text-sm font-semibold">Complete was refused</h4>
+            <ul className="mt-1 space-y-1">
+              {figures.refused.map((r) => (
+                <li key={r.why}>{r.why}: <span className="font-semibold">{r.times}×</span> <span className="text-[#8B8580]">on {r.cards} {r.cards === 1 ? "order" : "orders"}</span></li>
+              ))}
+            </ul>
+          </div>
+        )}
       </CardContent>
     </Card>
   );

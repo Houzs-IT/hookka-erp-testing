@@ -25,6 +25,11 @@ jobs:
   postgres:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Each part has a Postgres of its own; together they run every file once.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     services:
       postgres:
         # The version the live database runs (docs/DR-RUNBOOK.md, the pg_dump note).
@@ -40,6 +45,7 @@ jobs:
       - name: Tests on Postgres
         run: npm run test:pg
         env:
+          PG_TEST_PART: ${{ matrix.part }}/3
           PG_TEST_URL: postgres://postgres:only-for-this-job@localhost:5432/postgres
       # Also the statements the app tried, had refused and went on without.
       - name: Every statement Postgres refused

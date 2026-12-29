@@ -56,6 +56,7 @@ import {
 } from "./schedule-proposals";
 import { runLearning } from "./agent-learning";
 import { runDeliveryAgent } from "../routes/delivery-agent";
+import { isCustomerScoped } from "./customer-scope";
 import {
   addAgentFeedback,
   listAgentFeedback,
@@ -6424,6 +6425,12 @@ const agentOverviewTool: ToolDefinition = {
   },
 };
 
+/** The delivery agent works on every customer's orders, so a salesperson may not run or set it. */
+export function deliveryAgentRefusal(c: Context<Env>, args: Record<string, unknown>): string | null {
+  const delivery = args.action === "run_now" ? args.task === "delivery" : String(args.agent ?? "").toUpperCase() === "DELIVERY";
+  return delivery && isCustomerScoped(c) ? "The delivery agent covers every customer. Ask the office to do this." : null;
+}
+
 const agentControlTool: ToolDefinition = {
   schema: {
     name: "agent_control",
@@ -6463,6 +6470,8 @@ const agentControlTool: ToolDefinition = {
     if ((action === "kill_all_on" || action === "kill_all_off") && !isSuperAdmin(c)) {
       return { ok: false, error: "Only the owner can use the global kill switch." };
     }
+    const refused = deliveryAgentRefusal(c, args);
+    if (refused) return { ok: false, error: refused };
 
     if (["pause", "resume", "auto_on", "auto_off"].includes(action)) {
       if (!AGENT_FAMILIES.includes(agent)) {

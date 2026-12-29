@@ -8,6 +8,7 @@
 import { Hono } from "hono";
 import {
   denyForeignCustomerWrite,
+  requireAllCustomers,
   canAssignSalesperson,
   forcedSalespersonOnCreate,
 } from "../lib/customer-scope";
@@ -597,6 +598,8 @@ app.post("/_backfill-snapshot-names", async (c) => {
   } catch {
     /* no body = every customer */
   }
+  const notMine = customerId ? await denyForeignCustomerWrite(c, customerId) : requireAllCustomers(c);
+  if (notMine) return notMine;
   const r = await backfillCustomerNames(
     c.var.DB as unknown as Parameters<typeof backfillCustomerNames>[0],
     customerId,
@@ -838,7 +841,8 @@ app.put("/:id", async (c) => {
              contactName = excluded.contactName,
              phone = excluded.phone,
              email = excluded.email,
-             isDefault = excluded.isDefault`,
+             isDefault = excluded.isDefault
+           WHERE delivery_hubs.customerId = excluded.customerId`,
         )
           .bind(
             h.id ?? "",
