@@ -12,6 +12,7 @@ import { buildReadyPlanning } from "../src/lib/delivery-pipeline.ts";
 import { loadPreparedProduction } from "../src/api/lib/production-stock.ts";
 import { completedPriceSen, costRatio, productionStockAt } from "../src/lib/production-stock.ts";
 import { loadStockMatches } from "../src/api/lib/stock-allocations.ts";
+import { loadSoLinePriceIndex, priceForItem } from "../src/api/lib/do-value.ts";
 
 t("lists: products with a BOM say what they vary by", async (db, call) => {
   const o = (await call("GET", "/adj/fg-options")).body.data;
@@ -367,4 +368,90 @@ t("a sofa without a seat size: No seat size fits an order saved with none and on
     assert.equal((await confirm(call, id)).status, 200);
     assert.equal(heldBy(db, id).length, 1, id);
   }
+});
+
+// Two lines of one bed, size and fabric at two prices; the piece on the shelf fits one of them.
+const twoPrices = (db, id, { first, second, qty = 1, firstPrice = 120000, secondPrice = 100000 }) => {
+  order(db, id, { special: first, qty });
+  db.raw.prepare("UPDATE sales_order_items SET unit_price_sen = ? WHERE sales_order_id = ?").run(firstPrice, id);
+  db.raw.prepare("INSERT INTO sales_order_items (id, sales_order_id, line_no, product_id, product_code, product_name, item_category, size_code, size_label, fabric_code, quantity, gap_inches, divan_height_inches, leg_height_inches, special_order, unit_price_sen) VALUES (?,?,2,'p-1003-(K)','1003-(K)','1003-(K)','BEDFRAME','K','6FT','BF-1',1,12,8,2,?,?)")
+    .run(`i2-${id}`, id, second, secondPrice);
+};
+/** What each live piece of the order is billed at; the piece from stock is named. */
+const billed = async (db, id) => {
+  const idx = await loadSoLinePriceIndex(db, "hookka");
+  return all(db, "SELECT id, is_stock FROM production_orders WHERE sales_order_id = ? AND status <> 'CANCELLED'", id)
+    .map((p) => `${p.is_stock ? "stock" : "made"} ${priceForItem(idx, p.id, id, "1003-(K)")}`).sort();
+};
+const DRAWER = "Front Drawer";
+
+t("two lines at two prices, one filled from the shelf: every piece has the price of its own line", async (db, call) => {
+  await save(call, [{ ...BED, qty: 3 }]);
+  twoPrices(db, "a", { first: DRAWER, second: "" });
+  twoPrices(db, "b", { first: "", second: DRAWER, firstPrice: 100000, secondPrice: 120000 });
+  await confirm(call, "a");
+  await confirm(call, "b");
+  assert.deepEqual(await billed(db, "a"), ["made 100000", "stock 120000"]);
+  assert.deepEqual(await billed(db, "b"), ["made 100000", "stock 120000"]);
+  // Line 1 is for two: one from the shelf, one made.
+  twoPrices(db, "c", { first: DRAWER, second: "", qty: 2 });
+  await confirm(call, "c");
+  assert.deepEqual(await billed(db, "c"), ["made 100000", "made 120000", "stock 120000"]);
+});
+
+t("the piece comes after the order was opened: still the price of the line it fills", async (db, call) => {
+  twoPrices(db, "a", { first: "", second: DRAWER, qty: 2, firstPrice: 100000, secondPrice: 120000 });
+  await confirm(call, "a");
+  assert.deepEqual(await billed(db, "a"), ["made 100000", "made 100000", "made 120000"]);
+  assert.equal((await save(call, [BED])).body.given.length, 1);
+  assert.deepEqual(await billed(db, "a"), ["made 100000", "made 100000", "stock 120000"]);
+});
+
+t("given by hand to a named line: the price of that line", async (db, call) => {
+  order(db, "a", { special: "" });
+  await confirm(call, "a");
+  db.raw.exec("INSERT INTO sales_order_items (id, sales_order_id, line_no, product_id, product_code, product_name, item_category, size_code, size_label, fabric_code, quantity, gap_inches, divan_height_inches, leg_height_inches, special_order, unit_price_sen) VALUES ('i2','a',2,'p-1003-(K)','1003-(K)','1003-(K)','BEDFRAME','K','6FT','BF-1',1,12,8,2,'Front Drawer',120000)");
+  db.raw.exec("UPDATE sales_orders SET status = 'ON_HOLD' WHERE id = 'a'"); // so the shelf is not offered to it
+  await save(call, [BED]);
+  const r = await call("POST", "/alloc", { productCode: "1003-(K)", salesOrderId: "a", soItemId: "i2", quantity: 1 });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(await billed(db, "a"), ["made 100000", "stock 120000"]);
+});
+
+t("a piece given before its line was written down: the order is priced as it was", async (db, call) => {
+  await save(call, [BED]);
+  twoPrices(db, "a", { first: DRAWER, second: "" });
+  await confirm(call, "a");
+  db.raw.exec("UPDATE production_orders SET stock_line_no = NULL");
+  assert.deepEqual(await billed(db, "a"), ["made 120000", "stock 120000"]);
+});
+
+t("an open order from before the line was written on its production orders: still the price of the line it fills", async (db, call) => {
+  twoPrices(db, "a", { first: "", second: DRAWER, qty: 2, firstPrice: 100000, secondPrice: 120000 });
+  await confirm(call, "a");
+  db.raw.exec("UPDATE production_orders SET source_line_no = NULL");
+  assert.equal((await save(call, [BED])).body.given.length, 1);
+  assert.deepEqual(await billed(db, "a"), ["made 100000", "made 100000", "stock 120000"]);
+});
+
+t("the piece from stock is not on this delivery: the invoice still gives the made piece its own price", async (db, call) => {
+  await save(call, [BED]);
+  twoPrices(db, "a", { first: DRAWER, second: "" });
+  await confirm(call, "a");
+  const made = one(db, "SELECT id FROM production_orders WHERE sales_order_id = 'a' AND COALESCE(CAST(is_stock AS INTEGER), 0) <> 1").id;
+  db.raw.prepare("INSERT INTO delivery_order_items (delivery_order_id, production_order_id) VALUES ('do-a', ?)").run(made);
+  const only = await loadSoLinePriceIndex(db, "hookka", { doId: "do-a", soId: "a" });
+  assert.equal(priceForItem(only, made, "a", "1003-(K)"), 100000);
+  assert.equal(priceForItem(await loadSoLinePriceIndex(db, "hookka"), made, "a", "1003-(K)"), 100000);
+});
+
+t("the piece goes back to the shelf: the line it was given to goes with it", async (db, call) => {
+  await save(call, [BED]);
+  twoPrices(db, "a", { first: "", second: DRAWER });
+  await confirm(call, "a");
+  const line = () => one(db, "SELECT stock_line_no AS n FROM production_orders WHERE is_stock = 1").n;
+  assert.equal(line(), 2);
+  const cascade = await cascadeSOStatusToPOs(db, "a", "CANCELLED", "IN_PRODUCTION", "2026-12-29T00:00:00Z", { orgId: "hookka", actor: { id: "u1", name: "Office" } });
+  await db.batch(cascade.statements);
+  assert.equal(line(), null);
 });
