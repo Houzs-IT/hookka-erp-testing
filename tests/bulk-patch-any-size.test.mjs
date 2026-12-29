@@ -1645,6 +1645,7 @@ test("a card another user starts while a bulk completion waits for it still gets
   const { allOrNothing } = w.db;
   w.db.allOrNothing = (fn) =>
     allOrNothing(async (tx) => {
+      w.db.allOrNothing = allOrNothing; // the other user's save is a transaction too
       await elsewhere(w, () => w.patch("po0", { jobCardId: "jc0", status: "IN_PROGRESS" }));
       return fn(tx);
     });

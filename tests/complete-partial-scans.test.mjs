@@ -24,8 +24,10 @@ test("the repair uses the scan's own machinery, dated by the scan", () => {
   const lib = readFileSync(new URL("../src/api/lib/complete-partial-scans.ts", import.meta.url), "utf8");
   assert.ok(lib.includes("nowIso: r.firstScanAt"), "completion instant is the scan's");
   assert.ok(lib.includes("today: mytYmdOf(r.firstScanAt)"), "completion date is the scan's day");
+  assert.ok(lib.includes("await finishScannedCard("), "repair finishes the card as a real scan does");
+  const finish = readFileSync(new URL("../src/api/lib/finish-scanned-card.ts", import.meta.url), "utf8");
   for (const must of ["rollupScannedCard", "applyWipInventoryChange", "postJobCardLabor", "consumeRmForScannedJc", "recordScanEvents"]) {
-    assert.ok(lib.includes(must), `repair runs ${must} like a real scan`);
+    assert.ok(finish.includes(`await ${must}(`), `a scan runs ${must}`);
   }
   assert.ok(lib.includes('"no scanned piece"'), "a card nobody scanned is skipped, never invented");
   assert.ok(lib.includes('"order on hold"') && lib.includes('"order cancelled"'), "held/cancelled orders skipped");

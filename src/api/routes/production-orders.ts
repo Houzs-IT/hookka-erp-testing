@@ -39,34 +39,10 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { postProductionOrderCompletion } from "../lib/fg-completion";
-import { postJobCardLabor, consumeRawMaterialsForJobCard } from "../lib/po-cost-cascade";
-
-// Per-WIP raw-material deduction on a SCAN completion (owner 2026-11-23:
-// 「完成了就扣 每个wip完成的就扣」). The worker-scan paths complete job cards
-// without going through the PATCH handler, and before this they never deducted
-// RM at all — stock only moved at the PO-completion safety net. Same contract
-// as the PATCH path: idempotent per (PO, wipKey, dept); a failure is logged and
-// never fails the scan (the work physically happened).
-export async function consumeRmForScannedJc(
-  db: D1Database,
-  poId: string,
-  jc: { id: string; wipKey?: string | null; departmentCode?: string | null },
-): Promise<void> {
-  try {
-    await consumeRawMaterialsForJobCard(db, poId, {
-      id: jc.id,
-      wipKey: jc.wipKey ?? "",
-      departmentCode: jc.departmentCode ?? "",
-    });
-  } catch (err) {
-    console.error("[consumeRmForScannedJc] cascade failed", {
-      poId,
-      jobCardId: jc.id,
-      dept: jc.departmentCode,
-      err: err instanceof Error ? err.message : String(err),
-    });
-  }
-}
+import { answerTryAgain, finishedLately, finishScannedCard, lockCardsOf, materialOf, postFinishedCard, readyToFinishCards } from "../lib/finish-scanned-card";
+import { savedWhole, throwIfCanTryAgain, whenSaved } from "../lib/saved-whole";
+import { settleOrder } from "../lib/complete-partial-scans";
+import { syncStockPiece } from "../lib/work-order-stock";
 import { resolveWorkerToken } from "./worker-auth";
 import { requirePermission, requireAnyRead } from "../lib/rbac";
 import { type SequenceBlocker, type SequenceCard } from "../lib/sequence-lock";
@@ -93,7 +69,7 @@ import {
   readCompletedAt,
 } from "../lib/job-card-completed-at";
 import { recordScanEvents } from "../lib/job-card-events";
-import { changed, claimPieceSlot, halfNamedCards, rollupScannedCard } from "../lib/scan-piece-claim";
+import { changed, claimPieceSlot, halfNamedCards } from "../lib/scan-piece-claim";
 import { isPillow } from "../../lib/delivery-pipeline";
 import { deptLabel } from "../../lib/status-labels";
 import { getOrgId } from "../lib/tenant";
@@ -1733,8 +1709,48 @@ async function postScannedOrder(db: D1Database, poId: string): Promise<void> {
 
 /** Packing of this order was just finished by a scan: its open Fibre goes with it. */
 async function finishFibreOf(c: Context<Env>, db: D1Database, poId: string): Promise<void> {
-  for (const { po, card } of await finishFibreWithPacking(db, [poId])) {
+  for (const { po, card } of await finishFibreWithPacking(db, [poId], { strict: true })) {
     scheduleFireAndForget(c, fireAndForgetSyncJc(c, card, po));
+  }
+}
+
+/** Status and progress of the order after a scan; null = could not be worked out.
+ *  What a second try can do is thrown, so the phone tries again: the cards are saved,
+ *  and the order is worked out from them. */
+async function rollUpScanned(db: D1Database, poId: string) {
+  try {
+    return await recomputePoStatusAndProgress(db, poId);
+  } catch (err) {
+    throwIfCanTryAgain(err);
+    console.error("[recomputePoStatusAndProgress] scan path failed", {
+      poId,
+      err: err instanceof Error ? err.message : String(err),
+    });
+    return null;
+  }
+}
+
+/** For a scan that finds its card finished and goes no further. The scan that finished
+ *  it may have been cut off after the card was saved (the phone then says "try
+ *  again"), so what follows for the order is done here once more. Harmless when it is
+ *  all there already. */
+async function followUpAgain(
+  c: Context<Env>,
+  db: D1Database,
+  po: ProductionOrderRow,
+  cards: JobCardRow[],
+  workerId: string,
+): Promise<void> {
+  const lately = cards.filter(finishedLately);
+  if (lately.length === 0) return;
+  try {
+    await bumpWorkers(db, [workerId]);
+    if (lately.some((x) => (x.departmentCode || "").toUpperCase() === "PACKING")) await finishFibreOf(c, db, po.id);
+    if (po.isStock) for (const x of lately) await syncStockPiece(db, scanOrgId(c), x.id);
+    await settleOrder(db, po.id);
+  } catch (err) {
+    throwIfCanTryAgain(err);
+    console.error("[followUpAgain] failed", { poId: po.id, err: err instanceof Error ? err.message : String(err) });
   }
 }
 
@@ -1746,8 +1762,9 @@ async function finishFibreOf(c: Context<Env>, db: D1Database, poId: string): Pro
 // COMPLETED with today's Malaysia date, the WIP inventory change + labour
 // posting run per card, and each PO's status rolls up (FG units + the SO / CO
 // cascade on completion). Cards already done, BLOCKED or CANCELLED are left
-// alone, and so are ON_HOLD / CANCELLED orders. Never throws into the scan:
-// the scanned pillow is already saved, so a failure here is logged.
+// alone, and so are ON_HOLD / CANCELLED orders. The scanned pillow is already
+// saved: a failure here is logged, or thrown when the phone can try again, and
+// the next scan of the carton goes on with the pillows that are left.
 // ---------------------------------------------------------------------------
 async function completeCartonPillows(
   c: Context<Env>,
@@ -1763,7 +1780,7 @@ async function completeCartonPillows(
   if (!orderCol || !orderId) return;
   try {
     // Same self-apply guard as the scan endpoints before a completedAt write.
-    await ensureJobCardCompletedAt(db);
+    await readyToFinishCards(db);
     // qr_token is minted only when a card's OWN packing sticker is printed.
     await ensureJobCardQrTokenColumn(db);
     const sibs = await db
@@ -1788,18 +1805,16 @@ async function completeCartonPillows(
         .bind(sib.id)
         .all<JobCardRow>();
       let touched = false;
+      if ((cards.results ?? []).length === 0 && sib.status !== "COMPLETED") {
+        // Packed already: by a scan that was cut off before it came to the order?
+        const packed = await db
+          .prepare("SELECT status, completedDate FROM job_cards WHERE productionOrderId = ? AND departmentCode = 'PACKING'")
+          .bind(sib.id)
+          .all<JobCardRow>();
+        touched = (packed.results ?? []).some(finishedLately);
+      }
       for (const jc of cards.results ?? []) {
         const slots = await ensurePiecePicsForJc(db, jc);
-        for (const s of slots) {
-          if (s.pic1Id) continue;
-          await db
-            .prepare(
-              `UPDATE piece_pics SET pic1Id = ?, pic1Name = ?, completedAt = ?, lastScanAt = ?
-                WHERE id = ? AND (pic1Id IS NULL OR pic1Id = '')`,
-            )
-            .bind(worker.id, worker.name, nowIso, nowIso, s.id)
-            .run();
-        }
         const merged: JobCardRow = {
           ...jc,
           status: "COMPLETED",
@@ -1809,36 +1824,44 @@ async function completeCartonPillows(
           pic1Id: jc.pic1Id || worker.id,
           pic1Name: jc.pic1Id ? jc.pic1Name : worker.name,
         };
-        const won = await db
-          .prepare(
-            `UPDATE job_cards SET status = ?, completedDate = ?, completedAt = ?, overdue = ?,
-               pic1Id = ?, pic1Name = ?, updated_at = NOW()
-             WHERE id = ? AND status NOT IN ('COMPLETED','TRANSFERRED')`,
-          )
-          .bind("COMPLETED", today, readCompletedAt(merged), "COMPLETED", merged.pic1Id, merged.pic1Name ?? "", jc.id)
-          .run();
-        // Also when the race was lost: the pieces above may carry this worker now.
-        await bumpWorkers(db, [worker.id, jc.pic1Id, jc.pic2Id, ...slots.flatMap((s) => [s.pic1Id, s.pic2Id])]);
-        // A racing scan completed this pillow first; it runs the cascade.
-        if (Number(won.meta?.changes ?? 0) === 0) continue;
-        await recordScanEvents(db, jc, merged, { workerName: worker.name, sessionUserId });
-        const siblings = await db
-          .prepare("SELECT * FROM job_cards WHERE productionOrderId = ?")
-          .bind(sib.id)
-          .all<JobCardRow>();
-        await applyWipInventoryChange(db, sib, merged, "COMPLETED", siblings.results ?? [], jc.status, {
-          orgId: scanOrgId(c),
-          source: "SCAN",
+        const people = [worker.id, jc.pic1Id, jc.pic2Id, ...slots.flatMap((s) => [s.pic1Id, s.pic2Id])];
+        const material = await materialOf(db, sib.id);
+        const won = await savedWhole(db, async (tx) => {
+          const siblings = await lockCardsOf(tx, sib, jc);
+          for (const s of slots) {
+            if (s.pic1Id) continue;
+            await tx
+              .prepare(
+                `UPDATE piece_pics SET pic1Id = ?, pic1Name = ?, completedAt = ?, lastScanAt = ?
+                  WHERE id = ? AND (pic1Id IS NULL OR pic1Id = '')`,
+              )
+              .bind(worker.id, worker.name, nowIso, nowIso, s.id)
+              .run();
+          }
+          const res = await tx
+            .prepare(
+              `UPDATE job_cards SET status = ?, completedDate = ?, completedAt = ?, overdue = ?,
+                 pic1Id = ?, pic1Name = ?, updated_at = NOW()
+               WHERE id = ? AND status NOT IN ('COMPLETED','TRANSFERRED')`,
+            )
+            .bind("COMPLETED", today, readCompletedAt(merged), "COMPLETED", merged.pic1Id, merged.pic1Name ?? "", jc.id)
+            .run();
+          // Also when the race was lost: the pieces above may carry this worker now.
+          await whenSaved(tx, (saved) => bumpWorkers(saved, people));
+          // A racing scan completed this pillow first; it runs the cascade.
+          if (!changed(res)) return false;
+          await recordScanEvents(tx, jc, merged, { workerName: worker.name, sessionUserId });
+          await postFinishedCard(tx, { po: sib, card: merged, cards: siblings, before: jc.status, orgId: scanOrgId(c), source: "SCAN", material });
+          return true;
         });
-        await postJobCardLabor(db, jc.id, sib.id);
-        await consumeRmForScannedJc(db, sib.id, merged);
+        if (!won) continue;
         touched = true;
       }
       if (!touched) continue;
       await finishFibreOf(c, db, sib.id);
       const after = await recomputePoStatusAndProgress(db, sib.id);
       if (after?.after?.status === "COMPLETED") {
-        await postProductionOrderCompletion(db, sib.id);
+        await postScannedOrder(db, sib.id);
         await cascadePoCompletionToSO(db, [sib.salesOrderId]);
         await cascadePoCompletionToCO(db, [sib.consignmentOrderId]);
       }
@@ -1846,12 +1869,15 @@ async function completeCartonPillows(
     await cascadeUpholsteryToSO(db, po.id);
     await cascadeUpholsteryToCO(db, po.id);
   } catch (err) {
+    throwIfCanTryAgain(err);
     console.error("[completeCartonPillows] fan-out failed", {
       poId: po.id,
       err: err instanceof Error ? err.message : String(err),
     });
   }
 }
+
+for (const route of ["scan-complete", "scan-complete-dept", "scan-complete-shared"]) app.use(`/:id/${route}`, answerTryAgain);
 
 app.post("/:id/scan-complete", async (c) => {
   // Two auth paths (mirrors scan-complete-dept): a dashboard user goes through
@@ -2048,25 +2074,26 @@ app.post("/:id/scan-complete", async (c) => {
       const cutJc = pairSibs.find((j) => j.id === cut.id);
       if (!cutJc) continue;
       await ensurePiecePicsForJc(db, cutJc);
-      const cutSlots = await db
-        .prepare("SELECT * FROM piece_pics WHERE jobCardId = ?")
-        .bind(cutJc.id)
-        .all<PiecePicRow>();
-      // The same person cut and glued — that is the whole rule — so PIC1 of
-      // every open piece is the scanning worker, exactly as the Foam Cutting
-      // schedule barcode would have recorded it.
-      for (const slot of cutSlots.results ?? []) await claimPieceSlot(db, slot.id, worker, pairNowIso);
-      const cutRoll = await rollupScannedCard(db, cutJc, { nowIso: pairNowIso, today: pairToday, startCard: true });
-      await recordScanEvents(db, cutRoll.eventsBefore, cutRoll.mergedJc, {
-        workerName: worker.name,
-        sessionUserId: ctxUserId,
+      const cutRoll = await finishScannedCard(db, {
+        po: scannedPo,
+        card: cutJc,
+        nowIso: pairNowIso,
+        today: pairToday,
+        orgId: scanOrgId(c),
+        by: { workerName: worker.name, sessionUserId: ctxUserId },
+        fill: async (tx) => {
+          const cutSlots = await tx
+            .prepare("SELECT * FROM piece_pics WHERE jobCardId = ?")
+            .bind(cutJc.id)
+            .all<PiecePicRow>();
+          // The same person cut and glued — that is the whole rule — so PIC1 of
+          // every open piece is the scanning worker, exactly as the Foam Cutting
+          // schedule barcode would have recorded it.
+          for (const slot of cutSlots.results ?? []) await claimPieceSlot(tx, slot.id, worker, pairNowIso);
+          return { startCard: true };
+        },
       });
-      scheduleFireAndForget(c, fireAndForgetSyncJc(c, cutRoll.mergedJc, scannedPo));
-      if (cutRoll.jcJustCompleted) {
-        await applyWipInventoryChange(db, scannedPo, cutRoll.mergedJc, "COMPLETED", pairSibs, cutJc.status, { orgId: scanOrgId(c), source: "SCAN" });
-        await postJobCardLabor(db, cutRoll.mergedJc.id, scannedId);
-        await consumeRmForScannedJc(db, scannedId, cutRoll.mergedJc);
-      }
+      if (cutRoll) scheduleFireAndForget(c, fireAndForgetSyncJc(c, cutRoll.mergedJc, scannedPo));
     }
   }
   // ---- Upstream sequence lock (owner 2026-09-06) --------------------------
@@ -2172,17 +2199,10 @@ app.post("/:id/scan-complete", async (c) => {
   // scan — PIC1 of every still-open piece becomes the scanning worker — instead
   // of one piece per scan. The 2-PIC co-sign / debounce / PIC_FULL guards are
   // per-piece QR-sticker concepts and are skipped for the whole-card path. The
-  // rollup + cascades below are shared by both paths. Timestamps + assignedSlot
-  // are hoisted here so both fill branches and the rollup share them.
+  // rollup + cascades below are shared by both paths.
   const wholeCard = body?.completeWholeCard === true;
   const nowIso = new Date().toISOString();
   const today = todayYmdMY();
-  let assignedSlot: 1 | 2 = 1;
-  let newCompletedAt: string | null = target.slot.completedAt ?? null;
-  // Barcode (whole-card) feedback parity with QR: did THIS scan actually
-  // complete anything, or was the row already done? Drives the ✓ card's
-  // "already complete · by <who>" vs a fresh green tick.
-  let wholeCardAlreadyComplete = false;
 
   // Pillow carton re-scan (owner 2026-11-20: 「scan了一次scan完」): the carton's
   // own pillow may already be done (scanned before, or completed by hand), so
@@ -2194,6 +2214,19 @@ app.post("/:id/scan-complete", async (c) => {
     (target.jc.status === "COMPLETED" || target.jc.status === "TRANSFERRED");
   if (cartonCardDone) {
     await completeCartonPillows(c, db, target.po, worker, nowIso, today, ctxUserId);
+  }
+
+  // The same worker's second try, after an answer that said so.
+  if (!wholeCard && (target.slot.pic1Id === worker.id || target.slot.pic2Id === worker.id)) {
+    await followUpAgain(c, db, target.po, [target.jc], worker.id);
+    await closeHeldIssuesWhenDone(db, {
+      orgId: scanOrgId(c),
+      productionOrderId: target.po.id,
+      workerId: worker.id,
+      officeUserId: officeUserIdFrom(ctxUserId),
+      scan: toSubmittedScan(c.req.path, body),
+      loadTarget: async () => singleCardTarget(target.jc.id, target.slot.pieceNo),
+    });
   }
 
   // Same-worker guard.
@@ -2285,107 +2318,87 @@ app.post("/:id/scan-complete", async (c) => {
     return c.json(pendingApprovalReply(target.jc.departmentCode ?? "", worker.name), 202);
   }
 
-  // Fill the piece slot(s).
-  if (wholeCard) {
-    // Whole-WIP completion: PIC1 of every still-open piece → the scanning
-    // worker. Idempotent — a piece already signed off keeps its existing PIC.
-    // Count pieces THIS scan fills: zero ⇒ the row was already done (re-scan,
-    // or a second worker after the first already finished it) → the ✓ card
-    // shows "already complete · by <first worker>", matching QR.
-    let filledPic1 = 0;
-    let filledPic2 = 0;
-    for (const s of slots) {
-      // 2-PIC co-sign on the WHOLE-ROW barcode (owner 2026-06-27 "two people
-      // scan the barcode = two PICs"): a second, different worker becomes PIC2
-      // on every piece; a 3rd worker is a no-op (both places full).
-      const took = await claimPieceSlot(db, s.id, worker, nowIso);
-      if (took === 1) filledPic1++;
-      else if (took === 2) filledPic2++;
-      if (took === 1 && second) await claimPieceSlot(db, s.id, second, nowIso);
-    }
-    const filledNow = filledPic1 + filledPic2;
-    wholeCardAlreadyComplete = filledNow === 0;
-    newCompletedAt = nowIso;
-    // This scan filled PIC2-only ⇒ it was the second worker (show slot 2);
-    // otherwise it opened/filled PIC1 (slot 1).
-    assignedSlot = filledPic2 > 0 && filledPic1 === 0 ? 2 : 1;
-  } else {
-    // Per-piece (QR sticker) fill — one slot per scan, 2-PIC co-sign. The
-    // guards above read the slot a moment ago; the claim re-checks in SQL, so
-    // a worker who loses PIC1 to a simultaneous scan co-signs as PIC2 instead
-    // of overwriting it, and one who finds both places gone is told so.
-    const took = await claimPieceSlot(db, target.slot.id, worker, nowIso);
-    if (took === 0) {
-      const freshJc = await fetchPO(db, target.po.id);
-      const jcOut = freshJc?.jobCards.find((j) => j.id === target.jc.id);
-      return c.json(
-        {
-          success: false,
-          // The claim took no place: a scan a moment ago (another worker's,
-          // or this worker's own second tap) got there first.
-          error: "This piece was just scanned. Both PIC places are taken, or you already hold one.",
-          code: "PIC_FULL",
-          data: { jobCard: jcOut, pieceNo: target.slot.pieceNo },
-        },
-        400,
-      );
-    }
-    assignedSlot = took;
-    if (took === 1) newCompletedAt = nowIso;
-    // Fibre that was finished with Packing has nobody's name yet: one sticker
-    // signs the whole line (owner 2026-12-27).
-    if (took === 1 && slots.every((s) => !s.pic1Id) && (await finishedWithPacking(db, target.jc))) {
-      for (const s of slots) if (s.id !== target.slot.id) await claimPieceSlot(db, s.id, worker, nowIso);
-    }
-  }
-
-  // Rollup: one scanned piece marks the JC COMPLETED (whole-WIP rule).
-  const rollup = await rollupScannedCard(db, target.jc, {
+  // The pieces, the card and everything behind it: all of it is stored, or none.
+  const rollup = await finishScannedCard(db, {
+    po: target.po,
+    card: target.jc,
     nowIso,
     today,
-    startCard: assignedSlot === 1,
+    orgId: scanOrgId(c),
+    by: { workerName: worker.name, sessionUserId: ctxUserId },
+    fill: async (tx) => {
+      // Fill the piece slot(s).
+      if (wholeCard) {
+        // Whole-WIP completion: PIC1 of every still-open piece → the scanning
+        // worker. Idempotent — a piece already signed off keeps its existing PIC.
+        // Count pieces THIS scan fills: zero ⇒ the row was already done (re-scan,
+        // or a second worker after the first already finished it) → the ✓ card
+        // shows "already complete · by <first worker>", matching QR.
+        let filledPic1 = 0;
+        let filledPic2 = 0;
+        for (const s of slots) {
+          // 2-PIC co-sign on the WHOLE-ROW barcode (owner 2026-06-27 "two people
+          // scan the barcode = two PICs"): a second, different worker becomes PIC2
+          // on every piece; a 3rd worker is a no-op (both places full).
+          const took = await claimPieceSlot(tx, s.id, worker, nowIso);
+          if (took === 1) filledPic1++;
+          else if (took === 2) filledPic2++;
+          if (took === 1 && second) await claimPieceSlot(tx, s.id, second, nowIso);
+        }
+        // This scan filled PIC2-only ⇒ it was the second worker (show slot 2);
+        // otherwise it opened/filled PIC1 (slot 1).
+        const assignedSlot: 1 | 2 = filledPic2 > 0 && filledPic1 === 0 ? 2 : 1;
+        return { assignedSlot, startCard: assignedSlot === 1, tookNone: filledPic1 + filledPic2 === 0 };
+      }
+      // Per-piece (QR sticker) fill — one slot per scan, 2-PIC co-sign. The
+      // guards above read the slot a moment ago; the claim re-checks in SQL, so
+      // a worker who loses PIC1 to a simultaneous scan co-signs as PIC2 instead
+      // of overwriting it, and one who finds both places gone is told so.
+      const took = await claimPieceSlot(tx, target.slot.id, worker, nowIso);
+      if (took === 0) return null;
+      // Fibre that was finished with Packing has nobody's name yet: one sticker
+      // signs the whole line (owner 2026-12-27).
+      if (took === 1 && slots.every((s) => !s.pic1Id) && (await finishedWithPacking(tx, target.jc))) {
+        for (const s of slots) if (s.id !== target.slot.id) await claimPieceSlot(tx, s.id, worker, nowIso);
+      }
+      return { assignedSlot: took, startCard: took === 1, tookNone: false };
+    },
   });
-  const { slotList, mergedJc, eventsBefore } = rollup;
+  if (!rollup) {
+    const freshJc = await fetchPO(db, target.po.id);
+    const jcOut = freshJc?.jobCards.find((j) => j.id === target.jc.id);
+    return c.json(
+      {
+        success: false,
+        // The claim took no place: a scan a moment ago (another worker's,
+        // or this worker's own second tap) got there first.
+        error: "This piece was just scanned. Both PIC places are taken, or you already hold one.",
+        code: "PIC_FULL",
+        data: { jobCard: jcOut, pieceNo: target.slot.pieceNo },
+      },
+      400,
+    );
+  }
+  const { assignedSlot } = rollup.filled;
+  // Barcode (whole-card) feedback parity with QR: did THIS scan actually
+  // complete anything, or was the row already done? Drives the ✓ card's
+  // "already complete · by <who>" vs a fresh green tick.
+  const wholeCardAlreadyComplete = wholeCard && rollup.filled.tookNone;
+  const newCompletedAt: string | null = wholeCard || assignedSlot === 1 ? nowIso : (target.slot.completedAt ?? null);
+  const { slotList, mergedJc, jcJustCompleted } = rollup;
   // Distinct people credited on this card's pieces — the "by <who>" line on the
   // ✓ card so a barcode completion reads exactly like a QR one.
   const wholeCardCompletedBy = [
     ...new Set(slotList.map((s) => s.pic1Name).filter((n): n is string => !!n)),
   ];
 
-  const jcJustCompleted = rollup.jcJustCompleted;
-
-  await recordScanEvents(db, eventsBefore, mergedJc, {
-    workerName: worker.name,
-    sessionUserId: ctxUserId,
-  });
-
   // Google Sheets sync — fire-and-forget. Mirror the scan-complete JC row
   // to its dept tab. Helper silently no-ops when the SA key is missing.
   scheduleFireAndForget(c, fireAndForgetSyncJc(c, mergedJc, target.po));
 
-  // If JC just completed, emit WIP inventory update.
-  if (jcJustCompleted) {
-    const siblings = await db
-      .prepare("SELECT * FROM job_cards WHERE productionOrderId = ?")
-      .bind(target.po.id)
-      .all<JobCardRow>();
-    // Scan path is forward-only (jcJustCompleted is computed from a
-    // prevStatus that wasn't COMPLETED/TRANSFERRED). Pass target.jc.status
-    // for completeness so the cascade's wasDone gate evaluates correctly.
-    await applyWipInventoryChange(
-      db,
-      target.po,
-      mergedJc,
-      "COMPLETED",
-      siblings.results ?? [],
-      target.jc.status,
-      { orgId: scanOrgId(c), source: "SCAN" },
-    );
-
-    // F2 — labor cost posting (idempotent per jobCardId).
-    await postJobCardLabor(db, mergedJc.id, target.po.id);
-    await consumeRmForScannedJc(db, target.po.id, mergedJc);
-    if ((target.jc.departmentCode || "").toUpperCase() === "PACKING") await finishFibreOf(c, db, target.po.id);
+  // A card found done was perhaps finished by a scan that was cut off here.
+  if ((target.jc.departmentCode || "").toUpperCase() === "PACKING" && (jcJustCompleted || finishedLately(target.jc))) {
+    await finishFibreOf(c, db, target.po.id);
   }
 
   // PO progress rollup. currentDepartment is refreshed here (with a SOFA
@@ -2394,29 +2407,7 @@ app.post("/:id/scan-complete", async (c) => {
   // mutation site.
   await refreshCurrentDepartment(db, target.po.id, nowIso);
 
-  let scanRecomputed: Awaited<ReturnType<typeof recomputePoStatusAndProgress>> | null = null;
-  // RETRY the rollup. The JC is already persisted COMPLETED above, so if this
-  // throws and we give up on the first try, the PO status/progress + the SO/CO
-  // cascade (gated on `allDone` below) silently never run — the card reads done
-  // but the order stays stuck, and we still return success (Wei Siang 2026-06-17).
-  // recomputePoStatusAndProgress is idempotent, so re-running it after a
-  // transient DB blip is safe. 3 attempts; a persistent failure is logged loudly
-  // (every attempt) so the stuck PO is findable rather than invisible.
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    try {
-      scanRecomputed = await recomputePoStatusAndProgress(db, target.po.id);
-      break;
-    } catch (err) {
-      console.error(
-        `[recomputePoStatusAndProgress] scan path failed (attempt ${attempt}/3)`,
-        {
-          poId: target.po.id,
-          err: err instanceof Error ? err.message : String(err),
-        },
-      );
-    }
-  }
-  const allDone = scanRecomputed?.after?.status === "COMPLETED";
+  const allDone = (await rollUpScanned(db, target.po.id))?.after?.status === "COMPLETED";
 
   if (allDone) {
     // Auto-generate FG units + fg_batches row on PO completion. Runs BEFORE
@@ -2713,58 +2704,33 @@ app.post("/:id/scan-complete-dept", async (c) => {
     // if PIC1 is a DIFFERENT worker and PIC2 is open, this worker co-signs as
     // PIC2 (minutes split 50/50 at read time); a slot this worker already holds,
     // or one whose PIC1+PIC2 are both other people, is left untouched.
-    const slotsRes = await db
-      .prepare("SELECT * FROM piece_pics WHERE jobCardId = ?")
-      .bind(jc.id)
-      .all<PiecePicRow>();
-    for (const slot of slotsRes.results ?? []) {
-      await claimPieceSlot(db, slot.id, worker, nowIso);
-    }
-
-    const { mergedJc, jcJustCompleted, eventsBefore } = await rollupScannedCard(db, jc, {
+    const done = await finishScannedCard(db, {
+      po,
+      card: jc,
       nowIso,
       today,
-      startCard: true,
+      orgId: scanOrgId(c),
+      by: { workerName: worker.name, sessionUserId: ctxUserId },
+      fill: async (tx) => {
+        const slotsRes = await tx
+          .prepare("SELECT * FROM piece_pics WHERE jobCardId = ?")
+          .bind(jc.id)
+          .all<PiecePicRow>();
+        for (const slot of slotsRes.results ?? []) {
+          await claimPieceSlot(tx, slot.id, worker, nowIso);
+        }
+        return { startCard: true };
+      },
     });
-    await recordScanEvents(db, eventsBefore, mergedJc, {
-      workerName: worker.name,
-      sessionUserId: ctxUserId,
-    });
-
-    scheduleFireAndForget(c, fireAndForgetSyncJc(c, mergedJc, po));
-
-    if (jcJustCompleted) {
-      const siblings = await db
-        .prepare("SELECT * FROM job_cards WHERE productionOrderId = ?")
-        .bind(poId)
-        .all<JobCardRow>();
-      await applyWipInventoryChange(
-        db,
-        po,
-        mergedJc,
-        "COMPLETED",
-        siblings.results ?? [],
-        jc.status,
-        { orgId: scanOrgId(c), source: "SCAN" },
-      );
-      await postJobCardLabor(db, mergedJc.id, poId);
-      await consumeRmForScannedJc(db, poId, mergedJc);
-      completedJcIds.push(mergedJc.id);
-    }
+    if (!done) continue;
+    scheduleFireAndForget(c, fireAndForgetSyncJc(c, done.mergedJc, po));
+    if (done.jcJustCompleted) completedJcIds.push(done.mergedJc.id);
   }
 
   // ---- PO rollup + SO/CO cascade — run ONCE (mirror /scan-complete) ---------
   await refreshCurrentDepartment(db, poId, nowIso);
 
-  let recomputed: Awaited<ReturnType<typeof recomputePoStatusAndProgress>> | null = null;
-  try {
-    recomputed = await recomputePoStatusAndProgress(db, poId);
-  } catch (err) {
-    console.error("[recomputePoStatusAndProgress] scan-complete-dept failed", {
-      poId,
-      err: err instanceof Error ? err.message : String(err),
-    });
-  }
+  const recomputed = await rollUpScanned(db, poId);
   if (recomputed?.after?.status === "COMPLETED") {
     await postScannedOrder(db, poId);
     await cascadePoCompletionToSO(db, [po.salesOrderId]);
@@ -2988,6 +2954,13 @@ app.post("/:id/scan-complete-shared", async (c) => {
   const cards = signOnly
     ? await halfNamedCards(db, { productionOrderId: poId, dept: targetDept, wipKey })
     : openCards;
+  if (signOnly) {
+    const finished = await db
+      .prepare(`SELECT * FROM job_cards WHERE productionOrderId = ? AND departmentCode = ?${wipKey ? " AND wipKey = ?" : ""} AND status = 'COMPLETED'`)
+      .bind(...(wipKey ? [poId, targetDept, wipKey] : [poId, targetDept]))
+      .all<JobCardRow>();
+    await followUpAgain(c, db, po, finished.results ?? [], worker.id);
+  }
   // Upstream sequence lock (owner 2026-09-06). Placed AFTER the empty check
   // below would have been wrong: an already-finished compartment must still
   // report "already done", not "blocked" — the work is not being repeated.
@@ -3128,75 +3101,58 @@ app.post("/:id/scan-complete-shared", async (c) => {
   // a 3rd different worker is rejected with PIC_FULL.
   for (const card of cards) {
     await ensurePiecePicsForJc(db, card);
-    const slotsRes = await db
-      .prepare("SELECT * FROM piece_pics WHERE jobCardId = ?")
-      .bind(card.id)
-      .all<PiecePicRow>();
-    // Per-piece: a "wk" sticker carries p=<pieceNo>, so bind ONLY that physical
-    // piece's slot. Without pieceNo (legacy sticker) fill every slot at once.
-    // Either way ONE filled slot completes the card (whole-WIP rule, owner
-    // 2026-12-26); a card this scan filled nothing on is left alone.
-    const slotsToFill =
-      pieceNo != null
-        ? (slotsRes.results ?? []).filter((s) => s.pieceNo === pieceNo)
-        : (slotsRes.results ?? []);
-    let filled = false;
-    for (const slot of slotsToFill) {
-      // BOTH FAB_SEW and UPHOLSTERY are 2-person (Wei Siang 2026-06-15): a 2nd
-      // worker joins as pic2, minutes split 50/50 at read time.
-      const took = await claimPieceSlot(db, slot.id, worker, nowIso);
-      if (took !== 0) {
-        filled = true;
-        continue;
-      }
-      // Took nothing: either this worker already holds it (no-op), or both
-      // places belong to OTHER people → this dept's 2 places are full. Judge
-      // from the row as it is now, not the read before the claim.
-      const now = await db
-        .prepare("SELECT pic1Id, pic2Id FROM piece_pics WHERE id = ?")
-        .bind(slot.id)
-        .first<{ pic1Id: string | null; pic2Id: string | null }>();
-      if (now?.pic1Id && now.pic2Id && now.pic1Id !== worker.id && now.pic2Id !== worker.id) {
-        anyPicFull = true;
-      }
-    }
-    if (filled) anyFilled = true;
-
-    // `write: filled` — a scan that took no place leaves the card alone (it
-    // used to be written only `if (filled || jcJustCompleted)`).
-    const { mergedJc, jcJustCompleted, piecePeople, eventsBefore } = await rollupScannedCard(db, card, {
+    const done = await finishScannedCard(db, {
+      po,
+      card,
       nowIso,
       today,
-      startCard: filled,
-      write: filled,
+      orgId: scanOrgId(c),
+      by: { workerName: worker.name, sessionUserId: ctxUserId },
+      fill: async (tx) => {
+        const slotsRes = await tx
+          .prepare("SELECT * FROM piece_pics WHERE jobCardId = ?")
+          .bind(card.id)
+          .all<PiecePicRow>();
+        // Per-piece: a "wk" sticker carries p=<pieceNo>, so bind ONLY that physical
+        // piece's slot. Without pieceNo (legacy sticker) fill every slot at once.
+        // Either way ONE filled slot completes the card (whole-WIP rule, owner
+        // 2026-12-26); a card this scan filled nothing on is left alone.
+        const slotsToFill =
+          pieceNo != null
+            ? (slotsRes.results ?? []).filter((s) => s.pieceNo === pieceNo)
+            : (slotsRes.results ?? []);
+        let filled = false;
+        let picFull = false;
+        for (const slot of slotsToFill) {
+          // BOTH FAB_SEW and UPHOLSTERY are 2-person (Wei Siang 2026-06-15): a 2nd
+          // worker joins as pic2, minutes split 50/50 at read time.
+          const took = await claimPieceSlot(tx, slot.id, worker, nowIso);
+          if (took !== 0) {
+            filled = true;
+            continue;
+          }
+          // Took nothing: either this worker already holds it (no-op), or both
+          // places belong to OTHER people → this dept's 2 places are full. Judge
+          // from the row as it is now, not the read before the claim.
+          const now = await tx
+            .prepare("SELECT pic1Id, pic2Id FROM piece_pics WHERE id = ?")
+            .bind(slot.id)
+            .first<{ pic1Id: string | null; pic2Id: string | null }>();
+          if (now?.pic1Id && now.pic2Id && now.pic1Id !== worker.id && now.pic2Id !== worker.id) {
+            picFull = true;
+          }
+        }
+        // `write: filled` — a scan that took no place leaves the card alone.
+        return { startCard: filled, write: filled, picFull };
+      },
     });
+    if (!done) continue;
+    const { filled: { write: filled, picFull }, mergedJc, jcJustCompleted, piecePeople } = done;
+    if (picFull) anyPicFull = true;
+    if (filled) anyFilled = true;
     for (const p of piecePeople) if (p.id) completedBy.set(p.id, p.name);
-    if (filled || jcJustCompleted) {
-      await recordScanEvents(db, eventsBefore, mergedJc, {
-        workerName: worker.name,
-        sessionUserId: ctxUserId,
-      });
-      scheduleFireAndForget(c, fireAndForgetSyncJc(c, mergedJc, po));
-    }
-
-    if (jcJustCompleted) {
-      const siblings = await db
-        .prepare("SELECT * FROM job_cards WHERE productionOrderId = ?")
-        .bind(poId)
-        .all<JobCardRow>();
-      await applyWipInventoryChange(
-        db,
-        po,
-        mergedJc,
-        "COMPLETED",
-        siblings.results ?? [],
-        card.status,
-        { orgId: scanOrgId(c), source: "SCAN" },
-      );
-      await postJobCardLabor(db, mergedJc.id, poId);
-      await consumeRmForScannedJc(db, poId, mergedJc);
-      completedJcIds.push(mergedJc.id);
-    }
+    if (filled) scheduleFireAndForget(c, fireAndForgetSyncJc(c, mergedJc, po));
+    if (jcJustCompleted) completedJcIds.push(mergedJc.id);
   }
 
   const completedByNames = [...completedBy.values()].filter(Boolean);
@@ -3248,16 +3204,7 @@ app.post("/:id/scan-complete-shared", async (c) => {
   if (!signOnly) {
     await refreshCurrentDepartment(db, poId, nowIso);
 
-    let recomputed: Awaited<ReturnType<typeof recomputePoStatusAndProgress>> | null =
-      null;
-    try {
-      recomputed = await recomputePoStatusAndProgress(db, poId);
-    } catch (err) {
-      console.error("[recomputePoStatusAndProgress] scan-complete-shared failed", {
-        poId,
-        err: err instanceof Error ? err.message : String(err),
-      });
-    }
+    const recomputed = await rollUpScanned(db, poId);
     if (recomputed?.after?.status === "COMPLETED") {
       await postScannedOrder(db, poId);
       await cascadePoCompletionToSO(db, [po.salesOrderId]);
@@ -3765,6 +3712,7 @@ app.post("/bulk-patch", async (c) => {
   return c.json({ success: true, results, ...(movementErrors.length > 0 && { movementErrors }) });
 });
 
+app.on(["PUT", "PATCH"], "/:id", answerTryAgain);
 app.put("/:id", async (c) => {
   const denied = await requirePermission(c, "production-orders", "update");
   if (denied) return denied;
