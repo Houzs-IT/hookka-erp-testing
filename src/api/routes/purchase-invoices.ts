@@ -45,7 +45,8 @@ import {
 import { PI_STATUS_CHECK_SQL } from "../lib/ensure-partial-payment";
 import { buildPiApprovalLegs } from "../../lib/pi-posting";
 import { isPiEditable, piEditBlockedError } from "../../lib/purchase-edit-rules";
-import { loadGrnReturnedBeforeBilling } from "../lib/purchase-return-create";
+import { ensurePurchaseReturnTables, loadGrnReturnedBeforeBilling } from "../lib/purchase-return-create";
+import { chargedGoods, claimAgainst, DEBIT_NOTES_CHANGED, debitNoteGuardStatements, isDebitNotesChanged, loadReturnedGoods, returnsWithDebitNote } from "../lib/purchase-return-claim";
 import { autoReceivePiStock, backfillAutoGrnLinks, previewPiAutoGrn } from "../lib/pi-auto-grn";
 import { resolvePiLineUoms } from "../lib/pi-line-uom";
 import { autoReceiptItemIds, resolveUomsWithAutoReceipt } from "../lib/pi-auto-grn-redo";
@@ -2458,6 +2459,7 @@ app.put("/:id", async (c) => {
   // If items[] is omitted, leave existing items + amountSen logic untouched.
   let normalizedItems: ReturnType<typeof normalizeItems> | null = null;
   let redoUndo: D1PreparedStatement[] | null = null;
+  let debitNotes: string[] = [];
   if (body.items !== undefined) {
     // Line-item edits are allowed while DRAFT or CONFIRMED (owner ruling
     // 2026-06-22 / re-confirmed 2026-06-29 — "editable, with stock/ledger
@@ -2580,6 +2582,18 @@ app.put("/:id", async (c) => {
     );
     if (!ceilGuard.ok) {
       return c.json({ success: false, error: ceilGuard.error }, 409);
+    }
+    // A debit note took goods off this invoice: it must go on charging for them.
+    await ensurePurchaseReturnTables(db);
+    debitNotes = await returnsWithDebitNote(db, id);
+    if (debitNotes.length > 0) {
+      const kept = claimAgainst(await loadReturnedGoods(db, id, true), [], chargedGoods(normalizedItems.rows));
+      if ("error" in kept) {
+        return c.json(
+          { success: false, error: `A debit note was issued for goods returned from this invoice (${debitNotes.join(", ")}), so the invoice must go on charging for them. ${kept.error}` },
+          409,
+        );
+      }
     }
     // ...AND the purchase order's own ceiling (BUG-2026-08-07-003). Without
     // this, the create-time PO guard is trivially walked around: raise the
@@ -2726,6 +2740,7 @@ app.put("/:id", async (c) => {
   // the lines to, never below 0 (clampDecrement) and never above acceptedQty
   // (checkInvoicedQtyCeilingAfterEdit).
   if (normalizedItems && normalizedItems.ok) {
+    statements.unshift(...debitNoteGuardStatements(db, id, debitNotes.length));
     const restoreOld = await buildGrnRestoreStatements(db, id);
     statements.push(...restoreOld);
     if (redoUndo) statements.push(...redoUndo);
@@ -3091,6 +3106,7 @@ app.put("/:id", async (c) => {
   try {
     await db.batch(statements);
   } catch (e) {
+    if (isDebitNotesChanged(e)) return c.json({ success: false, error: DEBIT_NOTES_CHANGED }, 409);
     // T-006 R5: the re-lined quantity lost a race for a GRN line.
     if (isGrnInvoicedQtyViolation(e)) {
       return c.json({ success: false, error: GRN_INVOICED_QTY_CONFLICT }, 409);
@@ -3406,6 +3422,8 @@ async function buildPiDeltaLegs(
 //
 // Refused when any money has been applied: un-apply the payment first, so a
 // void can never silently strand a supplier payment against a dead invoice.
+// Refused too once a debit note for returned goods was issued against it: the
+// note already lowered what we owe, and the void would take the bill off again.
 // Idempotent — voiding twice is a no-op, not a double reversal.
 // ---------------------------------------------------------------------------
 app.post("/:id/void", async (c) => {
@@ -3447,7 +3465,20 @@ app.post("/:id/void", async (c) => {
     );
   }
 
-  const statements: D1PreparedStatement[] = [];
+  // Refused like a paid invoice: the note already took these goods off what we owe.
+  await ensurePurchaseReturnTables(db);
+  const debitNotes = await returnsWithDebitNote(db, id);
+  if (debitNotes.length > 0) {
+    return c.json(
+      {
+        success: false,
+        error: `A debit note was already issued for goods returned from this invoice (${debitNotes.join(", ")}), so it can't be cancelled: the supplier's balance would be reduced twice. If something else on it is wrong, edit the invoice and keep the returned goods on it.`,
+      },
+      409,
+    );
+  }
+
+  const statements: D1PreparedStatement[] = debitNoteGuardStatements(db, id, 0);
   const actorUserId =
     (c as unknown as { get: (k: string) => string | undefined }).get("userId") ?? null;
 
@@ -3477,7 +3508,12 @@ app.post("/:id/void", async (c) => {
       .bind(status, new Date().toISOString(), id),
   );
 
-  await db.batch(statements);
+  try {
+    await db.batch(statements);
+  } catch (e) {
+    if (isDebitNotesChanged(e)) return c.json({ success: false, error: DEBIT_NOTES_CHANGED }, 409);
+    throw e;
+  }
 
   await emitAudit(c, {
     resource: "purchase-invoices",

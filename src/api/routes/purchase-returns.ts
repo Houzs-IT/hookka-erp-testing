@@ -18,8 +18,7 @@ import { getOrgId } from "../lib/tenant";
 import { emitAudit } from "../lib/audit";
 import {
   ensurePurchaseReturnTables,
-  createPurchaseReturn,
-  checkPurchaseReturnQty,
+  createCheckedPurchaseReturn,
   loadPiItemsForReturn,
   loadGrnItemsForReturn,
   applyPurchaseReturnStockOut,
@@ -28,6 +27,7 @@ import {
   resolveManualReturnLines,
   type PRCreateItem,
 } from "../lib/purchase-return-create";
+import { piReturnBlockedError } from "../../lib/purchase-edit-rules";
 import { recomputePoStatusFromReceipts } from "./grn";
 
 const app = new Hono<Env>();
@@ -63,6 +63,8 @@ app.get("/source/pi/:piId", async (c) => {
     .bind(piId)
     .first<Record<string, unknown>>();
   if (!pi) return c.json({ success: false, error: "Purchase invoice not found" }, 404);
+  const blocked = piReturnBlockedError(String(pi.status ?? ""));
+  if (blocked) return c.json({ success: false, error: blocked }, 409);
   const items = await loadPiItemsForReturn(c.var.DB, piId);
   return c.json({
     success: true,
@@ -202,9 +204,8 @@ app.post("/", idempotent(), async (c) => {
       supplierName: String(pick(grn, "supplier_name", "supplierName") ?? ""),
     };
   }
-  const overReturn = await checkPurchaseReturnQty(c.var.DB, items, src.purchaseInvoiceId ?? null);
-  if (overReturn) return c.json({ success: false, error: overReturn }, 409);
-  const created = await createPurchaseReturn(c.var.DB, {
+  // The invoice's status and every limit are checked with the save, in its transaction.
+  const created = await createCheckedPurchaseReturn(c.var.DB, {
     ...src,
     reason: String(b.reason ?? ""),
     notes: String(b.notes ?? ""),
@@ -241,7 +242,7 @@ app.post("/:id/confirm", async (c) => {
 
 // POST /api/purchase-returns/:id/issue-dn — slice 3: issue the supplier Debit
 // Note. Reduces our AP + posts a balanced GL journal (reversing the PI's own
-// accounts). Only from STOCK_OUT; idempotent (flips to DN_ISSUED). AP + GL →
+// accounts), against the live invoice that billed the goods. Only from STOCK_OUT; idempotent (flips to DN_ISSUED). AP + GL →
 // owner verifies on staging before prod.
 app.post("/:id/issue-dn", async (c) => {
   const denied = await requirePermission(c, "purchase-returns", "update");
@@ -254,8 +255,8 @@ app.post("/:id/issue-dn", async (c) => {
     const code = result.error === "not found" ? 404 : 409;
     return c.json({ success: false, error: result.error || "issue failed" }, code);
   }
-  await emitAudit(c, { resource: "purchase-returns", resourceId: id, action: "issue-dn", before: { status: "STOCK_OUT" }, after: { status: "DN_ISSUED", noteNumber: result.noteNumber, amountSen: result.amountSen } });
-  return c.json({ success: true, data: { id, status: "DN_ISSUED", noteNumber: result.noteNumber, amountSen: result.amountSen } });
+  await emitAudit(c, { resource: "purchase-returns", resourceId: id, action: "issue-dn", before: { status: "STOCK_OUT" }, after: { status: "DN_ISSUED", noteNumber: result.noteNumber, amountSen: result.amountSen, piNo: result.piNo, ...(result.movedFromPiId ? { movedFromInvoice: result.movedFromPiId } : {}) } });
+  return c.json({ success: true, data: { id, status: "DN_ISSUED", noteNumber: result.noteNumber, amountSen: result.amountSen, piNo: result.piNo } });
 });
 
 // DELETE /api/purchase-returns/:id — only while still OPEN (no ledger to unwind

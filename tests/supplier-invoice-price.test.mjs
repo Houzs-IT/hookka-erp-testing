@@ -51,6 +51,7 @@ CREATE TABLE grn_items (id INTEGER PRIMARY KEY AUTOINCREMENT, grnId TEXT, poItem
 CREATE TABLE rm_batches (id TEXT PRIMARY KEY, rmId TEXT, source TEXT, sourceRefId TEXT, receivedDate TEXT, originalQty REAL, remainingQty REAL, unitCostSen REAL, created_at TEXT, notes TEXT, orgId TEXT DEFAULT 'hookka');
 CREATE TABLE cost_ledger (id TEXT PRIMARY KEY, date TEXT, type TEXT, itemType TEXT, itemId TEXT, batchId TEXT, qty REAL, direction TEXT, unitCostSen REAL, totalCostSen INTEGER, refType TEXT, refId TEXT, notes TEXT, orgId TEXT DEFAULT 'hookka');
 CREATE TABLE ledger_journal_entries (id TEXT PRIMARY KEY, sourceType TEXT, sourceId TEXT, legNo INTEGER, accountCode TEXT, debitSen INTEGER, creditSen INTEGER, currency TEXT, postedAt TEXT, postedDate TEXT, actorUserId TEXT, description TEXT, prevHash TEXT, rowHash TEXT, orgId TEXT, created_at TEXT);
+CREATE TABLE purchase_returns (id TEXT PRIMARY KEY, return_no TEXT, purchase_invoice_id TEXT, status TEXT);
 CREATE TABLE users (id TEXT PRIMARY KEY, displayName TEXT, email TEXT, role TEXT);
 CREATE TABLE audit_events (id TEXT PRIMARY KEY, actorUserId TEXT, actorUserName TEXT, actorRole TEXT, resource TEXT, resourceId TEXT, action TEXT, beforeJson TEXT, afterJson TEXT, source TEXT, ipAddress TEXT, userAgent TEXT, ts TEXT, orgId TEXT);
 CREATE TABLE kv_config (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
@@ -72,6 +73,10 @@ function world(rows = {}) {
   });
   // Widened once per process, and every test here has a database of its own.
   if (db.postgres) for (const { table, column } of UNIT_PRICE_COLUMNS) db.sqlite.exec(`ALTER TABLE ${table} ALTER COLUMN ${column} TYPE NUMERIC(14,4)`);
+  else {
+    const { prepare } = db.DB;
+    db.DB.prepare = (sql) => prepare(sql.replace(/ FOR UPDATE$/, "")); // SQLite has no row locks
+  }
   const app = new Hono();
   app.use("*", async (c, next) => {
     c.set("DB", db.DB);

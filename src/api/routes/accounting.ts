@@ -12,6 +12,7 @@
 // columns (`created_at`, `updated_at`) are snake_case per repo convention
 // and are remapped to camelCase in the response.
 // ---------------------------------------------------------------------------
+import { ensureSupplierDebitNoteTable } from "../lib/purchase-return-create";
 import { employedDuring } from "../../lib/employment";
 import { Hono } from "hono";
 import type { Context } from "hono";
@@ -3881,7 +3882,9 @@ export async function rebuildArCounterSen(db: Env["Variables"]["DB"]): Promise<{
 // Supplier side: suppliers.outstandingSen := Σ (PI amount − paid) over
 // non-DRAFT/CANCELLED PIs past the opening floor (excluded pre-opening PIs
 // drop) — the same bills-only set /ap-control's piOutstandingSen sums, so
-// driftCounterVsPiSen reads 0 after a rebuild.
+// driftCounterVsPiSen reads 0 after a rebuild. Less the debit notes issued for
+// returned goods: they lowered the counter and 400-0000 when issued, and the
+// nightly rebuild put the counter back up while the ledger stayed down.
 export async function rebuildApCounterSen(db: Env["Variables"]["DB"]): Promise<{
   updated: number; beforeSen: number; afterSen: number;
 }> {
@@ -3904,6 +3907,14 @@ export async function rebuildApCounterSen(db: Env["Variables"]["DB"]): Promise<{
     const unpaid = (Number(pi.amountSen) || 0) - (Number(pi.paidAmountSen ?? pi.paid_amount_sen) || 0);
     if (unpaid <= 0) continue;
     truth.set(pi.supplierId, (truth.get(pi.supplierId) ?? 0) + unpaid);
+  }
+  await ensureSupplierDebitNoteTable(db);
+  const notes = await db
+    .prepare(`SELECT supplier_id, SUM(amount_sen) AS "sen" FROM supplier_debit_notes WHERE status = 'ISSUED' GROUP BY supplier_id`)
+    .all<{ supplierId?: string; supplier_id?: string; sen: number }>();
+  for (const n of notes.results ?? []) {
+    const id = String(n.supplierId ?? n.supplier_id ?? "");
+    truth.set(id, (truth.get(id) ?? 0) - (Number(n.sen) || 0));
   }
   let beforeSen = 0;
   let afterSen = 0;

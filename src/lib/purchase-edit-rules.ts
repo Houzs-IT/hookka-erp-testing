@@ -183,3 +183,20 @@ export function describeGrnStockDelta(
   });
   return `This will adjust stock on hand — ${parts.join(", ")}.`;
 }
+
+// ── Purchase Return ────────────────────────────────────────────────────────
+
+/** Posted invoices: they charge us, so goods can go back against them. APPROVED is the legacy CONFIRMED. */
+const PI_LIVE_STATUSES = ["CONFIRMED", "APPROVED", "PARTIAL_PAID", "PAID"];
+
+export function isPiLive(status: string | null | undefined): boolean {
+  return PI_LIVE_STATUSES.includes(String(status ?? "").toUpperCase());
+}
+
+/** Why goods cannot be returned from an invoice in this status, or null when they can. The picker and the API share it. */
+export function piReturnBlockedError(status: string | null | undefined): string | null {
+  if (isPiLive(status)) return null;
+  return String(status ?? "").toUpperCase() === "CANCELLED"
+    ? "This invoice is cancelled, so goods can't be returned from it. Create the return from the invoice that replaced it, or from the goods receipt."
+    : "This invoice is not confirmed yet. Confirm it first, or create the return from the goods receipt.";
+}

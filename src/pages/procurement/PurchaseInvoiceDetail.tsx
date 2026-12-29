@@ -37,7 +37,7 @@ import { markPaidBody } from "@/pages/m/lib/procurement-mobile";
 import { MaterialPicker, type MaterialOption } from "@/components/material-picker";
 import { MoneyInput } from "@/components/ui/money-input";
 import { DiscountInput } from "@/components/ui/discount-input";
-import { isPiEditable } from "@/lib/purchase-edit-rules";
+import { isPiEditable, isPiLive } from "@/lib/purchase-edit-rules";
 import type { RawMaterial } from "@/types";
 // One money parser. NOTE: `l.qty` on this page is a QUANTITY and deliberately
 // keeps `parseFloat` - it is not money and is not in this fix's scope.
@@ -414,7 +414,7 @@ export default function PurchaseInvoiceDetailPage() {
       title: `Void ${pi.piNo}?`,
       message:
         `This reverses its ledger entry, gives the goods-receipt quantity back, and drops it out of the creditor aging. ` +
-        `The invoice stays on file as CANCELLED. It cannot be voided if any payment has been applied.`,
+        `The invoice stays on file as CANCELLED. It cannot be voided if any payment has been applied, or if a debit note was issued for goods returned from it.`,
       danger: true,
     });
     if (!ok) return;
@@ -742,7 +742,7 @@ export default function PurchaseInvoiceDetailPage() {
                 <Printer className="h-3.5 w-3.5" /> Print
               </Button>
             )}
-            {!editing && pi.status !== "DRAFT" && (
+            {!editing && isPiLive(pi.status) && (
               // Create a supplier Purchase Return straight from this PI — jumps
               // to the Purchase Returns page with this PI preselected + its
               // returnable lines loaded (slice 4).

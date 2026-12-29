@@ -468,9 +468,9 @@ export const SCREENS: ScreenEntry[] = [
       { label: "Confirm", kind: "button", does: "DRAFT invoices: sets CONFIRMED (PUT /api/purchase-invoices/:id).", permission: "purchase-invoices:update", sideEffects: "Posts purchase + accounts payable to the ledger; matched unreceived PO lines are auto-received." },
       { label: "Mark Paid", kind: "button", does: "CONFIRMED invoices: sets PAID.", permission: "purchase-invoices:update" },
       { label: "Edit", kind: "button", does: "Edit the invoice (DRAFT or CONFIRMED only), then Save Changes. A confirmed invoice's ledger is corrected by a correction entry.", permission: "purchase-invoices:update" },
-      { label: "Void", kind: "button", does: "Cancels a posted, unpaid invoice (POST /api/purchase-invoices/:id/void). Finance / Admin / Super Admin role only.", sideEffects: "Reverses the ledger posting; does not undo an auto receipt." },
+      { label: "Void", kind: "button", does: "Cancels a posted, unpaid invoice (POST /api/purchase-invoices/:id/void). Finance / Admin / Super Admin role only. Refused once a debit note was issued for goods returned from it.", sideEffects: "Reverses the ledger posting; does not undo an auto receipt." },
       { label: "Restore", kind: "button", does: "Brings a voided invoice back. Same role gate as Void." },
-      { label: "Create Purchase Return", kind: "button", does: "Opens Purchase Returns with this invoice preselected.", permission: "purchase-returns:create" },
+      { label: "Create Purchase Return", kind: "button", does: "Confirmed or paid invoices: opens Purchase Returns with this invoice preselected.", permission: "purchase-returns:create" },
       { label: "View source document", kind: "button", does: "Opens the scanned source PDF in a new tab (invoices created from a scan)." },
       { label: "Print", kind: "button", does: "Prints the invoice PDF." },
       { label: "Delete", kind: "button", does: "DRAFT invoices only: deletes the invoice.", permission: "purchase-invoices:delete", sideEffects: "Cannot be undone." },
@@ -488,7 +488,7 @@ export const SCREENS: ScreenEntry[] = [
     sidebar: "PROCUREMENT → Purchase Return",
     sections: ["Purchase Returns", "New Purchase Return"],
     actions: [
-      { label: "New Purchase Return", kind: "button", does: "Opens the form: pick the purchase invoice, tick lines and quantities, Resolution (Supplier refund / Credit against next PI), Reason, Notes; Create return saves it as OPEN (POST /api/purchase-returns).", permission: "purchase-returns:create" },
+      { label: "New Purchase Return", kind: "button", does: "Opens the form: pick the purchase invoice (confirmed or paid ones only), tick lines and quantities, Resolution (Supplier refund / Credit against next PI), Reason, Notes; Create return saves it as OPEN (POST /api/purchase-returns).", permission: "purchase-returns:create" },
       {
         label: "Confirm (remove stock)",
         kind: "button",
@@ -499,7 +499,7 @@ export const SCREENS: ScreenEntry[] = [
       {
         label: "Issue Debit Note",
         kind: "button",
-        does: "Stock-removed returns from an invoice: issues the supplier Debit Note (POST /api/purchase-returns/:id/issue-dn).",
+        does: "Stock-removed returns from an invoice: issues the supplier Debit Note (POST /api/purchase-returns/:id/issue-dn). If the invoice was cancelled and the goods billed again on one new invoice, the note goes against the new one. Refused, and possible later, when the invoice is a draft, is cancelled without a clear replacement, or has no entry in the accounts.",
         permission: "purchase-returns:update",
         sideEffects: "Reduces accounts payable to the supplier and posts a GL journal.",
       },
