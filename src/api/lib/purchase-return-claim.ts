@@ -287,6 +287,23 @@ export const RECEIPT_RETURNED_ERROR =
 const OFF_RECEIPT = "COALESCE(pr.purchase_invoice_id, '') = ''";
 
 /**
+ * What a receipt line holds, in capitals: SQL over `gi` (grn_items) and `poi`, its purchase order line. A receipt made
+ * from an order stores the supplier's code or none, so the order's own code is asked first.
+ */
+export const RECEIPT_MATERIAL_SQL =
+  "UPPER(COALESCE(NULLIF(TRIM(poi.materialCode), ''), NULLIF(TRIM(gi.materialCode), ''), SPLIT_PART(TRIM(gi.materialName), ' - ', 1)))";
+
+/** Every save that bills, returns or gives back receipt lines locks them with one statement in this order, before the ledger. */
+export function lockReceiptLines(db: D1Database, grnItemIds: Array<string | null | undefined>, poIds: string[] = []): D1PreparedStatement {
+  const ids = [...new Set(grnItemIds.filter((id): id is string => !!id).map(String))];
+  const where = [
+    ...(ids.length ? [`id::text IN (${marks(ids)})`] : []),
+    ...(poIds.length ? [`po_id IN (${marks(poIds)})`, `grnId IN (SELECT id FROM grns WHERE poId IN (${marks(poIds)}))`] : []),
+  ];
+  return db.prepare(`SELECT id FROM grn_items WHERE ${where.join(" OR ") || "FALSE"} ORDER BY id FOR UPDATE`).bind(...ids, ...poIds, ...poIds);
+}
+
+/**
  * For a batch that bills receipt lines. `lock` goes before its writes: a return being saved finishes first, a later
  * one waits and counts this invoice (createCheckedPurchaseReturn takes the same locks). `check` goes after them and
  * fails the batch when a line is billed for more than was accepted less what went back off the receipt.
@@ -298,7 +315,7 @@ export function receiptRoomStatements(
   const ids = [...new Set(grnItemIds.filter((id): id is string => !!id).map(String))];
   if (ids.length === 0) return { lock: [], check: [] };
   return {
-    lock: [db.prepare(`SELECT id FROM grn_items WHERE id::text IN (${marks(ids)}) ORDER BY id FOR UPDATE`).bind(...ids)],
+    lock: [lockReceiptLines(db, ids)],
     check: [
       db
         .prepare(

@@ -18,7 +18,8 @@ import { roundUnitPriceSen } from "../../lib/unit-price";
 import { mytYymm } from "../../lib/doc-number";
 import { docNoGuardStatements, holdDocNoLock, withDocNoRetry } from "./doc-no-guard";
 import { nextMonthlyNumber } from "./monthly-number";
-import { claimAgainst, inOneTransaction, invoiceToClaimFrom, loadChargedGoods, loadInvoicePosting, loadReturnedGoods, lockInvoices, returnedGoods, returnRowGoods, roundReturnQty } from "./purchase-return-claim";
+import { claimAgainst, inOneTransaction, invoiceToClaimFrom, loadChargedGoods, loadInvoicePosting, loadReturnedGoods, lockInvoices, lockReceiptLines, returnedGoods, returnRowGoods, roundReturnQty } from "./purchase-return-claim";
+import { checkUnlinkedReturns } from "./purchase-return-unlinked";
 import { piReturnBlockedError } from "../../lib/purchase-edit-rules";
 
 export type PRCreateItem = {
@@ -519,7 +520,8 @@ const overCap = (name: string, qty: number, label: string, cap: number, already:
 // sourcePiId is the invoice the return is raised from, null for a GRN or
 // no-document return. A line counts as billed only if that invoice holds it
 // with the same GRN line, never on the request's say-so.
-// Lines with no source id (a free-typed line) have nothing to cap against.
+// Lines with no source id (a free-typed line) have nothing to cap against here;
+// purchase-return-unlinked.ts holds invoice lines that name no receipt line.
 // Returns the error text, or null when every line fits.
 export async function checkPurchaseReturnQty(
   db: D1Database,
@@ -826,18 +828,18 @@ export async function createCheckedPurchaseReturn(
     }
     const receiptLines = [...new Set(input.items.map((it) => String(it.grnItemId ?? "")).filter(Boolean))];
     if (receiptLines.length > 0) {
-      await tx
-        .prepare(`SELECT id FROM grn_items WHERE id::text IN (${receiptLines.map(() => "?").join(", ")}) ORDER BY id FOR UPDATE`)
-        .bind(...receiptLines)
-        .all();
+      await lockReceiptLines(tx, receiptLines).all();
     }
+    // Two returns with no receipt line in common would not wait for each other above; from here they do.
+    await holdDocNoLock(tx, "purchase_returns");
     const over = await checkPurchaseReturnQty(tx, input.items, piId);
     if (over) return { ok: false, error: over };
     if (piId) {
       const claim = claimAgainst(input.items.map(returnedGoods), await loadReturnedGoods(tx, piId, false), await loadChargedGoods(tx, piId));
       if ("error" in claim) return { ok: false, error: claim.error };
     }
-    await holdDocNoLock(tx, "purchase_returns");
+    const twice = await checkUnlinkedReturns(tx, input);
+    if (twice) return { ok: false, error: twice };
     return createPurchaseReturn(tx, input);
   });
 }

@@ -188,7 +188,7 @@ import { OR_FROM, OR_LISTED, PV_AP_VOIDED, PV_FROM, PV_LISTED, cutDocPage, readD
 import { casGuardSql, isCasMiss } from "../lib/status-cas";
 import { grantsApprove, pvRemindLink, pvRemindNotificationId, remindTooSoonMessage, remindWaitMinutes } from "../lib/pv-remind";
 import { getUserOverride } from "../lib/user-permissions";
-import { todayYmdMY, monthYmdMY, mytWallClock } from "../../lib/utils";
+import { todayYmdMY, dayMY, monthYmdMY, mytWallClock } from "../../lib/utils";
 import { CN_PER_INVOICE_SQL, ensureCnAllocations, foldCnRowsByNote } from "../lib/cn-allocations";
 import { isNoAnswer } from "../lib/supabase-compat";
 import { stopIfRefused, whole } from "../lib/refused-reads";
@@ -537,8 +537,8 @@ function addToBucket(
 async function loadUnappliedSupplierAdvancesUntimed(
   db: Env["Variables"]["DB"],
   orgId: string,
-): Promise<Map<string, { supplierName: string; sen: number; items: { paymentNo: string; date: string; sen: number }[] }>> {
-  const out = new Map<string, { supplierName: string; sen: number; items: { paymentNo: string; date: string; sen: number }[] }>();
+): Promise<Map<string, { supplierName: string; sen: number; items: { paymentNo: string; date: string; sen: number; isNote?: boolean }[] }>> {
+  const out = new Map<string, { supplierName: string; sen: number; items: { paymentNo: string; date: string; sen: number; isNote?: boolean }[] }>();
   try {
     const res = await db
       .prepare(
@@ -572,6 +572,26 @@ async function loadUnappliedSupplierAdvancesUntimed(
   return out;
 }
 const loadUnappliedSupplierAdvances = timedFn("supplier-advances", loadUnappliedSupplierAdvancesUntimed);
+
+// Debit notes issued for goods returned to a supplier. Each lowered 400-0000 and the supplier's balance when it was
+// issued, while the invoice it claims from keeps its full amount, so every sum of open bills takes them off.
+type SupplierNote = { returnId: string; noteNumber: string; supplierId: string; supplierName: string; date: string; sen: number };
+async function loadIssuedSupplierNotes(db: Env["Variables"]["DB"], company?: CompanyFilter): Promise<SupplierNote[]> {
+  await ensureSupplierDebitNoteTable(db);
+  const res = await db
+    .prepare(`SELECT * FROM supplier_debit_notes WHERE status = 'ISSUED'${company?.active ? ` AND ${company.sql}` : ""} ORDER BY created_at, id`)
+    .bind(...(company?.active ? [company.param] : []))
+    .all<Record<string, unknown>>();
+  return (res.results ?? []).map((n) => ({
+    returnId: String(n.purchaseReturnId ?? n.purchase_return_id ?? ""),
+    noteNumber: String(n.noteNumber ?? n.note_number ?? ""),
+    supplierId: String(n.supplierId ?? n.supplier_id ?? ""),
+    supplierName: String(n.supplierName ?? n.supplier_name ?? ""),
+    // The Malaysia day, as the note's ledger entry is dated.
+    date: dayMY(String(n.createdAt ?? n.created_at ?? "")),
+    sen: Math.round(Number(n.amountSen ?? n.amount_sen) || 0),
+  }));
+}
 
 // The customer mirror. A receipt whose allocations don't add up to it is
 // holding money on account (owner 2026-08-06 asked to be able to record one:
@@ -776,6 +796,12 @@ async function computeAgingData(
       supAdv.set(id, cur);
     }
   }
+  // A supplier debit note is its own negative line on its own date, as a note is on the debtor side.
+  for (const n of await loadIssuedSupplierNotes(db, coFilter)) {
+    const cur = supAdv.get(n.supplierId) ?? { supplierName: n.supplierName, sen: 0, items: [] };
+    cur.items.push({ paymentNo: n.noteNumber, date: n.date, sen: n.sen, isNote: true });
+    supAdv.set(n.supplierId, cur);
+  }
   for (const [supplierId, adv] of supAdv) {
     const advItems = asOf ? adv.items.filter((it) => it.date <= asOf) : adv.items;
     if (!advItems.length) continue;
@@ -801,7 +827,7 @@ async function computeAgingData(
       const moAdv = monthsOverdue(it.date || null, nowRef);
       addToBucket(row, moAdv, -it.sen);
       row.docs.push({
-        no: `${it.paymentNo}${ADVANCE_DOC_SUFFIX}`,
+        no: `${it.paymentNo}${it.isNote ? " · Debit note" : ADVANCE_DOC_SUFFIX}`,
         date: it.date,
         mo: agingBucketIdx(moAdv),
         amountSen: -it.sen,
@@ -953,7 +979,7 @@ app.get("/aging", async (c) => {
         "invoices", "purchase_invoices", "supplier_payments", "kv_config", "opening_ap_excludes",
         // Credit / debit notes are their own Debtor Aging lines (a post or a
         // Back to Draft also touches its invoice, which rebuilds it anyway).
-        "credit_notes", "debit_notes",
+        "credit_notes", "debit_notes", "supplier_debit_notes",
         // A party's code shows on its row.
         "customers", "suppliers",
         // Trade-finance section: a repayment allocation or a due-date edit
@@ -3425,7 +3451,13 @@ app.get("/ap-control", async (c) => {
   // so the aging table's total ties the 400-0000 control exactly; knock-off
   // clears both sides at once.
   const advMapCtl = await loadUnappliedSupplierAdvances(c.var.DB, getOrgId(c));
-  for (const [supplierId, adv] of advMapCtl) {
+  // Supplier debit notes come off the open bills too, each on its own date.
+  const notesCtl = await loadIssuedSupplierNotes(c.var.DB, coFilter);
+  const creditsCtl = [
+    ...advMapCtl,
+    ...notesCtl.map((n) => [n.supplierId, { supplierName: n.supplierName, items: [{ date: n.date, sen: n.sen }] }] as const),
+  ];
+  for (const [supplierId, adv] of creditsCtl) {
     let row = bySupplier.get(supplierId);
     if (!row) {
       row = {
@@ -3458,7 +3490,7 @@ app.get("/ap-control", async (c) => {
   }
   const aging = [...bySupplier.values()].sort((a, b) => b.totalSen - a.totalSen);
   const supplierCounterSen = Number(supRes?.s) || 0;
-  const netSubledgerSen = piOutstandingSen - pcnPostedSen;
+  const netSubledgerSen = piOutstandingSen - pcnPostedSen - notesCtl.reduce((s, n) => s + n.sen, 0);
   // Owner rule 2026-07-08 (「卡改成净额」): the card figure is the NET owed —
   // bills minus un-knocked advances — so it ties the control; the advance sum
   // rides along as a reminder line instead of masquerading as drift.
@@ -3628,6 +3660,7 @@ app.get("/ap-reconciliation", async (c) => {
     paymentRows,
     pcnPostedSen: Number(pcnRes?.s) || 0,
     cnAllocCtlSen,
+    supplierNotes: await loadIssuedSupplierNotes(c.var.DB, coFilter),
   });
 
   // SCC control balances (405 excluded from trade, mirroring /ap-control) so
@@ -3881,10 +3914,10 @@ export async function rebuildArCounterSen(db: Env["Variables"]["DB"]): Promise<{
 
 // Supplier side: suppliers.outstandingSen := Σ (PI amount − paid) over
 // non-DRAFT/CANCELLED PIs past the opening floor (excluded pre-opening PIs
-// drop) — the same bills-only set /ap-control's piOutstandingSen sums, so
-// driftCounterVsPiSen reads 0 after a rebuild. Less the debit notes issued for
-// returned goods: they lowered the counter and 400-0000 when issued, and the
-// nightly rebuild put the counter back up while the ledger stayed down.
+// drop), less the debit notes issued for returned goods — what /ap-control's
+// piOutstandingSen sums, so driftCounterVsPiSen reads 0 after a rebuild. The
+// notes lowered the counter and 400-0000 when issued; without them the nightly
+// rebuild put the counter back up while the ledger stayed down.
 export async function rebuildApCounterSen(db: Env["Variables"]["DB"]): Promise<{
   updated: number; beforeSen: number; afterSen: number;
 }> {
@@ -3908,13 +3941,8 @@ export async function rebuildApCounterSen(db: Env["Variables"]["DB"]): Promise<{
     if (unpaid <= 0) continue;
     truth.set(pi.supplierId, (truth.get(pi.supplierId) ?? 0) + unpaid);
   }
-  await ensureSupplierDebitNoteTable(db);
-  const notes = await db
-    .prepare(`SELECT supplier_id, SUM(amount_sen) AS "sen" FROM supplier_debit_notes WHERE status = 'ISSUED' GROUP BY supplier_id`)
-    .all<{ supplierId?: string; supplier_id?: string; sen: number }>();
-  for (const n of notes.results ?? []) {
-    const id = String(n.supplierId ?? n.supplier_id ?? "");
-    truth.set(id, (truth.get(id) ?? 0) - (Number(n.sen) || 0));
+  for (const n of await loadIssuedSupplierNotes(db)) {
+    truth.set(n.supplierId, (truth.get(n.supplierId) ?? 0) - n.sen);
   }
   let beforeSen = 0;
   let afterSen = 0;
@@ -20639,6 +20667,10 @@ app.get("/cash-position", async (c) => {
       const k = `${month}|${adv.supplierName || "Unknown"}`;
       repayAgg.set(k, (repayAgg.get(k) ?? 0) - it.sen);
     }
+  }
+  for (const n of await loadIssuedSupplierNotes(c.var.DB)) {
+    const k = `${n.date.slice(0, 7)}|${n.supplierName || "Unknown"}`;
+    repayAgg.set(k, (repayAgg.get(k) ?? 0) - n.sen);
   }
   const repay = [...repayAgg.entries()]
     .map(([k, sen]) => ({ month: k.split("|")[0], name: k.split("|")[1], outstandingSen: sen }))

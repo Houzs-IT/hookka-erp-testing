@@ -2,7 +2,7 @@
 // doc-no-guard.ts — two documents saved at the same moment cannot take the
 // same number (cross-system review pass 2, H3 B2; sister Houzs#5546).
 //
-// Delivery returns, purchase returns, supplier debit notes and stock adjustments number themselves
+// Delivery returns, purchase returns, purchase invoices, supplier debit notes and stock adjustments number themselves
 // read-highest-then-+1. Two saves in the same instant read the same highest
 // number and both insert it — and those tables have no unique index to stop
 // them (prod index state UNMEASURED; old duplicates, if any, would also stop
@@ -27,6 +27,7 @@ const DOC_NO_COLUMNS = {
   supplier_debit_notes: "note_number",
   stock_adjustments: "adjNo",
   work_orders: "order_no",
+  purchase_invoices: "piNo",
 } as const;
 export type DocNoTable = keyof typeof DOC_NO_COLUMNS;
 

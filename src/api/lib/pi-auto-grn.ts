@@ -11,8 +11,10 @@
 //
 // Only what the PO line still has open is received (ordered - receivedQty), so
 // a PO that already had its GRN, or a second invoice for the same goods, adds
-// nothing. A line that does not match is left for a person — it is listed in
-// the result, never guessed.
+// nothing. What a purchase return reopened does not count as open here: billing
+// is no proof that the replacement arrived (pi-receipt-link.ts asks for it).
+// A line that does not match is left for a person — it is listed in the result,
+// never guessed.
 //
 // One receipt per invoice: the GRN id is derived from the PI id, so a retry or
 // a second call is a no-op. Voiding the invoice does not undo the receipt —
@@ -29,6 +31,7 @@ import {
 import { todayYmdMY } from "../../lib/utils";
 import { sameUom } from "../../lib/material-variants";
 import { saveWithNumber } from "./monthly-number";
+import { ensurePurchaseReturnTables } from "./purchase-return-create";
 
 export interface AutoGrnPiLine {
   id: string;
@@ -52,6 +55,8 @@ export interface AutoGrnPoLine {
   materialName: string | null;
   quantity: number;
   receivedQty: number;
+  /** Sent back to the supplier: open again on the order, but nothing new has arrived for it. */
+  reopened?: number;
   poStatus: string;
 }
 
@@ -96,7 +101,7 @@ export function planPiAutoGrn(
   const lines: AutoGrnPlannedLine[] = [];
   const skipped: AutoGrnSkippedLine[] = [];
   for (const po of poLines) {
-    if (!open.has(po.id)) open.set(po.id, Math.max(0, (Number(po.quantity) || 0) - (Number(po.receivedQty) || 0)));
+    if (!open.has(po.id)) open.set(po.id, Math.max(0, (Number(po.quantity) || 0) - (Number(po.receivedQty) || 0) - (Number(po.reopened) || 0)));
   }
   for (const pl of piLines) {
     const qty = Number(pl.qty) || 0;
@@ -213,7 +218,7 @@ function toPiLine(r: PiLineRow): AutoGrnPiLine {
   };
 }
 
-async function loadPiForAutoGrn(db: D1Database, piId: string) {
+export async function loadPiForAutoGrn(db: D1Database, piId: string) {
   const pi = await db.prepare(`${PI_HEADER_SQL} WHERE pi.id = ?`).bind(piId).first<PiHeader>();
   if (!pi) return null;
   const res = await db
@@ -223,7 +228,37 @@ async function loadPiForAutoGrn(db: D1Database, piId: string) {
   return { pi, piLines: (res.results ?? []).map(toPiLine) };
 }
 
-async function loadPoLines(db: D1Database, poIds: string[]): Promise<AutoGrnPoLine[]> {
+/** Per PO line: what went back to the supplier and was not followed by a goods receipt made by a person. */
+async function loadReopened(db: D1Database, poIds: string[]): Promise<Map<string, number>> {
+  await ensurePurchaseReturnTables(db);
+  const ph = poIds.map(() => "?").join(",");
+  const moves = await db
+    .prepare(
+      `SELECT poi.id AS "id", pri.quantity AS "qty", COALESCE(pr.created_at, '') AS "at"
+         FROM purchase_return_items pri
+         JOIN purchase_returns pr ON pr.id = pri.purchase_return_id
+         JOIN grn_items gi ON CAST(gi.id AS TEXT) = pri.grn_item_id
+         JOIN purchase_order_items poi ON poi.id = gi.po_item_id
+        WHERE poi.purchaseOrderId IN (${ph})
+       UNION ALL
+       SELECT poi.id, -gi.acceptedQty, COALESCE((SELECT MIN(b.created_at) FROM rm_batches b WHERE b.sourceRefId = g.id), '')
+         FROM grns g
+         JOIN grn_items gi ON gi.grnId = g.id
+         JOIN purchase_order_items poi ON poi.id = gi.po_item_id
+        WHERE poi.purchaseOrderId IN (${ph}) AND g.status IN ('POSTED', 'CONFIRMED') AND g.id NOT LIKE 'grn-pi-%'
+        ORDER BY 3`,
+    )
+    .bind(...poIds, ...poIds)
+    .all<{ id: string | number; qty: number; at: string }>();
+  const out = new Map<string, number>();
+  for (const m of moves.results ?? []) {
+    const id = String(m.id);
+    out.set(id, Math.max(0, (out.get(id) ?? 0) + (Number(m.qty) || 0)));
+  }
+  return out;
+}
+
+export async function loadPoLines(db: D1Database, poIds: string[]): Promise<AutoGrnPoLine[]> {
   if (poIds.length === 0) return [];
   const ph = poIds.map(() => "?").join(",");
   const res = await db
@@ -237,6 +272,7 @@ async function loadPoLines(db: D1Database, poIds: string[]): Promise<AutoGrnPoLi
     )
     .bind(...poIds)
     .all<{ id: string | number; poId: string; mc: string | null; name: string | null; qty: number; recv: number | null; st: string }>();
+  const reopened = await loadReopened(db, poIds);
   return (res.results ?? []).map((r) => ({
     id: String(r.id),
     poId: String(r.poId),
@@ -244,6 +280,7 @@ async function loadPoLines(db: D1Database, poIds: string[]): Promise<AutoGrnPoLi
     materialName: r.name,
     quantity: Number(r.qty) || 0,
     receivedQty: Number(r.recv) || 0,
+    reopened: reopened.get(String(r.id)) ?? 0,
     poStatus: String(r.st ?? ""),
   }));
 }
