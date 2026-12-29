@@ -89,6 +89,8 @@ const ARM = { code: "5531-1A(LHF)", size: "28" };
 async function threeOrders(db, call) {
   db.raw.exec(`ALTER TABLE customers ADD COLUMN salesperson_user_id TEXT;
     ALTER TABLE consignment_orders ADD COLUMN customer_id TEXT;
+    ALTER TABLE production_orders ADD COLUMN service_order_id TEXT;
+    CREATE TABLE IF NOT EXISTS service_orders (id TEXT, customer_id TEXT);
     ALTER TABLE delivery_order_items ADD COLUMN sales_order_no TEXT;
     INSERT INTO customers (id, name, salesperson_user_id) VALUES ('c-mine', 'M', 'me'), ('c-other', 'O', 'other'), ('c-free', 'F', NULL);`);
   const po = {};

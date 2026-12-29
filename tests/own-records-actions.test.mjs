@@ -14,6 +14,12 @@ import deliveryOrders from "../src/api/routes/delivery-orders.ts";
 import deliveryAgent from "../src/api/routes/delivery-agent.ts";
 import invoices from "../src/api/routes/invoices.ts";
 import customers from "../src/api/routes/customers.ts";
+import consignments from "../src/api/routes/consignments.ts";
+import consignmentNotes from "../src/api/routes/consignment-notes.ts";
+import csAgent from "../src/api/routes/cs-agent.ts";
+import partyAliases from "../src/api/routes/party-aliases.ts";
+import { runAssistantTool } from "../src/api/lib/assistant-confirm.ts";
+import { runTool } from "../src/api/lib/assistant-tools.ts";
 
 const renames = JSON.parse(readFileSync(new URL("../src/api/lib/column-rename-map.json", import.meta.url), "utf8"));
 const logical = Object.fromEntries(Object.entries(renames).map(([camel, snake]) => [snake, camel]));
@@ -24,6 +30,8 @@ const TABLES = {
   sales_orders: "id, company_so_id, customer_id, customer_name, customer_po_id, status, hub_id, hub_name, org_id",
   consignment_orders: "id, company_co_id, customer_id, org_id",
   production_orders: "id, po_no, sales_order_id, consignment_order_id, service_order_id, product_code, quantity, customer_name, customer_state, org_id",
+  service_orders: "id, customer_id, org_id",
+  consignment_notes: "id, customer_id, status, org_id",
   delivery_orders: "id, do_no, customer_id, status, invoice_date, org_id",
   packing_lists: "id, org_id",
   delivery_order_items: "id, delivery_order_id, production_order_id",
@@ -39,7 +47,13 @@ const ROWS = {
   sales_orders: ["mine", "other"].map((k) => ({ id: `so-${k}`, company_so_id: `SO-${k}`, customer_id: `c-${k}`, customer_name: `${k} Co`, customer_po_id: "PO-SAME", status: "CONFIRMED", org_id: "hookka" })),
   consignment_orders: ["mine", "other"].map((k) => ({ id: `co-${k}`, company_co_id: `CO-${k}`, customer_id: `c-${k}`, org_id: "hookka" })),
   delivery_hubs: ["mine", "other"].map((k) => ({ id: `h-${k}`, customer_id: `c-${k}`, short_name: `${k} hub`, address: `${k} street`, org_id: "hookka" })),
-  production_orders: ["mine", "other"].map((k) => ({ id: `po-${k}`, po_no: `P-${k}`, sales_order_id: `so-${k}`, quantity: 1, org_id: "hookka" })),
+  production_orders: [
+    ...["mine", "other"].map((k) => ({ id: `po-${k}`, po_no: `P-${k}`, sales_order_id: `so-${k}`, quantity: 1, org_id: "hookka" })),
+    { id: "po-service", po_no: "P-service", service_order_id: "sv-other", quantity: 1, org_id: "hookka" },
+  ],
+  service_orders: [{ id: "sv-other", customer_id: "c-other", org_id: "hookka" }],
+  delivery_orders: [{ id: "do-mine", do_no: "DO-mine", customer_id: "c-mine", status: "DRAFT", org_id: "hookka" }],
+  consignment_notes: [{ id: "cn-mine", customer_id: "c-mine", status: "ACTIVE", org_id: "hookka" }],
 };
 
 const fresh = () => sqliteD1(Object.entries(TABLES).map(([t, cols]) => `CREATE TABLE ${t} (${cols});`).join(""), ROWS);
@@ -143,4 +157,64 @@ test("saving a customer does not rewrite another customer's branch", needsSqlite
   await call("SALES", "/api/customers", customers, "/api/customers/c-mine", { method: "PUT", body: { deliveryHubs: hubs }, db });
   const rows = Object.fromEntries(db.all("SELECT id, short_name FROM delivery_hubs").map((r) => [r.id, r.short_name]));
   assert.deepEqual(rows, { "h-mine": "moved", "h-other": "other hub" });
+});
+
+test("a delivery or consignment document is not built from another salesperson's order", needsSqlite, async () => {
+  const routes = [
+    ["/api/delivery-orders", deliveryOrders, "", "POST"],
+    ["/api/delivery-orders", deliveryOrders, "/do-mine", "PUT"],
+    ["/api/consignments", consignments, "", "POST"],
+    ["/api/consignments", consignments, "/cn-mine", "PUT"],
+    ["/api/consignment-notes", consignmentNotes, "", "POST"],
+    ["/api/consignment-notes", consignmentNotes, "/cn-mine", "PUT"],
+    ["/api/consignment-notes", consignmentNotes, "", "PATCH"],
+  ];
+  const send = async (role, [mount, r, tail, method], links) => {
+    const res = await call(role, mount, r, `${mount}${tail}`, { method, body: { id: "cn-mine", customerId: "c-mine", ...links } });
+    return `${res.status} ${(await res.json()).error}`;
+  };
+  for (const route of routes) {
+    for (const links of [
+      { productionOrderIds: ["po-mine", "po-other"] },
+      { items: [{ productionOrderId: "po-other", quantity: 1 }] },
+      { productionOrderIds: ["po-service"] },
+      { salesOrderId: "so-other" },
+      { consignmentOrderId: "co-other" },
+    ]) {
+      assert.equal(await send("SALES", route, links), "404 Not found", `${route[3]} ${route[0]} ${JSON.stringify(links)}`);
+    }
+    // Neither an own order nor the office is stopped here; the small tables end the save further on.
+    for (const [role, k] of [["SALES", "mine"], ["OFFICE", "other"]]) {
+      const links = { productionOrderIds: [`po-${k}`], salesOrderId: `so-${k}`, consignmentOrderId: `co-${k}` };
+      assert.notEqual(await send(role, route, links), "404 Not found", `${role} ${route[3]} ${route[0]}`);
+    }
+  }
+});
+
+test("a scanned name is not taught, moved or forgotten on another salesperson's customer", needsSqlite, async () => {
+  const db = fresh();
+  const teach = (role, partyId, rawName, method = "POST") =>
+    status(call(role, "/api/party-aliases", partyAliases, "/api/party-aliases", { method, body: { partyType: "CUSTOMER", partyId, rawName }, db }));
+  assert.equal(await teach("OFFICE", "c-other", "Their shop"), 200);
+  assert.equal(await teach("SALES", "c-other", "New shop"), 404);
+  assert.equal(await teach("SALES", "c-mine", "Their shop"), 404);
+  assert.equal(await teach("SALES", undefined, "Their shop", "DELETE"), 404);
+  assert.equal(await teach("SALES", "c-mine", "My shop"), 200);
+  assert.deepEqual(db.all("SELECT party_id FROM party_name_aliases ORDER BY party_id").map((r) => r.party_id), ["c-mine", "c-other"]);
+  assert.equal(await teach("SALES", undefined, "My shop", "DELETE"), 200);
+});
+
+test("the chat does not run or set the delivery agent for a salesperson", async () => {
+  const c = (role) => ({ var: { DB: null }, get: (k) => ({ userRole: role, userId: "u-me" })[k] });
+  for (const args of [{ action: "run_now", task: "delivery" }, { action: "auto_on", agent: "delivery" }]) {
+    assert.match((await runAssistantTool(c("SALES"), "agent_control", args)).error, /every customer/);
+    assert.match((await runTool(c("SALES"), "agent_control", args)).result.error, /every customer/);
+  }
+});
+
+test("a promise date is not given for another salesperson's order", needsSqlite, async () => {
+  const ask = (role, so) => status(call(role, "/api/cs-agent", csAgent, `/api/cs-agent/promise?soId=${so}`, { method: "GET" }));
+  assert.equal(await ask("SALES", "SO-other"), 404);
+  assert.notEqual(await ask("SALES", "SO-mine"), 404);
+  assert.notEqual(await ask("OFFICE", "SO-other"), 404);
 });
