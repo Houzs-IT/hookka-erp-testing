@@ -529,7 +529,7 @@ app.put("/:id", async (c) => {
     const body = await c.req.json();
     const priceChanged =
       body.unitPrice !== undefined &&
-      Number(body.unitPrice) !== existing.unitPrice;
+      Number(body.unitPrice) !== Number(existing.unitPrice);
     const existingEffectiveFrom =
       existing.effectiveFrom ?? existing.priceValidFrom ?? "";
     // Effective-dated model: when the PRICE moves we stamp a new effective date
