@@ -97,14 +97,14 @@ Owns the buy-side document chain: **Purchase Orders** (PO) → **Goods Receipt N
 | `app.post("/")` (PO create) | `src/api/routes/purchase-orders.ts:545` | PO create; `body.status` limited to DRAFT / SUBMITTED / CONFIRMED |
 | `app.put("/:id")` (PO edit) | `src/api/routes/purchase-orders.ts:885` | PO edit + status lifecycle |
 | `ensurePendingMigrations` (PO) | `src/api/routes/purchase-orders.ts:1271` | Runtime column self-apply |
-| `buildGRNStockStatements` | `src/api/routes/grn.ts:634` | Stock + cost_ledger statements for the post's own batch (T-006 R3) |
-| `buildPoReceiptStatements` | `src/api/routes/grn.ts:1086` | Guarded PO counter bump + PO status → RECEIVED/PARTIAL_RECEIVED, in the post's batch |
-| `buildPostedGRNStockAdjustment` | `src/api/routes/grn.ts:774` | Compensating DELTA for POSTED-line edit |
-| `poCounterIncrement` | `src/api/routes/grn.ts:918` | PO line receivedQty += qty with the 110% ceiling in the UPDATE (T-006 R2) |
-| `restorePOReceivedQtyForGRN` | `src/api/routes/grn.ts:1370` | Un-post/cancel/delete: give back PO qty |
-| `resolveRmForGRNItem` | `src/api/routes/grn.ts:583` | Resolve GRN line → raw_material |
-| `app.post("/")` (GRN create) | `src/api/routes/grn.ts:1560` | GRN create; status derived from arrival |
-| `app.put("/:id/arrival")` | `src/api/routes/grn.ts:2631` | Arrival state transition (gate) |
+| `buildGRNStockStatements` | `src/api/routes/grn.ts:642` | Stock + cost_ledger statements for the post's own batch (T-006 R3) |
+| `buildPoReceiptStatements` | `src/api/routes/grn.ts:1114` | Guarded PO counter bump + PO status → RECEIVED/PARTIAL_RECEIVED, in the post's batch |
+| `buildPostedGRNStockAdjustment` | `src/api/routes/grn.ts:794` | Compensating DELTA for POSTED-line edit |
+| `poCounterIncrements` | `src/api/routes/grn.ts:938` | PO line receivedQty += qty with the 110% ceiling in the UPDATE (T-006 R2) |
+| `restorePOReceivedQtyForGRN` | `src/api/routes/grn.ts:1398` | Un-post/cancel/delete: give back PO qty |
+| `resolveRmForGRNItem` | `src/api/routes/grn.ts:591` | Resolve GRN line → raw_material |
+| `app.post("/")` (GRN create) | `src/api/routes/grn.ts:1588` | GRN create; status derived from arrival |
+| `app.put("/:id/arrival")` | `src/api/routes/grn.ts:2661` | Arrival state transition (gate) |
 | `app.post("/")` (PI create) | `src/api/routes/purchase-invoices.ts:1502` | PI create + convert-chain + GL post |
 | `app.put("/:id")` (PI edit) | `src/api/routes/purchase-invoices.ts:2400` | PI edit (DRAFT/CONFIRMED/legacy APPROVED) + GL correction |
 | `checkInvoicedQtyCeilingAfterEdit` | `src/api/routes/purchase-invoices.ts:935` | Ceiling on re-synced invoiced_qty |

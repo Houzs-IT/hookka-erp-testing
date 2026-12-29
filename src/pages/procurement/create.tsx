@@ -526,8 +526,8 @@ function CreatePurchaseOrderPage() {
     }
   };
 
-  // Split-by-Supplier — sequentially POST one PO per supplier group with
-  // a 200ms gap so generatePoNo stays deterministic across the batch.
+  // Split-by-Supplier — one POST per supplier, in turn, so the PO numbers follow
+  // the supplier order.
   // Mirrors the modal's handleSplitBySupplier in procurement/index.tsx.
   const handleSplitBySupplier = async () => {
     if (saving) return;
@@ -595,10 +595,6 @@ function CreatePurchaseOrderPage() {
             supplierName: g.supplierName,
             error: humanizeError(err),
           });
-        }
-        if (i < groups.length - 1) {
-          // eslint-disable-next-line no-restricted-syntax -- fixed inter-request throttle inside an async submit loop (not a React render path)
-          await new Promise((r) => setTimeout(r, 200));
         }
       }
     } finally {

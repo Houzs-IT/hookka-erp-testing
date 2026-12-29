@@ -47,6 +47,9 @@ import {
 } from "../../lib/bom-wip-breakdown";
 import { isHeadboardOnlySpecial } from "../fg-units";
 import { ensureProductionOrderSourceLine } from "../../lib/production-order-line";
+import { chunkList } from "../../lib/fill-zero-minutes";
+import { inChunks } from "../../lib/in-chunks";
+import { tuples } from "../../lib/sql-values";
 import {
   parseRepairScope,
   serializeRepairScope,
@@ -406,6 +409,67 @@ export async function ensureRepairScopeColumn(db: D1Database): Promise<void> {
   repairScopeColumnEnsured = true;
 }
 
+/** Postgres takes at most 65,535 values in one statement; a production order is 37. */
+const ROWS_PER_INSERT = 1000;
+
+const JOB_CARD_COLUMNS = `id, productionOrderId, departmentId, departmentCode,
+  departmentName, sequence, status, dueDate, wipKey, wipCode, wipType, wipLabel,
+  wipQty, prerequisiteMet, pic1Id, pic1Name, pic2Id, pic2Name, completedDate,
+  estMinutes, actualMinutes, category, productionTimeMinutes, overdue, rackingNumber, branchKey`;
+
+/** A new job card's values, in the order of JOB_CARD_COLUMNS. */
+function jobCardRow(j: {
+  id: string;
+  poId: string;
+  deptId: string;
+  deptCode: string;
+  deptName: string;
+  sequence: number;
+  dueDate: string;
+  wipKey: string;
+  wipCode: string;
+  wipType: string;
+  wipLabel: string;
+  wipQty: number;
+  prerequisiteMet: boolean;
+  minutes: number;
+  category: string;
+  branchKey: string;
+}): unknown[] {
+  return [
+    j.id, j.poId, j.deptId, j.deptCode,
+    j.deptName, j.sequence, "WAITING", j.dueDate, j.wipKey, j.wipCode, j.wipType, j.wipLabel,
+    j.wipQty, j.prerequisiteMet ? 1 : 0, null, "", null, "", null,
+    j.minutes, null, j.category, j.minutes, "PENDING", null, j.branchKey,
+  ];
+}
+
+type BomRow = {
+  productCode: string;
+  wipComponents: string | null;
+  l1Processes: string | null;
+  baseModel: string | null;
+};
+
+/** The BOM each product is built from: its newest ACTIVE one, else its newest of any status. */
+async function loadBoms(db: D1Database, codes: string[]): Promise<Map<string, BomRow>> {
+  const rows = await inChunks([...new Set(codes)], async (chunk, ph) => {
+    const res = await db
+      .prepare(
+        `SELECT productCode, wipComponents, l1Processes, baseModel
+           FROM (SELECT productCode, wipComponents, l1Processes, baseModel,
+                        ROW_NUMBER() OVER (PARTITION BY productCode
+                          ORDER BY CASE WHEN versionStatus = 'ACTIVE' THEN 0 ELSE 1 END, effectiveFrom DESC) AS place
+                   FROM bom_templates WHERE productCode IN (${ph})) boms
+          WHERE place = 1`,
+      )
+      .bind(...chunk)
+      .all<BomRow>();
+    return res.results ?? [];
+  });
+  return new Map(rows.map((r) => [r.productCode, r]));
+}
+
 export async function createProductionOrdersForOrder(
   db: D1Database,
   order: OrderForProduction,
@@ -422,21 +486,9 @@ export async function createProductionOrdersForOrder(
   created: CreatedProductionOrder[];
   preExisting: boolean;
 }> {
-  await ensureLeadTimesSeeded(db);
-  await ensureHookkaDDBufferSeeded(db);
   await ensureRepairScopeColumn(db);
-  const leadTimes = await loadLeadTimes(db);
-  const hookkaDDBuffer = await loadHookkaDDBuffer(db);
-
-  // Global ON/OFF toggle for lead-time auto-scheduling (kv_config →
-  // 'lead-time-settings'). Default TRUE = current behaviour. When OFF, every
-  // job_card dueDate written below is left BLANK ("") so staff fill it in
-  // manually instead of the reverse-scheduler "making a mess". Lead-time math,
-  // targetEndDate, and the schedule anchor are all unchanged — only the
-  // dueDate values that land on job_cards are blanked.
-  const leadTimeSettings = await loadLeadTimeSettings(db);
-  const blankDueDates = !leadTimeSettings.autoScheduleEnabled;
-
+  await ensureProductionOrderSourceLine(db);
+  const sortedItems = [...items].sort((a, b) => a.lineNo - b.lineNo);
   // ---- Idempotency guard (PO-level) ----
   // If any LIVE PO already exists for this source order, return the existing
   // set. CANCELLED rows are excluded so a cancel + re-confirm cycle (after
@@ -453,44 +505,59 @@ export async function createProductionOrdersForOrder(
   // generator emitted fewer POs than the SO's per-unit total). Skip the
   // bail; rely on INSERT OR IGNORE + deterministic poId/jcId scheme so
   // pre-existing rows no-op silently and only new rows land.
-  if (!opts.forceRebuild && !opts.appendOnly) {
-    const fkColumn =
-      order.sourceType === "SO" ? "salesOrderId" : "consignmentOrderId";
-    const existing = await db
-      .prepare(
-        `SELECT id, poNo, productName, quantity, status FROM production_orders
-           WHERE ${fkColumn} = ? AND status <> 'CANCELLED' ORDER BY lineNo`,
-      )
-      .bind(order.id)
-      .all<{
-        id: string;
-        poNo: string;
-        productName: string | null;
-        quantity: number;
-        status: string;
-      }>();
-    const existingRows = existing.results ?? [];
-    if (existingRows.length > 0) {
-      return {
-        statements: [],
-        created: existingRows.map((r) => ({
-          id: r.id,
-          poNo: r.poNo,
-          productName: r.productName ?? "",
-          quantity: r.quantity,
-          status: r.status,
-        })),
-        preExisting: true,
-      };
-    }
+  const existingPos =
+    opts.forceRebuild || opts.appendOnly
+      ? null
+      : db
+          .prepare(
+            `SELECT id, poNo, productName, quantity, status FROM production_orders
+           WHERE ${order.sourceType === "SO" ? "salesOrderId" : "consignmentOrderId"} = ? AND status <> 'CANCELLED' ORDER BY lineNo`,
+          )
+          .bind(order.id)
+          .all<{
+            id: string;
+            poNo: string;
+            productName: string | null;
+            quantity: number;
+            status: string;
+          }>();
+
+  // Started together so they share a trip. The seeds fill tables no other read here uses.
+  const [existing, leadTimes, hookkaDDBuffer, leadTimeSettings, deptRes, bomByProduct] = await Promise.all([
+    existingPos,
+    loadLeadTimes(db),
+    loadHookkaDDBuffer(db),
+    loadLeadTimeSettings(db),
+    db.prepare("SELECT id, code, name FROM departments").all<{ id: string; code: string; name: string }>(),
+    loadBoms(db, sortedItems.map((it) => it.productCode ?? "")),
+    ensureLeadTimesSeeded(db),
+    ensureHookkaDDBufferSeeded(db),
+  ]);
+
+  // Global ON/OFF toggle for lead-time auto-scheduling (kv_config →
+  // 'lead-time-settings'). Default TRUE = current behaviour. When OFF, every
+  // job_card dueDate written below is left BLANK ("") so staff fill it in
+  // manually instead of the reverse-scheduler "making a mess". Lead-time math,
+  // targetEndDate, and the schedule anchor are all unchanged — only the
+  // dueDate values that land on job_cards are blanked.
+  const blankDueDates = !leadTimeSettings.autoScheduleEnabled;
+
+  const existingRows = existing?.results ?? [];
+  if (existingRows.length > 0) {
+    return {
+      statements: [],
+      created: existingRows.map((r) => ({
+        id: r.id,
+        poNo: r.poNo,
+        productName: r.productName ?? "",
+        quantity: r.quantity,
+        status: r.status,
+      })),
+      preExisting: true,
+    };
   }
 
-  await ensureProductionOrderSourceLine(db);
-
   // ---- Department lookup ----
-  const deptRes = await db
-    .prepare("SELECT id, code, name FROM departments")
-    .all<{ id: string; code: string; name: string }>();
   const deptByCode = new Map<string, { id: string; name: string }>();
   for (const d of deptRes.results ?? []) {
     deptByCode.set(d.code, { id: d.id, name: d.name });
@@ -498,9 +565,9 @@ export async function createProductionOrdersForOrder(
 
   const nowIso = new Date().toISOString();
   const today = todayYmdMY();
-  const statements: D1PreparedStatement[] = [];
+  const productionOrderRows: unknown[][] = [];
+  const jobCardRows: unknown[][] = [];
   const created: CreatedProductionOrder[] = [];
-  const sortedItems = [...items].sort((a, b) => a.lineNo - b.lineNo);
 
   // FAB_CUT consolidation buffer (Option C, see top-of-file aggregator block).
   // Per-piece FC slots collected here during the items loop are merged after
@@ -560,28 +627,7 @@ export async function createProductionOrdersForOrder(
           : "";
 
       // ---- BOM → WIP breakdown ----
-      type BomRow = {
-        wipComponents: string | null;
-        l1Processes: string | null;
-        baseModel: string | null;
-      };
-      let bomRow = await db
-        .prepare(
-          `SELECT wipComponents, l1Processes, baseModel FROM bom_templates
-             WHERE productCode = ? AND versionStatus = 'ACTIVE'
-             ORDER BY effectiveFrom DESC LIMIT 1`,
-        )
-        .bind(productCode)
-        .first<BomRow>();
-      if (!bomRow) {
-        bomRow = await db
-          .prepare(
-            `SELECT wipComponents, l1Processes, baseModel FROM bom_templates
-               WHERE productCode = ? ORDER BY effectiveFrom DESC LIMIT 1`,
-          )
-          .bind(productCode)
-          .first<BomRow>();
-      }
+      const bomRow = bomByProduct.get(productCode);
 
       const variants: BomVariantContext = {
         productCode: item.productCode ?? "",
@@ -790,58 +836,45 @@ export async function createProductionOrdersForOrder(
       // exact scope the job cards were built with, even if the SO line is
       // edited later. ⚠ unquoted camelCase folds to `repairscope`; read it
       // dual-key.
-      statements.push(
-        db
-          .prepare(
-            `INSERT OR IGNORE INTO production_orders (id, poNo, salesOrderId, salesOrderNo,
-               consignmentOrderId, companyCOId, lineNo, customerPOId, customerReference,
-               customerName, customerState, companySOId, productId, productCode, productName,
-               itemCategory, sizeCode, sizeLabel, fabricCode, quantity, gapInches,
-               divanHeightInches, legHeightInches, specialOrder, notes, status,
-               currentDepartment, progress, startDate, targetEndDate, completedDate,
-               rackingNumber, stockedIn, repairScope, created_at, updated_at, source_line_no)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          )
-          .bind(
-            poId,
-            poNo,
-            insertSalesOrderId,
-            insertSalesOrderNo,
-            insertConsignmentOrderId,
-            insertCompanyCOId,
-            poSequence,
-            order.customerPOId ?? "",
-            order.reference ?? "",
-            order.customerName,
-            order.customerState ?? "",
-            insertCompanySOId,
-            item.productId ?? "",
-            productCode,
-            item.productName ?? "",
-            category,
-            item.sizeCode ?? "",
-            item.sizeLabel ?? "",
-            item.fabricCode ?? "",
-            perPoQty,
-            item.gapInches,
-            item.divanHeightInches,
-            item.legHeightInches,
-            item.specialOrder ?? "",
-            item.notes ?? "",
-            "PENDING",
-            currentDept,
-            0,
-            startDate,
-            poTargetEnd,
-            null,
-            "",
-            0,
-            serializeRepairScope(repairScope),
-            nowIso,
-            nowIso,
-            item.lineNo,
-          ),
-      );
+      productionOrderRows.push([
+        poId,
+        poNo,
+        insertSalesOrderId,
+        insertSalesOrderNo,
+        insertConsignmentOrderId,
+        insertCompanyCOId,
+        poSequence,
+        order.customerPOId ?? "",
+        order.reference ?? "",
+        order.customerName,
+        order.customerState ?? "",
+        insertCompanySOId,
+        item.productId ?? "",
+        productCode,
+        item.productName ?? "",
+        category,
+        item.sizeCode ?? "",
+        item.sizeLabel ?? "",
+        item.fabricCode ?? "",
+        perPoQty,
+        item.gapInches,
+        item.divanHeightInches,
+        item.legHeightInches,
+        item.specialOrder ?? "",
+        item.notes ?? "",
+        "PENDING",
+        currentDept,
+        0,
+        startDate,
+        poTargetEnd,
+        null,
+        "",
+        0,
+        serializeRepairScope(repairScope),
+        nowIso,
+        nowIso,
+        item.lineNo,
+      ]);
 
       // ---- job_cards — one per (WIP × dept), with FAB_CUT diverted to the
       // SO-wide aggregator (Option C, 2026-05-01).
@@ -885,43 +918,25 @@ export async function createProductionOrdersForOrder(
 
         const jcId = deriveJobCardId(poId, p.wipKey, p.deptCode);
         const isFirstDeptForWip = p.sequence === 0;
-        statements.push(
-          db
-            .prepare(
-              `INSERT OR IGNORE INTO job_cards (id, productionOrderId, departmentId, departmentCode,
-                 departmentName, sequence, status, dueDate, wipKey, wipCode, wipType, wipLabel,
-                 wipQty, prerequisiteMet, pic1Id, pic1Name, pic2Id, pic2Name, completedDate,
-                 estMinutes, actualMinutes, category, productionTimeMinutes, overdue, rackingNumber, branchKey)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            )
-            .bind(
-              jcId,
-              poId,
-              p.deptId,
-              p.deptCode,
-              p.deptName,
-              p.sequence,
-              "WAITING",
-              p.dueDate,
-              p.wipKey,
-              p.wipCode,
-              p.wipType,
-              p.wipLabel,
-              p.wipQty,
-              isFirstDeptForWip ? 1 : 0,
-              null,
-              "",
-              null,
-              "",
-              null,
-              p.minutes,
-              null,
-              p.category,
-              p.minutes,
-              "PENDING",
-              null,
-              p.branchKey ?? "",
-            ),
+        jobCardRows.push(
+          jobCardRow({
+            id: jcId,
+            poId,
+            deptId: p.deptId,
+            deptCode: p.deptCode,
+            deptName: p.deptName,
+            sequence: p.sequence,
+            dueDate: p.dueDate,
+            wipKey: p.wipKey,
+            wipCode: p.wipCode,
+            wipType: p.wipType,
+            wipLabel: p.wipLabel,
+            wipQty: p.wipQty,
+            prerequisiteMet: isFirstDeptForWip,
+            minutes: p.minutes,
+            category: p.category,
+            branchKey: p.branchKey ?? "",
+          }),
         );
       }
 
@@ -951,44 +966,26 @@ export async function createProductionOrdersForOrder(
         const deptMeta = deptByCode.get(l1p.deptCode);
         if (!deptMeta) continue;
         const jcId = deriveJobCardId(poId, "FG", l1p.deptCode);
-        statements.push(
-          db
-            .prepare(
-              `INSERT OR IGNORE INTO job_cards (id, productionOrderId, departmentId, departmentCode,
-                 departmentName, sequence, status, dueDate, wipKey, wipCode, wipType, wipLabel,
-                 wipQty, prerequisiteMet, pic1Id, pic1Name, pic2Id, pic2Name, completedDate,
-                 estMinutes, actualMinutes, category, productionTimeMinutes, overdue, rackingNumber, branchKey)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            )
-            .bind(
-              jcId,
-              poId,
-              deptMeta.id,
-              l1p.deptCode,
-              deptMeta.name,
-              99, // high sequence so nothing else treats this as "first in chain"
-              "WAITING",
-              // Auto-schedule OFF => leave FG-level dueDate blank too.
-              blankDueDates ? "" : packingAnchor || poTargetEnd,
-              "FG",
-              productCode,
-              "FG",
-              productCode,
-              perPoQty,
-              0,
-              null,
-              "",
-              null,
-              "",
-              null,
-              l1p.minutes,
-              null,
-              l1p.category,
-              l1p.minutes,
-              "PENDING",
-              null,
-              "",
-            ),
+        jobCardRows.push(
+          jobCardRow({
+            id: jcId,
+            poId,
+            deptId: deptMeta.id,
+            deptCode: l1p.deptCode,
+            deptName: deptMeta.name,
+            sequence: 99, // high sequence so nothing else treats this as "first in chain"
+            // Auto-schedule OFF => leave FG-level dueDate blank too.
+            dueDate: blankDueDates ? "" : packingAnchor || poTargetEnd,
+            wipKey: "FG",
+            wipCode: productCode,
+            wipType: "FG",
+            wipLabel: productCode,
+            wipQty: perPoQty,
+            prerequisiteMet: false,
+            minutes: l1p.minutes,
+            category: l1p.category,
+            branchKey: "",
+          }),
         );
       }
 
@@ -1012,47 +1009,52 @@ export async function createProductionOrdersForOrder(
   if (fcSlotsForSo.length > 0) {
     const mergedFc = aggregateFcSlots(fcSlotsForSo, companyOrderId || order.id, numberAfter > 0);
     for (const m of mergedFc) {
-      statements.push(
-        db
-          .prepare(
-            `INSERT OR IGNORE INTO job_cards (id, productionOrderId, departmentId, departmentCode,
-               departmentName, sequence, status, dueDate, wipKey, wipCode, wipType, wipLabel,
-               wipQty, prerequisiteMet, pic1Id, pic1Name, pic2Id, pic2Name, completedDate,
-               estMinutes, actualMinutes, category, productionTimeMinutes, overdue, rackingNumber, branchKey)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          )
-          .bind(
-            m.jcId,
-            m.poId,
-            m.deptId,
-            m.deptCode,
-            m.deptName,
-            m.sequence,
-            "WAITING",
-            m.dueDate,
-            m.wipKey,
-            m.wipCode,
-            m.wipType,
-            m.wipLabel,
-            m.wipQty,
-            1, // FAB_CUT is always the first dept in its chain → prerequisiteMet=1
-            null,
-            "",
-            null,
-            "",
-            null,
-            m.minutes,
-            null,
-            m.category,
-            m.minutes,
-            "PENDING",
-            null,
-            m.branchKey,
-          ),
+      jobCardRows.push(
+        jobCardRow({
+          id: m.jcId,
+          poId: m.poId,
+          deptId: m.deptId,
+          deptCode: m.deptCode,
+          deptName: m.deptName,
+          sequence: m.sequence,
+          dueDate: m.dueDate,
+          wipKey: m.wipKey,
+          wipCode: m.wipCode,
+          wipType: m.wipType,
+          wipLabel: m.wipLabel,
+          wipQty: m.wipQty,
+          prerequisiteMet: true, // FAB_CUT is always the first dept in its chain
+          minutes: m.minutes,
+          category: m.category,
+          branchKey: m.branchKey,
+        }),
       );
     }
   }
 
+  const statements = [
+    ...chunkList(productionOrderRows, ROWS_PER_INSERT).map((rows) =>
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO production_orders (id, poNo, salesOrderId, salesOrderNo,
+           consignmentOrderId, companyCOId, lineNo, customerPOId, customerReference,
+           customerName, customerState, companySOId, productId, productCode, productName,
+           itemCategory, sizeCode, sizeLabel, fabricCode, quantity, gapInches,
+           divanHeightInches, legHeightInches, specialOrder, notes, status,
+           currentDepartment, progress, startDate, targetEndDate, completedDate,
+           rackingNumber, stockedIn, repairScope, created_at, updated_at, source_line_no)
+           VALUES ${tuples(rows)}`,
+        )
+        .bind(...rows.flat()),
+    ),
+    ...chunkList(jobCardRows, ROWS_PER_INSERT).map((rows) =>
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO job_cards (${JOB_CARD_COLUMNS}) VALUES ${tuples(rows)}`,
+        )
+        .bind(...rows.flat()),
+    ),
+  ];
   return { statements, created, preExisting: false };
 }
 

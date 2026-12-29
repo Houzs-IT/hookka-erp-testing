@@ -18,6 +18,7 @@
 // that file will be repurposed for the shipment role (DO equivalent for
 // CO) — see PR 3.
 // ---------------------------------------------------------------------------
+import { fewTrips, joinedBatch } from "../lib/db-reads";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
@@ -1751,8 +1752,9 @@ app.post("/:id/confirm", async (c) => {
 
   // Build production orders via the shared service. The same function SO
   // confirm uses — sourceType discriminates which FK column gets written.
+  const few = fewTrips(c.var.DB);
   const result = await createProductionOrdersForOrder(
-    c.var.DB,
+    few,
     {
       id: orderRow.id,
       sourceType: "CO",
@@ -1787,13 +1789,13 @@ app.post("/:id/confirm", async (c) => {
   const stmts = [...result.statements];
   if (!result.preExisting) {
     stmts.push(
-      c.var.DB.prepare(
+      few.prepare(
         "UPDATE consignment_orders SET status = 'CONFIRMED', updated_at = ? WHERE id = ?",
       ).bind(new Date().toISOString(), id),
     );
   }
   if (stmts.length > 0) {
-    await c.var.DB.batch(stmts);
+    await joinedBatch(few, stmts);
     await invalidateProductionListCaches(c, getOrgId(c));
   }
   if (!result.preExisting) {

@@ -91,7 +91,9 @@ test("SO polish 1/5/6/7 (BUG-657): no floating bar, current create text, mobile 
   assert.doesNotMatch(read("src/pages/m/config/forms.ts"), /from the desktop app/);
   assert.match(read("src/router.tsx"), /<SM><MobileLayout \/><\/SM>/);
   const so = read("src/api/routes/sales-orders.ts");
-  assert.equal((so.match(/body\.changedBy = await actorName\(c, body\.changedBy\);/g) ?? []).length, 3);
+  assert.equal((so.match(/body\.changedBy = await actorName\(c, body\.changedBy\);/g) ?? []).length, 2);
+  // Confirm looks the name up in the same trip as its other checks, then stores it.
+  assert.match(so, /const \[dup, changedBy, incompleteProducts, actor\] = await Promise\.all\(\[[\s\S]*?\n    actorName\(c, body\.changedBy, few\),[\s\S]*?\n  body\.changedBy = changedBy;/);
 });
 
 test("DO polish 1/2 (BUG-658): repair note on service lines; the Dispatched DO's button says where it goes", () => {
