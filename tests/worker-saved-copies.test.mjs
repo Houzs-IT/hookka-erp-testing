@@ -57,7 +57,8 @@ const { saveEnded, saveStarted } = await import("../src/lib/saves-in-flight.ts")
 const signIn = (id) => store.set("hookka.worker.me", JSON.stringify({ id, name: id }));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (ok) => {
-  for (let i = 0; i < 200 && !ok(); i++) await wait(5);
+  // By the clock: 200 turns of 5 ms are 3 s on Windows and 1 s on Linux, shorter than the page's own second try.
+  for (const end = Date.now() + 10_000; !ok() && Date.now() < end;) await wait(5);
   assert.ok(ok(), "never happened");
 };
 const settle = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); };
