@@ -149,7 +149,7 @@ existing features look similar but are not this one:
   payments netted oldest-first, floored at zero.
   - **Pay month = PI month + the supplier's term in months.** The term comes from
     `suppliers.paymentTerms`, which the supplier list shows as "Terms". Its dropdown offers COD,
-    NET15, NET30, NET45 and NET60; imported rows also hold `C.O.D.`. Parse it the same way as
+    NET15, NET30, NET45, NET60, NET75, NET90 and NET120 (`src/lib/supplier-terms.ts`); imported rows also hold `C.O.D.`. Parse it the same way as
     customer terms.
   - The legacy `suppliers.creditTerm` column (all `C.O.D.`) is ignored. `paymentTerms` is only
     displayed on the PO and PI forms and drives nothing else.
