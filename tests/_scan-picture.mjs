@@ -1,7 +1,10 @@
 // Pictures of our printed codes as a phone takes them: paper in millimetres, seen
 // tilted, a little soft, noisy and unevenly lit. Everything is invented.
 import QRCode from "qrcode";
-import { Code128Reader } from "@zxing/library";
+import zxing from "@zxing/library";
+
+// Off the default: Node 22 does not list this CommonJS package's names one by one.
+const { Code128Reader } = zxing;
 
 export function random(seed) {
   let a = seed >>> 0;

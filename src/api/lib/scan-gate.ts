@@ -25,6 +25,7 @@
 // ---------------------------------------------------------------------------
 import { isOutsourceWorker } from "../../lib/labour-to-date";
 import { deptLabel } from "../../lib/status-labels";
+import { isNoAnswer } from "./supabase-compat";
 import { todayYmdMalaysia } from "./worker-penalties";
 
 type Db = {
@@ -110,6 +111,13 @@ const homeDeptOf = (punch: Row | null | undefined, worker: Row | null | undefine
   return of(punch) || of(worker) || null;
 };
 
+/** No table yet = no scan. A busy database is not "no scan": the worker would
+ *  be told to scan a department QR that they already scanned. */
+const noScans = (e: unknown): { results: Row[] } => {
+  if (isNoAnswer(e)) throw e;
+  return { results: [] };
+};
+
 /** Today's facts for one worker, read together. */
 export async function loadScanDay(db: Db, workerId: string, now: Date = new Date()): Promise<ScanDay> {
   const date = todayYmdMalaysia(now);
@@ -123,7 +131,7 @@ export async function loadScanDay(db: Db, workerId: string, now: Date = new Date
       .prepare("SELECT departmentcode FROM dept_scan_events WHERE workerid = ? AND date = ? ORDER BY atmin, createdat")
       .bind(workerId, date)
       .all<Record<string, unknown>>()
-      .catch(() => ({ results: [] as Record<string, unknown>[] })), // no table yet = no scan
+      .catch(noScans),
   ]);
   return {
     isOutsource:
@@ -179,6 +187,8 @@ export type PhoneScanDay = {
   depts?: string[];
   /** On shift, without a department of their own and no QR scanned yet: the phone says so at once. */
   first?: "DEPT_SCAN_FIRST";
+  /** The day could not be read. The phone then holds nothing back, so it gets no department either. */
+  unknown?: true;
 };
 
 /** Best effort: the phone's own check is a courtesy, the server decides again on Complete. */
@@ -192,7 +202,7 @@ export async function phoneScanDay(db: Db, workerId: string, own: SharedHalf, no
     return depts.length > 0 ? { sharedDept } : { sharedDept, first: "DEPT_SCAN_FIRST" };
   } catch (e) {
     console.warn("[scan-gate] could not read the worker's day for the phone:", e);
-    return { sharedDept: own };
+    return { sharedDept: own, unknown: true };
   }
 }
 
@@ -208,7 +218,7 @@ export async function loadWorkersAtDept(db: D1Database, dept: string, now: Date 
     .prepare("SELECT workerid, departmentcode FROM dept_scan_events WHERE date = ? ORDER BY atmin, createdat")
     .bind(date)
     .all<Record<string, unknown>>()
-    .catch(() => ({ results: [] as Record<string, unknown>[] })); // no table yet = no scan
+    .catch(noScans);
   const [people, punches, deptScans] = await Promise.all([
     db
       .prepare(

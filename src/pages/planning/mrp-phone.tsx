@@ -1,5 +1,6 @@
 // The MRP page on a phone: what is short first, one card per material, every computer value one tap away. All numbers,
 // choices and actions come from the MRP page (mrp.tsx); this file only lays them out.
+import { PhoneFilterButton } from "@/components/ui/phone-filter-button";
 import { useState, type ReactNode } from "react";
 
 type Tone = "short" | "late" | "coming" | "ok";
@@ -91,40 +92,36 @@ function Facts({ rows }: { rows: [string, string][] }) {
   );
 }
 
-function Card({ card, open, onOpen }: { card: PhoneCard; open: boolean; onOpen: () => void }) {
+const num = (v: string): string => (v === "—" ? "0" : v);
+
+/** Three short lines; a tap shows the rest. `ticking`: rows are being chosen to order. */
+function Card({ card, open, onOpen, ticking }: { card: PhoneCard; open: boolean; onOpen: () => void; ticking: boolean }) {
   return (
-    <article className="rounded-xl border border-[#E2DDD8] bg-white p-3">
+    <article className="rounded-xl border border-[#E2DDD8] bg-white px-3 py-2.5">
+      <div role="button" tabIndex={0} aria-expanded={open} aria-label={`${card.code}, ${open ? "show less" : "show all details"}`} onClick={onOpen}
+        onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) onOpen(); }}>
       <div className="flex items-start gap-2.5">
-        {card.onTick && <input type="checkbox" className={tick} checked={card.ticked} onChange={card.onTick} aria-label={`Tick ${card.code} to order`} />}
+        {ticking && card.onTick && <input type="checkbox" className={tick} checked={card.ticked} onClick={(e) => e.stopPropagation()} onChange={card.onTick} aria-label={`Tick ${card.code} to order`} />}
         <div className="min-w-0 flex-1">
-          <div className="break-words text-[15px] font-bold text-[#1F1D1B]">{card.code}</div>
-          <div className="break-words text-[13px] text-[#6B7280]">{card.description}</div>
+          <div className="break-words text-sm font-bold text-[#1F1D1B]">{card.code}</div>
+          <div className="truncate text-[12.5px] text-[#6B7280]">{card.description}</div>
         </div>
         <div className={`max-w-[45%] text-right text-[13px] font-bold ${TONE[card.tone]}`}>{card.state}</div>
       </div>
-      <div className="mt-2 grid grid-cols-4 gap-1 text-center tabular-nums">
-        {([["Need", card.need], ["Stock", card.stock], ["On order", card.onOrder], ["Short", card.short]] as const).map(([k, v]) => (
-          <div key={k} className="rounded-lg bg-[#FAF8F4] py-1">
-            <div className={`text-sm font-bold ${k === "Short" && v !== "—" ? "text-[#B42318]" : "text-[#111827]"}`}>{v === "—" ? "0" : v}</div>
-            <div className="text-[11px] text-[#6B7280]">{k}</div>
-          </div>
-        ))}
+      <div className="text-[12.5px] tabular-nums text-[#6B7280]">
+        Need {num(card.need)} · Stock {num(card.stock)} · On order {num(card.onOrder)}
       </div>
-      <div className="mt-2 text-[13px] text-[#374151]">
-        Need by {card.needBy} · {card.orders}
-        {card.orderBy && <span className={card.orderByPast ? "font-bold text-[#B42318]" : ""}> · Order by {card.orderBy}</span>}
+      <div className="text-[12.5px] text-[#6B7280]">
+        {card.orderBy ? <span className={card.orderByPast ? "font-bold text-[#B42318]" : ""}>Order by {card.orderBy}</span> : <>Need by {card.needBy}</>} · {card.orders}
       </div>
-      <div className="text-[13px] text-[#6B7280]">{card.supplier}</div>
-      <button type="button" className="min-h-11 text-sm font-bold text-[#6B5C32]" aria-expanded={open} onClick={onOpen}>
-        {open ? "Show less" : "Show all details"}
-      </button>
+      </div>
       {open && (
-        <div className="space-y-2.5">
-          <Facts rows={card.details} />
+        <div className="mt-2 space-y-2.5">
+          <Facts rows={[["Short", num(card.short)], ["Need by", card.needBy], ["Supplier", card.supplier], ...card.details]} />
           {card.lines.map((l) => (
             <div key={l.key} className="rounded-lg border border-[#EFEBE3] p-2.5">
               <div className="mb-1.5 flex items-center gap-2.5">
-                {l.onTick && <input type="checkbox" className={tick} checked={l.ticked} onChange={l.onTick} aria-label={`Tick ${l.order}`} />}
+                {ticking && l.onTick && <input type="checkbox" className={tick} checked={l.ticked} onChange={l.onTick} aria-label={`Tick ${l.order}`} />}
                 <span className="break-words text-sm font-bold text-[#6B5A2E]">{l.order}</span>
               </div>
               <Facts rows={l.facts} />
@@ -141,13 +138,13 @@ function Card({ card, open, onOpen }: { card: PhoneCard; open: boolean; onOpen: 
 }
 
 export function MrpPhone(p: Props) {
-  const [filters, setFilters] = useState(false);
-  const [more, setMore] = useState(false);
+  const [choosing, setChoosing] = useState(false);
+  const ticking = choosing || p.picked > 0;
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [showUnplanned, setShowUnplanned] = useState(false);
   const allOpen = p.cards.length > 0 && p.cards.every((c) => open.has(c.id));
   const toggle = (id: string) => setOpen((o) => { const n = new Set(o); if (!n.delete(id)) n.add(id); return n; });
-  const active = (p.from || p.to ? 1 : 0) + (p.dateType !== "needBy" ? 1 : 0) + (p.showNoDate ? 0 : 1) + (p.mode === "combined" ? 0 : 1);
+  const active = (p.from || p.to ? 1 : 0) + (p.dateType !== "needBy" ? 1 : 0) + (p.showNoDate ? 0 : 1) + (p.mode === "combined" ? 0 : 1) + (p.tabs.length > 0 && p.tab !== p.tabs[0].key ? 1 : 0);
   if (p.loading) return <div className="py-16 text-center text-[#6B7280]">Calculating MRP…</div>;
   if (p.failed) {
     return (
@@ -159,32 +156,28 @@ export function MrpPhone(p: Props) {
   }
   return (
     <div className="space-y-2.5 pb-24">
-      <div className="flex items-center gap-2 text-xs text-[#6B7280]">
-        <span>Calculated {p.asOf}</span>
-        <button type="button" className="min-h-11 px-1 font-bold text-[#6B5C32]" onClick={p.onRefresh} disabled={p.refreshing}>{p.refreshing ? "Refreshing…" : "Refresh"}</button>
-        <button type="button" className={`${button} ml-auto`} aria-expanded={more} onClick={() => setMore((v) => !v)}>More</button>
-      </div>
-      {more && (
-        <div className="grid grid-cols-2 gap-2">
-          <button type="button" className={button} onClick={() => { setMore(false); p.onLeadTimes(); }}>Lead times</button>
-          <button type="button" className={button} onClick={p.onExport} disabled={p.exporting}>{p.exporting ? "Exporting…" : "Export to Excel"}</button>
-          {p.onExportTab && <button type="button" className={button} onClick={p.onExportTab} disabled={p.exporting}>Export this group</button>}
-          <button type="button" className={button} onClick={() => { setMore(false); setOpen(allOpen ? new Set() : new Set(p.cards.map((c) => c.id))); }}>{allOpen ? "Close all details" : "Open all details"}</button>
-        </div>
-      )}
-      <div className="flex gap-2 overflow-x-auto" role="tablist" aria-label="Material group">
-        {p.tabs.map((t) => (
-          <button key={t.key} type="button" role="tab" aria-selected={p.tab === t.key} className={chip(p.tab === t.key)} onClick={() => p.setTab(t.key)}>
-            {t.label} {t.short}
-          </button>
-        ))}
+      {/* These sit behind "⋯" in the bar. */}
+      <div data-phone-head>
+        <button type="button" data-phone-fold onClick={() => setChoosing(!ticking)} disabled={p.picked > 0}>{ticking ? "Stop selecting" : "Select materials to order"}</button>
+        <button type="button" data-phone-fold onClick={p.onRefresh} disabled={p.refreshing}>{p.refreshing ? "Refreshing…" : "Refresh"}</button>
+        <button type="button" data-phone-fold onClick={p.onLeadTimes}>Lead times</button>
+        <button type="button" data-phone-fold onClick={p.onExport} disabled={p.exporting}>{p.exporting ? "Exporting…" : "Export to Excel"}</button>
+        {p.onExportTab && <button type="button" data-phone-fold onClick={p.onExportTab} disabled={p.exporting}>Export this group</button>}
+        <button type="button" data-phone-fold onClick={() => setOpen(allOpen ? new Set() : new Set(p.cards.map((c) => c.id)))}>{allOpen ? "Close all details" : "Open all details"}</button>
       </div>
       <div className="flex gap-2">
         <input type="search" className={`${box} h-11 min-w-0 flex-1`} placeholder="Material, order, product…" aria-label="Search" value={p.q} onChange={(e) => p.setQ(e.target.value)} />
-        <button type="button" className={button} aria-expanded={filters} onClick={() => setFilters((v) => !v)}>Filter{active ? ` (${active})` : ""}</button>
+        <PhoneFilterButton />
       </div>
-      {filters && (
-        <div className="space-y-2 rounded-xl border border-[#E2DDD8] bg-white p-3 text-sm">
+      <div data-phone-filters data-filters-set={active} className="text-sm">
+        <div className="w-full space-y-2">
+          <div className="flex gap-2" role="tablist" aria-label="Material group">
+            {p.tabs.map((t) => (
+              <button key={t.key} type="button" role="tab" aria-selected={p.tab === t.key} className={chip(p.tab === t.key)} onClick={() => p.setTab(t.key)}>
+                {t.label} {t.short}
+              </button>
+            ))}
+          </div>
           <label className="block">
             Which date
             <select className={`${box} mt-1 h-11`} value={p.dateType} onChange={(e) => p.setDateType(e.target.value)}>
@@ -208,18 +201,16 @@ export function MrpPhone(p: Props) {
               <option value="perso">Per SO: one per supplier per order</option>
             </select>
           </label>
-          <div className="flex gap-2">
-            <button type="button" className={button} onClick={() => { p.setFrom(""); p.setTo(""); p.setDateType("needBy"); p.setShowNoDate(true); p.setMode("combined"); }}>Clear</button>
-            <button type="button" className={`${button} flex-1`} onClick={() => setFilters(false)}>Show {p.cards.length} rows</button>
-          </div>
+          <button type="button" className={button} onClick={() => { p.setFrom(""); p.setTo(""); p.setDateType("needBy"); p.setShowNoDate(true); p.setMode("combined"); }}>Clear</button>
         </div>
-      )}
+      </div>
       <div className="flex gap-2" role="group" aria-label="Which materials">
         <button type="button" className={chip(p.onlyShort)} aria-pressed={p.onlyShort} onClick={() => p.setOnlyShort(true)}>To order {p.shortCount}</button>
         <button type="button" className={chip(!p.onlyShort)} aria-pressed={!p.onlyShort} onClick={() => p.setOnlyShort(false)}>Show all {p.allCount}</button>
       </div>
-      {p.cards.map((c) => <Card key={c.id} card={c} open={open.has(c.id)} onOpen={() => toggle(c.id)} />)}
+      {p.cards.map((c) => <Card key={c.id} card={c} open={open.has(c.id)} onOpen={() => toggle(c.id)} ticking={ticking} />)}
       {p.cards.length === 0 && <div className="py-8 text-center text-sm text-[#6B7280]">{p.allCount ? "Nothing to order here." : "Nothing matches, or no open production order needs material."}</div>}
+      <div className="text-[11px] text-[#6B7280]">Calculated {p.asOf}</div>
       {p.notes.map((n) => <div key={n} className="text-xs font-semibold text-[#8A6A12]">{n}</div>)}
       {p.unplanned.length > 0 && (
         <div className="text-xs font-semibold text-[#8A6A12]">

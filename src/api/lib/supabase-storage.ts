@@ -166,6 +166,7 @@ export async function putFile(
     | string
     | null,
   contentType?: string,
+  signal?: AbortSignal,
 ): Promise<string> {
   // Two call shapes:
   //   putFile(env, key, body, contentType)            — legacy (DEFAULT_BUCKET)
@@ -195,6 +196,7 @@ export async function putFile(
       "x-upsert": "true",
     },
     body: body as BodyInit,
+    signal,
   });
   if (!res.ok) {
     const text = await safeReadText(res);

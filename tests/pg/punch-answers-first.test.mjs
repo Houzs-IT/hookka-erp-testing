@@ -111,3 +111,36 @@ test("payslip approved, a dock by hand or hours typed before the work is done: t
   assert.deepEqual(left("byHand"), [[6], [[2, "MANUAL"]], null]);
   assert.deepEqual(left("typed"), [[8], [[3, "AUTO"]], null]);
 });
+
+test("the office corrects the times while the database gives up half way: all of it or nothing", async () => {
+  shortDay("desk");
+  db.raw.prepare("INSERT INTO dept_scan_events (id, workerid, date, departmentcode, atmin, createdat) VALUES ('scan-desk', 'desk', ?, 'FAB_SEW', 480, '2027-03-02T00:00:00.000Z')").run(TUE);
+  assert.equal(await finishPunch(db, "a-desk"), true);
+  const put = async (clockOut) => {
+    const later = [];
+    const res = await app.request("http://localhost/api/attendance/a-desk/times", { method: "PUT", headers: { "Content-Type": "application/json", authorization: "Bearer office-test-session" }, body: JSON.stringify({ clockOut }) },
+      env, { waitUntil(p) { later.push(p); }, passThroughOnException() {} });
+    const body = await res.json();
+    await Promise.allSettled(later);
+    return { status: res.status, body };
+  };
+  const out = () => all("SELECT clock_out AS o FROM attendance_records WHERE id = 'a-desk'")[0].o;
+  // The old hours are deleted by then; this read is caught by its loader ("no scans").
+  db.raw.exec("ALTER TABLE dept_scan_events RENAME TO scans_kept");
+  db.raw.prepare("CREATE FUNCTION no_answer() RETURNS boolean LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'canceling statement due to statement timeout' USING ERRCODE = '57014'; END $$").run();
+  db.raw.exec("CREATE VIEW dept_scan_events AS SELECT * FROM scans_kept WHERE no_answer()");
+  const cut = await put("16:00");
+  assert.ok(cut.status >= 500, JSON.stringify(cut)); // a question cut off for its length is a 500, a busy database a 503
+  assert.deepEqual([left("desk"), out()], [DONE, "15:00"]);
+  db.raw.exec("DROP VIEW dept_scan_events; ALTER TABLE scans_kept RENAME TO dept_scan_events");
+  // The same while the new hours are being written: a refused write is not on the adapter's list of refused reads.
+  db.raw.prepare("CREATE FUNCTION no_answer_row() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'canceling statement due to statement timeout' USING ERRCODE = '57014'; END $$").run();
+  db.raw.exec("CREATE TRIGGER no_hours BEFORE INSERT ON working_hour_entries FOR EACH ROW EXECUTE FUNCTION no_answer_row()");
+  const cutWriting = await put("16:00");
+  assert.ok(cutWriting.status >= 500, JSON.stringify(cutWriting));
+  assert.deepEqual([left("desk"), out()], [DONE, "15:00"]);
+  db.raw.exec("DROP TRIGGER no_hours ON working_hour_entries");
+  const done = await put("16:00");
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  assert.deepEqual([left("desk"), out()], [[[7], [[2, "AUTO"]], null], "16:00"]);
+});

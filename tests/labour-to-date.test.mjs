@@ -124,8 +124,8 @@ test("the P&L's report-layer labour carries labour to date for the running month
   // GET /forecast/dept-actuals); labourInjectionLines posts its result.
   assert.match(fn, /return \{ byDept: tdByDept, map: tdMap \};/);
   assert.match(fn, /labourDebitLines\(byDept, map\)/);
-  // Unreadable → the whole-month figures, as before.
-  assert.match(fn, /catch \{ \/\* unreadable → the whole-month figures below, as before \*\/ \}/);
+  // Unreadable → the whole-month figures, as before; but no answer from a busy database is no figure at all.
+  assert.match(fn, /if \(isNoAnswer\(e\)\) throw e;.*\n\s*\/\* unreadable → the whole-month figures below, as before \*\//);
 });
 
 test("the dashboard's salary stacks for the running month are labour to date too", () => {

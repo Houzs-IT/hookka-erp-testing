@@ -71,11 +71,13 @@ test("it stops when a round saves nothing, and never repeats a refusal", async (
 
 test("desktop and phone pages wire Select all and per-row ticks; the hook sends one at a time", () => {
   const desk = readFileSync(new URL("../src/pages/settings/AiConnectorApprovals.tsx", import.meta.url), "utf8");
-  assert.match(desk, /Select all \(\{selectable\.length\}\)/);
+  assert.match(desk, /<PickAllLine pick=\{pick\}/);
+  assert.match(desk, /selectableIds\(modWaiting\)/);
+  assert.match(readFileSync(new URL("../src/pages/settings/AiPickParts.tsx", import.meta.url), "utf8"), /Select all\{what\} \(\{pick\.shown\.length\}\)/);
   assert.match(desk, /Approve selected \(\$\{targetCount\}\)/);
   assert.match(desk, /aria-label=\{`Select: \$\{r\.title\}`\}/);
   const phone = readFileSync(new URL("../src/pages/m/screens/AiApprovalsScreen.tsx", import.meta.url), "utf8");
-  assert.match(phone, /Select all \(\{selectable\.length\}\)/);
+  assert.match(readFileSync(new URL("../src/pages/m/components/PhonePick.tsx", import.meta.url), "utf8"), /Select all \(\{pick\.shown\.length\}\)/);
   assert.match(phone, /selectableIds\(ownWaiting\)/);
   const hook = readFileSync(new URL("../src/pages/settings/useAiApprovals.ts", import.meta.url), "utf8");
   assert.match(hook, /runInOrder\(ordered/);

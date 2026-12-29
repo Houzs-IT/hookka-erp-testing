@@ -24,6 +24,8 @@
 
 import { BUILD_COMMIT } from "../build-stamp";
 import { freshReads } from "./db-reads";
+import { refusedReads, stopIfRefused } from "./refused-reads";
+import { currentTrial } from "./mcp-trial";
 import { memoizeSelfApply, runSelfApply, selfApplyForRead } from "./self-apply";
 import { getSourceSignature } from "./snapshot-freshness";
 import { sha256Hex } from "./mcp-store";
@@ -135,6 +137,8 @@ let bomMemo: { at: number; p: Promise<BomRow[]> } | null = null;
 export function loadActiveBomRowsMemoized(db: DbLike): Promise<BomRow[]> {
   const now = Date.now();
   if (bomMemo && now - bomMemo.at < BOM_MEMO_TTL_MS) return bomMemo.p;
+  // A trial can stop in the middle of a read (mcp-trial.ts): nobody else may wait for it.
+  if (currentTrial()) return loadActiveBomRows(db, null, null);
   const p = loadActiveBomRows(db, null, null);
   bomMemo = { at: now, p };
   void p.catch(() => {
@@ -357,11 +361,18 @@ export function askWorkerCopy(db: DbLike, opts: WorkerCopy) {
       computeFresh: (db: DbLike) => Promise<T>,
     ): Promise<T> {
       const [snap, packVer, sig] = await asked;
-      if (packVer === null) return computeFresh(fresh);
+      // Pay and hours: a read the database refused must not become a figure, stored or not.
+      const compute = async (): Promise<T> => {
+        const before = refusedReads(fresh).length;
+        const data = await computeFresh(fresh);
+        stopIfRefused(fresh, before);
+        return data;
+      };
+      if (packVer === null) return compute();
 
       const make = async (): Promise<{ data: T; stored: Promise<void> }> => {
         askedMs = Date.now();
-        const data = await computeFresh(fresh);
+        const data = await compute();
         const builtAt = new Date(askedMs).toISOString();
         const copy: CopyToStore = {
           tableName: opts.tableName,

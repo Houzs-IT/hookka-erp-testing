@@ -29,6 +29,11 @@ test("all reads start before any answers, and a failed cache read costs only the
     assert.equal(open.length, 8);
     for (const q of open) {
       if (q.sql.includes("cache.hit")) q.done(new Response("no", { status: 422 }));
+      else if (q.sql.includes("double1 AS ms"))
+        q.done(Response.json({ data: [
+          ...Array.from({ length: 30 }, () => ({ ms: 50, path: "/api/worker/me" })),
+          ...Array.from({ length: 10 }, () => ({ ms: 14000, path: "/api/internal/warm-lists" })),
+        ] }));
       else if (q.sql.includes("SELECT double1")) q.done(Response.json({ data: [{ double1: 100 }] }));
       else q.done(Response.json({ data: [] }));
     }
@@ -37,6 +42,9 @@ test("all reads start before any answers, and a failed cache read costs only the
     assert.equal(m.inputs.p95, 100);
     assert.equal(m.inputs.cacheHitRatio, 0);
     assert.deepEqual(m.inputs.keysRefused, []);
+    // The last two hours are what people waited for: the five-minute jobs are left out.
+    assert.equal(m.recent.requests, 30);
+    assert.equal(m.recent.p95, 50);
   } finally {
     globalThis.fetch = real;
   }

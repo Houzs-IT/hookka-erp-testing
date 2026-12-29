@@ -35,12 +35,12 @@ import {
 } from "lucide-react";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
 import { figureOrDash } from "@/lib/loading-figure";
+import { SUPPLIER_TERMS, type PaymentTerms } from "@/lib/supplier-terms";
 
 // ============================================================
 // Types
 // ============================================================
 type SupplierStatus = "ACTIVE" | "INACTIVE" | "BLACKLISTED";
-type PaymentTerms = "NET15" | "NET30" | "NET45" | "NET60" | "COD";
 
 type Supplier = {
   id: string;
@@ -792,11 +792,9 @@ function SupplierBatchEditDialog({
                 className="w-full rounded-md border border-[#E2DDD8] bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#6B5C32]/20 focus:border-[#6B5C32]"
               >
                 <option value="">Pick terms…</option>
-                <option value="COD">COD</option>
-                <option value="NET15">Net 15</option>
-                <option value="NET30">Net 30</option>
-                <option value="NET45">Net 45</option>
-                <option value="NET60">Net 60</option>
+                {SUPPLIER_TERMS.map((t) => (
+                  <option key={t.value} value={t.value}>{t.label}</option>
+                ))}
               </select>
             )}
             {field === "purchaseOrgCode" && (

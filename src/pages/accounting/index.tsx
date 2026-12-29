@@ -18,6 +18,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SearchableSelect } from "@/components/ui/searchable-select";
+import { PhoneFilterButton } from "@/components/ui/phone-filter-button";
 import { DataGrid, type Column, type ContextMenuItem } from "@/components/ui/data-grid";
 import { MoneyInput } from "@/components/ui/money-input";
 import { KEYED_MONTHS, addMonthsYm, clearKeyedCode, keyedInputGroups, planTfFill, tfAutoTicks, tfDefaultTicks, tfToggleOffRow, tfPlanSchedule, tfSupplierLabel, tfTickRows, tfTickedPlan, tfToggleRow, tfToggleTick, type TfForecastSupplier, type TfTicks } from "@/lib/cashflow-forecast";
@@ -116,6 +117,7 @@ import { buildCustomerPaymentVoucher, hasUnallocated, unallocatedSen } from "@/l
 // The Payments hub lists this page's own vouchers PLUS the two payment
 // documents recorded on their own pages, and prints each through its own
 // builder (owner 2026-09-28 「other creditor 的 payment 没出现在 payment voucher?」).
+import { fundTransferReference } from "@/lib/pv-transfer";
 import { buildSupplierPaymentVoucher } from "@/lib/supplier-payment-voucher";
 import type { SupplierPaymentGroup } from "@/lib/supplier-payment-alloc";
 import type { PaymentRecord } from "@/types";
@@ -8592,6 +8594,7 @@ function ApInvoicesTab({ accounts }: { accounts: ChartOfAccount[] }) {
           value={kind}
           onChange={setKind}
         />
+        <div data-phone-filters className="contents">
         <SegmentedChips
           options={AP_STATUS_CHIPS.map((ch) => ({ key: ch.key, label: ch.label, count: statusCount(ch.key) }))}
           value={status}
@@ -8599,6 +8602,7 @@ function ApInvoicesTab({ accounts }: { accounts: ChartOfAccount[] }) {
         />
         <div className="w-64">
           <SearchableSelect value={supplier} onChange={setSupplier} options={supplierOpts} placeholder="All suppliers" allowClear />
+        </div>
         </div>
       </div>
       {/* Tick rows → print them (bills as vouchers, purchase invoices as their PDF) or take them to Excel. */}
@@ -9040,6 +9044,7 @@ function ArInvoicesTab({ accounts }: { accounts: ChartOfAccount[] }) {
           value={kind}
           onChange={setKind}
         />
+        <div data-phone-filters className="contents">
         <SegmentedChips
           options={AR_STATUS_CHIPS.map((ch) => ({ key: ch.key, label: ch.label, count: statusCount(ch.key) }))}
           value={status}
@@ -9047,6 +9052,7 @@ function ArInvoicesTab({ accounts }: { accounts: ChartOfAccount[] }) {
         />
         <div className="w-64">
           <SearchableSelect value={customer} onChange={setCustomer} options={customerOpts} placeholder="All customers / debtors" allowClear />
+        </div>
         </div>
       </div>
       {/* Tick rows → print them (bills as vouchers, invoices as their PDF) or take them to Excel. */}
@@ -11006,7 +11012,8 @@ function GeneralLedgerTab({ accounts }: { accounts: ChartOfAccount[] }) {
         </FinanceTitleActions>
       )}
 
-      <div className="flex flex-wrap items-end gap-3">
+      <PhoneFilterButton />
+      <div data-phone-filters className="flex flex-wrap items-end gap-3">
         {scopeSelect}
         <GlField label="View">
           <select aria-label="View" value={view} onChange={(e) => { setView(e.target.value as typeof view); }} className={GL_CTRL}>
@@ -14169,11 +14176,7 @@ type FtRow = {
 // Only the text after "Transfer <no> ·" changes (PUT …/description rewrites the
 // two ledger legs' text); the accounts, amount and date stay as posted — to
 // change those, void and post again.
-const ftReferenceOf = (t: FtRow): string => {
-  const d = String(t.description ?? "");
-  const head = `Transfer ${t.no}`;
-  return d === head ? "" : d.startsWith(`${head} · `) ? d.slice(head.length + 3) : d;
-};
+const ftReferenceOf = (t: FtRow): string => fundTransferReference(t.no, t.description);
 // Confirm bank amount (Currency & FX step 4, owner 2026-10-20): the RM the bank
 // actually debited for a foreign-currency AP payment that posted at the
 // payment's rate. The server re-states the settlement under the same number —

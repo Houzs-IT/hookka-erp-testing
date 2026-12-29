@@ -56,6 +56,7 @@ import {
   summarizeDeptRevenue,
   weekMonday,
 } from "../lib/dept-revenue";
+import { refusedReads } from "../lib/refused-reads";
 
 // DO statuses that mean goods have shipped — same set the all-time
 // "Delivered" figure uses (loadDeliveredItemsValueSen) so This-Month
@@ -2127,7 +2128,7 @@ app.get("/", async (c) => {
       const live = await computeLive();
       if (sig) {
         try {
-          await writeSnapshot(
+          if (refusedReads(c.var.DB).length === 0) await writeSnapshot(
             c.var.DB,
             orgId,
             live as Record<string, unknown>,

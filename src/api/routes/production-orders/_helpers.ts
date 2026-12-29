@@ -3842,10 +3842,16 @@ type GateOrder = Pick<
  *  decides it. `siblings` are all its orders, `cards` theirs before PACKING. */
 function decideReadiness(
   status: string,
-  siblings: GateOrder[],
-  cards: GateCard[],
+  orders: GateOrder[],
+  allCards: GateCard[],
 ): { moveTo: "READY_TO_SHIP" | "IN_PRODUCTION" | null; stockIn: string[]; stockOut: string[] } {
   const nothing = { moveTo: null, stockIn: [], stockOut: [] };
+  // A cancelled production order makes nothing: it neither holds the rest back
+  // nor is stocked in (BUG-2026-12-24-901; the rule of allOrdersCompletedSql).
+  const siblings = orders.filter((po) => po.status !== "CANCELLED");
+  if (siblings.length === 0) return nothing;
+  const making = new Set(siblings.map((po) => po.id));
+  const cards = allCards.filter((j) => making.has(j.productionOrderId));
   // HK-0118: an SO with no card before PACKING still runs the rollback half,
   // or un-completing its cards leaves it READY_TO_SHIP with nothing finished.
   // Pillow-only SOs reach READY_TO_SHIP here, before PACKING (isPillow).

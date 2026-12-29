@@ -206,6 +206,7 @@ export function rackStatusStatement(db: D1Database, rackIds: string[]): D1Prepar
 
 type UnrackedCard = {
   cardId: string;
+  orderId: string;
   wipLabel: string | null;
   poNo: string | null;
   productName: string | null;
@@ -217,7 +218,7 @@ type UnrackedCard = {
 };
 
 const UNRACKED_CARDS = `
-  SELECT jc.id AS "cardId", jc.wipLabel AS "wipLabel", po.poNo AS "poNo",
+  SELECT jc.id AS "cardId", po.id AS "orderId", jc.wipLabel AS "wipLabel", po.poNo AS "poNo",
          po.productName AS "productName", po.productCode AS "productCode", po.sizeLabel AS "sizeLabel",
          po.salesOrderNo AS "salesOrderNo", po.salesOrderId AS "salesOrderId", po.consignmentOrderId AS "consignmentOrderId"
     FROM job_cards jc JOIN production_orders po ON po.id = jc.productionOrderId
@@ -248,6 +249,11 @@ export async function rackPackingCardsOnFloor(db: D1Database, poIds: string[]): 
   }
 }
 
+/** ROW_OF_BOX for many boxes: warehouse row `r` against box `v` = (card, name, notes, order). */
+const rowOfThisBox = `r.productName = v.column2 AND r.notes = v.column3
+   AND (r.productionOrderId = v.column4 OR r.productionOrderId IS NULL OR r.productionOrderId = ''
+        OR NOT EXISTS (SELECT 1 FROM production_orders own WHERE own.id = r.productionOrderId))`;
+
 async function rackOnFloor(db: D1Database, poIds: string[]): Promise<void> {
   const floor = await db
     .prepare("SELECT id, rack FROM rack_locations WHERE LOWER(rack) = 'floor' ORDER BY position LIMIT 1")
@@ -260,12 +266,13 @@ async function rackOnFloor(db: D1Database, poIds: string[]): Promise<void> {
   if (own.length === 0) return;
   const cards = new Map([...own, ...(await unrackedRiders(db, own))].map((card) => [card.cardId, card]));
   const cardIds = [...cards.keys()];
-  // One warehouse row per piece identity: [card, name, notes].
+  // One warehouse row per box: [card, name, notes, order]. As in ROW_OF_BOX only the
+  // order tells two equal beds apart: the first keeps its rack when the second is packed.
   const pieces = new Map<string, string[]>();
   for (const card of cards.values()) {
     const { description, notes } = packingPieceIdentity(card);
-    const key = JSON.stringify([description, notes]);
-    if (!pieces.has(key)) pieces.set(key, [card.cardId, description, notes]);
+    const key = JSON.stringify([description, notes, card.orderId]);
+    if (!pieces.has(key)) pieces.set(key, [card.cardId, description, notes, card.orderId]);
   }
   const boxes = [...pieces.values()];
   const standing = await freshAll<{ id: number; rackLocationId: string; cardId: string }>(
@@ -273,12 +280,12 @@ async function rackOnFloor(db: D1Database, poIds: string[]): Promise<void> {
     db
       .prepare(
         `SELECT r.id AS "id", r.rackLocationId AS "rackLocationId", v.column1 AS "cardId"
-           FROM rack_items r JOIN (VALUES ${tuples(boxes)}) AS v ON r.productName = v.column2 AND r.notes = v.column3
-          ORDER BY r.id`,
+           FROM rack_items r JOIN (VALUES ${tuples(boxes)}) AS v ON ${rowOfThisBox}
+          ORDER BY CASE WHEN r.productionOrderId = v.column4 THEN 1 ELSE 0 END, r.id`,
       )
       .bind(...boxes.flat()),
   );
-  // A piece's newest row is where it stands now.
+  // The newest row of its own order is where a box stands now.
   const moving = [...new Map(standing.map((item) => [item.cardId, item])).values()].filter(
     (item) => item.rackLocationId !== floor.id,
   );
@@ -318,7 +325,7 @@ async function rackOnFloor(db: D1Database, poIds: string[]): Promise<void> {
            FROM (VALUES ${tuples(boxes)}) AS v
            JOIN job_cards jc ON jc.id = v.column1 AND jc.rackingNumber = ?
           WHERE NOT EXISTS (SELECT 1 FROM rack_items r
-                             WHERE r.productName = v.column2 AND r.notes = v.column3 AND r.rackLocationId = ?)`,
+                             WHERE ${rowOfThisBox} AND r.rackLocationId = ?)`,
       )
       .bind(floor.id, todayYmdMY(), ...boxes.flat(), floor.rack, floor.id),
     rackStatusStatement(db, [...new Set([floor.id, ...moving.map((item) => item.rackLocationId)])]),

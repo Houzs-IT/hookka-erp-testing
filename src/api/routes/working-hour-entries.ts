@@ -35,6 +35,7 @@ import { mytWallClock } from "../../lib/utils";
 import { ensureNonprodRequests } from "./worker";
 import { freshReads } from "../lib/db-reads";
 import { loadProductionRevenue } from "../lib/production-revenue";
+import { refusedReads } from "../lib/refused-reads";
 
 const app = new Hono<Env>();
 
@@ -455,7 +456,7 @@ app.get("/summary", async (c) => {
   const data = Array.from(byWorker.values()).sort((a, b) => b.totalHours - a.totalHours);
   const _payloadSum = { data, total: data.length };
   try {
-    await _snapMod.writeSnapshot(
+    if (refusedReads(c.var.DB).length === 0) await _snapMod.writeSnapshot(
       c.var.DB,
       _snapCfgSum,
       _orgIdSum,
@@ -533,7 +534,7 @@ app.get("/dept-category-summary", async (c) => {
     data: { range: { from, to }, buckets },
   };
   try {
-    await _snapModDC.writeSnapshot(
+    if (refusedReads(c.var.DB).length === 0) await _snapModDC.writeSnapshot(
       c.var.DB,
       _snapCfgDC,
       _orgIdDC,

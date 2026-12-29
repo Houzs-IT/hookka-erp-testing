@@ -2,6 +2,7 @@ import { escapeHtml } from "@/lib/html-escape";
 import { humanizeError, serverWords, httpWords } from "@/lib/humanize-error";
 import React, { useState, useEffect, useMemo, useDeferredValue } from "react";
 import { useNavigate } from "react-router-dom";
+import { onPhonePage } from "@/lib/phone-page";
 import { cachedFetchJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { bomListEmptyText } from "@/lib/screen-words";
 import { useToast } from "@/components/ui/toast";
@@ -5675,6 +5676,7 @@ export default function BOMManagementPage() {
   const [fabricOptions, setFabricOptions] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedProductCode, setSelectedProductCode] = useState<string>("");
+  const [phone] = useState(onPhonePage);
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<"ALL" | BOMCategory>("ALL");
   // Pending-only filter: toggled by clicking the "N pending BOM" badge.
@@ -6044,9 +6046,10 @@ export default function BOMManagementPage() {
         onTemplatesUpdated={(updated) => setTemplates(updated)}
       />
 
-      <div className="flex gap-6 min-h-[calc(100vh-180px)]">
+      {/* A phone shows one of the two: the list, or the product that was tapped. */}
+      <div className={phone ? "" : "flex gap-6 min-h-[calc(100vh-180px)]"}>
         {/* Left panel: Product list */}
-        <div className="w-[340px] flex-shrink-0 flex flex-col bg-white rounded-lg border border-[#E2DDD8] overflow-hidden">
+        <div className={`${!phone ? "w-[340px]" : selectedProductCode ? "hidden" : ""} flex-shrink-0 flex flex-col bg-white rounded-lg border border-[#E2DDD8] overflow-hidden`}>
           {/* Search & Filter */}
           <div className="p-3 border-b border-[#E2DDD8] space-y-2">
             <div className="relative">
@@ -6139,7 +6142,12 @@ export default function BOMManagementPage() {
         </div>
 
         {/* Right panel: BOM detail */}
-        <div className="flex-1 min-w-0">
+        <div className={phone && !selectedProductCode ? "hidden" : "flex-1 min-w-0"}>
+          {phone && (
+            <button type="button" onClick={() => setSelectedProductCode("")} className="mb-2 min-h-11 px-1 text-sm font-semibold text-[#6B5C32]">
+              ‹ All products
+            </button>
+          )}
           {selectedProduct && selectedTemplate ? (
             <>
               <BOMTreeView

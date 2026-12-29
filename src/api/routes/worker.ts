@@ -60,6 +60,7 @@ import {
 } from "../lib/worker-perf";
 import { bumpWorkerPackVer, ensureWorkerPackVersion } from "../lib/worker-pack-version";
 import { phoneScanDay } from "../lib/scan-gate";
+import { isTransientDbError } from "../lib/supabase-compat";
 import { sharedScanDept } from "../lib/sewing-scope";
 import { finishedBetween, loadOwnCards, openOrFinishedOn } from "../lib/worker-own-cards";
 import { BUMP_UPDATED_AT, finishOwnPunches, finishPunchQuietly, punchMark } from "../lib/after-punch";
@@ -115,6 +116,8 @@ import { loadHolidaySet } from "../lib/agent-learning";
 import { dayRange, leaveWords, tellDeciders } from "../lib/worker-request-notice";
 import { operatorSafeError } from "../../lib/humanize-error";
 import { onceSelfApply, selfApplyForRead } from "../lib/self-apply";
+import { stopIfRefused } from "../lib/refused-reads";
+import { isNoAnswer } from "../lib/supabase-compat";
 
 const app = new Hono<Env>();
 
@@ -458,6 +461,7 @@ app.get("/dept-completed", async (c) => {
       .map((d) => ({ ...d, dept: d.dept.toUpperCase() }));
     return c.json({ success: true, data: { today, shownDate, isWorkDay, now, isLeader, depts, month, days: inMonth } });
   } catch (err) {
+    if (isTransientDbError(err)) throw err; // 503 "try again", and the phone does
     console.error("[worker] dept-completed failed:", err);
     return c.json({ success: false, error: "Could not load the department count" }, 500);
   }
@@ -827,6 +831,8 @@ async function phoneDay(c: Context<Env>, worker: WorkerRow, db: D1Database = joi
     phoneScanDay(db, worker.id, sharedScanDept(worker)),
   ]);
   if (/(?:^|;\s*)hookka_session=/.test(c.req.header("cookie") ?? "")) delete day.first;
+  // Not "at work in their own department": somebody who had gone home was told so while the database was busy.
+  if (day.unknown) return { sharedDept: day.sharedDept };
   return {
     ...day,
     ...(day.offShift ? { currentDept: "", depts: day.depts ?? [dept] } : { currentDept: dept }),
@@ -2418,6 +2424,7 @@ app.get("/payslips", async (c) => {
         .filter((p) => p.kind === "NO_RATE" && p.workerIds.includes(workerId))
         .map((p) => ({ completedDate: p.completedDate, poNo: p.poNo, itemCode: p.missing.join(", "), quantity: p.quantity }));
     } catch (e) {
+      if (isNoAnswer(e)) throw e;
       console.error(`[worker/payslips] piece sync failed for ${workerId} ${snapPeriod}, showing saved piece wages only:`, e);
     }
     pieceLines = await loadWorkerPieceLines(c.var.DB, workerId, snapPeriod);
@@ -2440,6 +2447,8 @@ app.get("/payslips", async (c) => {
     ? await kpiRead
     : await workerKpiPayoutsForPayroll(c, snapPeriod, [{ id: workerId, departmentCode: mine.departmentCode ?? null }]);
   const kpiAllowanceSen = kpiOf.get(workerId) ?? 0;
+  // With an old copy the renewal behind it reads too; that one looks for itself.
+  if (!old) stopIfRefused(c.var.DB);
 
   return c.json({
     success: true,
@@ -2536,7 +2545,7 @@ async function buildWorkerDayDetail(
       .prepare("SELECT value FROM kv_config WHERE key = ?")
       .bind("public_holidays")
       .first<{ value: string | null }>(),
-    loadPayRuleVersions(db).catch(() => []),
+    loadPayRuleVersions(db),
     db
       .prepare("SELECT date, hours FROM payroll_hour_deductions WHERE workerId = ? AND date LIKE ? ORDER BY date")
       .bind(workerId, `${period}-%`)
@@ -2653,6 +2662,9 @@ app.get("/payslip/:period", async (c) => {
     lateDays.push(...detail.lateDays);
     shortHourDeductionSen = detail.shortHourDeductionSen;
   } catch (e) {
+    // A slip without its late and absent days reads as a mistake in the pay:
+    // when the database did not answer, the phone tries again.
+    if (isNoAnswer(e)) throw e;
     console.warn("[worker/payslip] day detail skipped:", e);
   }
 

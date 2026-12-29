@@ -6,16 +6,14 @@
 //   Post to Stock (Draft / Approved, only once ARRIVED) · Create Invoice
 //   (Posted) · Download PDF · Cancel Receipt.
 // NOT here: Approve (BUG-2026-10-21-344 — it posts stock without drawing the
-// PO down), Mark Arrived, Edit Quantities, shipment / landed-cost editing,
-// purchase returns (all desktop; owner 2026-10-21).
+// PO down), purchase returns (desktop; owner 2026-10-21).
 // ===========================================================================
-import { FullPageButton } from "../../components/FullPageButton";
 import { useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Ban, Coins, Download, FileText, Files, Package, Pencil, Receipt, Ship, Warehouse, type LucideIcon } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { usePermissions } from "@/lib/use-permission";
-import { Sheet } from "../../components";
+import { FormSheet, Sheet } from "../../components";
 import { M } from "../../theme";
 import { money } from "../../config/helpers";
 import { useResponsiveLayout } from "../../lib/responsive-layout";
@@ -31,6 +29,8 @@ import { DL, INPUT, SHADOW_SECTION, T } from "../delivery/ui-tokens";
 import { useConfirmSheet, useMobileToast } from "../delivery/ui-hooks";
 import { downloadGrnPdf, putGrn, putGrnArrival, refreshProcurementCaches, send } from "./actions";
 import { Banner, ChainRow, DetailColumn, Fact, KvSection, LineCard, MenuGroup, MenuRow, OffFlow, SectionTitle, Timeline, TilePill, FlagPill, TotalBlock, type ChainNode, type KvRow } from "./parts";
+import type { FormSpec } from "../../config/form-types";
+import { grnLandedCostSpec, grnShipmentSpec } from "../../config/forms";
 import { DetailFrame } from "./ProcurementDetailScreen";
 import { PiForm } from "./PiForm";
 
@@ -58,6 +58,7 @@ export function GrnDetail({ id }: { id: string }) {
   const [busy, setBusy] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [piOpen, setPiOpen] = useState(false);
+  const [form, setForm] = useState<FormSpec | null>(null);
   const [qtyOpen, setQtyOpen] = useState(false);
   const [qtyVals, setQtyVals] = useState<string[]>([]);
   const [qtyErr, setQtyErr] = useState<string | null>(null);
@@ -167,6 +168,9 @@ export function GrnDetail({ id }: { id: string }) {
   const canEditQty = GRN_EDIT_QTY_PERM.every(([r, a]) => hasPermission(r, a));
   const advInMenu = !!(adv && canUpd && !advPrimary);
   const qtyInMenu = canEditQty && (qtyState.ok || !!qtyState.reason);
+  // Same gate and same receipts as the computer page: those made from a purchase order.
+  const landedInMenu = !!(g && canUpd && s(g, "poId"));
+  const saved = () => { refreshProcurementCaches(); refresh(); toast.show("Saved", "success"); };
   const dockScope = layout.canSplitDetail ? "detail" : "content";
   const lc = g ? landedCost(g) : null;
 
@@ -247,7 +251,6 @@ export function GrnDetail({ id }: { id: string }) {
             </div>
 
             <KvSection icon={Ship} title="Shipment" note={shipment.length ? "" : "No shipment details."} rowsList={shipment} />
-            <FullPageButton to={`/procurement/grn/${encodeURIComponent(id)}`} label="Shipment and landed cost" />
             {lc ? (
               <KvSection
                 icon={Coins}
@@ -319,12 +322,20 @@ export function GrnDetail({ id }: { id: string }) {
               {qtyInMenu ? (
                 <MenuRow icon={Pencil} label={qtyState.ok ? "Edit Quantities" : "Edit Quantities (unavailable)"} first={!advInMenu} onClick={() => { if (qtyState.ok) openQtyEdit(); else { setMoreOpen(false); toast.show(qtyState.reason, "error"); } }} />
               ) : null}
+              {landedInMenu ? (
+                <>
+                  <MenuRow icon={Ship} label="Edit shipment details" first={!advInMenu && !qtyInMenu} onClick={() => { setMoreOpen(false); setForm(grnShipmentSpec(g, saved)); }} />
+                  <MenuRow icon={Coins} label="Edit landed cost" onClick={() => { setMoreOpen(false); setForm(grnLandedCostSpec(g, saved)); }} />
+                </>
+              ) : null}
               {menu.map((k, i) => (
-                <MenuRow key={k} icon={ICON[k]} label={LABEL[k]} first={i === 0 && !advInMenu && !qtyInMenu} danger={k === "CANCEL"} onClick={() => void run(k)} />
+                <MenuRow key={k} icon={ICON[k]} label={LABEL[k]} first={i === 0 && !advInMenu && !qtyInMenu && !landedInMenu} danger={k === "CANCEL"} onClick={() => void run(k)} />
               ))}
             </MenuGroup>
             <div style={{ height: 16 }} />
           </Sheet>
+
+          <FormSheet open={!!form} spec={form} onClose={() => setForm(null)} />
 
           <Sheet open={qtyOpen} onClose={busy ? () => undefined : () => setQtyOpen(false)} title="Edit Quantities">
             <SheetSub>{`${s(g, "grnNumber")} · accepted quantity per line`}</SheetSub>

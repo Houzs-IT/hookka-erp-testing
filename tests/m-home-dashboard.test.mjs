@@ -12,9 +12,11 @@ import {
 const read = (p) => readFileSync(new URL(`../src/pages/m/${p}`, import.meta.url), "utf8");
 
 // ---- views ----------------------------------------------------------------
-test("six views, in the desktop order; Sales, Operations, Employees and Finance are built, the rest are Soon", () => {
+test("six views, in the desktop order, every one of them on the phone", () => {
   assert.deepEqual(DASHBOARD_VIEWS.map((v) => v.key), ["sales", "operations", "people", "service", "finance", "ocr"]);
-  assert.deepEqual(DASHBOARD_VIEWS.filter((v) => v.built).map((v) => v.key), ["sales", "operations", "people", "finance"]);
+  const src = read("screens/dashboard/HomeDashboard.tsx");
+  for (const v of DASHBOARD_VIEWS) assert.ok(src.includes(`shows("${v.key}")`), v.key);
+  assert.doesNotMatch(src, /dashboard-experimental/, "no second dashboard to go to");
 });
 
 test("a tab-restricted role sees only its tabs; everyone else sees all six", () => {
@@ -295,9 +297,8 @@ test("no desktop dashboard view is embedded and no prototype sample value is shi
   }
 });
 
-test("Coming Soon and Not available are different states with their own copy", () => {
+test("a view the role may not open says so", () => {
   const src = read("screens/dashboard/HomeDashboard.tsx");
-  assert.match(src, /data-testid="dash-coming-soon"/);
   assert.match(src, /data-testid="dash-not-available"/);
   assert.match(src, /Not available for your role/);
   assert.doesNotMatch(src, /Under maintenance/);
@@ -362,7 +363,7 @@ test("an unresolved period (month list not loaded yet) is never labelled, fetche
   assert.match(src, /const periodText = ready \? widgetPeriodLabel\(period\) : "";/);
   assert.match(src, /\(onSales && base\.view && ready\) \|\| \(onOps && opsView && ready\) \|\| \(onPeople && peopleView && ready\)/, "no view opens, so no read runs, before the period is known");
   // The bar shows for Sales and (since the Operations view) for Operations, and only once the period is resolved.
-  assert.match(src, /period=\{\(\(onSales && base\.view\) \|\| \(onOps && opsView\) \|\| \(onPeople && peopleView\)\) && ready \? period : null\}/);
+  assert.match(src, /period=\{\(\(onSales && base\.view\) \|\| \(onOps && opsView\) \|\| \(onPeople && peopleView\) \|\| onShared\) && ready \? period : null\}/);
 });
 
 test("KPI tiles carry no sparkline bars (the approved HTML renders none)", () => {
@@ -466,7 +467,7 @@ test("Phase 4 fixes: a label wraps to two lines when the name does not fit besid
 });
 
 // Owner 2026-11-20 (Home Sales v12) restored Today's problems on the phone Home, superseding the 2026-11-11 removal.
-// Same tiles as the desktop strip (use-problem-tiles.ts); the /m/dashboard shell (DashboardScreen) still shows none.
+// Same tiles as the desktop strip (use-problem-tiles.ts).
 test("phone Home shows Today's problems from the desktop tile rules", () => {
   const src = readFileSync("src/pages/m/screens/dashboard/HomeDashboard.tsx", "utf8");
   assert.match(src, /useProblemTiles/);

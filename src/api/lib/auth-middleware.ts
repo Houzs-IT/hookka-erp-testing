@@ -27,7 +27,8 @@ import type { Env } from "../worker";
 import { copyOrAsk } from "./behind-reply";
 import { UNCACHED } from "./db-reads";
 import { MCP_TOKEN_PREFIX, resolveAccessToken, revokeUserTokens, type McpIdentity } from "./mcp-store";
-import { MCP_ACTION_HEADER, MCP_APPROVED_HEADER, MCP_INNER_HEADER, isMcpInner, recallVerified, takeApprovedWrite, takeConfirmedAction } from "./mcp-inner";
+import { MCP_ACTION_HEADER, MCP_APPROVED_HEADER, MCP_INNER_HEADER, isAllowlisted, isMcpInner, recallVerified, takeApprovedWrite, takeConfirmedAction } from "./mcp-inner";
+import { currentTrial } from "./mcp-trial";
 
 // Exact-match endpoints that always bypass the dashboard auth gate.
 export const PUBLIC_PATHS = [
@@ -450,18 +451,26 @@ export const authMiddleware: MiddlewareHandler<Env> = async (c, next) => {
   // or an email the person confirmed — inner secret + action header + an action
   // armed for this token/method/path in this request + ACTION_ALLOWLIST, all in
   // mcp-inner.ts takeConfirmedAction. Anything else stays 403.
+  // A trial of a proposed change is no such action: it passes on a database that
+  // cannot write, only for its own token, method and path (mcp-trial.ts). It is
+  // not read from the request, so nobody can ask for one from outside.
   if (!cookieToken && token.startsWith(MCP_TOKEN_PREFIX)) {
     if (!isMcpInner(c.req.header(MCP_INNER_HEADER))) {
       return c.json({ success: false, error: "AI connector tokens are only accepted through /api/mcp" }, 403);
     }
     const mcpWrite = c.req.method !== "GET" && c.req.method !== "HEAD";
-    if (mcpWrite && !c.req.header(MCP_ACTION_HEADER)) {
+    const trial = currentTrial();
+    if (mcpWrite && !trial && !c.req.header(MCP_ACTION_HEADER)) {
       return c.json({ success: false, error: "The AI connector is read-only" }, 403);
     }
     // Verified at the door of this same request (routes/mcp.ts); else check now.
     const id = recallVerified<McpIdentity>(token) ?? (await resolveAccessToken(c.var.DB, token).catch(() => null));
     if (!id) return c.json({ success: false, error: "Unauthorized" }, 401);
-    if (mcpWrite && !takeConfirmedAction(c.req.header(MCP_ACTION_HEADER), id.tokenId, c.req.method, path)) {
+    const allowed = (): boolean =>
+      trial
+        ? c.var.DB === trial.db && trial.tokenId === id.tokenId && trial.method === c.req.method && trial.path === path && isAllowlisted(c.req.method, path)
+        : takeConfirmedAction(c.req.header(MCP_ACTION_HEADER), id.tokenId, c.req.method, path);
+    if (mcpWrite && !allowed()) {
       return c.json({ success: false, error: "The AI connector is read-only" }, 403);
     }
     const setVar = (c as unknown as { set: (k: string, v: unknown) => void }).set;

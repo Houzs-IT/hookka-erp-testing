@@ -34,6 +34,7 @@ import type { Env } from "../worker";
 import { getOrgId } from "../lib/tenant";
 import { requirePermission } from "../lib/rbac";
 import { jcMinutesTotal } from "../../lib/job-card-minutes";
+import { refusedReads } from "../lib/refused-reads";
 
 const app = new Hono<Env>();
 
@@ -387,7 +388,7 @@ app.get("/summary", async (c) => {
   const data = Array.from(byWorker.values());
   const _snap_payload = { data, total: data.length };
   try {
-    await writeSnapshot(
+    if (refusedReads(c.var.DB).length === 0) await writeSnapshot(
       c.var.DB,
       snapConfig,
       orgId,

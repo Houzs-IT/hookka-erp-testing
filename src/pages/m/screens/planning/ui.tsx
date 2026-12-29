@@ -7,10 +7,11 @@
 // (../delivery/ui-tokens, ../../lib/control-styles) — nothing shared is edited.
 // ===========================================================================
 import type { CSSProperties, ReactNode } from "react";
-import { ChevronRight, CircleAlert, Ellipsis, Inbox, Loader2, Lock, RefreshCw } from "lucide-react";
+import { Check, ChevronRight, CircleAlert, Ellipsis, Inbox, Loader2, Lock, RefreshCw, X } from "lucide-react";
+import { ResponsiveActionDock } from "../../components/ResponsiveActionDock";
 import { M } from "../../theme";
 import { TilePill } from "../delivery/ui";
-import { SHADOW_CARD, SHADOW_ROUND, SHADOW_SECTION, DL, sem, type Tone } from "../delivery/ui-tokens";
+import { SHADOW_CARD, SHADOW_CONTROL, SHADOW_ROUND, SHADOW_SECTION, DL, sem, type Tone } from "../delivery/ui-tokens";
 import { onKey } from "./tones";
 import "./planning-theme.css";
 
@@ -266,4 +267,41 @@ export function InlineSpinner({ label }: { label: string }) {
 
 export function Pill({ tone, label, dot = true }: { tone: Tone; label: string; dot?: boolean }) {
   return <TilePill tone={tone} label={label} dot={dot} />;
+}
+
+/** The square tick on a card while choosing several (same look as the other phone lists). */
+export function Tick({ on }: { on: boolean }) {
+  return (
+    <span aria-hidden="true" style={{ flex: "none", width: 22, height: 22, boxSizing: "border-box", borderRadius: 6, background: on ? M.taupe : M.card, border: `2px solid ${on ? M.taupe : M.hairline}`, display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+      {on ? <Check size={14} color="#fff" strokeWidth={3} /> : null}
+    </span>
+  );
+}
+
+/** "3 selected" with its actions, above the bottom tabs. */
+export function SelectBar({ count, onCancel, actions }: { count: number; onCancel: () => void; actions: { label: string; onClick: () => void; plain?: boolean }[] }) {
+  return (
+    <ResponsiveActionDock scope="list" phoneBottom={72} zIndex={40}>
+      <div style={{ pointerEvents: "auto", width: "100%", boxSizing: "border-box", background: M.raisin, color: "#fff", padding: "10px 14px calc(10px + env(safe-area-inset-bottom))", display: "flex", alignItems: "center", gap: 8, boxShadow: "0 -8px 28px rgba(0,0,0,.25)" }}>
+        <button type="button" onClick={onCancel} aria-label="Cancel selection" style={{ width: 44, height: 44, flex: "none", borderRadius: 10, background: "rgba(255,255,255,.12)", border: "none", padding: 0, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
+          <X size={18} color="#fff" />
+        </button>
+        <span style={{ flex: 1, minWidth: 0, fontSize: 14, fontWeight: 700 }}>{count.toLocaleString("en-US")} selected</span>
+        {actions.map((a) => (
+          <button key={a.label} type="button" onClick={a.onClick} style={{ height: 44, flex: "none", padding: "0 14px", borderRadius: 10, border: a.plain ? "1px solid rgba(255,255,255,.4)" : "none", background: a.plain ? "transparent" : "#fff", color: a.plain ? "#fff" : M.raisin, fontFamily: "inherit", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>
+            {a.label}
+          </button>
+        ))}
+      </div>
+    </ResponsiveActionDock>
+  );
+}
+
+/** A plain full-width button under a panel ("Edit lead times", "Generate"). */
+export function WideButton({ label, onClick, disabled }: { label: string; onClick: () => void; disabled?: boolean }) {
+  return (
+    <button type="button" onClick={onClick} disabled={disabled} style={{ width: "100%", height: 44, border: "none", borderRadius: 12, background: M.card, color: M.taupe, boxShadow: SHADOW_CONTROL, fontFamily: "inherit", fontSize: 13.5, fontWeight: 700, cursor: "pointer", opacity: disabled ? 0.6 : 1 }}>
+      {label}
+    </button>
+  );
 }

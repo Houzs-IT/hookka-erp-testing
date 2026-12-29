@@ -20,7 +20,7 @@ import { usePermissions } from "@/lib/use-permission";
 import { MobileHeader, FormSheet, Sheet } from "../../components";
 import { M } from "../../theme";
 import { money, num, selectDocData, shortDate, dateOnly, str } from "../../config/helpers";
-import { editSpecFor, hubFormSpec } from "../../config/forms";
+import { confirmCustomerSpec, editSpecFor, hubFormSpec } from "../../config/forms";
 import { customerDetail } from "../../config/modules";
 import { segmentButton, segmentTrack, CHIP_COUNT } from "../../lib/control-styles";
 import type { RawRow } from "../../config/types";
@@ -36,7 +36,7 @@ const ICON_COLOR = "var(--m-taupe-icon, #8B7A4E)";
 const DIV = `1px solid ${M.divider}`;
 const PRICE_PAGE = 20;
 
-// Overflow menu, kept minimal for phones: Edit customer (editSpecFor) and
+// Overflow menu, kept minimal for phones: Confirm customer (a potential one), Edit customer (editSpecFor) and
 // Export Catalogue (customerDetail.extraActions, handled by the products page's
 // ?autoCustomerCatalogueId link). "Edit Hubs" and "Quotation PDF" are NOT
 // offered here: both only open the desktop customers list (nothing reads their
@@ -128,6 +128,7 @@ function CustomerDetail({ id }: { id: string }) {
   const cname = str(doc, "name");
   const code = str(doc, "code") || "—";
   const pot = stageOf(doc) === "POTENTIAL";
+  const canConfirm = pot && canEditHubs;
   const active = isActive(doc);
   const cr = creditOf(doc);
   const outSen = num(doc, "outstandingSen", "outstanding_sen");
@@ -503,11 +504,14 @@ function CustomerDetail({ id }: { id: string }) {
 
       <Sheet open={moreOpen} onClose={() => setMoreOpen(false)} title="More actions">
         <MenuGroup>
+          {canConfirm ? (
+            <MenuRow icon={BadgeCheck} label="Confirm customer" first onClick={() => { setMoreOpen(false); setFormSpec(confirmCustomerSpec(doc, cid)); }} />
+          ) : null}
           {editSpec ? (
             <MenuRow
               icon={Pencil}
               label="Edit customer"
-              first
+              first={!canConfirm}
               onClick={() => {
                 setMoreOpen(false);
                 setFormSpec(editSpec);

@@ -28,12 +28,12 @@ import { pickCat, type RevCat, type RevenueSplitResp } from "../../../dashboard-
 // Views
 // ---------------------------------------------------------------------------
 export const DASHBOARD_VIEWS = [
-  { key: "sales", label: "Sales", blurb: "Orders, invoices, pipeline, forecast", built: true },
-  { key: "operations", label: "Operations", blurb: "Production, backlog, plant load", built: true },
-  { key: "people", label: "Employees", blurb: "Efficiency and attendance", built: true },
-  { key: "service", label: "Service", blurb: "Cases, report, to do", built: false },
-  { key: "finance", label: "Finance", blurb: "Income, cash and balance sheet", built: true },
-  { key: "ocr", label: "OCR", blurb: "Accuracy of the PO scanner", built: false },
+  { key: "sales", label: "Sales", blurb: "Orders, invoices, pipeline, forecast" },
+  { key: "operations", label: "Operations", blurb: "Production, backlog, plant load" },
+  { key: "people", label: "Employees", blurb: "Efficiency and attendance" },
+  { key: "service", label: "Service", blurb: "Cases, report, to do" },
+  { key: "finance", label: "Finance", blurb: "Income, cash and balance sheet" },
+  { key: "ocr", label: "OCR", blurb: "Accuracy of the PO scanner" },
 ] as const;
 export type DashView = (typeof DASHBOARD_VIEWS)[number]["key"];
 

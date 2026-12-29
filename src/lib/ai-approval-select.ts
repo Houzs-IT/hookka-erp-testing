@@ -66,3 +66,20 @@ export async function runInOrder<R extends { ok: boolean; waits?: boolean }>(ids
   return ids.flatMap((id) => got.get(id) ?? []);
 }
 
+/** Changes of the person's own that Retry can prepare again (expired or not saved), for ticking several. */
+export function retryableIds(rows: readonly { id: string; retryable?: boolean; forOwner?: unknown }[]): string[] {
+  return rows.filter((r) => r.retryable && !r.forOwner).map((r) => r.id);
+}
+
+/** The Super Admin's Everyone view: other people's waiting changes; their own is decided in Mine. */
+export function stoppableIds(rows: readonly { id: string; state: string; mine?: boolean }[]): string[] {
+  return rows.filter((r) => r.state === "waiting" && !r.mine).map((r) => r.id);
+}
+
+/** Select all of what a search shows: ticks outside it stay. All of it ticked already: takes those ticks away. */
+export function toggleShown(selected: ReadonlySet<string>, shown: readonly string[]): Set<string> {
+  const all = shown.length > 0 && shown.every((id) => selected.has(id));
+  const next = new Set(selected);
+  for (const id of shown) if (all) next.delete(id); else next.add(id);
+  return next;
+}
