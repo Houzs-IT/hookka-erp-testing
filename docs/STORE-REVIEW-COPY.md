@@ -1,6 +1,6 @@
 # Store-review copy
 
-> **Last verified: 2026-12-28** against `src/api/lib/review-route.ts`, `review-app.ts`, `review-db.ts`, `review-worker/`, `scripts/setup-review-copy.mjs`, `.github/workflows/review-copy.yml`, on a local Postgres 16 with a stand-in wrangler and Cloudflare API. **Never run against the live database or Cloudflare; not switched on anywhere.** Unmeasured until the first plan run: that the certificate check passes on the stored connection, and which rights the stored Cloudflare token has. The section "What the Worker reviewer sees" was checked 2026-12-29 against `scripts/lib/review-copy-seed.mjs` and `tests/pg/store-review.test.mjs` on a local Postgres 16.
+> **Last verified: 2026-12-29** against `src/api/lib/review-route.ts`, `review-app.ts`, `review-stand-ins.ts`, `review-db.ts`, `review-worker/`, `scripts/setup-review-copy.mjs`, `.github/workflows/review-copy.yml`, on a local Postgres 16 with a stand-in wrangler and Cloudflare API. **Never run against the live database or Cloudflare; not switched on anywhere.** Unmeasured until the first plan run: that the certificate check passes on the stored connection, and which rights the stored Cloudflare token has. The section "What the Worker reviewer sees" was checked 2026-12-29 against `scripts/lib/review-copy-seed.mjs` and `tests/pg/store-review.test.mjs` on a local Postgres 16.
 
 Apple and Google reviewers sign in on the live address. They get the same app over invented data, and nothing they do touches the business's records.
 
@@ -23,13 +23,31 @@ A review credential exists only in `review` and a real one only in `public`, so 
 
 ## What the reviewer cannot do
 
-- Email, push, Sheets, HR, IT Support, meetings, the company chat, AI and Google sign-in are off: the Worker hands the app no key or binding for them (`reviewEnv`).
+- Email, push, Sheets, HR, the IT Hub, the meeting service, the company chat, AI and Google sign-in are not connected: the Worker hands the app no key or binding for them (`reviewEnv`). Some of their screens are answered inside the copy (next section).
 - Scheduled jobs, webhooks and connector routes answer 403 (`CLOSED_IN_REVIEW`). The Worker has no cron.
 - **A banner** on every screen of the copy reads "Store review copy. Nothing here is real."
 - **Storage stops** after 200 MB of changes between rebuilds, files and pictures included; signing in still works and a rebuild resets it.
 - **A browser already signed in** to the company system is refused a review sign-in until it signs out.
-- **Request account removal** answers as sent and sends nothing: the live one files an IT ticket, which the copy cannot do. The IT Support page says it is not connected.
+- **Request account removal** answers as sent and sends nothing: the live one files an IT ticket, which the copy cannot do.
 - **Files go to the copy's own R2 bucket** (`REVIEW_FILES`), never to the business's storage, whose key the copy does not have. Upload types and size limits are the app's own. The bucket stops at 200 MB or 500 files, and step 4 gives it an expiry rule. The clock-in selfie and a reported problem's photo are stored in the database, as on the live side.
+
+## Screens answered by stand-ins
+
+`src/api/lib/review-stand-ins.ts` answers these in the review Worker. It calls nothing outside, answers only a signed-in user of the copy (a change also needs the CSRF pair), asks for the same permission as the real route, and keeps what it keeps in the review schema, so a rebuild resets it. The live Worker never imports it.
+
+| Screen | What the reviewer gets |
+|---|---|
+| Meetings | Invented rooms, people and meetings. Booking, changing, starting, ending, cancelling, rooms and guest links are kept in the copy. A repeating booking makes one meeting, no clash is checked, nobody is invited, and a guest link opens no page. |
+| IT Support | Invented tickets. New tickets and replies are kept in the copy and reach no IT desk. |
+| Mail Center | Invented mail in the reviewer's own mailbox. A send or reply is recorded as sent in the copy, with its Bcc and the names of its attachments, and goes nowhere. |
+| System Health | Invented or empty figures, with the page's "No live data" banner. Super Admin only. `/api/admin/health` itself stays closed. |
+| Document scanning | The file is not read. Every scan gives the same invented order, supplier invoice, bill or petty cash row, labelled "Demo answer". |
+| Assistant | One fixed reply that starts "Demo answer:". |
+| AI approvals | Two invented requests. Approving or rejecting records the choice and changes nothing. |
+| AI Connector | One invented connection that can be disconnected. No AI app can connect (`/api/mcp` stays closed). |
+| Announcements | Translations are fixed text labelled "(Demo ... translation)". |
+
+An attachment sent to a stand-in keeps its name only and cannot be opened in Mail Center. The Agent Console's runs are the app's own, on the copy's data. Still off: push, Google sign-in, the company chat link, the public guest booking page, and reading a filled R&D form on the product costing page.
 
 ## What the Worker reviewer sees
 
@@ -89,4 +107,4 @@ Without `--prompt` or `--ci` the script reads `REVIEW_ADMIN_DATABASE_URL` and `R
 
 ## Tests
 
-`tests/review-route.test.mjs` (routing, marks, settings, refusals) and `tests/pg/store-review.test.mjs` (the copy built by the setup code, the whole app on it, real grants, and `--prompt` and `--ci` run as processes with a stand-in wrangler, `tests/pg/_fake-wrangler.cjs`); `tests/review-copy-workflow.test.mjs` (the workflow's shape).
+`tests/review-route.test.mjs` (routing, marks, settings, refusals), `tests/review-stand-ins.test.mjs` (the stand-ins call nothing outside and the live site cannot reach them) and `tests/pg/store-review.test.mjs` (the copy built by the setup code, the whole app on it, real grants, and `--prompt` and `--ci` run as processes with a stand-in wrangler, `tests/pg/_fake-wrangler.cjs`); `tests/review-copy-workflow.test.mjs` (the workflow's shape).

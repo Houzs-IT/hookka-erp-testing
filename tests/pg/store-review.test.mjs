@@ -444,6 +444,88 @@ test("outside calls stay shut for the reviewer", async () => {
   }
 });
 
+test("screens with no service in the copy answer from the stand-ins, on the review schema", async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error("outside call"); };
+  const jar = new Map(office);
+  const ok = async (method, path, body, status = 200) => {
+    const r = await call(method, path, { jar, body });
+    assert.equal(r.status, status, `${method} ${path}: ${r.status} ${r.text.slice(0, 300)}`);
+    return r.body;
+  };
+  try {
+    assert.ok((await ok("GET", "/api/meetings/bootstrap")).rooms.length);
+    assert.equal((await ok("GET", "/api/meetings/mine")).meetings.length, 3);
+    const booked = await ok("POST", "/api/meetings/meetings", { title: "Demo booking", start: "2027-01-05T02:00:00.000Z", end: "2027-01-05T03:00:00.000Z", roomId: 1 }, 201);
+    assert.equal((await ok("GET", `/api/meetings/meetings/${booked.ids[0]}`)).meeting.title, "Demo booking");
+
+    assert.equal((await ok("GET", "/api/it-support/tickets")).data.tickets.length, 2);
+    await ok("GET", "/api/it-support/tickets/DEMO-1");
+
+    await ok("GET", "/api/mail-center/visibility");
+    const inbox = await ok("GET", "/api/mail-center/threads");
+    assert.match(JSON.stringify(inbox), /Sample enquiry about a sofa set/);
+    await ok("GET", "/api/mail-center/threads/demo-thread-1");
+    const extra = { bcc: ["hidden@store-review.invalid"], attachments: [{ filename: "demo.png", contentBase64: "eHl6" }] };
+    await ok("POST", "/api/mail-center/threads/demo-thread-1/reply", { text: "Demo reply", ...extra });
+    const sent = await ok("POST", "/api/mail-center/compose", { to: ["someone@store-review.invalid"], subject: "Demo", text: "Demo message", ...extra }, 201);
+    assert.match(JSON.stringify(await ok("GET", `/api/mail-center/threads/${sent.threadId}`)), /Demo message/);
+    for (const thread of [sent.threadId, "demo-thread-1"]) {
+      const out = (await ok("GET", `/api/mail-center/threads/${thread}`)).messages.find((m) => m.direction === "outbound");
+      assert.deepEqual(out.bccAddresses, extra.bcc);
+      assert.deepEqual(out.attachments.map((a) => a.filename), ["demo.png"]);
+    }
+    assert.equal((await rows("SELECT count(*)::int AS n FROM review.email_messages WHERE direction = 'outbound'"))[0].n, 2);
+
+    for (const name of ["kpis", "by-endpoint", "slow-times", "github-runs"]) assert.equal((await ok("GET", `/api/admin/health/${name}`)).success, true);
+    await ok("GET", "/api/admin/health/rest-page-ceiling", undefined, 403);
+
+    assert.match((await call("POST", "/api/assistant/chat", { jar, body: { messages: [] } })).text, /Demo answer: /);
+    assert.equal((await ok("GET", "/api/mcp-admin/me/approvals")).data.approvals.length, 2);
+    await ok("POST", "/api/mcp-admin/me/approvals/demo-approval-1/approve", {});
+    assert.equal((await ok("GET", "/api/mcp-admin/me/approvals/count")).data.waiting, 1);
+    assert.equal((await ok("GET", "/api/mcp-admin/me")).data.connections.length, 1);
+    await ok("POST", "/api/mcp-admin/me/revoke", { tokenId: "demo-connection-1" });
+    assert.equal((await ok("GET", "/api/mcp-admin/me")).data.connections.length, 0);
+
+    assert.equal((await ok("POST", "/api/scan-po/extract", {})).data.samples[0].extracted.customerPO, "DEMO-PO-1001");
+
+    await ok("GET", "/api/scan-queue/batch/demo-batch"); // the app makes its queue table
+    await rows(`INSERT INTO review.scan_queue (id, batch_id, kind, status, file_hash, file_name, mime_type, file_size, org_id, created_by, created_at)
+                VALUES ('demo-row-1', 'demo-batch', 'po', 'queued', 'x', 'demo.pdf', 'application/pdf', 1, 'hookka', 'demo', '2027-01-01T00:00:00Z')`);
+    assert.equal((await ok("POST", "/api/scan-queue/batch/demo-batch/work")).data.drained, true);
+    const read = (await ok("GET", "/api/scan-queue/batch/demo-batch")).data.items[0];
+    assert.equal(read.status, "done");
+    assert.equal(read.rawJson.pos[0].customerPO, "DEMO-PO-1001");
+
+    const ann = (await ok("POST", "/api/announcements", { title: "Demo notice", body: "Hello" }, 201)).data.id;
+    assert.match((await rows(`SELECT translations::text AS t FROM review.announcements WHERE id = '${ann}'`))[0].t, /Demo Malay translation/);
+
+    // A lower role is refused here as the live route refuses it.
+    const [{ id, role }] = await rows("SELECT id, role FROM review.users WHERE email = 'reviewer@store-review.invalid'");
+    await rows(`UPDATE review.users SET role = 'READ_ONLY' WHERE id = '${id}'`);
+    kv.map.clear();
+    try {
+      for (const path of ["/api/mail-center/compose", "/api/scan-po/extract", "/api/scan-finance/extract"]) {
+        const refused = await call("POST", path, { jar, body: {} });
+        assert.equal(refused.status, 403, `${path}: ${refused.text.slice(0, 300)}`);
+        assert.ok(refused.body.missingPermission, refused.text);
+      }
+    } finally {
+      await rows(`UPDATE review.users SET role = '${role}' WHERE id = '${id}'`);
+      kv.map.clear();
+    }
+
+    // No session, no CSRF pair: refused before anything is kept.
+    assert.equal((await call("GET", "/api/meetings/mine", { jar: new Map([["hk_review", "1"]]) })).status, 401);
+    const noCsrf = new Map(jar);
+    noCsrf.delete("hookka_csrf");
+    assert.equal((await call("POST", "/api/meetings/notifications/read", { jar: noCsrf })).status, 403);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 test("a copy that cannot answer refuses; the real database is never tried", async () => {
   const jar = new Map(office);
   for (const binding of [
