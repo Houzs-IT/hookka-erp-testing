@@ -257,3 +257,33 @@ test("a receipt is refused whole when another one filled a line a moment earlier
   assert.equal(one("SELECT balance_qty FROM raw_materials WHERE id = 'rm1'").balance_qty, had);
   assert.deepEqual(all("SELECT received_qty FROM purchase_order_items WHERE purchase_order_id = ? ORDER BY line_no", po.id).map((l) => Number(l.received_qty)), [0, 10]);
 });
+
+test("editing a confirmed sofa order keeps the set at its combo price", async () => {
+  const seats = (small, large) => JSON.stringify([{ height: "28", priceSen: small, tier: "PRICE_2" }, { height: "32", priceSen: large, tier: "PRICE_2" }]);
+  db.raw.exec(`
+    INSERT INTO products (id, code, name, category, base_model, size_code, size_label, status, seat_height_prices) VALUES
+      ('sf1', 'SF-1A', 'Sofa 1A', 'SOFA', 'SF', '1A', '1A', 'ACTIVE', '${seats(60000, 70000)}'), ('sf2', 'SF-2A', 'Sofa 2A', 'SOFA', 'SF', '2A', '2A', 'ACTIVE', '${seats(110000, 130000)}');
+    INSERT INTO bom_templates (id, product_code, base_model, l1_processes, wip_components, version_status, effective_from) VALUES
+      ('bs1', 'SF-1A', 'SF', '${packing}', '${wip("FOAM")}', 'ACTIVE', '2026-01-01'), ('bs2', 'SF-2A', 'SF', '${packing}', '${wip("FOAM")}', 'ACTIVE', '2026-01-01');
+    INSERT INTO raw_materials (id, item_code, description, base_uom, item_group, is_active, balance_qty) VALUES ('rf', 'FAB-2', 'Fabric 2', 'M', 'S.M-FABR', 1, 0);
+    INSERT INTO fabric_trackings (id, fabric_code, price_tier) VALUES ('f2', 'FAB-2', 'PRICE_2');
+    INSERT INTO kv_config (key, value) VALUES ('variants-config', '{"sofaSizes":["28","32"]}') ON CONFLICT (key) DO UPDATE SET value = excluded.value;
+    INSERT INTO sofa_combo_rules (id, base_model, component_sizes, fabric_tier, prices_by_height, effective_from) VALUES ('cr1', 'SF', '["1A","2A"]', 'ANY', '{"28":150000,"32":171000}', '2026-01-01');`);
+  for (const kind of ["sales-orders", "consignment-orders"]) {
+    const saved = async (id) => {
+      const order = ok(await call("GET", `/api/${kind}/${id}`));
+      return { lines: order.items.map((l) => [l.productCode, l.basePriceSen, l.unitPriceSen, l.lineTotalSen]), total: order.totalSen };
+    };
+    const id = ok(await call("POST", `/api/${kind}`, {
+      ...orderBody([]),
+      items: ["1A", "2A"].map((piece, i) => ({ productId: `sf${i + 1}`, productCode: `SF-${piece}`, productName: `Sofa ${piece}`, itemCategory: "SOFA", fabricCode: "FAB-2", seatHeight: "28", sizeCode: "28", sizeLabel: "28", quantity: 1 })),
+    })).id;
+    ok(await call("POST", `/api/${kind}/${id}/confirm`, {}));
+    assert.deepEqual(await saved(id), { lines: [["SF-1A", 52900, 52900, 52900], ["SF-2A", 97100, 97100, 97100]], total: 150000 }, kind);
+
+    // The larger seat: each piece is priced again (700 + 1,300), then the set goes to its 1,710.
+    const { items } = ok(await call("GET", `/api/${kind}/${id}`));
+    ok(await save("PUT", `/api/${kind}/${id}`, { items: items.map((it) => ({ ...it, seatHeight: "32", sizeCode: "32", sizeLabel: "32" })) }));
+    assert.deepEqual(await saved(id), { lines: [["SF-1A", 59900, 59900, 59900], ["SF-2A", 111100, 111100, 111100]], total: 171000 }, kind);
+  }
+});
