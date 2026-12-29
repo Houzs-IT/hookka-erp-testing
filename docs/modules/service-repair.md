@@ -88,7 +88,7 @@ legacy path) plus component-level picks on `affectedProducts[].components`, all 
 2. **Case status transition** — `app.put("/:id/status")` in `service-cases.ts`, gated by `STATUS_TRANSITIONS` (`:60`).
    Case pipeline is auto-computed display-only in the FE (`CasePipeline` `detail.tsx:965`) from linked SV-order progress.
 3. **Spawn SV order from a case** — `SpawnServiceOrderModal` (`detail.tsx:3096`) POSTs `/api/sales-orders` with
-   `isServiceOrder:true` + `caseId`. Backend `sales-orders.ts:1593` reads the flag at `:1841` and `body.caseId` at `:1848`
+   `isServiceOrder:true` + `caseId`. Backend `sales-orders.ts:1839` reads the flag at `:2097` and `body.caseId` at `:2104`
    (rejecting a `caseId` on a non-service order, `:1849-1852`, and 404ing an unknown case, `:1856-1864`),
    writes the `caseid` column (INSERT column list at `:2228`), and **skips auto-pricing** for service orders —
    the two `if (!isServiceOrder && …)` guards at `:1926` and `:1943`.
@@ -123,7 +123,7 @@ legacy path) plus component-level picks on `affectedProducts[].components`, all 
 | `deriveTopLevelWipKey` | `src/api/lib/bom-wip-breakdown.ts:125` | THE shared WIP-key formula (repair scope + job cards) |
 | `validateRepairScopeInput` | `src/lib/repair-scope.ts:292` | Strict write-side repair-scope validator |
 | `filterWipsByRepairScope` / `filterWipsByRepairComponents` | `src/lib/repair-scope.ts:410 / 443` | Job-card WIP filter by scope/components |
-| SV-order pricing skip | `src/api/routes/sales-orders.ts:1926` | Service orders keep the operator-typed price (0 = free); flag read at `:1841` |
+| SV-order pricing skip | `src/api/routes/sales-orders.ts:2189` | Service orders keep the operator-typed price (0 = free); flag read at `:2097` |
 
 ## Gotchas
 
@@ -134,7 +134,7 @@ legacy path) plus component-level picks on `affectedProducts[].components`, all 
 - **Two directories, near-identical names.** `service-order/*` (SINGULAR) = re-exports of Sales pages in SV mode via
   `useSOMode()` (`src/lib/so-mode.ts`); `service-orders/*` (PLURAL) = the real returns/repair module. Don't confuse them.
 - **The singular pages have NO own data model** — the four files under `src/pages/service-order/` are 6–18 lines each and are literally `export { default } from "@/pages/sales…"`. They hit `/api/sales-orders` with `isServiceOrder:true`. Changing service-order behavior usually means editing `src/pages/sales/*` (NOT a fork) or `sales-orders.ts`. Never fork the sales list — it is now **2,181 lines** (the in-code comment still says ~1,400).
-- **Service orders price RM 0 by default** (auto-pricing fully skipped, BUG-016; the `isServiceOrder` flag is read at `sales-orders.ts:1841` and the two skips are at `:1926` / `:1943`). 0 means 0
+- **Service orders price RM 0 by default** (auto-pricing fully skipped, BUG-016; the `isServiceOrder` flag is read at `sales-orders.ts:2097` and the two skips are at `:2189` / `:2361`). 0 means 0
   (free / goodwill repair) — don't reintroduce auto-pricing on SV orders. Locked SO headers (production COMPLETED + DO delivered) cannot be zeroed.
 - **Replacement parts bypass production.** A case top-up = `stock_adjustments` with reason `SERVICE_REPLACEMENT` +
   `caseid` (mig 0164) — NO production order. The panel POSTs `/api/stock-adjustments` (handler `stock-adjustments.ts:209`), not the service-cases route. Don't route replacement parts through production.
@@ -149,7 +149,7 @@ legacy path) plus component-level picks on `affectedProducts[].components`, all 
   persist in `app.post("/")` (`:614`) and `app.put("/:id")` (`:757`); surface via `rowToApi` (`:386`); render in
   `detail.tsx:204`. New column = snake_case.
 - **Change SV-order behavior (singular)** → edit `src/pages/sales/*` or `sales-orders.ts` — never fork the sales pages.
-  The `isServiceOrder` branch lives at `sales-orders.ts:1841` (flag) and `:1926` / `:1943` (pricing skips).
+  The `isServiceOrder` branch lives at `sales-orders.ts:2097` (flag) and `:2189` / `:2361` (pricing skips).
 - **Adjust repair scope / WIP filtering** → change `src/lib/repair-scope.ts` (validate `:292`, filter `:410`/`:443`);
   the WIP key is `deriveTopLevelWipKey` (`bom-wip-breakdown.ts:125`) — shared, never re-implement. Verify with `tests/repair-scope.test.mjs`.
 - **Touch the returns/scrap flow** → PLURAL `service-orders.ts` (return `:1468`, scrap `:1669`);
