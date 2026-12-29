@@ -18,7 +18,8 @@ import {
 import { selfApplyForRead } from "../lib/self-apply";
 import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
-import { requirePermission, requireReadOrDashboardTab } from "../lib/rbac";
+import { busyReply, requirePermission, requireReadOrDashboardTab } from "../lib/rbac";
+import { archiveUnionSource } from "../lib/archive-union";
 import { textCapError, SO_HEADER_CAPS, SO_ITEM_CAPS } from "../lib/text-caps";
 import { customerScopeSql, isCustomerScoped, denyForeignCustomerWrite, denyForeignRecord, foreignRecordIds } from "../lib/customer-scope";
 import { lateToCustomerOrders } from "../lib/kpi-metrics";
@@ -191,10 +192,8 @@ const app = new Hono<Env>();
 //   ?includeArchive=true
 //     Phase-5 historical-report hook. When set, UNION ALL hot + archive
 //     (sales_orders + sales_orders_archive) before applying ORDER BY /
-//     LIMIT. Default off. The archive has an extra `archivedAt` column
-//     the hot table doesn't; we project an empty string for hot rows so
-//     the UNION column lists line up, then drop the extra column in the
-//     row mapper.
+//     LIMIT. Default off. Hot rows get an empty `archivedAt`
+//     (../lib/archive-union.ts); the row mapper drops it.
 // ---------------------------------------------------------------------------
 // GET /api/sales-orders — list (and optional archive view) of SOs.
 //
@@ -243,21 +242,18 @@ app.get("/", async (c) => {
         ? "all"
         : "false";
 
-  // Union fragment used whenever includeArchive is on. `SELECT * FROM
-  // sales_orders` is padded with a literal '' for archivedAt so the
-  // column list matches the archive table. Kept as a CTE-ish inline
-  // subquery rather than a real view so we stay in one-file-per-route.
-  const soSourceSql = includeArchive
-    ? `(SELECT *, '' AS "archivedAt" FROM sales_orders
-        UNION ALL
-        SELECT * FROM sales_orders_archive)`
-    : "sales_orders";
-
-  const itemsSourceSql = includeArchive
-    ? `(SELECT *, '' AS "archivedAt" FROM sales_order_items
-        UNION ALL
-        SELECT * FROM sales_order_items_archive)`
-    : "sales_order_items";
+  // With includeArchive: hot and archive with the same named columns (archive-union.ts).
+  // `SELECT *` on both sides failed as soon as the hot table had one column more. When
+  // the columns cannot be read, asking again is right; a list without the archive is not.
+  const [soUnion, itemsUnion] = includeArchive
+    ? await Promise.all([
+        archiveUnionSource(db, "sales_orders", "sales_orders_archive"),
+        archiveUnionSource(db, "sales_order_items", "sales_order_items_archive"),
+      ])
+    : ["sales_orders", "sales_order_items"];
+  if (!soUnion || !itemsUnion) return busyReply(c);
+  const soSourceSql = soUnion;
+  const itemsSourceSql = itemsUnion;
 
   // Tenant scope — first bind param on every query against soSourceSql.
   // Items are scoped transitively via salesOrderId IN (...) so they don't

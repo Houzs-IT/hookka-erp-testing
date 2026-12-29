@@ -154,6 +154,9 @@ export type DbTimer = {
   firstMs: number;
 };
 
+/** Where a phone saves one scanned card. */
+export const SCAN_SAVE = /^\/api\/production-orders\/[^/]+\/scan-complete(?:-shared)?$/;
+
 // Hono middleware — times every request. Emits a [req] line for every call,
 // upgrades to [slow-req] over SLOW_REQUEST_MS so you can grep, and writes a
 // `Server-Timing` response header so Chrome/Firefox DevTools render the
@@ -281,6 +284,16 @@ export async function timingMiddleware(c: Context, next: Next): Promise<void> {
       errMsg = extracted.trim().slice(0, 200);
     } catch {
       /* body unreadable (already-consumed stream, streaming response) — leave "" */
+    }
+  }
+
+  // Why a scan was refused: the code only, never the text (it can name a worker).
+  if (!errMsg && responseStatus >= 400 && responseStatus < 500 && SCAN_SAVE.test(path)) {
+    try {
+      const { code } = (await c.res.clone().json()) as { code?: unknown };
+      if (typeof code === "string" && /^[A-Z][A-Z0-9_]{2,39}$/.test(code)) errMsg = code;
+    } catch {
+      /* not JSON: counted without a reason */
     }
   }
 
