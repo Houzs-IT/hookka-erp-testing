@@ -19,11 +19,11 @@ export async function readSlowTimes(ask: AskMeasurements, db: D1Database, day: s
   const [waits, opens, rules] = await Promise.all([
     ask(`
       SELECT toStartOfInterval(timestamp, INTERVAL '1' MINUTE) AS bucket,
-             blob1 AS kind, blob2 AS route, blob3 AS endpoint, blob5 AS who,
+             blob1 AS kind, blob2 AS route, blob3 AS endpoint, blob5 AS who, blob6 AS status,
              count() AS n, max(double1) AS worst
       FROM hookka_erp_metrics
       WHERE (blob1 = 'fe_stuck' OR (blob1 = 'fe_api' AND double1 >= ${SLOW_MS})) AND ${thatDay}
-      GROUP BY bucket, kind, route, endpoint, who
+      GROUP BY bucket, kind, route, endpoint, who, status
       LIMIT 50000`),
     ask(`
       SELECT toStartOfInterval(timestamp, INTERVAL '15' MINUTE) AS bucket, blob2 AS route, count() AS n
@@ -36,7 +36,7 @@ export async function readSlowTimes(ask: AskMeasurements, db: D1Database, day: s
   ]);
   return slowTimes(
     day,
-    (waits.data ?? []).map((r) => ({ at: text(r.bucket), blank: r.kind === "fe_stuck", route: text(r.route), who: text(r.who), endpoint: text(r.endpoint), n: num(r.n), worstMs: num(r.worst) })),
+    (waits.data ?? []).map((r) => ({ at: text(r.bucket), blank: r.kind === "fe_stuck", route: text(r.route), who: text(r.who), endpoint: text(r.endpoint), n: num(r.n), worstMs: num(r.worst), lost: r.kind === "fe_api" && text(r.status) === "0" })),
     (opens.data ?? []).map((r) => ({ at: text(r.bucket), route: text(r.route), n: num(r.n) })),
     { startMin: rules.shiftStartMin, endMin: rules.shiftEndMin },
   );
