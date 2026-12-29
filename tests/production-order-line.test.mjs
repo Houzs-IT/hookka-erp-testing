@@ -96,7 +96,7 @@ test("everyPriceLookupMatchesTheRealLineNotThePieceNumber", () => {
 test("newProductionOrdersStoreTheirRealLine", () => {
   const builder = read("src/api/routes/_shared/production-builder.ts");
   assert.match(builder, /created_at, updated_at, source_line_no\)/);
-  assert.match(builder, /nowIso,\s+nowIso,\s+item\.lineNo,\s+\),/);
+  assert.match(builder, /nowIso,\s+nowIso,\s+item\.lineNo,\s+\]\);/);
   assert.match(builder, /await ensureProductionOrderSourceLine\(db\);/);
 });
 

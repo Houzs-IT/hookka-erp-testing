@@ -523,17 +523,24 @@ export function initFeRum(): void {
     pushEvent(errorEvent(String(msg), stack));
   });
 
+  // A print window stops the page for as long as the person looks at it. That is not a
+  // freeze: it made the sticker pages the "slowest" of the day (24 s).
+  let printFrom = -1;
+  let printTo = -1;
+  window.addEventListener("beforeprint", () => { printFrom = performance.now(); printTo = Infinity; });
+  window.addEventListener("afterprint", () => { printTo = performance.now(); });
+
   // longtask: any task that blocked the main thread for >= 50ms. This
   // is the FE equivalent of "the API was slow" — the user sees a frozen
   // page. We capture duration so the dashboard can show "this route
   // froze N times for an average of X ms".
-  observeMetric("longtask", (entry) => ({
+  observeMetric("longtask", (entry) => printFrom >= 0 && entry.startTime <= printTo && entry.startTime + entry.duration >= printFrom ? null : {
     kind: "perf",
     route: routeAt(routeLog, entry.startTime) ?? currentRoute(),
     metric: "longtask",
     value: Math.round(entry.duration),
     ts: Date.now(),
-  }));
+  });
 
   // LCP — Largest Contentful Paint. The classic Core Web Vital. The
   // observer fires multiple times as larger elements paint; we report

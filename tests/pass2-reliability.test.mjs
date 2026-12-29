@@ -46,8 +46,10 @@ test("B1: DO update writes WHERE status = <read status> and guards the batch", (
 
 test("B1: consignment-note PUT and return are compare-and-set", () => {
   const shared = read("src/api/lib/consignment-note-shared.ts");
-  assert.match(shared, /consignmentOrderId = \?, hubId = \?\s+WHERE id = \? AND status IS NOT DISTINCT FROM \?`/);
-  assert.match(shared, /meta\?\.changes \?\? 1\) === 0[\s\S]{0,300}reason: "status_changed"/);
+  // The guard locks the row, fails when the status moved, and is the first statement of the save's one batch.
+  assert.match(shared, /COUNT\(\*\) = 1 THEN 1\s+ELSE CAST\('\$\{CN_STATUS_MOVED\} ' \|\| COUNT\(\*\) AS INTEGER\) END AS ok\s+FROM \(SELECT id FROM consignment_notes\s+WHERE id = \? AND status IS NOT DISTINCT FROM \? FOR UPDATE\) n/);
+  assert.match(shared, /statements[^=\n]*= \[guard, header/);
+  assert.match(shared, /includes\(CN_STATUS_MOVED\)\) throw err;[\s\S]{0,300}reason: "status_changed"/);
   const r = read("src/api/routes/consignment-notes.ts");
   assert.match(r, /res\.reason === "status_changed"[\s\S]{0,120}status: 409/);
   assert.match(r, /status IS NOT DISTINCT FROM \? THEN 1\s+ELSE CAST\('\$\{CN_RETURN_RACE\}/);
