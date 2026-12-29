@@ -31,6 +31,7 @@ import { mutateJson, refreshList, refreshOne, newIdOf } from "./mutate";
 import { todayYmdMY } from "@/lib/utils";
 import { resultAnswered } from "@/lib/idempotency-key";
 import { isInvoiceableDo } from "@/lib/invoiceable-do";
+import { SUPPLIER_TERMS } from "@/lib/supplier-terms";
 import { SHIPMENT_FIELDS, landedCostBody, shipmentBody, type ShipmentEdit } from "@/lib/grn-shipment";
 
 // ---------------------------------------------------------------------------
@@ -531,7 +532,7 @@ const DO_FIELDS = [
     required: true,
     full: true,
     placeholder: "Select a completed production order…",
-    optionsUrl: "/api/production-orders",
+    optionsUrl: "/api/production-orders?fields=minimal&include=", // no job cards: the box shows a number and a name
     optionsSelect: (resp: unknown): unknown[] => newestFirst(resp),
     optionsMap: (r: unknown): SelectOption => {
       const o = (r ?? {}) as Record<string, unknown>;
@@ -888,6 +889,8 @@ const TERMS_OPTS: SelectOption[] = [
   { value: "NET60", label: "60 days" },
   { value: "NET90", label: "90 days" },
 ];
+
+const SUPPLIER_TERMS_OPTS: SelectOption[] = SUPPLIER_TERMS.map((t) => ({ ...t }));
 
 export function newCustomerSpec(): FormSpec {
   return {
@@ -1274,7 +1277,7 @@ export function newSupplierSpec(): FormSpec {
       { name: "email", label: "Email", kind: "text" as const, full: true },
       { name: "state", label: "State", kind: "text" as const, full: true },
       { name: "purchaseCompany", label: "Purchase Company", kind: "select" as const, options: PURCHASE_COMPANY_OPTS, full: true },
-      { name: "paymentTerms", label: "Payment Terms", kind: "select" as const, options: TERMS_OPTS, full: true },
+      { name: "paymentTerms", label: "Payment Terms", kind: "select" as const, options: SUPPLIER_TERMS_OPTS, full: true },
       { name: "address", label: "Address", kind: "textarea" as const, full: true },
     ],
     initial: {
@@ -1325,7 +1328,7 @@ export function editSupplierSpec(doc: Record<string, unknown>, id: string): Form
       { name: "email", label: "Email", kind: "text" as const, full: true },
       { name: "state", label: "State", kind: "text" as const, full: true },
       { name: "purchaseCompany", label: "Purchase Company", kind: "select" as const, options: PURCHASE_COMPANY_OPTS, full: true },
-      { name: "paymentTerms", label: "Payment Terms", kind: "select" as const, options: TERMS_OPTS, full: true },
+      { name: "paymentTerms", label: "Payment Terms", kind: "select" as const, options: SUPPLIER_TERMS_OPTS, full: true },
       { name: "address", label: "Address", kind: "textarea" as const, full: true },
     ],
     initial: {

@@ -12,7 +12,7 @@ import type { Context } from "hono";
 import type { Env } from "../worker";
 import { BUILD_COMMIT } from "../build-stamp";
 import { behindReply } from "./behind-reply";
-import { UNCACHED } from "./db-reads";
+import { tablesWritten, UNCACHED } from "./db-reads";
 import { onceSelfApply } from "./self-apply";
 
 export const REF_TTL_S = 86_400;
@@ -42,20 +42,12 @@ export const REF_TABLES = [
 export type RefTable = (typeof REF_TABLES)[number];
 const WATCHED = new Set<string>(REF_TABLES);
 
-const WRITE_TARGET =
-  /\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?)\s+(?:ONLY\s+)?(?:"?public"?\.)?"?(\w+)/gi;
-
 /** Watched tables one finished statement changed. */
 export function writtenTables(sql: string, rows?: number): RefTable[] {
   // A plain write that matched nothing changed nothing: the self-apply
   // statements some GETs run must not empty the cache on every read.
   if (rows === 0 && /^\s*(INSERT|UPDATE|DELETE)\b/i.test(sql)) return [];
-  const out: RefTable[] = [];
-  for (const m of sql.matchAll(WRITE_TARGET)) {
-    const t = m[1].toLowerCase();
-    if (WATCHED.has(t)) out.push(t as RefTable);
-  }
-  return out;
+  return tablesWritten(sql).filter((t): t is RefTable => WATCHED.has(t));
 }
 
 export async function bumpRefVersions(db: D1Database, tables: Iterable<string>): Promise<void> {

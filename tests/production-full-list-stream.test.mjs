@@ -110,7 +110,7 @@ async function get(query, { role = "OFFICE", fail = () => false, maxString = 1_0
   }
 }
 
-// "" and its excludeCompleted twin: the phone's Delivery Order form asks for the list with no fields.
+// "" and its excludeCompleted twin: the list with no fields.
 for (const query of ["?fields=minimal", "?fields=minimal&dept=FAB_CUT", "", "?excludeCompleted=true"]) {
   test(`full history list ${query} returns every order`, async () => {
     const { status, text } = await get(query);
@@ -144,6 +144,17 @@ for (const query of ["&dept=WOOD_CUT", "&dept=FAB_CUT", "", "&include=jobCards-l
     assert.deepEqual(new Set(cardReads.flat()), new Set(ORDERS.map((o) => o.id)));
   });
 }
+
+// Prod 2026-12-28: the form asked for every order with every card, 104 MB and 10.6 s, to show a number and a name.
+test("the phone's Delivery Order form gets its orders without reading a job card", async () => {
+  const forms = readFileSync(new URL("../src/pages/m/config/forms.ts", import.meta.url), "utf8");
+  const query = /optionsUrl: "\/api\/production-orders([^"]*)"/.exec(forms)[1];
+  const { status, text } = await get(query);
+  assert.equal(status, 200);
+  const { data } = JSON.parse(text);
+  assert.deepEqual([data.length, data[0].id, data[0].poNo, data[0].customerName], [1201, "po-0", "PO-0", "Theirs"]);
+  assert.equal(cardQueries, 0);
+});
 
 test("a scoped read and a search ask only for the cards of the orders they return", async () => {
   await get("?fields=minimal&dept=FAB_SEW&scope=po-1,po-2", { maxString: Infinity });
