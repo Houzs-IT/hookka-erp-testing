@@ -263,3 +263,10 @@ test("Board Report: the phone's rules are screen only, and Download PDF puts the
   assert.match(read("src/pages/m/lib/card-tables.ts"), /labels\.length <= 3 \|\| table\.closest\("\[data-swipe-tables\]"\)/);
   assert.match(page, /addEventListener\("afterprint", back\)/);
 });
+
+test("the bold and shaded lines of a printed report are its own total lines", () => {
+  // `kinds` has no entry for the header row and the printer counts from the first line under it: the Trial
+  // Balance looked one further, so the line above each total was shaded and the TOTAL itself was plain.
+  const page = readFileSync("src/pages/accounting/index.tsx", "utf8");
+  assert.doesNotMatch(page, /rowKind: \([^)]*\) => [\w.]*kinds\[i [+-]/);
+});
