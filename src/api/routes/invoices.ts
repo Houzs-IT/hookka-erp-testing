@@ -51,8 +51,8 @@ import { nextSelfNumber } from "../lib/doc-number-service";
 import { ensureReportSnapshotTable, getOpeningDate, REPORT_SNAPSHOT_TABLE } from "./accounting";
 import { withSnapshot } from "../lib/snapshot";
 import { freshReads } from "../lib/db-reads";
-import { loadDosAllReturned } from "../lib/do-all-returned";
-import { cameBackRefusal } from "../../lib/delivery-return-qty";
+import { loadDosAllReturned, loadStayedQty } from "../lib/do-all-returned";
+import { cameBackRefusal, restCameBackRefusal } from "../../lib/delivery-return-qty";
 import { runningMonthYm } from "../lib/labour-to-date";
 import { getOrgId } from "../lib/tenant";
 import { loadSoLinePriceIndex } from "../lib/do-value";
@@ -2123,6 +2123,10 @@ app.post("/", async (c) => {
       requestedLines,
     );
     if (invItems.length === 0 && computedTotal === 0) {
+      const { stayed } = await loadStayedQty(freshReads(c.var.DB), doRow.id, billing.lines);
+      if (billing.lines.every((l, i) => l.invoicedQty >= stayed[i])) {
+        return c.json({ success: false, error: restCameBackRefusal(doRow.doNo) }, 409);
+      }
       return c.json(
         {
           success: false,

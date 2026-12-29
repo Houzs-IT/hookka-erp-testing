@@ -13,13 +13,13 @@ import { loadFgOrders, loadFgProducts, planFgUnits, type FgOrder, type FgProduct
 import { todayYmdMY } from "../../lib/utils";
 import { halves } from "./halves";
 import { rackPackingCardsOnFloor } from "./packing-rack-write";
+import { canTryAgain, savedWhole, tolerant } from "./saved-whole";
 import { loadPartStockOrderIds } from "./work-order-tables";
 import { loadDeadStockOrderIds } from "./dead-stock-marks";
 import { buildFgUnitBatchStampStatement } from "./fg-batch-link";
 import { consumeRawMaterials, genLedgerId, type ConsumeReads, type ConsumeResult } from "./po-cost-cascade";
 import { freshAll } from "./worker-penalties";
 import { marks, tuples } from "./sql-values";
-import { isTransientDbError } from "./supabase-compat";
 
 /** One order. Throws when it could not be finished. */
 export async function postProductionOrderCompletion(db: D1Database, poId: string): Promise<void> {
@@ -66,9 +66,7 @@ async function finishInHalves(
     // No finished goods were written for any of them: in smaller groups, down to the bad one.
     console.error("[postProductionOrdersCompletion] retrying in halves", err);
     for (const half of halves(poIds)) await finishInHalves(db, half, reads, result);
-    return;
   }
-  await rackPackingCardsOnFloor(db, poIds.filter((id) => !result.failed.has(id)));
 }
 
 async function finishOrders(
@@ -82,19 +80,34 @@ async function finishOrders(
   // dead-stock-fg.ts): there is no completion to post. Leave both out.
   const [partIds, deadIds] = await Promise.all([loadPartStockOrderIds(db), loadDeadStockOrderIds(db)]);
   const wantedIds = poIds.filter((id) => !partIds.has(id) && !deadIds.has(id));
-  if (wantedIds.length === 0) return;
-  const found = await loadFgOrders(db, wantedIds);
+  const found = wantedIds.length > 0 ? await loadFgOrders(db, wantedIds) : [];
   const products = await loadFgProducts(db, found);
-  const boxes = await planFgUnits(db, found, products);
-  for (const [poId, reason] of boxes.errors) result.failed.set(poId, reason);
-  const orders = found.filter((po) => !boxes.errors.has(po.id));
-  if (orders.length === 0) return;
-  const ids = orders.map((po) => po.id);
+  const { errors } = await planFgUnits(db, found, products);
+  for (const [poId, reason] of errors) result.failed.set(poId, reason);
+  const rack = (on: D1Database) => rackPackingCardsOnFloor(on, poIds.filter((id) => !result.failed.has(id)));
+  const orders = found.filter((po) => !errors.has(po.id));
+  if (orders.length === 0) return rack(db);
   const lots = await planLots(db, orders.filter((po) => !po.hasLot), products);
 
   // Before the lots, which take their material cost from these rows.
   await takeMaterial(db, orders, reads, result);
 
+  // The goods and their Floor place together: an order that has goods is complete, and
+  // one cut off before that is found again (finish-left-orders.ts).
+  await savedWhole(db, async (tx) => {
+    await writeGoods(tx, orders, products, lots);
+    await rack(tolerant(tx));
+  });
+}
+
+async function writeGoods(
+  db: D1Database,
+  orders: FgOrder[],
+  products: Map<string, FgProduct>,
+  lots: string[][],
+): Promise<void> {
+  const ids = orders.map((po) => po.id);
+  const boxes = await planFgUnits(db, orders, products);
   await db.batch([
     // Two saves can finish one order at once: the second waits here, then sees
     // the first one's lot and ledger rows. Sorted, so they cannot deadlock.
@@ -112,8 +125,9 @@ async function finishOrders(
  *
  *  The goods are made whether or not their material can be worked out, so a
  *  failure here never holds back boxes, lot or Floor place: it is noted against
- *  the order at fault (BUG-2026-12-27-060015). A lost connection still stops the
- *  finish, and a replay makes it whole. */
+ *  the order at fault (BUG-2026-12-27-060015). What could work a moment later
+ *  (a lost connection, a statement that took too long) still stops the finish, and
+ *  a replay makes it whole. */
 async function takeMaterial(
   db: D1Database,
   orders: FgOrder[],
@@ -131,7 +145,7 @@ async function takeMaterial(
       if (shortages.length > 0) result.shortages.set(orders[i].id, shortages);
     }
   } catch (err) {
-    if (isTransientDbError(err)) throw err;
+    if (canTryAgain(err)) throw err;
     if (orders.length === 1) {
       console.error("[postProductionOrdersCompletion] raw material not taken", orders[0].id, err);
       result.notTaken.set(orders[0].id, err);

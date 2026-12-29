@@ -17,8 +17,9 @@ import { groupSoDos } from "../../lib/so-sent-dos";
 import { loadUnappliedCustomerAdvancesUntimed } from "../lib/customer-advances";
 import { loadOverdueLocks, overdueLockBody } from "../lib/overdue-lock";
 import { freshReads } from "../lib/db-reads";
-import { loadDosAllReturned, markNothingToInvoice } from "../lib/do-all-returned";
-import { cameBackRefusal } from "../../lib/delivery-return-qty";
+import { loadStayedQty, markNothingToInvoice } from "../lib/do-all-returned";
+import { cameBackRefusal, restCameBackRefusal } from "../../lib/delivery-return-qty";
+import { availableQty } from "../../lib/convert-chain";
 import { isDoPickFor, loadDoPickList, loadDoPickListForSo, type DoPickFor } from "../lib/do-pick-list";
 import { casGuardSql, isCasMiss, staleStatusMessage } from "../lib/status-cas";
 import { ensureStockOrderSchema } from "../lib/stock-orders";
@@ -2262,23 +2263,32 @@ app.get("/:id/billable-lines", async (c) => {
   // would not exist. Migration files are inert here (CLAUDE.md).
   await ensureDoPartialInvoiceColumns(c.var.DB);
   const st = await loadDoBillingState(c.var.DB, id);
-  const allBack = (await loadDosAllReturned(freshReads(c.var.DB), [id])).has(id);
+  // The invoice bills only what is with the customer, so the dialog offers that.
+  const { stayed, allAway } = await loadStayedQty(freshReads(c.var.DB), id, st.lines);
+  const lines = st.lines.map((l, i) => ({ ...l, remainingQty: availableQty(stayed[i], l.invoicedQty) }));
+  const remainingQty = lines.reduce((s, l) => s + l.remainingQty, 0);
+  const cameBackQty = st.remainingQty - remainingQty;
   return c.json({
     success: true,
     data: {
       doNo: doRow.doNo,
       status: doRow.status,
-      lines: st.lines,
+      lines,
       totalQty: st.totalQty,
       invoicedQty: st.invoicedQty,
-      remainingQty: st.remainingQty,
+      remainingQty,
+      // Not billed and not with the customer: billable once re-delivered.
+      cameBackQty,
       fullyInvoiced: st.fullyInvoiced,
       liveInvoiceCount: st.liveInvoiceCount,
       // Present ⇒ this delivery predates per-line billing and is owned whole by
       // that one invoice. The dialog says so instead of offering a picker that
       // could not be honoured.
       legacyInvoiceNo: st.legacyInvoice?.invoiceNo ?? null,
-      refusal: doBillingRefusal(doRow.doNo, st) ?? (allBack ? cameBackRefusal(doRow.doNo) : null),
+      refusal:
+        doBillingRefusal(doRow.doNo, st) ??
+        (allAway ? cameBackRefusal(doRow.doNo) : null) ??
+        (cameBackQty > 0 && remainingQty === 0 ? restCameBackRefusal(doRow.doNo) : null),
     },
   });
 });
