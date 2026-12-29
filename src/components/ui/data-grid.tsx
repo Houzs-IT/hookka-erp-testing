@@ -22,6 +22,7 @@ import React, {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn, formatDateDMY, formatNumber, formatRM, getStatusColor, todayYmdMY } from "@/lib/utils";
 import { searchWords, rowMatchesSearch, matchRanges } from "@/lib/grid-search";
+import { filterSkipsRow } from "@/lib/grid-filter-exempt";
 import { getCurrentUser } from "@/lib/auth";
 import { fetchJson, passthrough } from "@/lib/fetch-json";
 import { useToast } from "@/components/ui/toast";
@@ -369,8 +370,12 @@ export type DataGridProps<T> = {
   // honoured (typing a query is an explicit narrowing the operator owns), as
   // is sorting. The set lives in PARENT state and changing it does NOT remount
   // the grid, so the (uncontrolled) checkbox selection / batch toolbar survive.
-  // Omit / empty set = no exemption (current behaviour).
+  // Omit / empty set = no exemption (current behaviour). A filter the operator
+  // sets while a row is already in the set does count for that row (HK-0229).
   forceShowKeys?: ReadonlySet<string>;
+  // True while the page's own search is on: the `defaultExcludedValues` filter
+  // is lifted so finished rows are found. Filters the operator set still count.
+  revealDefaultFilters?: boolean;
   // Render-only row cap. When set, the grid renders at most this many rows
   // (post-filter, post-sort) on first paint, and shows a "Showing X of Y · Show
   // all Y" footer button to lift the cap. Filter / sort / search / select-all
@@ -481,6 +486,9 @@ type SavedView = {
     sortDir: "asc" | "desc";
     groupEnabled: boolean;
     groupFilter: string[] | null; // serialized from Set<string>
+    // Value-filter columns still on the page's default when saved (HK-0229).
+    // Views saved before that lack it.
+    defaultColumns?: string[];
   };
 };
 
@@ -780,7 +788,7 @@ function ColumnFilterDropdown<T>({
   // reads `uniqueValues.length` from CLOSURE, not from the ref. When the
   // popover opens against the SO ID column on Production (or any grid
   // with the 20s passive poll), a polling refetch lands BETWEEN the
-  // checkbox toggle and the OK click. `data` → `scopedData` → `allData`
+  // checkbox toggle and the OK click. `data` → `allData`
   // → `uniqueValues` all reflow with the new data — but the OK button's
   // onClick closure was created on the PRIOR render, so its
   // `uniqueValues.length` is stale. If the poll-induced count happens to
@@ -2071,6 +2079,7 @@ export function DataGrid<T extends Record<string, any>>({
   valueFilterKey,
   ensureColumns,
   forceShowKeys = EMPTY_FORCE_SHOW,
+  revealDefaultFilters = false,
   defaultRowCap,
   pageBy,
   pageSize = 15,
@@ -2803,19 +2812,25 @@ export function DataGrid<T extends Record<string, any>>({
   }, [filterStoreKey, searchText, columnFilters, columnValueFilters]);
   const [filterDropdown, setFilterDropdown] = useState<{ key: string; rect: { left: number; top: number } } | null>(null);
 
+  // Filters the operator set ("text:<col>" / "values:<col>"), each with the
+  // force-shown rows of that moment. See grid-filter-exempt.ts.
+  const [filterSetWith, setFilterSetWith] = useState<Record<string, ReadonlySet<string>>>({});
+
   const setColFilter = useCallback((key: string, val: string) => {
+    setFilterSetWith(prev => ({ ...prev, [`text:${key}`]: forceShowKeys }));
     setColumnFilters(prev => ({ ...prev, [key]: val }));
-  }, []);
+  }, [forceShowKeys]);
 
   const setColValueFilter = useCallback((key: string, values: Set<string> | null) => {
     setValueFilterTouched(true);
+    setFilterSetWith(prev => ({ ...prev, [`values:${key}`]: forceShowKeys }));
     setColumnValueFilters(prev => {
       const next = { ...prev };
       if (!values) delete next[key];
       else next[key] = values;
       return next;
     });
-  }, []);
+  }, [forceShowKeys]);
 
   const clearColFilter = useCallback((key: string) => {
     setValueFilterTouched(true);
@@ -2910,16 +2925,22 @@ export function DataGrid<T extends Record<string, any>>({
         sortDir,
         groupEnabled,
         groupFilter: groupFilter ? Array.from(groupFilter) : null,
+        defaultColumns: Object.keys(columnValueFilters).filter((k) => !filterSetWith[`values:${k}`]),
       },
     };
     persistViews([...savedViews, view]);
     setNewViewName("");
     setShowNewViewInput(false);
-  }, [searchText, columnFilters, columnValueFilters, sortKey, sortDir, groupEnabled, groupFilter, savedViews, persistViews]);
+  }, [searchText, columnFilters, columnValueFilters, sortKey, sortDir, groupEnabled, groupFilter, filterSetWith, savedViews, persistViews]);
 
   const applyView = useCallback((view: SavedView) => {
     setValueFilterTouched(true);
     const f = view.filters;
+    const defaults = f.defaultColumns ?? Object.keys(defaultExcludedValues ?? {});
+    setFilterSetWith(Object.fromEntries([
+      ...Object.keys(f.columnFilters).map((k) => [`text:${k}`, forceShowKeys]),
+      ...Object.keys(f.columnValueFilters).filter((k) => !defaults.includes(k)).map((k) => [`values:${k}`, forceShowKeys]),
+    ]));
     setSearchText(f.searchText);
     setColumnFilters(f.columnFilters);
     setColumnValueFilters(
@@ -2932,7 +2953,7 @@ export function DataGrid<T extends Record<string, any>>({
     setGroupEnabled(f.groupEnabled);
     setGroupFilter(f.groupFilter ? new Set(f.groupFilter) : null);
     setShowViewsDropdown(false);
-  }, []);
+  }, [forceShowKeys, defaultExcludedValues]);
 
   const deleteView = useCallback((index: number) => {
     persistViews(savedViews.filter((_, i) => i !== index));
@@ -2994,7 +3015,8 @@ export function DataGrid<T extends Record<string, any>>({
   }, []);
 
   // ── Filtered + Sorted data ──
-  const filterRows = useCallback((rows: T[]): T[] => {
+  // `skipKey`: leave this column's own filters out (its popup lists every value).
+  const filterRows = useCallback((rows: T[], skipKey?: string): T[] => {
     let result = rows;
 
     // Global search (deferred — see deferredSearch above)
@@ -3010,43 +3032,37 @@ export function DataGrid<T extends Record<string, any>>({
       result = result.filter(row => rowMatchesSearch(row, searchKeys, words, getNestedValue));
     }
 
-    // forceShowKeys exemption (see prop doc): a row whose keyField is in the
-    // allowlist bypasses the per-column TEXT and VALUE filters below, so it
-    // stays visible even when its value (e.g. status COMPLETED) would normally
-    // be hidden by the default-hide filter. Global search above is intentionally
-    // NOT exempted — that's an explicit operator narrowing. No-op when empty.
-    const hasForceShow = forceShowKeys.size > 0;
-    const isForceShown = (row: T) =>
-      hasForceShow && forceShowKeys.has(String(getNestedValue(row, keyField)));
+    // Rows a column filter does not apply to (see the forceShowKeys and
+    // revealDefaultFilters prop docs). Global search above has no such rows.
+    const skips = (row: T, id: string, revealDefault: boolean) =>
+      filterSkipsRow(String(getNestedValue(row, keyField)), { setWith: filterSetWith[id], forceShow: forceShowKeys, revealDefault });
 
     // Per-column text filters
-    const activeFilters = Object.entries(columnFilters).filter(([, v]) => v);
+    const activeFilters = Object.entries(columnFilters).filter(([k, v]) => v && k !== skipKey);
     if (activeFilters.length > 0) {
       result = result.filter(row =>
-        isForceShown(row) ||
-        activeFilters.every(([key, val]) => matchesFilter(getNestedValue(row, key), val))
+        activeFilters.every(([key, val]) => matchesFilter(getNestedValue(row, key), val) || skips(row, `text:${key}`, false))
       );
     }
 
     // Per-column value filters (checkbox-based). filterAccessor on the
     // column wins over the raw key so e.g. dept-status columns can store
     // a sort number on .key but filter on a "Pending/Overdue/Done" label.
-    const activeValueFilters = Object.entries(columnValueFilters);
+    const activeValueFilters = Object.entries(columnValueFilters).filter(([k]) => k !== skipKey);
     if (activeValueFilters.length > 0) {
       result = result.filter(row =>
-        isForceShown(row) ||
         activeValueFilters.every(([key, allowedValues]) => {
           const col = columns.find((c) => c.key === key);
           const v = col?.filterAccessor
             ? String(col.filterAccessor(row) ?? "")
             : String(getNestedValue(row, key) ?? "");
-          return allowedValues.has(v);
+          return allowedValues.has(v) || skips(row, `values:${key}`, revealDefaultFilters);
         })
       );
     }
 
     return result;
-  }, [deferredSearch, columnFilters, columnValueFilters, visibleColumns, alwaysSearchKeys, forceShowKeys, keyField, columns]);
+  }, [deferredSearch, columnFilters, columnValueFilters, visibleColumns, alwaysSearchKeys, forceShowKeys, revealDefaultFilters, filterSetWith, keyField, columns]);
   const filteredData = useMemo(() => filterRows(data), [filterRows, data]);
 
   // All unique group values (for group filter dropdown)
@@ -4920,45 +4936,12 @@ export function DataGrid<T extends Record<string, any>>({
           in the entire dataset. */}
       {filterDropdown && (() => {
         const dropdownKey = filterDropdown.key;
-        // Apply all filters except the current dropdown's column.
-        let scopedData = filterValuesData ?? data;
-        const scopeWords = searchWords(searchText);
-        if (scopeWords.length > 0) {
-          const scopeKeys = visibleColumns.map((col) => col.key);
-          scopedData = scopedData.filter((row) =>
-            rowMatchesSearch(row, scopeKeys, scopeWords, getNestedValue),
-          );
-        }
-        const otherTextFilters = Object.entries(columnFilters).filter(
-          ([k, v]) => v && k !== dropdownKey,
-        );
-        if (otherTextFilters.length > 0) {
-          scopedData = scopedData.filter((row) =>
-            otherTextFilters.every(([k, v]) =>
-              matchesFilter(getNestedValue(row, k), v),
-            ),
-          );
-        }
-        const otherValueFilters = Object.entries(columnValueFilters).filter(
-          ([k]) => k !== dropdownKey,
-        );
-        if (otherValueFilters.length > 0) {
-          scopedData = scopedData.filter((row) =>
-            otherValueFilters.every(([k, allowed]) => {
-              const col = columns.find((c) => c.key === k);
-              const v = col?.filterAccessor
-                ? String(col.filterAccessor(row) ?? "")
-                : String(getNestedValue(row, k) ?? "");
-              return allowed.has(v);
-            }),
-          );
-        }
         return (
           <ColumnFilterDropdown
             columnKey={dropdownKey}
             columnType={columns.find((c) => c.key === dropdownKey)?.type}
             filterAccessor={columns.find((c) => c.key === dropdownKey)?.filterAccessor}
-            allData={scopedData}
+            allData={filterRows(filterValuesData ?? data, dropdownKey)}
             activeValues={columnValueFilters[dropdownKey] ?? null}
             textFilter={columnFilters[dropdownKey] || ""}
             onApplyValues={(values) => setColValueFilter(dropdownKey, values)}

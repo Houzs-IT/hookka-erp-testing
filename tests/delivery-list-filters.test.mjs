@@ -41,7 +41,7 @@ test("source guard: the column-filter popup counts the whole list, not the visib
   assert.match(page, /data=\{planningPage\}\s*filterValuesData=\{planningPOs\}/);
   assert.match(page, /data=\{readyPage\}\s*filterValuesData=\{readyPOs\}/);
   const grid = readFileSync(new URL("../src/components/ui/data-grid.tsx", import.meta.url), "utf8");
-  assert.match(grid, /let scopedData = filterValuesData \?\? data;/);
+  assert.match(grid, /allData=\{filterRows\(filterValuesData \?\? data, dropdownKey\)\}/);
 });
 
 test("parseStatusList: comma list, trimmed, blanks dropped", () => {
