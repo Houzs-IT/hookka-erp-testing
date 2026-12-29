@@ -442,7 +442,7 @@ test("propose_po_supplier_date: next empty slot, never overwrites", async () => 
   assert.equal(erp.st.purch.supplierDate2, "2026-12-09");
 });
 
-test("propose_sales_order: a DRAFT for the customer's default hub; the created number is reported and audited", async () => {
+test("propose_sales_order: a DRAFT for the customer's only hub; the created number is reported and audited", async () => {
   const db = fakeDb();
   const erp = fakeErp();
   await switchOn(db, "sales-orders", "sales-orders!");

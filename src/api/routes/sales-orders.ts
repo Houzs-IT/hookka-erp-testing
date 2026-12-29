@@ -1938,15 +1938,15 @@ app.post("/", async (c) => {
       // customer's isDefault hub ("Houzs KL"), so Penang/SBH/SRW orders were all
       // stamped KL even though the OCR set the correct state (owner 2026-07-19:
       // "state 明明是對的...應該是跟著 OCR 裏面的 warehouse"). Resolve in order:
-      //   1) the order's STATE → the customer's hub in that state. customerState
-      //      is OCR'd independently of the hub and is correct here, and every
-      //      delivery_hub carries its state, so an exactly-one state match is the
-      //      warehouse the customer named. (case-insensitive; skip if 0 or 2+.)
+      //   1) the order's STATE → the customer's hub in that state, when exactly
+      //      one matches (case-insensitive). Only for the template scan, which reads
+      //      the state from the delivery place. An AI scan reads it off the
+      //      customer's own letterhead: that put Penang orders on the KL hub (HK-0228).
       //   2) else, only when the customer has EXACTLY ONE hub (nothing to guess).
       //   3) else leave the hub UNSET — never stamp a wrong branch.
       const soState =
         typeof body.customerState === "string" ? body.customerState.trim() : "";
-      if (soState) {
+      if (soState && body.source === "PO_SCAN") {
         const stateHubs = await c.var.DB.prepare(
           "SELECT id, state, shortName FROM delivery_hubs WHERE customerId = ? AND LOWER(state) = LOWER(?) LIMIT 2",
         )
