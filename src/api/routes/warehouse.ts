@@ -318,7 +318,7 @@ app.post("/", async (c) => {
     const row = await c.var.DB.prepare(
       "SELECT * FROM rack_locations WHERE id = ?",
     )
-      .bind(rackLocationId)
+      .bind(rackLocationId ?? null)
       .first<RackLocationRow>();
     if (!row) {
       return c.json({ success: false, error: "Rack location not found" }, 404);
