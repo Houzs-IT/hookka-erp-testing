@@ -345,7 +345,7 @@ share one hub, so the lookup is safe.
 | 6 | desktop AI scan (`scan-po-modal.tsx`) | ✅ 2026-12-29 (HK-0228) | no hub read → a hard-coded table turned the letterhead state into a hub before the server was asked, and silenced the "No delivery hub" warning |
 | 7 | `POST /api/sales-orders/backfill-hub-by-state` | open | gives an order the hub in its stored state, which on older scans is the letterhead's; dry run unless `execute=1` |
 | 8 | consignment note (`src/pages/consignment/note.tsx`) | open | a consignment order can be confirmed with no hub; the note then takes the hub in its state, the default or the first |
-| 9 | template scan, `parseCaressPO` (`src/lib/po-parser.ts`) | open | always says KL without reading the document |
+| 9 | template scan, `parseCaressPO` and `mapDeliveryHub` (`src/lib/po-parser.ts`) | open | always gives two customers their KL hub without reading the document |
 
 Row 4 is now derived from the SO lines (DISTINCT hub across the DO's SOs, accepted only when
 there is exactly one — the composition guard's invariant), before the default-hub fallback.
