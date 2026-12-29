@@ -90,12 +90,12 @@ Look at the patterns in the confirmed extractions below and identify what is BES
   • Sofa module shorthand (1+1+1, 2+L, 1R+1R, "3 Seater" splits, etc.).
   • Special-order phrasings they use in handwritten notes (urgency cues, fabric overrides, backrest specials).
   • Any letterhead / header layout cues that identify them.
-  • Hub / state defaults if they consistently ship to one location.
   • Quirks that conflict with the universal rules — call those out explicitly.
 
 DO NOT restate universal rules that apply to all customers.
 DO NOT enumerate every line item from the examples.
 DO NOT write a generic OCR primer.
+DO NOT state a usual or default delivery hub or state, even if every example has the same one. It is read from each PO.
 DO write 100-300 words of plain prose, focused on what is DIFFERENT about this customer.
 DO use bullet points or short paragraphs. No markdown headers, no fences, no preamble, no closing.
 

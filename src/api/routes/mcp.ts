@@ -1094,7 +1094,7 @@ export const TOOLS = [
       type: "object",
       properties: {
         customer: { type: "string", description: "Customer code or name" },
-        hub: { type: "string", description: "Delivery hub short name or code (default: the customer's default hub)" },
+        hub: { type: "string", description: "Delivery hub short name or code. Give it when the document or the person names one; never guess. Left out: a customer with one hub gets that hub; with several, the draft has no hub and cannot be confirmed until one is picked" },
         customer_po: { type: "string" },
         customer_so: { type: "string" },
         reference: { type: "string" },
