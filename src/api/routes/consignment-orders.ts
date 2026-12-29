@@ -2201,6 +2201,7 @@ app.put("/:id", async (c) => {
             fabricCode: String(it.fabricCode ?? ""),
             seatHeight: seatHeightOf(it, snapped.sizeCode || null, snapped.sizeLabel || null),
             incomingSen: isSofa ? 0 : incomingBase,
+            shownSen: incomingBase,
           });
           const unitPrice = calculateUnitPrice({
             basePriceSen: basePrice,

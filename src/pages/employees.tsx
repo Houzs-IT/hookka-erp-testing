@@ -4178,7 +4178,7 @@ function EfficiencyOverviewTab({
     () => new Map((perfSummaryResp?.data?.workers ?? []).map((w) => [w.workerId, w.workedDayProductionMinutes ?? 0])),
     [perfSummaryResp],
   );
-  const { data: jcSummaryResp } = useCachedJson<{ data?: { workerId: string; productionMinutes: number; jcCount: number }[] }>(jcSummaryUrl);
+  const { data: jcSummaryResp } = useCachedJson<{ data?: { workerId: string; productionMinutes: number }[] }>(jcSummaryUrl);
   // Owner 2026-12-09 「helper 也要有output的」: a helper's efficiency is over
   // every day they clocked (the server's efficiencyPct), not only scan days.
   const helperScanEff = useMemo(

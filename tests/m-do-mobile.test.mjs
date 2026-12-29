@@ -71,7 +71,10 @@ test("tab counts come from whole-table sources, never the loaded page", () => {
   assert.deepEqual(c, {
     planning: 9, pending_delivery: 3, pending_dispatch: 4, dispatched: 3, delivered: 12, cancelled: 1, packing_list: 2,
   });
-  assert.equal(tabCounts({}).delivered, 0);
+  // A figure whose read failed or is still under way is not there; it is not 0.
+  assert.equal(tabCounts({}).delivered, undefined);
+  assert.equal(tabCounts({ byStatus: {} }).delivered, 0);
+  assert.equal(tabCounts({ byStatus: { DELIVERED: 2 } }).planning, undefined);
 });
 
 test("search keys are desktop's alwaysSearchKeys", () => {
@@ -353,7 +356,7 @@ test("design fidelity pins (Delivery.dc.html)", () => {
   // Chips + section switch: the shared handoff control styles (owner
   // 2026-10-21; values pinned in tests/m-control-styles.test.mjs).
   assert.match(SCREEN, /style=\{chipStyle\(on\)\}/);
-  assert.match(SCREEN, /\{showCounts \? <span style=\{CHIP_COUNT\}>/);
+  assert.match(SCREEN, /\{showCounts && counts\[t\.key\] !== undefined \? <span style=\{CHIP_COUNT\}>/);
   assert.match(UI, /style=\{segmentButton\(on\)\}/);
   assert.match(TOKENS, /SHADOW_CHIP_ON = "0 6px 14px -6px rgba\(107,92,50,\.6\)"/);
   assert.match(TOKENS, /SHADOW_CHIP = "0 1px 2px rgba\(31,29,27,\.06\),0 4px 10px -6px rgba\(31,29,27,\.16\)"/);
