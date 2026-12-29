@@ -22,6 +22,7 @@ import { ConfirmDialog, type ConfirmSpec } from "../comms-overlay";
 import { ANN_ACCEPT_MEDIA, ANN_ACCEPT_PDF, ANN_MAX_FILE_BYTES, formatBytes, kindLabel, kindOf } from "../comms-files";
 import { CATEGORY_LABEL, composeBody, composerErrors, errorSentence, type AnnCategory, type Audience } from "./ann-lib";
 import { ANN_LIST_URL, CAT_UI, useAnnPerms, usePeople } from "./ann-ui";
+import { usePostingRules } from "@/lib/use-posting-rules";
 
 type Upload = { id: string; file: File; state: "up" | "ok" | "fail"; error?: string; fileId?: string; name: string; mime: string };
 
@@ -44,6 +45,7 @@ export function AnnouncementComposer() {
   const [uploads, setUploads] = useState<Upload[]>([]);
   const [rejected, setRejected] = useState("");
   const [tried, setTried] = useState(false);
+  const agreedToRules = usePostingRules();
   const [busy, setBusy] = useState(false);
   const [postError, setPostError] = useState("");
   const [pickOpen, setPickOpen] = useState(false);
@@ -142,6 +144,7 @@ export function AnnouncementComposer() {
     setTried(true);
     setPostError("");
     if (errs.length) return;
+    if (!(await agreedToRules())) return;
     setBusy(true);
     const body = composeBody({
       title, message, category, audience, depts: selDepts, people: selPeople, hideOn, hideDate, hideTime,

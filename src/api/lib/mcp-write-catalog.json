@@ -4224,7 +4224,7 @@
     "id"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/consignment-notes",
    "audit": "route (before+after)",
    "deletesRows": {
@@ -4267,7 +4267,7 @@
     "type"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
@@ -4302,7 +4302,7 @@
     "vehicleType"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/consignment-notes",
    "audit": "route (before+after)",
    "deletesRows": {
@@ -4622,7 +4622,7 @@
     "type"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
@@ -4657,7 +4657,7 @@
     "status"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/consignments/:id",
    "audit": "route (before+after)",
    "deletesRows": {
@@ -4674,6 +4674,30 @@
    },
    "tier": "high",
    "reason": "a whole-record edit that rewrites its own lines (consignment_items): high, and a call may never drop a line"
+  },
+  {
+   "method": "POST",
+   "path": "/api/content-reports",
+   "module": "content-reports",
+   "file": "src/api/routes/content-reports.ts",
+   "permissions": [
+    "announcements:read"
+   ],
+   "bodyKeys": [
+    "kind",
+    "ref",
+    "about",
+    "reason",
+    "note",
+    "conversationId"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "high",
+   "reason": "a report about a person or a message goes to the management in the person's name",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -11879,7 +11903,7 @@
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "never",
@@ -11897,7 +11921,7 @@
     "rawName"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "high",
@@ -15576,7 +15600,7 @@
     "pos"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
@@ -18239,6 +18263,21 @@
    "audit": "none",
    "tier": "never",
    "reason": "worker phone app (worker PIN token), not an office login"
+  },
+  {
+   "method": "POST",
+   "path": "/api/worker/content-reports",
+   "module": "worker",
+   "file": "src/api/routes/content-reports.ts",
+   "permissions": [],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "never",
+   "reason": "worker phone app (worker PIN token): a report is the worker's own press",
+   "reviewed": true
   },
   {
    "method": "POST",

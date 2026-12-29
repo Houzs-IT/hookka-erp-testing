@@ -9,6 +9,7 @@ import { buildPoSearchClause, SEARCH_ROW_CAP } from "./po-search";
 import { FINISHED_ON, historyWhere, readHistoryIds, type HistoryPage } from "./po-history";
 import type { Context } from "hono";
 import { canAdvanceToReadyToShip, READY_TO_SHIP_FROM_SQL } from "../../lib/ready-to-ship-guard";
+import { reopenOrders, settleOrders } from "../../lib/order-pieces-out";
 import { cardsBeforePackingDone, isPillow } from "../../../lib/delivery-pipeline";
 import { runSelfApply, memoizeSelfApply } from "../../lib/self-apply";
 import type { SupabaseAdapter } from "../../lib/supabase-compat";
@@ -4286,6 +4287,32 @@ function coStatusHistory(db: D1Database, history: string[][], movedAt: string): 
 // Idempotent: if the CO is already DELIVERED, this is a no-op. Re-running
 // after every CN status change is safe.
 // ----------------------------------------------------------------------------
+
+/**
+ * Every CN of the order is FULLY_SOLD or CLOSED (RETURNED is not done: the goods came
+ * back), and no piece of the order is still without a CN. The sales orders' rule
+ * (order-pieces-out.ts). A CN line that names no production order carries whatever is
+ * left, as before.
+ */
+async function consignmentOrderDone(db: D1Database, coId: string): Promise<boolean> {
+  const row = await db
+    .prepare(
+      `SELECT
+         (SELECT COUNT(*) FROM consignment_notes n WHERE n.consignmentOrderId = ?) AS notes,
+         (SELECT COUNT(*) FROM consignment_notes n
+           WHERE n.consignmentOrderId = ? AND n.status NOT IN ('FULLY_SOLD', 'CLOSED')) AS "openNotes",
+         (SELECT COUNT(*) FROM consignment_items i JOIN consignment_notes n ON n.id = i.consignmentNoteId
+           WHERE n.consignmentOrderId = ? AND COALESCE(i.productionOrderId, '') = '') AS unnamed,
+         (SELECT COUNT(*) FROM production_orders po
+           WHERE po.consignmentOrderId = ? AND po.status <> 'CANCELLED'
+             AND NOT EXISTS (SELECT 1 FROM consignment_items i WHERE i.productionOrderId = po.id)) AS waiting`,
+    )
+    .bind(coId, coId, coId, coId)
+    .first<{ notes: number; openNotes: number; unnamed: number; waiting: number }>();
+  if (!row || Number(row.notes) === 0 || Number(row.openNotes) > 0) return false;
+  return Number(row.waiting) === 0 || Number(row.unnamed) > 0;
+}
+
 export async function cascadeCNCompletionToCO(
   db: D1Database,
   consignmentOrderId: string | null,
@@ -4297,18 +4324,7 @@ export async function cascadeCNCompletionToCO(
     .bind(consignmentOrderId)
     .first<{ id: string; status: string }>();
   if (!co) return;
-  const siblings = await db
-    .prepare("SELECT status FROM consignment_notes WHERE consignmentOrderId = ?")
-    .bind(consignmentOrderId)
-    .all<{ status: string }>();
-  const sibList = siblings.results ?? [];
-  // Need at least one CN AND every CN must be FULLY_SOLD or CLOSED.
-  // RETURNED is intentionally NOT counted as "done" — the goods came back,
-  // the CO should not flip DELIVERED.
-  const allDone =
-    sibList.length > 0 &&
-    sibList.every((c) => c.status === "FULLY_SOLD" || c.status === "CLOSED");
-  if (allDone && co.status !== "DELIVERED") {
+  if (co.status !== "DELIVERED" && (await consignmentOrderDone(db, consignmentOrderId))) {
     const now = new Date().toISOString();
     await db.batch([
       db
@@ -4359,16 +4375,8 @@ export async function cascadeCNReversalToCO(
     .first<{ id: string; status: string }>();
   if (!co) return;
   if (co.status !== "DELIVERED") return; // Only bump back from DELIVERED.
-  // Re-check: if sibling CNs are still all FULLY_SOLD/CLOSED, do nothing.
-  const siblings = await db
-    .prepare("SELECT status FROM consignment_notes WHERE consignmentOrderId = ?")
-    .bind(consignmentOrderId)
-    .all<{ status: string }>();
-  const sibList = siblings.results ?? [];
-  const stillAllDone =
-    sibList.length > 0 &&
-    sibList.every((c) => c.status === "FULLY_SOLD" || c.status === "CLOSED");
-  if (stillAllDone) return;
+  // Re-check: if everything is still sold or closed, do nothing.
+  if (await consignmentOrderDone(db, consignmentOrderId)) return;
   const now = new Date().toISOString();
   await db.batch([
     db
@@ -6958,6 +6966,14 @@ export async function applyPoStatusChange(
     await db.batch(statements);
   }
   jcCascadeCount += spareCards;
+  // Its last piece in the factory may be the one just cancelled (order-pieces-out.ts).
+  if (existing.salesOrderId && (next === "CANCELLED" || next === "UNCANCEL")) {
+    try {
+      await (next === "CANCELLED" ? settleOrders : reopenOrders)(db, [existing.salesOrderId]);
+    } catch (e) {
+      console.error("[order-pieces-out] the production order is saved, the sales order was not looked at", e);
+    }
+  }
   if (next === "UNCANCEL" && existing.salesOrderId) {
     spareNotes = (await giveSpareToOrder(c, existing.salesOrderId)).notes;
   } else if (next === "CANCELLED") {

@@ -16,6 +16,7 @@ import {
 } from "@/lib/order-notification";
 import type { ProductionOrder } from "../types";
 import { isOverduePO } from "../utils";
+import { usePostingRules } from "@/lib/use-posting-rules";
 
 type Dept = { code: string; name: string };
 type Person = { id: string; name: string; empNo: string; departmentCode: string };
@@ -58,6 +59,7 @@ export function SendOrderNotificationDialog({
   const [search, setSearch] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const agreedToRules = usePostingRules();
   const [error, setError] = useState<string | null>(null);
 
   // Load once on open. HK-0170: this used to re-run on depts.length, so setting the
@@ -124,6 +126,7 @@ export function SendOrderNotificationDialog({
     (audience === "USERS" && selUsers.size === 0);
 
   async function send() {
+    if (!(await agreedToRules())) return;
     setBusy(true);
     setError(null);
     try {

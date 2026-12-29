@@ -53,7 +53,7 @@ import {
 import { emitAudit } from "../lib/audit";
 import { requirePermission } from "../lib/rbac";
 import { idempotent } from "../lib/idempotency";
-import { customerScopeSql, denyForeignCustomerWrite, denyForeignRecord } from "../lib/customer-scope";
+import { customerScopeSql, denyForeignCustomerWrite, denyForeignRecord, denyForeignSourceOrders } from "../lib/customer-scope";
 import { dueDateForCustomer } from "../lib/invoice-due";
 import { enqueueEmail } from "../lib/email-outbox";
 import { staleStatusMessage } from "../lib/status-cas";
@@ -843,7 +843,7 @@ app.post("/", async (c) => {
   if (denied) return denied;
   try {
     const body = await c.req.json();
-    const notTheirs = await denyForeignCustomerWrite(c, String(body.customerId ?? ""));
+    const notTheirs = (await denyForeignCustomerWrite(c, String(body.customerId ?? ""))) ?? (await denyForeignSourceOrders(c, body));
     if (notTheirs) return notTheirs;
     const now = new Date();
     const noteNumber = await nextConsignmentNoteNumber(c.var.DB, now);
@@ -2198,7 +2198,7 @@ app.patch("/", async (c) => {
     if (!body.id || typeof body.id !== "string") {
       return c.json({ success: false, error: "id required in body" }, 400);
     }
-    const notTheirs = await denyForeignRecord(c, "consignment_note", body.id);
+    const notTheirs = (await denyForeignRecord(c, "consignment_note", body.id)) ?? (await denyForeignSourceOrders(c, body));
     if (notTheirs) return notTheirs;
     // Snapshot existing status BEFORE the helper runs so we can include it
     // in the audit emit's `before` payload.
@@ -2254,6 +2254,8 @@ app.put("/:id", async (c) => {
   try {
     const id = c.req.param("id");
     const body = (await c.req.json()) as Record<string, unknown>;
+    const notTheirs = await denyForeignSourceOrders(c, body);
+    if (notTheirs) return notTheirs;
     const beforeRow = await c.var.DB
       .prepare("SELECT status FROM consignment_notes WHERE id = ?")
       .bind(id)

@@ -57,6 +57,7 @@ import {
   weekMonday,
 } from "../lib/dept-revenue";
 import { refusedReads } from "../lib/refused-reads";
+import { PIECES_OUT_SQL } from "../lib/order-pieces-out";
 
 // DO statuses that mean goods have shipped — same set the all-time
 // "Delivered" figure uses (loadDeliveredItemsValueSen) so This-Month
@@ -353,6 +354,7 @@ app.get("/", async (c) => {
                   po.itemCategory AS "cat", po.status AS "poStatus",
                   substr(COALESCE(po.created_at, po.startDate)::text, 1, 10) AS "poBirth",
                   so.status AS "soStatus",
+                  (po.id IN (${PIECES_OUT_SQL})) AS "poOut",
                   COALESCE(so.customerDeliveryDate::text, co.customerDeliveryDate::text) AS "deliveryDate"
              FROM job_cards jc
              LEFT JOIN production_orders po ON po.id = jc.productionOrderId
@@ -375,6 +377,7 @@ app.get("/", async (c) => {
           poStatus: string | null;
           poBirth: string | null;
           soStatus: string | null;
+          poOut?: boolean | number | null;
           deliveryDate: string | null;
         }>(),
       // Active Jobs — still-in-production POs, split Bedframe (units =
@@ -408,6 +411,7 @@ app.get("/", async (c) => {
             WHERE po.orgId = ? AND po.status NOT IN ('COMPLETED','CANCELLED')
               AND (so.status IS NULL
                    OR so.status NOT IN ('INVOICED','SHIPPED','DELIVERED','CLOSED'))
+              AND po.id NOT IN (${PIECES_OUT_SQL})
             GROUP BY po.itemCategory, po.customerName, 3`,
         )
         .bind(orgId)
@@ -863,7 +867,9 @@ app.get("/", async (c) => {
         // a different capacity than the one printed beside it (fixed above).
         // Kept for consistency: the two figures must not disagree about what
         // counts as open.
+        // A part-delivered order stays open, so the piece itself is asked too.
         const soShipped =
+          !!r.poOut ||
           r.soStatus === "INVOICED" ||
           r.soStatus === "SHIPPED" ||
           r.soStatus === "DELIVERED" ||

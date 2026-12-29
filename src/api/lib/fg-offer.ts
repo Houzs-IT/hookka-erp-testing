@@ -19,6 +19,7 @@ import { genStatusId } from "../routes/sales-orders/_helpers";
 import { freshReads } from "./db-reads";
 import { loadDeadStockShelf } from "./dead-stock-fg";
 import { isDeadStockRace, takeDeadStockStatement } from "./dead-stock-marks";
+import { PIECES_OUT_SQL } from "./order-pieces-out";
 import { assignSourceLines, ensureProductionOrderStockLine } from "./production-order-line";
 import { invalidateOrderCascadeSnapshots } from "./snapshot";
 import type { SpareActor } from "./spare-wip-store";
@@ -60,7 +61,8 @@ export async function offerFinished(rawDb: D1Database, orgId: string, actor: Spa
   const res = await db
     .prepare(
       `SELECT po.*, so.customer_name AS so_customer, so.customer_state AS so_state, so.company_so_id AS so_no, so.status AS so_status,
-              CASE WHEN EXISTS (SELECT 1 FROM job_cards jc WHERE jc.production_order_id = po.id AND ${TOUCHED}) THEN 1 ELSE 0 END AS touched
+              CASE WHEN EXISTS (SELECT 1 FROM job_cards jc WHERE jc.production_order_id = po.id AND ${TOUCHED})
+                     OR po.id IN (${PIECES_OUT_SQL}) THEN 1 ELSE 0 END AS touched
          FROM production_orders po
          JOIN sales_orders so ON so.id = po.sales_order_id
         WHERE po.status <> 'CANCELLED' AND so.status IN ('CONFIRMED', 'IN_PRODUCTION')

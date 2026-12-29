@@ -51,9 +51,9 @@ export async function lockCardsOf(db: D1Database, po: ProductionOrderRow, card: 
 
 /** The material the cards of this order take, read before their transaction. Undefined
  *  when it cannot be worked out: then the step that takes it fails, and is logged. */
-export async function materialOf(db: D1Database, poId: string): Promise<(() => ConsumeReads) | undefined> {
+export async function materialOf(db: D1Database, poId: string, lookups?: D1Database): Promise<(() => ConsumeReads) | undefined> {
   try {
-    return await readMaterialOf(db, poId);
+    return await readMaterialOf(db, poId, lookups);
   } catch (err) {
     throwIfCanTryAgain(err);
     return undefined;
