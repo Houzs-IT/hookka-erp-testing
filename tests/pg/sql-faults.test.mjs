@@ -122,6 +122,7 @@ test("a printed packing sticker is still found after the order's production is r
   const edit = async (quantity) => ok(await call("PUT", `/api/sales-orders/${id}`, { items: line(quantity) }));
 
   const first = await mint();
+  assert.equal((await mint()).token, first.token, "printed again: the same code");
   await scan(first, "before any edit");
   await edit(2);
   await scan(first, "after one rebuild");

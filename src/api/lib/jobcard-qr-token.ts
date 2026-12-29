@@ -46,44 +46,6 @@ export function ensureJobCardQrTokenColumn(db: D1Database): Promise<void> {
   });
 }
 
-// Create-if-missing, atomically claimed (UPDATE … WHERE qr_token IS NULL) so two
-// parallel sticker prints can't mint two diverging tokens — the loser re-reads
-// the winner's value. Returns null when the card itself is missing.
-export async function getOrCreateJobCardQrToken(
-  db: D1Database,
-  jobCardId: string,
-): Promise<string | null> {
-  await ensureJobCardQrTokenColumn(db);
-  const read = () =>
-    db
-      .prepare("SELECT qr_token FROM job_cards WHERE id = ?")
-      .bind(jobCardId)
-      .first<{ qr_token: string | null }>();
-  const row = await read();
-  if (!row) return null;
-  if (row.qr_token) return row.qr_token;
-  const fresh = newJobCardQrToken();
-  await db
-    .prepare(
-      "UPDATE job_cards SET qr_token = ? WHERE id = ? AND (qr_token IS NULL OR qr_token = '')",
-    )
-    .bind(fresh, jobCardId)
-    .run();
-  // FIX 4 — never return an UNPERSISTED token. If the re-read confirms our
-  // value (or a parallel print's winning value) is stored, return that. If the
-  // row vanished (card deleted mid-flight) or the qr_token is still empty (the
-  // UPDATE hit 0 rows — e.g. the row changed under us), re-read ONCE more to
-  // settle a transient race; if it is STILL unresolved, return null so the
-  // caller cleanly falls back (the mint omits the key → the client keeps the
-  // /worker/scan fallback). Returning `fresh` here would print a token that no
-  // card carries → a permanently dead /p/<token> page.
-  const after = await read();
-  if (after?.qr_token) return after.qr_token;
-  const retry = await read();
-  if (retry?.qr_token) return retry.qr_token;
-  return null;
-}
-
 // Public scan URL — origin comes from the live request so prod / preview /
 // local dev each encode their own host into the printed QR.
 //
