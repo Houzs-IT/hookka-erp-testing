@@ -106,7 +106,7 @@ Money is integer sen; many product columns are legacy camelCase.
 | `CustomerAssignmentsSection` | `src/pages/products/customer-assignments.tsx:35` | Per-customer SKU assignment (expand row) |
 | `ProductionConfig` / `CategoryBadge` | `src/pages/products/index.tsx:436 / 415` | Per-dept config display helpers |
 | `ProductCatalog` | `src/pages/products/catalog.tsx:138` | Model-based photo grid (inline catalog view) |
-| `rowToProduct` | `src/api/routes/products.ts:166` | Re-nests children + parses JSON columns on read |
+| `rowToProduct` | `src/api/routes/products.ts:174` | Re-nests children + parses JSON columns on read |
 | `app.post("/")` / `app.put("/:id")` | `src/api/routes/products.ts:751 / 1109` | Product create / edit (full-replace children) |
 | `app.post("/bulk-import")` | `src/api/routes/products.ts:889` | Batch create/update by `code`, one D1 transaction, blank-safe merge |
 | `resolveProductPriceAsOf` | `src/api/routes/products.ts:1386` | Master price effective-dated resolver |
@@ -117,7 +117,7 @@ Money is integer sen; many product columns are legacy camelCase.
 | `app.get("/:productId")` (costing) | `src/api/routes/product-costing.ts:336` | Costing of the ACTIVE BOM: labour, materials at the supplier price in effect today, fabric tiers; engine `computeCosting` `src/lib/product-costing.ts:265` |
 | `app.put("/:id")` (master) | `src/api/routes/bom-master-templates.ts:127` | Master preset upsert; bulk replace is `app.put("/")` `:217` (clears sibling isDefault) |
 | `resolveMaintenanceConfigAsOf` | `src/api/routes/maintenance-config.ts:66` | Newest-as-of-today config resolver |
-| `app.post("/changes")` | `src/api/routes/maintenance-config.ts:174` | Append effective-dated config row |
+| `app.post("/changes")` | `src/api/routes/maintenance-config.ts:190` | Append effective-dated config row |
 | `resolveRow` | `src/api/routes/mdm.ts:148` | Mark queue row MERGED/DISMISSED (flag only) |
 
 ## Gotchas

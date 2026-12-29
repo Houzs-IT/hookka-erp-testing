@@ -33,7 +33,7 @@ import { Hono } from "hono";
 import type { Env } from "../worker";
 import { gateExchange } from "../lib/service-approval";
 import { requireAnyRead, requirePermission } from "../lib/rbac";
-import { customerScopeSql } from "../lib/customer-scope";
+import { customerScopeSql, denyForeignRecord } from "../lib/customer-scope";
 import { invalidateProductionListCaches } from "../lib/po-list-cache";
 import { getOrgId } from "../lib/tenant";
 import { operatorSafeError } from "../../lib/humanize-error";
@@ -582,6 +582,8 @@ app.post("/", async (c) => {
     if (!caseId) {
       return c.json({ success: false, error: "caseId is required" }, 400);
     }
+    const notMine = await denyForeignRecord(c, "service_case", caseId);
+    if (notMine) return notMine;
 
     // Load the parent case for source / customer info.
     type CaseRow = {

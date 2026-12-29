@@ -45,7 +45,7 @@ import { emitAudit, buildAuditStatement } from "../lib/audit";
 import { lineFields } from "../lib/audit-lines";
 import { requirePermission, requireAnyRead, hasAnyRead, hasPermission } from "../lib/rbac";
 import { CONSIGNMENT_ORDERS_READ, CONSIGNMENT_VALUES_READ, withoutMoney } from "../lib/read-gates";
-import { customerScopeSql } from "../lib/customer-scope";
+import { customerScopeSql, denyForeignCustomerWrite } from "../lib/customer-scope";
 import { readIdempotencyKey, withIdempotency } from "../lib/idempotency";
 import { getOrgId, withOrgScope } from "../lib/tenant";
 import {
@@ -669,6 +669,8 @@ app.post("/", async (c) => {
   return withIdempotency(c, "consignment-orders", idemKey, async () => {
   try {
     const body = await c.req.json();
+    const notTheirs = await denyForeignCustomerWrite(c, String(body.customerId ?? ""));
+    if (notTheirs) return notTheirs;
 
     // Validate customer exists. Customers table has no `state` column -
     // state lives on delivery_hubs (each customer has many hubs across
@@ -1845,6 +1847,8 @@ app.put("/:id", async (c) => {
       .then((r) => r.results ?? [], () => null);
 
     const body = await c.req.json();
+    const notTheirs = await denyForeignCustomerWrite(c, String(body.customerId ?? ""));
+    if (notTheirs) return notTheirs;
     const isStatusOnly =
       body.status &&
       !body.items &&

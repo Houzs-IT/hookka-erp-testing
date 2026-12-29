@@ -99,7 +99,7 @@ export function PoCard({
   const unit = n(po, "unitM3");
   const pillSpec: { label: string; tone: Tone } | null = pending
     ? set
-      ? { label: set, tone: po.setComplete === false ? "warning" : "success" }
+      ? { label: set, tone: po.setComplete === false ? "warning" : n(po, "setReadySiblings") < n(po, "setTotalSiblings") ? "neutral" : "success" }
       : null
     : { label: `${s(po, "currentDepartment") || "In production"} · ${Math.round(n(po, "progress"))}%`, tone: "info" };
   const rail: Tone = blocked ? "warning" : pending ? "success" : "info";

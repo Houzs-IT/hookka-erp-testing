@@ -434,7 +434,7 @@ test("PRODUCTION: Operations opens, Daily Report / P&L / invoices are denied rat
   const feedDenied = (k) => sectionStatus("ready", null, { live: false, reason: `insufficient permission: ${k}` }).status;
   assert.equal(feedDenied("inventory:read"), "denied");
   const data = read("ops-data.ts");
-  assert.match(data, /access\.salesOrders/, "Daily Report is gated on sales-orders:read");
+  assert.match(data, /access\.dailyReport/, "Daily Report is gated on dashboard:read");
   assert.match(data, /access\.accounting/, "the P&L is gated on accounting:read");
   assert.match(data, /access\.invoices/, "D1: supplier invoices are gated on invoices:read");
   assert.match(data, /access\.payroll && access\.workers && access\.payslips/, "labour needs payroll AND the two reads its inputs need");

@@ -25,6 +25,7 @@
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { requirePermission, hasPermission } from "../lib/rbac";
+import { denyForeignCustomerWrite } from "../lib/customer-scope";
 import { blankSurcharges } from "./kv-config";
 import { todayYmdMY } from "../../lib/utils";
 
@@ -124,6 +125,10 @@ app.get("/resolved", async (c) => {
   if (!scope) {
     return c.json({ success: false, error: "scope is required" }, 400);
   }
+  if (scope !== "master") {
+    const notMine = await denyForeignCustomerWrite(c, scope.slice("customer:".length));
+    if (notMine) return notMine;
+  }
   const asOfRaw = (c.req.query("asOf") ?? "").trim();
   const asOf = /^\d{4}-\d{2}-\d{2}$/.test(asOfRaw) ? asOfRaw : todayIso();
   const resolved = await resolveMaintenanceConfigAsOf(c.var.DB, scope, asOf);
@@ -148,6 +153,10 @@ app.get("/history", async (c) => {
   const scope = parseScope(c.req.query("scope"));
   if (!scope) {
     return c.json({ success: false, error: "scope is required" }, 400);
+  }
+  if (scope !== "master") {
+    const notMine = await denyForeignCustomerWrite(c, scope.slice("customer:".length));
+    if (notMine) return notMine;
   }
   const res = await c.var.DB.prepare(
     `SELECT id, scope, config, effectiveFrom, notes, createdAt, createdBy

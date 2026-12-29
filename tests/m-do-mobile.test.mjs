@@ -188,7 +188,9 @@ test("Pending Delivery: incomplete sofa sets are not selectable; prototype set p
   // Prototype wording ("Set 3 / 5 ready"), desktop's data (set siblings).
   assert.equal(setStatusLabel({ itemCategory: "SOFA", setComplete: false, setTotalSiblings: 5, setReadySiblings: 3 }), "Set 3 / 5 ready");
   assert.equal(setStatusLabel({ itemCategory: "SOFA", setComplete: true, setTotalSiblings: 3, setReadySiblings: 3 }), "Set 3 / 3 ready");
-  assert.equal(setStatusLabel({ itemCategory: "BEDFRAME", setComplete: true, setTotalSiblings: 1, setReadySiblings: 1 }), "");
+  // Owner 2026-12-29: no row without a figure; one single piece says 1 / 1.
+  assert.equal(setStatusLabel({ itemCategory: "BEDFRAME", setComplete: true, setTotalSiblings: 1, setReadySiblings: 1 }), "Set 1 / 1 ready");
+  assert.equal(setStatusLabel({ itemCategory: "BEDFRAME", setComplete: true, setTotalSiblings: 3, setReadySiblings: 1 }), "1 / 3, can ship");
   assert.equal(setStatusLabel({ itemCategory: "ACCESSORY", setComplete: false, setTotalSiblings: 7, setReadySiblings: 3 }), "Set 3 / 7 ready");
   assert.match(LIST, /rows\.filter\(\(r\) => r\.setComplete\)/);
 });

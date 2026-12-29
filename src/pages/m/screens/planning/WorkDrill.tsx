@@ -6,11 +6,13 @@
 import { useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { UNASSIGNED, byDepartment, byWorker, finishedByDay, finishedWork, ofWorker, sumMinutes, waitingWork } from "@/lib/planning-work";
+import { usePlanningList } from "@/lib/use-planning-list";
 import { Sheet } from "../../components";
 import { M } from "../../theme";
-import { PLAN_DEPARTMENTS, ROLLING_WINDOW_DAYS, hoursLabel, recentWorkingDays, type PlanOrder } from "../../lib/planning-capacity";
+import { PLAN_DEPARTMENTS, ROLLING_WINDOW_DAYS, hoursLabel, recentWorkingDays, type LoadOrder, type PlanOrder } from "../../lib/planning-capacity";
 import { longDate, shortDate } from "../../lib/planning-schedule";
 import { DL, SHADOW_MENU, SHADOW_SECTION } from "../delivery/ui-tokens";
+import { ErrorState, InlineSpinner } from "./ui";
 
 export type WorkLevel =
   | { of: "days" }
@@ -30,7 +32,8 @@ export function WorkDrill({
   onOpenOrder,
 }: {
   start: WorkLevel;
-  orders: PlanOrder[];
+  /** Days and departments; from a department down its own cards are asked for. */
+  orders: LoadOrder[];
   holidays: Set<string>;
   deptNames?: Record<string, string>;
   onOpenOrder: (orderId: string) => void;
@@ -38,6 +41,9 @@ export function WorkDrill({
   const [stack, setStack] = useState<WorkLevel[]>([start]);
   const level = stack[stack.length - 1];
   const push = (l: WorkLevel) => setStack((s) => [...s, l]);
+  const inDept = level.of === "work" ? level.dept : undefined;
+  const { orders: deptOrders, hasData, loading, refresh } = usePlanningList<PlanOrder>("people", !!inDept, inDept);
+  const waiting = !!inDept && !hasData;
 
   const { title, rows, empty } = useMemo((): { title: string; rows: Row[]; empty: string } => {
     if (level.of === "days") {
@@ -49,10 +55,10 @@ export function WorkDrill({
       };
     }
     const { date, to = "", dept, worker } = level;
-    const work = date ? finishedWork(orders, date, date, dept) : waitingWork(orders, to, dept);
     const when = date ? `finished ${longDate(date)}` : `waiting, ${level.toLabel ?? longDate(to)}`;
     const empty = date ? "No finished work on this day." : "No work waiting.";
     if (!dept) {
+      const work = date ? finishedWork(orders, date, date) : waitingWork(orders, to);
       const cells = [...byDepartment(work)].sort((a, b) => b[1].total - a[1].total);
       return {
         title: `All departments, ${when}`,
@@ -66,6 +72,7 @@ export function WorkDrill({
         })),
       };
     }
+    const work = date ? finishedWork(deptOrders, date, date, dept) : waitingWork(deptOrders, to, dept);
     if (!worker) {
       const total = sumMinutes(work);
       return {
@@ -95,7 +102,7 @@ export function WorkDrill({
         };
       }),
     };
-  }, [level, orders, holidays, deptNames, onOpenOrder]);
+  }, [level, orders, deptOrders, holidays, deptNames, onOpenOrder]);
 
   return (
     <div>
@@ -106,9 +113,11 @@ export function WorkDrill({
           </button>
         ) : null}
         <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 700, color: M.raisin }}>{title}</span>
-        <span style={{ flex: "none", fontSize: 13, fontWeight: 700, color: M.raisin, fontVariantNumeric: "tabular-nums" }}>{level.of === "work" && !level.worker ? hoursLabel(rows.reduce((s, r) => s + r.minutes, 0)) : ""}</span>
+        <span style={{ flex: "none", fontSize: 13, fontWeight: 700, color: M.raisin, fontVariantNumeric: "tabular-nums" }}>{level.of === "work" && !level.worker && !waiting ? hoursLabel(rows.reduce((s, r) => s + r.minutes, 0)) : ""}</span>
       </div>
-      {rows.length === 0 ? (
+      {waiting ? (
+        loading ? <InlineSpinner label="Loading…" /> : <ErrorState title="Could not load the job cards" text="The production orders could not be read." onRetry={refresh} />
+      ) : rows.length === 0 ? (
         <div style={{ background: M.card, borderRadius: 14, padding: 18, textAlign: "center", fontSize: 13, color: M.ink, boxShadow: SHADOW_MENU }}>{empty}</div>
       ) : (
         <div style={{ background: M.card, borderRadius: 14, overflow: "hidden", boxShadow: SHADOW_SECTION }}>
