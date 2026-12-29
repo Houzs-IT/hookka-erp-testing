@@ -208,6 +208,56 @@ test("repaired and delivered again: it can be billed, for what is back with the 
   assert.deepEqual(billed(a), ["i1 BED1 2 x 50000 = 100000"]);
 });
 
+const open = async (a) => {
+  const { data } = ok(await a.send("GET", "/do/do1/billable-lines"));
+  return { lines: data.lines.map((l) => l.remainingQty), left: data.remainingQty, away: data.cameBackQty, refusal: data.refusal };
+};
+const REST_BACK = "What stayed with the customer on DO-1 is already invoiced. The rest came back: invoice it once it is re-delivered.";
+const redeliver = async (a, id) => {
+  a.exec(`UPDATE delivery_returns SET status = 'SERVICE_SPAWNED' WHERE id = '${id}'`);
+  ok(await a.send("POST", `/returns/${id}/mark-redelivered`));
+};
+
+test("a part came back, was repaired and re-delivered: it is billed once, never twice", needsSqlite, async () => {
+  const a = world();
+  const ret = await giveBack(a, [{ ...ALL[0], quantity: 1 }]);
+  await deliver(a);
+  assert.deepEqual([invoices(a), doRow(a).status], [["SENT 80000"], "DELIVERED"]);
+  // Still at the factory: the dialog and the save say the same.
+  assert.deepEqual(await open(a), { lines: [0, 0], left: 0, away: 1, refusal: REST_BACK });
+  refused(await a.send("POST", "/invoices", { deliveryOrderId: "do1" }), REST_BACK);
+  await redeliver(a, ret);
+  assert.deepEqual(await open(a), { lines: [1, 0], left: 1, away: 0, refusal: null });
+  ok(await a.send("POST", "/invoices", { deliveryOrderId: "do1", lines: [{ deliveryOrderItemId: "i1", quantity: 1 }] }));
+  assert.deepEqual(billed(a), ["i1 BED1 1 x 50000 = 50000", "i2 BED2 1 x 30000 = 30000", "i1 BED1 1 x 50000 = 50000"]);
+  assert.equal(doRow(a).status, "INVOICED");
+  assert.equal((await open(a)).left, 0);
+  assert.ok((await a.send("POST", "/invoices", { deliveryOrderId: "do1" })).status >= 400);
+  assert.equal(invoices(a).length, 2);
+});
+
+test("a part came back before the first bill: the dialog offers only what stayed", needsSqlite, async () => {
+  const a = world();
+  await deliver(a, { deliveryIncomplete: true });
+  a.exec("UPDATE delivery_orders SET delivery_incomplete = 0");
+  const ret = await giveBack(a, [{ ...ALL[0], quantity: 1 }]);
+  assert.deepEqual(await open(a), { lines: [1, 1], left: 2, away: 1, refusal: null });
+  await redeliver(a, ret);
+  assert.deepEqual(await open(a), { lines: [2, 1], left: 3, away: 0, refusal: null });
+  ok(await a.send("POST", "/invoices", { deliveryOrderId: "do1" }));
+  assert.deepEqual(billed(a), ["i1 BED1 2 x 50000 = 100000", "i2 BED2 1 x 30000 = 30000"]);
+  assert.equal(doRow(a).status, "INVOICED");
+});
+
+test("billed first, then a part came back and was re-delivered: nothing more to bill", needsSqlite, async () => {
+  const a = world();
+  await deliver(a);
+  await redeliver(a, await giveBack(a, [{ ...ALL[0], quantity: 1 }]));
+  assert.equal((await open(a)).left, 0);
+  assert.ok((await a.send("POST", "/invoices", { deliveryOrderId: "do1" })).status >= 400);
+  assert.deepEqual(invoices(a), ["SENT 130000"]);
+});
+
 test("an old delivery order without production orders", needsSqlite, async () => {
   const old = (rows) => rows.delivery_order_items.forEach((l) => { l.productionOrderId = null; });
   const lines = ALL.map((l) => ({ ...l, productionOrderId: null }));
