@@ -96,7 +96,9 @@ test("a tab whose count could not be read shows a dash, a real zero stays 0", ()
 test("Planning does not call unread orders 'no capacity recorded'", () => {
   const src = read("src/pages/planning/index.tsx");
   assert.match(src, /!loading && ordersUnread && /);
-  for (const t of ["capacity", "loading", "tracker"]) assert.ok(src.includes(`!loading && !ordersUnread && activeTab === "${t}"`), t);
+  for (const t of ["capacity", "loading"]) assert.ok(src.includes(`!loading && !ordersUnread && activeTab === "${t}"`), t);
+  assert.match(src, /activeTab === "tracker" && !trackerLoading && !trackerRead && \(\s*<LoadFailed/);
+  assert.match(src, /\{trackerRead && activeTab === "tracker" && /);
 });
 
 test("a blocked dashboard section says what to do", () => {

@@ -10,13 +10,15 @@
 // ===========================================================================
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, X } from "lucide-react";
+import { usePlanningList } from "@/lib/use-planning-list";
 import { Sheet } from "../../components";
 import { M } from "../../theme";
 import { segmentTrack, segmentButton } from "../../lib/control-styles";
-import { buildLoading, futureBarTone, hoursLabel, pastBarTone, PLAN_DEPARTMENTS, ROLLING_WINDOW_DAYS, type LoadingCategory, type PlanOrder } from "../../lib/planning-capacity";
+import { buildLoading, futureBarTone, hoursLabel, pastBarTone, PLAN_DEPARTMENTS, ROLLING_WINDOW_DAYS, type LoadingCategory, type LoadOrder, type PlanOrder } from "../../lib/planning-capacity";
 import { longDate } from "../../lib/planning-schedule";
 import { SHADOW_MENU, SHADOW_SECTION, DL, sem, type Tone } from "../delivery/ui-tokens";
 import { laneTone } from "./tones";
+import { ErrorState, InlineSpinner } from "./ui";
 import { WorkDrill } from "./WorkDrill";
 
 const H = 96;
@@ -39,7 +41,7 @@ export function LoadingSheet({
   deptCode: string | null;
   /** Database name of the department (desktop shows it); falls back to the fixed list. */
   deptName?: string;
-  orders: PlanOrder[];
+  orders: LoadOrder[];
   holidays: Set<string>;
   onClose: () => void;
   onOpenOrder: (orderId: string) => void;
@@ -50,7 +52,9 @@ export function LoadingSheet({
   const open = !!deptCode;
   const name = deptName || (PLAN_DEPARTMENTS.find((d) => d.code === deptCode)?.name ?? deptCode ?? "");
 
-  const data = useMemo(() => (deptCode ? buildLoading(orders, deptCode, cat, holidays) : null), [orders, deptCode, cat, holidays]);
+  // The bars stand at once; the jobs of a day come with the department's own cards.
+  const { orders: deptOrders, hasData, loading, refresh } = usePlanningList<PlanOrder>("people", open, deptCode);
+  const data = useMemo(() => (deptCode ? buildLoading(hasData ? deptOrders : orders, deptCode, cat, holidays) : null), [hasData, deptOrders, orders, deptCode, cat, holidays]);
 
   // Reset when a different department opens; start on the first plan day (today).
   useEffect(() => {
@@ -164,6 +168,8 @@ export function LoadingSheet({
               </div>
               <WorkDrill key={`${data.deptCode}-${selDate}`} start={{ of: "work", date: selDate, dept: data.deptCode }} orders={orders} holidays={holidays} deptNames={{ [data.deptCode]: name }} onOpenOrder={onOpenOrder} />
               </>
+            ) : !hasData ? (
+              loading ? <InlineSpinner label="Loading…" /> : <ErrorState title="Could not load the jobs" text="The production orders could not be read." onRetry={refresh} />
             ) : jobs.length === 0 ? (
               <div style={{ background: M.card, borderRadius: 14, padding: 18, textAlign: "center", fontSize: 13, color: M.ink, boxShadow: SHADOW_MENU }}>No jobs due this day.</div>
             ) : (
