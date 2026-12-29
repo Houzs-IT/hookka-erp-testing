@@ -498,8 +498,10 @@ function handlerFor(method: string, path: string): Handler | null {
   }
   if (path.startsWith("/api/meetings/")) return (r, p, { user, q, can }) => meetings(r, p, user, q, can("meeting-rooms:update"));
   if (path.startsWith("/api/it-support/")) return (r, p, { user, q }) => itSupport(r, p, user, q);
-  if (method === "GET" && (path === "/api/mail-center/visibility" || path === "/api/mail-center/threads")) {
+  if (method === "GET" && ["/api/mail-center/visibility", "/api/mail-center/threads", "/api/mail-center/addresses"].includes(path)) {
     return async (_r, _p, ctx) => {
+      // The seed cannot name the reviewer's user, which is made after it: the demo mailbox goes to whoever opens mail.
+      await ctx.q("UPDATE email_addresses SET assigned_user_id = $1 WHERE id = 'rv-mailbox-1' AND assigned_user_id IS NULL", [ctx.user.id]);
       const [mailbox] = await mailboxesOf(ctx);
       if (mailbox) await seedMail(ctx.q, mailbox);
       return ctx.app();

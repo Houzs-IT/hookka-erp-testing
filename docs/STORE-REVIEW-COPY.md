@@ -1,6 +1,6 @@
 # Store-review copy
 
-> **Last verified: 2026-12-29** against `src/api/lib/review-route.ts`, `review-app.ts`, `review-stand-ins.ts`, `review-db.ts`, `review-worker/`, `scripts/setup-review-copy.mjs`, `.github/workflows/review-copy.yml`, on a local Postgres 16 with a stand-in wrangler and Cloudflare API. **Never run against the live database or Cloudflare; not switched on anywhere.** Unmeasured until the first plan run: that the certificate check passes on the stored connection, and which rights the stored Cloudflare token has. The section "What the Worker reviewer sees" was checked 2026-12-29 against `scripts/lib/review-copy-seed.mjs` and `tests/pg/store-review.test.mjs` on a local Postgres 16.
+> **Last verified: 2026-12-29** against `src/api/lib/review-route.ts`, `review-app.ts`, `review-stand-ins.ts`, `review-db.ts`, `review-worker/`, `scripts/setup-review-copy.mjs`, `.github/workflows/review-copy.yml`, on a local Postgres 16 with a stand-in wrangler and Cloudflare API. **Never run against the live database or Cloudflare; not switched on anywhere.** Unmeasured until the first plan run: that the certificate check passes on the stored connection, and which rights the stored Cloudflare token has. The section "What the office reviewer sees" was checked 2026-12-30 on a local copy driven in a headless browser. The section "What the Worker reviewer sees" was checked 2026-12-29 against `scripts/lib/review-copy-seed.mjs` and `tests/pg/store-review.test.mjs` on a local Postgres 16.
 
 Apple and Google reviewers sign in on the live address. They get the same app over invented data, and nothing they do touches the business's records.
 
@@ -61,6 +61,12 @@ An attachment sent to a stand-in keeps its name only and cannot be opened in Mai
 - **Clock In** is left for the reviewer: no punch is seeded on the day of the build or after it.
 - **History** and the live pay figure for `REVIEW01` show the days before the build, plus what the reviewer does. In a month after the build month they start empty, so rebuild just before submitting. The other four people's days run ahead of today, and the office screens of the copy show them.
 - After the month of the build, My Pay shows the build month's payslip in its month list, without Print.
+
+## What the office reviewer sees
+
+The same seed, with `scripts/lib/review-copy-seed-lists.mjs`, puts invented rows behind the office lists and the accounting reports: a few records of each kind, suppliers' prices, a balanced ledger for this month and the three before, and one demo mailbox that goes to whoever first opens Mail Center. The delivered order is left unbilled, so New Invoice has something to bill.
+
+The phone tells records apart by how an id starts (`inv-`, `po-`, `grn-`, `pi-`), so seeded ids of those kinds keep the prefix.
 
 ## Limits worth knowing
 

@@ -8,10 +8,12 @@ const { CHECKS_PER_DAY, REVIEW_DAYS, SCAN_JOBS, seedReviewData } = await import(
 /** A transaction that takes every column and keeps what was inserted. */
 async function seeded() {
   const rows = {};
-  const tables = ["organisations", "departments", "users", "workers", "chart_of_accounts", "customers", "delivery_hubs", "products", "sales_orders", "sales_order_items", "production_orders", "job_cards", "delivery_orders", "delivery_order_items", "invoices", "invoice_items", "suppliers", "raw_materials", "purchase_orders", "purchase_order_items", "rack_locations", "attendance_records", "payslips", "leave_records", "announcements", "working_hour_entries", "qc_inspections", "qc_inspection_items", "outsource_issues", "outsource_issue_cards", "bom_templates"];
-  const names = ["id", "inspection_no", "org_id", "code", "name", "emp_no", "department_code", "position", "is_outsource", "status", "date", "worker_id", "attendance_id", "employee_id", "clock_in", "hours", "category", "stage", "department", "inspection_date", "inspection_id", "production_order_id", "pic1_id", "completed_date", "item_category", "period", "job_card_id", "issue_id", "version_status", "wip_components"];
+  const counters = [];
+  const tables = ["organisations", "departments", "users", "workers", "chart_of_accounts", "customers", "delivery_hubs", "products", "sales_orders", "sales_order_items", "production_orders", "job_cards", "delivery_orders", "delivery_order_items", "invoices", "invoice_items", "suppliers", "raw_materials", "purchase_orders", "purchase_order_items", "rack_locations", "attendance_records", "payslips", "leave_records", "announcements", "working_hour_entries", "qc_inspections", "qc_inspection_items", "outsource_issues", "outsource_issue_cards", "bom_templates", "email_addresses", "service_cases", "sales_leads", "grns", "grn_items", "purchase_invoices", "purchase_invoice_items", "purchase_returns", "purchase_return_items", "delivery_returns", "delivery_return_items", "consignment_orders", "consignment_order_items", "consignment_notes", "consignment_items", "drivers", "rd_team_members", "rd_projects", "fabric_trackings", "sofa_combo_rules", "component_bom_lines", "equipment", "credit_notes", "debit_notes", "fixed_assets", "official_receipts", "payment_vouchers", "payment_voucher_lines", "journal_entries", "journal_lines", "ledger_journal_entries", "supplier_material_bindings"];
+  const names = ["id", "inspection_no", "org_id", "code", "name", "emp_no", "department_code", "position", "is_outsource", "status", "date", "worker_id", "attendance_id", "employee_id", "clock_in", "hours", "category", "stage", "department", "inspection_date", "inspection_id", "production_order_id", "pic1_id", "completed_date", "item_category", "period", "job_card_id", "issue_id", "version_status", "wip_components", "address", "assigned_user_id", "is_production", "type", "debit_sen", "credit_sen"];
   const tx = {
     unsafe: async (text, params) => {
+      if (!params && text.startsWith("SELECT setval")) return (counters.push(/FROM (\w+)$/.exec(text)[1]), []);
       if (!params) return tables.flatMap((table) => names.map((name) => ({ table, name, kind: "S", type: "text", required: false })));
       const table = /INSERT INTO (\w+)/.exec(text)[1];
       (rows[table] ??= []).push(...JSON.parse(params[0]));
@@ -19,10 +21,31 @@ async function seeded() {
     savepoint: (work) => work(tx),
   };
   const out = await seedReviewData(tx, { reviewerEmpNo: "REVIEW01", reviewerPhone: "+60 00-000 0000" });
-  return { rows, problems: out.problems };
+  return { rows, counters, problems: out.problems };
 }
 
 const day = (offset) => new Date(Date.now() + 8 * 3600_000 + offset * 86400_000).toISOString().slice(0, 10);
+
+test("the office lists and reports open on something", async () => {
+  const { rows, counters } = await seeded();
+  assert.deepEqual(counters.sort(), ["grn_items", "journal_lines"]);
+  // The reviewer's user is made after the seed, so the demo mailbox is left for it to claim.
+  assert.equal(rows.email_addresses[0].id, "rv-mailbox-1");
+  assert.equal(rows.email_addresses[0].assigned_user_id, undefined);
+  // The Me tab books time away from production against one of these.
+  assert.ok(rows.departments.some((d) => d.is_production === 0));
+  // /m/procurement/:id opens anything without these as a purchase order, and finds none.
+  assert.ok(rows.grns.every((g) => g.id.startsWith("grn-")) && rows.purchase_invoices.every((p) => p.id.startsWith("pi-")));
+  // Live ids start this way, and the phone only links an invoice or a purchase order that does.
+  assert.ok(rows.invoices.every((i) => i.id.startsWith("inv-")) && rows.purchase_orders.every((p) => p.id.startsWith("po-")));
+  // Something is delivered and not yet billed, or New Invoice can only be refused.
+  const billedOrders = new Set(rows.invoices.map((i) => i.delivery_order_id));
+  assert.ok(rows.delivery_orders.some((d) => d.status === "DELIVERED" && !billedOrders.has(d.id)));
+  // The balance sheet only carries a cost account of the type the chart uses.
+  assert.ok(rows.chart_of_accounts.every((a) => ["ASSET", "LIABILITY", "EQUITY", "REVENUE", "COST", "EXPENSE"].includes(a.type)));
+  const debit = rows.ledger_journal_entries.reduce((sum, e) => sum + e.debit_sen - e.credit_sen, 0);
+  assert.equal(debit, 0);
+});
 
 test("the reviewer is an outsourced Operator Leader with a team in the same department", async () => {
   const { rows, problems } = await seeded();
