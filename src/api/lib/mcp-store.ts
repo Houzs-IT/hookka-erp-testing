@@ -487,8 +487,8 @@ export function d1FeedbackStore(db: Db): FeedbackStore {
       const r = await db
         .prepare("SELECT hub_ticket_code FROM mcp_feedback WHERE idempotency_key = ? AND status = 'filed' AND hub_ticket_code IS NOT NULL ORDER BY created_at DESC LIMIT 1")
         .bind(key)
-        .first<{ hub_ticket_code: string }>();
-      return r?.hub_ticket_code ? { hubTicketCode: String(r.hub_ticket_code) } : null;
+        .first<{ hubTicketCode: string }>();
+      return r?.hubTicketCode ? { hubTicketCode: String(r.hubTicketCode) } : null;
     },
     async insertPending(f) {
       await ensureMcpTables(db);

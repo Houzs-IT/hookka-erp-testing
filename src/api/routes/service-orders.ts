@@ -1102,7 +1102,7 @@ app.put("/:id/status", async (c) => {
         next === "CANCELLED" && existing.status !== "CANCELLED"
           ? existing.status
           : next === "CANCELLED"
-            ? (existing as { pre_cancel_status?: string | null }).pre_cancel_status ?? null
+            ? (existing as { preCancelStatus?: string | null }).preCancelStatus ?? null
             : null,
         id,
       ),
