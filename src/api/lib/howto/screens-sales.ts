@@ -179,7 +179,7 @@ export const SCREENS: ScreenEntry[] = [
     detail: "basic",
     keywords: ["new service order", "create service order", "开售后单", "新建维修单", "buat pesanan servis"],
     actions: [
-      { label: "Copy from SO/CO", kind: "button", does: "Opens \"Copy from Sales / Consignment Order\": type the source order number, click \"Next\", tick the lines and \"Copy Selected\" to fill this form (POST /api/sales-orders/copy-for-service-order). Finding a sales order by number needs Sales Orders access; without it, start from the service case.", permission: "service-orders:create" },
+      { label: "Copy from SO/CO", kind: "button", does: "Opens \"Copy from Sales / Consignment Order\": type the source order number, click \"Next\", tick the lines and \"Copy Selected\" to fill this form (POST /api/sales-orders/copy-for-service-order). The button and its choices show only with Sales Orders or Consignments access; without them, start from the service case.", permission: "service-orders:create" },
       { label: "Save as Draft", kind: "button", does: "Saves the service order as DRAFT.", permission: "service-orders:create" },
       { label: "Create Order", kind: "button", does: "Saves and confirms the service order.", permission: "service-orders:confirm", sideEffects: "Creates production orders." },
     ],

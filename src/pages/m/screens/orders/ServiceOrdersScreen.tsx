@@ -18,7 +18,7 @@ import { useKeptMany } from "@/lib/use-kept-many";
 import { exportToCsv } from "@/lib/export-csv";
 import { getCurrentUser } from "@/lib/auth";
 import { usePermissions } from "@/lib/use-permission";
-import { canUseServiceOrders } from "../../lib/service-order-access";
+import { canUseServiceOrders, copySourceTypes } from "../../lib/service-order-access";
 import { MobileHeader, ResponsiveActionDock, Sheet } from "../../components";
 import { useResponsiveLayout } from "../../lib/responsive-layout";
 import { useDebounced } from "../../lib/use-debounced";
@@ -123,6 +123,7 @@ function SvList({ sp, setSp, family, setFamily }: { sp: URLSearchParams; setSp: 
   const { mode } = useResponsiveLayout();
   const { hasPermission } = usePermissions();
   const canCreate = canUseServiceOrders(hasPermission, "create");
+  const copySources = copySourceTypes(hasPermission);
   const canConfirm = canUseServiceOrders(hasPermission, "confirm");
   const canDelete = canUseServiceOrders(hasPermission, "delete");
   const toast = useMobileToast();
@@ -455,8 +456,8 @@ function SvList({ sp, setSp, family, setFamily }: { sp: URLSearchParams; setSp: 
         <div style={{ background: M.card, borderRadius: 16, overflow: "hidden", boxShadow: SH_CARD }}>
           {([
             ["Blank SV", "Start with an empty form", FilePlus2, SV_NEW_PATH],
-            ...(hasPermission("sales-orders", "read") ? [["Copy from sales order", "Copies customer and lines", Copy, `${SV_NEW_PATH}?from=so`]] : []),
-            ["Copy from consignment order", "Copies customer and lines", Package, `${SV_NEW_PATH}?from=co`],
+            ...(copySources.includes("SO") ? [["Copy from sales order", "Copies customer and lines", Copy, `${SV_NEW_PATH}?from=so`]] : []),
+            ...(copySources.includes("CO") ? [["Copy from consignment order", "Copies customer and lines", Package, `${SV_NEW_PATH}?from=co`]] : []),
             ["From a service case", "Keeps the case link · prefills affected items", LifeBuoy, `${SV_NEW_PATH}?from=case`],
           ] as [string, string, typeof Copy, string][]).map(([t, sub, , path], i) => (
             <button key={t} type="button" onClick={() => { setNewOpen(false); navigate(path); }} style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, minHeight: 58, padding: "8px 15px", background: "none", border: "none", borderTop: i ? `1px solid ${CC.sep}` : "none", fontFamily: "inherit", textAlign: "left", cursor: "pointer" }}>

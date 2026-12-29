@@ -5,3 +5,11 @@ export function canUseServiceOrders(hasPermission: (resource: string, action: st
     (hasPermission("service-orders", action) && hasPermission("product-pricing", "read"))
   );
 }
+
+/** Which orders "Copy from SO/CO" may offer: finding one needs read on that document. */
+export function copySourceTypes(hasPermission: (resource: string, action: string) => boolean): ("SO" | "CO")[] {
+  return [
+    ...(hasPermission("sales-orders", "read") ? (["SO"] as const) : []),
+    ...(hasPermission("consignments", "read") ? (["CO"] as const) : []),
+  ];
+}

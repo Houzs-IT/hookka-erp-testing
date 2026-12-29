@@ -8,6 +8,10 @@ import { explainScreen } from "../src/api/lib/mcp-screens.ts";
 
 import salesOrders from "../src/api/routes/sales-orders.ts";
 import stockAllocations from "../src/api/routes/stock-allocations.ts";
+import { readFileSync } from "node:fs";
+import * as access from "../src/pages/m/lib/service-order-access.ts";
+import { hasPermissionIn } from "../src/lib/use-permission.ts";
+import { permissionsForRole } from "../src/api/lib/role-policy.ts";
 import { canUseServiceOrders } from "../src/pages/m/lib/service-order-access.ts";
 
 const ROWS = {
@@ -133,6 +137,21 @@ test("QA confirming a service order is asked about matching stock; a normal orde
   assert.equal(await matches("QA", "so-normal"), 403);
   assert.equal(await matches("QA", ""), 403);
   assert.equal(await matches("R_AND_D", "so-sv"), 403);
+});
+
+test("Copy from SO/CO offers only the orders the account may open; QA gets no button", () => {
+  const may = (...resources) => access.copySourceTypes((r, a) => a === "read" && resources.includes(r));
+  assert.deepEqual(may("sales-orders", "consignments"), ["SO", "CO"]);
+  assert.deepEqual(may("consignments"), ["CO"]);
+  const qa = new Set(permissionsForRole("QA"));
+  assert.deepEqual(access.copySourceTypes((r, a) => hasPermissionIn(qa, r, a)), []);
+
+  const desktop = readFileSync("src/pages/sales/create.tsx", "utf8");
+  assert.match(desktop, /isServiceOrderMode && copySources\.length > 0 && \(\s*<Button/);
+  assert.match(desktop, /sources\.map\(/);
+  const phone = readFileSync("src/pages/m/screens/orders/ServiceOrdersScreen.tsx", "utf8");
+  assert.match(phone, /copySources\.includes\("SO"\)/);
+  assert.match(phone, /copySources\.includes\("CO"\)/);
 });
 
 test("QA cannot turn a service order into a sales order", async () => {

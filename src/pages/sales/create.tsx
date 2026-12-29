@@ -51,6 +51,8 @@ import { RepairScopePicker, RepairScopeBadge } from "@/components/sales/repair-s
 import { LINE_GRID_PROPS } from "@/lib/line-grid-nav";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
 import { useIdempotencyKey } from "@/lib/idempotency-key";
+import { usePermissions } from "@/lib/use-permission";
+import { copySourceTypes } from "@/pages/m/lib/service-order-access";
 import { specialWords } from "../../lib/special-order-surcharge";
 
 type SeatHeightTier = { height: string; priceSen: number };
@@ -482,6 +484,7 @@ function CreateSalesOrderPage() {
   // that share product+size but differ on attributes. All prices reset
   // to 0 on the copied draft — operator must price each line before save.
   const [copyFromOpen, setCopyFromOpen] = useState(false);
+  const copySources = copySourceTypes(usePermissions().hasPermission);
 
   // Service Case hand-off (?fromCase=<caseId>, service-order mode only).
   // "Spawn Service Order" on a SO/CO-sourced case lands here; the effect
@@ -2119,7 +2122,7 @@ function CreateSalesOrderPage() {
         {/* Copy-from button — Service Order mode only. Opens a modal that
             lets the operator pick a source SO/CO and a subset of its
             lines, then fills this form via POST /copy-for-service-order. */}
-        {isServiceOrderMode && (
+        {isServiceOrderMode && copySources.length > 0 && (
           <Button
             variant="outline"
             onClick={() => setCopyFromOpen(true)}
@@ -2360,6 +2363,7 @@ function CreateSalesOrderPage() {
       {/* 0134 — Copy-from-SO/CO modal (Service Order mode only). */}
       {copyFromOpen && isServiceOrderMode && (
         <CopyFromSourceModal
+          sources={copySources}
           onClose={() => setCopyFromOpen(false)}
           onCopied={(draft) => {
             // Hydrate the form via the shared copy-draft helpers (also used
@@ -2460,15 +2464,17 @@ type SourceLinesRawCustomSpecials =
   | null;
 
 function CopyFromSourceModal({
+  sources,
   onClose,
   onCopied,
 }: {
+  sources: ("SO" | "CO")[];
   onClose: () => void;
   onCopied: (draft: CopyDraft) => void;
 }) {
   // Step 1 = "pick source", Step 2 = "pick line items".
   const [step, setStep] = useState<1 | 2>(1);
-  const [sourceType, setSourceType] = useState<"SO" | "CO">("SO");
+  const [sourceType, setSourceType] = useState<"SO" | "CO">(sources[0]);
   const [sourceLookup, setSourceLookup] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -2784,34 +2790,23 @@ function CopyFromSourceModal({
             </p>
 
             <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setSourceType("SO");
-                  setMatchChoices([]);
-                }}
-                className={`flex-1 py-1.5 text-sm rounded border ${
-                  sourceType === "SO"
-                    ? "bg-[#6B5C32] text-white border-[#6B5C32]"
-                    : "border-[#E2DDD8] text-[#5A5550] hover:bg-[#F4EFE3]"
-                }`}
-              >
-                Sales Order
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setSourceType("CO");
-                  setMatchChoices([]);
-                }}
-                className={`flex-1 py-1.5 text-sm rounded border ${
-                  sourceType === "CO"
-                    ? "bg-[#6B5C32] text-white border-[#6B5C32]"
-                    : "border-[#E2DDD8] text-[#5A5550] hover:bg-[#F4EFE3]"
-                }`}
-              >
-                Consignment Order
-              </button>
+              {sources.map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => {
+                    setSourceType(t);
+                    setMatchChoices([]);
+                  }}
+                  className={`flex-1 py-1.5 text-sm rounded border ${
+                    sourceType === t
+                      ? "bg-[#6B5C32] text-white border-[#6B5C32]"
+                      : "border-[#E2DDD8] text-[#5A5550] hover:bg-[#F4EFE3]"
+                  }`}
+                >
+                  {t === "SO" ? "Sales Order" : "Consignment Order"}
+                </button>
+              ))}
             </div>
 
             <Input
