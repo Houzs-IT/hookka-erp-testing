@@ -24,11 +24,11 @@ import { hasAnyRead, requireAnyRead, requirePermission } from "../lib/rbac";
  */
 async function requireCostingRead(c: Parameters<typeof requirePermission>[0]): Promise<Response | null> {
   const areas = ["product-costing", "cost-ledger"];
-  if (await hasAnyRead(c, areas)) return null;
   // Busy is not "no permission": the page would drop its saved copy. Only the
   // 503 is taken from the gate: it allows a legacy role on a failed lookup.
   const refused = await requireAnyRead(c, areas);
   if (refused?.status === 503) return refused;
+  if (await hasAnyRead(c, areas)) return null;
   return c.json({ success: false, error: "You don't have permission to see product costs." }, 403);
 }
 import { emitAudit } from "../lib/audit";

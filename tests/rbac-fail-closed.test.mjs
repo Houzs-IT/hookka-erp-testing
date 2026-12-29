@@ -20,6 +20,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Hono } from 'hono';
 
+import { isTransientDbError } from '../src/api/lib/supabase-compat.ts';
 import { requirePermission, hasPermission } from '../src/api/lib/rbac.ts';
 
 // Worker env with no SESSION_CACHE: getRolePermissions skips KV and goes
@@ -66,6 +67,7 @@ function appFor(db, role) {
   app.get('/field/:resource/:action', async (c) =>
     c.json({ allowed: await hasPermission(c, c.req.param('resource'), c.req.param('action')) }),
   );
+  app.onError((err, c) => c.json({ success: false }, isTransientDbError(err) ? 503 : 500)); // as worker.ts
   return app;
 }
 
@@ -112,8 +114,8 @@ test(
     const outage = new Error('Timed out while creating a new server connection');
     const app = appFor(makeDb([outage]), 'TEST_DB_ROLE_OUTAGE');
     await assertBusy(await get(app, '/gate/customers/read'));
-    const field = await (await get(app, '/field/customers/read')).json();
-    assert.equal(field.allowed, false);
+    // A field check inside a page that is only read: no page at all, so no hidden price as 0.
+    assert.equal((await get(app, '/field/customers/read')).status, 503);
   }),
 );
 
