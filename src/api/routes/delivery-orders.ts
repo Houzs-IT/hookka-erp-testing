@@ -2002,16 +2002,17 @@ app.post("/:id/reverse-to-dispatched", async (c) => {
     // Same best-effort read as the cancel: no tables means no return.
     try {
       const ret = await c.var.DB.prepare(
-        `SELECT id AS "id", status AS "status"
-           FROM delivery_returns WHERE delivery_order_id = ? LIMIT 1`,
+        // A cancelled return gave everything back already (as in the cancel).
+        `SELECT return_no AS "no"
+           FROM delivery_returns WHERE delivery_order_id = ? AND status <> 'CANCELLED' LIMIT 1`,
       )
         .bind(id)
-        .first<{ id: string; status: string }>();
+        .first<{ no: string }>();
       if (ret) {
         return c.json(
           {
             success: false,
-            error: `Cannot reverse ${existing.doNo}: a Delivery Return (${ret.id}, ${ret.status}) has already taken goods back from it. Handle the remaining lines through the return instead.`,
+            error: `Cannot reverse ${existing.doNo}: delivery return ${ret.no} already took goods back from it. If that return was a mistake, cancel it first; otherwise use a delivery return for the other lines too.`,
           },
           409,
         );

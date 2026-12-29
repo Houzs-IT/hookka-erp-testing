@@ -1619,6 +1619,7 @@ export default function ProcurementPage() {
     {
       key: "supplierOtr",
       label: "Supplier OTR%",
+      noFilter: true,
       type: "number",
       width: "110px",
       align: "right" as const,
@@ -1673,6 +1674,7 @@ export default function ProcurementPage() {
     {
       key: "orderedQty",
       label: "Ordered",
+      filterAccessor: (row: PurchaseOrder) => row.items.reduce((s, i) => s + i.quantity, 0),
       type: "number",
       width: "80px",
       align: "right" as const,
@@ -1685,6 +1687,10 @@ export default function ProcurementPage() {
     {
       key: "outstandingQty",
       label: "Outstanding",
+      filterAccessor: (row: PurchaseOrder) =>
+        row.status === "RECEIVED" || row.status === "CANCELLED"
+          ? ""
+          : row.items.reduce((s, it) => s + Math.max(0, it.quantity - (it.receivedQty || 0)), 0),
       type: "number",
       width: "95px",
       align: "right" as const,

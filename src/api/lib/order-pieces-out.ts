@@ -138,23 +138,26 @@ const statusRow = (db: D1Database, id: string, from: string, to: string, now: st
     .bind(`sc-${crypto.randomUUID().slice(0, 8)}`, id, from, to, now, note),
 ];
 
-/** A cancelled production order was brought back: the order may owe a piece again. */
-export async function reopenOrders(rawDb: D1Database, soIds: (string | null)[], now = new Date().toISOString()): Promise<void> {
+/** A cancelled production order was brought back: the order may owe a piece again. Returns how many moved. */
+export async function reopenOrders(
+  rawDb: D1Database, soIds: (string | null)[], now = new Date().toISOString(), note = "A cancelled piece was brought back",
+): Promise<number> {
   const ids = [...new Set(soIds.filter((x): x is string => !!x))];
-  if (ids.length === 0) return;
+  if (ids.length === 0) return 0;
   const db = freshReads(rawDb);
   const orders = await db
     .prepare(`SELECT id, status FROM sales_orders WHERE id IN (${marks(ids.length)}) AND status IN ('SHIPPED','DELIVERED','INVOICED')`)
     .bind(...ids)
     .all<{ id: string; status: string }>();
   const rows = orders.results ?? [];
-  if (rows.length === 0) return;
+  if (rows.length === 0) return 0;
   const all = await loadOrderPieces(db, rows.map((r) => r.id));
   const writes = rows.flatMap((so) => {
     const to = steppedBack(so.status, all.get(so.id));
-    return to ? statusRow(rawDb, so.id, so.status, to, now, "A cancelled piece was brought back") : [];
+    return to ? statusRow(rawDb, so.id, so.status, to, now, note) : [];
   });
   if (writes.length > 0) await rawDb.batch(writes);
+  return writes.length / 2;
 }
 
 const RANK: Record<string, number> = {

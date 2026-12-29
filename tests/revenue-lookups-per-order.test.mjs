@@ -36,6 +36,8 @@ test("department revenue looks up piece flags per order, and no all-done test hi
   await loadDeptRevenue(recordingDb(seen), "hookka", "2026-12-01", "2026-12-31");
   const sql = seen.find((s) => s.includes("per_po_dept"));
   assert.match(sql, /LEFT JOIN LATERAL \(\s*SELECT MAX\(CASE WHEN UPPER\(wj\.wipType\)/);
+  // Priced per department row, an order of seven departments had its invoice looked up seven times.
+  assert.match(sql, /priced AS MATERIALIZED[\s\S]*po\.id IN \(SELECT po_id FROM days\)[\s\S]*FROM days d\s+JOIN priced p/);
   // "= COUNT(*)" makes Postgres expect one group; MIN(..) > 0 means the same thing.
   assert.doesNotMatch(DEPT_DONE_CTES, /= COUNT\(\*\)/);
 });

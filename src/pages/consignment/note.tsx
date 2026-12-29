@@ -2658,6 +2658,7 @@ export default function ConsignmentNotePage() {
       {
         key: "_productCode",
         label: "Product Code",
+        filterAccessor: (row) => row.items[0]?.productCode ?? "",
         type: "text",
         width: "150px",
         sortable: false,
@@ -2683,6 +2684,7 @@ export default function ConsignmentNotePage() {
       {
         key: "_sizeLabel",
         label: "Size",
+        filterAccessor: (row) => row.items[0]?.sizeLabel ?? "",
         type: "text",
         width: "80px",
         sortable: false,
