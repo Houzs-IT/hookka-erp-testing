@@ -176,6 +176,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
         // 0 = aborted / network-level fail. The dashboard groups these as
         // "didn't return a response" — distinct from 4xx/5xx server errors.
         status: 0,
+        why: aborted ? "late" : (err as { name?: unknown } | null)?.name === "AbortError" ? "left" : "broken",
         duration: performance.now() - t0,
       });
     }
@@ -193,6 +194,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       endpoint: pathOf(url),
       method: methodOf(input, init),
       status: aborted ? 0 : response.status,
+      why: "late",
       duration: performance.now() - t0,
     });
   }

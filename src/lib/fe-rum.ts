@@ -52,7 +52,8 @@ type RumEvent =
       endpoint: string; // /api/path (no query)
       method: string;
       status: number; // 0 = aborted/timeout, otherwise HTTP status
-      value: number; // duration ms
+      why?: WhyNoAnswer; // with status 0
+      value: number; // ms somebody looked at the page and waited
       ts: number;
       who?: string; // see the stuck event
     }
@@ -69,6 +70,9 @@ type RumEvent =
        *  the stuck row's actor column (display only, never auth). */
       who?: string;
     };
+
+/** Why no answer came: the connection broke, our own time limit was reached, or the page stopped asking. */
+export type WhyNoAnswer = "broken" | "late" | "left";
 
 const queue: RumEvent[] = [];
 const FLUSH_INTERVAL_MS = 10_000;
@@ -151,8 +155,9 @@ export function reportApiCall(opts: {
   method: string; // GET / POST / etc
   status: number; // HTTP status or 0 for aborted/timeout
   duration: number; // ms
+  why?: WhyNoAnswer;
 }): void {
-  const { endpoint, method, status, duration } = opts;
+  const { endpoint, method, status, duration, why } = opts;
 
   // 1. NEVER report the telemetry beacon's own POST.
   //
@@ -182,8 +187,12 @@ export function reportApiCall(opts: {
   // too. Marked before fast calls are dropped below (BUG-2026-12-25-958).
   if (status >= 200 && status < 400) markRouteAlive();
 
-  const slow = duration >= API_SLOW_MS && !FILE_BEING_READ.test(endpoint);
-  const failed = status === 0 || status >= 400;
+  // Nobody waits in front of a locked phone or another tab.
+  const now = performance.now();
+  const seen = lookedAtFor(now - duration, now);
+  const slow = seen >= API_SLOW_MS && !FILE_BEING_READ.test(endpoint);
+  // A request the page stopped, or that ended while nobody looked, is not a failure.
+  const failed = status >= 400 || (status === 0 && why !== "left" && seen >= duration - 1);
   if (!slow && !failed) return;
   pushEvent({
     kind: "api",
@@ -191,7 +200,8 @@ export function reportApiCall(opts: {
     endpoint: endpoint.slice(0, 200),
     method: (method || "GET").toUpperCase().slice(0, 8),
     status,
-    value: Math.round(duration),
+    ...(status === 0 && why ? { why } : {}),
+    value: Math.round(seen),
     ts: Date.now(),
     who: workerWho(),
   });
@@ -219,6 +229,20 @@ export function reportApiStart(endpoint: string): void {
 }
 
 const hidden = (): boolean => typeof document !== "undefined" && document.visibilityState === "hidden";
+
+// When the page went out of sight (performance.now() clock); the last one is still open while it is hidden.
+let outOfSight: { from: number; to: number }[] = [];
+function noteSight(at: number): void {
+  const last = outOfSight[outOfSight.length - 1];
+  if (hidden()) {
+    if (!last || last.to !== Infinity) outOfSight = [...outOfSight, { from: at, to: Infinity }].slice(-20);
+  } else if (last?.to === Infinity) last.to = at;
+}
+/** How long the page was in front before it was first hidden, of a request that ran from `start` to `end`. */
+function lookedAtFor(start: number, end: number): number {
+  const away = outOfSight.find((h) => h.to > start && h.from < end);
+  return away ? Math.max(0, away.from - start) : end - start;
+}
 /** The page's own code is still on its way: the router shows its placeholder. */
 const codeMissing = (): boolean => typeof document !== "undefined" && document.querySelector("[data-page-loading]") !== null;
 
@@ -572,7 +596,10 @@ export function initFeRum(): void {
 
   // Flush on page-hide so we don't lose events that arrived in the
   // last bucket before navigation/close.
+  outOfSight = [];
+  noteSight(0); // opened behind another tab
   window.addEventListener("visibilitychange", () => {
+    noteSight(performance.now());
     if (hidden()) void flush();
     startStuckTimer(); // stops it while hidden, starts it over on return
   });

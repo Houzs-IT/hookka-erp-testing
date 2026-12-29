@@ -140,7 +140,9 @@ export default function BoardReportPage() {
       </div>
       {loading && (
         <div className="brp-state print:hidden">
-          Building the board report for {longMonth(month)} from live figures… Usually 10–40 seconds; you can leave this page and come back.
+          {renewing
+            ? `Building the board report for ${longMonth(month)} from live figures… Usually 30–60 seconds; you can leave this page and come back.`
+            : `Opening the board report for ${longMonth(month)}…`}
         </div>
       )}
       {!loading && data && (
