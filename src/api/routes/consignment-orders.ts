@@ -797,7 +797,7 @@ app.post("/", async (c) => {
       todayYmdMY();
     // BUG-CLASS C1 — the owner's own price lists, so a component the client
     // omits is DERIVED here rather than stored as 0. Same two loaders the SO
-    // POST uses; both degrade to null without throwing.
+    // POST uses; both throw only when the database gave no answer.
     // Customer's own Maintenance prices merged over master (BUG-2026-11-30-643).
     const cfgSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "specials", customer.id);
     const cfgSofaSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "sofaSpecials", customer.id);

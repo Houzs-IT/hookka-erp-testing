@@ -15,13 +15,30 @@
 // missing key all degrade to `null`, which makes the derivation fall back to
 // the static catalog in src/lib/pricing-options.ts. Degrading is right here —
 // a wedged config must never block order creation, and the static table is the
-// same list the config was seeded from.
+// same list the config was seeded from. A database that gave no answer is not
+// a wedged config: see orStop.
 // ---------------------------------------------------------------------------
 import type { CfgSpecial } from "../../lib/special-order-surcharge";
 import type { CfgHeight } from "../../lib/height-surcharge";
 import { mergeVariantsConfig } from "../../lib/variants-config-merge";
+import { isNoAnswer } from "./supabase-compat";
 
 const KV_CONFIG_KEY = "variants-config";
+
+/**
+ * A price list that is missing or damaged must not block an order. A database
+ * that gave no answer is different: the prices are there, and the order would
+ * be stored with its options at nothing. Nothing is written yet, so it stops.
+ */
+class PricesUnread extends Error {
+  constructor(cause: unknown) {
+    super("The system is busy, so the option prices could not be read. Nothing was saved. Try again in a moment.", { cause });
+  }
+}
+function orStop(err: unknown): void {
+  if (err instanceof PricesUnread) throw err;
+  if (isNoAnswer(err)) throw new PricesUnread(err);
+}
 
 /**
  * The variants-config blob that applies to an order: master merged with the
@@ -46,7 +63,8 @@ async function loadMergedVariantsConfig(
       return v && typeof v === "object" && !Array.isArray(v)
         ? (v as Record<string, unknown>)
         : null;
-    } catch {
+    } catch (err) {
+      orStop(err);
       return null;
     }
   };
@@ -66,7 +84,7 @@ type DbLike = {
  * key "sofaSpecials", the SOFA list (BUG-2026-09-23-183: sofa lines were
  * priced against the bedframe list, so every sofa-only option derived 0).
  * Returns null when the config is absent/unreadable — callers then fall back
- * to the static catalog. Never throws.
+ * to the static catalog. Throws only when the database gave no answer.
  */
 export async function loadSpecialsConfig(
   db: DbLike,
@@ -88,7 +106,8 @@ export async function loadSpecialsConfig(
       out.push({ value, priceSen: p });
     }
     return out.length > 0 ? out : null;
-  } catch {
+  } catch (err) {
+    orStop(err);
     return null;
   }
 }
@@ -139,7 +158,8 @@ export async function loadHeightsConfig(
       sofaLegHeights: pick("sofaLegHeights"),
       totalHeights: pick("totalHeights"),
     };
-  } catch {
+  } catch (err) {
+    orStop(err);
     return empty;
   }
 }
