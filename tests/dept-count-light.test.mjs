@@ -171,3 +171,51 @@ test("thirty phones that meet an old copy together start one refresh, not thirty
   await invalidate(c, "one-refresh");
   assert.equal(await ask(), 5);
 });
+
+test("a phone that has just saved gets a count made since then; only the last week is counted for it", { ...skip, timeout: 120_000 }, async (t) => {
+  const start = Date.parse(`${dayBefore(0)}T04:00:00Z`);
+  t.mock.timers.enable({ apis: ["Date"], now: start });
+  const db = openPackDb();
+  fill(db, 31);
+  const seen = { every: 0, week: 0 };
+  let refused = false;
+  const prepare = db.prepare;
+  db.prepare = (sql) => {
+    if (sql.includes("sofa_sets AS (")) {
+      if (refused) throw new Error("database gave no answer");
+      seen[sql.includes("orders_since") ? "week" : "every"]++;
+    }
+    return prepare(sql);
+  };
+  const c = request(db);
+  const of = (list) => list.find((d) => d.dept === "FOAM" && d.date === dayBefore(0))?.bedframeUnits ?? 0;
+  const before = of(await deptCompletedByDay(c, "hookka"));
+  await c.settle();
+  assert.deepEqual(seen, { every: 1, week: 1 });
+
+  // The copy was made after this save: it is used as it is.
+  assert.equal(of(await deptCompletedByDay(c, "hookka", { notBefore: start - 5_000 })), before);
+  assert.deepEqual(seen, { every: 1, week: 1 });
+
+  // Half a minute later a department finishes an order.
+  t.mock.timers.setTime(start + 30_000);
+  insert(db, "production_orders", ["id", "po_no", "sales_order_id", "line_no", "item_category", "quantity", "status", "org_id"], [["po-new", "SO-NEW-01", "so-new", 1, "BEDFRAME", 5, "IN_PROGRESS", "hookka"]]);
+  insert(db, "job_cards", ["id", "production_order_id", "department_code", "sequence", "status", "wip_qty", "completed_date"], [["new-1", "po-new", "FOAM", 1, "COMPLETED", 5, dayBefore(0)]]);
+  const savedAt = start + 30_000;
+  assert.equal(of(await deptCompletedByDay(c, "hookka")), before, "without it, the kept copy as before");
+
+  // The database does not answer: an error, and the kept copy is left alone.
+  refused = true;
+  await assert.rejects(() => deptCompletedByDay(c, "hookka", { notBefore: savedAt }), /no answer/);
+  assert.equal(of(await deptCompletedByDay(c, "hookka")), before);
+  refused = false;
+
+  t.mock.timers.setTime(savedAt + 2_000);
+  assert.equal(of(await deptCompletedByDay(c, "hookka", { notBefore: savedAt })), before + 5);
+  assert.deepEqual(seen, { every: 1, week: 2 }, "counted again once, the last week only");
+  // The next phone with the same moment, and everybody else, read that copy.
+  assert.equal(of(await deptCompletedByDay(c, "hookka", { notBefore: savedAt })), before + 5);
+  assert.equal(of(await deptCompletedByDay(c, "hookka")), before + 5);
+  await c.settle();
+  assert.deepEqual(seen, { every: 1, week: 2 });
+});

@@ -339,24 +339,21 @@ app.use("*", async (c, next) => {
       "Permissions-Policy",
       "camera=(self), microphone=(), geolocation=(self), payment=(), usb=()",
     );
-    // CSP report-only for now — flips to enforcing once we've seen a
-    // week of reports with no false positives. Allowlist:
-    //   - self for scripts + styles + connections (Vite output)
-    //   - 'unsafe-inline' for styles only (Tailwind's class-based runtime
-    //     injects style tags; we'd need nonces to drop this)
-    //   - data: URIs for images (PDF previews, QR codes)
-    //   - blob: for QR canvas + dynamic chart rendering
+    // Report-only: nothing is blocked. The same policy as public/_headers; tests/push-headers-heartbeat.test.mjs keeps the two equal.
     c.res.headers.set(
       "Content-Security-Policy-Report-Only",
       [
         "default-src 'self'",
-        "script-src 'self'",
-        "style-src 'self' 'unsafe-inline'",
-        "img-src 'self' data: blob:",
-        "connect-src 'self'",
-        "font-src 'self' data:",
+        "script-src 'self' 'wasm-unsafe-eval'",
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+        "font-src 'self' data: https://fonts.gstatic.com",
+        "img-src 'self' data: blob: https:",
+        "connect-src 'self' https://*.sentry.io",
+        "worker-src 'self' blob:",
+        "frame-src 'self' blob: data:",
         "frame-ancestors 'none'",
         "base-uri 'self'",
+        "object-src 'none'",
         "form-action 'self'",
       ].join("; "),
     );
@@ -392,7 +389,12 @@ app.use("/api/*", async (c, next) => {
   const base = new SupabaseAdapter(getSql(url));
   const adapter = base as unknown as D1Database;
   const timer = c.get("dbTimer"); // set by timingMiddleware
-  c.set("DB", instrumentD1(adapter, new URL(c.req.url).pathname, timer, c.env));
+  const timed = instrumentD1(adapter, new URL(c.req.url).pathname, timer, c.env);
+  // The test site's Hyperdrive keeps the answer to a plain SELECT for a minute,
+  // the live one keeps none: there every read goes inside a transaction. This wrap
+  // stands outside the timer, or a route's own freshReads cannot open its statements.
+  const { freshReads } = await import("./lib/db-reads");
+  c.set("DB", isPreviewHostname(c.req.url) ? freshReads(timed) : timed);
   // Every write to a reference table moves its cache version (lib/ref-cache.ts).
   const { refWriteTracker } = await import("./lib/ref-cache");
   const refWrites = refWriteTracker(c.var.DB);

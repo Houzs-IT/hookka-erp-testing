@@ -35,8 +35,9 @@ async function ask<T>(path: string, read: (answer: unknown) => T | null): Promis
  * release may have saved it. Define `read` outside the component. A read that got no answer is tried once more
  * by itself, and again when the internet is back. An answer the server is just making again is asked for once more. Until then the copy stays on the screen and the frame says
  * that something could not be loaded; with no copy the page shows `lost` (WorkerNotLoaded).
+ * `url`: what to ask instead of `path`, worked out at each ask; the copy stays under `path`. Outside the component too.
  */
-export function useWorkerAnswer<T>(path: string, read: (answer: unknown) => T | null) {
+export function useWorkerAnswer<T>(path: string, read: (answer: unknown) => T | null, url?: () => string) {
   const opened = (): State<T> => ({ path, data: read(workerCopy(path)), failed: false });
   const [state, setState] = useState(opened);
   const [turn, setTurn] = useState(0);
@@ -55,20 +56,21 @@ export function useWorkerAnswer<T>(path: string, read: (answer: unknown) => T | 
       setState((s) => ({ path, data: data ?? (gone ? null : s.data), failed: data === null, gone, refused, lost }));
     };
     void (async () => {
-      let got = await ask(path, read);
+      const once = () => ask(url?.() ?? path, read);
+      let got = await once();
       if (got.lost && !left) {
         await wait();
-        if (!left) got = await ask(path, read);
+        if (!left) got = await once();
       }
       show(got);
       if (left || got.data === null || !isRenewing(got.answer)) return;
       await wait();
-      if (!left) show(await ask(path, read));
+      if (!left) show(await once());
     })();
     return () => {
       left = true;
     };
-  }, [path, turn, read]);
+  }, [path, turn, read, url]);
 
   const again = useCallback(() => {
     setState((s) => ({ ...s, failed: false }));

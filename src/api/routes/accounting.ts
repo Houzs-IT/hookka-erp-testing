@@ -934,8 +934,9 @@ app.get("/aging", async (c) => {
   // change is never served: "|due" (2026-10-17) — purchase-invoice docs carry
   // their due date (Creditor Aging's Next Due); "|notes" (2026-10-17) — a
   // credit / debit note is its own Debtor Aging line; "|code" (2026-10-17) —
-  // every row carries its party's code.
-  const cacheKey = coFilter.active ? `company:${coFilter.orgId}|due|notes|code` : "|due|notes|code";
+  // every row carries its party's code. The month (Malaysia) is in the key
+  // because the buckets move on the 1st with nothing written.
+  const cacheKey = `${coFilter.active ? `company:${coFilter.orgId}` : ""}|due|notes|code|${monthYmdMY()}`;
   // As at a past date (owner 2026-10-17): ?asOf=YYYY-MM-DD before today rolls
   // every item back from today (src/api/lib/aging-as-at.ts) — built fresh,
   // never cached. Absent / today / later = today's aging, cached as before.

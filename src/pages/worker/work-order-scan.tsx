@@ -9,6 +9,7 @@ import { useT, workerError } from "@/lib/worker-i18n";
 import { completeInRounds, type CompleteAnswer } from "@/lib/work-order-complete";
 import { NoticeCard, type Act } from "./scan-cards";
 import { LostAnswer, whyLost } from "./lost";
+import { countSaved } from "./dept-count-saves";
 import { lostNotice, refusalNotice, sheetLostNotice, shortNotice, type Refused } from "./scan-notices";
 import type { Result } from "./scan-types";
 
@@ -64,6 +65,7 @@ export function WorkOrderScan({ code, next, onClose }: { code: string; next: Act
         const res = await workerFetch("/api/worker/work-order/complete", { method: "POST", body: JSON.stringify({ code, lines: part, requestId, pic2Id: pic2 || null }) });
         if (res.status === 401 || res.status >= 500) throw new LostAnswer(res.status);
         const j = (await res.json()) as CompleteAnswer & Refused;
+        if (res.ok) countSaved();
         return res.ok ? j : { error: shortNotice(refusalNotice(t, j)) };
       } catch (e) { return { error: `${lostNotice(t, whyLost(e)).title}\n${t("scan.notSavedTitle")}` }; }
     }, setSaved);

@@ -73,8 +73,8 @@ Owns the shop floor: a **dept-tabbed WIP board** (one production_order per confi
 |---|---|---|
 | `ProductionPage` | `src/pages/production/index.tsx:712` | WIP board; every column/row branches on `activeTab` |
 | `filteredOrders` (memo) | `src/pages/production/index.tsx:3054` | Dept-narrow + overdue-set grid filter |
-| `loadFgStickers` / `packingStickerUrl` | `src/pages/production/index.tsx:5315 / 5302` | Packing sticker set (pillow carton = one box per order, owner 2026-11-20; immediate paint → /p/ token upgrade). Builder + QR URL shared with the AI connector: `src/lib/fg-stickers.ts` |
-| `handlePrintFibreStickers` / `loadPackingHeadersForFibre` | `src/pages/production/index.tsx:5211 / 5186` | Fibre tab Print All (HK-0159): 100×150 Fibre sticker, top half = the packing-sticker data for the PO (sofa SO siblings loaded for the WIP line), bottom = Fibre job-card QR + component + n/N within the SO. Layout `components/FibreStickerPage.tsx`, logic `fibre-sticker-set.ts`. Creates FG units at print time via `fetchFgStickersForOrders`, like Foam's packing pre-print |
+| `loadFgStickers` / `packingStickerUrl` | `src/pages/production/index.tsx:5286 / 5273` | Packing sticker set (pillow carton = one box per order, owner 2026-11-20; immediate paint → /p/ token upgrade). Builder + QR URL shared with the AI connector: `src/lib/fg-stickers.ts` |
+| `handlePrintFibreStickers` / `loadPackingHeadersForFibre` | `src/pages/production/index.tsx:5182 / 5157` | Fibre tab Print All (HK-0159): 100×150 Fibre sticker, top half = the packing-sticker data for the PO (sofa SO siblings loaded for the WIP line), bottom = Fibre job-card QR + component + n/N within the SO. Layout `components/FibreStickerPage.tsx`, logic `fibre-sticker-set.ts`. Creates FG units at print time via `fetchFgStickersForOrders`, like Foam's packing pre-print |
 | `BOMManagementPage` | `src/pages/bom.tsx:5664` | BOM page shell (tabs, list) |
 | `EditBOMDialog` / `MasterTemplatesDialog` | `src/pages/bom.tsx:2638 / 3544` | L1+WIP editor / master variants |
 | `RawMaterialSelect` / `MaterialScalingEditor` | `src/components/bom/material-editor.tsx` | BOM material picker + scaling editor, shared with the product costing editor (`src/pages/products/costing-editor.tsx`); pure helpers in `src/lib/bom-material.ts` |
@@ -89,7 +89,7 @@ Owns the shop floor: a **dept-tabbed WIP board** (one production_order per confi
 | `gateFanOutSequence` / `GET /sequence-unlocks` | `production-orders.ts:2663 / 496` | Fan-out scan gate (thin wrapper, passes the worker) / weekly unlock report |
 | `applyPoUpdates` | `src/api/routes/production-orders/_helpers.ts` | every PUT / PATCH / bulk-patch save, any number of rows; one order's patches apply in order (the remedy completes upstream first) |
 | `validateUnlockReason` / `UNLOCK_REASON_OPTIONS` | `src/api/lib/sequence-unlock-reasons.ts` | Server validation + the shared reason vocabulary (desktop + phone) |
-| `requireAdmin` | `src/api/lib/rbac.ts:410` | SUPER_ADMIN / ADMIN only — the nine bulk status writers in `import-completion/*` |
+| `requireAdmin` | `src/api/lib/rbac.ts:424` | SUPER_ADMIN / ADMIN only — the nine bulk status writers in `import-completion/*` |
 | `fetchFilteredPOs` | `production-orders/_helpers.ts:2045` | Board list query |
 | `ensurePendingMigrations` | `production-orders/_helpers.ts:139` | Runtime column self-apply |
 | `app.post("/:id/scan-complete[-dept/-shared]")` | `production-orders.ts:1862 / 2460 / 2787` | Dept scan complete (3 dept/auth variants) |

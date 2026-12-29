@@ -97,6 +97,7 @@ import {
 import { CSV_BOM, csvBlob, csvCell as sharedCsvCell } from "@/lib/csv-cell";
 import { useIdempotencyKeys } from "@/lib/idempotency-key";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
+import { countsForEfficiency } from "@/lib/efficiency-day";
 import { figureOrDash } from "@/lib/loading-figure";
 import { statusLabel, deptLabel } from "@/lib/status-labels";
 
@@ -5707,6 +5708,12 @@ function EmployeeDetailTab({
     [wheResp]
   );
 
+  // Finished work counts only on days with production hours, as for the payslip.
+  const hoursDays = useMemo(
+    () => new Set(workerEntries.filter((e) => productionDeptCodes.has(e.departmentCode) && (e.hours || 0) > 0).map((e) => e.date.slice(0, 10))),
+    [workerEntries, productionDeptCodes],
+  );
+
   // FIFTH data source — approved EXTRA PRODUCTION TIME claims (kind='ADD_PROD').
   // These are the SAME claims the Efficiency Overview adds to the numerator
   // (computeApprovedAddProdMinutesByWorker): a worker's approved over-standard
@@ -5726,12 +5733,12 @@ function EmployeeDetailTab({
       if (r.workerId !== selectedEmployeeId) continue;
       if (r.kind !== "ADD_PROD") continue;
       if (r.status !== "APPROVED") continue;
-      if (!r.date || r.date < dateFrom || r.date > dateTo) continue;
+      if (!r.date || r.date < dateFrom || r.date > dateTo || !countsForEfficiency(r.date, hoursDays)) continue;
       // The approved amount, not the asked one (the office may approve less).
       mins += Math.round((Number(r.approvedHours ?? r.hours) || 0) * 60);
     }
     return mins;
-  }, [addProdResp, selectedEmployeeId, dateFrom, dateTo]);
+  }, [addProdResp, selectedEmployeeId, dateFrom, dateTo, hoursDays]);
 
   // FOURTH data source — attendance_records scoped to this tab's date range.
   // Self-fetches the same dateFrom/dateTo window the jobs and working-hours
@@ -5795,10 +5802,11 @@ function EmployeeDetailTab({
   // /api/job-cards now exposes hasBothPics for this exact decision.
   const totalProdMinsJc = useMemo(() => {
     return workerJcs.reduce((s, r) => {
+      if (!countsForEfficiency(r.completedDate, hoursDays)) return s;
       const m = r.productionTimeMinutes || 0;
       return s + (r.hasBothPics ? m / 2 : m);
     }, 0);
-  }, [workerJcs]);
+  }, [workerJcs, hoursDays]);
   // CANONICAL Efficiency numerator (matches the Efficiency Overview +
   // computeMonthlyEfficiencyByWorker EXACTLY): completed job-card production
   // minutes (per-JC standard minutes, halved when shared with a partner) PLUS
