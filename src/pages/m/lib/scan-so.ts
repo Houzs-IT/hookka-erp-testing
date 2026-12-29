@@ -111,6 +111,7 @@ export type EditExtra = {
   repairScope: unknown;
   orig: {
     productCode: string;
+    fabricCode: string;
     gap: number | null;
     divan: number | null;
     leg: number | null;

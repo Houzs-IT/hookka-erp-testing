@@ -129,7 +129,7 @@ test("advance chips and penalty chips (desktop's rules)", () => {
 test("header and top card: name, 'EMP - dept · month', Net Pay (red when negative), Total Pay", () => {
   const h = head(P(), "October 2026");
   assert.equal(h.name, "Ann Lee");
-  assert.equal(h.sub, "EMP-001 - UPH · October 2026");
+  assert.equal(h.sub, "EMP-001 - Uph · October 2026");
   assert.equal(h.net, "RM 2,359.65");
   assert.equal(h.total, "RM 3,102.85");
   assert.equal(head(P({ netPay: -100 }), "x").netFg, "#9A3A2D");

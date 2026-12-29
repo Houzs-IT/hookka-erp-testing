@@ -27,6 +27,7 @@ import {
   type ResolvedPriceSet,
   type TierSeatPrice,
 } from "../../lib/so-base-price";
+import { todayYmdMY } from "../../lib/utils";
 
 type CustomerPrice = ResolvedPriceSet & { hasCustomerOverride: boolean };
 
@@ -37,6 +38,11 @@ export type LinePriceRequest = {
   seatHeight: string | null | undefined;
   /** The line's incoming price; pass 0 to force a re-derive (SOFA on edit). */
   incomingSen: number;
+  /**
+   * The price the person saw on the line, kept only when the lists have none for
+   * it (a sofa on edit is re-derived, so its own price is not in incomingSen).
+   */
+  shownSen?: number;
 };
 
 export type LinePricer = {
@@ -155,6 +161,50 @@ export function createLinePricer(
     return fabricTierForCategory(await fabricRow(code), category);
   };
 
+  // Nothing in force on the order date. Two lists do hold a price then: a product
+  // priced for the first time AFTER that date, and a product with one price for
+  // every size (its only cell is called DEFAULT). Such lines were saved at RM 0.
+  const lastResort = async (req: LinePriceRequest, productId: string, tier: PriceTier): Promise<number> => {
+    const first = (sql: string, ...binds: unknown[]) =>
+      db.prepare(sql).bind(...binds).first<Record<string, unknown>>().catch(() => null);
+    const priced = "effectiveFrom <= ? AND (COALESCE(basePriceSen, 0) > 0 OR LENGTH(COALESCE(seatHeightPrices, '')) > 2) ORDER BY effectiveFrom, created_at LIMIT 1";
+    const today = todayYmdMY();
+    const [ownNow, own, master] = await Promise.all([
+      customerPrice(productId),
+      customerId
+        ? first(
+            `SELECT * FROM customer_product_prices
+              WHERE customerProductId IN (SELECT id FROM customer_products WHERE productId = ? AND customerId = ?) AND ${priced}`,
+            productId,
+            customerId,
+            today,
+          )
+        : null,
+      first(`SELECT * FROM product_prices WHERE productId = ? AND ${priced}`, productId, today),
+    ]);
+    const set = (r: Record<string, unknown> | null): ResolvedPriceSet | null =>
+      r && {
+        basePriceSen: Number(r.basePriceSen ?? r.base_price_sen) || null,
+        price1Sen: Number(r.price1Sen ?? r.price1_sen) || null,
+        seatHeightPrices: parseSeats(r.seatHeightPrices ?? r.seat_height_prices),
+      };
+    for (const s of [ownNow, set(own), set(master), await masterPrice(productId)]) {
+      if (!s) continue;
+      const cells = s.seatHeightPrices ?? [];
+      const oneForAll = cells.length > 0 && cells.every((x) => /^default$/i.test(String(x.height)));
+      const sen = resolveTieredSoBasePriceSen({
+        category: req.category,
+        tier,
+        seatHeight: oneForAll ? cells[0].height : req.seatHeight,
+        incomingSen: 0,
+        customer: null,
+        master: s,
+      });
+      if (sen > 0) return sen;
+    }
+    return 0;
+  };
+
   const price: LinePricer["price"] = async (req) => {
     const incoming = Number(req.incomingSen) || 0;
     const productId = String(req.productId ?? "");
@@ -178,12 +228,15 @@ export function createLinePricer(
     // A cost-equal incoming price is ignored only when a real selling price
     // (customer / master) exists to replace it — otherwise a product priced
     // only by cost, sold at cost on purpose, would silently bill RM 0.
-    const selling = sellingIncomingSen(incoming, master?.costPriceSen ?? null);
-    if (selling !== incoming) {
-      const replaced = resolve(selling);
-      return replaced > 0 ? replaced : resolve(incoming);
-    }
-    return resolve(incoming);
+    const cost = master?.costPriceSen ?? null;
+    const shown = Number(req.shownSen) || 0;
+    return (
+      resolve(sellingIncomingSen(incoming, cost)) ||
+      sellingIncomingSen(shown, cost) ||
+      (await lastResort(req, productId, tier)) ||
+      resolve(incoming) ||
+      shown
+    );
   };
 
   return { price, tierOf };

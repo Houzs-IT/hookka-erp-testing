@@ -21,6 +21,7 @@ import { SALES_FEED_URL } from "@/lib/dashboard-feed-urls";
 import { useDeptColors, DEPT_NEUTRAL } from "./dept-colors";
 import { G, GHint, GPill, GPanel } from "./sales-glass";
 import { TNUM } from "./home-style";
+import { FILTER_LABEL } from "./home-lib";
 
 type Feed = {
   success?: boolean;
@@ -36,7 +37,6 @@ type LineProgress = {
   jobCards?: { departmentCode: string; status: string; completedDate: string | null }[];
 };
 
-const FILTER_LABEL: Record<ProductionFilter, string> = { all: "All", inProduction: "In production", productionComplete: "Complete" };
 const FILTER_DOT: Record<ProductionFilter, string | null> = { all: null, inProduction: "#9C6F1E", productionComplete: "#4F7C3A" };
 const DISPATCHED = new Set(["LOADED", "IN_TRANSIT", "DELIVERED", "INVOICED"]);
 const isStillToDispatch = (l: LineProgress) => l.status !== "CANCELLED" && !DISPATCHED.has(l.deliveryStatus ?? "");
@@ -49,10 +49,14 @@ const ORDERS_SHOWN = 5;
 // ---------------------------------------------------------------------------
 // Card
 // ---------------------------------------------------------------------------
-export function CustomerOverdueCard({ enabled }: { enabled: boolean }) {
+export function CustomerOverdueCard({ enabled, filter, onFilter: setFilter }: {
+  enabled: boolean;
+  /** Owner 2026-12-03: the chip also filters Upcoming due orders, so the page holds it. */
+  filter: ProductionFilter;
+  onFilter: (f: ProductionFilter) => void;
+}) {
   const { data, loading, error } = useCachedJson<Feed>(enabled ? SALES_FEED_URL : null, 300, { retryStale: true });
   const summary = data?.sales?.overdueSets ?? null;
-  const [filter, setFilter] = useState<ProductionFilter>("all");
   const [open, setOpen] = useState<string | null>(null); // customer key
   if (!enabled) return null;
 
