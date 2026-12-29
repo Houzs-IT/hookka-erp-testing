@@ -24,7 +24,9 @@ export function testPart(n) {
       assert.deepEqual(wrong, []);
       // The run says something: it did break, and it did post.
       assert.ok(broken >= statements / (twoBatches ? 6 : 2), `${broken} of 2 x ${statements}`);
-      for (const t of ["labor_post_marks", "wip_cascade_log", twoBatches ? "taken" : "cost_ledger"]) assert.ok(state[t]?.length, t);
+      // A pillow is packed in no minutes of its own: goods and material, no labour.
+      const carton = way === "the carton of pillows";
+      for (const t of [carton ? "fg_units" : "labor_post_marks", "wip_cascade_log", twoBatches ? "taken" : "cost_ledger"]) assert.ok(state[t]?.length, t);
       if (twoBatches) assert.equal(state.taken.filter((b) => b.qty > 0).length, 2, JSON.stringify(state.taken));
     });
   }
