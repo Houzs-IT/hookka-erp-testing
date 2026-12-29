@@ -23,6 +23,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission, requireSuperAdmin, hasPermission } from "../lib/rbac";
+import { foreignRecordIds } from "../lib/customer-scope";
 import { freshReads } from "../lib/db-reads";
 import { emitAudit } from "../lib/audit";
 import { addNotice, noticeUsersByAddress } from "../lib/app-notice";
@@ -564,12 +565,33 @@ app.get("/schedule.json", async (c) => {
 // GET /api/reports/overdue — currently overdue items grouped by department.
 // ---------------------------------------------------------------------------
 
+// The overdue list as this reader may see it: a salesperson's own and
+// unassigned customers only, and no order values for a role that reads neither
+// sales orders nor selling prices.
+async function overdueFor(c: Context<Env>, date: string) {
+  const all = await collectOverdueData(c.var.DB, date);
+  const foreign = await foreignRecordIds(c, "sales_order", all.rows.map((r) => r.salesOrderId));
+  const seesValue =
+    (await hasPermission(c, "product-pricing", "read")) || (await hasPermission(c, "sales-orders", "read"));
+  const kept = all.rows.filter((r) => !foreign.has(r.salesOrderId));
+  return {
+    ...all,
+    totals: {
+      salesOrders: kept.length,
+      units: kept.reduce((s, r) => s + r.totalQty, 0),
+      totalSen: seesValue ? kept.reduce((s, r) => s + (r.totalSen ?? 0), 0) : undefined,
+      worstDays: kept[0]?.daysOverdue ?? 0,
+    },
+    rows: seesValue ? kept : kept.map(({ totalSen: _value, ...r }) => r),
+  };
+}
+
 app.get("/overdue", async (c) => {
   const denied = await requirePermission(c, "production-orders", "read");
   if (denied) return denied;
   const date = parseDateParam(c.req.query("date"), todayYmdSgt);
   try {
-    const data = await collectOverdueData(c.var.DB, date);
+    const data = await overdueFor(c, date);
     return new Response(renderOverdueHtml(data), {
       status: 200,
       headers: {
@@ -588,7 +610,7 @@ app.get("/overdue.json", async (c) => {
   if (denied) return denied;
   const date = parseDateParam(c.req.query("date"), todayYmdSgt);
   try {
-    const data = await collectOverdueData(c.var.DB, date);
+    const data = await overdueFor(c, date);
     return c.json({ success: true, data });
   } catch (err) {
     console.error("[reports/overdue.json] failed:", err);
