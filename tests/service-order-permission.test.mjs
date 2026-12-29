@@ -7,6 +7,7 @@ import { Hono } from "hono";
 import { explainScreen } from "../src/api/lib/mcp-screens.ts";
 
 import salesOrders from "../src/api/routes/sales-orders.ts";
+import stockAllocations from "../src/api/routes/stock-allocations.ts";
 import { canUseServiceOrders } from "../src/pages/m/lib/service-order-access.ts";
 
 const ROWS = {
@@ -40,7 +41,7 @@ function makeDb() {
   };
 }
 
-async function call(role, method, path, body) {
+async function call(role, method, path, body, base = "/api/sales-orders") {
   const db = makeDb();
   const app = new Hono();
   app.use("*", async (c, next) => {
@@ -50,8 +51,9 @@ async function call(role, method, path, body) {
     await next();
   });
   app.route("/api/sales-orders", salesOrders);
+  app.route("/api/stock-allocations", stockAllocations);
   const res = await app.request(
-    `/api/sales-orders${path}`,
+    `${base}${path}`,
     { method, ...(body ? { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } } : {}) },
     {},
   );
@@ -122,6 +124,15 @@ test("QA opens a service order without its invoices and payments, which QA may n
   assert.deepEqual([qa.body.linkedInvoices, qa.body.linkedPayments], [[], []]);
   const office = await call("OFFICE", "GET", "/so-sv");
   assert.deepEqual([office.body.linkedInvoices.length, office.body.linkedPayments.length], [1, 1]);
+});
+
+test("QA confirming a service order is asked about matching stock; a normal order's stays closed", async () => {
+  const matches = async (role, id) =>
+    (await call(role, "GET", `/matches?salesOrderId=${id}`, undefined, "/api/stock-allocations")).status;
+  assert.equal(await matches("QA", "so-sv"), 200);
+  assert.equal(await matches("QA", "so-normal"), 403);
+  assert.equal(await matches("QA", ""), 403);
+  assert.equal(await matches("R_AND_D", "so-sv"), 403);
 });
 
 test("QA cannot turn a service order into a sales order", async () => {
