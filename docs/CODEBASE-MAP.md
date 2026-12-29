@@ -630,7 +630,7 @@ authoritative current detail.** New here? Start with [ONBOARDING-PATH.md](ONBOAR
   - 3PL Provider helpers (CRUD, rates, fleet, drivers) — L1662-2045
   - DO status tally / search / transition logic — L2201-2855 (`filteredOrders` L2201)
   - Customer-notice helpers: customerEmailFor / warnIfNoCustomerEmail (Feature B no-email warning) / resendCustomerNotice (Feature A per-DO Resend invoice email) — search "Feature A"/"Feature B"
-  - runBulkDoTransition + truck-run bulk dispatch — L3051-3115
+  - runBulkDoTransition (saves through `src/lib/bulk-do-status.ts` and POST /api/delivery-orders/bulk-status) + truck-run bulk dispatch — L3198-3330
   - DataGrid column defs — search `const columns = useMemo<DataGridColumn<DeliveryOrderRow>`
   - Top-level Orders/3PL tab bar render — L4719-4743
   - Status sub-tab bar render (`<StatusTabStrip`) — L4824-4848

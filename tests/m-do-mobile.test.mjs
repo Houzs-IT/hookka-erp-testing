@@ -312,9 +312,11 @@ test("create sheets use desktop's endpoints, idempotency and credit retry", () =
   assert.match(SHEETS, /setErr\("Pick a 3PL provider first"\)/);
 });
 
-test("writes: read-back verified, bulk is sequential, notices only claimed when queued", () => {
+test("writes: read-back verified, bulk goes through the desktop's requests, notices only claimed when queued", () => {
   assert.match(ACTIONS, /verifiedSave<RawRow>\(/);
-  assert.match(ACTIONS, /for \(const d of dos\) \{[\s\S]*await put\(\)/);
+  // One request at a time, five DOs each: tests/do-bulk-status.test.mjs runs it.
+  assert.match(ACTIONS, /await saveDoStatuses\(dos\.map\(/);
+  assert.match(LIST, /await saveDoStatuses\(doIds, nextStatus\)/);
   assert.ok(!/Promise\.all\(/.test(ACTIONS), "bulk moves must not run in parallel");
   assert.match(ACTIONS, /=== "queued"\) queued\+\+/);
   assert.match(ACTIONS, /if \(queued <= 0\) return null;/);

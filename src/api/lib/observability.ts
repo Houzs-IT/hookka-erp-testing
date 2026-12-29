@@ -122,6 +122,22 @@ export function emitCounter(
   }
 }
 
+/** One `req` row, plus its 4xx / 5xx counter. Also for one failed item of a list whose answer is a 200. */
+export function emitRequest(c: Context, path: string, status: number, errMsg: string, doubles: number[]): void {
+  const ae = getMetrics(c.env);
+  if (!ae) return;
+  const traceparent = ((c as unknown as { get: (k: string) => unknown }).get("traceparent") as string | undefined) ?? "";
+  try {
+    ae.writeDataPoint?.({
+      indexes: [`req|${path}|${status}`],
+      blobs: ["req", path, String(status), traceparent, c.req.method, errMsg],
+      doubles,
+    });
+  } catch { /* swallow */ }
+  if (status >= 500) emitCounter(c, "req.5xx", { resource: path });
+  else if (status >= 400) emitCounter(c, "req.4xx", { resource: path });
+}
+
 // Per-request DB time aggregator. timingMiddleware creates one and stashes it
 // on the context; instrumentD1 receives a reference and accumulates query
 // durations into it so the Server-Timing header can emit a `db` entry alongside
@@ -301,26 +317,7 @@ export async function timingMiddleware(c: Context, next: Next): Promise<void> {
   // 2026-05-27: extended to capture HTTP method (blob5) + truncated
   // error message (blob6). Operator can drill from "5xx spike on
   // /api/sales-orders" to the actual error text without `wrangler tail`.
-  const ae = getMetrics(c.env);
-  if (ae) {
-    try {
-      ae.writeDataPoint?.({
-        indexes: [`req|${path}|${responseStatus}`],
-        blobs: [
-          "req",
-          path,
-          String(responseStatus),
-          traceparent,
-          method,
-          errMsg,
-        ],
-        doubles: [dur, dbTimer.total, dbTimer.count, dbTimer.firstMs],
-      });
-    } catch { /* swallow */ }
-    if (responseStatus >= 500) emitCounter(c, "req.5xx", { resource: path });
-    else if (responseStatus >= 400)
-      emitCounter(c, "req.4xx", { resource: path });
-  }
+  emitRequest(c, path, responseStatus, errMsg, [dur, dbTimer.total, dbTimer.count, dbTimer.firstMs]);
 
   // Re-throw the captured error AFTER AE write so Hono's onError still
   // converts it to a 500 response. The timing data is preserved.
