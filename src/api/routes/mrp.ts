@@ -506,7 +506,7 @@ app.get("/plan-check", async (c) => {
     )
     .bind(new Date(asOf).toISOString(), ...codes)
     .all<Record<string, unknown>>();
-  const hits = (res.results ?? []).map((r) => ({ poNo: String(r.po_no ?? r.poNo ?? ""), code: String(r.code ?? "") }));
+  const hits = (res.results ?? []).map((r) => ({ poNo: String(r.poNo ?? ""), code: String(r.code ?? "") }));
   return c.json({ success: true, stale: hits.length > 0, data: hits });
 });
 
@@ -604,7 +604,7 @@ app.post("/proceed-po", idempotent(), async (c) => {
         )
         .bind(new Date(asOf).toISOString(), ...codes)
         .all<Record<string, unknown>>();
-      const hits = (res.results ?? []).map((r) => ({ poNo: String(r.po_no ?? r.poNo ?? ""), code: String(r.code ?? "") }));
+      const hits = (res.results ?? []).map((r) => ({ poNo: String(r.poNo ?? ""), code: String(r.code ?? "") }));
       if (hits.length > 0) return c.json({ success: false, code: "MRP_PLAN_STALE", data: hits, error: "A PO for these materials was raised after this plan was calculated" }, 409);
     }
 
@@ -779,7 +779,7 @@ app.get("/consume-log", async (c) => {
       : new Date(Date.now() - 24 * 3600 * 1000).toISOString();
   const marks = await db
     .prepare(
-      `SELECT m.po_id, m.wip_key, m.dept_code, m.job_card_id, m.created_at, po.poNo AS po_no, po.productCode AS product_code
+      `SELECT m.po_id, m.wip_key, m.dept_code, m.job_card_id, m.created_at, po.poNo, po.productCode
          FROM rm_consume_marks m
          LEFT JOIN production_orders po ON po.id = m.po_id
         WHERE m.created_at >= ?
@@ -789,7 +789,7 @@ app.get("/consume-log", async (c) => {
     .bind(since)
     .all<Record<string, unknown>>();
   const rows = marks.results ?? [];
-  const poIds = [...new Set(rows.map((r) => String(r.po_id ?? "")).filter(Boolean))];
+  const poIds = [...new Set(rows.map((r) => String(r.poId ?? "")).filter(Boolean))];
   const issuesByPo = new Map<string, { rmId: string; qty: number; notes: string }[]>();
   if (poIds.length > 0) {
     const ph = poIds.map(() => "?").join(",");
@@ -811,14 +811,14 @@ app.get("/consume-log", async (c) => {
     success: true,
     since,
     data: rows.map((r) => ({
-      poId: String(r.po_id ?? ""),
-      poNo: String(r.po_no ?? r.poNo ?? ""),
-      productCode: String(r.product_code ?? r.productCode ?? ""),
-      wipKey: String(r.wip_key ?? ""),
-      dept: String(r.dept_code ?? ""),
-      jobCardId: r.job_card_id == null ? "PO" : String(r.job_card_id),
-      at: String(r.created_at ?? ""),
-      rmIssuesOnOrder: issuesByPo.get(String(r.po_id ?? "")) ?? [],
+      poId: String(r.poId ?? ""),
+      poNo: String(r.poNo ?? ""),
+      productCode: String(r.productCode ?? ""),
+      wipKey: String(r.wipKey ?? ""),
+      dept: String(r.deptCode ?? ""),
+      jobCardId: r.jobCardId == null ? "PO" : String(r.jobCardId),
+      at: String(r.createdAt ?? ""),
+      rmIssuesOnOrder: issuesByPo.get(String(r.poId ?? "")) ?? [],
     })),
   });
 });

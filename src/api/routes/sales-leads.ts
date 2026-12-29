@@ -7,6 +7,7 @@
 // Table runtime self-applied (migrations inert on deploy). snake_case columns,
 // tenant-scoped by org_id, every route RBAC-gated on `customers`.
 // ---------------------------------------------------------------------------
+import { bothNames } from "../lib/both-names";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
@@ -194,7 +195,7 @@ app.get("/", async (c) => {
 
   return c.json({
     success: true,
-    data: res.results ?? [],
+    data: (res.results ?? []).map(bothNames),
     total: Number(totalRow?.n ?? 0),
     limit,
     offset,
@@ -798,7 +799,7 @@ app.get("/lead-products", async (c) => {
   )
     .bind(leadId, getOrgId(c))
     .all<Record<string, unknown>>();
-  return c.json({ success: true, data: res.results ?? [] });
+  return c.json({ success: true, data: (res.results ?? []).map(bothNames) });
 });
 
 // POST /api/sales-leads/lead-products
@@ -868,7 +869,7 @@ app.get("/:id", async (c) => {
   if (notMine) return notMine;
   const row = await c.var.DB.prepare("SELECT * FROM sales_leads WHERE id = ? AND org_id = ?").bind(c.req.param("id"), getOrgId(c)).first<LeadRow>();
   if (!row) return c.json({ success: false, error: "Lead not found" }, 404);
-  return c.json({ success: true, data: row });
+  return c.json({ success: true, data: bothNames(row as object) });
 });
 
 export default app;

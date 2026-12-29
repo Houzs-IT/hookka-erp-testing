@@ -50,6 +50,7 @@ import { OVER_AFTER_HOURS, errorFigures, type HubProblem, type RecentFigures } f
 import { readSlowTimes } from "../lib/slow-times-read";
 import type { ScanTimes } from "../../lib/scan-times";
 import { halfSavedCards } from "../lib/half-saved-cards";
+import { givenUpRecords } from "../lib/audit-replay";
 import { readScanTimes } from "../lib/scan-times-read";
 import type { SlowTimes } from "../../lib/slow-times";
 
@@ -1903,6 +1904,9 @@ app.get("/half-saved-cards", async (c) => {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return c.json({ success: false, error: "Choose a month." }, 400);
   return c.json({ success: true, data: await halfSavedCards(c.var.DB, month) });
 });
+
+// GET /given-up-records: what the replay job no longer retries, with the reason and the start of its contents. Reads only.
+app.get("/given-up-records", async (c) => c.json({ success: true, data: await givenUpRecords(c.var.DB) }));
 
 /** For the report to the IT Hub: where the errors of the last 24 hours were. */
 export async function measureErrorPlaces(env: unknown): Promise<HubProblem[] | null> {
