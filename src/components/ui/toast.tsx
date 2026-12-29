@@ -57,7 +57,8 @@ const warnedTruncated = new Set<string>();
 
 /** "/api/stock-movements" reads "Stock movements". */
 function listName(path: string): string {
-  const words = path.replace(/^\/api\//, "").replace(/[/_-]+/g, " ").trim() || "This list";
+  // A record id in the path (a segment with a digit) is left out of the name.
+  const words = path.replace(/^\/api\//, "").split("/").filter((s) => !/\d/.test(s)).join(" ").replace(/[_-]+/g, " ").trim() || "This list";
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 

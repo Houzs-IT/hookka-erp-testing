@@ -338,7 +338,7 @@ export function PiForm({
         }}
       />
 
-      <Sheet open={addOpen} onClose={() => { setAddOpen(false); setAddQ(""); }} title="Add item">
+      <Sheet open={addOpen} onClose={() => { setAddOpen(false); setAddQ(""); }} title="Add item" backToClose>
         <SheetSub>{`Materials bound to ${supName(supplierId) || "this supplier"}`}</SheetSub>
         <div style={{ margin: "-12px -18px 8px" }}>
           <SearchRow q={addQ} setQ={setAddQ} placeholder="Search material code or name" />
@@ -447,7 +447,7 @@ function ImportSheet({
   const hasOver = lineRows.some((r) => checked[r.id] && (parseFloat(qty[r.id]) || 0) > r.avail);
 
   return (
-    <Sheet open={!!kind} onClose={onClose} title={docId ? `Select lines — ${doc ? s(doc, kind === "grn" ? "grnNumber" : "poNo") : "Loading…"}` : kind === "grn" ? "Import goods receipt" : "Import purchase order"}>
+    <Sheet open={!!kind} onClose={onClose} title={docId ? `Select lines — ${doc ? s(doc, kind === "grn" ? "grnNumber" : "poNo") : "Loading…"}` : kind === "grn" ? "Import goods receipt" : "Import purchase order"} backToClose>
       {!docId ? (
         <>
           <SheetSub>{kind === "grn" ? "Goods receipts not cancelled, posted first. Lines carry the quantity still to invoice." : "Purchase orders not Draft, Cancelled or Closed."}</SheetSub>

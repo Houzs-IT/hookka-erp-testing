@@ -188,6 +188,7 @@ import { casGuardSql, isCasMiss } from "../lib/status-cas";
 import { grantsApprove, pvRemindLink, pvRemindNotificationId, remindTooSoonMessage, remindWaitMinutes } from "../lib/pv-remind";
 import { getUserOverride } from "../lib/user-permissions";
 import { todayYmdMY, monthYmdMY, mytWallClock } from "../../lib/utils";
+import { isYmd } from "../../lib/po-supplier-dates";
 import { CN_PER_INVOICE_SQL, ensureCnAllocations, foldCnRowsByNote } from "../lib/cn-allocations";
 import { isNoAnswer } from "../lib/supabase-compat";
 import { stopIfRefused, whole } from "../lib/refused-reads";
@@ -5564,14 +5565,15 @@ app.get("/audit-log", async (c) => {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
   const orgId = getOrgId(c);
-  const rows =
+  const rows = capList(
+    c,
     (
       await c.var.DB.prepare(
         `SELECT id, sourceType, sourceId, state, actionAt, actorUserId
            FROM document_lifecycle
           WHERE orgId = ? AND state <> 'ACTIVE'
           ORDER BY actionAt DESC
-          LIMIT 1000`,
+          LIMIT 1001`,
       )
         .bind(orgId)
         .all<{
@@ -5582,7 +5584,9 @@ app.get("/audit-log", async (c) => {
           actionAt: string | null;
           actorUserId: string | null;
         }>()
-    ).results ?? [];
+    ).results,
+    1000,
+  );
 
   // Enrich each entry with the human-readable reference + party/amount/date by
   // looking up the source document per type. sourceId is the doc id for
@@ -6784,6 +6788,7 @@ app.get("/year-close/preview", async (c) => {
   const fySched = await getFySchedule(c.var.DB);
   const fyEndIso =
     c.req.query("fyEnd") || lastEndedFyeIso(new Date(), fySched);
+  if (!isYmd(fyEndIso)) return c.json({ success: false, error: "The year end must be a date, like 2026-12-31." }, 400);
   const fyeMonth = Number(fyEndIso.slice(5, 7));
   const orgId = getOrgId(c);
   const alreadyClosed = await ledgerHasSource(
@@ -6956,6 +6961,7 @@ app.post("/year-close", async (c) => {
       fyEnd?: string;
     };
     const fyEndIso = body.fyEnd || lastEndedFyeIso(new Date(), await getFySchedule(c.var.DB));
+    if (!isYmd(fyEndIso)) return c.json({ success: false, error: "The year end must be a date, like 2026-12-31." }, 400);
     const today = todayYmdMY();
     if (fyEndIso >= today) {
       return c.json(

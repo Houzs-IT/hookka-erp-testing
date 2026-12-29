@@ -1100,6 +1100,7 @@ app.delete("/:id", async (c) => {
 // on the Working Hours screen and Approves / Rejects them here.
 //
 //   GET    /nonprod-requests?status=PENDING        list requests for review
+//                                  &workerId&from&to  one person's, of a period
 //   POST   /nonprod-requests/:id/approve           write the WHE row + mark APPROVED
 //   POST   /nonprod-requests/:id/reject            mark REJECTED
 //
@@ -1174,18 +1175,24 @@ app.get("/nonprod-requests", async (c) => {
   if (denied) return denied;
   await ensureNonprodRequests(c.var.DB);
   const status = (c.req.query("status") ?? "").trim().toUpperCase();
-  const rows = ["PENDING", "APPROVED", "REJECTED"].includes(status)
-    ? await c.var.DB
-        .prepare(
-          "SELECT * FROM worker_nonprod_requests WHERE status = ? ORDER BY created_at DESC LIMIT 200",
-        )
-        .bind(status)
-        .all<NonprodReqRow>()
-    : await c.var.DB
-        .prepare(
-          "SELECT * FROM worker_nonprod_requests ORDER BY created_at DESC LIMIT 200",
-        )
-        .all<NonprodReqRow>();
+  // `workerId`, `from`, `to`: one person's requests of a period, for their extra
+  // production time. Without a person it is the office's list, which says itself
+  // that it shows the latest 200.
+  const workerId = (c.req.query("workerId") ?? "").trim();
+  const asked: [string, string][] = [
+    ["status = ?", ["PENDING", "APPROVED", "REJECTED"].includes(status) ? status : ""],
+    ["worker_id = ?", workerId],
+    ["date >= ?", c.req.query("from") ?? ""],
+    ["date <= ?", c.req.query("to") ?? ""],
+  ];
+  const narrow = asked.filter(([, value]) => value !== "");
+  const rows = await c.var.DB
+    .prepare(
+      `SELECT * FROM worker_nonprod_requests${narrow.length ? ` WHERE ${narrow.map(([test]) => test).join(" AND ")}` : ""}
+        ORDER BY created_at DESC LIMIT ${workerId ? 1000 : 200}`,
+    )
+    .bind(...narrow.map(([, value]) => value))
+    .all<NonprodReqRow>();
   const reqs = (rows.results ?? []).map((r) =>
     reqRowToJson(r as NonprodReqRow & Record<string, unknown>),
   );

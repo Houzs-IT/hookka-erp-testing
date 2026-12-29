@@ -333,20 +333,10 @@ export function rowToSOList(row: SalesOrderRow, items: SalesOrderItemRow[] = [])
 // ---------------------------------------------------------------------------
 // soListToDeliveryRefs — GET /api/sales-orders?fields=delivery-refs projection.
 //
-// The Delivery page (src/pages/delivery/index.tsx) fetches the whole SO list
-// for two joins onto DO / PO rows:
-//   1. Customer PO/SO numbers + reference + hookkaExpectedDD (the DO payload
-//      doesn't carry these) — the ref scalars below.
-//   2. A per-SO {productCode → unitPriceSen} price map, so the PO-based
-//      Planning / Pending Delivery tabs can compute a Sales Figure when the
-//      exact server value (/api/delivery-orders/po-values) hasn't been resolved
-//      for a PO yet (soPriceByProduct fallback in delivery/index.tsx).
-//
-// So this projects the SAME cached snapshot list down to those ref scalars PLUS
-// a SLIM items array carrying ONLY {productCode, unitPriceSen} (same shape as
-// ?fields=price-index). That drops the per-SO base64 scan image AND the ~22
-// other fields on every line item — a >90% payload cut vs the full list — while
-// keeping BOTH joins byte-identical. Kept pure + exported so it's unit-testable.
+// The Delivery page (src/pages/delivery/index.tsx) joins Customer PO/SO numbers +
+// reference onto DO rows (the DO payload does not carry them); this is the list
+// down to those fields. No lines: the page's own prices for Planning and Pending
+// Delivery were the only use of them, and the server gives those since 2026-07-13.
 //
 // The four ref columns are dual-keyed (*Id + plain) because the DO grid prefers
 // the far-better-populated *Id columns and falls back to the plain ones — see
@@ -362,7 +352,6 @@ export type SOListRefLike = {
   customerPOId?: string;
   reference?: string;
   hookkaExpectedDD?: string;
-  items?: Array<{ productCode?: string; unitPriceSen?: number }>;
 };
 // ---------------------------------------------------------------------------
 // soListToOrdersDue — GET /api/sales-orders?fields=orders-due projection.
@@ -448,12 +437,6 @@ export function soListToDeliveryRefs(list: SOListRefLike[]) {
     customerPOId: s.customerPOId ?? "",
     reference: s.reference ?? "",
     hookkaExpectedDD: s.hookkaExpectedDD ?? "",
-    // Slim items — product code + unit price ONLY (the price-fallback join),
-    // never the full ~24-field line the grid doesn't read here.
-    items: (s.items ?? []).map((it) => ({
-      productCode: it.productCode,
-      unitPriceSen: it.unitPriceSen,
-    })),
   }));
 }
 

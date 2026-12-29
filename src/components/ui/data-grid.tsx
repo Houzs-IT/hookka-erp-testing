@@ -43,6 +43,7 @@ import { GridSharedLayouts } from "@/components/ui/grid-shared-layouts";
 import { pageByGroup } from "@/lib/page-by-group";
 import { saveLocal } from "@/lib/local-store";
 import { countUnknown, positionLabel, rowCountLabel } from "@/lib/row-count-label";
+import { ExportCutError } from "@/lib/fetch-all-pages";
 import {
   flattenGroupedRows,
   flatItemHeight,
@@ -3582,8 +3583,8 @@ export function DataGrid<T extends Record<string, any>>({
       setExportBusy(true);
       try {
         rows = sortRows(filterRows(await fetchAllRows()));
-      } catch {
-        toast.error("Could not load every row to export — try again");
+      } catch (e) {
+        toast.error(e instanceof ExportCutError ? e.message : "Could not load every row to export — try again");
         return;
       } finally {
         setExportBusy(false);

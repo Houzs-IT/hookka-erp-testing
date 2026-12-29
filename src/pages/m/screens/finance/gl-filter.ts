@@ -26,6 +26,19 @@ export function glRead(f: GlFilter): { url: string; kind: "one" | "grouped" | "f
   return { url: `/api/accounting/${kind === "grouped" ? "gl-report" : "gl"}?${p}`, kind };
 }
 
+/** The filter an address holds. A link to one account without a date starts from its beginning; nothing asked: this month. */
+export function glFromQuery(qs: URLSearchParams, today: string): GlFilter {
+  const accounts = (qs.get("account") ?? "").split(",").filter(Boolean);
+  return {
+    scope: GL_SCOPES.find((s) => s.k === qs.get("scope"))?.k ?? "all",
+    accounts,
+    from: qs.get("from") ?? (accounts.length ? "" : `${today.slice(0, 7)}-01`),
+    to: qs.get("to") ?? "",
+    view: qs.get("view") === "flat" ? "flat" : "grouped",
+  };
+}
+export const glToQuery = (f: GlFilter): Record<string, string> => ({ scope: f.scope, account: f.accounts.join(","), from: f.from, to: f.to, view: f.view });
+
 /** "01/12/2026 – today". */
 export const glPeriodText = (f: GlFilter, day: (ymd: string) => string): string => `${f.from ? day(f.from) : "From the start"} – ${f.to ? day(f.to) : "today"}`;
 

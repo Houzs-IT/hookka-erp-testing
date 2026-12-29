@@ -788,6 +788,8 @@ function NonprodApprovalsCard({
   const [showAllApproved, setShowAllApproved] = useState(false);
   const [showAllRejected, setShowAllRejected] = useState(false);
   const HISTORY_PREVIEW = 5;
+  // The server sends the latest 200 of each list.
+  const countOf = (list: unknown[]) => (list.length >= 200 ? "latest 200" : String(list.length));
   const deptName = useCallback(
     (code: string) =>
       departments.find((d) => d.code === code)?.shortName ||
@@ -926,7 +928,7 @@ function NonprodApprovalsCard({
             {approvedReqs.length > 0 && (
               <>
                 <p className="pt-2 text-[11px] font-semibold uppercase tracking-wide text-[#8A8680]">
-                  Approved adjustments ({approvedReqs.length})
+                  Approved adjustments ({countOf(approvedReqs)})
                 </p>
                 {(showAllApproved ? approvedReqs : approvedReqs.slice(0, HISTORY_PREVIEW)).map((r) => {
                   // Show the APPROVED amount (owner 2026-07-04). If it was a
@@ -989,7 +991,7 @@ function NonprodApprovalsCard({
                     onClick={() => setShowAllApproved((v) => !v)}
                     className="mt-1 text-xs font-medium text-[#6B5C32] hover:underline"
                   >
-                    {showAllApproved ? "Show less" : `Show all ${approvedReqs.length}`}
+                    {showAllApproved ? "Show less" : `Show all (${countOf(approvedReqs)})`}
                   </button>
                 )}
               </>
@@ -1000,7 +1002,7 @@ function NonprodApprovalsCard({
             {rejectedReqs.length > 0 && (
               <>
                 <p className="pt-2 text-[11px] font-semibold uppercase tracking-wide text-[#8A8680]">
-                  Rejected ({rejectedReqs.length})
+                  Rejected ({countOf(rejectedReqs)})
                 </p>
                 {(showAllRejected ? rejectedReqs : rejectedReqs.slice(0, HISTORY_PREVIEW)).map((r) => {
                   const totalMin = Math.round((r.hours ?? 0) * 60);
@@ -1033,7 +1035,7 @@ function NonprodApprovalsCard({
                     onClick={() => setShowAllRejected((v) => !v)}
                     className="mt-1 text-xs font-medium text-[#6B5C32] hover:underline"
                   >
-                    {showAllRejected ? "Show less" : `Show all ${rejectedReqs.length}`}
+                    {showAllRejected ? "Show less" : `Show all (${countOf(rejectedReqs)})`}
                   </button>
                 )}
               </>
@@ -5724,13 +5726,14 @@ function EmployeeDetailTab({
   // These are the SAME claims the Efficiency Overview adds to the numerator
   // (computeApprovedAddProdMinutesByWorker): a worker's approved over-standard
   // time on a job, credited as production output (hours × 60 minutes) and NOT
-  // as a working-hour row. The endpoint returns all APPROVED requests across
-  // workers (LIMIT 200), so filter client-side to this worker, kind=ADD_PROD,
-  // and the selected date window. Without this the tab's efficiency disagreed
+  // as a working-hour row. Asked for this worker and period: the list of every
+  // worker stops at its latest 200. Without this the tab's efficiency disagreed
   // with the Overview (and could never exceed the JC numerator). Bug fix
   // 2026-06-27: align Employee Performance to the canonical formula.
   const { data: addProdResp } = useCachedJson<{ data?: NonprodReq[] }>(
-    "/api/working-hour-entries/nonprod-requests?status=APPROVED",
+    selectedEmployeeId
+      ? `/api/working-hour-entries/nonprod-requests?status=APPROVED&workerId=${encodeURIComponent(selectedEmployeeId)}&from=${dateFrom}&to=${dateTo}`
+      : "",
   );
   const addProdMins = useMemo(() => {
     const rows = addProdResp?.data ?? [];

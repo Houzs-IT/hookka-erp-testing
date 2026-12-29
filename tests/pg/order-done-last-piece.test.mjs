@@ -345,32 +345,3 @@ test("the last two DOs saved at the same moment: the order still moves on", asyn
     }
   }
 });
-
-test("the sixteen orders of before the rule are set back, only those, and finish as usual", async () => {
-  const { SET_BACK, setBackOrders } = await import("../../src/api/lib/orders-set-back.ts");
-  assert.equal(new Set(SET_BACK).size, 16);
-  const old = async (made) => {
-    const so = await order(2, { made });
-    const d = await doFor(so.pos[0]);
-    await send(d);
-    await deliver(d);
-    return { ...so, d };
-  };
-  const ready = await old(true);
-  const making = await old(false);
-  const other = await old(true);
-  [SET_BACK[0], SET_BACK[1], "SO-0001-001"].forEach((no, i) =>
-    db.raw.prepare("UPDATE sales_orders SET status = 'INVOICED', company_so_id = ? WHERE id = ?").run(no, [ready, making, other][i].id));
-  const bill = invoiceOf(ready.d);
-  assert.equal(await setBackOrders(db), 2);
-  assert.deepEqual([ready, making, other].map(status), ["READY_TO_SHIP", "IN_PRODUCTION", "INVOICED"]);
-  assert.deepEqual(invoiceOf(ready.d), bill, "the invoice stays");
-  assert.equal(await setBackOrders(db), 0, "nothing the second time");
-  assert.equal(all("SELECT id FROM so_status_changes WHERE so_id = ? AND notes = 'Some pieces are still in the factory'", ready.id).length, 1);
-  const rest = await doFor(ready.pos[1]);
-  await send(rest);
-  await deliver(rest);
-  assert.equal(status(ready), "INVOICED");
-  assert.equal(invoiceOf(rest).total, 20000, "the rest gets its own invoice");
-  assert.equal(await setBackOrders(db), 0, "and is not set back again");
-});

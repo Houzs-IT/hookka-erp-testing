@@ -12,6 +12,7 @@ import { Plus, Phone, Mail, Trash2, CalendarClock } from "lucide-react";
 import { todayYmdMY } from "@/lib/utils";
 import { useToast } from "@/components/ui/toast";
 import { responseErrorMessage } from "@/lib/response-error";
+import { snakeKeys } from "@/lib/snake-keys";
 
 type Contact = {
   id: string;
@@ -44,7 +45,7 @@ async function getJson<T>(url: string): Promise<T[]> {
   try {
     const r = await fetch(url);
     const j = (await r.json()) as { success: boolean; data?: T[] };
-    return j.success && j.data ? j.data : [];
+    return j.success && j.data ? j.data.map(snakeKeys) : [];
   } catch {
     return [];
   }

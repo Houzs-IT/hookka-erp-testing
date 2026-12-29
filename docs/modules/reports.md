@@ -59,7 +59,7 @@ Two unrelated report worlds share the name **Reports**:
 | `ForecastPage` | `src/pages/analytics/forecast.tsx:50` | Forecast vs historical-sales view |
 | `GET /compliance.json` | `src/api/routes/reports.ts:782` | Daily Report JSON (cached) |
 | `buildComplianceCached` | `reports.ts:672` | SWR snapshot wrapper (serve-stale) |
-| `collectComplianceData` | `src/api/lib/compliance-report.ts:1438` | Daily Report exception engine |
+| `collectComplianceData` | `src/api/lib/compliance-report.ts:1448` | Daily Report exception engine |
 | `dispatchReport` | `reports.ts:783` | Shared send path (cron + Agent Console + manual) |
 | `resolveRecipients` | `reports.ts:183` | kv_config → SUPER_ADMIN fallback |
 | `cronGate` / `runAndSendReport` | `reports.ts:836 / 994` | Working-day gate · collect+render+send |
