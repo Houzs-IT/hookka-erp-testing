@@ -23,6 +23,8 @@
 import { withSnapshot } from "./snapshot";
 import { freshReads } from "./db-reads";
 import { marks } from "./sql-values";
+import { ensureProductionOrderStockLine } from "./production-order-line";
+import { selfApplyForRead } from "./self-apply";
 import {
   buildSoItemIdentity,
   type SoItemIdentityIndex,
@@ -112,7 +114,14 @@ export type PieceSoItem = {
   quantity: number | null;
   itemCategory: string | null;
 };
-export type PiecePo = PoSpec & { id: string; lineNo: number | null };
+export type PiecePo = PoSpec & {
+  id: string;
+  lineNo: number | null;
+  /** The order line the piece was made for. */
+  sourceLineNo?: number | null;
+  /** The order line a piece from stock was given to. */
+  stockLineNo?: number | null;
+};
 
 // HK-0120: SV-2610-035 has six SERVICE CHARGE lines (same code, size, fabric)
 // at six prices; tier 1's first-one-wins billed all eight pieces at line 1's
@@ -121,6 +130,11 @@ export type PiecePo = PoSpec & { id: string; lineNo: number | null };
 // one per SOFA line), NOT the SO line number — so replay that counter to find
 // the line each piece came from. Used only when the replayed line carries the
 // PO's own key; anything else falls through to the tiers below unchanged.
+//
+// A piece from stock breaks that count: it keeps number 1 of its own stock
+// order, and the builder numbers what is left to make from 1 again. An order
+// holding such a piece therefore goes by the lines written on its pieces. A
+// piece given before `stock_line_no` existed has no line written: its order stays as it was.
 export function buildPiecePrices(
   pos: PiecePo[],
   items: PieceSoItem[],
@@ -155,11 +169,21 @@ export function buildPiecePrices(
     slotsBySo.set(so, slots);
     return slots;
   };
+  const byWrittenLine = new Set(pos.filter((p) => p.stockLineNo).map((p) => p.salesOrderId));
+  const lineOf = (so: string, lineNo: number | null | undefined) =>
+    lineNo ? itemsBySo.get(so)?.find((si) => si.lineNo === lineNo) : undefined;
   const out = new Map<string, number>();
   for (const p of pos) {
+    const given = lineOf(p.salesOrderId, p.stockLineNo);
+    if (given && (given.productCode ?? "") === p.productCode) {
+      out.set(p.id, given.unitPriceSen || 0);
+      continue;
+    }
     const fk = fullKey(p.salesOrderId, p.productCode, p.sizeCode, p.fabricCode);
     if ((pricesByKey.get(fk)?.size ?? 0) < 2 || !p.lineNo) continue;
-    const si = slotsFor(p.salesOrderId)[p.lineNo - 1];
+    const si =
+      (byWrittenLine.has(p.salesOrderId) && lineOf(p.salesOrderId, p.sourceLineNo)) ||
+      slotsFor(p.salesOrderId)[p.lineNo - 1];
     if (!si) continue;
     if (fullKey(si.salesOrderId ?? "", si.productCode, si.sizeCode, si.fabricCode) !== fk) continue;
     out.set(p.id, si.unitPriceSen || 0);
@@ -202,8 +226,9 @@ export async function addAnyOrderPrices(
 
 // Price index (2 bulk reads, no N+1) — scopes SO items via their
 // SO so it is correct whether or not sales_order_items carries orgId.
-// Without `only`: the whole org. With it: that delivery's pieces and EVERY line of their
-// sales orders (all, so a contested one is seen as contested). It knows no other order:
+// Without `only`: the whole org. With it: that delivery's pieces, the pieces from stock their
+// sales orders hold (they decide how the order is counted, see buildPiecePrices) and EVERY line
+// of those orders (all, so a contested one is seen as contested). It knows no other order:
 // call addAnyOrderPrices before pricing with it.
 export async function loadSoLinePriceIndex(
   db: D1Database,
@@ -211,13 +236,16 @@ export async function loadSoLinePriceIndex(
   only?: { doId: string; soId: string },
 ): Promise<SoLinePriceIndex> {
   const pieces = "SELECT productionOrderId FROM delivery_order_items WHERE deliveryOrderId = ?";
+  await selfApplyForRead("production-order-stock-line", () => ensureProductionOrderStockLine(db));
   const [poRes, siRes] = await Promise.all([
     db
       .prepare(
-        "SELECT id, salesOrderId, productCode, sizeCode, fabricCode, lineNo FROM production_orders WHERE orgId = ?" +
-          (only ? ` AND id IN (${pieces})` : ""),
+        "SELECT id, salesOrderId, productCode, sizeCode, fabricCode, lineNo, source_line_no, stock_line_no FROM production_orders WHERE orgId = ?" +
+          (only
+            ? ` AND (id IN (${pieces}) OR (stock_line_no IS NOT NULL AND salesOrderId IN (SELECT salesOrderId FROM production_orders WHERE id IN (${pieces}))))`
+            : ""),
       )
-      .bind(orgId, ...(only ? [only.doId] : []))
+      .bind(orgId, ...(only ? [only.doId, only.doId] : []))
       .all<{
         id: string;
         salesOrderId: string | null;
@@ -226,6 +254,10 @@ export async function loadSoLinePriceIndex(
         fabricCode: string | null;
         lineNo?: number | null;
         line_no?: number | null;
+        sourceLineNo?: number | null;
+        source_line_no?: number | null;
+        stockLineNo?: number | null;
+        stock_line_no?: number | null;
       }>(),
     db
       .prepare(
@@ -292,6 +324,8 @@ export async function loadSoLinePriceIndex(
       ...poById.get(p.id)!,
       id: p.id,
       lineNo: Number(p.lineNo ?? p.line_no) || null,
+      sourceLineNo: Number(p.sourceLineNo ?? p.source_line_no) || null,
+      stockLineNo: Number(p.stockLineNo ?? p.stock_line_no) || null,
     })),
     (siRes.results ?? []).map((si) => ({
       ...si,

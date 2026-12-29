@@ -1,5 +1,6 @@
 import React from "react";
 import { Link } from "react-router-dom";
+import { reportPageBroken } from "@/lib/fe-rum";
 import { humanizeError } from "@/lib/humanize-error";
 import { dropCopiesAfterCrash } from "@/lib/local-store";
 import { purgeServiceWorkerAndCaches } from "@/lib/stale-chunk-recovery";
@@ -31,8 +32,8 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
     this.setState({ errorInfo });
-    // In production you would send to an error reporting service here
     console.error("[ErrorBoundary] Caught error:", error, errorInfo);
+    reportPageBroken("Something went wrong", error);
     // Saved lists outlive a release, so the screen may have been given one it
     // cannot draw. Once without them, before anyone sees an error.
     if (!isStaleChunkError(error) && dropCopiesAfterCrash()) this.handleReset();

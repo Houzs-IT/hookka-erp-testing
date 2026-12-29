@@ -57,7 +57,7 @@ Two unrelated report worlds share the name **Reports**:
 | `TABS` | `reports.tsx:406` | Tab definitions |
 | `DailyReportPage` | `src/pages/daily-report.tsx:1032` | Compliance exceptions page |
 | `ForecastPage` | `src/pages/analytics/forecast.tsx:50` | Forecast vs historical-sales view |
-| `GET /compliance.json` | `src/api/routes/reports.ts:745` | Daily Report JSON (cached) |
+| `GET /compliance.json` | `src/api/routes/reports.ts:773` | Daily Report JSON (cached) |
 | `buildComplianceCached` | `reports.ts:672` | SWR snapshot wrapper (serve-stale) |
 | `collectComplianceData` | `src/api/lib/compliance-report.ts:1438` | Daily Report exception engine |
 | `dispatchReport` | `reports.ts:783` | Shared send path (cron + Agent Console + manual) |
@@ -77,6 +77,7 @@ Two unrelated report worlds share the name **Reports**:
 ## Gotchas
 - **The Reports hub and `/api/reports/*` do NOT share data.** `reports.tsx` tabs fetch source-module list APIs and aggregate client-side; only `daily-report.tsx` consumes `/api/reports/compliance.json`. Don't expect matching shapes.
 - **Logic lives in `src/api/lib/*`, not the route.** `reports.ts` (1080) is a thin shim over `compliance-report.ts` (1519), `efficiency-report.ts` (669), `schedule-overdue-report.ts` (804), `operations-report.ts` (1248), `production-brief.ts` (742). Edit the lib, not the handler.
+- **The overdue report follows the customer rule** (`overdueFor` in `reports.ts`), and so does the overdue part of the morning brief (`briefFor`): a salesperson gets own and unassigned customers only; order values need `sales-orders:read` or `product-pricing:read`.
 - **`/send` endpoints write notices** — they resolve recipients from `kv_config` + `users`; not a pure read. Nothing is emailed. The cron `-trigger` variants add `authCron` (`x-cron-secret`) + `cronGate` (skip Sunday / public holidays).
 - **Daily Report is expensive → snapshot-cached.** `collectComplianceData` cold-computes ~6s across the whole order/delivery/invoice/procurement chain; `buildComplianceCached` (`reports.ts:672`) serves last-good instantly and refreshes in the background. Numbers are byte-identical.
 - **Production Brief is Agent-Console-gated.** A paused `PRODUCTION` agent (or global kill switch) silences the automatic brief; manual `/brief/send` still works. It also runs under `recordAgentRun` for token accounting.

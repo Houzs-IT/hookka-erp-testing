@@ -60,6 +60,7 @@ import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types"
 import { runSelfApply, memoizeSelfApply } from "./self-apply";
 import { STOCK_CUSTOMER_NAME } from "./stock-orders";
 import { ensureWorkOrderTables, notPartStockSql } from "./work-order-tables";
+import { ensureProductionOrderStockLine } from "./production-order-line";
 import { ensureDeadStockTable, returnDeadStockStatement, takeDeadStockStatement } from "./dead-stock-marks";
 import { normalizeFinishedSpecial, sizeToMatch } from "./spare-wip";
 // The department ORDER, shared with the repair-scope and stage-skip code so a
@@ -102,6 +103,7 @@ export function ensureStockAllocationSchema(db: D1Database): Promise<void> {
         "CREATE INDEX IF NOT EXISTS idx_stock_allocations_so ON stock_allocations (sales_order_id)",
         "CREATE INDEX IF NOT EXISTS idx_stock_allocations_item ON stock_allocations (so_item_id)",
       ]);
+      await ensureProductionOrderStockLine(db);
       // The pool below reads which pieces are dead stock.
       await ensureDeadStockTable(db);
     },
@@ -552,6 +554,8 @@ export type OwnerTarget = {
   salesOrderNo: string | null;
   customerName: string | null;
   customerState: string | null;
+  /** The order line the piece fills: its price comes from there (do-value.ts). Null when nobody named one. */
+  lineNo: number | null;
 };
 
 /**
@@ -576,7 +580,7 @@ export function buildOwnershipTransferStatements(
       .prepare(
         `UPDATE production_orders
             SET salesOrderId = ?, salesOrderNo = ?, companySOId = ?,
-                customerName = ?, customerState = ?, updated_at = ?
+                customerName = ?, customerState = ?, stock_line_no = ?, updated_at = ?
           WHERE id = ?`,
       )
       .bind(
@@ -585,6 +589,7 @@ export function buildOwnershipTransferStatements(
         to.salesOrderNo,
         to.customerName,
         to.customerState,
+        to.lineNo,
         updatedAt,
         id,
       ),
@@ -609,7 +614,7 @@ export function buildOwnershipReleaseStatements(
       .prepare(
         `UPDATE production_orders
             SET salesOrderId = ?, salesOrderNo = ?, companySOId = ?,
-                customerName = ?, customerState = ?, updated_at = ?
+                customerName = ?, customerState = ?, stock_line_no = NULL, updated_at = ?
           WHERE id = ?`,
       )
       .bind(
@@ -874,6 +879,7 @@ export async function planAutoAllocation(
           salesOrderNo: order.companySOId ?? null,
           customerName: order.customerName ?? null,
           customerState: order.customerState ?? null,
+          lineNo: line.soLineNo ?? null,
         },
         occurredAt,
       ),

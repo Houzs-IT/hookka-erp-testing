@@ -17,6 +17,26 @@ export function ensureProductionOrderSourceLine(db: D1Database): Promise<void> {
   );
 }
 
+let stockLineMemo: Promise<void> | null = null;
+
+/** `stock_line_no`: the order line a piece from stock was given to. Written when it is given, emptied
+ *  when it goes back to the shelf, empty on everything made for the order and on what was given
+ *  before this column existed. */
+export function ensureProductionOrderStockLine(db: D1Database): Promise<void> {
+  return memoizeSelfApply(
+    () => stockLineMemo,
+    (p) => {
+      stockLineMemo = p;
+    },
+    async () => {
+      await ensureProductionOrderSourceLine(db);
+      await runSelfApply(db, "production-order-stock-line", [
+        "ALTER TABLE production_orders ADD COLUMN IF NOT EXISTS stock_line_no INTEGER",
+      ]);
+    },
+  );
+}
+
 export interface OrderLineItem {
   lineNo: number;
   productCode: string;

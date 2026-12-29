@@ -92,8 +92,8 @@ import {
   type FgEventActor,
 } from "../../lib/fg-stock-events";
 import { availableQty } from "../../../lib/convert-chain";
-import { cameBackRefusal, everythingCameBack, returnableByLine, returnedQtyByPo } from "../../../lib/delivery-return-qty";
-import { loadDosAllReturned, loadReturnedLines, markNothingToInvoice } from "../../lib/do-all-returned";
+import { cameBackRefusal } from "../../../lib/delivery-return-qty";
+import { loadDosAllReturned, loadReturnedLines, loadStayedQty, markNothingToInvoice } from "../../lib/do-all-returned";
 import { freshReads, joinedBatch } from "../../lib/db-reads";
 import { marks, tuples } from "../../lib/sql-values";
 import { mytYymm } from "../../../lib/doc-number";
@@ -1792,15 +1792,12 @@ export async function computeDoInvoiceLines(
   // drops out (return 1 of 3 still bills 2); the line used to drop out whole on
   // any return. Read fresh: the driver's "Returned" tick opens the return a
   // moment before this runs, and a cached read still says nothing came back.
-  let returned = await loadReturnedLines(freshReads(db), [doId]);
+  // What was repaired and delivered again is with the customer, so it is billed,
+  // also when only a part had come back.
+  const { stayed: deliveredNet, someAway, allAway } = await loadStayedQty(freshReads(db), doId, doItems);
   // Everything came back: nothing to bill, and the fallbacks below must not
-  // bill the sales order instead (owner 2026-12-27). What was repaired and
-  // delivered again is with the customer, so it is billed.
-  if (everythingCameBack(doItems, returned)) {
-    returned = returned.filter((r) => !r.redelivered);
-    if (everythingCameBack(doItems, returned)) return { invItems: [], computedTotal: 0, draws: [] };
-  }
-  const deliveredNet = returnableByLine(doItems, returnedQtyByPo(returned));
+  // bill the sales order instead (owner 2026-12-27).
+  if (allAway) return { invItems: [], computedTotal: 0, draws: [] };
 
   // How much of each line this invoice is allowed to take. Default: everything
   // still un-invoiced. With a `select`, only what was ticked — clamped to the
@@ -1872,7 +1869,7 @@ export async function computeDoInvoiceLines(
   // so a free item that stayed would cost the price of the returned goods.
   const freshWholeDo =
     !select &&
-    returned.length === 0 &&
+    !someAway &&
     doItems.every((di) => (Number(di.invoicedQty ?? di.invoiced_qty ?? 0) || 0) === 0);
 
   // Fallback 1: nothing priced at all → bill the linked SO lines directly.
