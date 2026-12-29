@@ -75,3 +75,7 @@ test("the grouping keys themselves are unchanged", () => {
   const groupBy = stmt.slice(stmt.indexOf("GROUP BY"), stmt.indexOf("ORDER BY"));
   assert.match(groupBy, /GROUP BY period, ii\.productCode, i\.customerId/);
 });
+
+test("a draft or cancelled invoice is no sale", () => {
+  assert.match(src, /"i\.status NOT IN \('DRAFT','CANCELLED'\)"/);
+});

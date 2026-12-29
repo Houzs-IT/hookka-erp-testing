@@ -23,7 +23,7 @@ function PageRow({ page }: { page: SlowPage }) {
       </div>
       <p className="text-[11px] text-[#8B8580]">
         longest {(page.worstMs / 1000).toFixed(1)} s{page.people > 1 ? ` · ${page.people} people` : ""}
-        {page.lost > 0 && <span> · {times(page.lost)} no answer came</span>}
+        {page.lost > 0 && <span> · {times(page.lost)} no answer came{page.broken > 0 ? ` (internet broke off ${times(page.broken)})` : ""}</span>}
         {page.blank > 0 && <span className="text-[#9A3A2D]"> · {times(page.blank)} empty for 15 s</span>}
       </p>
     </li>
@@ -42,7 +42,7 @@ function PartBox({ part, notYet, all }: { part: SlowPart; notYet: boolean; all: 
         <>
           <p className="mb-2 mt-2 text-xs text-[#5A5550]">
             {part.waits === 0 ? "Nobody waited" : <><strong className="text-[#1F1D1B]">{part.waits}</strong> {part.waits === 1 ? "wait" : "waits"}</>} · {part.opens.toLocaleString()} pages opened
-            {part.lost > 0 && <span className="block text-[11px] text-[#8B8580]">In {part.lost} of them no answer came: weak internet there, or the system took too long.</span>}
+            {part.lost > 0 && <span className="block text-[11px] text-[#8B8580]">In {part.lost} of them no answer came{part.broken > 0 ? `; in ${part.broken} the internet there broke off` : ": weak internet there, or the system took too long"}.</span>}
           </p>
           <ul>{pages.map((p) => <PageRow key={p.name} page={p} />)}</ul>
         </>
