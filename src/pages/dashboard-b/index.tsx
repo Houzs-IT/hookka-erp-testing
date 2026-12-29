@@ -269,7 +269,7 @@ type PendingValueResp = {
   readyCount?: number;
 };
 type JcSummaryResp = {
-  data?: { workerId: string; productionMinutes: number; jcCount: number }[];
+  data?: { workerId: string; productionMinutes: number }[];
 };
 type WheSummaryResp = {
   data?: {

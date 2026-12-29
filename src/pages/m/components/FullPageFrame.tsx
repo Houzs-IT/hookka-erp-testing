@@ -8,6 +8,7 @@ import { MORE_GROUPS } from "../nav";
 import { useBack } from "../lib/use-back";
 import "../card-tables.css";
 import "../phone-look.css";
+import "../phone-print.css";
 import { MobileHeader } from "./MobileHeader";
 import { MenuButton } from "./MenuButton";
 import { usePhonePage } from "../lib/use-phone-page";

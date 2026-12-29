@@ -110,7 +110,7 @@ app.post("/", async (c) => {
     const customer = await c.var.DB.prepare(
       "SELECT id, name FROM customers WHERE id = ?",
     )
-      .bind(body.customerId)
+      .bind(body.customerId ?? null)
       .first<{ id: string; name: string }>();
     if (!customer) {
       return c.json({ success: false, error: "Customer not found" }, 400);

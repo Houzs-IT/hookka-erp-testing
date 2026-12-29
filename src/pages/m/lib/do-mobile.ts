@@ -115,24 +115,25 @@ export function doSearchUrl(q: string): string | null {
 }
 
 /** Whole-table tab counts: DO tabs from /stats byStatus, PO tabs from
- *  /ready-planning, Packing List from /api/packing-lists. */
+ *  /ready-planning, Packing List from /api/packing-lists. A source that is not
+ *  there (yet) gives undefined, never 0. */
 export function tabCounts(input: {
   byStatus?: Record<string, number> | null;
   planning?: number;
   ready?: number;
   packingLists?: number;
-}): Record<DeliveryTab, number> {
-  const by = input.byStatus ?? {};
+}): Record<DeliveryTab, number | undefined> {
+  const by = input.byStatus;
   const sum = (tab: DeliveryTab) =>
-    (TAB_DO_STATUSES[tab] ?? []).reduce((a, st) => a + (Number(by[st]) || 0), 0);
+    !by ? undefined : (TAB_DO_STATUSES[tab] ?? []).reduce((a, st) => a + (Number(by[st]) || 0), 0);
   return {
-    planning: input.planning ?? 0,
-    pending_delivery: input.ready ?? 0,
+    planning: input.planning,
+    pending_delivery: input.ready,
     pending_dispatch: sum("pending_dispatch"),
     dispatched: sum("dispatched"),
     delivered: sum("delivered"),
     cancelled: sum("cancelled"),
-    packing_list: input.packingLists ?? 0,
+    packing_list: input.packingLists,
   };
 }
 

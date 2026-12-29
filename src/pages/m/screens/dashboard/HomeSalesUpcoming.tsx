@@ -8,8 +8,8 @@ import { useNavigate } from "react-router-dom";
 import { CalendarClock, ChevronRight } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { usePermissions } from "@/lib/use-permission";
-import { categorySetsLabel, upcomingSetsByCategory } from "@/api/lib/customer-overdue-sets";
-import type { UpcomingDueDate, UpcomingDueOrder, UpcomingDueSummary } from "@/api/lib/customer-overdue-sets";
+import { categorySetsLabel, filterUpcomingByProduction, upcomingSetsByCategory } from "@/api/lib/customer-overdue-sets";
+import type { ProductionFilter, UpcomingDueDate, UpcomingDueOrder, UpcomingDueSummary } from "@/api/lib/customer-overdue-sets";
 import { fmtN } from "../../../dashboards/dashboard-shared-lib";
 import { orderStages } from "../../../dashboards/ops-floor-lib";
 import { M } from "../../theme";
@@ -17,7 +17,7 @@ import { SALES_FEED_URL } from "@/lib/dashboard-feed-urls";
 import { useDeptColors } from "./dept-colors";
 import { G, GPanel } from "./sales-glass";
 import { TNUM } from "./home-style";
-import { upcomingDateLabel } from "./home-lib";
+import { FILTER_LABEL, upcomingDateLabel } from "./home-lib";
 import { StageChips } from "./HomeSalesOverdue";
 
 type Feed = {
@@ -88,7 +88,11 @@ function DateGroup({ group, asOf, categorySets, open, onToggle, colorOf, onOpenO
   );
 }
 
-export function UpcomingDueCard({ enabled }: { enabled: boolean }) {
+export function UpcomingDueCard({ enabled, filter }: {
+  enabled: boolean;
+  /** Follows the production chip of the overdue card above (owner 2026-12-03, as desktop). */
+  filter: ProductionFilter;
+}) {
   // HK-0212: built from the overdue rows, so it changes when a DO is dispatched; ask again while the feed is stale.
   const { data, loading, error } = useCachedJson<Feed>(enabled ? SALES_FEED_URL : null, 300, { retryStale: true });
   const navigate = useNavigate();
@@ -97,7 +101,9 @@ export function UpcomingDueCard({ enabled }: { enabled: boolean }) {
   // Today is open by default; a date the user toggles is remembered (true = open, false = closed).
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
   if (!enabled) return null;
-  const summary = data?.sales?.upcomingDue ?? null;
+  const all = data?.sales?.upcomingDue ?? null;
+  const summary = all ? filterUpcomingByProduction(all, filter) : null;
+  const filterLabel = filter === "all" ? null : FILTER_LABEL[filter];
   const categorySets = summary ? upcomingSetsByCategory(summary) : null;
   const totalCategorySets = categorySetsLabel(categorySets?.total);
   const canOpen = hasPermission("sales-orders", "read");
@@ -106,7 +112,9 @@ export function UpcomingDueCard({ enabled }: { enabled: boolean }) {
   let body: ReactNode;
   if (summary) {
     body = summary.dates.length === 0
-      ? <Msg text={`No orders with sets left to dispatch are due in the next ${summary.days} days.`} />
+      ? <Msg text={filterLabel
+        ? `No orders due in the next ${summary.days} days are ${filterLabel.toLowerCase()}.`
+        : `No orders with sets left to dispatch are due in the next ${summary.days} days.`} />
       : (
         <GPanel pad={0} style={{ borderRadius: 14, overflow: "hidden" }}>
           {summary.dates.map((g, i) => (
@@ -138,7 +146,7 @@ export function UpcomingDueCard({ enabled }: { enabled: boolean }) {
         <span style={{ flex: 1, minWidth: 0 }}>
           <span style={{ display: "block", fontSize: 15, fontWeight: 700, color: M.raisin, letterSpacing: -0.2 }}>Upcoming due orders</span>
           <span style={{ display: "block", fontSize: 12, color: M.ink, marginTop: 2, ...TNUM }}>
-            {summary ? `${fmtN(summary.totalSets)} sets · next ${summary.days} days` : "Sets still to dispatch · next 21 days"}
+            {summary ? `${fmtN(summary.totalSets)} sets · next ${summary.days} days${filterLabel ? ` · ${filterLabel}` : ""}` : "Sets still to dispatch · next 21 days"}
             {totalCategorySets ? <span style={{ display: "block", marginTop: 2, fontWeight: 600, color: M.taupe }}>{totalCategorySets} (sofa: 1 order = 1 set)</span> : null}
           </span>
         </span>

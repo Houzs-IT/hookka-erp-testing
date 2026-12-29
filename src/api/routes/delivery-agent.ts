@@ -47,6 +47,7 @@ import {
 import { createDeliveryOrderForPOs } from "./delivery-orders/_helpers";
 import { activeInstructions } from "../lib/agent-feedback";
 import { autoApplyConfigProposals } from "../lib/agent-learning";
+import { capList } from "../lib/list-cap";
 import {
   isAgentPaused,
   isAutoApproveOn,
@@ -207,7 +208,7 @@ app.get("/proposals", async (c) => {
           `SELECT * FROM delivery_proposals
             WHERE status = ? AND kind = ?
             ORDER BY kind, value_sen DESC
-            LIMIT 1000`,
+            LIMIT 1001`,
         )
         .bind(status, kind)
         .all<ProposalRow>()
@@ -216,11 +217,11 @@ app.get("/proposals", async (c) => {
           `SELECT * FROM delivery_proposals
             WHERE status = ?
             ORDER BY kind, value_sen DESC
-            LIMIT 1000`,
+            LIMIT 1001`,
         )
         .bind(status)
         .all<ProposalRow>();
-  return c.json({ success: true, data: (res.results ?? []).map(rowToProposal) });
+  return c.json({ success: true, data: capList(c, res.results, 1000).map(rowToProposal) });
 });
 
 // ── Approve / Reject ─────────────────────────────────────────────────────────

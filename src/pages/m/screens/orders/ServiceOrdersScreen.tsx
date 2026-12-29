@@ -449,7 +449,7 @@ function SvList({ sp, setSp, family, setFamily }: { sp: URLSearchParams; setSp: 
         <div style={{ margin: "12px 0 8px" }}><Note icon={Info}>Bulk actions and export follow the desktop list. Excel, Detail Listing, Saved Views and Column pickers stay on the desktop for now.</Note></div>
       </Sheet>
 
-      <Sheet open={newOpen} onClose={() => setNewOpen(false)} title="New SV service order">
+      <Sheet unsaved="typed" open={newOpen} onClose={() => setNewOpen(false)} title="New SV service order">
         <div style={{ fontSize: 12.5, color: M.ink, margin: "-16px 2px 10px" }}>Choose how to start</div>
         <div style={{ background: M.card, borderRadius: 16, overflow: "hidden", boxShadow: SH_CARD }}>
           {([

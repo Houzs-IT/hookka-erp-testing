@@ -8,7 +8,7 @@
 // and for this one worker:
 //   /api/job-cards?picId=<id>&from&to                   production-orders:read   (Daily Breakdown rows)
 //   /api/attendance?employeeId=<id>&from&to             attendance:read          (Total OT)
-//   /api/working-hour-entries/nonprod-requests?status=APPROVED   attendance:read (Extra Production Time tile ONLY, never efficiency)
+//   /api/working-hour-entries/nonprod-requests?status=APPROVED&workerId=<id>&from&to   attendance:read (Extra Production Time tile ONLY, never efficiency)
 import { useCachedJson } from "@/lib/cached-fetch";
 import type { AttendanceOt, ExtraClaim, JobCardRow } from "./employee-performance-model";
 import type { YmdRange } from "./employees-dates";
@@ -37,7 +37,7 @@ export function useEmployeeExtras(base: EfficiencyData, range: YmdRange, workerI
 
   const cardsRes = useCachedJson<unknown>(wantCards ? `/api/job-cards?picId=${id}&from=${from}&to=${to}` : null, 120);
   const attRes = useCachedJson<unknown>(canAttendance && workerId ? `/api/attendance?employeeId=${id}&from=${from}&to=${to}` : null, 120);
-  const claimsRes = useCachedJson<unknown>(canAttendance && base.canWorkers ? "/api/working-hour-entries/nonprod-requests?status=APPROVED" : null, 120);
+  const claimsRes = useCachedJson<unknown>(canAttendance && base.canWorkers && workerId ? `/api/working-hour-entries/nonprod-requests?status=APPROVED&workerId=${id}&from=${from}&to=${to}` : null, 120);
 
   return {
     canAttendance,

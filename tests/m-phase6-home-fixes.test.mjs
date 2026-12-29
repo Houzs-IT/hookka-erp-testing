@@ -68,7 +68,7 @@ test("Upcoming due orders card: Today open by default, 5 orders per date, order 
   assert.match(c, /navigate\(`\/m\/sales\/\$\{encodeURIComponent\(soId\)\}`\)/);
   assert.match(c, /This is not a zero\./);
   assert.match(c, /not available for your role/);
-  assert.match(read("screens/dashboard/SalesView.tsx"), /<UpcomingDueCard enabled=\{access\.view\} \/>/);
+  assert.match(read("screens/dashboard/SalesView.tsx"), /<UpcomingDueCard enabled=\{access\.view\} filter=\{prodFilter\} \/>/);
 });
 
 test("D6-M11: Back closes dashboard sheets only; the shared Sheet is opt-in", () => {

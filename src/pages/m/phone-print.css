@@ -1,0 +1,7 @@
+/* On paper a computer page stands alone, as when it is printed from the computer: the phone's title bar and spacing
+   took the top of the first sheet, and the Board Report's cover, a full A4 page, moved to the second. */
+@media print {
+  body[data-phone-full-page] [data-mobile-content] { padding: 0 !important; max-width: none !important; }
+  body[data-phone-full-page] [data-mobile-content] > :not([data-full-page]), body[data-phone-full-page] [data-mobile-content] ~ *, body[data-phone-full-page] [data-left-rail] { display: none !important; }
+  body[data-phone-full-page] [data-full-page] { padding: 0 !important; overflow: visible !important; background: none !important; }
+}

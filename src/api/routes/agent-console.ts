@@ -53,6 +53,7 @@ import { runEmployeeDigest } from "../lib/employee-agent";
 import { runServiceDigest } from "../lib/service-agent";
 import { deliveryLearning } from "../lib/delivery-agent";
 import { DEFAULT_ORG_ID } from "../lib/tenant";
+import { capList } from "../lib/list-cap";
 
 const app = new Hono<Env>();
 export default app;
@@ -958,11 +959,11 @@ app.get("/config-proposals", async (c) => {
   const status = (c.req.query("status") ?? "PENDING").toUpperCase();
   const res = await db
     .prepare(
-      "SELECT * FROM config_proposals WHERE status = ? ORDER BY generated_at DESC LIMIT 200",
+      "SELECT * FROM config_proposals WHERE status = ? ORDER BY generated_at DESC LIMIT 201",
     )
     .bind(status)
     .all<ConfigProposalRow>();
-  const data = (res.results ?? []).map((r) => ({
+  const data = capList(c, res.results, 200).map((r) => ({
     id: r.id,
     generatedAt: (r.generatedAt ?? r.generated_at) ?? null,
     paramKey: (r.paramKey ?? r.param_key) ?? "",

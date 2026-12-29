@@ -681,7 +681,7 @@ app.post("/", async (c) => {
     const customer = await c.var.DB.prepare(
       "SELECT id, name FROM customers WHERE id = ?",
     )
-      .bind(body.customerId)
+      .bind(body.customerId ?? null)
       .first<{ id: string; name: string }>();
     if (!customer) {
       return c.json({ success: false, error: "Customer not found" }, 400);
@@ -2201,6 +2201,7 @@ app.put("/:id", async (c) => {
             fabricCode: String(it.fabricCode ?? ""),
             seatHeight: seatHeightOf(it, snapped.sizeCode || null, snapped.sizeLabel || null),
             incomingSen: isSofa ? 0 : incomingBase,
+            shownSen: incomingBase,
           });
           const unitPrice = calculateUnitPrice({
             basePriceSen: basePrice,

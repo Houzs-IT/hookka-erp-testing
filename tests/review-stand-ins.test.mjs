@@ -56,7 +56,7 @@ const CLAIMED = [
   ["GET", "/api/meetings/unread-count"], ["GET", "/api/meetings/log"], ["GET", "/api/meetings/links"], ["GET", "/api/meetings/meetings/1"],
   ["POST", "/api/meetings/meet-link"], ["POST", "/api/meetings/meetings/1/start"], ["POST", "/api/meetings/meetings/1/cancel"],
   ["GET", "/api/it-support/tickets"], ["GET", "/api/it-support/tickets/DEMO-1"], ["GET", "/api/it-support/unread-count"], ["POST", "/api/it-support/tickets/DEMO-1/confirm"],
-  ["GET", "/api/mail-center/visibility"], ["GET", "/api/mail-center/threads"],
+  ["GET", "/api/mail-center/visibility"], ["GET", "/api/mail-center/threads"], ["GET", "/api/mail-center/addresses"],
   ["POST", "/api/mail-center/compose", { to: ["a@store-review.invalid"], text: "Demo" }],
   ["GET", "/api/admin/health/kpis"], ["GET", "/api/admin/health/errors-hourly"], ["GET", "/api/admin/health/security-events"],
   ["POST", "/api/scan-po/extract"], ["POST", "/api/scan-supplier/extract"], ["POST", "/api/scan-po/samples/demo-sample-1/confirm"],
@@ -187,6 +187,15 @@ test("each permission is the one the real route asks for", () => {
       assert.ok(code.includes(`requirePermission(c, "${resource}", "${action}")`), `${line.method} ${file}${route}`);
     }
   }
+});
+
+test("the demo mailbox goes to the signed-in reviewer, and only while nobody has it", async () => {
+  const written = [];
+  const q = async (text, params) => { written.push([text, params]); return []; };
+  await stand.standIn(req("/api/mail-center/addresses"), "/api/mail-center/addresses", send, q);
+  const [text, params] = written.find(([t]) => t.startsWith("UPDATE email_addresses"));
+  assert.match(text, /WHERE id = 'rv-mailbox-1' AND assigned_user_id IS NULL/);
+  assert.deepEqual(params, [USER.id]);
 });
 
 test("a sent message keeps its Bcc and its attachment names", async () => {
