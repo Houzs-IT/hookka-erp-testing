@@ -159,7 +159,7 @@ import {
   validRedirectUri,
   type McpIdentity,
 } from "../lib/mcp-store";
-import { clientVersionOf, errorClassOf, questionOf, reportWrongAnswer, WRONG_ANSWER_TOOL, type HubConfig } from "../lib/mcp-wrong-answer";
+import { clientVersionOf, errorClassOf, questionOf, refusalNote, reportWrongAnswer, WRONG_ANSWER_TOOL, type HubConfig } from "../lib/mcp-wrong-answer";
 import { loadReporter } from "./it-support";
 
 // The PDF makers load when a PDF is asked for, not at every server start.
@@ -2994,7 +2994,7 @@ async function callTool(c: Context<Env>, id: McpIdentity, token: string, name: s
   if (cacheKey && !cached && !result.isError && status === 200) answerCache.set(cacheKey, { result, target, note });
   if (STRUCTURED_TOOLS.has(name) && !result.isError) result = structured(name, result, originOf(c));
   const done = logCall(c.var.DB, {
-    tokenId: id.tokenId, userId: id.userId, clientId: id.clientId, tool: name, target, status, ok: !result.isError, note, ms: Date.now() - t0,
+    tokenId: id.tokenId, userId: id.userId, clientId: id.clientId, tool: name, target, status, ok: !result.isError, note: refusalNote(note, result.isError, result.content), ms: Date.now() - t0,
     questionRedacted: question ?? (questionOf(args) || null),
     metricIds,
     errorClass: errorClassOf(status, !result.isError, note),

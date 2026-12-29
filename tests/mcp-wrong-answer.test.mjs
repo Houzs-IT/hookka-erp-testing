@@ -324,6 +324,18 @@ test('error_class and client_version', async () => {
   check(W.QUESTION_RETENTION_DAYS === 180, "question text kept 180 days");
 });
 
+test("a refused submission is written down with its reason, without values or personal data", () => {
+  const say = (t) => [{ type: "text", text: t }];
+  check(W.refusalNote("", true, say("FOAM must be completed first.")) === "FOAM must be completed first.", "the reason the person was told is kept");
+  const n = W.refusalNote("", true, say("Price RM 1,234.50 is wrong, call 012-345 6789 or a@b.com"));
+  check(!/1,234|6789|a@b/.test(n) && n.includes("is wrong"), "values, phone numbers and emails are taken out");
+  check(W.refusalNote("", false, say("the answer")) === "", "an answer is never copied into the log");
+  check(W.refusalNote("high", true, say("x")) === "high", "a note the tool set itself stays");
+  check([...W.refusalNote("", true, say("word ".repeat(200)))].length <= 300, "capped");
+  const mcp = readFileSync(new URL("../src/api/routes/mcp.ts", import.meta.url), "utf8");
+  check(mcp.includes("note: refusalNote(note, result.isError, result.content)"), "every call logs it");
+});
+
 test("the tool is listed to everyone, says when to use it, and is wired in", () => {
   const t = W.WRONG_ANSWER_TOOL;
   check(/disagrees with the number the AI gave/.test(t.description), "the description says when staff use it");
