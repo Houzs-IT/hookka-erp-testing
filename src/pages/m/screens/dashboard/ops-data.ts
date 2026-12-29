@@ -22,7 +22,7 @@ import { OPERATIONS_FEED_URL } from "@/lib/dashboard-feed-urls";
 export type OpsAccess = {
   /** The Operations view itself (tab list, or production-orders:read for an unrestricted role). */
   view: boolean;
-  salesOrders: boolean;   // Daily Report (compliance.json)
+  dailyReport: boolean;   // Daily Report (compliance.json)
   accounting: boolean;    // P&L cost structure: Costing materials, Purchasing stock
   invoices: boolean;      // D1: Purchasing spend, share, chart, suppliers
   purchaseOrders: boolean;// the outstanding-PO drill
@@ -68,10 +68,10 @@ export function useOpsData(a: { periodKey: string; period: Period; sub: "overvie
   const prodMonths = useMemo(() => monthsOf(period, today), [period, today]);
   const dailyRev = useRevenueM(prodMonths, on && overviewSub);
 
-  // ---- Daily Report (compliance.json needs sales-orders:read) ---------------
-  const compOn = on && overviewSub && access.salesOrders;
+  // ---- Daily Report (compliance.json needs dashboard:read) ------------------
+  const compOn = on && overviewSub && access.dailyReport;
   const compliance = useCachedJson<{ success?: boolean; data?: ComplianceData }>(compOn ? "/api/reports/compliance.json" : null);
-  const complianceS = slotStatus({ data: compliance.data?.data ?? null, loading: compliance.loading, failure: compliance.failure }, access.salesOrders);
+  const complianceS = slotStatus({ data: compliance.data?.data ?? null, loading: compliance.loading, failure: compliance.failure }, access.dailyReport);
 
   // ---- Output & Cost --------------------------------------------------------
   const outOn = on && !overviewSub;

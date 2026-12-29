@@ -2953,7 +2953,7 @@ The wishlist feature is retired but its table is deliberately kept
 | DELETE `/api/sales-leads/lead-products/:id` | `src/api/routes/sales-leads.ts:427` | `customers:delete` | yes |
 
 A lead **is** a potential customer (owner 2026-08-01): POST mints a real `customers` row
-immediately via `createPotentialCustomerForLead` (`src/api/routes/sales-leads.ts:233`),
+immediately via `createPotentialCustomerForLead` (`src/api/routes/sales-leads.ts:253`),
 stamped `customer_stage = 'POTENTIAL'` with no creditor code and zero credit limit, and
 links it back onto `sales_leads.customer_id`. That insert is **best-effort on purpose**
 (`src/api/routes/sales-leads.ts:199`) — losing the typed-in lead because a customer insert

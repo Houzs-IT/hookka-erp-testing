@@ -314,8 +314,71 @@ export type ReadyPORow = {
   setTotalSiblings: number;
   setReadySiblings: number;
   setPendingItems?: string[];
+  /** The row may go on a DO: its set is full, or it ships on its own. */
   setComplete: boolean;
 };
+
+type Count = { total: number; ready: number; pending: string[] };
+export type SetFigure = Count & {
+  /** The row may not go on a DO before the figure is full. */
+  waits: boolean;
+};
+type SetPiece = PipelinePO & { poNo?: string };
+
+/** The figure of each piece ("3/5"), for the list and for the server's check when a DO is made. */
+export function setFigures(allPOs: readonly SetPiece[], linkedPOIds: Set<string>): (po: SetPiece) => SetFigure {
+  const allUphDone = (po: SetPiece): boolean => {
+    const uph = pickRelevantUphCards(po);
+    if (uph.length === 0) return false;
+    return uph.every(
+      (j) => j.status === "COMPLETED" || j.status === "TRANSFERRED",
+    );
+  };
+  const siblingsBySo = new Map<string, Count>();
+  const pillowsBySo = new Map<string, Count>();
+  // A sofa order goes out as one set, its accessories with it (owner 2026-12-29: "5/5"):
+  // every piece counted here shows the set's count and waits for the whole set.
+  const setMemberIds = new Set<string>();
+  const sofaSoIds = new Set<string>();
+  for (const po of allPOs) {
+    if (po.status === "CANCELLED") continue;
+    if (po.consignmentOrderId) continue;
+    if (linkedPOIds.has(po.id)) continue;
+    const uphCards = pickRelevantUphCards(po);
+    // An accessory without an UPHOLSTERY card (pillow, cushion) is ready once Pending
+    // Delivery lists it. One without any card is not made here: nothing to wait for.
+    const accessory =
+      uphCards.length === 0 &&
+      (po.itemCategory || "").toUpperCase() === "ACCESSORY" &&
+      (po.jobCards ?? []).length > 0;
+    if (uphCards.length === 0 && !accessory) continue;
+    const soId = po.salesOrderId || "";
+    if (!soId) continue;
+    setMemberIds.add(po.id);
+    if ((po.itemCategory || "").toUpperCase() === "SOFA") sofaSoIds.add(soId);
+    const done = accessory ? poReadyForDelivery(po, linkedPOIds) : allUphDone(po);
+    for (const bySo of isPillow(po) ? [siblingsBySo, pillowsBySo] : [siblingsBySo]) {
+      if (!bySo.has(soId)) bySo.set(soId, { total: 0, ready: 0, pending: [] });
+      const slot = bySo.get(soId)!;
+      slot.total += 1;
+      if (done) slot.ready += 1;
+      else slot.pending.push([po.poNo, po.productCode, po.productName].filter(Boolean).join(" · "));
+    }
+  }
+  // The figure of a row, and whether the row must wait until it is full (owner 2026-12-29: no row without one).
+  //   sofa and its accessories   the set
+  //   pillows without a sofa     the order's pillows: they go in one box, so on one DO
+  //   anything else              the order's pieces still here, for information: each ships on its own
+  return (po: SetPiece): SetFigure => {
+    const soId = po.salesOrderId || "";
+    const category = (po.itemCategory || "").toUpperCase();
+    const alone = { total: 1, ready: 1, pending: [], waits: false };
+    if (!setMemberIds.has(po.id)) return alone;
+    if (sofaSoIds.has(soId) && (category === "SOFA" || category === "ACCESSORY")) return { ...siblingsBySo.get(soId)!, waits: true };
+    if (isPillow(po)) return { ...pillowsBySo.get(soId)!, waits: true };
+    return { ...siblingsBySo.get(soId)!, waits: false };
+  };
+}
 
 export type ReadyPlanningInputs = {
   allPOs: ReadyPlanningPO[];
@@ -350,51 +413,11 @@ export function buildReadyPlanning(inputs: ReadyPlanningInputs): {
     deadStockPOIds,
   } = inputs;
 
-  const allUphDone = (po: ReadyPlanningPO): boolean => {
-    const uph = pickRelevantUphCards(po);
-    if (uph.length === 0) return false;
-    return uph.every(
-      (j) => j.status === "COMPLETED" || j.status === "TRANSFERRED",
-    );
-  };
-  const siblingsBySo = new Map<string, { total: number; ready: number; pending: string[] }>();
-  // A sofa order goes out as one set, its accessories with it (owner 2026-12-29: "5/5"):
-  // every piece counted here shows the set's count and waits for the whole set.
-  const setMemberIds = new Set<string>();
-  const sofaSoIds = new Set<string>();
-  for (const po of allPOs) {
-    if (po.status === "CANCELLED") continue;
-    if (po.consignmentOrderId) continue;
-    if (linkedPOIds.has(po.id)) continue;
-    const uphCards = pickRelevantUphCards(po);
-    // An accessory without an UPHOLSTERY card (pillow, cushion) is ready once Pending
-    // Delivery lists it. One without any card is not made here: nothing to wait for.
-    const accessory =
-      uphCards.length === 0 &&
-      (po.itemCategory || "").toUpperCase() === "ACCESSORY" &&
-      (po.jobCards ?? []).length > 0;
-    if (uphCards.length === 0 && !accessory) continue;
-    const soId = po.salesOrderId || "";
-    if (!siblingsBySo.has(soId)) siblingsBySo.set(soId, { total: 0, ready: 0, pending: [] });
-    const slot = siblingsBySo.get(soId)!;
-    slot.total += 1;
-    setMemberIds.add(po.id);
-    if (soId && (po.itemCategory || "").toUpperCase() === "SOFA") sofaSoIds.add(soId);
-    if (accessory ? poReadyForDelivery(po, linkedPOIds) : allUphDone(po)) slot.ready += 1;
-    else slot.pending.push([po.poNo, po.productCode, po.productName].filter(Boolean).join(" · "));
-  }
+  const figureOf = setFigures(allPOs, linkedPOIds);
 
   const mapPO = (po: ReadyPlanningPO): ReadyPORow => {
     const soInfo = soMap.get(po.salesOrderId || "");
-    const isSofa = (po.itemCategory || "").toUpperCase() === "SOFA";
-    const inSofaSet =
-      isSofa ||
-      ((po.itemCategory || "").toUpperCase() === "ACCESSORY" &&
-        setMemberIds.has(po.id) &&
-        sofaSoIds.has(po.salesOrderId || ""));
-    const sib = inSofaSet
-      ? siblingsBySo.get(po.salesOrderId || "") ?? { total: 1, ready: 1, pending: [] }
-      : { total: 1, ready: 1, pending: [] };
+    const sib = figureOf(po);
     const hbOnlyPacking =
       (po.itemCategory || "").toUpperCase() === "BEDFRAME" &&
       isHbOnlySpecial(po.specialOrder);
@@ -456,7 +479,7 @@ export function buildReadyPlanning(inputs: ReadyPlanningInputs): {
       setPendingItems: sib.pending,
       setTotalSiblings: sib.total,
       setReadySiblings: sib.ready,
-      setComplete: sib.ready === sib.total,
+      setComplete: !sib.waits || sib.ready === sib.total,
       ...(deadStockPOIds?.has(po.id) ? { fromDeadStock: true } : {}),
     };
   };

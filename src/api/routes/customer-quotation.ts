@@ -23,6 +23,7 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import { requirePermission } from "../lib/rbac";
+import { denyForeignCustomerWrite } from "../lib/customer-scope";
 import type { Env } from "../worker";
 import { resolveCustomerPricesAsOfBatch } from "./customer-products";
 import { resolveMaintenanceConfigAsOf } from "./maintenance-config";
@@ -101,6 +102,8 @@ app.get("/", async (c) => {
       400,
     );
   }
+  const notMine = await denyForeignCustomerWrite(c, customerId);
+  if (notMine) return notMine;
   const asOfRaw = (c.req.query("asOf") ?? "").trim();
   const asOf = /^\d{4}-\d{2}-\d{2}$/.test(asOfRaw) ? asOfRaw : todayIso();
 

@@ -25,7 +25,7 @@ import type { Context } from "hono";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
-import { customerScopeSql } from "../lib/customer-scope";
+import { customerScopeSql, denyForeignRecord } from "../lib/customer-scope";
 import { computeInvoicePrintExtras } from "../lib/invoice-print-extras";
 import { INVOICEABLE_DO_STATUS } from "../../lib/invoiceable-do";
 import { invoiceLineUnitSen } from "../../lib/invoice-line-price";
@@ -1966,6 +1966,8 @@ app.post("/", async (c) => {
         400,
       );
     }
+    const notMine = await denyForeignRecord(c, "delivery_order", deliveryOrderId);
+    if (notMine) return notMine;
 
     // PR 5 (2026-05-20) — pull the full customer-contact block from the
     // source DO so invoice PDF stops showing "Address: KL" and

@@ -14,6 +14,7 @@ import { runSelfApply, memoizeSelfApply } from "../../lib/self-apply";
 import { inChunks } from "../../lib/in-chunks";
 import { ensureRepairScopeColumn } from "../_shared/production-builder";
 import { isPillow } from "../../../lib/delivery-pipeline";
+import { refuseIncompleteSets } from "../../lib/do-complete-sets";
 import type { Env } from "../../worker";
 import {
   consumeFGBatchesForDO,
@@ -2713,6 +2714,10 @@ export async function validateDoComposition(
       };
     }
   }
+
+  // (5) COMPLETE SETS (owner 2026-12-29: "it must be 5/5, 7/7 before a DO can be opened").
+  const incomplete = await refuseIncompleteSets(db, poIds, excludeDoId);
+  if (incomplete) return { ok: false, status: 409, error: incomplete };
   return { ok: true };
 }
 

@@ -259,3 +259,26 @@ test("a good proposal waits as before, and saves after the yes", async () => {
   assert.equal(done.refused, false, done.text);
   assert.deepEqual(made(), { n: "Shop Two", c: "Front Desk" });
 });
+
+test("a customer's own options and surcharges: proposed with the old amounts, approved in Hookka, the other options stay (BUG-2026-12-29-164448)", async () => {
+  const stored = () => JSON.parse(db.raw.prepare("SELECT value AS v FROM kv_config WHERE key = 'variants-config:c1'").get().v);
+  const start = { specials: [{ value: "Cover", priceSen: 5000 }, { value: "Backrest", priceSen: 0 }], fabrics: ["F1"] };
+  db.raw.prepare("INSERT INTO kv_config (key, value) VALUES (?, ?)").run("variants-config:c1", JSON.stringify(start));
+  const specials = [{ value: "Cover", priceSen: 5000 }, { value: "Backrest", priceSen: 5000 }];
+  for (const key of ["variants-config%3Ac1", "variants-config:c1"]) {
+    const p = await tool("propose_change", { method: "PUT", path: `/api/kv-config/${key}`, body: { specials } });
+    assert.equal(p.refused, false, `${key}: ${p.text}`);
+    assert.equal(p.json.risk, "HIGH");
+    const done = await tool("confirm_action", { confirmationId: p.json.confirmationId });
+    assert.equal(done.refused, false, done.text);
+    assert.deepEqual(stored(), start, "nothing is saved before the person's own Approve");
+    if (key.includes("%")) continue;
+    const ok = await call("POST", `/api/mcp-admin/me/approvals/${p.json.confirmationId}/approve`, {});
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.deepEqual(stored(), { ...start, specials }, JSON.stringify(ok.body));
+  }
+  const less = await tool("propose_change", { method: "PUT", path: "/api/kv-config/variants-config:c1", body: { specials: specials.slice(1) } });
+  assert.equal(less.refused, true, "an option left out would be deleted");
+  const read = await tool("erp_get", { path: "/api/kv-config/variants-config:c1" });
+  assert.equal(read.refused, true, "the settings stay closed for erp_get");
+});

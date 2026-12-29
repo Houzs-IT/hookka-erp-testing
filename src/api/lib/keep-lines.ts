@@ -11,8 +11,10 @@
 //                     so an alias ({lineId: "B"} for {id: "B"}) never stands in
 //   rows without one  matched as a multiset on their key field (code,
 //                     productCode, materialCode, itemCode, sku, name) — two "X"
-//                     lines stay two; rows with no key field at all cannot be
-//                     told apart, so a change to that list is refused
+//                     lines stay two; an option list is known by its option
+//                     name (value) while no two are the same; rows with no key
+//                     field at all cannot be told apart, so a change to that
+//                     list is refused
 //   plain values      a multiset: every value there now stays (["m1","m2"])
 //   nested lists      checked inside each matched row (items[].sub[]), by id
 //                     or, for rows matched by code, pairwise in order
@@ -38,6 +40,9 @@ function spacedKeyError(at: string, sent: unknown[], keys: string[]): string | n
 
 const ID_KEYS = ["id", "lineId", "itemId", "key"];
 const CODE_KEYS = ["code", "productCode", "materialCode", "itemCode", "sku", "name", "invoiceId", "deptCode"];
+
+/** An option list ({value: "Front Drawer", priceSen}): the name tells the options apart only while it is text and no two are the same. */
+const optionNames = (rows: Obj[]): boolean => rows.every((r) => typeof r.value === "string" && r.value !== "") && new Set(rows.map((r) => r.value)).size === rows.length;
 
 /** The same value whatever the order of its keys. */
 const canon = (v: unknown): string =>
@@ -106,7 +111,7 @@ export function linesDropError(current: unknown, next: unknown, where = "", opts
       }
     }
     if (noId.length) {
-      const codeKey = CODE_KEYS.find((k) => noId.every((r) => str(r[k])));
+      const codeKey = CODE_KEYS.find((k) => noId.every((r) => str(r[k]))) ?? (optionNames(noId) ? "value" : undefined);
       const spacedCode = codeKey ? spacedKeyError(at, sent, [codeKey]) : null;
       if (spacedCode) return spacedCode;
       // Nothing to tell them apart: fine only when every one of them is sent exactly as it is now (a BOM's code segments).

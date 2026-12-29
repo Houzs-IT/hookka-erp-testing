@@ -3,9 +3,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Hono } from "hono";
-import { SupabaseAdapter } from "../src/api/lib/supabase-compat.ts";
+import { SupabaseAdapter, isTransientDbError } from "../src/api/lib/supabase-compat.ts";
 import { hasPermission, requireAnyRead, requirePermission } from "../src/api/lib/rbac.ts";
 import auth from "../src/api/routes/auth.ts";
+import kvConfig from "../src/api/routes/kv-config.ts";
 import costing from "../src/api/routes/product-costing.ts";
 
 console.warn = () => {};
@@ -17,6 +18,7 @@ function world(state) {
   const sql = {
     unsafe: async (q) => {
       if (state.fail && (!state.on || state.on.test(q))) throw state.fail();
+      if (/FROM kv_config/i.test(q)) return Object.assign([{ key: "variants-config", value: state.options }], { count: 1 });
       if (/user_permissions/.test(q)) return Object.assign([], { count: 0 });
       if (/LEFT JOIN roles/.test(q)) return Object.assign([{ roleId: null, legacyRole: state.role, roleName: null }], { count: 1 });
       if (/role_permissions/.test(q)) return Object.assign([{ resource: "sales-orders", action: "read" }], { count: 1 });
@@ -41,6 +43,9 @@ function world(state) {
   app.get("/list", gate((c) => requirePermission(c, "sales-orders", "read")));
   app.post("/save", gate((c) => requirePermission(c, "sales-orders", "create")));
   app.get("/any", gate((c) => requireAnyRead(c, ["sales-orders", "customers"])));
+  app.route("/kv", kvConfig);
+  app.onError((err, c) => c.json({ success: false }, isTransientDbError(err) ? 503 : 500)); // as worker.ts
+  app.post("/field", async (c) => c.json({ allowed: await hasPermission(c, "sales-orders", "read") }));
   app.get("/field", async (c) => c.json({ allowed: await hasPermission(c, "sales-orders", "read") }));
   app.route("/api/auth", auth);
   app.route("/costing", costing);
@@ -63,8 +68,23 @@ test("no answer: reads and saves are 503, the handler is never reached", async (
       assert.equal(body.success, false);
     }
     assert.deepEqual(w.reached, [], "nothing is granted");
-    assert.equal((await (await w.ask("/field")).json()).allowed, false);
+    assert.equal((await w.ask("/field")).status, 503);
+    // A save that is already done must not turn into an error: only the field is left out.
+    assert.equal((await (await w.ask("/field", { method: "POST" })).json()).allowed, false);
   }
+});
+
+test("the options of a product are never answered with their prices at 0 because the database was busy", async () => {
+  const options = JSON.stringify({ divanHeights: [{ value: "10", priceSen: 5000 }] });
+  const busy = world({ ...someone(), options, fail: noAnswer, on: /permissions|LEFT JOIN roles/ });
+  for (const key of ["variants-config", "variants-config:cust-1"]) {
+    const res = await busy.ask(`/kv/${key}`);
+    assert.equal(res.status, 503, key);
+    assert.equal((await res.json()).data, undefined);
+  }
+  // Somebody who may not see prices still gets the options, at 0.
+  const plain = await (await world({ ...someone(), options }).ask("/kv/variants-config")).json();
+  assert.equal(plain.data.divanHeights[0].priceSen, 0);
 });
 
 test("any other failure and an ordinary refusal stay 403", async () => {

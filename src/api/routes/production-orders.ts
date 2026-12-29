@@ -75,7 +75,7 @@ import { foamPairCardsToComplete, readScanRules } from "../lib/scan-foam-pair";
 import { bumpWorkers } from "../lib/worker-pack-version";
 import { SEQUENCE_UNLOCK_ROLES } from "../lib/sequence-lock-scope";
 import { isRecordingGap, type UnlockReasonCode } from "../lib/sequence-unlock-reasons";
-import { filterPayload, foreignCustomerIds, isCustomerScoped, salesOrderScopeSql } from "../lib/customer-scope";
+import { filterPayload, foreignCustomerIds, foreignRecordIds, isCustomerScoped, salesOrderScopeSql } from "../lib/customer-scope";
 import type { CustomerScope } from "../lib/customer-scope";
 import {
   ensureStockOrderSchema,
@@ -3587,6 +3587,9 @@ app.post("/bulk-patch", async (c) => {
     if (!poId || typeof poId !== "string" || !body.jobCardId || typeof body.jobCardId !== "string") return;
     rows.push({ index, id: poId, body });
   });
+  if ((await foreignRecordIds(c, "production_order", rows.map((r) => r.id))).size > 0) {
+    return c.json({ success: false, error: "Not found" }, 404);
+  }
   const outcomes = await applyPoUpdates(c, rows, { startedAt });
   for (const [i, { index, id: poId, body }] of rows.entries()) {
     const outcome = outcomes[i];

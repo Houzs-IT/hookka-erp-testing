@@ -22,6 +22,7 @@ import { Hono } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
+import { denyForeignCustomerWrite } from "../lib/customer-scope";
 import { toIsoDate } from "../lib/iso-date";
 import { distillCustomerRules } from "../lib/ocr-distill";
 import { learnFromConfirm } from "../lib/scan-corrections";
@@ -990,6 +991,8 @@ app.get("/customer-rules/:customerId", async (c) => {
   if (denied) return denied;
 
   const customerId = c.req.param("customerId");
+  const notMine = await denyForeignCustomerWrite(c, customerId);
+  if (notMine) return notMine;
   const orgId = getOrgId(c);
   const row = await (c.var.DB as unknown as DBLike)
     .prepare(
@@ -1021,6 +1024,8 @@ app.put("/customer-rules/:customerId", async (c) => {
   if (denied) return denied;
 
   const customerId = c.req.param("customerId");
+  const notMine = await denyForeignCustomerWrite(c, customerId);
+  if (notMine) return notMine;
   const orgId = getOrgId(c);
 
   let body: { ocrPromptRules?: unknown };
@@ -1077,6 +1082,8 @@ app.post("/customer-rules/:customerId/distill", async (c) => {
   if (denied) return denied;
 
   const customerId = c.req.param("customerId");
+  const notMine = await denyForeignCustomerWrite(c, customerId);
+  if (notMine) return notMine;
   const orgId = getOrgId(c);
 
   const result = await distillCustomerRules(

@@ -247,11 +247,16 @@ export function isCanonicalApiPath(path: string): boolean {
   }
 }
 
+// A customer's own options and surcharges are kept under a key with a colon in it (BUG-2026-12-29-164448). Only this
+// one shape: neither the URL parser nor Hono rewrites it, and classifyPath still refuses it, so erp_get cannot read it.
+const CUSTOMER_OPTIONS_PATH = /^\/api\/kv-config\/variants-config:[A-Za-z0-9_-]+$/;
+
 /** The same check for an inner request "path?query": the path part must be canonical; the query is left to URLSearchParams. */
 export function isCanonicalInnerTarget(pathWithQuery: string): boolean {
   const s = String(pathWithQuery ?? "");
   const q = s.indexOf("?");
-  return isCanonicalApiPath(q === -1 ? s : s.slice(0, q));
+  const path = q === -1 ? s : s.slice(0, q);
+  return isCanonicalApiPath(path) || CUSTOMER_OPTIONS_PATH.test(path);
 }
 
 /** Kept among the settings, which erp_get does not read; the AI asks for it under this plain name. */
