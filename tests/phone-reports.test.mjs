@@ -15,7 +15,7 @@ import { tbSections, sourceHref } from "../src/lib/finance-reports.ts";
 import * as files from "../src/lib/finance-report-exports.ts";
 import * as L from "../src/pages/m/screens/finance/report-ladder.ts";
 import { bsSides, cfCleanRows, plHeadline } from "../src/pages/m/screens/finance/m-finance-lib.ts";
-import { glPeriodText, glRead, portion } from "../src/pages/m/screens/finance/gl-filter.ts";
+import { glFromQuery, glPeriodText, glRead, glToQuery, portion } from "../src/pages/m/screens/finance/gl-filter.ts";
 import { phoneScreenFor } from "../src/pages/m/lib/phone-screens.ts";
 import { MORE_GROUPS } from "../src/pages/m/nav.ts";
 
@@ -221,6 +221,12 @@ test("General Ledger: the filter asks the computer tab's reads and rows are draw
   const src = read(dir + "GeneralLedgerScreen.tsx");
   assert.match(src, /portion\(b\.rows, pages\)/);
   // The four reads answer in different shapes: drawn from the last filter's answer the page broke on Show.
+  // The filter lives in the address, so Back from a document finds it again.
+  const q = (s) => glFromQuery(new URLSearchParams(s), "2026-12-15");
+  assert.deepEqual(q(""), { scope: "all", accounts: [], from: "2026-12-01", to: "", view: "grouped" });
+  assert.equal(q("account=300-1").from, "", "a link to one account shows it from the start");
+  for (const g of [{ ...f, scope: "general", accounts: ["1", "2"], from: "", to: "2026-12-31", view: "flat" }, { ...f, scope: "purchase", accounts: [], view: "grouped" }])
+    assert.deepEqual(q(new URLSearchParams(glToQuery(g))), g);
   assert.match(src, /<Ledger key=\{glRead\(f\)\.url\}/, "each read starts its own page");
   assert.match(src, /portion\(books, cur\.books\)/);
   assert.equal(sourceHref("purchase_invoice", "pi 1"), "/procurement/pi/pi%201");

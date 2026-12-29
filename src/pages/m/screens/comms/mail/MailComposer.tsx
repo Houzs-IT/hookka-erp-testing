@@ -25,7 +25,7 @@ import { useCachedJson } from "@/lib/cached-fetch";
 import { BTN, BottomBar, C, Column, CommsScreen, CommsSheet, InfoNote, NUM, PickRow, Spinner, Switch, useToast } from "../comms-kit";
 import { ConfirmDialog, type ConfirmSpec } from "../comms-overlay";
 import {
-  ACK_DUES, COMMIT_KEYS, addRecipients, forwardBody, forwardSubject, isStaffAddress, isValidEmail, mb, pasteCommits, replySubject, sendBlocker,
+  ACK_DUES, COMMIT_KEYS, addRecipients, forwardBody, forwardSubject, isStaffAddress, isValidEmail, mailboxName, mb, pasteCommits, replySubject, sendBlocker,
   type Directory, type DirectoryPerson, type ThreadDetail,
 } from "./mail-lib";
 import {
@@ -106,7 +106,7 @@ export function MailComposer({ mode, threadId, draftId, prefill, onClose, onSent
     "";
   const fromOpts = [
     ...(isReply && threadMailbox && !active.some((a) => a.address === threadMailbox) ? [{ v: threadMailbox, l: threadMailbox }] : []),
-    ...active.map((a) => ({ v: a.address, l: a.label ? `${a.label} · ${a.address}` : a.address })),
+    ...active.map((a) => ({ v: a.address, l: !a.address.includes("@") ? mailboxName(a) : a.label ? `${a.label} · ${a.address}` : a.address })),
   ];
 
   // ---- recipients: reply modes derive To / Cc until edited (desktop `manual`) ----
