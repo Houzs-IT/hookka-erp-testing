@@ -16,10 +16,11 @@ test("scan-complete packs the order's other pillows when a pillow's PACKING card
   assert.match(fn, /status NOT IN \('COMPLETED','TRANSFERRED','BLOCKED','CANCELLED'\)/);
   assert.match(fn, /status NOT IN \('CANCELLED','ON_HOLD'\)/);
   // each card goes through the normal completion side effects
-  for (const call of ["recordScanEvents(", "applyWipInventoryChange(", "postJobCardLabor(", "recomputePoStatusAndProgress(", "postProductionOrderCompletion(", "cascadePoCompletionToSO("]) {
+  for (const call of ["recordScanEvents(", "postFinishedCard(", "recomputePoStatusAndProgress(", "postScannedOrder(", "cascadePoCompletionToSO("]) {
     assert.ok(fn.includes(call), `fan-out runs ${call}`);
   }
-  assert.ok(fn.indexOf("ensureJobCardCompletedAt(db)") < fn.indexOf("UPDATE job_cards"));
+  const ready = fn.indexOf("readyToFinishCards(db)");
+  assert.ok(ready > 0 && ready < fn.indexOf("UPDATE job_cards"));
 });
 
 test("racking a pillow carton racks the order's other pillow PACKING cards, single-card for the extras", () => {

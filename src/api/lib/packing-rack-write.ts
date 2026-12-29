@@ -26,6 +26,7 @@ import { packingPieceIdentity } from "./packing-piece-identity";
 import { todayYmdMY } from "../../lib/utils";
 import { GOODS_STILL_HERE } from "./goods-left";
 import { halves } from "./halves";
+import { canTryAgain } from "./saved-whole";
 import { freshAll } from "./worker-penalties";
 import { marks, tuples } from "./sql-values";
 
@@ -233,14 +234,16 @@ const UNRACKED_CARDS = `
  * An order can be finished after its goods went out (a step scanned late). Those
  * goods are not on the Floor, and no delivery would ever take them off it.
  *
- * Only blank cards are touched, so a rack picked by hand stays. Best-effort: a
- * warehouse hiccup must never block the completion.
+ * Only blank cards are touched, so a rack picked by hand stays. A warehouse row the
+ * database refuses must never block the completion; what could work a moment later is
+ * thrown, and the whole completion is done again.
  */
 export async function rackPackingCardsOnFloor(db: D1Database, poIds: string[]): Promise<void> {
   if (poIds.length === 0) return;
   try {
     await rackOnFloor(db, poIds);
   } catch (err) {
+    if (canTryAgain(err)) throw err;
     if (poIds.length === 1) {
       console.warn("[rackPackingCardsOnFloor] skipped for order", poIds[0], err);
       return;

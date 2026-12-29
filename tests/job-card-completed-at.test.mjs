@@ -249,7 +249,8 @@ test("every file that writes completed_at awaits the self-apply before doing so"
     const statements = jobCardUpdateStatements(src);
     if (!statements.some((sql) => WRITES_INSTANT.test(sql))) continue;
 
-    const awaitAt = src.indexOf("await ensureJobCardCompletedAt(");
+    // readyToFinishCards (finish-scanned-card.ts) awaits it with the other self-applies.
+    const awaitAt = src.search(/await (ensureJobCardCompletedAt|readyToFinishCards)\(/);
     if (awaitAt === -1) {
       offenders.push(`${rel}: writes completed_at but never awaits ensureJobCardCompletedAt`);
       continue;
@@ -297,8 +298,9 @@ test("the three scan endpoints stamp the full nowIso, not the truncated day", ()
   for (const route of ["scan-complete", "scan-complete-dept", "scan-complete-shared"]) {
     const start = src.indexOf(`app.post("/:id/${route}"`);
     const next = src.indexOf("\napp.", start + 10);
-    assert.match(src.slice(start, next), /rollupScannedCard\(/, `${route} completes through the shared rollup`);
+    assert.match(src.slice(start, next), /await finishScannedCard\(/, `${route} completes through the shared rollup`);
   }
+  assert.match(read("src/api/lib/finish-scanned-card.ts"), /await rollupScannedCard\(tx, /);
   // The bug in one line: passing `today` here would re-truncate.
   assert.ok(
     !/observedCompletionAt\(today\)/.test(src),
