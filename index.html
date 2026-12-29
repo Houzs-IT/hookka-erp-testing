@@ -48,7 +48,20 @@
           setTimeout(function () {
             // Saved here, not above: main.tsx may clear the count during the wait.
             sessionStorage.setItem(KEY, String(tries + 1));
-            location.reload();
+            // A file the browser remembers as missing stays missing for hours: fetch it anew.
+            var gone = false, files = [];
+            function go() { if (!gone) { gone = true; location.reload(); } }
+            try {
+              files = [].slice.call(document.querySelectorAll("script[src],link[href]")).map(function (n) { return n.src || n.href; })
+                .filter(function (u) { return u.indexOf(location.origin + "/assets/") === 0; });
+            } catch (e) {}
+            if (!files.length) return go();
+            Promise.all(files.map(function (u) {
+              return fetch(u).then(function (r) {
+                return r.ok && !/html/.test(r.headers.get("content-type") || "") ? r : fetch(u, { cache: "reload" });
+              }).catch(function () {});
+            })).then(go, go);
+            setTimeout(go, 8000);
           }, Math.min(1000 * Math.pow(2, tries), 8000));
         }
         addEventListener("error", onError, true);

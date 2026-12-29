@@ -1605,7 +1605,7 @@ app.post("/resync-po-numbers", async (c) => {
 // scan-time resolver in routes/public-rack-qr.ts (resolvePackingCard): narrow the
 // PO's PACKING cards to the one whose wipLabel CONTAINS the short box label, else
 // the sole PACKING card — and lazily mints that card's unguessable 64-hex
-// qr_token (getOrCreateJobCardQrToken). The printed QR then encodes /p/<token>
+// qr_token (packing-rack-tokens.ts). The printed QR then encodes /p/<token>
 // instead of the /worker/scan deep link, so a storekeeper with no Worker-Portal
 // PIN can still set the rack. Minting lives ONLY here (behind read auth — same
 // gate as "show me the QR" on the DO qr-token endpoint); the public route only

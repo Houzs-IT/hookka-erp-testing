@@ -352,7 +352,7 @@ test("CN /stats: the snapshot key was bumped, so a pre-fix org-wide cache cannot
   const snapshotReads = seen.filter((q) => /consignment_notes_stats_snapshot/i.test(q.sql));
   assert.ok(snapshotReads.length > 0, "the endpoint must still be cache-aside");
   assert.ok(
-    snapshotReads.some((q) => q.bound.some((b) => String(b) === "v2")),
+    snapshotReads.some((q) => q.bound.some((b) => /^v2:/.test(String(b)))),
     "rows written before the org predicate are still fresh by timestamp — only a " +
       "new cacheKey retires figures whose MEANING changed",
   );

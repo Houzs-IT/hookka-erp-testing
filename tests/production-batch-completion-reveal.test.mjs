@@ -70,19 +70,19 @@ test("DataGrid declares a forceShowKeys prop (Set of keyField values)", () => {
 
 test("forceShowKeys exempts rows from the per-column TEXT and VALUE filters", () => {
   const g = read(GRID);
-  // The filteredData memo must short-circuit force-shown rows past BOTH the
-  // text-filter `.every(...)` and the value-filter `.every(...)`.
+  // Both filters ask filterSkipsRow (tests/grid-filter-exempt.test.mjs has the
+  // rule: a filter set after the row was completed does count, HK-0229).
   assert.match(
     g,
-    /isForceShown\(row\)\s*\|\|\s*\n?\s*activeFilters\.every\(/,
+    /matchesFilter\(getNestedValue\(row, key\), val\) \|\| skips\(row, `text:\$\{key\}`, false\)/,
     "Force-shown rows must bypass the per-column TEXT filters " +
-      "(`isForceShown(row) || activeFilters.every(...)`).",
+      "(`matchesFilter(...) || skips(...)`).",
   );
   assert.match(
     g,
-    /isForceShown\(row\)\s*\|\|\s*\n?\s*activeValueFilters\.every\(/,
+    /allowedValues\.has\(v\) \|\| skips\(row, `values:\$\{key\}`, revealDefaultFilters\)/,
     "Force-shown rows must bypass the per-column VALUE filters " +
-      "(`isForceShown(row) || activeValueFilters.every(...)`) — this is the " +
+      "(`allowedValues.has(v) || skips(...)`) — this is the " +
       "hide-COMPLETED Status filter the reveal must defeat.",
   );
   // forceShowKeys must be in the filteredData memo deps so a change re-filters.
@@ -90,7 +90,7 @@ test("forceShowKeys exempts rows from the per-column TEXT and VALUE filters", ()
     g,
     // HK-0002: the filter is a filterRows callback (the export re-uses it on
     // fetched rows); filteredData = useMemo(() => filterRows(data)).
-    /\}, \[deferredSearch, columnFilters, columnValueFilters, visibleColumns, alwaysSearchKeys, forceShowKeys, keyField, columns\]\);/,
+    /\}, \[deferredSearch, columnFilters, columnValueFilters, visibleColumns, alwaysSearchKeys, forceShowKeys, revealDefaultFilters, filterSetWith, keyField, columns\]\);/,
     "filteredData useMemo must depend on forceShowKeys (so adding an id re-runs " +
       "the filter and the row appears).",
   );
@@ -98,10 +98,10 @@ test("forceShowKeys exempts rows from the per-column TEXT and VALUE filters", ()
 
 test("global SEARCH is NOT exempted by forceShowKeys (it's an explicit operator narrowing)", () => {
   const g = read(GRID);
-  // The isForceShown bypass must come AFTER the global-search block, not be
+  // The `skips` bypass must come AFTER the global-search block, not be
   // wired into it — typing a query is an explicit narrowing the operator owns.
   const searchIdx = g.indexOf("// Global search (deferred");
-  const exemptIdx = g.indexOf("const isForceShown =");
+  const exemptIdx = g.indexOf("const skips =");
   assert.ok(searchIdx >= 0 && exemptIdx >= 0, "anchors not found");
   assert.ok(
     exemptIdx > searchIdx,
@@ -114,28 +114,19 @@ test("global SEARCH is NOT exempted by forceShowKeys (it's an explicit operator 
 // 2. The dept Production grid wires forceShowKeys to the new state, and that
 //    state is NOT part of the grid `key` (so updating it never remounts).
 // ---------------------------------------------------------------------------
-test("dept grid passes forceShowKeys={deptForceShowKeys} (unions forceShowCompletedIds)", () => {
+test("dept grid passes forceShowKeys={forceShowCompletedIds}; a search lifts only the default filter", () => {
   const fe = read(FE);
-  // v3 (2026-06-23): the dept grid now passes `deptForceShowKeys` — a memo that
-  // unions forceShowCompletedIds (the Apply-Completion reveal allowlist) with the
-  // search-matched dept-row ids while searching, so a searched COMPLETED order is
-  // exempt from the seeded hide-COMPLETED value-filter.
+  // Until HK-0229 a search put every row in this allowlist, which switched off
+  // the column filters the operator set. It lifts the default hide only now.
   assert.match(
     fe,
-    /forceShowKeys=\{deptForceShowKeys\}/,
-    "The dept <DataGrid> must pass the force-show allowlist (deptForceShowKeys) as forceShowKeys.",
+    /forceShowKeys=\{forceShowCompletedIds\}\s[\s\S]{0,300}revealDefaultFilters=\{searchActive \|\| !!numberTerm\}/,
+    "The dept <DataGrid> must pass the just-completed rows as forceShowKeys, and the search as revealDefaultFilters.",
   );
   assert.match(
     fe,
     /const \[forceShowCompletedIds, setForceShowCompletedIds\] = useState<ReadonlySet<string>>/,
     "forceShowCompletedIds must be component state (a Set), not sessionStorage.",
-  );
-  // deptForceShowKeys must still be built FROM forceShowCompletedIds (the reveal
-  // allowlist) — search only adds matched rows on top, it must not drop it.
-  assert.match(
-    fe,
-    /const deptForceShowKeys =[\s\S]{0,600}forceShowCompletedIds/,
-    "deptForceShowKeys must union forceShowCompletedIds (the Apply-Completion reveal allowlist).",
   );
 });
 
@@ -244,7 +235,7 @@ test("no Chinese characters in the force-show wiring (FE handler region)", () =>
 //    COMPLETED order matched only 2-of-6 ("6 of 1608" counted, 2 rendered).
 //
 //    Fix: while a top-bar search is active, BYPASS those two dept-column-filter
-//    loops in the visibleOrders memo (mirroring the dept grid's forceShowKeys
+//    loops in the visibleOrders memo (like the dept grid's revealDefaultFilters
 //    exemption + the filteredOrders `!q` date-window skip). With NO search
 //    active the loops run exactly as before (byte-identical). Pin it so a
 //    future refactor of the visibleOrders memo can't silently un-gate it.

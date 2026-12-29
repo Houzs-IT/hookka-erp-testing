@@ -13,7 +13,7 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { hasPermission, requirePermission } from "../lib/rbac";
+import { hasAnyRead, requireAnyRead, requirePermission } from "../lib/rbac";
 
 /**
  * Product costs are locked to the people who may see them (owner 2026-11-26,
@@ -23,7 +23,12 @@ import { hasPermission, requirePermission } from "../lib/rbac";
  * Writes still need products:update on top.
  */
 async function requireCostingRead(c: Parameters<typeof requirePermission>[0]): Promise<Response | null> {
-  if ((await hasPermission(c, "product-costing", "read")) || (await hasPermission(c, "cost-ledger", "read"))) return null;
+  const areas = ["product-costing", "cost-ledger"];
+  if (await hasAnyRead(c, areas)) return null;
+  // Busy is not "no permission": the page would drop its saved copy. Only the
+  // 503 is taken from the gate: it allows a legacy role on a failed lookup.
+  const refused = await requireAnyRead(c, areas);
+  if (refused?.status === 503) return refused;
   return c.json({ success: false, error: "You don't have permission to see product costs." }, 403);
 }
 import { emitAudit } from "../lib/audit";
