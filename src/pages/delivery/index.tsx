@@ -4226,8 +4226,8 @@ export default function DeliveryPage() {
       {
         // Set Status column (added 2026-05-06) \u2014 flags SOFA rows whose
         // sibling compartments aren't all ready, so an operator doesn't
-        // ship a partial set (e.g. 3 of 5). BF/ACC render "\u2014" since each
-        // piece ships independently. Selection is also guarded in
+        // ship a partial set (e.g. 3 of 5). The accessories of a sofa order are
+        // part of its set; other rows render "\u2014" since each ships independently. Selection is also guarded in
         // onSelectionChange so incomplete-set rows can't reach Create DO.
         key: "setStatus" as keyof ReadyPORow,
         label: "Set Status",
