@@ -90,6 +90,7 @@ import {
 import type { DoDraw } from "../lib/do-partial-invoice";
 import { notDeletedSql } from "../lib/note-edit";
 import { CN_PER_INVOICE_SQL, ensureCnAllocations } from "../lib/cn-allocations";
+import { ordersNotAllDelivered } from "../lib/order-pieces-out";
 
 const app = new Hono<Env>();
 
@@ -519,6 +520,8 @@ export async function previewCascadeSOClosed(
     .first<{ id: string; status: string }>();
   if (!soRow) return [];
   if (soRow.status === "CLOSED" || soRow.status === "CANCELLED") return [];
+  // Part of the order is not with the customer yet: it is not finished.
+  if ((await ordersNotAllDelivered(db, [soRow.id])).size > 0) return [];
 
   // Sibling invoices that are still unpaid (excluding *this* invoice —
   // its PAID status is in-flight and will land in the same batch).
@@ -3407,11 +3410,14 @@ app.put("/:id", async (c) => {
     // (a re-fire on an already-INVOICED SO no-ops).
     if (existing.status === "DRAFT" && nextStatus === "SENT") {
       const { resolveDoSalesOrderIds } = await import("./delivery-orders");
-      const soIds = await resolveDoSalesOrderIds(
+      const onInvoice = await resolveDoSalesOrderIds(
         c.var.DB,
         existing.deliveryOrderId ?? "",
         existing.salesOrderId,
       );
+      // Not an order that still owes a piece (order-pieces-out.ts).
+      const owing = await ordersNotAllDelivered(c.var.DB, onInvoice);
+      const soIds = onInvoice.filter((x) => !owing.has(x));
       if (soIds.length > 0) {
         const placeholders = soIds.map(() => "?").join(",");
         statements.push(
