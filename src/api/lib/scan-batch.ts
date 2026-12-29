@@ -22,6 +22,9 @@ import { STEP_FROM_STOCK } from "./spare-wip-store";
 export const MAX_BATCH_STICKERS = 100;
 /** Stop taking new lines after this long; the phone sends the rest again. */
 const TIME_BUDGET_MS = 20 * 1000;
+/** Packing stickers saved in one go: each order with open Fibre still costs on its
+ *  own, so the time is looked at between goes. */
+const PACKING_AT_ONCE = 20;
 const TRY_AGAIN = { code: "TRY_AGAIN", error: "This piece could not be saved. Try again." };
 const ROUTES = ["scan-complete", "scan-complete-dept", "scan-complete-shared"] as const;
 
@@ -146,7 +149,7 @@ async function cardsToFinish(db: D1Database, stickers: BatchSticker[], shared: S
 }
 
 /** Save what can be saved together. Returns the keys that are finished. */
-async function saveTogether(c: Context<Env>, db: D1Database, workerId: string, stickers: BatchSticker[]): Promise<Set<string>> {
+async function saveTogether(c: Context<Env>, db: D1Database, workerId: string, stickers: BatchSticker[], started: number): Promise<Set<string>> {
   const worker = await db
     .prepare("SELECT departmentCode, departmentCodes FROM workers WHERE id = ?")
     .bind(workerId)
@@ -165,12 +168,14 @@ async function saveTogether(c: Context<Env>, db: D1Database, workerId: string, s
     try {
       if (decideScanGate({ ...day, cardDept: dept })) continue; // the route says why
       const bulk = await openBulkScan(c, db, {
-        orgId: DEFAULT_ORG_ID, dept, workerIds: [workerId],
+        orgId: DEFAULT_ORG_ID, dept, workerIds: [workerId], finishOrders: dept === "PACKING",
         cards: [...cards.values()].map((x) => ({ id: x.id, poId: x.productionOrderId, scanned: scanned.get(x.id) })),
       });
       const ready = [...cards.keys()].filter((id) => bulk.verdict(id).kind === "ready");
-      for (let i = 0; i < ready.length; i += BULK_CARDS) {
-        for (const id of await bulk.complete(ready.slice(i, i + BULK_CARDS), () => [])) done.add(id);
+      const atOnce = dept === "PACKING" ? PACKING_AT_ONCE : BULK_CARDS;
+      for (let i = 0; i < ready.length; i += atOnce) {
+        if (i > 0 && Date.now() - started > TIME_BUDGET_MS) break;
+        for (const id of await bulk.complete(ready.slice(i, i + atOnce), () => [])) done.add(id);
       }
     } catch (e) {
       console.error(`[scan-batch] ${dept} could not be saved together, one by one instead`, e);
@@ -237,7 +242,7 @@ export async function completeStickerBatch(c: Context<Env>, raw: unknown): Promi
   const db = freshReads(c.var.DB);
   let together = new Set<string>();
   try {
-    together = await saveTogether(c, db, workerId, stickers);
+    together = await saveTogether(c, db, workerId, stickers, started);
   } catch (e) {
     console.error("[scan-batch] could not be saved together, one by one instead", e);
   }
