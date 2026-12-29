@@ -227,7 +227,7 @@ export function GuestLinkSheet({ open, onClose, people, now, saving, error, onCr
   const toggle = (k: string) => setX((v) => ({ ...v, hosts: v.hosts.includes(k) ? v.hosts.filter((h) => h !== k) : [...v.hosts, k] }));
   const plus30 = isoDay(addDays(startOfDay(now), 30));
   return (
-    <CommsSheet open={open} onClose={onClose} title="Create a guest link" sub="Guests pick the room, the day and the time themselves"
+    <CommsSheet unsaved="typed" open={open} onClose={onClose} title="Create a guest link" sub="Guests pick the room, the day and the time themselves"
       footer={<div style={FOOT}><button type="button" disabled={saving} onClick={() => onCreate(x)} style={{ ...BTN, width: "100%", height: 50, borderRadius: 14, background: C.grad, color: "#FFFFFF", fontSize: 15, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center", gap: 8, opacity: saving ? 0.7 : 1 }}>{saving ? <Spinner size={14} color="#FFFFFF" /> : null}Create link</button></div>}>
       <div style={{ padding: "4px 16px 0", display: "flex", flexDirection: "column", gap: 14 }}>
         <label style={{ display: "block" }}>

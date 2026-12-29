@@ -10,7 +10,7 @@ globalThis.React = React;
 register("./tests/_alias-loader.mjs", pathToFileURL("./"));
 register("./tests/_stub-loader.mjs", pathToFileURL("./"));
 
-const { MemoryRouter, Routes, Route } = await import("react-router-dom");
+const { createMemoryRouter, RouterProvider } = await import("react-router-dom"); // a data router, as the app has
 const { ResponsiveLayoutProvider, resolveResponsiveLayout, PaneProvider, resolveContainerLayout } = await import(
   pathToFileURL(resolvePath(process.cwd(), "src/pages/m/lib/responsive-layout.tsx")).href
 );
@@ -116,11 +116,8 @@ export async function renderScreen(modulePath, exportName, { width = 390, fixtur
   };
   const mod = await import(pathToFileURL(resolvePath(process.cwd(), modulePath)).href);
   const layout = resolveResponsiveLayout(width, contentWidth);
-  let tree = h(
-    MemoryRouter,
-    { initialEntries: [route] },
-    h(Routes, null, h(Route, { path: routePath, element: h(mod[exportName]) })),
-  );
+  const router = createMemoryRouter([{ path: routePath, element: h(mod[exportName]) }], { initialEntries: [route] });
+  let tree = h(RouterProvider, { router });
   if (pane) tree = h(PaneProvider, { value: resolveContainerLayout(pane.width, pane.kind) }, tree);
   return renderToStaticMarkup(h(ResponsiveLayoutProvider, { value: layout }, tree));
 }

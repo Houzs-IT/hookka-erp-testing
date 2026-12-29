@@ -389,7 +389,7 @@ function CancelPoSheet({ open, po, onClose, onCancelled, mode = "cancel" }: { op
     setErr(null);
   }
   return (
-    <Sheet open={open} onClose={busy ? () => undefined : onClose} title={closing ? "Close PO" : "Cancel PO"}>
+    <Sheet unsaved="typed" open={open} onClose={busy ? () => undefined : onClose} title={closing ? "Close PO" : "Cancel PO"}>
       <SheetSub>{s(po, "poNo")}</SheetSub>
       {closing ? (
         <ConfirmLines lines={[{ icon: "info", text: "Use this when the supplier delivered or billed less than ordered and nothing more is coming. The PO leaves Overdue POs; received stock, bills and payments stay as they are." }]} />

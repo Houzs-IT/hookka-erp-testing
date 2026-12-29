@@ -54,12 +54,15 @@ export function UserPermissionsPanel({
   currentUserId,
   onFlash,
   onlyUserId,
+  onDirty,
 }: {
   users: PanelUser[];
   currentUserId: string | undefined;
   onFlash: (msg: string, kind: "ok" | "err") => void;
   /** The phone's account page: open this account at once, without the list of accounts. */
   onlyUserId?: string;
+  /** Told when ticks are waiting to be saved, so the sheet around the panel can ask before it closes. */
+  onDirty?: (dirty: boolean) => void;
 }) {
   const { data: catalogResp } = useCachedJson<{ data?: CatalogEntry[] }>("/api/user-permissions/catalog");
   const catalog = useMemo(() => catalogResp?.data ?? [], [catalogResp]);
@@ -86,6 +89,9 @@ export function UserPermissionsPanel({
     () => draft.size !== original.size || [...draft].some((p) => !original.has(p)),
     [draft, original],
   );
+  useEffect(() => {
+    onDirty?.(dirty);
+  }, [dirty, onDirty]);
 
   const open = useCallback(
     async (id: string) => {
