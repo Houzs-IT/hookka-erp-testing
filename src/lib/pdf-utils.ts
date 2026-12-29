@@ -4,13 +4,37 @@
 
 import type jsPDF from "jspdf";
 import { HOOKKA_LOGO_PNG_BASE64 } from "../api/lib/hookka-logo-base64";
+import { COMPANY, type CompanyCode } from "./constants";
 
 // The same PNG as src/assets/hookka-logo.png, as a constant so the Worker can draw
 // these documents too (the AI connector's get_pdf, owner 2026-12-12).
 const logoDataUrl = `data:image/png;base64,${HOOKKA_LOGO_PNG_BASE64}`;
-import { COMPANY, type CompanyCode } from "./constants";
 
 const LOGO_ASPECT = 2038 / 907;
+
+type Packed = Record<string, unknown>;
+type ReadsPng = { processPNG: (data: unknown, index: number, alias: string, compression: unknown, ...rest: unknown[]) => Packed };
+const packedLogo = new Map<string, Packed>();
+
+/**
+ * The logo at this place. jsPDF unpacks and packs its 2038 x 907 pixels for every
+ * document (0.7 s each, the page stands still); the packed form is kept from the first one.
+ */
+function drawLogo(doc: jsPDF, x: number, y: number, width: number, height: number): void {
+  const reader = doc as unknown as ReadsPng;
+  const readPng = reader.processPNG;
+  reader.processPNG = function (data, index, alias, compression, ...rest) {
+    const how = String(compression);
+    const packed = packedLogo.get(how) ?? readPng.call(this, data, index, alias, compression, ...rest);
+    packedLogo.set(how, packed);
+    return { ...packed, index, alias }; // jsPDF writes its own object number into it
+  };
+  try {
+    doc.addImage(logoDataUrl, "PNG", x, y, width, height);
+  } finally {
+    reader.processPNG = readPng;
+  }
+}
 
 export function addHookkaLetterhead(
   doc: jsPDF,
@@ -19,7 +43,7 @@ export function addHookkaLetterhead(
   height: number = 11,
 ): void {
   const width = height * LOGO_ASPECT;
-  doc.addImage(logoDataUrl, "PNG", x, y, width, height);
+  drawLogo(doc, x, y, width, height);
 }
 
 // ===========================================================================
@@ -80,7 +104,7 @@ export function drawLetterhead(
 
   // Logo (HOOKKA-branded docs only)
   const logoH = 13;
-  if (showLogo) doc.addImage(logoDataUrl, "PNG", m, 12, logoH * LOGO_ASPECT, logoH);
+  if (showLogo) drawLogo(doc, m, 12, logoH * LOGO_ASPECT, logoH);
 
   // Company block (beside the logo, or at the margin when there's no logo)
   const tx = showLogo ? m + logoH * LOGO_ASPECT + 5 : m;
