@@ -59,3 +59,7 @@ export function everythingCameBack(
 
 export const cameBackRefusal = (doNo: string): string =>
   `Everything on ${doNo} came back: there is nothing to invoice.`;
+
+/** What stayed is billed already; the rest is not with the customer. */
+export const restCameBackRefusal = (doNo: string): string =>
+  `What stayed with the customer on ${doNo} is already invoiced. The rest came back: invoice it once it is re-delivered.`;
