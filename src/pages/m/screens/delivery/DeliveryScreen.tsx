@@ -324,7 +324,7 @@ export function DeliveryScreen() {
       ? "Production orders still in production — they move to Pending Delivery when ready."
       : isDel && tab === "pending_delivery"
         ? poSelectableTab
-          ? "Select ready production orders to create a Delivery Order. Incomplete sofa sets can’t be selected."
+          ? "Select ready production orders to create a Delivery Order. Incomplete sets can’t be selected."
           : "Ready production orders waiting for a Delivery Order."
         : "";
   const searchPh = isPO ? "Search SO, PO, customer, product" : "Search DO, SO, customer, vehicle";
