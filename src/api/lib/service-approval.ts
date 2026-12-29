@@ -58,14 +58,14 @@ export function _resetApprovalColumnsForTests(): void {
   approvalColumnsPromise = null;
 }
 
-type GateRow = { approval_kind?: string | null; approval_status?: string | null } | null;
+type GateRow = { approvalKind?: string | null; approvalStatus?: string | null } | null;
 export type GateVerdict = "allow" | "pending" | "rejected" | "needs-request";
 
 /** Pure: may a replacement be issued for a case in this approval state? */
 export function exchangeGateVerdict(row: GateRow): GateVerdict {
-  if (!row || row.approval_kind !== "EXCHANGE") return "needs-request";
-  if (row.approval_status === "APPROVED") return "allow";
-  if (row.approval_status === "REJECTED") return "rejected";
+  if (!row || row.approvalKind !== "EXCHANGE") return "needs-request";
+  if (row.approvalStatus === "APPROVED") return "allow";
+  if (row.approvalStatus === "REJECTED") return "rejected";
   return "pending";
 }
 
@@ -112,7 +112,7 @@ export async function gateExchange(
   const row = await c.var.DB
     .prepare("SELECT approval_kind, approval_status FROM service_cases WHERE id = ?")
     .bind(caseId)
-    .first<{ approval_kind: string | null; approval_status: string | null }>();
+    .first<{ approvalKind: string | null; approvalStatus: string | null }>();
   const verdict = exchangeGateVerdict(row);
   if (verdict === "allow") return null;
   if (verdict === "pending") {

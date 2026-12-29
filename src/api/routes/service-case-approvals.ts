@@ -36,10 +36,10 @@ app.get("/approvals", async (c) => {
       customerName: pick(r, "customer_name", "customerName"),
       issue: (pick(r, "issue_description", "issueDescription") ?? "").slice(0, 200),
       caseStatus: r.status,
-      kind: r.approval_kind,
-      requestedAt: r.approval_requested_at,
-      requestedBy: r.approval_requested_by,
-      note: r.approval_note,
+      kind: pick(r, "approval_kind", "approvalKind"),
+      requestedAt: pick(r, "approval_requested_at", "approvalRequestedAt"),
+      requestedBy: pick(r, "approval_requested_by", "approvalRequestedBy"),
+      note: pick(r, "approval_note", "approvalNote"),
     }));
     return c.json({ success: true, data, total: data.length });
   } catch (err) {
@@ -63,12 +63,12 @@ app.post("/:id/approval/request", async (c) => {
     const row = await c.var.DB
       .prepare("SELECT status, approval_status FROM service_cases WHERE id = ?")
       .bind(id)
-      .first<{ status: string; approval_status: string | null }>();
+      .first<{ status: string; approvalStatus: string | null }>();
     if (!row) return c.json({ success: false, error: "Service case not found" }, 404);
     if (row.status === "CLOSED" || row.status === "CANCELLED") {
       return c.json({ success: false, error: `Case is ${row.status}; reopen it first.` }, 409);
     }
-    if (row.approval_status === "PENDING") {
+    if (row.approvalStatus === "PENDING") {
       return c.json({ success: false, error: "An approval is already pending on this case." }, 409);
     }
     await fileApprovalRequest(c, id, kind, body.note?.trim() || null);
@@ -97,9 +97,9 @@ for (const decision of ["approve", "reject"] as const) {
       const row = await c.var.DB
         .prepare("SELECT approval_kind, approval_status FROM service_cases WHERE id = ?")
         .bind(id)
-        .first<{ approval_kind: string | null; approval_status: string | null }>();
+        .first<{ approvalKind: string | null; approvalStatus: string | null }>();
       if (!row) return c.json({ success: false, error: "Service case not found" }, 404);
-      if (row.approval_status !== "PENDING") {
+      if (row.approvalStatus !== "PENDING") {
         return c.json({ success: false, error: "There is no pending approval on this case." }, 409);
       }
       const status = decision === "approve" ? "APPROVED" : "REJECTED";
@@ -119,7 +119,7 @@ for (const decision of ["approve", "reject"] as const) {
         resourceId: id,
         action: decision,
         before: row,
-        after: { approval_kind: row.approval_kind, approval_status: status, approved_by: actor, approved_at: at, approval_note: note },
+        after: { approval_kind: row.approvalKind, approval_status: status, approved_by: actor, approved_at: at, approval_note: note },
       });
       return c.json({ success: true, data: { id, approvalStatus: status } });
     } catch (err) {

@@ -288,8 +288,8 @@ type PurchaseInvoiceRow = {
   paidAmountSen: number;
   status: string;
   remarks: string | null;
-  created_at: string | null;
-  updated_at: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
 };
 
 // Line-item type. Mirrors purchase_order_items / grn_items with two
@@ -374,8 +374,8 @@ type PurchaseInvoiceItemRow = {
   poQty?: number | string | null;
   price_doubt?: string | null;
   priceDoubt?: string | null;
-  created_at: string | null;
-  updated_at: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
 };
 
 const VALID_LINE_TYPES: PurchaseInvoiceItemLineType[] = [
@@ -465,8 +465,8 @@ function rowToPI(r: PurchaseInvoiceRow) {
     // empty string when the PI was created manually (not from a scan).
     sourceDocumentFileId:
       fx.sourceDocumentFileId ?? fx.source_document_file_id ?? "",
-    created_at: r.created_at ?? "",
-    updated_at: r.updated_at ?? "",
+    created_at: r.createdAt ?? "",
+    updated_at: r.updatedAt ?? "",
   };
 }
 
@@ -493,8 +493,8 @@ function rowToItem(r: PurchaseInvoiceItemRow): PurchaseInvoiceItem {
     poItemId: r.poItemId ?? r.po_item_id ?? null,
     uom: r.uom ?? null,
     poQty: r.uom && (r.poQty ?? r.po_qty) != null ? Number(r.poQty ?? r.po_qty) || 0 : null,
-    created_at: r.created_at ?? null,
-    updated_at: r.updated_at ?? null,
+    created_at: r.createdAt ?? null,
+    updated_at: r.updatedAt ?? null,
   };
 }
 

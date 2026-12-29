@@ -3,7 +3,7 @@
 // record got the time of the replay and no company.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { replayAuditDlq } from "../src/api/lib/audit-replay.ts";
+import { MAX_ATTEMPTS, replayAuditDlq } from "../src/api/lib/audit-replay.ts";
 
 const AT = "2026-01-02T03:04:05.000Z";
 
@@ -39,7 +39,8 @@ function makeDB({ failDoneMark = false, failAuditInsert = false } = {}) {
     if (/attempts < \?/.test(text)) rows = rows.filter((r) => r.attempts < binds[0]);
     const byTries = /ORDER BY attempts/.test(text);
     rows.sort((a, b) => (byTries && a.attempts - b.attempts) || a.attempted_at.localeCompare(b.attempted_at));
-    return rows.slice(0, binds.at(-1)).map((r) => ({ ...r }));
+    // The names the query gives them (the driver never hands back snake_case).
+    return rows.slice(0, binds.at(-1)).map((r) => ({ id: r.id, payload: r.original_payload, kind: r.error_kind, at: r.attempted_at, attempts: r.attempts }));
   };
   const stmt = (text, binds = []) => ({
     bind: (...b) => stmt(text, b),
@@ -117,7 +118,7 @@ test("an insert that fails is not marked done and counts an attempt", async () =
 
 test("rows that used up their tries do not block a good one", async () => {
   const db = makeDB();
-  for (let i = 0; i < 100; i++) park(db, `bad-${i}`, {}, "nope", "2025-01-01T00:00:00.000Z", 10);
+  for (let i = 0; i < 100; i++) park(db, `bad-${i}`, {}, "nope", "2025-01-01T00:00:00.000Z", MAX_ATTEMPTS);
   park(db, "good", audit("aud-1"));
   const res = await replayAuditDlq(db);
   assert.equal(res.replayed, 1);
