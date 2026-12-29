@@ -135,16 +135,18 @@ export function DeliveryScreen() {
     if (!searching) {
       return tabCounts({ byStatus: stats.data?.byStatus, planning: rp.data ? planning.length : undefined, ready: rp.data ? ready.length : undefined, packingLists: pls.data ? packingLists.length : undefined });
     }
-    const c = tabCounts({});
-    c.planning = planning.filter((p) => matchesSearch(p, PO_KEYS, dq)).length;
-    c.pending_delivery = ready.filter((p) => matchesSearch(p, PO_KEYS, dq)).length;
+    const c = tabCounts({
+      byStatus: found.data ? {} : undefined,
+      planning: rp.data ? planning.filter((p) => matchesSearch(p, PO_KEYS, dq)).length : undefined,
+      ready: rp.data ? ready.filter((p) => matchesSearch(p, PO_KEYS, dq)).length : undefined,
+      packingLists: pls.data ? packingLists.filter((p) => matchesSearch(p, ["packingNo", "remarks"], dq)).length : undefined,
+    });
     for (const d of foundRows) {
       const t = tabForStatus(s(d, "status"));
-      if (t) c[t] += 1;
+      if (t) c[t] = (c[t] ?? 0) + 1;
     }
-    c.packing_list = packingLists.filter((p) => matchesSearch(p, ["packingNo", "remarks"], dq)).length;
     return c;
-  }, [searching, stats.data, rp.data, planning, ready, pls.data, packingLists, foundRows, dq]);
+  }, [searching, stats.data, rp.data, planning, ready, pls.data, packingLists, found.data, foundRows, dq]);
   const countsKnown = searching || !!stats.data || !!rp.data;
 
   // ---- selection (scoped to the tab it was made on) ----
@@ -540,7 +542,7 @@ function SearchRow({ q, setQ, placeholder }: { q: string; setQ: (v: string) => v
   );
 }
 
-function Chips({ tab, counts, showCounts, onPick }: { tab: DeliveryTab; counts: Record<DeliveryTab, number>; showCounts: boolean; onPick: (k: DeliveryTab) => void }) {
+function Chips({ tab, counts, showCounts, onPick }: { tab: DeliveryTab; counts: Record<DeliveryTab, number | undefined>; showCounts: boolean; onPick: (k: DeliveryTab) => void }) {
   // Handoff filter chips (lib/control-styles.ts, owner 2026-10-21).
   const ref = useShowSelectedChip(tab, showCounts);
   return (
@@ -552,7 +554,7 @@ function Chips({ tab, counts, showCounts, onPick }: { tab: DeliveryTab; counts: 
           <button key={t.key} type="button" aria-pressed={on} onClick={() => onPick(t.key)} style={chipStyle(on)}>
             {dot ? <span aria-hidden style={chipDot(sem(dot))} /> : null}
             {t.label}
-            {showCounts ? <span style={CHIP_COUNT}>{counts[t.key] ?? 0}</span> : null}
+            {showCounts && counts[t.key] !== undefined ? <span style={CHIP_COUNT}>{counts[t.key]}</span> : null}
           </button>
         );
       })}
