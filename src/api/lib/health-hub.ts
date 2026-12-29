@@ -16,6 +16,7 @@ import type { ScanTimes } from "../../lib/scan-times";
 import type { SlowTimes } from "../../lib/slow-times";
 import { ensureAuditDlq, MAX_ATTEMPTS } from "./audit-replay";
 import { findOrdersLeft } from "./finish-left-orders";
+import { stepWords, type BackgroundRun } from "./background-run";
 import { mytYmd } from "./on-time-delivery";
 
 export type HubStatus = "ok" | "warning" | "critical" | "off";
@@ -90,6 +91,8 @@ export interface HubSignals {
   scans: { waiting: number; oldestMinutes: number; failed24h: number } | null;
   /** Orders finished before today whose goods are still not in stock. */
   goodsLeft: number | null;
+  /** The last run of the five-minute job; left out before the first one is noted. */
+  background?: BackgroundRun | null;
   banner: BannerMeasure | null;
   /** null = not available (no live metrics), so the check is left out. */
   endpoints: EndpointRow[] | null;
@@ -262,6 +265,28 @@ function goodsCheck(left: number | null): HubCheck {
     : { ...base, status: "ok", summary: "Every finished order is in the finished goods stock." };
 }
 
+// It runs every 5 minutes: three missed runs, or a step that failed in all of them, is no blip.
+const BACKGROUND_LATE_MIN = 20;
+
+function backgroundCheck(run: BackgroundRun | null | undefined, nowMs: number): HubCheck | null {
+  if (run === undefined) return null;
+  if (run === null) return unread("background", "Background work");
+  const since = (at: string) => (nowMs - Date.parse(at)) / 60_000;
+  const base = { key: "background", label: "Background work" };
+  if (since(run.at) > BACKGROUND_LATE_MIN) {
+    return { ...base, value: `Last run ${age(Math.round(since(run.at)))} ago`, status: "critical", summary: "The job that finishes open work every 5 minutes has stopped. IT: look at the timer worker in Cloudflare." };
+  }
+  const stuck = Object.keys(run.failing).filter((s) => since(run.failing[s]!) >= BACKGROUND_LATE_MIN);
+  if (!stuck.length) return { ...base, value: "Running", status: "ok", summary: "The job that runs every 5 minutes finishes its work." };
+  return {
+    ...base,
+    value: `${stuck.length} step${stuck.length === 1 ? "" : "s"} failing`,
+    // Hours are pay.
+    status: stuck.includes("punches") ? "critical" : "warning",
+    summary: `Fails every time since ${clock(stuck.map((s) => run.failing[s]!).sort()[0]!)}: ${stuck.map(stepWords).join(", ")}. IT: look for "warm-lists" in the server log.`,
+  };
+}
+
 export const isOver = (lastAt: string | null, nowMs: number): boolean => !lastAt || nowMs - Date.parse(lastAt) >= OVER_AFTER_MS;
 
 /** Red for the day, but only because of something that ended. Trouble that comes back every few hours is not over. */
@@ -410,6 +435,7 @@ export function buildHealthReport(s: HubSignals, nowIso: string): HubHealthRepor
     historyCheck(s.history),
     scanCheck(s.scans),
     goodsCheck(s.goodsLeft),
+    backgroundCheck(s.background, Date.parse(nowIso)),
     bannerCheck(s.banner, Date.parse(nowIso)),
     endpointCheck(s.endpoints),
     slowTimesCheck(s.slowTimes),
@@ -499,6 +525,8 @@ export interface HealthHubDeps {
   measureScanTimes?: () => Promise<ScanTimes | null>;
   /** Where the errors of the last day were (error-places.ts). */
   measureErrorPlaces: () => Promise<HubProblem[] | null>;
+  /** The last run of the five-minute job (background-run.ts). */
+  readBackground?: () => Promise<BackgroundRun | null>;
   now?: Date;
 }
 
@@ -525,6 +553,11 @@ export async function collectSignals(deps: HealthHubDeps): Promise<HubSignals> {
     attempt("scan times", async () => deps.measureScanTimes?.() ?? null),
   ]);
   const signals: HubSignals = { db: dbState, emails: null, history: null, scans: null, goodsLeft: null, dbSizeBytes: null, banner, endpoints, slowTimes, scanTimes, problems: [] };
+  if (deps.readBackground) {
+    const read = deps.readBackground;
+    const answer = await attempt("background work", async () => ({ run: await read() }));
+    signals.background = answer ? answer.run ?? undefined : null;
+  }
   if (!alive) {
     signals.problems.push({ at: nowIso, what: "The database did not answer the health check" });
     return signals;

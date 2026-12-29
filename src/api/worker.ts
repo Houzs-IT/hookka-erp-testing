@@ -925,6 +925,10 @@ app.post("/api/internal/warm-lists", async (c) => {
     if (hasTime()) await step();
     else warm.deferred.push(name);
   }
+  // Read by the health report: a step that keeps failing must not go unnoticed.
+  await import("./lib/background-run")
+    .then((m) => m.keepRun(c.env.SESSION_CACHE, warm.failed, warm.deferred))
+    .catch((e) => console.warn("[warm-lists] the run was not noted:", e));
   const elapsedMs = Date.now() - t0;
   console.log(
     `[warm-lists] ${elapsedMs}ms ` +
@@ -1039,6 +1043,7 @@ app.post("/api/internal/health-hub-report", async (c) => {
       measureSlowTimes: () => measureSlowTimes(c.env, c.var.DB),
       measureErrorPlaces: () => measureErrorPlaces(c.env),
       measureScanTimes: () => measureScanTimes(c.env),
+      readBackground: async () => (await import("./lib/background-run")).readRun(c.env.SESSION_CACHE),
     });
     return c.json({ ok: true, ...result });
   } catch (e) {
