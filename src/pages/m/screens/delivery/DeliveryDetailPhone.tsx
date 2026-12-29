@@ -912,7 +912,7 @@ function LorrySheet({
   const { hasPermission } = usePermissions();
   return (
     <>
-    <Sheet open={open} onClose={busy ? () => undefined : onClose} title="Assign lorry">
+    <Sheet unsaved="typed" open={open} onClose={busy ? () => undefined : onClose} title="Assign lorry">
       <SheetSub>{doNo}</SheetSub>
       {lorries.loading && !lorries.data ? (
         <div style={{ fontSize: 12.5, color: M.ink }}>Loading lorries…</div>
