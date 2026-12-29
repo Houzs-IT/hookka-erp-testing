@@ -57,7 +57,5 @@ test("structural pin: the scan handler runs the pair rule BEFORE the sequence ga
   assert.ok(hook > 0 && gate > 0 && hook < gate, "pair rule must complete cutting before the gate reads it");
   // The completion runs the same cascade as any scan: WIP, labour, materials.
   const block = src.slice(hook, gate);
-  for (const must of ["applyWipInventoryChange", "postJobCardLabor", "consumeRmForScannedJc", "recordScanEvents"]) {
-    assert.ok(block.includes(must), `pair completion must call ${must}`);
-  }
+  assert.ok(block.includes("await finishScannedCard("), "pair completion must finish the card as a scan does");
 });

@@ -140,17 +140,19 @@ test("every scan handler that updates a job card also records its events", () =>
     "utf8",
   );
   // The 3 scan endpoints write the card through the shared rollupScannedCard
-  // (BUG-2026-11-30-692); the pillow-carton fan-out
+  // (BUG-2026-11-30-692), inside finishScannedCard; the pillow-carton fan-out
   // (completeCartonPillows, 2026-11-20) still writes it inline.
   const cardUpdates = [
     ...source.split("UPDATE job_cards SET status = ?, completedDate = ?").slice(1),
-    ...source.split("await rollupScannedCard(").slice(1),
   ];
+  const finish = readFileSync(resolve(process.cwd(), "src/api/lib/finish-scanned-card.ts"), "utf8");
+  cardUpdates.push(...finish.split("await rollupScannedCard(").slice(1));
   // 5th rollup site 2026-12-26: the temporary Foam pair rule completes the
   // chain's FOAM_CUTTING card inside /scan-complete, same record-then-sync shape.
-  assert.equal(cardUpdates.length, 5);
+  assert.equal(source.split("await finishScannedCard(").length - 1, 4);
+  assert.equal(cardUpdates.length, 2);
   for (const afterUpdate of cardUpdates) {
     const untilNextStatement = afterUpdate.slice(0, afterUpdate.indexOf("scheduleFireAndForget"));
-    assert.match(untilNextStatement, /await recordScanEvents\(db, /);
+    assert.match(untilNextStatement, /await recordScanEvents\(tx, /);
   }
 });
