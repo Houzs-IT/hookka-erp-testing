@@ -8,7 +8,7 @@ import { ChevronRight, CircleCheck, Send } from "lucide-react";
 import { M } from "../../theme";
 import { money, resolveStatus, STATUS_MAPS } from "../../config/helpers";
 import {
-  doStatusLabel, fmtShort, m3, n, overdueBadgeDays, plStatusCounts, s, salesOrderNos, setStatusLabel, totalM3, totalQty,
+  doStatusLabel, fmtShort, m3, n, overdueBadgeDays, plStatusCounts, s, salesOrderNos, sentDoLines, setStatusLabel, totalM3, totalQty,
   type RawRow,
 } from "../../lib/do-mobile";
 import { CheckBox, FlagPill, Metric, Rail, TilePill } from "./ui";
@@ -129,6 +129,7 @@ export function PoCard({
         </div>
         <Title>{s(po, "productName") || s(po, "productCode") || "—"}</Title>
         <Sub>{[s(po, "customerName"), s(po, "customerState")].filter(Boolean).join(" · ") || "—"}</Sub>
+        {pending ? sentDoLines(po).map((line) => <Sub key={line}>{line}</Sub>) : null}
         <MetaRow>
           <Metric label="SIZE" value={s(po, "sizeLabel") || "—"} />
           <Metric label="QTY · M³" value={`${qty} · ${m3(unit * qty)}`} />
