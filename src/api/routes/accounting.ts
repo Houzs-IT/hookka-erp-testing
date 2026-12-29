@@ -7308,6 +7308,14 @@ async function stockSummary(
   return stockSummaryRange(db, orgId, periodStartYm(period), periodEndYm(period));
 }
 
+// What valuing a month's WIP / FG by production order reads besides the materials.
+// Started together with them: one after the other the screen waited for both.
+function valuationReads(db: Env["Variables"]["DB"]) {
+  const reads = Promise.all([loadDocDateResolver(db), getPnlSectionMap(db)]);
+  reads.catch(() => {}); // a month that is not valued never awaits it
+  return reads;
+}
+
 // Window form (FY-YTD and arbitrary spans for the Phase-5 statement).
 //
 // Stage 2 (owner rule 2026-07-01; design doc
@@ -7333,6 +7341,7 @@ async function stockSummaryRange(
   totals: { openingSen: number; purchasesSen: number; consumptionSen: number; closingSen: number };
 }> {
   const lastYm = endYm ?? monthYmdMY();
+  const value = valuationReads(db);
   const data = await loadMaterialCostData(db, orgId, lastYm);
   const w = materialWindow(data, startYm, endYm);
   // A month-end the Stock Take leaves blank: the same production-order FG / WIP
@@ -7344,7 +7353,7 @@ async function stockSummaryRange(
   let blankOpen: { wip: number | null; fg: number | null } | null = null;
   let blankClose: { wip: number | null; fg: number | null } | null = null;
   if (blankStockParts(openYm, data, openingDate) || blankStockParts(closeYm, data, openingDate)) {
-    const [dc, override] = await Promise.all([loadDocDateResolver(db), getPnlSectionMap(db)]);
+    const [dc, override] = await value;
     [blankOpen, blankClose] = await Promise.all([
       blankMonthStock(db, orgId, openYm, data, dc, override),
       blankMonthStock(db, orgId, closeYm, data, dc, override),
@@ -7715,12 +7724,12 @@ app.get("/cost-by-line", async (c) => {
 app.get("/wip-detail", async (c) => {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
-  const db = c.var.DB;
+  const db = sharedReads(c.var.DB);
   const orgId = getOrgId(c);
   const q = c.req.query("asOf") || "";
   const ym = /^\d{4}-\d{2}$/.test(q) ? q : runningMonthYm();
-  const data = await loadMaterialCostData(db, orgId, ym);
-  const openingDate = await getOpeningDate(db);
+  const value = valuationReads(db);
+  const [data, openingDate] = await Promise.all([loadMaterialCostData(db, orgId, ym), getOpeningDate(db)]);
   // The line as the Stock Summary would show it without the orders: the
   // keyed figure, else the material window's own.
   const windowSen = materialWindow(data, ym, ym).wipCloseSen;
@@ -7729,7 +7738,7 @@ app.get("/wip-detail", async (c) => {
   if (!productionValuedMonth(ym, data, openingDate)) return c.json({ success: true, data: none });
   let live: LiveStock;
   try {
-    const [dc, override] = await Promise.all([loadDocDateResolver(db), getPnlSectionMap(db)]);
+    const [dc, override] = await value;
     live = await liveStockFor(db, orgId, ym, data, dc, override);
   } catch {
     return c.json({ success: true, data: none }); // unreadable → the line as the Stock Summary falls back to
