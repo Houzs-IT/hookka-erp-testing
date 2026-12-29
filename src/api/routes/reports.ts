@@ -36,6 +36,7 @@ import {
   renderScheduleHtml,
   collectOverdueData,
   renderOverdueHtml,
+  type OverdueReport,
 } from "../lib/schedule-overdue-report";
 import { collectComplianceData } from "../lib/compliance-report";
 import {
@@ -568,8 +569,7 @@ app.get("/schedule.json", async (c) => {
 // The overdue list as this reader may see it: a salesperson's own and
 // unassigned customers only, and no order values for a role that reads neither
 // sales orders nor selling prices.
-async function overdueFor(c: Context<Env>, date: string) {
-  const all = await collectOverdueData(c.var.DB, date);
+async function overdueFor(c: Context<Env>, all: OverdueReport): Promise<OverdueReport> {
   const foreign = await foreignRecordIds(c, "sales_order", all.rows.map((r) => r.salesOrderId));
   const seesValue =
     (await hasPermission(c, "product-pricing", "read")) || (await hasPermission(c, "sales-orders", "read"));
@@ -586,12 +586,20 @@ async function overdueFor(c: Context<Env>, date: string) {
   };
 }
 
+/** The morning brief for this reader. One brief is kept per day for everybody,
+ *  and its opening paragraph names the most overdue orders, so that paragraph
+ *  is left out when some of the overdue orders are. The plan stays whole. */
+export async function briefFor<T extends { overdue: OverdueReport; aiFocus: string | null }>(c: Context<Env>, all: T): Promise<T> {
+  const overdue = await overdueFor(c, all.overdue);
+  return { ...all, overdue, aiFocus: overdue.rows.length < all.overdue.rows.length ? null : all.aiFocus };
+}
+
 app.get("/overdue", async (c) => {
   const denied = await requirePermission(c, "production-orders", "read");
   if (denied) return denied;
   const date = parseDateParam(c.req.query("date"), todayYmdSgt);
   try {
-    const data = await overdueFor(c, date);
+    const data = await overdueFor(c, await collectOverdueData(c.var.DB, date));
     return new Response(renderOverdueHtml(data), {
       status: 200,
       headers: {
@@ -610,7 +618,7 @@ app.get("/overdue.json", async (c) => {
   if (denied) return denied;
   const date = parseDateParam(c.req.query("date"), todayYmdSgt);
   try {
-    const data = await overdueFor(c, date);
+    const data = await overdueFor(c, await collectOverdueData(c.var.DB, date));
     return c.json({ success: true, data });
   } catch (err) {
     console.error("[reports/overdue.json] failed:", err);
@@ -684,7 +692,7 @@ app.get("/brief", async (c) => {
     //
     // Its own cache_key (`<date>|html`) so it never collides with the .json
     // card, which caches the includeAi:false shape under `<date>`.
-    const data = await buildBriefHtmlCached(c, getOrgId(c));
+    const data = await briefFor(c, await buildBriefHtmlCached(c, getOrgId(c)));
     return new Response(renderBriefHtml(data), {
       status: 200,
       headers: {

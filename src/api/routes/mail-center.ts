@@ -1407,8 +1407,8 @@ app.post("/threads/:id/messages/:mid/acknowledge", async (c) => {
 // outbox that the DO-dispatch / Invoice / CN / PO / invite flows enqueue and
 // the cron drains (lib/email-outbox.ts). The owner needs visibility into these:
 // they go out from noreply@ so there is no human "Sent" copy to look at — Wei
-// Siang 2026-06-24 "因為是 noreply 所以看到不到". Read-only; org-scoped; visible to
-// any Mail Center user (SUPER_ADMIN, or a user with a mailbox in scope).
+// Siang 2026-06-24 "因為是 noreply 所以看到不到". Read-only; org-scoped; who
+// sees which rows is outboxReader below.
 //
 // outbox_emails columns are snake_case and NOT in column-rename-map.json, so we
 // alias them to camelCase right here — the SAME pattern the drain uses

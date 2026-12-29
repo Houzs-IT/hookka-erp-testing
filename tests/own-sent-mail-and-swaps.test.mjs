@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { Hono } from "hono";
 import mailCenter from "../src/api/routes/mail-center.ts";
-import reports from "../src/api/routes/reports.ts";
+import reports, { briefFor } from "../src/api/routes/reports.ts";
 import { enqueueEmail } from "../src/api/lib/email-outbox.ts";
 import { appFor, arms, ok, order, patch, rid, t } from "./_work-order-db.mjs";
 
@@ -147,4 +147,23 @@ t("the overdue report keeps to the reader's own customers, and values to those w
   assert.doesNotMatch(rnd.html, /Total Value|>Value</);
   const office = await read("u3", "SUPER_ADMIN");
   assert.deepEqual([office.json.rows.length, office.json.totals.totalSen], [3, 300]);
+});
+
+t("the morning brief's overdue part keeps to the reader's own customers", async (db, call) => {
+  await threeOrders(db, call);
+  const row = (id, daysOverdue) => ({ salesOrderId: id, totalQty: 1, totalSen: 100, daysOverdue });
+  const brief = (rows) => ({
+    aiFocus: "Most overdue first.", schedule: { totals: { jobCards: 7 } },
+    overdue: { date: "2026-12-29", totals: { salesOrders: rows.length, units: rows.length, totalSen: 1, worstDays: 9 }, rows },
+  });
+  const read = (userId, role, rows) =>
+    briefFor({ get: (k) => ({ userId, userRole: role, orgId: "hookka" })[k], var: { DB: db }, env: {} }, brief(rows));
+  const all = [row("other", 9), row("mine", 5), row("free", 2)];
+  const sales = await read("me", "SALES", all);
+  assert.deepEqual(sales.overdue.rows.map((r) => r.salesOrderId), ["mine", "free"]);
+  assert.deepEqual([sales.overdue.totals.salesOrders, sales.overdue.totals.worstDays, sales.aiFocus], [2, 5, null]);
+  assert.equal(sales.schedule.totals.jobCards, 7);
+  assert.equal((await read("me", "SALES", all.slice(1))).aiFocus, "Most overdue first.");
+  const boss = await read("u3", "SUPER_ADMIN", all);
+  assert.deepEqual([boss.overdue.rows.length, boss.aiFocus], [3, "Most overdue first."]);
 });
