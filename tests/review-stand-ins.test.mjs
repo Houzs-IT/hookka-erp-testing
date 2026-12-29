@@ -231,7 +231,7 @@ test("the live site cannot reach a stand-in: only the review Worker loads them",
     ["src", "functions", "review-worker/src"].flatMap((dir) =>
       readdirSync(dir, { recursive: true, encoding: "utf8" })
         .filter((f) => /\.(ts|tsx)$/.test(f))
-        .map((f) => `${dir}/${f}`)
+        .map((f) => `${dir}/${f.replaceAll("\\", "/")}`)
         .filter((f) => new RegExp(`(from\\s+|import\\(\\s*)["'][^"']*\\/${name}["']`).test(readFileSync(f, "utf8"))));
   assert.deepEqual(importers("review-stand-ins"), ["src/api/lib/review-app.ts"]);
   assert.deepEqual(importers("review-app"), ["review-worker/src/index.ts"]);

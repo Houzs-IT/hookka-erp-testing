@@ -19,21 +19,14 @@ import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { FileDown, RefreshCw } from "lucide-react";
 import { FinancePageTitle } from "@/components/finance/page-title";
-import { responseErrorMessage } from "@/lib/response-error";
-import { addMonths, lastClosedMonth, longMonth, YM_RE, type BoardReport } from "@/lib/board-report";
+import { addMonths, lastClosedMonth, longMonth, YM_RE } from "@/lib/board-report";
 import { onPhonePage } from "@/lib/phone-page";
 import { todayYmdMY } from "@/lib/utils";
 import { CoverPage, IncomePage, LabourPage, MaterialsPage, TrendPage, BalancePage, CashFlowPage } from "./pages-finance";
 import { CashForecastPage, CustomersPage, NewModelsPage, OperationsPage, OutlookPage } from "./pages-business";
 import { Appendices } from "./appendix";
+import { keptReport, newestReport, type BoardPayload } from "./renew";
 import "./board-report.css";
-
-type Payload = BoardReport & { canEditNotes?: boolean; cached?: boolean };
-
-// While a build runs in the background the page asks again every few seconds
-// (owner 2026-11-10: generate, leave, come back and download).
-const POLL_MS = 5000;
-const POLL_GIVE_UP_MS = 4 * 60_000;
 
 export default function BoardReportPage() {
   const [params, setParams] = useSearchParams();
@@ -41,17 +34,16 @@ export default function BoardReportPage() {
   const fallback = lastClosedMonth(today);
   const q = params.get("month") ?? "";
   const month = YM_RE.test(q) && q <= today.slice(0, 7) ? q : fallback;
-  const [reloadKey, setReloadKey] = useState(0);
-  // A poll after "building" re-reads WITHOUT rebuilding; only Refresh rebuilds.
-  const [poll, setPoll] = useState(0);
-  const [buildingSince, setBuildingSince] = useState<number | null>(null);
-  // The answer for one request (month + reload count); loading = no answer
-  // for the request in view yet. A failed load is kept as its reason, never
-  // shown as an empty report.
-  const reqKey = `${month}#${reloadKey}`;
-  const [result, setResult] = useState<{ key: string; data: Payload | null; error: string | null } | null>(null);
-  const current = result?.key === reqKey ? result : null;
-  const loading = current === null;
+  // Refresh was pressed for this month, so many times.
+  const [refresh, setRefresh] = useState({ month: "", n: 0 });
+  const again = () => setRefresh((r) => ({ month, n: r.n + 1 }));
+  // The kept report is shown at once; when it is older than ten minutes the newest figures are collected behind it and
+  // take its place (owner 2026-12-30: figures stayed old and Refresh did not help).
+  const [result, setResult] = useState<{ month: string; data: BoardPayload | null; error: string | null } | null>(null);
+  const [renewing, setRenewing] = useState(false);
+  const [notRenewed, setNotRenewed] = useState<string | null>(null);
+  const current = result?.month === month ? result : null;
+  const loading = !current || (renewing && !current.data);
   const data = current?.data ?? null;
   const error = current?.error ?? null;
 
@@ -80,46 +72,34 @@ export default function BoardReportPage() {
 
   useEffect(() => {
     let alive = true;
-    let timer: ReturnType<typeof setTimeout> | null = null;
+    const pressed = refresh.month === month;
     (async () => {
+      let shown = pressed ? data : null;
+      setNotRenewed(null);
+      setRenewing(pressed);
       try {
-        // The first read after Refresh rebuilds; polls only re-read.
-        // Polls say so, so the server waits for the running build instead of
-        // handing back the previous copy.
-        const rebuild = reloadKey > 0 && poll === 0 ? "&rebuild=1" : poll > 0 ? "&poll=1" : "";
-        const res = await fetch(`/api/reports/board?month=${reqKey.split("#")[0]}${rebuild}`);
-        if (!res.ok) throw new Error(await responseErrorMessage(res, "The board report could not be loaded"));
-        const json = (await res.json()) as { success?: boolean; data?: Payload; error?: string; building?: boolean };
-        if (json.success && json.building) {
-          // Being built in the background — ask again shortly.
+        if (!shown) {
+          shown = await keptReport(month);
           if (!alive) return;
-          const since = buildingSince ?? Date.now();
-          if (buildingSince == null) setBuildingSince(since);
-          if (Date.now() - since > POLL_GIVE_UP_MS) {
-            throw new Error("The report is taking unusually long. Press Refresh to try again.");
-          }
-          // eslint-disable-next-line no-restricted-syntax -- one-shot re-poll, cleared on unmount below
-          timer = setTimeout(() => setPoll((n) => n + 1), POLL_MS);
-          return;
+          if (shown) setResult({ month, data: shown, error: null });
+          if (shown && !shown.old && !pressed) return;
+          setRenewing(true);
         }
-        if (!json.success || !json.data) throw new Error(json.error || "The board report could not be loaded");
-        if (alive) {
-          setBuildingSince(null);
-          setResult({ key: reqKey, data: json.data, error: null });
-        }
+        const newest = await newestReport(month, shown?.generatedAt ?? null, () => alive);
+        if (alive && newest) setResult({ month, data: newest, error: null });
       } catch (e) {
-        if (alive) {
-          setBuildingSince(null);
-          setResult({ key: reqKey, data: null, error: humanizeError(e) });
-        }
+        if (!alive) return;
+        if (shown) setNotRenewed(humanizeError(e));
+        else setResult({ month, data: null, error: humanizeError(e) });
+      } finally {
+        if (alive) setRenewing(false);
       }
     })();
     return () => {
       alive = false;
-      if (timer) clearTimeout(timer);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- buildingSince is read, not a trigger
-  }, [reqKey, poll]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the report on the screen is read, not a trigger
+  }, [month, refresh]);
 
   return (
     <div className="brp-root" data-theme="light" data-swipe-tables>
@@ -143,13 +123,13 @@ export default function BoardReportPage() {
               <button
                 type="button"
                 className="brp-btn ghost"
-                onClick={() => { setPoll(0); setBuildingSince(null); setReloadKey((k) => k + 1); }}
-                disabled={loading}
+                onClick={again}
+                disabled={loading || renewing}
                 title="Rebuild from the latest figures"
               >
                 <RefreshCw size={14} /> Refresh
               </button>
-              <button type="button" className="brp-btn" onClick={() => (phone ? setPrinting(true) : window.print())} disabled={!data || loading}>
+              <button type="button" className="brp-btn" onClick={() => (phone ? setPrinting(true) : window.print())} disabled={!data || loading || renewing}>
                 <FileDown size={14} /> Download PDF
               </button>
             </div>
@@ -160,21 +140,19 @@ export default function BoardReportPage() {
       </div>
       {loading && (
         <div className="brp-state print:hidden">
-          Building the board report for {longMonth(month)} from live figures…
-          {buildingSince != null
-            ? " It is being built in the background — you can leave this page; it will be ready to download when you come back."
-            : " Usually 10–30 seconds."}
+          Building the board report for {longMonth(month)} from live figures… Usually 10–40 seconds; you can leave this page and come back.
         </div>
       )}
       {!loading && data && (
         <p className="brp-hint print:hidden">
-          Built {new Date(data.generatedAt).toLocaleString("en-MY", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })} — press Refresh for the latest figures.
+          Built {new Date(data.generatedAt).toLocaleString("en-MY", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}
+          {renewing ? " — collecting the newest figures; this page changes by itself when they are ready." : notRenewed ? ` — ${notRenewed}` : ". Press Refresh for the latest figures."}
         </p>
       )}
       {!loading && error && (
         <div className="brp-state error print:hidden">
           <strong>The board report could not be built.</strong> {error}
-          <div><button type="button" className="brp-btn" onClick={() => setReloadKey((k) => k + 1)}>Try again</button></div>
+          <div><button type="button" className="brp-btn" onClick={again}>Try again</button></div>
         </div>
       )}
       {!loading && data && (
