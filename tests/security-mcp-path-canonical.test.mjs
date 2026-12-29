@@ -104,6 +104,18 @@ test("inner request targets: the path part must be canonical, the query may be e
   assert.equal(isCanonicalInnerTarget("/api/sales-orders/zz%2Fx"), false);
 });
 
+test("a colon is taken only in a customer's own options key, and never by erp_get", async () => {
+  const key = "/api/kv-config/variants-config:zz-c-1";
+  assert.equal(isCanonicalInnerTarget(key), true);
+  assert.equal(classifyPath(key).ok, false);
+  const app = new Hono();
+  app.all("*", (c) => c.text(c.req.path));
+  assert.equal(await (await app.fetch(new Request("https://zz.invalid" + key))).text(), key);
+  for (const p of ["/api/kv-config/variants-config:", "/api/kv-config/variants-config:..", "/api/kv-config/variants-config:zz/../mcp_actions_enabled", "/api/kv-config/variants-config:%2e%2e", "/api/kv-config/mcp:zz", "/api/kv-config/x:zz", "/api/users:zz", "/api/kv-config/variants-config:zz\n"]) {
+    assert.equal(isCanonicalInnerTarget(p), false, p);
+  }
+});
+
 test("innerGet and innerAction re-check the path before the in-process request", () => {
   const src = readFileSync("src/api/routes/mcp.ts", "utf8");
   const get = src.slice(src.indexOf("async function innerGet("), src.indexOf("return appRef.fetch(", src.indexOf("async function innerGet(")));
