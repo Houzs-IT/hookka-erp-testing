@@ -93,7 +93,7 @@ test("cover summary page carries the title, per-CN table, and grand totals", () 
   const fn = sliceFrom(PDF_SRC, "export function printCnPackingList");
   assert.match(
     fn,
-    /renderCnPackingSummary\(doc, cns\);/,
+    /renderCnPackingSummary\(doc, cns, madeOn\);/,
     "cover summary must render before the per-CN pages",
   );
   const cover = sliceFrom(PDF_SRC, "function renderCnPackingSummary");

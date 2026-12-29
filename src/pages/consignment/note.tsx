@@ -2199,7 +2199,7 @@ export default function ConsignmentNotePage() {
       }
       await ensureCnExtras(rows.map((c) => c.id));
       const { printCnPackingList } = await import("@/lib/generate-cn-pdf");
-      printCnPackingList(rows.map(buildCnPdfData));
+      printCnPackingList(rows.map(buildCnPdfData), pl.createdAt);
     } catch (e) {
       toast.error(
         humanizeError(e, "Failed to generate packing list"),
