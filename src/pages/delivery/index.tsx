@@ -3224,6 +3224,7 @@ export default function DeliveryPage() {
     if (doIds.length === 0) return;
     const failures: string[] = [];
     const succeededIds: string[] = [];
+    const held: string[] = [];
     for (const id of doIds) {
       try {
         const r = await fetch(`/api/delivery-orders/${id}`, {
@@ -3236,6 +3237,8 @@ export default function DeliveryPage() {
           failures.push(serverWords(body?.error, r.status));
         } else {
           succeededIds.push(id);
+          const saved = (await r.json().catch(() => null)) as { data?: DeliveryOrder } | null;
+          if (saved?.data?.invoiceHeld) held.push(saved.data.invoiceHeld);
         }
       } catch (e) {
         failures.push(humanizeError(e));
@@ -3247,6 +3250,7 @@ export default function DeliveryPage() {
       toast.success(`${doIds.length} delivery orders ${successVerb}`);
       setSelectedIds(new Set());
     }
+    if (held.length) toast.warning(held.join(" "));
     // A bulk transition to DELIVERED auto-creates invoices + CLOSEs SOs on the
     // backend; without these broadcasts the Invoices/Sales lists stay stale
     // until a manual refresh (2026-07-04 cache sweep — matched the single
@@ -3419,6 +3423,7 @@ export default function DeliveryPage() {
         // on file, nothing was emailed. Warn (non-blocking) so the operator
         // knows to add the email + Resend.
         warnIfNoCustomerEmail(row, "DELIVERED");
+        if (result.data.invoiceHeld) toast.warning(result.data.invoiceHeld);
         fetchData();
       } else if (result.reason === "mismatch") {
         toast.error(formatMismatchError(result.diffs));

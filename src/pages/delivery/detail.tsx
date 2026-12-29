@@ -106,6 +106,7 @@ type DeliveryOrder = {
   // invoice is on hold until resolved (POST /:id/resolve-incomplete).
   deliveryIncomplete?: boolean;
   nothingToInvoice?: boolean;
+  invoiceHeld?: string;
 };
 
 type LorryInfo = {
@@ -246,6 +247,7 @@ export default function DeliveryDetailPage() {
         return;
       }
       setOrder(result.data);
+      if (result.data.invoiceHeld) toast.warning(result.data.invoiceHeld);
       // Only this DO changed. SO/PO prefix kept because a status
       // advance can cascade (e.g. DELIVERED → linked SO → COMPLETED).
       if (id) invalidateCache(`/api/delivery-orders/${id}`);
@@ -367,6 +369,7 @@ export default function DeliveryDetailPage() {
           ? "Documents marked complete — invoice created."
           : "Documents marked complete.",
       );
+      if (result.data.invoiceHeld) toast.warning(result.data.invoiceHeld);
     } catch (e) {
       if (e instanceof FetchJsonError) {
         const body = e.body as { error?: string } | undefined;
@@ -430,6 +433,7 @@ export default function DeliveryDetailPage() {
         return;
       }
       setOrder(result.data);
+      if (result.data.invoiceHeld) toast.warning(result.data.invoiceHeld);
       // POD save may also transition to DELIVERED which cascades to SO.
       if (id) invalidateCache(`/api/delivery-orders/${id}`);
       invalidateCachePrefix("/api/sales-orders");
@@ -686,6 +690,10 @@ export default function DeliveryDetailPage() {
                 onClick={() => {
                   if (order.nothingToInvoice) {
                     toast.warning(cameBackRefusal(order.doNo));
+                    return;
+                  }
+                  if (order.invoiceHeld) {
+                    toast.warning(order.invoiceHeld);
                     return;
                   }
                   // Opens the New Invoice dialog with this DO picked, so the
