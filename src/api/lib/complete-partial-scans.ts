@@ -10,12 +10,28 @@
 // left alone and listed: this backfills records, it does not invent them
 // (backfill-skipped-completions' rule). Cancelled / on-hold orders are
 // skipped and listed. Dry-run by default; POST {"apply":true} to write.
+//
+// After its cards the ORDER is brought up to date, as after a scan: status and
+// progress, the sales order or consignment, and the finished goods. An order
+// whose goods already left only gets its status: they are no longer in stock.
+//
+// On 27 Dec 2026 the first run was cut off after 125 seconds: some cards done,
+// one order with every card done and itself still open. So a run begins no order
+// past its time, says how many it left, and settles orders like that one.
 // ---------------------------------------------------------------------------
-import { rollupScannedCard } from "./scan-piece-claim";
-import { recordScanEvents } from "./job-card-events";
-import { applyWipInventoryChange } from "../routes/production-orders/_helpers";
-import { postJobCardLabor } from "./po-cost-cascade";
-import { consumeRmForScannedJc } from "../routes/production-orders";
+import { finishScannedCard } from "./finish-scanned-card";
+import {
+  cascadePoCompletionToCO,
+  cascadePoCompletionToSO,
+  cascadeUpholsteryToCO,
+  cascadeUpholsteryToSO,
+  recomputePoStatusAndProgress,
+  type JobCardRow,
+  type ProductionOrderRow,
+} from "../routes/production-orders/_helpers";
+import { finishFibreWithPacking } from "./fibre-with-packing";
+import { finishOrdersLeft } from "./finish-left-orders";
+import { refreshCurrentDepartment } from "./po-current-department";
 import { freshReads } from "./db-reads";
 
 type PartialRow = {
@@ -31,8 +47,6 @@ type PartialRow = {
   firstScanAt: string | null;
   firstScanBy: string | null;
 };
-
-const PO_DEAD = new Set(["CANCELLED"]);
 
 /** ISO instant → the Malaysia calendar day it happened on. */
 export function mytYmdOf(iso: string): string {
@@ -63,11 +77,45 @@ export async function listPartialScans(db: D1Database): Promise<PartialRow[]> {
   return res.results ?? [];
 }
 
+/** Orders with every card done that are still open, or were finished within a day but are
+ *  not stocked in, which is the last thing written: a run was cut off in between. An
+ *  order waits for its sales order's other upholstery before it is stocked in. */
+async function listUnsettledOrders(db: D1Database): Promise<string[]> {
+  const res = await freshReads(db)
+    .prepare(
+      `SELECT po.id AS "id" FROM production_orders po
+        WHERE po.status NOT IN ('ON_HOLD', 'CANCELLED')
+          AND (po.status <> 'COMPLETED' OR (COALESCE(po.stockedIn, 0) = 0
+               AND EXISTS (SELECT 1 FROM job_cards u WHERE u.productionOrderId = po.id AND u.departmentCode = 'UPHOLSTERY')
+               AND NOT EXISTS (SELECT 1 FROM production_orders s JOIN job_cards u ON u.productionOrderId = s.id
+                                WHERE (s.salesOrderId = po.salesOrderId OR s.consignmentOrderId = po.consignmentOrderId)
+                                  AND s.status <> 'CANCELLED'
+                                  AND u.departmentCode = 'UPHOLSTERY' AND u.status NOT IN ('COMPLETED', 'TRANSFERRED'))
+               AND COALESCE(po.salesOrderId, po.consignmentOrderId, '') <> ''
+               AND EXISTS (SELECT 1 FROM job_card_events e WHERE e.productionOrderId = po.id
+                              AND e.eventType = 'STATUS_CHANGED' AND e.ts >= ?)))
+          AND EXISTS (SELECT 1 FROM job_cards jc WHERE jc.productionOrderId = po.id AND jc.status = 'COMPLETED')
+          AND NOT EXISTS (SELECT 1 FROM job_cards jc WHERE jc.productionOrderId = po.id
+                             AND jc.status NOT IN ('COMPLETED', 'TRANSFERRED', 'CANCELLED'))
+          AND NOT EXISTS (SELECT 1 FROM sales_orders so WHERE so.id = po.salesOrderId AND so.hold_reason <> '')
+        ORDER BY po.id`,
+    )
+    .bind(new Date(Date.now() - 86_400_000).toISOString())
+    .all<{ id: string }>();
+  return (res.results ?? []).map((r) => r.id);
+}
+
 export type PartialOutcome = {
   dryRun: boolean;
   count: number;
   items: Array<{ po: string; dept: string; wip: string; scannedAt: string; by: string }>;
   completed: string[];
+  /** Orders this finished, and of how many the goods went into stock. */
+  finishedOrders: string[];
+  goodsPosted: number;
+  /** Orders whose cards were all done before this run, and orders it had no time for. */
+  unsettledCount: number;
+  remaining: number;
   skipped: Array<{ po: string; dept: string; why: string }>;
 };
 
@@ -75,8 +123,10 @@ export async function completePartialScans(
   db: D1Database,
   orgId: string,
   apply: boolean,
+  /** Asked before each order: false = leave it to the next run. */
+  hasTime: () => boolean = () => true,
 ): Promise<PartialOutcome> {
-  const rows = await listPartialScans(db);
+  const [rows, unsettled] = await Promise.all([listPartialScans(db), listUnsettledOrders(db)]);
   const out: PartialOutcome = {
     dryRun: !apply,
     count: rows.length,
@@ -88,57 +138,86 @@ export async function completePartialScans(
       by: r.firstScanBy ?? "",
     })),
     completed: [],
+    finishedOrders: [],
+    goodsPosted: 0,
+    unsettledCount: unsettled.length,
+    remaining: 0,
     skipped: [],
   };
   if (!apply) return out;
-  // Per-PO: the PO row and siblings once; cards in sequence order so an
-  // upstream card completes before the one behind it (the list is ordered).
-  const poCache = new Map<string, { po: Record<string, unknown>; siblings: Record<string, unknown>[] }>();
-  for (const r of rows) {
-    const label = { po: r.poNo ?? r.productionOrderId, dept: r.departmentCode ?? "", why: "" };
-    if (PO_DEAD.has((r.poStatus ?? "").toUpperCase())) {
-      out.skipped.push({ ...label, why: "order cancelled" });
+  // Order by order; its cards in sequence, so an upstream card completes before
+  // the one behind it (the list is ordered).
+  const byOrder = new Map<string, PartialRow[]>();
+  for (const r of rows) byOrder.set(r.productionOrderId, [...(byOrder.get(r.productionOrderId) ?? []), r]);
+  const settle = async (poId: string) => {
+    const { finished, goodsPosted } = await settleOrder(db, poId);
+    if (finished) out.finishedOrders.push(poId);
+    out.goodsPosted += goodsPosted;
+  };
+  for (const poId of unsettled) {
+    if (hasTime()) await settle(poId);
+    else out.remaining++;
+  }
+  for (const [poId, cards] of byOrder) {
+    if (!hasTime()) {
+      out.remaining++;
       continue;
     }
-    if ((r.holdReason ?? "") !== "") {
-      out.skipped.push({ ...label, why: "order on hold" });
-      continue;
+    const done = out.completed.length;
+    for (const r of cards) {
+      const why = await completeCard(db, orgId, r);
+      if (why) out.skipped.push({ po: r.poNo ?? poId, dept: r.departmentCode ?? "", why });
+      else out.completed.push(r.jobCardId);
     }
-    if (!r.firstScanAt) {
-      out.skipped.push({ ...label, why: "no scanned piece" });
-      continue;
-    }
-    let ctx = poCache.get(r.productionOrderId);
-    if (!ctx) {
-      const po = await db.prepare("SELECT * FROM production_orders WHERE id = ?").bind(r.productionOrderId).first<Record<string, unknown>>();
-      const sib = await db.prepare("SELECT * FROM job_cards WHERE productionOrderId = ?").bind(r.productionOrderId).all<Record<string, unknown>>();
-      if (!po) { out.skipped.push({ ...label, why: "order row missing" }); continue; }
-      ctx = { po, siblings: sib.results ?? [] };
-      poCache.set(r.productionOrderId, ctx);
-    }
-    const jc = ctx.siblings.find((s) => s.id === r.jobCardId);
-    if (!jc) { out.skipped.push({ ...label, why: "card row missing" }); continue; }
-    const borrowedIso = r.firstScanAt;
-    const borrowedYmd = mytYmdOf(borrowedIso);
-    // The scan's own completion machinery, dated the day the scan happened.
-    const roll = await rollupScannedCard(db, jc as never, {
-      nowIso: borrowedIso,
-      today: borrowedYmd,
-      startCard: false,
-    });
-    await recordScanEvents(db, roll.eventsBefore, roll.mergedJc, {
-      workerName: r.firstScanBy ?? "backfill",
-      sessionUserId: null,
-    });
-    if (roll.jcJustCompleted) {
-      await applyWipInventoryChange(db, ctx.po as never, roll.mergedJc, "COMPLETED", ctx.siblings as never, String(jc.status ?? ""), { orgId, source: "SCAN" });
-      await postJobCardLabor(db, roll.mergedJc.id, r.productionOrderId);
-      await consumeRmForScannedJc(db, r.productionOrderId, roll.mergedJc);
-      (jc as Record<string, unknown>).status = "COMPLETED";
-      out.completed.push(r.jobCardId);
-    } else {
-      out.skipped.push({ ...label, why: "already completed by a racing write" });
-    }
+    if (out.completed.length === done) continue;
+    if (cards.some((r) => r.departmentCode === "PACKING")) await finishFibreWithPacking(db, [poId]);
+    await settle(poId);
   }
   return out;
+}
+
+/** Completes one card as its scan would now, dated by that scan. Answers why it
+ *  did not, or null. */
+async function completeCard(db: D1Database, orgId: string, r: PartialRow): Promise<string | null> {
+  if (r.poStatus === "CANCELLED") return "order cancelled";
+  if (r.poStatus === "ON_HOLD" || r.holdReason) return "order on hold";
+  if (!r.firstScanAt) return "no scanned piece";
+  const read = freshReads(db);
+  const [po, jc] = await Promise.all([
+    read.prepare("SELECT * FROM production_orders WHERE id = ?").bind(r.productionOrderId).first<ProductionOrderRow>(),
+    read.prepare("SELECT * FROM job_cards WHERE id = ?").bind(r.jobCardId).first<JobCardRow>(),
+  ]);
+  if (!po) return "order row missing";
+  if (!jc) return "card row missing";
+  const done = await finishScannedCard(db, {
+    po,
+    card: jc,
+    nowIso: r.firstScanAt,
+    today: mytYmdOf(r.firstScanAt),
+    orgId,
+    by: { workerName: r.firstScanBy ?? "backfill", sessionUserId: null },
+    fill: async () => ({ startCard: false }),
+  });
+  return done?.jcJustCompleted ? null : "already completed by a racing write";
+}
+
+/** What a scan does to the order after its card: department, status, finished
+ *  goods, sales order or consignment. */
+export async function settleOrder(db: D1Database, poId: string): Promise<{ finished: boolean; goodsPosted: number }> {
+  await refreshCurrentDepartment(db, poId, new Date().toISOString());
+  const finished = (await recomputePoStatusAndProgress(db, poId)).after?.status === "COMPLETED";
+  let goodsPosted = 0;
+  if (finished) {
+    // Not for goods that already left: those only get their status.
+    goodsPosted = (await finishOrdersLeft(db, [poId])).done;
+    const po = await db
+      .prepare("SELECT salesOrderId, consignmentOrderId FROM production_orders WHERE id = ?")
+      .bind(poId)
+      .first<{ salesOrderId: string | null; consignmentOrderId: string | null }>();
+    await cascadePoCompletionToSO(db, [po?.salesOrderId ?? null]);
+    await cascadePoCompletionToCO(db, [po?.consignmentOrderId ?? null]);
+  }
+  await cascadeUpholsteryToSO(db, poId);
+  await cascadeUpholsteryToCO(db, poId);
+  return { finished, goodsPosted };
 }

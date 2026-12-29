@@ -56,6 +56,8 @@ import {
   summarizeDeptRevenue,
   weekMonday,
 } from "../lib/dept-revenue";
+import { refusedReads } from "../lib/refused-reads";
+import { PIECES_OUT_SQL } from "../lib/order-pieces-out";
 
 // DO statuses that mean goods have shipped — same set the all-time
 // "Delivered" figure uses (loadDeliveredItemsValueSen) so This-Month
@@ -352,6 +354,7 @@ app.get("/", async (c) => {
                   po.itemCategory AS "cat", po.status AS "poStatus",
                   substr(COALESCE(po.created_at, po.startDate)::text, 1, 10) AS "poBirth",
                   so.status AS "soStatus",
+                  (po.id IN (${PIECES_OUT_SQL})) AS "poOut",
                   COALESCE(so.customerDeliveryDate::text, co.customerDeliveryDate::text) AS "deliveryDate"
              FROM job_cards jc
              LEFT JOIN production_orders po ON po.id = jc.productionOrderId
@@ -374,6 +377,7 @@ app.get("/", async (c) => {
           poStatus: string | null;
           poBirth: string | null;
           soStatus: string | null;
+          poOut?: boolean | number | null;
           deliveryDate: string | null;
         }>(),
       // Active Jobs — still-in-production POs, split Bedframe (units =
@@ -407,6 +411,7 @@ app.get("/", async (c) => {
             WHERE po.orgId = ? AND po.status NOT IN ('COMPLETED','CANCELLED')
               AND (so.status IS NULL
                    OR so.status NOT IN ('INVOICED','SHIPPED','DELIVERED','CLOSED'))
+              AND po.id NOT IN (${PIECES_OUT_SQL})
             GROUP BY po.itemCategory, po.customerName, 3`,
         )
         .bind(orgId)
@@ -862,7 +867,9 @@ app.get("/", async (c) => {
         // a different capacity than the one printed beside it (fixed above).
         // Kept for consistency: the two figures must not disagree about what
         // counts as open.
+        // A part-delivered order stays open, so the piece itself is asked too.
         const soShipped =
+          !!r.poOut ||
           r.soStatus === "INVOICED" ||
           r.soStatus === "SHIPPED" ||
           r.soStatus === "DELIVERED" ||
@@ -2127,7 +2134,7 @@ app.get("/", async (c) => {
       const live = await computeLive();
       if (sig) {
         try {
-          await writeSnapshot(
+          if (refusedReads(c.var.DB).length === 0) await writeSnapshot(
             c.var.DB,
             orgId,
             live as Record<string, unknown>,
@@ -2146,12 +2153,12 @@ app.get("/", async (c) => {
     return readOverviewFeed(
       c.var.DB,
       orgId,
-      { version: overviewV, period, todayYmd: todayISOTop, crossDay: crossDayCopy, sourceTables: OVERVIEW_SOURCE_TABLES, maxStaleMs: isPastMonth ? undefined : FEED_MAX_STALE_MS },
+      { version: overviewV, period, todayYmd: todayISOTop, crossDay: crossDayCopy, wait: c.get("freshCopy"), sourceTables: OVERVIEW_SOURCE_TABLES, maxStaleMs: isPastMonth ? undefined : FEED_MAX_STALE_MS },
       computeLive,
       c,
       () => invalidate(c, kvKey),
     );
-  });
+  }, c.get("freshCopy") ? { notBefore: Date.now() } : undefined);
 
   return c.json({ success: true, ...data });
 });
@@ -2223,10 +2230,10 @@ app.get("/revenue-split", async (c) => {
   if (denied) return denied;
   const orgId = getOrgId(c);
   const period = parseDashPeriod(c.req.query("period") ?? "all").key;
-  return c.json({ success: true, ...(await warmRevenueSplit(c, orgId, period)) });
+  return c.json({ success: true, ...(await warmRevenueSplit(c, orgId, period, c.get("freshCopy") ? { notBefore: Date.now() } : undefined)) });
 });
 
-export async function warmRevenueSplit(c: Context<Env>, orgId: string, period: string, opts?: { awaitStale?: boolean; onBuild?: () => void }) {
+export async function warmRevenueSplit(c: Context<Env>, orgId: string, period: string, opts?: { awaitStale?: boolean; notBefore?: number; onBuild?: () => void }) {
   const { cached } = await import("../lib/kv-cache");
   // A warmed period is recomputed every 30 minutes and may be read for a day.
   const warmed = revenueSplitWarmPeriods(myTodayISO()).includes(period);

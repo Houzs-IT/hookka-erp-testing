@@ -1,13 +1,14 @@
 // ---------------------------------------------------------------------------
 // older-payments — the money-out documents the desktop's Payment Vouchers list merges in beside the vouchers
-// (src/pages/accounting/index.tsx buildPayRows), shown on the phone READ-ONLY (Phase 8, F8-B1):
+// (src/pages/accounting/index.tsx buildPayRows), shown on the phone (Phase 8, F8-B1):
 //   SP  Supplier Payment            GET /api/supplier-payments                          (invoices:read)
 //   OCP Other Creditor Payment      GET /api/accounting/other-party-payments?type=CREDITOR   (accounting:read)
 //   FT  Fund Transfer (old page)    GET /api/accounting/fund-transfers                  (accounting:read)
 // They post when they are saved (no approval ladder), so a live one reads "Approved" and a void one "Cancelled",
 // as on the desktop's chips. A supplier / creditor payment that carries a voucher's own number is the same payment seen
 // from the other side: it is listed once, as the voucher (the desktop's rule), never twice here.
-// Pure — no network, no writes. The phone never voids, deletes or re-allocates these.
+// Void, delete and restore go to each document's own address (olderActions / olderActionUrl), as on the desktop; which
+// bills a payment covers is changed on its own page (OLDER_PAGE). Pure — no network.
 // ---------------------------------------------------------------------------
 
 export type OlderDoor = "SP" | "OCP" | "FT";
@@ -30,6 +31,8 @@ export type OlderPayment = {
   reference: string;
   note: string;
   totalSen: number;
+  /** ACTIVE, VOID or DELETED. */
+  state: string;
   /** true = live (posts on save), false = void / deleted. */
   active: boolean;
   /** A supplier payment line with no purchase invoice is an advance (the desktop's rule). */
@@ -52,7 +55,7 @@ export function buildOlderPayments(
     out.push({
       key: `SP:${g.paymentNo}`, door: "SP", no: g.paymentNo, date: day(g.date), party: g.supplierName ?? "", via: g.bankAccount ?? "",
       reference: g.reference ?? "", note: plural(g.lines.length, "invoice"), totalSen: g.totalBankSen,
-      active: (g.lifecycleState ?? "ACTIVE") === "ACTIVE",
+      state: g.lifecycleState ?? "ACTIVE", active: (g.lifecycleState ?? "ACTIVE") === "ACTIVE",
       advanceOpen: g.lines.filter((l) => !l.purchaseInvoiceId && l.amountSen > 0).reduce((s, l) => s + l.amountSen, 0) > 0,
       lines: g.lines.map((l) => ({ label: l.piNo || (l.purchaseInvoiceId ? "Invoice" : "Advance — no invoice yet"), sub: l.supplierInvoiceNo || undefined, sen: l.amountSen })),
     });
@@ -62,7 +65,7 @@ export function buildOlderPayments(
     out.push({
       key: `OCP:${g.paymentNo}`, door: "OCP", no: g.paymentNo, date: day(g.date), party: g.partyName, via: g.bankAccount ?? "",
       reference: g.reference ?? "", note: plural(g.lines.length, "bill"), totalSen: g.totalSen,
-      active: (g.lifecycleState ?? "ACTIVE") === "ACTIVE", advanceOpen: false,
+      state: g.lifecycleState ?? "ACTIVE", active: (g.lifecycleState ?? "ACTIVE") === "ACTIVE", advanceOpen: false,
       lines: g.lines.map((l) => ({ label: l.billNo || "Bill", sen: l.amountSen })),
     });
   }
@@ -70,7 +73,7 @@ export function buildOlderPayments(
     if (!t.no) continue;
     out.push({
       key: `FT:${t.no}`, door: "FT", no: t.no, date: day(t.date), party: `Transfer to ${t.toName || t.toAccount}`, via: t.fromAccount,
-      reference: "", note: t.description ?? "", totalSen: t.amountSen, active: (t.lifecycleState ?? "ACTIVE") === "ACTIVE", advanceOpen: false,
+      reference: "", note: t.description ?? "", totalSen: t.amountSen, state: t.lifecycleState ?? "ACTIVE", active: (t.lifecycleState ?? "ACTIVE") === "ACTIVE", advanceOpen: false,
       lines: [{ label: `${t.fromName || t.fromAccount} → ${t.toName || t.toAccount}`, sen: t.amountSen }],
     });
   }
@@ -89,5 +92,12 @@ export const parseOlderRouteId = (id: string): { door: OlderDoor; no: string } |
   return m ? { door: m[1] as OlderDoor, no: m[2] } : null;
 };
 
-/** What the phone may do with these documents: nothing but read. Void, delete, re-allocate stay on the desktop. */
-export const OLDER_PAYMENT_ACTIONS: readonly string[] = [];
+export type OlderAction = "void" | "delete" | "unvoid";
+/** What the desktop's row menu offers in this state (row-menu.ts lifecycleMenuItems). */
+export const olderActions = (state: string): OlderAction[] => (state === "VOID" ? ["unvoid", "delete"] : state === "DELETED" ? ["unvoid"] : ["void", "delete"]);
+/** The server's own gate on each document. */
+export const olderPerm = (door: OlderDoor): [string, string] => (door === "SP" ? ["invoices", "update"] : ["accounting", "update"]);
+export const olderActionUrl = (p: Pick<OlderPayment, "door" | "no">): string =>
+  `/api/${p.door === "SP" ? "supplier-payments" : p.door === "FT" ? "accounting/fund-transfers" : "accounting/other-party-payments"}/${encodeURIComponent(p.no)}/lifecycle`;
+/** The document's own computer page: the bills it covers, and printing. */
+export const OLDER_PAGE: Record<OlderDoor, string> = { SP: "/invoices/supplier-payments", OCP: "/accounting?tab=ocreditorpay", FT: "/accounting?tab=transfer" };

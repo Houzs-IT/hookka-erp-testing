@@ -18,10 +18,11 @@ const ENTRY = { tagName: "SCRIPT", src: "https://erp.test/assets/index-abc.js" }
 function openPage(store, duringWait = () => {}) {
   assert.ok(script, "index.html has no boot recovery script");
   const listeners = {};
-  const page = { delays: [], reloads: 0, message: "" };
-  const location = { origin: "https://erp.test", reload: () => page.reloads++ };
+  const page = { delays: [], reloads: 0, message: "", told: [] };
+  const location = { origin: "https://erp.test", pathname: "/sales", reload: () => page.reloads++ };
   vm.runInNewContext(script, {
     location,
+    fetch: async (url, init) => { page.told.push([url, JSON.parse(init.body).events[0]]); },
     sessionStorage: {
       getItem: (k) => store[k] ?? null,
       setItem: (k, v) => { store[k] = String(v); },
@@ -100,4 +101,19 @@ test("after the page has loaded, main.tsx owns recovery", () => {
 test("a run that stays up 10 s gives the next deploy a fresh count", () => {
   const main = readFileSync(resolve(process.cwd(), "src/main.tsx"), "utf8");
   assert.match(main, /setTimeout\(\(\)\s*=>\s*\{[\s\S]*?removeItem\('hookka-boot-attempts'\)[\s\S]*?\}, *10_000\)/);
+});
+
+test("System Health is told at the first miss and when the page gives up, not at every reload", () => {
+  const store = {};
+  const told = [];
+  for (let i = 0; i < 20; i++) {
+    const page = openPage(store);
+    page.fail(ENTRY);
+    told.push(...page.told);
+    if (!page.reloads) break;
+  }
+  assert.deepEqual(told.map(([url, e]) => [url, e.kind, e.route, e.msg, e.stack]), [
+    ["/api/fe-rum/event", "error", "/sales", "A page file is missing at the start", ENTRY.src],
+    ["/api/fe-rum/event", "error", "/sales", "The app could not load", ENTRY.src],
+  ]);
 });

@@ -65,7 +65,7 @@ import {
 } from "@/lib/fg-stickers";
 import { labelPrintCss } from "@/lib/label-print-css";
 import { type SequenceCard, type SequenceBlocker } from "@/api/lib/sequence-lock";
-import { coveringFabCut, enforcedSequenceBlockers, isMergedFabCut, SEQUENCE_UNLOCK_ROLES } from "@/api/lib/sequence-lock-scope";
+import { enforcedSequenceBlockers, fabCutFinder, isMergedFabCut, SEQUENCE_UNLOCK_ROLES } from "@/api/lib/sequence-lock-scope";
 import { asSequenceLockRefusal, departmentName, type SequenceLockRefusal } from "@/lib/sequence-unlock";
 import { SequenceUnlockDialog } from "@/components/sequence-unlock-dialog";
 import { jcMinutesTotal } from "@/lib/job-card-minutes";
@@ -1152,7 +1152,7 @@ export default function ProductionPage({
   // order can come back in the payload and be found client-side. The search is
   // purely client-side over haystackByPo, so the matching order MUST be in the
   // fetched payload first (gate 1 of 3 — see also dueFrag for gate 2, and on
-  // the per-dept grid the deptForceShowKeys search exemption for gate 3, which
+  // the per-dept grid revealDefaultFilters for gate 3, which
   // re-surfaces a matched COMPLETED row past the grid's seeded Status hide).
   // 2026-06-23.
   // HK-0225: a 2+ character search is matched on the server (GET ?q=), which
@@ -1683,10 +1683,8 @@ export default function ProductionPage({
   // defaultExcludedValues — it never CLEARS an already-applied default — so
   // flipping this to undefined on search was a no-op: the COMPLETED row that
   // matched the search stayed hidden (the v2 gate-3 attempt; corrected
-  // 2026-06-23). Search instead reveals the matching rows via forceShowKeys —
-  // which IS exempt from value filters (data-grid.tsx:2211-2218) — see
-  // deptForceShowKeys below. So keep the default-hide ON during search; the
-  // force-show allowlist surfaces exactly the searched rows.
+  // 2026-06-23). Search instead sets the grid's revealDefaultFilters, which
+  // lifts this default and no filter the operator set (HK-0229).
   const deptDefaultExcluded = clearAllActive ? undefined : DEPT_STATUS_EXCLUDE;
   // BUG-2026-06-23-004 force-show allowlist. Holds the DeptRow `id`
   // (`${po.id}:${jc.id}`) of every row the operator just batch-flipped to
@@ -3248,8 +3246,8 @@ export default function ProductionPage({
         // (OVERVIEW_TABLE_LS_KEY), so a fully-completed ("done") order is
         // dropped here. While a top-bar search is active, BYPASS these
         // dept-column filters so a searched COMPLETED / TRANSFERRED order
-        // surfaces on the Overview — exactly mirroring the dept grid's
-        // forceShowKeys search-exemption (deptForceShowKeys ~L3297) and the
+        // surfaces on the Overview (the dept grid lifts only its default Status
+        // hide, see revealDefaultFilters), like the
         // `filteredOrders` date-window `!q` skip (~L2774). The page-level
         // search/customer/state/category/date predicates already ran (in
         // filteredOrders), so a search that matches NOTHING leaves these rows
@@ -3581,12 +3579,13 @@ export default function ProductionPage({
       activeTab === "FAB_SEW"
         ? orders.flatMap((o) => (o.jobCards as unknown as SequenceCard[]).filter(isMergedFabCut))
         : [];
+    const coveringFabCut = fabCutFinder(mergedFc);
     for (const o of filteredOrders) {
       const own = o.jobCards as unknown as SequenceCard[];
       const cards = mergedFc.length
         ? [
             ...own,
-            ...coveringFabCut(o as unknown as Parameters<typeof coveringFabCut>[0], mergedFc).filter(
+            ...coveringFabCut(o as unknown as Parameters<typeof coveringFabCut>[0]).filter(
               (fc) => !own.some((x) => x.id === fc.id),
             ),
           ]
@@ -3805,34 +3804,6 @@ export default function ProductionPage({
       return { ...r, layout: lay?.name ?? "", layoutMetres: lay?.metres ?? "" };
     });
   }, [baseRows, activeTab, filteredOrders, workers, cutLookups, workOrderNumbers]);
-
-  // Force-show allowlist passed to the dept <DataGrid>. Two sources unioned:
-  //   1. forceShowCompletedIds — rows the operator just flipped to COMPLETED
-  //      this session (BUG-2026-06-23-004), kept visible despite the hide.
-  //   2. While a top-bar search is active — EVERY current deptRows id. This is
-  //      the dept-tab search fix (2026-06-23): the page already narrows the
-  //      grid to the search match upstream (filteredOrders filters `orders` by
-  //      haystackByPo at the SO/PO level, then buildBaseRows → baseRows →
-  //      deptRows carries only those orders' rows — deptRows is PRE-SEARCH-
-  //      FILTERED, it never holds a non-matching order). But the grid's seeded
-  //      hide-COMPLETED Status value-filter still drops a matched COMPLETED /
-  //      TRANSFERRED row, and the seed effect won't clear that filter without a
-  //      remount (which would wipe the multi-select). forceShowKeys IS exempt
-  //      from value filters (data-grid.tsx:2211-2218), so exempting the current
-  //      deptRows ids reveals exactly the searched rows — including the
-  //      completed/transferred ones — while a search that matches NOTHING
-  //      leaves deptRows empty (nothing to reveal). Only built while searching,
-  //      so with no search active this is just forceShowCompletedIds and the
-  //      grid is byte-identical. Does NOT feed the grid `key`, so it never
-  //      remounts the grid (selection + batch toolbar survive).
-  const deptForceShowKeys = useMemo<ReadonlySet<string>>(() => {
-    // A number in the sheet's own Search box shows its finished rows too: the
-    // grid still drops every row that does not have the number.
-    if (!searchActive && !numberTerm) return forceShowCompletedIds;
-    const next = new Set<string>(forceShowCompletedIds);
-    for (const r of deptRows) next.add(r.id);
-    return next;
-  }, [searchActive, numberTerm, forceShowCompletedIds, deptRows]);
 
   // Per-dept pill renderer. Click anywhere on the pill to fill the
   // completion date for that department's underlying JobCard. Filling
@@ -4366,6 +4337,10 @@ export default function ProductionPage({
     {
       key: "stockStatus",
       label: "Stock",
+      filterAccessor: (row) => {
+        const st = stockStatus?.[(row.wipKey ?? "").endsWith("::FAB_CUT") ? `${row.poId}|@FAB_CUT` : `${row.poId}|${row.wipKey ?? ""}|@${activeTab}`];
+        return st === "READY" ? "Ready" : st === "WAITING_PO" ? "Waiting PO" : st ? "Short" : "";
+      },
       type: "text",
       width: "104px",
       align: "center",
@@ -4642,6 +4617,7 @@ export default function ProductionPage({
       // users who never customized get the column shown.
       key: "scanCode",
       label: "Barcode",
+      noFilter: true,
       type: "text",
       width: "120px",
       sortable: false,
@@ -7228,9 +7204,9 @@ export default function ProductionPage({
         </div>
       )}
       {phoneDept && (
-        <button type="button" className="ml-auto block min-h-11 rounded-lg border border-[#D8D1C3] bg-white px-4 text-sm font-semibold text-[#374151]" aria-expanded={phoneTools} onClick={() => setPhoneTools((v) => !v)}>
-          {phoneTools ? "Hide tools" : "More"}
-        </button>
+        <div data-phone-head><button type="button" data-phone-fold className="ml-auto block min-h-11 rounded-lg border border-[#D8D1C3] bg-white px-4 text-sm font-semibold text-[#374151]" aria-expanded={phoneTools} onClick={() => setPhoneTools((v) => !v)}>
+          {phoneTools ? "Hide tools" : "Show the tools"}
+        </button></div>
       )}
       {(!phoneDept || phoneTools) && (
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -7788,13 +7764,8 @@ export default function ProductionPage({
             // COMPLETED stay visible (exempt from the hide-COMPLETED Status
             // filter) for the session. Changing this Set does NOT remount the
             // grid, so the checkbox selection + batch toolbar + chaining survive.
-            // deptForceShowKeys also folds in EVERY current deptRows id while a
-            // top-bar search is active (2026-06-23 dept-tab search fix) — those
-            // rows are already the search matches (deptRows is pre-search-
-            // filtered upstream), so this surfaces a searched COMPLETED /
-            // TRANSFERRED order that the seeded hide would otherwise drop, while
-            // a non-matching search reveals nothing (empty deptRows).
-            forceShowKeys={deptForceShowKeys}
+            forceShowKeys={forceShowCompletedIds}
+            revealDefaultFilters={searchActive || !!numberTerm}
             onSearchChange={setGridSearch}
             alwaysSearchKeys={["salesOrderNo"]}
             // Re-enabled 2026-05-10 after measuring a 5.4s React-render

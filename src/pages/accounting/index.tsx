@@ -18,6 +18,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SearchableSelect } from "@/components/ui/searchable-select";
+import { PhoneFilterButton } from "@/components/ui/phone-filter-button";
 import { DataGrid, type Column, type ContextMenuItem } from "@/components/ui/data-grid";
 import { MoneyInput } from "@/components/ui/money-input";
 import { KEYED_MONTHS, addMonthsYm, clearKeyedCode, keyedInputGroups, planTfFill, tfAutoTicks, tfDefaultTicks, tfToggleOffRow, tfPlanSchedule, tfSupplierLabel, tfTickRows, tfTickedPlan, tfToggleRow, tfToggleTick, type TfForecastSupplier, type TfTicks } from "@/lib/cashflow-forecast";
@@ -32,13 +33,18 @@ import { PettyCashScanButton, PettyScanSummary, ReceiptMark, type PettyScanResul
 import type { OpeningCredits } from "@/lib/aging-opening-credits";
 import { useVirtualRows } from "@/components/ui/virtual-rows";
 import { DeferredBlock } from "@/components/ui/deferred-block";
-import { formatDateTime, formatCurrency, formatDateDMY, formatRM, roundSen, todayYmdMY } from "@/lib/utils";
+import { useIncrementalList } from "@/components/ui/incremental-list";
+import { formatDateTime, formatCurrency, formatDateDMY, formatRM, roundSen, todayYmdMY, monthYmdMY } from "@/lib/utils";
 import { docNoFromDescription, monthLabel as drillMonthLabel, shortBankName } from "@/lib/ledger-drill";
 import { comboCandidates, pickAction, pickCandidates, pickState, suggestionFor, PICK_MAX } from "@/lib/bank-pick";
 import { COA_SECTIONS, COA_SECTION_BAND, codeCheck, coaSectionOf, defaultCashFlowFor, groupParentsIn, isPnlType, nextFreeCode, normalBalanceOf } from "@/lib/coa-form";
 import { clearFaQueue, faRemarkFor, fixedAssetPrefills, putFaQueue, readFaQueue, withoutRegistered, type FaPrefill } from "@/lib/fixed-asset-prompt";
 import { addDays as tfAddDays, tfLineRoom, tfOverLimitWarning } from "@/lib/trade-finance";
 import { guessAccount, findDuplicate, linesWithTax, normPayee, normDocNo, type LearnedLine, type AccountGuess, type KnownDoc } from "@/lib/scan-account-learn";
+import { vouchersWithBill } from "@/lib/vouchers-with-bill";
+import { OR_LIST, PV_LIST, usePagedDocs } from "@/lib/use-paged-docs";
+import type { ListReply } from "@/lib/use-older-list";
+import { ShowOlder } from "@/components/ui/show-older";
 // Every money field on this page is `type="text" inputMode="decimal"` — the
 // browser lets a comma through, and `parseFloat("12,000")` is 12. One parser,
 // and a null the caller must refuse. See src/lib/parse-money.ts.
@@ -111,6 +117,7 @@ import { buildCustomerPaymentVoucher, hasUnallocated, unallocatedSen } from "@/l
 // The Payments hub lists this page's own vouchers PLUS the two payment
 // documents recorded on their own pages, and prints each through its own
 // builder (owner 2026-09-28 「other creditor 的 payment 没出现在 payment voucher?」).
+import { fundTransferReference } from "@/lib/pv-transfer";
 import { buildSupplierPaymentVoucher } from "@/lib/supplier-payment-voucher";
 import type { SupplierPaymentGroup } from "@/lib/supplier-payment-alloc";
 import type { PaymentRecord } from "@/types";
@@ -120,6 +127,7 @@ import { useFiscalYears } from "./use-fiscal-years";
 import { fyKey, fyqKey, fyQuarters } from "@/lib/fiscal-year";
 import { TfDrawDetail, TfRepaidRows, type TfDrawRow, type TfRepaidDraw, type TfSourceRow } from "./tabs/TradeFinanceBlock";
 import { groupBsEntries } from "@/lib/bs-groups";
+import { balanceSheetExport, cashFlowAoa, glAccountExport, glFlatExport, glGroupedExport, plMonthlyAoa, plStatementAoa, plStatementNames, stockSummaryExport, stockTotals, trialBalanceExport, type StockSummaryData } from "@/lib/finance-report-exports";
 import { tfLineSummary } from "@/lib/trade-finance";
 import { TradeFinanceLinesCard } from "./tabs/TradeFinanceLinesCard";
 import { FxTab } from "./tabs/FxTab";
@@ -141,7 +149,7 @@ import { SegmentedChips } from "@/components/finance/segmented-chips";
 import { fmtDocDate, activeTotalSen, pvStatus, foreignPayStatus, receiptStatus, pendingReceiptsFirst, weekdayOf, type FinStatus, type FinTone } from "@/lib/finance-daily";
 import { drawCashPositionImage, tfDueByMonthEnd } from "@/lib/cash-position-image";
 import { financePage } from "@/lib/finance-nav";
-import { glLink, monthEnd, asAtDate, monthOptions, tbSections, fmtAmt, fmtLedgerBal, fmtPctOfSales, checkLabel, periodLabel, periodMonths, foldStatementRows, plMonthHeads, type TbSectionKey } from "@/lib/finance-reports";
+import { glLink, monthEnd, asAtDate, monthOptions, tbSections, fmtAmt, fmtLedgerBal, fmtPctOfSales, checkLabel, periodLabel, periodMonths, foldStatementRows, plMonthHeads, sourceHref, type TbSectionKey } from "@/lib/finance-reports";
 import { ReportToolbar, PeriodStepper, DetailLevels, DownloadMenu, CheckStrip, ReportFrame, AccountMultiPicker, SegmentedSwitch, EditLayoutToggle, EditLayoutBanner, KpiCards, StatusBanner, ForecastToggle, HidePastMonthsToggle } from "@/components/finance/report-shell";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
 import { statusLabel, deptLabel } from "@/lib/status-labels";
@@ -1731,7 +1739,7 @@ function StockTakeTab() {
   const { confirm } = useConfirm();
   const [groups, setGroups] = useState<string[] | null>(null);
   const [entries, setEntries] = useState<{ itemGroup: string; ym: string; valueSen: number }[]>([]);
-  const [ym, setYm] = useState(() => new Date().toISOString().slice(0, 7));
+  const [ym, setYm] = useState(() => monthYmdMY());
   // Edits keyed by `${ym}::${itemGroup}` (not by group alone) so switching the
   // month never needs an effect to reset stale values from another month — the
   // displayed value is derived straight from state + `entries` on every render.
@@ -6401,20 +6409,8 @@ function MonthlyPlTab({ line }: { line: PlLine }) {
   const lastGrand = rows.filter((r) => r.kind === "grandtotal").pop();
   const toggle = (gid: string) => { setLevel(null); setCollapsed((s) => { const n = new Set(s); if (n.has(gid)) n.delete(gid); else n.add(gid); return n; }); };
 
-  const buildExport = (): (string | number)[][] => {
-    // Each column → two cells: RM amount + % of net sales (beside, not below).
-    // The columns on screen only (Hide past months), so the file says what the page shows.
-    const header: (string | number)[] = ["Item"];
-    for (const [c] of vis) { header.push(c.forecast ? `${c.label} Forecast` : c.label, "%"); }
-    const aoa: (string | number)[][] = [header];
-    for (const r of rows) {
-      if (r.kind === "gap") continue;
-      const row: (string | number)[] = [r.label];
-      for (const [, j] of vis) row.push(((r.values[j] ?? 0) / 100).toFixed(2), `${(r.pctValues[j] ?? 0).toFixed(1)}%`);
-      aoa.push(row);
-    }
-    return aoa;
-  };
+  // The columns on screen only (Hide past months), so the file says what the page shows.
+  const buildExport = (): Aoa => plMonthlyAoa(vis, rows);
   const fileBase = `monthly-pl-${data?.anchor ?? anchor}-${line}${basis === "received" ? "-received" : ""}`;
   const exportSub = `${data?.fyLabel ?? ""} · ${line}${pastNote}${basis === "received" ? " · Purchases by goods received" : ""}`;
   const downloads = [
@@ -6994,27 +6990,8 @@ function PLStatementTab({ line }: { line: PlLine }) {
   const lastGrand = rows.filter((r) => r.kind === "grandtotal").pop();
 
   // Export: every row (indented by depth), with both money columns.
-  const buildExport = (): Aoa => {
-    const aoa: Aoa = [["ITEM", "FY YTD (RM)", "YTD %", `${periodLabel(period, "")} (RM)`, "%"]];
-    for (const r of rows) {
-      if (r.kind === "gap") { aoa.push(["", "", "", "", ""]); continue; }
-      const indent = "  ".repeat(r.depth) + (r.kind === "group" ? "› " : "");
-      aoa.push([
-        indent + r.label,
-        r.ytdSen === undefined ? "" : (r.ytdSen / 100).toFixed(2),
-        r.ytdSen === undefined || !(ytdNet > 0) ? "" : `${((r.ytdSen / ytdNet) * 100).toFixed(1)}%`,
-        r.periodSen === undefined ? "" : (r.periodSen / 100).toFixed(2),
-        r.periodSen === undefined || !(net > 0) ? "" : `${((r.periodSen / net) * 100).toFixed(1)}%`,
-      ]);
-    }
-    return aoa;
-  };
-  const lineName = line === "all" ? "Overall" : line === "sofa" ? "Sofa" : "Bedframe";
-  const exportTitle = `P&L ${lineName}`;
-  // The period's own words (a financial-year key reads "Q1 FY 2026/27"),
-  // and a file name without the key's ":" (item 9).
-  const exportSub = `Period: ${periodLabel(period, "")} · ${data?.fyLabel ?? ""}${basis === "received" ? " · Purchases by goods received" : ""}`;
-  const fileBase = `PL-${line}-${period.replace(/[^0-9A-Za-z-]+/g, "_")}${basis === "received" ? "-received" : ""}`;
+  const buildExport = (): Aoa => plStatementAoa({ rows, period, net, ytdNet });
+  const { title: exportTitle, sub: exportSub, file: fileBase } = plStatementNames({ line, period, fyLabel: data?.fyLabel, received: basis === "received" });
   const downloads = [
     { label: "Export to Excel", onSelect: () => { void exportReportXlsx(`${fileBase}.xlsx`, exportTitle.slice(0, 28), buildExport()); } },
     { label: "Print / PDF", onSelect: () => { void exportReportPdf(`${fileBase}.pdf`, exportTitle, exportSub, buildExport(), { print: true }); } },
@@ -7691,7 +7668,13 @@ function ScanPrefillButton({ label, onResult, allDocs, startOpen }: { label: str
 type ScanMemory = { history: LearnedLine[]; known: KnownDoc[] };
 let scanMemoryPromise: Promise<ScanMemory> | null = null;
 function forgetScanMemory() { scanMemoryPromise = null; }
-function loadScanMemory(): Promise<ScanMemory> {
+// `billNos`: the numbers about to be checked. The voucher list holds only the
+// newest vouchers, so these are looked up over all of them.
+async function loadScanMemory(billNos: (string | null | undefined)[]): Promise<ScanMemory> {
+  const [memory, found] = await Promise.all([readScanMemory(), vouchersWithBill(billNos)]);
+  return found.length ? { history: memory.history, known: [...memory.known, ...found] } : memory;
+}
+function readScanMemory(): Promise<ScanMemory> {
   if (!scanMemoryPromise) {
     scanMemoryPromise = (async () => {
       const get = async <T,>(url: string): Promise<T[]> => {
@@ -7702,7 +7685,7 @@ function loadScanMemory(): Promise<ScanMemory> {
         } catch { return []; }
       };
       const [pvs, bills, pis] = await Promise.all([
-        get<PvRow>("/api/accounting/payment-vouchers"),
+        get<PvRow>(PV_LIST),
         get<OtherPartyBill>("/api/accounting/other-party-bills?type=CREDITOR"),
         // A purchase invoice keyed from the same supplier bill is a duplicate
         // too. Finance accounts without purchase-invoice access just skip it.
@@ -7804,7 +7787,7 @@ function ScanVouchers({ accounts, bankCash, onDone, onOpenInForm }: {
     const run = ++runRef.current;
     setPhase("scanning");
     setProgress(files.map((f) => ({ name: f.name, state: "queued" })));
-    const memory = await loadScanMemory();
+    const memory = await readScanMemory();
     const already = vouchers.flatMap((v) => v.docs);
     const found: ScanVoucher[] = [];
     for (let i = 0; i < files.length; i++) {
@@ -7816,6 +7799,7 @@ function ScanVouchers({ accounts, bankCash, onDone, onOpenInForm }: {
         const j = (await res.json()) as { success?: boolean; error?: string; data?: ScanFinanceResult };
         if (!j?.success || !j.data) throw new Error(j?.error || "scan failed");
         const docs: ScanFinanceDoc[] = j.data.docs?.length ? j.data.docs : [j.data];
+        const known = [...memory.known, ...await vouchersWithBill(docs.map((d) => d.docNo))];
         let unread = 0;
         docs.forEach((d, k) => {
           const printed = d.lines.length ? d.lines : d.totalSen ? [{ description: d.docNo ?? files[i].name, amountSen: d.totalSen }] : [];
@@ -7827,7 +7811,7 @@ function ScanVouchers({ accounts, bankCash, onDone, onOpenInForm }: {
             return { description: l.description, amountSen: l.amountSen, accountCode: guess?.accountCode ?? "", guess };
           });
           // Already on the books, or the same receipt twice in this table.
-          const dup = findDuplicate(memory.known, d.docNo, payee)
+          const dup = findDuplicate(known, d.docNo, payee)
             ?? findDuplicate([...already, ...found.flatMap((v) => v.docs)].map((o) => ({ docNo: o.billNo, payee: o.payee, ref: `${o.fileName} (this scan)` })), d.docNo, payee);
           const doc: ScanDoc = {
             key: `${run}:${i}:${k}`, file: files[i], fileName: files[i].name, docIndex: k, docCount: docs.length,
@@ -8127,14 +8111,15 @@ function SelfCheckTab() {
     type Recon = { driftSen: number; items: { kind: string; kindLabel?: string; ref: string; supplierName?: string; customerName?: string; contributionSen: number; note?: string }[]; unexplainedResidualSen: number };
     type Ctrl = { driftControlVsPiSen?: number; driftControlVsInvoicesSen?: number; tradeControlSen: number; netOutstandingSen: number };
     type Tb = { totalDr: number; totalCr: number; balanced: boolean };
-    type Pv = { id: string; pvNo: string; date: string; totalSen: number; status: string; approvalState?: string | null; approval_state?: string | null; accrued: number; settledAt: string | null; payee: string | null }[];
+    type PvItem = { pvNo: string; date: string; totalSen: number; approvalState: string; payee: string | null };
+    type PvSummary = { waiting: { count: number; totalSen: number; stale: number; items: PvItem[] }; accruedUnpaid: { count: number; totalSen: number; items: PvItem[] } };
     type Cp = { tickWarnings: { account: string; day: string; sourceId: string; amountSen: number }[]; awaitingApproval?: { pvNo: string; state: string; amountSen: number }[] };
     type Chain = { months: { month: string }[]; issues: { kind: string; month: string; detail: string }[] };
     type Coa = { code: string; name: string; specialAccountType: string | null }[];
     const [apC, arC, apR, arR, tb, pvs, cp, coa] = await Promise.all([
       g<Ctrl>("/api/accounting/ap-control"), g<Ctrl>("/api/accounting/ar-control"),
       g<Recon>("/api/accounting/ap-reconciliation"), g<Recon>("/api/accounting/ar-reconciliation"),
-      g<Tb>("/api/accounting/trial-balance"), g<Pv>("/api/accounting/payment-vouchers"),
+      g<Tb>("/api/accounting/trial-balance"), g<PvSummary>("/api/accounting/payment-vouchers/summary"),
       g<Cp>(`/api/accounting/cash-position?date=${todayYmdMY()}`), g<Coa>("/api/accounting/coa"),
     ]);
     const banks = (coa ?? []).filter((a) => a.specialAccountType === "SBK" || a.specialAccountType === "SCH");
@@ -8159,21 +8144,20 @@ function SelfCheckTab() {
       headline: !tb ? "Could not load" : tb.balanced ? `ΣDR = ΣCR = ${formatCurrency(tb.totalDr)}` : `ΣDR ${formatCurrency(tb.totalDr)} ≠ ΣCR ${formatCurrency(tb.totalCr)} — off by ${formatCurrency(Math.abs(tb.totalDr - tb.totalCr))}`,
       fixHref: "/accounting?tab=tb", fixLabel: "Open Trial Balance",
     });
-    const pending = (pvs ?? []).filter((v) => v.status !== "VOID" && ((v.approvalState ?? v.approval_state) ?? "APPROVED") !== "APPROVED");
-    const stale = pending.filter((v) => v.date < new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10));
+    const pending = pvs?.waiting;
     out.push({
       key: "pv", title: "Payment vouchers waiting on the approval ladder",
-      ok: pending.length === 0 ? true : stale.length === 0 ? null : false,
-      headline: pending.length === 0 ? "Nothing waiting" : `${pending.length} not posted yet · ${formatCurrency(pending.reduce((s, v) => s + v.totalSen, 0))}${stale.length ? ` · ${stale.length} older than 7 days` : ""}`,
-      items: pending.slice(0, 12).map((v) => ({ label: `${v.pvNo} · ${v.date} · ${v.payee ?? ""} · ${((v.approvalState ?? v.approval_state) ?? "").toLowerCase()}`, amount: v.totalSen })),
+      ok: !pending ? null : pending.count === 0 ? true : pending.stale === 0 ? null : false,
+      headline: !pending ? "Could not load" : pending.count === 0 ? "Nothing waiting" : `${pending.count} not posted yet · ${formatCurrency(pending.totalSen)}${pending.stale ? ` · ${pending.stale} older than 7 days` : ""}`,
+      items: pending?.items.map((v) => ({ label: `${v.pvNo} · ${v.date} · ${v.payee ?? ""} · ${v.approvalState.toLowerCase()}`, amount: v.totalSen })),
       fixHref: "/accounting?tab=payments", fixLabel: "Open Payment Vouchers",
     });
-    const accruedOpen = (pvs ?? []).filter((v) => v.status !== "VOID" && v.accrued === 1 && !v.settledAt && ((v.approvalState ?? v.approval_state) ?? "APPROVED") === "APPROVED");
+    const accruedOpen = pvs?.accruedUnpaid;
     out.push({
       key: "accrued", title: "Accrued vouchers not yet paid",
-      ok: accruedOpen.length === 0 ? true : null,
-      headline: accruedOpen.length === 0 ? "None outstanding" : `${accruedOpen.length} accrued, unpaid · ${formatCurrency(accruedOpen.reduce((s, v) => s + v.totalSen, 0))}`,
-      items: accruedOpen.slice(0, 12).map((v) => ({ label: `${v.pvNo} · ${v.date} · ${v.payee ?? ""}`, amount: v.totalSen })),
+      ok: accruedOpen?.count === 0 ? true : null,
+      headline: !accruedOpen ? "Could not load" : accruedOpen.count === 0 ? "None outstanding" : `${accruedOpen.count} accrued, unpaid · ${formatCurrency(accruedOpen.totalSen)}`,
+      items: accruedOpen?.items.map((v) => ({ label: `${v.pvNo} · ${v.date} · ${v.payee ?? ""}`, amount: v.totalSen })),
       fixHref: "/accounting?tab=payments", fixLabel: "Settle on Payment Vouchers",
     });
     const tw = cp?.tickWarnings ?? [];
@@ -8610,6 +8594,7 @@ function ApInvoicesTab({ accounts }: { accounts: ChartOfAccount[] }) {
           value={kind}
           onChange={setKind}
         />
+        <div data-phone-filters className="contents">
         <SegmentedChips
           options={AP_STATUS_CHIPS.map((ch) => ({ key: ch.key, label: ch.label, count: statusCount(ch.key) }))}
           value={status}
@@ -8617,6 +8602,7 @@ function ApInvoicesTab({ accounts }: { accounts: ChartOfAccount[] }) {
         />
         <div className="w-64">
           <SearchableSelect value={supplier} onChange={setSupplier} options={supplierOpts} placeholder="All suppliers" allowClear />
+        </div>
         </div>
       </div>
       {/* Tick rows → print them (bills as vouchers, purchase invoices as their PDF) or take them to Excel. */}
@@ -9058,6 +9044,7 @@ function ArInvoicesTab({ accounts }: { accounts: ChartOfAccount[] }) {
           value={kind}
           onChange={setKind}
         />
+        <div data-phone-filters className="contents">
         <SegmentedChips
           options={AR_STATUS_CHIPS.map((ch) => ({ key: ch.key, label: ch.label, count: statusCount(ch.key) }))}
           value={status}
@@ -9065,6 +9052,7 @@ function ArInvoicesTab({ accounts }: { accounts: ChartOfAccount[] }) {
         />
         <div className="w-64">
           <SearchableSelect value={customer} onChange={setCustomer} options={customerOpts} placeholder="All customers / debtors" allowClear />
+        </div>
         </div>
       </div>
       {/* Tick rows → print them (bills as vouchers, invoices as their PDF) or take them to Excel. */}
@@ -9531,7 +9519,7 @@ function OtherPartyBillsManager({ parties, accounts, side, formOnly }: { parties
     // earlier bills and vouchers (owner 2026-10-01, plan batch 3) — the
     // register's name first, then the letterhead; the party's last account
     // stays the fallback, and is all a debtor bill uses.
-    const memory = side === "CREDITOR" ? await loadScanMemory() : null;
+    const memory = side === "CREDITOR" ? await loadScanMemory([d.docNo]) : null;
     if (memory) setScanMemory(memory);
     const acctFor = (desc: string): { counterAccount: string; hint?: ScanHint } => {
       if (!memory) return { counterAccount: lastAcct };
@@ -9731,7 +9719,7 @@ function OtherPartyBillsManager({ parties, accounts, side, formOnly }: { parties
             <div>
               <label className="text-xs font-medium text-[#6B7280] mb-1 block">Reference No</label>
               <input type="text" value={form.referenceNo} onChange={(e) => setForm({ ...form, referenceNo: e.target.value })}
-                onBlur={() => { if (side === "CREDITOR" && form.referenceNo.trim()) void loadScanMemory().then(setScanMemory); }}
+                onBlur={() => { if (side === "CREDITOR" && form.referenceNo.trim()) void loadScanMemory([form.referenceNo]).then(setScanMemory); }}
                 placeholder="their invoice / DO no" className="w-full rounded-md border border-[#E2DDD8] px-3 py-2 text-sm" />
               {refDup && <p className="text-[11px] text-[#9A3A2D] font-semibold mt-0.5">Already recorded: {knownRefLabel(refDup.ref)}</p>}
             </div>
@@ -10422,32 +10410,6 @@ type GlRow = {
   runningSen: number;
 };
 
-// Best-effort deep link for a ledger leg's source document.
-function sourceHref(sourceType: string, sourceId: string): string | null {
-  switch (sourceType) {
-    case "invoice":
-    case "invoice_void":
-      return `/invoices/${sourceId}`;
-    case "payment":
-    case "payment_bounce":
-      return "/invoices/payments";
-    case "credit_note":
-      return "/invoices/credit-notes";
-    case "debit_note":
-      return "/invoices/debit-notes";
-    // A purchase invoice opens ITSELF, not the list (owner 2026-09-29 「直接点开
-    // invoice，而不是跳去 purchase invoice list」 — same rule as AP Invoices);
-    // the leg's sourceId is the PI's id. A supplier payment goes to the page
-    // that lists supplier payments.
-    case "purchase_invoice":
-      return `/procurement/pi/${encodeURIComponent(sourceId)}`;
-    case "supplier_payment":
-      return "/invoices/supplier-payments";
-    default:
-      return null; // manual / manual_reversal / year_close — no doc page
-  }
-}
-
 // Phase 2 follow-up (owner): Trial Balance is its OWN tab now — just the
 // statement, no inquiry attached.
 function TrialBalanceTab() {
@@ -10498,21 +10460,7 @@ function TrialBalanceTab() {
   ]];
 
   // The download carries what is on screen (folded sections as one line).
-  const buildExport = (): { aoa: Aoa; kinds: PdfRowKind[] } => {
-    const aoa: Aoa = [["Code", "Account", "Debit (RM)", "Credit (RM)"]];
-    const kinds: PdfRowKind[] = [];
-    const push = (row: (string | number)[], kind: PdfRowKind) => { aoa.push(row); kinds.push(kind); };
-    const n = (sen: number) => (sen ? sen / 100 : "");
-    for (const s of secs) {
-      const open = isOpen(s.key);
-      push(["", s.label, open ? "" : n(s.debitSen), open ? "" : n(s.creditSen)], "section");
-      if (!open) continue;
-      for (const r of s.rows) push([r.accountCode, `  ${r.accountName}`, n(r.debitSen), n(r.creditSen)], undefined);
-      push(["", `Total ${s.label}`, n(s.debitSen), n(s.creditSen)], "subtotal");
-    }
-    if (tb) push(["", "TOTAL", tb.totalDr / 100, tb.totalCr / 100], "grand");
-    return { aoa, kinds };
-  };
+  const buildExport = () => trialBalanceExport(secs, isOpen, tb);
   const fileBase = `trial-balance-${asOf}`;
   const downloads = [
     { label: "Export to Excel", onSelect: () => { void exportReportXlsx(`${fileBase}.xlsx`, "Trial Balance", buildExport().aoa, { moneyFormat: true }); } },
@@ -10841,6 +10789,45 @@ type GlGrouped = {
     rows: { id: string; day: string; description: string; sourceType: string; sourceId: string; deDesc: string; debitSen: number; creditSen: number; runningSen: number }[];
   }[];
 };
+// One account's entries. A big account (848 in one month) is drawn as the reader
+// scrolls; a filler of the same height keeps the scrollbar right.
+function LedgerLines({ rows, openSource, sourceCell }: {
+  rows: GlGrouped["accounts"][number]["rows"];
+  openSource: (href: string | null) => (() => void) | undefined;
+  sourceCell: (sourceType: string, sourceId: string, href: string | null) => ReactNode;
+}) {
+  const { count, hasMore, sentinelRef } = useIncrementalList<HTMLTableRowElement>({ total: rows.length, enabled: rows.length > 80 });
+  return (
+    <>
+      {rows.slice(0, count).map((r) => {
+        const href = sourceHref(r.sourceType, r.sourceId);
+        return (
+          <tr
+            key={r.id}
+            data-row="line"
+            style={{ height: GL_ROW_PX }}
+            onDoubleClick={openSource(href)}
+            title={href ? "Double-click to open the source" : undefined}
+            className={href ? "cursor-pointer" : undefined}
+          >
+            <td className="text-[12px] text-[#6B7280]">{fmtDocDate(r.day)}</td>
+            <td className="text-[#1F1D1B]">{r.description}</td>
+            <td className="text-[12px] text-[#6B7280]">{r.deDesc}</td>
+            <td className="text-[12px]">{sourceCell(r.sourceType, r.sourceId, href)}</td>
+            <td data-cell="num split">{r.debitSen ? formatCurrency(r.debitSen) : ""}</td>
+            <td data-cell="num">{r.creditSen ? formatCurrency(r.creditSen) : ""}</td>
+            <td data-cell="num">{fmtLedgerBal(r.runningSen)}</td>
+          </tr>
+        );
+      })}
+      {hasMore && (
+        <tr ref={sentinelRef} aria-hidden="true">
+          <td colSpan={7} style={{ height: (rows.length - count) * GL_ROW_PX, padding: 0 }} />
+        </tr>
+      )}
+    </>
+  );
+}
 type GlOne = {
   account: { code: string; name: string; type: string };
   debitNormal?: boolean;
@@ -10971,33 +10958,11 @@ function GeneralLedgerTab({ accounts }: { accounts: ChartOfAccount[] }) {
 
   // The download carries the view on screen.
   const period = `${from ? fmtDocDate(from) : "From the start"} – ${to ? fmtDocDate(to) : "today"}${ledger !== "all" ? ` · ${ledger === "general" ? "General" : ledger}` : ""}`;
-  const buildExport = (): { aoa: Aoa; kinds: PdfRowKind[] } | null => {
-    const n = (sen: number) => (sen ? sen / 100 : "");
-    const kinds: PdfRowKind[] = [];
-    if (account && gl) {
-      const aoa: Aoa = [["Date", "Description", "Source", "Debit (RM)", "Credit (RM)", "Balance (RM)"]];
-      aoa.push(["", "Balance B/F", "", "", "", drCr(gl.openingSen) / 100]); kinds.push("section");
-      for (const r of gl.rows) { aoa.push([String(r.postedAt).slice(0, 10), r.description, `${r.sourceType} ${r.sourceId}`, n(r.debitSen), n(r.creditSen), drCr(r.runningSen) / 100]); kinds.push(undefined); }
-      aoa.push(["", "Total", "", (gl.totalDebitSen ?? 0) / 100, (gl.totalCreditSen ?? 0) / 100, drCr(gl.closingSen) / 100]); kinds.push("grand");
-      return { aoa, kinds };
-    }
-    if (view === "grouped" && report) {
-      const aoa: Aoa = [["Account", "Date", "Description", "DE Account", "Source", "Debit (RM)", "Credit (RM)", "Balance (RM)"]];
-      for (const a of report.accounts) {
-        aoa.push([`${a.code} ${a.name}`, "", "Balance B/F", "", "", "", "", a.openingSen / 100]); kinds.push("section");
-        for (const r of a.rows) { aoa.push(["", r.day, r.description, r.deDesc, `${r.sourceType} ${r.sourceId}`, n(r.debitSen), n(r.creditSen), r.runningSen / 100]); kinds.push(undefined); }
-        aoa.push([`${a.code} total`, "", "", "", "", a.totalDr / 100, a.totalCr / 100, a.closingSen / 100]); kinds.push("subtotal");
-      }
-      aoa.push(["TOTAL", "", "", "", "", report.grandDr / 100, report.grandCr / 100, ""]); kinds.push("grand");
-      return { aoa, kinds };
-    }
-    if (view === "flat" && all) {
-      const aoa: Aoa = [["Date", "Account", "Description", "Source", "Debit (RM)", "Credit (RM)"]];
-      for (const r of all.rows) { aoa.push([String(r.postedAt).slice(0, 10), `${r.accountCode} ${r.accountName}`, r.description, `${r.sourceType} ${r.sourceId}`, n(r.debitSen), n(r.creditSen)]); kinds.push(undefined); }
-      return { aoa, kinds };
-    }
-    return null;
-  };
+  const buildExport = () =>
+    account && gl ? glAccountExport(gl, drCr)
+    : view === "grouped" && report ? glGroupedExport(report)
+    : view === "flat" && all ? glFlatExport(all)
+    : null;
   const fileBase = `general-ledger${account ? `-${account}` : ""}${from ? `-${from}` : ""}${to ? `-${to}` : ""}`;
   const downloads = [
     { label: "Export to Excel", onSelect: () => { const x = buildExport(); if (x) void exportReportXlsx(`${fileBase}.xlsx`, "General Ledger", x.aoa, { moneyFormat: true }); } },
@@ -11047,7 +11012,8 @@ function GeneralLedgerTab({ accounts }: { accounts: ChartOfAccount[] }) {
         </FinanceTitleActions>
       )}
 
-      <div className="flex flex-wrap items-end gap-3">
+      <PhoneFilterButton />
+      <div data-phone-filters className="flex flex-wrap items-end gap-3">
         {scopeSelect}
         <GlField label="View">
           <select aria-label="View" value={view} onChange={(e) => { setView(e.target.value as typeof view); }} className={GL_CTRL}>
@@ -11133,27 +11099,7 @@ function GeneralLedgerTab({ accounts }: { accounts: ChartOfAccount[] }) {
                               <td colSpan={6}>Balance B/F</td>
                               <td data-cell="num">{fmtLedgerBal(a.openingSen)}</td>
                             </tr>
-                            {a.rows.map((r) => {
-                              const href = sourceHref(r.sourceType, r.sourceId);
-                              return (
-                                <tr
-                                  key={r.id}
-                                  data-row="line"
-                                  style={{ height: GL_ROW_PX }}
-                                  onDoubleClick={openSource(href)}
-                                  title={href ? "Double-click to open the source" : undefined}
-                                  className={href ? "cursor-pointer" : undefined}
-                                >
-                                  <td className="text-[12px] text-[#6B7280]">{fmtDocDate(r.day)}</td>
-                                  <td className="text-[#1F1D1B]">{r.description}</td>
-                                  <td className="text-[12px] text-[#6B7280]">{r.deDesc}</td>
-                                  <td className="text-[12px]">{sourceCell(r.sourceType, r.sourceId, href)}</td>
-                                  <td data-cell="num split">{r.debitSen ? formatCurrency(r.debitSen) : ""}</td>
-                                  <td data-cell="num">{r.creditSen ? formatCurrency(r.creditSen) : ""}</td>
-                                  <td data-cell="num">{fmtLedgerBal(r.runningSen)}</td>
-                                </tr>
-                              );
-                            })}
+                            <LedgerLines rows={a.rows} openSource={openSource} sourceCell={sourceCell} />
                             <tr data-row="sub" style={{ height: GL_ROW_PX }}>
                               <td colSpan={4}>Total</td>
                               <td data-cell="num split">{formatCurrency(a.totalDr)}</td>
@@ -11459,7 +11405,9 @@ async function attachmentToPages(a: PvAttachment): Promise<string[]> {
     const pages: string[] = [];
     for (let p = 1; p <= pdf.numPages; p++) {
       const page = await pdf.getPage(p);
-      const viewport = page.getViewport({ scale: 1.5 });
+      // 180 dpi for A4; a page of any size stops at the pixels of an A4 one, more than print-voucher's 240 mm can show.
+      const full = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: Math.min(2.5, 2105 / Math.max(full.width, full.height)) });
       const canvas = document.createElement("canvas");
       canvas.width = Math.ceil(viewport.width);
       canvas.height = Math.ceil(viewport.height);
@@ -11467,6 +11415,7 @@ async function attachmentToPages(a: PvAttachment): Promise<string[]> {
       if (!ctx) throw new Error(`${a.filename}: canvas unavailable`);
       await page.render({ canvasContext: ctx, viewport, canvas }).promise;
       pages.push(canvas.toDataURL("image/jpeg", 0.85));
+      canvas.width = 0; // frees the bitmap now, not at garbage collection
     }
     if (!pages.length) throw new Error(`${a.filename}: PDF has no pages`);
     return pages;
@@ -11558,11 +11507,12 @@ const payDoorChip = (d: PayDoor) => (
 const spAdvanceOpenSen = (g: SupplierPaymentGroup) =>
   g.lines.filter((l) => !l.purchaseInvoiceId && l.amountSen > 0).reduce((s, l) => s + l.amountSen, 0);
 
-function buildPayRows(pv: PvRow[] | null, sp: SupplierPaymentGroup[] | null, ocp: PaymentGroup[] | null, ft: FtRow[] | null = null): PayRow[] {
+function buildPayRows(pv: PvRow[] | null, sp: SupplierPaymentGroup[] | null, ocp: PaymentGroup[] | null, ft: FtRow[] | null = null, olderApNos: readonly string[] = []): PayRow[] {
   // An AP voucher's settlement document carries the voucher's own number — it
   // is the same payment seen from the other side, so it is listed once, as the
   // voucher (which owns the ladder trail and the attachments).
-  const pvNos = new Set((pv ?? []).map((r) => r.pvNo).filter(Boolean));
+  // `olderApNos`: so is one whose voucher is on an older page, not loaded yet.
+  const pvNos = new Set([...(pv ?? []).map((r) => r.pvNo).filter(Boolean), ...olderApNos]);
   const rows: PayRow[] = (pv ?? []).map((r) => ({
     door: r.pvKind === "AP" ? "AP" : r.pvKind === "TRANSFER" ? "TR" : "PV",
     key: `v:${r.id}`, no: r.pvNo, date: String(r.date ?? "").slice(0, 10),
@@ -11820,7 +11770,7 @@ type PvLineDraft = { accountCode: string; description: string; amount: string; h
 function PaymentsTab({ accounts }: { accounts: ChartOfAccount[] }) {
   const { toast } = useToast();
   const { confirm } = useConfirm();
-  const [rows, setRows] = useState<PvRow[] | null>(null);
+  const [firstPvs, setFirstPvs] = useState<ListReply<PvRow> | null>(null);
   // The two payment documents recorded on their own pages — listed here too
   // (owner 2026-09-28). Read-only on this page apart from print / void, which
   // go to their own endpoints.
@@ -11852,6 +11802,9 @@ function PaymentsTab({ accounts }: { accounts: ChartOfAccount[] }) {
   // The status chip; search, dates, bank and door are the grid's own search
   // box and column funnels (finance v2).
   const [statusFilter, setStatusFilter] = useState<PvStatusChip>("ALL");
+  // The grid's search box and the chip ask the server too once there are more
+  // vouchers than the page first reads.
+  const [listSearch, setListSearch] = useState("");
   // The ticked rows — the grid owns the ticks (only the checkbox changes
   // them); a batch clears them by bumping the token.
   const [picked, setPicked] = useState<PayGridRow[]>([]);
@@ -11860,6 +11813,10 @@ function PaymentsTab({ accounts }: { accounts: ChartOfAccount[] }) {
   // Ladder actions in flight (single or batch) — buttons disable meanwhile.
   const [ladderBusy, setLadderBusy] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const pvList = usePagedDocs<PvRow>(PV_LIST, firstPvs, {
+    status: statusFilter === "ALL" ? null : statusFilter, search: listSearch, openId: editingId ?? confirmBankId ?? detailPvId,
+  });
+  const rows = firstPvs ? pvList.rows : null;
   // Duplicate (owner 2026-10-20 「duplicate 可以做」): the number of the
   // document a NEW voucher was copied from (shown in the form's title).
   const [copyOf, setCopyOf] = useState<string | null>(null);
@@ -11981,11 +11938,13 @@ function PaymentsTab({ accounts }: { accounts: ChartOfAccount[] }) {
   );
 
   const load = useCallback(() => {
-    fetch("/api/accounting/payment-vouchers")
-      .then((r) => r.json() as Promise<{ success?: boolean; data?: PvRow[]; migrationMissing?: boolean }>)
+    // The older pages, the search answer and the counts are read again too.
+    invalidateCachePrefix("/api/accounting/payment-vouchers");
+    fetch(PV_LIST)
+      .then((r) => r.json() as Promise<ListReply<PvRow> & { migrationMissing?: boolean }>)
       .then((j) => {
         if (j?.success) {
-          setRows(j.data ?? []);
+          setFirstPvs(j);
           setMigrationMissing(!!j.migrationMissing);
         }
       })
@@ -12041,14 +12000,20 @@ function PaymentsTab({ accounts }: { accounts: ChartOfAccount[] }) {
   // Every money-out door in one list, newest first (owner 2026-09-28). A
   // foreign door has no ladder — it posts when it is saved — so it reads as
   // Approved on the chips, Cancelled once voided.
-  const payRows = useMemo(() => buildPayRows(rows, spRows, ocpRows, ftRows), [rows, spRows, ocpRows, ftRows]);
-  const payLoading = rows === null || spRows === null || ocpRows === null || ftRows === null;
+  const olderApNos = pvList.counts?.apNos;
+  const payRows = useMemo(() => buildPayRows(rows, spRows, ocpRows, ftRows, olderApNos), [rows, spRows, ocpRows, ftRows, olderApNos]);
+  const payLoading = rows === null || spRows === null || ocpRows === null || ftRows === null || pvList.countsLoading;
   const matchesChip = (row: PayRow, chip: PvStatusChip) => {
     if (chip === "ALL") return true;
     if (chip === "ADVANCE_OPEN") return row.state === "ACTIVE" && row.advanceOpen && (!row.pv || isPosted(row.pv));
     return (row.state !== "ACTIVE" ? "CANCELLED" : row.pv ? chipOf(row.pv) : "APPROVED") === chip;
   };
-  const chipCount = (chip: PvStatusChip) => payRows.filter((r) => matchesChip(r, chip)).length;
+  // Vouchers not loaded yet are counted by the server; the other doors are whole.
+  const chipCount = (chip: PvStatusChip) => {
+    const inChip = payRows.filter((r) => matchesChip(r, chip));
+    const { counts } = pvList;
+    return counts ? (chip === "ALL" ? counts.all : counts.byStatus[chip] ?? 0) + inChip.filter((r) => !r.pv).length : inChip.length;
+  };
   const doorCount = (d: PayDoor) => payRows.filter((r) => r.door === d).length;
   // The list (finance v2): the chip narrows it here; the grid's search (with
   // the settled bill numbers) and its funnels do the rest. A supplier payment
@@ -12681,9 +12646,9 @@ function PaymentsTab({ accounts }: { accounts: ChartOfAccount[] }) {
   };
 
   const applyScan = async (d: ScanFinanceResult, file: File) => {
-    const memory = await loadScanMemory();
-    setScanMemory(memory);
     const docs: ScanFinanceDoc[] = d.docs?.length ? d.docs : [d];
+    const memory = await loadScanMemory([form.billNo, ...docs.map((x) => x.docNo)]);
+    setScanMemory(memory);
     const scanned: PvLineDraft[] = docs.flatMap((doc) => {
       const printed = doc.lines.length ? doc.lines : doc.totalSen ? [{ description: doc.docNo ?? file.name, amountSen: doc.totalSen }] : [];
       return linesWithTax(printed, doc.taxSen, doc.totalSen).map((l): PvLineDraft => {
@@ -13230,7 +13195,7 @@ function PaymentsTab({ accounts }: { accounts: ChartOfAccount[] }) {
                         <>
                           <div>
                             <label className={fieldLabel}>Bill no. <span className="normal-case font-normal text-[#9CA3AF]">(the supplier's own)</span></label>
-                            <input type="text" placeholder="Filled when the bill is scanned" value={form.billNo} onChange={(e) => setForm({ ...form, billNo: e.target.value })} onBlur={() => { if (form.billNo.trim()) void loadScanMemory().then(setScanMemory); }} className={`${selCls} w-full`} />
+                            <input type="text" placeholder="Filled when the bill is scanned" value={form.billNo} onChange={(e) => setForm({ ...form, billNo: e.target.value })} onBlur={() => { if (form.billNo.trim()) void loadScanMemory([form.billNo]).then(setScanMemory); }} className={`${selCls} w-full`} />
                             {billDups.length > 0 && <div className="text-[11px] text-[#9A3A2D] font-semibold mt-1">Already recorded: {billDups.map((k) => `${k.docNo} → ${knownRefLabel(k.ref)}`).join(" · ")}</div>}
                           </div>
                           <div>
@@ -13434,17 +13399,22 @@ function PaymentsTab({ accounts }: { accounts: ChartOfAccount[] }) {
             headerMenu
             reorderableHeaders
             exportName="Payment Vouchers"
+            onSearchChange={setListSearch}
+            fetchAllRows={pvList.cut
+              ? async () => buildPayRows(await pvList.readAll(), spRows, ocpRows, ftRows, olderApNos).filter((row) => matchesChip(row, statusFilter)).map((row) => payGridRow(row, accounts))
+              : undefined}
             footerLabel={(shown) => (
-              <span title={`Every payment out, whichever page it was recorded on: ${doorCount("PV")} voucher · ${doorCount("AP")} AP · ${doorCount("TR")} transfer · ${doorCount("SP")} supplier · ${doorCount("OCP")} other creditor · ${doorCount("FT")} old fund transfer`}>
-                Total · {shown} shown <span className="text-[11px] font-normal">of {payRows.length}</span>
+              <span title={`${pvList.cut ? "Loaded so far" : "Every payment out"}, whichever page it was recorded on: ${doorCount("PV")} voucher · ${doorCount("AP")} AP · ${doorCount("TR")} transfer · ${doorCount("SP")} supplier · ${doorCount("OCP")} other creditor · ${doorCount("FT")} old fund transfer`}>
+                Total · {shown} shown <span className="text-[11px] font-normal">of {chipCount("ALL")}</span>
               </span>
             )}
-            emptyMessage="No payments match"
+            emptyMessage={pvList.searchPending ? "Searching older payments…" : "No payments match"}
             loading={payLoading}
             maxHeight="calc(100vh - 260px)"
           />
         </CardContent>
       </Card>
+      <ShowOlder list={pvList} />
 
       {detailPvId && (() => {
         const r = (rows ?? []).find((x) => x.id === detailPvId);
@@ -13860,12 +13830,23 @@ function ReceiptsHubTab({ accounts }: { accounts: ChartOfAccount[] }) {
   const parties = useOtherPartiesList();
   const [cust, setCust] = useState<PaymentRecord[] | null>(null);
   const [od, setOd] = useState<PaymentGroup[] | null>(null);
-  const [ors, setOrs] = useState<OrRow[] | null>(null);
+  const [firstOrs, setFirstOrs] = useState<ListReply<OrRow> | null>(null);
+  const [chip, setChip] = useState<ReceiptChip>("ALL");
+  // Double-click → detail popup (resolved from `rows` by key so it refreshes).
+  const [detailKey, setDetailKey] = useState<string | null>(null);
+  // The grid's search box and the Cancelled chip ask the server too once there
+  // are more official receipts than the page first reads.
+  const [listSearch, setListSearch] = useState("");
+  const orList = usePagedDocs<OrRow>(OR_LIST, firstOrs, {
+    status: chip === "CANCELLED" ? "CANCELLED" : null, search: listSearch, openId: detailKey?.startsWith("r:") ? detailKey.slice(2) : null,
+  });
+  const ors = firstOrs ? orList.rows : null;
   const [ver, setVer] = useState(0);
   const reload = useCallback(() => {
     invalidateCachePrefix("/api/payments");
     invalidateCachePrefix("/api/invoices");
     invalidateCachePrefix("/api/customers");
+    invalidateCachePrefix("/api/accounting/official-receipts");
     setVer((v) => v + 1);
   }, []);
   useEffect(() => {
@@ -13875,8 +13856,8 @@ function ReceiptsHubTab({ accounts }: { accounts: ChartOfAccount[] }) {
       .then((j) => { if (!dead) setCust(Array.isArray(j) ? j : (j?.success ? j.data ?? [] : [])); }).catch(() => { if (!dead) setCust([]); });
     fetch(`/api/accounting/other-party-payments?type=DEBTOR&${bust}`, { cache: "no-store" }).then((r) => r.json() as Promise<{ success?: boolean; data?: PaymentGroup[] }>)
       .then((j) => { if (!dead) setOd(j?.success ? j.data ?? [] : []); }).catch(() => { if (!dead) setOd([]); });
-    fetch(`/api/accounting/official-receipts?${bust}`, { cache: "no-store" }).then((r) => r.json() as Promise<{ success?: boolean; data?: OrRow[] }>)
-      .then((j) => { if (!dead) setOrs(j?.success ? j.data ?? [] : []); }).catch(() => { if (!dead) setOrs([]); });
+    fetch(`${OR_LIST}&${bust}`, { cache: "no-store" }).then((r) => r.json() as Promise<ListReply<OrRow>>)
+      .then((j) => { if (!dead) setFirstOrs(j?.success ? j : { data: [] }); }).catch(() => { if (!dead) setFirstOrs({ data: [] }); });
     return () => { dead = true; };
   }, [ver]);
 
@@ -13899,7 +13880,7 @@ function ReceiptsHubTab({ accounts }: { accounts: ChartOfAccount[] }) {
   const openDoor = (k: ReceiptKind) => { clearForms(); setDoor(door === k ? null : k); };
   const closeDoor = () => { setDoor(null); clearForms(); };
 
-  const rows = useMemo<ReceiptHubRow[]>(() => [
+  const hubRows = useCallback((orRows: OrRow[] | null): ReceiptHubRow[] => [
     ...(cust ?? []).map((p): ReceiptHubRow => ({
       kind: "CUSTOMER", key: `c:${p.id}`, no: p.receiptNumber, date: String(p.date ?? "").slice(0, 10), from: p.customerName ?? "",
       via: String(p.method ?? "").replace(/_/g, " "), totalSen: Number(p.amount) || 0, lifecycleState: p.lifecycleState ?? "ACTIVE",
@@ -13910,17 +13891,24 @@ function ReceiptsHubTab({ accounts }: { accounts: ChartOfAccount[] }) {
       via: g.bankAccount ?? "", totalSen: g.totalSen, lifecycleState: g.lifecycleState ?? "ACTIVE",
       note: `${g.lines.length} bill${g.lines.length === 1 ? "" : "s"}`, od: g,
     })),
-    ...(ors ?? []).map((r): ReceiptHubRow => ({
+    ...(orRows ?? []).map((r): ReceiptHubRow => ({
       kind: "OFFICIAL", key: `r:${r.id}`, no: r.orNo, date: String(r.date ?? "").slice(0, 10), from: r.receivedFrom ?? "",
       via: r.payTo ?? "", totalSen: r.totalSen, lifecycleState: r.status === "VOID" ? "VOID" : (r.lifecycleState ?? "ACTIVE"),
       note: r.description ?? "", or: r,
     })),
-  ].sort((a, b) => b.date.localeCompare(a.date) || b.no.localeCompare(a.no)), [cust, od, ors]);
+  ].sort((a, b) => b.date.localeCompare(a.date) || b.no.localeCompare(a.no)), [cust, od]);
+  const rows = useMemo(() => hubRows(ors), [hubRows, ors]);
   const loading = cust === null || od === null || ors === null;
 
-  const [chip, setChip] = useState<ReceiptChip>("ALL");
   const matches = (r: ReceiptHubRow, c: ReceiptChip) => c === "ALL" ? true : c === "CANCELLED" ? r.lifecycleState !== "ACTIVE" : r.kind === c;
-  const chipCount = (c: ReceiptChip) => rows.filter((r) => matches(r, c)).length;
+  // Official receipts not loaded yet are counted by the server; the other two are whole.
+  const chipCount = (c: ReceiptChip) => {
+    const inChip = rows.filter((r) => matches(r, c));
+    const { counts } = orList;
+    if (!counts) return inChip.length;
+    const official = c === "CANCELLED" ? counts.byStatus.CANCELLED : c === "ALL" || c === "OFFICIAL" ? counts.all : 0;
+    return official + inChip.filter((r) => !r.or).length;
+  };
   // The list (finance v2): the chip narrows it; the grid's search and column
   // funnels do the rest (dates are the Date funnel). Memoised — the grid's
   // selection emission compares row identity (BUG-CLASSES C24).
@@ -13928,8 +13916,6 @@ function ReceiptsHubTab({ accounts }: { accounts: ChartOfAccount[] }) {
     () => rows.filter((r) => matches(r, chip)).map((r) => receiptGridRow(r, accounts)),
     [rows, chip, accounts],
   );
-  // Double-click → detail popup (resolved from `rows` by key so it refreshes).
-  const [detailKey, setDetailKey] = useState<string | null>(null);
   // The ticked rows — the grid owns the ticks (only the checkbox changes them).
   const [picked, setPicked] = useState<ReceiptGridRow[]>([]);
   const [clearPickedToken, setClearPickedToken] = useState(0);
@@ -14119,15 +14105,20 @@ function ReceiptsHubTab({ accounts }: { accounts: ChartOfAccount[] }) {
             headerMenu
             reorderableHeaders
             exportName="Receipts"
+            onSearchChange={setListSearch}
+            fetchAllRows={orList.cut
+              ? async () => hubRows(await orList.readAll()).filter((r) => matches(r, chip)).map((r) => receiptGridRow(r, accounts))
+              : undefined}
             footerLabel={(shown) => (
-              <span>Total · {shown} shown <span className="text-[11px] font-normal">of {rows.length}</span></span>
+              <span>Total · {shown} shown <span className="text-[11px] font-normal">of {chipCount("ALL")}</span></span>
             )}
-            emptyMessage="No receipts match"
+            emptyMessage={orList.searchPending ? "Searching older receipts…" : "No receipts match"}
             loading={loading}
             maxHeight="calc(100vh - 260px)"
           />
         </CardContent>
       </Card>
+      <ShowOlder list={orList} />
 
       {detailKey && (() => {
         const r = rows.find((x) => x.key === detailKey);
@@ -14188,11 +14179,7 @@ type FtRow = {
 // Only the text after "Transfer <no> ·" changes (PUT …/description rewrites the
 // two ledger legs' text); the accounts, amount and date stay as posted — to
 // change those, void and post again.
-const ftReferenceOf = (t: FtRow): string => {
-  const d = String(t.description ?? "");
-  const head = `Transfer ${t.no}`;
-  return d === head ? "" : d.startsWith(`${head} · `) ? d.slice(head.length + 3) : d;
-};
+const ftReferenceOf = (t: FtRow): string => fundTransferReference(t.no, t.description);
 // Confirm bank amount (Currency & FX step 4, owner 2026-10-20): the RM the bank
 // actually debited for a foreign-currency AP payment that posted at the
 // payment's rate. The server re-states the settlement under the same number —
@@ -14660,13 +14647,7 @@ function StockSummaryTab() {
   const today = todayYmdMY();
   const [month, setMonth] = useState(() => today.slice(0, 7));
   const monthOpts = useMemo(() => monthOptions(today.slice(0, 7), 18), [today]);
-  const report = useReport<{
-    rows: { group: string; description: string; openingSen: number; purchasesSen: number; consumptionSen: number; closingSen: number; balanced: boolean; accounts: { stock: string; opening: string; closing: string } }[];
-    wip: { openingSen: number; closingSen: number };
-    fg: { openingSen: number; closingSen: number };
-    totals: { openingSen: number; purchasesSen: number; consumptionSen: number; closingSen: number };
-    posted: boolean;
-  }>(`/api/accounting/stock-summary?period=${month}`);
+  const report = useReport<StockSummaryData>(`/api/accounting/stock-summary?period=${month}`);
   const data = report.current ? report.data : null;
 
   const lineReport = useReport<{
@@ -14689,20 +14670,8 @@ function StockSummaryTab() {
   const amt = (sen: number) => (sen === 0 ? "-" : fmtAmt(sen));
   // TOTAL STOCK = raw materials + work in progress + finished goods, each the
   // server's own figure (the design's total line).
-  const stockOpening = data ? data.totals.openingSen + data.wip.openingSen + data.fg.openingSen : 0;
-  const stockClosing = data ? data.totals.closingSen + data.wip.closingSen + data.fg.closingSen : 0;
-  const buildExport = (): { aoa: Aoa; kinds: PdfRowKind[] } => {
-    const aoa: Aoa = [["Code", "Material Group", "Opening (RM)", "Purchases (RM)", "Consumption (RM)", "Closing (RM)"]];
-    const kinds: PdfRowKind[] = [];
-    if (!data) return { aoa, kinds };
-    const n = (sen: number) => sen / 100;
-    for (const r of data.rows) { aoa.push([r.accounts.stock, r.description, n(r.openingSen), n(r.purchasesSen), n(r.consumptionSen), n(r.closingSen)]); kinds.push(undefined); }
-    aoa.push(["", "RAW MATERIAL TOTAL", n(data.totals.openingSen), n(data.totals.purchasesSen), n(data.totals.consumptionSen), n(data.totals.closingSen)]); kinds.push("subtotal");
-    aoa.push(["330-8000", "WORK IN PROGRESS", n(data.wip.openingSen), "", "", n(data.wip.closingSen)]); kinds.push(undefined);
-    aoa.push(["330-9000", "FINISHED GOODS", n(data.fg.openingSen), "", "", n(data.fg.closingSen)]); kinds.push(undefined);
-    aoa.push(["", "TOTAL STOCK", n(stockOpening), n(data.totals.purchasesSen), n(data.totals.consumptionSen), n(stockClosing)]); kinds.push("grand");
-    return { aoa, kinds };
-  };
+  const { openingSen: stockOpening, closingSen: stockClosing } = stockTotals(data);
+  const buildExport = () => stockSummaryExport(data);
   const fileBase = `stock-summary-${month}`;
   const downloads = [
     { label: "Export to Excel", onSelect: () => { void exportReportXlsx(`${fileBase}.xlsx`, "Stock Summary", buildExport().aoa, { moneyFormat: true }); } },
@@ -14847,7 +14816,7 @@ function StockSummaryTab() {
         costs (no-issue factory materials, SST, admin) are apportioned by the sales ratio shown, in the Phase-5 split P&L.
       </p>
 
-      <WipDetailCard month={month} reloadKey={0} />
+      <WipDetailCard month={month} />
     </div>
   );
 }
@@ -14872,17 +14841,10 @@ const wipLineLabel = (cat: string | null) => {
   return c ? c.charAt(0).toUpperCase() + c.slice(1).toLowerCase() : "—";
 };
 
-function WipDetailCard({ month, reloadKey }: { month: string; reloadKey: number }) {
+function WipDetailCard({ month }: { month: string }) {
   const today = todayYmdMY();
-  const [wip, setWip] = useState<WipDetail | null>(null);
-  useEffect(() => {
-    let stale = false;
-    fetch(`/api/accounting/wip-detail?asOf=${month}`)
-      .then((r) => r.json() as Promise<{ success?: boolean; data?: WipDetail }>)
-      .then((j) => { if (!stale && j?.success && j.data) setWip(j.data); })
-      .catch(() => {});
-    return () => { stale = true; };
-  }, [month, reloadKey]);
+  // Answered from the kept copy, asked again when that one was behind (useReport).
+  const wip = useReport<WipDetail>(`/api/accounting/wip-detail?asOf=${month}`).data;
   // A month still loading shows nothing rather than the last month's orders.
   if (!wip || wip.asOf !== month || wip.basis === "none") return null;
   const amt = (sen: number) => (sen === 0 ? "-" : fmtAmt(sen));
@@ -18866,35 +18828,7 @@ function BalanceSheetTab() {
 
   // The download carries the sheet in the same arrangement, every account —
   // a parent's row with its subtotal, its accounts under it (as on screen at L4).
-  const buildExport = (): { aoa: Aoa; kinds: PdfRowKind[] } => {
-    const aoa: Aoa = [["Code", "Account", "Amount (RM)"]];
-    const kinds: PdfRowKind[] = [];
-    const push = (row: (string | number)[], kind: PdfRowKind) => { aoa.push(row); kinds.push(kind); };
-    const sec = (title: string, entries: BalanceSheetEntry[], total: number) => {
-      push(["", title, ""], "section");
-      for (const it of groupBsEntries(entries)) {
-        if (it.kind === "line") {
-          const e = it.entry;
-          push([e.accountCode === "NP-CURRENT" ? "" : e.accountCode, `  ${e.accountName}`, e.balance / 100], undefined);
-          continue;
-        }
-        push([it.code, `  ${it.name}`, it.totalSen / 100], "group");
-        for (const e of it.members) push([e.accountCode, `      ${e.accountName}`, e.balance / 100], undefined);
-      }
-      push(["", `Total ${title.replace("Less: ", "")}`, total / 100], "subtotal");
-    };
-    sec("Fixed Assets (Net)", fixedAssets, totalFixedAssets);
-    push(["", "CURRENT ASSETS LESS CURRENT LIABILITIES", ""], "section");
-    sec("Current Assets", currentAssets, totalCurrentAssets);
-    sec("Less: Current Liabilities", currentLiabilities, totalCurrentLiab);
-    push(["", "Net Current Assets", netCurrent / 100], "subtotal");
-    push(["", "FIXED ASSETS + CURRENT ASSETS − CURRENT LIABILITIES", leftTotal / 100], "grand");
-    push(["", "FINANCED BY", ""], "section");
-    sec("Equity", equityItems, totalEquity);
-    sec("Non-Current Liabilities", longTermLiabilities, totalLongTermLiab);
-    push(["", "TOTAL EQUITY + NON-CURRENT LIABILITIES", rightTotal / 100], "grand");
-    return { aoa, kinds };
-  };
+  const buildExport = () => balanceSheetExport(bsData);
   const fileBase = `balance-sheet-${period}${company ? `-${company}` : ""}`;
   const asAtLabel = `As At End Of ${periodLabel(period, today)}`;
   const downloads = [
@@ -20341,17 +20275,8 @@ function CashFlowTab() {
   };
   const visibleRows = (edit ? rows : cleanRows).filter((r) => !hiddenByCollapse(r));
 
-  const buildExport = (): Aoa => {
-    // With the forecast on, each month has up to three columns: say which is which.
-    const head: (string | number)[] = ["ITEM", ...cols.map((c) => (fcData && !c.accum ? `${c.label} ${cfColWord(c)}` : c.label))];
-    const aoa: Aoa = [head];
-    for (const r of cleanRows) {
-      if (r.kind === "gap") { aoa.push([]); continue; }
-      const indent = "  ".repeat(r.depth) + (r.kind === "group" ? "› " : "");
-      aoa.push([indent + r.label, ...r.values.map((v) => (v === null ? "" : (v / 100).toFixed(2)))]);
-    }
-    return aoa;
-  };
+  // With the forecast on, each month has up to three columns: the head says which is which.
+  const buildExport = (): Aoa => cashFlowAoa(cols, cleanRows, fcData ? cfColWord : null);
 
   const isDropTarget = (r: CfApiRow) => edit && (r.kind === "group" || r.kind === "section") && !!r.section;
 

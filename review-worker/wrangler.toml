@@ -1,0 +1,42 @@
+# The store-review copy, reached only through REVIEW_APP in the root wrangler.toml. Steps:
+# docs/STORE-REVIEW-COPY.md.
+#
+# HYPERDRIVE here is a SECOND Hyperdrive config that logs in as hookka_review.
+# Never put the live site's id here: the Worker checks its login and refuses to
+# serve with one that can read anything outside the review schema.
+#
+# The KV namespace and the R2 bucket are new and used by nothing else.
+#
+# No secrets and no other bindings, on purpose: the Worker passes the app only
+# the settings it names (src/api/lib/review-app.ts).
+name = "hookka-erp-review"
+main = "src/index.ts"
+compatibility_date = "2026-04-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = false
+preview_urls = false
+
+[[hyperdrive]]
+binding = "HYPERDRIVE"
+id = "cfe400e8b4434496ab4430e0afa61325"
+
+[[kv_namespaces]]
+binding = "SESSION_CACHE"
+id = "7c5d4d5a6b5c409492e39b08ff30b560"
+
+# Its own bucket, for this copy only. The business's files are in Supabase
+# Storage, which this Worker has no key to.
+[[r2_buckets]]
+binding = "REVIEW_FILES"
+bucket_name = "hookka-review-files"
+
+[placement]
+mode = "smart"
+
+[vars]
+API_CORS_ORIGIN = "https://erp.hookka.com,https://hookka-erp-testing.pages.dev"
+APP_URL = "https://erp.hookka.com"
+RESEND_FROM_EMAIL = "Store review <noreply@store-review.invalid>"
+
+[observability]
+enabled = true

@@ -113,7 +113,7 @@ test("loaded once per read request: document dates, account aliases, labour to d
   const api = read("src/api/routes/accounting.ts");
   assert.match(api, /const loadDocDateResolver = \(db: Env\["Variables"\]\["DB"\]\): Promise<DocDateCtx> =>\n\s+requestMemo\("doc-dates", \(\) => timed\("doc-dates", \(\) => loadDocDateResolverUntimed\(db\)\)\);/);
   assert.match(read("src/api/lib/account-resolver.ts"), /return requestMemo\("account-resolver", \(\) => loadAccountResolverFresh\(db\)\);/);
-  assert.match(read("src/api/lib/labour-to-date.ts"), /requestMemo\(`labour-to-date:\$\{orgId\}:\$\{ym\}`, \(\) => timed\("labour-to-date", \(\) => loadLabourToDateUntimed\(db, orgId, ym\)\)\);/);
+  assert.match(read("src/api/lib/labour-to-date.ts"), /requestMemo\(`labour-to-date:\$\{orgId\}:\$\{ym\}`, \(\) => timed\("labour-to-date", \(\) => whole\(db, \(\) => loadLabourToDateUntimed\(db, orgId, ym\)\)\)\);/);
   const gw = api.slice(api.indexOf("async function glWindowSignedUntimed("), api.indexOf("const glWindowSigned = timedFn("));
   assert.match(gw, /requestMemo\(trace \? "ledger-legs:trace" : "ledger-legs", \(\) => db\.prepare\(trace/);
   assert.match(gw, /requestMemo\("coa-name-type", \(\) => db\.prepare\("SELECT code, name, type FROM chart_of_accounts"\)/);

@@ -1,4 +1,6 @@
 import { humanizeError, httpWords, serverWords } from "@/lib/humanize-error";
+import { saveDoStatuses } from "@/lib/bulk-do-status";
+import { saveTruckOnOrders } from "@/lib/do-truck";
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { ColumnResizer } from "@/components/ui/resizable-columns";
 import { useColumnWidths } from "@/lib/use-column-widths";
@@ -52,6 +54,7 @@ import {
   Upload,
 } from "lucide-react";
 import DeliveryAgentTab from "./agent-tab";
+import { getCurrentUser } from "@/lib/auth";
 import type { DeliveryOrder, ThreePLProvider, Customer } from "@/types";
 import DoQrDialog from "@/components/delivery/do-qr-dialog";
 import { fetchDoQrDataUrl } from "@/lib/do-qr";
@@ -238,6 +241,8 @@ type BillableLinesResponse = {
   totalQty: number;
   invoicedQty: number;
   remainingQty: number;
+  /** Came back and not re-delivered: not billable now, billable later. */
+  cameBackQty?: number;
   fullyInvoiced: boolean;
   liveInvoiceCount: number;
   legacyInvoiceNo: string | null;
@@ -605,6 +610,11 @@ const DO_SEARCH_KEYS = [
   "customerName",
   "vehicleNo",
 ];
+/** The delivery states of a DO, as its State column shows them. */
+const statesOfRow = (row: DeliveryOrderRow): string =>
+  Array.from(
+    new Set((row.items || []).map((it) => (it as DOItem & { hubState?: string }).hubState).filter(Boolean)),
+  ).join(", ") || row.hubState || row.hubBranch;
 const PO_SEARCH_KEYS = [
   "salesOrderNo",
   "poNo",
@@ -928,6 +938,8 @@ export default function DeliveryPage() {
   // Top-level "Orders" / "3PL" / "Agent" tab — URL-synced so refresh and
   // back/forward both keep the user where they were.
   const [pageTab, setPageTab] = useUrlState<"orders" | "3pl" | "agent">("section", "orders");
+  // The assistant covers every customer; the server refuses a salesperson.
+  const showAgent = getCurrentUser()?.role?.toUpperCase() !== "SALES";
   const [showImport, setShowImport] = useState(false);
   const [deliveryOrders, setDeliveryOrders] = useState<DeliveryOrderRow[]>([]);
   // Whole-table search matches (across every status), populated only while a
@@ -1021,6 +1033,8 @@ export default function DeliveryPage() {
   // picks WHICH lines and HOW MUCH of each. This is the state behind that
   // picker: what the backend says is still un-invoiced, and what was ticked.
   const [invoiceLines, setInvoiceLines] = useState<BillableLine[] | null>(null);
+  // Came back and not re-delivered: not on this invoice, billable later.
+  const [invoiceCameBackQty, setInvoiceCameBackQty] = useState(0);
   const [invoiceLinesLoading, setInvoiceLinesLoading] = useState(false);
   const [invoiceLinesError, setInvoiceLinesError] = useState<string | null>(null);
   // doItemId -> quantity to bill on this invoice. Absent / 0 = not billed now.
@@ -2814,26 +2828,14 @@ export default function DeliveryPage() {
 
       // Stamp the chosen lorry + driver onto every DO in the run (overwrite),
       // reusing the DO edit path so driver/vehicle names denormalize the same
-      // way. Sequential to avoid hammering the heavy DO write path.
+      // way.
       if (plProviderId || plVehicleId || plDriverPersonId) {
         const truckBody = {
           providerId: plProviderId || null,
           vehicleId: plVehicleId || null,
           driverId: plDriverPersonId || null,
         };
-        const failed: string[] = [];
-        for (const d of dos) {
-          try {
-            const tr = await fetch(`/api/delivery-orders/${d.id}`, {
-              method: "PUT",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(truckBody),
-            });
-            if (!tr.ok) failed.push(d.doNo);
-          } catch {
-            failed.push(d.doNo);
-          }
-        }
+        const failed = await saveTruckOnOrders(dos, truckBody);
         if (failed.length) {
           toast.error(
             `Packing list created, but driver/lorry didn't save on ${failed.length} DO(s): ${failed.slice(0, 3).join(", ")}`,
@@ -2916,6 +2918,7 @@ export default function DeliveryPage() {
         pl.packingNo,
         false,
         plQrDataUrl,
+        pl.createdAt,
       );
     } catch (e) {
       toast.error(humanizeError(e, "Failed to generate packing list"));
@@ -3027,22 +3030,7 @@ export default function DeliveryPage() {
         vehicleId: plVehicleId || null,
         driverId: plDriverPersonId || null,
       };
-      const failed: string[] = [];
-      // All at once: one after another made "Saving..." sit for as long as the list is long.
-      await Promise.all(
-        dos.map(async (d) => {
-          try {
-            const tr = await fetch(`/api/delivery-orders/${d.id}`, {
-              method: "PUT",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(truckBody),
-            });
-            if (!tr.ok) failed.push(d.doNo);
-          } catch {
-            failed.push(d.doNo);
-          }
-        }),
-      );
+      const failed = await saveTruckOnOrders(dos, truckBody);
       if (failed.length) {
         toast.error(
           `Saved, but driver/lorry didn't update on ${failed.length} DO(s): ${failed.slice(0, 3).join(", ")}`,
@@ -3194,8 +3182,8 @@ export default function DeliveryPage() {
     })();
   };
 
-  // Wei Siang 2026-05-16: bulk Mark Dispatched / Mark Delivered run
-  // the DO PUTs SEQUENTIALLY, not in parallel. Each DO transition is
+  // Wei Siang 2026-05-16: bulk Mark Dispatched / Mark Delivered save
+  // the DOs SEQUENTIALLY, not in parallel. Each DO transition is
   // a heavy multi-statement batch (fg_units, COGS, auto-invoice, SO
   // status cascade). Firing 25 in parallel caused:
   //   - "deadlock detected": two DELIVERED batches UPDATE the same
@@ -3207,39 +3195,20 @@ export default function DeliveryPage() {
   //     constraint violation.
   // Running one-at-a-time lets each batch commit before the next
   // starts: invoice numbers stay unique, no concurrent SO-row locks.
-  // Slower for big selections but correct; the operator does this
-  // once per dispatch run, not in a hot loop.
   const runBulkDoTransition = async (
     doIds: string[],
     nextStatus: "LOADED" | "DELIVERED",
     successVerb: string,
   ) => {
     if (doIds.length === 0) return;
-    const failures: string[] = [];
-    const succeededIds: string[] = [];
-    for (const id of doIds) {
-      try {
-        const r = await fetch(`/api/delivery-orders/${id}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ status: nextStatus }),
-        });
-        if (!r.ok) {
-          const body = (await r.json().catch(() => ({}))) as { error?: string };
-          failures.push(serverWords(body?.error, r.status));
-        } else {
-          succeededIds.push(id);
-        }
-      } catch (e) {
-        failures.push(humanizeError(e));
-      }
-    }
+    const { succeededIds, failures, held } = await saveDoStatuses(doIds, nextStatus);
     if (failures.length) {
-      toast.error(`${failures.length} of ${doIds.length} failed: ${failures[0]}`);
+      toast.error(`${failures.length} of ${doIds.length} failed: ${failures[0].error}`);
     } else {
       toast.success(`${doIds.length} delivery orders ${successVerb}`);
       setSelectedIds(new Set());
     }
+    if (held.length) toast.warning(held.join(" "));
     // A bulk transition to DELIVERED auto-creates invoices + CLOSEs SOs on the
     // backend; without these broadcasts the Invoices/Sales lists stay stale
     // until a manual refresh (2026-07-04 cache sweep — matched the single
@@ -3339,6 +3308,7 @@ export default function DeliveryPage() {
   const handleGenerateInvoice = async (doRow: DeliveryOrderRow) => {
     setInvoiceDialog(doRow);
     setInvoiceLines(null);
+    setInvoiceCameBackQty(0);
     setInvoicePick({});
     setInvoiceLinesError(null);
     setInvoiceLinesLoading(true);
@@ -3364,6 +3334,7 @@ export default function DeliveryPage() {
         return;
       }
       setInvoiceLines(j.data.lines);
+      setInvoiceCameBackQty(j.data.cameBackQty ?? 0);
       // Default: bill everything that is left. The common case is one whole
       // invoice per delivery, and it should still be one click.
       const preset: Record<string, number> = {};
@@ -3410,6 +3381,7 @@ export default function DeliveryPage() {
         // on file, nothing was emailed. Warn (non-blocking) so the operator
         // knows to add the email + Resend.
         warnIfNoCustomerEmail(row, "DELIVERED");
+        if (result.data.invoiceHeld) toast.warning(result.data.invoiceHeld);
         fetchData();
       } else if (result.reason === "mismatch") {
         toast.error(formatMismatchError(result.diffs));
@@ -3448,7 +3420,7 @@ export default function DeliveryPage() {
     if (!invoiceDialog) return;
     const pickedQty = invoicePickedQty;
     const billsEverythingLeft =
-      invoiceLines === null || pickedQty >= invoiceRemainingQty;
+      invoiceLines === null || (pickedQty >= invoiceRemainingQty && invoiceCameBackQty === 0);
     setInvoiceLoading(true);
     // verifiedSave (2026-06-09): the old handler did `catch { /* ignore */ }`,
     // so a failed invoice creation closed the dialog with NO error — the
@@ -3536,7 +3508,9 @@ export default function DeliveryPage() {
     } else {
       const left = (invoiceLines ?? []).reduce((n, l) => n + l.remainingQty, 0) - pickedQty;
       toast.success(
-        `Invoice generated for ${pickedQty} unit(s) — ${left} still un-invoiced on ${invoiceDialog.doNo}`,
+        left === 0
+          ? `Invoice generated for ${pickedQty} unit(s). ${invoiceCameBackQty} came back: invoice them once re-delivered.`
+          : `Invoice generated for ${pickedQty} unit(s) — ${left} still un-invoiced on ${invoiceDialog.doNo}`,
       );
     }
     // Feature B — the DELIVERED→INVOICED flip fires the customer invoice notice
@@ -4226,11 +4200,13 @@ export default function DeliveryPage() {
       {
         // Set Status column (added 2026-05-06) \u2014 flags SOFA rows whose
         // sibling compartments aren't all ready, so an operator doesn't
-        // ship a partial set (e.g. 3 of 5). BF/ACC render "\u2014" since each
-        // piece ships independently. Selection is also guarded in
+        // ship a partial set (e.g. 3 of 5). The accessories of a sofa order are
+        // part of its set, the pillows of an order without a sofa are one too; every other row ships on
+        // its own and shows how much of its order is ready (owner 2026-12-29: no row without a figure). Selection is also guarded in
         // onSelectionChange so incomplete-set rows can't reach Create DO.
         key: "setStatus" as keyof ReadyPORow,
         label: "Set Status",
+        filterAccessor: (row) => (row.setComplete ? "Can ship" : "Waiting"),
         type: "text",
         width: "190px",
         align: "left",
@@ -4245,9 +4221,16 @@ export default function DeliveryPage() {
             </span>
           );
           const badge = (() => {
-          // HK-0153: an accessory of a sofa SO carries the sofa's set (total > 1).
-          if ((row.itemCategory || "").toUpperCase() !== "SOFA" && row.setTotalSiblings <= 1) {
-            return dos ? null : <span className="text-[#9CA3AF]">{"\u2014"}</span>;
+          const waiting = (row.setPendingItems ?? []).length ? `\nStill in production:\n${row.setPendingItems!.join("\n")}` : "";
+          if (row.setComplete && row.setReadySiblings < row.setTotalSiblings) {
+            return (
+              <span
+                className="inline-flex items-center rounded-full bg-[#F0ECE9] px-2 py-0.5 text-xs font-medium text-[#6B5C32] ring-1 ring-inset ring-[#E2DDD8] tabular-nums"
+                title={`This piece can go now, on its own.${waiting}`}
+              >
+                {row.setReadySiblings}/{row.setTotalSiblings} {"\u2014"} can ship
+              </span>
+            );
           }
           if (row.setComplete) {
             return (
@@ -4260,7 +4243,7 @@ export default function DeliveryPage() {
           return (
             <span
               className="inline-flex items-center rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700 ring-1 ring-inset ring-red-200 tabular-nums"
-              title={`Set incomplete \u2014 ${remaining} still in production. Selection disabled.${(row.setPendingItems ?? []).length ? `\nWaiting for:\n${row.setPendingItems!.join("\n")}` : ""}`}
+              title={`Set incomplete \u2014 ${remaining} still in production. Selection disabled.${waiting}`}
             >
               {row.setReadySiblings}/{row.setTotalSiblings} {"\u2014"} {remaining} pending
             </span>
@@ -4330,6 +4313,7 @@ export default function DeliveryPage() {
       {
         key: "_select",
         label: "",
+        noFilter: true,
         width: "40px",
         align: "center",
         render: (_value, row) => {
@@ -4357,6 +4341,7 @@ export default function DeliveryPage() {
         label: "Packing List",
         width: "110px",
         align: "center",
+        filterAccessor: (row) => doPackingMap.get(row.id) ?? "",
         render: (_value, row) => {
           const inPL = doPackingMap.get(row.id);
           return inPL ? (
@@ -4371,6 +4356,7 @@ export default function DeliveryPage() {
       {
         key: "_view",
         label: "",
+        noFilter: true,
         width: "46px",
         align: "center",
         render: (_value, row) => (
@@ -4419,11 +4405,13 @@ export default function DeliveryPage() {
       },
       { key: "doNo", label: "DO No.", type: "docno", width: "120px", sortable: true, cellClassName: (r) => cancelledDocNoClass(r.status) },
       {
+        // No such field on the row: the name stays because saved column layouts know it.
         key: "customerCount",
         label: "Customers",
         type: "text",
         width: "150px",
         sortable: true,
+        filterAccessor: (row) => row.customerName,
         // Counts distinct customers across the items via salesOrderNo →
         // (we don't have a per-item customer field; use the DO's own
         // customerName as the primary, and bump the count if dropPoints
@@ -4455,18 +4443,9 @@ export default function DeliveryPage() {
         // row.hubState (resolved server-side via delivery_hubs.state on hubId)
         // over the legacy hubBranch (which mirrors customerState — frequently
         // NULL on production rows even when hubId is set).
-        render: (_value, row) => {
-          const states = Array.from(
-            new Set(
-              (row.items || [])
-                .map((it) => (it as DOItem & { hubState?: string }).hubState)
-                .filter((s): s is string => Boolean(s))
-            )
-          );
-          const display =
-            states.length > 0 ? states.join(", ") : row.hubState || row.hubBranch;
-          return <span className="text-[#4B5563]">{display || "-"}</span>;
-        },
+        filterAccessor: statesOfRow,
+        sortAccessor: statesOfRow,
+        render: (_value, row) => <span className="text-[#4B5563]">{statesOfRow(row) || "-"}</span>,
       },
       {
         key: "salesOrderNos",
@@ -4736,7 +4715,7 @@ export default function DeliveryPage() {
           }
           fetchData();
         },
-        disabled: row.status !== "LOADED",
+        disabled: row.status !== "LOADED" && row.status !== "IN_TRANSIT",
       },
       {
         // Driver-leaves-warehouse step. Backend transition LOADED →
@@ -5060,20 +5039,22 @@ export default function DeliveryPage() {
         >
           <Users className="h-4 w-4" /> 3PL Providers
         </button>
-        <button
-          onClick={() => setPageTab("agent")}
-          className={`flex items-center gap-2 px-4 pb-3 pt-1 text-sm font-medium border-b-2 transition-colors cursor-pointer ${
-            pageTab === "agent"
-              ? "border-[#6B5C32] text-[#6B5C32]"
-              : "border-transparent text-[#6B7280] hover:text-[#1F1D1B]"
-          }`}
-        >
-          <Bot className="h-4 w-4" /> Delivery Agent
-        </button>
+        {showAgent && (
+          <button
+            onClick={() => setPageTab("agent")}
+            className={`flex items-center gap-2 px-4 pb-3 pt-1 text-sm font-medium border-b-2 transition-colors cursor-pointer ${
+              pageTab === "agent"
+                ? "border-[#6B5C32] text-[#6B5C32]"
+                : "border-transparent text-[#6B7280] hover:text-[#1F1D1B]"
+            }`}
+          >
+            <Bot className="h-4 w-4" /> Delivery Agent
+          </button>
+        )}
       </div>
 
       {/* Delivery Agent — proposal-first TMS surface (see agent-tab.tsx). */}
-      {pageTab === "agent" && <DeliveryAgentTab />}
+      {pageTab === "agent" && showAgent && <DeliveryAgentTab />}
 
       {pageTab === "orders" && <>
       {/* Header */}
@@ -5322,9 +5303,9 @@ export default function DeliveryPage() {
                 // Drop incomplete SOFA sets defensively — even if the user
                 // clicks the row's checkbox, an incomplete set can't make
                 // it into selectedReadyPOs and therefore can't reach the
-                // Create DO POST. setComplete is true for BF/ACC and for
-                // ready SOFA sets, false only for partial SOFA sets (incl.
-                // their accessories, HK-0153).
+                // Create DO POST. setComplete is false only for a
+                // partial set: a sofa with its accessories (HK-0153), or the
+                // pillows of an order.
                 {
                   setSelectedReadyPOs(
                     new Set(rows.filter((r) => r.setComplete).map((r) => r.id)),

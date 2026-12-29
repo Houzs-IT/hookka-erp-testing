@@ -1299,6 +1299,7 @@ export function SalesOrderDetail() {
     locked: !!(data as Record<string, unknown> | null)?.lockReason,
     eligibility: eligibility.data ?? null,
     isAdmin: ["ADMIN", "SUPER_ADMIN"].includes(userRole()),
+    goodsOut: !!locks.hub,
   });
   // Owner 2026-11-27: "Open Service Case" lives in the ⋯ menu, not the bottom bar — on a
   // shipped / invoiced order it was the only button, floating over the page above the tab bar.
@@ -1435,7 +1436,7 @@ export function SalesOrderDetail() {
                 setBillTo(found);
                 return;
               }
-              const res = await downloadSoPdf(doc, found.address);
+              const res = await downloadSoPdf(doc, found.address, found.terms);
               setPdfBusy(false);
               if (!res.ok) toast.show(res.error, "error");
             }}
@@ -1494,7 +1495,7 @@ export function SalesOrderDetail() {
             onClick={async () => {
               setBillTo(null);
               setPdfBusy(true);
-              const res = await downloadSoPdf(doc, "");
+              const res = await downloadSoPdf(doc, "", billTo?.terms);
               setPdfBusy(false);
               if (!res.ok) toast.show(res.error, "error");
             }}

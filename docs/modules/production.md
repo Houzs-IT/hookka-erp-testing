@@ -50,7 +50,7 @@ Owns the shop floor: a **dept-tabbed WIP board** (one production_order per confi
   - BOM explosion engine → `src/api/lib/bom-wip-breakdown.ts` · cost cascade → `src/api/lib/po-cost-cascade.ts`
 
 ## Data model
-- `production_orders` — one row per confirmed SO item (status, progress, dueDate, `repairscope`). `production_orders_archive` (soft-delete) / `production_orders_list_snapshot` (denormalized fast-read cache).
+- `production_orders` — one row per confirmed SO item (status, progress, dueDate, `repairscope`). `production_orders_archive` (soft-delete); `production_orders_list_snapshot` is no longer used.
 - `job_cards` — per-department cards a PO explodes into (wipKey, dept, completion PIC/time). `job_cards_archive` / `job_card_events` (event timeline). `production_folders` / `folder_job_cards` keep the data of the removed Folders feature; no code reads them.
 - `bom_templates` — active BOM (L1 materials + `wipComponents` array holding per-dept minute rates). `bom_versions` — versioned history. `bom_master_templates` — Bedframe/Sofa/Accessory master variants.
 - `wip_items` / `wip_cascade_log` (idempotency claim log) · `piece_pics` (per-piece completion + `racking_number`, mig 0192).
@@ -73,8 +73,8 @@ Owns the shop floor: a **dept-tabbed WIP board** (one production_order per confi
 |---|---|---|
 | `ProductionPage` | `src/pages/production/index.tsx:712` | WIP board; every column/row branches on `activeTab` |
 | `filteredOrders` (memo) | `src/pages/production/index.tsx:3054` | Dept-narrow + overdue-set grid filter |
-| `loadFgStickers` / `packingStickerUrl` | `src/pages/production/index.tsx:5315 / 5302` | Packing sticker set (pillow carton = one box per order, owner 2026-11-20; immediate paint → /p/ token upgrade). Builder + QR URL shared with the AI connector: `src/lib/fg-stickers.ts` |
-| `handlePrintFibreStickers` / `loadPackingHeadersForFibre` | `src/pages/production/index.tsx:5211 / 5186` | Fibre tab Print All (HK-0159): 100×150 Fibre sticker, top half = the packing-sticker data for the PO (sofa SO siblings loaded for the WIP line), bottom = Fibre job-card QR + component + n/N within the SO. Layout `components/FibreStickerPage.tsx`, logic `fibre-sticker-set.ts`. Creates FG units at print time via `fetchFgStickersForOrders`, like Foam's packing pre-print |
+| `loadFgStickers` / `packingStickerUrl` | `src/pages/production/index.tsx:5286 / 5273` | Packing sticker set (pillow carton = one box per order, owner 2026-11-20; immediate paint → /p/ token upgrade). Builder + QR URL shared with the AI connector: `src/lib/fg-stickers.ts` |
+| `handlePrintFibreStickers` / `loadPackingHeadersForFibre` | `src/pages/production/index.tsx:5182 / 5157` | Fibre tab Print All (HK-0159): 100×150 Fibre sticker, top half = the packing-sticker data for the PO (sofa SO siblings loaded for the WIP line), bottom = Fibre job-card QR + component + n/N within the SO. Layout `components/FibreStickerPage.tsx`, logic `fibre-sticker-set.ts`. Creates FG units at print time via `fetchFgStickersForOrders`, like Foam's packing pre-print |
 | `BOMManagementPage` | `src/pages/bom.tsx:5664` | BOM page shell (tabs, list) |
 | `EditBOMDialog` / `MasterTemplatesDialog` | `src/pages/bom.tsx:2638 / 3544` | L1+WIP editor / master variants |
 | `RawMaterialSelect` / `MaterialScalingEditor` | `src/components/bom/material-editor.tsx` | BOM material picker + scaling editor, shared with the product costing editor (`src/pages/products/costing-editor.tsx`); pure helpers in `src/lib/bom-material.ts` |
@@ -89,18 +89,19 @@ Owns the shop floor: a **dept-tabbed WIP board** (one production_order per confi
 | `gateFanOutSequence` / `GET /sequence-unlocks` | `production-orders.ts:2663 / 496` | Fan-out scan gate (thin wrapper, passes the worker) / weekly unlock report |
 | `applyPoUpdates` | `src/api/routes/production-orders/_helpers.ts` | every PUT / PATCH / bulk-patch save, any number of rows; one order's patches apply in order (the remedy completes upstream first) |
 | `validateUnlockReason` / `UNLOCK_REASON_OPTIONS` | `src/api/lib/sequence-unlock-reasons.ts` | Server validation + the shared reason vocabulary (desktop + phone) |
-| `requireAdmin` | `src/api/lib/rbac.ts:400` | SUPER_ADMIN / ADMIN only — the nine bulk status writers in `import-completion/*` |
+| `requireAdmin` | `src/api/lib/rbac.ts:424` | SUPER_ADMIN / ADMIN only — the nine bulk status writers in `import-completion/*` |
 | `fetchFilteredPOs` | `production-orders/_helpers.ts:2045` | Board list query |
 | `ensurePendingMigrations` | `production-orders/_helpers.ts:139` | Runtime column self-apply |
 | `app.post("/:id/scan-complete[-dept/-shared]")` | `production-orders.ts:1862 / 2460 / 2787` | Dept scan complete (3 dept/auth variants) |
 | `app.patch("/:id")` / `app.post("/stock")` | `production-orders.ts:3772 / 1187` | PO edit (rack-assign) / make-to-stock create |
 | `app.post("/packing-rack-tokens")` | `production-orders.ts:1642` | Authed /p/ piece-token mint (batched) |
 | `GET /overdue-counts` | `production-orders.ts:393` | Server overdue set behind the grid chips |
+| `GET /progress` | `production-orders.ts:626` | Short list behind the Outstanding / Current Dept / Progress columns of Sales, Service Orders and Consignment |
 | `deriveTopLevelWipKey` / `breakBomIntoWips` | `src/api/lib/bom-wip-breakdown.ts:125 / 350` | THE wipKey formula / BOM → job-card WIPs |
-| `consumeRawMaterialsForJobCard` / `consumeRawMaterialsForPO` / `postJobCardLabor` | `src/api/lib/po-cost-cascade.ts:1518 / 1386 / 1568` | RM deducted per WIP at each job-card completion (2026-11-23) / whole-PO repair (import-completion only; PO completion calls `consumeRawMaterials` for all its orders at once) / labour GL posting |
-| `computeRequiredLines` | `src/api/lib/po-cost-cascade.ts:951` | THE required-qty calculation shared by RM deduction and the MRP |
-| `applyPackingRack` | `src/api/lib/packing-rack-write.ts:79` | Rack set/clear + rack_items occupancy mirror |
-| `PUT /templates/:id` / `POST /templates/bulk-process-edit` | `src/api/routes/bom.ts:606 / 754` | BOM template update / batch process edit |
+| `consumeRawMaterialsForJobCard` / `consumeRawMaterialsForPO` / `postJobCardLabor` | `src/api/lib/po-cost-cascade.ts:1531 / 1568 / 1750` | RM deducted per WIP at each job-card completion (2026-11-23) / whole-PO repair (import-completion only; PO completion calls `consumeRawMaterials` for all its orders at once) / labour GL posting |
+| `computeRequiredLines` | `src/api/lib/po-cost-cascade.ts:961` | THE required-qty calculation shared by RM deduction and the MRP |
+| `applyPackingRack` | `src/api/lib/packing-rack-write.ts:93` | Rack set/clear + rack_items occupancy mirror |
+| `PUT /templates/:id` / `POST /templates/bulk-process-edit` | `src/api/routes/bom.ts:617 / 754` | BOM template update / batch process edit |
 | `GET /:id/events` | `src/api/routes/job-cards.ts:430` | Job-card event timeline |
 
 ## Gotchas
@@ -110,12 +111,12 @@ Owns the shop floor: a **dept-tabbed WIP board** (one production_order per confi
 - **Repair scope drops lines.** `production_orders.repairscope` stamps partial repairs (FULL=null=byte-identical). Component-scope picks DROP unowned material lines via `filterWipsByRepairScope` (`src/lib/repair-scope.ts:410`) — not cosmetic.
 - **Production locks are inviolate.** COMPLETED job_cards / non-PENDING fg_units must not be overridden for cosmetic edits; suggest a UI fix instead.
 - **The sequence lock is on, and it has ONE rule and ONE gate.** Every completion / start must go through `gateJobCardSequence` — a new write path that sets a card `IN_PROGRESS` / `COMPLETED` without calling it is a side door, and `tests/sequence-lock-side-doors.test.mjs` fails the build for a `job_cards` status writer it does not recognise (list it there with a reason, or gate it). Never re-derive the order from `DEPT_ORDER` / `PRODUCTION_ORDER_BY_WIP_TYPE` (build-time only; a test forbids the import), never read `prerequisiteMet`, and never put `canSelfUnlock: true` anywhere — `canSequenceUnlock` decides. A repair endpoint that writes status in bulk is `requireAdmin`, not `production-orders:update`. Reads of `scan_override_audit` come back camelCase (`reasonCode`), so read dual-keyed like everything else.
-- **Snapshot must stay in sync.** `production_orders_list_snapshot` is a denormalized fast-read cache (serve-stale + background refresh) — every write to `production_orders` must keep it current, else the list serves the pre-write row for the rebuild window.
+- **The stored list is renewed order by order** (`src/api/routes/production-orders/kept-list.ts`, BUG-2026-12-27-165512). Every write that changes a sheet calls `invalidateProductionListCaches`; the marks then find the orders that moved. A new source for a line must be covered by the marks, or the sheet shows the old value for up to an hour.
 - **Migrations are inert** unless runtime self-applied — new columns reach prod only via `ALTER TABLE … ADD COLUMN IF NOT EXISTS` in `ensurePendingMigrations` (`production-orders/_helpers.ts:143`), awaited before the first write.
 - **Minute rates land in `bom_templates.wipComponents`** via the typed minutes box on every BOM process row (`MinutesInput` in `bom.tsx`; the CAT 1-14 dropdown was removed 2026-10-05) and via `wip-times.tsx` + `wip-times.ts`; they feed `productionCostRatePerMinuteSen` in the cost cascade. (An earlier version of this doc named a `ProductionTimesDialog` in `bom.tsx` — no such component exists in the tree as of 2026-08-13.)
 - **camelCase DB columns** are dual-keyed (`r.camelCase ?? r.snake_case`); db-pg `toCamel` can't recover folded-lowercase camelCase. New columns snake_case; a camelCase write column needs a `column-rename-map.json` entry or it 400s.
 - **CNC hierarchy is FE-derived.** `cnc_templates` has no category column (from `products.category`) and `total_height` doubles as sofa seat size — no migration for the Model→Size/Seat→Files hierarchy.
-- **Packing rack → warehouse occupancy.** Office PATCH `/:id` (`production-orders.ts:3813` — this said `:8419`, the PRE-SPLIT line, which is past the end of the 3,944-line file), the public /p/ scan, and worker scan ALL funnel through `applyPackingRack` (`packing-rack-write.ts:71`), which also mirrors ONE `rack_items` row per piece + recomputes `rack_locations.status`. Piece identity comes from the shared `packingPieceIdentity` (`packing-piece-identity.ts:48`) — don't re-inline the formula (BUG-2026-06-25-007).
+- **Packing rack → warehouse occupancy.** Office PATCH `/:id` (`production-orders.ts:3813` — this said `:8419`, the PRE-SPLIT line, which is past the end of the 3,944-line file), the public /p/ scan, and worker scan ALL funnel through `applyPackingRack` (`packing-rack-write.ts:82`), which also mirrors ONE `rack_items` row per piece + recomputes `rack_locations.status`. Piece identity comes from the shared `packingPieceIdentity` (`packing-piece-identity.ts:48`) — don't re-inline the formula (BUG-2026-06-25-007).
 - **Overdue chips filter the main grid** (owner 2026-06-23) — clicking "Bedframe ⚠ N" / "Sofa ⚠ N" narrows the grid (`overduePanelMode` state, `filteredOrders`) to the server overdue set from `/overdue-counts` (`production-orders.ts:393`); it does NOT pop a separate panel. Don't reintroduce the drill-down panel.
 - **Combo pricing is upstream.** Sofa-combo pricing is backend-unified in `sales-orders.ts`; production reads the already-priced SO — never re-price in the production layer.
 

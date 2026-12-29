@@ -104,9 +104,9 @@ test("on shift the department still counts: it says where the hours go", async (
   assert.deepEqual([wrong.status, wrong.body.code, wrong.body.currentDept, wrong.body.cardDept], [409, "WRONG_DEPT", "FIBRE", "WEBBING"]);
   assert.equal((await call("GET", "/api/worker/current-dept")).body.data.currentDept, "FIBRE");
 
-  db.raw.exec("DELETE FROM dept_scan_events");
+  db.raw.exec("DELETE FROM dept_scan_events; UPDATE workers SET department_code = NULL; UPDATE attendance_records SET department_code = ''");
   const first = await complete();
-  assert.deepEqual([first.status, first.body.code], [409, "DEPT_SCAN_FIRST"]);
+  assert.deepEqual([first.status, first.body.code], [409, "DEPT_SCAN_FIRST"], "no QR, and no department on their record");
   const day = async (more) => (await call("GET", "/api/worker/current-dept", undefined, more)).body.data;
   assert.equal((await day()).first, "DEPT_SCAN_FIRST");
   assert.equal((await day({ cookie: "hookka_session=x" })).first, undefined, "an office browser completes as the office");
@@ -114,6 +114,70 @@ test("on shift the department still counts: it says where the hours go", async (
 
   goHome(db, "w1");
   assert.equal((await complete()).status, 200, "after punch-out it goes");
+});
+
+test("a punch puts a worker in their own department: no department QR needed (owner 2026-12-27)", async () => {
+  const db = openPackDb();
+  const card = await divan(db, "WEBBING", "WEBBING");
+  const call = phone(db);
+  onShift(db, "w1", "WEBBING");
+  db.raw.exec("DELETE FROM dept_scan_events");
+  const day = (await call("GET", "/api/worker/current-dept")).body.data;
+  assert.deepEqual([day.first, day.currentDept], [undefined, "WEBBING"], "the phone holds nothing back");
+  const before = hours(db);
+  const done = await call("POST", `/api/production-orders/${card.production_order_id}/scan-complete`, { workerId: "w1", jobCardId: card.id });
+  assert.equal(done.status, 200, JSON.stringify(done.body).slice(0, 400));
+  assert.deepEqual([cardOf(db, card).status, cardOf(db, card).pic1_id], ["COMPLETED", "w1"]);
+  assert.equal(hours(db), before);
+  assert.equal(count(db, "dept_scan_events"), 0, "the hours of the day already start in their own department");
+  // The card of another department still asks for that department's QR.
+  const other = db.raw.prepare("SELECT * FROM job_cards WHERE department_code = 'FRAMING' AND status = 'WAITING' LIMIT 1").get();
+  if (other) {
+    const r = await call("POST", `/api/production-orders/${other.production_order_id}/scan-complete`, { workerId: "w1", jobCardId: other.id });
+    assert.deepEqual([r.status, r.body.code, r.body.currentDept], [409, "WRONG_DEPT", "WEBBING"]);
+  }
+});
+
+// Owner 2026-12-27: "nobody who is in Warehouse for the hours scans his WIP there".
+test("on shift the shared Sew / Upholstery sticker needs its department too", async () => {
+  const shared = async (home, here, dept) => {
+    const db = openPackDb();
+    const card = await divan(db, dept, home);
+    onShift(db, "w1", here);
+    const call = phone(db);
+    const before = hours(db);
+    const post = { workerId: "w1", wipKey: card.wip_key, pieceNo: 1 };
+    const one = await call("POST", `/api/production-orders/${card.production_order_id}/scan-complete-shared`, post);
+    const after = cardOf(db, card);
+    // "Scan many" answers the same for the same sticker.
+    const many = await call("POST", "/api/worker/work-order/complete", {
+      stickers: [{ key: "k1", poId: card.production_order_id, route: "scan-complete-shared", body: { wipKey: card.wip_key, pieceNo: 1 } }],
+    });
+    const day = (await call("GET", "/api/worker/current-dept")).body.data;
+    assert.equal(hours(db), before);
+    return { one, after, many: many.body.data[0], half: day.sharedDept };
+  };
+  // In Warehouse, Framing or R&D nobody finishes a card of the two sections.
+  for (const [home, here, half] of [
+    ["UPHOLSTERY", "WAREHOUSING", "UPHOLSTERY"], ["FRAMING", "FRAMING", "UPHOLSTERY"], ["UPHOLSTERY", "R_AND_D", "UPHOLSTERY"],
+    ["FAB_SEW", "WAREHOUSING", "FAB_SEW"], ["FAB_CUT", "PACKING", "FAB_SEW"],
+  ]) {
+    const r = await shared(home, here, half);
+    assert.deepEqual([r.one.status, r.one.body.code, r.one.body.currentDept, r.one.body.cardDept], [409, "WRONG_DEPT", here, half], `${home} in ${here}`);
+    assert.deepEqual([r.after.status, r.after.pic1_id], ["WAITING", null], `${home} in ${here}`);
+    assert.deepEqual([r.many.ok, r.many.code], [false, "WRONG_DEPT"], `${home} in ${here}`);
+    assert.equal(r.half, half);
+  }
+  // Where they are is what they finish: their own section, or the one whose QR they scanned.
+  for (const [home, here, half] of [
+    ["UPHOLSTERY", "UPHOLSTERY", "UPHOLSTERY"], ["FAB_SEW", "FAB_SEW", "FAB_SEW"], ["FAB_CUT", "FAB_CUT", "FAB_SEW"],
+    ["FRAMING", "UPHOLSTERY", "UPHOLSTERY"], ["FAB_SEW", "UPHOLSTERY", "UPHOLSTERY"], ["UPHOLSTERY", "FAB_SEW", "FAB_SEW"],
+  ]) {
+    const r = await shared(home, here, half);
+    assert.equal(r.one.status, 200, `${home} in ${here}: ${JSON.stringify(r.one.body).slice(0, 300)}`);
+    assert.deepEqual([r.after.status, r.after.pic1_id], ["COMPLETED", "w1"], `${home} in ${here}`);
+    assert.equal(r.half, half, "the phone shows the same half");
+  }
 });
 
 test("off shift their own department comes first when a number has several cards", async () => {
@@ -139,4 +203,36 @@ test("a department QR still needs an open day, because it counts hours", async (
   const late = await scan();
   assert.deepEqual([late.status, late.body.error], [400, "PUNCHED_OUT"]);
   assert.equal(count(db, "dept_scan_events"), n, "nothing was written");
+});
+
+// Seen in a load test (28 Dec 2026): the database refused one question, and a person
+// without a punch was told they are at work in their own department. The phone then
+// stops them on every other card and keeps that answer until the page is opened again.
+test("a database that refuses is not a department", async () => {
+  const db = openPackDb();
+  const card = await divan(db, "WEBBING", "FIBRE");
+  let refused = /attendance_records|dept_scan_events/i;
+  const lost = async () => { throw Object.assign(new Error("write CONNECTION_CLOSED"), { code: "CONNECTION_CLOSED" }); };
+  // The refusal comes with the answer, as from the real adapter, never while asking.
+  const no = () => ({ bind: no, all: lost, first: lost, run: lost });
+  const busy = new Proxy(db, { get: (o, k) => (k === "prepare" ? (sql) => (refused.test(sql) ? no() : o.prepare(sql)) : typeof o[k] === "function" ? o[k].bind(o) : o[k]) });
+  const call = phone(busy);
+
+  const found = await call("GET", `/api/worker/scan-lookup?q=${card.id}`);
+  assert.ok(found.body.data.length > 0, "the card itself was found");
+  const told = (await call("GET", "/api/worker/current-dept")).body.data;
+  for (const day of [found.body, told]) {
+    assert.equal(day.currentDept, undefined, "not known, so nothing is held back; Complete decides");
+    assert.equal(day.offShift, undefined);
+    assert.equal(day.unknown, undefined, "a word for the server only");
+  }
+
+  refused = /FROM departments/i;
+  const app = new Hono();
+  let error;
+  app.use("*", async (c, next) => { c.set("DB", busy); await next(); });
+  app.route("/api/worker", worker);
+  app.onError((e, c) => { error = e; return c.json({}, 503); });
+  assert.equal((await app.request("/api/worker/dept-completed", { headers: T1 }, {})).status, 503, "worker.ts answers \"try again\", and the phone does");
+  assert.equal(error.code, "CONNECTION_CLOSED");
 });

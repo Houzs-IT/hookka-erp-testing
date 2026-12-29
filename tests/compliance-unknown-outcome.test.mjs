@@ -118,6 +118,20 @@ test("a check that throws reports NULL, not zero, and names itself", async () =>
   );
 });
 
+test("a connection that drops once does not cost the check; one that stays away is told in plain words", async () => {
+  const once = db({ breakOn: /delivery_orders/i });
+  const steady = db();
+  let left = 1;
+  const flaky = { ...steady, prepare: (sql) => (/delivery_orders/i.test(sql) && left-- > 0 ? once : steady).prepare(sql) };
+  assert.deepEqual((await collectComplianceData(flaky, "2026-08-14")).unavailable, []);
+  const down = await collectComplianceData(once, "2026-08-14");
+  assert.ok(down.unavailable.length > 0);
+  assert.ok(down.unavailable.every((u) => /^The system gave no answer\./.test(u.message)));
+  assert.match(read("src/api/routes/reports.ts"), /shouldStore: \(d\) => !\(d\.unavailable/, "and it is not kept for the next reader");
+  const page = read("src/pages/daily-report.tsx");
+  for (const key of Object.keys(down.groups)) assert.match(page, new RegExp(`^  ${key}: "[A-Z]`, "m"), `${key} has a name on the screen`);
+});
+
 test("the report still does not 500 when a check breaks", async () => {
   // The property the old catch blocks existed for is kept — it is only the
   // MEANING of the empty result that changed.

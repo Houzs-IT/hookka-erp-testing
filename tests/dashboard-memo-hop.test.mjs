@@ -38,7 +38,7 @@ test("H1: every dashboard view gates its skeleton on `!data && loading`, not bar
     ["pages/dashboards/ProductionDailyPanels.tsx", "if (!data && loading)", 1],
     ["pages/dashboards/EmployeesDashboard.tsx", "if (!employee && loading)", 1],
     // Card-level gates: skeleton only while the feed has never answered.
-    ["pages/dashboards/OperationsView.tsx", "!data && loading ?", 4],
+    ["pages/dashboards/OperationsView.tsx", "!data && loading ?", 3],
     ["pages/dashboards/SalesOrdersView.tsx", "!data && loading ?", 1],
     ["pages/dashboards/ServiceApprovalsPanel.tsx", "!data && loading ?", 1],
     // Already-correct gates, pinned so they stay that way.
@@ -103,11 +103,9 @@ test("H2: the desktop shell keeps visited tabs alive", () => {
   assert.ok(!src.includes('{view === "sales" && (\n        <SalesOrdersView'), "sales view mounts un-kept again");
 });
 
-test("H2: the phone shell (/m/dashboard) keeps visited tabs alive too", () => {
-  const src = read("pages/m/screens/dashboard/DashboardScreen.tsx");
-  assert.ok(src.includes("useVisitedTabs(blocked ? null : tab)"), "phone visited-tab state missing");
-  assert.ok(src.includes("<KeepAlive key={key} active={key === tab}>"), "phone KeepAlive wrapper missing");
-  assert.ok(src.includes("visited.has(key)"), "phone shell must mount visited tabs only");
+test("H2: the phone dashboard (/m) keeps visited views alive too", () => {
+  const src = read("pages/m/screens/dashboard/HomeDashboard.tsx");
+  assert.ok(src.includes("useVisitedTabs<DashView>(opened)"), "phone visited-view state missing");
   // The ?sub= of a hidden tab must hold its last on-screen value (URL context
   // punches through the freeze; see useDashboardSub).
   const hooks = read("pages/m/screens/dashboard/hooks.ts");

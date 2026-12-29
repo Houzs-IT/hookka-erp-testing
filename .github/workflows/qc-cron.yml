@@ -84,3 +84,9 @@ jobs:
             echo "::error::trigger failed with HTTP $status"
             exit 1
           fi
+
+          # A scan that errored still answers 200: fail the run so somebody hears of it.
+          if [ "$(printf '%s' "$body" | jq -r '.checksFailed // 0')" != "0" ]; then
+            echo "::error::some checks could not be made (see the server log)"
+            exit 1
+          fi

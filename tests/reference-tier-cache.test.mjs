@@ -12,6 +12,7 @@ function fakeKv() {
   const m = new Map();
   return {
     m,
+    store: true, // false: a test looks at the answer before what runs behind it
     async get(key, opts) {
       const v = m.get(key);
       if (v === undefined) return null;
@@ -29,10 +30,19 @@ function fakeKv() {
 // Rows per table. An UPDATE of a table renames its first row.
 function fakePg(state) {
   const log = [];
+  const versions = new Map();
   const inTx = []; // what went through BEGIN, so past Hyperdrive's read cache
   const unsafe = async (q, params = []) => {
     log.push(q);
     let rows = [];
+    if (/INSERT INTO ref_versions/.test(q)) {
+      for (let i = 0; i < params.length; i += 2) versions.set(params[i], params[i + 1]);
+      return Object.assign([], { count: params.length / 2 });
+    }
+    if (/FROM ref_versions/.test(q)) {
+      rows = params.filter((t) => versions.has(t)).map((t) => ({ tableName: t, version: versions.get(t) }));
+      return Object.assign(rows, { count: rows.length });
+    }
     const upd = /^\s*UPDATE\s+(\w+)/i.exec(q);
     const sel = /^\s*SELECT[\s\S]*?\bFROM\s+(\w+)/i.exec(q);
     let count = 0;
@@ -53,7 +63,7 @@ function fakePg(state) {
   };
   const tx = { unsafe: txUnsafe, savepoint: (f) => f({ unsafe: txUnsafe }) };
   const sql = { unsafe, begin: async (fn) => fn(tx) };
-  return { sql, log, inTx };
+  return { sql, log, inTx, versions };
 }
 
 async function harness(state) {
@@ -61,8 +71,8 @@ async function harness(state) {
   const pg = fakePg(state);
   const app = new Hono();
   app.use("*", async (c, next) => {
-    const writes = refWriteTracker(kv);
     const db = new SupabaseAdapter(pg.sql);
+    const writes = refWriteTracker(db);
     db.onWrite = writes.onWrite;
     c.set("DB", db);
     c.set("userRole", "SUPER_ADMIN");
@@ -84,14 +94,17 @@ async function harness(state) {
     return c.json({ ok: true });
   });
   const env = { SESSION_CACHE: kv };
+  const later = [];
+  const ctx = { waitUntil: (p) => later.push(p), passThroughOnException() {} };
   const get = async (path) => {
-    const res = await app.request(path, {}, env);
+    const res = await app.request(path, {}, env, ctx);
+    if (kv.store) while (later.length) await later.shift();
     assert.equal(res.status, 200, `${path} -> ${res.status}`);
     return res.json();
   };
   const edit = (table, name) => app.request(`/edit/${table}?name=${name}`, { method: "POST" }, env);
   const reads = (table) => pg.log.filter((q) => new RegExp(`^\\s*SELECT[\\s\\S]*?\\bFROM\\s+${table}\\b`, "i").test(q)).length;
-  return { get, edit, reads, pg };
+  return { get, edit, reads, pg, kv };
 }
 
 const row = { id: "r1", code: "C1", name: "Before", displayName: "Before", email: "a@example.test", status: "ACTIVE" };
@@ -124,6 +137,20 @@ for (const l of LISTS) {
     }
   });
 }
+
+test("a repair made past the app is read once the table's row in ref_versions changes", async () => {
+  const state = { departments: [{ ...row }] };
+  const h = await harness(state);
+  const name = async () => (await h.get("/api/departments")).data[0].name;
+  assert.equal(await name(), "Before");
+  state.departments[0].name = "Repaired";
+  assert.equal(await name(), "Before", "the stored list knows nothing of it");
+  h.pg.versions.set("departments", "manual-1");
+  assert.equal(await name(), "Repaired");
+  for (const doc of ["docs/PLAYBOOKS.md", "docs/context-packs/HOOKKA-GOTCHAS.md"]) {
+    assert.match(readFileSync(doc, "utf8"), /INSERT INTO ref_versions/, doc);
+  }
+});
 
 test("/api/kpi/catalog: stored, and read again after the rules change", async () => {
   const h = await harness({});
@@ -200,18 +227,55 @@ test("transaction and batch writes are reported after they commit; a rollback is
 });
 
 test("a write after the response bumps at once, and a refused bump is tried again", async () => {
-  const kv = fakeKv();
-  const put = kv.put;
+  const pg = fakePg({});
+  const ask = pg.sql.unsafe;
   let refused = 0;
-  kv.put = async (...a) => {
-    if (!refused++) throw new Error("429");
-    return put(...a);
+  pg.sql.unsafe = async (q, p) => {
+    if (/INSERT INTO ref_versions/.test(q) && !refused++) throw new Error("connection reset");
+    return ask(q, p);
   };
-  const writes = refWriteTracker(kv);
+  const writes = refWriteTracker(new SupabaseAdapter(pg.sql));
   await writes.flush();
   await writes.onWrite("UPDATE users SET a = 1", 1);
-  assert.ok(kv.m.has("ref:ver:users"));
+  assert.ok(pg.versions.has("users"));
   assert.equal(refused, 2);
+});
+
+test("one save, however many tables: one statement for the versions, nothing for the key store", async () => {
+  const pg = fakePg({});
+  const writes = refWriteTracker(new SupabaseAdapter(pg.sql));
+  for (const t of ["products", "bom_templates", "fabrics", "products"]) await writes.onWrite(`UPDATE ${t} SET a = 1`, 1);
+  assert.equal(pg.versions.size, 0, "not before the end of the request");
+  await writes.flush();
+  assert.deepEqual([...pg.versions.keys()], ["bom_templates", "fabrics", "products"]);
+  assert.equal(pg.log.filter((q) => /INSERT INTO ref_versions/.test(q)).length, 1);
+  await refWriteTracker(new SupabaseAdapter(pg.sql)).flush();
+  assert.equal(pg.log.filter((q) => /INSERT INTO ref_versions/.test(q)).length, 1, "a request that wrote nothing writes no version");
+});
+
+test("a key store that never finishes a write holds up neither the save nor the list", async () => {
+  const h = await harness({ customers: [{ ...row }] });
+  h.kv.store = false;
+  h.kv.put = () => new Promise(() => {});
+  assert.equal((await h.get("/api/customers")).data[0].name, "Before");
+  await h.edit("customers", "After");
+  assert.equal((await h.get("/api/customers")).data[0].name, "After");
+});
+
+test("the versions are read past Hyperdrive's cache; unreadable versions mean the database answers", async () => {
+  const h = await harness({ customers: [{ ...row }] });
+  await h.get("/api/customers");
+  const asked = h.pg.log.filter((q) => /FROM ref_versions/.test(q));
+  assert.equal(asked.length, 1);
+  assert.match(asked[0], /NOW\(\)/);
+  const ask = h.pg.sql.unsafe;
+  h.pg.sql.unsafe = async (q, p) => {
+    if (/ref_versions/.test(q)) throw new Error("down");
+    return ask(q, p);
+  };
+  const before = h.reads("customers");
+  await h.get("/api/customers");
+  assert.ok(h.reads("customers") > before);
 });
 
 test("the Worker hands every request's writes to the tracker", () => {

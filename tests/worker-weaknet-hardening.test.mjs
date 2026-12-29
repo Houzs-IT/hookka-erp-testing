@@ -50,7 +50,7 @@ test("home, pay and history show the watchdog instead of a bare loading line", (
     assert.ok(s.includes(retry), `${p} retries via ${retry}`);
   }
   // `again` asks once more (tests/worker-saved-copies.test.mjs), and another month asks by itself.
-  assert.match(read("src/pages/worker/use-worker-answer.ts"), /\[path, turn, read\]/);
+  assert.match(read("src/pages/worker/use-worker-answer.ts"), /\[path, turn, read, url\]/);
 });
 
 test("the bare pages.dev host folds onto the custom domain (stickers resolve on one host)", () => {

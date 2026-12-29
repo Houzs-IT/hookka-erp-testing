@@ -8,6 +8,7 @@
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
+import { foreignCustomerIds, type CustomerScope } from "../lib/customer-scope";
 
 const app = new Hono<Env>();
 
@@ -54,6 +55,26 @@ function rowToHub(row: CustomerHubRow) {
   };
 }
 
+/** The directory has no customer id: a branch is its customer's by code or name, its parent's included. */
+async function withoutForeignHubs(
+  db: D1Database,
+  rows: CustomerHubRow[],
+  scope: CustomerScope,
+): Promise<CustomerHubRow[]> {
+  if (scope.denyAll) return [];
+  const ids = [...scope.forbidden];
+  if (ids.length === 0) return rows;
+  const key = (v: string | null) => String(v ?? "").trim().toUpperCase();
+  const res = await db
+    .prepare(`SELECT code FROM customers WHERE id IN (${ids.map(() => "?").join(", ")})`)
+    .bind(...ids)
+    .all<{ code: string | null }>();
+  const codes = new Set((res.results ?? []).map((r) => key(r.code)).filter(Boolean));
+  const foreign = (r: CustomerHubRow) => codes.has(key(r.creditorCode)) || scope.forbiddenNames.has(key(r.name));
+  const parents = new Set(rows.filter(foreign).map((r) => r.id));
+  return rows.filter((r) => !foreign(r) && !(r.parentId && parents.has(r.parentId)));
+}
+
 // GET /api/customer-hubs?parentId=hub-houzs
 app.get("/", async (c) => {
   // customer-hubs is the customer-branch directory — gate with the same
@@ -62,6 +83,12 @@ app.get("/", async (c) => {
   if (denied) return denied;
 
   const parentId = c.req.query("parentId");
+  const scope = await foreignCustomerIds(c);
+  if (scope) {
+    const all = await c.var.DB.prepare("SELECT * FROM customer_hubs ORDER BY creditorCode").all<CustomerHubRow>();
+    const mine = await withoutForeignHubs(c.var.DB, all.results ?? [], scope);
+    return c.json({ success: true, data: mine.filter((r) => !parentId || r.parentId === parentId).map(rowToHub) });
+  }
   const stmt = parentId
     ? c.var.DB.prepare(
         "SELECT * FROM customer_hubs WHERE parentId = ? ORDER BY creditorCode",

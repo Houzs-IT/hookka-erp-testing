@@ -5,7 +5,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { createScanList } from "../src/pages/worker/scan-list.ts";
-import { retryingLoad } from "../src/pages/worker/scan-hits.ts";
+import { retryingLoad } from "../src/lib/retrying-load.ts";
 
 const memory = () => {
   const m = new Map();
@@ -125,9 +125,11 @@ test("the precache cap holds the HTML's assets and the worker's", async () => {
   assert.ok(mobile.includes("/assets/m0.js") && mobile.includes("/assets/w39.js"));
 });
 
-test("a read sticker buzzes before any request, and jsQR is asked for again", () => {
-  const scan = readFileSync("src/pages/worker/scan.tsx", "utf8");
-  const onHit = scan.slice(scan.indexOf("const onHit = "), scan.indexOf("const considerHit = "));
-  assert.ok(onHit.indexOf("scanFeedback()") > 0 && onHit.indexOf("scanFeedback()") < onHit.indexOf("deliverHit("));
-  assert.match(scan, /if \(!jsqr\.read\) void loadJsQR\(\);/);
+test("a department QR lets the stickers that waited for one be looked up again", () => {
+  const list = createScanList(memory(), "w1");
+  list.keep("a", "Scan the department's QR first", true);
+  list.keep("b", "Not in the system");
+  list.keep("c");
+  list.askAgain();
+  assert.deepEqual(list.waiting(), [{ raw: "a" }, { raw: "b", note: "Not in the system" }, { raw: "c", note: undefined }]);
 });

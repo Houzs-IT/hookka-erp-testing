@@ -1,10 +1,13 @@
 // First: fills in what an older iPhone lacks before any screen code runs.
 import './lib/old-phones'
+// Then: numbers and dates reuse one formatter instead of building one per figure.
+import './lib/kept-formats-on'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { RouterProvider } from 'react-router-dom'
 import { router } from './router'
 import { ConfirmProvider } from './components/ui/confirm-dialog'
+import { ReviewCopyBanner } from './components/review-copy-banner'
 import './index.css'
 // Finance & Forecasting v2 look — every rule is scoped to [data-fin-ui], so it
 // only touches those pages (src/styles/finance-v2.css).
@@ -32,7 +35,7 @@ import { initMonitoring } from './lib/monitoring'
 // FE RUM — captures unhandled JS errors + Core Web Vitals + longtasks
 // and posts them to /api/fe-rum/event for the /admin/health dashboard.
 // Companion to backend observability in src/api/lib/observability.ts.
-import { initFeRum } from './lib/fe-rum'
+import { initFeRum, reportPageBroken } from './lib/fe-rum'
 import { purgeServiceWorkerAndCaches } from './lib/stale-chunk-recovery'
 // Mouse wheel over a focused number input scrolls the page instead of
 // silently stepping the value (src/lib/number-input-wheel-guard.ts).
@@ -84,6 +87,7 @@ function recoverFromStaleChunk(reason: string) {
   sessionStorage.setItem(STALE_RELOAD_KEY, String(Date.now()))
   sessionStorage.setItem(STALE_ATTEMPTS_KEY, String(attempts + 1))
   console.warn('[stale-chunk] hard-reloading:', reason)
+  reportPageBroken(`A page file is missing, reload ${attempts + 1}`)
   void purgeServiceWorkerAndCaches(attempts === 0).finally(() => window.location.reload())
 }
 
@@ -146,6 +150,7 @@ setTimeout(() => {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
+    <ReviewCopyBanner />
     <ConfirmProvider>
       <RouterProvider router={router} />
     </ConfirmProvider>

@@ -60,8 +60,64 @@ import {
 } from "../../lib/flow-files";
 import { resolveFlowLineScope, loadFilesForRefs } from "../lib/flow-line-files";
 import { capList } from "../lib/list-cap";
+import {
+  denyForeignRecord,
+  foreignRecordIds,
+  isCustomerScoped,
+  type RecordKind,
+} from "../lib/customer-scope";
 
 const app = new Hono<Env>();
+
+// A file follows its record: the salesperson scope (lib/customer-scope.ts) of
+// the customer, or of the document it is attached to. Types not listed here
+// (products, equipment, purchasing ...) belong to no customer.
+const RECORDS_BY_TYPE: Record<string, readonly RecordKind[]> = {
+  CUSTOMER_CONSENT: ["customer"],
+  SO: ["sales_order"],
+  SO_LINE: ["sales_order_line"],
+  DO: ["delivery_order"],
+  DO_PRE_DELIVERY: ["delivery_order"],
+  DO_POST_DELIVERY: ["delivery_order"],
+  DO_LINE: ["delivery_order_line"],
+  INVOICE: ["invoice"],
+  INVOICE_LINE: ["invoice_line"],
+  DR: ["delivery_return"],
+  DR_LINE: ["delivery_return_line"],
+  SERVICE_CASE: ["service_case"],
+  // A service order is a service_orders row, or an SO marked as one.
+  SERVICE_ORDER: ["service_order", "sales_order"],
+  PRODUCTION_ORDER: ["production_order"],
+};
+
+type FileCtxAny = Parameters<typeof foreignRecordIds>[0];
+
+/** 404 when the file's record is another salesperson's, else null. */
+async function foreignFile(
+  c: FileCtxAny,
+  resourceType: string | null | undefined,
+  resourceId: string | null | undefined,
+): Promise<Response | null> {
+  for (const kind of RECORDS_BY_TYPE[resourceType ?? ""] ?? []) {
+    const denied = await denyForeignRecord(c, kind, String(resourceId ?? ""));
+    if (denied) return denied;
+  }
+  return null;
+}
+
+/** A file list without the rows on another salesperson's records. */
+async function withoutForeignFiles(c: FileCtxAny, rows: FileAssetRow[]): Promise<FileAssetRow[]> {
+  if (!isCustomerScoped(c)) return rows;
+  const hidden = new Set<string>();
+  for (const [type, kinds] of Object.entries(RECORDS_BY_TYPE)) {
+    const ids = rows.filter((r) => r.resourceType === type).map((r) => r.resourceId);
+    if (ids.length === 0) continue;
+    for (const kind of kinds) {
+      for (const id of await foreignRecordIds(c, kind, ids)) hidden.add(`${type}\u0000${id}`);
+    }
+  }
+  return rows.filter((r) => !hidden.has(`${r.resourceType}\u0000${r.resourceId}`));
+}
 
 // Upload size guard — 50 MB ceiling. Sized for typical PDF/PNG
 // attachments; anything bigger should go through a presigned-PUT direct
@@ -462,6 +518,8 @@ app.post("/", async (c) => {
   // Missing fields are reported by the store below.
   const outside = resourceType ? await areaWriteGate(c, resourceType) : null;
   if (outside) return outside;
+  const notMine = await foreignFile(c, resourceType, resourceId);
+  if (notMine) return notMine;
 
   if (!(file instanceof File)) {
     return c.json({ success: false, error: "file field required" }, 400);
@@ -509,6 +567,11 @@ app.get("/", async (c) => {
     }
     data = data.filter((r) => allowed.get(r.resourceType) === true);
   }
+  if (resourceType && resourceId) {
+    const notMine = await foreignFile(c, resourceType, resourceId);
+    if (notMine) return notMine;
+  }
+  data = await withoutForeignFiles(c, data);
   return c.json({ success: true, data });
 });
 
@@ -528,6 +591,8 @@ app.get("/flow-lines", async (c) => {
   }
   const denied = await requirePermission(c, FLOW_DOC_RESOURCE[doc], "read");
   if (denied) return denied;
+  const notMine = await foreignFile(c, doc, docId);
+  if (notMine) return notMine;
   const orgId = getOrgId(c);
   const scope = await resolveFlowLineScope(c.var.DB, orgId, doc, docId);
   if (!scope) return c.json({ success: false, error: "Not found" }, 404);
@@ -582,6 +647,8 @@ app.patch("/:id/cover", async (c) => {
   if (denied) return denied;
   const outside = await areaWriteGate(c, coverType);
   if (outside) return outside;
+  const notMine = await foreignFile(c, coverType, row.resourceId);
+  if (notMine) return notMine;
   await c.var.DB.prepare(
     "ALTER TABLE file_assets ADD COLUMN IF NOT EXISTS sort_order INTEGER",
   ).run();
@@ -608,6 +675,8 @@ app.get("/:id", async (c) => {
   if (!row) return c.json({ success: false, error: "Not found" }, 404);
   const denied = await readGate(c, row.resourceType);
   if (denied) return denied;
+  const notMine = await foreignFile(c, row.resourceType, row.resourceId);
+  if (notMine) return notMine;
   return c.json({ success: true, data: row });
 });
 
@@ -616,6 +685,15 @@ app.get("/:id", async (c) => {
 // pre-allowlist row still downloads instead of rendering script same-origin.
 export function wantsInline(flag: string | undefined, contentType: string | null | undefined): boolean {
   return flag === "1" && ALLOWED_MIME.has(String(contentType ?? "").toLowerCase());
+}
+
+// A product photo stays in the person's own browser for a week: nothing private is
+// on it, and a file id never gets another picture (a new photo is a new file).
+// Every other file is asked for again each time, with its rights check.
+export const KEPT_PICTURE = "private, max-age=604800, immutable";
+export function isProductPicture(resourceType: string | null | undefined, contentType: string | null | undefined): boolean {
+  return ["modular", "PRODUCT"].includes(String(resourceType ?? ""))
+    && /^image\//i.test(String(contentType ?? "")) && ALLOWED_MIME.has(String(contentType).toLowerCase());
 }
 
 // ---------------------------------------------------------------------------
@@ -635,6 +713,8 @@ app.get("/:id/download", async (c) => {
   if (!row) return c.json({ success: false, error: "Not found" }, 404);
   const deniedRead = await readGate(c, row.resourceType);
   if (deniedRead) return deniedRead;
+  const notMine = await foreignFile(c, row.resourceType, row.resourceId);
+  if (notMine) return notMine;
   const inline = wantsInline(c.req.query("inline"), row.contentType);
 
   try {
@@ -678,6 +758,8 @@ app.get("/:id/stream", async (c) => {
   if (!row) return c.json({ success: false, error: "Not found" }, 404);
   const deniedRead = await readGate(c, row.resourceType);
   if (deniedRead) return deniedRead;
+  const notMine = await foreignFile(c, row.resourceType, row.resourceId);
+  if (notMine) return notMine;
 
   try {
     const obj = await getFile(c.env, row.r2Key);
@@ -696,6 +778,7 @@ app.get("/:id/stream", async (c) => {
         // Belt-and-braces: tell the browser not to MIME-sniff in case the
         // upload validator missed a polyglot file.
         "X-Content-Type-Options": "nosniff",
+        ...(isProductPicture(row.resourceType, row.contentType) ? { "Cache-Control": KEPT_PICTURE } : {}),
       },
     });
   } catch (err) {
@@ -715,16 +798,18 @@ app.delete("/:id", async (c) => {
   // removing one is an admin action, tests/rbac-files-attachable.test.mjs). A
   // flow document's file ALSO needs that document's update permission.
   const target = await c.var.DB.prepare(
-    "SELECT resourceType FROM file_assets WHERE id = ? AND orgId = ?",
+    "SELECT resourceType, resourceId FROM file_assets WHERE id = ? AND orgId = ?",
   )
     .bind(c.req.param("id"), getOrgId(c))
-    .first<{ resourceType?: string; resource_type?: string }>();
+    .first<{ resourceType?: string; resource_type?: string; resourceId?: string; resource_id?: string }>();
   const targetType = target?.resourceType ?? target?.resource_type ?? null;
   const denied =
     (await requirePermission(c, "files", "delete")) ??
     (await flowGate(c, targetType, "update")) ??
     (target ? await areaWriteGate(c, targetType) : null);
   if (denied) return denied;
+  const notMine = await foreignFile(c, targetType, target?.resourceId ?? target?.resource_id);
+  if (notMine) return notMine;
   const removed = await removeStoredFile(c, c.req.param("id"));
   if (!removed.ok) return c.json({ success: false, error: removed.error }, removed.status);
   return c.json({ success: true });

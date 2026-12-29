@@ -215,13 +215,13 @@ export const GUIDES: HowToGuide[] = [
       },
       {
         // src/api/routes/worker.ts:1576 — department scan refused before punch-in
-        do: `Scan the department QR poster of the line you are working at: tap "Scan" in the bottom bar (or "SCAN JOB CARD" on home) and point the camera at the department QR.`,
+        do: `Only when you work in another department than your own: scan the QR poster of that department. Tap "Scan" in the bottom bar (or "SCAN JOB CARD" on home) and point the camera at the department QR. In your own department this is not needed: clocking in already puts you there.`,
         page: "/worker/scan",
         highlight: "Scan",
         then: `A green box shows "Now working in" with the department name. Your hours count to that department from now. Scan again when you move to another line.`,
       },
       {
-        do: `Scan the job-card sticker of the piece you finished: tap "Scan QR / Barcode" and point at the sticker QR. If the camera will not read it, use "Upload photo", or type the number under the barcode in "Manual entry" and tap the search button.`,
+        do: `Scan the job-card sticker of the piece you finished: tap "Scan QR / Barcode", put the line on the sticker's code and hold still. If the camera will not read it, use "Upload photo", or type the number under the barcode in "Manual entry" and tap the search button.`,
         page: "/worker/scan",
         highlight: "Scan QR / Barcode",
         fields: [
@@ -238,7 +238,7 @@ export const GUIDES: HowToGuide[] = [
       },
     ],
     checkBefore: [
-      `If you are clocked in, the last department QR you scanned today is the line you are at.`,
+      `If you are clocked in, you are in your own department, or in the one whose QR you scanned last today.`,
       `The sticker you scan is for your department and the piece is really finished.`,
     ],
     result:
@@ -246,8 +246,8 @@ export const GUIDES: HowToGuide[] = [
     warnings: [
       `Completing a job card moves WIP stock and credits production time — only scan pieces that are really finished.`,
       `Fab Cut completion consumes the raw material for that production order.`,
-      // src/api/lib/scan-gate.ts decideScanGate — on shift, card department must equal the last department QR scanned
-      `While you are clocked in, the card must belong to the department you last scanned; otherwise it is refused until you scan that department's QR. Without a clock-in and after clock-out there is no such check.`,
+      // src/api/lib/scan-gate.ts decideScanGate — on shift, card department must equal the own department or the last QR scanned
+      `While you are clocked in, the card must belong to the department you are in (your own, or the one whose QR you scanned last), also with a shared Sew / Upholstery sticker; otherwise it is refused until you scan that department's QR. Without a clock-in and after clock-out there is no such check.`,
       // src/api/routes/production-orders.ts:2354 / :2407 — same worker cannot take both slots; no third PIC
       `You cannot scan the same piece twice, and a third person cannot scan a piece that already has 2 PICs.`,
       // src/api/routes/qc-pending.ts:2309-2314 — a WIP QC FAIL resets the card to BLOCKED and zeroes its production time
@@ -259,7 +259,7 @@ export const GUIDES: HowToGuide[] = [
     // src/api/lib/scan-gate.ts decideScanGate — nothing is asked off shift; src/api/routes/production-orders.ts — the card is completed on the day of the scan
     deadlines: `None: a job card can be scanned before you clock in and after you clock out. Scan it on the day the piece is finished, because it is completed on the day of the scan (Malaysia time).`,
     commonMistakes: [
-      { mistake: `"Scan the QR of the department you are working in first".`, fix: `Tap "Scan department QR", scan the QR on the wall, then tap "Go on with my sticker".` },
+      { mistake: `"Scan the QR of the department you are working in first".`, fix: `No department is set on your record. Tap "Scan department QR", scan the QR on the wall, then tap "Go on with my sticker". Ask the office to set your department.` },
       { mistake: `"Clock in first" after scanning a department QR.`, fix: `Tap "Clock in" on home, then scan the department QR again. For a job card this is not needed: scan its sticker.` },
       { mistake: `"This sticker is for" another department.`, fix: `If you really moved there, tap "Scan department QR", scan the QR on the wall, then tap "Go on with my sticker". Otherwise leave the piece for that department.` },
       { mistake: `"Cannot scan this yet" with a piece and a department.`, fix: `That department has not scanned this piece yet. Ask them to scan it first, then tap "Check again".` },
@@ -280,10 +280,11 @@ export const GUIDES: HowToGuide[] = [
         ],
       },
       {
-        // src/api/routes/production-orders.ts:3266-3270 — department resolved by who scans; :3400 — Upholstery waits for Fab Sew
+        // src/api/lib/scan-gate.ts decideSharedScan — which half, and the refusal; src/api/routes/production-orders.ts — Upholstery waits for Fab Sew
         case: "Shared Sew / Upholstery sticker — bed frame vs sofa",
         differences: [
-          `The department is decided by who scans: a Fab Sew / Fab Cut worker completes Fab Sew, any other worker completes Upholstery.`,
+          `While you are clocked in, the department you are in decides: in Fab Cut or Fab Sew it completes Fab Sew, in Upholstery it completes Upholstery, and in any other department (Warehouse, Framing, Webbing, ...) it is refused until you scan the QR of the department you work on.`,
+          `Without a clock-in and after clock-out your own section decides: a Fab Sew / Fab Cut worker completes Fab Sew, any other worker completes Upholstery.`,
           // src/api/lib/scan-piece-claim.ts halfNamedCards — a blank piece of a finished card still takes a name
           `Bed frame: each compartment (e.g. divan, headboard) is completed separately. One scan finishes all pieces of that compartment, whichever of its stickers is scanned; another person can still scan the other sticker to put their own name on the piece they made. Upholstery of a compartment is refused until its own Fab Sew is done ("Cannot scan this yet").`,
           // src/api/routes/production-orders.ts:3174 — sofa compartments fan out to the whole department
@@ -295,6 +296,8 @@ export const GUIDES: HowToGuide[] = [
         case: "Packing sticker",
         differences: [
           `Completes exactly the scanned piece, then says "Choose the rack". A piece that failed QC (BLOCKED) or was cancelled is refused.`,
+          // src/api/lib/fibre-with-packing.ts finishFibreWithPacking
+          `When the last box of an order is packed, its open Fibre step is finished too, on the same day and without a name. The Fibre worker can still scan the Fibre sticker later to put their name on it.`,
         ],
       },
       {
@@ -319,7 +322,7 @@ export const GUIDES: HowToGuide[] = [
     module: "Quality",
     companies: ["ALL"],
     purpose:
-      `Record the result of a scheduled quality inspection: PASS / FAIL / N/A for every checklist item, with a reason and a photo for every FAIL. The office QC page handles all stages (raw material on receipt, in-process, finished goods), skips and history; floor workers can also do today's in-process checks for their own department on the phone (see the variant).`,
+      `Record the result of a scheduled quality inspection: PASS / FAIL / N/A for every checklist item, with a reason and a photo for every FAIL. The office QC page handles all stages (raw material on receipt, stored material drawn for production that day, in-process, finished goods), skips and history; floor workers can also do today's in-process checks for their own department on the phone (see the variant).`,
     prerequisites: [
       `An active checklist template exists for the department / stage (QUALITY → QC / Quality, "Templates" tab).`,
       `An inspection slot is open (slots are raised automatically; the office can also press "Make today's checks").`,

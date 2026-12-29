@@ -166,13 +166,9 @@ export async function autofillWorkingHoursFromPunch(
 
   // Day hours — IDENTICAL to the office grid's punch auto-fill: the
   // effective-dated rules engine (lunch, late ceiling, OT floors, same-day
-  // OT offset). The grid saves regular+OT as one Hours figure.
-  let versions: Awaited<ReturnType<typeof loadPayRuleVersions>> = [];
-  try {
-    versions = await loadPayRuleVersions(db);
-  } catch {
-    versions = [];
-  }
+  // OT offset). The grid saves regular+OT as one Hours figure. When the database does
+  // not answer this throws: the hours are stored, and must not come from other rules.
+  const versions = await loadPayRuleVersions(db);
   const rules = toAttendanceRules(resolvePayRulesAsOf(versions, args.date));
   // The window the dept/category SPLIT is carved from. A forgotten punch may
   // have no usable window (inverted times); fall back to the standard shift so
@@ -325,25 +321,20 @@ export async function computeLiveDeptDay(
   hoursSoFar: number;
   current: ReturnType<typeof currentStation>;
 }> {
-  let versions: Awaited<ReturnType<typeof loadPayRuleVersions>> = [];
-  try {
-    versions = await loadPayRuleVersions(db);
-  } catch {
-    versions = [];
-  }
-  const rules = toAttendanceRules(resolvePayRulesAsOf(versions, args.date));
   const inMin = hhmmToMinutes(args.clockIn);
   if (inMin == null) return { rows: [], hoursSoFar: 0, current: null };
-
-  const events = await loadDeptScanEvents(db, args.workerId, args.date);
+  const [versions, events, existing] = await Promise.all([
+    loadPayRuleVersions(db).catch(() => []),
+    loadDeptScanEvents(db, args.workerId, args.date),
+    db
+      .prepare(
+        "SELECT departmentCode, category, hours, notes FROM working_hour_entries WHERE attendanceId = ?",
+      )
+      .bind(args.attendanceId)
+      .all<Record<string, unknown>>(),
+  ]);
+  const rules = toAttendanceRules(resolvePayRulesAsOf(versions, args.date));
   const home = (args.homeDeptCode ?? "").trim().toUpperCase();
-
-  const existing = await db
-    .prepare(
-      "SELECT departmentCode, category, hours, notes FROM working_hour_entries WHERE attendanceId = ?",
-    )
-    .bind(args.attendanceId)
-    .all<Record<string, unknown>>();
   const nonProdRows: DeptDayRow[] = (existing.results ?? [])
     .filter((r) => String(r.notes ?? "").startsWith("Non-production (approved)"))
     .map((r) => ({

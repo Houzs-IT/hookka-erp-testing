@@ -48,6 +48,7 @@ const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, useNavigate } = await import("react-router-dom");
 const { useWorkerAnswer } = await import("../src/pages/worker/use-worker-answer.ts");
 const { useDay } = await import("../src/pages/worker/use-day.ts");
+const { OutsourceTaskTile } = await import("../src/pages/worker/outsource-task-tile.tsx");
 const { onlyOfToday, saveWorkerCopy, signedInWorker, workerCopy } = await import("../src/lib/worker-copies.ts");
 const { forgetApiCache } = await import("../src/lib/local-store.ts");
 const { clearWorkerAuth } = await import("../src/layouts/WorkerLayout.tsx");
@@ -57,7 +58,8 @@ const { saveEnded, saveStarted } = await import("../src/lib/saves-in-flight.ts")
 const signIn = (id) => store.set("hookka.worker.me", JSON.stringify({ id, name: id }));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (ok) => {
-  for (let i = 0; i < 200 && !ok(); i++) await wait(5);
+  // By the clock: 200 turns of 5 ms are 3 s on Windows and 1 s on Linux, shorter than the page's own second try.
+  for (const end = Date.now() + 10_000; !ok() && Date.now() < end;) await wait(5);
   assert.ok(ok(), "never happened");
 };
 const settle = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); };
@@ -138,6 +140,42 @@ test("without a connection the last figures stay; without any the page says why 
   await settle();
   assert.equal(asked, 5, "nothing is asked again when all is there");
   page.close();
+});
+
+test("figures the server is making again are asked for once more, and a failed second look changes nothing", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  signIn("w1");
+  let asked = 0;
+  const replies = [() => answer({ net: 10, renewing: true }), () => answer({ net: 11, renewing: true })];
+  globalThis.fetch = async () => { const say = replies[asked]; asked += 1; return say(); };
+  let page = open("/api/worker/renewed");
+  await settle();
+  assert.deepEqual([page.now.data, asked], [10, 1], "shown at once");
+  t.mock.timers.tick(3_000);
+  await settle();
+  assert.deepEqual(page.seen, ["...", 10, 11], "replaced in place");
+  t.mock.timers.tick(60_000);
+  await settle();
+  assert.equal(asked, 2, "once, however busy the server is");
+  page.close();
+
+  replies.push(() => answer({ net: 12, renewing: true }), () => answer({ error: "boom" }, 503), () => answer({ net: 13, renewing: true }));
+  page = open("/api/worker/renewed");
+  await settle();
+  t.mock.timers.tick(3_000);
+  await settle();
+  assert.deepEqual([page.now.data, asked], [12, 4], "the figures stay");
+  page.close();
+
+  // Left before the second look: nothing is asked for a page nobody sees.
+  page = open("/api/worker/renewed");
+  await settle();
+  page.close();
+  t.mock.timers.tick(3_000);
+  await settle();
+  assert.equal(asked, 5);
+  forgetApiCache();
+  saveWorkerCopy("w1", PAY, { net: 7 });
 });
 
 test("what a worker may no longer see goes, also from the phone", async () => {
@@ -282,4 +320,85 @@ test("a new version waits: not under the worker's hands, not while a save is on 
   await pass(2 * 60_000);
   assert.ok(reloads >= 1);
   root.unmount();
+});
+
+test("asking again keeps the figure on the screen, asks what it is told to and keeps the copy under the page's own name", async () => {
+  signIn("w-count");
+  let url = PAY;
+  const ask = () => url;
+  const asked = [];
+  let reply = answer({ net: 5 });
+  globalThis.fetch = async (path) => { asked.push(path); return reply; };
+  const seen = [];
+  let now;
+  const root = createRoot(container(), { onUncaughtError: noop });
+  function Page() {
+    now = useWorkerAnswer(PAY, read, ask);
+    const shown = now.loading ? "..." : now.data;
+    if (seen.at(-1) !== shown) seen.push(shown);
+    return null;
+  }
+  root.render(React.createElement(Page));
+  await until(() => now?.data === 5);
+
+  url = `${PAY}?saved=1500`;
+  reply = answer({ net: 6 });
+  now.again();
+  await until(() => now.data === 6);
+  assert.deepEqual(seen, ["...", 5, 6], "no blank in between");
+  assert.equal(asked.at(-1), url);
+  assert.equal(workerCopy(PAY)?.net, 6);
+
+  // The server is down: the figure stays.
+  reply = answer({}, 503);
+  now.again();
+  await until(() => now.failed);
+  assert.equal(now.data, 6);
+  assert.deepEqual(seen, ["...", 5, 6]);
+  root.unmount();
+});
+
+test("Home asks for outsource papers once a day from a worker who gets none, and always from one who does", async () => {
+  const PAPERS = "/api/worker/outsource-issues";
+  let asked = 0;
+  let reply = answer({ success: false, code: "NOT_OUTSOURCE_WORKER" }, 403);
+  globalThis.fetch = async () => { asked++; return reply; };
+  // Just enough of an element to draw the tile on.
+  const node = () => ({ ...container(), style: {}, setAttribute: noop, appendChild: noop, removeChild: noop, insertBefore: noop });
+  Object.assign(doc, { createElement: node, createElementNS: node, createTextNode: node });
+  const home = async () => {
+    const root = createRoot(node(), { onUncaughtError: (e) => { throw e; } });
+    root.render(React.createElement(MemoryRouter, null, React.createElement(OutsourceTaskTile)));
+    await settle();
+    await wait(20);
+    root.unmount();
+  };
+
+  signIn("w-factory");
+  await home();
+  assert.equal(asked, 1);
+  await home();
+  await home();
+  assert.equal(asked, 1, "the server has said so today");
+
+  // Made an outsource worker during the day: the task page got papers, Home shows them again.
+  saveWorkerCopy("w-factory", PAPERS, { data: { incomplete: [], completedRecent: [] } });
+  await home();
+  assert.equal(asked, 2);
+
+  // The next worker on the same phone, and a server that is down, are not "none".
+  signIn("w-outsource");
+  reply = answer({}, 503);
+  await home();
+  reply = answer({ data: { incomplete: [], completedRecent: [] } });
+  await home();
+  await home();
+  assert.ok(asked >= 5, String(asked));
+
+  // Yesterday's word is not today's.
+  signIn("w-later");
+  saveWorkerCopy("w-later", "no-outsource-papers", "2020-01-01");
+  const before = asked;
+  await home();
+  assert.equal(asked, before + 1);
 });

@@ -44,13 +44,14 @@ test("the token resolver joins the worker and applies the rule (locks every work
   const fn = AUTH.slice(AUTH.indexOf("export async function resolveWorkerToken"));
   assert.match(fn, /JOIN workers w ON w\.id = t\.workerId/);
   assert.match(fn, /w\.resignedAt AS "resignedAt"/);
-  assert.match(fn, /canUseWorkerApp\(row, todayYmdMY\(\)\) \? row\.workerId : null/);
+  assert.match(fn, /canUseWorkerApp\(row, todayYmdMY\(\)\) \? row : null/);
 });
 
 test("login and getWorker use the same rule, not status === ACTIVE", () => {
   assert.match(AUTH, /if \(!canUseWorkerApp\(worker, todayYmdMY\(\)\)\) \{\s*return c\.json\(\{ success: false, error: "Employee account inactive" \}, 403\)/);
   assert.doesNotMatch(AUTH, /worker\.status !== "ACTIVE"/);
-  assert.match(WORKER, /async function getWorker\([\s\S]{0,1600}status, resignedAt,[\s\S]{0,1200}!canUseWorkerApp\(w, todayYmdMY\(\)\)/);
+  assert.match(WORKER, /async function getWorker\([\s\S]{0,600}await resolveWorkerSession</);
+  assert.match(AUTH, /async function resolveWorkerSession[\s\S]{0,2500}canUseWorkerApp\(row, todayYmdMY\(\)\) \? row : null/);
   assert.doesNotMatch(WORKER, /w\.status !== "ACTIVE"/);
 });
 

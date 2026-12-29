@@ -8,6 +8,7 @@
 // ---------------------------------------------------------------------------
 import { isOneEmailAddress, supplierMainEmailError } from "@/lib/supplier-emails";
 import { normalisePartyCurrency } from "@/lib/party-finance";
+import { SUPPLIER_TERMS } from "@/lib/supplier-terms";
 
 export type Row = Record<string, unknown>;
 
@@ -49,8 +50,8 @@ export function statusOf(r: Row): SupStatus {
 }
 
 // ---- payment terms -----------------------------------------------------------------
-export const TERMS = ["COD", "NET15", "NET30", "NET45", "NET60"] as const;
-const TERM_L: Record<string, string> = { COD: "COD", NET15: "Net 15", NET30: "Net 30", NET45: "Net 45", NET60: "Net 60", NET90: "Net 90" };
+export const TERMS = SUPPLIER_TERMS.map((t) => t.value);
+const TERM_L: Record<string, string> = Object.fromEntries(SUPPLIER_TERMS.map((t) => [t.value, t.label]));
 export const termsLabel = (t: string): string => (t ? TERM_L[t.toUpperCase()] ?? t : "—");
 
 // ---- supplier row ------------------------------------------------------------------

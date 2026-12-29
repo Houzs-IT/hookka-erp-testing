@@ -5,11 +5,11 @@
 // deep link without permission shows "No access" and the API still denies).
 // ---------------------------------------------------------------------------
 import type { LucideIcon } from "lucide-react";
-import { ArrowLeftRight, FileCheck2, FileSpreadsheet, HandCoins, Landmark, LayoutDashboard, Package, Receipt, Scale } from "lucide-react";
+import { ArrowLeftRight, BookOpen, Boxes, FileCheck2, FileSpreadsheet, HandCoins, Landmark, LayoutDashboard, Package, Receipt, Scale, TrendingUp } from "lucide-react";
 
 // "overview" is no longer a menu row: Dashboard and Overview are one screen with two tabs (Home Finance v1). The slug
 // stays a valid deep link and opens that screen on its Overview tab.
-export type FinanceScreen = "dashboard" | "cash" | "overview" | "materialtrend" | "pl" | "cashflow" | "bs" | "debtors" | "creditors" | "vouchers";
+export type FinanceScreen = "dashboard" | "cash" | "overview" | "materialtrend" | "pl" | "cashflow" | "bs" | "tb" | "stock" | "forecast" | "gl" | "debtors" | "creditors" | "vouchers";
 
 /** The Overview tab's own page gate (the desktop Overview tab). */
 export const OVERVIEW_GATE = "/accounting?tab=overview";
@@ -43,6 +43,11 @@ export const FINANCE_MENU: { title: string; rows: FinanceRow[] }[] = [
       { screen: "pl", label: "P&L", sub: "Profit and loss statement", icon: FileSpreadsheet, c: "#6B4A6D", bg: "#F1E9F0", navGate: "/accounting?tab=pl" },
       { screen: "cashflow", label: "Cash Flow", sub: "Money in and out by month", icon: ArrowLeftRight, c: "#3E6570", bg: "#E0EDF0", navGate: "/accounting?tab=cashflow" },
       { screen: "bs", label: "Balance Sheet", sub: "Assets, liabilities and equity", icon: Scale, c: "#85600F", bg: "#FAEFCB", navGate: "/accounting?tab=bs" },
+      { screen: "tb", label: "Trial Balance", sub: "Every account's balance", icon: Scale, c: "#6B5C32", bg: "#F4EFE6", navGate: "/accounting?tab=tb" },
+      { screen: "stock", label: "Stock Summary", sub: "Opening, bought, used and closing", icon: Boxes, c: "#4F7C3A", bg: "#EEF3E4", navGate: "/accounting?tab=stock" },
+      // The forecast is read from the Monthly P&L (accounting:read); a role with the Forecast page alone keeps the full page.
+      { screen: "forecast", label: "Forecast P&L", sub: "The months ahead beside the actual", icon: TrendingUp, c: "#3E6570", bg: "#E0EDF0", navGate: "/forecast", alsoGate: "/accounting" },
+      { screen: "gl", label: "General Ledger", sub: "Entries behind any account", icon: BookOpen, c: "#2B5797", bg: "#E3EAF5", navGate: "/accounting?tab=gl" },
     ],
   },
   {

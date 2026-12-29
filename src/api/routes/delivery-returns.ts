@@ -15,7 +15,7 @@ import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
 import { idempotent } from "../lib/idempotency";
-import { customerScopeSql } from "../lib/customer-scope";
+import { customerScopeSql, denyForeignRecord } from "../lib/customer-scope";
 import { getOrgId } from "../lib/tenant";
 import { emitAudit } from "../lib/audit";
 import { reverseFGForDeliveryReturn, undoFGForDeliveryReturn } from "../lib/do-cost-cascade";
@@ -328,6 +328,21 @@ app.post("/", idempotent(), async (c) => {
         400,
       );
     }
+    const notMine = await denyForeignRecord(c, "delivery_order", doId);
+    if (notMine) return notMine;
+
+    // Goods that never left are put right on the delivery order itself. A return on
+    // goods that left and are not marked delivered yet stays possible.
+    const order = await c.var.DB
+      .prepare(`SELECT doNo AS "no", status AS "status" FROM delivery_orders WHERE id = ?`)
+      .bind(doId)
+      .first<{ no: string; status: string }>();
+    const instead: Record<string, string> = {
+      DRAFT: "has not been dispatched yet, so there is nothing to return. Use Edit DO to take the items off, or cancel the delivery order.",
+      CANCELLED: "is cancelled, so there is nothing to return.",
+    };
+    const why = instead[order?.status ?? ""];
+    if (order && why) return c.json({ success: false, error: `${order.no} ${why}` }, 409);
 
     // Header snapshot + item insert live in the shared helper so the office
     // "New return" flow and the driver "Not received" flow write an identical

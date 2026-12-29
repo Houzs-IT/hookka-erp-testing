@@ -73,17 +73,13 @@ test("param order does not matter (canonicalisation still sorts)", () => {
   );
 });
 
-test("the KV body key matches the snapshot key's canonicalisation", () => {
-  // production-orders.ts builds the snapshot key as
-  //   new URL(req.url).searchParams.toString().split("&").sort().join("&")
-  // which KEEPS `include=`. The KV layer sits in FRONT of the snapshot layer,
-  // so if the two disagree the snapshot's correctness cannot save the request.
+test("the key of the stored list keeps every parameter, the empty ones too", () => {
   for (const qs of [OVERVIEW_SEARCHING, NO_JOB_CARDS, OVERVIEW_LOAD_ALL]) {
-    const snapshotKey = u(qs).searchParams.toString().split("&").sort().join("&");
+    const all = u(qs).searchParams.toString().split("&").sort().join("&");
     assert.equal(
       buildPoListBodyKey(ORG, u(qs)),
-      `pos:body:${ORG}:${snapshotKey}`,
-      `KV body key and snapshot key disagree for ${qs}`,
+      `pos:kept:${ORG}:${all}`,
+      qs,
     );
   }
 });

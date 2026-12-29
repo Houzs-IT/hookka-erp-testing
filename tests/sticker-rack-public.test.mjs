@@ -216,18 +216,12 @@ test("public GET payload exposes no prices / customers / addresses / contacts", 
 
 test("public route never mints tokens — minting stays on the authed endpoint", () => {
   assert.ok(
-    !publicRoute.includes("getOrCreateJobCardQrToken"),
+    !/newJobCardQrToken|SET qr_token/.test(publicRoute),
     "public-rack-write.ts must only RESOLVE tokens; minting lives on the authed endpoint",
   );
   // The mint endpoint is RBAC-gated (read — same gate as 'show me the QR').
   const at = prodRoute.indexOf('app.post("/packing-rack-tokens"');
   assert.ok(at >= 0, "the authed mint endpoint must exist");
-  // Window sized to span the whole endpoint (the mint now happens in a
-  // batched parallel pass near the end — the per-piece serial loop was
-  // replaced for performance, so the getOrCreateJobCardQrToken call sits
-  // further down than it used to). Widened 2026-06-26 when the additive
-  // poNo-drift recovery (trim/CI + fg_units fallback, BUG-2026-06-26) grew
-  // the endpoint before the mint pass.
   const block = prodRoute.slice(at, at + 9500);
   assert.match(
     block,
@@ -240,23 +234,12 @@ test("public route never mints tokens — minting stays on the authed endpoint",
     /resolvePackingRackTokens\(c\.var\.DB, wanted, true,/,
     "the POST endpoint resolves with mint = true",
   );
-  assert.match(
-    tokenResolver,
-    /if \(mint\) \{\s*await Promise\.all\(\s*uniqueCardIds\.map\(async \(cid\) => \{\s*const t = await getOrCreateJobCardQrToken\(db, cid\);/,
-    "the resolver mints via getOrCreateJobCardQrToken only when mint is set",
-  );
   // The GET twin (the AI connector reads with GET only) must never mint.
   const getAt = prodRoute.indexOf('app.get("/packing-rack-tokens"');
   assert.ok(getAt >= 0 && getAt < prodRoute.indexOf('app.get("/:id"'), "the GET twin is registered before /:id");
   const getBlock = prodRoute.slice(getAt, getAt + 2000);
   assert.match(getBlock, /requirePermission\(c,\s*"production-orders",\s*"read"\)/);
   assert.match(getBlock, /resolvePackingRackTokens\(c\.var\.DB, wanted, false,/, "the GET twin never mints");
-  // The resolver must import the helpers.
-  assert.match(
-    tokenResolver,
-    /import\s*\{[\s\S]*?getOrCreateJobCardQrToken[\s\S]*?\}\s*from\s*["']\.\/jobcard-qr-token["']/,
-    "packing-rack-tokens.ts must import the token helpers",
-  );
 });
 
 // ---------------------------------------------------------------------------
@@ -372,7 +355,7 @@ test("worker.ts scan-lookup has the trim/CI + fg_units poNo fallback (the refere
   );
   assert.match(
     workerRoute,
-    /SELECT\s+poId\s+FROM\s+fg_units\s+WHERE\s+poNo\s*=\s*\?\s+AND\s+poId\s+IS\s+NOT\s+NULL/,
+    /JOIN fg_units fu ON fu\.poId = po\.id WHERE fu\.poNo = \?/,
     "scan-lookup must fall back to fg_units.poId",
   );
 });

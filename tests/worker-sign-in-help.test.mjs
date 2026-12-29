@@ -62,7 +62,7 @@ test("the number is read with or without EMP- and zeros", async () => {
 test("an exact number wins, and a short form two people share matches neither", async () => {
   const w = await world(["EMP-088", "EMP-0088"]);
   assert.equal((await w.post("/login", { empNo: "EMP-0088", pin: "123456" })).body.worker.empNo, "EMP-0088");
-  assert.equal((await w.post("/login", { empNo: "88", pin: "123456" })).status, 404);
+  assert.equal((await w.post("/login", { empNo: "88", pin: "123456" })).status, 401);
 });
 
 test("every spelling shares one block, and a new PIN lifts it", async () => {

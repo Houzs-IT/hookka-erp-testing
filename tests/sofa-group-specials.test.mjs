@@ -47,8 +47,10 @@ test("Fab Cut row, its sticker and the API read the group special", () => {
   assert.match(stickers, /specialOrder: specialWords\(\w+\.specialOrder\)/);
   const helpers = readFileSync(new URL("../src/api/routes/production-orders/_helpers.ts", import.meta.url), "utf8");
   assert.match(helpers, /await attachSofaGroupSpecials\(db, pos/);
-  const list = readFileSync(new URL("../src/api/routes/production-orders.ts", import.meta.url), "utf8");
-  assert.match(list, /"v5&" \+/);
+  // A stored list from before that field must not be shown: it goes by the shape's number.
+  const list = readFileSync(new URL("../src/api/routes/production-orders/kept-list.ts", import.meta.url), "utf8");
+  assert.match(list, /LINE_SHAPE = "v5"/);
+  assert.match(list, /poListBodyHash\(LINE_SHAPE \+/);
 });
 
 test("a special-order code is shown as words, and words are left as they are", async () => {

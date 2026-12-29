@@ -760,6 +760,7 @@ const fgColumns: Column<FGItem>[] = [
   {
     key: "unitCost",
     label: "Unit Cost (RM)",
+    noFilter: true,
     align: "right",
     render: (_v, row) => (
       <span className="text-[#1F1D1B] tabular-nums">
@@ -770,6 +771,7 @@ const fgColumns: Column<FGItem>[] = [
   {
     key: "stockValue",
     label: "Stock Value (RM)",
+    noFilter: true,
     align: "right",
     render: (_v, row) => {
       const total = totalFGValueSen(row.id);
@@ -787,6 +789,7 @@ const fgColumns: Column<FGItem>[] = [
   {
     key: "fgAge",
     label: "Age (FIFO)",
+    noFilter: true,
     align: "right",
     render: (_v, row) => renderAgeCell(oldestFGAgeDays(row.id)),
   },
@@ -1224,10 +1227,12 @@ export default function InventoryPage() {
     const bomTplByCode = new Map<string, { l1Processes: unknown; wipComponents: unknown }>();
     if (bulkPreview.some((v) => v.defaultBom)) {
       try {
-        const tr = (await (await fetch("/api/bom/templates", { credentials: "include" })).json()) as {
-          data?: Array<{ productCode: string; l1Processes: unknown; wipComponents: unknown }>;
-        };
-        for (const t of tr.data ?? []) bomTplByCode.set(t.productCode, t);
+        for (const code of new Set(bulkPreview.map((v) => v.defaultBom).filter(Boolean))) {
+          const r = await fetch(`/api/bom/templates?productCode=${encodeURIComponent(code as string)}`, { credentials: "include" });
+          const tr = (await r.json()) as { data?: Array<{ productCode: string; versionStatus?: string; l1Processes: unknown; wipComponents: unknown }> };
+          const src = tr.data?.find((t) => t.versionStatus === "ACTIVE") ?? tr.data?.slice(-1)[0];
+          if (src) bomTplByCode.set(src.productCode, src);
+        }
       } catch {
         /* best-effort — skip the BOM clone if the template list can't load */
       }

@@ -21,7 +21,8 @@ import { textCapError, PI_HEADER_CAPS, PI_ITEM_CAPS } from "../lib/text-caps";
 import { idempotent } from "../lib/idempotency";
 import { emitAudit } from "../lib/audit";
 import { ensurePiReceivedDate, normReceivedDate } from "../lib/pi-received-date";
-import { learnSupplierBindings } from "../lib/supplier-binding-learn";
+import { learnSupplierBindings, type Learned } from "../lib/supplier-binding-learn";
+import { pricesForLog, takePricesFromInvoice } from "../lib/supplier-invoice-price";
 import { getOrgId } from "../lib/tenant";
 import {
   buildJournalEntryStatements,
@@ -51,6 +52,7 @@ import { autoReceiptItemIds, resolveUomsWithAutoReceipt } from "../lib/pi-auto-g
 import { rmUnitMap } from "../../lib/material-variants";
 import { todayYmdMY } from "../../lib/utils";
 import { buildSupplierPaymentCreate } from "./supplier-payments";
+import { normSupplierDocNo } from "../../lib/supplier-doc-no";
 
 // ---------------------------------------------------------------------------
 // Runtime schema self-apply — convert-chain columns (PO→GRN→PI). All
@@ -139,13 +141,15 @@ function ensurePiMigrations(db: D1Database): Promise<void> {
       // HK-0149 (migration 0255): with uom set, how much of the PO line the
       // line covers in the PO line's unit (e.g. 2 of 3 ROLL for 100 MTR).
       "ALTER TABLE purchase_invoice_items ADD COLUMN IF NOT EXISTS po_qty NUMERIC",
+      // Why a line's price must not become the supplier's price (supplier-invoice-price.ts).
+      "ALTER TABLE purchase_invoice_items ADD COLUMN IF NOT EXISTS price_doubt TEXT",
     ];
     await runSelfApply(db, "purchase-invoices", stmts);
     // T-006 R5 (migration 0246): the DB backstop under the app-level
     // invoiced-vs-accepted check. Looked up first, because ADD CONSTRAINT takes
     // an exclusive lock on grn_items even when it then fails as a duplicate.
     const has = await db
-      .prepare(`SELECT 1 AS x FROM pg_constraint WHERE conname = '${GRN_INVOICED_QTY_CHECK}' LIMIT 1`)
+      .prepare(`SELECT 1 AS x FROM pg_constraint WHERE conname = '${GRN_INVOICED_QTY_CHECK}' AND conrelid = 'grn_items'::regclass LIMIT 1`)
       .first()
       .catch(() => null);
     if (!has) {
@@ -284,8 +288,8 @@ type PurchaseInvoiceRow = {
   paidAmountSen: number;
   status: string;
   remarks: string | null;
-  created_at: string | null;
-  updated_at: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
 };
 
 // Line-item type. Mirrors purchase_order_items / grn_items with two
@@ -368,8 +372,10 @@ type PurchaseInvoiceItemRow = {
   uom?: string | null;
   po_qty?: number | string | null;
   poQty?: number | string | null;
-  created_at: string | null;
-  updated_at: string | null;
+  price_doubt?: string | null;
+  priceDoubt?: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
 };
 
 const VALID_LINE_TYPES: PurchaseInvoiceItemLineType[] = [
@@ -459,8 +465,8 @@ function rowToPI(r: PurchaseInvoiceRow) {
     // empty string when the PI was created manually (not from a scan).
     sourceDocumentFileId:
       fx.sourceDocumentFileId ?? fx.source_document_file_id ?? "",
-    created_at: r.created_at ?? "",
-    updated_at: r.updated_at ?? "",
+    created_at: r.createdAt ?? "",
+    updated_at: r.updatedAt ?? "",
   };
 }
 
@@ -487,8 +493,8 @@ function rowToItem(r: PurchaseInvoiceItemRow): PurchaseInvoiceItem {
     poItemId: r.poItemId ?? r.po_item_id ?? null,
     uom: r.uom ?? null,
     poQty: r.uom && (r.poQty ?? r.po_qty) != null ? Number(r.poQty ?? r.po_qty) || 0 : null,
-    created_at: r.created_at ?? null,
-    updated_at: r.updated_at ?? null,
+    created_at: r.createdAt ?? null,
+    updated_at: r.updatedAt ?? null,
   };
 }
 
@@ -519,6 +525,12 @@ type PurchaseInvoiceItemInput = {
   uom?: string | null;
   /** HK-0149: with uom set, how much of the PO line it covers (PO line's unit). */
   poQty?: number | null;
+  /** The supplier's own wording, when the scanner read it. */
+  supplierDescription?: string | null;
+  /** The scanner guessed the item from the whole catalogue. */
+  unverifiedMatch?: boolean;
+  /** The unit the scanner read, for a line with no order behind it. */
+  readUnit?: string | null;
 };
 
 // Validate + normalize an items[] payload. Returns either an array of
@@ -541,6 +553,8 @@ function normalizeItems(
     /** The PO this LINE bills — one invoice may cover several. */
     poId: string | null;
     poItemId: string | null;
+    /** Why its price must not be remembered: MATCH / UNIT <unit> / null. */
+    priceDoubt: string | null;
     /** undefined = not sent (PUT keeps the old line's). */
     uom?: string | null;
     poQty?: number | null;
@@ -563,6 +577,7 @@ function normalizeItems(
     grnItemId: string | null;
     poId: string | null;
     poItemId: string | null;
+    priceDoubt: string | null;
     uom?: string | null;
     poQty?: number | null;
   }> = [];
@@ -625,10 +640,19 @@ function normalizeItems(
       poItemId: it.poItemId == null ? null : String(it.poItemId).trim() || null,
       uom: it.uom === undefined ? undefined : it.uom == null ? null : String(it.uom),
       poQty: it.poQty === undefined ? undefined : it.poQty == null ? null : Number(it.poQty),
+      priceDoubt:
+        it.unverifiedMatch === true
+          ? "MATCH"
+          : typeof it.readUnit === "string" && it.readUnit.trim()
+            ? `UNIT ${it.readUnit.trim().slice(0, 20).toUpperCase()}`
+            : null,
     });
   }
   return { ok: true, rows };
 }
+
+/** Only a confirmed invoice sets a supplier's price; DRAFT and CANCELLED do not. */
+const isConfirmedPi = (status: unknown) => ["CONFIRMED", "PARTIAL_PAID", "PAID"].includes(String(status ?? ""));
 
 /** A line's (internal code, supplier code) pair, as the binding learner keys it. */
 function supplierPairKey(materialCode: string | null, supplierSku: string | null): string {
@@ -641,8 +665,7 @@ function supplierPairKey(materialCode: string | null, supplierSku: string | null
 // numbers compare with case and spaces ignored ("INV 001" = "inv001"), and
 // BOTH fields are searched because OCR sometimes files one under the other.
 // `excludeId` leaves the invoice being edited out of its own check.
-export const normSupplierDocNo = (v: string | null | undefined) =>
-  (v ?? "").toUpperCase().replace(/\s+/g, "");
+export { normSupplierDocNo };
 
 export async function findDuplicateSupplierDoc(
   db: D1Database,
@@ -1834,7 +1857,7 @@ app.post("/", idempotent(), async (c) => {
   const now = new Date().toISOString();
   // Owner term: fixed 1 month, by calendar month — due = end of next
   // month (src/lib/terms.ts). Enforced server-side.
-  const piInvoiceDate = body.invoiceDate ?? now.split("T")[0];
+  const piInvoiceDate = body.invoiceDate ?? todayYmdMY();
   const piDueDate = nextMonthDueDate(piInvoiceDate);
 
   // When items[] is provided, the PI's amountSen is the sum of line totals
@@ -1944,8 +1967,8 @@ app.post("/", idempotent(), async (c) => {
             `INSERT INTO purchase_invoice_items (
                id, pi_id, material_code, material_name, supplier_sku,
                qty, unit_price_sen, line_total_sen, discount_sen, tax_sen, line_type, notes,
-               grn_item_id, po_id, po_item_id, uom, po_qty, created_at, updated_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               grn_item_id, po_id, po_item_id, uom, po_qty, price_doubt, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .bind(
             r.id,
@@ -1978,6 +2001,7 @@ app.post("/", idempotent(), async (c) => {
               null,
             r.uom ?? null,
             r.uom ? r.poQty ?? 0 : null,
+            r.priceDoubt,
             now,
             null,
           ),
@@ -2125,6 +2149,7 @@ app.post("/", idempotent(), async (c) => {
     }
   }
 
+  let learned: Learned[] = [];
   // Remember what this invoice just proved: supplier wording ↔ internal code.
   // That pairing used to be discarded, so the same supplier document was
   // re-picked by hand every month (owner 2026-08-04).
@@ -2141,20 +2166,19 @@ app.post("/", idempotent(), async (c) => {
         .map((i) => String((i as { materialCode?: string }).materialCode ?? "").trim().toUpperCase())
         .filter(Boolean),
     );
-    await learnSupplierBindings(
+    learned = (await learnSupplierBindings(
       db,
       String(body.supplierId ?? ""),
-      normalizedItems.rows.map((r) => ({
+      normalizedItems.rows.map((r, i) => ({
         materialCode: r.materialCode,
-        materialName: r.materialName,
         supplierSku: r.supplierSku,
-        supplierDescription: r.materialName,
-        unitPriceSen: r.unitPriceSen,
+        supplierDescription: (rawItems[i] as PurchaseInvoiceItemInput | undefined)?.supplierDescription || r.materialName,
         learnable: !unverifiedCodes.has((r.materialCode ?? "").trim().toUpperCase()),
       })),
-      () => `smb-${crypto.randomUUID().slice(0, 8)}`,
-    ).catch(() => undefined);
+      { orgId, document: piNo },
+    )).learned;
   }
+  const pricesTaken = isConfirmedPi(status) ? await takePricesFromInvoice(db, orgId, id) : [];
 
   const stockIn = status === "CONFIRMED" ? await autoReceivePiStock(db, id) : undefined;
 
@@ -2168,6 +2192,8 @@ app.post("/", idempotent(), async (c) => {
       amountSen,
       currency,
       itemCount: normalizedItems && normalizedItems.ok ? normalizedItems.rows.length : 0,
+      supplierCodesLearned: learned.length ? learned : undefined,
+      supplierPricesTaken: pricesForLog(pricesTaken),
     },
   });
 
@@ -2222,6 +2248,14 @@ export async function backfillPiGlPostings(
     .all<{ id: string; piNo: string | null; supplierName: string | null; amountSen: number | null; isOpening?: number | boolean | null; is_opening?: number | boolean | null }>();
   const pis = pisRes.results ?? [];
 
+  // Who already has ledger rows (hidden ones too, as ledgerHasSource sees them),
+  // asked once. Asked invoice by invoice it outlasted the nightly caller.
+  const inLedgerRes = await db
+    .prepare("SELECT DISTINCT sourceId FROM ledger_journal_entries WHERE orgId = ? AND sourceType = 'purchase_invoice'")
+    .bind(orgId)
+    .all<{ sourceId?: string; source_id?: string }>();
+  const inLedger = new Set((inLedgerRes.results ?? []).map((r) => r.sourceId ?? r.source_id));
+
   let scanned = 0, alreadyPosted = 0, openingSkipped = 0, posted = 0, postedSen = 0, failed = 0;
   const samples: { piNo: string; rm: number }[] = [];
   const failures: { piNo: string; error: string }[] = [];
@@ -2232,7 +2266,8 @@ export async function backfillPiGlPostings(
     if (pi.isOpening ?? pi.is_opening) { openingSkipped++; continue; }
     if (posted >= limit) break;
     try {
-      if (await ledgerHasSource(db, orgId, "purchase_invoice", pi.id)) { alreadyPosted++; continue; }
+      // One not in that list is asked again right before it is posted.
+      if (inLedger.has(pi.id) || (await ledgerHasSource(db, orgId, "purchase_invoice", pi.id))) { alreadyPosted++; continue; }
       const items = await loadItemsForPI(db, pi.id);
       // Stored items are ALREADY home MYR (toHome at create) → no conversion here.
       const lines = items.map((it) => ({
@@ -2480,6 +2515,15 @@ app.put("/:id", async (c) => {
       if (!r.poId) r.poId = old ? (old.poId ?? old.po_id ?? null) : null;
       if (!r.poItemId) r.poItemId = old ? (old.poItemId ?? old.po_item_id ?? null) : null;
     });
+    // A guess stays a guess while the line keeps its codes; another item clears it.
+    for (const r of normalizedItems.rows) {
+      const pair = supplierPairKey(r.materialCode, r.supplierSku);
+      r.priceDoubt ??=
+        oldPiLines
+          .filter((l) => supplierPairKey(l.materialCode ?? l.material_code ?? null, l.supplierSku ?? l.supplier_sku ?? null) === pair)
+          .map((l) => l.price_doubt ?? l.priceDoubt ?? null)
+          .find(Boolean) ?? null;
+    }
     // HK-0149: a client that does not send `uom` / `poQty` keeps the old line's.
     normalizedItems.rows.forEach((r, i) => {
       if (r.uom !== undefined && r.poQty !== undefined) return;
@@ -2695,8 +2739,8 @@ app.put("/:id", async (c) => {
             `INSERT INTO purchase_invoice_items (
                id, pi_id, material_code, material_name, supplier_sku,
                qty, unit_price_sen, line_total_sen, discount_sen, tax_sen, line_type, notes,
-               grn_item_id, po_id, po_item_id, uom, po_qty, created_at, updated_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               grn_item_id, po_id, po_item_id, uom, po_qty, price_doubt, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .bind(
             r.id,
@@ -2720,6 +2764,7 @@ app.put("/:id", async (c) => {
             r.poItemId,
             r.uom ?? null,
             r.uom ? r.poQty ?? 0 : null,
+            r.priceDoubt,
             now,
             null,
           ),
@@ -3053,6 +3098,7 @@ app.put("/:id", async (c) => {
     throw e;
   }
 
+  let learned: Learned[] = [];
   // A line the operator CORRECTED here (supplier code NICCA-6-FOG now points at
   // NICCA-06) teaches the binding, exactly as Create does — otherwise fixing it
   // on this page left the next scan of the same supplier code blank again.
@@ -3060,20 +3106,23 @@ app.put("/:id", async (c) => {
   // that Create deliberately declined to learn, and re-saving the invoice for
   // some other reason must not quietly turn it into a permanent binding.
   if (normalizedItems && normalizedItems.ok) {
-    await learnSupplierBindings(
+    learned = (await learnSupplierBindings(
       db,
       String(existing.supplierId ?? ""),
       normalizedItems.rows.map((r) => ({
         materialCode: r.materialCode,
-        materialName: r.materialName,
         supplierSku: r.supplierSku,
         supplierDescription: r.materialName,
-        unitPriceSen: r.unitPriceSen,
         learnable: !priorPairs.has(supplierPairKey(r.materialCode, r.supplierSku)),
       })),
-      () => `smb-${crypto.randomUUID().slice(0, 8)}`,
-    ).catch(() => undefined);
+      { orgId: getOrgId(c), document: String(existing.piNo ?? id) },
+    )).learned;
   }
+  // An edit may take an item off the invoice; its price is then read again too.
+  const priceMayMove = !!normalizedItems || existing.status === "DRAFT" || body.invoiceDate !== undefined;
+  const pricesTaken = priceMayMove && isConfirmedPi(merged.status)
+    ? await takePricesFromInvoice(db, getOrgId(c), id, [...priorPairs].map((k) => k.split("\u0000")[0]))
+    : [];
 
   const restock = (merged.status === "CONFIRMED" && existing.status !== "CONFIRMED") || !!redoUndo;
   const stockIn = restock ? await autoReceivePiStock(db, id) : undefined;
@@ -3088,6 +3137,8 @@ app.put("/:id", async (c) => {
       itemsReplaced: normalizedItems && normalizedItems.ok
         ? normalizedItems.rows.length
         : undefined,
+      supplierCodesLearned: learned.length ? learned : undefined,
+      supplierPricesTaken: pricesForLog(pricesTaken),
     },
   });
 
@@ -3530,12 +3581,14 @@ app.post("/:id/unvoid", async (c) => {
     throw e;
   }
 
+  const pricesTaken = isConfirmedPi(restored) ? await takePricesFromInvoice(db, getOrgId(c), id) : [];
+
   await emitAudit(c, {
     resource: "purchase-invoices",
     resourceId: id,
     action: "unvoid",
     before: { status: "CANCELLED", amountSen: pi.amountSen },
-    after: { status: restored, restoredLegs: restoreLegs.length, ledgerLegsSeen: legs },
+    after: { status: restored, restoredLegs: restoreLegs.length, ledgerLegsSeen: legs, supplierPricesTaken: pricesForLog(pricesTaken) },
   });
 
   return c.json({

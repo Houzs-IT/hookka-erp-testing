@@ -22,6 +22,7 @@
 //     const rows = await sql`SELECT * FROM customers LIMIT 10`
 // ---------------------------------------------------------------------------
 import postgres, { type Sql } from 'postgres'
+import { oneTrip } from './pg-one-trip'
 import renameMap from './column-rename-map.json' with { type: 'json' }
 
 // Postgres returns BIGINT (int8, OID 20) as a string by default — JS Number
@@ -44,6 +45,16 @@ const bigintAsNumber = {
   serialize: (x: number | string) => String(x),
 }
 
+// NUMERIC (OID 1700) comes as a string too: a supplier price arrived as "1000.0000", so
+// `Number(sent) !== stored` was always true and each save wrote a price change that was none
+// (BUG-2026-12-30-022335). Prices, rates and SUM() of a bigint: all far below 2^53.
+const numericAsNumber = {
+  to: 1700,
+  from: [1700],
+  parse: (x: string) => Number(x),
+  serialize: (x: number | string) => String(x),
+}
+
 // Inverse of column-rename-map.json: snake_case → original camelCase.
 // Built once at module load.  postgres.toCamel can't preserve acronym
 // casing (`customer_po` → `customerPo` not `customerPO`), so we look up
@@ -54,7 +65,7 @@ const snakeToCamel: Record<string, string> = Object.fromEntries(
     ([camel, snake]) => [snake, camel],
   ),
 )
-const columnFrom = (col: string): string =>
+export const columnFrom = (col: string): string =>
   snakeToCamel[col] ?? postgres.toCamel(col)
 
 /**
@@ -88,6 +99,10 @@ export function isHyperdriveUrl(databaseUrl: string): boolean {
 }
 
 export function getSql(databaseUrl: string): Sql {
+  return oneTrip(connect(databaseUrl))
+}
+
+function connect(databaseUrl: string): Sql {
   return isHyperdriveUrl(databaseUrl)
     ? postgres(databaseUrl, {
         // max:1 — one socket per request, Hyperdrive handles origin-side
@@ -105,7 +120,7 @@ export function getSql(databaseUrl: string): Sql {
         // rows were intact, just not returned in time. Real cause is
         // heavy-query load (fixed by the de-quadratic list builds in this
         // branch). Restores the connection config that ran for months.
-        types: { bigint: bigintAsNumber },
+        types: { bigint: bigintAsNumber, numeric: numericAsNumber },
         transform: { column: { from: columnFrom } },
       })
     : postgres(databaseUrl, {
@@ -118,7 +133,7 @@ export function getSql(databaseUrl: string): Sql {
         idle_timeout: 20,
         connect_timeout: 10,
         fetch_types: false,
-        types: { bigint: bigintAsNumber },
+        types: { bigint: bigintAsNumber, numeric: numericAsNumber },
         transform: { column: { from: columnFrom } },
       })
 }

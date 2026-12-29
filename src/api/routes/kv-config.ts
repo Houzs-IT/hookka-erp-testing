@@ -14,6 +14,7 @@
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { requirePermission, hasPermission } from "../lib/rbac";
+import { denyForeignCustomerWrite } from "../lib/customer-scope";
 import { viaConnector } from "../lib/audit";
 import { deepMerge, linesDropError } from "../lib/keep-lines";
 import { clearAutoDocksOnOtDays } from "../lib/attendance-deduct";
@@ -72,6 +73,10 @@ app.get("/:key", async (c) => {
   if (gate) {
     const denied = await requirePermission(c, gate.resource, "read");
     if (denied) return denied;
+  }
+  if (key.startsWith("variants-config:")) {
+    const notMine = await denyForeignCustomerWrite(c, key.slice("variants-config:".length));
+    if (notMine) return notMine;
   }
   const row = await c.var.DB.prepare(
     "SELECT key, value, updated_at FROM kv_config WHERE key = ?",

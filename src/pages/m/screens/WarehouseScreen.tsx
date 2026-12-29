@@ -45,9 +45,12 @@ import { MenuSheet, CreateRackSheet, ItemQrSheet } from "./warehouse/ActionSheet
 import { useBack } from "../lib/use-back";
 
 type View = "racks" | "io" | "history";
+// Stock In/Out does not save yet, so it is not offered (app stores refuse a
+// form whose button never works). Set to true when saving is built.
+const SHOW_STOCK_IO: boolean = false;
 const VIEWS: { key: View; label: string }[] = [
   { key: "racks", label: "Racks" },
-  { key: "io", label: "Stock In/Out" },
+  ...(SHOW_STOCK_IO ? [{ key: "io" as const, label: "Stock In/Out" }] : []),
   { key: "history", label: "History" },
 ];
 
@@ -236,8 +239,8 @@ export function WarehouseScreen() {
             racks={racks}
             summary={whResp?.summary}
             loading={loading}
-            canStockIn={canStockIn}
-            canStockOut={canStockOut}
+            canStockIn={SHOW_STOCK_IO && canStockIn}
+            canStockOut={SHOW_STOCK_IO && canStockOut}
             onScanRack={() => setScanOpen(true)}
             onRackQr={openRackQr}
             onStockIn={(r) => goStock("in", r)}

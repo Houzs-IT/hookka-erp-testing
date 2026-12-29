@@ -43,7 +43,7 @@ test("Dashboard names its tiles while the figures load", () => {
   assert.match(src, /KPI_NAMES\.map/);
 });
 
-test("the hint is on only while a saved copy is being re-read", async () => {
+test("the hint is on only while a saved copy is being re-read", async (t) => {
   const noop = () => {};
   const doc = { nodeType: 9, addEventListener: noop, removeEventListener: noop, activeElement: null, body: {} };
   const store = new Map();
@@ -80,6 +80,8 @@ test("the hint is on only while a saved copy is being re-read", async () => {
   }
   await visit();
   assert.deepEqual(seen, [], "a first visit has nothing saved, so no hint");
+  // Within the same second the answer is still fresh and nothing is asked.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 2_000 });
   await visit();
   assert.deepEqual(seen, [true, false]);
 });

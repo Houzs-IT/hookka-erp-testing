@@ -43,6 +43,7 @@ import { PresenceBanner } from "@/components/presence-banner";
 import { FetchJsonError } from "@/lib/fetch-json";
 import { verifiedSave, formatMismatchError } from "@/lib/verified-save";
 import { invoiceFromDoPath } from "@/lib/invoiceable-do";
+import { cameBackRefusal } from "@/lib/delivery-return-qty";
 // Review C1-5: photos / videos / PDFs on the DO and on each line (a line also
 // shows its SO line's files, read-only).
 import { DeliveryQualityPhotos, FlowFilesCard, LineFilesButton } from "@/components/flow-files";
@@ -104,6 +105,8 @@ type DeliveryOrder = {
   // Delivered "with issues" — goods arrived but paperwork incomplete, so the
   // invoice is on hold until resolved (POST /:id/resolve-incomplete).
   deliveryIncomplete?: boolean;
+  nothingToInvoice?: boolean;
+  invoiceHeld?: string;
 };
 
 type LorryInfo = {
@@ -244,6 +247,7 @@ export default function DeliveryDetailPage() {
         return;
       }
       setOrder(result.data);
+      if (result.data.invoiceHeld) toast.warning(result.data.invoiceHeld);
       // Only this DO changed. SO/PO prefix kept because a status
       // advance can cascade (e.g. DELIVERED → linked SO → COMPLETED).
       if (id) invalidateCache(`/api/delivery-orders/${id}`);
@@ -365,6 +369,7 @@ export default function DeliveryDetailPage() {
           ? "Documents marked complete — invoice created."
           : "Documents marked complete.",
       );
+      if (result.data.invoiceHeld) toast.warning(result.data.invoiceHeld);
     } catch (e) {
       if (e instanceof FetchJsonError) {
         const body = e.body as { error?: string } | undefined;
@@ -428,6 +433,7 @@ export default function DeliveryDetailPage() {
         return;
       }
       setOrder(result.data);
+      if (result.data.invoiceHeld) toast.warning(result.data.invoiceHeld);
       // POD save may also transition to DELIVERED which cascades to SO.
       if (id) invalidateCache(`/api/delivery-orders/${id}`);
       invalidateCachePrefix("/api/sales-orders");
@@ -682,6 +688,14 @@ export default function DeliveryDetailPage() {
                 variant="primary"
                 size="sm"
                 onClick={() => {
+                  if (order.nothingToInvoice) {
+                    toast.warning(cameBackRefusal(order.doNo));
+                    return;
+                  }
+                  if (order.invoiceHeld) {
+                    toast.warning(order.invoiceHeld);
+                    return;
+                  }
                   // Opens the New Invoice dialog with this DO picked, so the
                   // invoice is really created (POST /api/invoices). It used to
                   // PUT status INVOICED, which created no invoice at all

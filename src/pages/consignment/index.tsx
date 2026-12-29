@@ -7,6 +7,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { useUrlState, useUrlStateNumber, useUrlBatch } from "@/lib/use-url-state";
 import { useSessionState } from "@/lib/use-session-state";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { onPhonePage } from "@/lib/phone-page";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DataGrid, type Column, type ContextMenuItem } from "@/components/ui/data-grid";
@@ -33,12 +34,7 @@ import type { ConsignmentOrder } from "@/types";
 import type { Customer } from "@/types";
 import { csvBlob } from "@/lib/csv-cell";
 import { figureOrDash } from "@/lib/loading-figure";
-
-type LinkedPOSummary = {
-  soId: string;
-  poNo: string;
-  status: string;
-};
+import { orderProgressUrl, progressByOrder, type OrderProgressResp } from "@/lib/order-list-progress";
 
 const ALL_STATUSES = [
   { value: "", label: "All Statuses" },
@@ -121,11 +117,8 @@ export default function SalesPage() {
     totalRevenueSen?: number;
   }>("/api/consignment-orders/stats");
   const { data: customersResp, refresh: refreshCustomers } = useCachedJson<{ success?: boolean; data?: Customer[] }>("/api/customers");
-  // ?fields=minimal&include= → server drops ~20 unused PO fields, the
-  // piece_pics tree, AND the whole jobCards array. This page only reads
-  // {salesOrderId, poNo, status} (the type at the destructure proves it),
-  // so the full 12MB payload was 99%+ waste. Trims to ~100KB.
-  const { data: productionOrdersResp, refresh: refreshProductionOrders } = useCachedJson<{ success?: boolean; data?: { salesOrderId: string; poNo: string; status: string }[] }>("/api/production-orders?fields=minimal&include=");
+  // Only the production figures of consignment orders.
+  const { data: productionOrdersResp, refresh: refreshProductionOrders } = useCachedJson<OrderProgressResp>(orderProgressUrl("consignment"));
   const orders: ConsignmentOrder[] = useMemo(
     () => (ordersResp?.success ? ordersResp.data ?? [] : Array.isArray(ordersResp) ? ordersResp : []),
     [ordersResp]
@@ -146,16 +139,7 @@ export default function SalesPage() {
     () => (customersResp?.data ? customersResp.data : Array.isArray(customersResp) ? customersResp : []),
     [customersResp]
   );
-  const linkedPOMap = useMemo<Record<string, LinkedPOSummary[]>>(() => {
-    const map: Record<string, LinkedPOSummary[]> = {};
-    if (productionOrdersResp?.success && productionOrdersResp.data) {
-      for (const po of productionOrdersResp.data) {
-        if (!map[po.salesOrderId]) map[po.salesOrderId] = [];
-        map[po.salesOrderId].push({ soId: po.salesOrderId, poNo: po.poNo, status: po.status });
-      }
-    }
-    return map;
-  }, [productionOrdersResp]);
+  const linkedPOMap = useMemo(() => progressByOrder(productionOrdersResp), [productionOrdersResp]);
   const [selectedRows, setSelectedRows] = useState<ConsignmentOrder[]>([]);
   const [bulkConverting, setBulkConverting] = useState(false);
   const [bulkPrinting, setBulkPrinting] = useState(false);
@@ -167,6 +151,7 @@ export default function SalesPage() {
   // Filter state declared earlier (above the fetch) so `_filtersActive`
   // can drive the conditional fetch URL. Only the show-filters panel
   // toggle stays here because it doesn't affect data fetching.
+  const [phone] = useState(onPhonePage); // the sheet behind "Filter" shows them all
   const [showFilters, setShowFilters] = useSessionState<boolean>("sales:showFilters", false);
 
   // Restore scroll position after navigating back to this page.
@@ -394,6 +379,7 @@ export default function SalesPage() {
     {
       key: "totalQty",
       label: "Qty",
+      filterAccessor: (row: ConsignmentOrder) => row.items.reduce((s, i) => s + i.quantity, 0),
       type: "number",
       width: "55px",
       align: "right" as const,
@@ -406,6 +392,7 @@ export default function SalesPage() {
     {
       key: "outstanding",
       label: "Outstanding",
+      noFilter: true,
       type: "text",
       width: "100px",
       sortable: true,
@@ -415,6 +402,7 @@ export default function SalesPage() {
           return <span className="text-[#9CA3AF]">—</span>;
         }
         const totalQty = row.items.reduce((s, i) => s + i.quantity, 0);
+        if (!linkedPOMap) return <span className="text-[#9CA3AF]">—</span>;
         const linkedPOs = linkedPOMap[row.id] || [];
         const completedPOs = linkedPOs.filter(p => p.status === "COMPLETED").length;
         const totalPOs = linkedPOs.length;
@@ -600,11 +588,12 @@ export default function SalesPage() {
       </div>
 
       {/* Filters */}
-      <Card>
+      <Card data-phone-filters>
         <CardContent className="p-4">
           <div className="flex items-center justify-between mb-3 flex-wrap">
             <div className="flex items-center gap-2 flex-wrap">
               <Button
+                data-phone-hide
                 variant={showFilters ? "primary" : "outline"}
                 size="sm"
                 onClick={() => setShowFilters(!showFilters)}
@@ -626,12 +615,14 @@ export default function SalesPage() {
                 </span>
               )}
             </div>
-            <Button variant="outline" size="sm" onClick={exportCSV}>
-              <Download className="h-4 w-4" /> Export CSV
-            </Button>
+            <div data-phone-head className="contents">
+              <Button data-phone-fold variant="outline" size="sm" onClick={exportCSV}>
+                <Download className="h-4 w-4" /> Export CSV
+              </Button>
+            </div>
           </div>
 
-          {showFilters && (
+          {(showFilters || phone) && (
             <>
               <div className="flex flex-wrap items-center gap-2 pt-3 pb-1 border-t border-[#E2DDD8]">
                 <span className="text-xs text-[#9CA3AF]">Quick:</span>

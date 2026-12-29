@@ -25,7 +25,7 @@ import {
 import { logHoursSpec, hubFormSpec, addAffectedProductSpec } from "./forms";
 import { DO_STATUS_LABEL, TIMELINE_STEPS } from "../lib/do-mobile";
 import { normalizeStoredPcbStatus, pcbHasFigure } from "@/lib/pcb";
-import { todayYmdMY } from "@/lib/utils";
+import { todayYmdMY, monthYmdMY } from "@/lib/utils";
 import { PEOPLE_FEED_URL } from "@/lib/dashboard-feed-urls";
 import { createElement, lazy, Suspense } from "react";
 import { latestPayslips, PAYSLIPS_URL } from "./payroll";
@@ -2303,7 +2303,7 @@ function todayISO(): string {
   return todayYmdMY();
 }
 function thisPeriod(): string {
-  return new Date().toISOString().slice(0, 7); // YYYY-MM
+  return monthYmdMY(); // YYYY-MM
 }
 /** Current month window [1st .. month end] in YYYY-MM-DD — used by the
  * working-hour-entries + attendance summary sources. */

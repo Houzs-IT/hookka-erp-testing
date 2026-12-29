@@ -34,6 +34,7 @@ import { HOOKKA_ATTENDANCE, hhmmToMinutes } from "../../lib/attendance-rules";
 import { parsePublicHolidays } from "../../lib/leave-entitlement";
 import { todayYmdMY } from "../../lib/utils";
 import { kpiByKey } from "./kpi-catalog";
+import { isNoAnswer } from "./supabase-compat";
 
 export interface WorkerMetricResult {
   actual: number | null;
@@ -311,7 +312,8 @@ function approvedLeaves(c: Context<Env>, period: string, me?: string) {
         list.push(r);
         by.set(String(r.workerId), list);
       }
-    } catch {
+    } catch (e) {
+      if (isNoAnswer(e)) throw e;
       // No leave module data — every working day is then expected, which can
       // only ever UNDER-state attendance for someone on leave; the card says
       // which days it counted, so it can be challenged.
@@ -352,7 +354,8 @@ function penaltiesByWorker(c: Context<Env>, period: string, me?: string) {
         .bind(getOrgId(c), period, ...(me ? [me] : []))
         .all<{ workerId: string; n: number | string }>();
       for (const r of res.results ?? []) out.set(String(r.workerId), Number(r.n) || 0);
-    } catch {
+    } catch (e) {
+      if (isNoAnswer(e)) throw e;
       // The penalty tables self-apply on first use of that module; before any
       // penalty exists they may be absent, which means no penalties.
     }
@@ -405,7 +408,7 @@ export async function computeWorkerMetric(
         qcFails: t.fails,
         qcInspected: t.inspected,
         penalties: pen.get(worker.id) ?? 0,
-        hadOutput: (eff.get(worker.id)?.prodMinutes ?? 0) > 0,
+        hadOutput: (eff.get(worker.id)?.prodMinutes ?? 0) + (eff.get(worker.id)?.uncountedMinutes ?? 0) > 0,
       });
     }
     default:

@@ -341,10 +341,9 @@ const EVENT_ROWS_PER_INSERT = 200;
 
 // ---------------------------------------------------------------------------
 // recordFgStockEvents — the convenience wrapper for the writers that do NOT
-// build a batch (consignment-note-shared.ts runs sequential .run() calls, and
-// changing that is a larger refactor than this earns).
+// build a batch (the consignment delete in routes/consignments.ts).
 //
-// BEST-EFFORT ON PURPOSE, and only here: those call sites have already mutated
+// BEST-EFFORT ON PURPOSE, and only here: that call site has already mutated
 // fg_units by the time we are called, so throwing would abort a half-applied
 // cascade. A missing event row is visible — the reconciliation check is what
 // makes it visible — and a wedged consignment note is not.

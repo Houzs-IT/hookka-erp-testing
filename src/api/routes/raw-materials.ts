@@ -24,6 +24,7 @@
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { getOrgId } from "../lib/tenant";
+import { productsUsingMaterial } from "../lib/material-used-in";
 import {
   checkRawMaterialDeleteLocked,
   checkRawMaterialUomLocked,
@@ -54,7 +55,6 @@ import {
 } from "../lib/stock-group-accounts";
 import { buildRmRenameStatements } from "../lib/rm-rename";
 import { RAW_MATERIALS_READ } from "../lib/read-gates";
-import { capList } from "../lib/list-cap";
 
 const app = new Hono<Env>();
 
@@ -268,9 +268,9 @@ app.get("/:id", async (c) => {
 
 // GET /api/raw-materials/:id/used-in — reverse lookup: which products' BOMs
 // reference this material. Mobile dc12 design v12 L4 drill-down: tap an
-// inventory raw-material row → see "Used in 12 products". Mirrors the
-// assistant-tools find_products_using_fabric query, scoped to this org +
-// keyed by the material's itemCode.
+// inventory raw-material row → see "Used in 12 products". Same lookup as the
+// assistant's find_products_using_fabric (lib/material-used-in.ts), scoped to
+// this org + keyed by the material's itemCode.
 app.get("/:id/used-in", async (c) => {
   const refused = await requireAnyRead(c, RAW_MATERIALS_READ);
   if (refused) return refused;
@@ -288,25 +288,10 @@ app.get("/:id/used-in", async (c) => {
   if (!code) {
     return c.json({ success: true, data: { itemCode: "", products: [] } });
   }
-  // Join via bom_components.materialCode → products.code/name. DISTINCT so a
-  // product with multiple bom rows for the same material doesn't double-list.
-  const rows = await c.var.DB.prepare(
-    `SELECT DISTINCT p.code AS productCode, p.name AS productName, p.category AS category
-       FROM products p
-       JOIN bom_components bc ON bc.productId = p.id
-      WHERE p.orgId = ? AND bc.materialCode = ?
-   ORDER BY p.code LIMIT 201`,
-  )
-    .bind(orgId, code)
-    .all<{ productCode: string; productName: string; category: string }>();
-  const products = capList(c, rows.results, 200);
+  const products = await productsUsingMaterial(c.var.DB, orgId, code);
   return c.json({
     success: true,
-    data: {
-      itemCode: code,
-      products,
-      count: products.length,
-    },
+    data: { itemCode: code, products, count: products.length },
   });
 });
 

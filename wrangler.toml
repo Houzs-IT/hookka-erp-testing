@@ -128,6 +128,12 @@ dataset = "hookka_erp_metrics"
 binding = "CLAUDE_FORWARDER"
 service = "hookka-claude-forwarder"
 
+# The store-review copy (review-worker/). The Worker must exist before this binding:
+# without it the deploy fails. Steps, and switching off: docs/STORE-REVIEW-COPY.md.
+[[services]]
+binding = "REVIEW_APP"
+service = "hookka-erp-review"
+
 # ---------------------------------------------------------------------------
 # TODO: Cron Trigger for dashboard materialized views.
 # ---------------------------------------------------------------------------
@@ -230,12 +236,16 @@ service = "hookka-claude-forwarder"
 #     OAUTH_GOOGLE_CLIENT_SECRET
 #     JWT_SECRET                     — HMAC secret for OAuth CSRF state token
 
-# Smart Placement (Houzs review list, owner 2026-11-08): Cloudflare runs the
-# API Function near the Supabase database when that is faster than running it
-# near the user, which cuts the per-query round trip of a DB-heavy request.
-# Cloudflare measures before moving anything and falls back on its own.
+# Where the API runs. The database is in Singapore (aws ap-southeast-1) and one
+# request asks it many questions one after another, so the API runs beside it and
+# the user's phone makes one short trip.
+# NOT "smart": that lets Cloudflare pick any place the Function has ever run in
+# (GitHub's jobs call us from America). On 2026-12-27 it had picked one about
+# 200 ms away: every reply and every single question to the database took that
+# long. Check: 5 x `curl -w '%{time_total}\n' <site>/api/pg-ping`, "elapsedMs"
+# must be about 15; about 190 means it runs far away again.
 [placement]
-mode = "smart"
+region = "aws:ap-southeast-1"
 
 [vars]
 ENVIRONMENT = "production"

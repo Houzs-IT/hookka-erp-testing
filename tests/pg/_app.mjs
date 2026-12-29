@@ -15,17 +15,19 @@ export { app };
 const OFFICE = "office-test-session";
 export const WORKER = { "x-worker-token": "phone-test-token" };
 
-export function wholeApp() {
+export function wholeApp(vars = {}) {
   const db = pgDatabase(STRICT_TABLES);
   db.raw.exec(`
     INSERT INTO organisations (id, code, name) VALUES ('hookka', 'HOOKKA', 'Test Factory');
     INSERT INTO users (id, email, role, is_active, display_name, org_id) VALUES ('u1', 'office@example.test', 'SUPER_ADMIN', 1, 'Office', 'hookka');
     INSERT INTO user_sessions (token, user_id, expires_at) VALUES ('${OFFICE}', 'u1', '2099-01-01T00:00:00.000Z');`);
-  const env = { HYPERDRIVE: { connectionString: pgTestUrl(db.database) }, ENVIRONMENT: "test", API_CORS_ORIGIN: "", APP_URL: "http://localhost", RESEND_FROM_EMAIL: "" };
+  const env = { HYPERDRIVE: { connectionString: pgTestUrl(db.database) }, ENVIRONMENT: "test", API_CORS_ORIGIN: "", APP_URL: "http://localhost", RESEND_FROM_EMAIL: "", ...vars };
+  let open = 0;
   /** `errors`: what the app wrote to its log while answering, the database's own words included. */
   const call = async (method, path, body, headers = { authorization: `Bearer ${OFFICE}` }) => {
     const later = [];
     const errors = [];
+    open++;
     const said = { error: console.error, warn: console.warn };
     console.error = console.warn = (...a) => errors.push(a.map((x) => (x instanceof Error ? x.message : typeof x === "string" ? x : JSON.stringify(x))).join(" "));
     try {
@@ -38,8 +40,9 @@ export function wholeApp() {
       return { status: res.status, body: json, errors };
     } finally {
       Object.assign(console, said);
-      // A Worker's connection ends with its request; here it would stay open.
-      runSync(db.database, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND state = 'idle'");
+      // A Worker's connection ends with its request; here it would stay open. Not while
+      // another call is still answering: between two of its questions it is idle as well.
+      if (--open === 0) runSync(db.database, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND state = 'idle'");
     }
   };
   return { db, call };

@@ -36,7 +36,7 @@ const links = await import(
 const read = (p) =>
   readFileSync(new URL(`../src/pages/m/${p}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const updates = read("screens/UpdatesScreen.tsx");
-const home = read("screens/Home.tsx");
+const home = read("screens/dashboard/HomeDashboard.tsx");
 const sw = read("components/SegmentedSwitch.tsx");
 const announcements = read("screens/AnnouncementsScreen.tsx");
 const layout = read("MobileLayout.tsx");
@@ -213,9 +213,9 @@ test("a refused mark-read is rolled back, not left looking read", () => {
 test("Home bell: no hardcoded dot; real unread only; opens /m/updates", () => {
   assert.doesNotMatch(home, /TODO\(wave-x\): wire to a real notifications surface/);
   assert.doesNotMatch(home, /navigate\("\/m\/announcements"\)/);
-  assert.match(home, /onClick=\{\(\) => navigate\("\/m\/updates"\)\}/);
-  assert.match(home, /\{unreadNotifications > 0 \? \(\s*<span\s*data-testid="mobile-notification-unread-dot"/);
-  assert.match(home, /const unreadNotifications = useUnreadNotificationCount\(\);/);
+  assert.match(home, /onBell=\{\(\) => navigate\("\/m\/updates"\)\}/);
+  assert.match(home, /\{unread > 0 \? <span/);
+  assert.match(home, /const unread = useUnreadNotificationCount\(\);/);
 });
 
 // ── SegmentedSwitch badge ──────────────────────────────────────────────────
@@ -224,8 +224,6 @@ test("SegmentedSwitch: badge only for a count > 0, bare label otherwise", () => 
   assert.match(sw, /typeof o\.badge === "number" && o\.badge > 0/);
   assert.match(sw, /\{count > 99 \? "99\+" : count\}/);
   assert.match(sw, /\) : \(\s*<span style=\{\{ display: "block", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" \}\}>\{o\.label\}<\/span>\s*\)\}/); // bare label (Phase 12: in a clipping span so the 44px hit area is not cut)
-  // Home passes no badge, so its switch is unchanged.
-  assert.doesNotMatch(home, /badge:/);
 });
 
 // ── Card: desktop visual language (approved 2026-10-13) ────────────────────

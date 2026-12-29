@@ -9,7 +9,9 @@ type Why = { gone?: boolean; refused?: string; lost?: Lost };
 type State<T> = Why & { path: string; data: T | null; failed: boolean };
 type Got<T> = Why & { data: T | null; answer?: unknown };
 
-const TRY_AGAIN_MS = 3_000;
+export const TRY_AGAIN_MS = 3_000;
+/** The server's own stored figures were past their age: it is making new ones, so they are worth asking for. */
+export const isRenewing = (answer: unknown): boolean => (answer as { renewing?: unknown } | null)?.renewing === true;
 
 async function ask<T>(path: string, read: (answer: unknown) => T | null): Promise<Got<T>> {
   try {
@@ -31,10 +33,11 @@ async function ask<T>(path: string, read: (answer: unknown) => T | null): Promis
  * The figures of a worker page: what this phone showed last time at once, then the server's answer.
  * `read` returns null for an answer the page cannot draw; the copy goes through the same check, since an older
  * release may have saved it. Define `read` outside the component. A read that got no answer is tried once more
- * by itself, and again when the internet is back. Until then the copy stays on the screen and the frame says
+ * by itself, and again when the internet is back. An answer the server is just making again is asked for once more. Until then the copy stays on the screen and the frame says
  * that something could not be loaded; with no copy the page shows `lost` (WorkerNotLoaded).
+ * `url`: what to ask instead of `path`, worked out at each ask; the copy stays under `path`. Outside the component too.
  */
-export function useWorkerAnswer<T>(path: string, read: (answer: unknown) => T | null) {
+export function useWorkerAnswer<T>(path: string, read: (answer: unknown) => T | null, url?: () => string) {
   const opened = (): State<T> => ({ path, data: read(workerCopy(path)), failed: false });
   const [state, setState] = useState(opened);
   const [turn, setTurn] = useState(0);
@@ -44,23 +47,30 @@ export function useWorkerAnswer<T>(path: string, read: (answer: unknown) => T | 
   useEffect(() => {
     let left = false;
     const worker = signedInWorker();
-    void (async () => {
-      let got = await ask(path, read);
-      if (got.lost && !left) {
-        // eslint-disable-next-line no-restricted-syntax -- one wait inside an async read; a page that was left stops after it
-        await new Promise((r) => setTimeout(r, TRY_AGAIN_MS));
-        if (!left) got = await ask(path, read);
-      }
-      const { data, gone, refused, lost } = got;
-      if (data !== null) saveWorkerCopy(worker, path, got.answer);
+    // eslint-disable-next-line no-restricted-syntax -- one wait inside an async read; a page that was left stops after it
+    const wait = () => new Promise((r) => setTimeout(r, TRY_AGAIN_MS));
+    const show = ({ data, gone, refused, lost, answer }: Got<T>) => {
+      if (data !== null) saveWorkerCopy(worker, path, answer);
       else if (gone) dropWorkerCopy(path);
       if (left) return;
       setState((s) => ({ path, data: data ?? (gone ? null : s.data), failed: data === null, gone, refused, lost }));
+    };
+    void (async () => {
+      const once = () => ask(url?.() ?? path, read);
+      let got = await once();
+      if (got.lost && !left) {
+        await wait();
+        if (!left) got = await once();
+      }
+      show(got);
+      if (left || got.data === null || !isRenewing(got.answer)) return;
+      await wait();
+      if (!left) show(await once());
     })();
     return () => {
       left = true;
     };
-  }, [path, turn, read]);
+  }, [path, turn, read, url]);
 
   const again = useCallback(() => {
     setState((s) => ({ ...s, failed: false }));

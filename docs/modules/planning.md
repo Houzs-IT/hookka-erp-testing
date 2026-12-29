@@ -55,10 +55,10 @@ Owns production **planning, scheduling, MRP and lead times** — the read-mostly
 ## Key functions / sections (locate-to-function)
 | Symbol / section | file:line | Role |
 |---|---|---|
-| `PlanningPage` | `src/pages/planning/index.tsx:471` | Default export; 5 tab-gated render blocks keyed off `activeTab` |
-| `TABS` def | `src/pages/planning/index.tsx:204` | capacity · loading · leadtimes · tracker · proposals |
-| `ScheduleProposalsTab` | `src/pages/planning/index.tsx:3282` | Proposals list + approve/reject UI |
-| `DrilldownModal` | `src/pages/planning/index.tsx:3592` | Per-cell schedule drilldown |
+| `PlanningPage` | `src/pages/planning/index.tsx:487` | Default export; 5 tab-gated render blocks keyed off `activeTab` |
+| `TABS` def | `src/pages/planning/index.tsx:221` | capacity · loading · leadtimes · tracker · proposals |
+| `ScheduleProposalsTab` | `src/pages/planning/index.tsx:3026` | Proposals list + approve/reject UI |
+| `DrilldownModal` | `src/pages/planning/index.tsx:3285` | Per-cell schedule drilldown |
 | `computeChainWithAssignments` | `src/api/routes/planning-schedule.ts:610` | Phase-2 chain engine with per-(card,day) assignment collector |
 | `GET /schedule/:dept` | `src/api/routes/planning-schedule.ts:693` | Per-dept daily schedule data (`fabric-cutting` special at `:107`) |
 | `computeChain` | `src/api/lib/planning-chain.ts:2468` | Pure chain engine; takes OPTIONAL `collect` callback |
@@ -82,6 +82,7 @@ Owns production **planning, scheduling, MRP and lead times** — the read-mostly
 - **Dept pages are config-only shells** over the ONE shared renderer `_DepartmentSchedulePage.tsx`. Layout/column changes belong in the shared file, not the per-dept copies.
 - **`PlanningPage` is one 4,060-line file** with TAB-gated render blocks selected by the `activeTab` string, not separate files — edit the matching block.
 - **Capacity Loading uses working-day windows** (Mon–Sat, Sundays excluded): 14 past / 21 future days (constants just above `TABS`, `index.tsx:~195`), not calendar days.
+- **Each tab asks for its own orders (BUG-2026-12-29-124117).** `usePlanningList(part)` (`src/lib/use-planning-list.ts`): `load` for Capacity Overview and Loading, `people` for one department's drill-down, `tracker` for the Master Tracker; computer and phone alike. The fields per part stand in `src/lib/planning-list.ts` and nothing else arrives: a figure that needs another field needs it added at the END of that list (saved copies are unpacked by position).
 - **Planning never mutates Production.** `production-orders.ts` (3,903 lines) + `production-orders/_helpers.ts` (5,799) are Production-owned; Planning only READS them. Grep targeted handlers, never read the whole file.
 - **Pillows follow their sofa (DEV-08 rule B, Violet 2026-10-01).** In `runSewing` an ACCESSORY group on an SO that carries a sofa/bedframe is due by that main item's last sew day (main item already past sewing or done → due now); `soIdsWithMainItem` (loaded in `loadChainInputs`) is what tells "sofa done" from "no sofa". On Packing the SO's ACCESSORY cards ride the sofa (else bedframe) pack unit as `PackUnit.acc`; a pillow-only SO is still not on the Packing schedule. **Cutting (rule A, Violet 2026-10-01):** `CutCard.mainItem` (set by `tagPillowCuts` in the route, on BOTH the chain loader and the standalone `/schedule/fabric-cutting`) cuts such a pillow on the sofa's `modelLeadDays` while the sofa waits to be cut, or at once (`floor = day1`, sorted first) once the sofa is cut; buckets are split by `mainItem` so pillow-only orders stay just in time. Measured on staging 2026-10-01: the binding constraint is then ACCESSORY sew capacity (240 min/day), not priority. Tests: `tests/planning-pillow-follows-sofa.test.mjs`.
 - **Root-level `*.xlsx` and `scripts/*.py`** (`build_*_xlsx.py`, `dept_flow_scheduler.py`) are throwaway export/planning-data tooling, NOT part of this module — ignore them.

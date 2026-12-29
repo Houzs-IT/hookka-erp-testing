@@ -51,21 +51,26 @@ function existsHold(tables, tail, poId) {
 
 export function execPoReceiptSql(sql, binds, tables) {
   let m = sql.match(
-    /^UPDATE purchase_order_items SET receivedQty = CASE WHEN receivedQty \+ \? <= quantity \* 1\.1 THEN receivedQty \+ \? ELSE CAST\('po_line_over_receipt:' \|\| id AS DOUBLE PRECISION\) END WHERE id = \?$/i,
+    /^UPDATE purchase_order_items SET receivedQty = CASE WHEN receivedQty \+ CAST\(v\.column2 AS DOUBLE PRECISION\) <= quantity \* 1\.1 THEN receivedQty \+ CAST\(v\.column2 AS DOUBLE PRECISION\) ELSE CAST\('po_line_over_receipt:' \|\| id AS DOUBLE PRECISION\) END FROM \(VALUES ((?:\(\?, \?\)(?:, )?)+)\) AS v WHERE id = v\.column1$/i,
   );
   if (m) {
-    const [check, bump, id] = binds;
-    const poi = tables.purchase_order_items.find((r) => String(r.id) === String(id));
-    if (!poi) return true;
-    const cur = num(col(poi, "receivedQty"));
-    if (cur + num(check) > num(col(poi, "quantity")) * 1.1) {
-      const err = new Error(
-        `invalid input syntax for type double precision: "po_line_over_receipt:${id}"`,
-      );
-      err.code = "22P02";
-      throw err;
+    // Postgres changes a row once per UPDATE, so a PO line listed twice would lose a quantity.
+    const ids = binds.filter((_, i) => i % 2 === 0).map(String);
+    if (new Set(ids).size !== ids.length) throw new Error("_po-receipt-mock: PO line listed twice in one UPDATE");
+    for (let i = 0; i < binds.length; i += 2) {
+      const [id, qty] = [binds[i], num(binds[i + 1])];
+      const poi = tables.purchase_order_items.find((r) => String(r.id) === String(id));
+      if (!poi) continue;
+      const cur = num(col(poi, "receivedQty"));
+      if (cur + qty > num(col(poi, "quantity")) * 1.1) {
+        const err = new Error(
+          `invalid input syntax for type double precision: "po_line_over_receipt:${id}"`,
+        );
+        err.code = "22P02";
+        throw err;
+      }
+      poi.receivedQty = cur + qty;
     }
-    poi.receivedQty = cur + num(bump);
     return true;
   }
   m = sql.match(

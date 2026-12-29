@@ -200,6 +200,9 @@ type Tab = "pending" | "history" | "templates";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 const STAGE_LABEL: Record<Stage, string> = { RM: "Goods received", WIP: "In production", FG: "Before delivery" };
+// A stored-material check is stage RM too, but nothing was received.
+const stageLabel = (i: { stage: Stage | null; rmCheckKind?: string }) =>
+  i.rmCheckKind === "STORED" ? "Stored material" : i.stage ? STAGE_LABEL[i.stage] : "";
 const CATEGORY_LABEL: Record<ItemCategory, string> = { SOFA: "Sofa", BEDFRAME: "Bed Frame", ACCESSORY: "Accessory", GENERAL: "General" };
 const SEVERITY_COLOR: Record<Severity, string> = {
   MINOR: "bg-yellow-100 text-yellow-800 border-yellow-200",
@@ -254,7 +257,8 @@ export default function QualityPage() {
               QA / Quality Management
             </h1>
             <InfoNote label="What is checked, and when">
-              Goods received: once for each goods receipt. In production: twice a day for each working department. Before delivery: a sample of
+              Goods received: once for each goods receipt. Stored material: every day, the oldest batches drawn for production, and the
+              store itself. In production: twice a day for each working department. Before delivery: a sample of
               finished units, checked against the sales order. Also issue tags and checklists.
             </InfoNote>
           </div>
@@ -335,6 +339,7 @@ function PendingTab() {
         created?: number; skipped?: number; skippedNoActivity?: number;
         rmCreated?: number; rmReceipts?: number; rmNoTemplate?: number;
         fgCreated?: number; fgUnits?: number; fgUnresolved?: number;
+        storedCreated?: number; storedBatchesIssued?: number; storedNoTemplate?: number; checksFailed?: number;
       };
       if (!res.ok || !json.success) throw new Error(json.error ?? "Generate failed");
       invalidateCachePrefix("/api/qc-pending");
@@ -351,12 +356,20 @@ function PendingTab() {
         (json.rmNoTemplate ?? 0) > 0
           ? `${json.rmNoTemplate} receipt line group(s) matched NO checklist — tell QC.`
           : "",
+        `Stored material: ${json.storedCreated ?? 0} new, ${json.storedBatchesIssued ?? 0} batch(es) drawn today.`,
+        (json.storedNoTemplate ?? 0) > 0
+          ? `${json.storedNoTemplate} stored-material check(s) matched NO checklist — tell QC.`
+          : "",
+        (json.checksFailed ?? 0) > 0
+          ? `${json.checksFailed} kind(s) of check could not be made because of an error — tell IT.`
+          : "",
         `FG: ${json.fgCreated ?? 0} sampled from ${json.fgUnits ?? 0} unit(s) produced today.`,
         (json.fgUnresolved ?? 0) > 0
           ? `${json.fgUnresolved} unit(s) could not be matched to a sales-order line.`
           : "",
       ].filter(Boolean);
-      toast.success(parts.join(" "));
+      if (json.checksFailed) toast.error(parts.join(" "));
+      else toast.success(parts.join(" "));
     } catch (err) {
       toast.error(`Failed: ${humanizeError(err)}`);
     } finally {
@@ -373,7 +386,7 @@ function PendingTab() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div data-phone-head className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-3">
           <Badge className="text-base">
             {totals?.open ?? inspections.length} open
@@ -402,8 +415,8 @@ function PendingTab() {
             Make today's checks
           </Button>
           <InfoNote label="What the button makes">
-            Adds today's open checks: one for each department that worked, one for each goods receipt of the last 7 days, and a sample of
-            the finished units made today. Checks already there are not added twice.
+            Adds today's open checks: one for each department that worked, one for each goods receipt of the last 7 days, stored material
+            drawn for production today, and a sample of the finished units made today. Checks already there are not added twice.
           </InfoNote>
         </div>
       </div>
@@ -486,7 +499,7 @@ function PendingRow({
             <span className="shrink-0 text-[13px] font-semibold text-[#8A6A12]">{statusLabel(null, insp.status)}</span>
           </span>
           <span className="mt-1 block text-[13px] text-[#374151]">
-            {[insp.stage ? STAGE_LABEL[insp.stage] : "", deptLabel(insp.deptCode || insp.department), insp.itemCategory ? CATEGORY_LABEL[insp.itemCategory] : ""].filter(Boolean).join(" · ")}
+            {[stageLabel(insp), deptLabel(insp.deptCode || insp.department), insp.itemCategory ? CATEGORY_LABEL[insp.itemCategory] : ""].filter(Boolean).join(" · ")}
           </span>
           <span className="mt-1 flex items-center justify-between text-[13px] text-[#6B7280]">
             <span>{insp.items.length} things to check · {insp.inspectionNo}</span>
@@ -507,7 +520,7 @@ function PendingRow({
         {expanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
         <span className="w-32 font-mono text-xs">{insp.inspectionNo}</span>
         <Badge className="w-32 justify-center whitespace-nowrap text-center">
-          {insp.stage ? STAGE_LABEL[insp.stage as Stage] : "—"}
+          {stageLabel(insp) || "—"}
         </Badge>
         <span className="w-32 text-sm">{deptLabel(insp.deptCode || insp.department)}</span>
         <span className="w-24 text-sm">
@@ -832,7 +845,7 @@ function DoInspectionForm({
               {stage !== "RM"
                 ? "Unit drawn for sampling"
                 : isStoredCheck
-                  ? "Stored material drawn for production today"
+                  ? insp.sourceBatchAgeDays == null ? "Raw material store" : "Stored material drawn for production"
                   : `Goods receipt${(insp.sourceGrnNos?.length ?? 0) > 1 ? "s" : ""} to inspect`}
             </div>
             <div className="mt-0.5 font-mono text-sm font-semibold text-amber-900">
@@ -844,8 +857,8 @@ function DoInspectionForm({
                   <>
                     This batch has been in the store for{" "}
                     <strong>{insp.sourceBatchAgeDays} day{insp.sourceBatchAgeDays === 1 ? "" : "s"}</strong>
-                    {insp.sourceGrnNo ? ` — it arrived on ${insp.sourceGrnNo}` : ""}. It passed on
-                    arrival; this check asks whether it is still good now.
+                    {insp.sourceGrnNo ? ` — it arrived on ${insp.sourceGrnNo}` : ""}. This check asks
+                    whether it is still good now.
                   </>
                 ) : (
                   <>A daily look at the store itself, not at one batch.</>
@@ -942,9 +955,9 @@ function DoInspectionForm({
         <div className="divide-y">
           {items.map((item) => (
             <div key={item.id} className="px-3 py-2">
-              <div className="flex items-start gap-3">
+              <div className="flex items-start gap-3 max-md:flex-col max-md:gap-2">
                 <div className="flex-1">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 max-md:flex-wrap">
                     <span className="text-sm font-medium">
                       {item.sequence}. {item.itemName}
                     </span>
@@ -1065,9 +1078,9 @@ function DoInspectionForm({
           <CheckCircle2 className="mr-2 size-4" />
           Submit ({failingItems.length > 0 ? "FAIL" : "PASS"})
         </Button>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-2 max-md:w-full">
           <Input
-            className="w-72"
+            className="w-72 max-md:w-auto max-md:min-w-0 max-md:flex-1"
             placeholder="Skip reason — e.g., No production at this stage today"
             value={skipReason}
             onChange={(e) => setSkipReason(e.target.value)}
@@ -1139,6 +1152,7 @@ function HistoryTab() {
       {
         key: "photos",
         label: "Photos",
+        filterAccessor: (row) => row.items.filter((i) => i.photoUrl).length,
         width: "70px",
         align: "right",
         render: (_v, row) => {

@@ -30,7 +30,6 @@ const ROUTES = {
   "credit-notes.ts": 1,
   "delivery-agent.ts": 1,
   "files.ts": 1,
-  "raw-materials.ts": 1,
   "schedule-proposals.ts": 1,
   "qc-inspections.ts": 1,
   "warehouse.ts": 1,

@@ -8,6 +8,7 @@ import {
   maskRoute,
   scrubError,
   sendHealthToHub,
+  errorFigures,
 } from "../src/api/lib/health-hub.ts";
 import { readErrorPlaces } from "../src/api/lib/error-places.ts";
 import { slowTimes } from "../src/lib/slow-times.ts";
@@ -69,6 +70,49 @@ test("statuses say what was measured", () => {
   r = buildHealthReport({ ...healthy(), db: { ok: false, latency_ms: null } }, NOW);
   assert.equal(r.ok, false);
   assert.equal(check(r, "database").status, "critical");
+});
+
+test("an incident that ended hours ago is told as over; one that goes on or comes back stays red", () => {
+  const bad = { p95: 4814, fiveXX: 213 };
+  const calm = { requests: 400, p95: 230, lastErrorAt: "2026-12-26T01:57:00.000Z", errorHours: 1, fewErrors: 0 }; // two hours and three minutes before NOW
+  const said = (recent, inputs = {}) => {
+    const r = buildHealthReport({ ...healthy(), banner: { ...banner("red", { ...bad, ...inputs }), recent } }, NOW);
+    return { ok: r.ok, ...check(r, "speed_errors") };
+  };
+  const over = said(calm);
+  assert.deepEqual([over.ok, over.status, over.value], [true, "ok", "Over"]);
+  assert.match(over.summary, /^Normal for the last 2 hours: 95% of requests within 230 ms, no server errors\. All 24 hours: .*213 server errors, most of them until 09:57\.$/);
+  const release = said({ ...calm, fewErrors: 2 });
+  assert.deepEqual([release.ok, release.value], [true, "Over"], "a release drops a request or two");
+  assert.match(release.summary, /within 230 ms, 2 server errors\. /);
+  for (const [why, recent, inputs] of [
+    ["not measured", null],
+    ["still going on", { ...calm, lastErrorAt: "2026-12-26T02:30:00.000Z" }],
+    ["still slow", { ...calm, p95: 1900 }],
+    ["comes back all day", { ...calm, errorHours: 5 }],
+    ["hardly anybody used it", { ...calm, requests: 3 }],
+    ["few people, and errors among them", { ...calm, requests: 40, fewErrors: 3 }],
+    ["a key is refused", calm, { keysRefused: ["Brevo"] }],
+    ["screens fail", calm, { feErrCount: 60 }],
+  ]) assert.deepEqual([said(recent, inputs).ok, said(recent, inputs).status], [false, "critical"], why);
+});
+
+test("single errors are counted apart from an hour of trouble", () => {
+  const now = Date.parse("2026-12-28T01:50:00.000Z");
+  const hours = [{ at: "2026-12-27T14:58:00.000Z", errors: 213 }, { at: "2026-12-27T16:20:00.000Z", errors: 1 }, { at: "2026-12-28T01:31:00.000Z", errors: 2 }];
+  assert.deepEqual(errorFigures(hours, now), { lastErrorAt: "2026-12-27T14:58:00.000Z", errorHours: 1, fewErrors: 2 });
+  assert.deepEqual(errorFigures([{ at: "2026-12-28T01:31:00.000Z", errors: 5 }], now), { lastErrorAt: "2026-12-28T01:31:00.000Z", errorHours: 1, fewErrors: 0 });
+  assert.deepEqual(errorFigures([], now), { lastErrorAt: null, errorHours: 0, fewErrors: 0 });
+});
+
+test("a bad afternoon is no warning any more when the evening is quiet", () => {
+  const part = (key, opens, waits) => ({ key, label: key, fromMin: 0, hours: "", opens, waits, pages: waits ? [{ name: "Sales Orders", waits, blank: 0, people: 1, worstMs: 30000, opens, requests: [] }] : [] });
+  const at = (...parts) => check(buildHealthReport({ ...healthy(), slowTimes: { day: "2026-12-26", parts } }, NOW), "slow_times");
+  const evening = at(part("Afternoon", 200, 66), part("Evening", 90, 1));
+  assert.equal(evening.status, "ok");
+  assert.match(evening.summary, /67 times\. Worst: afternoon/);
+  assert.equal(at(part("Afternoon", 200, 66), part("Evening", 90, 20)).status, "warning");
+  assert.equal(at(part("Morning", 100, 1), part("Afternoon", 200, 66), part("Evening", 0, 0)).status, "warning");
 });
 
 test("the hub's caps are kept", () => {
@@ -169,7 +213,7 @@ test("the database size is reported in GB and warns at 6 GB", () => {
 
 test("a history record the replay job gave up on is named as such, with its error", async (t) => {
   const db = fakeDb();
-  db.raw.exec("UPDATE audit_dlq SET attempts = 10, attempted_at = '2026-06-03T00:00:00.000Z', error_message = 'violates foreign key constraint'");
+  db.raw.exec("UPDATE audit_dlq SET attempts = 20, attempted_at = '2026-06-03T00:00:00.000Z', error_message = 'violates foreign key constraint'");
   let body;
   t.mock.method(globalThis, "fetch", async (_url, init) => {
     body = JSON.parse(init.body);
@@ -178,7 +222,7 @@ test("a history record the replay job gave up on is named as such, with its erro
   await sendHealthToHub(ENV, deps(db));
   const history = body.checks.find((c) => c.key === "history");
   assert.equal(history.status, "warning");
-  assert.match(history.summary, /could not be written after 10 tries and are no longer retried/);
+  assert.match(history.summary, /could not be written after 20 tries and are no longer retried/);
   assert.equal(body.counts.history_given_up, 1);
   assert.equal(body.counts.db_size_gb, 3);
   const problem = body.problems.find((p) => p.where === "audit_events.insert_failed");
@@ -197,10 +241,13 @@ const ERROR_ROWS = {
 const askErrors = async (sql) => ({ data: ERROR_ROWS[/blob1 = '(\w+)'/.exec(sql)[1]] });
 
 test("the report names where the errors were: one line per place, the most frequent, ids and addresses left out", async () => {
-  const found = await readErrorPlaces(askErrors);
+  const found = await readErrorPlaces(askErrors, Date.parse("2026-12-26T03:00:00Z"));
   assert.deepEqual(found[0], { at: "2026-12-26T02:30:00.000Z", what: "5 server errors in 24 hours", where: "PUT /api/things/:id", error: "no such column" });
-  assert.deepEqual([found[1].what, found[1].error, found[2].error], ["1 server error in 24 hours", "busy", null]);
+  assert.deepEqual([found[1].what, found[1].error, found[2].error], ["Over: 1 server error in 24 hours, none in the last 2", "busy", null]);
   assert.equal(found.filter((p) => /server/.test(p.what)).length, 10);
+  const later = await readErrorPlaces(askErrors, Date.parse("2026-12-26T04:45:00Z"));
+  assert.equal(later[0].what, "Over: 5 server errors in 24 hours, none in the last 2");
+  assert.equal(later.at(-1).what, "7 screen errors in 24 hours");
   assert.deepEqual(found.at(-1), { at: "2026-12-26T03:00:00.000Z", what: "7 screen errors in 24 hours", where: "Worker app · Scan, /worker/scan", error: "x is not a function for [email]" });
 });
 

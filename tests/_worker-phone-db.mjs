@@ -13,12 +13,13 @@ export const TODAY = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 1
 export const daysAgo = (n) => new Date(Date.now() + 8 * 3600000 - n * 86400000).toISOString().slice(0, 10);
 
 const TABLES = {
-  workers: ["id", "empNo", "name", "departmentId", "departmentCode", "departmentCodes", "categories", "position", "phone", "status", "resignedAt", "basicSalarySen", "workingHoursPerDay", "workingDaysPerMonth", "otMultiplier", "is_helper"],
+  workers: ["id", "empNo", "name", "departmentId", "departmentCode", "departmentCodes", "categories", "position", "phone", "status", "resignedAt", "basicSalarySen", "workingHoursPerDay", "workingDaysPerMonth", "otMultiplier", "is_helper", "isOutsource", "payMode", "dailyRateSen", "efficiencyAllowanceSen", "efficiencyThresholdPct", "leadershipAllowanceSen"],
   worker_tokens: ["token", "workerId", "issuedAt"],
-  departments: ["code", "name", "shortName", "isProduction"],
+  departments: ["id", "code", "name", "shortName", "isProduction"],
   kv_config: ["key", "value"],
-  attendance_records: ["id", "employeeId", "employeeName", "departmentCode", "departmentName", "date", "clockIn", "clockOut", "status", "workingMinutes", "productionTimeMinutes", "efficiencyPct", "overtimeMinutes", "deptBreakdown", "notes", "clockInLat", "clockInLng", "clockOutLat", "clockOutLng", "clockInPhoto", "clockOutPhoto"],
-  working_hour_entries: ["workerId", "date", "hours", "departmentCode", "category"],
+  attendance_records: ["id", "employeeId", "employeeName", "departmentCode", "departmentName", "date", "clockIn", "clockOut", "status", "workingMinutes", "productionTimeMinutes", "efficiencyPct", "overtimeMinutes", "deptBreakdown", "notes", "clockInLat", "clockInLng", "clockOutLat", "clockOutLng", "clockInPhoto", "clockOutPhoto", "after_punch_open", "updated_at"],
+  working_hour_entries: ["attendanceId", "workerId", "date", "hours", "departmentCode", "category", "notes"],
+  worker_pack_version: ["org_id", "worker_id", "ver"],
   worker_nonprod_requests: ["id", "worker_id", "date", "department_code", "hours", "approved_hours", "status", "kind", "job_card_id"],
   production_orders: ["id", "poNo", "productCode", "productName", "itemCategory", "sizeLabel"],
   job_cards: ["id", "productionOrderId", "departmentCode", "status", "pic1Id", "pic2Id", "completedDate", "estMinutes", "actualMinutes", "productionTimeMinutes", "wipKey", "wipCode", "wipLabel", "wipQty"],
@@ -30,6 +31,7 @@ const toCamel = (s) => s.replace(/_([a-z])/g, (_, ch) => ch.toUpperCase());
 /** `rows`: { table: [row, ...] }. Returns the database the routes get and `read(table)`. */
 export function makeDb(rows) {
   const sqlite = new DatabaseSync(":memory:");
+  sqlite.function("NOW", () => new Date().toISOString());
   for (const [table, cols] of Object.entries(TABLES)) {
     sqlite.exec(`CREATE TABLE ${table} (${cols.join(", ")})`);
     const ins = sqlite.prepare(`INSERT INTO ${table} VALUES (${cols.map(() => "?").join(",")})`);
@@ -58,8 +60,8 @@ export function makeDb(rows) {
   };
   return {
     DB: { prepare },
-    /** Every row read straight from `table`, all statements together. */
-    read: (table) => log.filter((l) => new RegExp(`^\\s*SELECT (\\*|[\\w, ()]+) FROM ${table}\\b`).test(l.sql)).flatMap((l) => l.results),
+    /** Every row read straight from `table` or answered by a write to it, all statements together. */
+    read: (table) => log.filter((l) => new RegExp(`^\\s*(SELECT (\\*|[\\w, ()]+) FROM|UPDATE|INSERT INTO) ${table}\\b`).test(l.sql)).flatMap((l) => l.results),
   };
 }
 

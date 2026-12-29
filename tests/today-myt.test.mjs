@@ -57,7 +57,7 @@ const FIGURE_FILES = {
   "src/pages/daily-report.tsx": ["d"],
   "src/pages/dashboard-b/index.tsx": [],
   "src/pages/dashboards/dashboard-widgets-lib.ts": [],
-  "src/pages/m/screens/Home.tsx": [],
+  "src/pages/m/screens/dashboard/HomeDashboard.tsx": ["yesterday", "new Date(Date.UTC(Number(viewM.slice(0, 4)), Number(viewM.slice(5, 7)) - 1 + dir, 1))"],
   "src/pages/m/lib/preload.ts": [],
 };
 const DAY_OF = /\.toISOString\(\)\s*\.(?:(?:slice|substring)\(\s*0\s*,\s*(?:7|10)\s*\)|split\(\s*["']T["']\s*\))/g;

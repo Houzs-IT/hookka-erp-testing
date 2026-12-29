@@ -24,6 +24,7 @@ import {
 import { useAutoUpdateOnNavigate } from "@/lib/use-version-check";
 import { useDay } from "@/pages/worker/use-day";
 import { WORKER_ME_KEY, forgetWorkerCopies } from "@/lib/worker-copies";
+import { armSound } from "@/lib/scan/feedback";
 import { LoadNotice } from "@/components/layout/load-notice";
 import PwaInstallPrompt from "@/components/pwa-install-prompt";
 import { HighlightFromUrl } from "@/components/HighlightFromUrl";
@@ -37,6 +38,9 @@ export { WORKER_ME_KEY };
 // for 10 minutes. A phone on a stand scans for hours without a touch, so a request counts as use too.
 let askedAt = 0;
 const WORKER_QUIET = { awayMs: 2 * 60_000, idleMs: 10 * 60_000, usedAt: () => askedAt };
+
+// The first tap anywhere in the app lets the scanner beep.
+armSound();
 
 export type WorkerMe = {
   id: string;
@@ -180,9 +184,9 @@ export default function WorkerLayout() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F0ECE9] flex flex-col text-[#1F1D1B]">
+    <div className="min-h-screen bg-[#F0ECE9] flex flex-col text-[#1F1D1B]" style={{ paddingTop: "var(--review-cover, 0px)" }}>
       {/* ----- Top bar ----- */}
-      <header className="bg-[#1F1D1B] text-white sticky top-0 z-30">
+      <header className="bg-[#1F1D1B] text-white sticky top-0 z-30" style={{ top: "var(--review-cover, 0px)" }}>
         <div className="max-w-md mx-auto px-4 h-14 flex items-center justify-between">
           <div className="flex items-center gap-2">
             {/* 黑底白字 (owner 2026-06-27): the real Hookka logo straight on the

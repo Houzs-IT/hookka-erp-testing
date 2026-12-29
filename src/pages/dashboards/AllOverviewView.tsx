@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { usePermissions } from "@/lib/use-permission";
 import { Link } from "react-router-dom";
 import { isUnknownOutcome, useCachedJson } from "@/lib/cached-fetch";
 import { OVERVIEW_FEED_URL } from "@/lib/dashboard-feed-urls";
@@ -190,8 +191,9 @@ export function AllOverviewView({
   const wpLabel = widgetPeriodLabel(period);
   const { data: ovRaw, loading: ovLoading } = useCachedJson<Overview>(`/api/dashboard/overview?period=${wp}`, 300, { retryStale: true });
   const ovData = ovRaw && ovRaw.success !== false ? ovRaw : null;
+  const canDaily = usePermissions().hasPermission("dashboard", "read");
   const { data: compRaw, loading: compLoading, failure: compFailure } =
-    useCachedJson<ComplianceResp>("/api/reports/compliance.json");
+    useCachedJson<ComplianceResp>(canDaily ? "/api/reports/compliance.json" : null);
   // A dead read is not a clean day (C15): only a 2xx body licenses a number.
   const comp = complianceSummary(compRaw, isUnknownOutcome(compFailure));
 
@@ -350,6 +352,7 @@ export function AllOverviewView({
           />
           {/* Daily Report — process / SOP exceptions, same summary as the
               /dashboard tile. Failed = "—", partial = a floor ("+"). */}
+          {canDaily && (
           <Link
             to="/daily-report"
             className="text-left rounded-md border border-[#E2DDD8] bg-white transition-shadow hover:shadow-md p-3 min-h-11 hover:bg-[#F7F5F3] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#6B5C32]"
@@ -373,6 +376,7 @@ export function AllOverviewView({
               </p>
             )}
           </Link>
+          )}
         </div>
       </section>
 

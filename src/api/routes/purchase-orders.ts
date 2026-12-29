@@ -9,6 +9,8 @@
 // but the TS type exposes `createdAt`/`updatedAt` (camelCase); the row->API
 // mapper handles the rename.
 // ---------------------------------------------------------------------------
+import { tuples } from "../lib/sql-values";
+import { todayYmdMY } from "../../lib/utils";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
@@ -603,7 +605,7 @@ app.post("/", idempotent(), async (c) => {
 
     const poId = genPoId();
     const now = new Date().toISOString();
-    const today = now.split("T")[0];
+    const today = todayYmdMY();
 
     const poItems = rawItems as Array<Record<string, unknown>>;
     for (let i = 0; i < poItems.length; i++) {
@@ -640,6 +642,21 @@ app.post("/", idempotent(), async (c) => {
     });
     const subtotalSen = items.reduce((sum, i) => sum + i.totalSen, 0);
 
+    const itemRows = items.map((item, i) => [
+      item.id,
+      poId,
+      item.materialCategory,
+      item.materialCode,
+      item.materialName,
+      item.supplierSKU,
+      item.quantity,
+      item.unitPriceSen,
+      item.totalSen,
+      item.receivedQty,
+      item.unit,
+      i + 1,
+    ]);
+
     // 5.3 — retry-on-unique-collision. Two concurrent POSTs in the same
     // YYMM bucket would otherwise both compute the same suffix and the
     // second INSERT would trip ux_purchase_orders_po_no. We catch the
@@ -671,27 +688,12 @@ app.post("/", idempotent(), async (c) => {
           now,
           now,
         ),
-        ...items.map((item, itemIdx) =>
-          c.var.DB.prepare(
-            `INSERT INTO purchase_order_items (id, purchaseOrderId,
-               materialCategory, material_code, materialName, supplierSKU, quantity,
-               unitPriceSen, totalSen, receivedQty, unit, line_no)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          ).bind(
-            item.id,
-            poId,
-            item.materialCategory,
-            item.materialCode,
-            item.materialName,
-            item.supplierSKU,
-            item.quantity,
-            item.unitPriceSen,
-            item.totalSen,
-            item.receivedQty,
-            item.unit,
-            itemIdx + 1,
-          ),
-        ),
+        c.var.DB.prepare(
+          `INSERT INTO purchase_order_items (id, purchaseOrderId,
+             materialCategory, material_code, materialName, supplierSKU, quantity,
+             unitPriceSen, totalSen, receivedQty, unit, line_no)
+           VALUES ${tuples(itemRows)}`,
+        ).bind(...itemRows.flat()),
       ];
 
       try {
@@ -1506,7 +1508,7 @@ export async function createPurchaseOrdersAtomic(
     });
   }
   const now = new Date().toISOString();
-  const today = now.split("T")[0];
+  const today = todayYmdMY();
   let first = await generatePoNo(db);
   let poNos: string[] = [];
   let lastErr: unknown = null;

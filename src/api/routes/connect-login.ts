@@ -24,6 +24,7 @@ import { Hono } from "hono";
 import type { Env } from "../worker";
 import { verifyPassword } from "../lib/password";
 import { useSecondFactor } from "../lib/totp-guard";
+import { behindReply } from "../lib/behind-reply";
 import { checkLoginRateLimit, clearLoginRateLimit, clientIp } from "../lib/rate-limit";
 import { clearLoginFailures, isLoginLocked, loginAccountKey, recordLoginFailure } from "../lib/login-guard";
 import { checkPendingTotpToken, consumePendingTotpToken, issuePendingTotpToken } from "../lib/totp-pending";
@@ -120,7 +121,7 @@ app.post("/verify-login", async (c) => {
       return c.json({ success: false, error }, 401);
     }
     await consumePendingTotpToken(c.var.DB, userId);
-    await clearLoginRateLimit(c, `totp:${userId}`);
+    behindReply(c, clearLoginRateLimit(c, `totp:${userId}`));
     await emitAudit(c, { resource: "connect-login", resourceId: userId, action: "connect.login.ok", after: { method: "totp" } });
     return c.json(person(user));
   }
@@ -159,7 +160,7 @@ app.post("/verify-login", async (c) => {
     const pendingToken = await issuePendingTotpToken(c.var.DB, user.id);
     return c.json({ twoStep: true, challenge: `${user.id}~${pendingToken}` });
   }
-  await clearLoginRateLimit(c, rlKey);
+  behindReply(c, clearLoginRateLimit(c, rlKey));
   await emitAudit(c, { resource: "connect-login", resourceId: user.id, action: "connect.login.ok", after: { method: "password" } });
   return c.json(person(user));
 });

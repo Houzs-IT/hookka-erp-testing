@@ -8,19 +8,23 @@
 // depend on.
 // ---------------------------------------------------------------------------
 
+import { todayYmdMY, dayMY } from "../../../lib/utils";
 import type { Context } from "hono";
 import { runSelfApply, memoizeSelfApply } from "../../lib/self-apply";
 import { inChunks } from "../../lib/in-chunks";
 import { ensureRepairScopeColumn } from "../_shared/production-builder";
 import { isPillow } from "../../../lib/delivery-pipeline";
+import { refuseIncompleteSets } from "../../lib/do-complete-sets";
 import type { Env } from "../../worker";
 import {
   consumeFGBatchesForDO,
   reverseFGForDoCancel,
   reverseFGForDoUndeliver,
 } from "../../lib/do-cost-cascade";
-import { loadSoLinePriceIndex, priceForItem } from "../../lib/do-value";
+import { addAnyOrderPrices, findItemPrice, loadSoLinePriceIndex } from "../../lib/do-value";
+import { hadReturn, noPriceRefusal, productNames } from "../../lib/do-no-price";
 import { getOrgId } from "../../lib/tenant";
+import { behindReply } from "../../lib/behind-reply";
 import { invalidate } from "../../lib/kv-cache";
 import { dashboardPrototypeKvKey } from "../../lib/dashboard-prototype-key";
 import { netOutstandingSen } from "../../lib/customer-advances";
@@ -49,7 +53,6 @@ import {
   fmtEmailDate,
 } from "../../lib/customer-notify";
 import { buildSimpleTablePdf } from "../../lib/assistant-exports";
-import { buildUnifiedDocPdf } from "../../lib/unified-do-invoice-pdf";
 import { workerCjkFontLoader } from "../../lib/worker-cjk-font";
 import {
   buildUnifiedDoData,
@@ -57,6 +60,8 @@ import {
 } from "../../../lib/build-unified-doc-data";
 import { HOOKKA_LOGO_PNG_BASE64 } from "../../lib/hookka-logo-base64";
 import { computeInvoicePrintExtras } from "../../lib/invoice-print-extras";
+import { dueDateForCustomer } from "../../lib/invoice-due";
+import { printedTerms } from "../../../lib/overdue-lock";
 import { ensureInvoicePoLinkColumn } from "../../lib/invoice-po-link";
 // The per-line link back to the SALES ORDER line (BUG-2026-08-13-096) — what
 // makes an SO↔invoice audit able to see more than the 1.5% of the book that
@@ -88,8 +93,11 @@ import {
   type FgEventActor,
 } from "../../lib/fg-stock-events";
 import { availableQty } from "../../../lib/convert-chain";
-import { returnableByLine } from "../../../lib/delivery-return-qty";
-import { loadReturnedQtyByPo } from "../../lib/delivery-return-create";
+import { cameBackRefusal } from "../../../lib/delivery-return-qty";
+import { loadDosAllReturned, loadReturnedLines, loadStayedQty, markNothingToInvoice } from "../../lib/do-all-returned";
+import { freshReads, joinedBatch } from "../../lib/db-reads";
+import { loadOrderPieces, owes, settleOrders, steppedBack } from "../../lib/order-pieces-out";
+import { marks, tuples } from "../../lib/sql-values";
 import { mytYymm } from "../../../lib/doc-number";
 import { podAfterUndo, podEarlierForNewWrite, splitStoredPod } from "../../../lib/pod-history";
 import { loadPodPhotosByIds, MAX_POD_PHOTOS } from "../../lib/pod-photos";
@@ -128,7 +136,7 @@ export const SO_DO_STAMP_HANDBACK_SQL = `UPDATE sales_orders
 export const VALID_TRANSITIONS: Record<string, string[]> = {
   DRAFT: ["LOADED", "CANCELLED"],
   LOADED: ["DRAFT", "IN_TRANSIT", "DELIVERED", "CANCELLED"],
-  IN_TRANSIT: ["DELIVERED", "CANCELLED"],
+  IN_TRANSIT: ["DRAFT", "DELIVERED", "CANCELLED"],
   DELIVERED: ["INVOICED", "CANCELLED"],
   CANCELLED: [],
   // INVOICED → DELIVERED (2026-08-07). INVOICED used to be a DEAD END: the
@@ -869,13 +877,13 @@ async function soRidesOtherLiveDo(
 // The item DELETE/INSERT only rides the caller's batch, so here
 // delivery_order_items still holds the OLD rows: resolveDoSalesOrderIds gives
 // the SOs BEFORE the save; the SOs AFTER come from the new production orders.
+//   • SHIPPED only when every piece of the order is out (order-pieces-out.ts).
 //   • DRAFT → LOADED: only the SOs still on the DO go SHIPPED. Reading the old
 //     rows marked an order unticked at dispatch SHIPPED with nothing on any
 //     DO (SO-2610-074/-077/-189 on DO-2611-026, 10 Nov 2026).
-//   • items replaced on a DO that already left: an SO that lost its last piece
-//     goes SHIPPED → READY_TO_SHIP (owner 11 Nov 2026: "Should go back"),
-//     unless another dispatched DO still carries it. DELIVERED / INVOICED /
-//     CLOSED SOs are never touched.
+//   • items replaced on a DO that already left: an SO that lost a piece goes
+//     back (owner 11 Nov 2026: "Should go back"), one whose last piece was added
+//     goes SHIPPED. CLOSED SOs are never touched.
 // ---------------------------------------------------------------------------
 const DO_LEFT_WAREHOUSE = ["LOADED", "IN_TRANSIT", "DELIVERED", "INVOICED"];
 
@@ -886,6 +894,8 @@ export async function buildDoItemEditSoStatements(
   toStatus: string,
   newPoIds: string[] | null,
   now: string,
+  /** Gets the orders that stay back because of a piece elsewhere. */
+  held?: Set<string>,
 ): Promise<D1PreparedStatement[]> {
   const dispatch = fromStatus === "DRAFT" && toStatus === "LOADED";
   const editAfterDispatch =
@@ -915,49 +925,38 @@ export async function buildDoItemEditSoStatements(
   }
 
   const statements: D1PreparedStatement[] = [];
-  const auditRows = (rows: [soId: string, from: string, to: string, notes: string, action: string][]) =>
-    db
-      .prepare(
-        `INSERT INTO so_status_changes
-           (id, soId, fromStatus, toStatus, changedBy, timestamp, notes, autoActions)
-         VALUES ${rows.map(() => "(?, ?, ?, ?, ?, ?, ?, ?)").join(", ")}`,
-      )
-      .bind(
-        ...rows.flatMap(([soId, from, to, notes, action]) => [
-          genStatusChangeId(), soId, from, to, "System", now, notes, JSON.stringify([action]),
-        ]),
-      );
-  const readSo = (soId: string) =>
-    db
-      .prepare("SELECT id, status FROM sales_orders WHERE id = ?")
-      .bind(soId)
-      .first<{ id: string; status: string }>();
+  // Asked in the same turn as the statuses below: one trip on a joined handle.
+  const pieces = loadOrderPieces(db, [...before, ...after]);
+  const opts = { moved: { id: doRow.id, status: toStatus }, newPoIds };
 
   if (dispatch) {
     // BUG-2026-10-17: goods often leave before the last job card is scanned,
     // so an SO still IN_PRODUCTION (or CONFIRMED) at dispatch is shipped too.
-    const rows =
+    const [all, onDo] = await Promise.all([
+      pieces,
       after.length === 0
         ? []
-        : ((
-            await db
-              .prepare(
-                `SELECT id, status FROM sales_orders
-                  WHERE id IN (${after.map(() => "?").join(",")})
-                    AND status IN ('READY_TO_SHIP', 'IN_PRODUCTION', 'CONFIRMED')`,
-              )
-              .bind(...after)
-              .all<{ id: string; status: string }>()
-          ).results ?? []);
+        : db
+            .prepare(
+              `SELECT id, status FROM sales_orders
+                WHERE id IN (${after.map(() => "?").join(",")})
+                  AND status IN ('READY_TO_SHIP', 'IN_PRODUCTION', 'CONFIRMED')`,
+            )
+            .bind(...after)
+            .all<{ id: string; status: string }>()
+            .then((r) => r.results ?? []),
+    ]);
+    const rows = onDo.filter((r) => !owes(all.get(r.id), "out", opts));
+    for (const r of onDo) if (!rows.includes(r)) held?.add(r.id);
     if (rows.length > 0) {
       statements.push(
         db
           .prepare(
             `UPDATE sales_orders SET status = 'SHIPPED', updated_at = ?
-              WHERE id IN (${rows.map(() => "?").join(",")})`,
+              WHERE id IN (${marks(rows)})`,
           )
           .bind(now, ...rows.map((r) => r.id)),
-        auditRows(
+        insertSoStatusChanges(db, now,
           rows.map((r) => [r.id, r.status, "SHIPPED", "DO dispatched", `${doRow.doNo} dispatched (LOADED)`]),
         ),
       );
@@ -965,19 +964,35 @@ export async function buildDoItemEditSoStatements(
   }
 
   if (editAfterDispatch) {
-    for (const soId of before) {
-      if (after.includes(soId)) continue;
-      const soRow = await readSo(soId);
-      if (!soRow || soRow.status !== "SHIPPED") continue;
-      if (await soRidesOtherLiveDo(db, soId, doRow.id)) continue;
+    const all = await pieces;
+    const kept = new Set(newPoIds);
+    for (const soId of new Set([...before, ...after])) {
+      const soRow = await loadSoStatus(db, soId);
+      if (!soRow || soRow.status === "CLOSED" || soRow.status === "CANCELLED") continue;
+      const order = all.get(soId);
+      const lost = !!order?.pieces.some((p) => !kept.has(p.id) && p.dos.some((d) => d.id === doRow.id));
+      let to: string | null = null;
+      if (lost) to = steppedBack(soRow.status, order, opts);
+      else if (!after.includes(soId)) {
+        // Lines that name no production order: the old rule.
+        if (!order?.pieces.length && soRow.status === "SHIPPED" && !(await soRidesOtherLiveDo(db, soId, doRow.id))) {
+          to = "READY_TO_SHIP";
+        }
+      } else if (
+        ["CONFIRMED", "IN_PRODUCTION", "READY_TO_SHIP"].includes(soRow.status) &&
+        order?.pieces.length && !owes(order, "out", opts)
+      ) {
+        to = "SHIPPED";
+      }
+      if (!to) continue;
       statements.push(
         db
-          .prepare(
-            "UPDATE sales_orders SET status = 'READY_TO_SHIP', updated_at = ? WHERE id = ? AND status = 'SHIPPED'",
-          )
+          // Both values are one of the status names tested above.
+          .prepare(`UPDATE sales_orders SET status = '${to}', updated_at = ? WHERE id = ? AND status = '${soRow.status}'`)
           .bind(now, soId),
-        auditRows([
-          [soId, "SHIPPED", "READY_TO_SHIP", "Removed from DO", `${doRow.doNo}: last piece taken off the delivery order`],
+        insertSoStatusChanges(db, now, [
+          [soId, soRow.status, to, lost ? "Removed from DO" : "DO dispatched",
+            `${doRow.doNo}: ${lost ? "a piece taken off" : "last piece added to"} the delivery order`],
         ]),
       );
     }
@@ -1299,16 +1314,16 @@ export async function buildDoCancelReleaseStatements(
         // fg_units back in one batch) - it is neutral and must not block the
         // cancel (owner 2026-12-26: DO-2612-113 stayed uncancellable behind
         // its own cancelled DR-2612-001).
-        `SELECT id AS "id", status AS "status"
+        `SELECT return_no AS "no"
            FROM delivery_returns WHERE delivery_order_id = ? AND status <> 'CANCELLED' LIMIT 1`,
       )
       .bind(doRow.id)
-      .first<{ id: string; status: string }>();
+      .first<{ no: string }>();
     if (ret) {
       return {
         ok: false,
         status: 409,
-        error: `Cannot cancel ${doRow.doNo}: a Delivery Return (${ret.id}, ${ret.status}) has already returned goods from it, and that return has already credited FG stock and COGS back. Cancelling now would credit the same goods twice. Handle the remaining lines through the return instead.`,
+        error: `Cannot cancel ${doRow.doNo}: delivery return ${ret.no} already took goods back from it, so cancelling now would put the same goods in stock twice. If that return was a mistake, cancel it first; otherwise use a delivery return for the other lines too.`,
       };
     }
   } catch {
@@ -1411,22 +1426,31 @@ export async function buildDoCancelReleaseStatements(
   const cogs = await reverseFGForDoCancel(db, doRow.id, doRow.doNo, now);
   statements.push(...cogs.statements);
 
-  // --- sales orders: back to READY_TO_SHIP --------------------------------
-  // Only the two statuses THIS DO's progression can have written (SHIPPED on
-  // dispatch, DELIVERED on delivery). An SO at INVOICED/CLOSED is billed by
-  // some other document; CONFIRMED/IN_PRODUCTION/READY_TO_SHIP were never
-  // moved by us. And an SO whose goods also ride a SIBLING live DO keeps its
-  // status — that other delivery is still real.
+  // --- sales orders: back to what the other pieces say --------------------
+  // An order that now owes a piece again steps back (order-pieces-out.ts), even
+  // with a sibling DO still out; a DRAFT never moved anything. CLOSED and
+  // CANCELLED are never touched. An order with no production order keeps the old
+  // rule: SHIPPED / DELIVERED → READY_TO_SHIP unless a sibling DO carries it.
   const soIds = await resolveDoSalesOrderIds(db, doRow.id, doRow.salesOrderId);
+  const all = await loadOrderPieces(db, soIds);
+  const gone = { moved: { id: doRow.id, status: "CANCELLED" } };
   for (const soId of soIds) {
     const soRow = await db
       .prepare("SELECT id, status FROM sales_orders WHERE id = ?")
       .bind(soId)
       .first<{ id: string; status: string }>();
     if (!soRow) continue;
-    if (soRow.status !== "SHIPPED" && soRow.status !== "DELIVERED") continue;
-
-    if (await soRidesOtherLiveDo(db, soId, doRow.id)) continue;
+    const order = all.get(soId);
+    let to: string | null = null;
+    if (order?.pieces.length) {
+      if (doRow.status !== "DRAFT") to = steppedBack(soRow.status, order, gone);
+    } else if (
+      (soRow.status === "SHIPPED" || soRow.status === "DELIVERED") &&
+      !(await soRidesOtherLiveDo(db, soId, doRow.id))
+    ) {
+      to = "READY_TO_SHIP";
+    }
+    if (!to) continue;
 
     releasedSoIds.push(soId);
     statements.push(
@@ -1434,7 +1458,7 @@ export async function buildDoCancelReleaseStatements(
         .prepare(
           // Re-assert the from-status so a concurrent writer that got there
           // first turns this into a no-op instead of a downgrade.
-          "UPDATE sales_orders SET status = 'READY_TO_SHIP', updated_at = ? WHERE id = ? AND status = ?",
+          `UPDATE sales_orders SET status = '${to}', updated_at = ? WHERE id = ? AND status = ?`,
         )
         .bind(now, soId, soRow.status),
       db
@@ -1447,7 +1471,7 @@ export async function buildDoCancelReleaseStatements(
           genStatusChangeId(),
           soId,
           soRow.status,
-          "READY_TO_SHIP",
+          to,
           "System",
           now,
           "DO cancelled",
@@ -1472,6 +1496,7 @@ export async function buildDoCancelReleaseStatements(
 //   fg_units DELIVERED/deliveredAt  → LOADED (+ an append-only event row)
 //   FIFO FG_DELIVERED COGS          → reverseFGForDoUndeliver
 //   sales_orders DELIVERED/INVOICED → SHIPPED, what dispatch left them at
+//                                (further back if a piece is not out at all)
 //   delivery_orders                 → LOADED, delivery stamps cleared
 // The invoice is the caller's: it voids every live invoice of the DO through
 // buildInvoiceVoidStatements in the same batch, AHEAD of these statements
@@ -1517,6 +1542,8 @@ export async function buildDoUndeliverStatements(
 
   const voided = new Set(voidedInvoiceIds);
   const soIds = await resolveDoSalesOrderIds(db, doRow.id, doRow.salesOrderId);
+  const all = await loadOrderPieces(db, soIds);
+  const back = { moved: { id: doRow.id, status: "LOADED" } };
   for (const soId of soIds) {
     const soRow = await db
       .prepare("SELECT id, status FROM sales_orders WHERE id = ?")
@@ -1525,8 +1552,15 @@ export async function buildDoUndeliverStatements(
     if (!soRow) continue;
     if (soRow.status !== "DELIVERED" && soRow.status !== "INVOICED") continue;
 
+    // An order with production orders goes back when a piece is owed again,
+    // whatever its other DOs and their invoices say (order-pieces-out.ts).
+    const order = all.get(soId);
+    const pieces = !!order?.pieces.length;
+    const to = pieces ? steppedBack(soRow.status, order, back) : "SHIPPED";
+    if (!to) continue;
+
     // Another delivery of this SO is still real — the SO keeps its status.
-    const soDoIds = (await resolveSalesOrderDoIds(db, soId)).filter(
+    const soDoIds = pieces ? [] : (await resolveSalesOrderDoIds(db, soId)).filter(
       (x) => x !== doRow.id,
     );
     if (soDoIds.length > 0) {
@@ -1550,13 +1584,13 @@ export async function buildDoUndeliverStatements(
       )
       .bind(soId, doRow.id)
       .all<{ id: string }>();
-    if ((billing.results ?? []).some((r) => !voided.has(r.id))) continue;
+    if (!pieces && (billing.results ?? []).some((r) => !voided.has(r.id))) continue;
 
     releasedSoIds.push(soId);
     statements.push(
       db
         .prepare(
-          "UPDATE sales_orders SET status = 'SHIPPED', updated_at = ? WHERE id = ? AND status IN ('DELIVERED','INVOICED')",
+          `UPDATE sales_orders SET status = '${to}', updated_at = ? WHERE id = ? AND status IN ('DELIVERED','INVOICED')`,
         )
         .bind(now, soId),
       db
@@ -1569,7 +1603,7 @@ export async function buildDoUndeliverStatements(
           genStatusChangeId(),
           soId,
           soRow.status,
-          "SHIPPED",
+          to,
           "System",
           now,
           "DO reversed to dispatched",
@@ -1748,6 +1782,8 @@ export async function computeDoInvoiceLines(
   invItems: InvItem[];
   computedTotal: number;
   draws: DoLineSelection[];
+  /** Held: part came back, and these products have no price (do-no-price.ts). */
+  noPrice?: string;
 }> {
   // BUG-2026-07-17-001 — the single choke point every invoice INSERT flows
   // through, so the runtime ALTER lives here: awaited before any caller writes
@@ -1764,16 +1800,8 @@ export async function computeDoInvoiceLines(
   await ensureInvoiceSoItemLinkColumn(db);
   if (soIds.length === 0) return { invItems: [], computedTotal: 0, draws: [] };
 
-  // BUG-2026-05-18-004 fix. Price every delivered item with the EXACT same
-  // resolver the DO "value" uses — the whole-org price index + the DO's own
-  // salesOrderId as fallback (see loadDoValueMap in ../lib/do-value). The
-  // old code built a NARROW per-DO index (only this DO's POs + the linked
-  // SOs' lines); any item whose code didn't match one of those lines was
-  // silently priced at 0, and the "bill the whole SO" fallback only fired
-  // when the WHOLE total was 0 — so a partial match left the invoice far
-  // below the delivered value (net ≈ RM 165k under-billed across 84). Using
-  // the shared whole-org resolver makes the invoice reconcile to the DO
-  // value to the cent, which is do-value.ts's stated single-source intent.
+  // BUG-2026-05-18-004: an item its own sales orders do not price takes the price of any
+  // order that has its code, never 0, as the delivery value does (loadDoValueMap).
   const meta = await db
     .prepare("SELECT orgId, salesOrderId FROM delivery_orders WHERE id = ?")
     .bind(doId)
@@ -1782,7 +1810,7 @@ export async function computeDoInvoiceLines(
   const doSoId = meta?.salesOrderId ?? soIds[0] ?? "";
 
   const [idx, doItemsRes] = await Promise.all([
-    loadSoLinePriceIndex(db, orgId),
+    loadSoLinePriceIndex(db, orgId, { doId, soId: doSoId }),
     db
       .prepare(
         `SELECT id, productionOrderId, productCode, productName, sizeLabel,
@@ -1804,19 +1832,19 @@ export async function computeDoInvoiceLines(
       }>(),
   ]);
   const doItems = doItemsRes.results ?? [];
+  await addAnyOrderPrices(db, orgId, idx, doSoId, doItems);
 
   // Partial-delivery: what went into a Delivery Return is NOT delivered, so it
   // is not billed. HK-0110: returns can be partial, so only the RETURNED qty
   // drops out (return 1 of 3 still bills 2); the line used to drop out whole on
-  // any return. Best-effort — if the delivery_return tables don't exist yet (no
-  // returns raised on this deployment), the query throws and we bill all.
-  let returnedByPo = new Map<string, number>();
-  try {
-    returnedByPo = await loadReturnedQtyByPo(db, doId);
-  } catch {
-    /* delivery_return tables not present — nothing to exclude */
-  }
-  const deliveredNet = returnableByLine(doItems, returnedByPo);
+  // any return. Read fresh: the driver's "Returned" tick opens the return a
+  // moment before this runs, and a cached read still says nothing came back.
+  // What was repaired and delivered again is with the customer, so it is billed,
+  // also when only a part had come back.
+  const { stayed: deliveredNet, someAway, allAway } = await loadStayedQty(freshReads(db), doId, doItems);
+  // Everything came back: nothing to bill, and the fallbacks below must not
+  // bill the sales order instead (owner 2026-12-27).
+  if (allAway) return { invItems: [], computedTotal: 0, draws: [] };
 
   // How much of each line this invoice is allowed to take. Default: everything
   // still un-invoiced. With a `select`, only what was ticked — clamped to the
@@ -1837,6 +1865,7 @@ export async function computeDoInvoiceLines(
 
   const draws: DoLineSelection[] = [];
   let invItems: InvItem[] = [];
+  const unpriced: typeof doItems = [];
   for (const [i, di] of doItems.entries()) {
     const delivered = deliveredNet[i];
     const already = Number(di.invoicedQty ?? di.invoiced_qty ?? 0) || 0;
@@ -1846,12 +1875,14 @@ export async function computeDoInvoiceLines(
       : remaining;
     if (billQty <= 0) continue;
     // Identical call to loadDoValueMap → invoice total == DO value.
-    const unitPriceSen = priceForItem(
+    const found = findItemPrice(
       idx,
       di.productionOrderId,
       doSoId,
       di.productCode,
     );
+    if (found === null) unpriced.push(di);
+    const unitPriceSen = found ?? 0;
     invItems.push({
       id: genInvoiceItemId(),
       productionOrderId: di.productionOrderId ?? null,
@@ -1883,9 +1914,17 @@ export async function computeDoInvoiceLines(
   // unsafe the moment partial billing is in play: firing one on a SECOND
   // invoice would bill the whole sales order again on top of what the first
   // invoice already charged. Restrict them to what they were always for — the
-  // FIRST, whole-document bill of a delivery nothing has drawn on yet.
+  // FIRST, whole-document bill of a delivery nothing has drawn on yet. And of
+  // one nothing came back from: the order's own lines include what was returned,
+  // so a free item that stayed would cost the price of the returned goods.
   const freshWholeDo =
-    !select && doItems.every((di) => (Number(di.invoicedQty ?? di.invoiced_qty ?? 0) || 0) === 0);
+    !select &&
+    !someAway &&
+    doItems.every((di) => (Number(di.invoicedQty ?? di.invoiced_qty ?? 0) || 0) === 0);
+
+  if (computedTotal === 0 && !freshWholeDo && unpriced.length > 0 && (await hadReturn(freshReads(db), doId))) {
+    return { invItems: [], computedTotal: 0, draws: [], noPrice: productNames(unpriced) };
+  }
 
   // Fallback 1: nothing priced at all → bill the linked SO lines directly.
   if (computedTotal === 0 && freshWholeDo) {
@@ -2025,6 +2064,27 @@ export async function reclaimVoidedInvoiceNo(
   };
 }
 
+type SoStatusChange = [soId: string, from: string, to: string, notes: string, action: string];
+
+function insertSoStatusChanges(db: D1Database, now: string, rows: SoStatusChange[]) {
+  const values = rows.map(([soId, from, to, notes, action]) => [
+    genStatusChangeId(), soId, from, to, "System", now, notes, JSON.stringify([action]),
+  ]);
+  return db
+    .prepare(
+      `INSERT INTO so_status_changes
+         (id, soId, fromStatus, toStatus, changedBy, timestamp, notes, autoActions)
+       VALUES ${tuples(values)}`,
+    )
+    .bind(...values.flat());
+}
+
+const loadSoStatus = (db: D1Database, soId: string) =>
+  db
+    .prepare("SELECT id, status FROM sales_orders WHERE id = ?")
+    .bind(soId)
+    .first<{ id: string; status: string }>();
+
 // 200 rows x 12 binds, far under Postgres's 65535-parameter cap.
 const INVOICE_ITEM_ROWS_PER_INSERT = 200;
 
@@ -2040,6 +2100,8 @@ export async function buildDoDeliveredSoAndInvoice(
   // but WITHHOLD the invoice (+ the SO→INVOICED and DO→INVOICED bumps) until
   // an operator resolves it. Default false → every existing caller unchanged.
   incomplete = false,
+  /** Gets the orders that stay back because of a piece elsewhere. */
+  held?: Set<string>,
 ): Promise<{
   statements: D1PreparedStatement[];
   rebuildInvoiceInsert: ((no: string) => D1PreparedStatement) | null;
@@ -2049,7 +2111,6 @@ export async function buildDoDeliveredSoAndInvoice(
   soAdvanced: string[];
 }> {
   const statements: D1PreparedStatement[] = [];
-  const soAdvanced: string[] = [];
   let rebuildInvoiceInsert: ((no: string) => D1PreparedStatement) | null = null;
   let invoiceStmtIdx = -1;
   let createdInvoice = false;
@@ -2066,12 +2127,15 @@ export async function buildDoDeliveredSoAndInvoice(
   // leave the SOs stranded at DELIVERED.
   const soBillable: string[] = [];
 
-  // 1. Advance every linked SO to DELIVERED (skip terminal/cancelled).
+  // 1. Advance every linked SO to DELIVERED (skip terminal/cancelled), but only
+  // once its LAST piece is delivered (order-pieces-out.ts). Until then it keeps
+  // its status, or goes SHIPPED when every piece is at least out.
+  const all = await loadOrderPieces(db, soIds);
+  const delivered = { moved: { id: doRow.id, status: "DELIVERED" } };
+  const changes: SoStatusChange[] = [];
+  const shipped: SoStatusChange[] = [];
   for (const soId of soIds) {
-    const soRow = await db
-      .prepare("SELECT id, status FROM sales_orders WHERE id = ?")
-      .bind(soId)
-      .first<{ id: string; status: string }>();
+    const soRow = await loadSoStatus(db, soId);
     if (!soRow) continue;
     // Already billed or dead — never touch (also keeps it out of soBillable).
     if (
@@ -2080,35 +2144,58 @@ export async function buildDoDeliveredSoAndInvoice(
       soRow.status === "CANCELLED"
     )
       continue;
+    if (owes(all.get(soId), "delivered", delivered)) {
+      held?.add(soId);
+      if (
+        ["CONFIRMED", "IN_PRODUCTION", "READY_TO_SHIP"].includes(soRow.status) &&
+        !owes(all.get(soId), "out", delivered)
+      ) {
+        shipped.push([soRow.id, soRow.status, "SHIPPED", "DO delivered", `${doRow.doNo} delivered: every piece is out`]);
+      }
+      continue;
+    }
     soBillable.push(soId);
     // Only advance + write the audit row when it isn't DELIVERED yet — an
     // already-DELIVERED SO (resolve case) is billable but needs no re-stamp.
     if (SO_TERMINAL_FOR_DELIVERED.has(soRow.status)) continue;
-    soAdvanced.push(soId);
+    changes.push([soRow.id, soRow.status, "DELIVERED", "DO delivered", `${doRow.doNo} marked DELIVERED`]);
+  }
+  const soAdvanced = changes.map(([soId]) => soId);
+  if (soAdvanced.length > 0) {
     statements.push(
       db
         .prepare(
-          "UPDATE sales_orders SET status = 'DELIVERED', updated_at = ? WHERE id = ?",
+          `UPDATE sales_orders SET status = 'DELIVERED', updated_at = ? WHERE id IN (${marks(soAdvanced)})`,
         )
-        .bind(now, soRow.id),
-      db
-        .prepare(
-          `INSERT INTO so_status_changes
-             (id, soId, fromStatus, toStatus, changedBy, timestamp, notes, autoActions)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .bind(
-          genStatusChangeId(),
-          soRow.id,
-          soRow.status,
-          "DELIVERED",
-          "System",
-          now,
-          "DO delivered",
-          JSON.stringify([`${doRow.doNo} marked DELIVERED`]),
-        ),
+        .bind(now, ...soAdvanced),
+      insertSoStatusChanges(db, now, changes),
     );
   }
+  if (shipped.length > 0) {
+    const ids = shipped.map(([soId]) => soId);
+    statements.push(
+      db
+        .prepare(
+          `UPDATE sales_orders SET status = 'SHIPPED', updated_at = ?
+            WHERE id IN (${marks(ids)}) AND status IN ('CONFIRMED','IN_PRODUCTION','READY_TO_SHIP')`,
+        )
+        .bind(now, ...ids),
+      insertSoStatusChanges(db, now, shipped),
+    );
+  }
+  // AND status = 'DELIVERED' (2026-07-04 audit): every legitimate path has the SO at
+  // DELIVERED by then (advanced earlier in THIS batch, or already on the resolve path). The
+  // guard makes a stale/concurrent re-fire a no-op instead of downgrading a CLOSED SO.
+  const billSos = () =>
+    soBillable.length === 0
+      ? []
+      : [
+          db
+            .prepare(
+              `UPDATE sales_orders SET status = 'INVOICED', updated_at = ? WHERE id IN (${marks(soBillable)}) AND status = 'DELIVERED'`,
+            )
+            .bind(now, ...soBillable),
+        ];
 
   // 2. One combined invoice for the whole DO — idempotent.
   //
@@ -2147,16 +2234,8 @@ export async function buildDoDeliveredSoAndInvoice(
     if (invItems.length === 0 && computedTotal === 0) {
       const after = await loadDoBillingState(db, doRow.id);
       if (after.fullyInvoiced) {
-        for (const sid of soBillable) {
-          statements.push(
-            db
-              .prepare(
-                "UPDATE sales_orders SET status = 'INVOICED', updated_at = ? WHERE id = ? AND status = 'DELIVERED'",
-              )
-              .bind(now, sid),
-          );
-        }
         statements.push(
+          ...billSos(),
           db
             .prepare(
               "UPDATE delivery_orders SET status = 'INVOICED', overdue = 'INVOICED', updated_at = ? WHERE id = ?",
@@ -2188,16 +2267,13 @@ export async function buildDoDeliveredSoAndInvoice(
     const reissueDate = await cancelledInvoiceDateForDo(db, doRow.id);
     const shipDate =
       reissueDate ||
-      (doRow.dispatchedAt && doRow.dispatchedAt.split("T")[0]) ||
-      (doRow.deliveredAt && doRow.deliveredAt.split("T")[0]) ||
+      dayMY(doRow.dispatchedAt) ||
+      dayMY(doRow.deliveredAt) ||
       (doRow.deliveryDate && doRow.deliveryDate.split("T")[0]) ||
-      now.split("T")[0];
+      todayYmdMY();
     const invoiceDate = shipDate;
-    // Due date stays relative to the invoice (dispatch) date so terms remain
-    // consistent with when the invoice is dated.
-    const due = new Date(`${shipDate}T00:00:00.000Z`);
-    due.setDate(due.getDate() + 30);
-    const dueDate = due.toISOString().split("T")[0];
+    // By the customer's credit term, counted from the invoice (dispatch) date.
+    const dueDate = await dueDateForCustomer(db, doRow.customerId, invoiceDate);
     // Combined invoice spans multiple SOs — anchor the header SO to the
     // DO's own (legacy single-SO) or the first resolved one so the row
     // isn't orphaned; the authoritative link is deliveryOrderId.
@@ -2343,20 +2419,7 @@ export async function buildDoDeliveredSoAndInvoice(
     // SOs were advanced to DELIVERED above; now that they're billed, bump to
     // INVOICED (matches the manual post's SO cascade). soBillable, not
     // soAdvanced, so the resolve path (SOs already DELIVERED) bills them too.
-    for (const sid of soBillable) {
-      statements.push(
-        db
-          .prepare(
-            // AND status = 'DELIVERED' (2026-07-04 audit): every legitimate
-            // path has the SO at DELIVERED by this point (advanced earlier in
-            // THIS batch, or already-DELIVERED on the resolve path). The guard
-            // makes a stale/concurrent re-fire a no-op instead of downgrading
-            // an already-INVOICED/CLOSED SO back to INVOICED.
-            "UPDATE sales_orders SET status = 'INVOICED', updated_at = ? WHERE id = ? AND status = 'DELIVERED'",
-          )
-          .bind(now, sid),
-      );
-    }
+    statements.push(...billSos());
     // Draw the billed quantity down on each DO line, in the SAME batch as the
     // invoice. Building the lines and consuming the quantity are one decision;
     // splitting them is how counters drift. An over-draw here is impossible by
@@ -2403,6 +2466,19 @@ export async function buildDoDeliveredSoAndInvoice(
   };
 }
 
+/** Why this delivered order has no invoice, when it is held for a missing price. */
+export async function noPriceHold(
+  db: D1Database,
+  doRow: { id: string; doNo: string; status: string; salesOrderId: string | null },
+): Promise<string | null> {
+  if (doRow.status !== "DELIVERED" || !(await hadReturn(freshReads(db), doRow.id))) return null;
+  await ensureDoPartialInvoiceColumns(db);
+  if ((await loadDoBillingState(db, doRow.id)).fullyInvoiced) return null;
+  const soIds = await resolveDoSalesOrderIds(db, doRow.id, doRow.salesOrderId);
+  const { noPrice } = await computeDoInvoiceLines(db, doRow.id, soIds);
+  return noPrice ? noPriceRefusal(doRow.doNo, noPrice) : null;
+}
+
 export async function fetchOrderWithItems(db: D1Database, id: string) {
   const [order, itemsRes] = await Promise.all([
     db
@@ -2422,7 +2498,14 @@ export async function fetchOrderWithItems(db: D1Database, id: string) {
     loadRepairScopeByPo(db, items.map((i) => i.productionOrderId)),
     loadSoRefsMap(db, items.map((i) => i.salesOrderNo)),
   ]);
-  return rowToOrder(order, items, m3Map, hubStateMap, repairScopeByPo, soRefs);
+  const out = rowToOrder(order, items, m3Map, hubStateMap, repairScopeByPo, soRefs);
+  await markNothingToInvoice(freshReads(db), [out]);
+  // Only a message: the invoice itself checks again, so the page must not fail on it.
+  const invoiceHeld = await noPriceHold(db, order).catch((err) => {
+    console.warn(`[delivery-orders] ${order.doNo}: price check failed:`, err instanceof Error ? err.message : err);
+    return null;
+  });
+  return invoiceHeld ? { ...out, invoiceHeld } : out;
 }
 
 // ---------------------------------------------------------------------------
@@ -2729,6 +2812,10 @@ export async function validateDoComposition(
       };
     }
   }
+
+  // (5) COMPLETE SETS (owner 2026-12-29: "it must be 5/5, 7/7 before a DO can be opened").
+  const incomplete = await refuseIncompleteSets(db, poIds, excludeDoId);
+  if (incomplete) return { ok: false, status: 409, error: incomplete };
   return { ok: true };
 }
 
@@ -4520,6 +4607,7 @@ export async function queueDoCustomerNotice(
             .first<{ companyAddress: string | null }>();
           let bytes: Uint8Array;
           try {
+            const { buildUnifiedDocPdf } = await import("../../lib/unified-do-invoice-pdf"); // not at every server start
             bytes = await buildUnifiedDocPdf(
               buildUnifiedDoData(
                 {
@@ -4714,12 +4802,13 @@ export async function queueDoCustomerNotice(
           const taxSen = Math.max(0, totalSen - subtotalSen);
           // Pull customer's billing address for the Bill To block.
           const custRow = await c.var.DB.prepare(
-            "SELECT company_address AS \"companyAddress\" FROM customers WHERE id = ?",
+            "SELECT company_address AS \"companyAddress\", credit_terms AS \"creditTerms\" FROM customers WHERE id = ?",
           )
             .bind(doRow.customerId)
-            .first<{ companyAddress: string | null }>();
+            .first<{ companyAddress: string | null; creditTerms: string | null }>();
           let bytes: Uint8Array;
           try {
+            const { buildUnifiedDocPdf } = await import("../../lib/unified-do-invoice-pdf"); // not at every server start
             bytes = await buildUnifiedDocPdf(
               buildUnifiedInvoiceData(
                 {
@@ -4727,7 +4816,7 @@ export async function queueDoCustomerNotice(
                   doNo: doRow.doNo,
                   docDate: inv.invoiceDate ?? "",
                   dueDate: dueRow?.dueDate ?? "",
-                  terms: "NET 30",
+                  terms: printedTerms(inv.invoiceDate, dueRow?.dueDate, custRow?.creditTerms),
                   customerName: doRow.customerName,
                   billAddress: custRow?.companyAddress ?? "",
                   fallbackCustomerSO: printExtras?.customerSO || doRow.customerSO || "",
@@ -4864,6 +4953,115 @@ export async function queueDoCustomerNotice(
   }
 }
 
+const loadDoRow = (db: D1Database, id: string) =>
+  db.prepare("SELECT * FROM delivery_orders WHERE id = ?").bind(id).first<DeliveryOrderRow>();
+
+async function loadDoPoIds(db: D1Database, id: string): Promise<string[]> {
+  const res = await db
+    .prepare("SELECT productionOrderId FROM delivery_order_items WHERE deliveryOrderId = ?")
+    .bind(id)
+    .all<{ productionOrderId: string | null }>();
+  return (res.results ?? []).map((r) => r.productionOrderId).filter((s): s is string => !!s);
+}
+
+async function loadDispatchedPos(db: D1Database, poIds: string[]) {
+  const res = await db
+    .prepare(
+      `SELECT id, productCode, productName, quantity, rackingNumber
+         FROM production_orders WHERE id IN (${marks(poIds)})`,
+    )
+    .bind(...poIds)
+    .all<{
+      id: string;
+      productCode: string | null;
+      productName: string | null;
+      quantity: number | null;
+      rackingNumber: string | null;
+    }>();
+  return res.results ?? [];
+}
+
+const freeUnitsSql = (poIds: string[]) => `poId IN (${marks(poIds)})
+                  AND (doId IS NULL OR doId = '')
+                  AND (cnId IS NULL OR cnId = '')`;
+
+async function loadRacksOfPos(db: D1Database, poIds: string[]) {
+  const res = await db
+    .prepare(
+      `SELECT DISTINCT rackLocationId FROM rack_items
+         WHERE productionOrderId IN (${marks(poIds)})`,
+    )
+    .bind(...poIds)
+    .all<{ rackLocationId: string }>();
+  return res.results ?? [];
+}
+
+async function loadDoItemsForCogs(db: D1Database, id: string) {
+  const res = await db
+    .prepare("SELECT id, productCode, productName, quantity FROM delivery_order_items WHERE deliveryOrderId = ?")
+    .bind(id)
+    .all<{ id: string; productCode: string | null; productName: string | null; quantity: number }>();
+  return res.results ?? [];
+}
+
+/**
+ * Asks at once what applyDeliveryOrderUpdate is about to ask one by one: the save uses the
+ * answers a fewTrips handle keeps, and asks for itself whatever is missing here. Never add
+ * the last ledger hash (journal-hash.ts): it must be read just before the save.
+ */
+export async function readAheadOfScan(
+  db: D1Database,
+  id: string,
+  to: "LOADED" | "DELIVERED",
+  orgId: string,
+): Promise<void> {
+  const now = new Date().toISOString();
+  const row = loadDoRow(db, id);
+  const dispatch = async () => {
+    const poIds = await loadDoPoIds(db, id);
+    if (poIds.length === 0) return;
+    await Promise.all([
+      loadRacksOfPos(db, poIds),
+      loadDispatchedPos(db, poIds).then((pos) =>
+        loadFgUnitsForEvent(db, freeUnitsSql(pos.map((p) => p.id)), pos.map((p) => p.id)),
+      ),
+    ]);
+  };
+  const billing = async () => {
+    const [doRow, soIds] = await Promise.all([row, resolveDoSalesOrderIds(db, id, null)]);
+    if (!doRow) return;
+    if (doRow.salesOrderId && !soIds.includes(doRow.salesOrderId)) soIds.unshift(doRow.salesOrderId);
+    await Promise.all([
+      ...soIds.map((so) => loadSoStatus(db, so)),
+      loadOrderPieces(db, soIds),
+      dueDateForCustomer(db, doRow.customerId, now.slice(0, 10)),
+      computeDoInvoiceLines(db, id, soIds),
+    ]);
+  };
+  await Promise.allSettled([
+    checkDeliveryOrderLocked(db, id),
+    ...(to === "LOADED"
+      ? [
+          dispatch(),
+          row.then((r) => r && buildDoItemEditSoStatements(db, r, "DRAFT", "LOADED", null, now)),
+        ]
+      : [
+          billing(),
+          loadFgUnitsForEvent(db, "doId = ?", [id]),
+          loadDoItemsForCogs(db, id).then((items) => consumeFGBatchesForDO(db, id, "", items, now)),
+          loadDoBillingState(db, id),
+          row.then((r) => r && reclaimVoidedInvoiceNo(db, r, now)),
+          row.then((r) => {
+            const invoice = { id: "", invoiceNo: "", customerId: r?.customerId ?? "", subtotalSen: 1 };
+            return buildInvoiceLedgerLegs(db, orgId, invoice, null, false, null, [{ productCode: "", totalSen: 1 }]);
+          }),
+          cancelledInvoiceDateForDo(db, id),
+          loadReturnedLines(db, [id]),
+          nextInvoiceNo(db),
+        ]),
+  ]);
+}
+
 // ---------------------------------------------------------------------------
 // applyDeliveryOrderUpdate — the FULL body of PUT /api/delivery-orders/:id
 // above, extracted verbatim so the public QR scan flow (routes/public-do-qr.ts
@@ -4885,17 +5083,15 @@ export async function applyDeliveryOrderUpdate(
   id: string,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   body: Record<string, any>,
+  /** The driver's scan answers with its own summary, not with the DO read back. */
+  opts: { withoutData?: boolean } = {},
 ): Promise<Response> {
   try {
     // Guarantee the delivered-with-issues column exists before SELECT * reads
     // it (the office PUT and the public QR scan both land here). Cached promise
     // → the ALTER runs at most once per worker; later calls are a no-op await.
     await ensureDeliveryIncompleteColumn(c.var.DB);
-    const existing = await c.var.DB.prepare(
-      "SELECT * FROM delivery_orders WHERE id = ?",
-    )
-      .bind(id)
-      .first<DeliveryOrderRow>();
+    const existing = await loadDoRow(c.var.DB, id);
     if (!existing) {
       return c.json(
         { success: false, error: "Delivery order not found" },
@@ -4971,6 +5167,9 @@ export async function applyDeliveryOrderUpdate(
         const billing = await loadDoBillingState(c.var.DB, id);
         const refusal = bareInvoicedFlipRefusal(existing.doNo, billing);
         if (refusal) {
+          if ((await loadDosAllReturned(freshReads(c.var.DB), [id])).has(id)) {
+            return c.json({ success: false, error: cameBackRefusal(existing.doNo) }, 409);
+          }
           return c.json({ success: false, error: refusal }, 409);
         }
       }
@@ -5307,6 +5506,8 @@ export async function applyDeliveryOrderUpdate(
     }
 
     // --- batch the update + optional items replacement ---
+    // Orders on this DO that wait for a piece elsewhere (order-pieces-out.ts).
+    const held = new Set<string>();
     const statements: D1PreparedStatement[] = [
       c.var.DB.prepare(
         `UPDATE delivery_orders SET
@@ -5405,33 +5606,10 @@ export async function applyDeliveryOrderUpdate(
       // (newItems) or the existing delivery_order_items rows.
       const itemPoIds = newItems
         ? newItems.map((i) => i.productionOrderId).filter(Boolean)
-        : (
-            await c.var.DB.prepare(
-              `SELECT productionOrderId FROM delivery_order_items
-                 WHERE deliveryOrderId = ?`,
-            )
-              .bind(id)
-              .all<{ productionOrderId: string | null }>()
-          ).results?.map((r) => r.productionOrderId).filter(
-            (s): s is string => !!s,
-          ) ?? [];
+        : await loadDoPoIds(c.var.DB, id);
       if (itemPoIds.length > 0) {
         const ph = itemPoIds.map(() => "?").join(",");
-        const poRows =
-          (
-            await c.var.DB.prepare(
-              `SELECT id, productCode, productName, quantity, rackingNumber
-                 FROM production_orders WHERE id IN (${ph})`,
-            )
-              .bind(...itemPoIds)
-              .all<{
-                id: string;
-                productCode: string | null;
-                productName: string | null;
-                quantity: number | null;
-                rackingNumber: string | null;
-              }>()
-          ).results ?? [];
+        const poRows = await loadDispatchedPos(c.var.DB, itemPoIds);
         // FG STOCK LEDGER — dispatch is the OUT. Read the FROM side with the
         // EXACT predicate each UPDATE below uses (the cnId/doId-null guard
         // included), because a unit already claimed by a sibling document is
@@ -5442,9 +5620,7 @@ export async function applyDeliveryOrderUpdate(
         // a round trip, and a 30-order DO took 3.6 s (BUG-2026-12-25-731).
         if (poRows.length > 0) {
           const poIds = poRows.map((po) => po.id);
-          const freeUnits = `poId IN (${poIds.map(() => "?").join(",")})
-                  AND (doId IS NULL OR doId = '')
-                  AND (cnId IS NULL OR cnId = '')`;
+          const freeUnits = freeUnitsSql(poIds);
           const dispatchedUnits = await loadFgUnitsForEvent(c.var.DB, freeUnits, poIds);
           statements.push(
             c.var.DB.prepare(
@@ -5499,15 +5675,7 @@ export async function applyDeliveryOrderUpdate(
         // can't block the dispatch; the writes ride the same atomic batch as the
         // rest of the dispatch cascade.
         try {
-          const affectedRacks =
-            (
-              await c.var.DB.prepare(
-                `SELECT DISTINCT rackLocationId FROM rack_items
-                   WHERE productionOrderId IN (${ph})`,
-              )
-                .bind(...itemPoIds)
-                .all<{ rackLocationId: string }>()
-            ).results ?? [];
+          const affectedRacks = await loadRacksOfPos(c.var.DB, itemPoIds);
           if (affectedRacks.length > 0) {
             statements.push(
               c.var.DB.prepare(
@@ -5564,6 +5732,7 @@ export async function applyDeliveryOrderUpdate(
         nextStatus,
         newItems ? newItems.map((i) => i.productionOrderId) : null,
         now,
+        held,
       )),
     );
 
@@ -5578,7 +5747,7 @@ export async function applyDeliveryOrderUpdate(
     // shows the round-trip.
     // -------------------------------------------------------------------
     const revertedToDraft =
-      existing.status === "LOADED" && nextStatus === "DRAFT";
+      (existing.status === "LOADED" || existing.status === "IN_TRANSIT") && nextStatus === "DRAFT";
     if (revertedToDraft) {
       const stampedPosRes = await c.var.DB.prepare(
         `SELECT DISTINCT poId FROM fg_units WHERE doId = ?`,
@@ -5654,9 +5823,8 @@ export async function applyDeliveryOrderUpdate(
     // Wei Siang 2026-05-16: SO status reversal on un-dispatch.
     // LOADED → DRAFT means the operator pulled the DO back (goods
     // didn't actually leave). Any SO this DO bumped to SHIPPED must
-    // drop back to READY_TO_SHIP so it re-enters Outstanding. Only
-    // reverse SHIPPED — an SO already DELIVERED/INVOICED/CLOSED by a
-    // different DO is left untouched.
+    // drop back so it re-enters Outstanding, and so must one that now
+    // owes a piece again (order-pieces-out.ts). CLOSED is left alone.
     // -------------------------------------------------------------------
     if (revertedToDraft) {
       const soIds = await resolveDoSalesOrderIds(
@@ -5664,17 +5832,23 @@ export async function applyDeliveryOrderUpdate(
         id,
         existing.salesOrderId,
       );
+      const all = await loadOrderPieces(c.var.DB, soIds);
+      const pulled = { moved: { id, status: "DRAFT" } };
       for (const soId of soIds) {
         const soRow = await c.var.DB.prepare(
           "SELECT id, status FROM sales_orders WHERE id = ?",
         )
           .bind(soId)
           .first<{ id: string; status: string }>();
-        if (soRow && soRow.status === "SHIPPED") {
+        if (!soRow) continue;
+        const to =
+          steppedBack(soRow.status, all.get(soId), pulled) ??
+          (soRow.status === "SHIPPED" ? "READY_TO_SHIP" : null);
+        if (to) {
           statements.push(
             c.var.DB.prepare(
-              "UPDATE sales_orders SET status = 'READY_TO_SHIP', updated_at = ? WHERE id = ?",
-            ).bind(now, soRow.id),
+              "UPDATE sales_orders SET status = ?, updated_at = ? WHERE id = ? AND status = ?",
+            ).bind(to, now, soRow.id, soRow.status),
             c.var.DB.prepare(
               `INSERT INTO so_status_changes
                  (id, soId, fromStatus, toStatus, changedBy, timestamp, notes, autoActions)
@@ -5683,7 +5857,7 @@ export async function applyDeliveryOrderUpdate(
               genStatusChangeId(),
               soRow.id,
               soRow.status,
-              "READY_TO_SHIP",
+              to,
               "System",
               now,
               "DO reverted to DRAFT",
@@ -5783,19 +5957,7 @@ export async function applyDeliveryOrderUpdate(
             productName: i.productName,
             quantity: i.quantity,
           }))
-        : (
-            await c.var.DB.prepare(
-              `SELECT id, productCode, productName, quantity
-                 FROM delivery_order_items WHERE deliveryOrderId = ?`,
-            )
-              .bind(id)
-              .all<{
-                id: string;
-                productCode: string | null;
-                productName: string | null;
-                quantity: number;
-              }>()
-          ).results ?? [];
+        : await loadDoItemsForCogs(c.var.DB, id);
       const cogs = await consumeFGBatchesForDO(
         c.var.DB,
         id,
@@ -5831,6 +5993,7 @@ export async function applyDeliveryOrderUpdate(
           cascadeActorUserId,
           // Delivered with issues → withhold the invoice (SO/COGS still cascade).
           nextDeliveryIncomplete === 1,
+          held,
         );
         if (dc.statements.length > 0) {
           const base = statements.length;
@@ -5856,7 +6019,7 @@ export async function applyDeliveryOrderUpdate(
       // eslint-disable-next-line no-constant-condition
       while (true) {
         try {
-          await c.var.DB.batch(statements);
+          await joinedBatch(c.var.DB, statements);
           break;
         } catch (e) {
           if (isCasMiss(e)) {
@@ -5897,7 +6060,19 @@ export async function applyDeliveryOrderUpdate(
       }
     }
 
-    const updated = await fetchOrderWithItems(c.var.DB, id);
+    // Two DOs with an order's last pieces, saved at the same moment, each still saw
+    // the other's as missing. The orders held back are asked again now that this one is
+    // stored (a scan's handle forgets its answer: the save wrote delivery_orders).
+    if (held.size > 0) {
+      try {
+        await settleOrders(c.var.DB, [...held], now, "Every piece is out");
+      } catch (e) {
+        // The DO is saved; its order can be settled by the next change.
+        console.error("[PUT /api/delivery-orders/:id] order not settled", id, e);
+      }
+    }
+
+    const updated = opts.withoutData ? undefined : await fetchOrderWithItems(c.var.DB, id);
 
     // The DO's own trail (status and every other changed field, old -> new) is
     // written around this PUT by lib/entity-audit-routes.ts, so it is not
@@ -5906,8 +6081,8 @@ export async function applyDeliveryOrderUpdate(
     // HK-0212: the overdue card counts dispatched sets by DO status; drop the
     // feed's 60s KV copy so the next read sees this change (or says it is stale).
     if (existing.status !== nextStatus) {
-      // Best effort: the DO is already saved; a KV error only leaves the copy to expire.
-      await invalidate(c, dashboardPrototypeKvKey(getOrgId(c))).catch(() => {});
+      // Behind the answer: the DO is already saved, and a driver's scan must not wait for it.
+      behindReply(c, invalidate(c, dashboardPrototypeKvKey(getOrgId(c))));
     }
 
     // -------------------------------------------------------------------

@@ -75,6 +75,7 @@ function schemaDb() {
       notes TEXT, auto_actions TEXT, org_id TEXT NOT NULL DEFAULT 'hookka');
     CREATE TABLE IF NOT EXISTS labor_post_marks (job_card_id TEXT PRIMARY KEY, created_at TEXT);
     ALTER TABLE wip_items ADD COLUMN org_id TEXT NOT NULL DEFAULT 'hookka';
+    ALTER TABLE consignment_items ADD COLUMN productionOrderId TEXT;
     CREATE UNIQUE INDEX uniq_wip_items_org_code ON wip_items (org_id, code);
   `);
   // Self-applied once per process, and every case has its own database.
@@ -1644,6 +1645,7 @@ test("a card another user starts while a bulk completion waits for it still gets
   const { allOrNothing } = w.db;
   w.db.allOrNothing = (fn) =>
     allOrNothing(async (tx) => {
+      w.db.allOrNothing = allOrNothing; // the other user's save is a transaction too
       await elsewhere(w, () => w.patch("po0", { jobCardId: "jc0", status: "IN_PROGRESS" }));
       return fn(tx);
     });

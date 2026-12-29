@@ -11,11 +11,12 @@
 // Full-screen layers (confirm dialog, media viewer) live in comms-overlay.tsx;
 // toasts and bottom bars sit on the shared ResponsiveActionDock.
 // ---------------------------------------------------------------------------
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ChevronLeft, ListFilter, Plus, Search, X, type LucideIcon } from "lucide-react";
 import { MenuButton, ResponsiveActionDock, Sheet } from "../../components";
 import { useNavDrawer } from "../../lib/nav-drawer";
-import { PaneProvider, estimatePaneWidths, resolveContainerLayout, useObservedWidth, useResponsiveLayout } from "../../lib/responsive-layout";
+import { useResponsiveLayout } from "../../lib/responsive-layout";
+import { SplitPane } from "../../lib/split-pane";
 import "./comms-theme.css";
 
 // ---- palette (CSS variables; values in comms-theme.css) --------------------------
@@ -97,24 +98,11 @@ export function CommsScreen({ children, style }: { children: ReactNode; style?: 
  * List | detail side by side on a tablet / unfolded foldable — the shell's own
  * TwoPane geometry (MobileLayout.tsx), for a screen that is not a module
  * config (IT Support). Each pane gets its PaneProvider, so docks and toasts
- * with scope "auto" land under the right pane.
+ * with scope "auto" land under the right pane. Render it whether or not the
+ * split fits: SplitPane keeps the detail mounted across a fold.
  */
-export function CommsSplit({ left, right }: { left: ReactNode; right: ReactNode }) {
-  const estimate = estimatePaneWidths(useResponsiveLayout());
-  const [leftRef, leftWidth] = useObservedWidth<HTMLDivElement>(estimate.list);
-  const [rightRef, rightWidth] = useObservedWidth<HTMLDivElement>(estimate.detail);
-  const leftPane = useMemo(() => resolveContainerLayout(leftWidth, "list"), [leftWidth]);
-  const rightPane = useMemo(() => resolveContainerLayout(rightWidth, "detail"), [rightWidth]);
-  return (
-    <div data-comms-split-view style={{ display: "flex", height: "100dvh", overflow: "hidden", background: C.paper }}>
-      <div ref={leftRef} style={{ width: "clamp(320px, 38%, 340px)", flex: "none", borderRight: `1px solid ${C.line}`, overflowY: "auto", overflowX: "hidden" }}>
-        <PaneProvider value={leftPane}>{left}</PaneProvider>
-      </div>
-      <div ref={rightRef} style={{ flex: 1, minWidth: 0, overflowY: "auto", overflowX: "hidden" }}>
-        <PaneProvider value={rightPane}>{right}</PaneProvider>
-      </div>
-    </div>
-  );
+export function CommsSplit({ split, left, right }: { split: boolean; left: ReactNode; right: ReactNode }) {
+  return <SplitPane split={split} view="comms" divider={C.line} background={C.paper} left={left} right={right} />;
 }
 
 /** Content column: full width on a phone, a readable centred column on wider panes. */
@@ -132,7 +120,7 @@ export function CommsHeader({ title, badge, trailing, onBack }: { title: string;
   const drawer = useNavDrawer();
   const showMenu = phone && drawer !== null;
   return (
-    <header style={{ position: "sticky", top: 0, zIndex: 20, background: C.paper, paddingTop: "env(safe-area-inset-top)" }}>
+    <header style={{ position: "sticky", top: 0, zIndex: 20, background: C.paper, paddingTop: "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 6, height: 52, padding: "0 14px 0 12px", boxSizing: "border-box" }}>
         {showMenu ? <MenuButton /> : onBack ? <BackButton onClick={onBack} label="Back" /> : <span style={{ width: 6 }} />}
         <div style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 8 }}>
@@ -148,7 +136,7 @@ export function CommsHeader({ title, badge, trailing, onBack }: { title: string;
 /** Sub-page header: back chevron + title (+ optional right slot). */
 export function PageBar({ title, onBack, backLabel, right, sticky = true }: { title: ReactNode; onBack: () => void; backLabel: string; right?: ReactNode; sticky?: boolean }) {
   return (
-    <div style={{ position: sticky ? "sticky" : undefined, top: 0, zIndex: 20, background: C.paper, paddingTop: "env(safe-area-inset-top)" }}>
+    <div style={{ position: sticky ? "sticky" : undefined, top: 0, zIndex: 20, background: C.paper, paddingTop: "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 52, padding: "0 16px" }}>
         <BackButton onClick={onBack} label={backLabel} />
         <div style={{ flex: 1, minWidth: 0, fontSize: 16, fontWeight: 700, color: C.ink, ...NUM }}>{title}</div>
@@ -161,7 +149,7 @@ export function PageBar({ title, onBack, backLabel, right, sticky = true }: { ti
 /** Form header: Cancel · centred title · spacer, hairline below. */
 export function FormBar({ title, onCancel, cancelDisabled }: { title: string; onCancel: () => void; cancelDisabled?: boolean }) {
   return (
-    <div style={{ position: "sticky", top: 0, zIndex: 20, background: C.paper, paddingTop: "env(safe-area-inset-top)", borderBottom: `1px solid ${C.hair}` }}>
+    <div style={{ position: "sticky", top: 0, zIndex: 20, background: C.paper, paddingTop: "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))", borderBottom: `1px solid ${C.hair}` }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 52, padding: "0 16px" }}>
         <button type="button" onClick={onCancel} disabled={cancelDisabled} style={{ ...BTN, height: 44, marginLeft: -6, padding: "0 6px", background: "none", fontSize: 14, fontWeight: 600, color: C.muted, opacity: cancelDisabled ? 0.5 : 1 }}>
           Cancel

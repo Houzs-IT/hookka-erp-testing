@@ -14,6 +14,7 @@ import {
   readCompletedAt,
   reconcileCompletedAt,
 } from "./job-card-completed-at";
+import { whenSaved } from "./saved-whole";
 import { bumpWorkers } from "./worker-pack-version";
 import type { JobCardRow, PiecePicRow } from "../routes/production-orders/_helpers";
 
@@ -70,7 +71,7 @@ export type ScanRollup = {
 
 // Card-level PIC1/PIC2 = the DISTINCT people who scanned the pieces (Wei Siang
 // 2026-06-07), recomputed every scan so the card shows who did the work.
-async function readPiecePeople(db: D1Database, jcId: string) {
+export async function readPiecePeople(db: D1Database, jcId: string) {
   const allSlots = await db
     .prepare("SELECT * FROM piece_pics WHERE jobCardId = ?")
     .bind(jcId)
@@ -90,7 +91,7 @@ async function readPiecePeople(db: D1Database, jcId: string) {
   return { slotList, piecePeople };
 }
 
-function withPeople(jc: JobCardRow, slotCount: number, piecePeople: { id: string; name: string }[]): JobCardRow {
+export function withPeople(jc: JobCardRow, slotCount: number, piecePeople: { id: string; name: string }[]): JobCardRow {
   if (slotCount === 0) return { ...jc };
   return {
     ...jc,
@@ -229,10 +230,8 @@ export async function rollupScannedCard(
   // Everybody whose minutes this write changes: the people on the pieces (a
   // second person halves the first one's share) and whoever the card named
   // before. Here and not in the handlers, so no scan path can miss it.
-  await bumpWorkers(db, [
-    ...piecePeople.map((p) => p.id),
-    jc.pic1Id, jc.pic2Id, mergedJc.pic1Id, mergedJc.pic2Id,
-  ]);
+  const people = [...piecePeople.map((p) => p.id), jc.pic1Id, jc.pic2Id, mergedJc.pic1Id, mergedJc.pic2Id];
+  await whenSaved(db, (saved) => bumpWorkers(saved, people));
   return { mergedJc, eventsBefore, jcJustCompleted, slotList, piecePeople };
 }
 

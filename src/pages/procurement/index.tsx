@@ -211,10 +211,10 @@ function POFormDialog({
     // qtyOverride lets external triggers (e.g. shortage chip on Fabric
     // Module) seed the line with a specific quantity instead of the
     // binding's MOQ default. Falls back to MOQ when no override.
-    const defaultQty = mainBinding?.moq ?? 1;
+    const defaultQty = mainBinding?.moq || 1; // 0 = no minimum given
     const seedQty =
       qtyOverride != null && Number.isFinite(qtyOverride) && qtyOverride > 0
-        ? Math.max(qtyOverride, mainBinding?.moq ?? 1)
+        ? Math.max(qtyOverride, mainBinding?.moq || 1)
         : defaultQty;
 
     // No binding for this RM → leave supplierId empty. The line will render
@@ -319,7 +319,7 @@ function POFormDialog({
       // Keep the operator-entered quantity. If qty was 0 (default), seed
       // from the new binding's MOQ so the line is still actionable.
       quantity:
-        current.quantity > 0 ? current.quantity : mainBinding?.moq ?? 1,
+        current.quantity > 0 ? current.quantity : mainBinding?.moq || 1,
       unitPriceSen: mainBinding?.unitPrice ?? 0,
       unit: rm.baseUOM,
       leadTimeDays: mainBinding?.leadTimeDays ?? 0,
@@ -352,9 +352,7 @@ function POFormDialog({
   const distinctSupplierCount = distinctSupplierIds.length;
   const [splitting, setSplitting] = useState(false);
 
-  /** Build one POST payload per supplier and hand the list to the parent
-   *  page's onSplitBySupplier handler, which loops sequentially with a
-   *  200ms gap so generatePoNo stays deterministic. */
+  /** Build one POST payload per supplier for the parent's onSplitBySupplier. */
   const handleSplitClick = async () => {
     if (splitting) return;
     if (items.length === 0 || hasUnboundLines) return;
@@ -891,7 +889,7 @@ export default function ProcurementPage() {
   const { data: poStatsResp } = useCachedJson<{ success?: boolean; data?: PurchaseOrder[]; total?: number }>(
     "/api/purchase-orders/stats",
   );
-  const { data: invResp, loading: invLoading, refresh: refreshInventory } = useCachedJson<{ success?: boolean; data?: { rawMaterials?: RawMaterial[] } }>("/api/inventory");
+  const { data: invResp, loading: invLoading, refresh: refreshInventory } = useCachedJson<{ success?: boolean; data?: { rawMaterials?: RawMaterial[] } }>("/api/inventory?buckets=rawMaterials");
   const { data: bindingsResp, loading: bindingsLoading, refresh: refreshBindings } = useCachedJson<{ success?: boolean; data?: SupplierMaterialBinding[] } | SupplierMaterialBinding[]>("/api/supplier-materials");
   // 2.6 — forward-looking shortage forecast based on open SOs + BOM walk.
   // Lazy-fetched on first render; the card stays hidden if no shortages.
@@ -1136,9 +1134,8 @@ export default function ProcurementPage() {
     }
   };
 
-  /** Sequentially POST one PO per supplier group with a 200ms gap so
-   *  generatePoNo (YYMM scan + max+1) stays deterministic across the
-   *  batch. On all-success: close modal + single summary toast. On any
+  /** One POST per supplier, in turn, so the PO numbers follow the supplier
+   *  order. On all-success: close modal + single summary toast. On any
    *  failure: toast per-supplier error, keep modal open with un-created
    *  groups still visible (we only refresh the list, never close the
    *  modal manually here — handleCreatePO already closed on success
@@ -1171,9 +1168,6 @@ export default function ProcurementPage() {
           supplierName: String(g.supplierName ?? "(unknown)"),
           error: humanizeError(err),
         });
-      }
-      if (i < groups.length - 1) {
-        await new Promise((r) => setTimeout(r, 200));
       }
     }
 
@@ -1541,7 +1535,7 @@ export default function ProcurementPage() {
         (b) => b.materialCode === rm.itemCode,
       );
       const main = cheapestBinding(bindings, todayYmdMY());
-      const moq = main?.moq ?? 1;
+      const moq = main?.moq || 1;
       const refill = Math.max((rm.maxStock ?? 0) - (rm.balanceQty ?? 0), moq);
       const sid = main?.supplierId ?? "";
       return {
@@ -1619,6 +1613,7 @@ export default function ProcurementPage() {
     {
       key: "supplierOtr",
       label: "Supplier OTR%",
+      noFilter: true,
       type: "number",
       width: "110px",
       align: "right" as const,
@@ -1673,6 +1668,7 @@ export default function ProcurementPage() {
     {
       key: "orderedQty",
       label: "Ordered",
+      filterAccessor: (row: PurchaseOrder) => row.items.reduce((s, i) => s + i.quantity, 0),
       type: "number",
       width: "80px",
       align: "right" as const,
@@ -1685,6 +1681,10 @@ export default function ProcurementPage() {
     {
       key: "outstandingQty",
       label: "Outstanding",
+      filterAccessor: (row: PurchaseOrder) =>
+        row.status === "RECEIVED" || row.status === "CANCELLED"
+          ? ""
+          : row.items.reduce((s, it) => s + Math.max(0, it.quantity - (it.receivedQty || 0)), 0),
       type: "number",
       width: "95px",
       align: "right" as const,

@@ -10,7 +10,8 @@
 //   1. Letterhead (logo + company block + Quotation title + dates)
 //   2. Customer block
 //   3. Customer Products (grouped by category)
-//   4. Sofa Combos (per-shape table, with customer override label)
+//      A sofa model's combos stand under its compartments, in the same table.
+//   4. Sofa Combos of models that have no compartment price here (only then)
 //   5. Customer Maintenance Config (Bedframe / Sofa / Common sub-blocks)
 //   6. Footer (page numbers + "Prices effective on <asOf>")
 //
@@ -187,6 +188,28 @@ function fmtComponentGroups(groups: string[][]): string {
     .join(" + ");
 }
 
+/** One line per compartment of the set, both sides as "2A(LHF/RHF)" like the compartment rows. */
+function comboLines(groups: string[][]): string {
+  return groups
+    .map((g) => {
+      const parts = g.map((c) => /^(.+)\((LHF|RHF)\)$/.exec(c));
+      const bothSides = g.length === 2 && parts[0] && parts[1] && parts[0][1] === parts[1][1] && parts[0][2] !== parts[1][2];
+      return bothSides ? `${parts[0]![1]}(LHF/RHF)` : g.join(" / ");
+    })
+    .join(" +\n");
+}
+
+const comboPrice = (c: QuotationSofaCombo, height: string): number => {
+  const hit = Object.entries(c.pricesByHeight).find(([h, v]) => normHeight(h) === height && typeof v === "number" && v > 0);
+  return hit ? hit[1] : 0;
+};
+
+/** Cheapest first (Wei Siang 2026-05-09); a combo without a price last. */
+const cheapestCombo = (c: QuotationSofaCombo): number => {
+  const vals = Object.values(c.pricesByHeight).filter((v) => typeof v === "number" && v > 0);
+  return vals.length === 0 ? Infinity : Math.min(...vals);
+};
+
 // Build a CategoryKey -> rows map preserving the order BEDFRAME / SOFA / ACCESSORY.
 const CATEGORY_ORDER = ["BEDFRAME", "SOFA", "ACCESSORY"] as const;
 type CategoryKey = (typeof CATEGORY_ORDER)[number];
@@ -280,6 +303,8 @@ export default function generateCustomerQuotationPdfV2(
   const { customer, asOf, products, sofaCombos, maintenanceConfig } = env;
   const letterhead = resolveLetterhead(env.letterhead ?? null);
   const SEAT_HEIGHTS = seatHeightColumns(products);
+  /** Combos already printed with the compartments of their model. */
+  const placedCombos = new Set<QuotationSofaCombo>();
 
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
   const pageW = doc.internal.pageSize.getWidth();
@@ -568,8 +593,23 @@ export default function generateCustomerQuotationPdfV2(
           }
           if (body.length === 0) continue;
 
-          const valueCols = [...SEAT_HEIGHTS.map(sofaSeatLabel), "Base Price"];
-          const used = valueCols.map((_, i) => i).filter((i) => body.some((r) => r[2 + i] !== DASH));
+          // The model's combos, in the same columns (owner 2026-12-28). A seat
+          // size only a combo has a price in gets a column too.
+          const combos = sofaCombos.filter((c) => c.baseModel === model).sort((a, b) => cheapestCombo(a) - cheapestCombo(b));
+          combos.forEach((c) => placedCombos.add(c));
+          const comboOnly = sortHeights([...new Set(combos.flatMap((c) =>
+            Object.keys(c.pricesByHeight).map(normHeight).filter((h) => comboPrice(c, h) > 0 && !SEAT_HEIGHTS.includes(h))))]);
+          const heights = [...SEAT_HEIGHTS, ...comboOnly];
+          for (const row of body) row.splice(row.length - 1, 0, ...comboOnly.map(() => DASH));
+          const comboBody = combos.map((c) => [
+            comboLines(c.componentSizes),
+            TIER_LABEL[c.fabricTier] ?? c.fabricTier,
+            ...heights.map((h) => sofaMoney(comboPrice(c, h))),
+            DASH,
+          ]);
+
+          const valueCols = [...heights.map(sofaSeatLabel), "Base Price"];
+          const used = valueCols.map((_, i) => i).filter((i) => [...body, ...comboBody].some((r) => r[2 + i] !== DASH));
           const right: Record<number, { halign: "right" }> = {};
           used.forEach((_, i) => { right[2 + i] = { halign: "right" }; });
 
@@ -594,7 +634,15 @@ export default function generateCustomerQuotationPdfV2(
             startY: top,
             margin: { left: margin + SOFA_PHOTO_W + 3, right: margin, bottom: 18 },
             head: [["Code", "Tier", ...used.map((i) => valueCols[i])]],
-            body: body.map((r) => [r[0], r[1], ...used.map((i) => r[2 + i])]),
+            body: [
+              ...body.map((r) => [r[0], r[1], ...used.map((i) => r[2 + i])]),
+              ...(comboBody.length === 0 ? [] : [[{
+                content: `Sofa Combos (${comboBody.length})`,
+                colSpan: 2 + used.length,
+                styles: { fontStyle: "bold" as const, fillColor: [243, 240, 235] as [number, number, number], textColor: [31, 29, 27] as [number, number, number] },
+              }]]),
+              ...comboBody.map((r) => [r[0], r[1], ...used.map((i) => r[2 + i])]),
+            ],
             theme: "plain",
             rowPageBreak: "avoid",
             styles: { ...sharedStyles, fontSize: 7, cellPadding: 1.5, valign: "middle", lineWidth: { bottom: 0.2 } },
@@ -681,12 +729,15 @@ export default function generateCustomerQuotationPdfV2(
   }
 
   // -------------------------------------------------------------------------
-  // 4. SOFA COMBOS
+  // 4. SOFA COMBOS that did not stand with their model above
   // -------------------------------------------------------------------------
-  sectionHeader(
-    `Sofa Combos (${sofaCombos.length})`,
-    `Customer-scoped overrides take precedence`,
-  );
+  const otherCombos = sofaCombos.filter((c) => !placedCombos.has(c));
+  if (sofaCombos.length === 0 || otherCombos.length > 0) {
+    sectionHeader(
+      `Sofa Combos (${otherCombos.length})`,
+      `Customer-scoped overrides take precedence`,
+    );
+  }
 
   if (sofaCombos.length === 0) {
     doc.setFontSize(8);
@@ -699,7 +750,7 @@ export default function generateCustomerQuotationPdfV2(
     // the SOFA SKU section). Each model gets its own sub-header + sub-table
     // with only the heights that group actually uses (auto-hide empties).
     const byModel = new Map<string, typeof sofaCombos>();
-    for (const c of sofaCombos) {
+    for (const c of otherCombos) {
       if (!byModel.has(c.baseModel)) byModel.set(c.baseModel, []);
       byModel.get(c.baseModel)!.push(c);
     }
@@ -711,12 +762,7 @@ export default function generateCustomerQuotationPdfV2(
       // Use the lowest seat-height price as the sort key — falls back to
       // any present price when 24" is absent. Empty/0 prices treated as
       // Infinity so they sort last.
-      const cheapestPrice = (c: typeof modelCombos[number]) => {
-        const vals = Object.values(c.pricesByHeight)
-          .filter((v): v is number => typeof v === "number" && v > 0);
-        return vals.length === 0 ? Infinity : Math.min(...vals);
-      };
-      modelCombos.sort((a, b) => cheapestPrice(a) - cheapestPrice(b));
+      modelCombos.sort((a, b) => cheapestCombo(a) - cheapestCombo(b));
       // Heights actually present across THIS model's combos.
       const heightsSet = new Set<string>();
       for (const c of modelCombos) {

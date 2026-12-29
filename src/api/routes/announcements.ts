@@ -21,7 +21,7 @@
 // (0186_announcements.sql) is INERT on prod. The table reaches prod ONLY via
 // the runtime `CREATE TABLE IF NOT EXISTS` below, awaited at the TOP of every
 // handler before the first read/write. Same pattern as ensurePendingMigrations
-// in sales-orders.ts / ensureAttendanceGeo in worker.ts.
+// in sales-orders.ts / ensureAttendanceGeo in attendance-read.ts.
 // ============================================================
 import { todayYmdMY } from "../../lib/utils";
 import { employedOnParams, employedOnSql } from "../../lib/employment";
@@ -1436,5 +1436,25 @@ worker.post("/:id/ack", async (c) => {
   }
   return c.json({ success: true, acked: true });
 });
+
+/**
+ * One announcement as this reader sees it, or null. A worker (workerId) only by
+ * the rule that puts it on their phone; the office (null) any of its own org.
+ */
+export async function announcementSeenBy(
+  db: D1Database,
+  id: string,
+  orgId: string,
+  workerId: string | null,
+): Promise<{ text: string; createdBy: string | null } | null> {
+  await ensureAnnouncementsTable(db);
+  const row = await db
+    .prepare("SELECT * FROM announcements WHERE id = ? AND org_id = ?")
+    .bind(id, orgId)
+    .first<AnnouncementRow>();
+  if (!row) return null;
+  if (workerId !== null && !workerCanSee(row, workerId, await workerDeptCodes(db, workerId))) return null;
+  return { text: `${row.title} ${row.body ?? ""}`, createdBy: row.createdBy ?? row.created_by ?? null };
+}
 
 export { admin as announcementsAdmin, worker as announcementsWorker };

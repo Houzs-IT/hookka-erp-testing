@@ -31,6 +31,8 @@ test("counts and empty sentences wait for the first answer", () => {
   assert.match(orders, /figureOrDash\(!listResp \|\| total === null, total \?\? 0\)/);
   assert.match(orders, /!listResp && loading \?/);
   assert.match(read("src/pages/inventory/adjustments.tsx"), /!historyResp && historyLoading \?/);
+  // Lost once in a merge: a history that could not be read must not say "No adjustments yet".
+  assert.match(read("src/pages/inventory/adjustments.tsx"), /!historyResp && historyError \?[\s\S]{0,300}Try again/);
   assert.match(read("src/pages/service-cases/index.tsx"), /figureOrDash\(countsLoading, counts \? counts\.all : casesInPeriod\.length\)/);
   assert.match(read("src/pages/production/index.tsx"), /Total \(\{ordersObserved \? visible\.length : "—"\} rows\)/);
   assert.match(read("src/pages/meetings/index.tsx"), /!boot && !bootError/);
@@ -42,8 +44,9 @@ test("dashboard, planning and employees draw the frame before the first answer",
   const planning = code("src/pages/planning/index.tsx");
   assert.doesNotMatch(planning, /\n {2}if \(loading\) \{/);
   assert.doesNotMatch(planning, /Loading production planning data/);
-  assert.match(planning, /\{loading && <PlanningFrame tab=\{activeTab\} \/>\}/);
-  for (const [tab, gate] of [["capacity", "!ordersUnread && "], ["loading", "!ordersUnread && "], ["leadtimes", ""], ["tracker", "!ordersUnread && "]]) assert.ok(planning.includes(`{!loading && ${gate}activeTab === "${tab}" && (`), tab);
+  assert.match(planning, /\{\(activeTab === "tracker" \? trackerLoading : loading\) && <PlanningFrame tab=\{activeTab\} \/>\}/);
+  for (const [tab, gate] of [["capacity", "!ordersUnread && "], ["loading", "!ordersUnread && "], ["leadtimes", ""]]) assert.ok(planning.includes(`{!loading && ${gate}activeTab === "${tab}" && (`), tab);
+  assert.ok(planning.includes(`{trackerRead && activeTab === "tracker" && (`));
 
   const employees = code("src/pages/employees.tsx");
   assert.doesNotMatch(employees, /^\s*Loading employee data/m);

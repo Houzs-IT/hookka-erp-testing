@@ -18,7 +18,7 @@ import { MoneyInput } from "@/components/ui/money-input";
 import { DataGrid, type Column } from "@/components/ui/data-grid";
 import { useToast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
-import { formatCurrency } from "@/lib/utils";
+import { formatCurrency, monthYmdMY } from "@/lib/utils";
 import { invalidateCachePrefix } from "@/lib/cached-fetch";
 import { usePermissions } from "@/lib/use-permission";
 import { uomFor } from "@/lib/doc-columns";
@@ -63,7 +63,7 @@ function variantText(l: Line): string {
     .join(" / ");
 }
 
-const thisMonth = () => new Date().toISOString().slice(0, 7);
+const thisMonth = () => monthYmdMY();
 
 // The typed prices reach the cells through context, so the grid's `columns`
 // stay the same object while typing (DataGrid re-sorts, and resets its page,

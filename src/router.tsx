@@ -1,12 +1,20 @@
-import { lazy, Suspense } from 'react'
-import { createBrowserRouter, Navigate } from 'react-router-dom'
+import { lazy, Suspense, useEffect } from 'react'
+import { createBrowserRouter, Navigate, useRouteError } from 'react-router-dom'
 import DashboardLayout from './layouts/DashboardLayout'
 import WorkerLayout from './layouts/WorkerLayout'
 import { ErrorBoundary, ErrorFallback } from './components/ui/error-boundary'
 import RequireAuth from './components/RequireAuth'
 import { PageSkeleton } from './components/ui/skeleton'
+import { reportPageBroken } from './lib/fe-rum'
 import { closePdfPreview } from './lib/pdf-preview'
 import { historyIdx, recordEntry } from './lib/nav-trail'
+
+// The frame around the pages crashed (menu, header): the router catches it, not an ErrorBoundary.
+function FrameBroken() {
+  const error = useRouteError()
+  useEffect(() => reportPageBroken('Something went wrong', error), [error])
+  return <ErrorFallback error={null} />
+}
 
 // ── Standalone / non-dashboard lazy pages ─────────────────────────────────
 
@@ -140,8 +148,8 @@ export const router = createBrowserRouter([
   // drivers mark Dispatched/Delivered here; token is the credential)
   { path: '/d/:token', element: <S><DoScan /></S> },
 
-  // Public rack stock-in page (standalone, no auth, mobile-friendly — staff
-  // scan a physical rack's QR to open /r/:rackId, then scan items into it)
+  // Rack stock-in page (standalone, mobile-friendly — staff scan a physical
+  // rack's QR to open /r/:rackId; reading is open, stocking in needs a sign-in)
   { path: '/r/:rackId', element: <S><RackScan /></S> },
 
   // Public packing-sticker rack-assignment page (standalone, no auth,
@@ -167,7 +175,7 @@ export const router = createBrowserRouter([
         <SM><MobileLayout /></SM>
       </RequireAuth>
     ),
-    errorElement: <ErrorFallback error={null} />,
+    errorElement: <FrameBroken />,
     children: [{ path: '*', element: null }],
   },
 
@@ -187,7 +195,7 @@ export const router = createBrowserRouter([
         <DashboardLayout />
       </RequireAuth>
     ),
-    errorElement: <ErrorFallback error={null} />,
+    errorElement: <FrameBroken />,
     children: [{ path: '*', element: null }],
   },
 
@@ -195,7 +203,7 @@ export const router = createBrowserRouter([
   // uses its own /api/worker-auth token flow).
   {
     element: <WorkerLayout />,
-    errorElement: <ErrorFallback error={null} />,
+    errorElement: <FrameBroken />,
     children: [
       { path: '/worker', element: <S><WorkerHome /></S> },
       { path: '/worker/login', element: <S><WorkerLogin /></S> },

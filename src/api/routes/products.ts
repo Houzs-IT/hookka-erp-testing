@@ -17,6 +17,7 @@ import {
   SETUP_FIELDS,
 } from "../lib/kpi-metrics";
 import { getOrgId } from "../lib/tenant";
+import { customerScopeSql } from "../lib/customer-scope";
 import { buildAuditStatement, emitAudit } from "../lib/audit";
 import {
   shapeProductBulkRow,
@@ -662,12 +663,13 @@ app.get("/new-models", async (c) => {
   });
   let combos: NmCombo[] = [];
   if (canPrice && canCombo) {
+    const mine = await customerScopeSql(c, "scr.customerId");
     const cr = await c.var.DB.prepare(
       `SELECT scr.baseModel AS "baseModel", scr.componentSizes AS "componentSizes",
               scr.pricesByHeight AS "pricesByHeight", scr.fabricTier AS "fabricTier", cu.name AS "customerName"
          FROM sofa_combo_rules scr LEFT JOIN customers cu ON cu.id = scr.customerId
-        WHERE scr.effectiveFrom IS NULL OR scr.effectiveFrom <= ?`,
-    ).bind(today).all<{ baseModel: string; componentSizes: string | null; pricesByHeight: string | null; fabricTier: string | null; customerName: string | null }>()
+        WHERE (scr.effectiveFrom IS NULL OR scr.effectiveFrom <= ?)${mine.clause ? ` AND ${mine.clause}` : ""}`,
+    ).bind(today, ...mine.binds).all<{ baseModel: string; componentSizes: string | null; pricesByHeight: string | null; fabricTier: string | null; customerName: string | null }>()
       .catch(() => ({ results: [] as never[] }));
     combos = (cr.results ?? []).map((r) => ({
       baseModel: r.baseModel,

@@ -18,7 +18,7 @@
 // goes back to the view that opened it, where there is one (`onClose`).
 // ---------------------------------------------------------------------------
 import { humanizeError } from "@/lib/humanize-error";
-import { Fragment, useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Save, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
@@ -85,11 +85,14 @@ const keepSetter = (onChange: (v: string) => void) => (el: HTMLInputElement | nu
 const sheetRows = (table: HTMLTableElement) => [...table.querySelectorAll<HTMLTableRowElement>("tbody > tr")].filter((r) => r.querySelector("input[data-fc-col]"));
 const boxAt = (rows: HTMLTableRowElement[], p: GridPos) => rows[p.row]?.querySelector<HTMLInputElement>(`input[data-fc-col="${p.col}"]`) ?? null;
 
-// A box's place for the arrow keys: its column on the sheet and the handler.
-type KeyNav = { col?: number; onKeyDown?: (e: KeyboardEvent<HTMLInputElement>) => void };
+type BoxProps = { /** The figure it writes: month and line. */ cell: string; value: string; hint: string; onChange: (v: string) => void; label: string; /** Its column on the sheet, for the arrow keys. */ col: number };
+// A year has over a thousand boxes. One keystroke draws only those whose figures
+// changed. Its handler writes `cell` through setMonth whatever else is on the
+// sheet, so with the same `cell` an older handler does the same thing.
+const sameBox = (a: BoxProps, b: BoxProps) => a.cell === b.cell && a.value === b.value && a.hint === b.hint && a.label === b.label && a.col === b.col;
 
 // An RM box: the grouped figure while not focused, the raw draft while typing.
-function RmBox({ value, hint, onChange, label, col, onKeyDown }: { value: string; hint: string; onChange: (v: string) => void; label: string } & KeyNav) {
+const RmBox = memo(function RmBox({ value, hint, onChange, label, col }: BoxProps) {
   const [focused, setFocused] = useState(false);
   return (
     <span className={`${BOX} w-[7.5rem]`}>
@@ -102,22 +105,21 @@ function RmBox({ value, hint, onChange, label, col, onKeyDown }: { value: string
         onFocus={(e) => { setFocused(true); e.currentTarget.select(); }}
         onBlur={() => setFocused(false)}
         onChange={(e) => onChange(e.target.value.replace(/,/g, ""))}
-        onKeyDown={onKeyDown}
         ref={keepSetter(onChange)}
         data-fc-col={col}
         className={INPUT}
       />
     </span>
   );
-}
-function PctBox({ value, hint, onChange, label, col, onKeyDown }: { value: string; hint: string; onChange: (v: string) => void; label: string } & KeyNav) {
+}, sameBox);
+const PctBox = memo(function PctBox({ value, hint, onChange, label, col }: BoxProps) {
   return (
     <span className={`${BOX} w-[4.25rem]`}>
-      <input type="number" step="0.01" aria-label={label} value={value} placeholder={hint || "-"} onChange={(e) => onChange(e.target.value)} onKeyDown={onKeyDown} ref={keepSetter(onChange)} data-fc-col={col} className={INPUT} />
+      <input type="number" step="0.01" aria-label={label} value={value} placeholder={hint || "-"} onChange={(e) => onChange(e.target.value)} ref={keepSetter(onChange)} data-fc-col={col} className={INPUT} />
       <span className="ml-0.5 text-[10px] text-[#9CA3AF]">%</span>
     </span>
   );
-}
+}, sameBox);
 
 export function MonthlyPlForecastEditor({
   anchor,
@@ -421,7 +423,10 @@ export function MonthlyPlForecastEditor({
     const row = tr ? rows.indexOf(tr) : -1;
     return row < 0 ? null : { row, col: Number(el.dataset.fcCol) };
   };
-  const onCellKey = (e: KeyboardEvent<HTMLInputElement>) => {
+  // One handler on the table for every box in it.
+  const onSheetKeyDown = (e: KeyboardEvent<HTMLTableElement>) => {
+    const el = e.target;
+    if (!(el instanceof HTMLInputElement) || el.dataset.fcCol === undefined) return;
     if (e.key === "Escape") { if (sel) { e.preventDefault(); setSel(null); } return; }
     // Ctrl/Cmd+C on a selection: written straight to the clipboard (a browser
     // that fires no copy event with nothing selected in the box still copies);
@@ -435,7 +440,6 @@ export function MonthlyPlForecastEditor({
       return;
     }
     if (e.key === "ArrowUp" || e.key === "ArrowDown") e.preventDefault();
-    const el = e.currentTarget;
     const table = el.closest("table");
     const tr = el.closest("tr");
     if (!table || !tr) return;
@@ -559,13 +563,13 @@ export function MonthlyPlForecastEditor({
     </Fragment>
   );
   // The RM and % boxes of one keyed cell; the empty box shows the other side.
-  const boxes = (c: PlForecastColumn, label: string, e: CellEntry, amtSen: number, salesSen: number, onAmt: (v: string) => void, onPct: (v: string) => void) => (
+  const boxes = (c: PlForecastColumn, cell: string, label: string, e: CellEntry, amtSen: number, salesSen: number, onAmt: (v: string) => void, onPct: (v: string) => void) => (
     <Fragment key={c.key}>
       <td data-cell={`num split${tagOf(c)}`}>
-        <RmBox label={`${label} RM`} value={e.a ?? ""} hint={(e.p ?? "").trim() !== "" ? group((amtSen / 100).toFixed(2)) : ""} onChange={onAmt} col={colOf(c)} onKeyDown={onCellKey} />
+        <RmBox cell={cell} label={`${label} RM`} value={e.a ?? ""} hint={(e.p ?? "").trim() !== "" ? group((amtSen / 100).toFixed(2)) : ""} onChange={onAmt} col={colOf(c)} />
       </td>
       <td data-cell={`num pct${tagOf(c)}`}>
-        <PctBox label={`${label} %`} value={e.p ?? ""} hint={(e.a ?? "").trim() !== "" && salesSen > 0 ? ((amtSen / salesSen) * 100).toFixed(2) : ""} onChange={onPct} col={colOf(c) + 1} onKeyDown={onCellKey} />
+        <PctBox cell={cell} label={`${label} %`} value={e.p ?? ""} hint={(e.a ?? "").trim() !== "" && salesSen > 0 ? ((amtSen / salesSen) * 100).toFixed(2) : ""} onChange={onPct} col={colOf(c) + 1} />
       </td>
     </Fragment>
   );
@@ -595,14 +599,14 @@ export function MonthlyPlForecastEditor({
         if (customersKeyed(m)) return figure(c, f.salesSen, 100, true, true);
         return (
           <Fragment key={c.key}>
-            <td data-cell={`num split${tagOf(c)}`}><RmBox label={`${label} RM`} value={m.salesStr} hint="" onChange={(v) => setSales(ym, v)} col={colOf(c)} onKeyDown={onCellKey} /></td>
+            <td data-cell={`num split${tagOf(c)}`}><RmBox cell={`sales|${ym}`} label={`${label} RM`} value={m.salesStr} hint="" onChange={(v) => setSales(ym, v)} col={colOf(c)} /></td>
             <td data-cell={`num pct${tagOf(c)}`} />
           </Fragment>
         );
       }
       if (k.startsWith("cat:") && f.supplierKeyed(k)) return figure(c, f.amt(k), r.pctValues[j] ?? 0, true, true);
       if (f.superseded(k)) return figure(c, r.values[j] ?? 0, r.pctValues[j] ?? 0, true, true);
-      return boxes(c, label, m.pct[k] ?? {}, f.amt(k), f.salesSen, (v) => setLine(ym, k, side(v, "a")), (v) => setLine(ym, k, side(v, "p")));
+      return boxes(c, `line|${ym}|${k}`, label, m.pct[k] ?? {}, f.amt(k), f.salesSen, (v) => setLine(ym, k, side(v, "a")), (v) => setLine(ym, k, side(v, "p")));
     });
 
   // A detail row under a keyed row: boxes in the forecast months; `actual`
@@ -695,7 +699,7 @@ export function MonthlyPlForecastEditor({
           const sen = Math.max(0, moneyFieldToSen(sheet[ym].customers?.[cr.id] ?? "") ?? 0);
           return (
             <Fragment key={c.key}>
-              <td data-cell={`num split${tagOf(c)}`}><RmBox label={`${labelOfYm(ym)} ${cr.name} sales`} value={sheet[ym].customers?.[cr.id] ?? ""} hint="" onChange={(v) => setCustomer(ym, cr.id, v)} col={colOf(c)} onKeyDown={onCellKey} /></td>
+              <td data-cell={`num split${tagOf(c)}`}><RmBox cell={`customer|${ym}|${cr.id}`} label={`${labelOfYm(ym)} ${cr.name} sales`} value={sheet[ym].customers?.[cr.id] ?? ""} hint="" onChange={(v) => setCustomer(ym, cr.id, v)} col={colOf(c)} /></td>
               <td data-cell={`num pct${tagOf(c)}`} className="text-[#9CA3AF]">{sen > 0 && f && f.salesSen > 0 ? `${((sen / f.salesSen) * 100).toFixed(1)}%` : ""}</td>
             </Fragment>
           );
@@ -718,7 +722,7 @@ export function MonthlyPlForecastEditor({
         detailRow(`su-${type}-${sr.id}`, depth, sr.name, (ym, c) => {
           const e = sheet[ym].suppliers?.[type]?.[sr.id] ?? {};
           const sen = new Map(forecastTypeSupplierCells(toFcMonth(sheet[ym]), type)).get(sr.id) ?? 0;
-          return boxes(c, `${labelOfYm(ym)} ${type} ${sr.name}`, e, sen, figures.get(ym)?.salesSen ?? 0, (v) => setSupplier(ym, type, sr.id, side(v, "a")), (v) => setSupplier(ym, type, sr.id, side(v, "p")));
+          return boxes(c, `supplier|${ym}|${type}|${sr.id}`, `${labelOfYm(ym)} ${type} ${sr.name}`, e, sen, figures.get(ym)?.salesSen ?? 0, (v) => setSupplier(ym, type, sr.id, side(v, "a")), (v) => setSupplier(ym, type, sr.id, side(v, "p")));
         }, supplierActualCell(type, sr.id)),
       );
       // The rest of the material's actual purchases, so the rows add up to it.
@@ -736,7 +740,7 @@ export function MonthlyPlForecastEditor({
     const rows = posting.filter((d) => !hideUnused || detailUsed("de", "", d.code) || deptHasActual.has(d.name)).map((d) =>
       detailRow(`de-${k}-${d.code}`, depth, d.name, (ym, c) => {
         const f = figures.get(ym);
-        return boxes(c, `${labelOfYm(ym)} ${d.name}`, sheet[ym].pct[d.code] ?? {}, f?.amt(d.code) ?? 0, f?.salesSen ?? 0, (v) => setLine(ym, d.code, side(v, "a")), (v) => setLine(ym, d.code, side(v, "p")));
+        return boxes(c, `line|${ym}|${d.code}`, `${labelOfYm(ym)} ${d.name}`, sheet[ym].pct[d.code] ?? {}, f?.amt(d.code) ?? 0, f?.salesSen ?? 0, (v) => setLine(ym, d.code, side(v, "a")), (v) => setLine(ym, d.code, side(v, "p")));
       }, deptActualCell(d.name)),
     );
     const borrowed = borrowedOn(k);
@@ -822,6 +826,7 @@ export function MonthlyPlForecastEditor({
           data-fin-report
           data-fin-fit
           ref={tableRef}
+          onKeyDown={onSheetKeyDown}
           onMouseDown={onSheetMouseDown}
           onMouseOver={onSheetMouseOver}
           onMouseUp={() => { dragFrom.current = null; }}

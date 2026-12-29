@@ -75,7 +75,7 @@ test("Capex & financing: one scrollbar — the popup body makes room and the tab
 
 test("three columns a month: Actual, Docs forecast, P&L forecast — in the headings, the export and the drill (spec 2026-11-09 section 2)", () => {
   assert.match(ui, /const cfColWord = \(c: CfApiCol\): string => \(!c\.forecast \? "Actual" : c\.total \? "Total" : c\.forecastKind === "upcoming" \? "Upcoming" : c\.forecastKind === "pnl" \? "P&L forecast" : "Docs forecast"\);/);
-  assert.match(tab, /`\$\{c\.label\} \$\{cfColWord\(c\)\}`/, "the export says which column is which");
+  assert.match(read("src/lib/finance-report-exports.ts"), /word \&\& !c\.accum \? `\$\{c\.label\} \$\{word\(c\)\}` : c\.label/, "the export says which column is which");
   const drill = slice("function CfForecastDrillRows(", "\nfunction ");
   assert.match(drill, /word: cfColWord\(c\)/);
   assert.match(drill, /<span className=\{wordCls\}>\{word\}<\/span>/);
@@ -156,9 +156,8 @@ test("Hide past months (owner 2026-11-10 「先按 forecasting，然后再按不
   assert.match(tab, /const cols: CfApiCol\[\] = hiddenIdx \? allCols\.filter\(\(_, i\) => !hiddenIdx\.has\(i\)\) : allCols;/);
   assert.match(tab, /hiddenIdx \? allRows\.map\(\(r\) => \(\{ \.\.\.r, values: r\.values\.filter\(\(_, i\) => !hiddenIdx\.has\(i\)\) \}\)\) : allRows/, "every row loses the same columns");
   // The export and print read the same cols and rows the screen does.
-  const at = tab.indexOf("const buildExport = (): Aoa => {");
-  assert.ok(at >= 0, "Cash Flow's own export");
-  const exp = tab.slice(at, tab.indexOf("\n  };", at));
+  assert.match(tab, /const buildExport = \(\): Aoa => cashFlowAoa\(cols, cleanRows, fcData \? cfColWord : null\);/, "Cash Flow's own export");
+  const exp = read("src/lib/finance-report-exports.ts").split("export function cashFlowAoa")[1];
   assert.match(exp, /cols\.map\(/);
   assert.match(exp, /for \(const r of cleanRows\)/);
   assert.match(tab, /past months' forecasts hidden/, "the note and the printout say so");

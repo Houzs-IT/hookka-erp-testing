@@ -18,6 +18,7 @@
 // that file will be repurposed for the shipment role (DO equivalent for
 // CO) — see PR 3.
 // ---------------------------------------------------------------------------
+import { fewTrips, joinedBatch } from "../lib/db-reads";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
@@ -45,14 +46,14 @@ import { emitAudit, buildAuditStatement } from "../lib/audit";
 import { lineFields } from "../lib/audit-lines";
 import { requirePermission, requireAnyRead, hasAnyRead, hasPermission } from "../lib/rbac";
 import { CONSIGNMENT_ORDERS_READ, CONSIGNMENT_VALUES_READ, withoutMoney } from "../lib/read-gates";
-import { customerScopeSql } from "../lib/customer-scope";
+import { customerScopeSql, denyForeignCustomerWrite } from "../lib/customer-scope";
 import { readIdempotencyKey, withIdempotency } from "../lib/idempotency";
 import { getOrgId, withOrgScope } from "../lib/tenant";
 import {
   invalidateHubChangeSnapshots,
   invalidateOrderCascadeSnapshots,
 } from "../lib/snapshot";
-import { bumpPoListCacheVersion } from "../lib/po-list-cache";
+import { invalidateProductionListCaches } from "../lib/po-list-cache";
 import { ensureCoStatusChangesTable } from "./production-orders/_helpers";
 import {
   createEditLockOverride,
@@ -669,6 +670,8 @@ app.post("/", async (c) => {
   return withIdempotency(c, "consignment-orders", idemKey, async () => {
   try {
     const body = await c.req.json();
+    const notTheirs = await denyForeignCustomerWrite(c, String(body.customerId ?? ""));
+    if (notTheirs) return notTheirs;
 
     // Validate customer exists. Customers table has no `state` column -
     // state lives on delivery_hubs (each customer has many hubs across
@@ -797,7 +800,7 @@ app.post("/", async (c) => {
       todayYmdMY();
     // BUG-CLASS C1 — the owner's own price lists, so a component the client
     // omits is DERIVED here rather than stored as 0. Same two loaders the SO
-    // POST uses; both degrade to null without throwing.
+    // POST uses; both throw only when the database gave no answer.
     // Customer's own Maintenance prices merged over master (BUG-2026-11-30-643).
     const cfgSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "specials", customer.id);
     const cfgSofaSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "sofaSpecials", customer.id);
@@ -938,7 +941,7 @@ app.post("/", async (c) => {
         (body.hubName as string) ?? null,
         companyCOId,
         companyCOId,
-        (body.companyCODate as string) || nowIso.split("T")[0],
+        (body.companyCODate as string) || todayYmdMY(),
         (body.customerDeliveryDate as string) ?? null,
         (body.hookkaExpectedDD as string) ?? null,
         subtotalSen,
@@ -1749,8 +1752,9 @@ app.post("/:id/confirm", async (c) => {
 
   // Build production orders via the shared service. The same function SO
   // confirm uses — sourceType discriminates which FK column gets written.
+  const few = fewTrips(c.var.DB);
   const result = await createProductionOrdersForOrder(
-    c.var.DB,
+    few,
     {
       id: orderRow.id,
       sourceType: "CO",
@@ -1785,13 +1789,14 @@ app.post("/:id/confirm", async (c) => {
   const stmts = [...result.statements];
   if (!result.preExisting) {
     stmts.push(
-      c.var.DB.prepare(
+      few.prepare(
         "UPDATE consignment_orders SET status = 'CONFIRMED', updated_at = ? WHERE id = ?",
       ).bind(new Date().toISOString(), id),
     );
   }
   if (stmts.length > 0) {
-    await c.var.DB.batch(stmts);
+    await joinedBatch(few, stmts);
+    await invalidateProductionListCaches(c, getOrgId(c));
   }
   if (!result.preExisting) {
     await emitAudit(c, { resource: "consignment-orders", resourceId: id, action: "confirm", before: { status: orderRow.status }, after: { status: "CONFIRMED" } });
@@ -1844,6 +1849,8 @@ app.put("/:id", async (c) => {
       .then((r) => r.results ?? [], () => null);
 
     const body = await c.req.json();
+    const notTheirs = await denyForeignCustomerWrite(c, String(body.customerId ?? ""));
+    if (notTheirs) return notTheirs;
     const isStatusOnly =
       body.status &&
       !body.items &&
@@ -2445,16 +2452,16 @@ app.put("/:id", async (c) => {
     await c.var.DB.batch(stmts);
 
     // Same reason as the SO side (sales-orders.ts, the ON_HOLD cascade
-    // comment): the dept sheets serve a cache-aside snapshot behind a KV body,
-    // and neither notices a production_orders.status write made from this
-    // module. Without this the CO hold stays invisible on the floor — the very
-    // symptom quoted in cascadeCOStatusToPOs ("my CO 设 ON_HOLD 但…"). Wipe both
-    // layers; best-effort, the cascade has already committed.
+    // comment): the dept sheets are answered from a stored list that does not
+    // notice a production_orders.status write made from this module. Without
+    // this the CO hold stays invisible on the floor — the very symptom quoted
+    // in cascadeCOStatusToPOs ("my CO 设 ON_HOLD 但…"). Best-effort, the
+    // cascade has already committed.
     if (cascadedPoCount > 0) {
       try {
         const orgId = getOrgId(c);
         await invalidateOrderCascadeSnapshots(c.var.DB, orgId, "consignment");
-        await bumpPoListCacheVersion(c, orgId);
+        await invalidateProductionListCaches(c, orgId);
       } catch (err) {
         console.warn(
           "[co-status-cascade] cache invalidation failed:",
@@ -2617,6 +2624,7 @@ app.post("/:id/cancel", async (c) => {
     ...cascade.statements,
   ];
   await c.var.DB.batch(stmts);
+  await invalidateProductionListCaches(c, getOrgId(c));
 
   const [updated, items] = await Promise.all([
     c.var.DB.prepare("SELECT * FROM consignment_orders WHERE id = ?")
@@ -2960,6 +2968,7 @@ app.patch("/:id/hub", async (c) => {
     //     failure must not fail the hub edit (the cascade has already
     //     committed).
     await invalidateHubChangeSnapshots(c.var.DB, getOrgId(c), "consignment");
+    await invalidateProductionListCaches(c, getOrgId(c));
 
     // 8. Return refreshed CO header + cascade counts.
     const updated = await c.var.DB

@@ -12,7 +12,7 @@ import {
   doDetailActions, ACTION_TARGET, acceptedAfter, actionConfirmLines, bulkConfirmLines,
   calculateOverdueDays, overdueBadgeDays, timeline,
   POD_MAX_PHOTOS, POD_MAX_JSON_BYTES, podCanSubmit, podSizeError, podOversizeFileError,
-  poSelectable, setStatusLabel, oneCustomerError, buildDrops, createDoBody, plFirstBody, EMPTY_CREATE_FORM,
+  pendingRows, sentDoLines, poSelectable, setStatusLabel, oneCustomerError, buildDrops, createDoBody, plFirstBody, EMPTY_CREATE_FORM,
   estDeliveryCostSen, plFirstCostSen, bulkEligible, plNoneEligibleMessage, plStatusCounts,
   fmtDate, fmtShort, totalQty, totalM3, m3,
 } from "../src/pages/m/lib/do-mobile.ts";
@@ -188,9 +188,22 @@ test("Pending Delivery: incomplete sofa sets are not selectable; prototype set p
   // Prototype wording ("Set 3 / 5 ready"), desktop's data (set siblings).
   assert.equal(setStatusLabel({ itemCategory: "SOFA", setComplete: false, setTotalSiblings: 5, setReadySiblings: 3 }), "Set 3 / 5 ready");
   assert.equal(setStatusLabel({ itemCategory: "SOFA", setComplete: true, setTotalSiblings: 3, setReadySiblings: 3 }), "Set 3 / 3 ready");
-  assert.equal(setStatusLabel({ itemCategory: "BEDFRAME", setComplete: true, setTotalSiblings: 1, setReadySiblings: 1 }), "");
+  // Owner 2026-12-29: no row without a figure; one single piece says 1 / 1.
+  assert.equal(setStatusLabel({ itemCategory: "BEDFRAME", setComplete: true, setTotalSiblings: 1, setReadySiblings: 1 }), "Set 1 / 1 ready");
+  assert.equal(setStatusLabel({ itemCategory: "BEDFRAME", setComplete: true, setTotalSiblings: 3, setReadySiblings: 1 }), "1 / 3, can ship");
   assert.equal(setStatusLabel({ itemCategory: "ACCESSORY", setComplete: false, setTotalSiblings: 7, setReadySiblings: 3 }), "Set 3 / 7 ready");
   assert.match(LIST, /rows\.filter\(\(r\) => r\.setComplete\)/);
+});
+
+test("a piece left behind says which DO took the rest, as on desktop (owner 2026-12-29)", () => {
+  const ready = [{ id: "sofa", salesOrderNo: "SO-1" }, { id: "pillow", salesOrderNo: "SO-1" }, { id: "bed", salesOrderNo: "SO-2" }];
+  const linked = { poIds: ["sofa"], soDos: { "SO-1": [{ doNo: "DO-9", status: "DELIVERED" }, { doNo: "DO-10", status: "DRAFT" }] } };
+  const shown = pendingRows(ready, linked);
+  assert.deepEqual(shown.map((r) => r.id), ["pillow", "bed"]);
+  assert.deepEqual(shown.map(sentDoLines), [["Sent: DO-9", "On DO (not sent): DO-10"], []]);
+  // Not answered yet: the list as it is.
+  assert.deepEqual(pendingRows(ready, undefined).map((r) => r.id), ["sofa", "pillow", "bed"]);
+  for (const words of ["Sent: {sent.join", "On DO (not sent): {draft.join"]) assert.ok(LIST.includes(words), words);
 });
 
 test("confirm lines carry the prototype icons", () => {
@@ -299,9 +312,11 @@ test("create sheets use desktop's endpoints, idempotency and credit retry", () =
   assert.match(SHEETS, /setErr\("Pick a 3PL provider first"\)/);
 });
 
-test("writes: read-back verified, bulk is sequential, notices only claimed when queued", () => {
+test("writes: read-back verified, bulk goes through the desktop's requests, notices only claimed when queued", () => {
   assert.match(ACTIONS, /verifiedSave<RawRow>\(/);
-  assert.match(ACTIONS, /for \(const d of dos\) \{[\s\S]*await put\(\)/);
+  // One request at a time, five DOs each: tests/do-bulk-status.test.mjs runs it.
+  assert.match(ACTIONS, /await saveDoStatuses\(dos\.map\(/);
+  assert.match(LIST, /await saveDoStatuses\(doIds, nextStatus\)/);
   assert.ok(!/Promise\.all\(/.test(ACTIONS), "bulk moves must not run in parallel");
   assert.match(ACTIONS, /=== "queued"\) queued\+\+/);
   assert.match(ACTIONS, /if \(queued <= 0\) return null;/);
@@ -394,4 +409,17 @@ test("display helpers", () => {
 
 test("a Pending Delivery card taken from dead stock says so", () => {
   assert.ok(code("src/pages/m/screens/delivery/DeliveryCards.tsx").includes('po.fromDeadStock === true ? <TilePill tone="neutral" label="Dead stock" />'));
+});
+
+test("the phone can take a delivery order back, for the statuses the desktop list allows (owner 29 Dec 2026)", () => {
+  const back = (st) => doDetailActions(st, false, false).back.map((a) => a.key);
+  assert.deepEqual(["DRAFT", "LOADED", "IN_TRANSIT", "DELIVERED", "INVOICED", "CANCELLED"].map(back), [
+    ["CANCEL"], ["TO_DRAFT", "CANCEL"], ["TO_DRAFT", "CANCEL"], ["TO_DISPATCHED", "CANCEL"], ["TO_DISPATCHED", "CANCEL"], [],
+  ]);
+  assert.equal(ACTION_TARGET.TO_DRAFT, "DRAFT");
+  assert.equal(ACTION_TARGET.CANCEL, "CANCELLED");
+  for (const k of ["TO_DRAFT", "TO_DISPATCHED", "CANCEL"]) assert.ok(actionConfirmLines(k).length > 0);
+  const page = code("src/pages/m/screens/delivery/DeliveryDetailPhone.tsx");
+  assert.match(page, /canUpdate && acts\.back\.length > 0/, "only for who may change a delivery order");
+  assert.match(code("src/pages/m/screens/delivery/actions.ts"), /reverse-to-dispatched`,\s*method: "POST"/);
 });

@@ -12,6 +12,12 @@ const access = await import("../src/api/lib/mcp-access.ts");
 const store = await import("../src/api/lib/mcp-store.ts");
 const policy = await import("../src/api/lib/role-policy.ts");
 
+test("the public holidays can be read by name; the other settings cannot", async () => {
+  assert.deepEqual(access.namedRead("/api/public-holidays"), { path: "/api/kv-config/public_holidays", resources: ["workers"] });
+  for (const p of ["/api/kv-config/public_holidays", "/api/kv-config/pnl_opening", "/api/public-holidays/x", "/api/sales-orders"]) assert.equal(access.namedRead(p), undefined, p);
+  assert.equal(access.classifyPath("/api/kv-config/public_holidays").ok, false);
+});
+
 test("module gate: auth / users / internal / MCP itself are never readable; unknown paths fail closed", () => {
   for (const p of ["/api/auth/me", "/api/users", "/api/users/u1", "/api/user-permissions/x", "/api/mcp", "/api/internal/reports/x", "/api/admin/health", "/api/worker/me", "/api/files/f1/stream", "/api/audit-events"]) {
     assert.equal(access.classifyPath(p).ok, false, p);
@@ -85,8 +91,10 @@ test("an MCP token is read-only (except a confirmed, allowlisted action) and onl
   assert.match(block, /if \(!isMcpInner\(c\.req\.header\(MCP_INNER_HEADER\)\)\) \{\n\s+return c\.json\(\{ success: false, error: "AI connector tokens are only accepted through \/api\/mcp" \}, 403\);/);
   // A non-GET needs the action header AND the one-shot armed action for this token / method / path
   // (mcp-inner.ts takeConfirmedAction, which also checks ACTION_ALLOWLIST) — tests/mcp-actions.test.mjs.
-  assert.match(block, /const mcpWrite = c\.req\.method !== "GET" && c\.req\.method !== "HEAD";\n\s+if \(mcpWrite && !c\.req\.header\(MCP_ACTION_HEADER\)\) \{\n\s+return c\.json\(\{ success: false, error: "The AI connector is read-only" \}, 403\);/);
-  assert.match(block, /if \(mcpWrite && !takeConfirmedAction\(c\.req\.header\(MCP_ACTION_HEADER\), id\.tokenId, c\.req\.method, path\)\) \{\n\s+return c\.json\(\{ success: false, error: "The AI connector is read-only" \}, 403\);/);
+  // The only other way past: a trial of a proposal (lib/mcp-trial.ts), for its own token, method and path, on the
+  // read-only handle and nothing else. It never comes from the request — tests/pg/mcp-trial.test.mjs.
+  assert.match(block, /const mcpWrite = c\.req\.method !== "GET" && c\.req\.method !== "HEAD";\n\s+const trial = currentTrial\(\);\n\s+if \(mcpWrite && !trial && !c\.req\.header\(MCP_ACTION_HEADER\)\) \{\n\s+return c\.json\(\{ success: false, error: "The AI connector is read-only" \}, 403\);/);
+  assert.match(block, /const allowed = \(\): boolean =>\n\s+trial\n\s+\? c\.var\.DB === trial\.db && trial\.tokenId === id\.tokenId && trial\.method === c\.req\.method && trial\.path === path && isAllowlisted\(c\.req\.method, path\)\n\s+: takeConfirmedAction\(c\.req\.header\(MCP_ACTION_HEADER\), id\.tokenId, c\.req\.method, path\);\n\s+if \(mcpWrite && !allowed\(\)\) \{\n\s+return c\.json\(\{ success: false, error: "The AI connector is read-only" \}, 403\);/);
   assert.ok(at < mw.indexOf("// -------- CSRF: double-submit cookie"), "checked before the session lookup");
   // a password reset / deactivation also kills the AI app's tokens
   assert.match(mw, /await revokeUserTokens\(db, userId\);/);

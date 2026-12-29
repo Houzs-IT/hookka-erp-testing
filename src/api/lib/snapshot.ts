@@ -32,6 +32,7 @@ import {
   getSourceSignature,
   type SourceSignature,
 } from "./snapshot-freshness";
+import { refusedReads } from "./refused-reads";
 
 // Re-exported: four routes (working-hour-entries x2, department-performance,
 // job-cards) import the whole snapshot module and need the signature probe from
@@ -365,8 +366,14 @@ async function computeAndStore<T extends Record<string, unknown>>(
   sourceRows: number | null,
   shouldStore?: (data: T) => boolean,
 ): Promise<T> {
+  const before = refusedReads(db).length;
   const data = await computeFresh();
   if (shouldStore && !shouldStore(data)) return data;
+  // A loader took "no answer" for "nothing there": good enough for this reader at most.
+  if (refusedReads(db).length > before) {
+    console.warn(`[${config.tableName}] not stored: the database refused a read`);
+    return data;
+  }
   try {
     await writeSnapshot(
       db,
@@ -678,7 +685,6 @@ const HUB_CHANGE_SNAPSHOT_TABLES: Record<"sales" | "consignment", readonly strin
   sales: [
     "sales_orders_list_snapshot",
     "sales_orders_stats_snapshot",
-    "production_orders_list_snapshot",
     "dashboard_snapshot",
     "delivery_stats_snapshot",
     "delivery_po_values_snapshot",
@@ -687,7 +693,6 @@ const HUB_CHANGE_SNAPSHOT_TABLES: Record<"sales" | "consignment", readonly strin
   consignment: [
     "consignment_orders_stats_snapshot",
     "consignment_notes_stats_snapshot",
-    "production_orders_list_snapshot",
     "dashboard_snapshot",
   ],
 };

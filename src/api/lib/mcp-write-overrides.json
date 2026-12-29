@@ -46,6 +46,23 @@
   }
  ],
  "routes": {
+    "POST /api/content-reports": {
+      "tier": "high",
+      "reason": "a report about a person or a message goes to the management in the person's name",
+      "bodyKeys": ["kind", "ref", "about", "reason", "note", "conversationId"]
+    },
+    "POST /api/worker/content-reports": {
+      "tier": "never",
+      "reason": "worker phone app (worker PIN token): a report is the worker's own press",
+      "bodyKeys": [],
+      "noBody": true
+    },
+    "POST /api/it-support/account-removal": {
+      "tier": "never",
+      "reason": "delete / remove: the AI connector never deletes anything; only the person's own press in Hookka asks for their account to be removed",
+      "bodyKeys": [],
+      "noBody": true
+    },
   "POST /api/accounting/payment-vouchers/:id/approval": {
    "reason": "voucher approval: the route checks the accounting right for the step (update, check or approve)"
   },
@@ -1573,6 +1590,10 @@
     "deptCode": "string",
     "workerId": "string"
    }
+  },
+  "POST /api/delivery-orders/bulk-status": {
+   "tier": "never",
+   "reason": "one call moves several delivery orders, and the connector's checks would not see each delivery order: change delivery orders one by one"
   },
   "POST /api/production-orders/bulk-patch": {
    "tier": "never",

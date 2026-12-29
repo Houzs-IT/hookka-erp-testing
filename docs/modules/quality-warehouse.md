@@ -34,7 +34,7 @@ is enforced by hand in the handler, not by the middleware.
   - QC cron/pending generation → `src/api/routes/qc-pending.ts` (2494 lines)
   - QC inspections CRUD → `src/api/routes/qc-inspections.ts` · templates → `qc-templates.ts`
   - Warehouse racks + movements → `src/api/routes/warehouse.ts` (801)
-  - PUBLIC rack stock-in (`/r/`) → `src/api/routes/public-rack-qr.ts` (838)
+  - Rack QR stock-in (`/r/`; reads public) → `src/api/routes/public-rack-qr.ts` (838)
   - PUBLIC piece-sticker → rack (`/p/`) → `src/api/routes/public-rack-write.ts` (283)
   - PUBLIC DO dispatch/deliver → `src/api/routes/public-do-qr.ts` (1013)
   - Session auth → `src/api/routes/auth.ts` (1201) · gate + CSRF → `src/api/lib/auth-middleware.ts` (517)
@@ -57,16 +57,16 @@ is enforced by hand in the handler, not by the middleware.
 
 ## Core flows
 1. **QC cron → PENDING inspections** — external cron hits `POST /api/qc-pending/trigger` (`worker.ts:757`,
-   own CRON_SECRET check) → `generatePendingForSlot` (`qc-pending.ts:1699`) using `currentSlotIso`
+   own CRON_SECRET check) → `generatePendingForSlot` (`qc-pending.ts:1720`) using `currentSlotIso`
    (`:310`, UTC+8 slots: 12:00 / 16:00, else yesterday 16:00). One PENDING inspection per active
    template per slot; the `scheduledSlotAt` dedupe set (`:1710`) makes re-triggers idempotent.
-2. **QC inspect → complete** — `POST /:id/start` (`qc-pending.ts:1994`) → `POST /:id/complete` (`:2434`)
+2. **QC inspect → complete** — `POST /:id/start` (`qc-pending.ts:2015`) → `POST /:id/complete` (`:2459`)
    records PASS/FAIL/NA per item and writes one `qc_tags` row per FAIL — those tags stay hidden.
-3. **Rack stock-in (public `/r/`)** — `POST /api/public/rack-qr/:rackId/stock-in` (`public-rack-qr.ts:633`)
+3. **Rack stock-in (`/r/`; reading open, stock-in needs a worker app session or `warehouse:create`, recorded as `performedBy`)** — `POST /api/public/rack-qr/:rackId/stock-in` (`public-rack-qr.ts:667`)
    → `findRack` (`:208`) → PER-PIECE: each scanned sticker = one `rack_items` row, qty forced to 1 →
-   `buildRackStockInStatements` (`:128`) is move-aware + idempotent (also touches `fg_units`/`job_cards`).
-4. **Piece-sticker → rack (public `/p/`)** — `POST /api/public/rack-write/:token/rack` (`public-rack-write.ts:228`)
-   → `resolveCard` (`:80`, archive-aware) → `applyPackingRack` (`packing-rack-write.ts:71`) sets/clears the
+   `stockInToRack` (`src/api/lib/rack-stock-in.ts:214`) is move-aware + idempotent (also touches `fg_units`/`job_cards`).
+4. **Piece-sticker → rack (`/p/`; reading open, set/clear needs a worker app session or `warehouse:create`, each change written to `stock_movements` with that name)** — `POST /api/public/rack-write/:token/rack` (`public-rack-write.ts:237`)
+   → `resolveCard` (`:85`, archive-aware) → `applyPackingRack` (`packing-rack-write.ts:82`) sets/clears the
    rackingNumber AND mirrors `rack_items`. Both `/r/` and `/p/` (plus office + worker) build the move-match
    key via `packingPieceIdentity` (`packing-piece-identity.ts:48`) — never re-inline it.
 5. **DO dispatch/deliver (public `/do-qr/`)** — `POST /api/public/do-qr/:token/advance` (`public-do-qr.ts:715`)
@@ -79,31 +79,32 @@ is enforced by hand in the handler, not by the middleware.
 | Symbol / handler | file:line | Role |
 |---|---|---|
 | `currentSlotIso` | `src/api/routes/qc-pending.ts:310` | UTC+8 12:00/16:00 slot resolver |
-| `generatePendingForSlot` | `src/api/routes/qc-pending.ts:1699` | Insert one PENDING inspection per active template |
-| `POST /:id/start` | `src/api/routes/qc-pending.ts:1994` | Begin an inspection |
-| `POST /:id/complete` | `src/api/routes/qc-pending.ts:2442` | Record results + write qc_tags on FAIL |
+| `generatePendingForSlot` | `src/api/routes/qc-pending.ts:1720` | Insert one PENDING inspection per active template |
+| `POST /:id/start` | `src/api/routes/qc-pending.ts:2015` | Begin an inspection |
+| `POST /:id/complete` | `src/api/routes/qc-pending.ts:2459` | Record results + write qc_tags on FAIL |
 | `POST /` (inspection create) | `src/api/routes/qc-inspections.ts:263` | Ad-hoc QC inspection CRUD |
 | `POST /` (template create) | `src/api/routes/qc-templates.ts:164` | Checklist template + items |
 | `GET /` (racks list) | `src/api/routes/warehouse.ts:248` | Rack grid + occupancy read |
 | `replaceRackItems` | `src/api/routes/warehouse.ts:204` | Rewrite a rack's `rack_items` set |
 | `POST /movements` | `src/api/routes/warehouse.ts:497` | Stock in/out movement ledger write |
-| `buildRackStockInStatements` | `src/api/routes/public-rack-qr.ts:128` | Move-aware idempotent per-piece stock-in |
-| `POST /:rackId/stock-in` | `src/api/routes/public-rack-qr.ts:667` | Public rack QR stock-in handler |
-| `resolveCard` | `src/api/routes/public-rack-write.ts:80` | Archive-aware token → packing card |
-| `POST /:token/rack` | `src/api/routes/public-rack-write.ts:228` | Public `/p/` set/clear rackingNumber |
+| `stockInToRack` | `src/api/lib/rack-stock-in.ts:214` | Move-aware idempotent per-piece stock-in |
+| `POST /:rackId/stock-in` | `src/api/routes/public-rack-qr.ts:481` | Rack QR stock-in handler (signed-in only) |
+| `resolveCard` | `src/api/routes/public-rack-write.ts:85` | Archive-aware token → packing card |
+| `POST /:token/rack` | `src/api/routes/public-rack-write.ts:237` | `/p/` set/clear rackingNumber (signed-in only) |
 | `POST /:token/advance` | `src/api/routes/public-do-qr.ts:715` | Public DO forward transition (dispatch/deliver) |
-| `resolveToken` | `src/api/routes/public-do-qr.ts:181` | 64-hex qrtoken → DO(s) resolver |
-| `applyPackingRack` | `src/api/lib/packing-rack-write.ts:79` | Rack set/clear + `rack_items` occupancy mirror |
-| `ensurePiecePicsRackingColumn` | `src/api/lib/packing-rack-write.ts:35` | Shared mig-0192 DDL self-apply |
+| `resolveToken` | `src/api/routes/public-do-qr.ts:190` | 64-hex qrtoken → DO(s) resolver |
+| `applyPackingRack` | `src/api/lib/packing-rack-write.ts:93` | Rack set/clear + `rack_items` occupancy mirror |
+| `ensurePiecePicsRackingColumn` | `src/api/lib/packing-rack-write.ts:41` | Shared mig-0192 DDL self-apply |
 | `packingPieceIdentity` | `src/api/lib/packing-piece-identity.ts:48` | Shared description + notes move-match key |
 | `POST /login` | `src/api/routes/auth.ts:164` | Session + CSRF cookie issue (TOTP-aware) |
 | `GET /me/permissions` | `src/api/routes/auth.ts:553` | Effective permission set for the FE |
 | `authMiddleware` | `src/api/lib/auth-middleware.ts` | Auth gate + double-submit CSRF |
-| `PUBLIC_PREFIXES` | `src/api/lib/auth-middleware.ts:66` | Prefix allow-list that bypasses the gate |
-| `requirePermission` | `src/api/lib/rbac.ts:212` | Per-resource:action RBAC (ADMIN/SUPER_ADMIN bypass; an account's own list from `user_permissions` before its role; fails CLOSED on a thrown lookup) |
-| `requireSuperAdmin` | `src/api/lib/rbac.ts:344` | Hard SUPER_ADMIN-only gate for account mgmt |
+| `PUBLIC_PREFIXES` | `src/api/lib/auth-middleware.ts:75` | Prefix allow-list that bypasses the gate |
+| `requirePermission` | `src/api/lib/rbac.ts:230` | Per-resource:action RBAC (ADMIN/SUPER_ADMIN bypass; an account's own list from `user_permissions` before its role; fails CLOSED on a thrown lookup) |
+| `requireSuperAdmin` | `src/api/lib/rbac.ts:368` | Hard SUPER_ADMIN-only gate for account mgmt |
 
 ## Gotchas
+- **`/api/public/rack-qr/` and `/api/public/rack-write/` are open for reads only.** A change there needs a session: without a worker token the office gate applies (answered 403 `SIGN_IN_REQUIRED`, never 401), and the handler checks the token or `warehouse:create` (`scanPageActor`, `lib/scan-page-actor.ts`). The two pages share their sign-in (`lib/scan-session.ts`, `components/scan-sign-in.tsx`).
 - **`public-rack-qr.ts` / `public-rack-write.ts` / `public-do-qr.ts` are auth-BYPASSED** via `PUBLIC_PREFIXES`
   (`auth-middleware.ts:66`). Any new endpoint under `/api/public/rack-qr/`, `/rack-write/`, `/do-qr/` is exposed
   with NO login — guard tenancy + idempotency by hand. Covered by `tests/security-public-endpoints.test.mjs`.
@@ -135,8 +136,8 @@ is enforced by hand in the handler, not by the middleware.
   in `rowToTemplate` (`:77`) and the Templates tab in `quality.tsx`. New column = snake_case (+ rename-map if camelCase).
 - **Change the QC cron slot logic** → edit `currentSlotIso` (`qc-pending.ts:310`) and keep `generatePendingForSlot`
   (`:1699`) dedupe on `scheduledSlotAt`; verify the trigger in `worker.ts:757` still does its CRON_SECRET check.
-- **Touch a rack stock-in path** → change the shared `applyPackingRack` (`packing-rack-write.ts:71`) /
-  `buildRackStockInStatements` (`public-rack-qr.ts:128`); NEVER re-implement `packingPieceIdentity`. Verify with
+- **Touch a rack stock-in path** → change the shared `applyPackingRack` (`packing-rack-write.ts:82`) /
+  `stockInToRack` (`src/api/lib/rack-stock-in.ts:214`); NEVER re-implement `packingPieceIdentity`. Verify with
   `tests/rack-qr-per-piece.test.mjs` / `tests/packing-piece-identity.test.mjs`.
 - **Add a public (no-login) scan endpoint** → add it under an existing `PUBLIC_PREFIXES` entry ONLY with a manual
   token/secret gate + idempotency; add a case to `tests/security-public-endpoints.test.mjs`.

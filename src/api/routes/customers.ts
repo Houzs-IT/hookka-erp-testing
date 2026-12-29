@@ -8,6 +8,7 @@
 import { Hono } from "hono";
 import {
   denyForeignCustomerWrite,
+  requireAllCustomers,
   canAssignSalesperson,
   forcedSalespersonOnCreate,
 } from "../lib/customer-scope";
@@ -31,7 +32,8 @@ import { lineFields } from "../lib/audit-lines";
 import { resolveCompanyCode } from "../../lib/company-dimension";
 import { normalisePartyCurrency, partyText } from "../../lib/party-finance";
 import { refCached } from "../lib/ref-cache";
-import { freshReads } from "../lib/db-reads";
+import { freshReads, UNCACHED } from "../lib/db-reads";
+import { moveDueDatesToTerm } from "../lib/invoice-due";
 
 const app = new Hono<Env>();
 
@@ -596,6 +598,8 @@ app.post("/_backfill-snapshot-names", async (c) => {
   } catch {
     /* no body = every customer */
   }
+  const notMine = customerId ? await denyForeignCustomerWrite(c, customerId) : requireAllCustomers(c);
+  if (notMine) return notMine;
   const r = await backfillCustomerNames(
     c.var.DB as unknown as Parameters<typeof backfillCustomerNames>[0],
     customerId,
@@ -618,8 +622,9 @@ app.put("/:id", async (c) => {
   try {
     await ensureCustomerGroupColumn(c.var.DB);
     await ensureCustomerOemColumn(c.var.DB);
+    // Fresh: a term changed twice within a minute must be compared with the last one.
     const existing = await c.var.DB.prepare(
-      "SELECT * FROM customers WHERE id = ?",
+      `SELECT * FROM customers WHERE id = ? AND ${UNCACHED}`,
     )
       .bind(id)
       .first<CustomerRow>();
@@ -836,7 +841,8 @@ app.put("/:id", async (c) => {
              contactName = excluded.contactName,
              phone = excluded.phone,
              email = excluded.email,
-             isDefault = excluded.isDefault`,
+             isDefault = excluded.isDefault
+           WHERE delivery_hubs.customerId = excluded.customerId`,
         )
           .bind(
             h.id ?? "",
@@ -881,6 +887,13 @@ app.put("/:id", async (c) => {
       }
     } catch (err) {
       console.error(`[PUT /api/customers/${id}] rename not fully copied to other tables:`, err);
+    }
+
+    // Unpaid invoices are due by the new term. Should this fail, the customer is
+    // still saved and the log says so.
+    if (merged.creditTerms !== (existing.creditTerms ?? "NET30")) {
+      await moveDueDatesToTerm(c.var.DB, getOrgId(c), { customerId: id, termsBefore: existing.creditTerms }).catch((err) =>
+        console.error(`[PUT /api/customers/${id}] due dates of unpaid invoices not moved:`, err));
     }
 
     const hubsRes = await c.var.DB.prepare(

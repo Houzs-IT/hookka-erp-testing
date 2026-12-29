@@ -35,6 +35,7 @@ import {
   AnnouncementMedia,
   type Announcement,
 } from "./announcement-media";
+import { ReportAnnouncement } from "./report-announcement";
 import { AnnouncementCategoryBadge } from "@/components/announcement-category-badge";
 import { deriveWipName } from "@/lib/wip-name";
 import { compressImage } from "@/lib/image-compress";
@@ -44,9 +45,11 @@ import { OutsourceTaskTile } from "./outsource-task-tile";
 import { fmtHours } from "./hours-model";
 import { ask, isLastAsked, replyOrder, takeUnlessOlder } from "./reply-order";
 import { whyLost } from "./lost";
+import { TRY_AGAIN_MS, isRenewing } from "./use-worker-answer";
 import type { Lost } from "./scan-types";
 import { deptLabel } from "@/lib/status-labels";
-import { todayYmdMY } from "@/lib/utils";
+import { mytWallClock, todayYmdMY } from "@/lib/utils";
+import { clockOutIsEarly } from "@/lib/punch-early";
 
 // workerFetch handles auth + 401 redirect, but we still want runtime-typed
 // JSON parsing on top — cast through a passthrough envelope schema.
@@ -236,7 +239,7 @@ async function getPunchLocation(
     // enableHighAccuracy:false → uses wifi/cell, not just GPS satellites, so a
     // fix arrives INDOORS (high-accuracy GPS often times out on a factory floor
     // and left every punch with null location). ±50-100m is usually enough for the
-    // factory fence (150 m). Longer timeout so a slow first fix still lands.
+    // factory fence (200 m). Longer timeout so a slow first fix still lands.
     // maximumAge:60000 → reuse a fix from the last 60s instead of spinning a
     // fresh GPS request on a rapid second punch.
     navigator.geolocation.getCurrentPosition(
@@ -495,6 +498,8 @@ export default function WorkerHomePage() {
   // Punch refused for having no location → a popup in the worker's language
   // (owner 2026-11-23: 「打卡不到 记得要有弹窗 并且是跟着语言的」).
   const [locPopup, setLocPopup] = useState(false);
+  // Clock Out tapped within the first hour: asked first, see lib/punch-early.ts.
+  const [askOut, setAskOut] = useState(false);
 
   // Dashboard date range — defaults to THIS MONTH (owner 2026-06-12), so the
   // stat cards read as the month-to-date the worker's pay estimate covers.
@@ -570,27 +575,36 @@ export default function WorkerHomePage() {
   const refreshHistory = useCallback(async (f: string, tto: string) => {
     const n = ask(historyOrder.current);
     const worker = signedInWorker();
-    try {
-      const res = await workerFetch(
-        `/api/worker/history?from=${encodeURIComponent(f)}&to=${encodeURIComponent(tto)}`,
-      );
-      const raw = await res.json();
-      const j = HistoryEnvelope.parse(raw);
-      // Another range was chosen meanwhile: this answer is not for what is shown.
-      if (isLastAsked(historyOrder.current, n)) {
-        if (j.success) {
-          setHist(j.data as HistoryData);
-          if (f === thisMonth.from && tto === thisMonth.to) saveWorkerCopy(worker, MONTH_COPY, j.data);
+    const load = async (last: boolean) => {
+      try {
+        const res = await workerFetch(
+          `/api/worker/history?from=${encodeURIComponent(f)}&to=${encodeURIComponent(tto)}`,
+        );
+        const raw = await res.json();
+        const j = HistoryEnvelope.parse(raw);
+        // Another range was chosen meanwhile: this answer is not for what is shown.
+        if (isLastAsked(historyOrder.current, n)) {
+          if (j.success) {
+            setHist(j.data as HistoryData);
+            if (f === thisMonth.from && tto === thisMonth.to) saveWorkerCopy(worker, MONTH_COPY, j.data);
+          }
+          const tooLong = (j as { code?: unknown }).code === "RANGE_TOO_LONG";
+          setRangeTooLong(tooLong);
+          // Refused: the figures on screen belong to another range.
+          if (tooLong) setHist(null);
+          if (isRenewing(raw) && !last) {
+            // eslint-disable-next-line no-restricted-syntax -- the one follow-up of an answer the server is making again
+            setTimeout(() => {
+              if (isLastAsked(historyOrder.current, n)) void load(true);
+            }, TRY_AGAIN_MS);
+          }
         }
-        const tooLong = (j as { code?: unknown }).code === "RANGE_TOO_LONG";
-        setRangeTooLong(tooLong);
-        // Refused: the figures on screen belong to another range.
-        if (tooLong) setHist(null);
+      } catch {
+        /* leave hist as-is */
+        if (isLastAsked(historyOrder.current, n)) setRangeTooLong(false);
       }
-    } catch {
-      /* leave hist as-is */
-      if (isLastAsked(historyOrder.current, n)) setRangeTooLong(false);
-    }
+    };
+    await load(false);
   }, [thisMonth]);
 
   // Active announcements — best-effort; a failure just leaves the banner empty
@@ -707,11 +721,9 @@ export default function WorkerHomePage() {
   }, []);
   /* eslint-enable react-hooks/set-state-in-effect */
 
-  /* eslint-disable react-hooks/set-state-in-effect -- refresh history when date range changes; setState lives inside the async callback */
   useEffect(() => {
     refreshHistory(from, to);
   }, [refreshHistory, from, to]);
-  /* eslint-enable react-hooks/set-state-in-effect */
 
   async function handleClock(action: "CLOCK_IN" | "CLOCK_OUT") {
     setClocking(true);
@@ -759,6 +771,10 @@ export default function WorkerHomePage() {
         error?: string;
       } | null;
       if (!res.ok || (j && j.success === false)) {
+        if ((j as { code?: string } | null)?.code === "PHOTO_REQUIRED") {
+          setClockErr(t("home.photoRequired"));
+          return;
+        }
         if ((j as { code?: string } | null)?.code === "LOCATION_REQUIRED") {
           setLocPopup(true);
           return;
@@ -1031,6 +1047,40 @@ export default function WorkerHomePage() {
         </div>
       )}
 
+      {/* Clocking out so soon is mostly a second tap on the button that was Clock In. */}
+      {askOut && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-labelledby="early-out-title">
+          <div className="w-full max-w-sm overflow-hidden rounded-2xl bg-white shadow-xl">
+            <div className="flex items-center gap-2 bg-[#9C6F1E] px-4 py-3 text-white">
+              <Clock className="h-5 w-5 shrink-0" />
+              <span id="early-out-title" className="text-base font-bold">{t("home.earlyOutTitle")}</span>
+            </div>
+            <p className="px-4 py-3 text-base font-semibold text-[#1F1D1B]">
+              {t("home.earlyOutText").replace("{time}", data.attendance?.clockIn ?? "")}
+            </p>
+            <div className="space-y-2 px-4 pb-4 pt-1">
+              <button
+                type="button"
+                onClick={() => setAskOut(false)}
+                className="min-h-14 w-full rounded-xl bg-[#3E6570] px-3 py-2 text-base font-bold text-white active:translate-y-[1px]"
+              >
+                {t("home.earlyOutStay")}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAskOut(false);
+                  void handleClock("CLOCK_OUT");
+                }}
+                className="min-h-12 w-full rounded-xl border border-[#D8D1C3] bg-white px-3 py-2 text-base font-semibold text-[#374151]"
+              >
+                {t("home.earlyOutGo")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Greeting */}
       <div>
         <p className="text-sm text-[#5A5550]">{t("home.hello")},</p>
@@ -1129,6 +1179,7 @@ export default function WorkerHomePage() {
                         </p>
                       )}
                       <AnnouncementMedia attachments={a.attachments} />
+                      <ReportAnnouncement id={a.id} />
                     </div>
                   )}
                 </li>
@@ -1219,7 +1270,10 @@ export default function WorkerHomePage() {
             {!clockedOut && (
               <button
                 type="button"
-                onClick={() => handleClock("CLOCK_OUT")}
+                onClick={() => {
+                  if (clockOutIsEarly(data.attendance?.clockIn, mytWallClock().toISOString().slice(11, 16))) setAskOut(true);
+                  else void handleClock("CLOCK_OUT");
+                }}
                 disabled={clocking}
                 className="block w-full h-20 rounded-xl bg-[#3E6570] hover:bg-[#355863] text-white text-xl font-bold tracking-wide shadow-md active:shadow-sm active:translate-y-[1px] transition-all disabled:opacity-60"
               >

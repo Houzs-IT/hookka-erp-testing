@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ChevronDown, LogOut, User, Building2, MonitorSmartphone, Sun, Moon, Laptop } from "lucide-react";
+import { ChevronDown, LogOut, User, Building2, MonitorSmartphone, Sun, Moon, Laptop, ShieldCheck } from "lucide-react";
 import { readThemePref, setThemePref, type ThemePref } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { GlobalSearch } from "./global-search";
@@ -9,6 +9,7 @@ import { AiApprovalsBadge } from "./ai-approvals-badge";
 import { WorkspaceTabs } from "./workspace-tabs";
 import { clearAuth, getCurrentUser } from "@/lib/auth";
 import { SignedInDevicesDialog } from "./signed-in-devices-dialog";
+import { PRIVACY_POLICY_URL } from "@/lib/privacy-policy";
 
 interface TopbarProps {
   user?: {
@@ -145,6 +146,16 @@ export function Topbar({ user }: TopbarProps) {
               <MonitorSmartphone className="h-4 w-4" />
               Signed-in Devices
             </button>
+            <a
+              className="flex w-full items-center gap-2 px-4 py-2 text-sm text-[#4B5563] hover:bg-[#F0ECE9]"
+              href={PRIVACY_POLICY_URL.office}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setUserDropdownOpen(false)}
+            >
+              <ShieldCheck className="h-4 w-4" />
+              Privacy policy
+            </a>
             <hr className="my-1 border-[#E2DDD8]" />
             {/* Theme (src/lib/theme.ts). Default Light; System follows the OS. */}
             <div className="px-4 pt-1 pb-2" role="group" aria-label="Theme">

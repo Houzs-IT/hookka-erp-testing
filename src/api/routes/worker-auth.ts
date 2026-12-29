@@ -6,8 +6,10 @@
 // tables in D1. The HTTP surface (login / reset-pin / logout / me) stays
 // identical so the /worker mobile portal needs no changes.
 //
-// PINs are stored as lib/auth-utils.ts says. A session ends after 30 days
-// without use; each day of use renews it (resolveWorkerToken).
+// PINs are stored as lib/auth-utils.ts says. A session ends at a fixed time set
+// at sign-in: 30 days with "Remember me" ticked, 12 hours without, never renewed
+// (owner 2026-12-27). A session from before that has no end time and keeps the
+// old rule: 30 days without use, renewed by use (resolveWorkerToken).
 // ---------------------------------------------------------------------------
 import { Hono, type Context } from "hono";
 import { hashStoredToken, sessionLookupKeys, sessionRowKey } from "../lib/session-token-hash";
@@ -16,6 +18,7 @@ import { recordLoginFailure } from "../lib/login-guard";
 import { tellDeciders } from "../lib/worker-request-notice";
 import type { Env } from "../worker";
 import { pinMatches, pinNeedsUpgrade, storedPin } from "../lib/auth-utils";
+import { onceSelfApply } from "../lib/self-apply";
 import { canUseWorkerApp } from "../../lib/employment";
 import { todayYmdMY } from "../../lib/utils";
 import {
@@ -97,6 +100,10 @@ type PinRow = {
   mustReset?: boolean | number | null;
   must_reset?: boolean | number | null;
 };
+// The per-connection limit on setting and resetting PINs: it counts everybody on
+// the network, so it must not say the reader typed anything wrong.
+const NETWORK_BUSY = "Too many PIN set-ups from this network. Wait 15 minutes or ask the office.";
+
 /**
  * Tries are counted in the database, one statement each, so two at once are two.
  * Keys run narrowest first: a connection over its own limit adds nothing to the
@@ -105,18 +112,52 @@ type PinRow = {
 async function tooManyTries(c: Context<Env>, action: "login" | "reset", empNo: string): Promise<Response | null> {
   const who = empNoKey(empNo);
   const ip = clientIp(c);
-  const limits: [string, number][] =
+  const limits: [string, number, string?][] =
     action === "login"
       ? [[`w1:login:${who}|${ip}`, 10], [`w1:login:${who}`, 30]]
-      : [[`w1:reset:${who}|${ip}`, 10], [`w1:reset|${ip}`, 20], [`w1:reset:${who}`, 10]];
-  for (const [key, max] of limits) {
+      : [[`w1:reset:${who}|${ip}`, 10], [`w1:reset|${ip}`, 20, NETWORK_BUSY], [`w1:reset:${who}`, 10]];
+  for (const [key, max, message] of limits) {
     const count = await recordLoginFailure(c.var.DB, key);
     if (count === 0) return checkLoginRateLimit(c, `w${action}:${who}`);
     if (count > max) {
-      return c.json({ success: false, error: "Too many login attempts. Please wait 15 minutes before trying again." }, 429);
+      return c.json({ success: false, error: message ?? "Too many login attempts. Please wait 15 minutes before trying again." }, 429);
     }
   }
   return null;
+}
+
+// The last 4 phone digits are all that stands between a stranger and a PIN, so
+// wrong ones lock that step for the employee number for a day. The office lifts
+// it by setting the PIN. Signing in with a PIN is not affected.
+const PHONE_TRIES = 5;
+const PHONE_LOCK_MS = 24 * 60 * 60 * 1000;
+
+/** Counted before the digits are compared, so two tries at once are two. `tries` is 0 when only the KV limiter could count. */
+async function phoneProofTry(c: Context<Env>, empNo: string): Promise<{ denied: Response | null; tries: number }> {
+  const who = empNoKey(empNo);
+  const locked = () => c.json({ success: false, error: "Too many wrong tries. Ask your supervisor or HR to set a new PIN for you." }, 429);
+  if ((await recordLoginFailure(c.var.DB, `w1:phone|${clientIp(c)}`)) > 20) {
+    return { denied: c.json({ success: false, error: NETWORK_BUSY }, 429), tries: 0 };
+  }
+  const tries = await recordLoginFailure(c.var.DB, `w1:phone:${who}`, Date.now(), PHONE_LOCK_MS);
+  if (tries === 0) return { denied: await checkLoginRateLimit(c, `wphone:${who}`, PHONE_TRIES, PHONE_LOCK_MS / 1000), tries };
+  return { denied: tries > PHONE_TRIES ? locked() : null, tries };
+}
+
+/** The one answer for every refused phone proof, so it does not say whether the number exists. */
+async function refusePhoneProof(c: Context<Env>, worker: WorkerRow | null, tries: number): Promise<Response> {
+  if (worker && tries === PHONE_TRIES) {
+    await emitAudit(c, { resource: "workers", resourceId: worker.id, action: "pin-phone-locked" });
+    await tellDeciders(c, {
+      workerId: worker.id,
+      resource: "workers",
+      action: "update",
+      title: "Worker PIN setup locked",
+      message: `Somebody typed wrong phone digits ${PHONE_TRIES} times for ${worker.name} (${worker.empNo}). Setting a PIN with the phone number is locked for a day. If it was them, set a new PIN for them on the Employees page.`,
+      link: "/employees",
+    });
+  }
+  return c.json({ success: false, error: "Phone last-4 does not match" }, 401);
 }
 
 /** The worker an entered number means: the exact number, else the only one it can be. */
@@ -133,6 +174,10 @@ async function findWorker(db: D1Database, empNo: string): Promise<WorkerRow | nu
   if (matches.length !== 1) return null;
   return db.prepare("SELECT * FROM workers WHERE id = ?").bind(matches[0].id).first<WorkerRow>();
 }
+
+const ensureTokenExpiry = onceSelfApply("worker-token-expiry", [
+  "ALTER TABLE worker_tokens ADD COLUMN IF NOT EXISTS expires_at BIGINT",
+]);
 
 function newToken(): string {
   // 32 char random hex — opaque bearer token for the worker portal.
@@ -154,7 +199,7 @@ function publicWorker(w: WorkerRow) {
 }
 
 // ----- POST /api/worker-auth/login -----
-// Body: { empNo, pin, firstTimePin?, phoneLast4? }
+// Body: { empNo, pin, firstTimePin?, phoneLast4?, rememberMe? }
 // Returns: { token, worker: { id, empNo, name, departmentCode, position, phone, nationality } }
 //
 // First-time login (no PIN set yet): body must carry `firstTimePin` AND
@@ -163,7 +208,8 @@ function publicWorker(w: WorkerRow) {
 // authenticate one, so it is never the only thing a PIN write rests on.
 app.post("/login", async (c) => {
   const body = await c.req.json().catch(() => ({}));
-  const { empNo, pin, firstTimePin, phoneLast4 } = body as {
+  const { empNo, pin, firstTimePin, phoneLast4, rememberMe } = body as {
+    rememberMe?: unknown;
     empNo?: string;
     pin?: string;
     firstTimePin?: string;
@@ -175,46 +221,39 @@ app.post("/login", async (c) => {
   if (rlDenied) return rlDenied;
 
   const worker = await findWorker(c.var.DB, empNo);
-  if (!worker) {
-    return c.json({ success: false, error: "Employee not found" }, 404);
-  }
+  // A number nobody has is answered like a wrong PIN (and, on the setup screen,
+  // like wrong phone digits), so sign-in does not say which numbers exist.
+  const existing = worker
+    ? await c.var.DB.prepare("SELECT * FROM worker_pins WHERE workerId = ?").bind(worker.id).first<PinRow>()
+    : null;
   // A leaver keeps the app up to and including their last working day
   // (owner 2026-11-21); from the next day sign-in is refused.
-  if (!canUseWorkerApp(worker, todayYmdMY())) {
-    return c.json({ success: false, error: "Employee account inactive" }, 403);
-  }
-
-  const existing = await c.var.DB.prepare(
-    "SELECT * FROM worker_pins WHERE workerId = ?",
-  )
-    .bind(worker.id)
-    .first<PinRow>();
+  const active = !!worker && canUseWorkerApp(worker, todayYmdMY());
 
   // First-time registration path.
   if (!existing) {
     if (!firstTimePin || !/^\d{6}$/.test(firstTimePin)) {
+      if (!active) return c.json({ success: false, error: "Wrong PIN" }, 401);
       // 200 so the client treats it as info, not a failure, and shows the setup screen.
       return c.json(
         { success: false, error: "PIN_NOT_SET", needsSetup: true },
         200,
       );
     }
-    // Same verifier as /reset-pin, and refused on the same terms: a worker with
-    // no phone on file cannot self-onboard and is sent to HR, who can issue a
-    // PIN directly (POST /api/workers/:id/set-pin, gated by workers:update).
-    // Throttled above on empNo, which this path shares with /login.
-    const storedLast4 = (worker.phone || "").replace(/\D/g, "").slice(-4);
+    // Same verifier and lock as /reset-pin: a worker with no phone on file
+    // cannot self-onboard and is sent to HR, who can issue a PIN directly
+    // (POST /api/workers/:id/set-pin, gated by workers:update).
     if (!phoneLast4 || !/^\d{4}$/.test(phoneLast4)) {
       return c.json(
         { success: false, error: "PIN_SETUP_NEEDS_PHONE", needsSetup: true },
         200,
       );
     }
-    if (!storedLast4 || storedLast4 !== phoneLast4) {
-      return c.json(
-        { success: false, error: "Phone last-4 does not match" },
-        401,
-      );
+    const proof = await phoneProofTry(c, empNo);
+    if (proof.denied) return proof.denied;
+    const storedLast4 = (worker?.phone || "").replace(/\D/g, "").slice(-4);
+    if (!worker || !active || !storedLast4 || storedLast4 !== phoneLast4) {
+      return refusePhoneProof(c, worker, proof.tries);
     }
     const hashed = await storedPin(firstTimePin);
     await c.var.DB.prepare(
@@ -223,6 +262,16 @@ app.post("/login", async (c) => {
       .bind(worker.id, hashed, new Date().toISOString())
       .run();
     await emitAudit(c, { resource: "workers", resourceId: worker.id, action: "pin-first-setup" });
+    await tellDeciders(c, {
+      workerId: worker.id,
+      resource: "workers",
+      action: "update",
+      title: "Worker PIN created",
+      message: `${worker.name} (${worker.empNo}) created their first worker app PIN using their phone number. If this was not them, set a new PIN for them on the Employees page.`,
+      link: "/employees",
+    });
+  } else if (!worker) {
+    return c.json({ success: false, error: "Wrong PIN" }, 401);
   } else {
     // An old 4-digit PIN (migration 0079) is replaced through the reset step,
     // which needs a phone number on file.
@@ -239,6 +288,10 @@ app.post("/login", async (c) => {
     if (!pin || !(await pinMatches(pin, existing.pin))) {
       return c.json({ success: false, error: "Wrong PIN" }, 401);
     }
+    // Said only to somebody who knows the PIN.
+    if (!canUseWorkerApp(worker, todayYmdMY())) {
+      return c.json({ success: false, error: "Employee account inactive" }, 403);
+    }
     if (pinNeedsUpgrade(existing.pin)) {
       await c.var.DB.prepare(
         "UPDATE worker_pins SET pin = ?, updatedAt = ? WHERE workerId = ?",
@@ -249,10 +302,12 @@ app.post("/login", async (c) => {
   }
 
   const token = newToken();
+  await ensureTokenExpiry(c.var.DB);
+  const now = Date.now();
   await c.var.DB.prepare(
-    "INSERT INTO worker_tokens (token, workerId, issuedAt) VALUES (?, ?, ?)",
+    "INSERT INTO worker_tokens (token, workerId, issuedAt, expires_at) VALUES (?, ?, ?, ?)",
   )
-    .bind(await sessionRowKey(token), worker.id, Date.now())
+    .bind(await sessionRowKey(token), worker.id, now, now + (rememberMe === true ? WORKER_REMEMBERED_MS : WORKER_SHORT_MS))
     .run();
 
   await clearWorkerSignInBlock(c, worker.empNo);
@@ -266,8 +321,12 @@ app.post("/login", async (c) => {
 
 // ----- POST /api/worker-auth/reset-pin -----
 // Body: { empNo, phoneLast4, newPin }
-// Poor-man's reset: verify empNo + last 4 digits of stored phone, then
-// overwrite stored PIN and invalidate all active tokens for this worker.
+// Self-service for a forgotten PIN, and for an old PIN that must be replaced.
+// The proof is the empNo and the last 4 digits of the stored phone. Colleagues
+// who know a worker's digits could use it (accepted by the owner), so wrong
+// digits lock for a day, every other device is signed out and the office is
+// told. With no phone or the wrong one on file, a supervisor or HR sets the PIN
+// (POST /api/workers/:id/set-pin).
 app.post("/reset-pin", async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const { empNo, phoneLast4, newPin } = body as {
@@ -285,21 +344,19 @@ app.post("/reset-pin", async (c) => {
   const rlDenied = await tooManyTries(c, "reset", empNo);
   if (rlDenied) return rlDenied;
 
-  const worker = await findWorker(c.var.DB, empNo);
-  if (!worker) {
-    return c.json({ success: false, error: "Employee not found" }, 404);
-  }
-  if (!canUseWorkerApp(worker, todayYmdMY())) {
-    return c.json({ success: false, error: "Employee account inactive" }, 403);
-  }
+  const proof = await phoneProofTry(c, empNo);
+  if (proof.denied) return proof.denied;
 
+  const worker = await findWorker(c.var.DB, empNo);
   // Strip non-digits from stored phone, compare last 4.
-  const storedLast4 = (worker.phone || "").replace(/\D/g, "").slice(-4);
-  if (!storedLast4 || storedLast4 !== phoneLast4) {
-    return c.json(
-      { success: false, error: "Phone last-4 does not match" },
-      401,
-    );
+  const storedLast4 = (worker?.phone || "").replace(/\D/g, "").slice(-4);
+  if (
+    !worker ||
+    !canUseWorkerApp(worker, todayYmdMY()) ||
+    !storedLast4 ||
+    storedLast4 !== phoneLast4
+  ) {
+    return refusePhoneProof(c, worker, proof.tries);
   }
 
   const hashedNew = await storedPin(newPin);
@@ -368,6 +425,8 @@ app.get("/me", async (c) => {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const WORKER_IDLE_MS = 30 * DAY_MS;
+const WORKER_REMEMBERED_MS = 30 * DAY_MS;
+const WORKER_SHORT_MS = 12 * 60 * 60 * 1000;
 // Sessions from before this rule count their 30 days from the day it began.
 const IDLE_RULE_START = Date.parse("2026-12-27T00:00:00+08:00");
 
@@ -378,6 +437,18 @@ export async function resolveWorkerToken(
   db: D1Database,
   token: string | undefined,
 ): Promise<string | null> {
+  return (await resolveWorkerSession(db, token))?.workerId ?? null;
+}
+
+/**
+ * The same check for a route that needs more about the worker: `more` is read in
+ * the one question. `cols` start with a comma; `w` is the workers row.
+ */
+export async function resolveWorkerSession<T extends object>(
+  db: D1Database,
+  token: string | undefined,
+  more: { cols: string; joins: string; args: unknown[] } = { cols: "", joins: "", args: [] },
+): Promise<(T & { workerId: string }) | null> {
   if (!token) return null;
   // The token is only good while the worker may use the app: a leaver keeps
   // it up to and including their last working day, then every worker-token
@@ -386,22 +457,29 @@ export async function resolveWorkerToken(
   // route can forget it.
   const row = await db
     .prepare(
-      `SELECT t.workerId AS "workerId", w.status AS "status", w.resignedAt AS "resignedAt", t.token AS "stored", t.issuedAt AS "issuedAt"
-         FROM worker_tokens t JOIN workers w ON w.id = t.workerId
+      // t.*: expires_at is read without naming it, so the query still answers
+      // before the first sign-in after a release has added the column.
+      `SELECT t.*, t.workerId AS "workerId", w.status AS "status", w.resignedAt AS "resignedAt", t.token AS "stored", t.issuedAt AS "issuedAt"${more.cols}
+         FROM worker_tokens t JOIN workers w ON w.id = t.workerId${more.joins}
         WHERE t.token IN (?, ?)`,
     )
-    .bind(...(await sessionLookupKeys(token)))
-    .first<{ workerId: string; status: string | null; resignedAt: string | null; stored?: string; issuedAt?: number | string | null }>();
+    .bind(...more.args, ...(await sessionLookupKeys(token)))
+    .first<T & { workerId: string; status: string | null; resignedAt: string | null; stored?: string; issuedAt?: number | string | null; expiresAt?: number | string | null; expires_at?: number | string | null }>();
   if (!row) return null;
-  // issuedAt is when the session was last renewed.
-  const renewed = Number(row.issuedAt) || 0;
   const now = Date.now();
-  if (now - Math.max(renewed, IDLE_RULE_START) > WORKER_IDLE_MS) return null;
-  if (now - renewed > DAY_MS && row.stored) {
-    await db.prepare("UPDATE worker_tokens SET issuedAt = ? WHERE token = ?").bind(now, row.stored).run().catch(() => undefined);
+  const end = Number(row.expiresAt ?? row.expires_at) || 0;
+  if (end) {
+    if (now >= end) return null;
+  } else {
+    // A session from before "Remember me": issuedAt is when it was last renewed.
+    const renewed = Number(row.issuedAt) || 0;
+    if (now - Math.max(renewed, IDLE_RULE_START) > WORKER_IDLE_MS) return null;
+    if (now - renewed > DAY_MS && row.stored) {
+      await db.prepare("UPDATE worker_tokens SET issuedAt = ? WHERE token = ?").bind(now, row.stored).run().catch(() => undefined);
+    }
   }
   if (row.stored === token) await hashStoredToken(db, "worker_tokens", token);
-  return canUseWorkerApp(row, todayYmdMY()) ? row.workerId : null;
+  return canUseWorkerApp(row, todayYmdMY()) ? row : null;
 }
 
 export default app;

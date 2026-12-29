@@ -12,7 +12,7 @@ import { useCachedJson } from "@/lib/cached-fetch";
 import { FinSheet, type SheetRow } from "./fin-kit";
 import { F, dayMon, rm } from "./fin-format";
 
-const LEDGER_NOTE = "Read-only. Open the General Ledger on desktop for more.";
+const LEDGER_NOTE = "Read-only. The General Ledger, in the Finance menu, has the rest.";
 
 type DrillLine = { id: string; date: string; description: string; ref1: string; ref2: string | null; debitSen: number; creditSen: number; sourceType: string; sourceId: string };
 

@@ -173,6 +173,19 @@ costing model. See `docs/BUG-CLASSES.md`.
   `tests/sql-write-column-coverage.test.mjs`. (A 400 on a well-formed body is
   usually a DB write throwing inside a try/catch — suspect this first.)
 
+**A repair made straight in the database must move the list's version.** The
+product, customer, supplier, worker, user, department, fabric, organisation and
+KPI catalogue lists are stored under the versions in `ref_versions`; only saves
+made through the app move them. After changing one of the tables in
+`src/api/lib/ref-cache.ts` (`REF_TABLES`) by SQL, run this once per table, or the
+screens show the old value for up to a day:
+
+```sql
+INSERT INTO ref_versions (table_name, version)
+VALUES ('<table>', 'manual-' || extract(epoch from now()))
+ON CONFLICT (table_name) DO UPDATE SET version = EXCLUDED.version;
+```
+
 ## Production — bedframe packing pieces (sizeCode-driven)
 
 - **A bedframe's Headboard + Divan sticker count is derived from its `sizeCode`**, via `bedframeSizeDefault` in `src/api/routes/fg-units.ts` (`parsePieces` priority: specialOrder "Headboard Only" → 1 HB; `products.pieces` JSON → verbatim; else the size-default). It knows **K/Q → HB+2Divan, S/SS → HB+1Divan, SK → HB+2Divan, dimension codes** ("152X200") by width (≥150cm → 2 Divan). **Anything else — a BLANK sizeCode, "SP", or an unknown code — falls through to the global `{count:1, names:["Full Product"]}` fallback → ONE unit, NO Divan sticker** (BUG-2026-06-22-008: 1052 had a blank sizeCode; 18 SK/SP/dimension SKUs had unrecognised codes — each silently shipped 1 "Full Product"). Bedframe `sizeCode` is now **REQUIRED** on products POST/PUT (blank → 400). To fix already-generated orders you must set the product's sizeCode/pieces **and then** `POST /api/import/regen-fg-units {soIds, dryRun}` — `/generate/:poId` is idempotent and will NOT re-derive existing units. The sticker render loop (`production/index.tsx`) faithfully draws one sticker per fg_unit and is never the bug; the bug is always the fg_unit COUNT.
@@ -233,7 +246,7 @@ costing model. See `docs/BUG-CLASSES.md`.
   The base `tsconfig.json` is LOOSER and misses errors the deploy gate fails on.
   **Measured 2026-08-13 on a clean `npm install`: exit 0, ZERO errors.** This entry used to
   say "ignore exactly 3 known sandbox module errors" (jsbarcode in `production/index.tsx`,
-  @zxing/library in `rack-scan.tsx` / `worker/scan.tsx`). That carve-out did not reproduce.
+  @zxing/library in the scan pages). That carve-out did not reproduce.
   A standing "ignore these N errors" instruction is how a real error gets waved through —
   if you see any, treat them as yours until proven otherwise.
 - **Verify live on prod after every deploy — read AND write path.** Deploy exit 0

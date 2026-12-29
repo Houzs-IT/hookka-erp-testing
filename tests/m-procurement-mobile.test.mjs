@@ -264,6 +264,8 @@ test("low stock: balance <= minStock (not <), main binding, qty = max(max − ba
   assert.deepEqual(lowStockRms(rms).map((r) => r.itemCode), ["A"]);
   const ls = lowStockLines(rms, [{ supplierId: "s2", materialCode: "A", moq: 50, unitPrice: 9 }, { supplierId: "s1", materialCode: "A", moq: 5, unitPrice: 7, isMainSupplier: true }], () => "S1");
   assert.deepEqual([ls[0].supplierId, ls[0].quantity, ls[0].unitPriceSen], ["s1", 20, 7]);
+  const unpriced = lowStockLines(rms, [{ supplierId: "s2", materialCode: "A", moq: 0, unitPrice: 0 }, { supplierId: "s1", materialCode: "A", moq: 5, unitPrice: 7 }], () => "S1");
+  assert.equal(unpriced[0].supplierId, "s1", "a supplier without a price does not come first");
 });
 
 test("mobile receive body is GrnReceiveSheet's, plus desktop's Received By check", () => {
@@ -482,14 +484,14 @@ test("generic procurement config: supplier wording + real statuses (feeds global
 // ---------------------------------------------------------------------------
 import { moqOrOne, lineUid } from "../src/pages/m/lib/procurement-mobile.ts";
 
-test("MOQ default is desktop's `moq ?? 1` (a stored 0 stays 0)", () => {
+test("MOQ default is desktop's `moq || 1` (0 = no minimum given, never a quantity of 0)", () => {
   assert.equal(moqOrOne(undefined), 1);
   assert.equal(moqOrOne({}), 1);
-  assert.equal(moqOrOne({ moq: 0 }), 0);
+  assert.equal(moqOrOne({ moq: 0 }), 1);
   assert.equal(moqOrOne({ moq: 25 }), 25);
   const ls = lowStockLines([{ id: "1", itemCode: "A", isActive: true, minStock: 10, balanceQty: 10, maxStock: 5 }], [{ supplierId: "s", materialCode: "A", moq: 0, isMainSupplier: true }], () => "S");
-  assert.equal(ls[0].quantity, 0, "max(5 − 10, 0) = 0, as desktop");
-  assert.equal(lineFromBinding({ id: "r", itemCode: "A" }, { supplierId: "s", moq: 0 }, "S").quantity, 0);
+  assert.equal(ls[0].quantity, 1, "max(5 − 10, 1) = 1, as desktop");
+  assert.equal(lineFromBinding({ id: "r", itemCode: "A" }, { supplierId: "s", moq: 0 }, "S").quantity, 1);
 });
 
 test("PO unit price keeps sub-cent digits (desktop roundUnitPriceSen), and line uids never reach a request", () => {

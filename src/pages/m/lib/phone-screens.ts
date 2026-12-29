@@ -17,6 +17,7 @@ const LIST_SCREENS: Record<string, string> = {
   "/delivery": "/m/delivery",
   "/employees": "/m/employees",
   "/finance-dashboard": "/m/finance/dashboard",
+  "/forecast": "/m/finance/forecast",
   "/inventory": "/m/inventory",
   "/invoices": "/m/invoices",
   "/it-support": "/m/it-support",
@@ -74,6 +75,8 @@ const ACCOUNTING_SCREENS: Record<string, string> = {
   payments: "/m/finance/vouchers",
   ar: "/m/finance/debtors",
   ap: "/m/finance/creditors",
+  tb: "/m/finance/tb",
+  stock: "/m/finance/stock",
 };
 
 /** The phone screen for a computer address, or null when the full page is the screen. */
@@ -89,7 +92,16 @@ export function phoneScreenFor(pathname: string, search = ""): string | null {
   if (path === "/accounting") {
     const tab = q.get("tab") ?? "overview";
     const pv = q.get("pv");
+    // "Pay this bill" (pay=) fills the AP payment form, which only the full page has.
+    if (tab === "payments" && q.get("pay")) return null;
     if (tab === "payments" && pv && pv !== "." && pv !== "..") return `/m/finance/vouchers/${encodeURIComponent(pv)}`;
+    // A link into one account's ledger keeps its account and dates.
+    if (tab === "gl") {
+      const keep = new URLSearchParams();
+      for (const k of ["account", "from", "to"]) { const v = q.get(k); if (v) keep.set(k, v); }
+      const kept = keep.toString(); // not keep.size: older iPhones lack it
+      return `/m/finance/gl${kept ? `?${kept}` : ""}`;
+    }
     return Object.prototype.hasOwnProperty.call(ACCOUNTING_SCREENS, tab) ? ACCOUNTING_SCREENS[tab] : null;
   }
   if (path === "/it-support") {

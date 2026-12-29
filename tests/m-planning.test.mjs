@@ -69,8 +69,6 @@ test("capacity window: mobile ROLLING_WINDOW_DAYS = dashboard CAPACITY_WORKING_D
     assert.match(src, /ROLLING_WINDOW_DAYS/, `${f} derives the label from ROLLING_WINDOW_DAYS`);
   }
   assert.match(read("src/pages/m/screens/planning/CapacityTab.tsx"), /sub: `\$\{ROLLING_WINDOW_DAYS\}-day avg`/);
-  // Same "12-day avg" wording as phone Home.
-  assert.match(read("src/pages/m/screens/Home.tsx"), /"12-day avg"/);
 });
 
 test("Malaysia time: every default 'now' is nowMY()", () => {
@@ -581,14 +579,14 @@ test("proposals: a list at the server cap is shown as loaded, never as complete"
 
 test("pending count at the server cap says it is incomplete (Capacity banner and More sheet)", async () => {
   const P = await import("../src/pages/m/lib/planning-proposals.ts");
-  assert.deepEqual(P.pendingBanner(5), { bold: "5 schedule proposals", rest: "pending · review on desktop" });
+  assert.deepEqual(P.pendingBanner(5), { bold: "5 schedule proposals", rest: "pending · tap to review" });
   assert.equal(P.pendingBanner(1).bold, "1 schedule proposal");
   const capped = P.pendingBanner(1000);
   assert.equal(capped.bold, "1,000 schedule proposals loaded");
   assert.match(capped.rest, /server limit may hide more/);
   assert.doesNotMatch(capped.rest + P.pendingSub(1000), /desktop/); // desktop cannot fetch the full list either
   assert.equal(P.pendingSub(0), "No pending proposals");
-  assert.equal(P.pendingSub(3), "3 pending · approve on desktop");
+  assert.equal(P.pendingSub(3), "3 pending");
   assert.match(P.pendingSub(1000), /1,000 loaded, may be incomplete/);
   assert.match(read("src/pages/m/screens/planning/CapacityTab.tsx"), /pendingBanner\(pendingCount\)/);
   assert.match(read("src/pages/m/screens/planning/MoreSheet.tsx"), /pendingSub\(pendingCount\)/);

@@ -29,7 +29,7 @@ const table = (name, extra = "") => {
 const DDL = [
   table("customers"), table("delivery_hubs"), table("products", "pieces TEXT"),
   table("sales_orders", "isStock INTEGER DEFAULT 0"), table("sales_order_items"),
-  table("production_orders", "consignmentOrderId TEXT, serviceOrderId TEXT, repairscope TEXT"), table("job_cards"),
+  table("production_orders", "consignmentOrderId TEXT, serviceOrderId TEXT, repairscope TEXT, source_line_no INTEGER, stock_line_no INTEGER"), table("job_cards"),
   table("delivery_orders", "driverContactPerson TEXT, vehicleId TEXT, vehicleType TEXT, driverPhone TEXT, delivery_incomplete INTEGER DEFAULT 0, dispatchEmailAt TEXT, deliveredEmailAt TEXT"),
   table("delivery_order_items", "invoiced_qty INTEGER DEFAULT 0"),
   table("invoices", "customerAddress TEXT, attention TEXT, taxSen INTEGER, customerPhone TEXT, createdAt TEXT, isOpening INTEGER, reference TEXT, customerSO TEXT, customerPOId TEXT"),
@@ -93,6 +93,7 @@ export function doApp(rows) {
   };
   const hooks = { beforeBatch: null };
   const DB = postgres ? {
+    joinsReads: postgres.joinsReads,
     prepare: base.prepare,
     batch: async (list) => {
       const texts = list.map((s) => s.text);
@@ -137,5 +138,5 @@ export function doApp(rows) {
     await Promise.allSettled(later);
     return out;
   };
-  return { DB, call, all, insert, hooks, one: (sql, ...a) => all(sql, ...a)[0], exec: (sql) => sqlite.exec(sql) };
+  return { DB, call, all, insert, hooks, postgres, one: (sql, ...a) => all(sql, ...a)[0], exec: (sql) => sqlite.exec(sql) };
 }

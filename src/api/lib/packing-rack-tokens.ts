@@ -4,8 +4,9 @@
 // POST /api/production-orders/packing-rack-tokens (the page's print: mints a
 // missing token) and its GET twin (the AI connector: never mints).
 // ---------------------------------------------------------------------------
-import { ensureJobCardQrTokenColumn, getOrCreateJobCardQrToken } from "./jobcard-qr-token";
+import { ensureJobCardQrTokenColumn, newJobCardQrToken } from "./jobcard-qr-token";
 import { pickPackingCard } from "./packing-card-resolve";
+import { marks, tuples } from "./sql-values";
 
 /**
  * Resolve each wanted (poNo, pieceName) to its ONE PACKING job card and that
@@ -25,7 +26,7 @@ export async function resolvePackingRackTokens(
   // round-trips each (PO → PACKING cards → mint × N) — so a handful of
   // stickers fired dozens of sequential calls and stalled the FG-sticker
   // preview/print. Now: ONE query for every PO, ONE for every PACKING card,
-  // then mint the UNIQUE tokens in parallel. Output is byte-identical to the
+  // then the UNIQUE tokens together. Output is byte-identical to the
   // old loop (same pickPackingCard narrowing, same FIX 3 per-wipLabel keys,
   // same FIX 4 null-token guard).
   const poNos = [...new Set([...wanted.values()].map((w) => w.poNo))];
@@ -168,25 +169,27 @@ export async function resolvePackingRackTokens(
         }
       }
     }
-    // Mint the unique cards in parallel (each touches a distinct job_card row →
-    // no contention). FIX 4: getOrCreateJobCardQrToken returns null when it
-    // can't persist — never emit a dead token.
+    // A missing token is claimed for all cards in one statement and then read
+    // back, so a token no card carries is never handed out (FIX 4). One by one
+    // this was four questions a card: 35 s for a full Packing sheet.
     const uniqueCardIds = [...new Set(keyToCardId.values())];
     const tokenByCardId = new Map<string, string>();
-    if (mint) {
-      await Promise.all(
-        uniqueCardIds.map(async (cid) => {
-          const t = await getOrCreateJobCardQrToken(db, cid);
-          if (t) tokenByCardId.set(cid, t);
-        }),
-      );
-    } else if (uniqueCardIds.length > 0) {
+    if (mint && uniqueCardIds.length > 0) {
+      const fresh = [...uniqueCardIds].sort().map((id) => [id, newJobCardQrToken()]);
+      await db
+        .prepare(
+          `UPDATE job_cards SET qr_token = v.column2 FROM (VALUES ${tuples(fresh)}) AS v
+            WHERE job_cards.id = v.column1 AND (job_cards.qr_token IS NULL OR job_cards.qr_token = '')`,
+        )
+        .bind(...fresh.flat())
+        .run();
+    }
+    if (uniqueCardIds.length > 0) {
       // Read-only: only tokens a print already minted; a missing column or
       // an unminted card leaves that sticker on the /worker/scan fallback.
       try {
-        const ph = uniqueCardIds.map(() => "?").join(",");
         const existing = await db
-          .prepare(`SELECT id, qr_token FROM job_cards WHERE id IN (${ph})`)
+          .prepare(`SELECT id, qr_token FROM job_cards WHERE id IN (${marks(uniqueCardIds)})`)
           .bind(...uniqueCardIds)
           .all<{ id: string; qr_token: string | null }>();
         for (const r of existing.results ?? []) {

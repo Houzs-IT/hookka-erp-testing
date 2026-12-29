@@ -33,6 +33,10 @@ function fakeDb({ status = "INVOICED", unpaid = 0 } = {}) {
           if (sql.includes("COUNT(*)")) return { n: unpaid };
           return null;
         },
+        // The fake's orders have no production-order rows: the piece rule (order-pieces-out.ts) is tested on Postgres.
+        async all() {
+          return { results: [] };
+        },
       };
       return stmt;
     },

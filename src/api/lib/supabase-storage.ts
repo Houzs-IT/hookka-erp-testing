@@ -48,7 +48,25 @@
 type SupabaseStorageEnv = {
   SUPABASE_PROJECT_REF?: string;
   SUPABASE_SERVICE_KEY?: string;
+  /** Bound only on the store-review Worker: its files live here, never in Supabase. */
+  REVIEW_FILES?: R2Bucket;
 };
+
+/** The review copy is open to anyone who finds it, so its bucket stops growing here. */
+export const REVIEW_FILES_MAX_BYTES = 200 * 1024 * 1024;
+export const REVIEW_FILES_MAX_OBJECTS = 500;
+
+const reviewKey = (bucket: string, key: string) => `${bucket}/${key}`;
+
+async function reviewPut(store: R2Bucket, key: string, body: BodyInit, contentType: string): Promise<void> {
+  const bytes = await new Response(body).arrayBuffer();
+  const held = await store.list({ limit: 1000 });
+  const total = held.objects.reduce((sum, o) => sum + (o.key === key ? 0 : o.size), bytes.byteLength);
+  if (held.truncated || held.objects.length >= REVIEW_FILES_MAX_OBJECTS || total > REVIEW_FILES_MAX_BYTES) {
+    throw new Error("[review-files] the review copy's file space is full");
+  }
+  await store.put(key, bytes, { httpMetadata: { contentType } });
+}
 
 /**
  * Thrown when a route calls into supabase-storage but the credentials
@@ -148,6 +166,7 @@ export async function putFile(
     | string
     | null,
   contentType?: string,
+  signal?: AbortSignal,
 ): Promise<string> {
   // Two call shapes:
   //   putFile(env, key, body, contentType)            — legacy (DEFAULT_BUCKET)
@@ -161,6 +180,10 @@ export async function putFile(
   const ct = (explicitBucketForm ? contentType : (bodyOrContentType as string)) ??
     "application/octet-stream";
 
+  if (env.REVIEW_FILES) {
+    await reviewPut(env.REVIEW_FILES, reviewKey(bucket, key), body as BodyInit, ct);
+    return key;
+  }
   const { projectRef, serviceKey } = requireConfig(env);
   const url = `${storageBaseUrl(projectRef)}/object/${encodeURIComponent(bucket)}/${encodeObjectPath(key)}`;
   const res = await fetch(url, {
@@ -173,6 +196,7 @@ export async function putFile(
       "x-upsert": "true",
     },
     body: body as BodyInit,
+    signal,
   });
   if (!res.ok) {
     const text = await safeReadText(res);
@@ -207,6 +231,10 @@ export async function getFile(
   const bucket = explicitBucketForm ? bucketOrKey : DEFAULT_BUCKET;
   const key = explicitBucketForm ? keyMaybe! : bucketOrKey;
 
+  if (env.REVIEW_FILES) {
+    const held = await env.REVIEW_FILES.get(reviewKey(bucket, key));
+    return held && { body: held.body as ReadableStream<Uint8Array>, contentType: held.httpMetadata?.contentType ?? "application/octet-stream", size: held.size };
+  }
   const { projectRef, serviceKey } = requireConfig(env);
   // The /authenticated path is the Storage v1 endpoint that returns the
   // object body when the caller bears the service_role key. Public
@@ -265,6 +293,8 @@ export async function signedDownloadUrl(
     ? ttlSecondsMaybe
     : (keyOrTtl as number | undefined)) ?? 300;
 
+  // No signed addresses there: every caller then streams the bytes itself.
+  if (env.REVIEW_FILES) return null;
   let projectRef: string;
   let serviceKey: string;
   try {
@@ -320,6 +350,7 @@ export async function deleteFile(
   const bucket = explicitBucketForm ? bucketOrKey : DEFAULT_BUCKET;
   const key = explicitBucketForm ? keyMaybe! : bucketOrKey;
 
+  if (env.REVIEW_FILES) return env.REVIEW_FILES.delete(reviewKey(bucket, key));
   const { projectRef, serviceKey } = requireConfig(env);
   const url = `${storageBaseUrl(projectRef)}/object/${encodeURIComponent(bucket)}/${encodeObjectPath(key)}`;
   const res = await fetch(url, {
@@ -363,6 +394,10 @@ export async function listFiles(
     ? limitMaybe
     : (prefixOrLimit as number | undefined)) ?? 1000;
 
+  if (env.REVIEW_FILES) {
+    const held = await env.REVIEW_FILES.list({ prefix: reviewKey(bucket, prefix), limit: Math.min(limit, 1000) });
+    return held.objects.map((o) => ({ key: o.key.slice(bucket.length + 1), size: o.size, uploaded: o.uploaded }));
+  }
   const { projectRef, serviceKey } = requireConfig(env);
   // Supabase wants the folder WITHOUT a trailing slash (it appends one
   // internally); the on-folder file names returned by the API are

@@ -784,6 +784,8 @@ export function renderPackingSummary(
   qrDataUrl?: string,
   // Only then does the "full DO follows" note hold: the packing list is normally printed on its own.
   doPagesFollow = false,
+  // The day the list was made, as its row on the screen shows. A list not saved yet has today.
+  madeOn?: string | null,
 ) {
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
@@ -799,7 +801,7 @@ export function renderPackingSummary(
   const bodyY = drawLetterhead(doc, {
     docTitle: "PACKING LIST",
     docNo: packingNo ? `No. ${packingNo}` : "",
-    docDate: `Delivery Run Manifest  ·  ${fmtDate(new Date().toISOString())}`,
+    docDate: `Delivery Run Manifest  ·  ${fmtDate(madeOn || new Date().toISOString())}`,
     companyInfo: {
       name: co.name,
       regNo: co.regNo,
@@ -1248,10 +1250,11 @@ export function generateConsolidatedDoPdf(
   // Optional delivery-status QR for the run (the PL's public scan token,
   // pre-rendered to a data URL via src/lib/do-qr.ts). Print flows only.
   plQrDataUrl?: string,
+  madeOn?: string | null,
 ) {
   if (!orders || orders.length === 0) return;
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
-  renderPackingSummary(doc, orders, packingNo, extrasById, plQrDataUrl, includeDoPages);
+  renderPackingSummary(doc, orders, packingNo, extrasById, plQrDataUrl, includeDoPages, madeOn);
   // First page of each document in the file: the manifest, then every DO —
   // so each DO numbers its own pages "Page 1 of 2" (review H3-10). The owner's
   // ask (84109429d) was every DO in one file, split STOP 1, 2, 3 — kept.

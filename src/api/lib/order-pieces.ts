@@ -20,6 +20,7 @@
 //     (loadConsumeState), so a mark that leaves must leave another one behind.
 // ---------------------------------------------------------------------------
 import { todayYmdMY } from "../../lib/utils";
+import type { ScopeSql } from "./customer-scope";
 import type { FinishedPiece, OrderPieceError, OutOrders, SwapCandidates, SwapResult } from "../../lib/order-piece-types";
 import { ensureDeadStockTable, loadDeadStockOrderIds } from "./dead-stock-marks";
 import { freshReads } from "./db-reads";
@@ -235,7 +236,7 @@ function outCards(o: Order, card: Card): Card[] | "SHARED" {
   if (![...set].some((c) => c.departmentCode === "FAB_CUT") && under.some((c) => c.departmentCode === "FAB_SEW")) {
     const cuts = o.cards.filter((c) => c.departmentCode === "FAB_CUT");
     const sews = o.cards.filter((c) => c.departmentCode === "FAB_SEW");
-    if (cuts.length !== 1 || sews.length !== 1 || num(o.row.set_orders) > 1) return "SHARED";
+    if (cuts.length !== 1 || sews.length !== 1 || num(o.row.setOrders) > 1) return "SHARED";
     if (isWipDone(cuts[0].status)) set.add(cuts[0]);
   }
   return [...set].sort((a, b) => a.sequence - b.sequence);
@@ -373,7 +374,7 @@ export async function loadSwapCandidates(rawDb: D1Database, orgId: string, toIds
 
 /** Finished pieces still standing in WIP, for the Damaged picker. */
 export async function listFinishedPieces(
-  rawDb: D1Database, orgId: string, p: { dept: string; q: string; page: number; limit: number },
+  rawDb: D1Database, orgId: string, p: { dept: string; q: string; page: number; limit: number; scope: ScopeSql },
 ): Promise<{ data: FinishedPiece[]; total: number }> {
   const db = freshReads(rawDb);
   await ensureTables(db);
@@ -381,8 +382,9 @@ export async function listFinishedPieces(
   const fields = ["po.po_no", "po.customer_name", "po.product_code", "jc.wip_label", "po.company_so_id"];
   const rows = await finishedCards(
     db, orgId,
-    `(? = '' OR jc.department_code = ?) AND (? = '' OR ${fields.map((f) => `LOWER(COALESCE(${f}, '')) LIKE ?`).join(" OR ")})`,
-    [p.dept, p.dept, p.q, ...fields.map(() => like)],
+    `(? = '' OR jc.department_code = ?) AND (? = '' OR ${fields.map((f) => `LOWER(COALESCE(${f}, '')) LIKE ?`).join(" OR ")})` +
+      (p.scope.clause ? ` AND ${p.scope.clause}` : ""),
+    [p.dept, p.dept, p.q, ...fields.map(() => like), ...p.scope.binds],
   );
   const book = await openBook(db, orgId, uniq(rows.map((r) => str(r.id))));
   const list = rows.flatMap((r) => {

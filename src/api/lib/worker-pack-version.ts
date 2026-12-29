@@ -28,7 +28,7 @@ type DbLike = D1Database;
 type MaybeId = string | null | undefined;
 
 let _packVerMig: Promise<void> | null = null;
-function ensureWorkerPackVersion(db: DbLike): Promise<void> {
+export function ensureWorkerPackVersion(db: DbLike): Promise<void> {
   return memoizeSelfApply(
     () => _packVerMig,
     (p) => {
@@ -70,6 +70,17 @@ export async function getWorkerPackVer(db: DbLike, orgId: string, workerId?: str
     console.warn("[worker-pack-version] read failed, working the page out live:", e);
     return null;
   }
+}
+
+/** getWorkerPackVer for everybody, in one question. */
+export async function getAllPackVers(db: DbLike, orgId: string): Promise<(workerId?: string) => number> {
+  await ensureWorkerPackVersion(db);
+  const res = await db
+    .prepare("SELECT worker_id, ver FROM worker_pack_version WHERE org_id = ?")
+    .bind(orgId)
+    .all<{ workerId?: string; worker_id?: string; ver: number | string }>();
+  const ver = new Map((res.results ?? []).map((r) => [r.workerId ?? r.worker_id, Number(r.ver) || 0]));
+  return (workerId) => (ver.get(EVERYBODY) ?? 0) + (workerId ? (ver.get(workerId) ?? 0) : 0);
 }
 
 /** Best-effort: a failed bump must never fail the write that caused it. */

@@ -442,7 +442,7 @@ function IssueWorkBar({
       {cameraError ? <p className="text-xs text-[#9A3A2D]">{cameraError}</p> : null}
       {isCameraOpen ? (
         <QrCameraScanner
-          onDecode={(text) => void issue.issueByScan(text)}
+          onDecode={(text) => issue.issueByScan(text, true)}
           onClose={() => setIsCameraOpen(false)}
           onError={(message) => {
             setCameraError(message);

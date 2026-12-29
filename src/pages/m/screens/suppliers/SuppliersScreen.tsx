@@ -13,6 +13,7 @@ import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { BadgeCheck, Ban, CloudOff, Factory, SearchX, Star } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { useResponsiveLayout } from "../../lib/responsive-layout";
+import { showsTabletGrid, useAutoOpenFirst } from "../../lib/touch";
 import { useDebounced } from "../../lib/use-debounced";
 import { useUrlViewState } from "../../lib/use-url-view-state";
 import {
@@ -35,7 +36,8 @@ export function SuppliersScreen() {
   const layout = useResponsiveLayout();
   const { id: openId } = useParams();
   const inPane = layout.canSplitDetail && !!openId;
-  const tabletGrid = layout.mode !== "phone" && !layout.canSplitDetail;
+  const autoOpen = useAutoOpenFirst(layout.canSplitDetail);
+  const tabletGrid = showsTabletGrid(layout.mode, inPane, autoOpen);
   const perms = useSupPerms();
   const orgs = useOrgOptions();
   const toast = useSupToast();
@@ -72,8 +74,8 @@ export function SuppliersScreen() {
   // Wide tablet: list left + the first supplier right, as the prototype opens.
   const firstId = rows[0]?.id;
   useEffect(() => {
-    if (layout.canSplitDetail && !openId && firstId) navigate(`/m/suppliers/${encodeURIComponent(firstId)}`, { replace: true });
-  }, [layout.canSplitDetail, openId, firstId, navigate]);
+    if (autoOpen && !openId && firstId) navigate(`/m/suppliers/${encodeURIComponent(firstId)}`, { replace: true });
+  }, [autoOpen, openId, firstId, navigate]);
 
   const clearAll = () => { setQ(""); setChip("all"); setOpt(DEFAULT_DRAFT); };
   const st: StateV | null = forbidden

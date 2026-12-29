@@ -18,9 +18,10 @@ import {
 import { selfApplyForRead } from "../lib/self-apply";
 import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
-import { requirePermission, requireReadOrDashboardTab } from "../lib/rbac";
+import { busyReply, requirePermission, requireReadOrDashboardTab } from "../lib/rbac";
+import { archiveUnionSource } from "../lib/archive-union";
 import { textCapError, SO_HEADER_CAPS, SO_ITEM_CAPS } from "../lib/text-caps";
-import { customerScopeSql, isCustomerScoped, denyForeignCustomerWrite } from "../lib/customer-scope";
+import { customerScopeSql, isCustomerScoped, denyForeignCustomerWrite, denyForeignRecord, foreignRecordIds } from "../lib/customer-scope";
 import { lateToCustomerOrders } from "../lib/kpi-metrics";
 import { soListFilter, soListOrder } from "../lib/so-list-filters";
 import { deliveredQtyBySo, loadSoProgress } from "../lib/so-list-progress";
@@ -59,6 +60,7 @@ import {
   type AllocationActor,
 } from "../lib/stock-allocations";
 import { ensureStockOrderSchema } from "../lib/stock-orders";
+import { fewTrips, joinedBatch, joinedReads } from "../lib/db-reads";
 import { freshReads } from "../lib/worker-perf";
 import {
   deliveryNos, linesLeftShort, loadDeliveryHolds, loadOrderCover, piecesTheCancelSentBack, planHeldBack, planStockFirst,
@@ -74,7 +76,7 @@ import {
   invalidateHubChangeSnapshots,
   invalidateOrderCascadeSnapshots,
 } from "../lib/snapshot";
-import { bumpPoListCacheVersion } from "../lib/po-list-cache";
+import { invalidateProductionListCaches } from "../lib/po-list-cache";
 import { describeReturn, ensureSpareWipTables, loadSpareMarks, NOT_FROM_SPARE_SQL, planSpareReturn } from "../lib/spare-wip-store";
 import { giveSpareToOrder, offerStockToOrders, spareActor, type SpareResult } from "../lib/spare-wip-hooks";
 import { onProductionOrder, openOrdersHolding } from "../lib/work-order-tables";
@@ -85,6 +87,7 @@ import {
   type CreatedProductionOrder,
 } from "./_shared/production-builder";
 import { checkSalesOrderLocked, lockedResponse } from "../lib/lock-helpers";
+import { partGone } from "../lib/order-pieces-out";
 import {
   createEditLockOverride,
   lookupActorDisplayName,
@@ -190,10 +193,8 @@ const app = new Hono<Env>();
 //   ?includeArchive=true
 //     Phase-5 historical-report hook. When set, UNION ALL hot + archive
 //     (sales_orders + sales_orders_archive) before applying ORDER BY /
-//     LIMIT. Default off. The archive has an extra `archivedAt` column
-//     the hot table doesn't; we project an empty string for hot rows so
-//     the UNION column lists line up, then drop the extra column in the
-//     row mapper.
+//     LIMIT. Default off. Hot rows get an empty `archivedAt`
+//     (../lib/archive-union.ts); the row mapper drops it.
 // ---------------------------------------------------------------------------
 // GET /api/sales-orders — list (and optional archive view) of SOs.
 //
@@ -242,21 +243,18 @@ app.get("/", async (c) => {
         ? "all"
         : "false";
 
-  // Union fragment used whenever includeArchive is on. `SELECT * FROM
-  // sales_orders` is padded with a literal '' for archivedAt so the
-  // column list matches the archive table. Kept as a CTE-ish inline
-  // subquery rather than a real view so we stay in one-file-per-route.
-  const soSourceSql = includeArchive
-    ? `(SELECT *, '' AS "archivedAt" FROM sales_orders
-        UNION ALL
-        SELECT * FROM sales_orders_archive)`
-    : "sales_orders";
-
-  const itemsSourceSql = includeArchive
-    ? `(SELECT *, '' AS "archivedAt" FROM sales_order_items
-        UNION ALL
-        SELECT * FROM sales_order_items_archive)`
-    : "sales_order_items";
+  // With includeArchive: hot and archive with the same named columns (archive-union.ts).
+  // `SELECT *` on both sides failed as soon as the hot table had one column more. When
+  // the columns cannot be read, asking again is right; a list without the archive is not.
+  const [soUnion, itemsUnion] = includeArchive
+    ? await Promise.all([
+        archiveUnionSource(db, "sales_orders", "sales_orders_archive"),
+        archiveUnionSource(db, "sales_order_items", "sales_order_items_archive"),
+      ])
+    : ["sales_orders", "sales_order_items"];
+  if (!soUnion || !itemsUnion) return busyReply(c);
+  const soSourceSql = soUnion;
+  const itemsSourceSql = itemsUnion;
 
   // Tenant scope — first bind param on every query against soSourceSql.
   // Items are scoped transitively via salesOrderId IN (...) so they don't
@@ -877,9 +875,11 @@ app.post("/check-customer-pos", async (c) => {
   }));
 
   // One entry per ASKED po, in the order asked, so the caller can zip it back.
+  const hidden = await foreignRecordIds(c, "sales_order", rows.map((r) => r.id));
   const data = asked.map((p) => {
     const hits = rows.filter(
       (r) =>
+        !hidden.has(r.id) &&
         r.customerPO === p.customerPO &&
         // Narrow by customer only when the caller supplied one AND the stored
         // row has one — an older row with no customerId must still match.
@@ -893,6 +893,9 @@ app.post("/check-customer-pos", async (c) => {
 app.post("/backfill-hub-by-state", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "edit");
   if (denied) return denied;
+  if (isCustomerScoped(c)) {
+    return c.json({ success: false, error: "This check covers every customer. Ask the office to run it." }, 403);
+  }
   const execute = c.req.query("execute") === "1";
   const orgId = getOrgId(c);
 
@@ -1297,6 +1300,12 @@ app.get("/missing-original", async (c) => {
     sql += " AND so.createdAt >= ?";
     binds.push(since);
   }
+  // In SQL: the response filter cannot see rows nested under data.orders.
+  const mine = await customerScopeSql(c, "so.customerId");
+  if (mine.clause) {
+    sql += ` AND ${mine.clause}`;
+    binds.push(...mine.binds);
+  }
   // Capped, and the cap is REPORTED. Silent truncation is how a list like
   // this lies: 1000 rows back with no flag reads as "that is all of them",
   // and the first call (no ?since) hit the cap exactly.
@@ -1482,6 +1491,27 @@ async function canStopReadyOrder(db: D1Database, id: string): Promise<boolean> {
   return cover.onlyDeadStock && cover.holds.size === 0;
 }
 
+/**
+ * Hub guard (BUG hub-vanishes, 2026-07-28): confirming an SO fans out production
+ * + delivery orders, so without a hub the goods ship to the wrong (or no)
+ * address. Owner rule 2026-07-28: "without hub 不可以 confirm; draft 可以". A
+ * customer with no hubs configured is exempt (nothing to pick).
+ */
+async function missingHubError(
+  db: D1Database,
+  existing: Pick<SalesOrderRow, "id" | "companySOId" | "customerId" | "hubId">,
+): Promise<string | null> {
+  const hubMissing = !existing.hubId || String(existing.hubId).trim() === "";
+  if (!hubMissing) return null;
+  const anyHub = await db
+    .prepare("SELECT id FROM delivery_hubs WHERE customerId = ? LIMIT 1")
+    .bind(existing.customerId)
+    .first<{ id: string }>();
+  return anyHub
+    ? `Order ${existing.companySOId ?? existing.id} has no delivery hub. Select a hub before confirming (you can keep it as a draft).`
+    : null;
+}
+
 app.get("/:id/edit-eligibility", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "read");
   if (denied) return denied;
@@ -1494,6 +1524,11 @@ app.get("/:id/edit-eligibility", async (c) => {
     .first<{ id: string; status: string }>();
   if (!so) {
     return c.json({ success: false, error: "Order not found" }, 404);
+  }
+
+  // Rule 0: part of it has left the factory (order-pieces-out.ts).
+  if (await partGone(fresh, id, so.status)) {
+    return c.json({ success: true, editable: false, reason: "on_delivery", status: so.status, canStop: false });
   }
 
   // Rule 1: status must be one of DRAFT / CONFIRMED / IN_PRODUCTION.
@@ -1938,15 +1973,15 @@ app.post("/", async (c) => {
       // customer's isDefault hub ("Houzs KL"), so Penang/SBH/SRW orders were all
       // stamped KL even though the OCR set the correct state (owner 2026-07-19:
       // "state 明明是對的...應該是跟著 OCR 裏面的 warehouse"). Resolve in order:
-      //   1) the order's STATE → the customer's hub in that state. customerState
-      //      is OCR'd independently of the hub and is correct here, and every
-      //      delivery_hub carries its state, so an exactly-one state match is the
-      //      warehouse the customer named. (case-insensitive; skip if 0 or 2+.)
+      //   1) the order's STATE → the customer's hub in that state, when exactly
+      //      one matches (case-insensitive). Only for the template scan, which reads
+      //      the state from the delivery place. An AI scan reads it off the
+      //      customer's own letterhead: that put Penang orders on the KL hub (HK-0228).
       //   2) else, only when the customer has EXACTLY ONE hub (nothing to guess).
       //   3) else leave the hub UNSET — never stamp a wrong branch.
       const soState =
         typeof body.customerState === "string" ? body.customerState.trim() : "";
-      if (soState) {
+      if (soState && body.source === "PO_SCAN") {
         const stateHubs = await c.var.DB.prepare(
           "SELECT id, state, shortName FROM delivery_hubs WHERE customerId = ? AND LOWER(state) = LOWER(?) LIMIT 2",
         )
@@ -2371,7 +2406,7 @@ app.post("/", async (c) => {
     const orderDateForId =
       typeof body.companySODate === "string" && body.companySODate
         ? body.companySODate
-        : now.split("T")[0];
+        : todayYmdMY();
     // Storage-level uniqueness for the number about to be minted. The MAX+1
     // read-then-write in generateCompanySOId has a race window; this index is
     // what makes a collision fail loudly at INSERT instead of silently
@@ -2383,7 +2418,7 @@ app.post("/", async (c) => {
       orderDateForId,
     );
     const soId = genSoId();
-    const today = now.split("T")[0];
+    const today = todayYmdMY();
 
     // Invariant (BUG hub-vanishes, 2026-07-28): customer_state is authoritative
     // ONLY when it derives from the resolved hub. NEVER persist the raw OCR /
@@ -2613,39 +2648,17 @@ app.post("/:id/confirm", async (c) => {
   const id = c.req.param("id");
   // The order was just edited, cancelled or reopened, and which stock pieces are
   // free changes by the minute: never decide on the 60 second read cache.
-  const fresh = freshReads(c.var.DB);
-  const existing = await fresh.prepare(
-    "SELECT * FROM sales_orders WHERE id = ?",
-  )
-    .bind(id)
-    .first<SalesOrderRow>();
+  const few = freshReads(fewTrips(c.var.DB));
+  const [existing, itemsRes] = await Promise.all([
+    few.prepare("SELECT * FROM sales_orders WHERE id = ?").bind(id).first<SalesOrderRow>(),
+    few.prepare("SELECT * FROM sales_order_items WHERE salesOrderId = ?").bind(id).all<SalesOrderItemRow>(),
+  ]);
   if (!existing) {
     return c.json({ success: false, error: "Order not found" }, 404);
   }
 
-  // Hub guard (BUG hub-vanishes, 2026-07-28): confirming an SO fans out
-  // production + delivery orders, so a confirmed SO MUST carry a delivery hub
-  // or the goods ship to the wrong (or no) address. A DRAFT may sit hub-less
-  // (operator saves progress); confirm may NOT. Only enforced when the customer
-  // actually HAS hubs configured — external / hub-less customers are exempt
-  // (nothing to pick). Owner rule 2026-07-28: "without hub 不可以 confirm; draft 可以".
-  const hubMissing = !existing.hubId || String(existing.hubId).trim() === "";
-  if (hubMissing) {
-    const anyHub = await c.var.DB.prepare(
-      "SELECT id FROM delivery_hubs WHERE customerId = ? LIMIT 1",
-    )
-      .bind(existing.customerId)
-      .first<{ id: string }>();
-    if (anyHub) {
-      return c.json(
-        {
-          success: false,
-          error: `Order ${existing.companySOId ?? id} has no delivery hub. Select a hub before confirming (you can keep it as a draft).`,
-        },
-        400,
-      );
-    }
-  }
+  const noHub = await missingHubError(c.var.DB, existing);
+  if (noHub) return c.json({ success: false, error: noHub }, 400);
 
   // DRAFT / PENDING orders are confirmable. CONFIRMED or IN_PRODUCTION
   // orders are also allowed through IF every existing PO is CANCELLED —
@@ -2688,6 +2701,8 @@ app.post("/:id/confirm", async (c) => {
     }
   }
 
+  const body = await c.req.json().catch(() => ({}) as Record<string, unknown>);
+  const items = itemsRes.results ?? [];
   // Customer PO uniqueness (BR-SO-010). SERVICE ORDERS ARE EXEMPT (Wei Siang
   // 2026-06-15): a service order (rework/repair) reuses the ORIGINAL order's
   // customer PO by design, so the original SO and any number of service orders
@@ -2696,40 +2711,36 @@ app.post("/:id/confirm", async (c) => {
   // confirmed ("Customer PO … already exists on SV-…"). So: skip the check
   // when confirming a service order, AND exclude service orders from the dup
   // lookup so a service order never blocks a normal sales order either.
-  if (existing.customerPOId && !existing.isServiceOrder) {
-    const dup = await c.var.DB.prepare(
-      `SELECT id, companySOId FROM sales_orders
-         WHERE id != ? AND customerPOId = ? AND customerId = ? AND status != 'CANCELLED'
-           AND (isServiceOrder IS NULL OR isServiceOrder = false)
-         LIMIT 1`,
-    )
-      .bind(id, existing.customerPOId, existing.customerId)
-      .first<{ id: string; companySOId: string | null }>();
-    if (dup) {
-      return c.json(
-        {
-          success: false,
-          error: `Customer PO ${existing.customerPOId} already exists on ${dup.companySOId ?? dup.id}. Each customer PO must be unique.`,
-        },
-        400,
-      );
-    }
+  const [dup, changedBy, incompleteProducts, actor] = await Promise.all([
+    existing.customerPOId && !existing.isServiceOrder
+      ? few.prepare(
+          `SELECT id, companySOId FROM sales_orders
+             WHERE id != ? AND customerPOId = ? AND customerId = ? AND status != 'CANCELLED'
+               AND (isServiceOrder IS NULL OR isServiceOrder = false)
+             LIMIT 1`,
+        )
+          .bind(id, existing.customerPOId, existing.customerId)
+          .first<{ id: string; companySOId: string | null }>()
+      : null,
+    actorName(c, body.changedBy, few),
+    findIncompleteBomProducts(few, items),
+    spareActor(c, few),
+  ]);
+  if (dup) {
+    return c.json(
+      {
+        success: false,
+        error: `Customer PO ${existing.customerPOId} already exists on ${dup.companySOId ?? dup.id}. Each customer PO must be unique.`,
+      },
+      400,
+    );
   }
 
-  const body = await c.req.json().catch(() => ({}) as Record<string, unknown>);
   // BUG-2026-12-01-656 (mobile QA polish 7): the status history names the signed-in user. Screens
   // sent changedBy "Admin" (desktop bulk confirm) or nothing, so the timeline said "by Admin".
-  body.changedBy = await actorName(c, body.changedBy);
+  body.changedBy = changedBy;
   const now = new Date().toISOString();
   const fromStatus = existing.status;
-
-  // Load SO items for PO cascade.
-  const itemsRes = await fresh.prepare(
-    "SELECT * FROM sales_order_items WHERE salesOrderId = ?",
-  )
-    .bind(id)
-    .all<SalesOrderItemRow>();
-  const items = itemsRes.results ?? [];
 
   // Hard restriction re-check at confirm. POST + PUT already block this,
   // but legacy data created before the rule shipped could still slip in
@@ -2758,7 +2769,6 @@ app.post("/:id/confirm", async (c) => {
   // BOM completeness guard — blocks confirm if any line's product has an
   // incomplete BOM. Runs BEFORE the status flip and PO cascade so a 422
   // leaves the SO in its prior status and no production_orders are created.
-  const incompleteProducts = await findIncompleteBomProducts(c.var.DB, items);
   if (incompleteProducts.length > 0) {
     return c.json(
       {
@@ -2802,7 +2812,7 @@ app.post("/:id/confirm", async (c) => {
     const pickMap =
       picks && typeof picks === "object" ? (picks as Record<string, unknown>) : {};
     const plan = await planAutoAllocation(
-      fresh,
+      few,
       getOrgId(c),
       existing,
       items.map((it) => ({
@@ -2852,7 +2862,7 @@ app.post("/:id/confirm", async (c) => {
 
   const { statements: poStmts, created: productionOrders, preExisting } =
     itemsToProduce.length > 0
-      ? await createProductionOrdersForSO(c.var.DB, existing, itemsToProduce)
+      ? await createProductionOrdersForSO(few, existing, itemsToProduce)
       : { statements: [], created: [], preExisting: false };
 
   const autoActions = preExisting
@@ -2880,10 +2890,10 @@ app.post("/:id/confirm", async (c) => {
   // state. CONFIRMED is retained as a transition node only for legacy rows.
   const statusChangeId = genStatusId();
   const confirmWrites = [
-    c.var.DB.prepare(
+    few.prepare(
       "UPDATE sales_orders SET status = 'IN_PRODUCTION', updated_at = ? WHERE id = ?",
     ).bind(now, id),
-    c.var.DB.prepare(
+    few.prepare(
       `INSERT INTO so_status_changes
          (id, soId, fromStatus, toStatus, changedBy, timestamp, notes, autoActions)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -2901,23 +2911,29 @@ app.post("/:id/confirm", async (c) => {
     ...allocationStmts,
   ];
   try {
-    await fresh.batch(confirmWrites);
+    await joinedBatch(few, confirmWrites);
   } catch (e) {
     // Another order took the same dead stock piece a moment ago.
     if (isDeadStockRace(e)) return c.json({ success: false, error: DEAD_STOCK_RACE_ERROR }, 409);
     throw e;
   }
+  // `few` remembers answers; the spare step must ask again after a lost race.
+  const saved = joinedReads(c.var.DB);
   // Every piece may already be finished: the order is then ready to ship.
   if (deadStockTaken > 0) {
-    await cascadePoCompletionToSO(fresh, [id]);
+    await cascadePoCompletionToSO(saved, [id]);
     await invalidateOrderCascadeSnapshots(c.var.DB, getOrgId(c), "sales");
   }
 
   // Finished floor pieces no order owns go to this order now. After the batch
   // on purpose: the order is confirmed whether this works or not.
-  const spare = await giveSpareToOrder(c, id, statusChangeId);
+  const spare = await giveSpareToOrder(c, id, statusChangeId, saved, actor);
+  await invalidateProductionListCaches(c, getOrgId(c)); // last: a second write to one key within a second may be refused
 
-  const order = await fetchSOWithItems(fresh, id);
+  const [order, alignmentValidation] = await Promise.all([
+    fetchSOWithItems(saved, id),
+    loadAndValidatePOAlignment(saved, id),
+  ]);
 
   // Phase C #3 quick-win — enqueue one PO emission message per newly
   // created production order. Runs AFTER the synchronous DB batch so
@@ -3006,7 +3022,6 @@ app.post("/:id/confirm", async (c) => {
   // bag from sales_order_items vs production_orders. Surplus / missing
   // tuples surface attribute-shuffle bugs (see SO-2605-027). Warn-only;
   // operator can run /api/import/audit-po-alignment for full details.
-  const alignmentValidation = await loadAndValidatePOAlignment(c.var.DB, id);
   const alignmentWarnings: string[] = [];
   if (!alignmentValidation.ok) {
     if (alignmentValidation.actualPoCount !== alignmentValidation.expectedPoCount) {
@@ -3190,7 +3205,8 @@ app.get("/:id", async (c) => {
   // connects. (Previously the diagram only drew a DO when the SO's
   // hookkaDeliveryOrder field was stamped, which the consolidated-DO create
   // path skips, and faked the Invoice/Payment nodes from SO status alone.)
-  const companySOId = so.companySOId ?? "";
+  // No company number: NULL matches no line, "" would match every blank one.
+  const companySOId = so.companySOId || null;
   const dosRes = await c.var.DB.prepare(
     `SELECT DISTINCT d.id, d.doNo, d.status,
             d.driverName, d.hookkaExpectedDD, d.dispatchedAt, d.deliveredAt
@@ -3476,6 +3492,18 @@ app.put("/:id", async (c) => {
     if (lockMsg && !isStatusOnly) {
       return c.json(lockedResponse(lockMsg), 403);
     }
+    // Part of it has left the factory: no rebuild under those pieces, no new
+    // price on them (order-pieces-out.ts).
+    if (body.items && !isStatusOnly && (await partGone(fresh, id, existing.status))) {
+      return c.json(
+        {
+          success: false,
+          error: "Part of this order is already on a delivery order that has left, so its items can't be added, removed or changed.",
+          reason: "items_locked",
+        },
+        409,
+      );
+    }
 
     // ---------------------------------------------------------------------
     // Edit-eligibility re-check (defense-in-depth, mirrors the
@@ -3609,6 +3637,16 @@ app.put("/:id", async (c) => {
       // another order. Returns 409 Conflict (distinct from 4xx validation
       // errors) so the frontend can render a specific blocked-cancel modal.
       if (newStatus === "CANCELLED") {
+        if (await partGone(fresh, id, existing.status)) {
+          return c.json(
+            {
+              success: false,
+              code: "ON_DELIVERY_NOTE",
+              error: "Cannot cancel: part of this order is already on a delivery order that has left. Cancel that delivery order first.",
+            },
+            409,
+          );
+        }
         await ensureStockOrderSchema(c.var.DB);
         await ensureSpareWipTables(c.var.DB);
         // Cancelling hands the stock pieces to the next order. One that is on a
@@ -3756,6 +3794,8 @@ app.put("/:id", async (c) => {
     let hubName = existing.hubName ?? "";
 
     if (body.customerId) {
+      const notTheirs = await denyForeignCustomerWrite(c, String(body.customerId));
+      if (notTheirs) return notTheirs;
       const customer = await c.var.DB.prepare(
         "SELECT id, name FROM customers WHERE id = ?",
       )
@@ -3786,6 +3826,12 @@ app.put("/:id", async (c) => {
         hubId = null;
         hubName = "";
       }
+    }
+
+    // The confirm button's rule, on the hub this save leaves on the order (HK-0228).
+    if (isDraftToConfirmed) {
+      const noHub = await missingHubError(c.var.DB, { ...existing, customerId, hubId });
+      if (noHub) return c.json({ success: false, error: noHub }, 400);
     }
 
     // --- Merge scalar fields ---
@@ -4578,7 +4624,6 @@ app.put("/:id", async (c) => {
     if (deadStockTaken > 0) {
       await cascadePoCompletionToSO(fresh, [id]);
       await invalidateOrderCascadeSnapshots(c.var.DB, getOrgId(c), "sales");
-      await bumpPoListCacheVersion(c, getOrgId(c));
     }
 
     // A new, revived or resumed order takes the spare pieces that fit.
@@ -4597,9 +4642,9 @@ app.put("/:id", async (c) => {
     //
     // cascadeSOStatusToPOs has just rewritten production_orders.status for
     // every downstream PO, but the dept sheets do NOT read that table live —
-    // they read (1) the production_orders_list_snapshot cache-aside layer and
-    // (2) a KV body keyed by a per-org version. Neither notices a write made
-    // from THIS module, so the shop floor kept seeing the pre-hold rows:
+    // they read a stored list that is looked at again when the per-org version
+    // changes (lib/po-list-cache.ts). It does not notice a write made from
+    // THIS module, so the shop floor kept seeing the pre-hold rows:
     //
     //   2026-07-22 — SO-2607-120 went ON_HOLD at 14:22:26Z and all 6 POs
     //   followed in the same batch, yet the Fab Sew sheet (snapshot built
@@ -4611,9 +4656,8 @@ app.put("/:id", async (c) => {
     // The snapshot layer's own freshness probe is documented as unreliable
     // (mixed TEXT/TIMESTAMP updated_at compares — see snapshot.ts), which is
     // why the hub-change path already wipes explicitly rather than trusting
-    // it. Do the same here, and bump the KV version too: wiping only the
-    // snapshot still leaves a warm KV body serving X-Cache: HIT for the rest
-    // of its 5-minute TTL (BUG-2026-06-09-005, "doing only one layer").
+    // it. Do the same here, and tell the stored production list too: without
+    // that the sheets keep the old rows for up to five minutes.
     //
     // Gated on the cascade actually touching POs so an ordinary field edit
     // pays nothing. Best-effort — the cascade has already committed, so a
@@ -4622,7 +4666,7 @@ app.put("/:id", async (c) => {
       try {
         const orgId = getOrgId(c);
         await invalidateOrderCascadeSnapshots(c.var.DB, orgId, "sales");
-        await bumpPoListCacheVersion(c, orgId);
+        await invalidateProductionListCaches(c, orgId);
       } catch (err) {
         console.warn(
           "[so-status-cascade] cache invalidation failed:",
@@ -4751,7 +4795,6 @@ app.put("/:id", async (c) => {
           if (plan.deadStockTaken > 0) await cascadePoCompletionToSO(fresh, [id]);
           if (heldBack.held.length > 0 || plan.deadStockTaken > 0) {
             await invalidateOrderCascadeSnapshots(c.var.DB, getOrgId(c), "sales");
-            await bumpPoListCacheVersion(c, getOrgId(c));
           }
           spare = await giveSpareToOrder(c, id);
           spare.notes.unshift(...plan.notes, ...describeReturn(back));
@@ -4807,7 +4850,13 @@ app.put("/:id", async (c) => {
       );
     }
 
-    const updated = await fetchSOWithItems(fresh, id);
+    // The sheets show this order's lines, dates, numbers and remarks: they look again
+    // whatever was edited, and the one who saved gets the new list.
+    const onSheets = isDraftToConfirmed || (existing.status !== "DRAFT" && existing.status !== "PENDING");
+    const [updated] = await Promise.all([
+      fetchSOWithItems(fresh, id),
+      onSheets ? invalidateProductionListCaches(c, getOrgId(c)) : null,
+    ]);
     // The general edit path — items, prices, customer, dates — was the single
     // biggest audit blind spot in the module: create, confirm, hub-change and
     // company-reassign were all logged, but a plain PUT rewriting 1,400 lines'
@@ -4939,7 +4988,7 @@ app.patch("/:id/hub", async (c) => {
     //    BOTH the direct FK (delivery_orders.salesOrderId) AND the
     //    per-item join (delivery_order_items.salesOrderNo = companySOId)
     //    so a consolidated DO catches the lock too.
-    const companySOId = so.companySOId ?? "";
+    const companySOId = so.companySOId || null;
     const shippedDoRes = await c.var.DB
       .prepare(
         `SELECT DISTINCT d.doNo, d.status
@@ -5518,6 +5567,7 @@ app.patch("/:id/hub", async (c) => {
     //     per-snapshot errors — a wipe failure must not fail the hub edit
     //     (the cascade has already committed).
     await invalidateHubChangeSnapshots(c.var.DB, getOrgId(c), "sales");
+    await invalidateProductionListCaches(c, getOrgId(c));
 
     // 8. Return refreshed SO header + cascade counts.
     const updated = await c.var.DB
@@ -5575,6 +5625,8 @@ app.patch("/:id/customer", async (c) => {
     if (!newCustomerId) {
       return c.json({ success: false, error: "customerId is required" }, 400);
     }
+    const notTheirs = await denyForeignCustomerWrite(c, newCustomerId);
+    if (notTheirs) return notTheirs;
 
     const so = await c.var.DB
       .prepare(
@@ -5643,7 +5695,7 @@ app.patch("/:id/customer", async (c) => {
       );
     }
 
-    const companySOId = so.companySOId ?? "";
+    const companySOId = so.companySOId || null;
     const shippedDo = await c.var.DB
       .prepare(
         `SELECT DISTINCT d.doNo, d.status
@@ -5930,7 +5982,7 @@ app.patch("/:id/customer", async (c) => {
     try {
       const orgId = getOrgId(c);
       await invalidateHubChangeSnapshots(c.var.DB, orgId, "sales");
-      await bumpPoListCacheVersion(c, orgId);
+      await invalidateProductionListCaches(c, orgId);
     } catch (err) {
       console.warn(
         "[PATCH /api/sales-orders/:id/customer] cache invalidation failed:",
@@ -6175,7 +6227,8 @@ app.patch("/:id/dates", async (c) => {
     // HK-0215 (YH 2026-12-09): a part-delivered order's open lines are already
     // in production, so its new date does not move their production dates.
     const cascade =
-      so.status === "DRAFT" || so.status === "PENDING" || so.status === "DELIVERED" || so.status === "INVOICED"
+      so.status === "DRAFT" || so.status === "PENDING" || so.status === "DELIVERED" || so.status === "INVOICED" ||
+      (await partGone(c.var.DB, so.id, so.status))
         ? null
         : await redateProductionFromSODates(
             c.var.DB,
@@ -6189,7 +6242,7 @@ app.patch("/:id/dates", async (c) => {
     try {
       const orgId = getOrgId(c);
       await invalidateHubChangeSnapshots(c.var.DB, orgId, "sales");
-      await bumpPoListCacheVersion(c, orgId);
+      await invalidateProductionListCaches(c, orgId);
     } catch (err) {
       console.warn(
         "[PATCH /api/sales-orders/:id/dates] cache invalidation failed:",
@@ -6259,6 +6312,9 @@ app.patch("/:id/fabric", async (c) => {
         { success: false, error: `This order is ${so.status} — use Edit while it is a draft; the fabric can't change once it ships.` },
         409,
       );
+    }
+    if (await partGone(db, id, so.status)) {
+      return c.json({ success: false, error: "Part of this order has already left, so the fabric can't change." }, 409);
     }
 
     const items = (
@@ -6380,7 +6436,7 @@ app.patch("/:id/fabric", async (c) => {
     try {
       const orgId = getOrgId(c);
       await invalidateHubChangeSnapshots(db, orgId, "sales");
-      await bumpPoListCacheVersion(c, orgId);
+      await invalidateProductionListCaches(c, orgId);
     } catch (err) {
       console.warn("[PATCH /api/sales-orders/:id/fabric] cache invalidation failed:", err instanceof Error ? err.message : String(err));
     }
@@ -6640,6 +6696,8 @@ app.post("/copy-for-service-order", async (c) => {
     if (!sourceId) {
       return c.json({ success: false, error: "sourceId required" }, 400);
     }
+    const notMine = await denyForeignRecord(c, sourceType === "SO" ? "sales_order" : "consignment_order", sourceId);
+    if (notMine) return notMine;
 
     // Pull source order + lines. SO and CO have parallel schemas but
     // different table names + a couple of column-name differences (no
@@ -7007,6 +7065,9 @@ app.post("/batch-company", async (c) => {
         400,
       );
     }
+    if ((await foreignRecordIds(c, "sales_order", ids)).size > 0) {
+      return c.json({ success: false, error: "Not found" }, 404);
+    }
 
     // Require an explicit target company from the operator — never default
     // silently to HOOKKA on a bulk MOVE (that would be a data-losing surprise).
@@ -7037,7 +7098,7 @@ app.post("/batch-company", async (c) => {
         id: string;
         companySOId: string | null;
         status: string;
-        sales_org_code: string | null;
+        salesOrgCode: string | null;
       }>();
     const rows = rowsRes.results ?? [];
     const byId = new Map(rows.map((r) => [r.id, r]));
@@ -7052,7 +7113,7 @@ app.post("/batch-company", async (c) => {
         id: r.id,
         companySOId: r.companySOId,
         status: r.status,
-        currentCompany: r.sales_org_code,
+        currentCompany: r.salesOrgCode,
       }));
     const decided = classifyBatchReassign(foundRows, targetCompany);
     const notFound = ids
@@ -7080,7 +7141,7 @@ app.post("/batch-company", async (c) => {
       // audit helper is unavailable — the reassignment itself must not fail.
       const before = readCompanyCode(
         null,
-        byId.get(r.id)?.sales_org_code ?? null,
+        byId.get(r.id)?.salesOrgCode ?? null,
       );
       const audit = await buildAuditStatement(c, {
         resource: "sales-orders",

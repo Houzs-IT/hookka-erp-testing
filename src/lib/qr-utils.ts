@@ -3,6 +3,7 @@
 // ============================================================
 import QRCode from "qrcode";
 import { appOrigin, canonicalizeOrigin } from "./app-origin";
+import { isBarcodeToken } from "./job-card-id";
 
 /**
  * Generate a QR code image URL using the free qrserver.com API.
@@ -26,6 +27,39 @@ export function getQRCodeUrl(data: string, size: number = 150): string {
 const qrDataUrlCache = new Map<string, Promise<string>>();
 const QR_CACHE_MAX = 800;
 
+// One code takes 10-30 ms to draw. Hundreds asked for at once were drawn back to back
+// without a pause, and the page stood still for seconds. They are drawn one after
+// another now, and the page gets a turn after every DRAW_MS of drawing.
+const DRAW_MS = 40;
+let lane: Promise<unknown> = Promise.resolve();
+let drawnMs = 0;
+
+/** Lets the page paint and answer clicks. Not a timer: those wait a second in a hidden tab. */
+function letThePageWork(): Promise<void> {
+  return new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => { port1.close(); resolve(); };
+    port2.postMessage(0);
+  });
+}
+
+function inTurn(draw: () => Promise<string>): Promise<string> {
+  const made = lane.then(async () => {
+    if (drawnMs >= DRAW_MS) {
+      await letThePageWork();
+      drawnMs = 0;
+    }
+    const from = performance.now();
+    try {
+      return await draw();
+    } finally {
+      drawnMs += performance.now() - from;
+    }
+  });
+  lane = made.catch(() => {});
+  return made;
+}
+
 /**
  * Generate a QR code as a base64 data URL entirely on the client.
  * Use this for batch sticker printing where dozens/hundreds of QRs are
@@ -47,9 +81,8 @@ export function getQRCodeDataURL(
   const key = `${size}|${margin}|${data}`;
   const hit = qrDataUrlCache.get(key);
   if (hit) return hit;
-  // Promise.resolve().then(...) keeps a synchronous throw inside the library
-  // surfacing as a REJECTION, exactly as the old `async function` wrapper did.
-  const made = Promise.resolve().then(() => QRCode.toDataURL(data, {
+  // A synchronous throw inside the library comes out as a rejection (inTurn is async).
+  const made = inTurn(() => QRCode.toDataURL(data, {
     width: size,
     // A quiet zone (white border) is REQUIRED by the QR spec for a scanner to
     // lock on, and it makes the code tolerant of slight edge-clipping when a
@@ -131,8 +164,8 @@ export function jobCardBarcodeValue(jobCardId: string): string {
 /**
  * Parse a scanned schedule code back to a WIP barcode token, or null when it
  * isn't one of ours. The schedule token is ALL-NUMERIC `<deptNN><8 digits>` =
- * 10 digits (see deriveBarcodeToken); the leading 2 digits are the dept (01–08),
- * which keeps a stray courier barcode (EAN-8 = 8 digits, EAN-13 = 13) AND our
+ * 10 digits (see deriveBarcodeToken); the leading 2 digits are the dept (01–08,
+ * 14 Foam Cutting, 15 Fibre), which keeps a stray courier barcode (EAN-8 = 8 digits, EAN-13 = 13) AND our
  * own QR URLs from matching. The legacy `HKJC:jc-…` Code-128 form (printed
  * before the 2026-06-24 switch to QR) is still accepted. Symbology-agnostic —
  * the same token resolves whether it was scanned off a QR or an old 1D barcode.
@@ -140,7 +173,7 @@ export function jobCardBarcodeValue(jobCardId: string): string {
 export function parseJobCardBarcode(value: string): string | null {
   if (!value) return null;
   const v = value.trim();
-  if (/^0[1-8]\d{8}$/.test(v)) return v; // new 10-digit numeric token
+  if (isBarcodeToken(v)) return v; // new 10-digit numeric token
   if (v.startsWith(JC_BARCODE_PREFIX)) {
     const id = v.slice(JC_BARCODE_PREFIX.length).trim();
     return /^jc-/.test(id) ? id : null; // legacy HKJC:jc-… token

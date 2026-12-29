@@ -15,9 +15,10 @@ import { X } from "lucide-react";
 import { PartyFinanceFields } from "@/components/party/party-finance-fields";
 import type { PartyFinanceValue } from "@/lib/party-finance";
 import { useNavGuard } from "@/lib/use-nav-guard";
+import { SUPPLIER_TERMS, type PaymentTerms } from "@/lib/supplier-terms";
 
 export type SupplierStatus = "ACTIVE" | "INACTIVE" | "BLACKLISTED";
-export type PaymentTerms = "NET15" | "NET30" | "NET45" | "NET60" | "COD";
+export type { PaymentTerms };
 
 export type OrgOption = {
   code: string;
@@ -257,11 +258,9 @@ export function SupplierFormDialog({
                 value={paymentTerms}
                 onChange={(e) => setPaymentTerms(e.target.value as PaymentTerms)}
               >
-                <option value="COD">COD</option>
-                <option value="NET15">Net 15</option>
-                <option value="NET30">Net 30</option>
-                <option value="NET45">Net 45</option>
-                <option value="NET60">Net 60</option>
+                {SUPPLIER_TERMS.map((t) => (
+                  <option key={t.value} value={t.value}>{t.label}</option>
+                ))}
               </select>
             </div>
             <div>

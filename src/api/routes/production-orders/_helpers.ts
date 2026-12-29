@@ -9,9 +9,9 @@ import { buildPoSearchClause, SEARCH_ROW_CAP } from "./po-search";
 import { FINISHED_ON, historyWhere, readHistoryIds, type HistoryPage } from "./po-history";
 import type { Context } from "hono";
 import { canAdvanceToReadyToShip, READY_TO_SHIP_FROM_SQL } from "../../lib/ready-to-ship-guard";
+import { reopenOrders, settleOrders } from "../../lib/order-pieces-out";
 import { cardsBeforePackingDone, isPillow } from "../../../lib/delivery-pipeline";
 import { runSelfApply, memoizeSelfApply } from "../../lib/self-apply";
-import { claimRefresh } from "../../lib/snapshot";
 import type { SupabaseAdapter } from "../../lib/supabase-compat";
 import {
   transitionConsumesUpstream,
@@ -30,6 +30,7 @@ import { postProductionOrdersCompletion } from "../../lib/fg-completion";
 import { archiveUnionSource } from "../../lib/archive-union";
 import {
   consumeRawMaterials,
+  ensureLaborPostMarksTable,
   loadConsumeSettings,
   loadConsumeState,
   loadLaborReads,
@@ -64,12 +65,12 @@ import { sentTransition } from "../../lib/job-card-sent";
 import { applyPackingRack } from "../../lib/packing-rack-write";
 import { getOrgId, tryGetOrgId, DEFAULT_ORG_ID } from "../../lib/tenant";
 import { cardsFilledFromSpare, describeReturn, NO_WORKER_ON_STOCK_STEP, planSpareReturn, stockFilledAmong, type SpareReturnPlan } from "../../lib/spare-wip-store";
-import { giveSpareToOrder, offerStockToOrders, spareActor, stampSpareMarks } from "../../lib/spare-wip-hooks";
+import { giveSpareToOrder, offerStockToOrders, spareActor, stampSpareMarks, type SpareLook } from "../../lib/spare-wip-hooks";
 import { cancelIntoSpare, finishedSteps, syncStockPiece, syncStockPieces, takeStockPieceBack } from "../../lib/work-order-stock";
 import { isPartStockOrder } from "../../lib/work-order-tables";
+import { holdUntilSaved, throwIfCanTryAgain, whenSaved } from "../../lib/saved-whole";
 import { DEAD_STOCK_LOCKED, deadStockOrdersAmong, isDeadStockOrder } from "../../lib/dead-stock-marks";
 import {
-  poListCacheVersion,
   invalidateProductionListCaches,
 } from "../../lib/po-list-cache";
 // Phase 6 — parallel event sourcing for JC mutations. appendJobCardEvent
@@ -134,6 +135,7 @@ import {
 } from "../../lib/wip-expected";
 import { branchEndsBelow, directUpstreamInBranch, isSideStart } from "../../lib/branch-upstream";
 import { wipItemType } from "../../lib/wip-reset";
+import { finishFibreWithPacking } from "../../lib/fibre-with-packing";
 import { bumpWorkers, workersOnCards } from "../../lib/worker-pack-version";
 import { todayYmdMY } from "../../../lib/utils";
 import { mytYymm } from "../../../lib/doc-number";
@@ -637,10 +639,10 @@ export type MinimalPOOut = {
   // ON HOLD reason (0185) — sourced from the parent SO / CO, NOT a
   // production_orders column. Like customerSO above, it is emitted here as a
   // declared "" default so the key is ALWAYS present on the returned object
-  // (and therefore in any list snapshot blob); attachCustomerSO() then
+  // (and therefore in any stored list); attachCustomerSO() then
   // overwrites it with the real value at the route boundary. WITHOUT this
   // anchor the field only existed as a transient mutation that the
-  // production_orders_list_snapshot cache dropped, so the grid never saw it
+  // stored list dropped, so the grid never saw it
   // (BUG-2026-06-24-001). The grid reads these only on ON_HOLD rows.
   holdReason: string;
   heldBy: string;
@@ -869,6 +871,13 @@ export function groupJobCardsByPoId(
   return byPo;
 }
 
+/** The parts of one step (base, cushion, arms) in the order's own order, which wipKey
+ *  carries. The database hands them out as they lie on disk, and that changes with every scan. */
+function byStepThenPart(a: JobCardRow, b: JobCardRow): number {
+  const [x, y] = a.wipKey === b.wipKey ? [a.id, b.id] : [a.wipKey ?? "", b.wipKey ?? ""];
+  return a.sequence - b.sequence || (x < y ? -1 : x > y ? 1 : 0);
+}
+
 export function rowToMinimalPO(
   row: ProductionOrderRow,
   jobCards: JobCardRow[] = [],
@@ -941,7 +950,7 @@ export function rowToMinimalPO(
         (jcByPoId.get(row.id) ?? []).slice()
       : jobCards.filter((j) => j.productionOrderId === row.id)
   )
-    .sort((a, b) => a.sequence - b.sequence)
+    .sort(byStepThenPart)
     .map((j) => {
       const jc = rowToMinimalJobCard(
         j,
@@ -1342,11 +1351,11 @@ export async function fetchPiecesDoneByJc(
 // 35 days a completed order stays, department, dates, scope). The whole history
 // keeps the one unfiltered count above.
 const PIECES_BY_ORDER_MAX = 3000;
-async function fetchPiecesDoneByOrders(
+export async function fetchPiecesDoneByOrders(
   db: D1Database,
   orgId: string,
   poIds: string[],
-  jcSource: string,
+  jcSource = "job_cards",
 ): Promise<Map<string, number>> {
   const rows = await fetchInChunks<{ jobCardId: string; piecesDone: number }>(
     db,
@@ -1365,33 +1374,8 @@ async function fetchPiecesDoneByOrders(
   return new Map(rows.map((r) => [r.jobCardId, Number(r.piecesDone) || 0]));
 }
 
-export async function fetchAllPOs(
-  db: D1Database,
-  orgId: string,
-): Promise<ProductionOrderOut[]> {
-  const [pos, jcs, pics] = await Promise.all([
-    db
-      .prepare(
-        "SELECT * FROM production_orders WHERE orgId = ? ORDER BY created_at DESC, id DESC",
-      )
-      .bind(orgId)
-      .all<ProductionOrderRow>(),
-    db
-      .prepare("SELECT * FROM job_cards WHERE orgId = ?")
-      .bind(orgId)
-      .all<JobCardRow>(),
-    db
-      .prepare("SELECT * FROM piece_pics WHERE orgId = ?")
-      .bind(orgId)
-      .all<PiecePicRow>(),
-  ]);
-  // Tier B B1 (2026-05-21) — batched O(N+M) conversion. Same output as
-  // .map(rowToPO) but ~400× cheaper at current data scale.
-  return rowsToPOsBatch(pos.results ?? [], jcs.results ?? [], pics.results ?? []);
-}
-
-// Variant of fetchAllPOs that supports server-side status filtering and
-// optional omission of inlined jobCards. Used by the list endpoint so the
+// Loads the orders with server-side status filtering and optional omission
+// of inlined jobCards. Used by the list endpoint so the
 // Production page can avoid shipping every PO + every JC on mount.
 //
 // - statuses: if provided (non-empty), applies `WHERE status IN (...)` at the
@@ -1439,9 +1423,11 @@ export async function attachCustomerSO(
     heldAt?: string;
     jobCards?: Array<{ id: string; fromSpare?: string; fromSpareOn?: string; fromSpareBy?: string; fromSpareAt?: string }>;
   }>,
+  /** The dead stock marks when the caller has read them; null leaves them off. */
+  spare?: SpareLook | null,
 ): Promise<void> {
   if (pos.length === 0) return;
-  await stampSpareMarks(db, pos);
+  if (spare !== null) await stampSpareMarks(db, pos, spare);
   const soIds = Array.from(
     new Set(pos.map((p) => p.salesOrderId).filter(Boolean)),
   );
@@ -1625,7 +1611,7 @@ export async function attachSofaGroupSpecials(db: D1Database, pos: SofaGroupPo[]
       queries.push(
         db
           .prepare(
-            `SELECT salesOrderId, consignmentOrderId, productCode, fabricCode, specialOrder, lineNo FROM production_orders WHERE itemCategory = 'SOFA' AND status <> 'CANCELLED' AND ${col} IN (${slice.map(() => "?").join(",")})`,
+            `SELECT salesOrderId, consignmentOrderId, productCode, fabricCode, specialOrder, lineNo FROM production_orders WHERE itemCategory = 'SOFA' AND status <> 'CANCELLED' AND ${col} IN (${slice.map(() => "?").join(",")}) ORDER BY id`,
           )
           .bind(...slice)
           .all(),
@@ -1656,72 +1642,31 @@ export async function attachSofaGroupSpecials(db: D1Database, pos: SofaGroupPo[]
   }
 }
 
-// The queries and lookup maps fetchFilteredPOs and fetchPOBatches share.
-async function preparePoList(
-  db: D1Database,
-  orgId: string,
-  statuses: string[] | null,
-  includeJobCards: boolean,
-  includeArchive = false,
-  minimal = false,
-  deptFilter: string | null = null,
-  dueFrom: string | null = null,
-  dueTo: string | null = null,
-  catFilter: string | null = null,
-  // Phase 4 (2026-05-24): when true, drop COMPLETED / TRANSFERRED / CANCELLED
-  // PO rows at SQL level. FE passes this on dept tabs by default since
-  // its column filter already hides those statuses client-side. Cuts wire
-  // + parse cost by ~60% on a typical dept tab.
-  excludeCompleted = false,
-  // Sticker-print scope: when non-empty, only POs whose id / poNo / companySOId
-  // / salesOrderId / companyCOId / consignmentOrderId is in this set come back
-  // (2026-06-24 — Fab Sew / Foam print fetch only the visible orders + their
-  // SO/CO group, not the whole org).
-  scopeTokens: string[] | null = null,
-  // Row-level customer scope (owner 2026-08-05: a salesperson sees their own
-  // customers' production orders). Passed in rather than resolved here because
-  // this helper takes a db handle, not a request context. Null = unscoped.
-  customerScope: { clause: string; binds: string[] } | null = null,
-  // Top-bar search (HK-0225): match the nine searchable fields in SQL. Null = no search.
-  searchTerm: string | null = null,
-  searchLimit: number = SEARCH_ROW_CAP,
-  // "Show older": one page of the finished orders excludeCompleted leaves out.
-  history: HistoryPage | null = null,
-) {
-  // Load the (category, deptCode) → days map once per request. Drives the
-  // derived `expectedDueDate` field on each JC — the FE compares it
-  // against the persisted `dueDate` to flip the Production overview cell
-  // text to teal when an operator has manually moved a JC off the
-  // current leadtime plan. Single round-trip; safe to fail-soft (a null
-  // map yields expectedDueDate = "" which the FE treats as "on plan").
-  // Perf 2026-05-22 — kick the lead-time query off here but DON'T await it
-  // yet; it's joined into the Promise.all with the BOM/siblings fetch below
-  // so the two run in parallel instead of as two serial Hyperdrive
-  // round-trips. leadTimeMap is only consumed after that await.
-  const leadTimeP = loadLeadTimes(db).catch(() => null);
+/** What narrows a production order list. */
+export type PoListFilter = {
+  statuses?: string[] | null;
+  deptFilter?: string | null;
+  dueFrom?: string | null;
+  dueTo?: string | null;
+  catFilter?: string | null;
+  excludeCompleted?: boolean;
+  scopeTokens?: string[] | null;
+  customerScope?: { clause: string; binds: string[] } | null;
+  searchTerm?: string | null;
+  history?: HistoryPage | null;
+};
+
+/** Which orders a list shows, as one WHERE on production_orders. The list asks
+ *  it for its rows, kept-list.ts for the marks of the same rows. */
+export function poListWhere(orgId: string, filter: PoListFilter, poSource = "production_orders", jcSource = "job_cards") {
+  const {
+    statuses = null, deptFilter = null, dueFrom = null, dueTo = null, catFilter = null, excludeCompleted = false,
+    scopeTokens = null, customerScope = null, searchTerm = null, history = null,
+  } = filter;
   const hasFilter = Array.isArray(statuses) && statuses.length > 0;
   const placeholders = hasFilter
     ? statuses.map(() => "?").join(",")
     : "";
-  // Phase-5: when includeArchive is set, UNION hot + archive. Hot rows get
-  // a projected '' archivedAt so the column lists align with the archive
-  // table. rowToPO ignores columns it doesn't know about.
-  // includeArchive UNION: route BOTH the po and jc sources through the
-  // self-healing helper (introspects + brings the archive into column parity,
-  // emits an explicit ordered column list — see src/api/lib/archive-union.ts).
-  // Falls back to the legacy SELECT * literal only if introspection fails.
-  const poSource = includeArchive
-    ? (await archiveUnionSource(db, "production_orders", "production_orders_archive")) ??
-      `(SELECT *, '' AS "archivedAt" FROM production_orders
-        UNION ALL
-        SELECT * FROM production_orders_archive)`
-    : "production_orders";
-  const jcSource = includeArchive
-    ? (await archiveUnionSource(db, "job_cards", "job_cards_archive")) ??
-      `(SELECT *, '' AS "archivedAt" FROM job_cards
-        UNION ALL
-        SELECT * FROM job_cards_archive)`
-    : "job_cards";
   // Sprint 4: orgId is always the leading WHERE predicate. Status filter
   // becomes an AND clause when present.
   // dueFrom / dueTo: date window applied differently depending on context:
@@ -1825,7 +1770,10 @@ async function preparePoList(
   // least one PO with the requested dept's JC). Was previously returning
   // every PO in the org, leaving the FE to filter ~1086 → 464 rows; now
   // the SQL does that filter, cutting another ~50% from the response.
-  const deptScopeWhere = deptFilter
+  // With dates there is nothing left to ask: the EXISTS above already wants
+  // a card of the department on the order itself.
+  const deptScope = deptFilter && dueClauses.length === 0;
+  const deptScopeWhere = deptScope
     ? ` AND id IN (
         SELECT po.id FROM ${poSource} po
         WHERE po.orgId = ?
@@ -1839,7 +1787,7 @@ async function preparePoList(
                     JOIN ${jcSource} jc3 ON jc3.productionOrderId = po3.id
                     WHERE jc3.orgId = ? AND jc3.departmentCode = ? AND po3.companyCOId IS NOT NULL))))`
     : '';
-  const deptScopeBinds: string[] = deptFilter
+  const deptScopeBinds: string[] = deptScope
     ? [orgId, orgId, deptFilter, orgId, deptFilter, orgId, deptFilter]
     : [];
   // Sticker-print scope (2026-06-24): match an order by ANY of its identifying
@@ -1874,9 +1822,130 @@ async function preparePoList(
   const poWhereBinds: unknown[] = hasFilter
     ? [orgId, ...(statuses as string[]), ...deptScopeBinds, ...dueBindings, ...catBindings, ...scopeBinds, ...searchBinds, ...custBinds]
     : [orgId, ...deptScopeBinds, ...dueBindings, ...catBindings, ...scopeBinds, ...searchBinds, ...custBinds];
+  return { poWhereSql, poWhereBinds };
+}
+
+// Smart wipKey-aware narrow (2026-05-11 F2): the previous "PO-set narrow
+// only, JC fan-out full" path returned ~14 JCs/PO × hundreds of POs on
+// wide date ranges (~8 MB / 5s on /production/upholstery profile). The
+// frontend picker (production/index.tsx L1914) only needs:
+//   - the active dept's JCs (current row in the DataGrid), AND
+//   - JCs whose wipKey matches an active-dept JC's wipKey on that SAME PO
+//     (the upstream / downstream cells in the row's wipKey chain), AND
+//   - FAB_CUT JCs unconditionally (Option C merged FC has a different
+//     wipKey schema that won't match downstream per-piece wipKeys).
+//
+// Plus the sofa PACKING merge case: when the active-dept JC has wipKey
+// 'FG' on a PO, every JC on that PO is needed (the upstream component
+// branches don't share the FG wipKey but their dates feed the merge-row
+// display). Mirrors the comment in fetchPaginatedPOs L1338 — same rule,
+// single-query implementation.
+//
+// Result: ~8 MB → ~1.5 MB for wide ranges; daily-slice payloads
+// unchanged. The `jc` alias on the outer table enables the EXISTS
+// correlations that filter at row level rather than table level.
+// FAB_CUT page exception (fix 2026-05-18 — regression from d8ec903
+// "restore slim non-active-dept JC shape + wipKey narrow", 2026-05-12):
+// the Option-C merged FAB_CUT JC has a wipKey schema
+// (`{poId|companySOId}::baseModel::fabric::FAB_CUT`) that NEVER matches
+// the per-piece downstream wipKeys. The row-level wipKey narrow below
+// therefore strips every FAB_SEW / FOAM / … JC from the Fab Cut sheet
+// payload, so the sheet's "Fab Sew" (and other prev/next-dept) date
+// columns render "—" on every row. On the Fab Cut page we keep ONLY the
+// PO-set membership filter and return all departments' JCs for the
+// FC-related PO set — restores the pre-d8ec903 behaviour for THIS page
+// only; every other dept page keeps the slim wipKey narrow + payload win.
+export function deptCardNarrow(deptFilter: string | null, jcSource = "job_cards"): { sql: string; binds: string[] } {
+  if (!deptFilter || deptFilter === "FAB_CUT") return { sql: "", binds: [] };
+  const sql = `
+        AND (
+          jc.departmentCode = ?
+          OR jc.departmentCode = 'FAB_CUT'
+          OR (jc.wipKey IS NOT NULL AND EXISTS (
+                SELECT 1 FROM ${jcSource} jcm
+                WHERE jcm.productionOrderId = jc.productionOrderId
+                  AND jcm.departmentCode = ?
+                  AND jcm.wipKey = jc.wipKey))
+          OR EXISTS (
+                SELECT 1 FROM ${jcSource} jcfg
+                WHERE jcfg.productionOrderId = jc.productionOrderId
+                  AND jcfg.departmentCode = ?
+                  AND jcfg.wipKey = 'FG')
+        )`;
+  return { sql, binds: [deptFilter, deptFilter, deptFilter] };
+}
+
+// The queries and lookup maps fetchFilteredPOs and fetchPOBatches share.
+async function preparePoList(
+  db: D1Database,
+  orgId: string,
+  statuses: string[] | null,
+  includeJobCards: boolean,
+  includeArchive = false,
+  minimal = false,
+  deptFilter: string | null = null,
+  dueFrom: string | null = null,
+  dueTo: string | null = null,
+  catFilter: string | null = null,
+  // Phase 4 (2026-05-24): when true, drop COMPLETED / TRANSFERRED / CANCELLED
+  // PO rows at SQL level. FE passes this on dept tabs by default since
+  // its column filter already hides those statuses client-side. Cuts wire
+  // + parse cost by ~60% on a typical dept tab.
+  excludeCompleted = false,
+  // Sticker-print scope: when non-empty, only POs whose id / poNo / companySOId
+  // / salesOrderId / companyCOId / consignmentOrderId is in this set come back
+  // (2026-06-24 — Fab Sew / Foam print fetch only the visible orders + their
+  // SO/CO group, not the whole org).
+  scopeTokens: string[] | null = null,
+  // Row-level customer scope (owner 2026-08-05: a salesperson sees their own
+  // customers' production orders). Passed in rather than resolved here because
+  // this helper takes a db handle, not a request context. Null = unscoped.
+  customerScope: { clause: string; binds: string[] } | null = null,
+  // Top-bar search (HK-0225): match the nine searchable fields in SQL. Null = no search.
+  searchTerm: string | null = null,
+  searchLimit: number = SEARCH_ROW_CAP,
+  // "Show older": one page of the finished orders excludeCompleted leaves out.
+  history: HistoryPage | null = null,
+) {
+  // Load the (category, deptCode) → days map once per request. Drives the
+  // derived `expectedDueDate` field on each JC — the FE compares it
+  // against the persisted `dueDate` to flip the Production overview cell
+  // text to teal when an operator has manually moved a JC off the
+  // current leadtime plan. Single round-trip; safe to fail-soft (a null
+  // map yields expectedDueDate = "" which the FE treats as "on plan").
+  // Perf 2026-05-22 — kick the lead-time query off here but DON'T await it
+  // yet; it's joined into the Promise.all with the BOM/siblings fetch below
+  // so the two run in parallel instead of as two serial Hyperdrive
+  // round-trips. leadTimeMap is only consumed after that await.
+  const leadTimeP = loadLeadTimes(db).catch(() => null);
+  // Phase-5: when includeArchive is set, UNION hot + archive. Hot rows get
+  // a projected '' archivedAt so the column lists align with the archive
+  // table. rowToPO ignores columns it doesn't know about.
+  // includeArchive UNION: route BOTH the po and jc sources through the
+  // self-healing helper (introspects + brings the archive into column parity,
+  // emits an explicit ordered column list — see src/api/lib/archive-union.ts).
+  // Falls back to the legacy SELECT * literal only if introspection fails.
+  const poSource = includeArchive
+    ? (await archiveUnionSource(db, "production_orders", "production_orders_archive")) ??
+      `(SELECT *, '' AS "archivedAt" FROM production_orders
+        UNION ALL
+        SELECT * FROM production_orders_archive)`
+    : "production_orders";
+  const jcSource = includeArchive
+    ? (await archiveUnionSource(db, "job_cards", "job_cards_archive")) ??
+      `(SELECT *, '' AS "archivedAt" FROM job_cards
+        UNION ALL
+        SELECT * FROM job_cards_archive)`
+    : "job_cards";
+  const { poWhereSql, poWhereBinds } = poListWhere(
+    orgId,
+    { statuses, deptFilter, dueFrom, dueTo, catFilter, excludeCompleted, scopeTokens, customerScope, searchTerm, history },
+    poSource,
+    jcSource,
+  );
   // A search keeps only the newest searchLimit + 1 matches (the extra row
   // proves a cut).
-  const searchLimitSql = search ? ` LIMIT ${searchLimit + 1}` : "";
+  const searchLimitSql = searchTerm !== null ? ` LIMIT ${searchLimit + 1}` : "";
   const poSql = `SELECT * FROM ${poSource} WHERE ${poWhereSql} ORDER BY created_at DESC, id DESC${searchLimitSql}`;
   let poStmt = db.prepare(poSql).bind(...poWhereBinds);
   if (history) {
@@ -1937,54 +2006,7 @@ async function preparePoList(
   // Cross-PO sibling subquery still widens the PO set within a SO group
   // so the merged FAB_CUT JC + sibling rows are returned together. CO-
   // origin POs use companyCOId.
-  // Smart wipKey-aware narrow (2026-05-11 F2): the previous "PO-set narrow
-  // only, JC fan-out full" path returned ~14 JCs/PO × hundreds of POs on
-  // wide date ranges (~8 MB / 5s on /production/upholstery profile). The
-  // frontend picker (production/index.tsx L1914) only needs:
-  //   - the active dept's JCs (current row in the DataGrid), AND
-  //   - JCs whose wipKey matches an active-dept JC's wipKey on that SAME PO
-  //     (the upstream / downstream cells in the row's wipKey chain), AND
-  //   - FAB_CUT JCs unconditionally (Option C merged FC has a different
-  //     wipKey schema that won't match downstream per-piece wipKeys).
-  //
-  // Plus the sofa PACKING merge case: when the active-dept JC has wipKey
-  // 'FG' on a PO, every JC on that PO is needed (the upstream component
-  // branches don't share the FG wipKey but their dates feed the merge-row
-  // display). Mirrors the comment in fetchPaginatedPOs L1338 — same rule,
-  // single-query implementation.
-  //
-  // Result: ~8 MB → ~1.5 MB for wide ranges; daily-slice payloads
-  // unchanged. The `jc` alias on the outer table enables the EXISTS
-  // correlations that filter at row level rather than table level.
-  // FAB_CUT page exception (fix 2026-05-18 — regression from d8ec903
-  // "restore slim non-active-dept JC shape + wipKey narrow", 2026-05-12):
-  // the Option-C merged FAB_CUT JC has a wipKey schema
-  // (`{poId|companySOId}::baseModel::fabric::FAB_CUT`) that NEVER matches
-  // the per-piece downstream wipKeys. The row-level wipKey narrow below
-  // therefore strips every FAB_SEW / FOAM / … JC from the Fab Cut sheet
-  // payload, so the sheet's "Fab Sew" (and other prev/next-dept) date
-  // columns render "—" on every row. On the Fab Cut page we keep ONLY the
-  // PO-set membership filter and return all departments' JCs for the
-  // FC-related PO set — restores the pre-d8ec903 behaviour for THIS page
-  // only; every other dept page keeps the slim wipKey narrow + payload win.
-  const skipRowNarrow = deptFilter === "FAB_CUT";
-  const jcRowNarrow = skipRowNarrow
-    ? ""
-    : `
-        AND (
-          jc.departmentCode = ?
-          OR jc.departmentCode = 'FAB_CUT'
-          OR (jc.wipKey IS NOT NULL AND EXISTS (
-                SELECT 1 FROM ${jcSource} jcm
-                WHERE jcm.productionOrderId = jc.productionOrderId
-                  AND jcm.departmentCode = ?
-                  AND jcm.wipKey = jc.wipKey))
-          OR EXISTS (
-                SELECT 1 FROM ${jcSource} jcfg
-                WHERE jcfg.productionOrderId = jc.productionOrderId
-                  AND jcfg.departmentCode = ?
-                  AND jcfg.wipKey = 'FG')
-        )`;
+  const narrow = deptCardNarrow(deptFilter, jcSource);
   const jcWhereDept = deptFilter
     ? ` jc WHERE jc.orgId = ? AND jc.productionOrderId IN (
           SELECT po.id FROM production_orders po
@@ -1999,16 +2021,12 @@ async function preparePoList(
                       JOIN ${jcSource} jc3 ON jc3.productionOrderId = po3.id
                       WHERE jc3.orgId = ? AND jc3.departmentCode = ? AND po3.companyCOId IS NOT NULL)))
         )` +
-      jcRowNarrow
+      narrow.sql
     : "";
   // Positional binds for jcWhereDept, kept in lockstep with the SQL above
-  // so the two can't drift. 8 binds for the PO-set
-  // membership filter; +3 deptFilter binds for the row-level wipKey narrow
-  // when it's present (every dept except FAB_CUT).
+  // so the two can't drift: 8 for the PO-set membership filter, then the narrow's own.
   const jcWhereBinds: string[] = deptFilter
-    ? skipRowNarrow
-      ? [orgId, orgId, orgId, deptFilter, orgId, deptFilter, orgId, deptFilter]
-      : [orgId, orgId, orgId, deptFilter, orgId, deptFilter, orgId, deptFilter, deptFilter, deptFilter, deptFilter]
+    ? [orgId, orgId, orgId, deptFilter, orgId, deptFilter, orgId, deptFilter, ...narrow.binds]
     : [];
 
   // Pre-load BOM templates ONCE for this request so the per-FAB_CUT-JC
@@ -2485,10 +2503,10 @@ export async function fetchPO(
 
 // Cache-bypassing single-PO read in the SAME minimal shape the list endpoint
 // returns (rowToMinimalPO). Reads the ONE production order + its job_cards
-// DIRECTLY from the DB — no KV, no production_orders_list_snapshot, no
+// DIRECTLY from the DB — no stored list, no
 // serve-stale path — so a freshly-written PIC / completion can be shown
-// deterministically right after the write (the list's serve-stale snapshot can
-// hand back the pre-write row for the ~1-3 min rebuild window, which is the
+// deterministically right after the write (the list may hand back the
+// pre-write row until its copy is renewed, which is the
 // 8-times-patched "flicker"). Mirrors the minimal branch of fetchFilteredPOs
 // (leadTime + BOM + sofa-sibling preloads → rowToMinimalPO + fetchPiecesDoneByJc),
 // scoped to this single PO. deptFilter is threaded through so non-active-dept
@@ -3007,8 +3025,10 @@ export async function applyWipInventoryChange(
   await applyCardWipChange(db, poRow, jcRow, newStatus, allJcRows, prevStatus, options);
   // Every completion path ends here, so an extra piece of a production order
   // enters (or leaves) spare WIP here, whichever path finished it.
+  // After the card is saved: it offers the piece to other orders. One that did not
+  // get there is picked up by settleStockPieces.
   if (poRow.isStock || (poRow as { is_stock?: unknown }).is_stock) {
-    await syncStockPiece(db, options.orgId ?? DEFAULT_ORG_ID, jcRow.id);
+    await whenSaved(db, (saved) => syncStockPiece(saved, options.orgId ?? DEFAULT_ORG_ID, jcRow.id));
   }
 }
 
@@ -3051,6 +3071,9 @@ export async function applyCardWipChange(
     await addAlsoDoneSewn(db, fabric, options.alsoDone, jcRow.id);
   }
   const moves = await planWipMoves(db, poRow, jcRow, newStatus, allJcRows, prevStatus, fabric);
+  // By code, as writeWipMoves: two cards that share rows wait for each other in turn.
+  // The moves of one code stay in their order.
+  moves.sort((a, b) => a.code.localeCompare(b.code));
   for (const move of overtaken ? moves.map(onlyIfThere) : moves) await writeWipMove(db, move);
 }
 
@@ -3276,7 +3299,7 @@ async function claimWipTransitions(
                     AND prior.job_card_id = v.column2
                     AND prior.from_status IS NOT DISTINCT FROM v.column3
                     AND prior.to_status = v.column4)
-           FROM (SELECT t.*, COALESCE(to_timestamp(CAST(t.column6 AS DOUBLE PRECISION)), NOW()) AS written_at
+           FROM (SELECT t.*, COALESCE(to_timestamp(CAST(t.column6 AS DOUBLE PRECISION)), clock_timestamp()) AS written_at
                    FROM (VALUES ${tuples(rows)}) AS t) AS v
           WHERE CASE WHEN v.column6 IS NULL THEN (
                   SELECT latest.to_status || '>' || COALESCE(latest.from_status, '~')
@@ -3827,10 +3850,16 @@ type GateOrder = Pick<
  *  decides it. `siblings` are all its orders, `cards` theirs before PACKING. */
 function decideReadiness(
   status: string,
-  siblings: GateOrder[],
-  cards: GateCard[],
+  orders: GateOrder[],
+  allCards: GateCard[],
 ): { moveTo: "READY_TO_SHIP" | "IN_PRODUCTION" | null; stockIn: string[]; stockOut: string[] } {
   const nothing = { moveTo: null, stockIn: [], stockOut: [] };
+  // A cancelled production order makes nothing: it neither holds the rest back
+  // nor is stocked in (BUG-2026-12-24-901; the rule of allOrdersCompletedSql).
+  const siblings = orders.filter((po) => po.status !== "CANCELLED");
+  if (siblings.length === 0) return nothing;
+  const making = new Set(siblings.map((po) => po.id));
+  const cards = allCards.filter((j) => making.has(j.productionOrderId));
   // HK-0118: an SO with no card before PACKING still runs the rollback half,
   // or un-completing its cards leaves it READY_TO_SHIP with nothing finished.
   // Pillow-only SOs reach READY_TO_SHIP here, before PACKING (isPillow).
@@ -4258,6 +4287,32 @@ function coStatusHistory(db: D1Database, history: string[][], movedAt: string): 
 // Idempotent: if the CO is already DELIVERED, this is a no-op. Re-running
 // after every CN status change is safe.
 // ----------------------------------------------------------------------------
+
+/**
+ * Every CN of the order is FULLY_SOLD or CLOSED (RETURNED is not done: the goods came
+ * back), and no piece of the order is still without a CN. The sales orders' rule
+ * (order-pieces-out.ts). A CN line that names no production order carries whatever is
+ * left, as before.
+ */
+async function consignmentOrderDone(db: D1Database, coId: string): Promise<boolean> {
+  const row = await db
+    .prepare(
+      `SELECT
+         (SELECT COUNT(*) FROM consignment_notes n WHERE n.consignmentOrderId = ?) AS notes,
+         (SELECT COUNT(*) FROM consignment_notes n
+           WHERE n.consignmentOrderId = ? AND n.status NOT IN ('FULLY_SOLD', 'CLOSED')) AS "openNotes",
+         (SELECT COUNT(*) FROM consignment_items i JOIN consignment_notes n ON n.id = i.consignmentNoteId
+           WHERE n.consignmentOrderId = ? AND COALESCE(i.productionOrderId, '') = '') AS unnamed,
+         (SELECT COUNT(*) FROM production_orders po
+           WHERE po.consignmentOrderId = ? AND po.status <> 'CANCELLED'
+             AND NOT EXISTS (SELECT 1 FROM consignment_items i WHERE i.productionOrderId = po.id)) AS waiting`,
+    )
+    .bind(coId, coId, coId, coId)
+    .first<{ notes: number; openNotes: number; unnamed: number; waiting: number }>();
+  if (!row || Number(row.notes) === 0 || Number(row.openNotes) > 0) return false;
+  return Number(row.waiting) === 0 || Number(row.unnamed) > 0;
+}
+
 export async function cascadeCNCompletionToCO(
   db: D1Database,
   consignmentOrderId: string | null,
@@ -4269,18 +4324,7 @@ export async function cascadeCNCompletionToCO(
     .bind(consignmentOrderId)
     .first<{ id: string; status: string }>();
   if (!co) return;
-  const siblings = await db
-    .prepare("SELECT status FROM consignment_notes WHERE consignmentOrderId = ?")
-    .bind(consignmentOrderId)
-    .all<{ status: string }>();
-  const sibList = siblings.results ?? [];
-  // Need at least one CN AND every CN must be FULLY_SOLD or CLOSED.
-  // RETURNED is intentionally NOT counted as "done" — the goods came back,
-  // the CO should not flip DELIVERED.
-  const allDone =
-    sibList.length > 0 &&
-    sibList.every((c) => c.status === "FULLY_SOLD" || c.status === "CLOSED");
-  if (allDone && co.status !== "DELIVERED") {
+  if (co.status !== "DELIVERED" && (await consignmentOrderDone(db, consignmentOrderId))) {
     const now = new Date().toISOString();
     await db.batch([
       db
@@ -4331,16 +4375,8 @@ export async function cascadeCNReversalToCO(
     .first<{ id: string; status: string }>();
   if (!co) return;
   if (co.status !== "DELIVERED") return; // Only bump back from DELIVERED.
-  // Re-check: if sibling CNs are still all FULLY_SOLD/CLOSED, do nothing.
-  const siblings = await db
-    .prepare("SELECT status FROM consignment_notes WHERE consignmentOrderId = ?")
-    .bind(consignmentOrderId)
-    .all<{ status: string }>();
-  const sibList = siblings.results ?? [];
-  const stillAllDone =
-    sibList.length > 0 &&
-    sibList.every((c) => c.status === "FULLY_SOLD" || c.status === "CLOSED");
-  if (stillAllDone) return;
+  // Re-check: if everything is still sold or closed, do nothing.
+  if (await consignmentOrderDone(db, consignmentOrderId)) return;
   const now = new Date().toISOString();
   await db.batch([
     db
@@ -4706,6 +4742,8 @@ type SavingRow = {
   // happened — but a silent failure here is "doc posted, stock never moved",
   // and the operator sees a clean success. Surfaced on the response.
   movementErrors: string[];
+  /** Its labour was stored together with the card. */
+  laborPosted?: boolean;
 };
 type SavingCard = SavingRow & { change: CardChange };
 
@@ -4738,9 +4776,12 @@ const LAST_CHUNK_END_MS = 21_000;
 // shortcut: one Sheets sync per card, capped at the old bulk maximum (Google
 // allows about 60 writes a minute). Batch the writes per tab to lift it.
 const SHEET_SYNC_CAP = 50;
+// Fibre is finished card by card. What a very large Packing save has no time for
+// is left to the five-minute job (lib/fibre-with-packing.ts).
+const FIBRE_MS = 4_000;
 const MAX_WRITE_ATTEMPTS = 3;
 
-type TransactingDb = D1Database & Partial<Pick<SupabaseAdapter, "allOrNothing">>;
+type TransactingDb = D1Database & Partial<Pick<SupabaseAdapter, "allOrNothing" | "inTransaction">>;
 /** The rows of a group that were saved, and the cards as they then were. */
 type Written = Pick<GroupReads, "cards" | "newer"> & {
   saved: SavingRow[];
@@ -4764,6 +4805,7 @@ export async function applyPoUpdates(
   await ensureJobCardCompletedAt(db);
 
   const postsStock = rows.some((r) => r.body.status);
+  if (postsStock) await ensureLaborPostMarksTable(db);
   const outcomes: PoUpdateOutcome[] = [];
   let longestChunkMs = 0;
   let longestPostMs = 0;
@@ -4811,7 +4853,16 @@ export async function applyPoUpdates(
     stampFailure ??= await stampAndLog(save, written.saved.filter(hasCard));
     // Inside a transaction nothing is saved yet: writeTogether does this after the commit.
     if (!inTransaction) await bumpWorkers(db, written.people);
-    await postWip(save, written.saved.filter(isMoving));
+    const moving = written.saved.filter(isMoving);
+    // One card takes its labour along; of many it is posted together, after the commit.
+    // Before the WIP stock, whose rows other orders wait for.
+    if (inTransaction && rows.length === 1) {
+      for (const row of moving.filter(isFinished)) {
+        await postJobCardLabor(c.var.DB, row.change.updated.id, row.existing.id);
+        row.laborPosted = true;
+      }
+    }
+    await postWip(save, moving);
   };
   // Rows in a row that were saved only outside a transaction. One is a bad row;
   // two is a cause they share, and splitting down to every row would take too long.
@@ -4825,7 +4876,7 @@ export async function applyPoUpdates(
     const before = longestChunkMs;
     let part = nothingWritten();
     const cardIds = indexes.flatMap((index) => rows[index].body.jobCardId ?? []);
-    if (savedAlone < 2 && (await inOneTransaction(c, cardIds, () => writeGroup(group, part, true)))) {
+    if (savedAlone < 2 && (await inOneTransaction(c, cardIds, () => writeGroup(group, part, true), rows.length === 1))) {
       await bumpWorkers(db, part.people);
       if (part.saved.length > 0) savedAlone = 0;
     } else {
@@ -4853,7 +4904,7 @@ export async function applyPoUpdates(
     if (outOfTime()) continue;
     const written = nothingWritten();
     try {
-      await (postsStock && rows.length > 1 && db.allOrNothing ? writeTogether(group, written) : writeGroup(group, written));
+      await (postsStock && db.allOrNothing && !db.inTransaction ? writeTogether(group, written) : writeGroup(group, written));
       const postStartedAt = Date.now();
       await postSaved(save, written.saved, materialDraws(written, written.saved, turnOf));
       longestPostMs = Math.max(longestPostMs, Date.now() - postStartedAt);
@@ -4898,14 +4949,10 @@ export async function applyPoUpdates(
   }
   // A 500 may have come after its card was written.
   if (outcomes.some((o) => o.ok || o.response.status === 500)) {
-    // Invalidate every cached GET / read for this org so the operator's own
-    // edit is reflected on the very next list fetch. Mirror the scan path: bump
-    // the KV version key AND mark the dept-sheet snapshot stale. Bumping the KV
-    // version alone left the Layer-2 snapshot serving the pre-edit row for up to
-    // ~1-3 min, which the operator saw as their just-removed completion date /
-    // PIC flickering back in, then vanishing again once the snapshot finally
-    // caught up (BUG-2026-06-09-005). Best-effort: the row is already committed,
-    // so a cache hiccup must never 500 the save.
+    // The operator's own edit has to be in the very next list fetch: a removed
+    // date or PIC once flickered back in for minutes (BUG-2026-06-09-005).
+    // Best-effort: the row is already committed, so a cache hiccup must never
+    // 500 the save.
     const orgId = getOrgId(c);
     try {
       await invalidateProductionListCaches(c, orgId);
@@ -4920,13 +4967,16 @@ export async function applyPoUpdates(
 }
 
 /** Cards with their stamps, events and WIP stock, all stored or none: a card left
- *  COMPLETED without its WIP looks like one posted long ago. False: it failed. */
-async function inOneTransaction(c: Context<Env>, cardIds: string[], write: () => Promise<void>): Promise<boolean> {
+ *  COMPLETED without its WIP looks like one posted long ago. False: it failed. A save of
+ *  one card (`only`) that can be tried again is thrown: nothing of it was stored. */
+async function inOneTransaction(c: Context<Env>, cardIds: string[], write: () => Promise<void>, only: boolean): Promise<boolean> {
   const db = c.var.DB as Required<TransactingDb>;
+  let afterwards = async (_db: D1Database): Promise<void> => {};
   try {
     await db.allOrNothing(async (tx) => {
       // The request has one connection: a query beside the transaction would wait for it forever.
       c.set("DB", tx as unknown as D1Database);
+      afterwards = holdUntilSaved(c.var.DB);
       // In one order, so two saves of the same cards wait for each other instead of deadlocking.
       await c.var.DB
         .prepare(`SELECT id FROM job_cards WHERE id IN (${marks(cardIds)}) ORDER BY id FOR UPDATE`)
@@ -4934,13 +4984,15 @@ async function inOneTransaction(c: Context<Env>, cardIds: string[], write: () =>
         .all();
       await write();
     });
-    return true;
   } catch (err) {
+    if (only) throwIfCanTryAgain(err);
     console.error("[inOneTransaction] undone, trying smaller parts", errorText(err));
     return false;
   } finally {
     c.set("DB", db);
   }
+  await afterwards(db);
+  return true;
 }
 
 export async function applyPoUpdate(
@@ -5244,10 +5296,10 @@ async function postSaved(save: PoSave, saved: SavingRow[], draws: MaterialDraw[]
       console.error("[postJobCardsLabor] failed", err instanceof Error ? err.message : String(err));
     }
   }
-  for (const row of moving) await postCardLabor(db, row, labor);
+  for (const row of moving) if (!row.laborPosted) await postCardLabor(db, row, labor, save.solo);
   // Without the preload (one card), or in PREVIEW, finishing the order asks for its rest itself.
   const live = save.consume?.mode === "LIVE";
-  await postMaterial(db, draws.filter(({ jobCard }) => jobCard || live), save.consume);
+  await postMaterial(db, draws.filter(({ jobCard }) => jobCard || live), save.consume, save.solo);
 }
 
 /** Answers why a single PATCH's stamps failed. */
@@ -5311,6 +5363,14 @@ async function finishOrdersOf(save: PoSave, saved: SavingRow[]): Promise<void> {
     }
   }
   const poIds = [...new Set(saved.map((row) => row.existing.id))];
+  // Packing done here takes the order's open Fibre with it, before the roll-up
+  // reads the cards.
+  const packed = cards.filter(({ change }) => {
+    const { departmentCode, status } = change.updated;
+    return (departmentCode || "").toUpperCase() === "PACKING" && isDoneStatus(status) && !isDoneStatus(change.jcRow.status);
+  });
+  const fibre = await finishFibreWithPacking(db, [...new Set(packed.map((row) => row.existing.id))], { until: Date.now() + FIBRE_MS });
+  for (const { po, card } of fibre.slice(0, SHEET_SYNC_CAP)) scheduleFireAndForget(save.c, fireAndForgetSyncJc(save.c, card, po));
   let reads: RollUpReads | undefined;
   try {
     reads = await loadRollUpReads(db, poIds);
@@ -5334,6 +5394,7 @@ async function finishOrdersOf(save: PoSave, saved: SavingRow[]): Promise<void> {
   try {
     rollUps = await recomputePoStatusesAndProgress(db, poIds, reads);
   } catch (err) {
+    if (save.solo) throwIfCanTryAgain(err);
     console.error("[recomputePoStatusAndProgress] cascade failed", { poIds, err: errorText(err) });
   }
   const documents = planDocumentCascades(save, saved, rollUps);
@@ -5351,11 +5412,11 @@ async function finishOrdersOf(save: PoSave, saved: SavingRow[]): Promise<void> {
     console.error("[postProductionOrdersCompletion] failed", { poId, err: errorText(err) });
     report(poId, `Finished goods not posted: ${errorText(err)}`);
   }
-  await cascadeCompleted(db, finished);
+  await cascadeCompleted(db, finished, save.solo);
   // After the finished orders: this check can take back the READY_TO_SHIP they set.
   const anyOrders = documents.map((doc) => doc.anyOrder);
-  await cascadeReadiness(db, "salesOrderId", anyOrders);
-  await cascadeReadiness(db, "consignmentOrderId", anyOrders);
+  await cascadeReadiness(db, "salesOrderId", anyOrders, save.solo);
+  await cascadeReadiness(db, "consignmentOrderId", anyOrders, save.solo);
   for (const doc of documents) await cascadeRolledBack(save.c, doc);
 }
 
@@ -6155,7 +6216,7 @@ async function postCardWip(c: Context<Env>, db: D1Database, row: SavingCard): Pr
   }
 }
 
-async function postCardLabor(db: D1Database, row: SavingCard, labor: LaborReads | undefined): Promise<void> {
+async function postCardLabor(db: D1Database, row: SavingCard, labor: LaborReads | undefined, solo: boolean): Promise<void> {
   const { body, existing, change: { updated } } = row;
   // F2 — labor cost posting on job_card COMPLETED/TRANSFERRED transition.
   // Idempotent: postJobCardLabor skips a card that already has LABOR_POSTED in
@@ -6172,6 +6233,8 @@ async function postCardLabor(db: D1Database, row: SavingCard, labor: LaborReads 
     try {
       await postJobCardLabor(db, updated.id, existing.id, labor);
     } catch (err) {
+      // The office saves a single card again when it is told so; that posts what is missing.
+      if (solo) throwIfCanTryAgain(err);
       console.error("[postJobCardLabor] cascade failed", {
         poId: existing.id,
         jobCardId: updated.id,
@@ -6250,16 +6313,18 @@ async function postMaterial(
   db: D1Database,
   draws: MaterialDraw[],
   reads: ConsumeReads | undefined,
+  solo: boolean,
 ): Promise<void> {
   if (draws.length === 0) return;
   let results: ConsumeResult[];
   try {
     results = await consumeRawMaterials(db, draws, { reads });
   } catch (err) {
+    if (solo) throwIfCanTryAgain(err);
     if (draws.length > 1) {
       // Nothing was written: in smaller groups, down to the card at fault.
       console.warn("[postMaterial] undone, trying smaller parts", err instanceof Error ? err.message : String(err));
-      for (const half of halves(draws)) await postMaterial(db, half, reads);
+      for (const half of halves(draws)) await postMaterial(db, half, reads, solo);
       return;
     }
     const [{ row: { existing, change: { updated }, movementErrors } }] = draws;
@@ -6374,12 +6439,14 @@ async function cascadeReadiness(
   db: D1Database,
   parentKey: "salesOrderId" | "consignmentOrderId",
   orders: ProductionOrderRow[],
+  solo: boolean,
 ): Promise<void> {
   try {
     await applyReadiness(db, parentKey, orders);
   } catch (err) {
+    if (solo) throwIfCanTryAgain(err);
     if (orders.length > 1) {
-      for (const half of halves(orders)) await cascadeReadiness(db, parentKey, half);
+      for (const half of halves(orders)) await cascadeReadiness(db, parentKey, half, solo);
       return;
     }
     console.error("[applyReadiness] cascade failed", { poId: orders[0]?.id, parentKey, err: errorText(err) });
@@ -6389,16 +6456,17 @@ async function cascadeReadiness(
 // SO cascades.  Wrapped in try/catch for the same reason as the WIP +
 // labor cascades above (Bug 3, 2026-04-26): a downstream cascade failure
 // must not void the JC + PO scalar UPDATEs that already committed.
-async function cascadeCompleted(db: D1Database, orders: ProductionOrderRow[]): Promise<void> {
+async function cascadeCompleted(db: D1Database, orders: ProductionOrderRow[], solo: boolean): Promise<void> {
   if (orders.length === 0) return;
   try {
     await cascadePoCompletionToSO(db, orders.map((po) => po.salesOrderId));
     // CO-parity twin: a CO's orders carry consignmentOrderId instead.
     await cascadePoCompletionToCO(db, orders.map((po) => po.consignmentOrderId));
   } catch (err) {
+    if (solo) throwIfCanTryAgain(err);
     // In smaller groups, so a document that cannot move costs only itself.
     if (orders.length > 1) {
-      for (const half of halves(orders)) await cascadeCompleted(db, half);
+      for (const half of halves(orders)) await cascadeCompleted(db, half, solo);
       return;
     }
     console.error("[cascadePoCompletion] cascade failed", { poId: orders[0].id, err: errorText(err) });
@@ -6557,26 +6625,10 @@ export function buildPoListCacheKey(orgId: string, version: string, url: URL): s
 }
 
 // ---------------------------------------------------------------------------
-// KV-layer serve-stale for the non-paginated list (2026-07-03, Phase 1 of the
-// visibility/perf plan). Measured on prod: a KV HIT serves in ~0.77s but any
-// write bumps the org version, and the next poll then pays the snapshot path —
-// a ~10MB snapshot row read from Postgres + JSON.parse + JSON.stringify,
-// 1.3-1.8s warm and up to ~5.4s on a full recompute. During an active shift
-// scans bump the version every 10-20s while the page polls every 8s, so
-// operators sat on the slow path ~half the time.
+// The key of the unpaged list's stored copy (kept-list.ts). It is the same before and
+// after a write: the copy says in its metadata which version it holds, so a poll right
+// after a scan gets the previous rows at once and the new ones 8 seconds later.
 //
-// Fix: store the response body under a STABLE key (no version in the key) and
-// stamp the org version into KV *metadata*. On version mismatch, serve the
-// previous body immediately (X-Cache: STALE) and refresh in the background.
-// Freshness semantics are unchanged — the snapshot layer's own
-// serve-stale-while-revalidate already hands back the pre-write copy once
-// after every write (see the 2026-06-06 mark-stale note above); this just cuts
-// what that stale serve costs from 1.3-5.4s to a ~0.1s KV read. The page's 8s
-// poll picks up the refreshed body one cycle later exactly as before, and
-// in-page cell edits stay protected by the drafts/pending-patch overlay.
-// ---------------------------------------------------------------------------
-export const PO_LIST_BODY_TTL_S = 300;
-
 // An empty param VALUE is a claim, not a blank — do NOT drop it from the key.
 //
 // BUG-2026-09-11 (Violet, SO-2608-202): the Production Overview showed blank
@@ -6597,95 +6649,62 @@ export const PO_LIST_BODY_TTL_S = 300;
 // other was served its body. The Overview then held POs with `jobCards: []`,
 // so cellFor() (src/pages/production/utils.ts:82) reported every cell empty.
 //
-// The snapshot layer was never wrong — its key (production-orders.ts:879)
-// keeps `include=`. But KV sits IN FRONT of it (production-orders.ts:946-993
-// returns before the snapshot path is reached), so a correct snapshot could
-// not save the request. A cache key must never be coarser than the handler
+// A cache key must never be coarser than the handler
 // whose output it names — docs/BUG-CLASSES.md C22, and see BUG-2026-09-11-180
 // in docs/BUG-HISTORY.md. Same family as C15 ("`0` is a claim, not a blank").
 export function buildPoListBodyKey(orgId: string, url: URL): string {
   const pairs = Array.from(url.searchParams.entries())
     .sort(([a], [b]) => a.localeCompare(b));
   const qs = pairs.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
-  return `pos:body:${orgId}:${qs}`;
-}
-
-// Single-flight guard so a burst of stale serves (several operators polling
-// the same sheet) triggers ONE background rebuild, not one per request. Key ->
-// start time: see claimRefresh for why a mark ages out.
-export const inFlightPoListBodyRefreshes = new Map<string, number>();
-
-export function schedulePoListBodyRefresh(
-  c: Context<Env>,
-  orgId: string,
-  bodyKey: string,
-  build: () => Promise<unknown>,
-): void {
-  const kv = c.env.SESSION_CACHE;
-  if (!kv) return;
-  let waitUntil: ((p: Promise<unknown>) => void) | undefined;
-  try {
-    const ctx = c.executionCtx;
-    if (ctx?.waitUntil) waitUntil = ctx.waitUntil.bind(ctx);
-  } catch {
-    waitUntil = undefined;
-  }
-  if (!waitUntil) return;
-  const done = claimRefresh(inFlightPoListBodyRefreshes, bodyKey);
-  if (!done) return;
-  const task = (async () => {
-    try {
-      // Read the version BEFORE the compute. Writers bump it after their
-      // commit, so a write landing mid-build leaves this stamp behind and the
-      // next poll refreshes again. Reading it after stamped the pre-write body
-      // with the new version and served it as fresh (BUG-2026-10-16-295).
-      const v = await poListCacheVersion(c, orgId);
-      const body = JSON.stringify(await build());
-      await kv.put(bodyKey, body, {
-        expirationTtl: PO_LIST_BODY_TTL_S,
-        metadata: { v, h: await poListBodyHash(body) },
-      });
-    } catch (err) {
-      console.error("[poList cache] stale refresh failed", err);
-    } finally {
-      done();
-    }
-  })();
-  waitUntil(task);
+  return `pos:kept:${orgId}:${qs}`; // not `pos:body:`: a release before 27 Dec 2026 would send the index along
 }
 
 // ETag for the list body. /production polls every 8s and the body is usually
 // unchanged (906 KB on the wire, measured 2026-10-15), so a matching
 // If-None-Match gets a bodyless 304 and the browser reuses its copy.
-export async function poListBodyHash(body: string): Promise<string> {
-  const d = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(body));
+export async function poListBodyHash(body: string | Uint8Array): Promise<string> {
+  const d = await crypto.subtle.digest("SHA-1", (typeof body === "string" ? new TextEncoder().encode(body) : body) as BufferSource);
   return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-export function poListBodyResponse(
+/** The short answer when the caller already holds this body, else null. */
+export function poListUnchanged(
   ifNoneMatch: string | undefined,
-  body: string,
   h: string | undefined,
   xCache: string,
   ifVersion?: string,
-): Response {
+): Response | null {
+  if (!h) return null;
   // The poll names the body it already holds (?ifVersion=<its hash>). Compared
   // with the content, not pos:version: a writer that forgets to bump the version
   // is still seen once the body is rebuilt, as with the ETag.
-  if (h && ifVersion === h) {
+  if (ifVersion === h) {
     return new Response(JSON.stringify({ success: true, unchanged: true, version: h }), {
       status: 200,
       headers: { "Content-Type": "application/json", "X-Cache": xCache },
     });
   }
-  const headers: Record<string, string> = { "Content-Type": "application/json", "X-Cache": xCache };
-  if (h) {
-    headers.ETag = `"${h}"`;
-    // Cloudflare weakens the tag when it compresses, so the browser echoes W/"…".
-    const match = ifNoneMatch?.split(",").some((t) => t.trim().replace(/^W\//, "") === headers.ETag);
-    if (match) return new Response(null, { status: 304, headers });
-  }
-  return new Response(body, { status: 200, headers });
+  // Cloudflare weakens the tag when it compresses, so the browser echoes W/"…".
+  const match = ifNoneMatch?.split(",").some((t) => t.trim().replace(/^W\//, "") === `"${h}"`);
+  return match
+    ? new Response(null, { status: 304, headers: { "Content-Type": "application/json", "X-Cache": xCache, ETag: `"${h}"` } })
+    : null;
+}
+
+export function poListBodyResponse(
+  ifNoneMatch: string | undefined,
+  body: string | Uint8Array | ReadableStream,
+  h: string | undefined,
+  xCache: string,
+  ifVersion?: string,
+): Response {
+  return (
+    poListUnchanged(ifNoneMatch, h, xCache, ifVersion) ??
+    new Response(body as BodyInit, {
+      status: 200,
+      headers: { "Content-Type": "application/json", "X-Cache": xCache, ...(h ? { ETag: `"${h}"` } : {}) },
+    })
+  );
 }
 
 // ── jobCards-lite: the Planning board's slim job-card projection ─────────────
@@ -6720,56 +6739,19 @@ export function slimJobCardsToPlanningLite(pos: unknown[]): void {
   }
 }
 
-// After a worker QR scan completes job cards, the operator-facing production
-// dept sheets read from a cache-aside snapshot (production_orders_list_snapshot)
-// plus the KV list cache. The snapshot freshness probe compares MAX(updated_at)
-// across production_orders (updated_at is TEXT, stored as ISO "…T…Z") and
-// job_cards (TIMESTAMP, "… …") — a lexical compare over mixed formats the
-// codebase documents as unreliable ("the probe lies"; see snapshot.ts
-// invalidateHubChangeSnapshots). So a scan could leave the dept sheet showing
-// the pre-scan status (e.g. Fab Cut stuck PENDING while the card is already
-// COMPLETED — the SO-2605-305-03 report, 2026-06-06). Explicitly bump the KV
-// version AND wipe the per-org snapshot rows so the next operator fetch
-// recomputes fresh — for EVERY scan dept (Fab Cut / Fab Sew / Upholstery /
-// Packing). Best-effort: never throws into the scan's success path.
-//
-// 2026-06-06: changed from DELETE to mark-stale (built_from = epoch) so the
-// serve-stale-while-revalidate read path keeps the prior copy to hand back
-// instantly instead of paying a cold recompute on the next operator open.
 // Resolve the org for a SCAN-path write. Worker-token scans carry NO dashboard
 // user, so getOrgId(c) would throw ("orgId not resolved on request context") —
 // which is exactly what crashed worker scan-completion. Fall back to the default
-// org (single-tenant today) so a worker's scan completes AND invalidates the
-// operator's dept-sheet snapshot; a dashboard scan still gets its own resolved
+// org (single-tenant today) so a worker's scan completes AND reaches the
+// operator's dept sheet; a dashboard scan still gets its own resolved
 // org via tryGetOrgId.
 export function scanOrgId(c: Context<Env>): string {
   return tryGetOrgId(c) ?? DEFAULT_ORG_ID;
 }
 
-// Invalidate every cached read of GET /api/production-orders for one org:
-//   (1) bump the KV version key so the 60s Layer-1 cache is skipped, AND
-//   (2) DELETE the Layer-2 dept-sheet snapshot rows so the next read does a
-//       COLD recompute and returns FRESH data. We previously only marked them
-//       stale (built_from = epoch) and leaned on serve-stale-while-revalidate,
-//       but the background revalidation did NOT reliably rewrite the snapshot —
-//       a dept-cell edit with no PO-status change (PIC / completion-date) stayed
-//       invisible for a FULL DAY across many refreshes, and the stale blank got
-//       re-cached into the 60s KV layer on every read (the 2026-06-24 WOOD_CUT
-//       incident: SO-2606-160/161/152 WOOD_CUT was COMPLETED + had a PIC in
-//       job_cards but the grid showed WAITING / blank). A hard DELETE forces
-//       freshness regardless of the (mixed TEXT/TIMESTAMP) updated_at probe AND
-//       the flaky revalidation. Cost: one ~2-3s cold recompute on the first
-//       read after a write — correctness wins over the snapshot optimization.
-//
-// EVERY production-order write path — scan completion AND dashboard edit — must
-// do BOTH steps; doing only the KV bump leaves the snapshot stale for ~1-3 min
-// (the operator-visible flicker, BUG-2026-06-09-005). Callers pass their own
-// resolved orgId (dashboard: getOrgId; scan: scanOrgId) and own the try/catch.
-// 2026-07-23: the implementation moved to src/api/lib/po-list-cache.ts and is
-// imported at the top of this file. Six route modules write production_orders;
-// they now share ONE helper instead of each carrying a copy that can drift.
-// tests/production-write-invalidation-class.test.mjs enumerates them.
-
+// Every scan path calls this, so the office sees the step done at its next poll.
+// Best-effort: never throws into the scan's success path. (Fab Cut stayed PENDING on
+// the sheet while its card was COMPLETED, SO-2605-305-03, 2026-06-06.)
 export async function invalidateProductionCachesAfterScan(
   c: Context<Env>,
 ): Promise<void> {
@@ -6984,6 +6966,14 @@ export async function applyPoStatusChange(
     await db.batch(statements);
   }
   jcCascadeCount += spareCards;
+  // Its last piece in the factory may be the one just cancelled (order-pieces-out.ts).
+  if (existing.salesOrderId && (next === "CANCELLED" || next === "UNCANCEL")) {
+    try {
+      await (next === "CANCELLED" ? settleOrders : reopenOrders)(db, [existing.salesOrderId]);
+    } catch (e) {
+      console.error("[order-pieces-out] the production order is saved, the sales order was not looked at", e);
+    }
+  }
   if (next === "UNCANCEL" && existing.salesOrderId) {
     spareNotes = (await giveSpareToOrder(c, existing.salesOrderId)).notes;
   } else if (next === "CANCELLED") {

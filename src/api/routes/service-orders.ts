@@ -28,11 +28,12 @@
 // can manually create the job_cards through the existing scan flow if
 // they want full WIP tracking — out of scope for v1.
 // ---------------------------------------------------------------------------
+import { todayYmdMY } from "../../lib/utils";
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { gateExchange } from "../lib/service-approval";
 import { requireAnyRead, requirePermission } from "../lib/rbac";
-import { customerScopeSql } from "../lib/customer-scope";
+import { customerScopeSql, denyForeignRecord } from "../lib/customer-scope";
 import { invalidateProductionListCaches } from "../lib/po-list-cache";
 import { getOrgId } from "../lib/tenant";
 import { operatorSafeError } from "../../lib/humanize-error";
@@ -49,6 +50,7 @@ import { BAD_CURSOR, cutPage, likeTest, olderPage, readListAsk, rowsForIds, sear
 import { mytYymm } from "../../lib/doc-number";
 import { SERVICE_CASES_READ } from "../lib/read-gates";
 import { nextMonthlyNumber } from "../lib/monthly-number";
+import { orderHasPieceOut } from "../lib/order-pieces-out";
 
 const app = new Hono<Env>();
 
@@ -581,6 +583,8 @@ app.post("/", async (c) => {
     if (!caseId) {
       return c.json({ success: false, error: "caseId is required" }, 400);
     }
+    const notMine = await denyForeignRecord(c, "service_case", caseId);
+    if (notMine) return notMine;
 
     // Load the parent case for source / customer info.
     type CaseRow = {
@@ -672,7 +676,11 @@ app.post("/", async (c) => {
       }
       const shippedSet =
         caseRow.sourceType === "SO" ? SHIPPED_STATUSES_SO : SHIPPED_STATUSES_CO;
-      if (!shippedSet.includes(loaded.status)) {
+      // A part-delivered order is not SHIPPED yet, and its delivered piece can still be faulty.
+      if (
+        !shippedSet.includes(loaded.status) &&
+        !(caseRow.sourceType === "SO" && (await orderHasPieceOut(c.var.DB, caseRow.sourceId)))
+      ) {
         return c.json(
           {
             success: false,
@@ -787,7 +795,7 @@ app.post("/", async (c) => {
               productCode ?? "",
               productName ?? "",
               qty,
-              nowIso.split("T")[0],
+              todayYmdMY(),
               nowIso,
               nowIso,
             ),
@@ -1094,7 +1102,7 @@ app.put("/:id/status", async (c) => {
         next === "CANCELLED" && existing.status !== "CANCELLED"
           ? existing.status
           : next === "CANCELLED"
-            ? (existing as { pre_cancel_status?: string | null }).pre_cancel_status ?? null
+            ? (existing as { preCancelStatus?: string | null }).preCancelStatus ?? null
             : null,
         id,
       ),
@@ -1367,7 +1375,7 @@ app.put("/:id/mode", async (c) => {
               resolved.productCode ?? "",
               resolved.productName ?? "",
               ln.qty,
-              nowIso.split("T")[0],
+              todayYmdMY(),
               nowIso,
               nowIso,
             ),
@@ -1756,7 +1764,7 @@ app.post("/:id/returns/:rid/scrap", async (c) => {
     const adjId = `adj-${crypto.randomUUID().slice(0, 8)}`;
     const totalCostSen = Math.round(unitCostSen);
     const nowIso = new Date().toISOString();
-    const today = nowIso.split("T")[0];
+    const today = todayYmdMY();
 
     const stmts: D1PreparedStatement[] = [
       // 1. stock_adjustments — the canonical record

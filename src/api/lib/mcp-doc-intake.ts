@@ -172,6 +172,7 @@ export async function buildFromDocument(deps: ChangeDeps, args: Obj): Promise<Bu
       customer: s(party.id) || s(party.code),
       items: lines.map((l) => ({ product_code: s(obj(l.matched).productCode), quantity: l.read.qty })),
       ...(dr.documentNo ? { customer_po: dr.documentNo } : {}),
+      hub: args.hub,
       reference: "Drafted from a customer PO by the AI connector",
     }).then((b) => (b.ok ? { ...b, payload: { ...b.payload, name: "propose_from_document" }, warnings: [...warnings, ...b.warnings] } : b));
   }
@@ -204,7 +205,17 @@ export async function buildFromDocument(deps: ChangeDeps, args: Obj): Promise<Bu
   const body: Obj = { supplierId: s(party.id), supplierName: s(party.name), supplierDoNo: dr.documentNo, status: "DRAFT", items, notes: "Drafted from a supplier DO by the AI connector" };
   if (dr.date) body.receiveDate = dr.date;
   if (po.id) body.poId = s(po.id);
-  const doc: DocWatch = { resource: "grn", id: "", number: "", readPath: "", fields: [field("status", "status", "DRAFT"), field("supplier", "supplierName", s(party.name)), field("supplierDoNo", "supplierDoNo", dr.documentNo), field("lines", "items.length", items.length)], createdBy: { request: 0, idAt: "id", numberAt: "grnNumber", readPath: "/api/grn/{id}" } };
+  // The number is already on a receipt of this supplier: said in the summary, and the person's yes receives it anyway.
+  let twice = "";
+  if (dr.documentNo) {
+    const r = await deps.read("/api/grn/supplier-do-check", { supplierId: s(party.id), no: dr.documentNo });
+    const said = s(obj(obj(r.body).data).warning);
+    if (said) {
+      twice = ` WARNING: ${said}. Say yes only if this is another delivery or order under the same supplier DO.`;
+      body.receiveAnyway = true;
+    }
+  }
+  const doc: DocWatch = { resource: "grn", id: "", number: "", readPath: "", fields: [field("status", "status", "DRAFT"), field("supplier", "supplierName", s(party.name)), field("supplierDoNo", "supplier_do_no", dr.documentNo), field("lines", "items.length", items.length)], createdBy: { request: 0, idAt: "id", numberAt: "grnNumber", readPath: "/api/grn/{id}" } };
   return {
     ok: true,
     payload: {
@@ -213,7 +224,7 @@ export async function buildFromDocument(deps: ChangeDeps, args: Obj): Promise<Bu
       tier: "normal",
       requests: [{ method: "POST", path: "/api/grn", body }],
       docs: [doc],
-      title: `Create a DRAFT goods receipt from supplier DO ${dr.documentNo || "(no number read)"} of ${s(party.name)}: ${items.length} line(s)${po.poNo ? `, against ${s(po.poNo)}` : ""}. Stock moves only when someone receives it in the ERP.`,
+      title: `Create a DRAFT goods receipt from supplier DO ${dr.documentNo || "(no number read)"} of ${s(party.name)}: ${items.length} line(s)${po.poNo ? `, against ${s(po.poNo)}` : ""}. Stock moves only when someone receives it in the ERP.${twice}`,
       notes: lines.map((l) => `${l.line}. ${s(obj(l.matched).materialCode)} ${s(obj(l.matched).materialName)} × ${l.read.qty}`),
     },
     warnings,
@@ -231,6 +242,7 @@ export const PROPOSE_FROM_DOCUMENT_TOOL = {
       kind: { type: "string", enum: [...DOC_KINDS] },
       party: { type: "string", description: "Supplier or customer name / code as printed" },
       document_no: { type: "string", description: "The document's own number (supplier invoice no, supplier DO no, customer PO no)" },
+      hub: { type: "string", description: "customer_po only: short name or code of the delivery hub printed on the PO. Leave it out when none is printed; never guess" },
       date: { type: "string", description: "The document date, YYYY-MM-DD" },
       po_number: { type: "string", description: "Our PO number printed on a supplier invoice / DO" },
       lines: {

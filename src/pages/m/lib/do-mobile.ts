@@ -19,6 +19,7 @@
 // ===========================================================================
 
 import { soNumber } from "./so-number";
+import { splitSoDos, type SoDo } from "../../../lib/so-sent-dos";
 import { REVIVE_DO_LABEL, REVIVE_DO_MESSAGE } from "../../../lib/do-revive";
 
 export type RawRow = Record<string, unknown>;
@@ -167,12 +168,14 @@ export function searchJumpTab(matchTabs: (DeliveryTab | null)[]): DeliveryTab | 
 // ---------------------------------------------------------------------------
 // DO detail actions (desktop detail.tsx STATUS_FLOW + extra buttons).
 // ---------------------------------------------------------------------------
-export type DoActionKey = "LOAD" | "DISPATCH" | "DELIVER" | "RESOLVE" | "CONVERT_INVOICE" | "REVIVE";
+export type DoActionKey = "LOAD" | "DISPATCH" | "DELIVER" | "RESOLVE" | "CONVERT_INVOICE" | "REVIVE" | "TO_DRAFT" | "TO_DISPATCHED" | "CANCEL";
 export type DoAction = { key: DoActionKey; label: string };
 
 export type DoDetailActions = {
   primary: DoAction | null;
   secondary: DoAction | null;
+  /** The ways back: the desktop list's right-click rows, enabled for the same statuses. */
+  back: DoAction[];
   /** Assign to Lorry — DRAFT / LOADED only. */
   canAssignLorry: boolean;
   /** Capture POD — LOADED / IN_TRANSIT / DELIVERED with no POD yet. */
@@ -198,9 +201,14 @@ export function doDetailActions(status: string, deliveryIncomplete: boolean, has
     primary = { key: "CONVERT_INVOICE", label: "Convert to Invoice" };
   }
   if (status === "CANCELLED") primary = { key: "REVIVE", label: REVIVE_DO_LABEL };
+  const back: DoAction[] = [];
+  if (status === "LOADED" || status === "IN_TRANSIT") back.push({ key: "TO_DRAFT", label: "Reverse to Pending Dispatch" });
+  if (status === "DELIVERED" || status === "INVOICED") back.push({ key: "TO_DISPATCHED", label: "Reverse to Dispatched" });
+  if (status && status !== "CANCELLED") back.push({ key: "CANCEL", label: "Cancel Delivery Order" });
   return {
     primary,
     secondary,
+    back,
     canAssignLorry: status === "DRAFT" || status === "LOADED",
     canCapturePod: !hasPod && ["LOADED", "IN_TRANSIT", "DELIVERED"].includes(status),
     canConvertToReturn: status === "DELIVERED" || status === "INVOICED",
@@ -248,14 +256,17 @@ export function staleStatusError(shown: string, live: string, label: (st: string
 }
 
 /** The status each action PUTs (RESOLVE posts /resolve-incomplete instead). */
-export const ACTION_TARGET: Record<Exclude<DoActionKey, "RESOLVE" | "CONVERT_INVOICE" | "REVIVE">, DOStatus> = {
+export const ACTION_TARGET: Record<Exclude<DoActionKey, "RESOLVE" | "CONVERT_INVOICE" | "REVIVE" | "TO_DISPATCHED">, DOStatus> = {
   LOAD: "LOADED",
   DISPATCH: "IN_TRANSIT",
   DELIVER: "DELIVERED",
+  TO_DRAFT: "DRAFT",
+  CANCEL: "CANCELLED",
 };
 // CONVERT_INVOICE has no target status: it opens the New Invoice form
 // (BUG-2026-12-01-642). The server refuses a bare PUT status=INVOICED.
-// REVIVE has its own endpoint (POST /:id/revive), not a status PUT.
+// REVIVE and TO_DISPATCHED have their own endpoints (POST /:id/revive and
+// /:id/reverse-to-dispatched), not a status PUT.
 
 /** Statuses the read-back accepts after each target (desktop advanceStatus:
  *  DELIVERED auto-creates the invoice and may land as INVOICED). */
@@ -290,6 +301,19 @@ export function actionConfirmLines(key: DoActionKey): ConfirmLine[] {
       ];
     case "REVIVE":
       return [{ icon: "info", text: REVIVE_DO_MESSAGE }];
+    case "TO_DRAFT":
+      return [{ icon: "info", text: "Moves this DO back to Pending Dispatch, so its items can be changed." }];
+    case "TO_DISPATCHED":
+      return [
+        { icon: "info", text: "For a DO marked delivered while some items were not sent. The delivery is undone; the DO keeps its number." },
+        { icon: "receipt", text: "Its invoice is voided. That is only possible while nothing is paid." },
+        { icon: "list", text: "Then reverse it to Pending Dispatch to take out the items that were not sent." },
+      ];
+    case "CANCEL":
+      return [
+        { icon: "warning", text: "Reverses the delivery: the units go back to stock and the items can go on a new delivery order." },
+        { icon: "info", text: "The DO stays on record as Cancelled. Revive as Draft brings it back." },
+      ];
   }
 }
 
@@ -395,19 +419,30 @@ export function podOversizeFileError(name: string): string {
 // ---------------------------------------------------------------------------
 // Pending Delivery selection + Create DO (desktop index.tsx).
 // ---------------------------------------------------------------------------
-/** Sofa sets that are not complete cannot be selected (desktop drops them). */
+/** Sets that are not complete cannot be selected (desktop drops them). */
 export function poSelectable(po: RawRow): boolean {
   return po.setComplete !== false;
 }
 
-/** Prototype pill for SOFA rows only ("Set 3 / 5 ready"); BF / ACC ship per
- *  piece and show no set pill. Same data as desktop's Set Status column. */
+/** Set pill ("Set 3 / 5 ready"); a piece that ships on its own says so while the rest of its
+ *  order is still in production. Same data as desktop's Set Status column. */
 export function setStatusLabel(po: RawRow): string {
   const total = n(po, "setTotalSiblings") || 1;
-  // HK-0153: an accessory of a sofa SO carries the sofa's set (total > 1).
-  if (s(po, "itemCategory").toUpperCase() !== "SOFA" && total <= 1) return "";
   const ready = n(po, "setReadySiblings") || (po.setComplete === false ? 0 : total);
-  return `Set ${ready} / ${total} ready`;
+  return po.setComplete !== false && ready < total ? `${ready} / ${total}, can ship` : `Set ${ready} / ${total} ready`;
+}
+
+/** Pending Delivery with /linked-po-ids beside it, as desktop: the ready list can be a
+ *  moment old, so a row already on a DO goes; the others say which DOs took the rest. */
+export function pendingRows(ready: RawRow[], linked?: { poIds?: string[]; soDos?: Record<string, SoDo[]> } | null): RawRow[] {
+  const gone = new Set(linked?.poIds);
+  return ready.filter((r) => !gone.has(s(r, "id"))).map((r) => ({ ...r, soDos: linked?.soDos?.[s(r, "salesOrderNo")] }));
+}
+
+/** The lines under Set Status on desktop. */
+export function sentDoLines(po: RawRow): string[] {
+  const { sent, draft } = splitSoDos(po.soDos as SoDo[] | undefined);
+  return [sent.length > 0 && `Sent: ${sent.join(", ")}`, draft.length > 0 && `On DO (not sent): ${draft.join(", ")}`].filter((l) => l !== false);
 }
 
 /** The one-customer guard; returns the message, or null when OK. Desktop's

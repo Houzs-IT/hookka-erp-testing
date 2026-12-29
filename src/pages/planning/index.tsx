@@ -1,7 +1,8 @@
-import { humanizeError, serverWords } from "@/lib/humanize-error";
+import { humanizeError } from "@/lib/humanize-error";
 import { isPickableWorker } from "@/lib/worker";
 import { useEffect, useState, useCallback, useMemo, startTransition } from "react";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
+import { usePlanningList } from "@/lib/use-planning-list";
 import { FrameCard, FrameTiles } from "@/components/ui/frame-card";
 import { useNavigate } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -34,38 +35,45 @@ import { LeadTimeHistoryDialog } from "./LeadTimeHistoryDialog";
 import { EffectiveDateConfirmModal } from "../products/MaintenanceConfigHistoryDialog";
 import { useToast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
-import { csrfHeaders } from "@/lib/csrf";
 import { jcMinutesTotal } from "@/lib/job-card-minutes";
+import { byDepartment, byWorker, finishedByDay, finishedWork, ofWorker, sumMinutes, waitingWork } from "@/lib/planning-work";
+import {
+  autoScheduleQuestion,
+  decidedWords,
+  decideProposals,
+  dueDatePatches,
+  generatedWords,
+  generateProposals,
+  RECALC_QUESTION,
+  recalcDueDates,
+  saveDueDates,
+  saveLeadTimes,
+  setAutoSchedule,
+} from "@/lib/planning-actions";
 import { BatchActionToolbar, ApplyBatchDueDateDialog } from "../production/components/BatchActionToolbar";
 import { statusLabel } from "@/lib/status-labels";
 import { specialWords } from "../../lib/special-order-surcharge";
 
 // ── Types matching mock-data ──
 
+// The orders come per tab, with the fields that tab draws (src/lib/planning-list.ts).
 type JobCard = {
   id: string;
-  departmentId: string;
   departmentCode: string;
-  departmentName: string;
-  sequence: number;
   status: string;
   dueDate: string;
-  prerequisiteMet: boolean;
+  completedDate: string | null;
+  estMinutes: number;
+  /** Read below but in none of the replies: every figure is the estimate. */
+  actualMinutes?: number | null;
   pic1Id: string | null;
   pic1Name: string;
   pic2Id: string | null;
   pic2Name: string;
-  completedDate: string | null;
-  estMinutes: number;
-  actualMinutes: number | null;
-  category: string;
-  productionTimeMinutes: number;
-  overdue: string;
   wipLabel?: string | null;
   // wipQty: piece multiplier — JC's actual production minutes are
   // (estMinutes / actualMinutes) × wipQty per the per-unit-storage
-  // convention documented in /api/department-performance. Optional
-  // because older cached payloads pre-date the field.
+  // convention documented in /api/department-performance.
   wipQty?: number;
 };
 
@@ -74,37 +82,34 @@ type ProductionOrder = {
   poNo: string;
   salesOrderId: string;
   salesOrderNo: string;
-  lineNo: number;
   customerPOId: string;
-  customerReference: string;
   customerName: string;
   customerState: string;
-  companySOId: string;
-  productId: string;
   productCode: string;
   productName: string;
   itemCategory: string;
-  sizeCode: string;
   sizeLabel: string;
   fabricCode: string;
-  quantity: number;
   gapInches: number | null;
   divanHeightInches: number | null;
   legHeightInches: number | null;
   specialOrder: string;
-  notes: string;
+  /** Notes and rack have columns in the tracker, but the list has never sent them. */
+  notes?: string;
+  rackingNumber?: string;
   status: string;
   currentDepartment: string;
   progress: number;
-  jobCards: JobCard[];
-  startDate: string;
   targetEndDate: string;
-  completedDate: string | null;
-  rackingNumber: string;
-  stockedIn: boolean;
-  createdAt: string;
-  updatedAt: string;
 };
+
+/** Master Tracker: one row. */
+type TrackerOrder = ProductionOrder & { jobCards: Pick<JobCard, "id" | "departmentCode" | "status" | "dueDate" | "completedDate">[] };
+/** Capacity Overview and Capacity Loading: only what the minutes are counted from. */
+type LoadCard = Omit<JobCard, "id" | "wipLabel" | "pic1Id" | "pic1Name" | "pic2Id" | "pic2Name">;
+type LoadOrder = Pick<ProductionOrder, "status" | "itemCategory"> & { jobCards: LoadCard[] };
+/** Drill-down: one department's cards, with who did them and what they are. */
+type PeopleOrder = Pick<ProductionOrder, "id" | "status" | "itemCategory" | "poNo" | "productCode" | "productName" | "customerName"> & { jobCards: JobCard[] };
 
 type Worker = {
   id: string;
@@ -255,7 +260,7 @@ function TrackerSortIcon({
 }
 type TrackerSortDir = "asc" | "desc";
 
-function getOverdueDisplay(order: ProductionOrder): { label: string; icon: string; className: string } {
+function getOverdueDisplay(order: Pick<ProductionOrder, "status" | "targetEndDate">): { label: string; icon: string; className: string } {
   if (order.status === "COMPLETED") {
     return { label: "COMPLETED", icon: "\u2705", className: "text-[#4F7C3A] bg-[#EEF3E4]" };
   }
@@ -309,7 +314,7 @@ const TRACKER_DEPARTMENTS = [
 // Category split = order.itemCategory; ACCESSORY rows are skipped
 // because the table only has SOFA + BEDFRAME columns.
 function getDeptEfficiency(
-  orders: ProductionOrder[],
+  orders: LoadOrder[],
   dateFrom: string,
   dateTo: string,
   workingHoursByDeptCategory: Map<string, number>,
@@ -480,20 +485,12 @@ export default function PlanningPage() {
   // rather than window.confirm).
   const { confirm, confirmDialog } = useConfirm();
   const [activeTab, setActiveTab] = useState<TabId>("capacity");
-  // ?fields=minimal&include=jobCards-lite → drops ~20 unused PO fields and the
-  // piece_pics tree, AND ships each job card as only the 12 fields this page
-  // reads (id/departmentCode/status/dueDate/completedDate/estMinutes/pic1Id/
-  // pic1Name/pic2Id/pic2Name/wipLabel/wipQty) instead of the full ~25 — halves
-  // the ~10MB payload (perf 2026-07-14; slimJobCardsToPlanningLite server-side,
-  // byte-identical for this page which is the sole jobCards-lite consumer).
-  //
-  // 2026-05-25: added &excludeCompleted=true so completed / transferred /
-  // cancelled POs don't load. Planning is about FUTURE work — finished
-  // POs don't need scheduling. Cuts wire payload ~60% + parse cost on
-  // the page-load spinner. Mirrors the Phase 4 fix on the Production
-  // dept page. Server-side snapshot cache (Phase 6) also applies for
-  // free since this hits the same /api/production-orders endpoint.
-  const { data: ordersResp, loading: ordersLoading, error: ordersError, refresh: refreshOrders } = useCachedJson<{ data?: ProductionOrder[] }>("/api/production-orders?fields=minimal&include=jobCards-lite&excludeCompleted=true");
+  // Each tab asks for its own orders when it is opened, with the fields it draws.
+  // The page used to open on every field of all of them: 9.8 MB (BUG-2026-12-29-124117).
+  // Orders finished more than 35 days ago are on none of the lists.
+  const { orders, reply: ordersResp, loading: ordersLoading, error: ordersError, refresh: refreshOrders } = usePlanningList<LoadOrder>("load");
+  const [trackerOpened, setTrackerOpened] = useState(false);
+  const { orders: trackerOrders, hasData: trackerRead, loading: trackerLoading, refresh: refreshTracker } = usePlanningList<TrackerOrder>("tracker", trackerOpened);
   const { data: workersResp, loading: workersLoading, refresh: refreshWorkers } = useCachedJson<{ data?: Worker[] }>("/api/workers");
   const { data: schedResp, refresh: refreshSched } = useCachedJson<{ data?: ScheduleEntry[] }>("/api/scheduling");
   // Wei Siang 2026-05-15: Capacity Loading lists only production depts.
@@ -505,7 +502,6 @@ export default function PlanningPage() {
   const { data: deptsResp } = useCachedJson<{
     data?: { id: string; code: string; name: string; color: string; sequence: number; isProduction: boolean }[];
   }>("/api/departments");
-  const orders: ProductionOrder[] = useMemo(() => ordersResp?.data ?? [], [ordersResp]);
   const workers: Worker[] = useMemo(() => workersResp?.data ?? [], [workersResp]);
 
   // Public holidays (kv_config['public_holidays'], maintained on the
@@ -707,28 +703,13 @@ export default function PlanningPage() {
   const persistLeadTimes = async (effectiveFrom: string, notes: string) => {
     setLtSaving(true);
     try {
-      const res = await fetch("/api/production/leadtimes", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...leadTimes,
-          hookkaDDBuffer,
-          effectiveFrom,
-          notes: notes || null,
-        }),
-      });
-      const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
-      // Don't show "Saved {time}" on a failed PUT — that was the silent-failure
-      // bug (lead times drive due-date scheduling factory-wide).
-      if (!res.ok || (j && j.success === false)) {
-        toast.error(serverWords(j?.error, res.status, "The lead times were not saved"));
-        return;
-      }
+      await saveLeadTimes({ ...leadTimes, hookkaDDBuffer }, effectiveFrom, notes);
       invalidateCachePrefix("/api/production/leadtimes");
       refreshLeadTimes();
       setLtSavedAt(new Date().toLocaleTimeString());
-    } catch {
-      toast.error("Save failed — network error. Lead times NOT saved.");
+    } catch (err) {
+      // Never "Saved {time}" on a failed PUT: lead times drive the due dates of the whole factory.
+      toast.error(`Lead times NOT saved. ${humanizeError(err)}`);
     } finally {
       setLtSaving(false);
     }
@@ -742,14 +723,7 @@ export default function PlanningPage() {
   // toggle). Confirmed → apply; cancelled → leave the switch untouched.
   const requestToggleAutoSchedule = async (next: boolean) => {
     if (autoScheduleSaving) return;
-    const ok = await confirm({
-      title: next ? "Turn auto-schedule ON?" : "Turn auto-schedule OFF?",
-      message: next
-        ? "New SO confirms will auto-compute job-card due dates from the lead times below. Existing orders are not changed until you Recalculate."
-        : "New SO confirms will leave job-card due dates blank for staff to fill in manually. Existing due dates are left untouched.",
-      confirmLabel: next ? "Turn ON" : "Turn OFF",
-      cancelLabel: "Cancel",
-    });
+    const ok = await confirm({ ...autoScheduleQuestion(next), cancelLabel: "Cancel" });
     if (!ok) return;
     await toggleAutoSchedule(next);
   };
@@ -758,20 +732,9 @@ export default function PlanningPage() {
     setAutoScheduleSaving(true);
     setAutoScheduleEnabled(next);
     try {
-      const res = await fetch("/api/production/leadtimes/settings", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ autoScheduleEnabled: next }),
-      });
-      const json = (await res.json().catch(() => null)) as {
-        success?: boolean;
-      } | null;
-      if (!json?.success) {
-        setAutoScheduleEnabled(!next); // rollback
-      } else {
-        invalidateCachePrefix("/api/production/leadtimes");
-        refreshLeadTimes();
-      }
+      await setAutoSchedule(next);
+      invalidateCachePrefix("/api/production/leadtimes");
+      refreshLeadTimes();
     } catch {
       setAutoScheduleEnabled(!next); // rollback
     } finally {
@@ -784,39 +747,14 @@ export default function PlanningPage() {
   // and then invalidate the production cache so the tracker picks up new
   // dates immediately.
   const recalcAllDueDates = async () => {
-    const ok = await confirm({
-      title: "Recalculate all due dates?",
-      message:
-        "Recalculate due dates on ALL existing production orders?\n\n" +
-        "This will change every job card's due date using the current lead " +
-        "times. Orders mid-production will see their department targets shift.",
-      danger: true,
-    });
+    const ok = await confirm({ ...RECALC_QUESTION, danger: true });
     if (!ok) return;
     setRecalcRunning(true);
     setRecalcResult(null);
     try {
-      const res = await fetch("/api/production/leadtimes/recalc-all", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-      });
-      const json = (await res.json().catch(() => null)) as {
-        success?: boolean;
-        updatedPOs?: number;
-        updatedJCs?: number;
-        skipped?: number;
-        error?: string;
-      } | null;
-      if (json?.success) {
-        setRecalcResult(
-          `Updated ${json.updatedPOs ?? 0} POs / ${json.updatedJCs ?? 0} job cards` +
-            (json.skipped ? ` (${json.skipped} skipped)` : ""),
-        );
-        invalidateCachePrefix("/api/production-orders");
-        refreshOrders();
-      } else {
-        setRecalcResult(`Failed: ${json?.error || "unknown error"}`);
-      }
+      setRecalcResult(await recalcDueDates());
+      invalidateCachePrefix("/api/production-orders");
+      refreshOrders();
     } catch (err) {
       const msg = humanizeError(err);
       setRecalcResult(`Failed: ${msg}`);
@@ -975,7 +913,7 @@ export default function PlanningPage() {
     // factor under-counts every multi-piece JC. EXCEPTION: merged FAB_CUT
     // JCs store the per-SET total already (wipQty = piece count), so
     // jcMinutesTotal skips the ×wipQty there — see helper.
-    const jcMinutes = (jc: JobCard, useActual: boolean): number => {
+    const jcMinutes = (jc: LoadCard, useActual: boolean): number => {
       const perUnit = useActual ? jc.actualMinutes ?? jc.estMinutes ?? 0 : jc.estMinutes ?? 0;
       return jcMinutesTotal(perUnit, jc);
     };
@@ -1020,8 +958,8 @@ export default function PlanningPage() {
 
       // Active job cards split by SOFA / BEDFRAME / OTHER.
       // TRANSFERRED excluded (already handed to next dept).
-      const sofaActive: JobCard[] = [];
-      const bfActive: JobCard[] = [];
+      const sofaActive: LoadCard[] = [];
+      const bfActive: LoadCard[] = [];
       for (const order of orders) {
         if (order.status !== "IN_PROGRESS" && order.status !== "PENDING") continue;
         for (const jc of order.jobCards) {
@@ -1359,7 +1297,7 @@ export default function PlanningPage() {
   }, [deptEfficiency]);
 
   const filteredTrackerOrders = useMemo(() => {
-    let result = [...orders];
+    let result = [...trackerOrders];
 
     if (trackerCategoryTab !== "ALL") {
       result = result.filter((o) => o.itemCategory === trackerCategoryTab);
@@ -1399,7 +1337,7 @@ export default function PlanningPage() {
     });
 
     return result;
-  }, [orders, trackerCategoryTab, trackerSearch, trackerStatusFilter, trackerDateFrom, trackerDateTo, trackerSortField, trackerSortDir]);
+  }, [trackerOrders, trackerCategoryTab, trackerSearch, trackerStatusFilter, trackerDateFrom, trackerDateTo, trackerSortField, trackerSortDir]);
 
   const toggleTrackerSort = (field: TrackerSortField) => {
     if (trackerSortField === field) {
@@ -1414,8 +1352,8 @@ export default function PlanningPage() {
   // list so a row that was filtered out / removed can't linger in the
   // selection).
   const selectedTrackerOrders = useMemo(
-    () => orders.filter((o) => selectedTrackerIds.has(o.id)),
-    [orders, selectedTrackerIds],
+    () => trackerOrders.filter((o) => selectedTrackerIds.has(o.id)),
+    [trackerOrders, selectedTrackerIds],
   );
 
   const allTrackerFilteredSelected =
@@ -1453,13 +1391,7 @@ export default function PlanningPage() {
   // dueDate only — status is intentionally untouched (schedule vs progress).
   const applyTrackerBatchDueDate = async (date: string) => {
     setTrackerBatchDueDateOpen(false);
-    const patches: Array<{ poId: string; jobCardId: string; dueDate: string }> = [];
-    for (const order of selectedTrackerOrders) {
-      for (const jc of order.jobCards) {
-        if (trackerBatchDept !== "ALL" && jc.departmentCode !== trackerBatchDept) continue;
-        patches.push({ poId: order.id, jobCardId: jc.id, dueDate: date });
-      }
-    }
+    const patches = dueDatePatches(selectedTrackerOrders, trackerBatchDept, date);
     if (patches.length === 0) {
       toast.error(
         trackerBatchDept === "ALL"
@@ -1469,22 +1401,7 @@ export default function PlanningPage() {
       return;
     }
     try {
-      const res = await fetch("/api/production-orders/bulk-patch", {
-        method: "POST",
-        headers: csrfHeaders(),
-        body: JSON.stringify({ patches }),
-        credentials: "include",
-      });
-      const j = (await res.json()) as { results?: Array<{ success: boolean; error?: string }>; error?: string; missingPermission?: string };
-      if (!res.ok) {
-        toast.error(
-          j.missingPermission
-            ? "Save failed — you don't have permission to make this change. Nothing was saved."
-            : `Save failed. ${serverWords(j.error, res.status)} Nothing was saved.`,
-        );
-        return;
-      }
-      const failed = (j.results || []).filter((x) => !x.success);
+      const { failed } = await saveDueDates(patches);
       if (failed.length > 0) {
         toast.error(`${failed.length} of ${patches.length} failed: ${failed[0].error ?? "unknown"}`);
       } else {
@@ -1498,15 +1415,19 @@ export default function PlanningPage() {
       // dates show. Same invalidate prefix the production page uses.
       invalidateCachePrefix("/api/production-orders");
       refreshOrders();
+      refreshTracker();
       setSelectedTrackerIds(new Set());
     } catch (err) {
-      toast.error(`Batch save failed: ${humanizeError(err)}`);
+      toast.error(humanizeError(err));
     }
   };
 
   // ── Drilldown data builders (memoized so reopening a level on the
-  // same render doesn't recompute). All read from `orders` already in
-  // memory — no extra API hits. ──
+  // same render doesn't recompute). Days and departments read `orders`; from a
+  // department down (who, which card) its own cards are asked for. ──
+  const topDrilldown = drilldownStack[drilldownStack.length - 1] ?? null;
+  const drillDept = topDrilldown && "deptCode" in topDrilldown ? topDrilldown.deptCode : null;
+  const { orders: deptOrders, hasData: deptRead, loading: deptLoading, refresh: refreshDept } = usePlanningList<PeopleOrder>("people", !!drillDept, drillDept);
 
   // N most-recent COMPLETE working days (Mon-Sat, skip Sundays),
   // ending YESTERDAY — today is excluded because completions aren't
@@ -1523,42 +1444,10 @@ export default function PlanningPage() {
   // the rolling daily-avg.
   // Wei Siang 2026-05-15: × wipQty so multi-piece JCs aren't
   // under-counted (jc.estMinutes / actualMinutes are per-UNIT).
-  const capacityByDay = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const d of rollingWindowDates) m.set(d, 0);
-    for (const order of orders) {
-      for (const jc of order.jobCards) {
-        if (jc.status !== "COMPLETED" && jc.status !== "TRANSFERRED") continue;
-        if (!jc.completedDate) continue;
-        if (!m.has(jc.completedDate)) continue;
-        const mins = jcMinutesTotal(jc.actualMinutes ?? jc.estMinutes ?? 0, jc);
-        m.set(jc.completedDate, (m.get(jc.completedDate) ?? 0) + mins);
-      }
-    }
-    return m;
-  }, [orders, rollingWindowDates]);
+  const capacityByDay = useMemo(() => finishedByDay(orders, rollingWindowDates), [orders, rollingWindowDates]);
 
   // For a specific date, return per-dept total completed minutes.
-  const capacityForDate = useCallback(
-    (date: string) => {
-      const byDept = new Map<string, { sofa: number; bf: number; other: number; total: number }>();
-      for (const order of orders) {
-        for (const jc of order.jobCards) {
-          if (jc.status !== "COMPLETED" && jc.status !== "TRANSFERRED") continue;
-          if (jc.completedDate !== date) continue;
-          const mins = jcMinutesTotal(jc.actualMinutes ?? jc.estMinutes ?? 0, jc);
-          const existing = byDept.get(jc.departmentCode) ?? { sofa: 0, bf: 0, other: 0, total: 0 };
-          if (order.itemCategory === "SOFA") existing.sofa += mins;
-          else if (order.itemCategory === "BEDFRAME") existing.bf += mins;
-          else existing.other += mins;
-          existing.total += mins;
-          byDept.set(jc.departmentCode, existing);
-        }
-      }
-      return byDept;
-    },
-    [orders],
-  );
+  const capacityForDate = useCallback((date: string) => byDepartment(finishedWork(orders, date, date)), [orders]);
 
   // For "{Scope}'s Load" → JCs with dueDate inside scopeRange and
   // active (not completed/cancelled/transferred). Returns per-dept
@@ -1567,71 +1456,7 @@ export default function PlanningPage() {
   // Wei Siang 2026-05-15: Load filter is "dueDate <= scopeTo, still
   // active" — includes overdue JCs so the Load card reflects total
   // pressure on the dept, not just the strict scope bucket.
-  const loadByDept = useMemo(() => {
-    const byDept = new Map<string, { sofa: number; bf: number; total: number }>();
-    for (const order of orders) {
-      if (order.status !== "IN_PROGRESS" && order.status !== "PENDING") continue;
-      for (const jc of order.jobCards) {
-        if (jc.status === "COMPLETED" || jc.status === "CANCELLED" || jc.status === "TRANSFERRED") continue;
-        if (!jc.dueDate) continue;
-        if (jc.dueDate > scopeRange.to) continue;
-        const existing = byDept.get(jc.departmentCode) ?? { sofa: 0, bf: 0, total: 0 };
-        const mins = jcMinutesTotal(jc.estMinutes ?? 0, jc);
-        if (order.itemCategory === "SOFA") existing.sofa += mins;
-        else if (order.itemCategory === "BEDFRAME") existing.bf += mins;
-        existing.total += mins;
-        byDept.set(jc.departmentCode, existing);
-      }
-    }
-    return byDept;
-  }, [orders, scopeRange]);
-
-  // For a specific dept → list of JCs in the scope range, with assignee
-  // + product info.
-  const loadJCsForDept = useCallback(
-    (deptCode: string) => {
-      const rows: {
-        jcId: string;
-        dueDate: string;
-        pic1Name: string;
-        pic2Name: string;
-        productCode: string;
-        productName: string;
-        wipLabel: string | null;
-        poNo: string;
-        category: string;
-        customerName: string;
-        minutes: number;
-        status: string;
-      }[] = [];
-      for (const order of orders) {
-        if (order.status !== "IN_PROGRESS" && order.status !== "PENDING") continue;
-        for (const jc of order.jobCards) {
-          if (jc.departmentCode !== deptCode) continue;
-          if (jc.status === "COMPLETED" || jc.status === "CANCELLED" || jc.status === "TRANSFERRED") continue;
-          if (!jc.dueDate) continue;
-          if (jc.dueDate > scopeRange.to) continue;
-          rows.push({
-            jcId: jc.id,
-            dueDate: jc.dueDate,
-            pic1Name: jc.pic1Name || "",
-            pic2Name: jc.pic2Name || "",
-            productCode: order.productCode,
-            productName: order.productName,
-            wipLabel: jc.wipLabel ?? null,
-            poNo: order.poNo,
-            category: order.itemCategory,
-            customerName: order.customerName,
-            minutes: jcMinutesTotal(jc.estMinutes ?? 0, jc),
-            status: jc.status,
-          });
-        }
-      }
-      rows.sort((a, b) => (a.dueDate < b.dueDate ? -1 : a.dueDate > b.dueDate ? 1 : b.minutes - a.minutes));
-      return rows;
-    },
-    [orders, scopeRange],
-  );
+  const loadByDept = useMemo(() => byDepartment(waitingWork(orders, scopeRange.to)), [orders, scopeRange]);
 
   const deptNameByCode = useMemo(() => {
     const m = new Map<string, { name: string; color: string }>();
@@ -1652,146 +1477,60 @@ export default function PlanningPage() {
   // collapse under a single "(unassigned)" pseudo-worker so they're
   // not dropped from view.
   const capacityWorkersForDateDept = useCallback(
-    (date: string, deptCode: string) => {
-      const byWorker = new Map<string, { workerId: string; workerName: string; totalMinutes: number; jcCount: number }>();
-      const credit = (id: string, name: string, mins: number) => {
-        const key = id || "__unassigned__";
-        const display = id ? name : "(unassigned)";
-        const cell = byWorker.get(key) ?? { workerId: key, workerName: display, totalMinutes: 0, jcCount: 0 };
-        cell.totalMinutes += mins;
-        cell.jcCount += 1;
-        byWorker.set(key, cell);
-      };
-      for (const order of orders) {
-        for (const jc of order.jobCards) {
-          if (jc.status !== "COMPLETED" && jc.status !== "TRANSFERRED") continue;
-          if (jc.completedDate !== date) continue;
-          if (jc.departmentCode !== deptCode) continue;
-          const mins = jcMinutesTotal(jc.actualMinutes ?? jc.estMinutes ?? 0, jc);
-          const picCount = (jc.pic1Id ? 1 : 0) + (jc.pic2Id ? 1 : 0);
-          if (picCount === 0) {
-            credit("", "", mins);
-          } else {
-            const share = mins / picCount;
-            if (jc.pic1Id) credit(jc.pic1Id, jc.pic1Name || "", share);
-            if (jc.pic2Id) credit(jc.pic2Id, jc.pic2Name || "", share);
-          }
-        }
-      }
-      return Array.from(byWorker.values()).sort((a, b) => b.totalMinutes - a.totalMinutes);
-    },
-    [orders],
+    (date: string, deptCode: string) => byWorker(finishedWork(deptOrders, date, date, deptCode)),
+    [deptOrders],
   );
 
   // For a (date × dept × worker) → list of that worker's specific JCs.
   // Reuses the same per-JC shape as capacityJCsForDateDept; the worker
   // filter is a string id match against pic1Id / pic2Id.
   const capacityJCsForDateDeptWorker = useCallback(
-    (date: string, deptCode: string, workerId: string) => {
-      const rows: {
-        jcId: string;
-        pic1Name: string;
-        pic2Name: string;
-        productCode: string;
-        productName: string;
-        wipLabel: string | null;
-        wipQty: number;
-        poNo: string;
-        category: string;
-        customerName: string;
-        minutes: number;
-      }[] = [];
-      const isUnassigned = workerId === "__unassigned__";
-      for (const order of orders) {
-        for (const jc of order.jobCards) {
-          if (jc.status !== "COMPLETED" && jc.status !== "TRANSFERRED") continue;
-          if (jc.completedDate !== date) continue;
-          if (jc.departmentCode !== deptCode) continue;
-          const matches = isUnassigned
-            ? !jc.pic1Id && !jc.pic2Id
-            : jc.pic1Id === workerId || jc.pic2Id === workerId;
-          if (!matches) continue;
-          const wipQty = Math.max(1, jc.wipQty ?? 1);
-          rows.push({
-            jcId: jc.id,
-            pic1Name: jc.pic1Name || "",
-            pic2Name: jc.pic2Name || "",
-            productCode: order.productCode,
-            productName: order.productName,
-            wipLabel: jc.wipLabel ?? null,
-            wipQty,
-            poNo: order.poNo,
-            category: order.itemCategory,
-            customerName: order.customerName,
-            minutes: jcMinutesTotal(jc.actualMinutes ?? jc.estMinutes ?? 0, jc),
-          });
-        }
-      }
-      rows.sort((a, b) => b.minutes - a.minutes);
-      return rows;
-    },
-    [orders],
+    (date: string, deptCode: string, workerId: string): CapacityJCRow[] =>
+      ofWorker(finishedWork(deptOrders, date, date, deptCode), workerId)
+        .map(({ order, jc, minutes }) => ({
+          jcId: jc.id,
+          pic1Name: jc.pic1Name || "",
+          pic2Name: jc.pic2Name || "",
+          productCode: order.productCode,
+          productName: order.productName,
+          wipLabel: jc.wipLabel ?? null,
+          wipQty: Math.max(1, jc.wipQty ?? 1),
+          poNo: order.poNo,
+          category: order.itemCategory,
+          customerName: order.customerName,
+          minutes,
+        }))
+        .sort((a, b) => b.minutes - a.minutes),
+    [deptOrders],
   );
 
   // Same per-worker aggregation for the Load drilldown — looks at
   // ACTIVE JCs (dueDate in scopeRange, status not done) instead of
   // completed ones, and uses estMinutes as the work-content number.
   const loadWorkersForDept = useCallback(
-    (deptCode: string) => {
-      const byWorker = new Map<string, { workerId: string; workerName: string; totalMinutes: number; jcCount: number }>();
-      const credit = (id: string, name: string, mins: number) => {
-        const key = id || "__unassigned__";
-        const display = id ? name : "(unassigned)";
-        const cell = byWorker.get(key) ?? { workerId: key, workerName: display, totalMinutes: 0, jcCount: 0 };
-        cell.totalMinutes += mins;
-        cell.jcCount += 1;
-        byWorker.set(key, cell);
-      };
-      for (const order of orders) {
-        if (order.status !== "IN_PROGRESS" && order.status !== "PENDING") continue;
-        for (const jc of order.jobCards) {
-          if (jc.departmentCode !== deptCode) continue;
-          if (jc.status === "COMPLETED" || jc.status === "CANCELLED" || jc.status === "TRANSFERRED") continue;
-          if (!jc.dueDate) continue;
-          if (jc.dueDate > scopeRange.to) continue;
-          const mins = jcMinutesTotal(jc.estMinutes ?? 0, jc);
-          const picCount = (jc.pic1Id ? 1 : 0) + (jc.pic2Id ? 1 : 0);
-          if (picCount === 0) {
-            credit("", "", mins);
-          } else {
-            const share = mins / picCount;
-            if (jc.pic1Id) credit(jc.pic1Id, jc.pic1Name || "", share);
-            if (jc.pic2Id) credit(jc.pic2Id, jc.pic2Name || "", share);
-          }
-        }
-      }
-      return Array.from(byWorker.values()).sort((a, b) => b.totalMinutes - a.totalMinutes);
-    },
-    [orders, scopeRange],
+    (deptCode: string) => byWorker(waitingWork(deptOrders, scopeRange.to, deptCode)),
+    [deptOrders, scopeRange],
   );
 
   const loadJCsForDeptWorker = useCallback(
-    (deptCode: string, workerId: string) => {
-      const isUnassigned = workerId === "__unassigned__";
-      return loadJCsForDept(deptCode).filter((r) => {
-        // r.pic1Name / pic2Name are display strings, not ids — we need
-        // to re-check against pic1Id / pic2Id via the source orders.
-        // Cheaper: duplicate the filter against orders directly.
-        return isUnassigned ? r.pic1Name === "" && r.pic2Name === "" : true;
-      }).filter((r) => {
-        if (isUnassigned) return true;
-        // Find the source JC to compare ids.
-        for (const order of orders) {
-          for (const jc of order.jobCards) {
-            if (jc.id === r.jcId) {
-              return jc.pic1Id === workerId || jc.pic2Id === workerId;
-            }
-          }
-        }
-        return false;
-      });
-    },
-    [orders, loadJCsForDept],
+    (deptCode: string, workerId: string): LoadJCRow[] =>
+      ofWorker(waitingWork(deptOrders, scopeRange.to, deptCode), workerId)
+        .map(({ order, jc, minutes }) => ({
+          jcId: jc.id,
+          dueDate: jc.dueDate,
+          pic1Name: jc.pic1Name || "",
+          pic2Name: jc.pic2Name || "",
+          productCode: order.productCode,
+          productName: order.productName,
+          wipLabel: jc.wipLabel ?? null,
+          poNo: order.poNo,
+          category: order.itemCategory,
+          customerName: order.customerName,
+          minutes,
+          status: jc.status,
+        }))
+        .sort((a, b) => (a.dueDate < b.dueDate ? -1 : a.dueDate > b.dueDate ? 1 : b.minutes - a.minutes)),
+    [deptOrders, scopeRange],
   );
 
   // Wei Siang 2026-05-15: scope-aware completion — total production
@@ -1799,18 +1538,10 @@ export default function PlanningPage() {
   // scopeRange. Compared against {Scope}'s Load to show progress.
   // For Daily scope this is "today's actual production"; Weekly is
   // "this week's so-far"; Monthly is "this month's so-far".
-  const scopeCompletedMinutes = useMemo(() => {
-    let total = 0;
-    for (const order of orders) {
-      for (const jc of order.jobCards) {
-        if (jc.status !== "COMPLETED" && jc.status !== "TRANSFERRED") continue;
-        if (!jc.completedDate) continue;
-        if (jc.completedDate < scopeRange.from || jc.completedDate > scopeRange.to) continue;
-        total += jcMinutesTotal(jc.actualMinutes ?? jc.estMinutes ?? 0, jc);
-      }
-    }
-    return total;
-  }, [orders, scopeRange]);
+  const scopeCompletedMinutes = useMemo(
+    () => sumMinutes(finishedWork(orders, scopeRange.from, scopeRange.to)),
+    [orders, scopeRange],
+  );
   // Progress % = how much of the scope's scheduled load is already done.
   // Capped at 999 so an overshoot scope (workers ate into the next
   // bucket early) doesn't blow the bar layout.
@@ -1836,8 +1567,6 @@ export default function PlanningPage() {
       .sort((a, b) => b.totalBacklogDays - a.totalBacklogDays);
   }, [capacityData]);
 
-  // Current drilldown level (top of stack); null = no modal open.
-  const topDrilldown = drilldownStack[drilldownStack.length - 1] ?? null;
 
   return (
     <div className="space-y-6">
@@ -1886,7 +1615,10 @@ export default function PlanningPage() {
           return (
             <button
               key={tab.id}
-              onClick={() => startTransition(() => setActiveTab(tab.id))}
+              onClick={() => startTransition(() => {
+                setActiveTab(tab.id);
+                if (tab.id === "tracker") setTrackerOpened(true);
+              })}
               className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
                 isActive
                   ? "border-[#6B5C32] text-[#6B5C32]"
@@ -1900,9 +1632,12 @@ export default function PlanningPage() {
         })}
       </div>
 
-      {loading && <PlanningFrame tab={activeTab} />}
-      {!loading && ordersUnread && ["capacity", "loading", "tracker"].includes(activeTab) && (
+      {(activeTab === "tracker" ? trackerLoading : loading) && <PlanningFrame tab={activeTab} />}
+      {!loading && ordersUnread && ["capacity", "loading"].includes(activeTab) && (
         <LoadFailed what="The production orders" onRetry={refreshOrders} />
+      )}
+      {activeTab === "tracker" && !trackerLoading && !trackerRead && (
+        <LoadFailed what="The production orders" onRetry={refreshTracker} />
       )}
 
       {/* ═══════════════════════════════════════════ */}
@@ -2655,7 +2390,7 @@ export default function PlanningPage() {
       {/* ═══════════════════════════════════════════ */}
       {/* TAB: MASTER TRACKER                        */}
       {/* ═══════════════════════════════════════════ */}
-      {!loading && !ordersUnread && activeTab === "tracker" && (
+      {trackerRead && activeTab === "tracker" && (
         <div className="space-y-6">
           {/* Filters */}
           <Card>
@@ -2724,7 +2459,7 @@ export default function PlanningPage() {
                 </div>
 
                 <span className="text-xs text-[#9CA3AF]">
-                  {filteredTrackerOrders.length} of {orders.length} orders
+                  {filteredTrackerOrders.length} of {trackerOrders.length} orders
                 </span>
               </div>
             </CardContent>
@@ -3223,7 +2958,8 @@ export default function PlanningPage() {
           onBack={drilldownStack.length > 1 ? popDrilldown : undefined}
           onClose={closeDrilldown}
           onPush={pushDrilldown}
-          orders={orders}
+          waiting={!drillDept || deptRead ? null : deptLoading ? "loading" : "failed"}
+          onRetry={refreshDept}
           rollingWindowDates={rollingWindowDates}
           capacityByDay={capacityByDay}
           capacityForDate={capacityForDate}
@@ -3308,22 +3044,7 @@ function ScheduleProposalsTab() {
   const generate = async () => {
     setBusy(true);
     try {
-      const res = await fetch("/api/planning/proposals/generate", {
-        method: "POST",
-        headers: csrfHeaders(),
-        credentials: "include",
-      });
-      const j = (await res.json()) as {
-        success?: boolean;
-        error?: string;
-        data?: { proposed?: number; unscheduled?: number; overdue?: number; superseded?: number };
-      };
-      if (!res.ok || !j?.success) throw new Error(serverWords(j?.error, res.status));
-      const d = j.data ?? {};
-      toast.success(
-        `Generated ${d.proposed ?? 0} proposal${(d.proposed ?? 0) === 1 ? "" : "s"} ` +
-          `(${d.unscheduled ?? 0} unscheduled · ${d.overdue ?? 0} overdue · ${d.superseded ?? 0} superseded).`,
-      );
+      toast.success(generatedWords(await generateProposals()));
       load();
     } catch (err) {
       toast.error(`Generate failed: ${humanizeError(err)}`);
@@ -3332,48 +3053,12 @@ function ScheduleProposalsTab() {
     }
   };
 
-  // The API caps each request at 500 ids (one UPDATE per proposal — an
-  // unbounded batch is what killed the Worker mid-apply on 2026-07-16). Sending
-  // the whole selection in one call therefore used to apply the first 500 and
-  // silently drop the rest, so "select all -> Approve" reported success while
-  // leaving a backlog behind. Chunk below the cap and loop until every selected
-  // proposal has actually been decided.
-  const DECIDE_CHUNK = 200;
-
   const decide = async (action: "approve" | "reject") => {
     const ids = [...selected];
     if (ids.length === 0) return;
     setBusy(true);
     try {
-      let done = 0;
-      for (let i = 0; i < ids.length; i += DECIDE_CHUNK) {
-        const chunk = ids.slice(i, i + DECIDE_CHUNK);
-        const res = await fetch(`/api/planning/proposals/${action}`, {
-          method: "POST",
-          headers: csrfHeaders(),
-          body: JSON.stringify({ ids: chunk }),
-          credentials: "include",
-        });
-        const j = (await res.json()) as {
-          success?: boolean;
-          error?: string;
-          data?: { approved?: number; rejected?: number; dropped?: number };
-        };
-        if (!res.ok || !j?.success) throw new Error(serverWords(j?.error, res.status));
-        // Should be impossible now that chunks sit below the cap — surface it
-        // rather than let a silent truncation creep back in.
-        if ((j.data?.dropped ?? 0) > 0) {
-          throw new Error(
-            `Only ${chunk.length - (j.data?.dropped ?? 0)} of ${chunk.length} were saved. Do them in smaller groups.`,
-          );
-        }
-        done += (action === "approve" ? j.data?.approved : j.data?.rejected) ?? chunk.length;
-      }
-      if (action === "approve") {
-        toast.success(`Approved ${done} of ${ids.length} — job-card due dates updated.`);
-      } else {
-        toast.success(`Rejected ${done} of ${ids.length}.`);
-      }
+      toast.success(decidedWords(action, await decideProposals(action, ids), ids.length));
       load();
     } catch (err) {
       toast.error(
@@ -3595,7 +3280,9 @@ function DrilldownModal(props: {
   onBack?: () => void;
   onClose: () => void;
   onPush: (level: DrilldownLevel) => void;
-  orders: ProductionOrder[];
+  /** The department's own cards are not here yet, or did not come. */
+  waiting: "loading" | "failed" | null;
+  onRetry: () => void;
   rollingWindowDates: string[];
   capacityByDay: Map<string, number>;
   capacityForDate: (date: string) => Map<string, { sofa: number; bf: number; other: number; total: number }>;
@@ -3624,6 +3311,8 @@ function DrilldownModal(props: {
     onBack,
     onClose,
     onPush,
+    waiting,
+    onRetry,
     rollingWindowDates,
     capacityByDay,
     capacityForDate,
@@ -4041,6 +3730,15 @@ function DrilldownModal(props: {
         </tbody>
       </table>
 </div>);
+  }
+
+  if (waiting) {
+    subtitle = "";
+    body = (
+      <div className="p-8 flex justify-center text-sm text-[#6B7280]">
+        {waiting === "loading" ? "Loading…" : <LoadFailed what="The job cards" onRetry={onRetry} />}
+      </div>
+    );
   }
 
   // z-index scales with stack depth so a deeper modal overlays its

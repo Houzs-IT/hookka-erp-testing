@@ -9,6 +9,7 @@
 // The 12-week AR/AP forecast joins invoices + purchase_orders (already D1-
 // backed). Response keys match the legacy route so the frontend stays intact.
 // ---------------------------------------------------------------------------
+import { mytWallClock } from "../../lib/utils";
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { getOrgId } from "../lib/tenant";
@@ -95,15 +96,13 @@ function getWeekStart(dateStr: string | null | undefined): string | null {
 
 function getNextWeeks(count: number): string[] {
   const weeks: string[] = [];
-  const today = new Date();
-  const day = today.getDay();
-  const diff = today.getDate() - day + (day === 0 ? -6 : 1);
-  const monday = new Date(today);
-  monday.setDate(diff);
+  const monday = mytWallClock();
+  const day = monday.getUTCDay();
+  monday.setUTCDate(monday.getUTCDate() - day + (day === 0 ? -6 : 1));
 
   for (let i = 0; i < count; i++) {
     const d = new Date(monday);
-    d.setDate(monday.getDate() + i * 7);
+    d.setUTCDate(monday.getUTCDate() + i * 7);
     weeks.push(d.toISOString().split("T")[0]);
   }
   return weeks;
@@ -205,7 +204,8 @@ app.get("/", async (c) => {
 
   const arByWeek: Record<string, number> = {};
   invoices.forEach((inv) => {
-    if (inv.status === "PAID" || inv.status === "CANCELLED") return;
+    // A draft has not been sent: nobody owes it yet.
+    if (inv.status === "PAID" || inv.status === "CANCELLED" || inv.status === "DRAFT") return;
     const remaining = (inv.totalSen || 0) - (inv.paidAmount || 0);
     if (remaining <= 0) return;
     const wk = getWeekStart(inv.dueDate);

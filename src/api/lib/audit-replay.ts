@@ -30,7 +30,8 @@ import type { JobCardEventInput } from "./job-card-events";
 import { buildJobCardEventStatement } from "./job-card-events";
 import { memoizeSelfApply, runSelfApply } from "./self-apply";
 
-export const MAX_ATTEMPTS = 10;
+// 20, not 10: until 30 December 2026 every try failed on the live database, whatever the row.
+export const MAX_ATTEMPTS = 20;
 const DLQ_DDL = [
   // Same columns as migrations-postgres/0080; every writer sends attempted_at.
   `CREATE TABLE IF NOT EXISTS audit_dlq (id TEXT PRIMARY KEY, original_payload TEXT NOT NULL, error_message TEXT NOT NULL DEFAULT '', error_kind TEXT NOT NULL DEFAULT 'unknown', attempted_at TEXT NOT NULL, replayed_at TEXT)`,
@@ -57,14 +58,9 @@ export type AuditReplayResult = {
   parkedCount: number;
 };
 
-type DlqRow = {
-  id: string;
-  original_payload: string;
-  error_message: string;
-  error_kind: string;
-  attempted_at: string;
-  replayed_at: string | null;
-};
+/** One word per column: the driver gives snake_case names back in camelCase. */
+const DLQ_COLUMNS = "id, original_payload AS payload, error_message AS error, error_kind AS kind, attempted_at AS at, attempts";
+type DlqRow = { id: string; payload: string; error: string; kind: string; at: string; attempts: number | string };
 
 /**
  * Drain up to `limit` pending audit_dlq rows.
@@ -86,7 +82,7 @@ export async function replayAuditDlq(
 
   const pendingRes = await db
     .prepare(
-      `SELECT id, original_payload, error_message, error_kind, attempted_at, replayed_at, attempts
+      `SELECT ${DLQ_COLUMNS}
          FROM audit_dlq
         WHERE replayed_at IS NULL AND attempts < ?
         ORDER BY attempts ASC, attempted_at ASC
@@ -114,7 +110,7 @@ export async function replayAuditDlq(
       await db.prepare("UPDATE audit_dlq SET attempts = attempts + 1 WHERE id = ?").bind(row.id).run().catch(() => {});
       // Loud log so wrangler tail surfaces the unhealthy row + reason.
       console.warn(
-        `[audit-replay] row ${row.id} (kind=${row.error_kind}) replay failed:`,
+        `[audit-replay] row ${row.id} (kind=${row.kind}) replay failed:`,
         err instanceof Error ? err.message : String(err),
       );
     }
@@ -128,6 +124,28 @@ export async function replayAuditDlq(
   return { pending: rows.length, replayed, failed, parkedCount: Number(parked?.n ?? 0) };
 }
 
+/** The rows no longer retried, newest first: System Health only counts them, somebody has to read them. */
+export async function givenUpRecords(db: D1Database) {
+  await ensureAuditDlq(db);
+  const { results } = await db
+    .prepare(
+      `SELECT ${DLQ_COLUMNS}
+         FROM audit_dlq WHERE replayed_at IS NULL AND attempts >= ?
+        ORDER BY attempted_at DESC LIMIT 100`,
+    )
+    .bind(MAX_ATTEMPTS)
+    .all<DlqRow>();
+  return (results ?? []).map((r) => ({
+    id: r.id,
+    at: r.at,
+    kind: r.kind,
+    error: r.error,
+    attempts: Number(r.attempts),
+    size: r.payload.length,
+    contents: r.payload.slice(0, 2000),
+  }));
+}
+
 /**
  * The statements that write one DLQ row back to its original target. Throws
  * on a row it cannot read; the caller catches and counts.
@@ -139,21 +157,21 @@ export async function replayAuditDlq(
 function statementsFor(db: D1Database, row: DlqRow): D1PreparedStatement[] {
   let payload: unknown;
   try {
-    payload = JSON.parse(row.original_payload);
+    payload = JSON.parse(row.payload);
   } catch (e) {
     throw new Error(
       `audit_dlq row ${row.id}: original_payload is not valid JSON (${e instanceof Error ? e.message : String(e)})`,
     );
   }
 
-  switch (row.error_kind) {
+  switch (row.kind) {
     case "job_card_events.batch_failed":
       return jobCardEventStatements(db, row, payload);
     case "audit_events.insert_failed":
       return [auditEventStatement(db, row, payload)];
     default:
       throw new Error(
-        `audit_dlq row ${row.id}: unknown error_kind "${row.error_kind}" — sweeper does not know how to replay this`,
+        `audit_dlq row ${row.id}: unknown error_kind "${row.kind}" — sweeper does not know how to replay this`,
       );
   }
 }
@@ -175,7 +193,7 @@ function jobCardEventStatements(
   }
   // An empty array gives no statements and is simply marked done.
   return (payload as JobCardEventInput[]).map((evt) =>
-    buildJobCardEventStatement(db, { ...evt, ts: evt.ts ?? row.attempted_at }),
+    buildJobCardEventStatement(db, { ...evt, ts: evt.ts ?? row.at }),
   );
 }
 
@@ -227,7 +245,7 @@ function auditEventStatement(
       p.source ?? null,
       p.ipAddress ?? null,
       p.userAgent ?? null,
-      dbTime(p.ts ?? row.attempted_at),
+      dbTime(p.ts ?? row.at),
       p.orgId ?? "hookka",
     );
 }

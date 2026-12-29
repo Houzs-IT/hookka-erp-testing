@@ -57,11 +57,10 @@ The homepage **Command Center** at `/dashboard`: a KPI rail (Sales · Invoices �
 | Top sellers / Fabric usage / Backlog+Purchasing JSX | `src/pages/dashboard-b/index.tsx:2062 / 2059 / 2427` | |
 | Department Revenue JSX | `src/pages/dashboard-b/index.tsx:1688` | `DeptRevenueCard` (`DeptRevenueCard.tsx`): per-department revenue table (Today / Avg / day / Total / Sets) + line chart, All/Bedframe/Sofa; with `embed.day` the table shows that day (`dayBucketIndex`) and a chart click calls `onPickDay` |
 | `DeptRevenueChart` | `src/pages/dashboard-b/charts.tsx:258` | One line per production department; `markDay` draws the picked day, `onPickDay` makes points clickable |
-| `app.get("/revenue-split")` | `src/api/routes/dashboard-overview.ts:2219` | Department revenue + Revenue chart Bedframe/Sofa split, computed fresh for the running period, a closed one stored by `src/api/lib/closed-month.ts`; rules in `src/api/lib/dept-revenue.ts` |
-| Phone Department Revenue | `src/pages/m/screens/Home.tsx:1251` | /m Home: one bar per department + `CatPills` toggle (also on the phone Revenue chart) |
+| `app.get("/revenue-split")` | `src/api/routes/dashboard-overview.ts:2228` | Department revenue + Revenue chart Bedframe/Sofa split, computed fresh for the running period, a closed one stored by `src/api/lib/closed-month.ts`; rules in `src/api/lib/dept-revenue.ts` |
 | `RevenueChart` / `CustomerPieChart` | `src/pages/dashboard-b/charts.tsx:68 / 149` | Lazy recharts wrappers (~357 KB chunk) |
-| `app.get("/")` (overview) | `src/api/routes/dashboard-overview.ts:96` | Single ~2000-line aggregate handler; gated on `dashboard:read` or a dashboard tab (HK-0132) |
-| `captureTodayState` | `src/api/routes/dashboard-overview.ts:132` | Extract + upsert today's state snapshot |
+| `app.get("/")` (overview) | `src/api/routes/dashboard-overview.ts:104` | Single ~2000-line aggregate handler; gated on `dashboard:read` or a dashboard tab (HK-0132) |
+| `captureTodayState` | `src/api/routes/dashboard-overview.ts:140` | Extract + upsert today's state snapshot |
 | `readSnapshot` / `writeSnapshot` / `isSnapshotFresh` | `src/api/lib/dashboard-snapshot.ts:100 / 211 / 187` | Read-through snapshot (Layer 1) |
 | `getMaxSourceUpdatedAt` | `src/api/lib/dashboard-snapshot.ts:155` | Data-change probe for freshness |
 | `writeStateSnapshot` / `readStateSnapshotForMonth` | `src/api/lib/dashboard-state-snapshot.ts:63 / 108` | Daily state UPSERT + past-month read |
@@ -121,7 +120,7 @@ Who is in which department right now, from department QR scans. `GET /api/dashbo
 - On a phone the "Today's problems" strip is hidden under Floor Live (owner 2026-11-10: too narrow); desktop keeps it.
 - **Helpers / 杂工** (owner 2026-11-11): the feed's `performance.byDay[]` carries `helperWorkingMinutes` / `helperProductionMinutes` and helper rows `isHelper` (workforce-perf `buildPerfDays({ helperIds })`); workers carry `isHelper`. Every efficiency figure = **production efficiency** (helpers left out; `efficiencyPair` / `prodEffOfDay` in dashboard-shared-lib, `poolEff` / `rowEff` in the phone `emp-lib`), with `HelperOverallLine` ("Overall xx% (incl. helpers X h)") only where helpers clocked time. Helpers are not ranked (listed as "Helpers · not ranked", "—"), never "low"/issues; Floor Live rows get the Helper tag. Production Hours still include them.
 - The /m phone Home's Operations has the Floor Live sub-tab too (same `FloorLiveView`, opens on today; owner 2026-11-11).
-- The /m phone app shows no "Today's problems" tiles — neither on the phone Home (`HomeDashboard.tsx`) nor on any dashboard tab (`DashboardScreen.tsx`) (owner 2026-11-11).
+- The /m phone app shows no "Today's problems" tiles on the phone Home (`HomeDashboard.tsx`) (owner 2026-11-11).
 - UI: names only (no EMP no.), 6 rows per card then "+N more", cards keep their own height, one card per row on a phone, refresh every 5 min (`useInterval`, paused when hidden).
 
 ## Related modules

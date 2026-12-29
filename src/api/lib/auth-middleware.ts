@@ -24,8 +24,11 @@
 import type { MiddlewareHandler } from "hono";
 import { hashStoredToken, sessionLookupKeys, SESSION_HASH_PREFIX } from "./session-token-hash";
 import type { Env } from "../worker";
+import { copyOrAsk } from "./behind-reply";
+import { UNCACHED } from "./db-reads";
 import { MCP_TOKEN_PREFIX, resolveAccessToken, revokeUserTokens, type McpIdentity } from "./mcp-store";
-import { MCP_ACTION_HEADER, MCP_APPROVED_HEADER, MCP_INNER_HEADER, isMcpInner, recallVerified, takeApprovedWrite, takeConfirmedAction } from "./mcp-inner";
+import { MCP_ACTION_HEADER, MCP_APPROVED_HEADER, MCP_INNER_HEADER, isAllowlisted, isMcpInner, recallVerified, takeApprovedWrite, takeConfirmedAction } from "./mcp-inner";
+import { currentTrial } from "./mcp-trial";
 
 // Exact-match endpoints that always bypass the dashboard auth gate.
 export const PUBLIC_PATHS = [
@@ -100,16 +103,18 @@ const PUBLIC_PREFIXES = [
   "/api/public/do-qr/",
   // 2026-06-17 — public rack STOCK-IN scan flow. A worker scans a printed rack
   // QR (HKRACK:<rack id>) with a normal phone camera — no session — then scans
-  // items to stock them into that rack. The token is the plain rack id (stock-in
-  // is additive/low-risk; the worker endpoint already accepts a bare rack id).
-  // GET exposes only the rack label + item count; POST /stock-in writes via the
-  // SAME helper the worker route uses. See routes/public-rack-qr.ts.
+  // items to stock them into that rack. The token is the plain rack id. Only the
+  // reads are open: POST /stock-in needs a worker or office session (see
+  // isPublicPath below) and writes via the SAME helper the worker route uses.
+  // See routes/public-rack-qr.ts.
   "/api/public/rack-qr/",
   // 2026-06-24 — public packing-sticker → RACK assignment (the ITEM→RACK
   // direction). A storekeeper scans the QR on a Packing (FG) sticker with a
   // normal phone camera — no session — and lands on /p/<token> to set the rack
-  // for THAT piece. The gate is the unguessable 64-hex job_card qr_token
-  // (migration 0187), minted lazily only by the AUTHED sticker-print endpoint.
+  // for THAT piece. The sticker is the unguessable 64-hex job_card qr_token
+  // (migration 0187), minted lazily only by the AUTHED sticker-print endpoint,
+  // and opens the read only: POST /rack needs a worker or office session (see
+  // isScanPageWrite below).
   // GET returns a minimal no-price summary; POST /rack performs ONLY set/clear
   // of the rackingNumber on the one token-resolved PACKING card, via the SAME
   // applyPackingRack helper the worker /packing-rack path uses. See
@@ -161,7 +166,17 @@ const WORKER_SCAN_COMPLETE_SHARED_RE =
 const WORKER_SCAN_COMPLETE_RE =
   /^\/api\/production-orders\/[^/]+\/scan-complete$/;
 
-function isPublicPath(path: string, method: string): boolean {
+// The scanned warehouse pages (rack QR, packing sticker): reading is open, a
+// change needs somebody signed in.
+function isScanPageWrite(path: string, method: string): boolean {
+  if (method === "GET" || method === "HEAD") return false;
+  return path.startsWith("/api/public/rack-qr/") || path.startsWith("/api/public/rack-write/");
+}
+
+function isPublicPath(path: string, method: string, hasWorkerToken: boolean): boolean {
+  // With no worker token the office session gate below applies to a change from
+  // a scanned page; a worker token is checked by the handler.
+  if (isScanPageWrite(path, method) && !hasWorkerToken) return false;
   if (PUBLIC_PATHS.includes(path)) return true;
   if (method === "GET" && FG_UNIT_PUBLIC_GET_RE.test(path)) return true;
   if (method === "POST" && WORKER_SCAN_COMPLETE_DEPT_RE.test(path)) return true;
@@ -189,6 +204,9 @@ type SessionJoinRow = {
   // 'true' while the password is one someone else set. Read through to_jsonb so a
   // database without the column answers null instead of failing every request.
   mustChange?: string | null;
+  // 'true' for a session with a fixed end (ticked "Remember me" in the phone
+  // app): never renewed. Read through to_jsonb like mustChange.
+  fixedEnd?: string | null;
 };
 
 // KV session cache (Phase 2.6a).  Key = "sess:" + sha256(token) to avoid
@@ -398,7 +416,13 @@ export const authMiddleware: MiddlewareHandler<Env> = async (c, next) => {
     return next();
   }
 
-  const isPublic = isPublicPath(path, c.req.method);
+  const isPublic = isPublicPath(path, c.req.method, !!c.req.header("x-worker-token"));
+  // Not 401 for a scanned page's change: the app's fetch wrapper would leave for
+  // the office sign-in; the page shows its own sign-in card and keeps its list.
+  const noSession = () =>
+    isScanPageWrite(path, c.req.method)
+      ? c.json({ success: false, error: "Sign in first.", code: "SIGN_IN_REQUIRED" }, 403)
+      : c.json({ success: false, error: "Unauthorized" }, 401);
 
   // -------- Token resolution -------------------------------------------
   // Sprint 7: prefer the HttpOnly `hookka_session` cookie. Fall back to the
@@ -414,7 +438,7 @@ export const authMiddleware: MiddlewareHandler<Env> = async (c, next) => {
   }
   if (!token) {
     if (isPublic) return next();
-    return c.json({ success: false, error: "Unauthorized" }, 401);
+    return noSession();
   }
 
   // -------- MCP connector token (docs/plans/mcp-connector.md) ----------
@@ -427,18 +451,26 @@ export const authMiddleware: MiddlewareHandler<Env> = async (c, next) => {
   // or an email the person confirmed — inner secret + action header + an action
   // armed for this token/method/path in this request + ACTION_ALLOWLIST, all in
   // mcp-inner.ts takeConfirmedAction. Anything else stays 403.
+  // A trial of a proposed change is no such action: it passes on a database that
+  // cannot write, only for its own token, method and path (mcp-trial.ts). It is
+  // not read from the request, so nobody can ask for one from outside.
   if (!cookieToken && token.startsWith(MCP_TOKEN_PREFIX)) {
     if (!isMcpInner(c.req.header(MCP_INNER_HEADER))) {
       return c.json({ success: false, error: "AI connector tokens are only accepted through /api/mcp" }, 403);
     }
     const mcpWrite = c.req.method !== "GET" && c.req.method !== "HEAD";
-    if (mcpWrite && !c.req.header(MCP_ACTION_HEADER)) {
+    const trial = currentTrial();
+    if (mcpWrite && !trial && !c.req.header(MCP_ACTION_HEADER)) {
       return c.json({ success: false, error: "The AI connector is read-only" }, 403);
     }
     // Verified at the door of this same request (routes/mcp.ts); else check now.
     const id = recallVerified<McpIdentity>(token) ?? (await resolveAccessToken(c.var.DB, token).catch(() => null));
     if (!id) return c.json({ success: false, error: "Unauthorized" }, 401);
-    if (mcpWrite && !takeConfirmedAction(c.req.header(MCP_ACTION_HEADER), id.tokenId, c.req.method, path)) {
+    const allowed = (): boolean =>
+      trial
+        ? c.var.DB === trial.db && trial.tokenId === id.tokenId && trial.method === c.req.method && trial.path === path && isAllowlisted(c.req.method, path)
+        : takeConfirmedAction(c.req.header(MCP_ACTION_HEADER), id.tokenId, c.req.method, path);
+    if (mcpWrite && !allowed()) {
       return c.json({ success: false, error: "The AI connector is read-only" }, 403);
     }
     const setVar = (c as unknown as { set: (k: string, v: unknown) => void }).set;
@@ -465,72 +497,74 @@ export const authMiddleware: MiddlewareHandler<Env> = async (c, next) => {
     }
   }
 
-  // KV first — saves the Hyperdrive round trip on cache hit.
+  // The key store's copy first — saves the database round trip — but never waited for long.
   const cacheKey = await sessionCacheKey(token);
   let row: SessionJoinRow | null = null;
   const kv = c.env.SESSION_CACHE;
-  if (kv) {
-    const cached = await kv.get(cacheKey, { type: "json" });
-    if (cached) row = cached as SessionJoinRow;
-  }
-
-  if (!row) {
-    try {
-      row = await c.var.DB.prepare(
-        `SELECT s.userId AS userId, s.expiresAt AS expiresAt,
-                u.role AS role, u.isActive AS isActive, u.orgId AS orgId,
-                (to_jsonb(u) ->> 'must_change_password') AS must_change
-           FROM user_sessions s
-           JOIN users u ON u.id = s.userId
-          WHERE s.token IN (?, ?)
-          LIMIT 1`,
-      )
-        .bind(...(await sessionLookupKeys(token)))
-        .first<SessionJoinRow>();
-    } catch (err) {
-      // DB unreachable while verifying the session (the adapter already
-      // retried a transient connection-create failure once). This is NOT a
-      // "logged out" condition — returning 401 here would force-bounce an
-      // authenticated user to /login on a momentary DB blip (the weak-wifi
-      // "一直被登出"). Return a retriable 503 instead; the client keeps its
-      // session and retries. Public routes still fall through to next().
-      if (isPublic) return next();
-      console.warn(
-        "[auth] session verify failed (DB):",
-        err instanceof Error ? err.message : String(err),
-      );
-      return c.json(
-        { success: false, error: "Auth service busy — please retry." },
-        503,
-      );
-    }
-    if (row && kv) {
-      // expirationTtl capped at the session expiry to avoid serving a stale
-      // session past its real expiry.  min(300s, remaining-lifetime).
-      const remainingMs = new Date(row.expiresAt).getTime() - Date.now();
-      const ttl = Math.max(
-        1,
-        Math.min(SESSION_CACHE_TTL_S, Math.floor(remainingMs / 1000)),
-      );
-      // Fire-and-forget — don't block the request on cache writes.
-      c.executionCtx.waitUntil(
-        kv.put(cacheKey, JSON.stringify(row), { expirationTtl: ttl }),
-      );
-      // "Signed-in devices" last-active time (lib/user-sessions.ts). Only on a
-      // cache miss, so at most once per SESSION_CACHE_TTL_S per session, and
-      // never awaited — it cannot slow or fail this request.
-      c.executionCtx.waitUntil(touchLastSeen(c.var.DB, token));
-      c.executionCtx.waitUntil(hashStoredToken(c.var.DB, "user_sessions", token));
-    }
+  const askSession = async (): Promise<SessionJoinRow | null> =>
+    c.var.DB.prepare(
+      `SELECT s.userId AS userId, s.expiresAt AS expiresAt,
+              u.role AS role, u.isActive AS isActive, u.orgId AS orgId,
+              (to_jsonb(u) ->> 'must_change_password') AS must_change,
+              (to_jsonb(s) ->> 'fixed_end') AS fixed_end
+         FROM user_sessions s
+         JOIN users u ON u.id = s.userId
+        WHERE s.token IN (?, ?) AND ${UNCACHED}
+        LIMIT 1`,
+    )
+      .bind(...(await sessionLookupKeys(token)))
+      .first<SessionJoinRow>();
+  const keepSession = async (session: SessionJoinRow): Promise<void> => {
+    // expirationTtl capped at the session expiry to avoid serving a stale
+    // session past its real expiry.  min(300s, remaining-lifetime).
+    const remainingMs = new Date(session.expiresAt).getTime() - Date.now();
+    const ttl = Math.max(
+      1,
+      Math.min(SESSION_CACHE_TTL_S, Math.floor(remainingMs / 1000)),
+    );
+    // "Signed-in devices" last-active time (lib/user-sessions.ts). Only when
+    // there was no copy, so at most once per SESSION_CACHE_TTL_S per session,
+    // and never awaited — it cannot slow or fail this request.
+    await Promise.all([
+      kv.put(cacheKey, JSON.stringify(session), { expirationTtl: ttl }),
+      touchLastSeen(c.var.DB, token),
+      hashStoredToken(c.var.DB, "user_sessions", token),
+    ]);
+  };
+  try {
+    row = kv
+      ? await copyOrAsk<SessionJoinRow | null>(
+          c,
+          () => kv.get<SessionJoinRow>(cacheKey, { type: "json" }),
+          askSession,
+          { put: keepSession, drop: () => kv.delete(cacheKey) },
+        )
+      : await askSession();
+  } catch (err) {
+    // DB unreachable while verifying the session (the adapter already
+    // retried a transient connection-create failure once). This is NOT a
+    // "logged out" condition — returning 401 here would force-bounce an
+    // authenticated user to /login on a momentary DB blip (the weak-wifi
+    // "一直被登出"). Return a retriable 503 instead; the client keeps its
+    // session and retries. Public routes still fall through to next().
+    if (isPublic) return next();
+    console.warn(
+      "[auth] session verify failed (DB):",
+      err instanceof Error ? err.message : String(err),
+    );
+    return c.json(
+      { success: false, error: "Auth service busy — please retry." },
+      503,
+    );
   }
 
   if (!row) {
     if (isPublic) return next();
-    return c.json({ success: false, error: "Unauthorized" }, 401);
+    return noSession();
   }
   if (row.isActive !== 1) {
     if (isPublic) return next();
-    return c.json({ success: false, error: "Unauthorized" }, 401);
+    return noSession();
   }
 
   // Rollup: keep S4's millisecond-style time comparison (sliding-refresh
@@ -540,7 +574,7 @@ export const authMiddleware: MiddlewareHandler<Env> = async (c, next) => {
   const expiresMs = new Date(row.expiresAt).getTime();
   if (expiresMs <= nowMs) {
     if (isPublic) return next();
-    return c.json({ success: false, error: "Unauthorized" }, 401);
+    return noSession();
   }
 
   // A password someone else set opens only the account's own pages (change it, sign
@@ -557,7 +591,7 @@ export const authMiddleware: MiddlewareHandler<Env> = async (c, next) => {
   // for that one request, but cheaper than wedging a stale expiry into
   // every cached entry).
   const remainingMs = expiresMs - nowMs;
-  if (remainingMs < SLIDING_REFRESH_THRESHOLD_MS) {
+  if (remainingMs < SLIDING_REFRESH_THRESHOLD_MS && row.fixedEnd !== "true") {
     const newExpires = new Date(nowMs + SESSION_TTL_MS).toISOString();
     // Fire-and-forget — extending a session is non-critical to the
     // current request. If it fails the user just gets a normal expiry

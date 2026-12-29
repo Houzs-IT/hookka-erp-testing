@@ -39,6 +39,11 @@
           if (waiting || url.indexOf(location.origin + "/assets/") !== 0) return;
           waiting = true;
           var tries = Number(sessionStorage.getItem(KEY) || 0);
+          // For System Health: src/lib/fe-rum.ts is one of the files that did not come.
+          if (!tries || tries >= 14) try {
+            fetch("/api/fe-rum/event", { method: "POST", headers: { "Content-Type": "application/json" }, keepalive: true,
+              body: JSON.stringify({ events: [{ kind: "error", route: location.pathname, msg: tries ? "The app could not load" : "A page file is missing at the start", stack: url, ts: Date.now() }] }) }).catch(function () {});
+          } catch (e) {}
           if (tries >= 14) {
             sessionStorage.removeItem(KEY);
             var msg = document.getElementById("boot-message");
@@ -48,7 +53,27 @@
           setTimeout(function () {
             // Saved here, not above: main.tsx may clear the count during the wait.
             sessionStorage.setItem(KEY, String(tries + 1));
-            location.reload();
+            // A file the browser remembers as missing stays missing for hours: fetch it anew.
+            var gone = false, files = [];
+            function go() { if (!gone) { gone = true; location.reload(); } }
+            try {
+              files = [].slice.call(document.querySelectorAll("script[src],link[href]")).map(function (n) { return n.src || n.href; })
+                .filter(function (u) { return u.indexOf(location.origin + "/assets/") === 0; });
+            } catch (e) {}
+            if (!files.length) return go();
+            function isFile(r) { return r.ok && !/html/.test(r.headers.get("content-type") || ""); }
+            Promise.all(files.map(function (u) {
+              return fetch(u).then(function (r) { return isFile(r) ? r : fetch(u, { cache: "reload" }); })
+                .then(isFile, function () { return true; });
+            })).then(function (came) {
+              // Cloudflare itself remembers it as missing: only the service worker gets
+              // round that (getBuildFile in sw.js), so start it before the reload.
+              var sw = typeof navigator === "undefined" ? null : navigator.serviceWorker;
+              if (came.indexOf(false) < 0 || !sw || sw.controller) return go();
+              sw.addEventListener("controllerchange", go);
+              sw.register("/sw.js?v=start").catch(go);
+            }).catch(go);
+            setTimeout(go, 8000);
           }, Math.min(1000 * Math.pow(2, tries), 8000));
         }
         addEventListener("error", onError, true);

@@ -3374,6 +3374,7 @@
    "permissions": [],
    "bodyKeys": [
     "email",
+    "nativeApp",
     "password",
     "rememberMe"
    ],
@@ -3537,6 +3538,7 @@
    "permissions": [],
    "bodyKeys": [
     "code",
+    "nativeApp",
     "pendingToken",
     "rememberMe",
     "userId"
@@ -4222,7 +4224,7 @@
     "id"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/consignment-notes",
    "audit": "route (before+after)",
    "deletesRows": {
@@ -4265,7 +4267,7 @@
     "type"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
@@ -4300,7 +4302,7 @@
     "vehicleType"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/consignment-notes",
    "audit": "route (before+after)",
    "deletesRows": {
@@ -4534,7 +4536,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/consignment-orders/:id",
    "audit": "route (before+after)",
    "tier": "normal",
@@ -4620,7 +4622,7 @@
     "type"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
@@ -4655,7 +4657,7 @@
     "status"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/consignments/:id",
    "audit": "route (before+after)",
    "deletesRows": {
@@ -4672,6 +4674,30 @@
    },
    "tier": "high",
    "reason": "a whole-record edit that rewrites its own lines (consignment_items): high, and a call may never drop a line"
+  },
+  {
+   "method": "POST",
+   "path": "/api/content-reports",
+   "module": "content-reports",
+   "file": "src/api/routes/content-reports.ts",
+   "permissions": [
+    "announcements:read"
+   ],
+   "bodyKeys": [
+    "kind",
+    "ref",
+    "about",
+    "reason",
+    "note",
+    "conversationId"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "high",
+   "reason": "a report about a person or a message goes to the management in the person's name",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -4847,7 +4873,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "never",
@@ -4890,7 +4916,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/customer-crm/contacts/:id",
    "audit": "none",
    "tier": "never",
@@ -5073,7 +5099,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/customer-products/:id",
    "audit": "none",
    "tier": "never",
@@ -5149,7 +5175,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "never",
@@ -5831,6 +5857,42 @@
   },
   {
    "method": "POST",
+   "path": "/api/delivery-orders/bulk-status",
+   "module": "delivery-orders",
+   "file": "src/api/routes/delivery-orders.ts",
+   "permissions": [
+    "delivery-orders:update"
+   ],
+   "bodyKeys": [
+    "ids",
+    "status"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "delivery_order_items",
+     "delivery_pod_photos",
+     "rack_items"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "delivery_order_items",
+     "delivery_pod_photos",
+     "rack_items"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "one call moves several delivery orders, and the connector's checks would not see each delivery order: change delivery orders one by one",
+   "reviewed": true
+  },
+  {
+   "method": "POST",
    "path": "/api/delivery-orders/packing-list-first",
    "module": "delivery-orders",
    "file": "src/api/routes/delivery-orders.ts",
@@ -6254,7 +6316,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "watched (before+after)",
    "tier": "never",
@@ -6274,7 +6336,7 @@
     "note"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/employee-advances",
    "audit": "watched (before+after)",
    "tier": "high",
@@ -6969,6 +7031,7 @@
     "poId",
     "purchaseOrgCode",
     "qcStatus",
+    "receiveAnyway",
     "receiveDate",
     "receivedBy",
     "shipped_date",
@@ -7036,8 +7099,10 @@
     "notes",
     "purchaseOrgCode",
     "qcStatus",
+    "receiveAnyway",
     "receivedBy",
     "status",
+    "supplierDoNo",
     "supplier_do_no"
    ],
    "readsBody": true,
@@ -8486,7 +8551,7 @@
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "never",
@@ -8852,6 +8917,20 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "(dynamic)",
+     "rack_items"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "(dynamic)",
+     "rack_items"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "internal job (cron / service), not an employee action"
   },
@@ -9072,6 +9151,21 @@
    "audit": "none",
    "tier": "high",
    "reason": "money / payroll"
+  },
+  {
+   "method": "POST",
+   "path": "/api/it-support/account-removal",
+   "module": "it-support",
+   "file": "src/api/routes/it-support.ts",
+   "permissions": [],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything; only the person's own press in Hookka asks for their account to be removed",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -10465,6 +10559,31 @@
   },
   {
    "method": "POST",
+   "path": "/api/mcp-admin/admin/access/remove",
+   "module": "mcp-admin",
+   "file": "src/api/routes/mcp-admin.ts",
+   "permissions": [
+    "gate:requireSuperAdmin"
+   ],
+   "bodyKeys": [
+    "userIds"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "mcp_access"
+    ],
+    "soft": false,
+    "inserts": []
+   },
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
+  },
+  {
+   "method": "POST",
    "path": "/api/mcp-admin/admin/actions",
    "module": "mcp-admin",
    "file": "src/api/routes/mcp-admin.ts",
@@ -10538,6 +10657,25 @@
   },
   {
    "method": "POST",
+   "path": "/api/mcp-admin/admin/requests/decide",
+   "module": "mcp-admin",
+   "file": "src/api/routes/mcp-admin.ts",
+   "permissions": [
+    "gate:requireSuperAdmin"
+   ],
+   "bodyKeys": [
+    "decision",
+    "ids"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "never",
+   "reason": "the AI connector's own settings and sign-in — the AI may never change its own access"
+  },
+  {
+   "method": "POST",
    "path": "/api/mcp-admin/admin/revoke",
    "module": "mcp-admin",
    "file": "src/api/routes/mcp-admin.ts",
@@ -10546,6 +10684,7 @@
    ],
    "bodyKeys": [
     "tokenId",
+    "tokenIds",
     "userId"
    ],
    "readsBody": true,
@@ -10803,7 +10942,8 @@
    "file": "src/api/routes/mcp-admin.ts",
    "permissions": [],
    "bodyKeys": [
-    "tokenId"
+    "tokenId",
+    "tokenIds"
    ],
    "readsBody": true,
    "bodyPassedOn": false,
@@ -11801,7 +11941,7 @@
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "never",
@@ -11819,7 +11959,7 @@
     "rawName"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "high",
@@ -11854,18 +11994,6 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "watched (before+after)",
-   "deletesRows": {
-    "tables": [
-     "(dynamic)"
-    ],
-    "soft": false,
-    "allowed": [
-     "(dynamic)"
-    ],
-    "unallowed": [],
-    "softAllowed": false,
-    "replacesOwnLines": false
-   },
    "tier": "high",
    "reason": "money / payroll",
    "allowDelete": {
@@ -14960,7 +15088,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/sales-leads/:id",
    "audit": "none",
    "tier": "never",
@@ -15059,7 +15187,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "never",
@@ -15103,7 +15231,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "never",
@@ -15138,7 +15266,8 @@
     "items",
     "notes",
     "reference",
-    "salesOrgCode"
+    "salesOrgCode",
+    "source"
    ],
    "readsBody": true,
    "bodyPassedOn": false,
@@ -15471,7 +15600,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "high",
@@ -15509,7 +15638,7 @@
     "pos"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
@@ -15584,7 +15713,7 @@
     "ocrPromptRules"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/scan-po/customer-rules/:customerId",
    "audit": "none",
    "tier": "normal",
@@ -15607,7 +15736,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/scan-po/customer-rules/:customerId",
    "audit": "none",
    "tier": "normal",
@@ -16216,7 +16345,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "route (before+after)",
    "tier": "never",
@@ -16628,6 +16757,25 @@
    "bodyPassedOn": false,
    "beforePath": "/api/supplier-materials/:id",
    "audit": "route (before+after)",
+   "tier": "normal",
+   "reason": ""
+  },
+  {
+   "method": "POST",
+   "path": "/api/supplier-materials/price-gaps/fill",
+   "module": "supplier-materials",
+   "file": "src/api/routes/supplier-materials.ts",
+   "permissions": [
+    "supplier-materials:update",
+    "supplier-materials:create"
+   ],
+   "bodyKeys": [
+    "ids"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "route (after only)",
    "tier": "normal",
    "reason": ""
   },
@@ -17868,7 +18016,8 @@
     "empNo",
     "firstTimePin",
     "phoneLast4",
-    "pin"
+    "pin",
+    "rememberMe"
    ],
    "readsBody": true,
    "bodyPassedOn": false,
@@ -18108,6 +18257,20 @@
   },
   {
    "method": "POST",
+   "path": "/api/worker/account-removal",
+   "module": "worker",
+   "file": "src/api/routes/worker-account-removal.ts",
+   "permissions": [],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "never",
+   "reason": "worker phone app (worker PIN token), not an office login"
+  },
+  {
+   "method": "POST",
    "path": "/api/worker/announcements/:id/ack",
    "module": "worker",
    "file": "src/api/routes/announcements.ts",
@@ -18126,25 +18289,33 @@
    "module": "worker",
    "file": "src/api/routes/worker.ts",
    "permissions": [],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "action",
+    "lat",
+    "lng",
+    "photo"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "watched (before+after)",
-   "deletesRows": {
-    "tables": [
-     "payroll_hour_deductions"
-    ],
-    "soft": false,
-    "allowed": [],
-    "unallowed": [
-     "payroll_hour_deductions"
-    ],
-    "softAllowed": false,
-    "replacesOwnLines": false
-   },
+   "audit": "none",
    "tier": "never",
    "reason": "worker phone app (worker PIN token), not an office login"
+  },
+  {
+   "method": "POST",
+   "path": "/api/worker/content-reports",
+   "module": "worker",
+   "file": "src/api/routes/content-reports.ts",
+   "permissions": [],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "never",
+   "reason": "worker phone app (worker PIN token): a report is the worker's own press",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -18157,6 +18328,18 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "(dynamic)"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "worker phone app (worker PIN token), not an office login"
   },
@@ -18256,12 +18439,25 @@
    "file": "src/api/routes/worker.ts",
    "permissions": [],
    "bodyKeys": [
-    "phone"
+    "phone",
+    "pin"
    ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "login_failures"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "login_failures"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": true
+   },
    "tier": "never",
    "reason": "worker phone app (worker PIN token), not an office login"
   },
@@ -18294,9 +18490,21 @@
     "rackLocationId"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "rack_items"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "rack_items"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "worker phone app (worker PIN token), not an office login"
   },
