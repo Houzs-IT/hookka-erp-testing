@@ -1544,7 +1544,7 @@ export async function consumeRawMaterialsForJobCard(
  * taken. Answers a new copy each time: the transaction may run again, and
  * consumeRawMaterials notes in `state` what it took.
  */
-export async function readMaterialOf(db: D1Database, poId: string): Promise<() => ConsumeReads> {
+export async function readMaterialOf(db: D1Database, poId: string, lookups: D1Database = db): Promise<() => ConsumeReads> {
   const { legacyConsumed = false, consumed = new Set<string>() } = (await loadConsumeState(db, [poId])).get(poId) ?? {};
   const orders: ConsumeReads["orders"] = new Map();
   const lines = new Map<string, RequiredLine[]>();
@@ -1555,7 +1555,7 @@ export async function readMaterialOf(db: D1Database, poId: string): Promise<() =
   if (po) {
     orders.set(poId, po);
     mode = await getRmConsumptionMode(db);
-    if (mode === "LIVE") lines.set(poId, await computeRequiredLines(db, po));
+    if (mode === "LIVE") lines.set(poId, await computeRequiredLines(lookups, po));
   }
   return () => ({ mode, orders, lines, state: new Map([[poId, { legacyConsumed, consumed: new Set(consumed) }]]) });
 }
