@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { workerFetch } from "@/layouts/WorkerLayout";
 import { signal, type Taken } from "@/lib/scan/feedback";
 import type { Said } from "@/lib/scan/words";
+import { countSaved } from "./dept-count-saves";
 import { buildScanCall, oneScanFinishes, scanKey } from "./scan-call";
 import { createScanList } from "./scan-list";
 import { fill } from "@/lib/scan/rack-said";
@@ -141,7 +142,11 @@ export function useScanBatch({ handleDecoded, t, workerId }: {
 
   const send = async (how: "complete" | "resend") => {
     if (how === "complete") setError("");
-    const out = await list[how](workerFetch);
+    const out = await list[how](async (url, init) => {
+      const res = await workerFetch(url, init);
+      if (res.ok) countSaved();
+      return res;
+    });
     if (out) setError(out.error || (out.notSent ? t("scan.batchNotSent") : ""));
     return out;
   };

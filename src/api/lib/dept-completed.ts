@@ -131,11 +131,13 @@ const DAYS_COUNTED_AGAIN = 7;
  * minutes old. Now a refresh counts the last week only; the full pass runs once an
  * hour, so a correction of an older day shows within the hour. The five-minute job
  * (POST /api/internal/warm-lists, `awaitStale`) keeps both copies there overnight.
+ * `notBefore` (a phone that has just saved): a copy older than that is counted
+ * again first, the last week only; the pass over all days is not asked for it.
  */
-export async function deptCompletedByDay(c: Context<Env>, orgId: string, opts?: { awaitStale?: boolean }): Promise<DeptDayCount[]> {
+export async function deptCompletedByDay(c: Context<Env>, orgId: string, opts?: { awaitStale?: boolean; notBefore?: number }): Promise<DeptDayCount[]> {
   // A kept copy is built from live counts, never from Hyperdrive's 60 s cache.
   const db = freshReads(c.var.DB);
-  const keep = { ...opts, staleSeconds: 86_400 };
+  const keep = { awaitStale: opts?.awaitStale, staleSeconds: 86_400 };
   return cached(c, `dept-completed:byday:${orgId}`, 120, async () => {
     const first = mytWallClock();
     first.setUTCDate(first.getUTCDate() - DAYS_COUNTED_AGAIN);
@@ -145,7 +147,7 @@ export async function deptCompletedByDay(c: Context<Env>, orgId: string, opts?: 
       loadDeptCompletedByDay(db, orgId, since),
     ]);
     return [...history.filter((d) => d.date < since), ...recent];
-  }, keep);
+  }, { ...keep, notBefore: opts?.notBefore });
 }
 
 /** One day straight from the per-day rows (same numbers as the range query for a single day). */

@@ -130,7 +130,7 @@ test("/completed: two heavy reads together, stale-served for a day, keys survive
   // Both reads keep serving the last value (refreshing behind it) for a day.
   assert.equal((r.match(/\{ staleSeconds: DAY \}/g) || []).length, 1);
   assert.match(r, /deptCompletedByDay\(c, orgId\),/);
-  assert.match(read("src/api/lib/dept-completed.ts"), /const keep = \{ \.\.\.opts, staleSeconds: 86_400 \};/);
+  assert.match(read("src/api/lib/dept-completed.ts"), /const keep = \{ awaitStale: opts\?\.awaitStale, staleSeconds: 86_400 \};/);
   // The value key is the month, not today's date.
   assert.match(r, /dept-completed:value:\$\{orgId\}:\$\{lo\}:\$\{hiKey\}/);
   const k = read("src/api/lib/kv-cache.ts");
