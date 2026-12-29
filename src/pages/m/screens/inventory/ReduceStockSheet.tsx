@@ -198,7 +198,7 @@ export function ReduceStockSheet({ rm, onClose, onSaved }: { rm: RmRow; onClose:
   const reasonL = REDUCE_REASONS.find((r) => r.k === reason)?.l ?? reason;
 
   return (
-    <Sheet open onClose={stableClose} title="Reduce stock" bare portal panelStyle={{ background: X.bg, color: X.ink, display: "flex", flexDirection: "column", overflow: "hidden", paddingBottom: 0, maxHeight: "92dvh" }}>
+    <Sheet unsaved="typed" open onClose={stableClose} title="Reduce stock" bare portal panelStyle={{ background: X.bg, color: X.ink, display: "flex", flexDirection: "column", overflow: "hidden", paddingBottom: 0, maxHeight: "92dvh" }}>
       <div style={{ display: "flex", justifyContent: "center", paddingTop: 8 }}>
         <div style={{ width: 40, height: 4, borderRadius: 999, background: X.ln }} />
       </div>

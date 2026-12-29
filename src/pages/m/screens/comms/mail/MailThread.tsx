@@ -17,6 +17,7 @@ import {
   Reply, ReplyAll, RotateCw, Star, Tag, Trash2, Undo2, X, Download, CircleAlert,
 } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { refreshMailWaiting } from "@/lib/mail-waiting";
 import { BTN, BottomBar, C, Column, CommsScreen, CommsSheet, GhostButton, InfoNote, NUM, PageBar, PrimaryButton, Skeletons, Spinner, StateCard, useToast } from "../comms-kit";
 import { ConfirmDialog, MediaViewer, type ConfirmSpec, type ViewerItem } from "../comms-overlay";
 import {
@@ -56,8 +57,11 @@ export function MailThread({ id, onBack, onReply, showBack = true }: { id: strin
   useEffect(() => {
     if (loadedId) refreshThreads();
   }, [loadedId]);
-
+  // Every answer comes after the server marked it read (or after a reply / archive), so the menu's count can drop now.
   const data = q.data;
+  useEffect(() => {
+    if (data) void refreshMailWaiting();
+  }, [data]);
   if (!data) {
     return (
       <CommsScreen>

@@ -5,6 +5,7 @@
 // Type: Sales. Every value is a real API field; nothing is invented.
 // ===========================================================================
 import { ChevronRight, CircleCheck, Send } from "lucide-react";
+import { deptLabel } from "@/lib/status-labels";
 import { M } from "../../theme";
 import { money, resolveStatus, STATUS_MAPS } from "../../config/helpers";
 import {
@@ -101,7 +102,7 @@ export function PoCard({
     ? set
       ? { label: set, tone: po.setComplete === false ? "warning" : n(po, "setReadySiblings") < n(po, "setTotalSiblings") ? "neutral" : "success" }
       : null
-    : { label: `${s(po, "currentDepartment") || "In production"} · ${Math.round(n(po, "progress"))}%`, tone: "info" };
+    : { label: `${s(po, "currentDepartment") ? deptLabel(s(po, "currentDepartment")) : "In production"} · ${Math.round(n(po, "progress"))}%`, tone: "info" };
   const rail: Tone = blocked ? "warning" : pending ? "success" : "info";
   const tap = selectable ? onToggle : undefined;
   return (

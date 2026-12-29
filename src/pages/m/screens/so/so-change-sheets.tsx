@@ -60,7 +60,7 @@ export function CustomerChangeSheet({ open, orderId, currentCustomerId, onClose,
   };
 
   return (
-    <Sheet open={open} onClose={busy ? () => undefined : onClose} title="Change Customer">
+    <Sheet unsaved="typed" open={open} onClose={busy ? () => undefined : onClose} title="Change Customer">
       <SheetSub>Move this order to the right customer. Documents already raised for it are refreshed where the server allows. Editable until goods leave the warehouse or an invoice is issued.</SheetSub>
       <div style={{ position: "relative" }}>
         <Search size={15} strokeWidth={2} color={M.muted} style={{ position: "absolute", left: 12, top: 15 }} aria-hidden="true" />
@@ -125,7 +125,7 @@ export function HubChangeSheet({ open, orderId, customerId, currentHubId, onClos
   };
 
   return (
-    <Sheet open={open} onClose={busy ? () => undefined : onClose} title="Change Delivery Hub">
+    <Sheet unsaved="typed" open={open} onClose={busy ? () => undefined : onClose} title="Change Delivery Hub">
       <SheetSub>Editable until goods leave the warehouse.</SheetSub>
       <FieldLabel required>Delivery hub</FieldLabel>
       <select value={hubId} onChange={(e) => { setHubId(e.target.value); setError(""); }} aria-label="Delivery hub" style={INPUT}>
