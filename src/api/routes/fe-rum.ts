@@ -97,6 +97,7 @@ type PerfEv = {
 //   blob4 = method (GET/POST/...)
 //   blob5 = userId, or "worker:<name>" from a floor phone
 //   blob6 = status (string — 0 means aborted/timeout)
+//   blob7 = with status 0: broken (the connection), late (our time limit), left (the page stopped asking); "" before 30 Dec 2026
 //   double1 = duration_ms
 //   indexes = ["fe_api"]
 type ApiEv = {
@@ -105,6 +106,7 @@ type ApiEv = {
   endpoint: string;
   method: string;
   status: number;
+  why?: string;
   value: number;
   ts: number;
   who?: string;
@@ -208,6 +210,7 @@ app.post("/event", async (c) => {
             String(a.method ?? "GET").slice(0, 8),
             (userId || String(a.who ?? "")).slice(0, 64), // as for a stuck page below
             String(a.status ?? 0).slice(0, 8),
+            /^(broken|late|left)$/.test(String(a.why)) ? String(a.why) : "",
           ],
           doubles: [value],
         });

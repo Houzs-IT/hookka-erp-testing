@@ -124,6 +124,29 @@ test("a locked phone is not stuck; back in front, its clock starts over", async 
   assert.deepEqual(kinds(b.sent, "stuck").map((e) => e.route), ["/worker/scan"]);
 });
 
+test("only the time somebody looked at the page is a wait, and an answer that never came says why", async (t) => {
+  const document = { visibilityState: "visible", querySelector: () => null };
+  const b = browser(t, "/worker/scan", document);
+  let clock = 100_000;
+  t.mock.method(performance, "now", () => clock);
+  const show = (state) => { document.visibilityState = state; for (const fn of b.listeners.visibilitychange) fn(); };
+  const call = (endpoint, ms, status, why) => reportApiCall({ endpoint, method: "GET", status, duration: ms, ...(why ? { why } : {}) });
+  call("/a", 5_000, 200);
+  call("/b", 30_000, 0, "late");
+  call("/c", 900, 0, "broken"); // fails at once: told, however short
+  call("/d", 900, 0, "left"); // the page asked again or was left: nothing lost
+  call("/e", 6_000, 0, "left"); // but six seconds were waited
+  show("hidden");
+  clock += 9_000;
+  call("/f", 10_000, 0, "broken"); // the phone was locked one second after asking
+  call("/g", 14_000, 200); // locked after five seconds
+  show("visible");
+  clock += 4_000;
+  call("/h", 4_000, 200); // asked after it was opened again
+  await b.tick(10_000);
+  assert.deepEqual(kinds(b.sent, "api").map((e) => [e.endpoint, e.value, e.why ?? ""]), [["/a", 5000, ""], ["/b", 30000, "late"], ["/c", 900, "broken"], ["/e", 6000, "left"], ["/g", 5000, ""], ["/h", 4000, ""]]);
+});
+
 test("every request the page sends is announced, and every loading page is marked", async () => {
   const { readFileSync } = await import("node:fs");
   const read = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");

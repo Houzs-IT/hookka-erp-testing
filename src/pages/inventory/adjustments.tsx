@@ -973,12 +973,17 @@ export default function StockAdjustmentsPage() {
               <History className="h-4 w-4" /> Adjustment History
             </CardTitle>
             {dateFields}
-            <span className="text-xs text-[#6B7280]">{range ? `${history.length} entries` : `Last ${history.length} entries`}</span>
+            <span className="text-xs text-[#6B7280]">{!historyResp ? "" : range ? `${history.length} entries` : `Last ${history.length} entries`}</span>
           </div>
         </CardHeader>
         <CardContent>
           {!historyResp && historyLoading ? (
             <p className="text-sm text-[#9CA3AF] py-8 text-center">Loading history…</p>
+          ) : !historyResp && historyError ? (
+            <p role="alert" className="text-sm text-[#9A3A2D] py-8 text-center">
+              Could not load the history. {historyError}{" "}
+              <button type="button" className="underline" onClick={refreshHistory}>Try again</button>
+            </p>
           ) : history.length === 0 ? (
             <p className="text-sm text-[#9CA3AF] py-8 text-center">{range ? "No adjustments in these dates." : "No adjustments yet."}</p>
           ) : (

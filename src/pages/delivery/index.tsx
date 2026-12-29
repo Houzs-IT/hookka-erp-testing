@@ -1,4 +1,5 @@
 import { humanizeError, httpWords, serverWords } from "@/lib/humanize-error";
+import { saveDoStatuses } from "@/lib/bulk-do-status";
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { ColumnResizer } from "@/components/ui/resizable-columns";
 import { useColumnWidths } from "@/lib/use-column-widths";
@@ -3207,8 +3208,8 @@ export default function DeliveryPage() {
     })();
   };
 
-  // Wei Siang 2026-05-16: bulk Mark Dispatched / Mark Delivered run
-  // the DO PUTs SEQUENTIALLY, not in parallel. Each DO transition is
+  // Wei Siang 2026-05-16: bulk Mark Dispatched / Mark Delivered save
+  // the DOs SEQUENTIALLY, not in parallel. Each DO transition is
   // a heavy multi-statement batch (fg_units, COGS, auto-invoice, SO
   // status cascade). Firing 25 in parallel caused:
   //   - "deadlock detected": two DELIVERED batches UPDATE the same
@@ -3220,38 +3221,15 @@ export default function DeliveryPage() {
   //     constraint violation.
   // Running one-at-a-time lets each batch commit before the next
   // starts: invoice numbers stay unique, no concurrent SO-row locks.
-  // Slower for big selections but correct; the operator does this
-  // once per dispatch run, not in a hot loop.
   const runBulkDoTransition = async (
     doIds: string[],
     nextStatus: "LOADED" | "DELIVERED",
     successVerb: string,
   ) => {
     if (doIds.length === 0) return;
-    const failures: string[] = [];
-    const succeededIds: string[] = [];
-    const held: string[] = [];
-    for (const id of doIds) {
-      try {
-        const r = await fetch(`/api/delivery-orders/${id}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ status: nextStatus }),
-        });
-        if (!r.ok) {
-          const body = (await r.json().catch(() => ({}))) as { error?: string };
-          failures.push(serverWords(body?.error, r.status));
-        } else {
-          succeededIds.push(id);
-          const saved = (await r.json().catch(() => null)) as { data?: DeliveryOrder } | null;
-          if (saved?.data?.invoiceHeld) held.push(saved.data.invoiceHeld);
-        }
-      } catch (e) {
-        failures.push(humanizeError(e));
-      }
-    }
+    const { succeededIds, failures, held } = await saveDoStatuses(doIds, nextStatus);
     if (failures.length) {
-      toast.error(`${failures.length} of ${doIds.length} failed: ${failures[0]}`);
+      toast.error(`${failures.length} of ${doIds.length} failed: ${failures[0].error}`);
     } else {
       toast.success(`${doIds.length} delivery orders ${successVerb}`);
       setSelectedIds(new Set());
