@@ -42,6 +42,7 @@ import { priceReturnLines, type InvoiceLineOfReturn, type InvoiceOfReturn, type 
 import { dayMY, todayYmdMY } from "../../lib/utils";
 import { cnInvoiceLabel, parseCnAllocations, planCnAllocations, type CnAllocInput, type CnAllocInvoice, type CnPart } from "../../lib/cn-allocation-plan";
 import { cnAllocationStatements, ensureCnAllocations, loadCnParts, loadCnPartsByNote } from "../lib/cn-allocations";
+import { capList } from "../lib/list-cap";
 
 const app = new Hono<Env>();
 
@@ -270,11 +271,11 @@ app.get("/from-returns", async (c) => {
   await ensureDeliveryReturnTables(db);
   const orgId = getOrgId(c);
   const returnId = c.req.query("returnId") || "";
-  const heads = (await db.prepare(
+  const heads = capList(c, (await db.prepare(
     `SELECT id, return_no, delivery_order_id, customer_id, customer_name, status, returned_at, created_at
        FROM delivery_returns WHERE org_id = ? AND status <> 'CANCELLED'${returnId ? " AND id = ?" : ""}
-      ORDER BY created_at DESC LIMIT 200`,
-  ).bind(...(returnId ? [orgId, returnId] : [orgId])).all<Record<string, unknown>>()).results ?? [];
+      ORDER BY created_at DESC LIMIT 201`,
+  ).bind(...(returnId ? [orgId, returnId] : [orgId])).all<Record<string, unknown>>()).results, 200);
   if (!heads.length) return c.json({ success: true, data: [] });
   const marks = (n: number) => Array.from({ length: n }, () => "?").join(",");
   const str = (r: Record<string, unknown>, a: string, b: string) => String((r[a] ?? r[b]) ?? "");
