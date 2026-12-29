@@ -421,9 +421,7 @@ export async function generateCombinedPurchaseInvoicePdf(
   filename = "PurchaseInvoices.pdf",
 ): Promise<void> {
   if (items.length === 0) return;
-  const docs = items
-    .map(({ pi, letterhead }) => generatePurchaseInvoicePdf(pi, letterhead, { returnDoc: true }))
-    .filter((d): d is jsPDF => !!d);
+  const docs = items.map(({ pi, letterhead }) => () => generatePurchaseInvoicePdf(pi, letterhead, { returnDoc: true }));
   const { downloadMergedPdf } = await import("./merge-pdf");
   await downloadMergedPdf(docs, filename);
 }
