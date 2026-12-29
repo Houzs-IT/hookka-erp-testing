@@ -21,7 +21,7 @@ test("each step has the middle and the slow value of the day, per kind of phone"
     ...many("iPhone", "scan_cam_ms", [700]), ...many("iPhone", "scan_gave_up_ms", [9000]),
     ...many("", "scan_cam_ms", [400]),
   ]);
-  assert.deepEqual(t.phones.map((p) => [p.phone, p.opened, p.gaveUp]), [["iPhone", 1, 1], ["Other", 1, 0]]);
+  assert.deepEqual(t.phones.map((p) => [p.phone, p.opened, p.gaveUp, p.gaveUpMs]), [["iPhone", 1, 1, 9000], ["Other", 1, 0, 0]]);
   const saved = t.phones[0].steps.find((s) => s.metric === "scan_post_ms");
   assert.deepEqual([saved.count, saved.usualMs, saved.slowMs], [10, 600, 5000]);
   assert.deepEqual(scanTimes("2026-12-28", []).phones, []);

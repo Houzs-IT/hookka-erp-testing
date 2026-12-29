@@ -11405,7 +11405,9 @@ async function attachmentToPages(a: PvAttachment): Promise<string[]> {
     const pages: string[] = [];
     for (let p = 1; p <= pdf.numPages; p++) {
       const page = await pdf.getPage(p);
-      const viewport = page.getViewport({ scale: 1.5 });
+      // 180 dpi for A4; a page of any size stops at the pixels of an A4 one, more than print-voucher's 240 mm can show.
+      const full = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: Math.min(2.5, 2105 / Math.max(full.width, full.height)) });
       const canvas = document.createElement("canvas");
       canvas.width = Math.ceil(viewport.width);
       canvas.height = Math.ceil(viewport.height);
@@ -11413,6 +11415,7 @@ async function attachmentToPages(a: PvAttachment): Promise<string[]> {
       if (!ctx) throw new Error(`${a.filename}: canvas unavailable`);
       await page.render({ canvasContext: ctx, viewport, canvas }).promise;
       pages.push(canvas.toDataURL("image/jpeg", 0.85));
+      canvas.width = 0; // frees the bitmap now, not at garbage collection
     }
     if (!pages.length) throw new Error(`${a.filename}: PDF has no pages`);
     return pages;
