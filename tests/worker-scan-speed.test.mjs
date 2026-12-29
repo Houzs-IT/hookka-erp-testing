@@ -54,7 +54,7 @@ test("the worker screens are cached after a deploy and warmed at the start", () 
 });
 
 test("each real scan is timed", () => {
-  for (const m of ["scan_cam_ms", "scan_decode_ms", "scan_next_ms", "scan_gave_up_ms"]) assert.ok(camera.includes(`"${m}"`), m);
+  for (const m of ["scan_cam_ms", "scan_decode_ms", "scan_qr_ms", "scan_bar_ms", "scan_next_ms", "scan_gave_up_ms"]) assert.ok(camera.includes(`"${m}"`), m);
   const told = [];
   let now = 1000;
   const clock = createScanClock((name, ms) => told.push([name, ms]), () => now);
