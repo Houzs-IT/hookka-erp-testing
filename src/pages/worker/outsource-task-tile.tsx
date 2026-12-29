@@ -1,13 +1,22 @@
-import type { JSX } from "react";
+import { useEffect, useState, type JSX } from "react";
 import { Link } from "react-router-dom";
 import { ChevronRight, PackageOpen } from "lucide-react";
 import { useT } from "@/lib/worker-i18n";
 import { summarizeTasks } from "@/lib/outsource-issue-format";
-import { useOutsourceTasks } from "./use-outsource-tasks";
+import { noPapersToday, rememberNoPapers, useOutsourceTasks } from "./use-outsource-tasks";
 
+/** Most workers never get outsource papers: once the server has said so, Home does not ask again that day. */
 export function OutsourceTaskTile(): JSX.Element | null {
+  const [none] = useState(noPapersToday);
+  return none ? null : <TaskTile />;
+}
+
+function TaskTile(): JSX.Element | null {
   const t = useT();
-  const { data } = useOutsourceTasks();
+  const { data, gone } = useOutsourceTasks();
+  useEffect(() => {
+    if (gone) rememberNoPapers();
+  }, [gone]);
   if (!data) return null;
   return (
     <Link
