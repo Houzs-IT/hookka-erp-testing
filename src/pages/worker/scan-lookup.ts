@@ -1,7 +1,7 @@
 // Asks the server which cards a sticker, a barcode or a typed number means.
 import { z } from "zod";
 import { deriveBarcodeToken } from "@/lib/job-card-id";
-import { LostAnswer } from "./lost";
+import { LostAnswer, whyLost } from "./lost";
 import { readPhoneDay, type Order, type PhoneDay, type WipOption } from "./scan-types";
 
 // Worker-scoped, gated by X-Worker-Token. Unknown fields pass: only what the
@@ -12,6 +12,21 @@ const Envelope = z.object({
 }).passthrough();
 
 type Get = (url: string) => Promise<Response>;
+
+const TRY_AGAIN_MS = 1_000;
+
+/** A question that got lost on the way (weak wifi) is asked once more, before the worker is told. */
+async function askTwice(get: Get, url: string): Promise<Response> {
+  try {
+    return await get(url);
+  } catch (e) {
+    const why = whyLost(e);
+    if (why !== "slow" && why !== "line") throw e;
+    // eslint-disable-next-line no-restricted-syntax -- plain module, not a component; a single short wait
+    if (why === "line") await new Promise((go) => setTimeout(go, TRY_AGAIN_MS));
+    return get(url);
+  }
+}
 
 /**
  * The cards behind `term`, and what the server says about the worker's day.
@@ -28,7 +43,7 @@ type Get = (url: string) => Promise<Response>;
 export async function findCards(get: Get, term: string, dept?: string, exact = false): Promise<{ cards: WipOption[]; day: PhoneDay }> {
   const qs = new URLSearchParams({ q: term });
   if (dept) qs.set("dept", dept);
-  const res = await get(`/api/worker/scan-lookup?${qs.toString()}`);
+  const res = await askTwice(get, `/api/worker/scan-lookup?${qs.toString()}`);
   if ([401, 403, 429].includes(res.status) || res.status >= 500) throw new LostAnswer(res.status);
   if (!res.ok) return { cards: [], day: {} };
   const answer = Envelope.safeParse(await res.json().catch(() => null));

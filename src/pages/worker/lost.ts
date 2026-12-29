@@ -12,7 +12,7 @@ export class LostAnswer extends Error {
 /** The error it threw, or the status it came back with. */
 export function whyLost(e: unknown): Lost {
   if (e instanceof LostAnswer) return e.why;
-  if (e instanceof Error && e.name === "AbortError") return "slow"; // api-client gives up after 30 s
+  if (e instanceof Error && e.name === "AbortError") return "slow"; // api-client gave up waiting (api-timeout.ts)
   return e instanceof TypeError ? "line" : "busy";
 }
 
