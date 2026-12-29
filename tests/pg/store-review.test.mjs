@@ -258,6 +258,8 @@ test("nothing a reviewer presses can change, lock or remove a shared sign-in", a
     ["POST", "/api/workers/bulk-generate-pins", {}],
     ["POST", "/api/workers", { name: "Demo Twin", empNo: "review01", departmentId: "rv-dept-1" }],
     ["PUT", "/api/workers/rv-worker-02", { empNo: "Review-01" }],
+    ["POST", "/api/workers", { name: "Demo Twin", empNo: ["REVIEW01"], departmentId: "rv-dept-1" }],
+    ["PUT", "/api/workers/rv-worker-02", { empNo: ["REVIEW01"] }],
   ];
   for (const [method, path, body] of attempts) {
     const what = `${method} ${path}`;
@@ -279,6 +281,27 @@ test("nothing a reviewer presses can change, lock or remove a shared sign-in", a
   assert.equal((await call("GET", "/api/worker-auth/me", { headers: phone })).status, 200);
   const edit = await call("PUT", "/api/workers/rv-worker-02", { jar: office, body: { position: "Operator" } });
   assert.equal(edit.status, 200, `other invented people stay editable: ${edit.text}`);
+});
+
+test("wrong tries from many addresses do not lock a shared sign-in", async () => {
+  const from = (n) => ({ "cf-connecting-ip": `203.0.113.${n}` });
+  const email = "reviewer@store-review.invalid";
+  for (let n = 1; n <= 35; n++) {
+    const wrong = await call("POST", "/api/worker-auth/login", { body: { empNo: "REVIEW01", pin: "000000" }, headers: from(n) });
+    assert.equal(wrong.status, 401, `wrong PIN ${n}: ${wrong.text}`);
+  }
+  for (let n = 1; n <= 25; n++) {
+    const wrong = await call("POST", "/api/auth/login", { body: { email, password: "Wrong-Passphrase-0000" }, headers: from(n) });
+    assert.equal(wrong.status, 401, `wrong password ${n}: ${wrong.text}`);
+  }
+  const worker = await call("POST", "/api/worker-auth/login", { body: { empNo: "REVIEW01", pin: "246810" }, headers: from(200) });
+  assert.ok(worker.body.token, worker.text);
+  const signedIn = await call("POST", "/api/auth/login", { body: { email, password: PASSWORD }, headers: from(200) });
+  assert.equal(signedIn.status, 200, signedIn.text);
+  // One address guessing is still stopped.
+  let last;
+  for (let n = 0; n < 11; n++) last = await call("POST", "/api/worker-auth/login", { body: { empNo: "REVIEW01", pin: "000000" }, headers: from(201) });
+  assert.equal(last.status, 429, last.text);
 });
 
 test("the reviewer leads a team, has a quality check, outsource papers and standard times today", async () => {

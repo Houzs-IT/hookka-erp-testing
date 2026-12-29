@@ -8,6 +8,7 @@
 // editable. Loaded by the review Worker only.
 // ---------------------------------------------------------------------------
 import { empNoKey } from "../../lib/emp-no";
+import { loginAccountKey } from "./login-guard";
 import { REVIEW_EMAIL_DOMAIN } from "./review-route";
 type Query = (text: string, params?: unknown[]) => Promise<unknown[]>;
 
@@ -45,11 +46,32 @@ const idIn = (rules: [string[], RegExp][], method: string, path: string): string
   return null;
 };
 
-/** An employee number typed for somebody else must not collide with the shared one. */
+/** An employee number typed for somebody else must not collide with the shared one.
+ *  Only text can be compared, and the database would store a list as its text. */
 async function takesReviewerNumber(request: Request, method: string, path: string): Promise<boolean> {
   if (!(method === "POST" && path === "/api/workers") && !(method === "PUT" && /^\/api\/workers\/[^/]+$/.test(path))) return false;
   const body = (await request.clone().json().catch(() => null)) as { empNo?: unknown } | null;
-  return typeof body?.empNo === "string" && empNoKey(body.empNo) === empNoKey(REVIEWER_EMP_NO);
+  const empNo = body?.empNo ?? "";
+  return typeof empNo !== "string" || empNoKey(empNo) === empNoKey(REVIEWER_EMP_NO);
+}
+
+/**
+ * The app also counts wrong tries per account, whoever types them. On a shared
+ * sign-in that would let one person lock both reviewers out, so that count is
+ * dropped before each try. The limit per address stays and slows guessing.
+ */
+export async function forgetSharedTries(request: Request, path: string, q: Query): Promise<void> {
+  if (request.method !== "POST" || (path !== "/api/auth/login" && path !== "/api/worker-auth/login")) return;
+  const body = (await request.clone().json().catch(() => null)) as { email?: unknown; empNo?: unknown } | null;
+  const keys: string[] = [];
+  if (path === "/api/auth/login") {
+    if (typeof body?.email === "string" && body.email.trim().toLowerCase() === REVIEWER_EMAIL) keys.push(await loginAccountKey(body.email));
+  } else if (typeof body?.empNo === "string" && empNoKey(body.empNo) === empNoKey(REVIEWER_EMP_NO)) {
+    const who = empNoKey(body.empNo);
+    keys.push(`w1:login:${who}`, `w1:phone:${who}`); // signing in, and first-time PIN setup
+  }
+  // No count table yet means nothing is counted against the sign-in.
+  for (const key of keys) await q("DELETE FROM login_failures WHERE account_key = $1", [key]).catch(() => []);
 }
 
 /** The refusal, or null when the request leaves the shared sign-ins alone. */
