@@ -68,15 +68,29 @@ db.raw.exec(`
   INSERT INTO suppliers (id, code, name, status, is_active) VALUES ('s1', 'S-1', 'Supplier One', 'ACTIVE', 1);
   INSERT INTO raw_materials (id, item_code, description, item_group, base_uom, balance_qty, status, is_active) VALUES
     ('rm1', 'WEB', 'Webbing', 'S.WEBB', 'MTR', 2, 'ACTIVE', 1), ('rm2', 'TAPE', 'Tape', 'S.WEBB', 'MTR', 0, 'ACTIVE', 1);
-  INSERT INTO departments (id, code, name, short_name, sequence, is_production) VALUES ('d1', 'WEBBING', 'Webbing', 'WEB', 1, 1), ('d2', 'FOAM', 'Foam', 'FOAM', 2, 1), ('d3', 'PACKING', 'Packing', 'PACK', 3, 1);`);
+  INSERT INTO departments (id, code, name, short_name, sequence, is_production) VALUES ('d1', 'WEBBING', 'Webbing', 'WEB', 1, 1), ('d2', 'FOAM', 'Foam', 'FOAM', 2, 1), ('d3', 'PACKING', 'Packing', 'PACK', 3, 1);
+  INSERT INTO products (id, code, name, category, base_model, size_code, size_label, status, base_price_sen)
+    SELECT 'p' || i, 'PILLOW-' || i, 'Pillow ' || i, 'ACCESSORY', 'PILLOW-' || i, '', '', 'ACTIVE', 5000 FROM generate_series(101, 120) i;
+  INSERT INTO bom_templates (id, product_code, base_model, l1_processes, wip_components, version_status, effective_from)
+    SELECT 'b' || i, 'PILLOW-' || i, 'PILLOW-' || i, '${packing}', '${wip("FOAM")}', 'ACTIVE', '2026-01-01' FROM generate_series(101, 120) i;`);
 
 let n = 0;
 const orderBody = (codes) => ({
   customerId: "c1", customerPOId: `PO-${++n}`, customerState: "Johor", customerDeliveryDate: "2030-02-01", hubId: "h1",
-  items: codes.map((x) => ({ productId: x === "X" ? "p1" : "p2", productCode: `PILLOW-${x}`, productName: `Pillow ${x}`, itemCategory: "ACCESSORY", quantity: 1, unitPriceSen: 5000, basePriceSen: 5000 })),
+  items: codes.map((x) => ({ productId: { X: "p1", Y: "p2" }[x] ?? `p${x}`, productCode: `PILLOW-${x}`, productName: `Pillow ${x}`, itemCategory: "ACCESSORY", quantity: 1, unitPriceSen: 5000, basePriceSen: 5000 })),
 });
 const twenty = Array(20).fill("X");
+/** Every line another product: an order asks for prices and spare stock product by product. */
+const twentyProducts = twenty.map((_, i) => String(101 + i));
 const newOrder = async (kind, codes) => ok(await call("POST", `/api/${kind}`, orderBody(codes))).id;
+
+/** The whole order sent back as the edit page does, each line changed by `change`. */
+async function editConfirmed(kind, codes, change) {
+  const id = await newOrder(kind, codes);
+  ok(await call("POST", `/api/${kind}/${id}/confirm`, {}));
+  const { items } = ok(await call("GET", `/api/${kind}/${id}`));
+  return ["PUT", `/api/${kind}/${id}`, { items: items.map((it, i) => ({ ...it, ...change(it, i) })) }];
+}
 
 /** `count` finished production orders in stock, copied from one real one. */
 let template;
@@ -120,6 +134,8 @@ for (const [what, prepare] of [
   ["dispatching a consignment note", async (lines) => ["PUT", `/api/consignment-notes/${(await newNote(lines)).id}`, { status: "PARTIALLY_SOLD" }]],
   ["confirming a sales order", async (lines) => ["POST", `/api/sales-orders/${await newOrder("sales-orders", twenty.slice(0, lines))}/confirm`, {}]],
   ["confirming a consignment order", async (lines) => ["POST", `/api/consignment-orders/${await newOrder("consignment-orders", twenty.slice(0, lines))}/confirm`, {}]],
+  ["editing a confirmed sales order", (lines) => editConfirmed("sales-orders", twentyProducts.slice(0, lines), () => ({ quantity: 2 }))],
+  ["editing a confirmed consignment order", (lines) => editConfirmed("consignment-orders", twentyProducts.slice(0, lines), () => ({ quantity: 2 }))],
   ["creating a purchase order", async (lines) => ["POST", "/api/purchase-orders", purchase(Array(lines).fill("WEB"))]],
   ["receiving goods", async (lines) => ["POST", "/api/grn", receipt(ok(await call("POST", "/api/purchase-orders", purchase(Array(lines).fill("WEB")))))]],
 ]) {
@@ -190,6 +206,28 @@ for (const [kind, column] of [["sales-orders", "sales_order_id"], ["consignment-
   });
 }
 
+for (const [kind, items, parent] of [["sales-orders", "sales_order_items", "sales_order_id"], ["consignment-orders", "consignment_order_items", "consignment_order_id"]]) {
+  test(`${kind}: an edited order keeps each line's own values and rebuilds its production`, async () => {
+    const edit = await editConfirmed(kind, ["X", "101", "Y"], (_, i) => ({
+      quantity: i + 2, notes: `note ${i}`, divanPriceSen: i * 100, discountSen: i * 100,
+      customSpecials: i === 1 ? [{ description: "Piping", surchargeSen: 0 }] : [],
+    }));
+    const id = edit[1].split("/").at(-1);
+    ok(await save(...edit));
+    assert.deepEqual(
+      all(`SELECT line_no, product_code, quantity, notes, unit_price_sen, discount_sen, line_total_sen, custom_specials FROM ${items} WHERE ${parent} = ? ORDER BY line_no`, id)
+        .map((l) => [Number(l.line_no), l.product_code, Number(l.quantity), l.notes, Number(l.unit_price_sen), Number(l.discount_sen), Number(l.line_total_sen), /Piping/.test(JSON.stringify(l.custom_specials ?? ""))]),
+      [[1, "PILLOW-X", 2, "note 0", 5000, 0, 10000, false], [2, "PILLOW-101", 3, "note 1", 5100, 100, 15200, true], [3, "PILLOW-Y", 4, "note 2", 5200, 200, 20600, false]],
+    );
+    assert.deepEqual(all(`SELECT product_code, SUM(quantity) AS qty FROM production_orders WHERE ${parent} = ? GROUP BY product_code ORDER BY qty`, id)
+      .map((p) => [p.product_code, Number(p.qty)]), [["PILLOW-X", 2], ["PILLOW-101", 3], ["PILLOW-Y", 4]]);
+    if (kind === "sales-orders") {
+      assert.deepEqual(all("SELECT line_index, original_price, override_price FROM price_overrides WHERE so_id = ? ORDER BY line_index", id)
+        .map((o) => [Number(o.line_index), Number(o.original_price), Number(o.override_price)]), [[1, 5000, 5100], [2, 5000, 5200]]);
+    }
+  });
+}
+
 test("a receipt that repeats a material and an order line adds every line to stock", async () => {
   const po = ok(await save("POST", "/api/purchase-orders", purchase(["WEB", "TAPE", "WEB"])));
   assert.deepEqual(all("SELECT line_no, material_code, unit_price_sen FROM purchase_order_items WHERE purchase_order_id = ? ORDER BY line_no", po.id)
@@ -218,4 +256,34 @@ test("a receipt is refused whole when another one filled a line a moment earlier
   assert.equal(Number(one("SELECT COUNT(*) AS n FROM grns WHERE po_id = ?", po.id).n), 0);
   assert.equal(one("SELECT balance_qty FROM raw_materials WHERE id = 'rm1'").balance_qty, had);
   assert.deepEqual(all("SELECT received_qty FROM purchase_order_items WHERE purchase_order_id = ? ORDER BY line_no", po.id).map((l) => Number(l.received_qty)), [0, 10]);
+});
+
+test("editing a confirmed sofa order keeps the set at its combo price", async () => {
+  const seats = (small, large) => JSON.stringify([{ height: "28", priceSen: small, tier: "PRICE_2" }, { height: "32", priceSen: large, tier: "PRICE_2" }]);
+  db.raw.exec(`
+    INSERT INTO products (id, code, name, category, base_model, size_code, size_label, status, seat_height_prices) VALUES
+      ('sf1', 'SF-1A', 'Sofa 1A', 'SOFA', 'SF', '1A', '1A', 'ACTIVE', '${seats(60000, 70000)}'), ('sf2', 'SF-2A', 'Sofa 2A', 'SOFA', 'SF', '2A', '2A', 'ACTIVE', '${seats(110000, 130000)}');
+    INSERT INTO bom_templates (id, product_code, base_model, l1_processes, wip_components, version_status, effective_from) VALUES
+      ('bs1', 'SF-1A', 'SF', '${packing}', '${wip("FOAM")}', 'ACTIVE', '2026-01-01'), ('bs2', 'SF-2A', 'SF', '${packing}', '${wip("FOAM")}', 'ACTIVE', '2026-01-01');
+    INSERT INTO raw_materials (id, item_code, description, base_uom, item_group, is_active, balance_qty) VALUES ('rf', 'FAB-2', 'Fabric 2', 'M', 'S.M-FABR', 1, 0);
+    INSERT INTO fabric_trackings (id, fabric_code, price_tier) VALUES ('f2', 'FAB-2', 'PRICE_2');
+    INSERT INTO kv_config (key, value) VALUES ('variants-config', '{"sofaSizes":["28","32"]}') ON CONFLICT (key) DO UPDATE SET value = excluded.value;
+    INSERT INTO sofa_combo_rules (id, base_model, component_sizes, fabric_tier, prices_by_height, effective_from) VALUES ('cr1', 'SF', '["1A","2A"]', 'ANY', '{"28":150000,"32":171000}', '2026-01-01');`);
+  for (const kind of ["sales-orders", "consignment-orders"]) {
+    const saved = async (id) => {
+      const order = ok(await call("GET", `/api/${kind}/${id}`));
+      return { lines: order.items.map((l) => [l.productCode, l.basePriceSen, l.unitPriceSen, l.lineTotalSen]), total: order.totalSen };
+    };
+    const id = ok(await call("POST", `/api/${kind}`, {
+      ...orderBody([]),
+      items: ["1A", "2A"].map((piece, i) => ({ productId: `sf${i + 1}`, productCode: `SF-${piece}`, productName: `Sofa ${piece}`, itemCategory: "SOFA", fabricCode: "FAB-2", seatHeight: "28", sizeCode: "28", sizeLabel: "28", quantity: 1 })),
+    })).id;
+    ok(await call("POST", `/api/${kind}/${id}/confirm`, {}));
+    assert.deepEqual(await saved(id), { lines: [["SF-1A", 52900, 52900, 52900], ["SF-2A", 97100, 97100, 97100]], total: 150000 }, kind);
+
+    // The larger seat: each piece is priced again (700 + 1,300), then the set goes to its 1,710.
+    const { items } = ok(await call("GET", `/api/${kind}/${id}`));
+    ok(await save("PUT", `/api/${kind}/${id}`, { items: items.map((it) => ({ ...it, seatHeight: "32", sizeCode: "32", sizeLabel: "32" })) }));
+    assert.deepEqual(await saved(id), { lines: [["SF-1A", 59900, 59900, 59900], ["SF-2A", 111100, 111100, 111100]], total: 171000 }, kind);
+  }
 });
