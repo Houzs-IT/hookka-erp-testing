@@ -11,7 +11,7 @@ import { ensureDeadStockTable } from "./dead-stock-marks";
 import { ensureJobCardCompletedAt } from "./job-card-completed-at";
 import { recordScanEvents } from "./job-card-events";
 import { consumeRawMaterialsForJobCard, ensureLaborPostMarksTable, ensureRmConsumeMarksTable, postJobCardLabor, readMaterialOf, type ConsumeReads } from "./po-cost-cascade";
-import { canTryAgain, isOpenTransaction, savedWhole, throwIfCanTryAgain, tolerant } from "./saved-whole";
+import { canTryAgain, isOpenTransaction, savedWhole, throwIfCanTryAgain, tolerant, whenSaved } from "./saved-whole";
 import { rollupScannedCard, type ScanRollup } from "./scan-piece-claim";
 
 /** What the steps add to the database at run time: once per server, before the
@@ -89,6 +89,31 @@ export async function consumeRmForScannedJc(
   }
 }
 
+/**
+ * A step the data itself refuses fails every time: the worker did the work, so the card
+ * is finished without that step, as raw material always was. It is kept in audit_dlq,
+ * where System Health counts it. What a second try could do is thrown.
+ */
+async function orKeepForUs(db: D1Database, po: ProductionOrderRow, card: JobCardRow, step: string, run: () => Promise<unknown>): Promise<void> {
+  try {
+    await run();
+  } catch (err) {
+    throwIfCanTryAgain(err);
+    const why = err instanceof Error ? err.message : String(err);
+    console.error("[finish-scanned-card] card finished without a step", { poId: po.id, jobCardId: card.id, step, err: why });
+    await whenSaved(db, async (saved) => {
+      try {
+        await saved
+          .prepare("INSERT INTO audit_dlq (id, original_payload, error_message, error_kind, attempted_at) VALUES (?, ?, ?, ?, ?)")
+          .bind(`dlq_${crypto.randomUUID().slice(0, 12)}`, JSON.stringify({ poId: po.id, jobCardId: card.id, step }), why.slice(0, 1024), "job_card.step_failed", new Date().toISOString())
+          .run();
+      } catch (e) {
+        console.error("[finish-scanned-card] could not keep it either", card.id, e);
+      }
+    });
+  }
+}
+
 /** Labour, WIP stock and raw material of a card that was just completed. The rows that
  *  other orders need too come last, WIP before material as in scan-bulk.ts: they are
  *  held until the transaction ends. */
@@ -98,8 +123,10 @@ export async function postFinishedCard(
 ): Promise<void> {
   const { po, card } = p;
   const cards = p.cards.map((c) => (c.id === card.id ? { ...c, ...card } : c));
-  await postJobCardLabor(db, card.id, po.id);
-  await applyWipInventoryChange(db, po, card, "COMPLETED", cards, p.before, { orgId: p.orgId, source: p.source });
+  await orKeepForUs(db, po, card, "labour", async () => { await postJobCardLabor(db, card.id, po.id); });
+  await orKeepForUs(db, po, card, "WIP stock", async () => {
+    await applyWipInventoryChange(db, po, card, "COMPLETED", cards, p.before, { orgId: p.orgId, source: p.source });
+  });
   await consumeRmForScannedJc(tolerant(db), po.id, card, p.material?.());
 }
 
