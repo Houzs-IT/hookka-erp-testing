@@ -4226,8 +4226,9 @@ export default function DeliveryPage() {
       {
         // Set Status column (added 2026-05-06) \u2014 flags SOFA rows whose
         // sibling compartments aren't all ready, so an operator doesn't
-        // ship a partial set (e.g. 3 of 5). BF/ACC render "\u2014" since each
-        // piece ships independently. Selection is also guarded in
+        // ship a partial set (e.g. 3 of 5). The accessories of a sofa order are
+        // part of its set, the pillows of an order without a sofa are one too; every other row ships on
+        // its own and shows how much of its order is ready (owner 2026-12-29: no row without a figure). Selection is also guarded in
         // onSelectionChange so incomplete-set rows can't reach Create DO.
         key: "setStatus" as keyof ReadyPORow,
         label: "Set Status",
@@ -4245,9 +4246,16 @@ export default function DeliveryPage() {
             </span>
           );
           const badge = (() => {
-          // HK-0153: an accessory of a sofa SO carries the sofa's set (total > 1).
-          if ((row.itemCategory || "").toUpperCase() !== "SOFA" && row.setTotalSiblings <= 1) {
-            return dos ? null : <span className="text-[#9CA3AF]">{"\u2014"}</span>;
+          const waiting = (row.setPendingItems ?? []).length ? `\nStill in production:\n${row.setPendingItems!.join("\n")}` : "";
+          if (row.setComplete && row.setReadySiblings < row.setTotalSiblings) {
+            return (
+              <span
+                className="inline-flex items-center rounded-full bg-[#F0ECE9] px-2 py-0.5 text-xs font-medium text-[#6B5C32] ring-1 ring-inset ring-[#E2DDD8] tabular-nums"
+                title={`This piece can go now, on its own.${waiting}`}
+              >
+                {row.setReadySiblings}/{row.setTotalSiblings} {"\u2014"} can ship
+              </span>
+            );
           }
           if (row.setComplete) {
             return (
@@ -4260,7 +4268,7 @@ export default function DeliveryPage() {
           return (
             <span
               className="inline-flex items-center rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700 ring-1 ring-inset ring-red-200 tabular-nums"
-              title={`Set incomplete \u2014 ${remaining} still in production. Selection disabled.${(row.setPendingItems ?? []).length ? `\nWaiting for:\n${row.setPendingItems!.join("\n")}` : ""}`}
+              title={`Set incomplete \u2014 ${remaining} still in production. Selection disabled.${waiting}`}
             >
               {row.setReadySiblings}/{row.setTotalSiblings} {"\u2014"} {remaining} pending
             </span>
@@ -5322,9 +5330,9 @@ export default function DeliveryPage() {
                 // Drop incomplete SOFA sets defensively — even if the user
                 // clicks the row's checkbox, an incomplete set can't make
                 // it into selectedReadyPOs and therefore can't reach the
-                // Create DO POST. setComplete is true for BF/ACC and for
-                // ready SOFA sets, false only for partial SOFA sets (incl.
-                // their accessories, HK-0153).
+                // Create DO POST. setComplete is false only for a
+                // partial set: a sofa with its accessories (HK-0153), or the
+                // pillows of an order.
                 {
                   setSelectedReadyPOs(
                     new Set(rows.filter((r) => r.setComplete).map((r) => r.id)),

@@ -18,6 +18,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
+import { customerScopeSql, denyForeignCustomerWrite, denyForeignRecord } from "../lib/customer-scope";
 import { getOrgId } from "../lib/tenant";
 import { sendMail } from "../lib/email";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
@@ -184,6 +185,8 @@ app.get("/contacts", async (c) => {
   await ensureTables(c.var.DB);
   const customerId = c.req.query("customerId");
   if (!customerId) return c.json({ success: false, error: "customerId required" }, 400);
+  const notMine = await denyForeignCustomerWrite(c, customerId);
+  if (notMine) return notMine;
   const res = await c.var.DB.prepare(
     `SELECT * FROM customer_contacts WHERE customer_id = ? AND org_id = ?
       ORDER BY is_primary DESC, name ASC`,
@@ -201,6 +204,8 @@ app.post("/contacts", async (c) => {
   const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
   const customerId = String(b.customerId ?? b.customer_id ?? "");
   if (!customerId) return c.json({ success: false, error: "customerId required" }, 400);
+  const notMine = await denyForeignCustomerWrite(c, customerId);
+  if (notMine) return notMine;
   const id = genId("cc");
   const now = new Date().toISOString();
   await c.var.DB.prepare(
@@ -232,6 +237,8 @@ app.get("/contacts/:id", async (c) => {
   const denied = await requirePermission(c, "customers", "read");
   if (denied) return denied;
   await ensureTables(c.var.DB);
+  const notMine = await denyForeignRecord(c, "customer_contact", c.req.param("id"));
+  if (notMine) return notMine;
   const row = await c.var.DB.prepare("SELECT * FROM customer_contacts WHERE id = ? AND org_id = ?")
     .bind(c.req.param("id"), getOrgId(c))
     .first<ContactRow>();
@@ -243,6 +250,8 @@ app.put("/contacts/:id", async (c) => {
   const denied = await requirePermission(c, "customers", "update");
   if (denied) return denied;
   await ensureTables(c.var.DB);
+  const notMine = await denyForeignRecord(c, "customer_contact", c.req.param("id"));
+  if (notMine) return notMine;
   const id = c.req.param("id");
   const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
   await c.var.DB.prepare(
@@ -271,6 +280,8 @@ app.delete("/contacts/:id", async (c) => {
   const denied = await requirePermission(c, "customers", "delete");
   if (denied) return denied;
   await ensureTables(c.var.DB);
+  const notMine = await denyForeignRecord(c, "customer_contact", c.req.param("id"));
+  if (notMine) return notMine;
   const id = c.req.param("id");
   await c.var.DB.prepare("DELETE FROM customer_contacts WHERE id = ? AND org_id = ?")
     .bind(id, getOrgId(c))
@@ -287,6 +298,8 @@ app.get("/activities", async (c) => {
   await ensureTables(c.var.DB);
   const customerId = c.req.query("customerId");
   if (!customerId) return c.json({ success: false, error: "customerId required" }, 400);
+  const notMine = await denyForeignCustomerWrite(c, customerId);
+  if (notMine) return notMine;
   const res = await c.var.DB.prepare(
     // Newest CALL first, not newest TYPED first — logging yesterday's call this
     // morning must not jump it above a call actually made today. COALESCE keeps
@@ -307,6 +320,8 @@ app.post("/activities", async (c) => {
   const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
   const customerId = String(b.customerId ?? b.customer_id ?? "");
   if (!customerId) return c.json({ success: false, error: "customerId required" }, 400);
+  const notMine = await denyForeignCustomerWrite(c, customerId);
+  if (notMine) return notMine;
   const id = genId("ca");
   await c.var.DB.prepare(
     `INSERT INTO customer_activities
@@ -341,6 +356,8 @@ app.delete("/activities/:id", async (c) => {
   const denied = await requirePermission(c, "customers", "delete");
   if (denied) return denied;
   await ensureTables(c.var.DB);
+  const notMine = await denyForeignRecord(c, "customer_activity", c.req.param("id"));
+  if (notMine) return notMine;
   const id = c.req.param("id");
   await c.var.DB.prepare("DELETE FROM customer_activities WHERE id = ? AND org_id = ?")
     .bind(id, getOrgId(c))
@@ -356,15 +373,16 @@ app.get("/follow-ups", async (c) => {
   if (denied) return denied;
   await ensureTables(c.var.DB);
   const through = c.req.query("through") ?? todayYmdMY();
+  const mine = await customerScopeSql(c, "a.customer_id");
   const res = await c.var.DB.prepare(
     `SELECT a.*, cu.name AS customer_name
        FROM customer_activities a
        LEFT JOIN customers cu ON cu.id = a.customer_id
       WHERE a.org_id = ? AND a.next_follow_up IS NOT NULL AND a.next_follow_up <> ''
-        AND a.next_follow_up <= ?
+        AND a.next_follow_up <= ?${mine.clause ? ` AND ${mine.clause}` : ""}
       ORDER BY a.next_follow_up ASC`,
   )
-    .bind(getOrgId(c), through)
+    .bind(getOrgId(c), through, ...mine.binds)
     .all<ActivityRow & { customer_name: string | null }>();
   return c.json({ success: true, data: res.results ?? [] });
 });
@@ -380,6 +398,8 @@ app.get("/onboarding", async (c) => {
   await ensureTables(c.var.DB);
   const customerId = c.req.query("customerId");
   if (!customerId) return c.json({ success: false, error: "customerId required" }, 400);
+  const notMine = await denyForeignCustomerWrite(c, customerId);
+  if (notMine) return notMine;
   const row = await c.var.DB.prepare(
     "SELECT * FROM customer_onboarding WHERE customer_id = ? AND org_id = ?",
   )
@@ -396,6 +416,8 @@ app.put("/onboarding", async (c) => {
   const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
   const customerId = String(b.customerId ?? b.customer_id ?? "");
   if (!customerId) return c.json({ success: false, error: "customerId required" }, 400);
+  const notMine = await denyForeignCustomerWrite(c, customerId);
+  if (notMine) return notMine;
   await c.var.DB.prepare(
     `INSERT INTO customer_onboarding
        (customer_id, tin_number, einvoice_id, consent_received, consent_date, docs_requested_at, notes, org_id, updated_at, sst_reg_no)
@@ -452,6 +474,8 @@ app.post("/send-quote", async (c) => {
   const pdfBase64 = String(b.pdfBase64 ?? "").trim();
   const filename = String(b.filename ?? "Quotation.pdf").trim() || "Quotation.pdf";
   if (!customerId) return c.json({ success: false, error: "customerId required" }, 400);
+  const notMine = await denyForeignCustomerWrite(c, customerId);
+  if (notMine) return notMine;
   if (!to || !/.+@.+\..+/.test(to)) {
     return c.json({ success: false, error: "a valid recipient email is required" }, 400);
   }

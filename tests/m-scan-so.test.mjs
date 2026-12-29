@@ -162,7 +162,7 @@ test("flags: not-found fields are counted, price-less / off-catalog lines are 'c
   assert.ok(flags.some((x) => x.field === "productCode" && x.kind === "check"));
 });
 
-test("a customer with hubs but none chosen raises a hub 'check' (the server then picks by state / default)", () => {
+test("a customer with hubs but none chosen raises a hub 'check' (the server does not guess one)", () => {
   const d = draftFromPo({ ...RAW_PO, deliveryHub: null }, CATALOG, {});
   assert.equal(d.customerId, "c1");
   assert.equal(draftFlags(d, CATALOG).hubCheck, true);

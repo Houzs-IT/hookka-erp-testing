@@ -26,6 +26,7 @@
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
+import { foreignCustomerIds } from "../lib/customer-scope";
 
 const app = new Hono<Env>();
 
@@ -113,6 +114,12 @@ app.get("/", async (c) => {
   const byCode = new Map<string, ProductLookupRow>();
   for (const p of productsRes.results ?? []) byCode.set(p.code, p);
 
+  // A salesperson keeps the company totals; another salesperson's customer is
+  // counted in them but not named.
+  const scope = await foreignCustomerIds(c);
+  const unnamed = (id: string | null) =>
+    scope !== null && (scope.denyAll || (id !== null && scope.forbidden.has(String(id))));
+
   const data = (res.results ?? []).map((r) => {
     const prod = r.productCode ? byCode.get(r.productCode) : undefined;
     return {
@@ -122,8 +129,8 @@ app.get("/", async (c) => {
       period: r.period,
       quantity: Math.round(r.quantity || 0),
       revenue: Math.round(r.revenue || 0), // sen
-      customerId: r.customerId ?? "",
-      customerName: r.customerName ?? "",
+      customerId: unnamed(r.customerId) ? "" : (r.customerId ?? ""),
+      customerName: unnamed(r.customerId) ? "" : (r.customerName ?? ""),
     };
   });
 

@@ -88,7 +88,18 @@ const functionText = (def) =>
 
 /** Create the copy. Run as the review role, search_path = review, public. */
 export async function writeStructure(tx, s) {
-  const run = (text) => tx.unsafe(text);
+  // Several thousand statements: sent one by one, the waits between GitHub and the
+  // database alone pass the job's 15 minutes. So they go in bundles.
+  let bundle = [];
+  const send = async () => {
+    const text = bundle.join(";\n");
+    bundle = [];
+    if (text) await tx.unsafe(text);
+  };
+  const run = async (text) => {
+    bundle.push(text.trimEnd().replace(/;$/, ""));
+    if (bundle.length >= 100) await send();
+  };
   await run("SET LOCAL check_function_bodies = off");
   for (const e of s.enums) await run(`CREATE TYPE ${q(e.name)} AS ENUM (${e.labels.map((l) => `'${l.replaceAll("'", "''")}'`).join(", ")})`);
   for (const d of s.domains) {
@@ -128,6 +139,7 @@ export async function writeStructure(tx, s) {
   for (const k of s.constraints.filter((k) => k.type === "f")) await addConstraint(k);
 
   // A view may read a view made later than it: go round until nothing more fits.
+  await send();
   let waiting = s.views;
   while (waiting.length) {
     const failed = [];
@@ -144,6 +156,7 @@ export async function writeStructure(tx, s) {
     waiting = failed;
   }
   for (const g of s.triggers) await run(functionText(g.def));
+  await send();
   return { skippedIndexes };
 }
 

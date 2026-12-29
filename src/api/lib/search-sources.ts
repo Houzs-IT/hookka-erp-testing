@@ -53,6 +53,9 @@ export type SearchSource = {
    *  a leading Malaysian 60 read as 0, so "+60 12-345 6789", "012-3456789" and
    *  "0123456789" all find each other. Must be a subset of `searchCols`. */
   phoneCols?: string[];
+  /** Column naming the row's customer ("id" on customers itself), used to
+   *  narrow a salesperson's results. Production orders name their sales order. */
+  customerCol?: string;
 };
 
 // Ordered by how often people look for the thing. The endpoint returns groups
@@ -64,7 +67,7 @@ export const SEARCH_SOURCES: SearchSource[] = [
     subCols: ["customer_name", "customer_po_id", "status"],
     searchCols: ["company_so_id", "customer_so_id", "customer_po_id", "customer_name", "reference"],
     compactCols: ["company_so_id", "customer_so_id", "customer_po_id"],
-    orgCol: "org_id", resource: "sales_orders", hrefPrefix: "/sales/",
+    customerCol: "customer_id", orgCol: "org_id", resource: "sales_orders", hrefPrefix: "/sales/",
   },
   {
     kind: "customer", groupLabel: "Customers", table: "customers",
@@ -72,7 +75,7 @@ export const SEARCH_SOURCES: SearchSource[] = [
     subCols: ["code", "phone", "email"],
     searchCols: ["name", "code", "phone", "email"],
     phoneCols: ["phone"],
-    orgCol: "org_id", resource: "customers", hrefPrefix: "/customers?id=",
+    customerCol: "id", orgCol: "org_id", resource: "customers", hrefPrefix: "/customers?id=",
   },
   {
     kind: "product", groupLabel: "Products", table: "products",
@@ -88,7 +91,7 @@ export const SEARCH_SOURCES: SearchSource[] = [
     searchCols: ["do_no", "customer_name", "contact_phone"],
     compactCols: ["do_no"],
     phoneCols: ["contact_phone"],
-    orgCol: "org_id", resource: "delivery_orders", hrefPrefix: "/delivery/",
+    customerCol: "customer_id", orgCol: "org_id", resource: "delivery_orders", hrefPrefix: "/delivery/",
   },
   {
     kind: "invoice", groupLabel: "Invoices", table: "invoices",
@@ -97,7 +100,7 @@ export const SEARCH_SOURCES: SearchSource[] = [
     searchCols: ["invoice_no", "customer_name", "customer_phone"],
     compactCols: ["invoice_no"],
     phoneCols: ["customer_phone"],
-    orgCol: "org_id", resource: "invoices", hrefPrefix: "/invoices/",
+    customerCol: "customer_id", orgCol: "org_id", resource: "invoices", hrefPrefix: "/invoices/",
   },
   {
     // Preserves the note search the palette had before the unified endpoint —
@@ -107,7 +110,7 @@ export const SEARCH_SOURCES: SearchSource[] = [
     subCols: ["customer_name", "branch_name", "status"],
     searchCols: ["note_number", "customer_name", "branch_name"],
     compactCols: ["note_number"],
-    orgCol: "org_id", resource: "consignment", hrefPrefix: "/consignment/note?focus=",
+    customerCol: "customer_id", orgCol: "org_id", resource: "consignment", hrefPrefix: "/consignment/note?focus=",
   },
   // ── everything below was NOT searchable before ──
   {
@@ -150,7 +153,7 @@ export const SEARCH_SOURCES: SearchSource[] = [
     subCols: ["product_code", "current_department", "status"],
     searchCols: ["po_no", "product_code"],
     compactCols: ["po_no"],
-    orgCol: "org_id", resource: "production", hrefPrefix: "/production/",
+    customerCol: "sales_order_id", orgCol: "org_id", resource: "production", hrefPrefix: "/production/",
   },
   {
     kind: "service_order", groupLabel: "Service Orders", table: "sales_orders",
@@ -158,7 +161,7 @@ export const SEARCH_SOURCES: SearchSource[] = [
     subCols: ["customer_name", "status"],
     searchCols: ["company_so_id", "customer_name"],
     compactCols: ["company_so_id"],
-    orgCol: "org_id", resource: "service_orders", hrefPrefix: "/service-order/",
+    customerCol: "customer_id", orgCol: "org_id", resource: "service_orders", hrefPrefix: "/service-order/",
   },
   {
     kind: "service_case", groupLabel: "Service Cases", table: "service_cases",
@@ -166,7 +169,7 @@ export const SEARCH_SOURCES: SearchSource[] = [
     subCols: ["customer_name", "status"],
     searchCols: ["case_no", "customer_name"],
     compactCols: ["case_no"],
-    orgCol: "org_id", resource: "service_cases", hrefPrefix: "/service-cases/",
+    customerCol: "customer_id", orgCol: "org_id", resource: "service_cases", hrefPrefix: "/service-cases/",
   },
   {
     // The table is `workers`, not `employees` (the UI label is Employees but
@@ -188,7 +191,7 @@ export const SEARCH_SOURCES: SearchSource[] = [
     subCols: ["company", "stage"],
     searchCols: ["name", "company", "phone", "email"],
     phoneCols: ["phone"],
-    orgCol: "org_id", resource: "customers", hrefPrefix: "/leads?id=",
+    customerCol: "customer_id", orgCol: "org_id", resource: "customers", hrefPrefix: "/leads?id=",
   },
   {
     kind: "journal_entry", groupLabel: "Journal Entries", table: "journal_entries",
@@ -208,7 +211,7 @@ export const SEARCH_SOURCES: SearchSource[] = [
     subCols: ["customer_name", "do_no", "status"],
     searchCols: ["return_no", "do_no", "company_so_id", "customer_name"],
     compactCols: ["return_no", "do_no", "company_so_id"],
-    orgCol: "org_id", resource: "delivery-returns", hrefPrefix: "/delivery-returns/",
+    customerCol: "customer_id", orgCol: "org_id", resource: "delivery-returns", hrefPrefix: "/delivery-returns/",
   },
   {
     kind: "credit_note", groupLabel: "Credit Notes", table: "credit_notes",
@@ -217,7 +220,7 @@ export const SEARCH_SOURCES: SearchSource[] = [
     searchCols: ["note_number", "invoice_number", "customer_name", "customer_phone"],
     compactCols: ["note_number", "invoice_number"],
     phoneCols: ["customer_phone"],
-    orgCol: "org_id", resource: "credit-notes",
+    customerCol: "customer_id", orgCol: "org_id", resource: "credit-notes",
     hrefPrefix: "/invoices/credit-notes?credit-notes.q=", hrefBy: "label",
   },
   {
@@ -227,7 +230,7 @@ export const SEARCH_SOURCES: SearchSource[] = [
     searchCols: ["note_number", "invoice_number", "customer_name", "customer_phone"],
     compactCols: ["note_number", "invoice_number"],
     phoneCols: ["customer_phone"],
-    orgCol: "org_id", resource: "debit-notes",
+    customerCol: "customer_id", orgCol: "org_id", resource: "debit-notes",
     hrefPrefix: "/invoices/debit-notes?debit-notes.q=", hrefBy: "label",
   },
   {
@@ -254,7 +257,7 @@ export const SEARCH_SOURCES: SearchSource[] = [
     subCols: ["customer_name", "method", "status"],
     searchCols: ["receipt_number", "customer_name", "reference"],
     compactCols: ["receipt_number", "reference"],
-    orgCol: "org_id", resource: "payments",
+    customerCol: "customer_id", orgCol: "org_id", resource: "payments",
     hrefPrefix: "/invoices/payments?payments.q=", hrefBy: "label",
   },
   {
@@ -353,6 +356,8 @@ export function buildSourceSql(
   availableCols: ReadonlySet<string>,
   limit: number,
   forms: { compact?: boolean; phone?: boolean } = {},
+  /** Extra condition, its values bound by the caller AFTER `binds`. */
+  extraClause = "",
 ): { sql: string; bindCount: number; binds: SearchBind[] } {
   const subs = source.subCols.filter((c) => availableCols.has(c));
   const subSelect = [0, 1, 2]
@@ -385,7 +390,7 @@ export function buildSourceSql(
   const sql =
     `SELECT ${source.idCol} AS rid, ${source.labelCol}::text AS label, ${subSelect}` +
     ` FROM ${source.table}` +
-    ` WHERE (${preds.join(" OR ")})${orgClause}` +
+    ` WHERE (${preds.join(" OR ")})${orgClause}${extraClause ? ` AND ${extraClause}` : ""}` +
     ` LIMIT ${Math.max(1, Math.min(50, Math.floor(limit)))}`;
   return { sql, bindCount: binds.length, binds };
 }

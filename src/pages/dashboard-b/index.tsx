@@ -8,6 +8,7 @@
 // not a different skin. Self-contained & disposable: delete this folder,
 // the /dashboard-b route line, and the sidebar line to remove it.
 // ===========================================================================
+import { usePermissions } from "@/lib/use-permission";
 import { CAT, NEUTRAL, STATUS } from "@/lib/chart-standard";
 import { lazy, Suspense, useMemo, useState } from "react";
 import { categoryDays } from "@/pages/dashboards/dashboard-widgets-lib";
@@ -769,6 +770,9 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
   // tab used to embed this page several times and every copy fetched — and
   // crunched — the whole Command Center (owner 2026-10-17: "哪里卡顿").
   const needs = (...secs: CommandCenterSection[]) => secs.some(show);
+  // The Daily Report is the `dashboard` permission's, as the server says.
+  const canDaily = usePermissions().hasPermission("dashboard", "read");
+  const showDaily = show("dailyReport") && canDaily;
   const { data: soRaw, loading: soL } =
     useCachedJson<SoStats>(needs("kpis", "pipeline") ? "/api/sales-orders/stats" : null);
   const { data: ovRaw, loading: ovL, error: ovError, refresh: ovRefresh } = useCachedJson<Overview>(
@@ -826,7 +830,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
     loading: compL,
     failure: compFailure,
     refresh: compRefresh,
-  } = useCachedJson<ComplianceResp>(needs("dailyReport") ? "/api/reports/compliance.json" : null);
+  } = useCachedJson<ComplianceResp>(showDaily ? "/api/reports/compliance.json" : null);
   const compCounts = compRaw?.data?.counts;
   // A dead read must not become a green "All clear". `compCounts?.total ?? 0`
   // printed a large green 0 under "All clear — nothing flagged today" whenever
@@ -1467,7 +1471,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
 
       {/* Daily Report — process / SOP exceptions summary. Independent fetch;
           links to the full /daily-report page. */}
-      {show("dailyReport") && (
+      {showDaily && (
       <Card className="bg-white rounded-xl shadow-[0_1px_3px_rgba(0,0,0,0.08)]">
         <CardContent className="p-5">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">

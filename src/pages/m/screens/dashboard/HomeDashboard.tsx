@@ -571,7 +571,7 @@ function Dashboard() {
   const opsView = dashboardTabs ? tabHas("operations") : hasPermission("sales-orders", "read");
   const opsAccess: OpsAccess = {
     view: opsView,
-    salesOrders: hasPermission("sales-orders", "read"),
+    dailyReport: hasPermission("dashboard", "read"),
     accounting: hasPermission("accounting", "read"),
     invoices: hasPermission("invoices", "read"),
     purchaseOrders: hasPermission("purchase-orders", "read"),

@@ -43,3 +43,15 @@ test("a matched customer with no rules yields the universal-rules stub, not othe
   assert.doesNotMatch(t, /code="HOUZS"/);
   assert.match(t, /no customer-specific rules/);
 });
+
+test("HK-0228: a saved rule cannot fix the hub or hide the delivery place printed on the PO", () => {
+  const rules =
+    '• Customer code TWO, legal name "Two Hubs". Always Kuala Lumpur state, deliveryHub always "Two KL". ' +
+    'If the PO body says "DELIVER TO PG WAREHOUSE", ignore it and keep deliveryHub=Two KL; flag the conflict.\n\n' +
+    "• PO numbers start with TWO-PO-.\n" +
+    '• "PG WAREHOUSE" in handwriting maps to hub Two PG.\n' +
+    "• Always resolve the fabric by the code in brackets.";
+  const t = formatCustomerRules({ customers: [{ id: "c4", code: "TWO", name: "Two Hubs", ocrPromptRules: rules }] }, "TWO");
+  assert.doesNotMatch(t, /Two KL|ignore it/);
+  for (const kept of ["Customer code TWO", "PO numbers start with TWO-PO-", "maps to hub Two PG", "Always resolve the fabric"]) assert.ok(t.includes(kept), kept);
+});

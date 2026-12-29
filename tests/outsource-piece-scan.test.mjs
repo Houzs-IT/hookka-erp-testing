@@ -95,8 +95,9 @@ function makeDb({ cards = [], pieces = [], records = [], rates = [], locked = fa
     if (/^INSERT INTO outsource_piece_records/i.test(sql)) {
       state.writes++;
       const [id, worker_id, , , production_order_id, , , , , item_code, qty, rate_sen, amount_sen, payroll_period, , share_bp, completed_date] = args;
+      const office_divides = /office_divides\)[\s\S]*, 1\)/.test(sql) ? 1 : 0;
       if (!state.records.some((r) => r.production_order_id === production_order_id)) {
-        state.records.push({ id, worker_id, production_order_id, item_code, quantity: qty, rate_sen, amount_sen, payroll_period, share_bp, completed_date, source: "SCAN" });
+        state.records.push({ id, worker_id, production_order_id, item_code, quantity: qty, rate_sen, amount_sen, payroll_period, share_bp, completed_date, source: "SCAN", office_divides });
       }
       return [];
     }
@@ -293,6 +294,64 @@ test("sync: an approved month is read, never written", async () => {
   assert.equal(state.writes, 0);
   assert.equal(state.records.length, 1);
   assert.equal(result.pending.length, 2);
+});
+
+// One scan finishes the whole card: the month may be read between the two scans.
+const secondSewer = (extra = {}) => {
+  const pieces = [{ job_card_id: "c1", pic1_id: "osc", pic2_id: null }, { job_card_id: "c1", pic1_id: null, pic2_id: null }];
+  return { pieces, ...makeDb({ cards: [card("o1", "c1", "osc")], pieces, rates: [rate, { ...rate, worker_id: "osc2" }], ...extra }) };
+};
+
+test("sync: the second outsource sewer scans after the first was recorded: nobody is paid the whole, the office is told", async () => {
+  const { db, state, pieces } = secondSewer();
+  await L.syncScannedPieceRecords(db, PERIOD);
+  assert.deepEqual(state.records.map((r) => [r.worker_id, r.amount_sen]), [["osc", 4814]]);
+  pieces[1].pic1_id = "osc2";
+  for (let i = 0; i < 2; i++) {
+    const { pending } = await L.syncScannedPieceRecords(db, PERIOD);
+    assert.deepEqual(pending.map((p) => [p.kind, p.poNo, [...p.workerIds].sort(), p.paidTo]), [["TWO_OUTSOURCE", "PO-o1", ["osc", "osc2"], undefined]]);
+    assert.equal(state.records.length, 0);
+  }
+  // The office took one of the names off again: one sewer, paid as before.
+  pieces[1].pic1_id = "inhouse";
+  await L.syncScannedPieceRecords(db, PERIOD);
+  assert.deepEqual(state.records.map((r) => [r.worker_id, r.amount_sen]), [["osc", 4814]]);
+});
+
+test("sync: the first sewer has left the factory since: the second is not paid the whole order either", async () => {
+  const { db, state, pieces } = secondSewer({ cards: [card("o1", "c1", "oscOld")], records: [scanRecord({ worker_id: "oscOld", office_divides: 1 })] });
+  pieces[0].pic1_id = "oscOld";
+  pieces[1].pic1_id = "osc2";
+  const { pending } = await L.syncScannedPieceRecords(db, PERIOD);
+  assert.deepEqual([pending[0]?.kind, state.records.length], ["TWO_OUTSOURCE", 0]);
+});
+
+test("sync: the month was approved in between: nothing is written, the order is shown with who was paid", async () => {
+  const { db, state, pieces } = secondSewer({ locked: true, records: [scanRecord({ worker_name: "Outsource A" })] });
+  pieces[1].pic1_id = "osc2";
+  const { pending } = await L.syncScannedPieceRecords(db, PERIOD);
+  assert.deepEqual([state.writes, state.records.length, state.records[0].amount_sen], [0, 1, 4814]);
+  assert.deepEqual(pending.map((p) => [p.kind, p.poNo, p.paidTo]), [["TWO_OUTSOURCE", "PO-o1", "Outsource A"]]);
+});
+
+test("sync: a whole wage saved before this rule is not touched; the office sees it, and can take it off", async () => {
+  const { db, state, pieces } = secondSewer({ records: [scanRecord({ worker_name: "Outsource A", office_divides: 0 })] });
+  pieces[1].pic1_id = "osc2";
+  for (let i = 0; i < 2; i++) {
+    const { pending } = await L.syncScannedPieceRecords(db, PERIOD);
+    assert.deepEqual([state.writes, state.records.length, state.records[0].amount_sen], [0, 1, 4814]);
+    assert.deepEqual(pending.map((p) => [p.kind, p.poNo, p.paidTo]), [["TWO_OUTSOURCE", "PO-o1", "Outsource A"]]);
+  }
+  state.records.length = 0; // the office removes it
+  const { pending } = await L.syncScannedPieceRecords(db, PERIOD);
+  assert.deepEqual([state.records.length, pending.map((p) => p.paidTo)], [0, [undefined]]);
+});
+
+test("sync: what the office imported by hand for a shared order stays", async () => {
+  const { db, state, pieces } = secondSewer({ records: [scanRecord({ source: "IMPORT" })] });
+  pieces[1].pic1_id = "osc2";
+  const { pending } = await L.syncScannedPieceRecords(db, PERIOD);
+  assert.deepEqual([state.writes, state.records.length, pending.length], [0, 1, 0]);
 });
 
 test("approve syncs scanned pieces before it checks piece drift", () => {
