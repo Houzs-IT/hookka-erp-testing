@@ -272,3 +272,17 @@ test("structural: batched fetch + prewarmed print path, no serial per-sticker QR
     idx = src.indexOf("await getQRCodeDataURL", idx + 1);
   }
 });
+
+test("whoever prints a pile is told which orders are not in it", async () => {
+  const { missedStickersText } = await import("../src/lib/fg-stickers.ts");
+  assert.equal(missedStickersText(["SO-1-01"]), "No stickers for SO-1-01: they could not be made. Print this order again.");
+  assert.equal(
+    missedStickersText(["A", "B", "C", "D", "E", "F", "G"]),
+    "No stickers for A, B, C, D, E and 2 more: they could not be made. Print these orders again.",
+  );
+  const page = readFileSync(resolve(process.cwd(), "src/pages/production/index.tsx"), "utf8").replace(/\r\n/g, "\n");
+  const loader = page.slice(page.indexOf("const fetchFgStickersForOrders = useCallback"), page.indexOf("const loadPackingHeadersForFibre"));
+  // Refused by the planner, not found, refused one by one, and nothing loaded at all.
+  assert.equal(loader.match(/missed\.add\(/g)?.length, 4);
+  assert.match(loader, /if \(missed\.size > 0\) \{\n\s+toast\.warning\(missedStickersText\(/);
+});
