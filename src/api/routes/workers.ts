@@ -885,7 +885,8 @@ app.put("/:id", async (c) => {
       await c.var.DB.prepare("DELETE FROM worker_tokens WHERE workerId = ?")
         .bind(id)
         .run();
-      await forgetWorkerPhones(c.var.DB, id);
+      // Their phone's alert subscription stays: the sender leaves out anyone no
+      // longer employed (push.ts), and an edit the AI connector may make deletes no more rows.
     }
 
     // Keep the salary-history in sync with an inline salary edit: correct the

@@ -9,7 +9,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { Hono } from "hono";
 import { sqliteD1, needsSqlite } from "./_sqlite-d1.mjs";
-import { customerScopeWriteGuard } from "../src/api/lib/customer-scope.ts";
+import { customerScopeMiddleware, customerScopeWriteGuard } from "../src/api/lib/customer-scope.ts";
+import customerHubs from "../src/api/routes/customer-hubs.ts";
+import salesLeads from "../src/api/routes/sales-leads.ts";
+import kvConfig from "../src/api/routes/kv-config.ts";
+import maintenanceConfig from "../src/api/routes/maintenance-config.ts";
+import stockAllocations from "../src/api/routes/stock-allocations.ts";
+import scanPo from "../src/api/routes/scan-po.ts";
 import files from "../src/api/routes/files.ts";
 import customerProducts from "../src/api/routes/customer-products.ts";
 import customerCrm from "../src/api/routes/customer-crm.ts";
@@ -26,8 +32,8 @@ const logical = Object.fromEntries(Object.entries(renames).map(([camel, snake]) 
 const camel = (row) => row && Object.fromEntries(Object.entries(row).map(([k, v]) => [logical[k] ?? k, v]));
 
 const TABLES = {
-  customers: "id, code, name, company_address, phone, email, salesperson_user_id, org_id",
-  sales_orders: "id, company_so_id, customer_id, customer_name, customer_po_id, reference, status, created_at, is_service_order, org_id",
+  customers: "id PRIMARY KEY, code, name, is_active, credit_limit_sen, outstanding_sen, company_address, phone, email, salesperson_user_id, org_id",
+  sales_orders: "id, company_so_id, customer_id, customer_name, customer_po_id, reference, status, created_at, is_service_order, sales_org_code, org_id",
   invoices: "id, invoice_no, customer_id, customer_name, customer_phone, status, invoice_date, org_id",
   invoice_items: "id, invoice_id, product_code, product_name, quantity, total_sen",
   products: "id, code, name",
@@ -35,6 +41,11 @@ const TABLES = {
   customer_products: "id, customer_id, product_id, base_price_sen, price1_sen, seat_height_prices, notes",
   customer_product_prices: "id, customer_product_id, base_price_sen, price1_sen, seat_height_prices, effective_from, created_at",
   customer_activities: "id, customer_id, next_follow_up, org_id",
+  customer_hubs: "id, parent_id, creditor_code, name, short_name, state, pic, pic_contact, pic_email, delivery_address, is_parent, children",
+  sales_leads: "id, name, company, phone, email, stage, customer_id, won_customer_id, lost_reason, last_contacted_at, industry, import_batch, org_id, created_at, updated_at",
+  lead_products: "id, lead_id, org_id, created_at",
+  production_orders: "id, po_no, sales_order_id, consignment_order_id, org_id",
+  consignment_orders: "id, customer_id, org_id",
   audit_events: "id, actor_user_id, actor_user_name, actor_role, resource, resource_id, action, before_json, after_json, source, ip_address, user_agent, ts, org_id",
   role_permissions: "role_id, permission_id",
 };
@@ -60,6 +71,19 @@ const ROWS = {
   ].map(([id, resource_type, resource_id]) => ({ id, resource_type, resource_id, filename: `${id}.pdf`, content_type: "application/pdf", size_bytes: 1, r2_key: id, uploaded_at: "2026-01-01", org_id: "hookka" })),
   customer_products: [{ id: "cp-other", customer_id: "c-other", product_id: "p1" }],
   customer_activities: ["mine", "other"].map((k) => ({ id: `a-${k}`, customer_id: `c-${k}`, next_follow_up: "2026-01-02", org_id: "hookka" })),
+  customer_hubs: [
+    { id: "h-other", creditor_code: "X-1", name: "Other Co", short_name: "Other", is_parent: 1 },
+    { id: "h-other-kl", parent_id: "h-other", creditor_code: "X-2", name: "KL branch", short_name: "KL" },
+    { id: "h-mine", creditor_code: "M-1", name: "Mine Co", short_name: "Mine", is_parent: 1 },
+  ],
+  sales_leads: [
+    { id: "l-other", company: "Other Co", customer_id: "c-other", import_batch: "b1", org_id: "hookka" },
+    { id: "l-won", company: "Old win", won_customer_id: "c-other", org_id: "hookka" },
+    { id: "l-mine", company: "Mine Co", customer_id: "c-mine", org_id: "hookka" },
+    { id: "l-new", company: "New Co", import_batch: "b2", stage: "NEW", org_id: "hookka" },
+  ],
+  lead_products: [{ id: "lp-other", lead_id: "l-other", org_id: "hookka" }],
+  production_orders: ["mine", "other"].map((k) => ({ id: `po-${k}`, sales_order_id: `so-${k}`, org_id: "hookka" })),
   audit_events: ["mine", "other"].map((k) => ({ id: `e-${k}`, resource: "customers", resource_id: `c-${k}`, action: "update", after_json: "{}", ts: new Date().toISOString(), org_id: "hookka" })),
 };
 
@@ -71,7 +95,7 @@ function database() {
     ...db.DB,
     prepare(sql) {
       if (sql.includes("information_schema.columns")) {
-        const rows = Object.entries(TABLES).flatMap(([table_name, cols]) => cols.split(", ").map((column_name) => ({ table_name, column_name })));
+        const rows = Object.entries(TABLES).flatMap(([table_name, cols]) => cols.split(", ").map((col) => ({ table_name, column_name: col.split(" ")[0] })));
         return { bind: () => ({ all: async () => ({ results: rows }) }) };
       }
       // What the live adapter does: camelCase names in, camelCase keys out.
@@ -100,6 +124,7 @@ function call(role, mount, routes, path, { method = "GET", body, grants = GRANTS
     c.set("orgId", "hookka");
     await next();
   });
+  app.use("*", customerScopeMiddleware);
   app.use("*", customerScopeWriteGuard);
   app.route(mount, routes);
   const env = {
@@ -241,7 +266,68 @@ test("signing out of the worker app drops the phone's alerts, and leavers are le
   const logout = me.slice(me.indexOf("async function handleLogout"));
   assert.ok(logout.indexOf("dropPushSubscription()") < logout.indexOf("/api/worker-auth/logout"));
   const push = readFileSync(new URL("../src/api/routes/push.ts", import.meta.url), "utf8");
-  assert.match(push, /WHERE worker_id IN \(SELECT id FROM workers WHERE \$\{employedOnSql\(""\)\}\)/);
+  // Named people and "everyone" alike: each read of the devices asks who is still employed.
+  const reads = push.match(/SELECT id, worker_id, endpoint[^`]*/g);
+  assert.equal(reads.length, 2);
+  for (const sql of reads) assert.match(sql, /worker_id IN \(SELECT id FROM workers WHERE \$\{employedOnSql\(""\)\}\)/);
   const workers = readFileSync(new URL("../src/api/routes/workers.ts", import.meta.url), "utf8");
-  assert.equal(workers.match(/await forgetWorkerPhones\(c\.var\.DB, id\)/g).length, 2);
+  assert.equal(workers.match(/await forgetWorkerPhones\(c\.var\.DB, id\)/g).length, 1);
+  // Editing a worker stays possible through the AI connector, which may delete nothing new.
+  const catalog = JSON.parse(readFileSync(new URL("../src/api/lib/mcp-write-catalog.json", import.meta.url), "utf8"));
+  assert.equal(catalog.routes.find((r) => r.method === "PUT" && r.path === "/api/workers/:id").tier, "high");
+});
+
+test("a read under another salesperson's document is refused like the document", needsSqlite, async () => {
+  const stub = new Hono().all("*", (c) => c.json({ success: true, data: { token: "t" } }));
+  const get = (path, role = "SALES") => status(call(role, path.split("/").slice(0, 3).join("/"), stub, path));
+  assert.equal(await get("/api/sales-orders/so-other/footprint"), 404);
+  assert.equal(await get("/api/invoices/inv-other/print-extras"), 404);
+  assert.equal(await get("/api/sales-orders/so-mine/footprint"), 200);
+  assert.equal(await get("/api/sales-orders/so-free/footprint"), 200);
+  assert.equal(await get("/api/sales-orders/so-other/footprint", "OFFICE"), 200);
+  const patch = (id) => status(call("SALES", "/api/production-orders", stub, `/api/production-orders/${id}`, { method: "PATCH" }));
+  assert.equal(await patch("po-other"), 404);
+  assert.equal(await patch("po-mine"), 200);
+});
+
+test("lists held inside an object are narrowed too", needsSqlite, async () => {
+  const rows = [{ id: 1, customerName: "Other Co" }, { id: 2, customerName: "Mine Co" }, { id: 3 }];
+  const stub = new Hono().get("/ready-planning", (c) => c.json({ success: true, ready: rows, data: { orders: rows, total: 3 } }));
+  const get = (role) => json(call(role, "/api/consignment-notes", stub, "/api/consignment-notes/ready-planning"));
+  const mine = await get("SALES");
+  assert.deepEqual(mine.ready.map((r) => r.id), [2, 3]);
+  assert.deepEqual(mine.data, { orders: [rows[1], rows[2]], total: 3 });
+  assert.equal((await get("OFFICE")).ready.length, 3);
+});
+
+test("the branch directory and the pipeline leave out other salespeople's customers", needsSqlite, async () => {
+  const hubs = async (role, q = "") => (await json(call(role, "/api/customer-hubs", customerHubs, `/api/customer-hubs${q}`))).data.map((r) => r.id).sort();
+  assert.deepEqual(await hubs("SALES"), ["h-mine"]);
+  assert.deepEqual(await hubs("SALES", "?parentId=h-other"), []);
+  assert.deepEqual(await hubs("OFFICE"), ["h-mine", "h-other", "h-other-kl"]);
+
+  const leads = (role, tail = "", o) => call(role, "/api/sales-leads", salesLeads, `/api/sales-leads${tail}`, o);
+  const list = await json(leads("SALES"));
+  assert.deepEqual(list.data.map((r) => r.id).sort(), ["l-mine", "l-new"]);
+  assert.equal(list.total, 2);
+  assert.equal((await json(leads("OFFICE"))).total, 4);
+  assert.equal(await status(leads("SALES", "/l-other")), 404);
+  assert.equal(await status(leads("SALES", "/l-new")), 200);
+  assert.equal(await status(leads("SALES", "/l-won", { method: "DELETE" })), 404);
+  assert.equal(await status(leads("SALES", "/l-new/convert", { method: "POST", body: { customerId: "c-other" } })), 404);
+  assert.equal(await status(leads("SALES", "/import/b1?force=true", { method: "DELETE" })), 409);
+  assert.equal(await status(leads("SALES", "/import/b2?force=true", { method: "DELETE" })), 200);
+  assert.equal(await status(leads("SALES", "/lead-products/lp-other", { method: "DELETE" })), 404);
+  assert.equal(await status(leads("SALES", "/l-mine/stage", { method: "PUT", body: { stage: "CONTACTED" } })), 200);
+});
+
+test("a customer's own settings and stock follow the customer", needsSqlite, async () => {
+  assert.equal(await status(call("SALES", "/api/kv-config", kvConfig, "/api/kv-config/variants-config:c-other")), 404);
+  assert.equal(await status(call("SALES", "/api/maintenance-config", maintenanceConfig, "/api/maintenance-config/history?scope=customer:c-other")), 404);
+  assert.equal(await status(call("SALES", "/api/maintenance-config", maintenanceConfig, "/api/maintenance-config/resolved?scope=customer:c-other")), 404);
+  assert.equal(await status(call("SALES", "/api/scan-po", scanPo, "/api/scan-po/customer-rules/c-other")), 404);
+  const body = { productCode: "P1", salesOrderId: "so-other", quantity: 1 };
+  assert.equal(await status(call("SALES", "/api/stock-allocations", stockAllocations, "/api/stock-allocations?salesOrderId=so-other")), 404);
+  assert.equal(await status(call("SALES", "/api/stock-allocations", stockAllocations, "/api/stock-allocations/release", { method: "POST", body })), 404);
+  assert.equal(await status(call("SALES", "/api/sales-orders", salesOrders, "/api/sales-orders/batch-company", { method: "POST", body: { ids: ["so-mine", "so-other"], salesOrgCode: "HOOKKA" } })), 404);
 });

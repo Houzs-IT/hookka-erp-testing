@@ -36,7 +36,7 @@ import { Hono } from "hono";
 import type { Env } from "../worker";
 import { getOrgId } from "../lib/tenant";
 import { requirePermission } from "../lib/rbac";
-import { customerScopeSql, salesOrderScopeSql } from "../lib/customer-scope";
+import { LEAD_CUSTOMER_SQL, customerScopeSql, salesOrderScopeSql } from "../lib/customer-scope";
 import {
   SEARCH_SOURCES,
   buildSourceSql,
@@ -143,7 +143,7 @@ app.get("/", async (c) => {
         ? { clause: "", binds: [] }
         : s.table === "production_orders"
           ? await salesOrderScopeSql(c, "sales_order_id", "consignment_order_id")
-          : await customerScopeSql(c, s.customerCol);
+          : await customerScopeSql(c, s.kind === "lead" ? LEAD_CUSTOMER_SQL : s.customerCol);
       if (mine.clause && !cols.has(s.customerCol!)) {
         return { kind: s.kind, group: s.groupLabel, items: [] };
       }

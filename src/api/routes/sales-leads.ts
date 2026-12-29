@@ -12,6 +12,13 @@ import type { Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
+import {
+  LEAD_CUSTOMER_SQL,
+  customerScopeSql,
+  denyForeignCustomerWrite,
+  denyForeignRecord,
+  isCustomerScoped,
+} from "../lib/customer-scope";
 import { ensureCustomerStageColumns } from "../lib/customer-stage";
 import { planImport, makeBatchLabel, type RawLeadRow } from "../../lib/lead-import";
 
@@ -141,6 +148,12 @@ app.get("/", async (c) => {
 
   const where: string[] = ["org_id = ?"];
   const args: unknown[] = [orgId];
+  if (isCustomerScoped(c)) await ensureLeadCustomerColumn(c.var.DB);
+  const mine = await customerScopeSql(c, LEAD_CUSTOMER_SQL);
+  if (mine.clause) {
+    where.push(mine.clause);
+    args.push(...mine.binds);
+  }
   if (stage) {
     where.push("stage = ?");
     args.push(normStage(stage));
@@ -225,6 +238,13 @@ async function ensureLeadCustomerColumn(db: D1Database): Promise<void> {
     // best-effort — column may already exist
   }
   leadCustomerColPromise = true;
+}
+
+/** 404 when the lead's customer is another salesperson's; a lead with none is everybody's. */
+async function denyForeignLead(c: Context<Env>, leadId: string): Promise<Response | null> {
+  if (!isCustomerScoped(c)) return null;
+  await ensureLeadCustomerColumn(c.var.DB);
+  return denyForeignRecord(c, "sales_lead", leadId);
 }
 
 // Mints the POTENTIAL customer that backs a lead. Deliberately writes the same
@@ -554,6 +574,24 @@ app.delete("/import/:batch", async (c) => {
     );
   }
 
+  if (isCustomerScoped(c)) {
+    await ensureLeadCustomerColumn(c.var.DB);
+    const mine = await customerScopeSql(c, LEAD_CUSTOMER_SQL);
+    const others = mine.clause
+      ? await c.var.DB.prepare(
+          `SELECT COUNT(*) AS n FROM sales_leads WHERE org_id = ? AND import_batch = ? AND NOT ${mine.clause}`,
+        )
+          .bind(orgId, batch, ...mine.binds)
+          .first<{ n: number }>()
+      : null;
+    if (Number(others?.n ?? 0) > 0) {
+      return c.json(
+        { success: false, error: "Some leads in this list belong to another salesperson's customer. Ask the office to remove it." },
+        409,
+      );
+    }
+  }
+
   const res = await c.var.DB.prepare(
     "DELETE FROM sales_leads WHERE org_id = ? AND import_batch = ?",
   )
@@ -585,6 +623,8 @@ app.put("/:id", async (c) => {
   const denied = await requirePermission(c, "customers", "update");
   if (denied) return denied;
   await ensureTable(c.var.DB);
+  const notMine = await denyForeignLead(c, c.req.param("id"));
+  if (notMine) return notMine;
   const id = c.req.param("id");
   const sent = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
   // A field the body does not carry keeps its stored value (2026-12-22: an edit of one field used to clear the
@@ -625,6 +665,8 @@ app.put("/:id/stage", async (c) => {
   const denied = await requirePermission(c, "customers", "update");
   if (denied) return denied;
   await ensureTable(c.var.DB);
+  const notMine = await denyForeignLead(c, c.req.param("id"));
+  if (notMine) return notMine;
   const id = c.req.param("id");
   const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
   const stage = normStage(b.stage);
@@ -662,10 +704,14 @@ app.post("/:id/convert", async (c) => {
   const denied = await requirePermission(c, "customers", "update");
   if (denied) return denied;
   await ensureTable(c.var.DB);
+  const notMine = await denyForeignLead(c, c.req.param("id"));
+  if (notMine) return notMine;
   const leadId = c.req.param("id");
   const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
   const customerId = String(b.customerId ?? b.customer_id ?? "").trim();
   if (!customerId) return c.json({ success: false, error: "customerId required" }, 400);
+  const notTheirs = await denyForeignCustomerWrite(c, customerId);
+  if (notTheirs) return notTheirs;
   const org = getOrgId(c);
   // Re-point every entity-keyed CRM side-table from lead id → customer id. Table
   // names come from a fixed allowlist (never user input), so interpolating them
@@ -726,6 +772,8 @@ app.delete("/:id", async (c) => {
   const denied = await requirePermission(c, "customers", "delete");
   if (denied) return denied;
   await ensureTable(c.var.DB);
+  const notMine = await denyForeignLead(c, c.req.param("id"));
+  if (notMine) return notMine;
   await c.var.DB.prepare("DELETE FROM sales_leads WHERE id = ? AND org_id = ?")
     .bind(c.req.param("id"), getOrgId(c))
     .run();
@@ -743,6 +791,8 @@ app.get("/lead-products", async (c) => {
   await ensureTable(c.var.DB);
   const leadId = c.req.query("leadId");
   if (!leadId) return c.json({ success: false, error: "leadId required" }, 400);
+  const notMine = await denyForeignLead(c, leadId);
+  if (notMine) return notMine;
   const res = await c.var.DB.prepare(
     "SELECT * FROM lead_products WHERE lead_id = ? AND org_id = ? ORDER BY created_at DESC",
   )
@@ -759,6 +809,8 @@ app.post("/lead-products", async (c) => {
   const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
   const leadId = String(b.leadId ?? b.lead_id ?? "");
   if (!leadId) return c.json({ success: false, error: "leadId required" }, 400);
+  const notMine = await denyForeignLead(c, leadId);
+  if (notMine) return notMine;
   const productName = String(b.productName ?? b.product_name ?? "").trim();
   const productCode = String(b.productCode ?? b.product_code ?? "").trim();
   if (!productName && !productCode) {
@@ -794,6 +846,12 @@ app.delete("/lead-products/:id", async (c) => {
   const denied = await requirePermission(c, "customers", "delete");
   if (denied) return denied;
   await ensureTable(c.var.DB);
+  if (isCustomerScoped(c)) {
+    const row = await c.var.DB.prepare("SELECT lead_id FROM lead_products WHERE id = ?")
+      .bind(c.req.param("id")).first<{ lead_id?: string; leadId?: string }>();
+    const notMine = await denyForeignLead(c, String(row?.leadId ?? row?.lead_id ?? ""));
+    if (notMine) return notMine;
+  }
   await c.var.DB.prepare("DELETE FROM lead_products WHERE id = ? AND org_id = ?")
     .bind(c.req.param("id"), getOrgId(c))
     .run();
@@ -806,6 +864,8 @@ app.get("/:id", async (c) => {
   const denied = await requirePermission(c, "customers", "read");
   if (denied) return denied;
   await ensureTable(c.var.DB);
+  const notMine = await denyForeignLead(c, c.req.param("id"));
+  if (notMine) return notMine;
   const row = await c.var.DB.prepare("SELECT * FROM sales_leads WHERE id = ? AND org_id = ?").bind(c.req.param("id"), getOrgId(c)).first<LeadRow>();
   if (!row) return c.json({ success: false, error: "Lead not found" }, 404);
   return c.json({ success: true, data: row });

@@ -338,7 +338,7 @@ export async function pushKeepingDevices(
       : deptWorkerIds;
   }
 
-  // Load the candidate subscriptions.
+  // Load the candidate subscriptions, always of people still employed.
   let subs: SubscriptionRow[];
   if (workerIdFilter) {
     const ids = [...workerIdFilter];
@@ -346,9 +346,10 @@ export async function pushKeepingDevices(
     const ph = ids.map(() => "?").join(",");
     const r = await db
       .prepare(
-        `SELECT id, worker_id, endpoint, p256dh, auth FROM push_subscriptions WHERE worker_id IN (${ph})`,
+        `SELECT id, worker_id, endpoint, p256dh, auth FROM push_subscriptions
+          WHERE worker_id IN (${ph}) AND worker_id IN (SELECT id FROM workers WHERE ${employedOnSql("")})`,
       )
-      .bind(...ids)
+      .bind(...ids, ...employedOnParams(todayYmdMY()))
       .all<SubscriptionRow>();
     subs = r.results ?? [];
   } else {

@@ -99,9 +99,22 @@ export interface CustomerScope {
   denyAll: boolean;
 }
 
-export async function foreignCustomerIds(
-  c: Context<Env>,
-): Promise<CustomerScope | null> {
+/** One owner lookup per request: search and the guards ask many times over. */
+const scopeOfRequest = new WeakMap<object, Promise<CustomerScope | null>>();
+
+export function foreignCustomerIds(c: Context<Env>): Promise<CustomerScope | null> {
+  // Only a signed-in salesperson's answer is kept: an "everyone" remembered
+  // from before sign-in would switch the rule off for the whole request.
+  if (!isCustomerScoped(c)) return Promise.resolve(null);
+  let scope = scopeOfRequest.get(c);
+  if (!scope) {
+    scope = readForeignCustomers(c);
+    scopeOfRequest.set(c, scope);
+  }
+  return scope;
+}
+
+async function readForeignCustomers(c: Context<Env>): Promise<CustomerScope | null> {
   const get = (c as unknown as { get: (k: string) => string | undefined }).get;
   const role = (get.call(c, "userRole") ?? "").toUpperCase();
   if (!SCOPED_ROLES.has(role)) return null;
@@ -197,6 +210,17 @@ export function filterPayload(
 }
 
 /**
+ * The same rule for lists held INSIDE an object, e.g. { ready, planning }: the
+ * object itself names no customer, so each list on it is filtered in turn.
+ */
+export function filterLists(payload: unknown, scope: CustomerScope): unknown {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return payload;
+  return Object.fromEntries(
+    Object.entries(payload).map(([k, v]) => [k, Array.isArray(v) ? filterPayload(v, scope, false).value : v]),
+  );
+}
+
+/**
  * Response middleware. Registered ONCE against `/api/*` and gated on the path
  * prefix, so a new endpoint under any scoped route inherits the filter.
  */
@@ -234,11 +258,12 @@ export async function customerScopeMiddleware(
   if (body && typeof body === "object" && "data" in (body as Record<string, unknown>)) {
     const r = filterPayload((body as Record<string, unknown>).data, scope, isCustomerRow);
     denied = r.denied;
-    out = { ...(body as Record<string, unknown>), data: r.value };
+    const { data: _data, ...rest } = body as Record<string, unknown>;
+    out = { ...(filterLists(rest, scope) as Record<string, unknown>), data: filterLists(r.value, scope) };
   } else {
     const r = filterPayload(body, scope, isCustomerRow);
     denied = r.denied;
-    out = r.value;
+    out = filterLists(r.value, scope);
   }
 
   if (denied) {
@@ -379,6 +404,9 @@ const viaHeader = (items: string, header: string, fk: string) =>
 const direct = (table: string, col = "customer_id") =>
   `SELECT id, ${col} AS customer_id FROM ${table} WHERE id IN`;
 
+/** A lead's customer: the account made with it, or the one it was won as. */
+export const LEAD_CUSTOMER_SQL = "COALESCE(customer_id, won_customer_id)";
+
 const RECORD_CUSTOMER = {
   customer: direct("customers", "id"),
   sales_order: direct("sales_orders"),
@@ -409,6 +437,7 @@ const RECORD_CUSTOMER = {
   customer_contact: direct("customer_contacts"),
   customer_activity: direct("customer_activities"),
   sofa_combo: direct("sofa_combo_rules"),
+  sales_lead: direct("sales_leads", LEAD_CUSTOMER_SQL),
 } as const;
 
 export type RecordKind = keyof typeof RECORD_CUSTOMER;
@@ -561,11 +590,13 @@ const WRITE_SCOPED: Array<{ prefix: string; sql: string }> = [
   { prefix: "/api/consignments/", sql: byId("consignment_notes") },
   { prefix: "/api/consignment-notes/", sql: byId("consignment_notes") },
   { prefix: "/api/consignment-orders/", sql: byId("consignment_orders") },
+  { prefix: "/api/production-orders/", sql: `SELECT customer_id FROM (${RECORD_CUSTOMER.production_order} (?)) po` },
 ];
 
 /**
- * Write middleware: refuse a non-GET on another salesperson's customer or
- * document. Owner 2026-08-04: "他只是不能操作其他人的顾客".
+ * Record middleware: refuse a write on another salesperson's customer or
+ * document, and a read UNDER one (`/:id/pod-photos`, `/:id/qr-token` …): those
+ * answers name no customer, so the response filter cannot judge them. Owner 2026-08-04: "他只是不能操作其他人的顾客".
  *
  * Gated on the path like the read filter, so every `/:id/...` write under
  * these routes (PUT, DELETE, confirm, hub, dates, prices, POD photos …) is
@@ -577,9 +608,11 @@ export async function customerScopeWriteGuard(
   c: Context<Env>,
   next: Next,
 ): Promise<Response | void> {
-  if (c.req.method === "GET" || c.req.method === "HEAD" || !isCustomerScoped(c)) return next();
+  if (!isCustomerScoped(c)) return next();
   const path = new URL(c.req.url).pathname;
   const hit = WRITE_SCOPED.find((w) => path.startsWith(w.prefix));
+  const reading = c.req.method === "GET" || c.req.method === "HEAD";
+  if (reading && !(hit && path.slice(hit.prefix.length).includes("/"))) return next();
   if (hit) {
     const raw = path.slice(hit.prefix.length).split("/")[0] ?? "";
     let key = raw;

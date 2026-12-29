@@ -20,7 +20,7 @@ import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission, requireReadOrDashboardTab } from "../lib/rbac";
 import { textCapError, SO_HEADER_CAPS, SO_ITEM_CAPS } from "../lib/text-caps";
-import { customerScopeSql, isCustomerScoped, denyForeignCustomerWrite } from "../lib/customer-scope";
+import { customerScopeSql, isCustomerScoped, denyForeignCustomerWrite, denyForeignRecord, foreignRecordIds } from "../lib/customer-scope";
 import { lateToCustomerOrders } from "../lib/kpi-metrics";
 import { soListFilter, soListOrder } from "../lib/so-list-filters";
 import { deliveredQtyBySo, loadSoProgress } from "../lib/so-list-progress";
@@ -893,6 +893,9 @@ app.post("/check-customer-pos", async (c) => {
 app.post("/backfill-hub-by-state", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "edit");
   if (denied) return denied;
+  if (isCustomerScoped(c)) {
+    return c.json({ success: false, error: "This check covers every customer. Ask the office to run it." }, 403);
+  }
   const execute = c.req.query("execute") === "1";
   const orgId = getOrgId(c);
 
@@ -6662,6 +6665,8 @@ app.post("/copy-for-service-order", async (c) => {
     if (!sourceId) {
       return c.json({ success: false, error: "sourceId required" }, 400);
     }
+    const notMine = await denyForeignRecord(c, sourceType === "SO" ? "sales_order" : "consignment_order", sourceId);
+    if (notMine) return notMine;
 
     // Pull source order + lines. SO and CO have parallel schemas but
     // different table names + a couple of column-name differences (no
@@ -7028,6 +7033,9 @@ app.post("/batch-company", async (c) => {
         { success: false, error: "Too many orders in one batch (max 500)." },
         400,
       );
+    }
+    if ((await foreignRecordIds(c, "sales_order", ids)).size > 0) {
+      return c.json({ success: false, error: "Not found" }, 404);
     }
 
     // Require an explicit target company from the operator — never default
