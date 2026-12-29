@@ -797,7 +797,7 @@ export async function loadDeliveryReadyPlanning(
     },
     orgId,
     compute,
-    "v4", // 2026-12-29: accessories count in the sofa set; rows cached under the old key do not show it
+    "v5", // 2026-12-29: every row has a set figure; rows cached under the old key do not show it
     c,
     { staleWhileRevalidate: true },
   );
