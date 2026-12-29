@@ -11,13 +11,13 @@
 import type { Context } from "hono";
 import type { Env } from "../worker";
 
-export async function actorName(c: Context<Env>, fallback?: unknown): Promise<string> {
+export async function actorName(c: Context<Env>, fallback?: unknown, db: D1Database = c.var.DB): Promise<string> {
   const get = (c as unknown as { get: (k: string) => string | undefined }).get;
   const userId = get.call(c, "userId") ?? null;
   const typed = typeof fallback === "string" && fallback.trim() ? fallback.trim() : "System";
   if (!userId || userId.startsWith("system:")) return typed;
   try {
-    const u = await c.var.DB.prepare("SELECT displayName, email FROM users WHERE id = ? LIMIT 1")
+    const u = await db.prepare("SELECT displayName, email FROM users WHERE id = ? LIMIT 1")
       .bind(userId)
       .first<Record<string, unknown>>();
     const name = u?.displayName ?? u?.display_name ?? u?.email;

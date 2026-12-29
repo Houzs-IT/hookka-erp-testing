@@ -773,21 +773,18 @@ export async function planAutoAllocation(
   if (wanted.length === 0)
     return { statements: [], notes: [], allocatedByItemId: new Map(), unfinishedTaken: 0, deadStockTaken: 0 };
 
-  const alreadyHeld = opts.ownPiecesAreFree ? [] : await loadAllocatedPOsForOrder(db, order.id);
-  const heldCodes = new Set(alreadyHeld.map((p) => p.productCode));
-
   // Candidates are fetched ONCE per product and spent down locally, so two
   // lines of the same product cannot both claim the same production orders.
   const codes = [...new Set(wanted.map((l) => l.productCode))];
-  const pool = new Map<string, AllocatablePO[]>();
-  for (const code of codes) {
-    pool.set(code, await loadAllocatablePOs(db, code, opts.ownPiecesAreFree ? order.id : ""));
-  }
-  // Read for the NOTES only, never to decide what to take — the pool above is
-  // the authority on that. This is what lets a line that lost a race say so:
-  // an emptied pool and a product nobody stocks are identical from `pool`, and
-  // differ only in on-hand versus available.
-  const avail = await loadAvailability(db, orgId, codes);
+  // `avail` is for the NOTES only (it tells a lost race from a product nobody
+  // stocks); the pool decides what to take.
+  const [alreadyHeld, pools, avail] = await Promise.all([
+    opts.ownPiecesAreFree ? [] : loadAllocatedPOsForOrder(db, order.id),
+    Promise.all(codes.map((code) => loadAllocatablePOs(db, code, opts.ownPiecesAreFree ? order.id : ""))),
+    loadAvailability(db, orgId, codes),
+  ]);
+  const heldCodes = new Set(alreadyHeld.map((p) => p.productCode));
+  const pool = new Map(codes.map((code, i) => [code, pools[i]]));
 
   const statements: D1PreparedStatement[] = [];
   const notes: string[] = [];

@@ -675,3 +675,10 @@ export function splitPillowName(name: string): { item: string; size: string } {
   const m = /^(.*?)\s*\(\s*(\d+(?:\.\d+)?)\s*"?\s*[xX×]\s*(\d+(?:\.\d+)?)\s*"?\s*\)\s*$/.exec(name);
   return m ? { item: m[1].trim(), size: `${m[2]}" x ${m[3]}"` } : { item: name, size: "" };
 }
+
+/** For whoever prints a pile: which orders are not in it. */
+export function missedStickersText(poNos: string[]): string {
+  const named = poNos.slice(0, 5).join(", ");
+  const more = poNos.length > 5 ? ` and ${poNos.length - 5} more` : "";
+  return `No stickers for ${named}${more}: they could not be made. Print ${poNos.length === 1 ? "this order" : "these orders"} again.`;
+}

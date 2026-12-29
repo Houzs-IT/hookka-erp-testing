@@ -12,6 +12,7 @@
 import { FullPageButton } from "../../components/FullPageButton";
 import { useEffect, useMemo, useState } from "react";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
+import { saveTruckOnOrders } from "@/lib/do-truck";
 import { useIdempotencyKey } from "@/lib/idempotency-key";
 import { isOverridableCreditBlock } from "./credit-block";
 import { Sheet } from "../../components";
@@ -505,15 +506,10 @@ export function PlFromDosSheet({
       setErr(res.error || "Failed to create packing list");
       return;
     }
-    // Same as desktop: stamp the chosen provider / vehicle / driver on every
-    // DO of the run, one at a time.
+    // Same as desktop: stamp the chosen provider / vehicle / driver on every DO of the run.
     if (form.providerId || form.vehicleId || form.driverPersonId) {
       const truck = { providerId: form.providerId || null, vehicleId: form.vehicleId || null, driverId: form.driverPersonId || null };
-      const failed: string[] = [];
-      for (const d of dos) {
-        const r = await mutateJson(`/api/delivery-orders/${encodeURIComponent(s(d, "id"))}`, "PUT", truck);
-        if (!r.ok) failed.push(s(d, "doNo"));
-      }
+      const failed = await saveTruckOnOrders(dos.map((d) => ({ id: s(d, "id"), doNo: s(d, "doNo") })), truck);
       if (failed.length) {
         onWarn(`Packing list created, but driver/lorry didn't save on ${failed.length} DO(s): ${failed.slice(0, 3).join(", ")}`);
       }

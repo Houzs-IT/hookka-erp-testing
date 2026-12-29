@@ -45,6 +45,16 @@ const bigintAsNumber = {
   serialize: (x: number | string) => String(x),
 }
 
+// NUMERIC (OID 1700) comes as a string too: a supplier price arrived as "1000.0000", so
+// `Number(sent) !== stored` was always true and each save wrote a price change that was none
+// (BUG-2026-12-30-022335). Prices, rates and SUM() of a bigint: all far below 2^53.
+const numericAsNumber = {
+  to: 1700,
+  from: [1700],
+  parse: (x: string) => Number(x),
+  serialize: (x: number | string) => String(x),
+}
+
 // Inverse of column-rename-map.json: snake_case → original camelCase.
 // Built once at module load.  postgres.toCamel can't preserve acronym
 // casing (`customer_po` → `customerPo` not `customerPO`), so we look up
@@ -110,7 +120,7 @@ function connect(databaseUrl: string): Sql {
         // rows were intact, just not returned in time. Real cause is
         // heavy-query load (fixed by the de-quadratic list builds in this
         // branch). Restores the connection config that ran for months.
-        types: { bigint: bigintAsNumber },
+        types: { bigint: bigintAsNumber, numeric: numericAsNumber },
         transform: { column: { from: columnFrom } },
       })
     : postgres(databaseUrl, {
@@ -123,7 +133,7 @@ function connect(databaseUrl: string): Sql {
         idle_timeout: 20,
         connect_timeout: 10,
         fetch_types: false,
-        types: { bigint: bigintAsNumber },
+        types: { bigint: bigintAsNumber, numeric: numericAsNumber },
         transform: { column: { from: columnFrom } },
       })
 }
