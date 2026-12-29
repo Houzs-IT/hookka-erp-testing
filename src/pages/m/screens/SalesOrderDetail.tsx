@@ -1299,6 +1299,7 @@ export function SalesOrderDetail() {
     locked: !!(data as Record<string, unknown> | null)?.lockReason,
     eligibility: eligibility.data ?? null,
     isAdmin: ["ADMIN", "SUPER_ADMIN"].includes(userRole()),
+    goodsOut: !!locks.hub,
   });
   // Owner 2026-11-27: "Open Service Case" lives in the ⋯ menu, not the bottom bar — on a
   // shipped / invoiced order it was the only button, floating over the page above the tab bar.

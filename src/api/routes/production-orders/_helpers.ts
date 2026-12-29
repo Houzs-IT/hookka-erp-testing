@@ -9,6 +9,7 @@ import { buildPoSearchClause, SEARCH_ROW_CAP } from "./po-search";
 import { FINISHED_ON, historyWhere, readHistoryIds, type HistoryPage } from "./po-history";
 import type { Context } from "hono";
 import { canAdvanceToReadyToShip, READY_TO_SHIP_FROM_SQL } from "../../lib/ready-to-ship-guard";
+import { reopenOrders, settleOrders } from "../../lib/order-pieces-out";
 import { cardsBeforePackingDone, isPillow } from "../../../lib/delivery-pipeline";
 import { runSelfApply, memoizeSelfApply } from "../../lib/self-apply";
 import type { SupabaseAdapter } from "../../lib/supabase-compat";
@@ -6926,6 +6927,14 @@ export async function applyPoStatusChange(
     await db.batch(statements);
   }
   jcCascadeCount += spareCards;
+  // Its last piece in the factory may be the one just cancelled (order-pieces-out.ts).
+  if (existing.salesOrderId && (next === "CANCELLED" || next === "UNCANCEL")) {
+    try {
+      await (next === "CANCELLED" ? settleOrders : reopenOrders)(db, [existing.salesOrderId]);
+    } catch (e) {
+      console.error("[order-pieces-out] the production order is saved, the sales order was not looked at", e);
+    }
+  }
   if (next === "UNCANCEL" && existing.salesOrderId) {
     spareNotes = (await giveSpareToOrder(c, existing.salesOrderId)).notes;
   } else if (next === "CANCELLED") {

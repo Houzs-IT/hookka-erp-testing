@@ -117,9 +117,9 @@ legacy path) plus component-level picks on `affectedProducts[].components`, all 
 | `STATUS_TRANSITIONS` (case) | `src/api/routes/service-cases.ts:69` | Legal case status moves |
 | `sanitizeRootCauses` / `synthesizeRootCauses` | `src/api/routes/service-cases.ts:186 / 216` | RCA normalization |
 | `app.post("/")` (SV-order create) | `src/api/routes/service-orders.ts:573` | Plural SV order create (`ensureServiceOrderMigrations` `:531`) |
-| `app.put("/:id/mode")` | `src/api/routes/service-orders.ts:1237` | Set SV-order mode/scope |
-| `app.post("/:id/returns")` | `src/api/routes/service-orders.ts:1497` | Record a return line |
-| `app.post("/:id/returns/:rid/scrap")` | `src/api/routes/service-orders.ts:1698` | Scrap a return → `stock_movements`/`cost_ledger` |
+| `app.put("/:id/mode")` | `src/api/routes/service-orders.ts:1245` | Set SV-order mode/scope |
+| `app.post("/:id/returns")` | `src/api/routes/service-orders.ts:1505` | Record a return line |
+| `app.post("/:id/returns/:rid/scrap")` | `src/api/routes/service-orders.ts:1706` | Scrap a return → `stock_movements`/`cost_ledger` |
 | `deriveTopLevelWipKey` | `src/api/lib/bom-wip-breakdown.ts:125` | THE shared WIP-key formula (repair scope + job cards) |
 | `validateRepairScopeInput` | `src/lib/repair-scope.ts:292` | Strict write-side repair-scope validator |
 | `filterWipsByRepairScope` / `filterWipsByRepairComponents` | `src/lib/repair-scope.ts:410 / 443` | Job-card WIP filter by scope/components |

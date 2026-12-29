@@ -85,6 +85,7 @@ import {
   type CreatedProductionOrder,
 } from "./_shared/production-builder";
 import { checkSalesOrderLocked, lockedResponse } from "../lib/lock-helpers";
+import { partGone } from "../lib/order-pieces-out";
 import {
   createEditLockOverride,
   lookupActorDisplayName,
@@ -1524,6 +1525,11 @@ app.get("/:id/edit-eligibility", async (c) => {
     .first<{ id: string; status: string }>();
   if (!so) {
     return c.json({ success: false, error: "Order not found" }, 404);
+  }
+
+  // Rule 0: part of it has left the factory (order-pieces-out.ts).
+  if (await partGone(fresh, id, so.status)) {
+    return c.json({ success: true, editable: false, reason: "on_delivery", status: so.status, canStop: false });
   }
 
   // Rule 1: status must be one of DRAFT / CONFIRMED / IN_PRODUCTION.
@@ -3487,6 +3493,18 @@ app.put("/:id", async (c) => {
     if (lockMsg && !isStatusOnly) {
       return c.json(lockedResponse(lockMsg), 403);
     }
+    // Part of it has left the factory: no rebuild under those pieces, no new
+    // price on them (order-pieces-out.ts).
+    if (body.items && !isStatusOnly && (await partGone(fresh, id, existing.status))) {
+      return c.json(
+        {
+          success: false,
+          error: "Part of this order is already on a delivery order that has left, so its items can't be added, removed or changed.",
+          reason: "items_locked",
+        },
+        409,
+      );
+    }
 
     // ---------------------------------------------------------------------
     // Edit-eligibility re-check (defense-in-depth, mirrors the
@@ -3620,6 +3638,16 @@ app.put("/:id", async (c) => {
       // another order. Returns 409 Conflict (distinct from 4xx validation
       // errors) so the frontend can render a specific blocked-cancel modal.
       if (newStatus === "CANCELLED") {
+        if (await partGone(fresh, id, existing.status)) {
+          return c.json(
+            {
+              success: false,
+              code: "ON_DELIVERY_NOTE",
+              error: "Cannot cancel: part of this order is already on a delivery order that has left. Cancel that delivery order first.",
+            },
+            409,
+          );
+        }
         await ensureStockOrderSchema(c.var.DB);
         await ensureSpareWipTables(c.var.DB);
         // Cancelling hands the stock pieces to the next order. One that is on a
@@ -6200,7 +6228,8 @@ app.patch("/:id/dates", async (c) => {
     // HK-0215 (YH 2026-12-09): a part-delivered order's open lines are already
     // in production, so its new date does not move their production dates.
     const cascade =
-      so.status === "DRAFT" || so.status === "PENDING" || so.status === "DELIVERED" || so.status === "INVOICED"
+      so.status === "DRAFT" || so.status === "PENDING" || so.status === "DELIVERED" || so.status === "INVOICED" ||
+      (await partGone(c.var.DB, so.id, so.status))
         ? null
         : await redateProductionFromSODates(
             c.var.DB,
@@ -6284,6 +6313,9 @@ app.patch("/:id/fabric", async (c) => {
         { success: false, error: `This order is ${so.status} — use Edit while it is a draft; the fabric can't change once it ships.` },
         409,
       );
+    }
+    if (await partGone(db, id, so.status)) {
+      return c.json({ success: false, error: "Part of this order has already left, so the fabric can't change." }, 409);
     }
 
     const items = (
