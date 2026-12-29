@@ -39,6 +39,11 @@
           if (waiting || url.indexOf(location.origin + "/assets/") !== 0) return;
           waiting = true;
           var tries = Number(sessionStorage.getItem(KEY) || 0);
+          // For System Health: src/lib/fe-rum.ts is one of the files that did not come.
+          if (!tries || tries >= 14) try {
+            fetch("/api/fe-rum/event", { method: "POST", headers: { "Content-Type": "application/json" }, keepalive: true,
+              body: JSON.stringify({ events: [{ kind: "error", route: location.pathname, msg: tries ? "The app could not load" : "A page file is missing at the start", stack: url, ts: Date.now() }] }) }).catch(function () {});
+          } catch (e) {}
           if (tries >= 14) {
             sessionStorage.removeItem(KEY);
             var msg = document.getElementById("boot-message");

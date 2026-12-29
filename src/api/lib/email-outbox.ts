@@ -368,10 +368,13 @@ export async function enqueueEmail<E extends Env>(
   // last_attempt_at/sent_at/last_error are NOT in that map. Using camelCase
   // here would slip through translateSql unchanged and Postgres would reject
   // the query ("column toaddress does not exist"). Same shape as audit-replay.ts.
+  // Who caused a system email: the auto-sent log shows it to that person
+  // (routes/mail-center.ts). Cron, sign-in pages and worker phones have none.
+  const sentByUserId = (c as unknown as { get?: (k: string) => string | undefined }).get?.("userId");
   const payload = args.envelope
     ? envelopePayload(args.envelope)
-    : args.payloadJson
-      ? JSON.stringify(args.payloadJson)
+    : args.payloadJson || sentByUserId
+      ? JSON.stringify({ ...args.payloadJson, ...(sentByUserId ? { sentByUserId } : {}) })
       : null;
   if (args.firstAttemptError !== undefined) {
     // Attempt 1 already happened on the request: RETRYING, so the drain

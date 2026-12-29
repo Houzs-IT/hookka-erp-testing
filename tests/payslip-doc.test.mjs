@@ -76,3 +76,7 @@ test("an in-progress month prints without hitting a stored payslip", () => {
     "the check must come BEFORE the fetch, or the 404 still happens",
   );
 });
+
+test("net pay carries its own words, not those of the running month's estimate", () => {
+  assert.match(DOC, /Net pay\$\{lang \? `<span class="alt">\$\{esc\(translateFor\(lang, "pay\.netPay"\)\)\}/);
+});

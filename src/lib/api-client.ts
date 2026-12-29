@@ -123,7 +123,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
         aborted = true;
         // The reason is what a page prints; still an AbortError for those who check the name.
         controller.abort(new DOMException(noAnswerWords(method, true), "AbortError"));
-      }, apiTimeoutMs(pathOf(url), init?.body));
+      }, apiTimeoutMs(pathOf(url), init?.body, method));
       if (CSRF_METHODS.has(method)) abortBody = () => controller.abort(new DOMException(noAnswerWords(method, true), "AbortError"));
     }
     // Chain a caller-supplied signal if there is one. This way both

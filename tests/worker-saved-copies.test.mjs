@@ -48,6 +48,7 @@ const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, useNavigate } = await import("react-router-dom");
 const { useWorkerAnswer } = await import("../src/pages/worker/use-worker-answer.ts");
 const { useDay } = await import("../src/pages/worker/use-day.ts");
+const { OutsourceTaskTile } = await import("../src/pages/worker/outsource-task-tile.tsx");
 const { onlyOfToday, saveWorkerCopy, signedInWorker, workerCopy } = await import("../src/lib/worker-copies.ts");
 const { forgetApiCache } = await import("../src/lib/local-store.ts");
 const { clearWorkerAuth } = await import("../src/layouts/WorkerLayout.tsx");
@@ -355,4 +356,49 @@ test("asking again keeps the figure on the screen, asks what it is told to and k
   assert.equal(now.data, 6);
   assert.deepEqual(seen, ["...", 5, 6]);
   root.unmount();
+});
+
+test("Home asks for outsource papers once a day from a worker who gets none, and always from one who does", async () => {
+  const PAPERS = "/api/worker/outsource-issues";
+  let asked = 0;
+  let reply = answer({ success: false, code: "NOT_OUTSOURCE_WORKER" }, 403);
+  globalThis.fetch = async () => { asked++; return reply; };
+  // Just enough of an element to draw the tile on.
+  const node = () => ({ ...container(), style: {}, setAttribute: noop, appendChild: noop, removeChild: noop, insertBefore: noop });
+  Object.assign(doc, { createElement: node, createElementNS: node, createTextNode: node });
+  const home = async () => {
+    const root = createRoot(node(), { onUncaughtError: (e) => { throw e; } });
+    root.render(React.createElement(MemoryRouter, null, React.createElement(OutsourceTaskTile)));
+    await settle();
+    await wait(20);
+    root.unmount();
+  };
+
+  signIn("w-factory");
+  await home();
+  assert.equal(asked, 1);
+  await home();
+  await home();
+  assert.equal(asked, 1, "the server has said so today");
+
+  // Made an outsource worker during the day: the task page got papers, Home shows them again.
+  saveWorkerCopy("w-factory", PAPERS, { data: { incomplete: [], completedRecent: [] } });
+  await home();
+  assert.equal(asked, 2);
+
+  // The next worker on the same phone, and a server that is down, are not "none".
+  signIn("w-outsource");
+  reply = answer({}, 503);
+  await home();
+  reply = answer({ data: { incomplete: [], completedRecent: [] } });
+  await home();
+  await home();
+  assert.ok(asked >= 5, String(asked));
+
+  // Yesterday's word is not today's.
+  signIn("w-later");
+  saveWorkerCopy("w-later", "no-outsource-papers", "2020-01-01");
+  const before = asked;
+  await home();
+  assert.equal(asked, before + 1);
 });

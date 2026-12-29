@@ -412,7 +412,7 @@ export const SCREENS: ScreenEntry[] = [
       { label: "Drafts", kind: "tab", does: "Folder: your local drafts; click one to resume it." },
       { label: "Starred", kind: "tab", does: "Folder: starred conversations." },
       { label: "Sent", kind: "tab", does: "Folder: all sent mail you can see." },
-      { label: "Auto-sent", kind: "tab", does: "Folder: emails the ERP sent automatically." },
+      { label: "Auto-sent", kind: "tab", does: "Folder: emails the ERP sent automatically. Shows the ones you sent or that went to your mailboxes; a mail admin sees all." },
       { label: "Archive", kind: "tab", does: "Folder: conversations marked done." },
       { label: "Trash", kind: "tab", does: "Folder: trashed conversations." },
       { label: "All mailboxes", kind: "filter", does: "Mailbox switcher: shows every mailbox you can see; pick a department or personal mailbox to narrow the list." },
