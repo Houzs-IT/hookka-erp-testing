@@ -19,10 +19,10 @@ import {
 } from "./spare-wip-store";
 
 /** The signed-in user. The name is looked up, never taken from the request. */
-export async function spareActor(c: Context<Env>): Promise<SpareActor> {
+export async function spareActor(c: Context<Env>, db: D1Database = c.var.DB): Promise<SpareActor> {
   const id = (c as unknown as { get: (k: string) => string | undefined }).get("userId") ?? null;
   if (!id) return { id: null, name: null };
-  const u = await c.var.DB
+  const u = await db
     .prepare("SELECT displayName, email FROM users WHERE id = ? LIMIT 1")
     .bind(id)
     .first<{ displayName: string | null; email: string | null }>();
@@ -40,9 +40,11 @@ export async function giveSpareToOrder(
   c: Context<Env>,
   salesOrderId: string,
   statusChangeId?: string | null,
-): Promise<SpareResult> {
   // Called right after the save that made the order's steps or freed the pieces.
-  const db = freshReads(c.var.DB);
+  // Never a `fewTrips` handle: a lost race has to read the held cards again.
+  db: D1Database = freshReads(c.var.DB),
+  actor?: SpareActor,
+): Promise<SpareResult> {
   let result: SpareAllocation = { used: [], failures: [] };
   try {
     const orgId = getOrgId(c);
@@ -51,7 +53,7 @@ export async function giveSpareToOrder(
     result = await allocateSpareToOrder(db, {
       orgId,
       salesOrderId,
-      actor: await spareActor(c),
+      actor: actor ?? (await spareActor(c, db)),
       afterPo: async (poId) => {
         await recomputePoStatusAndProgress(db, poId);
         await refreshCurrentDepartment(db, poId, new Date().toISOString());

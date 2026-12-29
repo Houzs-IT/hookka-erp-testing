@@ -352,9 +352,7 @@ function POFormDialog({
   const distinctSupplierCount = distinctSupplierIds.length;
   const [splitting, setSplitting] = useState(false);
 
-  /** Build one POST payload per supplier and hand the list to the parent
-   *  page's onSplitBySupplier handler, which loops sequentially with a
-   *  200ms gap so generatePoNo stays deterministic. */
+  /** Build one POST payload per supplier for the parent's onSplitBySupplier. */
   const handleSplitClick = async () => {
     if (splitting) return;
     if (items.length === 0 || hasUnboundLines) return;
@@ -1136,9 +1134,8 @@ export default function ProcurementPage() {
     }
   };
 
-  /** Sequentially POST one PO per supplier group with a 200ms gap so
-   *  generatePoNo (YYMM scan + max+1) stays deterministic across the
-   *  batch. On all-success: close modal + single summary toast. On any
+  /** One POST per supplier, in turn, so the PO numbers follow the supplier
+   *  order. On all-success: close modal + single summary toast. On any
    *  failure: toast per-supplier error, keep modal open with un-created
    *  groups still visible (we only refresh the list, never close the
    *  modal manually here — handleCreatePO already closed on success
@@ -1171,9 +1168,6 @@ export default function ProcurementPage() {
           supplierName: String(g.supplierName ?? "(unknown)"),
           error: humanizeError(err),
         });
-      }
-      if (i < groups.length - 1) {
-        await new Promise((r) => setTimeout(r, 200));
       }
     }
 

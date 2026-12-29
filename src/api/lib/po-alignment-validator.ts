@@ -229,8 +229,8 @@ export async function loadAndValidatePOAlignment(
   db: D1Database,
   soId: string,
 ): Promise<ValidationResult> {
-  const linesRes = await db
-    .prepare(
+  const [linesRes, posRes] = await Promise.all([
+    db.prepare(
       `SELECT id, lineNo, lineSuffix, productCode, sizeLabel, sizeCode,
               fabricCode, divanHeightInches, legHeightInches, gapInches,
               quantity
@@ -238,17 +238,16 @@ export async function loadAndValidatePOAlignment(
          ORDER BY lineNo ASC`,
     )
     .bind(soId)
-    .all<SoLineItem>();
-
-  const posRes = await db
-    .prepare(
+    .all<SoLineItem>(),
+    db.prepare(
       `SELECT id, poNo, productCode, sizeLabel, sizeCode, fabricCode,
               divanHeightInches, legHeightInches, gapInches, quantity
          FROM production_orders WHERE salesOrderId = ?
          ORDER BY id ASC`,
     )
     .bind(soId)
-    .all<ProductionOrderRow>();
+    .all<ProductionOrderRow>(),
+  ]);
 
   return validatePOAlignment(linesRes.results ?? [], posRes.results ?? []);
 }

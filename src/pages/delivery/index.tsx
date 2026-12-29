@@ -1,5 +1,6 @@
 import { humanizeError, httpWords, serverWords } from "@/lib/humanize-error";
 import { saveDoStatuses } from "@/lib/bulk-do-status";
+import { saveTruckOnOrders } from "@/lib/do-truck";
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { ColumnResizer } from "@/components/ui/resizable-columns";
 import { useColumnWidths } from "@/lib/use-column-widths";
@@ -2827,26 +2828,14 @@ export default function DeliveryPage() {
 
       // Stamp the chosen lorry + driver onto every DO in the run (overwrite),
       // reusing the DO edit path so driver/vehicle names denormalize the same
-      // way. Sequential to avoid hammering the heavy DO write path.
+      // way.
       if (plProviderId || plVehicleId || plDriverPersonId) {
         const truckBody = {
           providerId: plProviderId || null,
           vehicleId: plVehicleId || null,
           driverId: plDriverPersonId || null,
         };
-        const failed: string[] = [];
-        for (const d of dos) {
-          try {
-            const tr = await fetch(`/api/delivery-orders/${d.id}`, {
-              method: "PUT",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(truckBody),
-            });
-            if (!tr.ok) failed.push(d.doNo);
-          } catch {
-            failed.push(d.doNo);
-          }
-        }
+        const failed = await saveTruckOnOrders(dos, truckBody);
         if (failed.length) {
           toast.error(
             `Packing list created, but driver/lorry didn't save on ${failed.length} DO(s): ${failed.slice(0, 3).join(", ")}`,
@@ -3041,22 +3030,7 @@ export default function DeliveryPage() {
         vehicleId: plVehicleId || null,
         driverId: plDriverPersonId || null,
       };
-      const failed: string[] = [];
-      // All at once: one after another made "Saving..." sit for as long as the list is long.
-      await Promise.all(
-        dos.map(async (d) => {
-          try {
-            const tr = await fetch(`/api/delivery-orders/${d.id}`, {
-              method: "PUT",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(truckBody),
-            });
-            if (!tr.ok) failed.push(d.doNo);
-          } catch {
-            failed.push(d.doNo);
-          }
-        }),
-      );
+      const failed = await saveTruckOnOrders(dos, truckBody);
       if (failed.length) {
         toast.error(
           `Saved, but driver/lorry didn't update on ${failed.length} DO(s): ${failed.slice(0, 3).join(", ")}`,
