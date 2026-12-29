@@ -204,7 +204,7 @@ export function DeliveryScreen() {
 
   const runMoves = async (dos: RawRow[], target: BulkTarget, verb: string) => {
     setBusy("bulk");
-    const { succeeded, failures } = await runBulk(dos, target, credit.ask);
+    const { succeeded, failures } = await runBulk(dos, target);
     setBusy(null);
     if (failures.length) toast.show(`${failures.length} of ${dos.length} failed: ${failures[0]}`, "error");
     else {

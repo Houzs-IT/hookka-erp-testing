@@ -3216,7 +3216,7 @@ export default function DeliveryPage() {
     if (doIds.length === 0) return;
     const { succeededIds, failures } = await saveDoStatuses(doIds, nextStatus);
     if (failures.length) {
-      toast.error(`${failures.length} of ${doIds.length} failed: ${failures[0]}`);
+      toast.error(`${failures.length} of ${doIds.length} failed: ${failures[0].error}`);
     } else {
       toast.success(`${doIds.length} delivery orders ${successVerb}`);
       setSelectedIds(new Set());

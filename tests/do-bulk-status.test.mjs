@@ -9,6 +9,9 @@ import { registerEntityAudit } from "../src/api/lib/entity-audit-routes.ts";
 import { customerScopeWriteGuard } from "../src/api/lib/customer-scope.ts";
 import { saveDoStatuses } from "../src/lib/bulk-do-status.ts";
 
+// After the imports above: _do-cycle-db.mjs is what lets "@/..." resolve.
+const { runBulk } = await import("../src/pages/m/screens/delivery/actions.ts");
+
 const T = "2026-01-01T00:00:00.000Z";
 
 /** Orders 1..n, each with its own sales order, product piece and stock. */
@@ -224,10 +227,11 @@ test("the page sends five at a time, in order, and sends no more once an answer 
     assert.deepEqual(sent.flat(), ids(15));
     assert.deepEqual(succeededIds, ["do1", "do3", "do4", "do5"]);
     assert.equal(failures.length, 17);
-    assert.equal(failures[0], "Already cancelled");
-    assert.equal(failures[1], "Not today");
-    assert.match(failures[6], /check/i, "the five without an answer may be saved");
-    assert.match(failures[16], /^Not sent/);
+    assert.deepEqual(failures[0], { id: "do2", error: "Already cancelled" });
+    assert.deepEqual(failures.map((f) => f.id), ["do2", ...ids(21).slice(5)]);
+    assert.equal(failures[1].error, "Not today");
+    assert.match(failures[6].error, /check/i, "the five without an answer may be saved");
+    assert.match(failures[16].error, /^Not sent/);
   } finally { globalThis.fetch = real; }
 });
 
@@ -239,9 +243,71 @@ test("an answer the page cannot read may still have saved: it says so and sends 
     const { succeededIds, failures } = await saveDoStatuses(ids(12), "LOADED");
     assert.equal(sent, 1);
     assert.deepEqual(succeededIds, []);
-    assert.match(failures[0], /may already be saved/);
-    assert.match(failures[5], /^Not sent/);
+    assert.match(failures[0].error, /may already be saved/);
+    assert.match(failures[5].error, /^Not sent/);
     assert.equal(failures.length, 12);
+  } finally { globalThis.fetch = real; }
+});
+
+/** The phone's button against the real route: what it answers, and the ids of every request. */
+async function onPhone(a, n, target) {
+  const real = globalThis.fetch;
+  const sent = [];
+  globalThis.fetch = async (url, init) => {
+    assert.equal(url, "/api/delivery-orders/bulk-status");
+    sent.push(JSON.parse(init.body).ids);
+    const r = await a.send("POST", "bulk-status", init.body);
+    return Response.json(r.body, { status: r.status });
+  };
+  try {
+    const { succeeded, failures } = await runBulk(ids(n).map((id) => ({ id, doNo: id.replace("do", "DO-") })), target);
+    return { sent, succeeded: succeeded.map((d) => d.id), failures };
+  } finally { globalThis.fetch = real; }
+}
+
+for (const n of [1, 3, 5, 7]) {
+  test(`the phone delivers ${n}, five to a request`, needsSqlite, async () => {
+    const a = world(n, "LOADED");
+    const r = await onPhone(a, n, "DELIVERED");
+    assert.deepEqual(r.sent, n > 5 ? [ids(5), ids(7).slice(5)] : [ids(n)]);
+    assert.deepEqual(r.succeeded, ids(n));
+    assert.deepEqual(r.failures, []);
+    assert.deepEqual(a.statuses(), Array(n).fill("INVOICED"));
+  });
+}
+
+test("the phone names the order that was refused, sends it once and saves the others", needsSqlite, async () => {
+  const a = world(7, "LOADED");
+  a.exec("UPDATE delivery_orders SET status = 'CANCELLED' WHERE id = 'do2'");
+  const r = await onPhone(a, 7, "DELIVERED");
+  assert.deepEqual(r.sent.flat(), ids(7));
+  assert.deepEqual(r.succeeded, ids(7).filter((id) => id !== "do2"));
+  assert.equal(r.failures.length, 1);
+  assert.match(r.failures[0], /^DO-2: .*CANCELLED/i);
+  assert.deepEqual(a.statuses(), ["INVOICED", "CANCELLED", ...Array(5).fill("INVOICED")]);
+});
+
+test("the phone tells a salesperson which order is not theirs", needsSqlite, async () => {
+  const a = world(2, "LOADED", { customerOf: (i) => `c${i}` });
+  a.role = "SALES";
+  a.handle = asSalesperson(a);
+  const r = await onPhone(a, 2, "DELIVERED");
+  assert.deepEqual(r.succeeded, ["do1"]);
+  assert.equal(r.failures.length, 1);
+  assert.match(r.failures[0], /^DO-2: .*not found/);
+  assert.deepEqual(a.statuses(), ["INVOICED", "LOADED"]);
+});
+
+test("the phone sends no more after an answer it cannot read", async () => {
+  const real = globalThis.fetch;
+  let sent = 0;
+  globalThis.fetch = async () => { sent++; return new Response("<html>1101</html>", { status: 500 }); };
+  try {
+    const { succeeded, failures } = await runBulk(ids(7).map((id) => ({ id, doNo: id.replace("do", "DO-") })), "LOADED");
+    assert.equal(sent, 1);
+    assert.deepEqual(succeeded, []);
+    assert.match(failures[0], /^DO-1: .*may already be saved/);
+    assert.match(failures[6], /^DO-7: Not sent/);
   } finally { globalThis.fetch = real; }
 });
 

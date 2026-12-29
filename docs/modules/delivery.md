@@ -93,7 +93,7 @@ the optional "Capture POD" button on the DO page.
    `validateDoComposition` (`_helpers.ts:2094`) enforces the once-only-delivery, customer and hub guards over every production order in `productionOrderIds` AND in `items` (BUG-2026-09-30-223). An SO-linked create with none is refused 400. PL-first variant: `app.post("/packing-list-first")` (`delivery-orders.ts:899`).
 2. **Status transition + edit** — `app.put("/:id")` `delivery-orders.ts:2404` → `applyDeliveryOrderUpdate` (`_helpers.ts:4194`); every
    move is checked against `VALID_TRANSITIONS[existing.status]` (`_helpers.ts:4249`). Bulk moves come from FE `runBulkDoTransition`
-   (`delivery/index.tsx:3211`) through `app.post("/bulk-status")` (`delivery-orders.ts:945`): five DOs per request, saved one after the other by the same `applyDeliveryOrderUpdate` (HK-0225). DELIVERED→INVOICED builds SO + invoice via `buildDoDeliveredSoAndInvoice` (`_helpers.ts:1558`) /
+   (`delivery/index.tsx:3211`) through `app.post("/bulk-status")` (`delivery-orders.ts:945`): five DOs per request, saved one after the other by the same `applyDeliveryOrderUpdate` (HK-0225). The phone's `runBulk` (`src/pages/m/screens/delivery/actions.ts`) sends the same requests. DELIVERED→INVOICED builds SO + invoice via `buildDoDeliveredSoAndInvoice` (`_helpers.ts:1558`) /
    `computeDoInvoiceLines` (`_helpers.ts:1342`).
 2b. **Reverse to Dispatched (HK-0111)** — `app.post("/:id/reverse-to-dispatched")` `delivery-orders.ts:2025`. A DELIVERED / INVOICED DO
    marked delivered by mistake goes back to LOADED under the same DO number (then Reverse to Pending Dispatch → edit lines → deliver again).

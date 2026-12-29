@@ -10,9 +10,9 @@ type Saved = { id: string; ok: boolean; status: number; error: string | null };
 export async function saveDoStatuses(
   ids: string[],
   status: "LOADED" | "DELIVERED",
-): Promise<{ succeededIds: string[]; failures: string[] }> {
+): Promise<{ succeededIds: string[]; failures: { id: string; error: string }[] }> {
   const succeededIds: string[] = [];
-  const failures: string[] = [];
+  const failures: { id: string; error: string }[] = [];
   for (let at = 0; at < ids.length; at += DO_STATUS_BATCH) {
     const some = ids.slice(at, at + DO_STATUS_BATCH);
     try {
@@ -24,17 +24,18 @@ export async function saveDoStatuses(
       const body = (await r.json().catch(() => null)) as { error?: string; data?: { results: Saved[] } } | null;
       if (isUnclearSave(r.status, body !== null) || (r.ok && !body?.data)) throw new Error(UNCLEAR_SAVE);
       if (!body?.data) {
-        failures.push(...some.map(() => serverWords(body?.error, r.status)));
+        failures.push(...some.map((id) => ({ id, error: serverWords(body?.error, r.status) })));
         continue;
       }
       for (const one of body.data.results) {
         if (one.ok) succeededIds.push(one.id);
-        else failures.push(serverWords(one.error, one.status));
+        else failures.push({ id: one.id, error: serverWords(one.error, one.status) });
       }
     } catch (e) {
       // No clear answer: these may be saved, or still being saved. Nothing more goes out beside them.
-      failures.push(...some.map(() => humanizeError(e)));
-      failures.push(...ids.slice(at + DO_STATUS_BATCH).map(() => "Not sent: the server did not answer clearly. Please try again."));
+      failures.push(...some.map((id) => ({ id, error: humanizeError(e) })));
+      const error = "Not sent: the server did not answer clearly. Please try again.";
+      failures.push(...ids.slice(at + DO_STATUS_BATCH).map((id) => ({ id, error })));
       break;
     }
   }

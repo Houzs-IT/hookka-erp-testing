@@ -7,13 +7,14 @@
 //   • paperwork complete     → POST /:id/resolve-incomplete, as detail.tsx;
 //   • revive a cancelled DO  → POST /:id/revive + read-back, as index.tsx;
 //   • lorry                  → PUT {lorryId}, as detail.tsx assignLorry;
-//   • bulk dispatch/deliver  → one PUT per DO, SEQUENTIALLY, with the credit
-//     override retry, as index.tsx runBulkDoTransition;
+//   • bulk dispatch/deliver  → POST /bulk-status, up to five DOs per request,
+//     one request at a time, as index.tsx runBulkDoTransition;
 //   • customer notice        → src/lib/delivery-customer-notice.ts, after a
 //     successful move to LOADED / DELIVERED, as index.tsx does.
 // Nothing here decides a business rule; lib/do-mobile.ts says which action is
 // offered, the server decides whether it is allowed.
 // ===========================================================================
+import { saveDoStatuses } from "@/lib/bulk-do-status";
 import { humanizeError, serverWords, httpWords } from "@/lib/humanize-error";
 import { verifiedSave, formatMismatchError } from "@/lib/verified-save";
 import { invalidateCachePrefix } from "@/lib/cached-fetch";
@@ -177,42 +178,13 @@ export function noticeToast(queued: number, kind: "DISPATCHED" | "DELIVERED"): s
   return kind === "DISPATCHED" ? `Dispatch notice emailed for ${queued} DO(s)` : `Invoice notice emailed for ${queued} DO(s)`;
 }
 
-/** Desktop runBulkDoTransition: sequential PUTs (parallel ones deadlock the
- *  shared SO rows and collide invoice numbers), per-DO credit retry. */
-export async function runBulk(
-  dos: RawRow[],
-  target: BulkTarget,
-  askCredit: AskCredit,
-): Promise<{ succeeded: RawRow[]; failures: string[] }> {
-  const succeeded: RawRow[] = [];
-  const failures: string[] = [];
-  for (const d of dos) {
-    const id = s(d, "id");
-    try {
-      const put = (extra: Record<string, unknown> = {}) =>
-        fetch(`/api/delivery-orders/${encodeURIComponent(id)}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ status: target, ...extra }),
-        });
-      let r = await put();
-      if (r.status === 409 || r.status === 403) {
-        const eb: unknown = await r.clone().json().catch(() => null);
-        if (isOverridableCreditBlock(eb)) {
-          const reason = await askCredit(eb);
-          if (reason) r = await put({ creditOverride: { reason } });
-        }
-      }
-      if (!r.ok) {
-        const body = (await r.json().catch(() => ({}))) as { error?: string };
-        failures.push(`${s(d, "doNo")}: ${serverWords(body?.error, r.status)}`);
-      } else {
-        succeeded.push(d);
-      }
-    } catch (e) {
-      failures.push(`${s(d, "doNo")}: ${humanizeError(e)}`);
-    }
-  }
+/** Bulk Mark dispatched / Mark delivered, through the same requests as the desktop buttons. */
+export async function runBulk(dos: RawRow[], target: BulkTarget): Promise<{ succeeded: RawRow[]; failures: string[] }> {
+  const { succeededIds, failures } = await saveDoStatuses(dos.map((d) => s(d, "id")), target);
   refreshDeliveryCaches();
-  return { succeeded, failures };
+  const doNoOf = new Map(dos.map((d) => [s(d, "id"), s(d, "doNo")]));
+  return {
+    succeeded: dos.filter((d) => succeededIds.includes(s(d, "id"))),
+    failures: failures.map((f) => `${doNoOf.get(f.id)}: ${f.error}`),
+  };
 }
