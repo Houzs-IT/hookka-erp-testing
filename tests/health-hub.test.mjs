@@ -10,6 +10,7 @@ import {
   sendHealthToHub,
   errorFigures,
 } from "../src/api/lib/health-hub.ts";
+import { keepRun, nextRun, readRun } from "../src/api/lib/background-run.ts";
 import { readErrorPlaces } from "../src/api/lib/error-places.ts";
 import { slowTimes } from "../src/lib/slow-times.ts";
 
@@ -70,6 +71,31 @@ test("statuses say what was measured", () => {
   r = buildHealthReport({ ...healthy(), db: { ok: false, latency_ms: null } }, NOW);
   assert.equal(r.ok, false);
   assert.equal(check(r, "database").status, "critical");
+});
+
+test("the five-minute job: a step that keeps failing is told, a blip is not, and a job that stopped is red", () => {
+  const at = (min) => new Date(Date.parse(NOW) - min * 60_000).toISOString();
+  const said = (background) => check(buildHealthReport({ ...healthy(), background }, NOW), "background");
+  assert.equal(said(undefined), undefined, "nothing noted yet");
+  assert.equal(said(null).status, "warning", "not read is never fine");
+  // Three runs: the step keeps the time of its first failure; one that was left for later keeps it too; one that worked is forgotten.
+  let run = null;
+  for (const min of [25, 15, 5]) run = nextRun(run, ["finishedGoods x2", ...(min === 25 ? ["barcodes", "compliance"] : [])], min === 25 ? [] : ["compliance"], at(min));
+  assert.deepEqual(run, { at: at(5), failing: { finishedGoods: at(25), compliance: at(25) } });
+  assert.equal(said(run).status, "warning");
+  assert.match(said(run).summary, /since 11:35: goods of finished orders, Daily Report\./);
+  assert.equal(said({ at: at(1), failing: { punches: at(6) } }).status, "ok");
+  assert.equal(said({ at: at(1), failing: { punches: at(30) } }).status, "critical", "hours are pay");
+  assert.equal(said({ at: at(45), failing: {} }).status, "critical");
+});
+
+test("the run is kept where writing it leaves the stored reports alone", async () => {
+  const kept = new Map();
+  const kv = { get: async (k) => (kept.has(k) ? JSON.parse(kept.get(k)) : null), put: async (k, v) => void kept.set(k, v) };
+  assert.equal(await readRun(kv), null);
+  await keepRun(kv, ["punches"], [], "2026-12-26T03:00:00.000Z");
+  await keepRun(kv, ["punches"], [], "2026-12-26T03:05:00.000Z");
+  assert.deepEqual(await readRun(kv), { at: "2026-12-26T03:05:00.000Z", failing: { punches: "2026-12-26T03:00:00.000Z" } });
 });
 
 test("an incident that ended hours ago is told as over; one that goes on or comes back stays red", () => {
