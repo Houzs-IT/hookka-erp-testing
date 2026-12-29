@@ -9,7 +9,7 @@
 // ---------------------------------------------------------------------------
 import type { Context } from "hono";
 import type { Env } from "../worker";
-import { runTool } from "./assistant-tools";
+import { deliveryAgentRefusal, runTool } from "./assistant-tools";
 import { listAgentFeedback } from "./agent-feedback";
 import { hasPermission } from "./rbac";
 
@@ -54,6 +54,8 @@ async function describe(c: Context<Env>, name: string, args: Args): Promise<Desc
   const action = String(args.action ?? "");
   const agent = AGENTS[String(args.agent ?? "").toUpperCase()];
   if (name === "agent_control") {
+    const refused = deliveryAgentRefusal(c, args);
+    if (refused) return { error: refused };
     if (action === "kill_all_on" || action === "kill_all_off") {
       if (ctx(c, "userRole")?.toUpperCase() !== "SUPER_ADMIN") return { error: "Only the owner can use the global kill switch." };
       return { title: "All agents", lines: [action === "kill_all_on" ? "Stop every agent." : "Let the agents work again."] };

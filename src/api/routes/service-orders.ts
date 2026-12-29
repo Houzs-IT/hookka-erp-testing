@@ -50,6 +50,7 @@ import { BAD_CURSOR, cutPage, likeTest, olderPage, readListAsk, rowsForIds, sear
 import { mytYymm } from "../../lib/doc-number";
 import { SERVICE_CASES_READ } from "../lib/read-gates";
 import { nextMonthlyNumber } from "../lib/monthly-number";
+import { orderHasPieceOut } from "../lib/order-pieces-out";
 
 const app = new Hono<Env>();
 
@@ -675,7 +676,11 @@ app.post("/", async (c) => {
       }
       const shippedSet =
         caseRow.sourceType === "SO" ? SHIPPED_STATUSES_SO : SHIPPED_STATUSES_CO;
-      if (!shippedSet.includes(loaded.status)) {
+      // A part-delivered order is not SHIPPED yet, and its delivered piece can still be faulty.
+      if (
+        !shippedSet.includes(loaded.status) &&
+        !(caseRow.sourceType === "SO" && (await orderHasPieceOut(c.var.DB, caseRow.sourceId)))
+      ) {
         return c.json(
           {
             success: false,

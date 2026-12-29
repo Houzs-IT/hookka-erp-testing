@@ -28,9 +28,23 @@ test("each step has the middle and the slow value of the day, per kind of phone"
 });
 
 test("only the scan steps of that Malaysian day are asked for", async () => {
-  let asked = "";
-  const t = await readScanTimes(async (sql) => ((asked = sql), { data: [{ metric: "scan_cam_ms", phone: "Android", ms: "812.4" }] }), "2026-12-28");
-  assert.match(asked, /timestamp >= toDateTime\('2026-12-27 16:00:00'\) AND timestamp < toDateTime\('2026-12-28 16:00:00'\)/);
+  const all = [];
+  const t = await readScanTimes(async (sql) => {
+    all.push(sql);
+    return /blob1 = 'req'/.test(sql)
+      ? { data: [
+          { code: "UPSTREAM_INCOMPLETE", path: "/api/production-orders/po-1/scan-complete", n: "7" },
+          { code: "UPSTREAM_INCOMPLETE", path: "/api/production-orders/po-1/scan-complete-shared", n: "4" },
+          { code: "", path: "/api/production-orders/po-2/scan-complete", n: "1" },
+        ] }
+      : { data: [{ metric: "scan_cam_ms", phone: "Android", ms: "812.4" }] };
+  }, "2026-12-28");
+  for (const sql of all) assert.match(sql, /timestamp >= toDateTime\('2026-12-27 16:00:00'\) AND timestamp < toDateTime\('2026-12-28 16:00:00'\)/);
+  assert.deepEqual(t.refused, [
+    { why: "An earlier department has not finished", times: 11, cards: 1 },
+    { why: "Another reason", times: 1, cards: 1 },
+  ]);
+  const asked = all.find((sql) => /fe_perf/.test(sql));
   for (const m of SCAN_METRICS) assert.ok(asked.includes(`'${m}'`));
   assert.equal(t.phones[0].steps[0].usualMs, 812);
   await assert.rejects(readScanTimes(async () => ({}), "2026-12-28') OR 1=1 --"));
@@ -47,6 +61,24 @@ test("every scan step a phone reports has its place, and is stored with the kind
   }, { ERP_METRICS: { writeDataPoint: (p) => rows.push(p) } });
   assert.ok(res.ok);
   assert.equal(rows[0].blobs[3], "iPhone");
+});
+
+test("a refused Complete is counted with its reason, never with its text; other requests stay as they were", async () => {
+  const { Hono } = await import("hono");
+  const { timingMiddleware } = await import("../src/api/lib/observability.ts");
+  const rows = [];
+  const app = new Hono();
+  app.use("*", timingMiddleware);
+  const no = (c) => c.json({ success: false, code: "UPSTREAM_INCOMPLETE", error: "Webbing by Ali is open" }, 409);
+  app.post("/api/production-orders/:id/scan-complete", no);
+  app.post("/api/production-orders/:id/scan-complete-shared", (c) => c.json({ code: "Ali was here" }, 409));
+  app.post("/api/customers", no);
+  const env = { ENVIRONMENT: "test", ERP_METRICS: { writeDataPoint: (p) => rows.push(p.blobs) } };
+  const res = await app.request("/api/production-orders/po-1/scan-complete", { method: "POST" }, env);
+  assert.deepEqual([res.status, (await res.json()).error], [409, "Webbing by Ali is open"], "the phone still gets the text");
+  await app.request("/api/production-orders/po-1/scan-complete-shared", { method: "POST" }, env);
+  await app.request("/api/customers", { method: "POST" }, env);
+  assert.deepEqual(rows.filter((b) => b[0] === "req").map((b) => b[5]), ["UPSTREAM_INCOMPLETE", "", ""]);
 });
 
 test("the report to the IT Hub warns when saving is slow or most cameras read nothing", () => {
