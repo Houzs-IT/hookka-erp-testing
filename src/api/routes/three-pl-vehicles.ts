@@ -94,8 +94,8 @@ type VehicleRow = {
   ratePerExtraDropSen: number;
   status: string;
   remarks: string | null;
-  created_at: string | null;
-  updated_at: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
   // Cargo box dimensions — stored as folded-lowercase by Postgres (see above).
   // The adapter may return either the camelCase key (if it rewrites the column)
   // or the folded key; rowToVehicle uses dual-key access for safety.
@@ -118,8 +118,8 @@ function rowToVehicle(row: VehicleRow) {
     ratePerExtraDropSen: row.ratePerExtraDropSen,
     status: row.status,
     remarks: row.remarks ?? "",
-    createdAt: row.created_at ?? "",
-    updatedAt: row.updated_at ?? "",
+    createdAt: row.createdAt ?? "",
+    updatedAt: row.updatedAt ?? "",
     // Dual-key reads: folded-lowercase is what Postgres actually stores;
     // camelCase key is a fallback in case the adapter rewrites on a future
     // column-rename-map update.

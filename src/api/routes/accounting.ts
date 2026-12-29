@@ -7558,7 +7558,16 @@ app.post("/stock/close-post", async (c) => {
   }
 });
 
-app.get("/stock-summary", async (c) => {
+// A month still open is the same replay of materials and orders the P&L keeps a copy of
+// (2.5–5 s, most of it the Worker's own work): the kept copy at once, renewed behind.
+// A month over keeps its own copy (closedReport), rebuilt before the answer.
+app.get("/stock-summary", (c) => {
+  const period = c.req.query("period") || "all";
+  return isClosedPeriod(period, todayYmdMY())
+    ? stockSummaryResponse(c)
+    : reportSnapshot(c, "stock-summary", stockSummaryResponse, false, closedReportSources());
+});
+async function stockSummaryResponse(c: AccountingCtx): Promise<Response> {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
   const orgId = getOrgId(c);
@@ -7567,7 +7576,7 @@ app.get("/stock-summary", async (c) => {
     stockSummaryData(sharedReads(db), orgId, period),
   );
   return c.json({ success: true, data });
-});
+}
 
 async function stockSummaryData(db: Env["Variables"]["DB"], orgId: string, period: string | undefined) {
   const { rows, wip, fg, totals } = await stockSummary(db, orgId, period);
@@ -7721,7 +7730,8 @@ app.get("/cost-by-line", async (c) => {
 // completed — which no longer fed anything: since #829 an unkeyed month's WIP
 // is the production-order valuation.)
 // ---------------------------------------------------------------------------
-app.get("/wip-detail", async (c) => {
+app.get("/wip-detail", (c) => reportSnapshot(c, "wip-detail", wipDetailResponse, false, closedReportSources()));
+async function wipDetailResponse(c: AccountingCtx): Promise<Response> {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
   const db = sharedReads(c.var.DB);
@@ -7756,7 +7766,7 @@ app.get("/wip-detail", async (c) => {
       totalSen: live.wipSen,
     },
   });
-});
+}
 
 // ---------------------------------------------------------------------------
 // CLEANUP REPORT (Phase 4.7, 2026-06) — surface data that can't be

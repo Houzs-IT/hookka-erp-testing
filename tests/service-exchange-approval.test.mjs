@@ -24,10 +24,10 @@ function fakeCtx(row) {
 
 test("verdicts", () => {
   assert.equal(exchangeGateVerdict(null), "needs-request");
-  assert.equal(exchangeGateVerdict({ approval_kind: "GENERAL", approval_status: "APPROVED" }), "needs-request");
-  assert.equal(exchangeGateVerdict({ approval_kind: "EXCHANGE", approval_status: "PENDING" }), "pending");
-  assert.equal(exchangeGateVerdict({ approval_kind: "EXCHANGE", approval_status: "REJECTED" }), "rejected");
-  assert.equal(exchangeGateVerdict({ approval_kind: "EXCHANGE", approval_status: "APPROVED" }), "allow");
+  assert.equal(exchangeGateVerdict({ approvalKind: "GENERAL", approvalStatus: "APPROVED" }), "needs-request");
+  assert.equal(exchangeGateVerdict({ approvalKind: "EXCHANGE", approvalStatus: "PENDING" }), "pending");
+  assert.equal(exchangeGateVerdict({ approvalKind: "EXCHANGE", approvalStatus: "REJECTED" }), "rejected");
+  assert.equal(exchangeGateVerdict({ approvalKind: "EXCHANGE", approvalStatus: "APPROVED" }), "allow");
 });
 
 test("only replacement modes are exchanges", () => {
@@ -41,19 +41,19 @@ test("gate: REPAIR passes untouched; approved passes; missing files a PENDING re
   assert.equal(await gateExchange(f.c, "case1", "REPAIR"), null);
   assert.equal(f.sql.length, 0, "REPAIR must not touch the DB");
 
-  f = fakeCtx({ approval_kind: "EXCHANGE", approval_status: "APPROVED" });
+  f = fakeCtx({ approvalKind: "EXCHANGE", approvalStatus: "APPROVED" });
   assert.equal(await gateExchange(f.c, "case1", "STOCK_SWAP"), null);
 
-  f = fakeCtx({ approval_kind: null, approval_status: null });
+  f = fakeCtx({ approvalKind: null, approvalStatus: null });
   const blocked = await gateExchange(f.c, "case1", "REPRODUCE");
   assert.equal(blocked?.status, 409);
   assert.ok(f.sql.some((q) => /UPDATE service_cases[\s\S]*approval_status = 'PENDING'/.test(q)), "files a PENDING request");
 
-  f = fakeCtx({ approval_kind: "EXCHANGE", approval_status: "PENDING" });
+  f = fakeCtx({ approvalKind: "EXCHANGE", approvalStatus: "PENDING" });
   assert.equal((await gateExchange(f.c, "case1", "STOCK_SWAP"))?.status, 409);
   assert.ok(!f.sql.some((q) => /^\s*UPDATE service_cases/.test(q)), "pending is not re-filed");
 
-  f = fakeCtx({ approval_kind: "EXCHANGE", approval_status: "REJECTED" });
+  f = fakeCtx({ approvalKind: "EXCHANGE", approvalStatus: "REJECTED" });
   assert.match((await gateExchange(f.c, "case1", "STOCK_SWAP")).error, /rejected/);
 });
 

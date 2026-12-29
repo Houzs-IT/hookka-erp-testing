@@ -7097,7 +7097,7 @@ app.post("/batch-company", async (c) => {
         id: string;
         companySOId: string | null;
         status: string;
-        sales_org_code: string | null;
+        salesOrgCode: string | null;
       }>();
     const rows = rowsRes.results ?? [];
     const byId = new Map(rows.map((r) => [r.id, r]));
@@ -7112,7 +7112,7 @@ app.post("/batch-company", async (c) => {
         id: r.id,
         companySOId: r.companySOId,
         status: r.status,
-        currentCompany: r.sales_org_code,
+        currentCompany: r.salesOrgCode,
       }));
     const decided = classifyBatchReassign(foundRows, targetCompany);
     const notFound = ids
@@ -7140,7 +7140,7 @@ app.post("/batch-company", async (c) => {
       // audit helper is unavailable — the reassignment itself must not fail.
       const before = readCompanyCode(
         null,
-        byId.get(r.id)?.sales_org_code ?? null,
+        byId.get(r.id)?.salesOrgCode ?? null,
       );
       const audit = await buildAuditStatement(c, {
         resource: "sales-orders",

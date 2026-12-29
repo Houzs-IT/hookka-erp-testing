@@ -1071,7 +1071,7 @@ app.put("/:id/status", async (c) => {
       .first<{
         status: CaseStatus;
         investigatingat: string | null;
-        pre_cancel_status?: string | null;
+        preCancelStatus?: string | null;
       }>();
     if (!existing) {
       return c.json({ success: false, error: "Service case not found" }, 404);
@@ -1094,7 +1094,7 @@ app.put("/:id/status", async (c) => {
       next === "CANCELLED" && existing.status !== "CANCELLED"
         ? existing.status
         : next === "CANCELLED"
-          ? existing.pre_cancel_status ?? null
+          ? existing.preCancelStatus ?? null
           : null;
     // Stamp the Investigating timestamp the FIRST time the case is marked
     // IN_PROGRESS (COALESCE keeps any earlier value, so it records the first

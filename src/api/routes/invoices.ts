@@ -1903,7 +1903,7 @@ app.get("/line-summary", async (c) => {
   const data = (res.results ?? []).map((r) => {
     const status = String(r.status ?? "");
     const paid = num(r.paidAmount ?? r.paid_amount);
-    const hasNotes = r.has_notes === true || r.has_notes === 1 || r.has_notes === "t";
+    const hasNotes = r.hasNotes === true || r.hasNotes === 1 || r.hasNotes === "t";
     // Same three refusals as PUT /:id priceEdits (checkInvoiceLocked + its status guard).
     const lockReason =
       status === "PAID" || paid > 0
