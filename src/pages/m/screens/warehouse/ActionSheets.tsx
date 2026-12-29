@@ -115,7 +115,7 @@ export function CreateRackSheet({ open, onClose, onCreated }: { open: boolean; o
     onCreated();
   };
   return (
-    <Sheet open={open} onClose={close} title="Create Rack">
+    <Sheet unsaved="typed" open={open} onClose={close} title="Create Rack">
       <FieldLabel>Rack name *</FieldLabel>
       <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Rack 21" aria-label="Rack name" style={FIELD_INPUT} />
       <div style={{ height: 14 }} />
@@ -146,7 +146,7 @@ export function ItemQrSheet({ open, onClose, onGenerate }: { open: boolean; onCl
   const [code, setCode] = useState("");
   const ok = name.trim().length > 0;
   return (
-    <Sheet open={open} onClose={onClose} title="Create Item QR">
+    <Sheet unsaved="typed" open={open} onClose={onClose} title="Create Item QR">
       <FieldLabel>Item name *</FieldLabel>
       <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Item name" aria-label="Item name" style={FIELD_INPUT} />
       <div style={{ height: 14 }} />

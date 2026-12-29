@@ -259,7 +259,7 @@ export function CreateDoSheet({
   };
 
   return (
-    <Sheet open={open} onClose={busy ? () => undefined : onClose} title="Create Delivery Order">
+    <Sheet unsaved="typed" open={open} onClose={busy ? () => undefined : onClose} title="Create Delivery Order">
       <SheetSub>Assign 3PL provider, delivery address, and generate DO</SheetSub>
       <div style={{ display: "grid", gap: 14 }}>
         <ItemsBox pos={pos} />
@@ -411,7 +411,7 @@ export function PlFirstSheet({
 
   const n2 = groups?.length ?? 0;
   return (
-    <Sheet open={open} onClose={busy ? () => undefined : onClose} title="Create Packing List">
+    <Sheet unsaved="typed" open={open} onClose={busy ? () => undefined : onClose} title="Create Packing List">
       <SheetSub>Splits the selected orders into one delivery order per customer + hub, then groups every new DO into one packing list.</SheetSub>
       <div style={{ display: "grid", gap: 14 }}>
         <Notice>The whole truck run shares one 3PL provider — required here.</Notice>
@@ -525,7 +525,7 @@ export function PlFromDosSheet({
   };
 
   return (
-    <Sheet open={open} onClose={busy ? () => undefined : onClose} title="Create packing list">
+    <Sheet unsaved="typed" open={open} onClose={busy ? () => undefined : onClose} title="Create packing list">
       <SheetSub>
         {dos.length} delivery order{dos.length === 1 ? "" : "s"}
       </SheetSub>
