@@ -33,13 +33,13 @@ A review credential exists only in `review` and a real one only in `public`, so 
 
 ## Screens answered by stand-ins
 
-`src/api/lib/review-stand-ins.ts` answers these in the review Worker. It calls nothing outside, answers only a signed-in user of the copy (a change also needs the CSRF pair), and keeps what it keeps in the review schema, so a rebuild resets it. The live Worker never imports it.
+`src/api/lib/review-stand-ins.ts` answers these in the review Worker. It calls nothing outside, answers only a signed-in user of the copy (a change also needs the CSRF pair), asks for the same permission as the real route, and keeps what it keeps in the review schema, so a rebuild resets it. The live Worker never imports it.
 
 | Screen | What the reviewer gets |
 |---|---|
 | Meetings | Invented rooms, people and meetings. Booking, changing, starting, ending, cancelling, rooms and guest links are kept in the copy. A repeating booking makes one meeting, no clash is checked, nobody is invited, and a guest link opens no page. |
 | IT Support | Invented tickets. New tickets and replies are kept in the copy and reach no IT desk. |
-| Mail Center | Invented mail in the reviewer's own mailbox. A send or reply is recorded as sent in the copy and goes nowhere. |
+| Mail Center | Invented mail in the reviewer's own mailbox. A send or reply is recorded as sent in the copy, with its Bcc and the names of its attachments, and goes nowhere. |
 | System Health | Invented or empty figures, with the page's "No live data" banner. Super Admin only. `/api/admin/health` itself stays closed. |
 | Document scanning | The file is not read. Every scan gives the same invented order, supplier invoice, bill or petty cash row, labelled "Demo answer". |
 | Assistant | One fixed reply that starts "Demo answer:". |
@@ -47,7 +47,7 @@ A review credential exists only in `review` and a real one only in `public`, so 
 | AI Connector | One invented connection that can be disconnected. No AI app can connect (`/api/mcp` stays closed). |
 | Announcements | Translations are fixed text labelled "(Demo ... translation)". |
 
-An attachment sent to a stand-in keeps its name only. The Agent Console's runs are the app's own, on the copy's data. Still off: push, Google sign-in, the company chat link, the public guest booking page, and reading a filled R&D form on the product costing page.
+An attachment sent to a stand-in keeps its name only and cannot be opened in Mail Center. The Agent Console's runs are the app's own, on the copy's data. Still off: push, Google sign-in, the company chat link, the public guest booking page, and reading a filled R&D form on the product costing page.
 
 ## Limits worth knowing
 

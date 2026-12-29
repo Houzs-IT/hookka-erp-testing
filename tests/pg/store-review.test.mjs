@@ -391,9 +391,15 @@ test("screens with no service in the copy answer from the stand-ins, on the revi
     const inbox = await ok("GET", "/api/mail-center/threads");
     assert.match(JSON.stringify(inbox), /Sample enquiry about a sofa set/);
     await ok("GET", "/api/mail-center/threads/demo-thread-1");
-    await ok("POST", "/api/mail-center/threads/demo-thread-1/reply", { text: "Demo reply" });
-    const sent = await ok("POST", "/api/mail-center/compose", { to: ["someone@store-review.invalid"], subject: "Demo", text: "Demo message" }, 201);
+    const extra = { bcc: ["hidden@store-review.invalid"], attachments: [{ filename: "demo.png", contentBase64: "eHl6" }] };
+    await ok("POST", "/api/mail-center/threads/demo-thread-1/reply", { text: "Demo reply", ...extra });
+    const sent = await ok("POST", "/api/mail-center/compose", { to: ["someone@store-review.invalid"], subject: "Demo", text: "Demo message", ...extra }, 201);
     assert.match(JSON.stringify(await ok("GET", `/api/mail-center/threads/${sent.threadId}`)), /Demo message/);
+    for (const thread of [sent.threadId, "demo-thread-1"]) {
+      const out = (await ok("GET", `/api/mail-center/threads/${thread}`)).messages.find((m) => m.direction === "outbound");
+      assert.deepEqual(out.bccAddresses, extra.bcc);
+      assert.deepEqual(out.attachments.map((a) => a.filename), ["demo.png"]);
+    }
     assert.equal((await rows("SELECT count(*)::int AS n FROM review.email_messages WHERE direction = 'outbound'"))[0].n, 2);
 
     for (const name of ["kpis", "by-endpoint", "slow-times", "github-runs"]) assert.equal((await ok("GET", `/api/admin/health/${name}`)).success, true);
@@ -419,6 +425,21 @@ test("screens with no service in the copy answer from the stand-ins, on the revi
 
     const ann = (await ok("POST", "/api/announcements", { title: "Demo notice", body: "Hello" }, 201)).data.id;
     assert.match((await rows(`SELECT translations::text AS t FROM review.announcements WHERE id = '${ann}'`))[0].t, /Demo Malay translation/);
+
+    // A lower role is refused here as the live route refuses it.
+    const [{ id, role }] = await rows("SELECT id, role FROM review.users WHERE email = 'reviewer@store-review.invalid'");
+    await rows(`UPDATE review.users SET role = 'READ_ONLY' WHERE id = '${id}'`);
+    kv.map.clear();
+    try {
+      for (const path of ["/api/mail-center/compose", "/api/scan-po/extract", "/api/scan-finance/extract"]) {
+        const refused = await call("POST", path, { jar, body: {} });
+        assert.equal(refused.status, 403, `${path}: ${refused.text.slice(0, 300)}`);
+        assert.ok(refused.body.missingPermission, refused.text);
+      }
+    } finally {
+      await rows(`UPDATE review.users SET role = '${role}' WHERE id = '${id}'`);
+      kv.map.clear();
+    }
 
     // No session, no CSRF pair: refused before anything is kept.
     assert.equal((await call("GET", "/api/meetings/mine", { jar: new Map([["hk_review", "1"]]) })).status, 401);

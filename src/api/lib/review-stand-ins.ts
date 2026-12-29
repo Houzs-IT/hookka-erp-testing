@@ -120,7 +120,7 @@ const roomFields = (b: Row) => ({
   active: b.active !== false, closures: Array.isArray(b.closures) ? b.closures : [],
 });
 
-async function meetings(request: Request, path: string, user: StandInUser, q: Query): Promise<Response> {
+async function meetings(request: Request, path: string, user: StandInUser, q: Query, canManage: boolean): Promise<Response> {
   const method = request.method;
   const rest = path.slice("/api/meetings/".length);
   const rooms = () => loadKind<Room>(q, "room", ROOMS, (r) => r.id);
@@ -132,7 +132,7 @@ async function meetings(request: Request, path: string, user: StandInUser, q: Qu
     if (rest === "status") return json({ connected: true });
     if (rest === "bootstrap") {
       const me = { ...person(ME, user.displayName || "Store Reviewer", "Office"), email: user.email };
-      return json({ me: ME, canManage: true, rooms: await rooms(), people: [me, ...PEOPLE], unread: 0, meetConnected: false });
+      return json({ me: ME, canManage, rooms: await rooms(), people: [me, ...PEOPLE], unread: 0, meetConnected: false });
     }
     if (rest === "calendar") {
       const u = new URL(request.url);
@@ -302,12 +302,12 @@ const THREADS = [
   ["3", "Example supplier price list", "Demo Fabric Trading", "sales@store-review.invalid", "Our invented price list is ready. This is an invented message."],
 ];
 
-async function addMessage(q: Query, m: { id: string; thread: string; direction: "inbound" | "outbound"; from: string; fromName: string; to: string[]; cc: string[]; subject: string; text: string; time: string; userId: string | null }) {
+async function addMessage(q: Query, m: { id: string; thread: string; direction: "inbound" | "outbound"; from: string; fromName: string; to: string[]; cc: string[]; bcc?: string[]; subject: string; text: string; time: string; userId: string | null }) {
   const out = m.direction === "outbound";
   await q(
-    `INSERT INTO email_messages (id, org_id, thread_id, direction, message_id, from_address, from_name, to_addresses, cc_addresses, subject, text_body, sent_at, received_at, sent_by_user_id, created_at)
-     VALUES ($1, $2, $3, $4, $1, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) ON CONFLICT (id) DO NOTHING`,
-    [m.id, ORG, m.thread, m.direction, m.from, m.fromName, JSON.stringify(m.to), JSON.stringify(m.cc), m.subject, m.text, out ? m.time : null, out ? null : m.time, m.userId, m.time],
+    `INSERT INTO email_messages (id, org_id, thread_id, direction, message_id, from_address, from_name, to_addresses, cc_addresses, subject, text_body, sent_at, received_at, sent_by_user_id, created_at, bcc_addresses)
+     VALUES ($1, $2, $3, $4, $1, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) ON CONFLICT (id) DO NOTHING`,
+    [m.id, ORG, m.thread, m.direction, m.from, m.fromName, JSON.stringify(m.to), JSON.stringify(m.cc), m.subject, m.text, out ? m.time : null, out ? null : m.time, m.userId, m.time, JSON.stringify(m.bcc ?? [])],
   );
 }
 async function addThread(q: Query, t: { id: string; mailbox: string; subject: string; email: string; name: string; direction: "inbound" | "outbound"; text: string; time: string; unread: number }) {
@@ -330,6 +330,22 @@ async function seedMail(q: Query, mailbox: string) {
 }
 
 const mailFail = (status: number, error: string) => json({ error }, status);
+/** As the app does, a sent message keeps the names of its files; the copy drops their content. */
+async function keepFileNames(q: Query, messageId: string, files: unknown, time: string) {
+  for (const [i, file] of (Array.isArray(files) ? files : []).slice(0, 10).entries()) {
+    const { filename, contentBase64 } = (file ?? {}) as Row;
+    const name = str(filename, 200);
+    if (!name) continue;
+    const size = typeof contentBase64 === "string" ? Math.floor((contentBase64.replace(/=+$/, "").length * 3) / 4) : 0;
+    // The thread view lists only rows with a storage path; nothing is stored under this one.
+    await q(
+      `INSERT INTO email_attachments (id, org_id, message_id, filename, content_type, size_bytes, storage_path, created_at)
+       VALUES ($1, $2, $3, $4, 'application/octet-stream', $5, $6, $7)`,
+      [`${messageId}-${i + 1}`, ORG, messageId, name, size, `not-kept/${messageId}/${i + 1}`, time],
+    );
+  }
+}
+
 const addresses = (v: unknown) => (typeof v === "string" ? v.split(/[,;]/) : list(v)).map((a) => a.trim()).filter((a) => a.includes("@")).slice(0, 50);
 
 async function sendMail(request: Request, path: string, user: StandInUser, q: Query, mailboxes: string[]): Promise<Response> {
@@ -347,7 +363,8 @@ async function sendMail(request: Request, path: string, user: StandInUser, q: Qu
     if (!to.length || !text) return mailFail(400, "Who it goes to and a message are needed.");
     const thread = newId("thread");
     await addThread(q, { id: thread, mailbox: from, subject, email: to[0]!, name: to[0]!, direction: "outbound", text, time, unread: 0 });
-    await addMessage(q, { id: messageId, thread, direction: "outbound", from, fromName, to, cc: addresses(b.cc), subject, text, time, userId: user.id });
+    await addMessage(q, { id: messageId, thread, direction: "outbound", from, fromName, to, cc: addresses(b.cc), bcc: addresses(b.bcc), subject, text, time, userId: user.id });
+    await keepFileNames(q, messageId, b.attachments, time);
     return json({ ok: true, threadId: thread, messageId, queued: false }, 201);
   }
   if (!text) return mailFail(400, "reply body is empty");
@@ -355,7 +372,8 @@ async function sendMail(request: Request, path: string, user: StandInUser, q: Qu
   if (!thread || !mailboxes.includes(String(thread.box).toLowerCase())) return mailFail(404, "Thread not found");
   const to = addresses(b.to).length ? addresses(b.to) : [String(thread.email)];
   const cc = addresses(b.cc);
-  await addMessage(q, { id: messageId, thread: decodeURIComponent(threadId), direction: "outbound", from, fromName, to, cc, subject: `Re: ${String(thread.subject)}`, text, time, userId: user.id });
+  await addMessage(q, { id: messageId, thread: decodeURIComponent(threadId), direction: "outbound", from, fromName, to, cc, bcc: addresses(b.bcc), subject: `Re: ${String(thread.subject)}`, text, time, userId: user.id });
+  await keepFileNames(q, messageId, b.attachments, time);
   await q("UPDATE email_threads SET last_message_at = $1, last_direction = 'outbound', last_snippet = $2, message_count = message_count + 1, unread = 0 WHERE id = $3", [time, text.slice(0, 160), decodeURIComponent(threadId)]);
   return json({ ok: true, messageId, to, cc, queued: false });
 }
@@ -434,7 +452,7 @@ async function translate(q: Query, response: Response): Promise<Response> {
 
 // ---- the door ------------------------------------------------------------------------------------------------------
 
-type Ctx = { user: StandInUser; q: Query; app: (path?: string) => Promise<Response> };
+type Ctx = { user: StandInUser; q: Query; app: (path?: string) => Promise<Response>; can: (need: string) => boolean };
 type Handler = (request: Request, path: string, ctx: Ctx) => Promise<Response>;
 
 async function mailboxesOf(ctx: Ctx): Promise<string[]> {
@@ -443,13 +461,42 @@ async function mailboxesOf(ctx: Ctx): Promise<string[]> {
   return (v?.sendable ?? v?.data?.sendable ?? []).flatMap((s) => (s.address ? [s.address.toLowerCase()] : []));
 }
 
+/**
+ * What the real route asks of the caller (requirePermission in routes/), for
+ * the stand-ins that answer instead of it. tests/review-stand-ins.test.mjs
+ * holds each line to the route's own source. A screen the app answers itself
+ * needs no line.
+ */
+export const NEEDS: readonly { method: string; path: RegExp; need: string }[] = [
+  { method: "POST", path: /^\/api\/mail-center\/compose$/, need: "mail-center:create" },
+  { method: "POST", path: /^\/api\/mail-center\/threads\/[^/]+\/reply$/, need: "mail-center:create" },
+  { method: "POST", path: /^\/api\/scan-po\/extract$/, need: "purchase-orders:create" },
+  { method: "POST", path: /^\/api\/scan-po\/samples\/demo-sample-1\/confirm$/, need: "purchase-orders:create" },
+  { method: "POST", path: /^\/api\/scan-supplier\/extract$/, need: "purchase-orders:create" },
+  { method: "POST", path: /^\/api\/scan-supplier\/samples\/demo-sample-1\/confirm$/, need: "purchase-orders:create" },
+  { method: "POST", path: /^\/api\/scan-queue\/batch\/[^/]+\/work$/, need: "purchase-orders:create" },
+  { method: "POST", path: /^\/api\/scan-finance\/extract$/, need: "accounting:create" },
+  { method: "POST", path: /^\/api\/scan-finance\/petty-cash-listing$/, need: "accounting:create" },
+  { method: "POST", path: /^\/api\/meetings\/rooms$/, need: "meeting-rooms:update" },
+  { method: "PATCH", path: /^\/api\/meetings\/rooms\/\d+$/, need: "meeting-rooms:update" },
+  { method: "GET", path: /^\/api\/meetings\/log$/, need: "meeting-rooms:update" },
+];
+/** Asked for inside an answer rather than at the door: the meetings page's own Manage switch. */
+const ALSO_ASKED: Record<string, string> = { "/api/meetings/bootstrap": "meeting-rooms:update" };
+
+/** The rights rule of lib/rbac.ts over the list /api/auth/me/permissions gives. */
+function holds(held: Set<string>, need: string): boolean {
+  const [resource, action] = need.split(":");
+  return [need, `${resource}:*`, `*:${action}`, "*:*", "*"].some((p) => held.has(p));
+}
+
 /** Who answers: null leaves the request to the app. Every entry is an exact method and path. */
 function handlerFor(method: string, path: string): Handler | null {
   const write = method !== "GET" && method !== "HEAD";
   if (isStandInRead(method, path)) {
     return async (_r, p, { user }) => (user.role === "SUPER_ADMIN" ? ok(healthAnswer(p.slice(HEALTH.length))) : fail(403, "Super Admin only."));
   }
-  if (path.startsWith("/api/meetings/")) return (r, p, { user, q }) => meetings(r, p, user, q);
+  if (path.startsWith("/api/meetings/")) return (r, p, { user, q, can }) => meetings(r, p, user, q, can("meeting-rooms:update"));
   if (path.startsWith("/api/it-support/")) return (r, p, { user, q }) => itSupport(r, p, user, q);
   if (method === "GET" && (path === "/api/mail-center/visibility" || path === "/api/mail-center/threads")) {
     return async (_r, _p, ctx) => {
@@ -528,7 +575,8 @@ function handlerFor(method: string, path: string): Handler | null {
  * The review copy's answer for a request the real service cannot serve there,
  * or null to let the app answer. `send` runs a request through the app on the
  * copy: it decides who is asking, so nothing here is answered without a
- * signed-in office user, and a change needs the same CSRF pair the app asks for.
+ * signed-in office user, a change needs the same CSRF pair the app asks for, and
+ * a caller without the real route's permission is refused as the app refuses.
  */
 export async function standIn(request: Request, path: string, send: (r: Request) => Promise<Response>, q: Query): Promise<Response | null> {
   const handler = handlerFor(request.method, path);
@@ -544,7 +592,19 @@ export async function standIn(request: Request, path: string, send: (r: Request)
     const token = cookieValue(cookie, "hookka_csrf");
     if (!token || request.headers.get("x-csrf-token") !== token) return fail(403, "CSRF token missing or invalid");
   }
+  const need = NEEDS.find((n) => n.method === request.method && n.path.test(path))?.need;
+  const held = new Set<string>();
+  if (need || ALSO_ASKED[path]) {
+    // The app's own list of what this caller may do; it answers as the gate does.
+    const res = await send(new Request(new URL("/api/auth/me/permissions", request.url), { headers }));
+    const body = (await res.clone().json().catch(() => null)) as { permissions?: string[] } | null;
+    // No answer about the rights (a busy database) is passed on; nothing is granted by it.
+    if (!res.ok || !body?.permissions) return res.ok ? fail(503, "The system is busy. Try again in a moment.") : res;
+    for (const p of body.permissions) held.add(p);
+  }
+  const can = (n: string) => holds(held, n);
+  if (need && !can(need)) return json({ success: false, error: "Forbidden", missingPermission: need }, 403);
   // With no path: the request itself (once). With a path: a read, on the caller's own sign-in.
   const app = (other?: string) => send(other ? new Request(new URL(other, request.url), { headers }) : request);
-  return handler(request, path, { user, q, app });
+  return handler(request, path, { user, q, app, can });
 }

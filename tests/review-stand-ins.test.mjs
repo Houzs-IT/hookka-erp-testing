@@ -44,6 +44,7 @@ const send = async (r) => {
   const path = new URL(r.url).pathname;
   sent.push(path);
   if (path === "/api/auth/me") return Response.json({ success: true, data: { user: USER } });
+  if (path === "/api/auth/me/permissions") return Response.json({ success: true, permissions: ["*"] });
   if (path === "/api/mail-center/visibility") return Response.json({ level: "personal", sendable: [{ address: "store.reviewer@hookka.com" }] });
   if (path === "/api/mcp-admin/me") return Response.json({ success: true, data: { connectorUrl: `${ORIGIN}/api/mcp`, connections: [] } });
   if (path === "/api/announcements") return Response.json({ success: true, data: { id: "ann-1", title: "Demo", body: "Demo" } }, { status: 201 });
@@ -119,6 +120,90 @@ test("System Health reads are Super Admin only, and nothing else there is answer
     assert.equal(stand.isStandInRead("GET", p), false, p);
   }
   assert.equal(stand.isStandInRead("POST", path), false);
+});
+
+/** A signed-in user holding exactly `permissions`. */
+const holding = (permissions) => async (r) =>
+  new URL(r.url).pathname === "/api/auth/me/permissions" ? Response.json({ success: true, permissions }) : send(r);
+
+/** A request each NEEDS line matches. */
+const sample = ({ path }) => path.source.slice(1, -1).replaceAll("\\/", "/").replace("[^/]+", "b1").replace("\\d+", "1");
+
+test("a stand-in refuses a caller without the real route's permission", async () => {
+  assert.ok(stand.NEEDS.length);
+  for (const line of stand.NEEDS) {
+    const { method, need } = line;
+    const path = sample(line);
+    assert.match(path, line.path);
+    const [resource] = need.split(":");
+    let kept = 0;
+    const q = async () => { kept++; return []; };
+    for (const held of [[], [`${resource}:read`], ["*:read"]]) {
+      const res = await stand.standIn(req(path, { method, body: method === "GET" ? undefined : {} }), path, holding(held), q);
+      assert.equal(res.status, 403, `${method} ${path} with ${held}`);
+      assert.equal((await res.json()).missingPermission, need);
+    }
+    assert.equal(kept, 0, path);
+    for (const held of [[need], [`${resource}:*`]]) {
+      const res = await stand.standIn(req(path, { method, body: method === "GET" ? undefined : {} }), path, holding(held), fakeQuery());
+      assert.notEqual(res.status, 403, `${method} ${path} with ${held}`);
+    }
+  }
+});
+
+test("no answer about the rights grants nothing", async () => {
+  const busy = async (r) =>
+    new URL(r.url).pathname === "/api/auth/me/permissions" ? Response.json({ success: false }, { status: 503 }) : send(r);
+  const path = "/api/scan-finance/extract";
+  assert.equal((await stand.standIn(req(path, { method: "POST", body: {} }), path, busy, fakeQuery())).status, 503);
+});
+
+test("the meetings page offers room management only to who may", async () => {
+  const path = "/api/meetings/bootstrap";
+  for (const [held, canManage] of [[[], false], [["meeting-rooms:update"], true]]) {
+    assert.equal((await (await stand.standIn(req(path), path, holding(held), fakeQuery())).json()).canManage, canManage);
+  }
+});
+
+test("each permission is the one the real route asks for", () => {
+  const source = (file) => readFileSync(`src/api/routes/${file}.ts`, "utf8");
+  /** The route's own code, from its app.<verb>("...") line to the next route. */
+  const handlerOf = (file, verb, route) => {
+    const text = source(file);
+    const at = text.indexOf(`app.${verb}("${route}"`);
+    assert.ok(at >= 0, `${file} ${verb} ${route}`);
+    const next = text.indexOf("\napp.", at + 1);
+    return text.slice(at, next < 0 ? undefined : next);
+  };
+  for (const line of stand.NEEDS) {
+    const [, , file, ...rest] = sample(line).split("/");
+    const route = `/${rest.join("/")}`.replace("/b1", "/:batchId").replace("/threads/:batchId", "/threads/:id").replace("/demo-sample-1", "/:id").replace("/rooms/1", "/rooms/:id");
+    const code = handlerOf(file, line.method.toLowerCase(), route);
+    const [resource, action] = line.need.split(":");
+    if (file === "meetings") {
+      assert.ok(code.includes('hub.headers["X-Can-Manage-Rooms"] !== "1"'), route);
+      assert.ok(source(file).includes(`hasPermission(c, "${resource}", "${action}")`), route);
+    } else {
+      assert.ok(code.includes(`requirePermission(c, "${resource}", "${action}")`), `${line.method} ${file}${route}`);
+    }
+  }
+});
+
+test("a sent message keeps its Bcc and its attachment names", async () => {
+  for (const path of ["/api/mail-center/compose", "/api/mail-center/threads/demo-thread-1/reply"]) {
+    const written = [];
+    const q = async (text, params) => {
+      written.push([text, params]);
+      return text.startsWith("SELECT mailbox_address") ? [{ box: "store.reviewer@hookka.com", subject: "Demo", email: "a@store-review.invalid" }] : [];
+    };
+    const body = { to: ["a@store-review.invalid"], bcc: ["b@store-review.invalid"], subject: "Demo", text: "Demo", attachments: [{ filename: "demo.png", contentBase64: "eHl6" }] };
+    assert.ok((await stand.standIn(req(path, { method: "POST", body }), path, send, q)).ok, path);
+    const [, message] = written.find(([t]) => t.includes("INSERT INTO email_messages"));
+    assert.equal(message.at(-1), JSON.stringify(body.bcc), path);
+    const [, file] = written.find(([t]) => t.includes("INSERT INTO email_attachments"));
+    assert.equal(file[2], message[0], path);
+    assert.deepEqual([file[3], file[4]], ["demo.png", 3], path);
+  }
 });
 
 test("requests the app can serve are left to it", async () => {
