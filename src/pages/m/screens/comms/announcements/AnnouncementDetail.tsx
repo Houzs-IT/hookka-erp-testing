@@ -27,6 +27,8 @@ import { kindLabel } from "../comms-files";
 import { CATEGORY_LABEL, STATUS_LABEL, annStatus, orderChip, readPct, readReceipts, recipientLabel, sentToLine, type Ann, type Receipts } from "./ann-lib";
 import { ANN_LIST_URL, CAT_UI, STATUS_UI, fileUrl, useAnnList, useAnnPerms, usePeople } from "./ann-ui";
 import { docNoOrDash } from "@/lib/status-labels";
+import { ReportContent } from "@/components/report-content";
+import { getCurrentUser } from "@/lib/auth";
 
 type Tab = "ack" | "pending";
 
@@ -218,6 +220,7 @@ function Detail({ a }: { a: Ann }) {
             ) : null}
           </>
         ) : null}
+        {a.createdBy !== getCurrentUser()?.id ? <ReportContent kind="announcement" target={a.id} personToo /> : null}
       </section>
 
       {/* info rows */}

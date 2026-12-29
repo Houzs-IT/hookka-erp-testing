@@ -25,6 +25,7 @@ export type Ann = {
   isActive: boolean;
   expiresAt: string | null;
   createdAt: string | null;
+  createdBy: string | null;
   createdByName: string | null;
   category: AnnCategory;
   targetType: AnnTarget;
@@ -69,6 +70,7 @@ export function normalizeAnn(r: Raw): Ann {
     isActive: r.isActive === true || r.is_active === true || r.isActive === 1 || r.is_active === 1,
     expiresAt: s(r.expiresAt ?? r.expires_at) || null,
     createdAt: s(r.createdAt ?? r.created_at) || null,
+    createdBy: s(r.createdBy ?? r.created_by) || null,
     createdByName: s(r.createdByName ?? r.created_by_name) || null,
     category: CATS.includes(cat) ? cat : "GENERAL",
     targetType: TARGETS.includes(tt) ? tt : depts.length && workers.length ? "MIXED" : depts.length ? "DEPTS" : workers.length ? "WORKERS" : "ALL",
