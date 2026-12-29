@@ -2677,19 +2677,21 @@ app.put("/:id/arrival", async (c) => {
       );
     }
 
-    // Build update — only overwrite columns that are present in the body
+    // Only what was sent is written. A detail sent empty is emptied: COALESCE kept the old
+    // carrier or date for ever while the page said "saved". Costs are never emptied here.
+    const detail = (v: unknown): [number, unknown] => (v === undefined ? [0, null] : [1, v || null]);
     await c.var.DB.prepare(
       `UPDATE grns SET
          arrival_state             = ?,
-         shipping_method           = COALESCE(?, shipping_method),
-         carrier_name              = COALESCE(?, carrier_name),
-         tracking_number           = COALESCE(?, tracking_number),
-         container_number          = COALESCE(?, container_number),
-         expected_arrival          = COALESCE(?, expected_arrival),
-         shipped_date              = COALESCE(?, shipped_date),
-         actual_arrival            = COALESCE(?, actual_arrival),
-         customs_status            = COALESCE(?, customs_status),
-         customs_clearance_date    = COALESCE(?, customs_clearance_date),
+         shipping_method           = CASE WHEN ? = 1 THEN ? ELSE shipping_method END,
+         carrier_name              = CASE WHEN ? = 1 THEN ? ELSE carrier_name END,
+         tracking_number           = CASE WHEN ? = 1 THEN ? ELSE tracking_number END,
+         container_number          = CASE WHEN ? = 1 THEN ? ELSE container_number END,
+         expected_arrival          = CASE WHEN ? = 1 THEN ? ELSE expected_arrival END,
+         shipped_date              = CASE WHEN ? = 1 THEN ? ELSE shipped_date END,
+         actual_arrival            = CASE WHEN ? = 1 THEN ? ELSE actual_arrival END,
+         customs_status            = CASE WHEN ? = 1 THEN ? ELSE customs_status END,
+         customs_clearance_date    = CASE WHEN ? = 1 THEN ? ELSE customs_clearance_date END,
          shipping_cost_sen         = COALESCE(?, shipping_cost_sen),
          customs_duty_sen          = COALESCE(?, customs_duty_sen),
          exchange_rate             = COALESCE(?, exchange_rate),
@@ -2699,15 +2701,15 @@ app.put("/:id/arrival", async (c) => {
     )
       .bind(
         targetState,
-        body.shipping_method ?? null,
-        body.carrier_name ?? null,
-        body.tracking_number ?? null,
-        body.container_number ?? null,
-        body.expected_arrival ?? null,
-        body.shipped_date ?? null,
-        body.actual_arrival ?? null,
-        body.customs_status ?? null,
-        body.customs_clearance_date ?? null,
+        ...detail(body.shipping_method),
+        ...detail(body.carrier_name),
+        ...detail(body.tracking_number),
+        ...detail(body.container_number),
+        ...detail(body.expected_arrival),
+        ...detail(body.shipped_date),
+        ...detail(body.actual_arrival),
+        ...detail(body.customs_status),
+        ...detail(body.customs_clearance_date),
         body.shipping_cost_sen ?? null,
         body.customs_duty_sen ?? null,
         body.exchange_rate ?? null,
