@@ -26,6 +26,7 @@ function browser(t, path, document) {
   const settle = async () => { await Promise.resolve(); await Promise.resolve(); };
   return { sent, observers, listeners, location, settle, tick: async (ms) => { await settle(); t.mock.timers.tick(ms); await settle(); } };
 }
+const later = async () => { const t = performance.now() + 5; while (performance.now() < t) await new Promise((r) => setImmediate(r)); };
 const kinds = (sent, kind) => sent.filter((e) => e.kind === kind);
 
 test("routeAt: the page open at that moment", () => {
@@ -154,4 +155,18 @@ test("every request the page sends is announced, and every loading page is marke
   assert.equal(read("router.tsx").match(/data-page-loading/g).length, 2);
   assert.match(read("components/layout/route-loading.tsx"), /data-page-loading/);
   assert.match(read("pages/m/MobileLayout.tsx"), /data-page-loading/);
+});
+
+test("an open print window is not a freeze; a real one before or after it is", async (t) => {
+  const b = browser(t, "/production/packing");
+  const at = performance.now();
+  await later();
+  b.listeners.beforeprint[0]();
+  const during = performance.now();
+  await later();
+  b.listeners.afterprint[0]();
+  await later();
+  b.observers.longtask([{ startTime: at, duration: 1 }, { startTime: during, duration: 24_000 }, { startTime: performance.now(), duration: 300 }]);
+  await b.tick(10_000);
+  assert.deepEqual(kinds(b.sent, "perf").map((e) => e.value), [1, 300]);
 });
