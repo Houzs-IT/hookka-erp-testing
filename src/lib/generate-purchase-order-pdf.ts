@@ -440,11 +440,7 @@ export async function generateCombinedPurchaseOrderPdf(
   filename = "PurchaseOrders.pdf",
 ): Promise<void> {
   if (items.length === 0) return;
-  const docs = items
-    .map(({ po, letterhead }) =>
-      generatePurchaseOrderPdf(po, letterhead, { returnDoc: true }),
-    )
-    .filter((d): d is jsPDF => !!d);
+  const docs = items.map(({ po, letterhead }) => () => generatePurchaseOrderPdf(po, letterhead, { returnDoc: true }));
   const { downloadMergedPdf } = await import("./merge-pdf");
   await downloadMergedPdf(docs, filename);
 }

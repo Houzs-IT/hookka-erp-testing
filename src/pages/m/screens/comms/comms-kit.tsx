@@ -455,9 +455,9 @@ export function DashedButton({ icon: Icon, children, onClick, disabled }: { icon
 }
 
 // ---- bottom sheet (the shared Sheet, drawn as the prototype) -------------------------------
-export function CommsSheet({ open, onClose, title, sub, children, footer }: { open: boolean; onClose: () => void; title: string; sub?: string; children: ReactNode; footer?: ReactNode }) {
+export function CommsSheet({ open, onClose, title, sub, children, footer, unsaved }: { open: boolean; onClose: () => void; title: string; sub?: string; children: ReactNode; footer?: ReactNode; unsaved?: boolean | "typed" }) {
   return (
-    <Sheet open={open} onClose={onClose} title={title} bare portal panelStyle={{ background: C.paper, color: C.ink, fontFamily: FONT, display: "flex", flexDirection: "column" }}>
+    <Sheet unsaved={unsaved} open={open} onClose={onClose} title={title} bare portal panelStyle={{ background: C.paper, color: C.ink, fontFamily: FONT, display: "flex", flexDirection: "column" }}>
       <div style={{ display: "flex", justifyContent: "center", paddingTop: 8 }}><div style={{ width: 40, height: 4, borderRadius: 999, background: C.grabber }} /></div>
       <div style={{ display: "flex", alignItems: "flex-start", gap: 8, padding: "10px 16px 6px" }}>
         <div style={{ flex: 1, minWidth: 0 }}>

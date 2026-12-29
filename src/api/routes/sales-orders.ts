@@ -3965,7 +3965,46 @@ app.put("/:id", async (c) => {
       const cfgHeightsForPricing = await loadHeightsConfig(c.var.DB, customerId);
       const isServiceOrder = existing.isServiceOrder === true;
       const newItems = await Promise.all(rawItems.map(async (item, idx) => {
+        const lineNo = idx + 1;
+        const oldItem = oldItems.find(
+          (oi) =>
+            oi.id === item.id ||
+            (oi.productId === item.productId && oi.lineNo === lineNo),
+        );
+        // OCR back-door closure (BUG-001 fix, 2026-05-09): catalog wins on
+        // every PUT just like POST (cd6a417). When productCode resolves to a
+        // catalog product, that product is the source of truth for productId,
+        // productName, itemCategory, and (BF/ACC) sizeLabel/sizeCode. Prevents
+        // PDF text from sneaking back in via the Edit page when an OCR'd SO
+        // gets re-saved.
+        //
+        // SOFA size pass-through: the SOFA-quote-add fallback that lived
+        // here pre-merge (DUP-001 commit f2fa7a9 deleted it) made bare
+        // dropdown values diverge from kv_config.sofaSizes canonical. The
+        // strict reject gate at the top of this PUT handler
+        // (validateSofaSizeLabels) now ensures only canonical values reach
+        // here, so snapped.sizeLabel/sizeCode pass through verbatim.
+        const snapped = snapItemToCatalog(
+          {
+            productCode: item.productCode,
+            productId: item.productId,
+            productName: item.productName,
+            itemCategory: item.itemCategory,
+            sizeCode: item.sizeCode,
+            sizeLabel: item.sizeLabel,
+          },
+          productByCodeForPut,
+        );
         const incomingBase = Number(item.basePriceSen) || 0;
+        // Left out = "price it for me": the phone sends no price when the product
+        // or the fabric changed and the price was not touched. The price the same
+        // product had is then what stands when no list has one.
+        const shownSen =
+          item.basePriceSen != null
+            ? incomingBase
+            : oldItem && (mergedIsServiceOrder || oldItem.productCode === snapped.productCode)
+              ? Number(oldItem.basePriceSen) || 0
+              : 0;
         // SOFA lines ALWAYS re-derive their base from the price list, ignoring
         // the incoming value (owner 2026-06-11): every edit re-prices the
         // CURRENT composition — add a piece and the combo pass below discounts
@@ -3973,7 +4012,7 @@ app.put("/:id", async (c) => {
         // per-piece price (a combo-split base must not stick once the set is
         // broken). Non-sofa lines: the customer price wins; the operator-typed
         // price only stands when the customer has none (see below).
-        const isSofaLine = String(item.itemCategory ?? "") === "SOFA";
+        const isSofaLine = snapped.itemCategory === "SOFA";
         // Seat height for per-seat pricing: the create page sends seatHeight,
         // but edit/stored payloads carry the bare seat size in sizeCode/sizeLabel.
         const numericSize = (s: unknown): s is string =>
@@ -3988,7 +4027,7 @@ app.put("/:id", async (c) => {
         // Service orders: the operator's typed price IS the price — no sofa
         // re-derive, no customer/catalog resolution (0 = free repair; see
         // the POST-side comment, SV-2606-001 RM 730 incident).
-        let basePriceSen = incomingBase;
+        let basePriceSen = shownSen;
         // Customer price list is AUTHORITATIVE on edit too — the SAME
         // resolveSoBasePriceSen precedence as POST (customer > incoming >
         // product). PUT used to consult the customer price only when the line
@@ -3997,14 +4036,16 @@ app.put("/:id", async (c) => {
         // copied it (BUG-35, Conts invoice). SOFA lines pass incoming=0 so they
         // still always re-derive (owner 2026-06-11, combo pass below).
         // Tier-aware (BUG-2026-11-30-640) through the same pricer as POST.
-        const productIdForLookup = (item.productId as string) || "";
-        if (!mergedIsServiceOrder && productIdForLookup) {
+        // The product is the one the line is STORED with, found by its code: a line
+        // sent without a productId was not priced at all.
+        if (!mergedIsServiceOrder && snapped.productId) {
           basePriceSen = await linePricer.price({
-            productId: productIdForLookup,
-            category: String(item.itemCategory ?? ""),
+            productId: snapped.productId,
+            category: snapped.itemCategory,
             fabricCode: String(item.fabricCode ?? ""),
             seatHeight: seatHeightForPrice,
             incomingSen: isSofaLine ? 0 : incomingBase,
+            shownSen,
           });
         }
         // 2026-07-22 BUG FIX (under-billing, RM 12,455 across divan + leg):
@@ -4070,14 +4111,7 @@ app.put("/:id", async (c) => {
         // Per-line discount (migration 0179). Clamped ≥ 0.
         const discountSen = Math.max(0, Math.round(Number(item.discountSen) || 0));
         const lineTotalSen = Math.max(0, calculateLineTotal(unitPriceSen, quantity) - discountSen);
-        const lineNo = idx + 1;
         const lineSuffix = `-${String(lineNo).padStart(2, "0")}`;
-
-        const oldItem = oldItems.find(
-          (oi) =>
-            oi.id === item.id ||
-            (oi.productId === item.productId && oi.lineNo === lineNo),
-        );
 
         const priceOverride =
           oldItem && oldItem.unitPriceSen !== unitPriceSen
@@ -4095,30 +4129,6 @@ app.put("/:id", async (c) => {
         // null — column being dropped in a follow-up migration.
         const incomingFabricCode = String(item.fabricCode ?? "");
 
-        // OCR back-door closure (BUG-001 fix, 2026-05-09): catalog wins on
-        // every PUT just like POST (cd6a417). When productCode resolves to a
-        // catalog product, that product is the source of truth for productId,
-        // productName, itemCategory, and (BF/ACC) sizeLabel/sizeCode. Prevents
-        // PDF text from sneaking back in via the Edit page when an OCR'd SO
-        // gets re-saved.
-        //
-        // SOFA size pass-through: the SOFA-quote-add fallback that lived
-        // here pre-merge (DUP-001 commit f2fa7a9 deleted it) made bare
-        // dropdown values diverge from kv_config.sofaSizes canonical. The
-        // strict reject gate at the top of this PUT handler
-        // (validateSofaSizeLabels) now ensures only canonical values reach
-        // here, so snapped.sizeLabel/sizeCode pass through verbatim.
-        const snapped = snapItemToCatalog(
-          {
-            productCode: item.productCode,
-            productId: item.productId,
-            productName: item.productName,
-            itemCategory: item.itemCategory,
-            sizeCode: item.sizeCode,
-            sizeLabel: item.sizeLabel,
-          },
-          productByCodeForPut,
-        );
         const itemCategory = snapped.itemCategory;
         const normalizedSizeLabel = snapped.sizeLabel;
         const normalizedSizeCode = snapped.sizeCode;

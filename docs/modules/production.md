@@ -102,7 +102,7 @@ Owns the shop floor: a **dept-tabbed WIP board** (one production_order per confi
 | `computeRequiredLines` | `src/api/lib/po-cost-cascade.ts:961` | THE required-qty calculation shared by RM deduction and the MRP |
 | `applyPackingRack` | `src/api/lib/packing-rack-write.ts:93` | Rack set/clear + rack_items occupancy mirror |
 | `PUT /templates/:id` / `POST /templates/bulk-process-edit` | `src/api/routes/bom.ts:617 / 754` | BOM template update / batch process edit |
-| `GET /:id/events` | `src/api/routes/job-cards.ts:430` | Job-card event timeline |
+| `GET /:id/events` | `src/api/routes/job-cards.ts:336` | Job-card event timeline |
 
 ## Gotchas
 - **index.tsx is 9,643 lines, driven entirely by `activeTab`.** Almost every column set, row derivation, and render block branches on the dept code — never assume one code path. Don't read end-to-end.

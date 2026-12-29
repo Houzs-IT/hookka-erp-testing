@@ -551,3 +551,5 @@ export function upcomingDateLabel(date: string, asOf: string): string {
   return days === 0 ? `Today · ${day}` : days === 1 ? `Tomorrow · ${day}` : day;
 }
 
+/** The production chips of the overdue card; Upcoming due orders follows them. */
+export const FILTER_LABEL: Record<import("../../../../api/lib/customer-overdue-sets").ProductionFilter, string> = { all: "All", inProduction: "In production", productionComplete: "Complete" };

@@ -314,9 +314,7 @@ export async function generateCombinedGRNPdf(
   filename = "GRNs.pdf",
 ): Promise<void> {
   if (items.length === 0) return;
-  const docs = items
-    .map(({ data, letterhead }) => generateGRNPdf(data, letterhead, { returnDoc: true }))
-    .filter((d): d is jsPDF => !!d);
+  const docs = items.map(({ data, letterhead }) => () => generateGRNPdf(data, letterhead, { returnDoc: true }));
   const { downloadMergedPdf } = await import("./merge-pdf");
   await downloadMergedPdf(docs, filename);
 }

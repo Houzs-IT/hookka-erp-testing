@@ -717,9 +717,7 @@ export async function generateCombinedInvoicePdf(
   filename = "Invoices.pdf",
 ): Promise<void> {
   if (items.length === 0) return;
-  const docs = items.map(({ invoice, extras }) =>
-    buildInvoiceDoc(invoice, extras),
-  );
+  const docs = items.map(({ invoice, extras }) => () => buildInvoiceDoc(invoice, extras));
   const { downloadMergedPdf } = await import("./merge-pdf");
   await downloadMergedPdf(docs, filename);
 }

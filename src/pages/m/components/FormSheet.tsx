@@ -19,6 +19,7 @@ import { Plus, Trash2, AlertCircle, Check } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { formatCurrency, roundSen } from "@/lib/utils";
 import { Sheet } from "./Sheet";
+import { formSnapshotKey, useNavGuard } from "@/lib/use-nav-guard";
 import { M } from "../theme";
 import {
   type FormSpec,
@@ -48,10 +49,15 @@ export function FormSheet({ open, onClose, spec, onSaved }: Props) {
   // Required fields found empty when Create was pressed; each is marked until it is filled.
   const [bad, setBad] = useState<string[]>([]);
   const bodyRef = useRef<HTMLDivElement>(null);
+  // The form as it was opened: anything different from it is unsaved input.
+  const [asOpened, setAsOpened] = useState("");
+  const dirty = open && wasOpen && formSnapshotKey(values) !== asOpened;
+  const nav = useNavGuard(dirty, "This form is not saved. Leave without saving?");
 
   if (open && !wasOpen) {
     setWasOpen(true);
     setValues(spec?.initial ?? {});
+    setAsOpened(formSnapshotKey(spec?.initial ?? {}));
     setError(null);
     setBad([]);
     setSaving(false);
@@ -89,6 +95,7 @@ export function FormSheet({ open, onClose, spec, onSaved }: Props) {
       setError(res.error || "Save failed.");
       return;
     }
+    if (res.navigateTo) nav.allowNext(); // saved: our own move to the record is not "leaving"
     onClose();
     onSaved?.(res.navigateTo);
   };
@@ -97,7 +104,7 @@ export function FormSheet({ open, onClose, spec, onSaved }: Props) {
     // No Sheet title — the editor renders its own header (title + red "Cancel"
     // text link) to match the design source 1:1. Sheet still supplies the drag
     // handle + backdrop-tap / Esc close.
-    <Sheet open={open} onClose={onClose}>
+    <Sheet open={open} onClose={saving ? () => undefined : onClose} unsaved={dirty}>
       <div ref={bodyRef} style={{ display: "grid", gap: 13 }}>
         {/* Header — design source: title 18/800, "Cancel" red text link. */}
         <div
