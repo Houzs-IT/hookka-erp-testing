@@ -238,6 +238,8 @@ type BillableLinesResponse = {
   totalQty: number;
   invoicedQty: number;
   remainingQty: number;
+  /** Came back and not re-delivered: not billable now, billable later. */
+  cameBackQty?: number;
   fullyInvoiced: boolean;
   liveInvoiceCount: number;
   legacyInvoiceNo: string | null;
@@ -1021,6 +1023,8 @@ export default function DeliveryPage() {
   // picks WHICH lines and HOW MUCH of each. This is the state behind that
   // picker: what the backend says is still un-invoiced, and what was ticked.
   const [invoiceLines, setInvoiceLines] = useState<BillableLine[] | null>(null);
+  // Came back and not re-delivered: not on this invoice, billable later.
+  const [invoiceCameBackQty, setInvoiceCameBackQty] = useState(0);
   const [invoiceLinesLoading, setInvoiceLinesLoading] = useState(false);
   const [invoiceLinesError, setInvoiceLinesError] = useState<string | null>(null);
   // doItemId -> quantity to bill on this invoice. Absent / 0 = not billed now.
@@ -3339,6 +3343,7 @@ export default function DeliveryPage() {
   const handleGenerateInvoice = async (doRow: DeliveryOrderRow) => {
     setInvoiceDialog(doRow);
     setInvoiceLines(null);
+    setInvoiceCameBackQty(0);
     setInvoicePick({});
     setInvoiceLinesError(null);
     setInvoiceLinesLoading(true);
@@ -3364,6 +3369,7 @@ export default function DeliveryPage() {
         return;
       }
       setInvoiceLines(j.data.lines);
+      setInvoiceCameBackQty(j.data.cameBackQty ?? 0);
       // Default: bill everything that is left. The common case is one whole
       // invoice per delivery, and it should still be one click.
       const preset: Record<string, number> = {};
@@ -3448,7 +3454,7 @@ export default function DeliveryPage() {
     if (!invoiceDialog) return;
     const pickedQty = invoicePickedQty;
     const billsEverythingLeft =
-      invoiceLines === null || pickedQty >= invoiceRemainingQty;
+      invoiceLines === null || (pickedQty >= invoiceRemainingQty && invoiceCameBackQty === 0);
     setInvoiceLoading(true);
     // verifiedSave (2026-06-09): the old handler did `catch { /* ignore */ }`,
     // so a failed invoice creation closed the dialog with NO error — the
@@ -3536,7 +3542,9 @@ export default function DeliveryPage() {
     } else {
       const left = (invoiceLines ?? []).reduce((n, l) => n + l.remainingQty, 0) - pickedQty;
       toast.success(
-        `Invoice generated for ${pickedQty} unit(s) — ${left} still un-invoiced on ${invoiceDialog.doNo}`,
+        left === 0
+          ? `Invoice generated for ${pickedQty} unit(s). ${invoiceCameBackQty} came back: invoice them once re-delivered.`
+          : `Invoice generated for ${pickedQty} unit(s) — ${left} still un-invoiced on ${invoiceDialog.doNo}`,
       );
     }
     // Feature B — the DELIVERED→INVOICED flip fires the customer invoice notice
