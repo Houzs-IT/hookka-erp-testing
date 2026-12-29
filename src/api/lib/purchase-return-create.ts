@@ -16,7 +16,7 @@ import {
 } from "./journal-hash";
 import { roundUnitPriceSen } from "../../lib/unit-price";
 import { mytYymm } from "../../lib/doc-number";
-import { docNoGuardStatements, withDocNoRetry } from "./doc-no-guard";
+import { docNoGuardStatements, holdDocNoLock, withDocNoRetry } from "./doc-no-guard";
 import { nextMonthlyNumber } from "./monthly-number";
 import { claimAgainst, inOneTransaction, invoiceToClaimFrom, loadChargedGoods, loadInvoicePosting, loadReturnedGoods, lockInvoices, returnedGoods, returnRowGoods, roundReturnQty } from "./purchase-return-claim";
 import { piReturnBlockedError } from "../../lib/purchase-edit-rules";
@@ -225,17 +225,56 @@ export async function applyPurchaseReturnStockOut(
   returnId: string,
   orgId: string | null,
 ): Promise<{ ok: boolean; error?: string; reversedItems?: number }> {
+  return withOpenReturn(db, returnId, orgId, "already processed — stock reverses only once", (tx) => stockOut(tx, returnId, orgId));
+}
+
+type OpenReturn = { status: string | null; returnNo: string | null };
+
+/**
+ * Runs `work` in one transaction with the return's row locked and still OPEN, so of a confirm and a delete in the
+ * same instant (or two confirms) the second waits, sees what the first did, and is refused.
+ */
+async function withOpenReturn<T>(
+  db: D1Database,
+  returnId: string,
+  orgId: string | null,
+  notOpen: string,
+  work: (tx: D1Database, header: OpenReturn) => Promise<T>,
+): Promise<T | { ok: false; error: string }> {
   await ensurePurchaseReturnTables(db);
-  const header = await db
-    .prepare(
-      "SELECT id, status FROM purchase_returns WHERE id = ? AND (org_id = ? OR org_id IS NULL)",
-    )
-    .bind(returnId, orgId)
-    .first<{ id: string; status: string | null }>();
-  if (!header) return { ok: false, error: "not found" };
-  if ((header.status ?? "OPEN") !== "OPEN") {
-    return { ok: false, error: "already processed — stock reverses only once" };
-  }
+  const read = (from: D1Database, lock: string) =>
+    from
+      .prepare(`SELECT id, status, return_no AS "returnNo" FROM purchase_returns WHERE id = ? AND (org_id = ? OR org_id IS NULL)${lock}`)
+      .bind(returnId, orgId)
+      .first<OpenReturn>();
+  if (!(await read(db, ""))) return { ok: false, error: "not found" };
+  return inOneTransaction(db, async (tx) => {
+    const header = await read(tx, " FOR UPDATE");
+    if (!header) return { ok: false, error: "This purchase return was deleted a moment ago. Reload the page." };
+    if ((header.status ?? "OPEN") !== "OPEN") return { ok: false, error: notOpen };
+    return work(tx, header);
+  });
+}
+
+/** Deletes an OPEN return and gives its PO lines their receivedQty back. `poIds`: recompute their status after it. */
+export async function deleteOpenPurchaseReturn(
+  db: D1Database,
+  returnId: string,
+  orgId: string | null,
+): Promise<{ ok: true; returnNo: string | null; poIds: string[] } | { ok: false; error: string }> {
+  return withOpenReturn(db, returnId, orgId, "only OPEN returns can be deleted", async (tx, header) => {
+    // One batch: the PO counter comes back together with the rows going away.
+    const restore = await purchaseReturnRestoreStatements(tx, returnId);
+    await tx.batch([
+      ...restore.statements,
+      tx.prepare("DELETE FROM purchase_return_items WHERE purchase_return_id = ?").bind(returnId),
+      tx.prepare("DELETE FROM purchase_returns WHERE id = ?").bind(returnId),
+    ]);
+    return { ok: true as const, returnNo: header.returnNo, poIds: restore.poIds };
+  });
+}
+
+async function stockOut(db: D1Database, returnId: string, orgId: string | null): Promise<{ ok: true; reversedItems: number }> {
   const itemsRes = await db
     .prepare("SELECT * FROM purchase_return_items WHERE purchase_return_id = ?")
     .bind(returnId)
@@ -422,38 +461,43 @@ async function issueDebitNote(
 
   const now = new Date().toISOString();
   const dnId = `sdn-${crypto.randomUUID().slice(0, 8)}`;
-  const noteNumber = await nextSupplierDnNo(db);
-  const stmts: D1PreparedStatement[] = [];
+  // Two notes for different suppliers in the same instant: the second takes the next number (doc-no-guard.ts).
+  await holdDocNoLock(db, "supplier_debit_notes");
+  const noteNumber = await withDocNoRetry(async () => {
+    const noteNumber = await nextSupplierDnNo(db);
+    const stmts: D1PreparedStatement[] = docNoGuardStatements(db, "supplier_debit_notes", noteNumber);
 
-  // GL — reverse the PI's posting via its OWN accounts (balanced by construction).
-  const legs: LedgerEntryInput[] = [
-    { id: `lje-${crypto.randomUUID().slice(0, 12)}`, sourceType: "purchase_return", sourceId: returnId, legNo: 1, accountCode: apCode, debitSen: amountSen, creditSen: 0, description: `${noteNumber} · AP debit (goods returned)`, actorUserId, orgId: org },
-    { id: `lje-${crypto.randomUUID().slice(0, 12)}`, sourceType: "purchase_return", sourceId: returnId, legNo: 2, accountCode: expenseCode, debitSen: 0, creditSen: amountSen, description: `${noteNumber} · purchase return`, actorUserId, orgId: org },
-  ];
-  const { statements: ls } = await buildJournalEntryStatements(db, org, legs, { docDate: todayYmdMY() });
-  stmts.push(...ls);
+    // GL — reverse the PI's posting via its OWN accounts (balanced by construction).
+    const legs: LedgerEntryInput[] = [
+      { id: `lje-${crypto.randomUUID().slice(0, 12)}`, sourceType: "purchase_return", sourceId: returnId, legNo: 1, accountCode: apCode, debitSen: amountSen, creditSen: 0, description: `${noteNumber} · AP debit (goods returned)`, actorUserId, orgId: org },
+      { id: `lje-${crypto.randomUUID().slice(0, 12)}`, sourceType: "purchase_return", sourceId: returnId, legNo: 2, accountCode: expenseCode, debitSen: 0, creditSen: amountSen, description: `${noteNumber} · purchase return`, actorUserId, orgId: org },
+    ];
+    const { statements: ls } = await buildJournalEntryStatements(db, org, legs, { docDate: todayYmdMY() });
+    stmts.push(...ls);
 
-  // AP subledger — reduce what we owe the supplier by the DN amount.
-  stmts.push(
-    db.prepare("UPDATE suppliers SET outstandingSen = outstandingSen - ? WHERE id = ?").bind(amountSen, supplierId),
-  );
-  // The DN document.
-  stmts.push(
-    db
-      .prepare(
-        `INSERT INTO supplier_debit_notes
-           (id, note_number, purchase_return_id, supplier_id, supplier_name,
-            purchase_invoice_id, amount_sen, status, created_by, org_id, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'ISSUED', ?, ?, ?)`,
-      )
-      .bind(dnId, noteNumber, returnId, supplierId, supplierName, piId, amountSen, actorUserId, org, now),
-  );
-  // Stamp the return + flip status (idempotency), on the invoice the note works against.
-  stmts.push(
-    db.prepare("UPDATE purchase_returns SET debit_note_id = ?, status = 'DN_ISSUED', purchase_invoice_id = ?, pi_no = ?, updated_at = ? WHERE id = ?").bind(dnId, piId, piNo, now, returnId),
-  );
+    // AP subledger — reduce what we owe the supplier by the DN amount.
+    stmts.push(
+      db.prepare("UPDATE suppliers SET outstandingSen = outstandingSen - ? WHERE id = ?").bind(amountSen, supplierId),
+    );
+    // The DN document.
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO supplier_debit_notes
+             (id, note_number, purchase_return_id, supplier_id, supplier_name,
+              purchase_invoice_id, amount_sen, status, created_by, org_id, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'ISSUED', ?, ?, ?)`,
+        )
+        .bind(dnId, noteNumber, returnId, supplierId, supplierName, piId, amountSen, actorUserId, org, now),
+    );
+    // Stamp the return + flip status (idempotency), on the invoice the note works against.
+    stmts.push(
+      db.prepare("UPDATE purchase_returns SET debit_note_id = ?, status = 'DN_ISSUED', purchase_invoice_id = ?, pi_no = ?, updated_at = ? WHERE id = ?").bind(dnId, piId, piNo, now, returnId),
+    );
 
-  await db.batch(stmts);
+    await db.batch(stmts);
+    return noteNumber;
+  });
   return { ok: true, noteNumber, amountSen, piNo, ...(piId === sourcePiId ? {} : { movedFromPiId: sourcePiId }) };
 }
 
@@ -741,6 +785,25 @@ export async function createPurchaseReturn(
 }
 
 /**
+ * The request's lines with their receipt line and material taken from the invoice line each one names. Taken from the
+ * request, a line could name no receipt line, or another one, and the same goods would go back twice.
+ */
+async function resolveInvoiceReturnLines(
+  db: D1Database,
+  piId: string,
+  items: PRCreateItem[],
+): Promise<{ error: string } | { items: PRCreateItem[] }> {
+  const stored = new Map((await loadPiItemsForReturn(db, piId)).map((l) => [l.purchaseInvoiceItemId, l]));
+  const out: PRCreateItem[] = [];
+  for (const it of items) {
+    const line = stored.get(String(it.purchaseInvoiceItemId ?? ""));
+    if (!line) return { error: `Line "${it.materialName || it.materialCode || "line"}" is not on this invoice any more. Pick the invoice again to load its lines.` };
+    out.push({ ...it, grnItemId: line.grnItemId, materialCode: line.materialCode, materialName: line.materialName, supplierSku: line.supplierSku });
+  }
+  return { items: out };
+}
+
+/**
  * The limits and the save in one transaction. The source invoice and the
  * receipt lines are locked first, so of two returns saved in the same instant
  * the second waits and then counts the first; the same for an invoice being
@@ -748,14 +811,18 @@ export async function createPurchaseReturn(
  */
 export async function createCheckedPurchaseReturn(
   db: D1Database,
-  input: PRCreateInput,
+  request: PRCreateInput,
 ): Promise<CreatePurchaseReturnResult> {
   await ensurePurchaseReturnTables(db);
-  const piId = input.purchaseInvoiceId || null;
+  const piId = request.purchaseInvoiceId || null;
   return inOneTransaction(db, async (tx) => {
+    let input = request;
     if (piId) {
       const blocked = piReturnBlockedError((await lockInvoices(tx, [piId]))[0]?.status);
       if (blocked) return { ok: false, error: blocked };
+      const resolved = await resolveInvoiceReturnLines(tx, piId, request.items);
+      if ("error" in resolved) return { ok: false, error: resolved.error };
+      input = { ...request, items: resolved.items };
     }
     const receiptLines = [...new Set(input.items.map((it) => String(it.grnItemId ?? "")).filter(Boolean))];
     if (receiptLines.length > 0) {
@@ -770,6 +837,7 @@ export async function createCheckedPurchaseReturn(
       const claim = claimAgainst(input.items.map(returnedGoods), await loadReturnedGoods(tx, piId, false), await loadChargedGoods(tx, piId));
       if ("error" in claim) return { ok: false, error: claim.error };
     }
+    await holdDocNoLock(tx, "purchase_returns");
     return createPurchaseReturn(tx, input);
   });
 }

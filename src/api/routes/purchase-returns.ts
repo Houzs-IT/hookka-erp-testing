@@ -23,7 +23,7 @@ import {
   loadGrnItemsForReturn,
   applyPurchaseReturnStockOut,
   issuePurchaseReturnDebitNote,
-  purchaseReturnRestoreStatements,
+  deleteOpenPurchaseReturn,
   resolveManualReturnLines,
   type PRCreateItem,
 } from "../lib/purchase-return-create";
@@ -266,24 +266,10 @@ app.delete("/:id", async (c) => {
   if (denied) return denied;
   await ensurePurchaseReturnTables(c.var.DB);
   const id = c.req.param("id");
-  const row = await c.var.DB.prepare(
-    'SELECT status, return_no AS "returnNo" FROM purchase_returns WHERE id = ? AND (org_id = ? OR org_id IS NULL)',
-  )
-    .bind(id, getOrgId(c))
-    .first<{ status?: string; returnNo?: string }>();
-  if (!row) return c.json({ success: false, error: "not found" }, 404);
-  if ((row.status ?? "OPEN") !== "OPEN") {
-    return c.json({ success: false, error: "only OPEN returns can be deleted" }, 409);
-  }
-  // One batch: the PO counter comes back together with the rows going away.
-  const restore = await purchaseReturnRestoreStatements(c.var.DB, id);
-  await c.var.DB.batch([
-    ...restore.statements,
-    c.var.DB.prepare("DELETE FROM purchase_return_items WHERE purchase_return_id = ?").bind(id),
-    c.var.DB.prepare("DELETE FROM purchase_returns WHERE id = ?").bind(id),
-  ]);
-  for (const poId of restore.poIds) await recomputePoStatusFromReceipts(c.var.DB, poId);
-  await emitAudit(c, { resource: "purchase-returns", resourceId: id, action: "delete", before: { returnNo: row.returnNo, status: "OPEN" } });
+  const gone = await deleteOpenPurchaseReturn(c.var.DB, id, getOrgId(c));
+  if (!gone.ok) return c.json({ success: false, error: gone.error }, gone.error === "not found" ? 404 : 409);
+  for (const poId of gone.poIds) await recomputePoStatusFromReceipts(c.var.DB, poId);
+  await emitAudit(c, { resource: "purchase-returns", resourceId: id, action: "delete", before: { returnNo: gone.returnNo, status: "OPEN" } });
   return c.json({ success: true });
 });
 

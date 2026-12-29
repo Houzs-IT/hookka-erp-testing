@@ -46,7 +46,7 @@ import { PI_STATUS_CHECK_SQL } from "../lib/ensure-partial-payment";
 import { buildPiApprovalLegs } from "../../lib/pi-posting";
 import { isPiEditable, piEditBlockedError } from "../../lib/purchase-edit-rules";
 import { ensurePurchaseReturnTables, loadGrnReturnedBeforeBilling } from "../lib/purchase-return-create";
-import { chargedGoods, claimAgainst, DEBIT_NOTES_CHANGED, debitNoteGuardStatements, isDebitNotesChanged, loadReturnedGoods, returnsWithDebitNote } from "../lib/purchase-return-claim";
+import { chargedGoods, claimAgainst, DEBIT_NOTES_CHANGED, debitNoteGuardStatements, isDebitNotesChanged, isReceiptReturned, loadReturnedGoods, RECEIPT_RETURNED_ERROR, receiptRoomStatements, returnsOffReceipt, returnsWithDebitNote, roundReturnQty } from "../lib/purchase-return-claim";
 import { autoReceivePiStock, backfillAutoGrnLinks, previewPiAutoGrn } from "../lib/pi-auto-grn";
 import { resolvePiLineUoms } from "../lib/pi-line-uom";
 import { autoReceiptItemIds, resolveUomsWithAutoReceipt } from "../lib/pi-auto-grn-redo";
@@ -874,7 +874,10 @@ async function buildGrnReconsumeStatements(
   }
   if (wantByGrnItem.size === 0) return { ok: true, statements: [] };
 
-  const statements: D1PreparedStatement[] = [];
+  // Goods sent back off the receipt while the invoice was cancelled are gone, and no debit note can ever credit them.
+  const returned = await loadGrnReturnedBeforeBilling(db, [...wantByGrnItem.keys()]);
+  const room = receiptRoomStatements(db, [...wantByGrnItem.keys()]);
+  const statements: D1PreparedStatement[] = [...room.lock];
   for (const [giId, { qty, name }] of wantByGrnItem) {
     const gi = await db
       .prepare("SELECT acceptedQty, invoiced_qty FROM grn_items WHERE id = ?")
@@ -899,12 +902,20 @@ async function buildGrnReconsumeStatements(
         error: `Line "${name}": another invoice has billed this goods receipt since the void — only ${accepted - invoiced} of the ${qty} needed is still available (received ${accepted}, already billed ${invoiced}).`,
       };
     }
+    const back = returned.get(giId) ?? 0;
+    if (back > 0 && roundReturnQty(invoiced + qty + back) > accepted) {
+      return {
+        ok: false,
+        error: `Line "${name}": ${roundReturnQty(back)} went back to the supplier from the goods receipt since the void (${(await returnsOffReceipt(db, giId)).join(", ")}), so only ${roundReturnQty(accepted - invoiced - back)} of the ${qty} on this invoice can still be billed. Bill those on a new invoice, or delete the return first if it is still open.`,
+      };
+    }
     statements.push(
       db
         .prepare("UPDATE grn_items SET invoiced_qty = invoiced_qty + ? WHERE id = ?")
         .bind(qty, giId),
     );
   }
+  statements.push(...room.check);
   return { ok: true, statements };
 }
 
@@ -1961,6 +1972,9 @@ app.post("/", idempotent(), async (c) => {
   ];
 
   if (normalizedItems && normalizedItems.ok) {
+    await ensurePurchaseReturnTables(db);
+    const room = receiptRoomStatements(db, normalizedItems.rows.map((r) => (r.qty > 0 ? r.grnItemId : null)));
+    statements.push(...room.lock);
     for (const r of normalizedItems.rows) {
       statements.push(
         db
@@ -2022,6 +2036,7 @@ app.post("/", idempotent(), async (c) => {
         );
       }
     }
+    statements.push(...room.check);
   }
 
   // A CONFIRMED-on-create PI must hit the GL exactly like the DRAFT → CONFIRMED
@@ -2092,6 +2107,7 @@ app.post("/", idempotent(), async (c) => {
     // was thrown away at runtime.
     const firstErr = e instanceof Error ? e.message : String(e);
     console.error(`[pi] ${id} first insert attempt failed:`, firstErr);
+    if (isReceiptReturned(e)) return c.json({ success: false, error: RECEIPT_RETURNED_ERROR }, 409);
     // T-006 R5: another invoice took the GRN quantity between our check and
     // this write. Not a missing column — the legacy retry would only hit it again.
     if (isGrnInvoicedQtyViolation(e)) {
@@ -2455,6 +2471,21 @@ app.put("/:id", async (c) => {
     }
   }
 
+  // A posted invoice's amount is the sum of its lines, corrected in the ledger when they change. Set on its own it
+  // would leave the ledger, and any debit note, on the old amount.
+  if (
+    body.items === undefined &&
+    body.amountSen !== undefined &&
+    existing.status !== "DRAFT" &&
+    Math.round(Number(body.amountSen)) !== Math.round(Number(existing.amountSen) || 0) &&
+    (await db.prepare("SELECT id FROM purchase_invoice_items WHERE pi_id = ? LIMIT 1").bind(id).first())
+  ) {
+    return c.json(
+      { success: false, error: "The amount of a confirmed invoice comes from its lines, so it can't be changed on its own. Edit the lines instead." },
+      409,
+    );
+  }
+
   // If items[] is given, validate and use it to recompute amountSen.
   // If items[] is omitted, leave existing items + amountSen logic untouched.
   let normalizedItems: ReturnType<typeof normalizeItems> | null = null;
@@ -2741,6 +2772,8 @@ app.put("/:id", async (c) => {
   // (checkInvoicedQtyCeilingAfterEdit).
   if (normalizedItems && normalizedItems.ok) {
     statements.unshift(...debitNoteGuardStatements(db, id, debitNotes.length));
+    const room = receiptRoomStatements(db, normalizedItems.rows.map((r) => (r.qty > 0 ? r.grnItemId : null)));
+    statements.push(...room.lock);
     const restoreOld = await buildGrnRestoreStatements(db, id);
     statements.push(...restoreOld);
     if (redoUndo) statements.push(...redoUndo);
@@ -2796,6 +2829,7 @@ app.put("/:id", async (c) => {
         );
       }
     }
+    statements.push(...room.check);
   }
 
   // Convert-chain RESTORE on cancel: if this PUT moves the PI to CANCELLED,
@@ -2994,7 +3028,7 @@ app.put("/:id", async (c) => {
     normalizedItems &&
     normalizedItems.ok &&
     existing.status === "CONFIRMED" &&
-    body.status === undefined && // pure edit, not a transition (handled above)
+    merged.status === existing.status && // no transition (handled above), also when the same status was sent
     recomputedAmount !== null &&
     recomputedAmount !== existing.amountSen
   ) {
@@ -3107,6 +3141,7 @@ app.put("/:id", async (c) => {
     await db.batch(statements);
   } catch (e) {
     if (isDebitNotesChanged(e)) return c.json({ success: false, error: DEBIT_NOTES_CHANGED }, 409);
+    if (isReceiptReturned(e)) return c.json({ success: false, error: RECEIPT_RETURNED_ERROR }, 409);
     // T-006 R5: the re-lined quantity lost a race for a GRN line.
     if (isGrnInvoicedQtyViolation(e)) {
       return c.json({ success: false, error: GRN_INVOICED_QTY_CONFLICT }, 409);
@@ -3570,10 +3605,12 @@ app.post("/:id/unvoid", async (c) => {
 
   // The GRN lines this invoice used to claim must still be free, or restoring
   // it would bill more than was received.
+  await ensurePurchaseReturnTables(db);
   const reconsume = await buildGrnReconsumeStatements(db, id);
   if (!reconsume.ok) return c.json({ success: false, error: reconsume.error }, 409);
 
-  const statements: D1PreparedStatement[] = [];
+  // The invoice before its receipt lines, as a return saved from an invoice locks them.
+  const statements: D1PreparedStatement[] = [db.prepare("SELECT id FROM purchase_invoices WHERE id = ? FOR UPDATE").bind(id)];
   const actorUserId =
     (c as unknown as { get: (k: string) => string | undefined }).get("userId") ?? null;
 
@@ -3610,6 +3647,7 @@ app.post("/:id/unvoid", async (c) => {
   try {
     await db.batch(statements);
   } catch (e) {
+    if (isReceiptReturned(e)) return c.json({ success: false, error: RECEIPT_RETURNED_ERROR }, 409);
     // T-006 R5: another invoice took the GRN quantity after the check above.
     if (isGrnInvoicedQtyViolation(e)) {
       return c.json({ success: false, error: GRN_INVOICED_QTY_CONFLICT }, 409);

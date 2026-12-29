@@ -469,7 +469,7 @@ export const SCREENS: ScreenEntry[] = [
       { label: "Mark Paid", kind: "button", does: "CONFIRMED invoices: sets PAID.", permission: "purchase-invoices:update" },
       { label: "Edit", kind: "button", does: "Edit the invoice (DRAFT or CONFIRMED only), then Save Changes. A confirmed invoice's ledger is corrected by a correction entry.", permission: "purchase-invoices:update" },
       { label: "Void", kind: "button", does: "Cancels a posted, unpaid invoice (POST /api/purchase-invoices/:id/void). Finance / Admin / Super Admin role only. Refused once a debit note was issued for goods returned from it.", sideEffects: "Reverses the ledger posting; does not undo an auto receipt." },
-      { label: "Restore", kind: "button", does: "Brings a voided invoice back. Same role gate as Void." },
+      { label: "Restore", kind: "button", does: "Brings a voided invoice back. Same role gate as Void. Refused when its goods have since been billed again or returned from the goods receipt." },
       { label: "Create Purchase Return", kind: "button", does: "Confirmed or paid invoices: opens Purchase Returns with this invoice preselected.", permission: "purchase-returns:create" },
       { label: "View source document", kind: "button", does: "Opens the scanned source PDF in a new tab (invoices created from a scan)." },
       { label: "Print", kind: "button", does: "Prints the invoice PDF." },

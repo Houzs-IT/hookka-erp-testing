@@ -76,7 +76,8 @@ test("routes: list / source-pi / detail / create / delete, RBAC-gated", () => {
   assert.match(f, /app\.delete\("\/:id"/);
   assert.match(f, /requirePermission\(c, "purchase-returns", "create"\)/);
   // DELETE only while OPEN (contract kept for slices 2/3).
-  assert.match(f, /only OPEN returns can be deleted/);
+  assert.match(f, /deleteOpenPurchaseReturn\(c\.var\.DB, id, getOrgId\(c\)\)/);
+  assert.match(flat(CREATE), /only OPEN returns can be deleted/);
   // Create requires at least one line with qty > 0.
   assert.match(f, /at least one line with quantity > 0 is required/);
 });

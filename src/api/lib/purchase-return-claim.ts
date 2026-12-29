@@ -11,8 +11,11 @@ import { isPiLive } from "../../lib/purchase-edit-rules";
 import type { SupabaseAdapter } from "./supabase-compat";
 
 type Row = Record<string, unknown>;
-/** Some goods: on an invoice line, or on a return line. `sen` is what was charged or is claimed for all of them. */
-export type Goods = { grnItemId: string; material: string; name: string; qty: number; sen: number };
+/**
+ * Some goods: on an invoice line, or on a return line. `piItemId` is that invoice line's id, or the one the return
+ * names. `sen` is what was charged or is claimed for all of them.
+ */
+export type Goods = { piItemId: string; grnItemId: string; material: string; name: string; qty: number; sen: number };
 
 /** Quantities are stored as doubles; at six decimals (as in the three-way match) 0.1 + 0.2 is 0.3 again. */
 export const roundReturnQty = (n: unknown): number => Math.round((Number(n) || 0) * 1e6) / 1e6;
@@ -27,9 +30,10 @@ const text = (r: Row, snake: string, camel: string): string => String(r[snake] ?
 const materialKey = (code: unknown, name: unknown): string => (String(code ?? "").trim() || String(name ?? "").trim()).toUpperCase();
 const marks = (list: unknown[]): string => list.map(() => "?").join(", ");
 
-export function returnedGoods(it: { grnItemId?: string | null; materialCode?: string | null; materialName?: string; quantity?: number; unitCostSen?: number }): Goods {
+export function returnedGoods(it: { purchaseInvoiceItemId?: string | null; grnItemId?: string | null; materialCode?: string | null; materialName?: string; quantity?: number; unitCostSen?: number }): Goods {
   const qty = roundReturnQty(it.quantity);
   return {
+    piItemId: String(it.purchaseInvoiceItemId ?? "").trim(),
     grnItemId: String(it.grnItemId ?? "").trim(),
     material: materialKey(it.materialCode, it.materialName),
     name: it.materialName || it.materialCode || "line",
@@ -41,6 +45,7 @@ export function returnedGoods(it: { grnItemId?: string | null; materialCode?: st
 export function returnRowGoods(r: Row): Goods {
   return {
     ...returnedGoods({
+      purchaseInvoiceItemId: text(r, "purchase_invoice_item_id", "purchaseInvoiceItemId"),
       grnItemId: text(r, "grn_item_id", "grnItemId"),
       materialCode: text(r, "material_code", "materialCode"),
       materialName: text(r, "material_name", "materialName"),
@@ -55,6 +60,7 @@ export function chargedGoods(rows: Row[]): Goods[] {
   return rows
     .filter((r) => (text(r, "line_type", "lineType") || "STOCKED") === "STOCKED" || text(r, "material_code", "materialCode"))
     .map((r) => ({
+      piItemId: String(r.id ?? ""),
       grnItemId: text(r, "grn_item_id", "grnItemId"),
       material: materialKey(r.material_code ?? r.materialCode, r.material_name ?? r.materialName),
       name: text(r, "material_name", "materialName") || "line",
@@ -81,32 +87,80 @@ export async function loadReturnedGoods(db: D1Database, piId: string, issuedOnly
 }
 
 const rm = (sen: number): string => `RM ${(sen / 100).toFixed(2)}`;
-const total = (list: Goods[], what: "qty" | "sen"): number => roundReturnQty(list.reduce((n, g) => n + g[what], 0));
+const total = <K extends "qty" | "sen">(list: Array<Record<K, number>>, what: K): number => roundReturnQty(list.reduce((n, g) => n + g[what], 0));
+
+/** The invoice lines some goods can be on: those of their receipt line, or, when it names none of it, of their material. */
+function linesFor(g: Goods, charged: Goods[]): Goods[] {
+  const byReceipt = g.grnItemId ? charged.filter((c) => c.grnItemId === g.grnItemId) : [];
+  return byReceipt.length > 0 ? byReceipt : charged.filter((c) => c.material === g.material);
+}
+
+/** `lines` with every other line of the same material or receipt line: goods that name no receipt line are on one of them. */
+function poolOf(lines: Goods[], charged: Goods[]): Goods[] {
+  const more = charged.filter((c) => lines.some((l) => l.material === c.material || (l.grnItemId !== "" && l.grnItemId === c.grnItemId)));
+  return more.length > lines.length ? poolOf(more, charged) : lines;
+}
+
+/** The most `qty` units of these lines can have cost, dearest first. */
+function dearest(lines: Goods[], qty: number): number {
+  let left = qty;
+  let sen = 0;
+  for (const l of lines.filter((x) => x.qty > 0).sort((a, b) => b.sen / b.qty - a.sen / a.qty)) {
+    const take = Math.min(left, l.qty);
+    sen += (l.sen / l.qty) * take;
+    left -= take;
+  }
+  return sen;
+}
 
 /**
  * Checks the goods to claim (`want`) against what the invoice charged, on top of goods claimed before.
- * Goods are matched by receipt line; when the invoice names no such receipt line, by material.
+ *
+ * A return line that names an invoice line claims that line's own price: one receipt line can be billed at two prices,
+ * or with free units. An edit or a new invoice gives the lines new ids; then, and for all claims together, the total
+ * may not pass what the dearest of those units cost. Units and total are held per receipt line, and per material across
+ * receipt lines, so goods claimed before without naming a receipt line count as well.
+ *
  * A unit cost is typed in whole sen, so up to half a sen per unit above the invoice's own price is rounding: the
  * claim is then the invoice's figure. Anything above that is refused.
  */
 export function claimAgainst(want: Goods[], before: Goods[], charged: Goods[]): { error: string } | { amountSen: number } {
   let amountSen = 0;
+  const done: Array<{ goods: Goods; sen: number }> = [];
   for (const g of want) {
-    const byReceipt = g.grnItemId !== "" && charged.some((c) => c.grnItemId === g.grnItemId);
-    const same = (o: Goods): boolean => (byReceipt ? o.grnItemId === g.grnItemId : o.material === g.material);
-    const billed = charged.filter(same);
-    const billedQty = total(billed, "qty");
-    if (!(billedQty > 0)) return { error: `"${g.name}" is not on this invoice, so there is nothing to claim back for it.` };
-    const already = total(before.filter(same), "qty");
-    const qty = total(want.filter(same), "qty");
-    if (roundReturnQty(already + qty) > billedQty) {
-      return { error: `Line "${g.name}": returning ${qty} would exceed what was invoiced (${billedQty}, already returned ${already}).` };
+    const lines = linesFor(g, charged);
+    if (!(total(lines, "qty") > 0)) return { error: `"${g.name}" is not on this invoice, so there is nothing to claim back for it.` };
+    const own = charged.find((c) => c.piItemId !== "" && c.piItemId === g.piItemId && c.qty > 0);
+    // What the goods may cost, and how much of a higher claim is only the rounding of typed costs.
+    const caps = own ? [{ sen: (own.sen / own.qty) * g.qty, rounding: g.qty / 2 + 1 }] : [];
+    for (const group of [lines, poolOf(lines, charged)]) {
+      const inGroup = (o: Goods): boolean => {
+        const on = linesFor(o, charged);
+        return on.length > 0 && on.every((l) => group.includes(l));
+      };
+      const billedQty = total(group, "qty");
+      const earlier = before.filter(inGroup);
+      const already = total(earlier, "qty");
+      const qty = total(want.filter(inGroup), "qty");
+      if (roundReturnQty(already + qty) > billedQty) {
+        return { error: `Line "${g.name}": returning ${qty} would exceed what was invoiced (${billedQty}, already returned ${already}).` };
+      }
+      // An earlier claim never took more than the invoice's figure, whatever its typed cost rounds to.
+      const taken = Math.min(total(earlier, "sen"), Math.round(dearest(group, already)));
+      const now = done.filter((d) => inGroup(d.goods));
+      const units = already + total(now.map((d) => d.goods), "qty") + g.qty;
+      caps.push(
+        { sen: dearest(group, g.qty), rounding: g.qty / 2 + 1 },
+        { sen: Math.max(0, dearest(group, units) - taken - total(now, "sen")), rounding: units / 2 + earlier.length + now.length + 1 },
+      );
     }
-    const share = (total(billed, "sen") / billedQty) * g.qty;
-    if (g.sen > share + g.qty / 2 + 1) {
-      return { error: `Line "${g.name}": the return claims ${rm(g.sen)}, but the invoice charged ${rm(share)} for these goods. A debit note can't claim more than was charged.` };
+    const limit = Math.min(...caps.map((c) => c.sen));
+    if (caps.some((c) => g.sen > c.sen + c.rounding)) {
+      return { error: `Line "${g.name}": the return claims ${rm(g.sen)}, but the invoice charged ${rm(limit)} for these goods. A debit note can't claim more than was charged.` };
     }
-    amountSen += Math.min(g.sen, Math.round(share));
+    const sen = Math.min(g.sen, Math.round(limit));
+    done.push({ goods: g, sen });
+    amountSen += sen;
   }
   return { amountSen };
 }
@@ -221,4 +275,56 @@ export function debitNoteGuardStatements(db: D1Database, piId: string, seen: num
       )
       .bind(piId, seen),
   ];
+}
+
+// --- goods sent back off the receipt while an invoice bills them -------------
+
+const RECEIPT_RETURNED = "GRN_RETURNED_FIRST";
+export const isReceiptReturned = (e: unknown): boolean => String(e instanceof Error ? e.message : e).includes(RECEIPT_RETURNED);
+export const RECEIPT_RETURNED_ERROR =
+  "Goods on this invoice were sent back from their goods receipt a moment ago, so there are fewer left to bill. Reload the page and try again.";
+
+const OFF_RECEIPT = "COALESCE(pr.purchase_invoice_id, '') = ''";
+
+/**
+ * For a batch that bills receipt lines. `lock` goes before its writes: a return being saved finishes first, a later
+ * one waits and counts this invoice (createCheckedPurchaseReturn takes the same locks). `check` goes after them and
+ * fails the batch when a line is billed for more than was accepted less what went back off the receipt.
+ */
+export function receiptRoomStatements(
+  db: D1Database,
+  grnItemIds: Array<string | null | undefined>,
+): { lock: D1PreparedStatement[]; check: D1PreparedStatement[] } {
+  const ids = [...new Set(grnItemIds.filter((id): id is string => !!id).map(String))];
+  if (ids.length === 0) return { lock: [], check: [] };
+  return {
+    lock: [db.prepare(`SELECT id FROM grn_items WHERE id::text IN (${marks(ids)}) ORDER BY id FOR UPDATE`).bind(...ids)],
+    check: [
+      db
+        .prepare(
+          `SELECT CAST('${RECEIPT_RETURNED} ' || gi.id AS INTEGER) AS "n"
+             FROM grn_items gi
+             JOIN (SELECT pri.grn_item_id AS line, SUM(pri.quantity) AS qty
+                     FROM purchase_return_items pri
+                     JOIN purchase_returns pr ON pr.id = pri.purchase_return_id
+                    WHERE ${OFF_RECEIPT} AND pri.grn_item_id IN (${marks(ids)})
+                    GROUP BY pri.grn_item_id) back ON back.line = gi.id::text
+            WHERE COALESCE(gi.invoiced_qty, 0) + back.qty > gi.acceptedQty + 0.000001`,
+        )
+        .bind(...ids),
+    ],
+  };
+}
+
+/** Numbers of the returns that sent goods of a receipt line back without an invoice. */
+export async function returnsOffReceipt(db: D1Database, grnItemId: string): Promise<string[]> {
+  const res = await db
+    .prepare(
+      `SELECT DISTINCT pr.return_no AS "returnNo" FROM purchase_returns pr
+         JOIN purchase_return_items pri ON pri.purchase_return_id = pr.id
+        WHERE ${OFF_RECEIPT} AND pri.grn_item_id = ? ORDER BY 1`,
+    )
+    .bind(grnItemId)
+    .all<{ returnNo: string }>();
+  return (res.results ?? []).map((r) => r.returnNo);
 }
