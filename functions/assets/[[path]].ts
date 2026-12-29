@@ -43,8 +43,15 @@ export const onRequest: PagesFunction = async (ctx) => {
 
   const type = res.headers.get("content-type") ?? "";
   // A real asset never comes back as HTML. If it did, the SPA fallback answered
-  // and the file is not in this deployment.
-  if (res.status !== 200 || !type.toLowerCase().includes("text/html")) return res;
+  // and the file is not in this deployment. The host's own "not found" page counts
+  // too: it may be kept for four hours, and in the seconds of a release it is given
+  // for files that are there a moment later (BUG-2026-12-29-144953).
+  if (res.status !== 404 && !type.toLowerCase().includes("text/html")) return res;
+  if (res.status !== 200 && res.status !== 404) {
+    const away = new Response(res.body, res);
+    away.headers.set("cache-control", "no-store");
+    return away;
+  }
 
   return new Response(`Not found: ${url.pathname}\n`, {
     status: 404,
