@@ -29,6 +29,7 @@ import type { Context } from "hono";
 import type { Env } from "../worker";
 import { copyOrAsk } from "./behind-reply";
 import { UNCACHED } from "./db-reads";
+import { isNoAnswer } from "./supabase-compat";
 import { getUserOverride } from "./user-permissions";
 
 const PERM_CACHE_TTL_S = 300;
@@ -211,9 +212,17 @@ function permitted(set: PermSet, resource: string, action: string): boolean {
 }
 
 /**
+ * The database gave no answer, so the rights are unknown. Not a refusal: the
+ * page keeps what it saved and asks again. Nothing is granted by it.
+ */
+export const busyReply = (c: Context<Env>): Response =>
+  c.json({ success: false, error: "The system is busy. Try again in a moment.", transient: true }, 503, { "Retry-After": "2" });
+
+/**
  * Authorise a Hono request against the (resource, action) tuple.  Returns
- * `null` when the call is allowed, or a 403 Response the caller should
- * `return` immediately.  Falls back to deny when context has no userRole.
+ * `null` when the call is allowed, or the Response the caller should `return`
+ * immediately: 403, or 503 when the database gave no answer about the rights.
+ * Falls back to deny when context has no userRole.
  *
  * Example:
  *   const denied = await requirePermission(c, "sales-orders", "create");
@@ -243,10 +252,11 @@ export async function requirePermission(
   // missing seed. Lower roles still flow through the table below.
   if (role === "SUPER_ADMIN" || role === "ADMIN") return null;
   // Defensive try/catch (2026-04-26 prod 500 dogfood report): if the
-  // permission lookup throws (KV blip, DB transient, schema drift), answer
-  // with a 403 rather than letting a 500 escape. SUPER_ADMIN / ADMIN never
-  // reach this (short-circuited above); an explicit legacy role such as
-  // READ_ONLY keeps its listed default; every other role gets NOTHING.
+  // permission lookup throws, answer rather than let a 500 escape. No answer
+  // from the database: 503, for every role. Anything else (KV blip, schema
+  // drift): an explicit legacy role such as READ_ONLY keeps its listed
+  // default, every other role gets NOTHING and a 403. SUPER_ADMIN / ADMIN
+  // never reach this (short-circuited above).
   //
   // Until the RBAC audit of 2026-09-11 the default here was ["*:read"], so a
   // single transient DB error turned any account into a read-everything
@@ -262,6 +272,7 @@ export async function requirePermission(
         err instanceof Error ? err.message : String(err)
       }`,
     );
+    if (isNoAnswer(err)) return busyReply(c);
     set = new Set(LEGACY_ROLE_DEFAULTS[role] ?? []);
   }
   if (!permitted(set, resource, action)) {
@@ -299,9 +310,13 @@ export async function requireAnyRead(
 ): Promise<Response | null> {
   const role = (c as unknown as { get: (k: string) => string | undefined }).get("userRole");
   if (dashboardTabsForRole(role ?? "")?.some((t) => tabs.includes(t))) return null;
+  let busy: Response | null = null;
   for (const resource of resources) {
-    if (!(await requirePermission(c, resource, "read"))) return null;
+    const refused = await requirePermission(c, resource, "read");
+    if (!refused) return null;
+    if (refused.status === 503) busy = refused;
   }
+  if (busy) return busy;
   return c.json(
     {
       success: false,

@@ -138,6 +138,20 @@ for (const l of LISTS) {
   });
 }
 
+test("a repair made past the app is read once the table's row in ref_versions changes", async () => {
+  const state = { departments: [{ ...row }] };
+  const h = await harness(state);
+  const name = async () => (await h.get("/api/departments")).data[0].name;
+  assert.equal(await name(), "Before");
+  state.departments[0].name = "Repaired";
+  assert.equal(await name(), "Before", "the stored list knows nothing of it");
+  h.pg.versions.set("departments", "manual-1");
+  assert.equal(await name(), "Repaired");
+  for (const doc of ["docs/PLAYBOOKS.md", "docs/context-packs/HOOKKA-GOTCHAS.md"]) {
+    assert.match(readFileSync(doc, "utf8"), /INSERT INTO ref_versions/, doc);
+  }
+});
+
 test("/api/kpi/catalog: stored, and read again after the rules change", async () => {
   const h = await harness({});
   await h.get("/api/kpi/catalog");

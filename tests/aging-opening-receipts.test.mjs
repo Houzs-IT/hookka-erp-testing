@@ -70,7 +70,7 @@ const slice = (src, start, end) => { const a = src.indexOf(start); assert.ok(a >
 
 test("GET /aging: the split runs on the cached result (the snapshot is unchanged) with the forecast's cutoff; the total left out rides along", () => {
   const g = slice(api, 'app.get("/aging"', 'app.post("/aging"');
-  assert.match(g, /const cacheKey = coFilter\.active \? `company:\$\{coFilter\.orgId\}\|due\|notes\|code` : "\|due\|notes\|code";/, "same snapshot");
+  assert.match(g, /const cacheKey = `\$\{coFilter\.active \? `company:\$\{coFilter\.orgId\}` : ""\}\|due\|notes\|code\|\$\{monthYmdMY\(\)\}`;/, "same snapshot");
   assert.match(g, /const openingCut = openingCreditCutoffYm\(String\(\(await getOpeningDate\(c\.var\.DB\)\) \?\? ""\)\.slice\(0, 7\) \|\| null\);/);
   assert.match(g, /const split = splitArOpeningCredits\(data\.data\.ar, openingCut\);/);
   assert.match(g, /data: \{ \.\.\.data\.data, ar: split\.rows, arOpeningCredits: split\.openingCredits \}/);
