@@ -1501,6 +1501,9 @@ app.get("/stats", async (c) => {
   };
 
   // PR 4 (2026-05-20) — cache-aside snapshot (UNFILTERED whole-dataset only).
+  // "Collected (MTD)" starts again on the 1st with no invoice written, so the
+  // copy carries the month it was counted for.
+  const month = monthYmdMY();
   let overdueRead: Awaited<ReturnType<typeof readOverdue>> | null = null;
   if (!filtered) {
     const { readInvoiceStatsSnapshot, getInvoiceStatsSignature, isSnapshotFresh } =
@@ -1520,7 +1523,7 @@ app.get("/stats", async (c) => {
     // Serving it would leave the list page's status tab strip silently without
     // money until the next invoice write bumped the signature, so treat a
     // missing key as stale — one recompute, then the new shape is cached.
-    if (isSnapshotFresh(snap, currentMax, sig.rowCount) && snap && snap.data.totalByStatus) {
+    if (isSnapshotFresh(snap, currentMax, sig.rowCount) && snap && snap.data.totalByStatus && snap.data.mtdMonth === month) {
       return c.json({ success: true, ...snap.data, ...overdueNow });
     }
   }
@@ -1531,7 +1534,7 @@ app.get("/stats", async (c) => {
   // with >200 invoices showed an undercounted Outstanding figure that
   // shrank as the user paginated. Two SQL round-trips in parallel — one
   // for the byStatus map, one for the cross-status money sums.
-  const currentMonthLike = `${monthYmdMY()}%`;
+  const currentMonthLike = `${month}%`;
   const [byStatusRes, sumsRes, overdue] = await Promise.all([
     c.var.DB
       .prepare(
@@ -1599,7 +1602,7 @@ app.get("/stats", async (c) => {
       await writeInvoiceStatsSnapshot(
         c.var.DB,
         orgId,
-        payload as Record<string, unknown>,
+        { ...payload, mtdMonth: month },
         sig.maxUpdatedAt ?? new Date().toISOString(),
         sig.rowCount,
       );

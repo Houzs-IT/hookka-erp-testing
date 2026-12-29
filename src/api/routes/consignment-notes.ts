@@ -548,8 +548,9 @@ app.get("/stats", async (c) => {
     // figures counted over every tenant, and it is still fresh by
     // sourceTables/timestamp, so it would keep being served until the next CN
     // write. Bumping the key retires those rows outright instead of trusting
-    // invalidation to notice a change in what the numbers MEAN.
-    "v2",
+    // invalidation to notice a change in what the numbers MEAN. The month is
+    // in the key: deliveredMTD starts again on the 1st with nothing written.
+    `v2:${monthYmdMY()}`,
   );
   return c.json({ success: true, ...data });
 });

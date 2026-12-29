@@ -100,8 +100,8 @@ is enforced by hand in the handler, not by the middleware.
 | `GET /me/permissions` | `src/api/routes/auth.ts:553` | Effective permission set for the FE |
 | `authMiddleware` | `src/api/lib/auth-middleware.ts` | Auth gate + double-submit CSRF |
 | `PUBLIC_PREFIXES` | `src/api/lib/auth-middleware.ts:75` | Prefix allow-list that bypasses the gate |
-| `requirePermission` | `src/api/lib/rbac.ts:212` | Per-resource:action RBAC (ADMIN/SUPER_ADMIN bypass; an account's own list from `user_permissions` before its role; fails CLOSED on a thrown lookup) |
-| `requireSuperAdmin` | `src/api/lib/rbac.ts:354` | Hard SUPER_ADMIN-only gate for account mgmt |
+| `requirePermission` | `src/api/lib/rbac.ts:230` | Per-resource:action RBAC (ADMIN/SUPER_ADMIN bypass; an account's own list from `user_permissions` before its role; fails CLOSED on a thrown lookup) |
+| `requireSuperAdmin` | `src/api/lib/rbac.ts:368` | Hard SUPER_ADMIN-only gate for account mgmt |
 
 ## Gotchas
 - **`/api/public/rack-qr/` and `/api/public/rack-write/` are open for reads only.** A change there needs a session: without a worker token the office gate applies (answered 403 `SIGN_IN_REQUIRED`, never 401), and the handler checks the token or `warehouse:create` (`scanPageActor`, `lib/scan-page-actor.ts`). The two pages share their sign-in (`lib/scan-session.ts`, `components/scan-sign-in.tsx`).

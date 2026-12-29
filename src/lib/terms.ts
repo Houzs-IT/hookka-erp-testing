@@ -44,11 +44,14 @@ export function nextMonthDueDate(invoiceDate: string | null | undefined): string
  */
 export function monthsOverdue(
   invoiceDate: string | null | undefined,
-  now: Date = new Date(),
+  now?: Date,
 ): number {
   const p = ym(invoiceDate);
   if (!p) return 0;
-  const nowMonths = now.getFullYear() * 12 + (now.getMonth() + 1);
+  // No date given: this month is the month in Malaysia. The server clock (UTC)
+  // is still in last month until 08:00 on the 1st.
+  const cur = now ? { y: now.getFullYear(), m: now.getMonth() + 1 } : ym(todayYmdMY())!;
+  const nowMonths = cur.y * 12 + cur.m;
   const invMonths = p.y * 12 + p.m;
   return nowMonths - invMonths;
 }
