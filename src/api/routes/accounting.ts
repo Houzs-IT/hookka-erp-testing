@@ -189,6 +189,7 @@ import { casGuardSql, isCasMiss } from "../lib/status-cas";
 import { grantsApprove, pvRemindLink, pvRemindNotificationId, remindTooSoonMessage, remindWaitMinutes } from "../lib/pv-remind";
 import { getUserOverride } from "../lib/user-permissions";
 import { todayYmdMY, dayMY, monthYmdMY, mytWallClock } from "../../lib/utils";
+import { isYmd } from "../../lib/po-supplier-dates";
 import { CN_PER_INVOICE_SQL, ensureCnAllocations, foldCnRowsByNote } from "../lib/cn-allocations";
 import { isNoAnswer } from "../lib/supabase-compat";
 import { stopIfRefused, whole } from "../lib/refused-reads";
@@ -6826,6 +6827,7 @@ app.get("/year-close/preview", async (c) => {
   const fySched = await getFySchedule(c.var.DB);
   const fyEndIso =
     c.req.query("fyEnd") || lastEndedFyeIso(new Date(), fySched);
+  if (!isYmd(fyEndIso)) return c.json({ success: false, error: "The year end must be a date, like 2026-12-31." }, 400);
   const fyeMonth = Number(fyEndIso.slice(5, 7));
   const orgId = getOrgId(c);
   const alreadyClosed = await ledgerHasSource(
@@ -6998,6 +7000,7 @@ app.post("/year-close", async (c) => {
       fyEnd?: string;
     };
     const fyEndIso = body.fyEnd || lastEndedFyeIso(new Date(), await getFySchedule(c.var.DB));
+    if (!isYmd(fyEndIso)) return c.json({ success: false, error: "The year end must be a date, like 2026-12-31." }, 400);
     const today = todayYmdMY();
     if (fyEndIso >= today) {
       return c.json(

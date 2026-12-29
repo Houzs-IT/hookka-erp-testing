@@ -25,6 +25,7 @@ import { moneyFieldToSen, firstMoneyFieldError } from "@/lib/money-field";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
 import { figureOrDash } from "@/lib/loading-figure";
+import { snakeKeys } from "@/lib/snake-keys";
 
 type Lead = {
   id: string;
@@ -90,7 +91,7 @@ async function getLeads(): Promise<{ leads: Lead[]; total: number }> {
   try {
     const r = await fetch("/api/sales-leads");
     const j = (await r.json()) as { success: boolean; data?: Lead[]; total?: number };
-    const leads = j.success && j.data ? j.data : [];
+    const leads = j.success && j.data ? j.data.map(snakeKeys) : [];
     return { leads, total: Number(j.total ?? leads.length) };
   } catch {
     return { leads: [], total: 0 };
@@ -109,7 +110,7 @@ async function getAllLeads(): Promise<Lead[]> {
     const j = (await r.json().catch(() => null)) as { success?: boolean; data?: Lead[]; total?: number; error?: string } | null;
     const err = listLoadError(j, null) ?? (r.ok && j ? null : `Couldn't load the leads. ${httpWords(r.status)}`);
     if (err) throw new Error(err);
-    const rows = j?.data ?? [];
+    const rows = (j?.data ?? []).map(snakeKeys);
     out.push(...rows);
     if (rows.length < LEAD_PAGE || out.length >= Number(j?.total ?? out.length)) break;
   }
@@ -124,7 +125,7 @@ async function getFollowUps(): Promise<FollowUp[]> {
   try {
     const r = await fetch("/api/customer-crm/follow-ups");
     const j = (await r.json()) as { success: boolean; data?: FollowUp[] };
-    return j.success && j.data ? j.data : [];
+    return j.success && j.data ? j.data.map(snakeKeys) : [];
   } catch {
     return [];
   }
@@ -534,7 +535,7 @@ export default function LeadsPage() {
                       </div>
                     </div>
                     {l.est_value_sen ? (
-                      <span className="text-xs font-semibold text-[#6B5C32] whitespace-nowrap">{formatCurrency((l.est_value_sen ?? 0) / 100)}</span>
+                      <span className="text-xs font-semibold text-[#6B5C32] whitespace-nowrap">{formatCurrency(l.est_value_sen)}</span>
                     ) : null}
                   </div>
                   <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-[#6B7280] pl-5">
@@ -1036,7 +1037,7 @@ function LeadCatalogPanel({ leadId }: { leadId: string }) {
     try {
       const r = await fetch(`/api/sales-leads/lead-products?leadId=${encodeURIComponent(leadId)}`);
       const j = (await r.json()) as { success: boolean; data?: LeadProduct[] };
-      setItems(j.success && j.data ? j.data : []);
+      setItems(j.success && j.data ? j.data.map(snakeKeys) : []);
     } catch { setItems([]); }
   };
 

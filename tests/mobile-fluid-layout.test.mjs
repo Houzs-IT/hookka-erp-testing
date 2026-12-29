@@ -21,9 +21,11 @@ const shellStart = layout.indexOf("ref={shellRef}");
 const outerBox = layout.slice(layout.lastIndexOf("<div", layout.lastIndexOf("<div", shellStart) - 1), shellStart);
 const shellBox = layout.slice(shellStart, layout.indexOf("}}", shellStart));
 
-test("the outer box owns the paper background and isolates screen backdrops", () => {
-  assert.match(outerBox, /backgroundColor: M\.paper/);
-  assert.match(outerBox, /isolation: "isolate"/);
+// An isolating box trapped every sheet under the full-screen forms portalled into body, so the paper is its own layer.
+test("the paper is a fixed layer behind screen backdrops, and the outer box makes no stacking context", () => {
+  assert.match(outerBox, /position: "fixed", inset: 0, zIndex: -2, pointerEvents: "none", backgroundColor: M\.paper/);
+  assert.equal(outerBox.match(/backgroundColor/g).length, 1, "the paper layer is the one background");
+  assert.doesNotMatch(outerBox, /isolation:|transform:/);
 });
 
 test("the measured shell has no background of its own and a 280px floor", () => {

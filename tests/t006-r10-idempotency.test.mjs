@@ -319,24 +319,6 @@ test("an answer too long to keep: the retry hears it was saved; a long refusal i
   }
 });
 
-test("a retry across the release finds the first answer in the old store, until 30 December", needsSqlite, async (t) => {
-  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-28T10:00:00+08:00") });
-  const db = makeDb();
-  let runs = 0;
-  const handler = (c) => c.json({ run: ++runs }, 201);
-  await route(db.DB, handler)();
-  const bodyHash = keys(db)[0].body_hash ?? keys(db)[0].bodyHash;
-  db.sqlite.exec("DELETE FROM idempotency_keys");
-  const asked = [];
-  const kv = { get: async (k) => (asked.push(k), { state: "complete", bodyHash, status: 201, body: { run: "before the release" } }) };
-  const send = route(db.DB, handler, { SESSION_CACHE: kv });
-  assert.deepEqual(await (await send()).json(), { run: "before the release" });
-  assert.deepEqual([runs, asked, keys(db).length], [1, ["idem:org-a:POST /api/grn:k1"], 0]);
-  t.mock.timers.setTime(Date.parse("2026-12-30T00:00:00+08:00"));
-  assert.deepEqual(await (await send()).json(), { run: 2 });
-  assert.equal(asked.length, 1, "nobody waits for it any more");
-});
-
 // Client half: when the key must survive (the attempt is unresolved).
 const { serverAnswered, resultAnswered } = await import(
   pathToFileURL(resolve(process.cwd(), "src/lib/idempotency-key.ts")).href

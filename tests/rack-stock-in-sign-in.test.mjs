@@ -33,16 +33,16 @@ CREATE TABLE users (id TEXT, email TEXT, role TEXT, orgId TEXT, isActive INTEGER
 CREATE TABLE user_sessions (token TEXT PRIMARY KEY, userId TEXT, createdAt TEXT, expiresAt TEXT, last_seen_at TEXT);
 `;
 
-async function world() {
+async function world(busy = false) {
   const far = Date.now() + 30 * 86400000;
   const user = (id, role) => ({ id, email: `${id}@example.test`, role, orgId: "hookka", isActive: 1, displayName: `ZZ ${id}` });
   const d = sqliteD1(DDL, {
     rack_locations: [{ id: "r1", rack: "A1" }],
     workers: [{ id: "w1", empNo: "EMP-001", name: "ZZ Worker", status: "ACTIVE" }],
     worker_tokens: [{ token: "worker-token", workerId: "w1", issuedAt: Date.now(), expires_at: far }],
-    users: [user("boss", "SUPER_ADMIN"), user("seller", "SALES")],
+    users: [user("boss", "SUPER_ADMIN"), user("seller", "SALES"), user("other", "SALES")],
     user_sessions: await Promise.all(
-      ["boss", "seller"].map(async (id) => ({ token: await sessionRowKey(`${id}-session`), userId: id, expiresAt: new Date(far).toISOString() })),
+      ["boss", "seller", "other"].map(async (id) => ({ token: await sessionRowKey(`${id}-session`), userId: id, expiresAt: new Date(far).toISOString() })),
     ),
   });
   // to_jsonb is Postgres; SQLite gets the same answer spelled its own way.
@@ -52,6 +52,9 @@ async function world() {
       .replace("(to_jsonb(u) ->> 'must_change_password') AS must_change", "NULL AS mustChange")
       .replace("(to_jsonb(s) ->> 'fixed_end') AS fixed_end", "NULL AS fixedEnd")),
   };
+  const ask = DB.prepare;
+  const noAnswer = () => Promise.reject(Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" }));
+  if (busy) DB.prepare = (sql) => (/role_permissions|user_permission/i.test(sql) ? { bind: () => ({ all: noAnswer, first: noAnswer }), all: noAnswer, first: noAnswer } : ask(sql));
   const app = new Hono();
   app.use("*", async (c, next) => {
     c.set("DB", DB);
@@ -115,6 +118,17 @@ test("an office session needs the warehouse permission, the CSRF echo, and is re
   assert.equal((await w.call("r1", office("boss"))).body.signedInAs, "ZZ boss");
   assert.equal((await w.stockIn(office("boss"))).status, 200);
   assert.deepEqual(w.written(), ["ZZ boss"]);
+});
+
+test("a database that does not answer about the rights is busy, not a refusal", needsSqlite, async () => {
+  const w = await world(true);
+  for (const r of [await w.stockIn(office("other")), await w.call("r1", office("other"))]) {
+    assert.equal(r.status, 503, JSON.stringify(r.body));
+    assert.notEqual(r.body.code, "NO_PERMISSION");
+    assert.match(r.body.error, /Try again|try again/);
+  }
+  assert.equal(w.racked(), 0);
+  assert.equal((await w.stockIn(worker())).status, 200, "a worker's own sign-in does not ask for office rights");
 });
 
 // The app's fetch wrapper leaves the page on a 401, so an office session that

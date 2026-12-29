@@ -364,8 +364,7 @@ app.get("/", async (c) => {
     // it also projected computeFullList, so the Delivery page paid the whole
     // SELECT * rebuild on any snapshot miss. Same narrow treatment, same
     // shared snapshot table under its own cache_key. Every scalar it returns is
-    // a straight passthrough in rowToSO (`row.X ?? ""`), and its items are
-    // sorted by lineNo — both reproduced below, so output is unchanged.
+    // a straight passthrough in rowToSO (`row.X ?? ""`).
     // ── ?fields=orders-due[&top=N] — its OWN narrow read ───────────────────
     //
     // The /m Home "Orders due this week" card used the BARE list. Measured on
@@ -520,46 +519,23 @@ app.get("/", async (c) => {
 
     if (c.req.query("fields") === "delivery-refs" && !includeArchive && serviceOrderFilter === "false" && !isCustomerScoped(c)) {
       const computeDeliveryRefs = async () => {
-        const [sos, items] = await Promise.all([
-          db
-            .prepare(
-              `SELECT id, company_so_id, customer_id, customer_so, customer_so_id,
-                      customer_po, customer_po_id, reference, hookka_expected_dd
-                 FROM ${soSourceSql} ${orgWhere}${fullClause}
-                ORDER BY created_at DESC, id DESC`,
-            )
-            .bind(...orgParams, ...fullScope.binds)
-            .all<Record<string, unknown>>(),
-          db
-            .prepare(
-              `SELECT salesOrderId, productCode, unitPriceSen, lineNo FROM ${itemsSourceSql}
-                WHERE salesOrderId IN (SELECT id FROM ${soSourceSql} ${orgWhere}${fullClause})`,
-            )
-            .bind(...orgParams, ...fullScope.binds)
-            .all<Record<string, unknown>>(),
-        ]);
+        const sos = await db
+          .prepare(
+            `SELECT id, company_so_id, customer_id, customer_so, customer_so_id,
+                    customer_po, customer_po_id, reference, hookka_expected_dd
+               FROM ${soSourceSql} ${orgWhere}${fullClause}
+              ORDER BY created_at DESC, id DESC`,
+          )
+          .bind(...orgParams, ...fullScope.binds)
+          .all<Record<string, unknown>>();
         // Dual-keyed reads: the pg shim camelCases columns, but never assume it.
         const g = (r: Record<string, unknown>, camel: string, snake: string) =>
           (r[camel] ?? r[snake]) as unknown;
-        const bySO = new Map<string, Array<{ productCode: string; unitPriceSen: number | undefined; lineNo: number }>>();
-        for (const r of items.results ?? []) {
-          const soId = String(g(r, "salesOrderId", "sales_order_id") ?? "");
-          if (!soId) continue;
-          const row = {
-            productCode: String(g(r, "productCode", "product_code") ?? ""),
-            unitPriceSen: g(r, "unitPriceSen", "unit_price_sen") as number | undefined,
-            lineNo: Number(g(r, "lineNo", "line_no") ?? 0),
-          };
-          const arr = bySO.get(soId);
-          if (arr) arr.push(row);
-          else bySO.set(soId, [row]);
-        }
         const str = (r: Record<string, unknown>, camel: string, snake: string) =>
           String(g(r, camel, snake) ?? "");
         const data = (sos.results ?? []).map((s) => {
-          const id = String(g(s, "id", "id") ?? "");
           return {
-            id,
+            id: String(g(s, "id", "id") ?? ""),
             companySOId: str(s, "companySOId", "company_so_id"),
             customerId: g(s, "customerId", "customer_id"),
             customerSO: str(s, "customerSO", "customer_so"),
@@ -568,9 +544,6 @@ app.get("/", async (c) => {
             customerPOId: str(s, "customerPOId", "customer_po_id"),
             reference: str(s, "reference", "reference"),
             hookkaExpectedDD: str(s, "hookkaExpectedDD", "hookka_expected_dd"),
-            items: (bySO.get(id) ?? [])
-              .sort((a, b) => a.lineNo - b.lineNo)
-              .map((it) => ({ productCode: it.productCode, unitPriceSen: it.unitPriceSen })),
           };
         });
         return { success: true as const, data, total: data.length };
@@ -579,7 +552,7 @@ app.get("/", async (c) => {
       return c.json(
         await withSnapshot(
           db,
-          { tableName: "sales_orders_list_snapshot", sourceTables: ["sales_orders", "sales_order_items"] },
+          { tableName: "sales_orders_list_snapshot", sourceTables: ["sales_orders"] },
           getOrgId(c),
           computeDeliveryRefs,
           "delivery-refs",
