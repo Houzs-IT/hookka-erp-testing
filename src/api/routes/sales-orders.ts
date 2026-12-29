@@ -61,6 +61,7 @@ import {
 } from "../lib/stock-allocations";
 import { ensureStockOrderSchema } from "../lib/stock-orders";
 import { fewTrips, joinedBatch, joinedReads } from "../lib/db-reads";
+import { tuples } from "../lib/sql-values";
 import { freshReads } from "../lib/worker-perf";
 import {
   deliveryNos, linesLeftShort, loadDeliveryHolds, loadOrderCover, piecesTheCancelSentBack, planHeldBack, planStockFirst,
@@ -3975,7 +3976,7 @@ app.put("/:id", async (c) => {
       // priceAsOf are constant for this request, so each distinct product /
       // fabric is read once (was a 3N query storm before memoisation).
       const linePricer = createLinePricer(
-        c.var.DB,
+        fewTrips(c.var.DB),
         mergedIsServiceOrder ? null : customerId,
         priceAsOf,
       );
@@ -4232,7 +4233,17 @@ app.put("/:id", async (c) => {
           "DELETE FROM sales_order_items WHERE salesOrderId = ?",
         ).bind(id),
       );
-      for (const item of newItems) {
+      const itemRows = newItems.map((item) => [
+        item.id, id, item.lineNo, item.lineSuffix,
+        item.productId, item.productCode, item.productName, item.itemCategory, item.sizeCode, item.sizeLabel,
+        item.fabricCode, item.quantity, item.gapInches, item.divanHeightInches,
+        item.divanPriceSen, item.legHeightInches, item.legPriceSen, item.specialOrder,
+        item.specialOrderPriceSen, item.totalHeightPriceSen, serializeCustomSpecials(item.customSpecials),
+        item.basePriceSen, item.unitPriceSen, item.discountSen, item.lineTotalSen, item.notes, item.repairScope,
+      ]);
+      const overrideRows = newItems.flatMap(({ _priceOverride: o, _lineIndex }) =>
+        o ? [[o.id, id, existing.companySOId ?? "", _lineIndex, o.originalPrice, o.overridePrice, o.reason, o.approvedBy, now]] : []);
+      if (newItems.length > 0) {
         statements.push(
           c.var.DB.prepare(
             // repairScope: unquoted camelCase folds to the runtime-added
@@ -4242,58 +4253,19 @@ app.put("/:id", async (c) => {
                fabricCode, quantity, gapInches, divanHeightInches,
                divanPriceSen, legHeightInches, legPriceSen, specialOrder,
                specialOrderPriceSen, totalHeightPriceSen, customSpecials, basePriceSen, unitPriceSen, discountSen, lineTotalSen, notes, repairScope)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          ).bind(
-            item.id,
-            id,
-            item.lineNo,
-            item.lineSuffix,
-            item.productId,
-            item.productCode,
-            item.productName,
-            item.itemCategory,
-            item.sizeCode,
-            item.sizeLabel,
-            item.fabricCode,
-            item.quantity,
-            item.gapInches,
-            item.divanHeightInches,
-            item.divanPriceSen,
-            item.legHeightInches,
-            item.legPriceSen,
-            item.specialOrder,
-            item.specialOrderPriceSen,
-            item.totalHeightPriceSen,
-            serializeCustomSpecials(item.customSpecials),
-            item.basePriceSen,
-            item.unitPriceSen,
-            item.discountSen,
-            item.lineTotalSen,
-            item.notes,
-            item.repairScope,
-          ),
+             VALUES ${tuples(itemRows)}`,
+          ).bind(...itemRows.flat()),
         );
-
-        if (item._priceOverride) {
-          statements.push(
-            c.var.DB.prepare(
-              `INSERT INTO price_overrides
-                 (id, soId, soNumber, lineIndex, originalPrice, overridePrice,
-                  reason, approvedBy, timestamp)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            ).bind(
-              item._priceOverride.id,
-              id,
-              existing.companySOId ?? "",
-              item._lineIndex,
-              item._priceOverride.originalPrice,
-              item._priceOverride.overridePrice,
-              item._priceOverride.reason,
-              item._priceOverride.approvedBy,
-              now,
-            ),
-          );
-        }
+      }
+      if (overrideRows.length > 0) {
+        statements.push(
+          c.var.DB.prepare(
+            `INSERT INTO price_overrides
+               (id, soId, soNumber, lineIndex, originalPrice, overridePrice,
+                reason, approvedBy, timestamp)
+             VALUES ${tuples(overrideRows)}`,
+          ).bind(...overrideRows.flat()),
+        );
       }
     }
 
@@ -4748,7 +4720,8 @@ app.put("/:id", async (c) => {
           const heldBack = await planHeldBack(fresh, {
             orgId: getOrgId(c), salesOrderId: id, now, reason: "Order edited", actor: stockActor,
           });
-          const { plan, toProduce } = await planStockFirst(fresh, getOrgId(c), freshSO, freshItems, stockActor, now, {
+          // joinedReads: it asks for the spare stock of every product, in one trip.
+          const { plan, toProduce } = await planStockFirst(joinedReads(c.var.DB), getOrgId(c), freshSO, freshItems, stockActor, now, {
             ownPiecesAreFree: true, pickedPoIds: heldBack.ordinary, reason: "Order edited",
           });
           // Shared with the CO PUT (HK-0208): archive printed PACKING tokens,
