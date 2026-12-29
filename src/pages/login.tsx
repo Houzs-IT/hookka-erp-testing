@@ -14,6 +14,7 @@
 // a 401.
 // ---------------------------------------------------------------------------
 import { humanizeError } from "@/lib/humanize-error";
+import { cachedFetchJson } from "@/lib/cached-fetch";
 import { useState, useEffect } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Mail, Lock, Eye, EyeOff, ArrowRight, Sun, Moon, Check } from "lucide-react";
@@ -307,15 +308,9 @@ export default function LoginPage() {
     // The store app is the phone screens on every device; an iPad would
     // otherwise be sent to the desktop site with no way back.
     if (isNativeApp()) return "/m";
-    try {
-      const res = await fetch("/api/auth/me/permissions", {
-        credentials: "include",
-      });
-      const body = (await res.json()) as { home?: string };
-      if (body?.home) return body.home;
-    } catch {
-      /* fall through */
-    }
+    // Asks again by itself when the database is busy, and keeps the saved answer.
+    const body = await cachedFetchJson<{ home?: string }>("/api/auth/me/permissions");
+    if (body?.home) return body.home;
     // Everyone has Settings, so this is never a dead end.
     return "/settings";
   }

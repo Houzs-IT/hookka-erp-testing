@@ -236,6 +236,17 @@ test("GET packing-rack-tokens resolver: read-only mode never mints, alters or up
   for (const q of db.sql) assert.match(q.trim(), /^SELECT/i, `read-only: ${q}`);
 });
 
+test("printing 200 stickers asks as often as printing one", async () => {
+  const asked = async (n) => {
+    const cards = Array.from({ length: n }, (_, i) => ({ id: `jc-${i}`, productionOrderId: "po1", wipLabel: `Box ${i}`, status: "PENDING" }));
+    const db = fakeDb(cards, {});
+    await resolvePackingRackTokens(db, new Map([["SO-1-01|Box 0", { poNo: "SO-1-01", pieceName: "Box 0" }]]), true, {}, {});
+    return db.sql.length;
+  };
+  await asked(1); // the first call also makes sure the column is there
+  assert.equal(await asked(200), await asked(1));
+});
+
 test("Fibre stickers: the page's set (packing header, x/N within the SO, Fibre QR)", async () => {
   const units = { po1: [unit(sofaA, 1)], po2: [unit(sofaB, 1)], po3: [unit(pillow, 1)] };
   const { read, asked } = fakeErp({ units });

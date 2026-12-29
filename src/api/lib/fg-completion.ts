@@ -214,7 +214,11 @@ function postLotCosts(db: D1Database, poIds: string[]): D1PreparedStatement[] {
                             AND m.refId = b.productionOrderId) AS material,
                         (SELECT COALESCE(SUM(l.totalCostSen), 0) FROM job_cards jc
                            JOIN cost_ledger l ON l.refId = jc.id AND l.refType = 'JOB_CARD' AND l.type = 'LABOR_POSTED'
-                          WHERE jc.productionOrderId = b.productionOrderId) AS labor
+                          WHERE jc.productionOrderId = b.productionOrderId)
+                        -- A piece written off and made again (order-pieces.ts): its labour stays on the order, as its material does.
+                        + (SELECT COALESCE(SUM(d.totalCostSen), 0) FROM cost_ledger d
+                            WHERE d.itemId = b.productionOrderId AND d.type = 'LABOR_POSTED'
+                              AND d.refType = 'JOB_CARD' AND d.refId LIKE 'damaged:%') AS labor
                    FROM fg_batches b
                   WHERE b.productionOrderId IN (${marks(poIds)}) AND ${isOpenLot}) AS c
           WHERE fg_batches.id = c.id`,

@@ -1,3 +1,28 @@
+/**
+ * In the seconds of a release the host can answer "not found" for a file that is
+ * there a moment later, and let the browser remember that for hours: a reload then
+ * shows the same broken page again (BUG-2026-12-29-144953). Every build file this page
+ * asked for is looked at; one that is remembered as missing is fetched anew.
+ */
+export async function refetchMissingFiles(): Promise<void> {
+  try {
+    const urls = new Set<string>();
+    document.querySelectorAll<HTMLElement>("script[src],link[href]").forEach((el) => {
+      urls.add((el as HTMLScriptElement).src || (el as HTMLLinkElement).href);
+    });
+    performance.getEntriesByType("resource").forEach((e) => urls.add(e.name));
+    const files = [...urls].filter((u) => u.startsWith(`${location.origin}/assets/`));
+    const look = files.map(async (u) => {
+      const res = await fetch(u);
+      if (!res.ok || /text\/html/i.test(res.headers.get("content-type") ?? "")) await fetch(u, { cache: "reload" });
+    });
+    // eslint-disable-next-line no-restricted-syntax -- a weak signal must not hold the reload back
+    await Promise.race([Promise.allSettled(look), new Promise((r) => setTimeout(r, 8_000))]);
+  } catch {
+    /* best-effort — fall through to the reload */
+  }
+}
+
 // Stale-chunk recovery — nuke the service worker + all Cache Storage so a forced
 // reload re-fetches everything fresh from the network.
 //
@@ -16,6 +41,7 @@
 // then needs only the page and the files that are really new. The last try
 // removes them too, in case one of them is damaged.
 export async function purgeServiceWorkerAndCaches(keepFiles = false): Promise<void> {
+  await refetchMissingFiles();
   try {
     if ("serviceWorker" in navigator) {
       const regs = await navigator.serviceWorker.getRegistrations();
