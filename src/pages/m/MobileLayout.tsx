@@ -518,19 +518,19 @@ export default function MobileLayout({ page }: { page?: ReactNode } = {}) {
       {/* Safe-area left/right (landscape notch / home indicator). The padding sits
           on this outer box so the measured shell below sees only the usable width,
           which keeps the layout mode and canSplitDetail honest. Zero on iPad/SE.
-          This box is the ONE paper background, and `isolation` makes it a stacking
-          context, so a screen's full-screen backdrop (zIndex -1, e.g. the Home glow)
-          paints above this paper but below the rail, header and content. The shell
-          below has no background of its own, or it would hide that backdrop. */}
+          The paper is a fixed layer at zIndex -2, so a screen's full-screen backdrop (zIndex -1, e.g. the Home glow)
+          paints above it but below the rail, header and content. Neither this box nor the shell below may have a
+          background of its own, or it would hide that backdrop. Neither may make a stacking context (isolation,
+          transform, z-index) either: full-screen forms are portalled into <body>, and every sheet, picker and confirm
+          drawn here must compare its zIndex with theirs, or it opens BEHIND the form. */}
       <div
         style={{
           minHeight: "100dvh",
-          backgroundColor: M.paper,
-          isolation: "isolate",
           paddingLeft: "env(safe-area-inset-left)",
           paddingRight: "env(safe-area-inset-right)",
         }}
       >
+      <div aria-hidden="true" style={{ position: "fixed", inset: 0, zIndex: -2, pointerEvents: "none", backgroundColor: M.paper }} />
       <div
         ref={shellRef}
         style={{

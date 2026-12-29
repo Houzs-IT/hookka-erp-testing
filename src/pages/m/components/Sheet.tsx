@@ -45,6 +45,10 @@ export function Sheet({ open: wanted, onClose, title, children, bare = false, ph
   const open = wanted && !tabHidden;
   const { mode, railWidth } = useResponsiveLayout();
   const dialogRef = useRef<HTMLDivElement>(null);
+  // Callers pass a new onClose on every render. Keyed on it, the effect below would run again after each letter typed in
+  // the sheet and move the focus to the first button.
+  const closeRef = useRef(onClose);
+  useEffect(() => { closeRef.current = onClose; });
   useEffect(() => {
     if (!open) return;
     const previousFocus = document.activeElement instanceof HTMLElement
@@ -54,7 +58,7 @@ export function Sheet({ open: wanted, onClose, title, children, bare = false, ph
     document.body.style.overflow = "hidden";
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        onClose();
+        closeRef.current();
         return;
       }
       if (e.key !== "Tab" || !dialogRef.current) return;
@@ -91,7 +95,7 @@ export function Sheet({ open: wanted, onClose, title, children, bare = false, ph
       document.body.style.overflow = previousOverflow;
       previousFocus?.focus();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
