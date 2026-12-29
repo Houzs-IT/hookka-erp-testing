@@ -10,13 +10,13 @@ import { storedPin } from "../../src/api/lib/auth-utils.ts";
 import { hashPassword } from "../../src/api/lib/password.ts";
 import { validatePasswordStrength } from "../../src/api/lib/password-strength.ts";
 import { REVIEW_ROLE, REVIEW_SCHEMA, reviewLoginProblems } from "../../src/api/lib/review-db.ts";
-import { REVIEW_EMAIL_DOMAIN, REVIEW_PREFIX } from "../../src/api/lib/review-route.ts";
+import { REVIEW_PREFIX } from "../../src/api/lib/review-route.ts";
+import { REVIEWER_EMAIL, REVIEWER_EMP_NO } from "../../src/api/lib/review-sign-ins.ts";
 import { assertStaysInside, readStructure, structureDifferences, writeStructure } from "./review-copy-schema.mjs";
 import { seedReviewData } from "./review-copy-seed.mjs";
 
 export const MARK = "hookka store-review copy";
-export const REVIEWER_EMAIL = `reviewer${REVIEW_EMAIL_DOMAIN}`;
-export const REVIEWER_EMP_NO = "REVIEW01";
+export { REVIEWER_EMAIL, REVIEWER_EMP_NO };
 const INVITE_DAYS = 3;
 export const REVIEW_CONNECTIONS = 10;
 

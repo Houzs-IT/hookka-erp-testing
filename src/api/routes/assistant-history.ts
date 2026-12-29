@@ -17,6 +17,7 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
+import { capList } from "../lib/list-cap";
 
 const app = new Hono<Env>();
 
@@ -95,11 +96,11 @@ app.get("/", async (c) => {
       `SELECT id, title, pinned, updated_at FROM assistant_conversations
         WHERE user_id = ? AND updated_at >= ?
         ORDER BY pinned DESC, updated_at DESC
-        LIMIT 200`,
+        LIMIT 201`,
     )
     .bind(userId, cutoffIso())
     .all<Row>();
-  const data = (res.results ?? []).map((r) => ({
+  const data = capList(c, res.results, 200).map((r) => ({
     id: r.id,
     title: r.title ?? "New chat",
     pinned: Number(r.pinned) === 1,

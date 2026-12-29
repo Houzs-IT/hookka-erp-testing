@@ -40,7 +40,8 @@ test("the /m shell makes no stacking context, so an in-shell sheet can rise abov
 
 test("a sheet does not take the focus back each time its caller renders (typing in a picker's search box)", () => {
   const sheet = src("components/Sheet.tsx");
-  assert.match(sheet, /\}, \[open\]\);/);
+  assert.match(sheet, /\}, \[open, leave\]\);/);
+  assert.match(sheet, /\}, \[confirm\]\);/); // `leave` stays the same function between renders
   assert.doesNotMatch(sheet, /\[open, onClose\]/);
 });
 

@@ -8,6 +8,7 @@ import { useResponsiveLayout } from "../../lib/responsive-layout";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { usePermissions } from "@/lib/use-permission";
 import { M } from "../../theme";
+import type { ProductionFilter } from "@/api/lib/customer-overdue-sets";
 import type { Period } from "../../../dashboards/dashboard-shared-lib";
 import { invoicesOfPeriodUrl, ORDER_HEADS_URL, parseDashPeriod } from "../../../../api/lib/dash-period";
 import type { SalesAccess, SalesData } from "./home-data";
@@ -233,6 +234,7 @@ export function SalesView({
   // The "Open …" links only show for a role that may read that module (the drill itself follows the dashboard access).
   const open = (resource: string, to: string) => (hasPermission(resource, "read") ? () => navigate(to) : null);
   const [sheet, setSheet] = useState<Sheet | null>(null);
+  const [prodFilter, setProdFilter] = useState<ProductionFilter>("all");
   const [custCat, setCustCat] = useState<CustCat>("all");
   const [sellCat, setSellCat] = useState<CustCat>("all");
   // The highlighted state belongs to the period it was picked in: another period starts clean.
@@ -278,8 +280,8 @@ export function SalesView({
       {!access.view ? null : (
         <>
           <div style={{ ...cell, ...full }}><KpiSection data={data} access={access} periodKey={periodKey} periodText={periodText} curYm={curYm} onOpen={(kind) => setSheet({ t: "kpi", kind })} /></div>
-          <div style={{ ...cell, ...full }}><CustomerOverdueCard enabled={access.view} /></div>
-          <div style={{ ...cell, ...full }}><UpcomingDueCard enabled={access.view} /></div>
+          <div style={{ ...cell, ...full }}><CustomerOverdueCard enabled={access.view} filter={prodFilter} onFilter={setProdFilter} /></div>
+          <div style={{ ...cell, ...full }}><UpcomingDueCard enabled={access.view} filter={prodFilter} /></div>
           <div style={{ ...cell, ...full }}><RevenueCard data={data} access={access} /></div>
           <div style={cell}><PipelineCard data={data} periodKey={periodKey} periodText={periodText} /></div>
           <div style={cell}><ForecastCard data={data} access={access} period={period} todayYmd={todayYmd} onLegend={() => setSheet({ t: "legend" })} /></div>

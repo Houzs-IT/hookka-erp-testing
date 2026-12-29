@@ -1,13 +1,16 @@
 // Sheet — bottom-sheet overlay used for filters, quick actions, and (later)
 // create/edit forms. Slides up from the bottom, dimmed backdrop, drag handle,
 // optional title. Closes on backdrop tap / Esc.
-import { type CSSProperties, type ReactNode, useEffect, useRef } from "react";
+import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { M, M_MAX_WIDTH } from "../theme";
 import { useResponsiveLayout } from "../lib/responsive-layout";
 import { useTabHidden } from "../../dashboards/keep-alive";
 import { useBackToClose } from "../lib/use-back-to-close";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import { closeUnlessKept } from "@/lib/escape-stack";
+import { DISCARD_TITLE } from "@/lib/use-discard-guard";
 
 type Props = {
   open: boolean;
@@ -31,6 +34,12 @@ type Props = {
   portal?: boolean;
   /** Phone Back closes this sheet instead of leaving the page (see use-back-to-close.ts). Omitted = off, as before. */
   backToClose?: boolean;
+  /**
+   * A tap beside the sheet (or Esc) asks "Discard your changes?" first, as the computer's
+   * popups do. `true` = the caller knows something is unsaved; "typed" = as soon as anything in the
+   * sheet was typed, ticked or picked from a list. The sheet's own Close and Cancel do not ask.
+   */
+  unsaved?: boolean | "typed";
 };
 
 /** Mounted only while a back-to-close sheet is open, so sheets without the prop need no router context. */
@@ -39,16 +48,40 @@ function BackToClose({ onClose }: { onClose: () => void }) {
   return null;
 }
 
-export function Sheet({ open: wanted, onClose, title, children, bare = false, phoneRadius = 20, panelStyle, portal = false, backToClose = false }: Props) {
+export function Sheet({ open: wanted, onClose, title, children, bare = false, phoneRadius = 20, panelStyle, portal = false, backToClose = false, unsaved }: Props) {
   // A sheet of a dashboard tab kept behind the others must not cover the one on screen.
   const tabHidden = useTabHidden();
   const open = wanted && !tabHidden;
   const { mode, railWidth } = useResponsiveLayout();
   const dialogRef = useRef<HTMLDivElement>(null);
-  // Callers pass a new onClose on every render. Keyed on it, the effect below would run again after each letter typed in
-  // the sheet and move the focus to the first button.
-  const closeRef = useRef(onClose);
-  useEffect(() => { closeRef.current = onClose; });
+  const [typed, setTyped] = useState(false);
+  if (typed && !wanted) setTyped(false); // the next opening starts clean
+  const { confirm } = useConfirm();
+  const state = useRef({ dirty: false, onClose });
+  useEffect(() => {
+    state.current = { dirty: unsaved === true || (unsaved === "typed" && typed), onClose };
+  });
+  const asking = useRef(false);
+  /** Leaving by accident is possible here: asks when something would be lost. */
+  const leave = useCallback(async () => {
+    if (asking.current) return;
+    asking.current = true;
+    try {
+      await closeUnlessKept({
+        dirty: state.current.dirty,
+        close: () => state.current.onClose(),
+        ask: () => confirm({
+          title: DISCARD_TITLE,
+          message: "What you entered here will be lost.",
+          confirmLabel: "Discard",
+          cancelLabel: "Keep editing",
+          danger: true,
+        }),
+      });
+    } finally {
+      asking.current = false;
+    }
+  }, [confirm]);
   useEffect(() => {
     if (!open) return;
     const previousFocus = document.activeElement instanceof HTMLElement
@@ -57,8 +90,9 @@ export function Sheet({ open: wanted, onClose, title, children, bare = false, ph
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const onKey = (e: KeyboardEvent) => {
+      if (asking.current) return; // the question on top answers the keys
       if (e.key === "Escape") {
-        closeRef.current();
+        void leave();
         return;
       }
       if (e.key !== "Tab" || !dialogRef.current) return;
@@ -95,7 +129,7 @@ export function Sheet({ open: wanted, onClose, title, children, bare = false, ph
       document.body.style.overflow = previousOverflow;
       previousFocus?.focus();
     };
-  }, [open]);
+  }, [open, leave]);
 
   if (!open) return null;
 
@@ -105,7 +139,7 @@ export function Sheet({ open: wanted, onClose, title, children, bare = false, ph
     {backToClose && <BackToClose onClose={onClose} />}
     <div
       data-overlay-backdrop
-      onClick={onClose}
+      onClick={() => void leave()}
       style={{
         position: "fixed",
         inset: 0,
@@ -121,6 +155,7 @@ export function Sheet({ open: wanted, onClose, title, children, bare = false, ph
       <div
         ref={dialogRef}
         onClick={(e) => e.stopPropagation()}
+        onInput={unsaved === "typed" && !typed ? () => setTyped(true) : undefined}
         role="dialog"
         aria-modal="true"
         aria-label={title || "Dialog"}

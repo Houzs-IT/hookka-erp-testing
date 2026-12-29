@@ -44,20 +44,14 @@ export const putGrn = (id: string, body: unknown) => send(`/api/grn/${encodeURIC
 export const putGrnArrival = (id: string, arrivalState: string) => send(`/api/grn/${encodeURIComponent(id)}/arrival`, "PUT", { arrival_state: arrivalState });
 export const putPi = (id: string, body: unknown) => send(`/api/purchase-invoices/${encodeURIComponent(id)}`, "PUT", body);
 
-/**
- * Sequential POSTs, 200 ms apart (create.tsx / index.tsx Split by Supplier:
- * keeps generatePoNo deterministic across the batch).
- */
+/** Split by Supplier: one POST per supplier, in turn, so the PO numbers follow the supplier order. */
 export async function postPoGroups(groups: Record<string, unknown>[]): Promise<{ ok: number; failures: string[] }> {
   let ok = 0;
   const failures: string[] = [];
-  for (let i = 0; i < groups.length; i++) {
-    const g = groups[i];
+  for (const g of groups) {
     const r = await send("/api/purchase-orders", "POST", g);
     if (r.ok) ok++;
     else failures.push(`${String(g.supplierName ?? "(unknown)")}: ${r.error}`);
-    // eslint-disable-next-line no-restricted-syntax -- fixed inter-request throttle inside an async submit loop (desktop create.tsx does the same)
-    if (i < groups.length - 1) await new Promise((res) => setTimeout(res, 200));
   }
   refreshProcurementCaches();
   return { ok, failures };

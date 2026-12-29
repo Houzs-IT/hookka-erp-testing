@@ -113,7 +113,7 @@ export function GrnReceiveSheet({ open, poId, onClose, onSubmit }: Props) {
   };
 
   return (
-    <Sheet open={open} onClose={onClose} title="Receive Goods (GRN)">
+    <Sheet unsaved="typed" open={open} onClose={onClose} title="Receive Goods (GRN)">
       <div style={{ padding: "4px 16px calc(16px + env(safe-area-inset-bottom))", overflowY: "auto", maxHeight: "calc(88dvh - 60px)" }}>
         {items.length === 0 ? (
           <div style={{ color: M.muted, fontSize: 13, padding: "20px 0", textAlign: "center" }}>Loading purchase order…</div>

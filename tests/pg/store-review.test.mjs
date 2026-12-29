@@ -228,6 +228,82 @@ test("My Pay shows the reviewer's finalised payslip and prints it", async () => 
   assert.ok(!paper.includes(SECRET));
 });
 
+test("nothing a reviewer presses can change, lock or remove a shared sign-in", async () => {
+  const [{ id: userId }] = await rows("SELECT id FROM review.users WHERE email = 'reviewer@store-review.invalid'");
+  const other = new Map();
+  const second = await call("POST", "/api/auth/login", { body: { email: "reviewer@store-review.invalid", password: PASSWORD }, jar: other });
+  assert.equal(second.status, 200, second.text);
+  const [session] = (await call("GET", "/api/auth/sessions", { jar: office })).body.data.filter((s) => !s.current);
+  const newPassword = "Another-Passphrase-9630";
+  const attempts = [
+    ["POST", "/api/auth/change-password", { oldPassword: PASSWORD, newPassword }],
+    ["POST", "/api/auth/reset-password", { token: "rv_x", newPassword }],
+    ["POST", "/api/auth/totp/setup-start", {}],
+    ["POST", "/api/auth/totp/enroll", {}],
+    ["POST", "/api/auth/totp/setup-confirm", { code: "000000" }],
+    ["POST", "/api/auth/totp/disable", { password: PASSWORD }],
+    ["POST", "/api/auth/sessions/revoke-others", {}],
+    ["DELETE", `/api/auth/sessions/${session.id}`],
+    ["PUT", `/api/users/${userId}`, { isActive: false, email: "moved@store-review.invalid" }],
+    ["DELETE", `/api/users/${userId}`],
+    ["POST", `/api/users/${userId}/reset-password`, { password: newPassword }],
+    ["POST", `/api/users/${userId}/reset-2fa`, {}],
+    ["PUT", `/api/user-permissions/${userId}`, { overrides: [] }],
+    ["DELETE", `/api/user-permissions/${userId}`],
+    ["PUT", "/api/organisations", { activeOrgId: "ohana" }],
+    ["POST", "/api/worker-auth/reset-pin", { empNo: "REVIEW01", phoneLast4: built.phoneLast4, newPin: "135790" }],
+    ["PUT", "/api/workers/rv-worker-01", { status: "INACTIVE", resignedAt: "2020-01-01" }],
+    ["DELETE", "/api/workers/rv-worker-01"],
+    ["POST", "/api/workers/rv-worker-01/set-pin", { pin: "135790" }],
+    ["POST", "/api/workers/bulk-generate-pins", {}],
+    ["POST", "/api/workers", { name: "Demo Twin", empNo: "review01", departmentId: "rv-dept-1" }],
+    ["PUT", "/api/workers/rv-worker-02", { empNo: "Review-01" }],
+    ["POST", "/api/workers", { name: "Demo Twin", empNo: ["REVIEW01"], departmentId: "rv-dept-1" }],
+    ["PUT", "/api/workers/rv-worker-02", { empNo: ["REVIEW01"] }],
+  ];
+  for (const [method, path, body] of attempts) {
+    const what = `${method} ${path}`;
+    const answer = await call(method, path, { body, jar: office });
+    assert.equal(answer.status, 409, `${what}: ${answer.text}`);
+    assert.match(answer.body.error, /shared by the app reviewers/, what);
+    const jar = new Map();
+    const signIn = await call("POST", "/api/auth/login", { body: { email: "reviewer@store-review.invalid", password: PASSWORD }, jar });
+    assert.equal(signIn.status, 200, `office after ${what}: ${signIn.text}`);
+    assert.ok(!signIn.body.totpRequired, what);
+    const worker = await call("POST", "/api/worker-auth/login", { body: { empNo: "REVIEW01", pin: "246810" } });
+    assert.ok(worker.body.token, `worker after ${what}: ${worker.text}`);
+    assert.equal((await call("GET", "/api/auth/me", { jar: office })).status, 200, what);
+    assert.equal((await call("GET", "/api/auth/me", { jar: other })).status, 200, `the other reviewer after ${what}`);
+    assert.equal((await call("GET", "/api/worker-auth/me", { headers: phone })).status, 200, what);
+  }
+  const removal = await call("POST", "/api/worker/account-removal", { headers: phone, body: {} });
+  assert.equal(removal.status, 201, removal.text);
+  assert.equal((await call("GET", "/api/worker-auth/me", { headers: phone })).status, 200);
+  const edit = await call("PUT", "/api/workers/rv-worker-02", { jar: office, body: { position: "Operator" } });
+  assert.equal(edit.status, 200, `other invented people stay editable: ${edit.text}`);
+});
+
+test("wrong tries from many addresses do not lock a shared sign-in", async () => {
+  const from = (n) => ({ "cf-connecting-ip": `203.0.113.${n}` });
+  const email = "reviewer@store-review.invalid";
+  for (let n = 1; n <= 35; n++) {
+    const wrong = await call("POST", "/api/worker-auth/login", { body: { empNo: "REVIEW01", pin: "000000" }, headers: from(n) });
+    assert.equal(wrong.status, 401, `wrong PIN ${n}: ${wrong.text}`);
+  }
+  for (let n = 1; n <= 25; n++) {
+    const wrong = await call("POST", "/api/auth/login", { body: { email, password: "Wrong-Passphrase-0000" }, headers: from(n) });
+    assert.equal(wrong.status, 401, `wrong password ${n}: ${wrong.text}`);
+  }
+  const worker = await call("POST", "/api/worker-auth/login", { body: { empNo: "REVIEW01", pin: "246810" }, headers: from(200) });
+  assert.ok(worker.body.token, worker.text);
+  const signedIn = await call("POST", "/api/auth/login", { body: { email, password: PASSWORD }, headers: from(200) });
+  assert.equal(signedIn.status, 200, signedIn.text);
+  // One address guessing is still stopped.
+  let last;
+  for (let n = 0; n < 11; n++) last = await call("POST", "/api/worker-auth/login", { body: { empNo: "REVIEW01", pin: "000000" }, headers: from(201) });
+  assert.equal(last.status, 429, last.text);
+});
+
 test("the reviewer leads a team, has a quality check, outsource papers and standard times today", async () => {
   const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
   const me = await call("GET", "/api/worker-auth/me", { headers: phone });
