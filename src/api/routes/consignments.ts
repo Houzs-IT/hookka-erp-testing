@@ -15,7 +15,7 @@ import { todayYmdMY } from "../../lib/utils";
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
-import { customerScopeSql } from "../lib/customer-scope";
+import { customerScopeSql, denyForeignCustomerWrite } from "../lib/customer-scope";
 import { getOrgId, withOrgScope } from "../lib/tenant";
 import { emitAudit } from "../lib/audit";
 import {
@@ -105,6 +105,8 @@ app.post("/", async (c) => {
   if (denied) return denied;
   try {
     const body = await c.req.json();
+    const notTheirs = await denyForeignCustomerWrite(c, String(body.customerId ?? ""));
+    if (notTheirs) return notTheirs;
     const customer = await c.var.DB.prepare(
       "SELECT id, name FROM customers WHERE id = ?",
     )

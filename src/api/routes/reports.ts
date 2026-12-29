@@ -699,7 +699,7 @@ app.post("/brief/send", async (c) => {
 // repair before knowing the shape of the damage.
 // ---------------------------------------------------------------------------
 app.get("/cogs-integrity.json", async (c) => {
-  const denied = await requirePermission(c, "sales-orders", "read");
+  const denied = await requirePermission(c, "cost-ledger", "read");
   if (denied) return denied;
   try {
     const rows = await checkCogsIntegrity(
@@ -741,16 +741,38 @@ app.get("/ocr-code-misses.json", async (c) => {
 });
 
 app.get("/compliance.json", async (c) => {
-  const denied = await requirePermission(c, "sales-orders", "read");
+  // The Hookka (daily) Report sits under `dashboard` (lib/role-policy.ts).
+  const denied = await requirePermission(c, "dashboard", "read");
   if (denied) return denied;
   try {
     const data = await buildComplianceCached(c, getOrgId(c));
-    return c.json({ success: true, data });
+    const seesCost = await hasPermission(c, "cost-ledger", "read");
+    return c.json({ success: true, data: seesCost ? data : withoutCostCheck(data) });
   } catch (err) {
     console.error("[reports/compliance.json] failed:", err);
     return c.json({ success: false, error: "report generation failed" }, 500);
   }
 });
+
+/** The report for a reader without cost figures: the cost check is not part of
+ *  it, so it is neither listed, counted nor reported as failed to run. */
+export function withoutCostCheck(data: Record<string, unknown>): Record<string, unknown> {
+  const counts = (data.counts ?? {}) as Record<string, number | null>;
+  const unavailable = (data.unavailable ?? []) as { check: string }[];
+  const failed = unavailable.some((u) => u.check === "cogsIssues");
+  return {
+    ...data,
+    counts: {
+      ...counts,
+      cogsIssues: null,
+      total: Number(counts.total ?? 0) - Number(counts.cogsIssues ?? 0),
+      checksTotal: Number(counts.checksTotal ?? 0) - 1,
+      checksRun: Number(counts.checksRun ?? 0) - (failed ? 0 : 1),
+    },
+    unavailable: unavailable.filter((u) => u.check !== "cogsIssues"),
+    groups: { ...(data.groups as Record<string, unknown>), cogsIssues: [] },
+  };
+}
 
 // Snapshot-cached + serve-stale wrapper around collectComplianceData (perf
 // 2026-07-14). The Daily Report cold-computes ~6s over the whole order→
