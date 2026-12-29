@@ -1233,6 +1233,38 @@ const dict: Dict = {
     en: 'No past announcements',
   },
 
+  // ---- Reporting a notice or the person who posted it ----
+  'report.message': {
+    en: 'Report message',
+  },
+  'report.person': {
+    en: 'Report this person',
+  },
+  'report.rude': {
+    en: 'Rude or threatening',
+  },
+  'report.sexual': {
+    en: 'Sexual',
+  },
+  'report.spam': {
+    en: 'Not work related or spam',
+  },
+  'report.other': {
+    en: 'Something else',
+  },
+  'report.note': {
+    en: 'Note (optional)',
+  },
+  'report.send': {
+    en: 'Send report',
+  },
+  'report.thanks': {
+    en: 'Thank you. Your report was sent to the management.',
+  },
+  'report.failed': {
+    en: 'That report could not be sent. Please try again.',
+  },
+
   // ---- Location prompt (Feature B — cut "No GPS" punches) ----
   'home.locationNeededTitle': {
     en: 'Turn on location',

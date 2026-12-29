@@ -8,12 +8,14 @@ import { useNavigate } from "react-router-dom";
 import { FormSheet } from "../components";
 import { newAnnouncementSpec } from "../config/forms";
 import { type FormSpec } from "../config/form-types";
+import { usePostingRules } from "@/lib/use-posting-rules";
 
 export function useNewAnnouncementSheet(): { open: () => void; sheet: ReactNode } {
   const navigate = useNavigate();
+  const agreedToRules = usePostingRules();
   const [createSpec, setCreateSpec] = useState<FormSpec | null>(null);
   return {
-    open: () => setCreateSpec(newAnnouncementSpec()),
+    open: () => void agreedToRules().then((ok) => { if (ok) setCreateSpec(newAnnouncementSpec()); }),
     sheet: (
       <FormSheet
         open={createSpec != null}

@@ -16,6 +16,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
 import { useConfirm } from "@/components/ui/confirm-dialog";
+import { ReportContent } from "@/components/report-content";
+import { usePostingRules } from "@/lib/use-posting-rules";
+import { getCurrentUser } from "@/lib/auth";
 import {
   Megaphone,
   Plus,
@@ -386,6 +389,7 @@ function PostedAttachments({ attachments }: { attachments: Attachment[] }) {
 
 export default function AnnouncementsPage() {
   const { confirm } = useConfirm();
+  const agreedToRules = usePostingRules();
   const [items, setItems] = useState<Announcement[]>([]);
   const [loading, setLoading] = useState(true);
   const [title, setTitle] = useState("");
@@ -583,6 +587,7 @@ export default function AnnouncementsPage() {
       setError("Title is required");
       return;
     }
+    if (!(await agreedToRules())) return;
     setPosting(true);
     try {
       // Derive the targeting payload from the chosen audience. ALL sends empty
@@ -1048,6 +1053,9 @@ export default function AnnouncementsPage() {
                           ? ` · hides ${fmtDateTime(a.expiresAt)}`
                           : ""}
                       </p>
+                      {a.createdBy !== getCurrentUser()?.id && (
+                        <ReportContent kind="announcement" target={a.id} personToo />
+                      )}
                       <ReadReceiptPanel
                         announcement={a}
                         onFlash={showFlash}

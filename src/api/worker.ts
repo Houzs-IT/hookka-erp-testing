@@ -1755,6 +1755,7 @@ import mailCenter from "./routes/mail-center";
 // across browsers/users via the backend; personal layout stays in localStorage.
 import datagridLayouts from "./routes/datagrid-layouts";
 import { announcementsAdmin, announcementsWorker } from "./routes/announcements";
+import { contentReportsOffice, contentReportsWorker } from "./routes/content-reports";
 import orderPieces from "./routes/order-pieces";
 import { workOrdersAdmin, workOrdersWorker } from "./routes/work-orders";
 import { registerEntityAudit } from "./lib/entity-audit-routes";
@@ -1793,6 +1794,8 @@ app.route("/api/worker-auth", workerAuth);
 // wins matching (same reasoning as the /api/worker-auth ordering note).
 app.route("/api/announcements", announcementsAdmin);
 app.route("/api/worker/announcements", announcementsWorker);
+app.route("/api/worker/content-reports", contentReportsWorker);
+app.route("/api/content-reports", contentReportsOffice);
 app.route("/api/worker/outsource-issues", outsourceIssuesWorker);
 app.route("/api/outsource-issues", outsourceIssuesAdmin);
 // Production Order documents (PRD-YYMM-NNN). Worker half first, as above.

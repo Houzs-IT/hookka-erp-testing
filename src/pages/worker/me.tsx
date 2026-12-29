@@ -36,6 +36,7 @@ import {
   AnnouncementMedia,
   type Announcement,
 } from "./announcement-media";
+import { ReportAnnouncement } from "./report-announcement";
 import { AnnouncementCategoryBadge } from "@/components/announcement-category-badge";
 import { ask, isLastAsked, replyOrder } from "./reply-order";
 import {
@@ -1412,6 +1413,7 @@ export default function WorkerMePage() {
                                   <AnnouncementMedia
                                     attachments={a.attachments}
                                   />
+                                  <ReportAnnouncement id={a.id} />
                                   {a.createdAt && (
                                     <p className="mt-1 text-[10px] text-[#9CA3AF]">
                                       {fmtDay(a.createdAt)}

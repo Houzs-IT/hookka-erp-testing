@@ -532,5 +532,15 @@
   "load.missing": "Sebahagian maklumat tidak dapat dimuatkan. Apa yang anda lihat mungkin tidak lengkap.",
   "load.retry": "Cuba lagi",
   "load.slow": "Talian perlahan — masih mencuba.",
-  "tasks.oldest": "Tertua"
+  "tasks.oldest": "Tertua",
+  "report.message": "Lapor mesej",
+  "report.person": "Lapor orang ini",
+  "report.rude": "Kasar atau mengugut",
+  "report.sexual": "Lucah",
+  "report.spam": "Bukan urusan kerja atau spam",
+  "report.other": "Lain-lain",
+  "report.note": "Nota (tidak wajib)",
+  "report.send": "Hantar laporan",
+  "report.thanks": "Terima kasih. Laporan anda telah dihantar kepada pihak pengurusan.",
+  "report.failed": "Laporan tidak dapat dihantar. Sila cuba lagi."
 }
