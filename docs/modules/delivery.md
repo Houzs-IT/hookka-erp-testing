@@ -110,6 +110,7 @@ the optional "Capture POD" button on the DO page.
 4. **Delivery Agent** — `app.get("/brief.json")` (`delivery-agent.ts:144`) serves `collectDeliveryBrief` (`lib/:633`);
    `app.post("/proposals/generate")` (`:165`) → `generateDeliveryProposals` (`lib/:868`); approve `:260` / reject just below.
    Cheapest-3PL routing via `loadStateRateCard` / `cheapestForState` in `src/api/lib/delivery-agent.ts`.
+   It covers every customer, so every `/api/delivery-agent` path answers 403 to a sales account and the page hides the tab from it.
 5. **Consignment Note** — `app.post("/")` `consignment-notes.ts:798` (create), `app.post("/:id/return")` (`:1073`),
    `app.post("/:id/convert-to-invoice")` (`:1419`), `app.post("/:id/notify-customer")` (`:1771`), `app.put("/:id")` (`:2109`).
 
@@ -138,7 +139,7 @@ the optional "Capture POD" button on the DO page.
 | `applyDeliveryOrderUpdate` | `delivery-orders/_helpers.ts:4194` | DO edit + transition apply |
 | `buildDoDeliveredSoAndInvoice` / `computeDoInvoiceLines` | `delivery-orders/_helpers.ts:1558 / 1342` | DELIVERED→INVOICED SO + invoice build |
 | `queueDoCustomerNotice` | `delivery-orders/_helpers.ts:3637` | Recipient chain + idempotent email claim |
-| `app.post("/packing-list-first")` | `src/api/routes/delivery-orders.ts:951` | PL-first auto-split create |
+| `app.post("/packing-list-first")` | `src/api/routes/delivery-orders.ts:959` | PL-first auto-split create |
 | `createPackingListCore` | `src/api/routes/packing-lists.ts:637` | Truck-run packing-list build |
 | `collectDeliveryBrief` / `generateDeliveryProposals` | `src/api/lib/delivery-agent.ts:633 / 868` | Agent brief + proposals |
 | `cheapestForState` / `loadStateRateCard` | `src/api/lib/delivery-agent.ts` | Cheapest-3PL routing |

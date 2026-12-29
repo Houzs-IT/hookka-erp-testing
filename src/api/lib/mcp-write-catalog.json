@@ -4224,7 +4224,7 @@
     "id"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/consignment-notes",
    "audit": "route (before+after)",
    "deletesRows": {
@@ -4267,7 +4267,7 @@
     "type"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
@@ -4302,7 +4302,7 @@
     "vehicleType"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/consignment-notes",
    "audit": "route (before+after)",
    "deletesRows": {
@@ -4622,7 +4622,7 @@
     "type"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
@@ -4657,7 +4657,7 @@
     "status"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/consignments/:id",
    "audit": "route (before+after)",
    "deletesRows": {
@@ -11879,7 +11879,7 @@
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "never",
@@ -11897,7 +11897,7 @@
     "rawName"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "high",
@@ -15576,7 +15576,7 @@
     "pos"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",

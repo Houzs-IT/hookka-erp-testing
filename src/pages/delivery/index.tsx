@@ -52,6 +52,7 @@ import {
   Upload,
 } from "lucide-react";
 import DeliveryAgentTab from "./agent-tab";
+import { getCurrentUser } from "@/lib/auth";
 import type { DeliveryOrder, ThreePLProvider, Customer } from "@/types";
 import DoQrDialog from "@/components/delivery/do-qr-dialog";
 import { fetchDoQrDataUrl } from "@/lib/do-qr";
@@ -930,6 +931,8 @@ export default function DeliveryPage() {
   // Top-level "Orders" / "3PL" / "Agent" tab — URL-synced so refresh and
   // back/forward both keep the user where they were.
   const [pageTab, setPageTab] = useUrlState<"orders" | "3pl" | "agent">("section", "orders");
+  // The assistant covers every customer; the server refuses a salesperson.
+  const showAgent = getCurrentUser()?.role?.toUpperCase() !== "SALES";
   const [showImport, setShowImport] = useState(false);
   const [deliveryOrders, setDeliveryOrders] = useState<DeliveryOrderRow[]>([]);
   // Whole-table search matches (across every status), populated only while a
@@ -5076,20 +5079,22 @@ export default function DeliveryPage() {
         >
           <Users className="h-4 w-4" /> 3PL Providers
         </button>
-        <button
-          onClick={() => setPageTab("agent")}
-          className={`flex items-center gap-2 px-4 pb-3 pt-1 text-sm font-medium border-b-2 transition-colors cursor-pointer ${
-            pageTab === "agent"
-              ? "border-[#6B5C32] text-[#6B5C32]"
-              : "border-transparent text-[#6B7280] hover:text-[#1F1D1B]"
-          }`}
-        >
-          <Bot className="h-4 w-4" /> Delivery Agent
-        </button>
+        {showAgent && (
+          <button
+            onClick={() => setPageTab("agent")}
+            className={`flex items-center gap-2 px-4 pb-3 pt-1 text-sm font-medium border-b-2 transition-colors cursor-pointer ${
+              pageTab === "agent"
+                ? "border-[#6B5C32] text-[#6B5C32]"
+                : "border-transparent text-[#6B7280] hover:text-[#1F1D1B]"
+            }`}
+          >
+            <Bot className="h-4 w-4" /> Delivery Agent
+          </button>
+        )}
       </div>
 
       {/* Delivery Agent — proposal-first TMS surface (see agent-tab.tsx). */}
-      {pageTab === "agent" && <DeliveryAgentTab />}
+      {pageTab === "agent" && showAgent && <DeliveryAgentTab />}
 
       {pageTab === "orders" && <>
       {/* Header */}

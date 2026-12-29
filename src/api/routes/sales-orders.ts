@@ -878,9 +878,11 @@ app.post("/check-customer-pos", async (c) => {
   }));
 
   // One entry per ASKED po, in the order asked, so the caller can zip it back.
+  const hidden = await foreignRecordIds(c, "sales_order", rows.map((r) => r.id));
   const data = asked.map((p) => {
     const hits = rows.filter(
       (r) =>
+        !hidden.has(r.id) &&
         r.customerPO === p.customerPO &&
         // Narrow by customer only when the caller supplied one AND the stored
         // row has one — an older row with no customerId must still match.
