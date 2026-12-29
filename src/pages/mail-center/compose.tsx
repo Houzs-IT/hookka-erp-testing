@@ -624,13 +624,14 @@ export function ComposeDialog({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between gap-2 border-t border-[#E2DDD8] bg-[#FAF9F7] px-4 py-3">
+        {/* Wraps on a phone, so Send is never pushed off the screen. */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E2DDD8] bg-[#FAF9F7] px-4 py-3">
           <p className="text-[11px] text-[#6B7280]">
             {noMailbox
               ? ""
               : `Sent via Brevo from ${fromAddress || "your mailbox"}.`}
           </p>
-          <div className="flex items-center gap-2">
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
             <Button
               variant="outline"
               size="sm"
