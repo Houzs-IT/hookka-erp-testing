@@ -234,19 +234,26 @@ export async function loadDeptRevenue(db: Db, orgId: string, from: string, to: s
   await ensureProductionOrderPriceColumns(db);
   const res = await db
     .prepare(
-      `WITH ${DEPT_DONE_SINCE_CTES}
-       SELECT d.departmentCode AS "deptCode",
-              substr(d.done_at::text, 1, 10) AS "day",
-              po.itemCategory AS "category",
-              ${PRODUCTION_ORDER_UNIT_PRICE_SQL} * po.quantity AS "totalSen",
-              po.quantity AS "qty",
-              COALESCE(po.salesOrderId, po.consignmentOrderId, po.id) AS "orderKey",
+      // An order is priced once, not once for every department it went through.
+      `WITH ${DEPT_DONE_SINCE_CTES},
+       days AS MATERIALIZED (
+         SELECT productionOrderId AS po_id, departmentCode AS dept, substr(done_at::text, 1, 10) AS day
+           FROM dept_done
+          WHERE done_at IS NOT NULL
+            AND substr(done_at::text, 1, 10) >= ?
+            AND substr(done_at::text, 1, 10) <= ?
+       ),
+       priced AS MATERIALIZED (
+       SELECT po.id AS po_id,
+              po.itemCategory AS category,
+              ${PRODUCTION_ORDER_UNIT_PRICE_SQL} * po.quantity AS total_sen,
+              po.quantity AS qty,
+              COALESCE(po.salesOrderId, po.consignmentOrderId, po.id) AS order_key,
               CASE WHEN w.has_hb = 1 AND w.has_divan = 1 THEN 'SET'
                    WHEN w.has_hb = 1 THEN 'HB'
                    WHEN w.has_divan = 1 THEN 'DIVAN'
-                   ELSE 'UNKNOWN' END AS "bedPiece"
-         FROM dept_done d
-         JOIN production_orders po ON po.id = d.productionOrderId
+                   ELSE 'UNKNOWN' END AS bed_piece
+         FROM production_orders po
          LEFT JOIN LATERAL (
            SELECT MAX(CASE WHEN UPPER(wj.wipType) = 'HEADBOARD' THEN 1 ELSE 0 END) AS has_hb,
                   MAX(CASE WHEN UPPER(wj.wipType) = 'DIVAN' THEN 1 ELSE 0 END) AS has_divan
@@ -256,11 +263,14 @@ export async function loadDeptRevenue(db: Db, orgId: string, from: string, to: s
          ${PRODUCTION_ORDER_PRICE_JOINS_SQL}
         WHERE po.orgId = ?
           AND po.itemCategory IN ('SOFA','BEDFRAME','ACCESSORY')
-          AND d.done_at IS NOT NULL
-          AND substr(d.done_at::text, 1, 10) >= ?
-          AND substr(d.done_at::text, 1, 10) <= ?`,
+          AND po.id IN (SELECT po_id FROM days)
+       )
+       SELECT d.dept AS "deptCode", d.day AS "day", p.category AS "category", p.total_sen AS "totalSen",
+              p.qty AS "qty", p.order_key AS "orderKey", p.bed_piece AS "bedPiece"
+         FROM days d
+         JOIN priced p ON p.po_id = d.po_id`,
     )
-    .bind(from, orgId, from, to)
+    .bind(from, from, to, orgId)
     .all<{
       deptCode: string | null;
       day: string | null;

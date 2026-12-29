@@ -74,7 +74,7 @@ test("forceShowKeys exempts rows from the per-column TEXT and VALUE filters", ()
   // rule: a filter set after the row was completed does count, HK-0229).
   assert.match(
     g,
-    /matchesFilter\(getNestedValue\(row, key\), val\) \|\| skips\(row, `text:\$\{key\}`, false\)/,
+    /matchesFilter\(getNestedValue\(row, key\)[^|]*, val\) \|\| skips\(row, `text:\$\{key\}`, false\)/,
     "Force-shown rows must bypass the per-column TEXT filters " +
       "(`matchesFilter(...) || skips(...)`).",
   );

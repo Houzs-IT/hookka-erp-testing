@@ -219,10 +219,11 @@ test("the page sends five at a time, in order, and sends no more once an answer 
     assert.equal(status, "DELIVERED");
     if (sent.length === 2) return Response.json({ success: false, error: "Not today" }, { status: 403 });
     if (sent.length === 3) throw new TypeError("Failed to fetch");
-    return Response.json({ success: true, data: { results: ids.map((id) => ({ id, ok: id !== "do2", status: id === "do2" ? 400 : 200, error: id === "do2" ? "Already cancelled" : null })) } });
+    return Response.json({ success: true, data: { results: ids.map((id) => ({ id, ok: id !== "do2", status: id === "do2" ? 400 : 200, error: id === "do2" ? "Already cancelled" : null, ...(id === "do3" ? { invoiceHeld: "do3 has no price" } : {}) })) } });
   };
   try {
-    const { succeededIds, failures } = await saveDoStatuses(ids(21), "DELIVERED");
+    const { succeededIds, failures, held } = await saveDoStatuses(ids(21), "DELIVERED");
+    assert.deepEqual(held, ["do3 has no price"]);
     assert.deepEqual(sent.map((s) => s.length), [5, 5, 5]);
     assert.deepEqual(sent.flat(), ids(15));
     assert.deepEqual(succeededIds, ["do1", "do3", "do4", "do5"]);

@@ -4,15 +4,17 @@ import { UNCLEAR_SAVE, humanizeError, isUnclearSave, serverWords } from "./human
  *  gives up after 30 s, and the emails of one request share the 30 s it gets after its answer. */
 export const DO_STATUS_BATCH = 5;
 
-type Saved = { id: string; ok: boolean; status: number; error: string | null };
+type Saved = { id: string; ok: boolean; status: number; error: string | null; invoiceHeld?: string };
 
-/** Moves ticked delivery orders on: a few per request, one request at a time. */
+/** Moves ticked delivery orders on: a few per request, one request at a time.
+ *  held = why a delivered order has no invoice, when a price is missing. */
 export async function saveDoStatuses(
   ids: string[],
   status: "LOADED" | "DELIVERED",
-): Promise<{ succeededIds: string[]; failures: { id: string; error: string }[] }> {
+): Promise<{ succeededIds: string[]; failures: { id: string; error: string }[]; held: string[] }> {
   const succeededIds: string[] = [];
   const failures: { id: string; error: string }[] = [];
+  const held: string[] = [];
   for (let at = 0; at < ids.length; at += DO_STATUS_BATCH) {
     const some = ids.slice(at, at + DO_STATUS_BATCH);
     try {
@@ -30,6 +32,7 @@ export async function saveDoStatuses(
       for (const one of body.data.results) {
         if (one.ok) succeededIds.push(one.id);
         else failures.push({ id: one.id, error: serverWords(one.error, one.status) });
+        if (one.invoiceHeld) held.push(one.invoiceHeld);
       }
     } catch (e) {
       // No clear answer: these may be saved, or still being saved. Nothing more goes out beside them.
@@ -39,5 +42,5 @@ export async function saveDoStatuses(
       break;
     }
   }
-  return { succeededIds, failures };
+  return { succeededIds, failures, held };
 }

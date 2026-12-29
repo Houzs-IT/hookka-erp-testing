@@ -31,6 +31,8 @@ export type DeliveryReturnPdfItem = {
 };
 export type DeliveryReturnPdf = {
   returnNo: string;
+  /** The day the goods came back. */
+  returnedOn?: string | null;
   companySOId?: string;
   doNo?: string;
   customerName?: string;
@@ -54,7 +56,7 @@ export function generateDeliveryReturnPdf(dr: DeliveryReturnPdf): void {
   let y = drawLetterhead(doc, {
     docTitle: "DELIVERY RETURN",
     docNo: dr.returnNo,
-    docDate: fmtDate(new Date().toISOString()),
+    docDate: fmtDate(dr.returnedOn),
     statusText: typeLabel(dr.returnType),
   });
   y += 4;

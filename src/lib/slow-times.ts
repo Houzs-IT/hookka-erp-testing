@@ -13,13 +13,15 @@ export type WaitRow = {
   endpoint: string;
   n: number;
   worstMs: number;
+  /** no answer reached the browser: the internet there was away, or it gave up waiting */
+  lost?: boolean;
 };
 export type OpenRow = { at: string; route: string; n: number };
 
 /** `requests` = what the page was waiting for, the most often slow first. */
-export type SlowPage = { name: string; waits: number; blank: number; people: number; worstMs: number; opens: number; requests: { path: string; n: number }[] };
+export type SlowPage = { name: string; waits: number; blank: number; /** of the waits, those in which an answer never came */ lost: number; people: number; worstMs: number; opens: number; requests: { path: string; n: number }[] };
 /** `fromMin` = minutes after midnight, Malaysia time. */
-export type SlowPart = { key: string; label: string; fromMin: number; hours: string; opens: number; waits: number; pages: SlowPage[] };
+export type SlowPart = { key: string; label: string; fromMin: number; hours: string; opens: number; waits: number; lost: number; pages: SlowPage[] };
 export type SlowTimes = { day: string; parts: SlowPart[] };
 
 const MYT_MS = 8 * 3_600_000;
@@ -58,13 +60,27 @@ export function pageName(route: string): string {
   return phone ? `${name} (phone)` : name;
 }
 
-type Acc = { opens: number; worstMs: number; asked: Map<string, number>; known: Map<string, { all: Set<number>; blank: Set<number> }>; unknown: Map<number, Map<string, number>>; unknownBlank: number };
-const emptyAcc = (): Acc => ({ opens: 0, worstMs: 0, asked: new Map(), known: new Map(), unknown: new Map(), unknownBlank: 0 });
+/** Nobody waits for these: the numbers in the menu, and the AI reading a scanned order while its list shows how far it is. */
+const BEHIND_THE_PAGE = /^\/api\/(shell\/badges|scan-queue\/batch\/[^/]+\/work)$/;
+
+type Acc = { opens: number; worstMs: number; asked: Map<string, number>; known: Map<string, { all: Set<number>; blank: Set<number>; lost: Set<number> }>; unknown: Map<number, Map<string, number>>; unknownLost: Map<number, number>; unknownBlank: number };
+const emptyAcc = (): Acc => ({ opens: 0, worstMs: 0, asked: new Map(), known: new Map(), unknown: new Map(), unknownLost: new Map(), unknownBlank: 0 });
 
 /** Minutes that follow each other are one wait. */
 function runs(minutes: Set<number>): number {
   let n = 0;
   for (const m of minutes) if (!minutes.has(m - 1)) n++;
+  return n;
+}
+/** Those of them with such a minute in it. */
+function runsWith(minutes: Set<number>, such: Set<number>): number {
+  let n = 0;
+  for (const m of minutes) {
+    if (minutes.has(m - 1)) continue;
+    let at = m;
+    while (minutes.has(at) && !such.has(at)) at++;
+    if (minutes.has(at)) n++;
+  }
   return n;
 }
 const sum = (list: Iterable<number>): number => [...list].reduce((a, b) => a + b, 0);
@@ -78,6 +94,7 @@ function toPage(name: string, a: Acc): SlowPage {
     name,
     waits: unknown + sum(known.map((k) => runs(k.all))),
     blank: a.unknownBlank + sum(known.map((k) => runs(k.blank))),
+    lost: sum(a.unknownLost.values()) + sum(known.map((k) => runsWith(k.all, k.lost))),
     people: a.known.size,
     worstMs: Math.round(a.worstMs),
     opens: a.opens,
@@ -102,21 +119,24 @@ export function slowTimes(day: string, waits: WaitRow[], opens: OpenRow[], shift
     if (a) a.opens += o.n;
   }
   for (const w of waits) {
+    if (!w.blank && BEHIND_THE_PAGE.test(w.endpoint)) continue;
     const a = acc(w.at, w.route);
     if (!a) continue;
     const minute = minuteUtc(w.at);
     a.worstMs = Math.max(a.worstMs, w.worstMs);
     if (w.endpoint) a.asked.set(w.endpoint, (a.asked.get(w.endpoint) ?? 0) + w.n);
     if (w.who) {
-      const k = a.known.get(w.who) ?? { all: new Set<number>(), blank: new Set<number>() };
+      const k = a.known.get(w.who) ?? { all: new Set<number>(), blank: new Set<number>(), lost: new Set<number>() };
       k.all.add(minute);
       if (w.blank) k.blank.add(minute);
+      if (w.lost) k.lost.add(minute);
       a.known.set(w.who, k);
     } else {
       const byRequest = a.unknown.get(minute) ?? new Map<string, number>();
       byRequest.set(w.endpoint, (byRequest.get(w.endpoint) ?? 0) + w.n);
       a.unknown.set(minute, byRequest);
       if (w.blank) a.unknownBlank += w.n;
+      if (w.lost) a.unknownLost.set(minute, Math.max(a.unknownLost.get(minute) ?? 0, w.n));
     }
   }
   return {
@@ -130,6 +150,7 @@ export function slowTimes(day: string, waits: WaitRow[], opens: OpenRow[], shift
         hours: hoursOf(p),
         opens: sum(all.map((x) => x.opens)),
         waits: sum(all.map((x) => x.waits)),
+        lost: sum(all.map((x) => x.lost)),
         pages: all.filter((x) => x.waits > 0).sort((x, y) => y.waits - x.waits || y.worstMs - x.worstMs),
       };
     }),

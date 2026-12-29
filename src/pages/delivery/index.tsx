@@ -609,6 +609,11 @@ const DO_SEARCH_KEYS = [
   "customerName",
   "vehicleNo",
 ];
+/** The delivery states of a DO, as its State column shows them. */
+const statesOfRow = (row: DeliveryOrderRow): string =>
+  Array.from(
+    new Set((row.items || []).map((it) => (it as DOItem & { hubState?: string }).hubState).filter(Boolean)),
+  ).join(", ") || row.hubState || row.hubBranch;
 const PO_SEARCH_KEYS = [
   "salesOrderNo",
   "poNo",
@@ -2924,6 +2929,7 @@ export default function DeliveryPage() {
         pl.packingNo,
         false,
         plQrDataUrl,
+        pl.createdAt,
       );
     } catch (e) {
       toast.error(humanizeError(e, "Failed to generate packing list"));
@@ -3221,13 +3227,14 @@ export default function DeliveryPage() {
     successVerb: string,
   ) => {
     if (doIds.length === 0) return;
-    const { succeededIds, failures } = await saveDoStatuses(doIds, nextStatus);
+    const { succeededIds, failures, held } = await saveDoStatuses(doIds, nextStatus);
     if (failures.length) {
       toast.error(`${failures.length} of ${doIds.length} failed: ${failures[0].error}`);
     } else {
       toast.success(`${doIds.length} delivery orders ${successVerb}`);
       setSelectedIds(new Set());
     }
+    if (held.length) toast.warning(held.join(" "));
     // A bulk transition to DELIVERED auto-creates invoices + CLOSEs SOs on the
     // backend; without these broadcasts the Invoices/Sales lists stay stale
     // until a manual refresh (2026-07-04 cache sweep — matched the single
@@ -3400,6 +3407,7 @@ export default function DeliveryPage() {
         // on file, nothing was emailed. Warn (non-blocking) so the operator
         // knows to add the email + Resend.
         warnIfNoCustomerEmail(row, "DELIVERED");
+        if (result.data.invoiceHeld) toast.warning(result.data.invoiceHeld);
         fetchData();
       } else if (result.reason === "mismatch") {
         toast.error(formatMismatchError(result.diffs));
@@ -4224,6 +4232,7 @@ export default function DeliveryPage() {
         // onSelectionChange so incomplete-set rows can't reach Create DO.
         key: "setStatus" as keyof ReadyPORow,
         label: "Set Status",
+        filterAccessor: (row) => (row.setComplete ? "Can ship" : "Waiting"),
         type: "text",
         width: "190px",
         align: "left",
@@ -4330,6 +4339,7 @@ export default function DeliveryPage() {
       {
         key: "_select",
         label: "",
+        noFilter: true,
         width: "40px",
         align: "center",
         render: (_value, row) => {
@@ -4357,6 +4367,7 @@ export default function DeliveryPage() {
         label: "Packing List",
         width: "110px",
         align: "center",
+        filterAccessor: (row) => doPackingMap.get(row.id) ?? "",
         render: (_value, row) => {
           const inPL = doPackingMap.get(row.id);
           return inPL ? (
@@ -4371,6 +4382,7 @@ export default function DeliveryPage() {
       {
         key: "_view",
         label: "",
+        noFilter: true,
         width: "46px",
         align: "center",
         render: (_value, row) => (
@@ -4419,11 +4431,13 @@ export default function DeliveryPage() {
       },
       { key: "doNo", label: "DO No.", type: "docno", width: "120px", sortable: true, cellClassName: (r) => cancelledDocNoClass(r.status) },
       {
+        // No such field on the row: the name stays because saved column layouts know it.
         key: "customerCount",
         label: "Customers",
         type: "text",
         width: "150px",
         sortable: true,
+        filterAccessor: (row) => row.customerName,
         // Counts distinct customers across the items via salesOrderNo →
         // (we don't have a per-item customer field; use the DO's own
         // customerName as the primary, and bump the count if dropPoints
@@ -4455,18 +4469,9 @@ export default function DeliveryPage() {
         // row.hubState (resolved server-side via delivery_hubs.state on hubId)
         // over the legacy hubBranch (which mirrors customerState — frequently
         // NULL on production rows even when hubId is set).
-        render: (_value, row) => {
-          const states = Array.from(
-            new Set(
-              (row.items || [])
-                .map((it) => (it as DOItem & { hubState?: string }).hubState)
-                .filter((s): s is string => Boolean(s))
-            )
-          );
-          const display =
-            states.length > 0 ? states.join(", ") : row.hubState || row.hubBranch;
-          return <span className="text-[#4B5563]">{display || "-"}</span>;
-        },
+        filterAccessor: statesOfRow,
+        sortAccessor: statesOfRow,
+        render: (_value, row) => <span className="text-[#4B5563]">{statesOfRow(row) || "-"}</span>,
       },
       {
         key: "salesOrderNos",
@@ -4736,7 +4741,7 @@ export default function DeliveryPage() {
           }
           fetchData();
         },
-        disabled: row.status !== "LOADED",
+        disabled: row.status !== "LOADED" && row.status !== "IN_TRANSIT",
       },
       {
         // Driver-leaves-warehouse step. Backend transition LOADED →

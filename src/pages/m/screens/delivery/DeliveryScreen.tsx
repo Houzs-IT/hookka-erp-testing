@@ -204,13 +204,14 @@ export function DeliveryScreen() {
 
   const runMoves = async (dos: RawRow[], target: BulkTarget, verb: string) => {
     setBusy("bulk");
-    const { succeeded, failures } = await runBulk(dos, target);
+    const { succeeded, failures, held } = await runBulk(dos, target);
     setBusy(null);
     if (failures.length) toast.show(`${failures.length} of ${dos.length} failed: ${failures[0]}`, "error");
     else {
       toast.show(`${dos.length} delivery order${dos.length === 1 ? "" : "s"} ${verb}`, "success");
       clearSelection();
     }
+    if (held.length) toast.show(held.join(" "), "warning");
     browse.refresh();
     stats.refresh();
     pls.refresh();

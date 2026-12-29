@@ -91,7 +91,7 @@ export default function ProductionOrdersPage() {
     { key: "stockQty", label: "For stock", width: "90px", align: "right" },
     { key: "dueDate", label: "Production date", width: "140px", render: (_v, r) => <ProductionDate key={`${r.id}|${r.dueDate}`} order={r} canEdit={canEdit} onSaved={changed} className={late(r, r.dueDate)} /> },
     { key: "firstDue", label: "Expected DD", width: "100px", render: (_v, r) => <span className={late(r, r.firstDue)}>{dmy(r.firstDue)}</span> },
-    { key: "print", label: "Paper", width: "90px", render: (_v, r) => (
+    { key: "print", noFilter: true, label: "Paper", width: "90px", render: (_v, r) => (
       <button type="button" aria-label={`Print ${r.orderNo}`} onClick={(e) => { e.stopPropagation(); void print([r]); }} className="flex items-center gap-1 rounded-md border border-[#E2DDD8] bg-white px-2 py-1 text-xs hover:bg-[#F0ECE9]"><Printer className="h-3.5 w-3.5" />Print</button>
     ) },
     { key: "source", label: "Opened from", width: "120px", render: (_v, r) => SOURCE[r.source] },

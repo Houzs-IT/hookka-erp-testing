@@ -9744,7 +9744,7 @@ async function reportSnapshot(
       // ask again once the rebuild has landed (owner 2026-11-10: the Monthly
       // P&L's Edit forecast saves, then reads this copy back; as the Financial
       // Dashboard, #1280, src/lib/stale-refresh.ts).
-      { staleWhileRevalidate: true, maxAgeMs: REPORT_SNAPSHOT_MAX_AGE_MS, onServedStale: (copy) => { served.stale = copy; }, onCopy: (at) => { served.builtAt = at; } },
+      { staleWhileRevalidate: !c.get("freshCopy"), maxAgeMs: REPORT_SNAPSHOT_MAX_AGE_MS, onServedStale: (copy) => { served.stale = copy; }, onCopy: (at) => { served.builtAt = at; } },
     );
     return c.json({ ...payload, ...(served.stale ? { stale: served.stale } : {}), ...(served.builtAt ? { builtAt: served.builtAt } : {}) });
   } catch (e) {
@@ -17997,7 +17997,7 @@ app.get("/dashboard", async (c) => {
     // the first open after a Forecast save showed the old figures;
     // src/lib/stale-refresh.ts). Outside the stored payload, so no
     // DASH_PAYLOAD_V bump.
-    { staleWhileRevalidate: true, onServedStale: (copy) => { dashServed.stale = copy; }, onCopy: (at) => { dashServed.builtAt = at; } },
+    { staleWhileRevalidate: !c.get("freshCopy"), onServedStale: (copy) => { dashServed.stale = copy; }, onCopy: (at) => { dashServed.builtAt = at; } },
   );
   return c.json({ success: true, data: dashPayload, ...(dashServed.stale ? { stale: dashServed.stale } : {}), ...(dashServed.builtAt ? { builtAt: dashServed.builtAt } : {}) });
 });

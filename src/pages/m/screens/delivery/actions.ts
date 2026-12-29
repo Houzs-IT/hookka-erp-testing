@@ -6,6 +6,7 @@
 //     as detail.tsx handleSubmitPOD;
 //   • paperwork complete     → POST /:id/resolve-incomplete, as detail.tsx;
 //   • revive a cancelled DO  → POST /:id/revive + read-back, as index.tsx;
+//   • undo a delivery        → POST /:id/reverse-to-dispatched + read-back, as index.tsx;
 //   • lorry                  → PUT {lorryId}, as detail.tsx assignLorry;
 //   • bulk dispatch/deliver  → POST /bulk-status, up to five DOs per request,
 //     one request at a time, as index.tsx runBulkDoTransition;
@@ -106,6 +107,18 @@ export async function reviveDo(id: string): Promise<WriteResult> {
   return toWriteResult(result, "Failed to revive");
 }
 
+/** Undo a delivery marked by mistake. The server's refusal (payment, note, return) is shown as is. */
+export async function reverseToDispatched(id: string): Promise<WriteResult> {
+  const result = await verifiedSave<RawRow>({
+    endpoint: `/api/delivery-orders/${encodeURIComponent(id)}/reverse-to-dispatched`,
+    method: "POST",
+    body: {},
+    readback: () => readDo(id),
+    expect: { status: "LOADED" },
+  });
+  return toWriteResult(result, "Failed to reverse");
+}
+
 /** `fromStatus` = the status the screen showed when the user tapped. BUG-2026-12-01-654
  *  (mobile QA D-M6): a phone left open on an old copy could apply a move to a DO
  *  someone else had already moved, because the DO PUT has no version check. The
@@ -179,12 +192,13 @@ export function noticeToast(queued: number, kind: "DISPATCHED" | "DELIVERED"): s
 }
 
 /** Bulk Mark dispatched / Mark delivered, through the same requests as the desktop buttons. */
-export async function runBulk(dos: RawRow[], target: BulkTarget): Promise<{ succeeded: RawRow[]; failures: string[] }> {
-  const { succeededIds, failures } = await saveDoStatuses(dos.map((d) => s(d, "id")), target);
+export async function runBulk(dos: RawRow[], target: BulkTarget): Promise<{ succeeded: RawRow[]; failures: string[]; held: string[] }> {
+  const { succeededIds, failures, held } = await saveDoStatuses(dos.map((d) => s(d, "id")), target);
   refreshDeliveryCaches();
   const doNoOf = new Map(dos.map((d) => [s(d, "id"), s(d, "doNo")]));
   return {
     succeeded: dos.filter((d) => succeededIds.includes(s(d, "id"))),
     failures: failures.map((f) => `${doNoOf.get(f.id)}: ${f.error}`),
+    held,
   };
 }

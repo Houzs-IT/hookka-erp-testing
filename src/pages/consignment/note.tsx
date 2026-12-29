@@ -2199,7 +2199,7 @@ export default function ConsignmentNotePage() {
       }
       await ensureCnExtras(rows.map((c) => c.id));
       const { printCnPackingList } = await import("@/lib/generate-cn-pdf");
-      printCnPackingList(rows.map(buildCnPdfData));
+      printCnPackingList(rows.map(buildCnPdfData), pl.createdAt);
     } catch (e) {
       toast.error(
         humanizeError(e, "Failed to generate packing list"),
@@ -2658,6 +2658,7 @@ export default function ConsignmentNotePage() {
       {
         key: "_productCode",
         label: "Product Code",
+        filterAccessor: (row) => row.items[0]?.productCode ?? "",
         type: "text",
         width: "150px",
         sortable: false,
@@ -2683,6 +2684,7 @@ export default function ConsignmentNotePage() {
       {
         key: "_sizeLabel",
         label: "Size",
+        filterAccessor: (row) => row.items[0]?.sizeLabel ?? "",
         type: "text",
         width: "80px",
         sortable: false,

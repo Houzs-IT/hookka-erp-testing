@@ -318,6 +318,45 @@ test("goods that stayed but have no price of their own still use the order's fig
   nothingBilled(back);
 });
 
+test("a part came back and what stayed has no price: held with the reason, never sent at RM 0", needsSqlite, async () => {
+  const noMatch = (rows) => {
+    rows.production_orders.forEach((p) => { p.lineNo = 9; });
+    rows.sales_order_items.forEach((l) => { l.productCode = `X-${l.productCode}`; });
+  };
+  const HELD = "DO-1 is delivered but not invoiced: part of it came back, and no sales order line gives a price for Bed 1 (BED1).";
+  const says = async (a) => {
+    nothingBilled(a);
+    refused(await a.send("GET", "/do/do1/billable-lines"), HELD);
+    refused(await a.send("POST", "/invoices", { deliveryOrderId: "do1" }), HELD);
+    refused(await a.send("POST", "/invoices", { deliveryOrderId: "do1", lines: [{ deliveryOrderItemId: "i1", quantity: 1 }] }), HELD);
+    const doc = ok(await a.send("GET", "/do/do1")).data;
+    assert.deepEqual([doc.invoiceHeld, "nothingToInvoice" in doc], [HELD, false]);
+    nothingBilled(a);
+  };
+  const door = world(noMatch);
+  await scan(door, ["po2"]);
+  await says(door);
+  const office = world(noMatch);
+  await giveBack(office, [ALL[1]]);
+  assert.equal((await deliver(office)).data.invoiceHeld, HELD);
+  await says(office);
+  const ticked = world(noMatch);
+  await giveBack(ticked, [ALL[1]]);
+  assert.deepEqual(ok(await ticked.send("POST", "/do/bulk-status", { ids: ["do1"], status: "DELIVERED" })).data.results,
+    [{ id: "do1", ok: true, status: 200, error: null, invoiceHeld: HELD }]);
+  await says(ticked);
+  const later = world(noMatch);
+  await deliver(later, { deliveryIncomplete: true });
+  await giveBack(later, [ALL[1]]);
+  assert.equal(ok(await later.send("POST", "/do/do1/resolve-incomplete")).data.invoiceHeld, HELD);
+  await says(later);
+  // The order line is put right: the reason goes, and what stayed is billed.
+  later.exec("UPDATE sales_order_items SET productCode = 'BED1' WHERE id = 'soi1'");
+  assert.equal("invoiceHeld" in ok(await later.send("GET", "/do/do1")).data, false);
+  ok(await later.send("POST", "/invoices", { deliveryOrderId: "do1" }));
+  assert.deepEqual(billed(later), ["i1 BED1 2 x 50000 = 100000"]);
+});
+
 test("what was charged for came back and only a free item stayed: nothing is charged", needsSqlite, async () => {
   const a = world((rows) => {
     const free = rows.sales_order_items.find((l) => l.productCode === "BED2");

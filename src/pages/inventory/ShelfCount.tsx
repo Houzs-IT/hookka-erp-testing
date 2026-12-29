@@ -87,13 +87,13 @@ export function ShelfCount({ kind, canSave, counted, setCounted, saving, setSavi
       { key: "deadStockQty", label: "Dead stock", width: "110px", align: "right" as const, sortable: true },
     ] : []),
     { key: "systemQty", label: "System", width: "90px", align: "right", sortable: true },
-    { key: "counted", label: "Counted", width: "110px", render: (_v, r) => (
+    { key: "counted", noFilter: true, label: "Counted", width: "110px", render: (_v, r) => (
       <div onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
         <Input type="number" min="0" inputMode="numeric" aria-label={`Counted ${r.code}`} value={counted[r.id] ?? ""} disabled={saving} onChange={(e) => { const v = e.target.value; setRefused((m) => without(m, [r.id])); setCounted((c) => ({ ...c, [r.id]: v })); }} className="h-7 text-xs px-2" />
       </div>
     ) },
     { key: "diff", label: "Difference", width: "110px", align: "right", sortable: true, render: (_v, r) => r.diff === null ? "" : <b className={r.diff < 0 ? "text-[#9A3A2D]" : r.diff > 0 ? "text-[#4F7C3A]" : "text-[#6B7280]"}>{r.diff > 0 ? "+" : ""}{r.diff}</b> },
-    { key: "outcome", label: "What will happen", width: "340px", render: (_v, r) => <span className="text-xs">{outcome(r)}</span> },
+    { key: "outcome", noFilter: true, label: "What will happen", width: "340px", render: (_v, r) => <span className="text-xs">{outcome(r)}</span> },
   ];
 
   async function post() {

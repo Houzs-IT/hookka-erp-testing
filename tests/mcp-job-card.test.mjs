@@ -143,7 +143,7 @@ test("refused: wrong stage, ambiguous or unknown order, unknown or ambiguous PIC
   assert.match((await go({ pic: "ZZTEST Nobody" })).text, /No worker matches/);
   assert.match((await go({ pic: "ZZTEST Aung" })).text, /matches 2 workers/);
   assert.match((await go({ production_order: "ZZTEST-PO-2612-002" })).text, /is Cancelled/);
-  assert.match((await go({ completed_date: "2026-12-31" })).text, /future/);
+  assert.match((await go({ completed_date: "2099-12-31" })).text, /future/);
   assert.equal(h.writes.length, 0);
   // Several cards of the stage: job_card picks one.
   h.w.orders["zz-po-1"].jobCards.push({ ...h.w.orders["zz-po-1"].jobCards[4], id: "zz-jc-15", wipLabel: "ZZTEST WIP 15" });

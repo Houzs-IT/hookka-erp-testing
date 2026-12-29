@@ -168,12 +168,14 @@ export function searchJumpTab(matchTabs: (DeliveryTab | null)[]): DeliveryTab | 
 // ---------------------------------------------------------------------------
 // DO detail actions (desktop detail.tsx STATUS_FLOW + extra buttons).
 // ---------------------------------------------------------------------------
-export type DoActionKey = "LOAD" | "DISPATCH" | "DELIVER" | "RESOLVE" | "CONVERT_INVOICE" | "REVIVE";
+export type DoActionKey = "LOAD" | "DISPATCH" | "DELIVER" | "RESOLVE" | "CONVERT_INVOICE" | "REVIVE" | "TO_DRAFT" | "TO_DISPATCHED" | "CANCEL";
 export type DoAction = { key: DoActionKey; label: string };
 
 export type DoDetailActions = {
   primary: DoAction | null;
   secondary: DoAction | null;
+  /** The ways back: the desktop list's right-click rows, enabled for the same statuses. */
+  back: DoAction[];
   /** Assign to Lorry — DRAFT / LOADED only. */
   canAssignLorry: boolean;
   /** Capture POD — LOADED / IN_TRANSIT / DELIVERED with no POD yet. */
@@ -199,9 +201,14 @@ export function doDetailActions(status: string, deliveryIncomplete: boolean, has
     primary = { key: "CONVERT_INVOICE", label: "Convert to Invoice" };
   }
   if (status === "CANCELLED") primary = { key: "REVIVE", label: REVIVE_DO_LABEL };
+  const back: DoAction[] = [];
+  if (status === "LOADED" || status === "IN_TRANSIT") back.push({ key: "TO_DRAFT", label: "Reverse to Pending Dispatch" });
+  if (status === "DELIVERED" || status === "INVOICED") back.push({ key: "TO_DISPATCHED", label: "Reverse to Dispatched" });
+  if (status && status !== "CANCELLED") back.push({ key: "CANCEL", label: "Cancel Delivery Order" });
   return {
     primary,
     secondary,
+    back,
     canAssignLorry: status === "DRAFT" || status === "LOADED",
     canCapturePod: !hasPod && ["LOADED", "IN_TRANSIT", "DELIVERED"].includes(status),
     canConvertToReturn: status === "DELIVERED" || status === "INVOICED",
@@ -249,14 +256,17 @@ export function staleStatusError(shown: string, live: string, label: (st: string
 }
 
 /** The status each action PUTs (RESOLVE posts /resolve-incomplete instead). */
-export const ACTION_TARGET: Record<Exclude<DoActionKey, "RESOLVE" | "CONVERT_INVOICE" | "REVIVE">, DOStatus> = {
+export const ACTION_TARGET: Record<Exclude<DoActionKey, "RESOLVE" | "CONVERT_INVOICE" | "REVIVE" | "TO_DISPATCHED">, DOStatus> = {
   LOAD: "LOADED",
   DISPATCH: "IN_TRANSIT",
   DELIVER: "DELIVERED",
+  TO_DRAFT: "DRAFT",
+  CANCEL: "CANCELLED",
 };
 // CONVERT_INVOICE has no target status: it opens the New Invoice form
 // (BUG-2026-12-01-642). The server refuses a bare PUT status=INVOICED.
-// REVIVE has its own endpoint (POST /:id/revive), not a status PUT.
+// REVIVE and TO_DISPATCHED have their own endpoints (POST /:id/revive and
+// /:id/reverse-to-dispatched), not a status PUT.
 
 /** Statuses the read-back accepts after each target (desktop advanceStatus:
  *  DELIVERED auto-creates the invoice and may land as INVOICED). */
@@ -291,6 +301,19 @@ export function actionConfirmLines(key: DoActionKey): ConfirmLine[] {
       ];
     case "REVIVE":
       return [{ icon: "info", text: REVIVE_DO_MESSAGE }];
+    case "TO_DRAFT":
+      return [{ icon: "info", text: "Moves this DO back to Pending Dispatch, so its items can be changed." }];
+    case "TO_DISPATCHED":
+      return [
+        { icon: "info", text: "For a DO marked delivered while some items were not sent. The delivery is undone; the DO keeps its number." },
+        { icon: "receipt", text: "Its invoice is voided. That is only possible while nothing is paid." },
+        { icon: "list", text: "Then reverse it to Pending Dispatch to take out the items that were not sent." },
+      ];
+    case "CANCEL":
+      return [
+        { icon: "warning", text: "Reverses the delivery: the units go back to stock and the items can go on a new delivery order." },
+        { icon: "info", text: "The DO stays on record as Cancelled. Revive as Draft brings it back." },
+      ];
   }
 }
 

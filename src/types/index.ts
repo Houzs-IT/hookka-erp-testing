@@ -464,6 +464,8 @@ export type DeliveryOrder = {
   deliveryIncomplete?: boolean;
   /** Everything on it came back: nothing to bill. */
   nothingToInvoice?: boolean;
+  /** Delivered, but not invoiced for a missing price: the reason to show. */
+  invoiceHeld?: string;
 };
 
 // --- Invoice Types ---

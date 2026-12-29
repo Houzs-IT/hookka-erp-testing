@@ -526,7 +526,7 @@ export function generateCnPdfBase64(data: CNPdfData): string {
 
 // Cover page: letterhead + one summary line per CN so the loader sees the
 // whole run at a glance before the full documents follow.
-function renderCnPackingSummary(doc: jsPDF, cns: CNPdfData[]) {
+function renderCnPackingSummary(doc: jsPDF, cns: CNPdfData[], madeOn?: string | null) {
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
   const m = 14;
@@ -537,7 +537,7 @@ function renderCnPackingSummary(doc: jsPDF, cns: CNPdfData[]) {
   const bodyY = drawLetterhead(doc, {
     docTitle: "CONSIGNMENT PACKING LIST",
     docNo: "",
-    docDate: `${cns.length} CN${cns.length === 1 ? "" : "s"}   |   Printed ${fmtDate(new Date().toISOString())}`,
+    docDate: `${cns.length} CN${cns.length === 1 ? "" : "s"}   |   ${madeOn ? fmtDate(madeOn) : `Printed ${fmtDate(new Date().toISOString())}`}`,
     companyInfo: {
       name: co.name,
       regNo: co.regNo,
@@ -663,10 +663,11 @@ function renderCnPackingSummary(doc: jsPDF, cns: CNPdfData[]) {
 // Entry point — caller passes the CNs already ordered (the CN list page
 // sorts by CN number ascending). Download only; there is no "view" twin
 // because the file regularly runs tens of pages.
-export function printCnPackingList(cns: CNPdfData[]) {
+// `madeOn`: the day a saved list was made; without it the paper says when it was printed.
+export function printCnPackingList(cns: CNPdfData[], madeOn?: string | null) {
   if (!cns || cns.length === 0) return;
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
-  renderCnPackingSummary(doc, cns);
+  renderCnPackingSummary(doc, cns, madeOn);
   // Each CN numbers its own pages "Page 1 of 2" (review H3-10).
   const starts = [1];
   cns.forEach((cn) => {

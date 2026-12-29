@@ -8919,12 +8919,14 @@
    "audit": "none",
    "deletesRows": {
     "tables": [
-     "(dynamic)"
+     "(dynamic)",
+     "rack_items"
     ],
     "soft": false,
     "allowed": [],
     "unallowed": [
-     "(dynamic)"
+     "(dynamic)",
+     "rack_items"
     ],
     "softAllowed": false,
     "replacesOwnLines": false

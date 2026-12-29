@@ -410,3 +410,16 @@ test("display helpers", () => {
 test("a Pending Delivery card taken from dead stock says so", () => {
   assert.ok(code("src/pages/m/screens/delivery/DeliveryCards.tsx").includes('po.fromDeadStock === true ? <TilePill tone="neutral" label="Dead stock" />'));
 });
+
+test("the phone can take a delivery order back, for the statuses the desktop list allows (owner 29 Dec 2026)", () => {
+  const back = (st) => doDetailActions(st, false, false).back.map((a) => a.key);
+  assert.deepEqual(["DRAFT", "LOADED", "IN_TRANSIT", "DELIVERED", "INVOICED", "CANCELLED"].map(back), [
+    ["CANCEL"], ["TO_DRAFT", "CANCEL"], ["TO_DRAFT", "CANCEL"], ["TO_DISPATCHED", "CANCEL"], ["TO_DISPATCHED", "CANCEL"], [],
+  ]);
+  assert.equal(ACTION_TARGET.TO_DRAFT, "DRAFT");
+  assert.equal(ACTION_TARGET.CANCEL, "CANCELLED");
+  for (const k of ["TO_DRAFT", "TO_DISPATCHED", "CANCEL"]) assert.ok(actionConfirmLines(k).length > 0);
+  const page = code("src/pages/m/screens/delivery/DeliveryDetailPhone.tsx");
+  assert.match(page, /canUpdate && acts\.back\.length > 0/, "only for who may change a delivery order");
+  assert.match(code("src/pages/m/screens/delivery/actions.ts"), /reverse-to-dispatched`,\s*method: "POST"/);
+});

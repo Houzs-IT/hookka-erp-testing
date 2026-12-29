@@ -1049,6 +1049,7 @@ export default function SupplierMaintenancePage() {
       {
         key: "actions",
         label: "Actions",
+        noFilter: true,
         width: "80px",
         align: "right",
         render: (_val: unknown, row: Supplier) => (
