@@ -509,7 +509,7 @@ const confirmSrc = read("src/api/routes/sales-orders.ts");
 
 test("allocation runs BEFORE production orders are built", () => {
   const alloc = confirmSrc.indexOf("const plan = await planAutoAllocation(");
-  const build = confirmSrc.indexOf("await createProductionOrdersForSO(c.var.DB, existing, itemsToProduce)");
+  const build = confirmSrc.indexOf("await createProductionOrdersForSO(few, existing, itemsToProduce)");
   assert.ok(alloc > 0, "auto-allocation call not found on the confirm path");
   assert.ok(build > 0, "the confirm path must build from itemsToProduce, not the raw items");
   assert.ok(

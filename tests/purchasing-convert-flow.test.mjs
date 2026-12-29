@@ -133,6 +133,12 @@ function makeDb() {
     if (m) {
       const table = m[1];
       const cols = m[2].split(",").map((c) => c.trim());
+      // Several rows in one statement: one row at a time through this same branch.
+      if (binds.length > cols.length) {
+        const one = `INSERT INTO ${table} (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`;
+        for (let i = 0; i < binds.length; i += cols.length) exec(one, binds.slice(i, i + cols.length));
+        return;
+      }
       const row = {};
       cols.forEach((col, i) => {
         row[col] = binds[i];

@@ -60,6 +60,7 @@ import {
   type AllocationActor,
 } from "../lib/stock-allocations";
 import { ensureStockOrderSchema } from "../lib/stock-orders";
+import { fewTrips, joinedBatch, joinedReads } from "../lib/db-reads";
 import { freshReads } from "../lib/worker-perf";
 import {
   deliveryNos, linesLeftShort, loadDeliveryHolds, loadOrderCover, piecesTheCancelSentBack, planHeldBack, planStockFirst,
@@ -2647,12 +2648,11 @@ app.post("/:id/confirm", async (c) => {
   const id = c.req.param("id");
   // The order was just edited, cancelled or reopened, and which stock pieces are
   // free changes by the minute: never decide on the 60 second read cache.
-  const fresh = freshReads(c.var.DB);
-  const existing = await fresh.prepare(
-    "SELECT * FROM sales_orders WHERE id = ?",
-  )
-    .bind(id)
-    .first<SalesOrderRow>();
+  const few = freshReads(fewTrips(c.var.DB));
+  const [existing, itemsRes] = await Promise.all([
+    few.prepare("SELECT * FROM sales_orders WHERE id = ?").bind(id).first<SalesOrderRow>(),
+    few.prepare("SELECT * FROM sales_order_items WHERE salesOrderId = ?").bind(id).all<SalesOrderItemRow>(),
+  ]);
   if (!existing) {
     return c.json({ success: false, error: "Order not found" }, 404);
   }
@@ -2701,6 +2701,8 @@ app.post("/:id/confirm", async (c) => {
     }
   }
 
+  const body = await c.req.json().catch(() => ({}) as Record<string, unknown>);
+  const items = itemsRes.results ?? [];
   // Customer PO uniqueness (BR-SO-010). SERVICE ORDERS ARE EXEMPT (Wei Siang
   // 2026-06-15): a service order (rework/repair) reuses the ORIGINAL order's
   // customer PO by design, so the original SO and any number of service orders
@@ -2709,40 +2711,36 @@ app.post("/:id/confirm", async (c) => {
   // confirmed ("Customer PO … already exists on SV-…"). So: skip the check
   // when confirming a service order, AND exclude service orders from the dup
   // lookup so a service order never blocks a normal sales order either.
-  if (existing.customerPOId && !existing.isServiceOrder) {
-    const dup = await c.var.DB.prepare(
-      `SELECT id, companySOId FROM sales_orders
-         WHERE id != ? AND customerPOId = ? AND customerId = ? AND status != 'CANCELLED'
-           AND (isServiceOrder IS NULL OR isServiceOrder = false)
-         LIMIT 1`,
-    )
-      .bind(id, existing.customerPOId, existing.customerId)
-      .first<{ id: string; companySOId: string | null }>();
-    if (dup) {
-      return c.json(
-        {
-          success: false,
-          error: `Customer PO ${existing.customerPOId} already exists on ${dup.companySOId ?? dup.id}. Each customer PO must be unique.`,
-        },
-        400,
-      );
-    }
+  const [dup, changedBy, incompleteProducts, actor] = await Promise.all([
+    existing.customerPOId && !existing.isServiceOrder
+      ? few.prepare(
+          `SELECT id, companySOId FROM sales_orders
+             WHERE id != ? AND customerPOId = ? AND customerId = ? AND status != 'CANCELLED'
+               AND (isServiceOrder IS NULL OR isServiceOrder = false)
+             LIMIT 1`,
+        )
+          .bind(id, existing.customerPOId, existing.customerId)
+          .first<{ id: string; companySOId: string | null }>()
+      : null,
+    actorName(c, body.changedBy, few),
+    findIncompleteBomProducts(few, items),
+    spareActor(c, few),
+  ]);
+  if (dup) {
+    return c.json(
+      {
+        success: false,
+        error: `Customer PO ${existing.customerPOId} already exists on ${dup.companySOId ?? dup.id}. Each customer PO must be unique.`,
+      },
+      400,
+    );
   }
 
-  const body = await c.req.json().catch(() => ({}) as Record<string, unknown>);
   // BUG-2026-12-01-656 (mobile QA polish 7): the status history names the signed-in user. Screens
   // sent changedBy "Admin" (desktop bulk confirm) or nothing, so the timeline said "by Admin".
-  body.changedBy = await actorName(c, body.changedBy);
+  body.changedBy = changedBy;
   const now = new Date().toISOString();
   const fromStatus = existing.status;
-
-  // Load SO items for PO cascade.
-  const itemsRes = await fresh.prepare(
-    "SELECT * FROM sales_order_items WHERE salesOrderId = ?",
-  )
-    .bind(id)
-    .all<SalesOrderItemRow>();
-  const items = itemsRes.results ?? [];
 
   // Hard restriction re-check at confirm. POST + PUT already block this,
   // but legacy data created before the rule shipped could still slip in
@@ -2771,7 +2769,6 @@ app.post("/:id/confirm", async (c) => {
   // BOM completeness guard — blocks confirm if any line's product has an
   // incomplete BOM. Runs BEFORE the status flip and PO cascade so a 422
   // leaves the SO in its prior status and no production_orders are created.
-  const incompleteProducts = await findIncompleteBomProducts(c.var.DB, items);
   if (incompleteProducts.length > 0) {
     return c.json(
       {
@@ -2815,7 +2812,7 @@ app.post("/:id/confirm", async (c) => {
     const pickMap =
       picks && typeof picks === "object" ? (picks as Record<string, unknown>) : {};
     const plan = await planAutoAllocation(
-      fresh,
+      few,
       getOrgId(c),
       existing,
       items.map((it) => ({
@@ -2865,7 +2862,7 @@ app.post("/:id/confirm", async (c) => {
 
   const { statements: poStmts, created: productionOrders, preExisting } =
     itemsToProduce.length > 0
-      ? await createProductionOrdersForSO(c.var.DB, existing, itemsToProduce)
+      ? await createProductionOrdersForSO(few, existing, itemsToProduce)
       : { statements: [], created: [], preExisting: false };
 
   const autoActions = preExisting
@@ -2893,10 +2890,10 @@ app.post("/:id/confirm", async (c) => {
   // state. CONFIRMED is retained as a transition node only for legacy rows.
   const statusChangeId = genStatusId();
   const confirmWrites = [
-    c.var.DB.prepare(
+    few.prepare(
       "UPDATE sales_orders SET status = 'IN_PRODUCTION', updated_at = ? WHERE id = ?",
     ).bind(now, id),
-    c.var.DB.prepare(
+    few.prepare(
       `INSERT INTO so_status_changes
          (id, soId, fromStatus, toStatus, changedBy, timestamp, notes, autoActions)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -2914,24 +2911,29 @@ app.post("/:id/confirm", async (c) => {
     ...allocationStmts,
   ];
   try {
-    await fresh.batch(confirmWrites);
+    await joinedBatch(few, confirmWrites);
   } catch (e) {
     // Another order took the same dead stock piece a moment ago.
     if (isDeadStockRace(e)) return c.json({ success: false, error: DEAD_STOCK_RACE_ERROR }, 409);
     throw e;
   }
+  // `few` remembers answers; the spare step must ask again after a lost race.
+  const saved = joinedReads(c.var.DB);
   // Every piece may already be finished: the order is then ready to ship.
   if (deadStockTaken > 0) {
-    await cascadePoCompletionToSO(fresh, [id]);
+    await cascadePoCompletionToSO(saved, [id]);
     await invalidateOrderCascadeSnapshots(c.var.DB, getOrgId(c), "sales");
   }
 
   // Finished floor pieces no order owns go to this order now. After the batch
   // on purpose: the order is confirmed whether this works or not.
-  const spare = await giveSpareToOrder(c, id, statusChangeId);
+  const spare = await giveSpareToOrder(c, id, statusChangeId, saved, actor);
   await invalidateProductionListCaches(c, getOrgId(c)); // last: a second write to one key within a second may be refused
 
-  const order = await fetchSOWithItems(fresh, id);
+  const [order, alignmentValidation] = await Promise.all([
+    fetchSOWithItems(saved, id),
+    loadAndValidatePOAlignment(saved, id),
+  ]);
 
   // Phase C #3 quick-win — enqueue one PO emission message per newly
   // created production order. Runs AFTER the synchronous DB batch so
@@ -3020,7 +3022,6 @@ app.post("/:id/confirm", async (c) => {
   // bag from sales_order_items vs production_orders. Surplus / missing
   // tuples surface attribute-shuffle bugs (see SO-2605-027). Warn-only;
   // operator can run /api/import/audit-po-alignment for full details.
-  const alignmentValidation = await loadAndValidatePOAlignment(c.var.DB, id);
   const alignmentWarnings: string[] = [];
   if (!alignmentValidation.ok) {
     if (alignmentValidation.actualPoCount !== alignmentValidation.expectedPoCount) {
