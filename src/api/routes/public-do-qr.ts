@@ -41,9 +41,11 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { behindReply } from "../lib/behind-reply";
+import { fewTrips } from "../lib/db-reads";
 import { ensureQrTokenColumns } from "../lib/do-qr-token";
 import {
   applyDeliveryOrderUpdate,
+  readAheadOfScan,
   queueDoCustomerNotice,
   ensureDeliveryIncompleteColumn,
   loadProductM3Map,
@@ -770,6 +772,10 @@ app.post("/:token/advance", async (c) => {
     }
   }
 
+  // The whole lorry is saved through one handle that joins its questions (HK-0225: five
+  // orders took 545 round trips).
+  const plainDb = c.var.DB;
+  c.set("DB", fewTrips(plainDb));
   try {
     const resolved = await resolveToken(c.var.DB, token);
     if (!resolved) return unknownToken(c);
@@ -946,11 +952,12 @@ app.post("/:token/advance", async (c) => {
       // THE office transition path — identical guards + cascades. On a
       // "with issues" deliver, deliveryIncomplete withholds the invoice.
       const editedItems = editsByDo?.get(d.id) ?? null;
+      if (c.var.DB !== plainDb) await readAheadOfScan(c.var.DB, d.id, step.to, orgId);
       const res = await applyDeliveryOrderUpdate(c, d.id, {
         status: step.to,
         ...(incomplete ? { deliveryIncomplete: true } : {}),
         ...(editedItems ? { items: editedItems } : {}),
-      });
+      }, { withoutData: true });
       let ok = false;
       let errMsg = "";
       try {
@@ -981,9 +988,11 @@ app.post("/:token/advance", async (c) => {
 
     // Fresh summary so the page can re-render the new statuses without a
     // second round-trip.
-    const after = await resolveToken(c.var.DB, token);
+    // A new handle: the scan's own still holds the statuses from before.
+    const fresh = fewTrips(plainDb);
+    const after = await resolveToken(fresh, token);
     const summary = after
-      ? await buildSummaryPayload(c.var.DB, after)
+      ? await buildSummaryPayload(fresh, after)
       : undefined;
 
     const tally = {
@@ -992,6 +1001,8 @@ app.post("/:token/advance", async (c) => {
       blocked: results.filter((r) => r.outcome === "BLOCKED").length,
       failed: results.filter((r) => r.outcome === "FAILED").length,
     };
+    // Not only in `finally`: the emails below start before it runs.
+    c.set("DB", plainDb);
     // After the answer: drawing and storing each PDF held the driver up for seconds
     // (HK-0225). One at a time; fireCustomerNoticeBestEffort is the second try, inside
     // the same 30 s that work after an answer gets.
@@ -1008,6 +1019,8 @@ app.post("/:token/advance", async (c) => {
       },
       500,
     );
+  } finally {
+    c.set("DB", plainDb);
   }
 });
 
