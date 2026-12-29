@@ -42,6 +42,10 @@ async function main() {
     cf.hyperdrives.push({ id: "c".repeat(32), name: args[2], login: who, url });
     save();
     console.log(`✅ Created new Hyperdrive PostgreSQL config: ${"c".repeat(32)}`);
+  } else if (command === "hyperdrive get") {
+    // As the real one: the address, never the password.
+    const url = new URL(process.env.FAKE_LIVE_URL);
+    console.log(JSON.stringify({ id: args[2], name: "live", origin: { host: url.hostname, port: Number(url.port), database: url.pathname.slice(1), scheme: "postgres", user: url.username } }, null, 2));
   } else if (command === "kv namespace list") {
     console.log(JSON.stringify(cf.kv, null, 2));
   } else if (command === "kv namespace create") {

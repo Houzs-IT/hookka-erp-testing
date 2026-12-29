@@ -142,8 +142,9 @@ export function survey(account, state) {
  * Makes what is missing, calling `record` after each piece. The Hyperdrive
  * config, the only piece that holds the password, comes last: a run that stops
  * earlier leaves nothing behind that depends on a password nobody kept.
+ * `hyperdrive: false` leaves that one out: it is made from the Mac afterwards.
  */
-export function createMissing({ account, ours, origin, record, say }) {
+export function createMissing({ account, ours, origin, record, say, hyperdrive = true }) {
   const made = { ...ours };
   if (!made.kv) {
     runWrangler(["kv", "namespace", "create", KV_NAME], { account });
@@ -167,7 +168,7 @@ export function createMissing({ account, ours, origin, record, say }) {
     record({ account, expiry: true });
     say(`R2 bucket: files are deleted after ${EXPIRY_DAYS} days.`);
   }
-  if (!made.hyperdrive) {
+  if (!made.hyperdrive && hyperdrive) {
     const url = new URL("postgresql://localhost");
     url.hostname = origin.host;
     url.port = origin.port;

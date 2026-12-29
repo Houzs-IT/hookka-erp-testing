@@ -753,6 +753,61 @@ test("--ci takes a KV namespace and a bucket made from the Mac, and only on the 
   assert.deepEqual(creates(), []);
 });
 
+test("a token that may not make the Hyperdrive config: the Mac makes it, and later runs keep it", async () => {
+  await fresh();
+  const dir = join(cfDir, "from-mac");
+  const log = join(cfDir, "gh-mac.log");
+  const gh = join(cfDir, "gh-mac.cjs");
+  writeFileSync(gh, `const fs=require("node:fs");fs.appendFileSync(${JSON.stringify(log)},JSON.stringify({args:process.argv.slice(2),value:process.argv[3]==="set"?fs.readFileSync(0,"utf8"):null})+"\\n")`);
+  const mac = (...args) => spawnSync(process.execPath, ["--import", "tsx/esm", "scripts/review-hyperdrive-from-mac.mjs", ...args], {
+    env: { ...process.env, REVIEW_SETUP_DIR: dir, REVIEW_GH: gh, REVIEW_WRANGLER_CLI: join(process.cwd(), "tests/pg/_fake-wrangler.cjs"), FAKE_CF_DIR: cfDir, FAKE_LIVE_URL: asAdminRole(), CLOUDFLARE_ACCOUNT_ID: "b".repeat(32) }, encoding: "utf8",
+  });
+  const told = () => readFileSync(log, "utf8").trim().split("\n").map(JSON.parse);
+  assert.match(mac().stdout, /PLAN ONLY/);
+  assert.equal(mac("--create").status, 1, "no password yet");
+  assert.equal(mac("--password").status, 0);
+  const said = mac("--password");
+  const [one, two] = told();
+  const secret = one.value;
+  assert.equal(one.value, two.value, "a second run stores the same password");
+  assert.match(secret, /^[A-Za-z0-9]{32}$/);
+  assert.equal(statSync(join(dir, "login-password")).mode & 0o777, 0o600);
+
+  tokenMay.hyperdrive = "none";
+  try {
+    const early = await runCi(APPLY, { REVIEW_DB_PASSWORD: secret, REVIEW_HYPERDRIVE_ID: "c".repeat(32) });
+    assert.match(early.shown, /does not exist yet[\s\S]*Nothing was changed/);
+    const built = await runCi(APPLY, { REVIEW_DB_PASSWORD: secret });
+    assert.equal(built.status, 0, built.shown);
+    assert.ok(!built.shown.includes(secret));
+    assert.match(built.shown, /still to make from the Mac/);
+    assert.deepEqual(creates(), ["kv namespace create", "r2 bucket create", "r2 bucket lifecycle add"]);
+
+    const made = mac("--create");
+    assert.equal(made.status, 0, made.stderr);
+    assert.match(made.stdout, new RegExp(`HYPERDRIVE id: ${"c".repeat(32)}`));
+    assert.match(mac("--create").stdout, /already there, kept/);
+    assert.equal(cloudflare().hyperdrives.at(-1).login, "hookka_review");
+    for (const out of [said, made]) assert.ok(!(out.stdout + out.stderr).includes(secret));
+    for (const c of cloudflare().calls) assert.ok(!c.visible.includes(secret), "the password was on the command line");
+    await signsIn();
+
+    const before = await verifier();
+    const recorded = await runCi(APPLY, { REVIEW_DB_PASSWORD: secret, REVIEW_HYPERDRIVE_ID: "c".repeat(32) });
+    assert.equal(recorded.status, 0, recorded.shown);
+    const later = await runCi(APPLY);
+    assert.equal(later.status, 0, later.shown);
+    assert.match(later.shown, /Hyperdrive config hookka-erp-review: made earlier, kept/);
+    assert.equal(await verifier(), before, "the login's password stays");
+    await signsIn();
+  } finally {
+    tokenMay.hyperdrive = "write";
+  }
+  assert.equal(mac("--done").status, 0);
+  assert.deepEqual(told().at(-1).args.slice(0, 3), ["secret", "delete", "REVIEW_DB_PASSWORD"]);
+  assert.throws(() => statSync(join(dir, "login-password")));
+});
+
 test("the sign-in secrets reach gh on standard input and a private file, never the screen", () => {
   const dir = join(cfDir, "signin");
   const gh = join(cfDir, "gh.cjs");
