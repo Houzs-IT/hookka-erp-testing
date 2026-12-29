@@ -155,6 +155,7 @@ test("the driver ticks one of two lines as returned: a return is made and only t
   const id = so.id ?? so.salesOrder?.id;
   ok(await call("POST", `/api/sales-orders/${id}/confirm`, {}));
   db.raw.prepare("UPDATE production_orders SET status = 'COMPLETED', stocked_in = 1 WHERE sales_order_id = ?").run(id);
+  db.raw.prepare("UPDATE job_cards SET status = 'COMPLETED', completed_date = '2026-01-05' WHERE production_order_id IN (SELECT id FROM production_orders WHERE sales_order_id = ?)").run(id);
   db.raw.prepare("UPDATE sales_orders SET status = 'READY_TO_SHIP' WHERE id = ?").run(id);
   const pos = db.raw.prepare("SELECT id, quantity FROM production_orders WHERE sales_order_id = ? ORDER BY line_no DESC, po_no").all(id);
   assert.deepEqual(pos.map((p) => p.quantity), [1, 1, 1], "one production order a piece, the second line first");

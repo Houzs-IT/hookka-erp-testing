@@ -358,9 +358,12 @@ export async function hasPermission(
   let set: PermSet;
   try {
     set = await getEffectivePermissions(c, role);
-  } catch {
-    // Fail CLOSED for a field check. A transient failure hiding a price column
-    // is a cosmetic problem; showing one is the thing being prevented.
+  } catch (err) {
+    // Fail CLOSED for a field check: nothing is shown. But a page asked for
+    // while the database gave no answer must fail as a whole (503, asked again
+    // by the page): a hidden price is sent as 0, and a form saved that 0 back.
+    // Only reads: a save that is already done must not turn into an error.
+    if (isNoAnswer(err) && ["GET", "HEAD"].includes(c.req?.method ?? "")) throw err;
     return false;
   }
   return permitted(set, resource, action);

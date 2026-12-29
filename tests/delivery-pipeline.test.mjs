@@ -955,8 +955,32 @@ test("HK-0153: accessory-only SO still ships per piece", () => {
     setInputs([accPO("arm1", "so-2", UPH_DONE), accPO("arm2", "so-2", UPH_OPEN)]),
   );
   const arm = ready.find((r) => r.id === "arm1");
-  assert.equal(arm.setTotalSiblings, 1);
-  assert.equal(arm.setComplete, true);
+  assert.deepEqual([arm.setReadySiblings, arm.setTotalSiblings, arm.setComplete], [1, 2, true]);
+});
+
+// Owner 2026-12-29: "I do not want to see a dash", "a single one just shows 1/1".
+const figures = (allPOs, linked = []) =>
+  dp.buildReadyPlanning({ ...setInputs(allPOs), linkedPOIds: new Set(linked) }).ready
+    .map((r) => `${r.id} ${r.setReadySiblings}/${r.setTotalSiblings} ${r.setComplete}`);
+const bed = (id, jobCards = UPH_DONE, salesOrderId = "so-1") => ({ ...po({ id, itemCategory: "BEDFRAME", salesOrderId, jobCards }), poNo: id });
+const pillows = (n, open = 0) =>
+  Array.from({ length: n }, (_, i) => ({ ...(i < open ? pillowPO("IN_PROGRESS", "IN_PROGRESS") : pillowPO("COMPLETED", "COMPLETED")), id: `p${i}` }));
+
+test("an order of pillows only is a set: it waits for the last one", () => {
+  assert.deepEqual(figures(pillows(3)), ["p0 3/3 true", "p1 3/3 true", "p2 3/3 true"]);
+  assert.deepEqual(figures(pillows(3, 1)), ["p1 2/3 false", "p2 2/3 false"]);
+});
+
+test("a bed shows how much of its order is ready and still ships on its own; a single one is 1/1", () => {
+  assert.deepEqual(figures([bed("a"), bed("b", UPH_OPEN), bed("c", UPH_OPEN)]), ["a 1/3 true"]);
+  assert.deepEqual(figures([bed("a")]), ["a 1/1 true"]);
+  assert.deepEqual(figures([bed("a"), bed("b", UPH_OPEN)], ["b"]), ["a 1/1 true"], "what is on a DO is no longer waited for");
+  assert.deepEqual(figures([bed("a", UPH_DONE, ""), bed("b", UPH_OPEN, "")]), ["a 1/1 true"], "no order: not one order together");
+});
+
+test("pillows beside a bed wait for each other, not for the bed", () => {
+  assert.deepEqual(figures([bed("a", UPH_OPEN), ...pillows(2)]), ["p0 2/2 true", "p1 2/2 true"]);
+  assert.deepEqual(figures([bed("a"), ...pillows(2, 1)]), ["a 2/3 true", "p1 1/2 false"]);
 });
 
 test("every accessory of a sofa order is counted in its set (owner 2026-12-29)", () => {

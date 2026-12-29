@@ -172,6 +172,7 @@ export async function buildFromDocument(deps: ChangeDeps, args: Obj): Promise<Bu
       customer: s(party.id) || s(party.code),
       items: lines.map((l) => ({ product_code: s(obj(l.matched).productCode), quantity: l.read.qty })),
       ...(dr.documentNo ? { customer_po: dr.documentNo } : {}),
+      hub: args.hub,
       reference: "Drafted from a customer PO by the AI connector",
     }).then((b) => (b.ok ? { ...b, payload: { ...b.payload, name: "propose_from_document" }, warnings: [...warnings, ...b.warnings] } : b));
   }
@@ -241,6 +242,7 @@ export const PROPOSE_FROM_DOCUMENT_TOOL = {
       kind: { type: "string", enum: [...DOC_KINDS] },
       party: { type: "string", description: "Supplier or customer name / code as printed" },
       document_no: { type: "string", description: "The document's own number (supplier invoice no, supplier DO no, customer PO no)" },
+      hub: { type: "string", description: "customer_po only: short name or code of the delivery hub printed on the PO. Leave it out when none is printed; never guess" },
       date: { type: "string", description: "The document date, YYYY-MM-DD" },
       po_number: { type: "string", description: "Our PO number printed on a supplier invoice / DO" },
       lines: {

@@ -396,19 +396,17 @@ export function podOversizeFileError(name: string): string {
 // ---------------------------------------------------------------------------
 // Pending Delivery selection + Create DO (desktop index.tsx).
 // ---------------------------------------------------------------------------
-/** Sofa sets that are not complete cannot be selected (desktop drops them). */
+/** Sets that are not complete cannot be selected (desktop drops them). */
 export function poSelectable(po: RawRow): boolean {
   return po.setComplete !== false;
 }
 
-/** Set pill ("Set 3 / 5 ready") of a sofa and its accessories; other rows ship per
- *  piece and show none. Same data as desktop's Set Status column. */
+/** Set pill ("Set 3 / 5 ready"); a piece that ships on its own says so while the rest of its
+ *  order is still in production. Same data as desktop's Set Status column. */
 export function setStatusLabel(po: RawRow): string {
   const total = n(po, "setTotalSiblings") || 1;
-  // HK-0153: an accessory of a sofa SO carries the sofa's set (total > 1).
-  if (s(po, "itemCategory").toUpperCase() !== "SOFA" && total <= 1) return "";
   const ready = n(po, "setReadySiblings") || (po.setComplete === false ? 0 : total);
-  return `Set ${ready} / ${total} ready`;
+  return po.setComplete !== false && ready < total ? `${ready} / ${total}, can ship` : `Set ${ready} / ${total} ready`;
 }
 
 /** Pending Delivery with /linked-po-ids beside it, as desktop: the ready list can be a

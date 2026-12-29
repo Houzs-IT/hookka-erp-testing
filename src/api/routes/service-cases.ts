@@ -23,7 +23,7 @@ import { Hono } from "hono";
 import type { Env } from "../worker";
 import { requirePermission, requireAnyRead } from "../lib/rbac";
 import { emitAudit } from "../lib/audit";
-import { customerScopeSql } from "../lib/customer-scope";
+import { customerScopeSql, denyForeignCustomerWrite } from "../lib/customer-scope";
 import approvals from "./service-case-approvals";
 import { BAD_CURSOR, cutPage, likeTest, olderPage, readListAsk, rowsForIds, searchSql, statusCounts } from "../lib/older-list";
 import { periodBounds, validPeriod } from "../../lib/kpi-drill";
@@ -797,6 +797,9 @@ app.post("/", async (c) => {
     if (!customerName) {
       return c.json({ success: false, error: "customerName is required" }, 400);
     }
+    // The source order's customer, or the one the body names.
+    const notMine = customerId ? await denyForeignCustomerWrite(c, customerId) : null;
+    if (notMine) return notMine;
 
     const rcCategory = body.rootCauseCategory as RootCauseCategory | null | undefined;
     if (rcCategory && !VALID_ROOT_CAUSE.includes(rcCategory)) {

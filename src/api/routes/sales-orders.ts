@@ -20,7 +20,7 @@ import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission, requireReadOrDashboardTab } from "../lib/rbac";
 import { textCapError, SO_HEADER_CAPS, SO_ITEM_CAPS } from "../lib/text-caps";
-import { customerScopeSql, isCustomerScoped, denyForeignCustomerWrite } from "../lib/customer-scope";
+import { customerScopeSql, isCustomerScoped, denyForeignCustomerWrite, denyForeignRecord, foreignRecordIds } from "../lib/customer-scope";
 import { lateToCustomerOrders } from "../lib/kpi-metrics";
 import { soListFilter, soListOrder } from "../lib/so-list-filters";
 import { deliveredQtyBySo, loadSoProgress } from "../lib/so-list-progress";
@@ -893,6 +893,9 @@ app.post("/check-customer-pos", async (c) => {
 app.post("/backfill-hub-by-state", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "edit");
   if (denied) return denied;
+  if (isCustomerScoped(c)) {
+    return c.json({ success: false, error: "This check covers every customer. Ask the office to run it." }, 403);
+  }
   const execute = c.req.query("execute") === "1";
   const orgId = getOrgId(c);
 
@@ -1297,6 +1300,12 @@ app.get("/missing-original", async (c) => {
     sql += " AND so.createdAt >= ?";
     binds.push(since);
   }
+  // In SQL: the response filter cannot see rows nested under data.orders.
+  const mine = await customerScopeSql(c, "so.customerId");
+  if (mine.clause) {
+    sql += ` AND ${mine.clause}`;
+    binds.push(...mine.binds);
+  }
   // Capped, and the cap is REPORTED. Silent truncation is how a list like
   // this lies: 1000 rows back with no flag reads as "that is all of them",
   // and the first call (no ?since) hit the cap exactly.
@@ -1480,6 +1489,27 @@ app.get("/repair-components", async (c) => {
 async function canStopReadyOrder(db: D1Database, id: string): Promise<boolean> {
   const cover = await loadOrderCover(db, id);
   return cover.onlyDeadStock && cover.holds.size === 0;
+}
+
+/**
+ * Hub guard (BUG hub-vanishes, 2026-07-28): confirming an SO fans out production
+ * + delivery orders, so without a hub the goods ship to the wrong (or no)
+ * address. Owner rule 2026-07-28: "without hub 不可以 confirm; draft 可以". A
+ * customer with no hubs configured is exempt (nothing to pick).
+ */
+async function missingHubError(
+  db: D1Database,
+  existing: Pick<SalesOrderRow, "id" | "companySOId" | "customerId" | "hubId">,
+): Promise<string | null> {
+  const hubMissing = !existing.hubId || String(existing.hubId).trim() === "";
+  if (!hubMissing) return null;
+  const anyHub = await db
+    .prepare("SELECT id FROM delivery_hubs WHERE customerId = ? LIMIT 1")
+    .bind(existing.customerId)
+    .first<{ id: string }>();
+  return anyHub
+    ? `Order ${existing.companySOId ?? existing.id} has no delivery hub. Select a hub before confirming (you can keep it as a draft).`
+    : null;
 }
 
 app.get("/:id/edit-eligibility", async (c) => {
@@ -1938,15 +1968,15 @@ app.post("/", async (c) => {
       // customer's isDefault hub ("Houzs KL"), so Penang/SBH/SRW orders were all
       // stamped KL even though the OCR set the correct state (owner 2026-07-19:
       // "state 明明是對的...應該是跟著 OCR 裏面的 warehouse"). Resolve in order:
-      //   1) the order's STATE → the customer's hub in that state. customerState
-      //      is OCR'd independently of the hub and is correct here, and every
-      //      delivery_hub carries its state, so an exactly-one state match is the
-      //      warehouse the customer named. (case-insensitive; skip if 0 or 2+.)
+      //   1) the order's STATE → the customer's hub in that state, when exactly
+      //      one matches (case-insensitive). Only for the template scan, which reads
+      //      the state from the delivery place. An AI scan reads it off the
+      //      customer's own letterhead: that put Penang orders on the KL hub (HK-0228).
       //   2) else, only when the customer has EXACTLY ONE hub (nothing to guess).
       //   3) else leave the hub UNSET — never stamp a wrong branch.
       const soState =
         typeof body.customerState === "string" ? body.customerState.trim() : "";
-      if (soState) {
+      if (soState && body.source === "PO_SCAN") {
         const stateHubs = await c.var.DB.prepare(
           "SELECT id, state, shortName FROM delivery_hubs WHERE customerId = ? AND LOWER(state) = LOWER(?) LIMIT 2",
         )
@@ -2623,29 +2653,8 @@ app.post("/:id/confirm", async (c) => {
     return c.json({ success: false, error: "Order not found" }, 404);
   }
 
-  // Hub guard (BUG hub-vanishes, 2026-07-28): confirming an SO fans out
-  // production + delivery orders, so a confirmed SO MUST carry a delivery hub
-  // or the goods ship to the wrong (or no) address. A DRAFT may sit hub-less
-  // (operator saves progress); confirm may NOT. Only enforced when the customer
-  // actually HAS hubs configured — external / hub-less customers are exempt
-  // (nothing to pick). Owner rule 2026-07-28: "without hub 不可以 confirm; draft 可以".
-  const hubMissing = !existing.hubId || String(existing.hubId).trim() === "";
-  if (hubMissing) {
-    const anyHub = await c.var.DB.prepare(
-      "SELECT id FROM delivery_hubs WHERE customerId = ? LIMIT 1",
-    )
-      .bind(existing.customerId)
-      .first<{ id: string }>();
-    if (anyHub) {
-      return c.json(
-        {
-          success: false,
-          error: `Order ${existing.companySOId ?? id} has no delivery hub. Select a hub before confirming (you can keep it as a draft).`,
-        },
-        400,
-      );
-    }
-  }
+  const noHub = await missingHubError(c.var.DB, existing);
+  if (noHub) return c.json({ success: false, error: noHub }, 400);
 
   // DRAFT / PENDING orders are confirmable. CONFIRMED or IN_PRODUCTION
   // orders are also allowed through IF every existing PO is CANCELLED —
@@ -3758,6 +3767,8 @@ app.put("/:id", async (c) => {
     let hubName = existing.hubName ?? "";
 
     if (body.customerId) {
+      const notTheirs = await denyForeignCustomerWrite(c, String(body.customerId));
+      if (notTheirs) return notTheirs;
       const customer = await c.var.DB.prepare(
         "SELECT id, name FROM customers WHERE id = ?",
       )
@@ -3788,6 +3799,12 @@ app.put("/:id", async (c) => {
         hubId = null;
         hubName = "";
       }
+    }
+
+    // The confirm button's rule, on the hub this save leaves on the order (HK-0228).
+    if (isDraftToConfirmed) {
+      const noHub = await missingHubError(c.var.DB, { ...existing, customerId, hubId });
+      if (noHub) return c.json({ success: false, error: noHub }, 400);
     }
 
     // --- Merge scalar fields ---
@@ -5581,6 +5598,8 @@ app.patch("/:id/customer", async (c) => {
     if (!newCustomerId) {
       return c.json({ success: false, error: "customerId is required" }, 400);
     }
+    const notTheirs = await denyForeignCustomerWrite(c, newCustomerId);
+    if (notTheirs) return notTheirs;
 
     const so = await c.var.DB
       .prepare(
@@ -6646,6 +6665,8 @@ app.post("/copy-for-service-order", async (c) => {
     if (!sourceId) {
       return c.json({ success: false, error: "sourceId required" }, 400);
     }
+    const notMine = await denyForeignRecord(c, sourceType === "SO" ? "sales_order" : "consignment_order", sourceId);
+    if (notMine) return notMine;
 
     // Pull source order + lines. SO and CO have parallel schemas but
     // different table names + a couple of column-name differences (no
@@ -7012,6 +7033,9 @@ app.post("/batch-company", async (c) => {
         { success: false, error: "Too many orders in one batch (max 500)." },
         400,
       );
+    }
+    if ((await foreignRecordIds(c, "sales_order", ids)).size > 0) {
+      return c.json({ success: false, error: "Not found" }, 404);
     }
 
     // Require an explicit target company from the operator — never default
