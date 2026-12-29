@@ -41,7 +41,7 @@ export type SoActionAllow = { confirm?: boolean; update?: boolean; issueDo?: boo
 /** GET /api/sales-orders/:id/edit-eligibility */
 export type SoEligibility = {
   editable?: boolean;
-  reason?: "status" | "production_window" | "dept_completed";
+  reason?: "status" | "production_window" | "dept_completed" | "on_delivery";
   completedDept?: string;
   completedAt?: string;
   /** READY_TO_SHIP, filled wholly from finished dead stock and on no delivery order. */
@@ -55,6 +55,8 @@ export type SoActionCtx = {
   eligibility?: SoEligibility;
   /** ADMIN / SUPER_ADMIN may override a production-window lock. */
   isAdmin?: boolean;
+  /** A linked DO has left the factory, whatever the order's status says. */
+  goodsOut?: boolean;
 };
 
 export type SoActionPlan = {
@@ -86,8 +88,12 @@ export function soActionPlan(status: string, ctx?: SoActionCtx): SoActionPlan {
   const eligibleEdit = elig?.editable ?? true;
   const canEdit = !locked && (status === "DRAFT" || status === "CONFIRMED" || (status === "IN_PRODUCTION" && eligibleEdit));
   const canOverride = !!ctx?.isAdmin && elig?.reason === "production_window" && !locked && (status === "CONFIRMED" || status === "IN_PRODUCTION");
-  const cancelLocked = elig?.reason === "dept_completed";
-  const cancelNote = cancelLocked ? `Cannot cancel — ${elig?.completedDept || "A department"} completed${elig?.completedAt ? ` on ${dayOf(elig.completedAt)}` : ""}.` : "";
+  const cancelLocked = elig?.reason === "dept_completed" || elig?.reason === "on_delivery";
+  const cancelNote = !cancelLocked
+    ? ""
+    : elig?.reason === "on_delivery"
+      ? "Cannot cancel — part of this order has already left the factory."
+      : `Cannot cancel — ${elig?.completedDept || "A department"} completed${elig?.completedAt ? ` on ${dayOf(elig.completedAt)}` : ""}.`;
 
   if (status === "DRAFT") {
     if (canEdit && update) buttons.push("edit-draft");
@@ -100,7 +106,7 @@ export function soActionPlan(status: string, ctx?: SoActionCtx): SoActionPlan {
     else if (canOverride && update) buttons.push("override-edit");
     if (update) buttons.push("hold", "cancel");
     if (locked) notes.push("Editing is locked: a production order is already completed.");
-    else if (status === "IN_PRODUCTION" && !eligibleEdit && !canOverride) notes.push("Editing is locked once production is under way.");
+    else if (status === "IN_PRODUCTION" && !eligibleEdit && !canOverride && elig?.reason !== "on_delivery") notes.push("Editing is locked once production is under way.");
   } else if (status === "READY_TO_SHIP") {
     if (issueOk) buttons.push("issue-do");
     if (update && elig?.canStop) buttons.push("hold", "cancel");
@@ -115,7 +121,7 @@ export function soActionPlan(status: string, ctx?: SoActionCtx): SoActionPlan {
     notes.push("No further status actions for this state.");
   }
   // A customer-defect claim can be opened once goods have shipped (the server re-validates).
-  if (["SHIPPED", "DELIVERED", "INVOICED", "CLOSED"].includes(status) && caseOk) buttons.push("service-case");
+  if ((ctx?.goodsOut || ["SHIPPED", "DELIVERED", "INVOICED", "CLOSED"].includes(status)) && caseOk) buttons.push("service-case");
 
   if (buttons.includes("cancel") && cancelLocked) {
     disabled.cancel = cancelNote;

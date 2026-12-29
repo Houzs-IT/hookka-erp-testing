@@ -12,7 +12,7 @@ const SHARED = [
   // numbering, two saves at once
   "monthly-number", "number-race-same-job", "do-reinvoice-keeps-number",
   // scans, single and many in one save
-  "scan-bulk", "scan-batch", "scan-filled-step", "scan-shared-names", "complete-partial-scans", "worker-pack-scan-routes", "scan-without-punch", "scanned-without-punch", "fibre-with-packing",
+  "scan-bulk", "scan-bulk-packing", "scan-batch", "scan-filled-step", "scan-shared-names", "complete-partial-scans", "worker-pack-scan-routes", "scan-without-punch", "scanned-without-punch", "fibre-with-packing",
   // the sales order list, its counts and pages
   "so-list-server-filters", "phone-lists-ask-few",
   // stock adjustments, dead stock

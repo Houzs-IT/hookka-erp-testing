@@ -18,7 +18,8 @@ import {
 import { selfApplyForRead } from "../lib/self-apply";
 import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
-import { requirePermission, requireReadOrDashboardTab } from "../lib/rbac";
+import { busyReply, requirePermission, requireReadOrDashboardTab } from "../lib/rbac";
+import { archiveUnionSource } from "../lib/archive-union";
 import { textCapError, SO_HEADER_CAPS, SO_ITEM_CAPS } from "../lib/text-caps";
 import { customerScopeSql, isCustomerScoped, denyForeignCustomerWrite, denyForeignRecord, foreignRecordIds } from "../lib/customer-scope";
 import { lateToCustomerOrders } from "../lib/kpi-metrics";
@@ -85,6 +86,7 @@ import {
   type CreatedProductionOrder,
 } from "./_shared/production-builder";
 import { checkSalesOrderLocked, lockedResponse } from "../lib/lock-helpers";
+import { partGone } from "../lib/order-pieces-out";
 import {
   createEditLockOverride,
   lookupActorDisplayName,
@@ -190,10 +192,8 @@ const app = new Hono<Env>();
 //   ?includeArchive=true
 //     Phase-5 historical-report hook. When set, UNION ALL hot + archive
 //     (sales_orders + sales_orders_archive) before applying ORDER BY /
-//     LIMIT. Default off. The archive has an extra `archivedAt` column
-//     the hot table doesn't; we project an empty string for hot rows so
-//     the UNION column lists line up, then drop the extra column in the
-//     row mapper.
+//     LIMIT. Default off. Hot rows get an empty `archivedAt`
+//     (../lib/archive-union.ts); the row mapper drops it.
 // ---------------------------------------------------------------------------
 // GET /api/sales-orders — list (and optional archive view) of SOs.
 //
@@ -242,21 +242,18 @@ app.get("/", async (c) => {
         ? "all"
         : "false";
 
-  // Union fragment used whenever includeArchive is on. `SELECT * FROM
-  // sales_orders` is padded with a literal '' for archivedAt so the
-  // column list matches the archive table. Kept as a CTE-ish inline
-  // subquery rather than a real view so we stay in one-file-per-route.
-  const soSourceSql = includeArchive
-    ? `(SELECT *, '' AS "archivedAt" FROM sales_orders
-        UNION ALL
-        SELECT * FROM sales_orders_archive)`
-    : "sales_orders";
-
-  const itemsSourceSql = includeArchive
-    ? `(SELECT *, '' AS "archivedAt" FROM sales_order_items
-        UNION ALL
-        SELECT * FROM sales_order_items_archive)`
-    : "sales_order_items";
+  // With includeArchive: hot and archive with the same named columns (archive-union.ts).
+  // `SELECT *` on both sides failed as soon as the hot table had one column more. When
+  // the columns cannot be read, asking again is right; a list without the archive is not.
+  const [soUnion, itemsUnion] = includeArchive
+    ? await Promise.all([
+        archiveUnionSource(db, "sales_orders", "sales_orders_archive"),
+        archiveUnionSource(db, "sales_order_items", "sales_order_items_archive"),
+      ])
+    : ["sales_orders", "sales_order_items"];
+  if (!soUnion || !itemsUnion) return busyReply(c);
+  const soSourceSql = soUnion;
+  const itemsSourceSql = itemsUnion;
 
   // Tenant scope — first bind param on every query against soSourceSql.
   // Items are scoped transitively via salesOrderId IN (...) so they don't
@@ -877,9 +874,11 @@ app.post("/check-customer-pos", async (c) => {
   }));
 
   // One entry per ASKED po, in the order asked, so the caller can zip it back.
+  const hidden = await foreignRecordIds(c, "sales_order", rows.map((r) => r.id));
   const data = asked.map((p) => {
     const hits = rows.filter(
       (r) =>
+        !hidden.has(r.id) &&
         r.customerPO === p.customerPO &&
         // Narrow by customer only when the caller supplied one AND the stored
         // row has one — an older row with no customerId must still match.
@@ -1524,6 +1523,11 @@ app.get("/:id/edit-eligibility", async (c) => {
     .first<{ id: string; status: string }>();
   if (!so) {
     return c.json({ success: false, error: "Order not found" }, 404);
+  }
+
+  // Rule 0: part of it has left the factory (order-pieces-out.ts).
+  if (await partGone(fresh, id, so.status)) {
+    return c.json({ success: true, editable: false, reason: "on_delivery", status: so.status, canStop: false });
   }
 
   // Rule 1: status must be one of DRAFT / CONFIRMED / IN_PRODUCTION.
@@ -3487,6 +3491,18 @@ app.put("/:id", async (c) => {
     if (lockMsg && !isStatusOnly) {
       return c.json(lockedResponse(lockMsg), 403);
     }
+    // Part of it has left the factory: no rebuild under those pieces, no new
+    // price on them (order-pieces-out.ts).
+    if (body.items && !isStatusOnly && (await partGone(fresh, id, existing.status))) {
+      return c.json(
+        {
+          success: false,
+          error: "Part of this order is already on a delivery order that has left, so its items can't be added, removed or changed.",
+          reason: "items_locked",
+        },
+        409,
+      );
+    }
 
     // ---------------------------------------------------------------------
     // Edit-eligibility re-check (defense-in-depth, mirrors the
@@ -3620,6 +3636,16 @@ app.put("/:id", async (c) => {
       // another order. Returns 409 Conflict (distinct from 4xx validation
       // errors) so the frontend can render a specific blocked-cancel modal.
       if (newStatus === "CANCELLED") {
+        if (await partGone(fresh, id, existing.status)) {
+          return c.json(
+            {
+              success: false,
+              code: "ON_DELIVERY_NOTE",
+              error: "Cannot cancel: part of this order is already on a delivery order that has left. Cancel that delivery order first.",
+            },
+            409,
+          );
+        }
         await ensureStockOrderSchema(c.var.DB);
         await ensureSpareWipTables(c.var.DB);
         // Cancelling hands the stock pieces to the next order. One that is on a
@@ -6200,7 +6226,8 @@ app.patch("/:id/dates", async (c) => {
     // HK-0215 (YH 2026-12-09): a part-delivered order's open lines are already
     // in production, so its new date does not move their production dates.
     const cascade =
-      so.status === "DRAFT" || so.status === "PENDING" || so.status === "DELIVERED" || so.status === "INVOICED"
+      so.status === "DRAFT" || so.status === "PENDING" || so.status === "DELIVERED" || so.status === "INVOICED" ||
+      (await partGone(c.var.DB, so.id, so.status))
         ? null
         : await redateProductionFromSODates(
             c.var.DB,
@@ -6284,6 +6311,9 @@ app.patch("/:id/fabric", async (c) => {
         { success: false, error: `This order is ${so.status} — use Edit while it is a draft; the fabric can't change once it ships.` },
         409,
       );
+    }
+    if (await partGone(db, id, so.status)) {
+      return c.json({ success: false, error: "Part of this order has already left, so the fabric can't change." }, 409);
     }
 
     const items = (
