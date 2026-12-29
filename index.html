@@ -61,11 +61,18 @@
                 .filter(function (u) { return u.indexOf(location.origin + "/assets/") === 0; });
             } catch (e) {}
             if (!files.length) return go();
+            function isFile(r) { return r.ok && !/html/.test(r.headers.get("content-type") || ""); }
             Promise.all(files.map(function (u) {
-              return fetch(u).then(function (r) {
-                return r.ok && !/html/.test(r.headers.get("content-type") || "") ? r : fetch(u, { cache: "reload" });
-              }).catch(function () {});
-            })).then(go, go);
+              return fetch(u).then(function (r) { return isFile(r) ? r : fetch(u, { cache: "reload" }); })
+                .then(isFile, function () { return true; });
+            })).then(function (came) {
+              // Cloudflare itself remembers it as missing: only the service worker gets
+              // round that (getBuildFile in sw.js), so start it before the reload.
+              var sw = typeof navigator === "undefined" ? null : navigator.serviceWorker;
+              if (came.indexOf(false) < 0 || !sw || sw.controller) return go();
+              sw.addEventListener("controllerchange", go);
+              sw.register("/sw.js?v=start").catch(go);
+            }).catch(go);
             setTimeout(go, 8000);
           }, Math.min(1000 * Math.pow(2, tries), 8000));
         }
