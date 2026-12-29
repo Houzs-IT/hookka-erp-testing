@@ -155,7 +155,7 @@ function generateSofaWIPs(item: LineItem): { code: string; type: string; qty: nu
 type EditEligibility = {
   success?: boolean;
   editable: boolean;
-  reason?: "status" | "production_window" | "dept_completed";
+  reason?: "status" | "production_window" | "dept_completed" | "on_delivery";
   status?: string;
   earliestStartDate?: string;
   cutoffDate?: string;
@@ -1027,6 +1027,9 @@ export default function EditSalesOrderPage() {
     if (eligibility?.reason === "dept_completed") {
       reasonText = `${eligibility.completedDept || "A department"} already has a completion date (${formatLockDate(eligibility.completedAt)}).`;
       ruleText = "Once any department stamps completion, the order is locked.";
+    } else if (eligibility?.reason === "on_delivery") {
+      reasonText = "Part of this order is already on a delivery order that has left.";
+      ruleText = "Once goods have left the factory, the order's items cannot be edited.";
     } else if (eligibility?.reason === "production_window") {
       reasonText = `Production starts on ${formatLockDate(eligibility.earliestStartDate)}, which is within the 2-day cutoff.`;
       ruleText = `Edits must be made before ${formatLockDate(eligibility.cutoffDate)}.`;
