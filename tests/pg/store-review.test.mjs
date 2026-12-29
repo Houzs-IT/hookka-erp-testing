@@ -228,6 +228,33 @@ test("My Pay shows the reviewer's finalised payslip and prints it", async () => 
   assert.ok(!paper.includes(SECRET));
 });
 
+test("the reviewer leads a team, has a quality check, outsource papers and standard times today", async () => {
+  const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+  const me = await call("GET", "/api/worker-auth/me", { headers: phone });
+  assert.equal(me.body.worker.position, "Operator Leader", me.text);
+  const clock = await call("GET", "/api/worker/today", { headers: phone });
+  assert.ok(!clock.body.data.attendance?.clockIn, "Clock In is there to try");
+  const team = await call("GET", "/api/worker/department-performance", { headers: phone });
+  assert.equal(team.body.data.isLeader, true, team.text);
+  assert.ok(team.body.data.totals.workerCount >= 4, team.text);
+  assert.ok(team.body.data.totals.workingMinutes > 0 && team.body.data.totals.productionMinutes > 0, team.text);
+  const qc = await call("GET", "/api/worker/qc-today", { headers: phone });
+  assert.equal(qc.body.data.date, today, qc.text);
+  assert.equal(qc.body.data.inspections.length, 1, qc.text);
+  assert.equal(qc.body.data.inspections[0].items.length, 3);
+  assert.ok(qc.body.data.subjects.length > 0, "an open job to check");
+  const papers = await call("GET", "/api/worker/outsource-issues", { headers: phone });
+  assert.equal(papers.status, 200, papers.text);
+  assert.equal(papers.body.data.incomplete.length, 2, papers.text);
+  assert.equal(papers.body.data.completedRecent.length, 1, papers.text);
+  const times = await call("GET", "/api/worker/wip-times", { headers: phone });
+  assert.ok(times.body.data.rows.length > 0, times.text);
+  const month = await call("GET", `/api/worker/history?from=${today.slice(0, 7)}-01&to=${today}`, { headers: phone });
+  assert.ok(month.body.data.daily.length > 0 && month.body.data.totals.productionMinutes > 0, month.text);
+  const counted = await call("GET", "/api/worker/dept-completed", { headers: phone });
+  assert.equal(counted.status, 200, counted.text);
+});
+
 const OFFICE_SCREENS = [
   "/api/auth/me", "/api/sales-orders", "/api/customers", "/api/products", "/api/production-orders", "/api/delivery-orders", "/api/invoices",
   "/api/purchase-orders", "/api/suppliers", "/api/workers", "/api/departments", "/api/raw-materials", "/api/attendance", "/api/leaves",

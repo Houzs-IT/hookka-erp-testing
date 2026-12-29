@@ -11,6 +11,13 @@ const day = (offset) => new Date(Date.now() + 8 * 3600_000 + offset * DAY).toISO
 const stamp = (offset) => `${day(offset)}T02:00:00.000Z`;
 const n2 = (n) => String(n).padStart(2, "0");
 
+/** The review window: this many days from the day of the build have a quality check and the team's work. */
+export const REVIEW_DAYS = 60;
+/** Days of work before the build, so the month the copy is built in has its days. */
+const PAST_DAYS = 31;
+/** The reviewer leads this department; the screens of a leader show only its people. */
+const TEAM_DEPT = "UPHOLSTERY";
+
 const DEPARTMENTS = [
   ["FAB_CUT", "Fabric Cutting"], ["FAB_SEW", "Fabric Sewing"], ["FOAM", "Foam Bonding"], ["WOOD_CUT", "Wood Cutting"],
   ["FRAMING", "Framing"], ["WEBBING", "Webbing"], ["UPHOLSTERY", "Upholstery"], ["PACKING", "Packing"],
@@ -21,7 +28,7 @@ const PRODUCTS = [
   ["DEMO-BED-Q", "Demo Bedframe Queen", "BEDFRAME", 75000], ["DEMO-BED-K", "Demo Bedframe King", "BEDFRAME", 88000],
   ["DEMO-PILLOW", "Demo Cushion", "ACCESSORY", 4500],
 ];
-const WORKERS = ["Aina Demo", "Boon Sample", "Chandra Example", "Devi Placeholder", "Farid Demo", "Gopal Sample"];
+const WORKERS = ["Aina Demo", "Boon Sample", "Chandra Example", "Devi Placeholder", "Farid Demo", "Gopal Sample", "Hana Demo", "Ivan Sample", "Jaya Example"];
 
 export async function seedReviewData(tx, { reviewerEmpNo, reviewerPhone }) {
   const columns = Map.groupBy(
@@ -45,19 +52,25 @@ export async function seedReviewData(tx, { reviewerEmpNo, reviewerPhone }) {
       problems.push(`${table}: no such table`);
       return;
     }
+    // Rows with the same columns go in one statement: the window below is many rows.
+    const shapes = new Map();
     for (const row of rows) {
       const full = Object.fromEntries(Object.entries(row).filter(([k]) => cols.some((c) => c.name === k)));
       for (const c of cols) if (c.required && full[c.name] === undefined) full[c.name] = filler(c);
-      const names = Object.keys(full);
+      const key = Object.keys(full).join(",");
+      shapes.set(key, [...(shapes.get(key) ?? []), full]);
+    }
+    for (const [key, batch] of shapes) {
+      const names = key.split(",");
       try {
         await tx.savepoint((sp) =>
           // As text, typed by the column: a number, a date and a flag all arrive the same way.
           sp.unsafe(
-            `INSERT INTO ${table} (${names.map((x) => `"${x}"`).join(", ")}) SELECT ${names.map((x) => `r."${x}"`).join(", ")} FROM jsonb_populate_record(NULL::${table}, $1::text::jsonb) r`,
-            [JSON.stringify(full)],
+            `INSERT INTO ${table} (${names.map((x) => `"${x}"`).join(", ")}) SELECT ${names.map((x) => `r."${x}"`).join(", ")} FROM jsonb_populate_recordset(NULL::${table}, $1::text::jsonb) r`,
+            [JSON.stringify(batch)],
           ),
         );
-        counts[table] = (counts[table] ?? 0) + 1;
+        counts[table] = (counts[table] ?? 0) + batch.length;
       } catch (err) {
         problems.push(`${table}: ${err.message}`);
         return;
@@ -72,10 +85,13 @@ export async function seedReviewData(tx, { reviewerEmpNo, reviewerPhone }) {
   await insert("users", [{ id: ownerId, email: "office@store-review.invalid", password_hash: "!", role: "SUPER_ADMIN", is_active: 0, created_at: stamp(-30), display_name: "Demo Office", org_id: ORG }]);
 
   const workers = [reviewerEmpNo, ...WORKERS.map((_, i) => `EMP-9${n2(i + 1)}`)].map((empNo, i) => {
-    const [code] = DEPARTMENTS[i === 0 ? 6 : i % DEPARTMENTS.length];
+    // The reviewer and the last three are the team of the leader's department.
+    const code = i === 0 || i > 6 ? TEAM_DEPT : DEPARTMENTS[i % DEPARTMENTS.length][0];
     return {
       id: `rv-worker-${n2(i + 1)}`, emp_no: empNo, name: i === 0 ? "Store Reviewer" : WORKERS[i - 1],
-      department_code: code, department_id: `rv-dept-${DEPARTMENTS.findIndex((d) => d[0] === code) + 1}`, position: "Operator",
+      department_code: code, department_id: `rv-dept-${DEPARTMENTS.findIndex((d) => d[0] === code) + 1}`, position: i === 0 ? "Operator Leader" : "Operator",
+      // Outsource papers (the Home tile and /worker/tasks) are answered for an outsourced worker only.
+      is_outsource: i === 0,
       phone: i === 0 ? reviewerPhone : `+60 00-000 ${1000 + i}`, status: "ACTIVE", basic_salary_sen: 200000,
       working_hours_per_day: 9, working_days_per_month: 26, join_date: day(-400), nationality: "Sample", org_id: ORG, department_codes: JSON.stringify([code]),
     };
@@ -172,7 +188,8 @@ export async function seedReviewData(tx, { reviewerEmpNo, reviewerPhone }) {
   await insert("rack_locations", Array.from({ length: 6 }, (_, i) => ({
     id: `rv-rack-${i + 1}`, rack: `DEMO-R${i + 1}`, position: "A", status: "EMPTY", reserved: 0, org_id: ORG,
   })));
-  await insert("attendance_records", workers.slice(1).flatMap((w, i) => [1, 2, 3].map((back) => ({
+  // The team of the leader gets its days from the review window below.
+  await insert("attendance_records", workers.slice(1).filter((w) => w.department_code !== TEAM_DEPT).flatMap((w, i) => [1, 2, 3].map((back) => ({
     id: `rv-att-${i + 1}-${back}`, employee_id: w.id, employee_name: w.name, department_code: w.department_code, date: day(-back), clock_in: "08:00", clock_out: "18:00", status: "PRESENT", working_minutes: 540, production_time_minutes: 420, efficiency_pct: 78, org_id: ORG,
   }))));
   // The reviewer's payslip, finalised so My Pay shows it and offers Print. Only the month the
@@ -185,6 +202,64 @@ export async function seedReviewData(tx, { reviewerEmpNo, reviewerPhone }) {
   }]);
   await insert("leave_records", [{ id: "rv-leave-1", worker_id: "rv-worker-02", worker_name: WORKERS[0], type: "ANNUAL", start_date: day(7), end_date: day(8), days: 2, status: "PENDING", reason: "Demo leave request", org_id: ORG }]);
   await insert("announcements", [{ id: "rv-ann-1", org_id: ORG, title: "Welcome to the demo factory", body: "Everything you see here is invented for app review.", is_active: true, created_by: ownerId, created_at: stamp(-1), updated_at: stamp(-1), target_type: "ALL", category: "GENERAL" }]);
+
+  // ---- The review window: what the screens read for "today" is there on each of its days. ----
+  const sunday = (offset) => new Date(`${day(offset)}T00:00:00Z`).getUTCDay() === 0;
+  const offsets = Array.from({ length: PAST_DAYS + REVIEW_DAYS }, (_, i) => i - PAST_DAYS);
+  // Sundays off, except the 1st of a month, so a month never opens empty.
+  const workDays = offsets.filter((o) => !sunday(o) || day(o).endsWith("-01"));
+  const team = workers.filter((w) => w.department_code === TEAM_DEPT);
+  const teamDept = `rv-dept-${DEPARTMENTS.findIndex(([c]) => c === TEAM_DEPT) + 1}`;
+  const madeOn = workDays.map((offset, i) => ({ offset, key: offset + PAST_DAYS, p: products[i % 2 ? 2 : 0] }));
+  await insert("production_orders", madeOn.map(({ offset, key, p }) => ({
+    id: `rv-wpo-${key}`, po_no: `SO-DEMO-W${n2(key + 1)}-01`, line_no: 1, customer_name: customers[key % customers.length].name, product_id: p.id, product_code: p.code, product_name: p.name,
+    item_category: p.category, size_code: "STD", size_label: "Standard", quantity: 1, status: "COMPLETED", current_department: "PACKING", progress: 100, is_stock: false,
+    start_date: day(offset - 2), target_end_date: day(offset), completed_date: day(offset), created_at: stamp(Math.min(offset, 0)), updated_at: stamp(Math.min(offset, 0)), org_id: ORG,
+  })));
+  await insert("job_cards", madeOn.flatMap(({ offset, key, p }) => team.map((w, t) => ({
+    id: `rv-wjc-${key}-${t + 1}`, production_order_id: `rv-wpo-${key}`, department_id: teamDept, department_code: TEAM_DEPT, department_name: "Upholstery", sequence: t + 1,
+    wip_key: `DEMO-PART-${t + 1}`, wip_label: `Demo part ${t + 1}`, status: "COMPLETED", due_date: day(offset), completed_date: day(offset), wip_qty: 1, prerequisite_met: 1,
+    est_minutes: 390 + ((key + t * 7) % 9) * 10, category: p.category, pic1_id: w.id, pic1_name: w.name, org_id: ORG, updated_at: stamp(Math.min(offset, 0)),
+  }))));
+  // Hour entries hang off an attendance row. Punches stop before the build day, so the
+  // reviewer's Clock In is there to try on any day: a row without a clock-in counts as not in.
+  const teamDays = madeOn.flatMap(({ offset, key, p }) => team.map((w, t) => ({ offset, p, w, attendance: `rv-watt-${key}-${t + 1}`, hours: `rv-whe-${key}-${t + 1}` })));
+  await insert("attendance_records", teamDays.map(({ offset, w, attendance }) => ({
+    id: attendance, employee_id: w.id, employee_name: w.name, department_code: TEAM_DEPT, date: day(offset), status: "PRESENT",
+    ...(offset < 0 ? { clock_in: "08:00", clock_out: "18:00", working_minutes: 540 } : {}), org_id: ORG,
+  })));
+  await insert("working_hour_entries", teamDays.map(({ offset, p, w, attendance, hours }) => ({
+    id: hours, attendance_id: attendance, worker_id: w.id, date: day(offset), department_code: TEAM_DEPT, category: p.category, hours: 9, org_id: ORG,
+    created_at: stamp(Math.min(offset, 0)), updated_at: stamp(Math.min(offset, 0)),
+  })));
+
+  // The phone asks for the checks of its own department dated today, so each day of the window has one.
+  const checks = Array.from({ length: REVIEW_DAYS }, (_, offset) => ({ offset, id: `rv-qc-${offset + 1}` }));
+  await insert("qc_inspections", checks.map(({ offset, id }) => ({
+    id, inspection_no: `QC-DEMO-${n2(offset + 1)}`, stage: "WIP", department: TEAM_DEPT, item_category: "SOFA", status: "PENDING", inspection_date: day(offset),
+    scheduled_slot_at: `${day(offset)}T03:00:00.000Z`, trigger_type: "SCHEDULED", created_at: stamp(0), org_id: ORG,
+  })));
+  await insert("qc_inspection_items", checks.flatMap(({ id }) => [["Demo: seams are straight", "No loose thread along the seam", "MINOR"], ["Demo: cover is tight", "No crease on the seat", "MAJOR"], ["Demo: legs are fixed", "No movement when pushed", "CRITICAL"]]
+    .map(([item_name, criteria, severity], n) => ({ id: `${id}-${n + 1}`, inspection_id: id, sequence: n + 1, item_name, criteria, severity, is_mandatory: 1, org_id: ORG }))));
+
+  // Outsource papers: two still to do on open jobs, one finished.
+  const paper = (n, order, status, issued) => ({
+    id: `rv-issue-${n}`, org_id: ORG, worker_id: workers[0].id, emp_no: reviewerEmpNo, worker_name: workers[0].name, item_key: `rv-item-${n}`, qr_raw: `rv-item-${n}`,
+    production_order_id: `rv-po-${order.i + 1}`, po_no: `${order.no}-01`, product_code: order.p.code, product_name: order.p.name, item_label: order.p.name, department_code: TEAM_DEPT,
+    status, issued_at: stamp(issued), issued_by: "Demo Office", completed_at: status === "COMPLETED" ? stamp(-1) : null,
+  });
+  const open = made.filter((o) => o.status === "IN_PRODUCTION");
+  const finished = made.filter((o) => o.status !== "IN_PRODUCTION");
+  const papers = [paper(1, open[0], "INCOMPLETE", -2), paper(2, open[1], "INCOMPLETE", -1), paper(3, finished[0], "COMPLETED", -6)];
+  await insert("outsource_issues", papers);
+  const card = DEPARTMENTS.findIndex(([c]) => c === TEAM_DEPT) + 1;
+  await insert("outsource_issue_cards", papers.map((x) => ({ issue_id: x.id, job_card_id: `rv-jc-${x.production_order_id.slice("rv-po-".length)}-${card}`, org_id: ORG })));
+
+  // Standard Times on the Me tab is read from the active bills of materials.
+  await insert("bom_templates", products.slice(0, 4).map((p, i) => ({
+    id: `rv-bom-${i + 1}`, product_code: p.code, base_model: p.code, category: p.category, version: "1", version_status: "ACTIVE", effective_from: day(-100), org_id: ORG,
+    wip_components: JSON.stringify([{ wipCode: `DEMO-WIP-${i + 1}`, wipLabel: `${p.name} frame cover`, quantity: 1, processes: [{ deptCode: TEAM_DEPT, minutes: 40 + i * 5 }] }]),
+  })));
 
   return { ownerId, counts, problems };
 }

@@ -1,6 +1,6 @@
 # Store-review copy
 
-> **Last verified: 2026-12-28** against `src/api/lib/review-route.ts`, `review-app.ts`, `review-db.ts`, `review-worker/`, `scripts/setup-review-copy.mjs`, `.github/workflows/review-copy.yml`, on a local Postgres 16 with a stand-in wrangler and Cloudflare API. **Never run against the live database or Cloudflare; not switched on anywhere.** Unmeasured until the first plan run: that the certificate check passes on the stored connection, and which rights the stored Cloudflare token has.
+> **Last verified: 2026-12-28** against `src/api/lib/review-route.ts`, `review-app.ts`, `review-db.ts`, `review-worker/`, `scripts/setup-review-copy.mjs`, `.github/workflows/review-copy.yml`, on a local Postgres 16 with a stand-in wrangler and Cloudflare API. **Never run against the live database or Cloudflare; not switched on anywhere.** Unmeasured until the first plan run: that the certificate check passes on the stored connection, and which rights the stored Cloudflare token has. The section "What the Worker reviewer sees" was checked 2026-12-29 against `scripts/lib/review-copy-seed.mjs` on a local Postgres 16.
 
 Apple and Google reviewers sign in on the live address. They get the same app over invented data, and nothing they do touches the business's records.
 
@@ -30,6 +30,18 @@ A review credential exists only in `review` and a real one only in `public`, so 
 - **A browser already signed in** to the company system is refused a review sign-in until it signs out.
 - **Request account removal** answers as sent and sends nothing: the live one files an IT ticket, which the copy cannot do. The IT Support page says it is not connected.
 - **Files go to the copy's own R2 bucket** (`REVIEW_FILES`), never to the business's storage, whose key the copy does not have. Upload types and size limits are the app's own. The bucket stops at 200 MB or 500 files, and step 4 gives it an expiry rule. The clock-in selfie and a reported problem's photo are stored in the database, as on the live side.
+
+## What the Worker reviewer sees
+
+`scripts/lib/review-copy-seed.mjs` makes these, all invented. The window is 60 days starting on the day of the build.
+
+- `REVIEW01` is an **Operator Leader** of Upholstery with four other invented people in it, so the **Team** tab has figures. Their hours and finished job cards run from 31 days before the build to the end of the window (Sundays off, except the 1st of a month).
+- **Quality check:** one pending check dated each day of the window, so the Home tile is there on any of them.
+- **Outsource papers:** `REVIEW01` is marked outsourced, which is what the Home tile and `/worker/tasks` need. Two papers are still to do; one finished paper shows for the app's usual recent period after the build.
+- **Standard Times** on the Me tab comes from four invented bills of materials.
+- **Clock In** is left for the reviewer: no punch is seeded on the day of the build or after it.
+- Hours and job cards after today are already in the copy, so **History** (current month) also lists days that have not come yet, and the office screens of the copy show them too.
+- After the month of the build, My Pay shows the build month's payslip in its month list, without Print.
 
 ## Limits worth knowing
 
