@@ -65,11 +65,12 @@ function fibreToFinish(po: ProductionOrderRow, all: JobCardRow[]): { packing: Jo
  *
  * `until`: no further order is begun after this moment (a large save in the office).
  * `strict`: throws what a second try can do (the phone tries again by itself).
+ * `lookups`: a `memoReads` handle shared over many orders, for the parts lists.
  */
 export async function finishFibreWithPacking(
   db: D1Database,
   poIds: string[],
-  { until = Infinity, strict = false }: { until?: number; strict?: boolean } = {},
+  { until = Infinity, strict = false, lookups }: { until?: number; strict?: boolean; lookups?: D1Database } = {},
 ): Promise<FibreDone[]> {
   const done: FibreDone[] = [];
   if (poIds.length === 0) return done;
@@ -109,7 +110,7 @@ export async function finishFibreWithPacking(
       if (Date.now() > until) break;
       for (const card of fibre.filter((c) => !outside.has(c.id))) {
         try {
-          const finished = await finishCard(db, po, card, packing);
+          const finished = await finishCard(db, po, card, packing, lookups);
           if (finished) done.push({ po, card: finished });
         } catch (err) {
           if (strict) throwIfCanTryAgain(err);
@@ -131,6 +132,7 @@ async function finishCard(
   po: ProductionOrderRow,
   card: JobCardRow,
   packing: JobCardRow[],
+  lookups?: D1Database,
 ): Promise<JobCardRow | null> {
   // The blank row of each piece, for the sticker that is scanned later.
   await ensurePiecePicsForJc(db, card);
@@ -154,7 +156,7 @@ async function finishCard(
   const mark = first[0];
   const event = (db: D1Database, row: unknown[], from: string, binds: unknown[]) =>
     db.prepare(`INSERT INTO job_card_events (${JOB_CARD_EVENT_COLUMNS}) SELECT ${marks(row)} FROM ${from}`).bind(...row, ...binds);
-  const material = await materialOf(db, po.id);
+  const material = await materialOf(db, po.id, lookups);
   return savedWhole(db, async (tx) => {
     const cards = await lockCardsOf(tx, po, card);
     const res = await tx.batch([

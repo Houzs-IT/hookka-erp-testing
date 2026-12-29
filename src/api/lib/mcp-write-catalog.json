@@ -4677,6 +4677,30 @@
   },
   {
    "method": "POST",
+   "path": "/api/content-reports",
+   "module": "content-reports",
+   "file": "src/api/routes/content-reports.ts",
+   "permissions": [
+    "announcements:read"
+   ],
+   "bodyKeys": [
+    "kind",
+    "ref",
+    "about",
+    "reason",
+    "note",
+    "conversationId"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "high",
+   "reason": "a report about a person or a message goes to the management in the person's name",
+   "reviewed": true
+  },
+  {
+   "method": "POST",
    "path": "/api/credit-notes",
    "module": "credit-notes",
    "file": "src/api/routes/credit-notes.ts",
@@ -18239,6 +18263,21 @@
    "audit": "none",
    "tier": "never",
    "reason": "worker phone app (worker PIN token), not an office login"
+  },
+  {
+   "method": "POST",
+   "path": "/api/worker/content-reports",
+   "module": "worker",
+   "file": "src/api/routes/content-reports.ts",
+   "permissions": [],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "never",
+   "reason": "worker phone app (worker PIN token): a report is the worker's own press",
+   "reviewed": true
   },
   {
    "method": "POST",
