@@ -229,3 +229,14 @@ test("Clear all does not ask for finished orders; Show older does", () => {
   assert.match(page, /const clearEveryFilter = \(\) => \{[^;]*?setShowOlder\(false\);/);
   assert.equal((page.match(/setShowOlder\(true\)/g) ?? []).length, 1);
 });
+
+// A packed order has no field names left for the filter on the reply to go by.
+test("a salesperson's Planning lists hold the own customers' orders only", async () => {
+  const ask = async (part, role) => JSON.parse((await get(`?fields=minimal&include=jobCards-lite&excludeCompleted=true&planning=${part}`, { role, maxString: Infinity })).text);
+  for (const part of ["load", "people", "tracker"]) {
+    const [all, own] = [await ask(part, "OFFICE"), await ask(part, "SALES")];
+    assert.deepEqual([all.total, all.data.length, own.total, own.data.length], [1201, 1201, 601, 601], part);
+    assert.doesNotMatch(JSON.stringify(own), /Theirs/);
+  }
+  assert.match(JSON.stringify(await ask("people", "OFFICE")), /Theirs/);
+});

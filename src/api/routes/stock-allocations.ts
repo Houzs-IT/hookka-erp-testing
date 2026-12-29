@@ -25,6 +25,7 @@ import type { Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
+import { denyForeignRecord } from "../lib/customer-scope";
 import { DEAD_STOCK_RACE_ERROR, isDeadStockRace, loadDeadStockOrderIds, takeDeadStockStatement } from "../lib/dead-stock-marks";
 import {
   ensureStockAllocationSchema,
@@ -97,6 +98,8 @@ app.get("/matches", async (c) => {
   if (!salesOrderId) {
     return c.json({ success: false, error: "salesOrderId is required" }, 400);
   }
+  const notMine = await denyForeignRecord(c, "sales_order", salesOrderId);
+  if (notMine) return notMine;
   await ensureStockOrderSchema(c.var.DB);
   await ensureStockAllocationSchema(c.var.DB);
   const so = await c.var.DB
@@ -135,6 +138,8 @@ app.get("/", async (c) => {
   if (!salesOrderId) {
     return c.json({ success: false, error: "salesOrderId is required" }, 400);
   }
+  const notMine = await denyForeignRecord(c, "sales_order", salesOrderId);
+  if (notMine) return notMine;
   // Both: the ledger table, and the is_stock / stock_origin_so_id columns every
   // query below reads off production_orders.
   await ensureStockOrderSchema(c.var.DB);
@@ -172,6 +177,8 @@ app.post("/", async (c) => {
   if (!salesOrderId) {
     return c.json({ success: false, error: "salesOrderId is required" }, 400);
   }
+  const notMine = await denyForeignRecord(c, "sales_order", salesOrderId);
+  if (notMine) return notMine;
   if (quantity < 1) {
     return c.json({ success: false, error: "quantity must be >= 1" }, 400);
   }
@@ -332,6 +339,8 @@ app.post("/release", async (c) => {
       400,
     );
   }
+  const notMine = await denyForeignRecord(c, "sales_order", salesOrderId);
+  if (notMine) return notMine;
   if (quantity < 1) {
     return c.json({ success: false, error: "quantity must be >= 1" }, 400);
   }

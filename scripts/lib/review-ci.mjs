@@ -25,6 +25,9 @@ import {
 const HEX32 = /^[0-9a-f]{32}$/;
 const PASSWORD_SECRET = "REVIEW_OFFICE_PASSWORD";
 const PIN_SECRET = "REVIEW_WORKER_PIN";
+// Only while the token may not make the Hyperdrive config: the login's password,
+// chosen by scripts/review-hyperdrive-from-mac.mjs, which then makes the config.
+const LOGIN_SECRET = "REVIEW_DB_PASSWORD";
 
 // ---- what must never be printed ---------------------------------------------
 const hidden = new Set();
@@ -168,7 +171,7 @@ const KINDS = [
  * exists is used without a record of this setup, or the dispatcher's word that
  * Claude made it from the Mac (kvId, bucketMade).
  */
-function decide({ rights, record, liveIds, kvId, bucketMade, roleExists }) {
+function decide({ rights, record, liveIds, kvId, bucketMade, hyperdriveId, loginFromMac, roleExists }) {
   const read = (kind) => rights[kind] !== "none";
   const hyperdrives = read("hyperdrive") ? listHyperdrives(rights.account) : null;
   const namespaces = read("kv") ? listKvNamespaces(rights.account) : null;
@@ -186,15 +189,27 @@ function decide({ rights, record, liveIds, kvId, bucketMade, roleExists }) {
     blockers.push(`${label}: the CLOUDFLARE_API_TOKEN secret may not create it (needs "${permission}").${fallback}`);
   };
 
-  // Hyperdrive: it alone holds the login's password, so only this run makes it.
+  // Hyperdrive: it alone holds the login's password.
   const named = hyperdrives?.find((h) => h.name === HYPERDRIVE_NAME);
+  let hyperdriveLater = false;
   if (record.hyperdrive && (!hyperdrives || hyperdrives.some((h) => h.id === record.hyperdrive))) {
     ours.hyperdrive = record.hyperdrive;
     lines.push(`Hyperdrive config ${HYPERDRIVE_NAME}: made earlier, kept${hyperdrives ? "" : " (not checked: the token cannot list them)"}`);
+  } else if (hyperdriveId && !record.hyperdrive) {
+    // The config must already log in as this copy's login, so the copy comes first.
+    if (!roleExists) blockers.push("hyperdrive_id is given but the review login does not exist yet.");
+    else if (hyperdrives && named?.id !== hyperdriveId) blockers.push(`hyperdrive_id is not the id of a Hyperdrive config called ${HYPERDRIVE_NAME}.`);
+    else {
+      ours.hyperdrive = hyperdriveId;
+      lines.push(`Hyperdrive config ${HYPERDRIVE_NAME}: made from the Mac, kept${hyperdrives ? "" : " (not checked: the token cannot list them)"}`);
+    }
   } else if (named) {
     foreign.push(`Hyperdrive config ${HYPERDRIVE_NAME}`);
+  } else if (loginFromMac && rights.hyperdrive !== "write") {
+    hyperdriveLater = true;
+    lines.push(`Hyperdrive config ${HYPERDRIVE_NAME}: made from the Mac after this run, with the password in the secret ${LOGIN_SECRET}`);
   } else {
-    need("hyperdrive", `Hyperdrive config ${HYPERDRIVE_NAME}`, " This piece holds the database password and cannot be made from the Mac.");
+    need("hyperdrive", `Hyperdrive config ${HYPERDRIVE_NAME}`, " Claude can make it from the Mac instead: scripts/review-hyperdrive-from-mac.mjs.");
   }
 
   const kv = record.kv ?? (kvId || null);
@@ -240,7 +255,7 @@ function decide({ rights, record, liveIds, kvId, bucketMade, roleExists }) {
     if (rebuildOnly) lines.push(`Left alone, nothing is made or changed in Cloudflare: ${what}`);
     else blockers.push(`${what} If Claude made them from the Mac, run again with kv_id / bucket_made; otherwise delete them in the Cloudflare dashboard.`);
   }
-  return { ours, lines, blockers, foreign };
+  return { ours, lines, blockers, foreign, hyperdriveLater };
 }
 
 // ---- reading back ------------------------------------------------------------
@@ -310,6 +325,11 @@ export async function runCi({ apply, confirmed, liveIds, connect, newPassword })
     const kvId = (env.REVIEW_KV_ID ?? "").trim();
     if (kvId && !HEX32.test(kvId)) throw new Error("kv_id must be 32 hex characters");
     const bucketMade = env.REVIEW_BUCKET_MADE === "true";
+    const hyperdriveId = (env.REVIEW_HYPERDRIVE_ID ?? "").trim();
+    if (hyperdriveId && !HEX32.test(hyperdriveId)) throw new Error("hyperdrive_id must be 32 hex characters");
+    const loginFromMac = env[LOGIN_SECRET] || null;
+    hide(loginFromMac);
+    if (loginFromMac && !/^[A-Za-z0-9]{24,}$/.test(loginFromMac)) throw new Error(`the secret ${LOGIN_SECRET} must be 24 or more letters and digits`);
 
     sql = connect(db.url, db.target, dir);
     let found;
@@ -326,7 +346,7 @@ export async function runCi({ apply, confirmed, liveIds, connect, newPassword })
     for (const [kind, path, what] of KINDS) rights[kind] = await tokenRights(account, path, what);
     say(`Cloudflare token: Hyperdrive ${rights.hyperdrive}, KV ${rights.kv}, R2 ${rights.bucket}.`);
     const record = found.roleExists ? await readRecord(sql, account) : {};
-    const plan = decide({ rights, record, liveIds, kvId, bucketMade, roleExists: found.roleExists });
+    const plan = decide({ rights, record, liveIds, kvId, bucketMade, hyperdriveId, loginFromMac: Boolean(loginFromMac), roleExists: found.roleExists });
 
     const blockers = [...plan.blockers];
     const unset = [[PASSWORD_SECRET, signIn.password], [PIN_SECRET, signIn.pin]].filter(([, v]) => !v).map(([k]) => k);
@@ -348,9 +368,9 @@ export async function runCi({ apply, confirmed, liveIds, connect, newPassword })
       return 0;
     }
 
-    const { ours, foreign } = plan;
+    const { ours, foreign, hyperdriveLater } = plan;
     // A password only while no Hyperdrive config holds one.
-    const password = !foreign.length && !ours.hyperdrive ? newPassword() : null;
+    const password = !foreign.length && !ours.hyperdrive ? (hyperdriveLater ? loginFromMac : newPassword()) : null;
     hide(password);
     let done;
     try {
@@ -372,7 +392,8 @@ export async function runCi({ apply, confirmed, liveIds, connect, newPassword })
         made = createMissing({
           account,
           ours,
-          origin: password && { ...db.origin, password },
+          origin: password && !hyperdriveLater ? { ...db.origin, password } : null,
+          hyperdrive: !hyperdriveLater,
           record: (piece) => Object.assign(patch, piece),
           say,
         });
@@ -388,7 +409,7 @@ export async function runCi({ apply, confirmed, liveIds, connect, newPassword })
     say("Read back on a new connection: the login, the schema, both sign-ins and the Cloudflare pieces are as planned.");
     if (made) {
       say("\nThe two ids for review-worker/wrangler.toml (they are not secrets):");
-      say(`  HYPERDRIVE id:    ${made.hyperdrive}`);
+      say(`  HYPERDRIVE id:    ${made.hyperdrive ?? "still to make from the Mac (scripts/review-hyperdrive-from-mac.mjs --create)"}`);
       say(`  SESSION_CACHE id: ${made.kv}`);
     }
     return 0;

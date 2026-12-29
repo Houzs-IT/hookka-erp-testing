@@ -21,6 +21,7 @@
 // ---------------------------------------------------------------------------
 import type { Context } from "hono";
 import type { Env } from "../../worker";
+import { PLANNING_PARTS, PLANNING_WORDS, packOrder, type PlanningPart } from "../../../lib/planning-list";
 import { BUILD_COMMIT } from "../../build-stamp";
 import { freshReads } from "../../lib/db-reads";
 import { fetchBomWipComponentsByCode, fetchSofaSiblingsByGroupKey } from "../../lib/fabric-usage";
@@ -34,8 +35,9 @@ import {
   type JobCardRow, type PoListFilter, type ProductionOrderRow,
 } from "./_helpers";
 
-/** Which list: `cards` false = orders only, `lite` = Planning's twelve fields per card. */
-export type KeptShape = { filter: PoListFilter; cards: boolean; lite: boolean };
+/** Which list: `cards` false = orders only, `lite` = Planning's twelve fields per card,
+ *  `planning` = only what one of its tabs reads (src/lib/planning-list.ts; comes with `lite`). */
+export type KeptShape = { filter: PoListFilter; cards: boolean; lite: boolean; planning?: PlanningPart | null };
 
 /** Stands behind the body in the stored value. `ends[i]` = where order i ends in the body. */
 type Index = { ids: string[]; marks: string[]; ends: number[]; common: string; builtAt: number };
@@ -62,7 +64,8 @@ const showsMetres = ({ filter, cards, lite }: KeptShape) => cards && !lite && (!
 
 /** The fields this release writes, as a hash: a page that reads a new one must not be handed
  *  lines without it (BUG-2026-09-23-196). */
-const fieldsOf = ({ filter, cards, lite }: KeptShape): Promise<string> => {
+const fieldsOf = ({ filter, cards, lite, planning }: KeptShape): Promise<string> => {
+  if (planning) return poListBodyHash(LINE_SHAPE + JSON.stringify([planning, PLANNING_PARTS[planning], PLANNING_WORDS]));
   const filled = (departmentCode: string) => new Proxy({}, { get: (_, key) => (key === "departmentCode" ? departmentCode : "") });
   const dept = filter.deptFilter ?? null;
   const cardsOfBoth = cards ? [filled(dept ?? "any"), filled("another")] : [];
@@ -156,13 +159,17 @@ async function readState(db: D1Database, orgId: string, shape: KeptShape): Promi
   return { ids: (ids.results ?? []).map((r) => r.id), marks: null, common, leadTimes, spare };
 }
 
+/** What PLANNING_PARTS reads of a card, and what its cards are put in order by. */
+const PLANNING_CARD_COLUMNS =
+  "id, productionOrderId, sequence, wipKey, departmentCode, status, dueDate, completedDate, estMinutes, wipQty, wipLabel, pic1Id, pic1Name, pic2Id, pic2Name";
+
 /** Hands over the line of each of these orders as the list sends it. An order that is gone has none. */
 async function readOrders(
   db: D1Database, orgId: string, shape: KeptShape, ids: string[], shared: Shared, take: (id: string, line: Uint8Array) => void,
 ): Promise<void> {
-  const { filter, cards, lite } = shape;
+  const { filter, cards, lite, planning } = shape;
   const dept = filter.deptFilter ?? null;
-  const narrow = deptCardNarrow(dept);
+  const narrow = planning && dept ? { sql: " AND jc.departmentCode = ?", binds: [dept] } : deptCardNarrow(dept);
   const metres = async (rows: ProductionOrderRow[]) => {
     const few = ids.length <= FEW_ORDERS;
     const sofas = rows.filter((r) => r.itemCategory === "SOFA");
@@ -180,7 +187,7 @@ async function readOrders(
     const [rows, jobCards, pieces] = await Promise.all([
       db.prepare(`SELECT * FROM production_orders WHERE orgId = ? AND id IN (${holes})`).bind(orgId, ...part).all<ProductionOrderRow>(),
       cards
-        ? db.prepare(`SELECT * FROM job_cards jc WHERE jc.orgId = ? AND jc.productionOrderId IN (${holes})${narrow.sql}`)
+        ? db.prepare(`SELECT ${planning ? PLANNING_CARD_COLUMNS : "*"} FROM job_cards jc WHERE jc.orgId = ? AND jc.productionOrderId IN (${holes})${narrow.sql}`)
             .bind(orgId, ...part, ...narrow.binds).all<JobCardRow>()
         : null,
       cards && !lite ? fetchPiecesDoneByOrders(db, orgId, part) : new Map<string, number>(),
@@ -194,9 +201,10 @@ async function readOrders(
         once?.siblings.baseModelByProductCode ?? null, dept, null, byOrder,
       ),
     );
-    await attachCustomerSO(db, orders, shared.spare);
-    if (lite) slimJobCardsToPlanningLite(orders);
-    for (const o of orders) take(o.id, enc.encode(JSON.stringify(o)));
+    // Of Planning's parts only the tracker shows what the sales order says.
+    if (!planning || planning === "tracker") await attachCustomerSO(db, orders, shared.spare);
+    if (lite && !planning) slimJobCardsToPlanningLite(orders);
+    for (const o of orders) take(o.id, enc.encode(JSON.stringify(planning ? packOrder(planning, o, dept) : o)));
   }
 }
 

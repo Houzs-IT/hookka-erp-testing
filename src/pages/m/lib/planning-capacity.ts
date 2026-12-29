@@ -75,6 +75,9 @@ export type PlanOrder = {
   jobCards: PlanJobCard[];
 };
 
+/** What the figures are counted from: the list of the Capacity tab holds no more (planning-list.ts, "load"). */
+export type LoadOrder = Pick<PlanOrder, "status" | "itemCategory" | "jobCards">;
+
 // Same list and order as desktop `DEPARTMENTS` (index.tsx:138).
 export const PLAN_DEPARTMENTS = [
   { code: "FAB_CUT", name: "Fabric Cutting", shortName: "Fab Cut" },
@@ -184,10 +187,10 @@ const jcMinutes = (jc: PlanJobCard, useActual: boolean): number => {
 };
 
 const isDoneStatus = (s: string) => s === "COMPLETED" || s === "TRANSFERRED";
-const isOpenOrder = (o: PlanOrder) => o.status === "IN_PROGRESS" || o.status === "PENDING";
+const isOpenOrder = (o: LoadOrder) => o.status === "IN_PROGRESS" || o.status === "PENDING";
 
 /** Rolling daily capacity of one department (desktop capacityData, L981-995). */
-export function dailyCapacityOf(orders: PlanOrder[], deptCode: string, holidays: Set<string>, now: Date = nowMY()): number {
+export function dailyCapacityOf(orders: LoadOrder[], deptCode: string, holidays: Set<string>, now: Date = nowMY()): number {
   const windowSet = new Set(recentWorkingDays(ROLLING_WINDOW_DAYS, holidays, now));
   let total = 0;
   for (const order of orders) {
@@ -240,7 +243,7 @@ export type CapacitySummary = {
 };
 
 export function buildCapacity(
-  orders: PlanOrder[],
+  orders: LoadOrder[],
   scope: CapacityScope,
   holidays: Set<string>,
   now: Date = nowMY(),
@@ -366,8 +369,9 @@ export type DeptLoading = {
   future: LoadingDay[];
 };
 
+/** The minutes come out the same from "load" and "people"; the names on `jobs` need "people". */
 export function buildLoading(
-  orders: PlanOrder[],
+  orders: (LoadOrder & Partial<PlanOrder>)[],
   deptCode: string,
   category: LoadingCategory,
   holidays: Set<string>,
@@ -402,8 +406,8 @@ export function buildLoading(
         futureMins.set(jc.dueDate, (futureMins.get(jc.dueDate) ?? 0) + mins);
         const list = futureJobs.get(jc.dueDate) ?? [];
         list.push({
-          orderId: order.id,
-          poNo: order.poNo,
+          orderId: order.id ?? "",
+          poNo: order.poNo ?? "",
           productName: order.productName ?? "",
           customerName: order.customerName ?? "",
           category: order.itemCategory ?? "",

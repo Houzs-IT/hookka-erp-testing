@@ -7,12 +7,13 @@
 // ===========================================================================
 import { useMemo, useState } from "react";
 import { finishedWork, sumMinutes } from "@/lib/planning-work";
+import { usePlanningList } from "@/lib/use-planning-list";
 import { CalendarClock, ChevronRight, Info } from "lucide-react";
 import { M } from "../../theme";
 import { segmentTrack, segmentButton } from "../../lib/control-styles";
-import { buildCapacity, hoursLabel, pressureBand, ROLLING_WINDOW_DAYS, type CapacityScope, type DeptCapacity } from "../../lib/planning-capacity";
+import { buildCapacity, hoursLabel, pressureBand, ROLLING_WINDOW_DAYS, type CapacityScope, type DeptCapacity, type LoadOrder } from "../../lib/planning-capacity";
 import { pendingBanner } from "../../lib/planning-proposals";
-import { useHolidays, usePendingProposalCount, usePlanningOrders, useProductionDepartments } from "../../lib/planning-data";
+import { useHolidays, usePendingProposalCount, useProductionDepartments } from "../../lib/planning-data";
 import { DL, sem, type Tone } from "../delivery/ui-tokens";
 import { ResponsiveGrid } from "../../components";
 import { DashLabel, EmptyState, ErrorState, InlineSpinner, NoAccessState, Panel, Pill, RailCard, SectionRow, SkeletonCards } from "./ui";
@@ -45,7 +46,7 @@ export function CapacityTab({
   const [work, setWork] = useState<WorkLevel | null>(null);
   const [scope, setScope] = useState<CapacityScope>("week");
   const [help, setHelp] = useState(false);
-  const { orders, loading, error, hasData, refresh } = usePlanningOrders(canReadProposals);
+  const { orders, loading, error, hasData, refresh } = usePlanningList<LoadOrder>("load", canReadProposals);
   const holidays = useHolidays(canReadProposals);
   const pendingCount = usePendingProposalCount(canReadProposals);
   // The Pending list is cut at the server's 1,000-row limit; at the limit the banner says it is incomplete.

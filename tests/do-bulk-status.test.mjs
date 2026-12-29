@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import { doApp, needsSqlite } from "./_do-cycle-db.mjs";
 import dos from "../src/api/routes/delivery-orders.ts";
 import { registerEntityAudit } from "../src/api/lib/entity-audit-routes.ts";
+import { customerScopeWriteGuard } from "../src/api/lib/customer-scope.ts";
 import { saveDoStatuses } from "../src/lib/bulk-do-status.ts";
 
 const T = "2026-01-01T00:00:00.000Z";
@@ -34,6 +35,7 @@ function world(n, status, { customerOf = () => "c1" } = {}) {
       if (a.role) c.set("userRole", a.role);
       await next();
     });
+    app.use("/api/*", customerScopeWriteGuard);
     registerEntityAudit(app);
     app.route("/api/delivery-orders", dos);
     const res = await app.request(`/api/delivery-orders/${path}`, {
@@ -52,8 +54,9 @@ function world(n, status, { customerOf = () => "c1" } = {}) {
     .map((r) => JSON.stringify(r).replace(/,\\"(dispatch|delivered)EmailAt\\":(null|\\"[^"]*\\")/g, "").replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, "<t>"));
   return a;
 }
-// customer-scope.ts asks in Postgres; these tables have the camelCase names and no ILIKE.
-const GUARD_SQL = "SELECT customer_id FROM delivery_orders WHERE id = ? OR do_no ILIKE ?";
+// customer-scope.ts asks in Postgres; these tables have the camelCase names.
+const GUARD_SQL = "SELECT id, customer_id AS customer_id FROM delivery_orders WHERE id IN (?)";
+const PATH_SQL = "SELECT customer_id FROM delivery_orders WHERE id = ? OR do_no ILIKE ?";
 /** The two questions only a salesperson's request asks: the rights, and whose customers are taken. */
 function asSalesperson(a) {
   const answer = (rows) => { const s = { bind: () => s, all: async () => ({ results: rows }), first: async () => rows[0] ?? null }; return s; };
@@ -62,7 +65,8 @@ function asSalesperson(a) {
     prepare: (sql) =>
       /role_permissions/.test(sql) ? answer([{ resource: "delivery-orders", action: "update" }])
       : /salesperson_user_id <> /.test(sql) ? answer([{ id: "c2", name: "Customer c2" }])
-      : a.DB.prepare(sql === GUARD_SQL ? "SELECT customerId AS customer_id FROM delivery_orders WHERE id = ? OR doNo LIKE ?" : sql),
+      : sql === PATH_SQL ? a.DB.prepare("SELECT customerId AS customer_id FROM delivery_orders WHERE id = ? OR doNo LIKE ?")
+      : a.DB.prepare(sql === GUARD_SQL ? "SELECT id, customerId AS customer_id FROM delivery_orders WHERE id IN (?)" : sql),
   };
 }
 const ids = (n) => [...Array(n)].map((_, i) => `do${i + 1}`);
@@ -129,6 +133,9 @@ test("a salesperson cannot move another salesperson's order, and their own still
   const a = world(2, "LOADED", { customerOf: (i) => `c${i}` });
   a.role = "SALES";
   a.handle = asSalesperson(a);
+  const single = await a.send("PUT", "do2", { status: "DELIVERED" });
+  assert.deepEqual([single.status, single.body.error], [404, "Not found"], "the single save refuses it");
+  assert.deepEqual(a.statuses(), ["LOADED", "LOADED"]);
   const r = await a.bulk(["do1", "do2"], "DELIVERED");
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.deepEqual(r.body.data.results.map(({ id, ok, error }) => [id, ok, error]), [["do1", true, null], ["do2", false, "Not found"]]);

@@ -339,8 +339,13 @@ share one hub, so the lookup is safe.
 |---|---|---|---|
 | 1 | FG sticker `customerHub` | 2026-06-05 | every box label printed "Houzs KL", incl. Sabah / Sarawak |
 | 2 | service-order DO | 2026-06-11 | service DO printed a blank / wrong Deliver-To |
-| 3 | SO create hub resolution | — | correct: `body.hubId` → customer default only when absent |
+| 3 | SO create hub resolution | ✅ 2026-12-29 (HK-0228) | took the hub in the state of the customer's own letterhead, so a scan with no readable hub was saved on the KL hub |
 | 4 | **consolidated DO header** (`delivery-orders.ts`) | ✅ 2026-07-23 | 15 post-guard DOs whose lines are 100% PG/SRW/SBH were labelled "Houzs KL" |
+| 5 | AI connector `propose_sales_order` / `propose_from_document` | ✅ 2026-12-29 (HK-0228) | no hub named → the default hub, with no warning that it was a guess |
+| 6 | desktop AI scan (`scan-po-modal.tsx`) | ✅ 2026-12-29 (HK-0228) | no hub read → a hard-coded table turned the letterhead state into a hub before the server was asked, and silenced the "No delivery hub" warning |
+| 7 | `POST /api/sales-orders/backfill-hub-by-state` | open | gives an order the hub in its stored state, which on older scans is the letterhead's; dry run unless `execute=1` |
+| 8 | consignment note (`src/pages/consignment/note.tsx`) | open | a consignment order can be confirmed with no hub; the note then takes the hub in its state, the default or the first |
+| 9 | template scan, `parseCaressPO` and `mapDeliveryHub` (`src/lib/po-parser.ts`) | open | always gives two customers their KL hub without reading the document |
 
 Row 4 is now derived from the SO lines (DISTINCT hub across the DO's SOs, accepted only when
 there is exactly one — the composition guard's invariant), before the default-hub fallback.
@@ -348,6 +353,7 @@ The 15 already-shipped DOs were deliberately left as-is per the owner: **fix for
 relabel shipped documents**. The printed address was always correct; only the header label was
 wrong, so the damage was to reporting (delivery planning, 3PL state rates), not deliveries.
 Pinned by `tests/do-consolidated-hub.test.mjs`.
+Rows 3 and 5 are pinned by `tests/so-create-hub-not-guessed.test.mjs`.
 
 **Not the same as** a mixed-hub DO. Different hubs on one DO is blocked by the composition
 guard (BUG-2026-06-11-008) and that guard works — zero mixed DOs since it landed.

@@ -1329,6 +1329,8 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
   if (path.split("?")[0].split("/").some((seg) => seg === ".." || seg === ".")) return { ok: false, status: 400, error: "path must not contain . or .. segments." };
   // A query string is never dropped silently: the ERP would run the real thing where the AI meant ?dryRun=1 (review 2026-12-15).
   if (path.includes("?") || path.includes("#")) return { ok: false, status: 400, error: "path must not carry a query string (?…): the AI connector sends the path only, so a ?dryRun or ?preview would be lost and the real change would run." };
+  // An encoded colon is the same customer key; the path is sent on in its plain spelling only.
+  path = path.replace(/^(\/api\/kv-config\/variants-config)%3A/i, "$1:");
   const hit = matchRoute(method, path.split("?")[0]);
   if (!hit) return { ok: false, status: 404, error: "Hookka has no such change. Ask the AI to look up the right one.", ai: { lookItUpWith: "list_endpoints or how_to" } };
   const route = hit.route;

@@ -38,7 +38,7 @@ import {
 } from "../lib/do-value";
 import { requirePermission, requireReadOrDashboardTab } from "../lib/rbac";
 import { idempotent } from "../lib/idempotency";
-import { customerScopeSql, salesOrderScopeSql, isCustomerScoped, denyForeignDocumentWrite } from "../lib/customer-scope";
+import { customerScopeSql, salesOrderScopeSql, isCustomerScoped, denyForeignRecord } from "../lib/customer-scope";
 import { DO_STATUS_BATCH } from "../../lib/bulk-do-status";
 import { getOrgId } from "../lib/tenant";
 import { runWatched } from "../lib/entity-audit";
@@ -803,7 +803,7 @@ export async function loadDeliveryReadyPlanning(
     },
     orgId,
     compute,
-    "v3", // 2026-12-24: rows carry fromDeadStock; rows cached under the old key lack it
+    "v5", // 2026-12-29: every row has a set figure; rows cached under the old key do not show it
     c,
     { staleWhileRevalidate: true },
   );
@@ -970,7 +970,7 @@ async function moveDeliveryOrders(c: Context<Env>, ids: string[], status: "LOADE
   const pathOf = (id: string) => `/api/delivery-orders/${encodeURIComponent(id)}`;
   try {
     // All asked before the first save: a check that breaks must not hide what was already saved.
-    const refused = await Promise.all(ids.map((id) => denyForeignDocumentWrite(c, pathOf(id))));
+    const refused = await Promise.all(ids.map((id) => denyForeignRecord(c, "delivery_order", id)));
     for (const [i, id] of ids.entries()) {
       const start = Date.now();
       let res =

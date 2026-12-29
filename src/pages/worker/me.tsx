@@ -224,6 +224,23 @@ const PAST_ANNOUNCEMENTS = "/api/worker/announcements?include=past";
 // Flip back on by setting SHOW_LEAVES = true.
 const SHOW_LEAVES = false;
 
+/** This phone stops receiving the signed-in worker's notices. */
+async function dropPushSubscription(): Promise<void> {
+  const reg = await navigator.serviceWorker?.getRegistration();
+  const sub = await reg?.pushManager?.getSubscription();
+  if (!sub) return;
+  try {
+    await workerFetch("/api/push/unsubscribe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ endpoint: sub.endpoint }),
+    });
+  } finally {
+    // Ends it on the phone too, so the next person is offered alerts afresh.
+    await sub.unsubscribe();
+  }
+}
+
 export default function WorkerMePage() {
   const t = useT();
   const navigate = useNavigate();
@@ -580,6 +597,12 @@ export default function WorkerMePage() {
   }
 
   async function handleLogout() {
+    // While still signed in, and never holding up the sign-out.
+    await Promise.race([
+      dropPushSubscription().catch(() => {}),
+      // eslint-disable-next-line no-restricted-syntax -- a one-off cap inside a click handler
+      new Promise((done) => setTimeout(done, 3000)),
+    ]);
     try {
       await workerFetch("/api/worker-auth/logout", { method: "POST" });
     } catch {

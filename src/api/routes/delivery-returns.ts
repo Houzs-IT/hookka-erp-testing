@@ -15,7 +15,7 @@ import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
 import { idempotent } from "../lib/idempotency";
-import { customerScopeSql } from "../lib/customer-scope";
+import { customerScopeSql, denyForeignRecord } from "../lib/customer-scope";
 import { getOrgId } from "../lib/tenant";
 import { emitAudit } from "../lib/audit";
 import { reverseFGForDeliveryReturn, undoFGForDeliveryReturn } from "../lib/do-cost-cascade";
@@ -328,6 +328,8 @@ app.post("/", idempotent(), async (c) => {
         400,
       );
     }
+    const notMine = await denyForeignRecord(c, "delivery_order", doId);
+    if (notMine) return notMine;
 
     // Header snapshot + item insert live in the shared helper so the office
     // "New return" flow and the driver "Not received" flow write an identical

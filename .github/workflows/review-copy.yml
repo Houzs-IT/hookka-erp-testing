@@ -10,7 +10,8 @@ name: Store review copy
 #
 # Secrets: PROD_DATABASE_URL, CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID,
 # REVIEW_OFFICE_PASSWORD, REVIEW_WORKER_PIN
-# (scripts/review-signin-secrets.mjs stores the last two).
+# (scripts/review-signin-secrets.mjs stores the last two), and for a short while
+# REVIEW_DB_PASSWORD (scripts/review-hyperdrive-from-mac.mjs stores and deletes it).
 
 on:
   workflow_dispatch:
@@ -36,6 +37,11 @@ on:
         required: false
         default: false
         type: boolean
+      hyperdrive_id:
+        description: 'Only if the Hyperdrive config was made from the Mac: its id'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -84,11 +90,14 @@ jobs:
           CONFIRM: ${{ inputs.confirm }}
           REVIEW_KV_ID: ${{ inputs.kv_id }}
           REVIEW_BUCKET_MADE: ${{ inputs.bucket_made }}
+          REVIEW_HYPERDRIVE_ID: ${{ inputs.hyperdrive_id }}
           REVIEW_ADMIN_DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           REVIEW_OFFICE_PASSWORD: ${{ secrets.REVIEW_OFFICE_PASSWORD }}
           REVIEW_WORKER_PIN: ${{ secrets.REVIEW_WORKER_PIN }}
+          # Set only while the token may not make the Hyperdrive config.
+          REVIEW_DB_PASSWORD: ${{ secrets.REVIEW_DB_PASSWORD }}
         run: |
           export REVIEW_SETUP_DIR="$RUNNER_TEMP/review"
           if [ "$MODE" = "apply" ]; then
