@@ -22,6 +22,7 @@
 //     const rows = await sql`SELECT * FROM customers LIMIT 10`
 // ---------------------------------------------------------------------------
 import postgres, { type Sql } from 'postgres'
+import { oneTrip } from './pg-one-trip'
 import renameMap from './column-rename-map.json' with { type: 'json' }
 
 // Postgres returns BIGINT (int8, OID 20) as a string by default — JS Number
@@ -88,6 +89,10 @@ export function isHyperdriveUrl(databaseUrl: string): boolean {
 }
 
 export function getSql(databaseUrl: string): Sql {
+  return oneTrip(connect(databaseUrl))
+}
+
+function connect(databaseUrl: string): Sql {
   return isHyperdriveUrl(databaseUrl)
     ? postgres(databaseUrl, {
         // max:1 — one socket per request, Hyperdrive handles origin-side
