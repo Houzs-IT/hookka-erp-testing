@@ -408,9 +408,13 @@ app.get("/dept-completed", async (c) => {
   const today = malaysiaNow().toISOString().slice(0, 10);
   const askedMonth = (c.req.query("month") || "").trim();
   const month = /^\d{4}-\d{2}$/.test(askedMonth) && askedMonth <= today.slice(0, 7) ? askedMonth : today.slice(0, 7);
+  // `saved`: how long ago, in milliseconds, the phone heard that a scan was saved.
+  // A length of time, not the phone's clock, which can be hours wrong.
+  const saved = c.req.query("saved") ?? "";
+  const notBefore = /^\d+$/.test(saved) ? Date.now() - Number(saved) : undefined;
   try {
     const [days, names, holidays, deptDay, deptRows] = await Promise.all([
-      deptCompletedByDay(c, DEFAULT_ORG_ID),
+      deptCompletedByDay(c, DEFAULT_ORG_ID, { notBefore }),
       loadDeptNames(db),
       loadHolidaySet(db),
       buildDeptDaySafe(db, auth.worker),
