@@ -140,6 +140,11 @@ async function precacheBuildAssets(mobile) {
   }
 }
 
+// A script or stylesheet, not the host's "not found" page.
+function isBuildFile(res) {
+  return res.ok && !/text\/html/i.test(res.headers.get('content-type') || '');
+}
+
 async function pruneAssets(current) {
   const cache = await caches.open(ASSETS);
   const files = await cache.keys(); // oldest first
@@ -269,13 +274,17 @@ self.addEventListener('fetch', (event) => {
       caches.match(req).then(
         (hit) =>
           hit ||
-          fetch(req).then((res) => {
-            if (res && res.ok) {
-              const copy = res.clone();
-              caches.open(ASSETS).then((c) => c.put(req, copy));
-            }
-            return res;
-          }),
+          fetch(req)
+            // In the seconds of a release the host can answer "not found" and let the
+            // browser remember that for hours. Never believe a remembered one: ask again.
+            .then((res) => (isBuildFile(res) ? res : fetch(url.href, { cache: 'reload' })))
+            .then((res) => {
+              if (isBuildFile(res)) {
+                const copy = res.clone();
+                caches.open(ASSETS).then((c) => c.put(req, copy));
+              }
+              return res;
+            }),
       ),
     );
     return;
