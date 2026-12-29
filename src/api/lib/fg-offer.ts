@@ -19,6 +19,7 @@ import { genStatusId } from "../routes/sales-orders/_helpers";
 import { freshReads } from "./db-reads";
 import { loadDeadStockShelf } from "./dead-stock-fg";
 import { isDeadStockRace, takeDeadStockStatement } from "./dead-stock-marks";
+import { assignSourceLines, ensureProductionOrderStockLine } from "./production-order-line";
 import { invalidateOrderCascadeSnapshots } from "./snapshot";
 import type { SpareActor } from "./spare-wip-store";
 import {
@@ -55,6 +56,7 @@ export async function offerFinished(rawDb: D1Database, orgId: string, actor: Spa
   const codes = [...new Set((await loadDeadStockShelf(db, orgId)).map((s) => s.productCode))];
   if (codes.length === 0) return [];
   await ensureWorkOrderTables(db);
+  await ensureProductionOrderStockLine(db);
   const res = await db
     .prepare(
       `SELECT po.*, so.customer_name AS so_customer, so.customer_state AS so_state, so.company_so_id AS so_no, so.status AS so_status,
@@ -101,8 +103,15 @@ export async function offerFinished(rawDb: D1Database, orgId: string, actor: Spa
     if (pairs.length < rows.length) continue;
     const soId = str(col(rows[0], "sales_order_id")), soNo = str(col(rows[0], "so_no")), status = str(col(rows[0], "so_status"));
     const now = new Date().toISOString();
-    const lines = await db.prepare("SELECT id, line_no FROM sales_order_items WHERE sales_order_id = ?").bind(soId).all<Row>();
+    const lines = await db.prepare("SELECT id, line_no, product_code, quantity, item_category FROM sales_order_items WHERE sales_order_id = ?").bind(soId).all<Row>();
     const itemOf = new Map((lines.results ?? []).map((l) => [num(col(l, "line_no")), str(l.id)]));
+    const orderLines = (lines.results ?? []).map((l) => ({
+      lineNo: num(col(l, "line_no")), productCode: str(col(l, "product_code")), quantity: num(l.quantity), itemCategory: str(col(l, "item_category")),
+    }));
+    // The line the replaced production order was made for; an old one has it only in its number.
+    const lineOf = (row: Row) =>
+      num(col(row, "source_line_no")) ||
+      assignSourceLines(orderLines, [{ id: str(row.id), lineNo: num(col(row, "line_no")), productCode: str(col(row, "product_code")) }])[0].sourceLineNo;
     const poIds = pairs.map((p) => str(p.row.id));
     const onOrder = await db
       .prepare(
@@ -128,6 +137,7 @@ export async function offerFinished(rawDb: D1Database, orgId: string, actor: Spa
             takeDeadStockStatement(db, piece.id),
             ...buildOwnershipTransferStatements(db, [piece.id], {
               salesOrderId: soId, salesOrderNo: soNo, customerName: str(col(row, "so_customer")), customerState: str(col(row, "so_state")),
+              lineNo: lineOf(row),
             }, now),
             buildAllocationStatement(db, "ALLOCATE", {
               productCode: piece.productCode, quantity: 1, salesOrderId: soId, salesOrderNo: soNo, soItemId: itemOf.get(lineNo) ?? null,
