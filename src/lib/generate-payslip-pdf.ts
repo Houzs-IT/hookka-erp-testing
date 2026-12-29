@@ -439,7 +439,7 @@ export function generatePayslipHTML(
   ${deductionDetail}
 
   <div class="net">
-    <span class="l">Net pay${lang ? `<span class="alt">${esc(translateFor(lang, "pay.thisMonth"))}</span>` : ""}</span>
+    <span class="l">Net pay${lang ? `<span class="alt">${esc(translateFor(lang, "pay.netPay"))}</span>` : ""}</span>
     <span class="v">RM ${money(payslip.netPay)}</span>
   </div>
   ${pcbCaveat}

@@ -495,6 +495,8 @@ export class SupabaseAdapter {
   /** Set only on the adapter `transaction()` hands out. */
   private tx: TransactionSql | null
   onWrite?: OnWrite
+  /** Set only on the adapter `allOrNothing()` hands out: see `tolerant()`. */
+  private lenient: SupabaseAdapter | null = null
   /** joinedReads (db-reads.ts) may send many reads as one Postgres statement. */
   readonly joinsReads = true
   /** Reads the database gave no answer to, also when the caller caught the error (lib/refused-reads.ts). */
@@ -503,6 +505,16 @@ export class SupabaseAdapter {
     this.sql = sql
     this.tx = tx
     this.refused = refused
+  }
+
+  /** A transaction is open on this adapter: a query beside it would wait forever. */
+  get inTransaction(): boolean {
+    return this.tx !== null
+  }
+
+  /** Inside `allOrNothing()`: the same transaction, but a failed `batch` undoes only itself. */
+  tolerant(): SupabaseAdapter {
+    return this.lenient ?? this
   }
 
   /**
@@ -553,7 +565,8 @@ export class SupabaseAdapter {
    */
   async allOrNothing<T>(fn: (db: SupabaseAdapter) => Promise<T>): Promise<T> {
     const writes = this.heldWrites()
-    const out = (await this.sql.begin(async (tx) => {
+    // Asked once more only when there was no connection to begin on: nothing ran then.
+    const out = (await withConnRetry(() => this.sql.begin(async (tx) => {
       let failure: unknown
       const scoped = {
         unsafe: async (q: string, p?: never) => {
@@ -570,10 +583,22 @@ export class SupabaseAdapter {
       const db = new SupabaseAdapter(scoped, tx, this.refused)
       db.inSavepoint = (f) => f(scoped as unknown as TransactionSql)
       db.onWrite = writes.hold
+      let chain: Promise<unknown> = Promise.resolve()
+      const lenient = new SupabaseAdapter(scoped, tx, this.refused)
+      lenient.inSavepoint = (f) => {
+        const p = chain.then(() => {
+          if (failure) throw failure
+          return tx.savepoint((s) => f(s))
+        })
+        chain = p.catch(() => undefined)
+        return p as ReturnType<typeof f>
+      }
+      lenient.onWrite = writes.hold
+      db.lenient = lenient
       const result = await fn(db)
       if (failure) throw failure
       return result
-    })) as T
+    }))) as T
     await writes.report()
     return out
   }

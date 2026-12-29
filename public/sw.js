@@ -140,9 +140,37 @@ async function precacheBuildAssets(mobile) {
   }
 }
 
+// A page. For about a minute after a release the host answers some requests with its
+// own 404 page; ours never do (an unknown address gets the app), so ask again.
+async function openPage(req) {
+  for (const wait of [400, 1500]) {
+    const res = await fetch(req);
+    if (res.status !== 404) return res;
+    await new Promise((go) => setTimeout(go, wait));
+  }
+  return fetch(req);
+}
+
 // A script or stylesheet, not the host's "not found" page.
 function isBuildFile(res) {
   return res.ok && !/text\/html/i.test(res.headers.get('content-type') || '');
+}
+
+// In the minute of a release the host can answer "not found" for a file that is there.
+// The browser remembers that for hours, and Cloudflare for some minutes for everybody
+// near (29 Dec 2026, the start-up file). Under a name nobody asked for yet the file
+// comes, so ask again that way.
+async function getBuildFile(req) {
+  let res = await fetch(req);
+  if (!isBuildFile(res)) res = await fetch(req.url, { cache: 'reload' });
+  for (const wait of [0, 700, 2000]) {
+    if (isBuildFile(res)) break;
+    if (wait) await new Promise((go) => setTimeout(go, wait));
+    const other = await fetch(`${req.url}?again=${Date.now()}`, { cache: 'no-store' });
+    // Without the address it was asked under: the file must not know itself by that one.
+    res = isBuildFile(other) ? new Response(other.body, { status: 200, headers: other.headers }) : other;
+  }
+  return res;
 }
 
 async function pruneAssets(current) {
@@ -231,7 +259,7 @@ self.addEventListener('fetch', (event) => {
   // RULE 2: navigations (page loads) = network-first with shell fallback.
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req)
+      openPage(req)
         .then((res) => {
           // Cache a copy of successful navigations so offline reopen works.
           if (res && res.ok) {
@@ -274,10 +302,7 @@ self.addEventListener('fetch', (event) => {
       caches.match(req).then(
         (hit) =>
           hit ||
-          fetch(req)
-            // In the seconds of a release the host can answer "not found" and let the
-            // browser remember that for hours. Never believe a remembered one: ask again.
-            .then((res) => (isBuildFile(res) ? res : fetch(url.href, { cache: 'reload' })))
+          getBuildFile(req)
             .then((res) => {
               if (isBuildFile(res)) {
                 const copy = res.clone();

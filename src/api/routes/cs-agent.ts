@@ -20,6 +20,7 @@
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
+import { foreignRecordIds, isCustomerScoped } from "../lib/customer-scope";
 import { getOrgId } from "../lib/tenant";
 import { resolveStateCode } from "../../lib/malaysia-states";
 import { promiseDelivery } from "../lib/cs-agent";
@@ -59,6 +60,15 @@ app.get("/promise", async (c) => {
         400,
       );
     }
+  }
+
+  if (soId && isCustomerScoped(c)) {
+    // Every order the lookup in promiseDelivery could pick, by id or by number.
+    const named = await c.var.DB.prepare("SELECT id FROM sales_orders WHERE orgId = ? AND (companySOId ILIKE ? OR id ILIKE ?)")
+      .bind(orgId, soId, soId)
+      .all<{ id: string }>();
+    const foreign = await foreignRecordIds(c, "sales_order", (named.results ?? []).map((r) => r.id));
+    if (foreign.size > 0) return c.json({ success: false, error: "Not found" }, 404);
   }
 
   const data = await promiseDelivery(c.var.DB, {

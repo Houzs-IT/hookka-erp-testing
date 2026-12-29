@@ -12,7 +12,7 @@ import { Calendar, CalendarX, Search, X } from "lucide-react";
 import { M, titleCaseStatus } from "../../theme";
 import { CHIP_COUNT, CHIP_ROW, CHIP_ROW_CLASS, chip as chipStyle, chipDot } from "../../lib/control-styles";
 import { useDebounced } from "../../lib/use-debounced";
-import { usePlanningOrders } from "../../lib/planning-data";
+import { usePlanningList } from "@/lib/use-planning-list";
 import { shortDate } from "../../lib/planning-schedule";
 import type { PlanOrder } from "../../lib/planning-capacity";
 import { deptLabel, filterTracker, progressOf, segments, targetState, trackerCount, type SegState, type TrackerCategory } from "../../lib/planning-tracker";
@@ -59,7 +59,7 @@ export function TrackerTab({
   const [q, setQ] = useState("");
   const [cat, setCat] = useState<TrackerCategory>("ALL");
   const dq = useDebounced(q);
-  const { orders, loading, error, hasData, refresh } = usePlanningOrders(canRead);
+  const { orders, loading, error, hasData, refresh } = usePlanningList<PlanOrder>("tracker", canRead);
 
   const rows = useMemo(() => filterTracker(orders, dq, cat), [orders, dq, cat]);
 

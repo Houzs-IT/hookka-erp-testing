@@ -42,6 +42,8 @@ function fakeDb({ deliveryOrders = [], salesOrders = [], doItems = [], prodOrder
               throw new Error("unexpected first(): " + q);
             },
             async all() {
+              // The fake's orders have no production-order rows: the piece rule (order-pieces-out.ts) is tested on Postgres.
+              if (/po\.salesOrderId AS "soId", po\.id AS "poId"/.test(q)) return { results: [] };
               if (/po\.salesOrderId AS soId/.test(q)) {
                 const ids = new Set();
                 for (const di of doItems.filter((d) => d.deliveryOrderId === args[0])) {

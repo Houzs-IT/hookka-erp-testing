@@ -19,10 +19,8 @@
 // one order with every card done and itself still open. So a run begins no order
 // past its time, says how many it left, and settles orders like that one.
 // ---------------------------------------------------------------------------
-import { rollupScannedCard } from "./scan-piece-claim";
-import { recordScanEvents } from "./job-card-events";
+import { finishScannedCard } from "./finish-scanned-card";
 import {
-  applyWipInventoryChange,
   cascadePoCompletionToCO,
   cascadePoCompletionToSO,
   cascadeUpholsteryToCO,
@@ -31,8 +29,6 @@ import {
   type JobCardRow,
   type ProductionOrderRow,
 } from "../routes/production-orders/_helpers";
-import { postJobCardLabor } from "./po-cost-cascade";
-import { consumeRmForScannedJc } from "../routes/production-orders";
 import { finishFibreWithPacking } from "./fibre-with-packing";
 import { finishOrdersLeft } from "./finish-left-orders";
 import { refreshCurrentDepartment } from "./po-current-department";
@@ -81,18 +77,30 @@ export async function listPartialScans(db: D1Database): Promise<PartialRow[]> {
   return res.results ?? [];
 }
 
-/** Orders with every card done that are still open: a run was cut off between the two. */
+/** Orders with every card done that are still open, or were finished within a day but are
+ *  not stocked in, which is the last thing written: a run was cut off in between. An
+ *  order waits for its sales order's other upholstery before it is stocked in. */
 async function listUnsettledOrders(db: D1Database): Promise<string[]> {
   const res = await freshReads(db)
     .prepare(
       `SELECT po.id AS "id" FROM production_orders po
-        WHERE po.status NOT IN ('COMPLETED', 'ON_HOLD', 'CANCELLED')
+        WHERE po.status NOT IN ('ON_HOLD', 'CANCELLED')
+          AND (po.status <> 'COMPLETED' OR (COALESCE(po.stockedIn, 0) = 0
+               AND EXISTS (SELECT 1 FROM job_cards u WHERE u.productionOrderId = po.id AND u.departmentCode = 'UPHOLSTERY')
+               AND NOT EXISTS (SELECT 1 FROM production_orders s JOIN job_cards u ON u.productionOrderId = s.id
+                                WHERE (s.salesOrderId = po.salesOrderId OR s.consignmentOrderId = po.consignmentOrderId)
+                                  AND s.status <> 'CANCELLED'
+                                  AND u.departmentCode = 'UPHOLSTERY' AND u.status NOT IN ('COMPLETED', 'TRANSFERRED'))
+               AND COALESCE(po.salesOrderId, po.consignmentOrderId, '') <> ''
+               AND EXISTS (SELECT 1 FROM job_card_events e WHERE e.productionOrderId = po.id
+                              AND e.eventType = 'STATUS_CHANGED' AND e.ts >= ?)))
           AND EXISTS (SELECT 1 FROM job_cards jc WHERE jc.productionOrderId = po.id AND jc.status = 'COMPLETED')
           AND NOT EXISTS (SELECT 1 FROM job_cards jc WHERE jc.productionOrderId = po.id
                              AND jc.status NOT IN ('COMPLETED', 'TRANSFERRED', 'CANCELLED'))
           AND NOT EXISTS (SELECT 1 FROM sales_orders so WHERE so.id = po.salesOrderId AND so.hold_reason <> '')
         ORDER BY po.id`,
     )
+    .bind(new Date(Date.now() - 86_400_000).toISOString())
     .all<{ id: string }>();
   return (res.results ?? []).map((r) => r.id);
 }
@@ -181,24 +189,16 @@ async function completeCard(db: D1Database, orgId: string, r: PartialRow): Promi
   ]);
   if (!po) return "order row missing";
   if (!jc) return "card row missing";
-  const { jcJustCompleted, mergedJc, eventsBefore } = await rollupScannedCard(db, jc, {
+  const done = await finishScannedCard(db, {
+    po,
+    card: jc,
     nowIso: r.firstScanAt,
     today: mytYmdOf(r.firstScanAt),
-    startCard: false,
+    orgId,
+    by: { workerName: r.firstScanBy ?? "backfill", sessionUserId: null },
+    fill: async () => ({ startCard: false }),
   });
-  await recordScanEvents(db, eventsBefore, mergedJc, {
-    workerName: r.firstScanBy ?? "backfill",
-    sessionUserId: null,
-  });
-  if (!jcJustCompleted) return "already completed by a racing write";
-  const siblings = await freshReads(db)
-    .prepare("SELECT * FROM job_cards WHERE productionOrderId = ?")
-    .bind(po.id)
-    .all<JobCardRow>();
-  await applyWipInventoryChange(db, po, mergedJc, "COMPLETED", siblings.results ?? [], jc.status, { orgId, source: "SCAN" });
-  await postJobCardLabor(db, mergedJc.id, po.id);
-  await consumeRmForScannedJc(db, po.id, mergedJc);
-  return null;
+  return done?.jcJustCompleted ? null : "already completed by a racing write";
 }
 
 /** What a scan does to the order after its card: department, status, finished

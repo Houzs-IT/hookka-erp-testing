@@ -15,7 +15,7 @@ import { todayYmdMY } from "../../lib/utils";
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
-import { customerScopeSql, denyForeignCustomerWrite } from "../lib/customer-scope";
+import { customerScopeSql, denyForeignCustomerWrite, denyForeignSourceOrders } from "../lib/customer-scope";
 import { getOrgId, withOrgScope } from "../lib/tenant";
 import { emitAudit } from "../lib/audit";
 import {
@@ -105,7 +105,7 @@ app.post("/", async (c) => {
   if (denied) return denied;
   try {
     const body = await c.req.json();
-    const notTheirs = await denyForeignCustomerWrite(c, String(body.customerId ?? ""));
+    const notTheirs = (await denyForeignCustomerWrite(c, String(body.customerId ?? ""))) ?? (await denyForeignSourceOrders(c, body));
     if (notTheirs) return notTheirs;
     const customer = await c.var.DB.prepare(
       "SELECT id, name FROM customers WHERE id = ?",
@@ -374,6 +374,8 @@ app.put("/:id", async (c) => {
       return c.json({ success: false, error: "Consignment not found" }, 404);
     }
     const body = (await c.req.json()) as Record<string, unknown>;
+    const notTheirs = await denyForeignSourceOrders(c, body);
+    if (notTheirs) return notTheirs;
 
     // Pre-flight items-lock check. updateConsignmentNoteById (helper at
     // consignment-note-shared.ts:575) returns reason="items_locked" when

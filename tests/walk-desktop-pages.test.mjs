@@ -42,8 +42,9 @@ test("dashboard, planning and employees draw the frame before the first answer",
   const planning = code("src/pages/planning/index.tsx");
   assert.doesNotMatch(planning, /\n {2}if \(loading\) \{/);
   assert.doesNotMatch(planning, /Loading production planning data/);
-  assert.match(planning, /\{loading && <PlanningFrame tab=\{activeTab\} \/>\}/);
-  for (const [tab, gate] of [["capacity", "!ordersUnread && "], ["loading", "!ordersUnread && "], ["leadtimes", ""], ["tracker", "!ordersUnread && "]]) assert.ok(planning.includes(`{!loading && ${gate}activeTab === "${tab}" && (`), tab);
+  assert.match(planning, /\{\(activeTab === "tracker" \? trackerLoading : loading\) && <PlanningFrame tab=\{activeTab\} \/>\}/);
+  for (const [tab, gate] of [["capacity", "!ordersUnread && "], ["loading", "!ordersUnread && "], ["leadtimes", ""]]) assert.ok(planning.includes(`{!loading && ${gate}activeTab === "${tab}" && (`), tab);
+  assert.ok(planning.includes(`{trackerRead && activeTab === "tracker" && (`));
 
   const employees = code("src/pages/employees.tsx");
   assert.doesNotMatch(employees, /^\s*Loading employee data/m);

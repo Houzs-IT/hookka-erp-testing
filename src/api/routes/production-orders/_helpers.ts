@@ -9,6 +9,7 @@ import { buildPoSearchClause, SEARCH_ROW_CAP } from "./po-search";
 import { FINISHED_ON, historyWhere, readHistoryIds, type HistoryPage } from "./po-history";
 import type { Context } from "hono";
 import { canAdvanceToReadyToShip, READY_TO_SHIP_FROM_SQL } from "../../lib/ready-to-ship-guard";
+import { reopenOrders, settleOrders } from "../../lib/order-pieces-out";
 import { cardsBeforePackingDone, isPillow } from "../../../lib/delivery-pipeline";
 import { runSelfApply, memoizeSelfApply } from "../../lib/self-apply";
 import type { SupabaseAdapter } from "../../lib/supabase-compat";
@@ -29,6 +30,7 @@ import { postProductionOrdersCompletion } from "../../lib/fg-completion";
 import { archiveUnionSource } from "../../lib/archive-union";
 import {
   consumeRawMaterials,
+  ensureLaborPostMarksTable,
   loadConsumeSettings,
   loadConsumeState,
   loadLaborReads,
@@ -66,6 +68,7 @@ import { cardsFilledFromSpare, describeReturn, NO_WORKER_ON_STOCK_STEP, planSpar
 import { giveSpareToOrder, offerStockToOrders, spareActor, stampSpareMarks, type SpareLook } from "../../lib/spare-wip-hooks";
 import { cancelIntoSpare, finishedSteps, syncStockPiece, syncStockPieces, takeStockPieceBack } from "../../lib/work-order-stock";
 import { isPartStockOrder } from "../../lib/work-order-tables";
+import { holdUntilSaved, throwIfCanTryAgain, whenSaved } from "../../lib/saved-whole";
 import { DEAD_STOCK_LOCKED, deadStockOrdersAmong, isDeadStockOrder } from "../../lib/dead-stock-marks";
 import {
   invalidateProductionListCaches,
@@ -3022,8 +3025,10 @@ export async function applyWipInventoryChange(
   await applyCardWipChange(db, poRow, jcRow, newStatus, allJcRows, prevStatus, options);
   // Every completion path ends here, so an extra piece of a production order
   // enters (or leaves) spare WIP here, whichever path finished it.
+  // After the card is saved: it offers the piece to other orders. One that did not
+  // get there is picked up by settleStockPieces.
   if (poRow.isStock || (poRow as { is_stock?: unknown }).is_stock) {
-    await syncStockPiece(db, options.orgId ?? DEFAULT_ORG_ID, jcRow.id);
+    await whenSaved(db, (saved) => syncStockPiece(saved, options.orgId ?? DEFAULT_ORG_ID, jcRow.id));
   }
 }
 
@@ -3066,6 +3071,9 @@ export async function applyCardWipChange(
     await addAlsoDoneSewn(db, fabric, options.alsoDone, jcRow.id);
   }
   const moves = await planWipMoves(db, poRow, jcRow, newStatus, allJcRows, prevStatus, fabric);
+  // By code, as writeWipMoves: two cards that share rows wait for each other in turn.
+  // The moves of one code stay in their order.
+  moves.sort((a, b) => a.code.localeCompare(b.code));
   for (const move of overtaken ? moves.map(onlyIfThere) : moves) await writeWipMove(db, move);
 }
 
@@ -3291,7 +3299,7 @@ async function claimWipTransitions(
                     AND prior.job_card_id = v.column2
                     AND prior.from_status IS NOT DISTINCT FROM v.column3
                     AND prior.to_status = v.column4)
-           FROM (SELECT t.*, COALESCE(to_timestamp(CAST(t.column6 AS DOUBLE PRECISION)), NOW()) AS written_at
+           FROM (SELECT t.*, COALESCE(to_timestamp(CAST(t.column6 AS DOUBLE PRECISION)), clock_timestamp()) AS written_at
                    FROM (VALUES ${tuples(rows)}) AS t) AS v
           WHERE CASE WHEN v.column6 IS NULL THEN (
                   SELECT latest.to_status || '>' || COALESCE(latest.from_status, '~')
@@ -4279,6 +4287,32 @@ function coStatusHistory(db: D1Database, history: string[][], movedAt: string): 
 // Idempotent: if the CO is already DELIVERED, this is a no-op. Re-running
 // after every CN status change is safe.
 // ----------------------------------------------------------------------------
+
+/**
+ * Every CN of the order is FULLY_SOLD or CLOSED (RETURNED is not done: the goods came
+ * back), and no piece of the order is still without a CN. The sales orders' rule
+ * (order-pieces-out.ts). A CN line that names no production order carries whatever is
+ * left, as before.
+ */
+async function consignmentOrderDone(db: D1Database, coId: string): Promise<boolean> {
+  const row = await db
+    .prepare(
+      `SELECT
+         (SELECT COUNT(*) FROM consignment_notes n WHERE n.consignmentOrderId = ?) AS notes,
+         (SELECT COUNT(*) FROM consignment_notes n
+           WHERE n.consignmentOrderId = ? AND n.status NOT IN ('FULLY_SOLD', 'CLOSED')) AS "openNotes",
+         (SELECT COUNT(*) FROM consignment_items i JOIN consignment_notes n ON n.id = i.consignmentNoteId
+           WHERE n.consignmentOrderId = ? AND COALESCE(i.productionOrderId, '') = '') AS unnamed,
+         (SELECT COUNT(*) FROM production_orders po
+           WHERE po.consignmentOrderId = ? AND po.status <> 'CANCELLED'
+             AND NOT EXISTS (SELECT 1 FROM consignment_items i WHERE i.productionOrderId = po.id)) AS waiting`,
+    )
+    .bind(coId, coId, coId, coId)
+    .first<{ notes: number; openNotes: number; unnamed: number; waiting: number }>();
+  if (!row || Number(row.notes) === 0 || Number(row.openNotes) > 0) return false;
+  return Number(row.waiting) === 0 || Number(row.unnamed) > 0;
+}
+
 export async function cascadeCNCompletionToCO(
   db: D1Database,
   consignmentOrderId: string | null,
@@ -4290,18 +4324,7 @@ export async function cascadeCNCompletionToCO(
     .bind(consignmentOrderId)
     .first<{ id: string; status: string }>();
   if (!co) return;
-  const siblings = await db
-    .prepare("SELECT status FROM consignment_notes WHERE consignmentOrderId = ?")
-    .bind(consignmentOrderId)
-    .all<{ status: string }>();
-  const sibList = siblings.results ?? [];
-  // Need at least one CN AND every CN must be FULLY_SOLD or CLOSED.
-  // RETURNED is intentionally NOT counted as "done" — the goods came back,
-  // the CO should not flip DELIVERED.
-  const allDone =
-    sibList.length > 0 &&
-    sibList.every((c) => c.status === "FULLY_SOLD" || c.status === "CLOSED");
-  if (allDone && co.status !== "DELIVERED") {
+  if (co.status !== "DELIVERED" && (await consignmentOrderDone(db, consignmentOrderId))) {
     const now = new Date().toISOString();
     await db.batch([
       db
@@ -4352,16 +4375,8 @@ export async function cascadeCNReversalToCO(
     .first<{ id: string; status: string }>();
   if (!co) return;
   if (co.status !== "DELIVERED") return; // Only bump back from DELIVERED.
-  // Re-check: if sibling CNs are still all FULLY_SOLD/CLOSED, do nothing.
-  const siblings = await db
-    .prepare("SELECT status FROM consignment_notes WHERE consignmentOrderId = ?")
-    .bind(consignmentOrderId)
-    .all<{ status: string }>();
-  const sibList = siblings.results ?? [];
-  const stillAllDone =
-    sibList.length > 0 &&
-    sibList.every((c) => c.status === "FULLY_SOLD" || c.status === "CLOSED");
-  if (stillAllDone) return;
+  // Re-check: if everything is still sold or closed, do nothing.
+  if (await consignmentOrderDone(db, consignmentOrderId)) return;
   const now = new Date().toISOString();
   await db.batch([
     db
@@ -4727,6 +4742,8 @@ type SavingRow = {
   // happened — but a silent failure here is "doc posted, stock never moved",
   // and the operator sees a clean success. Surfaced on the response.
   movementErrors: string[];
+  /** Its labour was stored together with the card. */
+  laborPosted?: boolean;
 };
 type SavingCard = SavingRow & { change: CardChange };
 
@@ -4764,7 +4781,7 @@ const SHEET_SYNC_CAP = 50;
 const FIBRE_MS = 4_000;
 const MAX_WRITE_ATTEMPTS = 3;
 
-type TransactingDb = D1Database & Partial<Pick<SupabaseAdapter, "allOrNothing">>;
+type TransactingDb = D1Database & Partial<Pick<SupabaseAdapter, "allOrNothing" | "inTransaction">>;
 /** The rows of a group that were saved, and the cards as they then were. */
 type Written = Pick<GroupReads, "cards" | "newer"> & {
   saved: SavingRow[];
@@ -4788,6 +4805,7 @@ export async function applyPoUpdates(
   await ensureJobCardCompletedAt(db);
 
   const postsStock = rows.some((r) => r.body.status);
+  if (postsStock) await ensureLaborPostMarksTable(db);
   const outcomes: PoUpdateOutcome[] = [];
   let longestChunkMs = 0;
   let longestPostMs = 0;
@@ -4835,7 +4853,16 @@ export async function applyPoUpdates(
     stampFailure ??= await stampAndLog(save, written.saved.filter(hasCard));
     // Inside a transaction nothing is saved yet: writeTogether does this after the commit.
     if (!inTransaction) await bumpWorkers(db, written.people);
-    await postWip(save, written.saved.filter(isMoving));
+    const moving = written.saved.filter(isMoving);
+    // One card takes its labour along; of many it is posted together, after the commit.
+    // Before the WIP stock, whose rows other orders wait for.
+    if (inTransaction && rows.length === 1) {
+      for (const row of moving.filter(isFinished)) {
+        await postJobCardLabor(c.var.DB, row.change.updated.id, row.existing.id);
+        row.laborPosted = true;
+      }
+    }
+    await postWip(save, moving);
   };
   // Rows in a row that were saved only outside a transaction. One is a bad row;
   // two is a cause they share, and splitting down to every row would take too long.
@@ -4849,7 +4876,7 @@ export async function applyPoUpdates(
     const before = longestChunkMs;
     let part = nothingWritten();
     const cardIds = indexes.flatMap((index) => rows[index].body.jobCardId ?? []);
-    if (savedAlone < 2 && (await inOneTransaction(c, cardIds, () => writeGroup(group, part, true)))) {
+    if (savedAlone < 2 && (await inOneTransaction(c, cardIds, () => writeGroup(group, part, true), rows.length === 1))) {
       await bumpWorkers(db, part.people);
       if (part.saved.length > 0) savedAlone = 0;
     } else {
@@ -4877,7 +4904,7 @@ export async function applyPoUpdates(
     if (outOfTime()) continue;
     const written = nothingWritten();
     try {
-      await (postsStock && rows.length > 1 && db.allOrNothing ? writeTogether(group, written) : writeGroup(group, written));
+      await (postsStock && db.allOrNothing && !db.inTransaction ? writeTogether(group, written) : writeGroup(group, written));
       const postStartedAt = Date.now();
       await postSaved(save, written.saved, materialDraws(written, written.saved, turnOf));
       longestPostMs = Math.max(longestPostMs, Date.now() - postStartedAt);
@@ -4940,13 +4967,16 @@ export async function applyPoUpdates(
 }
 
 /** Cards with their stamps, events and WIP stock, all stored or none: a card left
- *  COMPLETED without its WIP looks like one posted long ago. False: it failed. */
-async function inOneTransaction(c: Context<Env>, cardIds: string[], write: () => Promise<void>): Promise<boolean> {
+ *  COMPLETED without its WIP looks like one posted long ago. False: it failed. A save of
+ *  one card (`only`) that can be tried again is thrown: nothing of it was stored. */
+async function inOneTransaction(c: Context<Env>, cardIds: string[], write: () => Promise<void>, only: boolean): Promise<boolean> {
   const db = c.var.DB as Required<TransactingDb>;
+  let afterwards = async (_db: D1Database): Promise<void> => {};
   try {
     await db.allOrNothing(async (tx) => {
       // The request has one connection: a query beside the transaction would wait for it forever.
       c.set("DB", tx as unknown as D1Database);
+      afterwards = holdUntilSaved(c.var.DB);
       // In one order, so two saves of the same cards wait for each other instead of deadlocking.
       await c.var.DB
         .prepare(`SELECT id FROM job_cards WHERE id IN (${marks(cardIds)}) ORDER BY id FOR UPDATE`)
@@ -4954,13 +4984,15 @@ async function inOneTransaction(c: Context<Env>, cardIds: string[], write: () =>
         .all();
       await write();
     });
-    return true;
   } catch (err) {
+    if (only) throwIfCanTryAgain(err);
     console.error("[inOneTransaction] undone, trying smaller parts", errorText(err));
     return false;
   } finally {
     c.set("DB", db);
   }
+  await afterwards(db);
+  return true;
 }
 
 export async function applyPoUpdate(
@@ -5264,10 +5296,10 @@ async function postSaved(save: PoSave, saved: SavingRow[], draws: MaterialDraw[]
       console.error("[postJobCardsLabor] failed", err instanceof Error ? err.message : String(err));
     }
   }
-  for (const row of moving) await postCardLabor(db, row, labor);
+  for (const row of moving) if (!row.laborPosted) await postCardLabor(db, row, labor, save.solo);
   // Without the preload (one card), or in PREVIEW, finishing the order asks for its rest itself.
   const live = save.consume?.mode === "LIVE";
-  await postMaterial(db, draws.filter(({ jobCard }) => jobCard || live), save.consume);
+  await postMaterial(db, draws.filter(({ jobCard }) => jobCard || live), save.consume, save.solo);
 }
 
 /** Answers why a single PATCH's stamps failed. */
@@ -5337,7 +5369,7 @@ async function finishOrdersOf(save: PoSave, saved: SavingRow[]): Promise<void> {
     const { departmentCode, status } = change.updated;
     return (departmentCode || "").toUpperCase() === "PACKING" && isDoneStatus(status) && !isDoneStatus(change.jcRow.status);
   });
-  const fibre = await finishFibreWithPacking(db, [...new Set(packed.map((row) => row.existing.id))], Date.now() + FIBRE_MS);
+  const fibre = await finishFibreWithPacking(db, [...new Set(packed.map((row) => row.existing.id))], { until: Date.now() + FIBRE_MS });
   for (const { po, card } of fibre.slice(0, SHEET_SYNC_CAP)) scheduleFireAndForget(save.c, fireAndForgetSyncJc(save.c, card, po));
   let reads: RollUpReads | undefined;
   try {
@@ -5362,6 +5394,7 @@ async function finishOrdersOf(save: PoSave, saved: SavingRow[]): Promise<void> {
   try {
     rollUps = await recomputePoStatusesAndProgress(db, poIds, reads);
   } catch (err) {
+    if (save.solo) throwIfCanTryAgain(err);
     console.error("[recomputePoStatusAndProgress] cascade failed", { poIds, err: errorText(err) });
   }
   const documents = planDocumentCascades(save, saved, rollUps);
@@ -5379,11 +5412,11 @@ async function finishOrdersOf(save: PoSave, saved: SavingRow[]): Promise<void> {
     console.error("[postProductionOrdersCompletion] failed", { poId, err: errorText(err) });
     report(poId, `Finished goods not posted: ${errorText(err)}`);
   }
-  await cascadeCompleted(db, finished);
+  await cascadeCompleted(db, finished, save.solo);
   // After the finished orders: this check can take back the READY_TO_SHIP they set.
   const anyOrders = documents.map((doc) => doc.anyOrder);
-  await cascadeReadiness(db, "salesOrderId", anyOrders);
-  await cascadeReadiness(db, "consignmentOrderId", anyOrders);
+  await cascadeReadiness(db, "salesOrderId", anyOrders, save.solo);
+  await cascadeReadiness(db, "consignmentOrderId", anyOrders, save.solo);
   for (const doc of documents) await cascadeRolledBack(save.c, doc);
 }
 
@@ -6183,7 +6216,7 @@ async function postCardWip(c: Context<Env>, db: D1Database, row: SavingCard): Pr
   }
 }
 
-async function postCardLabor(db: D1Database, row: SavingCard, labor: LaborReads | undefined): Promise<void> {
+async function postCardLabor(db: D1Database, row: SavingCard, labor: LaborReads | undefined, solo: boolean): Promise<void> {
   const { body, existing, change: { updated } } = row;
   // F2 — labor cost posting on job_card COMPLETED/TRANSFERRED transition.
   // Idempotent: postJobCardLabor skips a card that already has LABOR_POSTED in
@@ -6200,6 +6233,8 @@ async function postCardLabor(db: D1Database, row: SavingCard, labor: LaborReads 
     try {
       await postJobCardLabor(db, updated.id, existing.id, labor);
     } catch (err) {
+      // The office saves a single card again when it is told so; that posts what is missing.
+      if (solo) throwIfCanTryAgain(err);
       console.error("[postJobCardLabor] cascade failed", {
         poId: existing.id,
         jobCardId: updated.id,
@@ -6278,16 +6313,18 @@ async function postMaterial(
   db: D1Database,
   draws: MaterialDraw[],
   reads: ConsumeReads | undefined,
+  solo: boolean,
 ): Promise<void> {
   if (draws.length === 0) return;
   let results: ConsumeResult[];
   try {
     results = await consumeRawMaterials(db, draws, { reads });
   } catch (err) {
+    if (solo) throwIfCanTryAgain(err);
     if (draws.length > 1) {
       // Nothing was written: in smaller groups, down to the card at fault.
       console.warn("[postMaterial] undone, trying smaller parts", err instanceof Error ? err.message : String(err));
-      for (const half of halves(draws)) await postMaterial(db, half, reads);
+      for (const half of halves(draws)) await postMaterial(db, half, reads, solo);
       return;
     }
     const [{ row: { existing, change: { updated }, movementErrors } }] = draws;
@@ -6402,12 +6439,14 @@ async function cascadeReadiness(
   db: D1Database,
   parentKey: "salesOrderId" | "consignmentOrderId",
   orders: ProductionOrderRow[],
+  solo: boolean,
 ): Promise<void> {
   try {
     await applyReadiness(db, parentKey, orders);
   } catch (err) {
+    if (solo) throwIfCanTryAgain(err);
     if (orders.length > 1) {
-      for (const half of halves(orders)) await cascadeReadiness(db, parentKey, half);
+      for (const half of halves(orders)) await cascadeReadiness(db, parentKey, half, solo);
       return;
     }
     console.error("[applyReadiness] cascade failed", { poId: orders[0]?.id, parentKey, err: errorText(err) });
@@ -6417,16 +6456,17 @@ async function cascadeReadiness(
 // SO cascades.  Wrapped in try/catch for the same reason as the WIP +
 // labor cascades above (Bug 3, 2026-04-26): a downstream cascade failure
 // must not void the JC + PO scalar UPDATEs that already committed.
-async function cascadeCompleted(db: D1Database, orders: ProductionOrderRow[]): Promise<void> {
+async function cascadeCompleted(db: D1Database, orders: ProductionOrderRow[], solo: boolean): Promise<void> {
   if (orders.length === 0) return;
   try {
     await cascadePoCompletionToSO(db, orders.map((po) => po.salesOrderId));
     // CO-parity twin: a CO's orders carry consignmentOrderId instead.
     await cascadePoCompletionToCO(db, orders.map((po) => po.consignmentOrderId));
   } catch (err) {
+    if (solo) throwIfCanTryAgain(err);
     // In smaller groups, so a document that cannot move costs only itself.
     if (orders.length > 1) {
-      for (const half of halves(orders)) await cascadeCompleted(db, half);
+      for (const half of halves(orders)) await cascadeCompleted(db, half, solo);
       return;
     }
     console.error("[cascadePoCompletion] cascade failed", { poId: orders[0].id, err: errorText(err) });
@@ -6926,6 +6966,14 @@ export async function applyPoStatusChange(
     await db.batch(statements);
   }
   jcCascadeCount += spareCards;
+  // Its last piece in the factory may be the one just cancelled (order-pieces-out.ts).
+  if (existing.salesOrderId && (next === "CANCELLED" || next === "UNCANCEL")) {
+    try {
+      await (next === "CANCELLED" ? settleOrders : reopenOrders)(db, [existing.salesOrderId]);
+    } catch (e) {
+      console.error("[order-pieces-out] the production order is saved, the sales order was not looked at", e);
+    }
+  }
   if (next === "UNCANCEL" && existing.salesOrderId) {
     spareNotes = (await giveSpareToOrder(c, existing.salesOrderId)).notes;
   } else if (next === "CANCELLED") {

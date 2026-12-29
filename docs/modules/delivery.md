@@ -110,6 +110,7 @@ the optional "Capture POD" button on the DO page.
 4. **Delivery Agent** — `app.get("/brief.json")` (`delivery-agent.ts:144`) serves `collectDeliveryBrief` (`lib/:633`);
    `app.post("/proposals/generate")` (`:165`) → `generateDeliveryProposals` (`lib/:868`); approve `:260` / reject just below.
    Cheapest-3PL routing via `loadStateRateCard` / `cheapestForState` in `src/api/lib/delivery-agent.ts`.
+   It covers every customer, so every `/api/delivery-agent` path answers 403 to a sales account and the page hides the tab from it.
 5. **Consignment Note** — `app.post("/")` `consignment-notes.ts:798` (create), `app.post("/:id/return")` (`:1073`),
    `app.post("/:id/convert-to-invoice")` (`:1419`), `app.post("/:id/notify-customer")` (`:1771`), `app.put("/:id")` (`:2109`).
 
@@ -119,13 +120,13 @@ the optional "Capture POD" button on the DO page.
 ## Key functions / sections (locate-to-function)
 | Symbol / section | file:line | Role |
 |---|---|---|
-| `DeliveryPage` | `src/pages/delivery/index.tsx:918` | DO workbench + 3PL + agent, `pageTab` toggle |
-| `runBulkDoTransition` | `src/pages/delivery/index.tsx:3206` | FE bulk status move (all guards/cascades) |
+| `DeliveryPage` | `src/pages/delivery/index.tsx:926` | DO workbench + 3PL + agent, `pageTab` toggle |
+| `runBulkDoTransition` | `src/pages/delivery/index.tsx:3216` | FE bulk status move (all guards/cascades) |
 | `resendCustomerNotice` / `warnIfNoCustomerEmail` | `delivery/index.tsx:3075 / :3057` | Feature A per-DO resend / Feature B no-email warning |
 | `columns` (DataGrid) | `src/pages/delivery/index.tsx` (~3.9k) | DO grid column defs |
 | `getContextMenuItems` | `src/pages/delivery/index.tsx` (~4.4k) | THE DO status table — row menu **and** the drawer's action bar |
-| `detailLive` | `src/pages/delivery/index.tsx:3896` | Drawer's document re-read from the list; its bar filtered from the row menu |
-| `lineSpec` | `src/pages/delivery/index.tsx:3929` | One-line build spec per DO line, via the shared `buildSpec` |
+| `detailLive` | `src/pages/delivery/index.tsx:3910` | Drawer's document re-read from the list; its bar filtered from the row menu |
+| `lineSpec` | `src/pages/delivery/index.tsx:3943` | One-line build spec per DO line, via the shared `buildSpec` |
 | `drawerActionBar` / `drawerLineSpec` / `DRAWER_DOC_CONFIG` | `src/lib/document-drawer.ts` | Drawer model: full-page route, action-bar filter, spec-line delegation |
 | `DocumentDetailDrawer` | `src/components/ui/document-detail-drawer.tsx` | Shared slide-over chrome (chrome only, no domain knowledge) |
 | 3PL Providers block | `src/pages/delivery/index.tsx` (~6.5k) | `pageTab==="3pl"` list + Create/Edit dialog |
@@ -138,7 +139,7 @@ the optional "Capture POD" button on the DO page.
 | `applyDeliveryOrderUpdate` | `delivery-orders/_helpers.ts:4194` | DO edit + transition apply |
 | `buildDoDeliveredSoAndInvoice` / `computeDoInvoiceLines` | `delivery-orders/_helpers.ts:1558 / 1342` | DELIVERED→INVOICED SO + invoice build |
 | `queueDoCustomerNotice` | `delivery-orders/_helpers.ts:3637` | Recipient chain + idempotent email claim |
-| `app.post("/packing-list-first")` | `src/api/routes/delivery-orders.ts:951` | PL-first auto-split create |
+| `app.post("/packing-list-first")` | `src/api/routes/delivery-orders.ts:959` | PL-first auto-split create |
 | `createPackingListCore` | `src/api/routes/packing-lists.ts:637` | Truck-run packing-list build |
 | `collectDeliveryBrief` / `generateDeliveryProposals` | `src/api/lib/delivery-agent.ts:633 / 868` | Agent brief + proposals |
 | `cheapestForState` / `loadStateRateCard` | `src/api/lib/delivery-agent.ts` | Cheapest-3PL routing |

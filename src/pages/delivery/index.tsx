@@ -52,6 +52,7 @@ import {
   Upload,
 } from "lucide-react";
 import DeliveryAgentTab from "./agent-tab";
+import { getCurrentUser } from "@/lib/auth";
 import type { DeliveryOrder, ThreePLProvider, Customer } from "@/types";
 import DoQrDialog from "@/components/delivery/do-qr-dialog";
 import { fetchDoQrDataUrl } from "@/lib/do-qr";
@@ -238,6 +239,8 @@ type BillableLinesResponse = {
   totalQty: number;
   invoicedQty: number;
   remainingQty: number;
+  /** Came back and not re-delivered: not billable now, billable later. */
+  cameBackQty?: number;
   fullyInvoiced: boolean;
   liveInvoiceCount: number;
   legacyInvoiceNo: string | null;
@@ -928,6 +931,8 @@ export default function DeliveryPage() {
   // Top-level "Orders" / "3PL" / "Agent" tab — URL-synced so refresh and
   // back/forward both keep the user where they were.
   const [pageTab, setPageTab] = useUrlState<"orders" | "3pl" | "agent">("section", "orders");
+  // The assistant covers every customer; the server refuses a salesperson.
+  const showAgent = getCurrentUser()?.role?.toUpperCase() !== "SALES";
   const [showImport, setShowImport] = useState(false);
   const [deliveryOrders, setDeliveryOrders] = useState<DeliveryOrderRow[]>([]);
   // Whole-table search matches (across every status), populated only while a
@@ -1021,6 +1026,8 @@ export default function DeliveryPage() {
   // picks WHICH lines and HOW MUCH of each. This is the state behind that
   // picker: what the backend says is still un-invoiced, and what was ticked.
   const [invoiceLines, setInvoiceLines] = useState<BillableLine[] | null>(null);
+  // Came back and not re-delivered: not on this invoice, billable later.
+  const [invoiceCameBackQty, setInvoiceCameBackQty] = useState(0);
   const [invoiceLinesLoading, setInvoiceLinesLoading] = useState(false);
   const [invoiceLinesError, setInvoiceLinesError] = useState<string | null>(null);
   // doItemId -> quantity to bill on this invoice. Absent / 0 = not billed now.
@@ -3339,6 +3346,7 @@ export default function DeliveryPage() {
   const handleGenerateInvoice = async (doRow: DeliveryOrderRow) => {
     setInvoiceDialog(doRow);
     setInvoiceLines(null);
+    setInvoiceCameBackQty(0);
     setInvoicePick({});
     setInvoiceLinesError(null);
     setInvoiceLinesLoading(true);
@@ -3364,6 +3372,7 @@ export default function DeliveryPage() {
         return;
       }
       setInvoiceLines(j.data.lines);
+      setInvoiceCameBackQty(j.data.cameBackQty ?? 0);
       // Default: bill everything that is left. The common case is one whole
       // invoice per delivery, and it should still be one click.
       const preset: Record<string, number> = {};
@@ -3448,7 +3457,7 @@ export default function DeliveryPage() {
     if (!invoiceDialog) return;
     const pickedQty = invoicePickedQty;
     const billsEverythingLeft =
-      invoiceLines === null || pickedQty >= invoiceRemainingQty;
+      invoiceLines === null || (pickedQty >= invoiceRemainingQty && invoiceCameBackQty === 0);
     setInvoiceLoading(true);
     // verifiedSave (2026-06-09): the old handler did `catch { /* ignore */ }`,
     // so a failed invoice creation closed the dialog with NO error — the
@@ -3536,7 +3545,9 @@ export default function DeliveryPage() {
     } else {
       const left = (invoiceLines ?? []).reduce((n, l) => n + l.remainingQty, 0) - pickedQty;
       toast.success(
-        `Invoice generated for ${pickedQty} unit(s) — ${left} still un-invoiced on ${invoiceDialog.doNo}`,
+        left === 0
+          ? `Invoice generated for ${pickedQty} unit(s). ${invoiceCameBackQty} came back: invoice them once re-delivered.`
+          : `Invoice generated for ${pickedQty} unit(s) — ${left} still un-invoiced on ${invoiceDialog.doNo}`,
       );
     }
     // Feature B — the DELIVERED→INVOICED flip fires the customer invoice notice
@@ -5068,20 +5079,22 @@ export default function DeliveryPage() {
         >
           <Users className="h-4 w-4" /> 3PL Providers
         </button>
-        <button
-          onClick={() => setPageTab("agent")}
-          className={`flex items-center gap-2 px-4 pb-3 pt-1 text-sm font-medium border-b-2 transition-colors cursor-pointer ${
-            pageTab === "agent"
-              ? "border-[#6B5C32] text-[#6B5C32]"
-              : "border-transparent text-[#6B7280] hover:text-[#1F1D1B]"
-          }`}
-        >
-          <Bot className="h-4 w-4" /> Delivery Agent
-        </button>
+        {showAgent && (
+          <button
+            onClick={() => setPageTab("agent")}
+            className={`flex items-center gap-2 px-4 pb-3 pt-1 text-sm font-medium border-b-2 transition-colors cursor-pointer ${
+              pageTab === "agent"
+                ? "border-[#6B5C32] text-[#6B5C32]"
+                : "border-transparent text-[#6B7280] hover:text-[#1F1D1B]"
+            }`}
+          >
+            <Bot className="h-4 w-4" /> Delivery Agent
+          </button>
+        )}
       </div>
 
       {/* Delivery Agent — proposal-first TMS surface (see agent-tab.tsx). */}
-      {pageTab === "agent" && <DeliveryAgentTab />}
+      {pageTab === "agent" && showAgent && <DeliveryAgentTab />}
 
       {pageTab === "orders" && <>
       {/* Header */}

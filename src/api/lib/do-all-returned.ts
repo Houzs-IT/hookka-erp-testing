@@ -7,7 +7,7 @@
 // A cancelled return never happened. A REDELIVERED one is with the customer
 // again (repaired), so the delivery can be billed.
 // ---------------------------------------------------------------------------
-import { everythingCameBack, type ReturnedLine } from "../../lib/delivery-return-qty";
+import { everythingCameBack, returnableByLine, returnedQtyByPo, type ReturnedLine } from "../../lib/delivery-return-qty";
 import { inChunks } from "./in-chunks";
 
 type Db = {
@@ -47,6 +47,24 @@ export async function loadReturnedLines(db: Db, doIds: string[]): Promise<DoRetu
     if (/does not exist|no such table/i.test(err instanceof Error ? err.message : String(err))) return [];
     throw err;
   }
+}
+
+/**
+ * What of each line is with the customer now, so may be billed: the delivered
+ * quantity less what came back and was not re-delivered. The invoice dialog and
+ * the invoice itself both ask here.
+ */
+export async function loadStayedQty(
+  db: Db,
+  doId: string,
+  lines: { productionOrderId?: string | null; productCode?: string | null; quantity?: number | null }[],
+): Promise<{ stayed: number[]; someAway: boolean; allAway: boolean }> {
+  const away = (await loadReturnedLines(db, [doId])).filter((r) => !r.redelivered);
+  return {
+    stayed: returnableByLine(lines, returnedQtyByPo(away)),
+    someAway: away.length > 0,
+    allAway: everythingCameBack(lines, away),
+  };
 }
 
 /** Of these delivery orders, the ones with nothing to bill. */

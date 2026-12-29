@@ -309,7 +309,7 @@ export function MailList({ selectedId = "" }: { selectedId?: string }) {
                 <Pad><StateCard icon={CloudOff} tone="red" role="alert" title="Couldn't load sent emails" text={outboxQ.error} action={<RetryButton onClick={() => outboxQ.refresh()} />} /></Pad>
               ) : <Pad><Skel /></Pad>
             ) : autoRows.length === 0 ? (
-              <Pad><StateCard icon={Bell} title={st.outboxFilter ? "No auto-sent emails in this filter" : "No auto-sent emails yet"} text="Emails the ERP sends by itself show here." /></Pad>
+              <Pad><StateCard icon={Bell} title={st.outboxFilter ? "No auto-sent emails in this filter" : "No auto-sent emails yet"} text="Emails you sent or that were sent to your mailboxes show here." /></Pad>
             ) : (
               <div style={{ display: "grid", gap: 8, paddingTop: 12 }}>
                 <CountLine label={`${autoRows.length} AUTO-SENT`} style={{ padding: "0 4px" }} />

@@ -734,7 +734,7 @@ export default function SalesOrderDetailPage() {
   // backend 409 still hard-blocks on click as a defense-in-depth.
   const { data: eligibilityResp, refresh: refreshEligibility } = useCachedJson<{
     editable: boolean;
-    reason?: "status" | "production_window" | "dept_completed" | "production_started";
+    reason?: "status" | "production_window" | "dept_completed" | "production_started" | "on_delivery";
     completedDept?: string;
     completedAt?: string;
     // reason="production_started": the first job card that left WAITING.
@@ -754,10 +754,12 @@ export default function SalesOrderDetailPage() {
     // The buttons follow the new status.
     refreshEligibility();
   }, [id, refreshOrder, refreshEligibility]);
-  const cancelLocked = eligibilityResp?.reason === "dept_completed";
-  const cancelLockTooltip = cancelLocked
-    ? `Cannot cancel — ${eligibilityResp?.completedDept || "A department"} completed on ${formatDate(eligibilityResp?.completedAt || "")}`
-    : "";
+  const cancelLocked = eligibilityResp?.reason === "dept_completed" || eligibilityResp?.reason === "on_delivery";
+  const cancelLockTooltip = !cancelLocked
+    ? ""
+    : eligibilityResp?.reason === "on_delivery"
+      ? "Cannot cancel — part of this order is already on a delivery order that has left."
+      : `Cannot cancel — ${eligibilityResp?.completedDept || "A department"} completed on ${formatDate(eligibilityResp?.completedAt || "")}`;
   const productionWindowLocked = eligibilityResp?.reason === "production_window";
   // The server locks an IN_PRODUCTION SO once any job card has left WAITING.
   // The Edit button used to vanish with no explanation (owner 2026-11-09:
@@ -1689,7 +1691,7 @@ export default function SalesOrderDetailPage() {
 
             {/* Phase 3 — Service Order: only shipped (or beyond) orders can
                 trigger a customer-defect claim. Backend re-validates. */}
-            {["SHIPPED", "DELIVERED", "INVOICED", "CLOSED"].includes(order.status) && (
+            {(!!shippedDo || ["SHIPPED", "DELIVERED", "INVOICED", "CLOSED"].includes(order.status)) && (
               <Button
                 variant="outline"
                 size="sm"

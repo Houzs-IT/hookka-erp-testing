@@ -229,7 +229,7 @@ app.post("/", async (c) => {
     ? await db
         .prepare(`SELECT * FROM sales_order_items WHERE id = ? AND salesOrderId = ?`)
         .bind(soItemId, salesOrderId)
-        .first<DeadStockSpec>()
+        .first<DeadStockSpec & { lineNo?: number | null }>()
     : null;
   if (soItemId && !line) {
     return c.json({ success: false, error: "Order line not found" }, 404);
@@ -277,6 +277,7 @@ app.post("/", async (c) => {
         salesOrderNo: so.companySOId,
         customerName: so.customerName,
         customerState: so.customerState,
+        lineNo: line?.lineNo ?? null,
       },
       now,
     ),

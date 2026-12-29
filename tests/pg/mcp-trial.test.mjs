@@ -265,12 +265,16 @@ test("a customer's own options and surcharges: proposed with the old amounts, ap
   const start = { specials: [{ value: "Cover", priceSen: 5000 }, { value: "Backrest", priceSen: 0 }], fabrics: ["F1"] };
   db.raw.prepare("INSERT INTO kv_config (key, value) VALUES (?, ?)").run("variants-config:c1", JSON.stringify(start));
   const specials = [{ value: "Cover", priceSen: 5000 }, { value: "Backrest", priceSen: 5000 }];
+  const shop = db.raw.prepare("SELECT name AS n FROM customers WHERE id = 'c1'").get().n;
   for (const key of ["variants-config%3Ac1", "variants-config:c1"]) {
     const p = await tool("propose_change", { method: "PUT", path: `/api/kv-config/${key}`, body: { specials } });
     assert.equal(p.refused, false, `${key}: ${p.text}`);
     assert.equal(p.json.risk, "HIGH");
     const done = await tool("confirm_action", { confirmationId: p.json.confirmationId });
     assert.equal(done.refused, false, done.text);
+    const list = await call("GET", "/api/mcp-admin/me/approvals", undefined);
+    const titles = list.body.data.approvals.map((x) => x.title);
+    assert.ok(titles.some((t) => t.includes(shop)), JSON.stringify(titles));
     assert.deepEqual(stored(), start, "nothing is saved before the person's own Approve");
     if (key.includes("%")) continue;
     const ok = await call("POST", `/api/mcp-admin/me/approvals/${p.json.confirmationId}/approve`, {});
