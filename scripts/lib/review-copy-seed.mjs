@@ -13,8 +13,11 @@ const day = (offset) => new Date(Date.now() + 8 * 3600_000 + offset * DAY).toISO
 const stamp = (offset) => `${day(offset)}T02:00:00.000Z`;
 const n2 = (n) => String(n).padStart(2, "0");
 
-/** The review window: this many days from the day of the build have a quality check and the team's work. */
-export const REVIEW_DAYS = 60;
+/** The review window: this many days from the day of the build have a quality check and the team's work.
+ *  Kept short, so that nothing on the office screens is dated months ahead. */
+export const REVIEW_DAYS = 21;
+/** Departments that only the open floor jobs have a card for. */
+const FLOOR_DEPARTMENTS = [["FOAM_CUTTING", "Foam Cutting"], ["FIBRE", "Fibre"]];
 /** Days of work before the build, so the month the copy is built in has its days. */
 const PAST_DAYS = 31;
 /** Open jobs for the reviewer to scan, none with an outsource paper. A scanned one stays done until a rebuild. */
@@ -91,6 +94,8 @@ export async function seedReviewData(tx, { reviewerEmpNo, reviewerPhone }) {
   await insert("organisations", [{ id: ORG, code: "HOOKKA", name: "Demo Furniture Works (invented data)", address: "1 Example Road, Sample Town", is_active: 1, is_default: true, org_id: ORG }]);
   await insert("departments", DEPARTMENTS.map(([code, name], i) => ({ id: `rv-dept-${i + 1}`, code, name, short_name: name, sequence: i + 1, color: "#4F7CAC", working_hours_per_day: 9, is_production: 1 })));
   await insert("departments", OTHER_DEPARTMENTS.map(([code, name], i) => ({ id: `rv-dept-other-${i + 1}`, code, name, short_name: name, sequence: DEPARTMENTS.length + i + 1, color: "#8A8680", working_hours_per_day: 9, is_production: 0 })));
+
+  await insert("departments", FLOOR_DEPARTMENTS.map(([code, name], i) => ({ id: `rv-dept-floor-${i + 1}`, code, name, short_name: name, sequence: DEPARTMENTS.length + OTHER_DEPARTMENTS.length + i + 1, color: "#4F7CAC", working_hours_per_day: 9, is_production: 1 })));
 
   const ownerId = "rv-user-office";
   await insert("users", [{ id: ownerId, email: "office@store-review.invalid", password_hash: "!", role: "SUPER_ADMIN", is_active: 0, created_at: stamp(-30), display_name: "Demo Office", org_id: ORG }]);
@@ -170,6 +175,19 @@ export async function seedReviewData(tx, { reviewerEmpNo, reviewerPhone }) {
     };
   })));
 
+  // Jobs nobody has started, so that the board of each department and the day's plan show work.
+  const fresh = [0, 1, 2].map((i) => loose(`f${i + 1}`, `SO-DEMO-F0${i + 1}-01`, i, false));
+  await insert("production_orders", fresh.map((o) => ({
+    id: `rv-po-${o.key}`, po_no: o.poNo, sales_order_no: o.soNo, company_so_id: o.soNo, line_no: 1, customer_name: o.c.name, customer_state: CUSTOMERS[o.i % 4][1],
+    product_id: o.p.id, product_code: o.p.code, product_name: o.p.name, item_category: o.p.category, size_code: "STD", size_label: "Standard", fabric_code: "DEMO-FAB-01",
+    quantity: 1, status: "PENDING", current_department: "FAB_CUT", progress: 0, start_date: day(0), target_end_date: day(7 + o.i), created_at: stamp(-1), updated_at: stamp(-1), org_id: ORG,
+  })));
+  const floor = [...DEPARTMENTS.map(([code, name], d) => [code, name, `rv-dept-${d + 1}`]), ...FLOOR_DEPARTMENTS.map(([code, name], d) => [code, name, `rv-dept-floor-${d + 1}`])];
+  await insert("job_cards", fresh.flatMap((o) => floor.map(([code, name, departmentId], d) => ({
+    id: `rv-jc-${o.key}-${d + 1}`, production_order_id: `rv-po-${o.key}`, department_id: departmentId, department_code: code, department_name: name, sequence: d + 1,
+    status: "WAITING", wip_label: `${o.p.name} frame cover`, due_date: day(o.i), wip_qty: 1, prerequisite_met: 1, est_minutes: 30, category: o.p.category, org_id: ORG, updated_at: stamp(-1),
+  }))));
+
   const shipped = orders.filter((o) => ["READY_TO_SHIP", "DELIVERED", "INVOICED"].includes(o.status));
   await insert("delivery_orders", shipped.map((o) => ({
     id: `rv-do-${o.i + 1}`, do_no: `DO-DEMO-${n2(o.i + 1)}`, sales_order_id: o.id, company_so: o.no, company_so_id: o.no, customer_id: o.c.id, customer_name: o.c.name,
@@ -206,20 +224,23 @@ export async function seedReviewData(tx, { reviewerEmpNo, reviewerPhone }) {
   })));
 
   await insert("rack_locations", Array.from({ length: 6 }, (_, i) => ({
-    id: `rv-rack-${i + 1}`, rack: `DEMO-R${i + 1}`, position: "A", status: "EMPTY", reserved: 0, org_id: ORG,
+    id: `rv-rack-${i + 1}`, rack: `DEMO-R${i + 1}`, position: "A", status: i < 2 ? "OCCUPIED" : "EMPTY", reserved: 0, org_id: ORG,
   })));
   // The team of the leader gets its days from the review window below.
   await insert("attendance_records", workers.slice(1).filter((w) => w.department_code !== TEAM_DEPT).flatMap((w, i) => [1, 2, 3].map((back) => ({
     id: `rv-att-${i + 1}-${back}`, employee_id: w.id, employee_name: w.name, department_code: w.department_code, date: day(-back), clock_in: "08:00", clock_out: "18:00", status: "PRESENT", working_minutes: 540, production_time_minutes: 420, efficiency_pct: 78, org_id: ORG,
   }))));
-  // The reviewer's payslip, finalised so My Pay shows it and offers Print. Only the month the
-  // screen calls "now" has that button, so it is dated the month the copy is built.
-  await insert("payslips", [{
-    id: "rv-pay-1", employee_id: workers[0].id, employee_name: workers[0].name, employee_no: reviewerEmpNo, department_code: workers[0].department_code,
-    period: day(0).slice(0, 7), status: "APPROVED", basic_salary_sen: 200000, working_days: 26, allowances_sen: 15000, gross_pay_sen: 215000,
+  // The reviewer's payslips, finalised so My Pay shows them: the month of the build, which the
+  // screen calls "now" and offers Print for, and the month before, so there is one to read
+  // when the copy was built just before a new month.
+  const [year, month] = day(0).split("-").map(Number);
+  const lastMonth = new Date(Date.UTC(year, month - 2, 1)).toISOString().slice(0, 7);
+  await insert("payslips", [day(0).slice(0, 7), lastMonth].map((period, i) => ({
+    id: `rv-pay-${i + 1}`, employee_id: workers[0].id, employee_name: workers[0].name, employee_no: reviewerEmpNo, department_code: workers[0].department_code,
+    period, status: "APPROVED", basic_salary_sen: 200000, working_days: 26, allowances_sen: 15000, gross_pay_sen: 215000,
     epf_employee_sen: 23700, epf_employer_sen: 28000, socso_employee_sen: 1075, socso_employer_sen: 3760, eis_employee_sen: 430, eis_employer_sen: 430,
     total_deductions_sen: 25205, net_pay_sen: 189795, pcb_status: "ZERO_PROVEN", created_at: stamp(0), updated_at: stamp(0), org_id: ORG,
-  }]);
+  })));
   await insert("leave_records", [{ id: "rv-leave-1", worker_id: "rv-worker-02", worker_name: WORKERS[0], type: "ANNUAL", start_date: day(7), end_date: day(8), days: 2, status: "PENDING", reason: "Demo leave request", org_id: ORG }]);
   await insert("announcements", [{ id: "rv-ann-1", org_id: ORG, title: "Welcome to the demo factory", body: "Everything you see here is invented for app review.", is_active: true, created_by: ownerId, created_at: stamp(-1), updated_at: stamp(-1), target_type: "ALL", category: "GENERAL" }]);
 
@@ -277,10 +298,10 @@ export async function seedReviewData(tx, { reviewerEmpNo, reviewerPhone }) {
   const card = DEPARTMENTS.findIndex(([c]) => c === TEAM_DEPT) + 1;
   await insert("outsource_issue_cards", papers.map((x) => ({ issue_id: x.id, job_card_id: `rv-jc-${x.production_order_id.slice("rv-po-".length)}-${card}`, org_id: ORG })));
 
-  // Standard Times on the Me tab is read from the active bills of materials.
+  // Standard Times on the Me tab and material planning (MRP) are read from the active bills of materials.
   await insert("bom_templates", products.slice(0, 4).map((p, i) => ({
     id: `rv-bom-${i + 1}`, product_code: p.code, base_model: p.code, category: p.category, version: "1", version_status: "ACTIVE", effective_from: day(-100), org_id: ORG,
-    wip_components: JSON.stringify([{ wipCode: `DEMO-WIP-${i + 1}`, wipLabel: `${p.name} frame cover`, quantity: 1, processes: [{ deptCode: TEAM_DEPT, minutes: 40 + i * 5 }] }]),
+    wip_components: JSON.stringify([{ wipCode: `DEMO-WIP-${i + 1}`, wipLabel: `${p.name} frame cover`, quantity: 1, processes: [{ deptCode: TEAM_DEPT, minutes: 40 + i * 5 }], materials: materials.slice(0, 2).map(([code, name, , unit], n) => ({ code, name, unit, qty: 4 + n * 2 })) }]),
   })));
 
   await seedReviewLists({ insert, day, stamp, ORG, ownerId, customers, products, suppliers, orders });

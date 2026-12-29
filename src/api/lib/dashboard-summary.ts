@@ -3,6 +3,7 @@
 // problems". Worked out here from the caller's own (already redacted) feed, so
 // opening a tab no longer downloads four sections to show five numbers. The
 // wording and colours of the tiles stay in src/pages/dashboards/use-problem-tiles.ts.
+import { todayYmdMY } from "../../lib/utils";
 import type { OverdueSetsSummary } from "./customer-overdue-sets";
 import { countsOn, isOutsourced } from "../../pages/dashboards/dashboard-shared-lib";
 
@@ -65,9 +66,12 @@ function absent(emp: SummaryFeed["employee"]): DashboardSummary["absent"] {
 }
 
 function efficiency(emp: SummaryFeed["employee"]): DashboardSummary["efficiency"] {
-  const latest = [...(emp?.performance?.byDay ?? [])]
+  const days = [...(emp?.performance?.byDay ?? [])]
     .filter((d) => (d.workers ?? []).some((w) => w.workingMinutes > 0))
-    .sort((a, b) => (a.date < b.date ? 1 : -1))[0];
+    .sort((a, b) => (a.date < b.date ? 1 : -1));
+  // Hours keyed ahead of their day do not move the tile past today while an earlier day has some.
+  const today = todayYmdMY();
+  const latest = days.find((d) => d.date <= today) ?? days[0];
   if (!latest) return null;
   // Owner 2026-12-09 「helper 也要有output的」: helpers count too (Overall).
   const ws = latest.workers ?? [];

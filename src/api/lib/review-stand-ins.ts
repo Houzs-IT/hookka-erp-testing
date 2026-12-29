@@ -382,14 +382,14 @@ async function sendMail(request: Request, path: string, user: StandInUser, q: Qu
 
 async function demoOrder(q: Query) {
   const [c] = await q("SELECT code, name FROM customers WHERE id = 'rv-cust-1'");
-  const [p] = await q("SELECT code, name FROM products WHERE id = 'rv-prod-1'");
+  const [p] = await q("SELECT code, name FROM products WHERE id = 'rv-prod-3'");
   return {
     customerPO: "DEMO-PO-1001",
     customerName: String(c?.name ?? "Sample Living Gallery"),
     customerCode: String(c?.code ?? "DEMO-C1"),
     customerId: c ? "rv-cust-1" : null,
     deliveryDate: at(21).slice(0, 10),
-    items: [{ productCode: String(p?.code ?? ""), productName: String(p?.name ?? "Demo product"), description: `${DEMO}invented line`, quantity: 1, unitPrice: 100, unitPriceSen: 10_000, basePriceSen: 10_000, specialNotes: `${DEMO}the file was not read` }],
+    items: [{ category: "BEDFRAME", fabricCode: "DEMO-FAB-01", productCode: String(p?.code ?? ""), productName: String(p?.name ?? "Demo product"), description: `${DEMO}invented line`, quantity: 1, unitPrice: 100, unitPriceSen: 10_000, basePriceSen: 10_000, specialNotes: `${DEMO}the file was not read` }],
   };
 }
 const demoSupplierDoc = () => ({

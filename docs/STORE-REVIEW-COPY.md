@@ -1,6 +1,6 @@
 # Store-review copy
 
-> **Last verified: 2026-12-29** against `src/api/lib/review-route.ts`, `review-app.ts`, `review-stand-ins.ts`, `review-db.ts`, `review-worker/`, `scripts/setup-review-copy.mjs`, `.github/workflows/review-copy.yml`, on a local Postgres 16 with a stand-in wrangler and Cloudflare API. **Never run against the live database or Cloudflare; not switched on anywhere.** Unmeasured until the first plan run: that the certificate check passes on the stored connection, and which rights the stored Cloudflare token has. The section "What the office reviewer sees" was checked 2026-12-30 on a local copy driven in a headless browser. The section "What the Worker reviewer sees" was checked 2026-12-29 against `scripts/lib/review-copy-seed.mjs` and `tests/pg/store-review.test.mjs` on a local Postgres 16.
+> **Last verified: 2026-12-30** (shared sign-ins, seeded screens, letterhead and outside pages: on a local copy driven in a headless browser at phone size, and by the tests; the Privacy policy page itself was not loaded). The rest was verified 2026-12-29 against `src/api/lib/review-route.ts`, `review-app.ts`, `review-stand-ins.ts`, `review-db.ts`, `review-worker/`, `scripts/setup-review-copy.mjs`, `.github/workflows/review-copy.yml`, on a local Postgres 16 with a stand-in wrangler and Cloudflare API. **Never run against the live database or Cloudflare; not switched on anywhere.** Unmeasured until the first plan run: that the certificate check passes on the stored connection, and which rights the stored Cloudflare token has. The section "What the office reviewer sees" was checked 2026-12-30 on a local copy driven in a headless browser. The section "What the Worker reviewer sees" was checked 2026-12-29 against `scripts/lib/review-copy-seed.mjs` and `tests/pg/store-review.test.mjs` on a local Postgres 16.
 
 Apple and Google reviewers sign in on the live address. They get the same app over invented data, and nothing they do touches the business's records.
 
@@ -23,6 +23,7 @@ A review credential exists only in `review` and a real one only in `public`, so 
 
 ## What the reviewer cannot do
 
+- **Change, lock or remove a shared sign-in.** Both stores' reviewers use the same office and worker sign-ins, so the review Worker (`src/api/lib/review-sign-ins.ts`) answers 409 with "This sign-in is shared by the app reviewers, so it cannot be changed here. Everything else works as usual." to: changing or resetting a password, setting up or switching off two-step sign-in, signing out other devices, a PIN reset or bulk PIN generation, company settings, and any edit, removal, password reset or PIN change of the reviewer's own user or employee record (or giving another employee the reviewer's number). Other invented people can be edited. The app's ordinary wrong-password lock still applies; it lifts by itself.
 - Email, push, Sheets, HR, the IT Hub, the meeting service, the company chat, AI and Google sign-in are not connected: the Worker hands the app no key or binding for them (`reviewEnv`). Some of their screens are answered inside the copy (next section).
 - Scheduled jobs, webhooks and connector routes answer 403 (`CLOSED_IN_REVIEW`). The Worker has no cron.
 - **A banner** on every screen of the copy reads "Store review copy. Nothing here is real."
@@ -51,7 +52,7 @@ An attachment sent to a stand-in keeps its name only and cannot be opened in Mai
 
 ## What the Worker reviewer sees
 
-`scripts/lib/review-copy-seed.mjs` makes these, all invented. The window is 60 days starting on the day of the build.
+`scripts/lib/review-copy-seed.mjs` makes these, all invented. The window is 21 days starting on the day of the build, so that nothing on the office screens is dated months ahead.
 
 - `REVIEW01` is an **Operator Leader** of Upholstery with four other invented people in it, so the **Team** tab has figures. The four have hours and finished job cards from 31 days before the build to the end of the window (Sundays off, except the 1st of a month). `REVIEW01`'s own stop the day before the build, so no day counts for the reviewer before it has happened.
 - **Jobs to scan:** 20 open Upholstery jobs with no outsource paper, `SO-DEMO-J01-01` to `SO-DEMO-J20-01`. Type the number on the Scan screen, pick the Upholstery line and complete it. A finished one stays finished until a rebuild.
@@ -60,19 +61,24 @@ An attachment sent to a stand-in keeps its name only and cannot be opened in Mai
 - **Standard Times** on the Me tab comes from four invented bills of materials.
 - **Clock In** is left for the reviewer: no punch is seeded on the day of the build or after it.
 - **History** and the live pay figure for `REVIEW01` show the days before the build, plus what the reviewer does. In a month after the build month they start empty, so rebuild just before submitting. The other four people's days run ahead of today, and the office screens of the copy show them.
-- After the month of the build, My Pay shows the build month's payslip in its month list, without Print.
+- My Pay has a payslip for the month of the build and the month before, so a rebuild just after a new month still shows one. Print is offered for the current month only.
 
 ## What the office reviewer sees
 
-The same seed, with `scripts/lib/review-copy-seed-lists.mjs`, puts invented rows behind the office lists and the accounting reports: a few records of each kind, suppliers' prices, a balanced ledger for this month and the three before, and one demo mailbox that goes to whoever first opens Mail Center. The delivered order is left unbilled, so New Invoice has something to bill.
+The same seed, with `scripts/lib/review-copy-seed-lists.mjs`, puts invented rows behind the office lists and the accounting reports: a few records of each kind, suppliers' prices, a balanced ledger for this month and the three before, stock accounts with stock values for last month (posted) and this month (draft), stock on two racks, one service order and one legacy repair order, production jobs not yet started in the departments, materials on the bills of materials (so material planning shows a shortage), and one demo mailbox that goes to whoever first opens Mail Center. The delivered order is left unbilled, so New Invoice has something to bill.
 
 The phone tells records apart by how an id starts (`inv-`, `po-`, `grn-`, `pi-`), so seeded ids of those kinds keep the prefix.
+
+## What a reviewer sees that is not invented
+
+- **The company's own letterhead** on printed and PDF papers (orders, delivery orders, invoices, purchase orders, payslips): the company name and its public registration details, as built into the app. The records on the paper are invented; no customer or staff record of the business appears.
+- **Outside pages the app loads or links to**, the same as on the live side: fonts from Google Fonts, and **Privacy policy**, which opens a page on `houzs-it.github.io` (one for the office app, one for the worker app).
 
 ## Limits worth knowing
 
 - Both sides share one database server. `hookka_review` is capped at 10 connections, 15 seconds per statement and 3 seconds waiting on a lock. The review Worker proves its login again at most a minute after the last time, and gives that 5 seconds.
 - A database login can always read Postgres's own catalogs (names of tables and columns, approximate row counts), never their rows. The app gives the reviewer no way to run a query of their own.
-- Anyone on the internet who sends a marked token or cookie reaches the copy. All there is to see is invented.
+- Anyone on the internet who sends a marked token or cookie reaches the copy. Every record there is to see is invented.
 - Trigram search indexes are not copied.
 
 ## Switching it on
@@ -106,7 +112,7 @@ The normal way is the GitHub workflow **Store review copy** (`.github/workflows/
 ## Keeping it in step
 
 - **Code:** the deploy of `main` publishes the review Worker too (step 7).
-- **Tables:** after a migration, and before each store submission, **Claude** runs step 5 again (`main`, nothing needed from the owner). It drops the schema, rebuilds it from the live structure and reseeds; the login's password, the Cloudflare pieces and the two sign-ins are kept, and whatever the reviewer had entered is gone. To change the sign-ins run step 2 with `--new`, then step 5. The reviewer's payslip is dated the month of the build, and My Pay offers Print for the current month only, so rebuild again if a review runs into a new month.
+- **Tables:** after a migration, and before each store submission, **Claude** runs step 5 again (`main`, nothing needed from the owner). It drops the schema, rebuilds it from the live structure and reseeds; the login's password, the Cloudflare pieces and the two sign-ins are kept, and whatever the reviewer had entered is gone. To change the sign-ins run step 2 with `--new`, then step 5. The reviewer's payslips are for the month of the build and the month before, and My Pay offers Print for the current month only, so rebuild again if a review runs into a new month.
 - **Backups:** the nightly dump now includes `review`. Restoring it elsewhere needs the `hookka_review` role to exist first, or `pg_restore --no-owner`.
 
 Without `--prompt` or `--ci` the script reads `REVIEW_ADMIN_DATABASE_URL` and `REVIEW_DB_PASSWORD` from the environment and only plans unless given `--apply --confirm BUILD-REVIEW-COPY`; it prints the invite link and makes nothing in Cloudflare. Setting `REVIEW_DB_PASSWORD` there, once the Hyperdrive config exists, cuts the copy off until the config is given the same password.

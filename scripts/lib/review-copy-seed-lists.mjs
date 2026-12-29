@@ -27,6 +27,26 @@ export async function seedReviewLists({ insert, day, stamp, ORG, ownerId, custom
     id: `rv-case-${n}`, case_no: `SC-DEMO-0${n}`, source_type: "SO", source_id: orders[4 + i].id, source_no: orders[4 + i].no, customer_id: orders[4 + i].c.id, customer_name: orders[4 + i].c.name,
     issue_description, issue_photos: "[]", root_cause_category: "PRODUCTION", prevention_status: "PENDING", status, action_log: "[]", affected_product_ids: "[]", created_by: ownerId, created_by_name: "Demo Office", ...at, ...base,
   })));
+  await insert("service_orders", [{ id: "rv-svo-1", service_order_no: "SV-DEMO-01", source_type: "SO", source_id: orders[4].id, source_no: orders[4].no, customer_id: orders[4].c.id, customer_name: orders[4].c.name, mode: "REPAIR", status: "OPEN", case_id: "rv-case-1", created_by: ownerId, created_by_name: "Demo Office", created_at: stamp(-2), notes: "Invented repair order.", hub_id: "rv-hub-1", ...base }]);
+  await insert("service_order_lines", [{ id: "rv-svol-1", service_order_id: "rv-svo-1", product_id: orders[4].p.id, product_code: orders[4].p.code, product_name: orders[4].p.name, qty: 1, issue_summary: "Demo: one leg is loose", ...base }]);
+
+  // The phone's Service Orders list opens on SV orders, which are sales orders marked as service.
+  await insert("sales_orders", [{ id: "rv-sv-1", company_so: "SV-DEMO-01", company_so_id: "SV-DEMO-01", company_so_date: day(-2), customer_id: c2.id, customer_name: c2.name, customer_state: "Penang", hub_id: "rv-hub-2", hub_name: `${c2.name} Main`, customer_delivery_date: day(6), hookka_expected_dd: day(4), subtotal_sen: 0, total_sen: 0, status: "CONFIRMED", is_service_order: true, created_at: stamp(-2), updated_at: stamp(-1), ...base }]);
+  await insert("sales_order_items", [{ id: "rv-svi-1", sales_order_id: "rv-sv-1", line_no: 1, product_id: sofa.id, product_code: sofa.code, product_name: sofa.name, item_category: sofa.category, size_code: "STD", size_label: "Standard", fabric_code: "DEMO-FAB-01", quantity: 1, base_price_sen: 0, unit_price_sen: 0, line_total_sen: 0, ...base }]);
+
+  // Two racks hold something, so that the warehouse is not a wall of empty ones.
+  await insert("rack_items", [1, 2].map((n) => ({ id: n, rack_location_id: `rv-rack-${n}`, production_order_id: `rv-po-${n === 1 ? 4 : 5}`, product_code: orders[n + 2].p.code, product_name: orders[n + 2].p.name, size_label: "Standard", customer_name: orders[n + 2].c.name, qty: 1, stocked_in_date: day(-2), ...base })));
+
+  // Stock Value makes a month's rows from these accounts, and carries each closing value into the next month.
+  const stockAccounts = [["330-1000", "Demo Raw Materials", "RAW_MATERIAL", 1800000], ["330-2000", "Demo Work in Progress", "WIP", 650000], ["330-3000", "Demo Finished Goods", "FG", 1200000]];
+  await insert("stock_accounts", stockAccounts.map(([code, description, category]) => ({ code, description, category, ...base })));
+  const thisMonth = day(0).slice(0, 7);
+  const before = monthDay(day(0), 1).slice(0, 7);
+  await insert("monthly_stock_values", [[before, "POSTED", 0], [thisMonth, "DRAFT", 1]].flatMap(([period, status, m]) => stockAccounts.map(([code, description, , value], i) => {
+    const opening = value + m * 50000;
+    return { id: `rv-msv-${period}-${i + 1}`, period, account_code: code, account_description: description, opening_value: opening, purchases_value: 300000, consumption_value: 250000, closing_value: opening + 50000, status, posted_date: status === "POSTED" ? day(-1) : null, posted_by: status === "POSTED" ? "Demo Office" : null, ...base };
+  })));
+
   await insert("sales_leads", [["1", "NEW", "Demo Studio Lee"], ["2", "QUOTED", "Sample Hotel Fitout"], ["3", "NEGOTIATING", "Example Cafe Chain"]].map(([n, stage, name]) => ({
     id: `rv-lead-${n}`, name, company: name, phone: "+60 00-000 0000", source: "Demo walk-in", stage, est_value_sen: Number(n) * 500000, notes: "Invented enquiry.", created_by: ownerId, ...at, ...base,
   })));
@@ -48,11 +68,11 @@ export async function seedReviewLists({ insert, day, stamp, ORG, ownerId, custom
 
   await insert("drivers", [{ id: "rv-3pl-1", name: "Demo Transport Co", phone: "+60 00-000 0000", contact_person: "Demo Contact", vehicle_no: "DEMO 1234", vehicle_type: "3 ton lorry", capacity_m3: 15, rate_per_trip_sen: 45000, rate_per_extra_drop_sen: 5000, status: "ACTIVE", ...at, ...base }]);
   await insert("rd_team_members", [{ id: "rv-rdm-1", name: "Demo Designer", employment_type: "FULL_TIME", hourly_rate_sen: 1500, monthly_fixed_cost_sen: 0, active: true, ...at, ...base }]);
-  await insert("rd_projects", [{ id: "rv-rd-1", code: "RD-DEMO-01", name: "Demo sofa arm redesign", description: "Invented project.", project_type: "DEVELOPMENT", product_category: "SOFA", current_stage: "DESIGN", status: "ACTIVE", target_launch_date: day(60), assigned_team: "[]", milestones: "[]", production_bom: "[]", material_issuances: "[]", labour_logs: "[]", total_budget: 500000, actual_cost: 0, created_date: day(-20), ...base }]);
+  await insert("rd_projects", [{ id: "rv-rd-1", code: "RD-DEMO-01", name: "Demo sofa arm redesign", description: "Invented project.", project_type: "DEVELOPMENT", product_category: "SOFA", current_stage: "DESIGN", status: "ACTIVE", target_launch_date: day(20), assigned_team: '["Demo Designer"]', milestones: "[]", production_bom: "[]", material_issuances: "[]", labour_logs: "[]", total_budget: 500000, actual_cost: 0, created_date: day(-20), ...base }]);
   await insert("fabric_trackings", [{ id: "rv-fab-1", fabric_code: "DEMO-FAB-01", fabric_description: "Demo Fabric Grey", fabric_category: "S-FABR", price_tier: "PRICE_1", sofa_price_tier: "PRICE_1", bedframe_price_tier: "PRICE_1", price: 1200, soh: 150, po_outstanding: 100, reorder_point: 20, supplier: "Demo Fabric Trading", lead_time_days: 7, ...base }]);
   await insert("sofa_combo_rules", [{ id: "rv-combo-1", base_model: "DEMO-SOFA", component_sizes: '["2S","3S"]', fabric_tier: "ANY", prices_by_height: '{"24":190000}', effective_from: day(-30), notes: "Invented combo.", created_at: stamp(-30) }]);
   await insert("component_bom_lines", [{ id: "rv-kit-1", parent_code: "DEMO-WOOD-01", parent_name: "Demo Timber 2x2", child_code: "DEMO-FOAM-01", child_name: "Demo Foam Sheet", qty_per: 2, waste_pct: 0, created_at: stamp(-30), ...base }]);
-  await insert("equipment", [{ id: "rv-eq-1", code: "EQ-DEMO-01", name: "Demo staple gun", department: "UPHOLSTERY", type: "TOOL", status: "OPERATIONAL", last_maintenance_date: day(-20), next_maintenance_date: day(70), maintenance_cycle_days: 90, ...at, ...base }]);
+  await insert("equipment", [{ id: "rv-eq-1", code: "EQ-DEMO-01", name: "Demo staple gun", department: "UPHOLSTERY", type: "TOOL", status: "OPERATIONAL", last_maintenance_date: day(-20), next_maintenance_date: day(14), maintenance_cycle_days: 34, ...at, ...base }]);
 
   await insert("credit_notes", [{ id: "rv-crn-1", note_number: "CRN-DEMO-01", invoice_id: "inv-rv-6", invoice_number: "INV-DEMO-06", customer_id: orders[5].c.id, customer_name: orders[5].c.name, date: day(-1), reason: "DAMAGE", reason_detail: "Demo scratch", total_amount: 5000, status: "DRAFT", items: "[]", ...base }]);
   await insert("debit_notes", [{ id: "rv-dbn-1", note_number: "DBN-DEMO-01", invoice_id: "inv-rv-6", invoice_number: "INV-DEMO-06", customer_id: c2.id, customer_name: c2.name, date: day(-1), reason: "ADDITIONAL_CHARGE", reason_detail: "Demo delivery fee", total_amount: 5000, status: "DRAFT", items: "[]", ...base }]);

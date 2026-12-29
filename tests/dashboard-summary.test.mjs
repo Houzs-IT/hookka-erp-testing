@@ -63,3 +63,9 @@ test("the summary is cut from the feed after the role and customer rules, not fr
   assert.equal(route.split("pickFeedSections(").length - 1, 1);
   assert.ok(route.indexOf("pickFeedSections(") > route.lastIndexOf("insufficient permission"), "redaction comes first");
 });
+
+test("hours keyed ahead do not move the efficiency tile past today", () => {
+  const at = (date) => ({ date, workers: [{ workerId: "a", workingMinutes: 60, productionMinutes: 60 }] });
+  const feed = { employee: { workers: [], attendance: [], performance: { byDay: [at("2020-01-02"), at("2099-01-02")] } } };
+  assert.equal(buildDashboardSummary(feed).efficiency.day, "2020-01-02");
+});

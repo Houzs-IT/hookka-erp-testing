@@ -9,7 +9,7 @@
 // ---------------------------------------------------------------------------
 import { empNoKey } from "../../lib/emp-no";
 import { REVIEW_EMAIL_DOMAIN } from "./review-route";
-import type { Query } from "./review-stand-ins";
+type Query = (text: string, params?: unknown[]) => Promise<unknown[]>;
 
 export const REVIEWER_EMAIL = `reviewer${REVIEW_EMAIL_DOMAIN}`;
 export const REVIEWER_EMP_NO = "REVIEW01";
