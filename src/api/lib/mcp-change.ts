@@ -1170,13 +1170,25 @@ async function namesFor(deps: ChangeDeps, d: DocWatch): Promise<Record<string, s
 }
 
 /** Display only: how the record is named, its company, names for ids, and the first line of a propose_change. */
+/** The customer whose own options a settings path holds, or "" (also when it cannot be read: only the title is shorter). */
+async function optionsCustomer(db: ChangeDeps["db"], path: string | undefined): Promise<string> {
+  const id = /^variants-config:(.+)$/.exec(kvKeyOf(path ?? "") ?? "")?.[1];
+  if (!id) return "";
+  try {
+    return s((await db.prepare("SELECT name FROM customers WHERE id = ?").bind(id).first<{ name: string }>())?.name);
+  } catch {
+    return "";
+  }
+}
+
 async function describeDoc(deps: ChangeDeps, p: ChangePayload, d: DocWatch, record: Obj | null): Promise<void> {
   const body = d.createdBy ? obj(p.requests[d.createdBy.request]?.body) : null;
   const rec = record ?? body;
   const known = d.number && d.number !== d.id && !isRecordId(d.number) ? d.number : "";
   const named = recordName(rec);
   const who = d.createdBy ? named : known && named && !named.startsWith(known) && !known.startsWith(named) ? `${known} (${named})` : named || known || (d.id && !/^[[a-z_]*$/i.test(d.id) ? shortId(d.id) : "");
-  if (who) d.who = who.slice(0, 120);
+  const shop = await optionsCustomer(deps.db, d.readPath);
+  if (shop || who) d.who = (shop || who).slice(0, 120);
   d.company = companyName(rec);
   const names = await namesFor(deps, d);
   if (Object.keys(names).length) d.names = names;
