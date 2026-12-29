@@ -23,6 +23,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission, requireSuperAdmin, hasPermission } from "../lib/rbac";
+import { foreignRecordIds } from "../lib/customer-scope";
 import { freshReads } from "../lib/db-reads";
 import { emitAudit } from "../lib/audit";
 import { addNotice, noticeUsersByAddress } from "../lib/app-notice";
@@ -35,6 +36,7 @@ import {
   renderScheduleHtml,
   collectOverdueData,
   renderOverdueHtml,
+  type OverdueReport,
 } from "../lib/schedule-overdue-report";
 import { collectComplianceData } from "../lib/compliance-report";
 import {
@@ -564,12 +566,40 @@ app.get("/schedule.json", async (c) => {
 // GET /api/reports/overdue — currently overdue items grouped by department.
 // ---------------------------------------------------------------------------
 
+// The overdue list as this reader may see it: a salesperson's own and
+// unassigned customers only, and no order values for a role that reads neither
+// sales orders nor selling prices.
+async function overdueFor(c: Context<Env>, all: OverdueReport): Promise<OverdueReport> {
+  const foreign = await foreignRecordIds(c, "sales_order", all.rows.map((r) => r.salesOrderId));
+  const seesValue =
+    (await hasPermission(c, "product-pricing", "read")) || (await hasPermission(c, "sales-orders", "read"));
+  const kept = all.rows.filter((r) => !foreign.has(r.salesOrderId));
+  return {
+    ...all,
+    totals: {
+      salesOrders: kept.length,
+      units: kept.reduce((s, r) => s + r.totalQty, 0),
+      totalSen: seesValue ? kept.reduce((s, r) => s + (r.totalSen ?? 0), 0) : undefined,
+      worstDays: kept[0]?.daysOverdue ?? 0,
+    },
+    rows: seesValue ? kept : kept.map(({ totalSen: _value, ...r }) => r),
+  };
+}
+
+/** The morning brief for this reader. One brief is kept per day for everybody,
+ *  and its opening paragraph names the most overdue orders, so that paragraph
+ *  is left out when some of the overdue orders are. The plan stays whole. */
+export async function briefFor<T extends { overdue: OverdueReport; aiFocus: string | null }>(c: Context<Env>, all: T): Promise<T> {
+  const overdue = await overdueFor(c, all.overdue);
+  return { ...all, overdue, aiFocus: overdue.rows.length < all.overdue.rows.length ? null : all.aiFocus };
+}
+
 app.get("/overdue", async (c) => {
   const denied = await requirePermission(c, "production-orders", "read");
   if (denied) return denied;
   const date = parseDateParam(c.req.query("date"), todayYmdSgt);
   try {
-    const data = await collectOverdueData(c.var.DB, date);
+    const data = await overdueFor(c, await collectOverdueData(c.var.DB, date));
     return new Response(renderOverdueHtml(data), {
       status: 200,
       headers: {
@@ -588,7 +618,7 @@ app.get("/overdue.json", async (c) => {
   if (denied) return denied;
   const date = parseDateParam(c.req.query("date"), todayYmdSgt);
   try {
-    const data = await collectOverdueData(c.var.DB, date);
+    const data = await overdueFor(c, await collectOverdueData(c.var.DB, date));
     return c.json({ success: true, data });
   } catch (err) {
     console.error("[reports/overdue.json] failed:", err);
@@ -662,7 +692,7 @@ app.get("/brief", async (c) => {
     //
     // Its own cache_key (`<date>|html`) so it never collides with the .json
     // card, which caches the includeAi:false shape under `<date>`.
-    const data = await buildBriefHtmlCached(c, getOrgId(c));
+    const data = await briefFor(c, await buildBriefHtmlCached(c, getOrgId(c)));
     return new Response(renderBriefHtml(data), {
       status: 200,
       headers: {

@@ -188,7 +188,8 @@ export interface OverdueRow {
   status: string;
   itemCount: number;
   totalQty: number;
-  totalSen: number;
+  /** Absent for a reader who is not shown order values. */
+  totalSen?: number;
   daysOverdue: number;
   /** First 3 distinct product codes joined with " · ". Plus "+N more" tail
    *  if there are more lines. Empty when the SO has zero items. */
@@ -201,7 +202,7 @@ export interface OverdueReport {
   totals: {
     salesOrders: number;
     units: number;
-    totalSen: number;
+    totalSen?: number;
     worstDays: number;
   };
   rows: OverdueRow[];
@@ -360,7 +361,7 @@ export async function collectOverdueData(
     totals: {
       salesOrders: rows.length,
       units: rows.reduce((s, r) => s + r.totalQty, 0),
-      totalSen: rows.reduce((s, r) => s + r.totalSen, 0),
+      totalSen: rows.reduce((s, r) => s + (r.totalSen ?? 0), 0),
       worstDays: rows.length > 0 ? rows[0].daysOverdue : 0,
     },
     rows,
@@ -641,6 +642,7 @@ export function renderOverdueHtml(
 ): string {
   const { date, totals, rows } = data;
   const longDate = formatDateLong(date);
+  const valued = totals.totalSen !== undefined;
 
   // ONE row per SO. Department grouping dropped per Wei Siang's request —
   // operator only cares about which Sales Orders are past their customer
@@ -657,7 +659,7 @@ export function renderOverdueHtml(
       <col style="width:9%"/>   <!-- Customer DD -->
       <col style="width:9%"/>   <!-- Hookka DD -->
       <col style="width:7%"/>   <!-- Overdue days -->
-      <col style="width:10%"/>  <!-- Value -->
+      ${valued ? `<col style="width:10%"/>` : ""}  <!-- Value -->
       <col style="width:10%"/>  <!-- Status -->
     </colgroup>`;
 
@@ -689,7 +691,7 @@ export function renderOverdueHtml(
         <td class="num m-inline"><span class="m-lbl">Customer DD </span>${escapeHtml(r.customerDeliveryDate)}</td>
         <td class="num m-inline"><span class="m-lbl">Our target </span><span class="secondary">${escapeHtml(r.hookkaExpectedDD ?? "—")}</span></td>
         <td class="num m-inline" style="text-align:right;font-weight:700;color:${daysColor};"><span class="m-lbl">Overdue </span>${r.daysOverdue}d</td>
-        <td class="num m-inline" style="text-align:right;">${escapeHtml(formatRM(r.totalSen))}</td>
+        ${valued ? `<td class="num m-inline" style="text-align:right;">${escapeHtml(formatRM(r.totalSen ?? 0))}</td>` : ""}
         <td class="m-inline">${status}</td>
       </tr>`;
     })
@@ -722,7 +724,7 @@ export function renderOverdueHtml(
   <div class="summary">
     <div class="cell"><div class="lbl">Overdue SOs</div><div class="val num">${totals.salesOrders}</div><div class="sub">past customer delivery date</div></div>
     <div class="cell"><div class="lbl">Units</div><div class="val num">${totals.units}</div><div class="sub">total pieces affected</div></div>
-    <div class="cell"><div class="lbl">Total Value</div><div class="val num">${escapeHtml(formatRM(totals.totalSen))}</div><div class="sub">money tied up in delays</div></div>
+    ${valued ? `<div class="cell"><div class="lbl">Total Value</div><div class="val num">${escapeHtml(formatRM(totals.totalSen ?? 0))}</div><div class="sub">money tied up in delays</div></div>` : ""}
     <div class="cell"><div class="lbl">Worst Delay</div><div class="val num" style="color:${headerColor};">${totals.worstDays}d</div><div class="sub">single oldest SO</div></div>
   </div>
   ${rows.length === 0
@@ -738,7 +740,7 @@ export function renderOverdueHtml(
             <th>Customer DD</th>
             <th>Our Target DD</th>
             <th style="text-align:right;">Overdue</th>
-            <th style="text-align:right;">Value</th>
+            ${valued ? `<th style="text-align:right;">Value</th>` : ""}
             <th>Status</th>
           </tr></thead>
           <tbody>${dataRows}</tbody>
