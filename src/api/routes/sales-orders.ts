@@ -1482,6 +1482,27 @@ async function canStopReadyOrder(db: D1Database, id: string): Promise<boolean> {
   return cover.onlyDeadStock && cover.holds.size === 0;
 }
 
+/**
+ * Hub guard (BUG hub-vanishes, 2026-07-28): confirming an SO fans out production
+ * + delivery orders, so without a hub the goods ship to the wrong (or no)
+ * address. Owner rule 2026-07-28: "without hub 不可以 confirm; draft 可以". A
+ * customer with no hubs configured is exempt (nothing to pick).
+ */
+async function missingHubError(
+  db: D1Database,
+  existing: Pick<SalesOrderRow, "id" | "companySOId" | "customerId" | "hubId">,
+): Promise<string | null> {
+  const hubMissing = !existing.hubId || String(existing.hubId).trim() === "";
+  if (!hubMissing) return null;
+  const anyHub = await db
+    .prepare("SELECT id FROM delivery_hubs WHERE customerId = ? LIMIT 1")
+    .bind(existing.customerId)
+    .first<{ id: string }>();
+  return anyHub
+    ? `Order ${existing.companySOId ?? existing.id} has no delivery hub. Select a hub before confirming (you can keep it as a draft).`
+    : null;
+}
+
 app.get("/:id/edit-eligibility", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "read");
   if (denied) return denied;
@@ -2623,29 +2644,8 @@ app.post("/:id/confirm", async (c) => {
     return c.json({ success: false, error: "Order not found" }, 404);
   }
 
-  // Hub guard (BUG hub-vanishes, 2026-07-28): confirming an SO fans out
-  // production + delivery orders, so a confirmed SO MUST carry a delivery hub
-  // or the goods ship to the wrong (or no) address. A DRAFT may sit hub-less
-  // (operator saves progress); confirm may NOT. Only enforced when the customer
-  // actually HAS hubs configured — external / hub-less customers are exempt
-  // (nothing to pick). Owner rule 2026-07-28: "without hub 不可以 confirm; draft 可以".
-  const hubMissing = !existing.hubId || String(existing.hubId).trim() === "";
-  if (hubMissing) {
-    const anyHub = await c.var.DB.prepare(
-      "SELECT id FROM delivery_hubs WHERE customerId = ? LIMIT 1",
-    )
-      .bind(existing.customerId)
-      .first<{ id: string }>();
-    if (anyHub) {
-      return c.json(
-        {
-          success: false,
-          error: `Order ${existing.companySOId ?? id} has no delivery hub. Select a hub before confirming (you can keep it as a draft).`,
-        },
-        400,
-      );
-    }
-  }
+  const noHub = await missingHubError(c.var.DB, existing);
+  if (noHub) return c.json({ success: false, error: noHub }, 400);
 
   // DRAFT / PENDING orders are confirmable. CONFIRMED or IN_PRODUCTION
   // orders are also allowed through IF every existing PO is CANCELLED —
@@ -3788,6 +3788,12 @@ app.put("/:id", async (c) => {
         hubId = null;
         hubName = "";
       }
+    }
+
+    // The confirm button's rule, on the hub this save leaves on the order (HK-0228).
+    if (isDraftToConfirmed) {
+      const noHub = await missingHubError(c.var.DB, { ...existing, customerId, hubId });
+      if (noHub) return c.json({ success: false, error: noHub }, 400);
     }
 
     // --- Merge scalar fields ---

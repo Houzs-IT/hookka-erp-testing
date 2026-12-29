@@ -121,3 +121,47 @@ test("AI connector, customer PO document: the hub printed on it reaches the orde
   assert.equal(await hubOf({ hub: "HQ PG" }), "hub-pg");
   assert.equal(await hubOf({}), undefined);
 });
+
+/** PUT a new status on a DRAFT order that has no hub; answers status and error. */
+async function putDraft(hubs, body) {
+  const order = { id: "so1", companySOId: "SO-1", customerId: "c1", customerName: "Customer One", status: "DRAFT", hubId: null, hubName: "", customerState: "" };
+  const db = {
+    prepare(sql) {
+      let args = [];
+      const rows = () => {
+        if (/FROM sales_orders\b/i.test(sql)) return [order];
+        if (/FROM delivery_hubs\b/i.test(sql)) return /WHERE id = \?/i.test(sql) ? hubs.filter((h) => h.id === args[0]) : hubs;
+        return [];
+      };
+      const st = {
+        bind: (...a) => ((args = a), st),
+        first: async () => rows()[0] ?? null,
+        all: async () => ({ results: rows(), success: true, meta: { changes: 1 } }),
+        run: async () => ({ success: true, meta: { changes: 1 } }),
+      };
+      return st;
+    },
+    batch: (sts) => Promise.all(sts.map((s) => s.all())),
+  };
+  const app = new Hono();
+  app.use("*", async (c, next) => {
+    c.set("DB", db); c.set("orgId", "hookka"); c.set("userRole", "ADMIN"); c.set("userId", "u1");
+    await next();
+  });
+  app.route("/", soApp);
+  const res = await app.request("/so1", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }, {});
+  return { status: res.status, text: await res.text() };
+}
+
+test("status change to confirmed or in production: refused without a hub, like the confirm button", async () => {
+  for (const status of ["CONFIRMED", "IN_PRODUCTION"]) {
+    const r = await putDraft([KL, PG], { status });
+    assert.equal(r.status, 400, r.text);
+    assert.match(r.text, /has no delivery hub/);
+  }
+});
+
+test("status change to confirmed: a hub in the same save, or a customer without hubs, is not refused for the hub", async () => {
+  assert.doesNotMatch((await putDraft([KL, PG], { status: "CONFIRMED", hubId: "hub-pg" })).text, /has no delivery hub/);
+  assert.doesNotMatch((await putDraft([], { status: "CONFIRMED" })).text, /has no delivery hub/);
+});
