@@ -16,7 +16,6 @@
 // order) is the caller's: each of them does it anyway for its own Packing card.
 // ---------------------------------------------------------------------------
 import {
-  applyWipInventoryChange,
   ensurePiecePicsForJc,
   type JobCardRow,
   type ProductionOrderRow,
@@ -24,10 +23,11 @@ import {
 import { todayYmdMY } from "../../lib/utils";
 import { freshReads } from "./db-reads";
 import { deadStockOrdersAmong } from "./dead-stock-marks";
-import { ensureJobCardCompletedAt, readCompletedAt } from "./job-card-completed-at";
+import { lockCardsOf, materialOf, postFinishedCard, readyToFinishCards } from "./finish-scanned-card";
+import { readCompletedAt } from "./job-card-completed-at";
 import { diffJobCardEvents, JOB_CARD_EVENT_COLUMNS, jobCardEventRow } from "./job-card-events";
 import { cardsStillOutside } from "./outsource-issue";
-import { consumeRawMaterialsForJobCard, postJobCardLabor } from "./po-cost-cascade";
+import { savedWhole, throwIfCanTryAgain, whenSaved } from "./saved-whole";
 import { changed, readPiecePeople, withPeople } from "./scan-piece-claim";
 import { marks } from "./sql-values";
 import { DEFAULT_ORG_ID } from "./tenant";
@@ -60,12 +60,18 @@ function fibreToFinish(po: ProductionOrderRow, all: JobCardRow[]): { packing: Jo
 
 /**
  * Finishes the open Fibre cards of those orders whose Packing is all finished.
- * Answers the cards THIS call finished. Never throws: the Packing scan or save
+ * Answers the cards THIS call finished. Does not throw: the Packing scan or save
  * behind it is saved already, and the five-minute job tries again.
  *
  * `until`: no further order is begun after this moment (a large save in the office).
+ * `strict`: throws what a second try can do (the phone tries again by itself).
+ * `lookups`: a `memoReads` handle shared over many orders, for the parts lists.
  */
-export async function finishFibreWithPacking(db: D1Database, poIds: string[], until = Infinity): Promise<FibreDone[]> {
+export async function finishFibreWithPacking(
+  db: D1Database,
+  poIds: string[],
+  { until = Infinity, strict = false, lookups }: { until?: number; strict?: boolean; lookups?: D1Database } = {},
+): Promise<FibreDone[]> {
   const done: FibreDone[] = [];
   if (poIds.length === 0) return done;
   try {
@@ -98,31 +104,35 @@ export async function finishFibreWithPacking(db: D1Database, poIds: string[], un
       deadStockOrdersAmong(db, ready.map((r) => r.po.id)),
       cardsStillOutside(read, ready.flatMap((r) => r.fibre.map((c) => c.id))),
     ]);
-    await ensureJobCardCompletedAt(db);
+    await readyToFinishCards(db);
     for (const { po, packing, fibre } of ready) {
       if (dead.has(po.id)) continue;
       if (Date.now() > until) break;
       for (const card of fibre.filter((c) => !outside.has(c.id))) {
         try {
-          const finished = await finishCard(db, po, card, packing);
+          const finished = await finishCard(db, po, card, packing, lookups);
           if (finished) done.push({ po, card: finished });
         } catch (err) {
+          if (strict) throwIfCanTryAgain(err);
           console.error("[fibre-with-packing] card not finished", { poId: po.id, jobCardId: card.id, err });
         }
       }
     }
   } catch (err) {
+    if (strict) throwIfCanTryAgain(err);
     console.error("[fibre-with-packing] failed", { poIds, err });
   }
   return done;
 }
 
-/** Null when somebody else finished the card first, or Packing was undone. */
+/** The card and all it posts, stored whole or not at all. Null when somebody else
+ *  finished the card first, or Packing was undone. */
 async function finishCard(
   db: D1Database,
   po: ProductionOrderRow,
   card: JobCardRow,
   packing: JobCardRow[],
+  lookups?: D1Database,
 ): Promise<JobCardRow | null> {
   // The blank row of each piece, for the sticker that is scanned later.
   await ensurePiecePicsForJc(db, card);
@@ -144,48 +154,37 @@ async function finishCard(
   const [first, ...rest] = diffJobCardEvents(card, after, { actorName: ACTOR, source: "system" }).map((e) =>
     jobCardEventRow({ ...e, payload: { ...e.payload, reason: REASON } }));
   const mark = first[0];
-  const event = (row: unknown[], from: string, binds: unknown[]) =>
+  const event = (db: D1Database, row: unknown[], from: string, binds: unknown[]) =>
     db.prepare(`INSERT INTO job_card_events (${JOB_CARD_EVENT_COLUMNS}) SELECT ${marks(row)} FROM ${from}`).bind(...row, ...binds);
-  const res = await db.batch([
-    db.prepare("UPDATE job_cards SET sequence = sequence WHERE id = ?").bind(card.id),
-    event(
-      first,
-      `job_cards jc JOIN production_orders po ON po.id = jc.productionOrderId
-        WHERE jc.id = ? AND jc.status IN ('WAITING', 'IN_PROGRESS', 'PAUSED') AND po.status NOT IN ('ON_HOLD', 'CANCELLED')
-          AND NOT EXISTS (SELECT 1 FROM job_cards p WHERE p.id IN (${marks(packing)}) AND p.status NOT IN ('COMPLETED', 'TRANSFERRED'))`,
-      [card.id, ...packing.map((p) => p.id)],
-    ),
-    ...rest.map((row) => event(row, "job_card_events m WHERE m.id = ?", [mark])),
-    db
-      .prepare(
-        `UPDATE job_cards SET status = 'COMPLETED', completedDate = ?, completedAt = ?, overdue = 'COMPLETED',
-                pic1Id = ?, pic1Name = ?, pic2Id = ?, pic2Name = ?, updated_at = NOW()
-          WHERE id = ? AND EXISTS (SELECT 1 FROM job_card_events m WHERE m.id = ?)`,
-      )
-      .bind(after.completedDate, after.completedAt, after.pic1Id, after.pic1Name ?? "", after.pic2Id, after.pic2Name ?? "", card.id, mark),
-  ]);
-  if (!changed(res.at(-1))) return null;
-
-  // The card is done: what follows is logged when it fails, as after a scan.
-  const step = async (what: string, run: () => Promise<unknown>) => {
-    try {
-      await run();
-    } catch (err) {
-      console.error(`[fibre-with-packing] ${what} failed`, { poId: po.id, jobCardId: card.id, err });
-    }
-  };
-  await step("workers", () => bumpWorkers(db, [card.pic1Id, card.pic2Id, ...piecePeople.map((p) => p.id)]));
-  await step("wip", async () => {
-    const siblings = await freshReads(db).prepare("SELECT * FROM job_cards WHERE productionOrderId = ?").bind(po.id).all<JobCardRow>();
-    await applyWipInventoryChange(db, po, after, "COMPLETED", siblings.results ?? [], card.status, {
-      orgId: str(col(po, "org_id")) || DEFAULT_ORG_ID,
-      source: "PACKING",
+  const material = await materialOf(db, po.id, lookups);
+  return savedWhole(db, async (tx) => {
+    const cards = await lockCardsOf(tx, po, card);
+    const res = await tx.batch([
+      tx.prepare("UPDATE job_cards SET sequence = sequence WHERE id = ?").bind(card.id),
+      event(
+        tx,
+        first,
+        `job_cards jc JOIN production_orders po ON po.id = jc.productionOrderId
+          WHERE jc.id = ? AND jc.status IN ('WAITING', 'IN_PROGRESS', 'PAUSED') AND po.status NOT IN ('ON_HOLD', 'CANCELLED')
+            AND NOT EXISTS (SELECT 1 FROM job_cards p WHERE p.id IN (${marks(packing)}) AND p.status NOT IN ('COMPLETED', 'TRANSFERRED'))`,
+        [card.id, ...packing.map((p) => p.id)],
+      ),
+      ...rest.map((row) => event(tx, row, "job_card_events m WHERE m.id = ?", [mark])),
+      tx
+        .prepare(
+          `UPDATE job_cards SET status = 'COMPLETED', completedDate = ?, completedAt = ?, overdue = 'COMPLETED',
+                  pic1Id = ?, pic1Name = ?, pic2Id = ?, pic2Name = ?, updated_at = NOW()
+            WHERE id = ? AND EXISTS (SELECT 1 FROM job_card_events m WHERE m.id = ?)`,
+        )
+        .bind(after.completedDate, after.completedAt, after.pic1Id, after.pic1Name ?? "", after.pic2Id, after.pic2Name ?? "", card.id, mark),
+    ]);
+    if (!changed(res.at(-1))) return null;
+    await whenSaved(tx, (saved) => bumpWorkers(saved, [card.pic1Id, card.pic2Id, ...piecePeople.map((p) => p.id)]));
+    await postFinishedCard(tx, {
+      po, card: after, cards, before: card.status, orgId: str(col(po, "org_id")) || DEFAULT_ORG_ID, source: "PACKING", material,
     });
+    return after;
   });
-  await step("labour", () => postJobCardLabor(db, card.id, po.id));
-  await step("material", () =>
-    consumeRawMaterialsForJobCard(db, po.id, { id: card.id, wipKey: card.wipKey ?? "", departmentCode: "FIBRE" }));
-  return after;
 }
 
 /** Was this card finished with Packing, and not opened again since? */

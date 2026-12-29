@@ -46,6 +46,7 @@ import {
 import { deriveTopLevelWipKey } from "./bom-wip-breakdown";
 import { explodeKits, loadAllKits } from "./component-bom";
 import { DEPT_ORDER } from "./lead-times";
+import { throwIfCanTryAgain } from "./saved-whole";
 import { memoizeSelfApply, runSelfApply } from "./self-apply";
 import { freshAll } from "./worker-penalties";
 
@@ -440,7 +441,9 @@ async function resolveBomMaterialsRaw(
       const acc: MaterialLine[] = [];
       collectTreeMaterials(parsed, acc, dims);
       if (acc.length > 0) return await substituteAutoDetectMaterials(db, acc, po, cache);
-    } catch {
+    } catch (err) {
+      // A read that broke is not a BOM that cannot be read: another BOM means other quantities.
+      throwIfCanTryAgain(err);
       // fall through to bom_templates
     }
   }
@@ -496,7 +499,8 @@ async function resolveBomMaterialsRaw(
           collectTreeMaterials(root, acc, dims, owner);
         }
         if (acc.length > 0) return await substituteAutoDetectMaterials(db, acc, po, cache);
-      } catch {
+      } catch (err) {
+        throwIfCanTryAgain(err);
         // fall through to bom_components
       }
     }
@@ -743,7 +747,12 @@ const HARDCODED_FILLER_SHEET = { length: 96, width: 48 };
 async function loadSheetDefaults(
   db: D1Database,
 ): Promise<Record<string, { length: number; width: number }>> {
-  return parseSheetDefaults(await loadVariantsConfig(db).catch(() => null));
+  const config = await loadVariantsConfig(db).catch((err) => {
+    // Without the sizes other quantities would be taken: not for a read that may work next time.
+    throwIfCanTryAgain(err);
+    return null;
+  });
+  return parseSheetDefaults(config);
 }
 function parseSheetDefaults(variantsConfig: string | null): Record<string, { length: number; width: number }> {
   const out: Record<string, { length: number; width: number }> = {};
@@ -1098,11 +1107,13 @@ export async function loadConsumeState(
 export type ConsumeReads = {
   state: Map<string, PoConsumeState>;
   orders: Map<string, ProductionOrderRow>;
-  mode: RmConsumptionMode;
-  bom: { cache: BomResolveCache; sheetDefaults: Record<string, { length: number; width: number }> };
+  mode?: RmConsumptionMode;
+  bom?: { cache: BomResolveCache; sheetDefaults: Record<string, { length: number; width: number }> };
+  /** What whole orders need, worked out already (readMaterialOf). */
+  lines?: Map<string, RequiredLine[]>;
 };
 
-export async function loadConsumeSettings(db: D1Database): Promise<Pick<ConsumeReads, "mode" | "bom">> {
+export async function loadConsumeSettings(db: D1Database): Promise<Required<Pick<ConsumeReads, "mode" | "bom">>> {
   const [mode, cache] = await Promise.all([getRmConsumptionMode(db), loadBomResolveCache(db)]);
   return { mode, bom: { cache, sheetDefaults: parseSheetDefaults(cache.variantsConfig) } };
 }
@@ -1208,7 +1219,8 @@ export async function consumeRawMaterials(
       results[index] = { ...results[index], skipped: false, shortages, preview: true };
       continue;
     }
-    const lines = (await computeRequiredLines(db, po, reads?.bom)).filter((l) => takesLine(jobCard, l));
+    const needed = reads?.lines?.get(poId) ?? (await computeRequiredLines(db, po, reads?.bom));
+    const lines = needed.filter((l) => takesLine(jobCard, l));
     open.push({ index, po: ledgerDate ? { ...po, completedDate: ledgerDate } : po, jobCardId: jobCard?.id ?? null, lines });
   }
 
@@ -1519,10 +1531,33 @@ export async function consumeRawMaterialsForJobCard(
   db: D1Database,
   poId: string,
   jobCard: NonNullable<ConsumeAsk["jobCard"]>,
-  opts?: { forceLive?: boolean },
+  opts?: { forceLive?: boolean; reads?: ConsumeReads },
 ): Promise<ConsumeResult> {
   const [result] = await consumeRawMaterials(db, [{ poId, jobCard }], opts);
   return result;
+}
+
+/**
+ * What consumeRawMaterials asks before it takes anything, for one order, so that a scan
+ * can ask it BEFORE its transaction: a parts list is some forty reads, too long to keep
+ * a stock row from everybody else. Batches and marks are still read where they are
+ * taken. Answers a new copy each time: the transaction may run again, and
+ * consumeRawMaterials notes in `state` what it took.
+ */
+export async function readMaterialOf(db: D1Database, poId: string, lookups: D1Database = db): Promise<() => ConsumeReads> {
+  const { legacyConsumed = false, consumed = new Set<string>() } = (await loadConsumeState(db, [poId])).get(poId) ?? {};
+  const orders: ConsumeReads["orders"] = new Map();
+  const lines = new Map<string, RequiredLine[]>();
+  let mode: RmConsumptionMode | undefined;
+  const po = legacyConsumed
+    ? null
+    : await db.prepare("SELECT * FROM production_orders WHERE id = ?").bind(poId).first<ProductionOrderRow>();
+  if (po) {
+    orders.set(poId, po);
+    mode = await getRmConsumptionMode(db);
+    if (mode === "LIVE") lines.set(poId, await computeRequiredLines(lookups, po));
+  }
+  return () => ({ mode, orders, lines, state: new Map([[poId, { legacyConsumed, consumed: new Set(consumed) }]]) });
 }
 
 // Whole-PO deduction of everything NOT yet deducted, for the import-completion

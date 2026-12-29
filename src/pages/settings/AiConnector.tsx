@@ -130,6 +130,7 @@ function lookedUp(c: Call): string {
 function result(c: Call): { label: string; cls: string } {
   if (c.ok && c.tool === "confirm_action") return { label: "Done", cls: "bg-[#E7F3EC] text-[#1E6B3F]" };
   if (c.ok && (c.tool === "propose_meeting" || c.tool === "propose_email")) return { label: "Waiting for yes", cls: "bg-[#F3EEDF] text-[#6B5A2E]" };
+  if (c.ok && c.tool === "propose_from_document" && c.note) return { label: "Not submitted", cls: "bg-[#F3EEDF] text-[#6B5A2E]" };
   const hidden = c.note.split(",").some((x) => x && x !== "cached");
   if (c.ok) return { label: hidden ? "Answered (fields hidden)" : "Answered", cls: "bg-[#E7F3EC] text-[#1E6B3F]" };
   if (c.status === 403) return { label: "No permission", cls: "bg-[#FDECEA] text-[#B42318]" };
@@ -169,6 +170,7 @@ function CallsTable({ calls, showWho }: { calls: Call[]; showWho: boolean }) {
                 <td className={`${TD} break-all`}>{lookedUp(c)}</td>
                 <td className={`${TD} text-right`}>
                   <span className={`inline-block whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-bold ${r.cls}`}>{r.label}</span>
+                  {!c.ok && c.note && <span className="mt-1 block text-left text-xs text-[#55534E]">{c.note}</span>}
                 </td>
               </tr>
             );

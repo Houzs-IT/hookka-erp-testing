@@ -26,7 +26,40 @@ export const SCAN_METRICS: readonly string[] = [...SCAN_STEPS.map((s) => s.metri
 export type ScanReport = { metric: string; phone: string; ms: number };
 export type ScanStep = { metric: string; label: string; count: number; usualMs: number; slowMs: number };
 export type ScanPhone = { phone: PhoneKind; opened: number; gaveUp: number; gaveUpMs: number; steps: ScanStep[] };
-export type ScanTimes = { day: string; phones: ScanPhone[] };
+/** `cards` = how many orders it happened on: many times on one order is somebody pressing again and again. */
+export type ScanRefusals = { why: string; times: number; cards: number }[];
+export type ScanTimes = { day: string; phones: ScanPhone[]; refused?: ScanRefusals };
+
+const WHY: Record<string, string> = {
+  UPSTREAM_INCOMPLETE: "An earlier department has not finished",
+  WRONG_DEPT: "On shift in another department",
+  DEPT_SCAN_FIRST: "Department QR not scanned yet",
+  NO_STEP_HERE: "No step for this department on the card",
+  DEBOUNCE: "Pressed twice within seconds",
+  PIC_FULL: "Two people are on it already",
+  JC_NOT_PACKABLE: "Not a packing card",
+  CARD_CHANGED: "Somebody changed the card at that moment",
+  PO_ON_HOLD: "Order is on hold",
+  PO_CANCELLED: "Order is cancelled",
+  ORDER_GONE: "Order or card no longer in the system",
+  CARD_GONE: "Order or card no longer in the system",
+  STICKER_PIECE_GONE: "Order or card no longer in the system",
+  AUTH_MISMATCH: "Signed in as somebody else",
+};
+
+/** The refused saves of a day by reason, the most frequent first. */
+export function scanRefusals(rows: { code: string; path: string; n: number }[]): ScanRefusals {
+  const by = new Map<string, { times: number; paths: Set<string> }>();
+  for (const { code, path, n } of rows) {
+    if (!path || !(n > 0)) continue;
+    const why = WHY[code] ?? "Another reason";
+    const one = by.get(why) ?? { times: 0, paths: new Set<string>() };
+    one.times += n;
+    one.paths.add(path.split("/")[3] ?? path);
+    by.set(why, one);
+  }
+  return [...by].map(([why, o]) => ({ why, times: o.times, cards: o.paths.size })).sort((a, b) => b.times - a.times);
+}
 
 const at = (sorted: number[], share: number): number => Math.round(sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))] ?? 0);
 

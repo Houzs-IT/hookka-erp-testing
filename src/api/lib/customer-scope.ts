@@ -422,14 +422,16 @@ const RECORD_CUSTOMER = {
   consignment_note: direct("consignment_notes"),
   consignment_order: direct("consignment_orders"),
   production_order:
-    `SELECT p.id AS id, COALESCE(s.customer_id, k.customer_id) AS customer_id FROM production_orders p ` +
+    `SELECT p.id AS id, COALESCE(s.customer_id, k.customer_id, v.customer_id) AS customer_id FROM production_orders p ` +
     `LEFT JOIN sales_orders s ON s.id = p.sales_order_id ` +
-    `LEFT JOIN consignment_orders k ON k.id = p.consignment_order_id WHERE p.id IN`,
+    `LEFT JOIN consignment_orders k ON k.id = p.consignment_order_id ` +
+    `LEFT JOIN service_orders v ON v.id = p.service_order_id WHERE p.id IN`,
   job_card:
-    `SELECT j.id AS id, COALESCE(s.customer_id, k.customer_id) AS customer_id FROM job_cards j ` +
+    `SELECT j.id AS id, COALESCE(s.customer_id, k.customer_id, v.customer_id) AS customer_id FROM job_cards j ` +
     `JOIN production_orders p ON p.id = j.production_order_id ` +
     `LEFT JOIN sales_orders s ON s.id = p.sales_order_id ` +
-    `LEFT JOIN consignment_orders k ON k.id = p.consignment_order_id WHERE j.id IN`,
+    `LEFT JOIN consignment_orders k ON k.id = p.consignment_order_id ` +
+    `LEFT JOIN service_orders v ON v.id = p.service_order_id WHERE j.id IN`,
   customer_product: direct("customer_products"),
   customer_product_price:
     `SELECT r.id AS id, cp.customer_id AS customer_id FROM customer_product_prices r ` +
@@ -485,6 +487,26 @@ export async function denyForeignRecord(
   if (!isCustomerScoped(c)) return null;
   const foreign = await foreignRecordIds(c, kind, [id]);
   return foreign.size ? c.json({ success: false, error: "Not found" }, 404) : null;
+}
+
+/**
+ * The orders a delivery or consignment document is built from, named in its
+ * body beside the customer: 404 when any belongs to another salesperson.
+ */
+export async function denyForeignSourceOrders(c: Context<Env>, body: unknown): Promise<Response | null> {
+  if (!isCustomerScoped(c)) return null;
+  const b = (body ?? {}) as Record<string, unknown>;
+  const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+  const named: Array<[RecordKind, unknown[]]> = [
+    ["production_order", [...list(b.productionOrderIds), ...list(b.items).map((i) => (i as { productionOrderId?: unknown } | null)?.productionOrderId)]],
+    ["sales_order", [b.salesOrderId]],
+    ["consignment_order", [b.consignmentOrderId]],
+  ];
+  for (const [kind, values] of named) {
+    const ids = values.filter((v): v is string => typeof v === "string" && v !== "");
+    if ((await foreignRecordIds(c, kind, ids)).size > 0) return c.json({ success: false, error: "Not found" }, 404);
+  }
+  return null;
 }
 
 /**
@@ -575,7 +597,7 @@ export function forcedSalespersonOnCreate(c: Context<Env>): string | null {
 
 /**
  * Document tables a write under each prefix acts on. The first path segment is
- * the document (its id, or for SO / DO also its number); every "?" binds it.
+ * the document (its id, or for SO / CO / DO also its number); every "?" binds it.
  */
 const byId = (table: string) => `SELECT customer_id FROM ${table} WHERE id = ?`;
 const WRITE_SCOPED: Array<{ prefix: string; sql: string }> = [
@@ -589,7 +611,7 @@ const WRITE_SCOPED: Array<{ prefix: string; sql: string }> = [
   // /api/consignments acts on consignment notes.
   { prefix: "/api/consignments/", sql: byId("consignment_notes") },
   { prefix: "/api/consignment-notes/", sql: byId("consignment_notes") },
-  { prefix: "/api/consignment-orders/", sql: byId("consignment_orders") },
+  { prefix: "/api/consignment-orders/", sql: "SELECT customer_id FROM consignment_orders WHERE id = ? OR company_co_id ILIKE ?" },
   { prefix: "/api/production-orders/", sql: `SELECT customer_id FROM (${RECORD_CUSTOMER.production_order} (?)) po` },
 ];
 
@@ -636,4 +658,11 @@ export async function customerScopeWriteGuard(
     }
   }
   return next();
+}
+
+/** For a job that runs over every customer's records: 403 for a scoped role. */
+export function requireAllCustomers(c: Context<Env>): Response | null {
+  return isCustomerScoped(c)
+    ? c.json({ success: false, error: "This covers every customer. Ask the office to run it." }, 403)
+    : null;
 }
