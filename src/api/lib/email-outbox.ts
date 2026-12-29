@@ -109,7 +109,8 @@ export async function storeOutboxAttachments(
     const contentType = mimeFromName(a.filename);
     try {
       const bytes = base64ToBytes(a.contentBase64);
-      await putFile(env, DEFAULT_BUCKET, storagePath, bytes, contentType);
+      // Work after an answer is cut at 30 s, and the order is stamped as emailed by now.
+      await putFile(env, DEFAULT_BUCKET, storagePath, bytes, contentType, AbortSignal.timeout(8_000));
       out.push({
         filename: a.filename,
         storagePath,

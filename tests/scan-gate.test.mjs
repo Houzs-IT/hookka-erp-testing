@@ -91,7 +91,7 @@ const fakeDb = (rows) => ({
         return null;
       },
       all: async () => {
-        if (/FROM dept_scan_events/.test(sql)) { if (rows.scanThrows) throw new Error("no table"); return { results: rows.scans ?? [] }; }
+        if (/FROM dept_scan_events/.test(sql)) { if (rows.scanThrows) throw rows.scanThrows === true ? new Error("no table") : rows.scanThrows; return { results: rows.scans ?? [] }; }
         if (/FROM workers/.test(sql)) return { results: rows.people ?? [] };
         if (/FROM attendance_records/.test(sql)) return { results: rows.punches ?? [] };
         return { results: [] };
@@ -118,6 +118,14 @@ test("loader: outsource by OSC number / OUTSOURCE name / flag, and today's punch
   }
   const gone = { worker: staff, att: { clock_in: "08:00", clock_out: "20:00" }, scans: [{ departmentcode: "FOAM" }, { departmentcode: "FAB_SEW" }] };
   for (const dept of ["FOAM", "WEBBING"]) assert.equal(await checkWorkerScanGate(fakeDb(gone), "w", dept), null, "gone home");
+});
+
+test("a busy database is not \"no department QR scanned\"", async () => {
+  // Of Foam Bonding, helping in Webbing: their QR scan could not be read.
+  const busy = Object.assign(new Error("Timed out while waiting for an open slot in the pool."), { code: "58000" });
+  const rows = { worker: { empNo: "HK3", name: "D", departmentCode: "FOAM" }, att: { clockIn: "08:00" }, scanThrows: busy };
+  await assert.rejects(checkWorkerScanGate(fakeDb(rows), "w", "WEBBING"), busy, "try again, not WRONG_DEPT");
+  assert.deepEqual(await phoneScanDay(fakeDb(rows), "w", "UPHOLSTERY"), { sharedDept: "UPHOLSTERY", unknown: true });
 });
 
 test("the phone is told whether they are on shift, and that nothing is known when the read fails", async () => {

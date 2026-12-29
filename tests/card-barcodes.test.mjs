@@ -88,10 +88,12 @@ test("two cards with one code: neither is opened, kept or not", async (t) => {
     if (db === kept) await addMissingBarcodes(db, always);
     assert.equal((await cardOfBarcode(db, code))?.id, first);
     add(second);
+    // Made a moment ago: the next run has not kept its code yet.
+    assert.equal(await cardOfBarcode(db, code), null);
     if (db === kept) await addMissingBarcodes(db, always);
     assert.equal(await cardOfBarcode(db, code), null);
   }
-  assert.equal(warned.mock.callCount(), 2, "a refusal leaves a trace");
+  assert.equal(warned.mock.callCount(), 4, "a refusal leaves a trace");
 });
 
 test("many cards take several rounds, and a run that is out of time goes on at the next tick", async () => {

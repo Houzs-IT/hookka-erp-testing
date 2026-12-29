@@ -22,6 +22,7 @@
 // ---------------------------------------------------------------------------
 import { withSnapshot } from "./snapshot";
 import { freshReads } from "./db-reads";
+import { marks } from "./sql-values";
 import {
   buildSoItemIdentity,
   type SoItemIdentityIndex,
@@ -61,12 +62,13 @@ export type SoLinePriceIndex = {
  */
 export type PriceLookupIndex = Omit<SoLinePriceIndex, "soItemIdentity">;
 
-export function priceForItem(
+/** The price the item's own sales order gives it; null when that order has no such line. */
+function priceFromOwnOrder(
   idx: PriceLookupIndex,
   productionOrderId: string | null | undefined,
   fallbackSoId: string | null | undefined,
   productCode: string | null | undefined,
-): number {
+): number | null {
   const code = productCode ?? "";
   const piece = productionOrderId ? idx.byPiece?.get(productionOrderId) : undefined;
   if (piece != null) return piece;
@@ -84,7 +86,20 @@ export function priceForItem(
     const byCode = idx.byCode.get(`${soId}|${code}`);
     if (byCode != null) return byCode;
   }
-  return idx.byAnyCode.get(code) ?? 0;
+  return null;
+}
+
+export function priceForItem(
+  idx: PriceLookupIndex,
+  productionOrderId: string | null | undefined,
+  fallbackSoId: string | null | undefined,
+  productCode: string | null | undefined,
+): number {
+  return (
+    priceFromOwnOrder(idx, productionOrderId, fallbackSoId, productCode) ??
+    idx.byAnyCode.get(productCode ?? "") ??
+    0
+  );
 }
 
 export type PieceSoItem = {
@@ -152,18 +167,57 @@ export function buildPiecePrices(
   return out;
 }
 
-// Whole-org price index (2 bulk reads, no N+1) — scopes SO items via their
+// Where several lines answer to one key the first counts, so every price read needs the same order.
+const FIRST_LINE = "ORDER BY s.created_at, s.id, si.lineNo, si.id";
+
+/** Tier 3 for an index of one delivery: the first line of any order, for the codes its own orders do not price. */
+export async function addAnyOrderPrices(
+  db: D1Database,
+  orgId: string,
+  idx: SoLinePriceIndex,
+  fallbackSoId: string,
+  items: { productionOrderId: string | null; productCode: string | null }[],
+): Promise<void> {
+  const unpriced = items.filter(
+    (i) => i.productCode && priceFromOwnOrder(idx, i.productionOrderId, fallbackSoId, i.productCode) == null,
+  );
+  const codes = [...new Set(unpriced.map((i) => i.productCode))];
+  if (codes.length === 0) return;
+  const res = await db
+    .prepare(
+      `SELECT si.productCode AS productCode, si.unitPriceSen AS unitPriceSen
+         FROM sales_order_items si
+         JOIN sales_orders s ON s.id = si.salesOrderId
+        WHERE s.orgId = ? AND si.productCode IN (${marks(codes)})
+        ${FIRST_LINE}`,
+    )
+    .bind(orgId, ...codes)
+    .all<{ productCode: string; unitPriceSen: number }>();
+  const first = new Map<string, number>();
+  for (const r of res.results ?? []) {
+    if (!first.has(r.productCode)) first.set(r.productCode, r.unitPriceSen || 0);
+  }
+  for (const [code, price] of first) idx.byAnyCode.set(code, price);
+}
+
+// Price index (2 bulk reads, no N+1) — scopes SO items via their
 // SO so it is correct whether or not sales_order_items carries orgId.
+// Without `only`: the whole org. With it: that delivery's pieces and EVERY line of their
+// sales orders (all, so a contested one is seen as contested). It knows no other order:
+// call addAnyOrderPrices before pricing with it.
 export async function loadSoLinePriceIndex(
   db: D1Database,
   orgId: string,
+  only?: { doId: string; soId: string },
 ): Promise<SoLinePriceIndex> {
+  const pieces = "SELECT productionOrderId FROM delivery_order_items WHERE deliveryOrderId = ?";
   const [poRes, siRes] = await Promise.all([
     db
       .prepare(
-        "SELECT id, salesOrderId, productCode, sizeCode, fabricCode, lineNo FROM production_orders WHERE orgId = ?",
+        "SELECT id, salesOrderId, productCode, sizeCode, fabricCode, lineNo FROM production_orders WHERE orgId = ?" +
+          (only ? ` AND id IN (${pieces})` : ""),
       )
-      .bind(orgId)
+      .bind(orgId, ...(only ? [only.doId] : []))
       .all<{
         id: string;
         salesOrderId: string | null;
@@ -181,9 +235,14 @@ export async function loadSoLinePriceIndex(
                 si.quantity AS quantity, si.itemCategory AS itemCategory
            FROM sales_order_items si
            JOIN sales_orders s ON s.id = si.salesOrderId
-          WHERE s.orgId = ?`,
+          WHERE s.orgId = ?${
+            only
+              ? ` AND s.id IN (SELECT salesOrderId FROM production_orders WHERE id IN (${pieces}) UNION SELECT ?)`
+              : ""
+          }
+          ${FIRST_LINE}`,
       )
-      .bind(orgId)
+      .bind(orgId, ...(only ? [only.doId, only.soId] : []))
       .all<{
         id: string;
         salesOrderId: string | null;
