@@ -14,6 +14,7 @@
 // reads dual-keyed. Tenant-scoped via org_id (getOrgId). Every route is RBAC
 // gated on the `customers` resource.
 // ---------------------------------------------------------------------------
+import { bothNames } from "../lib/both-names";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
@@ -193,7 +194,7 @@ app.get("/contacts", async (c) => {
   )
     .bind(customerId, getOrgId(c))
     .all<ContactRow>();
-  return c.json({ success: true, data: res.results ?? [] });
+  return c.json({ success: true, data: (res.results ?? []).map(bothNames) });
 });
 
 // POST /api/customer-crm/contacts
@@ -243,7 +244,7 @@ app.get("/contacts/:id", async (c) => {
     .bind(c.req.param("id"), getOrgId(c))
     .first<ContactRow>();
   if (!row) return c.json({ success: false, error: "Contact not found" }, 404);
-  return c.json({ success: true, data: row });
+  return c.json({ success: true, data: bothNames(row) });
 });
 
 app.put("/contacts/:id", async (c) => {
@@ -309,7 +310,7 @@ app.get("/activities", async (c) => {
   )
     .bind(customerId, getOrgId(c))
     .all<ActivityRow>();
-  return c.json({ success: true, data: res.results ?? [] });
+  return c.json({ success: true, data: (res.results ?? []).map(bothNames) });
 });
 
 // POST /api/customer-crm/activities
@@ -384,7 +385,7 @@ app.get("/follow-ups", async (c) => {
   )
     .bind(getOrgId(c), through, ...mine.binds)
     .all<ActivityRow & { customer_name: string | null }>();
-  return c.json({ success: true, data: res.results ?? [] });
+  return c.json({ success: true, data: (res.results ?? []).map(bothNames) });
 });
 
 // ── Onboarding / KYC ─────────────────────────────────────────────────────────

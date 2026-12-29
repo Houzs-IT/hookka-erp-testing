@@ -14816,7 +14816,7 @@ function StockSummaryTab() {
         costs (no-issue factory materials, SST, admin) are apportioned by the sales ratio shown, in the Phase-5 split P&L.
       </p>
 
-      <WipDetailCard month={month} reloadKey={0} />
+      <WipDetailCard month={month} />
     </div>
   );
 }
@@ -14841,17 +14841,10 @@ const wipLineLabel = (cat: string | null) => {
   return c ? c.charAt(0).toUpperCase() + c.slice(1).toLowerCase() : "—";
 };
 
-function WipDetailCard({ month, reloadKey }: { month: string; reloadKey: number }) {
+function WipDetailCard({ month }: { month: string }) {
   const today = todayYmdMY();
-  const [wip, setWip] = useState<WipDetail | null>(null);
-  useEffect(() => {
-    let stale = false;
-    fetch(`/api/accounting/wip-detail?asOf=${month}`)
-      .then((r) => r.json() as Promise<{ success?: boolean; data?: WipDetail }>)
-      .then((j) => { if (!stale && j?.success && j.data) setWip(j.data); })
-      .catch(() => {});
-    return () => { stale = true; };
-  }, [month, reloadKey]);
+  // Answered from the kept copy, asked again when that one was behind (useReport).
+  const wip = useReport<WipDetail>(`/api/accounting/wip-detail?asOf=${month}`).data;
   // A month still loading shows nothing rather than the last month's orders.
   if (!wip || wip.asOf !== month || wip.basis === "none") return null;
   const amt = (sen: number) => (sen === 0 ? "-" : fmtAmt(sen));

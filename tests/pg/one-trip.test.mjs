@@ -37,7 +37,7 @@ const URL_THROUGH_LINE = (() => { const u = new URL(target); u.hostname = "127.0
 const open = [];
 const client = async () => { const sql = getSql(URL_THROUGH_LINE); open.push(sql); await sql.unsafe("SELECT 1"); return sql; };
 /** The driver as it was, with the same settings. */
-const plain = postgres(pgTestUrl(NAME), { max: 1, prepare: false, fetch_types: false, onnotice() {}, types: { bigint: { to: 20, from: [20], parse: Number, serialize: String } } });
+const plain = postgres(pgTestUrl(NAME), { max: 1, prepare: false, fetch_types: false, onnotice() {}, types: { bigint: { to: 20, from: [20], parse: Number, serialize: String }, numeric: { to: 1700, from: [1700], parse: Number, serialize: String } } });
 const sql = await client();
 const db = new SupabaseAdapter(sql);
 
@@ -148,7 +148,7 @@ test("a batch: BEGIN, one trip per statement, COMMIT; all of it or nothing", asy
   const text = `INSERT INTO things (t, big) VALUES (?, ?) /* ${Math.random()} */`;
   const many = await watched(() => db.batch(Array.from({ length: 250 }, (_, i) => db.prepare(text).bind("many", i))));
   assert.equal(many.trips, 253, "BEGIN, 250 statements, the first of them in two trips, COMMIT");
-  assert.deepEqual(await db.prepare("SELECT COUNT(*) AS n, SUM(big) AS s FROM things WHERE t = 'many'").first(), { n: 250, s: "31125" });
+  assert.deepEqual(await db.prepare("SELECT COUNT(*) AS n, SUM(big) AS s FROM things WHERE t = 'many'").first(), { n: 250, s: 31125 });
 });
 
 test("fresh reads started together share a transaction", async () => {
