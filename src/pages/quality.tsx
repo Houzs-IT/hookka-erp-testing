@@ -1152,6 +1152,7 @@ function HistoryTab() {
       {
         key: "photos",
         label: "Photos",
+        filterAccessor: (row) => row.items.filter((i) => i.photoUrl).length,
         width: "70px",
         align: "right",
         render: (_v, row) => {

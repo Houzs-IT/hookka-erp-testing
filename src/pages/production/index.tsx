@@ -4337,6 +4337,10 @@ export default function ProductionPage({
     {
       key: "stockStatus",
       label: "Stock",
+      filterAccessor: (row) => {
+        const st = stockStatus?.[(row.wipKey ?? "").endsWith("::FAB_CUT") ? `${row.poId}|@FAB_CUT` : `${row.poId}|${row.wipKey ?? ""}|@${activeTab}`];
+        return st === "READY" ? "Ready" : st === "WAITING_PO" ? "Waiting PO" : st ? "Short" : "";
+      },
       type: "text",
       width: "104px",
       align: "center",
@@ -4613,6 +4617,7 @@ export default function ProductionPage({
       // users who never customized get the column shown.
       key: "scanCode",
       label: "Barcode",
+      noFilter: true,
       type: "text",
       width: "120px",
       sortable: false,

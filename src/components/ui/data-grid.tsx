@@ -194,7 +194,8 @@ export type Column<T> = {
   //   2. Object / array columns where the default String() conversion
   //      gives "[object Object]" (e.g. Inventory's `sources` array →
   //      show row.sources.length).
-  // Sort still uses `key` so sortable: true keeps its original ordering.
+  // Sort still uses `key` so sortable: true keeps its original ordering. When
+  // the row has no such field, sorting and the text filter read this as well.
   filterAccessor?: (row: T) => string | number | null;
   // Optional sort-value accessor — when defined the sort comparator reads
   // from this fn instead of `getNestedValue(row, key)`. Use this for
@@ -3041,7 +3042,7 @@ export function DataGrid<T extends Record<string, any>>({
     const activeFilters = Object.entries(columnFilters).filter(([k, v]) => v && k !== skipKey);
     if (activeFilters.length > 0) {
       result = result.filter(row =>
-        activeFilters.every(([key, val]) => matchesFilter(getNestedValue(row, key), val) || skips(row, `text:${key}`, false))
+        activeFilters.every(([key, val]) => matchesFilter(getNestedValue(row, key) ?? columns.find((c) => c.key === key)?.filterAccessor?.(row), val) || skips(row, `text:${key}`, false))
       );
     }
 
@@ -3125,8 +3126,8 @@ export function DataGrid<T extends Record<string, any>>({
           if (gc !== 0) return gc;
         }
         if (sortKey) {
-          const va = sortRead ? sortRead(a) : getNestedValue(a, sortKey);
-          const vb = sortRead ? sortRead(b) : getNestedValue(b, sortKey);
+          const va = sortRead ? sortRead(a) : getNestedValue(a, sortKey) ?? sortCol?.filterAccessor?.(a);
+          const vb = sortRead ? sortRead(b) : getNestedValue(b, sortKey) ?? sortCol?.filterAccessor?.(b);
           const vc = compareValues(va, vb);
           return sortDir === "desc" ? -vc : vc;
         }

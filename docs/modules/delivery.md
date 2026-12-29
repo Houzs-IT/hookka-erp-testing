@@ -121,7 +121,7 @@ the optional "Capture POD" button on the DO page.
 | Symbol / section | file:line | Role |
 |---|---|---|
 | `DeliveryPage` | `src/pages/delivery/index.tsx:926` | DO workbench + 3PL + agent, `pageTab` toggle |
-| `runBulkDoTransition` | `src/pages/delivery/index.tsx:3216` | FE bulk status move (all guards/cascades) |
+| `runBulkDoTransition` | `src/pages/delivery/index.tsx:3224` | FE bulk status move (all guards/cascades) |
 | `resendCustomerNotice` / `warnIfNoCustomerEmail` | `delivery/index.tsx:3075 / :3057` | Feature A per-DO resend / Feature B no-email warning |
 | `columns` (DataGrid) | `src/pages/delivery/index.tsx` (~3.9k) | DO grid column defs |
 | `getContextMenuItems` | `src/pages/delivery/index.tsx` (~4.4k) | THE DO status table — row menu **and** the drawer's action bar |

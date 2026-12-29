@@ -1661,6 +1661,7 @@ export default function UsersPage() {
     {
       key: "actions",
       label: "Actions",
+      noFilter: true,
       type: "text",
       width: "200px",
       align: "right",

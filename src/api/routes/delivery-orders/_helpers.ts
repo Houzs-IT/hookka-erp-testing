@@ -136,7 +136,7 @@ export const SO_DO_STAMP_HANDBACK_SQL = `UPDATE sales_orders
 export const VALID_TRANSITIONS: Record<string, string[]> = {
   DRAFT: ["LOADED", "CANCELLED"],
   LOADED: ["DRAFT", "IN_TRANSIT", "DELIVERED", "CANCELLED"],
-  IN_TRANSIT: ["DELIVERED", "CANCELLED"],
+  IN_TRANSIT: ["DRAFT", "DELIVERED", "CANCELLED"],
   DELIVERED: ["INVOICED", "CANCELLED"],
   CANCELLED: [],
   // INVOICED → DELIVERED (2026-08-07). INVOICED used to be a DEAD END: the
@@ -1314,16 +1314,16 @@ export async function buildDoCancelReleaseStatements(
         // fg_units back in one batch) - it is neutral and must not block the
         // cancel (owner 2026-12-26: DO-2612-113 stayed uncancellable behind
         // its own cancelled DR-2612-001).
-        `SELECT id AS "id", status AS "status"
+        `SELECT return_no AS "no"
            FROM delivery_returns WHERE delivery_order_id = ? AND status <> 'CANCELLED' LIMIT 1`,
       )
       .bind(doRow.id)
-      .first<{ id: string; status: string }>();
+      .first<{ no: string }>();
     if (ret) {
       return {
         ok: false,
         status: 409,
-        error: `Cannot cancel ${doRow.doNo}: a Delivery Return (${ret.id}, ${ret.status}) has already returned goods from it, and that return has already credited FG stock and COGS back. Cancelling now would credit the same goods twice. Handle the remaining lines through the return instead.`,
+        error: `Cannot cancel ${doRow.doNo}: delivery return ${ret.no} already took goods back from it, so cancelling now would put the same goods in stock twice. If that return was a mistake, cancel it first; otherwise use a delivery return for the other lines too.`,
       };
     }
   } catch {
@@ -5747,7 +5747,7 @@ export async function applyDeliveryOrderUpdate(
     // shows the round-trip.
     // -------------------------------------------------------------------
     const revertedToDraft =
-      existing.status === "LOADED" && nextStatus === "DRAFT";
+      (existing.status === "LOADED" || existing.status === "IN_TRANSIT") && nextStatus === "DRAFT";
     if (revertedToDraft) {
       const stampedPosRes = await c.var.DB.prepare(
         `SELECT DISTINCT poId FROM fg_units WHERE doId = ?`,

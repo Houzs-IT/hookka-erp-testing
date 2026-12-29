@@ -826,6 +826,7 @@ export default function SalesPage() {
     {
       key: "totalQty",
       label: "Qty",
+      filterAccessor: (row: SalesOrder) => row.items.reduce((s, i) => s + i.quantity, 0),
       type: "number",
       width: "55px",
       align: "right" as const,
@@ -942,6 +943,7 @@ export default function SalesPage() {
           {
             key: "currentDept",
             label: "Current Dept",
+            filterAccessor: (row: SalesOrder) => aggregateServiceOrderProgress(linkedPOMap?.[row.id]).dept || "",
             type: "text" as const,
             width: "120px",
             render: (_value: unknown, row: SalesOrder) => {
@@ -956,6 +958,7 @@ export default function SalesPage() {
           {
             key: "poProgress",
             label: "Progress",
+            filterAccessor: (row: SalesOrder) => aggregateServiceOrderProgress(linkedPOMap?.[row.id]).progress ?? "",
             type: "number" as const,
             width: "130px",
             render: (_value: unknown, row: SalesOrder) => {
