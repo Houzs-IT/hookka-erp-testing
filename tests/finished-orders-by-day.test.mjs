@@ -60,8 +60,9 @@ for (const period of ["2025-01", "2025-Q1", "2025", "all"]) {
     assert.equal(finished.length, 1);
     assert.doesNotMatch(finished[0], /unit_completed_at[^,\n]*(>=|<=|= \?)/, "no date filter: it makes Postgres pick the slow plan");
     assert.match(finished[0], /SUM\([\s\S]+ \* po\.quantity\) END AS revenue/, "revenue is price x quantity");
-    const wholeCards = statements.filter((s) => /FROM job_cards( jc)?\s/.test(s) && /WHERE (jc\.)?orgId = \?\s*$/.test(s));
-    assert.equal(wholeCards.length, 1);
+    const cards = statements.filter((s) => /FROM job_cards( jc)?\s/.test(s) && /WHERE (jc\.)?orgId = \?/.test(s));
+    assert.equal(cards.length, 1);
+    assert.match(cards[0], /jc\.completedDate >= \?/, "cards finished long ago stay in the database");
   });
 }
 
