@@ -133,6 +133,11 @@ test("what is no figure stays readable", needsSqlite, async () => {
   assert.equal(rows.stockTake.after, null);
 });
 
+test("an entry with nothing to leave out carries no mark", needsSqlite, async () => {
+  const entry = [null, { workerIds: [1], count: 1 }];
+  for (const [where, row] of Object.entries(await both("workers", entry, []))) assert.deepEqual([row.before, row.after], entry, where);
+});
+
 test("the feed's document search answers from what the reader is shown", needsSqlite, async () => {
   const found = async (role, text) => (await ask(role, `${FEED}&document=${text}`)).map((r) => r.id);
   assert.deepEqual(await found("ZZ_PLAIN", "770.51"), []);
@@ -298,7 +303,7 @@ test("a record kept as text follows the same rule inside", needsSqlite, async ()
   ];
   for (const row of Object.values(await both("maintenance-config", entry, []))) {
     assert.deepEqual(row.before, { config: '{"legs":[{"name":"Tall"}],"note":"x"}' });
-    assert.deepEqual(row.after, { ...entry[1], config: '[{"name":"Low"}]' });
+    assert.deepEqual(row.after, { ...entry[1], config: '[{"name":"Low"}]', broken: "[unreadable]" });
   }
   for (const row of Object.values(await both("maintenance-config", entry, ["product-pricing"]))) assert.deepEqual([row.before, row.after], entry);
 });

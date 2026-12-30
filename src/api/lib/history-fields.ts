@@ -181,13 +181,14 @@ function clean(value: unknown, hides: (field: string, value: unknown) => boolean
   return Object.fromEntries(Object.entries(value).filter(([k, v]) => !hides(fieldOf(k), v)).map(([k, v]) => [k, clean(v, hides)]));
 }
 
-/** A list or record kept as text follows the same rule inside; other text stays as it is. */
+/** A list or record kept as text follows the same rule inside. Text that names fields but cannot be
+ *  read as a record is not shown; other text stays as it is. */
 function cleanText(text: string, hides: (field: string, value: unknown) => boolean): string {
   let stored: unknown;
   try {
     stored = JSON.parse(text);
   } catch {
-    return text;
+    return /"[^"]+"\s*:/.test(text) ? "[unreadable]" : text;
   }
   const left = JSON.stringify(clean(stored, hides));
   return left === JSON.stringify(stored) ? text : left;
@@ -196,7 +197,9 @@ function cleanText(text: string, hides: (field: string, value: unknown) => boole
 function without(value: unknown, rule: Rule): unknown {
   if (rule.hides === "everything") return null;
   const out = clean(value, rule.hides);
-  return rule.mark && out && typeof out === "object" && !Array.isArray(out) ? { ...out, ...rule.mark } : out;
+  if (!rule.mark || !out || typeof out !== "object" || Array.isArray(out)) return out;
+  // The mark says something was left out, so an entry that lost nothing does not carry it.
+  return JSON.stringify(out) === JSON.stringify(value) ? out : { ...out, ...rule.mark };
 }
 
 /** The same entries, each without the fields this reader is not shown on the record itself. */
