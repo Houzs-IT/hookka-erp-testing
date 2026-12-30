@@ -1,5 +1,5 @@
 import React from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigationType } from "react-router-dom";
 import { MissingPage, WayOut } from "@/components/missing-page";
 import { reportPageBroken } from "@/lib/fe-rum";
 import { humanizeError } from "@/lib/humanize-error";
@@ -78,11 +78,14 @@ export function ErrorFallback({ error, errorInfo, onReset, reset }: ErrorFallbac
   // The worker app and the phone app keep one boundary for all pages, so another page
   // gets its own try. Before it is painted: a page that is loaded opens at once.
   const handleReset = reset ?? onReset;
-  const { pathname } = useLocation();
-  const failedAt = React.useRef(pathname);
+  const { pathname, search } = useLocation();
+  const how = useNavigationType();
+  const failedAt = React.useRef({ pathname, search });
   React.useLayoutEffect(() => {
-    if (pathname !== failedAt.current) handleReset?.();
-  }, [pathname, handleReset]);
+    // The phone's home keeps its views in the query. A query that is only replaced is a page
+    // rewriting its own address: opening it again for that could go round and round.
+    if (pathname !== failedAt.current.pathname || (search !== failedAt.current.search && how !== "REPLACE")) handleReset?.();
+  }, [pathname, search, how, handleReset]);
 
   if (isMissingFile(error)) return <MissingPage error={error} />;
 

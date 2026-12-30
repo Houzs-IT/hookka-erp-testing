@@ -26,7 +26,7 @@ const cut = () =>
 
 set("window", { location: { pathname: "/worker/pay", reload: () => page.did.push("reload") }, addEventListener() {} });
 set("location", { origin: O, pathname: "/worker/pay" });
-set("navigator", { get onLine() { return page.onLine; }, serviceWorker: { getRegistrations: async () => [{ unregister: async () => page.did.push("unregister") }] } });
+set("navigator", { get onLine() { return page.onLine; }, serviceWorker: { controller: undefined, getRegistrations: async () => [{ unregister: async () => page.did.push("unregister") }] } });
 set("caches", { keys: async () => ["hookka-assets"], delete: async (k) => page.did.push(`delete ${k}`) });
 set("sessionStorage", { getItem: (k) => (page.blocked ? dropped() : (page.store[k] ?? null)), setItem: (k, v) => { page.store[k] = v; }, removeItem() {} });
 set("localStorage", { getItem: () => null, setItem() {}, removeItem() {} });
@@ -63,7 +63,7 @@ test("the same file fails again after that reload: no second one by itself, a ta
   await m.lookForPage(failed(PAY), here);
   assert.equal(await m.lookForPage(failed(PAY), here), "stuck");
   assert.deepEqual(page.did, ["reload"]);
-  assert.equal(await m.reloadByHand(failed(PAY), true), true);
+  assert.equal(await m.reloadByHand(failed(PAY), here, true), true);
   assert.deepEqual(page.did, ["reload", "unregister", "delete hookka-assets", "reload"], "a damaged saved copy goes");
 });
 
@@ -127,7 +127,7 @@ test("gone, and a newer release is out: one reload, once that release's files ar
 test("the site does not answer: no reload, also not on a tap", async () => {
   open({}, { site: dropped });
   assert.equal(await m.lookForPage(failed(PAY), here), "weak");
-  assert.equal(await m.reloadByHand(failed(PAY)), false);
+  assert.equal(await m.reloadByHand(failed(PAY), here), false);
   assert.deepEqual(page.did, []);
 });
 
@@ -156,7 +156,7 @@ test("a save on its way is waited for, also one that starts while the files are 
 
   open();
   saveStarted();
-  const tap = m.reloadByHand(failed(PAY));
+  const tap = m.reloadByHand(failed(PAY), here);
   await new Promise((r) => setTimeout(r, 500));
   assert.deepEqual(page.did, []);
   saveEnded();
@@ -168,6 +168,38 @@ test("the person went to another page in the meantime: no reload, and the one tr
   open();
   await m.lookForPage(failed(PAY), () => false);
   assert.deepEqual([page.did, page.store], [[], {}]);
+});
+
+test("a tap whose person went on to something else meanwhile: no reload, and the saved copy stays", async () => {
+  let still = true;
+  open({ [SHARED]: () => { still = false; return file(); } });
+  await m.reloadByHand(failed(PAY), () => still, true);
+  assert.deepEqual(page.did, []);
+
+  // Also when they leave while a save is waited for.
+  open();
+  still = true;
+  saveStarted();
+  const tap = m.reloadByHand(failed(PAY), () => still);
+  await new Promise((r) => setTimeout(r, 400));
+  still = false;
+  saveEnded();
+  await tap;
+  assert.deepEqual(page.did, []);
+});
+
+test("a newer release is out: its files are asked for at once, the missing one not again", async () => {
+  open({ [PAY]: gone, "/assets/index-new12345.js": () => file() }, { site: serving("index-new12345.js") });
+  assert.equal(await m.lookForPage(failed(PAY), here), "reloading");
+  assert.deepEqual(page.asked, ["/assets/index-new12345.js"]);
+});
+
+test("the service worker has asked again about a 'not found' already: once is enough", async () => {
+  open({ [PAY]: gone });
+  navigator.serviceWorker.controller = {};
+  assert.equal(await m.bring(PAY), "gone");
+  delete navigator.serviceWorker.controller;
+  assert.deepEqual(page.asked, [PAY]);
 });
 
 test("a load nobody waits for is marked before the message would show; a tapped one is not", async () => {
@@ -206,6 +238,7 @@ test("nothing else reloads for a missing file", () => {
   assert.doesNotMatch(readFileSync("src/components/ui/error-boundary.tsx", "utf8"), /\.reload\(|location\.replace/);
   const screen = readFileSync("src/components/missing-page.tsx", "utf8");
   assert.equal(screen.match(/await lookForPage\(/g).length, 1);
+  assert.equal(readFileSync("src/lib/missing-file.ts", "utf8").match(/\.reload\(/g).length, 1, "one place");
   assert.doesNotMatch(screen, /\.reload\(/);
 });
 

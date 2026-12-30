@@ -57,10 +57,12 @@ set("document", doc);
 doc.body = new Node("body");
 doc.documentElement = new Node("html");
 const storage = { length: 0, key: () => null, getItem: () => null, setItem: noop, removeItem: noop };
-const location = { pathname: "/worker/history", search: "", hash: "", origin: "https://erp.test", href: "https://erp.test/worker/history", reload: () => assert.fail("reloaded") };
-const go = (state, _title, url) => { history.state = state; if (url) location.pathname = new URL(url, location.origin).pathname; };
+let reloads = 0;
+const location = { pathname: "/worker/history", search: "", hash: "", origin: "https://erp.test", href: "https://erp.test/worker/history", reload: () => { reloads++; } };
+const go = (state, _title, url) => { history.state = state; if (url) Object.assign(location, { pathname: new URL(url, location.origin).pathname, search: new URL(url, location.origin).search }); };
 const history = { state: null, pushState: go, replaceState: go, go: noop };
-const win = { document: doc, location, history, HTMLIFrameElement: class {}, addEventListener: noop, removeEventListener: noop, dispatchEvent: noop, localStorage: storage, sessionStorage: storage, scrollTo: noop };
+const listeners = {};
+const win = { document: doc, location, history, HTMLIFrameElement: class {}, addEventListener: (k, f) => { listeners[k] = f; }, removeEventListener: noop, dispatchEvent: noop, localStorage: storage, sessionStorage: storage, scrollTo: noop };
 doc.defaultView = win;
 set("window", win);
 set("location", location);
@@ -70,10 +72,17 @@ set("sessionStorage", storage);
 set("navigator", { onLine: true, userAgent: "" });
 
 const later = globalThis.setTimeout;
-set("setTimeout", (f, ms, ...a) => (ms >= 3_000 ? later(f, ms, ...a).unref() : later(f, ms, ...a))); // later looks do not hold the run
+let speed = 1;
+set("setTimeout", (f, ms, ...a) => (ms >= 3_000 ? later(f, ms / speed, ...a).unref() : later(f, ms / speed, ...a))); // later looks do not hold the run
+AbortSignal.timeout = (ms) => { const c = new AbortController(); setTimeout(() => c.abort(new Error("timeout")), ms); return c.signal; };
+const seconds = (n) => new Promise((r) => later(r, (n * 1000) / speed)); // of the page's own time
 Object.assign(win, { setTimeout: globalThis.setTimeout, clearTimeout, setInterval: (f, ms) => setInterval(f, ms).unref(), clearInterval });
 let signal = true;
-set("fetch", async (url) => {
+let stalls = null; // these addresses get no answer
+let there = false;
+set("fetch", async (url, init) => {
+  if (stalls?.test(String(url))) return new Promise((_, no) => init.signal.addEventListener("abort", () => no(init.signal.reason)));
+  if (there && String(url).startsWith("/assets/")) return new Response("", { headers: { "content-type": "application/javascript" } });
   if (!signal) throw new TypeError("Failed to fetch");
   if (String(url).startsWith("/assets/")) return new Response("", { status: 404, headers: { "content-type": "text/html" } });
   return new Response("", { status: 200 });
@@ -83,9 +92,19 @@ const React = await import("react");
 set("React", React);
 const h = React.createElement;
 const { createRoot } = await import("react-dom/client");
-const { Outlet, Route, RouterProvider, Routes } = await import("react-router-dom");
+const { Outlet, Route, RouterProvider, Routes, useSearchParams } = await import("react-router-dom");
 const missing = (name) => new TypeError(`Failed to fetch dynamically imported module: https://erp.test/assets/${name}-AbCd1234.js`);
 const Employees = React.lazy(async () => { throw missing("EmployeesRoute"); });
+// The phone's home keeps its views in the query.
+const Home = () => (useSearchParams()[0].get("view") === "service" ? h(Employees) : h("p", null, "phone page"));
+let opened = 0;
+const Rewrites = () => {
+  const [, rewrite] = useSearchParams();
+  const [broken, setBroken] = React.useState(false);
+  React.useEffect(() => { opened++; const n = String(opened); setBroken(true); later(() => rewrite({ n }, { replace: true }), 20); }, []);
+  if (broken) throw missing("rewrites");
+  return null;
+};
 const Say = (text) => () => h("p", null, text);
 set("stub", (name) => {
   if (name.endsWith("/worker/pay")) throw missing("pay");
@@ -94,7 +113,8 @@ set("stub", (name) => {
   if (name.endsWith("MobileLayout")) {
     return () => h(Routes, null,
       h(Route, { path: "employees", element: h(React.Suspense, { fallback: "Loading" }, h(Employees)) }),
-      h(Route, { path: "*", element: h("p", null, "phone page") }));
+      h(Route, { path: "rewrites", element: h(Rewrites) }),
+      h(Route, { path: "*", element: h(React.Suspense, { fallback: "Loading" }, h(Home)) }));
   }
   return Say(`page ${name.split("/").pop()}`);
 });
@@ -139,4 +159,101 @@ test("the phone's home itself did not come: its menu is offered", async () => {
   createRoot(root).render(h(MemoryRouter, { initialEntries: ["/m"] }, h(ErrorFallback, { error: null })));
   for (const end = Date.now() + 3_000; Date.now() < end && !root.text;) await new Promise((r) => setTimeout(r, 5));
   assert.deepEqual(root.links(), ["/m/more"]);
+});
+
+const button = (words, from) => [from, ...from.childNodes.flatMap(function all(c) { return [c, ...c.childNodes.flatMap(all)]; })].find((n) => n.nodeName === "BUTTON" && n.text.trim() === words);
+const tap = (words, from = box) => { const b = button(words, from); b[Object.keys(b).find((k) => k.startsWith("__reactProps"))].onClick(); };
+
+test("another view of the phone's home, which is only another query, opens again", async () => {
+  await router.navigate("/m");
+  await shows(/^phone page$/);
+  await router.navigate("/m?view=service");
+  await shows(/being updated|signal is weak/);
+  await router.navigate("/m");
+  await shows(/^phone page$/);
+});
+
+test("a page that rewrites its own query does not open again and again", async () => {
+  await router.navigate("/m/rewrites");
+  await shows(/being updated|signal is weak/);
+  await new Promise((r) => later(r, 100));
+  assert.equal(opened, 1);
+  await router.navigate("/worker/history");
+});
+
+test("Try Again before the first look has ended: the page still opens by itself later", async () => {
+  speed = 100;
+  stalls = /./;
+  reloads = 0;
+  await router.navigate("/worker/pay");
+  await shows(/One moment/);
+  tap("Try Again");
+  await seconds(60);
+  assert.equal(reloads, 0);
+  stalls = null;
+  there = signal = true;
+  await seconds(15);
+  assert.ok(reloads > 0);
+  await router.navigate("/worker/history");
+  there = false;
+  speed = 1;
+});
+
+test("Try Again on a stalled file, then another page: that page is not reloaded", async () => {
+  speed = 100;
+  signal = true;
+  await router.navigate("/worker/pay");
+  await shows(/being updated/);
+  stalls = /assets/;
+  reloads = 0;
+  tap("Try Again");
+  await seconds(2);
+  await router.navigate("/worker/history");
+  await seconds(60);
+  assert.equal(reloads, 0);
+  assert.match(box.text, /page history/);
+  stalls = null;
+  speed = 1;
+});
+
+test("a tapped PDF: asks, shows that it waits, and Cancel or another page ends the wait", async () => {
+  const { DidNotLoad } = await import("../src/components/missing-page.tsx");
+  const root = new Node("div");
+  createRoot(root).render(h(DidNotLoad));
+  const says = async (what) => {
+    for (const end = Date.now() + 3_000; Date.now() < end && !what.test(root.text);) await new Promise((r) => later(r, 5));
+    assert.match(root.text, what);
+  };
+  await seconds(0.05);
+  const fail = () => listeners["vite:preloadError"]({ payload: missing("generate-so-pdf") });
+  speed = 100;
+  reloads = 0;
+  stalls = /assets/;
+  for (const end of [() => tap("Cancel", root), () => { location.pathname = "/worker/issue"; }]) {
+    fail();
+    await says(/This did not load/);
+    tap("Reload page", root);
+    await says(/One moment.*Cancel/);
+    end();
+    await says(/^$/);
+    await seconds(60);
+    assert.equal(reloads, 0);
+  }
+  // Nobody ends it: it reloads.
+  fail();
+  await says(/This did not load/);
+  tap("Reload page", root);
+  await seconds(40);
+  assert.equal(reloads, 1);
+  tap("Cancel", root);
+  // The site does not answer.
+  stalls = null;
+  signal = false;
+  await says(/^$/);
+  fail();
+  await says(/This did not load/);
+  tap("Reload page", root);
+  await says(/No signal/);
+  assert.equal(reloads, 1);
+  speed = 1;
 });

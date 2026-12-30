@@ -3,7 +3,7 @@
 // reload. There are two ways, and no other:
 //   lookForPage   the screen of the missing page (components/missing-page.tsx) asks for the
 //                 file, and reloads once when it is there. Nothing is lost: the page is gone.
-//   reloadByHand  somebody tapped "Try Again" or "Reload page".
+//   reloadByHand  somebody tapped "Try Again" or "Reload page", and still waits for it.
 import React from "react";
 import { reportPageBroken } from "@/lib/fe-rum";
 import { savesInFlight } from "@/lib/saves-in-flight";
@@ -84,7 +84,8 @@ export async function bring(file: string, asked = new Set<string>()): Promise<Mi
   let text = await read(file).catch(noAnswer);
   // Once more, past the browser's own copy: it can remember a "not found" from the minute of
   // a release (BUG-2026-12-29-144953), and a poor line often delivers the second time.
-  if (typeof text === "number") text = await read(file, "reload").catch(noAnswer);
+  // The service worker has already asked again about a "not found" (getBuildFile in sw.js).
+  if (typeof text === "number" && (text >= 500 || !navigator.serviceWorker?.controller)) text = await read(file, "reload").catch(noAnswer);
   if (typeof text === "number") return text >= 500 ? "weak" : "gone";
   const needs = [...text.matchAll(/(?:from|import)\s*"\.\/([\w.-]+\.js)"/g)].map((m) => `/assets/${m[1]}`);
   const came = await Promise.all(needs.map((f) => (asked.has(f) ? null : bring(f, asked))));
@@ -120,37 +121,48 @@ function mayReloadFor(what: string): boolean {
 }
 
 /**
- * One look for the screen of a missing page. Reloads when that will open the page, never
- * during a save or once the screen has gone (`showing`). Otherwise: what to tell the person.
+ * The one place that reloads: once the saves on their way have ended, and only while `wanted`
+ * says so in that same moment. The person may have gone on to another page meanwhile.
+ */
+async function reloadWhile(wanted: () => boolean, reloading?: () => void): Promise<void> {
+  while (savesInFlight() > 0 && wanted()) await pause(300);
+  if (!wanted()) return;
+  reloading?.();
+  window.location.reload();
+}
+
+/**
+ * One look for the screen of a missing page. Reloads when that will open the page, and only
+ * while that screen is `showing`. Otherwise: what to tell the person.
  */
 export async function lookForPage(err: unknown, showing: () => boolean): Promise<Missing | "stuck" | "reloading"> {
-  const file = fileIn(err);
-  const missing = file ? await bring(file) : null;
   const site = await siteNow();
   if (site === null) return "weak";
+  const file = fileIn(err);
   const running = runningStartFile();
-  const page = file || `${location.pathname} ${running}`;
-  let target = !missing && mayReloadFor(page) ? page : "";
-  // Not there, or it did not help: a newer release has the page under another name.
-  if (!target && site && site !== running && mayReloadFor(site) && (await bring(site)) === null) target = site;
-  if (!target) return missing ?? "stuck";
-  while (savesInFlight() > 0 && showing()) await pause(300);
-  if (showing()) {
-    sessionStorage.setItem(`hookka-reloaded-for:${target}`, "1");
-    window.location.reload();
-  }
+  // A reload brings the release the site serves now, so when that is a newer one its files
+  // are what matters: it has the page under another name.
+  const newer = site !== "" && site !== running && mayReloadFor(site);
+  const missing = newer ? await bring(site) : file ? await bring(file) : null;
+  if (missing) return missing;
+  const target = newer ? site : file || `${location.pathname} ${running}`;
+  if (!mayReloadFor(target)) return "stuck";
+  await reloadWhile(showing, () => sessionStorage.setItem(`hookka-reloaded-for:${target}`, "1"));
   return "reloading";
 }
 
-/** Somebody tapped. `fresh` also removes the saved copy of the app. False = the site does not answer. */
-export async function reloadByHand(err: unknown, fresh = false): Promise<boolean> {
-  const file = fileIn(err);
+/**
+ * Somebody tapped, and may change their mind: `wanted`. `fresh` also removes the saved copy of
+ * the app. False = the site does not answer.
+ */
+export async function reloadByHand(err: unknown, wanted: () => boolean, fresh = false): Promise<boolean> {
+  const site = await siteNow();
+  if (site === null) return false;
+  const file = site && site !== runningStartFile() ? site : fileIn(err);
   // A slow file that is on its way: reloading now would start it from the beginning.
   if (file) await Promise.race([bring(file), pause(20_000)]);
-  if ((await siteNow()) === null) return false;
-  if (fresh) await purgeServiceWorkerAndCaches();
-  while (savesInFlight() > 0) await pause(300);
-  window.location.reload();
+  if (fresh && wanted()) await purgeServiceWorkerAndCaches();
+  await reloadWhile(wanted);
   return true;
 }
 

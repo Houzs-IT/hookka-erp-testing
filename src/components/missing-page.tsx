@@ -1,7 +1,8 @@
 // What a person sees when a page file did not arrive (src/lib/missing-file.ts).
 import React from "react";
 import { Link, useLocation } from "react-router-dom";
-import { useConfirm } from "@/components/ui/confirm-dialog";
+import { Button } from "@/components/ui/button";
+import { pushEscape } from "@/lib/escape-stack";
 import { fileIn, isQuiet, lookForPage, reloadByHand, type Missing } from "@/lib/missing-file";
 import { useInterval, useTimeout } from "@/lib/scheduler";
 
@@ -45,7 +46,7 @@ export function MissingPage({ error }: { error: unknown }) {
   const tapped = React.useRef(false);
 
   const look = React.useCallback(async () => {
-    if (looking.current) return;
+    if (looking.current || tapped.current) return;
     looking.current = true;
     const found = await lookForPage(error, () => showing.current && !tapped.current).catch(() => "stuck" as const);
     looking.current = false;
@@ -63,7 +64,8 @@ export function MissingPage({ error }: { error: unknown }) {
       window.removeEventListener("online", look);
     };
   }, [look]);
-  useInterval(() => void look(), looks === 0 ? null : LOOK_AGAIN_MS[Math.min(looks, LOOK_AGAIN_MS.length) - 1]);
+  // Runs from the start: a look that is still under way, or a tap, only makes it skip a turn.
+  useInterval(() => void look(), LOOK_AGAIN_MS[Math.min(looks, LOOK_AGAIN_MS.length - 1)]);
   // A file that neither comes nor fails.
   useTimeout(() => setState("weak"), state === "reloading" ? 8_000 : null);
 
@@ -72,7 +74,8 @@ export function MissingPage({ error }: { error: unknown }) {
     if (tapped.current) return;
     tapped.current = true;
     // The files are there and a reload did not help: the saved copy of the app may be damaged.
-    if (!(await reloadByHand(error, state === "stuck" && fileIn(error) !== ""))) setState("weak");
+    const fresh = state === "stuck" && fileIn(error) !== "";
+    if (!(await reloadByHand(error, () => showing.current, fresh).catch(() => false))) setState("weak");
     tapped.current = false;
   };
 
@@ -93,31 +96,83 @@ export function MissingPage({ error }: { error: unknown }) {
   );
 }
 
-/** Something tapped (a PDF or Excel button) whose file did not come. Never reloads unasked: a form may be half typed. */
+const address = () => location.pathname + location.search;
+
+/**
+ * Something tapped (a PDF or Excel button) whose file did not come. Never reloads unasked: a form
+ * may be half typed. Its own dialog, not useConfirm: that one drops a question while another is open.
+ */
 export function DidNotLoad() {
-  const { confirm } = useConfirm();
+  const [step, setStep] = React.useState<"ask" | "waiting" | "silent" | null>(null);
+  const failed = React.useRef<unknown>(null);
+  /** The wait that counts, and where it began. Cancel, or another page, ends it. */
+  const wait = React.useRef<{ at: string } | null>(null);
+
+  const close = React.useCallback(() => {
+    wait.current = null;
+    setStep(null);
+  }, []);
   React.useEffect(() => {
-    const tell = async (err: Error) => {
-      const reload = await confirm({
-        title: "This did not load",
-        message:
-          "A part of the app did not arrive, so what you tapped may not have worked.\n\nReload the page, then tap it again. Anything typed and not saved will be lost.",
-        confirmLabel: "Reload page",
-        cancelLabel: "Not now",
-      });
-      if (reload && !(await reloadByHand(err)))
-        await confirm({ title: "No signal", message: "The page was not reloaded. Tap it again when the signal is back.", confirmLabel: "OK", cancelLabel: "Close" });
-    };
     const onFailed = (event: Event) => {
       const err = (event as Event & { payload: Error }).payload;
       // Whoever asked for the file marks a load that needs no message right after this event.
       // eslint-disable-next-line no-restricted-syntax -- next task, from an event
       setTimeout(() => {
-        if (!isQuiet(err)) void tell(err);
+        if (isQuiet(err) || wait.current) return;
+        failed.current = err;
+        setStep("ask");
       }, 0);
     };
     window.addEventListener("vite:preloadError", onFailed);
     return () => window.removeEventListener("vite:preloadError", onFailed);
-  }, [confirm]);
-  return null;
+  }, []);
+  React.useEffect(() => (step ? pushEscape(close) : undefined), [step, close]);
+  useInterval(() => {
+    if (wait.current?.at !== address()) close();
+  }, step === "waiting" ? 300 : null);
+
+  const reload = async () => {
+    const mine = { at: address() };
+    wait.current = mine;
+    setStep("waiting");
+    const wanted = () => wait.current === mine && mine.at === address();
+    const answered = await reloadByHand(failed.current, wanted).catch(() => false);
+    if (answered || !wanted()) return;
+    wait.current = null;
+    setStep("silent");
+  };
+
+  if (!step) return null;
+  const [title, text] = {
+    ask: [
+      "This did not load",
+      "A part of the app did not arrive, so what you tapped may not have worked.\n\nReload the page, then tap it again. Anything typed and not saved will be lost.",
+    ],
+    waiting: ["One moment", "The page reloads in a few seconds. Anything typed and not saved will be lost."],
+    silent: ["No signal", "The page was not reloaded. Tap it again when the signal is back."],
+  }[step];
+  return (
+    <div className="fixed inset-0 z-[110] flex items-center justify-center">
+      <div className="fixed inset-0 bg-black/40" onClick={step === "waiting" ? undefined : close} />
+      <div role="dialog" aria-modal="true" className="relative mx-4 w-full max-w-sm rounded-xl border border-[#E2DDD8] bg-white shadow-2xl">
+        <div className="p-5">
+          <h3 className="flex items-center gap-3 text-base font-semibold text-[#1F1D1B]">
+            {step === "waiting" && <span className="h-5 w-5 animate-spin rounded-full border-2 border-[#E2DDD8] border-t-[#6B5C32]" />}
+            {title}
+          </h3>
+          <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-[#4B5563]">{text}</p>
+        </div>
+        <div className="flex justify-end gap-2 border-t border-[#E2DDD8] bg-[#FAF9F7] p-3">
+          <Button variant="outline" size="sm" onClick={close}>
+            {{ ask: "Not now", waiting: "Cancel", silent: "OK" }[step]}
+          </Button>
+          {step === "ask" && (
+            <Button size="sm" onClick={() => void reload()} className="bg-[#6B5C32] text-white hover:bg-[#4D4224]">
+              Reload page
+            </Button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
 }

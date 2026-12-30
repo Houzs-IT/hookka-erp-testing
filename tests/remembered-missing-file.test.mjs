@@ -69,6 +69,14 @@ test("Cloudflare itself remembers a file as missing: the service worker gets it 
   assert.deepEqual(stored, [[url, 200, ""]]);
 });
 
+test("a look at which release is live leaves no copy in the service worker's cache", () => {
+  const on = {};
+  vm.runInNewContext(readFileSync("public/sw.js", "utf8"), {
+    self: { location: { href: `${O}/sw.js?v=1`, origin: O }, addEventListener: (n, f) => (on[n] = f) }, caches: {}, URL, Response, Set, Promise,
+  });
+  on.fetch({ request: { method: "GET", url: `${O}/?v=5`, mode: "cors", cache: "no-store" }, respondWith: () => assert.fail("answered from the cache rule") });
+});
+
 test("a first visit that meets such a file starts the service worker before it reloads", async () => {
   const html = readFileSync("index.html", "utf8");
   const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).find((s) => s.includes("hookka-boot-attempts"));
