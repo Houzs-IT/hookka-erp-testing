@@ -242,7 +242,15 @@ test("unchanged: a confirmed invoice from before receipts were linked keeps its 
 });
 
 test("a line added while its goods are received: on that receipt, or refused", async () => {
-  let [saved, no] = [0, 0];
+  // Both answers, in a fixed order; which of them a race below ends in depends on the machine's speed.
+  const f = ordered();
+  const fixed = await bill(f, [line(f, 4)]);
+  const more = [...(await asScreen(fixed)), line(f, 6)];
+  await refused("PUT", url(fixed), { items: more }, NOT_IN);
+  await receive(f, 6);
+  await ok("PUT", url(fixed), { items: more });
+  assert.deepEqual([stock(f), ledger(f)], [10, 10000]);
+  linked(f);
   for (let i = 0; i < 52; i++) {
     const s = ordered();
     const pi = await bill(s, [line(s, 4)]);
@@ -251,14 +259,11 @@ test("a line added while its goods are received: on that receipt, or refused", a
     if (i % 2) go.reverse();
     const res = await Promise.all([go[0](), later(i % 13).then(go[1])]);
     fine(res);
-    if (res[i % 2].status < 300) saved++;
-    else no++;
     assert.equal(stock(s), 10);
     linked(s, said(res));
     assert.equal(all(`SELECT 1 FROM purchase_invoice_items WHERE pi_id = '${pi.id}' AND grn_item_id IS NULL`).length, 0, said(res));
     assert.equal(ledger(s), owedPieces(s) * 1000, said(res));
   }
-  assert.ok(saved > 0 && no > 0, `saved ${saved}, refused ${no}`);
 });
 
 test("the same goods added to two confirmed invoices at once: one has them", async () => {
