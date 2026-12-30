@@ -50,12 +50,15 @@ test("a warm-up recomputes stale set counts before it stores the card", async ()
   assert.equal(seen.pending.length, 0);
 });
 
-test("any other period keeps the short cache", async () => {
+test("a closed period is kept for a day; the running year and 'all' keep the short cache", async () => {
   const { warmRevenueSplit } = await import("../src/api/routes/dashboard-overview.ts");
-  const { c, seen } = fakeContext();
-  await warmRevenueSplit(c, "hookka", "2020-03");
-  await Promise.all(seen.pending);
-  assert.ok(seen.ttls[0] < 86_400);
+  const year = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 4);
+  for (const [period, day] of [["2020-03", true], ["2020-Q1", true], ["2020", true], [year, false], ["all", false]]) {
+    const { c, seen } = fakeContext();
+    await warmRevenueSplit(c, "hookka", period);
+    await Promise.all(seen.pending);
+    assert.equal(seen.ttls[0] === 86_400, day, period);
+  }
 });
 
 test("the warm-lists job warms both months and waits for them", () => {

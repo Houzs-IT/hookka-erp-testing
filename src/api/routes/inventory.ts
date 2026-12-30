@@ -18,6 +18,7 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
+import { ordersStillHere } from "../lib/orders-needed";
 import { freshReads } from "../lib/worker-perf";
 import { hasAnyRead, hasPermission, requirePermission, requireAnyRead } from "../lib/rbac";
 import { STOCK_COST_READ, INVENTORY_READ } from "../lib/read-gates";
@@ -610,7 +611,7 @@ export async function loadFgStockInputs(db: D1Database, orgId: string) {
       )
       .bind(orgId)
       .all(),
-    fetchFilteredPOs(db, orgId, null, true, false, true),
+    fetchFilteredPOs(db, orgId, null, true, false, true, null, null, null, null, false, null, ordersStillHere(orgId)),
     db
       .prepare(
         `SELECT doi.productionOrderId AS poId, d.status

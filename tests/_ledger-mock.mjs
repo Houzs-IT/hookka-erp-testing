@@ -305,6 +305,16 @@ export function mountAccounting(db) {
   return parent;
 }
 
+// The routes put Date.now() into a re-posting's ledger source name, and the
+// ledger refuses a name twice. Two requests made in a row here can finish in the
+// same millisecond, which no two clicks do: each reading is at least 1 ms on.
+// Restored when the test ends.
+export function movingClock(t) {
+  const real = Date.now.bind(Date);
+  let last = 0;
+  t.mock.method(Date, "now", () => (last = Math.max(real(), last + 1)));
+}
+
 export const post = (app, path, body) => app.request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
 // The books as the reports read them: visible legs only, per account.

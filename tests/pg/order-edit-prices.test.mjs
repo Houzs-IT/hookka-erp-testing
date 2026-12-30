@@ -189,3 +189,15 @@ test("price history: a new line is not compared with a line that moved up from i
   assert.deepEqual(await resend(id, [(await lines(id))[1], bed("pa", "BED-A", 51000)]), [47000, 51000]);
   assert.deepEqual(history(id), []);
 });
+
+test("the history of an edit says what each line was before, and empties nothing", async () => {
+  const id = await order(45000);
+  await edit(id, ([l]) => [{ ...l, qty: "2" }]);
+  const told = good(await call("GET", `/api/audit-events?resource=sales-orders&resourceId=${id}`)).find((e) => e.action === "update");
+  assert.equal(told.before["Line 1 BED-A.quantity"], 1);
+  assert.equal(told.after["Line 1 BED-A.quantity"], 2);
+  assert.equal(told.before["Line 1 BED-A.lineTotalSen"], 45000);
+  assert.deepEqual(Object.keys(told.before).filter((k) => /^(caseid|isStock|items)$/i.test(k)), [], "a column the page does not show is not told as emptied");
+  const gone = Object.keys(told.before).filter((k) => !(k in told.after));
+  assert.deepEqual(gone, []);
+});
