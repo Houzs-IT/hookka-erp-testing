@@ -240,17 +240,22 @@ export type FinishedChainCard = {
   companySOId: string | null;
 };
 
+// Of an order that has such a code, only the cards of the parts (wip_key) that
+// have it, and the Fab Sew cards: the list looks at no others.
 // `sets`: a merged sofa Fab Cut is used up by the Fab Sew of any order with the
 // same sales order and fabric. An empty one matches an empty one, and the caller
 // compares again, so '' and NULL may meet here.
 const NEGATIVE_CHAINS_SQL = `
   WITH codes AS (SELECT code FROM wip_items WHERE stock_qty < 0),
-  holders AS (
-    SELECT jc.production_order_id AS po_id,
+  parts AS (
+    SELECT jc.production_order_id AS po_id, COALESCE(jc.wip_key, '') AS part,
            MAX(CASE WHEN jc.department_code = 'FAB_CUT' AND jc.wip_label LIKE '%(FC)' THEN 1 ELSE 0 END) AS merged_cut
       FROM job_cards jc
      WHERE jc.wip_label <> '' AND jc.wip_label IN (SELECT code FROM codes)
-     GROUP BY jc.production_order_id
+     GROUP BY jc.production_order_id, COALESCE(jc.wip_key, '')
+  ),
+  holders AS (
+    SELECT po_id, MAX(merged_cut) AS merged_cut FROM parts GROUP BY po_id
   ),
   sets AS (
     SELECT DISTINCT COALESCE(po.company_so_id, '') AS so, COALESCE(po.fabric_code, '') AS fabric
@@ -275,11 +280,13 @@ const NEGATIVE_CHAINS_SQL = `
     JOIN production_orders po ON po.id = w.po_id
     JOIN job_cards jc ON jc.production_order_id = po.id
    WHERE ${FINISHED_ORDER}
-     AND (w.whole = 1 OR jc.department_code = 'FAB_SEW')
+     AND (jc.department_code = 'FAB_SEW'
+          OR (w.whole = 1 AND (jc.production_order_id, COALESCE(jc.wip_key, '')) IN (SELECT po_id, part FROM parts)))
    ORDER BY jc.id`;
 
-/** The finished orders behind the codes with negative stock: every card of an
- *  order that has such a code, and the Fab Sew cards of its sofa set. Needs
+/** The finished orders behind the codes with negative stock: the cards of the
+ *  parts that have such a code, and the Fab Sew cards of the order and of its
+ *  sofa set. Needs
  *  ensureDeadStockTable first. */
 export async function loadNegativeWipChains(db: D1Database): Promise<FinishedChainCard[]> {
   return (await db.prepare(NEGATIVE_CHAINS_SQL).all<FinishedChainCard>()).results ?? [];
