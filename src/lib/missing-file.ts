@@ -10,13 +10,14 @@
 import { reportMissingFile } from "@/lib/fe-rum";
 import { loadingAhead, loadingUnasked, reloadAtPageChange, reloadHeld } from "@/lib/reload-hold";
 import { savesInFlight } from "@/lib/saves-in-flight";
-import { purgeServiceWorkerAndCaches, refetchMissingFiles } from "@/lib/stale-chunk-recovery";
+import { arrivesWhole, purgeServiceWorkerAndCaches, refetchMissingFiles } from "@/lib/stale-chunk-recovery";
 
 export const RELOADED_AT_KEY = "hookka-stale-chunk-reloaded-at";
 export const ATTEMPTS_KEY = "hookka-stale-chunk-attempts";
 /** Reloads without ten good seconds after them, before the error screen stays. */
 const MAX_ATTEMPTS = 3;
 const ASK_AGAIN_MS = [3_000, 7_000, 15_000, 20_000, 25_000];
+/** For the first answer; a download that has begun has its own limit (arrivesWhole). */
 const ASK_LIMIT_MS = 8_000;
 
 export function isStaleChunkError(err: unknown): boolean {
@@ -59,12 +60,18 @@ type Answer = { kind: "there" | "gone" | "silent"; status: number };
 
 /** "reload" also replaces a "not found" the browser has kept for this file. */
 async function ask(file: string): Promise<Answer> {
+  const limit = new AbortController();
+  // eslint-disable-next-line no-restricted-syntax -- plain module; cleared when the answer is there
+  const timer = setTimeout(() => limit.abort(), ASK_LIMIT_MS);
   try {
-    const res = await fetch(file, { cache: "reload", signal: AbortSignal.timeout(ASK_LIMIT_MS) });
+    const res = await fetch(file, { cache: "reload", signal: limit.signal });
+    clearTimeout(timer);
     const html = /text\/html/i.test(res.headers.get("content-type") ?? "");
     if (res.status === 404 || (res.ok && html)) return { kind: "gone", status: res.status };
-    return { kind: res.ok ? "there" : "silent", status: res.status };
+    // On a weak signal the headers can come and the rest not.
+    return { kind: res.ok && (await arrivesWhole(res)) ? "there" : "silent", status: res.status };
   } catch {
+    clearTimeout(timer);
     return { kind: "silent", status: 0 };
   }
 }

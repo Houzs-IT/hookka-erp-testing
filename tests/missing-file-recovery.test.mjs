@@ -26,7 +26,9 @@ set("sessionStorage", { getItem: (k) => page.store[k] ?? null, setItem: (k, v) =
 set("localStorage", { getItem: () => null, setItem() {}, removeItem() {} });
 set("document", { querySelector: () => ({ src: `${O}/assets/index-old1234.js` }), querySelectorAll: () => (page.links ?? []).map((href) => ({ href })) });
 set("setTimeout", (f, ms, ...a) => {
-  if (ms === 8000) return realSetTimeout(f, ms, ...a).unref(); // refetchMissingFiles' own limit
+  // The limits: 8 s for an answer (and for refetchMissingFiles), 10 s without a byte.
+  if (ms === 8000) return realSetTimeout(f, page.short ? 300 : ms, ...a).unref();
+  if (ms === 10000) return realSetTimeout(f, page.short ? 200 : ms, ...a);
   page.waits.push(ms);
   page.onWait?.();
   return realSetTimeout(f, 0, ...a);
@@ -43,13 +45,30 @@ set("fetch", async (url, init) => {
   if (!url.startsWith("/?v=") && init?.cache !== "reload") page.onRefetch?.();
   if (url.startsWith("/?v=")) return reply(200, "text/html", `<script src="/assets/${page.serving}"></script>`);
   page.asked.push([url, init?.cache]);
-  if (url.includes("/vendor-")) return page.vendor.length > 1 ? page.vendor.shift()() : page.vendor[0]();
+  if (url.includes("/vendor-")) return page.vendor.length > 1 ? page.vendor.shift()(init?.signal) : page.vendor[0](init?.signal);
   if (url.includes("/index-")) return reply(200, "application/javascript");
-  return page.file.length > 1 ? page.file.shift()() : page.file[0]();
+  return page.file.length > 1 ? page.file.shift()(init?.signal) : page.file[0](init?.signal);
 });
 
 const there = () => reply(200, "application/javascript");
 const gone = () => reply(404, "text/html", "<!doctype html>");
+/** The headers come at once, then a piece every 30 ms; `end` is what comes after the last one. */
+const body = (pieces, end) => (signal) => {
+  let n = 0;
+  return new Response(new ReadableStream({
+    start: (c) => signal?.addEventListener("abort", () => { try { c.error(signal.reason); } catch { /* over */ } }),
+    pull: async (c) => {
+      await new Promise((r) => realSetTimeout(r, 30));
+      if (n++ < pieces) c.enqueue(new Uint8Array(8));
+      else if (end === "whole") c.close();
+      else if (end === "breaks off") c.error(new TypeError("network error"));
+      else await new Promise(() => {}); // stops
+    },
+  }), { status: 200, headers: { "content-type": "application/javascript" } });
+};
+const cut = body(2, "breaks off");
+const stalled = body(2, "stops");
+const slow = body(16, "whole"); // about 500 ms, with `short` limits of 300 and 200
 let left = () => {}; // the error screen that waits for the file goes away
 const open = (o = {}) => {
   left();
@@ -293,6 +312,56 @@ test("a tapped PDF without a signal: other words, and the next tap looks again",
   await over();
   assert.deepEqual(page.told, [m.WEAK_SIGNAL, m.DID_NOT_OPEN]);
   assert.deepEqual(page.did, []);
+});
+
+for (const [what, file] of [["breaks off half-way", cut], ["stops half-way", stalled]]) {
+  test(`a download that ${what} is a weak signal: no reload, and Try Again works once it comes whole`, async () => {
+    open({ file: [file], short: true });
+    await m.recoverMissingFile(new TypeError(NAME));
+    assert.deepEqual(page.did, []);
+    assert.equal(m.recovery(), "offline");
+    assert.equal(page.store[m.ATTEMPTS_KEY], undefined);
+    assert.equal(page.sent.at(-1).msg, "A page file did not come, weak signal: camera-reader.js");
+    page.file = [there];
+    await m.recoverMissingFile(new TypeError(NAME), true);
+    assert.deepEqual(page.did, ["reload"]);
+  });
+
+  test(`the same for a file the named one needs (${what})`, async () => {
+    for (const name of [NAME, "Importing a module script failed."]) {
+      open({ links: [`${O}/assets/vendor-AbCd1234.js`], vendor: [file], short: true });
+      await m.recoverMissingFile(new TypeError(name));
+      assert.deepEqual(page.did, []);
+      assert.equal(m.recovery(), "offline");
+      assert.equal(page.sent.at(-1).msg, "A page file did not come, weak signal: vendor.js");
+    }
+  });
+
+  test(`a tapped PDF whose download ${what}: the weak-signal words`, async () => {
+    open({ file: [file], noScreen: true, short: true });
+    m.onPreloadError(named(`pdf-${what.split(" ")[0]}`));
+    await over();
+    assert.deepEqual(page.told, [m.WEAK_SIGNAL]);
+    assert.deepEqual(page.did, []);
+  });
+}
+
+test("a slow download that keeps coming is not a weak signal, however long it takes", async () => {
+  for (const o of [{ file: [slow] }, { links: [`${O}/assets/vendor-AbCd1234.js`], vendor: [slow] }]) {
+    for (const tapped of [false, true]) {
+      open({ ...o, short: true });
+      await m.recoverMissingFile(new TypeError(NAME), tapped);
+      assert.deepEqual(page.did, ["reload"]);
+      assert.match(page.sent.at(-1).msg, /\(there when asked again\)$/);
+    }
+  }
+});
+
+test("a needed file whose connection drops before any answer: weak signal too", async () => {
+  open({ links: [`${O}/assets/vendor-AbCd1234.js`], vendor: [() => { throw new TypeError("Failed to fetch"); }] });
+  await m.recoverMissingFile(new TypeError(NAME));
+  assert.deepEqual(page.did, []);
+  assert.equal(m.recovery(), "offline");
 });
 
 test("nobody is told about the camera reader, a page, or a page left in the meantime", async () => {
