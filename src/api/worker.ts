@@ -178,6 +178,8 @@ export type Env = {
     dbTimer: import("./lib/observability").DbTimer;
     /** Set by a streamed list that already dropped other salespeople's rows. */
     rowsCustomerScoped?: true;
+    /** This reader waits for an up-to-date answer: no older copy with the rebuild behind it. */
+    freshCopy?: true;
   };
 };
 
@@ -858,12 +860,14 @@ app.post("/api/internal/warm-lists", async (c) => {
         return { orders: 0, older: 0, cards: [] };
       });
       const r = await finishOrdersLeft(c.var.DB);
+      const { takeLeftGoodsOffFloor } = await import("./lib/floor-left");
+      const offFloor = await takeLeftGoodsOffFloor(c.var.DB);
       if (r.done > 0 || fibre.cards.length > 0) {
         const { fireAndForgetSyncJc, invalidateProductionCachesAfterScan } = await import("./routes/production-orders/_helpers");
         for (const { po, card } of fibre.cards) await fireAndForgetSyncJc(c, card, po);
         await invalidateProductionCachesAfterScan(c);
       }
-      out.finishedGoods = { ok: r.failed === 0, ...r, fibreWithPacking: fibre.orders, fibreOlder: fibre.older };
+      out.finishedGoods = { ok: r.failed === 0, ...r, offFloor, fibreWithPacking: fibre.orders, fibreOlder: fibre.older };
       if (r.failed > 0) warm.failed.push(`finishedGoods x${r.failed}`);
       else note("finishedGoods", r.done > 0);
     } catch (e) {
@@ -896,6 +900,15 @@ app.post("/api/internal/warm-lists", async (c) => {
       fail("workerPages", e);
     }
   }]);
+  // 10. A bulk change of the AI that stopped part way: the person is told, once.
+  steps.push(["aiStopped", async () => {
+    try {
+      const { tellStoppedBulks } = await import("./lib/mcp-bulk-stopped");
+      note("aiStopped", (await tellStoppedBulks(c.var.DB)) > 0);
+    } catch (e) {
+      fail("aiStopped", e);
+    }
+  }]);
   // Hours and docks of punches whose work was cut off or failed. This is pay, so it
   // does not take turns with the others: always first, one short question when there
   // is nothing.
@@ -915,6 +928,10 @@ app.post("/api/internal/warm-lists", async (c) => {
     if (hasTime()) await step();
     else warm.deferred.push(name);
   }
+  // Read by the health report: a step that keeps failing must not go unnoticed.
+  await import("./lib/background-run")
+    .then((m) => m.keepRun(c.env.SESSION_CACHE, warm.failed, warm.deferred))
+    .catch((e) => console.warn("[warm-lists] the run was not noted:", e));
   const elapsedMs = Date.now() - t0;
   console.log(
     `[warm-lists] ${elapsedMs}ms ` +
@@ -1029,6 +1046,7 @@ app.post("/api/internal/health-hub-report", async (c) => {
       measureSlowTimes: () => measureSlowTimes(c.env, c.var.DB),
       measureErrorPlaces: () => measureErrorPlaces(c.env),
       measureScanTimes: () => measureScanTimes(c.env),
+      readBackground: async () => (await import("./lib/background-run")).readRun(c.env.SESSION_CACHE),
     });
     return c.json({ ok: true, ...result });
   } catch (e) {

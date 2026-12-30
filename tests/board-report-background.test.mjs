@@ -35,18 +35,15 @@ test("within() gives up waiting but the build keeps going", async () => {
 test("route: cached read, rebuild on request, 'building' instead of a second build, waitUntil", () => {
   const src = readFileSync("src/api/routes/reports.ts", "utf8");
   assert.match(src, /const rebuild = c\.req\.query\("rebuild"\) === "1";/);
-  assert.match(src, /cache\.readBoardCache<Report>\(db, month\)/);
+  assert.match(src, /cache\.readBoardCache<Report & \{ incomplete\?: boolean \}>\(db, month\)/);
   assert.match(src, /if \(!\(await cache\.takeBuildLock\(db, month\)\)\) \{/);
   assert.match(src, /building: true/);
   assert.match(src, /c\.executionCtx\.waitUntil\(/);
   assert.match(src, /withFreshNotes/);
 });
 
-test("page: polls while building, Refresh rebuilds, says you can leave", () => {
+test("page: says you can leave (the polling is tested in board-report-renew.test.mjs)", () => {
   const page = readFileSync("src/pages/board-report/index.tsx", "utf8");
-  // Polls carry &poll=1 so the server waits for the running build (owner 2026-11-13: Refresh showed the old copy).
-  assert.match(page, /const rebuild = reloadKey > 0 && poll === 0 \? "&rebuild=1" : poll > 0 \? "&poll=1" : "";/);
-  assert.match(page, /if \(json\.success && json\.building\)/);
   assert.match(page, /you can leave this page/);
 });
 
@@ -59,8 +56,8 @@ test("month start: the last closed month is pre-built daily and kept (never rebu
 
 test("a poll after Refresh waits for the new build instead of returning the previous copy (owner 2026-11-13)", () => {
   const src = readFileSync("src/api/routes/reports.ts", "utf8");
-  const i = src.indexOf('if (!rebuild && c.req.query("poll") === "1")');
+  const i = src.indexOf('const poll = !rebuild && c.req.query("poll") === "1";');
   assert.ok(i > 0, "poll guard present");
-  assert.ok(i < src.indexOf("cache.readBoardCache<Report>(db, month)"), "checked before the old copy is read");
+  assert.ok(i < src.indexOf("cache.readBoardCache<Report &"), "checked before the old copy is read");
   assert.match(src.slice(i, i + 400), /Date\.now\(\) - Date\.parse\(started\) < cache\.LOCK_STALE_MS/);
 });

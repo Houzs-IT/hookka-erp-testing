@@ -5857,6 +5857,42 @@
   },
   {
    "method": "POST",
+   "path": "/api/delivery-orders/bulk-status",
+   "module": "delivery-orders",
+   "file": "src/api/routes/delivery-orders.ts",
+   "permissions": [
+    "delivery-orders:update"
+   ],
+   "bodyKeys": [
+    "ids",
+    "status"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "delivery_order_items",
+     "delivery_pod_photos",
+     "rack_items"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "delivery_order_items",
+     "delivery_pod_photos",
+     "rack_items"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "one call moves several delivery orders, and the connector's checks would not see each delivery order: change delivery orders one by one",
+   "reviewed": true
+  },
+  {
+   "method": "POST",
    "path": "/api/delivery-orders/packing-list-first",
    "module": "delivery-orders",
    "file": "src/api/routes/delivery-orders.ts",
@@ -8883,12 +8919,14 @@
    "audit": "none",
    "deletesRows": {
     "tables": [
-     "(dynamic)"
+     "(dynamic)",
+     "rack_items"
     ],
     "soft": false,
     "allowed": [],
     "unallowed": [
-     "(dynamic)"
+     "(dynamic)",
+     "rack_items"
     ],
     "softAllowed": false,
     "replacesOwnLines": false

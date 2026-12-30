@@ -50,6 +50,7 @@ import { oemMarkForSticker, stickersForDeptRows } from "@/lib/jobcard-stickers";
 import type { LegHeightOption } from "@/lib/leg-packing";
 import {
   aggregateFgStickers,
+  missedStickersText,
   customerSoOf,
   fgModelFontSizePt,
   fgNotesFontSize,
@@ -4337,6 +4338,10 @@ export default function ProductionPage({
     {
       key: "stockStatus",
       label: "Stock",
+      filterAccessor: (row) => {
+        const st = stockStatus?.[(row.wipKey ?? "").endsWith("::FAB_CUT") ? `${row.poId}|@FAB_CUT` : `${row.poId}|${row.wipKey ?? ""}|@${activeTab}`];
+        return st === "READY" ? "Ready" : st === "WAITING_PO" ? "Waiting PO" : st ? "Short" : "";
+      },
       type: "text",
       width: "104px",
       align: "center",
@@ -4613,6 +4618,7 @@ export default function ProductionPage({
       // users who never customized get the column shown.
       key: "scanCode",
       label: "Barcode",
+      noFilter: true,
       type: "text",
       width: "120px",
       sortable: false,
@@ -4982,6 +4988,8 @@ export default function ProductionPage({
     ordersToProcess: ProductionOrder[],
   ): Promise<FgSticker[]> => {
     if (ordersToProcess.length === 0) return [];
+    // Orders whose stickers could not be made: whoever prints a pile must know what is not in it.
+    const missed = new Set<string>();
 
     // The customer's own SO number (sales_orders.customerSO / customerSOId,
     // distinct from companySOId — bedframe stickers per Wei Siang spec) now
@@ -5070,7 +5078,9 @@ export default function ProductionPage({
           // Same net effect as the per-PO route's 500: that order prints no
           // units. Logged so a planning defect is still visible.
           console.error(`[fetchFgStickersForOrders] fg-unit planning failed for ${poId}:`, msg);
+          missed.add(poId);
         }
+        for (const poId of j.data.notFound ?? []) missed.add(poId);
       }
     } catch (err) {
       console.error("[fetchFgStickersForOrders] generate-batch failed — falling back to per-order fetches", err);
@@ -5118,11 +5128,13 @@ export default function ProductionPage({
         const slice: FgSticker[] = [];
         const [gRes, pRes] = await Promise.all([
           fetch(`/api/fg-units/generate/${encodeURIComponent(o.id)}`, { method: "POST" })
-            .then((r) => r.json() as Promise<{ success?: boolean; data?: FgUnitMini[] }>),
+            .then((r) => r.json() as Promise<{ success?: boolean; data?: FgUnitMini[] }>)
+            .catch(() => null),
           fetch(`/api/products/${encodeURIComponent(o.productId)}`)
             .then((r) => r.json() as Promise<{ success?: boolean; data?: FgProductMini }>)
             .catch(() => null),
         ]);
+        if (!gRes?.success) missed.add(o.id);
         const units: FgUnitMini[] = gRes?.success ? (gRes.data ?? []) : [];
         const p: FgProductMini | undefined = pRes?.success ? pRes.data : undefined;
         for (const u of units) {
@@ -5148,11 +5160,14 @@ export default function ProductionPage({
         }
       } catch (err) {
         console.error("[fetchFgStickersForOrders] failed", err);
-        return [];
+        for (const o of ordersToProcess) missed.add(o.id);
       }
     }
+    if (missed.size > 0) {
+      toast.warning(missedStickersText(ordersToProcess.filter((o) => missed.has(o.id)).map((o) => o.poNo)));
+    }
     return aggregateFgStickers(all, ordersToProcess, legHeightOptions, bedframeLegHeightOptions);
-  }, []);
+  }, [toast]);
 
   const loadPackingHeadersForFibre = useCallback(
     async (stickers: JobCardSticker[]): Promise<PackingStickerHeader[]> => {

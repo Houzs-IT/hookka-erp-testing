@@ -43,7 +43,8 @@ import { formatDate, todayYmdMY } from "../../lib/utils";
 import { supplierDoKey } from "../../lib/supplier-doc-no";
 import { mytYymm } from "../../lib/doc-number";
 import { nextMonthlyNumber, saveWithNumber } from "../lib/monthly-number";
-import { freshReads } from "../lib/db-reads";
+import { fewTrips, freshReads, joinedBatch } from "../lib/db-reads";
+import { tuples } from "../lib/sql-values";
 
 const app = new Hono<Env>();
 
@@ -669,21 +670,20 @@ export async function buildGRNStockStatements(
     ? new Date(grn.receiveDate).toISOString()
     : nowIso;
 
+  const few = fewTrips(db);
+  const accepted = items
+    .map((item, lineIdx) => ({ item, lineIdx, qty: Number(item.acceptedQty) || 0 }))
+    .filter(({ qty }) => qty > 0);
+  const materials = await Promise.all(
+    accepted.map(({ item }) => resolveRmForGRNItem(few, item.materialCode ?? "", item.materialName ?? "")),
+  );
+
   const unresolved: { materialCode: string; materialName: string }[] = [];
-  const statements: D1PreparedStatement[] = [];
-  let batchesCreated = 0;
-  let ledgerEntries = 0;
-
-  for (let lineIdx = 0; lineIdx < items.length; lineIdx++) {
-    const item = items[lineIdx];
-    const qty = Number(item.acceptedQty) || 0;
-    if (qty <= 0) continue;
-
-    const rm = await resolveRmForGRNItem(
-      db,
-      item.materialCode ?? "",
-      item.materialName ?? "",
-    );
+  const batchRows: unknown[][] = [];
+  const ledgerRows: unknown[][] = [];
+  const addedToStock = new Map<string, number>();
+  for (const [i, { item, lineIdx, qty }] of accepted.entries()) {
+    const rm = materials[i];
     if (!rm) {
       unresolved.push({
         materialCode: item.materialCode ?? "",
@@ -707,57 +707,70 @@ export async function buildGRNStockStatements(
       refId: grnId,
       notes: `Received via ${grn.grnNumber}`,
     });
-
-    statements.push(
-      db
-        .prepare(
-          `INSERT INTO rm_batches (id, rmId, source, sourceRefId, receivedDate,
-             originalQty, remainingQty, unitCostSen, created_at, notes)
-           VALUES (?, ?, 'GRN', ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .bind(
-          batchId,
-          rm.id,
-          grnId,
-          receivedIso,
-          qty,
-          qty,
-          unitCostSen,
-          nowIso,
-          `GRN ${grn.grnNumber} line ${lineIdx + 1}`,
-        ),
-      db
-        .prepare(
-          `INSERT INTO cost_ledger (id, date, type, itemType, itemId, batchId,
-             qty, direction, unitCostSen, totalCostSen, refType, refId, notes)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .bind(
-          ledgerEntry.id,
-          ledgerEntry.date,
-          ledgerEntry.type,
-          ledgerEntry.itemType,
-          ledgerEntry.itemId,
-          ledgerEntry.batchId ?? null,
-          ledgerEntry.qty,
-          ledgerEntry.direction,
-          ledgerEntry.unitCostSen,
-          ledgerEntry.totalCostSen,
-          ledgerEntry.refType ?? null,
-          ledgerEntry.refId ?? null,
-          ledgerEntry.notes ?? null,
-        ),
-      db
-        .prepare(
-          "UPDATE raw_materials SET balanceQty = balanceQty + ? WHERE id = ?",
-        )
-        .bind(qty, rm.id),
-    );
-    batchesCreated++;
-    ledgerEntries++;
+    batchRows.push([
+      batchId,
+      rm.id,
+      "GRN",
+      grnId,
+      receivedIso,
+      qty,
+      qty,
+      unitCostSen,
+      nowIso,
+      `GRN ${grn.grnNumber} line ${lineIdx + 1}`,
+    ]);
+    ledgerRows.push([
+      ledgerEntry.id,
+      ledgerEntry.date,
+      ledgerEntry.type,
+      ledgerEntry.itemType,
+      ledgerEntry.itemId,
+      ledgerEntry.batchId ?? null,
+      ledgerEntry.qty,
+      ledgerEntry.direction,
+      ledgerEntry.unitCostSen,
+      ledgerEntry.totalCostSen,
+      ledgerEntry.refType ?? null,
+      ledgerEntry.refId ?? null,
+      ledgerEntry.notes ?? null,
+    ]);
+    addedToStock.set(rm.id, (addedToStock.get(rm.id) ?? 0) + qty);
   }
 
-  return { statements, batchesCreated, ledgerEntries, unresolvedLines: unresolved };
+  const stockRows = [...addedToStock];
+  const statements =
+    batchRows.length === 0
+      ? []
+      : [
+          db
+            .prepare(
+              `INSERT INTO rm_batches (id, rmId, source, sourceRefId, receivedDate,
+                 originalQty, remainingQty, unitCostSen, created_at, notes)
+               VALUES ${tuples(batchRows)}`,
+            )
+            .bind(...batchRows.flat()),
+          db
+            .prepare(
+              `INSERT INTO cost_ledger (id, date, type, itemType, itemId, batchId,
+                 qty, direction, unitCostSen, totalCostSen, refType, refId, notes)
+               VALUES ${tuples(ledgerRows)}`,
+            )
+            .bind(...ledgerRows.flat()),
+          db
+            .prepare(
+              `UPDATE raw_materials SET balanceQty = balanceQty + CAST(v.column2 AS DOUBLE PRECISION)
+                 FROM (VALUES ${tuples(stockRows)}) AS v
+                WHERE id = v.column1`,
+            )
+            .bind(...stockRows.flat()),
+        ];
+
+  return {
+    statements,
+    batchesCreated: batchRows.length,
+    ledgerEntries: ledgerRows.length,
+    unresolvedLines: unresolved,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -922,21 +935,29 @@ const PO_OVER_RECEIPT_MARKER = "po_line_over_receipt";
 const PO_OVER_RECEIPT_RACE_ERROR =
   "This purchase order line was just received by another GRN, and this receipt would take it past 110% of the ordered quantity. Nothing was saved — reload and check the quantities.";
 
-function poCounterIncrement(
+function poCounterIncrements(
   db: D1Database,
-  poItemId: string,
-  qty: number,
-): D1PreparedStatement {
-  return db
-    .prepare(
-      `UPDATE purchase_order_items
-          SET receivedQty = CASE
-                WHEN receivedQty + ? <= quantity * 1.1 THEN receivedQty + ?
-                ELSE CAST('${PO_OVER_RECEIPT_MARKER}:' || id AS DOUBLE PRECISION)
-              END
-        WHERE id = ?`,
-    )
-    .bind(qty, qty, poItemId);
+  targets: Array<{ poItemId: string; qty: number }>,
+): D1PreparedStatement[] {
+  if (targets.length === 0) return [];
+  // One row per PO line: UPDATE ... FROM changes a row once, whatever the list repeats.
+  const added = new Map<string, number>();
+  for (const t of targets) added.set(t.poItemId, (added.get(t.poItemId) ?? 0) + t.qty);
+  const rows = [...added];
+  const qty = "CAST(v.column2 AS DOUBLE PRECISION)";
+  return [
+    db
+      .prepare(
+        `UPDATE purchase_order_items
+            SET receivedQty = CASE
+                  WHEN receivedQty + ${qty} <= quantity * 1.1 THEN receivedQty + ${qty}
+                  ELSE CAST('${PO_OVER_RECEIPT_MARKER}:' || id AS DOUBLE PRECISION)
+                END
+           FROM (VALUES ${tuples(rows)}) AS v
+          WHERE id = v.column1`,
+      )
+      .bind(...rows.flat()),
+  ];
 }
 
 // A reduction never needs the ceiling; clamp at 0 in SQL so it stays right
@@ -1094,7 +1115,7 @@ export function buildPoReceiptStatements(
   db: D1Database,
   targets: Array<{ poId: string; poItemId: string; qty: number }>,
 ): D1PreparedStatement[] {
-  const statements = targets.map((t) => poCounterIncrement(db, t.poItemId, t.qty));
+  const statements = poCounterIncrements(db, targets);
   for (const poId of [...new Set(targets.map((t) => t.poId))]) {
     statements.push(...poStatusStatements(db, poId));
   }
@@ -1574,6 +1595,7 @@ app.post("/", idempotent(), async (c) => {
 
   try {
     const body = await c.req.json();
+    const few = fewTrips(c.var.DB);
     const {
       poId,
       supplierId: bodySupplierId,
@@ -1666,24 +1688,6 @@ app.post("/", idempotent(), async (c) => {
       // poItemIndex is a position: read it against the same PO_ITEMS_ORDER the
       // PO GET uses (BUG-2026-11-30-681). line_no is self-applied.
       await ensurePoItemLineNo(c.var.DB);
-      const [po, poItemsRes] = await Promise.all([
-        c.var.DB.prepare(
-          "SELECT id, poNo, supplierId, supplierName, purchase_org_code FROM purchase_orders WHERE id = ?",
-        )
-          .bind(poId)
-          .first<PurchaseOrderRow & { purchase_org_code?: string | null; purchaseOrgCode?: string | null }>(),
-        c.var.DB.prepare(
-          `SELECT * FROM purchase_order_items WHERE purchaseOrderId = ? ${PO_ITEMS_ORDER}`,
-        )
-          .bind(poId)
-          .all<PurchaseOrderItemRow>(),
-      ]);
-      if (!po) {
-        return c.json({ success: false, error: "Purchase order not found" }, 404);
-      }
-
-      const poItems = poItemsRes.results ?? [];
-
       // A receipt may span SEVERAL purchase orders, so a line's own `poId` —
       // not the header — decides which order it draws down. Load the lines for
       // every PO named, and resolve each line by its `poItemId` where it has
@@ -1698,15 +1702,33 @@ app.post("/", idempotent(), async (c) => {
             .filter((v) => v && v !== poId),
         ),
       ];
+      const allPoIds = [poId, ...extraPoIds];
+      const [po, poItemsRes, shut] = await Promise.all([
+        few.prepare(
+          "SELECT id, poNo, supplierId, supplierName, purchase_org_code FROM purchase_orders WHERE id = ?",
+        )
+          .bind(poId)
+          .first<PurchaseOrderRow & { purchase_org_code?: string | null; purchaseOrgCode?: string | null }>(),
+        few.prepare(
+          `SELECT * FROM purchase_order_items WHERE purchaseOrderId = ? ${PO_ITEMS_ORDER}`,
+        )
+          .bind(poId)
+          .all<PurchaseOrderItemRow>(),
+        few.prepare(
+          `SELECT poNo, status FROM purchase_orders WHERE id IN (${allPoIds.map(() => "?").join(",")}) AND status IN ('DRAFT','CANCELLED','CLOSED')`,
+        )
+          .bind(...allPoIds)
+          .all<{ poNo: string; status: string }>(),
+      ]);
+      if (!po) {
+        return c.json({ success: false, error: "Purchase order not found" }, 404);
+      }
+
+      const poItems = poItemsRes.results ?? [];
+
       // A receipt must not reopen a PO that was never sent or has been ended:
       // posting it would flip a CANCELLED / CLOSED PO back to RECEIVED.
       // RECEIVED stays allowed (the 110% over-receipt tolerance).
-      const allPoIds = [poId, ...extraPoIds];
-      const shut = await c.var.DB.prepare(
-        `SELECT poNo, status FROM purchase_orders WHERE id IN (${allPoIds.map(() => "?").join(",")}) AND status IN ('DRAFT','CANCELLED','CLOSED')`,
-      )
-        .bind(...allPoIds)
-        .all<{ poNo: string; status: string }>();
       if ((shut.results ?? []).length > 0) {
         const list = (shut.results ?? []).map((r) => `${r.poNo} (${r.status})`).join(", ");
         return c.json(
@@ -1720,7 +1742,7 @@ app.post("/", idempotent(), async (c) => {
       if (extraPoIds.length > 0) {
         // One GRN has one supplier — a line pointing at another supplier's
         // order is a mis-link, and receiving it would credit the wrong party.
-        const others = await c.var.DB.prepare(
+        const others = await few.prepare(
           `SELECT id, supplierId FROM purchase_orders WHERE id IN (${extraPoIds.map(() => "?").join(",")})`,
         )
           .bind(...extraPoIds)
@@ -1745,7 +1767,7 @@ app.post("/", idempotent(), async (c) => {
             400,
           );
         }
-        const extraItems = await c.var.DB.prepare(
+        const extraItems = await few.prepare(
           `SELECT * FROM purchase_order_items WHERE purchaseOrderId IN (${extraPoIds.map(() => "?").join(",")}) ${PO_ITEMS_ORDER}`,
         )
           .bind(...extraPoIds)
@@ -1789,7 +1811,7 @@ app.post("/", idempotent(), async (c) => {
         const poItem = resolvePoItem(item);
         if (poItem) receiptTargets.push({ poItemId: String(poItem.id), qty: item.receivedQty });
       }
-      const overReceipt = await findOverReceipt(c.var.DB, receiptTargets);
+      const overReceipt = await findOverReceipt(few, receiptTargets);
       if (overReceipt) {
         return c.json({ success: false, error: overReceipt }, 400);
       }
@@ -1888,7 +1910,7 @@ app.post("/", idempotent(), async (c) => {
     // Final fall-through for purchase company: if body and source PO didn't
     // resolve it, try the supplier; finally default to HOOKKA. Never null.
     if (!purchaseOrgCode && grnSupplierId) {
-      const sup = await c.var.DB.prepare(
+      const sup = await few.prepare(
         "SELECT purchaseOrgCode FROM suppliers WHERE id = ?",
       )
         .bind(grnSupplierId)
@@ -1910,7 +1932,7 @@ app.post("/", idempotent(), async (c) => {
     let grnNumber = await readNextGrnNumber();
 
     const insertGrn = (no: string) =>
-      c.var.DB.prepare(
+      few.prepare(
         `INSERT INTO grns (id, grnNumber, poId, poNumber, supplierId,
            supplierName, receiveDate, receivedBy, totalAmount, qcStatus,
            status, notes,
@@ -1953,28 +1975,30 @@ app.post("/", idempotent(), async (c) => {
         supplierDoNo,
         purchaseOrgCode,
       );
+    // One statement for all lines: grn_items ids follow the order of the rows.
+    const itemRows = grnItems.map((item) => [
+      grnId,
+      item.poItemIndex,
+      item.poId ?? null,
+      item.poItemId ?? null,
+      item.materialCode,
+      item.materialName,
+      item.orderedQty,
+      item.receivedQty,
+      item.acceptedQty,
+      item.rejectedQty,
+      item.rejectionReason,
+      item.unitPrice,
+    ]);
     const insertItems = () =>
-      grnItems.map((item) =>
-        c.var.DB.prepare(
+      few
+        .prepare(
           `INSERT INTO grn_items (grnId, poItemIndex, po_id, po_item_id, materialCode, materialName,
              orderedQty, receivedQty, acceptedQty, rejectedQty,
              rejectionReason, unitPrice)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).bind(
-          grnId,
-          item.poItemIndex,
-          item.poId ?? null,
-          item.poItemId ?? null,
-          item.materialCode,
-          item.materialName,
-          item.orderedQty,
-          item.receivedQty,
-          item.acceptedQty,
-          item.rejectedQty,
-          item.rejectionReason,
-          item.unitPrice,
-        ),
-      );
+           VALUES ${tuples(itemRows)}`,
+        )
+        .bind(...itemRows.flat());
 
     // ── Post to stock on a born-POSTED (arrived) GRN ─────────────────────────
     // Local / arrived goods are committed in the SAME batch as the receipt
@@ -1989,10 +2013,10 @@ app.post("/", idempotent(), async (c) => {
       | undefined;
     // The stock rows quote the GRN number, so the whole batch is built per number.
     const saveReceipt = async (no: string) => {
-      const statements: D1PreparedStatement[] = [insertGrn(no), ...insertItems()];
+      const statements: D1PreparedStatement[] = [insertGrn(no), insertItems()];
       if (initialStatus === "POSTED") {
         const stock = await buildGRNStockStatements(
-          c.var.DB,
+          few,
           { id: grnId, grnNumber: no, receiveDate },
           grnItems,
         );
@@ -2002,10 +2026,10 @@ app.post("/", idempotent(), async (c) => {
           ledgerEntries: stock.ledgerEntries,
           unresolvedLines: stock.unresolvedLines,
         };
-        const targets = await resolveGrnLineTargets(c.var.DB, grnId, grnPoId, grnItems);
-        statements.push(...buildPoReceiptStatements(c.var.DB, targets));
+        const targets = await resolveGrnLineTargets(few, grnId, grnPoId, grnItems);
+        statements.push(...buildPoReceiptStatements(few, targets));
       }
-      return c.var.DB.batch(statements);
+      return joinedBatch(few, statements);
     };
 
     // Set when two saves of the same supplier DO met on one GRN number: the
@@ -2405,7 +2429,7 @@ app.put("/:id", async (c) => {
         // grn_items rewrite and the stock movement; a raise goes through the
         // guarded increment (T-006 R2), then every touched PO's status.
         statements.push(
-          ...raiseTargets.map((t) => poCounterIncrement(c.var.DB, t.poItemId, t.qty)),
+          ...poCounterIncrements(c.var.DB, raiseTargets),
           ...lowerTargets.map((t) => poCounterDecrement(c.var.DB, t.poItemId, t.qty)),
         );
         for (const poId of new Set([...raiseTargets, ...lowerTargets].map((t) => t.poId))) {
@@ -2677,19 +2701,21 @@ app.put("/:id/arrival", async (c) => {
       );
     }
 
-    // Build update — only overwrite columns that are present in the body
+    // Only what was sent is written. A detail sent empty is emptied: COALESCE kept the old
+    // carrier or date for ever while the page said "saved". Costs are never emptied here.
+    const detail = (v: unknown): [number, unknown] => (v === undefined ? [0, null] : [1, v || null]);
     await c.var.DB.prepare(
       `UPDATE grns SET
          arrival_state             = ?,
-         shipping_method           = COALESCE(?, shipping_method),
-         carrier_name              = COALESCE(?, carrier_name),
-         tracking_number           = COALESCE(?, tracking_number),
-         container_number          = COALESCE(?, container_number),
-         expected_arrival          = COALESCE(?, expected_arrival),
-         shipped_date              = COALESCE(?, shipped_date),
-         actual_arrival            = COALESCE(?, actual_arrival),
-         customs_status            = COALESCE(?, customs_status),
-         customs_clearance_date    = COALESCE(?, customs_clearance_date),
+         shipping_method           = CASE WHEN ? = 1 THEN ? ELSE shipping_method END,
+         carrier_name              = CASE WHEN ? = 1 THEN ? ELSE carrier_name END,
+         tracking_number           = CASE WHEN ? = 1 THEN ? ELSE tracking_number END,
+         container_number          = CASE WHEN ? = 1 THEN ? ELSE container_number END,
+         expected_arrival          = CASE WHEN ? = 1 THEN ? ELSE expected_arrival END,
+         shipped_date              = CASE WHEN ? = 1 THEN ? ELSE shipped_date END,
+         actual_arrival            = CASE WHEN ? = 1 THEN ? ELSE actual_arrival END,
+         customs_status            = CASE WHEN ? = 1 THEN ? ELSE customs_status END,
+         customs_clearance_date    = CASE WHEN ? = 1 THEN ? ELSE customs_clearance_date END,
          shipping_cost_sen         = COALESCE(?, shipping_cost_sen),
          customs_duty_sen          = COALESCE(?, customs_duty_sen),
          exchange_rate             = COALESCE(?, exchange_rate),
@@ -2699,15 +2725,15 @@ app.put("/:id/arrival", async (c) => {
     )
       .bind(
         targetState,
-        body.shipping_method ?? null,
-        body.carrier_name ?? null,
-        body.tracking_number ?? null,
-        body.container_number ?? null,
-        body.expected_arrival ?? null,
-        body.shipped_date ?? null,
-        body.actual_arrival ?? null,
-        body.customs_status ?? null,
-        body.customs_clearance_date ?? null,
+        ...detail(body.shipping_method),
+        ...detail(body.carrier_name),
+        ...detail(body.tracking_number),
+        ...detail(body.container_number),
+        ...detail(body.expected_arrival),
+        ...detail(body.shipped_date),
+        ...detail(body.actual_arrival),
+        ...detail(body.customs_status),
+        ...detail(body.customs_clearance_date),
         body.shipping_cost_sen ?? null,
         body.customs_duty_sen ?? null,
         body.exchange_rate ?? null,

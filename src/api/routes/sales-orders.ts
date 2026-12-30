@@ -18,7 +18,8 @@ import {
 import { selfApplyForRead } from "../lib/self-apply";
 import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
-import { busyReply, hasPermission, requirePermission, requireReadOrDashboardTab } from "../lib/rbac";
+import { busyReply, hasPermission, requireAnyRead, requirePermission, requireReadOrDashboardTab } from "../lib/rbac";
+import { CASE_FIELDS, CASE_ORDER_READ, caseOrder, caseOrderWithLines, caseQuery } from "../lib/case-source-order";
 import { mayUseServiceOrder, mayUseServiceOrders } from "../lib/service-order-access";
 import { archiveUnionSource } from "../lib/archive-union";
 import { textCapError, SO_HEADER_CAPS, SO_ITEM_CAPS } from "../lib/text-caps";
@@ -61,6 +62,8 @@ import {
   type AllocationActor,
 } from "../lib/stock-allocations";
 import { ensureStockOrderSchema } from "../lib/stock-orders";
+import { fewTrips, joinedBatch, joinedReads } from "../lib/db-reads";
+import { tuples } from "../lib/sql-values";
 import { freshReads } from "../lib/worker-perf";
 import {
   deliveryNos, linesLeftShort, loadDeliveryHolds, loadOrderCover, piecesTheCancelSentBack, planHeldBack, planStockFirst,
@@ -210,7 +213,10 @@ const app = new Hono<Env>();
 // so this filter is a no-op in single-tenant mode but enforces isolation
 // the moment a second tenant is seeded.
 app.get("/", async (c) => {
-  const denied = await requirePermission(c, "sales-orders", "read");
+  // A service case picks the order it is about: number, customer and status, no price.
+  const forCase = c.req.query("fields") === CASE_FIELDS;
+  const denied = forCase ? await requireAnyRead(c, CASE_ORDER_READ) : await requirePermission(c, "sales-orders", "read");
+  if (forCase && denied) return denied;
   if (denied && !(c.req.query("isServiceOrder") === "true" && (await mayUseServiceOrders(c, "read")))) return denied;
   const db = c.var.DB;
   // This list filters on is_stock, which a fresh DB may not have yet — no SO
@@ -219,7 +225,7 @@ app.get("/", async (c) => {
   await selfApplyForRead("sales-orders", () => ensurePendingMigrations(db)); // a READ: never 500 on it (BUG-2026-11-21)
   const pageParam = c.req.query("page");
   const limitParam = c.req.query("limit");
-  const paginate = pageParam !== undefined || limitParam !== undefined;
+  const paginate = forCase || pageParam !== undefined || limitParam !== undefined;
   const includeArchive = c.req.query("includeArchive") === "true";
   // 0134 — Service Order vs Sales Order filter.
   //
@@ -235,7 +241,7 @@ app.get("/", async (c) => {
   // cache is bypassed whenever the filter is anything other than the
   // default (false) so we don't end up serving a service-orders list out
   // of the normal SO cache key.
-  const isServiceOrderParam = c.req.query("isServiceOrder");
+  const isServiceOrderParam = forCase ? "false" : c.req.query("isServiceOrder");
   const serviceOrderFilter: "true" | "false" | "all" =
     isServiceOrderParam === "true"
       ? "true"
@@ -364,8 +370,7 @@ app.get("/", async (c) => {
     // it also projected computeFullList, so the Delivery page paid the whole
     // SELECT * rebuild on any snapshot miss. Same narrow treatment, same
     // shared snapshot table under its own cache_key. Every scalar it returns is
-    // a straight passthrough in rowToSO (`row.X ?? ""`), and its items are
-    // sorted by lineNo — both reproduced below, so output is unchanged.
+    // a straight passthrough in rowToSO (`row.X ?? ""`).
     // ── ?fields=orders-due[&top=N] — its OWN narrow read ───────────────────
     //
     // The /m Home "Orders due this week" card used the BARE list. Measured on
@@ -520,46 +525,23 @@ app.get("/", async (c) => {
 
     if (c.req.query("fields") === "delivery-refs" && !includeArchive && serviceOrderFilter === "false" && !isCustomerScoped(c)) {
       const computeDeliveryRefs = async () => {
-        const [sos, items] = await Promise.all([
-          db
-            .prepare(
-              `SELECT id, company_so_id, customer_id, customer_so, customer_so_id,
-                      customer_po, customer_po_id, reference, hookka_expected_dd
-                 FROM ${soSourceSql} ${orgWhere}${fullClause}
-                ORDER BY created_at DESC, id DESC`,
-            )
-            .bind(...orgParams, ...fullScope.binds)
-            .all<Record<string, unknown>>(),
-          db
-            .prepare(
-              `SELECT salesOrderId, productCode, unitPriceSen, lineNo FROM ${itemsSourceSql}
-                WHERE salesOrderId IN (SELECT id FROM ${soSourceSql} ${orgWhere}${fullClause})`,
-            )
-            .bind(...orgParams, ...fullScope.binds)
-            .all<Record<string, unknown>>(),
-        ]);
+        const sos = await db
+          .prepare(
+            `SELECT id, company_so_id, customer_id, customer_so, customer_so_id,
+                    customer_po, customer_po_id, reference, hookka_expected_dd
+               FROM ${soSourceSql} ${orgWhere}${fullClause}
+              ORDER BY created_at DESC, id DESC`,
+          )
+          .bind(...orgParams, ...fullScope.binds)
+          .all<Record<string, unknown>>();
         // Dual-keyed reads: the pg shim camelCases columns, but never assume it.
         const g = (r: Record<string, unknown>, camel: string, snake: string) =>
           (r[camel] ?? r[snake]) as unknown;
-        const bySO = new Map<string, Array<{ productCode: string; unitPriceSen: number | undefined; lineNo: number }>>();
-        for (const r of items.results ?? []) {
-          const soId = String(g(r, "salesOrderId", "sales_order_id") ?? "");
-          if (!soId) continue;
-          const row = {
-            productCode: String(g(r, "productCode", "product_code") ?? ""),
-            unitPriceSen: g(r, "unitPriceSen", "unit_price_sen") as number | undefined,
-            lineNo: Number(g(r, "lineNo", "line_no") ?? 0),
-          };
-          const arr = bySO.get(soId);
-          if (arr) arr.push(row);
-          else bySO.set(soId, [row]);
-        }
         const str = (r: Record<string, unknown>, camel: string, snake: string) =>
           String(g(r, camel, snake) ?? "");
         const data = (sos.results ?? []).map((s) => {
-          const id = String(g(s, "id", "id") ?? "");
           return {
-            id,
+            id: String(g(s, "id", "id") ?? ""),
             companySOId: str(s, "companySOId", "company_so_id"),
             customerId: g(s, "customerId", "customer_id"),
             customerSO: str(s, "customerSO", "customer_so"),
@@ -568,9 +550,6 @@ app.get("/", async (c) => {
             customerPOId: str(s, "customerPOId", "customer_po_id"),
             reference: str(s, "reference", "reference"),
             hookkaExpectedDD: str(s, "hookkaExpectedDD", "hookka_expected_dd"),
-            items: (bySO.get(id) ?? [])
-              .sort((a, b) => a.lineNo - b.lineNo)
-              .map((it) => ({ productCode: it.productCode, unitPriceSen: it.unitPriceSen })),
           };
         });
         return { success: true as const, data, total: data.length };
@@ -579,7 +558,7 @@ app.get("/", async (c) => {
       return c.json(
         await withSnapshot(
           db,
-          { tableName: "sales_orders_list_snapshot", sourceTables: ["sales_orders", "sales_order_items"] },
+          { tableName: "sales_orders_list_snapshot", sourceTables: ["sales_orders"] },
           getOrgId(c),
           computeDeliveryRefs,
           "delivery-refs",
@@ -719,12 +698,13 @@ app.get("/", async (c) => {
 
   const page = Math.max(1, parseInt(pageParam ?? "1", 10) || 1);
   const rawLimit = parseInt(limitParam ?? "50", 10) || 50;
-  const limit = Math.min(500, Math.max(1, rawLimit));
+  const limit = Math.min(forCase ? 50 : 500, Math.max(1, rawLimit));
   const offset = (page - 1) * limit;
 
-  const filter = await soListFilter((k) => c.req.query(k), itemsSourceSql, (period) => lateOrderIds(c, period));
+  const ask = caseQuery(forCase, (k) => c.req.query(k));
+  const filter = await soListFilter(ask, itemsSourceSql, (period) => lateOrderIds(c, period));
   if (!filter.ok) return c.json({ success: false, error: filter.error }, 400);
-  const orderBy = soListOrder(c.req.query("sort"));
+  const orderBy = soListOrder(ask("sort"));
   if (!orderBy) return c.json({ success: false, error: "sort must be expectedDD, orderDate, customer or amount, then :asc or :desc" }, 400);
 
   // Narrow the PAGE and the COUNT with the same predicate. The response filter
@@ -757,6 +737,7 @@ app.get("/", async (c) => {
   ]);
   const total = countRes?.n ?? 0;
   const soRows = pageRes.results ?? [];
+  if (forCase) return c.json({ success: true, data: soRows.map((s) => caseOrder(rowToSOList(s, []))), page, limit, total });
 
   let items: SalesOrderItemRow[] = [];
   if (soRows.length > 0) {
@@ -2648,12 +2629,11 @@ app.post("/:id/confirm", async (c) => {
   const id = c.req.param("id");
   // The order was just edited, cancelled or reopened, and which stock pieces are
   // free changes by the minute: never decide on the 60 second read cache.
-  const fresh = freshReads(c.var.DB);
-  const existing = await fresh.prepare(
-    "SELECT * FROM sales_orders WHERE id = ?",
-  )
-    .bind(id)
-    .first<SalesOrderRow>();
+  const few = freshReads(fewTrips(c.var.DB));
+  const [existing, itemsRes] = await Promise.all([
+    few.prepare("SELECT * FROM sales_orders WHERE id = ?").bind(id).first<SalesOrderRow>(),
+    few.prepare("SELECT * FROM sales_order_items WHERE salesOrderId = ?").bind(id).all<SalesOrderItemRow>(),
+  ]);
   if (!existing) {
     return c.json({ success: false, error: "Order not found" }, 404);
   }
@@ -2702,6 +2682,8 @@ app.post("/:id/confirm", async (c) => {
     }
   }
 
+  const body = await c.req.json().catch(() => ({}) as Record<string, unknown>);
+  const items = itemsRes.results ?? [];
   // Customer PO uniqueness (BR-SO-010). SERVICE ORDERS ARE EXEMPT (Wei Siang
   // 2026-06-15): a service order (rework/repair) reuses the ORIGINAL order's
   // customer PO by design, so the original SO and any number of service orders
@@ -2710,40 +2692,36 @@ app.post("/:id/confirm", async (c) => {
   // confirmed ("Customer PO … already exists on SV-…"). So: skip the check
   // when confirming a service order, AND exclude service orders from the dup
   // lookup so a service order never blocks a normal sales order either.
-  if (existing.customerPOId && !existing.isServiceOrder) {
-    const dup = await c.var.DB.prepare(
-      `SELECT id, companySOId FROM sales_orders
-         WHERE id != ? AND customerPOId = ? AND customerId = ? AND status != 'CANCELLED'
-           AND (isServiceOrder IS NULL OR isServiceOrder = false)
-         LIMIT 1`,
-    )
-      .bind(id, existing.customerPOId, existing.customerId)
-      .first<{ id: string; companySOId: string | null }>();
-    if (dup) {
-      return c.json(
-        {
-          success: false,
-          error: `Customer PO ${existing.customerPOId} already exists on ${dup.companySOId ?? dup.id}. Each customer PO must be unique.`,
-        },
-        400,
-      );
-    }
+  const [dup, changedBy, incompleteProducts, actor] = await Promise.all([
+    existing.customerPOId && !existing.isServiceOrder
+      ? few.prepare(
+          `SELECT id, companySOId FROM sales_orders
+             WHERE id != ? AND customerPOId = ? AND customerId = ? AND status != 'CANCELLED'
+               AND (isServiceOrder IS NULL OR isServiceOrder = false)
+             LIMIT 1`,
+        )
+          .bind(id, existing.customerPOId, existing.customerId)
+          .first<{ id: string; companySOId: string | null }>()
+      : null,
+    actorName(c, body.changedBy, few),
+    findIncompleteBomProducts(few, items),
+    spareActor(c, few),
+  ]);
+  if (dup) {
+    return c.json(
+      {
+        success: false,
+        error: `Customer PO ${existing.customerPOId} already exists on ${dup.companySOId ?? dup.id}. Each customer PO must be unique.`,
+      },
+      400,
+    );
   }
 
-  const body = await c.req.json().catch(() => ({}) as Record<string, unknown>);
   // BUG-2026-12-01-656 (mobile QA polish 7): the status history names the signed-in user. Screens
   // sent changedBy "Admin" (desktop bulk confirm) or nothing, so the timeline said "by Admin".
-  body.changedBy = await actorName(c, body.changedBy);
+  body.changedBy = changedBy;
   const now = new Date().toISOString();
   const fromStatus = existing.status;
-
-  // Load SO items for PO cascade.
-  const itemsRes = await fresh.prepare(
-    "SELECT * FROM sales_order_items WHERE salesOrderId = ?",
-  )
-    .bind(id)
-    .all<SalesOrderItemRow>();
-  const items = itemsRes.results ?? [];
 
   // Hard restriction re-check at confirm. POST + PUT already block this,
   // but legacy data created before the rule shipped could still slip in
@@ -2772,7 +2750,6 @@ app.post("/:id/confirm", async (c) => {
   // BOM completeness guard — blocks confirm if any line's product has an
   // incomplete BOM. Runs BEFORE the status flip and PO cascade so a 422
   // leaves the SO in its prior status and no production_orders are created.
-  const incompleteProducts = await findIncompleteBomProducts(c.var.DB, items);
   if (incompleteProducts.length > 0) {
     return c.json(
       {
@@ -2816,7 +2793,7 @@ app.post("/:id/confirm", async (c) => {
     const pickMap =
       picks && typeof picks === "object" ? (picks as Record<string, unknown>) : {};
     const plan = await planAutoAllocation(
-      fresh,
+      few,
       getOrgId(c),
       existing,
       items.map((it) => ({
@@ -2866,7 +2843,7 @@ app.post("/:id/confirm", async (c) => {
 
   const { statements: poStmts, created: productionOrders, preExisting } =
     itemsToProduce.length > 0
-      ? await createProductionOrdersForSO(c.var.DB, existing, itemsToProduce)
+      ? await createProductionOrdersForSO(few, existing, itemsToProduce)
       : { statements: [], created: [], preExisting: false };
 
   const autoActions = preExisting
@@ -2894,10 +2871,10 @@ app.post("/:id/confirm", async (c) => {
   // state. CONFIRMED is retained as a transition node only for legacy rows.
   const statusChangeId = genStatusId();
   const confirmWrites = [
-    c.var.DB.prepare(
+    few.prepare(
       "UPDATE sales_orders SET status = 'IN_PRODUCTION', updated_at = ? WHERE id = ?",
     ).bind(now, id),
-    c.var.DB.prepare(
+    few.prepare(
       `INSERT INTO so_status_changes
          (id, soId, fromStatus, toStatus, changedBy, timestamp, notes, autoActions)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -2915,24 +2892,29 @@ app.post("/:id/confirm", async (c) => {
     ...allocationStmts,
   ];
   try {
-    await fresh.batch(confirmWrites);
+    await joinedBatch(few, confirmWrites);
   } catch (e) {
     // Another order took the same dead stock piece a moment ago.
     if (isDeadStockRace(e)) return c.json({ success: false, error: DEAD_STOCK_RACE_ERROR }, 409);
     throw e;
   }
+  // `few` remembers answers; the spare step must ask again after a lost race.
+  const saved = joinedReads(c.var.DB);
   // Every piece may already be finished: the order is then ready to ship.
   if (deadStockTaken > 0) {
-    await cascadePoCompletionToSO(fresh, [id]);
+    await cascadePoCompletionToSO(saved, [id]);
     await invalidateOrderCascadeSnapshots(c.var.DB, getOrgId(c), "sales");
   }
 
   // Finished floor pieces no order owns go to this order now. After the batch
   // on purpose: the order is confirmed whether this works or not.
-  const spare = await giveSpareToOrder(c, id, statusChangeId);
+  const spare = await giveSpareToOrder(c, id, statusChangeId, saved, actor);
   await invalidateProductionListCaches(c, getOrgId(c)); // last: a second write to one key within a second may be refused
 
-  const order = await fetchSOWithItems(fresh, id);
+  const [order, alignmentValidation] = await Promise.all([
+    fetchSOWithItems(saved, id),
+    loadAndValidatePOAlignment(saved, id),
+  ]);
 
   // Phase C #3 quick-win — enqueue one PO emission message per newly
   // created production order. Runs AFTER the synchronous DB batch so
@@ -3021,7 +3003,6 @@ app.post("/:id/confirm", async (c) => {
   // bag from sales_order_items vs production_orders. Surplus / missing
   // tuples surface attribute-shuffle bugs (see SO-2605-027). Warn-only;
   // operator can run /api/import/audit-po-alignment for full details.
-  const alignmentValidation = await loadAndValidatePOAlignment(c.var.DB, id);
   const alignmentWarnings: string[] = [];
   if (!alignmentValidation.ok) {
     if (alignmentValidation.actualPoCount !== alignmentValidation.expectedPoCount) {
@@ -3080,6 +3061,16 @@ app.get("/:ref/footprint", async (c) => {
 });
 
 app.get("/:id", async (c) => {
+  if (c.req.query("fields") === CASE_FIELDS) {
+    const refused = await requireAnyRead(c, CASE_ORDER_READ);
+    if (refused) return refused;
+    const [order, lines] = await Promise.all([
+      c.var.DB.prepare("SELECT * FROM sales_orders WHERE id = ?").bind(c.req.param("id")).first<SalesOrderRow>(),
+      c.var.DB.prepare("SELECT * FROM sales_order_items WHERE salesOrderId = ?").bind(c.req.param("id")).all<SalesOrderItemRow>(),
+    ]);
+    if (!order) return c.json({ success: false, error: "Order not found" }, 404);
+    return c.json({ success: true, data: caseOrderWithLines(rowToSOList(order, lines.results ?? [])) });
+  }
   const denied = await requirePermission(c, "sales-orders", "read");
   if (denied && !(await mayUseServiceOrder(c, c.req.param("id"), "read"))) return denied;
   let id = c.req.param("id");
@@ -3987,7 +3978,7 @@ app.put("/:id", async (c) => {
       // priceAsOf are constant for this request, so each distinct product /
       // fabric is read once (was a 3N query storm before memoisation).
       const linePricer = createLinePricer(
-        c.var.DB,
+        fewTrips(c.var.DB),
         mergedIsServiceOrder ? null : customerId,
         priceAsOf,
       );
@@ -4004,7 +3995,44 @@ app.put("/:id", async (c) => {
       const cfgHeightsForPricing = await loadHeightsConfig(c.var.DB, customerId);
       const isServiceOrder = existing.isServiceOrder === true;
       const newItems = await Promise.all(rawItems.map(async (item, idx) => {
+        const lineNo = idx + 1;
+        // By id. A line without a known id is found by product and place, but never as a line sent under its own id.
+        const oldItem = oldItems.find((oi) => oi.id === item.id) ?? oldItems.find((oi) =>
+          oi.productId === item.productId && oi.lineNo === lineNo && !rawItems.some((other) => other.id === oi.id));
+        // OCR back-door closure (BUG-001 fix, 2026-05-09): catalog wins on
+        // every PUT just like POST (cd6a417). When productCode resolves to a
+        // catalog product, that product is the source of truth for productId,
+        // productName, itemCategory, and (BF/ACC) sizeLabel/sizeCode. Prevents
+        // PDF text from sneaking back in via the Edit page when an OCR'd SO
+        // gets re-saved.
+        //
+        // SOFA size pass-through: the SOFA-quote-add fallback that lived
+        // here pre-merge (DUP-001 commit f2fa7a9 deleted it) made bare
+        // dropdown values diverge from kv_config.sofaSizes canonical. The
+        // strict reject gate at the top of this PUT handler
+        // (validateSofaSizeLabels) now ensures only canonical values reach
+        // here, so snapped.sizeLabel/sizeCode pass through verbatim.
+        const snapped = snapItemToCatalog(
+          {
+            productCode: item.productCode,
+            productId: item.productId,
+            productName: item.productName,
+            itemCategory: item.itemCategory,
+            sizeCode: item.sizeCode,
+            sizeLabel: item.sizeLabel,
+          },
+          productByCodeForPut,
+        );
         const incomingBase = Number(item.basePriceSen) || 0;
+        // Left out = "price it for me": the phone sends no price when the product
+        // or the fabric changed and the price was not touched. The price the same
+        // product had is then what stands when no list has one.
+        const shownSen =
+          item.basePriceSen != null
+            ? incomingBase
+            : oldItem && (mergedIsServiceOrder || oldItem.productCode === snapped.productCode)
+              ? Number(oldItem.basePriceSen) || 0
+              : 0;
         // SOFA lines ALWAYS re-derive their base from the price list, ignoring
         // the incoming value (owner 2026-06-11): every edit re-prices the
         // CURRENT composition — add a piece and the combo pass below discounts
@@ -4012,7 +4040,7 @@ app.put("/:id", async (c) => {
         // per-piece price (a combo-split base must not stick once the set is
         // broken). Non-sofa lines: the customer price wins; the operator-typed
         // price only stands when the customer has none (see below).
-        const isSofaLine = String(item.itemCategory ?? "") === "SOFA";
+        const isSofaLine = snapped.itemCategory === "SOFA";
         // Seat height for per-seat pricing: the create page sends seatHeight,
         // but edit/stored payloads carry the bare seat size in sizeCode/sizeLabel.
         const numericSize = (s: unknown): s is string =>
@@ -4027,7 +4055,7 @@ app.put("/:id", async (c) => {
         // Service orders: the operator's typed price IS the price — no sofa
         // re-derive, no customer/catalog resolution (0 = free repair; see
         // the POST-side comment, SV-2606-001 RM 730 incident).
-        let basePriceSen = incomingBase;
+        let basePriceSen = shownSen;
         // Customer price list is AUTHORITATIVE on edit too — the SAME
         // resolveSoBasePriceSen precedence as POST (customer > incoming >
         // product). PUT used to consult the customer price only when the line
@@ -4036,14 +4064,16 @@ app.put("/:id", async (c) => {
         // copied it (BUG-35, Conts invoice). SOFA lines pass incoming=0 so they
         // still always re-derive (owner 2026-06-11, combo pass below).
         // Tier-aware (BUG-2026-11-30-640) through the same pricer as POST.
-        const productIdForLookup = (item.productId as string) || "";
-        if (!mergedIsServiceOrder && productIdForLookup) {
+        // The product is the one the line is STORED with, found by its code: a line
+        // sent without a productId was not priced at all.
+        if (!mergedIsServiceOrder && snapped.productId) {
           basePriceSen = await linePricer.price({
-            productId: productIdForLookup,
-            category: String(item.itemCategory ?? ""),
+            productId: snapped.productId,
+            category: snapped.itemCategory,
             fabricCode: String(item.fabricCode ?? ""),
             seatHeight: seatHeightForPrice,
             incomingSen: isSofaLine ? 0 : incomingBase,
+            shownSen,
           });
         }
         // 2026-07-22 BUG FIX (under-billing, RM 12,455 across divan + leg):
@@ -4109,55 +4139,12 @@ app.put("/:id", async (c) => {
         // Per-line discount (migration 0179). Clamped ≥ 0.
         const discountSen = Math.max(0, Math.round(Number(item.discountSen) || 0));
         const lineTotalSen = Math.max(0, calculateLineTotal(unitPriceSen, quantity) - discountSen);
-        const lineNo = idx + 1;
         const lineSuffix = `-${String(lineNo).padStart(2, "0")}`;
-
-        const oldItem = oldItems.find(
-          (oi) =>
-            oi.id === item.id ||
-            (oi.productId === item.productId && oi.lineNo === lineNo),
-        );
-
-        const priceOverride =
-          oldItem && oldItem.unitPriceSen !== unitPriceSen
-            ? {
-                id: genOverrideId(),
-                originalPrice: oldItem.unitPriceSen,
-                overridePrice: unitPriceSen,
-                reason:
-                  (item.priceOverrideReason as string) || "No reason provided",
-                approvedBy: (body.changedBy as string) || "Admin",
-              }
-            : null;
 
         // 2026-05-09: fabricId resolve removed (matches POST path). Persist
         // null — column being dropped in a follow-up migration.
         const incomingFabricCode = String(item.fabricCode ?? "");
 
-        // OCR back-door closure (BUG-001 fix, 2026-05-09): catalog wins on
-        // every PUT just like POST (cd6a417). When productCode resolves to a
-        // catalog product, that product is the source of truth for productId,
-        // productName, itemCategory, and (BF/ACC) sizeLabel/sizeCode. Prevents
-        // PDF text from sneaking back in via the Edit page when an OCR'd SO
-        // gets re-saved.
-        //
-        // SOFA size pass-through: the SOFA-quote-add fallback that lived
-        // here pre-merge (DUP-001 commit f2fa7a9 deleted it) made bare
-        // dropdown values diverge from kv_config.sofaSizes canonical. The
-        // strict reject gate at the top of this PUT handler
-        // (validateSofaSizeLabels) now ensures only canonical values reach
-        // here, so snapped.sizeLabel/sizeCode pass through verbatim.
-        const snapped = snapItemToCatalog(
-          {
-            productCode: item.productCode,
-            productId: item.productId,
-            productName: item.productName,
-            itemCategory: item.itemCategory,
-            sizeCode: item.sizeCode,
-            sizeLabel: item.sizeLabel,
-          },
-          productByCodeForPut,
-        );
         const itemCategory = snapped.itemCategory;
         const normalizedSizeLabel = snapped.sizeLabel;
         const normalizedSizeCode = snapped.sizeCode;
@@ -4196,7 +4183,7 @@ app.put("/:id", async (c) => {
           notes: (item.notes as string) || "",
           // Canonical Repair Scope from the gate above (null = FULL).
           repairScope: repairScopeByLine[idx] ?? null,
-          _priceOverride: priceOverride,
+          _oldPriceSen: oldItem?.unitPriceSen,
           _lineIndex: idx,
         };
       }));
@@ -4234,7 +4221,21 @@ app.put("/:id", async (c) => {
           "DELETE FROM sales_order_items WHERE salesOrderId = ?",
         ).bind(id),
       );
-      for (const item of newItems) {
+      const itemRows = newItems.map((item) => [
+        item.id, id, item.lineNo, item.lineSuffix,
+        item.productId, item.productCode, item.productName, item.itemCategory, item.sizeCode, item.sizeLabel,
+        item.fabricCode, item.quantity, item.gapInches, item.divanHeightInches,
+        item.divanPriceSen, item.legHeightInches, item.legPriceSen, item.specialOrder,
+        item.specialOrderPriceSen, item.totalHeightPriceSen, serializeCustomSpecials(item.customSpecials),
+        item.basePriceSen, item.unitPriceSen, item.discountSen, item.lineTotalSen, item.notes, item.repairScope,
+      ]);
+      // Compared here, after the sofa set price is applied, so the history holds the price that is saved.
+      const overrideRows = newItems.flatMap(({ _oldPriceSen: old, unitPriceSen: price, _lineIndex }) =>
+        old === undefined || old === price ? [] : [[
+          genOverrideId(), id, existing.companySOId ?? "", _lineIndex, old, price,
+          (rawItems[_lineIndex].priceOverrideReason as string) || "No reason provided", (body.changedBy as string) || "Admin", now,
+        ]]);
+      if (newItems.length > 0) {
         statements.push(
           c.var.DB.prepare(
             // repairScope: unquoted camelCase folds to the runtime-added
@@ -4244,58 +4245,19 @@ app.put("/:id", async (c) => {
                fabricCode, quantity, gapInches, divanHeightInches,
                divanPriceSen, legHeightInches, legPriceSen, specialOrder,
                specialOrderPriceSen, totalHeightPriceSen, customSpecials, basePriceSen, unitPriceSen, discountSen, lineTotalSen, notes, repairScope)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          ).bind(
-            item.id,
-            id,
-            item.lineNo,
-            item.lineSuffix,
-            item.productId,
-            item.productCode,
-            item.productName,
-            item.itemCategory,
-            item.sizeCode,
-            item.sizeLabel,
-            item.fabricCode,
-            item.quantity,
-            item.gapInches,
-            item.divanHeightInches,
-            item.divanPriceSen,
-            item.legHeightInches,
-            item.legPriceSen,
-            item.specialOrder,
-            item.specialOrderPriceSen,
-            item.totalHeightPriceSen,
-            serializeCustomSpecials(item.customSpecials),
-            item.basePriceSen,
-            item.unitPriceSen,
-            item.discountSen,
-            item.lineTotalSen,
-            item.notes,
-            item.repairScope,
-          ),
+             VALUES ${tuples(itemRows)}`,
+          ).bind(...itemRows.flat()),
         );
-
-        if (item._priceOverride) {
-          statements.push(
-            c.var.DB.prepare(
-              `INSERT INTO price_overrides
-                 (id, soId, soNumber, lineIndex, originalPrice, overridePrice,
-                  reason, approvedBy, timestamp)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            ).bind(
-              item._priceOverride.id,
-              id,
-              existing.companySOId ?? "",
-              item._lineIndex,
-              item._priceOverride.originalPrice,
-              item._priceOverride.overridePrice,
-              item._priceOverride.reason,
-              item._priceOverride.approvedBy,
-              now,
-            ),
-          );
-        }
+      }
+      if (overrideRows.length > 0) {
+        statements.push(
+          c.var.DB.prepare(
+            `INSERT INTO price_overrides
+               (id, soId, soNumber, lineIndex, originalPrice, overridePrice,
+                reason, approvedBy, timestamp)
+             VALUES ${tuples(overrideRows)}`,
+          ).bind(...overrideRows.flat()),
+        );
       }
     }
 
@@ -4750,7 +4712,8 @@ app.put("/:id", async (c) => {
           const heldBack = await planHeldBack(fresh, {
             orgId: getOrgId(c), salesOrderId: id, now, reason: "Order edited", actor: stockActor,
           });
-          const { plan, toProduce } = await planStockFirst(fresh, getOrgId(c), freshSO, freshItems, stockActor, now, {
+          // joinedReads: it asks for the spare stock of every product, in one trip.
+          const { plan, toProduce } = await planStockFirst(joinedReads(c.var.DB), getOrgId(c), freshSO, freshItems, stockActor, now, {
             ownPiecesAreFree: true, pickedPoIds: heldBack.ordinary, reason: "Order edited",
           });
           // Shared with the CO PUT (HK-0208): archive printed PACKING tokens,
@@ -7110,7 +7073,7 @@ app.post("/batch-company", async (c) => {
         id: string;
         companySOId: string | null;
         status: string;
-        sales_org_code: string | null;
+        salesOrgCode: string | null;
       }>();
     const rows = rowsRes.results ?? [];
     const byId = new Map(rows.map((r) => [r.id, r]));
@@ -7125,7 +7088,7 @@ app.post("/batch-company", async (c) => {
         id: r.id,
         companySOId: r.companySOId,
         status: r.status,
-        currentCompany: r.sales_org_code,
+        currentCompany: r.salesOrgCode,
       }));
     const decided = classifyBatchReassign(foundRows, targetCompany);
     const notFound = ids
@@ -7153,7 +7116,7 @@ app.post("/batch-company", async (c) => {
       // audit helper is unavailable — the reassignment itself must not fail.
       const before = readCompanyCode(
         null,
-        byId.get(r.id)?.sales_org_code ?? null,
+        byId.get(r.id)?.salesOrgCode ?? null,
       );
       const audit = await buildAuditStatement(c, {
         resource: "sales-orders",

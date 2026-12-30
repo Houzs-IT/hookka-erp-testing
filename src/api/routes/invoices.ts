@@ -56,6 +56,7 @@ import { cameBackRefusal, restCameBackRefusal } from "../../lib/delivery-return-
 import { runningMonthYm } from "../lib/labour-to-date";
 import { getOrgId } from "../lib/tenant";
 import { loadSoLinePriceIndex } from "../lib/do-value";
+import { noPriceRefusal } from "../lib/do-no-price";
 import { checkInvoiceLocked, issuedNotesLockMessage, issuedNotesOnInvoice, lockedResponse } from "../lib/lock-helpers";
 import { readIdempotencyKey, withIdempotency } from "../lib/idempotency";
 import { parseDebtorCode } from "../../lib/debtor";
@@ -1902,7 +1903,7 @@ app.get("/line-summary", async (c) => {
   const data = (res.results ?? []).map((r) => {
     const status = String(r.status ?? "");
     const paid = num(r.paidAmount ?? r.paid_amount);
-    const hasNotes = r.has_notes === true || r.has_notes === 1 || r.has_notes === "t";
+    const hasNotes = r.hasNotes === true || r.hasNotes === 1 || r.hasNotes === "t";
     // Same three refusals as PUT /:id priceEdits (checkInvoiceLocked + its status guard).
     const lockReason =
       status === "PAID" || paid > 0
@@ -2119,12 +2120,15 @@ app.post("/", async (c) => {
         400,
       );
     }
-    const { invItems, computedTotal, draws } = await computeDoInvoiceLines(
+    const { invItems, computedTotal, draws, noPrice } = await computeDoInvoiceLines(
       c.var.DB,
       doRow.id,
       soIdsForInvoice,
       requestedLines,
     );
+    if (noPrice) {
+      return c.json({ success: false, error: noPriceRefusal(doRow.doNo, noPrice) }, 409);
+    }
     if (invItems.length === 0 && computedTotal === 0) {
       const { stayed } = await loadStayedQty(freshReads(c.var.DB), doRow.id, billing.lines);
       if (billing.lines.every((l, i) => l.invoicedQty >= stayed[i])) {

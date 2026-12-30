@@ -10,6 +10,9 @@ import { z } from "zod";
 
 const Page = envelope(z.array(passthrough));
 
+/** The page guard stopped the read short of the server's total. */
+export class ExportCutError extends Error {}
+
 export async function fetchAllPages<T>(
   url: string,
   pageSize = 500,
@@ -21,8 +24,14 @@ export async function fetchAllPages<T>(
   for (let page = 1; ; page++) {
     const r = await getPage(`${url}${sep}page=${page}&limit=${pageSize}`);
     out.push(...(r.data as T[]));
+    if (r.data.length < pageSize || (r.total !== undefined && out.length >= r.total)) break;
     // ponytail: 200-page guard (100k rows) against a server ignoring `page`.
-    if (r.data.length < pageSize || (r.total !== undefined && out.length >= r.total) || page >= 200) break;
+    if (page >= 200) {
+      // Rows are left unread: fail, never hand over a short file.
+      if (r.total !== undefined)
+        throw new ExportCutError(`Export stopped at ${out.length} of ${r.total} rows. Narrow the filter and export again.`);
+      break;
+    }
   }
   return out;
 }

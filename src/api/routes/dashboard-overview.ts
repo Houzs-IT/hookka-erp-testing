@@ -2153,12 +2153,12 @@ app.get("/", async (c) => {
     return readOverviewFeed(
       c.var.DB,
       orgId,
-      { version: overviewV, period, todayYmd: todayISOTop, crossDay: crossDayCopy, sourceTables: OVERVIEW_SOURCE_TABLES, maxStaleMs: isPastMonth ? undefined : FEED_MAX_STALE_MS },
+      { version: overviewV, period, todayYmd: todayISOTop, crossDay: crossDayCopy, wait: c.get("freshCopy"), sourceTables: OVERVIEW_SOURCE_TABLES, maxStaleMs: isPastMonth ? undefined : FEED_MAX_STALE_MS },
       computeLive,
       c,
       () => invalidate(c, kvKey),
     );
-  });
+  }, c.get("freshCopy") ? { notBefore: Date.now() } : undefined);
 
   return c.json({ success: true, ...data });
 });
@@ -2230,10 +2230,10 @@ app.get("/revenue-split", async (c) => {
   if (denied) return denied;
   const orgId = getOrgId(c);
   const period = parseDashPeriod(c.req.query("period") ?? "all").key;
-  return c.json({ success: true, ...(await warmRevenueSplit(c, orgId, period)) });
+  return c.json({ success: true, ...(await warmRevenueSplit(c, orgId, period, c.get("freshCopy") ? { notBefore: Date.now() } : undefined)) });
 });
 
-export async function warmRevenueSplit(c: Context<Env>, orgId: string, period: string, opts?: { awaitStale?: boolean; onBuild?: () => void }) {
+export async function warmRevenueSplit(c: Context<Env>, orgId: string, period: string, opts?: { awaitStale?: boolean; notBefore?: number; onBuild?: () => void }) {
   const { cached } = await import("../lib/kv-cache");
   // A warmed period is recomputed every 30 minutes and may be read for a day.
   const warmed = revenueSplitWarmPeriods(myTodayISO()).includes(period);

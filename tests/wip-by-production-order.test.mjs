@@ -111,7 +111,7 @@ test("server: the WIP line and its orders are one valuation (liveStockFor)", () 
 });
 
 test("GET /wip-detail: the line's own orders; a keyed month keeps its figure and lists the orders for comparison", () => {
-  const ep = slice(api, 'app.get("/wip-detail", async (c) => {', "// CLEANUP REPORT (Phase 4.7, 2026-06)");
+  const ep = slice(api, "async function wipDetailResponse(", "// CLEANUP REPORT (Phase 4.7, 2026-06)");
   assert.match(ep, /requirePermission\(c, "accounting", "read"\)/);
   assert.match(ep, /const ym = \/\^\\d\{4\}-\\d\{2\}\$\/\.test\(q\) \? q : runningMonthYm\(\);/);
   assert.match(ep, /const windowSen = materialWindow\(data, ym, ym\)\.wipCloseSen;/);
@@ -127,9 +127,9 @@ test("GET /wip-detail: the line's own orders; a keyed month keeps its figure and
 });
 
 test("screen: under the Stock Summary, TOTAL is the WIP line; a keyed month shows the difference", () => {
-  assert.match(ui, /<WipDetailCard month=\{month\} reloadKey=\{0\} \/>/);
+  assert.match(ui, /<WipDetailCard month=\{month\} \/>/);
   const card = slice(ui, "function WipDetailCard(", "// =============== TAB: LABOUR MONTH-END POSTING");
-  assert.match(card, /fetch\(`\/api\/accounting\/wip-detail\?asOf=\$\{month\}`\)/);
+  assert.match(card, /useReport<WipDetail>\(`\/api\/accounting\/wip-detail\?asOf=\$\{month\}`\)/);
   assert.match(card, /if \(!wip \|\| wip\.asOf !== month \|\| wip\.basis === "none"\) return null;/, "never the last month's orders");
   assert.match(card, /Work in Progress by Production Order/);
   for (const h of ["PO No.", "Product", "Line", "Qty", "Done", "At selling price", "WIP value"]) assert.ok(card.includes(`>${h}</th>`), h);

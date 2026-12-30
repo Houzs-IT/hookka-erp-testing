@@ -12,6 +12,7 @@
 import { FullPageButton } from "../../components/FullPageButton";
 import { useEffect, useMemo, useState } from "react";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
+import { saveTruckOnOrders } from "@/lib/do-truck";
 import { useIdempotencyKey } from "@/lib/idempotency-key";
 import { isOverridableCreditBlock } from "./credit-block";
 import { Sheet } from "../../components";
@@ -259,7 +260,7 @@ export function CreateDoSheet({
   };
 
   return (
-    <Sheet open={open} onClose={busy ? () => undefined : onClose} title="Create Delivery Order">
+    <Sheet unsaved="typed" open={open} onClose={busy ? () => undefined : onClose} title="Create Delivery Order">
       <SheetSub>Assign 3PL provider, delivery address, and generate DO</SheetSub>
       <div style={{ display: "grid", gap: 14 }}>
         <ItemsBox pos={pos} />
@@ -411,7 +412,7 @@ export function PlFirstSheet({
 
   const n2 = groups?.length ?? 0;
   return (
-    <Sheet open={open} onClose={busy ? () => undefined : onClose} title="Create Packing List">
+    <Sheet unsaved="typed" open={open} onClose={busy ? () => undefined : onClose} title="Create Packing List">
       <SheetSub>Splits the selected orders into one delivery order per customer + hub, then groups every new DO into one packing list.</SheetSub>
       <div style={{ display: "grid", gap: 14 }}>
         <Notice>The whole truck run shares one 3PL provider — required here.</Notice>
@@ -505,15 +506,10 @@ export function PlFromDosSheet({
       setErr(res.error || "Failed to create packing list");
       return;
     }
-    // Same as desktop: stamp the chosen provider / vehicle / driver on every
-    // DO of the run, one at a time.
+    // Same as desktop: stamp the chosen provider / vehicle / driver on every DO of the run.
     if (form.providerId || form.vehicleId || form.driverPersonId) {
       const truck = { providerId: form.providerId || null, vehicleId: form.vehicleId || null, driverId: form.driverPersonId || null };
-      const failed: string[] = [];
-      for (const d of dos) {
-        const r = await mutateJson(`/api/delivery-orders/${encodeURIComponent(s(d, "id"))}`, "PUT", truck);
-        if (!r.ok) failed.push(s(d, "doNo"));
-      }
+      const failed = await saveTruckOnOrders(dos.map((d) => ({ id: s(d, "id"), doNo: s(d, "doNo") })), truck);
       if (failed.length) {
         onWarn(`Packing list created, but driver/lorry didn't save on ${failed.length} DO(s): ${failed.slice(0, 3).join(", ")}`);
       }
@@ -525,7 +521,7 @@ export function PlFromDosSheet({
   };
 
   return (
-    <Sheet open={open} onClose={busy ? () => undefined : onClose} title="Create packing list">
+    <Sheet unsaved="typed" open={open} onClose={busy ? () => undefined : onClose} title="Create packing list">
       <SheetSub>
         {dos.length} delivery order{dos.length === 1 ? "" : "s"}
       </SheetSub>

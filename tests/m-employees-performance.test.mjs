@@ -198,7 +198,7 @@ test("extra time reads '—' (unverified) whenever the data is incomplete or dis
   assert.equal(extraProduction({ ...ok, summaryMin: null }).state, "unverified");
   assert.equal(extraProduction({ ...ok, summaryMin: 900 }).state, "unverified", "the summary has minutes the claims do not explain");
   assert.equal(extraProduction({ ...ok, summaryMin: 700 }).state, "unverified", "claims say 120 but the summary has none of it");
-  assert.equal(extraProduction({ ...ok, claims: Array.from({ length: 200 }, () => claim({ workerId: "z" })) }).state, "unverified", "a full (capped) claims list may be missing rows");
+  assert.equal(extraProduction({ ...ok, claims: Array.from({ length: 1000 }, () => claim({ workerId: "z" })) }).state, "unverified", "a full (capped) claims list may be missing rows");
   assert.equal(extraProduction({ ...ok, cards: Array.from({ length: 5000 }, (_, i) => JC({ id: "c" + i, productionTimeMinutes: 0 })) }).state, "unverified", "a capped job-card list");
   assert.equal(extraProduction({ ...ok, summaryMin: 820.9 }).state, "ok", "within a minute of rounding");
 });

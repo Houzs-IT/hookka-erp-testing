@@ -16,7 +16,7 @@ import { loadDeadStockOrderIds } from "../lib/dead-stock-marks";
 import { groupSoDos } from "../../lib/so-sent-dos";
 import { loadUnappliedCustomerAdvancesUntimed } from "../lib/customer-advances";
 import { loadOverdueLocks, overdueLockBody } from "../lib/overdue-lock";
-import { freshReads } from "../lib/db-reads";
+import { fewTrips, freshReads } from "../lib/db-reads";
 import { loadStayedQty, markNothingToInvoice } from "../lib/do-all-returned";
 import { cameBackRefusal, restCameBackRefusal } from "../../lib/delivery-return-qty";
 import { availableQty } from "../../lib/convert-chain";
@@ -37,10 +37,14 @@ import {
   loadDoValueMapCached,
   loadPoValueMap,
 } from "../lib/do-value";
-import { requirePermission, requireReadOrDashboardTab } from "../lib/rbac";
+import { requireAnyRead, requirePermission, requireReadOrDashboardTab } from "../lib/rbac";
 import { idempotent } from "../lib/idempotency";
-import { customerScopeSql, salesOrderScopeSql, isCustomerScoped, foreignRecordIds, denyForeignSourceOrders } from "../lib/customer-scope";
+import { customerScopeSql, salesOrderScopeSql, isCustomerScoped, denyForeignRecord, foreignRecordIds, denyForeignSourceOrders } from "../lib/customer-scope";
+import { DO_STATUS_BATCH } from "../../lib/bulk-do-status";
 import { getOrgId } from "../lib/tenant";
+import { runWatched } from "../lib/entity-audit";
+import { deliveryOrderWatch } from "../lib/entity-audit-routes";
+import { emitRequest } from "../lib/observability";
 import { emitAudit } from "../lib/audit";
 import { checkDeliveryOrderLocked, issuedNotesOnInvoice } from "../lib/lock-helpers";
 import {
@@ -93,10 +97,13 @@ import {
   loadServiceOrderHubMeta,
   createDeliveryOrderForPOs,
   computeDoPrintExtras,
+  noPriceHold,
   ensureNotifyEmailColumns,
   ensureDeliveryIncompleteColumn,
   queueDoCustomerNotice,
   applyDeliveryOrderUpdate,
+  readAheadOfScan,
+  fireCustomerNoticeBestEffort,
   buildDoUndeliverStatements,
   SO_DO_STAMP_HANDBACK_SQL,
   validateDoComposition,
@@ -146,8 +153,12 @@ const app = new Hono<Env>();
 // other three list endpoints but never changes the result set. Left as
 // a param so callers can pass the same query string uniformly.
 app.get("/", async (c) => {
-  // RBAC gate — listing DOs requires delivery-orders:read.
-  const denied = await requirePermission(c, "delivery-orders", "read");
+  // RBAC gate — listing DOs requires delivery-orders:read. The five-step progress of a
+  // service case reads status and dates only, so handling cases is enough for that.
+  const fields = c.req.query("fields");
+  const denied = fields === "case-pipeline"
+    ? await requireAnyRead(c, ["delivery-orders", "service-cases"])
+    : await requirePermission(c, "delivery-orders", "read");
   if (denied) return denied;
 
   const db = c.var.DB;
@@ -931,6 +942,86 @@ app.post("/", idempotent(), async (c) => {
     return c.json({ success: false, error: msg || "Internal error creating delivery order" }, 500);
   }
 });
+
+// ---------------------------------------------------------------------------
+// POST /bulk-status — Mark Dispatched / Mark Delivered on ticked delivery orders.
+// Body { ids, status }. Each order goes through the same save as PUT /:id, one after
+// the other: two at once took the same invoice number and locked each other's sales
+// orders (2026-05-16). It reads ahead and joins its writes as the driver's scan does
+// (HK-0225). An order that is refused does not stop the rest.
+// ---------------------------------------------------------------------------
+app.post("/bulk-status", async (c) => {
+  const denied = await requirePermission(c, "delivery-orders", "update");
+  if (denied) return denied;
+  const body = (await c.req.json().catch(() => null)) as { ids?: unknown; status?: unknown } | null;
+  const status = body?.status;
+  if (status !== "LOADED" && status !== "DELIVERED") {
+    return c.json({ success: false, error: "status must be LOADED or DELIVERED" }, 400);
+  }
+  const ids: unknown[] = Array.isArray(body?.ids) ? [...new Set(body.ids)] : [];
+  if (ids.length < 1 || ids.length > DO_STATUS_BATCH || !ids.every((id) => typeof id === "string" && id !== "")) {
+    return c.json({ success: false, error: `Send 1 to ${DO_STATUS_BATCH} delivery orders at a time` }, 400);
+  }
+  return moveDeliveryOrders(c, ids as string[], status);
+});
+
+/** No order is started later than this: the browser stops waiting after 30 s, and what it
+ *  reports then must not be overtaken by a save still running here. */
+const START_ORDERS_FOR_MS = 15_000;
+
+async function moveDeliveryOrders(c: Context<Env>, ids: string[], status: "LOADED" | "DELIVERED"): Promise<Response> {
+  const orgId = getOrgId(c);
+  const began = Date.now();
+  const results: { id: string; ok: boolean; status: number; error: string | null; invoiceHeld?: string }[] = [];
+  const plainDb = c.var.DB;
+  c.set("DB", fewTrips(plainDb));
+  const pathOf = (id: string) => `/api/delivery-orders/${encodeURIComponent(id)}`;
+  try {
+    // All asked before the first save: a check that breaks must not hide what was already saved.
+    const refused = await Promise.all(ids.map((id) => denyForeignRecord(c, "delivery_order", id)));
+    for (const [i, id] of ids.entries()) {
+      const start = Date.now();
+      let res =
+        start - began > START_ORDERS_FOR_MS
+          ? c.json({ success: false, error: "Not saved: the server is slow right now. Please try this order again." }, 503)
+          : refused[i];
+      if (!res) {
+        // Started together, so the log's "before" travels with the save's own reads.
+        const ahead = c.var.DB !== plainDb ? readAheadOfScan(c.var.DB, id, status, orgId) : null;
+        await runWatched(c, { watches: [deliveryOrderWatch(c.var.DB, id)] }, async () => {
+          await ahead;
+          res = await applyDeliveryOrderUpdate(c, id, { status }, { withoutData: true });
+        });
+      }
+      const said = (await res!.json()) as { error?: string };
+      const { ok, status: code } = res!;
+      results.push({ id, ok, status: code, error: ok ? null : (said.error ?? null) });
+      // The answer is a 200 whatever happened to one order, so its failure is reported by itself.
+      if (!ok) emitRequest(c, pathOf(id), code, code >= 500 ? (said.error ?? "").slice(0, 200) : "", [Date.now() - start, 0, 0, 0]);
+    }
+    if (status === "DELIVERED") {
+      // Only a message, as in fetchOrderWithItems: the orders are saved, so it must not fail the answer.
+      try {
+        const { results: open } = await c.var.DB.prepare(
+          `SELECT id, doNo, status, salesOrderId FROM delivery_orders WHERE status = 'DELIVERED' AND id IN (${ids.map(() => "?").join(",")})`,
+        )
+          .bind(...ids)
+          .all<{ id: string; doNo: string; status: string; salesOrderId: string | null }>();
+        for (const row of open ?? []) {
+          const one = results.find((r) => r.id === row.id && r.ok);
+          const why = one && (await noPriceHold(c.var.DB, row));
+          if (why) one.invoiceHeld = why;
+        }
+      } catch (err) {
+        console.warn("[delivery-orders] bulk price check failed:", err instanceof Error ? err.message : err);
+      }
+    }
+  } finally {
+    // The emails run after the answer and must ask for themselves.
+    c.set("DB", plainDb);
+  }
+  return c.json({ success: true, data: { results } });
+}
 
 // ---------------------------------------------------------------------------
 // POST /api/delivery-orders/packing-list-first — Packing-List-first dispatch.
@@ -1757,21 +1848,8 @@ app.post("/:id/resolve-incomplete", async (c) => {
       }
     }
 
-    // Best-effort customer invoice notice — same one the complete path sends.
-    // Idempotent (deliveredEmailAt claim) and never blocks the resolve.
-    if (dc.createdInvoice) {
-      try {
-        const noticeRes = await queueDoCustomerNotice(c, id, {
-          kind: "DELIVERED",
-        });
-        await noticeRes.json().catch(() => undefined);
-      } catch (noticeErr) {
-        console.warn(
-          `[resolve-incomplete] ${existing.doNo}: invoice notice failed:`,
-          noticeErr instanceof Error ? noticeErr.message : noticeErr,
-        );
-      }
-    }
+    // The complete path's own notice, sent after the answer: drawing the PDF held it up.
+    if (dc.createdInvoice) fireCustomerNoticeBestEffort(c, id, "DELIVERED");
 
     await emitAudit(c, {
       resource: "delivery-orders",
@@ -2002,16 +2080,17 @@ app.post("/:id/reverse-to-dispatched", async (c) => {
     // Same best-effort read as the cancel: no tables means no return.
     try {
       const ret = await c.var.DB.prepare(
-        `SELECT id AS "id", status AS "status"
-           FROM delivery_returns WHERE delivery_order_id = ? LIMIT 1`,
+        // A cancelled return gave everything back already (as in the cancel).
+        `SELECT return_no AS "no"
+           FROM delivery_returns WHERE delivery_order_id = ? AND status <> 'CANCELLED' LIMIT 1`,
       )
         .bind(id)
-        .first<{ id: string; status: string }>();
+        .first<{ no: string }>();
       if (ret) {
         return c.json(
           {
             success: false,
-            error: `Cannot reverse ${existing.doNo}: a Delivery Return (${ret.id}, ${ret.status}) has already taken goods back from it. Handle the remaining lines through the return instead.`,
+            error: `Cannot reverse ${existing.doNo}: delivery return ${ret.no} already took goods back from it. If that return was a mistake, cancel it first; otherwise use a delivery return for the other lines too.`,
           },
           409,
         );
@@ -2257,13 +2336,15 @@ app.get("/:id/billable-lines", async (c) => {
   if (denied) return denied;
   const id = c.req.param("id");
   const doRow = await c.var.DB.prepare(
-    "SELECT id, doNo, status FROM delivery_orders WHERE id = ?",
+    "SELECT id, doNo, status, salesOrderId FROM delivery_orders WHERE id = ?",
   )
     .bind(id)
-    .first<{ id: string; doNo: string; status: string }>();
+    .first<{ id: string; doNo: string; status: string; salesOrderId: string | null }>();
   if (!doRow) {
     return c.json({ success: false, error: "Delivery order not found" }, 404);
   }
+  const held = await noPriceHold(c.var.DB, doRow);
+  if (held) return c.json({ success: false, error: held }, 409);
   // The read has to self-apply too: this is the first thing the invoice dialog
   // touches, and on a deployment where nothing has invoiced yet the columns
   // would not exist. Migration files are inert here (CLAUDE.md).

@@ -46,6 +46,7 @@ import { buildSoDetailListingAoa } from "@/lib/so-detail-listing";
 import { z } from "zod";
 import { figureOrDash } from "@/lib/loading-figure";
 import { orderProgressUrl, progressByOrder, type OrderProgress, type OrderProgressResp } from "@/lib/order-list-progress";
+import { partDelivered } from "@/lib/so-part-delivered";
 import { deptLabel, statusLabel } from "@/lib/status-labels";
 import { specialWords } from "../../lib/special-order-surcharge";
 
@@ -826,6 +827,7 @@ export default function SalesPage() {
     {
       key: "totalQty",
       label: "Qty",
+      filterAccessor: (row: SalesOrder) => row.items.reduce((s, i) => s + i.quantity, 0),
       type: "number",
       width: "55px",
       align: "right" as const,
@@ -855,8 +857,10 @@ export default function SalesPage() {
         }
         // Still being made — keep the production-progress detail
         // operators rely on (filter still buckets it as "In production").
+        const totalQty = row.items.reduce((s, i) => s + i.quantity, 0);
+        const deliveredQty = deliveredQtyMap[row.companySOId] ?? 0;
+        const part = partDelivered(row.status, deliveredQty, totalQty);
         if (row.status === "CONFIRMED" || row.status === "IN_PRODUCTION") {
-          const totalQty = row.items.reduce((s, i) => s + i.quantity, 0);
           if (!linkedPOMap) return <span className="text-[#9CA3AF]">—</span>;
           const linkedPOs = linkedPOMap[row.id] || [];
           const completedPOs = linkedPOs.filter(
@@ -880,6 +884,16 @@ export default function SalesPage() {
             );
           }
           const outstandingPOs = totalPOs - completedPOs;
+          if (part) {
+            return (
+              <span
+                className="font-semibold text-[#3E6570]"
+                title={`${deliveredQty} of ${totalQty} pcs delivered, ${outstandingPOs} of ${totalPOs} production orders still open`}
+              >
+                {part}
+              </span>
+            );
+          }
           if (outstandingPOs > 0) {
             return (
               <span className="font-semibold text-[#9C6F1E]">
@@ -896,8 +910,6 @@ export default function SalesPage() {
         // order isn't shown as if the whole thing already went out (the SO flips
         // to SHIPPED the moment ONE line ships). deliveredQty = pieces already on
         // a delivered DO; totalQty = the order's own quantity.
-        const totalQty = row.items.reduce((s, i) => s + i.quantity, 0);
-        const deliveredQty = deliveredQtyMap[row.companySOId] ?? 0;
         if (row.status === "INVOICED") {
           return <span className="text-[#4F7C3A]">Invoiced</span>;
         }
@@ -907,14 +919,14 @@ export default function SalesPage() {
         if (totalQty > 0 && deliveredQty >= totalQty) {
           return <span className="text-[#4F7C3A]">Delivered</span>;
         }
-        if (deliveredQty > 0) {
+        if (part) {
           // PARTIALLY delivered — show how many pieces are actually out.
           return (
             <span
               className="font-semibold text-[#3E6570]"
               title={`${deliveredQty} of ${totalQty} pcs delivered`}
             >
-              {deliveredQty}/{totalQty} delivered
+              {part}
             </span>
           );
         }
@@ -942,6 +954,7 @@ export default function SalesPage() {
           {
             key: "currentDept",
             label: "Current Dept",
+            filterAccessor: (row: SalesOrder) => aggregateServiceOrderProgress(linkedPOMap?.[row.id]).dept || "",
             type: "text" as const,
             width: "120px",
             render: (_value: unknown, row: SalesOrder) => {
@@ -956,6 +969,7 @@ export default function SalesPage() {
           {
             key: "poProgress",
             label: "Progress",
+            filterAccessor: (row: SalesOrder) => aggregateServiceOrderProgress(linkedPOMap?.[row.id]).progress ?? "",
             type: "number" as const,
             width: "130px",
             render: (_value: unknown, row: SalesOrder) => {

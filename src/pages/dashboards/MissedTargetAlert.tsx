@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { formatCurrency } from "@/lib/utils";
 import { pushEscape } from "@/lib/escape-stack";
 import { getCurrentUser } from "@/lib/auth";
+import { usePermissions } from "@/lib/use-permission";
 import { isAcked, markAcked } from "./missed-target-ack";
 import { dayLabel } from "./dashboard-shared-lib";
 
@@ -22,14 +23,19 @@ export function MissedTargetAlert() {
   const btn = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<() => void>(() => {});
 
+  // The same gate as the server (requireReadOrDashboardTab "dashboard" / "operations").
+  const { hasPermission, dashboardTabs } = usePermissions();
+  const may = hasPermission("dashboard", "read") || !!dashboardTabs?.includes("operations");
+
   useEffect(() => {
+    if (!may) return;
     let live = true;
     fetch("/api/dashboard/overview/missed-target")
       .then((r) => (r.ok ? r.json() : null))
       .then((j: unknown) => { const a = (j as { alert?: Missed | null } | null)?.alert; if (live && a && !isAcked(getCurrentUser()?.id, a.day)) setAlert(a); })
       .catch(() => {});
     return () => { live = false; };
-  }, []);
+  }, [may]);
 
   // Open: focus the button, register on the shared Esc stack; close: record seen, give focus back.
   useEffect(() => {

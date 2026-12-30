@@ -18,6 +18,8 @@
 // that file will be repurposed for the shipment role (DO equivalent for
 // CO) — see PR 3.
 // ---------------------------------------------------------------------------
+import { fewTrips, joinedBatch } from "../lib/db-reads";
+import { tuples } from "../lib/sql-values";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
@@ -680,7 +682,7 @@ app.post("/", async (c) => {
     const customer = await c.var.DB.prepare(
       "SELECT id, name FROM customers WHERE id = ?",
     )
-      .bind(body.customerId)
+      .bind(body.customerId ?? null)
       .first<{ id: string; name: string }>();
     if (!customer) {
       return c.json({ success: false, error: "Customer not found" }, 400);
@@ -1751,8 +1753,9 @@ app.post("/:id/confirm", async (c) => {
 
   // Build production orders via the shared service. The same function SO
   // confirm uses — sourceType discriminates which FK column gets written.
+  const few = fewTrips(c.var.DB);
   const result = await createProductionOrdersForOrder(
-    c.var.DB,
+    few,
     {
       id: orderRow.id,
       sourceType: "CO",
@@ -1787,13 +1790,13 @@ app.post("/:id/confirm", async (c) => {
   const stmts = [...result.statements];
   if (!result.preExisting) {
     stmts.push(
-      c.var.DB.prepare(
+      few.prepare(
         "UPDATE consignment_orders SET status = 'CONFIRMED', updated_at = ? WHERE id = ?",
       ).bind(new Date().toISOString(), id),
     );
   }
   if (stmts.length > 0) {
-    await c.var.DB.batch(stmts);
+    await joinedBatch(few, stmts);
     await invalidateProductionListCaches(c, getOrgId(c));
   }
   if (!result.preExisting) {
@@ -2143,7 +2146,7 @@ app.put("/:id", async (c) => {
       const cfgSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "specials", coPutCustomerId);
       const cfgSofaSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "sofaSpecials", coPutCustomerId);
       const cfgHeightsForPricing = await loadHeightsConfig(c.var.DB, coPutCustomerId);
-      const coPutLinePricer = createLinePricer(c.var.DB, coPutCustomerId, coPutAsOf);
+      const coPutLinePricer = createLinePricer(fewTrips(c.var.DB), coPutCustomerId, coPutAsOf);
       const newRows = await Promise.all(
         rawPutItems.map(async (it, idx) => {
           const qty = Number(it.quantity) || 1;
@@ -2199,6 +2202,7 @@ app.put("/:id", async (c) => {
             fabricCode: String(it.fabricCode ?? ""),
             seatHeight: seatHeightOf(it, snapped.sizeCode || null, snapped.sizeLabel || null),
             incomingSen: isSofa ? 0 : incomingBase,
+            shownSen: incomingBase,
           });
           const unitPrice = calculateUnitPrice({
             basePriceSen: basePrice,
@@ -2243,9 +2247,14 @@ app.put("/:id", async (c) => {
       );
       // Sofa combo renegotiation — same engine as Sales Orders.
       await runSofaComboPass(c.var.DB, coPutCustomerId, newRows, rawPutItems, coPutAsOf);
-      let runningSubtotal = 0;
-      for (const r of newRows) {
-        runningSubtotal += r.lineTotalSen;
+      const itemRows = newRows.map((r) => [
+        r.id, r.consignmentOrderId, r.lineNo, r.lineSuffix,
+        r.productId, r.productCode, r.productName, r.itemCategory, r.sizeCode, r.sizeLabel,
+        r.fabricCode, r.quantity, r.gapInches, r.divanHeightInches, r.divanPriceSen,
+        r.legHeightInches, r.legPriceSen, r.specialOrder, r.specialOrderPriceSen, r.customSpecials,
+        r.totalHeightPriceSen, r.basePriceSen, r.unitPriceSen, r.discountSen, r.lineTotalSen, r.notes,
+      ]);
+      if (itemRows.length > 0) {
         stmts.push(
           c.var.DB.prepare(
             `INSERT INTO consignment_order_items (id, consignmentOrderId, lineNo, lineSuffix,
@@ -2253,39 +2262,12 @@ app.put("/:id", async (c) => {
                fabricCode, quantity, gapInches, divanHeightInches, divanPriceSen,
                legHeightInches, legPriceSen, specialOrder, specialOrderPriceSen, customSpecials,
                totalHeightPriceSen, basePriceSen, unitPriceSen, discountSen, lineTotalSen, notes)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          ).bind(
-            r.id,
-            r.consignmentOrderId,
-            r.lineNo,
-            r.lineSuffix,
-            r.productId,
-            r.productCode,
-            r.productName,
-            r.itemCategory,
-            r.sizeCode,
-            r.sizeLabel,
-            r.fabricCode,
-            r.quantity,
-            r.gapInches,
-            r.divanHeightInches,
-            r.divanPriceSen,
-            r.legHeightInches,
-            r.legPriceSen,
-            r.specialOrder,
-            r.specialOrderPriceSen,
-            r.customSpecials,
-            r.totalHeightPriceSen,
-            r.basePriceSen,
-            r.unitPriceSen,
-            r.discountSen,
-            r.lineTotalSen,
-            r.notes,
-          ),
+             VALUES ${tuples(itemRows)}`,
+          ).bind(...itemRows.flat()),
         );
       }
-      subtotalSen = runningSubtotal;
-      totalSen = runningSubtotal;
+      subtotalSen = newRows.reduce((sum, r) => sum + r.lineTotalSen, 0);
+      totalSen = subtotalSen;
 
       // HK-0208 — Option D rebuild, the SO PUT's twin. The gate above proved
       // every job card is still WAITING, so a change to what production is

@@ -71,7 +71,7 @@ app.get("/", async (c) => {
   }
 
   const where: string[] = [
-    "i.status != 'CANCELLED'",
+    "i.status NOT IN ('DRAFT','CANCELLED')", // as every other sales figure
     "i.invoiceDate IS NOT NULL",
     "i.invoiceDate != ''",
   ];

@@ -379,6 +379,7 @@ export default function SalesPage() {
     {
       key: "totalQty",
       label: "Qty",
+      filterAccessor: (row: ConsignmentOrder) => row.items.reduce((s, i) => s + i.quantity, 0),
       type: "number",
       width: "55px",
       align: "right" as const,
@@ -391,6 +392,7 @@ export default function SalesPage() {
     {
       key: "outstanding",
       label: "Outstanding",
+      noFilter: true,
       type: "text",
       width: "100px",
       sortable: true,

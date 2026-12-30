@@ -58,7 +58,7 @@ const CSRF_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 // person unsure whether it ran (review 2026-12-15). The same for Approve all /
 // selected and for a stand-in's Approve (owner 2026-12-22: a large batch import
 // showed "signal is aborted without reason").
-export const NO_TIMEOUT_PATH = /^\/api\/(scan-queue\/batch\/[^/]+\/work|scan-po\/extract|scan-supplier\/extract|reports\/board|accounting\/cashflow-forecast|accounting\/bs-forecast|mcp-admin\/me\/(approvals\/bulk|approvals\/[^/]+\/(approve|continue|retry|repropose-remaining)|delegated\/[^/]+\/approve))$/;
+export const NO_TIMEOUT_PATH = /^\/api\/(scan-queue\/batch\/[^/]+\/work|scan-po\/extract|scan-supplier\/extract|reports\/board(\/part)?|accounting\/cashflow-forecast|accounting\/bs-forecast|mcp-admin\/me\/(approvals\/bulk|approvals\/[^/]+\/(approve|continue|retry|repropose-remaining)|delegated\/[^/]+\/approve))$/;
 
 function pathOf(url: string): string {
   try {
@@ -176,6 +176,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
         // 0 = aborted / network-level fail. The dashboard groups these as
         // "didn't return a response" — distinct from 4xx/5xx server errors.
         status: 0,
+        why: aborted ? "late" : (err as { name?: unknown } | null)?.name === "AbortError" ? "left" : "broken",
         duration: performance.now() - t0,
       });
     }
@@ -193,6 +194,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       endpoint: pathOf(url),
       method: methodOf(input, init),
       status: aborted ? 0 : response.status,
+      why: "late",
       duration: performance.now() - t0,
     });
   }

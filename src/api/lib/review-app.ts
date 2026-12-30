@@ -10,6 +10,8 @@
 //     (REVIEW_FILES), never to the business's storage;
 //   * the routes that machines call (scheduled jobs, webhooks, connectors) are
 //     closed;
+//   * the two shared reviewer sign-ins cannot be changed or removed, and wrong
+//     tries elsewhere do not lock them (review-sign-ins.ts);
 //   * sessions and tokens carry the "rv_" mark outside and lose it inside, and
 //     an unmarked one is dropped before the app sees it.
 // ---------------------------------------------------------------------------
@@ -27,6 +29,8 @@ import {
 } from "./review-route";
 import { scopedKv } from "./site-scope";
 import { REVIEW_BANNER_COOKIE } from "../../lib/review-cookie";
+import { forgetSharedTries, keepSharedSignIns } from "./review-sign-ins";
+import { isStandInRead, queryOn, standIn, type Query } from "./review-stand-ins";
 
 /** Prefixes nobody may reach on the review copy. */
 export const CLOSED_IN_REVIEW = [
@@ -235,6 +239,7 @@ export function reviewHandler(
   check: (connectionString: string) => Promise<string[]> = checkReviewLogin,
   timeoutMs = CHECK_TIMEOUT_MS,
   charge: (connectionString: string, bytes: number) => Promise<boolean> = chargeWrite,
+  query: (connectionString: string) => Query = queryOn,
 ) {
   let checkedAt = 0;
   let fileKey = "";
@@ -242,7 +247,8 @@ export function reviewHandler(
     try {
       const path = routedPath(request.url);
       if (path === null) return refuse(400, "This address cannot be read.");
-      if (CLOSED_IN_REVIEW.some((p) => path === p || path.startsWith(p.endsWith("/") ? p : `${p}/`))) {
+      // A closed path stays closed to the app; only the exact reads review-stand-ins.ts answers get past here.
+      if (!isStandInRead(request.method, path) && CLOSED_IN_REVIEW.some((p) => path === p || path.startsWith(p.endsWith("/") ? p : `${p}/`))) {
         return refuse(403, "This is not available in the review copy.");
       }
       const url = env.HYPERDRIVE?.connectionString;
@@ -256,6 +262,9 @@ export function reviewHandler(
         checkedAt = Date.now();
       }
       if (REMOVAL_PATHS.includes(path)) return removalAnswer(request.method);
+      const kept = await keepSharedSignIns(request, path, query(url));
+      if (kept) return await marked(path, kept);
+      await forgetSharedTries(request, path, query(url));
       let taken = 0;
       if (changesData(request.method, path)) {
         const size = Number(request.headers.get("content-length")) || (await request.clone().arrayBuffer()).byteLength;
@@ -264,7 +273,9 @@ export function reviewHandler(
       }
       const inner = await unmarked(request);
       if (env.REVIEW_FILES && !fileKey) fileKey = await fileKeyOf(env.SESSION_CACHE);
-      const response = await app.fetch(inner, reviewEnv(env, fileKey) as never, ctx as never);
+      const copy = reviewEnv(env, fileKey);
+      const send = async (r: Request) => app.fetch(r, copy as never, ctx as never);
+      const response = (await standIn(inner, path, send, query(url))) ?? (await send(inner));
       // A refused change stored nothing.
       if (taken && response.status >= 400) await soon(charge(url, -taken), timeoutMs).catch(() => false);
       return await marked(path, response);

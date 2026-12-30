@@ -660,6 +660,7 @@ export default function SofaCombosPage() {
     {
       key: "actions",
       label: "",
+      noFilter: true,
       width: "120px",
       align: "right",
       render: (_v, r) => (

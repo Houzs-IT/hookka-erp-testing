@@ -12,6 +12,7 @@
 //   · send every stored field back as it was;
 //   · when the operator changed the thing a surcharge is priced from (a height, the special-order
 //     text) and did not touch the surcharge itself, OMIT that surcharge so the server re-prices it;
+//   · the same for the unit price when the product or the fabric changed (`priceFromList`);
 //   · never turn a stored null into 0, or a blank into something else.
 // Pure; the sheet owns the fetch.
 // ---------------------------------------------------------------------------
@@ -67,6 +68,7 @@ export function editItemFromServer(raw: Raw, idx: number): ReviewItem {
     repairScope: raw.repairScope ?? null,
     orig: {
       productCode: str(raw.productCode),
+      fabricCode: str(raw.fabricCode),
       gap, divan, leg,
       specialOrder: str(raw.specialOrder),
       seatHeight: seat,
@@ -123,6 +125,15 @@ export function editHeaderFromDoc(doc: Raw): SoEditHeader {
   };
 }
 
+/** The product or the fabric changed and the price was not touched: the old price belongs to the old
+ *  choice, so it is left out and the server takes the customer's / product's list price (as desktop's
+ *  edit page does on the screen). */
+export function priceFromList(it: ReviewItem): boolean {
+  const o = it.edit?.id ? it.edit.orig : null;
+  return !!o && rmToSen(it.priceRm) === o.basePriceSen
+    && (it.productCode.trim() !== o.productCode || it.fabricCode.trim() !== o.fabricCode);
+}
+
 /** The lines as PUT /api/sales-orders/:id expects them. See the file header for the price rules. */
 export function soEditItemsBody(items: ReviewItem[]): Raw[] {
   return items.map((it) => {
@@ -151,7 +162,7 @@ export function soEditItemsBody(items: ReviewItem[]): Raw[] {
       ...(sofa ? { seatHeight: seat } : {}),
       fabricCode: it.fabricCode.trim(),
       quantity: Number(it.qty) > 0 ? Number(it.qty) : 1,
-      basePriceSen: rmToSen(it.priceRm),
+      ...(priceFromList(it) ? {} : { basePriceSen: rmToSen(it.priceRm) }),
       // Heights: an untouched null stays null (the old form turned blanks into undefined / 0).
       gapInches: gapSame && e ? e.orig.gap : gap,
       divanHeightInches: divanSame && e ? e.orig.divan : divan,
@@ -291,7 +302,7 @@ export function itemFromFormLine(line: Raw, idx: number): ReviewItem {
       id: "", productId: "", productName: str(line.productName), sizeCode: "", sizeLabel: str(line.sizeLabel),
       legPriceRm: rmOrBlank(sen(line.legPriceSen)), divanPriceRm: rmOrBlank(sen(line.divanPriceSen)), specialPriceRm: "",
       discountRm: rmOrBlank(sen(line.discountSen)), repairScope: null,
-      orig: { productCode: "", gap: null, divan: null, leg: null, specialOrder: "", seatHeight: "", basePriceSen: 0, legPriceSen: 0, divanPriceSen: 0, specialOrderPriceSen: 0, totalHeightPriceSen: 0 },
+      orig: { productCode: "", fabricCode: "", gap: null, divan: null, leg: null, specialOrder: "", seatHeight: "", basePriceSen: 0, legPriceSen: 0, divanPriceSen: 0, specialOrderPriceSen: 0, totalHeightPriceSen: 0 },
     };
   }
   return item;

@@ -155,7 +155,8 @@ function rawOf(database) {
   };
 }
 
-const READ = /^\s*(SELECT|WITH)\b/i;
+// joinedBatch sends its writes as WITH w0 AS (UPDATE ...) SELECT 1: that is no read.
+const READ = /^\s*(SELECT|WITH)\b(?![\s\S]*\b(?:INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b)/i;
 
 /** The app's adapter over a new database, with `raw` and the hooks the SQLite factories have. */
 export function pgDatabase(template = FIXTURE_TABLES) {

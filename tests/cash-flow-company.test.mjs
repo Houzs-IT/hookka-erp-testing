@@ -47,3 +47,15 @@ test("another company's rows are neither listed nor changed", needsSqlite, async
   assert.equal(d.all("SELECT balanceSen FROM bank_accounts WHERE id = 'theirs'")[0].balanceSen, 7);
   assert.equal(d.all("SELECT isReconciled FROM bank_transactions WHERE id = 't2'")[0].isReconciled, 0);
 });
+
+test("a draft invoice is not money coming in", needsSqlite, async () => {
+  const due = new Date(Date.now() + 9 * 86_400_000).toISOString().slice(0, 10);
+  const inv = (id, status, totalSen) => ({ id, status, dueDate: due, totalSen, paidAmount: 0, orgId: "hookka" });
+  const d = sqliteD1(DDL, { invoices: [inv("a", "SENT", 1000), inv("b", "DRAFT", 70000), inv("c", "CANCELLED", 500000)] });
+  const app = new Hono();
+  app.use("*", async (c, next) => { c.set("DB", d.DB); c.set("userRole", "SUPER_ADMIN"); c.set("orgId", "hookka"); await next(); });
+  app.route("/", cashFlow);
+  const body = await (await app.request("/")).text();
+  assert.match(body, /:1000\b/);
+  assert.doesNotMatch(body, /71000|70000/);
+});

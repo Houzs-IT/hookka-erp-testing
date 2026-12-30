@@ -32,6 +32,7 @@ import { CustomerOverdueSetsCard } from "./CustomerOverdueSetsCard";
 import { UpcomingDueOrdersCard } from "./UpcomingDueOrdersCard";
 import type { CategoryFilter, ProductionFilter } from "@/api/lib/customer-overdue-sets";
 import type { OverdueSetsSummary, UpcomingDueSummary } from "@/api/lib/customer-overdue-sets";
+import { usePermissions } from "@/lib/use-permission";
 
 // Today, in the app's own local date. Used to cap the zero-fill: a future day
 // has no rows because it has not happened, which is not the same as a day that
@@ -181,7 +182,10 @@ function SalesOrdersViewImpl({
   // still needed; future buckets show the keyed target only.
   const fcUnit: "month" | "quarter" | "year" = period.mode === "ytd" ? "year" : quarterOfPeriod(period) ? "quarter" : "month";
   const tFc = useSeriesToggle();
-  const { data: fcResp, failure: fcFailure } = useCachedJson<{ data?: { months?: Record<string, { salesSen?: number }> } }>("/api/accounting/forecast");
+  // Asked only by those who may read it; while the rights are unknown nobody is told "no access".
+  const { loading: rightsLoading, hasPermission } = usePermissions();
+  const mayForecast = hasPermission("accounting", "read");
+  const { data: fcResp, failure: fcFailure } = useCachedJson<{ data?: { months?: Record<string, { salesSen?: number }> } }>(mayForecast ? "/api/accounting/forecast" : null);
   const { data: invResp, loading: invLoading } = useCachedJson<{ data?: { month: string; totalSen: number }[] }>("/api/invoices/monthly-totals");
   const forecast = useMemo(() => {
     const curYm = todayYmd.slice(0, 7);
@@ -225,7 +229,8 @@ function SalesOrdersViewImpl({
     const at = out.findIndex((r) => r.inProgress);
     return out.slice(Math.max(0, at - 6), at + 7);
   }, [invResp, fcResp, fcUnit]);
-  const fcNoAccess = !fcResp && fcFailure != null;
+  const fcNoAccess = !rightsLoading && (!mayForecast || fcFailure?.status === 403);
+  const fcLost = !fcNoAccess && !fcResp && fcFailure != null;
   const fcNone = !!fcResp && forecast.every((r) => r.Target == null);
   const fcNow = forecast.find((r) => r.inProgress);
 
@@ -367,6 +372,7 @@ function SalesOrdersViewImpl({
             <p className="mt-0.5 text-xs text-[#9CA3AF]">
               By {fcUnit} · actual = invoiced (by invoice date) · target = sales keyed in Forecast P&L
               {fcNoAccess && " · the target needs Accounting access"}
+              {fcLost && " · the target could not be loaded"}
               {fcNone && " · no sales keyed in Forecast P&L yet"}
               {fcNow && fcNow.targetSen != null && (
                 <> · {fcNow.month} invoiced so far {formatCurrency(fcNow.actualSen)} of {formatCurrency(fcNow.targetSen)} target ({Math.round((fcNow.actualSen / Math.max(1, fcNow.targetSen)) * 100)}%)</>

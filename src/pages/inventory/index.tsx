@@ -760,6 +760,7 @@ const fgColumns: Column<FGItem>[] = [
   {
     key: "unitCost",
     label: "Unit Cost (RM)",
+    noFilter: true,
     align: "right",
     render: (_v, row) => (
       <span className="text-[#1F1D1B] tabular-nums">
@@ -770,6 +771,7 @@ const fgColumns: Column<FGItem>[] = [
   {
     key: "stockValue",
     label: "Stock Value (RM)",
+    noFilter: true,
     align: "right",
     render: (_v, row) => {
       const total = totalFGValueSen(row.id);
@@ -787,6 +789,7 @@ const fgColumns: Column<FGItem>[] = [
   {
     key: "fgAge",
     label: "Age (FIFO)",
+    noFilter: true,
     align: "right",
     render: (_v, row) => renderAgeCell(oldestFGAgeDays(row.id)),
   },

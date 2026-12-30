@@ -529,6 +529,7 @@ export default function SupplierDetailPage() {
     {
       key: "actions",
       label: "Actions",
+      noFilter: true,
       width: "90px",
       align: "right",
       render: (_val: unknown, row: SkuBinding) => (

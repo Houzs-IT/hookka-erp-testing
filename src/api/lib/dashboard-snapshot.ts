@@ -323,7 +323,7 @@ export function overviewFeedCopy(
 export async function readOverviewFeed<T extends Record<string, unknown>>(
   db: D1Database,
   orgId: string,
-  feed: { version: string; period: string; todayYmd: string; crossDay: boolean; sourceTables: readonly string[]; maxStaleMs?: number },
+  feed: { version: string; period: string; todayYmd: string; crossDay: boolean; sourceTables: readonly string[]; maxStaleMs?: number; /** wait for the rebuild of an old copy */ wait?: boolean },
   compute: () => Promise<T>,
   c?: Parameters<typeof withSnapshot>[5],
   onRevalidated?: () => void | Promise<void>,
@@ -341,7 +341,7 @@ export async function readOverviewFeed<T extends Record<string, unknown>>(
     copy.cacheKey,
     c,
     {
-      staleWhileRevalidate: true,
+      staleWhileRevalidate: !feed.wait,
       maxAgeMs: copy.maxAgeMs,
       maxStaleMs: feed.maxStaleMs,
       onRevalidated,

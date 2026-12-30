@@ -17,6 +17,7 @@
 //   ├ Total   N SETS   …   M ITEMS   (grand piece breakdown)            │
 //   └ signatures / footer                                               ┘
 // ---------------------------------------------------------------------------
+import { embedLogo } from "./pdf-logo";
 import { PDFDocument, StandardFonts, degrees, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 // Chinese names (review H1-1): a CJK font is embedded (subset) only when the
 // document carries CJK text; otherwise Helvetica only, exactly as before.
@@ -135,14 +136,6 @@ export function stampCancelledPages(pdf: PDFDocument, font: PDFFont): void {
 }
 
 const LOGO_ASPECT = 2038 / 907;
-
-function b64ToBytes(b64: string): Uint8Array {
-  const clean = b64.replace(/^data:image\/png;base64,/, "");
-  const bin = atob(clean);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return bytes;
-}
 
 function money(sen: number): string {
   return ((Number(sen) || 0) / 100).toLocaleString("en-MY", {
@@ -336,7 +329,7 @@ export async function buildUnifiedDocPdf(
   let page = pdf.addPage([PAGE_W, PAGE_H]);
 
   const logo = data.logoPngBase64
-    ? await pdf.embedPng(b64ToBytes(data.logoPngBase64)).catch(() => null)
+    ? await embedLogo(pdf, data.logoPngBase64).catch(() => null)
     : null;
   const logoH = 34;
   const logoW = logoH * LOGO_ASPECT;

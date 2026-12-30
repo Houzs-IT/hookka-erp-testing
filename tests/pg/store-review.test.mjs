@@ -228,6 +228,157 @@ test("My Pay shows the reviewer's finalised payslip and prints it", async () => 
   assert.ok(!paper.includes(SECRET));
 });
 
+test("nothing a reviewer presses can change, lock or remove a shared sign-in", async () => {
+  const [{ id: userId }] = await rows("SELECT id FROM review.users WHERE email = 'reviewer@store-review.invalid'");
+  const other = new Map();
+  const second = await call("POST", "/api/auth/login", { body: { email: "reviewer@store-review.invalid", password: PASSWORD }, jar: other });
+  assert.equal(second.status, 200, second.text);
+  const [session] = (await call("GET", "/api/auth/sessions", { jar: office })).body.data.filter((s) => !s.current);
+  const newPassword = "Another-Passphrase-9630";
+  const attempts = [
+    ["POST", "/api/auth/change-password", { oldPassword: PASSWORD, newPassword }],
+    ["POST", "/api/auth/reset-password", { token: "rv_x", newPassword }],
+    ["POST", "/api/auth/totp/setup-start", {}],
+    ["POST", "/api/auth/totp/enroll", {}],
+    ["POST", "/api/auth/totp/setup-confirm", { code: "000000" }],
+    ["POST", "/api/auth/totp/disable", { password: PASSWORD }],
+    ["POST", "/api/auth/sessions/revoke-others", {}],
+    ["DELETE", `/api/auth/sessions/${session.id}`],
+    ["PUT", `/api/users/${userId}`, { isActive: false, email: "moved@store-review.invalid" }],
+    ["DELETE", `/api/users/${userId}`],
+    ["POST", `/api/users/${userId}/reset-password`, { password: newPassword }],
+    ["POST", `/api/users/${userId}/reset-2fa`, {}],
+    ["PUT", `/api/user-permissions/${userId}`, { overrides: [] }],
+    ["DELETE", `/api/user-permissions/${userId}`],
+    ["PUT", "/api/organisations", { activeOrgId: "ohana" }],
+    ["POST", "/api/worker-auth/reset-pin", { empNo: "REVIEW01", phoneLast4: built.phoneLast4, newPin: "135790" }],
+    ["PUT", "/api/workers/rv-worker-01", { status: "INACTIVE", resignedAt: "2020-01-01" }],
+    ["DELETE", "/api/workers/rv-worker-01"],
+    ["POST", "/api/workers/rv-worker-01/set-pin", { pin: "135790" }],
+    ["POST", "/api/workers/bulk-generate-pins", {}],
+    ["POST", "/api/workers", { name: "Demo Twin", empNo: "review01", departmentId: "rv-dept-1" }],
+    ["PUT", "/api/workers/rv-worker-02", { empNo: "Review-01" }],
+    ["POST", "/api/workers", { name: "Demo Twin", empNo: ["REVIEW01"], departmentId: "rv-dept-1" }],
+    ["PUT", "/api/workers/rv-worker-02", { empNo: ["REVIEW01"] }],
+  ];
+  for (const [method, path, body] of attempts) {
+    const what = `${method} ${path}`;
+    const answer = await call(method, path, { body, jar: office });
+    assert.equal(answer.status, 409, `${what}: ${answer.text}`);
+    assert.match(answer.body.error, /shared by the app reviewers/, what);
+    const jar = new Map();
+    const signIn = await call("POST", "/api/auth/login", { body: { email: "reviewer@store-review.invalid", password: PASSWORD }, jar });
+    assert.equal(signIn.status, 200, `office after ${what}: ${signIn.text}`);
+    assert.ok(!signIn.body.totpRequired, what);
+    const worker = await call("POST", "/api/worker-auth/login", { body: { empNo: "REVIEW01", pin: "246810" } });
+    assert.ok(worker.body.token, `worker after ${what}: ${worker.text}`);
+    assert.equal((await call("GET", "/api/auth/me", { jar: office })).status, 200, what);
+    assert.equal((await call("GET", "/api/auth/me", { jar: other })).status, 200, `the other reviewer after ${what}`);
+    assert.equal((await call("GET", "/api/worker-auth/me", { headers: phone })).status, 200, what);
+  }
+  const removal = await call("POST", "/api/worker/account-removal", { headers: phone, body: {} });
+  assert.equal(removal.status, 201, removal.text);
+  assert.equal((await call("GET", "/api/worker-auth/me", { headers: phone })).status, 200);
+  const edit = await call("PUT", "/api/workers/rv-worker-02", { jar: office, body: { position: "Operator" } });
+  assert.equal(edit.status, 200, `other invented people stay editable: ${edit.text}`);
+});
+
+test("wrong tries from many addresses do not lock a shared sign-in", async () => {
+  const from = (n) => ({ "cf-connecting-ip": `203.0.113.${n}` });
+  const email = "reviewer@store-review.invalid";
+  for (let n = 1; n <= 35; n++) {
+    const wrong = await call("POST", "/api/worker-auth/login", { body: { empNo: "REVIEW01", pin: "000000" }, headers: from(n) });
+    assert.equal(wrong.status, 401, `wrong PIN ${n}: ${wrong.text}`);
+  }
+  for (let n = 1; n <= 25; n++) {
+    const wrong = await call("POST", "/api/auth/login", { body: { email, password: "Wrong-Passphrase-0000" }, headers: from(n) });
+    assert.equal(wrong.status, 401, `wrong password ${n}: ${wrong.text}`);
+  }
+  const worker = await call("POST", "/api/worker-auth/login", { body: { empNo: "REVIEW01", pin: "246810" }, headers: from(200) });
+  assert.ok(worker.body.token, worker.text);
+  const signedIn = await call("POST", "/api/auth/login", { body: { email, password: PASSWORD }, headers: from(200) });
+  assert.equal(signedIn.status, 200, signedIn.text);
+  // One address guessing is still stopped.
+  let last;
+  for (let n = 0; n < 11; n++) last = await call("POST", "/api/worker-auth/login", { body: { empNo: "REVIEW01", pin: "000000" }, headers: from(201) });
+  assert.equal(last.status, 429, last.text);
+});
+
+test("the reviewer leads a team, has a quality check, outsource papers and standard times today", async () => {
+  const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+  const me = await call("GET", "/api/worker-auth/me", { headers: phone });
+  assert.equal(me.body.worker.position, "Operator Leader", me.text);
+  const clock = await call("GET", "/api/worker/today", { headers: phone });
+  assert.ok(!clock.body.data.attendance?.clockIn, "Clock In is there to try");
+  assert.equal(clock.body.data.doneToday, 0, clock.text);
+  const team = await call("GET", "/api/worker/department-performance", { headers: phone });
+  assert.equal(team.body.data.isLeader, true, team.text);
+  assert.ok(team.body.data.totals.workerCount >= 4, team.text);
+  assert.ok(team.body.data.totals.workingMinutes > 0 && team.body.data.totals.productionMinutes > 0, team.text);
+  const qc = await call("GET", "/api/worker/qc-today", { headers: phone });
+  assert.equal(qc.body.data.date, today, qc.text);
+  assert.equal(qc.body.data.inspections.length, 3, qc.text);
+  assert.equal(qc.body.data.inspections[0].items.length, 3);
+  assert.ok(qc.body.data.subjects.length > 0, "an open job to check");
+  const papers = await call("GET", "/api/worker/outsource-issues", { headers: phone });
+  assert.equal(papers.status, 200, papers.text);
+  assert.equal(papers.body.data.incomplete.length, 2, papers.text);
+  assert.equal(papers.body.data.completedRecent.length, 1, papers.text);
+  const times = await call("GET", "/api/worker/wip-times", { headers: phone });
+  assert.ok(times.body.data.rows.length > 0, times.text);
+  // The fortnight before today: on the 1st, the running month has nothing of the reviewer's yet.
+  const earlier = new Date(Date.now() + 8 * 3600_000 - 14 * 86400_000).toISOString().slice(0, 10);
+  const month = await call("GET", `/api/worker/history?from=${earlier}&to=${today}`, { headers: phone });
+  assert.ok(month.body.data.daily.length > 0 && month.body.data.totals.productionMinutes > 0, month.text);
+  const counted = await call("GET", "/api/worker/dept-completed", { headers: phone });
+  assert.equal(counted.status, 200, counted.text);
+});
+
+test("History and the pay estimate hold no day still to come", async () => {
+  const at = Date.now() + 8 * 3600_000;
+  const today = new Date(at).toISOString().slice(0, 10);
+  const ahead = new Date(at + 45 * 86400_000).toISOString().slice(0, 10);
+  const history = await call("GET", `/api/worker/history?from=${today}&to=${ahead}`, { headers: phone });
+  assert.equal(history.status, 200, history.text);
+  assert.deepEqual(history.body.data.daily.filter((d) => d.date >= today), [], history.text);
+  const [{ hours }] = await rows(`SELECT count(*)::int AS hours FROM review.working_hour_entries WHERE worker_id = 'rv-worker-01' AND date::text >= '${today}'`);
+  assert.equal(hours, 0);
+  const pay = await call("GET", "/api/worker/payslips", { headers: phone });
+  const [{ past }] = await rows(`SELECT count(DISTINCT date)::int AS past FROM review.working_hour_entries WHERE worker_id = 'rv-worker-01' AND date::text LIKE '${today.slice(0, 7)}%'`);
+  assert.equal(pay.body.data.current.workedDays, past, pay.text);
+});
+
+test("the reviewer's scan of a job with no outsource paper completes it", async () => {
+  const me = await call("GET", "/api/worker-auth/me", { headers: phone });
+  const found = await call("GET", "/api/worker/scan-lookup?q=SO-DEMO-J01-01", { headers: phone });
+  assert.equal(found.status, 200, found.text);
+  const card = found.body.data[0].jobCards.find((j) => j.departmentCode === "UPHOLSTERY");
+  const done = await call("POST", `/api/production-orders/${found.body.data[0].id}/scan-complete`, { headers: phone, body: { jobCardId: card.id, workerId: me.body.worker.id } });
+  assert.equal(done.status, 200, done.text);
+  const [row] = await rows(`SELECT status FROM review.job_cards WHERE id = '${card.id}'`);
+  assert.equal(row.status, "COMPLETED");
+  // A job with a paper only goes to the office for approval.
+  const held = (await call("GET", "/api/worker/scan-lookup?q=SO-DEMO-P1-01", { headers: phone })).body.data[0];
+  const sent = await call("POST", `/api/production-orders/${held.id}/scan-complete`, { headers: phone, body: { jobCardId: held.jobCards.find((j) => j.departmentCode === "UPHOLSTERY").id, workerId: me.body.worker.id } });
+  assert.equal(sent.status, 202, sent.text);
+});
+
+test("the reviewer's clock in and clock out are what gets counted", async () => {
+  const at = { lat: 3.1, lng: 101.6, photo: "data:image/jpeg;base64,QQ==" };
+  const before = await call("GET", "/api/worker/today", { headers: phone });
+  assert.ok(!before.body.data.attendance?.clockIn, before.text);
+  const inn = await call("POST", "/api/worker/clock", { headers: phone, body: { action: "CLOCK_IN", ...at } });
+  assert.equal(inn.status, 200, inn.text);
+  // As if the punch had been at midnight, so there is time to count whenever this runs.
+  await rows("UPDATE review.attendance_records SET clock_in = '00:00' WHERE employee_id = 'rv-worker-01' AND clock_in IS NOT NULL AND date::text = to_char(now() AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD')");
+  const out = await call("POST", "/api/worker/clock", { headers: phone, body: { action: "CLOCK_OUT", ...at } });
+  assert.equal(out.status, 200, out.text);
+  const after = (await call("GET", "/api/worker/today", { headers: phone })).body.data.attendance;
+  const [h, m] = after.clockOut.split(":").map(Number);
+  assert.equal(after.clockIn, "00:00");
+  assert.equal(after.workingMinutes, h * 60 + m);
+});
+
 const OFFICE_SCREENS = [
   "/api/auth/me", "/api/sales-orders", "/api/customers", "/api/products", "/api/production-orders", "/api/delivery-orders", "/api/invoices",
   "/api/purchase-orders", "/api/suppliers", "/api/workers", "/api/departments", "/api/raw-materials", "/api/attendance", "/api/leaves",
@@ -366,6 +517,88 @@ test("outside calls stay shut for the reviewer", async () => {
   for (const [method, path] of [["POST", "/api/internal/email/flush"], ["GET", "/api/mcp"], ["GET", "/api/admin/health"], ["GET", "/api/auth/oauth/google/start"]]) {
     const r = await call(method, path, { jar: office });
     assert.equal(r.status, 403, `${path}: ${r.status}`);
+  }
+});
+
+test("screens with no service in the copy answer from the stand-ins, on the review schema", async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error("outside call"); };
+  const jar = new Map(office);
+  const ok = async (method, path, body, status = 200) => {
+    const r = await call(method, path, { jar, body });
+    assert.equal(r.status, status, `${method} ${path}: ${r.status} ${r.text.slice(0, 300)}`);
+    return r.body;
+  };
+  try {
+    assert.ok((await ok("GET", "/api/meetings/bootstrap")).rooms.length);
+    assert.equal((await ok("GET", "/api/meetings/mine")).meetings.length, 3);
+    const booked = await ok("POST", "/api/meetings/meetings", { title: "Demo booking", start: "2027-01-05T02:00:00.000Z", end: "2027-01-05T03:00:00.000Z", roomId: 1 }, 201);
+    assert.equal((await ok("GET", `/api/meetings/meetings/${booked.ids[0]}`)).meeting.title, "Demo booking");
+
+    assert.equal((await ok("GET", "/api/it-support/tickets")).data.tickets.length, 2);
+    await ok("GET", "/api/it-support/tickets/DEMO-1");
+
+    await ok("GET", "/api/mail-center/visibility");
+    const inbox = await ok("GET", "/api/mail-center/threads");
+    assert.match(JSON.stringify(inbox), /Sample enquiry about a sofa set/);
+    await ok("GET", "/api/mail-center/threads/demo-thread-1");
+    const extra = { bcc: ["hidden@store-review.invalid"], attachments: [{ filename: "demo.png", contentBase64: "eHl6" }] };
+    await ok("POST", "/api/mail-center/threads/demo-thread-1/reply", { text: "Demo reply", ...extra });
+    const sent = await ok("POST", "/api/mail-center/compose", { to: ["someone@store-review.invalid"], subject: "Demo", text: "Demo message", ...extra }, 201);
+    assert.match(JSON.stringify(await ok("GET", `/api/mail-center/threads/${sent.threadId}`)), /Demo message/);
+    for (const thread of [sent.threadId, "demo-thread-1"]) {
+      const out = (await ok("GET", `/api/mail-center/threads/${thread}`)).messages.find((m) => m.direction === "outbound");
+      assert.deepEqual(out.bccAddresses, extra.bcc);
+      assert.deepEqual(out.attachments.map((a) => a.filename), ["demo.png"]);
+    }
+    assert.equal((await rows("SELECT count(*)::int AS n FROM review.email_messages WHERE direction = 'outbound'"))[0].n, 2);
+
+    for (const name of ["kpis", "by-endpoint", "slow-times", "github-runs"]) assert.equal((await ok("GET", `/api/admin/health/${name}`)).success, true);
+    await ok("GET", "/api/admin/health/rest-page-ceiling", undefined, 403);
+
+    assert.match((await call("POST", "/api/assistant/chat", { jar, body: { messages: [] } })).text, /Demo answer: /);
+    assert.equal((await ok("GET", "/api/mcp-admin/me/approvals")).data.approvals.length, 2);
+    await ok("POST", "/api/mcp-admin/me/approvals/demo-approval-1/approve", {});
+    assert.equal((await ok("GET", "/api/mcp-admin/me/approvals/count")).data.waiting, 1);
+    assert.equal((await ok("GET", "/api/mcp-admin/me")).data.connections.length, 1);
+    await ok("POST", "/api/mcp-admin/me/revoke", { tokenId: "demo-connection-1" });
+    assert.equal((await ok("GET", "/api/mcp-admin/me")).data.connections.length, 0);
+
+    assert.equal((await ok("POST", "/api/scan-po/extract", {})).data.samples[0].extracted.customerPO, "DEMO-PO-1001");
+
+    await ok("GET", "/api/scan-queue/batch/demo-batch"); // the app makes its queue table
+    await rows(`INSERT INTO review.scan_queue (id, batch_id, kind, status, file_hash, file_name, mime_type, file_size, org_id, created_by, created_at)
+                VALUES ('demo-row-1', 'demo-batch', 'po', 'queued', 'x', 'demo.pdf', 'application/pdf', 1, 'hookka', 'demo', '2027-01-01T00:00:00Z')`);
+    assert.equal((await ok("POST", "/api/scan-queue/batch/demo-batch/work")).data.drained, true);
+    const read = (await ok("GET", "/api/scan-queue/batch/demo-batch")).data.items[0];
+    assert.equal(read.status, "done");
+    assert.equal(read.rawJson.pos[0].customerPO, "DEMO-PO-1001");
+
+    const ann = (await ok("POST", "/api/announcements", { title: "Demo notice", body: "Hello" }, 201)).data.id;
+    assert.match((await rows(`SELECT translations::text AS t FROM review.announcements WHERE id = '${ann}'`))[0].t, /Demo Malay translation/);
+
+    // A lower role is refused here as the live route refuses it.
+    const [{ id, role }] = await rows("SELECT id, role FROM review.users WHERE email = 'reviewer@store-review.invalid'");
+    await rows(`UPDATE review.users SET role = 'READ_ONLY' WHERE id = '${id}'`);
+    kv.map.clear();
+    try {
+      for (const path of ["/api/mail-center/compose", "/api/scan-po/extract", "/api/scan-finance/extract"]) {
+        const refused = await call("POST", path, { jar, body: {} });
+        assert.equal(refused.status, 403, `${path}: ${refused.text.slice(0, 300)}`);
+        assert.ok(refused.body.missingPermission, refused.text);
+      }
+    } finally {
+      await rows(`UPDATE review.users SET role = '${role}' WHERE id = '${id}'`);
+      kv.map.clear();
+    }
+
+    // No session, no CSRF pair: refused before anything is kept.
+    assert.equal((await call("GET", "/api/meetings/mine", { jar: new Map([["hk_review", "1"]]) })).status, 401);
+    const noCsrf = new Map(jar);
+    noCsrf.delete("hookka_csrf");
+    assert.equal((await call("POST", "/api/meetings/notifications/read", { jar: noCsrf })).status, 403);
+  } finally {
+    globalThis.fetch = realFetch;
   }
 });
 

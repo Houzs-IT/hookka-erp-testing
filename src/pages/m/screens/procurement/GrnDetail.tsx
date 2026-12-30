@@ -337,7 +337,7 @@ export function GrnDetail({ id }: { id: string }) {
 
           <FormSheet open={!!form} spec={form} onClose={() => setForm(null)} />
 
-          <Sheet open={qtyOpen} onClose={busy ? () => undefined : () => setQtyOpen(false)} title="Edit Quantities">
+          <Sheet unsaved="typed" open={qtyOpen} onClose={busy ? () => undefined : () => setQtyOpen(false)} title="Edit Quantities">
             <SheetSub>{`${s(g, "grnNumber")} · accepted quantity per line`}</SheetSub>
             {s(g, "status") === "POSTED" ? <div role="note" style={{ margin: "8px 0", fontSize: 12.5, color: M.ink }}>Editing a posted receipt adjusts stock and writes a cost-ledger correction.</div> : null}
             {grnQtyLines(g).map((l, i) => (

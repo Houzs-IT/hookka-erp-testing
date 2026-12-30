@@ -285,3 +285,14 @@ test("source guard: the MOBILE Home takes Pending Delivery from the server's pre
   assert.match(src, /\/api\/delivery-orders\/pending-value/);
   assert.equal(/ready\s*\?\?\s*\[\]/.test(src), false);
 });
+
+test("the delivery page asks for no figures of its own: the server prices the rows", () => {
+  // Until 30 Dec 2026 it still fetched every order's lines and every production order's value on each
+  // opening (about 540 KB) for a calculation that had not run since July.
+  const page = readFileSync("src/pages/delivery/index.tsx", "utf8");
+  assert.doesNotMatch(page, /delivery-orders\/po-values|poValRaw|soPriceByProduct/);
+  assert.match(page, /setPlanningPOs\(rpRaw\.planning \?\? \[\]\)/);
+  const route = readFileSync("src/api/routes/sales-orders.ts", "utf8");
+  const refs = route.slice(route.indexOf("const computeDeliveryRefs"), route.indexOf('"delivery-refs",\n') + 1 || undefined).slice(0, 2500);
+  assert.doesNotMatch(refs.split("const computePriceIndex")[0], /itemsSourceSql|unitPriceSen/);
+});

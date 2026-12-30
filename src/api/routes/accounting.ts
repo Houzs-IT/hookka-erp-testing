@@ -188,6 +188,7 @@ import { casGuardSql, isCasMiss } from "../lib/status-cas";
 import { grantsApprove, pvRemindLink, pvRemindNotificationId, remindTooSoonMessage, remindWaitMinutes } from "../lib/pv-remind";
 import { getUserOverride } from "../lib/user-permissions";
 import { todayYmdMY, monthYmdMY, mytWallClock } from "../../lib/utils";
+import { isYmd } from "../../lib/po-supplier-dates";
 import { CN_PER_INVOICE_SQL, ensureCnAllocations, foldCnRowsByNote } from "../lib/cn-allocations";
 import { isNoAnswer } from "../lib/supabase-compat";
 import { stopIfRefused, whole } from "../lib/refused-reads";
@@ -5564,14 +5565,15 @@ app.get("/audit-log", async (c) => {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
   const orgId = getOrgId(c);
-  const rows =
+  const rows = capList(
+    c,
     (
       await c.var.DB.prepare(
         `SELECT id, sourceType, sourceId, state, actionAt, actorUserId
            FROM document_lifecycle
           WHERE orgId = ? AND state <> 'ACTIVE'
           ORDER BY actionAt DESC
-          LIMIT 1000`,
+          LIMIT 1001`,
       )
         .bind(orgId)
         .all<{
@@ -5582,7 +5584,9 @@ app.get("/audit-log", async (c) => {
           actionAt: string | null;
           actorUserId: string | null;
         }>()
-    ).results ?? [];
+    ).results,
+    1000,
+  );
 
   // Enrich each entry with the human-readable reference + party/amount/date by
   // looking up the source document per type. sourceId is the doc id for
@@ -6784,6 +6788,7 @@ app.get("/year-close/preview", async (c) => {
   const fySched = await getFySchedule(c.var.DB);
   const fyEndIso =
     c.req.query("fyEnd") || lastEndedFyeIso(new Date(), fySched);
+  if (!isYmd(fyEndIso)) return c.json({ success: false, error: "The year end must be a date, like 2026-12-31." }, 400);
   const fyeMonth = Number(fyEndIso.slice(5, 7));
   const orgId = getOrgId(c);
   const alreadyClosed = await ledgerHasSource(
@@ -6956,6 +6961,7 @@ app.post("/year-close", async (c) => {
       fyEnd?: string;
     };
     const fyEndIso = body.fyEnd || lastEndedFyeIso(new Date(), await getFySchedule(c.var.DB));
+    if (!isYmd(fyEndIso)) return c.json({ success: false, error: "The year end must be a date, like 2026-12-31." }, 400);
     const today = todayYmdMY();
     if (fyEndIso >= today) {
       return c.json(
@@ -7308,6 +7314,14 @@ async function stockSummary(
   return stockSummaryRange(db, orgId, periodStartYm(period), periodEndYm(period));
 }
 
+// What valuing a month's WIP / FG by production order reads besides the materials.
+// Started together with them: one after the other the screen waited for both.
+function valuationReads(db: Env["Variables"]["DB"]) {
+  const reads = Promise.all([loadDocDateResolver(db), getPnlSectionMap(db)]);
+  reads.catch(() => {}); // a month that is not valued never awaits it
+  return reads;
+}
+
 // Window form (FY-YTD and arbitrary spans for the Phase-5 statement).
 //
 // Stage 2 (owner rule 2026-07-01; design doc
@@ -7333,6 +7347,7 @@ async function stockSummaryRange(
   totals: { openingSen: number; purchasesSen: number; consumptionSen: number; closingSen: number };
 }> {
   const lastYm = endYm ?? monthYmdMY();
+  const value = valuationReads(db);
   const data = await loadMaterialCostData(db, orgId, lastYm);
   const w = materialWindow(data, startYm, endYm);
   // A month-end the Stock Take leaves blank: the same production-order FG / WIP
@@ -7344,7 +7359,7 @@ async function stockSummaryRange(
   let blankOpen: { wip: number | null; fg: number | null } | null = null;
   let blankClose: { wip: number | null; fg: number | null } | null = null;
   if (blankStockParts(openYm, data, openingDate) || blankStockParts(closeYm, data, openingDate)) {
-    const [dc, override] = await Promise.all([loadDocDateResolver(db), getPnlSectionMap(db)]);
+    const [dc, override] = await value;
     [blankOpen, blankClose] = await Promise.all([
       blankMonthStock(db, orgId, openYm, data, dc, override),
       blankMonthStock(db, orgId, closeYm, data, dc, override),
@@ -7549,7 +7564,16 @@ app.post("/stock/close-post", async (c) => {
   }
 });
 
-app.get("/stock-summary", async (c) => {
+// A month still open is the same replay of materials and orders the P&L keeps a copy of
+// (2.5–5 s, most of it the Worker's own work): the kept copy at once, renewed behind.
+// A month over keeps its own copy (closedReport), rebuilt before the answer.
+app.get("/stock-summary", (c) => {
+  const period = c.req.query("period") || "all";
+  return isClosedPeriod(period, todayYmdMY())
+    ? stockSummaryResponse(c)
+    : reportSnapshot(c, "stock-summary", stockSummaryResponse, false, closedReportSources());
+});
+async function stockSummaryResponse(c: AccountingCtx): Promise<Response> {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
   const orgId = getOrgId(c);
@@ -7558,7 +7582,7 @@ app.get("/stock-summary", async (c) => {
     stockSummaryData(sharedReads(db), orgId, period),
   );
   return c.json({ success: true, data });
-});
+}
 
 async function stockSummaryData(db: Env["Variables"]["DB"], orgId: string, period: string | undefined) {
   const { rows, wip, fg, totals } = await stockSummary(db, orgId, period);
@@ -7712,15 +7736,16 @@ app.get("/cost-by-line", async (c) => {
 // completed — which no longer fed anything: since #829 an unkeyed month's WIP
 // is the production-order valuation.)
 // ---------------------------------------------------------------------------
-app.get("/wip-detail", async (c) => {
+app.get("/wip-detail", (c) => reportSnapshot(c, "wip-detail", wipDetailResponse, false, closedReportSources()));
+async function wipDetailResponse(c: AccountingCtx): Promise<Response> {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
-  const db = c.var.DB;
+  const db = sharedReads(c.var.DB);
   const orgId = getOrgId(c);
   const q = c.req.query("asOf") || "";
   const ym = /^\d{4}-\d{2}$/.test(q) ? q : runningMonthYm();
-  const data = await loadMaterialCostData(db, orgId, ym);
-  const openingDate = await getOpeningDate(db);
+  const value = valuationReads(db);
+  const [data, openingDate] = await Promise.all([loadMaterialCostData(db, orgId, ym), getOpeningDate(db)]);
   // The line as the Stock Summary would show it without the orders: the
   // keyed figure, else the material window's own.
   const windowSen = materialWindow(data, ym, ym).wipCloseSen;
@@ -7729,7 +7754,7 @@ app.get("/wip-detail", async (c) => {
   if (!productionValuedMonth(ym, data, openingDate)) return c.json({ success: true, data: none });
   let live: LiveStock;
   try {
-    const [dc, override] = await Promise.all([loadDocDateResolver(db), getPnlSectionMap(db)]);
+    const [dc, override] = await value;
     live = await liveStockFor(db, orgId, ym, data, dc, override);
   } catch {
     return c.json({ success: true, data: none }); // unreadable → the line as the Stock Summary falls back to
@@ -7747,7 +7772,7 @@ app.get("/wip-detail", async (c) => {
       totalSen: live.wipSen,
     },
   });
-});
+}
 
 // ---------------------------------------------------------------------------
 // CLEANUP REPORT (Phase 4.7, 2026-06) — surface data that can't be
@@ -9744,7 +9769,7 @@ async function reportSnapshot(
       // ask again once the rebuild has landed (owner 2026-11-10: the Monthly
       // P&L's Edit forecast saves, then reads this copy back; as the Financial
       // Dashboard, #1280, src/lib/stale-refresh.ts).
-      { staleWhileRevalidate: true, maxAgeMs: REPORT_SNAPSHOT_MAX_AGE_MS, onServedStale: (copy) => { served.stale = copy; }, onCopy: (at) => { served.builtAt = at; } },
+      { staleWhileRevalidate: !c.get("freshCopy"), maxAgeMs: REPORT_SNAPSHOT_MAX_AGE_MS, onServedStale: (copy) => { served.stale = copy; }, onCopy: (at) => { served.builtAt = at; } },
     );
     return c.json({ ...payload, ...(served.stale ? { stale: served.stale } : {}), ...(served.builtAt ? { builtAt: served.builtAt } : {}) });
   } catch (e) {
@@ -17997,7 +18022,7 @@ app.get("/dashboard", async (c) => {
     // the first open after a Forecast save showed the old figures;
     // src/lib/stale-refresh.ts). Outside the stored payload, so no
     // DASH_PAYLOAD_V bump.
-    { staleWhileRevalidate: true, onServedStale: (copy) => { dashServed.stale = copy; }, onCopy: (at) => { dashServed.builtAt = at; } },
+    { staleWhileRevalidate: !c.get("freshCopy"), onServedStale: (copy) => { dashServed.stale = copy; }, onCopy: (at) => { dashServed.builtAt = at; } },
   );
   return c.json({ success: true, data: dashPayload, ...(dashServed.stale ? { stale: dashServed.stale } : {}), ...(dashServed.builtAt ? { builtAt: dashServed.builtAt } : {}) });
 });

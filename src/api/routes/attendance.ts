@@ -600,7 +600,7 @@ app.post("/", async (c) => {
     const worker = await c.var.DB.prepare(
       "SELECT id, name, departmentId, departmentCode, workingHoursPerDay FROM workers WHERE id = ?",
     )
-      .bind(body.employeeId)
+      .bind(body.employeeId ?? null)
       .first<WorkerRow>();
     if (!worker) {
       return c.json({ success: false, error: "Worker not found" }, 400);

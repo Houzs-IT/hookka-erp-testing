@@ -62,7 +62,8 @@ test("a line's own PO is used, with the header PO only as fallback", () => {
 test("posting draws down each line's own PO line", () => {
   // T-006 R3: the cascade is a statement builder fed resolved targets.
   const body = fnBody("buildPoReceiptStatements");
-  assert.match(body, /targets\.map\(\(t\) => poCounterIncrement\(db, t\.poItemId, t\.qty\)\)/);
+  assert.match(body, /poCounterIncrements\(db, targets\)/);
+  assert.match(fnBody("poCounterIncrements"), /added\.set\(t\.poItemId, \(added\.get\(t\.poItemId\) \?\? 0\) \+ t\.qty\)/);
   // No positional lookup survives in the cascade itself.
   assert.doesNotMatch(body, /poItemIndex/);
 });
@@ -107,8 +108,8 @@ test("reversal also recomputes every touched purchase order", () => {
 test("partial receipt still accumulates rather than overwrites", () => {
   // The owner confirmed a PO is received across several deliveries, so the
   // draw-down must be += / -=, never =.
-  const post = fnBody("poCounterIncrement");
-  assert.match(post, /THEN receivedQty \+ \?/);
+  const post = fnBody("poCounterIncrements");
+  assert.match(post, /THEN receivedQty \+ \$\{qty\}/);
   assert.doesNotMatch(post, /SET receivedQty = \?/);
 });
 

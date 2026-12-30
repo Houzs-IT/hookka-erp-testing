@@ -126,9 +126,10 @@ t("cancelling one production order returns it, un-cancel takes it again", async 
 
 test("order routes: allocation runs after the confirm is saved; the rebuild returns first", () => {
   const src = readFileSync(new URL("../src/api/routes/sales-orders.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
-  const confirm = src.indexOf("await fresh.batch(confirmWrites);");
-  const give = src.indexOf("giveSpareToOrder(c, id, statusChangeId)");
+  const confirm = src.indexOf("await joinedBatch(few, confirmWrites);");
+  const give = src.indexOf("giveSpareToOrder(c, id, statusChangeId, saved, actor)");
   assert.ok(confirm > 0 && give > confirm, "a spare failure can never undo a confirm");
+  assert.match(src, /const saved = joinedReads\(c\.var\.DB\);/, "a handle that remembers answers would miss who won a race for a piece");
   assert.match(src, /\.\.\.heldBack\.statements, \.\.\.back\.statements, \.\.\.built\.statements, \.\.\.plan\.statements,/);
   assert.equal((src.match(/AND \$\{NOT_FROM_SPARE_SQL\}/g) ?? []).length, 4, "both edit gates, the override and the cancel check");
 });

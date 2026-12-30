@@ -1,4 +1,6 @@
 import { humanizeError, httpWords, serverWords } from "@/lib/humanize-error";
+import { saveDoStatuses } from "@/lib/bulk-do-status";
+import { saveTruckOnOrders } from "@/lib/do-truck";
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { ColumnResizer } from "@/components/ui/resizable-columns";
 import { useColumnWidths } from "@/lib/use-column-widths";
@@ -66,15 +68,8 @@ import { verifiedSave, formatMismatchError } from "@/lib/verified-save";
 import { mutationWithData, MutationResultSchema } from "@/lib/schemas/common";
 import { DeliveryOrderSchema } from "@/lib/schemas/delivery-order";
 import { SalesOrderSchema } from "@/lib/schemas/sales-order";
-import {
-  incompleteSetHint,
-  isHbOnlySpecial,
-  pickRelevantUphCards,
-  poInPlanning,
-  poReadyForDelivery,
-} from "@/lib/delivery-pipeline";
+import { incompleteSetHint } from "@/lib/delivery-pipeline";
 import { MALAYSIA_STATES, resolveStateCode } from "@/lib/malaysia-states";
-import { aggregateRacksFromPackingCards } from "@/lib/rack-format";
 import { DocumentDetailDrawer } from "@/components/ui/document-detail-drawer";
 import {
   drawerActionBar,
@@ -85,7 +80,7 @@ import {
 } from "@/lib/document-drawer";
 import { useFormDirty, useNavGuard } from "@/lib/use-nav-guard";
 import { useDiscardGuard, useFormDiscardGuard } from "@/lib/use-discard-guard";
-import { statusLabel, deptLabel } from "@/lib/status-labels";
+import { statusLabel } from "@/lib/status-labels";
 
 const DOMutationSchema = mutationWithData(DeliveryOrderSchema);
 const SOMutationSchema = mutationWithData(SalesOrderSchema);
@@ -608,6 +603,11 @@ const DO_SEARCH_KEYS = [
   "customerName",
   "vehicleNo",
 ];
+/** The delivery states of a DO, as its State column shows them. */
+const statesOfRow = (row: DeliveryOrderRow): string =>
+  Array.from(
+    new Set((row.items || []).map((it) => (it as DOItem & { hubState?: string }).hubState).filter(Boolean)),
+  ).join(", ") || row.hubState || row.hubBranch;
 const PO_SEARCH_KEYS = [
   "salesOrderNo",
   "poNo",
@@ -642,7 +642,7 @@ type ReadyPORow = {
   salesOrderId: string;
   salesOrderNo: string;
   // Customer-side reference numbers (all already returned by
-  // /api/production-orders — see ProductionOrderApiShape note).
+  // /api/production-orders).
   // customerPOId = production_orders.customerPOId (customer's PO no.);
   // customerReference = production_orders.customerReference (customer ref);
   // customerSO = sales_orders.customerSO joined server-side.
@@ -701,62 +701,6 @@ function displaySoId(row: { poNo: string; itemCategory: string }): string {
   }
   return row.poNo;
 }
-
-type ProductionOrderApiShape = {
-  id: string;
-  poNo: string;
-  salesOrderId?: string;
-  salesOrderNo?: string;
-  companySOId?: string;
-  // Migration 0064: a PO can come from a Consignment Order instead of a
-  // Sales Order (mutex). Surfaced so the delivery page can route CO POs
-  // to the CN flow rather than the DO flow.
-  consignmentOrderId?: string;
-  companyCOId?: string;
-  // Customer-side reference numbers. /api/production-orders already returns
-  // all three: customerPOId + customerReference come straight off
-  // production_orders; customerSO is batch-joined from sales_orders.customerSO
-  // by attachCustomerSO() at the route boundary (CO POs fall back to the
-  // consignment customer-CO no.). No backend change needed to surface them.
-  customerPOId?: string;
-  customerReference?: string;
-  customerSO?: string;
-  customerId?: string;
-  customerName?: string;
-  customerState?: string;
-  productCode?: string;
-  productName?: string;
-  itemCategory?: string;
-  sizeLabel?: string;
-  fabricCode?: string;
-  quantity?: number;
-  status: string;
-  currentDepartment?: string;
-  progress?: number;
-  completedDate?: string | null;
-  targetEndDate?: string;
-  rackingNumber?: string;
-  // Mirrored from production_orders.specialOrder so the HB-only completion
-  // gate stays in step with the backend (cascadeUpholsteryToSO drops DIVAN
-  // UPH JCs from the readiness check when this contains "Headboard Only").
-  specialOrder?: string;
-  // Service-order Repair Scope snapshot (0160), shown on the row.
-  repairScope?: string | null;
-  // wipType lets us identify DIVAN UPHOLSTERY rows for the HB-only filter
-  // — see isHbOnlySpecial / pickRelevantUphCards below. wipLabel +
-  // rackingNumber are the per-PACKING-card fields the Rack column aggregates:
-  // /api/production-orders?fields=minimal&include=jobCards already emits them
-  // per card (rowToMinimalJobCard), so the per-piece rack ("Rack 3, 4") comes
-  // straight off the payload — no reliance on the lossy production_orders mirror.
-  jobCards?: {
-    departmentCode: string;
-    status: string;
-    completedDate?: string | null;
-    wipType?: string;
-    wipLabel?: string;
-    rackingNumber?: string;
-  }[];
-};
 
 // isHbOnlySpecial / pickRelevantUphCards / poInPlanning / poReadyForDelivery
 // / buildLinkedPOIds now live in src/lib/delivery-pipeline.ts so the
@@ -1398,18 +1342,9 @@ export default function DeliveryPage() {
     () => pageSlice(readyPOs, page, LIST_PAGE_SIZE, searching),
     [readyPOs, page, searching],
   );
-  // Slim projection: this page joins Customer PO/SO + reference + expected-DD
-  // onto DO rows, plus a per-SO {productCode → unitPriceSen} price map for the
-  // PO-based Planning / Pending Delivery Sales-Figure fallback. ?fields=
-  // delivery-refs serves the SAME cached snapshot down to just those ref
-  // scalars + SLIM items (product code + unit price only — no scan image, no
-  // other line fields) — the full list was ~1.4MB; the slim variant is a
-  // fraction of that.
-  const { data: soRaw, refresh: refreshSOs } = useCachedJson<{ success?: boolean; data?: { id: string; hookkaExpectedDD?: string; companySOId?: string; customerId?: string; customerSO?: string; customerSOId?: string; customerPO?: string; customerPOId?: string; reference?: string; items?: { productCode?: string; unitPriceSen?: number }[] }[] }>("/api/sales-orders?fields=delivery-refs");
-  // Exact per-PO Sales Figure from the server (same resolver the DO /
-  // invoice path uses) so Planning / Pending Delivery reconcile to the
-  // cent instead of the page guessing price by product code.
-  const { data: poValRaw, refresh: refreshPoVals } = useCachedJson<{ success?: boolean; values?: Record<string, number> }>("/api/delivery-orders/po-values");
+  // The orders' Customer PO/SO numbers and references, joined onto DO rows
+  // below. ?fields=delivery-refs is the list down to just those fields.
+  const { data: soRaw, refresh: refreshSOs } = useCachedJson<{ success?: boolean; data?: { id: string; hookkaExpectedDD?: string; companySOId?: string; customerId?: string; customerSO?: string; customerSOId?: string; customerPO?: string; customerPOId?: string; reference?: string }[] }>("/api/sales-orders?fields=delivery-refs");
   // Authoritative "already on a DO" set from the WHOLE table — not just the
   // current 200-row browse page. The paginated doRaw missed POs delivered on
   // older off-page DOs, so they wrongly resurfaced as Pending Delivery
@@ -1449,11 +1384,10 @@ export default function DeliveryPage() {
     refreshDOStats();
     refreshPOs();
     refreshSOs();
-    refreshPoVals();
     refreshCustomers();
     refreshProducts();
     refreshPLs();
-  }, [refreshDOs, refreshDOStats, refreshPOs, refreshSOs, refreshPoVals, refreshCustomers, refreshProducts, refreshPLs]);
+  }, [refreshDOs, refreshDOStats, refreshPOs, refreshSOs, refreshCustomers, refreshProducts, refreshPLs]);
 
   // Packing list records, mirrored from the SWR fetch.
   const packingLists: PackingListRecord[] = useMemo(
@@ -1474,7 +1408,7 @@ export default function DeliveryPage() {
   }, [packingLists]);
 
   // Lookup map from productCode → unitM3, rebuilt whenever /api/products
-  // resolves. Used by mapPO to stamp each Planning row with its product's
+  // resolves. Used to stamp a row with its product's
   // unit volume.
   const productM3Map = useMemo(() => {
     const m = new Map<string, number>();
@@ -1491,10 +1425,7 @@ export default function DeliveryPage() {
   useEffect(() => {
     const dRes = doRaw || { success: false };
     const sRes = doSearchRaw || { success: false };
-    // Planning + Ready come from the server now (rpRaw). The old client-side
-    // pipeline below is kept but INERT (poRes.success stays false so it never
-    // runs) pending a follow-up dead-code cleanup — it's the source the shared
-    // buildReadyPlanning was extracted from, left as a reference for one release.
+    // Planning + Ready come from the server (rpRaw).
     if (rpRaw?.success) {
       setPlanningPOs(rpRaw.planning ?? []);
       // The server list is served from a snapshot that can be a moment old (stale-while-revalidate), so a PO
@@ -1509,20 +1440,8 @@ export default function DeliveryPage() {
           .map((r) => ({ ...r, soDos: linkedRaw?.soDos?.[r.salesOrderNo] })),
       );
     }
-    const poRes: { success?: boolean; data?: ProductionOrderApiShape[] } = {
-      success: false,
-    };
     const soRes = soRaw || { success: false };
     const custRes = custRaw || { success: false };
-    // Exact server-computed value per production order (same resolver as
-    // the DO/invoice path). Used for Planning / Pending Delivery so they
-    // reconcile to the cent; falls back to the product-code estimate if
-    // a PO isn't in the map yet.
-    const poValMap = new Map<string, number>();
-    if (poValRaw?.values) {
-      for (const [k, v] of Object.entries(poValRaw.values))
-        poValMap.set(k, Number(v) || 0);
-    }
     {
       {
         // Store customers for hub address lookup
@@ -1589,208 +1508,9 @@ export default function DeliveryPage() {
         } else {
           setSearchResults([]);
         }
-
-        if (poRes.success && Array.isArray(poRes.data)) {
-          // Build SO lookup for hookkaExpectedDD + customerId
-          const soMap = new Map<string, { hookkaExpectedDD: string; companySOId: string; customerId: string }>();
-          // Wei Siang 2026-05-16: SO unit price per product code, so the
-          // PO-based tabs (Planning / Pending Delivery) can show the same
-          // Sales Figure the DO tabs do — value = SO unit price × PO qty.
-          // Mirrors the DO value formula (productCode → SO unitPriceSen).
-          const soPriceByProduct = new Map<string, Map<string, number>>();
-          if (soRes.success && Array.isArray(soRes.data)) {
-            for (const so of soRes.data as {
-              id: string;
-              hookkaExpectedDD?: string;
-              companySOId?: string;
-              customerId?: string;
-              items?: { productCode?: string; unitPriceSen?: number }[];
-            }[]) {
-              soMap.set(so.id, {
-                hookkaExpectedDD: so.hookkaExpectedDD || "",
-                companySOId: so.companySOId || "",
-                customerId: so.customerId || "",
-              });
-              const priceMap = new Map<string, number>();
-              for (const it of so.items ?? []) {
-                if (it.productCode)
-                  priceMap.set(it.productCode, Number(it.unitPriceSen) || 0);
-              }
-              soPriceByProduct.set(so.id, priceMap);
-            }
-          }
-
-          // Build the set of PO IDs already on a non-cancelled DO so the
-          // "Production Complete — Ready for DO" list excludes them
-          // (BUG-2026-04-27: previous SO-level dedup wrongly kept POs
-          // visible whose SO's OTHER POs were on a multi-SO DO — the DO
-          // stores only one representative salesOrderId, so SO-level
-          // matching missed siblings carried via the items array).
-          // BUG-2026-06-27: source this from the COMPLETE server endpoint
-          // (/api/delivery-orders/linked-po-ids) instead of buildLinkedPOIds
-          // over the capped 200-row browse page — older off-page DOs were
-          // missed, so already-delivered POs wrongly resurfaced as pending.
-          // Plus the POs converted a moment ago (owner 2026-12-21: they stayed on Pending Delivery until every
-          // list had been fetched again). An id leaves the ref once the server's own list carries it.
-          for (const id of linkedRaw?.poIds ?? []) justConvertedRef.current.delete(id);
-          const linkedPOIds = new Set([...(linkedRaw?.poIds ?? []), ...justConvertedRef.current]);
-
-          const allPOs = poRes.data as ProductionOrderApiShape[];
-
-          // ---------------------------------------------------------------
-          // Sibling-set readiness map (added 2026-05-06).
-          // For each SO we count how many of its active POs (not CANCELLED,
-          // not in DO, not consignment) have ALL their upholstery JCs done.
-          // The Pending Delivery grid uses this to flag SOFA rows that are
-          // visually "ready" but whose set is INCOMPLETE — preventing the
-          // operator from shipping a partial sofa (3 of 5 compartments
-          // bug user hit 2026-05-06).
-          // BF/ACC are independently shippable so we still compute but the
-          // row defaults treat them as complete (set total/ready = 1).
-          // ---------------------------------------------------------------
-          const allUphDone = (po: ProductionOrderApiShape): boolean => {
-            // HB-only BEDFRAME POs: ignore stranded DIVAN UPH cards so the
-            // PO can register as ready once the HB UPH is packed. Mirrors
-            // filterJcsForCompletionGate on the backend.
-            const uph = pickRelevantUphCards(po);
-            if (uph.length === 0) return false;
-            return uph.every((j) => j.status === "COMPLETED" || j.status === "TRANSFERRED");
-          };
-          const siblingsBySo = new Map<string, { total: number; ready: number }>();
-          for (const po of allPOs) {
-            if (po.status === "CANCELLED") continue;
-            if (po.consignmentOrderId) continue;
-            if (linkedPOIds.has(po.id)) continue;
-            const uphCards = pickRelevantUphCards(po);
-            if (uphCards.length === 0) continue;
-            const soId = po.salesOrderId || "";
-            if (!siblingsBySo.has(soId)) siblingsBySo.set(soId, { total: 0, ready: 0 });
-            const slot = siblingsBySo.get(soId)!;
-            slot.total += 1;
-            if (allUphDone(po)) slot.ready += 1;
-          }
-
-          const mapPO = (po: ProductionOrderApiShape): ReadyPORow => {
-            const soInfo = soMap.get(po.salesOrderId || "");
-            const isSofa = (po.itemCategory || "").toUpperCase() === "SOFA";
-            // BF/ACC: each row is its own set (siblings don't matter for
-            // shipping decisions). SOFA: pull the parent SO's tally.
-            const sib = isSofa
-              ? siblingsBySo.get(po.salesOrderId || "") ?? { total: 1, ready: 1 }
-              : { total: 1, ready: 1 };
-            // The relevant PACKING cards for this PO — one per top-level
-            // component, each with its own rackingNumber. HB-only BEDFRAME
-            // specials drop their stranded DIVAN card (it isn't shipping, so
-            // its rack is not a load location). Computed ONCE: both the Packed
-            // date and the per-piece Rack aggregation key off this same set.
-            const hbOnlyPacking =
-              (po.itemCategory || "").toUpperCase() === "BEDFRAME" &&
-              isHbOnlySpecial(po.specialOrder);
-            const packingCards = (po.jobCards ?? []).filter(
-              (j) =>
-                j.departmentCode === "PACKING" &&
-                (!hbOnlyPacking || (j.wipType || "").toUpperCase() !== "DIVAN"),
-            );
-            return {
-              id: po.id,
-              poNo: po.poNo,
-              salesOrderId: po.salesOrderId || "",
-              salesOrderNo: po.companySOId || soInfo?.companySOId || po.salesOrderNo || "",
-              // customerPOId + customerReference come straight off the PO.
-              // customerSO is the server-joined value; fall back to the
-              // SO-ref map (same /api/sales-orders list the DO grids use)
-              // if the route-boundary join returned empty for this PO.
-              customerPOId: po.customerPOId || "",
-              customerReference: po.customerReference || "",
-              customerSO:
-                po.customerSO ||
-                soRefMap.get(po.salesOrderId || "")?.customerSO ||
-                "",
-              customerId: po.customerId || soInfo?.customerId || "",
-              customerName: po.customerName || "",
-              customerState: po.customerState || "",
-              productCode: po.productCode || "",
-              productName: po.productName || "",
-              itemCategory: po.itemCategory || "",
-              sizeLabel: po.sizeLabel || "",
-              fabricCode: po.fabricCode || "",
-              quantity: po.quantity || 0,
-              repairScope: po.repairScope ?? null,
-              valueSen:
-                poValMap.get(po.id) ??
-                (soPriceByProduct
-                  .get(po.salesOrderId || "")
-                  ?.get(po.productCode || "") ?? 0) * (po.quantity || 0),
-              unitM3: productM3Map.get(po.productCode || "") ?? 0,
-              completedDate: po.completedDate || null,
-              uphCompletedDate: (() => {
-                // HB-only filter applied so the "uph completed" date
-                // reflects the date the HB UPH cards finished, not a
-                // null from a never-completed legacy DIVAN UPH card.
-                const uphCards = pickRelevantUphCards(po);
-                if (uphCards.length === 0) return null;
-                // Find the latest completion date among upholstery cards
-                const dates = uphCards.map(j => j.completedDate).filter((d): d is string => !!d);
-                return dates.length > 0 ? dates.sort().reverse()[0] : null;
-              })(),
-              packingCompletedDate: (() => {
-                // Packed = EVERY PACKING card done; show the latest packing
-                // date. Any packing card still open ⇒ blank (not packed yet).
-                // packingCards already drops HB-only specials' stranded DIVAN
-                // card, same rule pickRelevantUphCards applies to UPH.
-                if (packingCards.length === 0) return null;
-                const allDone = packingCards.every(
-                  (j) => j.status === "COMPLETED" || j.status === "TRANSFERRED",
-                );
-                if (!allDone) return null;
-                const dates = packingCards
-                  .map((j) => j.completedDate)
-                  .filter((d): d is string => !!d);
-                return dates.length > 0 ? dates.sort().reverse()[0] : null;
-              })(),
-              // Per-piece rack aggregation: a unit whose HB sits on Rack 3 and
-              // DIVAN on Rack 4 shows "Rack 3, 4", not the lossy single rack
-              // from production_orders.rackingNumber. Distinct racks across the
-              // PACKING cards, numerically sorted, compact-formatted (shared
-              // helper, same dedup/sort the DO PDF manifest uses). The DIVAN
-              // drop is already baked into packingCards.
-              rackingNumber: aggregateRacksFromPackingCards(packingCards),
-              hookkaExpectedDD: soInfo?.hookkaExpectedDD || po.targetEndDate || "",
-              currentDepartment: po.currentDepartment ? deptLabel(po.currentDepartment) : "",
-              progress: po.progress || 0,
-              setTotalSiblings: sib.total,
-              setReadySiblings: sib.ready,
-              setComplete: sib.ready === sib.total,
-            };
-          };
-
-          // Planning: POs still in production (upholstery not yet complete)
-          // Excludes CO-sourced POs — those route to the Consignment Note
-          // flow (parallel branch), not Delivery. Mirror of the same guard
-          // on the Pending Delivery filter below; bug surfaced 2026-05-06
-          // (CO POs were leaking into Delivery's Planning tab).
-          const planning = allPOs.filter(poInPlanning).map(mapPO);
-          setPlanningPOs(planning);
-
-          // Pending Delivery: production complete, not yet on a real DO.
-          // Exclude POs that came from a Consignment Order (have
-          // consignmentOrderId set) - those route to the Consignment
-          // Note flow, not the Delivery Order flow. Bug fix 2026-04-28
-          // per user: a CO that finished production was wrongly
-          // appearing in DO's "Ready for DO" list.
-          // Only recompute once the authoritative linked-PO set has loaded —
-          // otherwise an empty set would briefly flash EVERY complete PO as
-          // pending before the exclusion arrives (BUG-2026-06-27 guard).
-          if (linkedRaw !== undefined) {
-            const ready = allPOs
-              .filter((po) => poReadyForDelivery(po, linkedPOIds))
-              .map(mapPO);
-            setReadyPOs(ready);
-          }
-        }
       }
     }
-  }, [doRaw, doSearchRaw, rpRaw, soRaw, poValRaw, custRaw, linkedRaw]);
+  }, [doRaw, doSearchRaw, rpRaw, soRaw, custRaw, linkedRaw]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   // ----- 3PL Provider helpers -----
@@ -2821,26 +2541,14 @@ export default function DeliveryPage() {
 
       // Stamp the chosen lorry + driver onto every DO in the run (overwrite),
       // reusing the DO edit path so driver/vehicle names denormalize the same
-      // way. Sequential to avoid hammering the heavy DO write path.
+      // way.
       if (plProviderId || plVehicleId || plDriverPersonId) {
         const truckBody = {
           providerId: plProviderId || null,
           vehicleId: plVehicleId || null,
           driverId: plDriverPersonId || null,
         };
-        const failed: string[] = [];
-        for (const d of dos) {
-          try {
-            const tr = await fetch(`/api/delivery-orders/${d.id}`, {
-              method: "PUT",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(truckBody),
-            });
-            if (!tr.ok) failed.push(d.doNo);
-          } catch {
-            failed.push(d.doNo);
-          }
-        }
+        const failed = await saveTruckOnOrders(dos, truckBody);
         if (failed.length) {
           toast.error(
             `Packing list created, but driver/lorry didn't save on ${failed.length} DO(s): ${failed.slice(0, 3).join(", ")}`,
@@ -2923,6 +2631,7 @@ export default function DeliveryPage() {
         pl.packingNo,
         false,
         plQrDataUrl,
+        pl.createdAt,
       );
     } catch (e) {
       toast.error(humanizeError(e, "Failed to generate packing list"));
@@ -3034,22 +2743,7 @@ export default function DeliveryPage() {
         vehicleId: plVehicleId || null,
         driverId: plDriverPersonId || null,
       };
-      const failed: string[] = [];
-      // All at once: one after another made "Saving..." sit for as long as the list is long.
-      await Promise.all(
-        dos.map(async (d) => {
-          try {
-            const tr = await fetch(`/api/delivery-orders/${d.id}`, {
-              method: "PUT",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(truckBody),
-            });
-            if (!tr.ok) failed.push(d.doNo);
-          } catch {
-            failed.push(d.doNo);
-          }
-        }),
-      );
+      const failed = await saveTruckOnOrders(dos, truckBody);
       if (failed.length) {
         toast.error(
           `Saved, but driver/lorry didn't update on ${failed.length} DO(s): ${failed.slice(0, 3).join(", ")}`,
@@ -3201,8 +2895,8 @@ export default function DeliveryPage() {
     })();
   };
 
-  // Wei Siang 2026-05-16: bulk Mark Dispatched / Mark Delivered run
-  // the DO PUTs SEQUENTIALLY, not in parallel. Each DO transition is
+  // Wei Siang 2026-05-16: bulk Mark Dispatched / Mark Delivered save
+  // the DOs SEQUENTIALLY, not in parallel. Each DO transition is
   // a heavy multi-statement batch (fg_units, COGS, auto-invoice, SO
   // status cascade). Firing 25 in parallel caused:
   //   - "deadlock detected": two DELIVERED batches UPDATE the same
@@ -3214,39 +2908,20 @@ export default function DeliveryPage() {
   //     constraint violation.
   // Running one-at-a-time lets each batch commit before the next
   // starts: invoice numbers stay unique, no concurrent SO-row locks.
-  // Slower for big selections but correct; the operator does this
-  // once per dispatch run, not in a hot loop.
   const runBulkDoTransition = async (
     doIds: string[],
     nextStatus: "LOADED" | "DELIVERED",
     successVerb: string,
   ) => {
     if (doIds.length === 0) return;
-    const failures: string[] = [];
-    const succeededIds: string[] = [];
-    for (const id of doIds) {
-      try {
-        const r = await fetch(`/api/delivery-orders/${id}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ status: nextStatus }),
-        });
-        if (!r.ok) {
-          const body = (await r.json().catch(() => ({}))) as { error?: string };
-          failures.push(serverWords(body?.error, r.status));
-        } else {
-          succeededIds.push(id);
-        }
-      } catch (e) {
-        failures.push(humanizeError(e));
-      }
-    }
+    const { succeededIds, failures, held } = await saveDoStatuses(doIds, nextStatus);
     if (failures.length) {
-      toast.error(`${failures.length} of ${doIds.length} failed: ${failures[0]}`);
+      toast.error(`${failures.length} of ${doIds.length} failed: ${failures[0].error}`);
     } else {
       toast.success(`${doIds.length} delivery orders ${successVerb}`);
       setSelectedIds(new Set());
     }
+    if (held.length) toast.warning(held.join(" "));
     // A bulk transition to DELIVERED auto-creates invoices + CLOSEs SOs on the
     // backend; without these broadcasts the Invoices/Sales lists stay stale
     // until a manual refresh (2026-07-04 cache sweep — matched the single
@@ -3419,6 +3094,7 @@ export default function DeliveryPage() {
         // on file, nothing was emailed. Warn (non-blocking) so the operator
         // knows to add the email + Resend.
         warnIfNoCustomerEmail(row, "DELIVERED");
+        if (result.data.invoiceHeld) toast.warning(result.data.invoiceHeld);
         fetchData();
       } else if (result.reason === "mismatch") {
         toast.error(formatMismatchError(result.diffs));
@@ -4243,6 +3919,7 @@ export default function DeliveryPage() {
         // onSelectionChange so incomplete-set rows can't reach Create DO.
         key: "setStatus" as keyof ReadyPORow,
         label: "Set Status",
+        filterAccessor: (row) => (row.setComplete ? "Can ship" : "Waiting"),
         type: "text",
         width: "190px",
         align: "left",
@@ -4349,6 +4026,7 @@ export default function DeliveryPage() {
       {
         key: "_select",
         label: "",
+        noFilter: true,
         width: "40px",
         align: "center",
         render: (_value, row) => {
@@ -4376,6 +4054,7 @@ export default function DeliveryPage() {
         label: "Packing List",
         width: "110px",
         align: "center",
+        filterAccessor: (row) => doPackingMap.get(row.id) ?? "",
         render: (_value, row) => {
           const inPL = doPackingMap.get(row.id);
           return inPL ? (
@@ -4390,6 +4069,7 @@ export default function DeliveryPage() {
       {
         key: "_view",
         label: "",
+        noFilter: true,
         width: "46px",
         align: "center",
         render: (_value, row) => (
@@ -4438,11 +4118,13 @@ export default function DeliveryPage() {
       },
       { key: "doNo", label: "DO No.", type: "docno", width: "120px", sortable: true, cellClassName: (r) => cancelledDocNoClass(r.status) },
       {
+        // No such field on the row: the name stays because saved column layouts know it.
         key: "customerCount",
         label: "Customers",
         type: "text",
         width: "150px",
         sortable: true,
+        filterAccessor: (row) => row.customerName,
         // Counts distinct customers across the items via salesOrderNo →
         // (we don't have a per-item customer field; use the DO's own
         // customerName as the primary, and bump the count if dropPoints
@@ -4474,18 +4156,9 @@ export default function DeliveryPage() {
         // row.hubState (resolved server-side via delivery_hubs.state on hubId)
         // over the legacy hubBranch (which mirrors customerState — frequently
         // NULL on production rows even when hubId is set).
-        render: (_value, row) => {
-          const states = Array.from(
-            new Set(
-              (row.items || [])
-                .map((it) => (it as DOItem & { hubState?: string }).hubState)
-                .filter((s): s is string => Boolean(s))
-            )
-          );
-          const display =
-            states.length > 0 ? states.join(", ") : row.hubState || row.hubBranch;
-          return <span className="text-[#4B5563]">{display || "-"}</span>;
-        },
+        filterAccessor: statesOfRow,
+        sortAccessor: statesOfRow,
+        render: (_value, row) => <span className="text-[#4B5563]">{statesOfRow(row) || "-"}</span>,
       },
       {
         key: "salesOrderNos",
@@ -4755,7 +4428,7 @@ export default function DeliveryPage() {
           }
           fetchData();
         },
-        disabled: row.status !== "LOADED",
+        disabled: row.status !== "LOADED" && row.status !== "IN_TRANSIT",
       },
       {
         // Driver-leaves-warehouse step. Backend transition LOADED →

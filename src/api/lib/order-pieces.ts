@@ -236,7 +236,7 @@ function outCards(o: Order, card: Card): Card[] | "SHARED" {
   if (![...set].some((c) => c.departmentCode === "FAB_CUT") && under.some((c) => c.departmentCode === "FAB_SEW")) {
     const cuts = o.cards.filter((c) => c.departmentCode === "FAB_CUT");
     const sews = o.cards.filter((c) => c.departmentCode === "FAB_SEW");
-    if (cuts.length !== 1 || sews.length !== 1 || num(o.row.set_orders) > 1) return "SHARED";
+    if (cuts.length !== 1 || sews.length !== 1 || num(o.row.setOrders) > 1) return "SHARED";
     if (isWipDone(cuts[0].status)) set.add(cuts[0]);
   }
   return [...set].sort((a, b) => a.sequence - b.sequence);

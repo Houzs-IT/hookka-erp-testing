@@ -377,7 +377,7 @@ function MarkPaidSheet({ open, pi, onClose, onPaid }: { open: boolean; pi: RawRo
     setErr(null);
   }
   return (
-    <Sheet open={open} onClose={busy ? () => undefined : onClose} title="Mark Paid">
+    <Sheet unsaved="typed" open={open} onClose={busy ? () => undefined : onClose} title="Mark Paid">
       <SheetSub>{`${s(pi, "piNo")} · ${money(n(pi, "amountSen"))}`}</SheetSub>
       <ConfirmLines lines={[{ icon: "receipt", text: "Records this supplier invoice as paid in full and posts the payment." }]} />
       {foreign ? (
