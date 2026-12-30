@@ -3,6 +3,7 @@ import { useCachedJson } from "@/lib/cached-fetch";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { formatCurrency, formatNumber } from "@/lib/utils";
 import type { ForecastEntry, HistoricalSales, PromiseDateCalc } from "@/types";
 
@@ -509,6 +510,7 @@ function DetailTab({
 
   const maxQty = Math.max(...allPeriods.map((p) => Math.max(p.actual ?? 0, p.forecast ?? 0, p.maValue ?? 0)), 1);
   const selectedProduct = productList.find((p) => p.id === selectedProductId);
+  const productOptions = useMemo(() => productList.map((p) => ({ value: p.id, label: `${p.code} - ${p.name}` })), [productList]);
 
   return (
     <div className="space-y-6">
@@ -516,17 +518,13 @@ function DetailTab({
       <div className="flex flex-wrap gap-4 items-end">
         <div>
           <label className="block text-xs font-medium text-gray-500 mb-1">Product</label>
-          <select
+          <SearchableSelect
             value={selectedProductId}
-            onChange={(e) => setSelectedProductId(e.target.value)}
-            className="h-10 rounded-md border border-[#E2DDD8] bg-white px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#6B5C32]"
-          >
-            {productList.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.code} - {p.name}
-              </option>
-            ))}
-          </select>
+            onChange={setSelectedProductId}
+            options={productOptions}
+            placeholder="Search a product"
+            className="w-80 max-w-full"
+          />
         </div>
         <div>
           <label className="block text-xs font-medium text-gray-500 mb-1">Method</label>
