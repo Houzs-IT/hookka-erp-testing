@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { amountWords, sentenceOf } from "../src/lib/change-words.ts";
+import { amountWords, sentenceOf, withoutSen } from "../src/lib/change-words.ts";
 import { changedFields } from "../src/api/lib/audit-diff.ts";
 import { isNoopUpdate, emitAudit, buildAuditStatement } from "../src/api/lib/audit.ts";
 import { historyEntry } from "../src/api/lib/mcp-change-history.ts";
@@ -35,6 +35,21 @@ test("a sentence names who, what and the fields that matter, in words", () => {
     sentenceOf(ev({ resource: "work-orders", action: "create", before: null, after: { orderNo: "PRD-2612-001" } })),
     "Siti created the production order PRD-2612-001",
   );
+});
+
+test("goods receipt and R&D amounts, unit price steps and foreign money", () => {
+  for (const key of ["totalAmount", "actualCost", "shipping_cost_sen", "customs_duty_sen", "landed_cost_sen"]) {
+    assert.equal(amountWords(key, 77000), "RM 770.00", key);
+  }
+  assert.equal(
+    sentenceOf(ev({ resource: "grn", action: "arrival-update", before: { customs_duty_sen: 0 }, after: { customs_duty_sen: 3000 } })),
+    'Siti recorded "arrival update" on the goods received note: Customs duty RM 0.00 → RM 30.00',
+  );
+  assert.deepEqual(["shipping_cost_sen", "customs_duty_sen", "landed_cost_sen", "unitPriceSen"].map(withoutSen), ["shipping_cost", "customs_duty", "landed_cost", "unitPrice"]);
+  assert.equal(amountWords("Line 1 FABR.unitPrice", 162.5), "RM 1.625");
+  assert.equal(amountWords("Line 1 FABR.unitPrice", 163.4), "RM 1.634");
+  assert.equal(amountWords("foreignAmountSen", 145200), "1,452.00");
+  assert.equal(amountWords("foreign_sen", 145200), "1,452.00");
 });
 
 test("no code, id, blob or empty-to-empty reaches the sentence", () => {
