@@ -13,7 +13,7 @@
 // ---------------------------------------------------------------------------
 import type { HealthInputs, HealthTone } from "../../lib/health-status";
 import type { ScanTimes } from "../../lib/scan-times";
-import type { SlowTimes } from "../../lib/slow-times";
+import { dayWaits, tooManyWaits, SLOW_WAITS_SHARE, type SlowTimes } from "../../lib/slow-times";
 import { ensureAuditDlq, MAX_ATTEMPTS } from "./audit-replay";
 import { findOrdersLeft } from "./finish-left-orders";
 import { stepWords, type BackgroundRun } from "./background-run";
@@ -113,14 +113,15 @@ const EMAIL_STUCK_MIN = 60;
 const SCAN_LATE_MIN = 60;
 // Same figure that turns the System Health banner red on its own (health-status.ts).
 const SLOW_MS = 2000;
+/** Addresses of the timer jobs: nobody waits for them. The one condition for every figure that says "people". */
+export const TIMER_JOBS = "/api/internal/";
+/** A timer job this slow (p95) is still worth a warning. */
+const SLOW_JOB_MS = 60_000;
 /** Quiet for this long = over. */
 export const OVER_AFTER_HOURS = 2;
 const OVER_AFTER_MS = OVER_AFTER_HOURS * 3_600_000;
 /** Fewer requests than this in those hours prove nothing. */
 const OVER_REQUESTS_MIN = 20;
-// More than one page in twenty kept somebody waiting; a handful of waits on a quiet day is not a pattern.
-const SLOW_WAITS_SHARE = 0.05;
-const SLOW_WAITS_MIN = 20;
 /** Fewer scans than this say nothing about a day. */
 const SCANS_MIN = 20;
 const SLOW_SAVE_MS = 3000;
@@ -299,7 +300,7 @@ function dayIsOver(i: HealthInputs, r: RecentFigures | null | undefined, nowMs: 
 /** Malaysia time, HH:MM. */
 const clock = (at: string) => new Date(Date.parse(at) + 8 * 3_600_000).toISOString().slice(11, 16);
 
-function bannerCheck(b: BannerMeasure | null, nowMs: number): HubCheck {
+function bannerCheck(b: BannerMeasure | null, nowMs: number, stillWaiting: boolean): HubCheck {
   const base = { key: "speed_errors", label: "Speed and errors (24 h)" };
   if (b && !b.live && /not configured/i.test(b.reason)) {
     return { ...base, value: "Off", status: "off", summary: "Speed and error measuring is not set up on this site." };
@@ -314,9 +315,10 @@ function bannerCheck(b: BannerMeasure | null, nowMs: number): HubCheck {
     };
   }
   const i = b.inputs;
-  const figures = `95% of requests within ${i.p95} ms, ${i.fiveXX} server errors, ${i.feErrCount} screen errors`;
+  const waits = i.waits?.opens ? `${i.waits.waits} waits over 3 s in ${i.waits.opens} openings on ${i.waits.day}` : "waits not measured";
+  const figures = `95% of requests within ${i.p95} ms, ${i.fiveXX} server errors, ${i.feErrCount} screen errors, ${waits}`;
   const tone = b.status.tone;
-  if (tone !== "green" && dayIsOver(i, b.recent, nowMs)) {
+  if (tone !== "green" && !stillWaiting && dayIsOver(i, b.recent, nowMs)) {
     const r = b.recent!;
     const lately = r.fewErrors ? `${r.fewErrors} server error${r.fewErrors > 1 ? "s" : ""}` : "no server errors";
     return {
@@ -341,10 +343,10 @@ function bannerCheck(b: BannerMeasure | null, nowMs: number): HubCheck {
 
 function endpointCheck(rows: EndpointRow[] | null): HubCheck | null {
   if (!rows || rows.length === 0) return null;
-  const top = (by: "p95" | "hits") => {
+  const top = (from: EndpointRow[], by: "p95" | "hits") => {
     const seen = new Set<string>();
     const out: (EndpointRow & { name: string })[] = [];
-    for (const r of [...rows].sort((a, b) => b[by] - a[by])) {
+    for (const r of [...from].sort((a, b) => b[by] - a[by])) {
       const name = maskRoute(r.route);
       if (seen.has(name)) continue;
       seen.add(name);
@@ -353,38 +355,45 @@ function endpointCheck(rows: EndpointRow[] | null): HubCheck | null {
     }
     return out;
   };
-  const slow = top("p95");
-  const busy = top("hits");
-  const isSlow = slow[0]!.p95 >= SLOW_MS;
+  // A person or a person's AI waits for these; the timer jobs are told apart.
+  const waitedFor = rows.filter((r) => !r.route.startsWith(TIMER_JOBS));
+  const job = top(rows.filter((r) => r.route.startsWith(TIMER_JOBS)), "p95")[0];
+  const slow = top(waitedFor, "p95");
+  const busy = top(waitedFor, "hits");
+  const isSlow = !!slow[0] && slow[0].p95 >= SLOW_MS;
+  const isJobSlow = !!job && job.p95 > SLOW_JOB_MS;
+  // First, so that the 400-character limit never cuts it off.
+  const jobSaid = job ? `Background job nobody waits for: ${job.name} ${job.p95} ms. ` : "";
   return {
     key: "apis",
     label: "Slow or busy APIs",
-    value: `Slowest ${slow[0]!.p95} ms`,
-    status: isSlow ? "warning" : "ok",
+    value: slow[0] ? `Slowest ${slow[0].p95} ms` : "Nobody waiting",
+    status: isSlow || isJobSlow ? "warning" : "ok",
     summary: isSlow
       ? "Some pages are slow. IT: look at the slowest addresses below in Admin, System Health."
-      : "No busy address is unusually slow.",
+      : isJobSlow
+        ? "A background job nobody waits for takes over a minute. IT: look at the timer jobs."
+        : "No busy address is unusually slow.",
     // Only the 20 busiest are measured, the same set the System Health page ranks.
-    detail: `Slowest: ${slow.map((r) => `${r.name} ${r.p95} ms`).join(", ")}. Busiest: ${busy.map((r) => `${r.name} ${r.hits}x`).join(", ")}.`,
+    detail: slow[0]
+      ? `${jobSaid}Slowest: ${slow.map((r) => `${r.name} ${r.p95} ms`).join(", ")}. Busiest: ${busy.map((r) => `${r.name} ${r.hits}x`).join(", ")}.`
+      : jobSaid.trim(),
   };
 }
 
 /** Which pages people waited on today, by part of the day: "Start of work 12 of 210: Worker app · Scan 7x up to 18.7 s". */
 function slowTimesCheck(t: SlowTimes | null): HubCheck | null {
   if (!t) return null;
-  const total = (of: "waits" | "opens") => t.parts.reduce((n, p) => n + p[of], 0);
-  const waits = total("waits");
-  const opens = total("opens");
+  const { waits, opens } = dayWaits(t)!;
   const slow = t.parts.filter((p) => p.waits > 0);
   const worst = [...slow].sort((a, b) => b.waits - a.waits)[0];
-  const many = (p: { waits: number; opens: number }) => p.waits >= SLOW_WAITS_MIN && p.waits > p.opens * SLOW_WAITS_SHARE;
   // A bad afternoon is over when the evening is quiet.
   const latest = t.parts.filter((p) => p.opens > 0).at(-1);
   const base = { key: "slow_times", label: "When is it slow", value: `${waits} waits, ${opens} pages opened` };
   if (!worst) return { ...base, status: "ok", summary: `Nobody waited longer than 3 seconds for a page on ${t.day}.` };
   return {
     ...base,
-    status: many({ waits, opens }) && latest && latest.waits > latest.opens * SLOW_WAITS_SHARE ? "warning" : "ok",
+    status: tooManyWaits({ waits, opens }) && latest && latest.waits > latest.opens * SLOW_WAITS_SHARE ? "warning" : "ok",
     summary: `On ${t.day} somebody waited longer than 3 seconds ${waits} times. Worst: ${worst.label.toLowerCase()}, ${worst.pages[0]!.name}.`,
     detail: slow
       .map((p) => `${p.label} ${p.waits} of ${p.opens}: ${p.pages.slice(0, 3).map((x) => `${x.name} ${x.waits}x up to ${(x.worstMs / 1000).toFixed(1)} s`).join(", ")}`)
@@ -428,6 +437,7 @@ function slowPageProblems(t: SlowTimes | null): HubProblem[] {
 }
 
 export function buildHealthReport(s: HubSignals, nowIso: string): HubHealthReport {
+  const slow = slowTimesCheck(s.slowTimes);
   const checks = [
     databaseCheck(s.db),
     sizeCheck(s.dbSizeBytes),
@@ -436,9 +446,9 @@ export function buildHealthReport(s: HubSignals, nowIso: string): HubHealthRepor
     scanCheck(s.scans),
     goodsCheck(s.goodsLeft),
     backgroundCheck(s.background, Date.parse(nowIso)),
-    bannerCheck(s.banner, Date.parse(nowIso)),
+    bannerCheck(s.banner, Date.parse(nowIso), slow?.status === "warning"),
     endpointCheck(s.endpoints),
-    slowTimesCheck(s.slowTimes),
+    slow,
     scanTimesCheck(s.scanTimes),
   ]
     .filter((c): c is HubCheck => c !== null)

@@ -19,6 +19,7 @@ import { formatTimestampMY } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { computeHealthStatus } from "@/lib/health-status";
+import type { DayWaits } from "@/lib/slow-times";
 import { SlowTimesCard } from "./slow-times";
 import { ScanTimesCard } from "./scan-times";
 import { keyProblems, type KeyProbeResult } from "@/lib/key-probe";
@@ -55,6 +56,7 @@ type KpiPayload = {
     p75: number;
     p95: number;
     longTaskCount: number;
+    requestCount: number;
     cacheHitRatio: number;
     sparkline: number[];
     jobsLeftOut: boolean;
@@ -597,6 +599,8 @@ export default function AdminHealthPage() {
     data: { results: KeyProbeResult[]; checkedAt: string };
   }>(`/api/admin/health/key-probes`, 300);
   const keyResults = keyProbesResp?.data?.results ?? null;
+  // The waits the alert email is judged by too; the server picks the day.
+  const { data: waitsResp } = useCachedJson<{ data: DayWaits | null }>(`/api/admin/health/banner-waits`, 60);
   const { data: feStuckResp } = useCachedJson<{
     success: boolean;
     data: FeStuckRow[];
@@ -762,7 +766,8 @@ export default function AdminHealthPage() {
     return computeHealthStatus({
       p50: kpis.p50,
       p95: kpis.p95,
-      longTaskCount: kpis.longTaskCount,
+      // One day's waits say nothing about 7 days or more.
+      waits: range === "24h" ? (waitsResp?.data ?? null) : null,
       cacheHitRatio: kpis.cacheHitRatio,
       fiveXX: statusBreakdown
         .filter((s) => s.status.startsWith("5"))
@@ -771,7 +776,7 @@ export default function AdminHealthPage() {
       keysRefused: keyProblems(keyResults).refused,
       keysNoAnswer: keyProblems(keyResults).noAnswer,
     });
-  }, [kpis, statusBreakdown, feErrors, keyResults]);
+  }, [kpis, statusBreakdown, feErrors, keyResults, range, waitsResp]);
 
   return (
     <div className="p-6 space-y-5">
@@ -803,7 +808,7 @@ export default function AdminHealthPage() {
       </div>
 
       {/* Auto-computed health status — single colored banner that
-          summarises P95, server errors, FE errors, and long tasks into
+          summarises P95, server errors, FE errors, and waits over 3 s into
           one tone (green / amber / red). First thing the operator sees
           after page load. */}
       <HealthStatusCard
@@ -885,9 +890,8 @@ export default function AdminHealthPage() {
             />
             <KpiCard
               label="Long tasks (>=200ms)"
-              value={kpis.longTaskCount}
+              value={kpis.requestCount ? `${Math.round((kpis.longTaskCount / kpis.requestCount) * 100)}%` : "—"}
               icon={AlertTriangle}
-              intent={kpis.longTaskCount > 500 ? "warn" : "default"}
             />
             <KpiCard
               label="Cache hit ratio"

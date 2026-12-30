@@ -19,9 +19,12 @@
 // comma-separated), else the owner-set kv_config['daily_report_recipients']
 // (the management list the morning brief goes to). Never the SUPER_ADMIN
 // fallback, never an env default: with neither key set, nothing is sent.
+// A red that waits over 3 s were part of does not end while they cannot be read:
+// the state is kept as it was until a reading is really taken.
 // State: kv_config['health_alert_state'], so an incident is announced once
 // whichever isolate measured it.
 // ---------------------------------------------------------------------------
+import { tooManyWaits, type DayWaits } from "../../lib/slow-times";
 
 export const HEALTH_ALERT_RECIPIENTS_KEY = "health_alert_recipients";
 export const HEALTH_ALERT_FALLBACK_RECIPIENTS_KEY = "daily_report_recipients";
@@ -34,6 +37,8 @@ export interface HealthAlertState {
   since: string;
   alerted: boolean;
   detail?: string;
+  /** Waits over 3 s were part of this red. */
+  waits?: boolean;
 }
 
 /** What one more check does to the state, and what to send. Pure. */
@@ -124,7 +129,10 @@ type Db = {
 export interface HealthAlertDeps {
   db: Db;
   /** The page's banner, measured now (measureHealthBanner). */
-  measure: () => Promise<{ live: true; status: { tone: string; detail: string } } | { live: false; reason: string }>;
+  measure: () => Promise<
+    | { live: true; inputs: { waits: DayWaits | null }; status: { tone: string; detail: string } }
+    | { live: false; reason: string }
+  >;
   /** Queue one email (enqueueEmail in production; a recorder in tests). */
   send: (to: string, mail: { subject: string; text: string; html: string }) => Promise<void>;
   pageUrl: string;
@@ -156,7 +164,13 @@ export async function runHealthAlertCheck(deps: HealthAlertDeps): Promise<{
     } catch {
       prev = null; // unreadable state starts afresh
     }
+    // No openings = not measured, the same as a failed reading (health-status.ts).
+    const waits = m.inputs?.waits?.opens ? m.inputs.waits : null;
+    if (!red && !waits && prev?.red && prev.waits) {
+      return { checked: true, red: true, sent: null, recipients: 0, reason: "waits not measured: state kept" };
+    }
     const { next, send } = stepHealthAlert(prev, red, nowIso, m.status.detail);
+    if (red) next.waits = waits ? tooManyWaits(waits) : !!(prev?.red && prev.waits);
 
     let recipients: string[] = [];
     if (send) {

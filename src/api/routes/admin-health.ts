@@ -46,13 +46,13 @@ import { keyProblems } from "../../lib/key-probe";
 import { runKeyProbes } from "../lib/key-probes";
 import { todayInMalaysia } from "../lib/customer-overdue-sets";
 import { readErrorPlaces } from "../lib/error-places";
-import { OVER_AFTER_HOURS, errorFigures, type HubProblem, type RecentFigures } from "../lib/health-hub";
+import { OVER_AFTER_HOURS, TIMER_JOBS, errorFigures, type HubProblem, type RecentFigures } from "../lib/health-hub";
 import { readSlowTimes } from "../lib/slow-times-read";
 import type { ScanTimes } from "../../lib/scan-times";
 import { halfSavedCards } from "../lib/half-saved-cards";
 import { givenUpRecords } from "../lib/audit-replay";
 import { readScanTimes } from "../lib/scan-times-read";
-import type { SlowTimes } from "../../lib/slow-times";
+import { dayWaits, type DayWaits, type SlowTimes } from "../../lib/slow-times";
 
 const app = new Hono<Env>();
 
@@ -68,7 +68,6 @@ app.use("*", async (c, next) => {
 });
 
 // Timer jobs: nobody waits for them. The one condition the speed figures share.
-const TIMER_JOBS = "/api/internal/";
 const PEOPLE_ONLY = `blob2 NOT LIKE '${TIMER_JOBS}%'`;
 const pctSql = (window: string, people: string) =>
   `SELECT double1 FROM hookka_erp_metrics WHERE blob1 = 'req' AND timestamp > NOW() - ${window}${people}`;
@@ -80,6 +79,8 @@ type Kpis = {
   p75: number;
   p95: number;
   longTaskCount: number;
+  /** Requests the latency figures were read from; long tasks are a share of these. */
+  requestCount: number;
   cacheHitRatio: number;
   sparkline: number[];
   _mock: boolean;
@@ -111,6 +112,7 @@ function mockKpis(): Kpis {
     p75,
     p95,
     longTaskCount,
+    requestCount: 1000,
     cacheHitRatio,
     sparkline,
     jobsLeftOut: false,
@@ -399,6 +401,7 @@ async function liveKpis(
     p75,
     p95,
     longTaskCount,
+    requestCount: samples.length,
     cacheHitRatio,
     sparkline,
     jobsLeftOut,
@@ -565,23 +568,29 @@ async function withAe<T>(
 }
 
 // The 20 busiest routes with their timings; shared by /by-endpoint and the IT Hub report.
-async function endpointRows(accountId: string, token: string, WINDOW: string) {
+// `who`: "people" leaves the timer jobs out BEFORE the 20 busiest are taken; "jobs" is only those.
+async function endpointRows(accountId: string, token: string, WINDOW: string, who: "all" | "people" | "jobs" = "all") {
   // First pass: count hits per route to rank traffic.
-  const sqlHits = `
+  // 60 for people: should AE refuse the condition, the jobs are still dropped below before the cut to 20.
+  const sqlHits = (only: string) => `
     SELECT blob2 AS route, count() AS n
     FROM hookka_erp_metrics
-    WHERE blob1 = 'req' AND timestamp > NOW() - ${WINDOW}
+    WHERE blob1 = 'req' AND timestamp > NOW() - ${WINDOW}${only}
     GROUP BY route
     ORDER BY n DESC
-    LIMIT 20
+    LIMIT ${who === "people" ? 60 : 20}
   `;
-  const hitsResp = await runAeSql(accountId, token, sqlHits);
+  const hitsResp =
+    who === "people"
+      ? (await runPeopleSql(accountId, token, sqlHits)).resp
+      : await runAeSql(accountId, token, sqlHits(who === "jobs" ? ` AND blob2 LIKE '${TIMER_JOBS}%'` : ""));
   const routes = (hitsResp.data ?? [])
     .map((r) => ({
       route: String((r as Record<string, unknown>).route ?? ""),
       hits: Number((r as Record<string, unknown>).n) || 0,
     }))
-    .filter((r) => r.route);
+    .filter((r) => r.route && !(who === "people" && r.route.startsWith(TIMER_JOBS)))
+    .slice(0, 20);
   if (routes.length === 0) return [];
 
   // Second pass: one query pulling double1 + double2 per row, all
@@ -643,7 +652,13 @@ async function endpointRows(accountId: string, token: string, WINDOW: string) {
 export async function measureEndpoints(env: unknown) {
   const e = env as { ERP_METRICS?: unknown; CF_ACCOUNT_ID?: string; AE_QUERY_TOKEN?: string };
   if (!e.ERP_METRICS || !e.CF_ACCOUNT_ID || !e.AE_QUERY_TOKEN) return null;
-  return endpointRows(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN, rangeWindow("24h").WINDOW);
+  const { WINDOW } = rangeWindow("24h");
+  const [people, jobs] = await Promise.all([
+    endpointRows(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN, WINDOW, "people"),
+    endpointRows(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN, WINDOW, "jobs"),
+  ]);
+  // The slowest job goes along, so the report can name it.
+  return [...people, ...jobs.sort((a, b) => b.p95 - a.p95).slice(0, 1)];
 }
 
 // View 1 — Top N slowest endpoints (24h). Pulls raw rows per route
@@ -1915,6 +1930,10 @@ app.get("/slow-times", async (c) => {
   return c.json({ success: true, data });
 });
 
+// GET /banner-waits — the waits the banner is judged by: the same day for the page and for the alert email
+// (measureSlowTimes: today, and until 8 in the morning still the day before). `data: null` = not read.
+app.get("/banner-waits", async (c) => c.json({ success: true, data: await measureBannerWaits(c.env, c.var.DB) }));
+
 // GET /scan-times?day=YYYY-MM-DD — how long each step of a scan took on the phones. No `day` = today in Malaysia.
 // `data: null` = the measurements could not be read.
 app.get("/scan-times", async (c) => {
@@ -2524,7 +2543,12 @@ async function recentFigures(accountId: string, token: string): Promise<RecentFi
   };
 }
 
-export async function measureHealthBanner(env: unknown): Promise<
+/** A failed reading is null ("waits not measured"): it never stops the banner or the email. */
+export async function measureBannerWaits(env: unknown, db: D1Database, readSlow = () => measureSlowTimes(env, db)): Promise<DayWaits | null> {
+  return readSlow().then(dayWaits, () => null);
+}
+
+export async function measureHealthBanner(env: unknown, db: D1Database, readSlow?: () => Promise<SlowTimes | null>): Promise<
   | { live: true; inputs: HealthInputs; status: ReturnType<typeof computeHealthStatus>; recent: RecentFigures | null }
   | { live: false; reason: string }
 > {
@@ -2534,7 +2558,7 @@ export async function measureHealthBanner(env: unknown): Promise<
   }
   try {
     const { WINDOW } = rangeWindow("24h");
-    const [kpis, statuses, feErrors, probes, recent] = await Promise.all([
+    const [kpis, statuses, feErrors, probes, recent, waits] = await Promise.all([
       liveKpis(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN, "24h"),
       statusBreakdownRows(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN, WINDOW),
       feErrorRows(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN, WINDOW),
@@ -2542,13 +2566,14 @@ export async function measureHealthBanner(env: unknown): Promise<
       // A probe failure must never stop the banner, so it degrades to "none".
       runKeyProbes(env).catch(() => []),
       recentFigures(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN).catch(() => null),
+      measureBannerWaits(env, db, readSlow),
     ]);
     if (kpis._mock) return { live: false, reason: "metrics are mock" };
     const keys = keyProblems(probes);
     const inputs: HealthInputs = {
       p50: kpis.p50,
       p95: kpis.p95,
-      longTaskCount: kpis.longTaskCount,
+      waits,
       cacheHitRatio: kpis.cacheHitRatio,
       fiveXX: statuses.filter((s) => s.status.startsWith("5")).reduce((a, b) => a + b.count, 0),
       feErrCount: feErrors.reduce((a, b) => a + b.n, 0),
