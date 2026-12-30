@@ -488,7 +488,7 @@ export const SCREENS: ScreenEntry[] = [
     sidebar: "PROCUREMENT → Purchase Return",
     sections: ["Purchase Returns", "New Purchase Return"],
     actions: [
-      { label: "New Purchase Return", kind: "button", does: "Opens the form: pick the purchase invoice (confirmed or paid ones only), tick lines and quantities, Resolution (Supplier refund / Credit against next PI), Reason, Notes; Create return saves it as OPEN (POST /api/purchase-returns).", permission: "purchase-returns:create" },
+      { label: "New Purchase Return", kind: "button", does: "Opens the form: search the purchase invoice by its number, the supplier's invoice number or the supplier (confirmed or paid ones only), tick lines and quantities, Resolution (Supplier refund / Credit against next PI), Reason, Notes; Create return saves it as OPEN (POST /api/purchase-returns).", permission: "purchase-returns:create" },
       {
         label: "Confirm (remove stock)",
         kind: "button",
