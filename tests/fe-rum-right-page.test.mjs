@@ -54,6 +54,20 @@ test("a page that got a fast answer is not reported as stuck", async (t) => {
   assert.deepEqual(kinds(b.sent, "api"), [], "and the fast call itself still stays out of the feed");
 });
 
+test("a refusal is an answer: a wrong password is not a stuck page; a broken server is", async (t) => {
+  const b = browser(t, "/login");
+  reportApiStart("/api/auth/login");
+  reportApiCall({ endpoint: "/api/auth/login", method: "POST", status: 401, duration: 300 });
+  await b.tick(20_000);
+  assert.deepEqual(kinds(b.sent, "stuck"), []);
+  history.pushState(null, "", "/sales");
+  await b.tick(1);
+  reportApiStart("/api/sales-orders");
+  reportApiCall({ endpoint: "/api/sales-orders", method: "GET", status: 500, duration: 300 });
+  await b.tick(20_000);
+  assert.deepEqual(kinds(b.sent, "stuck").map((e) => e.route), ["/sales"]);
+});
+
 test("a file the AI is reading is not a wait; one that failed is still told", async (t) => {
   const b = browser(t, "/sales");
   const endpoint = "/api/scan-queue/batch/sqb-1/work";
