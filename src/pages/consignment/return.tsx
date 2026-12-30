@@ -457,7 +457,7 @@ export default function ConsignmentReturnPage() {
             </div>
             <div>
               <p className="text-2xl font-bold text-[#6B5C32]">
-                {loading ? NO_FIGURE : summary.noteCount}
+                {loading || loadFailed ? NO_FIGURE : summary.noteCount}
               </p>
               <p className="text-xs text-[#6B7280]">Notes with returns</p>
             </div>
@@ -470,7 +470,7 @@ export default function ConsignmentReturnPage() {
             </div>
             <div>
               <p className="text-2xl font-bold text-blue-600">
-                {loading ? NO_FIGURE : summary.returnedLineCount}
+                {loading || loadFailed ? NO_FIGURE : summary.returnedLineCount}
               </p>
               <p className="text-xs text-[#6B7280]">Returned lines</p>
             </div>
@@ -503,7 +503,7 @@ export default function ConsignmentReturnPage() {
             </div>
             <div>
               <p className="text-2xl font-bold text-amber-600">
-                {loading ? NO_FIGURE : summary.thisMonth}
+                {loading || loadFailed ? NO_FIGURE : summary.thisMonth}
               </p>
               <p className="text-xs text-[#6B7280]">
                 Returned this month{" "}
