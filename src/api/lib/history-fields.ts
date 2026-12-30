@@ -32,7 +32,12 @@ const anyRead = (...resources: string[]): Reader => (c) => hasAnyRead(c, resourc
 /** One spelling: entries hold basePriceSen, base_price_sen and basepricesen. */
 const plain = (s: string) => s.toLowerCase().replace(/_/g, "");
 
-const isAmount = (k: string) => /sen$/.test(plain(k));
+/** Amounts whose stored name lost its capitals and underscores, so the ending alone does not tell ("chosen" is none). */
+const AMOUNTS = new Set([
+  "sen", "amountsen", "basicsalarysen", "laborsen", "laboursen", "linetotalsen", "materialsen", "rateperextradropsen",
+  "ratepertripsen", "ratesen", "tiermaterialsen", "totallaborsen", "totalsen", "unitsen", "valuesen",
+]);
+const isAmount = (k: string) => /Sen$|_sen$|_SEN$/.test(k) || AMOUNTS.has(plain(k));
 const isCost = (k: string) => /cost/i.test(k) || (isAmount(k) && !/price/i.test(k));
 const isPrice = (k: string) => /price/i.test(k) && !isCost(k);
 const PRIVATE = new Set([...WORKER_PRIVATE_FIELDS].map(plain));
@@ -51,35 +56,63 @@ const own = (c: Context<Env>) => {
   const me = who(c, "userId");
   return (row: Row) => !!me && row.actorUserId === me;
 };
-const valueOf = (row: Row, field: string) =>
-  [row.after, row.before].map((v) => (v as Record<string, unknown> | null)?.[field]).find((v) => v !== undefined);
+const partsOf = (row: Row) => [row.after, row.before].map((v) => (v && typeof v === "object" ? (v as Record<string, unknown>) : {}));
+const valueOf = (row: Row, ...fields: string[]) =>
+  partsOf(row).flatMap((part) => fields.map((f) => part[f])).find((v) => v !== undefined);
 
-/** Mail: the reader's own mailboxes, as in GET /api/mail-center/threads/:id, and what they sent themselves. */
+/** The label list is open to every Mail Center reader; the rest names the change itself. */
+const isLabelField = named("name", "color", "via", "confirmationId", "tool", "calls");
+const isAddressField = named("address", "label", "active", "assignedUserId", "assignedUserName", "assignedDept", "assignedPosition");
+const isAccessField = named("addressId", "userId", "level");
+/** Whether an entry changed a mailbox setting; none of these fields is one of a mail's own. */
+const mailSetting = (row: Row): "address" | "access" | null => {
+  const fields = partsOf(row).flatMap(Object.keys).filter((k) => !isLabelField(k));
+  if (!fields.length) return null;
+  return fields.every(isAddressField) ? "address" : fields.every(isAccessField) ? "access" : null;
+};
+
+/**
+ * Mail: the reader's own mailboxes, as in GET /api/mail-center/threads/:id, and what they sent themselves.
+ * A mailbox setting: the Super Admin, who sets them; an address also to whoever GET /addresses shows it to.
+ */
 const mayOpenMail: Reader = async (c, rows) => {
   const orgId = getOrgId(c);
   const scope = await getMailScope(c, orgId);
-  if (scope.isAdmin) return true;
-  const ids = [...new Set(rows.map((r) => r.resourceId))];
-  const res = await c.var.DB.prepare(`SELECT id, mailbox_address FROM email_threads WHERE org_id = ? AND id IN (${ids.map(() => "?").join(", ")})`)
-    .bind(orgId, ...ids)
-    .all<{ id: string; mailbox_address?: string | null; mailboxAddress?: string | null }>();
-  const open = new Set(
-    (res.results ?? []).filter((t) => scope.addresses.includes(String(t.mailboxAddress ?? t.mailbox_address ?? "").toLowerCase())).map((t) => t.id),
-  );
+  const setsThem = isRole(c, "SUPER_ADMIN");
+  if (scope.isAdmin && setsThem) return true;
+  const inScope = (address: unknown) => scope.isAdmin || scope.addresses.includes(String(address ?? "").toLowerCase());
+  const open = new Set<string>();
+  const ids = [...new Set(rows.map((r) => r.resourceId ?? ""))];
+  if (ids.length && !scope.isAdmin) {
+    const list = ids.map(() => "?").join(", ");
+    const res = await c.var.DB.prepare(
+      `SELECT id, mailbox_address AS address FROM email_threads WHERE org_id = ? AND id IN (${list})
+       UNION ALL SELECT id, address FROM email_addresses WHERE org_id = ? AND id IN (${list})`,
+    )
+      .bind(orgId, ...ids, orgId, ...ids)
+      .all<{ id: string; address: string | null }>();
+    for (const box of res.results ?? []) if (inScope(box.address)) open.add(box.id);
+  }
   const mine = own(c);
-  return (row) => open.has(row.resourceId ?? "") || mine(row);
+  return (row) => {
+    const setting = mailSetting(row);
+    if (setting && setsThem) return true;
+    if (setting === "access") return false;
+    if (setting === "address") return scope.isAdmin || open.has(row.resourceId ?? "") || inScope(valueOf(row, "address"));
+    return scope.isAdmin || open.has(row.resourceId ?? "") || mine(row);
+  };
 };
-/** The label list is open to every Mail Center reader; the rest names the change itself. */
-const isLabelField = named("name", "color", "via", "confirmationId", "tool", "calls");
 
 /** Files: read on the area the file belongs to, as in GET /api/files. */
 const mayOpenFile: Reader = async (c, rows) => {
-  const seen = new Map<unknown, boolean>();
-  for (const type of new Set(rows.map((r) => valueOf(r, "resourceType")))) {
+  if (isRole(c, "SUPER_ADMIN", "ADMIN")) return true;
+  const typeOf = (row: Row) => valueOf(row, "resourceType", "resource_type");
+  const seen = new Map<unknown, boolean>([[undefined, true]]);
+  for (const type of new Set(rows.map(typeOf))) {
     const areas = fileAreas(type);
-    seen.set(type, type === undefined || (areas ? await hasAnyRead(c, areas) : isRole(c, "SUPER_ADMIN", "ADMIN")));
+    if (type !== undefined) seen.set(type, !!areas && (await hasAnyRead(c, areas)));
   }
-  return (row) => !valueOf(row, "__unparseable") && seen.get(valueOf(row, "resourceType")) === true;
+  return (row) => !valueOf(row, "__unparseable") && seen.get(typeOf(row)) === true;
 };
 
 /** By audit resource, else by the module it belongs to. */
@@ -124,6 +157,12 @@ const rulesOf = (resource: string): Rule[] => {
 
 /** Whether a record type has field rules here (tests/history-follows-field-rules.test.mjs goes through every module the AI connector writes). */
 export const hasFieldRules = (resource: string): boolean => rulesOf(resource).length > 0;
+
+/** Whether these record types leave out nothing for this reader, whatever the entry. */
+export async function seesWholeHistory(c: Context<Env>, resources: string[]): Promise<boolean> {
+  for (const rule of new Set(resources.flatMap(rulesOf))) if ((await rule.shownTo(c, [])) !== true) return false;
+  return true;
+}
 
 /** The field of a stored key: a changed line is kept as "Price from 2026-01-01.basePriceSen". */
 const fieldOf = (key: string) => key.slice(key.lastIndexOf(".") + 1);

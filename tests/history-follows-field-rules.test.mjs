@@ -252,6 +252,53 @@ test("mail follows the reader's own mailboxes; labels are open to every Mail Cen
   assert.deepEqual(await see(label, "l1", "u9"), label);
 });
 
+test("a mailbox setting is shown to the Super Admin, and an address also to whoever the address list shows it to", needsSqlite, async () => {
+  const tables = {
+    email_threads: [{ id: "t2", org_id: "hookka", mailbox_address: "two@example.test" }],
+    email_addresses: [
+      { id: "a1", org_id: "hookka", address: "One@example.test", assigned_user_id: "u1", active: 1 },
+      { id: "a2", org_id: "hookka", address: "two@example.test", assigned_user_id: "u2", active: 1 },
+    ],
+  };
+  const company = { mail_user_scope: [{ org_id: "hookka", user_id: "u1", level: "company" }] };
+  const see = async (role, after, id, extra = {}) => {
+    const { record, feed } = await both("mail-center", [null, { ...after, ...VIA }, id], [], { id, ...(role && { role }), tables: { ...tables, ...extra } });
+    assert.deepEqual(record.after, feed.after);
+    return Object.keys(record.after).some((k) => !(k in VIA));
+  };
+  const address = { assignedUserId: "u3", active: true };
+  const access = { addressId: "a2", userId: "u3" };
+  const level = { level: "department", userId: "u3" };
+  for (const [entry, id] of [[address, "a2"], [access, "(unknown)"], [level, "u3"]]) {
+    assert.equal(await see("SUPER_ADMIN", entry, id), true);
+    assert.equal(await see("ADMIN", entry, id), false);
+    assert.equal(await see(null, entry, id), false);
+    assert.equal(await see(null, entry, id, company), entry === address, "the address list is open to the whole-company level, the other two are not");
+  }
+  for (const role of ["ADMIN", null]) {
+    assert.equal(await see(role, address, "a1"), true);
+    assert.equal(await see(role, { address: "one@example.test", label: "Sales" }, "(unknown)"), true);
+    assert.equal(await see(role, { address: "two@example.test", label: "Sales" }, "(unknown)"), false);
+  }
+  // A mail stays with its mailbox, for the Super Admin as well.
+  assert.equal(await see("SUPER_ADMIN", { subject: "Test", text: "77192" }, "t2"), false);
+  assert.equal(await see("SUPER_ADMIN", { assignedToUserId: "u3", status: "closed" }, "t2"), false);
+});
+
+test("an amount is told by its name, in every spelling, and other words are left alone", needsSqlite, async () => {
+  const plain = { chosen: "y", CHOSEN: "y", Loosen: "y", plateNo: "ZZ 1" };
+  const entry = [null, { ...plain, ratePerTripSen: 77301, rate_per_trip_sen: 77302, RATE_PER_TRIP_SEN: 77303, ratepertripsen: 77304, "Rate.amountSen": 77305 }];
+  for (const row of Object.values(await both("three-pl-vehicles", entry, []))) assert.deepEqual(row.after, plain);
+});
+
+test("a file's area is read in both spellings", needsSqlite, async () => {
+  for (const key of ["resourceType", "resource_type"]) {
+    const entry = [null, { filename: "77311.pdf", [key]: "payment_voucher" }];
+    for (const row of Object.values(await both("files", entry, []))) assert.equal(row.after, null, key);
+    for (const row of Object.values(await both("files", entry, ["accounting"]))) assert.deepEqual(row.after, entry[1], key);
+  }
+});
+
 test("a record that belongs to one person is shown to that person and to those who run it", needsSqlite, async () => {
   const card = { amountSen: 77201, mode: "SCORE" };
   const seen = async (resource, after, opts, by = "u9") => {
@@ -290,6 +337,67 @@ test("a document search counts its pages from what the reader finds", needsSqlit
   const hidden = Object.fromEntries(Object.entries(entries).filter(([, e]) => e[3].price));
   const none = await reply("ZZ_SEARCH_", `${FEED}&document=F-77&limit=1`, database(hidden, { ZZ_SEARCH_: ["fabric-tracking"] }));
   assert.deepEqual([none.data, none.hasMore], [[], false]);
+});
+
+/** A database that counts the reads of the entries themselves. */
+const counted = (DB, seen) => new Proxy(DB, {
+  get: (t, k) => (k === "prepare" ? (sql) => (/beforeJson/.test(sql) && seen.push(sql), t.prepare(sql)) : Reflect.get(t, k)),
+});
+/** n entries, three to one moment; one in five shows the word, the others hold it in a hidden field. */
+const many = (n) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`m${String((i * 7919) % 100003).padStart(6, "0")}`, ["fabric-tracking", "update", null, i % 5 ? { price: "F-88" } : { supplier: "F-88" }, "f1"]]));
+const sameMoments = (DB) => DB.prepare("UPDATE audit_events SET ts = '2026-02-0' || (1 + CAST(substr(id, 5, 1) AS INTEGER) % 3) || 'T04:00:00.000Z'").bind().run();
+
+test("a search goes on from the last entry it read: no entry skipped or repeated when many share a moment", needsSqlite, async () => {
+  const DB = database(many(1300), { ZZ_WALK: ["fabric-tracking"] });
+  await sameMoments(DB);
+  const stored = (await DB.prepare("SELECT id, afterJson FROM audit_events ORDER BY ts DESC, id DESC").bind().all()).results;
+  const want = stored.filter((r) => (r.afterJson ?? r.after_json).includes("supplier")).map((r) => r.id);
+  for (const limit of [7, 100, 259, 260]) {
+    const got = [];
+    for (let page = 1, more = true; more; page++) {
+      const r = await reply("ZZ_WALK", `${FEED}&document=F-88&limit=${limit}&page=${page}`, DB);
+      assert.equal(r.searchStoppedAt, undefined);
+      if (r.hasMore) assert.equal(r.data.length, limit);
+      got.push(...r.data.map((x) => x.id));
+      more = r.hasMore;
+    }
+    assert.deepEqual(got, want, `limit ${limit}`);
+  }
+});
+
+test("a search has an upper bound, says where it stopped, and a reader with nothing hidden has one read", needsSqlite, async () => {
+  // 21,000 candidates, all in a hidden field, handed over by a stand-in for the entries' own table.
+  const batches = [];
+  const total = 21_000;
+  const db = (role, perms) => {
+    const DB = database({ one: ["fabric-tracking", "update", null, { price: "F-88" }] }, { [role]: perms });
+    return new Proxy(DB, {
+      get: (t, k) => (k !== "prepare" ? Reflect.get(t, k) : (sql) => {
+        if (!/beforeJson/.test(sql)) return t.prepare(sql);
+        let bound = [];
+        return {
+          bind(...b) { bound = b; return this; },
+          all: async () => {
+            assert.doesNotMatch(sql, /OFFSET/);
+            const size = bound.at(-1);
+            const from = /id < \?/.test(sql) ? total - Number(bound.at(-2)) : 0;
+            batches.push(size);
+            return { results: Array.from({ length: Math.min(size, total - from) }, (_, i) => ({ id: String(total - from - i - 1).padStart(6, "0"), resource: "fabric-tracking", resourceId: "f1", action: "update", beforeJson: null, afterJson: "{\"price\":\"F-88\"}", ts: "2026-02-05T04:00:00.000Z" })) };
+          },
+        };
+      }),
+    });
+  };
+  const r = await reply("ZZ_BOUND", `${FEED}&document=F-88&limit=100`, db("ZZ_BOUND", ["fabric-tracking"]));
+  assert.deepEqual([r.data, r.hasMore, r.searchStoppedAt], [[], false, "2026-02-05T04:00:00.000Z"]);
+  assert.deepEqual(batches, Array(40).fill(500));
+
+  const seen = [];
+  const DB = database(many(60), { ZZ_OPEN: ["fabric-tracking", "fabrics"] });
+  await sameMoments(DB);
+  const open = counted(DB, seen);
+  const deep = await reply("ZZ_OPEN", `${FEED}&document=F-88&limit=10&page=6`, open);
+  assert.deepEqual([deep.data.length, deep.hasMore, seen.length], [10, false, 1]);
 });
 
 // Compared with their own routes: these leave out nothing for a reader who may

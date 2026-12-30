@@ -53,6 +53,21 @@ test("feed: a row from a module the person may not read is dropped even if the r
   assert.match(out.notShown, /1 more row/);
 });
 
+test("feed: a search that stopped early says so in plain words, with how to go on", async () => {
+  const run = async (more) => {
+    const deps = {
+      get: async () => ({ ok: true, status: 200, body: { scope: {}, data: [], ...more } }),
+      mayRead: async () => true,
+      redactorFor: async () => (v) => ({ value: v, removed: new Set() }),
+    };
+    return JSON.parse((await S.runSystemChanges(deps, { mode: "feed", document: "ZZTEST-1" })).text);
+  };
+  const { searchStopped } = await run({ searchStoppedAt: "2026-12-01T20:00:00.000Z" });
+  assert.match(searchStopped, /^This search stopped early/);
+  assert.match(searchStopped, /"to" set to 2026-12-02\. .*one module, person or action/);
+  assert.equal((await run({})).searchStopped, undefined);
+});
+
 test("usage coverage: reads a summary, matches the catalog, sorts into three lists", () => {
   const rows = U.usageRows(JSON.stringify({ success: true, data: { byResourceAction: [
     { resource: "sales-orders", action: "update", n: 40 },

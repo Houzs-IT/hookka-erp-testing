@@ -21,7 +21,7 @@
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { hasPermission, requirePermission } from "../lib/rbac";
-import { historyForReader } from "../lib/history-fields";
+import { historyForReader, seesWholeHistory } from "../lib/history-fields";
 import { mayReadAudit } from "../lib/audit-modules";
 import { auditTsNear } from "../lib/audit-window";
 import { getOrgId } from "../lib/tenant";
@@ -163,7 +163,9 @@ app.get("/", async (c) => {
 //     daily trend (Malaysia days) over the window.
 //   mode=feed&from=YYYY-MM-DD&to=YYYY-MM-DD[&resource][&action][&person]
 //            [&document][&limit<=500][&page]
-//     the rows themselves, newest first, with their before / after.
+//     the rows themselves, newest first, with their before / after. A document
+//     search that stopped before the end of the period says so: searchStoppedAt
+//     is the time of the oldest entry it looked at.
 //
 // Scope: only the resources the caller may read (lib/audit-modules.ts: each
 // audit resource maps to its module's read right; sign-in, account,
@@ -172,6 +174,12 @@ app.get("/", async (c) => {
 // connector redacts once more per row, identity keys included.
 // ---------------------------------------------------------------------------
 type FeedRow = AuditRow;
+/** A search that has to compare entry by entry reads 500 at a time, at most 40 times (20,000 entries), then says where it stopped. */
+const SEARCH_BATCH = 500;
+const SEARCH_BATCHES = 40;
+/** The exact period, and the same test in a form that lets Postgres walk the index on ts for a batch instead of sorting the whole period each time. */
+const IN_PERIOD = "ts::timestamptz >= ?::timestamptz AND ts::timestamptz < ?::timestamptz";
+const IN_PERIOD_BY_INDEX = "(ts::timestamptz >= ?::timestamptz) IS TRUE AND (ts::timestamptz < ?::timestamptz) IS TRUE";
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 /** A Malaysia calendar day's start as a UTC ISO time. */
 const mytStart = (day: string) => new Date(Date.parse(`${day}T00:00:00+08:00`)).toISOString();
@@ -197,7 +205,7 @@ app.get("/feed", async (c) => {
     }
   }
   const near = auditTsNear(fromIso, toIso);
-  const base = `(orgId = ? OR orgId IS NULL) AND ${near.sql} AND ts::timestamptz >= ?::timestamptz AND ts::timestamptz < ?::timestamptz`;
+  const base = `(orgId = ? OR orgId IS NULL) AND ${near.sql} AND ${IN_PERIOD}`;
   const baseArgs = [orgId, ...near.binds, fromIso, toIso];
 
   // Which resources changed in the window, and which of them the caller may read.
@@ -258,13 +266,13 @@ app.get("/feed", async (c) => {
   const limit = Math.min(500, Math.max(1, Number.isFinite(limitN) ? limitN : 100));
   const pageN = Number.parseInt(c.req.query("page") ?? "1", 10);
   const page = Math.min(1000, Math.max(1, Number.isFinite(pageN) ? pageN : 1));
-  /** Stored entries from an offset on, as this reader is shown them. */
-  const read = async (size: number, offset: number) => {
+  /** Stored entries, as this reader is shown them, and as they are stored. */
+  const read = async (which: string, moreArgs: unknown[], tail: string, tailArgs: number[]) => {
     const res = await c.var.DB.prepare(
       `SELECT id, actorUserId, actorUserName, actorRole, resource, resourceId, action, beforeJson, afterJson, source, ipAddress, userAgent, ts
-         FROM audit_events WHERE ${where} ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?`,
+         FROM audit_events WHERE ${which} ORDER BY ts DESC, id DESC ${tail}`,
     )
-      .bind(...args, size, offset)
+      .bind(...args, ...moreArgs, ...tailArgs)
       .all<FeedRow>();
     const data = (res.results ?? []).map((r) => ({
       id: r.id,
@@ -279,29 +287,40 @@ app.get("/feed", async (c) => {
       source: r.source,
       ts: r.ts,
     }));
-    const readable = await historyForReader(c, data);
-    if (!document) return { stored: data.length, readable };
-    // A search finds an entry by what the reader is shown of it, not by a hidden field.
-    const text = `"${document.replace(/[%_"\\]/g, "")}"`;
-    return {
-      stored: data.length,
-      readable: readable.filter((r, i) => r === data[i] || r.resourceId === document || JSON.stringify([r.before, r.after]).includes(text)),
-    };
+    return { data, shown: await historyForReader(c, data) };
   };
   const start = (page - 1) * limit;
-  if (!document) {
-    const { readable } = await read(limit + 1, start);
-    return c.json({ success: true, mode, scope, page, limit, hasMore: readable.length > limit, data: readable.slice(0, limit) });
+  if (!document || (await seesWholeHistory(c, resource ? [resource] : allowed))) {
+    const { shown } = await read(where, [], "LIMIT ? OFFSET ?", [limit + 1, start]);
+    return c.json({ success: true, mode, scope, page, limit, hasMore: shown.length > limit, data: shown.slice(0, limit) });
   }
-  // Pages and hasMore of a search count only the entries this reader finds.
-  const found: Awaited<ReturnType<typeof read>>["readable"] = [];
-  const size = Math.min(500, start + limit + 1);
-  for (let offset = 0; found.length <= start + limit; offset += size) {
-    const part = await read(size, offset);
-    found.push(...part.readable);
-    if (part.stored < size) break;
+  // A search finds an entry by what the reader is shown of it, so pages and
+  // hasMore count only those. Each batch goes on after the last entry of the one before.
+  const text = `"${document.replace(/[%_"\\]/g, "")}"`;
+  const found: Awaited<ReturnType<typeof read>>["shown"] = [];
+  const batch = where.replace(IN_PERIOD, IN_PERIOD_BY_INDEX);
+  let last: { ts: string; id: string } | null = null;
+  let ended = false;
+  for (let n = 0; n < SEARCH_BATCHES && !ended && found.length <= start + limit; n++) {
+    const { data, shown }: Awaited<ReturnType<typeof read>> = last
+      ? await read(`${batch} AND ts <= ? AND (ts < ? OR id < ?)`, [last.ts, last.ts, last.id], "LIMIT ?", [SEARCH_BATCH])
+      : await read(batch, [], "LIMIT ?", [SEARCH_BATCH]);
+    found.push(...shown.filter((r, i) => r === data[i] || r.resourceId === document || JSON.stringify([r.before, r.after]).includes(text)));
+    ended = data.length < SEARCH_BATCH;
+    last = data.at(-1) ?? last;
   }
-  return c.json({ success: true, mode, scope, page, limit, hasMore: found.length > start + limit, data: found.slice(start, start + limit) });
+  const hasMore = found.length > start + limit;
+  return c.json({
+    success: true,
+    mode,
+    scope,
+    page,
+    limit,
+    hasMore,
+    // Stopped before the end of the period: older entries were not looked at.
+    ...(!hasMore && !ended && last ? { searchStoppedAt: last.ts } : {}),
+    data: found.slice(start, start + limit),
+  });
 });
 
 // Tolerate corrupted before/after blobs — return null instead of
