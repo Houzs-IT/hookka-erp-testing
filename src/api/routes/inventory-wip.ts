@@ -215,11 +215,8 @@ export async function loadWipRows(
   finishedOrders: (codes: string[]) => ReturnType<typeof loadFinishedWipSums> = () => loadFinishedWipSums(db, orgId),
 ): Promise<WIPRow[]> {
   await ensureSpareWipTables(db);
-  const spareRowsByCode = new Map<string, Awaited<ReturnType<typeof loadSpareRows>>>();
-  for (const s of await loadSpareRows(db, orgId)) {
-    spareRowsByCode.set(s.wipCode, [...(spareRowsByCode.get(s.wipCode) ?? []), s]);
-  }
-
+  // Started together, so they share the trip with the open orders and cards below.
+  const spareRead = loadSpareRows(db, orgId);
   // 1) The ledger — every wip_items row with non-zero stock. This is
   //    the row set we project to the grid.
   //
@@ -243,7 +240,7 @@ export async function loadWipRows(
   //    the indexes we build anyway. Negative-row stub semantics (deptStatus
   //    = 'PENDING', BUG-2026-04-27-013) are unaffected — only the
   //    'UPHOLSTERY' deptStatus rows are subject to the conditional hide.
-  const wipRowsRes = await db
+  const wipRead = db
     .prepare(
       `SELECT id, code, type, relatedProduct, deptStatus, stockQty
          FROM wip_items
@@ -253,6 +250,40 @@ export async function loadWipRows(
     )
     .bind(orgId)
     .all<WipItemRow>();
+
+  // 2) Every PO + JC across active POs — same set the legacy JC-derivation
+  //    walked. We need the join to derive sources / category / completedBy /
+  //    age / cost per wip_items row.
+  const activeStatuses = ["PENDING", "IN_PROGRESS", "ON_HOLD"];
+  const placeholders = activeStatuses.map(() => "?").join(",");
+  const poRead = db
+    .prepare(
+      `SELECT id, poNo, productId, productCode, productName, itemCategory,
+              sizeCode, sizeLabel, fabricCode, quantity,
+              gapInches, divanHeightInches, legHeightInches,
+              startDate, status, companySOId
+         FROM production_orders
+        WHERE status IN (${placeholders})`,
+    )
+    .bind(...activeStatuses)
+    .all<POLite>();
+  const jcRead = db
+    .prepare(
+      `SELECT jc.id, jc.productionOrderId, jc.departmentCode, jc.sequence,
+              jc.status, jc.completedDate, jc.productionTimeMinutes,
+              jc.wipKey, jc.wipCode, jc.wipType, jc.wipLabel, jc.wipQty,
+              jc.branchKey
+         FROM job_cards jc
+         JOIN production_orders po ON po.id = jc.productionOrderId
+        WHERE po.status IN (${placeholders})`,
+    )
+    .bind(...activeStatuses)
+    .all<JCLite>();
+  const [spareRows, wipRowsRes, posRes, jcsRes] = await Promise.all([spareRead, wipRead, poRead, jcRead]);
+  const spareRowsByCode = new Map<string, typeof spareRows>();
+  for (const s of spareRows) {
+    spareRowsByCode.set(s.wipCode, [...(spareRowsByCode.get(s.wipCode) ?? []), s]);
+  }
   const wipItemRowsAll: WipItemRow[] = (wipRowsRes.results ?? []).map((r) => ({
     id: r.id,
     code: r.code,
@@ -261,12 +292,6 @@ export async function loadWipRows(
     deptStatus: r.deptStatus ?? "",
     stockQty: Number(r.stockQty) || 0,
   }));
-
-  // 2) Fetch every PO + JC across active POs in one round-trip — same
-  //    set the legacy JC-derivation walked. We need the join to derive
-  //    sources / category / completedBy / age / cost per wip_items row.
-  const activeStatuses = ["PENDING", "IN_PROGRESS", "ON_HOLD"];
-  const placeholders = activeStatuses.map(() => "?").join(",");
 
   // BUG-2026-04-27-034: a negative PENDING stub is written by the cascade
   // when an UPHOLSTERY JC completes against a missing upstream wip_items
@@ -279,30 +304,7 @@ export async function loadWipRows(
   // read as a whole (lib/wip-finished-orders.ts): the database adds their cards
   // up per code, and whole cards come only for the codes with negative stock.
   await ensureDeadStockTable(db);
-  const [posRes, jcsRes, finishedSums, negativeChains] = await Promise.all([
-    db
-      .prepare(
-        `SELECT id, poNo, productId, productCode, productName, itemCategory,
-                sizeCode, sizeLabel, fabricCode, quantity,
-                gapInches, divanHeightInches, legHeightInches,
-                startDate, status, companySOId
-           FROM production_orders
-          WHERE status IN (${placeholders})`,
-      )
-      .bind(...activeStatuses)
-      .all<POLite>(),
-    db
-      .prepare(
-        `SELECT jc.id, jc.productionOrderId, jc.departmentCode, jc.sequence,
-                jc.status, jc.completedDate, jc.productionTimeMinutes,
-                jc.wipKey, jc.wipCode, jc.wipType, jc.wipLabel, jc.wipQty,
-                jc.branchKey
-           FROM job_cards jc
-           JOIN production_orders po ON po.id = jc.productionOrderId
-          WHERE po.status IN (${placeholders})`,
-      )
-      .bind(...activeStatuses)
-      .all<JCLite>(),
+  const [finishedSums, negativeChains] = await Promise.all([
     finishedOrders(wipItemRowsAll.map((w) => w.code)),
     wipItemRowsAll.some((w) => w.stockQty < 0) ? loadNegativeWipChains(db) : [],
   ]);
