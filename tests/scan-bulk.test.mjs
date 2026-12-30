@@ -83,7 +83,6 @@ t("together or by its own route, the same result: one sticker of a two-piece car
     const doc = await make(call, "WEBBING", 4);
     await frames(call, db, doc);
     punchIn(db, "w1", "WEBBING");
-    db.raw.exec("ALTER TABLE workers ADD COLUMN department_codes TEXT"); // live has it
     const id = pos.map((poId) => arms(db, poId, "WEBBING").id);
     const two = db.raw.prepare("UPDATE job_cards SET wip_qty = 2 WHERE id = ?");
     for (const x of id.slice(0, 3)) two.run(x);
@@ -117,7 +116,6 @@ t("a piece taken by somebody else while saving is never overwritten", async (db,
   const doc = await make(call, "WEBBING", 2);
   await frames(call, db, doc);
   for (const w of ["w1", "w2"]) punchIn(db, w, "WEBBING");
-  db.raw.exec("ALTER TABLE workers ADD COLUMN department_codes TEXT");
   const id = pos.map((poId) => arms(db, poId, "WEBBING").id);
   db.raw.exec("UPDATE job_cards SET wip_qty = 2 WHERE department_code = 'WEBBING'");
   const batch = db.batch;

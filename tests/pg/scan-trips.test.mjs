@@ -21,6 +21,27 @@ test("one sticker for four cards reads the parts list once", async () => {
   assert.ok(asksFor(line, /INSERT INTO cost_ledger/) > 0, "it did take material");
 });
 
+// Before anything is saved a scan needs the order, the card, the worker, their day and the
+// steps before this one; afterwards the order once more for the phone. Each was a trip.
+test("what a scan has to know is asked together, before and after", async () => {
+  for (const way of ["a schedule barcode", "the sticker of a whole department", "the sewing sticker"]) {
+    const db = openFactory();
+    const { go } = await WAYS[way](db);
+    const line = breakable(db);
+    line.reset();
+    assert.equal((await go()).status, 200, way);
+    const alone = (what) => asksFor(line, what);
+    assert.equal(alone(/^\s*SELECT po_id FROM dead_stock_orders WHERE po_id = /), 0, `${way}: dead stock asked alone`);
+    assert.equal(alone(/^\s*SELECT .* FROM worker_tokens/s) + alone(/^\s*SELECT .* FROM attendance_records/s), 0, `${way}: the worker asked alone`);
+    const first = line.log.findIndex((sql) => /FROM production_orders WHERE id = /.test(sql));
+    assert.match(line.log[first], /dead_stock_orders/, `${way}: the first question holds them all`);
+    assert.match(line.log[first], /FROM workers/);
+    const last = line.log.findLastIndex((sql) => /FROM production_orders WHERE id = /.test(sql));
+    assert.match(line.log[last], /FROM job_cards/, `${way}: the order and its cards for the phone`);
+    assert.match(line.log[last], /production_lead_times_history/);
+  }
+});
+
 test("asked together, the lines are the same as from the whole tables", async () => {
   const db = openFactory();
   await WAYS["the sewing sticker"](db);

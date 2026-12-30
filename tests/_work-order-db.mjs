@@ -16,8 +16,8 @@ import { loadSpareRows, spareByCode } from "../src/api/lib/spare-wip-store.ts";
 const EXTRA = `
 CREATE TABLE users (id TEXT, display_name TEXT, email TEXT);
 INSERT INTO users VALUES ('u1', 'Office', NULL);
-CREATE TABLE workers (id TEXT, emp_no TEXT, name TEXT, is_outsource INTEGER, status TEXT, resigned_at TEXT, department_code TEXT, basic_salary_sen INTEGER, working_days_per_month INTEGER, working_hours_per_day REAL);
-INSERT INTO workers VALUES ('w1', 'E1', 'Ali', 0, 'ACTIVE', NULL, 'WEBBING', 205000, 26, 9), ('w2', 'E2', 'Siti', 0, 'ACTIVE', NULL, 'WEBBING', 205000, 26, 9);
+CREATE TABLE workers (id TEXT, emp_no TEXT, name TEXT, is_outsource INTEGER, status TEXT, resigned_at TEXT, department_code TEXT, department_codes TEXT, basic_salary_sen INTEGER, working_days_per_month INTEGER, working_hours_per_day REAL);
+INSERT INTO workers (id, emp_no, name, is_outsource, status, resigned_at, department_code, basic_salary_sen, working_days_per_month, working_hours_per_day) VALUES ('w1', 'E1', 'Ali', 0, 'ACTIVE', NULL, 'WEBBING', 205000, 26, 9), ('w2', 'E2', 'Siti', 0, 'ACTIVE', NULL, 'WEBBING', 205000, 26, 9);
 CREATE TABLE public_holidays (id TEXT, date TEXT, name TEXT);
 CREATE TABLE worker_tokens (token TEXT, worker_id TEXT, issued_at INTEGER);
 INSERT INTO worker_tokens VALUES ('t1', 'w1', NULL), ('t2', 'w2', NULL);
