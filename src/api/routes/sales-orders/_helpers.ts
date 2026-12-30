@@ -26,6 +26,7 @@ import {
   loadAllocatedPOsForOrder,
 } from "../../lib/stock-allocations";
 import { ORDER_CANCELLED, planPiecesBack } from "../../lib/order-stock";
+import { marks, tuples } from "../../lib/sql-values";
 
 export type SalesOrderRow = {
   id: string;
@@ -756,6 +757,44 @@ export async function fetchSOWithItems(
   return rowToSO(so, itemsRes.results ?? []);
 }
 
+type CardLedgerRow = {
+  id: string;
+  type: string;
+  itemType: string;
+  itemId: string;
+  batchId: string | null;
+  qty: number;
+  direction: string;
+  unitCostSen: number;
+  totalCostSen: number;
+  refId: string;
+};
+
+/** One ADJUSTMENT row for each job-card cost row, in the same order, in one
+ *  write; no statement when there are none. */
+function cardLedgerAdjustments(
+  db: D1Database,
+  now: string,
+  idPrefix: string,
+  entries: (CardLedgerRow & { notes: string })[],
+): D1PreparedStatement[] {
+  if (entries.length === 0) return [];
+  const rows = entries.map((entry) => [
+    `${idPrefix}-${crypto.randomUUID().slice(0, 12)}`, now, "ADJUSTMENT", entry.itemType, entry.itemId, entry.batchId,
+    entry.qty, entry.direction, entry.unitCostSen, entry.totalCostSen, "JOB_CARD", entry.refId, entry.notes,
+  ]);
+  return [
+    db
+      .prepare(
+        `INSERT INTO cost_ledger
+           (id, date, type, itemType, itemId, batchId, qty, direction,
+            unitCostSen, totalCostSen, refType, refId, notes)
+         VALUES ${tuples(rows)}`,
+      )
+      .bind(...rows.flat()),
+  ];
+}
+
 // ---------------------------------------------------------------------------
 // cascadeSOStatusToPOs — ON_HOLD / CANCELLED / RESUME cascade.
 //
@@ -849,15 +888,12 @@ export async function cascadeSOStatusToPOs(
       result.actions.push("No active production orders to hold.");
       return result;
     }
-    for (const p of affected) {
-      result.statements.push(
-        db
-          .prepare(
-            "UPDATE production_orders SET status = 'ON_HOLD', updated_at = ? WHERE id = ?",
-          )
-          .bind(now, p.id),
-      );
-    }
+    const ids = affected.map((p) => p.id);
+    result.statements.push(
+      db
+        .prepare(`UPDATE production_orders SET status = 'ON_HOLD', updated_at = ? WHERE id IN (${marks(ids)})`)
+        .bind(now, ...ids),
+    );
     result.affectedPoCount = affected.length;
     result.actions.push(
       `${affected.length} production order(s) moved to ON_HOLD: ${affected.map((p) => p.poNo).join(", ")}`,
@@ -881,19 +917,17 @@ export async function cascadeSOStatusToPOs(
       return result;
     }
     const poIds = affected.map((p) => p.id);
-    for (const p of affected) {
-      result.statements.push(
-        db
-          .prepare(
-            `UPDATE production_orders
-                SET status = COALESCE(pre_cancel_status, 'PENDING'),
-                    pre_cancel_status = NULL,
-                    updated_at = ?
-              WHERE id = ?`,
-          )
-          .bind(now, p.id),
-      );
-    }
+    result.statements.push(
+      db
+        .prepare(
+          `UPDATE production_orders
+              SET status = COALESCE(pre_cancel_status, 'PENDING'),
+                  pre_cancel_status = NULL,
+                  updated_at = ?
+            WHERE id IN (${marks(poIds)})`,
+        )
+        .bind(now, ...poIds),
+    );
     const placeholders = poIds.map(() => "?").join(", ");
     const jcRes = await db
       .prepare(
@@ -905,16 +939,16 @@ export async function cascadeSOStatusToPOs(
       .bind(...poIds)
       .all<{ id: string }>();
     const jcIds = (jcRes.results ?? []).map((r) => r.id);
-    for (const jcId of jcIds) {
+    if (jcIds.length > 0) {
       result.statements.push(
         db
           .prepare(
             `UPDATE job_cards
                 SET status = COALESCE(pre_cancel_status, 'PENDING'),
                     pre_cancel_status = NULL
-              WHERE id = ?`,
+              WHERE id IN (${marks(jcIds)})`,
           )
-          .bind(jcId),
+          .bind(...jcIds),
       );
     }
 
@@ -936,42 +970,14 @@ export async function cascadeSOStatusToPOs(
               AND refId IN (${jcPlaceholders})`,
         )
         .bind(...jcIds)
-        .all<{
-          id: string;
-          type: string;
-          itemType: string;
-          itemId: string;
-          batchId: string | null;
-          qty: number;
-          direction: string;
-          unitCostSen: number;
-          totalCostSen: number;
-          refId: string;
-        }>();
-      for (const entry of ledgerToRestore.results ?? []) {
-        result.statements.push(
-          db
-            .prepare(
-              `INSERT INTO cost_ledger
-                 (id, date, type, itemType, itemId, batchId, qty, direction,
-                  unitCostSen, totalCostSen, refType, refId, notes)
-               VALUES (?, ?, 'ADJUSTMENT', ?, ?, ?, ?, ?, ?, ?, 'JOB_CARD', ?, ?)`,
-            )
-            .bind(
-              `cl-unc-${crypto.randomUUID().slice(0, 12)}`,
-              now,
-              entry.itemType,
-              entry.itemId,
-              entry.batchId,
-              entry.qty,
-              entry.direction,
-              entry.unitCostSen,
-              entry.totalCostSen,
-              entry.refId,
-              `Re-post of ${entry.type} (cl=${entry.id}) — JC ${entry.refId} restored via SO cancel UNDO`,
-            ),
-        );
-      }
+        .all<CardLedgerRow>();
+      result.statements.push(
+        ...cardLedgerAdjustments(db, now, "cl-unc", (ledgerToRestore.results ?? []).map((entry) => ({
+          ...entry,
+          direction: entry.direction,
+          notes: `Re-post of ${entry.type} (cl=${entry.id}) — JC ${entry.refId} restored via SO cancel UNDO`,
+        }))),
+      );
       result.actions.push(
         `${ledgerToRestore.results?.length ?? 0} cost_ledger entry/entries re-posted for restored JCs.`,
       );
@@ -999,7 +1005,7 @@ export async function cascadeSOStatusToPOs(
     const heldIds = new Set(held.map((p) => p.id));
     result.stockPieceCount = held.length;
     result.statements.push(
-      ...(await planPiecesBack(db, held, { orgId: by.orgId, salesOrderId: soId, now, reason: ORDER_CANCELLED })),
+      ...planPiecesBack(db, held, { orgId: by.orgId, salesOrderId: soId, now, reason: ORDER_CANCELLED }),
     );
     if (held.length > 0) {
       result.actions.push(
@@ -1022,15 +1028,17 @@ export async function cascadeSOStatusToPOs(
     result.statements.push(...back.statements);
     result.actions.push(...describeReturn(back));
     result.backInStock = back.returned.map((r) => r.wipCode);
-    for (const p of affected) {
+    // Record where each PO came from in the same write, so the cancel can be
+    // undone exactly rather than approximated (owner 2026-08-04). The status is
+    // the one read above: the spare pieces going back can have moved it.
+    for (const status of new Set(affected.map((p) => p.status))) {
+      const ids = affected.filter((p) => p.status === status).map((p) => p.id);
       result.statements.push(
         db
           .prepare(
-            // Record where each PO came from in the same write, so the cancel
-            // can be undone exactly rather than approximated (owner 2026-08-04).
-            "UPDATE production_orders SET status = 'CANCELLED', pre_cancel_status = ?, updated_at = ? WHERE id = ?",
+            `UPDATE production_orders SET status = 'CANCELLED', pre_cancel_status = ?, updated_at = ? WHERE id IN (${marks(ids)})`,
           )
-          .bind(p.status, now, p.id),
+          .bind(status, now, ...ids),
       );
     }
     // Cascade CANCELLED to any non-terminal job_cards under those POs.
@@ -1045,16 +1053,16 @@ export async function cascadeSOStatusToPOs(
       .bind(...poIds)
       .all<{ id: string }>();
     const jcIds = [...(jcRes.results ?? []).map((r) => r.id), ...back.cardIds];
-    for (const jcId of jcIds) {
+    if (jcIds.length > 0) {
       result.statements.push(
         db
           .prepare(
             // Same reason as the PO above: WAITING / IN_PROGRESS / PAUSED all
             // collapse to CANCELLED here, and without capturing which was
             // which the floor cannot be restored.
-            "UPDATE job_cards SET pre_cancel_status = status, status = 'CANCELLED' WHERE id = ?",
+            `UPDATE job_cards SET pre_cancel_status = status, status = 'CANCELLED' WHERE id IN (${marks(jcIds)})`,
           )
-          .bind(jcId),
+          .bind(...jcIds),
       );
     }
 
@@ -1080,51 +1088,20 @@ export async function cascadeSOStatusToPOs(
       const ledgerToReverse = await db
         .prepare(
           `SELECT id, type, itemType, itemId, batchId, qty, direction,
-                  unitCostSen, totalCostSen, refType, refId, notes
+                  unitCostSen, totalCostSen, refId
              FROM cost_ledger
             WHERE refType = 'JOB_CARD'
               AND refId IN (${jcIds.map(() => "?").join(",")})`,
         )
         .bind(...jcIds)
-        .all<{
-          id: string;
-          type: string;
-          itemType: string;
-          itemId: string;
-          batchId: string | null;
-          qty: number;
-          direction: string;
-          unitCostSen: number;
-          totalCostSen: number;
-          refType: string;
-          refId: string;
-          notes: string | null;
-        }>();
-      for (const entry of ledgerToReverse.results ?? []) {
-        const oppositeDirection = entry.direction === "OUT" ? "IN" : "OUT";
-        result.statements.push(
-          db
-            .prepare(
-              `INSERT INTO cost_ledger
-                 (id, date, type, itemType, itemId, batchId, qty, direction,
-                  unitCostSen, totalCostSen, refType, refId, notes)
-               VALUES (?, ?, 'ADJUSTMENT', ?, ?, ?, ?, ?, ?, ?, 'JOB_CARD', ?, ?)`,
-            )
-            .bind(
-              `cl-rev-${crypto.randomUUID().slice(0, 12)}`,
-              now,
-              entry.itemType,
-              entry.itemId,
-              entry.batchId,
-              entry.qty,
-              oppositeDirection,
-              entry.unitCostSen,
-              entry.totalCostSen,
-              entry.refId,
-              `Reversal of ${entry.type} (cl=${entry.id}) — JC ${entry.refId} cancelled via SO cancel cascade`,
-            ),
-        );
-      }
+        .all<CardLedgerRow>();
+      result.statements.push(
+        ...cardLedgerAdjustments(db, now, "cl-rev", (ledgerToReverse.results ?? []).map((entry) => ({
+          ...entry,
+          direction: entry.direction === "OUT" ? "IN" : "OUT",
+          notes: `Reversal of ${entry.type} (cl=${entry.id}) — JC ${entry.refId} cancelled via SO cancel cascade`,
+        }))),
+      );
       result.actions.push(
         `${ledgerToReverse.results?.length ?? 0} cost_ledger entry/entries reversed (ADJUSTMENT) for cancelled JCs.`,
       );
@@ -1147,15 +1124,12 @@ export async function cascadeSOStatusToPOs(
     result.actions.push("No ON_HOLD production orders to resume.");
     return result;
   }
-  for (const p of affected) {
-    result.statements.push(
-      db
-        .prepare(
-          "UPDATE production_orders SET status = 'PENDING', updated_at = ? WHERE id = ?",
-        )
-        .bind(now, p.id),
-    );
-  }
+  const heldPoIds = affected.map((p) => p.id);
+  result.statements.push(
+    db
+      .prepare(`UPDATE production_orders SET status = 'PENDING', updated_at = ? WHERE id IN (${marks(heldPoIds)})`)
+      .bind(now, ...heldPoIds),
+  );
   result.affectedPoCount = affected.length;
   result.actions.push(
     `${affected.length} production order(s) resumed to PENDING: ${affected.map((p) => p.poNo).join(", ")}`,

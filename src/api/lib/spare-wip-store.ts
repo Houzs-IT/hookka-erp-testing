@@ -48,6 +48,7 @@ import { ensureJobCardCompletedAt } from "./job-card-completed-at";
 import { ensureWorkOrderTables, loadHeldCards } from "./work-order-tables";
 import { orderPartOf } from "./order-part";
 import { freshReads } from "./db-reads";
+import { marks, tuples } from "./sql-values";
 import { docNoGuardStatements, withDocNoRetry } from "./doc-no-guard";
 import { mytYymm } from "../../lib/doc-number";
 import { todayYmdMY } from "../../lib/utils";
@@ -503,17 +504,27 @@ export async function nextAdjSeq(db: D1Database): Promise<{ prefix: string; seq:
 const isQtyRace = (e: unknown): boolean =>
   /CHECK constraint|check constraint/i.test(e instanceof Error ? e.message : String(e));
 
+type WipBalance = { code: string; type: string; dept: string; product: string };
+
 /** Add to / take from a WIP balance, creating the row when there is none. */
-export function wipDelta(
-  db: D1Database, orgId: string, w: { code: string; type: string; dept: string; product: string }, delta: number,
-): D1PreparedStatement {
+export function wipDelta(db: D1Database, orgId: string, w: WipBalance, delta: number): D1PreparedStatement {
+  return wipDeltas(db, orgId, [{ ...w, delta }]);
+}
+
+/** The same for several balances at once. One statement may touch a row once, so each code is summed first. */
+function wipDeltas(db: D1Database, orgId: string, changes: (WipBalance & { delta: number })[]): D1PreparedStatement {
+  const byCode = new Map<string, WipBalance & { delta: number }>();
+  for (const w of changes) byCode.set(w.code, { ...(byCode.get(w.code) ?? w), delta: (byCode.get(w.code)?.delta ?? 0) + w.delta });
+  const rows = [...byCode.values()].map((w) => [
+    `wip-dyn-${crypto.randomUUID().slice(0, 8)}`, orgId, w.code, wipItemType(w.type), w.product, w.dept, w.delta, "COMPLETED",
+  ]);
   return db
     .prepare(
       `INSERT INTO wip_items (id, org_id, code, type, related_product, dept_status, stock_qty, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'COMPLETED')
+       VALUES ${tuples(rows)}
        ON CONFLICT (org_id, code) DO UPDATE SET stock_qty = wip_items.stock_qty + EXCLUDED.stock_qty`,
     )
-    .bind(`wip-dyn-${crypto.randomUUID().slice(0, 8)}`, orgId, w.code, wipItemType(w.type), w.product, w.dept, delta);
+    .bind(...rows.flat());
 }
 
 /**
@@ -1166,6 +1177,8 @@ export async function planSpareReturn(
   ).results ?? [];
   const cards = await loadCards(reads, [...new Set(uses.map((u) => str(pick(u, "po_id"))))]);
   const nowIso = new Date().toISOString();
+  const moves: unknown[][] = [];
+  const balances: Parameters<typeof wipDeltas>[2] = [];
 
   for (const u of uses) {
     const useId = str(u.id);
@@ -1185,51 +1198,78 @@ export async function planSpareReturn(
     }
     const takenOn = !target || !isWipDone(target.status) || later.length > 0;
     const entry = { useId, wipCode: g("wip_code"), qty };
-    const move = (kind: string, why: string) =>
-      db
-        .prepare(
-          `INSERT INTO spare_wip_moves (id, org_id, spare_id, kind, qty, use_id, sales_order_id, sales_order_no,
-             po_id, po_no, reason, created_at, created_by, created_by_name)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .bind(`spr-${useId}`, orgId, g("spare_id"), kind, qty, useId, g("sales_order_id"), g("sales_order_no"),
-          g("po_id"), g("po_no"), why, nowIso, actor.id, actor.name);
-    const close = [
-      db.prepare("UPDATE spare_wip_uses SET active = 0, closed_at = ?, closed_reason = ? WHERE id = ?").bind(nowIso, reason, useId),
-      db.prepare("UPDATE spare_wip_use_cards SET active = 0 WHERE use_id = ?").bind(useId),
-    ];
+    moves.push([
+      `spr-${useId}`, orgId, g("spare_id"), takenOn ? "NOT_RETURNED" : "RETURN", qty, useId, g("sales_order_id"), g("sales_order_no"),
+      g("po_id"), g("po_no"), takenOn ? `${reason}. ${PIECE_USED}` : reason, nowIso, actor.id, actor.name,
+    ]);
     if (takenOn) {
       plan.notReturned.push(entry);
-      plan.statements.push(move("NOT_RETURNED", `${reason}. ${PIECE_USED}`), ...close);
       continue;
     }
-    const ids = [...own];
-    const ph = ids.map(() => "?").join(",");
     plan.returned.push(entry);
-    plan.cardIds.push(...ids);
+    plan.cardIds.push(...own);
+    balances.push(
+      { code: g("target_label"), type: target.wipType, dept: target.departmentCode, product: "", delta: -qty },
+      { code: g("wip_code"), type: target.wipType, dept: g("dept_code"), product: "", delta: qty },
+    );
+  }
+
+  plan.statements.push(
+    db
+      .prepare(
+        `INSERT INTO spare_wip_moves (id, org_id, spare_id, kind, qty, use_id, sales_order_id, sales_order_no,
+           po_id, po_no, reason, created_at, created_by, created_by_name)
+         VALUES ${tuples(moves)}`,
+      )
+      .bind(...moves.flat()),
+  );
+  if (plan.returned.length > 0) {
+    const backIds = plan.returned.map((r) => r.useId);
+    const spareIds = [...new Set(uses.filter((u) => backIds.includes(str(u.id))).map((u) => str(pick(u, "spare_id"))))];
     plan.statements.push(
-      move("RETURN", reason),
-      db.prepare("UPDATE spare_wip SET qty = qty + ?, updated_at = ? WHERE id = ?").bind(qty, nowIso, g("spare_id")),
-      wipDelta(db, orgId, { code: g("target_label"), type: target.wipType, dept: target.departmentCode, product: "" }, -qty),
-      wipDelta(db, orgId, { code: g("wip_code"), type: target.wipType, dept: g("dept_code"), product: "" }, qty),
       db
         .prepare(
-          `UPDATE job_cards SET status = 'WAITING', completedDate = NULL, completedAt = NULL, actualMinutes = NULL,
-                  overdue = 'PENDING', updated_at = ?
-            WHERE id IN (${ph})`,
+          `UPDATE spare_wip
+              SET qty = qty + (SELECT SUM(u.qty) FROM spare_wip_uses u WHERE u.spare_id = spare_wip.id AND u.id IN (${marks(backIds)})),
+                  updated_at = ?
+            WHERE id IN (${marks(spareIds)})`,
         )
-        .bind(nowIso, ...ids),
+        .bind(...backIds, nowIso, ...spareIds),
+      wipDeltas(db, orgId, balances),
       // Retire the cost marks, so the steps are charged when they are really
       // made. Renamed, not removed: the trail of what the spare covered stays.
       db
-        .prepare(`UPDATE rm_consume_marks SET po_id = ? || po_id WHERE job_card_id IN (${ph}) AND po_id = ?`)
-        .bind(`returned:${useId}:`, ...ids, g("po_id")),
+        .prepare(
+          `UPDATE rm_consume_marks SET po_id = 'returned:' || u.id || ':' || rm_consume_marks.po_id
+             FROM spare_wip_use_cards c JOIN spare_wip_uses u ON u.id = c.use_id
+            WHERE c.active = 1 AND u.id IN (${marks(backIds)})
+              AND rm_consume_marks.job_card_id = c.job_card_id AND rm_consume_marks.po_id = u.po_id`,
+        )
+        .bind(...backIds),
       db
-        .prepare(`UPDATE labor_post_marks SET job_card_id = ? || job_card_id WHERE job_card_id IN (${ph})`)
-        .bind(`returned:${useId}:`, ...ids),
-      ...close,
+        .prepare(
+          `UPDATE labor_post_marks SET job_card_id = 'returned:' || c.use_id || ':' || labor_post_marks.job_card_id
+             FROM spare_wip_use_cards c
+            WHERE c.active = 1 AND c.use_id IN (${marks(backIds)}) AND labor_post_marks.job_card_id = c.job_card_id`,
+        )
+        .bind(...backIds),
     );
+    if (plan.cardIds.length > 0) {
+      plan.statements.push(
+        db
+          .prepare(
+            `UPDATE job_cards SET status = 'WAITING', completedDate = NULL, completedAt = NULL, actualMinutes = NULL,
+                    overdue = 'PENDING', updated_at = ?
+              WHERE id IN (${marks(plan.cardIds)})`,
+          )
+          .bind(nowIso, ...plan.cardIds),
+      );
+    }
   }
+  plan.statements.push(
+    db.prepare(`UPDATE spare_wip_uses SET active = 0, closed_at = ?, closed_reason = ? WHERE id IN (${marks(useIds)})`).bind(nowIso, reason, ...useIds),
+    db.prepare(`UPDATE spare_wip_use_cards SET active = 0 WHERE use_id IN (${marks(useIds)})`).bind(...useIds),
+  );
   return plan;
 }
 
