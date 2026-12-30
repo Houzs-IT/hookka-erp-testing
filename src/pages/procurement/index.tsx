@@ -32,6 +32,7 @@ import { matchesCompanyFilter } from "@/lib/company-dimension";
 import { buildPoDetailListingAoa } from "@/lib/doc-detail-listings";
 import { poItemsSearchText } from "@/lib/po-items-search";
 import { DocImportDialog } from "@/components/doc-import-dialog";
+import { datePresetRange } from "@/lib/date-preset";
 import {
   Plus, ShoppingBag, Truck, Trash2, X, Package,
   FileText, Download, Filter, AlertTriangle,
@@ -1349,21 +1350,7 @@ export default function ProcurementPage() {
   // Quick date presets — atomic batch so both keys land in one navigation
   const setUrlBatch = useUrlBatch();
   const applyDatePreset = (preset: "this-month" | "last-month" | "this-year") => {
-    const now = new Date();
-    const fmt = (d: Date) => d.toISOString().split("T")[0];
-    let fromStr = "";
-    let toStr = "";
-    if (preset === "this-month") {
-      fromStr = fmt(new Date(now.getFullYear(), now.getMonth(), 1));
-      toStr = fmt(new Date(now.getFullYear(), now.getMonth() + 1, 0));
-    } else if (preset === "last-month") {
-      fromStr = fmt(new Date(now.getFullYear(), now.getMonth() - 1, 1));
-      toStr = fmt(new Date(now.getFullYear(), now.getMonth(), 0));
-    } else {
-      fromStr = fmt(new Date(now.getFullYear(), 0, 1));
-      toStr = fmt(new Date(now.getFullYear(), 11, 31));
-    }
-    setUrlBatch({ from: fromStr, to: toStr });
+    setUrlBatch(datePresetRange(preset));
   };
 
   // 4.2 — overdue predicate. Reused both by the widget aggregation below

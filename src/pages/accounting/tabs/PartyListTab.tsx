@@ -20,11 +20,13 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { DataGrid, type Column } from "@/components/ui/data-grid";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { UNCLEAR_SAVE } from "@/lib/humanize-error";
 import { formatCurrency } from "@/lib/utils";
 import { KpiCards } from "@/components/finance/report-shell";
 import { SegmentedChips } from "@/components/finance/segmented-chips";
 import { FinanceTitleActions } from "@/components/finance/title-actions";
 import { agingTotalSen, customerRows, otherPartyRows, overLimit, supplierRows, type PartyListRow } from "@/lib/party-list";
+import { LoadFailed } from "@/components/load-failed";
 
 type Side = "DEBTOR" | "CREDITOR";
 type AgingRow = { customerId?: string; supplierId?: string; currentSen: number; days30Sen: number; days60Sen: number; days90Sen: number; over90Sen: number };
@@ -39,8 +41,8 @@ export function PartyListTab({ side }: { side: Side }) {
   const navigate = useNavigate();
   const debtor = side === "DEBTOR";
   const otherLabel = debtor ? "Other Debtor" : "Other Creditor";
-  const { data: tradeResp } = useCachedJson<ListResp>(debtor ? "/api/customers" : "/api/suppliers");
-  const { data: othersResp, refresh: refreshOthers } = useCachedJson<ListResp>(`/api/accounting/other-parties?type=${side}`);
+  const { data: tradeResp, failure: tradeFailure, refresh: refreshTrade } = useCachedJson<ListResp>(debtor ? "/api/customers" : "/api/suppliers");
+  const { data: othersResp, failure: othersFailure, refresh: refreshOthers } = useCachedJson<ListResp>(`/api/accounting/other-parties?type=${side}`);
   const { toast } = useToast();
   const { confirm } = useConfirm();
   // The other party being edited in the popup (null party = a new one).
@@ -49,8 +51,8 @@ export function PartyListTab({ side }: { side: Side }) {
     () => new Map(listOf(othersResp).map((p) => [String(p.id), p as unknown as OtherPartyRecord] as const)),
     [othersResp],
   );
-  const { data: agingResp } = useCachedJson<{ success?: boolean; data?: { ar?: AgingRow[]; ap?: AgingRow[] } }>("/api/accounting/aging");
-  const { data: otherAgingResp } = useCachedJson<{ success?: boolean; data?: { bills?: { partyId: string; outstandingSen: number }[] } }>(
+  const { data: agingResp, failure: agingFailure, refresh: refreshAging } = useCachedJson<{ success?: boolean; data?: { ar?: AgingRow[]; ap?: AgingRow[] } }>("/api/accounting/aging");
+  const { data: otherAgingResp, failure: otherAgingFailure, refresh: refreshOtherAging } = useCachedJson<{ success?: boolean; data?: { bills?: { partyId: string; outstandingSen: number }[] } }>(
     `/api/accounting/other-party-aging?type=${side}`,
   );
   const [show, setShow] = useState<"all" | "trade" | "other">("all");
@@ -84,14 +86,16 @@ export function PartyListTab({ side }: { side: Side }) {
     }).catch(() => null);
     const j = res ? asMutationResponse(await res.json().catch(() => null)) : null;
     if (j?.success) { toast.success(`${r.name} ${isActive ? "active" : "inactive"}`); refreshOthers(); }
-    else toast.error(j?.error || "Failed to update party");
+    else if (!j) { toast.error(UNCLEAR_SAVE); refreshOthers(); }
+    else toast.error(j.error || "Failed to update party");
   };
   const deleteOther = async (r: PartyListRow) => {
     if (!(await confirm({ title: "Delete party?", message: `Delete ${r.name}? (only allowed if it has no bills or payments)`, danger: true }))) return;
     const res = await fetch(`/api/accounting/other-parties/${encodeURIComponent(r.id)}`, { method: "DELETE" }).catch(() => null);
     const j = res ? asMutationResponse(await res.json().catch(() => null)) : null;
     if (j?.success) { toast.success(`${r.name} deleted`); refreshOthers(); }
-    else toast.error(j?.error || "Failed to delete party");
+    else if (!j) { toast.error(UNCLEAR_SAVE); refreshOthers(); }
+    else toast.error(j.error || "Failed to delete party");
   };
 
   const columns = useMemo<Column<PartyListRow>[]>(() => [
@@ -138,6 +142,11 @@ export function PartyListTab({ side }: { side: Side }) {
   const otherActive = other.filter((r) => r.active).length;
   const totalSen = all.reduce((t, r) => t + r.outstandingSen, 0);
   const loading = !tradeResp || !othersResp || !agingResp;
+  // A list or its balances that did not come must not read as none / nothing owed.
+  const unread =
+    (!tradeResp && !!tradeFailure) || (!othersResp && !!othersFailure) ||
+    (!agingResp && !!agingFailure) || (!otherAgingResp && !!otherAgingFailure);
+  const retry = () => { refreshTrade(); refreshOthers(); refreshAging(); refreshOtherAging(); };
 
   return (
     <div className="space-y-4" data-party-list={side}>
@@ -158,6 +167,7 @@ export function PartyListTab({ side }: { side: Side }) {
           { label: "Total outstanding", value: loading ? "—" : formatCurrency(totalSen), tone: debtor ? "warn" : "err", note: debtor ? "as on Debtor Aging" : "as on Creditor Aging (trade finance not included)" },
         ]}
       />
+      {unread && <LoadFailed what={debtor ? "The debtor list" : "The creditor list"} onRetry={retry} />}
       <Card>
         <CardContent className="p-0">
           <DataGrid

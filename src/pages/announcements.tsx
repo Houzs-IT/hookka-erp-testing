@@ -8,7 +8,8 @@
 // Backend: /api/announcements (admin, auth-gated via requirePermission). The
 // worker side reads /api/worker/announcements. See src/api/routes/announcements.ts.
 // ============================================================
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords, UNCLEAR_SAVE } from "@/lib/humanize-error";
+import { responseErrorMessage } from "@/lib/response-error";
 import { deptLabel } from "@/lib/status-labels";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
@@ -16,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
 import { useConfirm } from "@/components/ui/confirm-dialog";
+import { useToast } from "@/components/ui/toast";
 import { ReportContent } from "@/components/report-content";
 import { usePostingRules } from "@/lib/use-posting-rules";
 import { getCurrentUser } from "@/lib/auth";
@@ -47,6 +49,8 @@ import {
   type AnnouncementCategory,
 } from "@/lib/announcement-category";
 import { AnnouncementCategoryBadge } from "@/components/announcement-category-badge";
+import { LoadFailed } from "@/components/load-failed";
+import { useNavGuard } from "@/lib/use-nav-guard";
 
 // One media file attached to a notice. `fileId` lives in the existing
 // /api/files store; the worker portal renders it inline (image/video) or as a
@@ -392,6 +396,7 @@ export default function AnnouncementsPage() {
   const agreedToRules = usePostingRules();
   const [items, setItems] = useState<Announcement[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   // Category for the next post (default General Memo). Persisted on POST below.
@@ -399,6 +404,7 @@ export default function AnnouncementsPage() {
   const [expiresAt, setExpiresAt] = useState("");
   const [posting, setPosting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { toast } = useToast();
   const [flash, setFlash] = useState<string | null>(null);
   // Media to attach to the next post. Each file is uploaded to /api/files the
   // moment it's picked; we keep only the lightweight {fileId,name,mime} manifest
@@ -500,13 +506,14 @@ export default function AnnouncementsPage() {
     try {
       const res = await fetch("/api/announcements");
       if (!res.ok) {
-        setLoading(false);
+        setLoadFailed(true);
         return;
       }
       const json = (await res.json()) as ListResponse;
       setItems(json.data ?? []);
+      setLoadFailed(false);
     } catch {
-      /* leave items as-is */
+      setLoadFailed(true); // the rows already on screen stay
     } finally {
       setLoading(false);
     }
@@ -523,6 +530,12 @@ export default function AnnouncementsPage() {
     setFlash(msg);
     setTimeout(() => setFlash(null), 2500);
   }
+
+  // A written notice that is not posted yet is not dropped by a menu click or Back.
+  useNavGuard(
+    !!(title.trim() || body.trim() || attachments.length),
+    "This announcement is not posted. Leave without posting?",
+  );
 
   // Upload each picked file to the SHARED /api/files store (resourceType
   // "announcement"), then keep its {fileId,name,mime} manifest entry. We reuse
@@ -628,6 +641,10 @@ export default function AnnouncementsPage() {
       resetTargeting();
       showFlash("Announcement posted");
       await load();
+    } catch (err) {
+      // No answer: it may be posted already, so show the list as it is now.
+      setError(humanizeError(err));
+      await load();
     } finally {
       setPosting(false);
     }
@@ -638,11 +655,10 @@ export default function AnnouncementsPage() {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ isActive: !a.isActive }),
-    });
-    if (res.ok) {
-      showFlash(a.isActive ? "Announcement hidden" : "Announcement shown");
-      await load();
-    }
+    }).catch(() => null);
+    if (res?.ok) showFlash(a.isActive ? "Announcement hidden" : "Announcement shown");
+    else toast.error(res ? await responseErrorMessage(res, "The announcement was not changed.") : UNCLEAR_SAVE);
+    if (res?.ok || !res) await load();
   }
 
   async function remove(a: Announcement) {
@@ -653,11 +669,10 @@ export default function AnnouncementsPage() {
       confirmLabel: "Delete",
     });
     if (!ok) return;
-    const res = await fetch(`/api/announcements/${a.id}`, { method: "DELETE" });
-    if (res.ok) {
-      showFlash("Announcement deleted");
-      await load();
-    }
+    const res = await fetch(`/api/announcements/${a.id}`, { method: "DELETE" }).catch(() => null);
+    if (res?.ok) showFlash("Announcement deleted");
+    else toast.error(res ? await responseErrorMessage(res, "The announcement was not deleted.") : UNCLEAR_SAVE);
+    if (res?.ok || !res) await load();
   }
 
   // Re-pop the notice for everyone who hasn't acknowledged. Confirms first (it
@@ -977,10 +992,12 @@ export default function AnnouncementsPage() {
       <div>
         <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-[#8A8680]">
           <Megaphone className="h-4 w-4" />
-          Posted Announcements ({items.length})
+          Posted Announcements{loadFailed && items.length === 0 ? "" : ` (${items.length})`}
         </h2>
         {loading ? (
           <p className="text-sm text-[#8A8680]">Loading…</p>
+        ) : loadFailed && items.length === 0 ? (
+          <LoadFailed what="The announcements" onRetry={() => void load()} />
         ) : items.length === 0 ? (
           <Card>
             <CardContent className="py-10 text-center text-sm text-[#8A8680]">

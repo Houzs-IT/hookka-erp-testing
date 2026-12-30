@@ -15,7 +15,7 @@ import { parseRepairScope } from "../../lib/repair-scope";
 import {
   DEAD_STOCK_RACE_ERROR, ensureDeadStockTable, isDeadStockRace, loadDeadStockDays, loadDeadStockOrderIds, NOT_DEAD_STOCK_SQL,
 } from "../lib/dead-stock-marks";
-import { HEADER_ORDER_STANDS_SQL } from "../lib/do-header-order";
+import { HEADER_ORDER_STANDS_SQL, INVOICE_ORDER_STANDS_SQL } from "../lib/do-header-order";
 import { selfApplyForRead } from "../lib/self-apply";
 import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
@@ -3260,7 +3260,7 @@ app.get("/:id", async (c) => {
   // Invoices: by SO link OR by any of this SO's DOs. A consolidated invoice
   // anchors its salesOrderId/companySOId to the FIRST SO in the DO, so a
   // non-anchor SO is only reachable via deliveryOrderId.
-  const invWhere = ["i.salesOrderId = ?", "i.companySOId = ?"];
+  const invWhere = [`((i.salesOrderId = ? OR i.companySOId = ?) AND ${INVOICE_ORDER_STANDS_SQL})`];
   const invParams: unknown[] = [id, companySOId];
   if (doIds.length > 0) {
     invWhere.push(`i.deliveryOrderId IN (${doIds.map(() => "?").join(",")})`);
@@ -5752,7 +5752,7 @@ app.patch("/:id/customer", async (c) => {
       }
     }
 
-    const invWhere = ["i.salesOrderId = ?", "i.companySOId = ?"];
+    const invWhere = [`((i.salesOrderId = ? OR i.companySOId = ?) AND ${INVOICE_ORDER_STANDS_SQL})`];
     const invParams: unknown[] = [so.id, companySOId];
     if (draftDos.length > 0) {
       invWhere.push(

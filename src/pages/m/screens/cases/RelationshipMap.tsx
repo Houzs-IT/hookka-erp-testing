@@ -16,6 +16,7 @@ import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Check, ChevronDown, ChevronRight, Info, Truck, User } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { mainDocument } from "@/lib/main-document";
 import { groupJobCardsByDept, prettyDept, type JobCard, type NodeState, type Station } from "@/lib/job-card-stations";
 import { useResponsiveLayout } from "../../lib/responsive-layout";
 import { M } from "../../theme";
@@ -77,6 +78,8 @@ export function RelationshipMap({ anchorId, anchorIsSv = true }: { anchorId: str
     const dos = data.linkedDOs ?? [];
     const invs = data.linkedInvoices ?? [];
     const pays = data.linkedPayments ?? [];
+    const theDo = mainDocument(dos);
+    const theInv = mainDocument(invs);
     const nodes: MapNode[] = [
       {
         kind: "CPO",
@@ -92,20 +95,20 @@ export function RelationshipMap({ anchorId, anchorIsSv = true }: { anchorId: str
       {
         kind: "DO",
         label: "Delivery order",
-        docNo: dos[0]?.doNo ?? null,
-        sub: dos[0] ? [dos[0].status, dos[0].driverName].filter(Boolean).join(" · ") : "After confirmation",
-        why: dos[0] ? null : "No delivery order yet. One is created once this sales order is confirmed and the goods are ready to ship.",
-        state: dos[0] ? "linked" : "pending",
-        href: dos[0] ? `/m/delivery/${encodeURIComponent(dos[0].id)}` : null,
+        docNo: theDo?.doNo ?? null,
+        sub: theDo ? [theDo.status, theDo.driverName].filter(Boolean).join(" · ") : "After confirmation",
+        why: theDo ? null : "No delivery order yet. One is created once this sales order is confirmed and the goods are ready to ship.",
+        state: theDo ? "linked" : "pending",
+        href: theDo ? `/m/delivery/${encodeURIComponent(theDo.id)}` : null,
       },
       {
         kind: "INV",
         label: "Sales invoice",
-        docNo: invs[0]?.invoiceNo ?? null,
-        sub: invs[0] ? invs[0].status : "On delivery",
-        why: invs[0] ? null : "No invoice yet. One is raised from the delivery order once the goods have gone out.",
-        state: invs[0] ? "linked" : "pending",
-        href: invs[0] ? `/m/invoices/${encodeURIComponent(invs[0].id)}` : null,
+        docNo: theInv?.invoiceNo ?? null,
+        sub: theInv ? theInv.status : "On delivery",
+        why: theInv ? null : "No invoice yet. One is raised from the delivery order once the goods have gone out.",
+        state: theInv ? "linked" : "pending",
+        href: theInv ? `/m/invoices/${encodeURIComponent(theInv.id)}` : null,
       },
       {
         kind: "PAY",
@@ -116,7 +119,7 @@ export function RelationshipMap({ anchorId, anchorIsSv = true }: { anchorId: str
         state: pays[0] ? "linked" : "pending",
       },
     ];
-    return { nodes, pos: data.linkedPOs ?? [], extraDOs: dos.slice(1) };
+    return { nodes, pos: data.linkedPOs ?? [], extraDOs: dos.filter((d) => d !== theDo) };
   }, [data, anchorIsSv]);
 
   if (!anchorId) return null;
