@@ -98,8 +98,8 @@ Owns the shop floor: a **dept-tabbed WIP board** (one production_order per confi
 | `GET /overdue-counts` | `production-orders.ts:393` | Server overdue set behind the grid chips |
 | `GET /progress` | `production-orders.ts:626` | Short list behind the Outstanding / Current Dept / Progress columns of Sales, Service Orders and Consignment |
 | `deriveTopLevelWipKey` / `breakBomIntoWips` | `src/api/lib/bom-wip-breakdown.ts:125 / 350` | THE wipKey formula / BOM → job-card WIPs |
-| `consumeRawMaterialsForJobCard` / `consumeRawMaterialsForPO` / `postJobCardLabor` | `src/api/lib/po-cost-cascade.ts:1531 / 1568 / 1750` | RM deducted per WIP at each job-card completion (2026-11-23) / whole-PO repair (import-completion only; PO completion calls `consumeRawMaterials` for all its orders at once) / labour GL posting |
-| `computeRequiredLines` | `src/api/lib/po-cost-cascade.ts:961` | THE required-qty calculation shared by RM deduction and the MRP |
+| `consumeRawMaterialsForJobCard` / `consumeRawMaterialsForPO` / `postJobCardLabor` | `src/api/lib/po-cost-cascade.ts:1548 / 1568 / 1750` | RM deducted per WIP at each job-card completion (2026-11-23) / whole-PO repair (import-completion only; PO completion calls `consumeRawMaterials` for all its orders at once) / labour GL posting |
+| `computeRequiredLines` | `src/api/lib/po-cost-cascade.ts:974` | THE required-qty calculation shared by RM deduction and the MRP |
 | `applyPackingRack` | `src/api/lib/packing-rack-write.ts:93` | Rack set/clear + rack_items occupancy mirror |
 | `PUT /templates/:id` / `POST /templates/bulk-process-edit` | `src/api/routes/bom.ts:617 / 754` | BOM template update / batch process edit |
 | `GET /:id/events` | `src/api/routes/job-cards.ts:336` | Job-card event timeline |

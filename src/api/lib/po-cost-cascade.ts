@@ -45,8 +45,9 @@ import {
 } from "../../lib/repair-scope";
 import { deriveTopLevelWipKey } from "./bom-wip-breakdown";
 import { explodeKits, loadAllKits } from "./component-bom";
+import { fewTrips } from "./db-reads";
 import { DEPT_ORDER } from "./lead-times";
-import { throwIfCanTryAgain } from "./saved-whole";
+import { isOpenTransaction, throwIfCanTryAgain } from "./saved-whole";
 import { memoizeSelfApply, runSelfApply } from "./self-apply";
 import { freshAll } from "./worker-penalties";
 
@@ -689,6 +690,15 @@ async function resolveRmFromBom(
   line: MaterialLine,
   cache?: BomResolveCache,
 ): Promise<ResolvedRm | null> {
+  return (await resolveRmByCode(db, line, cache)) ?? (cache ? null : resolveRmByName(db, line));
+}
+
+/** With a cache by name too: it holds the whole table. */
+async function resolveRmByCode(
+  db: D1Database,
+  line: MaterialLine,
+  cache?: BomResolveCache,
+): Promise<ResolvedRm | null> {
   if (cache) {
     const hit =
       (line.inventoryCode ? cache.rmByItemCode.get(line.inventoryCode) : undefined) ??
@@ -710,6 +720,10 @@ async function resolveRmFromBom(
       .first<Record<string, unknown>>();
     if (hit) return toResolvedRm(hit);
   }
+  return null;
+}
+
+async function resolveRmByName(db: D1Database, line: MaterialLine): Promise<ResolvedRm | null> {
   if (line.name) {
     const hit = await db
       .prepare("SELECT * FROM raw_materials WHERE description = ? COLLATE NOCASE LIMIT 1")
@@ -964,10 +978,14 @@ export async function computeRequiredLines(
 ): Promise<RequiredLine[]> {
   if (!po.quantity || po.quantity <= 0) return [];
   const cache = opts?.cache;
-  const bomLines = await resolveBomMaterials(db, po, cache);
+  // Without a cache every line is looked up in the database: all lines together. Not in
+  // a transaction, where questions still under way would mix with what follows a refusal.
+  const read = cache || isOpenTransaction(db) ? db : fewTrips(db);
+  const bomLines = await resolveBomMaterials(read, po, cache);
   if (bomLines.length === 0) return [];
   // FILLER sheet-size defaults, loaded once (config overrides, else 8×4).
-  const sheetDefaults = opts?.sheetDefaults ?? (await loadSheetDefaults(db));
+  const sheetDefaults = opts?.sheetDefaults ?? (await loadSheetDefaults(read));
+  const byCode = read === db ? null : await Promise.all(bomLines.map((line) => resolveRmByCode(read, line)));
 
   // ---- Repair Scope material filter (0160) -------------------------------
   // A scoped (non-FULL) repair must NEVER consume the full BOM. Per-line rule
@@ -979,7 +997,7 @@ export async function computeRequiredLines(
   const repairScope = parseRepairScope(po.repairScope ?? po.repairscope);
 
   const out: RequiredLine[] = [];
-  for (const line of bomLines) {
+  for (const [i, line] of bomLines.entries()) {
     //   1        → no component picks / picked at full BOM qty;
     //   fraction → partial pick (pickedQty / bomQty);
     //   null     → DROP (component not picked or no derivable owner).
@@ -992,7 +1010,7 @@ export async function computeRequiredLines(
       componentScale;
     if (required <= 0) continue;
 
-    const rm = await resolveRmFromBom(db, line, cache);
+    const rm = byCode ? byCode[i] ?? (await resolveRmByName(read, line)) : await resolveRmFromBom(db, line, cache);
 
     // FILLER (sponge) area-based consumption (owner 2026-07-30): sheets =
     // (cut area ÷ sheet area) × qty, only when both sizes are known.
