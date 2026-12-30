@@ -749,6 +749,13 @@ app.post("/api/internal/warm-lists", async (c) => {
     warm.failed.push(name);
   };
   const steps: [string, () => Promise<void>][] = [];
+  // Milliseconds of each step that ran, for the log line and the reply.
+  const ms: Record<string, number> = {};
+  const timed = async (name: string, step: () => Promise<void>) => {
+    const started = Date.now();
+    await step();
+    ms[name] = Date.now() - started;
+  };
   // 1. The production lists (Planning, each department sheet) are not built
   // here: the copies were stored under a name no page asks for
   // (BUG-2026-12-25-940). Bring this back once a department list is small
@@ -912,20 +919,22 @@ app.post("/api/internal/warm-lists", async (c) => {
   // Hours and docks of punches whose work was cut off or failed. This is pay, so it
   // does not take turns with the others: always first, one short question when there
   // is nothing.
-  try {
-    const { finishPunchesLeft } = await import("./lib/after-punch");
-    const r = await finishPunchesLeft(c.var.DB, hasTime);
-    out.punches = { ok: r.failed === 0, ...r };
-    if (r.failed > 0) warm.failed.push(`punches x${r.failed}`);
-    else note("punches", r.done > 0);
-  } catch (e) {
-    fail("punches", e);
-  }
+  await timed("punches", async () => {
+    try {
+      const { finishPunchesLeft } = await import("./lib/after-punch");
+      const r = await finishPunchesLeft(c.var.DB, hasTime);
+      out.punches = { ok: r.failed === 0, ...r };
+      if (r.failed > 0) warm.failed.push(`punches x${r.failed}`);
+      else note("punches", r.done > 0);
+    } catch (e) {
+      fail("punches", e);
+    }
+  });
   // No step starts past the budget; a different one goes first in each 5-minute
   // slot, so none is left out every time.
   const first = slot % steps.length;
   for (const [name, step] of [...steps.slice(first), ...steps.slice(0, first)]) {
-    if (hasTime()) await step();
+    if (hasTime()) await timed(name, step);
     else warm.deferred.push(name);
   }
   // Read by the health report: a step that keeps failing must not go unnoticed.
@@ -935,9 +944,10 @@ app.post("/api/internal/warm-lists", async (c) => {
   const elapsedMs = Date.now() - t0;
   console.log(
     `[warm-lists] ${elapsedMs}ms ` +
-      Object.entries(warm).map(([k, v]) => `${k}=[${v.join(", ")}]`).join(" "),
+      Object.entries(warm).map(([k, v]) => `${k}=[${v.join(", ")}]`).join(" ") +
+      ` ms=[${Object.entries(ms).map(([k, v]) => `${k} ${v}`).join(", ")}]`,
   );
-  return c.json({ ok: true, elapsedMs, ...out, warm });
+  return c.json({ ok: true, elapsedMs, ms, ...out, warm });
 });
 
 // Sprint 4 — email outbox drain cron entry. Same CRON_SECRET pattern as
