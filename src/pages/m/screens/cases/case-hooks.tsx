@@ -2,6 +2,7 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { ToastView, type ToastTone } from "../delivery/ui";
 import { usePermissions } from "@/lib/use-permission";
+import { canUseServiceOrders } from "../../lib/service-order-access";
 
 export function useCaseToast() {
   const [t, setT] = useState<{ text: string; tone: ToastTone; k: number } | null>(null);
@@ -18,7 +19,7 @@ export function useCasePerms() {
     create: hasPermission("service-cases", "create"),
     update: hasPermission("service-cases", "update"),
     createServiceOrder: hasPermission("service-orders", "create"),
-    createSalesOrder: hasPermission("sales-orders", "create"),
+    createSalesOrder: canUseServiceOrders(hasPermission, "create"),
     inventoryCreate: hasPermission("inventory", "create"),
     filesCreate: hasPermission("files", "create"),
   };

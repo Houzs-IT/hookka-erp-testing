@@ -29,6 +29,8 @@ export type ScreenEntry = {
   /** Section headings / tab labels on the page (exact labels). */
   sections: string[];
   actions: ScreenAction[];
+  /** The server also asks for product-pricing:read (service-order-access.ts). */
+  showsPrices?: true;
   /** "full" = every button documented; "basic" = purpose + main buttons. */
   detail: "full" | "basic";
   /** Extra words people use for this page (English / Chinese / Malay) for where_is. */
