@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback, useMemo, startTransition } from "reac
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { usePlanningList } from "@/lib/use-planning-list";
 import { FrameCard, FrameTiles } from "@/components/ui/frame-card";
+import { ShipRunwayTab } from "./ShipRunway";
 import { useNavigate } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -30,6 +31,7 @@ import {
   Calendar,
   X,
   ArrowLeft,
+  Truck,
 } from "lucide-react";
 import { LeadTimeHistoryDialog } from "./LeadTimeHistoryDialog";
 import { EffectiveDateConfirmModal } from "../products/MaintenanceConfigHistoryDialog";
@@ -211,6 +213,7 @@ const LOADING_CHART_PAST_DAYS = 14;
 const LOADING_CHART_FUTURE_DAYS = 21;
 
 const TABS = [
+  { id: "runway", label: "Ship by date", icon: Truck },
   { id: "capacity", label: "Capacity Overview", icon: BarChart3 },
   { id: "loading", label: "Capacity Loading", icon: Gauge },
   { id: "leadtimes", label: "Lead Times", icon: Clock },
@@ -220,9 +223,9 @@ const TABS = [
 
 type TabId = (typeof TABS)[number]["id"];
 
-/** What a tab shows until the orders and workers answer. Schedule Proposals loads itself. */
+/** What a tab shows until the orders and workers answer. */
 function PlanningFrame({ tab }: { tab: TabId }) {
-  if (tab === "proposals") return null;
+  if (tab === "proposals" || tab === "runway") return null; // both load themselves
   if (tab === "capacity") {
     return (
       <div className="space-y-6">
@@ -484,7 +487,7 @@ export default function PlanningPage() {
   // job-card due dates, so it must ask before applying, via the in-app dialog
   // rather than window.confirm).
   const { confirm, confirmDialog } = useConfirm();
-  const [activeTab, setActiveTab] = useState<TabId>("capacity");
+  const [activeTab, setActiveTab] = useState<TabId>("runway");
   // Each tab asks for its own orders when it is opened, with the fields it draws.
   // The page used to open on every field of all of them: 9.8 MB (BUG-2026-12-29-124117).
   // Orders finished more than 35 days ago are on none of the lists.
@@ -1643,6 +1646,8 @@ export default function PlanningPage() {
       {/* ═══════════════════════════════════════════ */}
       {/* TAB 1: CAPACITY OVERVIEW                   */}
       {/* ═══════════════════════════════════════════ */}
+      {activeTab === "runway" && <ShipRunwayTab />}
+
       {!loading && !ordersUnread && activeTab === "capacity" && (
         <div className="space-y-6">
           {/* Scope toggle — Daily / Weekly / Monthly. Drives every
