@@ -7019,7 +7019,7 @@ export default function DeliveryPage() {
       {/* ================================================================ */}
       {pageTab === "3pl" && (
         <>
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between max-sm:flex-wrap max-sm:gap-3">
             <div>
               <h1 className="text-xl font-bold text-[#1F1D1B]">3PL Providers</h1>
               <p className="text-xs text-[#6B7280]">Manage third-party logistics providers</p>

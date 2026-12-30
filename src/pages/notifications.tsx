@@ -227,7 +227,7 @@ export default function NotificationsPage() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between max-sm:flex-wrap max-sm:gap-3">
         <div>
           <h1 className="text-xl font-bold text-[#1F1D1B]">Notifications</h1>
           <p className="text-xs text-[#6B7280]">

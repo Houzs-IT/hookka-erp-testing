@@ -727,14 +727,14 @@ export default function InvoicesPage() {
   return (
     <div className="space-y-6 max-md:space-y-4">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between max-sm:flex-wrap max-sm:gap-3">
         <div>
           <h1 className="text-xl font-bold text-[#1F1D1B]">Invoices</h1>
           <p className="text-xs text-[#6B7280]">
             Invoice management, billing, and payment tracking
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 max-sm:flex-wrap">
           {/* Sits next to Export on purpose: the export IS the template for the
               import, and pairing them is how an operator reads that. */}
           <Button variant="outline" onClick={() => setShowPriceImport(true)}>
