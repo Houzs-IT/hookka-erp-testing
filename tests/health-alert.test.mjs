@@ -160,7 +160,8 @@ test("the page banner and the email read the same verdict", () => {
   assert.equal(computeHealthStatus({ ...base, fiveXX: 11 }).tone, "red");
   assert.equal(computeHealthStatus({ ...base, p95: 2000 }).tone, "red");
   const page = readFileSync("src/pages/admin/health.tsx", "utf8");
-  assert.match(page, /return computeHealthStatus\(\{/);
+  assert.match(page, /pageBanner\(/);
+  assert.match(readFileSync("src/lib/health-status.ts", "utf8"), /const verdict = computeHealthStatus\(\{/);
   assert.doesNotMatch(page, /const critical =/);
 });
 

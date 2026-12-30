@@ -18,7 +18,7 @@ import { useCachedJson } from "@/lib/cached-fetch";
 import { formatTimestampMY } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { computeHealthStatus } from "@/lib/health-status";
+import { pageBanner } from "@/lib/health-status";
 import type { DayWaits } from "@/lib/slow-times";
 import { SlowTimesCard } from "./slow-times";
 import { ScanTimesCard } from "./scan-times";
@@ -107,15 +107,18 @@ function KpiCard({
   unit,
   icon: Icon,
   intent = "default",
+  notMeasured = false,
 }: {
   label: string;
   value: number | string;
   unit?: string;
   icon: typeof Activity;
   intent?: "default" | "warn";
+  /** The figure is a placeholder: show none. */
+  notMeasured?: boolean;
 }) {
   const accent =
-    intent === "warn"
+    intent === "warn" && !notMeasured
       ? "text-[#9C6F1E]"
       : "text-[#1F1D1B]";
   return (
@@ -128,8 +131,8 @@ function KpiCard({
       </CardHeader>
       <CardContent>
         <div className={`text-2xl font-semibold ${accent}`}>
-          {value}
-          {unit ? <span className="text-sm font-normal text-[#8B8580] ml-1">{unit}</span> : null}
+          {notMeasured ? <span className="text-[#8B8580]">Not measured</span> : value}
+          {unit && !notMeasured ? <span className="text-sm font-normal text-[#8B8580] ml-1">{unit}</span> : null}
         </div>
       </CardContent>
     </Card>
@@ -469,7 +472,7 @@ function SectionHeader({
 //   🟢 Healthy — nothing red, P95 < 500, no 5xx, FE errors low
 //   🟡 Investigate — some 4xx OR P95 500-1500ms OR moderate FE errors
 //   🔴 Critical — 5xx > 10 OR P95 > 2000ms OR many concurrent issues
-type HealthTone = "green" | "amber" | "red" | "loading";
+type HealthTone = "green" | "amber" | "red" | "grey" | "loading";
 function HealthStatusCard({
   tone,
   label,
@@ -483,9 +486,10 @@ function HealthStatusCard({
     green: "border-[#B7D3A4] bg-[#F0F6EB] text-[#2F5C20]",
     amber: "border-[#E6C490] bg-[#FBF1DC] text-[#7A5410]",
     red: "border-[#E8AFA4] bg-[#FBE9E5] text-[#7E251A]",
+    grey: "border-[#E2DDD8] bg-[#FAF8F5] text-[#5A5550]",
     loading: "border-[#E2DDD8] bg-[#FAF8F5] text-[#5A5550]",
   };
-  const icon = tone === "green" ? "🟢" : tone === "amber" ? "🟡" : tone === "red" ? "🔴" : "⏳";
+  const icon = tone === "green" ? "🟢" : tone === "amber" ? "🟡" : tone === "red" ? "🔴" : tone === "grey" ? "⚪" : "⏳";
   return (
     <div className={`rounded-md border p-3 flex items-center gap-3 ${toneClasses[tone]}`}>
       <span className="text-lg">{icon}</span>
@@ -600,7 +604,7 @@ export default function AdminHealthPage() {
   }>(`/api/admin/health/key-probes`, 300);
   const keyResults = keyProbesResp?.data?.results ?? null;
   // The waits the alert email is judged by too; the server picks the day.
-  const { data: waitsResp } = useCachedJson<{ data: DayWaits | null }>(`/api/admin/health/banner-waits`, 60);
+  const { data: waitsResp, loading: waitsLoading } = useCachedJson<{ data: DayWaits | null }>(`/api/admin/health/banner-waits`, 60);
   const { data: feStuckResp } = useCachedJson<{
     success: boolean;
     data: FeStuckRow[];
@@ -756,27 +760,26 @@ export default function AdminHealthPage() {
   // operator's first-glance answer is "is the system OK right now".
   // Three thresholds based on rough Hookka-scale operator expectations
   // (~40-500 req/24h, P95 typically 100-500ms when healthy).
-  const healthStatus = useMemo<{
-    tone: HealthTone;
-    label: string;
-    detail: string;
-  }>(() => {
-    if (!kpis) return { tone: "loading", label: "Loading…", detail: "" };
+  const healthStatus = useMemo(
     // Same verdict the red-alert email uses (src/lib/health-status.ts, P4).
-    return computeHealthStatus({
-      p50: kpis.p50,
-      p95: kpis.p95,
-      // One day's waits say nothing about 7 days or more.
-      waits: range === "24h" ? (waitsResp?.data ?? null) : null,
-      cacheHitRatio: kpis.cacheHitRatio,
-      fiveXX: statusBreakdown
-        .filter((s) => s.status.startsWith("5"))
-        .reduce((a, b) => a + b.count, 0),
-      feErrCount: feErrors.reduce((a, b) => a + b.n, 0),
-      keysRefused: keyProblems(keyResults).refused,
-      keysNoAnswer: keyProblems(keyResults).noAnswer,
-    });
-  }, [kpis, statusBreakdown, feErrors, keyResults, range, waitsResp]);
+    () =>
+      pageBanner(
+        kpis,
+        !!error,
+        {
+          // One day's waits say nothing about 7 days or more.
+          waits: range === "24h" ? (waitsResp?.data ?? null) : null,
+          fiveXX: statusBreakdown
+            .filter((s) => s.status.startsWith("5"))
+            .reduce((a, b) => a + b.count, 0),
+          feErrCount: feErrors.reduce((a, b) => a + b.n, 0),
+          keysRefused: keyProblems(keyResults).refused,
+          keysNoAnswer: keyProblems(keyResults).noAnswer,
+        },
+        range === "24h" && waitsLoading,
+      ),
+    [kpis, error, statusBreakdown, feErrors, keyResults, range, waitsResp, waitsLoading],
+  );
 
   return (
     <div className="p-6 space-y-5">
@@ -825,10 +828,10 @@ export default function AdminHealthPage() {
 
       {kpis?._mock && (
         <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-          <strong>No live data yet.</strong> The Analytics Engine binding is
-          either missing or the SQL token isn't wired. The numbers below are
-          deterministic mocks so the dashboard can be reviewed end-to-end.
-          See <code>docs/OBSERVABILITY.md</code> for the remaining setup.
+          <strong>No live figures.</strong> The service that measures speed is
+          not set up, or did not answer just now, so this page cannot say how
+          fast the system is. Ask IT to check it (setup notes:{" "}
+          <code>docs/OBSERVABILITY.md</code>).
         </div>
       )}
 
@@ -879,21 +882,21 @@ export default function AdminHealthPage() {
             }`}
           />
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-            <KpiCard label="p50 latency" value={kpis.p50} unit="ms" icon={Clock} />
-            <KpiCard label="p75 latency" value={kpis.p75} unit="ms" icon={Clock} />
-            <KpiCard
+            <KpiCard notMeasured={kpis._mock} label="p50 latency" value={kpis.p50} unit="ms" icon={Clock} />
+            <KpiCard notMeasured={kpis._mock} label="p75 latency" value={kpis.p75} unit="ms" icon={Clock} />
+            <KpiCard notMeasured={kpis._mock}
               label="p95 latency"
               value={kpis.p95}
               unit="ms"
               icon={Gauge}
               intent={kpis.p95 >= 500 ? "warn" : "default"}
             />
-            <KpiCard
+            <KpiCard notMeasured={kpis._mock}
               label="Long tasks (>=200ms)"
               value={kpis.requestCount ? `${Math.round((kpis.longTaskCount / kpis.requestCount) * 100)}%` : "—"}
               icon={AlertTriangle}
             />
-            <KpiCard
+            <KpiCard notMeasured={kpis._mock}
               label="Cache hit ratio"
               value={`${Math.round(kpis.cacheHitRatio * 100)}%`}
               icon={TrendingUp}
@@ -907,11 +910,17 @@ export default function AdminHealthPage() {
               </CardTitle>
             </CardHeader>
             <CardContent>
-              <Sparkline data={kpis.sparkline} />
-              <div className="mt-1 flex justify-between text-[11px] text-[#8B8580]">
-                <span>{range === "24h" ? "24h ago" : range === "7d" ? "7d ago" : range === "30d" ? "30d ago" : "90d ago"}</span>
-                <span>now</span>
-              </div>
+              {kpis._mock ? (
+                <p className="text-xs text-[#8B8580]">Not measured</p>
+              ) : (
+                <>
+                  <Sparkline data={kpis.sparkline} />
+                  <div className="mt-1 flex justify-between text-[11px] text-[#8B8580]">
+                    <span>{range === "24h" ? "24h ago" : range === "7d" ? "7d ago" : range === "30d" ? "30d ago" : "90d ago"}</span>
+                    <span>now</span>
+                  </div>
+                </>
+              )}
             </CardContent>
           </Card>
 

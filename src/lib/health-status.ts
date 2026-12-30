@@ -52,7 +52,7 @@ export function computeHealthStatus(k: HealthInputs): {
   if (issues.length === 0) {
     return {
       tone: "green",
-      label: "All systems normal",
+      label: w ? "All systems normal" : "Waits were not measured; everything else is normal",
       detail: [
         `P50 ${k.p50}ms · P95 ${k.p95}ms · Cache ${Math.round(k.cacheHitRatio * 100)}% · No 5xx`,
         ...(w ? [`${w.waits} waits over 3 s in ${w.opens} page openings on ${w.day}`] : notMeasured),
@@ -67,4 +67,24 @@ export function computeHealthStatus(k: HealthInputs): {
     label: critical ? "Critical — investigate now" : "Investigate",
     detail: [...issues, ...notMeasured].join(" · "),
   };
+}
+
+/**
+ * The banner as the admin page draws it. With no live figures (placeholders from
+ * the server, flagged `_mock`, or a read that failed) there is no verdict and no
+ * number: neutral grey. The alert email and the IT Hub never come through here.
+ */
+export function pageBanner(
+  kpis: { p50: number; p95: number; cacheHitRatio: number; _mock: boolean } | null | undefined,
+  readFailed: boolean,
+  rest: Omit<HealthInputs, "p50" | "p95" | "cacheHitRatio">,
+  waitsPending: boolean,
+): { tone: HealthTone | "grey" | "loading"; label: string; detail: string } {
+  const loading = { tone: "loading", label: "Loading…", detail: "" } as const;
+  if (kpis ? kpis._mock : readFailed)
+    return { tone: "grey", label: "Not measured: there are no live figures right now", detail: "" };
+  if (!kpis) return loading;
+  const verdict = computeHealthStatus({ ...rest, p50: kpis.p50, p95: kpis.p95, cacheHitRatio: kpis.cacheHitRatio });
+  // Still on its way is not "not measured".
+  return waitsPending && verdict.tone === "green" ? loading : verdict;
 }
