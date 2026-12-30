@@ -63,7 +63,8 @@ async function makeDb() {
           return users.find((u) => u.email.toLowerCase() === String(b[0]).toLowerCase()) ?? null;
         }
         if (/SELECT window_start, failures FROM login_failures/i.test(sql)) {
-          return failures.get(b[0]) ?? null;
+          const f = failures.get(b[0]);
+          return f ? { windowStart: f.window_start, failures: f.failures } : null; // as the driver names them
         }
         if (/INSERT INTO login_failures/i.test(sql)) {
           const [key, now, floor] = b;
