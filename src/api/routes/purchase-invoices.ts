@@ -948,7 +948,7 @@ async function checkInvoicedQtyCeilingAfterEdit(
   db: D1Database,
   piId: string,
   newRows: Array<{ grnItemId: string | null; qty: number; materialName: string; materialCode?: string | null }>,
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<{ ok: true } | { ok: false; error: string; name: string; remaining?: number }> {
   // Same material as the GRN line, checked per row before the qty ceiling.
   // A row the edit leaves as it was (same GRN line, same code) is not
   // re-judged, so an older invoice saved before this rule stays editable.
@@ -968,7 +968,7 @@ async function checkInvoicedQtyCeilingAfterEdit(
       .bind(r.grnItemId)
       .first<{ materialCode?: string | null; material_code?: string | null; materialName?: string | null }>();
     const bad = g ? piGrnMaterialMismatch(r, g) : null;
-    if (bad) return { ok: false, error: bad };
+    if (bad) return { ok: false, error: bad, name: r.materialName };
   }
   // New requested qty per GRN line.
   const newByGrnItem = new Map<string, { qty: number; name: string }>();
@@ -1010,6 +1010,7 @@ async function checkInvoicedQtyCeilingAfterEdit(
     if (!gi) {
       return {
         ok: false,
+        name,
         error: `Line "${name}": its goods receipt line no longer exists. Delete this draft, then bill the order again.`,
       };
     }
@@ -1024,6 +1025,8 @@ async function checkInvoicedQtyCeilingAfterEdit(
     if (roundReturnQty(newQty) > remaining) {
       return {
         ok: false,
+        name,
+        remaining,
         error: `Line "${name}": invoicing ${roundReturnQty(newQty)} would exceed the ${remaining} still available on its goods receipt (received ${roundReturnQty(accepted)}, billed elsewhere ${otherPIs}). Keep this line at ${remaining}, and bill the rest on a new invoice once it has been received.${await draftHold(db, { grnItemIds: [giId] }, piId)}`,
       };
     }
@@ -1426,14 +1429,23 @@ async function otherInvoicesOn(db: D1Database, poId: string, piId: string, code:
   return (res.results ?? []).map((r) => r.no);
 }
 
-/** The next step for an invoice that can no longer be edited. */
-async function voidAndBillAgain(db: D1Database, piId: string, why: string): Promise<string> {
+/**
+ * The next step for an invoice that is already refused as it was saved. `lower` says how to bring it within the limit
+ * while some quantity is still allowed; null when nothing is, so no edit can save.
+ */
+async function voidAndBillAgain(db: D1Database, piId: string, why: string, lower: string | null): Promise<string> {
   await ensurePurchaseReturnTables(db);
   const notes = await returnsWithDebitNote(db, piId);
-  const next = notes.length
-    ? `A debit note was issued from it (${notes.join(", ")}), so it cannot be voided either: ask finance.`
-    : "Void this invoice, then bill the order again.";
-  return `${why}, so it cannot be edited and nothing was saved. ${next}`;
+  if (!lower) {
+    const next = notes.length
+      ? `A debit note was issued from it (${notes.join(", ")}), so it cannot be voided either: ask finance.`
+      : "Void this invoice, then bill the order again.";
+    return `${why}, so it cannot be edited and nothing was saved. ${next}`;
+  }
+  const otherwise = notes.length
+    ? `A debit note was issued from this invoice (${notes.join(", ")}), so it cannot be voided: if that does not save, ask finance.`
+    : "If the whole bill is wrong, void this invoice, then bill the order again.";
+  return `${why}, so nothing was saved. ${lower} ${otherwise}`;
 }
 
 /**
@@ -2840,9 +2852,12 @@ app.put("/:id", async (c) => {
     const posted = existing.status !== "DRAFT";
     if (!ceilGuard.ok) {
       const asSaved = oldPiLines.map((l) => ({ grnItemId: l.grnItemId ?? l.grn_item_id ?? null, qty: Number(l.qty) || 0, materialName: l.materialName ?? l.material_name ?? "line", materialCode: l.materialCode ?? l.material_code ?? null }));
-      const stored = posted && !(await checkInvoicedQtyCeilingAfterEdit(db, id, asSaved)).ok;
-      const name = asSaved.find((l) => l.grnItemId)?.materialName ?? "line";
-      const error = stored ? await voidAndBillAgain(db, id, `This invoice no longer matches its goods receipt ("${name}")`) : ceilGuard.error;
+      const stored = posted ? await checkInvoicedQtyCeilingAfterEdit(db, id, asSaved) : null;
+      let error = ceilGuard.error;
+      if (stored && !stored.ok) {
+        const lower = (stored.remaining ?? 0) > 0 ? `Lower "${stored.name}" to ${stored.remaining} on this invoice and save again.` : null;
+        error = await voidAndBillAgain(db, id, `This invoice no longer matches its goods receipt ("${stored.name}")`, lower);
+      }
       return c.json({ success: false, error }, 409);
     }
     // A debit note took goods off this invoice: it must go on charging for them.
@@ -2897,14 +2912,22 @@ app.put("/:id", async (c) => {
     for (const [poId, rows] of byPo) {
       const poGuard = await checkPoRemaining(db, poId, rows, id);
       if (poGuard.ok) continue;
-      const asSaved = oldPiLines
-        .filter((l) => String(l.poId ?? l.po_id ?? editPoId) === poId)
-        .map((l) => ({ materialCode: l.materialCode ?? l.material_code ?? null, qty: Number(l.qty) || 0, poItemId: l.poItemId ?? l.po_item_id ?? null, name: l.materialName ?? l.material_name }));
+      const saved = oldPiLines.filter((l) => String(l.poId ?? l.po_id ?? editPoId) === poId);
+      // HK-0149: a line billed in another unit counts the order's share it covers, as poGuardRow does.
+      const asSaved = saved.map((l) => ({ materialCode: l.materialCode ?? l.material_code ?? null, qty: Number(l.uom ? l.poQty ?? l.po_qty : l.qty) || 0, poItemId: l.poItemId ?? l.po_item_id ?? null, name: l.materialName ?? l.material_name }));
       const stored = posted ? await checkPoRemaining(db, poId, asSaved, id, true) : null;
       let error = poGuard.error;
       if (stored && !stored.ok && stored.over) {
-        const others = await otherInvoicesOn(db, poId, id, stored.over.code);
-        error = await voidAndBillAgain(db, id, `This invoice bills more than order ${stored.over.poNo ?? "it was made from"} allows for "${stored.over.code || stored.over.name}"${others.length ? ` (also billed on ${others.join(", ")})` : ""}`);
+        const { code, name: itemName, poNo, remaining } = stored.over;
+        const item = code || itemName;
+        const others = await otherInvoicesOn(db, poId, id, code);
+        const inOtherUnit = saved.some((l) => l.uom && (!code || (l.materialCode ?? l.material_code) === code));
+        let lower: string | null = null;
+        if (remaining > 0) {
+          lower = inOtherUnit ? `Lower the quantity "${item}" covers on the order to ${remaining} and save again.` : `Lower "${item}" to ${remaining} on this invoice and save again.`;
+          lower += await draftHold(db, { poId, code }, id);
+        }
+        error = await voidAndBillAgain(db, id, `This invoice bills more than order ${poNo ?? "it was made from"} allows for "${item}"${others.length ? ` (also billed on ${others.join(", ")})` : ""}`, lower);
       }
       return c.json({ success: false, error }, 409);
     }

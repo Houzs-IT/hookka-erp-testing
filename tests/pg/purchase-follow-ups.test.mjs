@@ -31,6 +31,70 @@ test("an older invoice that cannot be edited says to void it and bill again", as
   await P.cancel(old);
 });
 
+test("where some quantity is still allowed, it offers lowering the line first, and that saves", async () => {
+  const s = ordered();
+  const pi = await bill(s, [line(s)]);
+  exec(`UPDATE purchase_order_items SET quantity = 8, received_qty = 8 WHERE id = '${s.poItem}'`);
+  await refused("PUT", url(pi), { items: await asScreen(pi, { unitPriceSen: 1100 }) },
+    /This invoice bills more than.*nothing was saved\. Lower "FOAM-\d+" to 8 on this invoice and save again\. If the whole bill is wrong, void/);
+  await ok("PUT", url(pi), { items: await asScreen(pi, { qty: 8 }) });
+});
+
+test("a line billed in another unit that now covers too much is told to lower what it covers", async () => {
+  const s = rolls("MTR");
+  const pi = await bill(s, [line(s, 100, { uom: "MTR", poQty: 2 })]);
+  exec(`UPDATE purchase_order_items SET quantity = 1, received_qty = 1 WHERE id = '${s.poItem}'`);
+  await refused("PUT", url(pi), { items: await asScreen(pi, { unitPriceSen: 1100 }) },
+    /Lower the quantity "FOAM-\d+" covers on the order to 1 and save again/);
+  await ok("PUT", url(pi), { items: await asScreen(pi, { poQty: 1 }) });
+});
+
+test("typing too big a share on a healthy invoice billed in another unit gets the ordinary limit message", async () => {
+  for (const stockUnit of ["MTR", "ROLL"]) {
+    const s = rolls(stockUnit);
+    const pi = await bill(s, [line(s, 100, { uom: "MTR", poQty: 2 })]);
+    await ok("PUT", url(pi), { items: await asScreen(pi, { unitPriceSen: 1100 }) });
+    const res = await call("PUT", url(pi), { items: await asScreen(pi, { poQty: 5 }) });
+    assert.equal(res.status, 409, JSON.stringify(res.body));
+    assert.doesNotMatch(res.body.error, /[Vv]oid|cannot be edited/);
+    assert.match(res.body.error, new RegExp(s.code));
+  }
+});
+
+test("with a debit note on it, voiding is not offered: lower the line or ask finance", async () => {
+  const s = ordered();
+  const pi = await bill(s, [line(s)]);
+  await P.note(await P.sendBack(await P.fromInvoice(pi, 2)));
+  exec(`UPDATE purchase_order_items SET quantity = 5, received_qty = 5 WHERE id = '${s.poItem}'`);
+  const res = await call("PUT", url(pi), { items: await asScreen(pi, { unitPriceSen: 1100 }) });
+  assert.equal(res.status, 409, JSON.stringify(res.body));
+  assert.match(res.body.error, /Lower "FOAM-\d+" to 7 on this invoice.*A debit note was issued from this invoice \(.*cannot be voided.*ask finance/);
+  assert.doesNotMatch(res.body.error, /void this invoice/i);
+});
+
+test("an older invoice that bills more than its receipt still holds is told how far to lower it", async () => {
+  const s = received();
+  const pi = await bill(s);
+  // Two went back off the receipt without an invoice, as could be recorded before the limits.
+  const other = received();
+  const { id } = await ok("POST", "/api/purchase-returns", offReceipt(other, { grn: other.grn, line: other.line }, 2));
+  exec(`UPDATE purchase_return_items SET grn_item_id = '${s.line}' WHERE purchase_return_id = '${id}'`);
+  const res = await call("PUT", url(pi), { items: await asScreen(pi, { unitPriceSen: 1100 }) });
+  assert.equal(res.status, 409, JSON.stringify(res.body));
+  assert.match(res.body.error, /goods receipt \("Foam \d+"\).*Lower "Foam \d+" to \d+ on this invoice and save again/);
+});
+
+test("the goods receipt message names the line that is at fault, not the first one", async () => {
+  const s = received();
+  exec(`INSERT INTO grn_items (grn_id, material_code, material_name, ordered_qty, received_qty, accepted_qty, unit_price) VALUES ('${s.grn}', 'SECOND-${s.k}', 'Second item', 5, 5, 5, 1000)`);
+  const second = String(one(`SELECT id FROM grn_items WHERE material_code = 'SECOND-${s.k}'`).id);
+  const pi = await bill(s, [line(s), line(s, 5, { materialCode: `SECOND-${s.k}`, materialName: "Second item", grnItemId: second })]);
+  exec(`DELETE FROM grn_items WHERE id = ${second}`);
+  const res = await call("PUT", url(pi), { items: await asScreen(pi, { unitPriceSen: 1100 }) });
+  assert.equal(res.status, 409, JSON.stringify(res.body));
+  assert.match(res.body.error, /goods receipt \("Second item"\).*Void this invoice/);
+});
+
 test("an older invoice whose goods receipt line is gone says the same, without an internal number", async () => {
   const s = received();
   const pi = await bill(s);
@@ -121,6 +185,19 @@ test("a trade finance drawdown made by a payment voucher is shown by the voucher
   assert.equal(d.drawSourceId, "pv-int-1");
   const res = await call("POST", "/api/supplier-payments", { supplierId: "tfbank", payFrom: "310-9999", date: "2026-12-05", tfAllocations: [{ drawSourceId: "pv-int-1", paySen: 6000 }] });
   assert.match(res.body.error, /^PV-TEST-0001: /);
+});
+
+test("drawdowns made by a journal entry, a receipt or a fund transfer are shown by their numbers too", async () => {
+  exec(`INSERT INTO journal_entries (id, entry_no, date) VALUES ('je-int-1', 'JE-TEST-0001', '2026-12-01');
+    INSERT INTO official_receipts (id, or_no, date, pay_to) VALUES ('or-int-1', 'OR-TEST-0001', '2026-12-01', 'Somebody');
+    INSERT INTO fund_transfers (id, transfer_no, date) VALUES ('ft-int-1', 'FT-TEST-0001', '2026-12-01');
+    INSERT INTO ledger_journal_entries (id, source_type, source_id, leg_no, account_code, debit_sen, credit_sen, posted_at, org_id) VALUES
+      ('lje-t2', 'journal_entry', 'je-int-1', 1, '999-TF', 0, 100, '2026-12-01', 'hookka'),
+      ('lje-t3', 'official_receipt', 'or-int-1', 1, '999-TF', 0, 100, '2026-12-01', 'hookka'),
+      ('lje-t4', 'fund_transfer', 'ft-int-1', 1, '999-TF', 0, 100, '2026-12-01', 'hookka');`);
+  const data = await ok("GET", "/api/accounting/trade-finance");
+  const nos = (data.sources?.[0]?.draws ?? data[0].draws).map((d) => d.drawNo).sort();
+  assert.deepEqual(nos, ["FT-TEST-0001", "JE-TEST-0001", "OR-TEST-0001", "PV-TEST-0001"]);
 });
 
 test("paying an invoice that cannot be paid names it by number", async () => {
