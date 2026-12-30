@@ -57,6 +57,7 @@ type KpiPayload = {
     longTaskCount: number;
     cacheHitRatio: number;
     sparkline: number[];
+    jobsLeftOut: boolean;
     _mock: boolean;
     _source: "mock" | "ae";
   };
@@ -153,7 +154,7 @@ type ErrorRow = {
   last5xxAt?: string; // ISO — most recent 5xx specifically ("" if none)
 };
 type HourlyErrors = { fourXX: number[]; fiveXX: number[] };
-type DailyTrend = { p50: number[]; p95: number[]; errors: number[] };
+type DailyTrend = { p50: number[]; p95: number[]; errors: number[]; jobsLeftOut?: boolean };
 
 // Analytics Engine returns timestamps as "YYYY-MM-DD HH:MM:SS" in UTC with no
 // zone marker. new Date() would misread that as LOCAL time (off by the
@@ -630,7 +631,7 @@ export default function AdminHealthPage() {
     fiveXX: new Array(24).fill(0),
   };
   const longTasks = longTasksResp?.data ?? [];
-  const dailyTrend = dailyTrendResp?.data ?? {
+  const dailyTrend: DailyTrend = dailyTrendResp?.data ?? {
     p50: new Array(24).fill(0),
     p95: new Array(24).fill(0),
     errors: new Array(24).fill(0),
@@ -864,7 +865,13 @@ export default function AdminHealthPage() {
           {/* ────────── RIGHT NOW ────────── */}
           <SectionHeader
             title="Right Now"
-            hint="Headline numbers for the chosen window. P95 = the slowest 5% of requests; long tasks = requests >=200ms; cache hit ratio = snapshot reads served from cache."
+            hint={`Headline numbers for the chosen window. P95 = the slowest 5% of requests; long tasks = requests >=200ms; cache hit ratio = snapshot reads served from cache.${
+              kpis._source !== "ae"
+                ? ""
+                : kpis.jobsLeftOut
+                  ? " Latency and long tasks leave out the system's own timer jobs; request volume and errors count every request."
+                  : " Timer jobs could not be left out this time, so latency and long tasks include them."
+            }`}
           />
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
             <KpiCard label="p50 latency" value={kpis.p50} unit="ms" icon={Clock} />
@@ -919,6 +926,9 @@ export default function AdminHealthPage() {
                 <span>{range === "24h" ? "24h ago" : range === "7d" ? "7d ago" : range === "30d" ? "30d ago" : "90d ago"}</span>
                 <span>now</span>
               </div>
+              {dailyTrend.jobsLeftOut && (
+                <div className="mt-1 text-[11px] text-[#8B8580]">The system's own timer jobs are left out.</div>
+              )}
             </CardContent>
           </Card>
 
