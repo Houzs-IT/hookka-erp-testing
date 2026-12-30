@@ -966,7 +966,7 @@ app.post("/api/internal/process-email-outbox", async (c) => {
     const { enqueueEmail } = await import("./lib/email-outbox");
     healthAlert = await runHealthAlertCheck({
       db: c.var.DB as unknown as Parameters<typeof runHealthAlertCheck>[0]["db"],
-      measure: () => measureHealthBanner(c.env),
+      measure: () => measureHealthBanner(c.env, c.var.DB),
       send: async (to, mail) => {
         await enqueueEmail(c, { to, subject: mail.subject, html: mail.html, text: mail.text });
       },
@@ -1039,11 +1039,14 @@ app.post("/api/internal/health-hub-report", async (c) => {
   try {
     const { sendHealthToHub } = await import("./lib/health-hub");
     const { measureHealthBanner, measureEndpoints, measureErrorPlaces, measureScanTimes, measureSlowTimes } = await import("./routes/admin-health");
+    // Read once: the banner and "When is it slow" must say the same about one day.
+    let slow: ReturnType<typeof measureSlowTimes> | undefined;
+    const slowOnce = () => (slow ??= measureSlowTimes(c.env, c.var.DB));
     const result = await sendHealthToHub(c.env, {
       db: c.var.DB,
-      measureBanner: () => measureHealthBanner(c.env),
+      measureBanner: () => measureHealthBanner(c.env, c.var.DB, slowOnce),
       measureEndpoints: () => measureEndpoints(c.env),
-      measureSlowTimes: () => measureSlowTimes(c.env, c.var.DB),
+      measureSlowTimes: slowOnce,
       measureErrorPlaces: () => measureErrorPlaces(c.env),
       measureScanTimes: () => measureScanTimes(c.env),
       readBackground: async () => (await import("./lib/background-run")).readRun(c.env.SESSION_CACHE),

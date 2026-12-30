@@ -13,7 +13,7 @@
 // ---------------------------------------------------------------------------
 import type { HealthInputs, HealthTone } from "../../lib/health-status";
 import type { ScanTimes } from "../../lib/scan-times";
-import type { SlowTimes } from "../../lib/slow-times";
+import { dayWaits, tooManyWaits, SLOW_WAITS_SHARE, type SlowTimes } from "../../lib/slow-times";
 import { ensureAuditDlq, MAX_ATTEMPTS } from "./audit-replay";
 import { findOrdersLeft } from "./finish-left-orders";
 import { stepWords, type BackgroundRun } from "./background-run";
@@ -118,9 +118,6 @@ export const OVER_AFTER_HOURS = 2;
 const OVER_AFTER_MS = OVER_AFTER_HOURS * 3_600_000;
 /** Fewer requests than this in those hours prove nothing. */
 const OVER_REQUESTS_MIN = 20;
-// More than one page in twenty kept somebody waiting; a handful of waits on a quiet day is not a pattern.
-const SLOW_WAITS_SHARE = 0.05;
-const SLOW_WAITS_MIN = 20;
 /** Fewer scans than this say nothing about a day. */
 const SCANS_MIN = 20;
 const SLOW_SAVE_MS = 3000;
@@ -299,7 +296,7 @@ function dayIsOver(i: HealthInputs, r: RecentFigures | null | undefined, nowMs: 
 /** Malaysia time, HH:MM. */
 const clock = (at: string) => new Date(Date.parse(at) + 8 * 3_600_000).toISOString().slice(11, 16);
 
-function bannerCheck(b: BannerMeasure | null, nowMs: number): HubCheck {
+function bannerCheck(b: BannerMeasure | null, nowMs: number, stillWaiting: boolean): HubCheck {
   const base = { key: "speed_errors", label: "Speed and errors (24 h)" };
   if (b && !b.live && /not configured/i.test(b.reason)) {
     return { ...base, value: "Off", status: "off", summary: "Speed and error measuring is not set up on this site." };
@@ -314,9 +311,10 @@ function bannerCheck(b: BannerMeasure | null, nowMs: number): HubCheck {
     };
   }
   const i = b.inputs;
-  const figures = `95% of requests within ${i.p95} ms, ${i.fiveXX} server errors, ${i.feErrCount} screen errors`;
+  const waits = i.waits?.opens ? `${i.waits.waits} waits over 3 s in ${i.waits.opens} openings on ${i.waits.day}` : "waits not measured";
+  const figures = `95% of requests within ${i.p95} ms, ${i.fiveXX} server errors, ${i.feErrCount} screen errors, ${waits}`;
   const tone = b.status.tone;
-  if (tone !== "green" && dayIsOver(i, b.recent, nowMs)) {
+  if (tone !== "green" && !stillWaiting && dayIsOver(i, b.recent, nowMs)) {
     const r = b.recent!;
     const lately = r.fewErrors ? `${r.fewErrors} server error${r.fewErrors > 1 ? "s" : ""}` : "no server errors";
     return {
@@ -372,19 +370,16 @@ function endpointCheck(rows: EndpointRow[] | null): HubCheck | null {
 /** Which pages people waited on today, by part of the day: "Start of work 12 of 210: Worker app · Scan 7x up to 18.7 s". */
 function slowTimesCheck(t: SlowTimes | null): HubCheck | null {
   if (!t) return null;
-  const total = (of: "waits" | "opens") => t.parts.reduce((n, p) => n + p[of], 0);
-  const waits = total("waits");
-  const opens = total("opens");
+  const { waits, opens } = dayWaits(t)!;
   const slow = t.parts.filter((p) => p.waits > 0);
   const worst = [...slow].sort((a, b) => b.waits - a.waits)[0];
-  const many = (p: { waits: number; opens: number }) => p.waits >= SLOW_WAITS_MIN && p.waits > p.opens * SLOW_WAITS_SHARE;
   // A bad afternoon is over when the evening is quiet.
   const latest = t.parts.filter((p) => p.opens > 0).at(-1);
   const base = { key: "slow_times", label: "When is it slow", value: `${waits} waits, ${opens} pages opened` };
   if (!worst) return { ...base, status: "ok", summary: `Nobody waited longer than 3 seconds for a page on ${t.day}.` };
   return {
     ...base,
-    status: many({ waits, opens }) && latest && latest.waits > latest.opens * SLOW_WAITS_SHARE ? "warning" : "ok",
+    status: tooManyWaits({ waits, opens }) && latest && latest.waits > latest.opens * SLOW_WAITS_SHARE ? "warning" : "ok",
     summary: `On ${t.day} somebody waited longer than 3 seconds ${waits} times. Worst: ${worst.label.toLowerCase()}, ${worst.pages[0]!.name}.`,
     detail: slow
       .map((p) => `${p.label} ${p.waits} of ${p.opens}: ${p.pages.slice(0, 3).map((x) => `${x.name} ${x.waits}x up to ${(x.worstMs / 1000).toFixed(1)} s`).join(", ")}`)
@@ -428,6 +423,7 @@ function slowPageProblems(t: SlowTimes | null): HubProblem[] {
 }
 
 export function buildHealthReport(s: HubSignals, nowIso: string): HubHealthReport {
+  const slow = slowTimesCheck(s.slowTimes);
   const checks = [
     databaseCheck(s.db),
     sizeCheck(s.dbSizeBytes),
@@ -436,9 +432,9 @@ export function buildHealthReport(s: HubSignals, nowIso: string): HubHealthRepor
     scanCheck(s.scans),
     goodsCheck(s.goodsLeft),
     backgroundCheck(s.background, Date.parse(nowIso)),
-    bannerCheck(s.banner, Date.parse(nowIso)),
+    bannerCheck(s.banner, Date.parse(nowIso), slow?.status === "warning"),
     endpointCheck(s.endpoints),
-    slowTimesCheck(s.slowTimes),
+    slow,
     scanTimesCheck(s.scanTimes),
   ]
     .filter((c): c is HubCheck => c !== null)

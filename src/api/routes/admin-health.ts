@@ -52,7 +52,7 @@ import type { ScanTimes } from "../../lib/scan-times";
 import { halfSavedCards } from "../lib/half-saved-cards";
 import { givenUpRecords } from "../lib/audit-replay";
 import { readScanTimes } from "../lib/scan-times-read";
-import type { SlowTimes } from "../../lib/slow-times";
+import { dayWaits, type DayWaits, type SlowTimes } from "../../lib/slow-times";
 
 const app = new Hono<Env>();
 
@@ -72,6 +72,8 @@ type Kpis = {
   p75: number;
   p95: number;
   longTaskCount: number;
+  /** Requests the latency figures were read from; long tasks are a share of these. */
+  requestCount: number;
   cacheHitRatio: number;
   sparkline: number[];
   _mock: boolean;
@@ -103,6 +105,7 @@ function mockKpis(): Kpis {
     p75,
     p95,
     longTaskCount,
+    requestCount: 1000,
     cacheHitRatio,
     sparkline,
     _mock: true,
@@ -381,6 +384,7 @@ async function liveKpis(
     p75,
     p95,
     longTaskCount,
+    requestCount: samples.length,
     cacheHitRatio,
     sparkline,
     _mock: false,
@@ -1887,6 +1891,10 @@ app.get("/slow-times", async (c) => {
   return c.json({ success: true, data });
 });
 
+// GET /banner-waits — the waits the banner is judged by: the same day for the page and for the alert email
+// (measureSlowTimes: today, and until 8 in the morning still the day before). `data: null` = not read.
+app.get("/banner-waits", async (c) => c.json({ success: true, data: await measureBannerWaits(c.env, c.var.DB) }));
+
 // GET /scan-times?day=YYYY-MM-DD — how long each step of a scan took on the phones. No `day` = today in Malaysia.
 // `data: null` = the measurements could not be read.
 app.get("/scan-times", async (c) => {
@@ -2495,7 +2503,12 @@ async function recentFigures(accountId: string, token: string): Promise<RecentFi
   };
 }
 
-export async function measureHealthBanner(env: unknown): Promise<
+/** A failed reading is null ("waits not measured"): it never stops the banner or the email. */
+export async function measureBannerWaits(env: unknown, db: D1Database, readSlow = () => measureSlowTimes(env, db)): Promise<DayWaits | null> {
+  return readSlow().then(dayWaits, () => null);
+}
+
+export async function measureHealthBanner(env: unknown, db: D1Database, readSlow?: () => Promise<SlowTimes | null>): Promise<
   | { live: true; inputs: HealthInputs; status: ReturnType<typeof computeHealthStatus>; recent: RecentFigures | null }
   | { live: false; reason: string }
 > {
@@ -2505,7 +2518,7 @@ export async function measureHealthBanner(env: unknown): Promise<
   }
   try {
     const { WINDOW } = rangeWindow("24h");
-    const [kpis, statuses, feErrors, probes, recent] = await Promise.all([
+    const [kpis, statuses, feErrors, probes, recent, waits] = await Promise.all([
       liveKpis(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN, "24h"),
       statusBreakdownRows(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN, WINDOW),
       feErrorRows(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN, WINDOW),
@@ -2513,13 +2526,14 @@ export async function measureHealthBanner(env: unknown): Promise<
       // A probe failure must never stop the banner, so it degrades to "none".
       runKeyProbes(env).catch(() => []),
       recentFigures(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN).catch(() => null),
+      measureBannerWaits(env, db, readSlow),
     ]);
     if (kpis._mock) return { live: false, reason: "metrics are mock" };
     const keys = keyProblems(probes);
     const inputs: HealthInputs = {
       p50: kpis.p50,
       p95: kpis.p95,
-      longTaskCount: kpis.longTaskCount,
+      waits,
       cacheHitRatio: kpis.cacheHitRatio,
       fiveXX: statuses.filter((s) => s.status.startsWith("5")).reduce((a, b) => a + b.count, 0),
       feErrCount: feErrors.reduce((a, b) => a + b.n, 0),

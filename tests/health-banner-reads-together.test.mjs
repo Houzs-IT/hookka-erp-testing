@@ -23,7 +23,7 @@ test("all reads start before any answers, and a failed cache read costs only the
   globalThis.fetch = (url, init) =>
     new Promise((done) => open.push({ url: String(url), sql: String(init?.body ?? ""), done }));
   try {
-    const result = measureHealthBanner(ENV);
+    const result = measureHealthBanner(ENV, {}, async () => null); // the waits reads: health-waits-rule.test.mjs
     await new Promise((r) => setImmediate(r));
     // percentiles, sparkline, cache ratio, statuses, screen errors, one key probe, the last two hours, the hours with errors
     assert.equal(open.length, 8);
