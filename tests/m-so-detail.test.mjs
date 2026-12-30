@@ -149,6 +149,10 @@ test("audit history reads actorUserName and never names balance / deposit fields
   assert.equal(auditActionLabel("STATUS_CHANGE"), "Status Change");
   assert.deepEqual(auditChangedFields({ totalSen: 1 }, { totalSen: 2 }), ["Total"]);
   assert.deepEqual(auditChangedFields({ someNewField: 1 }, { someNewField: 2 }), ["Some New Field"]);
+  assert.deepEqual(
+    auditChangedFields({ "Line 1 BED-A.totalSen": 1, "Line 1 BED-A.unitPriceSen": 1 }, { "Line 1 BED-A.totalSen": 2, "Line 1 BED-A.unitPriceSen": 2 }),
+    ["Line 1 BED-A total", "Line 1 BED-A unit price"],
+  );
   assert.match(read("src/api/routes/audit-events.ts"), /actorUserName: r\.actorUserName/);
 });
 

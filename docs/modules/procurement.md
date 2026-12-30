@@ -102,7 +102,7 @@ Owns the buy-side document chain: **Purchase Orders** (PO) → **Goods Receipt N
 | `buildPostedGRNStockAdjustment` | `src/api/routes/grn.ts:806` | Compensating DELTA for POSTED-line edit |
 | `poCounterIncrements` | `src/api/routes/grn.ts:950` | PO line receivedQty += qty with the 110% ceiling in the UPDATE (T-006 R2) |
 | `restorePOReceivedQtyForGRN` | `src/api/routes/grn.ts:1437` | Un-post/cancel/delete: give back PO qty |
-| `resolveRmForGRNItem` | `src/api/routes/grn.ts:591` | Resolve GRN line → raw_material |
+| `resolveRmForGRNItem` | `src/api/routes/grn.ts:599` | Resolve GRN line → raw_material |
 | `app.post("/")` (GRN create) | `src/api/routes/grn.ts:1627` | GRN create; status derived from arrival |
 | `app.put("/:id/arrival")` | `src/api/routes/grn.ts:2703` | Arrival state transition (gate) |
 | `app.post("/")` (PI create) | `src/api/routes/purchase-invoices.ts:1739` | PI create + convert-chain + GL post |

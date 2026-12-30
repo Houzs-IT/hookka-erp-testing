@@ -29,6 +29,7 @@ import { requirePermission } from "../lib/rbac";
 import { idempotent } from "../lib/idempotency";
 import { makeLedgerEntry } from "../../lib/costing";
 import { emitAudit } from "../lib/audit";
+import { editSides } from "../lib/audit-lines";
 import { inOneTransaction, lockReceiptLines } from "../lib/purchase-return-claim";
 import { ensurePurchaseReturnTables } from "../lib/purchase-return-create";
 import { draftHold } from "../lib/pi-draft-holds";
@@ -2199,6 +2200,10 @@ app.put("/:id", async (c) => {
     }
     const body = await c.req.json();
     const prevStatus = existing.status ?? "DRAFT";
+    // Read only for the history, so a failure here never stops the save: null = lines left out.
+    const linesBefore = body.items === undefined ? null
+      : await c.var.DB.prepare("SELECT * FROM grn_items WHERE grnId = ?")
+          .bind(id).all<GRNItemRow>().then((r) => r.results ?? [], () => null);
 
     const newQcStatus = (body.qcStatus as string) ?? existing.qcStatus ?? "PENDING";
     const newStatus = (body.status as string) ?? existing.status ?? "DRAFT";
@@ -2665,8 +2670,7 @@ app.put("/:id", async (c) => {
       resource: "grn",
       resourceId: id,
       action: "update",
-      before: existing,
-      after: updated,
+      ...editSides(rowToGRN(existing, linesBefore ?? []), updated, !!linesBefore, (l) => `Line ${Number(l.poItemIndex) + 1} ${l.materialCode || l.materialName}`, ["receivedQty", "acceptedQty", "rejectedQty", "rejectionReason", "unitPrice"]),
     });
     return c.json({
       success: true,
@@ -2794,8 +2798,7 @@ app.put("/:id/arrival", async (c) => {
       resource: "grn",
       resourceId: id,
       action: "arrival-update",
-      before: existing,
-      after: updated,
+      ...editSides(rowToGRN(existing), updated, false, () => "", []),
     });
     return c.json({ success: true, data: updated });
   } catch (err) {
