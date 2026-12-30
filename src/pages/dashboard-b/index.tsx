@@ -38,6 +38,7 @@ import { OcrAccuracyCard } from "./OcrAccuracyCard";
 import { DeptRevenueCard, CatToggle } from "./DeptRevenueCard";
 import { pickCat, type RevCat, type RevenueSplitResp } from "./revenue-split";
 import { dropIdleSundays } from "@/lib/idle-sundays";
+import { SO_STATUS_LABEL } from "@/lib/status-labels";
 import { perWorkerMin } from "@/pages/m/screens/dashboard/ops-lib";
 // recharts (~357 KB) is loaded lazily so the KPI numbers paint first; the
 // chart code streams in behind a placeholder. See ./charts.tsx.
@@ -74,15 +75,8 @@ type SoStats = {
 };
 
 // Order Pipeline's "by status" rows, in the order an SO moves through them.
-const PIPELINE_STATUSES = [
-  ["CONFIRMED", "Confirmed"],
-  ["IN_PRODUCTION", "In production"],
-  ["READY_TO_SHIP", "Ready to ship"],
-  ["SHIPPED", "Shipped"],
-  ["DELIVERED", "Delivered"],
-  ["INVOICED", "Invoiced"],
-  ["ON_HOLD", "On hold"],
-] as const;
+const PIPELINE_STATUSES = ["CONFIRMED", "IN_PRODUCTION", "READY_TO_SHIP", "SHIPPED", "DELIVERED", "INVOICED", "ON_HOLD"]
+  .map((s) => [s, SO_STATUS_LABEL[s]] as const);
 type JobsBreakdown = {
   bedframeUnits: number;
   sofaSets: number;

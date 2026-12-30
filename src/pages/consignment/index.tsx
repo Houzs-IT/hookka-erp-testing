@@ -17,6 +17,7 @@ import { StatusTabStrip } from "@/components/ui/status-tab-strip";
 import { tabValueSen } from "@/lib/status-tab-strip";
 import { formatCurrency, cn, todayYmdMY } from "@/lib/utils";
 import { getPrimarySoCategory } from "@/lib/so-category";
+import { SO_STATUS_LABEL } from "@/lib/status-labels";
 import { buildCoDetailListingAoa } from "@/lib/doc-detail-listings";
 import { Plus, ShoppingCart, Download, Filter, X, Eye, Pencil, Printer, Truck, FileText, ClipboardList, RefreshCw, CheckCircle, ScanLine } from "lucide-react";
 // generateCOPdf is dynamic-imported at the click handler so the 1MB jspdf
@@ -39,16 +40,7 @@ import { datePresetRange } from "@/lib/date-preset";
 
 const ALL_STATUSES = [
   { value: "", label: "All Statuses" },
-  { value: "DRAFT", label: "Draft" },
-  { value: "CONFIRMED", label: "Confirmed" },
-  { value: "IN_PRODUCTION", label: "In Production" },
-  { value: "READY_TO_SHIP", label: "Ready to Ship" },
-  { value: "SHIPPED", label: "Shipped" },
-  { value: "DELIVERED", label: "Delivered" },
-  { value: "INVOICED", label: "Invoiced" },
-  { value: "CLOSED", label: "Closed" },
-  { value: "ON_HOLD", label: "On Hold" },
-  { value: "CANCELLED", label: "Cancelled" },
+  ...Object.entries(SO_STATUS_LABEL).map(([value, label]) => ({ value, label })),
 ];
 
 // Page size 200 — enough to fit the entire current SO list on one page

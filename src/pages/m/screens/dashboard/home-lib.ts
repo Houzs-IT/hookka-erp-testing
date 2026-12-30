@@ -22,6 +22,7 @@ import {
 import { parseDashPeriod } from "../../../../api/lib/dash-period";
 import { dropIdleSundays } from "../../../../lib/idle-sundays";
 import { formatCurrency, mytWallClock } from "../../../../lib/utils";
+import { SO_STATUS_LABEL } from "../../../../lib/status-labels";
 import { pickCat, type RevCat, type RevenueSplitResp } from "../../../dashboard-b/revenue-split";
 
 // ---------------------------------------------------------------------------
@@ -298,15 +299,8 @@ export function perDayNote(p: { orders: number; production: number }): string {
 }
 
 /** Order Pipeline "by status" rows, in the order an SO moves through them (dashboard-b PIPELINE_STATUSES). */
-export const PIPELINE_STATUSES = [
-  ["CONFIRMED", "Confirmed"],
-  ["IN_PRODUCTION", "In production"],
-  ["READY_TO_SHIP", "Ready to ship"],
-  ["SHIPPED", "Shipped"],
-  ["DELIVERED", "Delivered"],
-  ["INVOICED", "Invoiced"],
-  ["ON_HOLD", "On hold"],
-] as const;
+export const PIPELINE_STATUSES = ["CONFIRMED", "IN_PRODUCTION", "READY_TO_SHIP", "SHIPPED", "DELIVERED", "INVOICED", "ON_HOLD"]
+  .map((s) => [s, SO_STATUS_LABEL[s]] as const);
 
 // ---------------------------------------------------------------------------
 // Sales forecast (SalesOrdersView.tsx:147-207, same maths)
