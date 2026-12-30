@@ -24,6 +24,7 @@ import { jcMinutesTotal } from "../../lib/job-card-minutes";
 import { loadSoLinePriceIndex, priceForItem } from "../lib/do-value";
 import { computeFabricNext30ByCategory } from "../lib/fabric-usage";
 import { loadFabricFifo } from "../lib/fabric-fifo-data";
+import { sharedReads } from "../lib/shared-reads";
 import {
   readSnapshot,
   writeSnapshot,
@@ -1710,12 +1711,14 @@ app.get("/", async (c) => {
     // Category-correct Next-30 forecast (BOM, FAB_CUT jobs due ≤30d),
     // bucketed by the JC's PO category — so a bedframe fabric never
     // shows its demand under Sofa. Same engine as the Fab Cut page.
-    const fabNext30Cat = await computeFabricNext30ByCategory(db);
+    // Both fabric reads ask for the BOMs and the sofa pieces: asked once.
+    const fabDb = sharedReads(db);
+    const fabNext30Cat = await computeFabricNext30ByCategory(fabDb);
     // Used, cost and Past 30d all come from the Fabric Usage on the cut orders,
     // costed first-in-first-out against the latest stock take (owner 2026-11-06).
     // The RM_ISSUE ledger is not used: it only holds what a batch could supply.
     // A failure here leaves the fabric cards empty rather than the dashboard down.
-    const fabFifo = await loadFabricFifo(db, orgId, last30StartISO).catch((err) => {
+    const fabFifo = await loadFabricFifo(fabDb, orgId, last30StartISO).catch((err) => {
       console.error("[dashboard-overview] fabric FIFO failed", err);
       return { rows: [], past30: new Map<string, Map<string, number>>() };
     });
@@ -2291,7 +2294,10 @@ export async function warmRevenueSplit(c: Context<Env>, orgId: string, period: s
     `dashboard:revenue-split:${orgId}:${version}:${period}`,
     warmed ? 1800 : 60,
     () => closedMonthReport(c.var.DB, orgId, { report: "revenue-split", period, params: { version }, sourceTables: REVENUE_SPLIT_SOURCE_TABLES, todayYmd: todayISO }, compute),
-    warmed ? { ...opts, staleSeconds: 86_400 } : opts,
+    // A closed period is answered with the kept copy and checked behind the
+    // answer. The running quarter and year and "all" still wait: their old copy
+    // would be missing today's figures.
+    warmed || isClosedPeriod(period, todayISO) ? { ...opts, staleSeconds: 86_400 } : opts,
   );
 }
 
