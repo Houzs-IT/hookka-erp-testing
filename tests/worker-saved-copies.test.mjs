@@ -402,3 +402,31 @@ test("Home asks for outsource papers once a day from a worker who gets none, and
   await home();
   assert.equal(asked, before + 1);
 });
+
+// Last in this file: once a file has failed, that stays so until the page reloads.
+test("a file that failed with no screen waiting for it: the page reloads at the next page change, not before", async () => {
+  const { holdReload, reloadAtPageChange } = await import("../src/lib/reload-hold.ts");
+  globalThis.fetch = async () => ({ ok: true, text: async () => "" });
+  reloads = 0;
+  let go;
+  function Shell() {
+    go = useNavigate();
+    useAutoUpdateOnNavigate();
+    return null;
+  }
+  const root = createRoot(container(), { onUncaughtError: (e) => { throw e; } });
+  root.render(React.createElement(MemoryRouter, { initialEntries: ["/sales/1"] }, React.createElement(Shell)));
+  await settle();
+  reloadAtPageChange();
+  await settle();
+  assert.equal(reloads, 0);
+  const release = holdReload();
+  go("/worker/scan");
+  await settle();
+  assert.equal(reloads, 0, "a scan is open");
+  release();
+  go("/sales");
+  await settle();
+  assert.equal(reloads, 1);
+  root.unmount();
+});

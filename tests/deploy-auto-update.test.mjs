@@ -12,7 +12,7 @@ test("a new deploy reloads on the next page change (never mid-form)", () => {
   assert.match(hook, /export function useAutoUpdateOnNavigate/);
   assert.match(
     hook,
-    /useEffect\(\(\) => \{\s*if \(staleRef\.current\) reload\(\);\s*\}, \[pathname\]\);/,
+    /useEffect\(\(\) => \{\s*if \(staleRef\.current \|\| reloadDue\(\)\) reload\(\);\s*\}, \[pathname\]\);/,
   );
 });
 

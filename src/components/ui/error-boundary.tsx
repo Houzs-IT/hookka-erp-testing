@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { reportPageBroken } from "@/lib/fe-rum";
 import { humanizeError } from "@/lib/humanize-error";
 import { dropCopiesAfterCrash } from "@/lib/local-store";
-import { isStaleChunkError, onRecovery, recoverMissingFile, recovery } from "@/lib/missing-file";
+import { isStaleChunkError, onRecovery, recoverMissingFile, recovery, screenWaiting } from "@/lib/missing-file";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -79,10 +79,14 @@ export function ErrorFallback({ error, errorInfo, onReset, reset }: ErrorFallbac
   const state = React.useSyncExternalStore(onRecovery, recovery, recovery);
   React.useEffect(() => {
     if (!fileMissing) return;
+    const left = screenWaiting(); // the page reloads by itself only while this shows
     const look = () => void recoverMissingFile(error);
     look();
     window.addEventListener("online", look);
-    return () => window.removeEventListener("online", look);
+    return () => {
+      left();
+      window.removeEventListener("online", look);
+    };
   }, [error, fileMissing]);
 
   // NOTE: the reset of the attempt counter deliberately does NOT live here.

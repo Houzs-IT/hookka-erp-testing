@@ -44,7 +44,6 @@ export async function refetchMissingFiles(): Promise<string[]> {
 // then needs only the page and the files that are really new. The last try
 // removes them too, in case one of them is damaged.
 export async function purgeServiceWorkerAndCaches(keepFiles = false): Promise<void> {
-  await refetchMissingFiles();
   try {
     if ("serviceWorker" in navigator) {
       const regs = await navigator.serviceWorker.getRegistrations();

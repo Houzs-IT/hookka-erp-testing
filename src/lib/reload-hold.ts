@@ -1,5 +1,7 @@
 // What the automatic reload for a missing page file has to know: loads nobody is
 // waiting for, and work on screen that a reload would throw away.
+import { savesInFlight } from "./saves-in-flight";
+
 let ahead = 0;
 let held = 0;
 
@@ -22,3 +24,12 @@ export function holdReload(): () => void {
   };
 }
 export const reloadHeld = (): boolean => held > 0;
+
+let atPageChange = false;
+/** A file failed that no screen waits for: the browser gives it only after a reload. */
+export function reloadAtPageChange(): void {
+  atPageChange = true;
+}
+/** Asked at a page change or a quiet moment (use-version-check.ts). */
+export const reloadDue = (): boolean =>
+  atPageChange && !reloadHeld() && savesInFlight() === 0 && navigator.onLine !== false;

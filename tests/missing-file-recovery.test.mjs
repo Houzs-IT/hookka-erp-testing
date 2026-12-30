@@ -24,7 +24,7 @@ set("navigator", { get onLine() { return page.onLine; }, serviceWorker: { getReg
 set("caches", { keys: async () => ["hookka-shell-1"], delete: async (k) => page.did.push(`delete ${k}`) });
 set("sessionStorage", { getItem: (k) => page.store[k] ?? null, setItem: (k, v) => { page.store[k] = String(v); }, removeItem: (k) => { delete page.store[k]; } });
 set("localStorage", { getItem: () => null, setItem() {}, removeItem() {} });
-set("document", { querySelector: () => ({ src: `${O}/assets/index-old1234.js` }), querySelectorAll: () => [] });
+set("document", { querySelector: () => ({ src: `${O}/assets/index-old1234.js` }), querySelectorAll: () => (page.links ?? []).map((href) => ({ href })) });
 set("setTimeout", (f, ms, ...a) => {
   if (ms === 8000) return realSetTimeout(f, ms, ...a).unref(); // refetchMissingFiles' own limit
   page.waits.push(ms);
@@ -36,23 +36,31 @@ set("fetch", async (url, init) => {
     if (!page.net) throw new TypeError("Failed to fetch");
     const [e] = JSON.parse(init.body).events;
     page.sent.push(e);
+    page.onReport?.(e.msg);
     return reply(200, "application/json");
   }
   if (!page.net) throw new TypeError("Failed to fetch");
+  if (!url.startsWith("/?v=") && init?.cache !== "reload") page.onRefetch?.();
   if (url.startsWith("/?v=")) return reply(200, "text/html", `<script src="/assets/${page.serving}"></script>`);
   page.asked.push([url, init?.cache]);
+  if (url.includes("/vendor-")) return page.vendor.length > 1 ? page.vendor.shift()() : page.vendor[0]();
   if (url.includes("/index-")) return reply(200, "application/javascript");
   return page.file.length > 1 ? page.file.shift()() : page.file[0]();
 });
 
 const there = () => reply(200, "application/javascript");
 const gone = () => reply(404, "text/html", "<!doctype html>");
-const open = (o = {}) => (page = { onLine: true, net: true, serving: "index-old1234.js", file: [there], store: {}, did: [], waits: [], asked: [], sent: [], ...o });
+let left = () => {}; // the error screen that waits for the file goes away
+const open = (o = {}) => {
+  left();
+  left = o.noScreen ? () => {} : m.screenWaiting();
+  page = { onLine: true, net: true, serving: "index-old1234.js", file: [there], store: {}, did: [], waits: [], asked: [], sent: [], ...o };
+};
 
-open();
+page = { store: {}, did: [], waits: [] };
 const m = await import("../src/lib/missing-file.ts");
 const { sendKeptReport } = await import("../src/lib/fe-rum.ts");
-const { holdReload, loadAhead } = await import("../src/lib/reload-hold.ts");
+const { holdReload, loadAhead, reloadDue } = await import("../src/lib/reload-hold.ts");
 const { saveStarted, saveEnded } = await import("../src/lib/saves-in-flight.ts");
 console.warn = () => {};
 
@@ -140,7 +148,7 @@ for (const [what, hold] of [
 }
 
 test("a load made ahead of time never reloads; it is only reported", async () => {
-  open({ file: [gone] });
+  open({ file: [gone], noScreen: true });
   await loadAhead(async () => m.onPreloadError(new TypeError(NAME)));
   await new Promise((r) => realSetTimeout(r, 10));
   assert.deepEqual(page.did, []);
@@ -160,11 +168,107 @@ test("one look at a time, and after three reloads only Try Again goes on", async
   assert.deepEqual(page.did, ["reload", "reload"]);
 });
 
+for (const [when, hook] of [["the report is sent", "onReport"], ["the files are fetched again", "onRefetch"]]) {
+  for (const [what, hold] of [["a save", () => { saveStarted(); return saveEnded; }], ["a scan", holdReload]]) {
+    test(`${what} that starts while ${when}: nothing is deleted or reloaded until it is over`, async () => {
+      open({ file: [gone], links: [`${O}/assets/other-AbCd1234.js`] });
+      let release;
+      let looks = 0;
+      const early = []; // done while it was still going on
+      page[hook] = (msg) => {
+        if (release || (hook === "onReport" ? !/reload 1/.test(msg) : !page.sent.some((e) => /reload 1/.test(e.msg)))) return;
+        release = hold();
+        page.onWait = () => { early.push(...page.did); if (++looks === 3) release(); };
+      };
+      await m.recoverMissingFile(new TypeError(NAME));
+      if (looks < 3) release();
+      assert.deepEqual([looks, early], [3, []]);
+      assert.deepEqual(page.did, ["unregister", "delete hookka-shell-1", "reload"]);
+    });
+  }
+}
+
+test("a save that starts while the saved shell is removed: the reload waits for it", async () => {
+  open({ file: [gone] });
+  let looks = 0;
+  const push = page.did.push.bind(page.did);
+  page.did.push = (d) => {
+    if (d.startsWith("delete")) { saveStarted(); page.onWait = () => { if (++looks === 2) saveEnded(); }; }
+    return push(d);
+  };
+  await m.recoverMissingFile(new TypeError(NAME));
+  if (looks < 2) saveEnded();
+  assert.equal(looks, 2);
+  assert.equal(page.did.at(-1), "reload");
+});
+
+test("the named file is there but one it needs is not: that one is waited for and named", async () => {
+  const links = [`${O}/assets/vendor-AbCd1234.js`];
+  // Each look asks twice: once as the browser has it, once anew; then once more for the answer.
+  open({ links, vendor: [gone] });
+  await m.recoverMissingFile(new TypeError(NAME));
+  const waited = page.waits.reduce((a, b) => a + b, 0);
+  assert.ok(waited >= 60_000 && waited <= 90_000, `waited ${waited}`);
+  assert.deepEqual(page.did, ["unregister", "delete hookka-shell-1", "reload"]);
+  assert.equal(page.sent.at(-1).msg, "A page file is missing, reload 1: vendor.js (gone, 404)");
+  assert.match(page.sent.at(-1).stack, /^\/assets\/vendor-AbCd1234\.js answer=404 /);
+
+  open({ links, vendor: [gone, gone, gone, there] });
+  await m.recoverMissingFile(new TypeError(NAME));
+  assert.deepEqual(page.waits, [3000]);
+  assert.deepEqual(page.did, ["reload"], "it came: the saved shell stays");
+  assert.match(page.sent.at(-1).msg, /vendor\.js \(came after a wait\)$/);
+});
+
+test("the error screen is left during the waits: no reload of the page the person went to", async () => {
+  open({ file: [gone] });
+  page.onWait = () => left();
+  await m.recoverMissingFile(new TypeError(NAME));
+  assert.deepEqual(page.did, []);
+  assert.equal(page.store[m.ATTEMPTS_KEY], undefined);
+  assert.equal(reloadDue(), false, "the site still does not have it: a reload would not help");
+
+  open();
+  page.onReport = (msg) => { if (/reload 1/.test(msg)) left(); };
+  await m.recoverMissingFile(new TypeError(NAME));
+  assert.deepEqual(page.did, []);
+});
+
+test("a tapped PDF or a camera reader: no reload under the person's hands, one at the next page change", async () => {
+  open({ noScreen: true });
+  const error = new TypeError(NAME);
+  m.onPreloadError(error);
+  await m.recoverMissingFile(error); // the look that is already running
+  assert.deepEqual(page.did, []);
+  assert.equal(m.recovering(), false);
+  assert.deepEqual(page.asked[0], ["/assets/camera-reader-AbCd1_-9.js", "reload"]);
+  assert.equal(page.sent.at(-1).msg, "A page file is missing, no reload now: camera-reader.js (there when asked again)");
+  assert.equal(reloadDue(), true);
+  // Not then either while it would lose something, or without a signal.
+  saveStarted();
+  assert.equal(reloadDue(), false);
+  saveEnded();
+  const release = holdReload();
+  assert.equal(reloadDue(), false);
+  release();
+  page.onLine = false;
+  assert.equal(reloadDue(), false);
+  // The camera asks every 1.5 s: not a look and two reports each time.
+  open({ noScreen: true });
+  m.onPreloadError(error);
+  assert.equal(m.recovering(), false);
+  // An error screen for the same file is dealt with at once.
+  open();
+  await m.recoverMissingFile(error);
+  assert.deepEqual(page.did, ["reload"]);
+});
+
 test("the screens use it: calm words first, Try Again reloads, the signal coming back looks again", () => {
   const boundary = readFileSync("src/components/ui/error-boundary.tsx", "utf8");
   assert.match(boundary, /Updating, one moment/);
   assert.match(boundary, /recoverMissingFile\(error, true\)/);
   assert.match(boundary, /addEventListener\("online", look\)/);
+  assert.match(boundary, /const left = screenWaiting\(\);[\s\S]*?return \(\) => \{\s*left\(\);/);
   assert.doesNotMatch(boundary, /location\.(reload|replace)|purgeServiceWorkerAndCaches/);
   const main = readFileSync("src/main.tsx", "utf8");
   assert.doesNotMatch(main, /\.preventDefault\(|location\.reload/);

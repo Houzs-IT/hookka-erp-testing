@@ -4,9 +4,10 @@
 //   the site says "404"  → asked again for about 70 s, since in the minute of a release
 //                          the host says so for files it has (BUG-2026-12-29-144953),
 //                          and only then the saved shell is removed and the page reloads.
-// Never during a save or in the middle of a scan.
+// Never during a save or in the middle of a scan, and only while an error screen waits
+// for the file: otherwise the reload comes with the next page change.
 import { reportMissingFile } from "@/lib/fe-rum";
-import { loadingAhead, reloadHeld } from "@/lib/reload-hold";
+import { loadingAhead, reloadAtPageChange, reloadHeld } from "@/lib/reload-hold";
 import { savesInFlight } from "@/lib/saves-in-flight";
 import { purgeServiceWorkerAndCaches, refetchMissingFiles } from "@/lib/stale-chunk-recovery";
 
@@ -92,6 +93,31 @@ const detail = (file: string, answer: string): string =>
     `build=${runningStartFile().split("/").pop() || "?"}`,
   ].join(" ");
 
+/**
+ * The named file, or, when the site has that one, another file this page asked for and
+ * does not get: the browser names the file it was asked for, not the one that file needs.
+ */
+async function look(file: string): Promise<{ file: string; answer: Answer | null }> {
+  const answer = file ? await ask(file) : null;
+  if (answer && answer.kind !== "there") return { file, answer };
+  const other = (await refetchMissingFiles())[0];
+  return other ? { file: other, answer: await ask(other) } : { file, answer };
+}
+
+/** Error screens for a missing file that are on screen now. Without one nothing reloads by itself. */
+let screens = 0;
+/** Called by the error screen while it shows; the returned function when it goes. */
+export function screenWaiting(): () => void {
+  screens += 1;
+  let gone = false;
+  return () => {
+    if (!gone) screens -= 1;
+    gone = true;
+  };
+}
+const busy = (): boolean => savesInFlight() > 0 || reloadHeld();
+const notNow = (): boolean => busy() || screens === 0;
+
 async function run(err: unknown, tapped: boolean): Promise<void> {
   const attempts = Number(sessionStorage.getItem(ATTEMPTS_KEY) || 0);
   if (!tapped && attempts >= MAX_ATTEMPTS) return set("failed");
@@ -104,34 +130,62 @@ async function run(err: unknown, tapped: boolean): Promise<void> {
   };
   const site = await siteNow();
   if (site === null) return noSignal();
-  // No name: whatever this page asked for and the site still does not give.
-  if (!file) file = (await refetchMissingFiles())[0] ?? "";
-  let answer: Answer | null = file ? await ask(file) : null;
+  let answer: Answer | null;
+  ({ file, answer } = await look(file));
   let why = !answer ? "cause unknown" : answer.kind === "there" ? "there when asked again" : `gone, ${answer.status}`;
+  let newer = false;
   if (answer?.kind === "gone" && !tapped) {
     // A newer release that is complete needs no waiting: the reload moves to it.
     const next = startFile(site);
-    const newer = next !== "" && next !== runningStartFile() && (await ask(next)).kind === "there";
+    newer = next !== "" && next !== runningStartFile() && (await ask(next)).kind === "there";
     for (const wait of newer ? [] : ASK_AGAIN_MS) {
       await pause(wait);
-      answer = await ask(file);
-      if (answer.kind !== "gone") break;
+      ({ file, answer } = await look(file));
+      if (answer?.kind !== "gone") break;
     }
-    if (answer.kind === "there") why = "came after a wait";
+    if (answer?.kind === "there") why = "came after a wait";
   }
   if (answer?.kind === "silent") return noSignal();
-  while (savesInFlight() > 0 || reloadHeld()) await pause(500);
-  // The signal can have gone during the waits.
-  if ((await siteNow()) === null) return noSignal();
-  sessionStorage.setItem(RELOADED_AT_KEY, String(Date.now()));
-  sessionStorage.setItem(ATTEMPTS_KEY, String(attempts + 1));
+
+  // Nobody waits for it on an error screen (a PDF, a camera reader, a screen left in the
+  // meantime): what is on screen now is never reloaded. The browser keeps the failed load
+  // until a reload, so that comes with the next page change (use-version-check.ts).
+  const leave = () => {
+    running = null; // at once: a screen that shows up from here on is looked at anew
+    set("idle");
+    if (answer?.kind !== "gone" || newer) reloadAtPageChange();
+    void reportMissingFile(
+      `A page file is missing, no reload now: ${plainName(file)} (${why})`,
+      detail(file, String(answer?.status ?? "not asked")),
+    );
+  };
+  /** Waits until a reload loses nothing. False = it is off. The caller looks once more, with no await in between. */
+  const mayReload = async (): Promise<boolean> => {
+    while (busy() && screens > 0) await pause(500);
+    // The signal can have gone during the waits.
+    if (screens > 0 && (await siteNow()) === null) {
+      noSignal();
+      return false;
+    }
+    if (screens > 0) return true;
+    leave();
+    return false;
+  };
+
+  do if (!(await mayReload())) return;
+  while (notNow());
   console.warn("[stale-chunk] hard-reloading:", why);
   await reportMissingFile(
     `A page file is missing, reload ${attempts + 1}: ${plainName(file)} (${why})`,
     detail(file, String(answer?.status ?? "not asked")),
   );
+  await refetchMissingFiles();
+  // Up to 25 s have gone by since: a save, a scan or another page can have started.
+  while (notNow()) if (!(await mayReload())) return;
   if (answer?.kind === "gone") await purgeServiceWorkerAndCaches(attempts === 0);
-  else await refetchMissingFiles();
+  while (notNow()) if (!(await mayReload())) return;
+  sessionStorage.setItem(RELOADED_AT_KEY, String(Date.now()));
+  sessionStorage.setItem(ATTEMPTS_KEY, String(attempts + 1));
   window.location.reload();
 }
 
@@ -145,17 +199,28 @@ export const recovering = (): boolean => running !== null;
  * and no long waits.
  */
 export function recoverMissingFile(err: unknown, tapped = false): Promise<void> {
-  running ??= run(err, tapped)
+  if (running) return running;
+  const mine: Promise<void> = run(err, tapped)
     .catch(() => set("failed"))
     .finally(() => {
-      running = null;
+      if (running === mine) running = null;
     });
-  return running;
+  return (running = mine);
 }
+
+/** A camera reader asks for its file again every 1.5 s: one look a minute for each file. */
+const LOOK_EVERY_MS = 60_000;
+const lookedAt = new Map<string, number>();
 
 /** Vite's vite:preloadError. A load made ahead of time is only counted. */
 export function onPreloadError(err: unknown): void {
-  if (!loadingAhead()) return void recoverMissingFile(err);
   const file = fileIn(err);
-  void reportMissingFile(`A page file did not load ahead of time: ${plainName(file)}`, detail(file, "not asked"));
+  if (loadingAhead()) {
+    void reportMissingFile(`A page file did not load ahead of time: ${plainName(file)}`, detail(file, "not asked"));
+    return;
+  }
+  const now = performance.now();
+  if (now - (lookedAt.get(file) ?? -Infinity) < LOOK_EVERY_MS) return;
+  lookedAt.set(file, now);
+  void recoverMissingFile(err);
 }
