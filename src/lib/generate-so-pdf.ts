@@ -14,6 +14,8 @@ import {
 type LooseOrder = Parameters<typeof downloadUnifiedSalesOrderPdf>[0];
 const addrOf = (c?: Customer | null): string | undefined =>
   (c as { companyAddress?: string } | null | undefined)?.companyAddress;
+const withTerms = (order: SalesOrder, c?: Customer | null): LooseOrder =>
+  ({ ...order, customerTerms: (c as { creditTerms?: string } | null | undefined)?.creditTerms }) as unknown as LooseOrder;
 
 export async function generateSOPdf(
   order: SalesOrder,
@@ -21,7 +23,7 @@ export async function generateSOPdf(
   // "view" opens the in-app preview instead of saving (review D1).
   mode: "download" | "view" = "download",
 ): Promise<void> {
-  await downloadUnifiedSalesOrderPdf(order as unknown as LooseOrder, addrOf(customer), mode);
+  await downloadUnifiedSalesOrderPdf(withTerms(order, customer), addrOf(customer), mode);
 }
 
 // Bulk "Download PDF" — merge several sales orders into ONE file, via the same
@@ -32,7 +34,7 @@ export async function generateCombinedSOPdf(
 ): Promise<void> {
   if (items.length === 0) return;
   await downloadCombinedUnifiedSalesOrderPdf(
-    items.map((i) => ({ order: i.order as unknown as LooseOrder, billAddress: addrOf(i.customer) })),
+    items.map((i) => ({ order: withTerms(i.order, i.customer), billAddress: addrOf(i.customer) })),
     filename,
   );
 }

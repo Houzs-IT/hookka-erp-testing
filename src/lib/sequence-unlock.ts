@@ -15,14 +15,14 @@
 // supervisors only, nothing here changes.
 // ---------------------------------------------------------------------------
 
-export type SequenceBlocker = {
-  id: string;
-  departmentCode: string;
-  status: string;
-};
+import { blockedParts, type SequenceBlocker } from "@/api/lib/sequence-lock";
+
+/** The open steps as every screen shows them: one entry per piece. */
+export { blockedParts };
 
 export type SequenceLockRefusal = {
-  /** Departments that must finish first, in the order they must happen. */
+  /** The steps that must finish first, in the order they must happen, each with
+   *  its piece, code and order number when the server named them. */
   blockedBy: SequenceBlocker[];
   /** Job-card ids the server refused (fan-out scans refuse several at once). */
   blockedCards: string[];
@@ -53,12 +53,18 @@ export function asSequenceLockRefusal(body: unknown): SequenceLockRefusal | null
     ? b.blockedBy.flatMap((x) => {
         if (!x || typeof x !== "object") return [];
         const r = x as Record<string, unknown>;
-        const dept = String(r.departmentCode ?? "").trim();
+        const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+        const dept = text(r.departmentCode);
         if (!dept) return [];
+        const [part, code, orderNo] = [text(r.part), text(r.code), text(r.orderNo)];
         return [{
           id: String(r.id ?? ""),
           departmentCode: dept,
           status: String(r.status ?? ""),
+          ...(part ? { part } : {}),
+          ...(code ? { code } : {}),
+          ...(orderNo ? { orderNo } : {}),
+          ...(r.elsewhere === true ? { elsewhere: true } : {}),
         }];
       })
     : [];

@@ -431,7 +431,7 @@ function InvoiceDetail({ id, inLinePane }: { id: string; inLinePane: boolean }) 
           >
             {stmtOpen ? (
               <Suspense fallback={<div style={{ padding: "8px 0 4px", fontSize: 12.5, color: M.ink }}>Loading…</div>}>
-                <StatementBody customerName={s(doc, "customerName")} excludeId={id} onOpen={(to) => open(`/m/invoices/${encodeURIComponent(to)}`)} onCount={setStmtCount} />
+                <StatementBody customerId={s(doc, "customerId")} customerName={s(doc, "customerName")} excludeId={id} onOpen={(to) => open(`/m/invoices/${encodeURIComponent(to)}`)} onCount={setStmtCount} />
               </Suspense>
             ) : null}
           </Collapsible>
@@ -502,7 +502,7 @@ function InvoiceDetail({ id, inLinePane }: { id: string; inLinePane: boolean }) 
                   <span aria-hidden style={{ position: "absolute", left: 6, top: 16, bottom: 0, width: 2, background: i === events.length - 1 ? "transparent" : "var(--m-segment-track)" }} />
                   <span aria-hidden style={{ position: "relative", width: 14, height: 14, flex: "none", boxSizing: "border-box", borderRadius: "50%", marginTop: 3, background: i === 0 ? "var(--m-inv-icon)" : M.card, border: "3px solid var(--m-inv-icon)" }} />
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 13, fontWeight: 700, color: M.raisin }}>{ev.title}</div>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: M.raisin }}>{ev.sentence}</div>
                     {ev.detail ? <div style={{ fontSize: 12.5, color: "var(--m-inv-body)", marginTop: 3 }}>{ev.detail}</div> : null}
                     <div style={{ fontSize: 12, color: M.ink, marginTop: 3 }}>{[auditTime(ev.ts), ev.actor].filter(Boolean).join(" · ")}</div>
                   </div>

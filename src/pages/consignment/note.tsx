@@ -752,7 +752,7 @@ export default function ConsignmentNotePage() {
     useCachedJson<{
       success?: boolean;
       data?: { code: string; unitM3: number; sizeLabel?: string }[];
-    }>("/api/products");
+    }>("/api/products?view=list");
 
   // Saved CN packing lists for the "Packing List" tab (mirrors the DO page's
   // /api/packing-lists fetch). Defaults to empty if the endpoint/table isn't
@@ -2199,7 +2199,7 @@ export default function ConsignmentNotePage() {
       }
       await ensureCnExtras(rows.map((c) => c.id));
       const { printCnPackingList } = await import("@/lib/generate-cn-pdf");
-      printCnPackingList(rows.map(buildCnPdfData));
+      printCnPackingList(rows.map(buildCnPdfData), pl.createdAt);
     } catch (e) {
       toast.error(
         humanizeError(e, "Failed to generate packing list"),
@@ -2658,6 +2658,7 @@ export default function ConsignmentNotePage() {
       {
         key: "_productCode",
         label: "Product Code",
+        filterAccessor: (row) => row.items[0]?.productCode ?? "",
         type: "text",
         width: "150px",
         sortable: false,
@@ -2683,6 +2684,7 @@ export default function ConsignmentNotePage() {
       {
         key: "_sizeLabel",
         label: "Size",
+        filterAccessor: (row) => row.items[0]?.sizeLabel ?? "",
         type: "text",
         width: "80px",
         sortable: false,
@@ -3390,7 +3392,7 @@ export default function ConsignmentNotePage() {
             {/* Pagination footer — same shape as DO. */}
             <div className="flex items-center justify-between border-t border-[#E2DDD8] pt-3 mt-3 text-sm text-[#6B7280]">
               <span>
-                {totalCNs.toLocaleString()} consignment note{totalCNs === 1 ? "" : "s"}
+                {(cnLoading || listLoadError(cnRaw, cnError)) && totalCNs === 0 ? "—" : totalCNs.toLocaleString()} consignment note{totalCNs === 1 ? "" : "s"}
               </span>
               <div className="flex items-center gap-3">
                 <Button

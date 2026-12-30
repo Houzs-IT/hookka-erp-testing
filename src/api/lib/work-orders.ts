@@ -815,7 +815,8 @@ export async function loadWorkOrders(rawDb: D1Database, orgId: string, ids: stri
                      WHEN w.closed_reason = 'DONE' AND jc.status NOT IN ('COMPLETED', 'TRANSFERRED') THEN 'DONE_BEFORE'
                      ELSE jc.status END AS card_status,
                 CASE WHEN ${HELD_SQL} THEN 1 ELSE 0 END AS held,
-                jc.completed_date, jc.pic1_name, jc.pic2_name, po.po_no, po.customer_name, po.target_end_date
+                jc.completed_date, jc.pic1_name, jc.pic2_name, po.po_no, po.customer_name, po.target_end_date,
+                po.sales_order_id, po.consignment_order_id
            FROM work_order_cards w
            LEFT JOIN ${src.cards} jc ON jc.id = w.job_card_id
            LEFT JOIN ${src.pos} po ON po.id = w.production_order_id
@@ -854,6 +855,7 @@ export async function loadWorkOrders(rawDb: D1Database, orgId: string, ids: stri
             const freed = str(col(r, "closed_reason")) === "FREED";
             return {
               jobCardId: str(col(r, "job_card_id")), poNo: str(col(r, "po_no")), customer: str(col(r, "customer_name")),
+              salesOrderId: str(col(r, "sales_order_id")), consignmentOrderId: str(col(r, "consignment_order_id")),
               isStock: isStock(r), due: str(col(r, "target_end_date")).slice(0, 10) || null, status: str(col(r, "card_status")),
               completedDate: freed ? null : str(col(r, "completed_date")).slice(0, 10) || null,
               workerName: freed ? "" : [str(col(r, "pic1_name")), str(col(r, "pic2_name"))].filter(Boolean).join(" / "),

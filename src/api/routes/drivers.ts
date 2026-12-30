@@ -6,7 +6,8 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, requireAnyRead, hasAnyRead } from "../lib/rbac";
+import { DRIVERS_READ, TRIP_RATES_READ, withoutMoney } from "../lib/read-gates";
 import { getOrgId } from "../lib/tenant";
 import { MALAYSIA_STATE_ORDER } from "../../lib/malaysia-states";
 import { ensureThreePlStateRatesSchema } from "./three-pl-state-rates";
@@ -70,6 +71,8 @@ function coerceStatus(v: unknown, fallback: AllowedStatus = "ACTIVE"): AllowedSt
 // Each aggregate is individually guarded — a hiccup degrades that field
 // to 0 / [] instead of failing the whole list.
 app.get("/", async (c) => {
+  const refused = await requireAnyRead(c, DRIVERS_READ);
+  if (refused) return refused;
   const orgId = getOrgId(c);
   const res = await c.var.DB.prepare(
     "SELECT * FROM drivers WHERE orgId = ? ORDER BY name",
@@ -136,7 +139,8 @@ app.get("/", async (c) => {
     driverCount: driverCounts.get(row.id) ?? 0,
     ratedStates: ratedStates.get(row.id) ?? [],
   }));
-  return c.json({ success: true, data, total: data.length });
+  const shown = (await hasAnyRead(c, TRIP_RATES_READ)) ? data : withoutMoney(data);
+  return c.json({ success: true, data: shown, total: data.length });
 });
 
 // POST /api/drivers
@@ -197,6 +201,8 @@ app.post("/", async (c) => {
 
 // GET /api/drivers/:id
 app.get("/:id", async (c) => {
+  const refused = await requireAnyRead(c, DRIVERS_READ);
+  if (refused) return refused;
   const id = c.req.param("id");
   const row = await c.var.DB.prepare("SELECT * FROM drivers WHERE id = ?")
     .bind(id)
@@ -204,7 +210,8 @@ app.get("/:id", async (c) => {
   if (!row) {
     return c.json({ success: false, error: "3PL provider not found" }, 404);
   }
-  return c.json({ success: true, data: rowToDriver(row) });
+  const data = rowToDriver(row);
+  return c.json({ success: true, data: (await hasAnyRead(c, TRIP_RATES_READ)) ? data : withoutMoney(data) });
 });
 
 // PUT /api/drivers/:id

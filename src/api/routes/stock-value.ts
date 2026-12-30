@@ -7,7 +7,8 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, requireAnyRead } from "../lib/rbac";
+import { STOCK_VALUE_READ } from "../lib/read-gates";
 
 const app = new Hono<Env>();
 
@@ -56,6 +57,8 @@ function genId(): string {
 
 // GET /api/stock-value?period=2026-04 — optional period filter
 app.get("/", async (c) => {
+  const refused = await requireAnyRead(c, STOCK_VALUE_READ);
+  if (refused) return refused;
   const period = c.req.query("period");
   const sql = period
     ? "SELECT * FROM monthly_stock_values WHERE period = ? ORDER BY accountCode"
@@ -168,6 +171,8 @@ app.post("/", async (c) => {
 
 // GET /api/stock-value/:id — single entry by id
 app.get("/:id", async (c) => {
+  const refused = await requireAnyRead(c, STOCK_VALUE_READ);
+  if (refused) return refused;
   const id = c.req.param("id");
   const row = await c.var.DB.prepare(
     "SELECT * FROM monthly_stock_values WHERE id = ?",

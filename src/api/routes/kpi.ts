@@ -22,6 +22,7 @@ import type { Env } from "../worker";
 import { requireSuperAdmin } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
 import { ensureKpiTables } from "../lib/ensure-kpi-tables";
+import { freshReads } from "../lib/db-reads";
 import {
   KPI_CATALOG,
   GATE_FAIL_CAP,
@@ -66,18 +67,21 @@ import {
   computeWorkerMetric,
   isWorkerOnlyKpi,
   memoPerRequest,
+  onlyWorker,
   WORKER_AUTO_KPIS,
   WORKER_ONLY_FOR_USER,
 } from "../lib/kpi-worker-metrics";
 import { employedOnParams, employedOnSql } from "../../lib/employment";
 import { prorateKpiPayoutSen } from "../lib/kpi-allowance";
 import { DEFAULT_ORG_ID } from "../lib/tenant";
-import { todayYmdMY } from "../../lib/utils";
+import { todayYmdMY, monthYmdMY } from "../../lib/utils";
+import { refCached } from "../lib/ref-cache";
 import {
   newSurveyToken,
   surveyLinkUrl,
   clampTokenDays,
 } from "../lib/kpi-survey-token";
+import { isNoAnswer } from "../lib/supabase-compat";
 
 const app = new Hono<Env>();
 
@@ -87,7 +91,7 @@ const ctxGet = (c: Context<Env>, k: string): string =>
 /** YYYY-MM, defaulting to the current month. */
 function periodOf(c: Context<Env>): string {
   const p = (c.req.query("period") ?? "").trim();
-  return /^\d{4}-\d{2}$/.test(p) ? p : new Date().toISOString().slice(0, 7);
+  return /^\d{4}-\d{2}$/.test(p) ? p : monthYmdMY();
 }
 
 interface AssignmentRow {
@@ -270,18 +274,21 @@ export async function workerKpiPayoutsForPayroll(
   c: Context<Env>,
   period: string,
   workers: PayrollWorkerRef[],
+  /** Asks who holds a KPI together with the caller's other questions (joinedReads). */
+  reads: D1Database = c.var.DB,
 ): Promise<Map<string, number>> {
   const out = new Map<string, number>();
   let holders: Set<string>;
   try {
     // Worker / department subjects exist only for the default org (workers
     // have no org_id), so this read needs no org of its own.
-    const res = await c.var.DB.prepare(
+    const res = await reads.prepare(
       `SELECT DISTINCT userId AS "subjectId" FROM kpi_assignments
         WHERE isActive = TRUE AND (userId LIKE 'worker:%' OR userId LIKE 'dept:%')`,
     ).all<{ subjectId: string }>();
     holders = new Set((res.results ?? []).map((r) => String(r.subjectId)));
-  } catch {
+  } catch (e) {
+    if (isNoAnswer(e)) throw e; // a payslip without the KPI pay is a wrong payslip
     return out; // no KPI tables yet: nobody carries a KPI
   }
   if (holders.size === 0) return out;
@@ -290,6 +297,7 @@ export async function workerKpiPayoutsForPayroll(
     (c as unknown as { set: (k: string, v: unknown) => void }).set("orgId", orgIdOrDefault(c));
   }
   await ensureKpiTables(c.var.DB);
+  if (workers.length === 1) onlyWorker(c, workers[0].id);
   const depts = await departmentNames(c);
   for (const w of workers) {
     const code = String(w.departmentCode ?? "");
@@ -363,8 +371,8 @@ async function rejectBadSubject(
 }
 
 /** The company's saved scoring numbers, per KPI. Missing or broken = defaults. */
-async function loadRules(c: Context<Env>): Promise<Map<string, KpiRules>> {
-  const res = await c.var.DB.prepare(
+async function loadRules(c: Context<Env>, db = c.var.DB): Promise<Map<string, KpiRules>> {
+  const res = await db.prepare(
     `SELECT kpiKey, rules FROM kpi_rule_settings WHERE orgId = ?`,
   )
     .bind(getOrgId(c))
@@ -1453,14 +1461,13 @@ app.get("/people/workers", async (c) => {
 app.get("/catalog", async (c) => {
   const denied = requireSuperAdmin(c);
   if (denied) return denied;
-  await ensureKpiTables(c.var.DB);
   const role = (c.req.query("role") ?? "").toUpperCase();
-  const rules = await loadRules(c);
-  return c.json({
-    success: true,
-    data: (role ? kpisForRole(role) : KPI_CATALOG).map((d) => withRules(d, rules.get(d.key))),
-    gateCap: GATE_FAIL_CAP,
+  const data = await refCached(c, `kpi-catalog:${getOrgId(c)}:${role}`, ["kpi_rule_settings"], async () => {
+    await ensureKpiTables(c.var.DB);
+    const rules = await loadRules(c, freshReads(c.var.DB));
+    return (role ? kpisForRole(role) : KPI_CATALOG).map((d) => withRules(d, rules.get(d.key)));
   });
+  return c.json({ success: true, data, gateCap: GATE_FAIL_CAP });
 });
 
 // ---- Read / set a person's assignments ------------------------------------

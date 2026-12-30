@@ -16,6 +16,15 @@ import { loadDeadStockOrderIds } from "../lib/dead-stock-marks";
 import { groupSoDos } from "../../lib/so-sent-dos";
 import { loadUnappliedCustomerAdvancesUntimed } from "../lib/customer-advances";
 import { loadOverdueLocks, overdueLockBody } from "../lib/overdue-lock";
+import { fewTrips, freshReads } from "../lib/db-reads";
+import { loadStayedQty, markNothingToInvoice } from "../lib/do-all-returned";
+import { cameBackRefusal, restCameBackRefusal } from "../../lib/delivery-return-qty";
+import { availableQty } from "../../lib/convert-chain";
+import { isDoPickFor, loadDoPickList, loadDoPickListForSo, type DoPickFor } from "../lib/do-pick-list";
+import { casGuardSql, isCasMiss, staleStatusMessage } from "../lib/status-cas";
+import { ensureStockOrderSchema } from "../lib/stock-orders";
+import { podAfterUndo } from "../../lib/pod-history";
+import { DO_STATUS_LABEL } from "../../lib/status-labels";
 import { Hono } from "hono";
 import { allWordsClause } from "../lib/search-words-sql";
 import type { Context } from "hono";
@@ -30,8 +39,12 @@ import {
 } from "../lib/do-value";
 import { requirePermission, requireReadOrDashboardTab } from "../lib/rbac";
 import { idempotent } from "../lib/idempotency";
-import { customerScopeSql, salesOrderScopeSql, isCustomerScoped } from "../lib/customer-scope";
+import { customerScopeSql, salesOrderScopeSql, isCustomerScoped, denyForeignRecord, foreignRecordIds, denyForeignSourceOrders } from "../lib/customer-scope";
+import { DO_STATUS_BATCH } from "../../lib/bulk-do-status";
 import { getOrgId } from "../lib/tenant";
+import { runWatched } from "../lib/entity-audit";
+import { deliveryOrderWatch } from "../lib/entity-audit-routes";
+import { emitRequest } from "../lib/observability";
 import { emitAudit } from "../lib/audit";
 import { checkDeliveryOrderLocked, issuedNotesOnInvoice } from "../lib/lock-helpers";
 import {
@@ -84,13 +97,19 @@ import {
   loadServiceOrderHubMeta,
   createDeliveryOrderForPOs,
   computeDoPrintExtras,
+  noPriceHold,
   ensureNotifyEmailColumns,
   ensureDeliveryIncompleteColumn,
   queueDoCustomerNotice,
   applyDeliveryOrderUpdate,
+  readAheadOfScan,
+  fireCustomerNoticeBestEffort,
   buildDoUndeliverStatements,
   SO_DO_STAMP_HANDBACK_SQL,
+  validateDoComposition,
+  parseJson,
 } from "./delivery-orders/_helpers";
+import { findReviveRefusal, type RevivableDo } from "./delivery-orders/_revive";
 import type {
   DeliveryOrderRow,
   DeliveryOrderItemRow,
@@ -109,6 +128,7 @@ export {
   ensureDeliveryIncompleteColumn,
   queueDoCustomerNotice,
   applyDeliveryOrderUpdate,
+  readAheadOfScan,
   // invoices.ts calls this on void / DRAFT-delete to hand the DO (and its SOs)
   // back for re-invoicing. Re-exported here because invoices.ts reaches this
   // module via the existing call-time `import("./delivery-orders")` cycle-break.
@@ -225,6 +245,22 @@ app.get("/", async (c) => {
     return c.json({ success: true, data, total: data.length });
   }
 
+  // ?fields=pick — the "choose a delivery order" lists (../lib/do-pick-list).
+  if (c.req.query("fields") === "pick") {
+    const salesOrderId = c.req.query("salesOrderId");
+    const pickFor = c.req.query("for");
+    if (!salesOrderId && !isDoPickFor(pickFor)) {
+      return c.json({ success: false, error: "Say which delivery orders: salesOrderId, or for=invoice, return or search" }, 400);
+    }
+    await ensureDeliveryIncompleteColumn(db);
+    // Fresh, or a delivery order marked delivered a moment ago is not offered.
+    const fresh = freshReads(db);
+    const data = salesOrderId
+      ? await loadDoPickListForSo(fresh, orgId, doScope, salesOrderId)
+      : await loadDoPickList(fresh, orgId, doScope, pickFor as DoPickFor);
+    return c.json({ success: true, data, total: data.length });
+  }
+
   if (!paginate) {
     const [orders, items, valueMap] = await Promise.all([
       db
@@ -269,6 +305,7 @@ app.get("/", async (c) => {
       order.invoiceNo = invoiceMap.get(o.id) ?? "";
       return order;
     });
+    await markNothingToInvoice(db, data);
     return c.json({ success: true, data, total: data.length });
   }
 
@@ -368,6 +405,7 @@ app.get("/", async (c) => {
     order.invoiceNo = invoiceMap.get(o.id) ?? "";
     return order;
   });
+  await markNothingToInvoice(db, data);
   return c.json({ success: true, data, page, limit, total });
 });
 
@@ -767,7 +805,7 @@ export async function loadDeliveryReadyPlanning(
     },
     orgId,
     compute,
-    "v3", // 2026-12-24: rows carry fromDeadStock; rows cached under the old key lack it
+    "v5", // 2026-12-29: every row has a set figure; rows cached under the old key do not show it
     c,
     { staleWhileRevalidate: true },
   );
@@ -883,6 +921,8 @@ app.post("/", idempotent(), async (c) => {
 
   try {
     const body = await c.req.json();
+    const notMine = await denyForeignSourceOrders(c, body);
+    if (notMine) return notMine;
     // The whole former inline body lives in createDeliveryOrderForPOs —
     // same guards, same error shapes, same audit emit. Map 1:1 back onto
     // the original HTTP responses.
@@ -898,6 +938,86 @@ app.post("/", idempotent(), async (c) => {
     return c.json({ success: false, error: msg || "Internal error creating delivery order" }, 500);
   }
 });
+
+// ---------------------------------------------------------------------------
+// POST /bulk-status — Mark Dispatched / Mark Delivered on ticked delivery orders.
+// Body { ids, status }. Each order goes through the same save as PUT /:id, one after
+// the other: two at once took the same invoice number and locked each other's sales
+// orders (2026-05-16). It reads ahead and joins its writes as the driver's scan does
+// (HK-0225). An order that is refused does not stop the rest.
+// ---------------------------------------------------------------------------
+app.post("/bulk-status", async (c) => {
+  const denied = await requirePermission(c, "delivery-orders", "update");
+  if (denied) return denied;
+  const body = (await c.req.json().catch(() => null)) as { ids?: unknown; status?: unknown } | null;
+  const status = body?.status;
+  if (status !== "LOADED" && status !== "DELIVERED") {
+    return c.json({ success: false, error: "status must be LOADED or DELIVERED" }, 400);
+  }
+  const ids: unknown[] = Array.isArray(body?.ids) ? [...new Set(body.ids)] : [];
+  if (ids.length < 1 || ids.length > DO_STATUS_BATCH || !ids.every((id) => typeof id === "string" && id !== "")) {
+    return c.json({ success: false, error: `Send 1 to ${DO_STATUS_BATCH} delivery orders at a time` }, 400);
+  }
+  return moveDeliveryOrders(c, ids as string[], status);
+});
+
+/** No order is started later than this: the browser stops waiting after 30 s, and what it
+ *  reports then must not be overtaken by a save still running here. */
+const START_ORDERS_FOR_MS = 15_000;
+
+async function moveDeliveryOrders(c: Context<Env>, ids: string[], status: "LOADED" | "DELIVERED"): Promise<Response> {
+  const orgId = getOrgId(c);
+  const began = Date.now();
+  const results: { id: string; ok: boolean; status: number; error: string | null; invoiceHeld?: string }[] = [];
+  const plainDb = c.var.DB;
+  c.set("DB", fewTrips(plainDb));
+  const pathOf = (id: string) => `/api/delivery-orders/${encodeURIComponent(id)}`;
+  try {
+    // All asked before the first save: a check that breaks must not hide what was already saved.
+    const refused = await Promise.all(ids.map((id) => denyForeignRecord(c, "delivery_order", id)));
+    for (const [i, id] of ids.entries()) {
+      const start = Date.now();
+      let res =
+        start - began > START_ORDERS_FOR_MS
+          ? c.json({ success: false, error: "Not saved: the server is slow right now. Please try this order again." }, 503)
+          : refused[i];
+      if (!res) {
+        // Started together, so the log's "before" travels with the save's own reads.
+        const ahead = c.var.DB !== plainDb ? readAheadOfScan(c.var.DB, id, status, orgId) : null;
+        await runWatched(c, { watches: [deliveryOrderWatch(c.var.DB, id)] }, async () => {
+          await ahead;
+          res = await applyDeliveryOrderUpdate(c, id, { status }, { withoutData: true });
+        });
+      }
+      const said = (await res!.json()) as { error?: string };
+      const { ok, status: code } = res!;
+      results.push({ id, ok, status: code, error: ok ? null : (said.error ?? null) });
+      // The answer is a 200 whatever happened to one order, so its failure is reported by itself.
+      if (!ok) emitRequest(c, pathOf(id), code, code >= 500 ? (said.error ?? "").slice(0, 200) : "", [Date.now() - start, 0, 0, 0]);
+    }
+    if (status === "DELIVERED") {
+      // Only a message, as in fetchOrderWithItems: the orders are saved, so it must not fail the answer.
+      try {
+        const { results: open } = await c.var.DB.prepare(
+          `SELECT id, doNo, status, salesOrderId FROM delivery_orders WHERE status = 'DELIVERED' AND id IN (${ids.map(() => "?").join(",")})`,
+        )
+          .bind(...ids)
+          .all<{ id: string; doNo: string; status: string; salesOrderId: string | null }>();
+        for (const row of open ?? []) {
+          const one = results.find((r) => r.id === row.id && r.ok);
+          const why = one && (await noPriceHold(c.var.DB, row));
+          if (why) one.invoiceHeld = why;
+        }
+      } catch (err) {
+        console.warn("[delivery-orders] bulk price check failed:", err instanceof Error ? err.message : err);
+      }
+    }
+  } finally {
+    // The emails run after the answer and must ask for themselves.
+    c.set("DB", plainDb);
+  }
+  return c.json({ success: true, data: { results } });
+}
 
 // ---------------------------------------------------------------------------
 // POST /api/delivery-orders/packing-list-first — Packing-List-first dispatch.
@@ -955,6 +1075,10 @@ app.post("/packing-list-first", async (c) => {
         { success: false, error: "Select at least one production order." },
         400,
       );
+    }
+
+    if ((await foreignRecordIds(c, "production_order", productionOrderIds)).size > 0) {
+      return c.json({ success: false, error: "Not found" }, 404);
     }
 
     // ---- Step 1: load the POs --------------------------------------------
@@ -1720,21 +1844,8 @@ app.post("/:id/resolve-incomplete", async (c) => {
       }
     }
 
-    // Best-effort customer invoice notice — same one the complete path sends.
-    // Idempotent (deliveredEmailAt claim) and never blocks the resolve.
-    if (dc.createdInvoice) {
-      try {
-        const noticeRes = await queueDoCustomerNotice(c, id, {
-          kind: "DELIVERED",
-        });
-        await noticeRes.json().catch(() => undefined);
-      } catch (noticeErr) {
-        console.warn(
-          `[resolve-incomplete] ${existing.doNo}: invoice notice failed:`,
-          noticeErr instanceof Error ? noticeErr.message : noticeErr,
-        );
-      }
-    }
+    // The complete path's own notice, sent after the answer: drawing the PDF held it up.
+    if (dc.createdInvoice) fireCustomerNoticeBestEffort(c, id, "DELIVERED");
 
     await emitAudit(c, {
       resource: "delivery-orders",
@@ -1761,6 +1872,165 @@ app.post("/:id/resolve-incomplete", async (c) => {
       500,
     );
   }
+});
+
+// ---------------------------------------------------------------------------
+// POST /:id/revive — bring a CANCELLED delivery order back as a DRAFT under the
+// same number (owner 2026-12-26: a wrong cancel used to need a re-keyed DO).
+//
+// The cancel already returned every unit, movement and ledger row, which is the
+// state a DRAFT expects, so reviving writes NO stock. The once-only-delivery
+// guard counts the lines of non-cancelled DOs, so the flip itself claims the
+// production orders back — hence the same checks as creating a DO: the goods
+// are free (validateDoComposition + the advisory-lock backstop) and the
+// customer is not locked for overdue payment. findReviveRefusal adds what only
+// a DO that lay cancelled can get wrong: its orders moved on without it.
+//
+// The flip also clears what the undone attempt left on the row: dispatch and
+// delivery dates, the proof of delivery (kept as an earlier attempt), the email
+// stamps (the new dispatch and the new invoice must reach the customer) and the
+// overdue / delivered-with-issues markers.
+// ---------------------------------------------------------------------------
+app.post("/:id/revive", async (c) => {
+  const denied = await requirePermission(c, "delivery-orders", "update");
+  if (denied) return denied;
+  const id = c.req.param("id");
+  await ensureDeliveryIncompleteColumn(c.var.DB);
+  await ensureNotifyEmailColumns(c.var.DB);
+  await ensureStockOrderSchema(c.var.DB);
+  // Fresh reads: the clerk presses again right after doing what a refusal asked.
+  const db = freshReads(c.var.DB);
+  const statusLabel = (st: string | null | undefined) =>
+    st ? (st === "CANCELLED" ? "Cancelled" : DO_STATUS_LABEL[st] ?? st) : null;
+  const readDo = () =>
+    db
+      .prepare(
+        `SELECT id, doNo, status, salesOrderId, customerId, customerName, hubId, hubName, proofOfDelivery
+           FROM delivery_orders WHERE id = ?`,
+      )
+      .bind(id)
+      .first<RevivableDo & { doNo: string; status: string; proofOfDelivery: string | null }>();
+  const existing = await readDo();
+  if (!existing) {
+    return c.json({ success: false, error: "Delivery order not found" }, 404);
+  }
+  if (existing.status !== "CANCELLED") {
+    return c.json(
+      {
+        success: false,
+        error: `Only a cancelled delivery order can be revived. ${existing.doNo} is ${statusLabel(existing.status)}.`,
+      },
+      409,
+    );
+  }
+
+  const moved = await findReviveRefusal(db, existing);
+  if (moved) {
+    return c.json({ success: false, error: `Cannot revive ${existing.doNo}: ${moved}` }, 409);
+  }
+
+  const itemPoRes = await db
+    .prepare(
+      "SELECT DISTINCT productionOrderId FROM delivery_order_items WHERE deliveryOrderId = ? AND productionOrderId IS NOT NULL AND productionOrderId <> ''",
+    )
+    .bind(id)
+    .all<{ productionOrderId: string }>();
+  const poIds = (itemPoRes.results ?? []).map((r) => r.productionOrderId).sort();
+
+  // Plain-words pre-check (names each PO -> DO that would collide).
+  const comp = await validateDoComposition(db, poIds, id);
+  if (!comp.ok) {
+    return c.json(
+      { success: false, error: `Cannot revive ${existing.doNo}: ${comp.error}` },
+      comp.status,
+    );
+  }
+
+  // Overdue lock, as on DO create: a cancelled DO is off the board, so bringing
+  // it back would be a way round the lock.
+  if (existing.customerId) {
+    const locked = (await loadOverdueLocks(db, [existing.customerId])).get(existing.customerId);
+    if (locked) return c.json(overdueLockBody(existing.customerName ?? "This customer", locked), 409);
+  }
+
+  // Same race backstop as DO create: lock each PO, re-check, flip — one batch.
+  const now = new Date().toISOString();
+  const pod = podAfterUndo(
+    parseJson<Record<string, unknown> | null>(existing.proofOfDelivery, null),
+    now,
+  );
+  const statements = poIds.map((poId) =>
+    c.var.DB.prepare(`SELECT pg_advisory_xact_lock(hashtext('do_po:' || ?)::bigint)`).bind(poId),
+  );
+  if (poIds.length > 0) {
+    statements.push(
+      c.var.DB.prepare(
+        `SELECT 1 / CASE WHEN EXISTS (
+           SELECT 1 FROM delivery_order_items di
+             JOIN delivery_orders d ON d.id = di.deliveryOrderId
+            WHERE di.productionOrderId IN (${poIds.map(() => "?").join(",")})
+              AND d.status != 'CANCELLED' AND d.id != ?
+         ) THEN 0 ELSE 1 END AS "poFree"`,
+      ).bind(...poIds, id),
+    );
+  }
+  statements.push(
+    c.var.DB.prepare(
+      `UPDATE delivery_orders
+          SET status = 'DRAFT', overdue = 'PENDING', dispatchedAt = NULL,
+              deliveredAt = NULL, delivery_incomplete = 0, proofOfDelivery = ?,
+              dispatchEmailAt = NULL, deliveredEmailAt = NULL, updated_at = ?
+        WHERE id = ? AND status = 'CANCELLED'`,
+    ).bind(pod ? JSON.stringify(pod) : null, now, id),
+    c.var.DB.prepare(casGuardSql("delivery_orders")).bind(id, "DRAFT", now),
+  );
+  // The order shows one DO number: this DO is its live one again.
+  if (existing.salesOrderId) {
+    statements.push(
+      c.var.DB.prepare(
+        "UPDATE sales_orders SET hookkaDeliveryOrder = ?, updated_at = ? WHERE id = ?",
+      ).bind(existing.doNo, now, existing.salesOrderId),
+    );
+  }
+  try {
+    await c.var.DB.batch(statements);
+  } catch (err) {
+    // Both guards raise a division by zero; anything else is a real fault.
+    if (!isCasMiss(err)) throw err;
+    const current = await readDo();
+    if (current?.status !== "CANCELLED") {
+      return c.json(
+        {
+          success: false,
+          error: staleStatusMessage("delivery order", statusLabel(current?.status), "Cancelled"),
+          code: "status_changed",
+          currentStatus: current?.status ?? null,
+        },
+        409,
+      );
+    }
+    const again = await validateDoComposition(db, poIds, id);
+    return c.json(
+      {
+        success: false,
+        error: `Cannot revive ${existing.doNo}: ${again.ok ? "another delivery order claimed its production orders — refresh and try again." : again.error}`,
+      },
+      409,
+    );
+  }
+
+  await emitAudit(c, {
+    resource: "delivery-orders",
+    resourceId: id,
+    action: "revive",
+    before: { status: "CANCELLED" },
+    after: {
+      doNo: existing.doNo,
+      status: "DRAFT",
+      note: "Cancelled delivery order brought back as a draft. It holds its production orders again.",
+    },
+  });
+  return c.json({ success: true, data: { id, doNo: existing.doNo, status: "DRAFT" } });
 });
 
 // ---------------------------------------------------------------------------
@@ -1806,16 +2076,17 @@ app.post("/:id/reverse-to-dispatched", async (c) => {
     // Same best-effort read as the cancel: no tables means no return.
     try {
       const ret = await c.var.DB.prepare(
-        `SELECT id AS "id", status AS "status"
-           FROM delivery_returns WHERE delivery_order_id = ? LIMIT 1`,
+        // A cancelled return gave everything back already (as in the cancel).
+        `SELECT return_no AS "no"
+           FROM delivery_returns WHERE delivery_order_id = ? AND status <> 'CANCELLED' LIMIT 1`,
       )
         .bind(id)
-        .first<{ id: string; status: string }>();
+        .first<{ no: string }>();
       if (ret) {
         return c.json(
           {
             success: false,
-            error: `Cannot reverse ${existing.doNo}: a Delivery Return (${ret.id}, ${ret.status}) has already taken goods back from it. Handle the remaining lines through the return instead.`,
+            error: `Cannot reverse ${existing.doNo}: delivery return ${ret.no} already took goods back from it. If that return was a mistake, cancel it first; otherwise use a delivery return for the other lines too.`,
           },
           409,
         );
@@ -2061,34 +2332,46 @@ app.get("/:id/billable-lines", async (c) => {
   if (denied) return denied;
   const id = c.req.param("id");
   const doRow = await c.var.DB.prepare(
-    "SELECT id, doNo, status FROM delivery_orders WHERE id = ?",
+    "SELECT id, doNo, status, salesOrderId FROM delivery_orders WHERE id = ?",
   )
     .bind(id)
-    .first<{ id: string; doNo: string; status: string }>();
+    .first<{ id: string; doNo: string; status: string; salesOrderId: string | null }>();
   if (!doRow) {
     return c.json({ success: false, error: "Delivery order not found" }, 404);
   }
+  const held = await noPriceHold(c.var.DB, doRow);
+  if (held) return c.json({ success: false, error: held }, 409);
   // The read has to self-apply too: this is the first thing the invoice dialog
   // touches, and on a deployment where nothing has invoiced yet the columns
   // would not exist. Migration files are inert here (CLAUDE.md).
   await ensureDoPartialInvoiceColumns(c.var.DB);
   const st = await loadDoBillingState(c.var.DB, id);
+  // The invoice bills only what is with the customer, so the dialog offers that.
+  const { stayed, allAway } = await loadStayedQty(freshReads(c.var.DB), id, st.lines);
+  const lines = st.lines.map((l, i) => ({ ...l, remainingQty: availableQty(stayed[i], l.invoicedQty) }));
+  const remainingQty = lines.reduce((s, l) => s + l.remainingQty, 0);
+  const cameBackQty = st.remainingQty - remainingQty;
   return c.json({
     success: true,
     data: {
       doNo: doRow.doNo,
       status: doRow.status,
-      lines: st.lines,
+      lines,
       totalQty: st.totalQty,
       invoicedQty: st.invoicedQty,
-      remainingQty: st.remainingQty,
+      remainingQty,
+      // Not billed and not with the customer: billable once re-delivered.
+      cameBackQty,
       fullyInvoiced: st.fullyInvoiced,
       liveInvoiceCount: st.liveInvoiceCount,
       // Present ⇒ this delivery predates per-line billing and is owned whole by
       // that one invoice. The dialog says so instead of offering a picker that
       // could not be honoured.
       legacyInvoiceNo: st.legacyInvoice?.invoiceNo ?? null,
-      refusal: doBillingRefusal(doRow.doNo, st),
+      refusal:
+        doBillingRefusal(doRow.doNo, st) ??
+        (allAway ? cameBackRefusal(doRow.doNo) : null) ??
+        (cameBackQty > 0 && remainingQty === 0 ? restCameBackRefusal(doRow.doNo) : null),
     },
   });
 });
@@ -2170,6 +2453,8 @@ app.put("/:id", async (c) => {
   } catch {
     return c.json({ success: false, error: "Invalid JSON in request body" }, 400);
   }
+  const notMine = await denyForeignSourceOrders(c, body);
+  if (notMine) return notMine;
   return applyDeliveryOrderUpdate(c, id, body);
 });
 

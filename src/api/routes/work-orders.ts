@@ -16,6 +16,7 @@ import { emitAudit } from "../lib/audit";
 import { freshReads } from "../lib/db-reads";
 import { invalidateProductionListCaches } from "../lib/po-list-cache";
 import { requirePermission } from "../lib/rbac";
+import { completeStickerBatch } from "../lib/scan-batch";
 import { loadWorkersAtDept } from "../lib/scan-gate";
 import { invalidateOrderCascadeSnapshots } from "../lib/snapshot";
 import { SPARE_DEPT_NAMES, spareDeptName } from "../lib/spare-wip";
@@ -396,6 +397,12 @@ app.post("/bulk", async (c) => {
 // The worker's phone. /api/worker/* has no office session: the token decides.
 // ---------------------------------------------------------------------------
 const worker = new Hono<Env>();
+// A list of scanned stickers ({ stickers }) completes through the same address.
+// It is scanning, not Production Orders, so it stands before the switch.
+worker.post("/complete", async (c, next) => {
+  const { stickers } = await readBody(c);
+  return stickers === undefined ? next() : completeStickerBatch(c, stickers);
+});
 worker.use("*", switchedOn);
 worker.use("*", fresh);
 
@@ -406,10 +413,10 @@ async function openOnPhone(c: Context<Env>, code: unknown): Promise<Phone | Resp
     resolveWorkerToken(c.var.DB, c.req.header("x-worker-token")),
     parts ? findWorkOrder(c.var.DB, DEFAULT_ORG_ID, { token: parts.token }) : null,
   ]);
-  if (!workerId) return c.json({ success: false, error: "Sign in again." }, 401);
-  if (!parts) return c.json({ success: false, error: "This is not a production order barcode." }, 400);
-  if (!order) return c.json({ success: false, error: "Production order not found." }, 404);
-  if (order.cancelled) return c.json({ success: false, error: `${order.orderNo} is cancelled.` }, 409);
+  if (!workerId) return c.json({ success: false, code: "SIGN_IN", error: "Sign in again." }, 401);
+  if (!parts) return c.json({ success: false, code: "NOT_A_SHEET", error: "This is not a production order barcode." }, 400);
+  if (!order) return c.json({ success: false, code: "SHEET_GONE", error: "Production order not found." }, 404);
+  if (order.cancelled) return c.json({ success: false, code: "SHEET_CANCELLED", error: `${order.orderNo} is cancelled.` }, 409);
   return { order, lineNo: parts.lineNo, workerId };
 }
 
@@ -421,7 +428,7 @@ worker.get("/", async (c) => {
     loadWorkersAtDept(c.var.DB, open.order.dept),
   ]);
   if (open.lineNo !== null && !full.lines.some((l) => l.lineNo === open.lineNo)) {
-    return c.json({ success: false, error: `This line was taken off ${full.orderNo}.` }, 409);
+    return c.json({ success: false, code: "SHEET_LINE_GONE", error: `This line was taken off ${full.orderNo}.` }, 409);
   }
   const data: WorkerWorkOrder = {
     orderNo: full.orderNo, dept: full.dept, deptName: spareDeptName(full.dept), lineNo: open.lineNo,
@@ -445,7 +452,10 @@ worker.post("/complete", async (c) => {
   const out = await completeCounts(c, {
     orgId: DEFAULT_ORG_ID, order: open.order, workerId: open.workerId, pic2Id, requestId, counts, rawDb: rawDbs.get(c.var.DB) ?? c.var.DB,
   });
-  if (!out.ok) return c.json({ success: false, code: out.code, error: out.error }, out.status);
+  if (!out.ok) {
+    const { code, error, currentDept, cardDept } = out;
+    return c.json({ success: false, code, error, currentDept, cardDept }, out.status);
+  }
   return c.json({ success: true, data: out.result });
 });
 

@@ -20,6 +20,7 @@
 // Tune thresholds below. Start loud; turn down once the noisy offenders are fixed.
 // ---------------------------------------------------------------------------
 import type { Context, Next } from "hono";
+import { kvTimerOf } from "./site-scope";
 import { stepTimingEntries, withStepTiming, type StepMark } from "./step-timing";
 
 export const SLOW_REQUEST_MS = 200;
@@ -121,6 +122,22 @@ export function emitCounter(
   }
 }
 
+/** One `req` row, plus its 4xx / 5xx counter. Also for one failed item of a list whose answer is a 200. */
+export function emitRequest(c: Context, path: string, status: number, errMsg: string, doubles: number[]): void {
+  const ae = getMetrics(c.env);
+  if (!ae) return;
+  const traceparent = ((c as unknown as { get: (k: string) => unknown }).get("traceparent") as string | undefined) ?? "";
+  try {
+    ae.writeDataPoint?.({
+      indexes: [`req|${path}|${status}`],
+      blobs: ["req", path, String(status), traceparent, c.req.method, errMsg],
+      doubles,
+    });
+  } catch { /* swallow */ }
+  if (status >= 500) emitCounter(c, "req.5xx", { resource: path });
+  else if (status >= 400) emitCounter(c, "req.4xx", { resource: path });
+}
+
 // Per-request DB time aggregator. timingMiddleware creates one and stashes it
 // on the context; instrumentD1 receives a reference and accumulates query
 // durations into it so the Server-Timing header can emit a `db` entry alongside
@@ -152,6 +169,9 @@ export type DbTimer = {
    */
   firstMs: number;
 };
+
+/** Where a phone saves one scanned card. */
+export const SCAN_SAVE = /^\/api\/production-orders\/[^/]+\/scan-complete(?:-shared)?$/;
 
 // Hono middleware — times every request. Emits a [req] line for every call,
 // upgrades to [slow-req] over SLOW_REQUEST_MS so you can grep, and writes a
@@ -231,10 +251,19 @@ export async function timingMiddleware(c: Context, next: Next): Promise<void> {
     if (dbTimer.count > 0) {
       parts.push(`db;dur=${dbTimer.total};desc="${dbTimer.count} queries"`);
     }
+    // A write to the key store takes ~350 ms and a read of a key nobody asked for
+    // lately ~190 ms (2026-12-27); only what ended before the answer is counted.
+    const kv = kvTimerOf((c.env as { SESSION_CACHE?: KVNamespace } | undefined)?.SESSION_CACHE);
+    if (kv?.calls) parts.push(`kv;dur=${kv.ms};desc="${kv.calls} calls"`);
     if (colo) parts.push(`cf-country;desc="${colo}"`);
     parts.push(...stepTimingEntries(stepMarks));
     c.res.headers.set("Server-Timing", parts.join(", "));
   } catch { /* ignore */ }
+
+  // An error the app's onError has already answered does not reach the catch
+  // above: Hono keeps it on the context. Its own text says what broke, while the
+  // answer only says "Something went wrong on our side" (BUG-2026-12-27-060015).
+  if (!errMsg && responseStatus >= 500 && c.error) errMsg = c.error.message.slice(0, 200);
 
   // 2026-08-01 — recover the error text for RETURNED 5xx responses.
   //
@@ -274,30 +303,21 @@ export async function timingMiddleware(c: Context, next: Next): Promise<void> {
     }
   }
 
+  // Why a scan was refused: the code only, never the text (it can name a worker).
+  if (!errMsg && responseStatus >= 400 && responseStatus < 500 && SCAN_SAVE.test(path)) {
+    try {
+      const { code } = (await c.res.clone().json()) as { code?: unknown };
+      if (typeof code === "string" && /^[A-Z][A-Z0-9_]{2,39}$/.test(code)) errMsg = code;
+    } catch {
+      /* not JSON: counted without a reason */
+    }
+  }
+
   // P6.2 — Analytics Engine timing event (req).  No-op when binding absent.
   // 2026-05-27: extended to capture HTTP method (blob5) + truncated
   // error message (blob6). Operator can drill from "5xx spike on
   // /api/sales-orders" to the actual error text without `wrangler tail`.
-  const ae = getMetrics(c.env);
-  if (ae) {
-    try {
-      ae.writeDataPoint?.({
-        indexes: [`req|${path}|${responseStatus}`],
-        blobs: [
-          "req",
-          path,
-          String(responseStatus),
-          traceparent,
-          method,
-          errMsg,
-        ],
-        doubles: [dur, dbTimer.total, dbTimer.count, dbTimer.firstMs],
-      });
-    } catch { /* swallow */ }
-    if (responseStatus >= 500) emitCounter(c, "req.5xx", { resource: path });
-    else if (responseStatus >= 400)
-      emitCounter(c, "req.4xx", { resource: path });
-  }
+  emitRequest(c, path, responseStatus, errMsg, [dur, dbTimer.total, dbTimer.count, dbTimer.firstMs]);
 
   // Re-throw the captured error AFTER AE write so Hono's onError still
   // converts it to a 500 response. The timing data is preserved.

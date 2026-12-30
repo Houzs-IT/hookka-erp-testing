@@ -10,6 +10,7 @@
 // status chip rail narrow the LIST only; the summary tiles keep counting the
 // whole set the role may read, so their figures never change with a filter.
 // ---------------------------------------------------------------------------
+import { FullPageButton } from "../../components/FullPageButton";
 import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { FileMinus2, FilePlus2, FileText, ListOrdered } from "lucide-react";
@@ -78,6 +79,7 @@ export function NotesView({ nav, onBack }: { nav: ReactNode; onBack: () => void 
           ]}
           note={dn ? "Debit notes count in aging only when Posted." : "Approved credit notes count as issued."}
         />
+        <FullPageButton to={dn ? "/invoices/debit-notes" : "/invoices/credit-notes"} label={dn ? "Open the Debit Notes page" : "Open the Credit Notes page"} />
         {notes.length > 0 ? (
           <>
             <FinSearch v={q} on={setQ} ph="Note no., customer, invoice, reason" />
@@ -85,7 +87,7 @@ export function NotesView({ nav, onBack }: { nav: ReactNode; onBack: () => void 
           </>
         ) : null}
         {notes.length === 0 ? (
-          <FinState icon={dn ? FilePlus2 : FileMinus2} bg={F.cream} c={F.gold} t={dn ? "No debit notes" : "No credit notes"} s="Notes are raised against invoices on the desktop." />
+          <FinState icon={dn ? FilePlus2 : FileMinus2} bg={F.cream} c={F.gold} t={dn ? "No debit notes" : "No credit notes"} s="Notes are raised against invoices." />
         ) : shown.length === 0 ? (
           <FinState icon={dn ? FilePlus2 : FileMinus2} bg={F.cream} c={F.gold} t="No notes match" s="Nothing matches your search or filter." />
         ) : (

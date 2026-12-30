@@ -6,6 +6,7 @@
 // row menu (right-click or ⋮) offers Edit, View Ledger, Add Sub-account and
 // Set Inactive / Active. The drag tree stays as the tab's second view.
 // ---------------------------------------------------------------------------
+import { onPhonePage } from "@/lib/phone-page";
 import { Fragment, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
@@ -54,7 +55,7 @@ export function CoaListView({ rows, onEdit, onAddSub, onViewLedger, onToggleActi
           aria-label="Search accounts"
           className="w-64 rounded-md border border-[#E2DDD8] bg-white px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-[#6B5C32]"
         />
-        <span className="text-[12px] text-[#9CA3AF]">Double-click to edit · right-click for the ledger</span>
+        <span className="text-[12px] text-[#9CA3AF]">{onPhonePage() ? "Tap an account to edit it" : "Double-click to edit · right-click for the ledger"}</span>
       </div>
       <div className="overflow-x-auto rounded-[10px] border border-[#E2DDD8] bg-white">
         <table data-fin-list className="w-full min-w-[980px] text-sm">

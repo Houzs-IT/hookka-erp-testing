@@ -68,9 +68,6 @@ function fakeDb({
                 if (deliveryReturns === null) throw new Error('relation "delivery_returns" does not exist');
                 return deliveryReturns.find((r) => r.deliveryOrderId === args[0]) ?? null;
               }
-              if (/COUNT\(\*\) AS n FROM cost_ledger WHERE refType = 'DELIVERY_ORDER_CANCEL'/.test(q)) {
-                return { n: costLedger.filter((r) => r.refType === "DELIVERY_ORDER_CANCEL" && r.refId === args[0]).length };
-              }
               if (/FROM production_orders WHERE id = \?/.test(q)) {
                 return prodOrders.find((p) => p.id === args[0]) ?? null;
               }
@@ -88,6 +85,8 @@ function fakeDb({
               throw new Error("unexpected first() query: " + q);
             },
             async all() {
+              // The fake's orders have no production-order rows: the piece rule (order-pieces-out.ts) is tested on Postgres.
+              if (/po\.salesOrderId AS "soId", po\.id AS "poId"/.test(q)) return { results: [] };
               if (/SELECT DISTINCT poId FROM fg_units WHERE doId = \?/.test(q)) {
                 const ids = new Set(fgUnits.filter((u) => u.doId === args[0]).map((u) => u.poId));
                 return { results: [...ids].map((poId) => ({ poId })) };
@@ -105,9 +104,9 @@ function fakeDb({
                   ),
                 };
               }
-              if (/FROM cost_ledger WHERE refType = 'DELIVERY_ORDER_UNDELIVER' AND refId = \?/.test(q)) {
+              if (/FROM cost_ledger WHERE refType IN \('DELIVERY_ORDER_CANCEL', 'DELIVERY_ORDER_UNDELIVER'\) AND refId = \?/.test(q)) {
                 return {
-                  results: costLedger.filter((r) => r.refType === "DELIVERY_ORDER_UNDELIVER" && r.refId === args[0]),
+                  results: costLedger.filter((r) => ["DELIVERY_ORDER_CANCEL", "DELIVERY_ORDER_UNDELIVER"].includes(r.refType) && r.refId === args[0]),
                 };
               }
               if (/po\.salesOrderId AS soId/.test(q)) {
@@ -272,7 +271,7 @@ test("the FIFO FG_DELIVERED COGS is credited back, slice for slice", async () =>
   assert.deepEqual(back.args, [2, "b-1"], "give back exactly what that slice took, to the batch it took it from");
   const rev = r.statements.find((s) => /INSERT INTO cost_ledger/.test(s.sql));
   assert.ok(rev, "the COGS reversal needs its own ledger row — cost_ledger is append-only");
-  assert.ok(rev.args.includes("DELIVERY_ORDER_CANCEL"), "traceable + idempotent by refType");
+  assert.ok(rev.args.includes("DELIVERY_ORDER_CANCEL"), "traceable by refType");
   assert.equal(r.reversedCogsSen, 30000, "2 units × RM 150.00 comes back off COGS");
 });
 
@@ -286,9 +285,9 @@ test("cancelling a DO that never delivered reverses no COGS", async () => {
   assert.equal(sqlOf(r.statements).filter((s) => /fg_batches/.test(s)).length, 0);
 });
 
-test("a second cancel is a no-op on the ledger (idempotent)", async () => {
+test("a slice an earlier cancel gave back is not given back again", async () => {
   const d = delivered();
-  d.costLedger.push({ refType: "DELIVERY_ORDER_CANCEL", refId: "do-1", type: "ADJUSTMENT" });
+  d.costLedger.push({ refType: "DELIVERY_ORDER_CANCEL", refId: "do-1", type: "ADJUSTMENT", itemId: "prod-a", batchId: "b-1", qty: 2, unitCostSen: 15000 });
   const r = await buildDoCancelReleaseStatements(fakeDb(d), cancelArgs, NOW);
   assert.equal(r.reversedCogsSen, 0);
   assert.equal(

@@ -80,6 +80,7 @@ function doRowMenu(status) {
     },
     { label: "", separator: true },
     { label: "Cancel Delivery Order", danger: true, disabled: status === "CANCELLED" },
+    { label: "Revive as Draft", disabled: status !== "CANCELLED" },
     { label: "", separator: true },
     { label: "Refresh" },
   ];
@@ -143,8 +144,8 @@ test("a delivered delivery order is offered billing and the return path", () => 
   ]);
 });
 
-test("a cancelled delivery order is offered nothing to do", () => {
-  assert.deepEqual(barLabels("CANCELLED"), []);
+test("a cancelled delivery order is offered only the way back", () => {
+  assert.deepEqual(barLabels("CANCELLED"), ["Revive as Draft"]);
 });
 
 test("the bar carries lifecycle moves only — print / QR / refresh stay in the menu", () => {

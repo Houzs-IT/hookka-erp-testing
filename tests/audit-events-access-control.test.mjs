@@ -36,9 +36,14 @@ test("the audit trail is gated on the resource's own read permission", () => {
   );
   assert.match(
     CODE,
-    /const\s+denied\s*=\s*await\s+requirePermission[\s\S]{0,80}?if\s*\(\s*denied\s*\)\s*return\s+denied/,
+    /const\s+denied\s*=[\s\S]{0,200}?await\s+requirePermission[\s\S]{0,80}?if\s*\(\s*denied\s*\)\s*return\s+denied/,
     "the denial must actually short-circuit — computing it and ignoring it is the same hole",
   );
+});
+
+test("the only other name accepted is the Production Order document, gated on its module", () => {
+  assert.match(CODE, /resource === "work-orders"\s*\?\s*await requirePermission\(c, "production-orders", "read"\)/);
+  assert.equal(CODE.match(/requirePermission\(c, "/g).length, 1);
 });
 
 test("the query is scoped to the caller's org", () => {

@@ -828,7 +828,7 @@ export function FullScreenForm({
   return createPortal(
     // z 55: above the header (40), action dock (45) and tab bar (50); below the
     // shared Sheet (60) that pickers / confirms open on top of the form, and toasts (80).
-    <div role="dialog" aria-modal="true" aria-label={title} style={{ position: "fixed", inset: 0, zIndex: 55, background: M.paper, display: "flex", flexDirection: "column", paddingTop: "env(safe-area-inset-top)" }}>
+    <div role="dialog" aria-modal="true" aria-label={title} style={{ position: "fixed", inset: 0, zIndex: 55, background: M.paper, display: "flex", flexDirection: "column", paddingTop: "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))" }}>
       <div style={{ width: "100%", maxWidth: narrow ? undefined : 760, margin: "0 auto", flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
         <div style={{ flex: "none", display: "flex", alignItems: "center", gap: 4, height: 52, padding: "0 18px 0 12px", boxSizing: "border-box" }}>
           <button type="button" onClick={busy ? undefined : onClose} aria-label="Close form" style={{ width: 44, height: 44, marginLeft: -10, background: "none", border: "none", padding: 0, display: "flex", alignItems: "center", justifyContent: "center", flex: "none", cursor: "pointer", color: M.raisin }}>

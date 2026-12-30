@@ -45,6 +45,19 @@ export function deliveryReturnStatus(r: {
   };
 }
 
+/** Which of the list's three cards a return is counted in; null = none. */
+export function deliveryReturnBucket(r: {
+  status: string;
+  creditNoteId?: string | null;
+  creditNoteStatus?: string | null;
+}): "open" | "inService" | "closed" | null {
+  // A return still waiting for its credit note is not done yet.
+  if (deliveryReturnStatus(r).awaitingCreditNote) return "open";
+  if (r.status === "CLOSED" || r.status === "REDELIVERED" || r.status === "CN_ISSUED") return "closed";
+  if (r.status === "SERVICE_SPAWNED") return "inService";
+  return r.status !== "CANCELLED" ? "open" : null;
+}
+
 // ---------------------------------------------------------------------------
 // Compare-and-set on status changes (review O1, owner-approved 2026-11-10;
 // sister of Houzs#5466). Every status-changing endpoint takes the status the

@@ -15,12 +15,13 @@
 // bottom-nav Team tab is also hidden for non-leaders so this page is only
 // reachable by manual URL.
 // ============================================================
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, BarChart3 } from "lucide-react";
 import { useT, workerError } from "@/lib/worker-i18n";
 import { HelperTag } from "@/components/helper-tag";
-import { humanizeError } from "@/lib/humanize-error";
-import { workerFetch } from "@/layouts/WorkerLayout";
+import { deptLabel } from "@/lib/status-labels";
+import { WorkerNotLoaded } from "@/components/worker/slow-load";
+import { useWorkerAnswer } from "./use-worker-answer";
 
 // ---- Response shape (mirrors backend) ----
 type DrillJob = {
@@ -72,9 +73,10 @@ type DeptPerfData = {
   };
   daily: DailyRow[];
 };
-type DeptPerfResponse =
-  | { success: true; data: DeptPerfData }
-  | { success: false; error?: string };
+const readTeam = (v: unknown): DeptPerfData | null => {
+  const a = v as { success?: boolean; data?: DeptPerfData } | null;
+  return a?.success && a.data && Array.isArray(a.data.daily) ? a.data : null;
+};
 
 // ---- Helpers ----
 function ymd(d: Date): string {
@@ -118,9 +120,17 @@ export default function WorkerTeamPage() {
   const [departmentCode, setDepartmentCode] = useState<string>("");
   const [category, setCategory] = useState<string>("");
 
-  const [data, setData] = useState<DeptPerfData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const params = new URLSearchParams({ from, to });
+  if (departmentCode) params.set("departmentCode", departmentCode);
+  if (category) params.set("category", category);
+  const { data, loading, failed, refused, lost, again } = useWorkerAnswer(
+    `/api/worker/department-performance?${params.toString()}`,
+    readTeam,
+  );
+  const error = failed && !data ? workerError(t, refused) : null;
+  // The choices stay while another range loads.
+  const [depts, setDepts] = useState<string[]>([]);
+  if (data?.availableDepartments && data.availableDepartments !== depts) setDepts(data.availableDepartments);
 
   // Expanded date rows. Set keyed by ISO date so multiple days can be open
   // at once (operator wants to compare two days' worker breakdowns side by
@@ -136,41 +146,6 @@ export default function WorkerTeamPage() {
       return next;
     });
   }, []);
-
-  // Fetch on filter change. workerFetch handles 401 by redirecting to login.
-  /* eslint-disable react-hooks/set-state-in-effect -- loading flag flips synchronously to mask the prev result while the new filter set fetches; setData/setError land inside the async callback */
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-
-    const params = new URLSearchParams({ from, to });
-    if (departmentCode) params.set("departmentCode", departmentCode);
-    if (category) params.set("category", category);
-
-    workerFetch(`/api/worker/department-performance?${params.toString()}`)
-      .then((r) => r.json() as Promise<DeptPerfResponse>)
-      .then((j) => {
-        if (cancelled) return;
-        if (j.success) {
-          setData(j.data);
-        } else {
-          setError(workerError(t, j.error));
-        }
-      })
-      .catch((e: unknown) => {
-        if (cancelled) return;
-        setError(humanizeError(e, "Network problem — please try again."));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [from, to, departmentCode, category, t]);
-  /* eslint-enable react-hooks/set-state-in-effect */
 
   const totals = data?.totals;
   const daily = useMemo(() => data?.daily ?? [], [data]);
@@ -235,9 +210,9 @@ export default function WorkerTeamPage() {
               className="h-9 rounded-md border border-[#D8D2CC] bg-white px-2 text-xs"
             >
               <option value="">{t("team.allDepts")}</option>
-              {(data?.availableDepartments ?? []).map((dc) => (
+              {depts.map((dc) => (
                 <option key={dc} value={dc}>
-                  {dc}
+                  {deptLabel(dc)}
                 </option>
               ))}
             </select>
@@ -252,7 +227,7 @@ export default function WorkerTeamPage() {
               <option value="">{t("team.allCats")}</option>
               {(data?.availableCategories ?? ["SOFA", "BEDFRAME"]).map((c) => (
                 <option key={c} value={c}>
-                  {c}
+                  {t(c === "SOFA" ? "deptDone.sofa" : "deptDone.bedframe")}
                 </option>
               ))}
             </select>
@@ -286,7 +261,7 @@ export default function WorkerTeamPage() {
       <div className="grid grid-cols-2 gap-2">
         <Kpi
           label={t("team.workers")}
-          value={String(totals?.workerCount ?? 0)}
+          value={totals ? String(totals.workerCount) : "—"}
         />
         <Kpi
           label={t("team.totalWorkingHrs")}
@@ -332,6 +307,10 @@ export default function WorkerTeamPage() {
         {loading ? (
           <div className="px-3 py-6 text-center text-sm text-[#5A5550]">
             {t("team.loading")}
+          </div>
+        ) : lost && !data ? (
+          <div className="px-3 pb-6">
+            <WorkerNotLoaded lost={lost} onRetry={again} t={t} />
           </div>
         ) : error ? (
           <div className="px-3 py-6 text-center text-sm text-[#9A3A2D]">

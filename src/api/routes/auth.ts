@@ -1,7 +1,8 @@
 // ---------------------------------------------------------------------------
 // D1-backed auth route — login / logout / me / change-password.
 //
-// Session tokens are opaque UUIDs (crypto.randomUUID) stored in user_sessions
+// Session tokens are opaque UUIDs (crypto.randomUUID); user_sessions stores their
+// SHA-256 (lib/session-token-hash.ts). A row is kept
 // with a 7-day fixed-at-issue lifetime that's slid forward by 7 days on every
 // authenticated request whose remaining lifetime drops below 24h (Sprint 4).
 // The authMiddleware in src/api/lib/auth-middleware.ts handles both token
@@ -18,9 +19,11 @@
 // /me round-trip, but the token itself never touches localStorage.
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
+import { sessionLookupKeys, sessionRowKey } from "../lib/session-token-hash";
 import { invalidateSessionCache, purgeUserSessions } from "../lib/auth-middleware";
 import { permissionsForRole, withDashboardAccess, dashboardTabsForRole } from "../lib/role-policy";
-import { requirePermission } from "../lib/rbac";
+import { busyReply, requirePermission } from "../lib/rbac";
+import { isNoAnswer } from "../lib/supabase-compat";
 import { getUserOverride } from "../lib/user-permissions";
 import { hiddenNavPrefixes, hiddenNavForRole, homeForPermissions } from "../lib/nav-permissions";
 import type { Context } from "hono";
@@ -35,10 +38,19 @@ import {
   clientIp,
 } from "../lib/rate-limit";
 import { emitAudit } from "../lib/audit";
-import { hashResetToken, resetTokenCandidates } from "../lib/reset-token";
-import { stampSessionDevice } from "../lib/user-sessions";
+import { hashResetToken, resetTokenCandidates, retireResetTokens } from "../lib/reset-token";
+import { sessionInsert, stampSessionDevice } from "../lib/user-sessions";
 import { provisionPersonalMailbox } from "../lib/mail-provision";
 import { issuePendingTotpToken } from "../lib/totp-pending";
+import { signInAsksForCode } from "../lib/two-step";
+import {
+  LOGIN_FAIL_WINDOW_MS,
+  clearAccountSignInBlock,
+  clearLoginFailures,
+  isLoginLocked,
+  loginAccountKey,
+  recordLoginFailure,
+} from "../lib/login-guard";
 import {
   SESSION_COOKIE,
   CSRF_COOKIE,
@@ -46,7 +58,10 @@ import {
 import {
   sessionCookieHeader,
   csrfCookieHeader,
+  isAppRemembered,
+  APP_REMEMBERED_TTL_S,
 } from "../lib/session-cookie";
+import { tellConnectPasswordChanged } from "../lib/connect-notify";
 
 const app = new Hono<Env>();
 
@@ -85,9 +100,9 @@ function newCsrfToken(): string {
 // `persistent` defaults to true so any caller that doesn't opt in keeps the
 // pre-"Remember me" behaviour (a 7-day persistent cookie). Only the password
 // login passes it through from the checkbox.
-function issueSessionCookies(c: { header: (k: string, v: string, opts?: { append?: boolean }) => void }, sessionToken: string, csrfToken: string, persistent = true): void {
-  c.header("Set-Cookie", sessionCookieHeader(sessionToken, persistent), { append: true });
-  c.header("Set-Cookie", csrfCookieHeader(csrfToken, persistent), { append: true });
+function issueSessionCookies(c: { header: (k: string, v: string, opts?: { append?: boolean }) => void }, sessionToken: string, csrfToken: string, persistent = true, maxAgeS?: number): void {
+  c.header("Set-Cookie", sessionCookieHeader(sessionToken, persistent, maxAgeS), { append: true });
+  c.header("Set-Cookie", csrfCookieHeader(csrfToken, persistent, maxAgeS), { append: true });
 }
 
 type UserRow = {
@@ -155,16 +170,18 @@ function sessionTokenFrom(req: Request): string | null {
 // Returns: { success, data: { token, user } }
 app.post("/login", async (c) => {
   const body = await c.req.json().catch(() => ({}));
-  const { email, password, rememberMe } = body as {
+  const { email, password, rememberMe, nativeApp } = body as {
     email?: string;
     password?: string;
     rememberMe?: boolean;
+    nativeApp?: boolean;
   };
   // "Remember me" → persistent (on-disk) cookie that survives a browser
   // restart. Unchecked / absent → session cookie cleared when the browser
   // closes. Coerce to a strict boolean so a missing/odd value falls back to
   // the safer session-only behaviour.
   const persistSession = rememberMe === true;
+  const appRemembered = isAppRemembered(rememberMe, nativeApp);
   if (!email || !password) {
     return c.json(
       { success: false, error: "email and password are required" },
@@ -176,6 +193,17 @@ app.post("/login", async (c) => {
   const rlKey = `${email.trim().toLowerCase()}:${clientIp(c)}`;
   const rlDenied = await checkLoginRateLimit(c, rlKey);
   if (rlDenied) return rlDenied;
+  const accountKey = await loginAccountKey(email);
+  if (await isLoginLocked(c.var.DB, accountKey)) {
+    return c.json(
+      {
+        success: false,
+        error: "Too many login attempts. Please wait 15 minutes before trying again.",
+        retryAfterSec: LOGIN_FAIL_WINDOW_MS / 1000,
+      },
+      429,
+    );
+  }
 
   // The adapter retries a transient connection-create failure once; if it
   // STILL throws here the DB is genuinely unreachable — return a friendly,
@@ -205,6 +233,7 @@ app.post("/login", async (c) => {
     // P6.3 — count failed logins. We deliberately do NOT include the email
     // in the metric blob (PII / brute-force enumeration) — just the count.
     emitCounter(c, "auth.login_fail", { resource: "unknown_email" });
+    await recordLoginFailure(c.var.DB, accountKey);
     // Sprint 2 task 5 — audit row on every failed login attempt. resourceId
     // hashed-or-truncated email so we can spot brute-force patterns without
     // dumping raw plaintext into the audit table.
@@ -213,6 +242,18 @@ app.post("/login", async (c) => {
       resourceId: email.trim().toLowerCase().slice(0, 64),
       action: "login.fail",
       after: { reason: "unknown_email" },
+    });
+    return c.json({ success: false, error: "Invalid credentials" }, 401);
+  }
+  const ok = await verifyPassword(password, user.passwordHash);
+  if (!ok) {
+    emitCounter(c, "auth.login_fail", { resource: "bad_password" });
+    await recordLoginFailure(c.var.DB, accountKey);
+    await emitAudit(c, {
+      resource: "auth",
+      resourceId: user.id,
+      action: "login.fail",
+      after: { reason: "bad_password" },
     });
     return c.json({ success: false, error: "Invalid credentials" }, 401);
   }
@@ -227,17 +268,7 @@ app.post("/login", async (c) => {
     return c.json({ success: false, error: "Your account is switched off. Ask your administrator." }, 403);
   }
 
-  const ok = await verifyPassword(password, user.passwordHash);
-  if (!ok) {
-    emitCounter(c, "auth.login_fail", { resource: "bad_password" });
-    await emitAudit(c, {
-      resource: "auth",
-      resourceId: user.id,
-      action: "login.fail",
-      after: { reason: "bad_password" },
-    });
-    return c.json({ success: false, error: "Invalid credentials" }, 401);
-  }
+  await clearLoginFailures(c.var.DB, accountKey);
 
   // Phase C.6 — TOTP gate. If the user is enrolled, do NOT issue a session
   // here; the frontend must POST { userId, code } to
@@ -256,7 +287,7 @@ app.post("/login", async (c) => {
   // not a session — it is accepted at exactly one endpoint, it grants nothing
   // by itself, it dies in five minutes, and it is burned when a session is
   // issued from it. See src/api/lib/totp-pending.ts.
-  if (TOTP_LOGIN_ENFORCEMENT_ENABLED && user.totpEnrolledAt) {
+  if (signInAsksForCode(user.totpEnrolledAt)) {
     let pendingToken: string;
     try {
       pendingToken = await issuePendingTotpToken(c.var.DB, user.id);
@@ -301,13 +332,16 @@ app.post("/login", async (c) => {
   const token = crypto.randomUUID();
   const csrfToken = newCsrfToken();
   const now = new Date();
-  const expires = new Date(now.getTime() + SESSION_TTL_MS);
+  const expires = new Date(now.getTime() + (appRemembered ? APP_REMEMBERED_TTL_S * 1000 : SESSION_TTL_MS));
+  const insertSession = await sessionInsert(
+    c.var.DB,
+    { key: await sessionRowKey(token), userId: user.id, createdAt: now.toISOString(), expiresAt: expires.toISOString() },
+    appRemembered,
+  );
 
   // Atomic: write session + update lastLoginAt in one batch.
   await c.var.DB.batch([
-    c.var.DB.prepare(
-      "INSERT INTO user_sessions (token, userId, createdAt, expiresAt) VALUES (?, ?, ?, ?)",
-    ).bind(token, user.id, now.toISOString(), expires.toISOString()),
+    insertSession,
     c.var.DB.prepare("UPDATE users SET lastLoginAt = ? WHERE id = ?").bind(
       now.toISOString(),
       user.id,
@@ -342,7 +376,7 @@ app.post("/login", async (c) => {
   // and the CSRF token come back in the JSON body. The CSRF token is also
   // available via the non-HttpOnly cookie — we mirror it in the body so
   // tests / curl users can grab it without parsing Set-Cookie.
-  issueSessionCookies(c, token, csrfToken, persistSession);
+  issueSessionCookies(c, token, csrfToken, persistSession, appRemembered ? APP_REMEMBERED_TTL_S : undefined);
   // Soft 2FA prompt fields are folded into the existing data envelope so
   // the FE can read response.data.totpPromptRequired / severity. When the
   // helper returned null (computation failed) we omit both keys — the FE
@@ -383,15 +417,9 @@ app.post("/login", async (c) => {
 // prevent the password-only login from succeeding — it only annotates the
 // response with a hint.
 // ---------------------------------------------------------------------------
-// 2026-08-04 KILL SWITCH (BUG-2026-08-04-006). The login-time TOTP verify step
-// was never built on the frontend — there is no page that POSTs
-// { userId, code } to /api/auth/totp/login-verify — so the moment a user
-// enrolls in 2FA the hard gate below returns { totpRequired } with no way to
-// enter a code, and login.tsx crashes ("Cannot read properties of undefined
-// (reading 'user')"). A SUPER_ADMIN (nico) locked himself out exactly this way.
-// Until the verify flow ships, disable BOTH the hard gate AND the soft prompt
-// that lures admins into enrolling. Flip back to true when login-verify exists.
-const TOTP_LOGIN_ENFORCEMENT_ENABLED = false;
+// Two-step sign-in is each person's own choice (Profile menu): the code is asked
+// of those who switched it on (lib/two-step.ts), nobody is asked to switch it on.
+const TOTP_PROMPT_ENABLED = false;
 const TOTP_HARD_ENFORCE_CUTOFF_MS = Date.parse("2026-05-28T00:00:00.000Z");
 const TOTP_GRACE_MS = 14 * 24 * 60 * 60 * 1000;
 const TOTP_DISMISS_COOLOFF_MS = 24 * 60 * 60 * 1000;
@@ -400,10 +428,7 @@ async function computeTotpPrompt(
   c: Context<Env>,
   user: UserRow,
 ): Promise<{ severity: "soft" | "info" | "hard" } | null> {
-  // Kill switch (BUG-2026-08-04-006): no soft prompt while 2FA login is
-  // disabled — do not lure anyone into enrolling into a feature that would lock
-  // them out. Re-enable with TOTP_LOGIN_ENFORCEMENT_ENABLED once login-verify ships.
-  if (!TOTP_LOGIN_ENFORCEMENT_ENABLED) return null;
+  if (!TOTP_PROMPT_ENABLED) return null;
   // Only SUPER_ADMIN gets the prompt for now. Other roles can opt-in
   // manually via Settings → Security in a future enhancement.
   if (user.role !== "SUPER_ADMIN") return null;
@@ -474,8 +499,8 @@ app.post("/logout", async (c) => {
   );
   if (token) {
     await Promise.all([
-      c.var.DB.prepare("DELETE FROM user_sessions WHERE token = ?")
-        .bind(token)
+      c.var.DB.prepare("DELETE FROM user_sessions WHERE token IN (?, ?)")
+        .bind(...(await sessionLookupKeys(token)))
         .run(),
       invalidateSessionCache(c.env.SESSION_CACHE, token),
     ]);
@@ -660,6 +685,9 @@ app.get("/me/permissions", async (c) => {
         err instanceof Error ? err.message : String(err)
       }`,
     );
+    // No answer is not "no rights": an empty list here overwrote the saved one
+    // and sent people to Settings.
+    if (isNoAnswer(err)) return busyReply(c);
     // Fallback: legacy users.role TEXT lookup. Same query the
     // auth-middleware already runs to stamp userRole on the context.
     let legacyRole: string | null = null;
@@ -670,7 +698,8 @@ app.get("/me/permissions", async (c) => {
         .bind(userId)
         .first<{ role: string | null }>();
       if (r?.role) legacyRole = r.role.toUpperCase();
-    } catch {
+    } catch (e) {
+      if (isNoAnswer(e)) return busyReply(c);
       // Even the legacy lookup failed — the role is unknown, so it gets nothing.
     }
     if (legacyRole === "SUPER_ADMIN" || legacyRole === "ADMIN") {
@@ -735,6 +764,7 @@ app.post("/change-password", async (c) => {
   }
 
   const newHash = await hashPassword(newPassword);
+  await retireResetTokens(c.var.DB, user.email);
   await c.var.DB.prepare("UPDATE users SET passwordHash = ? WHERE id = ?")
     .bind(newHash, userId)
     .run();
@@ -761,6 +791,7 @@ app.post("/change-password", async (c) => {
 
   // End every session (and connected AI app) for this account, this one
   // included: the person signs in again with the new password.
+  await tellConnectPasswordChanged(c, user.email);
   try {
     await purgeUserSessions(c.var.DB, c.env.SESSION_CACHE, userId);
   } catch (err) {
@@ -872,11 +903,12 @@ app.post("/forgot-password", async (c) => {
 
   // Look up user. If absent, return generic success (no email send).
   const user = await c.var.DB.prepare(
-    "SELECT id, email, displayName FROM users WHERE email = ?",
+    "SELECT id, email, displayName, isActive FROM users WHERE LOWER(email) = LOWER(?)",
   )
     .bind(email)
-    .first<{ id: string; email: string; displayName: string | null }>();
-  if (!user) {
+    .first<{ id: string; email: string; displayName: string | null; isActive: number }>();
+  // A switched-off account gets no link: the new password could not sign in.
+  if (!user || user.isActive !== 1) {
     return respond();
   }
 
@@ -890,6 +922,7 @@ app.post("/forgot-password", async (c) => {
   // doesn't currently populate them — the audit_events row written by
   // emitAudit() below already captures actor identity for forensics.
   // Skipping them here avoids needing entries in column-rename-map.json.
+  await retireResetTokens(c.var.DB, email);
   await c.var.DB.prepare(
     `INSERT INTO password_reset_tokens (token, email, expiresAt)
      VALUES (?, ?, ?)`,
@@ -1049,16 +1082,19 @@ app.post("/reset-password", async (c) => {
   }
 
   const user = await c.var.DB.prepare(
-    "SELECT id FROM users WHERE email = ?",
+    "SELECT id, isActive FROM users WHERE LOWER(email) = LOWER(?)",
   )
     .bind(row.email)
-    .first<{ id: string }>();
+    .first<{ id: string; isActive: number }>();
   if (!user) {
     // Edge case: account was deleted between request and reset.
     return c.json(
       { success: false, error: "Account no longer exists" },
       404,
     );
+  }
+  if (user.isActive !== 1) {
+    return c.json({ success: false, error: "Your account is switched off. Ask your administrator." }, 403);
   }
 
   // Security hardening 2026-05-27 — full strength gate using the same
@@ -1095,6 +1131,7 @@ app.post("/reset-password", async (c) => {
     );
   }
   try {
+    await retireResetTokens(c.var.DB, row.email);
     await c.var.DB.prepare(
       "UPDATE users SET passwordHash = ? WHERE id = ?",
     )
@@ -1124,6 +1161,7 @@ app.post("/reset-password", async (c) => {
 
   // The new password works at once, even after too many wrong tries.
   await clearLoginRateLimitsStartingWith(c, `${row.email.toLowerCase()}:`);
+  await clearAccountSignInBlock(c.var.DB, row.email);
 
   // End every session (and connected AI app) signed in under the old password.
   try {
@@ -1141,6 +1179,7 @@ app.post("/reset-password", async (c) => {
     resourceId: user.id,
     action: "password-reset-complete",
   });
+  await tellConnectPasswordChanged(c, row.email);
 
   return c.json({
     success: true,
@@ -1370,12 +1409,19 @@ app.post("/accept-invite", async (c) => {
     ).bind(nowIso, token),
     c.var.DB.prepare(
       "INSERT INTO user_sessions (token, userId, createdAt, expiresAt) VALUES (?, ?, ?, ?)",
-    ).bind(sessionToken, userId, nowIso, sessionExpires),
+    ).bind(await sessionRowKey(sessionToken), userId, nowIso, sessionExpires),
   ]);
 
   // "Signed-in devices" — record browser + IP on the new session (best-effort,
   // never blocks sign-in). See lib/user-sessions.ts.
   await stampSessionDevice(c, sessionToken);
+
+  await emitAudit(c, {
+    resource: "users",
+    resourceId: userId,
+    action: "invite-accept",
+    after: { email: invite.email, role: invite.role },
+  });
 
   // T-012 R5: link (or create) the personal mailbox the invite reserved.
   // Best-effort — the account and session above are already committed.

@@ -22,6 +22,7 @@ function job(name: string, path: string, due: Job["due"], body = "{}", secret: J
 
 export const JOBS: readonly Job[] = [
   job("waiting mails", "/api/internal/process-email-outbox", everyTick),
+  job("health report", "/api/internal/health-hub-report", everyTick),
   job("scan queue", "/api/internal/scan-queue-sweep", quarterly),
   job("audit replay", "/api/internal/replay-audit-dlq", halfHourly),
   job("daily reports", "/api/internal/reports/due-trigger", quarterly),

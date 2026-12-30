@@ -13,7 +13,7 @@
 > Self-navigating docs (L2). Repo-wide map: [[CODEBASE-MAP]]. Never grep the whole repo — use the file:line below.
 
 ## What it does
-The homepage **Command Center** at `/dashboard`: a KPI rail (Sales · Invoices · Pending Delivery · Outstanding) plus every operational widget — Daily Report exceptions, Revenue chart, Plant Load, Order Pipeline, Worker efficiency, Revenue by Customer, Top sellers, Fabric usage, Department backlog and Purchasing. The whole page is one file (`dashboard-b/index.tsx`); nearly all of its data is one server-aggregated GET (`dashboard-overview.ts`) that is snapshot-backed and 60s KV-cached. Naming trap: the folder is `dashboard-b` and the API is `dashboard-overview`, but this IS the production dashboard — the legacy `/dashboard` page was retired 2026-05-21. Month-awareness is snapshot-driven: point-in-time widgets (backlog, active jobs, headcount) serve a stored daily snapshot for a past month, else a live value tagged "live (no history)".
+The homepage **Command Center** at `/dashboard`: a KPI rail (Sales · Invoices · Made, Not Yet Delivered · Outstanding) plus every operational widget — Daily Report exceptions, Revenue chart, Plant Load, Order Pipeline, Worker efficiency, Revenue by Customer, Top sellers, Fabric usage, Department backlog and Purchasing. The whole page is one file (`dashboard-b/index.tsx`); nearly all of its data is one server-aggregated GET (`dashboard-overview.ts`) that is snapshot-backed and 60s KV-cached. Naming trap: the folder is `dashboard-b` and the API is `dashboard-overview`, but this IS the production dashboard — the legacy `/dashboard` page was retired 2026-05-21. Month-awareness is snapshot-driven: point-in-time widgets (backlog, active jobs, headcount) serve a stored daily snapshot for a past month, else a live value tagged "live (no history)".
 
 ## Entry points
 - Pages
@@ -38,30 +38,29 @@ The homepage **Command Center** at `/dashboard`: a KPI rail (Sales · Invoices �
 1. **Overview read (three-layer freshness)** — `app.get("/")` `dashboard-overview.ts:81`. For `period=all`: (1) `readSnapshot` + `getMaxSourceUpdatedAt` in parallel (`:128`); if `isSnapshotFresh` (`:132`) serve the stored row. Else (2) 60s KV `cached(...)` (`:140`); else (3) the full ~27-query compute, written back via `writeSnapshot` near the tail of the handler.
 2. **Daily state capture** — `captureTodayState` (`:78`) extracts backlog/activeJobs/headcount from the live payload and fire-and-forgets `writeStateSnapshot` via `waitUntil`. Called on a snapshot hit (`:137`) and after any live (non-past-month) compute (`:2243`). Guarded so a past-month payload is never written back as "today".
 3. **Past-month reconstruction** — when `isPastMonth` (`:70`), the handler reads the stored state snapshot via `readStateSnapshotForMonth` (`:1931`) and overrides the live state widgets with that month's captured values (falling back to a reconstructed backlog when no snapshot exists).
-4. **Frontend staged fetch** — `DashboardBPage` fires three parallel loads (`ovL`/`soL`/`pendingL`, see comment `:779`): overview drives the KPI rail + most sections, sales-orders/stats drives the Order Pipeline + Outstanding, and 4 heavy live fetches drive Pending Delivery. Each section shows `SectionRowsSkeleton` until its own fetch lands. The overview fetch URL is `dashboard-overview.ts`-backed `index.tsx:713`.
+4. **Frontend staged fetch** — `DashboardBPage` fires three parallel loads (`ovL`/`soL`/`pendingL`, see comment `:779`): overview drives the KPI rail + most sections, sales-orders/stats drives the Order Pipeline + Outstanding, and 4 heavy live fetches drive Made, Not Yet Delivered. Each section shows `SectionRowsSkeleton` until its own fetch lands. The overview fetch URL is `dashboard-overview.ts`-backed `index.tsx:713`.
 5. **Nightly rebuild** — cron (`.github/workflows/rebuild-dashboard-snapshot.yml`, 02:00 SGT) POSTs `/api/internal/rebuild-dashboard-snapshot` (`worker.ts:387`, CRON_SECRET-gated) which DELETEs every `dashboard_snapshot` row so the next read recomputes — belt-and-braces vs silent drift.
 
 ## Key functions / sections (locate-to-function)
 | Symbol / section | file:line | Role |
 |---|---|---|
-| `DashboardBPage` | `src/pages/dashboard-b/index.tsx:729` | Main component: staged fetches, useMemos, all JSX |
+| `DashboardBPage` | `src/pages/dashboard-b/index.tsx:738` | Main component: staged fetches, useMemos, all JSX |
 | `KTile` | `src/pages/dashboard-b/index.tsx:450` | The KPI card used by the four Command Center cards |
 | `Spark` / `DeltaChip` | `src/pages/dashboard-b/index.tsx:405 / 432` | Sparkline + delta-% chip |
 | `SectionRowsSkeleton` | `src/pages/dashboard-b/index.tsx:534` | Per-section loading placeholder |
 | `Gauge` / `MiniTable` / `SectionTitle` | `src/pages/dashboard-b/index.tsx:663 / 591 / 638` | Presentational helpers |
 | Delivery-month toggles (Backlog / Plant Load) | `src/pages/dashboards/backlog-months.ts` + `src/lib/delivery-bucket.ts` + `backlog-toggle-store.ts` (page-wide store: Operations mounts Backlog and Plant Load as separate instances) | Owner 2026-11-22: legend toggles per customer-delivery month beside Sofa / Bedframe; API sends `backlogByDept[].byMonth` + `production.activeJobsByMonth` (live only; past-month snapshots have no split, toggles hide) |
-| KPI rail JSX | `src/pages/dashboard-b/index.tsx:1117` | Sales · Invoices · Pending Delivery · Outstanding cards |
+| KPI rail JSX | `src/pages/dashboard-b/index.tsx:1117` | Sales · Invoices · Made, Not Yet Delivered · Outstanding cards |
 | Revenue chart + Plant Load JSX | `src/pages/dashboard-b/index.tsx:1374` | Area chart + backlog-vs-capacity gauge |
 | Order Pipeline + Worker efficiency JSX | `src/pages/dashboard-b/index.tsx:1609` | |
 | Revenue by Customer JSX | `src/pages/dashboard-b/index.tsx:1749` | Concentration exhibit (donut + category modes) |
 | Top sellers / Fabric usage / Backlog+Purchasing JSX | `src/pages/dashboard-b/index.tsx:2062 / 2059 / 2427` | |
 | Department Revenue JSX | `src/pages/dashboard-b/index.tsx:1688` | `DeptRevenueCard` (`DeptRevenueCard.tsx`): per-department revenue table (Today / Avg / day / Total / Sets) + line chart, All/Bedframe/Sofa; with `embed.day` the table shows that day (`dayBucketIndex`) and a chart click calls `onPickDay` |
 | `DeptRevenueChart` | `src/pages/dashboard-b/charts.tsx:258` | One line per production department; `markDay` draws the picked day, `onPickDay` makes points clickable |
-| `app.get("/revenue-split")` | `src/api/routes/dashboard-overview.ts:2209` | Department revenue + Revenue chart Bedframe/Sofa split, computed fresh (not snapshotted/frozen); rules in `src/api/lib/dept-revenue.ts` |
-| Phone Department Revenue | `src/pages/m/screens/Home.tsx:1251` | /m Home: one bar per department + `CatPills` toggle (also on the phone Revenue chart) |
+| `app.get("/revenue-split")` | `src/api/routes/dashboard-overview.ts:2228` | Department revenue + Revenue chart Bedframe/Sofa split, computed fresh for the running period, a closed one stored by `src/api/lib/closed-month.ts`; rules in `src/api/lib/dept-revenue.ts` |
 | `RevenueChart` / `CustomerPieChart` | `src/pages/dashboard-b/charts.tsx:68 / 149` | Lazy recharts wrappers (~357 KB chunk) |
-| `app.get("/")` (overview) | `src/api/routes/dashboard-overview.ts:96` | Single ~2000-line aggregate handler; gated on `dashboard:read` or a dashboard tab (HK-0132) |
-| `captureTodayState` | `src/api/routes/dashboard-overview.ts:132` | Extract + upsert today's state snapshot |
+| `app.get("/")` (overview) | `src/api/routes/dashboard-overview.ts:104` | Single ~2000-line aggregate handler; gated on `dashboard:read` or a dashboard tab (HK-0132) |
+| `captureTodayState` | `src/api/routes/dashboard-overview.ts:140` | Extract + upsert today's state snapshot |
 | `readSnapshot` / `writeSnapshot` / `isSnapshotFresh` | `src/api/lib/dashboard-snapshot.ts:100 / 211 / 187` | Read-through snapshot (Layer 1) |
 | `getMaxSourceUpdatedAt` | `src/api/lib/dashboard-snapshot.ts:155` | Data-change probe for freshness |
 | `writeStateSnapshot` / `readStateSnapshotForMonth` | `src/api/lib/dashboard-state-snapshot.ts:63 / 108` | Daily state UPSERT + past-month read |
@@ -69,11 +68,12 @@ The homepage **Command Center** at `/dashboard`: a KPI rail (Sales · Invoices �
 
 ## Gotchas
 - **The merged Dashboard (2026-10-17) is `/dashboard-experimental`** (`pages/dashboards/dashboard-prototype.tsx`); the sidebar's single "Dashboard" entry opens it and `/dashboard` redirects there. Command Center cards are embedded by section (`CommandCenterSections.tsx`). Figures and their sources, audited 2026-10-17 (BUG-HISTORY "overstated overdue production and money owed"): overdue = past date AND still being made (all-stages-done listed apart); payables = `/api/accounting/ap-control` (net of advances), never a sum of unpaid PIs; costing materials = the P&L raw-materials window (`/api/accounting/cost-structure`), labour = the Labor Cost rule (`src/lib/labor-day-cost.ts`, unrounded until display); department output = progressive revenue (`/api/working-hour-entries/production-revenue`); non-production hours = all-department minus production-department clocked minutes. Service defect rate = cases logged ÷ units delivered (finished-goods units scanned DELIVERED; sofa per set = SO), by the product category of each case's affected products (`service-issue-stats.ts` `defectRates`, feed `service.shipped`).
+- **Who reads what (2026-12-27)**: never the bare `GET /api/dashboard/prototype`. The URLs are in `src/lib/dashboard-feed-urls.ts`, one per tab, shared by desktop and phone; the period picker and "Today's problems" read `?sections=summary`. Clear the feed with `invalidateCachePrefix`, never the exact URL. Forecast bars read `GET /api/invoices/monthly-totals` (every invoice except cancelled; the overview's `monthlyInvoiced` counts billed ones only).
 - **`dashboard-b` IS the production dashboard.** The old `/dashboard` page was retired 2026-05-21; `/dashboard` lazy-loads `dashboard-b`, and `/dashboard-b` just redirects (`dashboard-routes.tsx:233`). There is no separate `dashboard` page.
 - **The whole backend is ONE GET `/` handler** (~2000 lines, no sub-routes) — every dashboard number flows through it. It is **60s KV-cached on top of a data-change-aware snapshot**, so edits can take up to a minute to reflect live (bump the `v23` cache key or hit the rebuild cron to force a refresh).
 - **Three-layer freshness, not just a cache.** Layer 1 = `dashboard_snapshot` (`built_from` vs `getMaxSourceUpdatedAt`); Layer 2 = 60s KV; Layer 3 = full compute. An admin script that UPDATEs a source table WITHOUT bumping its `updated_at` escapes Layer 1/2 — the nightly `rebuild-dashboard-snapshot` cron is the safety net. The snapshot path only runs for `period=all`; any month filter skips straight to KV + compute.
 - **Never write a past-month state snapshot back as "today".** `captureTodayState` is guarded (`:137`, `:2243`) so only a live (`period=all`/current-month) payload is persisted; past-month reads override state widgets from stored history (`:1930`) and must not be re-captured.
-- **KPI semantics are owner-pinned** (2026-06-12): Sales = confirmed-SO value; Invoices = Σ invoice totals by invoice date (excl. cancelled); Pending Delivery = consolidated made-but-not-shipped; Outstanding = point-in-time/live. Don't redefine these card sources.
+- **KPI semantics are owner-pinned** (2026-06-12): Sales = confirmed-SO value; Invoices = Σ invoice totals by invoice date (excl. cancelled); Made, Not Yet Delivered = consolidated made-but-not-shipped; Outstanding = point-in-time/live. Don't redefine these card sources.
 - **Sales/Delivery value figures are intentionally NOT recomputed live** — they come from the snapshot/cache (see header comment top of `dashboard-overview.ts`). The page cross-checks the live `/api/sales-orders/stats` endpoint for the Order Pipeline, so those two can momentarily diverge by design.
 - **Frontend fetches are staged** (`ovL`/`soL`/`pendingL`, `index.tsx:779`) so KPI numbers paint before heavy sections — don't collapse them into one fetch.
 - **recharts is lazy-loaded** via `./charts.tsx` (~357 KB). Keep chart code there, not in `index.tsx`, or you regress first-paint.
@@ -120,7 +120,7 @@ Who is in which department right now, from department QR scans. `GET /api/dashbo
 - On a phone the "Today's problems" strip is hidden under Floor Live (owner 2026-11-10: too narrow); desktop keeps it.
 - **Helpers / 杂工** (owner 2026-11-11): the feed's `performance.byDay[]` carries `helperWorkingMinutes` / `helperProductionMinutes` and helper rows `isHelper` (workforce-perf `buildPerfDays({ helperIds })`); workers carry `isHelper`. Every efficiency figure = **production efficiency** (helpers left out; `efficiencyPair` / `prodEffOfDay` in dashboard-shared-lib, `poolEff` / `rowEff` in the phone `emp-lib`), with `HelperOverallLine` ("Overall xx% (incl. helpers X h)") only where helpers clocked time. Helpers are not ranked (listed as "Helpers · not ranked", "—"), never "low"/issues; Floor Live rows get the Helper tag. Production Hours still include them.
 - The /m phone Home's Operations has the Floor Live sub-tab too (same `FloorLiveView`, opens on today; owner 2026-11-11).
-- The /m phone app shows no "Today's problems" tiles — neither on the phone Home (`HomeDashboard.tsx`) nor on any dashboard tab (`DashboardScreen.tsx`) (owner 2026-11-11).
+- The /m phone app shows no "Today's problems" tiles on the phone Home (`HomeDashboard.tsx`) (owner 2026-11-11).
 - UI: names only (no EMP no.), 6 rows per card then "+N more", cards keep their own height, one card per row on a phone, refresh every 5 min (`useInterval`, paused when hidden).
 
 ## Related modules

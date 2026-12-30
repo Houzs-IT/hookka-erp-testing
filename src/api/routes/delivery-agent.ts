@@ -30,6 +30,7 @@ import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
 import { getOrgId, DEFAULT_ORG_ID } from "../lib/tenant";
 import { requirePermission } from "../lib/rbac";
+import { requireAllCustomers } from "../lib/customer-scope";
 import { emitAudit } from "../lib/audit";
 import {
   ensureDeliveryAgentTables,
@@ -46,6 +47,7 @@ import {
 import { createDeliveryOrderForPOs } from "./delivery-orders/_helpers";
 import { activeInstructions } from "../lib/agent-feedback";
 import { autoApplyConfigProposals } from "../lib/agent-learning";
+import { capList } from "../lib/list-cap";
 import {
   isAgentPaused,
   isAutoApproveOn,
@@ -140,6 +142,9 @@ async function readIds(c: { req: { json: () => Promise<unknown> } }): Promise<st
     .slice(0, 500);
 }
 
+// Briefs, proposals and runs cover every customer's orders, values included.
+app.use("*", async (c, next) => requireAllCustomers(c) ?? next());
+
 // ── Brief ────────────────────────────────────────────────────────────────────
 
 app.get("/brief.json", async (c) => {
@@ -203,7 +208,7 @@ app.get("/proposals", async (c) => {
           `SELECT * FROM delivery_proposals
             WHERE status = ? AND kind = ?
             ORDER BY kind, value_sen DESC
-            LIMIT 1000`,
+            LIMIT 1001`,
         )
         .bind(status, kind)
         .all<ProposalRow>()
@@ -212,11 +217,11 @@ app.get("/proposals", async (c) => {
           `SELECT * FROM delivery_proposals
             WHERE status = ?
             ORDER BY kind, value_sen DESC
-            LIMIT 1000`,
+            LIMIT 1001`,
         )
         .bind(status)
         .all<ProposalRow>();
-  return c.json({ success: true, data: (res.results ?? []).map(rowToProposal) });
+  return c.json({ success: true, data: capList(c, res.results, 1000).map(rowToProposal) });
 });
 
 // ── Approve / Reject ─────────────────────────────────────────────────────────

@@ -25,6 +25,7 @@ import { clockReminderTargets } from "../lib/clock-reminder";
 import {
   sendPush,
   type PushPayload,
+  isAllowedPushEndpoint,
   type SendResult,
   type VapidConfig,
 } from "../lib/web-push";
@@ -141,6 +142,13 @@ app.post("/subscribe", async (c) => {
   ) {
     return c.json(
       { success: false, error: "endpoint + keys.p256dh + keys.auth required" },
+      400,
+    );
+  }
+
+  if (!isAllowedPushEndpoint(endpoint)) {
+    return c.json(
+      { success: false, error: "This browser cannot receive alerts. Open the app in Chrome or Safari and turn alerts on again." },
       400,
     );
   }
@@ -330,7 +338,7 @@ export async function pushKeepingDevices(
       : deptWorkerIds;
   }
 
-  // Load the candidate subscriptions.
+  // Load the candidate subscriptions, always of people still employed.
   let subs: SubscriptionRow[];
   if (workerIdFilter) {
     const ids = [...workerIdFilter];
@@ -338,16 +346,20 @@ export async function pushKeepingDevices(
     const ph = ids.map(() => "?").join(",");
     const r = await db
       .prepare(
-        `SELECT id, worker_id, endpoint, p256dh, auth FROM push_subscriptions WHERE worker_id IN (${ph})`,
+        `SELECT id, worker_id, endpoint, p256dh, auth FROM push_subscriptions
+          WHERE worker_id IN (${ph}) AND worker_id IN (SELECT id FROM workers WHERE ${employedOnSql("")})`,
       )
-      .bind(...ids)
+      .bind(...ids, ...employedOnParams(todayYmdMY()))
       .all<SubscriptionRow>();
     subs = r.results ?? [];
   } else {
+    // "Everyone" is everyone still employed.
     const r = await db
       .prepare(
-        "SELECT id, worker_id, endpoint, p256dh, auth FROM push_subscriptions",
+        `SELECT id, worker_id, endpoint, p256dh, auth FROM push_subscriptions
+          WHERE worker_id IN (SELECT id FROM workers WHERE ${employedOnSql("")})`,
       )
+      .bind(...employedOnParams(todayYmdMY()))
       .all<SubscriptionRow>();
     subs = r.results ?? [];
   }

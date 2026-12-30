@@ -81,6 +81,7 @@ function makeDb(users, { strictDdl = false } = {}) {
         return api;
       },
       async first() {
+        if (/^UPDATE users/i.test(s)) return { id: users[0].id };
         if (/FROM users/i.test(s)) {
           if (/LOWER\(email\)/i.test(s)) {
             const t = String(bound[0] || "").toLowerCase();
@@ -384,7 +385,7 @@ test("two logins mint two DIFFERENT tokens", async () => {
 
 test("/login's 2FA branch mints a pending token and does NOT issue a session", () => {
   const src = readFileSync(new URL("../src/api/routes/auth.ts", import.meta.url), "utf8");
-  const start = src.indexOf("if (TOTP_LOGIN_ENFORCEMENT_ENABLED && user.totpEnrolledAt)");
+  const start = src.indexOf("if (signInAsksForCode(user.totpEnrolledAt))");
   const end = src.indexOf("Soft 2FA prompt for SUPER_ADMIN. Computed BEFORE", start);
   assert.ok(start > 0 && end > start, "anchors must both be found");
   const body = src.slice(start, end);
@@ -409,7 +410,7 @@ test("login-verify gates on the CALL, not on the identifier merely appearing", (
   // The gate must sit BEFORE the code is verified, or a refused request still
   // burns a recovery code.
   assert.ok(
-    handler.indexOf("checkPendingTotpToken") < handler.indexOf("verifyRecoveryCode"),
+    handler.indexOf("checkPendingTotpToken") < handler.indexOf("useSecondFactor"),
     "the pending check must precede the recovery-code path",
   );
   assert.match(handler, /await consumePendingTotpToken\(c\.var\.DB, userId\)/);

@@ -339,8 +339,13 @@ share one hub, so the lookup is safe.
 |---|---|---|---|
 | 1 | FG sticker `customerHub` | 2026-06-05 | every box label printed "Houzs KL", incl. Sabah / Sarawak |
 | 2 | service-order DO | 2026-06-11 | service DO printed a blank / wrong Deliver-To |
-| 3 | SO create hub resolution | — | correct: `body.hubId` → customer default only when absent |
+| 3 | SO create hub resolution | ✅ 2026-12-29 (HK-0228) | took the hub in the state of the customer's own letterhead, so a scan with no readable hub was saved on the KL hub |
 | 4 | **consolidated DO header** (`delivery-orders.ts`) | ✅ 2026-07-23 | 15 post-guard DOs whose lines are 100% PG/SRW/SBH were labelled "Houzs KL" |
+| 5 | AI connector `propose_sales_order` / `propose_from_document` | ✅ 2026-12-29 (HK-0228) | no hub named → the default hub, with no warning that it was a guess |
+| 6 | desktop AI scan (`scan-po-modal.tsx`) | ✅ 2026-12-29 (HK-0228) | no hub read → a hard-coded table turned the letterhead state into a hub before the server was asked, and silenced the "No delivery hub" warning |
+| 7 | `POST /api/sales-orders/backfill-hub-by-state` | open | gives an order the hub in its stored state, which on older scans is the letterhead's; dry run unless `execute=1` |
+| 8 | consignment note (`src/pages/consignment/note.tsx`) | open | a consignment order can be confirmed with no hub; the note then takes the hub in its state, the default or the first |
+| 9 | template scan, `parseCaressPO` and `mapDeliveryHub` (`src/lib/po-parser.ts`) | open | always gives two customers their KL hub without reading the document |
 
 Row 4 is now derived from the SO lines (DISTINCT hub across the DO's SOs, accepted only when
 there is exactly one — the composition guard's invariant), before the default-hub fallback.
@@ -348,6 +353,7 @@ The 15 already-shipped DOs were deliberately left as-is per the owner: **fix for
 relabel shipped documents**. The printed address was always correct; only the header label was
 wrong, so the damage was to reporting (delivery planning, 3PL state rates), not deliveries.
 Pinned by `tests/do-consolidated-hub.test.mjs`.
+Rows 3 and 5 are pinned by `tests/so-create-hub-not-guessed.test.mjs`.
 
 **Not the same as** a mixed-hub DO. Different hubs on one DO is blocked by the composition
 guard (BUG-2026-06-11-008) and that guard works — zero mixed DOs since it landed.
@@ -590,6 +596,7 @@ this is the *load-bearing* path for schema.
 | 2026-11-24 | Seven memoized rounds (`accounting.ts` ×4, `org-chart.ts`, `attendance-deduct.ts`, `announcements.ts`) that sent raw `ALTER TABLE … ADD COLUMN` | A cost of the fix above: with no shared in-flight round, every cold request runs its own, and a raw ALTER skips `runSelfApply`'s catalog filter, so each one took an ACCESS EXCLUSIVE lock (up to 24 on `payment_vouchers` per request). Now through `runSelfApply`; the PV status CHECK is rebuilt only when it lacks DRAFT, and `organisations_code_check` dropped only while it exists; `delivery-agent.ts` ALTERs gained `IF NOT EXISTS`. BUG-2026-11-24-556; `tests/self-apply-no-raw-alter.test.mjs`. |
 | 2026-12-24 | `ensureProductionOrderSourceLine` (`production-order-line.ts`), `ensureInvoicePoLinkColumn` (`invoice-po-link.ts`): hand-rolled boolean memos, so the 2026-11-24 guard (which reads only `memoizeSelfApply(` rounds) never saw them | Prod lock storm: every page mount reached the first since aaa12a55a (2026-11-30) and both since efe4f6c01 (2026-12-17), through `loadDeptRevenue`; each cold request sent a no-op `ALTER TABLE`, 7-26 s waits on `production_orders` / `invoice_items`, and a scan `SELECT po.*` queued 19 s behind them. Both now go through `runSelfApply` (as does `ensureWorkerPerfIndices`). **Narrowed in the adapter, not closed:** `PgBoundStatement.run()` (`supabase-compat.ts`) does not send a single `ADD COLUMN IF NOT EXISTS` (quoted default and `(p,s)` type included) whose column the catalog shows. Open: DDL sent through `batch()` / `.all()` / `.first()` / `.raw()`, multi-action ALTERs, and raw `CREATE INDEX IF NOT EXISTS`. BUG-2026-12-24-861; `tests/ddl-skip-applied.test.mjs`. |
 | 2026-12-24 | `ensureInventoryPerfIndexes` (`ensure-inventory-perf-indexes.ts`): raw `CREATE INDEX` round, three statements on a missing `updated_at` column | The round never memoised, so every fg-stock list request re-sent nine `CREATE INDEX`, each taking a SHARE lock first. Now through `runSelfApply`. BUG-2026-12-24-890; `tests/inventory-perf-indexes-once.test.mjs`. Open, same shape: `ensure-finance-org.ts` raw index loop (not measured on prod). |
+| 2026-12-27 | `ensureOutboxMigrations` (`email-outbox.ts`), `ensureActionTables` (`mcp-actions.ts`), `ensureDelegationTables` (`mcp-delegation.ts`), `ensurePartialPaymentColumns`, `ensureGrnCancelSchema` (`grn.ts`): DROP + ADD CONSTRAINT and CREATE INDEX on every server start | Two of them run inside `/api/shell/badges`, asked for by every open page once a minute: waits of 2 to 12 minutes on prod. `runSelfApply` now compares constraints, the adapter skips a present index and an absent constraint, and a needed change gives up its lock after 5 s. BUG-2026-12-27-173843; `tests/pg/no-table-locks.test.mjs`. |
 | 2026-12-25 | `snapshot.ts` `inFlightComputes`, `mrp.ts` `stockStatusInflight`, the production sheet's refresh Set | The same hazard on DATA: a cold read waited on another request's compute. Now a start time that ages out after 30 s (`claimRefresh`), and each request computes for itself when there is no copy to serve. |
 
 **The rule.** Memoise a **boolean**, set only after the statement lands
@@ -1624,6 +1631,8 @@ Same family as C15 (*"`0` is a claim, not a blank"*): in both, a value that
 | 3 | **callers that express a choice as an empty value** | ⬜ open. `src/pages/sales/index.tsx`, `src/pages/consignment/index.tsx` and `src/pages/warehouse.tsx` still send `include=` to mean "no job cards". `include=none` says the same thing without depending on how emptiness is handled anywhere downstream |
 | 4 | `GET /api/production-orders` KV keys carry no user scope: both `buildPoListBodyKey` (full list) and `buildPoListCacheKey` (paged) are org + query string, so a customer-scoped user's MISS or stale refresh wrote their narrowed list (5 of 5,012 orders on prod) into the shared org entry for every other user. The snapshot layer already kept scoped payloads out; the KV layer in front of it did not | ✅ 2026-10-16 on branch `fix/po-list-cache-staging` (BUG-2026-10-16-296): the KV block is skipped for scoped users; `tests/po-list-kv-scoped-user.test.mjs`. Whether a SALES user hit these URLs on prod is UNMEASURED |
 | 5 | finance table widths (`src/lib/use-resizable-tables.ts`): a report's width key names its description column only (so a dragged width survives new months), and the enhancer reused it as its "header changed" signature. Cash Flow's Forecast toggle turned 5 columns into 35 under the same key; the 5-column `<colgroup>` stayed and the other 30 columns shrank to nothing | ✅ 2026-11-10 (BUG-2026-11-10-462): the enhancer compares `colLayoutSig` (width key + every top header cell and its span); `tests/finance-tables-drills.test.mjs`. A coarse key is right for storage and wrong as a change detector |
+| 6 | every `SESSION_CACHE` key: the test site and the live site are given one namespace and no key named the site, so a list or figure stored on one could be served on the other | ✅ 2026-12-26 (BUG-2026-12-26-173435): `src/api/lib/site-scope.ts` puts the site in front of every key, once, before any route runs; `tests/site-scoped-cache.test.mjs` |
+| 7 | stored copies whose figures move on the 1st with nothing written: accounting ageing and consignment note stats keys had no month, the invoice stats copy ("Collected (MTD)") no mark of it | ✅ 2026-12-28 (BUG-2026-12-28-080919): `tests/month-start-copies.test.mjs`. Not changed, they depend on the day and not only the month: the finance dashboard and overview trend copies (running-month labour to date), the all-time dashboard overview copy (today's figures) and the unread trade-finance totals inside the ageing copy |
 
 Row 2 is why this is a class and not a line in the bug entry: the fix repaired
 the two builders that existed, and nothing stops the third.
@@ -1796,6 +1805,7 @@ re-queues; it never re-kicks under waitUntil.
 |---|---|---|
 | 1 | `scan-queue.ts` `processBatch` under waitUntil (upload, retry, both sweepers) | ✅ 2026-09-22 (BUG-2026-09-22-178) — browser-driven `/work`, all kicks removed, guarded |
 | 2 | `fireCustomerNoticeBestEffort` (delivery-orders.ts) — one email under waitUntil | ⬜ fits in 30 s; fine as long as it stays one call |
+| 4 | `public-do-qr.ts` driver scan (BUG-2026-12-28-111942) — one PDF and email per order of a packing list, one after another | ⬜ fits: at most 5 orders a list on the live site (28 Dec 2026), about 1 s each on a local copy; past 30 s the rest are lost |
 | 3 | every other `waitUntil(` in `src/api` | ⬜ not audited for duration; grep and check the slowest |
 
 Test: `tests/scan-queue-client-driven.test.mjs` (no `waitUntil(` in scan-queue.ts).
@@ -1853,6 +1863,7 @@ Test: `tests/so-ready-accessory-gate.test.mjs` (no `mine.length === 0) return tr
 | 6 | CN print CO No. / fabric from the `staleWhileRevalidate` `/ready-planning` snapshot (a snapshot that serves stale on purpose, the same read-after-write shape) | ✅ 2026-10-14 on branch `fix/hk0093-cn-print-co-fabric` (BUG-2026-10-14-285): the print reads them from `print-extras` instead; the CN grid columns still read the snapshot |
 | 7 | `/api/work-orders`, `/api/worker/work-order` and the spare WIP reads they use | ✅ 2026-12-24 on branch `feat/production-order-module` (BUG-2026-12-24-898): `freshReads` as middleware |
 | 8 | dead stock lists, counts and matching (`stock-adjustments.ts`, `stock-count.ts`, `inventory-wip.ts`, `inventory.ts` `/fg-stock`, `spare-wip-hooks.ts`, `stock-allocations.ts` `/release`), and the order's own status in `sales-orders.ts` confirm / `PUT /:id` / edit-eligibility | ✅ 2026-12-24 on branch `feat/fg-dead-stock` (BUG-2026-12-24-881), `freshReads` once per entry point; not checked live |
+| 9 | rebuilds reached by the warm-up job: overdue counts, DO value map, daily report, missed target, revenue card | ✅ 2026-12-26 (BUG-2026-12-26-011543): rebuild reads are `freshReads`; row 5's other copies stay open |
 
 Tests: `tests/work-orders-defects.test.mjs` (row 7), `tests/worker-history-snapshot-fresh.test.mjs` (row 4), `tests/cn-pdf-co-fabric-fresh.test.mjs` (row 6), `tests/dead-stock-audit.test.mjs` (row 8: the test database answers repeated plain reads from a cache, `readCache` in `tests/_spare-wip-db.mjs`).
 

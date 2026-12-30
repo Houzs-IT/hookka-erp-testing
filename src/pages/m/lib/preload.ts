@@ -28,43 +28,17 @@
 // ============================================================================
 import { cachedFetchJson, peekCache } from "@/lib/cached-fetch";
 import { hasPermissionIn } from "@/lib/use-permission";
-import { HOME_FEED_URL } from "../screens/dashboard/types";
-
-/** How many Orders-due cards the /m Home renders (sent to the server as ?top=). */
-export const ORDERS_DUE_TOP = 6;
-
-/**
- * The Orders-due URL — exported and imported by Home.tsx rather than written
- * out twice. The localStorage cache (src/lib/cached-fetch.ts) is keyed by URL,
- * so a preload that warms a DIFFERENT string from the one the screen requests
- * is a silent double fetch. One constant makes that impossible.
- */
-export const ORDERS_DUE_URL = `/api/sales-orders?fields=orders-due&top=${ORDERS_DUE_TOP}`;
-
-/**
- * The Home's Stock-alerts URL — exported for the SAME reason as ORDERS_DUE_URL
- * above: the cache is keyed by the exact URL string, so preloading a different
- * one than Home.tsx requests is a silent double fetch.
- *
- * perf 2026-08-13 (BUG-2026-08-13-021): this was the bare "/api/inventory" —
- * all three buckets, 1.16 MB, of which the Home reads ONLY `rawMaterials` (the
- * "at/below reorder" chips). After BUG-2026-08-13-011/-013 removed the
- * whole-org delivery + sales-order pulls, this single call was 91% of what was
- * left of the /m Home payload. `?buckets=rawMaterials` ships the identical RM
- * array (same SELECT, same ORDER BY, same rowToRawMaterial) and drops the
- * 365-row product catalogue and the WIP bucket, neither of which the Home
- * touches.
- */
-export const STOCK_ALERTS_URL = "/api/inventory?buckets=rawMaterials";
+import { monthYmdMY } from "@/lib/utils";
+import { SALES_FEED_URL, SUMMARY_FEED_URL } from "@/lib/dashboard-feed-urls";
 
 function buildEndpoints(): string[] {
   // Current "YYYY-MM" — the Home's default Command Center period.
-  const ym = new Date().toISOString().slice(0, 7);
+  const ym = monthYmdMY();
   return [
-    // ---- Home v10 first paint: the two feeds its Sales view opens on (the month
-    // list + problem tiles, and the month's totals). Orders-due and Stock alerts
-    // belonged to the old Home presentation and are no longer drawn on /m. ----
-    HOME_FEED_URL,
+    // ---- Home v10 first paint: the feeds its Sales view opens on (the month
+    // list + problem tiles, the Sales figures, and the month's totals). ----
+    SUMMARY_FEED_URL,
+    SALES_FEED_URL,
     `/api/dashboard/overview?period=${ym}`,
   ];
 }

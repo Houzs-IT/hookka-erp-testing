@@ -7,6 +7,7 @@
 // a word. So the first thing pinned here is that every key the document asks for
 // actually exists, in every language.
 // ---------------------------------------------------------------------------
+import "./worker-words.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -74,4 +75,8 @@ test("an in-progress month prints without hitting a stored payslip", () => {
     body.indexOf('startsWith("projected-")') < body.indexOf("await fetch("),
     "the check must come BEFORE the fetch, or the 404 still happens",
   );
+});
+
+test("net pay carries its own words, not those of the running month's estimate", () => {
+  assert.match(DOC, /Net pay\$\{lang \? `<span class="alt">\$\{esc\(translateFor\(lang, "pay\.netPay"\)\)\}/);
 });

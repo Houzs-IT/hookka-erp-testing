@@ -1,48 +1,28 @@
 // ---------------------------------------------------------------------------
-// public-rack-qr.ts — PUBLIC (no-login) rack STOCK-IN flow for the warehouse.
+// public-rack-qr.ts — rack STOCK-IN flow for the warehouse, opened by a rack QR.
 //
 // A worker scans a printed rack QR (HKRACK:<rack_locations.id>) with a normal
-// phone camera — no login — then scans each finished/loose item to stock it
-// into that rack. Mirrors the Public DO QR flow (routes/public-do-qr.ts):
-// the token IS the credential, there is no session, and only a minimal,
-// price-free view is exposed.
+// phone camera. Anyone may see what is in the rack; stocking in needs a worker
+// app session or an office session with warehouse:create, and the movement
+// records who did it.
 //
 //   GET  /api/public/rack-qr/:rackId             → { rackId, rackLabel, itemCount }
 //   GET  /api/public/rack-qr/:rackId/item?code=… → resolve a scanned sticker to a PO
 //   POST /api/public/rack-qr/:rackId/stock-in    → write the batch (move-aware, idempotent)
 //
-// Security model (the token IS the credential):
-//   • The token is the plain rack_locations.id. Stock-in is additive / low-risk
-//     and the existing worker endpoint (POST /api/worker/rack-bulk-stock-in)
-//     already accepts a bare rackLocationId, so a plain id is the same trust
-//     level — there is nothing price/customer-sensitive to leak via a rack.
+// Security model:
+//   • The token is the plain rack_locations.id and opens the READS only.
 //   • Exposure is limited to the rack LABEL + a current item COUNT, and (for a
 //     resolved item) the production order's number + product name. No prices,
 //     no customers, no addresses.
 //   • Auth bypass is via PUBLIC_PREFIXES ("/api/public/rack-qr/") in
-//     lib/auth-middleware.ts; the shared apiRateLimit middleware still applies
-//     (keyed by client IP) so the endpoint can't be hammered.
+//     lib/auth-middleware.ts (reads; a change without a worker token meets the
+//     office session gate); the shared apiRateLimit middleware still applies.
 //
-// Write reuse: the INSERT block (rack_items + STOCK_IN stock_movements + flip
-// rack OCCUPIED) is the SHARED helper buildRackStockInStatements below — the
-// EXACT same statements the worker route builds — so the two paths can never
-// drift. performedBy is "Public scan" here (no worker identity on this route).
+// Write reuse: stockInToRack (lib/rack-stock-in.ts) writes for this page and for the
+// worker's Scan page, so the two can never drift. performedBy is the signed-in person.
 //
-// SCHEMA NOTE (deviation from the original spec — see the agent report): the
-// rack tables (rack_locations / rack_items / stock_movements) are NOT org-
-// scoped in this codebase. Migration 0049 only added orgId to 6 core tables;
-// rack_* are global/single-org, and neither the worker stock-in nor the admin
-// warehouse route filters rack rows by org. So:
-//   • the item current-rack lookup is keyed by productionOrderId ONLY (the
-//     spec's `AND ri.orgId = ?` predicate would reference a non-existent
-//     column and throw at runtime);
-//   • the helper keeps the documented `orgId` parameter for signature
-//     stability (so the worker route can adopt it verbatim later), but does
-//     NOT write it into the INSERTs — rack_items / stock_movements have no
-//     orgId column, and adding one to the bind list would break the writes.
-// The orgId-into-context stash the DO flow needs (its cascade calls getOrgId
-// for invoice ledger legs) is unnecessary here: the rack writes are plain
-// INSERT/UPDATE statements with no getOrgId() call anywhere in the path.
+// Racks are read and written without a company, like everywhere else in the warehouse.
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Context } from "hono";
@@ -52,156 +32,12 @@ import { PO_COLS, resolvePo } from "../lib/sticker-resolve";
 import type { PoMatch, PoRow } from "../lib/sticker-resolve";
 import { pickPackingCard } from "../lib/packing-card-resolve";
 import { packingPieceIdentity } from "../lib/packing-piece-identity";
-import { ensurePiecePicsRackingColumn, rackCartonRiders } from "../lib/packing-rack-write";
+import { ROW_OF_BOX } from "../lib/packing-rack-write";
+import { stockInToRack, type ScannedBox } from "../lib/rack-stock-in";
 import { resolveCard as resolvePackingCardByToken } from "./public-rack-write";
-import { todayYmdMY } from "../../lib/utils";
+import { scanPageActor } from "../lib/scan-page-actor";
 
 const app = new Hono<Env>();
-
-// genId mirrors the worker route's helper — `<prefix>-<8 hex>`. stock_movements
-// ids are minted as genId("sm"), exactly like POST /api/worker/rack-bulk-stock-in.
-function genId(prefix: string): string {
-  return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
-}
-
-// Item shape posted to /stock-in and built by the helper. productionOrderId is
-// null for a manual (HKITEM) loose item — those always insert, never "move".
-//
-// PER-PIECE MODEL (owner's spec): every FG/WIP/packing QR is a UNIQUE physical
-// piece, so the page sends ONE entry per scanned sticker (qty always 1) and the
-// helper writes ONE rack_items row each — never an aggregated ×N line. Each
-// piece carries its Sales Order number (`salesOrderNo`, resolved PO→SO) and a
-// human `description` (productName + size, e.g. "1013 King Size Headboard").
-export type RackStockInItem = {
-  productionOrderId: string | null;
-  productName: string;
-  poNo: string | null;
-  // The piece's Sales Order number (resolved from its PO). null for a manual
-  // HKITEM loose piece with no system PO. Stored in rack_items.notes as
-  // "SO <no>" so it surfaces in the warehouse rack grid / detail (that route
-  // maps rack_items.notes straight through).
-  salesOrderNo: string | null;
-  qty: number;
-  // The EXACT job_card this scanned piece resolved to (from the /item response).
-  // When present, stock-in stamps THIS card's rackingNumber by id — the only way
-  // to hit the right one of a bedframe PO's many PACKING cards (Divan vs
-  // Headboard). Optional: the worker route reuses buildRackStockInStatements
-  // without it, and a manual/PO-level piece carries none → falls back to the
-  // productionOrderId + wipLabel match. NOT used by the rack_items / movements
-  // writes below (those are unchanged); only the rackingNumber stamp reads it.
-  jobCardId?: string | null;
-  // PER-PIECE (mig 0192): the physical piece number + the WIP's total piece count
-  // for a multi-piece card (a DIVAN of 2 → pieceNo 1/2, totalPieces 2). When set
-  // AND totalPieces > 1, the rack_items notes carry a "· pc N of M" suffix so each
-  // physical piece is a DISTINCT row (the 2nd piece can sit on its own rack).
-  // Optional: the worker route reuses this helper without them, and a single-
-  // piece / no-pieceNo piece writes the legacy "SO <no>" notes (byte-identical).
-  pieceNo?: number | null;
-  totalPieces?: number | null;
-};
-
-// ---------------------------------------------------------------------------
-// buildRackStockInStatements — THE single source of truth for a rack stock-in
-// write. Returns the statement array (rack_items INSERT + STOCK_IN
-// stock_movements INSERT per item, then UPDATE rack_locations OCCUPIED) so the
-// caller can append move-deletes and run ONE atomic db.batch(). Character-for-
-// character identical to the worker route's write block (routes/worker.ts
-// POST /rack-bulk-stock-in), so both the worker portal and the public scan
-// write rack stock-in the same way.
-//
-// `orgId` is accepted for signature stability (the worker route can call this
-// verbatim) but is intentionally NOT bound into the INSERTs — the rack tables
-// have no orgId column in this schema (see the SCHEMA NOTE above). `performedBy`
-// is the human who scanned: the worker's name on the portal, "Public scan" here.
-//
-// rack_items.id is BIGSERIAL — NOT supplied. production_order_id is stored NULL
-// (not "") when absent so the movements-view PO JOIN reads "no document".
-//
-// ONE ROW PER PIECE: each `items` entry is one unique scanned sticker, so this
-// writes one rack_items row per entry and never sums quantities. qty defaults
-// to 1 (a piece is a piece). The piece's Sales Order number is stored in the
-// `notes` column as "SO <no>" — rack_items has no dedicated SO column, and the
-// admin warehouse route maps rack_items.notes straight through to the rack
-// grid / detail, so the SO surfaces there with no change to that (un-owned)
-// route. `salesOrderNo` is optional on the item (the worker route reuses this
-// helper without it) → treated as absent when missing.
-// ---------------------------------------------------------------------------
-export function buildRackStockInStatements(
-  db: D1Database,
-  orgId: string | null,
-  rackLocationId: string,
-  items: RackStockInItem[],
-  performedBy: string,
-): D1PreparedStatement[] {
-  const today = todayYmdMY();
-  const now = new Date().toISOString();
-  const statements: D1PreparedStatement[] = [];
-  for (const item of items) {
-    const qty = item.qty ?? 1;
-    const poId = item.productionOrderId || null;
-    // SO number → "SO <no>" in notes (the only spare text column on rack_items
-    // that the warehouse list/detail route already surfaces). Optional field,
-    // so guard for the worker route which calls this helper without it.
-    // Delegate to the shared identity helper so the "SO <no>" tag — and the
-    // per-piece "· pc N of M" suffix (mig 0192, when pieceNo + totalPieces > 1) —
-    // can never drift from the office / applyPackingRack / currentRackOfPiece
-    // path. Single-piece / no-pieceNo → byte-identical legacy "SO <no>" / "".
-    const soNo = (item.salesOrderNo ?? "").trim() || null;
-    const notes = packingPieceIdentity({
-      salesOrderNo: soNo,
-      pieceNo: item.pieceNo ?? null,
-      totalPieces: item.totalPieces ?? null,
-    }).notes;
-    statements.push(
-      db
-        .prepare(
-          `INSERT INTO rack_items (rackLocationId, productionOrderId,
-             productCode, productName, sizeLabel, customerName, qty,
-             stockedInDate, notes)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .bind(
-          rackLocationId,
-          poId,
-          "",
-          item.productName ?? "",
-          "",
-          "",
-          qty,
-          today,
-          notes,
-        ),
-    );
-    statements.push(
-      db
-        .prepare(
-          `INSERT INTO stock_movements (id, type, rackLocationId, rackLabel,
-             productionOrderId, productCode, productName, quantity, reason,
-             performedBy, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .bind(
-          genId("sm"),
-          "STOCK_IN",
-          rackLocationId,
-          rackLocationId,
-          poId,
-          "",
-          item.productName ?? "",
-          qty,
-          "Bulk stock-in (scan)",
-          performedBy,
-          now,
-        ),
-    );
-  }
-  statements.push(
-    db
-      .prepare("UPDATE rack_locations SET status = 'OCCUPIED' WHERE id = ?")
-      .bind(rackLocationId),
-  );
-  return statements;
-}
 
 type RackRow = { id: string; rack: string };
 
@@ -235,26 +71,40 @@ async function resolvePackingCard(
   db: D1Database,
   poNo: string,
   pieceLabel: string | undefined,
+  jobCardId: string | undefined,
 ): Promise<PoMatch | null> {
+  // The card the sticker names itself comes first: no guessing by the label, and
+  // the order is the card's own. Gone (made again since) = by order and label.
+  const own = jobCardId
+    ? await db
+        .prepare(
+          `SELECT id, wipLabel, status, productionOrderId FROM job_cards
+            WHERE id = ? AND departmentCode = 'PACKING'`,
+        )
+        .bind(jobCardId)
+        .first<{ id: string; wipLabel: string | null; status: string | null; productionOrderId: string }>()
+    : null;
   // PO header (for SO + product fallback) plus its PACKING cards (id + wipLabel).
+  const key = own?.productionOrderId || poNo;
   const po = await db
     .prepare(
       `SELECT ${PO_COLS} FROM production_orders WHERE poNo = ? OR id = ? LIMIT 1`,
     )
-    .bind(poNo, poNo)
+    .bind(key, key)
     .first<PoRow>();
   if (!po) return null;
 
-  const cards =
-    (
-      await db
-        .prepare(
-          `SELECT id, wipLabel, status FROM job_cards
-            WHERE productionOrderId = ? AND departmentCode = 'PACKING'`,
-        )
-        .bind(po.id)
-        .all<{ id: string; wipLabel: string | null; status: string | null }>()
-    ).results ?? [];
+  const cards = own
+    ? [own]
+    : ((
+        await db
+          .prepare(
+            `SELECT id, wipLabel, status FROM job_cards
+              WHERE productionOrderId = ? AND departmentCode = 'PACKING'`,
+          )
+          .bind(po.id)
+          .all<{ id: string; wipLabel: string | null; status: string | null }>()
+      ).results ?? []);
   if (cards.length === 0) return null;
 
   // Narrow to the ONE PACKING card the box label refers to via the SHARED
@@ -342,19 +192,15 @@ function pieceNotes(
   return packingPieceIdentity({ salesOrderNo: soNo, pieceNo, totalPieces }).notes;
 }
 
-// Where (if anywhere) THIS piece currently sits — matched by the SAME per-piece
-// signature stock-in writes (productName = the WIP/description, notes = "SO <no>"),
-// NOT by productionOrderId. A bedframe PO has MANY pieces (Divan, Headboard, …)
-// across many racks, so a PO-level match returned a SIBLING piece's rack — or
-// nothing when the stored row's PO id didn't line up — and the move prompt never
-// fired (owner 2026-06-17: the piece sat in Rack 3 but a re-scan elsewhere neither
-// warned "already in Rack 3" nor offered Move). Signature-match finds the exact
-// piece and mirrors the stock-OUT contract. NOT org-scoped (rack_items has no
-// orgId column — see the SCHEMA NOTE).
+// Where (if anywhere) THIS piece currently sits: the row stock-in wrote for it. By
+// name and notes first (a bedframe order has many pieces on many racks, so the order
+// alone found a SIBLING's rack, owner 2026-06-17), then by its own order, because two
+// equal beds of one sales order share name and notes.
 async function currentRackOfPiece(
   db: D1Database,
   description: string,
   soNo: string | null,
+  productionOrderId: string | null,
   // Per-piece (mig 0192): when present + the WIP has >1 piece, the lookup keys on
   // the piece-distinct notes ("SO <no> · pc N of M") so the 2nd DIVAN piece is
   // found independently of the 1st. Omitted / single-piece → legacy notes, so an
@@ -366,19 +212,20 @@ async function currentRackOfPiece(
   if (!name) return { currentRackId: null, currentRackLabel: null };
   const row = await db
     .prepare(
-      `SELECT ri.rackLocationId AS rackLocationId, rl.rack AS rack
-         FROM rack_items ri
-         JOIN rack_locations rl ON rl.id = ri.rackLocationId
-        WHERE ri.productName = ? AND ri.notes = ?
-        ORDER BY ri.id DESC LIMIT 1`,
+      `SELECT rackLocationId,
+              (SELECT rl.rack FROM rack_locations rl WHERE rl.id = rack_items.rackLocationId) AS rack
+         FROM rack_items WHERE ${ROW_OF_BOX}`,
     )
-    .bind(name, pieceNotes(soNo, pieceNo, totalPieces))
+    .bind(name, pieceNotes(soNo, pieceNo, totalPieces), productionOrderId, productionOrderId)
     .first<{ rackLocationId: string | null; rack: string | null }>();
-  return {
-    currentRackId: row?.rackLocationId ?? null,
-    currentRackLabel: row?.rack ?? null,
-  };
+  // A row of a rack that was deleted is not a place to move from.
+  if (!row?.rack) return { currentRackId: null, currentRackLabel: null };
+  return { currentRackId: row.rackLocationId, currentRackLabel: row.rack };
 }
+
+// A fault here says nothing about the rack or the box: it must not read as "not in
+// the system", or somebody sticks a new label on a good rack.
+const BUSY = "The system did not answer. Please try again.";
 
 // GET /api/public/rack-qr/:rackId — minimal rack summary for the scan page.
 app.get("/:rackId", async (c: Context<Env>) => {
@@ -439,7 +286,11 @@ app.get("/:rackId", async (c: Context<Env>) => {
     } catch (e) {
       console.warn("[rack-qr summary] contents query failed:", e);
     }
+    const actor = await scanPageActor(c);
+    if (actor.busy) return actor.busy;
     return c.json({
+      signedInAs: actor.name,
+      noPermission: actor.noPermission,
       rackId: rack.id,
       rackLabel: rack.rack,
       itemCount: Number(countRow?.n) || 0,
@@ -447,7 +298,7 @@ app.get("/:rackId", async (c: Context<Env>) => {
     });
   } catch (err) {
     console.error("[GET /api/public/rack-qr/:rackId] failed:", err);
-    return c.json({ error: "rack not found" }, 404);
+    return c.json({ error: BUSY }, 503);
   }
 });
 
@@ -509,6 +360,7 @@ app.get("/:rackId/item", async (c: Context<Env>) => {
         c.var.DB,
         description,
         card.salesOrderNo,
+        card.productionOrderId,
         scanPieceNo,
         totalPieces,
       );
@@ -570,7 +422,7 @@ app.get("/:rackId/item", async (c: Context<Env>) => {
       sticker?.deptCode === "PACKING" || /^FG-PACKING$/.test(sticker?.opId ?? "");
     const po =
       (isPackingSticker
-        ? await resolvePackingCard(c.var.DB, term, sticker?.pieceLabel)
+        ? await resolvePackingCard(c.var.DB, term, sticker?.pieceLabel, sticker?.jobCardId)
         : null) ?? (await resolvePo(c.var.DB, term));
     if (!po) return c.json(notFound);
 
@@ -592,6 +444,7 @@ app.get("/:rackId/item", async (c: Context<Env>) => {
       c.var.DB,
       po.description,
       po.salesOrderNo,
+      po.productionOrderId,
       scanPieceNo,
       totalPieces,
     );
@@ -617,230 +470,35 @@ app.get("/:rackId/item", async (c: Context<Env>) => {
     });
   } catch (err) {
     console.error("[GET /api/public/rack-qr/:rackId/item] failed:", err);
-    return c.json(notFound);
+    return c.json({ error: BUSY }, 503);
   }
 });
 
 // POST /api/public/rack-qr/:rackId/stock-in
-// body { items: [{ productionOrderId, productName, description, poNo, salesOrderNo, qty }] }
-// PER-PIECE: every entry is one UNIQUE scanned sticker, so this writes ONE
-// rack_items row per entry (qty forced to 1) — never an aggregated ×N line. Each
-// row stores its description (as productName) + its SO number (in notes, "SO …").
-// Writes via buildRackStockInStatements (performedBy="Public scan", flips the
-// rack OCCUPIED). An item whose productionOrderId is already in a DIFFERENT
-// rack is MOVED — the old rack_items row(s) are deleted first, in the SAME
-// atomic batch. Manual items (productionOrderId null) always add. The page
-// already de-dups a re-scanned sticker, so each posted piece is distinct.
+// body { items: [{ productionOrderId, jobCardId, pieceNo, totalPieces, description }] }
+// One entry per scanned sticker. A box that stands on another rack is moved, a loose
+// item (no order) is always added. Needs a signed-in person (scanPageActor), who is
+// recorded.
 app.post("/:rackId/stock-in", async (c: Context<Env>) => {
   const rackId = (c.req.param("rackId") || "").trim();
   try {
+    // 403, not 401: the app's fetch wrapper sends a 401 to the office sign-in,
+    // which is the wrong screen for a worker whose session has ended.
+    const actor = await scanPageActor(c);
+    if (actor.busy) return actor.busy;
+    if (!actor.name) {
+      return actor.noPermission
+        ? c.json({ error: "Your account cannot stock in.", code: "NO_PERMISSION" }, 403)
+        : c.json({ error: "Sign in to stock in.", code: "SIGN_IN_REQUIRED" }, 403);
+    }
     const rack = await findRack(c.var.DB, rackId);
     if (!rack) return c.json({ error: "rack not found" }, 404);
-
-    const body = (await c.req.json().catch(() => ({}))) as {
-      items?: Array<{
-        productionOrderId?: string | null;
-        productName?: string;
-        poNo?: string | null;
-        salesOrderNo?: string | null;
-        description?: string;
-        jobCardId?: string | null;
-        // Per-piece markers (mig 0192) so a multi-piece WIP writes one DISTINCT
-        // rack_items row per physical piece. Optional / null = legacy card-level.
-        pieceNo?: number | null;
-        totalPieces?: number | null;
-        qty?: number;
-      }>;
-    };
-    const rawItems = Array.isArray(body.items) ? body.items : [];
-    if (rawItems.length === 0) {
-      return c.json({ error: "items array is required" }, 400);
-    }
-
-    // PER-PIECE: each posted entry is one unique scanned sticker → one row,
-    // qty forced to 1 (a sticker is a single physical piece; we never trust /
-    // sum a client qty here). The row's productName stores the human
-    // `description` (productName + size) so the rack grid reads "1013 King Size
-    // Headboard"; the SO number rides along to be written into notes.
-    const items: RackStockInItem[] = rawItems.map((it) => {
-      const pieceNo =
-        it.pieceNo != null && Number.isFinite(it.pieceNo) && it.pieceNo > 0
-          ? Math.floor(it.pieceNo)
-          : null;
-      const totalPieces =
-        it.totalPieces != null &&
-        Number.isFinite(it.totalPieces) &&
-        it.totalPieces > 1
-          ? Math.floor(it.totalPieces)
-          : null;
-      return {
-        productionOrderId: it.productionOrderId || null,
-        productName: (it.description || it.productName || "").toString(),
-        poNo: it.poNo || null,
-        salesOrderNo: (it.salesOrderNo ?? "").toString().trim() || null,
-        jobCardId: it.jobCardId || null,
-        // Per-piece markers ride through to buildRackStockInStatements (notes
-        // suffix) AND the move-detect signature below — only diverge from the
-        // legacy identity when BOTH are present (pieceNo set + totalPieces > 1).
-        pieceNo,
-        totalPieces,
-        qty: 1,
-      };
-    });
-
-    // Move-aware, PER PIECE: for any piece already racked in a DIFFERENT rack,
-    // delete THAT one piece's row first so it is MOVED, not duplicated. Match on
-    // the per-piece signature (productName = description/WIP + notes = "SO <no>"),
-    // NOT productionOrderId — a bedframe PO has many pieces in many racks, so a
-    // PO-level delete would nuke the SIBLINGS still sitting in the old rack (owner
-    // 2026-06-17). Manual/loose items (no PO) always add, never move (many
-    // distinct pieces can share one HKITEM name, so signature-match isn't safe
-    // there). Delete exactly ONE matching row (the most recent) so two identical
-    // pieces in the old rack don't both vanish. De-dup identical signatures so we
-    // issue one delete each. All deletes go into the SAME atomic batch as the
-    // inserts.
-    const moveDeletes: D1PreparedStatement[] = [];
-    const seenMove = new Set<string>();
-    for (const it of items) {
-      if (!it.productionOrderId) continue; // manual/loose piece → always add
-      const name = (it.productName || "").trim();
-      if (!name) continue;
-      // Per-piece signature (mig 0192): the "· pc N of M" suffix makes the 2nd
-      // DIVAN piece a DISTINCT key, so the move-delete of one piece never nukes
-      // its sibling. Single-piece / no-pieceNo → legacy "SO <no>" key (unchanged).
-      const notes = pieceNotes(
-        it.salesOrderNo ?? null,
-        it.pieceNo ?? null,
-        it.totalPieces ?? null,
-      );
-      const sig = `${name} | ${notes}`;
-      if (seenMove.has(sig)) continue;
-      seenMove.add(sig);
-      const cur = await currentRackOfPiece(
-        c.var.DB,
-        name,
-        it.salesOrderNo ?? null,
-        it.pieceNo ?? null,
-        it.totalPieces ?? null,
-      );
-      if (cur.currentRackId && cur.currentRackId !== rackId) {
-        moveDeletes.push(
-          c.var.DB
-            .prepare(
-              `DELETE FROM rack_items
-                 WHERE id = (
-                   SELECT ri.id FROM rack_items ri
-                    WHERE ri.productName = ? AND ri.notes = ? AND ri.rackLocationId = ?
-                    ORDER BY ri.id DESC LIMIT 1
-                 )`,
-            )
-            .bind(name, notes, cur.currentRackId),
-        );
-      }
-    }
-
-    // orgId stays null — rack tables are not org-scoped (see the SCHEMA NOTE);
-    // the helper keeps the param for signature parity with the worker route.
-    const writes = buildRackStockInStatements(
-      c.var.DB,
-      null,
-      rackId,
-      items,
-      "Public scan",
-    );
-
-    // Auto-stamp each scanned piece's Rack onto its job card so the Packing
-    // sheet, packing list, and DO show the rack WITHOUT anyone picking it from
-    // the dropdown — and a re-scan into a different rack auto-changes it (owner
-    // 2026-06-17: "我 record 了进什么 Rack，packing 那边的 Rack Number 就自动显
-    // 示并更换"). `updated_at = NOW()` bumps the JC so the production_orders
-    // snapshot cache invalidates and the sheet re-reads (same reason the JC
-    // PATCH stamps it). Same atomic batch as the rack writes.
-    //
-    // PREFER the exact jobCardId from the /item resolution: a bedframe PO has
-    // many PACKING cards (Divan, Headboard, …) and only the resolved id picks
-    // the one that was scanned — the DO/packing Rack column reads THAT card's
-    // rackingNumber. Stamping by productionOrderId + wipLabel can't identify it
-    // (and was the bug: the FG-level description was the product name, not a
-    // wipLabel, so it matched no card). Fall back to that signature match only
-    // for a legacy/PO-level piece that carries no jobCardId (here `productName`
-    // IS the wipLabel-derived description from resolvePo).
-    //
-    // PER-PIECE (mig 0192): a multi-piece WIP must NOT stamp the card-level
-    // job_cards.rackingNumber — that one column can't hold two different racks
-    // and stamping it would clobber a sibling piece's rack. Instead write THIS
-    // piece's piece_pics.racking_number (mirrors applyPackingRack's per-piece
-    // path) and still bump the card's updated_at so the snapshot cache
-    // invalidates and the Packing sheet re-reads. Single-piece / legacy pieces
-    // keep the exact card-level stamp below (byte-identical).
-    const rackLabel = rack.rack ?? "";
-    const rackingUpdates: D1PreparedStatement[] = [];
-    for (const it of items) {
-      if (!rackLabel) continue;
-      const perPiece =
-        it.jobCardId != null &&
-        it.pieceNo != null &&
-        it.pieceNo > 0 &&
-        it.totalPieces != null &&
-        it.totalPieces > 1;
-      if (perPiece) {
-        // Self-applies the column the FIRST time via the shared ensure (mig 0192);
-        // the column-rename map already carries racking_number → keep snake_case.
-        await ensurePiecePicsRackingColumn(c.var.DB);
-        rackingUpdates.push(
-          c.var.DB
-            .prepare(
-              `UPDATE piece_pics SET racking_number = ?
-                 WHERE jobCardId = ? AND pieceNo = ?`,
-            )
-            .bind(rackLabel, it.jobCardId, it.pieceNo),
-        );
-        // Bump the card so the production_orders snapshot cache invalidates and
-        // the Packing sheet re-reads (the card-level rackingNumber is left alone).
-        rackingUpdates.push(
-          c.var.DB
-            .prepare("UPDATE job_cards SET updated_at = NOW() WHERE id = ?")
-            .bind(it.jobCardId),
-        );
-        continue;
-      }
-      if (it.jobCardId) {
-        rackingUpdates.push(
-          c.var.DB
-            .prepare(
-              `UPDATE job_cards SET rackingNumber = ?, updated_at = NOW()
-                 WHERE id = ?`,
-            )
-            .bind(rackLabel, it.jobCardId),
-        );
-        continue;
-      }
-      const wip = (it.productName || "").trim();
-      if (!it.productionOrderId || !wip) continue;
-      rackingUpdates.push(
-        c.var.DB
-          .prepare(
-            `UPDATE job_cards SET rackingNumber = ?, updated_at = NOW()
-               WHERE productionOrderId = ? AND wipLabel = ?`,
-          )
-          .bind(rackLabel, it.productionOrderId, wip),
-      );
-    }
-    await c.var.DB.batch([...moveDeletes, ...writes, ...rackingUpdates]);
-
-    // Pillow carton (owner 2026-11-20: 「要显示」): the carton is ONE scanned
-    // item, but the order's other pillows ride inside it — give them this rack
-    // too, so every pillow shows where the box is. No-op for non-pillows.
-    if (rackLabel) {
-      const seenCards = new Set<string>();
-      for (const it of items) {
-        if (!it.jobCardId || seenCards.has(it.jobCardId)) continue;
-        seenCards.add(it.jobCardId);
-        await rackCartonRiders(c.var.DB, it.jobCardId, rackLabel);
-      }
-    }
-
-    return c.json({ ok: true, count: items.length });
+    const body = (await c.req.json().catch(() => ({}))) as { items?: ScannedBox[] };
+    const scanned = Array.isArray(body.items) ? body.items : [];
+    if (scanned.length === 0) return c.json({ error: "items array is required" }, 400);
+    // A sticker is one box, whatever count the request names.
+    const res = await stockInToRack(c.var.DB, rack, scanned.map((item) => ({ ...item, qty: 1 })), actor.name);
+    return res.ok ? c.json(res) : c.json(res, 400);
   } catch (err) {
     console.error("[POST /api/public/rack-qr/:rackId/stock-in] failed:", err);
     return c.json({ error: "Could not stock in. Please try again." }, 500);

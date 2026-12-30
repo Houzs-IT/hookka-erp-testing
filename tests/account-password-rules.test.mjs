@@ -26,7 +26,7 @@ async function world() {
         async first() {
           if (/FROM password_reset_tokens/.test(sql)) return bound.includes(hashed) ? { token: hashed, email: user.email, expiresAt: "2999-01-01T00:00:00Z", usedAt: null } : null;
           if (/FROM user_invites/.test(sql)) return { token: "inv", email: "new@example.test", role: "STAFF", acceptedAt: null, expiresAt: "2999-01-01T00:00:00Z" };
-          if (/FROM users/.test(sql)) return /LOWER\(email\)/.test(sql) ? null : user;
+          if (/FROM users/.test(sql)) return /LOWER\(email\).*LIMIT 1/.test(sql) ? null : user;
           return null;
         },
         async all() {

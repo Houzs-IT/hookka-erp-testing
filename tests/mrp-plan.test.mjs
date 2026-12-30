@@ -73,8 +73,14 @@ test("every job-card completion path deducts per WIP, not only Fab Cut", () => {
   assert.doesNotMatch(helpers, /if \(updated\.departmentCode === "FAB_CUT"\) \{\s*try \{\s*const rm = await consume/);
   assert.match(helpers, /results = await consumeRawMaterials\(/);
   const scans = readFileSync(new URL("../src/api/routes/production-orders.ts", import.meta.url), "utf8");
-  // all four scan completion sites (postJobCardLabor) also deduct RM
-  assert.equal((scans.match(/await consumeRmForScannedJc\(/g) ?? []).length, 4);
+  // all five scan completion sites (postJobCardLabor) also deduct RM
+  // (5th: the temporary Foam pair rule, owner 2026-12-26 — a FOAM scan
+  // completes the chain's FOAM_CUTTING card through the same cascade).
+  // Since 28 Dec 2026 all of them post through postFinishedCard, in one transaction.
+  assert.equal((scans.match(/await (finishScannedCard|postFinishedCard)\(/g) ?? []).length, 5);
+  const finish = readFileSync(new URL("../src/api/lib/finish-scanned-card.ts", import.meta.url), "utf8");
+  assert.match(finish, /await postJobCardLabor\([\s\S]*?await consumeRmForScannedJc\(/);
+  assert.match(finish, /if \(jcJustCompleted\) \{[\s\S]*?await postFinishedCard\(/);
 });
 
 test("a PO deducted under the old whole-PO rule is never deducted again", () => {
@@ -209,4 +215,13 @@ test("owner 2026-11-24: no Order-by column; a line covered by a PO shows the sup
   assert.match(src, /const poSup = useCallback\(\(ref: string\): string => plan\?\.poSupplier\?\.\[ref\] \?\? "", \[plan\]\);/);
   const engine = readFileSync(new URL("../src/api/lib/mrp-plan.ts", import.meta.url), "utf8");
   assert.match(engine, /po\.supplierName AS sup,/);
+});
+
+test("a supplier the system remembered from an invoice is never the one proposed instead", async () => {
+  const { compareBoundSuppliers } = await import("../src/api/lib/mrp-plan.ts");
+  const sup = (name, isMain = false) => ({ supplierId: name, name, code: name, unitPriceSen: 0, leadTimeDays: 0, moq: 0, isMain });
+  const [remembered, typed, main] = [sup("AAA"), sup("BBB"), sup("ZZZ", true)];
+  const order = (list) => [...list].sort((x, y) => compareBoundSuppliers(x, y, new Set([remembered]))).map((s) => s.name);
+  assert.deepEqual(order([remembered, typed]), ["BBB", "AAA"]);
+  assert.deepEqual(order([remembered, typed, main]), ["ZZZ", "BBB", "AAA"]);
 });

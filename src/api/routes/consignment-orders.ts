@@ -18,8 +18,12 @@
 // that file will be repurposed for the shipment role (DO equivalent for
 // CO) — see PR 3.
 // ---------------------------------------------------------------------------
+import { fewTrips, joinedBatch } from "../lib/db-reads";
+import { tuples } from "../lib/sql-values";
 import { Hono } from "hono";
+import type { Context } from "hono";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
+import { inChunks } from "../lib/in-chunks";
 import type { Env } from "../worker";
 import { onProductionOrder, openOrdersHolding } from "../lib/work-order-tables";
 import {
@@ -41,15 +45,16 @@ import {
 } from "./sales-orders/_helpers";
 import { emitAudit, buildAuditStatement } from "../lib/audit";
 import { lineFields } from "../lib/audit-lines";
-import { requirePermission } from "../lib/rbac";
-import { customerScopeSql } from "../lib/customer-scope";
+import { requirePermission, requireAnyRead, hasAnyRead, hasPermission } from "../lib/rbac";
+import { CONSIGNMENT_ORDERS_READ, CONSIGNMENT_VALUES_READ, withoutMoney } from "../lib/read-gates";
+import { customerScopeSql, denyForeignCustomerWrite } from "../lib/customer-scope";
 import { readIdempotencyKey, withIdempotency } from "../lib/idempotency";
 import { getOrgId, withOrgScope } from "../lib/tenant";
 import {
   invalidateHubChangeSnapshots,
   invalidateOrderCascadeSnapshots,
 } from "../lib/snapshot";
-import { bumpPoListCacheVersion } from "../lib/po-list-cache";
+import { invalidateProductionListCaches } from "../lib/po-list-cache";
 import { ensureCoStatusChangesTable } from "./production-orders/_helpers";
 import {
   createEditLockOverride,
@@ -81,6 +86,7 @@ import { loadHeightsConfig, loadSpecialsConfig } from "../lib/specials-config";
 import { calculateUnitPrice, calculateLineTotalWithDiscount } from "../../lib/pricing";
 import { todayYmdMY, mytWallClock } from "../../lib/utils";
 import { mytYymm } from "../../lib/doc-number";
+import { nextMonthlyNumber } from "../lib/monthly-number";
 
 const app = new Hono<Env>();
 
@@ -223,6 +229,10 @@ export type ConsignmentOrderItemRow = {
  *  missing figure — because those lines really did carry no total height. */
 function totalHeightSenOf(it: ConsignmentOrderItemRow): number {
   return Number(it.totalHeightPriceSen ?? it.total_height_price_sen ?? 0) || 0;
+}
+
+async function seesValues(c: Context<Env>): Promise<boolean> {
+  return (await hasAnyRead(c, CONSIGNMENT_VALUES_READ)) || (await hasPermission(c, "product-pricing", "read"));
 }
 
 function rowToCO(row: ConsignmentOrderRow, items: ConsignmentOrderItemRow[]) {
@@ -369,7 +379,7 @@ function genItemId(): string {
   return `coi-${crypto.randomUUID().slice(0, 8)}`;
 }
 
-async function nextCompanyCOId(db: D1Database, now: Date): Promise<string> {
+export async function nextCompanyCOId(db: D1Database, now: Date): Promise<string> {
   // CO-YYMM-NNN format. Aligned with SO/PO/DO/GRN/PI per user 2026-04-28
   // numbering audit. Sequence is per (year, month) so January resets to
   // 001. Picks max-existing-suffix+1 (NOT count) so deletions don't
@@ -382,21 +392,7 @@ async function nextCompanyCOId(db: D1Database, now: Date): Promise<string> {
   // is a worse outcome than a tenant learning how many COs exist this month,
   // and this query returns no customer, money, or content. Revisit only
   // alongside a per-org number series.
-  const yymmMy = mytYymm(now);
-  const yy = yymmMy.slice(0, 2);
-  const mm = yymmMy.slice(2);
-  const prefix = `CO-${yy}${mm}-`;
-  const res = await db
-    .prepare(
-      "SELECT companyCOId FROM consignment_orders WHERE companyCOId LIKE ? ORDER BY companyCOId DESC LIMIT 1",
-    )
-    .bind(`${prefix}%`)
-    .first<{ companyCOId: string }>();
-  if (!res) return `${prefix}001`;
-  const tail = res.companyCOId.replace(prefix, "");
-  const seq = parseInt(tail, 10);
-  if (!Number.isFinite(seq)) return `${prefix}001`;
-  return `${prefix}${String(seq + 1).padStart(3, "0")}`;
+  return nextMonthlyNumber(db, { table: "consignment_orders", column: "companyCOId" }, `CO-${mytYymm(now)}-`);
 }
 
 // ---------------------------------------------------------------------------
@@ -562,6 +558,8 @@ async function cascadeCOStatusToPOs(
 // /api/sales-orders uses.
 // ---------------------------------------------------------------------------
 app.get("/", async (c) => {
+  const refused = await requireAnyRead(c, CONSIGNMENT_ORDERS_READ);
+  if (refused) return refused;
   const status = c.req.query("status");
   const customerId = c.req.query("customerId");
   const clauses: string[] = [];
@@ -598,15 +596,13 @@ app.get("/", async (c) => {
   // org-scoped SELECT, so no foreign order's lines can be named here. Same
   // reasoning /api/sales-orders documents for its `salesOrderId IN (...)` fetch.
   const coIds = orderRows.map((r) => r.id);
-  const itemRes = coIds.length
-    ? await c.var.DB
-        .prepare(
-          `SELECT * FROM consignment_order_items WHERE consignmentOrderId IN (${coIds.map(() => "?").join(", ")})`,
-        )
-        .bind(...coIds)
-        .all<ConsignmentOrderItemRow>()
-    : { results: [] as ConsignmentOrderItemRow[] };
-  const items = itemRes.results ?? [];
+  const items = await inChunks(coIds, async (chunk, ph) => {
+    const res = await c.var.DB
+      .prepare(`SELECT * FROM consignment_order_items WHERE consignmentOrderId IN (${ph})`)
+      .bind(...chunk)
+      .all<ConsignmentOrderItemRow>();
+    return res.results ?? [];
+  });
   // Bucket items by consignmentOrderId ONCE (was O(orders×items): rowToCOList
   // -> rowToCO BOTH re-filtered the whole items array per order). Byte-identical
   // — both still filter, now over the pre-scoped bucket (passthrough + sort).
@@ -619,7 +615,8 @@ app.get("/", async (c) => {
   const data = orderRows.map((r) =>
     rowToCOList(r, itemsByOrder.get(r.id) ?? []),
   );
-  return c.json({ success: true, data, total: data.length });
+  const shown = (await seesValues(c)) ? data : withoutMoney(data);
+  return c.json({ success: true, data: shown, total: data.length });
 });
 
 // ---------------------------------------------------------------------------
@@ -674,6 +671,8 @@ app.post("/", async (c) => {
   return withIdempotency(c, "consignment-orders", idemKey, async () => {
   try {
     const body = await c.req.json();
+    const notTheirs = await denyForeignCustomerWrite(c, String(body.customerId ?? ""));
+    if (notTheirs) return notTheirs;
 
     // Validate customer exists. Customers table has no `state` column -
     // state lives on delivery_hubs (each customer has many hubs across
@@ -683,7 +682,7 @@ app.post("/", async (c) => {
     const customer = await c.var.DB.prepare(
       "SELECT id, name FROM customers WHERE id = ?",
     )
-      .bind(body.customerId)
+      .bind(body.customerId ?? null)
       .first<{ id: string; name: string }>();
     if (!customer) {
       return c.json({ success: false, error: "Customer not found" }, 400);
@@ -802,7 +801,7 @@ app.post("/", async (c) => {
       todayYmdMY();
     // BUG-CLASS C1 — the owner's own price lists, so a component the client
     // omits is DERIVED here rather than stored as 0. Same two loaders the SO
-    // POST uses; both degrade to null without throwing.
+    // POST uses; both throw only when the database gave no answer.
     // Customer's own Maintenance prices merged over master (BUG-2026-11-30-643).
     const cfgSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "specials", customer.id);
     const cfgSofaSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "sofaSpecials", customer.id);
@@ -943,7 +942,7 @@ app.post("/", async (c) => {
         (body.hubName as string) ?? null,
         companyCOId,
         companyCOId,
-        (body.companyCODate as string) || nowIso.split("T")[0],
+        (body.companyCODate as string) || todayYmdMY(),
         (body.customerDeliveryDate as string) ?? null,
         (body.hookkaExpectedDD as string) ?? null,
         subtotalSen,
@@ -1062,6 +1061,8 @@ app.post("/", async (c) => {
 // wildcard /:id would otherwise swallow "/stats").
 // ---------------------------------------------------------------------------
 app.get("/stats", async (c) => {
+  const refused = await requirePermission(c, "consignments", "read");
+  if (refused) return refused;
   const orgId = getOrgId(c);
   const scope = await customerScopeSql(c, "customerId");
 
@@ -1152,6 +1153,8 @@ app.get("/stats", async (c) => {
 // went in.
 // ---------------------------------------------------------------------------
 app.get("/status-changes", async (c) => {
+  const refused = await requirePermission(c, "consignments", "read");
+  if (refused) return refused;
   await ensureCoStatusChangesTable(c.var.DB);
   let rows: Array<{
     id: string;
@@ -1226,6 +1229,8 @@ app.get("/status-changes", async (c) => {
 // Registered BEFORE /:id so Hono's trie picks the right handler.
 // ---------------------------------------------------------------------------
 app.get("/:id/edit-eligibility", async (c) => {
+  const refused = await requirePermission(c, "consignments", "read");
+  if (refused) return refused;
   const id = c.req.param("id");
   // Org gate, same as every other by-id read on this router: a foreign order's
   // id must read as "not found", not as an editability verdict. A 404 rather
@@ -1495,6 +1500,8 @@ app.post("/:id/override-edit-lock", async (c) => {
 // GET /api/consignment-orders/:id
 // ---------------------------------------------------------------------------
 app.get("/:id", async (c) => {
+  const refused = await requireAnyRead(c, CONSIGNMENT_ORDERS_READ);
+  if (refused) return refused;
   const id = c.req.param("id");
   // The ORG gate is on the header read, and everything else in this Promise.all
   // is keyed off the same id — so a foreign id fails the header read, the
@@ -1663,7 +1670,7 @@ app.get("/:id", async (c) => {
     }));
   }
 
-  return c.json({
+  const detail = {
     success: true,
     data: rowToCO(row, items.results ?? []),
     lockReason,
@@ -1682,7 +1689,8 @@ app.get("/:id", async (c) => {
       completedDate: p.completedDate ?? null,
       completedBy: completedByMap.get(p.id) ?? null,
     })),
-  });
+  };
+  return c.json((await seesValues(c)) ? detail : withoutMoney(detail));
 });
 
 // ---------------------------------------------------------------------------
@@ -1745,8 +1753,9 @@ app.post("/:id/confirm", async (c) => {
 
   // Build production orders via the shared service. The same function SO
   // confirm uses — sourceType discriminates which FK column gets written.
+  const few = fewTrips(c.var.DB);
   const result = await createProductionOrdersForOrder(
-    c.var.DB,
+    few,
     {
       id: orderRow.id,
       sourceType: "CO",
@@ -1781,13 +1790,14 @@ app.post("/:id/confirm", async (c) => {
   const stmts = [...result.statements];
   if (!result.preExisting) {
     stmts.push(
-      c.var.DB.prepare(
+      few.prepare(
         "UPDATE consignment_orders SET status = 'CONFIRMED', updated_at = ? WHERE id = ?",
       ).bind(new Date().toISOString(), id),
     );
   }
   if (stmts.length > 0) {
-    await c.var.DB.batch(stmts);
+    await joinedBatch(few, stmts);
+    await invalidateProductionListCaches(c, getOrgId(c));
   }
   if (!result.preExisting) {
     await emitAudit(c, { resource: "consignment-orders", resourceId: id, action: "confirm", before: { status: orderRow.status }, after: { status: "CONFIRMED" } });
@@ -1840,6 +1850,8 @@ app.put("/:id", async (c) => {
       .then((r) => r.results ?? [], () => null);
 
     const body = await c.req.json();
+    const notTheirs = await denyForeignCustomerWrite(c, String(body.customerId ?? ""));
+    if (notTheirs) return notTheirs;
     const isStatusOnly =
       body.status &&
       !body.items &&
@@ -2134,7 +2146,7 @@ app.put("/:id", async (c) => {
       const cfgSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "specials", coPutCustomerId);
       const cfgSofaSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "sofaSpecials", coPutCustomerId);
       const cfgHeightsForPricing = await loadHeightsConfig(c.var.DB, coPutCustomerId);
-      const coPutLinePricer = createLinePricer(c.var.DB, coPutCustomerId, coPutAsOf);
+      const coPutLinePricer = createLinePricer(fewTrips(c.var.DB), coPutCustomerId, coPutAsOf);
       const newRows = await Promise.all(
         rawPutItems.map(async (it, idx) => {
           const qty = Number(it.quantity) || 1;
@@ -2190,6 +2202,7 @@ app.put("/:id", async (c) => {
             fabricCode: String(it.fabricCode ?? ""),
             seatHeight: seatHeightOf(it, snapped.sizeCode || null, snapped.sizeLabel || null),
             incomingSen: isSofa ? 0 : incomingBase,
+            shownSen: incomingBase,
           });
           const unitPrice = calculateUnitPrice({
             basePriceSen: basePrice,
@@ -2234,9 +2247,14 @@ app.put("/:id", async (c) => {
       );
       // Sofa combo renegotiation — same engine as Sales Orders.
       await runSofaComboPass(c.var.DB, coPutCustomerId, newRows, rawPutItems, coPutAsOf);
-      let runningSubtotal = 0;
-      for (const r of newRows) {
-        runningSubtotal += r.lineTotalSen;
+      const itemRows = newRows.map((r) => [
+        r.id, r.consignmentOrderId, r.lineNo, r.lineSuffix,
+        r.productId, r.productCode, r.productName, r.itemCategory, r.sizeCode, r.sizeLabel,
+        r.fabricCode, r.quantity, r.gapInches, r.divanHeightInches, r.divanPriceSen,
+        r.legHeightInches, r.legPriceSen, r.specialOrder, r.specialOrderPriceSen, r.customSpecials,
+        r.totalHeightPriceSen, r.basePriceSen, r.unitPriceSen, r.discountSen, r.lineTotalSen, r.notes,
+      ]);
+      if (itemRows.length > 0) {
         stmts.push(
           c.var.DB.prepare(
             `INSERT INTO consignment_order_items (id, consignmentOrderId, lineNo, lineSuffix,
@@ -2244,39 +2262,12 @@ app.put("/:id", async (c) => {
                fabricCode, quantity, gapInches, divanHeightInches, divanPriceSen,
                legHeightInches, legPriceSen, specialOrder, specialOrderPriceSen, customSpecials,
                totalHeightPriceSen, basePriceSen, unitPriceSen, discountSen, lineTotalSen, notes)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          ).bind(
-            r.id,
-            r.consignmentOrderId,
-            r.lineNo,
-            r.lineSuffix,
-            r.productId,
-            r.productCode,
-            r.productName,
-            r.itemCategory,
-            r.sizeCode,
-            r.sizeLabel,
-            r.fabricCode,
-            r.quantity,
-            r.gapInches,
-            r.divanHeightInches,
-            r.divanPriceSen,
-            r.legHeightInches,
-            r.legPriceSen,
-            r.specialOrder,
-            r.specialOrderPriceSen,
-            r.customSpecials,
-            r.totalHeightPriceSen,
-            r.basePriceSen,
-            r.unitPriceSen,
-            r.discountSen,
-            r.lineTotalSen,
-            r.notes,
-          ),
+             VALUES ${tuples(itemRows)}`,
+          ).bind(...itemRows.flat()),
         );
       }
-      subtotalSen = runningSubtotal;
-      totalSen = runningSubtotal;
+      subtotalSen = newRows.reduce((sum, r) => sum + r.lineTotalSen, 0);
+      totalSen = subtotalSen;
 
       // HK-0208 — Option D rebuild, the SO PUT's twin. The gate above proved
       // every job card is still WAITING, so a change to what production is
@@ -2441,16 +2432,16 @@ app.put("/:id", async (c) => {
     await c.var.DB.batch(stmts);
 
     // Same reason as the SO side (sales-orders.ts, the ON_HOLD cascade
-    // comment): the dept sheets serve a cache-aside snapshot behind a KV body,
-    // and neither notices a production_orders.status write made from this
-    // module. Without this the CO hold stays invisible on the floor — the very
-    // symptom quoted in cascadeCOStatusToPOs ("my CO 设 ON_HOLD 但…"). Wipe both
-    // layers; best-effort, the cascade has already committed.
+    // comment): the dept sheets are answered from a stored list that does not
+    // notice a production_orders.status write made from this module. Without
+    // this the CO hold stays invisible on the floor — the very symptom quoted
+    // in cascadeCOStatusToPOs ("my CO 设 ON_HOLD 但…"). Best-effort, the
+    // cascade has already committed.
     if (cascadedPoCount > 0) {
       try {
         const orgId = getOrgId(c);
         await invalidateOrderCascadeSnapshots(c.var.DB, orgId, "consignment");
-        await bumpPoListCacheVersion(c, orgId);
+        await invalidateProductionListCaches(c, orgId);
       } catch (err) {
         console.warn(
           "[co-status-cascade] cache invalidation failed:",
@@ -2613,6 +2604,7 @@ app.post("/:id/cancel", async (c) => {
     ...cascade.statements,
   ];
   await c.var.DB.batch(stmts);
+  await invalidateProductionListCaches(c, getOrgId(c));
 
   const [updated, items] = await Promise.all([
     c.var.DB.prepare("SELECT * FROM consignment_orders WHERE id = ?")
@@ -2956,6 +2948,7 @@ app.patch("/:id/hub", async (c) => {
     //     failure must not fail the hub edit (the cascade has already
     //     committed).
     await invalidateHubChangeSnapshots(c.var.DB, getOrgId(c), "consignment");
+    await invalidateProductionListCaches(c, getOrgId(c));
 
     // 8. Return refreshed CO header + cascade counts.
     const updated = await c.var.DB

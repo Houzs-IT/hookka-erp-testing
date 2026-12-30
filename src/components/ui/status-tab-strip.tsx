@@ -121,7 +121,7 @@ export function StatusTabStrip({
                       active ? "bg-[#6B5C32] text-white" : "bg-[#F0ECE9] text-[#6B7280]",
                     )}
                   >
-                    {loading ? "—" : tab.count}
+                    {loading || tab.count === null ? "—" : tab.count}
                   </span>
                 </span>
                 {showMoney && (
@@ -168,7 +168,7 @@ export function StatusTabStrip({
               )}
             >
               <span className="tabular-nums">
-                {tab.label} ({loading ? "—" : tab.count})
+                {tab.label} ({loading || tab.count === null ? "—" : tab.count})
               </span>
               {showMoney && (
                 <MoneyLine

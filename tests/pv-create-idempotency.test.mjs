@@ -6,7 +6,7 @@
 //   · a request carrying an Idempotency-Key is replayed from the first answer (withIdempotency, same wrapper as GRN / PI);
 //   · an unexpected failure answers 500 (was 400), so a transient database error is NOT cached for 24 h under the key.
 // The REAL route handler runs here, over an in-memory stand-in for the database that understands only the statements this path
-// issues, and a stand-in for the KV cache. That proves the handler's logic and the values it binds. It does NOT prove Postgres
+// issues; the idempotency keys are in a real SQLite beside it. That proves the handler's logic and the values it binds. It does NOT prove Postgres
 // accepts the SQL — nothing here touches a real database.
 // HELD BACK (2026-11-18): the payee + bill-number duplicate refusal (409) is NOT in this change; it waits for the owner's
 // confirmation. The test "no duplicate refusal yet" below pins that, so shipping the rule later is a deliberate edit.
@@ -15,6 +15,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { Hono } from "hono";
+import { sqliteD1, needsSqlite } from "./_sqlite-d1.mjs";
 import accountingApp from "../src/api/routes/accounting.ts";
 
 const lc = (s) => String(s).toLowerCase();
@@ -27,8 +28,9 @@ class FakeDb {
       { code: "900-0100", type: "EXPENSE", specialAccountType: null, isPostable: 1 },
     ] };
     this.failBatch = 0;
+    this.keys = sqliteD1(`CREATE TABLE idempotency_keys (k TEXT PRIMARY KEY, body_hash TEXT NOT NULL, state TEXT NOT NULL, status INTEGER, body TEXT, started_at TEXT NOT NULL, finished_at TEXT)`).DB;
   }
-  prepare(sql) { return new Stmt(this, sql); }
+  prepare(sql) { return /idempotency_keys/.test(sql) ? this.keys.prepare(sql) : new Stmt(this, sql); }
   async batch(stmts) {
     if (this.failBatch > 0) { this.failBatch--; throw new Error("connection reset"); }
     const snap = JSON.stringify(this.t);
@@ -62,28 +64,21 @@ class Stmt {
   async all() { return { results: this._exec().rows }; }
   async run() { const r = this._exec(); return { success: true, meta: { changes: r.changes } }; }
 }
-class FakeKv {
-  constructor() { this.m = new Map(); }
-  async get(k) { return this.m.has(k) ? JSON.parse(this.m.get(k)) : null; }
-  async put(k, v) { this.m.set(k, v); }
-  async delete(k) { this.m.delete(k); }
-}
 
 function harness() {
   const db = new FakeDb();
-  const kv = new FakeKv();
   const root = new Hono();
   root.use("*", async (c, next) => { c.set("DB", db); c.set("userRole", "SUPER_ADMIN"); c.set("userId", "u1"); c.set("orgId", "org-1"); await next(); });
   root.route("/", accountingApp);
   const post = async (body, key) => {
-    const res = await root.request("/payment-vouchers", { method: "POST", headers: { "content-type": "application/json", ...(key ? { "idempotency-key": key } : {}) }, body: JSON.stringify(body) }, { SESSION_CACHE: kv });
+    const res = await root.request("/payment-vouchers", { method: "POST", headers: { "content-type": "application/json", ...(key ? { "idempotency-key": key } : {}) }, body: JSON.stringify(body) }, {});
     return { status: res.status, replay: res.headers.get("idempotency-replay"), json: await res.json() };
   };
-  return { db, kv, post };
+  return { db, post };
 }
 const body = (over = {}) => ({ date: "2026-11-04", payee: "Tenaga Nasional Berhad", description: "INVOICE", billNo: "TNB-88", accrued: false, payFrom: "300-0001", saveAs: "draft", lines: [{ accountCode: "900-0100", description: "Power", amountSen: 12000 }], ...over });
 
-test("a create with an Idempotency-Key is replayed on retry: one voucher, the same answer", async () => {
+test("a create with an Idempotency-Key is replayed on retry: one voucher, the same answer", needsSqlite, async () => {
   const h = harness();
   const a = await h.post(body(), "key-1");
   assert.equal(a.status, 201, JSON.stringify(a.json));
@@ -95,7 +90,7 @@ test("a create with an Idempotency-Key is replayed on retry: one voucher, the sa
   assert.equal(h.db.t.payment_voucher_lines.length, 1);
 });
 
-test("a different key (a different attempt) is not a replay", async () => {
+test("a different key (a different attempt) is not a replay", needsSqlite, async () => {
   const h = harness();
   assert.equal((await h.post(body(), "key-1")).status, 201);
   const second = await h.post(body({ billNo: "TNB-89" }), "key-2");
@@ -103,14 +98,14 @@ test("a different key (a different attempt) is not a replay", async () => {
   assert.equal(h.db.t.payment_vouchers.length, 2);
 });
 
-test("no duplicate refusal yet: the same payee + bill number is still accepted (held back until the owner confirms the rule)", async () => {
+test("no duplicate refusal yet: the same payee + bill number is still accepted (held back until the owner confirms the rule)", needsSqlite, async () => {
   const h = harness();
   assert.equal((await h.post(body())).status, 201);
   assert.equal((await h.post(body())).status, 201);
   assert.equal(h.db.t.payment_vouchers.length, 2);
 });
 
-test("an unexpected failure answers 500 and is NOT cached under the key: the retry runs and succeeds", async () => {
+test("an unexpected failure answers 500 and is NOT cached under the key: the retry runs and succeeds", needsSqlite, async () => {
   const h = harness();
   h.db.failBatch = 1;
   const a = await h.post(body(), "key-x");

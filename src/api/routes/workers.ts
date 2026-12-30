@@ -6,10 +6,12 @@
 // joining on the departments table rather than trusting the client payload.
 // ---------------------------------------------------------------------------
 import { canUseWorkerApp, employedOnParams, employedOnSql } from "../../lib/employment";
+import { bumpAllWorkers, bumpWorkerPackVerCtx } from "../lib/worker-pack-version";
 import { syncWorkerPayroll } from "../lib/worker-payroll-sync";
 import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
+import { maySeeWorkerPrivate, withoutPrivate } from "../lib/worker-private";
 import { getOrgId } from "../lib/tenant";
 import { normalizePaymentMethod } from "../../lib/payment-method";
 import { ensurePaymentColumns } from "../lib/payment-columns";
@@ -20,10 +22,12 @@ import { ensureLeaveEntitlementColumns } from "../lib/ensure-leave-columns";
 import { ensurePayrollTaxColumns } from "../lib/payroll-tax-columns";
 import { effectiveSalarySenForMonth } from "../../lib/labor-engine";
 import { emitAudit } from "../lib/audit";
-import { hashPin } from "../lib/auth-utils";
+import { storedPin } from "../lib/auth-utils";
 import { clearWorkerSignInBlock } from "../lib/rate-limit";
 import { todayYmdMY } from "../../lib/utils";
 import { ensureHrmsColumns, normalizeHrmsEmployeeNo } from "../lib/ensure-hrms-columns";
+import { refCached } from "../lib/ref-cache";
+import { freshReads } from "../lib/db-reads";
 
 const app = new Hono<Env>();
 
@@ -269,6 +273,15 @@ function genId(): string {
 // GET /api/workers?departmentId=dept-1
 //   ?departmentCode=FAB_CUT — alternative when caller has the code (e.g.
 //   the Service Case root-cause form picks dept by code, not id).
+/** A leaver's phones stop receiving notices. The table is made by the first subscribe. */
+async function forgetWorkerPhones(db: D1Database, workerId: string): Promise<void> {
+  await db
+    .prepare("DELETE FROM push_subscriptions WHERE worker_id = ?")
+    .bind(workerId)
+    .run()
+    .catch((e) => console.warn("[workers] push subscriptions not removed:", e instanceof Error ? e.message : e));
+}
+
 app.get("/", async (c) => {
   await ensurePaymentColumns(c.var.DB);
   await ensurePayrollTaxColumns(c.var.DB);
@@ -277,21 +290,26 @@ app.get("/", async (c) => {
   if (denied) return denied;
   const departmentId = c.req.query("departmentId");
   const departmentCode = c.req.query("departmentCode");
-  let stmt: D1PreparedStatement;
-  if (departmentId) {
-    stmt = c.var.DB.prepare(
-      "SELECT * FROM workers WHERE departmentId = ? ORDER BY empNo",
-    ).bind(departmentId);
-  } else if (departmentCode) {
-    stmt = c.var.DB.prepare(
-      "SELECT * FROM workers WHERE departmentCode = ? ORDER BY empNo",
-    ).bind(departmentCode);
-  } else {
-    stmt = c.var.DB.prepare("SELECT * FROM workers ORDER BY empNo");
-  }
-  const res = await stmt.all<WorkerRow>();
-  const data = (res.results ?? []).map(rowToWorker);
-  return c.json({ success: true, data, total: data.length });
+  const variant = departmentId ? `id=${departmentId}` : departmentCode ? `code=${departmentCode}` : "all";
+  const data = await refCached(c, `workers:${variant}`, ["workers"], async () => {
+    const db = freshReads(c.var.DB);
+    let stmt: D1PreparedStatement;
+    if (departmentId) {
+      stmt = db.prepare(
+        "SELECT * FROM workers WHERE departmentId = ? ORDER BY empNo",
+      ).bind(departmentId);
+    } else if (departmentCode) {
+      stmt = db.prepare(
+        "SELECT * FROM workers WHERE departmentCode = ? ORDER BY empNo",
+      ).bind(departmentCode);
+    } else {
+      stmt = db.prepare("SELECT * FROM workers ORDER BY empNo");
+    }
+    const res = await stmt.all<WorkerRow>();
+    return (res.results ?? []).map(rowToWorker);
+  });
+  const shown = (await maySeeWorkerPrivate(c)) ? data : data.map(withoutPrivate);
+  return c.json({ success: true, data: shown, total: data.length });
 });
 
 // POST /api/workers — create
@@ -493,7 +511,8 @@ app.get("/:id", async (c) => {
   if (!row) {
     return c.json({ success: false, error: "Worker not found" }, 404);
   }
-  return c.json({ success: true, data: rowToWorker(row) });
+  const one = rowToWorker(row);
+  return c.json({ success: true, data: (await maySeeWorkerPrivate(c)) ? one : withoutPrivate(one) });
 });
 
 // PUT /api/workers/:id — update
@@ -827,6 +846,15 @@ app.put("/:id", async (c) => {
       )
       .run();
 
+    // The workers table has no updated_at, so nothing else tells the worker's phone
+    // that a setting it is paid by moved. Helper decides whose minutes count, and a
+    // name is on the copies of colleagues who shared a card: those two are for
+    // everybody.
+    const wasHelper = Boolean(existing.isHelper ?? existing.is_helper ?? false);
+    const isHelperNow = merged.isHelper === true || merged.isHelper === 1;
+    if (wasHelper !== isHelperNow || merged.name !== existing.name) await bumpAllWorkers(c.var.DB);
+    else await bumpWorkerPackVerCtx(c, [id]);
+
     if (nextHrmsNo !== undefined) {
       await c.var.DB.prepare("UPDATE workers SET hrms_employee_no = ? WHERE id = ?")
         .bind(nextHrmsNo || null, id)
@@ -842,24 +870,11 @@ app.put("/:id", async (c) => {
     // updated_at, so the saved dashboard feed cannot see this edit and would
     // keep the old efficiency figures for up to half an hour. Drop the saved
     // copies so the next dashboard read rebuilds with the new flag.
-    const wasHelper = Boolean(existing.isHelper ?? existing.is_helper ?? false);
-    const isHelperNow = merged.isHelper === true || merged.isHelper === 1;
     if (wasHelper !== isHelperNow) {
-      // The worker's own phone keeps copies too: History, and My Pay's allowance.
       try {
         await c.var.DB.prepare("DELETE FROM dashboard_feed_snapshot WHERE org_id = ?").bind(getOrgId(c)).run();
       } catch {
         // No snapshot table yet (cold isolate) — nothing saved to drop.
-      }
-      try {
-        await c.var.DB.prepare("DELETE FROM worker_history_snapshot").run();
-      } catch {
-        // Same: the table appears with the worker phone's first read.
-      }
-      try {
-        await c.var.DB.prepare("DELETE FROM worker_payslips_snapshot").run();
-      } catch {
-        // Same: the table appears with the worker phone's first read.
       }
     }
 
@@ -870,6 +885,8 @@ app.put("/:id", async (c) => {
       await c.var.DB.prepare("DELETE FROM worker_tokens WHERE workerId = ?")
         .bind(id)
         .run();
+      // Their phone's alert subscription stays: the sender leaves out anyone no
+      // longer employed (push.ts), and an edit the AI connector may make deletes no more rows.
     }
 
     // Keep the salary-history in sync with an inline salary edit: correct the
@@ -906,6 +923,7 @@ app.put("/:id", async (c) => {
             )
             .run();
         }
+        await bumpWorkerPackVerCtx(c, [id]);
       } catch (e) {
         console.warn("[workers] salary-history inline sync skipped:", e);
       }
@@ -1004,6 +1022,13 @@ app.delete("/:id", async (c) => {
   const hard = c.req.query("hard") === "1";
 
   if (hard) {
+    // Whoever shared a card with this worker gets the whole of its minutes back.
+    const shared = await c.var.DB.prepare(
+      `SELECT pic1Id, pic2Id FROM job_cards WHERE pic1Id = ? OR pic2Id = ?
+       UNION SELECT pic1Id, pic2Id FROM piece_pics WHERE pic1Id = ? OR pic2Id = ?`,
+    )
+      .bind(id, id, id, id)
+      .all<{ pic1Id: string | null; pic2Id: string | null }>();
 
     // Nullify the soft-FK pic columns on job_cards + piece_pics so the
     // cascade delete doesn't leave orphaned worker references. Wrapped in
@@ -1023,6 +1048,7 @@ app.delete("/:id", async (c) => {
       ).bind(id),
       c.var.DB.prepare("DELETE FROM workers WHERE id = ?").bind(id),
     ]);
+    await bumpWorkerPackVerCtx(c, (shared.results ?? []).flatMap((r) => [r.pic1Id, r.pic2Id]));
 
     // Audit emit (P3.4) — hard delete is irreversible; capture the row
     // snapshot so a future forensic query can reconstruct who/what was
@@ -1064,6 +1090,7 @@ app.delete("/:id", async (c) => {
   // finish; afterwards resolveWorkerToken refuses the token regardless.
   if (!updated || !canUseWorkerApp(updated, lastDay)) {
     await c.var.DB.prepare("DELETE FROM worker_tokens WHERE workerId = ?").bind(id).run();
+    await forgetWorkerPhones(c.var.DB, id);
   }
   // Offboarding reaches payroll: the last month is re-prorated, later drafts go.
   const leftMonth = String(updated?.resignedAt ?? lastDay).slice(0, 7);
@@ -1095,15 +1122,14 @@ app.delete("/:id", async (c) => {
 // empNo + phoneLast4) remains alive — both flows coexist.
 // ---------------------------------------------------------------------------
 
-function generateRandomPin(): string {
-  // 6-digit numeric PIN. Math.random is fine here because the entropy of any
-  // 6-digit PIN is bounded by the 10^6 search space (regardless of generator),
-  // and the worker portal already throttles login attempts at 10/15min via
-  // checkLoginRateLimit. crypto.getRandomValues would be marginally better
-  // but adds no real security gain for this use case.
-  return Math.floor(Math.random() * 1_000_000)
-    .toString()
-    .padStart(6, "0");
+export function generateRandomPin(): string {
+  // Secure random, every 6-digit PIN equally likely: a draw above the last
+  // whole multiple of 1,000,000 is thrown away instead of wrapped.
+  const limit = Math.floor(0x1_0000_0000 / 1_000_000) * 1_000_000;
+  const draw = new Uint32Array(1);
+  do crypto.getRandomValues(draw);
+  while (draw[0] >= limit);
+  return (draw[0] % 1_000_000).toString().padStart(6, "0");
 }
 
 // POST /api/workers/:id/set-pin
@@ -1144,7 +1170,7 @@ app.post("/:id/set-pin", async (c) => {
     cleartext = generateRandomPin();
   }
 
-  const hashed = await hashPin(cleartext);
+  const hashed = await storedPin(cleartext);
   const now = new Date().toISOString();
 
   // UPSERT — admin sets must_reset = false (no forced reset on first login;
@@ -1238,7 +1264,7 @@ app.post("/bulk-generate-pins", async (c) => {
 
   for (const t of targets) {
     const cleartext = generateRandomPin();
-    const hashed = await hashPin(cleartext);
+    const hashed = await storedPin(cleartext);
     await c.var.DB.prepare(
       `INSERT INTO worker_pins (workerId, pin, updatedAt, must_reset) VALUES (?, ?, ?, false)
        ON CONFLICT (workerId) DO UPDATE SET pin = EXCLUDED.pin, updatedAt = EXCLUDED.updatedAt, must_reset = false`,
@@ -1319,7 +1345,8 @@ app.get("/:id/salary-history", async (c) => {
     effectiveFrom: r.effectiveFrom,
     note: r.note ?? "",
   }));
-  return c.json({ success: true, data, total: data.length });
+  const shown = (await maySeeWorkerPrivate(c)) ? data : data.map(withoutPrivate);
+  return c.json({ success: true, data: shown, total: data.length });
 });
 
 // POST /:id/salary-history — record a salary change effective from a date.
@@ -1355,6 +1382,7 @@ app.post("/:id/salary-history", async (c) => {
       "INSERT INTO worker_salary_history (id, workerId, basicSalarySen, effectiveFrom, note) VALUES (?, ?, ?, ?, ?)",
     ).bind(rowId, id, salarySen, effectiveFrom, note || null),
   ]);
+  await bumpWorkerPackVerCtx(c, [id]);
   await resyncCurrentSalary(c, id);
   return c.json(
     { success: true, data: { id: rowId, effectiveFrom, basicSalarySen: salarySen, note } },
@@ -1373,6 +1401,7 @@ app.get("/salary/effective", async (c) => {
   if (!/^\d{4}-\d{2}$/.test(period)) {
     return c.json({ success: false, error: "period (YYYY-MM) required" }, 400);
   }
+  if (!(await maySeeWorkerPrivate(c))) return c.json({ success: true, data: {}, payHidden: true });
   const [y, m] = period.split("-").map(Number);
   const phRow = await c.var.DB.prepare("SELECT value FROM kv_config WHERE key = ?")
     .bind("public_holidays")
@@ -1429,6 +1458,7 @@ app.delete("/:id/salary-history/:rowId", async (c) => {
   await c.var.DB.prepare("DELETE FROM worker_salary_history WHERE id = ? AND workerId = ?")
     .bind(rowId, id)
     .run();
+  await bumpWorkerPackVerCtx(c, [id]);
   await resyncCurrentSalary(c, id);
   return c.json({ success: true, data: { id: rowId } });
 });

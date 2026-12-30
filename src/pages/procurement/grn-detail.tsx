@@ -32,7 +32,9 @@ import { ObjectPageHeader } from "@/components/ui/object-page-header";
 import { PurchaseLineageBar } from "@/components/ui/purchase-lineage-bar";
 import { useToast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
+import { SUPPLIER_DO_DIALOG_TITLE, supplierDoWarningOf } from "@/lib/supplier-doc-no";
 import { useCachedJson, invalidateCachePrefix, isUnknownOutcome } from "@/lib/cached-fetch";
+import { landedCostBody, landedTotalSen, shipmentBody, type LandedEdit, type ShipmentEdit } from "@/lib/grn-shipment";
 import { RecordLoadError } from "@/components/ui/record-load-error";
 import { formatCurrency, formatDate, todayYmdMY } from "@/lib/utils";
 import { fetchFxRate } from "@/lib/fx-client";
@@ -160,22 +162,8 @@ export default function GRNDetailPage() {
   // Landed cost section expansion
   const [landedOpen, setLandedOpen] = useState(false);
   // Local editable shipment / landed cost fields (dirty when changed from server values)
-  const [shipmentEdit, setShipmentEdit] = useState<{
-    shipping_method: string;
-    carrier_name: string;
-    tracking_number: string;
-    container_number: string;
-    expected_arrival: string;
-    actual_arrival: string;
-    customs_status: string;
-    customs_clearance_date: string;
-  } | null>(null);
-  const [landedEdit, setLandedEdit] = useState<{
-    shipping_cost_sen: number;
-    customs_duty_sen: number;
-    exchange_rate: string;
-    currency: string;
-  } | null>(null);
+  const [shipmentEdit, setShipmentEdit] = useState<ShipmentEdit | null>(null);
+  const [landedEdit, setLandedEdit] = useState<LandedEdit | null>(null);
   // Accepted-qty line edit (POSTED GRN) — null = read view, array of RM-string
   // accepted-qty values per line (parallel to items) = editing.
   const [qtyEdit, setQtyEdit] = useState<string[] | null>(null);
@@ -265,12 +253,22 @@ export default function GRNDetailPage() {
     if (!grn || supplierDoEdit === null) return;
     setBusy(true);
     try {
-      const res = await fetch(`/api/grn/${grn.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ supplier_do_no: supplierDoEdit.trim() || null }),
-      });
-      const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
+      const send = async (anyway: boolean) => {
+        const res = await fetch(`/api/grn/${grn.id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ supplier_do_no: supplierDoEdit.trim() || null, ...(anyway ? { receiveAnyway: true } : {}) }),
+        });
+        const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
+        return { res, j };
+      };
+      let { res, j } = await send(false);
+      const twice = supplierDoWarningOf(j);
+      if (twice) {
+        const go = await confirm({ title: SUPPLIER_DO_DIALOG_TITLE, message: twice, confirmLabel: "Save anyway", cancelLabel: "Cancel" });
+        if (!go) return;
+        ({ res, j } = await send(true));
+      }
       if (!res.ok || !j?.success) {
         toast.error(j?.error || "Save Supplier DO No. failed");
         return;
@@ -322,17 +320,7 @@ export default function GRNDetailPage() {
       const res = await fetch(`/api/grn/${grn.id}/arrival`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          arrival_state: grn.arrival_state, // same-state → field-only update
-          shipping_method: shipmentEdit.shipping_method || null,
-          carrier_name: shipmentEdit.carrier_name || null,
-          tracking_number: shipmentEdit.tracking_number || null,
-          container_number: shipmentEdit.container_number || null,
-          expected_arrival: shipmentEdit.expected_arrival || null,
-          actual_arrival: shipmentEdit.actual_arrival || null,
-          customs_status: shipmentEdit.customs_status || null,
-          customs_clearance_date: shipmentEdit.customs_clearance_date || null,
-        }),
+        body: JSON.stringify(shipmentBody(grn.arrival_state, shipmentEdit)),
       });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
       if (!res.ok || !j?.success) {
@@ -355,24 +343,10 @@ export default function GRNDetailPage() {
     if (!grn || !landedEdit) return;
     setBusy(true);
     try {
-      const body: Record<string, unknown> = {
-        arrival_state: grn.arrival_state,
-        shipping_cost_sen: landedEdit.shipping_cost_sen,
-        customs_duty_sen: landedEdit.customs_duty_sen,
-        currency: landedEdit.currency || null,
-      };
-      const exRate = parseFloat(landedEdit.exchange_rate);
-      if (Number.isFinite(exRate) && exRate > 0) {
-        body.exchange_rate = exRate;
-      }
-      // Compute and send landed_cost_sen = product total + shipping + duty
-      const productSen = grn.totalAmount;
-      body.landed_cost_sen = productSen + landedEdit.shipping_cost_sen + landedEdit.customs_duty_sen;
-
       const res = await fetch(`/api/grn/${grn.id}/arrival`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify(landedCostBody(grn.arrival_state, grn.totalAmount, landedEdit)),
       });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
       if (!res.ok || !j?.success) {
@@ -1363,7 +1337,7 @@ export default function GRNDetailPage() {
                     </div>
                     <div className="flex justify-between pt-1 border-t border-[#D1CBC5] font-bold">
                       <span className="text-[#6B5C32]">Landed Cost (MYR)</span>
-                      <span className="text-green-700">{formatCurrency(grn.totalAmount + landedEdit.shipping_cost_sen + landedEdit.customs_duty_sen)}</span>
+                      <span className="text-green-700">{formatCurrency(landedTotalSen(grn.totalAmount, landedEdit))}</span>
                     </div>
                   </div>
                   <div className="flex gap-2">

@@ -1,10 +1,12 @@
 // back-target — decides what a phone/tablet "Back" button does. Pure: the hook in use-back.ts feeds it the
 // browser state, and the node tests call it directly.
 //
-// Rule (Phase 12 B12-10): go back in history ONLY when the previous entry is a phone-shell page (/m or /m/...)
-// this tab rendered. In every other case (cold start, shared/notification link, bookmark, PWA launch, a phone
+// Rule (Phase 12 B12-10): go back in history ONLY when the previous entry is a phone page this tab rendered: a phone
+// screen (/m or /m/...) or a full computer page shown in the phone frame. In every other case (cold start, shared/notification link, bookmark, PWA launch, a phone
 // bounced here from a desktop path, the previous page unknown) go UP the route tree instead, with `replace`
 // so the button is not a trap when pressed twice.
+
+import { FULL_PAGE_MARK, fullPageParent } from "./phone-screens.ts";
 
 /** Is `path` a phone-shell route? ("/m" or "/m/..."; not "/mail", not "/m?x" lookalikes). */
 export function isMobilePath(path: string | null | undefined): boolean {
@@ -23,7 +25,8 @@ export function isMobilePath(path: string | null | undefined): boolean {
  */
 export function mobileParent(pathname: string): string {
   const segs = pathname.split("?")[0].split("#")[0].split("/").filter(Boolean); // ["m", ...]
-  if (segs[0] !== "m" || segs.length <= 1) return "/m";
+  if (segs[0] !== "m") return segs.length ? fullPageParent(pathname) : "/m";
+  if (segs.length <= 1) return "/m";
   const rest = segs.slice(1).map((s) => s);
   const [slug] = rest;
   if (slug === "serviceorders" && rest[1] === "sv") {
@@ -51,6 +54,7 @@ export function resolveBack(input: {
   fallback?: string;
 }): BackDecision {
   const { idx, previousPath, pathname, fallback } = input;
-  if (idx > 0 && isMobilePath(previousPath)) return { kind: "history" };
+  // A full page shown in the phone frame is a phone page too (its trail entry carries the mark).
+  if (idx > 0 && (isMobilePath(previousPath) || previousPath?.endsWith(FULL_PAGE_MARK))) return { kind: "history" };
   return { kind: "replace", to: fallback ?? mobileParent(pathname) };
 }

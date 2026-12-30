@@ -19,6 +19,9 @@ import { Navigate, useLocation } from "react-router-dom";
 import { areaWords } from "@/lib/error-words";
 import { usePermissions } from "@/lib/use-permission";
 import { useSayWhyMoved } from "./use-say-why-moved";
+import { onPhonePage } from "@/lib/phone-page";
+import NoAccess from "./NoAccess";
+import AccessNotLoaded from "./AccessNotLoaded";
 
 type Props = {
   resource: string;
@@ -45,19 +48,22 @@ export default function RequirePermission({
   fallback,
   children,
 }: Props) {
-  const { hasPermission, loading, home } = usePermissions();
+  const { hasPermission, loading, failed, home } = usePermissions();
   const location = useLocation();
 
   // Not for the landing pages, where the move is the normal way home.
   const bounced = !loading && fallback === undefined && !hasPermission(resource, action) && !["/", "/dashboard"].includes(location.pathname);
-  useSayWhyMoved(bounced ? `You don't have access to ${areaWords(resource)}. Ask a Super Admin if you need it. You are back on your home page.` : null);
+  const phone = onPhonePage();
+  useSayWhyMoved(bounced && !phone ? `You don't have access to ${areaWords(resource)}. Ask a Super Admin if you need it. You are back on your home page.` : null);
 
   // First-load — no cached set yet. Render nothing rather than briefly
   // bouncing the user to /dashboard while the fetch is in flight.
-  if (loading) return null;
+  if (loading) return failed ? <AccessNotLoaded /> : null;
 
   if (!hasPermission(resource, action)) {
     if (fallback !== undefined) return <>{fallback}</>;
+    // The landing pages still move home.
+    if (bounced && phone) return <NoAccess area={areaWords(resource)} />;
     return (
       <Navigate
         to={redirectTo ?? home}

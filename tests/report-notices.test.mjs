@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dispatchReport } from "../src/api/routes/reports.ts";
 import { chaseOverdueAcknowledgements } from "../src/api/lib/mail-acks.ts";
-import { toMobilePath } from "../src/pages/m/lib/notification-links.ts";
+import { noticeTarget, toMobilePath } from "../src/pages/m/lib/notification-links.ts";
 
 function fakeDb({ users = [], acks = [] } = {}) {
   const notices = [];
@@ -62,8 +62,8 @@ test("an overdue acknowledgement raises a notice and is marked reminded", async 
 
 test("a phone can open a report notice", () => {
   const link = "/reports/daily?kind=overdue&date=2026-09-29";
-  assert.equal(toMobilePath(link), link);
-  assert.match(readFileSync("src/lib/prefer-desktop.ts", "utf8"), /"\/reports\/daily"/);
+  assert.equal(noticeTarget(link), link);
+  assert.equal(toMobilePath(link), null, "no phone screen of its own: the page shows in the phone frame");
 });
 
 test("reports and the acknowledgement reminder send no email", () => {

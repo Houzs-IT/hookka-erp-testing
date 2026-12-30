@@ -1,10 +1,12 @@
 // ---------------------------------------------------------------------------
 // mcp-limits.ts — AI Connector round 3 (owner 2026-11-26): per-person rate
 // limit, a short answer cache, and the latency figures the admin page shows.
+// There is no daily limit (owner): an unusual day raises a notice instead
+// (lib/mcp-usage-notice.ts).
 //
 // RATE LIMIT. tools/call only (initialize / tools/list / prompts/* are free):
-// RATE_PER_MINUTE in the last 60 s and RATE_PER_DAY since Malaysia midnight,
-// counted from mcp_calls on the (user_id, created_at) index that ensureMcpTables
+// RATE_PER_MINUTE in the last 60 s; the day's count since Malaysia midnight is
+// only for the notice. Counted from mcp_calls on the (user_id, created_at) index that ensureMcpTables
 // already self-applies (mcp_calls_user_idx). Refused calls (status 429) and the
 // Super Admin leak check (client mcpc_leak_check, which runs through runToolAs
 // and never reaches the limit) are not counted. Over the limit the person gets
@@ -19,7 +21,6 @@
 // ---------------------------------------------------------------------------
 
 export const RATE_PER_MINUTE = 60;
-export const RATE_PER_DAY = 3000;
 export const RATE_LIMIT_STATUS = 429;
 /** Most JSON-RPC messages in one POST: call rows are logged after the call, so a big batch would all see the old count. */
 export const MAX_BATCH = 10;
@@ -28,13 +29,10 @@ export const LEAK_CHECK_CLIENT_ID = "mcpc_leak_check";
 export const PROACTIVE_CLIENT_ID = "mcpc_morning_brief";
 
 export const RATE_MINUTE_MESSAGE = "Too many requests — wait a minute. (Limit: 60 AI questions per minute per person.)";
-export const RATE_DAY_MESSAGE = "Daily limit reached. (Limit: 3,000 AI questions per person per day; it resets at midnight Malaysia time.)";
 
-/** Over a limit → the message to show; under → null. */
-export function rateDecision(lastMinute: number, today: number, perMinute = RATE_PER_MINUTE, perDay = RATE_PER_DAY): string | null {
-  if (today >= perDay) return RATE_DAY_MESSAGE;
-  if (lastMinute >= perMinute) return RATE_MINUTE_MESSAGE;
-  return null;
+/** Over the per-minute limit → the message to show; under → null. */
+export function rateDecision(lastMinute: number, perMinute = RATE_PER_MINUTE): string | null {
+  return lastMinute >= perMinute ? RATE_MINUTE_MESSAGE : null;
 }
 
 /** Malaysia midnight (UTC+8) of `now`, as an ISO instant. */

@@ -1,6 +1,9 @@
 import { NUMBERS_NOT_LOADED } from "@/lib/load-failures";
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { SERVICE_FEED_URL } from "@/lib/dashboard-feed-urls";
+import { useRevalidateOnShow } from "./keep-alive";
+import { FrameCard, FrameTiles } from "@/components/ui/frame-card";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Search } from "lucide-react";
@@ -66,10 +69,12 @@ function StatusPill({ status }: { status: string }) {
 
 const APPROVAL_STYLE: Record<string, string> = { PENDING: "#9C6F1E", APPROVED: "#4F7C3A", REJECTED: "#9A3A2D" };
 
-export function ServiceView({
+function ServiceViewImpl({
   period, sub, onPeriodChange,
 }: { period: Period; sub: ServiceSub; onPeriodChange: (p: Period) => void }) {
-  const { data, loading, error } = useCachedJson<Feed>("/api/dashboard/prototype", 300, { retryStale: true });
+  const { data, loading, error, refresh } = useCachedJson<Feed>(SERVICE_FEED_URL, 300, { retryStale: true });
+  // A kept-alive tab shown again with nothing good retries, as a remount did.
+  useRevalidateOnShow(!data || !!error, refresh);
   const [search, setSearch] = useState("");
   // Root-cause key clicked on Top issues; narrows the Report's case list only.
   const [causeFilter, setCauseFilter] = useState<string | null>(null);
@@ -101,7 +106,37 @@ export function ServiceView({
   );
   const pendingApprovals = cases.filter((c) => c.approvalStatus === "PENDING").length;
 
-  if (loading) return <div className="py-16 text-center text-sm text-[#6B7280]">Loading…</div>;
+  // One element identity across renders, so the memoised performance panel
+  // (and the chart cards inside it) skip re-rendering while the user types in
+  // the case search box below. Same children, same props.
+  const afterKpis = useMemo(
+    () => (
+      <>
+        <ServiceSlaBoard />
+        <DefectRateCard cases={cases} shipped={slice?.shipped} period={period} />
+        <ServiceIssuesPanel cases={logged} period={period} />
+      </>
+    ),
+    [cases, slice?.shipped, logged, period],
+  );
+
+  // Stale-while-revalidate: `loading` is only true when NOTHING is cached, but
+  // gate on the data too so a held cached copy always paints instantly.
+  if (!data && loading) {
+    return (
+      <div className="space-y-4 max-md:space-y-3">
+        <h2 className="text-lg font-semibold text-[#1F1D1B]">Service</h2>
+        {sub === "overdue" ? (
+          <>
+            <FrameTiles labels={["Overdue cases", "Worst", "Pending approvals"]} className="grid grid-cols-2 sm:grid-cols-3 gap-3" />
+            <FrameCard title="Overdue service cases, worst first" columns={["Case", "Customer", "Issue", "Logged", "Status", "Age", "Days overdue"]} />
+          </>
+        ) : (
+          <FrameCard title="Service cases logged" columns={["Case", "Customer", "Issue", "Category", "Logged", "Status", "Approval"]} />
+        )}
+      </div>
+    );
+  }
   if (error || !data?.success) {
     return (
       <Card className="border-[#F0D9AE] bg-[#FDF3E4]">
@@ -149,13 +184,7 @@ export function ServiceView({
             slice={slice}
             period={period}
             onPeriodChange={onPeriodChange}
-            afterKpis={
-              <>
-                <ServiceSlaBoard />
-                <DefectRateCard cases={cases} shipped={slice?.shipped} period={period} />
-                <ServiceIssuesPanel cases={logged} period={period} />
-              </>
-            }
+            afterKpis={afterKpis}
           />
 
         </>
@@ -275,3 +304,7 @@ export function ServiceView({
     </div>
   );
 }
+
+// Memoised (dashboard memo pass, 2026-12-26): pure render-skip when props are
+// unchanged — no visual or behavioural change.
+export const ServiceView = memo(ServiceViewImpl);

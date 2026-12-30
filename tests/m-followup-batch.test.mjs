@@ -26,11 +26,11 @@ test("M6: customer / employee / return links open the existing mobile screen, ne
   assert.equal(toMobilePath("/customers?edit=C-7"), "/m/customers/C-7");
   assert.equal(toMobilePath("/customers/C-7"), "/m/customers/C-7");
   assert.equal(toMobilePath("/customers"), "/m/customers");
-  assert.equal(toMobilePath("/customers/new"), "/m/customers", "a literal sub-route is not an id");
+  assert.equal(toMobilePath("/customers/new"), null, "a literal sub-route is not an id");
   assert.equal(toMobilePath("/employees"), "/m/employees");
-  assert.equal(toMobilePath("/employees/W-1"), "/m/employees");
-  assert.equal(toMobilePath("/delivery-returns/DR-1"), "/m/delivery");
-  assert.equal(toMobilePath("/procurement/grn"), null, "literal desktop sub-routes stay unmapped (pinned by mobile-updates)");
+  assert.equal(toMobilePath("/employees/W-1"), null, "the computer app has no such page");
+  assert.equal(toMobilePath("/delivery-returns/DR-1"), null, "returns have their own full page, not the Delivery list");
+  assert.equal(toMobilePath("/procurement/grn"), "/m/procurement?sec=grn", "goods receipts are a tab of the phone screen");
 });
 
 test("M6: previously mapped links and the unsafe-link rules are unchanged", () => {
@@ -105,7 +105,8 @@ test("M7: a failed meeting upload is retried on its own meeting id, never by sav
 
 test("M13: lone small controls use the existing m-hit class (no new component)", () => {
   assert.match(read("src/pages/m/components/QrModal.tsx"), /className="m-hit"\s+onClick=\{onClose\}/);
-  assert.match(read("src/pages/m/components/ScanSheet.tsx"), /className="m-hit"\s+onClick=\{onClose\}/);
+  // The camera screen is shared by all scanners: 48 px buttons.
+  assert.match(read("src/components/scan-overlay.tsx"), /const ROUND = "flex h-12 w-12 /);
   const sheets = read("src/pages/m/screens/comms/meetings/MeetSheets.tsx");
   assert.match(sheets, /className="m-hit" onClick=\{\(\) => onRoomFilter/);
   assert.match(sheets, /className="m-hit" disabled=\{saving\} onClick=\{\(\) => onMove/);
@@ -122,10 +123,8 @@ test("M17: Delivery Return rows are read-only and nothing on the phone navigates
   assert.doesNotMatch(mods, /label: "Copy SO"/);
 });
 
-test("M16: no comment claims a ComingSoon detail that is not mounted; Home.tsx is marked unmounted", () => {
+test("M16: no comment claims a ComingSoon detail that is not mounted", () => {
   for (const f of ["src/pages/m/config/modules.ts", "src/pages/m/config/types.ts", "src/pages/m/screens/DocumentDetailScreen.tsx"]) {
     assert.doesNotMatch(read(f), /ComingSoon/, f);
   }
-  assert.match(read("src/pages/m/screens/Home.tsx"), /NOT MOUNTED/);
-  assert.match(read("src/pages/m/screens/HomePhone.tsx"), /NOT MOUNTED/);
 });

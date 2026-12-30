@@ -74,7 +74,7 @@ test("a journal keeps a Reference of its own (create, draft edit, read)", () => 
   const post = slice(api, 'app.post("/journals", async (c) => {', 'app.get("/journals/:id"');
   assert.match(post, /await ensureJournalReferenceColumn\(c\.var\.DB\);/);
   assert.match(post, /INSERT INTO journal_entries \(id, entryNo, date, description, reference, status, createdBy, orgId\)/);
-  assert.match(post, /\.bind\(id, entryNo, date, description, normaliseReference\(body\.reference\), createdBy, orgId\)/);
+  assert.match(post, /\.bind\(id, no, date, description, normaliseReference\(body\.reference\), createdBy, orgId\)/);
   const put = slice(api, 'app.put("/journals/:id"', 'app.post("/journals/:id/lifecycle"');
   assert.match(put, /if \(body\.date !== undefined \|\| body\.description !== undefined \|\| body\.reference !== undefined\) \{\n\s+await ensureJournalReferenceColumn\(c\.var\.DB\);/);
   assert.match(put, /"UPDATE journal_entries SET date = \?, description = \?, reference = \? WHERE id = \?"/);

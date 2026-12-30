@@ -87,6 +87,8 @@ const ALLOWED_STATUSES = new Set([
 // for an audit / "what did we resolve last week" view).
 // ---------------------------------------------------------------------------
 app.get("/review-queue", async (c) => {
+  const denied = await requirePermission(c, "users", "read");
+  if (denied) return denied;
   const orgId = getOrgId(c);
   const statusParam = (c.req.query("status") ?? "PENDING").toUpperCase();
   const limitParam = parseInt(c.req.query("limit") ?? "", 10);

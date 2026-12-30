@@ -14,6 +14,7 @@
 // /today powers the fast top section; /history powers the bottom
 // dashboard and refetches whenever the range changes.
 // ============================================================
+import { WorkerNotLoaded, WorkerSlowLoad } from "@/components/worker/slow-load";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -29,10 +30,12 @@ import {
 } from "lucide-react";
 import { useT, useWorkerLang, workerError } from "@/lib/worker-i18n";
 import { workerFetch, WORKER_ME_KEY } from "@/layouts/WorkerLayout";
+import { onlyOfToday, saveWorkerCopy, signedInWorker, workerCopy } from "@/lib/worker-copies";
 import {
   AnnouncementMedia,
   type Announcement,
 } from "./announcement-media";
+import { ReportAnnouncement } from "./report-announcement";
 import { AnnouncementCategoryBadge } from "@/components/announcement-category-badge";
 import { deriveWipName } from "@/lib/wip-name";
 import { compressImage } from "@/lib/image-compress";
@@ -41,7 +44,12 @@ import { DeptDayCard, type DeptDay } from "./dept-day-card";
 import { OutsourceTaskTile } from "./outsource-task-tile";
 import { fmtHours } from "./hours-model";
 import { ask, isLastAsked, replyOrder, takeUnlessOlder } from "./reply-order";
+import { whyLost } from "./lost";
+import { TRY_AGAIN_MS, isRenewing } from "./use-worker-answer";
+import type { Lost } from "./scan-types";
 import { deptLabel } from "@/lib/status-labels";
+import { mytWallClock, todayYmdMY } from "@/lib/utils";
+import { clockOutIsEarly } from "@/lib/punch-early";
 
 // workerFetch handles auth + 401 redirect, but we still want runtime-typed
 // JSON parsing on top — cast through a passthrough envelope schema.
@@ -231,7 +239,7 @@ async function getPunchLocation(
     // enableHighAccuracy:false → uses wifi/cell, not just GPS satellites, so a
     // fix arrives INDOORS (high-accuracy GPS often times out on a factory floor
     // and left every punch with null location). ±50-100m is usually enough for the
-    // factory fence (150 m). Longer timeout so a slow first fix still lands.
+    // factory fence (200 m). Longer timeout so a slow first fix still lands.
     // maximumAge:60000 → reuse a fix from the last 60s instead of spinning a
     // fresh GPS request on a rapid second punch.
     navigator.geolocation.getCurrentPosition(
@@ -246,32 +254,26 @@ async function getPunchLocation(
 // We don't keep a per-worker read table server-side; the unread dot is purely
 // a phone-local memory of which announcement ids this device has opened.
 // ---------------------------------------------------------------------------
-// Worker-portal READ caches (perf 2026-06-30). The home tab used to show a
-// blank "Loading…" + full refetch on every visit; on weak factory wifi that's
-// the laggy feel the owner reported. These cache ONLY the read/display data
-// (/today, /announcements) for instant paint, then revalidate in the
-// background. CRITICAL: punch / scan / selfie upload are POSTs that NEVER go
-// through this — and the punch handler already calls refreshToday() right after
-// a successful punch, which overwrites BOTH state and this cache, so a worker
-// always sees their own fresh punch, never a stale "not clocked in".
-const TODAY_CACHE_KEY = "hookka.worker.todayCache";
-const ANN_CACHE_KEY = "hookka.worker.annCache";
-function readCache<T>(key: string): T | null {
-  try {
-    const raw = localStorage.getItem(key);
-    if (raw) return JSON.parse(raw) as T;
-  } catch {
-    /* ignore corrupt/unavailable storage */
-  }
-  return null;
-}
-function writeCache(key: string, val: unknown): void {
-  try {
-    localStorage.setItem(key, JSON.stringify(val));
-  } catch {
-    /* ignore quota / private-mode */
-  }
-}
+// The home page opens with what it showed last time (src/lib/worker-copies.ts), then
+// asks the server. A punch is a POST and never goes through this; right after it
+// refreshToday() replaces both the screen and the copy, so a worker always sees their
+// own fresh punch.
+const TODAY_COPY = "today";
+const ANN_COPY = "announcements";
+const MONTH_COPY = "home-month";
+const todayCopy = (): TodayData | null => {
+  const d = workerCopy(TODAY_COPY) as TodayData | null;
+  return d?.worker ? onlyOfToday(d, todayYmdMY()) : null;
+};
+const announcementsCopy = () => {
+  const list = workerCopy(ANN_COPY);
+  return Array.isArray(list) ? (list as Announcement[]) : [];
+};
+/** The figures from the 1st, as they were when this phone last opened the page. */
+const monthCopy = (from: string) => {
+  const h = workerCopy(MONTH_COPY) as HistoryData | null;
+  return h?.range?.from === from && h.totals && Array.isArray(h.completed) ? h : null;
+};
 
 const SEEN_ANN_KEY = "hookka.worker.seenAnnouncements";
 function readSeenAnnouncements(): Set<string> {
@@ -487,18 +489,17 @@ export default function WorkerHomePage() {
   // Seed from cache for instant paint; only show the full-page spinner when we
   // have nothing cached yet. refreshToday() (on mount + after every punch)
   // revalidates and rewrites the cache.
-  const [data, setData] = useState<TodayData | null>(() =>
-    readCache<TodayData>(TODAY_CACHE_KEY),
-  );
-  const [loading, setLoading] = useState(
-    () => readCache<TodayData>(TODAY_CACHE_KEY) === null,
-  );
+  const [data, setData] = useState(todayCopy);
+  const [loading, setLoading] = useState(data === null);
+  const [lost, setLost] = useState<Lost | undefined>(undefined);
   const [clocking, setClocking] = useState(false);
   // Inline punch feedback (e.g. "take a photo first"). Cleared on next attempt.
   const [clockErr, setClockErr] = useState<string | null>(null);
   // Punch refused for having no location → a popup in the worker's language
   // (owner 2026-11-23: 「打卡不到 记得要有弹窗 并且是跟着语言的」).
   const [locPopup, setLocPopup] = useState(false);
+  // Clock Out tapped within the first hour: asked first, see lib/punch-early.ts.
+  const [askOut, setAskOut] = useState(false);
 
   // Dashboard date range — defaults to THIS MONTH (owner 2026-06-12), so the
   // stat cards read as the month-to-date the worker's pay estimate covers.
@@ -507,14 +508,14 @@ export default function WorkerHomePage() {
     return ymd(new Date(n.getFullYear(), n.getMonth(), 1));
   });
   const [to, setTo] = useState<string>(() => ymd(new Date()));
-  const [hist, setHist] = useState<HistoryData | null>(null);
+  const [thisMonth] = useState({ from, to });
+  const [hist, setHist] = useState(() => monthCopy(from));
+  const [rangeTooLong, setRangeTooLong] = useState(false);
   // Tap-to-expand share roster on Completed Products.
   const [openShare, setOpenShare] = useState<string | null>(null);
 
   // ---- Announcements (Feature A) ----
-  const [announcements, setAnnouncements] = useState<Announcement[]>(
-    () => readCache<Announcement[]>(ANN_CACHE_KEY) ?? [],
-  );
+  const [announcements, setAnnouncements] = useState(announcementsCopy);
   // Per-announcement collapse (owner 2026-06-26: long announcements eat the
   // screen — tap the header to fold/unfold, same as the Standard Times card).
   // Holds the COLLAPSED ids; default is expanded (id absent → open).
@@ -551,16 +552,18 @@ export default function WorkerHomePage() {
   const historyOrder = useRef(replyOrder());
   const refreshToday = useCallback(async () => {
     const n = ask(todayOrder.current);
+    const worker = signedInWorker();
     try {
       const res = await workerFetch("/api/worker/today");
       const raw = await res.json();
       const j = TodayEnvelope.parse(raw);
       if (j.success && takeUnlessOlder(todayOrder.current, n)) {
         setData(j.data as TodayData);
-        writeCache(TODAY_CACHE_KEY, j.data);
+        saveWorkerCopy(worker, TODAY_COPY, j.data);
       }
-    } catch {
-      /* keep what is there; the frame says it could not be loaded */
+    } catch (e) {
+      // What is there stays; the frame says it could not be loaded.
+      setLost(whyLost(e));
     } finally {
       setLoading(false);
     }
@@ -571,18 +574,38 @@ export default function WorkerHomePage() {
   // Worst case: the Performance dashboard just doesn't render.
   const refreshHistory = useCallback(async (f: string, tto: string) => {
     const n = ask(historyOrder.current);
-    try {
-      const res = await workerFetch(
-        `/api/worker/history?from=${encodeURIComponent(f)}&to=${encodeURIComponent(tto)}`,
-      );
-      const raw = await res.json();
-      const j = HistoryEnvelope.parse(raw);
-      // Another range was chosen meanwhile: this answer is not for what is shown.
-      if (j.success && isLastAsked(historyOrder.current, n)) setHist(j.data as HistoryData);
-    } catch {
-      /* leave hist as-is */
-    }
-  }, []);
+    const worker = signedInWorker();
+    const load = async (last: boolean) => {
+      try {
+        const res = await workerFetch(
+          `/api/worker/history?from=${encodeURIComponent(f)}&to=${encodeURIComponent(tto)}`,
+        );
+        const raw = await res.json();
+        const j = HistoryEnvelope.parse(raw);
+        // Another range was chosen meanwhile: this answer is not for what is shown.
+        if (isLastAsked(historyOrder.current, n)) {
+          if (j.success) {
+            setHist(j.data as HistoryData);
+            if (f === thisMonth.from && tto === thisMonth.to) saveWorkerCopy(worker, MONTH_COPY, j.data);
+          }
+          const tooLong = (j as { code?: unknown }).code === "RANGE_TOO_LONG";
+          setRangeTooLong(tooLong);
+          // Refused: the figures on screen belong to another range.
+          if (tooLong) setHist(null);
+          if (isRenewing(raw) && !last) {
+            // eslint-disable-next-line no-restricted-syntax -- the one follow-up of an answer the server is making again
+            setTimeout(() => {
+              if (isLastAsked(historyOrder.current, n)) void load(true);
+            }, TRY_AGAIN_MS);
+          }
+        }
+      } catch {
+        /* leave hist as-is */
+        if (isLastAsked(historyOrder.current, n)) setRangeTooLong(false);
+      }
+    };
+    await load(false);
+  }, [thisMonth]);
 
   // Active announcements — best-effort; a failure just leaves the banner empty
   // and never strands the page (same posture as /history).
@@ -604,6 +627,7 @@ export default function WorkerHomePage() {
   //     legitimate re-pop (office "Remind") is decided in the popup gate by
   //     comparing each notice's server `remindedAt` against the local ack time.
   const refreshAnnouncements = useCallback(async () => {
+    const worker = signedInWorker();
     try {
       const res = await workerFetch("/api/worker/announcements");
       const raw = await res.json();
@@ -611,7 +635,7 @@ export default function WorkerHomePage() {
       if (j.success && Array.isArray(j.data)) {
         const list = j.data as Announcement[];
         setAnnouncements(list);
-        writeCache(ANN_CACHE_KEY, list);
+        saveWorkerCopy(worker, ANN_COPY, list);
         const serverAcked = (j as { ackedIds?: unknown }).ackedIds;
         if (Array.isArray(serverAcked)) {
           const serverIds = serverAcked.filter(
@@ -664,6 +688,19 @@ export default function WorkerHomePage() {
     void refreshQcDue();
   }, [refreshToday, refreshAnnouncements, refreshQcDue]);
 
+  // Back in the wifi, or the phone is opened again: today's punch and pieces come by themselves.
+  useEffect(() => {
+    const back = () => {
+      if (!document.hidden) void refreshToday();
+    };
+    window.addEventListener("online", back);
+    document.addEventListener("visibilitychange", back);
+    return () => {
+      window.removeEventListener("online", back);
+      document.removeEventListener("visibilitychange", back);
+    };
+  }, [refreshToday]);
+
   // Feature B — proactively request location ONCE on app open. This prompts a
   // worker who hasn't decided yet (so their punch stamps "At factory"); a
   // worker who already granted resolves "granted" silently (no banner); a hard
@@ -684,11 +721,9 @@ export default function WorkerHomePage() {
   }, []);
   /* eslint-enable react-hooks/set-state-in-effect */
 
-  /* eslint-disable react-hooks/set-state-in-effect -- refresh history when date range changes; setState lives inside the async callback */
   useEffect(() => {
     refreshHistory(from, to);
   }, [refreshHistory, from, to]);
-  /* eslint-enable react-hooks/set-state-in-effect */
 
   async function handleClock(action: "CLOCK_IN" | "CLOCK_OUT") {
     setClocking(true);
@@ -736,6 +771,10 @@ export default function WorkerHomePage() {
         error?: string;
       } | null;
       if (!res.ok || (j && j.success === false)) {
+        if ((j as { code?: string } | null)?.code === "PHOTO_REQUIRED") {
+          setClockErr(t("home.photoRequired"));
+          return;
+        }
         if ((j as { code?: string } | null)?.code === "LOCATION_REQUIRED") {
           setLocPopup(true);
           return;
@@ -853,14 +892,10 @@ export default function WorkerHomePage() {
   }, []);
 
   if (loading) {
-    return (
-      <div className="pt-8 text-center text-[#5A5550]">{t("common.loading")}</div>
-    );
+    return <WorkerSlowLoad loading onRetry={() => { void refreshToday(); }} t={t} />;
   }
   if (!data) {
-    return (
-      <div className="pt-8 text-center text-[#9A3A2D]">{t("common.error")}</div>
-    );
+    return <WorkerNotLoaded lost={lost} onRetry={() => { setLoading(true); void refreshToday(); }} t={t} />;
   }
 
   const displayName = cachedName || data.worker.name;
@@ -1012,6 +1047,40 @@ export default function WorkerHomePage() {
         </div>
       )}
 
+      {/* Clocking out so soon is mostly a second tap on the button that was Clock In. */}
+      {askOut && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-labelledby="early-out-title">
+          <div className="w-full max-w-sm overflow-hidden rounded-2xl bg-white shadow-xl">
+            <div className="flex items-center gap-2 bg-[#9C6F1E] px-4 py-3 text-white">
+              <Clock className="h-5 w-5 shrink-0" />
+              <span id="early-out-title" className="text-base font-bold">{t("home.earlyOutTitle")}</span>
+            </div>
+            <p className="px-4 py-3 text-base font-semibold text-[#1F1D1B]">
+              {t("home.earlyOutText").replace("{time}", data.attendance?.clockIn ?? "")}
+            </p>
+            <div className="space-y-2 px-4 pb-4 pt-1">
+              <button
+                type="button"
+                onClick={() => setAskOut(false)}
+                className="min-h-14 w-full rounded-xl bg-[#3E6570] px-3 py-2 text-base font-bold text-white active:translate-y-[1px]"
+              >
+                {t("home.earlyOutStay")}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAskOut(false);
+                  void handleClock("CLOCK_OUT");
+                }}
+                className="min-h-12 w-full rounded-xl border border-[#D8D1C3] bg-white px-3 py-2 text-base font-semibold text-[#374151]"
+              >
+                {t("home.earlyOutGo")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Greeting */}
       <div>
         <p className="text-sm text-[#5A5550]">{t("home.hello")},</p>
@@ -1110,6 +1179,7 @@ export default function WorkerHomePage() {
                         </p>
                       )}
                       <AnnouncementMedia attachments={a.attachments} />
+                      <ReportAnnouncement id={a.id} />
                     </div>
                   )}
                 </li>
@@ -1200,7 +1270,10 @@ export default function WorkerHomePage() {
             {!clockedOut && (
               <button
                 type="button"
-                onClick={() => handleClock("CLOCK_OUT")}
+                onClick={() => {
+                  if (clockOutIsEarly(data.attendance?.clockIn, mytWallClock().toISOString().slice(11, 16))) setAskOut(true);
+                  else void handleClock("CLOCK_OUT");
+                }}
                 disabled={clocking}
                 className="block w-full h-20 rounded-xl bg-[#3E6570] hover:bg-[#355863] text-white text-xl font-bold tracking-wide shadow-md active:shadow-sm active:translate-y-[1px] transition-all disabled:opacity-60"
               >
@@ -1374,6 +1447,12 @@ export default function WorkerHomePage() {
           <Chip onClick={() => setPreset("lastMonth")}>{t("pay.lastMonth")}</Chip>
         </div>
       </div>
+
+      {rangeTooLong && (
+        <p role="alert" className="text-sm font-medium text-[#9A3A2D] text-center">
+          {t("home.rangeTooLong")}
+        </p>
+      )}
 
       {/* KPI row */}
       {hist && (

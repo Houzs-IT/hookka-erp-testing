@@ -14,10 +14,12 @@
 //   DELIVERED    incomplete: Complete & invoice (/resolve-incomplete)
 //                otherwise: Convert to Invoice — opens New Invoice with this
 //                DO picked (POST /api/invoices), as desktop does
+//   CANCELLED    Revive as Draft (POST /:id/revive)
 // Lorry: DRAFT / LOADED. Capture POD: LOADED / IN_TRANSIT / DELIVERED w/o POD.
 // Customer notices follow a move to Dispatched / Delivered, as on the desktop
 // list; a toast says "emailed" only when the server queued one.
-// Edit / Cancel DO / Reverse status are on the desktop page only for now.
+// Ways back, in their own block below: Reverse to Pending Dispatch (LOADED / IN_TRANSIT),
+// Reverse to Dispatched (DELIVERED / INVOICED), Cancel. Edit is on desktop only for now.
 // Actions show only with delivery-orders:update; the API still decides.
 //
 // Responsive: phone column; tablet = a centred column, or the right pane of
@@ -26,12 +28,14 @@
 import { useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
-  Box, Building2, CalendarCheck, CalendarClock, Check, ChevronRight, CircleCheck, ClipboardList, CloudOff, Download, Ellipsis,
+  ArchiveRestore, Box, Building2, CalendarCheck, CalendarClock, Check, ChevronRight, CircleCheck, CircleX, ClipboardList, CloudOff, Download, Ellipsis,
   FileSignature, Files, Image, Lock, MapPin, MapPinned, Package, PackageCheck, PenLine, Phone, QrCode, ReceiptText, Send, Truck,
-  TriangleAlert, User,
+  TriangleAlert, Undo2, User,
 } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { parseRepairScope, repairPartsLabel } from "@/lib/repair-scope";
+import { cameBackRefusal } from "@/lib/delivery-return-qty";
+import { REVIVE_DO_LABEL, reviveDoDone, reviveDoTitle } from "@/lib/do-revive";
 import { usePermissions } from "@/lib/use-permission";
 import type { ProofOfDelivery } from "@/types";
 import { FormSheet, MobileHeader, QrModal, Sheet } from "../../components";
@@ -43,9 +47,9 @@ import {
   rows, s, timeline, totalM3, totalQty,
   type DoActionKey, type RawRow,
 } from "../../lib/do-mobile";
-import { notifyCustomers, noticeToast, putLorry, putPod, putStatus, refreshDeliveryCaches, resolveIncomplete, type WriteResult } from "./actions";
+import { notifyCustomers, noticeToast, putLorry, putPod, putStatus, refreshDeliveryCaches, resolveIncomplete, reverseToDispatched, reviveDo, type WriteResult } from "./actions";
 import { DeliveryPodSheet } from "./DeliveryPodSheet";
-import { newInvoiceSpec } from "../../config/forms";
+import { newInvoiceSpec, newLorrySpec } from "../../config/forms";
 import type { FormSpec } from "../../config/form-types";
 import { FlagPill, Notice, RadioRow, SheetFooter, SheetSub, Surface, TilePill } from "./ui";
 import { DL, SHADOW_BLOCK, SHADOW_MENU, SHADOW_ROUND, SHADOW_SECTION, T, pill, sem, toneOf } from "./ui-tokens";
@@ -62,6 +66,10 @@ const ACTION_ICON: Record<DoActionKey, typeof Send> = {
   DELIVER: CircleCheck,
   RESOLVE: CircleCheck,
   CONVERT_INVOICE: ReceiptText,
+  REVIVE: ArchiveRestore,
+  TO_DRAFT: Undo2,
+  TO_DISPATCHED: Undo2,
+  CANCEL: CircleX,
 };
 
 const CONFIRM_TITLE: Record<DoActionKey, string> = {
@@ -70,6 +78,10 @@ const CONFIRM_TITLE: Record<DoActionKey, string> = {
   DELIVER: "Mark Delivered",
   RESOLVE: "Mark documents complete & invoice",
   CONVERT_INVOICE: "Convert to Invoice",
+  REVIVE: REVIVE_DO_LABEL,
+  TO_DRAFT: "Reverse to Pending Dispatch?",
+  TO_DISPATCHED: "Reverse to Dispatched?",
+  CANCEL: "Cancel this delivery order?",
 };
 
 const CONFIRM_LABEL: Record<DoActionKey, string> = {
@@ -78,6 +90,10 @@ const CONFIRM_LABEL: Record<DoActionKey, string> = {
   DELIVER: "Mark Delivered",
   RESOLVE: "Complete & invoice",
   CONVERT_INVOICE: "Convert to Invoice",
+  REVIVE: REVIVE_DO_LABEL,
+  TO_DRAFT: "Reverse",
+  TO_DISPATCHED: "Reverse",
+  CANCEL: "Yes, cancel DO",
 };
 
 export function DeliveryDetailPhone() {
@@ -226,6 +242,8 @@ export function DeliveryDetailPhone() {
     refresh();
     const st = s(res.data, "status");
     toast.show(res.warning ?? okMsg(st), res.warning ? "warning" : "success");
+    const held = s(res.data, "invoiceHeld");
+    if (held) toast.show(held, "warning");
     if (notify) {
       void notifyCustomers([res.data ?? doc], notify).then((queued) => {
         const msg = noticeToast(queued, notify);
@@ -243,11 +261,19 @@ export function DeliveryDetailPhone() {
     // BUG-2026-12-01-642: Convert to Invoice opens the New Invoice form with this DO
     // picked, so the invoice is really created (POST /api/invoices) — the same path
     // desktop uses since BUG-2026-11-27-595. A bare PUT status=INVOICED is refused.
+    if (key === "CONVERT_INVOICE" && doc.nothingToInvoice === true) {
+      toast.show(cameBackRefusal(doNo), "warning");
+      return;
+    }
+    if (key === "CONVERT_INVOICE" && s(doc, "invoiceHeld")) {
+      toast.show(s(doc, "invoiceHeld"), "warning");
+      return;
+    }
     if (key === "CONVERT_INVOICE") {
       setInvoiceSpec(newInvoiceSpec(docId));
       return;
     }
-    const ok = await confirmSheet.confirm({ title: CONFIRM_TITLE[key], sub: doNo, lines: actionConfirmLines(key), confirmLabel: CONFIRM_LABEL[key] });
+    const ok = await confirmSheet.confirm({ title: key === "REVIVE" ? reviveDoTitle(doNo) : CONFIRM_TITLE[key], sub: doNo, lines: actionConfirmLines(key), confirmLabel: CONFIRM_LABEL[key] });
     if (!ok) return;
     setBusy(true);
     if (key === "RESOLVE") {
@@ -256,13 +282,30 @@ export function DeliveryDetailPhone() {
       await after(res, (st) => (st === "INVOICED" ? "Documents marked complete — invoice created." : "Documents marked complete."));
       return;
     }
+    if (key === "REVIVE") {
+      const res = await reviveDo(docId);
+      setBusy(false);
+      // Refused because someone else moved it: show what it is now.
+      if (!res.ok) refresh();
+      await after(res, () => reviveDoDone(doNo));
+      return;
+    }
+    if (key === "TO_DISPATCHED") {
+      const res = await reverseToDispatched(docId);
+      setBusy(false);
+      if (!res.ok) refresh();
+      await after(res, () => `${doNo} is back in Dispatched`);
+      return;
+    }
     const res = await putStatus(docId, ACTION_TARGET[key], credit.ask, status);
     if (!res.ok && res.error.startsWith("Someone else already moved")) refresh();
     setBusy(false);
-    const msg: Record<Exclude<DoActionKey, "RESOLVE" | "CONVERT_INVOICE">, (st: string) => string> = {
+    const msg: Record<Exclude<DoActionKey, "RESOLVE" | "CONVERT_INVOICE" | "REVIVE" | "TO_DISPATCHED">, (st: string) => string> = {
       LOAD: () => `${doNo} dispatched`,
       DISPATCH: () => `${doNo} in transit`,
       DELIVER: (st) => (st === "INVOICED" ? `${doNo} delivered — invoice created` : `${doNo} delivered`),
+      TO_DRAFT: () => `${doNo} is back in Pending Dispatch`,
+      CANCEL: () => `${doNo} cancelled. Its items can go on a new delivery order.`,
     };
     await after(res, msg[key], key === "LOAD" ? "DISPATCHED" : key === "DELIVER" ? "DELIVERED" : undefined);
   };
@@ -420,7 +463,7 @@ export function DeliveryDetailPhone() {
                       >
                         {done ? <Check size={13} strokeWidth={3} /> : cur ? <span style={{ width: 8, height: 8, borderRadius: "50%", background: "#FFFFFF" }} /> : i + 1}
                       </span>
-                      <span style={{ marginTop: 7, maxWidth: "100%", textAlign: "center", fontSize: 10.5, lineHeight: 1.3, fontWeight: cur ? 700 : 600, color: pend ? M.ink : M.raisin }}>
+                      <span style={{ marginTop: 7, maxWidth: "100%", textAlign: "center", fontSize: "clamp(9.5px, 2.8vw, 10.5px)", lineHeight: 1.3, fontWeight: cur ? 700 : 600, color: pend ? M.ink : M.raisin }}>
                         {st.label}
                       </span>
                       {st.when ? <span style={{ marginTop: 2, fontSize: 10, color: M.ink, whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>{fmtShort(st.when)}</span> : null}
@@ -432,7 +475,7 @@ export function DeliveryDetailPhone() {
               <div style={{ display: "flex", gap: 11, alignItems: "flex-start", padding: "11px 12px", borderRadius: 12, background: M.paper }}>
                 <span aria-hidden style={{ width: 10, height: 10, flex: "none", borderRadius: "50%", background: sem("danger"), marginTop: 4 }} />
                 <div style={{ fontSize: 12.5, lineHeight: 1.45, color: DL.body }}>
-                  <span style={{ fontWeight: 700, color: M.raisin }}>Cancelled.</span> Terminal status — its production orders were released for future delivery orders.
+                  <span style={{ fontWeight: 700, color: M.raisin }}>Cancelled.</span> Its production orders were released for other delivery orders.{canUpdate ? ` To bring it back, open the menu at the top right and tap ${REVIVE_DO_LABEL}.` : ""}
                 </div>
               </div>
             )}
@@ -621,6 +664,23 @@ export function DeliveryDetailPhone() {
           <MenuRow icon={Download} label="Download DO PDF" onClick={() => void downloadDo()} />
           <MenuRow icon={ClipboardList} label="Print packing list" onClick={() => void printPacking()} />
         </div>
+        {canUpdate && acts.back.length > 0 ? (
+          <div aria-label="Undo this delivery order" style={{ background: M.card, borderRadius: 16, overflow: "hidden", boxShadow: SHADOW_MENU, marginTop: 12 }}>
+            {acts.back.map((a, i) => (
+              <MenuRow
+                key={a.key}
+                icon={ACTION_ICON[a.key]}
+                label={busy ? "Working…" : a.label}
+                first={i === 0}
+                disabled={busy}
+                onClick={() => {
+                  setMoreOpen(false);
+                  void run(a.key);
+                }}
+              />
+            ))}
+          </div>
+        ) : null}
       </Sheet>
 
       <Sheet open={photosOpen} onClose={() => setPhotosOpen(false)} title="Delivery photos">
@@ -839,6 +899,7 @@ function LorrySheet({
   const lorries = useCachedJson<{ success?: boolean; data?: RawRow[] } | RawRow[]>(open ? "/api/lorries" : null);
   const list = Array.isArray(lorries.data) ? (lorries.data as RawRow[]) : rows((lorries.data as { data?: RawRow[] } | null)?.data);
   const [pick, setPick] = useState("");
+  const [addSpec, setAddSpec] = useState<FormSpec | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [lastOpen, setLastOpen] = useState(open);
@@ -848,13 +909,15 @@ function LorrySheet({
     setErr(null);
   }
   const chosen = pick || current;
+  const { hasPermission } = usePermissions();
   return (
-    <Sheet open={open} onClose={busy ? () => undefined : onClose} title="Assign lorry">
+    <>
+    <Sheet unsaved="typed" open={open} onClose={busy ? () => undefined : onClose} title="Assign lorry">
       <SheetSub>{doNo}</SheetSub>
       {lorries.loading && !lorries.data ? (
         <div style={{ fontSize: 12.5, color: M.ink }}>Loading lorries…</div>
       ) : list.length === 0 ? (
-        <Notice>No lorries set up. Add them on desktop.</Notice>
+        <Notice>No lorries set up.</Notice>
       ) : (
         <div role="radiogroup" aria-label="Lorry" style={{ display: "grid", gap: 6 }}>
           {list.map((l) => (
@@ -868,6 +931,11 @@ function LorrySheet({
           ))}
         </div>
       )}
+      {hasPermission("lorries", "create") ? (
+        <button type="button" onClick={() => setAddSpec(newLorrySpec())} style={{ minHeight: 44, padding: 0, border: "none", background: "none", color: M.taupe, fontFamily: "inherit", fontSize: 13.5, fontWeight: 700, cursor: "pointer" }}>
+          + Add a lorry
+        </button>
+      ) : null}
       {err ? <div role="alert" style={{ marginTop: 10, fontSize: 12.5, fontWeight: 600, color: sem("danger") }}>{err}</div> : null}
       <SheetFooter
         onCancel={onClose}
@@ -889,5 +957,7 @@ function LorrySheet({
         }}
       />
     </Sheet>
+    <FormSheet open={!!addSpec} spec={addSpec} onClose={() => setAddSpec(null)} onSaved={() => lorries.refresh()} />
+    </>
   );
 }

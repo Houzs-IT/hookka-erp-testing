@@ -23,6 +23,7 @@ import {
   decideProposals,
 } from "../lib/schedule-proposals";
 import { isAgentPaused, recordAgentRun } from "../lib/agent-console";
+import { capList } from "../lib/list-cap";
 
 const app = new Hono<Env>();
 
@@ -134,11 +135,11 @@ app.get("/proposals", async (c) => {
       `SELECT * FROM schedule_proposals
         WHERE status = ?
         ORDER BY so_ref, dept, jc_id
-        LIMIT 1000`,
+        LIMIT 1001`,
     )
     .bind(status)
     .all<ProposalRow>();
-  const data = (res.results ?? []).map((r) => ({
+  const data = capList(c, res.results, 1000).map((r) => ({
     id: r.id,
     generatedAt: (r.generatedAt ?? r.generated_at),
     jcId: (r.jcId ?? r.jc_id),

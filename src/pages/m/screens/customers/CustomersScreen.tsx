@@ -177,7 +177,7 @@ export function CustomersScreen() {
         <div role="note" style={{ display: "flex", gap: 10, alignItems: "flex-start", margin: "10px 18px 0", padding: "11px 13px", borderRadius: 14, background: "var(--m-inv-gold-box)" }}>
           <Info size={15} strokeWidth={2} color={M.taupe} aria-hidden style={{ flex: "none", marginTop: 1 }} />
           <span style={{ fontSize: 12.5, lineHeight: 1.45, color: M.ink }}>
-            Potential customers come from the Sales Pipeline. They can be quoted, but can’t be used on a sales order until confirmed on desktop.
+            Potential customers come from the Sales Pipeline. They can be quoted, but can’t be used on a sales order until confirmed. Open one and pick Confirm customer in its menu.
           </span>
         </div>
       ) : null}
@@ -376,7 +376,7 @@ function CustomerCard({ r, salesperson, current, onOpen }: { r: RawRow; salesper
       {pot ? (
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 12, padding: "10px 12px", borderRadius: 12, background: "var(--m-inv-gold-box)", fontSize: 12.5, color: M.ink }}>
           <Clock size={14} strokeWidth={2} color="var(--m-inv-warning)" aria-hidden style={{ flex: "none" }} />
-          Not billable yet · confirm on desktop to set credit
+          Not billable yet · confirm the customer to set credit
         </div>
       ) : (
         <div style={{ marginTop: 12, padding: "11px 12px", borderRadius: 12, background: M.paper }}>

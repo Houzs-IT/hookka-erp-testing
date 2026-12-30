@@ -11,11 +11,12 @@
 // Mounted at /api/dashboard/overview. Auth-gated globally; tenant-scoped.
 // ---------------------------------------------------------------------------
 import { employedOnParams, employedOnSql } from "../../lib/employment";
-import { loadDeptCompletedByDay, loadUpholsterySofaSets, type DeptDayCount } from "../lib/dept-completed";
+import { deptCompletedByDay, loadDeptCompletedByDay, loadUpholsterySofaSets, type DeptDayCount } from "../lib/dept-completed";
 import type { SetCount } from "../lib/dept-revenue";
 import { todayYmdMY } from "../../lib/utils";
 import { Hono, type Context } from "hono";
 import { parseDashPeriod } from "../lib/dash-period";
+import { closedMonthReport, isClosedPeriod } from "../lib/closed-month";
 import type { Env } from "../worker";
 import { getOrgId } from "../lib/tenant";
 import { requireReadOrDashboardTab } from "../lib/rbac";
@@ -33,6 +34,7 @@ import {
   readOverviewFeed,
   TRACKED_TABLES,
 } from "../lib/dashboard-snapshot";
+import { freshReads } from "../lib/db-reads";
 import {
   writeStateSnapshot,
   readStateSnapshotForMonth,
@@ -41,6 +43,7 @@ import {
 import { workingDaysBack, workingDaysInRange } from "../lib/working-days";
 import { outsourceMinutesByDay, punchInHeadcountByDay, type CardCredit, type HeadcountWorker, type PunchRow } from "../../lib/capacity-headcount";
 import { loadFinishedOrdersByDay } from "../lib/finished-orders-by-day";
+import { REVENUE_STATUS_SQL } from "../lib/invoice-status-sets";
 import { deliveryBucket, sortBuckets } from "../../lib/delivery-bucket";
 import {
   allocateDocsByCategory,
@@ -53,6 +56,8 @@ import {
   summarizeDeptRevenue,
   weekMonday,
 } from "../lib/dept-revenue";
+import { refusedReads } from "../lib/refused-reads";
+import { PIECES_OUT_SQL } from "../lib/order-pieces-out";
 
 // DO statuses that mean goods have shipped — same set the all-time
 // "Delivered" figure uses (loadDeliveredItemsValueSen) so This-Month
@@ -349,6 +354,7 @@ app.get("/", async (c) => {
                   po.itemCategory AS "cat", po.status AS "poStatus",
                   substr(COALESCE(po.created_at, po.startDate)::text, 1, 10) AS "poBirth",
                   so.status AS "soStatus",
+                  (po.id IN (${PIECES_OUT_SQL})) AS "poOut",
                   COALESCE(so.customerDeliveryDate::text, co.customerDeliveryDate::text) AS "deliveryDate"
              FROM job_cards jc
              LEFT JOIN production_orders po ON po.id = jc.productionOrderId
@@ -371,6 +377,7 @@ app.get("/", async (c) => {
           poStatus: string | null;
           poBirth: string | null;
           soStatus: string | null;
+          poOut?: boolean | number | null;
           deliveryDate: string | null;
         }>(),
       // Active Jobs — still-in-production POs, split Bedframe (units =
@@ -404,6 +411,7 @@ app.get("/", async (c) => {
             WHERE po.orgId = ? AND po.status NOT IN ('COMPLETED','CANCELLED')
               AND (so.status IS NULL
                    OR so.status NOT IN ('INVOICED','SHIPPED','DELIVERED','CLOSED'))
+              AND po.id NOT IN (${PIECES_OUT_SQL})
             GROUP BY po.itemCategory, po.customerName, 3`,
         )
         .bind(orgId)
@@ -589,15 +597,15 @@ app.get("/", async (c) => {
           soTotalSen: number;
           ym: string | null;
         }>(),
-      // Invoiced per month — by invoiceDate, every invoice except
-      // CANCELLED (incl. DRAFT, per Wei Siang: all current invoices are
-      // still DRAFT, so excluding them would leave the line empty).
+      // Invoiced per month — by invoiceDate, billed invoices only
+      // (invoice-status-sets.ts). Drafts were counted while every invoice was
+      // still a draft; none is now.
       db
         .prepare(
           `SELECT substr(invoiceDate::text, 1, 7) AS "ym",
                   COALESCE(SUM(totalSen),0) AS "revenueSen"
              FROM invoices
-            WHERE orgId = ? AND status != 'CANCELLED'
+            WHERE orgId = ? AND status IN (${REVENUE_STATUS_SQL})
               AND invoiceDate IS NOT NULL
             GROUP BY substr(invoiceDate::text, 1, 7)
             ORDER BY substr(invoiceDate::text, 1, 7)`,
@@ -859,7 +867,9 @@ app.get("/", async (c) => {
         // a different capacity than the one printed beside it (fixed above).
         // Kept for consistency: the two figures must not disagree about what
         // counts as open.
+        // A part-delivered order stays open, so the piece itself is asked too.
         const soShipped =
+          !!r.poOut ||
           r.soStatus === "INVOICED" ||
           r.soStatus === "SHIPPED" ||
           r.soStatus === "DELIVERED" ||
@@ -1352,14 +1362,14 @@ app.get("/", async (c) => {
 
     // ---- Monthly Revenue — three lenses (last 12 months) ----
     //   Sales Orders : Σ SO total, by SO date (orders taken)
-    //   Invoices     : Σ invoice total (excl CANCELLED), by invoice date
+    //   Invoices     : Σ invoice total (billed only: no DRAFT or CANCELLED), by invoice date
     //   Production    : value of production finished, by the month its
     //                   last upholstery JC completed (Employee-page rule)
     const invRevMap = new Map<string, number>();
     for (const r of invMonthRes.results ?? []) {
       if (r.ym) invRevMap.set(r.ym, Number(r.revenueSen) || 0);
     }
-    // Invoices KPI = Σ invoice total (excl CANCELLED) for the selected month,
+    // Invoices KPI = Σ invoice total (billed only: no DRAFT or CANCELLED) for the selected month,
     // by invoice date, or the cumulative all-month total for All-time. Same
     // source + month basis as the Invoices line of the Revenue chart, so the
     // Command Center "This Month Invoices" card reconciles with that line.
@@ -1442,7 +1452,7 @@ app.get("/", async (c) => {
           `SELECT ${bucketExpr("invoiceDate")} AS "yw",
                   COALESCE(SUM(totalSen),0) AS "revenueSen"
              FROM invoices
-            WHERE orgId = ? AND status != 'CANCELLED' AND invoiceDate IS NOT NULL
+            WHERE orgId = ? AND status IN (${REVENUE_STATUS_SQL}) AND invoiceDate IS NOT NULL
               AND ${weekDateClause("invoiceDate")}
             GROUP BY 1`,
         )
@@ -2124,7 +2134,7 @@ app.get("/", async (c) => {
       const live = await computeLive();
       if (sig) {
         try {
-          await writeSnapshot(
+          if (refusedReads(c.var.DB).length === 0) await writeSnapshot(
             c.var.DB,
             orgId,
             live as Record<string, unknown>,
@@ -2143,12 +2153,12 @@ app.get("/", async (c) => {
     return readOverviewFeed(
       c.var.DB,
       orgId,
-      { version: overviewV, period, todayYmd: todayISOTop, crossDay: crossDayCopy, sourceTables: OVERVIEW_SOURCE_TABLES, maxStaleMs: isPastMonth ? undefined : FEED_MAX_STALE_MS },
+      { version: overviewV, period, todayYmd: todayISOTop, crossDay: crossDayCopy, wait: c.get("freshCopy"), sourceTables: OVERVIEW_SOURCE_TABLES, maxStaleMs: isPastMonth ? undefined : FEED_MAX_STALE_MS },
       computeLive,
       c,
       () => invalidate(c, kvKey),
     );
-  });
+  }, c.get("freshCopy") ? { notBefore: Date.now() } : undefined);
 
   return c.json({ success: true, ...data });
 });
@@ -2159,10 +2169,10 @@ app.get("/", async (c) => {
 //                per department (see lib/dept-revenue.ts), split by category.
 //   revenue:     the Revenue chart's three lines split Bedframe / Sofa /
 //                Accessory / Unclassified, on the chart's own buckets.
-// Its own endpoint, computed fresh: the main payload is snapshotted and a past
-// month's is frozen (freezeMonth), so a field added there would be missing
-// from every month already frozen. Same mount, so the same access rule as the
-// Revenue chart.
+// Its own endpoint: the main payload is snapshotted and a past month's is
+// frozen (freezeMonth), so a field added there would be missing from every
+// month already frozen. A closed period is stored by closedMonthReport. Same
+// mount, so the same access rule as the Revenue chart.
 // ---------------------------------------------------------------------------
 /** Replace Department Revenue's set counts with Floor Live's (one rule). Each
  *  sofa set has a single completion day per department, so per-day counts add
@@ -2193,6 +2203,20 @@ function withFloorLiveSets<T extends { code: string; sets: SetCount; setsByBucke
   });
 }
 
+// Everything the revenue split reads: a change to any of them rebuilds the
+// stored copy of a closed period.
+const REVENUE_SPLIT_SOURCE_TABLES = [
+  "consignment_order_items",
+  "consignment_orders",
+  "invoice_items",
+  "invoices",
+  "job_cards",
+  "production_orders",
+  "products",
+  "sales_order_items",
+  "sales_orders",
+] as const;
+
 // This month and last month: the warm-lists job computes them, so the
 // department-revenue query does not run inside a viewer's request.
 export function revenueSplitWarmPeriods(todayISO: string): [string, string] {
@@ -2206,17 +2230,20 @@ app.get("/revenue-split", async (c) => {
   if (denied) return denied;
   const orgId = getOrgId(c);
   const period = parseDashPeriod(c.req.query("period") ?? "all").key;
-  return c.json({ success: true, ...(await warmRevenueSplit(c, orgId, period)) });
+  return c.json({ success: true, ...(await warmRevenueSplit(c, orgId, period, c.get("freshCopy") ? { notBefore: Date.now() } : undefined)) });
 });
 
-export async function warmRevenueSplit(c: Context<Env>, orgId: string, period: string, opts?: { awaitStale?: boolean }) {
+export async function warmRevenueSplit(c: Context<Env>, orgId: string, period: string, opts?: { awaitStale?: boolean; notBefore?: number; onBuild?: () => void }) {
   const { cached } = await import("../lib/kv-cache");
   // A warmed period is recomputed every 30 minutes and may be read for a day.
   const warmed = revenueSplitWarmPeriods(myTodayISO()).includes(period);
-  return cached(c, `dashboard:revenue-split:${orgId}:v4:${period}`, warmed ? 1800 : 60, async () => {
-    const db = c.var.DB;
-    // Same "today" as the main overview: Malaysia time (owner 2026-11-20).
-    const todayISO = myTodayISO();
+  const version = "v4";
+  // Same "today" as the main overview: Malaysia time (owner 2026-11-20).
+  const todayISO = myTodayISO();
+  const compute = async (handle: D1Database) => {
+    opts?.onBuild?.();
+    // Stored (KV or closed-month): never from Hyperdrive's 60 s cache (C29).
+    const db = freshReads(handle);
     const { from, to, buckets, bucketOf } = revenueBuckets(period, todayISO);
     const [deptRows, soLines, invLines] = await Promise.all([
       loadDeptRevenue(db, orgId, from, to),
@@ -2226,7 +2253,10 @@ export async function warmRevenueSplit(c: Context<Env>, orgId: string, period: s
     // Sets = Floor Live's count (owner 2026-11-20 「active 和 completed set 全套系统
     // 都一样」 + 「床架就是1个sku算一个」): bedframe = every bedframe SKU × qty, sofa
     // = 1 set on the day the order's LAST sofa piece is done in that department.
-    const setDays = await cached(c, `dept-completed:byday:${orgId}`, 120, () => loadDeptCompletedByDay(db, orgId), opts && { ...opts, staleSeconds: 86_400 });
+    // A stored copy is built from live counts: a cached one would be kept with it.
+    const setDays = isClosedPeriod(period, todayISO)
+      ? await loadDeptCompletedByDay(db, orgId, from)
+      : await deptCompletedByDay(c, orgId, opts);
     const so = allocateDocsByCategory(soLines, buckets, bucketOf);
     const inv = allocateDocsByCategory(invLines, buckets, bucketOf);
     const prod = productionByCategory(deptRows, buckets, bucketOf);
@@ -2243,14 +2273,21 @@ export async function warmRevenueSplit(c: Context<Env>, orgId: string, period: s
       })),
       departments: withFloorLiveSets(summarizeDeptRevenue(deptRows, buckets, bucketOf), setDays, from, to, buckets, bucketOf),
     };
-  }, warmed ? { ...opts, staleSeconds: 86_400 } : opts);
+  };
+  return cached(
+    c,
+    `dashboard:revenue-split:${orgId}:${version}:${period}`,
+    warmed ? 1800 : 60,
+    () => closedMonthReport(c.var.DB, orgId, { report: "revenue-split", period, params: { version }, sourceTables: REVENUE_SPLIT_SOURCE_TABLES, todayYmd: todayISO }, compute),
+    warmed ? { ...opts, staleSeconds: 86_400 } : opts,
+  );
 }
 
 // The last working day's miss, or null. The warm-lists job calls this every 5
 // minutes, so the department-revenue query does not run inside a viewer's
 // request. The job recomputes it every 30 minutes; viewers may read the stored
 // answer for up to a day.
-export async function warmMissedTarget(c: Context<Env>, orgId: string, opts?: { awaitStale?: boolean }) {
+export async function warmMissedTarget(c: Context<Env>, orgId: string, opts?: { awaitStale?: boolean; onBuild?: () => void }) {
   const { cached } = await import("../lib/kv-cache");
   const { loadDeptRevenue } = await import("../lib/dept-revenue");
   const { missedTargetDay, missedTargetFrom } = await import("../lib/production-target-alert");
@@ -2262,7 +2299,8 @@ export async function warmMissedTarget(c: Context<Env>, orgId: string, opts?: { 
     async () => {
       const yesterday = new Date(`${today}T00:00:00Z`);
       yesterday.setUTCDate(yesterday.getUTCDate() - 1);
-      const rows = await loadDeptRevenue(c.var.DB, orgId, missedTargetFrom(today), yesterday.toISOString().slice(0, 10));
+      opts?.onBuild?.();
+      const rows = await loadDeptRevenue(freshReads(c.var.DB), orgId, missedTargetFrom(today), yesterday.toISOString().slice(0, 10));
       return missedTargetDay(rows, today);
     },
     { ...opts, staleSeconds: 86_400 },

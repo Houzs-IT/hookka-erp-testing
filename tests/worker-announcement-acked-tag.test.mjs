@@ -6,6 +6,7 @@
 // home list now carries an "Acknowledged" tag, gated by the same predicate
 // that drives the popup (so a reminded notice is NOT tagged).
 // ---------------------------------------------------------------------------
+import { missingLangs } from "./worker-words.mjs";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -22,9 +23,5 @@ test('home list tags a notice Acknowledged exactly when the popup would not show
 });
 
 test('the Acknowledged tag exists in all four languages', () => {
-  const block = dict.match(/'home\.announcementAcknowledged': \{\n([\s\S]*?)\n\s*\},/);
-  assert.ok(block, 'home.announcementAcknowledged is missing from worker-i18n.ts');
-  for (const lang of ['en', 'ms', 'zh', 'my']) {
-    assert.match(block[1], new RegExp(`^\\s*${lang}: '.+',$`, 'm'), `${lang} is missing`);
-  }
+  assert.deepEqual(missingLangs("home.announcementAcknowledged"), []);
 });

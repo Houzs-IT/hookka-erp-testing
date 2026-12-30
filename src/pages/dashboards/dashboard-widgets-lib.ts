@@ -12,6 +12,8 @@
 // (owner: no rounding in the new widgets).
 // ---------------------------------------------------------------------------
 
+import { monthYmdMY } from "../../lib/utils";
+
 export type SoStats = {
   success?: boolean;
   total?: number;
@@ -247,7 +249,7 @@ export type ComplianceResp = {
 };
 
 /** The current "YYYY-MM" — /dashboard's default period. */
-export const CUR_YM = new Date().toISOString().slice(0, 7);
+export const CUR_YM = monthYmdMY();
 
 // Date range for a selected "YYYY-MM": [1st .. month end]. The current
 // month is capped at today; a past month runs to its last calendar day.
@@ -639,7 +641,7 @@ export function stateKpiTile(
   saved: number | null | undefined,
   asOf: string | null | undefined,
   liveSen: number,
-  curYm = new Date().toISOString().slice(0, 7),
+  curYm = monthYmdMY(),
 ): { sen: number | null; tag: string; past: boolean } {
   if (period === "all" || period >= curYm) return { sen: liveSen, tag: "live", past: false };
   return saved == null

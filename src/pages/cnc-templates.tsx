@@ -27,6 +27,7 @@ import { humanizeError } from "@/lib/humanize-error";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { Card, CardContent } from "@/components/ui/card";
+import { onPhonePage } from "@/lib/phone-page";
 import { SkeletonTable } from "@/components/ui/skeleton";
 import {
   Scissors,
@@ -263,13 +264,15 @@ export default function CncTemplatesPage() {
   const [navModel, setNavModel] = useState<string | null>(null);
   const [navBucket, setNavBucket] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [phone] = useState(onPhonePage);
+  const [showUpload, setShowUpload] = useState(false);
   // Fabric/wood view filter for the current bucket's template list.
   const [materialFilter, setMaterialFilter] = useState<"all" | "fabric" | "wood">("all");
 
   const { data, loading, refresh } = useCachedJson<CncTemplatesResponse>(
     "/api/cnc-templates",
   );
-  const { data: productsData } = useCachedJson<ProductsResponse>("/api/products");
+  const { data: productsData } = useCachedJson<ProductsResponse>("/api/products?view=list");
 
   const templates = useMemo(
     () => (Array.isArray(data?.data) ? data!.data! : []),
@@ -702,13 +705,20 @@ export default function CncTemplatesPage() {
             </div>
           </div>
 
-          {/* Bulk upload card (filename-parsed; pick a model to file it under). */}
-          <BulkUploadCard
+          {/* Bulk upload card (filename-parsed; pick a model to file it under). On a phone it is behind a button: the models come first. */}
+          {phone && (
+            <div data-phone-head>
+              <button type="button" aria-expanded={showUpload} onClick={() => setShowUpload((v) => !v)} data-phone-fold className="rounded-md border border-[#E2DDD8] bg-white px-3 text-sm">
+                Upload files
+              </button>
+            </div>
+          )}
+          {(!phone || showUpload) && <BulkUploadCard
             products={products}
             uploading={uploading}
             inputRef={uploadInputRef}
             onUpload={handleUpload}
-          />
+          />}
 
           {loading && templates.length === 0 ? (
             <SkeletonTable rows={6} columns={4} />

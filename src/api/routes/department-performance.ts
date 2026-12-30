@@ -42,6 +42,7 @@ import {
   type EmployeeStateMetrics,
 } from "../lib/employee-state-snapshot";
 import { helperScanDays, helperWorkerIds, loadApprovedExtraTime } from "../lib/efficiency-allowance";
+import { refusedReads } from "../lib/refused-reads";
 
 const app = new Hono<Env>();
 
@@ -300,7 +301,7 @@ app.get("/", async (c) => {
     await computeDepartmentPerformance(c, fromStr, toStr, departmentCode, category);
   // PR 7 — write-back. Errors swallowed; cache is best-effort.
   try {
-    await writeSnapshot(
+    if (refusedReads(c.var.DB).length === 0) await writeSnapshot(
       c.var.DB,
       snapConfig,
       orgId,

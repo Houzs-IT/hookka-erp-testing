@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 // A localStorage that refuses anything over 1 KB, like the real quota does for
-// a 6 MB sheet. Set up (with __BUILD_ID__) BEFORE cached-fetch.ts loads.
+// a 6 MB sheet. Set up BEFORE cached-fetch.ts loads.
 const store = new Map();
 globalThis.window = {
   localStorage: {
@@ -30,11 +30,10 @@ globalThis.window = {
   },
 };
 globalThis.BroadcastChannel = undefined; // keep node from holding the loop open
-globalThis.__BUILD_ID__ = "test-build";
 const { cachedFetchJson, peekCache, invalidateCachePrefix } = await import("../src/lib/cached-fetch.ts");
 
 function serve(body) {
-  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => body });
+  globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => JSON.stringify(body) });
 }
 
 const big = { success: true, data: [{ id: "po-1", note: "x".repeat(4096) }] };
@@ -65,7 +64,7 @@ const PAGE = readFileSync(resolve(process.cwd(), "src/pages/production/index.tsx
 
 test("the 8 s poll's refetch does not wipe the saved copies; edits still do", () => {
   // The poll and the come-back-to-the-window refresh both call fetchOrders.
-  const fn = PAGE.slice(PAGE.indexOf("const fetchOrders = useCallback("), PAGE.indexOf("}, [refreshOrders, refreshOverdueCounts]);"));
+  const fn = PAGE.slice(PAGE.indexOf("const fetchOrders = useCallback("), PAGE.indexOf("}, [refreshOrders]);"));
   assert.ok(fn.length > 0 && fn.length < 400, "fetchOrders not found");
   assert.doesNotMatch(fn, /invalidateCache/, "a refetch must not drop every dept's saved copy");
   // The write paths that refetch through fetchOrders invalidate first. The

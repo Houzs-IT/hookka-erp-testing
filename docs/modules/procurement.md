@@ -97,17 +97,17 @@ Owns the buy-side document chain: **Purchase Orders** (PO) → **Goods Receipt N
 | `app.post("/")` (PO create) | `src/api/routes/purchase-orders.ts:545` | PO create; `body.status` limited to DRAFT / SUBMITTED / CONFIRMED |
 | `app.put("/:id")` (PO edit) | `src/api/routes/purchase-orders.ts:885` | PO edit + status lifecycle |
 | `ensurePendingMigrations` (PO) | `src/api/routes/purchase-orders.ts:1271` | Runtime column self-apply |
-| `buildGRNStockStatements` | `src/api/routes/grn.ts:583` | Stock + cost_ledger statements for the post's own batch (T-006 R3) |
-| `buildPoReceiptStatements` | `src/api/routes/grn.ts:1030` | Guarded PO counter bump + PO status → RECEIVED/PARTIAL_RECEIVED, in the post's batch |
-| `buildPostedGRNStockAdjustment` | `src/api/routes/grn.ts:723` | Compensating DELTA for POSTED-line edit |
-| `poCounterIncrement` | `src/api/routes/grn.ts:867` | PO line receivedQty += qty with the 110% ceiling in the UPDATE (T-006 R2) |
-| `restorePOReceivedQtyForGRN` | `src/api/routes/grn.ts:1311` | Un-post/cancel/delete: give back PO qty |
-| `resolveRmForGRNItem` | `src/api/routes/grn.ts:532` | Resolve GRN line → raw_material |
-| `app.post("/")` (GRN create) | `src/api/routes/grn.ts:1501` | GRN create; status derived from arrival |
-| `app.put("/:id/arrival")` | `src/api/routes/grn.ts:2546` | Arrival state transition (gate) |
-| `app.post("/")` (PI create) | `src/api/routes/purchase-invoices.ts:1451` | PI create + convert-chain + GL post |
-| `app.put("/:id")` (PI edit) | `src/api/routes/purchase-invoices.ts:2337` | PI edit (DRAFT/CONFIRMED/legacy APPROVED) + GL correction |
-| `checkInvoicedQtyCeilingAfterEdit` | `src/api/routes/purchase-invoices.ts:904` | Ceiling on re-synced invoiced_qty |
+| `buildGRNStockStatements` | `src/api/routes/grn.ts:642` | Stock + cost_ledger statements for the post's own batch (T-006 R3) |
+| `buildPoReceiptStatements` | `src/api/routes/grn.ts:1114` | Guarded PO counter bump + PO status → RECEIVED/PARTIAL_RECEIVED, in the post's batch |
+| `buildPostedGRNStockAdjustment` | `src/api/routes/grn.ts:794` | Compensating DELTA for POSTED-line edit |
+| `poCounterIncrements` | `src/api/routes/grn.ts:938` | PO line receivedQty += qty with the 110% ceiling in the UPDATE (T-006 R2) |
+| `restorePOReceivedQtyForGRN` | `src/api/routes/grn.ts:1398` | Un-post/cancel/delete: give back PO qty |
+| `resolveRmForGRNItem` | `src/api/routes/grn.ts:591` | Resolve GRN line → raw_material |
+| `app.post("/")` (GRN create) | `src/api/routes/grn.ts:1588` | GRN create; status derived from arrival |
+| `app.put("/:id/arrival")` | `src/api/routes/grn.ts:2661` | Arrival state transition (gate) |
+| `app.post("/")` (PI create) | `src/api/routes/purchase-invoices.ts:1502` | PI create + convert-chain + GL post |
+| `app.put("/:id")` (PI edit) | `src/api/routes/purchase-invoices.ts:2400` | PI edit (DRAFT/CONFIRMED/legacy APPROVED) + GL correction |
+| `checkInvoicedQtyCeilingAfterEdit` | `src/api/routes/purchase-invoices.ts:935` | Ceiling on re-synced invoiced_qty |
 | `mapPurchaseLinesToAccounts` | `src/api/routes/purchase-invoices.ts:221` | PI lines → GL account buckets |
 | `autoReceivePiStock` | `src/api/lib/pi-auto-grn.ts:358` | PI confirm → system GRN → stock in |
 | `planPiAutoGrn` | `src/api/lib/pi-auto-grn.ts:90` | Which PI lines match which PO line, how many |
@@ -150,6 +150,8 @@ Owns the buy-side document chain: **Purchase Orders** (PO) → **Goods Receipt N
 
 ## Which supplier a PO line defaults to
 
-`src/lib/cheapest-binding.ts`: the lowest valid MYR price among suppliers with a PI or PO for that code in the last 4 months (`lastOrderedAt` on `GET /api/supplier-materials`). Older bindings stay in the dropdown but do not auto-select. With no such price, the Main supplier comes up.
+`src/lib/cheapest-binding.ts`: the lowest valid MYR price among suppliers with a PI or PO for that code in the last 4 months (`lastOrderedAt` on `GET /api/supplier-materials`). Older bindings stay in the dropdown but do not auto-select. With no such price, the Main supplier comes up. A row without a price never comes up before one with a price, unless it is Main.
+
+A price nobody set is taken from the newest confirmed purchase invoice (`src/api/lib/supplier-invoice-price.ts`); saving the row in the supplier screens makes it a person's price, which no invoice changes.
 
 One supplier can sell an Internal Code under two SKUs at two prices. PO dropdowns and the material picker key on the binding, one option per supplier + SKU (`uniqueSkuOptions`), so picking one brings its SKU and price.

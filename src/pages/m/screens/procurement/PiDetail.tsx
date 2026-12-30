@@ -13,6 +13,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Ban, Banknote, CircleCheck, Download, Files, FileText, Package, Pencil, RotateCcw, Scale, Trash2, Wallet, type LucideIcon } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { PV_LIST } from "@/lib/use-paged-docs";
 import { usePermissions } from "@/lib/use-permission";
 import { getCurrentUser } from "@/lib/auth";
 import { Sheet } from "../../components";
@@ -53,7 +54,9 @@ export function PiDetail({ id }: { id: string }) {
   // A payment links to its Payment Voucher (supplier_payments.payment_no IS the voucher's pvNo) only when
   // the user can open vouchers: the same two gates as /m/finance/vouchers.
   const canOpenPv = hasPermission("accounting", "read") && !!financeRowFor("vouchers", isNavAllowed);
-  const pvList = useCachedJson<{ data?: RawRow[] }>(canOpenPv && payments.length ? "/api/accounting/payment-vouchers" : null);
+  // Asked by number: the voucher list itself holds only the newest ones.
+  const payNos = [...new Set(payments.map((pay) => s(pay, "paymentNo", "payment_no")).filter(Boolean))].sort();
+  const pvList = useCachedJson<{ data?: RawRow[] }>(canOpenPv && payNos.length ? `${PV_LIST}${payNos.map((no) => `&no=${encodeURIComponent(no)}`).join("")}` : null);
   const pvIdByNo = useMemo(() => new Map(rows(pvList.data?.data).map((v) => [s(v, "pvNo", "pv_no"), s(v, "id")] as const).filter(([no, id]) => no && id)), [pvList.data]);
   const canVoid = canVoidRole(getCurrentUser()?.role);
   const allowed = (k: PiActionKey) => PI_ACTION_PERMS[k].every(([r, a]) => hasPermission(r, a));
@@ -374,7 +377,7 @@ function MarkPaidSheet({ open, pi, onClose, onPaid }: { open: boolean; pi: RawRo
     setErr(null);
   }
   return (
-    <Sheet open={open} onClose={busy ? () => undefined : onClose} title="Mark Paid">
+    <Sheet unsaved="typed" open={open} onClose={busy ? () => undefined : onClose} title="Mark Paid">
       <SheetSub>{`${s(pi, "piNo")} · ${money(n(pi, "amountSen"))}`}</SheetSub>
       <ConfirmLines lines={[{ icon: "receipt", text: "Records this supplier invoice as paid in full and posts the payment." }]} />
       {foreign ? (

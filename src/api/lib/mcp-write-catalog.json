@@ -18,8 +18,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "money / payroll"
+   "tier": "never",
+   "reason": "an old way that no longer saves anything, or a test: use the page in the ERP"
   },
   {
    "method": "POST",
@@ -1927,7 +1927,8 @@
    "beforePath": null,
    "audit": "route (after only)",
    "tier": "high",
-   "reason": "no permission check found in the route (any signed-in user can call it in the ERP)"
+   "reason": "voucher approval: the route checks the accounting right for the step (update, check or approve)",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -2156,7 +2157,8 @@
    "beforePath": null,
    "audit": "route (after only)",
    "tier": "high",
-   "reason": "no permission check found in the route (any signed-in user can call it in the ERP)"
+   "reason": "voucher approval: the route checks the accounting right for the step (update, check or approve)",
+   "reviewed": true
   },
   {
    "method": "PUT",
@@ -2755,7 +2757,8 @@
    "beforePath": null,
    "audit": "none",
    "tier": "high",
-   "reason": "no permission check found in the route (any signed-in user can call it in the ERP)"
+   "reason": "data repair: Super Admin only",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -2771,7 +2774,8 @@
    "beforePath": null,
    "audit": "none",
    "tier": "high",
-   "reason": "no permission check found in the route (any signed-in user can call it in the ERP)"
+   "reason": "data repair: Super Admin only",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -3098,6 +3102,20 @@
   },
   {
    "method": "POST",
+   "path": "/api/assistant/actions/:id/:decision",
+   "module": "assistant",
+   "file": "src/api/routes/assistant.ts",
+   "permissions": [],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "route (after only)",
+   "tier": "never",
+   "reason": "the Confirm button on an assistant card: only the person's own press in Hookka, never an AI"
+  },
+  {
+   "method": "POST",
    "path": "/api/assistant/chat",
    "module": "assistant",
    "file": "src/api/routes/assistant.ts",
@@ -3301,7 +3319,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
    "tier": "never",
    "reason": "sign-in, passwords and sessions"
   },
@@ -3356,6 +3374,7 @@
    "permissions": [],
    "bodyKeys": [
     "email",
+    "nativeApp",
     "password",
     "rememberMe"
    ],
@@ -3363,6 +3382,18 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
+   "deletesRows": {
+    "tables": [
+     "login_failures"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "login_failures"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "sign-in, passwords and sessions"
   },
@@ -3405,11 +3436,13 @@
    "audit": "route (after only)",
    "deletesRows": {
     "tables": [
+     "login_failures",
      "user_sessions"
     ],
     "soft": false,
     "allowed": [],
     "unallowed": [
+     "login_failures",
      "user_sessions"
     ],
     "softAllowed": false,
@@ -3505,6 +3538,7 @@
    "permissions": [],
    "bodyKeys": [
     "code",
+    "nativeApp",
     "pendingToken",
     "rememberMe",
     "userId"
@@ -4163,11 +4197,13 @@
    "audit": "route (after only)",
    "deletesRows": {
     "tables": [
+     "login_failures",
      "totp_pending_logins"
     ],
     "soft": false,
     "allowed": [],
     "unallowed": [
+     "login_failures",
      "totp_pending_logins"
     ],
     "softAllowed": false,
@@ -4188,7 +4224,7 @@
     "id"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/consignment-notes",
    "audit": "route (before+after)",
    "deletesRows": {
@@ -4231,7 +4267,7 @@
     "type"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
@@ -4266,7 +4302,7 @@
     "vehicleType"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/consignment-notes",
    "audit": "route (before+after)",
    "deletesRows": {
@@ -4408,7 +4444,7 @@
    "readsBody": false,
    "bodyPassedOn": false,
    "beforePath": "/api/consignment-orders/:id",
-   "audit": "route (before+after)",
+   "audit": "watched (before+after)",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -4440,7 +4476,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/consignment-orders/:id",
-   "audit": "route (before+after)",
+   "audit": "watched (before+after)",
    "deletesRows": {
     "tables": [
      "consignment_order_items",
@@ -4500,7 +4536,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/consignment-orders/:id",
    "audit": "route (before+after)",
    "tier": "normal",
@@ -4521,7 +4557,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/consignment-orders/:id",
-   "audit": "route (before+after)",
+   "audit": "watched (before+after)",
    "deletesRows": {
     "tables": [
      "(dynamic)"
@@ -4586,7 +4622,7 @@
     "type"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
@@ -4621,7 +4657,7 @@
     "status"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/consignments/:id",
    "audit": "route (before+after)",
    "deletesRows": {
@@ -4638,6 +4674,30 @@
    },
    "tier": "high",
    "reason": "a whole-record edit that rewrites its own lines (consignment_items): high, and a call may never drop a line"
+  },
+  {
+   "method": "POST",
+   "path": "/api/content-reports",
+   "module": "content-reports",
+   "file": "src/api/routes/content-reports.ts",
+   "permissions": [
+    "announcements:read"
+   ],
+   "bodyKeys": [
+    "kind",
+    "ref",
+    "about",
+    "reason",
+    "note",
+    "conversationId"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "high",
+   "reason": "a report about a person or a message goes to the management in the person's name",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -4813,7 +4873,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "never",
@@ -4856,7 +4916,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/customer-crm/contacts/:id",
    "audit": "none",
    "tier": "never",
@@ -4919,7 +4979,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/customer-crm/onboarding?customerId={customerId}",
-   "audit": "none",
+   "audit": "watched (before+after)",
    "tier": "normal",
    "reason": "",
    "reviewed": true
@@ -5039,7 +5099,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/customer-products/:id",
    "audit": "none",
    "tier": "never",
@@ -5115,7 +5175,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "never",
@@ -5169,7 +5229,7 @@
    "readsBody": false,
    "bodyPassedOn": false,
    "beforePath": "/api/customers/:id",
-   "audit": "route (before+after)",
+   "audit": "watched (before+after)",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -5207,7 +5267,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/customers/:id",
-   "audit": "route (before+after)",
+   "audit": "watched (before+after)",
    "deletesRows": {
     "tables": [
      "delivery_hubs"
@@ -5781,6 +5841,58 @@
   },
   {
    "method": "POST",
+   "path": "/api/delivery-orders/:id/revive",
+   "module": "delivery-orders",
+   "file": "src/api/routes/delivery-orders.ts",
+   "permissions": [
+    "delivery-orders:update"
+   ],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": false,
+   "beforePath": "/api/delivery-orders/:id",
+   "audit": "route (before+after)",
+   "tier": "normal",
+   "reason": ""
+  },
+  {
+   "method": "POST",
+   "path": "/api/delivery-orders/bulk-status",
+   "module": "delivery-orders",
+   "file": "src/api/routes/delivery-orders.ts",
+   "permissions": [
+    "delivery-orders:update"
+   ],
+   "bodyKeys": [
+    "ids",
+    "status"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "delivery_order_items",
+     "delivery_pod_photos",
+     "rack_items"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "delivery_order_items",
+     "delivery_pod_photos",
+     "rack_items"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "one call moves several delivery orders, and the connector's checks would not see each delivery order: change delivery orders one by one",
+   "reviewed": true
+  },
+  {
+   "method": "POST",
    "path": "/api/delivery-orders/packing-list-first",
    "module": "delivery-orders",
    "file": "src/api/routes/delivery-orders.ts",
@@ -6052,7 +6164,8 @@
    "beforePath": null,
    "audit": "none",
    "tier": "high",
-   "reason": "no permission check found in the route (any signed-in user can call it in the ERP)"
+   "reason": "document import: the route checks create or update on the module being imported",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -6182,7 +6295,7 @@
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
    "tier": "high",
    "reason": "money / payroll",
    "bodyTypes": {
@@ -6203,9 +6316,9 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
-   "audit": "none",
+   "audit": "watched (before+after)",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -6223,9 +6336,9 @@
     "note"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/employee-advances",
-   "audit": "none",
+   "audit": "watched (before+after)",
    "tier": "high",
    "reason": "money / payroll",
    "bodyTypes": {
@@ -6465,8 +6578,9 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "no permission check found in the route (any signed-in user can call it in the ERP)"
+   "tier": "never",
+   "reason": "retired route: it writes nothing",
+   "reviewed": true
   },
   {
    "method": "DELETE",
@@ -6493,8 +6607,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/fabrics",
    "audit": "none",
-   "tier": "high",
-   "reason": "no permission check found in the route (any signed-in user can call it in the ERP)",
+   "tier": "never",
+   "reason": "retired route: it writes nothing",
    "beforePick": {
     "id": ":id"
    },
@@ -6568,6 +6682,24 @@
    "audit": "none",
    "tier": "high",
    "reason": "action: backfill-hub"
+  },
+  {
+   "method": "POST",
+   "path": "/api/fg-units/generate-batch",
+   "module": "fg-units",
+   "file": "src/api/routes/fg-units.ts",
+   "permissions": [
+    "fg-units:create"
+   ],
+   "bodyKeys": [
+    "poIds"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "high",
+   "reason": "action: generate-batch"
   },
   {
    "method": "POST",
@@ -6899,6 +7031,7 @@
     "poId",
     "purchaseOrgCode",
     "qcStatus",
+    "receiveAnyway",
     "receiveDate",
     "receivedBy",
     "shipped_date",
@@ -6966,8 +7099,10 @@
     "notes",
     "purchaseOrgCode",
     "qcStatus",
+    "receiveAnyway",
     "receivedBy",
     "status",
+    "supplierDoNo",
     "supplier_do_no"
    ],
    "readsBody": true,
@@ -8410,6 +8545,20 @@
   },
   {
    "method": "POST",
+   "path": "/api/internal/complete-partial-scans",
+   "module": "internal",
+   "file": "src/api/worker.ts",
+   "permissions": [],
+   "bodyKeys": [],
+   "readsBody": true,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "never",
+   "reason": "internal job (cron / service), not an employee action"
+  },
+  {
+   "method": "POST",
    "path": "/api/internal/delivery-agent/run-trigger",
    "module": "internal",
    "file": "src/api/routes/delivery-agent.ts",
@@ -8450,6 +8599,20 @@
     "to"
    ],
    "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "never",
+   "reason": "internal job (cron / service), not an employee action"
+  },
+  {
+   "method": "POST",
+   "path": "/api/internal/health-hub-report",
+   "module": "internal",
+   "file": "src/api/worker.ts",
+   "permissions": [],
+   "bodyKeys": [],
+   "readsBody": false,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
@@ -8729,6 +8892,22 @@
   },
   {
    "method": "POST",
+   "path": "/api/internal/warm-daily",
+   "module": "internal",
+   "file": "src/api/worker.ts",
+   "permissions": [],
+   "bodyKeys": [
+    "only"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "never",
+   "reason": "internal job (cron / service), not an employee action"
+  },
+  {
+   "method": "POST",
    "path": "/api/internal/warm-lists",
    "module": "internal",
    "file": "src/api/worker.ts",
@@ -8738,6 +8917,20 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "(dynamic)",
+     "rack_items"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "(dynamic)",
+     "rack_items"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "internal job (cron / service), not an employee action"
   },
@@ -8958,6 +9151,21 @@
    "audit": "none",
    "tier": "high",
    "reason": "money / payroll"
+  },
+  {
+   "method": "POST",
+   "path": "/api/it-support/account-removal",
+   "module": "it-support",
+   "file": "src/api/routes/it-support.ts",
+   "permissions": [],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything; only the person's own press in Hookka asks for their account to be removed",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -9302,7 +9510,7 @@
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/kv-config/:key",
-   "audit": "none",
+   "audit": "watched (before+after)",
    "deletesRows": {
     "tables": [
      "payroll_hour_deductions"
@@ -9331,7 +9539,7 @@
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/kv-config/:key{variants-config(?::|%3A)[A-Za-z0-9._~-]+}",
-   "audit": "none",
+   "audit": "watched (before+after)",
    "tier": "high",
    "reason": "money: a customer's own option surcharges",
    "label": "Customers > Maintenance (a customer's options and surcharges)",
@@ -9355,7 +9563,7 @@
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/kv-config/coa_stock_map",
-   "audit": "none",
+   "audit": "watched (before+after)",
    "tier": "high",
    "reason": "money: stock-group account mapping",
    "label": "Stock-group account mapping",
@@ -9374,7 +9582,7 @@
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/kv-config/daily-report-config",
-   "audit": "none",
+   "audit": "watched (before+after)",
    "tier": "normal",
    "reason": "",
    "label": "Daily report settings (grace days)",
@@ -9395,7 +9603,7 @@
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/kv-config/finance_print_footer",
-   "audit": "none",
+   "audit": "watched (before+after)",
    "tier": "normal",
    "reason": "",
    "label": "Payment voucher print footer",
@@ -9416,7 +9624,7 @@
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/kv-config/gst_rate_pct",
-   "audit": "none",
+   "audit": "watched (before+after)",
    "tier": "high",
    "reason": "money: the GST / SST rate",
    "label": "GST rate %",
@@ -9435,7 +9643,7 @@
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/kv-config/org-departments",
-   "audit": "none",
+   "audit": "watched (before+after)",
    "tier": "normal",
    "reason": "",
    "value": {
@@ -9458,7 +9666,7 @@
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/kv-config/outsource_issue.enforce",
-   "audit": "none",
+   "audit": "watched (before+after)",
    "tier": "high",
    "reason": "turns a business control (outsource issue enforcement) on or off",
    "value": {
@@ -9480,7 +9688,7 @@
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/kv-config/public_holidays",
-   "audit": "none",
+   "audit": "watched (before+after)",
    "tier": "normal",
    "reason": "",
    "value": {
@@ -9510,7 +9718,7 @@
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/kv-config/settings-company-hookka",
-   "audit": "none",
+   "audit": "watched (before+after)",
    "tier": "high",
    "reason": "company profile (printed on every invoice / PV); the bank name and account are never changed through the AI connector",
    "label": "Company details: Hookka",
@@ -9536,7 +9744,7 @@
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/kv-config/settings-company-ohana",
-   "audit": "none",
+   "audit": "watched (before+after)",
    "tier": "high",
    "reason": "company profile (printed on every invoice / PV); the bank name and account are never changed through the AI connector",
    "label": "Company details: Ohana",
@@ -9555,7 +9763,7 @@
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/kv-config/settings-departments",
-   "audit": "none",
+   "audit": "watched (before+after)",
    "tier": "normal",
    "reason": "",
    "value": {
@@ -9579,7 +9787,7 @@
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/kv-config/settings-lead-times",
-   "audit": "none",
+   "audit": "watched (before+after)",
    "tier": "normal",
    "reason": "",
    "value": {
@@ -9603,7 +9811,7 @@
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/kv-config/settings-numbering",
-   "audit": "none",
+   "audit": "watched (before+after)",
    "tier": "normal",
    "reason": "",
    "value": {
@@ -9627,7 +9835,7 @@
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/kv-config/settings-surcharges",
-   "audit": "none",
+   "audit": "watched (before+after)",
    "tier": "high",
    "reason": "money: special surcharge amounts",
    "value": {
@@ -9664,7 +9872,7 @@
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/kv-config/settings-system",
-   "audit": "none",
+   "audit": "watched (before+after)",
    "tier": "never",
    "reason": "sign-in, passwords and sessions",
    "label": "System settings",
@@ -9689,7 +9897,7 @@
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/kv-config/settings-work-calendar",
-   "audit": "none",
+   "audit": "watched (before+after)",
    "tier": "normal",
    "reason": "",
    "label": "Work calendar",
@@ -9708,7 +9916,7 @@
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/kv-config/variants-config",
-   "audit": "none",
+   "audit": "watched (before+after)",
    "tier": "high",
    "reason": "money: option surcharges in the master Maintenance",
    "label": "Products > Maintenance (options and surcharges)",
@@ -10114,8 +10322,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "an old way that no longer saves anything, or a test: use the page in the ERP"
   },
   {
    "method": "PATCH",
@@ -10351,6 +10559,31 @@
   },
   {
    "method": "POST",
+   "path": "/api/mcp-admin/admin/access/remove",
+   "module": "mcp-admin",
+   "file": "src/api/routes/mcp-admin.ts",
+   "permissions": [
+    "gate:requireSuperAdmin"
+   ],
+   "bodyKeys": [
+    "userIds"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "mcp_access"
+    ],
+    "soft": false,
+    "inserts": []
+   },
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
+  },
+  {
+   "method": "POST",
    "path": "/api/mcp-admin/admin/actions",
    "module": "mcp-admin",
    "file": "src/api/routes/mcp-admin.ts",
@@ -10424,6 +10657,25 @@
   },
   {
    "method": "POST",
+   "path": "/api/mcp-admin/admin/requests/decide",
+   "module": "mcp-admin",
+   "file": "src/api/routes/mcp-admin.ts",
+   "permissions": [
+    "gate:requireSuperAdmin"
+   ],
+   "bodyKeys": [
+    "decision",
+    "ids"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "never",
+   "reason": "the AI connector's own settings and sign-in — the AI may never change its own access"
+  },
+  {
+   "method": "POST",
    "path": "/api/mcp-admin/admin/revoke",
    "module": "mcp-admin",
    "file": "src/api/routes/mcp-admin.ts",
@@ -10432,6 +10684,7 @@
    ],
    "bodyKeys": [
     "tokenId",
+    "tokenIds",
     "userId"
    ],
    "readsBody": true,
@@ -10689,7 +10942,8 @@
    "file": "src/api/routes/mcp-admin.ts",
    "permissions": [],
    "bodyKeys": [
-    "tokenId"
+    "tokenId",
+    "tokenIds"
    ],
    "readsBody": true,
    "bodyPassedOn": false,
@@ -11038,7 +11292,8 @@
    "beforePath": "/api/meetings/meetings/:id",
    "audit": "none",
    "tier": "high",
-   "reason": "no permission check found in the route (any signed-in user can call it in the ERP)"
+   "reason": "person-scoped: Meetings checks organiser / attendee itself",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -11368,7 +11623,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
    "tier": "high",
    "reason": "company details (legal name, registration, tax numbers on every document)",
    "bodyTypes": {
@@ -11425,7 +11680,7 @@
    "readsBody": false,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "watched (before+after)",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -11456,7 +11711,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/organisations",
-   "audit": "none",
+   "audit": "watched (before+after)",
    "tier": "high",
    "reason": "company details (legal name, registration, tax numbers on every document)",
    "bodyTypes": {
@@ -11686,7 +11941,7 @@
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "never",
@@ -11704,11 +11959,11 @@
     "rawName"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "high",
-   "reason": "no permission check found in the route (any signed-in user can call it in the ERP)",
+   "reason": "the route checks update on the supplier, customer or accounting party being taught",
    "bodyTypes": {
     "partyType": [
      "CUSTOMER",
@@ -11739,18 +11994,6 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "watched (before+after)",
-   "deletesRows": {
-    "tables": [
-     "(dynamic)"
-    ],
-    "soft": false,
-    "allowed": [
-     "(dynamic)"
-    ],
-    "unallowed": [],
-    "softAllowed": false,
-    "replacesOwnLines": false
-   },
    "tier": "high",
    "reason": "money / payroll",
    "allowDelete": {
@@ -11771,7 +12014,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": true,
+   "bodyPassedOn": false,
    "beforePath": null,
    "audit": "watched (before+after)",
    "tier": "never",
@@ -11905,8 +12148,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "money / payroll"
+   "tier": "never",
+   "reason": "an old way that no longer saves anything, or a test: use the page in the ERP"
   },
   {
    "method": "PUT",
@@ -11946,7 +12189,7 @@
     "workerId"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "watched (before+after)",
    "deletesRows": {
@@ -11987,7 +12230,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "watched (before+after)",
    "tier": "never",
@@ -12008,7 +12251,7 @@
     "workerId"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "deletesRows": {
@@ -12051,7 +12294,7 @@
     "period"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "deletesRows": {
@@ -14845,7 +15088,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/sales-leads/:id",
    "audit": "none",
    "tier": "never",
@@ -14944,7 +15187,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "never",
@@ -14988,7 +15231,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "never",
@@ -15023,7 +15266,8 @@
     "items",
     "notes",
     "reference",
-    "salesOrgCode"
+    "salesOrgCode",
+    "source"
    ],
    "readsBody": true,
    "bodyPassedOn": false,
@@ -15302,7 +15546,7 @@
    "beforePath": "/api/sales-orders/:id",
    "audit": "route (before+after)",
    "tier": "high",
-   "reason": "no permission check found in the route (any signed-in user can call it in the ERP)",
+   "reason": "edit-lock override: Super Admin and Admin only",
    "bodyTypes": {
     "reason": "string"
    },
@@ -15356,7 +15600,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "high",
@@ -15394,7 +15638,7 @@
     "pos"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
@@ -15469,7 +15713,7 @@
     "ocrPromptRules"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/scan-po/customer-rules/:customerId",
    "audit": "none",
    "tier": "normal",
@@ -15492,7 +15736,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/scan-po/customer-rules/:customerId",
    "audit": "none",
    "tier": "normal",
@@ -16101,7 +16345,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "route (before+after)",
    "tier": "never",
@@ -16518,6 +16762,25 @@
   },
   {
    "method": "POST",
+   "path": "/api/supplier-materials/price-gaps/fill",
+   "module": "supplier-materials",
+   "file": "src/api/routes/supplier-materials.ts",
+   "permissions": [
+    "supplier-materials:update",
+    "supplier-materials:create"
+   ],
+   "bodyKeys": [
+    "ids"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "route (after only)",
+   "tier": "normal",
+   "reason": ""
+  },
+  {
+   "method": "POST",
    "path": "/api/supplier-payments",
    "module": "supplier-payments",
    "file": "src/api/routes/supplier-payments.ts",
@@ -16828,7 +17091,7 @@
    "readsBody": false,
    "bodyPassedOn": false,
    "beforePath": "/api/suppliers/:id",
-   "audit": "route (before+after)",
+   "audit": "watched (before+after)",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -16882,7 +17145,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/suppliers/:id",
-   "audit": "route (before+after)",
+   "audit": "watched (before+after)",
    "deletesRows": {
     "tables": [
      "supplier_materials"
@@ -17169,7 +17432,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/users/:id",
    "audit": "route (before+after)",
    "tier": "never",
@@ -17224,6 +17487,37 @@
   },
   {
    "method": "POST",
+   "path": "/api/users/:id/reset-2fa",
+   "module": "users",
+   "file": "src/api/routes/users.ts",
+   "permissions": [
+    "users:update",
+    "gate:requireSuperAdmin"
+   ],
+   "bodyKeys": [
+    "password"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": "/api/users/:id",
+   "audit": "route (after only)",
+   "deletesRows": {
+    "tables": [
+     "user_sessions"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "user_sessions"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "sign-in, passwords and sessions"
+  },
+  {
+   "method": "POST",
    "path": "/api/users/:id/reset-password",
    "module": "users",
    "file": "src/api/routes/users.ts",
@@ -17237,14 +17531,16 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/users/:id",
-   "audit": "none",
+   "audit": "route (after only)",
    "deletesRows": {
     "tables": [
+     "login_failures",
      "user_sessions"
     ],
     "soft": false,
     "allowed": [],
     "unallowed": [
+     "login_failures",
      "user_sessions"
     ],
     "softAllowed": false,
@@ -17286,7 +17582,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
    "deletesRows": {
     "tables": [
      "user_invites"
@@ -17323,7 +17619,7 @@
    "readsBody": false,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (before+after)",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -17340,7 +17636,7 @@
    "readsBody": false,
    "bodyPassedOn": true,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
    "tier": "high",
    "reason": "users / roles / access / settings"
   },
@@ -17720,12 +18016,25 @@
     "empNo",
     "firstTimePin",
     "phoneLast4",
-    "pin"
+    "pin",
+    "rememberMe"
    ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
+   "deletesRows": {
+    "tables": [
+     "login_failures"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "login_failures"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "worker phone app (worker PIN token), not an office login"
   },
@@ -17769,14 +18078,16 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "none",
+   "audit": "route (after only)",
    "deletesRows": {
     "tables": [
+     "login_failures",
      "worker_tokens"
     ],
     "soft": false,
     "allowed": [],
     "unallowed": [
+     "login_failures",
      "worker_tokens"
     ],
     "softAllowed": false,
@@ -17946,6 +18257,20 @@
   },
   {
    "method": "POST",
+   "path": "/api/worker/account-removal",
+   "module": "worker",
+   "file": "src/api/routes/worker-account-removal.ts",
+   "permissions": [],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "never",
+   "reason": "worker phone app (worker PIN token), not an office login"
+  },
+  {
+   "method": "POST",
    "path": "/api/worker/announcements/:id/ack",
    "module": "worker",
    "file": "src/api/routes/announcements.ts",
@@ -17964,25 +18289,33 @@
    "module": "worker",
    "file": "src/api/routes/worker.ts",
    "permissions": [],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "action",
+    "lat",
+    "lng",
+    "photo"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
-   "audit": "watched (before+after)",
-   "deletesRows": {
-    "tables": [
-     "payroll_hour_deductions"
-    ],
-    "soft": false,
-    "allowed": [],
-    "unallowed": [
-     "payroll_hour_deductions"
-    ],
-    "softAllowed": false,
-    "replacesOwnLines": false
-   },
+   "audit": "none",
    "tier": "never",
    "reason": "worker phone app (worker PIN token), not an office login"
+  },
+  {
+   "method": "POST",
+   "path": "/api/worker/content-reports",
+   "module": "worker",
+   "file": "src/api/routes/content-reports.ts",
+   "permissions": [],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "never",
+   "reason": "worker phone app (worker PIN token): a report is the worker's own press",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -17995,6 +18328,18 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "(dynamic)"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "worker phone app (worker PIN token), not an office login"
   },
@@ -18046,6 +18391,18 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "(dynamic)"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "worker phone app (worker PIN token), not an office login"
   },
@@ -18082,12 +18439,25 @@
    "file": "src/api/routes/worker.ts",
    "permissions": [],
    "bodyKeys": [
-    "phone"
+    "phone",
+    "pin"
    ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "login_failures"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "login_failures"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": true
+   },
    "tier": "never",
    "reason": "worker phone app (worker PIN token), not an office login"
   },
@@ -18120,7 +18490,33 @@
     "rackLocationId"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "rack_items"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "rack_items"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "worker phone app (worker PIN token), not an office login"
+  },
+  {
+   "method": "POST",
+   "path": "/api/worker/work-order/complete",
+   "module": "worker",
+   "file": "src/api/routes/work-orders.ts",
+   "permissions": [],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "never",
@@ -18385,11 +18781,13 @@
    "audit": "route (after only)",
    "deletesRows": {
     "tables": [
+     "login_failures",
      "worker_tokens"
     ],
     "soft": false,
     "allowed": [],
     "unallowed": [
+     "login_failures",
      "worker_tokens"
     ],
     "softAllowed": false,
@@ -18413,11 +18811,13 @@
    "audit": "route (after only)",
    "deletesRows": {
     "tables": [
+     "login_failures",
      "worker_tokens"
     ],
     "soft": false,
     "allowed": [],
     "unallowed": [
+     "login_failures",
      "worker_tokens"
     ],
     "softAllowed": false,
@@ -18470,7 +18870,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/working-hour-entries/:id",
    "audit": "watched (before+after)",
    "tier": "never",
@@ -18491,7 +18891,7 @@
     "notes"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/working-hour-entries/:id",
    "audit": "watched (before+after)",
    "tier": "high",
@@ -18644,7 +19044,7 @@
    ],
    "bodyKeys": [],
    "readsBody": false,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "watched (before+after)",
    "tier": "never",

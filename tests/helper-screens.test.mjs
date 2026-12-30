@@ -89,7 +89,7 @@ test("screens: Overall line + Helper tag wired where efficiency is shown", () =>
   assert.match(read("src/pages/dashboards/DepartmentsView.tsx"), /<HelperOverallLine/);
   assert.match(read("src/pages/dashboards/ProductionDailyPanels.tsx"), /<HelperOverallLine/);
   assert.match(read("src/pages/dashboards/EmployeesDashboard.tsx"), /const ranked = rows\.filter\(\(r\) => r\.work >= MIN_RANK_MIN && !outsourced\.has\(r\.id\)\);/);
-  assert.doesNotMatch(read("src/pages/dashboards/use-problem-tiles.ts"), /filter\(\(w\) => !w\.isHelper\)/);
+  assert.doesNotMatch(read("src/api/lib/dashboard-summary.ts"), /filter\(\(w\) => !w\.isHelper\)/);
   assert.match(read("src/pages/m/screens/dashboard/emp-lib.ts"), /!outsourced\.has\(r\.id\)\);/);
   assert.match(read("src/pages/dashboards/FloorLiveView.tsx"), /\{p\.isHelper && <HelperTag/);
 });

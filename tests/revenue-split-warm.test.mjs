@@ -61,5 +61,5 @@ test("any other period keeps the short cache", async () => {
 test("the warm-lists job warms both months and waits for them", () => {
   const worker = readFileSync(new URL("../src/api/worker.ts", import.meta.url), "utf8");
   const job = worker.slice(worker.indexOf('"/api/internal/warm-lists"'), worker.indexOf('"/api/internal/process-email-outbox"'));
-  assert.match(job, /await warmRevenueSplit\(c, DEFAULT_ORG_ID, period, \{ awaitStale: true \}\)/);
+  assert.match(job, /await warmRevenueSplit\(c, DEFAULT_ORG_ID, period, \{ awaitStale: true, onBuild \}\)/);
 });

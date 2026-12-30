@@ -171,7 +171,7 @@ const monthlySalesSummary: ReportTemplate = {
         })
       : [{ name: "Sales", rows: [] }];
 
-    const bytes = buildExcelWorkbook(sheets);
+    const bytes = await buildExcelWorkbook(sheets);
     const filename =
       typeof params.filename === "string" && params.filename.trim()
         ? String(params.filename)
@@ -252,7 +252,7 @@ const customerOutstandingPos: ReportTemplate = {
       totalRM: senToRM(r.totalSen),
       createdAt: (r.createdAt ?? "").slice(0, 10),
     }));
-    const bytes = buildExcelWorkbook([
+    const bytes = await buildExcelWorkbook([
       { name: "Outstanding POs", rows: sheetRows },
     ]);
     const filename =
@@ -374,7 +374,7 @@ const employeeEfficiencyWeekly: ReportTemplate = {
       }))
       .sort((a, b) => b.jobsCompleted - a.jobsCompleted);
 
-    const bytes = buildExcelWorkbook([{ name: "Efficiency", rows: list }]);
+    const bytes = await buildExcelWorkbook([{ name: "Efficiency", rows: list }]);
     const filename =
       typeof params.filename === "string" && params.filename.trim()
         ? String(params.filename)

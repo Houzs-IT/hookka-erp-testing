@@ -1,5 +1,5 @@
 // ===========================================================================
-// Planning (mobile) — Lead Times view model (view only). Pure: the history API
+// Planning (mobile) — Lead Times view model. Pure: the history API
 // stores only the NEW value of each row and no actor, so "1 day → 2 days" is
 // derived from the previous row of the same (category, department).
 // ===========================================================================

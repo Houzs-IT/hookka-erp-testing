@@ -10,9 +10,9 @@
 //     (object-contain, never cropped) with close / counter / prev-next + swipe.
 //   • Video → tile with a centered play-circle; tap plays inline with controls.
 //   • PDF / other → a file chip (icon + filename + ext) that opens the
-//     worker-token proxy URL in a new tab.
+//     worker proxy address in a new tab.
 //
-// IMPORTANT: media is served via the worker-token proxy
+// IMPORTANT: media is served via the worker proxy
 // `/api/worker/ann-files/:id/download` (NOT /api/files — that's cookie-gated
 // and 401s on the phone). Keep using this exact URL.
 // ============================================================
@@ -26,7 +26,7 @@ import {
   Download,
   ImageOff,
 } from "lucide-react";
-import { getWorkerToken } from "@/layouts/WorkerLayout";
+import { workerFetch } from "@/layouts/WorkerLayout";
 import { useT } from "@/lib/worker-i18n";
 
 // One media file attached to a notice (image/video/PDF). The bytes live in the
@@ -68,16 +68,37 @@ export type Announcement = {
 // copies in each consumer (worker/index.tsx, worker/me.tsx). Only the
 // component + types are shared from here.
 
-// Worker-token proxy (NOT /api/files — that's cookie-gated and 401s on the
-// phone, which is why announcement media never rendered before).
-function fileHref(fileId: string): string {
-  // Append the worker token as ?wt= so native <img>/<video>/<a download> loads
-  // (which can't set the X-Worker-Token header) still authenticate against the
-  // proxy — without this they 401 "Not authenticated" and nothing opens. The
-  // proxy accepts ?wt= only on this read-only announcement-file route.
-  const wt = getWorkerToken();
-  const base = `/api/worker/ann-files/${fileId}/download`;
-  return wt ? `${base}?wt=${encodeURIComponent(wt)}` : base;
+// Worker proxy (NOT /api/files — that's cookie-gated and 401s on the phone).
+// A native <img>/<video>/<a download> load cannot send the sign-in header, so
+// the server hands out a one-file address that works for an hour; they are
+// fetched again well before that.
+const LINK_REFRESH_MS = 45 * 60 * 1000;
+
+function useFileLinks(fileIds: string[]): Record<string, string> {
+  const ids = fileIds.join(",");
+  const [links, setLinks] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (!ids) return;
+    let live = true;
+    const load = () => {
+      workerFetch(`/api/worker/ann-files/links?ids=${encodeURIComponent(ids)}`)
+        .then((r) => r.json())
+        .then((body: unknown) => {
+          const next = (body as { links?: Record<string, string> } | null)?.links;
+          if (live && next) setLinks(next);
+        })
+        .catch(() => {
+          /* no signal: the tiles stay grey until the page is opened again */
+        });
+    };
+    load();
+    const timer = window.setInterval(load, LINK_REFRESH_MS);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+    };
+  }, [ids]);
+  return links;
 }
 
 // HEIC / HEIF (iPhone's default photo format) cannot be decoded by <img> on
@@ -104,10 +125,12 @@ function extLabel(att: AnnouncementAttachment): string {
 // real SPA so fixed positioning is fine.
 function PhotoLightbox({
   photos,
+  links,
   startIndex,
   onClose,
 }: {
   photos: AnnouncementAttachment[];
+  links: Record<string, string>;
   startIndex: number;
   onClose: () => void;
 }) {
@@ -215,11 +238,11 @@ function PhotoLightbox({
       )}
 
       {/* Image — letterboxed, never cropped. On a load failure, a placeholder
-          with an "Open original" link (uses the same token-bearing URL) so the
+          with an "Open original" link (uses the same address) so the
           worker is never stuck at a blank dark screen. */}
       {cur && !curBroken && (
         <img
-          src={fileHref(cur.fileId)}
+          src={links[cur.fileId]}
           alt={cur.name || "image"}
           onClick={(e) => e.stopPropagation()}
           onTouchStart={onTouchStart}
@@ -242,7 +265,7 @@ function PhotoLightbox({
           <ImageOff className="h-10 w-10" />
           <p className="text-sm">{t("media.imageFailed")}</p>
           <a
-            href={fileHref(cur.fileId)}
+            href={links[cur.fileId]}
             target="_blank"
             rel="noreferrer"
             className="rounded-full bg-white/15 px-4 py-2 text-sm font-semibold active:bg-white/25"
@@ -264,6 +287,7 @@ export function AnnouncementMedia({
 }) {
   // Lightbox state — which photo (by index into the photos-only list) is open.
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
+  const links = useFileLinks((attachments ?? []).map((a) => a.fileId));
 
   if (!attachments || attachments.length === 0) return null;
 
@@ -294,6 +318,7 @@ export function AnnouncementMedia({
               <PhotoTile
                 key={att.fileId}
                 att={att}
+                src={links[att.fileId]}
                 showMore={showMore}
                 hiddenCount={hiddenCount}
                 onOpen={() => setLightboxIdx(i)}
@@ -305,7 +330,7 @@ export function AnnouncementMedia({
 
       {/* Non-image attachments: video tiles + file chips. */}
       {others.map((att) => {
-        const href = fileHref(att.fileId);
+        const href = links[att.fileId];
         const mime = att.mime || "";
         if (mime.startsWith("video/")) {
           return <VideoTile key={att.fileId} src={href} />;
@@ -334,6 +359,7 @@ export function AnnouncementMedia({
       {lightboxIdx !== null && photos.length > 0 && (
         <PhotoLightbox
           photos={photos}
+          links={links}
           startIndex={Math.min(lightboxIdx, photos.length - 1)}
           onClose={() => setLightboxIdx(null)}
         />
@@ -348,11 +374,13 @@ export function AnnouncementMedia({
 // glyph, and stops trying to open the (also-broken) lightbox.
 function PhotoTile({
   att,
+  src,
   showMore,
   hiddenCount,
   onOpen,
 }: {
   att: AnnouncementAttachment;
+  src?: string;
   showMore: boolean;
   hiddenCount: number;
   onOpen: () => void;
@@ -381,7 +409,7 @@ function PhotoTile({
       className="relative block aspect-square w-full overflow-hidden rounded-lg border border-[#E2DDD8] bg-[#F3EFE9]"
     >
       <img
-        src={fileHref(att.fileId)}
+        src={src}
         alt={att.name || "image"}
         loading="lazy"
         onError={() => setBroken(true)}
@@ -400,9 +428,9 @@ function PhotoTile({
 // Tapping swaps in the native <video controls> and autoplays. If the format
 // can't be decoded by this browser (e.g. a .mov / video/quicktime on Android
 // Chrome), the <video> fires onError and we fall back to an "Open video" chip
-// that hands the file to the OS player via the same token-bearing URL — so a
+// that hands the file to the OS player via the same address — so a
 // posted clip is never a dead black box.
-function VideoTile({ src }: { src: string }) {
+function VideoTile({ src }: { src?: string }) {
   const t = useT();
   const [playing, setPlaying] = useState(false);
   const [failed, setFailed] = useState(false);

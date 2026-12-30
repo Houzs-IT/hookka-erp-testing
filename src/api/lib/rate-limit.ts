@@ -5,8 +5,8 @@
 //   * /api/auth/login                   (key: email + ip)
 //   * /api/auth/totp/login-verify       (key: userId)
 //   * /api/auth/oauth/google/callback   (key: ip)
-//   * /api/worker-auth/login            (key: empNoKey(empNo))
-//   * /api/worker-auth/reset-pin        (key: empNoKey(empNo))
+//   * /api/worker-auth/login, reset-pin (only when the database count in
+//     worker-auth.ts cannot be written)
 //
 // Strategy: 10 attempts per 15-minute window. After the 10th failure the
 // caller is locked out (HTTP 429) until the KV key TTL expires.
@@ -35,6 +35,7 @@
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { empNoKey } from "../../lib/emp-no";
+import { behindReply } from "./behind-reply";
 
 const RL_PREFIX = "ratelimit:login:";
 
@@ -144,8 +145,17 @@ export async function clearLoginRateLimitsStartingWith(
 /** Lift the worker sign-in and PIN-reset blocks for one employee number. */
 export async function clearWorkerSignInBlock(c: Context<Env>, empNo: string): Promise<void> {
   const key = empNoKey(empNo);
-  await clearLoginRateLimit(c, `wlogin:${key}`);
-  await clearLoginRateLimit(c, `wreset:${key}`);
+  // Only counted there when the table below could not be written.
+  behindReply(c, Promise.all(["wlogin", "wreset", "wphone"].map((k) => clearLoginRateLimit(c, `${k}:${key}`))));
+  try {
+    await c.var.DB.prepare(
+      "DELETE FROM login_failures WHERE account_key IN (?, ?, ?) OR account_key LIKE ? OR account_key LIKE ?",
+    )
+      .bind(`w1:login:${key}`, `w1:reset:${key}`, `w1:phone:${key}`, `w1:login:${key}|%`, `w1:reset:${key}|%`)
+      .run();
+  } catch {
+    /* no count table yet, or a blip: the window ends on its own */
+  }
 }
 
 /** Extract the best-available client IP for use in a rate-limit key. */

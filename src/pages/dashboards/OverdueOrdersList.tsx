@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Tabs, type TabItem } from "@/components/ui/tabs";
@@ -21,7 +21,7 @@ export type OverdueOrder = {
   risk?: string;
 };
 
-export function OverdueOrdersList({ orders }: { orders: OverdueOrder[] }) {
+function OverdueOrdersListImpl({ orders }: { orders: OverdueOrder[] }) {
   const [dept, setDept] = useState("ALL");
   // "live" = still being made; "done" = every stage finished, status not closed.
   const [kind, setKind] = useState<"live" | "done">("live");
@@ -109,3 +109,7 @@ export function OverdueOrdersList({ orders }: { orders: OverdueOrder[] }) {
     </Card>
   );
 }
+
+// Memoised (dashboard memo pass, 2026-12-26): pure render-skip when props are
+// unchanged — no visual or behavioural change.
+export const OverdueOrdersList = memo(OverdueOrdersListImpl);

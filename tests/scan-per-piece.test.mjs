@@ -27,13 +27,14 @@ const PO =
   readFileSync(resolve(process.cwd(), 'src/api/lib/scan-piece-claim.ts'), 'utf8');
 
 test('per-piece duplicate guard uses ONLY the piece slot (no card-level fallback)', () => {
-  // For a per-piece scan (result.piece set) the guard must read the piece slot,
-  // never the card-level pic — else scanning a DIFFERENT piece is blocked.
-  assert.ok(SCAN.includes('result.piece'), 'guard must branch on result.piece');
+  // For a per-piece scan (`piece` set) the guard must read the piece slot,
+  // never the card-level pic — else scanning a DIFFERENT piece is blocked. What
+  // it then says: tests/scan-notices.test.mjs.
   assert.ok(
-    SCAN.includes('pieceSlot?.pic1Id ?? null'),
-    'per-piece branch must use the piece slot, falling back to null (not the card pic)',
+    SCAN.includes('const slot = piece ? jobCard.piecePics?.find((p) => p.pieceNo === piece.pieceNo) : jobCard;'),
+    'per-piece branch must use the piece slot (undefined when there is none), not the card pic',
   );
+  assert.match(SCAN, /nothingLeft\(t, jobCard, slot, /);
 });
 
 test('backend binds ONLY the scanned piece slot (per-piece)', () => {
@@ -55,10 +56,14 @@ test('card PIC1/PIC2 = distinct piece scanners (old first-slot logic removed)', 
   );
 });
 
-test('completion still requires ALL pieces done (date only when both scanned)', () => {
+test('completion needs ONE scanned piece — whole-WIP rule (owner 2026-12-26)', () => {
   assert.ok(
-    PO.includes('slotList.every((s) => !!s.pic1Id)'),
-    'card completes only when EVERY piece slot has a scanner',
+    PO.includes('slotList.some((s) => !!s.pic1Id)'),
+    'one scanned piece completes the whole card, as the schedule barcode always has',
+  );
+  assert.ok(
+    PO.includes('anyPieceDone && !wasDone && opts.write !== false'),
+    'a write:false probe must never complete a card its scan did not fill',
   );
 });
 

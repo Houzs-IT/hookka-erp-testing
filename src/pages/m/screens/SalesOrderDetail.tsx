@@ -200,8 +200,8 @@ function StatusChip({ style, label, size = "sm" }: { style: SemanticStyle; label
 const CHIP_TONE: Record<SpecChip["key"], { bg: string; fg: string }> = {
   gap: M_ACCENT.info,
   divan: M_ACCENT.plum,
-  leg: M_ACCENT.warning,
-  special: M_ACCENT.danger,
+  leg: { bg: "#F0EAD8", fg: "#6B5C32" },
+  special: { bg: "#F0EAD8", fg: "#6B5C32" },
 };
 
 const ITEMS_PREVIEW = 2;
@@ -1241,8 +1241,8 @@ export function SalesOrderDetail() {
                   entries={auditEvents(rows(audit.data?.data)).map((e) => ({
                     key: e.key,
                     dot: "#8B7A4E",
-                    head: <span style={{ fontSize: 13, fontWeight: 700, color: M.raisin }}>{e.title}</span>,
-                    detail: e.fields.length ? `Changed: ${e.fields.join(", ")}` : "",
+                    head: <span style={{ fontSize: 13, fontWeight: 700, color: M.raisin }}>{e.sentence}</span>,
+                    detail: e.fields.length > 3 ? `Changed: ${e.fields.join(", ")}` : "",
                     chips: [],
                     meta: [fmtDateTime(e.at), e.by].filter(Boolean).join(" · "),
                   }))}
@@ -1299,6 +1299,7 @@ export function SalesOrderDetail() {
     locked: !!(data as Record<string, unknown> | null)?.lockReason,
     eligibility: eligibility.data ?? null,
     isAdmin: ["ADMIN", "SUPER_ADMIN"].includes(userRole()),
+    goodsOut: !!locks.hub,
   });
   // Owner 2026-11-27: "Open Service Case" lives in the ⋯ menu, not the bottom bar — on a
   // shipped / invoiced order it was the only button, floating over the page above the tab bar.
@@ -1435,7 +1436,7 @@ export function SalesOrderDetail() {
                 setBillTo(found);
                 return;
               }
-              const res = await downloadSoPdf(doc, found.address);
+              const res = await downloadSoPdf(doc, found.address, found.terms);
               setPdfBusy(false);
               if (!res.ok) toast.show(res.error, "error");
             }}
@@ -1494,7 +1495,7 @@ export function SalesOrderDetail() {
             onClick={async () => {
               setBillTo(null);
               setPdfBusy(true);
-              const res = await downloadSoPdf(doc, "");
+              const res = await downloadSoPdf(doc, "", billTo?.terms);
               setPdfBusy(false);
               if (!res.ok) toast.show(res.error, "error");
             }}

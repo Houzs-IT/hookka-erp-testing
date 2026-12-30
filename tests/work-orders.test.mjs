@@ -50,6 +50,9 @@ t("part of what is needed: the earliest delivery dates go first", async (db, cal
   const log = one(db, "SELECT * FROM audit_events WHERE resource = 'work-orders'");
   assert.deepEqual([log.action, log.resource_id, JSON.parse(log.after_json).jobCardIds.length], ["create", doc.id, 1]);
   assert.deepEqual(doc.lines[0].cards.map((c) => c.customer), ["Cust soon"]);
+  const { sales_order_id } = one(db, "SELECT sales_order_id FROM production_orders WHERE customer_name = 'Cust soon' LIMIT 1");
+  assert.ok(sales_order_id);
+  assert.deepEqual([doc.lines[0].cards[0].salesOrderId, doc.lines[0].cards[0].consignmentOrderId], [sales_order_id, ""], "the map links by id");
   assert.equal((await need(call, "WEBBING")).toMakeQty, 1);
 });
 
@@ -293,9 +296,10 @@ t("the phone opens the order or the line, and completes a count, earliest delive
   assert.equal((await get(formatWorkOrderCode("1234567890"))).status, 404);
 
   const complete = (requestId, qty, h = T1) => call("POST", "/api/worker/work-order/complete", { code: lineCode, requestId, lines: [{ lineNo: 1, qty }] }, h);
+  punchIn(db, "w1", "FRAMING");
   const early = await complete("c0", 1);
-  assert.deepEqual([early.status, early.body.code], [409, "PUNCH_IN_FIRST"]);
-  punchIn(db, "w1", "WEBBING");
+  assert.deepEqual([early.status, early.body.code, early.body.currentDept, early.body.cardDept], [409, "WRONG_DEPT", "FRAMING", "WEBBING"]);
+  db.raw.exec("UPDATE dept_scan_events SET departmentcode = 'WEBBING'");
 
   const locked = ok(await complete("c1", 2));
   assert.equal(locked.completed, 0);

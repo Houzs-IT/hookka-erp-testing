@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { memo, useState } from "react";
+import { CATEGORY_FILTER_LABEL, PRODUCTION_FILTER_LABEL } from "./overdue-filter-labels";
 import { ChevronRight } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CATEGORY_FILTERS, filterCustomersByProduction, PRODUCTION_FILTERS } from "@/api/lib/customer-overdue-sets";
 import type { CategoryFilter, CustomerOverdueSets, OverdueSetsOrder, OverdueSetsSummary, ProductionFilter } from "@/api/lib/customer-overdue-sets";
-import { CATEGORY_FILTER_LABEL, PRODUCTION_FILTER_LABEL } from "./overdue-filter-labels";
 import { fmtN } from "./dashboard-shared-lib";
 import { OverdueOrderProgress } from "./OverdueOrderProgress";
 import { orderStages } from "./ops-floor-lib";
@@ -168,7 +168,7 @@ function CardMessage({ text }: { text: string }) {
   return <p className="px-4 py-6 text-center text-sm text-[#6B7280]">{text}</p>;
 }
 
-export function CustomerOverdueSetsCard({ summary, isLoading, productionFilter: controlledFilter, onProductionFilterChange, categoryFilter: controlledCategory, onCategoryFilterChange }: CustomerOverdueSetsCardProps) {
+function CustomerOverdueSetsCardImpl({ summary, isLoading, productionFilter: controlledFilter, onProductionFilterChange, categoryFilter: controlledCategory, onCategoryFilterChange }: CustomerOverdueSetsCardProps) {
   const [localFilter, setLocalFilter] = useState<ProductionFilter>("all");
   const productionFilter = controlledFilter ?? localFilter;
   const setProductionFilter = onProductionFilterChange ?? setLocalFilter;
@@ -209,3 +209,7 @@ export function CustomerOverdueSetsCard({ summary, isLoading, productionFilter: 
     </Card>
   );
 }
+
+// Memoised (dashboard memo pass, 2026-12-26): pure render-skip when props are
+// unchanged — no visual or behavioural change.
+export const CustomerOverdueSetsCard = memo(CustomerOverdueSetsCardImpl);

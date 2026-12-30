@@ -27,6 +27,9 @@ import { permissionsForRole, dashboardTabsForRole, dashboardReadsForRole } from 
 // ---------------------------------------------------------------------------
 import type { Context } from "hono";
 import type { Env } from "../worker";
+import { copyOrAsk } from "./behind-reply";
+import { UNCACHED } from "./db-reads";
+import { isNoAnswer } from "./supabase-compat";
 import { getUserOverride } from "./user-permissions";
 
 const PERM_CACHE_TTL_S = 300;
@@ -95,7 +98,7 @@ async function loadRolePermissions(
            FROM role_permissions rp
            JOIN roles r       ON r.id  = rp.roleId
            JOIN permissions p ON p.id  = rp.permissionId
-          WHERE r.name = ?`,
+          WHERE r.name = ? AND ${UNCACHED}`,
       )
       .bind(role)
       .all<{ resource: string; action: string }>();
@@ -144,6 +147,10 @@ export async function getRolePermissions(
   c: Context<Env>,
   role: string,
 ): Promise<PermSet> {
+  // Written in code: there is nothing to look up, and no old copy to serve.
+  const coded = permissionsForRole(role);
+  if (coded) return coded;
+
   const kv = c.env.SESSION_CACHE;
   const key = permKey(role);
 
@@ -156,22 +163,23 @@ export async function getRolePermissions(
   const memoHit = _permMemo.get(role);
   if (memoHit && memoHit.expMs > nowMemo) return new Set(memoHit.set);
 
-  if (kv) {
-    const cached = await kv.get(key, { type: "json" });
-    if (Array.isArray(cached)) {
-      const set = new Set(cached as string[]);
-      _permMemo.set(role, { set, expMs: nowMemo + PERM_MEMO_TTL_MS });
-      return new Set(set);
-    }
-  }
-
-  const set = await loadRolePermissions(c.var.DB, role);
-
-  if (kv) {
-    c.executionCtx.waitUntil(
-      kv.put(key, JSON.stringify([...set]), { expirationTtl: PERM_CACHE_TTL_S }),
-    );
-  }
+  const ask = async (): Promise<string[]> => [...(await loadRolePermissions(c.var.DB, role))];
+  const set = new Set(
+    kv
+      ? await copyOrAsk(
+          c,
+          async () => {
+            const copy = await kv.get(key, { type: "json" });
+            return Array.isArray(copy) ? (copy as string[]) : null;
+          },
+          ask,
+          {
+            put: (value) => kv.put(key, JSON.stringify(value), { expirationTtl: PERM_CACHE_TTL_S }),
+            drop: () => kv.delete(key),
+          },
+        )
+      : await ask(),
+  );
   _permMemo.set(role, { set: new Set(set), expMs: nowMemo + PERM_MEMO_TTL_MS });
   return set;
 }
@@ -183,11 +191,14 @@ export async function getRolePermissions(
  */
 async function getEffectivePermissions(c: Context<Env>, role: string): Promise<PermSet> {
   const userId = (c as unknown as { get: (k: string) => string | undefined }).get("userId");
+  // Both at once; the role's answer is not needed when the account has its own list.
+  const ofRole = getRolePermissions(c, role);
+  ofRole.catch(() => undefined);
   if (userId) {
     const own = await getUserOverride(c, userId);
     if (own) return own;
   }
-  return getRolePermissions(c, role);
+  return ofRole;
 }
 
 /** Wildcard match — allow `*:*`, `*:action`, `resource:*` and the exact match. */
@@ -201,9 +212,17 @@ function permitted(set: PermSet, resource: string, action: string): boolean {
 }
 
 /**
+ * The database gave no answer, so the rights are unknown. Not a refusal: the
+ * page keeps what it saved and asks again. Nothing is granted by it.
+ */
+export const busyReply = (c: Context<Env>): Response =>
+  c.json({ success: false, error: "The system is busy. Try again in a moment.", transient: true }, 503, { "Retry-After": "2" });
+
+/**
  * Authorise a Hono request against the (resource, action) tuple.  Returns
- * `null` when the call is allowed, or a 403 Response the caller should
- * `return` immediately.  Falls back to deny when context has no userRole.
+ * `null` when the call is allowed, or the Response the caller should `return`
+ * immediately: 403, or 503 when the database gave no answer about the rights.
+ * Falls back to deny when context has no userRole.
  *
  * Example:
  *   const denied = await requirePermission(c, "sales-orders", "create");
@@ -233,10 +252,11 @@ export async function requirePermission(
   // missing seed. Lower roles still flow through the table below.
   if (role === "SUPER_ADMIN" || role === "ADMIN") return null;
   // Defensive try/catch (2026-04-26 prod 500 dogfood report): if the
-  // permission lookup throws (KV blip, DB transient, schema drift), answer
-  // with a 403 rather than letting a 500 escape. SUPER_ADMIN / ADMIN never
-  // reach this (short-circuited above); an explicit legacy role such as
-  // READ_ONLY keeps its listed default; every other role gets NOTHING.
+  // permission lookup throws, answer rather than let a 500 escape. No answer
+  // from the database: 503, for every role. Anything else (KV blip, schema
+  // drift): an explicit legacy role such as READ_ONLY keeps its listed
+  // default, every other role gets NOTHING and a 403. SUPER_ADMIN / ADMIN
+  // never reach this (short-circuited above).
   //
   // Until the RBAC audit of 2026-09-11 the default here was ["*:read"], so a
   // single transient DB error turned any account into a read-everything
@@ -252,6 +272,7 @@ export async function requirePermission(
         err instanceof Error ? err.message : String(err)
       }`,
     );
+    if (isNoAnswer(err)) return busyReply(c);
     set = new Set(LEGACY_ROLE_DEFAULTS[role] ?? []);
   }
   if (!permitted(set, resource, action)) {
@@ -268,6 +289,42 @@ export async function requirePermission(
     );
   }
   return null;
+}
+
+/** requireAnyRead for one field: true when the caller may see it. */
+export async function hasAnyRead(c: Context<Env>, resources: readonly string[]): Promise<boolean> {
+  for (const resource of resources) {
+    if (await hasPermission(c, resource, "read")) return true;
+  }
+  return false;
+}
+
+/**
+ * For a list several screens draw on: allowed with `read` on any one of
+ * `resources`, or a dashboard tab in `tabs` for a tab-restricted role.
+ */
+export async function requireAnyRead(
+  c: Context<Env>,
+  resources: readonly string[],
+  tabs: readonly string[] = [],
+): Promise<Response | null> {
+  const role = (c as unknown as { get: (k: string) => string | undefined }).get("userRole");
+  if (dashboardTabsForRole(role ?? "")?.some((t) => tabs.includes(t))) return null;
+  let busy: Response | null = null;
+  for (const resource of resources) {
+    const refused = await requirePermission(c, resource, "read");
+    if (!refused) return null;
+    if (refused.status === 503) busy = refused;
+  }
+  if (busy) return busy;
+  return c.json(
+    {
+      success: false,
+      error: "You do not have access to this information. Ask your administrator for access.",
+      missingPermission: `${resources[0]}:read`,
+    },
+    role ? 403 : 401,
+  );
 }
 
 /**
@@ -301,9 +358,12 @@ export async function hasPermission(
   let set: PermSet;
   try {
     set = await getEffectivePermissions(c, role);
-  } catch {
-    // Fail CLOSED for a field check. A transient failure hiding a price column
-    // is a cosmetic problem; showing one is the thing being prevented.
+  } catch (err) {
+    // Fail CLOSED for a field check: nothing is shown. But a page asked for
+    // while the database gave no answer must fail as a whole (503, asked again
+    // by the page): a hidden price is sent as 0, and a form saved that 0 back.
+    // Only reads: a save that is already done must not turn into an error.
+    if (isNoAnswer(err) && ["GET", "HEAD"].includes(c.req?.method ?? "")) throw err;
     return false;
   }
   return permitted(set, resource, action);

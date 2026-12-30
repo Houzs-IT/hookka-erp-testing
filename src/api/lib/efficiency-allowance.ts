@@ -19,6 +19,9 @@
 //     production time and are excluded from the denominator. (Exact mirror of
 //     the Efficiency Overview denominator + GET /api/working-hour-entries/summary.)
 //
+// Work finished on a day without production hours does not count (from December
+// 2026: lib/efficiency-day.ts), as on the Efficiency Overview.
+//
 // When a worker has no production-dept hours (or no working-hour rows at all)
 // in the month, efficiency is null — the Overview shows "—" and NO allowance is
 // paid.
@@ -34,6 +37,7 @@
 // (a live estimate); at month-end it is the final figure.
 // ---------------------------------------------------------------------------
 
+import { countsForEfficiency } from "../../lib/efficiency-day";
 import type { PerfExtraTimeRow } from "./workforce-perf";
 
 // D1-compat shape exposed by the SupabaseAdapter installed in worker.ts —
@@ -47,8 +51,10 @@ interface DbLike {
 }
 
 export type WorkerMonthlyEfficiency = {
-  /** job_cards production minutes credited to the worker in the month. */
+  /** Production minutes credited to the worker in the month: the top half of `pct`. */
   prodMinutes: number;
+  /** Minutes of days without production hours: finished, but not credited. */
+  uncountedMinutes: number;
   /** Production-dept working hours — the Efficiency % denominator. */
   prodHours: number;
   /** Distinct dates the worker logged ANY working_hour_entries in the month. */
@@ -111,9 +117,9 @@ const JC_TOTAL_MIN =
   "CASE WHEN departmentCode = 'FAB_CUT' THEN COALESCE(productionTimeMinutes, 0) " +
   "ELSE COALESCE(productionTimeMinutes, 0) * GREATEST(1, COALESCE(wipQty, 1)) END";
 const jcProdMinutesSql = (scopeSql = "", oneWorker = false) => `
-  SELECT wid AS worker_id, SUM(contrib_min) AS production_minutes
+  SELECT wid AS worker_id, day, SUM(contrib_min) AS production_minutes
     FROM (
-      SELECT pic1Id AS wid,
+      SELECT pic1Id AS wid, completedDate AS day,
              CASE WHEN pic2Id IS NOT NULL AND pic2Id != ''
                   THEN (${JC_TOTAL_MIN}) / 2.0
                   ELSE (${JC_TOTAL_MIN})
@@ -126,7 +132,7 @@ const jcProdMinutesSql = (scopeSql = "", oneWorker = false) => `
 
       UNION ALL
 
-      SELECT pic2Id AS wid,
+      SELECT pic2Id AS wid, completedDate AS day,
              CASE WHEN pic1Id IS NOT NULL AND pic1Id != ''
                   THEN (${JC_TOTAL_MIN}) / 2.0
                   ELSE (${JC_TOTAL_MIN})
@@ -138,7 +144,7 @@ const jcProdMinutesSql = (scopeSql = "", oneWorker = false) => `
          AND completedDate >= ? AND completedDate <= ?${scopeSql}${oneWorker ? " AND pic2Id = ?" : ""}
     ) sub
    WHERE wid IS NOT NULL AND wid != ''
-   GROUP BY wid
+   GROUP BY wid, day
 `;
 
 /** One production department, optionally one product category (SOFA / BEDFRAME). */
@@ -200,6 +206,21 @@ export async function computeApprovedAddProdMinutesByWorker(
   workerId?: string,
 ): Promise<Map<string, number>> {
   const out = new Map<string, number>();
+  for (const { wid, minutes } of await approvedAddProd(db, periodStart, periodEnd, scope, workerId)) {
+    out.set(wid, (out.get(wid) ?? 0) + minutes);
+  }
+  return out;
+}
+
+/** The same claims one by one, each with its day. */
+async function approvedAddProd(
+  db: DbLike,
+  periodStart: string,
+  periodEnd: string,
+  scope?: EfficiencyScope,
+  workerId?: string,
+): Promise<{ wid: string; day: string; minutes: number }[]> {
+  const out: { wid: string; day: string; minutes: number }[] = [];
   // A category scope can only place a claim through its job card, so a claim
   // with no job card is left out of a SOFA / BEDFRAME figure rather than
   // guessed into one.
@@ -211,19 +232,19 @@ export async function computeApprovedAddProdMinutesByWorker(
   try {
     const res = await db
       .prepare(
-        `SELECT worker_id AS workerId, COALESCE(approved_hours, hours) AS hours
+        `SELECT worker_id AS workerId, date, COALESCE(approved_hours, hours) AS hours
            FROM worker_nonprod_requests
           WHERE kind = 'ADD_PROD'
             AND status = 'APPROVED'
             AND date >= ? AND date <= ?${scopeSql}${workerId ? " AND worker_id = ?" : ""}`,
       )
       .bind(periodStart, periodEnd, ...scopeBinds, ...(workerId ? [workerId] : []))
-      .all<{ workerId: string; hours: number | string | null }>();
+      .all<{ workerId: string; date: string; hours: number | string | null }>();
     for (const r of res.results ?? []) {
       const wid = r.workerId;
       if (!wid) continue;
       const h = typeof r.hours === "number" ? r.hours : Number(r.hours) || 0;
-      out.set(wid, (out.get(wid) ?? 0) + Math.round(h * 60));
+      out.push({ wid, day: r.date, minutes: Math.round(h * 60) });
     }
   } catch {
     // Table/column not present yet, or any read hiccup → no extra credit.
@@ -285,6 +306,8 @@ export async function helperScanDays(
   return days;
 }
 
+type HoursRow = { workerId: string; departmentCode: string; date: string; hours: number | string | null };
+
 /**
  * Month-cumulative efficiency per worker for [periodStart, periodEnd]
  * (inclusive YYYY-MM-DD). Returns one entry per worker seen in either the
@@ -308,65 +331,74 @@ export async function computeMonthlyEfficiencyByWorker(
   const { sql: jcScopeSql, binds: jcScopeBinds } = scopeFilter(scope, "departmentCode", PO_IN_CATEGORY);
   const { sql: wheScopeSql, binds: wheScopeBinds } = scopeFilter(scope, "departmentCode", "category = ?");
 
+  // None of these needs another's answer: asked together, used below one by one.
+  const [deptRes, jcRes, addProd, wheRes, anyHours, allHelpers] = await Promise.all([
+    db
+      .prepare("SELECT code, isProduction FROM departments")
+      .bind()
+      .all<{ code: string; isProduction: number | boolean | null }>(),
+    db
+      .prepare(jcProdMinutesSql(jcScopeSql, Boolean(workerId)))
+      .bind(periodStart, periodEnd, ...jcScopeBinds, ...one, periodStart, periodEnd, ...jcScopeBinds, ...one)
+      .all<{ workerId: string; day: string; productionMinutes: number | string | null }>(),
+    approvedAddProd(db, periodStart, periodEnd, scope, workerId),
+    db
+      .prepare(
+        `SELECT workerId, departmentCode, date, hours
+         FROM working_hour_entries
+        WHERE date >= ? AND date <= ?${wheScopeSql}${workerId ? " AND workerId = ?" : ""}`,
+      )
+      .bind(periodStart, periodEnd, ...wheScopeBinds, ...one)
+      .all<HoursRow>(),
+    // One department's figure: hours in another department make it a worked day too.
+    scope?.length
+      ? db
+          .prepare(
+            `SELECT workerId, departmentCode, date, hours
+         FROM working_hour_entries
+        WHERE date >= ? AND date <= ?${workerId ? " AND workerId = ?" : ""}`,
+          )
+          .bind(periodStart, periodEnd, ...one)
+          .all<HoursRow>()
+      : null,
+    helperWorkerIds(db),
+  ]);
+
   // 1. Which departments count toward the efficiency denominator. Truthy
   //    isProduction (1 / true) only — same test the Overview uses.
-  const deptRes = await db
-    .prepare("SELECT code, isProduction FROM departments")
-    .bind()
-    .all<{ code: string; isProduction: number | boolean | null }>();
   const productionDeptCodes = new Set<string>();
   for (const d of deptRes.results ?? []) {
     if (d.isProduction) productionDeptCodes.add(d.code);
   }
 
-  // 2. Production minutes per worker (numerator).
-  const jcRes = await db
-    .prepare(jcProdMinutesSql(jcScopeSql, Boolean(workerId)))
-    .bind(periodStart, periodEnd, ...jcScopeBinds, ...one, periodStart, periodEnd, ...jcScopeBinds, ...one)
-    .all<{ workerId: string; productionMinutes: number | string | null }>();
-  const prodMinByWorker = new Map<string, number>();
-  for (const r of jcRes.results ?? []) {
-    prodMinByWorker.set(
-      r.workerId,
-      Math.round(Number(r.productionMinutes) || 0),
-    );
+  // 2. Production minutes per worker (numerator), from days with production hours.
+  const hoursDays = new Map<string, Set<string>>();
+  for (const r of (anyHours ?? wheRes).results ?? []) {
+    if (!productionDeptCodes.has(r.departmentCode) || !(Number(r.hours) > 0)) continue;
+    const days = hoursDays.get(r.workerId) ?? new Set<string>();
+    hoursDays.set(r.workerId, days.add(String(r.date).slice(0, 10)));
   }
+  const prodMinByWorker = new Map<string, number>();
+  const uncounted = new Map<string, number>();
+  const credit = (wid: string, day: string, minutes: number) => {
+    const to = countsForEfficiency(day, hoursDays.get(wid)) ? prodMinByWorker : uncounted;
+    to.set(wid, (to.get(wid) ?? 0) + minutes);
+  };
+  for (const r of jcRes.results ?? []) credit(r.workerId, r.day, Number(r.productionMinutes) || 0);
+  for (const by of [prodMinByWorker, uncounted]) for (const [wid, minutes] of by) by.set(wid, Math.round(minutes));
 
   // 2b. Approved EXTRA PRODUCTION TIME (kind='ADD_PROD') → add to the NUMERATOR.
   // A worker who legitimately spent longer than the WIP standard on a job gets
   // that approved extra time credited as production output. Excluded entirely
   // when there are no approved claims (map empty) → unchanged efficiency.
-  const addProdByWorker = await computeApprovedAddProdMinutesByWorker(
-    db,
-    periodStart,
-    periodEnd,
-    scope,
-    workerId,
-  );
-  for (const [wid, mins] of addProdByWorker) {
-    prodMinByWorker.set(wid, (prodMinByWorker.get(wid) ?? 0) + mins);
-  }
+  for (const { wid, day, minutes } of addProd) credit(wid, day, minutes);
 
   // 3. Working-hour rows for the window — sum production-dept hours (the
   //    denominator) and count distinct entry-days per worker. Raw rows are
   //    aggregated in JS so the distinct-date count is exact across depts.
-  const wheRes = await db
-    .prepare(
-      `SELECT workerId, departmentCode, date, hours
-         FROM working_hour_entries
-        WHERE date >= ? AND date <= ?${wheScopeSql}${workerId ? " AND workerId = ?" : ""}`,
-    )
-    .bind(periodStart, periodEnd, ...wheScopeBinds, ...one)
-    .all<{
-      workerId: string;
-      departmentCode: string;
-      date: string;
-      hours: number | string | null;
-    }>();
   // Helpers (owner 2026-11-18 「当他们scan了 就代表那天不是helper了」): a helper
   // is a worker on a day he scanned — those days' hours are his efficiency's
   // denominator; a day with no scan is a helper day and stays out.
-  const allHelpers = await helperWorkerIds(db);
   const helpers = workerId ? new Set(one.filter((id) => allHelpers.has(id))) : allHelpers;
   // Not caught: payslips read this, and a lost scan day would drop hours but keep their minutes.
   const extraTime = helpers.size ? await loadApprovedExtraTime(db, periodStart, periodEnd, workerId) : [];
@@ -399,6 +431,7 @@ export async function computeMonthlyEfficiencyByWorker(
   const out = new Map<string, WorkerMonthlyEfficiency>();
   const allWorkerIds = new Set<string>([
     ...prodMinByWorker.keys(),
+    ...uncounted.keys(),
     ...entryDaysByWorker.keys(),
   ]);
   for (const wid of allWorkerIds) {
@@ -416,7 +449,7 @@ export async function computeMonthlyEfficiencyByWorker(
       !isHelper && effHours > 0 && daysWithEntries > 0
         ? (prodMinutes / (effHours * 60)) * 100
         : null;
-    out.set(wid, { prodMinutes, prodHours, daysWithEntries, pct, isHelper, countedProdHours: effHours });
+    out.set(wid, { prodMinutes, uncountedMinutes: uncounted.get(wid) ?? 0, prodHours, daysWithEntries, pct, isHelper, countedProdHours: effHours });
   }
   return out;
 }

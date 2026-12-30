@@ -13,7 +13,7 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { hasPermission, requirePermission } from "../lib/rbac";
+import { hasAnyRead, requireAnyRead, requirePermission } from "../lib/rbac";
 
 /**
  * Product costs are locked to the people who may see them (owner 2026-11-26,
@@ -23,7 +23,12 @@ import { hasPermission, requirePermission } from "../lib/rbac";
  * Writes still need products:update on top.
  */
 async function requireCostingRead(c: Parameters<typeof requirePermission>[0]): Promise<Response | null> {
-  if ((await hasPermission(c, "product-costing", "read")) || (await hasPermission(c, "cost-ledger", "read"))) return null;
+  const areas = ["product-costing", "cost-ledger"];
+  // Busy is not "no permission": the page would drop its saved copy. Only the
+  // 503 is taken from the gate: it allows a legacy role on a failed lookup.
+  const refused = await requireAnyRead(c, areas);
+  if (refused?.status === 503) return refused;
+  if (await hasAnyRead(c, areas)) return null;
   return c.json({ success: false, error: "You don't have permission to see product costs." }, 403);
 }
 import { emitAudit } from "../lib/audit";
@@ -33,6 +38,7 @@ import { stripJsonFences } from "../lib/scan-engine";
 import { normaliseRdScan } from "../../lib/rd-scan";
 import { memoizeSelfApply, runSelfApply, selfApplyForRead } from "../lib/self-apply";
 import { todayYmdMY } from "../../lib/utils";
+import { loadSheetDefaults } from "../lib/material-used-in";
 import {
   computeCosting,
   normaliseFabricTiers,
@@ -78,25 +84,6 @@ async function loadTiersWithMeta(db: D1Database) {
 }
 async function loadTiers(db: D1Database) {
   return (await loadTiersWithMeta(db)).tiers;
-}
-
-async function loadSheetDefaults(db: D1Database): Promise<Record<string, { length: number; width: number }>> {
-  const out: Record<string, { length: number; width: number }> = {};
-  const row = await db
-    .prepare("SELECT value FROM kv_config WHERE key = ?")
-    .bind("variants-config")
-    .first<{ value: string }>()
-    .catch(() => null);
-  const sd = parse<{ sheetDefaults?: Record<string, { length?: unknown; width?: unknown }> }>(row?.value ?? null, {})
-    ?.sheetDefaults;
-  if (sd && typeof sd === "object") {
-    for (const [k, v] of Object.entries(sd)) {
-      const l = Number(v?.length);
-      const w = Number(v?.width);
-      if (l > 0 && w > 0) out[k.toUpperCase()] = { length: l, width: w };
-    }
-  }
-  return out;
 }
 
 app.get("/fabric-tiers", async (c) => {
@@ -260,14 +247,14 @@ function ensureStandardTable(db: D1Database): Promise<void> {
 
 type StandardRow = {
   id: string;
-  labour_sen: number;
-  material_sen: number;
-  total_sen: number;
-  fabric_tier: string | null;
+  labourSen: number;
+  materialSen: number;
+  totalSen: number;
+  fabricTier: string | null;
   snapshot: string | null;
-  missing_lines: number;
-  set_at: string;
-  set_by: string | null;
+  missingLines: number;
+  setAt: string;
+  setBy: string | null;
 };
 
 async function latestStandard(db: D1Database, productId: string) {
@@ -284,13 +271,13 @@ async function latestStandard(db: D1Database, productId: string) {
   const snap = parse<StandardSnapshot>(row.snapshot, { linePrices: {}, tierMaterialSen: {} });
   return {
     id: row.id,
-    labourSen: Number(row.labour_sen),
-    materialSen: Number(row.material_sen),
-    totalSen: Number(row.total_sen),
-    tier: row.fabric_tier,
-    missingLines: Number(row.missing_lines),
-    setAt: row.set_at,
-    setBy: row.set_by,
+    labourSen: Number(row.labourSen),
+    materialSen: Number(row.materialSen),
+    totalSen: Number(row.totalSen),
+    tier: row.fabricTier,
+    missingLines: Number(row.missingLines),
+    setAt: row.setAt,
+    setBy: row.setBy,
     ...snap,
   };
 }

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { Bar, CartesianGrid, ComposedChart, Legend, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { usePermissions } from "@/lib/use-permission";
@@ -40,7 +40,6 @@ import { CC_AXIS_LINE, CC_TICK, fmtRMAxis, inPeriod, monthLabel, shiftMonth, ymd
 // the % is, which is why every RM carries one.
 // ---------------------------------------------------------------------------
 
-type CostDay = { date: string; materialSen: number; laborSen: number; totalSen: number };
 type CostStructure = { data?: { cols?: string[]; groups?: { group?: string; description?: string; months?: ({ opening?: number; purchase?: number; closing?: number } | null)[] }[] } };
 type Pi = { invoiceDate: string | null; amountSen: number | string | null; status: string };
 type Bucket = { revenue: number; material: number; labour: number; direct: number; nonProd: number; purchases: number };
@@ -60,7 +59,7 @@ function addTo(m: Map<string, Bucket>, key: string, k: keyof Bucket, v: number) 
   m.set(key, b);
 }
 
-export function CostingPanel({ period, costByDay, onPeriodChange }: { period: Period; costByDay: CostDay[]; onPeriodChange: (p: Period) => void }) {
+function CostingPanelImpl({ period, onPeriodChange }: { period: Period; onPeriodChange: (p: Period) => void }) {
   const { hasPermission } = usePermissions();
   const canLabour = hasPermission("payroll", "read");
   const today = ymd(new Date());
@@ -81,7 +80,11 @@ export function CostingPanel({ period, costByDay, onPeriodChange }: { period: Pe
   const prodRev = useProductionRevenue(months);
   const revByDay = prodRev?.byDay ?? null;
   const { byWorkerDay, months: labourMonths, ready: labourReady } = useLabourCost(from, to, canLabour);
-  const { data: piResp } = useCachedJson<{ data?: Pi[] }>("/api/purchase-invoices");
+  // Slim projection — this panel only sums amountSen per invoice day for the
+  // "Purchases" reference line, so the full invoice list (remarks, FX, GRN
+  // refs…) is dead weight on every dashboard open. Same URL as the
+  // Purchasing panel so the two share ONE cached request per view.
+  const { data: piResp } = useCachedJson<{ data?: Pi[] }>("/api/purchase-invoices?slim=1");
   // P&L raw materials by month: this financial year, and the one before when
   // the 3-month window reaches back into it.
   const { data: csNow } = useCachedJson<CostStructure>("/api/accounting/cost-structure");
@@ -127,7 +130,6 @@ export function CostingPanel({ period, costByDay, onPeriodChange }: { period: Pe
       return last ? (pnlMaterials.get(last) ?? 0) / (revByMonth.get(last) ?? 1) : 0;
     };
     for (const [d, v] of revByDay ?? []) if (d >= from && d <= to) addTo(m, d, "material", v.total * ratioOf(d.slice(0, 7)));
-    void costByDay;
     // Direct vs non-production at each month's own ratio (LabourMonth).
     const directShare = new Map(labourMonths.map((lm) => [lm.ym, lm.totalSen > 0 ? lm.split.directSen / lm.totalSen : 1]));
     for (const [k, v] of byWorkerDay) {
@@ -143,7 +145,7 @@ export function CostingPanel({ period, costByDay, onPeriodChange }: { period: Pe
       addTo(m, d, "purchases", Number(p.amountSen) || 0);
     }
     return m;
-  }, [revByDay, costByDay, byWorkerDay, labourMonths, piResp, from, to, pnlMaterials]);
+  }, [revByDay, byWorkerDay, labourMonths, piResp, from, to, pnlMaterials]);
   const byMonth = useMemo(() => {
     const m = new Map<string, Bucket>();
     for (const [d, b] of byDay) for (const k of Object.keys(b) as (keyof Bucket)[]) addTo(m, d.slice(0, 7), k, b[k]);
@@ -382,3 +384,7 @@ export function CostingPanel({ period, costByDay, onPeriodChange }: { period: Pe
     </div>
   );
 }
+
+// Memoised (dashboard memo pass, 2026-12-26): pure render-skip when props are
+// unchanged — no visual or behavioural change.
+export const CostingPanel = memo(CostingPanelImpl);

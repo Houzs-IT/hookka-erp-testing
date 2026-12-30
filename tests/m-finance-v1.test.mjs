@@ -24,7 +24,7 @@ test("Balance Sheet Six months: seven /pl reads with retryStale, Net assets = le
   assert.equal((six.match(/useCachedJson<Resp>\(u\(ks\[\d\]\), undefined, o\)/g) ?? []).length, 7);
   assert.match(six, /retryStale: true/);
   assert.match(read(dir + "m-finance-lib.ts"), /s\.left - s\.longLiab/);
-  assert.match(six, /netAssets\(s\)/);
+  assert.match(six, /netAssets\(bsSides\(e\)\)/);
   assert.match(six, /buildBsMatrix/);
   assert.doesNotMatch(six, /retained/i);
   const bs = read(dir + "BalanceSheetScreen.tsx");

@@ -77,7 +77,7 @@ export const BULK_SLICE_MS = 18_000;
 const s = (v: unknown): string => (v === undefined || v === null ? "" : String(v));
 const isPlain = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
 
-/** Rows per counted action: a bulk of n rows counts as ceil(n / 10) against ACTIONS_PER_DAY (review 2026-12-17). */
+/** Rows per counted action: a bulk of n rows counts as ceil(n / 10) in the day's action count (review 2026-12-17). */
 export const BULK_ROWS_PER_ACTION = 10;
 export function bulkWeight(rows: number): number {
   return Math.max(1, Math.ceil(rows / BULK_ROWS_PER_ACTION));

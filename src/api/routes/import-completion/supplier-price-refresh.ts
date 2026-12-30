@@ -41,14 +41,9 @@ import { Hono } from "hono";
 import type { Env } from "../../worker";
 import { requirePermission } from "../../lib/rbac";
 import { getOrgId } from "../../lib/tenant";
+import { ensureSupplierPriceColumns, loadInvoicePriceLines, looksLikeOtherUnit, newestInvoicePrices } from "../../lib/supplier-invoice-price";
 
 const app = new Hono<Env>();
-
-/**
- * How far a price may move before it is treated as a unit mismatch rather than
- * a price change. Same multiple the sofa repricer uses.
- */
-const OUTLIER_MULTIPLE = 3;
 
 type Drift = {
   bindingId: string;
@@ -67,59 +62,10 @@ type Drift = {
 };
 
 async function buildDrift(db: D1Database, orgId: string): Promise<Drift[]> {
-  // 1. Every stocked, priced invoice line, with the document's supplier + date.
-  const lineRes = await db
-    .prepare(
-      `SELECT pi.supplier_id AS "supplierId", pi.supplier_name AS "supplierName",
-              pi.invoice_date AS "invoiceDate", pi.pi_no AS "piNo",
-              pii.material_code AS "materialCode",
-              pii.unit_price_sen AS "unitPriceSen"
-         FROM purchase_invoice_items pii
-         JOIN purchase_invoices pi ON pi.id = pii.pi_id
-        WHERE (pi.org_id = ? OR pi.org_id IS NULL)
-          AND pi.status <> 'CANCELLED'
-          AND COALESCE(pii.line_type, 'STOCKED') = 'STOCKED'
-          AND pii.material_code IS NOT NULL
-          AND pii.material_code <> ''
-          AND pii.unit_price_sen > 0`,
-    )
-    .bind(orgId)
-    .all<{
-      supplierId: string | null;
-      supplierName: string | null;
-      invoiceDate: string | null;
-      piNo: string | null;
-      materialCode: string | null;
-      unitPriceSen: number | null;
-    }>();
-
-  // 2. Per supplier+material, keep only the lines on the LATEST invoice date.
-  type Latest = {
-    date: string;
-    prices: Set<number>;
-    piNo: string | null;
-    supplierName: string | null;
-  };
-  const latest = new Map<string, Latest>();
-  for (const r of lineRes.results ?? []) {
-    const sid = String(r.supplierId ?? "");
-    const code = String(r.materialCode ?? "");
-    const date = String(r.invoiceDate ?? "").slice(0, 10);
-    const price = Number(r.unitPriceSen);
-    if (!sid || !code || !date || !Number.isFinite(price) || price <= 0) continue;
-    const key = `${sid}\u0000${code}`;
-    const cur = latest.get(key);
-    if (!cur || date > cur.date) {
-      latest.set(key, {
-        date,
-        prices: new Set([price]),
-        piNo: r.piNo,
-        supplierName: r.supplierName,
-      });
-    } else if (date === cur.date) {
-      cur.prices.add(price);
-    }
-  }
+  // 1 + 2. Every stocked, priced invoice line, and per supplier+material only
+  // the ones on the LATEST invoice date (lib/supplier-invoice-price.ts).
+  await ensureSupplierPriceColumns(db);
+  const latest = newestInvoicePrices(await loadInvoicePriceLines(db, orgId));
 
   // 3. Compare against the list.
   const bindRes = await db
@@ -180,7 +126,7 @@ async function buildDrift(db: D1Database, orgId: string): Promise<Drift[]> {
     const ratio = listSen > 0 ? paidSen / listSen : null;
     if (paidSen === listSen) {
       whyNot = "already current";
-    } else if (ratio !== null && (ratio > OUTLIER_MULTIPLE || ratio < 1 / OUTLIER_MULTIPLE)) {
+    } else if (ratio !== null && looksLikeOtherUnit(paidSen, listSen)) {
       whyNot =
         `price moved ${ratio.toFixed(1)}x (RM ${(listSen / 100).toFixed(4)} -> RM ${(paidSen / 100).toFixed(4)}) — ` +
         `almost always a per-box vs per-piece unit mismatch, not a price change. Check the invoice against the list's unit.`;

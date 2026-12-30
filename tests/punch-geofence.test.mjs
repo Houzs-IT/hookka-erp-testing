@@ -25,10 +25,10 @@ const geo = await import(
 
 const FENCE = geo.DEFAULT_FACTORY_GEOFENCE;
 
-test("factory default is the Shah Alam site, 150 m radius (owner 2026-11-23)", () => {
+test("factory default is the Shah Alam site, 200 m radius (owner 2026-12-27)", () => {
   assert.ok(Math.abs(FENCE.lat - 3.187681) < 0.001, "lat ~ 3.1877");
   assert.ok(Math.abs(FENCE.lng - 101.570928) < 0.001, "lng ~ 101.5709");
-  assert.equal(FENCE.radiusM, 150);
+  assert.equal(FENCE.radiusM, 200);
 });
 
 test("haversineMeters: same point is ~0; ~0.003° lat is a few hundred metres", () => {
@@ -42,6 +42,9 @@ test("evalPunchLocation: inside radius = in, far = out, no coords = none", () =>
   assert.equal(geo.evalPunchLocation(FENCE.lat, FENCE.lng, FENCE), "in");
   // ~100 m away (0.0009° lat) → still in (within 200 m).
   assert.equal(geo.evalPunchLocation(FENCE.lat + 0.0009, FENCE.lng, FENCE), "in");
+  // ~180 m away → in; ~220 m away → out.
+  assert.equal(geo.evalPunchLocation(FENCE.lat + 0.00162, FENCE.lng, FENCE), "in");
+  assert.equal(geo.evalPunchLocation(FENCE.lat + 0.00198, FENCE.lng, FENCE), "out");
   // ~550 m away → out.
   assert.equal(geo.evalPunchLocation(FENCE.lat + 0.005, FENCE.lng, FENCE), "out");
   // No / garbage location → none (never flagged).
@@ -56,6 +59,8 @@ const WORKER_API = readFileSync(
   resolve(process.cwd(), "src/api/routes/worker.ts"),
   "utf8",
 );
+// The columns a punch writes are added here.
+const ATT_COLUMNS = readFileSync(resolve(process.cwd(), "src/api/lib/attendance-read.ts"), "utf8");
 const WORKER_HOME = readFileSync(
   resolve(process.cwd(), "src/pages/worker/index.tsx"),
   "utf8",
@@ -67,14 +72,15 @@ const REPORT = readFileSync(
 
 test("punch route adds geo columns at runtime + stamps the punch location", () => {
   assert.ok(
-    WORKER_API.includes("ADD COLUMN IF NOT EXISTS clockInLat") &&
-      WORKER_API.includes("ADD COLUMN IF NOT EXISTS clockOutLng"),
+    ATT_COLUMNS.includes("ADD COLUMN IF NOT EXISTS clockInLat") &&
+      ATT_COLUMNS.includes("ADD COLUMN IF NOT EXISTS clockOutLng"),
     "geo columns must be self-applied (ensurePendingMigrations pattern)",
   );
   assert.ok(
-    WORKER_API.includes("stampPunchGeo(") &&
-      /UPDATE attendance_records SET \$\{cols\}, \$\{BUMP_UPDATED_AT\} WHERE id = \?/.test(WORKER_API),
-    "the punch must stamp the captured lat/lng onto the record",
+    WORKER_API.includes("ensureAttendanceGeo(db)") &&
+      /clockInLat = \?, clockInLng = \?/.test(WORKER_API) &&
+      /clockOutLat = \?, clockOutLng = \?/.test(WORKER_API),
+    "the punch must write the captured lat/lng onto the record",
   );
 });
 
@@ -105,9 +111,10 @@ test("punch selfie: worker app requires a photo, route stores it, view serves it
   );
   // Punch route: self-applies the photo columns + stamps the selfie.
   assert.ok(
-    WORKER_API.includes("ADD COLUMN IF NOT EXISTS clockInPhoto") &&
-      WORKER_API.includes("ADD COLUMN IF NOT EXISTS clockOutPhoto") &&
-      WORKER_API.includes("stampPunchPhoto("),
+    ATT_COLUMNS.includes("ADD COLUMN IF NOT EXISTS clockInPhoto") &&
+      ATT_COLUMNS.includes("ADD COLUMN IF NOT EXISTS clockOutPhoto") &&
+      WORKER_API.includes("clockInPhoto = ?") &&
+      WORKER_API.includes("clockOutPhoto = ?"),
     "the punch route must self-apply photo columns + stamp the selfie",
   );
   // Attendance view: an on-demand endpoint serves the photo as a real image.

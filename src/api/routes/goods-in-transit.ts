@@ -7,7 +7,8 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, requireAnyRead } from "../lib/rbac";
+import { GOODS_IN_TRANSIT_READ } from "../lib/read-gates";
 import { ensureCnyCurrency } from "../lib/currency-checks";
 import { normaliseCurrencyCode } from "../../lib/currency-code";
 import { todayYmdMY } from "../../lib/utils";
@@ -94,6 +95,8 @@ function genId(): string {
 
 // GET /api/goods-in-transit?status=...&supplierId=...
 app.get("/", async (c) => {
+  const refused = await requireAnyRead(c, GOODS_IN_TRANSIT_READ);
+  if (refused) return refused;
   const status = c.req.query("status");
   const supplierId = c.req.query("supplierId");
   const where: string[] = [];
@@ -243,6 +246,8 @@ app.post("/", async (c) => {
 
 // GET /api/goods-in-transit/:id — single transit entry
 app.get("/:id", async (c) => {
+  const refused = await requireAnyRead(c, GOODS_IN_TRANSIT_READ);
+  if (refused) return refused;
   const id = c.req.param("id");
   const row = await c.var.DB.prepare(
     "SELECT * FROM goods_in_transit WHERE id = ?",

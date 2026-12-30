@@ -13,6 +13,7 @@ import { loadFgOrders, loadFgProducts, planFgUnits, type FgOrder, type FgProduct
 import { todayYmdMY } from "../../lib/utils";
 import { halves } from "./halves";
 import { rackPackingCardsOnFloor } from "./packing-rack-write";
+import { canTryAgain, savedWhole, tolerant } from "./saved-whole";
 import { loadPartStockOrderIds } from "./work-order-tables";
 import { loadDeadStockOrderIds } from "./dead-stock-marks";
 import { buildFgUnitBatchStampStatement } from "./fg-batch-link";
@@ -26,8 +27,13 @@ export async function postProductionOrderCompletion(db: D1Database, poId: string
   if (failed.has(poId)) throw failed.get(poId);
 }
 
-/** By order id: why it could not be finished, and the material it was short of. */
-export type FinishResult = { failed: Map<string, unknown>; shortages: Map<string, ConsumeResult["shortages"]> };
+/** By order id: why it could not be finished; the material it was short of; and
+ *  why none of its remaining material was taken, though it is finished. */
+export type FinishResult = {
+  failed: Map<string, unknown>;
+  shortages: Map<string, ConsumeResult["shortages"]>;
+  notTaken: Map<string, unknown>;
+};
 
 /**
  * Post the finished goods of these orders. Nothing of a failed order's boxes,
@@ -38,7 +44,7 @@ export async function postProductionOrdersCompletion(
   poIds: string[],
   reads?: ConsumeReads,
 ): Promise<FinishResult> {
-  const result: FinishResult = { failed: new Map(), shortages: new Map() };
+  const result: FinishResult = { failed: new Map(), shortages: new Map(), notTaken: new Map() };
   await finishInHalves(db, poIds, reads, result);
   return result;
 }
@@ -60,9 +66,7 @@ async function finishInHalves(
     // No finished goods were written for any of them: in smaller groups, down to the bad one.
     console.error("[postProductionOrdersCompletion] retrying in halves", err);
     for (const half of halves(poIds)) await finishInHalves(db, half, reads, result);
-    return;
   }
-  await rackPackingCardsOnFloor(db, poIds.filter((id) => !result.failed.has(id)));
 }
 
 async function finishOrders(
@@ -76,29 +80,34 @@ async function finishOrders(
   // dead-stock-fg.ts): there is no completion to post. Leave both out.
   const [partIds, deadIds] = await Promise.all([loadPartStockOrderIds(db), loadDeadStockOrderIds(db)]);
   const wantedIds = poIds.filter((id) => !partIds.has(id) && !deadIds.has(id));
-  if (wantedIds.length === 0) return;
-  const found = await loadFgOrders(db, wantedIds);
+  const found = wantedIds.length > 0 ? await loadFgOrders(db, wantedIds) : [];
   const products = await loadFgProducts(db, found);
-  const boxes = await planFgUnits(db, found, products);
-  for (const [poId, reason] of boxes.errors) result.failed.set(poId, reason);
-  const orders = found.filter((po) => !boxes.errors.has(po.id));
-  if (orders.length === 0) return;
-  const ids = orders.map((po) => po.id);
+  const { errors } = await planFgUnits(db, found, products);
+  for (const [poId, reason] of errors) result.failed.set(poId, reason);
+  const rack = (on: D1Database) => rackPackingCardsOnFloor(on, poIds.filter((id) => !result.failed.has(id)));
+  const orders = found.filter((po) => !errors.has(po.id));
+  if (orders.length === 0) return rack(db);
   const lots = await planLots(db, orders.filter((po) => !po.hasLot), products);
 
-  // Before the lots, which take their material cost from these rows. Raw
-  // material is deducted per WIP at each job-card completion; this takes only
-  // the slices nobody took yet, e.g. a department with no job card.
-  const consumed = await consumeRawMaterials(
-    db,
-    ids.map((poId) => ({ poId, jobCard: null })),
-    { reads: reads && { ...reads, orders: new Map(orders.map((po) => [po.id, po])) } },
-  );
-  // Noted now: this is committed, so a retry of what follows finds nothing left to take.
-  for (const [i, { shortages }] of consumed.entries()) {
-    if (shortages.length > 0) result.shortages.set(ids[i], shortages);
-  }
+  // Before the lots, which take their material cost from these rows.
+  await takeMaterial(db, orders, reads, result);
 
+  // The goods and their Floor place together: an order that has goods is complete, and
+  // one cut off before that is found again (finish-left-orders.ts).
+  await savedWhole(db, async (tx) => {
+    await writeGoods(tx, orders, products, lots);
+    await rack(tolerant(tx));
+  });
+}
+
+async function writeGoods(
+  db: D1Database,
+  orders: FgOrder[],
+  products: Map<string, FgProduct>,
+  lots: string[][],
+): Promise<void> {
+  const ids = orders.map((po) => po.id);
+  const boxes = await planFgUnits(db, orders, products);
   await db.batch([
     // Two saves can finish one order at once: the second waits here, then sees
     // the first one's lot and ledger rows. Sorted, so they cannot deadlock.
@@ -109,6 +118,42 @@ async function finishOrders(
     ...postLotCosts(db, ids),
     markWipCompleted(db, ids),
   ]);
+}
+
+/** Raw material is deducted per WIP at each job-card completion; this takes only
+ *  the slices nobody took yet, e.g. a department with no job card.
+ *
+ *  The goods are made whether or not their material can be worked out, so a
+ *  failure here never holds back boxes, lot or Floor place: it is noted against
+ *  the order at fault (BUG-2026-12-27-060015). What could work a moment later
+ *  (a lost connection, a statement that took too long) still stops the finish, and
+ *  a replay makes it whole. */
+async function takeMaterial(
+  db: D1Database,
+  orders: FgOrder[],
+  reads: ConsumeReads | undefined,
+  result: FinishResult,
+): Promise<void> {
+  try {
+    const consumed = await consumeRawMaterials(
+      db,
+      orders.map((po) => ({ poId: po.id, jobCard: null })),
+      { reads: reads && { ...reads, orders: new Map(orders.map((po) => [po.id, po])) } },
+    );
+    // Noted now: this is committed, so a retry of what follows finds nothing left to take.
+    for (const [i, { shortages }] of consumed.entries()) {
+      if (shortages.length > 0) result.shortages.set(orders[i].id, shortages);
+    }
+  } catch (err) {
+    if (canTryAgain(err)) throw err;
+    if (orders.length === 1) {
+      console.error("[postProductionOrdersCompletion] raw material not taken", orders[0].id, err);
+      result.notTaken.set(orders[0].id, err);
+      return;
+    }
+    // Nothing was taken for any of them: in smaller groups, down to the one at fault.
+    for (const half of halves(orders)) await takeMaterial(db, half, reads, result);
+  }
 }
 
 /** A lot row per order: id, product, order, day, created_at. An order whose
@@ -183,7 +228,11 @@ function postLotCosts(db: D1Database, poIds: string[]): D1PreparedStatement[] {
                             AND m.refId = b.productionOrderId) AS material,
                         (SELECT COALESCE(SUM(l.totalCostSen), 0) FROM job_cards jc
                            JOIN cost_ledger l ON l.refId = jc.id AND l.refType = 'JOB_CARD' AND l.type = 'LABOR_POSTED'
-                          WHERE jc.productionOrderId = b.productionOrderId) AS labor
+                          WHERE jc.productionOrderId = b.productionOrderId)
+                        -- A piece written off and made again (order-pieces.ts): its labour stays on the order, as its material does.
+                        + (SELECT COALESCE(SUM(d.totalCostSen), 0) FROM cost_ledger d
+                            WHERE d.itemId = b.productionOrderId AND d.type = 'LABOR_POSTED'
+                              AND d.refType = 'JOB_CARD' AND d.refId LIKE 'damaged:%') AS labor
                    FROM fg_batches b
                   WHERE b.productionOrderId IN (${marks(poIds)}) AND ${isOpenLot}) AS c
           WHERE fg_batches.id = c.id`,

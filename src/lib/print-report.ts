@@ -17,6 +17,8 @@
 // back-compat with tabs not yet redesigned.
 // ---------------------------------------------------------------------------
 
+import { COMPANY } from "./constants.ts";
+
 /** A coloured pill drawn next to a cell value (e.g. "LOW", "Reconciled"). */
 export type PrintBadge = {
   text: string;
@@ -310,8 +312,8 @@ export function buildReportHTML(opts: PrintReportOptions): string {
 <body>
   <div class="header">
     <img src="/hookka-logo.png" alt="Hookka" />
-    <h1>HOOKKA INDUSTRIES SDN BHD</h1>
-    <p>Co. Reg: 202301XXXXXX (XXXXXXX-X) | Lot XX, Jalan Perindustrian, 81700 Pasir Gudang, Johor</p>
+    <h1>${escapeHtml(COMPANY.HOOKKA.name)}</h1>
+    <p>Co. Reg: ${escapeHtml(COMPANY.HOOKKA.regNo)} | ${escapeHtml(COMPANY.HOOKKA.address)}</p>
     <div class="title">${escapeHtml(title)}</div>
   </div>
 

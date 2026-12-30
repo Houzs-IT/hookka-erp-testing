@@ -27,7 +27,7 @@
 //   IN_PRODUCTION       | Outstanding
 //   READY_TO_SHIP       | Outstanding
 //   ON_HOLD             | Outstanding
-//   SHIPPED             | Pending Delivery (in transit)
+//   SHIPPED             | Dispatched (in transit)
 //   DELIVERED           | Completed       (goods at customer)
 //   INVOICED            | Completed
 //   CLOSED              | Completed
@@ -36,7 +36,8 @@
 // Note: READY_TO_SHIP is INTENTIONALLY in Outstanding, not Pending Delivery.
 // Wei Siang 2026-05-16: "Outstanding = goods NOT yet out the door". Once a
 // DO dispatches the SO/CO it cascades to SHIPPED — only THEN is it "out
-// the door" and counts as Pending Delivery.
+// the door" and counts as Dispatched. ("Pending Delivery" on screen means
+// READY_TO_SHIP only, the dictionary word.)
 //
 // The previous Sales page double-counted READY_TO_SHIP in both Outstanding
 // AND Pending Delivery, and the CO page used a different OUTSTANDING set
@@ -96,6 +97,24 @@ export const CONFIRMED_STATUSES: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Does an INVOICED order still count as open? The owner has not decided yet, so
+ * this is what the Sales list shows today: Invoiced is shown. Flip this one
+ * line when he rules.
+ */
+export const INVOICED_COUNTS_AS_OPEN: boolean = true;
+
+/**
+ * The statuses `scope=open` leaves out (GET /api/sales-orders). Open = every
+ * order that is not delivered, closed or cancelled.
+ */
+export const NOT_OPEN_STATUSES: ReadonlySet<string> = new Set([
+  "DELIVERED",
+  "CLOSED",
+  "CANCELLED",
+  ...(INVOICED_COUNTS_AS_OPEN ? [] : ["INVOICED"]),
+]);
+
+/**
  * Test helpers — predicate form of the sets above. Use these in code
  * instead of `OUTSTANDING_STATUSES.has(s)` so the call site reads
  * naturally and the import stays narrow.
@@ -122,3 +141,6 @@ export function sumByStatuses(
   }
   return n;
 }
+
+/** Every stored sales order status. */
+export const SO_ALL_STATUSES: readonly string[] = ["DRAFT", "ON_HOLD", "CANCELLED", ...CONFIRMED_STATUSES];

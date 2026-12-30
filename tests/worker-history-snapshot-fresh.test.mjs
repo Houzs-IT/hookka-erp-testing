@@ -63,6 +63,7 @@ function hyperdriveDb(cached, live, { withBatch = true } = {}) {
         { t: T0, n: s.wheRows },
       ];
     }
+    if (/FROM worker_pack_version/.test(sql)) return [{ ver: null }]; // nothing was ever bumped
     if (/FROM worker_history_snapshot/.test(sql)) {
       return s.snapshot ? [s.snapshot] : [];
     }
@@ -127,6 +128,7 @@ test("THE BUG: after clock-out, /history rebuilds from the live rows, not Hyperd
     data: JSON.stringify({ clockOut: null }),
     built_from: T0,
     source_rows: 1,
+    pack_ver: 0,
   };
   const cached = state({ clockOut: null, wheRows: 0, snapshot: atClockIn });
   // Clock-out: clockOut set, the broken-punch rule inserted one 9h row.
@@ -152,6 +154,7 @@ test("an unchanged source is still served from the snapshot (no needless rebuild
     data: JSON.stringify({ clockOut: "16:14" }),
     built_from: T0,
     source_rows: 2,
+    pack_ver: 0,
   };
   const s = state({ clockOut: "16:14", wheRows: 1, snapshot: snapRow });
   const db = hyperdriveDb(s, s);

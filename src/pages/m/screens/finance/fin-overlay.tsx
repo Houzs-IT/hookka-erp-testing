@@ -38,9 +38,9 @@ export function FinPage({ open, title, cancelL = "Cancel", onCancel, steps, err,
   if (!open) return null;
   return portal(
     <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title}
-      style={{ position: "fixed", inset: 0, zIndex: 70, display: "flex", justifyContent: "center", background: "rgba(31,29,27,.45)", outline: "none" }}>
+      style={{ position: "fixed", inset: 0, zIndex: 55, display: "flex", justifyContent: "center", background: "rgba(31,29,27,.45)", outline: "none" }}>
       <style>{"@keyframes fin-sheet{from{transform:translateY(24px);opacity:.6}to{transform:none;opacity:1}}"}</style>
-      <div style={{ width: "100%", maxWidth: 640, height: "100%", display: "flex", flexDirection: "column", background: F.paper, color: F.ink, animation: "fin-sheet .22s ease-out", paddingTop: "env(safe-area-inset-top)" }}>
+      <div style={{ width: "100%", maxWidth: 640, height: "100%", display: "flex", flexDirection: "column", background: F.paper, color: F.ink, animation: "fin-sheet .22s ease-out", paddingTop: "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))" }}>
         <div style={{ flex: "none", display: "flex", alignItems: "center", gap: 8, minHeight: 52, padding: "0 16px", borderBottom: `1px solid ${F.hair}` }}>
           <button type="button" onClick={onCancel} style={{ height: 44, marginLeft: -6, padding: "0 6px", background: "none", border: "none", fontFamily: "inherit", fontSize: 14, fontWeight: 600, color: F.muted, cursor: "pointer" }}>{cancelL}</button>
           <div style={{ flex: 1, minWidth: 0, textAlign: "center", fontSize: 16, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{title}</div>

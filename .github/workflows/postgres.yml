@@ -1,0 +1,53 @@
+# The app's own SQL on a real, empty Postgres (tests/pg). The normal suite runs on
+# SQLite in memory, which accepts statements Postgres refuses. It reports only: no
+# release waits for it, it holds no secret and it cannot reach any other database.
+name: Postgres tests
+
+on:
+  pull_request:
+    paths:
+      - "src/api/**"
+      - "migrations-postgres/**"
+      - "tests/pg/**"
+      - ".github/workflows/postgres.yml"
+  push:
+    branches: [main, "ci/real-postgres*"]
+  workflow_dispatch:
+
+concurrency:
+  group: postgres-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Each part has a Postgres of its own; together they run every file once.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    services:
+      postgres:
+        # The version the live database runs (docs/DR-RUNBOOK.md, the pg_dump note).
+        image: postgres:17.6
+        env:
+          POSTGRES_PASSWORD: only-for-this-job
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 3s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-node-modules
+      - name: Tests on Postgres
+        run: npm run test:pg
+        env:
+          PG_TEST_PART: ${{ matrix.part }}/3
+          PG_TEST_URL: postgres://postgres:only-for-this-job@localhost:5432/postgres
+      # Also the statements the app tried, had refused and went on without.
+      - name: Every statement Postgres refused
+        if: always()
+        run: docker logs ${{ job.services.postgres.id }} 2>&1 | node tests/pg/refused.mjs

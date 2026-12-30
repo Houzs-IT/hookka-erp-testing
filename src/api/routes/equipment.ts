@@ -9,7 +9,8 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requireAnyRead, requirePermission } from "../lib/rbac";
+import { EQUIPMENT_READ } from "../lib/read-gates";
 import { getOrgId } from "../lib/tenant";
 import { todayYmdMY } from "../../lib/utils";
 
@@ -109,6 +110,8 @@ function addDays(isoDate: string, days: number): string {
 
 // GET /api/equipment
 app.get("/", async (c) => {
+  const denied = await requireAnyRead(c, EQUIPMENT_READ);
+  if (denied) return denied;
   await ensureEquipmentAssetColumns(c.var.DB);
   const orgId = getOrgId(c);
   const res = await c.var.DB.prepare(
@@ -169,7 +172,7 @@ app.post("/", async (c) => {
     const body = await c.req.json();
     const id = genId("eq");
     const now = new Date().toISOString();
-    const today = now.split("T")[0];
+    const today = todayYmdMY();
     await c.var.DB.prepare(
       `INSERT INTO equipment (id, code, name, department, type, status,
          lastMaintenanceDate, nextMaintenanceDate, maintenanceCycleDays,
@@ -212,6 +215,8 @@ app.post("/", async (c) => {
 
 // GET /api/equipment/:id — includes nested logs
 app.get("/:id", async (c) => {
+  const denied = await requireAnyRead(c, EQUIPMENT_READ);
+  if (denied) return denied;
   const id = c.req.param("id");
   const [eq, logsRes] = await Promise.all([
     c.var.DB.prepare("SELECT * FROM equipment WHERE id = ?")
@@ -254,7 +259,7 @@ app.put("/:id", async (c) => {
     // ── Log-maintenance path ──
     if (body.logMaintenance) {
       const lm = body.logMaintenance;
-      const today = now.split("T")[0];
+      const today = todayYmdMY();
       const logDate = lm.date || today;
       const logId = genId("ml");
       await c.var.DB.prepare(

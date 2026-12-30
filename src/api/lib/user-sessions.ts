@@ -23,8 +23,9 @@
 //     `ensureSessionDeviceColumns` (ALTER TABLE … ADD COLUMN IF NOT EXISTS).
 // ---------------------------------------------------------------------------
 import type { Context } from "hono";
+import { normalizeStoredSessionToken, sessionRowKey } from "./session-token-hash";
 import type { Env } from "../worker";
-import { runSelfApply, memoizeSelfApply } from "./self-apply";
+import { runSelfApply, memoizeSelfApply, onceSelfApply } from "./self-apply";
 import { readCookie, SESSION_COOKIE, invalidateSessionCache } from "./auth-middleware";
 
 const UA_MAX = 500;
@@ -44,6 +45,29 @@ export function ensureSessionDeviceColumns(db: D1Database): Promise<void> {
         "ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS last_seen_at TEXT",
       ]),
   );
+}
+
+const ensureFixedEndColumn = onceSelfApply("user-sessions-fixed-end", [
+  "ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS fixed_end BOOLEAN",
+]);
+
+/**
+ * The INSERT for a new session. `fixedEnd` marks one that authMiddleware must
+ * never renew; without it the statement is the one every sign-in always ran.
+ */
+export async function sessionInsert(
+  db: D1Database,
+  row: { key: string; userId: string; createdAt: string; expiresAt: string },
+  fixedEnd: boolean,
+): Promise<D1PreparedStatement> {
+  if (fixedEnd) await ensureFixedEndColumn(db);
+  return db
+    .prepare(
+      fixedEnd
+        ? "INSERT INTO user_sessions (token, userId, createdAt, expiresAt, fixed_end) VALUES (?, ?, ?, ?, TRUE)"
+        : "INSERT INTO user_sessions (token, userId, createdAt, expiresAt) VALUES (?, ?, ?, ?)",
+    )
+    .bind(row.key, row.userId, row.createdAt, row.expiresAt);
 }
 
 /** The dashboard session token on this request: cookie first, then Bearer. */
@@ -80,7 +104,7 @@ export async function stampSessionDevice(c: Context<Env>, token: string): Promis
     await c.var.DB.prepare(
       "UPDATE user_sessions SET user_agent = ?, ip_address = ?, last_seen_at = ? WHERE token = ?",
     )
-      .bind(ua, ip, new Date().toISOString(), token)
+      .bind(ua, ip, new Date().toISOString(), await sessionRowKey(token))
       .run();
   } catch (err) {
     console.warn(
@@ -181,15 +205,17 @@ export async function listOwnSessions(
   currentToken: string | null,
 ): Promise<SessionView[]> {
   const rows = await loadOwnRows(db, userId);
+  const current = currentToken ? await sessionRowKey(currentToken) : null;
   const now = Date.now();
   const out: SessionView[] = [];
   for (const r of rows) {
     const expiresAt = String(r.expiresAt ?? r.expires_at ?? "");
     if (!expiresAt || new Date(expiresAt).getTime() <= now) continue;
     const ua = r.user_agent ?? r.userAgent ?? null;
+    const stored = await normalizeStoredSessionToken(r.token);
     out.push({
-      id: await sessionPublicId(r.token),
-      current: currentToken !== null && r.token === currentToken,
+      id: await sessionPublicId(stored),
+      current: stored === current,
       device: describeUserAgent(ua),
       userAgent: ua,
       ipAddress: r.ip_address ?? r.ipAddress ?? null,
@@ -236,9 +262,11 @@ export async function revokeOwnSession(
     .prepare("SELECT token FROM user_sessions WHERE userId = ?")
     .bind(userId)
     .all<{ token: string }>();
+  const current = currentToken ? await sessionRowKey(currentToken) : null;
   for (const r of res.results ?? []) {
-    if ((await sessionPublicId(r.token)) !== publicId) continue;
-    if (currentToken !== null && r.token === currentToken) return "current";
+    const stored = await normalizeStoredSessionToken(r.token);
+    if ((await sessionPublicId(stored)) !== publicId) continue;
+    if (stored === current) return "current";
     await deleteTokens(db, kv, userId, [r.token]);
     return "revoked";
   }
@@ -256,6 +284,10 @@ export async function revokeOtherSessions(
     .prepare("SELECT token FROM user_sessions WHERE userId = ?")
     .bind(userId)
     .all<{ token: string }>();
-  const others = (res.results ?? []).map((r) => r.token).filter((t) => t !== currentToken);
+  const current = currentToken ? await sessionRowKey(currentToken) : null;
+  const others: string[] = [];
+  for (const r of res.results ?? []) {
+    if ((await normalizeStoredSessionToken(r.token)) !== current) others.push(r.token);
+  }
   return deleteTokens(db, kv, userId, others);
 }

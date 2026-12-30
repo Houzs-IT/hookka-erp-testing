@@ -76,7 +76,7 @@ export function DailyReportCard({ d }: { d: OpsData }) {
   // Procurement / Production screens): the report row carries neither a PO's Expected date nor an order's own status.
   const canPo = hasPermission("purchase-orders", "read");
   const canProd = hasPermission("production-orders", "read");
-  const poRead = useCachedJson<{ data?: { id: string; expectedDate?: string | null; status?: string }[] }>(key === "poNotReceived" && canPo ? "/api/purchase-orders" : null);
+  const poRead = useCachedJson<{ data?: { id: string; expectedDate?: string | null; status?: string }[] }>(key === "poNotReceived" && canPo ? "/api/purchase-orders/stats" : null);
   const boardRead = useCachedJson<{ data?: { id: string; status?: string }[] }>(key === "processSkips" && canProd ? "/api/production-orders/board" : null);
   const side = <T,>(want: boolean, allowed: boolean, r: { data: unknown; loading: boolean; failure: unknown }, rows: { id: string }[] | undefined, pick: (x: never) => T): DrSide<T> =>
     !want ? { state: "idle", byId: new Map() }
@@ -151,7 +151,7 @@ export function DailyReportCard({ d }: { d: OpsData }) {
               })}
             </div>
             {more ? (
-              <button type="button" onClick={() => navigate("/daily-report")} aria-label={`${moreLong ?? more}. Open the Daily Report on desktop`}
+              <button type="button" onClick={() => navigate("/daily-report")} aria-label={`${moreLong ?? more}. Open the Daily Report`}
                 style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 5, width: "100%", height: 36, margin: "10px 0 -8px", padding: 0, border: "none", borderTop: `1px solid ${G.rule}`, background: "none", fontFamily: "inherit", fontSize: 12.5, fontWeight: 700, color: M.taupe, cursor: "pointer", whiteSpace: "nowrap" }}>
                 <span style={{ minWidth: 0 }}>{more}</span>
                 <ExternalLink size={14} strokeWidth={2} aria-hidden="true" style={{ flex: "none" }} />

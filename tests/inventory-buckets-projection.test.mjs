@@ -92,6 +92,7 @@ async function call(url) {
   const parent = new Hono();
   parent.use("*", async (c, next) => {
     c.set("DB", DB);
+    c.set("userRole", "SUPER_ADMIN");
     await next();
   });
   parent.route("/api/inventory", app);

@@ -13,7 +13,9 @@ import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { useIdempotencyKey } from "@/lib/idempotency-key";
 import { useToast } from "@/components/ui/toast";
 import { Undo2, Plus, X, Loader2 } from "lucide-react";
-import { deliveryReturnStatus } from "@/lib/delivery-return-status";
+import { deliveryReturnBucket, deliveryReturnStatus } from "@/lib/delivery-return-status";
+import { useOlderList } from "@/lib/use-older-list";
+import { ShowOlder } from "@/components/ui/show-older";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
 import { useNavGuard } from "@/lib/use-nav-guard";
 import { figureOrDash } from "@/lib/loading-figure";
@@ -38,7 +40,7 @@ interface DeliveryReturn {
   creditNoteStatus?: string;
   items: ReturnItem[];
 }
-type Resp = { success?: boolean; data?: DeliveryReturn[] };
+type Resp = { success?: boolean; data?: DeliveryReturn[]; nextCursor?: string | null };
 
 const TYPE_LABEL: Record<string, string> = {
   PURE_RETURN: "Pure return",
@@ -48,7 +50,10 @@ const TYPE_LABEL: Record<string, string> = {
 export default function DeliveryReturnsPage() {
   const navigate = useNavigate();
   const { data: raw, loading, refresh } = useCachedJson<Resp>("/api/delivery-returns");
-  const rows = useMemo<DeliveryReturn[]>(() => raw?.data ?? [], [raw]);
+  // The grid's search box: it asks the server too once the list is cut.
+  const [search, setSearch] = useState("");
+  const list = useOlderList<DeliveryReturn>("/api/delivery-returns", raw, search);
+  const rows = list.rows;
   const [searchParams, setSearchParams] = useSearchParams();
   const createFrom = searchParams.get("createFrom") || "";
   const [showCreate, setShowCreate] = useState(false);
@@ -62,19 +67,21 @@ export default function DeliveryReturnsPage() {
     if (createFrom) setShowCreate(true);
   }, [createFrom]);
 
-  // "—" until the list has arrived, not "0" (review pass 2 C1-11).
-  const countsLoading = loading && !raw;
-  const counts = useMemo(() => {
+  // A cut list is not all the returns, so the cards read the server's count.
+  const { data: countsResp } = useCachedJson<{ data?: { open: number; inService: number; closed: number } }>(
+    list.cut ? "/api/delivery-returns/counts" : null,
+  );
+  const loadedCounts = useMemo(() => {
     const c = { open: 0, inService: 0, closed: 0 };
     for (const r of rows) {
-      // A return still waiting for its credit note is not done yet.
-      if (deliveryReturnStatus(r).awaitingCreditNote) c.open += 1;
-      else if (r.status === "CLOSED" || r.status === "REDELIVERED" || r.status === "CN_ISSUED") c.closed += 1;
-      else if (r.status === "SERVICE_SPAWNED") c.inService += 1;
-      else if (r.status !== "CANCELLED") c.open += 1;
+      const bucket = deliveryReturnBucket(r);
+      if (bucket) c[bucket] += 1;
     }
     return c;
   }, [rows]);
+  const counts = (list.cut && countsResp?.data) || loadedCounts;
+  // "—" until the list has arrived, not "0" (review pass 2 C1-11).
+  const countsLoading = (loading && !raw) || (list.cut && !countsResp?.data);
 
   const columns: Column<DeliveryReturn>[] = [
     { key: "returnNo", label: "Return", width: "130px", sortable: true },
@@ -147,11 +154,11 @@ export default function DeliveryReturnsPage() {
           initialDoId={createFrom}
           onClose={() => {
             setShowCreate(false);
-            if (createFrom) setSearchParams({});
+            if (createFrom) setSearchParams({}, { replace: true });
           }}
           onCreated={(id) => {
             setShowCreate(false);
-            if (createFrom) setSearchParams({});
+            if (createFrom) setSearchParams({}, { replace: true });
             refresh();
             // The source DO's detail page now lists its returns
             // (GET /api/delivery-orders/:id → linkedReturns), so its cached
@@ -175,8 +182,11 @@ export default function DeliveryReturnsPage() {
         loading={loading}
         gridId="delivery-returns"
         onRowClick={(row) => navigate(`/delivery-returns/${row.id}`)}
-        emptyMessage="No delivery returns yet."
+        emptyMessage={list.searchPending ? "Searching older returns…" : "No delivery returns yet."}
+        onSearchChange={setSearch}
+        alwaysSearchKeys={list.cut ? ["customerName", "companySOId", "doNo", "customerPOId"] : undefined}
       />
+      <ShowOlder list={list} />
     </div>
   );
 }
@@ -223,7 +233,7 @@ function CreateReturnModal({
 }) {
   const { toast } = useToast();
   const { data: doRaw } = useCachedJson<{ data?: DoListRow[] }>(
-    "/api/delivery-orders",
+    "/api/delivery-orders?fields=pick&for=return",
   );
   const dos = useMemo(
     () =>

@@ -168,6 +168,20 @@ async function runJobs(env: Env, due: Job[]): Promise<void> {
   if (failed.length) throw new Error(`timed jobs failed: ${failed.join("; ")}`);
 }
 
+// Constant-time string compare over SHA-256 digests.
+async function secretMatches(given: string, expected: string): Promise<boolean> {
+  const enc = new TextEncoder();
+  const [a, b] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(given)),
+    crypto.subtle.digest("SHA-256", enc.encode(expected)),
+  ]);
+  const x = new Uint8Array(a);
+  const y = new Uint8Array(b);
+  let diff = 0;
+  for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
+  return diff === 0;
+}
+
 export default {
   // Cloudflare invokes this on every cron tick declared in wrangler.toml.
   // Two schedules are declared; `controller.cron` says which one fired.
@@ -182,18 +196,20 @@ export default {
     else ctx.waitUntil(runJobs(env, jobsDueAt(new Date(controller.scheduledTime))));
   },
 
-  // Optional manual trigger: `curl https://<worker-url>/` (or the dashboard's
-  // "Send request") fires one beat, handy for verifying the secret is set
-  // without waiting for the cron. No auth on this path beyond the CRON_SECRET
-  // the worker itself holds — it only ever calls the ERP, exposes nothing.
-  async fetch(_req: Request, env: Env, _ctx: ExecutionContext): Promise<Response> {
+  // Manual trigger. It needs the worker's own CRON_SECRET in
+  // `x-cron-secret` (constant-time compare) and answers only "beat ok" /
+  // "beat failed", never the ERP body or error text. Anything else gets 404.
+  async fetch(req: Request, env: Env, _ctx: ExecutionContext): Promise<Response> {
+    const given = req.headers.get("x-cron-secret") ?? "";
+    if (!env.CRON_SECRET || env.CRON_SECRET.length < 16 || !(await secretMatches(given, env.CRON_SECRET))) {
+      return new Response("not found\n", { status: 404 });
+    }
     try {
       await beat(env);
       return new Response("beat ok\n", { status: 200 });
     } catch (err) {
-      return new Response(`beat failed: ${err instanceof Error ? err.message : String(err)}\n`, {
-        status: 500,
-      });
+      console.error("[hookka-agent-heartbeat] manual beat failed:", err instanceof Error ? err.message : String(err));
+      return new Response("beat failed\n", { status: 500 });
     }
   },
 };

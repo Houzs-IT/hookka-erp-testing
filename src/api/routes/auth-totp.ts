@@ -6,8 +6,7 @@
 // Routes:
 //   POST /enroll           — auth-required. Generates a fresh secret +
 //                             recovery codes, returns the otpauth URL,
-//                             a QR-code image URL (qrserver.com proxy), and
-//                             the plaintext recovery codes (shown ONCE).
+//                             and the plaintext recovery codes (shown ONCE).
 //                             Does NOT mark the user as enrolled — they
 //                             must confirm by submitting a real code.
 //   POST /verify           — auth-required. Body { code }. If TOTP code
@@ -32,30 +31,33 @@
 // too (they share the user's enrollment lifecycle).
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
+import { sessionRowKey } from "../lib/session-token-hash";
 import type { Env } from "../worker";
 import {
   generateSecret,
-  verifyTotp,
   enrollUrl,
   generateRecoveryCodes,
-  verifyRecoveryCode,
   hashRecoveryCode,
 } from "../lib/totp";
+import { useSecondFactor, type SecondFactorResult } from "../lib/totp-guard";
 import { verifyPassword } from "../lib/password";
 import {
   checkLoginRateLimit,
   clearLoginRateLimit,
 } from "../lib/rate-limit";
 import { emitAudit } from "../lib/audit";
-import { stampSessionDevice } from "../lib/user-sessions";
+import { sessionInsert, stampSessionDevice } from "../lib/user-sessions";
 import {
   sessionCookieHeader,
   csrfCookieHeader,
+  isAppRemembered,
+  APP_REMEMBERED_TTL_S,
 } from "../lib/session-cookie";
 import {
   checkPendingTotpToken,
   consumePendingTotpToken,
 } from "../lib/totp-pending";
+import { signInAsksForCode } from "../lib/two-step";
 
 const app = new Hono<Env>();
 
@@ -72,6 +74,8 @@ type UserRow = {
   totpSecret: string | null;
   totpEnrolledAt: string | null;
   totpRecoveryHashes: string | null;
+  mustChangePassword?: boolean | number | null;
+  must_change_password?: boolean | number | null;
 };
 
 function ctxUserId(c: unknown): string | undefined {
@@ -81,7 +85,7 @@ function ctxUserId(c: unknown): string | undefined {
 }
 
 // ----- POST /api/auth/totp/enroll ------------------------------------------
-// Auth-required. Body: {}.  Returns {otpauthUrl, qrUrl, recoveryCodes}.
+// Auth-required. Body: {}.  Returns {otpauthUrl, secret, recoveryCodes}.
 app.post("/enroll", async (c) => {
   const userId = ctxUserId(c);
   if (!userId) return c.json({ success: false, error: "Unauthorized" }, 401);
@@ -107,7 +111,6 @@ app.post("/enroll", async (c) => {
 
   const secret = generateSecret();
   const otpauth = enrollUrl(user.email, secret, TOTP_ISSUER);
-  const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(otpauth)}`;
   const { plaintext, hashes } = await generateRecoveryCodes(userId, 8);
 
   // Persist the in-flight secret + recovery hashes. totpEnrolledAt stays null
@@ -130,7 +133,6 @@ app.post("/enroll", async (c) => {
     success: true,
     data: {
       otpauthUrl: otpauth,
-      qrUrl,
       secret, // shown so users can type it manually if QR scan fails
       recoveryCodes: plaintext, // ⚠️ shown ONCE
     },
@@ -161,8 +163,10 @@ app.post("/verify", async (c) => {
     );
   }
 
-  const ok = await verifyTotp(user.totpSecret, code, 1);
-  if (!ok) return c.json({ success: false, error: "code invalid" }, 401);
+  const factor = await useSecondFactor(c.var.DB, user, code);
+  if (factor !== "ok") {
+    return c.json({ success: false, error: factor === "used" ? "That code has already been used. Wait for the next one." : "code invalid" }, 401);
+  }
 
   const nowIso = new Date().toISOString();
   await c.var.DB.prepare(
@@ -200,12 +204,14 @@ app.post("/login-verify", async (c) => {
     userId?: string;
     code?: string;
     rememberMe?: boolean;
+    nativeApp?: boolean;
     pendingToken?: string;
   };
-  const { userId, code, rememberMe, pendingToken } = body;
+  const { userId, code, rememberMe, nativeApp, pendingToken } = body;
   // Carry "Remember me" through the 2FA step so an enrolled user gets the
   // same persist-or-session cookie choice a password-only user gets.
   const persistSession = rememberMe === true;
+  const appRemembered = isAppRemembered(rememberMe, nativeApp);
   if (!userId || !code) {
     return c.json(
       { success: false, error: "userId and code required" },
@@ -280,30 +286,15 @@ app.post("/login-verify", async (c) => {
     return c.json({ success: false, error: "Your account is switched off. Ask your administrator." }, 403);
   }
 
-  const trimmed = code.trim().toUpperCase();
-  let ok = false;
-
-  if (/^\d{6}$/.test(trimmed)) {
-    ok = await verifyTotp(user.totpSecret, trimmed, 1);
-  } else {
-    // Recovery code path. Match against the stored hash list, BURN the hash
-    // on success so the same code can't be re-used.
-    const hashes: string[] = user.totpRecoveryHashes
-      ? (JSON.parse(user.totpRecoveryHashes) as string[])
-      : [];
-    const idx = await verifyRecoveryCode(userId, trimmed, hashes);
-    if (idx >= 0) {
-      ok = true;
-      const remaining = hashes.filter((_, i) => i !== idx);
-      await c.var.DB.prepare(
-        "UPDATE users SET totpRecoveryHashes = ? WHERE id = ?",
-      )
-        .bind(JSON.stringify(remaining), userId)
-        .run();
-    }
+  let second: SecondFactorResult;
+  try {
+    second = await useSecondFactor(c.var.DB, user, code);
+  } catch (err) {
+    console.warn("[auth-totp/login-verify] code check failed:", err instanceof Error ? err.message : String(err));
+    return c.json({ success: false, error: "Sign-in service is busy right now — please try again in a moment." }, 503);
   }
 
-  if (!ok) {
+  if (second !== "ok") {
     // Sprint 2 task 5 — audit failed login-verify so brute-force runs are
     // visible in the journal even when the rate limiter caps them.
     await emitAudit(c, {
@@ -311,20 +302,22 @@ app.post("/login-verify", async (c) => {
       resourceId: userId,
       action: "totp.login-verify.fail",
     });
-    return c.json({ success: false, error: "Invalid credentials" }, 401);
+    const error = second === "used" ? "That code has already been used. Wait for the next one and enter it." : "Invalid credentials";
+    return c.json({ success: false, error }, 401);
   }
 
   // Issue session — same shape as /api/auth/login.
   const sessionToken = crypto.randomUUID();
   const csrfToken = crypto.randomUUID();
   const now = new Date();
-  const expires = new Date(now.getTime() + SESSION_TTL_MS);
+  const expires = new Date(now.getTime() + (appRemembered ? APP_REMEMBERED_TTL_S * 1000 : SESSION_TTL_MS));
+  const insertSession = await sessionInsert(
+    c.var.DB,
+    { key: await sessionRowKey(sessionToken), userId, createdAt: now.toISOString(), expiresAt: expires.toISOString() },
+    appRemembered,
+  );
   await c.var.DB.batch([
-    c.var.DB
-      .prepare(
-        "INSERT INTO user_sessions (token, userId, createdAt, expiresAt) VALUES (?, ?, ?, ?)",
-      )
-      .bind(sessionToken, userId, now.toISOString(), expires.toISOString()),
+    insertSession,
     c.var.DB
       .prepare("UPDATE users SET lastLoginAt = ? WHERE id = ?")
       .bind(now.toISOString(), userId),
@@ -356,8 +349,9 @@ app.post("/login-verify", async (c) => {
   });
 
   // Sprint 7: set the two auth cookies; body keeps user + csrfToken only.
-  c.header("Set-Cookie", sessionCookieHeader(sessionToken, persistSession), { append: true });
-  c.header("Set-Cookie", csrfCookieHeader(csrfToken, persistSession), { append: true });
+  const maxAgeS = appRemembered ? APP_REMEMBERED_TTL_S : undefined;
+  c.header("Set-Cookie", sessionCookieHeader(sessionToken, persistSession, maxAgeS), { append: true });
+  c.header("Set-Cookie", csrfCookieHeader(csrfToken, persistSession, maxAgeS), { append: true });
   return c.json({
     success: true,
     data: {
@@ -366,6 +360,7 @@ app.post("/login-verify", async (c) => {
         email: user.email,
         role: user.role,
         displayName: user.displayName ?? "",
+        mustChangePassword: [true, 1].includes((user.mustChangePassword ?? user.must_change_password) as never),
       },
       csrfToken,
     },
@@ -392,8 +387,8 @@ app.post("/login-verify", async (c) => {
 // ---------------------------------------------------------------------------
 
 // ----- POST /api/auth/totp/setup-start -------------------------------------
-// Auth-required (passes through authMiddleware). Returns the otpauth URL,
-// the raw base32 secret, and a QR image URL the FE can render as an <img>.
+// Auth-required (passes through authMiddleware). Returns the otpauth URL and
+// the raw base32 secret; the page draws the QR picture itself.
 // Idempotent — re-running before /setup-confirm rotates the pending secret.
 // Once the user has already confirmed (totpEnrolledAt non-null), refuse so
 // they don't accidentally clobber their working secret without going through
@@ -409,12 +404,12 @@ app.post("/setup-start", async (c) => {
 
   // Already enrolled? Force the rotation path so the old secret doesn't
   // silently survive. Matches /enroll's defensive behaviour.
-  if (user.totpEnrolledAt) {
+  if (signInAsksForCode(user.totpEnrolledAt)) {
     return c.json(
       {
         success: false,
         error:
-          "Two-factor sign-in is already on. Turn it off first before setting up again.",
+          "Two-step sign-in is already on. Turn it off first, then set it up again.",
       },
       409,
     );
@@ -422,15 +417,9 @@ app.post("/setup-start", async (c) => {
 
   // Generate or rotate the pending secret. We overwrite any prior pending
   // secret because the user may have abandoned the setup once and is now
-  // restarting it — no recovery codes are issued at this stage (the soft
-  // flow defers them to a future enhancement per spec).
+  // restarting it — the spare codes are made and shown once, at /setup-confirm.
   const secret = generateSecret();
   const otpauthUrl = enrollUrl(user.email, secret, TOTP_ISSUER);
-  // qrserver.com is a public QR image proxy — no API key, no SDK. The FE
-  // could compute this on its own but doing it server-side keeps the QR
-  // URL out of the browser's URL bar and lets us swap providers later.
-  const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(otpauthUrl)}`;
-
   // Persist the pending secret. totpEnrolledAt stays NULL — /setup-confirm
   // flips it once the user proves they can produce a code.
   try {
@@ -466,7 +455,6 @@ app.post("/setup-start", async (c) => {
     success: true,
     secret,
     otpauthUrl,
-    qrCodeUrl,
   });
 });
 
@@ -500,17 +488,18 @@ app.post("/setup-confirm", async (c) => {
     );
   }
 
-  const ok = await verifyTotp(user.totpSecret, code, 1);
-  if (!ok) {
-    return c.json({ success: false, error: "Wrong code, try again" }, 400);
+  const factor = await useSecondFactor(c.var.DB, user, code);
+  if (factor !== "ok") {
+    return c.json({ success: false, error: factor === "used" ? "That code has already been used. Wait for the next one." : "Wrong code, try again" }, 400);
   }
 
   const nowIso = new Date().toISOString();
+  const spare = await generateRecoveryCodes(userId, 8);
   try {
     await c.var.DB.prepare(
-      "UPDATE users SET totpEnrolledAt = ? WHERE id = ?",
+      "UPDATE users SET totpEnrolledAt = ?, totpRecoveryHashes = ? WHERE id = ?",
     )
-      .bind(nowIso, userId)
+      .bind(nowIso, JSON.stringify(spare.hashes), userId)
       .run();
   } catch (err) {
     console.warn(
@@ -537,7 +526,7 @@ app.post("/setup-confirm", async (c) => {
     /* swallow */
   }
 
-  return c.json({ success: true, enabledAt: nowIso });
+  return c.json({ success: true, enabledAt: nowIso, recoveryCodes: spare.plaintext });
 });
 
 // ----- POST /api/auth/totp/dismiss-prompt ----------------------------------
@@ -565,6 +554,17 @@ app.post("/dismiss-prompt", async (c) => {
   return c.json({ success: true });
 });
 
+// ----- GET /api/auth/totp/status --------------------------------------------
+// Auth-required. The person's own switch, for the Two-step sign-in window.
+app.get("/status", async (c) => {
+  const userId = ctxUserId(c);
+  if (!userId) return c.json({ success: false, error: "Unauthorized" }, 401);
+  const user = await c.var.DB.prepare("SELECT * FROM users WHERE id = ?").bind(userId).first<UserRow>();
+  if (!user) return c.json({ success: false, error: "User not found" }, 404);
+  const on = signInAsksForCode(user.totpEnrolledAt);
+  return c.json({ success: true, data: { on, setUpAgain: !on && !!user.totpEnrolledAt } });
+});
+
 // ----- POST /api/auth/totp/disable -----------------------------------------
 // Auth-required + re-auth: body { password }. Nulls out the TOTP columns.
 app.post("/disable", async (c) => {
@@ -590,7 +590,8 @@ app.post("/disable", async (c) => {
 
   const ok = await verifyPassword(body.password, user.passwordHash);
   if (!ok) {
-    return c.json({ success: false, error: "Invalid password" }, 401);
+    // 400, not 401: the app treats a 401 as "signed out" and would leave the form.
+    return c.json({ success: false, error: "Your password is not right. Type it again." }, 400);
   }
 
   await c.var.DB.prepare(

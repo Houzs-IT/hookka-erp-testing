@@ -19,3 +19,47 @@ export function returnableByLine(
     return delivered - used;
   });
 }
+
+/** One line of a delivery return, as the "did everything come back" rule reads it. */
+export type ReturnedLine = {
+  productionOrderId: string | null;
+  productCode: string;
+  quantity: number;
+};
+
+const sumBy = (rows: ReturnedLine[], key: (r: ReturnedLine) => string): Map<string, number> => {
+  const m = new Map<string, number>();
+  for (const r of rows) {
+    const k = key(r);
+    if (k) m.set(k, (m.get(k) ?? 0) + (Number(r.quantity) || 0));
+  }
+  return m;
+};
+
+export const returnedQtyByPo = (returned: ReturnedLine[]): Map<string, number> =>
+  sumBy(returned, (r) => r.productionOrderId ?? "");
+
+/**
+ * True when nothing of the delivery stayed with the customer, so there is
+ * nothing to bill. An old line without a production order is matched by its
+ * product code: its return has no production order either.
+ */
+export function everythingCameBack(
+  lines: { productionOrderId?: string | null; productCode?: string | null; quantity?: number | null }[],
+  returned: ReturnedLine[],
+): boolean {
+  if (returned.length === 0 || !lines.some((l) => Number(l.quantity) > 0)) return false;
+  const withPo = returnableByLine(lines, returnedQtyByPo(returned));
+  const old = lines.map((l) =>
+    l.productionOrderId ? { quantity: 0 } : { productionOrderId: l.productCode, quantity: l.quantity },
+  );
+  const withoutPo = returnableByLine(old, sumBy(returned, (r) => (r.productionOrderId ? "" : r.productCode)));
+  return lines.every((l, i) => (l.productionOrderId ? withPo[i] : withoutPo[i]) === 0);
+}
+
+export const cameBackRefusal = (doNo: string): string =>
+  `Everything on ${doNo} came back: there is nothing to invoice.`;
+
+/** What stayed is billed already; the rest is not with the customer. */
+export const restCameBackRefusal = (doNo: string): string =>
+  `What stayed with the customer on ${doNo} is already invoiced. The rest came back: invoice it once it is re-delivered.`;

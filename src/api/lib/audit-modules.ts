@@ -17,6 +17,7 @@ const ALIAS: Record<string, string> = {
   service_cases: "service-cases",
   service_orders: "service-orders",
   employees: "workers",
+  "employee-advances": "payslips",
   consignment: "consignments",
   "consignment-orders": "consignments",
   "cn-packing-lists": "delivery-orders",

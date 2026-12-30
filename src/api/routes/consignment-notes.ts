@@ -11,6 +11,7 @@
 // Row mapping + carrier resolution lives in api/lib/consignment-note-shared.ts
 // so this file and consignments.ts stay in lock-step.
 // ---------------------------------------------------------------------------
+import { monthYmdMY, todayYmdMY } from "../../lib/utils";
 import { Hono } from "hono";
 import { allWordsClause } from "../lib/search-words-sql";
 import type { Env } from "../worker";
@@ -52,7 +53,8 @@ import {
 import { emitAudit } from "../lib/audit";
 import { requirePermission } from "../lib/rbac";
 import { idempotent } from "../lib/idempotency";
-import { customerScopeSql } from "../lib/customer-scope";
+import { customerScopeSql, denyForeignCustomerWrite, denyForeignRecord, denyForeignSourceOrders } from "../lib/customer-scope";
+import { dueDateForCustomer } from "../lib/invoice-due";
 import { enqueueEmail } from "../lib/email-outbox";
 import { staleStatusMessage } from "../lib/status-cas";
 import {
@@ -81,6 +83,8 @@ const app = new Hono<Env>();
 // and the FE only consumes items for visible CN rows. Keep parity with
 // DO list behaviour.
 app.get("/", async (c) => {
+  const refused = await requirePermission(c, "consignment-notes", "read");
+  if (refused) return refused;
   const status = c.req.query("status");
   const customerId = c.req.query("customerId");
   const pageParam = c.req.query("page");
@@ -205,6 +209,8 @@ app.get("/", async (c) => {
 // a capped CN fetch under-excluded once CN volume passed one page (the CN twin
 // of the DO BUG-2026-06-27). One cheap DISTINCT.
 app.get("/linked-po-ids", async (c) => {
+  const refused = await requirePermission(c, "consignment-notes", "read");
+  if (refused) return refused;
   // Org-scoped on the ITEMS side, matching the identical DISTINCT inside
   // /ready-planning below (`WHERE ci.orgId = ?`) — it already had the predicate
   // this copy was missing. Unscoped, it named every tenant's production orders
@@ -481,6 +487,8 @@ app.get("/ready-planning", async (c) => {
 // no collision with the PUT /:id route registered later in the file.
 // ---------------------------------------------------------------------------
 app.get("/stats", async (c) => {
+  const refused = await requirePermission(c, "consignment-notes", "read");
+  if (refused) return refused;
   const orgId = getOrgId(c);
   const { withSnapshot } = await import("../lib/snapshot");
   // PR 7 — cache-aside snapshot.
@@ -511,10 +519,8 @@ app.get("/stats", async (c) => {
       for (const row of aggRes.results ?? []) {
         byStatus[row.status] = Number(row.n) || 0;
       }
-      const now = new Date();
-      const startOfMonth = new Date(
-        Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1),
-      ).toISOString();
+      // deliveredAt is a UTC instant: the month starts at midnight in Malaysia.
+      const startOfMonth = new Date(`${monthYmdMY()}-01T00:00:00+08:00`).toISOString();
       // Second query, same treatment — deliveredMTD is a separate SELECT and
       // would have stayed org-wide if only the GROUP BY above were narrowed.
       const { whereSql: mtdWhere, params: mtdParams } = withOrgScope(
@@ -542,8 +548,9 @@ app.get("/stats", async (c) => {
     // figures counted over every tenant, and it is still fresh by
     // sourceTables/timestamp, so it would keep being served until the next CN
     // write. Bumping the key retires those rows outright instead of trusting
-    // invalidation to notice a change in what the numbers MEAN.
-    "v2",
+    // invalidation to notice a change in what the numbers MEAN. The month is
+    // in the key: deliveredMTD starts again on the 1st with nothing written.
+    `v2:${monthYmdMY()}`,
   );
   return c.json({ success: true, ...data });
 });
@@ -836,6 +843,8 @@ app.post("/", async (c) => {
   if (denied) return denied;
   try {
     const body = await c.req.json();
+    const notTheirs = (await denyForeignCustomerWrite(c, String(body.customerId ?? ""))) ?? (await denyForeignSourceOrders(c, body));
+    if (notTheirs) return notTheirs;
     const now = new Date();
     const noteNumber = await nextConsignmentNoteNumber(c.var.DB, now);
     const id = genNoteId();
@@ -987,7 +996,7 @@ app.post("/", async (c) => {
         body.customerId ?? "",
         body.customerName ?? "",
         resolvedBranchName,
-        body.sentDate ?? now.toISOString().split("T")[0],
+        body.sentDate ?? todayYmdMY(),
         "ACTIVE",
         totalValue,
         body.notes ?? "",
@@ -1627,10 +1636,8 @@ app.post("/:id/convert-to-invoice", idempotent(), async (c) => {
     }
 
     const now = new Date().toISOString();
-    const invoiceDate = now.split("T")[0];
-    const due = new Date();
-    due.setDate(due.getDate() + 30);
-    const dueDate = due.toISOString().split("T")[0];
+    const invoiceDate = todayYmdMY();
+    const dueDate = await dueDateForCustomer(c.var.DB, cn.customerId, invoiceDate);
     const invoiceId = `inv-${crypto.randomUUID().slice(0, 8)}`;
     const invoiceNo = await nextInvoiceNo(c.var.DB);
 
@@ -2191,6 +2198,8 @@ app.patch("/", async (c) => {
     if (!body.id || typeof body.id !== "string") {
       return c.json({ success: false, error: "id required in body" }, 400);
     }
+    const notTheirs = (await denyForeignRecord(c, "consignment_note", body.id)) ?? (await denyForeignSourceOrders(c, body));
+    if (notTheirs) return notTheirs;
     // Snapshot existing status BEFORE the helper runs so we can include it
     // in the audit emit's `before` payload.
     const beforeRow = await c.var.DB
@@ -2245,6 +2254,8 @@ app.put("/:id", async (c) => {
   try {
     const id = c.req.param("id");
     const body = (await c.req.json()) as Record<string, unknown>;
+    const notTheirs = await denyForeignSourceOrders(c, body);
+    if (notTheirs) return notTheirs;
     const beforeRow = await c.var.DB
       .prepare("SELECT status FROM consignment_notes WHERE id = ?")
       .bind(id)

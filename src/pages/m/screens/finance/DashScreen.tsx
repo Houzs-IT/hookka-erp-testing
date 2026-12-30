@@ -13,6 +13,7 @@ import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Clock, CloudOff, LayoutDashboard } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { reportStamp } from "@/lib/report-loader";
 import { csCategories, salaryDeptSplit } from "@/lib/finance-dashboard-calc";
 import { dashPeriods } from "@/lib/finance-chart-look";
 import { bsForecastByBucket, cashForecastByBucket, dashBsForecast, dashCashForecast } from "@/lib/dashboard-forecast";
@@ -43,7 +44,7 @@ export function DashBody({ d, setPick }: { d: ReturnType<typeof useDashPeriods>;
   const showCostStructure = csCategories(periods).length > 0;
 
   // The desktop card's forecasts (read once; a forecast that cannot be read leaves its card without one).
-  const { data: cfFc } = useCachedJson<{ success?: boolean; data?: { columns: { key: string }[]; rows: CfStatementRow[] } }>("/api/accounting/cashflow-forecast");
+  const { data: cfFc } = useCachedJson<{ success?: boolean; builtAt?: string; data?: { columns: { key: string }[]; rows: CfStatementRow[] } }>("/api/accounting/cashflow-forecast");
   const { data: bsFc } = useCachedJson<{ success?: boolean; data?: BsForecastPayload }>("/api/accounting/bs-forecast");
   const startYm = bsFc?.success && bsFc.data?.months?.length ? bsFc.data.startYm : null;
   const { data: bsOpen } = useCachedJson<{ success?: boolean; data?: { balanceSheet?: BsMonthEntry[] } }>(startYm ? `/api/accounting/pl?period=${startYm}` : null);
@@ -77,6 +78,7 @@ export function DashBody({ d, setPick }: { d: ReturnType<typeof useDashPeriods>;
           {showProdSalary && <SalaryCard title="Production Salary" months={periods} sel={sel} depts={split.prod} production test="dash-sal-prod" />}
           {split.non.length > 0 && <SalaryCard title="Non-Production Salary" months={periods} sel={sel} depts={split.non} production={false} test="dash-sal-non" />}
           {showCostStructure && <CostStructureCard month={last} rows={trendRows} sub={monthName(last)} onTrend={(mat, meas, ln) => navigate(`/m/finance/materialtrend?meas=${meas}&line=${ln}${mat ? `&mat=${encodeURIComponent(mat)}` : ""}${q ? `&period=${last.key}` : ""}`)} />}
+          {cfFc?.builtAt ? <div data-testid="m-dash-fc-at" style={{ fontSize: 11.5, color: F.muted, textAlign: "right", padding: "0 4px" }}>Forecast computed {reportStamp(cfFc.builtAt)}</div> : null}
           <CashFlowCard month={last} forecast={cashFc[last.key] ?? null} onOpen={() => navigate(`/m/finance/cashflow${q}`)} />
           <BalanceSheetCard month={last} forecast={bsFcB[last.key] ?? null} onOpen={() => navigate(`/m/finance/bs${q}`)} />
           <RatiosCard month={last} />

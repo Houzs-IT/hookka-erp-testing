@@ -36,7 +36,6 @@ import {
 import {
   AnswerCache,
   CACHEABLE_TOOLS,
-  RATE_DAY_MESSAGE,
   RATE_MINUTE_MESSAGE,
   latencyByTool,
   myMidnightIso,
@@ -272,10 +271,10 @@ test("export: every list is a readable module, paging plan, filters, columns, RM
   assert.ok(widths.every((w) => w >= 8 && w <= 50));
 });
 
-test("export: a real xlsx — header row, RM values, number format, widths", () => {
+test("export: a real xlsx — header row, RM values, number format, widths", async () => {
   const rows = [{ soNo: "SO-1", totalSen: 123456 }, { soNo: "SO-2", totalSen: 50 }];
   const cols = pickColumns(rows, ["soNo"]);
-  const bytes = buildXlsx("Sales orders", rows, cols);
+  const bytes = await buildXlsx("Sales orders", rows, cols);
   assert.equal(bytes[0], 0x50); // "PK" — a zip
   assert.equal(bytes[1], 0x4b);
   const wb = XLSX.read(bytes, { type: "array", cellStyles: true, cellNF: true });
@@ -289,14 +288,11 @@ test("export: a real xlsx — header row, RM values, number format, widths", () 
   assert.ok(ws["!cols"] && ws["!cols"].length === 2);
 });
 
-test("rate limit: 60 a minute, 3,000 a day, plain messages", () => {
-  assert.equal(rateDecision(0, 0), null);
-  assert.equal(rateDecision(59, 2999), null);
-  assert.equal(rateDecision(60, 10), RATE_MINUTE_MESSAGE);
-  assert.equal(rateDecision(1, 3000), RATE_DAY_MESSAGE);
-  assert.match(RATE_DAY_MESSAGE, /3,000/);
+test("rate limit: 60 a minute, no daily limit, plain message", () => {
+  assert.equal(rateDecision(0), null);
+  assert.equal(rateDecision(59), null);
+  assert.equal(rateDecision(60), RATE_MINUTE_MESSAGE);
   assert.match(RATE_MINUTE_MESSAGE, /^Too many requests — wait a minute/);
-  assert.match(RATE_DAY_MESSAGE, /^Daily limit reached/);
   assert.equal(myMidnightIso(new Date("2026-11-26T03:00:00Z")), "2026-11-25T16:00:00.000Z");
   assert.equal(myMidnightIso(new Date("2026-11-25T17:00:00Z")), "2026-11-25T16:00:00.000Z");
 });

@@ -851,7 +851,7 @@ export function summariseDeliveriesDue(range: "today" | "week" | "next_week", do
  * DISPATCHED,IN_TRANSIT,SIGNED,DELIVERED (each row carries its live invoiceNo).
  */
 export function summariseShippedNotInvoiced(dos: unknown, today: string, origin: string) {
-  const rows = listRows(dos).filter((r) => !String(r.invoiceNo ?? "").trim() && String(r.status ?? "") !== "INVOICED");
+  const rows = listRows(dos).filter((r) => !String(r.invoiceNo ?? "").trim() && String(r.status ?? "") !== "INVOICED" && !r.nothingToInvoice);
   const sorted = rows.slice().sort((a, b) => ymd(a.deliveryDate).localeCompare(ymd(b.deliveryDate)));
   return {
     count: rows.length,

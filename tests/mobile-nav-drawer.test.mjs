@@ -19,11 +19,10 @@ const menuButton = read("components/MenuButton.tsx");
 const header = read("components/MobileHeader.tsx");
 const layout = read("MobileLayout.tsx");
 const more = read("screens/More.tsx");
-const home = read("screens/Home.tsx");
 
 test("custom Finance, Supplier and Outsource headers reserve the device inset above the row", () => {
   const css = read("theme-vars.css");
-  assert.match(css, /\.m-safe-area-header\s*\{[^}]*box-sizing: content-box;[^}]*padding-top: var\(--m-safe-top, env\(safe-area-inset-top, 0px\)\);/);
+  assert.match(css, /\.m-safe-area-header\s*\{[^}]*box-sizing: content-box;[^}]*padding-top: var\(--m-safe-top, calc\(env\(safe-area-inset-top, 0px\) \+ var\(--review-strip, 0px\)\)\);/);
   for (const [file, height] of [
     ["finance/fin-kit.tsx", 52],
     ["suppliers/sup-kit.tsx", 56],
@@ -36,9 +35,9 @@ test("custom Finance, Supplier and Outsource headers reserve the device inset ab
   }
 });
 
-test("bottom nav is exactly 5 flat tabs: Home | Sales | Products | Delivery | Procurement", () => {
-  assert.deepEqual(TABS.map((t) => t.label), ["Home", "Sales", "Products", "Delivery", "Procurement"]);
-  assert.deepEqual(TABS.map((t) => t.path), ["/m", "/m/sales", "/m/products", "/m/delivery", "/m/procurement"]);
+test("the bottom tabs, flat, in one order; a person sees five at most", () => {
+  assert.deepEqual(TABS.map((t) => t.label), ["Home", "Sales", "Products", "Production", "Delivery", "Procurement", "Warehouse"]);
+  assert.deepEqual(TABS.map((t) => t.path), ["/m", "/m/sales", "/m/products", "/m/production", "/m/delivery", "/m/procurement", "/m/warehouse"]);
   const products = TABS.find((t) => t.key === "products");
   const drawerProducts = MORE_GROUPS.flatMap((g) => g.items).find((i) => i.path === "/m/products");
   assert.ok(drawerProducts, "drawer still lists Products");
@@ -60,18 +59,23 @@ test("active tab follows the route by path segment; non-tab routes light nothing
   assert.equal(activeTabFor("/m/suppliers/s-1"), "procure");
   assert.equal(activeTabFor("/m/salesxyz"), null);
   assert.equal(activeTabFor("/m/more"), null, "More no longer owns every other route");
-  assert.equal(activeTabFor("/m/production"), null);
+  assert.equal(activeTabFor("/m/production"), "production");
+  assert.equal(activeTabFor("/m/inventory"), null);
   assert.match(tabBar, /aria-current=\{isActive \? "page" : undefined\}/);
 });
 
-test("drawer module list keeps the 7 groups in order and respects navGate", () => {
+test("drawer module list keeps its groups in order and respects navGate", () => {
   assert.deepEqual(MORE_GROUPS.map((g) => g.title), [
     "Overview",
     "Sales & Customers",
     "Service & Support",
     "Production",
+    "Departments",
+    "Products & BOM",
     "Warehouse & Procurement",
     "People & Finance",
+    "Accounting",
+    "Forecasting",
     "System",
   ]);
   // BOTH gate shapes. This filter used to read `i.navGate` alone, so the one
@@ -90,10 +94,10 @@ test("drawer module list keeps the 7 groups in order and respects navGate", () =
 
 test("module search filters by label or group title and drops empty groups", () => {
   const hit = visibleModuleGroups(() => true, "  invoic ");
-  assert.deepEqual(hit.map((g) => g.title), ["Sales & Customers"]);
-  assert.deepEqual(hit[0].items.map((i) => i.label), ["Invoices"]);
+  assert.deepEqual(hit.map((g) => g.title), ["Sales & Customers", "Warehouse & Procurement", "Accounting"]);
+  assert.deepEqual(hit[0].items.map((i) => i.label), ["Invoices", "Invoice Price Summary"]);
   const group = visibleModuleGroups(() => true, "people");
-  assert.deepEqual(group[0].items.map((i) => i.label), ["Employees", "Finance", "Receivables"]);
+  assert.deepEqual(group[0].items.map((i) => i.label), ["Employees", "Finance", "Receivables", "Maintenance"]);
   assert.deepEqual(visibleModuleGroups(() => true, "zzz-nothing"), []);
   // Search never reveals a gated row.
   const gated = MORE_GROUPS.flatMap((g) => g.items).find((i) => i.navGate);
@@ -137,8 +141,6 @@ test("hamburger is flat, labelled and phone-only", () => {
   assert.match(menuButton, /border: "none"/);
   assert.match(menuButton, /mode !== "phone" \|\| !drawer\) return null/);
   assert.match(header, /menu && mode === "phone" && drawer !== null/);
-  // Phones: Home uses the shared header, so its hamburger sits in the same slot as every module.
-  assert.match(home, /mode === "phone" \? \(\s*<>[\s\S]*?<MobileHeader title="Home" menu trailing=\{headerActions\} \/>/);
 });
 
 test("shell mounts the drawer for phones only and leaves the tablet rail alone", () => {
@@ -160,20 +162,18 @@ test("phone header geometry is shared: one 44px leading slot, fixed 52px row, of
   assert.match(menuButton, /<Menu size=\{20\}/);
   assert.match(header, /<ChevronLeft size=\{phone \? 20 : 24\}/);
   assert.match(header, /phone \? \{ height: MOBILE_HEADER_ROW \}/, "fixed row on phones, no growth");
-  assert.match(header, /paddingTop: "env\(safe-area-inset-top\)"/);
+  assert.match(header, /paddingTop: "calc\(env\(safe-area-inset-top, 0px\) \+ var\(--review-strip, 0px\)\)"/);
   assert.match(header, /textOverflow: "ellipsis"/);
   assert.match(geometry, /MOBILE_HEADER_ROW = 52/);
-  assert.match(geometry, /calc\(\$\{MOBILE_HEADER_ROW\}px \+ env\(safe-area-inset-top, 0px\)\)/);
+  assert.match(geometry, /calc\(\$\{MOBILE_HEADER_ROW\}px \+ calc\(env\(safe-area-inset-top, 0px\) \+ var\(--review-strip, 0px\)\)\)/);
   // Sticky rows pin under the header through the shared hook, not a literal 52.
   assert.match(subTabs, /useStickyBelowHeader\(\)/);
   assert.doesNotMatch(subTabs, /top: 52/);
   assert.match(dashboard, /useStickyBelowHeader\(\)/);
   // Home Sales v12: the bar is sticky on Operations / Employees only (Sales joins its card); phones draw the top bar in the page, so it pins at the inset.
   assert.match(dashboard, /position: sticky \? "sticky" : "relative"/);
-  // Home on phones: no second safe-area pad on top of the header's.
-  assert.match(home, /paddingTop: mode === "phone" \? 0 : "env\(safe-area-inset-top\)"/);
   // Custom detail screens use the shared header (back arrow) on phones.
-  for (const f of ["SalesDetailScreen", "MailCenterScreen"]) {
+  for (const f of ["SalesDetailScreen"]) {
     const src = read(`screens/${f}.tsx`);
     assert.match(src, /phone \? \(?\s*<MobileHeader[\s\S]*?onBack=\{\(\) => goBack\(\)\}/, f);
   }

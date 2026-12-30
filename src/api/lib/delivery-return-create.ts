@@ -15,6 +15,7 @@
 
 import { docNoGuardStatements, withDocNoRetry } from "./doc-no-guard";
 import { mytYymm } from "../../lib/doc-number";
+import { nextMonthlyNumber } from "./monthly-number";
 export type DRCreateItem = {
   /** The source delivery_order_items.id (picker only; not stored). */
   doItemId?: string;
@@ -124,20 +125,7 @@ function genItemId(): string {
 // DR-YYMM-NNN, sequential within the current year-month.
 export async function nextReturnNo(db: D1Database): Promise<string> {
   // The Malaysia month, like every other document number (#1247, P2).
-  const prefix = `DR-${mytYymm()}-`;
-  const row = await db
-    .prepare(
-      `SELECT return_no AS "returnNo" FROM delivery_returns
-        WHERE return_no LIKE ? ORDER BY return_no DESC LIMIT 1`,
-    )
-    .bind(`${prefix}%`)
-    .first<{ returnNo: string }>();
-  let n = 1;
-  if (row?.returnNo) {
-    const tail = Number(row.returnNo.slice(prefix.length));
-    if (Number.isFinite(tail)) n = tail + 1;
-  }
-  return `${prefix}${String(n).padStart(3, "0")}`;
+  return nextMonthlyNumber(db, { table: "delivery_returns", column: "return_no" }, `DR-${mytYymm()}-`);
 }
 
 // Load a DO's lines as DR items. Pass `onlyProductionOrderIds` to keep just the
@@ -153,7 +141,9 @@ export async function loadDoItemsForReturn(
       `SELECT id AS "doItemId", productionOrderId AS "productionOrderId", poNo AS "poNo",
               productCode AS "productCode", productName AS "productName",
               sizeLabel AS "sizeLabel", fabricCode AS "fabricCode",
-              specialOrder AS "specialOrder", salesOrderNo AS "salesOrderNo",
+              (SELECT po.specialOrder FROM production_orders po
+                WHERE po.id = delivery_order_items.productionOrderId) AS "specialOrder",
+              salesOrderNo AS "salesOrderNo",
               quantity AS "quantity"
          FROM delivery_order_items WHERE deliveryOrderId = ?`,
     )

@@ -87,3 +87,19 @@ test("CO create + edit screens merge the customer's config like sales create", (
     assert.match(src, /variants-config:\$\{customerId\}/, f);
   }
 });
+
+test("a database that gives no answer stops the save; a damaged list does not", async () => {
+  const failing = (code) => ({
+    prepare: () => ({ bind: () => ({ first: async () => { throw Object.assign(new Error("x"), { code }); } }) }),
+  });
+  // Without the prices the order was stored with its options at nothing.
+  for (const code of ["CONNECTION_CLOSED", "57014"]) {
+    await assert.rejects(cfg.loadSpecialsConfig(failing(code), "specials", "cust-1"), /Nothing was saved/);
+    await assert.rejects(cfg.loadSpecialsConfig(failing(code), "sofaSpecials"), /Nothing was saved/);
+    await assert.rejects(cfg.loadHeightsConfig(failing(code), "cust-1"), /Nothing was saved/);
+  }
+  assert.equal(await cfg.loadSpecialsConfig(failing("42P01")), null);
+  assert.equal((await cfg.loadHeightsConfig(failing("42P01"))).divanHeights, null);
+  const damaged = { prepare: () => ({ bind: () => ({ first: async () => ({ value: "{" }) }) }) };
+  assert.equal(await cfg.loadSpecialsConfig(damaged), null);
+});

@@ -22,6 +22,7 @@
 // Styling mirrors the existing modals (fixed inset-0 overlay, bg-black/40
 // backdrop, white rounded card, bronze #6B5C32 primary button, red #9A3A2D
 // button when danger). English only.
+import { leaveAloneLabel } from "../../lib/dialog-words";
 import {
   createContext,
   useCallback,
@@ -129,7 +130,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
                 size="sm"
                 onClick={() => settle(false)}
               >
-                {opts.cancelLabel ?? "Cancel"}
+                {opts.cancelLabel ?? leaveAloneLabel(opts.title ?? opts.message)}
               </Button>
               <Button
                 size="sm"

@@ -110,7 +110,7 @@ export default function StockValuePage() {
   // failed instead (Houzs review, owner 2026-11-08). A body with
   // success:false is a failure too, not an empty month.
   const failedOf = (resp: { success?: boolean; error?: string } | null | undefined, err: unknown) =>
-    err ? String(err) : resp && resp.success === false ? resp.error || "the server refused the request" : null;
+    err ? humanizeError(err) : resp && resp.success === false ? resp.error || "the server refused the request" : null;
   const loadError =
     failedOf(accountsResp, accountsError) ??
     failedOf(stockValuesResp, stockValuesError) ??
@@ -408,7 +408,7 @@ function EntryTab({
   return (
     <div className="space-y-4">
       {/* Period selector + action buttons */}
-      <div className="flex items-center justify-between">
+      <div data-phone-head className="flex items-center justify-between max-md:flex-wrap max-md:gap-2">
         <div className="flex items-center gap-3">
           <label className="text-sm font-medium text-[#1F1D1B]">Period:</label>
           <select

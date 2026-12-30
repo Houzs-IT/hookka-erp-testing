@@ -1,6 +1,7 @@
 import { humanizeError, serverWords } from "@/lib/humanize-error";
-import { useState } from "react";
-import { useCachedJson, invalidateCache } from "@/lib/cached-fetch";
+import { memo, useState } from "react";
+import { useCachedJson, invalidateCache, invalidateCachePrefix } from "@/lib/cached-fetch";
+import { DASHBOARD_FEED_URL } from "@/lib/dashboard-feed-urls";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -38,7 +39,7 @@ type Pending = {
 const URL = "/api/service-cases/approvals";
 const KIND_LABEL = { EXCHANGE: "1-to-1 exchange", GENERAL: "Case approval" } as const;
 
-export function ServiceApprovalsPanel({
+function ServiceApprovalsPanelImpl({
   title = "Pending approvals",
   kind,
   onChanged,
@@ -83,7 +84,7 @@ export function ServiceApprovalsPanel({
       setRejecting(null);
       setReason("");
       invalidateCache(URL);
-      invalidateCache("/api/dashboard/prototype");
+      invalidateCachePrefix(DASHBOARD_FEED_URL);
       refresh();
       onChanged?.();
     } catch (e) {
@@ -100,7 +101,7 @@ export function ServiceApprovalsPanel({
         <span className="text-xs text-[#6B7280] tabular-nums">{rows.length}</span>
       </CardHeader>
       <CardContent className="p-0">
-        {loading ? (
+        {!data && loading ? (
           <div className="px-4 py-6 text-center text-xs" style={{ color: MUTED }}>Loading…</div>
         ) : error ? (
           <div className="px-4 py-6 text-center text-xs text-[#B5701A]">Couldn't load approvals: {error}</div>
@@ -156,3 +157,7 @@ export function ServiceApprovalsPanel({
     </Card>
   );
 }
+
+// Memoised (dashboard memo pass, 2026-12-26): pure render-skip when props are
+// unchanged — no visual or behavioural change.
+export const ServiceApprovalsPanel = memo(ServiceApprovalsPanelImpl);

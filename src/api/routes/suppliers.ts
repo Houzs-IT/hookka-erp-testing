@@ -22,7 +22,8 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, requireAnyRead, hasAnyRead } from "../lib/rbac";
+import { SUPPLIERS_READ, SUPPLIER_BANK_READ } from "../lib/read-gates";
 import { textCapError, SUPPLIER_CAPS } from "../lib/text-caps";
 import { getOrgId } from "../lib/tenant";
 import {
@@ -33,6 +34,8 @@ import { partyText } from "../../lib/party-finance";
 import { supplierExtraEmailError } from "../../lib/supplier-emails";
 import { emitAudit } from "../lib/audit";
 import { lineFields } from "../lib/audit-lines";
+import { refCached } from "../lib/ref-cache";
+import { freshReads } from "../lib/db-reads";
 
 const app = new Hono<Env>();
 
@@ -379,13 +382,23 @@ async function writeSupplierGroupOrgCode(
 }
 
 // GET /api/suppliers — list all suppliers + their materials
+function withoutBankUnless<T extends { bankAccount?: unknown }>(show: boolean, row: T): T | Omit<T, "bankAccount"> {
+  if (show) return row;
+  const { bankAccount: _bank, ...rest } = row;
+  return rest;
+}
+
 app.get("/", async (c) => {
+  const refused = await requireAnyRead(c, SUPPLIERS_READ);
+  if (refused) return refused;
   const orgId = getOrgId(c);
+  const all = await refCached(c, `suppliers:${orgId}`, ["suppliers", "supplier_materials"], async () => {
+  const db = freshReads(c.var.DB);
   const [suppliers, materials] = await Promise.all([
-    c.var.DB.prepare("SELECT * FROM suppliers WHERE orgId = ? ORDER BY code")
+    db.prepare("SELECT * FROM suppliers WHERE orgId = ? ORDER BY code")
       .bind(orgId)
       .all<SupplierRow>(),
-    c.var.DB.prepare("SELECT * FROM supplier_materials WHERE orgId = ?")
+    db.prepare("SELECT * FROM supplier_materials WHERE orgId = ?")
       .bind(orgId)
       .all<SupplierMaterialRow>(),
   ]);
@@ -398,9 +411,11 @@ app.get("/", async (c) => {
     if (arr) arr.push(m);
     else matsBySupplier.set(m.supplierId, [m]);
   }
-  const data = (suppliers.results ?? []).map((s) =>
-    rowToSupplier(s, matsBySupplier.get(s.id) ?? []),
-  );
+  return (suppliers.results ?? []).map((s) => rowToSupplier(s, matsBySupplier.get(s.id) ?? []));
+  });
+  // Permission filtering after the cache: one stored list serves every role.
+  const showBank = await hasAnyRead(c, SUPPLIER_BANK_READ);
+  const data = all.map((s) => withoutBankUnless(showBank, s));
   return c.json({ success: true, data });
 });
 
@@ -549,6 +564,8 @@ app.post("/", async (c) => {
 
 // GET /api/suppliers/:id — single supplier + materials
 app.get("/:id", async (c) => {
+  const refused = await requireAnyRead(c, SUPPLIERS_READ);
+  if (refused) return refused;
   const id = c.req.param("id");
   const [supplier, matsRes] = await Promise.all([
     c.var.DB.prepare("SELECT * FROM suppliers WHERE id = ?")
@@ -563,7 +580,7 @@ app.get("/:id", async (c) => {
   }
   return c.json({
     success: true,
-    data: rowToSupplier(supplier, matsRes.results ?? []),
+    data: withoutBankUnless(await hasAnyRead(c, SUPPLIER_BANK_READ), rowToSupplier(supplier, matsRes.results ?? [])),
   });
 });
 

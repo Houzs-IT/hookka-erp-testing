@@ -91,7 +91,7 @@ const EXPECTED_PREFIXES = [
   // token is the plain rack_locations.id (stock-in is additive/low-risk; the
   // worker endpoint already accepts a bare rack id). GET exposes only the rack
   // label + item count; POST /stock-in writes via the shared
-  // buildRackStockInStatements helper. See routes/public-rack-qr.ts.
+  // stockInToRack. See routes/public-rack-qr.ts.
   "/api/public/rack-qr/",
   // 2026-06-24 — public packing-sticker → RACK assignment (the ITEM→RACK
   // direction). A storekeeper scans the QR on a Packing sticker with a normal
@@ -202,6 +202,8 @@ const EXPECTED_PRE_AUTH_ROUTES = [
   "POST /api/internal/rebuild-dashboard-snapshot",
   "POST /api/internal/process-email-outbox",
   "POST /api/internal/replay-audit-dlq",
+  // Health report to the IT Hub. CRON_SECRET-gated; answers only sent yes/no.
+  "POST /api/internal/health-hub-report",
   // Weekly AI report (AI Connector PR F, 2026-12-17). CRON_SECRET-gated; stores
   // last week's report once, sends nothing outside the company.
   "POST /api/internal/mcp-weekly-report",
@@ -229,6 +231,9 @@ const EXPECTED_PRE_AUTH_ROUTES = [
   // snapshots off the request path so users never hit the empty-snapshot cold
   // recompute. Stores byte-identical payloads (same compute, same keys).
   "POST /api/internal/warm-lists",
+  // Nightly report-copy warm (added 2026-12-26). CRON_SECRET-gated like
+  // warm-lists; same compute and copy keys as the live report routes.
+  "POST /api/internal/warm-daily",
   "POST /api/qc-pending/trigger",
   "POST /api/mail-center/inbound",
   // IT Hub ticket events (added 2026-10-13): the hub pushes IT replies and status
@@ -237,6 +242,9 @@ const EXPECTED_PRE_AUTH_ROUTES = [
   // Meetings staff list (added 2026-11-23): the hourly workflow sends Hookka's
   // active staff to the IT Hub. CRON_SECRET-gated (x-cron-secret).
   "POST /api/internal/meetings-directory",
+  // One-time repair (owner 2026-12-26): completes partial-scanned job cards.
+  // CRON_SECRET-gated (x-cron-secret); dry-run unless {"apply":true}.
+  "POST /api/internal/complete-partial-scans",
 ];
 
 test("pre-auth routes (mounted before authMiddleware) are locked in", () => {

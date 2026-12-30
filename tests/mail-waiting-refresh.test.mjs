@@ -1,5 +1,5 @@
 // mail-waiting-refresh.test.mjs: HK-0182. After I read an email, the Mail Center
-// menu badge must re-read /waiting-count at once, not wait for the 1-minute poll.
+// menu badge must re-read its count at once, not wait for the 1-minute poll.
 // refreshMailWaiting() (src/lib/mail-waiting.ts) forces a new request, and when a
 // poll is already on the way (it may have left before the read) it sends one more
 // after that poll, so the badge never keeps the count from before the read.
@@ -11,7 +11,7 @@ const { refreshMailWaiting } = await import("../src/lib/mail-waiting.ts");
 test("a refresh during a poll sends one more request after it", async () => {
   const answers = [];
   globalThis.fetch = () =>
-    new Promise((resolve) => answers.push((count) => resolve({ ok: true, json: async () => ({ count }) })));
+    new Promise((resolve) => answers.push((count) => resolve({ ok: true, json: async () => ({ mail: count }) })));
 
   const first = refreshMailWaiting(); // the poll, left before the read
   await Promise.resolve();
@@ -29,7 +29,7 @@ test("a refresh with nothing on the way asks again even inside the 15 s window",
   let calls = 0;
   globalThis.fetch = async () => {
     calls++;
-    return { ok: true, json: async () => ({ count: 0 }) };
+    return { ok: true, json: async () => ({ mail: 0 }) };
   };
   await refreshMailWaiting();
   await refreshMailWaiting();

@@ -20,10 +20,43 @@
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { hasPermission, requirePermission } from "../lib/rbac";
+import { maySeeWorkerPrivate, withoutPrivate } from "../lib/worker-private";
 import { mayReadAudit } from "../lib/audit-modules";
+import { auditTsNear } from "../lib/audit-window";
 import { getOrgId } from "../lib/tenant";
+import { isCustomerScoped, scopedRecordRefusal, type RecordKind } from "../lib/customer-scope";
 
 const app = new Hono<Env>();
+
+/** A worker's history without the values the reader may not see. */
+function withoutWorkerPrivate<T extends { before: unknown; after: unknown }>(row: T): T {
+  const part = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? withoutPrivate(v) : v);
+  return { ...row, before: part(row.before), after: part(row.after) };
+}
+
+// A salesperson reads the history of their own (and unassigned) customers'
+// records only. A resource in neither list below is refused to them.
+const CUSTOMER_RECORDS: Record<string, RecordKind> = {
+  customers: "customer",
+  "customer-products": "customer_product",
+  "sofa-combos": "sofa_combo",
+  "sales-orders": "sales_order",
+  sales_orders: "sales_order",
+  "delivery-orders": "delivery_order",
+  delivery_orders: "delivery_order",
+  "delivery-returns": "delivery_return",
+  invoices: "invoice",
+  "service-cases": "service_case",
+  service_cases: "service_case",
+  "service-orders": "service_order",
+  service_orders: "service_order",
+  consignments: "consignment_note",
+  "consignment-notes": "consignment_note",
+  "consignment-orders": "consignment_order",
+  "production-orders": "production_order",
+  "job-cards": "job_card",
+};
+const NO_CUSTOMER_RESOURCES = new Set(["products", "product-prices", "bom-templates", "work-orders"]);
 
 type AuditRow = {
   id: string;
@@ -65,8 +98,22 @@ app.get("/", async (c) => {
   // Gating on the CALLER-SUPPLIED `resource` is safe precisely because the same
   // value narrows the query below: you are checked against the resource whose
   // rows you get back, so naming one you may read cannot hand you another's.
-  const denied = await requirePermission(c, resource, "read");
+  // "work-orders" is no permission of its own: its history opens with the module
+  // that owns it, the same mapping /feed uses.
+  const denied = resource === "work-orders"
+    ? await requirePermission(c, "production-orders", "read")
+    : await requirePermission(c, resource, "read");
   if (denied) return denied;
+
+  if (isCustomerScoped(c) && !NO_CUSTOMER_RESOURCES.has(resource)) {
+    const kind = CUSTOMER_RECORDS[resource];
+    if (!kind) {
+      return c.json({ success: false, error: "This change history is not available to sales accounts." }, 403);
+    }
+    if (await scopedRecordRefusal(c, kind, resourceId)) {
+      return c.json({ success: false, error: "Not found" }, 404);
+    }
+  }
 
   const limitParam = parseInt(c.req.query("limit") ?? "200", 10);
   const limit = Math.min(500, Math.max(1, Number.isFinite(limitParam) ? limitParam : 200));
@@ -108,7 +155,8 @@ app.get("/", async (c) => {
     ts: r.ts,
   }));
 
-  return c.json({ success: true, data, total: data.length });
+  const shown = resource === "workers" && !(await maySeeWorkerPrivate(c)) ? data.map(withoutWorkerPrivate) : data;
+  return c.json({ success: true, data: shown, total: shown.length });
 });
 
 // ---------------------------------------------------------------------------
@@ -154,8 +202,9 @@ app.get("/feed", async (c) => {
       return c.json({ success: false, error: "from must be before to, at most 400 days apart (YYYY-MM-DD, Malaysia days)" }, 400);
     }
   }
-  const base = "(orgId = ? OR orgId IS NULL) AND ts::timestamptz >= ?::timestamptz AND ts::timestamptz < ?::timestamptz";
-  const baseArgs = [orgId, fromIso, toIso];
+  const near = auditTsNear(fromIso, toIso);
+  const base = `(orgId = ? OR orgId IS NULL) AND ${near.sql} AND ts::timestamptz >= ?::timestamptz AND ts::timestamptz < ?::timestamptz`;
+  const baseArgs = [orgId, ...near.binds, fromIso, toIso];
 
   // Which resources changed in the window, and which of them the caller may read.
   const present = await c.var.DB.prepare(`SELECT resource, COUNT(*) AS n FROM audit_events WHERE ${base} GROUP BY resource`)
@@ -163,8 +212,12 @@ app.get("/feed", async (c) => {
     .all<{ resource: string; n: number }>();
   const allowed: string[] = [];
   let hiddenChanges = 0;
+  // The row list carries whole records, so a salesperson's holds only what has
+  // no customer on it; the summary is counts and names of colleagues.
+  const rowsScoped = mode === "feed" && isCustomerScoped(c);
   for (const r of present.results ?? []) {
-    if (await mayReadAudit(r.resource, role, (perm) => hasPermission(c, perm, "read"))) allowed.push(r.resource);
+    if (rowsScoped && !NO_CUSTOMER_RESOURCES.has(r.resource)) hiddenChanges += Number(r.n) || 0;
+    else if (await mayReadAudit(r.resource, role, (perm) => hasPermission(c, perm, "read"))) allowed.push(r.resource);
     else hiddenChanges += Number(r.n) || 0;
   }
   const scope = { from: fromIso, to: toIso, modulesShown: allowed.length, changesNotShown: hiddenChanges };
@@ -231,6 +284,9 @@ app.get("/feed", async (c) => {
     source: r.source,
     ts: r.ts,
   }));
+  if (data.some((r) => r.resource === "workers") && !(await maySeeWorkerPrivate(c))) {
+    for (const [i, r] of data.entries()) if (r.resource === "workers") data[i] = withoutWorkerPrivate(r);
+  }
   return c.json({ success: true, mode, scope, page, limit, hasMore: rows.length > limit, data });
 });
 

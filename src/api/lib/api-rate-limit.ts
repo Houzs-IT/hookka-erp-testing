@@ -14,11 +14,15 @@
 // trips it.
 //
 // Implementation:
+//   * As long as the limiter only warns (the default), the count stays in the
+//     memory of the server instance and nobody waits for it. The KV count below
+//     runs only with API_RATE_LIMIT_MODE = "enforce": its two writes took about
+//     350 ms of EVERY worker-phone request and every save (live, 2026-12-27).
 //   * Two fixed-time buckets — current minute and current hour. Cheaper than
 //     a true sliding window and good enough for "stop the runaway loop".
 //   * Counter stored in SESSION_CACHE KV (same binding as auth + login-limit).
-//     One read + one write per request — KV is single-digit-ms on the warm
-//     path so the overhead is negligible.
+//     A read is quick, a write is not: before switching to "enforce", move the
+//     writes behind the answer.
 //   * KV eventual consistency means under high concurrency the counter can
 //     drift slightly. That's fine: we're catching abuse, not enforcing a
 //     hard quota — over-counting by a few is the safe direction.
@@ -31,6 +35,7 @@
 import type { Context, MiddlewareHandler } from "hono";
 import type { Env } from "../worker";
 import { getRateLimitConfig } from "./api-rate-limit-config";
+import { currentTrial } from "./mcp-trial";
 
 /** Options for {@link apiRateLimit}. */
 export type ApiRateLimitOpts = {
@@ -89,20 +94,16 @@ function isExempt(path: string, exempt: string[]): boolean {
  *
  * Returns the middleware, not a Promise — safe to register at module load.
  */
-// Isolate-local backstop for AUTHENTICATED GET requests (perf audit
-// 2026-07-31). The KV limiter costs ~2 round-trips (2 reads + 2 blocking
-// writes) per request and — since it ships WARN-ONLY by default — doesn't even
-// block on the read hot path. So authed GETs skip KV entirely and use this
-// free in-memory counter instead: it still catches a runaway client hammering
-// the same isolate (a fetch-loop → the same few isolates), which is the real
-// risk, while removing the latency. Loose across isolates by design; writes /
-// login / unauthenticated traffic keep the full KV limiter below. The window
-// is generous enough that normal human use never trips it (600 GETs / 10s per
-// user per isolate ≈ 60/s).
-const GET_BACKSTOP_WINDOW_MS = 10_000;
-const GET_BACKSTOP_MAX = 600;
-const GET_BACKSTOP_CAP = 5000;
-const _getBackstop = new Map<string, { windowStart: number; count: number }>();
+// The free count in this isolate's memory: for an authenticated GET always (perf
+// audit 2026-07-31), for every other request as long as the limiter only warns.
+// It still catches a runaway client hammering the same isolate (a fetch-loop →
+// the same few isolates), which is the real risk. Loose across isolates by
+// design. The window is generous enough that normal human use never trips it
+// (600 / 10s per user per isolate ≈ 60/s).
+const BACKSTOP_WINDOW_MS = 10_000;
+const BACKSTOP_MAX = 600;
+const BACKSTOP_CAP = 5000;
+const _backstop = new Map<string, { windowStart: number; count: number }>();
 
 export function apiRateLimit(opts: ApiRateLimitOpts = {}): MiddlewareHandler<Env> {
   const exempt = [...DEFAULT_EXEMPT, ...(opts.exempt ?? [])];
@@ -112,7 +113,7 @@ export function apiRateLimit(opts: ApiRateLimitOpts = {}): MiddlewareHandler<Env
 
     // Fast path — never count requests for exempt endpoints. Saves a KV
     // round-trip on the hot health-check + cron paths.
-    if (isExempt(path, exempt)) return next();
+    if (isExempt(path, exempt) || currentTrial()) return next();
 
     // Pick the limit. Per-endpoint config wins; explicit opts on the factory
     // are a coarse override of the defaults. The minute/hour numbers we
@@ -129,23 +130,21 @@ export function apiRateLimit(opts: ApiRateLimitOpts = {}): MiddlewareHandler<Env
     const userId = (c.get as unknown as (k: string) => string | undefined)("userId");
     const ident = userId ?? `ip:${clientIp(c)}`;
 
-    // Fast path: an authenticated GET skips the KV limiter (~2 round-trips) and
-    // uses the free isolate-local backstop instead. Only a runaway loop trips
-    // it; a tripped backstop honours the same warn-only/enforce switch as KV.
-    if (userId && c.req.method === "GET") {
+    // Fast path: the free count in memory, no KV. Only a runaway loop trips it.
+    const enforcing =
+      (c.env as { API_RATE_LIMIT_MODE?: string } | undefined)?.API_RATE_LIMIT_MODE === "enforce";
+    if (!enforcing || (userId && c.req.method === "GET")) {
       const nowB = Date.now();
-      let b = _getBackstop.get(userId);
-      if (!b || nowB - b.windowStart > GET_BACKSTOP_WINDOW_MS) {
-        if (_getBackstop.size > GET_BACKSTOP_CAP) _getBackstop.clear();
+      let b = _backstop.get(ident);
+      if (!b || nowB - b.windowStart > BACKSTOP_WINDOW_MS) {
+        if (_backstop.size > BACKSTOP_CAP) _backstop.clear();
         b = { windowStart: nowB, count: 0 };
-        _getBackstop.set(userId, b);
+        _backstop.set(ident, b);
       }
       b.count += 1;
-      if (b.count > GET_BACKSTOP_MAX) {
-        const enforcing =
-          (c.env as { API_RATE_LIMIT_MODE?: string }).API_RATE_LIMIT_MODE === "enforce";
+      if (b.count > BACKSTOP_MAX) {
         console.warn(
-          `[api-rate-limit] ${enforcing ? "429" : "WOULD-429"} isolate-backstop user=${userId} path=${path} count=${b.count}/${GET_BACKSTOP_MAX} per ${GET_BACKSTOP_WINDOW_MS}ms`,
+          `[api-rate-limit] ${enforcing ? "429" : "WOULD-429"} isolate-backstop ident=${ident} path=${path} count=${b.count}/${BACKSTOP_MAX} per ${BACKSTOP_WINDOW_MS}ms`,
         );
         if (enforcing) {
           c.res.headers.set("Retry-After", "10");
@@ -201,32 +200,23 @@ export function apiRateLimit(opts: ApiRateLimitOpts = {}): MiddlewareHandler<Env
     // the client when to back off.
     //
     // 2026-05-27 SOFT LAUNCH: per Wei Siang "最重要不影响现在的功能" the
-    // limiter ships in WARN-ONLY mode initially. We still log every breach
-    // so /admin/health surfaces who would have been throttled, but we let
-    // the request through. To flip to enforcement, set Cloudflare Pages
-    // env var `API_RATE_LIMIT_MODE = "enforce"`. Any other value (or
-    // unset) means warn-only.
+    // limiter ships in WARN-ONLY mode; that never gets here. To flip to
+    // enforcement, set Cloudflare Pages env var `API_RATE_LIMIT_MODE =
+    // "enforce"`. Any other value (or unset) means warn-only.
     if (minuteCount >= perMinute || hourCount >= perHour) {
       const retryAfterSec = minuteCount >= perMinute ? 60 : 3600;
-      const mode = (c.env as { API_RATE_LIMIT_MODE?: string }).API_RATE_LIMIT_MODE;
-      const enforcing = mode === "enforce";
       console.warn(
-        `[api-rate-limit] ${enforcing ? "429" : "WOULD-429"} ident=${ident} path=${path} minute=${minuteCount}/${perMinute} hour=${hourCount}/${perHour}`,
+        `[api-rate-limit] 429 ident=${ident} path=${path} minute=${minuteCount}/${perMinute} hour=${hourCount}/${perHour}`,
       );
-      if (enforcing) {
-        c.res.headers.set("Retry-After", String(retryAfterSec));
-        return c.json(
-          {
-            success: false,
-            error: "Too many requests. Try again in a minute.",
-            retryAfterSec,
-          },
-          429,
-        );
-      }
-      // WARN-ONLY: fall through to next() without bumping (no point
-      // continuing to climb the counter past the line).
-      return next();
+      c.res.headers.set("Retry-After", String(retryAfterSec));
+      return c.json(
+        {
+          success: false,
+          error: "Too many requests. Try again in a minute.",
+          retryAfterSec,
+        },
+        429,
+      );
     }
 
     // Bump both counters. Best-effort writes — if KV fails the next request

@@ -8,6 +8,7 @@
 // not a different skin. Self-contained & disposable: delete this folder,
 // the /dashboard-b route line, and the sidebar line to remove it.
 // ===========================================================================
+import { usePermissions } from "@/lib/use-permission";
 import { CAT, NEUTRAL, STATUS } from "@/lib/chart-standard";
 import { lazy, Suspense, useMemo, useState } from "react";
 import { categoryDays } from "@/pages/dashboards/dashboard-widgets-lib";
@@ -28,9 +29,11 @@ import { InvoiceListDrill, OutstandingDrill, PendingDeliveryDrill, SoListDrill }
 import { parseDashPeriod } from "../../api/lib/dash-period";
 import { Link } from "react-router-dom";
 import { Card, CardContent } from "@/components/ui/card";
-import { formatCurrency } from "@/lib/utils";
+import { formatCurrency, monthYmdMY } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useCachedJson, isUnknownOutcome } from "@/lib/cached-fetch";
+import { useRevalidateOnShow } from "@/pages/dashboards/keep-alive";
+import { FrameCard, FrameTiles } from "@/components/ui/frame-card";
 import { OcrAccuracyCard } from "./OcrAccuracyCard";
 import { DeptRevenueCard, CatToggle } from "./DeptRevenueCard";
 import { pickCat, type RevCat, type RevenueSplitResp } from "./revenue-split";
@@ -266,7 +269,7 @@ type PendingValueResp = {
   readyCount?: number;
 };
 type JcSummaryResp = {
-  data?: { workerId: string; productionMinutes: number; jcCount: number }[];
+  data?: { workerId: string; productionMinutes: number }[];
 };
 type WheSummaryResp = {
   data?: {
@@ -368,7 +371,7 @@ const hm = (min: number | undefined) => {
   const m = Math.max(0, Math.round(min ?? 0));
   return `${Math.floor(m / 60).toLocaleString()}h ${m % 60}m`;
 };
-const CUR_YM = new Date().toISOString().slice(0, 7);
+const CUR_YM = monthYmdMY();
 
 // Roll the last-12 monthly fabric series up into the last 8 quarters.
 function toQuarterly(
@@ -720,6 +723,13 @@ export type CommandCenterSection =
   | "kpis" | "dailyReport" | "revenue" | "plantLoad" | "deptRevenue" | "pipeline" | "efficiency"
   | "customers" | "topSellers" | "fabric" | "deptBacklog" | "purchasing" | "ocr";
 
+const KPI_NAMES = ["Sales", "Invoices", "Made, Not Yet Delivered", "Outstanding"];
+const SECTION_TITLES: Record<Exclude<CommandCenterSection, "kpis">, string> = {
+  dailyReport: "Daily Report", revenue: "Revenue", plantLoad: "Plant Load", deptRevenue: "Department Revenue",
+  pipeline: "Order Pipeline", efficiency: "Worker Efficiency", customers: "Sales by Customer & Month",
+  topSellers: "Top Sellers", fabric: "Fabric Usage — Bedframe vs Sofa", deptBacklog: "Department Backlog", purchasing: "Purchasing", ocr: "OCR Accuracy",
+};
+
 /**
  * Merged dashboard (owner 2026-10-16/17): the owner's favourite cards are these
  * Command Center cards, so the tabbed dashboard embeds them as they are
@@ -760,13 +770,19 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
   // tab used to embed this page several times and every copy fetched — and
   // crunched — the whole Command Center (owner 2026-10-17: "哪里卡顿").
   const needs = (...secs: CommandCenterSection[]) => secs.some(show);
+  // The Daily Report is the `dashboard` permission's, as the server says.
+  const canDaily = usePermissions().hasPermission("dashboard", "read");
+  const showDaily = show("dailyReport") && canDaily;
   const { data: soRaw, loading: soL } =
     useCachedJson<SoStats>(needs("kpis", "pipeline") ? "/api/sales-orders/stats" : null);
-  const { data: ovRaw, loading: ovL } = useCachedJson<Overview>(
+  const { data: ovRaw, loading: ovL, error: ovError, refresh: ovRefresh } = useCachedJson<Overview>(
     `/api/dashboard/overview?period=${period}`,
     300,
     { retryStale: true },
   );
+  // A kept-alive tab shown again with a dead overview retries, as a remount
+  // did (shared in-flight dedupe keeps the several embeds to one request).
+  useRevalidateOnShow(!ovRaw || !!ovError, ovRefresh);
   // Bedframe / Sofa split of the Revenue chart + Department Revenue (owner
   // 2026-10-15). Separate, fresh endpoint: the overview payload above is
   // snapshotted / frozen per month and has no split.
@@ -814,7 +830,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
     loading: compL,
     failure: compFailure,
     refresh: compRefresh,
-  } = useCachedJson<ComplianceResp>(needs("dailyReport") ? "/api/reports/compliance.json" : null);
+  } = useCachedJson<ComplianceResp>(showDaily ? "/api/reports/compliance.json" : null);
   const compCounts = compRaw?.data?.counts;
   // A dead read must not become a green "All clear". `compCounts?.total ?? 0`
   // printed a large green 0 under "All clear — nothing flagged today" whenever
@@ -844,7 +860,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
   //   • soL        → Order Pipeline + the "Outstanding" KPI tile.
   //   • pendingL   → the "Pending Delivery" KPI tile (ONE small live fetch).
   //   • effL       → Worker Efficiency (2 live fetches).
-  const overviewLoading = ovL;
+  const overviewLoading = ovL && !ovRaw;
   const effL = jcSumL || wheSumL;
 
   // Pending Delivery — server-computed (see the fetch above). Integer sen.
@@ -964,42 +980,56 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
   // 要怎么去拉供需平衡"): orders in, production out, invoiced, over the
   // revenue chart's own buckets. A month's buckets are days (idle days left
   // out); quarter / year / all are weeks, counted as 6 working days each.
-  const perDay = (() => {
+  const perDay = useMemo(() => {
     const daily = /^\d{4}-\d{2}$/.test(period);
     const live = weekRev.filter((r) => r.salesOrderSen || r.invoiceSen || r.productionSen);
     const days = daily ? live.length : live.length * 6;
     if (days === 0) return null;
     const sum = (f: (r: (typeof weekRev)[number]) => number) => live.reduce((a, r) => a + f(r), 0);
     return { days, orders: sum((r) => r.salesOrderSen) / days, production: sum((r) => r.productionSen) / days, invoiced: sum((r) => r.invoiceSen) / days };
-  })();
+  }, [period, weekRev]);
   // Sofa / Bedframe and delivery-month toggles (Department Backlog legend)
   // drive Plant Load, Total Backlog and Active Jobs too (owner 2026-11-22).
   const sofaOn = !hiddenDept.has("Sofa");
   const bedOn = !hiddenDept.has("Bedframe");
-  const monthKeys = backlogMonthKeys(prod?.backlogByDept ?? [], prod?.activeJobsByMonth);
-  const monthIdx = new Map(monthKeys.filter((k) => k !== OVERDUE && k !== NO_DATE).map((k, i) => [k, i]));
+  const monthKeys = useMemo(
+    () => backlogMonthKeys(prod?.backlogByDept ?? [], prod?.activeJobsByMonth),
+    [prod],
+  );
+  const monthIdx = useMemo(
+    () => new Map(monthKeys.filter((k) => k !== OVERDUE && k !== NO_DATE).map((k, i) => [k, i])),
+    [monthKeys],
+  );
   const colorOfMonth = (k: string) => monthColor(k, monthIdx.get(k) ?? 0);
   const backlogFiltered = hiddenMonth.size > 0 || !sofaOn || !bedOn;
-  const shownMin = backlogFiltered
-    ? shownBacklogMin(prod?.backlogByDept ?? [], hiddenMonth, sofaOn, bedOn)
-    : (prod?.backlogMin ?? 0);
+  const shownMin = useMemo(
+    () =>
+      backlogFiltered
+        ? shownBacklogMin(prod?.backlogByDept ?? [], hiddenMonth, sofaOn, bedOn)
+        : (prod?.backlogMin ?? 0),
+    [backlogFiltered, prod, hiddenMonth, sofaOn, bedOn],
+  );
   // Same capacity as the API's headline (backlogMin ÷ backlogDays), so the
   // filtered days are the visible share of the same queue.
   const backlogDays =
     backlogFiltered && (prod?.backlogMin ?? 0) > 0
       ? Math.round(((prod?.backlogDays ?? 0) * shownMin) / (prod?.backlogMin ?? 1) * 10) / 10
       : (prod?.backlogDays ?? 0);
-  const jobsShown = prod?.activeJobsByMonth
-    ? filterJobs(prod.activeJobsByMonth, hiddenMonth, sofaOn, bedOn)
-    : prod?.activeJobs
-      ? {
-          bedframeUnits: bedOn ? prod.activeJobs.bedframeUnits : 0,
-          sofaSets: sofaOn ? prod.activeJobs.sofaSets : 0,
-          byCustomer: prod.activeJobs.byCustomer
-            .map((c) => ({ ...c, bedframeUnits: bedOn ? c.bedframeUnits : 0, sofaSets: sofaOn ? c.sofaSets : 0 }))
-            .filter((c) => c.bedframeUnits || c.sofaSets),
-        }
-      : null;
+  const jobsShown = useMemo(
+    () =>
+      prod?.activeJobsByMonth
+        ? filterJobs(prod.activeJobsByMonth, hiddenMonth, sofaOn, bedOn)
+        : prod?.activeJobs
+          ? {
+              bedframeUnits: bedOn ? prod.activeJobs.bedframeUnits : 0,
+              sofaSets: sofaOn ? prod.activeJobs.sofaSets : 0,
+              byCustomer: prod.activeJobs.byCustomer
+                .map((c) => ({ ...c, bedframeUnits: bedOn ? c.bedframeUnits : 0, sofaSets: sofaOn ? c.sofaSets : 0 }))
+                .filter((c) => c.bedframeUnits || c.sofaSets),
+            }
+          : null,
+    [prod, hiddenMonth, sofaOn, bedOn],
+  );
   const showingLabel = `${sofaOn && bedOn ? "Sofa + Bedframe" : sofaOn ? "Sofa" : bedOn ? "Bedframe" : "nothing"} · ${
     hiddenMonth.size === 0 ? "all delivery months" : monthKeys.filter((k) => !hiddenMonth.has(k)).map(bucketLabel).join(", ") || "no month"
   }`;
@@ -1069,6 +1099,74 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
     ov.stateSnapshot?.source === "snapshot" || stateReconstructed
       ? ov.stateSnapshot?.asOf
       : null;
+
+  // Department Backlog rows (bar widths scale by DAYS-to-clear — see the
+  // comment at the card). This map+sort over every department used to run on
+  // every render of every embedded instance of this page; memoised, same maths.
+  const backlogRows = useMemo(() => {
+    const rows = (prod?.backlogByDept ?? []).map((raw) => {
+      // Delivery months switched off leave the row as if those
+      // orders did not exist (backlog-months.filterDeptByMonths).
+      const d = filterDeptByMonths(raw, hiddenMonth);
+      const segs = deptMonthSegments(raw, hiddenMonth, sofaOn, bedOn);
+      // Owner 2026-11-12: one category shown → its own capacity;
+      // both shown → total / total (dashboard-widgets-lib categoryDays).
+      const cat = categoryDays(d, sofaOn, bedOn);
+      if (cat) return { d, segs, ...cat };
+      // dailyCapMin === 0 → "stalled" (no completions in the rolling
+      // window). Never divide by a 1-minute fallback — that painted
+      // thousands of fake days (owner audit 2026-07-11).
+      const stalled = !(d.dailyCapMin > 0);
+      const cap = stalled ? 1 : d.dailyCapMin;
+      const sofaDays = sofaOn && !stalled ? d.sofaMin / cap : 0;
+      const bedDays = bedOn && !stalled ? d.bedframeMin / cap : 0;
+      const filtered = !(sofaOn && bedOn);
+      const showDays = stalled
+        ? null
+        : filtered
+          ? sofaDays + bedDays
+          : d.backlogDays;
+      return { d, segs, sofaDays, bedDays, showDays };
+    }).sort((a, b) => (b.showDays ?? Infinity) - (a.showDays ?? Infinity));
+    const mxDays = Math.max(1, ...rows.map((r) => r.showDays ?? 0));
+    return { rows, mxDays };
+  }, [prod, hiddenMonth, sofaOn, bedOn]);
+
+  // Fabric cards — the filter/sort of the whole fabric list ran on every
+  // render for both categories; memoised on the data and the two pills.
+  const fabricViews = useMemo(
+    () =>
+      (["BEDFRAME", "SOFA"] as const).map((cat) => {
+        const blk = ov.fabric?.[cat];
+        const trend =
+          fabGran === "quarter"
+            ? toQuarterly(blk?.monthly ?? [])
+            : (blk?.monthly ?? [])
+                .map((m) => ({
+                  label: m.month,
+                  meters: m.meters,
+                  pricedMeters: m.pricedMeters ?? 0,
+                  costSen: m.costSen ?? 0,
+                }))
+                // Newest at the top (owner 2026-08-05). The series arrives
+                // oldest-first because that is the order a chart needs;
+                // this list is read like a statement, not a chart.
+                .reverse();
+        const mMax = Math.max(1, ...trend.map((t) => t.meters));
+        const fabRows =
+          fabMode === "next"
+            ? (blk?.list ?? [])
+                .filter((f) => f.next30Meters > 0)
+                .sort((a, b) => b.next30Meters - a.next30Meters)
+                .slice(0, 10)
+            : (blk?.list ?? [])
+                .filter((f) => f.meters > 0)
+                .sort((a, b) => b.meters - a.meters)
+                .slice(0, 10);
+        return { cat, trend, mMax, fabRows };
+      }),
+    [ov.fabric, fabGran, fabMode],
+  );
 
   const [custCat, setCustCat] = useState<"all" | "bedframe" | "sofa">("all");
 
@@ -1165,8 +1263,20 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
   // and fast. While it resolves, show a layout-shaped skeleton instead of a
   // bare centred string, so the page never flashes empty.
   if (overviewLoading) {
-    // Embedded: one card-sized placeholder, not a whole-page skeleton per embed.
-    if (embed) return <Skeleton className="h-40 w-full rounded-xl" />;
+    // Embedded: each asked-for card with its real title, not a whole page per embed.
+    if (embed) {
+      return (
+        <div className="space-y-5">
+          {embed.sections.map((s) =>
+            s === "kpis" ? (
+              <FrameTiles key={s} labels={KPI_NAMES} className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 max-[360px]:grid-cols-1" />
+            ) : (
+              <FrameCard key={s} title={SECTION_TITLES[s]} />
+            ),
+          )}
+        </div>
+      );
+    }
     // The frame and the tile names are real text; only the figures are grey.
     return (
       <div className="space-y-5">
@@ -1176,7 +1286,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
           <h1 className="text-[26px] font-[800] tracking-[-0.5px] text-[#1F1D1B] mt-1">Command Center</h1>
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 max-[360px]:grid-cols-1">
-          {["Sales", "Invoices", "Pending Delivery", "Outstanding"].map((label) => (
+          {KPI_NAMES.map((label) => (
             <div key={label} className="rounded-xl border border-[#E2DDD8] bg-white p-4 space-y-3">
               <p className="text-xs font-semibold text-[#6B7280]">{label}</p>
               <Skeleton height={28} width="55%" />
@@ -1331,7 +1441,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
             so it folds the live dispatch-chain money for every selected period.
             Owner 2026-06-12. */}
         <KTile
-          label="Pending Delivery"
+          label="Made, Not Yet Delivered"
           value={rm(
             pendingDeliveryValueSen +
               dispatchChain.pendingDispatchSen +
@@ -1344,7 +1454,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
           // a dash until it is here too, not a part-total (review pass 2 C1-11).
           loading={pendingL || (doStatsL && !doStatsRaw)}
           tag="live"
-          onClick={() => setDrill({ title: "Pending Delivery — by stage", subtitle: "Live: everything made but not yet delivered", node: <PendingDeliveryDrill pendingSen={pendingDeliveryValueSen} dispatchSen={dispatchChain.pendingDispatchSen} transitSen={dispatchChain.inTransitSen} /> })}
+          onClick={() => setDrill({ title: "Made, Not Yet Delivered — by stage", subtitle: "Live: everything made but not yet delivered", node: <PendingDeliveryDrill pendingSen={pendingDeliveryValueSen} dispatchSen={dispatchChain.pendingDispatchSen} transitSen={dispatchChain.inTransitSen} /> })}
         />
         <KTile
           label="Outstanding"
@@ -1361,7 +1471,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
 
       {/* Daily Report — process / SOP exceptions summary. Independent fetch;
           links to the full /daily-report page. */}
-      {show("dailyReport") && (
+      {showDaily && (
       <Card className="bg-white rounded-xl shadow-[0_1px_3px_rgba(0,0,0,0.08)]">
         <CardContent className="p-5">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -2506,33 +2616,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
           </Card>
         )}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {(["BEDFRAME", "SOFA"] as const).map((cat) => {
-            const blk = ov.fabric?.[cat];
-            const trend =
-              fabGran === "quarter"
-                ? toQuarterly(blk?.monthly ?? [])
-                : (blk?.monthly ?? [])
-                    .map((m) => ({
-                      label: m.month,
-                      meters: m.meters,
-                      pricedMeters: m.pricedMeters ?? 0,
-                      costSen: m.costSen ?? 0,
-                    }))
-                    // Newest at the top (owner 2026-08-05). The series arrives
-                    // oldest-first because that is the order a chart needs;
-                    // this list is read like a statement, not a chart.
-                    .reverse();
-            const mMax = Math.max(1, ...trend.map((t) => t.meters));
-            const fabRows =
-              fabMode === "next"
-                ? (blk?.list ?? [])
-                    .filter((f) => f.next30Meters > 0)
-                    .sort((a, b) => b.next30Meters - a.next30Meters)
-                    .slice(0, 10)
-                : (blk?.list ?? [])
-                    .filter((f) => f.meters > 0)
-                    .sort((a, b) => b.meters - a.meters)
-                    .slice(0, 10);
+          {fabricViews.map(({ cat, trend, mMax, fabRows }) => {
             return (
               <Card
                 key={cat}
@@ -2738,31 +2822,7 @@ export default function DashboardBPage({ embed }: { embed?: { period: string; se
               // = segment minutes / dept's daily capacity; the bar's two
               // segments now sum to `showDays` and each row's total bar
               // width is proportional to the biggest dept's wait days.
-              const rows = (prod?.backlogByDept ?? []).map((raw) => {
-                // Delivery months switched off leave the row as if those
-                // orders did not exist (backlog-months.filterDeptByMonths).
-                const d = filterDeptByMonths(raw, hiddenMonth);
-                const segs = deptMonthSegments(raw, hiddenMonth, sofaOn, bedOn);
-                // Owner 2026-11-12: one category shown → its own capacity;
-                // both shown → total / total (dashboard-widgets-lib categoryDays).
-                const cat = categoryDays(d, sofaOn, bedOn);
-                if (cat) return { d, segs, ...cat };
-                // dailyCapMin === 0 → "stalled" (no completions in the rolling
-                // window). Never divide by a 1-minute fallback — that painted
-                // thousands of fake days (owner audit 2026-07-11).
-                const stalled = !(d.dailyCapMin > 0);
-                const cap = stalled ? 1 : d.dailyCapMin;
-                const sofaDays = sofaOn && !stalled ? d.sofaMin / cap : 0;
-                const bedDays = bedOn && !stalled ? d.bedframeMin / cap : 0;
-                const filtered = !(sofaOn && bedOn);
-                const showDays = stalled
-                  ? null
-                  : filtered
-                    ? sofaDays + bedDays
-                    : d.backlogDays;
-                return { d, segs, sofaDays, bedDays, showDays };
-              }).sort((a, b) => (b.showDays ?? Infinity) - (a.showDays ?? Infinity));
-              const mxDays = Math.max(1, ...rows.map((r) => r.showDays ?? 0));
+              const { rows, mxDays } = backlogRows;
               // Rows spread over the card's height (it stretches to Plant
               // Load beside it); each row also says what the days are made of.
               return (

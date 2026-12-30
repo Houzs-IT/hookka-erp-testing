@@ -14,6 +14,7 @@
 // a 401.
 // ---------------------------------------------------------------------------
 import { humanizeError } from "@/lib/humanize-error";
+import { cachedFetchJson } from "@/lib/cached-fetch";
 import { useState, useEffect } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Mail, Lock, Eye, EyeOff, ArrowRight, Sun, Moon, Check } from "lucide-react";
@@ -21,7 +22,10 @@ import { setAuth, isAuthenticated, type AuthUser } from "@/lib/auth";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import LoginSnow from "@/components/login-snow";
+import { LoginCodeStep, type CodeStep } from "./login-code-step";
 import { explicitLoginTarget, needsFullLoad } from "@/lib/safe-next";
+import { isNativeApp } from "@/lib/native";
+import { PRIVACY_POLICY_URL } from "@/lib/privacy-policy";
 
 // ============================================================
 // MOBILE login design — ported 1:1 from the owner's design source
@@ -219,14 +223,8 @@ type LoginResponse =
         severity?: "soft" | "info" | "hard";
       };
     }
-  // 2FA hard-gate shape: success WITHOUT a `data` blob (the server returns just
-  // userId, expecting a login-verify step that was never built — see
-  // BUG-2026-08-04-006). Modelled so the handler must account for it instead of
-  // blindly reading json.data.user and crashing.
-  // `pendingToken` is the server's proof that the password step passed; the
-  // step-2 screen (when it is finally built) must send it back to
-  // /api/auth/totp/login-verify, which refuses without it. See
-  // src/api/lib/totp-pending.ts (BUG-2026-08-13-101).
+  // Two-step sign-in is on for this person: no `data` yet. LoginCodeStep sends the
+  // code with `pendingToken`, the server's proof that the password step passed.
   | { success: true; totpRequired: true; userId: string; pendingToken?: string }
   | { success: false; error?: string };
 
@@ -239,6 +237,8 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [codeStep, setCodeStep] = useState<CodeStep | null>(null);
+  const [code, setCode] = useState("");
   // Default ON: an unticked "Remember me" issues a SESSION cookie (no Max-Age)
   // + sessionStorage blob, both of which the browser drops on tab/window close
   // (brutal in incognito) → "mysteriously logged out" (owner 2026-06-27, staging).
@@ -305,15 +305,12 @@ export default function LoginPage() {
   async function landingPage(): Promise<string> {
     const explicit = getRedirectTarget();
     if (explicit) return explicit;
-    try {
-      const res = await fetch("/api/auth/me/permissions", {
-        credentials: "include",
-      });
-      const body = (await res.json()) as { home?: string };
-      if (body?.home) return body.home;
-    } catch {
-      /* fall through */
-    }
+    // The store app is the phone screens on every device; an iPad would
+    // otherwise be sent to the desktop site with no way back.
+    if (isNativeApp()) return "/m";
+    // Asks again by itself when the database is busy, and keeps the saved answer.
+    const body = await cachedFetchJson<{ home?: string }>("/api/auth/me/permissions");
+    if (body?.home) return body.home;
     // Everyone has Settings, so this is never a dead end.
     return "/settings";
   }
@@ -342,7 +339,8 @@ export default function LoginPage() {
         // survives browser restart) or session-only (cleared on browser close)
         // auth cookie. Checked → stay logged in across restarts; unchecked →
         // sign out when the browser closes. See src/api/routes/auth.ts.
-        body: JSON.stringify({ email: trimmedEmail, password, rememberMe }),
+        // `nativeApp`: in the phone app a ticked sign-in lasts 30 days, then asks again.
+        body: JSON.stringify({ email: trimmedEmail, password, rememberMe, nativeApp: isNativeApp() }),
       });
       const json = (await res.json()) as LoginResponse;
       if (!res.ok || !json.success) {
@@ -352,15 +350,12 @@ export default function LoginPage() {
         );
         return;
       }
-      // 2FA hard-gate response ({ success:true, totpRequired, userId }) carries
-      // no `data`. The login-verify step isn't built (BUG-2026-08-04-006), so
-      // handle it explicitly instead of crashing on json.data.user. The server
-      // gate is currently disabled, but a stale worker / future re-enable must
-      // never white-screen the login page again.
-      if ("totpRequired" in json || !("data" in json) || !json.data?.user) {
-        setError(
-          "Two-factor sign-in isn't available yet. Ask an admin to reset your two-step sign-in, then sign in with your password.",
-        );
+      if ("totpRequired" in json) {
+        setCodeStep({ userId: json.userId, pendingToken: json.pendingToken });
+        return;
+      }
+      if (!json.data?.user) {
+        setError("Sign-in did not finish. Try again.");
         return;
       }
       // Sprint 7: only the user blob lands in client storage; the session
@@ -435,6 +430,18 @@ export default function LoginPage() {
       setLoading(false);
     }
   };
+
+  async function finishCodeStep(user: AuthUser) {
+    setAuth({ user, rememberMe });
+    if (user.mustChangePassword) navigate("/change-password", { replace: true });
+    else goTo(await landingPage());
+  }
+
+  function leaveCodeStep() {
+    setCodeStep(null);
+    setCode("");
+    setPassword("");
+  }
 
   // ----- MOBILE branch (< lg) — owner's phone-first design -----
   if (isMobile) {
@@ -637,6 +644,32 @@ export default function LoginPage() {
           </div>
 
           {/* frosted sheet */}
+          {codeStep ? (
+            <div
+              style={{
+                position: "relative",
+                flex: 1,
+                marginTop: "10px",
+                background: p.sheetBg,
+                backdropFilter: "blur(18px)",
+                WebkitBackdropFilter: "blur(18px)",
+                borderTop: `1px solid ${p.sheetBorder}`,
+                borderRadius: "28px 28px 0 0",
+                padding: "26px 24px calc(env(safe-area-inset-bottom, 0px) + 28px)",
+                overflowY: "auto",
+              }}
+            >
+              <LoginCodeStep
+                step={codeStep}
+                code={code}
+                setCode={setCode}
+                rememberMe={rememberMe}
+                onDone={finishCodeStep}
+                onBack={leaveCodeStep}
+                colors={{ text: p.title, soft: p.sub, field: p.fieldBg, border: p.fieldBorder, accent: p.accent }}
+              />
+            </div>
+          ) : (
           <form
             onSubmit={handleSubmit}
             style={{
@@ -870,6 +903,23 @@ export default function LoginPage() {
               }}
             />
           </form>
+          )}
+          <a
+            href={PRIVACY_POLICY_URL.office}
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{
+              display: "block",
+              textAlign: "center",
+              marginBottom: "calc(env(safe-area-inset-bottom, 0px) + 12px)",
+              padding: "8px 0",
+              fontSize: "12px",
+              color: p.sub,
+              textDecoration: "underline",
+            }}
+          >
+            Privacy policy
+          </a>
         </div>
       </div>
     );
@@ -979,6 +1029,17 @@ export default function LoginPage() {
             </p>
 
             {/* Form */}
+            {codeStep ? (
+              <LoginCodeStep
+                step={codeStep}
+                code={code}
+                setCode={setCode}
+                rememberMe={rememberMe}
+                onDone={finishCodeStep}
+                onBack={leaveCodeStep}
+                colors={{ text: "#FFFFFF", soft: "rgba(255,255,255,.55)", field: "rgba(255,255,255,.06)", border: "rgba(107,92,50,.3)", accent: "#8B7A4E" }}
+              />
+            ) : (
             <form onSubmit={handleSubmit} className="space-y-5">
               <div>
                 <label
@@ -1098,6 +1159,7 @@ export default function LoginPage() {
                 {loading ? "Signing in..." : "Sign In"}
               </button>
             </form>
+            )}
           </div>
 
           {/* Footer */}

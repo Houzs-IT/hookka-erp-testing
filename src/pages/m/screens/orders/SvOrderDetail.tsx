@@ -45,7 +45,7 @@ const TABS: [TabKey, string][] = [["overview", "Overview"], ["items", "Items & s
 const CARD15 = { background: M.card, borderRadius: 16, boxShadow: SH_CARD, padding: 15, minWidth: 0 } as const;
 const DONE_FG = "#3A6B3A";
 const CHIP_TONE: Record<"gap" | "divan" | "leg" | "special", { bg: string; fg: string }> = {
-  gap: { bg: "#E0EAF4", fg: "#3A5670" }, leg: { bg: "#FAEFCB", fg: "#85600F" }, divan: { bg: "#DCEBDC", fg: "#3A6B3A" }, special: { bg: CC.tile, fg: CC.chipText },
+  gap: { bg: "#E0EAF4", fg: "#3A5670" }, leg: { bg: CC.tile, fg: CC.chipText }, divan: { bg: "#DCEBDC", fg: "#3A6B3A" }, special: { bg: CC.tile, fg: CC.chipText },
 };
 const STATUS_CODE_RE = /\b(?:DRAFT|CONFIRMED|IN_PRODUCTION|READY_TO_SHIP|SHIPPED|DELIVERED|INVOICED|CLOSED|ON_HOLD|CANCELLED)\b/g;
 const SKEL = { background: "#EFEAE1" } as const;
@@ -121,7 +121,7 @@ function SvOrderDetailInner({ id }: { id: string }) {
 
   const back = useBack(ORDERS_LIST);
   const topBar = (title: string) => (
-    <div style={{ position: "sticky", top: 0, zIndex: 40, background: "rgba(250,248,244,.95)", backdropFilter: "blur(12px)", WebkitBackdropFilter: "blur(12px)", paddingTop: "env(safe-area-inset-top, 0px)" }}>
+    <div style={{ position: "sticky", top: 0, zIndex: 40, background: "rgba(250,248,244,.95)", backdropFilter: "blur(12px)", WebkitBackdropFilter: "blur(12px)", paddingTop: "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 6, height: HEADER_H, padding: "0 14px 0 12px", boxSizing: "border-box" }}>
         <BackBtn onClick={back} />
         <span style={{ fontSize: 18, fontWeight: 700, color: M.raisin }}>{title}</span>
@@ -219,7 +219,7 @@ function SvOrderDetailInner({ id }: { id: string }) {
     setPdfBusy(true);
     const found = await lookupBillTo(doc);
     if (found.state === "missing") { setPdfBusy(false); setBillTo(found); return; }
-    const res = await downloadSoPdf(doc, found.address);
+    const res = await downloadSoPdf(doc, found.address, found.terms);
     setPdfBusy(false);
     if (!res.ok) toast.show(res.error, "error");
   };
@@ -257,7 +257,7 @@ function SvOrderDetailInner({ id }: { id: string }) {
 
   return (
     <>
-      <div style={{ position: "sticky", top: 0, zIndex: 40, background: "rgba(250,248,244,.95)", backdropFilter: "blur(12px)", WebkitBackdropFilter: "blur(12px)", paddingTop: "env(safe-area-inset-top, 0px)" }}>
+      <div style={{ position: "sticky", top: 0, zIndex: 40, background: "rgba(250,248,244,.95)", backdropFilter: "blur(12px)", WebkitBackdropFilter: "blur(12px)", paddingTop: "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 6, height: HEADER_H, padding: "0 14px 0 12px", boxSizing: "border-box" }}>
           <BackBtn onClick={back} />
           <div style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 8 }}>
@@ -296,7 +296,7 @@ function SvOrderDetailInner({ id }: { id: string }) {
           </Card>
         </div>
 
-        <div ref={tabsRef} role="tablist" aria-label="Order sections" style={{ position: "sticky", top: `calc(${HEADER_H}px + env(safe-area-inset-top, 0px))`, zIndex: 5, display: "flex", gap: 8, overflowX: "auto", padding: "12px 18px 10px", background: M.paper, scrollbarWidth: "none" }}>
+        <div ref={tabsRef} role="tablist" aria-label="Order sections" style={{ position: "sticky", top: `calc(${HEADER_H}px + calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px)))`, zIndex: 5, display: "flex", gap: 8, overflowX: "auto", padding: "12px 18px 10px", background: M.paper, scrollbarWidth: "none" }}>
           {TABS.map(([k, l]) => {
             const on = tab === k;
             return (
@@ -592,8 +592,8 @@ function SvOrderDetailInner({ id }: { id: string }) {
                 <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: "1px", color: CC.brown, padding: "12px 0 4px" }}>AUDIT HISTORY</div>
                 {audit.loading && !audit.data ? <div style={{ fontSize: 13, color: M.ink, padding: "6px 0 12px" }}>Loading…</div> : audit.error && !audit.data ? <div style={{ fontSize: 13, color: M.ink, padding: "6px 0 12px" }}>Couldn’t load the audit trail.</div> : auditList.length === 0 ? <div style={{ fontSize: 13, color: M.ink, padding: "6px 0 12px" }}>No audit events.</div> : auditList.map((e) => (
                   <div key={e.key} style={{ padding: "10px 0", borderTop: `1px solid ${CC.sep}` }}>
-                    <div style={{ fontSize: 13, fontWeight: 700, color: M.raisin }}>{e.title}</div>
-                    {e.fields.length ? <div style={{ fontSize: 12.5, color: CC.chipText, marginTop: 2 }}>Changed: {e.fields.join(", ")}</div> : null}
+                    <div style={{ fontSize: 13, fontWeight: 700, color: M.raisin }}>{e.sentence}</div>
+                    {e.fields.length > 3 ? <div style={{ fontSize: 12.5, color: CC.chipText, marginTop: 2 }}>Changed: {e.fields.join(", ")}</div> : null}
                     <div style={{ fontSize: 12, color: M.ink, marginTop: 2 }}>{[fmtDateTime(e.at), e.by].filter(Boolean).join(" · ")}</div>
                   </div>
                 ))}
@@ -646,7 +646,7 @@ function SvOrderDetailInner({ id }: { id: string }) {
         <div style={{ fontSize: 12, color: M.ink, marginTop: 6 }}>You can download the PDF without it, or cancel and fix the customer first.</div>
         <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
           <Btn kind="secondary" full onClick={() => setBillTo(null)}>Cancel</Btn>
-          <Btn full onClick={async () => { setBillTo(null); setPdfBusy(true); const r = await downloadSoPdf(doc, ""); setPdfBusy(false); if (!r.ok) toast.show(r.error, "error"); }}>Download anyway</Btn>
+          <Btn full onClick={async () => { setBillTo(null); setPdfBusy(true); const r = await downloadSoPdf(doc, "", billTo?.terms); setPdfBusy(false); if (!r.ok) toast.show(r.error, "error"); }}>Download anyway</Btn>
         </div>
         <div style={{ height: 8 }} />
       </Sheet>

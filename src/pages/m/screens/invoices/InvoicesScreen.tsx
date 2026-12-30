@@ -156,7 +156,7 @@ export function InvoicesScreen() {
   const inv = useMemo(() => (isInv ? invoiceList(invResp.data) : null), [isInv, invResp.data]);
   const scoped = useMemo(() => applyFilters(inv?.rows ?? [], INVOICE_COLUMNS, filters, ""), [inv, filters]);
   const complete = !!inv?.complete;
-  const counts = useMemo(() => (isInv && complete ? statusCounts(scoped) : null), [isInv, complete, scoped]);
+  const counts = useMemo(() => (isInv && complete ? statusCounts(scoped, today) : null), [isInv, complete, scoped, today]);
   const shownInvoices = useMemo(
     () => (isInv ? applySort(filterInvoices(scoped, { chip, pastDue, q: dq, today }), INVOICE_COLUMNS, sort) : []),
     [isInv, scoped, chip, pastDue, dq, today, sort],

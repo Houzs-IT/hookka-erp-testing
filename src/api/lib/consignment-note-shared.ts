@@ -6,18 +6,17 @@ import {
   cascadeCNCompletionToCO,
   cascadeCNReversalToCO,
 } from "../routes/production-orders";
-// The append-only FG stock ledger. This module runs sequential .run() calls
-// rather than a batch, so it uses the best-effort recorder — see the note on
-// recordFgStockEvents for why that trade is made HERE and nowhere else.
 import {
   buildFgStockEventStatements,
   ensureFgStockEventsSchema,
   loadFgUnitsForEvent,
-  recordFgStockEvents,
   SYSTEM_ACTOR,
 } from "./fg-stock-events";
 import { memoizeSelfApply, runSelfApply } from "./self-apply";
 import { mytYymm } from "../../lib/doc-number";
+import { fewTrips, joinedBatch } from "./db-reads";
+import { tuples } from "./sql-values";
+import { nextMonthlyNumber } from "./monthly-number";
 
 // ---------------------------------------------------------------------------
 // Shared row types + mappers for the consignment_notes / consignment_items
@@ -165,21 +164,7 @@ export async function nextConsignmentNoteNumber(
   db: D1Database,
   now: Date,
 ): Promise<string> {
-  const yymmMy = mytYymm(now);
-  const yy = yymmMy.slice(0, 2);
-  const mm = yymmMy.slice(2);
-  const prefix = `CGN-${yy}${mm}-`;
-  const res = await db
-    .prepare(
-      "SELECT noteNumber FROM consignment_notes WHERE noteNumber LIKE ? ORDER BY noteNumber DESC LIMIT 1",
-    )
-    .bind(`${prefix}%`)
-    .first<{ noteNumber: string }>();
-  if (!res) return `${prefix}001`;
-  const tail = res.noteNumber.replace(prefix, "");
-  const seq = parseInt(tail, 10);
-  if (!Number.isFinite(seq)) return `${prefix}001`;
-  return `${prefix}${String(seq + 1).padStart(3, "0")}`;
+  return nextMonthlyNumber(db, { table: "consignment_notes", column: "noteNumber" }, `CGN-${mytYymm(now)}-`);
 }
 
 // ---------------------------------------------------------------------------
@@ -740,6 +725,61 @@ export async function validatePOMutex(
   return { ok: true };
 }
 
+const CN_STATUS_MOVED = "CN_STATUS_MOVED";
+
+type MovedOrder = {
+  id: string;
+  productCode: string | null;
+  productName: string | null;
+  quantity: number | null;
+  rackingNumber: string | null;
+};
+
+async function loadMovedOrders(db: D1Database, idsSql: string, cnId: string): Promise<MovedOrder[]> {
+  const res = await db
+    .prepare(
+      `SELECT id, productCode, productName, quantity, rackingNumber
+         FROM production_orders WHERE id IN (${idsSql})`,
+    )
+    .bind(cnId)
+    .all<MovedOrder>();
+  return res.results ?? [];
+}
+
+/** One stock movement per production order; no statement when there is none. */
+function stockMovementStatements(
+  db: D1Database,
+  type: "STOCK_OUT" | "STOCK_IN",
+  pos: MovedOrder[],
+  reason: string,
+  now: string,
+): D1PreparedStatement[] {
+  if (pos.length === 0) return [];
+  const rows = pos.map((po) => [
+    `mov-${crypto.randomUUID().slice(0, 8)}`,
+    type,
+    null,
+    po.rackingNumber ?? "",
+    po.id,
+    po.productCode ?? "",
+    po.productName ?? "",
+    Number(po.quantity) || 0,
+    reason,
+    "System",
+    now,
+  ]);
+  return [
+    db
+      .prepare(
+        `INSERT INTO stock_movements (
+           id, type, rackLocationId, rackLabel, productionOrderId,
+           productCode, productName, quantity, reason, performedBy, created_at
+         ) VALUES ${tuples(rows)}`,
+      )
+      .bind(...rows.flat()),
+  ];
+}
+
 /**
  * `orgId` is the tenant gate. It is optional only because this helper takes a
  * raw D1Database rather than a Hono context and cannot resolve the org itself;
@@ -954,10 +994,18 @@ export async function updateConsignmentNoteById(
       ? existing.sentDate
       : ((body.sentDate as string | null) ?? null);
 
-  // H3 B1 (review pass 2): compare-and-set on the status read above. A late
-  // status tap that lands after a return / convert matches nothing and is
-  // refused before any cascade below runs (this is the helper's first write).
-  const headerWrite = await db
+  const few = fewTrips(db);
+  // A status tap landing after a return, a convert or a delete fails the whole
+  // batch: the CAST of text aborts it. COUNT answers for a deleted note too.
+  const guard = few
+    .prepare(
+      `SELECT CASE WHEN COUNT(*) = 1 THEN 1
+                   ELSE CAST('${CN_STATUS_MOVED} ' || COUNT(*) AS INTEGER) END AS ok
+         FROM (SELECT id FROM consignment_notes
+                WHERE id = ? AND status IS NOT DISTINCT FROM ? FOR UPDATE) n`,
+    )
+    .bind(id, existing.status ?? null);
+  const header = few
     .prepare(
       `UPDATE consignment_notes SET
          status = ?, notes = ?, branchName = ?, sentDate = ?,
@@ -965,7 +1013,7 @@ export async function updateConsignmentNoteById(
          vehicleId = ?, vehicleNo = ?, vehicleType = ?,
          dispatchedAt = ?, inTransitAt = ?, deliveredAt = ?, acknowledgedAt = ?,
          consignmentOrderId = ?, hubId = ?
-       WHERE id = ? AND status IS NOT DISTINCT FROM ?`,
+       WHERE id = ?`,
     )
     .bind(
       nextStatus,
@@ -986,16 +1034,9 @@ export async function updateConsignmentNoteById(
       consignmentOrderId,
       hubId,
       id,
-      existing.status ?? null,
-    )
-    .run();
-  if (Number(headerWrite?.meta?.changes ?? 1) === 0) {
-    const cur = await db
-      .prepare("SELECT status FROM consignment_notes WHERE id = ?")
-      .bind(id)
-      .first<{ status: string | null }>();
-    return { ok: false, reason: "status_changed", from: existing.status ?? null, current: cur?.status ?? null };
-  }
+    );
+  const statements: D1PreparedStatement[] = [guard, header];
+  if (nextStatus !== existing.status) await ensureFgStockEventsSchema(db);
 
   // -------------------------------------------------------------------
   // Phase-4 inventory cascade on dispatch (ACTIVE → PARTIALLY_SOLD,
@@ -1019,105 +1060,41 @@ export async function updateConsignmentNoteById(
   //   - WHERE clause requires `(cnId IS NULL OR cnId='')` so a CN that
   //     already cascaded won't double-stamp; also `(doId IS NULL OR
   //     doId='')` prevents stealing units that a DO already loaded.
-  //
-  // No db.batch() here — this helper has always run sequential
-  // .prepare(...).run() calls (matches the rest of the file's style),
-  // and introducing a batch would be a larger refactor.
   // -------------------------------------------------------------------
   const stampedOnDispatch =
     existing.status === "ACTIVE" && nextStatus === "PARTIALLY_SOLD";
   if (stampedOnDispatch) {
-    const itemRowsRes = await db
-      .prepare(
-        `SELECT productionOrderId FROM consignment_items
-           WHERE consignmentNoteId = ?`,
-      )
-      .bind(id)
-      .all<{ productionOrderId: string | null }>();
-    const itemPoIds = Array.from(
-      new Set(
-        (itemRowsRes.results ?? [])
-          .map((r) => r.productionOrderId)
-          .filter((s): s is string => !!s),
-      ),
+    // The FROM side is read with the SAME predicate the UPDATE uses, so a unit
+    // already claimed by a sibling document never gets an OUT for a move it
+    // did not make.
+    const onThisNote = "SELECT productionOrderId FROM consignment_items WHERE consignmentNoteId = ?";
+    const free = `poId IN (${onThisNote}) AND (doId IS NULL OR doId = '') AND (cnId IS NULL OR cnId = '')`;
+    const reason = `CN ${existing.noteNumber} dispatched`;
+    const [units, pos] = await Promise.all([
+      loadFgUnitsForEvent(few, free, [id]),
+      loadMovedOrders(few, onThisNote, id),
+    ]);
+    statements.push(
+      few
+        .prepare(`UPDATE fg_units SET cnId = ?, status = 'LOADED', loadedAt = ? WHERE ${free}`)
+        .bind(id, now, id),
+      ...buildFgStockEventStatements(few, units, {
+        toStatus: "LOADED",
+        doc: { docType: "CONSIGNMENT_NOTE", docId: id, docNo: existing.noteNumber },
+        actor: SYSTEM_ACTOR,
+        occurredAt: now,
+        note: reason,
+      }),
+      ...stockMovementStatements(few, "STOCK_OUT", pos, reason, now),
     );
-    if (itemPoIds.length > 0) {
-      const ph = itemPoIds.map(() => "?").join(",");
-      const poRowsRes = await db
-        .prepare(
-          `SELECT id, productCode, productName, quantity, rackingNumber
-             FROM production_orders WHERE id IN (${ph})`,
-        )
-        .bind(...itemPoIds)
-        .all<{
-          id: string;
-          productCode: string | null;
-          productName: string | null;
-          quantity: number | null;
-          rackingNumber: string | null;
-        }>();
-      const poRows = poRowsRes.results ?? [];
-      for (const po of poRows) {
-        // FG stock ledger — CN dispatch is the OUT, exactly as DO dispatch is.
-        // Read the FROM side with the SAME predicate the UPDATE uses so a unit
-        // already claimed by a sibling document never gets an OUT for a move it
-        // did not make.
-        const dispatchedUnits = await loadFgUnitsForEvent(
-          db,
-          "poId = ? AND (doId IS NULL OR doId = '') AND (cnId IS NULL OR cnId = '')",
-          [po.id],
-        );
-        await db
-          .prepare(
-            `UPDATE fg_units
-                SET cnId = ?, status = 'LOADED', loadedAt = ?
-              WHERE poId = ?
-                AND (doId IS NULL OR doId = '')
-                AND (cnId IS NULL OR cnId = '')`,
-          )
-          .bind(id, now, po.id)
-          .run();
-        await recordFgStockEvents(db, dispatchedUnits, {
-          toStatus: "LOADED",
-          doc: {
-            docType: "CONSIGNMENT_NOTE",
-            docId: id,
-            docNo: existing.noteNumber,
-          },
-          actor: SYSTEM_ACTOR,
-          occurredAt: now,
-          note: `CN ${existing.noteNumber} dispatched`,
-        });
-        await db
-          .prepare(
-            `INSERT INTO stock_movements (
-               id, type, rackLocationId, rackLabel, productionOrderId,
-               productCode, productName, quantity, reason, performedBy,
-               created_at
-             ) VALUES (?, 'STOCK_OUT', ?, ?, ?, ?, ?, ?, ?, 'System', ?)`,
-          )
-          .bind(
-            `mov-${crypto.randomUUID().slice(0, 8)}`,
-            null,
-            po.rackingNumber ?? "",
-            po.id,
-            po.productCode ?? "",
-            po.productName ?? "",
-            Number(po.quantity) || 0,
-            `CN ${existing.noteNumber} dispatched`,
-            now,
-          )
-          .run();
-      }
 
-      // BUG-2026-04-30-003: removed wip_items decrement (formerly
-      // BUG-2026-04-27-021 CN side). UPH +N is now subtracted at
-      // UPH-all-done in applyWipInventoryChange (production-orders.ts,
-      // Plan B). By the time CN dispatch fires, wip_items has already
-      // been zeroed for these UPH labels — so the dispatch-time
-      // decrement here is redundant and would drive stockQty negative.
-      // CN dispatch only updates fg_units / stock_movements now.
-    }
+    // BUG-2026-04-30-003: removed wip_items decrement (formerly
+    // BUG-2026-04-27-021 CN side). UPH +N is now subtracted at
+    // UPH-all-done in applyWipInventoryChange (production-orders.ts,
+    // Plan B). By the time CN dispatch fires, wip_items has already
+    // been zeroed for these UPH labels — so the dispatch-time
+    // decrement here is redundant and would drive stockQty negative.
+    // CN dispatch only updates fg_units / stock_movements now.
   }
 
   // -------------------------------------------------------------------
@@ -1146,72 +1123,26 @@ export async function updateConsignmentNoteById(
     (existing.status === "PARTIALLY_SOLD" || existing.status === "IN_TRANSIT") &&
     nextStatus === "ACTIVE";
   if (revertedToActive) {
-    const stampedPosRes = await db
-      .prepare(`SELECT DISTINCT poId FROM fg_units WHERE cnId = ?`)
-      .bind(id)
-      .all<{ poId: string }>();
-    const stampedPoIds = (stampedPosRes.results ?? [])
-      .map((r) => r.poId)
-      .filter((s): s is string => !!s);
-    const releasedUnits = await loadFgUnitsForEvent(db, "cnId = ?", [id]);
-    await db
-      .prepare(
-        `UPDATE fg_units
-            SET cnId = NULL, status = 'PENDING', loadedAt = NULL
-          WHERE cnId = ?`,
-      )
-      .bind(id)
-      .run();
-    // Counter-row, not an edit — the original OUT stays exactly as written,
-    // mirroring the STOCK_IN counter-movement appended just below.
-    await recordFgStockEvents(db, releasedUnits, {
-      toStatus: "PENDING",
-      doc: {
-        docType: "CONSIGNMENT_NOTE",
-        docId: id,
-        docNo: existing.noteNumber,
-      },
-      actor: SYSTEM_ACTOR,
-      occurredAt: now,
-      note: `CN ${existing.noteNumber} reverted to Pending Dispatch`,
-      reverses: { docType: "CONSIGNMENT_NOTE", docId: id },
-    });
-    for (const poId of stampedPoIds) {
-      const po = await db
-        .prepare(
-          `SELECT id, productCode, productName, quantity, rackingNumber
-             FROM production_orders WHERE id = ?`,
-        )
-        .bind(poId)
-        .first<{
-          id: string;
-          productCode: string | null;
-          productName: string | null;
-          quantity: number | null;
-          rackingNumber: string | null;
-        }>();
-      if (!po) continue;
-      await db
-        .prepare(
-          `INSERT INTO stock_movements (
-             id, type, rackLocationId, rackLabel, productionOrderId,
-             productCode, productName, quantity, reason, performedBy,
-             created_at
-           ) VALUES (?, 'STOCK_IN', ?, ?, ?, ?, ?, ?, ?, 'System', ?)`,
-        )
-        .bind(
-          `mov-${crypto.randomUUID().slice(0, 8)}`,
-          null,
-          po.rackingNumber ?? "",
-          po.id,
-          po.productCode ?? "",
-          po.productName ?? "",
-          Number(po.quantity) || 0,
-          `CN ${existing.noteNumber} reverted to Pending Dispatch`,
-          now,
-        )
-        .run();
-    }
+    const reason = `CN ${existing.noteNumber} reverted to Pending Dispatch`;
+    const [units, pos] = await Promise.all([
+      loadFgUnitsForEvent(few, "cnId = ?", [id]),
+      loadMovedOrders(few, "SELECT poId FROM fg_units WHERE cnId = ?", id),
+    ]);
+    // Counter-rows, not edits: the original OUT stays exactly as written.
+    statements.push(
+      few
+        .prepare("UPDATE fg_units SET cnId = NULL, status = 'PENDING', loadedAt = NULL WHERE cnId = ?")
+        .bind(id),
+      ...buildFgStockEventStatements(few, units, {
+        toStatus: "PENDING",
+        doc: { docType: "CONSIGNMENT_NOTE", docId: id, docNo: existing.noteNumber },
+        actor: SYSTEM_ACTOR,
+        occurredAt: now,
+        note: reason,
+        reverses: { docType: "CONSIGNMENT_NOTE", docId: id },
+      }),
+      ...stockMovementStatements(few, "STOCK_IN", pos, reason, now),
+    );
 
     // BUG-2026-04-30-003: removed wip_items re-credit (formerly
     // BUG-2026-04-27-021 CN reverse). Forward decrement was removed
@@ -1251,21 +1182,20 @@ export async function updateConsignmentNoteById(
     existing.status !== "FULLY_SOLD" && nextStatus === "FULLY_SOLD";
   if (cascadedToFullySold) {
     const soldUnits = await loadFgUnitsForEvent(
-      db,
+      few,
       "cnId = ? AND status = 'LOADED'",
       [id],
     );
-    await db
+    statements.push(few
       .prepare(
         `UPDATE fg_units
             SET status = 'DELIVERED', deliveredAt = ?
           WHERE cnId = ? AND status = 'LOADED'`,
       )
-      .bind(deliveredAt ?? now, id)
-      .run();
+      .bind(deliveredAt ?? now, id));
     // Balance-neutral (the goods left at CN dispatch) but it is the edge that
     // names the sale, so it belongs on the trail.
-    await recordFgStockEvents(db, soldUnits, {
+    statements.push(...buildFgStockEventStatements(few, soldUnits, {
       toStatus: "DELIVERED",
       doc: {
         docType: "CONSIGNMENT_NOTE",
@@ -1275,7 +1205,7 @@ export async function updateConsignmentNoteById(
       actor: SYSTEM_ACTOR,
       occurredAt: deliveredAt ?? now,
       note: `CN ${existing.noteNumber} fully sold`,
-    });
+    }));
   }
 
   // Reverse: CN reverses from FULLY_SOLD back to IN_TRANSIT or earlier.
@@ -1292,19 +1222,18 @@ export async function updateConsignmentNoteById(
     (nextStatus === "IN_TRANSIT" || nextStatus === "PARTIALLY_SOLD");
   if (revertedFromFullySold) {
     const unsoldUnits = await loadFgUnitsForEvent(
-      db,
+      few,
       "cnId = ? AND status = 'DELIVERED'",
       [id],
     );
-    await db
+    statements.push(few
       .prepare(
         `UPDATE fg_units
             SET status = 'LOADED', deliveredAt = NULL
           WHERE cnId = ? AND status = 'DELIVERED'`,
       )
-      .bind(id)
-      .run();
-    await recordFgStockEvents(db, unsoldUnits, {
+      .bind(id));
+    statements.push(...buildFgStockEventStatements(few, unsoldUnits, {
       toStatus: "LOADED",
       doc: {
         docType: "CONSIGNMENT_NOTE",
@@ -1315,7 +1244,72 @@ export async function updateConsignmentNoteById(
       occurredAt: now,
       note: `CN ${existing.noteNumber} stepped back from Fully Sold`,
       reverses: { docType: "CONSIGNMENT_NOTE", docId: id },
-    });
+    }));
+  }
+
+  // Items replace — if the caller sent items[], do a delete-and-reinsert
+  // so add/remove/qty edits from the FE inline edit-mode persist. Mirrors
+  // the simplest pattern used by DO's items refresh on PUT. Guarded to
+  // ACTIVE status only — once a CN crosses into PARTIALLY_SOLD/RETURNED/
+  // FULLY_SOLD the items table carries soldDate/returnedDate state per
+  // line that we must NOT silently wipe. The early items-locked gate at
+  // the top of this function returns 403 for the past-ACTIVE case; this
+  // guard remains as a hard backstop in case the early gate's predicate
+  // ever drifts.
+  if (Array.isArray(body.items) && existing.status === "ACTIVE" && nextStatus === "ACTIVE") {
+    type ItemPayload = {
+      id?: string;
+      productionOrderId?: string | null;
+      productCode?: string;
+      productName?: string;
+      productId?: string | null;
+      quantity?: number;
+      unitPrice?: number;
+    };
+    const incoming = body.items as ItemPayload[];
+    statements.push(
+      few.prepare("DELETE FROM consignment_items WHERE consignmentNoteId = ?").bind(id),
+    );
+    const lines = incoming.map((it) => [
+      // Reuse incoming id when it looks like one we minted (coni-*),
+      // otherwise generate fresh — keeps stable ids for unchanged rows
+      // so a subsequent re-edit doesn't churn coni-* keys.
+      typeof it.id === "string" && it.id.startsWith("coni-") ? it.id : genItemId(),
+      id,
+      it.productId ?? null,
+      it.productName ?? "",
+      it.productCode ?? "",
+      typeof it.quantity === "number" ? it.quantity : 0,
+      typeof it.unitPrice === "number" ? it.unitPrice : 0,
+      "AT_BRANCH",
+      null,
+      null,
+      it.productionOrderId ?? null,
+    ]);
+    if (lines.length > 0) {
+      statements.push(
+        few
+          .prepare(
+            `INSERT INTO consignment_items (
+               id, consignmentNoteId, productId, productName, productCode,
+               quantity, unitPrice, status, soldDate, returnedDate,
+               productionOrderId
+             ) VALUES ${tuples(lines)}`,
+          )
+          .bind(...lines.flat()),
+      );
+    }
+  }
+
+  try {
+    await joinedBatch(few, statements);
+  } catch (err) {
+    if (!String(err instanceof Error ? err.message : err).includes(CN_STATUS_MOVED)) throw err;
+    const cur = await db
+      .prepare("SELECT status FROM consignment_notes WHERE id = ?")
+      .bind(id)
+      .first<{ status: string | null }>();
+    return { ok: false, reason: "status_changed", from: existing.status ?? null, current: cur?.status ?? null };
   }
 
   // -------------------------------------------------------------------
@@ -1332,13 +1326,7 @@ export async function updateConsignmentNoteById(
   // Implemented inside cascadeCNReversalToCO with a DELIVERED-only
   // guard so an operator-set CO state never gets clobbered.
   //
-  // CRITICAL ORDERING: runs AFTER the fg_units flips above (gap 2) so
-  // the inventory state is settled by the time the cascade fires; runs
-  // BEFORE the items-replace block below so a transition that includes
-  // both an items edit AND a status flip cascades on the new status,
-  // not the pre-edit one. The early items-locked gate at the top of
-  // this function rejects items-edit + status-bump combos that would
-  // be ambiguous.
+  // Runs after the batch: the cascade reads the status it saved.
   // -------------------------------------------------------------------
   if (
     (nextStatus === "FULLY_SOLD" || nextStatus === "CLOSED") &&
@@ -1374,61 +1362,6 @@ export async function updateConsignmentNoteById(
         coId: existing.consignmentOrderId,
         err: err instanceof Error ? err.message : String(err),
       });
-    }
-  }
-
-  // Items replace — if the caller sent items[], do a delete-and-reinsert
-  // so add/remove/qty edits from the FE inline edit-mode persist. Mirrors
-  // the simplest pattern used by DO's items refresh on PUT. Guarded to
-  // ACTIVE status only — once a CN crosses into PARTIALLY_SOLD/RETURNED/
-  // FULLY_SOLD the items table carries soldDate/returnedDate state per
-  // line that we must NOT silently wipe. The early items-locked gate at
-  // the top of this function returns 403 for the past-ACTIVE case; this
-  // guard remains as a hard backstop in case the early gate's predicate
-  // ever drifts.
-  if (Array.isArray(body.items) && existing.status === "ACTIVE" && nextStatus === "ACTIVE") {
-    type ItemPayload = {
-      id?: string;
-      productionOrderId?: string | null;
-      productCode?: string;
-      productName?: string;
-      productId?: string | null;
-      quantity?: number;
-      unitPrice?: number;
-    };
-    const incoming = body.items as ItemPayload[];
-    await db
-      .prepare("DELETE FROM consignment_items WHERE consignmentNoteId = ?")
-      .bind(id)
-      .run();
-    for (const it of incoming) {
-      await db
-        .prepare(
-          `INSERT INTO consignment_items (
-             id, consignmentNoteId, productId, productName, productCode,
-             quantity, unitPrice, status, soldDate, returnedDate,
-             productionOrderId
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .bind(
-          // Reuse incoming id when it looks like one we minted (coni-*),
-          // otherwise generate fresh — keeps stable ids for unchanged rows
-          // so a subsequent re-edit doesn't churn coni-* keys.
-          typeof it.id === "string" && it.id.startsWith("coni-")
-            ? it.id
-            : genItemId(),
-          id,
-          it.productId ?? null,
-          it.productName ?? "",
-          it.productCode ?? "",
-          typeof it.quantity === "number" ? it.quantity : 0,
-          typeof it.unitPrice === "number" ? it.unitPrice : 0,
-          "AT_BRANCH",
-          null,
-          null,
-          it.productionOrderId ?? null,
-        )
-        .run();
     }
   }
 

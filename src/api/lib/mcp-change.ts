@@ -35,7 +35,9 @@ import { accessGrantError, roleGranted, userAdminNotes } from "./mcp-user-admin"
 import { bodyTypeError, DELETE_VALUE, type BodyType } from "./mcp-body-schema";
 import { plainJobCard, plainLines } from "./mcp-job-card-plain";
 import { alsoHappens } from "./mcp-also-happens";
+import { oneLine } from "./mcp-safe-text";
 import { actionHeadline, areaWords, companyName, fieldWords, ID_KEY, isRecordId, keyWords, nounOf, permissionWords, plainText, recordName, shortId, valueWords } from "./mcp-words";
+import { parseDebtorCode } from "../../lib/debtor";
 
 type Db = D1Database;
 type Obj = Record<string, unknown>;
@@ -345,7 +347,9 @@ export function routeRegex(pattern: string): { re: RegExp; names: string[] } {
 }
 
 // Most literal segments first, then constrained params (":key{variants-config…}") before bare ones, like Hono's order.
-const COMPILED = CATALOG.map((r) => {
+// Compiled on first use, not at every server start.
+let compiled: ReturnType<typeof compileRoutes> | undefined;
+const compileRoutes = () => CATALOG.map((r) => {
   const segs = r.path.split("/").filter(Boolean);
   return { r, ...routeRegex(r.path), literals: segs.filter((x) => !x.startsWith(":")).length * 2 + segs.filter((x) => x.startsWith(":") && x.includes("{")).length };
 });
@@ -355,7 +359,7 @@ export function matchRoute(method: string, rawPath: string): { route: CatalogRou
   const path = rawPath.split("?")[0].replace(/\/+$/, "") || "/";
   const m = method.toUpperCase();
   let best: { route: CatalogRoute; params: Record<string, string>; literals: number } | null = null;
-  for (const c of COMPILED) {
+  for (const c of (compiled ??= compileRoutes())) {
     if (c.r.method !== m) continue;
     const hit = c.re.exec(path);
     if (!hit) continue;
@@ -485,15 +489,10 @@ export function docOf(body: unknown): Obj {
   return b.data !== undefined && (b.success !== undefined || Object.keys(b).length <= 4) && !Array.isArray(b.data) ? obj(b.data) : b;
 }
 
-/** Line breaks and other control characters as visible escapes: a value can never forge a summary line. */
-const escCtl = (t: string): string =>
-  // eslint-disable-next-line no-control-regex -- matching control characters is the point
-  t.replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, (ch) => (ch === "\n" ? "\\n" : ch === "\r" ? "\\r" : ch === "\t" ? "\\t" : `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`));
-
-/** A value in words (mcp-words.ts). `full` = never shortened (the in-app Approve page). */
+/** A value in words (mcp-words.ts). `full` = never shortened (the confirm summary and the in-app Approve page). */
 export function show(field: string, v: unknown, full = false, names: Record<string, string> = {}): string {
   if (v === undefined) return "(not shown to you)";
-  const t = escCtl(valueWords(field, v, names));
+  const t = oneLine(valueWords(field, v, names));
   return full || t.length <= 200 ? t : `${t.slice(0, 197)}...`;
 }
 
@@ -936,10 +935,10 @@ export function changeRequestAllowed(req: ChangeRequest): { ok: true; route: Cat
 
 /** How one record is named on a card: the number and name staff use, else a short id. */
 export function docName(d: DocWatch): string {
-  if (d.who) return escCtl(d.who);
+  if (d.who) return oneLine(d.who);
   if (d.createdBy) return `New ${nounFor(d.resource)}`;
   const t = d.number || d.id || "";
-  return t ? escCtl(isRecordId(t) ? shortId(t) : t) : areaWords(d.resource);
+  return t ? oneLine(isRecordId(t) ? shortId(t) : t) : areaWords(d.resource);
 }
 const nounFor = (module: string) => areaWords(module).replace(/s$/, "");
 
@@ -961,10 +960,10 @@ export function changeLines(p: ChangePayload, full = false): string[] {
     const val = (key: string, v: unknown) => show(key, v, full, d.names);
     for (const f of d.fields) {
       const key = keyOfField(f);
-      const label = escCtl(fieldWords(f.label));
+      const label = oneLine(fieldWords(f.label));
       const inside = f.watch ? null : listChanges(f.label, f.before, f.intended, f.upsertKey);
       if (inside?.length) {
-        for (const c of inside) out.push(`${head}${escCtl(fieldWords(c.field))}: ${val(c.key, c.before)} -> ${val(c.key, c.after)}`);
+        for (const c of inside) out.push(`${head}${oneLine(fieldWords(c.field))}: ${val(c.key, c.before)} -> ${val(c.key, c.after)}`);
         continue;
       }
       if (f.watch) out.push(`${head}${label} is now ${val(key, f.before)} (checked again before it is saved)`);
@@ -993,10 +992,10 @@ export function changePairs(p: ChangePayload): { doc: string; field: string; bef
       if (f.watch) continue;
       const inside = listChanges(f.label, f.before, f.intended, f.upsertKey);
       if (inside?.length) {
-        for (const c of inside) out.push({ doc, field: escCtl(fieldWords(c.field)), before: val(c.key, c.before), after: val(c.key, c.after), key: c.field });
+        for (const c of inside) out.push({ doc, field: oneLine(fieldWords(c.field)), before: val(c.key, c.before), after: val(c.key, c.after), key: c.field });
         continue;
       }
-      out.push({ doc, field: escCtl(fieldWords(f.label)), before: val(keyOfField(f), f.before), after: val(keyOfField(f), f.intended), key: f.label });
+      out.push({ doc, field: oneLine(fieldWords(f.label)), before: val(keyOfField(f), f.before), after: val(keyOfField(f), f.intended), key: f.label });
     }
   }
   return out;
@@ -1061,13 +1060,13 @@ export const companyLine = (p: ChangePayload): string =>
 
 export function changeSummary(p: ChangePayload, warnings: string[] = []): string {
   const plain = plainJobCard(p);
-  const lines = plain ? plainLines(plain).map(escCtl) : changeLines(p);
+  const lines = plain ? plainLines(plain).map(oneLine) : changeLines(p, true);
   return (
-    `${escCtl(plain ? p.title : plainText(p.title))}\n${companyLine(p)}\n` +
+    `${oneLine(plain ? p.title : plainText(p.title))}\n${companyLine(p)}\n` +
     lines.map((l) => `- ${l}`).join("\n") +
     (plain?.effects.length ? `\nWhen it is completed, Hookka also:\n${plain.effects.map((x) => `- ${x}`).join("\n")}` : "") +
-    (!plain && p.notes?.length ? `\n${p.notes.map((n) => `Also: ${escCtl(plainText(n))}`).join("\n")}` : "") +
-    (warnings.length ? `\n${warnings.map((w) => `Warning: ${escCtl(plainText(w))}`).join("\n")}` : "") +
+    (!plain && p.notes?.length ? `\n${p.notes.map((n) => `Also: ${oneLine(plainText(n))}`).join("\n")}` : "") +
+    (warnings.length ? `\n${warnings.map((w) => `Warning: ${oneLine(plainText(w))}`).join("\n")}` : "") +
     `\n${closingLine(p.tier)}`
   );
 }
@@ -1171,13 +1170,25 @@ async function namesFor(deps: ChangeDeps, d: DocWatch): Promise<Record<string, s
 }
 
 /** Display only: how the record is named, its company, names for ids, and the first line of a propose_change. */
+/** The customer whose own options a settings path holds, or "" (also when it cannot be read: only the title is shorter). */
+async function optionsCustomer(db: ChangeDeps["db"], path: string | undefined): Promise<string> {
+  const id = /^variants-config:(.+)$/.exec(kvKeyOf(path ?? "") ?? "")?.[1];
+  if (!id) return "";
+  try {
+    return s((await db.prepare("SELECT name FROM customers WHERE id = ?").bind(id).first<{ name: string }>())?.name);
+  } catch {
+    return "";
+  }
+}
+
 async function describeDoc(deps: ChangeDeps, p: ChangePayload, d: DocWatch, record: Obj | null): Promise<void> {
   const body = d.createdBy ? obj(p.requests[d.createdBy.request]?.body) : null;
   const rec = record ?? body;
   const known = d.number && d.number !== d.id && !isRecordId(d.number) ? d.number : "";
   const named = recordName(rec);
   const who = d.createdBy ? named : known && named && !named.startsWith(known) && !known.startsWith(named) ? `${known} (${named})` : named || known || (d.id && !/^[[a-z_]*$/i.test(d.id) ? shortId(d.id) : "");
-  if (who) d.who = who.slice(0, 120);
+  const shop = await optionsCustomer(deps.db, d.readPath);
+  if (shop || who) d.who = (shop || who).slice(0, 120);
   d.company = companyName(rec);
   const names = await namesFor(deps, d);
   if (Object.keys(names).length) d.names = names;
@@ -1292,6 +1303,30 @@ function jobCardEdit(order: Obj | null, body: Obj): { ok: true; keys: string[]; 
   return { ok: true, ...(completion ? { completion } : {}), keys: ["jobCardId", ...keys], card: id, number: `${s(order.poNo) || s(order.id)} ${s(card.departmentCode)}`, fields: keys.map((k) => ({ label: `${s(card.departmentCode)} ${name[k]}`, get: `jobCards[id=${id}].${k}`, intended: body[k], before: undefined })) };
 }
 
+/**
+ * A customer code Hookka will refuse is told while the AI can still ask for another one, not after the person's
+ * Approve (owner 2026-12-27: four tries with the code "CUSTOMER"). The route checks again. null = fine.
+ */
+export async function customerCodeError(read: ChangeDeps["read"], route: CatalogRoute, params: Record<string, string>, body: unknown): Promise<{ error: string; ai: Obj } | null> {
+  const adds = route.method === "POST" && route.path === "/api/customers";
+  if (!(adds || (route.method === "PUT" && route.path === "/api/customers/:id")) || !isPlain(body)) return null;
+  const code = s(body.code).trim();
+  // A Potential customer may wait for its code.
+  if (!code && (!adds || s(body.customerStage ?? body.customer_stage).toUpperCase() === "POTENTIAL")) return null;
+  const list = await read("/api/customers");
+  const data = list.status === 200 ? obj(list.body).data : null;
+  const rows = (Array.isArray(data) ? data : []).filter(isPlain);
+  // An old code that stays as it is may keep its old form.
+  if (rows.some((r) => s(r.id) === params.id && s(r.code) === code)) return null;
+  const parsed = parseDebtorCode(code);
+  const taken = rows.find((r) => s(r.code) === code && s(r.id) !== params.id);
+  if (parsed.ok && !taken) return null;
+  return {
+    error: parsed.ok ? `The code ${code} already belongs to ${s(taken?.name)}. Choose another one.` : `${parsed.error} Example: 300-CASH.`,
+    ai: { code: "Ask the person which code to use, then propose again.", codesInUse: rows.map((r) => s(r.code)).filter(Boolean).slice(0, 100) },
+  };
+}
+
 export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{ ok: true; payload: ChangePayload; warnings: string[] } | { ok: false; error: string; status: number; ai?: Obj }> {
   const method = s(args.method).toUpperCase();
   let path = s(args.path).trim();
@@ -1306,6 +1341,8 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
   if (path.split("?")[0].split("/").some((seg) => seg === ".." || seg === ".")) return { ok: false, status: 400, error: "path must not contain . or .. segments." };
   // A query string is never dropped silently: the ERP would run the real thing where the AI meant ?dryRun=1 (review 2026-12-15).
   if (path.includes("?") || path.includes("#")) return { ok: false, status: 400, error: "path must not carry a query string (?…): the AI connector sends the path only, so a ?dryRun or ?preview would be lost and the real change would run." };
+  // An encoded colon is the same customer key; the path is sent on in its plain spelling only.
+  path = path.replace(/^(\/api\/kv-config\/variants-config)%3A/i, "$1:");
   const hit = matchRoute(method, path.split("?")[0]);
   if (!hit) return { ok: false, status: 404, error: "Hookka has no such change. Ask the AI to look up the right one.", ai: { lookItUpWith: "list_endpoints or how_to" } };
   const route = hit.route;
@@ -1363,6 +1400,8 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
   if (removal) return { ok: false, status: 403, error: removal };
   const grant = await accessGrantError(deps, route, body, currentDoc);
   if (grant) return { ok: false, status: 403, error: grant };
+  const code = await customerCodeError(deps.read, route, hit.params, body);
+  if (code) return { ok: false, status: 400, ...code };
   const own = await ownLinesError(deps, route, hit.params, body);
   if (own) return { ok: false, status: 403, error: own };
   const state = await beforeStateError(deps, route, hit.params);
@@ -1450,7 +1489,8 @@ export function numberOf(body: unknown): string {
   return s(d.id);
 }
 
-export type ChangeOutcome = { ok: boolean; status: number; text: string };
+/** waits: nothing was saved because an earlier production step is still open. Not a failure: the change can go on waiting. */
+export type ChangeOutcome = { ok: boolean; status: number; text: string; waits?: true };
 
 /**
  * Which module switch a change needs NOW (#1778 review, defence in depth for
@@ -1544,6 +1584,10 @@ export async function runChange(deps: ChangeDeps, cid: string, payload: ChangePa
     if (reply.status < 200 || reply.status >= 300) {
       const b = obj(reply.body);
       const said = s(b.error) || s(b.message);
+      // The order lock refuses before anything is written (gateJobCardSequence).
+      if (!done.length && reply.status === 409 && s(b.code) === "UPSTREAM_INCOMPLETE") {
+        return { ok: false, status: 409, waits: true, text: `Not saved yet — ${plainText(said).replace(/[.!]$/, "")}.` };
+      }
       const why =
         reply.status === 403
           ? b.missingPermission

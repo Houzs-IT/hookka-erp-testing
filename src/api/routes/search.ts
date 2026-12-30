@@ -36,6 +36,7 @@ import { Hono } from "hono";
 import type { Env } from "../worker";
 import { getOrgId } from "../lib/tenant";
 import { requirePermission } from "../lib/rbac";
+import { LEAD_CUSTOMER_SQL, customerScopeSql, salesOrderScopeSql } from "../lib/customer-scope";
 import {
   SEARCH_SOURCES,
   buildSourceSql,
@@ -75,7 +76,7 @@ async function loadColumns(
       .prepare(
         `SELECT table_name, column_name
            FROM information_schema.columns
-          WHERE table_schema = 'public' AND table_name IN (${placeholders})`,
+          WHERE table_schema = current_schema() AND table_name IN (${placeholders})`,
       )
       .bind(...tables)
       .all<{ table_name?: string; tableName?: string; column_name?: string; columnName?: string }>();
@@ -134,15 +135,30 @@ app.get("/", async (c) => {
   const settled = await Promise.all(
     allowed.map(async (s) => {
       const cols = columns.get(s.table)!;
-      const { sql, binds: bindKinds } = buildSourceSql(s, cols, perSource, {
-        compact: terms.compact !== null,
-        phone: terms.phone !== null,
-      });
+      // A salesperson's results follow their lists. No customer column in the
+      // schema means nothing can be narrowed, so that source is left out; a
+      // lead without one has no customer yet (the column arrives with the first).
+      const unlinkedLeads = s.kind === "lead" && !cols.has("customer_id");
+      const mine = !s.customerCol || unlinkedLeads
+        ? { clause: "", binds: [] }
+        : s.table === "production_orders"
+          ? await salesOrderScopeSql(c, "sales_order_id", "consignment_order_id")
+          : await customerScopeSql(c, s.kind === "lead" ? LEAD_CUSTOMER_SQL : s.customerCol);
+      if (mine.clause && !cols.has(s.customerCol!)) {
+        return { kind: s.kind, group: s.groupLabel, items: [] };
+      }
+      const { sql, binds: bindKinds } = buildSourceSql(
+        s,
+        cols,
+        perSource,
+        { compact: terms.compact !== null, phone: terms.phone !== null },
+        mine.clause,
+      );
       const binds: unknown[] = bindKinds.map((k) =>
         k === "org" ? orgId : k === "compact" ? terms.compact : k === "phone" ? terms.phone : terms.like,
       );
       try {
-        const res = await c.var.DB.prepare(sql).bind(...binds).all<Row>();
+        const res = await c.var.DB.prepare(sql).bind(...binds, ...mine.binds).all<Row>();
         const items = (res.results ?? []).map((r) => {
           const id = String(r.rid ?? "");
           return {

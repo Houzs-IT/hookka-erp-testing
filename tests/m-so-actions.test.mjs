@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import React, { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import "./_ssr-sales.mjs"; // registers the alias + test stubs, defines __BUILD_ID__
+import "./_ssr-sales.mjs"; // registers the alias + test stubs
 import { pathToFileURL } from "node:url";
 import { resolve as resolvePath } from "node:path";
 

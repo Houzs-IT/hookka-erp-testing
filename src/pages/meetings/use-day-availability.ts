@@ -13,7 +13,7 @@ export type DayAvailabilityState = {
 export function useDayAvailability(code: string, link: LinkInfo, day: string | null, nowMs: number): DayAvailabilityState {
   const [dayInfo, setDayInfo] = useState<DayInfo | null>(null);
   const days = useMemo(() => listBookableDays(link, nowMs), [link, nowMs]);
-  const chosen = day ?? days.at(0) ?? null;
+  const chosen = day ?? days[0] ?? null;
 
   const reloadDay = (dayKey: string): void => {
     callGuestApi<DayInfo>(`/links/${encodeURIComponent(code)}/day?day=${dayKey}`).then(setDayInfo).catch(() => setDayInfo({ day: dayKey, open: false, rooms: [] }));

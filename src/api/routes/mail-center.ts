@@ -24,6 +24,7 @@
 // ---------------------------------------------------------------------------
 import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
+import { servedType } from "../lib/served-file";
 import { requireSuperAdmin, requirePermission } from "../lib/rbac";
 import { getOrgId, DEFAULT_ORG_ID } from "../lib/tenant";
 import { sendOrQueueMail } from "../lib/mail-send";
@@ -1406,8 +1407,8 @@ app.post("/threads/:id/messages/:mid/acknowledge", async (c) => {
 // outbox that the DO-dispatch / Invoice / CN / PO / invite flows enqueue and
 // the cron drains (lib/email-outbox.ts). The owner needs visibility into these:
 // they go out from noreply@ so there is no human "Sent" copy to look at — Wei
-// Siang 2026-06-24 "因為是 noreply 所以看到不到". Read-only; org-scoped; visible to
-// any Mail Center user (SUPER_ADMIN, or a user with a mailbox in scope).
+// Siang 2026-06-24 "因為是 noreply 所以看到不到". Read-only; org-scoped; who
+// sees which rows is outboxReader below.
 //
 // outbox_emails columns are snake_case and NOT in column-rename-map.json, so we
 // alias them to camelCase right here — the SAME pattern the drain uses
@@ -1450,18 +1451,40 @@ const OUTBOX_STATUSES = ["PENDING", "RETRYING", "SENDING", "SENT", "FAILED"];
 // outbox row too; its payload_json starts with this kind (envelopePayload).
 const NOT_MAIL_CENTER_SEND = `COALESCE(payload_json, '') NOT LIKE '{"kind":"mail-center-send"%'`;
 
-// GET /api/mail-center/outbox?status=&q=&limit=&offset= — the org's auto-sent
-// log (newest first). Returns metadata + a snippet + attachment NAMES; the full
-// body comes from GET /outbox/:id. Also returns a status roll-up over the WHOLE
-// org log so the panel header can flag failures.
+// Which rows of the auto-sent log a reader gets: a Mail Center admin all of
+// them; anyone else what they sent and what went to an address in their mail
+// scope. Mail the system sent on its own carries no sender.
+function outboxReader(scope: { isAdmin: boolean; userId: string; addresses: string[] }): {
+  sql: string;
+  binds: string[];
+} {
+  if (scope.isAdmin) return { sql: "1 = 1", binds: [] };
+  const like = (s: string) => s.replace(/[!%_]/g, "!$&");
+  const any: string[] = [];
+  const binds: string[] = [];
+  if (scope.userId) {
+    any.push("COALESCE(payload_json, '') LIKE ? ESCAPE '!'");
+    binds.push(`%${like(`"sentByUserId":${JSON.stringify(scope.userId)}`)}%`);
+  }
+  for (const address of scope.addresses) {
+    any.push("(',' || REPLACE(REPLACE(LOWER(to_address), ' ', ''), ';', ',') || ',') LIKE ? ESCAPE '!'");
+    binds.push(`%,${like(address)},%`);
+  }
+  return { sql: any.length ? `(${any.join(" OR ")})` : "1 = 0", binds };
+}
+
+// GET /api/mail-center/outbox?status=&q=&limit=&offset= — the auto-sent log the
+// reader may see (newest first). Returns metadata + a snippet + attachment
+// NAMES; the full body comes from GET /outbox/:id. Also returns a status
+// roll-up over the same rows so the panel header can flag failures.
 app.get("/outbox", async (c) => {
   const denied = await requirePermission(c, "mail-center", "read");
   if (denied) return denied;
   const orgId = getOrgId(c);
   const scope = await getMailScope(c, orgId);
   const empty = { rows: [], counts: { sent: 0, failed: 0, pending: 0 }, hasMore: false };
-  if (!scope.isAdmin && scope.addresses.length === 0) return c.json(empty);
   c.header("Cache-Control", "no-store");
+  const mine = outboxReader(scope);
 
   const status = (c.req.query("status") || "").trim().toUpperCase();
   const q = (c.req.query("q") || "").trim().toLowerCase();
@@ -1474,8 +1497,8 @@ app.get("/outbox", async (c) => {
   try {
     // Mail Center replies queued for retry (parity row 19) live on their
     // thread, not in this auto-sent log.
-    const where: string[] = ["org_id = ?", NOT_MAIL_CENTER_SEND];
-    const binds: (string | number)[] = [orgId];
+    const where: string[] = ["org_id = ?", NOT_MAIL_CENTER_SEND, mine.sql];
+    const binds: (string | number)[] = [orgId, ...mine.binds];
     if (status && OUTBOX_STATUSES.includes(status)) {
       where.push("status = ?");
       binds.push(status);
@@ -1523,13 +1546,13 @@ app.get("/outbox", async (c) => {
       attachmentNames: outboxAttachmentNames(r.attachmentsJson),
     }));
 
-    // Status roll-up over the WHOLE org log (not just this page) so the header
+    // Status roll-up over every row the reader may see (not just this page) so the header
     // can show sent / failed / pending totals and surface any failures.
     const counts = { sent: 0, failed: 0, pending: 0 };
     const countRes = await c.var.DB.prepare(
-      `SELECT status, COUNT(*) AS n FROM outbox_emails WHERE org_id = ? AND ${NOT_MAIL_CENTER_SEND} GROUP BY status`,
+      `SELECT status, COUNT(*) AS n FROM outbox_emails WHERE org_id = ? AND ${NOT_MAIL_CENTER_SEND} AND ${mine.sql} GROUP BY status`,
     )
-      .bind(orgId)
+      .bind(orgId, ...mine.binds)
       .all<{ status: string; n: number | string }>();
     for (const row of countRes.results ?? []) {
       const s = String(row.status || "").toUpperCase();
@@ -1555,9 +1578,7 @@ app.get("/outbox/:id", async (c) => {
   if (denied) return denied;
   const orgId = getOrgId(c);
   const scope = await getMailScope(c, orgId);
-  if (!scope.isAdmin && scope.addresses.length === 0) {
-    return c.json({ error: "not found" }, 404);
-  }
+  const mine = outboxReader(scope);
   const id = c.req.param("id");
   try {
     const r = await c.var.DB.prepare(
@@ -1574,9 +1595,9 @@ app.get("/outbox/:id", async (c) => {
               body_text        AS "bodyText",
               body_html        AS "bodyHtml"
          FROM outbox_emails
-        WHERE org_id = ? AND id = ? AND ${NOT_MAIL_CENTER_SEND} LIMIT 1`,
+        WHERE org_id = ? AND id = ? AND ${NOT_MAIL_CENTER_SEND} AND ${mine.sql} LIMIT 1`,
     )
-      .bind(orgId, id)
+      .bind(orgId, id, ...mine.binds)
       .first<OutboxReadRow>();
     if (!r) return c.json({ error: "not found" }, 404);
     return c.json({
@@ -1604,15 +1625,12 @@ app.get("/outbox/:id", async (c) => {
 // outbox_emails.attachments_json (see EnqueueEmailArgs.attachments). Owner
 // asked for proof of what was actually sent — the existing detail endpoint
 // returns names only; this endpoint returns the actual bytes. Scope follows
-// the same admin/own-mailbox gate as the rest of the outbox views.
+// the same rows as the rest of the outbox views (outboxReader).
 app.get("/outbox/:id/attachments/:idx/download", async (c) => {
   const denied = await requirePermission(c, "mail-center", "read");
   if (denied) return denied;
   const orgId = getOrgId(c);
-  const scope = await getMailScope(c, orgId);
-  if (!scope.isAdmin && scope.addresses.length === 0) {
-    return c.json({ error: "not found" }, 404);
-  }
+  const mine = outboxReader(await getMailScope(c, orgId));
   const id = c.req.param("id");
   const idx = Number.parseInt(c.req.param("idx") ?? "", 10);
   if (!Number.isFinite(idx) || idx < 0) {
@@ -1622,9 +1640,9 @@ app.get("/outbox/:id/attachments/:idx/download", async (c) => {
     const r = await c.var.DB.prepare(
       `SELECT attachments_json AS "attachmentsJson"
          FROM outbox_emails
-        WHERE org_id = ? AND id = ? LIMIT 1`,
+        WHERE org_id = ? AND id = ? AND ${NOT_MAIL_CENTER_SEND} AND ${mine.sql} LIMIT 1`,
     )
-      .bind(orgId, id)
+      .bind(orgId, id, ...mine.binds)
       .first<{ attachmentsJson: string | null }>();
     if (!r?.attachmentsJson) return c.json({ error: "not found" }, 404);
     let parsed: unknown;
@@ -1673,9 +1691,10 @@ app.get("/outbox/:id/attachments/:idx/download", async (c) => {
     return new Response(bytes, {
       status: 200,
       headers: {
-        "Content-Type": mime,
+        "Content-Type": servedType(mime),
         "Content-Disposition": `attachment; filename="${filename}"`,
         "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
       },
     });
   } catch (e) {

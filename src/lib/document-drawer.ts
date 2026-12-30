@@ -56,6 +56,7 @@ export const DRAWER_DOC_CONFIG: Record<DrawerDocType, DrawerDocConfig> = {
       "Resend invoice email",
       "Convert to Delivery Return",
       "Cancel Delivery Order",
+      "Revive as Draft",
     ],
     primaryActionLabels: [
       "Mark Dispatched",

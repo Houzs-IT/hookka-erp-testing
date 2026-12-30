@@ -36,38 +36,23 @@ import {
   PRODUCTION_DEPTS,
   VALID_CATEGORIES,
 } from "../routes/working-hour-entries";
+import { onceSelfApply } from "./self-apply";
 
-let _deptScanMig = false;
-export async function ensureDeptScanEvents(db: D1Database): Promise<void> {
-  if (_deptScanMig) return;
-
-  await db
-    .prepare(
-      `CREATE TABLE IF NOT EXISTS dept_scan_events (
-         id TEXT PRIMARY KEY,
-         workerid TEXT NOT NULL,
-         date TEXT NOT NULL,
-         departmentcode TEXT NOT NULL,
-         atmin INTEGER NOT NULL,
-         createdat TEXT
-       )`,
-    )
-    .run();
+export const ensureDeptScanEvents = onceSelfApply("dept-scan-events", [
+  `CREATE TABLE IF NOT EXISTS dept_scan_events (
+     id TEXT PRIMARY KEY,
+     workerid TEXT NOT NULL,
+     date TEXT NOT NULL,
+     departmentcode TEXT NOT NULL,
+     atmin INTEGER NOT NULL,
+     createdat TEXT
+   )`,
   // v2 (owner 2026-06-11): production QRs carry the CATEGORY (Sofa /
   // Bedframe / Accessory line) — per-person line attribution, not the
   // department average. Nullable: dept-only scans + non-production depts.
-  await db
-    .prepare(
-      "ALTER TABLE dept_scan_events ADD COLUMN IF NOT EXISTS category TEXT",
-    )
-    .run();
-  await db
-    .prepare(
-      "CREATE INDEX IF NOT EXISTS idx_dept_scan_events_worker_date ON dept_scan_events (workerid, date)",
-    )
-    .run();
-  _deptScanMig = true;
-}
+  "ALTER TABLE dept_scan_events ADD COLUMN IF NOT EXISTS category TEXT",
+  "CREATE INDEX IF NOT EXISTS idx_dept_scan_events_worker_date ON dept_scan_events (workerid, date)",
+]);
 
 /** Record one "I am now working in <dept> (on <category> line)" scan. */
 export async function recordDeptScan(
@@ -181,13 +166,9 @@ export async function autofillWorkingHoursFromPunch(
 
   // Day hours — IDENTICAL to the office grid's punch auto-fill: the
   // effective-dated rules engine (lunch, late ceiling, OT floors, same-day
-  // OT offset). The grid saves regular+OT as one Hours figure.
-  let versions: Awaited<ReturnType<typeof loadPayRuleVersions>> = [];
-  try {
-    versions = await loadPayRuleVersions(db);
-  } catch {
-    versions = [];
-  }
+  // OT offset). The grid saves regular+OT as one Hours figure. When the database does
+  // not answer this throws: the hours are stored, and must not come from other rules.
+  const versions = await loadPayRuleVersions(db);
   const rules = toAttendanceRules(resolvePayRulesAsOf(versions, args.date));
   // The window the dept/category SPLIT is carved from. A forgotten punch may
   // have no usable window (inverted times); fall back to the standard shift so
@@ -340,25 +321,20 @@ export async function computeLiveDeptDay(
   hoursSoFar: number;
   current: ReturnType<typeof currentStation>;
 }> {
-  let versions: Awaited<ReturnType<typeof loadPayRuleVersions>> = [];
-  try {
-    versions = await loadPayRuleVersions(db);
-  } catch {
-    versions = [];
-  }
-  const rules = toAttendanceRules(resolvePayRulesAsOf(versions, args.date));
   const inMin = hhmmToMinutes(args.clockIn);
   if (inMin == null) return { rows: [], hoursSoFar: 0, current: null };
-
-  const events = await loadDeptScanEvents(db, args.workerId, args.date);
+  const [versions, events, existing] = await Promise.all([
+    loadPayRuleVersions(db).catch(() => []),
+    loadDeptScanEvents(db, args.workerId, args.date),
+    db
+      .prepare(
+        "SELECT departmentCode, category, hours, notes FROM working_hour_entries WHERE attendanceId = ?",
+      )
+      .bind(args.attendanceId)
+      .all<Record<string, unknown>>(),
+  ]);
+  const rules = toAttendanceRules(resolvePayRulesAsOf(versions, args.date));
   const home = (args.homeDeptCode ?? "").trim().toUpperCase();
-
-  const existing = await db
-    .prepare(
-      "SELECT departmentCode, category, hours, notes FROM working_hour_entries WHERE attendanceId = ?",
-    )
-    .bind(args.attendanceId)
-    .all<Record<string, unknown>>();
   const nonProdRows: DeptDayRow[] = (existing.results ?? [])
     .filter((r) => String(r.notes ?? "").startsWith("Non-production (approved)"))
     .map((r) => ({

@@ -25,6 +25,11 @@
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
+import {
+  customerScopeSql as salespersonScopeSql,
+  denyForeignCustomerWrite,
+  denyForeignRecord,
+} from "../lib/customer-scope";
 import { todayYmdMY } from "../../lib/utils";
 import { emitAudit } from "../lib/audit";
 
@@ -180,6 +185,16 @@ app.get("/", async (c) => {
       binds.push(customerId);
     }
   }
+  if (customerId && customerId !== "null" && customerId !== "NULL") {
+    const notMine = await denyForeignCustomerWrite(c, customerId);
+    if (notMine) return notMine;
+  }
+  // Company-wide combos (no customer) stay visible to everyone.
+  const mine = await salespersonScopeSql(c, "scr.customerId");
+  if (mine.clause) {
+    where.push(mine.clause);
+    binds.push(...mine.binds);
+  }
   const whereSql = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
 
   const res = await c.var.DB.prepare(
@@ -265,6 +280,8 @@ app.post("/", async (c) => {
     // Optional customerId — when set, validate the FK manually so we return
     // a friendly 400 instead of a Postgres FK violation.
     const customerId = body.customerId ? String(body.customerId) : null;
+    const notMine = customerId ? await denyForeignCustomerWrite(c, customerId) : null;
+    if (notMine) return notMine;
     if (customerId) {
       const cust = await c.var.DB.prepare(
         "SELECT id FROM customers WHERE id = ?",
@@ -405,6 +422,8 @@ app.post("/copy-from-master", async (c) => {
         400,
       );
     }
+    const notMine = await denyForeignCustomerWrite(c, customerId);
+    if (notMine) return notMine;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom)) {
       return c.json(
         { success: false, error: "effectiveFrom must be YYYY-MM-DD" },
@@ -533,6 +552,8 @@ app.put("/:id", async (c) => {
   const denied = await requirePermission(c, "sofa-combos", "update");
   if (denied) return denied;
   const id = c.req.param("id");
+  const notMine = await denyForeignRecord(c, "sofa_combo", id);
+  if (notMine) return notMine;
 
   const existing = await c.var.DB.prepare(
     "SELECT * FROM sofa_combo_rules WHERE id = ?",
@@ -590,6 +611,8 @@ app.put("/:id", async (c) => {
     }
 
     const customerId = body.customerId ? String(body.customerId) : null;
+    const notTheirs = customerId ? await denyForeignCustomerWrite(c, customerId) : null;
+    if (notTheirs) return notTheirs;
     if (customerId) {
       const cust = await c.var.DB.prepare(
         "SELECT id FROM customers WHERE id = ?",
@@ -671,6 +694,8 @@ app.delete("/:id", async (c) => {
   const denied = await requirePermission(c, "sofa-combos", "delete");
   if (denied) return denied;
   const id = c.req.param("id");
+  const notMine = await denyForeignRecord(c, "sofa_combo", id);
+  if (notMine) return notMine;
   const existing = await c.var.DB.prepare(
     "SELECT * FROM sofa_combo_rules WHERE id = ?",
   )

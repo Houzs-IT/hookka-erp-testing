@@ -284,12 +284,13 @@ export function estimatePaneWidths(layout: ResponsiveLayoutValue): { list: numbe
 
 const ContainerLayoutContext = createContext<ContainerLayoutValue | null>(null);
 
-/** Mounted by TwoPane around each pane so descendants see the pane's own width. */
+/** Mounted by SplitPane around each pane so descendants see the pane's own width. */
 export function PaneProvider({
   value,
   children,
 }: {
-  value: ContainerLayoutValue;
+  /** null = no pane here: descendants read the shell's content width. */
+  value: ContainerLayoutValue | null;
   children: ReactNode;
 }) {
   return (

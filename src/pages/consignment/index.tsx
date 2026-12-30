@@ -7,8 +7,8 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { useUrlState, useUrlStateNumber, useUrlBatch } from "@/lib/use-url-state";
 import { useSessionState } from "@/lib/use-session-state";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { onPhonePage } from "@/lib/phone-page";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { DataGrid, type Column, type ContextMenuItem } from "@/components/ui/data-grid";
 import { isCancelledStatusRow } from "@/lib/grid-layout";
@@ -31,29 +31,10 @@ import {
   sumByStatuses,
 } from "@/lib/so-status";
 import type { ConsignmentOrder } from "@/types";
-import type { Customer, DeliveryOrder } from "@/types";
-import { fetchJson } from "@/lib/fetch-json";
-import { mutationWithData } from "@/lib/schemas/common";
-import { DeliveryOrderSchema } from "@/lib/schemas/delivery-order";
-import { InvoiceSchema } from "@/lib/schemas/invoice";
-import { z } from "zod";
+import type { Customer } from "@/types";
 import { csvBlob } from "@/lib/csv-cell";
 import { figureOrDash } from "@/lib/loading-figure";
-import { statusLabel } from "@/lib/status-labels";
-
-const DOListSchema = z
-  .object({
-    success: z.boolean().optional(),
-    data: z.array(DeliveryOrderSchema).optional(),
-  })
-  .passthrough();
-const InvoiceMutationSchema = mutationWithData(InvoiceSchema);
-
-type LinkedPOSummary = {
-  soId: string;
-  poNo: string;
-  status: string;
-};
+import { orderProgressUrl, progressByOrder, type OrderProgressResp } from "@/lib/order-list-progress";
 
 const ALL_STATUSES = [
   { value: "", label: "All Statuses" },
@@ -136,11 +117,8 @@ export default function SalesPage() {
     totalRevenueSen?: number;
   }>("/api/consignment-orders/stats");
   const { data: customersResp, refresh: refreshCustomers } = useCachedJson<{ success?: boolean; data?: Customer[] }>("/api/customers");
-  // ?fields=minimal&include= → server drops ~20 unused PO fields, the
-  // piece_pics tree, AND the whole jobCards array. This page only reads
-  // {salesOrderId, poNo, status} (the type at the destructure proves it),
-  // so the full 12MB payload was 99%+ waste. Trims to ~100KB.
-  const { data: productionOrdersResp, refresh: refreshProductionOrders } = useCachedJson<{ success?: boolean; data?: { salesOrderId: string; poNo: string; status: string }[] }>("/api/production-orders?fields=minimal&include=");
+  // Only the production figures of consignment orders.
+  const { data: productionOrdersResp, refresh: refreshProductionOrders } = useCachedJson<OrderProgressResp>(orderProgressUrl("consignment"));
   const orders: ConsignmentOrder[] = useMemo(
     () => (ordersResp?.success ? ordersResp.data ?? [] : Array.isArray(ordersResp) ? ordersResp : []),
     [ordersResp]
@@ -161,16 +139,7 @@ export default function SalesPage() {
     () => (customersResp?.data ? customersResp.data : Array.isArray(customersResp) ? customersResp : []),
     [customersResp]
   );
-  const linkedPOMap = useMemo<Record<string, LinkedPOSummary[]>>(() => {
-    const map: Record<string, LinkedPOSummary[]> = {};
-    if (productionOrdersResp?.success && productionOrdersResp.data) {
-      for (const po of productionOrdersResp.data) {
-        if (!map[po.salesOrderId]) map[po.salesOrderId] = [];
-        map[po.salesOrderId].push({ soId: po.salesOrderId, poNo: po.poNo, status: po.status });
-      }
-    }
-    return map;
-  }, [productionOrdersResp]);
+  const linkedPOMap = useMemo(() => progressByOrder(productionOrdersResp), [productionOrdersResp]);
   const [selectedRows, setSelectedRows] = useState<ConsignmentOrder[]>([]);
   const [bulkConverting, setBulkConverting] = useState(false);
   const [bulkPrinting, setBulkPrinting] = useState(false);
@@ -179,17 +148,10 @@ export default function SalesPage() {
   const [tab, setTab] = useUrlState<"DRAFT" | "CONFIRMED">("tab", "CONFIRMED");
   const [scanPOOpen, setScanPOOpen] = useState(false);
 
-  // Transfer to Invoice states. The Transfer-to-DO dialog and its
-  // delivery-date / driver / vehicle fields went with the button that could
-  // only ever fail — see the "Create Consignment Note" action below.
-  const [transferInvRow, setTransferInvRow] = useState<ConsignmentOrder | null>(null);
-  const [transferLoading, setTransferLoading] = useState(false);
-  const [transferSuccess, setTransferSuccess] = useState<{ type: "do" | "inv"; docNo: string } | null>(null);
-  const [matchedDO, setMatchedDO] = useState<DeliveryOrder | null>(null);
-
   // Filter state declared earlier (above the fetch) so `_filtersActive`
   // can drive the conditional fetch URL. Only the show-filters panel
   // toggle stays here because it doesn't affect data fetching.
+  const [phone] = useState(onPhonePage); // the sheet behind "Filter" shows them all
   const [showFilters, setShowFilters] = useSessionState<boolean>("sales:showFilters", false);
 
   // Restore scroll position after navigating back to this page.
@@ -417,6 +379,7 @@ export default function SalesPage() {
     {
       key: "totalQty",
       label: "Qty",
+      filterAccessor: (row: ConsignmentOrder) => row.items.reduce((s, i) => s + i.quantity, 0),
       type: "number",
       width: "55px",
       align: "right" as const,
@@ -429,6 +392,7 @@ export default function SalesPage() {
     {
       key: "outstanding",
       label: "Outstanding",
+      noFilter: true,
       type: "text",
       width: "100px",
       sortable: true,
@@ -438,6 +402,7 @@ export default function SalesPage() {
           return <span className="text-[#9CA3AF]">—</span>;
         }
         const totalQty = row.items.reduce((s, i) => s + i.quantity, 0);
+        if (!linkedPOMap) return <span className="text-[#9CA3AF]">—</span>;
         const linkedPOs = linkedPOMap[row.id] || [];
         const completedPOs = linkedPOs.filter(p => p.status === "COMPLETED").length;
         const totalPOs = linkedPOs.length;
@@ -520,27 +485,12 @@ export default function SalesPage() {
     {
       label: "Transfer to Invoice",
       icon: <FileText className="h-3.5 w-3.5" />,
-      action: async () => {
-        setTransferLoading(true);
-        try {
-          const d = await fetchJson("/api/delivery-orders", DOListSchema);
-          if (d.success && d.data) {
-            const found = d.data.find((dord) => dord.salesOrderId === row.id);
-            if (found) {
-              setMatchedDO(found as unknown as DeliveryOrder);
-              setTransferSuccess(null);
-              setTransferInvRow(row);
-            } else {
-              toast.warning("Please create a Delivery Order first before generating an invoice.");
-            }
-          } else {
-            toast.warning("Please create a Delivery Order first before generating an invoice.");
-          }
-        } catch {
-          toast.error("Failed to check delivery orders. Please try again.");
-        } finally {
-          setTransferLoading(false);
-        }
+      // A consignment order never has a delivery order, so the old search for
+      // one could not find anything. What the customer sold is billed from the
+      // Consignment Note (POST /api/consignment-notes/:id/convert-to-invoice).
+      action: () => {
+        toast.info("Consignment goods are invoiced from their Consignment Note: right-click the note and choose Transfer to Sales Invoice.");
+        navigate("/consignment/note?tab=delivered");
       },
     },
     {
@@ -633,16 +583,17 @@ export default function SalesPage() {
           </CardContent>
         </Card>
         <Card><CardContent className="p-2.5"><p className="text-xs text-[#6B7280]">Outstanding</p><p className="text-xl font-bold text-[#9C6F1E]">{figureOrDash(kpiLoading, outstandingCount)}</p></CardContent></Card>
-        <Card><CardContent className="p-2.5"><p className="text-xs text-[#6B7280]">Pending Delivery</p><p className="text-xl font-bold text-[#3E6570]">{figureOrDash(kpiLoading, pendingDeliveryCount)}</p></CardContent></Card>
+        <Card><CardContent className="p-2.5"><p className="text-xs text-[#6B7280]">Dispatched</p><p className="text-xl font-bold text-[#3E6570]">{figureOrDash(kpiLoading, pendingDeliveryCount)}</p></CardContent></Card>
         <Card><CardContent className="p-2.5"><p className="text-xs text-[#6B7280]">Completed</p><p className="text-xl font-bold text-[#4F7C3A]">{figureOrDash(kpiLoading, completedCount)}</p></CardContent></Card>
       </div>
 
       {/* Filters */}
-      <Card>
+      <Card data-phone-filters>
         <CardContent className="p-4">
           <div className="flex items-center justify-between mb-3 flex-wrap">
             <div className="flex items-center gap-2 flex-wrap">
               <Button
+                data-phone-hide
                 variant={showFilters ? "primary" : "outline"}
                 size="sm"
                 onClick={() => setShowFilters(!showFilters)}
@@ -664,12 +615,14 @@ export default function SalesPage() {
                 </span>
               )}
             </div>
-            <Button variant="outline" size="sm" onClick={exportCSV}>
-              <Download className="h-4 w-4" /> Export CSV
-            </Button>
+            <div data-phone-head className="contents">
+              <Button data-phone-fold variant="outline" size="sm" onClick={exportCSV}>
+                <Download className="h-4 w-4" /> Export CSV
+              </Button>
+            </div>
           </div>
 
-          {showFilters && (
+          {(showFilters || phone) && (
             <>
               <div className="flex flex-wrap items-center gap-2 pt-3 pb-1 border-t border-[#E2DDD8]">
                 <span className="text-xs text-[#9CA3AF]">Quick:</span>
@@ -932,7 +885,7 @@ export default function SalesPage() {
           {/* Pagination footer */}
           <div className="flex items-center justify-between border-t border-[#E2DDD8] pt-3 mt-3 text-sm text-[#6B7280]">
             <span>
-              {totalOrdersServer.toLocaleString()} sales order
+              {(loading || listLoadError(ordersResp, ordersError)) && totalOrdersServer === 0 ? "—" : totalOrdersServer.toLocaleString()} sales order
               {totalOrdersServer === 1 ? "" : "s"}
             </span>
             <div className="flex items-center gap-3">
@@ -960,112 +913,6 @@ export default function SalesPage() {
         </CardContent>
       </Card>
 
-      {/* Transfer to Invoice Dialog */}
-      {transferInvRow && matchedDO && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center">
-          <div className="absolute inset-0 bg-black/40" onClick={() => { if (!transferLoading) { setTransferInvRow(null); setMatchedDO(null); } }} />
-          <div className="relative bg-white rounded-xl shadow-2xl w-full max-w-lg mx-4 max-h-[90vh] overflow-y-auto border border-[#E2DDD8]">
-            {/* Header */}
-            <div className="flex items-center justify-between px-6 py-4 border-b border-[#E2DDD8]">
-              <div className="flex items-center gap-3">
-                <div className="h-10 w-10 rounded-lg bg-[#6B5C32]/10 flex items-center justify-center">
-                  <FileText className="h-5 w-5 text-[#6B5C32]" />
-                </div>
-                <div>
-                  <h2 className="text-lg font-semibold text-[#1F1D1B]">Transfer to Invoice</h2>
-                  <p className="text-xs text-[#6B7280]">Generate invoice from {transferInvRow.companyCOId}</p>
-                </div>
-              </div>
-              <button
-                onClick={() => { if (!transferLoading) { setTransferInvRow(null); setMatchedDO(null); } }}
-                className="text-[#9CA3AF] hover:text-[#374151] transition-colors"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            {transferSuccess?.type === "inv" ? (
-              <div className="p-6 text-center space-y-4">
-                <div className="mx-auto h-16 w-16 rounded-full bg-[#EEF3E4] flex items-center justify-center">
-                  <CheckCircle className="h-8 w-8 text-[#4F7C3A]" />
-                </div>
-                <div>
-                  <h3 className="text-lg font-semibold text-[#1F1D1B]">Invoice Created</h3>
-                  <p className="text-xs text-[#6B7280] mt-0.5">Invoice No: <span className="font-mono font-semibold text-[#6B5C32]">{transferSuccess.docNo}</span></p>
-                </div>
-                <div className="flex justify-center gap-3 pt-2">
-                  <Button variant="outline" onClick={() => { setTransferInvRow(null); setMatchedDO(null); setTransferSuccess(null); }}>Close</Button>
-                  <Button variant="primary" onClick={() => { setTransferInvRow(null); setMatchedDO(null); setTransferSuccess(null); navigate("/invoices"); }}>
-                    Go to Invoices
-                  </Button>
-                </div>
-              </div>
-            ) : (
-              <>
-                {/* DO Info */}
-                <div className="px-6 py-4 space-y-4">
-                  <div className="bg-[#FAF9F7] rounded-lg p-4 border border-[#E2DDD8]">
-                    <p className="text-xs text-[#9CA3AF] mb-2">Linked Delivery Order</p>
-                    <div className="grid grid-cols-2 gap-3 text-sm">
-                      <div>
-                        <span className="text-[#9CA3AF]">DO No.</span>
-                        <p className="font-semibold text-[#1F1D1B]">{matchedDO.doNo}</p>
-                      </div>
-                      <div>
-                        <span className="text-[#9CA3AF]">Status</span>
-                        <p><Badge variant="status" status={matchedDO.status}>{statusLabel("delivery", matchedDO.status)}</Badge></p>
-                      </div>
-                      <div>
-                        <span className="text-[#9CA3AF]">Customer</span>
-                        <p className="font-semibold text-[#1F1D1B]">{matchedDO.customerName}</p>
-                      </div>
-                      <div>
-                        <span className="text-[#9CA3AF]">Items</span>
-                        <p className="font-semibold text-[#1F1D1B]">{matchedDO.items.length} item(s)</p>
-                      </div>
-                    </div>
-                  </div>
-                  <p className="text-xs text-[#6B7280]">
-                    This will generate an invoice based on the delivery order above. All items and pricing will be auto-populated from the sales order.
-                  </p>
-                </div>
-
-                {/* Footer */}
-                <div className="px-6 py-4 border-t border-[#E2DDD8] flex justify-end gap-3">
-                  <Button variant="outline" onClick={() => { setTransferInvRow(null); setMatchedDO(null); }} disabled={transferLoading}>Cancel</Button>
-                  <Button
-                    variant="primary"
-                    disabled={transferLoading}
-                    onClick={async () => {
-                      setTransferLoading(true);
-                      try {
-                        const d = await fetchJson("/api/invoices", InvoiceMutationSchema, {
-                          method: "POST",
-                          body: { deliveryOrderId: matchedDO.id },
-                        });
-                        if (d.success) {
-                          invalidateCachePrefix("/api/invoices");
-                          invalidateCachePrefix("/api/delivery-orders");
-                          setTransferSuccess({ type: "inv", docNo: (d.data?.invoiceNo as string) || "Created" });
-                          fetchAll();
-                        } else {
-                          toast.error(d.error || "Failed to create Invoice.");
-                        }
-                      } catch {
-                        toast.error("Failed to create Invoice. Please try again.");
-                      } finally {
-                        setTransferLoading(false);
-                      }
-                    }}
-                  >
-                    {transferLoading ? "Creating..." : "Create Invoice"}
-                  </Button>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-      )}
       {/* Scan PO Modal */}
       <ScanPOModal
         target="CO"

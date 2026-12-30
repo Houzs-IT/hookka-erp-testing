@@ -10,7 +10,8 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, requireAnyRead } from "../lib/rbac";
+import { PRICE_HISTORY_READ } from "../lib/read-gates";
 import { ensureCnyCurrency } from "../lib/currency-checks";
 import { normaliseCurrencyCode } from "../../lib/currency-code";
 import { todayYmdMY } from "../../lib/utils";
@@ -59,6 +60,8 @@ function genId(): string {
 
 // GET /api/price-history?materialCode=...&supplierId=...
 app.get("/", async (c) => {
+  const refused = await requireAnyRead(c, PRICE_HISTORY_READ);
+  if (refused) return refused;
   const materialCode = c.req.query("materialCode");
   const supplierId = c.req.query("supplierId");
   const where: string[] = [];

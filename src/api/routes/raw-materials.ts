@@ -24,6 +24,7 @@
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { getOrgId } from "../lib/tenant";
+import { productsUsingMaterial } from "../lib/material-used-in";
 import {
   checkRawMaterialDeleteLocked,
   checkRawMaterialUomLocked,
@@ -37,7 +38,7 @@ import {
   sameUom,
   wholeUomsFrom,
 } from "../../lib/material-variants";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, requireAnyRead } from "../lib/rbac";
 import {
   buildFabricDeleteStatements,
   buildFabricUpsertStatements,
@@ -53,6 +54,7 @@ import {
   type StockGroupAccounts,
 } from "../lib/stock-group-accounts";
 import { buildRmRenameStatements } from "../lib/rm-rename";
+import { RAW_MATERIALS_READ } from "../lib/read-gates";
 
 const app = new Hono<Env>();
 
@@ -233,6 +235,8 @@ function statusFromBody(body: RawMaterialBody, fallback = "ACTIVE"): string {
 
 // GET /api/raw-materials  (optional ?status=ACTIVE)
 app.get("/", async (c) => {
+  const refused = await requireAnyRead(c, RAW_MATERIALS_READ);
+  if (refused) return refused;
   const orgId = getOrgId(c);
   const status = c.req.query("status");
   const sql = status
@@ -248,6 +252,8 @@ app.get("/", async (c) => {
 
 // GET /api/raw-materials/:id
 app.get("/:id", async (c) => {
+  const refused = await requireAnyRead(c, RAW_MATERIALS_READ);
+  if (refused) return refused;
   const id = c.req.param("id");
   const row = await c.var.DB.prepare(
     "SELECT * FROM raw_materials WHERE id = ? AND orgId = ?",
@@ -262,10 +268,12 @@ app.get("/:id", async (c) => {
 
 // GET /api/raw-materials/:id/used-in — reverse lookup: which products' BOMs
 // reference this material. Mobile dc12 design v12 L4 drill-down: tap an
-// inventory raw-material row → see "Used in 12 products". Mirrors the
-// assistant-tools find_products_using_fabric query, scoped to this org +
-// keyed by the material's itemCode.
+// inventory raw-material row → see "Used in 12 products". Same lookup as the
+// assistant's find_products_using_fabric (lib/material-used-in.ts), scoped to
+// this org + keyed by the material's itemCode.
 app.get("/:id/used-in", async (c) => {
+  const refused = await requireAnyRead(c, RAW_MATERIALS_READ);
+  if (refused) return refused;
   const id = c.req.param("id");
   const orgId = getOrgId(c);
   const rm = await c.var.DB.prepare(
@@ -280,24 +288,10 @@ app.get("/:id/used-in", async (c) => {
   if (!code) {
     return c.json({ success: true, data: { itemCode: "", products: [] } });
   }
-  // Join via bom_components.materialCode → products.code/name. DISTINCT so a
-  // product with multiple bom rows for the same material doesn't double-list.
-  const rows = await c.var.DB.prepare(
-    `SELECT DISTINCT p.code AS productCode, p.name AS productName, p.category AS category
-       FROM products p
-       JOIN bom_components bc ON bc.productId = p.id
-      WHERE p.orgId = ? AND bc.materialCode = ?
-   ORDER BY p.code LIMIT 200`,
-  )
-    .bind(orgId, code)
-    .all<{ productCode: string; productName: string; category: string }>();
+  const products = await productsUsingMaterial(c.var.DB, orgId, code);
   return c.json({
     success: true,
-    data: {
-      itemCode: code,
-      products: rows.results ?? [],
-      count: rows.results?.length ?? 0,
-    },
+    data: { itemCode: code, products, count: products.length },
   });
 });
 

@@ -24,9 +24,10 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requireAnyRead, requirePermission } from "../lib/rbac";
 import { ensureQcGenerationSchema } from "../lib/qc-generation-schema";
 import { RM_FAMILIES } from "../lib/qc-rm-families";
+import { QC_READ } from "../lib/read-gates";
 
 const app = new Hono<Env>();
 
@@ -103,6 +104,8 @@ function rowToTemplate(t: TemplateRow, items: TemplateItemRow[] = []) {
 
 // ---- GET /api/qc-templates ----------------------------------------------
 app.get("/", async (c) => {
+  const denied = await requireAnyRead(c, QC_READ);
+  if (denied) return denied;
   const active = c.req.query("active");
   const stage = c.req.query("stage");
   const deptCode = c.req.query("deptCode");
@@ -147,6 +150,8 @@ app.get("/", async (c) => {
 
 // ---- GET /api/qc-templates/:id ------------------------------------------
 app.get("/:id", async (c) => {
+  const denied = await requireAnyRead(c, QC_READ);
+  if (denied) return denied;
   const id = c.req.param("id");
   const [tpl, items] = await Promise.all([
     c.var.DB.prepare("SELECT * FROM qc_templates WHERE id = ?").bind(id).first<TemplateRow>(),

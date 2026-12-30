@@ -7,9 +7,9 @@
 // desktop top bar. No fabricated profile data. Which rows show is decided by
 // visibleModuleGroups (nav.ts) — the existing navGate / isNavAllowed filter.
 import { useCallback, useState } from "react";
-import { ChevronRight, KeyRound, LogOut, MonitorSmartphone, Moon, Sun } from "lucide-react";
+import { ChevronRight, KeyRound, LogOut, MonitorSmartphone, Moon, ShieldCheck, Sun } from "lucide-react";
 import { MobileCard } from "./MobileCard";
-import type { ModuleGroup } from "../nav";
+import { isCurrentRow, type ModuleGroup } from "../nav";
 import { M } from "../theme";
 import { useMobileThemeMode } from "../lib/theme-mode";
 import { getCurrentUser } from "@/lib/auth";
@@ -17,6 +17,7 @@ import { setPreferDesktop } from "@/lib/prefer-desktop";
 import { SignedInDevicesDialog } from "@/components/layout/signed-in-devices-dialog";
 import { initialsOf, prettyRole } from "./module-menu-data";
 import { useSignOut } from "./SignOutSheet";
+import { PRIVACY_POLICY_URL } from "@/lib/privacy-policy";
 
 /** Profile header card — avatar + name + role·company + sign-out. */
 export function ProfileCard({ marginBottom = 18 }: { marginBottom?: number }) {
@@ -225,7 +226,7 @@ export function ModuleGroupList({ groups, onSelect, currentPath }: GroupListProp
               const last = idx === group.items.length - 1;
               const current =
                 currentPath !== undefined &&
-                (currentPath === item.path || currentPath.startsWith(`${item.path}/`));
+                isCurrentRow(item.path, currentPath);
               return (
                 <button
                   key={`${item.path}-${item.label}`}
@@ -330,6 +331,21 @@ export function ChangePasswordCard() {
           <KeyRound size={18} color="#6B5C32" strokeWidth={1.9} />
         </span>
         <div style={{ flex: 1, minWidth: 0, fontSize: 14, fontWeight: 700 }}>Change password</div>
+        <ChevronRight size={18} color={M.muted} />
+      </a>
+    </MobileCard>
+  );
+}
+
+/** The public privacy page; another host, so the phone app opens it in the browser. */
+export function PrivacyPolicyCard() {
+  return (
+    <MobileCard radius={14} style={{ padding: 0, marginBottom: 18, overflow: "hidden" }}>
+      <a href={PRIVACY_POLICY_URL.office} target="_blank" rel="noopener noreferrer" style={{ display: "flex", alignItems: "center", gap: 12, padding: "13px 16px", minHeight: 48, color: M.raisin, textDecoration: "none" }}>
+        <span style={{ width: 34, height: 34, borderRadius: 10, background: "#F0ECE9", display: "flex", alignItems: "center", justifyContent: "center", flex: "none" }}>
+          <ShieldCheck size={18} color="#6B5C32" strokeWidth={1.9} />
+        </span>
+        <div style={{ flex: 1, minWidth: 0, fontSize: 14, fontWeight: 700 }}>Privacy policy</div>
         <ChevronRight size={18} color={M.muted} />
       </a>
     </MobileCard>

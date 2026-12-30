@@ -53,7 +53,7 @@ export default function PunchPhotoViewer({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        style={{ flex: "none", display: "flex", alignItems: "center", gap: 8, padding: "calc(env(safe-area-inset-top, 0px) + 14px) 14px 10px 18px", color: "#FFFFFF" }}
+        style={{ flex: "none", display: "flex", alignItems: "center", gap: 8, padding: "calc(calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px)) + 14px) 14px 10px 18px", color: "#FFFFFF" }}
       >
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontSize: 15, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{target.name}</div>

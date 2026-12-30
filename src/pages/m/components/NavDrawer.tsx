@@ -19,9 +19,9 @@
 // safe-area insets padded, and the closed panel is `inert`.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { Bell, KeyRound, LogOut, Moon, Search, Sun, X } from "lucide-react";
+import { Bell, KeyRound, LogOut, Moon, Search, ShieldCheck, Sun, X } from "lucide-react";
 import { M } from "../theme";
-import { visibleModuleGroups, withMenuBadges, withRoleGates, type ModuleGroup } from "../nav";
+import { isCurrentRow, visibleModuleGroups, withMenuBadges, withRoleGates, type ModuleGroup } from "../nav";
 import { useMenuBadges } from "../lib/use-menu-badges";
 import { unreadBadgeText, useUnreadNotificationCount } from "../lib/use-unread-count";
 import { NAV_DRAWER_ID } from "../lib/nav-drawer";
@@ -32,6 +32,7 @@ import { setPreferDesktop } from "@/lib/prefer-desktop";
 import { initialsOf, prettyRole } from "./module-menu-data";
 import { useSignOut } from "./SignOutSheet";
 import { statusLabel } from "@/lib/status-labels";
+import { PRIVACY_POLICY_URL } from "@/lib/privacy-policy";
 
 export const NAV_DRAWER_WIDTH = 318;
 const SLIDE_MS = 260;
@@ -66,7 +67,7 @@ type Props = {
 export function NavDrawer({ open, onClose }: Props) {
   const navigate = useNavigate();
   const signOut = useSignOut();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const { isNavAllowed, role } = usePermissions();
   const unread = useUnreadNotificationCount();
   const panelRef = useRef<HTMLDivElement>(null);
@@ -193,7 +194,7 @@ export function NavDrawer({ open, onClose }: Props) {
           transform: open ? "translateX(0)" : "translateX(-100%)",
           transition,
           outline: "none",
-          paddingTop: "env(safe-area-inset-top)",
+          paddingTop: "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))",
           paddingLeft: "env(safe-area-inset-left)",
         }}
       >
@@ -317,13 +318,19 @@ export function NavDrawer({ open, onClose }: Props) {
               Change password
             </button>
           ) : null}
+          {query.trim() === "" ? (
+            <a href={PRIVACY_POLICY_URL.office} target="_blank" rel="noopener noreferrer" style={{ marginTop: 8, display: "flex", alignItems: "center", gap: 10, minHeight: 48, padding: "0 14px", borderRadius: 16, background: M.card, boxShadow: CARD_SHADOW, color: M.raisin, fontSize: 14, fontWeight: 700, textDecoration: "none" }}>
+              <ShieldCheck size={18} strokeWidth={1.9} color={M.taupe} aria-hidden="true" />
+              Privacy policy
+            </a>
+          ) : null}
           {/* P13-7: the one way into notifications from any screen (before, only the Dashboard bell). */}
           {/* P13-7: the way into notifications from any screen (before, only the Dashboard bell), drawn by the same row as the modules. */}
           {"notifications".includes(query.trim().toLowerCase()) ? (
-            <DrawerModuleList groups={[notificationsGroup(unread)]} onSelect={go} currentPath={pathname} />
+            <DrawerModuleList groups={[notificationsGroup(unread)]} onSelect={go} currentPath={`${pathname}${search}`} />
           ) : null}
           {groups.length > 0 ? (
-            <DrawerModuleList groups={groups} onSelect={go} currentPath={pathname} />
+            <DrawerModuleList groups={groups} onSelect={go} currentPath={`${pathname}${search}`} />
           ) : (
             <div
               role="status"
@@ -589,7 +596,7 @@ function DrawerModuleList({ groups, onSelect, currentPath }: ModuleListProps) {
             {group.items.map((item, idx) => {
               const Icon = item.icon;
               const current =
-                currentPath === item.path || currentPath.startsWith(`${item.path}/`);
+                isCurrentRow(item.path, currentPath);
               return (
                 <button
                   key={`${item.path}-${item.label}`}

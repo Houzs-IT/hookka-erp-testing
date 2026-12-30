@@ -250,7 +250,7 @@ test("salary state: a figure computed while an input is still unanswered (pay ru
 
 test("Employees reads every input of the salary and gives a failure its own wording", () => {
   const d = read("emp-data.ts");
-  for (const u of ["/api/pay-rules", "/api/kv-config/public_holidays", "/api/workers/salary/effective", "/api/workers", "/api/working-hour-entries"]) assert.ok(d.includes(u), `${u} is read`);
+  for (const u of ["/api/pay-rules", "/api/kv-config/public_holidays", "salaryRatesUrl", "/api/workers", "hourEntriesUrl"]) assert.ok(d.includes(u), `${u} is read`);
   assert.match(d, /inputsReady: !!rules\.data && !!hol\.data && rates\.ready/);
   const m = read("emp-model.ts");
   assert.match(m, /labourState === "none" \? "empty"/);
@@ -260,12 +260,12 @@ test("Employees reads every input of the salary and gives a failure its own word
   assert.match(a, /m\.salaryNote \?\?/);
   const h = read("HomeDashboard.tsx");
   assert.match(h, /Could not load the Employees dashboard\./);
-  assert.doesNotMatch(h.slice(h.indexOf("onPeople ? (")), /list of months/ , "Employees no longer borrows the Sales / Operations wording");
+  assert.doesNotMatch(h.slice(h.indexOf("onPeople ? ("), h.indexOf('view === "finance" ? (')), /list of months/ , "Employees no longer borrows the Sales / Operations wording");
 });
 
 // ---- shell + gating (source guards) --------------------------------------------------------------------------------------
 test("Employees is built and is a Day view on the same period rule as Operations", () => {
-  assert.equal(DASHBOARD_VIEWS.find((v) => v.key === "people").built, true);
+  assert.ok(DASHBOARD_VIEWS.some((v) => v.key === "people"));
   assert.equal(viewAllowsDay("people"), true);
   const day = { mode: "monthly", month: "2026-10", day: "2026-10-23" };
   assert.equal(effectivePeriod("people", day).day, "2026-10-23");

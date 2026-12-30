@@ -176,3 +176,30 @@
 .brp-varbars .bar { position: absolute; top: 1px; height: 8px; border-radius: 2px; }
 .brp-varbars .vl { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
 .brp-varbars .vl em { font-style: normal; font-weight: 400; color: var(--brp-muted); }
+
+/* On a phone: the same sections one after another at phone width. Screen only, so the print is the A4 sheet above. */
+@media screen {
+  .brp-phone { align-items: stretch; gap: 12px; overflow: visible; }
+  .brp-phone .brp-page { width: auto; height: auto; padding: 14px; border-radius: 14px; box-shadow: 0 0 0 1px var(--brp-rule); overflow: visible; font-size: 13px; }
+  .brp-phone .brp-head h2 { font-size: 17px; }
+  .brp-phone .brp-kicker, .brp-phone .brp-head-month { font-size: 11px; }
+  .brp-phone .brp-body { overflow: visible; gap: 10px; }
+  .brp-phone .brp-foot { display: none; }
+  .brp-phone :is(.brp-fill, .brp-charts2, .brp-chartcol, .brp-models, .brp-model) { flex: 0 0 auto; min-height: 0; overflow: visible; }
+  .brp-phone .brp-elastic { flex: 0 0 230px; height: 230px; }
+  .brp-phone :is(.brp-grid2, .brp-charts2, .brp-charts2.cols) { display: flex; flex-direction: column; gap: 12px; }
+  .brp-phone :is(.brp-tiles, .brp-tiles.three, .brp-tiles.five) { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .brp-phone .brp-tile { min-width: 0; padding: 8px 4px; }
+  .brp-phone :is(.brp-tile .vl, .brp-cover .brp-tile .vl) { font-size: 18px; white-space: normal; overflow-wrap: anywhere; }
+  .brp-phone :is(.brp-tile .lb, .brp-tile .sb, .brp-small, .brp-clabel, .brp-summary-h, .brp-model .cd, .brp-model .sz, .brp-model .pr2, .brp-split-facts span, .brp-split-facts em) { font-size: 11px; }
+  .brp-phone :is(.brp-body h3, .brp-body h3.brp-action) { font-size: 14px; }
+  .brp-phone :is(.brp-lead, .brp-bullets li, .brp-summary li, .brp-rank, .brp-donut ul, .brp-sharebars .row, .brp-varbars .row, .brp-flags li, .brp-notes-text, .brp-unavailable) { font-size: 13px; }
+  .brp-phone .brp-split-facts b { font-size: 15px; }
+  /* A wide table swipes inside its card; the names stay. */
+  .brp-phone .brp-table { display: block; overflow-x: auto; font-size: 13px; -webkit-overflow-scrolling: touch; }
+  .brp-phone .brp-table th { font-size: 11px; padding: 6px 8px; }
+  .brp-phone :is(.brp-table td, .brp-table.compact td, .brp-table.statement td) { padding: 7px 8px; }
+  .brp-phone .brp-table :is(th, td):first-child { position: sticky; left: 0; z-index: 1; min-width: 118px; max-width: 150px; background: var(--brp-paper); }
+  .brp-phone .brp-models { grid-template-columns: 1fr 1fr; grid-auto-rows: auto; }
+  .brp-phone .brp-model .ph { flex: 0 0 110px; }
+}

@@ -22,6 +22,7 @@ import { soNumber } from "../lib/so-number";
 import { useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { sentenceOf } from "@/lib/change-words";
 import { usePermissions } from "@/lib/use-permission";
 import { MobileHeader, StatusPill, FormSheet, ResponsiveActionDock } from "../components";
 import { M } from "../theme";
@@ -441,7 +442,7 @@ export function SalesDetailTablet() {
                     {dateOnly(h, "createdAt", "ts", "timestamp") || ""}
                   </span>
                   <span style={{ fontSize: 13, fontWeight: 600, color: M.ink, flex: 1 }}>
-                    {str(h, "action", "eventLabel", "summary", "message") || "—"}
+                    {h.action ? sentenceOf({ ...h, action: str(h, "action"), resource: "sales-orders" }) : str(h, "eventLabel", "summary", "message") || "—"}
                   </span>
                   <span style={{ fontSize: 11, fontWeight: 600, color: M.faint, flex: "none" }}>
                     {str(h, "actor", "userName", "userEmail")}

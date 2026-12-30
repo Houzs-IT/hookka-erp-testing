@@ -158,10 +158,13 @@ const EXCLUSION_REASONS = [
   /^replaces the master template list from the body/,
   /^replaces the whole room and its closure dates/,
   /^one call changes any number of job cards, and the connector's checks would not see each job-card body/,
+  /^one call moves several delivery orders, and the connector's checks would not see each delivery order/,
   /^sends the notice to the customer by email \/ WhatsApp, outside the company/,
   /^runs an agent now, and that is not only suggestions/,
   /^rewrites the note's items and invoice allocations whole/,
   /^no ERP screen calls it/,
+  /^(an old way that no longer saves anything, or a test|retired route: it writes nothing)/,
+  /^the Confirm button on an assistant card/,
 ];
 
 test("exclusions: every never entry carries one of the known security reasons", () => {
@@ -174,6 +177,9 @@ test("exclusions: every never entry carries one of the known security reasons", 
     ["POST", "/api/mcp-admin/me/approvals/mcpa_0/approve"],
     ["POST", "/api/mcp-admin/me/approvals/mcpa_0/reject"],
     ["PUT", "/api/kv-config/anything"],
+    ["POST", "/api/fabrics"],
+    ["POST", "/api/payroll"],
+    ["POST", "/api/mail-center/test-inject"],
   ]) assert.equal(ch.matchRoute(m, p)?.route.tier, "never", `${m} ${p}`);
 });
 
@@ -595,6 +601,9 @@ test("review should-fix + nits: the Approve page shows the full change; no contr
   assert.ok(ch.show("notes", long).length < 210);
   assert.equal(ch.show("notes", "a\nb"), "a\\nb");
   assert.equal(ch.show("notes", "a b\u0007"), "a\\u2028b\\u0007");
+  // A character that draws nothing, or turns the reading order round, is written out; names in any language stay.
+  for (const c of ["\u202e", "\u2066", "\u200b", "\u200f", "\ufeff", "\u2800", "\u0085"]) assert.equal(ch.show("notes", `RM 100${c}001`, true), `RM 100\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}001`);
+  for (const fine of ["林先生", "Café", "👨\u200d👩\u200d👧", "❤️", "தமிழ்"]) assert.equal(ch.show("notes", fine, true), fine);
   const admin = readFileSync("src/api/routes/mcp-admin.ts", "utf8");
   assert.match(admin, /changeLines\(p as ChangePayload, true\)/);
   assert.match(admin, /requests: state === "waiting" && technical && Array\.isArray\(p\.requests\) \? p\.requests\.map\(\(q\) => \(\{ method: q\.method, path: q\.path, body: q\.body \?\? null \}\)\)/);

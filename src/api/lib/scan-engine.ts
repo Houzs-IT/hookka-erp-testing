@@ -593,6 +593,15 @@ export function formatCatalog(c: Catalog): string {
   return lines.join("\n");
 }
 
+/** A saved rule may not choose the hub: one customer's told the reader to ignore a printed "PG WAREHOUSE" (HK-0228). */
+export function withoutHubDefaults(rules: string): string {
+  return rules
+    .split(/(?<=\.)[ \t]+|(?=\n)/)
+    .filter((s) => !(/hub/i.test(s) && /\b(always|default|fixed|ignore|no other)\b/i.test(s)))
+    .join(" ")
+    .trim();
+}
+
 export function formatCustomerRules(c: Catalog, hint?: string | null): string {
   // HK-0005: inject only what the model can use. A hint that IS a customer
   // (exact code or name) narrows to that block; otherwise every customer that
@@ -612,7 +621,7 @@ export function formatCustomerRules(c: Catalog, hint?: string | null): string {
   );
   lines.push("");
   for (const cu of list) {
-    const body = (cu.ocrPromptRules ?? "").trim();
+    const body = withoutHubDefaults(cu.ocrPromptRules ?? "");
     lines.push(`<customer code="${cu.code}" name="${cu.name}">`);
     lines.push(body || "(no customer-specific rules - apply universal rules only)");
     lines.push("</customer>");
@@ -627,7 +636,7 @@ export const PO_SYSTEM_PROMPT = `You extract structured data from furniture purc
 
 PDFs frequently contain MULTIPLE separate POs (one per page). Extract each into its own pos[] entry.
 
-Two reference sections follow this prompt: a global CATALOG (customers, products, fabrics, variants) and a CUSTOMER-SPECIFIC OCR RULES block keyed by customer code. The universal rules below ALWAYS apply. After you identify the issuing customer (top-of-page letterhead → CUSTOMERS catalog), ALSO consult the matching <customer code="..."> block in the CUSTOMER-SPECIFIC OCR RULES section and apply any extra conventions it contains. If a customer-specific rule conflicts with a universal rule, the customer-specific rule wins for that PO. If no block matches or the matched block is empty, just follow the universal rules.
+Two reference sections follow this prompt: a global CATALOG (customers, products, fabrics, variants) and a CUSTOMER-SPECIFIC OCR RULES block keyed by customer code. The universal rules below ALWAYS apply. After you identify the issuing customer (top-of-page letterhead → CUSTOMERS catalog), ALSO consult the matching <customer code="..."> block in the CUSTOMER-SPECIFIC OCR RULES section and apply any extra conventions it contains. If a customer-specific rule conflicts with a universal rule, the customer-specific rule wins for that PO, except on deliveryHub (rule 7). If no block matches or the matched block is empty, just follow the universal rules.
 
 EXTRACTION RULES
 ================
@@ -638,7 +647,7 @@ EXTRACTION RULES
 5. yourRefNo = "Your Ref No." field value.
 5b. customerSO = "S/O No." field value (the customer's own internal SO number, often equal to yourRefNo but sometimes different — extract whichever is printed in the S/O No. row).
 6. transferredSO = "Transferred SO" column on each line item (may be null).
-7. deliveryHub = "Purchase Location" / "Deliver To" or hub shortName (KL/PG/JB/...). Match against the customer's hubs in CUSTOMERS catalog.
+7. deliveryHub = "Purchase Location" / "Deliver To" or hub shortName (KL/PG/JB/...). Match against the customer's hubs in CUSTOMERS catalog. Only from a printed delivery place, never from the letterhead address; null when none is printed. No customer-specific rule or example may supply a usual hub or say to ignore a printed one: this rule wins over them.
 8. deliveryDate = "Delivery Date" field as YYYY-MM-DD. CRITICAL — strikethrough means INVALIDATED: when the printed date has a strikethrough/crossout line through it, that date is no longer valid. Look elsewhere on the same page for the replacement date — anywhere it appears (handwritten, in red, beside line items, in the Purchase Location field, near the signature, etc.). Whatever you find is the real deliveryDate. Same rule applies to per-line item dates in the "Transferred SO" column. DD.MM.YYYY / DD/MM/YYYY format converts to YYYY-MM-DD.
 9. isUrgent = true when PDF shows "URGENT", "SUPER URGENT", or similar emphasis (often red).
 10. pageNumbers = 1-indexed list of source PDF pages this PO occupies. Most POs span exactly one page (e.g. [3]); a multi-page PO lists every page (e.g. [4, 5]). Used to attach the original page image to the SO for customer disputes — accuracy here matters.

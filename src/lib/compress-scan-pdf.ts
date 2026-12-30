@@ -15,6 +15,8 @@
 // never block a scan.
 // ---------------------------------------------------------------------------
 
+import { openPdf } from "@/lib/open-pdf";
+
 const COMPRESS_MIN_BYTES = 2 * 1024 * 1024; // < 2 MB: upload + scan fine as-is
 const TARGET_LONG_PX = 1800; // ~150 DPI for an A4 page — readable for OCR, compact
 const JPEG_QUALITY = 0.7;
@@ -30,12 +32,9 @@ function canvasToJpeg(canvas: HTMLCanvasElement, quality: number): Promise<Blob>
 }
 
 async function compressPdf(file: File): Promise<File> {
-  const pdfjsLib = await import("pdfjs-dist");
-  pdfjsLib.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
   const { PDFDocument } = await import("pdf-lib");
 
-  const buf = await file.arrayBuffer();
-  const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+  const pdf = await openPdf(await file.arrayBuffer());
   const out = await PDFDocument.create();
 
   for (let p = 1; p <= pdf.numPages; p++) {

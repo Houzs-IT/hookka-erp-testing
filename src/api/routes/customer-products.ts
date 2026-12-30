@@ -23,7 +23,9 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
-import { requirePermission, hasPermission } from "../lib/rbac";
+import { requirePermission, hasPermission, requireAnyRead } from "../lib/rbac";
+import { customerScopeSql, denyForeignCustomerWrite, denyForeignRecord } from "../lib/customer-scope";
+import { CUSTOMER_PRODUCTS_READ } from "../lib/read-gates";
 import { getOrgId } from "../lib/tenant";
 import { resolveProductPriceAsOf } from "./products";
 import { mergeSeatHeightPrices } from "../lib/seat-height-merge";
@@ -213,6 +215,8 @@ export { mergeSeatHeightPrices };
 // GET /api/customer-products?customerId=<id>
 // ---------------------------------------------------------------------------
 app.get("/", async (c) => {
+  const refused = await requireAnyRead(c, CUSTOMER_PRODUCTS_READ);
+  if (refused) return refused;
   const customerId = c.req.query("customerId");
   if (!customerId) {
     return c.json(
@@ -220,6 +224,8 @@ app.get("/", async (c) => {
       400,
     );
   }
+  const notMine = await denyForeignCustomerWrite(c, String(customerId));
+  if (notMine) return notMine;
   // asOf — let the customer-products grid display prices effective on a
   // chosen date (default today). Plumbed in 2026-05-09 so the Customers
   // page "Effective" date input also drives the on-screen grid, not just
@@ -373,6 +379,8 @@ app.get("/", async (c) => {
 // GET /api/customer-products/by-product/:productId
 // ---------------------------------------------------------------------------
 app.get("/by-product/:productId", async (c) => {
+  const refused = await requireAnyRead(c, CUSTOMER_PRODUCTS_READ);
+  if (refused) return refused;
   const productId = c.req.param("productId");
   // Resolved as of TODAY with the same chain as GET / and the quotation
   // batch resolver (BUG-2026-11-30-616): a dated customer_product_prices row
@@ -381,6 +389,7 @@ app.get("/by-product/:productId", async (c) => {
   // products columns, so Products → Customers "Change price" showed the old
   // price straight after saving.
   const today = todayIso();
+  const mine = await customerScopeSql(c, "cp.customerId");
   const res = await c.var.DB.prepare(
     `SELECT cp.*,
             cu.name AS "customerName",
@@ -390,10 +399,10 @@ app.get("/by-product/:productId", async (c) => {
        FROM customer_products cp
        INNER JOIN customers cu ON cu.id = cp.customerId
        INNER JOIN products p   ON p.id  = cp.productId
-       WHERE cp.productId = ?
+       WHERE cp.productId = ?${mine.clause ? ` AND ${mine.clause}` : ""}
        ORDER BY cu.name`,
   )
-    .bind(productId)
+    .bind(productId, ...mine.binds)
     .all<JoinedByProductRow>();
   const cpRows = res.results ?? [];
 
@@ -472,6 +481,8 @@ app.post("/", async (c) => {
         400,
       );
     }
+    const notMine = await denyForeignCustomerWrite(c, String(customerId));
+    if (notMine) return notMine;
 
     const id = genId();
     const seatJson =
@@ -557,7 +568,11 @@ app.post("/", async (c) => {
 
 // GET /:customerProductId/price-history
 app.get("/:customerProductId/price-history", async (c) => {
+  const refused = await requireAnyRead(c, CUSTOMER_PRODUCTS_READ);
+  if (refused) return refused;
   const cpId = c.req.param("customerProductId");
+  const notMine = await denyForeignRecord(c, "customer_product", cpId);
+  if (notMine) return notMine;
   const res = await c.var.DB.prepare(
     `SELECT * FROM customer_product_prices
       WHERE customerProductId = ?
@@ -582,6 +597,8 @@ app.post("/:customerProductId/prices", async (c) => {
   const denied = await requirePermission(c, "customer-products", "create");
   if (denied) return denied;
   const cpId = c.req.param("customerProductId");
+  const notMine = await denyForeignRecord(c, "customer_product", cpId);
+  if (notMine) return notMine;
   try {
     const parent = await c.var.DB.prepare(
       "SELECT id FROM customer_products WHERE id = ?",
@@ -776,6 +793,8 @@ app.delete("/price-row/:priceRowId", async (c) => {
   const denied = await requirePermission(c, "customer-products", "delete");
   if (denied) return denied;
   const id = c.req.param("priceRowId");
+  const notMine = await denyForeignRecord(c, "customer_product_price", id);
+  if (notMine) return notMine;
   const existing = await c.var.DB.prepare(
     "SELECT id, customerProductId FROM customer_product_prices WHERE id = ?",
   )
@@ -800,6 +819,8 @@ app.put("/:id", async (c) => {
   const denied = await requirePermission(c, "customer-products", "update");
   if (denied) return denied;
   const id = c.req.param("id");
+  const notMine = await denyForeignRecord(c, "customer_product", id);
+  if (notMine) return notMine;
   try {
     const existing = await c.var.DB.prepare(
       "SELECT * FROM customer_products WHERE id = ?",
@@ -900,6 +921,8 @@ app.delete("/:id", async (c) => {
   const denied = await requirePermission(c, "customer-products", "delete");
   if (denied) return denied;
   const id = c.req.param("id");
+  const notMine = await denyForeignRecord(c, "customer_product", id);
+  if (notMine) return notMine;
   const existing = await c.var.DB.prepare(
     "SELECT * FROM customer_products WHERE id = ?",
   )
@@ -943,6 +966,8 @@ app.post("/bulk-assign", async (c) => {
         400,
       );
     }
+    const notMine = await denyForeignCustomerWrite(c, String(customerId));
+    if (notMine) return notMine;
 
     if (productIds.length === 0) {
       return c.json({
@@ -1021,6 +1046,8 @@ app.post("/copy-from-master", async (c) => {
         400,
       );
     }
+    const notMine = await denyForeignCustomerWrite(c, String(customerId));
+    if (notMine) return notMine;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom)) {
       return c.json(
         { success: false, error: "effectiveFrom must be YYYY-MM-DD" },
@@ -1401,8 +1428,12 @@ export async function resolveCustomerPricesAsOfBatch(
 }
 
 app.get("/price-for/:productId/:customerId", async (c) => {
+  const refused = await requireAnyRead(c, CUSTOMER_PRODUCTS_READ);
+  if (refused) return refused;
   const productId = c.req.param("productId");
   const customerId = c.req.param("customerId");
+  const notMine = await denyForeignCustomerWrite(c, String(customerId));
+  if (notMine) return notMine;
   const data = await resolveCustomerPrice(c.var.DB, productId, customerId);
   if (!data) {
     return c.json({ success: false, error: "Product not found" }, 404);
@@ -1416,6 +1447,8 @@ app.get("/price-for/:productId/:customerId", async (c) => {
 app.get("/:id", async (c) => {
   const denied = await requirePermission(c, "customer-products", "read");
   if (denied) return denied;
+  const notMine = await denyForeignRecord(c, "customer_product", c.req.param("id"));
+  if (notMine) return notMine;
   const row = await c.var.DB.prepare("SELECT * FROM customer_products WHERE id = ?").bind(c.req.param("id")).first<CustomerProductRow>();
   if (!row) return c.json({ success: false, error: "Assignment not found" }, 404);
   // The prices in force today, as the customer's price list shows them: a dated price row wins over the

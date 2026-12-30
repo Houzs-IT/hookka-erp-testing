@@ -24,6 +24,7 @@ export const MCP_BLOCKED_PREFIXES = [
   "/api/mcp",
   "/api/internal",
   "/api/public",
+  "/api/content-reports",
   "/api/worker-auth",
   "/api/worker",
   "/api/kv-config",
@@ -53,6 +54,7 @@ export const MCP_BLOCKED_REASONS: Record<(typeof MCP_BLOCKED_PREFIXES)[number], 
   "/api/mcp": "the AI connector's own settings and sign-in",
   "/api/internal": "internal job (cron / service) routes",
   "/api/public": "no-login public pages and webhooks",
+  "/api/content-reports": "reports about a message or a person: nothing to read; the management is told in Notifications",
   "/api/worker-auth": "worker phone app sign-in (PIN)",
   "/api/worker": "worker phone app (worker PIN token): the same data is read through the office modules",
   "/api/kv-config": "the generic settings store also holds the AI connector's own switches",
@@ -247,11 +249,21 @@ export function isCanonicalApiPath(path: string): boolean {
   }
 }
 
+// A customer's own options and surcharges are kept under a key with a colon in it (BUG-2026-12-29-164448). Only this
+// one shape: neither the URL parser nor Hono rewrites it, and classifyPath still refuses it, so erp_get cannot read it.
+const CUSTOMER_OPTIONS_PATH = /^\/api\/kv-config\/variants-config:[A-Za-z0-9_-]+$/;
+
 /** The same check for an inner request "path?query": the path part must be canonical; the query is left to URLSearchParams. */
 export function isCanonicalInnerTarget(pathWithQuery: string): boolean {
   const s = String(pathWithQuery ?? "");
   const q = s.indexOf("?");
-  return isCanonicalApiPath(q === -1 ? s : s.slice(0, q));
+  const path = q === -1 ? s : s.slice(0, q);
+  return isCanonicalApiPath(path) || CUSTOMER_OPTIONS_PATH.test(path);
+}
+
+/** Kept among the settings, which erp_get does not read; the AI asks for it under this plain name. */
+export function namedRead(raw: string): { path: string; resources: string[] } | undefined {
+  return String(raw).trim() === "/api/public-holidays" ? { path: "/api/kv-config/public_holidays", resources: ["workers"] } : undefined;
 }
 
 export function classifyPath(raw: string): PathDecision {

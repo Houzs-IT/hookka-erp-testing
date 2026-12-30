@@ -17,11 +17,13 @@
 // the operator is told WHY rather than watching a save do nothing.
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
+import { bumpWorkerPackVerCtx } from "../lib/worker-pack-version";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { idempotent } from "../lib/idempotency";
 import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
+import { emitAudit } from "../lib/audit";
 import {
   ensureAdvanceTables,
   rowToAdvance,
@@ -231,11 +233,14 @@ app.post("/", idempotent(), async (c) => {
       getOrgId(c),
     )
     .run();
+  await bumpWorkerPackVerCtx(c, [workerId]);
   const row = await c.var.DB.prepare(
     `SELECT ${SELECT_COLS} FROM employee_advances WHERE id = ?`,
   )
     .bind(id)
     .first<AdvanceRow>();
+  // money advanced to staff is journaled (edits / deletes: entity-audit-routes.ts).
+  await emitAudit(c, { resource: "employee-advances", resourceId: id, action: "create", after: { workerId, date, amountSen, note: note || null } });
   return c.json({ success: true, data: rowToAdvance(row!) }, 201);
 });
 
@@ -292,6 +297,7 @@ app.put("/:id", async (c) => {
   )
     .bind(date, amountSen, note || null, id)
     .run();
+  await bumpWorkerPackVerCtx(c, [current.workerId]);
   const row = await c.var.DB.prepare(
     `SELECT ${SELECT_COLS} FROM employee_advances WHERE id = ?`,
   )
@@ -325,6 +331,7 @@ app.delete("/:id", async (c) => {
     );
   }
   await c.var.DB.prepare("DELETE FROM employee_advances WHERE id = ?").bind(id).run();
+  await bumpWorkerPackVerCtx(c, [rowToAdvance(existing).workerId]);
   return c.json({ success: true, data: { id } });
 });
 

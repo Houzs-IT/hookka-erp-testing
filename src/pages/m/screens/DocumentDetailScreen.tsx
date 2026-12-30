@@ -41,6 +41,7 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { sentenceOf } from "@/lib/change-words";
 import { MobileHeader, MobileCard, StatusPill, Sheet, FormSheet, QrModal, ResponsiveActionDock } from "../components";
 import { M, M_ACCENT } from "../theme";
 import { useResponsiveLayout } from "../lib/responsive-layout";
@@ -272,13 +273,13 @@ function Inner({
         ).filter((l) => l.rows.length || l.emptyText);
 
         // Audit History — automatic sub-list when auditResource is set.
-        const events = (auditData?.data ?? []) as { id: string; action: string; actorUserName?: string; ts: string }[];
+        const events = (auditData?.data ?? []) as { id: string; action: string; actorUserName?: string; ts: string; before?: unknown; after?: unknown; source?: string }[];
         if (events.length > 0) {
           base.push({
             title: `History · ${events.length}`,
             rows: events.slice(0, 30).map((e) => ({
               id: e.id,
-              title: e.action,
+              title: sentenceOf({ ...e, resource: auditResource ?? "" }),
               subLine: [e.actorUserName || "—", new Date(e.ts).toLocaleString()].join(" · "),
               icon: "file-text" as const,
             })),

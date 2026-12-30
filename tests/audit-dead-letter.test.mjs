@@ -90,7 +90,7 @@ test("a kept record replays into one activity record", async () => {
         bind: (...b) => ((s.binds = b), s),
         all: async () => ({
           results: /FROM audit_dlq/.test(sql) && !done
-            ? [{ id: kept.binds[0], original_payload: kept.binds[1], error_kind: kept.binds[3], attempted_at: kept.binds[4] }]
+            ? [{ id: kept.binds[0], payload: kept.binds[1], kind: kept.binds[3], at: kept.binds[4] }]
             : [],
         }),
         first: async () => ({ n: 0 }),

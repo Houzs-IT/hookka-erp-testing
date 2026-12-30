@@ -9,6 +9,7 @@
 // tiles and on each day of the History tab. Home once showed these labels
 // swapped, and the History table divided by Working Hours instead.
 // ---------------------------------------------------------------------------
+import "./worker-words.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -28,14 +29,14 @@ const HOME = read("src/pages/worker/index.tsx");
 const HISTORY = read("src/pages/worker/history.tsx");
 const i18n = await import(pathToFileURL(resolve(process.cwd(), "src/lib/worker-i18n.ts")).href);
 
-const historyHandler = ROUTE.slice(ROUTE.indexOf('app.get("/history"'), ROUTE.indexOf("const totals = {"));
+const historyHandler = ROUTE.slice(ROUTE.indexOf("const historyCopy ="), ROUTE.indexOf("const totals = {"));
 
 test("each history day carries its production-department hours", () => {
   assert.match(historyHandler, /SELECT code, isProduction FROM departments/);
   assert.match(historyHandler, /if \(prodDeptCodes\.has\(code\)\) prodDeptMinutesByDate\.set/);
   assert.match(historyHandler, /prodDeptMinutes: exactMinutes\(prodDeptMinutesByDate\.get\(d\.date\) \?\? 0\)/);
   // The cached snapshot must not serve days without the new field.
-  assert.match(historyHandler, /cacheKey: `v6:/);
+  assert.match(historyHandler, /cacheKey: `v7:/);
 });
 
 test("Home tiles: Production Hours is prod-dept hours, Standard Production Duration is BOM", () => {

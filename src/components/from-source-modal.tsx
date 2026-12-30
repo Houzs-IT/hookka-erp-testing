@@ -98,11 +98,11 @@ export function FromSourceModal({ open, onClose, onSelect }: Props) {
     }
   }, [open]);
 
-  // Fetch PO list (shared cache with procurement pages)
+  // Both lists are read when the picker is opened, not with the page behind it.
   const { data: poResp, loading: poLoading } = useCachedJson<{
     success?: boolean;
     data?: POListItem[];
-  }>("/api/purchase-orders");
+  }>(open ? "/api/purchase-orders/stats" : null); // PO headers: no lines are shown here
   const allPOs: POListItem[] = useMemo(
     () => (poResp?.data ?? []) as POListItem[],
     [poResp],
@@ -112,7 +112,7 @@ export function FromSourceModal({ open, onClose, onSelect }: Props) {
   const { data: grnResp, loading: grnLoading } = useCachedJson<{
     success?: boolean;
     data?: GRNListItem[];
-  }>("/api/grn");
+  }>(open ? "/api/grn" : null);
   const allGRNs: GRNListItem[] = useMemo(
     () => (grnResp?.data ?? []) as GRNListItem[],
     [grnResp],

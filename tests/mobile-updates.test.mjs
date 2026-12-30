@@ -36,7 +36,7 @@ const links = await import(
 const read = (p) =>
   readFileSync(new URL(`../src/pages/m/${p}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const updates = read("screens/UpdatesScreen.tsx");
-const home = read("screens/Home.tsx");
+const home = read("screens/dashboard/HomeDashboard.tsx");
 const sw = read("components/SegmentedSwitch.tsx");
 const announcements = read("screens/AnnouncementsScreen.tsx");
 const layout = read("MobileLayout.tsx");
@@ -66,9 +66,9 @@ test("Phase 6 D6-H3: a module record link opens the record, not the list", () =>
   assert.equal(toMobilePath("/mail-center/t-1"), "/m/mail-center/t-1");
   // literal desktop sub-routes and deeper paths are not record ids
   assert.equal(toMobilePath("/procurement/create"), null);
-  assert.equal(toMobilePath("/procurement/grn"), null);
-  assert.equal(toMobilePath("/sales/new"), "/m/sales");
-  assert.equal(toMobilePath("/sales/abc/edit"), "/m/sales");
+  assert.equal(toMobilePath("/procurement/grn"), "/m/procurement?sec=grn");
+  assert.equal(toMobilePath("/sales/new"), null);
+  assert.equal(toMobilePath("/sales/abc/edit"), null, "the edit form is the full page");
   assert.equal(toMobilePath("/sales/%2e%2e"), null);
 });
 
@@ -118,7 +118,6 @@ test("unsafe or unknown links never navigate", () => {
     "/m/sales/%2e%2e/%2e%2e/admin",
     "/m/sales/%E0%A4%A",
     "/quality",
-    "/settings/users",
     "/sales\n/x",
   ]) {
     assert.equal(toMobilePath(bad), null, String(bad));
@@ -176,7 +175,7 @@ test("switching tabs marks nothing; opening a card marks only that id", () => {
   assert.doesNotMatch(setView, /markRead|markNotificationsRead/);
   assert.match(updates, /if \(isUnread\(n\)\) void feed\.markRead\(\[n\.id\]\)/);
   // Mark-all is an explicit header action only.
-  assert.equal((updates.match(/feed\.markRead\(ids\)/g) ?? []).length, 1);
+  assert.equal((updates.match(/feed\.markAllRead\(\)/g) ?? []).length, 1);
   assert.match(updates, /aria-label="Mark all notifications read"/);
 });
 
@@ -188,7 +187,7 @@ test("no announcement read / ack write anywhere in Updates or the list", () => {
 
 test("links go through toMobilePath, never straight to navigate(n.link)", () => {
   assert.doesNotMatch(updates, /navigate\(n\.link\)/);
-  assert.match(updates, /const target = toMobilePath\(n\.link\);/);
+  assert.match(updates, /const target = noticeTarget\(n\.link\);/);
 });
 
 test("explicit loading, error, empty and no-results states", () => {
@@ -201,7 +200,7 @@ test("explicit loading, error, empty and no-results states", () => {
   assert.match(updates, /const disabled = !feed\.loaded;/);
   // A failed load is not an empty list.
   assert.match(feedHook, /if \(!res\.ok\) return \{ ok: false \};/);
-  assert.match(feedHook, /void loadFeed\(\)\.then\(/);
+  assert.match(feedHook, /void loadFeed\(url\)\.then\(/);
   assert.match(feedHook, /\} else \{\s*setError\(true\);\s*\}/);
 });
 
@@ -214,9 +213,9 @@ test("a refused mark-read is rolled back, not left looking read", () => {
 test("Home bell: no hardcoded dot; real unread only; opens /m/updates", () => {
   assert.doesNotMatch(home, /TODO\(wave-x\): wire to a real notifications surface/);
   assert.doesNotMatch(home, /navigate\("\/m\/announcements"\)/);
-  assert.match(home, /onClick=\{\(\) => navigate\("\/m\/updates"\)\}/);
-  assert.match(home, /\{unreadNotifications > 0 \? \(\s*<span\s*data-testid="mobile-notification-unread-dot"/);
-  assert.match(home, /const \{ unread: unreadNotifications \} = useNotificationFeed\(\);/);
+  assert.match(home, /onBell=\{\(\) => navigate\("\/m\/updates"\)\}/);
+  assert.match(home, /\{unread > 0 \? <span/);
+  assert.match(home, /const unread = useUnreadNotificationCount\(\);/);
 });
 
 // ── SegmentedSwitch badge ──────────────────────────────────────────────────
@@ -225,8 +224,6 @@ test("SegmentedSwitch: badge only for a count > 0, bare label otherwise", () => 
   assert.match(sw, /typeof o\.badge === "number" && o\.badge > 0/);
   assert.match(sw, /\{count > 99 \? "99\+" : count\}/);
   assert.match(sw, /\) : \(\s*<span style=\{\{ display: "block", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" \}\}>\{o\.label\}<\/span>\s*\)\}/); // bare label (Phase 12: in a clipping span so the 44px hit area is not cut)
-  // Home passes no badge, so its switch is unchanged.
-  assert.doesNotMatch(home, /badge:/);
 });
 
 // ── Card: desktop visual language (approved 2026-10-13) ────────────────────
@@ -294,7 +291,9 @@ test("search + filters live in the URL (replace) and a stale search cannot undo 
 
 test("counts and Mark all read ignore search and filters", () => {
   assert.match(updates, /badge: feed\.unread,/);
-  assert.match(updates, /const ids = feed\.items\.filter\(isUnread\)\.map\(\(n\) => n\.id\);/);
+  // The server's count and the server's write: rows not loaded are included.
+  assert.match(updates, /const n = feed\.unread;/);
+  assert.match(updates, /const ok = await feed\.markAllRead\(\);/);
   // Confirm ONLY while something is filtered, through the in-app confirm dialog (no native window.confirm).
   assert.match(updates, /filtering &&\s*!\(await confirm\(\{/);
   assert.doesNotMatch(updates, /window\.confirm/);
@@ -452,7 +451,7 @@ test("Phase 6 D6-H4: a phone opening a desktop url keeps its record, list or das
   assert.equal(to("/dashboard", "?tab=operations"), "/m?view=operations");
   assert.equal(to("/dashboard", "?tab=people"), "/m?view=people");
   assert.equal(to("/dashboard", ""), "/m");
-  assert.equal(to("/finance/forecast", ""), "/m");
+  assert.equal(to("/finance/forecast", ""), null);
   assert.equal(to("/dashboard", "?tab=../x"), "/m");
 });
 
@@ -461,7 +460,9 @@ test("BUG-2026-12-14-834: a voucher approval reminder opens that voucher, tapped
   assert.equal(toMobilePath(pvRemindLink("pv-abc123")), "/m/finance/vouchers/pv-abc123");
   assert.equal(phoneTargetForDesktopPath("/accounting", "?tab=payments&pv=pv-abc123"), "/m/finance/vouchers/pv-abc123");
   assert.equal(toMobilePath("/accounting?tab=payments&pv=a%2F..%2Fb"), "/m/finance/vouchers/a%2F..%2Fb", "the id stays one segment");
-  for (const link of ["/accounting", "/accounting?tab=payments", "/accounting?tab=receipts&pv=x", "/accounting?tab=payments&pv=..", "//evil/accounting?tab=payments&pv=x"]) {
+  assert.equal(toMobilePath("/accounting"), "/m/finance/overview");
+  assert.equal(toMobilePath("/accounting?tab=payments&pv=.."), "/m/finance/vouchers");
+  for (const link of ["/accounting?tab=receipts&pv=x", "//evil/accounting?tab=payments&pv=x"]) {
     assert.equal(toMobilePath(link), null, link);
   }
 });

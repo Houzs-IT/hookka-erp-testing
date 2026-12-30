@@ -20,10 +20,9 @@
 //     leaking the bucket prefix MUST NOT leak another tenant's exports.
 // ---------------------------------------------------------------------------
 
-import * as XLSX from "xlsx";
-import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
+import type { PDFDocument } from "pdf-lib";
 import { putFile, signedDownloadUrl } from "./supabase-storage";
-import { winAnsi } from "./unified-do-invoice-pdf";
+import { winAnsi } from "./win-ansi";
 import { csvSafeText } from "../../lib/csv-cell";
 import { todayYmdMY } from "../../lib/utils";
 
@@ -161,7 +160,8 @@ const DATE_HINT_RE = /(date|_at|At$)/;
  * Date-looking values are formatted as yyyy-mm-dd. Header row is frozen
  * and autofilter is enabled.
  */
-export function buildExcelWorkbook(sheets: ExcelSheet[]): Uint8Array {
+export async function buildExcelWorkbook(sheets: ExcelSheet[]): Promise<Uint8Array> {
+  const XLSX = await import("xlsx");
   const wb = XLSX.utils.book_new();
 
   for (const sheet of sheets.length > 0 ? sheets : [{ name: "Sheet1", rows: [] }]) {
@@ -284,6 +284,7 @@ export type PdfSimpleTable = {
  * dump the assistant generates.
  */
 export async function buildSimpleTablePdf(opts: PdfSimpleTable): Promise<Uint8Array> {
+  const { PDFDocument, StandardFonts, rgb } = await import("pdf-lib");
   const doc = await PDFDocument.create();
   const helv = await doc.embedFont(StandardFonts.Helvetica);
   const helvBold = await doc.embedFont(StandardFonts.HelveticaBold);
@@ -409,7 +410,7 @@ function drawTableRow(
   y: number,
   colWidth: number,
   size: number,
-  color: ReturnType<typeof rgb>,
+  color: import("pdf-lib").Color,
 ): void {
   for (let i = 0; i < cells.length; i++) {
     const raw = cells[i] ?? "";
@@ -460,11 +461,7 @@ function clipText(
  * tenancy by itself).
  */
 function uniqueId(): string {
-  // crypto.randomUUID is available in Workers and Node 19+.
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  return crypto.randomUUID();
 }
 
 /**

@@ -15,7 +15,10 @@
 import { employedDuring } from "../../lib/employment";
 import { Hono } from "hono";
 import type { Context } from "hono";
-import { runSelfApply, memoizeSelfApply, selfApplyForRead } from "../lib/self-apply";
+import { runSelfApply, memoizeSelfApply, selfApplyForRead, onceSelfApply } from "../lib/self-apply";
+import { saveWithNumber } from "../lib/monthly-number";
+import { dueDateForCustomer } from "../lib/invoice-due";
+import { isUniqueViolation } from "../lib/supplier-binding-unique";
 import { countedRmMonths, rmStockKeys } from "../../lib/rm-closed-month";
 import { ensurePiReceivedDate, parsePurchaseBasis, purchaseDateFor, receivedDocDate } from "../lib/pi-received-date";
 import { roundUnitPriceSen } from "../../lib/unit-price";
@@ -37,6 +40,8 @@ import { parseDebtorCode } from "../../lib/debtor";
 import { depreciationUndoBlock, depreciationUndoLegs } from "../../lib/fixed-asset-undo";
 import { invoiceIssuedSen, splitOutstandingByNotes, sumIssuedNotesByInvoice } from "../../lib/invoice-notes";
 import { sharedReads } from "../lib/shared-reads";
+import { freshReads } from "../lib/db-reads";
+import { closedMonthReport, isClosedPeriod, CLOSED_MONTH_TABLE } from "../lib/closed-month";
 import { ifAbsent } from "../lib/absent-schema";
 import { asAtNow, notesAfter, otherPartyPaymentsAfter, owedAt, receiptsAfter, receiptsAheadOf, supplierPaymentsAfter, supplierPaymentsAheadOf } from "../lib/aging-as-at";
 import { defaultPnlBucket, pnlBucketFor } from "../../lib/pnl-bucket";
@@ -177,11 +182,16 @@ import { buildSupplierPaymentCreate, buildSupplierPaymentLifecycle, buildSupplie
 // through its ONE upload/delete path, behind the voucher's own rules.
 import { storeUploadedFile, removeStoredFile } from "./files";
 import { capList } from "../lib/list-cap";
+import { rowsForIds } from "../lib/older-list";
+import { OR_FROM, OR_LISTED, PV_AP_VOIDED, PV_FROM, PV_LISTED, cutDocPage, readDocPage, receiptCounts, voucherCounts, voucherSummary, vouchersWithBill } from "../lib/voucher-lists";
 import { casGuardSql, isCasMiss } from "../lib/status-cas";
 import { grantsApprove, pvRemindLink, pvRemindNotificationId, remindTooSoonMessage, remindWaitMinutes } from "../lib/pv-remind";
 import { getUserOverride } from "../lib/user-permissions";
-import { todayYmdMY } from "../../lib/utils";
+import { todayYmdMY, monthYmdMY, mytWallClock } from "../../lib/utils";
+import { isYmd } from "../../lib/po-supplier-dates";
 import { CN_PER_INVOICE_SQL, ensureCnAllocations, foldCnRowsByNote } from "../lib/cn-allocations";
+import { isNoAnswer } from "../lib/supabase-compat";
+import { stopIfRefused, whole } from "../lib/refused-reads";
 
 const app = new Hono<Env>();
 
@@ -195,7 +205,9 @@ const REPORT_SETTING_WRITES: readonly RegExp[] = [
   /^\/pnl\/section-map$/, /^\/bs\/section-map$/, /^\/coa(\/rename)?$/,
   /^\/stock-take$/, /^\/fg-valuation-mode$/, /^\/rm-valuation-mode$/, /^\/material-opening-stock$/,
   /^\/opening-balance(\/.*)?$/, /^\/opening-date$/,
-  /^\/year-close$/, /^\/fiscal-years\/.+$/, /^\/stock\/close-post$/,
+  /^\/year-close$/, /^\/fiscal-years\/.+$/, /^\/stock\/close-post$/, /^\/cashflow\/map$/,
+  // Moves ledger rows to another account in place: the ledger's counts stay.
+  /^\/trade-finance\/interest-account-repoint$/,
 ];
 app.use("*", async (c, next) => {
   await next();
@@ -369,7 +381,7 @@ function genId(prefix: string): string {
 }
 
 // JE-YYMM-NNNN — the prefix is Settings' (Document Numbering), the run the
-// month's count + 1 as always (nextSelfNumber).
+// month's highest + 1 (nextSelfNumber).
 async function nextJeNo(db: D1Database): Promise<string> {
   return nextSelfNumber(db, "JE");
 }
@@ -923,8 +935,9 @@ app.get("/aging", async (c) => {
   // change is never served: "|due" (2026-10-17) — purchase-invoice docs carry
   // their due date (Creditor Aging's Next Due); "|notes" (2026-10-17) — a
   // credit / debit note is its own Debtor Aging line; "|code" (2026-10-17) —
-  // every row carries its party's code.
-  const cacheKey = coFilter.active ? `company:${coFilter.orgId}|due|notes|code` : "|due|notes|code";
+  // every row carries its party's code. The month (Malaysia) is in the key
+  // because the buckets move on the 1st with nothing written.
+  const cacheKey = `${coFilter.active ? `company:${coFilter.orgId}` : ""}|due|notes|code|${monthYmdMY()}`;
   // As at a past date (owner 2026-10-17): ?asOf=YYYY-MM-DD before today rolls
   // every item back from today (src/api/lib/aging-as-at.ts) — built fresh,
   // never cached. Absent / today / later = today's aging, cached as before.
@@ -1530,7 +1543,7 @@ app.post("/journals", async (c) => {
     }
 
     const id = genId("je");
-    const entryNo = await nextJeNo(c.var.DB);
+    const readNext = () => nextJeNo(c.var.DB);
     const createdBy = body.createdBy || "admin";
     const orgId = getOrgId(c);
 
@@ -1538,12 +1551,12 @@ app.post("/journals", async (c) => {
     // read scoping without write stamping is only half a boundary: a second
     // tenant's journals would land labelled 'hookka' and then be hidden from
     // the tenant that created them.
-    await c.var.DB.prepare(
+    await saveWithNumber(await readNext(), readNext, (no) => c.var.DB.prepare(
       `INSERT INTO journal_entries (id, entryNo, date, description, reference, status, createdBy, orgId)
        VALUES (?, ?, ?, ?, ?, 'DRAFT', ?, ?)`,
     )
-      .bind(id, entryNo, date, description, normaliseReference(body.reference), createdBy, orgId)
-      .run();
+      .bind(id, no, date, description, normaliseReference(body.reference), createdBy, orgId)
+      .run());
 
     const inserts = lines.map(
       (l: {
@@ -1584,8 +1597,16 @@ app.post("/journals", async (c) => {
       { success: true, data: rowToJournal(entry!, lineRows.results ?? []) },
       201,
     );
-  } catch {
-    return c.json({ success: false, error: "Invalid request body" }, 400);
+  } catch (err) {
+    if (err instanceof SyntaxError) {
+      return c.json({ success: false, error: "Invalid request body" }, 400);
+    }
+    console.error("[POST /api/accounting/journals] failed:", err);
+    if (isUniqueViolation(err)) {
+      return c.json({ success: false, error: "Another journal took this number at the same moment. Nothing was saved. Save again." }, 409);
+    }
+    const reason = err instanceof Error ? err.message : String(err);
+    return c.json({ success: false, error: `Failed to save the journal: ${reason.slice(0, 300)}` }, 500);
   }
 });
 
@@ -2530,7 +2551,7 @@ app.post("/purchase-credit-notes", async (c) => {
     const now = new Date().toISOString();
     const cnDate = /^\d{4}-\d{2}-\d{2}$/.test(body.date ?? "")
       ? (body.date as string)
-      : now.slice(0, 10);
+      : todayYmdMY();
     await c.var.DB.prepare(
       `INSERT INTO purchase_credit_notes
          (id, noteNumber, supplierId, supplierName, purchaseInvoiceId, piNo,
@@ -4816,7 +4837,19 @@ export async function sweepOtherPartyBillGl(
   const fixed: { billNo: string; totalSen: number }[] = [];
   const skippedOb: { billNo: string; reason: string }[] = [];
   const statements: D1PreparedStatement[] = [];
+  // Which bills have GL, asked once; only the others are looked at one by one.
+  const glRes = await db.prepare(
+    `SELECT sourceId, SUM(debitSen) AS d, SUM(creditSen) AS cr FROM ledger_journal_entries
+      WHERE hidden = 0 AND sourceType LIKE 'other_party_bill%'
+      GROUP BY sourceId`,
+  ).all<{ sourceId?: string; source_id?: string; d: number; cr: number }>();
+  const hasGl = new Set(
+    (glRes.results ?? [])
+      .filter((l) => (Number(l.d) || 0) !== 0 || (Number(l.cr) || 0) !== 0)
+      .map((l) => l.sourceId ?? l.source_id),
+  );
   for (const b of billsRes.results ?? []) {
+    if (hasGl.has(b.billNo)) continue;
     const legRes = await db.prepare(
       `SELECT COALESCE(SUM(debitSen),0) AS d, COALESCE(SUM(creditSen),0) AS cr FROM ledger_journal_entries
         WHERE sourceId = ? AND hidden = 0 AND sourceType LIKE 'other_party_bill%'`,
@@ -5044,7 +5077,7 @@ app.get("/corrections", async (c) => {
   if (denied) return denied;
   const orgId = getOrgId(c);
   const month = c.req.query("month") || ""; // YYYY-MM of the correction (postedAt), blank = last 90 days
-  const since = month && /^\d{4}-\d{2}$/.test(month) ? `${month}-01` : new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10);
+  const since = month && /^\d{4}-\d{2}$/.test(month) ? `${month}-01` : new Date(mytWallClock().getTime() - 90 * 86400000).toISOString().slice(0, 10);
   const until = month && /^\d{4}-\d{2}$/.test(month) ? `${month}-31T23:59:59` : "9999-12-31";
   const res = await c.var.DB.prepare(
     `SELECT sourceType, sourceId, actorUserId, MIN(postedAt) AS posted_at,
@@ -5532,14 +5565,15 @@ app.get("/audit-log", async (c) => {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
   const orgId = getOrgId(c);
-  const rows =
+  const rows = capList(
+    c,
     (
       await c.var.DB.prepare(
         `SELECT id, sourceType, sourceId, state, actionAt, actorUserId
            FROM document_lifecycle
           WHERE orgId = ? AND state <> 'ACTIVE'
           ORDER BY actionAt DESC
-          LIMIT 1000`,
+          LIMIT 1001`,
       )
         .bind(orgId)
         .all<{
@@ -5550,7 +5584,9 @@ app.get("/audit-log", async (c) => {
           actionAt: string | null;
           actorUserId: string | null;
         }>()
-    ).results ?? [];
+    ).results,
+    1000,
+  );
 
   // Enrich each entry with the human-readable reference + party/amount/date by
   // looking up the source document per type. sourceId is the doc id for
@@ -6752,6 +6788,7 @@ app.get("/year-close/preview", async (c) => {
   const fySched = await getFySchedule(c.var.DB);
   const fyEndIso =
     c.req.query("fyEnd") || lastEndedFyeIso(new Date(), fySched);
+  if (!isYmd(fyEndIso)) return c.json({ success: false, error: "The year end must be a date, like 2026-12-31." }, 400);
   const fyeMonth = Number(fyEndIso.slice(5, 7));
   const orgId = getOrgId(c);
   const alreadyClosed = await ledgerHasSource(
@@ -6924,6 +6961,7 @@ app.post("/year-close", async (c) => {
       fyEnd?: string;
     };
     const fyEndIso = body.fyEnd || lastEndedFyeIso(new Date(), await getFySchedule(c.var.DB));
+    if (!isYmd(fyEndIso)) return c.json({ success: false, error: "The year end must be a date, like 2026-12-31." }, 400);
     const today = todayYmdMY();
     if (fyEndIso >= today) {
       return c.json(
@@ -7276,6 +7314,14 @@ async function stockSummary(
   return stockSummaryRange(db, orgId, periodStartYm(period), periodEndYm(period));
 }
 
+// What valuing a month's WIP / FG by production order reads besides the materials.
+// Started together with them: one after the other the screen waited for both.
+function valuationReads(db: Env["Variables"]["DB"]) {
+  const reads = Promise.all([loadDocDateResolver(db), getPnlSectionMap(db)]);
+  reads.catch(() => {}); // a month that is not valued never awaits it
+  return reads;
+}
+
 // Window form (FY-YTD and arbitrary spans for the Phase-5 statement).
 //
 // Stage 2 (owner rule 2026-07-01; design doc
@@ -7300,7 +7346,8 @@ async function stockSummaryRange(
   fg: { openingSen: number; closingSen: number };
   totals: { openingSen: number; purchasesSen: number; consumptionSen: number; closingSen: number };
 }> {
-  const lastYm = endYm ?? new Date().toISOString().slice(0, 7);
+  const lastYm = endYm ?? monthYmdMY();
+  const value = valuationReads(db);
   const data = await loadMaterialCostData(db, orgId, lastYm);
   const w = materialWindow(data, startYm, endYm);
   // A month-end the Stock Take leaves blank: the same production-order FG / WIP
@@ -7312,7 +7359,7 @@ async function stockSummaryRange(
   let blankOpen: { wip: number | null; fg: number | null } | null = null;
   let blankClose: { wip: number | null; fg: number | null } | null = null;
   if (blankStockParts(openYm, data, openingDate) || blankStockParts(closeYm, data, openingDate)) {
-    const [dc, override] = await Promise.all([loadDocDateResolver(db), getPnlSectionMap(db)]);
+    const [dc, override] = await value;
     [blankOpen, blankClose] = await Promise.all([
       blankMonthStock(db, orgId, openYm, data, dc, override),
       blankMonthStock(db, orgId, closeYm, data, dc, override),
@@ -7405,7 +7452,7 @@ app.post("/stock/close-post", async (c) => {
     if (!/^\d{4}-\d{2}$/.test(month)) {
       return c.json({ success: false, error: "month must be YYYY-MM" }, 400);
     }
-    const today = new Date().toISOString().slice(0, 7);
+    const today = monthYmdMY();
     if (month > today) {
       return c.json({ success: false, error: `Cannot close stock for a future month (${month})` }, 400);
     }
@@ -7517,17 +7564,33 @@ app.post("/stock/close-post", async (c) => {
   }
 });
 
-app.get("/stock-summary", async (c) => {
+// A month still open is the same replay of materials and orders the P&L keeps a copy of
+// (2.5–5 s, most of it the Worker's own work): the kept copy at once, renewed behind.
+// A month over keeps its own copy (closedReport), rebuilt before the answer.
+app.get("/stock-summary", (c) => {
+  const period = c.req.query("period") || "all";
+  return isClosedPeriod(period, todayYmdMY())
+    ? stockSummaryResponse(c)
+    : reportSnapshot(c, "stock-summary", stockSummaryResponse, false, closedReportSources());
+});
+async function stockSummaryResponse(c: AccountingCtx): Promise<Response> {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
   const orgId = getOrgId(c);
   const period = c.req.query("period") || undefined;
-  const { rows, wip, fg, totals } = await stockSummary(c.var.DB, orgId, period);
+  const data = await closedReport(c, "stock-summary", period ?? "all", (db) =>
+    stockSummaryData(sharedReads(db), orgId, period),
+  );
+  return c.json({ success: true, data });
+}
+
+async function stockSummaryData(db: Env["Variables"]["DB"], orgId: string, period: string | undefined) {
+  const { rows, wip, fg, totals } = await stockSummary(db, orgId, period);
   // Has this month's closing stock been posted? (informational for the UI)
   let posted = false;
   if (period && /^\d{4}-\d{2}$/.test(period)) {
     try {
-      const row = await c.var.DB.prepare(
+      const row = await db.prepare(
         `SELECT 1 AS x FROM ledger_journal_entries
           WHERE sourceType = 'closing_stock' AND sourceId LIKE ? AND orgId = ? LIMIT 1`,
       )
@@ -7539,24 +7602,21 @@ app.get("/stock-summary", async (c) => {
     }
   }
   // Attach the group description + mapped COA accounts for display.
-  const stockMap = await getStockMap(c.var.DB);
-  return c.json({
-    success: true,
-    data: {
-      period: period ?? "all",
-      rows: rows.map((r) => ({
-        ...r,
-        description: GROUP_DESCRIPTIONS[r.group] ?? r.group,
-        accounts: stockMap.rm[r.group] ?? stockMap.rmDefault,
-        balanced: r.openingSen + r.purchasesSen - r.consumptionSen === r.closingSen,
-      })),
-      wip,
-      fg,
-      totals,
-      posted,
-    },
-  });
-});
+  const stockMap = await getStockMap(db);
+  return {
+    period: period ?? "all",
+    rows: rows.map((r) => ({
+      ...r,
+      description: GROUP_DESCRIPTIONS[r.group] ?? r.group,
+      accounts: stockMap.rm[r.group] ?? stockMap.rmDefault,
+      balanced: r.openingSen + r.purchasesSen - r.consumptionSen === r.closingSen,
+    })),
+    wip,
+    fg,
+    totals,
+    posted,
+  };
+}
 
 // ---------------------------------------------------------------------------
 // PRODUCT-LINE COST AGGREGATION (Phase 4.5, 2026-06) — split the
@@ -7676,15 +7736,16 @@ app.get("/cost-by-line", async (c) => {
 // completed — which no longer fed anything: since #829 an unkeyed month's WIP
 // is the production-order valuation.)
 // ---------------------------------------------------------------------------
-app.get("/wip-detail", async (c) => {
+app.get("/wip-detail", (c) => reportSnapshot(c, "wip-detail", wipDetailResponse, false, closedReportSources()));
+async function wipDetailResponse(c: AccountingCtx): Promise<Response> {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
-  const db = c.var.DB;
+  const db = sharedReads(c.var.DB);
   const orgId = getOrgId(c);
   const q = c.req.query("asOf") || "";
   const ym = /^\d{4}-\d{2}$/.test(q) ? q : runningMonthYm();
-  const data = await loadMaterialCostData(db, orgId, ym);
-  const openingDate = await getOpeningDate(db);
+  const value = valuationReads(db);
+  const [data, openingDate] = await Promise.all([loadMaterialCostData(db, orgId, ym), getOpeningDate(db)]);
   // The line as the Stock Summary would show it without the orders: the
   // keyed figure, else the material window's own.
   const windowSen = materialWindow(data, ym, ym).wipCloseSen;
@@ -7693,7 +7754,7 @@ app.get("/wip-detail", async (c) => {
   if (!productionValuedMonth(ym, data, openingDate)) return c.json({ success: true, data: none });
   let live: LiveStock;
   try {
-    const [dc, override] = await Promise.all([loadDocDateResolver(db), getPnlSectionMap(db)]);
+    const [dc, override] = await value;
     live = await liveStockFor(db, orgId, ym, data, dc, override);
   } catch {
     return c.json({ success: true, data: none }); // unreadable → the line as the Stock Summary falls back to
@@ -7711,7 +7772,7 @@ app.get("/wip-detail", async (c) => {
       totalSen: live.wipSen,
     },
   });
-});
+}
 
 // ---------------------------------------------------------------------------
 // CLEANUP REPORT (Phase 4.7, 2026-06) — surface data that can't be
@@ -7890,7 +7951,10 @@ async function labourDeptAggFor(
         eisEmployeeSen: 0,
       }));
       return { byDept: tdByDept, map: tdMap };
-    } catch { /* unreadable → the whole-month figures below, as before */ }
+    } catch (e) {
+      if (isNoAnswer(e)) throw e; // a whole month's pay against part of a month's sales is a wrong profit
+      /* unreadable → the whole-month figures below, as before */
+    }
   }
   let byDept: LabourDeptAgg[] = [];
   let map: LabourMap | null = null;
@@ -7898,11 +7962,14 @@ async function labourDeptAggFor(
     const agg = await aggregateLabour(db, ym, orgId);
     byDept = agg.byDept;
     map = agg.map;
-  } catch { /* payslips table absent → dry-run below */ }
+  } catch (e) {
+    if (isNoAnswer(e)) throw e;
+    /* payslips table absent → dry-run below */
+  }
   if (!byDept.length) {
     try {
       if (!map) map = await getLabourMap(db);
-      const proj = await projectedLabourByDept(db, ym);
+      const proj = await whole(db, () => projectedLabourByDept(db, ym));
       byDept = proj.map((d) => ({
         departmentCode: d.departmentCode,
         account: (map as LabourMap).byDept[d.departmentCode] ?? (map as LabourMap).fallback,
@@ -7919,7 +7986,10 @@ async function labourDeptAggFor(
         socsoEmployeeSen: 0,
         eisEmployeeSen: 0,
       }));
-    } catch { byDept = []; }
+    } catch (e) {
+      if (isNoAnswer(e)) throw e;
+      byDept = [];
+    }
   }
   return { byDept, map };
 }
@@ -8068,7 +8138,7 @@ async function glWindowSignedUntimed(
     startYm,
     endYm,
     openingYm: obDate ? obDate.slice(0, 7) : null,
-    nowYm: new Date().toISOString().slice(0, 7),
+    nowYm: monthYmdMY(),
     recordedYms: new Set(), // recording is handled per account below
   })) {
     dc.labourMemo ??= new Map();
@@ -9508,9 +9578,21 @@ function buildPnlRows(p: PnlWindow, y: PnlWindow, editable = false) {
     r.estFrom = l.estFrom;
   };
 
-  // SALES
+  // An account is paired with its year amount by code, never by position. One
+  // that has an amount this year but none in the period gets its line too, or
+  // the year column's lines do not add up to its total.
+  type Acct = { code: string; name: string; amountSen: number };
+  const ofYear = (list: Acct[], code: string) => list.find((x) => x.code === code)?.amountSen ?? 0;
+  const withYear = <L extends Acct>(inPeriod: L[], inYear: L[]): L[] => {
+    const have = new Set(inPeriod.map((l) => l.code));
+    return [...inPeriod, ...inYear.filter((l) => l.amountSen !== 0 && !have.has(l.code)).map((l) => ({ ...l, amountSen: 0, estSen: 0 }))];
+  };
+
+  // SALES, in the year's order: the order of the Monthly P&L.
   g("SALES", 0, p.netSalesSen, y.netSalesSen, "NET SALES", "REVENUE");
-  for (let i = 0; i < p.revLines.length; i++) line(p.revLines[i].name, 1, p.revLines[i].amountSen, y.revLines[i]?.amountSen ?? 0, p.revLines[i].code, "REVENUE");
+  const place = new Map(y.revLines.map((l, i) => [l.code, i]));
+  const sales = withYear(p.revLines, y.revLines).sort((a, b) => (place.get(a.code) ?? 999) - (place.get(b.code) ?? 999));
+  for (const l of sales) line(l.name, 1, l.amountSen, ofYear(y.revLines, l.code), l.code, "REVENUE");
   rows.push({ kind: "gap", depth: 0, label: "" });
 
   // COST OF GOODS SOLD
@@ -9518,8 +9600,9 @@ function buildPnlRows(p: PnlWindow, y: PnlWindow, editable = false) {
   line("OPENING STOCK - FINISHED GOODS", 1, p.fgOpen, y.fgOpen);
   // Raw materials sub-group
   g("RAW MATERIALS", 1, p.rmConsumedSen, y.rmConsumedSen, "TOTAL RAW MATERIALS");
-  for (let i = 0; i < p.rmGroups.length; i++) {
-    const pg = p.rmGroups[i];
+  const boughtThisYear = y.rmGroups.filter((x) => !p.rmGroups.some((pg) => pg.group === x.group))
+    .map((x) => ({ ...x, openingSen: 0, purchasesSen: 0, closingSen: 0 }));
+  for (const pg of [...p.rmGroups, ...boughtThisYear].sort((a, b) => a.group.localeCompare(b.group))) {
     const yg = y.rmGroups.find((x) => x.group === pg.group);
     g(pg.description, 2, pg.openingSen + pg.purchasesSen - pg.closingSen, yg ? yg.openingSen + yg.purchasesSen - yg.closingSen : 0, `TOTAL ${pg.description}`);
     line("OPENING STOCK", 3, pg.openingSen, yg?.openingSen ?? 0);
@@ -9530,10 +9613,10 @@ function buildPnlRows(p: PnlWindow, y: PnlWindow, editable = false) {
   line("SST CHARGES", 1, p.sstSen, y.sstSen, undefined, undefined, "706-0000");
   // Direct labour
   g("DIRECT LABOUR", 1, p.labourSen, y.labourSen, "TOTAL DIRECT LABOUR", "DIRECT_LABOUR");
-  for (let i = 0; i < p.labourLines.length; i++) line(p.labourLines[i].name, 2, p.labourLines[i].amountSen, y.labourLines.find((x) => x.code === p.labourLines[i].code)?.amountSen ?? 0, p.labourLines[i].code, "DIRECT_LABOUR");
+  for (const l of withYear(p.labourLines, y.labourLines)) line(l.name, 2, l.amountSen, ofYear(y.labourLines, l.code), l.code, "DIRECT_LABOUR");
   // Factory overhead
   g("FACTORY OVERHEAD", 1, p.overheadSen, y.overheadSen, "TOTAL FACTORY OVERHEAD", "FACTORY_OVERHEAD");
-  for (let i = 0; i < p.overheadLines.length; i++) { line(p.overheadLines[i].name, 2, p.overheadLines[i].amountSen, y.overheadLines.find((x) => x.code === p.overheadLines[i].code)?.amountSen ?? 0, p.overheadLines[i].code, "FACTORY_OVERHEAD"); markEst(p.overheadLines[i]); }
+  for (const l of withYear(p.overheadLines, y.overheadLines)) { line(l.name, 2, l.amountSen, ofYear(y.overheadLines, l.code), l.code, "FACTORY_OVERHEAD"); markEst(l); }
   // WIP movement
   g("WORK IN PROGRESS", 1, p.wipOpen - p.wipClose, y.wipOpen - y.wipClose, "WIP MOVEMENT (net)");
   line("WIP - OPENING", 2, p.wipOpen, y.wipOpen);
@@ -9544,20 +9627,22 @@ function buildPnlRows(p: PnlWindow, y: PnlWindow, editable = false) {
   rows.push({ kind: "gap", depth: 0, label: "" });
 
   // OTHER INCOME
-  if (editable || p.otherIncomeLines.length > 0 || p.otherIncomeSen !== 0) {
+  const otherIncome = withYear(p.otherIncomeLines, y.otherIncomeLines);
+  if (editable || otherIncome.length > 0 || p.otherIncomeSen !== 0) {
     g("OTHER INCOME", 0, p.otherIncomeSen, y.otherIncomeSen, "TOTAL OTHER INCOME", "OTHER_INCOME");
-    for (let i = 0; i < p.otherIncomeLines.length; i++) line(p.otherIncomeLines[i].name, 1, p.otherIncomeLines[i].amountSen, y.otherIncomeLines.find((x) => x.code === p.otherIncomeLines[i].code)?.amountSen ?? 0, p.otherIncomeLines[i].code, "OTHER_INCOME");
+    for (const l of otherIncome) line(l.name, 1, l.amountSen, ofYear(y.otherIncomeLines, l.code), l.code, "OTHER_INCOME");
   }
 
   // OPERATING EXPENSES — Salaries & Contribution grouped, rest as lines.
   g("OPERATING EXPENSES", 0, p.expenseSen, y.expenseSen, "TOTAL EXPENSES", "OPERATING_EXPENSE");
-  const pSal = p.expenseLines.filter((l) => l.salary);
+  const expenses = withYear(p.expenseLines, y.expenseLines);
+  const pSal = expenses.filter((l) => l.salary);
   const ySalSum = y.expenseLines.filter((l) => l.salary).reduce((s, l) => s + l.amountSen, 0);
   if (editable || pSal.length > 0) {
     g("SALARIES & CONTRIBUTION", 1, pSal.reduce((s, l) => s + l.amountSen, 0), ySalSum, "TOTAL SALARIES & CONTRIBUTION", "OPEX_SALARIES");
-    for (const l of pSal) { line(l.name, 2, l.amountSen, y.expenseLines.find((x) => x.code === l.code)?.amountSen ?? 0, l.code, "OPEX_SALARIES"); markEst(l); }
+    for (const l of pSal) { line(l.name, 2, l.amountSen, ofYear(y.expenseLines, l.code), l.code, "OPEX_SALARIES"); markEst(l); }
   }
-  for (const l of p.expenseLines.filter((x) => !x.salary)) { line(l.name, 1, l.amountSen, y.expenseLines.find((x) => x.code === l.code)?.amountSen ?? 0, l.code, "OPERATING_EXPENSE"); markEst(l); }
+  for (const l of expenses.filter((x) => !x.salary)) { line(l.name, 1, l.amountSen, ofYear(y.expenseLines, l.code), l.code, "OPERATING_EXPENSE"); markEst(l); }
   rows.push({ kind: "grandtotal", depth: 0, label: "NET PROFIT / (LOSS)", periodSen: p.netProfitSen, ytdSen: y.netProfitSen });
   return rows;
 }
@@ -9579,11 +9664,11 @@ function buildPnlRows(p: PnlWindow, y: PnlWindow, editable = false) {
 // clears the copies (REPORT_SETTING_WRITES). Daily Cash Position stays live.
 // ---------------------------------------------------------------------------
 type AccountingCtx = Context<Env>;
-const REPORT_SNAPSHOT_TABLE = "accounting_report_snapshot";
+export const REPORT_SNAPSHOT_TABLE = "accounting_report_snapshot";
 // Bump when a view's response SHAPE (or what its figures mean) changes — the
 // freshness probe watches tables, so a code change alone retires no copy.
 // v2: the Balance Sheet's accounts carry their Chart of Accounts parent (2026-10-21).
-const REPORT_SNAPSHOT_V = "v2";
+const REPORT_SNAPSHOT_V = "v3";
 const REPORT_SNAPSHOT_MAX_AGE_MS = 15 * 60 * 1000;
 // The P&L replay's tables plus what the statements, the Balance Sheet and the
 // material replay read besides (a table with no timestamp column is skipped by
@@ -9604,6 +9689,41 @@ class ReportNotStored extends Error {
     this.body = body;
   }
 }
+// The table must exist before withSnapshot reads it (readSnapshot is not
+// guarded) — the shape of the other accounting snapshots.
+export const ensureReportSnapshotTable = onceSelfApply("accounting-report-snapshot", [
+  `CREATE TABLE IF NOT EXISTS ${REPORT_SNAPSHOT_TABLE} (
+     org_id TEXT NOT NULL,
+     cache_key TEXT NOT NULL DEFAULT '',
+     data TEXT NOT NULL,
+     built_from TEXT NOT NULL,
+     built_at TEXT NOT NULL DEFAULT '',
+     refresh_count INTEGER NOT NULL DEFAULT 0,
+     PRIMARY KEY (org_id, cache_key)
+   )`,
+]);
+export const ensureOverviewSnapshotTable = onceSelfApply("accounting-overview-snapshot", [
+  `CREATE TABLE IF NOT EXISTS accounting_overview_snapshot (
+     org_id TEXT NOT NULL,
+     cache_key TEXT NOT NULL DEFAULT '',
+     data TEXT NOT NULL,
+     built_from TEXT NOT NULL,
+     built_at TEXT NOT NULL DEFAULT '',
+     refresh_count INTEGER NOT NULL DEFAULT 0,
+     PRIMARY KEY (org_id, cache_key)
+   )`,
+]);
+export const ensureDashboardSnapshotTable = onceSelfApply("accounting-dashboard-snapshot", [
+  `CREATE TABLE IF NOT EXISTS accounting_dashboard_snapshot (
+     org_id TEXT NOT NULL,
+     cache_key TEXT NOT NULL DEFAULT '',
+     data TEXT NOT NULL,
+     built_from TEXT NOT NULL,
+     built_at TEXT NOT NULL DEFAULT '',
+     refresh_count INTEGER NOT NULL DEFAULT 0,
+     PRIMARY KEY (org_id, cache_key)
+   )`,
+]);
 async function reportSnapshot(
   c: AccountingCtx,
   view: string,
@@ -9617,19 +9737,7 @@ async function reportSnapshot(
   if (live) return respond(c);
   const db = c.var.DB;
   const { withSnapshot } = await import("../lib/snapshot");
-  // The table must exist before withSnapshot reads it (readSnapshot is not
-  // guarded) — the shape of the other accounting snapshots.
-  await db.prepare(
-    `CREATE TABLE IF NOT EXISTS ${REPORT_SNAPSHOT_TABLE} (
-       org_id TEXT NOT NULL,
-       cache_key TEXT NOT NULL DEFAULT '',
-       data TEXT NOT NULL,
-       built_from TEXT NOT NULL,
-       built_at TEXT NOT NULL DEFAULT '',
-       refresh_count INTEGER NOT NULL DEFAULT 0,
-       PRIMARY KEY (org_id, cache_key)
-     )`,
-  ).run();
+  await ensureReportSnapshotTable(db);
   const orgId = getOrgId(c);
   // Every query parameter is part of the copy's identity (period, line, fy,
   // anchor, the company filter…), and the running month — a new month is a
@@ -9661,7 +9769,7 @@ async function reportSnapshot(
       // ask again once the rebuild has landed (owner 2026-11-10: the Monthly
       // P&L's Edit forecast saves, then reads this copy back; as the Financial
       // Dashboard, #1280, src/lib/stale-refresh.ts).
-      { staleWhileRevalidate: true, maxAgeMs: REPORT_SNAPSHOT_MAX_AGE_MS, onServedStale: (copy) => { served.stale = copy; }, onCopy: (at) => { served.builtAt = at; } },
+      { staleWhileRevalidate: !c.get("freshCopy"), maxAgeMs: REPORT_SNAPSHOT_MAX_AGE_MS, onServedStale: (copy) => { served.stale = copy; }, onCopy: (at) => { served.builtAt = at; } },
     );
     return c.json({ ...payload, ...(served.stale ? { stale: served.stale } : {}), ...(served.builtAt ? { builtAt: served.builtAt } : {}) });
   } catch (e) {
@@ -9674,6 +9782,55 @@ async function reportSnapshot(
 // The next open computes afresh (a missing table = nothing stored yet).
 async function clearReportSnapshots(db: Env["Variables"]["DB"], orgId: string): Promise<void> {
   await db.prepare(`DELETE FROM ${REPORT_SNAPSHOT_TABLE} WHERE org_id = ?`).bind(orgId).run().catch(() => {});
+  await db
+    .prepare(`DELETE FROM ${CLOSED_MONTH_TABLE} WHERE org_id = ? AND (cache_key LIKE 'cashflow-statement:%' OR cache_key LIKE 'stock-summary:%' OR cache_key LIKE 'pl-trend-month-%')`)
+    .bind(orgId)
+    .run()
+    .catch(() => {});
+}
+
+// Stock Summary and the Cash Flow statement of a month already over are kept
+// (closedMonthReport): rebuilt before the answer when a table below changes.
+// Both replay the material and production engines, hence the long list.
+const closedReportSources = (): readonly string[] => [
+  ...new Set([
+    ...reportSnapshotSourceTables(),
+    ...FORECAST_SNAPSHOT_SOURCES,
+    "cost_ledger", "stock_take", "stock_take_item_alias", "stock_adjustments", "wip_items",
+    "pnl_historical", "fixed_asset_depreciation", "journal_entries", "journal_lines",
+    "payment_vouchers", "payment_voucher_lines", "payment_voucher_allocs",
+    "official_receipts", "official_receipt_lines", "other_parties", "other_party_bill_items",
+    "fund_transfers", "bank_statement_lines", "bank_line_leg_splits",
+    "bom_templates", "bom_versions", "bom_components",
+    "consignment_orders", "consignment_items", "consignment_notes", "delivery_order_items",
+  ]),
+];
+// The probe reads only updated_at / created_at and the ledger has neither, so
+// its row count, hidden count and newest posting are part of the copy's key.
+async function closedReport<T extends Record<string, unknown>>(
+  c: AccountingCtx,
+  report: string,
+  period: string,
+  compute: (db: D1Database) => Promise<T>,
+): Promise<T> {
+  const orgId = getOrgId(c);
+  const todayYmd = todayYmdMY();
+  if (!isClosedPeriod(period, todayYmd)) return compute(c.var.DB);
+  const ledger = await freshReads(c.var.DB)
+    .prepare("SELECT COUNT(*) AS n, COALESCE(SUM(hidden), 0) AS h, MAX(postedAt) AS p FROM ledger_journal_entries WHERE orgId = ?")
+    .bind(orgId)
+    .first<{ n: number; h: number; p: string | null }>();
+  return closedMonthReport(
+    c.var.DB,
+    orgId,
+    // v: bump when the answer's shape or meaning changes (the probe cannot see code).
+    { report, period, params: { v: "1", ledger: `${ledger?.n}:${ledger?.h}:${ledger?.p}` }, sourceTables: closedReportSources(), todayYmd },
+    async (db) => {
+      // The copy kept for an earlier state of the ledger is never read again.
+      await db.prepare(`DELETE FROM ${CLOSED_MONTH_TABLE} WHERE org_id = ? AND cache_key LIKE ?`).bind(orgId, `${report}:${period}:%`).run();
+      return compute(db);
+    },
+  );
 }
 
 app.get("/cost-structure", (c) => reportSnapshot(c, "cost-structure", costStructureResponse));
@@ -9698,7 +9855,7 @@ async function costStructureResponse(c: AccountingCtx) {
   // RM_RECEIPT/RM_ISSUE feed, which stopped being fed after 2026-03 (PUR read
   // blank from April even though the GL had the purchases).
   await ensurePnlHistorical(db);
-  const nowYm = new Date().toISOString().slice(0, 7);
+  const nowYm = monthYmdMY();
   const orgIdCs = getOrgId(c);
   const overrideCs = await getPnlSectionMap(db);
   const lastComputeYm = cols[0] > nowYm ? null : (nowYm < cols[11] ? nowYm : cols[11]);
@@ -9812,7 +9969,7 @@ app.get("/cost-expense-classes", async (c) => {
       startYm,
       endYm,
       openingYm: obDateCec ? obDateCec.slice(0, 7) : null,
-      nowYm: new Date().toISOString().slice(0, 7),
+      nowYm: monthYmdMY(),
       recordedYms: new Set(),
     })) {
       const idx = cols.indexOf(ym);
@@ -9878,22 +10035,30 @@ app.get("/pl-trend", async (c) => {
   const lineParam = (c.req.query("line") || "all").toLowerCase();
   const line: "all" | "sofa" | "bedframe" = lineParam === "sofa" ? "sofa" : lineParam === "bedframe" ? "bedframe" : "all";
   const months = Math.min(24, Math.max(3, parseInt(c.req.query("months") || "6", 10) || 6));
-  const anchor = c.req.query("anchor") || new Date().toISOString().slice(0, 7);
+  const anchor = c.req.query("anchor") || monthYmdMY();
   const [ay, am] = anchor.split("-").map((n) => parseInt(n, 10));
   const orgId = getOrgId(c);
-  // Build the FIFO checkpoints ONCE (anchor is the latest month in the trend);
-  // every month-window below is then a synchronous lookup, not a fresh replay.
-  const matData = await loadMaterialCostData(c.var.DB, orgId, anchor);
-  const dc = await loadDocDateResolver(c.var.DB); // once per request — threaded into every window below
-  const cols: { ym: string; netSalesSen: number; cogsSen: number; grossProfitSen: number; otherIncomeSen: number; expenseSen: number; netProfitSen: number }[] = [];
-  for (let i = 0; i < months; i++) {
-    // newest first: anchor, anchor-1, …
+  // Every month below asks for the same tables: read each once (shared-reads.ts).
+  const db = sharedReads(c.var.DB);
+  const todayYmd = todayYmdMY();
+  // Newest first: anchor, anchor-1, …
+  const yms = Array.from({ length: months }, (_, i) => {
     let y = ay;
     let m = am - i;
     while (m <= 0) { m += 12; y -= 1; }
-    const ym = `${y}-${String(m).padStart(2, "0")}`;
-    const p = await computePnlWindow(c.var.DB, orgId, ym, ym, line, matData, dc);
-    cols.push({
+    return `${y}-${String(m).padStart(2, "0")}`;
+  });
+  // The FIFO checkpoints and document dates are built at most once, and only
+  // when some month has to be computed (anchor is the latest month shown).
+  type Inputs = { db: D1Database; loaded: Promise<[MaterialCostData, DocDateCtx]> };
+  const load = (from: D1Database): Inputs => ({
+    db: from,
+    loaded: loadMaterialCostData(from, orgId, anchor).then(async (m): Promise<[MaterialCostData, DocDateCtx]> => [m, await loadDocDateResolver(from)]),
+  });
+  const monthOf = async (ym: string, inputs: Inputs) => {
+    const [matData, dc] = await inputs.loaded;
+    const p = await computePnlWindow(inputs.db, orgId, ym, ym, line, matData, dc);
+    return {
       ym,
       netSalesSen: p.netSalesSen,
       cogsSen: p.cogsSen,
@@ -9901,7 +10066,23 @@ app.get("/pl-trend", async (c) => {
       otherIncomeSen: p.otherIncomeSen,
       expenseSen: p.expenseSen,
       netProfitSen: p.netProfitSen,
-    });
+    };
+  };
+  // A month already over is kept (closedReport); only a miss computes, from
+  // fresh reads. The line is part of the report name, so rebuilding one line's
+  // copy does not delete another's.
+  let stored: Inputs | null = null;
+  const closed = await Promise.all(yms.map((ym) =>
+    isClosedPeriod(ym, todayYmd)
+      ? closedReport(c, `pl-trend-month-${line}`, ym, (fresh) => monthOf(ym, (stored ??= load(sharedReads(fresh)))))
+      : null,
+  ));
+  // The running month is computed every time (from the fresh loads, when a
+  // miss above already made them).
+  let live: Inputs | null = null;
+  const cols: Awaited<ReturnType<typeof monthOf>>[] = [];
+  for (let i = 0; i < yms.length; i++) {
+    cols.push(closed[i] ?? (await monthOf(yms[i], (live ??= stored ?? load(db)))));
   }
   return c.json({ success: true, data: { line, months, cols } });
 });
@@ -9912,7 +10093,7 @@ async function plStatementResponse(c: AccountingCtx) {
   if (denied) return denied;
   // Task 3.1 — ensure table exists before first read.
   await ensurePnlHistorical(c.var.DB);
-  const period = c.req.query("period") || new Date().toISOString().slice(0, 7);
+  const period = c.req.query("period") || monthYmdMY();
   const lineParam = (c.req.query("line") || "all").toLowerCase();
   const line: "all" | "sofa" | "bedframe" = lineParam === "sofa" ? "sofa" : lineParam === "bedframe" ? "bedframe" : "all";
   const editable = c.req.query("editable") === "1";
@@ -9920,12 +10101,12 @@ async function plStatementResponse(c: AccountingCtx) {
   const startYm = periodStartYm(period);
   const endYm = periodEndYm(period);
   // FY-YTD window = FY start (per fye_month) → period end.
-  const endForFy = new Date(`${endYm ?? new Date().toISOString().slice(0, 7)}-15T00:00:00Z`);
+  const endForFy = new Date(`${endYm ?? monthYmdMY()}-15T00:00:00Z`);
   const fyWin = fyWindowAt(endForFy, await getFySchedule(c.var.DB));
   const fyStartYm = fyWin.startIso.slice(0, 7);
   const orgId = getOrgId(c);
   // FIFO checkpoints once — period end is the latest month either window needs.
-  const matLoaded = await loadMaterialCostData(c.var.DB, orgId, endYm ?? new Date().toISOString().slice(0, 7));
+  const matLoaded = await loadMaterialCostData(c.var.DB, orgId, endYm ?? monthYmdMY());
   // Purchase basis (owner 2026-12-02): "received" dates each supplier invoice's
   // purchase by when its goods arrived (received_date, else the invoice date),
   // so goods counted at a month-end but invoiced in the next month land in the
@@ -10358,7 +10539,7 @@ app.get("/pl-drill", async (c) => {
   if (denied) return denied;
   await ensurePnlHistorical(c.var.DB);
   const db = c.var.DB;
-  const period = c.req.query("period") || new Date().toISOString().slice(0, 7);
+  const period = c.req.query("period") || monthYmdMY();
   const accountParam = (c.req.query("account") || "").trim();
   if (!accountParam) return c.json({ success: false, error: "account is required" }, 400);
   const orgId = getOrgId(c);
@@ -10426,7 +10607,7 @@ app.get("/bs-drill", async (c) => {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
   const db = c.var.DB;
-  const period = c.req.query("period") || new Date().toISOString().slice(0, 7);
+  const period = c.req.query("period") || monthYmdMY();
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) return c.json({ success: false, error: "period must be YYYY-MM" }, 400);
   const accountParam = (c.req.query("account") || "").trim();
   if (!accountParam) return c.json({ success: false, error: "account is required" }, 400);
@@ -10537,7 +10718,7 @@ async function plMonthlyResponse(c: AccountingCtx) {
   const line: "all" | "sofa" | "bedframe" = lineParam === "sofa" || lineParam === "bedframe" ? lineParam : "all";
   const anchor = c.req.query("anchor");
 
-  const anchorYm = /^\d{4}-\d{2}$/.test(anchor ?? "") ? (anchor as string) : new Date().toISOString().slice(0, 7);
+  const anchorYm = /^\d{4}-\d{2}$/.test(anchor ?? "") ? (anchor as string) : monthYmdMY();
   const anchorDate = new Date(`${anchorYm}-01T00:00:00Z`);
   const fy = fyWindowAt(anchorDate, await getFySchedule(c.var.DB));
   const fyStartYm = fy.startIso.slice(0, 7);
@@ -10748,17 +10929,7 @@ app.get("/overview-trend", async (c) => {
   const { withSnapshot } = await import("../lib/snapshot");
   // The snapshot table must exist before withSnapshot reads it (readSnapshot
   // is not guarded) — the exact shape of the /dashboard snapshot table.
-  await db.prepare(
-    `CREATE TABLE IF NOT EXISTS accounting_overview_snapshot (
-       org_id TEXT NOT NULL,
-       cache_key TEXT NOT NULL DEFAULT '',
-       data TEXT NOT NULL,
-       built_from TEXT NOT NULL,
-       built_at TEXT NOT NULL DEFAULT '',
-       refresh_count INTEGER NOT NULL DEFAULT 0,
-       PRIMARY KEY (org_id, cache_key)
-     )`,
-  ).run();
+  await ensureOverviewSnapshotTable(db);
   const snapOrgId = getOrgId(c);
   // PAYLOAD VERSION — bump whenever the response SHAPE (or what a month's
   // figures mean) changes: the freshness probe watches the source TABLES, so a
@@ -11805,7 +11976,10 @@ async function computeCashflowStatement(
         try {
           const { byDept } = await aggregateLabour(c.var.DB, ym, orgId);
           mix = byDept.filter((d) => d.costSen > 0).map((d) => ({ line: d.departmentCode, weight: d.costSen }));
-        } catch { mix = []; }
+        } catch (e) {
+          if (isNoAnswer(e)) throw e;
+          mix = [];
+        }
         mixCache.set(ym, mix);
       }
       return mix;
@@ -12032,10 +12206,16 @@ async function computeCashflowStatement(
 app.get("/cashflow-statement", async (c) => {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
-  const period = c.req.query("period") || new Date().toISOString().slice(0, 7);
+  const period = c.req.query("period") || monthYmdMY();
   const editable = c.req.query("editable") === "1";
-  const { bankByMonth: _bank, drill: _drill, sources: _sources, ...statement } = await computeCashflowStatement(c.var.DB, period, editable, getOrgId(c));
-  return c.json({ success: true, data: { period, ...statement } });
+  const orgId = getOrgId(c);
+  const statementOf = async (db: D1Database) => {
+    const { bankByMonth: _bank, drill: _drill, sources: _sources, ...statement } = await computeCashflowStatement(db, period, editable, orgId);
+    return { period, ...statement };
+  };
+  // Edit Layout stays live.
+  const data = editable ? await statementOf(c.var.DB) : await closedReport(c, "cashflow-statement", period, statementOf);
+  return c.json({ success: true, data });
 });
 
 // Cash Flow inline drill (owner 2026-09-29 「cash flow 也要这样点开看」): the
@@ -12048,7 +12228,7 @@ app.get("/cashflow-statement", async (c) => {
 app.get("/cashflow-drill", async (c) => {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
-  const period = c.req.query("period") || new Date().toISOString().slice(0, 7);
+  const period = c.req.query("period") || monthYmdMY();
   const key = (c.req.query("key") || "").trim();
   if (!key || !key.includes("|")) return c.json({ success: false, error: "key is required (SECTION|label)" }, 400);
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) return c.json({ success: false, error: "period must be YYYY-MM" }, 400);
@@ -13903,41 +14083,66 @@ app.delete("/payment-vouchers/:id/attachments/:fileId", async (c) => {
   return c.json({ success: true });
 });
 
+// Self-check's two voucher lines, over every voucher (the list stops at a page).
+app.get("/payment-vouchers/summary", async (c) => {
+  const denied = await requirePermission(c, "accounting", "read");
+  if (denied) return denied;
+  await Promise.all([ensurePvApprovalCols(c.var.DB), ensurePvApColumns(c.var.DB)]).catch(() => {});
+  const weekAgo = new Date(Date.parse(todayYmdMY()) - 7 * 86400000).toISOString().slice(0, 10);
+  return c.json({ success: true, data: await voucherSummary(c.var.DB, weekAgo) });
+});
+
+// The chips' figures once the list is longer than a page.
+app.get("/payment-vouchers/counts", async (c) => {
+  const denied = await requirePermission(c, "accounting", "read");
+  if (denied) return denied;
+  await Promise.all([ensurePvApprovalCols(c.var.DB), ensurePvApColumns(c.var.DB)]).catch(() => {});
+  return c.json({ success: true, data: await voucherCounts(c.var.DB, getOrgId(c)) });
+});
+
+// ?no=<bill no.> (repeated) &payee= — the live vouchers that already hold it.
+app.get("/payment-vouchers/with-bill", async (c) => {
+  const denied = await requirePermission(c, "accounting", "read");
+  if (denied) return denied;
+  await Promise.all([ensurePvApprovalCols(c.var.DB), ensurePvApColumns(c.var.DB)]).catch(() => {});
+  return c.json({ success: true, data: await vouchersWithBill(c.var.DB, c.req.queries("no") ?? [], c.req.query("payee") ?? "") });
+});
+
 app.get("/payment-vouchers", async (c) => {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
+  const orgId = getOrgId(c);
+  const page = readDocPage(c, "pv", orgId);
+  if (page && "error" in page) return c.json({ success: false, error: page.error }, 400);
   try {
-    await ensurePvApColumns(c.var.DB).catch(() => {});
-    const orgId = getOrgId(c);
-    // An AP voucher's lifecycle lives on its settlement document (the supplier
-    // / other-party payment that carries paymentNo = pvNo) — that is what a
-    // void from the Supplier Payment page flips, so read it from there.
-    const [pvRes, lineRes, allocRes] = await Promise.all([
-      c.var.DB.prepare(
-        `SELECT payment_vouchers.*, dl.state AS lifecycleState, sdl.state AS settlement_state
-           FROM payment_vouchers
-           LEFT JOIN document_lifecycle dl
-             ON dl.sourceType = 'payment_voucher'
-            AND dl.sourceId = payment_vouchers.id
-           LEFT JOIN document_lifecycle sdl
-             ON sdl.sourceType IN ('supplier_payment', 'other_party_payment')
-            AND sdl.sourceId = payment_vouchers.pvNo
-            AND payment_vouchers.pv_kind = 'AP'
-          WHERE (dl.state IS NULL OR dl.state <> 'DELETED')
-            AND (sdl.state IS NULL OR sdl.state <> 'DELETED')
-          ORDER BY date DESC, pvNo DESC LIMIT 501`,
-      ).all(),
-      c.var.DB.prepare(
-        `SELECT * FROM payment_voucher_lines ORDER BY lineOrder`,
-      ).all(),
-      c.var.DB.prepare(
-        `SELECT a.voucher_id, a.doc_kind, a.doc_id, a.amount_sen, a.line_order, a.foreign_sen,
+    await Promise.all([ensurePvApprovalCols(c.var.DB), ensurePvApColumns(c.var.DB)]).catch(() => {});
+    const readPvs = (tail: string, binds: unknown[]) => c.var.DB.prepare(
+      `SELECT payment_vouchers.*, dl.state AS lifecycleState, sdl.state AS settlement_state,
+              CASE WHEN ${PV_AP_VOIDED} THEN 1 ELSE 0 END AS ap_voided
+         FROM ${PV_FROM} ${tail}`,
+    ).bind(...binds).all();
+    const linesSql = (where: string) => `SELECT * FROM payment_voucher_lines ${where} ORDER BY lineOrder`;
+    const allocsSql = (where: string) =>
+      `SELECT a.voucher_id, a.doc_kind, a.doc_id, a.amount_sen, a.line_order, a.foreign_sen,
                 pi.pi_no AS pi_no, pi.supplier_invoice_no AS pi_ref, b.billNo AS bill_no, b.referenceNo AS bill_ref
            FROM payment_voucher_allocs a
            LEFT JOIN purchase_invoices pi ON a.doc_kind = 'PI' AND pi.id = a.doc_id
            LEFT JOIN other_party_bills b ON a.doc_kind = 'AP' AND b.id = a.doc_id
-          ORDER BY a.line_order`,
-      ).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] })),
+          ${where} ORDER BY a.line_order`;
+    const noAllocs = () => ({ results: [] as Record<string, unknown>[] });
+    // The old call reads all three at once; a page reads the lines and bills of
+    // its own vouchers only.
+    const [pvRes, allLines, allAllocs] = await Promise.all([
+      page ? readPvs(page.sql, page.binds) : readPvs(`WHERE ${PV_LISTED} ORDER BY date DESC, pvNo DESC LIMIT 501`, []),
+      page ? null : c.var.DB.prepare(linesSql("")).all(),
+      page ? null : c.var.DB.prepare(allocsSql("")).all<Record<string, unknown>>().catch(noAllocs),
+    ]);
+    const cut = page ? cutDocPage(pvRes.results, "pv") : null;
+    const pvRows = cut ? cut.items : capList(c, pvRes.results, 500);
+    const pageIds = pvRows.map((v) => String((v as { id: string }).id));
+    const [lineRes, allocRes] = allLines && allAllocs ? [allLines, allAllocs] : await Promise.all([
+      rowsForIds(c.var.DB, (ids) => linesSql(`WHERE voucherId IN (${ids})`), pageIds).then((results) => ({ results })),
+      rowsForIds<Record<string, unknown>>(c.var.DB, (ids) => allocsSql(`WHERE a.voucher_id IN (${ids})`), pageIds).then((results) => ({ results })).catch(noAllocs),
     ]);
     const lines = (lineRes.results ?? []) as { voucherId: string }[];
     type AllocOut = { docKind: string; docId: string; docNo: string; docRef: string; amountSen: number; foreignSen?: number };
@@ -13958,7 +14163,6 @@ app.get("/payment-vouchers", async (c) => {
     }
     // Open (unapplied) advance per posted supplier AP voucher — the row's
     // "ADVANCE OPEN" state; knock-off decrements the advance row in place.
-    const pvRows = capList(c, pvRes.results, 500);
     const apAdvanceNos = pvRows
       .map((v) => v as Record<string, unknown>)
       .filter((r) => String(r.pvKind ?? r.pv_kind ?? "") === PV_KIND_AP && Math.round(Number(r.advanceSen ?? r.advance_sen) || 0) > 0)
@@ -13979,8 +14183,9 @@ app.get("/payment-vouchers", async (c) => {
     // loads on expand).
     const attachCountById = new Map<string, number>();
     const attRes = await c.var.DB.prepare(
-      "SELECT resourceId, COUNT(*) AS n_files FROM file_assets WHERE orgId = ? AND resourceType = ? GROUP BY resourceId",
-    ).bind(orgId, PV_ATTACH_RESOURCE).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
+      `SELECT resourceId, COUNT(*) AS n_files FROM file_assets WHERE orgId = ? AND resourceType = ?
+        ${cut && pageIds.length ? `AND resourceId IN (${pageIds.map(() => "?").join(",")})` : ""} GROUP BY resourceId`,
+    ).bind(orgId, PV_ATTACH_RESOURCE, ...(cut ? pageIds : [])).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
     for (const r of attRes.results ?? []) attachCountById.set(String(r.resourceId ?? r.resource_id ?? ""), Math.round(Number(r.nFiles ?? r.n_files) || 0));
     // Resolve the ladder actors to display names so the printed voucher can
     // carry "Prepared by / Checked by / Approved by" with real names.
@@ -14003,16 +14208,15 @@ app.get("/payment-vouchers", async (c) => {
     const resolveCode = await loadAccountResolver(c.var.DB);
     const rc = (v: unknown) => (typeof v === "string" && v ? resolveCode(v) : v);
     const data = pvRows.map((v) => {
-      const r = v as Record<string, unknown>;
+      const { apVoided: voided, ap_voided: voidedRaw, ...r } = v as Record<string, unknown>;
       const id = String(r.id);
       const isAp = String(r.pvKind ?? r.pv_kind ?? "") === PV_KIND_AP;
       const pvNo = String(r.pvNo ?? r.pv_no ?? "");
       const settlementState = (r.settlementState ?? r.settlement_state) as string | null | undefined;
-      // A posted AP voucher voided from its own page (Supplier Payment / Other
-      // Creditor Payments) must read VOID here too — one truth, two doors.
-      const apVoided = isAp && String(r.approvalState ?? r.approval_state ?? "APPROVED") === "APPROVED" && !!settlementState && settlementState !== "ACTIVE";
+      // The rule is PV_AP_VOIDED (lib/voucher-lists.ts), as in the summary.
+      const apVoided = Number(voided ?? voidedRaw) === 1;
       return {
-        ...(v as object),
+        ...r,
         status: apVoided ? "VOID" : r.status,
         lifecycleState: isAp ? (String(r.approvalState ?? r.approval_state ?? "APPROVED") === "APPROVED" ? (settlementState ?? "ACTIVE") : (r.status === "VOID" ? "VOID" : "ACTIVE")) : (r.lifecycleState ?? r.lifecycle_state ?? null),
         // A transfer keeps its kind (BUG-2026-10-17-309: it was read back as
@@ -14034,8 +14238,9 @@ app.get("/payment-vouchers", async (c) => {
         fxBankConfirmedByName: nm(r, "fxBankConfirmedBy", "fx_bank_confirmed_by"),
       };
     });
-    return c.json({ success: true, data });
-  } catch {
+    return c.json({ success: true, data, ...(cut ? { nextCursor: cut.nextCursor } : {}) });
+  } catch (e) {
+    if (page?.narrowed) throw e;
     return c.json({ success: true, data: [], migrationMissing: true });
   }
 });
@@ -14939,31 +15144,38 @@ app.get("/doc-trail", async (c) => {
   });
 });
 
+app.get("/official-receipts/counts", async (c) => {
+  const denied = await requirePermission(c, "accounting", "read");
+  if (denied) return denied;
+  return c.json({ success: true, data: await receiptCounts(c.var.DB) });
+});
+
 app.get("/official-receipts", async (c) => {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
+  const page = readDocPage(c, "or", getOrgId(c));
+  if (page && "error" in page) return c.json({ success: false, error: page.error }, 400);
   try {
-    const [orRes, lineRes] = await Promise.all([
-      c.var.DB.prepare(
-        `SELECT official_receipts.*, dl.state AS lifecycleState
-         FROM official_receipts
-         LEFT JOIN document_lifecycle dl
-           ON dl.sourceType = 'official_receipt'
-          AND dl.sourceId = official_receipts.id
-         WHERE (dl.state IS NULL OR dl.state <> 'DELETED')
-         ORDER BY date DESC, orNo DESC LIMIT 501`,
-      ).all(),
-      c.var.DB.prepare(
-        `SELECT * FROM official_receipt_lines ORDER BY lineOrder`,
-      ).all(),
+    const readOrs = (tail: string, binds: unknown[]) => c.var.DB.prepare(
+      `SELECT official_receipts.*, dl.state AS lifecycleState FROM ${OR_FROM} ${tail}`,
+    ).bind(...binds).all();
+    const linesSql = (where: string) => `SELECT * FROM official_receipt_lines ${where} ORDER BY lineOrder`;
+    const [orRes, allLines] = await Promise.all([
+      page ? readOrs(page.sql, page.binds) : readOrs(`WHERE ${OR_LISTED} ORDER BY date DESC, orNo DESC LIMIT 501`, []),
+      page ? null : c.var.DB.prepare(linesSql("")).all(),
     ]);
+    const cut = page ? cutDocPage(orRes.results, "or") : null;
+    const orRows = cut ? cut.items : capList(c, orRes.results, 500);
+    const lineRes = allLines ?? {
+      results: await rowsForIds(c.var.DB, (ids) => linesSql(`WHERE receiptId IN (${ids})`), orRows.map((r) => String((r as { id: string }).id))),
+    };
     // A receipt keeps the account code it was posted with; when the chart
     // later RENAMED that code, the edit form, popup and print must see
     // today's code (class C32 — HOR-2610-002's line said 407-0000, renamed
     // 440-0040, and the form showed an empty account).
     const resolve = await loadAccountResolver(c.var.DB);
     const lines = (lineRes.results ?? []) as { receiptId: string; accountCode: string }[];
-    const data = capList(c, orRes.results, 500).map((r) => {
+    const data = orRows.map((r) => {
       const row = r as { id: string; payTo?: string | null };
       return {
         ...(r as object),
@@ -14971,8 +15183,9 @@ app.get("/official-receipts", async (c) => {
         lines: lines.filter((l) => l.receiptId === row.id).map((l) => ({ ...l, accountCode: resolve(l.accountCode) })),
       };
     });
-    return c.json({ success: true, data });
-  } catch {
+    return c.json({ success: true, data, ...(cut ? { nextCursor: cut.nextCursor } : {}) });
+  } catch (e) {
+    if (page?.narrowed) throw e;
     return c.json({ success: true, data: [], migrationMissing: true });
   }
 });
@@ -15614,7 +15827,7 @@ app.post("/contra", async (c) => {
         .prepare("UPDATE customers SET outstandingSen = outstandingSen - ? WHERE id = ?")
         .bind(totalSen, customerId),
     );
-    const today = now.slice(0, 10);
+    const today = todayYmdMY();
     // Per-supplier relief, so the creditor counter drops by exactly what this
     // contra settled for that supplier (BUG-2026-08-13-081).
     const reliefBySupplier = new Map<string, number>();
@@ -15809,7 +16022,8 @@ async function getLabourMap(db: Env["Variables"]["DB"]): Promise<LabourMap> {
         eisAccrual: parsed.eisAccrual || DEFAULT_LABOUR_MAP.eisAccrual,
       };
     }
-  } catch {
+  } catch (e) {
+    if (isNoAnswer(e)) throw e; // the default accounts would carry the labour instead of the chosen ones
     /* table/row absent — use defaults */
   }
   return DEFAULT_LABOUR_MAP;
@@ -15823,7 +16037,7 @@ async function getCashflowMap(
       .prepare("SELECT value FROM kv_config WHERE key = 'cashflow_account_map'")
       .first<{ value: string | null }>();
     if (row?.value) return JSON.parse(row.value) as CfMap;
-  } catch { /* absent → empty: engine falls back to defaults */ }
+  } catch (e) { if (isNoAnswer(e)) throw e; /* absent → empty: engine falls back to defaults */ }
   return {};
 }
 
@@ -15835,7 +16049,7 @@ async function getCashflowStockGroupMap(
       .prepare("SELECT value FROM kv_config WHERE key = 'cashflow_stockgroup_map'")
       .first<{ value: string | null }>();
     if (row?.value) return JSON.parse(row.value) as Record<string, string>;
-  } catch { /* absent → empty */ }
+  } catch (e) { if (isNoAnswer(e)) throw e; /* absent → empty */ }
   return {};
 }
 
@@ -16196,7 +16410,7 @@ app.post("/labor/post", async (c) => {
     if (!/^\d{4}-\d{2}$/.test(month)) {
       return c.json({ success: false, error: "month must be YYYY-MM" }, 400);
     }
-    const today = new Date().toISOString().slice(0, 7);
+    const today = monthYmdMY();
     if (month > today) {
       return c.json({ success: false, error: `Cannot post labour for a future month (${month})` }, 400);
     }
@@ -17018,7 +17232,7 @@ app.get("/dashboard", async (c) => {
   const db = sharedReads(c.var.DB);
   const quarterly = (c.req.query("granularity") ?? "month") === "quarter";
   const wanted = Math.min(24, Math.max(2, parseInt(c.req.query("periods") ?? "12", 10) || 12));
-  const nowYm = new Date().toISOString().slice(0, 7);
+  const nowYm = monthYmdMY();
 
   // Cache-aside + serve-stale-while-revalidate. This endpoint replays
   // computePnlWindow for up to 12 months plus a per-month cost-structure pass,
@@ -17036,17 +17250,7 @@ app.get("/dashboard", async (c) => {
   // the other accounting snapshot tables (migration 0082). All-TEXT so it
   // round-trips cleanly through the d1-compat driver, DEFAULT '' because
   // writeSnapshot always sets built_at/built_from explicitly.
-  await c.var.DB.prepare(
-    `CREATE TABLE IF NOT EXISTS accounting_dashboard_snapshot (
-       org_id TEXT NOT NULL,
-       cache_key TEXT NOT NULL DEFAULT '',
-       data TEXT NOT NULL,
-       built_from TEXT NOT NULL,
-       built_at TEXT NOT NULL DEFAULT '',
-       refresh_count INTEGER NOT NULL DEFAULT 0,
-       PRIMARY KEY (org_id, cache_key)
-     )`,
-  ).run();
+  await ensureDashboardSnapshotTable(c.var.DB);
   const dashOrgId = getOrgId(c);
   // PAYLOAD VERSION — bump whenever this endpoint's response SHAPE changes.
   // The snapshot's freshness probe watches the source TABLES, so a pure code
@@ -17272,7 +17476,7 @@ app.get("/dashboard", async (c) => {
   const runYmDash = runningMonthYm();
   let toDateRun: Awaited<ReturnType<typeof loadLabourToDate>> = null;
   if (allMonths.includes(runYmDash)) {
-    try { toDateRun = await loadLabourToDate(db, orgIdDash, runYmDash); } catch { /* keep the payslips */ }
+    try { toDateRun = await loadLabourToDate(db, orgIdDash, runYmDash); } catch (e) { if (isNoAnswer(e)) throw e; /* else keep the payslips */ }
   }
   let salByMonth = new Map<string, { dept: string; costSen: number }[]>();
   try {
@@ -17818,7 +18022,7 @@ app.get("/dashboard", async (c) => {
     // the first open after a Forecast save showed the old figures;
     // src/lib/stale-refresh.ts). Outside the stored payload, so no
     // DASH_PAYLOAD_V bump.
-    { staleWhileRevalidate: true, onServedStale: (copy) => { dashServed.stale = copy; }, onCopy: (at) => { dashServed.builtAt = at; } },
+    { staleWhileRevalidate: !c.get("freshCopy"), onServedStale: (copy) => { dashServed.stale = copy; }, onCopy: (at) => { dashServed.builtAt = at; } },
   );
   return c.json({ success: true, data: dashPayload, ...(dashServed.stale ? { stale: dashServed.stale } : {}), ...(dashServed.builtAt ? { builtAt: dashServed.builtAt } : {}) });
 });
@@ -18040,7 +18244,7 @@ app.get("/forecast/dept-actuals", async (c) => {
     startYm: from,
     endYm: to,
     openingYm: obDate ? String(obDate).slice(0, 7) : null,
-    nowYm: new Date().toISOString().slice(0, 7),
+    nowYm: monthYmdMY(),
     recordedYms: new Set(),
   });
   const nonProd = new Set<string>();
@@ -18100,6 +18304,7 @@ app.get("/forecast/dept-actuals", async (c) => {
     for (const k of Object.keys(m)) if (!m[k]) delete m[k];
     if (Object.keys(m).length) months[ym] = m;
   }
+  stopIfRefused(db); // payslips, hours or the department list unread: other figures per department
   return c.json({ success: true, data: { months } });
 });
 
@@ -18832,7 +19037,7 @@ app.post("/fixed-assets/depreciation-run", async (c) => {
     if (!/^\d{4}-\d{2}$/.test(month)) {
       return c.json({ success: false, error: "month must be YYYY-MM" }, 400);
     }
-    const today = new Date().toISOString().slice(0, 7);
+    const today = monthYmdMY();
     if (month > today) {
       return c.json({ success: false, error: `Cannot depreciate a future month (${month})` }, 400);
     }
@@ -21355,7 +21560,7 @@ app.post("/opening-balance/ar", async (c) => {
     }
     const now = new Date().toISOString();
     const id = `inv-ob-${crypto.randomUUID().slice(0, 8)}`;
-    const dueDate = body.dueDate || nextMonthDueDate(invoiceDate);
+    const dueDate = body.dueDate || (await dueDateForCustomer(c.var.DB, cust.id, invoiceDate));
     await c.var.DB.batch([
       c.var.DB.prepare(
         `INSERT INTO invoices (
@@ -21840,11 +22045,14 @@ app.get("/stock-take/purchase-prices", async (c) => {
   const priceList: Record<string, { unitSen: number; supplier: string }> = {};
   try {
     const rows = (await c.var.DB.prepare(
-      `SELECT b.materialCode AS materialCode, b.unitPrice AS unitPrice, b.isMainSupplier AS isMainSupplier, s.name AS supplierName
+      `SELECT b.*, s.name AS supplierName
          FROM supplier_material_bindings b LEFT JOIN suppliers s ON s.id = b.supplierId
         WHERE b.orgId = ?`,
-    ).bind(orgId).all<{ materialCode: string | null; unitPrice: number | string | null; isMainSupplier: number | boolean | null; supplierName: string | null }>()).results ?? [];
+    ).bind(orgId).all<{ materialCode: string | null; unitPrice: number | string | null; isMainSupplier: number | boolean | null; supplierName: string | null; priceSource?: string | null; price_source?: string | null }>()).results ?? [];
     for (const r of rows) {
+      // A price the system took from an invoice is no price list: `prices` above
+      // already has that invoice, and only up to the count's own date.
+      if (r.priceSource ?? r.price_source) continue;
       const key = itemCodeKey(r.materialCode);
       // The price list keeps sen — the purchase-order screen takes it as its
       // unitPriceSen — so no ×100 (BUG-2026-10-09-273: hints read 100× high).

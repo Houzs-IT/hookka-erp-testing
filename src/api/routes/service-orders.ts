@@ -28,11 +28,12 @@
 // can manually create the job_cards through the existing scan flow if
 // they want full WIP tracking — out of scope for v1.
 // ---------------------------------------------------------------------------
+import { todayYmdMY } from "../../lib/utils";
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { gateExchange } from "../lib/service-approval";
-import { requirePermission } from "../lib/rbac";
-import { customerScopeSql } from "../lib/customer-scope";
+import { requireAnyRead, requirePermission } from "../lib/rbac";
+import { customerScopeSql, denyForeignRecord } from "../lib/customer-scope";
 import { invalidateProductionListCaches } from "../lib/po-list-cache";
 import { getOrgId } from "../lib/tenant";
 import { operatorSafeError } from "../../lib/humanize-error";
@@ -45,8 +46,15 @@ import {
   type SpawnLineInput,
   type ValidatedLine,
 } from "../../lib/service-order-modes";
-import { capList } from "../lib/list-cap";
+import { BAD_CURSOR, cutPage, likeTest, olderPage, readListAsk, rowsForIds, searchSql, statusCounts } from "../lib/older-list";
 import { mytYymm } from "../../lib/doc-number";
+import { SERVICE_CASES_READ } from "../lib/read-gates";
+import { nextMonthlyNumber } from "../lib/monthly-number";
+import { orderHasPieceOut } from "../lib/order-pieces-out";
+import { freshReads } from "../lib/db-reads";
+import { onceSelfApply } from "../lib/self-apply";
+import { marks } from "../lib/sql-values";
+import { ensurePendingMigrations } from "./production-orders/_helpers";
 
 const app = new Hono<Env>();
 
@@ -266,22 +274,11 @@ function genReturnId(): string {
 // SVC-YYMM-NNN. The MM segment helps the user spot recent ones at a glance
 // (a year of service orders at the bottom of the list otherwise blends
 // into a wall of identical-looking IDs).
-async function nextServiceOrderNo(
+export async function nextServiceOrderNo(
   db: D1Database,
   now: Date,
 ): Promise<string> {
-  const yymmMy = mytYymm(now);
-  const yy = yymmMy.slice(0, 2);
-  const mm = yymmMy.slice(2);
-  const prefix = `SVC-${yy}${mm}`;
-  const res = await db
-    .prepare(
-      "SELECT COUNT(*) as n FROM service_orders WHERE serviceOrderNo LIKE ?",
-    )
-    .bind(`${prefix}-%`)
-    .first<{ n: number }>();
-  const seq = (res?.n ?? 0) + 1;
-  return `${prefix}-${String(seq).padStart(3, "0")}`;
+  return nextMonthlyNumber(db, { table: "service_orders", column: "serviceOrderNo" }, `SVC-${mytYymm(now)}-`);
 }
 
 function rowToApi(
@@ -428,9 +425,13 @@ async function loadSourceOrder(
 // GET /api/service-orders — list with optional filters.
 // ---------------------------------------------------------------------------
 app.get("/", async (c) => {
+  const denied = await requireAnyRead(c, SERVICE_CASES_READ);
+  if (denied) return denied;
   const status = c.req.query("status");
   const customerId = c.req.query("customerId");
   const sourceType = c.req.query("sourceType");
+  const ask = readListAsk(c);
+  if (ask.badCursor) return c.json(BAD_CURSOR, 400);
   const clauses: string[] = [];
   const params: string[] = [];
   if (status) {
@@ -451,27 +452,45 @@ app.get("/", async (c) => {
     clauses.push(scope.clause);
     params.push(...scope.binds);
   }
-  const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+  const search = searchSql(ask.words, ["service_order_no", "customer_name", "source_no"].map(likeTest));
+  clauses.push(...search.clauses);
+  params.push(...search.binds);
+  const page = olderPage(ask, clauses, params);
 
-  const [orderRes, lineRes, returnRes] = await Promise.all([
-    c.var.DB.prepare(
-      `SELECT * FROM service_orders ${where} ORDER BY created_at DESC LIMIT 501`,
-    )
-      .bind(...params)
-      .all<ServiceOrderRow>(),
-    c.var.DB.prepare("SELECT * FROM service_order_lines").all<ServiceOrderLineRow>(),
-    c.var.DB.prepare("SELECT * FROM service_order_returns").all<ServiceOrderReturnRow>(),
+  const orderRes = await c.var.DB.prepare(`SELECT * FROM service_orders ${page.sql}`)
+    .bind(...page.binds)
+    .all<ServiceOrderRow>();
+  const { items: orders, nextCursor } = cutPage(c, ask, orderRes.results);
+  const ids = orders.map((r) => r.id);
+  const [lines, returns] = await Promise.all([
+    rowsForIds<ServiceOrderLineRow>(c.var.DB, (holes) => `SELECT * FROM service_order_lines WHERE serviceOrderId IN (${holes})`, ids),
+    rowsForIds<ServiceOrderReturnRow>(c.var.DB, (holes) => `SELECT * FROM service_order_returns WHERE serviceOrderId IN (${holes})`, ids),
   ]);
-  const lines = lineRes.results ?? [];
-  const returns = returnRes.results ?? [];
-  const data = capList(c, orderRes.results, 500).map((r) => rowToApi(r, lines, returns));
-  return c.json({ success: true, data, total: data.length });
+  const data = orders.map((r) => rowToApi(r, lines, returns));
+  return c.json({ success: true, data, total: data.length, nextCursor });
+});
+
+// ---------------------------------------------------------------------------
+// GET /api/service-orders/counts — per-status figures for a cut list.
+// Registered before "/:id".
+// ---------------------------------------------------------------------------
+app.get("/counts", async (c) => {
+  const denied = await requireAnyRead(c, SERVICE_CASES_READ);
+  if (denied) return denied;
+  const scope = await customerScopeSql(c, "customerId");
+  const res = await c.var.DB
+    .prepare(`SELECT status, COUNT(*) AS n FROM service_orders ${scope.clause ? `WHERE ${scope.clause}` : ""} GROUP BY status`)
+    .bind(...scope.binds)
+    .all<{ status: string; n: number | string }>();
+  return c.json({ success: true, data: statusCounts(res.results) });
 });
 
 // ---------------------------------------------------------------------------
 // GET /api/service-orders/:id — one with lines + returns nested.
 // ---------------------------------------------------------------------------
 app.get("/:id", async (c) => {
+  const denied = await requireAnyRead(c, SERVICE_CASES_READ);
+  if (denied) return denied;
   const id = c.req.param("id");
   const [row, lineRes, returnRes] = await Promise.all([
     c.var.DB.prepare("SELECT * FROM service_orders WHERE id = ?")
@@ -528,34 +547,22 @@ app.get("/:id", async (c) => {
 //                Pick mode later via PUT /:id/mode.
 // ---------------------------------------------------------------------------
 
-// Self-applying migration (same pattern as sales-orders.ts): hubId lands on
-// service_orders at first POST per isolate, so prod keeps working before
-// migrations-postgres/0158 replays. Module-level promise = one ALTER per boot.
-let pendingServiceOrderMigrations = false;
-async function ensureServiceOrderMigrations(db: D1Database): Promise<void> {
-  if (pendingServiceOrderMigrations) return;
+const SVC_STATUS_MOVED = "SVC_STATUS_MOVED";
+const SVC_STOCK_GONE = "SVC_STOCK_GONE";
 
-  try {
-    // 0158 — delivery hub inherited from the source SO/CO so service POs
-    // dispatch with a real address/state (DO-2606-030 root cause).
-    await db
-      .prepare(
-        "ALTER TABLE service_orders ADD COLUMN IF NOT EXISTS hubId TEXT",
-      )
-      .run();
-    // The stage a cancel interrupted, so it can be undone exactly rather than
-    // guessed (owner 2026-08-04: "i silap cancel").
-    await db
-      .prepare(
-        "ALTER TABLE service_orders ADD COLUMN IF NOT EXISTS pre_cancel_status TEXT",
-      )
-      .run();
-  } catch {
-    // ignore — column may already exist or DDL transiently rejected; the
-    // INSERT below surfaces a real schema error with a clearer message.
-  }
-  pendingServiceOrderMigrations = true;
-}
+// Columns this file writes, added before the first write: a deploy runs no
+// migration. A failed round is tried again by the next request.
+const ensureServiceOrderMigrations = onceSelfApply("service-orders", [
+  // 0158 — delivery hub inherited from the source SO/CO so service POs
+  // dispatch with a real address/state (DO-2606-030 root cause).
+  "ALTER TABLE service_orders ADD COLUMN IF NOT EXISTS hubId TEXT",
+  // The stage a cancel interrupted, so it can be undone exactly rather than
+  // guessed (owner 2026-08-04: "i silap cancel").
+  "ALTER TABLE service_orders ADD COLUMN IF NOT EXISTS pre_cancel_status TEXT",
+  // What the line's production order was when the service order was cancelled:
+  // the undo puts back only the ones that cancel took down.
+  "ALTER TABLE service_order_lines ADD COLUMN IF NOT EXISTS po_status_at_cancel TEXT",
+]);
 
 app.post("/", async (c) => {
   const denied = await requirePermission(c, "service-orders", "create");
@@ -568,6 +575,8 @@ app.post("/", async (c) => {
     if (!caseId) {
       return c.json({ success: false, error: "caseId is required" }, 400);
     }
+    const notMine = await denyForeignRecord(c, "service_case", caseId);
+    if (notMine) return notMine;
 
     // Load the parent case for source / customer info.
     type CaseRow = {
@@ -659,7 +668,11 @@ app.post("/", async (c) => {
       }
       const shippedSet =
         caseRow.sourceType === "SO" ? SHIPPED_STATUSES_SO : SHIPPED_STATUSES_CO;
-      if (!shippedSet.includes(loaded.status)) {
+      // A part-delivered order is not SHIPPED yet, and its delivered piece can still be faulty.
+      if (
+        !shippedSet.includes(loaded.status) &&
+        !(caseRow.sourceType === "SO" && (await orderHasPieceOut(c.var.DB, caseRow.sourceId)))
+      ) {
         return c.json(
           {
             success: false,
@@ -774,7 +787,7 @@ app.post("/", async (c) => {
               productCode ?? "",
               productName ?? "",
               qty,
-              nowIso.split("T")[0],
+              todayYmdMY(),
               nowIso,
               nowIso,
             ),
@@ -1047,7 +1060,7 @@ app.put("/:id/status", async (c) => {
         400,
       );
     }
-    const existing = await c.var.DB.prepare(
+    const existing = await freshReads(c.var.DB).prepare(
       "SELECT * FROM service_orders WHERE id = ?",
     )
       .bind(id)
@@ -1067,6 +1080,14 @@ app.put("/:id/status", async (c) => {
     }
 
     const stmts: D1PreparedStatement[] = [];
+    // Another tap may have moved the order since it was read. The CAST of text
+    // fails the whole batch, so the stock below never moves twice.
+    stmts.push(
+      c.var.DB.prepare(
+        `SELECT CASE WHEN COUNT(*) = 1 THEN 1 ELSE CAST('${SVC_STATUS_MOVED} ' || COUNT(*) AS INTEGER) END AS ok
+           FROM (SELECT id FROM service_orders WHERE id = ? AND status = ? FOR UPDATE) s`,
+      ).bind(id, existing.status),
+    );
     const closedAt = next === "CLOSED" ? new Date().toISOString() : null;
     stmts.push(
       c.var.DB.prepare(
@@ -1081,82 +1102,120 @@ app.put("/:id/status", async (c) => {
         next === "CANCELLED" && existing.status !== "CANCELLED"
           ? existing.status
           : next === "CANCELLED"
-            ? (existing as { pre_cancel_status?: string | null }).pre_cancel_status ?? null
+            ? (existing as { preCancelStatus?: string | null }).preCancelStatus ?? null
             : null,
         id,
       ),
     );
 
-    // Cascade-cancel side effects. Only on the OPEN/IN_PRODUCTION/RESERVED →
-    // CANCELLED transition; CLOSED → (anything) is a no-op here because
-    // CLOSED is terminal already.
+    // What the order's production orders and reserved stock do with it. Only into
+    // and out of CANCELLED; CLOSED is terminal already.
     const cascadeSummary = { posCancelled: 0, fgRestored: 0, posRestored: 0, fgReconsumed: 0 };
-    if (existing.status === "CANCELLED" && next !== "CANCELLED") {
-      // UNDO — put back exactly what the cancel took down. A resolution PO is
-      // restored only when it still carries the pre_cancel_status this cancel
-      // wrote; one cancelled for another reason keeps its own state. STOCK_SWAP
-      // handed the reserved stock back on cancel, so the undo re-consumes it.
-      const lines = await c.var.DB
-        .prepare("SELECT * FROM service_order_lines WHERE serviceOrderId = ?")
-        .bind(id)
-        .all<ServiceOrderLineRow>();
-      for (const ln of lines.results ?? []) {
-        if (existing.mode === "REPRODUCE" && ln.resolutionProductionOrderId) {
-          stmts.push(
-            c.var.DB
-              .prepare(
-                `UPDATE production_orders
-                    SET status = COALESCE(pre_cancel_status, 'PENDING'),
-                        pre_cancel_status = NULL,
-                        updated_at = ?
-                  WHERE id = ? AND status = 'CANCELLED'`,
-              )
-              .bind(new Date().toISOString(), ln.resolutionProductionOrderId),
-          );
-          cascadeSummary.posRestored++;
-        }
-        if (existing.mode === "STOCK_SWAP" && ln.resolutionFgBatchId) {
-          stmts.push(
-            c.var.DB
-              .prepare(
-                "UPDATE fg_batches SET remainingQty = remainingQty - ? WHERE id = ? AND remainingQty >= ?",
-              )
-              .bind(ln.qty, ln.resolutionFgBatchId, ln.qty),
-          );
-          cascadeSummary.fgReconsumed++;
-        }
+    const undo = existing.status === "CANCELLED";
+    const cascades = undo || next === "CANCELLED";
+    if (cascades && existing.mode === "REPRODUCE") {
+      await ensurePendingMigrations(c.var.DB);
+      const now = new Date().toISOString();
+      if (undo) {
+        // Put back what the cancel took down. A production order's own Cancel saves
+        // a pre_cancel_status and the service order's never does, so one that has it
+        // stays cancelled. A cancel from before the line kept the status: PENDING.
+        stmts.push(
+          c.var.DB.prepare(
+            `UPDATE production_orders p
+                SET status = COALESCE(l.po_status_at_cancel, 'PENDING'), updated_at = ?
+               FROM service_order_lines l
+              WHERE l.serviceOrderId = ? AND l.resolutionProductionOrderId = p.id
+                AND p.status = 'CANCELLED' AND p.pre_cancel_status IS NULL
+                AND COALESCE(l.po_status_at_cancel, '') NOT IN ('COMPLETED','CANCELLED')`,
+          ).bind(now, id),
+        );
+      } else {
+        stmts.push(
+          // Held first, so the status saved is the one the cancel replaces.
+          c.var.DB.prepare(
+            `SELECT id FROM production_orders
+              WHERE id IN (SELECT resolutionProductionOrderId FROM service_order_lines WHERE serviceOrderId = ?)
+              ORDER BY id FOR UPDATE`,
+          ).bind(id),
+          c.var.DB.prepare(
+            `UPDATE service_order_lines
+                SET po_status_at_cancel = (SELECT p.status FROM production_orders p WHERE p.id = service_order_lines.resolutionProductionOrderId)
+              WHERE serviceOrderId = ?`,
+          ).bind(id),
+          c.var.DB.prepare(
+            `UPDATE production_orders
+                SET status = 'CANCELLED', pre_cancel_status = NULL, updated_at = ?
+              WHERE id IN (SELECT resolutionProductionOrderId FROM service_order_lines WHERE serviceOrderId = ?)
+                AND status NOT IN ('COMPLETED','CANCELLED')`,
+          ).bind(now, id),
+        );
       }
     }
-    if (next === "CANCELLED") {
-      const lines = await c.var.DB
+    // STOCK_SWAP: the cancel hands the reserved stock back, the undo takes it again.
+    const swapped = new Map<string, { name: string; qty: number }>();
+    if (cascades && existing.mode === "STOCK_SWAP") {
+      const lines = await freshReads(c.var.DB)
         .prepare("SELECT * FROM service_order_lines WHERE serviceOrderId = ?")
         .bind(id)
         .all<ServiceOrderLineRow>();
       for (const ln of lines.results ?? []) {
-        if (existing.mode === "REPRODUCE" && ln.resolutionProductionOrderId) {
+        if (!ln.resolutionFgBatchId) continue;
+        const batch = swapped.get(ln.resolutionFgBatchId);
+        swapped.set(ln.resolutionFgBatchId, {
+          name: ln.productCode ?? ln.productName ?? "Item",
+          qty: (batch?.qty ?? 0) + Number(ln.qty),
+        });
+        cascadeSummary[undo ? "fgReconsumed" : "fgRestored"]++;
+      }
+      for (const [batchId, { qty }] of swapped) {
+        if (undo) {
           stmts.push(
-            c.var.DB
-              .prepare(
-                "UPDATE production_orders SET status = 'CANCELLED', updated_at = ? WHERE id = ? AND status NOT IN ('COMPLETED','CANCELLED')",
-              )
-              .bind(new Date().toISOString(), ln.resolutionProductionOrderId),
+            c.var.DB.prepare(
+              `SELECT CASE WHEN COUNT(*) = 1 THEN 1 ELSE CAST('${SVC_STOCK_GONE} ' || COUNT(*) AS INTEGER) END AS ok
+                 FROM (SELECT id FROM fg_batches WHERE id = ? AND remainingQty >= ? FOR UPDATE) b`,
+            ).bind(batchId, qty),
           );
-          cascadeSummary.posCancelled++;
         }
-        if (existing.mode === "STOCK_SWAP" && ln.resolutionFgBatchId) {
-          stmts.push(
-            c.var.DB
-              .prepare(
-                "UPDATE fg_batches SET remainingQty = remainingQty + ? WHERE id = ?",
-              )
-              .bind(ln.qty, ln.resolutionFgBatchId),
-          );
-          cascadeSummary.fgRestored++;
-        }
+        stmts.push(
+          c.var.DB
+            .prepare("UPDATE fg_batches SET remainingQty = remainingQty + ? WHERE id = ?")
+            .bind(undo ? -qty : qty, batchId),
+        );
       }
     }
 
-    await c.var.DB.batch(stmts);
+    try {
+      const done = await c.var.DB.batch(stmts);
+      if (cascades && existing.mode === "REPRODUCE") {
+        // The production orders are the last thing written.
+        cascadeSummary[undo ? "posRestored" : "posCancelled"] = done.at(-1)?.meta.changes ?? 0;
+      }
+    } catch (err) {
+      const said = String(err instanceof Error ? err.message : err);
+      if (said.includes(SVC_STATUS_MOVED)) {
+        return c.json(
+          { success: false, error: "Someone else just changed this service order. Refresh and try again." },
+          409,
+        );
+      }
+      if (!said.includes(SVC_STOCK_GONE)) throw err;
+      const left = await freshReads(c.var.DB)
+        .prepare(`SELECT id, remainingQty FROM fg_batches WHERE id IN (${marks([...swapped.keys()])})`)
+        .bind(...swapped.keys())
+        .all<{ id: string; remainingQty: number }>();
+      const leftOf = new Map((left.results ?? []).map((b) => [b.id, Number(b.remainingQty)]));
+      const short = [...swapped]
+        .filter(([batchId, { qty }]) => (leftOf.get(batchId) ?? 0) < qty)
+        .map(([batchId, { name, qty }]) => `${name} needs ${qty}, ${leftOf.get(batchId) ?? 0} left`);
+      return c.json(
+        {
+          success: false,
+          error: `Can't undo the cancel: the stock it gave back has been used since (${short.join("; ")}).`,
+        },
+        409,
+      );
+    }
 
     // The cascade above can flip resolution production_orders to CANCELLED —
     // the dept sheets must stop showing them as live work. See
@@ -1354,7 +1413,7 @@ app.put("/:id/mode", async (c) => {
               resolved.productCode ?? "",
               resolved.productName ?? "",
               ln.qty,
-              nowIso.split("T")[0],
+              todayYmdMY(),
               nowIso,
               nowIso,
             ),
@@ -1743,7 +1802,7 @@ app.post("/:id/returns/:rid/scrap", async (c) => {
     const adjId = `adj-${crypto.randomUUID().slice(0, 8)}`;
     const totalCostSen = Math.round(unitCostSen);
     const nowIso = new Date().toISOString();
-    const today = nowIso.split("T")[0];
+    const today = todayYmdMY();
 
     const stmts: D1PreparedStatement[] = [
       // 1. stock_adjustments — the canonical record

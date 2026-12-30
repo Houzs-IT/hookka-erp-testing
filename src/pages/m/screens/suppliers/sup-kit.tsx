@@ -529,7 +529,7 @@ export function FormPage({ open, title, dirty, onCancel, err, errTone, children,
   if (!open) return null;
   return portal(
     <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} className="sup-root"
-      style={{ position: "fixed", inset: 0, zIndex: 85, display: "flex", flexDirection: "column", background: C.bg, color: C.ink, animation: "sup-sheet .22s ease-out", outline: "none", paddingTop: "env(safe-area-inset-top)" }}>
+      style={{ position: "fixed", inset: 0, zIndex: 55, display: "flex", flexDirection: "column", background: C.bg, color: C.ink, animation: "sup-sheet .22s ease-out", outline: "none", paddingTop: "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))" }}>
       <div style={{ flex: "none", display: "flex", alignItems: "center", gap: 8, minHeight: 56, padding: "0 16px", borderBottom: `1px solid ${C.ln}` }}>
         <button type="button" onClick={onCancel} style={{ width: 56, height: 44, marginLeft: -6, padding: "0 6px", background: "none", border: "none", fontFamily: "inherit", fontSize: 14, fontWeight: 600, color: C.mut, cursor: "pointer", textAlign: "left" }}>Cancel</button>
         <div style={{ flex: 1, minWidth: 0, textAlign: "center", fontSize: 16, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{title}</div>

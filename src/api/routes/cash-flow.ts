@@ -9,9 +9,12 @@
 // The 12-week AR/AP forecast joins invoices + purchase_orders (already D1-
 // backed). Response keys match the legacy route so the frontend stays intact.
 // ---------------------------------------------------------------------------
+import { mytWallClock } from "../../lib/utils";
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { getOrgId } from "../lib/tenant";
+import { requirePermission, requireAnyRead } from "../lib/rbac";
+import { CASH_FLOW_READ } from "../lib/read-gates";
 
 const app = new Hono<Env>();
 
@@ -93,15 +96,13 @@ function getWeekStart(dateStr: string | null | undefined): string | null {
 
 function getNextWeeks(count: number): string[] {
   const weeks: string[] = [];
-  const today = new Date();
-  const day = today.getDay();
-  const diff = today.getDate() - day + (day === 0 ? -6 : 1);
-  const monday = new Date(today);
-  monday.setDate(diff);
+  const monday = mytWallClock();
+  const day = monday.getUTCDay();
+  monday.setUTCDate(monday.getUTCDate() - day + (day === 0 ? -6 : 1));
 
   for (let i = 0; i < count; i++) {
     const d = new Date(monday);
-    d.setDate(monday.getDate() + i * 7);
+    d.setUTCDate(monday.getUTCDate() + i * 7);
     weeks.push(d.toISOString().split("T")[0]);
   }
   return weeks;
@@ -138,9 +139,9 @@ function rowToBankTx(r: BankTxRow) {
 
 // Safe SELECTs that don't explode if the source table hasn't been created yet
 // (e.g. first deploy before invoice/PO routes are applied).
-async function safeAll<T>(db: D1Database, sql: string): Promise<T[]> {
+async function safeAll<T>(db: D1Database, sql: string, orgId: string): Promise<T[]> {
   try {
-    const res = await db.prepare(sql).all<T>();
+    const res = await db.prepare(sql).bind(orgId).all<T>();
     return res.results ?? [];
   } catch {
     return [];
@@ -151,24 +152,30 @@ async function safeAll<T>(db: D1Database, sql: string): Promise<T[]> {
 // GET /api/cash-flow
 // ---------------------------------------------------------------------------
 app.get("/", async (c) => {
+  const refused = await requireAnyRead(c, CASH_FLOW_READ);
+  if (refused) return refused;
   // bank_accounts / bank_transactions are a legacy-only pair that was never
   // created in the Supabase schema — guard them like the rest so the page
   // loads (empty bank data) instead of 500-ing the whole response.
+  const orgId = getOrgId(c);
   const [accounts, txs, entriesRes, linesRes, invoices, pos] = await Promise.all([
-    safeAll<BankAccountRow>(c.var.DB, "SELECT * FROM bank_accounts"),
-    safeAll<BankTxRow>(c.var.DB, "SELECT * FROM bank_transactions ORDER BY date DESC"),
+    safeAll<BankAccountRow>(c.var.DB, "SELECT * FROM bank_accounts WHERE orgId = ?", orgId),
+    safeAll<BankTxRow>(c.var.DB, "SELECT * FROM bank_transactions WHERE orgId = ? ORDER BY date DESC", orgId),
     safeAll<JournalEntryRow>(
       c.var.DB,
-      "SELECT id, entryNo, date, description, status FROM journal_entries ORDER BY date DESC",
+      "SELECT id, entryNo, date, description, status FROM journal_entries WHERE orgId = ? ORDER BY date DESC",
+      orgId,
     ),
-    safeAll<JournalLineRow>(c.var.DB, "SELECT * FROM journal_lines"),
+    safeAll<JournalLineRow>(c.var.DB, "SELECT * FROM journal_lines WHERE orgId = ?", orgId),
     safeAll<InvoiceRow>(
       c.var.DB,
-      `SELECT id, status, dueDate, totalSen, COALESCE(paidAmount, 0) AS "paidAmount" FROM invoices`,
+      `SELECT id, status, dueDate, totalSen, COALESCE(paidAmount, 0) AS "paidAmount" FROM invoices WHERE orgId = ?`,
+      orgId,
     ),
     safeAll<PoRow>(
       c.var.DB,
-      "SELECT id, status, expectedDate, totalSen FROM purchase_orders",
+      "SELECT id, status, expectedDate, totalSen FROM purchase_orders WHERE orgId = ?",
+      orgId,
     ),
   ]);
 
@@ -197,7 +204,8 @@ app.get("/", async (c) => {
 
   const arByWeek: Record<string, number> = {};
   invoices.forEach((inv) => {
-    if (inv.status === "PAID" || inv.status === "CANCELLED") return;
+    // A draft has not been sent: nobody owes it yet.
+    if (inv.status === "PAID" || inv.status === "CANCELLED" || inv.status === "DRAFT") return;
     const remaining = (inv.totalSen || 0) - (inv.paidAmount || 0);
     if (remaining <= 0) return;
     const wk = getWeekStart(inv.dueDate);
@@ -264,26 +272,31 @@ app.post("/", async (c) => {
         );
       }
 
+      const orgId = getOrgId(c);
+      const account = await c.var.DB.prepare("SELECT id FROM bank_accounts WHERE id = ? AND orgId = ?")
+        .bind(bankAccountId, orgId)
+        .first();
+      if (!account) return c.json({ error: "Bank account not found" }, 404);
       const id = genId();
       await c.var.DB.prepare(
         `INSERT INTO bank_transactions
-           (id, bankAccountId, date, description, amountSen, type, reference, isReconciled)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 0)`,
+           (id, bankAccountId, date, description, amountSen, type, reference, isReconciled, orgId)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`,
       )
-        .bind(id, bankAccountId, date, description ?? "", amountSen, type, reference ?? "")
+        .bind(id, bankAccountId, date, description ?? "", amountSen, type, reference ?? "", orgId)
         .run();
 
       // Adjust bank account balance.
       await c.var.DB.prepare(
-        "UPDATE bank_accounts SET balanceSen = balanceSen + ? WHERE id = ?",
+        "UPDATE bank_accounts SET balanceSen = balanceSen + ? WHERE id = ? AND orgId = ?",
       )
-        .bind(amountSen, bankAccountId)
+        .bind(amountSen, bankAccountId, orgId)
         .run();
 
       const tx = await c.var.DB.prepare(
-        "SELECT * FROM bank_transactions WHERE id = ?",
+        "SELECT * FROM bank_transactions WHERE id = ? AND orgId = ?",
       )
-        .bind(id)
+        .bind(id, orgId)
         .first<BankTxRow>();
       return c.json({ success: true, transaction: rowToBankTx(tx!) });
     }
@@ -294,9 +307,9 @@ app.post("/", async (c) => {
         return c.json({ error: "bankTransactionId is required" }, 400);
       }
       await c.var.DB.prepare(
-        "UPDATE bank_transactions SET isReconciled = 1, matchedJournalId = ? WHERE id = ?",
+        "UPDATE bank_transactions SET isReconciled = 1, matchedJournalId = ? WHERE id = ? AND orgId = ?",
       )
-        .bind(journalEntryId ?? null, bankTransactionId)
+        .bind(journalEntryId ?? null, bankTransactionId, getOrgId(c))
         .run();
       return c.json({ success: true });
     }

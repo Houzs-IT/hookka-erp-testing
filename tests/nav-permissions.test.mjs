@@ -14,6 +14,7 @@
 // decision is computed server-side and handed over as a list of path prefixes;
 // the browser never learns which resource guards which page.
 // ---------------------------------------------------------------------------
+import { navAllowed } from "../src/lib/nav-allowed.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -158,15 +159,22 @@ test("the permissions endpoint uses the SAME source as the gate", () => {
 
 test("a prefix matches a path segment, never a bare string", () => {
   // Hiding /delivery must not also hide /delivery-returns.
-  const hook = read("src/lib/use-permission.ts");
-  assert.match(hook, /path === p \|\| path\.startsWith\(`\$\{p\}\/`\)/);
+  assert.equal(navAllowed(["/delivery"], "/delivery-returns"), true);
+  assert.equal(navAllowed(["/delivery"], "/delivery/12?tab=x"), false);
+  assert.match(read("src/lib/use-permission.ts"), /isNavAllowed: \(href: string\) => navAllowed\(navHidden, href\)/);
 });
 
 test("an empty hidden list shows everything", () => {
   // Loading, or a failed fetch, must not blank the menu — the API refuses
   // anything the user should not reach anyway.
-  const hook = read("src/lib/use-permission.ts");
-  assert.match(hook, /if \(!navHidden\.length\) return true;/);
+  assert.equal(navAllowed([], "/accounting"), true);
+});
+
+test("goods receipts and purchase invoices are not hidden with purchase orders", () => {
+  assert.equal(navAllowed(["/procurement"], "/procurement/grn"), true);
+  assert.equal(navAllowed(["/procurement"], "/procurement/pi/12"), true);
+  assert.equal(navAllowed(["/procurement"], "/procurement/reports"), false);
+  assert.equal(navAllowed(["/procurement/grn"], "/procurement/grn/12"), false);
 });
 
 test("every mapped resource is a real one", () => {

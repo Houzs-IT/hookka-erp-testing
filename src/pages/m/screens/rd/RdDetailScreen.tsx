@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { compressImage } from "@/lib/image-compress";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { sentenceOf } from "@/lib/change-words";
 import { todayYmdMY } from "@/lib/utils";
 import { MobileHeader } from "../../components";
 import { ResponsiveActionDock } from "../../components/ResponsiveActionDock";
@@ -467,7 +468,7 @@ export function RdDetailScreen() {
                 badges: [c],
                 date: fmtDateTime(e.ts),
                 sub: roleLabel(e.actorRole),
-                lines: lines.length ? lines : [{ k: "", v: "No tracked field changes" }],
+                lines: [{ k: "", v: sentenceOf({ ...e, resource: "rd-projects" }) }, ...lines],
                 rail: TONE[c.t][0],
               }}
             />

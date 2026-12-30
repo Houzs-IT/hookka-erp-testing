@@ -1,3 +1,4 @@
+import { humanizeError } from "@/lib/humanize-error";
 import { useState, useMemo, useEffect, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Card, CardContent } from "@/components/ui/card";
@@ -95,7 +96,7 @@ export default function CreditNotesPage() {
     [cnResp]
   );
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const { data: invResp, refresh: refreshInvoices } = useCachedJson<{ success?: boolean; data?: Invoice[] }>(showCreateModal ? "/api/invoices" : null);
+  const { data: invResp, refresh: refreshInvoices } = useCachedJson<{ success?: boolean; data?: Invoice[] }>(showCreateModal ? "/api/invoices?fields=note-pick" : null);
   const invoices: Invoice[] = useMemo(
     () => (invResp?.success ? invResp.data ?? [] : Array.isArray(invResp) ? invResp : []),
     [invResp]
@@ -213,7 +214,7 @@ export default function CreditNotesPage() {
       } catch {
         /* best-effort — the operator can still use the picker */
       } finally {
-        setSearchParams({});
+        setSearchParams({}, { replace: true });
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one-shot, ref-guarded
@@ -386,7 +387,7 @@ export default function CreditNotesPage() {
         refreshCreditNotes();
       }
     } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : "Could not save the credit note");
+      toast.error(humanizeError(e, "Could not save the credit note"));
     }
     setCreating(false);
   };

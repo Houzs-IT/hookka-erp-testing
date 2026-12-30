@@ -8,7 +8,6 @@ import { pathToFileURL } from "node:url";
 
 register("./tests/_alias-loader.mjs", pathToFileURL("./"));
 
-globalThis.__BUILD_ID__ = "test-build";
 const React = await import("react");
 globalThis.React = React; // tsx compiles these components with the classic JSX transform
 const { renderToStaticMarkup } = await import("react-dom/server");
@@ -40,10 +39,11 @@ test("Purchase Orders draws its frame while loading, with dashes for the figures
 test("Dashboard names its tiles while the figures load", () => {
   const src = read("src/pages/dashboard-b/index.tsx");
   assert.doesNotMatch(src, /SkeletonDashboard/);
-  assert.match(src, /"Pending Delivery", "Outstanding"\]\.map/);
+  assert.match(src, /const KPI_NAMES = \["Sales", "Invoices", "Made, Not Yet Delivered", "Outstanding"\]/);
+  assert.match(src, /KPI_NAMES\.map/);
 });
 
-test("the hint is on only while a saved copy is being re-read", async () => {
+test("the hint is on only while a saved copy is being re-read", async (t) => {
   const noop = () => {};
   const doc = { nodeType: 9, addEventListener: noop, removeEventListener: noop, activeElement: null, body: {} };
   const store = new Map();
@@ -64,7 +64,7 @@ test("the hint is on only while a saved copy is being re-read", async () => {
   const { useCachedJson, isRevalidating, subscribeRevalidating } = await import("../src/lib/cached-fetch.ts");
   const seen = [];
   subscribeRevalidating(() => seen.push(isRevalidating()));
-  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ success: true, data: [1] }) });
+  globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => '{"success":true,"data":[1]}' });
   async function visit() {
     let done = false;
     function Page() {
@@ -80,6 +80,8 @@ test("the hint is on only while a saved copy is being re-read", async () => {
   }
   await visit();
   assert.deepEqual(seen, [], "a first visit has nothing saved, so no hint");
+  // Within the same second the answer is still fresh and nothing is asked.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 2_000 });
   await visit();
   assert.deepEqual(seen, [true, false]);
 });

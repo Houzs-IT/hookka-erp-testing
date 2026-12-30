@@ -8,13 +8,15 @@
 import { Hono } from "hono";
 import {
   denyForeignCustomerWrite,
+  requireAllCustomers,
   canAssignSalesperson,
   forcedSalespersonOnCreate,
 } from "../lib/customer-scope";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { checkCustomerDeleteLocked, lockedResponse } from "../lib/lock-helpers";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, requireAnyRead, hasAnyRead } from "../lib/rbac";
+import { CUSTOMERS_READ, CUSTOMER_BANK_READ } from "../lib/read-gates";
 import { textCapError, CUSTOMER_CAPS } from "../lib/text-caps";
 import { ensureCustomerStageColumns } from "../lib/customer-stage";
 import { getOrgId } from "../lib/tenant";
@@ -29,6 +31,9 @@ import { emitAudit } from "../lib/audit";
 import { lineFields } from "../lib/audit-lines";
 import { resolveCompanyCode } from "../../lib/company-dimension";
 import { normalisePartyCurrency, partyText } from "../../lib/party-finance";
+import { refCached } from "../lib/ref-cache";
+import { freshReads, UNCACHED } from "../lib/db-reads";
+import { moveDueDatesToTerm } from "../lib/invoice-due";
 
 const app = new Hono<Env>();
 
@@ -354,6 +359,12 @@ const hubsForHistory = (db: D1Database, id: string) =>
   db.prepare("SELECT * FROM delivery_hubs WHERE customerId = ?").bind(id).all<HubRow>()
     .then((r) => r.results ?? [], () => null);
 
+function withoutBankUnless<T extends { bankAccount?: unknown }>(show: boolean, row: T): T | Omit<T, "bankAccount"> {
+  if (show) return row;
+  const { bankAccount: _bank, ...rest } = row;
+  return rest;
+}
+
 function genId(): string {
   return `cust-${crypto.randomUUID().slice(0, 8)}`;
 }
@@ -378,6 +389,8 @@ async function withNetOutstanding<T extends { id: string; outstandingSen: number
 }
 
 app.get("/", async (c) => {
+  const refused = await requireAnyRead(c, CUSTOMERS_READ);
+  if (refused) return refused;
   const orgId = getOrgId(c);
   await ensureCustomerCompanyColumn(c.var.DB);
   await ensureCustomerStageColumns(c.var.DB);
@@ -389,11 +402,13 @@ app.get("/", async (c) => {
     ? "WHERE orgId = ? AND (name ILIKE ? OR COALESCE(code,'') ILIKE ?) ORDER BY code LIMIT 20"
     : "WHERE orgId = ? ORDER BY code";
   const custBinds = q ? [orgId, `%${q}%`, `%${q}%`] : [orgId];
+  const load = async () => {
+  const db = q ? c.var.DB : freshReads(c.var.DB);
   const [customers, hubs] = await Promise.all([
-    c.var.DB.prepare(`SELECT * FROM customers ${custWhere}`)
+    db.prepare(`SELECT * FROM customers ${custWhere}`)
       .bind(...custBinds)
       .all<CustomerRow>(),
-    c.var.DB.prepare("SELECT * FROM delivery_hubs WHERE orgId = ?")
+    db.prepare("SELECT * FROM delivery_hubs WHERE orgId = ?")
       .bind(orgId)
       .all<HubRow>(),
   ]);
@@ -406,12 +421,16 @@ app.get("/", async (c) => {
     if (arr) arr.push(h);
     else hubsByCustomer.set(h.customerId, [h]);
   }
-  const base = (customers.results ?? []).map((r) =>
+  return (customers.results ?? []).map((r) =>
     rowToCustomer(r, hubsByCustomer.get(r.id) ?? []),
   );
+  };
+  // A search is not stored. The money on account stays a live read below.
+  const base = q ? await load() : await refCached(c, `customers:${orgId}`, ["customers", "delivery_hubs"], load);
   // The Ctrl+K palette (?search=) only needs names — skip the receipts read.
   const data = q ? base : await withNetOutstanding(c.var.DB, orgId, base);
-  return c.json({ success: true, data });
+  const showBank = await hasAnyRead(c, CUSTOMER_BANK_READ);
+  return c.json({ success: true, data: data.map((d) => withoutBankUnless(showBank, d)) });
 });
 
 // POST /api/customers — create
@@ -537,6 +556,8 @@ app.post("/", async (c) => {
 
 // GET /api/customers/:id — single customer + hubs
 app.get("/:id", async (c) => {
+  const refused = await requireAnyRead(c, CUSTOMERS_READ);
+  if (refused) return refused;
   const id = c.req.param("id");
   await ensureCustomerCompanyColumn(c.var.DB);
   const [cust, hubsRes] = await Promise.all([
@@ -551,7 +572,7 @@ app.get("/:id", async (c) => {
     return c.json({ success: false, error: "Customer not found" }, 404);
   }
   const [data] = await withNetOutstanding(c.var.DB, getOrgId(c), [rowToCustomer(cust, hubsRes.results ?? [])]);
-  return c.json({ success: true, data });
+  return c.json({ success: true, data: withoutBankUnless(await hasAnyRead(c, CUSTOMER_BANK_READ), data) });
 });
 
 // ---------------------------------------------------------------------------
@@ -577,6 +598,8 @@ app.post("/_backfill-snapshot-names", async (c) => {
   } catch {
     /* no body = every customer */
   }
+  const notMine = customerId ? await denyForeignCustomerWrite(c, customerId) : requireAllCustomers(c);
+  if (notMine) return notMine;
   const r = await backfillCustomerNames(
     c.var.DB as unknown as Parameters<typeof backfillCustomerNames>[0],
     customerId,
@@ -599,8 +622,9 @@ app.put("/:id", async (c) => {
   try {
     await ensureCustomerGroupColumn(c.var.DB);
     await ensureCustomerOemColumn(c.var.DB);
+    // Fresh: a term changed twice within a minute must be compared with the last one.
     const existing = await c.var.DB.prepare(
-      "SELECT * FROM customers WHERE id = ?",
+      `SELECT * FROM customers WHERE id = ? AND ${UNCACHED}`,
     )
       .bind(id)
       .first<CustomerRow>();
@@ -817,7 +841,8 @@ app.put("/:id", async (c) => {
              contactName = excluded.contactName,
              phone = excluded.phone,
              email = excluded.email,
-             isDefault = excluded.isDefault`,
+             isDefault = excluded.isDefault
+           WHERE delivery_hubs.customerId = excluded.customerId`,
         )
           .bind(
             h.id ?? "",
@@ -862,6 +887,13 @@ app.put("/:id", async (c) => {
       }
     } catch (err) {
       console.error(`[PUT /api/customers/${id}] rename not fully copied to other tables:`, err);
+    }
+
+    // Unpaid invoices are due by the new term. Should this fail, the customer is
+    // still saved and the log says so.
+    if (merged.creditTerms !== (existing.creditTerms ?? "NET30")) {
+      await moveDueDatesToTerm(c.var.DB, getOrgId(c), { customerId: id, termsBefore: existing.creditTerms }).catch((err) =>
+        console.error(`[PUT /api/customers/${id}] due dates of unpaid invoices not moved:`, err));
     }
 
     const hubsRes = await c.var.DB.prepare(

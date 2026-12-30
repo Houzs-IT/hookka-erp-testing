@@ -6,16 +6,19 @@
 // included) ÷ one scope of rolling capacity — not worker utilisation.
 // ===========================================================================
 import { useMemo, useState } from "react";
+import { finishedWork, sumMinutes } from "@/lib/planning-work";
+import { usePlanningList } from "@/lib/use-planning-list";
 import { CalendarClock, ChevronRight, Info } from "lucide-react";
 import { M } from "../../theme";
 import { segmentTrack, segmentButton } from "../../lib/control-styles";
-import { buildCapacity, hoursLabel, pressureBand, ROLLING_WINDOW_DAYS, type CapacityScope, type DeptCapacity } from "../../lib/planning-capacity";
+import { buildCapacity, hoursLabel, pressureBand, ROLLING_WINDOW_DAYS, type CapacityScope, type DeptCapacity, type LoadOrder } from "../../lib/planning-capacity";
 import { pendingBanner } from "../../lib/planning-proposals";
-import { useHolidays, usePendingProposalCount, usePlanningOrders, useProductionDepartments } from "../../lib/planning-data";
+import { useHolidays, usePendingProposalCount, useProductionDepartments } from "../../lib/planning-data";
 import { DL, sem, type Tone } from "../delivery/ui-tokens";
 import { ResponsiveGrid } from "../../components";
 import { DashLabel, EmptyState, ErrorState, InlineSpinner, NoAccessState, Panel, Pill, RailCard, SectionRow, SkeletonCards } from "./ui";
 import { BAND_LABEL, bandTone } from "./tones";
+import { WorkSheet, type WorkLevel } from "./WorkDrill";
 
 const SCOPES: { key: CapacityScope; label: string }[] = [
   { key: "today", label: "Today" },
@@ -30,6 +33,7 @@ export function CapacityTab({
   gridMaxColumns,
   onOpenProposals,
   onOpenLoading,
+  onOpenOrder,
 }: {
   /** production-orders:read — gates the orders read AND the proposals read. */
   canReadProposals: boolean;
@@ -37,10 +41,12 @@ export function CapacityTab({
   gridMaxColumns?: number;
   onOpenProposals: () => void;
   onOpenLoading: (deptCode: string) => void;
+  onOpenOrder: (orderId: string) => void;
 }) {
+  const [work, setWork] = useState<WorkLevel | null>(null);
   const [scope, setScope] = useState<CapacityScope>("week");
   const [help, setHelp] = useState(false);
-  const { orders, loading, error, hasData, refresh } = usePlanningOrders(canReadProposals);
+  const { orders, loading, error, hasData, refresh } = usePlanningList<LoadOrder>("load", canReadProposals);
   const holidays = useHolidays(canReadProposals);
   const pendingCount = usePendingProposalCount(canReadProposals);
   // The Pending list is cut at the server's 1,000-row limit; at the limit the banner says it is incomplete.
@@ -49,6 +55,7 @@ export function CapacityTab({
   const prodDepts = useProductionDepartments(canReadProposals);
 
   const summary = useMemo(() => buildCapacity(orders, scope, holidays), [orders, scope, holidays]);
+  const finished = useMemo(() => sumMinutes(finishedWork(orders, summary.scope.from, summary.scope.to)), [orders, summary]);
   const rows: Row[] = useMemo(() => {
     const out = summary.depts.map((d): Row => {
       const hasCap = d.scopeCapacity > 0;
@@ -175,6 +182,27 @@ export function CapacityTab({
             </div>
           ))}
         </div>
+        <div style={{ marginTop: 12, boxShadow: `inset 0 1px 0 ${DL.track}` }}>
+          {[
+            { label: "Work waiting", value: `${hoursLabel(summary.totalScopeLoad)}`, sub: "By department and worker", open: { of: "work", to: summary.scope.to, toLabel: summary.scope.label.toLowerCase() } as WorkLevel },
+            {
+              label: `Finished ${summary.scope.label.toLowerCase()}`,
+              value: hoursLabel(finished),
+              sub: summary.totalScopeLoad > 0 ? `${Math.min(999, Math.round((finished / summary.totalScopeLoad) * 100))}% of the work waiting` : "By department and worker",
+              open: (scope === "today" ? { of: "work", date: summary.scope.from } : { of: "days" }) as WorkLevel,
+            },
+          ].map((k, i) => (
+            <button key={k.label} type="button" onClick={() => setWork(k.open)} style={{ width: "100%", minHeight: 48, display: "flex", alignItems: "center", gap: 8, padding: "6px 0", border: "none", background: "none", fontFamily: "inherit", textAlign: "left", cursor: "pointer", boxShadow: i ? `inset 0 1px 0 ${DL.track}` : "none" }}>
+              <span style={{ flex: 1, minWidth: 0 }}>
+                <span style={{ display: "block", fontSize: 13, fontWeight: 700, color: M.raisin }}>{k.label}</span>
+                <span style={{ display: "block", fontSize: 11.5, color: M.ink, marginTop: 1 }}>{k.sub}</span>
+              </span>
+              <span style={{ fontSize: 14, fontWeight: 700, color: M.raisin, fontVariantNumeric: "tabular-nums" }}>{k.value}</span>
+              <ChevronRight size={16} strokeWidth={2} color={DL.icon} aria-hidden />
+            </button>
+          ))}
+          {summary.totalCapacity > 0 ? <div style={{ fontSize: 11.5, color: M.ink, marginTop: 6 }}>Total backlog, every open order: {hoursLabel(summary.totalBacklog)}, {summary.totalBacklogDays} days of work.</div> : null}
+        </div>
       </Panel>
 
       <SectionRow left={`${rows.length} DEPARTMENTS`} right="Highest pressure first" />
@@ -186,6 +214,7 @@ export function CapacityTab({
         </ResponsiveGrid>
         {loading ? <InlineSpinner label="Refreshing…" /> : null}
       </div>
+      <WorkSheet start={work} onClose={() => setWork(null)} orders={orders} holidays={holidays} onOpenOrder={onOpenOrder} />
     </div>
   );
 }

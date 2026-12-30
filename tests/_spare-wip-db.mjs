@@ -1,6 +1,7 @@
 // Real SQL against an in-memory SQLite, through the app's own SQL translator,
 // plus BOMs shaped like the live ones. node:sqlite is missing on CI's Node 20:
-// `openDb()` returns null there and the callers skip.
+// `openDb()` returns null there and the callers skip. `npm run test:pg` sets
+// PG_TEST_URL: then it is a real Postgres with the live tables (tests/pg).
 import { readFileSync } from "node:fs";
 import { translateSql } from "../src/api/lib/supabase-compat.ts";
 import { createProductionOrdersForOrder } from "../src/api/routes/_shared/production-builder.ts";
@@ -19,6 +20,7 @@ try {
 } catch {
   /* Node < 22 */
 }
+const pg = process.env.PG_TEST_URL ? await import("./pg/_pg-d1.mjs") : null;
 export const hasSqlite = DatabaseSync !== null;
 
 const SCHEMA = `
@@ -28,7 +30,7 @@ CREATE TABLE kv_config (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
 CREATE TABLE production_lead_times (category TEXT, dept_code TEXT, days INTEGER, PRIMARY KEY (category, dept_code));
 CREATE TABLE hookka_dd_buffer (category TEXT PRIMARY KEY, days INTEGER);
 CREATE TABLE sales_orders (id TEXT PRIMARY KEY, company_so_id TEXT, status TEXT, is_service_order INTEGER);
-CREATE TABLE production_orders (id TEXT PRIMARY KEY, po_no TEXT, sales_order_id TEXT, sales_order_no TEXT, consignment_order_id TEXT, company_co_id TEXT, line_no INTEGER, customer_po_id TEXT, customer_reference TEXT, customer_name TEXT, customer_state TEXT, company_so_id TEXT, product_id TEXT, product_code TEXT, product_name TEXT, item_category TEXT, size_code TEXT, size_label TEXT, fabric_code TEXT, quantity INTEGER, gap_inches REAL, divan_height_inches REAL, leg_height_inches REAL, special_order TEXT, notes TEXT, status TEXT, current_department TEXT, progress INTEGER, start_date TEXT, target_end_date TEXT, completed_date TEXT, racking_number TEXT, stocked_in INTEGER, repairscope TEXT, created_at TEXT, updated_at TEXT, source_line_no INTEGER);
+CREATE TABLE production_orders (id TEXT PRIMARY KEY, po_no TEXT, sales_order_id TEXT, sales_order_no TEXT, consignment_order_id TEXT, company_co_id TEXT, line_no INTEGER, customer_po_id TEXT, customer_reference TEXT, customer_name TEXT, customer_state TEXT, company_so_id TEXT, product_id TEXT, product_code TEXT, product_name TEXT, item_category TEXT, size_code TEXT, size_label TEXT, fabric_code TEXT, quantity INTEGER, gap_inches REAL, divan_height_inches REAL, leg_height_inches REAL, special_order TEXT, notes TEXT, status TEXT, current_department TEXT, progress INTEGER, start_date TEXT, target_end_date TEXT, completed_date TEXT, racking_number TEXT, stocked_in INTEGER, repairscope TEXT, created_at TEXT, updated_at TEXT, source_line_no INTEGER, stock_line_no INTEGER);
 CREATE TABLE departments (id TEXT, code TEXT, name TEXT);
 CREATE TABLE fg_units (id TEXT, po_id TEXT);
 CREATE TABLE customers (id TEXT PRIMARY KEY, code TEXT, name TEXT, is_active INTEGER, credit_limit_sen INTEGER, outstanding_sen INTEGER);
@@ -45,6 +47,11 @@ export function openDb() {
   resetSpareWipMemoForTests();
   resetWorkOrderMemoForTests();
   resetDeadStockMemoForTests();
+  if (pg) {
+    const db = pg.pgDatabase();
+    db.raw.exec(SCHEMA);
+    return db;
+  }
   const raw = new DatabaseSync(":memory:");
   // As on Postgres: NOW() is when the transaction began, clock_timestamp() is now
   // (the bulk card write of #1899 stamps writtenAt with it).

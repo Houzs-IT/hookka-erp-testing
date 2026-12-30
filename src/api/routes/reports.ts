@@ -23,6 +23,8 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission, requireSuperAdmin, hasPermission } from "../lib/rbac";
+import { foreignRecordIds } from "../lib/customer-scope";
+import { freshReads } from "../lib/db-reads";
 import { emitAudit } from "../lib/audit";
 import { addNotice, noticeUsersByAddress } from "../lib/app-notice";
 import {
@@ -34,6 +36,7 @@ import {
   renderScheduleHtml,
   collectOverdueData,
   renderOverdueHtml,
+  type OverdueReport,
 } from "../lib/schedule-overdue-report";
 import { collectComplianceData } from "../lib/compliance-report";
 import {
@@ -63,6 +66,7 @@ import {
   saveReportSettings,
   type ReportKind,
 } from "../lib/report-settings";
+import { onceSelfApply } from "../lib/self-apply";
 
 const app = new Hono<Env>();
 export default app;
@@ -408,7 +412,7 @@ app.get("/board", async (c) => {
   if (denied) return denied;
   try {
     const { resolveBoardMonth, shapeBoardReport, notesKey, parseNotes } = await import("../../lib/board-report");
-    const { loadBoardSources } = await import("../lib/board-report-sources");
+    const { loadBoardSources, boardHasGaps, boardLacksRights } = await import("../lib/board-report-sources");
     const cache = await import("../lib/board-report-cache");
     const today = todayYmdSgt();
     const month = resolveBoardMonth(c.req.query("month"), today);
@@ -424,28 +428,23 @@ app.get("/board", async (c) => {
       return { ...r, notes: { ...r.notes, text: n.text, updatedAt: n.updatedAt, updatedBy: n.updatedBy } };
     };
 
-    // A poll after Refresh must wait for the NEW build: while that build's
-    // lock is fresh, answer "building" instead of the old copy — before this,
-    // the first poll got the previous report straight back and the page showed
-    // stale figures as if Refresh did nothing (owner 2026-11-13: October net
-    // profit RM 136,673 on the board vs RM 93,618 live; the copy predated the
-    // month's payroll posting).
-    if (!rebuild && c.req.query("poll") === "1") {
+    // A poll waits for the running build. It never starts one, so a build that
+    // fails cannot run round in circles.
+    const poll = !rebuild && c.req.query("poll") === "1";
+    if (poll) {
       const started = await cache.buildStartedAt(db, month);
       if (started && Date.now() - Date.parse(started) < cache.LOCK_STALE_MS) {
         return c.json({ success: true, building: true, startedAt: started }, 202);
       }
     }
 
+    // The kept report is answered at once; `old` tells the page to collect the
+    // newest figures behind it (/board/part, then rebuild=1).
+    const kept = await cache.readBoardCache<Report & { incomplete?: boolean }>(db, month);
     if (!rebuild) {
-      const kept = await cache.readBoardCache<Report>(db, month);
-      // On the 1st, 7th, 10th and 15th the first open renews the last closed
-      // month's copy (owner 2026-11-17), the same way Refresh does — the
-      // scheduled pre-build cannot finish a build on its own (BUG-2026-11-17-531).
-      // A poll never triggers it, so a failed build cannot loop.
-      const { boardKeptIsStale } = await import("../../lib/board-report");
-      const renew = !!kept && c.req.query("poll") !== "1" && boardKeptIsStale(month, today, (kept as { generatedAt?: string }).generatedAt);
-      if (kept && !renew) return c.json({ success: true, data: { ...(await withFreshNotes(kept)), canEditNotes, cached: true } });
+      const { boardIsOld } = await import("../../lib/board-report");
+      if (kept) return c.json({ success: true, data: { ...(await withFreshNotes(kept)), canEditNotes, cached: true, old: boardIsOld(kept, Date.now()) } });
+      if (poll || c.req.query("kept") === "1") return c.json({ success: true, none: true });
     }
 
     if (!(await cache.takeBuildLock(db, month))) {
@@ -456,8 +455,9 @@ app.get("/board", async (c) => {
     const build = (async () => {
       try {
         const sources = await loadBoardSources(c, month, today);
-        const report = shapeBoardReport(sources, month, today, new Date().toISOString());
-        await cache.writeBoardCache(db, month, report);
+        const report = { ...shapeBoardReport(sources, month, today, new Date().toISOString()), incomplete: boardHasGaps(sources) };
+        // A reader without every right gets their own report; the kept one stays.
+        if (!kept || !boardLacksRights(sources)) await cache.writeBoardCache(db, month, report);
         return report;
       } finally {
         await cache.releaseBuildLock(db, month).catch(() => {});
@@ -479,6 +479,19 @@ app.get("/board", async (c) => {
 });
 
 // Finance's note for one month, without building the report, so an AI edit can show it before the change.
+// GET /api/reports/board/part?month=YYYY-MM&part=… — make one of the copies the report reads up to date.
+app.get("/board/part", async (c) => {
+  const denied = await requirePermission(c, "accounting", "read");
+  if (denied) return denied;
+  const { resolveBoardMonth, BOARD_PARTS } = await import("../../lib/board-report");
+  const part = BOARD_PARTS.find((p) => p === c.req.query("part"));
+  if (!part) return c.json({ success: false, error: "Unknown part of the board report" }, 400);
+  const { refreshBoardPart } = await import("../lib/board-report-sources");
+  const today = todayYmdSgt();
+  const r = await refreshBoardPart(c, resolveBoardMonth(c.req.query("month"), today), today, part);
+  return c.json({ success: true, part, current: r.ok });
+});
+
 app.get("/board/notes", async (c) => {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
@@ -562,12 +575,40 @@ app.get("/schedule.json", async (c) => {
 // GET /api/reports/overdue — currently overdue items grouped by department.
 // ---------------------------------------------------------------------------
 
+// The overdue list as this reader may see it: a salesperson's own and
+// unassigned customers only, and no order values for a role that reads neither
+// sales orders nor selling prices.
+async function overdueFor(c: Context<Env>, all: OverdueReport): Promise<OverdueReport> {
+  const foreign = await foreignRecordIds(c, "sales_order", all.rows.map((r) => r.salesOrderId));
+  const seesValue =
+    (await hasPermission(c, "product-pricing", "read")) || (await hasPermission(c, "sales-orders", "read"));
+  const kept = all.rows.filter((r) => !foreign.has(r.salesOrderId));
+  return {
+    ...all,
+    totals: {
+      salesOrders: kept.length,
+      units: kept.reduce((s, r) => s + r.totalQty, 0),
+      totalSen: seesValue ? kept.reduce((s, r) => s + (r.totalSen ?? 0), 0) : undefined,
+      worstDays: kept[0]?.daysOverdue ?? 0,
+    },
+    rows: seesValue ? kept : kept.map(({ totalSen: _value, ...r }) => r),
+  };
+}
+
+/** The morning brief for this reader. One brief is kept per day for everybody,
+ *  and its opening paragraph names the most overdue orders, so that paragraph
+ *  is left out when some of the overdue orders are. The plan stays whole. */
+export async function briefFor<T extends { overdue: OverdueReport; aiFocus: string | null }>(c: Context<Env>, all: T): Promise<T> {
+  const overdue = await overdueFor(c, all.overdue);
+  return { ...all, overdue, aiFocus: overdue.rows.length < all.overdue.rows.length ? null : all.aiFocus };
+}
+
 app.get("/overdue", async (c) => {
   const denied = await requirePermission(c, "production-orders", "read");
   if (denied) return denied;
   const date = parseDateParam(c.req.query("date"), todayYmdSgt);
   try {
-    const data = await collectOverdueData(c.var.DB, date);
+    const data = await overdueFor(c, await collectOverdueData(c.var.DB, date));
     return new Response(renderOverdueHtml(data), {
       status: 200,
       headers: {
@@ -586,7 +627,7 @@ app.get("/overdue.json", async (c) => {
   if (denied) return denied;
   const date = parseDateParam(c.req.query("date"), todayYmdSgt);
   try {
-    const data = await collectOverdueData(c.var.DB, date);
+    const data = await overdueFor(c, await collectOverdueData(c.var.DB, date));
     return c.json({ success: true, data });
   } catch (err) {
     console.error("[reports/overdue.json] failed:", err);
@@ -660,7 +701,7 @@ app.get("/brief", async (c) => {
     //
     // Its own cache_key (`<date>|html`) so it never collides with the .json
     // card, which caches the includeAi:false shape under `<date>`.
-    const data = await buildBriefHtmlCached(c, getOrgId(c));
+    const data = await briefFor(c, await buildBriefHtmlCached(c, getOrgId(c)));
     return new Response(renderBriefHtml(data), {
       status: 200,
       headers: {
@@ -697,7 +738,7 @@ app.post("/brief/send", async (c) => {
 // repair before knowing the shape of the damage.
 // ---------------------------------------------------------------------------
 app.get("/cogs-integrity.json", async (c) => {
-  const denied = await requirePermission(c, "sales-orders", "read");
+  const denied = await requirePermission(c, "cost-ledger", "read");
   if (denied) return denied;
   try {
     const rows = await checkCogsIntegrity(
@@ -739,16 +780,38 @@ app.get("/ocr-code-misses.json", async (c) => {
 });
 
 app.get("/compliance.json", async (c) => {
-  const denied = await requirePermission(c, "sales-orders", "read");
+  // The Hookka (daily) Report sits under `dashboard` (lib/role-policy.ts).
+  const denied = await requirePermission(c, "dashboard", "read");
   if (denied) return denied;
   try {
     const data = await buildComplianceCached(c, getOrgId(c));
-    return c.json({ success: true, data });
+    const seesCost = await hasPermission(c, "cost-ledger", "read");
+    return c.json({ success: true, data: seesCost ? data : withoutCostCheck(data) });
   } catch (err) {
     console.error("[reports/compliance.json] failed:", err);
     return c.json({ success: false, error: "report generation failed" }, 500);
   }
 });
+
+/** The report for a reader without cost figures: the cost check is not part of
+ *  it, so it is neither listed, counted nor reported as failed to run. */
+export function withoutCostCheck(data: Record<string, unknown>): Record<string, unknown> {
+  const counts = (data.counts ?? {}) as Record<string, number | null>;
+  const unavailable = (data.unavailable ?? []) as { check: string }[];
+  const failed = unavailable.some((u) => u.check === "cogsIssues");
+  return {
+    ...data,
+    counts: {
+      ...counts,
+      cogsIssues: null,
+      total: Number(counts.total ?? 0) - Number(counts.cogsIssues ?? 0),
+      checksTotal: Number(counts.checksTotal ?? 0) - 1,
+      checksRun: Number(counts.checksRun ?? 0) - (failed ? 0 : 1),
+    },
+    unavailable: unavailable.filter((u) => u.check !== "cogsIssues"),
+    groups: { ...(data.groups as Record<string, unknown>), cogsIssues: [] },
+  };
+}
 
 // Snapshot-cached + serve-stale wrapper around collectComplianceData (perf
 // 2026-07-14). The Daily Report cold-computes ~6s over the whole order→
@@ -774,26 +837,25 @@ const COMPLIANCE_SOURCE_TABLES = [
   "grns",
 ] as const;
 
-async function ensureReportSnapshotTable(db: D1Database, tableName: string) {
-  await db
-    .prepare(
-      `CREATE TABLE IF NOT EXISTS ${tableName} (
-         org_id        TEXT NOT NULL,
-         cache_key     TEXT NOT NULL DEFAULT '',
-         data          JSONB NOT NULL,
-         built_from    TIMESTAMP NOT NULL,
-         built_at      TIMESTAMP NOT NULL DEFAULT NOW(),
-         refresh_count INTEGER NOT NULL DEFAULT 0,
-         PRIMARY KEY (org_id, cache_key)
-       )`,
-    )
-    .run();
-}
+const reportSnapshotTable = (tableName: string) =>
+  onceSelfApply(tableName, [
+    `CREATE TABLE IF NOT EXISTS ${tableName} (
+       org_id        TEXT NOT NULL,
+       cache_key     TEXT NOT NULL DEFAULT '',
+       data          JSONB NOT NULL,
+       built_from    TIMESTAMP NOT NULL,
+       built_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+       refresh_count INTEGER NOT NULL DEFAULT 0,
+       PRIMARY KEY (org_id, cache_key)
+     )`,
+  ]);
+export const ensureComplianceSnapshotTable = reportSnapshotTable("reports_compliance_snapshot");
+export const ensureBriefSnapshotTable = reportSnapshotTable("reports_brief_snapshot");
 
-async function buildComplianceCached(c: Context<Env>, orgId: string, swr = true) {
+async function buildComplianceCached(c: Context<Env>, orgId: string, swr = true, onBuild?: () => void) {
   const db = c.var.DB;
   const today = todayYmdSgt();
-  await ensureReportSnapshotTable(db, "reports_compliance_snapshot");
+  await ensureComplianceSnapshotTable(db);
   const { withSnapshot } = await import("../lib/snapshot");
   return withSnapshot<Record<string, unknown>>(
     db,
@@ -802,14 +864,21 @@ async function buildComplianceCached(c: Context<Env>, orgId: string, swr = true)
       sourceTables: COMPLIANCE_SOURCE_TABLES as unknown as string[],
     },
     orgId,
-    async () =>
-      (await collectComplianceData(db, today)) as unknown as Record<
+    async () => {
+      onBuild?.();
+      // Stored under a new signature: never from Hyperdrive's 60 s cache (C29).
+      return (await collectComplianceData(freshReads(db), today)) as unknown as Record<
         string,
         unknown
-      >,
+      >;
+    },
     today,
     c,
-    swr ? { staleWhileRevalidate: true } : undefined,
+    {
+      staleWhileRevalidate: swr,
+      // A report with a check that could not run is shown once, not kept for everyone.
+      shouldStore: (d) => !(d.unavailable as unknown[] | undefined)?.length,
+    },
   );
 }
 
@@ -819,10 +888,11 @@ async function buildComplianceCached(c: Context<Env>, orgId: string, swr = true)
 export async function warmComplianceReport(
   c: Context<Env>,
   orgId: string,
-): Promise<{ ok: boolean }> {
+): Promise<{ ok: boolean; rebuilt?: boolean }> {
   try {
-    await buildComplianceCached(c, orgId, false);
-    return { ok: true };
+    let rebuilt = false;
+    await buildComplianceCached(c, orgId, false, () => (rebuilt = true));
+    return { ok: true, rebuilt };
   } catch (e) {
     console.error("[warm] compliance failed:", e);
     return { ok: false };
@@ -856,7 +926,7 @@ async function buildBriefHtmlCached(
 ): Promise<ReturnType<typeof buildBrief> extends Promise<infer R> ? R : never> {
   const db = c.var.DB;
   const date = parseDateParam(c.req.query("date"), todayYmdSgt);
-  await ensureReportSnapshotTable(db, "reports_brief_snapshot");
+  await ensureBriefSnapshotTable(db);
   const { withSnapshot } = await import("../lib/snapshot");
   // The snapshot layer round-trips through JSON, so it is typed as a plain
   // record; cast back to the brief shape the renderer expects (same round-trip

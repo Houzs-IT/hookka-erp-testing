@@ -11,6 +11,7 @@
 // file is imported by mcp-change.ts.
 // ---------------------------------------------------------------------------
 import type { ChangePayload, DocField } from "./mcp-change";
+import { oneLine } from "./mcp-safe-text";
 
 export const JOB_CARD_TOOL = "propose_job_card_complete";
 
@@ -32,7 +33,7 @@ export type PlainView = {
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const str = (v: unknown): string => (v === undefined || v === null ? "" : String(v)).trim();
 // eslint-disable-next-line no-control-regex -- a value can never forge a line
-const clean = (t: string): string => t.replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, " ");
+const clean = (t: string): string => oneLine(t.replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, " "));
 
 /** 2026-12-17 → "17 Dec 2026"; empty → "not set". */
 export function plainDate(v: unknown): string {

@@ -69,7 +69,6 @@ const RM_BY_HAND = {
   "src/pages/m/screens/dashboard/HomeOpsD.tsx": 1,
   "src/pages/m/screens/dashboard/HomeSalesA.tsx": 1,
   "src/pages/m/screens/dashboard/ScanSoSheet.tsx": 1,
-  "src/pages/m/screens/Home.tsx": 1,
   "src/pages/m/screens/orders/sv-form-model.ts": 1,
   "src/pages/m/screens/rd/rd-lib.ts": 1,
   "src/pages/m/screens/scan/scan-fmt.ts": 1,
@@ -107,4 +106,6 @@ test("the leftover sites show words", () => {
     return patterns.filter((p) => p.test(src)).map((p) => `${file}: ${p}`);
   });
   assert.deepEqual(raw, [], "use statusLabel() / deptLabel() from @/lib/status-labels");
+  // The grid's value filter and Excel export read filterAccessor, not render.
+  assert.match(readFileSync("src/pages/quality.tsx", "utf8"), /key: "department",[^\n]*filterAccessor: \(row\) => deptLabel\(row\.department\)/);
 });

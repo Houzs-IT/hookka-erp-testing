@@ -41,3 +41,14 @@
 body:has([data-mobile-content]) :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
   font-size: 16px !important;
 }
+
+/* The column that holds every screen. "clip" and not "hidden": with "hidden" this box becomes the one a sticky header
+   sticks to, and as it never scrolls itself, the header left with the page. iOS 15 does not know "clip". */
+[data-mobile-content] {
+  overflow-x: hidden;
+}
+@supports (overflow: clip) {
+  [data-mobile-content] {
+    overflow-x: clip;
+  }
+}

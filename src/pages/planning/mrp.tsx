@@ -12,6 +12,8 @@
 // Tabs = merged material groups (src/lib/mrp-groups.ts). Dates dd/mm/yyyy.
 // No KPI tiles (owner: 「这些不需要」).
 // ---------------------------------------------------------------------------
+import { onPhonePage } from "@/lib/phone-page";
+import { MrpPhone } from "./mrp-phone";
 import { PRODUCTION_ORDERS_ON } from "@/lib/production-orders-switch";
 import { Fragment, useCallback, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -210,7 +212,9 @@ export default function MRPPage() {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [showNoDate, setShowNoDate] = useState(true);
-  const [onlyShort, setOnlyShort] = useState(false);
+  // null = not chosen yet: a phone then shows only what is to order (when there is something), the computer all.
+  const [shortChoice, setOnlyShort] = useState<boolean | null>(null);
+  const [phone] = useState(onPhonePage);
   const [q, setQ] = useState("");
   const [wrap, setWrap] = useState(false);
   const [hidden, setHidden] = useState<Partial<Record<ColKey, boolean>>>(readHidden);
@@ -319,9 +323,9 @@ export default function MRPPage() {
   };
 
   const needle = q.trim().toLowerCase();
-  const rows = windowed
-    .filter((r) => tab === "ALL" || r.group === tab)
-    .filter((r) => !onlyShort || r.wShort > EPS)
+  const inTab = windowed.filter((r) => tab === "ALL" || r.group === tab);
+  const onlyShort = shortChoice ?? (phone && inTab.some((r) => r.wShort > EPS));
+  const found = inTab
     .filter(
       (r) =>
         !needle ||
@@ -331,7 +335,9 @@ export default function MRPPage() {
     )
     .filter((r) =>
       (Object.entries(colFilter) as [ColKey, string][]).every(([k, v]) => !v || cellText(r, k).toLowerCase().includes(v.toLowerCase())),
-    )
+    );
+  const rows = found
+    .filter((r) => !onlyShort || r.wShort > EPS)
     .sort((a, b) => {
       const x = sortVal(a, sort.key);
       const y = sortVal(b, sort.key);
@@ -518,12 +524,165 @@ export default function MRPPage() {
     }
   };
 
+  // What covers a line, and who it is ordered from: the same controls in the table and on the phone's cards.
+  const coveredBy = (r: ViewRow, l: ViewLine) => {
+    const lShort = l.shortQty > EPS;
+    return (
+      <span className="flex flex-wrap gap-1">
+                                              {l.covers.map((c, j) => (
+                                                <span key={j} className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${c.source === "STOCK" ? "bg-[#E7F3EC] text-[#1E6B3F]" : "bg-[#E8F0F8] text-[#1F4E6B]"}`}>
+                                                  {c.source === "STOCK" ? `Stock ${fmtQty(c.qty)} ${r.uom}` : `${c.ref}${poSup(c.ref) ? ` · ${poSup(c.ref)}` : ""}${c.eta ? ` · ETA ${dmy(c.eta)}` : ""} · ${fmtQty(c.qty)} ${r.uom}`}
+                                                </span>
+                                              ))}
+                                              {lShort && (
+                                                <span className="rounded bg-[#FDECEA] px-1.5 py-0.5 text-[11px] font-semibold text-[#B42318]">Short {fmtQty(l.shortQty)} {r.uom}</span>
+                                              )}
+                                            </span>
+    );
+  };
+  const supplierCell = (r: ViewRow, l: ViewLine) => {
+    if (!plan) return null;
+    const lShort = l.shortQty > EPS;
+    const bound = new Set(r.suppliers.map((s) => s.supplierId));
+    return (
+      <>{lShort ? (
+                                              <select
+                                                className="h-7 max-w-[240px] rounded border border-[#D8D1C3] bg-white px-1 text-[11px]"
+                                                value={l.supplierId}
+                                                onChange={(e) => {
+                                                  const v = e.target.value;
+                                                  if (v === OTHER_SUPPLIER) {
+                                                    setOtherOpen((o) => ({ ...o, [l.key]: true }));
+                                                    return;
+                                                  }
+                                                  setSupPick((p) => ({ ...p, [l.key]: v }));
+                                                }}
+                                                aria-label={`Supplier for ${l.poNo} ${r.code}`}
+                                              >
+                                                <option value="">— choose supplier —</option>
+                                                {r.suppliers.length > 0 && (
+                                                  <optgroup label="Bound to this material">
+                                                    {r.suppliers.map((s) => (
+                                                      <option key={s.supplierId} value={s.supplierId}>
+                                                        {s.name}{s.isMain ? " ★" : ""}{s.unitPriceSen ? ` · ${formatCurrency(s.unitPriceSen)}` : ""}
+                                                      </option>
+                                                    ))}
+                                                  </optgroup>
+                                                )}
+                                                {/* Speed (owner 2026-11-24 「很卡顿」): EXPAND drew every
+                                                    supplier into every line's dropdown (474 dropdowns, 20,301
+                                                    options). The full list now renders only for the one line
+                                                    where "Other supplier…" was picked. */}
+                                                {otherOpen[l.key] || (l.supplierId && !bound.has(l.supplierId)) ? (
+                                                  <optgroup label="Other suppliers (will be bound)">
+                                                    {plan.allSuppliers.filter((s) => !bound.has(s.id)).map((s) => (
+                                                      <option key={s.id} value={s.id}>{s.name}</option>
+                                                    ))}
+                                                  </optgroup>
+                                                ) : (
+                                                  <option value={OTHER_SUPPLIER}>Other supplier… (will be bound)</option>
+                                                )}
+                                              </select>
+                                            ) : (
+                                              // Covered by a PO already placed: the supplier it went to (owner 2026-11-24, as Houzs).
+                                              <span className="text-[12px] text-[#374151]">
+                                                {[...new Set(l.covers.filter((c) => c.source === "PO").map((c) => poSup(c.source === "PO" ? c.ref : "")).filter(Boolean))].join(", ") || "—"}
+                                              </span>
+                                            )}</>
+    );
+  };
+
   const today = todayIso();
   const failedLoad = !loading && !plan;
   const btn = "inline-flex h-[34px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#D8D1C3] bg-white px-3 text-xs font-semibold tracking-wide text-[#374151] cursor-pointer hover:bg-[#FAF8F4] disabled:opacity-50";
   const lbl = "text-[11px] font-bold tracking-wider text-[#6B7280]";
   const input = "h-8 rounded-lg border border-[#D8D1C3] bg-white px-2 text-xs text-[#111827]";
   const primary = "inline-flex h-[34px] items-center gap-1.5 rounded-lg bg-[#6B5C32] px-4 text-sm font-bold text-white cursor-pointer disabled:opacity-60";
+
+  const dialogs = dialog && (
+
+        <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/30 px-4 pt-32" onClick={() => !busy && setDialog(null)}>
+          <div role="dialog" aria-modal="true" className="w-full max-w-[480px] rounded-xl bg-white p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            {dialog.kind === "confirm" && (
+              <>
+                <h2 className="text-lg font-bold">Proceed PO</h2>
+                <p className="mt-2 text-sm leading-relaxed text-[#374151]">
+                  Generate purchase orders for {picks.length} {picks.length === 1 ? "line" : "lines"} (
+                  {new Set(picks.map((p) => p.row.uom)).size > 1
+                    ? "mixed units"
+                    : `${fmtQty(picks.reduce((s, p) => s + p.line.shortQty, 0))} ${picks[0]?.row.uom ?? ""}`}
+                  ) in {mode === "combined" ? "Combined (one PO per supplier)" : "Per SO (one PO per supplier per order)"} mode.
+                </p>
+                <label className="mt-3 block">
+                  <span className={lbl}>EXPECTED DELIVERY (OPTIONAL — LEAVE BLANK TO USE EACH ORDER&apos;S OWN NEED-BY DATE)</span>
+                  <input type="date" className={`${input} mt-1.5 h-9 w-full`} value={expectedAt} onChange={(e) => setExpectedAt(e.target.value)} aria-label="Expected delivery date" />
+                </label>
+                <div className="mt-5 flex justify-end gap-2">
+                  <button type="button" className={btn} onClick={() => setDialog(null)} disabled={busy}>Cancel</button>
+                  <button type="button" onClick={runCreate} disabled={busy} className={primary}>
+                    {busy && <Loader2 className="h-4 w-4 animate-spin" />} {busy ? "Processing…" : "Confirm"}
+                  </button>
+                </div>
+              </>
+            )}
+            {(dialog.kind === "info" || dialog.kind === "created" || dialog.kind === "stale") && (
+              <>
+                <h2 className="text-lg font-bold">
+                  {dialog.kind === "info" ? dialog.title : dialog.kind === "created" ? "Purchase orders created" : "Plan changed — refresh first"}
+                </h2>
+                <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-[#374151]">{dialog.body}</p>
+                <div className="mt-5 flex justify-end gap-2">
+                  {dialog.kind === "created" ? (
+                    <>
+                      <button type="button" className={btn} onClick={() => setDialog(null)}>Stay here</button>
+                      <button type="button" className={primary} onClick={() => { setDialog(null); navigate("/procurement"); }}>Open Purchase Orders</button>
+                    </>
+                  ) : dialog.kind === "stale" ? (
+                    <button type="button" className={primary} onClick={() => { setDialog(null); void refresh(); }}>Refresh now</button>
+                  ) : (
+                    <button type="button" className={primary} onClick={() => setDialog(null)}>OK</button>
+                  )}
+                </div>
+              </>
+            )}
+            {dialog.kind === "lead" && leadEdit && (
+              <>
+                <h2 className="text-lg font-bold">Lead times</h2>
+                <p className="mt-1 text-xs text-[#6B7280]">
+                  Days from placing the PO to receiving it, per supplier. Order-by = need-by − lead time. A lead time set on a supplier&apos;s
+                  material price (Supplier Materials) wins over this one.
+                </p>
+                <div className="mt-3 max-h-80 overflow-y-auto">
+                  {leadSuppliers.length === 0 && <div className="py-2 text-sm text-[#6B7280]">No suppliers on this plan yet.</div>}
+                  {leadSuppliers.map((s) => (
+                    <div key={s.id} className="flex items-center gap-2.5 border-t border-[#F3F0EA] py-1.5">
+                      <span className="flex-1 text-[13px]">{s.name}</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={365}
+                        className={`${input} w-20 text-right`}
+                        value={leadEdit[s.id] ?? ""}
+                        placeholder="0"
+                        onChange={(e) => setLeadEdit((p) => ({ ...(p ?? {}), [s.id]: Math.max(0, Math.min(365, Number(e.target.value) || 0)) }))}
+                        aria-label={`Lead time days for ${s.name}`}
+                      />
+                      <span className="text-xs text-[#6B7280]">days</span>
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-4 flex justify-end gap-2">
+                  <button type="button" className={btn} onClick={() => setDialog(null)} disabled={busy}>Close</button>
+                  <button type="button" onClick={saveLead} disabled={busy} className={primary}>
+                    {busy && <Loader2 className="h-4 w-4 animate-spin" />} Save
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      
+  );
 
   const viewTabs = PRODUCTION_ORDERS_ON && (
     <div className="flex gap-1 border-b border-[#E2DDD8]" role="tablist" aria-label="MRP view">
@@ -540,6 +699,97 @@ export default function MRPPage() {
         {viewTabs}
         <WipNeed source="MRP" />
       </div>
+    );
+  }
+
+  if (phone) {
+    return (
+      <>
+        {viewTabs}
+        {refreshError && <div className="rounded-lg border border-[#EBC6BF] bg-[#FDF1EF] p-3 text-sm text-[#9A3A2D]">Refresh failed: {refreshError}</div>}
+        <MrpPhone
+          loading={loading && !plan}
+          failed={failedLoad ? (resp?.error || error || "MRP calculation failed") : ""}
+          asOf={plan ? dmyTime(plan.calculatedAt) : ""}
+          refreshing={refreshing}
+          onRefresh={refresh}
+          tabs={tabs.map((t) => ({ ...t, label: t.label.replace(/\b([A-Z])([A-Z]+)\b/g, (_, a: string, b: string) => a + b.toLowerCase()) }))}
+          tab={tab}
+          setTab={setTab}
+          q={q}
+          setQ={setQ}
+          dateType={dateType}
+          setDateType={(v) => setDateType(v as DateType)}
+          from={from}
+          setFrom={setFrom}
+          to={to}
+          setTo={setTo}
+          showNoDate={showNoDate}
+          setShowNoDate={setShowNoDate}
+          mode={mode}
+          setMode={setMode}
+          onlyShort={onlyShort}
+          setOnlyShort={setOnlyShort}
+          shortCount={found.filter((r) => r.wShort > EPS).length}
+          allCount={found.length}
+          cards={rows.map((r) => {
+            const short = r.wShort > EPS;
+            const coming = r.lines.flatMap((l) => l.covers).flatMap((c) => (c.source === "PO" && c.eta ? [c.eta] : [])).sort()[0] ?? "";
+            const shortKeys = r.lines.filter((l) => l.shortQty > EPS).map((l) => l.key);
+            return {
+              id: r.rmId,
+              code: r.code,
+              description: r.description,
+              state: short ? `Short ${fmtQty(r.wShort)} ${r.uom}` : r.statusLabel === "Ready" ? "In stock" : coming ? `On order, arrives ${dmy(coming)}` : "On order",
+              tone: short ? "short" : r.statusLabel === "Ready" ? "ok" : coming && r.wFirstNeed && coming > r.wFirstNeed ? "late" : "coming",
+              need: fmtQty(r.wNeed),
+              stock: fmtQty(r.stock),
+              onOrder: fmtQty(r.poOutstanding),
+              short: short ? fmtQty(r.wShort) : "—",
+              needBy: r.wFirstNeed ? dmy(r.wFirstNeed) : "No date",
+              orderBy: short && r.wFirstOrderBy ? dmy(r.wFirstOrderBy) : "",
+              orderByPast: short && !!r.wFirstOrderBy && r.wFirstOrderBy < todayIso(),
+              orders: r.lines.length === 1 ? r.lines[0].poNo : `${r.lines.length} orders`,
+              supplier: `Main supplier: ${r.mainSupplier ?? "not set"}`,
+              ticked: shortKeys.length > 0 && shortKeys.every((k) => sel.has(k)),
+              onTick: shortKeys.length ? () => toggleKeys(shortKeys, !shortKeys.every((k) => sel.has(k))) : null,
+              details: [
+                ["Material group", `${r.group} · ${r.itemGroup}`],
+                ["Unit", r.uom],
+                ["Also on order, other unit", r.poOtherUnit.map((p) => `${p.ref} · ${fmtQty(p.qty)} ${p.unit}${p.estMtr != null ? ` (about ${fmtQty(p.estMtr)} MTR)` : ""}${p.eta ? ` · ETA ${dmy(p.eta)}` : ""}`).join("; ")],
+              ].filter(([, v]) => v && v !== "—") as [string, string][],
+              lines: r.lines.map((l) => ({
+                key: l.key,
+                order: l.poNo,
+                facts: [
+                  ["Product", `${l.productCode} × ${l.quantity}`],
+                  ["Used at", DEPT_LABEL[l.dept] ?? l.dept],
+                  ["Needs", `${fmtQty(l.required)} ${r.uom}`],
+                  ["Need-by", dmy(l.needBy)],
+                  ["Customer due", dmy(l.due)],
+                  ["SO date", dmy(l.soDate)],
+                ].filter(([, v]) => v && v !== "—") as [string, string][],
+                covered: coveredBy(r, l),
+                supplier: supplierCell(r, l),
+                ticked: sel.has(l.key),
+                onTick: l.shortQty > EPS ? () => toggleKeys([l.key], !sel.has(l.key)) : null,
+              })),
+            };
+          })}
+          picked={picks.length}
+          busy={!plan || busy}
+          onProceed={openProceed}
+          onLeadTimes={() => { setLeadEdit({ ...leadTimes }); setDialog({ kind: "lead" }); }}
+          onExport={() => exportRows(windowed, "All")}
+          onExportTab={tab === "ALL" || rows.length === 0 ? null : () => exportRows(rows, tab)}
+          unplanned={(plan?.unresolved ?? []).map((u) => `${u.poNo} · ${u.productCode} · ${u.material} (${fmtQty(u.required)})`)}
+          exporting={exporting}
+          notes={[
+            plan && plan.openPoLinesUnresolved > 0 ? `${plan.openPoLinesUnresolved} open PO lines name no known raw material, so they are not counted as coming in.` : "",
+          ].filter(Boolean)}
+        />
+        {dialogs}
+      </>
     );
   }
 
@@ -761,7 +1011,6 @@ export default function MRPPage() {
                     const late = isShort && !!r.wFirstOrderBy && r.wFirstOrderBy < today;
                     const bg = isShort ? "bg-[#FFFBFA]" : "bg-white";
                     const ws = wrap ? "whitespace-normal" : "whitespace-nowrap";
-                    const bound = new Set(r.suppliers.map((s) => s.supplierId));
                     return (
                       <Fragment key={r.rmId}>
                         <tr className={`border-t border-[#EFEBE3] ${bg}`}>
@@ -857,62 +1106,10 @@ export default function MRPPage() {
                                           <td className="px-1.5 py-1.5 text-right tabular-nums">{fmtQty(l.required)} {r.uom}</td>
                                           <td className="px-1.5 py-1.5 tabular-nums">{dmy(l.needBy)}</td>
                                           <td className="px-1.5 py-1.5">
-                                            <span className="flex flex-wrap gap-1">
-                                              {l.covers.map((c, j) => (
-                                                <span key={j} className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${c.source === "STOCK" ? "bg-[#E7F3EC] text-[#1E6B3F]" : "bg-[#E8F0F8] text-[#1F4E6B]"}`}>
-                                                  {c.source === "STOCK" ? `Stock ${fmtQty(c.qty)} ${r.uom}` : `${c.ref}${poSup(c.ref) ? ` · ${poSup(c.ref)}` : ""}${c.eta ? ` · ETA ${dmy(c.eta)}` : ""} · ${fmtQty(c.qty)} ${r.uom}`}
-                                                </span>
-                                              ))}
-                                              {lShort && (
-                                                <span className="rounded bg-[#FDECEA] px-1.5 py-0.5 text-[11px] font-semibold text-[#B42318]">Short {fmtQty(l.shortQty)} {r.uom}</span>
-                                              )}
-                                            </span>
+                                            {coveredBy(r, l)}
                                           </td>
                                           <td className="px-1.5 py-1.5">
-                                            {lShort ? (
-                                              <select
-                                                className="h-7 max-w-[240px] rounded border border-[#D8D1C3] bg-white px-1 text-[11px]"
-                                                value={l.supplierId}
-                                                onChange={(e) => {
-                                                  const v = e.target.value;
-                                                  if (v === OTHER_SUPPLIER) {
-                                                    setOtherOpen((o) => ({ ...o, [l.key]: true }));
-                                                    return;
-                                                  }
-                                                  setSupPick((p) => ({ ...p, [l.key]: v }));
-                                                }}
-                                                aria-label={`Supplier for ${l.poNo} ${r.code}`}
-                                              >
-                                                <option value="">— choose supplier —</option>
-                                                {r.suppliers.length > 0 && (
-                                                  <optgroup label="Bound to this material">
-                                                    {r.suppliers.map((s) => (
-                                                      <option key={s.supplierId} value={s.supplierId}>
-                                                        {s.name}{s.isMain ? " ★" : ""}{s.unitPriceSen ? ` · ${formatCurrency(s.unitPriceSen)}` : ""}
-                                                      </option>
-                                                    ))}
-                                                  </optgroup>
-                                                )}
-                                                {/* Speed (owner 2026-11-24 「很卡顿」): EXPAND drew every
-                                                    supplier into every line's dropdown (474 dropdowns, 20,301
-                                                    options). The full list now renders only for the one line
-                                                    where "Other supplier…" was picked. */}
-                                                {otherOpen[l.key] || (l.supplierId && !bound.has(l.supplierId)) ? (
-                                                  <optgroup label="Other suppliers (will be bound)">
-                                                    {plan.allSuppliers.filter((s) => !bound.has(s.id)).map((s) => (
-                                                      <option key={s.id} value={s.id}>{s.name}</option>
-                                                    ))}
-                                                  </optgroup>
-                                                ) : (
-                                                  <option value={OTHER_SUPPLIER}>Other supplier… (will be bound)</option>
-                                                )}
-                                              </select>
-                                            ) : (
-                                              // Covered by a PO already placed: the supplier it went to (owner 2026-11-24, as Houzs).
-                                              <span className="text-[12px] text-[#374151]">
-                                                {[...new Set(l.covers.filter((c) => c.source === "PO").map((c) => poSup(c.source === "PO" ? c.ref : "")).filter(Boolean))].join(", ") || "—"}
-                                              </span>
-                                            )}
+                                            {supplierCell(r, l)}
                                           </td>
                                         </tr>
                                       );
@@ -976,88 +1173,7 @@ export default function MRPPage() {
         </>
       )}
 
-      {dialog && (
-        <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/30 px-4 pt-32" onClick={() => !busy && setDialog(null)}>
-          <div role="dialog" aria-modal="true" className="w-full max-w-[480px] rounded-xl bg-white p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-            {dialog.kind === "confirm" && (
-              <>
-                <h2 className="text-lg font-bold">Proceed PO</h2>
-                <p className="mt-2 text-sm leading-relaxed text-[#374151]">
-                  Generate purchase orders for {picks.length} {picks.length === 1 ? "line" : "lines"} (
-                  {new Set(picks.map((p) => p.row.uom)).size > 1
-                    ? "mixed units"
-                    : `${fmtQty(picks.reduce((s, p) => s + p.line.shortQty, 0))} ${picks[0]?.row.uom ?? ""}`}
-                  ) in {mode === "combined" ? "Combined (one PO per supplier)" : "Per SO (one PO per supplier per order)"} mode.
-                </p>
-                <label className="mt-3 block">
-                  <span className={lbl}>EXPECTED DELIVERY (OPTIONAL — LEAVE BLANK TO USE EACH ORDER&apos;S OWN NEED-BY DATE)</span>
-                  <input type="date" className={`${input} mt-1.5 h-9 w-full`} value={expectedAt} onChange={(e) => setExpectedAt(e.target.value)} aria-label="Expected delivery date" />
-                </label>
-                <div className="mt-5 flex justify-end gap-2">
-                  <button type="button" className={btn} onClick={() => setDialog(null)} disabled={busy}>Cancel</button>
-                  <button type="button" onClick={runCreate} disabled={busy} className={primary}>
-                    {busy && <Loader2 className="h-4 w-4 animate-spin" />} {busy ? "Processing…" : "Confirm"}
-                  </button>
-                </div>
-              </>
-            )}
-            {(dialog.kind === "info" || dialog.kind === "created" || dialog.kind === "stale") && (
-              <>
-                <h2 className="text-lg font-bold">
-                  {dialog.kind === "info" ? dialog.title : dialog.kind === "created" ? "Purchase orders created" : "Plan changed — refresh first"}
-                </h2>
-                <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-[#374151]">{dialog.body}</p>
-                <div className="mt-5 flex justify-end gap-2">
-                  {dialog.kind === "created" ? (
-                    <>
-                      <button type="button" className={btn} onClick={() => setDialog(null)}>Stay here</button>
-                      <button type="button" className={primary} onClick={() => { setDialog(null); navigate("/procurement"); }}>Open Purchase Orders</button>
-                    </>
-                  ) : dialog.kind === "stale" ? (
-                    <button type="button" className={primary} onClick={() => { setDialog(null); void refresh(); }}>Refresh now</button>
-                  ) : (
-                    <button type="button" className={primary} onClick={() => setDialog(null)}>OK</button>
-                  )}
-                </div>
-              </>
-            )}
-            {dialog.kind === "lead" && leadEdit && (
-              <>
-                <h2 className="text-lg font-bold">Lead times</h2>
-                <p className="mt-1 text-xs text-[#6B7280]">
-                  Days from placing the PO to receiving it, per supplier. Order-by = need-by − lead time. A lead time set on a supplier&apos;s
-                  material price (Supplier Materials) wins over this one.
-                </p>
-                <div className="mt-3 max-h-80 overflow-y-auto">
-                  {leadSuppliers.length === 0 && <div className="py-2 text-sm text-[#6B7280]">No suppliers on this plan yet.</div>}
-                  {leadSuppliers.map((s) => (
-                    <div key={s.id} className="flex items-center gap-2.5 border-t border-[#F3F0EA] py-1.5">
-                      <span className="flex-1 text-[13px]">{s.name}</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={365}
-                        className={`${input} w-20 text-right`}
-                        value={leadEdit[s.id] ?? ""}
-                        placeholder="0"
-                        onChange={(e) => setLeadEdit((p) => ({ ...(p ?? {}), [s.id]: Math.max(0, Math.min(365, Number(e.target.value) || 0)) }))}
-                        aria-label={`Lead time days for ${s.name}`}
-                      />
-                      <span className="text-xs text-[#6B7280]">days</span>
-                    </div>
-                  ))}
-                </div>
-                <div className="mt-4 flex justify-end gap-2">
-                  <button type="button" className={btn} onClick={() => setDialog(null)} disabled={busy}>Close</button>
-                  <button type="button" onClick={saveLead} disabled={busy} className={primary}>
-                    {busy && <Loader2 className="h-4 w-4 animate-spin" />} Save
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-      )}
+      {dialogs}
     </div>
   );
 }

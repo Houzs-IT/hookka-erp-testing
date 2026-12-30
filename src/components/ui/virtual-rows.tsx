@@ -36,6 +36,7 @@
 import * as React from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { computeWindow, firstScreenWindow } from "@/lib/virtual-window";
+import { onPhonePage } from "@/lib/phone-page";
 
 // Below this many rows the DOM cost is not worth the windowing machinery,
 // and short tables are where spacer-row rounding would be most visible.
@@ -80,7 +81,7 @@ export function useVirtualRows({
   overscan = 10,
   enabled,
 }: UseVirtualRowsOptions): UseVirtualRowsResult {
-  const active = (enabled ?? true) && count >= VIRTUAL_MIN_ROWS;
+  const active = (enabled ?? true) && count >= VIRTUAL_MIN_ROWS && !onPhonePage();
 
   // The virtualizer mounts unconditionally — hook order must stay stable
   // across renders even when a filter drops the table under the threshold.

@@ -378,7 +378,7 @@ export default function SofaCombosPage() {
     loading: rulesLoading,
     refresh: refreshRules,
   } = useCachedJson<unknown>("/api/sofa-combos");
-  const { data: productsResp } = useCachedJson<unknown>("/api/products");
+  const { data: productsResp } = useCachedJson<unknown>("/api/products?view=list");
   const { data: customersResp } = useCachedJson<unknown>("/api/customers");
 
   const rules: SofaComboRule[] = useMemo(
@@ -660,6 +660,7 @@ export default function SofaCombosPage() {
     {
       key: "actions",
       label: "",
+      noFilter: true,
       width: "120px",
       align: "right",
       render: (_v, r) => (
@@ -744,7 +745,7 @@ export default function SofaCombosPage() {
       </div>
 
       {/* Filters */}
-      <Card>
+      <Card data-phone-filters>
         <CardContent className="p-4">
           <div className="flex flex-wrap items-center gap-3">
             <select

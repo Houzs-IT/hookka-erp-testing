@@ -167,8 +167,11 @@ t("the phone offers the people at the department and saves the second one", asyn
   assert.equal(ok(await send("w2")).completed, 1);
   const c = arms(db, a, "WOOD_CUT");
   assert.deepEqual([c.pic1_id, c.pic2_id], ["w1", "w2"]);
+  // Gone home after working here today: still offered, as they could still scan it (owner 2026-12-26).
   db.raw.exec("UPDATE attendance_records SET clock_out = '17:00' WHERE employee_id = 'w2'");
-  assert.deepEqual((await open()).workers, []);
+  assert.deepEqual((await open()).workers, [{ id: "w2", name: "Siti" }]);
+  db.raw.exec("UPDATE dept_scan_events SET departmentcode = 'WEBBING' WHERE workerid = 'w2'");
+  assert.deepEqual((await open()).workers, [], "worked in another department today");
 });
 
 // --- F4: materials before the order is opened ----------------------------------------

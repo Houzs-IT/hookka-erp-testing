@@ -12,6 +12,9 @@
 // ---------------------------------------------------------------------------
 import { ShelfCount } from "./ShelfCount";
 import { anyTyped } from "./shelf-filter";
+import { StockTakeSteps, UsageCards, type Step } from "./stock-take-phone";
+import { onPhonePage } from "@/lib/phone-page";
+import { InfoNote } from "@/components/ui/info-note";
 import { useNavGuard } from "@/lib/use-nav-guard";
 import { useMemo, useRef, useState } from "react";
 import { Download, Upload, RefreshCw, Pencil, Check, X } from "lucide-react";
@@ -314,14 +317,22 @@ export default function StockTakePage() {
 
   const prevLabel = ymLabel(prevYm(ym));
   const curLabel = ymLabel(ym);
+  // A phone shows one step at a time: the sheet until a count is in, then what does not match.
+  const [phone] = useState(onPhonePage);
+  const [chosenStep, setStep] = useState<Step | null>(null);
+  const step: Step = chosenStep ?? (preview ? 2 : saved ? 3 : 1);
+  const at = (n: Step) => !phone || step === n;
+  const toVerify = (r: UsageRow) => r.flags.some((f) => f === "negative" || f === "boughtNone" || f === "units");
+  const usageRows = (u: UsageResult) => u.groups.flatMap((g) => g.series.flatMap((x) => x.rows)).concat(u.unknown);
+  const phoneRows = shownUsage ? usageRows(shownUsage) : [];
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Stock Take"
-        subtitle="Month-end count in quantities only — no money. Finance values the count in Accounting › Stock Take."
         actions={
           <div className="flex items-center gap-2">
+            <InfoNote label="What a stock take is">Month-end count in quantities only, no money. Finance values the count in Accounting › Stock Take.</InfoNote>
             <label className="text-xs text-[#6B7280]" htmlFor="st-month">Month</label>
             <Input id="st-month" type="month" value={ym} onChange={(e) => { setYm(e.target.value); setPreview(null); }} className="h-8 w-[150px]" />
             <Button variant="outline" size="sm" onClick={refreshAll} title="Reload">
@@ -346,16 +357,27 @@ export default function StockTakePage() {
         ))}
       </div>
 
+      {phone && shelf === "RM" && (
+        <StockTakeSteps
+          step={step}
+          onStep={setStep}
+          items={itemsQ.data ? sheetItems : null}
+          counted={countQ.data ? (saved ? saved.lines.length : null) : undefined}
+          // All differences of the ticked types, whatever "Show" is set to.
+          differences={saved && usage ? usageRows(filterUsage(usage, types, "all")).filter(toVerify).length : null}
+        />
+      )}
+
       {shelf !== "RM" ? <ShelfCount key={shelf} kind={shelf} canSave={canSave} counted={shelfCounts[shelf]} setCounted={(change) => setShelfCounts((s) => ({ ...s, [shelf]: change(s[shelf]) }))} saving={shelfSaving} setSaving={setShelfSaving} sentRef={shelfSent} /> : <>
       {/* Types — shared by the count sheet and the usage table. */}
-      <Card>
+      {at(1) && <Card>
         <CardContent className="pt-4">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-medium text-[#6B7280] mr-1">Types</span>
             {itemsQ.loading && !items.length ? (
               <span className="text-xs text-[#6B7280]">Loading item master…</span>
             ) : itemsQ.error && !items.length ? (
-              <span className="text-xs text-red-700">Couldn&apos;t load the item master — <button className="underline" onClick={() => itemsQ.refresh()}>Retry</button></span>
+              <span className="text-xs text-red-700">Couldn&apos;t load the item master — <button className="underline" onClick={() => itemsQ.refresh()}>Try again</button></span>
             ) : (
               allTypes.map((g) => {
                 const on = types.includes(g);
@@ -383,10 +405,10 @@ export default function StockTakePage() {
             Ticked by default: the {defaultTypes.length} types Finance counts at month end. {types.length} ticked · {sheetItems} active items.
           </p>
         </CardContent>
-      </Card>
+      </Card>}
 
       {/* 1. Count sheet */}
-      <Card>
+      {at(1) && <Card>
         <CardHeader className="pb-3">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <CardTitle>1 · Count sheet — {curLabel}</CardTitle>
@@ -399,10 +421,10 @@ export default function StockTakePage() {
           <p>One sheet per type ({sheets.length}), items grouped by series, {sheetItems} items. Counted Qty is blank — no system quantity is printed, so the count is what is on the shelf.</p>
           <p>Staff write the quantity in the unit shown; 0 when there is none. A blank means not counted.</p>
         </CardContent>
-      </Card>
+      </Card>}
 
       {/* 2. Counted quantities */}
-      <Card>
+      {at(2) && <Card>
         <CardHeader className="pb-3">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <CardTitle>2 · Counted quantities — {curLabel}</CardTitle>
@@ -427,7 +449,7 @@ export default function StockTakePage() {
           {countQ.loading && !countQ.data ? (
             <p className="text-[#6B7280]">Loading…</p>
           ) : countQ.error && !countQ.data ? (
-            <p className="text-red-700">Couldn&apos;t load the saved count — <button className="underline" onClick={() => countQ.refresh()}>Retry</button></p>
+            <p className="text-red-700">Couldn&apos;t load the saved count — <button className="underline" onClick={() => countQ.refresh()}>Try again</button></p>
           ) : saved ? (
             <p className="text-[#1F1D1B]">
               Saved: <b>{saved.lines.length}</b> counted items{saved.savedBy ? ` · by ${saved.savedBy}` : ""} · {fmtWhen(saved.savedAt)}{saved.file ? ` · ${saved.file}` : ""}
@@ -508,21 +530,21 @@ export default function StockTakePage() {
             </div>
           )}
         </CardContent>
-      </Card>
+      </Card>}
 
       {/* 3. Usage */}
-      <Card>
+      {at(3) && <Card>
         <CardHeader className="pb-3">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <CardTitle>3 · Usage — {curLabel} (quantities)</CardTitle>
-            <div className="flex items-center gap-3">
-              <label className="flex items-center gap-1.5 text-xs text-[#6B7280]">
+            <div className="flex max-w-full flex-wrap items-center gap-3">
+              <label className="flex min-w-0 max-w-full items-center gap-1.5 text-xs text-[#6B7280]">
                 Show
                 <select
                   data-usage-filter
                   value={usageFilter}
                   onChange={(e) => setUsageFilter(e.target.value as UsageFilter)}
-                  className="border border-[#E2DDD8] rounded-md px-2 py-1 text-xs text-[#1F1D1B] bg-white"
+                  className="min-w-0 max-w-full border border-[#E2DDD8] rounded-md px-2 py-1 text-xs text-[#1F1D1B] bg-white"
                 >
                   {USAGE_FILTERS.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
                 </select>
@@ -539,7 +561,7 @@ export default function StockTakePage() {
               {[0, 1, 2, 3].map((i) => <div key={i} className="h-6 rounded bg-[#F0ECE9] animate-pulse" />)}
             </div>
           ) : usageQ.error && !usageQ.data ? (
-            <p className="text-xs text-red-700">Couldn&apos;t load the usage — <button className="underline" onClick={() => usageQ.refresh()}>Retry</button></p>
+            <p className="text-xs text-red-700">Couldn&apos;t load the usage — <button className="underline" onClick={() => usageQ.refresh()}>Try again</button></p>
           ) : usage ? (
             <>
               <div className="grid gap-1 text-xs text-[#6B7280]">
@@ -587,6 +609,13 @@ export default function StockTakePage() {
                 <p className="text-xs text-[#6B7280]">
                   {usageFilter !== "all" ? `Nothing to show for "${filterLabel}" in the ticked types.` : `No count or purchase in the ticked types for ${curLabel}.`}
                 </p>
+              ) : phone ? (
+                <UsageCards
+                  rows={[...phoneRows].sort((a, b) => Number(toVerify(b)) - Number(toVerify(a)))}
+                  note={usageNote}
+                  fmt={fmtQty}
+                  factor={canSave ? { edit: factorEdit, setEdit: setFactorEdit, save: saveFactor } : null}
+                />
               ) : (
                 <div className="overflow-x-auto rounded border border-[#E2DDD8]">
                   <table className="w-full text-xs">
@@ -633,7 +662,7 @@ export default function StockTakePage() {
             </>
           ) : null}
         </CardContent>
-      </Card>
+      </Card>}
       </>}
     </div>
   );

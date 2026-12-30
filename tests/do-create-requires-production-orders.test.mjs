@@ -15,6 +15,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { isNumberRead } from "./_number-read.mjs";
 
 const { createDeliveryOrderForPOs } = await import(
   pathToFileURL(resolve(process.cwd(), "src/api/routes/delivery-orders/_helpers.ts")).href
@@ -46,6 +47,7 @@ function fakeCtx() {
   const log = [];
   const stmt = (sql, args = []) => ({
     sql,
+    args,
     bind: (...a) => stmt(sql, a),
     async first() {
       log.push(sql);
@@ -182,6 +184,7 @@ test("save batch locks each PO then raises if another live DO holds it; a lost r
   const { c, log } = fakeCtx();
   const batches = [];
   c.var.DB.batch = async (stmts) => {
+    if (isNumberRead(stmts)) return [{ results: [] }];
     batches.push(stmts.map((s) => s.sql));
     throw new Error("division by zero");
   };
@@ -194,4 +197,23 @@ test("save batch locks each PO then raises if another live DO holds it; a lost r
   assert.equal(out.ok, false);
   assert.equal(out.status, 409);
   assert.match(String(out.body.error), /already on a delivery order/);
+});
+
+test("a DO number taken in the same moment: the save runs once more under the next one", async () => {
+  const { c } = fakeCtx();
+  const saves = [];
+  const month = `DO-${new Date(Date.now() + 8 * 3600e3).toISOString().slice(2, 7).replace("-", "")}-`;
+  c.var.DB.batch = async (stmts) => {
+    if (isNumberRead(stmts)) return [{ results: saves.length ? [{ doNo: `${month}001` }] : [] }];
+    saves.push(stmts);
+    if (saves.length === 1) throw new Error('duplicate key value violates unique constraint "ux_delivery_orders_do_no"');
+    return stmts.map(() => ({ success: true, meta: { changes: 1 } }));
+  };
+  await createDeliveryOrderForPOs(c, { salesOrderId: "so-1", productionOrderIds: ["po-2"] });
+  assert.equal(saves.length, 2);
+  const has = (stmts, re, no) => stmts.some((s) => re.test(s.sql) && s.args.includes(no));
+  for (const [i, no] of [`${month}001`, `${month}002`].entries()) {
+    assert.ok(has(saves[i], /^INSERT INTO delivery_orders /, no), `save ${i + 1} carries ${no}`);
+    assert.ok(has(saves[i], /^UPDATE sales_orders SET hookkaDeliveryOrder/, no), "the sales order is stamped with the same number");
+  }
 });

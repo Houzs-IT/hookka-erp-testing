@@ -24,10 +24,8 @@ export type IntervalOptions = {
    * tab is backgrounded (e.g. CSS-driven progress that the user expects to
    * have advanced when they return).
    *
-   * Trade-off: with `pauseOnHidden: true` the user gets stale data on tab
-   * focus until the next interval fires. Combine with a `visibilitychange`
-   * listener if you need an immediate refresh on focus (use-presence does
-   * this — see lines 132-144 of use-presence.ts).
+   * The clock keeps running while the tab is hidden: a tick that fell due in
+   * that time fires once, on return.
    */
   pauseOnHidden?: boolean;
   /**
@@ -41,8 +39,11 @@ export type IntervalOptions = {
  * Visibility-aware setInterval wrapper.
  *
  * - Auto-clears on unmount.
- * - When `pauseOnHidden` (default true), pauses on `document.hidden = true`
- *   and resumes on `visibilitychange` back to visible.
+ * - When `pauseOnHidden` (default true), nothing fires while the tab is hidden.
+ *   Back in front, an overdue tick fires at once, otherwise the next one comes
+ *   when it was due. Starting the full wait again on every return meant a
+ *   30-minute refresh never came to anyone who switches windows more often than
+ *   that (BUG-2026-12-26-205219).
  * - The latest `fn` is captured via ref, so the caller does not need to
  *   memoise it — the interval keeps the most recent closure without
  *   restarting (changing the function identity does NOT reset the timer).
@@ -71,8 +72,13 @@ export function useInterval(
     if (ms === null) return;
 
     let timerId: number | undefined;
+    // `runImmediately` is a tick that is due on mount; a tab that opens in the
+    // background gets it when it comes to the front.
+    let dueAt = Date.now() + (runImmediately ? 0 : ms);
 
     function tick() {
+      dueAt = Date.now() + ms!;
+      timerId = window.setTimeout(tick, ms!);
       try {
         fnRef.current();
       } catch (err) {
@@ -85,37 +91,25 @@ export function useInterval(
 
     function startTimer() {
       if (timerId !== undefined) return;
-      timerId = window.setInterval(tick, ms!);
+      const wait = dueAt - Date.now();
+      if (wait <= 0) tick();
+      else timerId = window.setTimeout(tick, wait);
     }
 
     function stopTimer() {
       if (timerId !== undefined) {
-        window.clearInterval(timerId);
+        window.clearTimeout(timerId);
         timerId = undefined;
       }
     }
 
-    // Initial fire path. `runImmediately` fires before the first delay; this
-    // is the common case for "fetch on mount, then keep refreshing".
-    if (typeof document !== "undefined" && pauseOnHidden && document.hidden) {
-      // Tab is already backgrounded on mount — don't fire, don't start.
-    } else {
-      if (runImmediately) tick();
-      startTimer();
-    }
+    if (!(typeof document !== "undefined" && pauseOnHidden && document.hidden)) startTimer();
 
     let onVisibilityChange: (() => void) | undefined;
     if (pauseOnHidden && typeof document !== "undefined") {
       onVisibilityChange = () => {
-        if (document.hidden) {
-          stopTimer();
-        } else {
-          // Resuming: don't double-fire. Just restart the cadence — the next
-          // tick will land at +ms from now. Callers who need an immediate
-          // refresh on focus should add their own visibilitychange listener
-          // (see use-version-check.ts for the pattern).
-          startTimer();
-        }
+        if (document.hidden) stopTimer();
+        else startTimer();
       };
       document.addEventListener("visibilitychange", onVisibilityChange);
     }

@@ -47,8 +47,10 @@ import {
   withDownloadName,
   deleteFile,
 } from "../lib/supabase-storage";
-import { requirePermission, hasPermission } from "../lib/rbac";
+import { requirePermission, requireAnyRead, hasAnyRead } from "../lib/rbac";
+import { fileAreas, isAccountingFile } from "../lib/file-areas";
 import { emitAudit } from "../lib/audit";
+import { servedType } from "../lib/served-file";
 import {
   flowFileResource,
   isFlowDoc,
@@ -57,8 +59,65 @@ import {
   normalizeFileRow,
 } from "../../lib/flow-files";
 import { resolveFlowLineScope, loadFilesForRefs } from "../lib/flow-line-files";
+import { capList } from "../lib/list-cap";
+import {
+  denyForeignRecord,
+  foreignRecordIds,
+  isCustomerScoped,
+  type RecordKind,
+} from "../lib/customer-scope";
 
 const app = new Hono<Env>();
+
+// A file follows its record: the salesperson scope (lib/customer-scope.ts) of
+// the customer, or of the document it is attached to. Types not listed here
+// (products, equipment, purchasing ...) belong to no customer.
+const RECORDS_BY_TYPE: Record<string, readonly RecordKind[]> = {
+  CUSTOMER_CONSENT: ["customer"],
+  SO: ["sales_order"],
+  SO_LINE: ["sales_order_line"],
+  DO: ["delivery_order"],
+  DO_PRE_DELIVERY: ["delivery_order"],
+  DO_POST_DELIVERY: ["delivery_order"],
+  DO_LINE: ["delivery_order_line"],
+  INVOICE: ["invoice"],
+  INVOICE_LINE: ["invoice_line"],
+  DR: ["delivery_return"],
+  DR_LINE: ["delivery_return_line"],
+  SERVICE_CASE: ["service_case"],
+  // A service order is a service_orders row, or an SO marked as one.
+  SERVICE_ORDER: ["service_order", "sales_order"],
+  PRODUCTION_ORDER: ["production_order"],
+};
+
+type FileCtxAny = Parameters<typeof foreignRecordIds>[0];
+
+/** 404 when the file's record is another salesperson's, else null. */
+async function foreignFile(
+  c: FileCtxAny,
+  resourceType: string | null | undefined,
+  resourceId: string | null | undefined,
+): Promise<Response | null> {
+  for (const kind of RECORDS_BY_TYPE[resourceType ?? ""] ?? []) {
+    const denied = await denyForeignRecord(c, kind, String(resourceId ?? ""));
+    if (denied) return denied;
+  }
+  return null;
+}
+
+/** A file list without the rows on another salesperson's records. */
+async function withoutForeignFiles(c: FileCtxAny, rows: FileAssetRow[]): Promise<FileAssetRow[]> {
+  if (!isCustomerScoped(c)) return rows;
+  const hidden = new Set<string>();
+  for (const [type, kinds] of Object.entries(RECORDS_BY_TYPE)) {
+    const ids = rows.filter((r) => r.resourceType === type).map((r) => r.resourceId);
+    if (ids.length === 0) continue;
+    for (const kind of kinds) {
+      for (const id of await foreignRecordIds(c, kind, ids)) hidden.add(`${type}\u0000${id}`);
+    }
+  }
+  return rows.filter((r) => !hidden.has(`${r.resourceType}\u0000${r.resourceId}`));
+}
 
 // Upload size guard — 50 MB ceiling. Sized for typical PDF/PNG
 // attachments; anything bigger should go through a presigned-PUT direct
@@ -256,6 +315,11 @@ export async function storeUploadedFile(
   }
 
   const declaredType = file.type || "application/octet-stream";
+  const named = /^image\/(avif|bmp|x-ms-bmp|tiff)$/.exec(declaredType)?.[1];
+  if (named) {
+    const kind = named === "x-ms-bmp" ? "BMP" : named.toUpperCase();
+    return { ok: false, status: 400, error: `${kind} pictures cannot be uploaded. Save it as JPG or PNG and upload it again.` };
+  }
   if (!ALLOWED_MIME.has(declaredType)) {
     return { ok: false, status: 400, error: `file type not allowed: ${declaredType}` };
   }
@@ -381,13 +445,15 @@ export async function removeStoredFile(
 }
 
 // ---------------------------------------------------------------------------
-// Review C1-5 — a file on a FLOW document (PO, GRN, PI, DO, invoice, delivery
-// return, and their lines) inherits that document's gate: viewing needs the
-// document's `read`, uploading / deleting its `update`. The resourceType →
-// resource map is src/lib/flow-files.ts; a type NOT in it keeps the old
-// file-store gate (files:create / files:delete / open read), so SO, products,
-// equipment … are unchanged. See docs/RBAC-REMEDIATION.md finding 1.
+// Every file type maps to an area of the system (lib/file-areas.ts). Viewing
+// needs `read` on that area. A flow document's file (PO, GRN, PI, DO, invoice,
+// delivery return and their lines) is changed only with that document's
+// `update`, accounting attachments only with accounting:update, the rest with
+// files:create / files:delete plus the area's read. A type nobody mapped is
+// refused; only an administrator can still open an old file of such a type.
 // ---------------------------------------------------------------------------
+const NOT_MAPPED = "This kind of file is not available. Ask your administrator.";
+
 async function flowGate(
   c: Parameters<typeof requirePermission>[0],
   resourceType: string | null | undefined,
@@ -396,6 +462,32 @@ async function flowGate(
   const resource = flowFileResource(resourceType);
   if (!resource) return null;
   return requirePermission(c, resource, action);
+}
+
+function isAdmin(c: Parameters<typeof requirePermission>[0]): boolean {
+  const role = (c as unknown as { get: (k: string) => string | undefined }).get("userRole");
+  return role === "SUPER_ADMIN" || role === "ADMIN";
+}
+
+async function readGate(
+  c: Parameters<typeof requirePermission>[0],
+  resourceType: string | null | undefined,
+): Promise<Response | null> {
+  const areas = fileAreas(resourceType);
+  if (!areas) return isAdmin(c) ? null : c.json({ success: false, error: NOT_MAPPED }, 403);
+  return requireAnyRead(c, areas);
+}
+
+/** What a change needs beyond the upload / delete permission already asked. */
+async function areaWriteGate(
+  c: Parameters<typeof requirePermission>[0],
+  resourceType: string | null | undefined,
+): Promise<Response | null> {
+  if (flowFileResource(resourceType)) return null;
+  if (!fileAreas(resourceType)) return c.json({ success: false, error: NOT_MAPPED }, 403);
+  return isAccountingFile(resourceType)
+    ? requirePermission(c, "accounting", "update")
+    : readGate(c, resourceType);
 }
 
 // ---------------------------------------------------------------------------
@@ -423,6 +515,11 @@ app.post("/", async (c) => {
     ? await flowGate(c, resourceType, "update")
     : await requirePermission(c, "files", "create");
   if (denied) return denied;
+  // Missing fields are reported by the store below.
+  const outside = resourceType ? await areaWriteGate(c, resourceType) : null;
+  if (outside) return outside;
+  const notMine = await foreignFile(c, resourceType, resourceId);
+  if (notMine) return notMine;
 
   if (!(file instanceof File)) {
     return c.json({ success: false, error: "file field required" }, 400);
@@ -440,7 +537,7 @@ app.get("/", async (c) => {
   const resourceType = c.req.query("resourceType");
   const resourceId = c.req.query("resourceId");
   if (resourceType) {
-    const denied = await flowGate(c, resourceType, "read");
+    const denied = await readGate(c, resourceType);
     if (denied) return denied;
   }
 
@@ -454,24 +551,27 @@ app.get("/", async (c) => {
     sql += " AND resourceId = ?";
     binds.push(resourceId);
   }
-  sql += " ORDER BY uploadedAt DESC LIMIT 500";
+  sql += " ORDER BY uploadedAt DESC LIMIT 501";
 
   const res = await c.var.DB.prepare(sql)
     .bind(...binds)
     .all<FileAssetRow>();
-  let data = res.results ?? [];
+  let data = capList(c, res.results, 500);
   if (!resourceType) {
-    // Unfiltered list: drop the flow-document files this reader may not see.
+    // Unfiltered list: drop the files this reader may not see.
     const allowed = new Map<string, boolean>();
     for (const r of data) {
-      const resource = flowFileResource(r.resourceType);
-      if (resource && !allowed.has(resource)) allowed.set(resource, await hasPermission(c, resource, "read"));
+      if (allowed.has(r.resourceType)) continue;
+      const areas = fileAreas(r.resourceType);
+      allowed.set(r.resourceType, areas ? await hasAnyRead(c, areas) : isAdmin(c));
     }
-    data = data.filter((r) => {
-      const resource = flowFileResource(r.resourceType);
-      return !resource || allowed.get(resource) === true;
-    });
+    data = data.filter((r) => allowed.get(r.resourceType) === true);
   }
+  if (resourceType && resourceId) {
+    const notMine = await foreignFile(c, resourceType, resourceId);
+    if (notMine) return notMine;
+  }
+  data = await withoutForeignFiles(c, data);
   return c.json({ success: true, data });
 });
 
@@ -491,6 +591,8 @@ app.get("/flow-lines", async (c) => {
   }
   const denied = await requirePermission(c, FLOW_DOC_RESOURCE[doc], "read");
   if (denied) return denied;
+  const notMine = await foreignFile(c, doc, docId);
+  if (notMine) return notMine;
   const orgId = getOrgId(c);
   const scope = await resolveFlowLineScope(c.var.DB, orgId, doc, docId);
   if (!scope) return c.json({ success: false, error: "Not found" }, 404);
@@ -507,8 +609,7 @@ app.get("/flow-lines", async (c) => {
   // without purchase-orders:read does not see the PO line's files).
   for (const type of [...idsByType.keys()]) {
     if (type === scope.ownType) continue;
-    const resource = flowFileResource(type);
-    if (resource && !(await hasPermission(c, resource, "read"))) idsByType.delete(type);
+    if (!(await hasAnyRead(c, fileAreas(type) ?? []))) idsByType.delete(type);
   }
   const rows = (await loadFilesForRefs(c.var.DB, orgId, idsByType)).map(normalizeFileRow);
   return c.json({
@@ -544,6 +645,10 @@ app.patch("/:id/cover", async (c) => {
     ? await flowGate(c, coverType, "update")
     : await requirePermission(c, "files", "create");
   if (denied) return denied;
+  const outside = await areaWriteGate(c, coverType);
+  if (outside) return outside;
+  const notMine = await foreignFile(c, coverType, row.resourceId);
+  if (notMine) return notMine;
   await c.var.DB.prepare(
     "ALTER TABLE file_assets ADD COLUMN IF NOT EXISTS sort_order INTEGER",
   ).run();
@@ -568,8 +673,10 @@ app.get("/:id", async (c) => {
     .bind(id, orgId)
     .first<FileAssetRow>();
   if (!row) return c.json({ success: false, error: "Not found" }, 404);
-  const denied = await flowGate(c, row.resourceType, "read");
+  const denied = await readGate(c, row.resourceType);
   if (denied) return denied;
+  const notMine = await foreignFile(c, row.resourceType, row.resourceId);
+  if (notMine) return notMine;
   return c.json({ success: true, data: row });
 });
 
@@ -578,6 +685,15 @@ app.get("/:id", async (c) => {
 // pre-allowlist row still downloads instead of rendering script same-origin.
 export function wantsInline(flag: string | undefined, contentType: string | null | undefined): boolean {
   return flag === "1" && ALLOWED_MIME.has(String(contentType ?? "").toLowerCase());
+}
+
+// A product photo stays in the person's own browser for a week: nothing private is
+// on it, and a file id never gets another picture (a new photo is a new file).
+// Every other file is asked for again each time, with its rights check.
+export const KEPT_PICTURE = "private, max-age=604800, immutable";
+export function isProductPicture(resourceType: string | null | undefined, contentType: string | null | undefined): boolean {
+  return ["modular", "PRODUCT"].includes(String(resourceType ?? ""))
+    && /^image\//i.test(String(contentType ?? "")) && ALLOWED_MIME.has(String(contentType).toLowerCase());
 }
 
 // ---------------------------------------------------------------------------
@@ -595,8 +711,10 @@ app.get("/:id/download", async (c) => {
     .bind(id, orgId)
     .first<FileAssetRow>();
   if (!row) return c.json({ success: false, error: "Not found" }, 404);
-  const deniedRead = await flowGate(c, row.resourceType, "read");
+  const deniedRead = await readGate(c, row.resourceType);
   if (deniedRead) return deniedRead;
+  const notMine = await foreignFile(c, row.resourceType, row.resourceId);
+  if (notMine) return notMine;
   const inline = wantsInline(c.req.query("inline"), row.contentType);
 
   try {
@@ -638,15 +756,17 @@ app.get("/:id/stream", async (c) => {
     .bind(id, orgId)
     .first<FileAssetRow>();
   if (!row) return c.json({ success: false, error: "Not found" }, 404);
-  const deniedRead = await flowGate(c, row.resourceType, "read");
+  const deniedRead = await readGate(c, row.resourceType);
   if (deniedRead) return deniedRead;
+  const notMine = await foreignFile(c, row.resourceType, row.resourceId);
+  if (notMine) return notMine;
 
   try {
     const obj = await getFile(c.env, row.r2Key);
     if (!obj) return c.json({ success: false, error: "Not found" }, 404);
     return new Response(obj.body, {
       headers: {
-        "Content-Type": row.contentType,
+        "Content-Type": servedType(row.contentType),
         "Content-Length": String(row.sizeBytes),
         // Force download — browser doesn't try to render HTML/SVG inline
         // even if a stale row from before the upload allowlist landed
@@ -658,6 +778,7 @@ app.get("/:id/stream", async (c) => {
         // Belt-and-braces: tell the browser not to MIME-sniff in case the
         // upload validator missed a polyglot file.
         "X-Content-Type-Options": "nosniff",
+        ...(isProductPicture(row.resourceType, row.contentType) ? { "Cache-Control": KEPT_PICTURE } : {}),
       },
     });
   } catch (err) {
@@ -677,14 +798,18 @@ app.delete("/:id", async (c) => {
   // removing one is an admin action, tests/rbac-files-attachable.test.mjs). A
   // flow document's file ALSO needs that document's update permission.
   const target = await c.var.DB.prepare(
-    "SELECT resourceType FROM file_assets WHERE id = ? AND orgId = ?",
+    "SELECT resourceType, resourceId FROM file_assets WHERE id = ? AND orgId = ?",
   )
     .bind(c.req.param("id"), getOrgId(c))
-    .first<{ resourceType?: string; resource_type?: string }>();
+    .first<{ resourceType?: string; resource_type?: string; resourceId?: string; resource_id?: string }>();
   const targetType = target?.resourceType ?? target?.resource_type ?? null;
   const denied =
-    (await requirePermission(c, "files", "delete")) ?? (await flowGate(c, targetType, "update"));
+    (await requirePermission(c, "files", "delete")) ??
+    (await flowGate(c, targetType, "update")) ??
+    (target ? await areaWriteGate(c, targetType) : null);
   if (denied) return denied;
+  const notMine = await foreignFile(c, targetType, target?.resourceId ?? target?.resource_id);
+  if (notMine) return notMine;
   const removed = await removeStoredFile(c, c.req.param("id"));
   if (!removed.ok) return c.json({ success: false, error: removed.error }, removed.status);
   return c.json({ success: true });

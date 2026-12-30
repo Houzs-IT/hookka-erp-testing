@@ -30,3 +30,10 @@ test("the message box is the same object after every message", () => {
   assert.match(toast, /const value = useMemo<ToastContextValue>\(/);
   assert.match(toast, /<ToastContext\.Provider value=\{value\}>/);
 });
+
+test("on a phone a closed page says so where the person is, instead of moving them", () => {
+  for (const f of ["RequirePermission", "RequireRole"]) {
+    assert.match(read(`src/components/auth/${f}.tsx`), /phone\)? return <NoAccess /, f);
+  }
+  assert.match(read("src/components/auth/NoAccess.tsx"), /Ask a Super Admin if you need it\./);
+});

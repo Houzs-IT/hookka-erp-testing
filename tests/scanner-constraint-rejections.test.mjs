@@ -1,100 +1,75 @@
-﻿// ---------------------------------------------------------------------------
-// scanner-constraint-rejections.test.mjs
-//
-// Health reported these as unhandled JS errors on /worker/scan over 24h:
-//     "The associated Track is in an invalid state"  x16
-//     "Unsupported focusMode."                        x5
-//
-// Every call site LOOKED guarded:
-//     try { void track.applyConstraints({...}); } catch { /* best-effort */ }
-// but applyConstraints() returns a Promise. try/catch only catches a
-// SYNCHRONOUS throw, so those catch blocks could never fire - the rejection
-// escaped as an unhandled rejection. The guards were decorative.
-//
-// Both messages are normal on real hardware (focusMode unsupported on many
-// lenses; the track goes invalid when the camera is torn down mid-call), so
-// they must be ABSORBED, not fixed. This test pins the general property rather
-// than the five known sites, so a sixth added later cannot regress silently.
-// ---------------------------------------------------------------------------
+// A phone refuses a zoom, a focus or its light ("Unsupported focusMode", "The
+// associated Track is in an invalid state"): normal on real phones, and it once
+// reached the error feed 21 times a day, because applyConstraints() answers with a
+// promise and try/catch around it catches nothing. So there is one place that asks
+// the camera (lib/scan/lens.ts), and it takes every refusal.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { createLens } from "../src/lib/scan/lens.ts";
 
-const SCANNERS = [
-  "src/pages/worker/scan.tsx",
-  "src/pages/rack-scan.tsx",
-  "src/pages/m/components/ScanSheet.tsx",
-];
+test("only the lens asks the camera for anything", () => {
+  const files = readdirSync("src", { recursive: true }).map((f) => `src/${f}`.replaceAll("\\", "/")).filter((f) => /\.tsx?$/.test(f));
+  assert.deepEqual(files.filter((f) => /\.applyConstraints\(/.test(readFileSync(f, "utf8"))), ["src/lib/scan/lens.ts"]);
+});
 
-// Find every `<expr>.applyConstraints(` and return the slice that follows, so
-// we can check what happens to the returned promise.
-function constraintCalls(src) {
-  const out = [];
-  const needle = ".applyConstraints(";
-  let i = src.indexOf(needle);
-  while (i !== -1) {
-    // Walk to the matching close paren of the call.
-    let depth = 0;
-    let j = i + needle.length - 1;
-    for (; j < src.length; j++) {
-      if (src[j] === "(") depth++;
-      else if (src[j] === ")") {
-        depth--;
-        if (depth === 0) break;
-      }
-    }
-    out.push({ index: i, after: src.slice(j + 1, j + 60) });
-    i = src.indexOf(needle, j);
+test("a phone that refuses everything: no unhandled rejection, and no light that is not there", async () => {
+  const refused = [];
+  const onRefused = (error) => refused.push(error);
+  process.on("unhandledRejection", onRefused);
+  const track = {
+    getCapabilities: () => ({ zoom: { min: 1, max: 8, step: 0.1 }, torch: true, focusMode: ["continuous", "manual"], focusDistance: { min: 0.1, max: 5, step: 0.01 } }),
+    applyConstraints: async () => { throw new DOMException("The associated Track is in an invalid state"); },
+  };
+  const lens = createLens(track);
+  await lens.reset();
+  assert.equal(await lens.torch(true), false);
+  assert.equal(lens.isLit(), false);
+  await lens.focusOn(0.4, 0.6);
+  await lens.nudge();
+  lens.aimFor(0.05);
+  for (let now = 100; now < 2000; now += 100) { lens.step(now); await null; }
+  await new Promise((done) => setTimeout(done, 20));
+  process.off("unhandledRejection", onRefused);
+  assert.deepEqual(refused, []);
+});
+
+test("a phone that tells nothing about its camera is used as it is", async () => {
+  for (const track of [null, {}, { getCapabilities: () => { throw new Error("no"); }, applyConstraints: async () => {} }]) {
+    const lens = createLens(track);
+    assert.deepEqual([lens.canZoom, lens.hasTorch], [false, false]);
+    lens.aimFor(0.1);
+    lens.step(1000);
   }
-  return out;
+});
+
+/** What the camera was asked for last. */
+function phone(abilities) {
+  const asked = {};
+  return { asked, getCapabilities: () => abilities, applyConstraints: async ({ advanced: [wish] }) => void Object.assign(asked, wish) };
 }
 
-test("every applyConstraints call handles its own rejection", () => {
-  let checked = 0;
-  for (const p of SCANNERS) {
-    const src = readFileSync(resolve(process.cwd(), p), "utf8");
-    // Skip comment-only mentions (the header note quotes the old pattern).
-    for (const call of constraintCalls(src)) {
-      const line = src.slice(src.lastIndexOf("\n", call.index) + 1, call.index);
-      if (line.trim().startsWith("//")) continue;
-      checked++;
-      const settled =
-        /^\s*\.catch\(/.test(call.after) ||
-        /^\s*\.then\(/.test(call.after) ||
-        // `await track.applyConstraints(...)` inside try/catch is fine: an
-        // awaited rejection IS caught synchronously by the enclosing catch.
-        /await\s*$/.test(
-          src.slice(Math.max(0, call.index - 40), call.index).split(".").slice(0, -1).join("."),
-        ) ||
-        src.slice(Math.max(0, call.index - 60), call.index).includes("await ");
-      assert.ok(
-        settled,
-        `${p}: an applyConstraints promise is neither awaited nor .catch()ed - ` +
-          `a rejection here becomes an unhandled rejection, which is exactly ` +
-          `how "Unsupported focusMode." reached the error feed`,
-      );
-    }
-  }
-  assert.ok(checked >= 5, `expected to inspect the known call sites, saw ${checked}`);
+test("an iPhone with several lenses is not switched to its wide 0.5x lens", async () => {
+  const track = phone({ zoom: { min: 0.5, max: 10 }, torch: true });
+  const lens = createLens(track);
+  await lens.reset();
+  assert.ok(track.asked.zoom >= 1, `starts at ${track.asked.zoom}`);
 });
 
-test("worker/scan specifically no longer relies on try/catch for async rejects", () => {
-  const src = readFileSync(resolve(process.cwd(), "src/pages/worker/scan.tsx"), "utf8");
-  // Every `void ....applyConstraints(...)` must chain a .catch.
-  // Exclude comment lines - the header note deliberately quotes the OLD
-  // pattern to explain the bug, and matching that would be self-defeating.
-  const voids = [...src.matchAll(/void\s+\w+\.applyConstraints\(/g)].filter(
-    (m) => !src.slice(src.lastIndexOf(String.fromCharCode(10), m.index) + 1, m.index).trim().startsWith("//"),
-  );
-  assert.ok(voids.length >= 5, "the fire-and-forget sites should still exist");
-  for (const m of voids) {
-    const tail = src.slice(m.index, m.index + 600);
-    assert.match(
-      tail,
-      /\}\)\s*\.catch\(/,
-      "a void-ed applyConstraints must chain .catch() - try/catch cannot see an async rejection",
-    );
-  }
+test("the zoom goes in small steps to what fits, and stays there once it was read", async () => {
+  const track = phone({ zoom: { min: 1, max: 10 }, focusMode: ["continuous"] });
+  const lens = createLens(track);
+  await lens.reset();
+  const from = lens.zoom();
+  const seen = [from];
+  lens.aimFor(0.08); // small in the picture: nearer
+  for (let now = 1000; now < 9000; now += 60) { lens.step(now); await null; await null; if (lens.zoom() !== seen.at(-1)) seen.push(lens.zoom()); }
+  assert.ok(seen.at(-1) > from * 1.2, "it came nearer");
+  for (let i = 1; i < seen.length; i++) assert.ok(seen[i] / seen[i - 1] < 1.3, `a jump from ${seen[i - 1]} to ${seen[i]}`);
+  lens.stay();
+  lens.step(20_000);
+  assert.equal(lens.zoom(), seen.at(-1));
+  lens.home();
+  for (let now = 21_000; now < 40_000; now += 60) { lens.step(now); await null; await null; }
+  assert.ok(Math.abs(lens.zoom() / from - 1) < 0.05, "back to the start when nothing is there");
 });
-

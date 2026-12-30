@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// public-rack-write.ts — PUBLIC (no-login) packing-sticker → RACK assignment.
+// public-rack-write.ts — packing-sticker → RACK assignment (reading is open).
 //
 // A storekeeper scans the QR printed on a Packing (FG) sticker with a normal
 // phone camera. The QR encodes /p/<token>; that page calls:
@@ -13,7 +13,10 @@
 // used to deep-link into /worker/scan — a logged-in Worker-Portal page — so a
 // storekeeper without a PIN hit the worker login screen and was blocked.
 //
-// Security model (the token IS the credential — mirrors public-do-qr.ts):
+// Security model:
+//   • The token opens the READ only. Setting or clearing a rack needs a worker
+//     app session or an office session with warehouse:create (scanPageActor),
+//     and each change is written to stock_movements with that person's name.
 //   • qr_token is 64 random hex chars (two UUIDs), minted lazily by the AUTHED
 //     mint endpoint only (POST /api/production-orders/packing-rack-tokens, at
 //     sticker-print time) — this route never creates tokens. We do NOT use the
@@ -28,18 +31,20 @@
 //     from the request (no cross-tenant reach). The rack catalog + writes are
 //     plain reads/writes; no getOrgId() call is in this path.
 //   • Auth bypass is via PUBLIC_PREFIXES ("/api/public/rack-write/") in
-//     lib/auth-middleware.ts; the shared apiRateLimit middleware still applies
+//     lib/auth-middleware.ts (reads; a change without a worker token meets the
+//     office session gate); the shared apiRateLimit middleware still applies
 //     (keyed by client IP) with a tightened override of { perMinute: 30,
-//     perHour: 300 } in lib/api-rate-limit-config.ts (it is reachable without
-//     login).
+//     perHour: 300 } in lib/api-rate-limit-config.ts (the read is reachable
+//     without login).
 //   • The token is NEVER logged (it is the credential).
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { ensureJobCardQrTokenColumn } from "../lib/jobcard-qr-token";
-import { applyPackingRack } from "../lib/packing-rack-write";
+import { applyPackingRack, recordRackChange } from "../lib/packing-rack-write";
 import { archiveUnionSource } from "../lib/archive-union";
+import { scanPageActor } from "../lib/scan-page-actor";
 
 const app = new Hono<Env>();
 
@@ -90,7 +95,7 @@ export async function resolveCard(
   // falls back to the hot table literal on any introspection failure (no
   // regression vs the old hot-only resolve). The aliases/columns are unchanged.
   const jcSrc =
-    (await archiveUnionSource(db, "job_cards", "job_cards_archive")) ??
+    (await archiveUnionSource(db, "job_cards", "job_cards_archive", { replacedCards: true })) ??
     "job_cards";
   const poSrc =
     (await archiveUnionSource(
@@ -196,8 +201,12 @@ app.get("/:token", async (c) => {
       const pr = await pieceRackOf(c.var.DB, card.id, pieceNo);
       if (pr.exists) currentRack = pr.rack;
     }
+    const actor = await scanPageActor(c);
+    if (actor.busy) return actor.busy;
     return c.json({
       success: true,
+      signedInAs: actor.name,
+      noPermission: actor.noPermission,
       data: {
         poNo: card.poNo ?? "",
         salesOrderNo: (card.salesOrderNo || "").trim(),
@@ -219,7 +228,8 @@ app.get("/:token", async (c) => {
 });
 
 // POST /api/public/rack-write/:token/rack — set/clear the rack on THIS card.
-// The ONLY mutation reachable via the public token. Reads EXACTLY ONE body
+// The ONLY mutation on this surface; needs a signed-in person (scanPageActor),
+// who is recorded as performedBy. Reads EXACTLY ONE body
 // field (rackingNumber); any other field is ignored. The validation + writes
 // are the SHARED applyPackingRack helper (PACKING-only, rack must exist in
 // rack_locations, reject-don't-normalize, empty clears; UPDATE job_cards then
@@ -228,6 +238,15 @@ app.get("/:token", async (c) => {
 app.post("/:token/rack", async (c) => {
   const token = (c.req.param("token") || "").trim();
   if (!TOKEN_RE.test(token)) return unknownToken(c);
+
+  // 403, not 401: see auth-middleware.ts (isScanPageWrite).
+  const actor = await scanPageActor(c);
+  if (actor.busy) return actor.busy;
+  if (!actor.name) {
+    return actor.noPermission
+      ? c.json({ success: false, error: "Your account cannot change racks.", code: "NO_PERMISSION" }, 403)
+      : c.json({ success: false, error: "Sign in to set the rack.", code: "SIGN_IN_REQUIRED" }, 403);
+  }
 
   // Pull ONLY the one allowed field off the body. Everything else (jobCardId,
   // status, prices, …) is deliberately ignored — the token alone identifies
@@ -252,6 +271,8 @@ app.post("/:token/rack", async (c) => {
     // pieceNo comes from the URL (?p=) — the sticker self-identifies which
     // physical piece it is; absent → card-level (legacy) behavior in the helper.
     const pieceNo = readPieceNo(c);
+    // Read before the write, for the record of what changed.
+    const pieceBefore = pieceNo != null ? await pieceRackOf(c.var.DB, card.id, pieceNo) : null;
     const res = await applyPackingRack(
       c.var.DB,
       card.id,
@@ -264,6 +285,15 @@ app.post("/:token/rack", async (c) => {
       const status = res.code === "NOT_FOUND" ? 404 : 400;
       return c.json({ success: false, error: res.error }, status);
     }
+    const from = res.perPiece ? (pieceBefore?.rack ?? "") : (card.rackingNumber || "").trim();
+    await recordRackChange(c.var.DB, {
+      productionOrderId: card.productionOrderId,
+      productCode: card.productCode,
+      description: pieceDescription(card),
+      from,
+      to: res.rackingNumber,
+      performedBy: actor.name,
+    });
     return c.json({
       success: true,
       data: { rackingNumber: res.rackingNumber },

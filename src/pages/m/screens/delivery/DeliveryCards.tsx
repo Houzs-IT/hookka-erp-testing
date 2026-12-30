@@ -5,10 +5,11 @@
 // Type: Sales. Every value is a real API field; nothing is invented.
 // ===========================================================================
 import { ChevronRight, CircleCheck, Send } from "lucide-react";
+import { deptLabel } from "@/lib/status-labels";
 import { M } from "../../theme";
 import { money, resolveStatus, STATUS_MAPS } from "../../config/helpers";
 import {
-  doStatusLabel, fmtShort, m3, n, overdueBadgeDays, plStatusCounts, s, salesOrderNos, setStatusLabel, totalM3, totalQty,
+  doStatusLabel, fmtShort, m3, n, overdueBadgeDays, plStatusCounts, s, salesOrderNos, sentDoLines, setStatusLabel, totalM3, totalQty,
   type RawRow,
 } from "../../lib/do-mobile";
 import { CheckBox, FlagPill, Metric, Rail, TilePill } from "./ui";
@@ -99,9 +100,9 @@ export function PoCard({
   const unit = n(po, "unitM3");
   const pillSpec: { label: string; tone: Tone } | null = pending
     ? set
-      ? { label: set, tone: po.setComplete === false ? "warning" : "success" }
+      ? { label: set, tone: po.setComplete === false ? "warning" : n(po, "setReadySiblings") < n(po, "setTotalSiblings") ? "neutral" : "success" }
       : null
-    : { label: `${s(po, "currentDepartment") || "In production"} · ${Math.round(n(po, "progress"))}%`, tone: "info" };
+    : { label: `${s(po, "currentDepartment") ? deptLabel(s(po, "currentDepartment")) : "In production"} · ${Math.round(n(po, "progress"))}%`, tone: "info" };
   const rail: Tone = blocked ? "warning" : pending ? "success" : "info";
   const tap = selectable ? onToggle : undefined;
   return (
@@ -129,6 +130,7 @@ export function PoCard({
         </div>
         <Title>{s(po, "productName") || s(po, "productCode") || "—"}</Title>
         <Sub>{[s(po, "customerName"), s(po, "customerState")].filter(Boolean).join(" · ") || "—"}</Sub>
+        {pending ? sentDoLines(po).map((line) => <Sub key={line}>{line}</Sub>) : null}
         <MetaRow>
           <Metric label="SIZE" value={s(po, "sizeLabel") || "—"} />
           <Metric label="QTY · M³" value={`${qty} · ${m3(unit * qty)}`} />

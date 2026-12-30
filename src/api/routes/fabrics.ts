@@ -8,6 +8,8 @@ import { Hono } from "hono";
 import { requirePermission } from "../lib/rbac";
 import type { Env } from "../worker";
 import { getOrgId } from "../lib/tenant";
+import { refCached } from "../lib/ref-cache";
+import { freshReads } from "../lib/db-reads";
 
 const app = new Hono<Env>();
 
@@ -38,12 +40,13 @@ app.get("/", async (c) => {
   const denied = await requirePermission(c, "fabrics", "read");
   if (denied) return denied;
   const orgId = getOrgId(c);
-  const res = await c.var.DB.prepare(
-    "SELECT * FROM fabrics WHERE orgId = ? ORDER BY code",
-  )
-    .bind(orgId)
-    .all<FabricRow>();
-  const data = (res.results ?? []).map(rowToFabric);
+  const data = await refCached(c, `fabrics:${orgId}`, ["fabrics"], async () => {
+    const res = await freshReads(c.var.DB)
+      .prepare("SELECT * FROM fabrics WHERE orgId = ? ORDER BY code")
+      .bind(orgId)
+      .all<FabricRow>();
+    return (res.results ?? []).map(rowToFabric);
+  });
   return c.json({ success: true, data });
 });
 

@@ -28,7 +28,7 @@ const SRC = readFileSync(
 
 test("the reversal nets the whole visible family", () => {
   const fn = SRC.slice(SRC.indexOf("async function buildCancelReversalStatements"));
-  assert.match(fn.slice(0, 900), /sourceType LIKE 'invoice%'/);
+  assert.match(fn.slice(0, fn.search(/\r?\n}\r?\n/)), /sourceType LIKE 'invoice%'/);
 });
 
 test("the hide covers the whole family too — not an exact-type list", () => {

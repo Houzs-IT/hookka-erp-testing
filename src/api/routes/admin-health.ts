@@ -40,9 +40,19 @@
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { getOrgId } from "../lib/tenant";
+import { auditTsNear } from "../lib/audit-window";
 import { computeHealthStatus, type HealthInputs } from "../../lib/health-status";
 import { keyProblems } from "../../lib/key-probe";
 import { runKeyProbes } from "../lib/key-probes";
+import { todayInMalaysia } from "../lib/customer-overdue-sets";
+import { readErrorPlaces } from "../lib/error-places";
+import { OVER_AFTER_HOURS, errorFigures, type HubProblem, type RecentFigures } from "../lib/health-hub";
+import { readSlowTimes } from "../lib/slow-times-read";
+import type { ScanTimes } from "../../lib/scan-times";
+import { halfSavedCards } from "../lib/half-saved-cards";
+import { givenUpRecords } from "../lib/audit-replay";
+import { readScanTimes } from "../lib/scan-times-read";
+import type { SlowTimes } from "../../lib/slow-times";
 
 const app = new Hono<Env>();
 
@@ -204,6 +214,10 @@ function parseRange(raw: string | undefined): Range {
   if (raw === "7d" || raw === "30d" || raw === "90d") return raw;
   return "24h";
 }
+const rangeMs = (range: Range) => {
+  const { BUCKETS, MS_PER_BUCKET } = rangeWindow(range);
+  return BUCKETS * MS_PER_BUCKET;
+};
 function rangeWindow(range: Range): {
   WINDOW: string;
   BUCKETS: number;
@@ -283,9 +297,26 @@ async function liveKpis(
     ORDER BY bucket ASC
   `;
 
-  const [pctResp, sparkResp] = await Promise.all([
+  // Cache-hit ratio — emitCounter('cache.hit') and ('cache.miss') fire
+  // from src/api/lib/snapshot.ts withSnapshot when the wrapper has its
+  // `c` context plumbed through. As of 2026-05-27 sales-orders list +
+  // stats are wired; remaining snapshot callers will join over time
+  // (each just needs `c` passed as the 6th arg).
+  const sqlCache = `
+    SELECT blob1 AS kind, count() AS n
+    FROM ${DATASET}
+    WHERE (blob1 = 'cache.hit' OR blob1 = 'cache.miss')
+      AND timestamp > NOW() - ${WINDOW}
+    GROUP BY kind
+  `;
+
+  // Together: the health report and the mail drain both wait on this every
+  // 5 minutes, and their own time counts in the figures it reads.
+  const [pctResp, sparkResp, cacheResp] = await Promise.all([
     runAeSql(accountId, token, sqlPct),
     runAeSql(accountId, token, sqlSpark),
+    // The ratio is not worth failing the figures for.
+    runAeSql(accountId, token, sqlCache).catch(() => null),
   ]);
 
   // JS-side percentile + long-task counts. Pull all double1 values,
@@ -331,37 +362,19 @@ async function liveKpis(
     sparkline[idx] = Math.round(Number(row.n) || 0);
   }
 
-  // Cache-hit ratio — emitCounter('cache.hit') and ('cache.miss') fire
-  // from src/api/lib/snapshot.ts withSnapshot when the wrapper has its
-  // `c` context plumbed through. As of 2026-05-27 sales-orders list +
-  // stats are wired; remaining snapshot callers will join over time
-  // (each just needs `c` passed as the 6th arg).
-  //
   // ratio = hits / (hits + misses). Returns 0 when there's no data
   // (binding cold-start, no traffic yet, or counters not wired).
   let cacheHitRatio = 0;
-  try {
-    const sqlCache = `
-      SELECT blob1 AS kind, count() AS n
-      FROM ${DATASET}
-      WHERE (blob1 = 'cache.hit' OR blob1 = 'cache.miss')
-        AND timestamp > NOW() - ${WINDOW}
-      GROUP BY kind
-    `;
-    const cacheResp = await runAeSql(accountId, token, sqlCache);
-    let hits = 0;
-    let misses = 0;
-    for (const r of cacheResp.data ?? []) {
-      const row = r as Record<string, unknown>;
-      const n = Number(row.n) || 0;
-      if (row.kind === "cache.hit") hits = n;
-      else if (row.kind === "cache.miss") misses = n;
-    }
-    const total = hits + misses;
-    if (total > 0) cacheHitRatio = Math.round((hits / total) * 100) / 100;
-  } catch {
-    /* leave at 0 — non-fatal */
+  let hits = 0;
+  let misses = 0;
+  for (const r of cacheResp?.data ?? []) {
+    const row = r as Record<string, unknown>;
+    const n = Number(row.n) || 0;
+    if (row.kind === "cache.hit") hits = n;
+    else if (row.kind === "cache.miss") misses = n;
   }
+  const total = hits + misses;
+  if (total > 0) cacheHitRatio = Math.round((hits / total) * 100) / 100;
 
   return {
     p50,
@@ -532,6 +545,88 @@ async function withAe<T>(
   }
 }
 
+// The 20 busiest routes with their timings; shared by /by-endpoint and the IT Hub report.
+async function endpointRows(accountId: string, token: string, WINDOW: string) {
+  // First pass: count hits per route to rank traffic.
+  const sqlHits = `
+    SELECT blob2 AS route, count() AS n
+    FROM hookka_erp_metrics
+    WHERE blob1 = 'req' AND timestamp > NOW() - ${WINDOW}
+    GROUP BY route
+    ORDER BY n DESC
+    LIMIT 20
+  `;
+  const hitsResp = await runAeSql(accountId, token, sqlHits);
+  const routes = (hitsResp.data ?? [])
+    .map((r) => ({
+      route: String((r as Record<string, unknown>).route ?? ""),
+      hits: Number((r as Record<string, unknown>).n) || 0,
+    }))
+    .filter((r) => r.route);
+  if (routes.length === 0) return [];
+
+  // Second pass: one query pulling double1 + double2 per row, all
+  // routes. We group in JS so we don't issue N queries.
+  const routeFilter = routes
+    .map((r) => `'${r.route.replace(/'/g, "''")}'`)
+    .join(",");
+  const sqlSamples = `
+    SELECT blob2 AS route, double1 AS dur, double2 AS dbDur
+    FROM hookka_erp_metrics
+    WHERE blob1 = 'req'
+      AND timestamp > NOW() - ${WINDOW}
+      AND blob2 IN (${routeFilter})
+  `;
+  const samplesResp = await runAeSql(accountId, token, sqlSamples);
+  const perRoute = new Map<
+    string,
+    { dur: number[]; dbDur: number[] }
+  >();
+  for (const r of samplesResp.data ?? []) {
+    const row = r as Record<string, unknown>;
+    const route = String(row.route ?? "");
+    if (!perRoute.has(route)) perRoute.set(route, { dur: [], dbDur: [] });
+    const bucket = perRoute.get(route)!;
+    const d = Number(row.dur);
+    const db = Number(row.dbDur);
+    if (Number.isFinite(d)) bucket.dur.push(d);
+    if (Number.isFinite(db)) bucket.dbDur.push(db);
+  }
+  const pickPct = (arr: number[], p: number): number => {
+    if (arr.length === 0) return 0;
+    const sorted = [...arr].sort((a, b) => a - b);
+    return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))];
+  };
+  const avg = (arr: number[]): number =>
+    arr.length === 0 ? 0 : arr.reduce((s, v) => s + v, 0) / arr.length;
+  // Merge hits + percentiles.
+  return routes.map((r) => {
+    const samples = perRoute.get(r.route) ?? { dur: [], dbDur: [] };
+    const p50 = Math.round(pickPct(samples.dur, 0.5));
+    const p95 = Math.round(pickPct(samples.dur, 0.95));
+    const avgDur = Math.round(avg(samples.dur));
+    const avgDb = Math.round(avg(samples.dbDur));
+    const dbPct =
+      avgDur > 0 ? Math.round((avgDb / avgDur) * 100) : 0;
+    return {
+      route: r.route,
+      hits: r.hits,
+      p50,
+      p95,
+      avgDur,
+      avgDb,
+      dbPct,
+    };
+  });
+}
+
+/** null when there are no live metrics to read. */
+export async function measureEndpoints(env: unknown) {
+  const e = env as { ERP_METRICS?: unknown; CF_ACCOUNT_ID?: string; AE_QUERY_TOKEN?: string };
+  if (!e.ERP_METRICS || !e.CF_ACCOUNT_ID || !e.AE_QUERY_TOKEN) return null;
+  return endpointRows(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN, rangeWindow("24h").WINDOW);
+}
+
 // View 1 — Top N slowest endpoints (24h). Pulls raw rows per route
 // then computes P50/P95 in JS for each (same reason as the main
 // /kpis route: AE SQL doesn't support quantile()). Limits the per-route
@@ -540,78 +635,8 @@ async function withAe<T>(
 app.get("/by-endpoint", async (c) => {
   const { WINDOW } = rangeWindow(parseRange(c.req.query("range")));
   const data = await withAe(c, async (accountId, token) => {
-    // First pass: count hits per route to rank traffic.
-    const sqlHits = `
-      SELECT blob2 AS route, count() AS n
-      FROM hookka_erp_metrics
-      WHERE blob1 = 'req' AND timestamp > NOW() - ${WINDOW}
-      GROUP BY route
-      ORDER BY n DESC
-      LIMIT 20
-    `;
-    const hitsResp = await runAeSql(accountId, token, sqlHits);
-    const routes = (hitsResp.data ?? [])
-      .map((r) => ({
-        route: String((r as Record<string, unknown>).route ?? ""),
-        hits: Number((r as Record<string, unknown>).n) || 0,
-      }))
-      .filter((r) => r.route);
-    if (routes.length === 0) return [];
-
-    // Second pass: one query pulling double1 + double2 per row, all
-    // routes. We group in JS so we don't issue N queries.
-    const routeFilter = routes
-      .map((r) => `'${r.route.replace(/'/g, "''")}'`)
-      .join(",");
-    const sqlSamples = `
-      SELECT blob2 AS route, double1 AS dur, double2 AS dbDur
-      FROM hookka_erp_metrics
-      WHERE blob1 = 'req'
-        AND timestamp > NOW() - ${WINDOW}
-        AND blob2 IN (${routeFilter})
-    `;
-    const samplesResp = await runAeSql(accountId, token, sqlSamples);
-    const perRoute = new Map<
-      string,
-      { dur: number[]; dbDur: number[] }
-    >();
-    for (const r of samplesResp.data ?? []) {
-      const row = r as Record<string, unknown>;
-      const route = String(row.route ?? "");
-      if (!perRoute.has(route)) perRoute.set(route, { dur: [], dbDur: [] });
-      const bucket = perRoute.get(route)!;
-      const d = Number(row.dur);
-      const db = Number(row.dbDur);
-      if (Number.isFinite(d)) bucket.dur.push(d);
-      if (Number.isFinite(db)) bucket.dbDur.push(db);
-    }
-    const pickPct = (arr: number[], p: number): number => {
-      if (arr.length === 0) return 0;
-      const sorted = [...arr].sort((a, b) => a - b);
-      return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))];
-    };
-    const avg = (arr: number[]): number =>
-      arr.length === 0 ? 0 : arr.reduce((s, v) => s + v, 0) / arr.length;
-    // Merge hits + percentiles. Sort by P95 desc so the slowest
-    // endpoints surface first.
-    const merged = routes.map((r) => {
-      const samples = perRoute.get(r.route) ?? { dur: [], dbDur: [] };
-      const p50 = Math.round(pickPct(samples.dur, 0.5));
-      const p95 = Math.round(pickPct(samples.dur, 0.95));
-      const avgDur = Math.round(avg(samples.dur));
-      const avgDb = Math.round(avg(samples.dbDur));
-      const dbPct =
-        avgDur > 0 ? Math.round((avgDb / avgDur) * 100) : 0;
-      return {
-        route: r.route,
-        hits: r.hits,
-        p50,
-        p95,
-        avgDur,
-        avgDb,
-        dbPct,
-      };
-    });
+    // Sort by P95 desc so the slowest endpoints surface first.
+    const merged = await endpointRows(accountId, token, WINDOW);
     merged.sort((a, b) => b.p95 - a.p95);
     return merged.slice(0, 10);
   });
@@ -1322,12 +1347,14 @@ app.get("/audit-feed", async (c) => {
     return c.json({ success: true, data: [], summary: { byAction: [], byResource: [] } });
   }
 
-  const params: unknown[] = [orgId];
+  const near = auditTsNear(Date.now() - rangeMs(range));
+  const params: unknown[] = [orgId, ...near.binds];
   let sql = `
     SELECT id, actorUserId, actorUserName, actorRole,
            resource, resourceId, action, source, ts
       FROM audit_events
      WHERE orgId = ?
+       AND ${near.sql}
        AND ts::timestamptz > NOW() - INTERVAL '${pgInterval}'
   `;
   if (resourceFilter) {
@@ -1482,11 +1509,13 @@ app.get("/security-events", async (c) => {
   // low, so one query + JS grouping is cheaper than 4 grouped queries.
   let rows: Row[] = [];
   try {
+    const near = auditTsNear(Date.now() - rangeMs(range));
     const sql = `
       SELECT id, actorUserId, actorUserName, actorRole,
              resource, resourceId, action, source, ipAddress, ts
         FROM audit_events
        WHERE orgId = ?
+         AND ${near.sql}
          AND ts::timestamptz > NOW() - INTERVAL '${pgInterval}'
          AND ${inScope}
        ORDER BY ts DESC
@@ -1494,7 +1523,7 @@ app.get("/security-events", async (c) => {
     `;
     const res = await c.var.DB
       .prepare(sql)
-      .bind(orgId)
+      .bind(orgId, ...near.binds)
       .all<Row>();
     rows = res.results ?? [];
   } catch (err) {
@@ -1847,6 +1876,55 @@ app.get("/fe-stuck", async (c) => {
   return c.json({ success: true, data: data ?? [] });
 });
 
+// GET /slow-times?day=YYYY-MM-DD — on which pages people waited, by part of the working day. No `day` = today in
+// Malaysia. `data: null` = the measurements could not be read.
+app.get("/slow-times", async (c) => {
+  const day = c.req.query("day") || todayInMalaysia();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(Date.parse(day))) {
+    return c.json({ success: false, error: "Choose a date." }, 400);
+  }
+  const data = await withAe(c, (accountId, token) => readSlowTimes((sql) => runAeSql(accountId, token, sql), c.var.DB, day));
+  return c.json({ success: true, data });
+});
+
+// GET /scan-times?day=YYYY-MM-DD — how long each step of a scan took on the phones. No `day` = today in Malaysia.
+// `data: null` = the measurements could not be read.
+app.get("/scan-times", async (c) => {
+  const day = c.req.query("day") || todayInMalaysia();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(Date.parse(day))) {
+    return c.json({ success: false, error: "Choose a date." }, 400);
+  }
+  const data = await withAe(c, (accountId, token) => readScanTimes((sql) => runAeSql(accountId, token, sql), day));
+  return c.json({ success: true, data });
+});
+
+// GET /half-saved-cards?month=YYYY-MM: cards a scan completed whose stock, labour or material never followed. Reads only.
+app.get("/half-saved-cards", async (c) => {
+  const month = c.req.query("month") || todayInMalaysia().slice(0, 7);
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return c.json({ success: false, error: "Choose a month." }, 400);
+  return c.json({ success: true, data: await halfSavedCards(c.var.DB, month) });
+});
+
+// GET /given-up-records: what the replay job no longer retries, with the reason and the start of its contents. Reads only.
+app.get("/given-up-records", async (c) => c.json({ success: true, data: await givenUpRecords(c.var.DB) }));
+
+/** For the report to the IT Hub: where the errors of the last 24 hours were. */
+export async function measureErrorPlaces(env: unknown): Promise<HubProblem[] | null> {
+  return withAe({ env }, (accountId, token) => readErrorPlaces((sql) => runAeSql(accountId, token, sql)));
+}
+
+/** For the report to the IT Hub: today, and until 8 in the morning still the day before. */
+export async function measureSlowTimes(env: unknown, db: D1Database, now = new Date()): Promise<SlowTimes | null> {
+  const day = todayInMalaysia(new Date(now.getTime() - 8 * 3_600_000));
+  return withAe({ env }, (accountId, token) => readSlowTimes((sql) => runAeSql(accountId, token, sql), db, day));
+}
+
+/** For the report to the IT Hub: the same day as measureSlowTimes. */
+export async function measureScanTimes(env: unknown, now = new Date()): Promise<ScanTimes | null> {
+  const day = todayInMalaysia(new Date(now.getTime() - 8 * 3_600_000));
+  return withAe({ env }, (accountId, token) => readScanTimes((sql) => runAeSql(accountId, token, sql), day));
+}
+
 export default app;
 
 // ---------------------------------------------------------------------------
@@ -1951,7 +2029,7 @@ app.get("/db-indexes", async (c) => {
     const res = await c.var.DB.prepare(
       `SELECT tablename, indexname, indexdef
          FROM pg_indexes
-        WHERE schemaname = 'public' AND tablename IN (${placeholders})`,
+        WHERE schemaname = current_schema() AND tablename IN (${placeholders})`,
     )
       .bind(...tables)
       .all<{ tablename: string; indexname: string; indexdef: string }>();
@@ -1971,7 +2049,7 @@ app.get("/db-indexes", async (c) => {
   const counts = new Map<string, number>();
   try {
     const res = await c.var.DB.prepare(
-      `SELECT relname, reltuples FROM pg_class WHERE relname IN (${placeholders})`,
+      `SELECT relname, reltuples FROM pg_class WHERE relnamespace = current_schema()::regnamespace AND relname IN (${placeholders})`,
     )
       .bind(...tables)
       .all<{ relname: string; reltuples: number }>();
@@ -2393,8 +2471,32 @@ app.get("/key-probes", async (c) => {
 // reads this. `live: false` when Analytics Engine is not wired or a query
 // failed: the page shows MOCK numbers then, and nobody is emailed about them.
 // ---------------------------------------------------------------------------
+/** Is the trouble of the last day still going on? null when it could not be read. */
+async function recentFigures(accountId: string, token: string): Promise<RecentFigures | null> {
+  const [lately, errors] = await Promise.all([
+    runAeSql(accountId, token, `SELECT double1 AS ms, blob2 AS path FROM hookka_erp_metrics WHERE blob1 = 'req' AND timestamp > NOW() - INTERVAL '${OVER_AFTER_HOURS}' HOUR`),
+    runAeSql(accountId, token, `
+      SELECT toStartOfInterval(timestamp, INTERVAL '1' HOUR) AS hour, MAX(timestamp) AS last_at, SUM(_sample_interval) AS errors
+      FROM hookka_erp_metrics
+      WHERE blob1 = 'req' AND blob3 LIKE '5%' AND timestamp > NOW() - INTERVAL '1' DAY
+      GROUP BY hour`),
+  ]);
+  // What people waited for: the five-minute jobs take seconds, nobody waits for
+  // them, and at night they are a large part of the few requests there are.
+  const ms = (lately.data ?? []).map((r) => r as Record<string, unknown>)
+    .filter((r) => !String(r.path ?? "").startsWith("/api/internal/"))
+    .map((r) => Number(r.ms)).filter(Number.isFinite).sort((a, b) => a - b);
+  const hours = (errors.data ?? []).map((r) => r as Record<string, unknown>)
+    .map((r) => ({ at: `${String(r.last_at ?? "").replace(" ", "T")}.000Z`, errors: Number(r.errors) || 1 }));
+  return {
+    requests: ms.length,
+    p95: Math.round(ms[Math.min(ms.length - 1, Math.floor(ms.length * 0.95))] ?? 0),
+    ...errorFigures(hours, Date.now()),
+  };
+}
+
 export async function measureHealthBanner(env: unknown): Promise<
-  | { live: true; inputs: HealthInputs; status: ReturnType<typeof computeHealthStatus> }
+  | { live: true; inputs: HealthInputs; status: ReturnType<typeof computeHealthStatus>; recent: RecentFigures | null }
   | { live: false; reason: string }
 > {
   const e = env as { ERP_METRICS?: unknown; CF_ACCOUNT_ID?: string; AE_QUERY_TOKEN?: string };
@@ -2403,15 +2505,17 @@ export async function measureHealthBanner(env: unknown): Promise<
   }
   try {
     const { WINDOW } = rangeWindow("24h");
-    const [kpis, statuses, feErrors] = await Promise.all([
+    const [kpis, statuses, feErrors, probes, recent] = await Promise.all([
       liveKpis(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN, "24h"),
       statusBreakdownRows(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN, WINDOW),
       feErrorRows(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN, WINDOW),
+      // C2-11: each outside key checked with a harmless read (cached 10 min).
+      // A probe failure must never stop the banner, so it degrades to "none".
+      runKeyProbes(env).catch(() => []),
+      recentFigures(e.CF_ACCOUNT_ID, e.AE_QUERY_TOKEN).catch(() => null),
     ]);
     if (kpis._mock) return { live: false, reason: "metrics are mock" };
-    // C2-11: each outside key checked with a harmless read (cached 10 min).
-    // A probe failure must never stop the banner, so it degrades to "none".
-    const keys = keyProblems(await runKeyProbes(env).catch(() => []));
+    const keys = keyProblems(probes);
     const inputs: HealthInputs = {
       p50: kpis.p50,
       p95: kpis.p95,
@@ -2422,7 +2526,7 @@ export async function measureHealthBanner(env: unknown): Promise<
       keysRefused: keys.refused,
       keysNoAnswer: keys.noAnswer,
     };
-    return { live: true, inputs, status: computeHealthStatus(inputs) };
+    return { live: true, inputs, status: computeHealthStatus(inputs), recent };
   } catch (err) {
     return { live: false, reason: err instanceof Error ? err.message : String(err) };
   }

@@ -1,3 +1,4 @@
+import { dayMY, monthYmdMY, todayYmdMY } from "../../lib/utils";
 // ---------------------------------------------------------------------------
 // D1-backed invoices route.
 //
@@ -19,11 +20,12 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import { allWordsClause } from "../lib/search-words-sql";
+import { saveWithNumber } from "../lib/monthly-number";
 import type { Context } from "hono";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
-import { customerScopeSql } from "../lib/customer-scope";
+import { customerScopeSql, denyForeignRecord, requireAllCustomers } from "../lib/customer-scope";
 import { computeInvoicePrintExtras } from "../lib/invoice-print-extras";
 import { INVOICEABLE_DO_STATUS } from "../../lib/invoiceable-do";
 import { invoiceLineUnitSen } from "../../lib/invoice-line-price";
@@ -46,13 +48,22 @@ import {
 import { ClosedYearError, closedYearError } from "../lib/fiscal";
 import { invoiceDateEditBlock, normInvoiceDate } from "../../lib/invoice-date-edit";
 import { nextSelfNumber } from "../lib/doc-number-service";
-import { getOpeningDate } from "./accounting";
+import { ensureReportSnapshotTable, getOpeningDate, REPORT_SNAPSHOT_TABLE } from "./accounting";
+import { withSnapshot } from "../lib/snapshot";
+import { freshReads } from "../lib/db-reads";
+import { loadDosAllReturned, loadStayedQty } from "../lib/do-all-returned";
+import { cameBackRefusal, restCameBackRefusal } from "../../lib/delivery-return-qty";
+import { runningMonthYm } from "../lib/labour-to-date";
 import { getOrgId } from "../lib/tenant";
 import { loadSoLinePriceIndex } from "../lib/do-value";
+import { noPriceRefusal } from "../lib/do-no-price";
 import { checkInvoiceLocked, issuedNotesLockMessage, issuedNotesOnInvoice, lockedResponse } from "../lib/lock-helpers";
 import { readIdempotencyKey, withIdempotency } from "../lib/idempotency";
 import { parseDebtorCode } from "../../lib/debtor";
 import { nextMonthDueDate } from "../../lib/terms";
+import { termDueDate } from "../../lib/overdue-lock";
+import { dueDateForCustomer } from "../lib/invoice-due";
+import { INVOICE_OVERDUE_SQL } from "../../lib/invoice-overdue";
 import { readGstRatePct } from "../lib/note-ledger";
 import { ensureInvoicePoLinkColumn, readInvoiceItemPoLink } from "../lib/invoice-po-link";
 // BUG-2026-08-13-096 — the per-line link back to the SALES ORDER line, which is
@@ -80,6 +91,7 @@ import {
 import type { DoDraw } from "../lib/do-partial-invoice";
 import { notDeletedSql } from "../lib/note-edit";
 import { CN_PER_INVOICE_SQL, ensureCnAllocations } from "../lib/cn-allocations";
+import { ordersNotAllDelivered } from "../lib/order-pieces-out";
 
 const app = new Hono<Env>();
 
@@ -509,6 +521,8 @@ export async function previewCascadeSOClosed(
     .first<{ id: string; status: string }>();
   if (!soRow) return [];
   if (soRow.status === "CLOSED" || soRow.status === "CANCELLED") return [];
+  // Part of the order is not with the customer yet: it is not finished.
+  if ((await ordersNotAllDelivered(db, [soRow.id])).size > 0) return [];
 
   // Sibling invoices that are still unpaid (excluding *this* invoice —
   // its PAID status is in-flight and will land in the same batch).
@@ -569,6 +583,16 @@ async function buildCancelReversalStatements(
   actorUserId: string | null,
   fallbackOrgId: string,
 ): Promise<{ statements: D1PreparedStatement[]; reversedNetSen: number }> {
+  // Continue leg numbering after any existing invoice_void legs — the ledger
+  // is UNIQUE(orgId, sourceType, sourceId, legNo), and a partially-reversed
+  // invoice already owns the low leg numbers. Read BEFORE the net: when another run
+  // reverses the same invoice in between, the net is 0 or the numbers collide.
+  const maxRow = await db
+    .prepare(
+      "SELECT COALESCE(MAX(legNo), 0) AS m FROM ledger_journal_entries WHERE sourceType = 'invoice_void' AND sourceId = ?",
+    )
+    .bind(invoiceId)
+    .first<{ m: number }>();
   const cur =
     (
       await db
@@ -585,15 +609,6 @@ async function buildCancelReversalStatements(
     net.set(l.accountCode, (net.get(l.accountCode) ?? 0) + (Number(l.debitSen) || 0) - (Number(l.creditSen) || 0));
     if (!legOrg && l.orgId) legOrg = String(l.orgId);
   }
-  // Continue leg numbering after any existing invoice_void legs — the ledger
-  // is UNIQUE(orgId, sourceType, sourceId, legNo), and a partially-reversed
-  // invoice already owns the low leg numbers.
-  const maxRow = await db
-    .prepare(
-      "SELECT COALESCE(MAX(legNo), 0) AS m FROM ledger_journal_entries WHERE sourceType = 'invoice_void' AND sourceId = ?",
-    )
-    .bind(invoiceId)
-    .first<{ m: number }>();
   const legs: LedgerEntryInput[] = [];
   let legNo = (Number(maxRow?.m) || 0) + 1;
   let reversedNetSen = 0;
@@ -668,7 +683,7 @@ async function orderInvoiceItemsLikeDo(
 
 // The header read carries the org; the child reads key off it and are dropped when it misses.
 async function fetchInvoiceWithChildren(db: D1Database, id: string, orgId: string) {
-  const [inv, itemsRes, paymentsRes] = await Promise.all([
+  const [inv, itemsRes, paymentsRes, customer] = await Promise.all([
     db
       .prepare("SELECT * FROM invoices WHERE id = ? AND orgId = ?")
       .bind(id, orgId)
@@ -681,13 +696,22 @@ async function fetchInvoiceWithChildren(db: D1Database, id: string, orgId: strin
       .prepare("SELECT * FROM invoice_payments WHERE invoiceId = ?")
       .bind(id)
       .all<InvoicePaymentRow>(),
+    // For the "Terms" line of the PDF only.
+    db
+      .prepare("SELECT creditTerms FROM customers WHERE id = (SELECT customerId FROM invoices WHERE id = ?)")
+      .bind(id)
+      .first<{ creditTerms?: string | null; credit_terms?: string | null }>()
+      .catch(() => null),
   ]);
   if (!inv) return null;
-  return rowToInvoice(
-    inv,
-    await orderInvoiceItemsLikeDo(db, itemsRes.results ?? []),
-    paymentsRes.results ?? [],
-  );
+  return {
+    ...rowToInvoice(
+      inv,
+      await orderInvoiceItemsLikeDo(db, itemsRes.results ?? []),
+      paymentsRes.results ?? [],
+    ),
+    customerTerms: customer?.creditTerms ?? customer?.credit_terms ?? null,
+  };
 }
 
 // GET /api/invoices — list all, nested items + payments. Optional filters.
@@ -729,7 +753,7 @@ async function fetchInvoiceWithChildren(db: D1Database, id: string, orgId: strin
 // requires an explicit OPT-IN to write, never an opt-out).
 // Registered BEFORE /:id (Hono static-before-wildcard ordering).
 app.post("/backfill-po-links", async (c) => {
-  const denied = await requirePermission(c, "invoices", "update");
+  const denied = (await requirePermission(c, "invoices", "update")) ?? requireAllCustomers(c);
   if (denied) return denied;
   const execute = c.req.query("execute") === "1";
   await ensureInvoicePoLinkColumn(c.var.DB as never);
@@ -848,7 +872,7 @@ app.post("/backfill-po-links", async (c) => {
 // price or status is touched by construction (owner 2026-07-23, on the sibling
 // backfill: <<切记不要动到金额>>).
 app.post("/backfill-so-item-links", async (c) => {
-  const denied = await requirePermission(c, "invoices", "update");
+  const denied = (await requirePermission(c, "invoices", "update")) ?? requireAllCustomers(c);
   if (denied) return denied;
   const execute = c.req.query("execute") === "1";
   // `exact` (default) writes only tier-1 links — one SO line matching on
@@ -959,9 +983,23 @@ export async function sweepCancelledInvoiceReversals(
   const cancelled = await db.prepare(
     "SELECT id, invoiceNo, orgId FROM invoices WHERE status = 'CANCELLED'",
   ).all<{ id: string; invoiceNo?: string; invoice_no?: string; orgId?: string | null }>();
+  // Which of them still have something on the books, asked once: the others have
+  // nothing to reverse. The same rows buildCancelReversalStatements nets.
+  const netRes = await db.prepare(
+    `SELECT sourceId, accountCode, SUM(debitSen) AS d, SUM(creditSen) AS cr FROM ledger_journal_entries
+      WHERE hidden = 0 AND sourceType LIKE 'invoice%'
+        AND sourceId IN (SELECT id FROM invoices WHERE status = 'CANCELLED')
+      GROUP BY sourceId, accountCode`,
+  ).all<{ sourceId?: string; source_id?: string; d: number; cr: number }>();
+  const open = new Set(
+    (netRes.results ?? [])
+      .filter((l) => (Number(l.d) || 0) !== (Number(l.cr) || 0))
+      .map((l) => l.sourceId ?? l.source_id),
+  );
   const fixed: { invoiceNo: string; reversedNetSen: number }[] = [];
   const statements: D1PreparedStatement[] = [];
   for (const inv of cancelled.results ?? []) {
+    if (!open.has(inv.id)) continue;
     const r = await buildCancelReversalStatements(db, inv.id, null, String(inv.orgId ?? 'hookka'));
     if (r.statements.length === 0) continue;
     fixed.push({ invoiceNo: String(inv.invoiceNo ?? inv.invoice_no ?? inv.id), reversedNetSen: r.reversedNetSen });
@@ -984,7 +1022,7 @@ export async function sweepCancelledInvoiceReversals(
 // org-agnostic, idempotent (net 0 → nothing to post). DEFAULTS TO DRY-RUN;
 // ?execute=1 writes. Registered BEFORE /:id.
 app.post("/backfill-cancel-reversals", async (c) => {
-  const denied = await requirePermission(c, "invoices", "update");
+  const denied = (await requirePermission(c, "invoices", "update")) ?? requireAllCustomers(c);
   if (denied) return denied;
   const execute = c.req.query("execute") === "1";
   const r = await sweepCancelledInvoiceReversals(c.var.DB, execute);
@@ -992,7 +1030,7 @@ app.post("/backfill-cancel-reversals", async (c) => {
 });
 
 app.post("/backfill-customer-fields", async (c) => {
-  const denied = await requirePermission(c, "invoices", "update");
+  const denied = (await requirePermission(c, "invoices", "update")) ?? requireAllCustomers(c);
   if (denied) return denied;
   const orgId = getOrgId(c);
   const dry = c.req.query("dry") === "1" || c.req.query("dry") === "true";
@@ -1127,7 +1165,7 @@ app.post("/backfill-customer-fields", async (c) => {
 // every pre-fix invoice was dated "today" at creation. This walks each invoice
 // linked to a delivered DO and resets invoiceDate to that DO's delivered date
 // (deliveredAt → deliveryDate fallback). dueDate is re-derived as
-// deliveredDate + 30 days so terms stay anchored to the (corrected) date.
+// end of the customer's credit term so terms stay anchored to the (corrected) date.
 //
 //   ?dry=1 → preview only: how many would change + samples (old→new).
 // Idempotent: skips invoices whose date already equals the delivered date, and
@@ -1135,14 +1173,15 @@ app.post("/backfill-customer-fields", async (c) => {
 // Registered BEFORE /:id (Hono static-before-wildcard ordering).
 // ---------------------------------------------------------------------------
 app.post("/backfill-date-from-delivery", async (c) => {
-  const denied = await requirePermission(c, "invoices", "update");
+  const denied = (await requirePermission(c, "invoices", "update")) ?? requireAllCustomers(c);
   if (denied) return denied;
   const orgId = getOrgId(c);
   const dry = c.req.query("dry") === "1" || c.req.query("dry") === "true";
 
   const invRes = await c.var.DB.prepare(
     `SELECT i.id, i.invoiceNo, i.invoiceDate AS old_date,
-            d.deliveredAt, d.deliveryDate, d.status AS do_status
+            d.deliveredAt, d.deliveryDate, d.status AS do_status,
+            (SELECT cu.creditTerms FROM customers cu WHERE cu.id = i.customerId) AS credit_terms
        FROM invoices i
        JOIN delivery_orders d ON d.id = i.deliveryOrderId
       WHERE i.orgId = ?
@@ -1157,6 +1196,7 @@ app.post("/backfill-date-from-delivery", async (c) => {
       deliveredAt: string | null;
       deliveryDate: string | null;
       doStatus: string;
+      creditTerms: string | null;
     }>();
   const invs = invRes.results ?? [];
 
@@ -1172,7 +1212,7 @@ app.post("/backfill-date-from-delivery", async (c) => {
 
   for (const inv of invs) {
     scanned++;
-    const newDate = datePart(inv.deliveredAt) || datePart(inv.deliveryDate);
+    const newDate = dayMY(inv.deliveredAt) || datePart(inv.deliveryDate);
     if (!newDate) {
       skippedNoDate++;
       continue;
@@ -1187,9 +1227,7 @@ app.post("/backfill-date-from-delivery", async (c) => {
       samples.push({ invoiceNo: inv.invoiceNo, oldDate, newDate });
     }
     if (!dry) {
-      const due = new Date(`${newDate}T00:00:00.000Z`);
-      due.setDate(due.getDate() + 30);
-      const dueDate = due.toISOString().split("T")[0];
+      const dueDate = termDueDate(newDate, inv.creditTerms ?? "NET30") ?? nextMonthDueDate(newDate);
       updates.push(
         c.var.DB.prepare(
           "UPDATE invoices SET invoiceDate = ?, dueDate = ? WHERE id = ?",
@@ -1241,9 +1279,18 @@ app.get("/", async (c) => {
     where.push("customerId = ?");
     params.push(customerId);
   }
-  if (status) {
+  if (status === "OVERDUE") {
+    // Never stored: worked out from the due date and what is still owed.
+    where.push(INVOICE_OVERDUE_SQL);
+    params.push(todayYmdMY());
+  } else if (status) {
     where.push("status = ?");
     params.push(status);
+  }
+  // overdue=1: worked out from the due date and balance, not a stored status.
+  if (c.req.query("overdue") === "1") {
+    where.push(INVOICE_OVERDUE_SQL);
+    params.push(todayYmdMY());
   }
   // Date range (owner 2026-06-27): the Invoices page date filter is applied
   // SERVER-SIDE so it spans the whole table, not just the loaded page — and so
@@ -1275,6 +1322,29 @@ app.get("/", async (c) => {
     params.push(...s.binds);
   }
   const clause = `WHERE ${where.join(" AND ")}`;
+
+  // ?fields=note-pick — the Credit Note / Debit Note windows: EVERY invoice the
+  // caller may see (same filters, same order, no cut), only the columns they read.
+  if (!paginate && c.req.query("fields") === "note-pick") {
+    const res = await db
+      .prepare(
+        `SELECT id, invoiceNo, customerId, customerName, status, totalSen, paidAmount, invoiceDate
+           FROM invoices ${clause} ORDER BY created_at DESC, id DESC`,
+      )
+      .bind(...params)
+      .all<Record<string, unknown>>();
+    const data = (res.results ?? []).map((r) => ({
+      id: r.id,
+      invoiceNo: r.invoiceNo ?? r.invoice_no,
+      customerId: r.customerId ?? r.customer_id,
+      customerName: r.customerName ?? r.customer_name,
+      status: r.status,
+      totalSen: r.totalSen ?? r.total_sen,
+      paidAmount: r.paidAmount ?? r.paid_amount,
+      invoiceDate: r.invoiceDate ?? r.invoice_date ?? "",
+    }));
+    return c.json({ success: true, data, total: data.length });
+  }
 
   if (!paginate) {
     // List payload trim (2026-05-21): the Invoices list page never reads
@@ -1343,9 +1413,40 @@ app.get("/", async (c) => {
 });
 
 // ---------------------------------------------------------------------------
+// GET /api/invoices/monthly-totals — invoiced value per month, for the Sales
+// forecast bars (desktop Sales tab and the phone Home), which used to add up
+// the whole invoice list. The rule is the chart's own: every invoice except
+// CANCELLED, by invoice date, drafts included. The dashboard overview's
+// monthlyInvoiced counts billed statuses only, so it is NOT the same figure.
+// Registered BEFORE /:id (Hono route ordering).
+// ---------------------------------------------------------------------------
+app.get("/monthly-totals", async (c) => {
+  const denied = await requirePermission(c, "invoices", "read");
+  if (denied) return denied;
+  // A customer-scoped caller's bars add up their own customers' invoices, as the list did.
+  const scope = await customerScopeSql(c, "customerId");
+  const res = await c.var.DB
+    .prepare(
+      `SELECT substr(invoiceDate::text, 1, 7) AS "month",
+              COALESCE(SUM(totalSen), 0)      AS "totalSen"
+         FROM invoices
+        WHERE orgId = ? AND COALESCE(status, '') <> 'CANCELLED'
+          AND COALESCE(invoiceDate::text, '') <> ''${scope.clause ? ` AND ${scope.clause}` : ""}
+        GROUP BY substr(invoiceDate::text, 1, 7)
+        ORDER BY substr(invoiceDate::text, 1, 7)`,
+    )
+    .bind(getOrgId(c), ...scope.binds)
+    .all<{ month: string; totalSen: number | string }>();
+  return c.json({
+    success: true,
+    data: (res.results ?? []).map((r) => ({ month: r.month, totalSen: Number(r.totalSen) || 0 })),
+  });
+});
+
+// ---------------------------------------------------------------------------
 // GET /api/invoices/stats — whole-dataset status bucket counts.
 //
-// Returns { byStatus: Record<string, number>, total }. Used by the invoices
+// Returns { byStatus: Record<string, number>, total, overdueCount, overdueSen, … }. Used by the invoices
 // list page KPI cards so counts reflect the full table rather than only the
 // current paginated page. Registered BEFORE /:id (Hono route ordering).
 // ---------------------------------------------------------------------------
@@ -1368,7 +1469,8 @@ app.get("/stats", async (c) => {
   // never read or write the org-wide snapshot — the cards read 433 invoices and
   // RM 944,105.37 over an empty grid (owner 2026-08-05).
   const statScope = await customerScopeSql(c, "customerId");
-  const filtered = !!(fCustomer || fStatus || fFrom || fTo) || !!statScope.clause;
+  const fOverdue = c.req.query("overdue") === "1";
+  const filtered = !!(fCustomer || fStatus || fFrom || fTo || fOverdue) || !!statScope.clause;
   const fWhere: string[] = ["orgId = ?"];
   const fParams: unknown[] = [orgId];
   if (statScope.clause) { fWhere.push(statScope.clause); fParams.push(...statScope.binds); }
@@ -1376,25 +1478,57 @@ app.get("/stats", async (c) => {
   if (fStatus) { fWhere.push("status = ?"); fParams.push(fStatus); }
   if (fFrom) { fWhere.push("invoiceDate >= ?"); fParams.push(fFrom); }
   if (fTo) { fWhere.push("invoiceDate <= ?"); fParams.push(fTo); }
+  const today = todayYmdMY();
+  if (fOverdue) { fWhere.push(INVOICE_OVERDUE_SQL); fParams.push(today); }
   const fClause = `WHERE ${fWhere.join(" AND ")}`;
 
+  // Overdue changes at midnight with no invoice written, so it is counted on
+  // every call and never put in the stored copy below. These invoices are also
+  // in byStatus under their own status: do not add them to `total`.
+  const readOverdue = async () => {
+    const r = await c.var.DB
+      .prepare(
+        `SELECT COUNT(*)                                             AS "overdueCount",
+                COALESCE(SUM(totalSen - COALESCE(paidAmount, 0)), 0) AS "overdueSen",
+                COALESCE(SUM(totalSen), 0)                           AS "overdueTotalSen"
+           FROM invoices ${fClause} AND ${INVOICE_OVERDUE_SQL}`,
+      )
+      .bind(...fParams, today)
+      .first<{ overdueCount: number; overdueSen: number; overdueTotalSen: number }>();
+    return {
+      overdueCount: Number(r?.overdueCount ?? 0),
+      /** Still owed on them (total less paid). */
+      overdueSen: Number(r?.overdueSen ?? 0),
+      /** Their invoiced total, the money the status tabs show. */
+      overdueTotalSen: Number(r?.overdueTotalSen ?? 0),
+    };
+  };
+
   // PR 4 (2026-05-20) — cache-aside snapshot (UNFILTERED whole-dataset only).
+  // "Collected (MTD)" starts again on the 1st with no invoice written, so the
+  // copy carries the month it was counted for.
+  const month = monthYmdMY();
+  let overdueRead: Awaited<ReturnType<typeof readOverdue>> | null = null;
   if (!filtered) {
     const { readInvoiceStatsSnapshot, getInvoiceStatsSignature, isSnapshotFresh } =
       await import("../lib/invoice-snapshot");
-    const [snap, sig] = await Promise.all([
+    // The overdue count goes out together with the copy, not after it: opening
+    // the page waits for one round of reads, as before.
+    const [snap, sig, overdueNow] = await Promise.all([
       readInvoiceStatsSnapshot(c.var.DB, orgId),
       // Signature = timestamp AND row count. The timestamp alone cannot see a
       // deleted invoice, so the stats card kept quoting one that was gone.
       getInvoiceStatsSignature(c.var.DB),
+      readOverdue(),
     ]);
+    overdueRead = overdueNow;
     const currentMax = sig.maxUpdatedAt;
     // A snapshot written before totalByStatus existed holds the old shape.
     // Serving it would leave the list page's status tab strip silently without
     // money until the next invoice write bumped the signature, so treat a
     // missing key as stale — one recompute, then the new shape is cached.
-    if (isSnapshotFresh(snap, currentMax, sig.rowCount) && snap && snap.data.totalByStatus) {
-      return c.json({ success: true, ...snap.data });
+    if (isSnapshotFresh(snap, currentMax, sig.rowCount) && snap && snap.data.totalByStatus && snap.data.mtdMonth === month) {
+      return c.json({ success: true, ...snap.data, ...overdueNow });
     }
   }
 
@@ -1404,8 +1538,8 @@ app.get("/stats", async (c) => {
   // with >200 invoices showed an undercounted Outstanding figure that
   // shrank as the user paginated. Two SQL round-trips in parallel — one
   // for the byStatus map, one for the cross-status money sums.
-  const currentMonthLike = `${new Date().toISOString().slice(0, 7)}%`;
-  const [byStatusRes, sumsRes] = await Promise.all([
+  const currentMonthLike = `${month}%`;
+  const [byStatusRes, sumsRes, overdue] = await Promise.all([
     c.var.DB
       .prepare(
         // The money per status rides on the SAME GROUP BY as the counts, so the
@@ -1442,6 +1576,7 @@ app.get("/stats", async (c) => {
       )
       .bind(...(filtered ? fParams : [currentMonthLike]))
       .first<{ outstandingSen: number; paidMTDSen: number }>(),
+    overdueRead ?? readOverdue(),
   ]);
   const byStatus: Record<string, number> = {};
   // Invoiced total per status, integer sen — the same figure the grid's "Total"
@@ -1471,7 +1606,7 @@ app.get("/stats", async (c) => {
       await writeInvoiceStatsSnapshot(
         c.var.DB,
         orgId,
-        payload as Record<string, unknown>,
+        { ...payload, mtdMonth: month },
         sig.maxUpdatedAt ?? new Date().toISOString(),
         sig.rowCount,
       );
@@ -1480,7 +1615,7 @@ app.get("/stats", async (c) => {
     }
   }
 
-  return c.json({ success: true, ...payload });
+  return c.json({ success: true, ...payload, ...overdue });
 });
 
 // ---------------------------------------------------------------------------
@@ -1498,9 +1633,15 @@ app.get("/stats", async (c) => {
 // <=30 -> current, 31-60 -> days31_60, 61-90 -> days61_90, >90 -> days90plus;
 // group by customerName; sort by total desc. Honors the page's customer/date
 // filter (the status filter is subsumed by the not-in-PAID/CANCELLED/DRAFT rule).
-// Invoice volume is small (hundreds) so a plain aggregate is fine — no snapshot.
+// Kept as a stored copy (REFRESH-CADENCE, owner 2026-12-26): served at once,
+// rebuilt behind when a table below changes or after 15 minutes.
 // Registered BEFORE /:id (Hono static-first).
 // ---------------------------------------------------------------------------
+// invoices is the table read; the other three are where money that moves an
+// invoice's paidAmount / balance is written.
+const AR_AGING_SOURCE_TABLES = ["invoices", "invoice_payments", "payment_records", "credit_notes"] as const;
+const AR_AGING_MAX_AGE_MS = 15 * 60 * 1000;
+
 app.get("/aging", async (c) => {
   const denied = await requirePermission(c, "invoices", "read");
   if (denied) return denied;
@@ -1516,6 +1657,13 @@ app.get("/aging", async (c) => {
   const fStatus = c.req.query("status");
   const fFrom = c.req.query("from");
   const fTo = c.req.query("to");
+  const view = new URLSearchParams();
+  if (fCustomer) view.set("customerId", fCustomer);
+  if (fStatus) view.set("status", fStatus);
+  const fOverdue = c.req.query("overdue") === "1";
+  if (fOverdue) view.set("overdue", "1");
+  if (fFrom) view.set("from", fFrom);
+  if (fTo) view.set("to", fTo);
   if (fCustomer) { where.push("customerId = ?"); params.push(fCustomer); }
   // The page's status filter also scopes the aging tab (the old client
   // computation ran over the status-filtered list). Combined with the
@@ -1524,58 +1672,97 @@ app.get("/aging", async (c) => {
   if (fFrom) { where.push("invoiceDate >= ?"); params.push(fFrom); }
   if (fTo) { where.push("invoiceDate <= ?"); params.push(fTo); }
 
-  const res = await c.var.DB
-    .prepare(
-      `SELECT customerName, totalSen, paidAmount, dueDate
-         FROM invoices WHERE ${where.join(" AND ")}`,
-    )
-    .bind(...params)
-    .all<{
-      customerName: string;
-      totalSen: number;
-      paidAmount: number;
-      dueDate: string;
-    }>();
+  // Ageing is counted in MALAYSIA calendar days (the business day the owner
+  // reads, 2026-12-25 dates ruling): a bill becomes "31-60" at MYT midnight,
+  // not at 08:00 when UTC rolls over. The day is part of the copy's identity,
+  // so yesterday's buckets are never served.
+  const day = todayYmdMY();
+  if (fOverdue) { where.push(INVOICE_OVERDUE_SQL); params.push(day); }
+  const compute = async (db: D1Database) => {
+    const res = await db
+      .prepare(
+        `SELECT customerName, totalSen, paidAmount, dueDate
+           FROM invoices WHERE ${where.join(" AND ")}`,
+      )
+      .bind(...params)
+      .all<{
+        customerName: string;
+        totalSen: number;
+        paidAmount: number;
+        dueDate: string;
+      }>();
 
-  const today = new Date();
-  const customerMap: Record<
-    string,
+    const customerMap: Record<
+      string,
+      {
+        customerName: string;
+        current: number;
+        days31_60: number;
+        days61_90: number;
+        days90plus: number;
+        total: number;
+      }
+    > = {};
+    for (const inv of res.results ?? []) {
+      const balance = Number(inv.totalSen) - Number(inv.paidAmount);
+      if (balance <= 0) continue;
+      // Date-only arithmetic in MYT: both sides are bare calendar days.
+      const daysOverdue = Math.floor(
+        (Date.parse(`${day}T00:00:00Z`) - Date.parse(`${String(inv.dueDate).slice(0, 10)}T00:00:00Z`)) /
+          (1000 * 60 * 60 * 24),
+      );
+      const name = inv.customerName;
+      if (!customerMap[name]) {
+        customerMap[name] = {
+          customerName: name,
+          current: 0,
+          days31_60: 0,
+          days61_90: 0,
+          days90plus: 0,
+          total: 0,
+        };
+      }
+      const row = customerMap[name];
+      if (daysOverdue <= 30) row.current += balance;
+      else if (daysOverdue <= 60) row.days31_60 += balance;
+      else if (daysOverdue <= 90) row.days61_90 += balance;
+      else row.days90plus += balance;
+      row.total += balance;
+    }
+    const data = Object.values(customerMap).sort((a, b) => b.total - a.total);
+    return { success: true, data };
+  };
+
+  // Probe and rebuild never read Hyperdrive's 60 s cache (C29). A failed read
+  // throws, so nothing but a finished report is ever stored.
+  await ensureReportSnapshotTable(c.var.DB);
+  const db = freshReads(c.var.DB);
+  const key = `ar-aging:v1:${runningMonthYm()}:${day}:${view}:${orgId}`;
+  const served: { stale: { builtFrom: string | null; sourceMax: string | null } | null; builtAt: string | null } = { stale: null, builtAt: null };
+  const payload = await withSnapshot(
+    db,
+    { tableName: REPORT_SNAPSHOT_TABLE, sourceTables: AR_AGING_SOURCE_TABLES },
+    orgId,
+    async () => {
+      const fresh = await compute(db);
+      // Earlier days' copies are never read again.
+      await c.var.DB
+        .prepare(`DELETE FROM ${REPORT_SNAPSHOT_TABLE} WHERE org_id = ? AND cache_key LIKE 'ar-aging:%' AND cache_key NOT LIKE ?`)
+        .bind(orgId, `%:${day}:%`)
+        .run();
+      return fresh;
+    },
+    key,
+    c,
     {
-      customerName: string;
-      current: number;
-      days31_60: number;
-      days61_90: number;
-      days90plus: number;
-      total: number;
-    }
-  > = {};
-  for (const inv of res.results ?? []) {
-    const balance = Number(inv.totalSen) - Number(inv.paidAmount);
-    if (balance <= 0) continue;
-    const dueDate = new Date(inv.dueDate);
-    const daysOverdue = Math.floor(
-      (today.getTime() - dueDate.getTime()) / (1000 * 60 * 60 * 24),
-    );
-    const name = inv.customerName;
-    if (!customerMap[name]) {
-      customerMap[name] = {
-        customerName: name,
-        current: 0,
-        days31_60: 0,
-        days61_90: 0,
-        days90plus: 0,
-        total: 0,
-      };
-    }
-    const row = customerMap[name];
-    if (daysOverdue <= 30) row.current += balance;
-    else if (daysOverdue <= 60) row.days31_60 += balance;
-    else if (daysOverdue <= 90) row.days61_90 += balance;
-    else row.days90plus += balance;
-    row.total += balance;
-  }
-  const data = Object.values(customerMap).sort((a, b) => b.total - a.total);
-  return c.json({ success: true, data });
+      staleWhileRevalidate: true,
+      maxAgeMs: AR_AGING_MAX_AGE_MS,
+      probeDb: freshReads(c.var.DB),
+      onServedStale: (copy) => { served.stale = copy; },
+      onCopy: (at) => { served.builtAt = at; },
+    },
+  );
+  return c.json({ ...payload, ...(served.stale ? { stale: served.stale } : {}), ...(served.builtAt ? { builtAt: served.builtAt } : {}) });
 });
 
 // POST /api/invoices — create from a DELIVERED delivery order.
@@ -1716,7 +1903,7 @@ app.get("/line-summary", async (c) => {
   const data = (res.results ?? []).map((r) => {
     const status = String(r.status ?? "");
     const paid = num(r.paidAmount ?? r.paid_amount);
-    const hasNotes = r.has_notes === true || r.has_notes === 1 || r.has_notes === "t";
+    const hasNotes = r.hasNotes === true || r.hasNotes === 1 || r.hasNotes === "t";
     // Same three refusals as PUT /:id priceEdits (checkInvoiceLocked + its status guard).
     const lockReason =
       status === "PAID" || paid > 0
@@ -1783,6 +1970,8 @@ app.post("/", async (c) => {
         400,
       );
     }
+    const notMine = await denyForeignRecord(c, "delivery_order", deliveryOrderId);
+    if (notMine) return notMine;
 
     // PR 5 (2026-05-20) — pull the full customer-contact block from the
     // source DO so invoice PDF stops showing "Address: KL" and
@@ -1864,6 +2053,9 @@ app.post("/", async (c) => {
         409,
       );
     }
+    if ((await loadDosAllReturned(freshReads(c.var.DB), [doRow.id])).has(doRow.id)) {
+      return c.json({ success: false, error: cameBackRefusal(doRow.doNo) }, 409);
+    }
     // Delivered-with-issues hold: the goods arrived but the paperwork was
     // incomplete, so billing is withheld until an operator resolves it
     // (POST /api/delivery-orders/:id/resolve-incomplete, which itself creates
@@ -1928,13 +2120,20 @@ app.post("/", async (c) => {
         400,
       );
     }
-    const { invItems, computedTotal, draws } = await computeDoInvoiceLines(
+    const { invItems, computedTotal, draws, noPrice } = await computeDoInvoiceLines(
       c.var.DB,
       doRow.id,
       soIdsForInvoice,
       requestedLines,
     );
+    if (noPrice) {
+      return c.json({ success: false, error: noPriceRefusal(doRow.doNo, noPrice) }, 409);
+    }
     if (invItems.length === 0 && computedTotal === 0) {
+      const { stayed } = await loadStayedQty(freshReads(c.var.DB), doRow.id, billing.lines);
+      if (billing.lines.every((l, i) => l.invoicedQty >= stayed[i])) {
+        return c.json({ success: false, error: restCameBackRefusal(doRow.doNo) }, 409);
+      }
       return c.json(
         {
           success: false,
@@ -1968,19 +2167,17 @@ app.post("/", async (c) => {
     // A re-issue (this DO's earlier invoice was cancelled) keeps the first
     // issue's date instead of today's (owner 2026-12-07).
     const invoiceDate =
-      (await cancelledInvoiceDateForDo(c.var.DB, doRow.id)) || now.split("T")[0];
-    // Owner term: fixed 1 month, by calendar month — due = end of next
-    // month (src/lib/terms.ts). Enforced server-side, not client-supplied.
-    const dueDate = nextMonthDueDate(invoiceDate);
+      (await cancelledInvoiceDateForDo(c.var.DB, doRow.id)) || todayYmdMY();
+    // By the customer's credit term, in whole months. Set here, not by the client.
+    const dueDate = await dueDateForCustomer(c.var.DB, doRow.customerId, invoiceDate);
     const id = genInvoiceId();
     const reclaimed = body.invoiceNo
       ? null
       : await reclaimVoidedInvoiceNo(c.var.DB, doRow, now);
-    const invoiceNo =
+    const readNextInvoiceNo = async (): Promise<string> =>
       body.invoiceNo || reclaimed?.invoiceNo || (await nextInvoiceNo(c.var.DB));
 
-    const statements: D1PreparedStatement[] = [
-      ...(reclaimed ? [reclaimed.release] : []),
+    const insertInvoice = (no: string) =>
       c.var.DB.prepare(
         // PR 5 — INSERT also captures customerAddress / attention /
         // customerPhone / customerPOId from the DO. These columns were
@@ -1994,7 +2191,7 @@ app.post("/", async (c) => {
          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).bind(
         id,
-        invoiceNo,
+        no,
         doRow.id,
         doRow.doNo,
         doRow.salesOrderId,
@@ -2021,7 +2218,8 @@ app.post("/", async (c) => {
         now,
         now,
         getOrgId(c),
-      ),
+      );
+    const statements: D1PreparedStatement[] = [
       ...items.map((item) =>
         c.var.DB.prepare(
           `INSERT INTO invoice_items (
@@ -2081,7 +2279,16 @@ app.post("/", async (c) => {
     }
 
     try {
-      await c.var.DB.batch(statements);
+      await saveWithNumber(await readNextInvoiceNo(), readNextInvoiceNo, (no) =>
+        c.var.DB.batch([
+          ...(reclaimed ? [reclaimed.release] : []),
+          insertInvoice(no),
+          ...statements,
+        ]),
+        // A whole-delivery bill draws no line down, so nothing but the number
+        // clash would stop a second one raised in the same moment.
+        async () => drawn.statements.length === 0,
+      );
     } catch (batchErr) {
       // The 0208 partial-unique index (uniq_invoice_active_delivery_order) is
       // the last line of defence against the double-invoice race: if a
@@ -2445,7 +2652,7 @@ async function cnReleaseStatements(
 // PUT /api/invoices/:id/invoice-date { invoiceDate } — Finance re-dates an
 // issued invoice (owner 2026-12-07). Unpaid, un-noted, not e-invoiced only;
 // both the old and the new date must sit in an open financial year. The due
-// date follows the owner's term (end of the next month). No ledger re-post:
+// date follows the customer's credit term. No ledger re-post:
 // every report dates invoice legs by invoices.invoice_date (doc-date.ts).
 app.put("/:id/invoice-date", async (c) => {
   const denied = await requirePermission(c, "invoices", "update");
@@ -2456,9 +2663,9 @@ app.put("/:id/invoice-date", async (c) => {
   const newDate = normInvoiceDate(body.invoiceDate);
   if (!newDate) return c.json({ success: false, error: "invoiceDate must be a date in YYYY-MM-DD" }, 400);
   const inv = await db
-    .prepare("SELECT id, invoiceNo, status, paidAmount, invoiceDate, dueDate FROM invoices WHERE id = ? AND orgId = ?")
+    .prepare("SELECT id, invoiceNo, customerId, status, paidAmount, invoiceDate, dueDate FROM invoices WHERE id = ? AND orgId = ?")
     .bind(id, getOrgId(c))
-    .first<{ id: string; invoiceNo: string; status: string; paidAmount: number | null; invoiceDate: string | null; dueDate: string | null }>();
+    .first<{ id: string; customerId: string | null; invoiceNo: string; status: string; paidAmount: number | null; invoiceDate: string | null; dueDate: string | null }>();
   if (!inv) return c.json({ success: false, error: "Invoice not found" }, 404);
   const oldDate = String(inv.invoiceDate ?? "").slice(0, 10);
   if (oldDate === newDate) return c.json({ success: true, data: { invoiceDate: newDate, dueDate: inv.dueDate, unchanged: true } });
@@ -2477,7 +2684,7 @@ app.put("/:id/invoice-date", async (c) => {
   if (blocked) return c.json({ success: false, error: blocked }, 409);
   const closed = await closedYearError(db, [oldDate || null, newDate]);
   if (closed) return c.json({ success: false, error: closed }, 409);
-  const dueDate = nextMonthDueDate(newDate);
+  const dueDate = await dueDateForCustomer(db, inv.customerId, newDate);
   await db
     .prepare("UPDATE invoices SET invoiceDate = ?, dueDate = ?, updated_at = ? WHERE id = ?")
     .bind(newDate, dueDate, new Date().toISOString(), id)
@@ -2582,7 +2789,7 @@ app.put("/:id", async (c) => {
       if (paymentAmountSen > 0) {
         newInvoicePayment = {
           id: genInvoicePaymentId(),
-          date: body.paymentDate || now.split("T")[0],
+          date: body.paymentDate || todayYmdMY(),
           amountSen: paymentAmountSen,
           method: body.paymentMethod || "BANK_TRANSFER",
           reference: body.paymentReference || "",
@@ -3207,11 +3414,14 @@ app.put("/:id", async (c) => {
     // (a re-fire on an already-INVOICED SO no-ops).
     if (existing.status === "DRAFT" && nextStatus === "SENT") {
       const { resolveDoSalesOrderIds } = await import("./delivery-orders");
-      const soIds = await resolveDoSalesOrderIds(
+      const onInvoice = await resolveDoSalesOrderIds(
         c.var.DB,
         existing.deliveryOrderId ?? "",
         existing.salesOrderId,
       );
+      // Not an order that still owes a piece (order-pieces-out.ts).
+      const owing = await ordersNotAllDelivered(c.var.DB, onInvoice);
+      const soIds = onInvoice.filter((x) => !owing.has(x));
       if (soIds.length > 0) {
         const placeholders = soIds.map(() => "?").join(",");
         statements.push(

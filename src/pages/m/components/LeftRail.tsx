@@ -23,6 +23,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Monitor,
+  ShieldCheck,
 } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { M } from "../theme";
@@ -30,10 +31,11 @@ import { useMobileThemeMode } from "../lib/theme-mode";
 import { getCurrentUser, clearAuth } from "@/lib/auth";
 import { setPreferDesktop } from "@/lib/prefer-desktop";
 import { usePermissions } from "@/lib/use-permission";
-import { visibleModuleGroups, withMenuBadges, withRoleGates, type ModuleGroup } from "../nav";
+import { isCurrentRow, visibleModuleGroups, withMenuBadges, withRoleGates, type ModuleGroup } from "../nav";
 import { useMenuBadges } from "../lib/use-menu-badges";
 import { unreadBadgeText, useUnreadNotificationCount } from "../lib/use-unread-count";
 import { statusLabel } from "@/lib/status-labels";
+import { PRIVACY_POLICY_URL } from "@/lib/privacy-policy";
 
 type RailEntry =
   | { kind: "section"; label: string }
@@ -60,7 +62,7 @@ function buildEntries(groups: ModuleGroup[]): RailEntry[] {
 
 function isActive(itemPath: string, pathname: string): boolean {
   if (itemPath === "/m") return pathname === "/m" || pathname === "/m/";
-  return pathname === itemPath || pathname.startsWith(`${itemPath}/`);
+  return isCurrentRow(itemPath, pathname);
 }
 
 export function LeftRail({
@@ -71,7 +73,7 @@ export function LeftRail({
   onToggle: () => void;
 }) {
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const { isNavAllowed, role: serverRole } = usePermissions();
   const unread = useUnreadNotificationCount();
   const badges = useMenuBadges();
@@ -89,6 +91,7 @@ export function LeftRail({
 
   return (
     <nav
+      data-left-rail
       style={{
         width: compact ? 72 : 198,
         // Eases the auto-compact / manual toggle; --m-motion-standard is 0.01ms under
@@ -215,7 +218,7 @@ export function LeftRail({
               </div>
             );
           }
-          const act = isActive(e.path, pathname);
+          const act = isActive(e.path, `${pathname}${search}`);
           const Icon = e.icon;
           const badgeText = e.key === NOTIFICATIONS_PATH ? (unread > 0 ? unreadBadgeText(unread) : "") : e.badge ? String(e.badge) : "";
           return (
@@ -282,6 +285,11 @@ export function LeftRail({
       <a href="/change-password" aria-label="Change password" title={compact ? "Change password" : undefined} style={{ display: "flex", alignItems: "center", justifyContent: compact ? "center" : "flex-start", gap: 8, minHeight: 44, padding: compact ? "8px" : "8px 10px", textDecoration: "none", color: M.raisin, fontSize: 12, fontWeight: 600 }}>
         <KeyRound size={16} color={M.taupe} strokeWidth={1.9} aria-hidden="true" />
         {compact ? null : "Change password"}
+      </a>
+
+      <a href={PRIVACY_POLICY_URL.office} target="_blank" rel="noopener noreferrer" aria-label="Privacy policy" title={compact ? "Privacy policy" : undefined} style={{ display: "flex", alignItems: "center", justifyContent: compact ? "center" : "flex-start", gap: 8, minHeight: 44, padding: compact ? "8px" : "8px 10px", textDecoration: "none", color: M.raisin, fontSize: 12, fontWeight: 600 }}>
+        <ShieldCheck size={16} color={M.taupe} strokeWidth={1.9} aria-hidden="true" />
+        {compact ? null : "Privacy policy"}
       </a>
 
       {/* Dark/Light mode toggle — CHANGELOG: "Fold 版在左栏底部". */}

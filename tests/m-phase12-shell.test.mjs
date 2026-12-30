@@ -41,7 +41,7 @@ test("mobileParent walks up the route tree", () => {
   assert.equal(mobileParent("/m/finance"), "/m");
   assert.equal(mobileParent("/m/receivables/aging/c1"), "/m/receivables/aging");
   assert.equal(mobileParent("/m/production/po-1?x=1"), "/m/production", "query is ignored");
-  assert.equal(mobileParent("/somewhere"), "/m");
+  assert.equal(mobileParent("/somewhere"), "/m/more", "a full computer page goes back to the menu");
 });
 
 test("isMobilePath accepts only the phone shell", () => {
@@ -95,7 +95,7 @@ test("nav trail: records by idx, drops stale forward entries, survives only what
 test("a phone sent from a desktop path: the redirect replaces, and a pushed desktop page is never gone back to", () => {
   // DashboardLayout redirects with <Navigate replace>: the desktop entry is gone, idx stays 0
   const layout = read("src/layouts/DashboardLayout.tsx");
-  assert.match(layout, /<Navigate to=\{phoneTargetForDesktopPath\(pathname, search\)\} replace \/>/);
+  assert.match(layout, /const to = asked \|\| fullAt === pathname \? null : phoneTargetForDesktopPath\(pathname, search\);\s*return to \? <Navigate to=\{to\} replace \/>/);
   assert.equal(phoneTargetForDesktopPath("/sales/so-1", ""), "/m/sales/so-1");
   assert.deepEqual(resolveBack({ idx: 0, previousPath: null, pathname: "/m/sales/so-1" }), { kind: "replace", to: "/m/sales" });
   // the router records every location, including desktop ones, so the previous desktop entry is known and refused

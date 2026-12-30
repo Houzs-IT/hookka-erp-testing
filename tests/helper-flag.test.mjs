@@ -88,7 +88,7 @@ test("Employee Master: Helper tick box in the drawer, Helper tag beside the name
 test("worker phone: a helper sees — instead of an efficiency %", () => {
   assert.match(read("src/api/routes/worker.ts"), /isHelper: myEff\?\.isHelper \?\? false,/);
   assert.match(read("src/pages/worker/index.tsx"), /hist\.totals\.isHelper \|\| \(hist\.totals\.prodDeptMinutes \?\? 0\) < 30 \? "—"/);
-  assert.match(read("src/pages/worker/scan.tsx"), /today\.totals\.isHelper \? "—"/);
+  assert.match(read("src/pages/worker/scan-today.tsx"), /today\.totals\.isHelper \? "—"/);
 });
 
 test("ticking / unticking Helper drops the saved dashboard feed and the worker phone's copies (workers has no updated_at)", () => {
@@ -96,6 +96,5 @@ test("ticking / unticking Helper drops the saved dashboard feed and the worker p
   assert.match(w, /if \(wasHelper !== isHelperNow\) \{/);
   const dropped = w.slice(w.indexOf("if (wasHelper !== isHelperNow) {")).slice(0, 900);
   assert.match(dropped, /DELETE FROM dashboard_feed_snapshot WHERE org_id = \?/);
-  assert.match(dropped, /DELETE FROM worker_history_snapshot/);
-  assert.match(dropped, /DELETE FROM worker_payslips_snapshot/);
+  assert.match(w, /if \(wasHelper !== isHelperNow \|\| merged\.name !== existing\.name\) await bumpAllWorkers\(c\.var\.DB\);/);
 });

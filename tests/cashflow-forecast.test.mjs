@@ -19,6 +19,7 @@ const notControl = () => false;
 test("parseTermMonths reads NETn, days, months, C.O.D. / CASH; anything else is one month, flagged", () => {
   const cases = [
     ["NET30", 1, false], ["NET60", 2, false], ["NET45", 2, false], ["NET15", 1, false], ["NET0", 0, false],
+    ["NET75", 3, false], ["NET90", 3, false], ["NET120", 4, false],
     ["C.O.D.", 0, false], ["cod", 0, false], ["CASH", 0, false], ["30 days", 1, false], ["2 Months", 2, false],
     ["", 1, true], [null, 1, true], [undefined, 1, true], ["SOON", 1, true],
   ];

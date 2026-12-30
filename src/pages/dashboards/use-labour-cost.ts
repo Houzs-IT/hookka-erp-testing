@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
-import { cachedFetchJson, useCachedJson } from "@/lib/cached-fetch";
+import { useMemo } from "react";
+import { useCachedJson } from "@/lib/cached-fetch";
+import { useKeptMany } from "@/lib/use-kept-many";
 import { costByWorkerDaySen, costByWorkerDayDeptSen, type CostWorker } from "@/lib/labor-day-cost";
 import type { LabourMonth } from "@/lib/labour-to-date";
 import { keepDaysWithin, scaleLabourToPayroll, wholeMonthsAround } from "@/lib/labour-to-payroll";
@@ -27,44 +28,37 @@ function monthsBetween(from: string, to: string): string[] {
   return out;
 }
 
+export const salaryRatesUrl = (ym: string) => `/api/workers/salary/effective?period=${ym}`;
+/** Whole months: a month's payroll is spread over all its logged hours. */
+export function hourEntriesUrl(from: string, to: string): string {
+  const months = wholeMonthsAround(from, to);
+  return `/api/working-hour-entries?from=${months.from}&to=${months.to}`;
+}
+
 export function useLabourCost(from: string, to: string, enabled: boolean): { byWorkerDay: Map<string, number>; byWorkerDayDept: Map<string, number>; entries: Entry[]; months: LabourMonth[]; ready: boolean } {
   const on = enabled && !!from && !!to;
   const { data: workersResp } = useCachedJson<{ data?: (CostWorker & { id: string })[] }>(on ? "/api/workers" : null);
-  const hoursRange = on ? wholeMonthsAround(from, to) : null;
-  const { data: entriesResp } = useCachedJson<{ data?: Entry[] }>(hoursRange ? `/api/working-hour-entries?from=${hoursRange.from}&to=${hoursRange.to}` : null);
+  const { data: entriesResp } = useCachedJson<{ data?: Entry[] }>(on ? hourEntriesUrl(from, to) : null);
   const { data: holResp } = useCachedJson<{ data?: string[] }>(on ? "/api/kv-config/public_holidays" : null);
   const { data: rulesResp } = useCachedJson<{ data?: { versions?: PayRuleVersion[] } }>(on ? "/api/pay-rules" : null);
   const monthsKey = on ? monthsBetween(from, to).join(",") : "";
   const { data: labourResp, failure: labourFailure } = useCachedJson<{ data?: LabourMonth[] }>(monthsKey ? `/api/dashboard/prototype/labour?months=${monthsKey}` : null);
-  const [eff, setEff] = useState<{ key: string; byMonth: Record<string, Record<string, number>> } | null>(null);
-  useEffect(() => {
-    if (!monthsKey) return;
-    let live = true;
-    const months = monthsKey.split(",");
-    void Promise.all(
-      months.map((ym) => cachedFetchJson<{ data?: Record<string, number> }>(`/api/workers/salary/effective?period=${ym}`)),
-    ).then((rs) => {
-      if (!live) return;
-      const byMonth: Record<string, Record<string, number>> = {};
-      months.forEach((ym, i) => { byMonth[ym] = rs[i]?.data ?? {}; });
-      setEff({ key: monthsKey, byMonth });
-    });
-    return () => { live = false; };
-  }, [monthsKey]);
+  const labourMonths = useMemo(() => (monthsKey ? monthsKey.split(",") : []), [monthsKey]);
+  const { answers: salaries } = useKeptMany<{ data?: Record<string, number> }>(labourMonths.map(salaryRatesUrl));
 
   const logged = useMemo(() => {
     const workers = workersResp?.data ?? [];
     const entries = entriesResp?.data ?? [];
-    if (!on || !eff || eff.key !== monthsKey || workers.length === 0 || entries.length === 0) return null;
+    if (!on || !salaries || workers.length === 0 || entries.length === 0) return null;
     const input = {
       workers,
       entries,
-      effSalaryByMonth: eff.byMonth,
+      effSalaryByMonth: Object.fromEntries(labourMonths.map((ym, i) => [ym, salaries[i]?.data?.data ?? {}])),
       holidays: Array.isArray(holResp?.data) ? holResp!.data! : [],
       payRuleVersions: rulesResp?.data?.versions ?? [],
     };
     return { days: costByWorkerDaySen(input), depts: costByWorkerDayDeptSen(input) };
-  }, [on, eff, monthsKey, workersResp, entriesResp, holResp, rulesResp]);
+  }, [on, salaries, labourMonths, workersResp, entriesResp, holResp, rulesResp]);
   const months = useMemo(() => labourResp?.data ?? [], [labourResp]);
   const scaled = useMemo(() => {
     if (!logged) return null;

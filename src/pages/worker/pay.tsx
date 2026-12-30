@@ -12,10 +12,12 @@
 // Attendance / efficiency by date range lives on /worker (Home); the per-day
 // punch records live on /worker/history.
 // ============================================================
-import { useCallback, useEffect, useState } from "react";
+import { WorkerNotLoaded, WorkerSlowLoad } from "@/components/worker/slow-load";
+import { useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { useT, workerError } from "@/lib/worker-i18n";
 import { workerFetch } from "@/layouts/WorkerLayout";
+import { useWorkerAnswer } from "./use-worker-answer";
 import PayCard, { liveMonthCard, payslipCard, type PieceLine, type PiecePending } from "./pay-card";
 import { fmtHours } from "./hours-model";
 
@@ -100,10 +102,6 @@ type PayData = {
 };
 type PayslipRow = PayData["history"][number];
 type Translate = (key: string) => string;
-
-type WorkerPayResponse =
-  | { success: true; data: PayData }
-  | { success: false; error?: string };
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === "object";
@@ -265,15 +263,7 @@ function asPayData(v: unknown): PayData | null {
   };
 }
 
-function asWorkerPayResponse(v: unknown): WorkerPayResponse | null {
-  if (!isRecord(v)) return null;
-  if (v.success === true) {
-    const data = asPayData(v.data);
-    return data ? { success: true, data } : null;
-  }
-  if (v.success === false) return { success: false, error: asString(v.error) ?? undefined };
-  return null;
-}
+const readPay = (v: unknown): PayData | null => (isRecord(v) && v.success === true ? asPayData(v.data) : null);
 
 // DEV-22: the worker's own approved penalties, one row per penalty line.
 type WorkerPenalty = {
@@ -289,8 +279,9 @@ type WorkerPenalty = {
   status: "APPROVED" | "DEDUCTED";
 };
 
-function asWorkerPenalties(v: unknown): WorkerPenalty[] {
-  if (!isRecord(v) || !Array.isArray(v.data)) return [];
+const NO_PENALTIES: WorkerPenalty[] = [];
+function asWorkerPenalties(v: unknown): WorkerPenalty[] | null {
+  if (!isRecord(v) || !Array.isArray(v.data)) return null;
   return v.data
     .filter(isRecord)
     .map((r) => ({
@@ -311,57 +302,16 @@ function asWorkerPenalties(v: unknown): WorkerPenalty[] {
 // ============================================================
 export default function WorkerPayPage() {
   const t = useT();
-  const [pay, setPay] = useState<PayData | null>(null);
-  const [loading, setLoading] = useState(true);
   const [period, setPeriod] = useState<string | null>(null);
-  const [penalties, setPenalties] = useState<WorkerPenalty[]>([]);
-
-  const loadPay = useCallback(async () => {
-    try {
-      const res = await workerFetch("/api/worker/payslips");
-      const j = asWorkerPayResponse(await res.json());
-      if (j?.success) setPay(j.data);
-    } catch {
-      /* network error — leave pay null, the UI shows the error card */
-    }
-  }, []);
-
-  useEffect(() => {
-    (async () => {
-      try {
-        await loadPay();
-      } finally {
-        setLoading(false);
-      }
-    })();
-  }, [loadPay]);
-
+  const { data: pay, loading, lost, again } = useWorkerAnswer("/api/worker/payslips", readPay);
   // Penalties are a separate read: the pay card must render even if this fails.
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await workerFetch("/api/worker/penalties");
-        const list = asWorkerPenalties(await res.json());
-        if (!cancelled) setPenalties(list);
-      } catch {
-        /* leave the list empty */
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const penalties = useWorkerAnswer("/api/worker/penalties", asWorkerPenalties).data ?? NO_PENALTIES;
 
   if (loading) {
-    return (
-      <div className="pt-8 text-center text-[#5A5550]">{t("common.loading")}</div>
-    );
+    return <WorkerSlowLoad loading onRetry={again} t={t} />;
   }
   if (!pay) {
-    return (
-      <div className="pt-8 text-center text-[#9A3A2D]">{t("common.error")}</div>
-    );
+    return <WorkerNotLoaded lost={lost} onRetry={again} t={t} />;
   }
 
   // Salary is viewed one whole MONTH at a time (no date range — that lives on

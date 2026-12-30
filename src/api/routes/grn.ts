@@ -30,6 +30,7 @@ import { makeLedgerEntry } from "../../lib/costing";
 import { emitAudit } from "../lib/audit";
 import { ensurePurchaseReturnTables } from "../lib/purchase-return-create";
 import { learnSupplierBindings } from "../lib/supplier-binding-learn";
+import { getOrgId } from "../lib/tenant";
 import { availableQty as computeAvailableQty, clampDecrement } from "../../lib/convert-chain";
 import {
   checkGrnLineQtyEdit,
@@ -38,10 +39,78 @@ import {
   grnLineInvoicedQty,
 } from "../../lib/purchase-edit-rules";
 import { PO_ITEMS_ORDER, ensurePoItemLineNo } from "./purchase-orders";
-import { todayYmdMY } from "../../lib/utils";
+import { formatDate, todayYmdMY } from "../../lib/utils";
+import { supplierDoKey } from "../../lib/supplier-doc-no";
 import { mytYymm } from "../../lib/doc-number";
+import { nextMonthlyNumber, saveWithNumber } from "../lib/monthly-number";
+import { fewTrips, freshReads, joinedBatch } from "../lib/db-reads";
+import { tuples } from "../lib/sql-values";
 
 const app = new Hono<Env>();
+
+// ---------------------------------------------------------------------------
+// The same supplier delivery order number on a second receipt (owner
+// 2026-12-27): WARN, never lock — one supplier DO can truly belong to two
+// receipts (two purchase orders on one delivery, the rest received later). The
+// first try answers 409 and saves nothing; `receiveAnyway: true` saves it.
+// ---------------------------------------------------------------------------
+
+/** The screens send supplier_do_no, the AI connector supplierDoNo. undefined = neither was sent. */
+function sentSupplierDoNo(snake: unknown, camel: unknown): string | null | undefined {
+  const v = snake !== undefined ? snake : camel;
+  return v === undefined ? undefined : String(v ?? "").trim() || null;
+}
+
+type SupplierDoReceipt = { grnNumber: string; receiveDate: string | null; status: string };
+
+/** This supplier's receipts, cancelled ones aside, that already carry the number. */
+async function receiptsOfSupplierDo(
+  db: D1Database,
+  supplierId: string | null,
+  doNo: string | null,
+  excludeId: string | null = null,
+): Promise<SupplierDoReceipt[]> {
+  const wanted = supplierDoKey(doNo);
+  if (!supplierId || !wanted) return [];
+  // Compared here, not in SQL: trimming marks has no spelling both engines share.
+  const res = await db
+    .prepare(
+      `SELECT grnNumber, receiveDate, status, supplier_do_no FROM grns
+        WHERE supplierId = ? AND supplier_do_no IS NOT NULL AND COALESCE(status, '') <> 'CANCELLED'
+          ${excludeId ? "AND id <> ?" : ""}
+        ORDER BY grnNumber`,
+    )
+    .bind(supplierId, ...(excludeId ? [excludeId] : []))
+    .all<{ grnNumber: string; receiveDate?: string | null; receive_date?: string | null; status: string | null; supplierDoNo?: string | null; supplier_do_no?: string | null }>();
+  return (res.results ?? [])
+    .filter((r) => supplierDoKey(r.supplierDoNo ?? r.supplier_do_no) === wanted)
+    .map((r) => ({ grnNumber: r.grnNumber, receiveDate: r.receiveDate ?? r.receive_date ?? null, status: r.status ?? "DRAFT" }));
+}
+
+const SUPPLIER_DO_STATUS_WORDS: Record<string, string> = { DRAFT: "draft", CONFIRMED: "confirmed", POSTED: "posted" };
+
+function supplierDoSentence(doNo: string, receipts: SupplierDoReceipt[]): string {
+  const named = receipts
+    .slice(0, 5)
+    .map((r) => `${r.grnNumber} (${r.receiveDate ? `${formatDate(r.receiveDate)}, ` : ""}${SUPPLIER_DO_STATUS_WORDS[r.status] ?? "saved"})`)
+    .join(", ");
+  const more = receipts.length > 5 ? ` and ${receipts.length - 5} more` : "";
+  return `Supplier DO "${doNo}" is already on ${named}${more} for this supplier`;
+}
+
+/** The 409: `warning` is what the pages ask with; `error` is read by tabs opened before this and by the AI connector. */
+function supplierDoReply(doNo: string, receipts: SupplierDoReceipt[], edit: boolean) {
+  const said = supplierDoSentence(doNo, receipts);
+  const button = edit ? "Save anyway" : "Receive anyway";
+  return {
+    success: false,
+    error: `${said}, so nothing was saved. If this is correct, refresh the page, try again and choose ${button}.`,
+    warning: `${said}. Nothing is saved yet. Continue only if this is another delivery or order under the same supplier DO.`,
+    duplicateSupplierDo: true,
+    duplicateOf: receipts[0].grnNumber,
+    duplicates: receipts,
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Runtime schema self-apply — runs once per isolate boot.
@@ -139,17 +208,21 @@ async function ensureGrnCancelSchema(db: D1Database): Promise<void> {
   // a no-op, the ADD is caught by the try/catch, the old CHECK survives, and
   // the first cancel a user attempts 500s on a constraint violation. A guessed
   // identifier is not a migration.
+  let checkStands = false;
   try {
     const found = await db
       .prepare(
-        `SELECT conname AS "conname"
+        `SELECT conname AS "conname", pg_get_constraintdef(oid) AS "def"
            FROM pg_constraint
           WHERE conrelid = 'grns'::regclass
             AND contype = 'c'
             AND pg_get_constraintdef(oid) ILIKE '%status%'`,
       )
-      .all<{ conname: string }>();
-    for (const r of found.results ?? []) {
+      .all<{ conname: string; def: string }>();
+    const checks = found.results ?? [];
+    // Every status CHECK takes CANCELLED already: making it again would only lock the table.
+    checkStands = checks.length > 0 && checks.every((r) => String(r.def ?? "").includes("'CANCELLED'"));
+    for (const r of checkStands ? [] : checks) {
       if (r.conname) {
         statements.push(`ALTER TABLE grns DROP CONSTRAINT IF EXISTS "${r.conname}"`);
       }
@@ -164,10 +237,12 @@ async function ensureGrnCancelSchema(db: D1Database): Promise<void> {
       "ALTER TABLE grns DROP CONSTRAINT IF EXISTS grns_status_chk_v2",
     );
   }
-  statements.push(
-    "ALTER TABLE grns ADD CONSTRAINT grns_status_chk_v2 " +
-      "CHECK (status IN ('DRAFT','CONFIRMED','POSTED','CANCELLED'))",
-  );
+  if (!checkStands) {
+    statements.push(
+      "ALTER TABLE grns ADD CONSTRAINT grns_status_chk_v2 " +
+        "CHECK (status IN ('DRAFT','CONFIRMED','POSTED','CANCELLED'))",
+    );
+  }
 
   // Each statement is caught on its own: an ADD CONSTRAINT that trips over a
   // legacy row must not take every other GRN write down with it.
@@ -492,15 +567,7 @@ function genBatchId(grnId: string, lineIdx: number): string {
 // "GRN-YYMM-NNN" format.
 export async function generateGrnNumber(db: D1Database): Promise<string> {
   const yymm = mytYymm();
-  const prefix = `GRN-${yymm}-`;
-  const res = await db
-    .prepare(
-      "SELECT grnNumber FROM grns WHERE grnNumber LIKE ? ORDER BY grnNumber DESC LIMIT 1",
-    )
-    .bind(`${prefix}%`)
-    .first<{ grnNumber: string }>();
-  const seq = res?.grnNumber ? Number(res.grnNumber.split("-").pop()) + 1 : 1;
-  return `${prefix}${String(seq).padStart(3, "0")}`;
+  return nextMonthlyNumber(db, { table: "grns", column: "grnNumber" }, `GRN-${yymm}-`);
 }
 
 async function fetchGRN(db: D1Database, id: string) {
@@ -603,21 +670,20 @@ export async function buildGRNStockStatements(
     ? new Date(grn.receiveDate).toISOString()
     : nowIso;
 
+  const few = fewTrips(db);
+  const accepted = items
+    .map((item, lineIdx) => ({ item, lineIdx, qty: Number(item.acceptedQty) || 0 }))
+    .filter(({ qty }) => qty > 0);
+  const materials = await Promise.all(
+    accepted.map(({ item }) => resolveRmForGRNItem(few, item.materialCode ?? "", item.materialName ?? "")),
+  );
+
   const unresolved: { materialCode: string; materialName: string }[] = [];
-  const statements: D1PreparedStatement[] = [];
-  let batchesCreated = 0;
-  let ledgerEntries = 0;
-
-  for (let lineIdx = 0; lineIdx < items.length; lineIdx++) {
-    const item = items[lineIdx];
-    const qty = Number(item.acceptedQty) || 0;
-    if (qty <= 0) continue;
-
-    const rm = await resolveRmForGRNItem(
-      db,
-      item.materialCode ?? "",
-      item.materialName ?? "",
-    );
+  const batchRows: unknown[][] = [];
+  const ledgerRows: unknown[][] = [];
+  const addedToStock = new Map<string, number>();
+  for (const [i, { item, lineIdx, qty }] of accepted.entries()) {
+    const rm = materials[i];
     if (!rm) {
       unresolved.push({
         materialCode: item.materialCode ?? "",
@@ -641,57 +707,70 @@ export async function buildGRNStockStatements(
       refId: grnId,
       notes: `Received via ${grn.grnNumber}`,
     });
-
-    statements.push(
-      db
-        .prepare(
-          `INSERT INTO rm_batches (id, rmId, source, sourceRefId, receivedDate,
-             originalQty, remainingQty, unitCostSen, created_at, notes)
-           VALUES (?, ?, 'GRN', ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .bind(
-          batchId,
-          rm.id,
-          grnId,
-          receivedIso,
-          qty,
-          qty,
-          unitCostSen,
-          nowIso,
-          `GRN ${grn.grnNumber} line ${lineIdx + 1}`,
-        ),
-      db
-        .prepare(
-          `INSERT INTO cost_ledger (id, date, type, itemType, itemId, batchId,
-             qty, direction, unitCostSen, totalCostSen, refType, refId, notes)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .bind(
-          ledgerEntry.id,
-          ledgerEntry.date,
-          ledgerEntry.type,
-          ledgerEntry.itemType,
-          ledgerEntry.itemId,
-          ledgerEntry.batchId ?? null,
-          ledgerEntry.qty,
-          ledgerEntry.direction,
-          ledgerEntry.unitCostSen,
-          ledgerEntry.totalCostSen,
-          ledgerEntry.refType ?? null,
-          ledgerEntry.refId ?? null,
-          ledgerEntry.notes ?? null,
-        ),
-      db
-        .prepare(
-          "UPDATE raw_materials SET balanceQty = balanceQty + ? WHERE id = ?",
-        )
-        .bind(qty, rm.id),
-    );
-    batchesCreated++;
-    ledgerEntries++;
+    batchRows.push([
+      batchId,
+      rm.id,
+      "GRN",
+      grnId,
+      receivedIso,
+      qty,
+      qty,
+      unitCostSen,
+      nowIso,
+      `GRN ${grn.grnNumber} line ${lineIdx + 1}`,
+    ]);
+    ledgerRows.push([
+      ledgerEntry.id,
+      ledgerEntry.date,
+      ledgerEntry.type,
+      ledgerEntry.itemType,
+      ledgerEntry.itemId,
+      ledgerEntry.batchId ?? null,
+      ledgerEntry.qty,
+      ledgerEntry.direction,
+      ledgerEntry.unitCostSen,
+      ledgerEntry.totalCostSen,
+      ledgerEntry.refType ?? null,
+      ledgerEntry.refId ?? null,
+      ledgerEntry.notes ?? null,
+    ]);
+    addedToStock.set(rm.id, (addedToStock.get(rm.id) ?? 0) + qty);
   }
 
-  return { statements, batchesCreated, ledgerEntries, unresolvedLines: unresolved };
+  const stockRows = [...addedToStock];
+  const statements =
+    batchRows.length === 0
+      ? []
+      : [
+          db
+            .prepare(
+              `INSERT INTO rm_batches (id, rmId, source, sourceRefId, receivedDate,
+                 originalQty, remainingQty, unitCostSen, created_at, notes)
+               VALUES ${tuples(batchRows)}`,
+            )
+            .bind(...batchRows.flat()),
+          db
+            .prepare(
+              `INSERT INTO cost_ledger (id, date, type, itemType, itemId, batchId,
+                 qty, direction, unitCostSen, totalCostSen, refType, refId, notes)
+               VALUES ${tuples(ledgerRows)}`,
+            )
+            .bind(...ledgerRows.flat()),
+          db
+            .prepare(
+              `UPDATE raw_materials SET balanceQty = balanceQty + CAST(v.column2 AS DOUBLE PRECISION)
+                 FROM (VALUES ${tuples(stockRows)}) AS v
+                WHERE id = v.column1`,
+            )
+            .bind(...stockRows.flat()),
+        ];
+
+  return {
+    statements,
+    batchesCreated: batchRows.length,
+    ledgerEntries: ledgerRows.length,
+    unresolvedLines: unresolved,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -856,21 +935,29 @@ const PO_OVER_RECEIPT_MARKER = "po_line_over_receipt";
 const PO_OVER_RECEIPT_RACE_ERROR =
   "This purchase order line was just received by another GRN, and this receipt would take it past 110% of the ordered quantity. Nothing was saved — reload and check the quantities.";
 
-function poCounterIncrement(
+function poCounterIncrements(
   db: D1Database,
-  poItemId: string,
-  qty: number,
-): D1PreparedStatement {
-  return db
-    .prepare(
-      `UPDATE purchase_order_items
-          SET receivedQty = CASE
-                WHEN receivedQty + ? <= quantity * 1.1 THEN receivedQty + ?
-                ELSE CAST('${PO_OVER_RECEIPT_MARKER}:' || id AS DOUBLE PRECISION)
-              END
-        WHERE id = ?`,
-    )
-    .bind(qty, qty, poItemId);
+  targets: Array<{ poItemId: string; qty: number }>,
+): D1PreparedStatement[] {
+  if (targets.length === 0) return [];
+  // One row per PO line: UPDATE ... FROM changes a row once, whatever the list repeats.
+  const added = new Map<string, number>();
+  for (const t of targets) added.set(t.poItemId, (added.get(t.poItemId) ?? 0) + t.qty);
+  const rows = [...added];
+  const qty = "CAST(v.column2 AS DOUBLE PRECISION)";
+  return [
+    db
+      .prepare(
+        `UPDATE purchase_order_items
+            SET receivedQty = CASE
+                  WHEN receivedQty + ${qty} <= quantity * 1.1 THEN receivedQty + ${qty}
+                  ELSE CAST('${PO_OVER_RECEIPT_MARKER}:' || id AS DOUBLE PRECISION)
+                END
+           FROM (VALUES ${tuples(rows)}) AS v
+          WHERE id = v.column1`,
+      )
+      .bind(...rows.flat()),
+  ];
 }
 
 // A reduction never needs the ceiling; clamp at 0 in SQL so it stays right
@@ -970,7 +1057,7 @@ export function poStatusStatements(
   qtyMayHaveDropped = false,
 ): D1PreparedStatement[] {
   const nowIso = new Date().toISOString();
-  const today = nowIso.split("T")[0];
+  const today = todayYmdMY();
   if (!qtyMayHaveDropped) {
     // A cancelled / closed PO is never reopened by a receipt (a draft GRN posted after the cancel).
     const notShut = "status NOT IN ('CANCELLED','CLOSED')";
@@ -1028,7 +1115,7 @@ export function buildPoReceiptStatements(
   db: D1Database,
   targets: Array<{ poId: string; poItemId: string; qty: number }>,
 ): D1PreparedStatement[] {
-  const statements = targets.map((t) => poCounterIncrement(db, t.poItemId, t.qty));
+  const statements = poCounterIncrements(db, targets);
   for (const poId of [...new Set(targets.map((t) => t.poId))]) {
     statements.push(...poStatusStatements(db, poId));
   }
@@ -1508,6 +1595,7 @@ app.post("/", idempotent(), async (c) => {
 
   try {
     const body = await c.req.json();
+    const few = fewTrips(c.var.DB);
     const {
       poId,
       supplierId: bodySupplierId,
@@ -1531,34 +1619,7 @@ app.post("/", idempotent(), async (c) => {
       );
     }
 
-    // Duplicate-document guard (owner 2026-07): a supplier DO number already on a
-    // GRN for this supplier is almost always a re-scan / double-receipt — block
-    // it with a clear message so we never silently create a duplicate GRN.
-    const grnSupplierDoNo =
-      body.supplierDoNo == null || String(body.supplierDoNo).trim() === ""
-        ? null
-        : String(body.supplierDoNo).trim();
-    if (grnSupplierDoNo && bodySupplierId) {
-      const dup = await c.var.DB
-        .prepare(
-          "SELECT grnNumber FROM grns WHERE supplierId = ? AND supplier_do_no = ? LIMIT 1",
-        )
-        .bind(bodySupplierId, grnSupplierDoNo)
-        .first<{ grnNumber: string }>();
-      if (dup) {
-        return c.json(
-          {
-            success: false,
-            error: `Supplier DO "${grnSupplierDoNo}" is already on ${dup.grnNumber} for this supplier — looks like a duplicate. Delete that GRN first, or change the number if it's genuinely a different document.`,
-            duplicateOf: dup.grnNumber,
-          },
-          409,
-        );
-      }
-    }
-
     const grnId = genGrnId();
-    const grnNumber = await generateGrnNumber(c.var.DB);
     const receiveDate =
       body.receiveDate || todayYmdMY();
     const finalQcStatus = (qcStatus as string) || "PENDING";
@@ -1594,6 +1655,8 @@ app.post("/", idempotent(), async (c) => {
 
     let grnPoId: string | null = null;
     let grnPoNumber: string | null = null;
+    /** Our code on the order line of each receipt line, for the supplier list. */
+    let orderedCodes: string[] = [];
     let grnSupplierId: string | null = null;
     let grnSupplierName: string | null = null;
     let grnItems: Array<{
@@ -1625,24 +1688,6 @@ app.post("/", idempotent(), async (c) => {
       // poItemIndex is a position: read it against the same PO_ITEMS_ORDER the
       // PO GET uses (BUG-2026-11-30-681). line_no is self-applied.
       await ensurePoItemLineNo(c.var.DB);
-      const [po, poItemsRes] = await Promise.all([
-        c.var.DB.prepare(
-          "SELECT id, poNo, supplierId, supplierName, purchase_org_code FROM purchase_orders WHERE id = ?",
-        )
-          .bind(poId)
-          .first<PurchaseOrderRow & { purchase_org_code?: string | null; purchaseOrgCode?: string | null }>(),
-        c.var.DB.prepare(
-          `SELECT * FROM purchase_order_items WHERE purchaseOrderId = ? ${PO_ITEMS_ORDER}`,
-        )
-          .bind(poId)
-          .all<PurchaseOrderItemRow>(),
-      ]);
-      if (!po) {
-        return c.json({ success: false, error: "Purchase order not found" }, 404);
-      }
-
-      const poItems = poItemsRes.results ?? [];
-
       // A receipt may span SEVERAL purchase orders, so a line's own `poId` —
       // not the header — decides which order it draws down. Load the lines for
       // every PO named, and resolve each line by its `poItemId` where it has
@@ -1657,15 +1702,33 @@ app.post("/", idempotent(), async (c) => {
             .filter((v) => v && v !== poId),
         ),
       ];
+      const allPoIds = [poId, ...extraPoIds];
+      const [po, poItemsRes, shut] = await Promise.all([
+        few.prepare(
+          "SELECT id, poNo, supplierId, supplierName, purchase_org_code FROM purchase_orders WHERE id = ?",
+        )
+          .bind(poId)
+          .first<PurchaseOrderRow & { purchase_org_code?: string | null; purchaseOrgCode?: string | null }>(),
+        few.prepare(
+          `SELECT * FROM purchase_order_items WHERE purchaseOrderId = ? ${PO_ITEMS_ORDER}`,
+        )
+          .bind(poId)
+          .all<PurchaseOrderItemRow>(),
+        few.prepare(
+          `SELECT poNo, status FROM purchase_orders WHERE id IN (${allPoIds.map(() => "?").join(",")}) AND status IN ('DRAFT','CANCELLED','CLOSED')`,
+        )
+          .bind(...allPoIds)
+          .all<{ poNo: string; status: string }>(),
+      ]);
+      if (!po) {
+        return c.json({ success: false, error: "Purchase order not found" }, 404);
+      }
+
+      const poItems = poItemsRes.results ?? [];
+
       // A receipt must not reopen a PO that was never sent or has been ended:
       // posting it would flip a CANCELLED / CLOSED PO back to RECEIVED.
       // RECEIVED stays allowed (the 110% over-receipt tolerance).
-      const allPoIds = [poId, ...extraPoIds];
-      const shut = await c.var.DB.prepare(
-        `SELECT poNo, status FROM purchase_orders WHERE id IN (${allPoIds.map(() => "?").join(",")}) AND status IN ('DRAFT','CANCELLED','CLOSED')`,
-      )
-        .bind(...allPoIds)
-        .all<{ poNo: string; status: string }>();
       if ((shut.results ?? []).length > 0) {
         const list = (shut.results ?? []).map((r) => `${r.poNo} (${r.status})`).join(", ");
         return c.json(
@@ -1679,7 +1742,7 @@ app.post("/", idempotent(), async (c) => {
       if (extraPoIds.length > 0) {
         // One GRN has one supplier — a line pointing at another supplier's
         // order is a mis-link, and receiving it would credit the wrong party.
-        const others = await c.var.DB.prepare(
+        const others = await few.prepare(
           `SELECT id, supplierId FROM purchase_orders WHERE id IN (${extraPoIds.map(() => "?").join(",")})`,
         )
           .bind(...extraPoIds)
@@ -1704,7 +1767,7 @@ app.post("/", idempotent(), async (c) => {
             400,
           );
         }
-        const extraItems = await c.var.DB.prepare(
+        const extraItems = await few.prepare(
           `SELECT * FROM purchase_order_items WHERE purchaseOrderId IN (${extraPoIds.map(() => "?").join(",")}) ${PO_ITEMS_ORDER}`,
         )
           .bind(...extraPoIds)
@@ -1748,11 +1811,16 @@ app.post("/", idempotent(), async (c) => {
         const poItem = resolvePoItem(item);
         if (poItem) receiptTargets.push({ poItemId: String(poItem.id), qty: item.receivedQty });
       }
-      const overReceipt = await findOverReceipt(c.var.DB, receiptTargets);
+      const overReceipt = await findOverReceipt(few, receiptTargets);
       if (overReceipt) {
         return c.json({ success: false, error: overReceipt }, 400);
       }
 
+      // Rows come back from Postgres as `materialCode`, whatever their type says.
+      orderedCodes = (items as Parameters<typeof resolvePoItem>[0][]).map((item) => {
+        const hit = resolvePoItem(item) as (PurchaseOrderItemRow & { materialCode?: string | null }) | undefined;
+        return hit?.materialCode ?? hit?.material_code ?? "";
+      });
       grnPoId = po.id;
       grnPoNumber = po.poNo;
       grnSupplierId = po.supplierId;
@@ -1792,7 +1860,7 @@ app.post("/", idempotent(), async (c) => {
           orderedQty: poItem?.quantity ?? 0,
           receivedQty: item.receivedQty,
           acceptedQty: item.acceptedQty,
-          rejectedQty: item.rejectedQty,
+          rejectedQty: item.rejectedQty ?? 0, // the AI connector sends none
           rejectionReason: item.rejectionReason || null,
           unitPrice: poItem?.unitPriceSen ?? 0,
         };
@@ -1825,7 +1893,7 @@ app.post("/", idempotent(), async (c) => {
         orderedQty: item.receivedQty,
         receivedQty: item.receivedQty,
         acceptedQty: item.acceptedQty,
-        rejectedQty: item.rejectedQty,
+        rejectedQty: item.rejectedQty ?? 0, // the AI connector sends none
         rejectionReason: item.rejectionReason || null,
         unitPrice: item.unitPriceSen ?? 0,
       }));
@@ -1842,7 +1910,7 @@ app.post("/", idempotent(), async (c) => {
     // Final fall-through for purchase company: if body and source PO didn't
     // resolve it, try the supplier; finally default to HOOKKA. Never null.
     if (!purchaseOrgCode && grnSupplierId) {
-      const sup = await c.var.DB.prepare(
+      const sup = await few.prepare(
         "SELECT purchaseOrgCode FROM suppliers WHERE id = ?",
       )
         .bind(grnSupplierId)
@@ -1852,8 +1920,19 @@ app.post("/", idempotent(), async (c) => {
     }
     if (!purchaseOrgCode) purchaseOrgCode = "HOOKKA";
 
-    const statements: D1PreparedStatement[] = [
-      c.var.DB.prepare(
+    // Judged on the resolved supplier: a PO-linked body names none, the PO does.
+    const supplierDoNo = sentSupplierDoNo(body.supplier_do_no, body.supplierDoNo) ?? null;
+    const receiveAnyway = body.receiveAnyway === true;
+    const sameDo = () => receiptsOfSupplierDo(freshReads(c.var.DB), grnSupplierId, supplierDoNo);
+    if (supplierDoNo && !receiveAnyway) {
+      const dups = await sameDo();
+      if (dups.length) return c.json(supplierDoReply(supplierDoNo, dups, false), 409);
+    }
+    const readNextGrnNumber = () => generateGrnNumber(c.var.DB);
+    let grnNumber = await readNextGrnNumber();
+
+    const insertGrn = (no: string) =>
+      few.prepare(
         `INSERT INTO grns (id, grnNumber, poId, poNumber, supplierId,
            supplierName, receiveDate, receivedBy, totalAmount, qcStatus,
            status, notes,
@@ -1866,7 +1945,7 @@ app.post("/", idempotent(), async (c) => {
                  ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).bind(
         grnId,
-        grnNumber,
+        no,
         grnPoId,
         grnPoNumber,
         grnSupplierId,
@@ -1893,31 +1972,33 @@ app.post("/", idempotent(), async (c) => {
         body.exchange_rate ?? null,
         body.currency ?? null,
         body.landed_cost_sen ?? 0,
-        body.supplier_do_no ?? null,
+        supplierDoNo,
         purchaseOrgCode,
-      ),
-      ...grnItems.map((item) =>
-        c.var.DB.prepare(
+      );
+    // One statement for all lines: grn_items ids follow the order of the rows.
+    const itemRows = grnItems.map((item) => [
+      grnId,
+      item.poItemIndex,
+      item.poId ?? null,
+      item.poItemId ?? null,
+      item.materialCode,
+      item.materialName,
+      item.orderedQty,
+      item.receivedQty,
+      item.acceptedQty,
+      item.rejectedQty,
+      item.rejectionReason,
+      item.unitPrice,
+    ]);
+    const insertItems = () =>
+      few
+        .prepare(
           `INSERT INTO grn_items (grnId, poItemIndex, po_id, po_item_id, materialCode, materialName,
              orderedQty, receivedQty, acceptedQty, rejectedQty,
              rejectionReason, unitPrice)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).bind(
-          grnId,
-          item.poItemIndex,
-          item.poId ?? null,
-          item.poItemId ?? null,
-          item.materialCode,
-          item.materialName,
-          item.orderedQty,
-          item.receivedQty,
-          item.acceptedQty,
-          item.rejectedQty,
-          item.rejectionReason,
-          item.unitPrice,
-        ),
-      ),
-    ];
+           VALUES ${tuples(itemRows)}`,
+        )
+        .bind(...itemRows.flat());
 
     // ── Post to stock on a born-POSTED (arrived) GRN ─────────────────────────
     // Local / arrived goods are committed in the SAME batch as the receipt
@@ -1930,25 +2011,37 @@ app.post("/", idempotent(), async (c) => {
     let postSummary:
       | { batchesCreated: number; ledgerEntries: number; unresolvedLines: unknown[] }
       | undefined;
-    if (initialStatus === "POSTED") {
-      const stock = await buildGRNStockStatements(
-        c.var.DB,
-        { id: grnId, grnNumber, receiveDate },
-        grnItems,
-      );
-      statements.push(...stock.statements);
-      postSummary = {
-        batchesCreated: stock.batchesCreated,
-        ledgerEntries: stock.ledgerEntries,
-        unresolvedLines: stock.unresolvedLines,
-      };
-      const targets = await resolveGrnLineTargets(c.var.DB, grnId, grnPoId, grnItems);
-      statements.push(...buildPoReceiptStatements(c.var.DB, targets));
-    }
+    // The stock rows quote the GRN number, so the whole batch is built per number.
+    const saveReceipt = async (no: string) => {
+      const statements: D1PreparedStatement[] = [insertGrn(no), insertItems()];
+      if (initialStatus === "POSTED") {
+        const stock = await buildGRNStockStatements(
+          few,
+          { id: grnId, grnNumber: no, receiveDate },
+          grnItems,
+        );
+        statements.push(...stock.statements);
+        postSummary = {
+          batchesCreated: stock.batchesCreated,
+          ledgerEntries: stock.ledgerEntries,
+          unresolvedLines: stock.unresolvedLines,
+        };
+        const targets = await resolveGrnLineTargets(few, grnId, grnPoId, grnItems);
+        statements.push(...buildPoReceiptStatements(few, targets));
+      }
+      return joinedBatch(few, statements);
+    };
 
+    // Set when two saves of the same supplier DO met on one GRN number: the
+    // other one won, so this one is answered with the warning, not renumbered.
+    let metTwin: SupplierDoReceipt[] = [];
     try {
-      await c.var.DB.batch(statements);
+      ({ no: grnNumber } = await saveWithNumber(grnNumber, readNextGrnNumber, saveReceipt, async () => {
+        if (!receiveAnyway) metTwin = await sameDo();
+        return metTwin.length > 0;
+      }));
     } catch (e) {
+      if (supplierDoNo && metTwin.length) return c.json(supplierDoReply(supplierDoNo, metTwin, false), 409);
       if (isPoOverReceiptRace(e)) {
         return c.json({ success: false, error: PO_OVER_RECEIPT_RACE_ERROR }, 409);
       }
@@ -1970,19 +2063,25 @@ app.post("/", idempotent(), async (c) => {
         .map((i) => String((i as { materialCode?: string }).materialCode ?? "").trim().toUpperCase())
         .filter(Boolean),
     );
-    await learnSupplierBindings(
+    // No price: a receipt says what came, not what it costs.
+    const sent = items as Array<{ materialCode?: string | null; supplierSku?: string | null; supplierDescription?: string | null }>;
+    const { learned } = await learnSupplierBindings(
       c.var.DB,
       grnSupplierId,
-      grnItems.map((i) => ({
-        materialCode: i.materialCode,
-        materialName: i.materialName,
-        supplierSku: (i as { supplierSku?: string | null }).supplierSku ?? null,
-        supplierDescription: i.materialName,
-        unitPriceSen: i.unitPrice,
-        learnable: !unverifiedCodes.has((i.materialCode ?? "").trim().toUpperCase()),
-      })),
-      genGrnId,
-    ).catch(() => undefined);
+      grnItems.map((line, i) => {
+        const itemCode = orderedCodes[i] || line.materialCode || "";
+        const code = itemCode.trim().toUpperCase();
+        const sentCode = String(sent[i]?.materialCode ?? "").trim().toUpperCase();
+        return {
+          materialCode: itemCode,
+          supplierSku: sent[i]?.supplierSku ?? null,
+          supplierDescription: sent[i]?.supplierDescription || line.materialName,
+          // The order line decides the item received; a wording read for another item says nothing about it.
+          learnable: !unverifiedCodes.has(code) && (!sentCode || sentCode === code),
+        };
+      }),
+      { orgId: getOrgId(c), document: grnNumber },
+    );
 
     // The receipt is committed from here on. A failed read-back must not turn
     // into a 500, because a 500 invites a retry and a retry is a second GRN.
@@ -1995,7 +2094,7 @@ app.post("/", idempotent(), async (c) => {
       resource: "grn",
       resourceId: grnId,
       action: "create",
-      after: created,
+      after: learned.length ? { ...created, supplierCodesLearned: learned } : created,
     });
     return c.json({ success: true, data: created, costing: postSummary }, 201);
   } catch (err) {
@@ -2006,6 +2105,18 @@ app.post("/", idempotent(), async (c) => {
     }
     return c.json({ success: false, error: msg || "Internal error creating GRN" }, 500);
   }
+});
+
+// GET /api/grn/supplier-do-check?supplierId&no — the receipts already carrying a
+// supplier's DO number, so the AI connector can say so before its draft is
+// confirmed. Registered before /:id.
+app.get("/supplier-do-check", async (c) => {
+  const denied = await requirePermission(c, "grn", "read");
+  if (denied) return denied;
+  await ensureGrnMigrations(c.var.DB);
+  const no = (c.req.query("no") ?? "").trim();
+  const duplicates = await receiptsOfSupplierDo(c.var.DB, c.req.query("supplierId") ?? null, no);
+  return c.json({ success: true, data: { duplicates, warning: duplicates.length ? supplierDoSentence(no, duplicates) : null } });
 });
 
 // GET /api/grn/:id — single GRN + items
@@ -2061,10 +2172,8 @@ app.put("/:id", async (c) => {
     // → null. Read existing dual-keyed (toCamel folds the snake_case column).
     const existingSupplierDoNo =
       (existing as GRNRow).supplierDoNo ?? existing.supplier_do_no ?? null;
-    const newSupplierDoNo =
-      body.supplier_do_no !== undefined
-        ? (String(body.supplier_do_no ?? "").trim() || null)
-        : existingSupplierDoNo;
+    const sentDoNo = sentSupplierDoNo(body.supplier_do_no, body.supplierDoNo);
+    const newSupplierDoNo = sentDoNo !== undefined ? sentDoNo : existingSupplierDoNo;
     // Purchase company override — keep existing value unless body provides a
     // non-empty string; never null (HOOKKA fallback applied below).
     const existingOrgCode =
@@ -2088,6 +2197,12 @@ app.put("/:id", async (c) => {
         },
         409,
       );
+    }
+
+    // A changed number is warned like a new receipt's; an untouched one is not re-judged.
+    if (sentDoNo && body.receiveAnyway !== true && supplierDoKey(sentDoNo) !== supplierDoKey(existingSupplierDoNo)) {
+      const dups = await receiptsOfSupplierDo(freshReads(c.var.DB), existing.supplierId, sentDoNo, id);
+      if (dups.length) return c.json(supplierDoReply(sentDoNo, dups, true), 409);
     }
 
     // ── Un-posting is not a status flip; it is Cancel Receipt ────────────
@@ -2314,7 +2429,7 @@ app.put("/:id", async (c) => {
         // grn_items rewrite and the stock movement; a raise goes through the
         // guarded increment (T-006 R2), then every touched PO's status.
         statements.push(
-          ...raiseTargets.map((t) => poCounterIncrement(c.var.DB, t.poItemId, t.qty)),
+          ...poCounterIncrements(c.var.DB, raiseTargets),
           ...lowerTargets.map((t) => poCounterDecrement(c.var.DB, t.poItemId, t.qty)),
         );
         for (const poId of new Set([...raiseTargets, ...lowerTargets].map((t) => t.poId))) {
@@ -2586,19 +2701,21 @@ app.put("/:id/arrival", async (c) => {
       );
     }
 
-    // Build update — only overwrite columns that are present in the body
+    // Only what was sent is written. A detail sent empty is emptied: COALESCE kept the old
+    // carrier or date for ever while the page said "saved". Costs are never emptied here.
+    const detail = (v: unknown): [number, unknown] => (v === undefined ? [0, null] : [1, v || null]);
     await c.var.DB.prepare(
       `UPDATE grns SET
          arrival_state             = ?,
-         shipping_method           = COALESCE(?, shipping_method),
-         carrier_name              = COALESCE(?, carrier_name),
-         tracking_number           = COALESCE(?, tracking_number),
-         container_number          = COALESCE(?, container_number),
-         expected_arrival          = COALESCE(?, expected_arrival),
-         shipped_date              = COALESCE(?, shipped_date),
-         actual_arrival            = COALESCE(?, actual_arrival),
-         customs_status            = COALESCE(?, customs_status),
-         customs_clearance_date    = COALESCE(?, customs_clearance_date),
+         shipping_method           = CASE WHEN ? = 1 THEN ? ELSE shipping_method END,
+         carrier_name              = CASE WHEN ? = 1 THEN ? ELSE carrier_name END,
+         tracking_number           = CASE WHEN ? = 1 THEN ? ELSE tracking_number END,
+         container_number          = CASE WHEN ? = 1 THEN ? ELSE container_number END,
+         expected_arrival          = CASE WHEN ? = 1 THEN ? ELSE expected_arrival END,
+         shipped_date              = CASE WHEN ? = 1 THEN ? ELSE shipped_date END,
+         actual_arrival            = CASE WHEN ? = 1 THEN ? ELSE actual_arrival END,
+         customs_status            = CASE WHEN ? = 1 THEN ? ELSE customs_status END,
+         customs_clearance_date    = CASE WHEN ? = 1 THEN ? ELSE customs_clearance_date END,
          shipping_cost_sen         = COALESCE(?, shipping_cost_sen),
          customs_duty_sen          = COALESCE(?, customs_duty_sen),
          exchange_rate             = COALESCE(?, exchange_rate),
@@ -2608,15 +2725,15 @@ app.put("/:id/arrival", async (c) => {
     )
       .bind(
         targetState,
-        body.shipping_method ?? null,
-        body.carrier_name ?? null,
-        body.tracking_number ?? null,
-        body.container_number ?? null,
-        body.expected_arrival ?? null,
-        body.shipped_date ?? null,
-        body.actual_arrival ?? null,
-        body.customs_status ?? null,
-        body.customs_clearance_date ?? null,
+        ...detail(body.shipping_method),
+        ...detail(body.carrier_name),
+        ...detail(body.tracking_number),
+        ...detail(body.container_number),
+        ...detail(body.expected_arrival),
+        ...detail(body.shipped_date),
+        ...detail(body.actual_arrival),
+        ...detail(body.customs_status),
+        ...detail(body.customs_clearance_date),
         body.shipping_cost_sen ?? null,
         body.customs_duty_sen ?? null,
         body.exchange_rate ?? null,

@@ -63,6 +63,7 @@ import {
 } from "../lib/scan-engine";
 import { MISSING_ANTHROPIC_KEY_ERROR } from "../lib/claude-fetch";
 import { isReusableRead } from "../lib/scan-reuse";
+import { servedType } from "../lib/served-file";
 
 const app = new Hono<Env>();
 
@@ -1329,7 +1330,7 @@ async function sendOriginal(c: Context<Env>, via: "bytes" | "original") {
   return new Response(bytes, {
     status: 200,
     headers: {
-      "Content-Type": mime,
+      "Content-Type": servedType(mime),
       "Content-Length": String(bytes.byteLength),
       "Content-Disposition": `${disposition}; filename="${filename}"`,
       "X-Content-Type-Options": "nosniff",

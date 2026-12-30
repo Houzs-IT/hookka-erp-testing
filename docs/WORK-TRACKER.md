@@ -447,7 +447,7 @@ Ask: one mobile-only PR from `upstream/main` for B11-1..8 plus the product-name 
 2. ✅ B11-2 Comments no longer cite the non-existent `docs/WAREHOUSE-STOCK-LIMITATIONS.md`.
 3. ✅ B11-3 RM inactive / `~MERGED~` rows get a badge and stay in the list. Summary follows the DESKTOP rule (owner 2026-12-08): every row counts in Total / Low / Zero (snapshot 648 / 46 / 330); the badges only identify.
 3b. ✅ FG list: cleaned titles (sizes kept in the sub line), "In stock" chip, redundant Active badge dropped when every row is active. Rack sheet and stock-out picker use the same title with a SKU + size identity line; the small rack tile keeps the full name.
-4. ✅ B11-4 RM "Used in products" shows "Product usage is currently unavailable." and no longer calls the endpoint (server joins a column `bom_components` lacks; backend fix needed, flip `USED_IN_AVAILABLE` in `RmDetail.tsx`).
+4. ✅ B11-4 RM "Used in products" shows "Product usage is currently unavailable." and no longer calls the endpoint (server joins a column `bom_components` lacks; backend fix needed, flip `USED_IN_AVAILABLE` in `RmDetail.tsx`). Fixed and switched on again (BUG-2026-12-27-074806).
 5. ✅ B11-5 (mobile part) WIP KPIs show pieces in stock and negative rows instead of the net quantity; WIP detail has a neutral loading note. 🟡 The 8.1 MB cold-link read stays open for a backend per-id / paged endpoint.
 6. ✅ B11-6 Rack sheet contents page 50 at a time.
 7. ✅ B11-7 Titles drop trailing size groups that are shown as chips; size-only names fall back to "<model> <Category>" and sort last; family title is the model; full-name search unchanged; description hidden only when it repeats the name.
@@ -710,6 +710,9 @@ Ask (owner, 23 Nov): 「例如10月真实买了这么多货，那么根据term�
 Ask (owner, 23 Nov): 「帮我检查…forecast trade finance 那一part」, then 「Fix it」. MEASURED on prod 2026-11-23, read only: the Cash Flow forecast's trade finance ties to the five open draws on 310-0020 (repayments by due month, plan interest ≈1.21 % per 90 days, peak owed ≈RM 557,292.63 in Mar'27, under the RM 600,000 limit). The Forecast Balance Sheet built its legs with `tfPlans: []` and only repaid the draws open at the start, so it left out the 20 Nov draw and every planned drawdown: the facility read nil by Jan'27 and the sheet's cash was short by the same amount (≈RM 557k by Mar'27).
 1. 🔵 GET /bs-forecast passes the Cash Flow page's plans from this month on; `forecastBsDeltas` settles a facility's legs (drawdown, interest owed, repayment) on the facility (`tfAccounts`), the planned interest's cost on the profit. The Forecast P&L's own trade-finance interest is no longer booked as depreciation: with a plan the plan's interest stands for it, without one it is owed to the facility. Tests: `tests/forecast-bs.test.mjs` (three new). ⚪ After deploy: the sheet's 310-0020 and cash month by month against the Cash Flow forecast on prod.
 2. ➜ Built after the owner settled it: see the next entry.
+
+## 🟢 Clock-in: factory fence 150 → 200 m (owner 2026-12-27)
+- Owner: 「你可以把那个地址从一百五十米调成两百米」. Server default and both Attendance views. A location stays required to punch (owner, same day: 「保持一定要位置」); off-site is still only flagged. Off-site is worked out when a page or report opens, so older punches 150 to 200 m away also stop showing as Off-site.
 
 ## 🟢 Clock-in: location required + 150 m fence (owner 2026-11-23)
 - Owner: 「能不能让他们强制access location 需要看地点才能打卡」→「先强制一定要有地点 然后缩小到150米」「没问题 我们再缩小」「打卡不到 记得要有弹窗 并且是跟着语言的」.

@@ -39,6 +39,8 @@ import { parsePublicHolidays } from "../../lib/leave-entitlement";
 import { resolvePayRulesAsOf, toAttendanceRules } from "../../lib/pay-rules";
 import { loadPayRuleVersions } from "./pay-rules-store";
 import { memoizeSelfApply, runSelfApply } from "./self-apply";
+import { isNoAnswer } from "./supabase-compat";
+import { bumpWorkers } from "./worker-pack-version";
 
 // D1-compat shape (the SupabaseAdapter installed as c.var.DB). Declared locally
 // so this stays pure + unit-testable with a mock DB.
@@ -228,19 +230,22 @@ export async function clearAutoDocksOnOtDays(
   await ensureDeductionSourceColumn(db);
   const marks = days.map(() => "?").join(",");
   const found = await db
-    .prepare(`SELECT id, date FROM payroll_hour_deductions WHERE source = ? AND date IN (${marks})`)
+    .prepare(`SELECT id, date, workerId FROM payroll_hour_deductions WHERE source = ? AND date IN (${marks})`)
     .bind(AUTO_DOCK_SOURCE, ...days)
-    .all<{ id: string; date: string }>();
+    .all<{ id: string; date: string; workerId: string }>();
   const rows = found.results ?? [];
   const openMonths = new Map<string, boolean>();
   let removed = 0;
+  const people = new Set<string>();
   for (const r of rows) {
     const period = String(r.date).slice(0, 7);
     if (!openMonths.has(period)) openMonths.set(period, !(await isPeriodLocked(db, period)));
     if (!openMonths.get(period)) continue;
     await db.prepare("DELETE FROM payroll_hour_deductions WHERE id = ?").bind(r.id).run();
+    people.add(r.workerId);
     removed++;
   }
+  await bumpWorkers(db as unknown as D1Database, people);
   return removed;
 }
 
@@ -271,15 +276,10 @@ export async function maybeApplyAutoPunchDock(
 ): Promise<AutoDockResult> {
   const { workerId, date } = input;
   // Effective-dated rules: the shift/grace/blocks in force ON the punch date.
-  // Best-effort — any load failure falls back to the built-in defaults so a
-  // config hiccup can never block or mis-dock a punch.
-  let rules: AttendanceRules = HOOKKA_ATTENDANCE;
-  try {
-    const versions = await loadPayRuleVersions(db as unknown as D1Database);
-    rules = toAttendanceRules(resolvePayRulesAsOf(versions, date));
-  } catch {
-    rules = HOOKKA_ATTENDANCE;
-  }
+  // No rules table = the built-in ones. When the database does not answer this throws:
+  // the dock is stored, and must not come from other rules (BUG-2026-12-28-054844).
+  const versions = await loadPayRuleVersions(db as unknown as D1Database);
+  let rules: AttendanceRules = toAttendanceRules(resolvePayRulesAsOf(versions, date));
 
   // BUG-2026-07-17-006 — a full day is THIS worker's day, not everyone's.
   // The PAY side already honours workingHoursPerDay (payslips.ts: hourlyRate =
@@ -293,7 +293,8 @@ export async function maybeApplyAutoPunchDock(
       .bind(workerId)
       .first<{ workingHoursPerDay: number | null }>();
     rules = rulesForWorkerHours(rules, w?.workingHoursPerDay);
-  } catch {
+  } catch (e) {
+    if (isNoAnswer(e)) throw e;
     /* keep the global default */
   }
 

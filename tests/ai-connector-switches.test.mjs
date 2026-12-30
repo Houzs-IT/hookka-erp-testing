@@ -154,7 +154,7 @@ test("bulk switches route: Super Admin only, preset or list, one audit per chang
   assert.match(route, /presetSwitches\(body\.preset as Preset\)/);
   assert.match(route, /main = body\.preset === "read" \? undefined : true;/, "Everyday / Full turn the main switch on; Read-only leaves it");
   assert.match(route, /validateSwitchList\(body\.switches\)/);
-  assert.match(route, /applySwitchList\(c\.var\.DB, list, uid\(c\), main, \(ch\) =>\s*buildAuditStatement\(c, \{ resource: "ai-connector", resourceId: `switch:\$\{ch\.key\}`/);
+  assert.match(route, /applySwitchList\(db, list, uid\(c\), main, \(ch\) =>\s*buildAuditStatement\(c, \{ resource: "ai-connector", resourceId: `switch:\$\{ch\.key\}`/);
   // the AI can never reach the connector's own settings
   assert.equal(ch.matchRoute("POST", "/api/mcp-admin/admin/switches")?.route.tier ?? "never", "never");
 });

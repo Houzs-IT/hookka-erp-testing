@@ -31,9 +31,11 @@ type Props = {
   menu?: boolean;
   /** Translucent, blurred, borderless bar (opt-in; default unchanged). */
   glass?: boolean;
+  /** Smaller title beside several trailing buttons; omitted = 18, as before. */
+  titleSize?: number;
 };
 
-export function MobileHeader({ title, onBack: onBackProp, trailing, menu = false, glass = false }: Props) {
+export function MobileHeader({ title, onBack: onBackProp, trailing, menu = false, glass = false, titleSize = 18 }: Props) {
   const { mode } = useResponsiveLayout();
   const drawer = useNavDrawer();
   const phone = mode === "phone";
@@ -51,7 +53,7 @@ export function MobileHeader({ title, onBack: onBackProp, trailing, menu = false
         borderBottom: glass ? "none" : `1px solid ${M.border}`,
         backdropFilter: glass ? "blur(12px)" : undefined,
         WebkitBackdropFilter: glass ? "blur(12px)" : undefined,
-        paddingTop: "env(safe-area-inset-top)",
+        paddingTop: "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))",
       }}
     >
       <div
@@ -117,7 +119,7 @@ export function MobileHeader({ title, onBack: onBackProp, trailing, menu = false
           style={{
             flex: 1,
             minWidth: 0,
-            fontSize: 18,
+            fontSize: titleSize,
             fontWeight: 700,
             color: M.raisin,
             overflow: "hidden",

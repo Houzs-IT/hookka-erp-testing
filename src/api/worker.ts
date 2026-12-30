@@ -25,9 +25,12 @@
 //                   BEFORE this line bypass auth by virtue of order.
 //   5. Route handlers — imported from routes/* (Supabase-backed).
 // ---------------------------------------------------------------------------
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { customerScopeMiddleware, customerScopeWriteGuard } from "./lib/customer-scope";
+import { currentTrial } from "./lib/mcp-trial";
 import { isTransientDbError } from "./lib/supabase-compat";
+import { refusedReads } from "./lib/refused-reads";
+import { runNightlyGlPostings } from "./lib/nightly-gl-post";
 import { cors } from "hono/cors";
 
 export type Env = {
@@ -155,6 +158,9 @@ export type Env = {
     // is HOOKKA_LOGIN_KEY on the houzs-connect Worker (`wrangler pages secret
     // put`). Unset: that endpoint answers 503.
     CONNECT_LOGIN_KEY?: string;
+    // Where Connect is told that a password changed or an account was switched
+    // off (lib/connect-notify.ts). Unset: the built-in address.
+    CONNECT_BASE_URL?: string;
     // Houzs HRMS clock-record push (lib/hrms-push.ts): HRMS_ATTENDANCE_KEY is
     // HOOKKA_ATTENDANCE_KEY on the houzs-hrms-api Worker (`wrangler pages secret
     // put`, 32+ characters). Unset: nothing is sent. HRMS_ATTENDANCE_URL
@@ -172,10 +178,38 @@ export type Env = {
     dbTimer: import("./lib/observability").DbTimer;
     /** Set by a streamed list that already dropped other salespeople's rows. */
     rowsCustomerScoped?: true;
+    /** This reader waits for an up-to-date answer: no older copy with the rebuild behind it. */
+    freshCopy?: true;
   };
 };
 
 const app = new Hono<Env>();
+
+// Before anything else: the cache this request sees is its own site's, never the
+// other site's (lib/site-scope.ts).
+app.use("*", (c, next) => {
+  c.env = scopeEnv(c.env, c.req.url);
+  return next();
+});
+
+// Stickers printed while a browser sat on the bare pages.dev domain carry
+// that origin, so floor phones split across two hosts (seen in the
+// 2026-12-26 stuck-board stack traces). Fold the bare domain back onto the
+// custom one — path and query kept, so every old sticker still resolves;
+// 308 keeps the method for any stale phone still POSTing here. Preview
+// deployments (staging.…pages.dev etc.) are subdomains and do not match.
+app.use("*", async (c, next) => {
+  const u = new URL(c.req.url);
+  // Pages and assets only: the cron jobs (warm-lists / warm-daily) and other
+  // service callers POST /api/* on the bare domain, and a 308 would silently
+  // kill them (curl does not follow by default). Browsers are the ones split
+  // across hosts; APIs are host-agnostic.
+  if (u.hostname === "hookka-erp-testing.pages.dev" && !u.pathname.startsWith("/api/")) {
+    u.hostname = "erp.hookka.com";
+    return c.redirect(u.toString(), 308);
+  }
+  return next();
+});
 
 // CORS — allow the Pages origin + local Vite dev server. Override via
 // wrangler.toml [vars] API_CORS_ORIGIN for preview/prod.
@@ -248,18 +282,23 @@ app.use("/api/*", timingMiddleware);
 // catch regressions.
 app.use("/api/*", async (c, next) => {
   await next();
+  // Product photos only (routes/files.ts): a file id never gets another picture.
+  const kept = c.res.status === 200 && c.res.headers.get("Cache-Control") === KEPT_PICTURE;
   // An ETag reply (the production-orders list, and the polled lists tagged by
   // lib/poll-etag.ts) may be kept by this browser
   // only, and must be revalidated every time: the server answers 304 when it
   // is unchanged. Everything else stays no-store.
   c.res.headers.set(
     "Cache-Control",
-    c.res.headers.has("ETag")
-      ? "private, no-cache"
-      : "no-store, no-cache, must-revalidate, max-age=0",
+    kept ? KEPT_PICTURE
+      : c.res.headers.has("ETag")
+        ? "private, no-cache"
+        : "no-store, no-cache, must-revalidate, max-age=0",
   );
-  c.res.headers.set("Pragma", "no-cache");
-  c.res.headers.set("Expires", "0");
+  if (!kept) {
+    c.res.headers.set("Pragma", "no-cache");
+    c.res.headers.set("Expires", "0");
+  }
 
   // Don't sniff MIME — protects /api/files/:id/stream and any future
   // attachment-serving endpoint from polyglot files.
@@ -302,29 +341,30 @@ app.use("*", async (c, next) => {
       "Permissions-Policy",
       "camera=(self), microphone=(), geolocation=(self), payment=(), usb=()",
     );
-    // CSP report-only for now — flips to enforcing once we've seen a
-    // week of reports with no false positives. Allowlist:
-    //   - self for scripts + styles + connections (Vite output)
-    //   - 'unsafe-inline' for styles only (Tailwind's class-based runtime
-    //     injects style tags; we'd need nonces to drop this)
-    //   - data: URIs for images (PDF previews, QR codes)
-    //   - blob: for QR canvas + dynamic chart rendering
+    // Report-only: nothing is blocked. The same policy as public/_headers; tests/push-headers-heartbeat.test.mjs keeps the two equal.
     c.res.headers.set(
       "Content-Security-Policy-Report-Only",
       [
         "default-src 'self'",
-        "script-src 'self'",
-        "style-src 'self' 'unsafe-inline'",
-        "img-src 'self' data: blob:",
-        "connect-src 'self'",
-        "font-src 'self' data:",
+        "script-src 'self' 'wasm-unsafe-eval'",
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+        "font-src 'self' data: https://fonts.gstatic.com",
+        "img-src 'self' data: blob: https:",
+        "connect-src 'self' https://*.sentry.io",
+        "worker-src 'self' blob:",
+        "frame-src 'self' blob: data:",
         "frame-ancestors 'none'",
         "base-uri 'self'",
+        "object-src 'none'",
         "form-action 'self'",
       ].join("; "),
     );
   }
 });
+
+/** The database was briefly away or too busy: "try again", which the screens do by themselves. */
+const databaseAway = (c: { json: Context<Env>["json"] }, ref?: string): Response =>
+  c.json({ success: false, error: "The database is briefly unavailable. Please try again.", transient: true, ref }, 503, { "Retry-After": "2" });
 
 // DB injection — wraps the Hyperdrive-pooled Supabase client in a D1-compatible
 // adapter and exposes it as `c.var.DB`.  Routes use this instead of raw D1.
@@ -333,6 +373,14 @@ app.use("*", async (c, next) => {
 // The adapter is further wrapped in instrumentD1 so every prepare/all/first/
 // run/batch emits a [slow-query] line when it exceeds SLOW_QUERY_MS.
 app.use("/api/*", async (c, next) => {
+  // A proposed AI change that is only tried (lib/mcp-trial.ts): its own read-only
+  // handle, no cache versions to move, and never the scope of the request around it.
+  const trial = currentTrial();
+  if (trial) {
+    c.set("DB", trial.db);
+    const { aiUsageScope } = await import("./lib/ai-usage");
+    return aiUsageScope.run({ db: trial.db, waitUntil: null }, next);
+  }
   const { SupabaseAdapter } = await import("./lib/supabase-compat");
   const { getSql } = await import("./lib/db-pg");
   const { instrumentD1 } = await import("./lib/observability");
@@ -340,9 +388,19 @@ app.use("/api/*", async (c, next) => {
   // back to DATABASE_URL env var only for local dev without Hyperdrive.
   const url = pickDbUrl(c.env, c.req.url);
   if (!url) throw new Error("No database connection string available (HYPERDRIVE or DATABASE_URL)");
-  const adapter = new SupabaseAdapter(getSql(url)) as unknown as D1Database;
+  const base = new SupabaseAdapter(getSql(url));
+  const adapter = base as unknown as D1Database;
   const timer = c.get("dbTimer"); // set by timingMiddleware
-  c.set("DB", instrumentD1(adapter, new URL(c.req.url).pathname, timer, c.env));
+  const timed = instrumentD1(adapter, new URL(c.req.url).pathname, timer, c.env);
+  // The test site's Hyperdrive keeps the answer to a plain SELECT for a minute,
+  // the live one keeps none: there every read goes inside a transaction. This wrap
+  // stands outside the timer, or a route's own freshReads cannot open its statements.
+  const { freshReads } = await import("./lib/db-reads");
+  c.set("DB", isPreviewHostname(c.req.url) ? freshReads(timed) : timed);
+  // Every write to a reference table moves its cache version (lib/ref-cache.ts).
+  const { refWriteTracker } = await import("./lib/ref-cache");
+  const refWrites = refWriteTracker(c.var.DB);
+  base.onWrite = refWrites.onWrite;
   // Claude calls made while handling this request (or in its waitUntil work) are
   // logged to ai_usage_events through this scope; see lib/ai-usage.ts.
   const { aiUsageScope } = await import("./lib/ai-usage");
@@ -353,7 +411,17 @@ app.use("/api/*", async (c, next) => {
   } catch {
     /* no ExecutionContext (tests): the write is not kept alive past the request */
   }
-  await aiUsageScope.run({ db: c.var.DB, waitUntil }, next);
+  try {
+    await aiUsageScope.run({ db: c.var.DB, waitUntil }, next);
+  } finally {
+    await refWrites.flush();
+  }
+  // A route that catches its own errors answers 500 also when the database was only
+  // too busy to answer. The screens ask a 503 again by themselves, a 500 never.
+  // Reads only: nobody may repeat a save because of this.
+  if (c.res.status === 500 && ["GET", "HEAD"].includes(c.req.method) && refusedReads(base).some(isTransientDbError)) {
+    c.res = databaseAway(c);
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -384,7 +452,7 @@ app.get("/api/pg-ping", async (c) => {
     if (!url) throw new Error("No database connection string");
     const sql = getSql(url);
     const t0 = Date.now();
-    const rows = (await sql`SELECT NOW() AS now, (SELECT count(*)::int FROM pg_tables WHERE schemaname = 'public') AS table_count`) as unknown as { now: unknown; tableCount: number }[];
+    const rows = (await sql`SELECT NOW() AS now, (SELECT count(*)::int FROM pg_tables WHERE schemaname = current_schema()) AS table_count`) as unknown as { now: unknown; tableCount: number }[];
     const ms = Date.now() - t0;
     return c.json({
       ok: true,
@@ -554,9 +622,16 @@ app.post("/api/internal/rebuild-dashboard-snapshot", async (c) => {
       "SELECT COUNT(*) AS n FROM dashboard_snapshot",
     ).first<{ n: number }>();
     await c.var.DB.prepare("DELETE FROM dashboard_snapshot").run();
+    // Rides along: the only nightly clean-up there is.
+    const { pruneIdempotencyKeys } = await import("./lib/idempotency");
+    const keysRemoved = await pruneIdempotencyKeys(c.var.DB).catch((err) => {
+      console.warn("[rebuild-dashboard-snapshot] idempotency keys not removed:", err);
+      return null;
+    });
     return c.json({
       ok: true,
       tenantsInvalidated: beforeRes?.n ?? 0,
+      keysRemoved,
       elapsedMs: Date.now() - t0,
       note: "Snapshots invalidated; next /api/dashboard/overview read re-computes per tenant.",
     });
@@ -565,6 +640,83 @@ app.post("/api/internal/rebuild-dashboard-snapshot", async (c) => {
     return c.json({ ok: false, error: "rebuild failed" }, 500);
   }
 });
+
+// Once a night, build the report copies the morning's first readers would
+// otherwise wait for (.github/workflows/warm-daily.yml). Same CRON_SECRET
+// pattern as warm-lists; same compute and copy keys as the live handlers
+// (lib/warm-daily.ts), so no figure changes.
+app.post("/api/internal/warm-daily", async (c) => {
+  const expected = c.env.CRON_SECRET;
+  if (!expected || expected.length < 16) {
+    console.error("[warm-daily] CRON_SECRET unset or too short — refusing");
+    return c.json({ ok: false, error: "service unavailable" }, 503);
+  }
+  const given = c.req.header("x-cron-secret") || "";
+  if (!(await constantTimeEqual(given, expected))) {
+    return c.json({ ok: false, error: "forbidden" }, 403);
+  }
+  const t0 = Date.now();
+  const { DEFAULT_ORG_ID } = await import("./lib/tenant");
+  const { warmDaily, warmDailyPaths } = await import("./lib/warm-daily");
+  const { runningMonthYm } = await import("./lib/labour-to-date");
+  // One report per call when asked (?only=pl-trend or body {"only":[...]}):
+  // the cash flow forecast alone has measured 55-105s on prod, so the cron
+  // dispatches each target as its own request instead of one giant call.
+  let only: string[] = [];
+  try {
+    const body = (await c.req.json().catch(() => ({}))) as { only?: unknown };
+    if (Array.isArray(body.only)) only = body.only.map(String);
+  } catch { /* empty body */ }
+  const q = (c.req.query("only") || "").trim();
+  if (q) only = only.concat(q.split(","));
+  const paths = warmDailyPaths(runningMonthYm()).filter(
+    ([name]) => only.length === 0 || only.some((o) => name.startsWith(o)),
+  );
+  const { warmed, failed } = await warmDaily(c.var.DB, c.env, DEFAULT_ORG_ID, paths);
+  const elapsedMs = Date.now() - t0;
+  console.log(
+    `[warm-daily] ${elapsedMs}ms warmed=[${warmed.map((w) => `${w.name} ${w.ms}ms`).join(", ")}] failed=[${failed.map((f) => f.name).join(", ")}]`,
+  );
+  return c.json({ ok: true, elapsedMs, warmed, failed });
+});
+
+// Owner 2026-12-26: complete every job card someone DID scan but the old
+// every-piece rule left hanging ("以前旧卡 scan 到一半…全部 mark complete").
+// Dry-run by default — the owner reads the list, says the word, THEN the
+// workflow re-dispatches with {"apply":true}. The write path is the scan's
+// own (rollup + WIP/labour/material cascade), dated the day of the scan.
+app.post("/api/internal/complete-partial-scans", async (c) => {
+  const expected = c.env.CRON_SECRET;
+  if (!expected || expected.length < 16) {
+    console.error("[complete-partial-scans] CRON_SECRET unset or too short — refusing");
+    return c.json({ ok: false, error: "service unavailable" }, 503);
+  }
+  const given = c.req.header("x-cron-secret") || "";
+  if (!(await constantTimeEqual(given, expected))) {
+    return c.json({ ok: false, error: "forbidden" }, 403);
+  }
+  let apply = false;
+  try {
+    apply = ((await c.req.json()) as { apply?: unknown })?.apply === true;
+  } catch { /* empty body = dry run */ }
+  const { DEFAULT_ORG_ID } = await import("./lib/tenant");
+  const { completePartialScans } = await import("./lib/complete-partial-scans");
+  const t0 = Date.now();
+  const out = await completePartialScans(c.var.DB, DEFAULT_ORG_ID, apply, () => Date.now() - t0 < 60_000);
+  if (out.completed.length > 0 || out.finishedOrders.length > 0) {
+    const { invalidateProductionListCaches } = await import("./lib/po-list-cache");
+    await invalidateProductionListCaches(c, DEFAULT_ORG_ID).catch((err) =>
+      console.warn("[complete-partial-scans] the sheets were not refreshed", err),
+    );
+  }
+  console.log(
+    `[complete-partial-scans] dryRun=${out.dryRun} count=${out.count} completed=${out.completed.length} finished=${out.finishedOrders.length} posted=${out.goodsPosted} skipped=${out.skipped.length} left=${out.remaining} in ${Date.now() - t0}ms`,
+  );
+  return c.json({ ok: true, ...out });
+});
+
+// Seconds of a 5-minute tick the warm job may use before it leaves the rest.
+const WARM_BUDGET_MS = 20_000;
 
 // Pre-warm the heavy list snapshots so the Delivery + Production pages never hit
 // the empty-snapshot cold recompute (~25s) after a deploy busts the caches. Same
@@ -584,8 +736,19 @@ app.post("/api/internal/warm-lists", async (c) => {
     return c.json({ ok: false, error: "forbidden" }, 403);
   }
   const t0 = Date.now();
+  const hasTime = () => Date.now() - t0 < WARM_BUDGET_MS;
+  const slot = Math.floor(t0 / 300_000);
   const { DEFAULT_ORG_ID } = await import("./lib/tenant");
   const out: Record<string, unknown> = {};
+  const warm = { warmed: [] as string[], skipped: [] as string[], deferred: [] as string[], failed: [] as string[] };
+  // "warmed" = rebuilt on this tick; "skipped" = the stored copy was still current.
+  const note = (name: string, rebuilt: boolean) => warm[rebuilt ? "warmed" : "skipped"].push(name);
+  const fail = (name: string, e: unknown) => {
+    console.error(`[warm-lists] ${name} failed:`, e);
+    out[name] = { ok: false };
+    warm.failed.push(name);
+  };
+  const steps: [string, () => Promise<void>][] = [];
   // 1. The production lists (Planning, each department sheet) are not built
   // here: the copies were stored under a name no page asks for
   // (BUG-2026-12-25-940). Bring this back once a department list is small
@@ -595,25 +758,34 @@ app.post("/api/internal/warm-lists", async (c) => {
   // paid an ~8s cold recompute and the slowest hit the client's 30s abort.
   // Same cold-snapshot class as the dept sheet (#167), just a different
   // endpoint the warm cron never covered.
-  try {
-    const { warmOverdueCounts } = await import("./routes/production-orders");
-    const { DEPT_ORDER } = await import("./lib/lead-times");
-    const r = await warmOverdueCounts(c, DEPT_ORDER, DEFAULT_ORG_ID);
-    out.overdueCounts = { ok: r.failed.length === 0, warmed: r.warmed, failed: r.failed };
-  } catch (e) {
-    console.error("[warm-lists] overdueCounts failed:", e);
-    out.overdueCounts = { ok: false };
-  }
+  steps.push(["overdueCounts", async () => {
+    try {
+      const { warmOverdueCounts } = await import("./routes/production-orders");
+      const { DEPT_ORDER } = await import("./lib/lead-times");
+      const r = await warmOverdueCounts(c, DEPT_ORDER, DEFAULT_ORG_ID, { from: slot, hasTime });
+      out.overdueCounts = { ok: r.failed.length === 0, warmed: r.warmed, failed: r.failed };
+      if (r.warmed) warm.warmed.push(`overdueCounts x${r.warmed}`);
+      if (r.skipped) warm.skipped.push(`overdueCounts x${r.skipped}`);
+      if (r.deferred) warm.deferred.push(`overdueCounts x${r.deferred}`);
+      if (r.failed.length) warm.failed.push(`overdueCounts x${r.failed.length}`);
+    } catch (e) {
+      fail("overdueCounts", e);
+    }
+  }]);
 
   // 2. Delivery-orders list value map (keeps the DO list warm post-deploy too).
-  try {
-    const { loadDoValueMapCached } = await import("./lib/do-value");
-    const m = await loadDoValueMapCached(c.var.DB, DEFAULT_ORG_ID, c);
-    out.doValueMap = { ok: true, entries: m.size };
-  } catch (e) {
-    console.error("[warm-lists] doValueMap failed:", e);
-    out.doValueMap = { ok: false };
-  }
+  steps.push(["doValueMap", async () => {
+    try {
+      const { loadDoValueMapCached } = await import("./lib/do-value");
+      let rebuilt = false;
+      // No context: with one a slow probe hands back the old copy and rebuilds after this step.
+      const m = await loadDoValueMapCached(c.var.DB, DEFAULT_ORG_ID, undefined, () => (rebuilt = true));
+      out.doValueMap = { ok: true, entries: m.size };
+      note("doValueMap", rebuilt);
+    } catch (e) {
+      fail("doValueMap", e);
+    }
+  }]);
   // 3. Daily Report (compliance) — the ~6s cold-recompute one. Warm today's key
   // so the first open of the day never blocks.
   //
@@ -621,36 +793,151 @@ app.post("/api/internal/warm-lists", async (c) => {
   // thing that read the warmed `<date>` key was `GET /api/reports/brief.json`,
   // which had no caller and is gone. The HTML brief caches under `<date>|html`
   // and was never served by this warmer.
-  try {
-    const { warmComplianceReport } = await import("./routes/reports");
-    out.compliance = await warmComplianceReport(c, DEFAULT_ORG_ID);
-  } catch (e) {
-    console.error("[warm-lists] reports failed:", e);
-    out.compliance = { ok: false };
-  }
+  steps.push(["compliance", async () => {
+    try {
+      const { warmComplianceReport } = await import("./routes/reports");
+      const r = await warmComplianceReport(c, DEFAULT_ORG_ID);
+      out.compliance = r;
+      if (r.ok) note("compliance", !!r.rebuilt);
+      else warm.failed.push("compliance");
+    } catch (e) {
+      fail("compliance", e);
+    }
+  }]);
   // 4. Missed-target alert — every dashboard open asks for it, and the first ask
   // of the day ran the department-revenue query past the client's timeout.
-  try {
-    const { warmMissedTarget } = await import("./routes/dashboard-overview");
-    await warmMissedTarget(c, DEFAULT_ORG_ID, { awaitStale: true });
-    out.missedTarget = { ok: true };
-  } catch (e) {
-    console.error("[warm-lists] missedTarget failed:", e);
-    out.missedTarget = { ok: false };
-  }
-  // 5. The revenue card for this month and last month: a cold call took 20-30 s.
-  try {
-    const { warmRevenueSplit, revenueSplitWarmPeriods } = await import("./routes/dashboard-overview");
-    const today = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
-    for (const period of revenueSplitWarmPeriods(today)) {
-      await warmRevenueSplit(c, DEFAULT_ORG_ID, period, { awaitStale: true });
+  steps.push(["missedTarget", async () => {
+    try {
+      const { warmMissedTarget } = await import("./routes/dashboard-overview");
+      let rebuilt = false;
+      const onBuild = () => (rebuilt = true);
+      await warmMissedTarget(c, DEFAULT_ORG_ID, { awaitStale: true, onBuild });
+      out.missedTarget = { ok: true };
+      note("missedTarget", rebuilt);
+    } catch (e) {
+      fail("missedTarget", e);
     }
-    out.revenueSplit = { ok: true };
-  } catch (e) {
-    console.error("[warm-lists] revenueSplit failed:", e);
-    out.revenueSplit = { ok: false };
+  }]);
+  // 5. The revenue card for this month and last month: a cold call took 20-30 s.
+  const { warmRevenueSplit, revenueSplitWarmPeriods } = await import("./routes/dashboard-overview");
+  const today = new Date(t0 + 8 * 3_600_000).toISOString().slice(0, 10);
+  for (const period of revenueSplitWarmPeriods(today)) {
+    const name = `revenueSplit ${period}`;
+    steps.push([name, async () => {
+      try {
+        let rebuilt = false;
+        const onBuild = () => (rebuilt = true);
+        await warmRevenueSplit(c, DEFAULT_ORG_ID, period, { awaitStale: true, onBuild });
+        note(name, rebuilt);
+      } catch (e) {
+        fail(name, e);
+      }
+    }]);
   }
-  return c.json({ ok: true, elapsedMs: Date.now() - t0, ...out });
+  // 6. The printed codes of the cards made since the last tick, so a scan finds
+  // its card without reading every card of the department.
+  steps.push(["barcodes", async () => {
+    try {
+      const { addMissingBarcodes } = await import("./lib/card-barcodes");
+      const r = await addMissingBarcodes(c.var.DB, hasTime);
+      out.barcodes = { ok: true, ...r };
+      note("barcodes", r.added > 0);
+    } catch (e) {
+      fail("barcodes", e);
+    }
+  }]);
+  // 7. The goods of orders that were finished while the posting of those goods
+  // failed: without this they never show in stock.
+  steps.push(["finishedGoods", async () => {
+    try {
+      const { finishOrdersLeft } = await import("./lib/finish-left-orders");
+      const { finishFibreLeft } = await import("./lib/fibre-with-packing");
+      // Packed orders with only Fibre open come first: this finishes them. Goods
+      // that are left are posted also when that fails.
+      const fibre = await finishFibreLeft(c.var.DB, hasTime).catch((e) => {
+        console.error("[warm-lists] finishFibreLeft failed", e);
+        warm.failed.push("fibreWithPacking");
+        return { orders: 0, older: 0, cards: [] };
+      });
+      const r = await finishOrdersLeft(c.var.DB);
+      const { takeLeftGoodsOffFloor } = await import("./lib/floor-left");
+      const offFloor = await takeLeftGoodsOffFloor(c.var.DB);
+      if (r.done > 0 || fibre.cards.length > 0) {
+        const { fireAndForgetSyncJc, invalidateProductionCachesAfterScan } = await import("./routes/production-orders/_helpers");
+        for (const { po, card } of fibre.cards) await fireAndForgetSyncJc(c, card, po);
+        await invalidateProductionCachesAfterScan(c);
+      }
+      out.finishedGoods = { ok: r.failed === 0, ...r, offFloor, fibreWithPacking: fibre.orders, fibreOlder: fibre.older };
+      if (r.failed > 0) warm.failed.push(`finishedGoods x${r.failed}`);
+      else note("finishedGoods", r.done > 0);
+    } catch (e) {
+      fail("finishedGoods", e);
+    }
+  }]);
+  // 8. What each department finished per day: the Scan page of every phone, Floor
+  // Live and the dashboards read this one copy.
+  steps.push(["deptCompleted", async () => {
+    try {
+      const { deptCompletedByDay } = await import("./lib/dept-completed");
+      const days = await deptCompletedByDay(c, DEFAULT_ORG_ID, { awaitStale: true });
+      out.deptCompleted = { ok: true, days: days.length };
+      note("deptCompleted", true);
+    } catch (e) {
+      fail("deptCompleted", e);
+    }
+  }]);
+  // 9. Every worker's own Home, History and My Pay, before the shift starts.
+  steps.push(["workerPages", async () => {
+    try {
+      const { warmWorkerPages } = await import("./routes/worker");
+      const r = await warmWorkerPages(c.var.DB, hasTime);
+      if (!r) return;
+      out.workerPages = { ok: r.failed === 0, ...r };
+      if (r.failed > 0) warm.failed.push(`workerPages x${r.failed}`);
+      else note("workerPages", r.made > 0);
+      if (r.made + r.failed < r.due) warm.deferred.push(`workerPages x${r.due - r.made - r.failed}`);
+    } catch (e) {
+      fail("workerPages", e);
+    }
+  }]);
+  // 10. A bulk change of the AI that stopped part way: the person is told, once.
+  steps.push(["aiStopped", async () => {
+    try {
+      const { tellStoppedBulks } = await import("./lib/mcp-bulk-stopped");
+      note("aiStopped", (await tellStoppedBulks(c.var.DB)) > 0);
+    } catch (e) {
+      fail("aiStopped", e);
+    }
+  }]);
+  // Hours and docks of punches whose work was cut off or failed. This is pay, so it
+  // does not take turns with the others: always first, one short question when there
+  // is nothing.
+  try {
+    const { finishPunchesLeft } = await import("./lib/after-punch");
+    const r = await finishPunchesLeft(c.var.DB, hasTime);
+    out.punches = { ok: r.failed === 0, ...r };
+    if (r.failed > 0) warm.failed.push(`punches x${r.failed}`);
+    else note("punches", r.done > 0);
+  } catch (e) {
+    fail("punches", e);
+  }
+  // No step starts past the budget; a different one goes first in each 5-minute
+  // slot, so none is left out every time.
+  const first = slot % steps.length;
+  for (const [name, step] of [...steps.slice(first), ...steps.slice(0, first)]) {
+    if (hasTime()) await step();
+    else warm.deferred.push(name);
+  }
+  // Read by the health report: a step that keeps failing must not go unnoticed.
+  await import("./lib/background-run")
+    .then((m) => m.keepRun(c.env.SESSION_CACHE, warm.failed, warm.deferred))
+    .catch((e) => console.warn("[warm-lists] the run was not noted:", e));
+  const elapsedMs = Date.now() - t0;
+  console.log(
+    `[warm-lists] ${elapsedMs}ms ` +
+      Object.entries(warm).map(([k, v]) => `${k}=[${v.join(", ")}]`).join(" "),
+  );
+  return c.json({ ok: true, elapsedMs, ...out, warm });
 });
 
 // Sprint 4 — email outbox drain cron entry. Same CRON_SECRET pattern as
@@ -735,6 +1022,39 @@ app.post("/api/internal/process-email-outbox", async (c) => {
   }
 });
 
+// Hookka's own health report to the IT Hub, every 5 minutes from the timer
+// worker (agent-heartbeat-worker). Always 200 past the secret check: a hub that
+// is down must not fail the tick. A test site never reports as the live one.
+app.post("/api/internal/health-hub-report", async (c) => {
+  const expected = c.env.CRON_SECRET;
+  if (!expected || expected.length < 16) {
+    console.error("[health-hub-report] CRON_SECRET unset or too short — refusing");
+    return c.json({ ok: false, error: "service unavailable" }, 503);
+  }
+  const given = c.req.header("x-cron-secret") || "";
+  if (!(await constantTimeEqual(given, expected))) {
+    return c.json({ ok: false, error: "forbidden" }, 403);
+  }
+  if (isPreviewHostname(c.req.url)) return c.json({ ok: true, sent: false, reason: "test site" });
+  try {
+    const { sendHealthToHub } = await import("./lib/health-hub");
+    const { measureHealthBanner, measureEndpoints, measureErrorPlaces, measureScanTimes, measureSlowTimes } = await import("./routes/admin-health");
+    const result = await sendHealthToHub(c.env, {
+      db: c.var.DB,
+      measureBanner: () => measureHealthBanner(c.env),
+      measureEndpoints: () => measureEndpoints(c.env),
+      measureSlowTimes: () => measureSlowTimes(c.env, c.var.DB),
+      measureErrorPlaces: () => measureErrorPlaces(c.env),
+      measureScanTimes: () => measureScanTimes(c.env),
+      readBackground: async () => (await import("./lib/background-run")).readRun(c.env.SESSION_CACHE),
+    });
+    return c.json({ ok: true, ...result });
+  } catch (e) {
+    console.warn("[health-hub-report] failed:", e instanceof Error ? e.message : e);
+    return c.json({ ok: true, sent: false, reason: "failed" });
+  }
+});
+
 // P2 follow-up — audit_dlq replay sweeper. Sprint 2 added the audit_dlq
 // table + writer in production-orders.ts (job_card_events batch failures
 // land there), but rows accumulated forever with no replay path. This
@@ -789,37 +1109,9 @@ app.post("/api/internal/nightly-pi-gl-backfill", async (c) => {
   if (!(await constantTimeEqual(given, expected))) {
     return c.json({ ok: false, error: "forbidden" }, 403);
   }
-  try {
-    const result = await backfillPiGlPostings(c.var.DB, "hookka", {});
-    if (result.failed > 0) {
-      console.error("[nightly-pi-gl-backfill] some PIs failed to post:", result.failures);
-    }
-    // GL self-heal sweeps (owner rule 2026-07-23 「以后不要有这个原因」):
-    // cancelled invoices whose reversal never landed (BUG-2026-07-23-002)
-    // and other-party bills whose creation GL never landed
-    // (BUG-2026-07-23-003). Both idempotent; best-effort so a sweep error
-    // never kills the PI backfill result.
-    let cancelSweep: unknown = null;
-    let opbSweep: unknown = null;
-    try {
-      const { sweepCancelledInvoiceReversals } = await import("./routes/invoices");
-      cancelSweep = await sweepCancelledInvoiceReversals(c.var.DB, true);
-    } catch (e) {
-      console.error("[nightly-gl-selfheal] cancel-reversal sweep failed:", e);
-      cancelSweep = { error: String(e) };
-    }
-    try {
-      const { sweepOtherPartyBillGl } = await import("./routes/accounting");
-      opbSweep = await sweepOtherPartyBillGl(c.var.DB, "hookka", true);
-    } catch (e) {
-      console.error("[nightly-gl-selfheal] other-party-bill sweep failed:", e);
-      opbSweep = { error: String(e) };
-    }
-    return c.json({ ok: true, ...result, cancelSweep, opbSweep });
-  } catch (e) {
-    console.error("[nightly-pi-gl-backfill] error:", e);
-    return c.json({ ok: false, error: "backfill failed" }, 500);
-  }
+  // Each part runs on its own and says so (lib/nightly-gl-post.ts).
+  const r = await runNightlyGlPostings(c.var.DB, "hookka");
+  return c.json(r, r.ok ? 200 : 500);
 });
 
 // Nightly AR/AP running-counter rebuild (owner rule 2026-07-06 「让他不会漂」).
@@ -1038,9 +1330,9 @@ app.post("/api/internal/backup-prune", async (c) => {
 // session — the same pattern as /api/qc-pending/trigger above. Closes every
 // prior-day forgotten punch (clocked in, never out) at shift end as a NORMAL
 // shift, flagged in Attendance — even for workers who are absent the next day
-// (the per-clock-in self-heal in routes/worker.ts can't reach those). Idempotent
+// (the per-clock-in self-heal can't reach those). Idempotent
 // via the `clockOut IS NULL` guard. Workflow: .github/workflows/auto-clockout.yml
-// (~00:30 MYT). Runtime logic is autoCloseStalePunches in routes/worker.ts.
+// (~00:30 MYT). Runtime logic is autoCloseStalePunches in lib/after-punch.ts.
 app.post("/api/internal/auto-clockout", async (c) => {
   const expected = c.env.CRON_SECRET;
   if (!expected || expected.length < 16) {
@@ -1052,7 +1344,7 @@ app.post("/api/internal/auto-clockout", async (c) => {
     return c.json({ ok: false, error: "forbidden" }, 403);
   }
   try {
-    const { autoCloseStalePunches } = await import("./routes/worker");
+    const { autoCloseStalePunches } = await import("./lib/after-punch");
     const result = await autoCloseStalePunches(c.var.DB);
     return c.json({ ok: true, ...result });
   } catch (err) {
@@ -1144,7 +1436,7 @@ app.post("/api/internal/meetings-directory", async (c) => {
     console.error("[meetings-directory] CRON_SECRET unset or too short — refusing");
     return c.json({ ok: false, error: "not configured" }, 503);
   }
-  if ((c.req.header("x-cron-secret") || "") !== expected) return c.json({ ok: false, error: "forbidden" }, 403);
+  if (!(await constantTimeEqual(c.req.header("x-cron-secret") || "", expected))) return c.json({ ok: false, error: "forbidden" }, 403);
   try {
     return c.json({ ok: true, ...(await pushMeetingsDirectory(c.env, c.var.DB as never)) });
   } catch (e) {
@@ -1282,7 +1574,7 @@ import organisations from "./routes/organisations";
 import salesOrders from "./routes/sales-orders";
 import stockAllocations from "./routes/stock-allocations";
 import purchaseOrders from "./routes/purchase-orders";
-import purchaseInvoices, { backfillPiGlPostings } from "./routes/purchase-invoices";
+import purchaseInvoices from "./routes/purchase-invoices";
 import creditNotes from "./routes/credit-notes";
 import debitNotes from "./routes/debit-notes";
 import eInvoices from "./routes/e-invoices";
@@ -1296,9 +1588,9 @@ import packingLists from "./routes/packing-lists";
 // credential; auth bypass via PUBLIC_PREFIXES in lib/auth-middleware.ts).
 // Transitions reuse applyDeliveryOrderUpdate, the exact office PUT path.
 import publicDoQr from "./routes/public-do-qr";
-// Public rack STOCK-IN scan flow (no login — the token is the plain rack id;
-// auth bypass via PUBLIC_PREFIXES "/api/public/rack-qr/" in lib/auth-middleware.ts).
-// Writes via the SAME buildRackStockInStatements helper the worker route uses.
+// Rack STOCK-IN from a rack's QR page. Reads are public (PUBLIC_PREFIXES
+// "/api/public/rack-qr/" in lib/auth-middleware.ts); stock-in needs a sign-in.
+// Writes via the same stockInToRack (lib/rack-stock-in.ts) as the worker route.
 import publicRackQr from "./routes/public-rack-qr";
 // Public packing-sticker → RACK assignment (no login — the unguessable 64-hex
 // job_card qr_token IS the credential; auth bypass via PUBLIC_PREFIXES
@@ -1375,6 +1667,7 @@ import floorLive from "./routes/floor-live";
 import dashboardFinance from "./routes/dashboard-finance";
 import kpi from "./routes/kpi";
 import itSupport from "./routes/it-support";
+import workerAccountRemoval from "./routes/worker-account-removal";
 import meetings, { publicMeetings, pushMeetingsDirectory } from "./routes/meetings";
 import connectLogin from "./routes/connect-login";
 // Phase C #4 quick-win — MDM duplicate-detection review queue.
@@ -1382,7 +1675,7 @@ import mdm from "./routes/mdm";
 // Phase B.4 — file_assets storage (Supabase Storage-backed; was R2 before
 // the storage-supabase-migration). Returns 503 until SUPABASE_PROJECT_REF
 // + SUPABASE_SERVICE_KEY are configured; see docs/DR-RUNBOOK.md.
-import files from "./routes/files";
+import files, { KEPT_PICTURE } from "./routes/files";
 // Web Push — Worker Portal notifications. Mounted at /api/push BEFORE the auth
 // gate (each handler self-auths via worker token / push-cron secret).
 import push from "./routes/push";
@@ -1427,6 +1720,7 @@ import lorries from "./routes/lorries";
 import maintenanceLogs from "./routes/maintenance-logs";
 import mrp from "./routes/mrp";
 import notifications from "./routes/notifications";
+import shell from "./routes/shell";
 import payroll from "./routes/payroll";
 import payRules from "./routes/pay-rules";
 import payslips from "./routes/payslips";
@@ -1479,13 +1773,26 @@ import mailCenter from "./routes/mail-center";
 // across browsers/users via the backend; personal layout stays in localStorage.
 import datagridLayouts from "./routes/datagrid-layouts";
 import { announcementsAdmin, announcementsWorker } from "./routes/announcements";
+import { contentReportsOffice, contentReportsWorker } from "./routes/content-reports";
 import orderPieces from "./routes/order-pieces";
 import { workOrdersAdmin, workOrdersWorker } from "./routes/work-orders";
 import { registerEntityAudit } from "./lib/entity-audit-routes";
+import { sheetsLookAfterSave } from "./lib/po-list-cache";
 
 // Audit trail (owner 2026-12-13): who / when / what changed around the watched
 // writes. Must sit after auth + tenant and before the routes it watches.
 registerEntityAudit(app);
+
+// Their saves change cards or orders on the production sheets without saying so.
+for (const group of [
+  "warehouse", "public/rack-qr", "public/rack-write", "outsource-issues", "worker/outsource-issues", "order-pieces",
+  "planning", "agents", "service-orders", "production-leadtimes", "production/leadtimes",
+  "production/sync-jobcards-from-bom", "bom", "qc-pending",
+]) {
+  app.use(`/api/${group}/*`, sheetsLookAfterSave);
+}
+app.on("DELETE", "/api/workers/:id", sheetsLookAfterSave); // takes the name off the cards
+app.on("POST", ["/api/worker/packing-rack", "/api/worker/rack-bulk-stock-in"], sheetsLookAfterSave); // racks set on the phone
 
 app.route("/api/customers", customers);
 app.route("/api/mail-center", mailCenter);
@@ -1505,6 +1812,8 @@ app.route("/api/worker-auth", workerAuth);
 // wins matching (same reasoning as the /api/worker-auth ordering note).
 app.route("/api/announcements", announcementsAdmin);
 app.route("/api/worker/announcements", announcementsWorker);
+app.route("/api/worker/content-reports", contentReportsWorker);
+app.route("/api/content-reports", contentReportsOffice);
 app.route("/api/worker/outsource-issues", outsourceIssuesWorker);
 app.route("/api/outsource-issues", outsourceIssuesAdmin);
 // Production Order documents (PRD-YYMM-NNN). Worker half first, as above.
@@ -1514,6 +1823,7 @@ app.route("/api/order-pieces", orderPieces);
 // Worker portal (mobile /worker pages). MUST mount AFTER /api/worker-auth so
 // the more-specific prefix wins matching — `/api/worker-auth/login` would
 // otherwise be a prefix-match for `/api/worker` if order flipped.
+app.route("/api/worker/account-removal", workerAccountRemoval);
 app.route("/api/worker", workerPortal);
 app.route("/api/departments", departments);
 app.route("/api/customer-hubs", customerHubs);
@@ -1705,6 +2015,7 @@ app.route("/api/lorries", lorries);
 app.route("/api/maintenance-logs", maintenanceLogs);
 app.route("/api/mrp", mrp);
 app.route("/api/notifications", notifications);
+app.route("/api/shell", shell);
 app.route("/api/payroll", payroll);
 app.route("/api/pay-rules", payRules);
 app.route("/api/payslips", payslips);
@@ -1804,6 +2115,7 @@ app.route("/api/assistant", assistant);
 import agentConsole from "./routes/agent-console";
 import { BUILD_COMMIT } from "./build-stamp";
 import { isPreviewHostname, pickDbUrl } from "./lib/db-url";
+import { scopeEnv } from "./lib/site-scope";
 import mcp, { wellKnown as mcpWellKnown, setMcpApp } from "./routes/mcp";
 import mcpAdmin from "./routes/mcp-admin";
 import { internal as mcpProactiveInternal, publicRoutes as mcpProactivePublic, me as mcpProactiveMe } from "./routes/mcp-proactive";
@@ -1859,16 +2171,7 @@ app.onError((err, c) => {
   // operator, to any uptime monitor, and in the error budget. 503 + Retry-After
   // says "try again", which is the truth.
   if (isTransientDbError(err)) {
-    return c.json(
-      {
-        success: false,
-        error: "The database is briefly unavailable. Please try again.",
-        transient: true,
-        ref,
-      },
-      503,
-      { "Retry-After": "2" },
-    );
+    return databaseAway(c, ref);
   }
 
   // Response SHAPE preserved so the frontend's existing FetchJsonError handling

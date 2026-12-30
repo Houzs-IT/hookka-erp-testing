@@ -30,6 +30,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
+import { InfoNote } from "@/components/ui/info-note";
+import { onPhonePage } from "@/lib/phone-page";
 import { DataGrid, type Column } from "@/components/ui/data-grid";
 import { DeferredBlock } from "@/components/ui/deferred-block";
 import {
@@ -197,7 +199,10 @@ type FgBatchOpt = { id: string; productCode: string; productName: string; remain
 type Tab = "pending" | "history" | "templates";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
-const STAGE_LABEL: Record<Stage, string> = { RM: "IQC (Raw Material)", WIP: "IPQC (In-Process)", FG: "OQC (Finished Goods)" };
+const STAGE_LABEL: Record<Stage, string> = { RM: "Goods received", WIP: "In production", FG: "Before delivery" };
+// A stored-material check is stage RM too, but nothing was received.
+const stageLabel = (i: { stage: Stage | null; rmCheckKind?: string }) =>
+  i.rmCheckKind === "STORED" ? "Stored material" : i.stage ? STAGE_LABEL[i.stage] : "";
 const CATEGORY_LABEL: Record<ItemCategory, string> = { SOFA: "Sofa", BEDFRAME: "Bed Frame", ACCESSORY: "Accessory", GENERAL: "General" };
 const SEVERITY_COLOR: Record<Severity, string> = {
   MINOR: "bg-yellow-100 text-yellow-800 border-yellow-200",
@@ -240,32 +245,36 @@ function fmtSlot(iso: string): string {
 // ─── Component ───────────────────────────────────────────────────────────────
 export default function QualityPage() {
   const [tab, setTab] = useState<Tab>("pending");
+  const [phone] = useState(onPhonePage);
 
   return (
     <div className="space-y-4 p-4">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="flex items-center gap-2 text-2xl font-semibold">
-            <ShieldCheck className="size-7 text-amber-700" />
-            QA / Quality Management
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            IQC once per goods receipt · IPQC twice daily per working department · OQC sampled
-            against the sales order · 🔶 issue tags · checklist templates
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="flex items-center gap-2 text-2xl font-semibold">
+              <ShieldCheck className="size-7 text-amber-700" />
+              QA / Quality Management
+            </h1>
+            <InfoNote label="What is checked, and when">
+              Goods received: once for each goods receipt. Stored material: every day, the oldest batches drawn for production, and the
+              store itself. In production: twice a day for each working department. Before delivery: a sample of
+              finished units, checked against the sales order. Also issue tags and checklists.
+            </InfoNote>
+          </div>
         </div>
       </div>
 
       <div className="border-b border-gray-200">
         <div className="flex gap-2">
           <TabButton active={tab === "pending"} onClick={() => setTab("pending")} icon={<Clock className="size-4" />}>
-            Pending Inspections
+            {phone ? "To do" : "Pending Inspections"}
           </TabButton>
           <TabButton active={tab === "history"} onClick={() => setTab("history")} icon={<ClipboardCheck className="size-4" />}>
-            Inspection History
+            {phone ? "History" : "Inspection History"}
           </TabButton>
           <TabButton active={tab === "templates"} onClick={() => setTab("templates")} icon={<FileText className="size-4" />}>
-            Templates
+            {phone ? "Checklists" : "Templates"}
           </TabButton>
         </div>
       </div>
@@ -283,7 +292,7 @@ function TabButton({
   return (
     <button
       onClick={onClick}
-      className={`flex items-center gap-2 border-b-2 px-4 py-2 text-sm font-medium transition-colors ${
+      className={`flex items-center gap-2 border-b-2 px-4 max-md:gap-1 max-md:px-2 py-2 text-sm font-medium transition-colors ${
         active
           ? "border-amber-700 text-amber-700"
           : "border-transparent text-muted-foreground hover:text-foreground"
@@ -330,6 +339,7 @@ function PendingTab() {
         created?: number; skipped?: number; skippedNoActivity?: number;
         rmCreated?: number; rmReceipts?: number; rmNoTemplate?: number;
         fgCreated?: number; fgUnits?: number; fgUnresolved?: number;
+        storedCreated?: number; storedBatchesIssued?: number; storedNoTemplate?: number; checksFailed?: number;
       };
       if (!res.ok || !json.success) throw new Error(json.error ?? "Generate failed");
       invalidateCachePrefix("/api/qc-pending");
@@ -346,12 +356,20 @@ function PendingTab() {
         (json.rmNoTemplate ?? 0) > 0
           ? `${json.rmNoTemplate} receipt line group(s) matched NO checklist — tell QC.`
           : "",
+        `Stored material: ${json.storedCreated ?? 0} new, ${json.storedBatchesIssued ?? 0} batch(es) drawn today.`,
+        (json.storedNoTemplate ?? 0) > 0
+          ? `${json.storedNoTemplate} stored-material check(s) matched NO checklist — tell QC.`
+          : "",
+        (json.checksFailed ?? 0) > 0
+          ? `${json.checksFailed} kind(s) of check could not be made because of an error — tell IT.`
+          : "",
         `FG: ${json.fgCreated ?? 0} sampled from ${json.fgUnits ?? 0} unit(s) produced today.`,
         (json.fgUnresolved ?? 0) > 0
           ? `${json.fgUnresolved} unit(s) could not be matched to a sales-order line.`
           : "",
       ].filter(Boolean);
-      toast.success(parts.join(" "));
+      if (json.checksFailed) toast.error(parts.join(" "));
+      else toast.success(parts.join(" "));
     } catch (err) {
       toast.error(`Failed: ${humanizeError(err)}`);
     } finally {
@@ -368,17 +386,17 @@ function PendingTab() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div data-phone-head className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-3">
           <Badge className="text-base">
             {totals?.open ?? inspections.length} open
           </Badge>
-          <span className="text-sm text-muted-foreground">
+          <span className="text-sm text-muted-foreground max-md:hidden">
             {totals?.pending ?? inspections.filter((i) => i.status === "PENDING").length} pending ·{" "}
             {totals?.inProgress ?? inspections.filter((i) => i.status === "IN_PROGRESS").length} in progress
           </span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {resp !== pendingResp && <span className="text-sm text-muted-foreground">Loading...</span>}
           <select
             value={windowDays}
@@ -394,8 +412,12 @@ function PendingTab() {
           </select>
           <Button onClick={onGenerate} disabled={generating}>
             <RefreshCw className={`mr-2 size-4 ${generating ? "animate-spin" : ""}`} />
-            Generate Today's Slot
+            Make today's checks
           </Button>
+          <InfoNote label="What the button makes">
+            Adds today's open checks: one for each department that worked, one for each goods receipt of the last 7 days, stored material
+            drawn for production today, and a sample of the finished units made today. Checks already there are not added twice.
+          </InfoNote>
         </div>
       </div>
 
@@ -410,8 +432,7 @@ function PendingTab() {
       {windowed.shown.length === 0 ? (
         <Card>
           <CardContent className="py-8 text-center text-muted-foreground">
-            No pending inspections. Click <strong>Generate Today's Slot</strong> to create the noon / 4pm batch
-            from active templates.
+            No checks open. Press <strong>Make today's checks</strong> to add them from the checklists.
           </CardContent>
         </Card>
       ) : (
@@ -423,7 +444,7 @@ function PendingTab() {
           <Card>
             <CardHeader>
               <CardTitle className="text-base">
-                Slot: <span className="font-mono">{fmtSlot(slot)}</span>
+                Checks of <span className="font-mono">{fmtSlot(slot)}</span>
                 <span className="ml-3 text-sm font-normal text-muted-foreground">{list.length} item(s)</span>
               </CardTitle>
             </CardHeader>
@@ -467,6 +488,28 @@ function PendingRow({
   onToggle: () => void;
   onRefresh: () => void;
 }) {
+  if (onPhonePage()) {
+    return (
+      <div>
+        <button type="button" onClick={onToggle} aria-expanded={expanded} className="block w-full px-4 py-3 text-left">
+          <span className="flex items-start justify-between gap-2">
+            <span className="min-w-0 break-words text-[15px] font-bold text-[#1F1D1B]">
+              {insp.subjectLabel || deptLabel(insp.deptCode || insp.department)}
+            </span>
+            <span className="shrink-0 text-[13px] font-semibold text-[#8A6A12]">{statusLabel(null, insp.status)}</span>
+          </span>
+          <span className="mt-1 block text-[13px] text-[#374151]">
+            {[stageLabel(insp), deptLabel(insp.deptCode || insp.department), insp.itemCategory ? CATEGORY_LABEL[insp.itemCategory] : ""].filter(Boolean).join(" · ")}
+          </span>
+          <span className="mt-1 flex items-center justify-between text-[13px] text-[#6B7280]">
+            <span>{insp.items.length} things to check · {insp.inspectionNo}</span>
+            <span className="font-bold text-[#6B5C32]">{expanded ? "Close" : "Fill in"}</span>
+          </span>
+        </button>
+        {expanded && <DoInspectionForm insp={insp} onRefresh={onRefresh} onClose={onToggle} />}
+      </div>
+    );
+  }
   return (
     <div>
       <button
@@ -476,8 +519,8 @@ function PendingRow({
       >
         {expanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
         <span className="w-32 font-mono text-xs">{insp.inspectionNo}</span>
-        <Badge className="w-24 text-center">
-          {insp.stage ? STAGE_LABEL[insp.stage as Stage].split(" ")[0] : "—"}
+        <Badge className="w-32 justify-center whitespace-nowrap text-center">
+          {stageLabel(insp) || "—"}
         </Badge>
         <span className="w-32 text-sm">{deptLabel(insp.deptCode || insp.department)}</span>
         <span className="w-24 text-sm">
@@ -802,7 +845,7 @@ function DoInspectionForm({
               {stage !== "RM"
                 ? "Unit drawn for sampling"
                 : isStoredCheck
-                  ? "Stored material drawn for production today"
+                  ? insp.sourceBatchAgeDays == null ? "Raw material store" : "Stored material drawn for production"
                   : `Goods receipt${(insp.sourceGrnNos?.length ?? 0) > 1 ? "s" : ""} to inspect`}
             </div>
             <div className="mt-0.5 font-mono text-sm font-semibold text-amber-900">
@@ -814,8 +857,8 @@ function DoInspectionForm({
                   <>
                     This batch has been in the store for{" "}
                     <strong>{insp.sourceBatchAgeDays} day{insp.sourceBatchAgeDays === 1 ? "" : "s"}</strong>
-                    {insp.sourceGrnNo ? ` — it arrived on ${insp.sourceGrnNo}` : ""}. It passed on
-                    arrival; this check asks whether it is still good now.
+                    {insp.sourceGrnNo ? ` — it arrived on ${insp.sourceGrnNo}` : ""}. This check asks
+                    whether it is still good now.
                   </>
                 ) : (
                   <>A daily look at the store itself, not at one batch.</>
@@ -912,9 +955,9 @@ function DoInspectionForm({
         <div className="divide-y">
           {items.map((item) => (
             <div key={item.id} className="px-3 py-2">
-              <div className="flex items-start gap-3">
+              <div className="flex items-start gap-3 max-md:flex-col max-md:gap-2">
                 <div className="flex-1">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 max-md:flex-wrap">
                     <span className="text-sm font-medium">
                       {item.sequence}. {item.itemName}
                     </span>
@@ -1035,9 +1078,9 @@ function DoInspectionForm({
           <CheckCircle2 className="mr-2 size-4" />
           Submit ({failingItems.length > 0 ? "FAIL" : "PASS"})
         </Button>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-2 max-md:w-full">
           <Input
-            className="w-72"
+            className="w-72 max-md:w-auto max-md:min-w-0 max-md:flex-1"
             placeholder="Skip reason — e.g., No production at this stage today"
             value={skipReason}
             onChange={(e) => setSkipReason(e.target.value)}
@@ -1079,7 +1122,7 @@ function HistoryTab() {
         width: "100px",
         render: (v) => v ? CATEGORY_LABEL[v as ItemCategory] : "—",
       },
-      { key: "department", label: "Dept", width: "120px", render: (_v, row) => deptLabel(row.department) },
+      { key: "department", label: "Dept", width: "120px", filterAccessor: (row) => deptLabel(row.department), render: (_v, row) => deptLabel(row.department) },
       { key: "subjectLabel", label: "Subject", render: (v, row) => v || row.subjectId || "—" },
       { key: "inspectorName", label: "Inspector", width: "140px" },
       {
@@ -1109,6 +1152,7 @@ function HistoryTab() {
       {
         key: "photos",
         label: "Photos",
+        filterAccessor: (row) => row.items.filter((i) => i.photoUrl).length,
         width: "70px",
         align: "right",
         render: (_v, row) => {
@@ -1139,7 +1183,7 @@ function HistoryTab() {
           keyField="id"
           loading={loading}
           onRowClick={(row) => setOpenId((cur) => (cur === row.id ? null : row.id))}
-          emptyMessage="No inspections yet. Generate today's slot from the Pending tab."
+          emptyMessage="No inspections yet. Make today's checks on the first tab."
           gridId="qc-history"
           maxHeight="60vh"
         />

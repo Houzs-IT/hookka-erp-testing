@@ -128,7 +128,9 @@ test("/completed: two heavy reads together, stale-served for a day, keys survive
   assert.doesNotMatch(r, /loadDeptCompletedRange/);
   assert.match(r, /const range = rangeCounts\(days, from, to\);/);
   // Both reads keep serving the last value (refreshing behind it) for a day.
-  assert.equal((r.match(/\{ staleSeconds: DAY \}/g) || []).length, 2);
+  assert.equal((r.match(/\{ staleSeconds: DAY \}/g) || []).length, 1);
+  assert.match(r, /deptCompletedByDay\(c, orgId\),/);
+  assert.match(read("src/api/lib/dept-completed.ts"), /const keep = \{ awaitStale: opts\?\.awaitStale, staleSeconds: 86_400 \};/);
   // The value key is the month, not today's date.
   assert.match(r, /dept-completed:value:\$\{orgId\}:\$\{lo\}:\$\{hiKey\}/);
   const k = read("src/api/lib/kv-cache.ts");
@@ -153,13 +155,15 @@ test("rangeCounts sums the per-day rows over [from, to] per department", async (
 
 test("Floor Live counts use Department Revenue's department-done rows, combined cards included (owner 2026-11-20, item 6)", () => {
   const s = read("src/api/lib/dept-completed.ts");
-  assert.match(s, /import \{ DEPT_DONE_CTES, type DeptRevenueRow \} from "\.\/dept-revenue"/);
+  assert.match(s, /import \{ DEPT_DONE_CTES, DEPT_DONE_SINCE_CTES, [^}]+\} from "\.\/dept-revenue"/);
   assert.match(s, /const PER_PO_DEPT = DEPT_DONE_CTES;/);
   assert.equal((s.match(/FROM dept_done d/g) || []).length, 2);
   assert.doesNotMatch(s, /FROM per_po_dept d/);
   const r = read("src/api/lib/dept-revenue.ts");
-  assert.match(r, /export const DEPT_DONE_CTES = `/);
-  assert.match(r, /`WITH \$\{DEPT_DONE_CTES\}/);
+  // One text for both: every order, or the orders worked on since a day.
+  assert.match(r, /export const DEPT_DONE_CTES = doneCtes\(""\);/);
+  assert.match(r, /export const DEPT_DONE_SINCE_CTES = `\$\{ORDERS_SINCE_CTE\},\$\{doneCtes\(ORDERS_SINCE\)\}`;/);
+  assert.match(r, /`WITH \$\{DEPT_DONE_SINCE_CTES\}/);
   assert.match(r, /order_dept AS \(/);
   assert.match(r, /dept_done AS \(/);
 });

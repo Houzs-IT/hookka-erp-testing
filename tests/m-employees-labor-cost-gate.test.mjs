@@ -13,7 +13,6 @@ import { pathToFileURL } from "node:url";
 import { resolve as resolvePath } from "node:path";
 
 globalThis.React = React;
-globalThis.__BUILD_ID__ = "test";
 register("./tests/_alias-loader.mjs", pathToFileURL("./"));
 register("./tests/_stub-loader.mjs", pathToFileURL("./"));
 const { MemoryRouter } = await import("react-router-dom");

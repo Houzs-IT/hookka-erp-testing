@@ -245,7 +245,7 @@ export function DeliveryPodSheet({ open, doId, doNo, onClose, onSubmit, subtitle
   };
 
   return (
-    <Sheet open={open} onClose={busy ? () => undefined : onClose} title="Proof of delivery">
+    <Sheet unsaved="typed" open={open} onClose={busy ? () => undefined : onClose} title="Proof of delivery">
       <SheetSub>{subtitle}</SheetSub>
       <div style={{ display: "grid", gap: 14 }}>
         <label style={{ display: "block" }}>

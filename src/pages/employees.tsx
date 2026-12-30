@@ -6,6 +6,7 @@ import { usePermissions } from "@/lib/use-permission";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { laborCostInclPayroll, loggedDayShare } from "@/lib/labor-cost-incl-payroll";
 import { isOutsourceWorker, sumOutsourceOffProduction } from "@/lib/labour-to-date";
+import { noPunchDetail, noPunchHeadline, noPunchPeople, noPunchUrl } from "@/lib/scanned-without-punch";
 import { dailyPaidDayEntryCostsSen, dayTypedOt, payslipOtCostSen, premiumDayMults, workerDayEntryCostsSen } from "@/lib/labor-day-cost";
 import { humanizeError, httpWords, serverWords } from "@/lib/humanize-error";
 import { verifiedSave, formatMismatchError } from "@/lib/verified-save";
@@ -34,6 +35,8 @@ import { useToast } from "@/components/ui/toast";
 import { responseErrorMessage } from "@/lib/response-error";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { FrameCard } from "@/components/ui/frame-card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { DataGrid, type Column, type ContextMenuItem } from "@/components/ui/data-grid";
 import { useVirtualGroups } from "@/components/ui/virtual-groups";
@@ -94,6 +97,7 @@ import {
 import { CSV_BOM, csvBlob, csvCell as sharedCsvCell } from "@/lib/csv-cell";
 import { useIdempotencyKeys } from "@/lib/idempotency-key";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
+import { countsForEfficiency } from "@/lib/efficiency-day";
 import { figureOrDash } from "@/lib/loading-figure";
 import { statusLabel, deptLabel } from "@/lib/status-labels";
 
@@ -160,6 +164,8 @@ type Worker = {
   taxCategory?: string | null;
   taxChildReliefSen?: number | null;
   joinDate: string;
+  /** The server left out identity numbers, pay and bank details for this reader. */
+  payHidden?: boolean;
   icNumber: string;
   passportNumber: string;
   nationality: string;
@@ -782,6 +788,8 @@ function NonprodApprovalsCard({
   const [showAllApproved, setShowAllApproved] = useState(false);
   const [showAllRejected, setShowAllRejected] = useState(false);
   const HISTORY_PREVIEW = 5;
+  // The server sends the latest 200 of each list.
+  const countOf = (list: unknown[]) => (list.length >= 200 ? "latest 200" : String(list.length));
   const deptName = useCallback(
     (code: string) =>
       departments.find((d) => d.code === code)?.shortName ||
@@ -920,7 +928,7 @@ function NonprodApprovalsCard({
             {approvedReqs.length > 0 && (
               <>
                 <p className="pt-2 text-[11px] font-semibold uppercase tracking-wide text-[#8A8680]">
-                  Approved adjustments ({approvedReqs.length})
+                  Approved adjustments ({countOf(approvedReqs)})
                 </p>
                 {(showAllApproved ? approvedReqs : approvedReqs.slice(0, HISTORY_PREVIEW)).map((r) => {
                   // Show the APPROVED amount (owner 2026-07-04). If it was a
@@ -983,7 +991,7 @@ function NonprodApprovalsCard({
                     onClick={() => setShowAllApproved((v) => !v)}
                     className="mt-1 text-xs font-medium text-[#6B5C32] hover:underline"
                   >
-                    {showAllApproved ? "Show less" : `Show all ${approvedReqs.length}`}
+                    {showAllApproved ? "Show less" : `Show all (${countOf(approvedReqs)})`}
                   </button>
                 )}
               </>
@@ -994,7 +1002,7 @@ function NonprodApprovalsCard({
             {rejectedReqs.length > 0 && (
               <>
                 <p className="pt-2 text-[11px] font-semibold uppercase tracking-wide text-[#8A8680]">
-                  Rejected ({rejectedReqs.length})
+                  Rejected ({countOf(rejectedReqs)})
                 </p>
                 {(showAllRejected ? rejectedReqs : rejectedReqs.slice(0, HISTORY_PREVIEW)).map((r) => {
                   const totalMin = Math.round((r.hours ?? 0) * 60);
@@ -1027,7 +1035,7 @@ function NonprodApprovalsCard({
                     onClick={() => setShowAllRejected((v) => !v)}
                     className="mt-1 text-xs font-medium text-[#6B5C32] hover:underline"
                   >
-                    {showAllRejected ? "Show less" : `Show all ${rejectedReqs.length}`}
+                    {showAllRejected ? "Show less" : `Show all (${countOf(rejectedReqs)})`}
                   </button>
                 )}
               </>
@@ -1051,6 +1059,7 @@ function WorkingHoursTab({
   departments,
   productionDeptCodes,
   onDateChange,
+  openFor,
 }: {
   workers: Worker[];
   refreshAttendance: (date: string) => void;
@@ -1059,6 +1068,8 @@ function WorkingHoursTab({
   // Reports this tab's selected date range up to EmployeesPage so the
   // page-level summary cards follow the operator's date pick.
   onDateChange?: (from: string, to: string) => void;
+  // Opened from the Attendance reminder: show this person's day, with a row to key the punch in.
+  openFor?: { workerId: string; name: string; date: string };
 }) {
   // Fall back to seed if API hasn't loaded — avoids dropdown flash on first
   // render. After /api/departments resolves, the prop wins and any new
@@ -1092,10 +1103,10 @@ function WorkingHoursTab({
   // window they were last working on instead of being snapped back to
   // today every visit.
   const [dateFrom, setDateFrom] = useState<string>(() =>
-    readPersistedDateRangeThisMonth("employees:working-hours:dateRange").from
+    openFor?.date ?? readPersistedDateRangeThisMonth("employees:working-hours:dateRange").from
   );
   const [dateTo, setDateTo] = useState<string>(() =>
-    readPersistedDateRangeThisMonth("employees:working-hours:dateRange").to
+    openFor?.date ?? readPersistedDateRangeThisMonth("employees:working-hours:dateRange").to
   );
   useEffect(() => {
     writePersistedDateRange("employees:working-hours:dateRange", dateFrom, dateTo);
@@ -1257,6 +1268,10 @@ function WorkingHoursTab({
         });
       }
 
+      if (openFor && lo === openFor.date && hi === openFor.date && !drafts.some((d) => d.workerId === openFor.workerId)) {
+        drafts.push({ workerId: openFor.workerId, date: openFor.date, departmentCode: "", category: "", hours: 0, notes: "", saving: false, saved: false });
+      }
+
       setRows(drafts);
     } catch {
       // Rows of another date range must not stay under this one; the page's notice says it did not load.
@@ -1264,7 +1279,7 @@ function WorkingHoursTab({
     } finally {
       setLoading(false);
     }
-  }, [dateFrom, dateTo, attRulesFor]);
+  }, [dateFrom, dateTo, attRulesFor, openFor]);
 
   // One-shot sync of server entries into local EntryDraft rows on date
   // change. setState here is intentional — the source is external (fetch).
@@ -1700,7 +1715,7 @@ function WorkingHoursTab({
   // These filters narrow the VIEW only — they never change what's saved. An
   // empty, unsaved draft always stays visible so a freshly added row isn't
   // hidden while you're typing into it.
-  const [fltEmployee, setFltEmployee] = useState("");
+  const [fltEmployee, setFltEmployee] = useState(openFor?.name ?? "");
   const [fltDept, setFltDept] = useState("");
   const [fltDate, setFltDate] = useState("");
   const filtersActive = !!(fltEmployee.trim() || fltDept || fltDate);
@@ -1816,8 +1831,8 @@ function WorkingHoursTab({
   return (
     <div className="space-y-4">
       {confirmDialog}
-      <PublicHolidaysCard />
       <NonprodApprovalsCard departments={allDepts} onApproved={() => void refresh()} />
+      <PublicHolidaysCard />
     <Card>
       <CardHeader className="pb-3">
         <div className="flex items-center justify-between flex-wrap gap-3">
@@ -3193,7 +3208,7 @@ function EmployeeMasterTab({
         align: "right",
         sortable: true,
         render: (_value, row) =>
-          <span className="font-medium">{formatRM(row.basicSalarySen)}</span>,
+          <span className="font-medium">{row.payHidden ? "Hidden" : formatRM(row.basicSalarySen)}</span>,
       },
       {
         key: "workingHoursPerDay",
@@ -3238,7 +3253,7 @@ function EmployeeMasterTab({
         sortable: true,
         render: (_value, row) =>
           <span className="font-medium">
-              {row.efficiencyAllowanceSen ? formatRM(row.efficiencyAllowanceSen) : "—"}
+              {row.payHidden ? "Hidden" : row.efficiencyAllowanceSen ? formatRM(row.efficiencyAllowanceSen) : "—"}
             </span>,
       },
       {
@@ -3268,7 +3283,7 @@ function EmployeeMasterTab({
         sortable: true,
         render: (_value, row) =>
           <span className="font-medium">
-              {row.leadershipAllowanceSen ? formatRM(row.leadershipAllowanceSen) : "—"}
+              {row.payHidden ? "Hidden" : row.leadershipAllowanceSen ? formatRM(row.leadershipAllowanceSen) : "—"}
             </span>,
       },
       {
@@ -3292,7 +3307,7 @@ function EmployeeMasterTab({
         width: "150px",
         render: (_value, row) => (
           <span className="text-xs" title="Where this worker's pay is sent">
-            {paymentDestinationLabel(row.paymentMethod, row.bankName, row.bankAccount)}
+            {row.payHidden ? "Hidden" : paymentDestinationLabel(row.paymentMethod, row.bankName, row.bankAccount)}
           </span>
         ),
       },
@@ -3305,7 +3320,7 @@ function EmployeeMasterTab({
           // Cash shows a dash rather than a blank: "—" reads as "not applicable",
           // an empty cell reads as "nobody has filled this in yet".
           const isCash = normalizePaymentMethod(row.paymentMethod) === "CASH";
-          return <span className="text-xs">{isCash ? "—" : row.bankAccount || "—"}</span>;
+          return <span className="text-xs">{row.payHidden ? "Hidden" : isCash ? "—" : row.bankAccount || "—"}</span>;
         },
       },
       {
@@ -3319,6 +3334,7 @@ function EmployeeMasterTab({
         key: "statutory",
         defaultHidden: true,
         label: "Statutory",
+        filterAccessor: (row) => row.epfEnabled !== false && row.socsoEnabled !== false && row.eisEnabled !== false && row.pcbEnabled !== false ? "Yes" : "No",
         align: "center",
         width: "90px",
         render: (_value, row) => {
@@ -3381,6 +3397,7 @@ function EmployeeMasterTab({
       {
         key: "_actions",
         label: "Actions",
+        noFilter: true,
         width: "120px",
         align: "center",
         // No pencil: editing a person happens in the drawer, which is the only
@@ -3681,6 +3698,7 @@ function EmployeeMasterTab({
         employee={drawerEmployee}
         departments={allDepts.map((d) => ({ id: d.id, code: d.code, name: d.name }))}
         saving={drawerSaving}
+        payHidden={workers.some((w) => w.payHidden)}
         onClose={() => setDrawerId(null)}
         onSave={saveDrawer}
       />
@@ -4162,7 +4180,7 @@ function EfficiencyOverviewTab({
     () => new Map((perfSummaryResp?.data?.workers ?? []).map((w) => [w.workerId, w.workedDayProductionMinutes ?? 0])),
     [perfSummaryResp],
   );
-  const { data: jcSummaryResp } = useCachedJson<{ data?: { workerId: string; productionMinutes: number; jcCount: number }[] }>(jcSummaryUrl);
+  const { data: jcSummaryResp } = useCachedJson<{ data?: { workerId: string; productionMinutes: number }[] }>(jcSummaryUrl);
   // Owner 2026-12-09 「helper 也要有output的」: a helper's efficiency is over
   // every day they clocked (the server's efficiencyPct), not only scan days.
   const helperScanEff = useMemo(
@@ -4303,6 +4321,7 @@ function EfficiencyOverviewTab({
       {
         key: "productionMinutes",
         label: "Earned time",
+        noFilter: true,
         align: "right",
         sortable: true,
         sortAccessor: (row) => prodMinsByWorker.get(row.workerId) ?? 0,
@@ -4328,6 +4347,7 @@ function EfficiencyOverviewTab({
       {
         key: "prodHours",
         label: "Hours worked",
+        noFilter: true,
         align: "right",
         sortable: true,
         sortAccessor: (row) =>
@@ -4356,6 +4376,7 @@ function EfficiencyOverviewTab({
       {
         key: "nonProdHours",
         label: "Non-Prod Hrs",
+        noFilter: true,
         align: "right",
         sortable: true,
         defaultHidden: isTablet,
@@ -4391,6 +4412,7 @@ function EfficiencyOverviewTab({
       {
         key: "efficiencyPct",
         label: "Efficiency %",
+        noFilter: true,
         align: "right",
         sortable: true,
         sortAccessor: (row) => {
@@ -5694,17 +5716,24 @@ function EmployeeDetailTab({
     [wheResp]
   );
 
+  // Finished work counts only on days with production hours, as for the payslip.
+  const hoursDays = useMemo(
+    () => new Set(workerEntries.filter((e) => productionDeptCodes.has(e.departmentCode) && (e.hours || 0) > 0).map((e) => e.date.slice(0, 10))),
+    [workerEntries, productionDeptCodes],
+  );
+
   // FIFTH data source — approved EXTRA PRODUCTION TIME claims (kind='ADD_PROD').
   // These are the SAME claims the Efficiency Overview adds to the numerator
   // (computeApprovedAddProdMinutesByWorker): a worker's approved over-standard
   // time on a job, credited as production output (hours × 60 minutes) and NOT
-  // as a working-hour row. The endpoint returns all APPROVED requests across
-  // workers (LIMIT 200), so filter client-side to this worker, kind=ADD_PROD,
-  // and the selected date window. Without this the tab's efficiency disagreed
+  // as a working-hour row. Asked for this worker and period: the list of every
+  // worker stops at its latest 200. Without this the tab's efficiency disagreed
   // with the Overview (and could never exceed the JC numerator). Bug fix
   // 2026-06-27: align Employee Performance to the canonical formula.
   const { data: addProdResp } = useCachedJson<{ data?: NonprodReq[] }>(
-    "/api/working-hour-entries/nonprod-requests?status=APPROVED",
+    selectedEmployeeId
+      ? `/api/working-hour-entries/nonprod-requests?status=APPROVED&workerId=${encodeURIComponent(selectedEmployeeId)}&from=${dateFrom}&to=${dateTo}`
+      : "",
   );
   const addProdMins = useMemo(() => {
     const rows = addProdResp?.data ?? [];
@@ -5713,11 +5742,12 @@ function EmployeeDetailTab({
       if (r.workerId !== selectedEmployeeId) continue;
       if (r.kind !== "ADD_PROD") continue;
       if (r.status !== "APPROVED") continue;
-      if (!r.date || r.date < dateFrom || r.date > dateTo) continue;
-      mins += Math.round((Number(r.hours) || 0) * 60);
+      if (!r.date || r.date < dateFrom || r.date > dateTo || !countsForEfficiency(r.date, hoursDays)) continue;
+      // The approved amount, not the asked one (the office may approve less).
+      mins += Math.round((Number(r.approvedHours ?? r.hours) || 0) * 60);
     }
     return mins;
-  }, [addProdResp, selectedEmployeeId, dateFrom, dateTo]);
+  }, [addProdResp, selectedEmployeeId, dateFrom, dateTo, hoursDays]);
 
   // FOURTH data source — attendance_records scoped to this tab's date range.
   // Self-fetches the same dateFrom/dateTo window the jobs and working-hours
@@ -5781,10 +5811,11 @@ function EmployeeDetailTab({
   // /api/job-cards now exposes hasBothPics for this exact decision.
   const totalProdMinsJc = useMemo(() => {
     return workerJcs.reduce((s, r) => {
+      if (!countsForEfficiency(r.completedDate, hoursDays)) return s;
       const m = r.productionTimeMinutes || 0;
       return s + (r.hasBothPics ? m / 2 : m);
     }, 0);
-  }, [workerJcs]);
+  }, [workerJcs, hoursDays]);
   // CANONICAL Efficiency numerator (matches the Efficiency Overview +
   // computeMonthlyEfficiencyByWorker EXACTLY): completed job-card production
   // minutes (per-JC standard minutes, halved when shared with a partner) PLUS
@@ -11830,12 +11861,12 @@ const TABS: { key: TabKey; label: string; icon: React.ReactNode }[] = [
 
 // ============================================================
 // Attendance tab — worker PHONE punches (clock in/out) for a day, with a soft
-// geofence badge (At factory ✓ / Off-site ⚠ / No GPS —) against the 150 m
+// geofence badge (At factory ✓ / Off-site ⚠ / No GPS —) against the 200 m
 // factory fence, so the owner can spot home- / proxy-punching. Photos land here
 // next. Location is judged client-side from the punch's stored GPS — soft only,
 // never blocks a punch (matches the worker-side behaviour).
 // ============================================================
-const ATT_FENCE = { lat: 3.187681, lng: 101.570928, radiusM: 150 };
+const ATT_FENCE = { lat: 3.187681, lng: 101.570928, radiusM: 200 };
 function attMetersFromFactory(lat: number, lng: number): number {
   const R = 6_371_000;
   const toRad = (d: number) => (d * Math.PI) / 180;
@@ -11910,9 +11941,11 @@ function PunchThumb({
 function AttendanceTab({
   workers,
   productionDeptCodes,
+  onOpenHours,
 }: {
   workers: Worker[];
   productionDeptCodes: Set<string>;
+  onOpenHours: (target: { workerId: string; name: string; date: string }) => void;
 }) {
   const [date, setDate] = useState<string>(() => {
     // Malaysia (UTC+8) "today" so the default matches the worker's punch date.
@@ -11932,6 +11965,9 @@ function AttendanceTab({
   const { data, refresh: refreshPunches } = useCachedJson<{ data?: AttPunchRow[] }>(
     `/api/attendance?date=${date}`,
   );
+  // Scanned job cards but never clocked in. Its own read: nothing shows until it answers, or if it cannot.
+  const { data: noPunchResp } = useCachedJson<unknown>(date ? noPunchUrl(date) : null, 60);
+  const noPunch = noPunchPeople(noPunchResp);
   // Correct a day's punch times from the office (owner 2026-12-20): a phone that punched everyone at
   // 12:00 is put back to 08:00; clockOut null reopens a day punched out by a double tap (the clock-in
   // stays, the worker can scan and punch out again). The server recomputes minutes, the "Auto from
@@ -12095,7 +12131,7 @@ function AttendanceTab({
       <Card>
         <CardContent className="p-3" title="Average basic monthly salary across active workers.">
           <p className="text-xs text-[#6B7280]">Avg Salary / Worker</p>
-          <p className="text-lg font-bold text-[#1F1D1B]">{formatCurrency(monthKpis.avgSalarySen)}</p>
+          <p className="text-lg font-bold text-[#1F1D1B]">{workers.some((w) => w.payHidden) ? "Hidden" : formatCurrency(monthKpis.avgSalarySen)}</p>
         </CardContent>
       </Card>
       <Card>
@@ -12132,6 +12168,25 @@ function AttendanceTab({
         </p>
       </CardHeader>
       <CardContent>
+        {noPunch.length > 0 && (
+          <div role="status" className="mb-3 rounded-md border border-[#E2DDD8] bg-[#FAF9F7] px-3 py-2 text-xs text-[#6B7280]">
+            <p className="font-medium text-[#1F1D1B]">{noPunchHeadline(noPunch.length)}</p>
+            <ul className="mt-1 max-h-48 overflow-y-auto">
+              {noPunch.map((p) => (
+                <li key={p.employeeId}>
+                  <button
+                    type="button"
+                    title="Open this day on the Working Hours tab to key the punch"
+                    onClick={() => onOpenHours({ workerId: p.employeeId, name: p.name, date })}
+                    className="py-0.5 text-left hover:underline"
+                  >
+                    <span className="font-medium text-[#1F1D1B]">{p.name}</span> · {noPunchDetail(p)}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {rows.length > 0 && (
           <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md bg-[#F7F5F0] px-3 py-2 text-sm">
             <span className="font-medium text-[#374151]">Fix everyone shown ({rows.length}):</span>
@@ -12345,8 +12400,15 @@ export default function EmployeesPage() {
     () => new Set(departments.filter((d) => d.isProduction).map((d) => d.code)),
     [departments]
   );
-  // First paint now waits on the worker list ONLY — see the note above.
+  // Only the figures and tab bodies wait for the worker list; the frame does not.
   const loading = workersLoading;
+
+  // The person and day picked on the Attendance reminder; forgotten when another tab is opened.
+  const [openHoursFor, setOpenHoursFor] = useState<{ workerId: string; name: string; date: string } | undefined>(undefined);
+  const openHours = useCallback((target: { workerId: string; name: string; date: string }) => {
+    setOpenHoursFor(target);
+    setActiveTab("working-hours");
+  }, []);
 
   // ── Summary-card date — mirrors the Working Hours tab's date picker so the
   //    four cards at the top reflect the day the operator selected, instead
@@ -12398,7 +12460,7 @@ export default function EmployeesPage() {
   // (department-performance.ts:171) — the cards' figures cannot change. The
   // snapshot cacheKey deliberately excludes `view`, so the Department
   // Performance tab's full-payload request still shares one cached compute.
-  const { data: summaryPerfResp } = useCachedJson<DeptPerfResponse>(
+  const { data: summaryPerfResp, loading: summaryPerfLoading } = useCachedJson<DeptPerfResponse>(
     `/api/department-performance?view=summary&from=${summaryRange.from}&to=${summaryRange.to}`,
   );
   const summaryTotals = summaryPerfResp?.data?.totals;
@@ -12443,18 +12505,14 @@ export default function EmployeesPage() {
     summaryTotals && summaryTotals.workingMinutes > 0
       ? summaryTotals.efficiencyPct.toFixed(1)
       : "0";
+  // A figure shows only once its answer is in: bar while loading, dash if it failed.
+  const summaryFigure = (answered: boolean, waiting: boolean, value: React.ReactNode) =>
+    answered ? value : waiting ? <Skeleton height={24} width={56} /> : "—";
+
   const summaryDateLabel =
     summaryRange.from === summaryRange.to
       ? formatDateDMY(summaryRange.from)
       : `${formatDateDMY(summaryRange.from)} – ${formatDateDMY(summaryRange.to)}`;
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64 text-[#6B7280]">
-        Loading employee data...
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-6">
@@ -12481,7 +12539,7 @@ export default function EmployeesPage() {
                 <Users className="h-5 w-5 text-[#3E6570]" />
               </div>
               <div>
-                <p className="text-2xl font-bold leading-none">{totalWorkers}</p>
+                <div className="text-2xl font-bold leading-none">{summaryFigure(!!workersResp, loading, totalWorkers)}</div>
                 <p className="mt-1 text-[11px] font-medium uppercase tracking-wide text-[#8A8680]">Total Workers</p>
               </div>
             </CardContent>
@@ -12492,9 +12550,9 @@ export default function EmployeesPage() {
                 <UserCheck className="h-5 w-5 text-[#4F7C3A]" />
               </div>
               <div>
-                <p className="text-2xl font-bold leading-none text-[#4F7C3A]">
-                  {presentCount}/{totalWorkers}
-                </p>
+                <div className="text-2xl font-bold leading-none text-[#4F7C3A]">
+                  {summaryFigure(!!workersResp && !!summaryPerfResp, loading || summaryPerfLoading, `${presentCount}/${totalWorkers}`)}
+                </div>
                 <p className="mt-1 text-[11px] font-medium uppercase tracking-wide text-[#8A8680]">Present</p>
               </div>
             </CardContent>
@@ -12505,9 +12563,9 @@ export default function EmployeesPage() {
                 <Clock className="h-5 w-5 text-[#9C6F1E]" />
               </div>
               <div>
-                <p className="text-2xl font-bold leading-none">
-                  {(summaryWorkingMinutes / 60).toFixed(1)}h
-                </p>
+                <div className="text-2xl font-bold leading-none">
+                  {summaryFigure(!!summaryPerfResp, summaryPerfLoading, `${(summaryWorkingMinutes / 60).toFixed(1)}h`)}
+                </div>
                 <p className="mt-1 text-[11px] font-medium uppercase tracking-wide text-[#8A8680]">Working Hours</p>
               </div>
             </CardContent>
@@ -12518,11 +12576,11 @@ export default function EmployeesPage() {
                 <Activity className="h-5 w-5 text-[#6B4A6D]" />
               </div>
               <div>
-                <p
-                  className={`text-2xl font-bold ${Number(avgEfficiency) >= 85 ? "text-[#4F7C3A]" : Number(avgEfficiency) >= 70 ? "text-[#9C6F1E]" : "text-[#9A3A2D]"}`}
+                <div
+                  className={`text-2xl font-bold ${!summaryPerfResp ? "text-[#6B7280]" : Number(avgEfficiency) >= 85 ? "text-[#4F7C3A]" : Number(avgEfficiency) >= 70 ? "text-[#9C6F1E]" : "text-[#9A3A2D]"}`}
                 >
-                  {avgEfficiency}%
-                </p>
+                  {summaryFigure(!!summaryPerfResp, summaryPerfLoading, `${avgEfficiency}%`)}
+                </div>
                 <p className="mt-1 text-[11px] font-medium uppercase tracking-wide text-[#8A8680]">Avg Efficiency</p>
                 <HelperOverallLine
                   overallPct={summaryTotals?.overallPct ?? null}
@@ -12545,7 +12603,11 @@ export default function EmployeesPage() {
           {TABS.map((tab) => (
             <button
               key={tab.key}
-              onClick={() => startTransition(() => setActiveTab(tab.key))}
+              onClick={() => startTransition(() => {
+                // Not on the tab that is open: Working Hours would load again and drop what was typed.
+                if (tab.key !== activeTab) setOpenHoursFor(undefined);
+                setActiveTab(tab.key);
+              })}
               className={`flex items-center gap-1 px-2.5 py-2 text-[11px] font-medium border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
                 activeTab === tab.key
                   ? "border-[#6B5C32] text-[#6B5C32]"
@@ -12559,7 +12621,19 @@ export default function EmployeesPage() {
         </nav>
       </div>
 
-      {/* Tab Content */}
+      {/* Tab Content — the tabs take the worker list, so they wait for it. */}
+      {loading && (
+        <FrameCard
+          title={activeTab === "working-hours" ? "Daily Working Hours" : TABS.find((t) => t.key === activeTab)?.label}
+          columns={activeTab === "working-hours" ? ["Employee", "Department", "Category", "Hours", "Notes"] : undefined}
+        />
+      )}
+      {!loading && (<>
+      {(activeTab === "labor-cost" || activeTab === "department-labor") && workers.some((w) => w.payHidden) && (
+        <p role="status" className="rounded-md border border-[#E2DDD8] bg-[#FAF9F7] px-3 py-2 text-xs text-[#6B7280]">
+          Pay is hidden for your account, so salary and labor cost figures here are not complete. Ask your administrator for payroll access.
+        </p>
+      )}
       {activeTab === "working-hours" && (
         <WorkingHoursTab
           workers={workers}
@@ -12567,11 +12641,12 @@ export default function EmployeesPage() {
           departments={departments}
           productionDeptCodes={productionDeptCodes}
           onDateChange={handleSummaryDateChange}
+          openFor={openHoursFor}
         />
       )}
 
       {activeTab === "attendance" && (
-        <AttendanceTab workers={workers} productionDeptCodes={productionDeptCodes} />
+        <AttendanceTab workers={workers} productionDeptCodes={productionDeptCodes} onOpenHours={openHours} />
       )}
 
       {activeTab === "employee-master" && (
@@ -12639,6 +12714,7 @@ export default function EmployeesPage() {
       {activeTab === "leave" && (
         <LeaveManagementTab workers={workers} />
       )}
+      </>)}
     </div>
   );
 }

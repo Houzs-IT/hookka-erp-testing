@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { Bar, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { formatCurrency } from "@/lib/utils";
@@ -50,7 +50,7 @@ function Stat({ label, value, sub, tone, onClick }: { label: string; value: stri
   );
 }
 
-export function PurchasingPanel({ period }: { period: Period }) {
+function PurchasingPanelImpl({ period }: { period: Period }) {
   const [today] = useState(() => ymd(new Date()));
   const key = widgetPeriod(period);
   const { months, prevMonths, dp } = useMemo(() => {
@@ -66,13 +66,16 @@ export function PurchasingPanel({ period }: { period: Period }) {
   const revMonths = useMemo(() => [...new Set([...[1, 2, 3].map((i) => shiftMonth(trendMonths[0], -i)), ...trendMonths, ...months, ...prevMonths])].filter((m) => m <= today.slice(0, 7)).sort(), [trendMonths, months, prevMonths, today]);
 
   const { data: ov } = useCachedJson<Overview>(`/api/dashboard/overview?period=${key}`, 300, { retryStale: true });
-  const { data: piResp } = useCachedJson<{ data?: Pi[] }>("/api/purchase-invoices");
+  // ?slim=1 — every field this panel reads (spend / owed / top suppliers /
+  // the drill rows) is in the slim header projection; the full list was the
+  // view's biggest download. Same URL as CostingPanel → one shared request.
+  const { data: piResp } = useCachedJson<{ data?: Pi[] }>("/api/purchase-invoices?slim=1");
   // Raw-material stock = the P&L's closing stock from the latest stock take
   // (GET /api/accounting/cost-structure, the source Costing uses).
   const { data: csResp } = useCachedJson<CostStructure>("/api/accounting/cost-structure");
   // Layer 2 (owner 2026-10-17: "点到那个数据都可以深挖"): each tile opens its rows.
   const [drill, setDrill] = useState<Drill>(null);
-  const { data: poResp } = useCachedJson<{ data?: Po[] }>(drill === "po" ? "/api/purchase-orders" : null);
+  const { data: poResp } = useCachedJson<{ data?: Po[] }>(drill === "po" ? "/api/purchase-orders/stats" : null);
   const prodRev = useProductionRevenue(revMonths);
   const t = useSeriesToggle();
 
@@ -288,3 +291,7 @@ export function PurchasingPanel({ period }: { period: Period }) {
     </Card>
   );
 }
+
+// Memoised (dashboard memo pass, 2026-12-26): pure render-skip when props are
+// unchanged — no visual or behavioural change.
+export const PurchasingPanel = memo(PurchasingPanelImpl);

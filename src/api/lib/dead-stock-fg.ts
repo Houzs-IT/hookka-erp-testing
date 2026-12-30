@@ -27,7 +27,7 @@ import { ensureDeadStockTable, isDeadStockRace, takeDeadStockStatement } from ".
 import { docNoGuardStatements, withDocNoRetry } from "./doc-no-guard";
 import { ensureFgStockEventsSchema } from "./fg-stock-events";
 import { ensureLaborPostMarksTable } from "./po-cost-cascade";
-import { normalizeFinishedSpecial, normalizeSizeCode } from "./spare-wip";
+import { NO_SEAT_SIZE, normalizeFinishedSpecial, normalizeSizeCode, sizeToMatch } from "./spare-wip";
 import {
   ensureSpareWipTables, loadSpareCatalog, loadSpareVariantConfig, nextAdjSeq, SPARE_REASONS,
   type SpareActor,
@@ -130,7 +130,7 @@ export type DeadStockBuild = {
 };
 export const buildKeyOf = (b: DeadStockBuild): string =>
   [
-    b.productCode, normalizeSizeCode(b.sizeCode || b.sizeLabel), b.fabricCode, b.gapInches || "",
+    b.productCode, sizeToMatch(b.sizeCode || b.sizeLabel), b.fabricCode, b.gapInches || "",
     b.divanHeightInches || "", b.legHeightInches || "", normalizeFinishedSpecial(b.specialOrder),
   ].join("|");
 
@@ -302,10 +302,14 @@ export async function applyDeadStockFg(
     if (p.asks.fabric ? !options.fabrics.includes(fabric) : fabric !== "") {
       err("fabric", p.asks.fabric ? "Pick the fabric." : `${p.productCode} has no fabric.`);
     }
-    const seat = normalizeSizeCode(l.seatSize);
-    if (p.asks.seatSize ? !options.sofaSizes.includes(seat) : seat !== "") {
+    const picked = normalizeSizeCode(l.seatSize);
+    if (picked === NO_SEAT_SIZE ? false : p.asks.seatSize ? !options.sofaSizes.includes(picked) : picked !== "") {
       err("seatSize", p.asks.seatSize ? "Pick the seat size." : `${p.productCode} has no seat size to pick.`);
     }
+    const seat = sizeToMatch(picked);
+    const size = p.asks.seatSize
+      ? { sizeCode: seat, sizeLabel: seat && `${seat}"` }
+      : { sizeCode: str(master.get(p.productCode)?.sizeCode), sizeLabel: p.sizeLabel };
     const height = (field: string, label: string, value: unknown, list: number[], asked: boolean, needed: boolean): number | null => {
       const v = numOrNull(value);
       if (v === null) {
@@ -334,8 +338,7 @@ export async function applyDeadStockFg(
     if (l.direction === "OUT") {
       const key = buildKeyOf({
         productCode: p.productCode, productName: p.productName, itemCategory: p.category,
-        sizeCode: p.asks.seatSize ? seat : str(m?.sizeCode), sizeLabel: p.asks.seatSize ? `${seat}"` : p.sizeLabel,
-        fabricCode: fabric, gapInches: gap, divanHeightInches: divan, legHeightInches: leg, specialOrder: specials.join("; "),
+        ...size, fabricCode: fabric, gapInches: gap, divanHeightInches: divan, legHeightInches: leg, specialOrder: specials.join("; "),
       });
       const held = shelfOf.get(key);
       if (!held || held.left.length < qty) {
@@ -353,8 +356,7 @@ export async function applyDeadStockFg(
         lineNo: 1, productId: str(m?.id), productCode: p.productCode, productName: p.productName,
         itemCategory: p.category,
         // The same two values the sales order form saves.
-        sizeCode: p.asks.seatSize ? seat : str(m?.sizeCode),
-        sizeLabel: p.asks.seatSize ? `${seat}"` : p.sizeLabel,
+        ...size,
         fabricCode: fabric, quantity: 1, gapInches: gap, divanHeightInches: divan, legHeightInches: leg,
         specialOrder: specials.join("; "), notes: base.notes,
       },

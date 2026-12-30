@@ -7,11 +7,14 @@
 // type guards at every lookup with no real safety gain.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+import { onPhonePage } from "@/lib/phone-page";
+import { PhoneFilterButton } from "./phone-filter-button";
 import { humanizeError } from "@/lib/humanize-error";
 import React, {
   useState,
   useRef,
   useEffect,
+  useLayoutEffect,
   useCallback,
   useMemo,
   useDeferredValue,
@@ -19,10 +22,12 @@ import React, {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn, formatDateDMY, formatNumber, formatRM, getStatusColor, todayYmdMY } from "@/lib/utils";
 import { searchWords, rowMatchesSearch, matchRanges } from "@/lib/grid-search";
+import { filterSkipsRow } from "@/lib/grid-filter-exempt";
 import { getCurrentUser } from "@/lib/auth";
 import { fetchJson, passthrough } from "@/lib/fetch-json";
 import { useToast } from "@/components/ui/toast";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useIncrementalList } from "@/components/ui/incremental-list";
 import { buildListingAoa, exportFilename, type ExportColumn } from "@/lib/grid-export";
 import { exportReportCsv, exportReportPdf, exportReportXlsx, type Aoa } from "@/lib/export-report";
 import { bindContextMenuRow } from "@/lib/context-menu-bind";
@@ -37,7 +42,8 @@ import { readGridUrlState, sameParams, writeGridUrlState } from "@/lib/grid-url-
 import { GridSharedLayouts } from "@/components/ui/grid-shared-layouts";
 import { pageByGroup } from "@/lib/page-by-group";
 import { saveLocal } from "@/lib/local-store";
-import { rowCountLabel } from "@/lib/row-count-label";
+import { countUnknown, positionLabel, rowCountLabel } from "@/lib/row-count-label";
+import { ExportCutError } from "@/lib/fetch-all-pages";
 import {
   flattenGroupedRows,
   flatItemHeight,
@@ -189,7 +195,8 @@ export type Column<T> = {
   //   2. Object / array columns where the default String() conversion
   //      gives "[object Object]" (e.g. Inventory's `sources` array →
   //      show row.sources.length).
-  // Sort still uses `key` so sortable: true keeps its original ordering.
+  // Sort still uses `key` so sortable: true keeps its original ordering. When
+  // the row has no such field, sorting and the text filter read this as well.
   filterAccessor?: (row: T) => string | number | null;
   // Optional sort-value accessor — when defined the sort comparator reads
   // from this fn instead of `getNestedValue(row, key)`. Use this for
@@ -365,8 +372,12 @@ export type DataGridProps<T> = {
   // honoured (typing a query is an explicit narrowing the operator owns), as
   // is sorting. The set lives in PARENT state and changing it does NOT remount
   // the grid, so the (uncontrolled) checkbox selection / batch toolbar survive.
-  // Omit / empty set = no exemption (current behaviour).
+  // Omit / empty set = no exemption (current behaviour). A filter the operator
+  // sets while a row is already in the set does count for that row (HK-0229).
   forceShowKeys?: ReadonlySet<string>;
+  // True while the page's own search is on: the `defaultExcludedValues` filter
+  // is lifted so finished rows are found. Filters the operator set still count.
+  revealDefaultFilters?: boolean;
   // Render-only row cap. When set, the grid renders at most this many rows
   // (post-filter, post-sort) on first paint, and shows a "Showing X of Y · Show
   // all Y" footer button to lift the cap. Filter / sort / search / select-all
@@ -477,6 +488,9 @@ type SavedView = {
     sortDir: "asc" | "desc";
     groupEnabled: boolean;
     groupFilter: string[] | null; // serialized from Set<string>
+    // Value-filter columns still on the page's default when saved (HK-0229).
+    // Views saved before that lack it.
+    defaultColumns?: string[];
   };
 };
 
@@ -776,7 +790,7 @@ function ColumnFilterDropdown<T>({
   // reads `uniqueValues.length` from CLOSURE, not from the ref. When the
   // popover opens against the SO ID column on Production (or any grid
   // with the 20s passive poll), a polling refetch lands BETWEEN the
-  // checkbox toggle and the OK click. `data` → `scopedData` → `allData`
+  // checkbox toggle and the OK click. `data` → `allData`
   // → `uniqueValues` all reflow with the new data — but the OK button's
   // onClick closure was created on the PRIOR render, so its
   // `uniqueValues.length` is stale. If the poll-induced count happens to
@@ -2004,6 +2018,31 @@ const EMPTY_SEARCH_KEYS: string[] = [];
 // across renders (a fresh `new Set()` would bust the filteredData useMemo).
 const EMPTY_FORCE_SHOW: ReadonlySet<string> = new Set();
 
+const PHONE_ROWS = 50;
+// Longer lists that are not windowed are drawn as the reader scrolls.
+const DRAW_ALL_UP_TO = 80;
+
+// A message row spans the whole table, which can be several screens wide: keep its words in the part on screen.
+function OnScreen({ children }: { children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState<number>();
+  useLayoutEffect(() => {
+    const box = ref.current?.closest("table")?.parentElement; // the box that scrolls
+    if (!box) return;
+    const measure = () => setWidth(box.clientWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, []);
+  return (
+    <div ref={ref} className="sticky left-0" style={width ? { width, maxWidth: "100%" } : undefined}>
+      {children}
+    </div>
+  );
+}
+
 export function DataGrid<T extends Record<string, any>>({
   columns,
   data,
@@ -2042,6 +2081,7 @@ export function DataGrid<T extends Record<string, any>>({
   valueFilterKey,
   ensureColumns,
   forceShowKeys = EMPTY_FORCE_SHOW,
+  revealDefaultFilters = false,
   defaultRowCap,
   pageBy,
   pageSize = 15,
@@ -2774,19 +2814,25 @@ export function DataGrid<T extends Record<string, any>>({
   }, [filterStoreKey, searchText, columnFilters, columnValueFilters]);
   const [filterDropdown, setFilterDropdown] = useState<{ key: string; rect: { left: number; top: number } } | null>(null);
 
+  // Filters the operator set ("text:<col>" / "values:<col>"), each with the
+  // force-shown rows of that moment. See grid-filter-exempt.ts.
+  const [filterSetWith, setFilterSetWith] = useState<Record<string, ReadonlySet<string>>>({});
+
   const setColFilter = useCallback((key: string, val: string) => {
+    setFilterSetWith(prev => ({ ...prev, [`text:${key}`]: forceShowKeys }));
     setColumnFilters(prev => ({ ...prev, [key]: val }));
-  }, []);
+  }, [forceShowKeys]);
 
   const setColValueFilter = useCallback((key: string, values: Set<string> | null) => {
     setValueFilterTouched(true);
+    setFilterSetWith(prev => ({ ...prev, [`values:${key}`]: forceShowKeys }));
     setColumnValueFilters(prev => {
       const next = { ...prev };
       if (!values) delete next[key];
       else next[key] = values;
       return next;
     });
-  }, []);
+  }, [forceShowKeys]);
 
   const clearColFilter = useCallback((key: string) => {
     setValueFilterTouched(true);
@@ -2881,16 +2927,22 @@ export function DataGrid<T extends Record<string, any>>({
         sortDir,
         groupEnabled,
         groupFilter: groupFilter ? Array.from(groupFilter) : null,
+        defaultColumns: Object.keys(columnValueFilters).filter((k) => !filterSetWith[`values:${k}`]),
       },
     };
     persistViews([...savedViews, view]);
     setNewViewName("");
     setShowNewViewInput(false);
-  }, [searchText, columnFilters, columnValueFilters, sortKey, sortDir, groupEnabled, groupFilter, savedViews, persistViews]);
+  }, [searchText, columnFilters, columnValueFilters, sortKey, sortDir, groupEnabled, groupFilter, filterSetWith, savedViews, persistViews]);
 
   const applyView = useCallback((view: SavedView) => {
     setValueFilterTouched(true);
     const f = view.filters;
+    const defaults = f.defaultColumns ?? Object.keys(defaultExcludedValues ?? {});
+    setFilterSetWith(Object.fromEntries([
+      ...Object.keys(f.columnFilters).map((k) => [`text:${k}`, forceShowKeys]),
+      ...Object.keys(f.columnValueFilters).filter((k) => !defaults.includes(k)).map((k) => [`values:${k}`, forceShowKeys]),
+    ]));
     setSearchText(f.searchText);
     setColumnFilters(f.columnFilters);
     setColumnValueFilters(
@@ -2903,7 +2955,7 @@ export function DataGrid<T extends Record<string, any>>({
     setGroupEnabled(f.groupEnabled);
     setGroupFilter(f.groupFilter ? new Set(f.groupFilter) : null);
     setShowViewsDropdown(false);
-  }, []);
+  }, [forceShowKeys, defaultExcludedValues]);
 
   const deleteView = useCallback((index: number) => {
     persistViews(savedViews.filter((_, i) => i !== index));
@@ -2965,7 +3017,8 @@ export function DataGrid<T extends Record<string, any>>({
   }, []);
 
   // ── Filtered + Sorted data ──
-  const filterRows = useCallback((rows: T[]): T[] => {
+  // `skipKey`: leave this column's own filters out (its popup lists every value).
+  const filterRows = useCallback((rows: T[], skipKey?: string): T[] => {
     let result = rows;
 
     // Global search (deferred — see deferredSearch above)
@@ -2981,43 +3034,37 @@ export function DataGrid<T extends Record<string, any>>({
       result = result.filter(row => rowMatchesSearch(row, searchKeys, words, getNestedValue));
     }
 
-    // forceShowKeys exemption (see prop doc): a row whose keyField is in the
-    // allowlist bypasses the per-column TEXT and VALUE filters below, so it
-    // stays visible even when its value (e.g. status COMPLETED) would normally
-    // be hidden by the default-hide filter. Global search above is intentionally
-    // NOT exempted — that's an explicit operator narrowing. No-op when empty.
-    const hasForceShow = forceShowKeys.size > 0;
-    const isForceShown = (row: T) =>
-      hasForceShow && forceShowKeys.has(String(getNestedValue(row, keyField)));
+    // Rows a column filter does not apply to (see the forceShowKeys and
+    // revealDefaultFilters prop docs). Global search above has no such rows.
+    const skips = (row: T, id: string, revealDefault: boolean) =>
+      filterSkipsRow(String(getNestedValue(row, keyField)), { setWith: filterSetWith[id], forceShow: forceShowKeys, revealDefault });
 
     // Per-column text filters
-    const activeFilters = Object.entries(columnFilters).filter(([, v]) => v);
+    const activeFilters = Object.entries(columnFilters).filter(([k, v]) => v && k !== skipKey);
     if (activeFilters.length > 0) {
       result = result.filter(row =>
-        isForceShown(row) ||
-        activeFilters.every(([key, val]) => matchesFilter(getNestedValue(row, key), val))
+        activeFilters.every(([key, val]) => matchesFilter(getNestedValue(row, key) ?? columns.find((c) => c.key === key)?.filterAccessor?.(row), val) || skips(row, `text:${key}`, false))
       );
     }
 
     // Per-column value filters (checkbox-based). filterAccessor on the
     // column wins over the raw key so e.g. dept-status columns can store
     // a sort number on .key but filter on a "Pending/Overdue/Done" label.
-    const activeValueFilters = Object.entries(columnValueFilters);
+    const activeValueFilters = Object.entries(columnValueFilters).filter(([k]) => k !== skipKey);
     if (activeValueFilters.length > 0) {
       result = result.filter(row =>
-        isForceShown(row) ||
         activeValueFilters.every(([key, allowedValues]) => {
           const col = columns.find((c) => c.key === key);
           const v = col?.filterAccessor
             ? String(col.filterAccessor(row) ?? "")
             : String(getNestedValue(row, key) ?? "");
-          return allowedValues.has(v);
+          return allowedValues.has(v) || skips(row, `values:${key}`, revealDefaultFilters);
         })
       );
     }
 
     return result;
-  }, [deferredSearch, columnFilters, columnValueFilters, visibleColumns, alwaysSearchKeys, forceShowKeys, keyField, columns]);
+  }, [deferredSearch, columnFilters, columnValueFilters, visibleColumns, alwaysSearchKeys, forceShowKeys, revealDefaultFilters, filterSetWith, keyField, columns]);
   const filteredData = useMemo(() => filterRows(data), [filterRows, data]);
 
   // All unique group values (for group filter dropdown)
@@ -3080,8 +3127,8 @@ export function DataGrid<T extends Record<string, any>>({
           if (gc !== 0) return gc;
         }
         if (sortKey) {
-          const va = sortRead ? sortRead(a) : getNestedValue(a, sortKey);
-          const vb = sortRead ? sortRead(b) : getNestedValue(b, sortKey);
+          const va = sortRead ? sortRead(a) : getNestedValue(a, sortKey) ?? sortCol?.filterAccessor?.(a);
+          const vb = sortRead ? sortRead(b) : getNestedValue(b, sortKey) ?? sortCol?.filterAccessor?.(b);
           const vc = compareValues(va, vb);
           return sortDir === "desc" ? -vc : vc;
         }
@@ -3110,11 +3157,17 @@ export function DataGrid<T extends Record<string, any>>({
     () => (pageBy ? pageByGroup(sortedData, pageBy, pageSize, pageNo) : null),
     [pageBy, sortedData, pageSize, pageNo],
   );
+  // On a phone every row is a card: the first 50 are drawn, then 50 more at a time.
+  const [phone] = useState(onPhonePage);
+  const [phoneShown, setPhoneShown] = useState(PHONE_ROWS);
+  const [phoneMore, setPhoneMore] = useState(false);
   const displayedData = useMemo(() => {
-    if (paged) return paged.rows;
-    if (!rowCapActive) return sortedData;
+    const all = paged ? paged.rows : sortedData;
+    if (phone) return all.slice(0, phoneShown);
+    if (paged || !rowCapActive) return all;
     return sortedData.slice(0, defaultRowCap!);
-  }, [paged, sortedData, rowCapActive, defaultRowCap]);
+  }, [paged, sortedData, rowCapActive, defaultRowCap, phone, phoneShown]);
+  const phoneLeft = phone ? (paged ? paged.rows : sortedData).length - displayedData.length : 0;
   // What the header select-all ticks: the page when paging, else every match.
   const selectAllRows = paged ? paged.rows : sortedData;
 
@@ -3128,7 +3181,7 @@ export function DataGrid<T extends Record<string, any>>({
   // An open row-detail panel is taller than ROW_HEIGHT_PX, so windowing is
   // off while one is shown (the windowed body's arithmetic assumes fixed rows).
   const detailOpen = !!renderRowDetail && expandedRowKey != null;
-  const windowing = virtualize && !detailOpen;
+  const windowing = virtualize && !detailOpen && !onPhonePage();
   const virtualizationActive = windowing && !groupOn;
   // Review G8: a grouped grid keeps windowing. Its body (group headers, rows,
   // subtotals) is flattened in render order and the virtualizer windows that
@@ -3171,6 +3224,16 @@ export function DataGrid<T extends Record<string, any>>({
     overscan: 8,
   });
 
+  // A long list that is not windowed (rows of different heights, short lists that
+  // grew) draws its first rows and goes on as the reader scrolls. Everything else
+  // (search, totals, select all, export) reads the whole list. Drawing 419 payment
+  // rows at once froze the page for 0.9 s.
+  const { count: drawn, hasMore: moreToDraw, sentinelRef: drawMoreRef, showAtLeast } = useIncrementalList<HTMLTableRowElement>({
+    total: displayedData.length,
+    enabled: !virtualize && !phone && !groupOn && displayedData.length > DRAW_ALL_UP_TO,
+    rootRef: scrollRef,
+  });
+
   // ── Back returns to the row you opened (review pass 2 C1-8) ──
   // The last row clicked / double-clicked is remembered per page + grid; on a
   // Back / Forward the grid scrolls it into view once the data has it and
@@ -3195,6 +3258,7 @@ export function DataGrid<T extends Record<string, any>>({
     if (virtualizationActive && displayedData.length >= 30) {
       rowVirtualizer.scrollToIndex(idx, { align: "center" });
     }
+    showAtLeast(idx + 30);
     // The windowed row is drawn a frame after scrollToIndex; the plain body
     // has it already. Either way bring it (and the grid) into view. Not
     // cancelled by a re-render (a poll landing meanwhile must not stop it);
@@ -3204,7 +3268,7 @@ export function DataGrid<T extends Record<string, any>>({
       scrollRef.current?.querySelector(rowKeySelector(returnToKey))?.scrollIntoView({ block: "center" });
     }, 60);
     setFlashKey(returnToKey);
-  }, [returnToKey, displayedData, keyField, virtualizationActive, rowVirtualizer]);
+  }, [returnToKey, displayedData, keyField, virtualizationActive, rowVirtualizer, showAtLeast]);
   useEffect(() => {
     if (!flashKey) return;
     // eslint-disable-next-line no-restricted-syntax -- clears the mark; cleared in this effect's cleanup
@@ -3411,6 +3475,7 @@ export function DataGrid<T extends Record<string, any>>({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [colViewActive]);
   const partialView = colViewActive && totalRows !== undefined && totalRows > data.length && !loading;
+  const noCount = countUnknown(data.length, loading, !!error);
 
   const handleContextMenu = useCallback((e: React.MouseEvent, row: T) => {
     if (!contextMenuItems) return;
@@ -3518,8 +3583,8 @@ export function DataGrid<T extends Record<string, any>>({
       setExportBusy(true);
       try {
         rows = sortRows(filterRows(await fetchAllRows()));
-      } catch {
-        toast.error("Could not load every row to export — try again");
+      } catch (e) {
+        toast.error(e instanceof ExportCutError ? e.message : "Could not load every row to export — try again");
         return;
       } finally {
         setExportBusy(false);
@@ -3629,7 +3694,7 @@ export function DataGrid<T extends Record<string, any>>({
   const stickyEndKey = lastVisibleColumn?.stickyEnd ? lastVisibleColumn.key : null;
 
   return (
-    <div className={cn("flex flex-col", className)}>
+    <div data-grid-box className={cn("flex flex-col", className)}>
       {/* Toolbar */}
       {/* Tablet UX: bumped from py-1.5 / text-[11px] / h-~26px to h-9 (36px)
           search + h-9 buttons. Per-control sizing notes inline below. */}
@@ -3637,7 +3702,7 @@ export function DataGrid<T extends Record<string, any>>({
         {toolbarStart}
         {toolbarStart && <div className="flex-1" />}
         {/* Search — h-9 / text-sm for finger-target on iPad Safari */}
-        <div className="relative flex-1 min-w-[180px] max-w-[280px] max-md:max-w-full">
+        <div data-grid-search className="relative flex-1 min-w-[180px] max-w-[280px] max-md:max-w-full">
           <svg className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[#999]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
             <circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" />
           </svg>
@@ -3657,6 +3722,48 @@ export function DataGrid<T extends Record<string, any>>({
             </button>
           )}
         </div>
+
+        <PhoneFilterButton />
+        {/* "contents": the computer's toolbar is one row as before. A phone shows this box as the sheet behind "Filter". */}
+        <div data-phone-filters data-filters-set={phone ? activeFilterCount - (searchText ? 1 : 0) : undefined} className="contents">
+        {/* A phone has no headings to press: one "Sort by", and the rest behind "More". */}
+        {phone && (
+          <>
+            <select
+              aria-label="Sort by"
+              value={sortKey ?? ""}
+              onChange={(e) => { setSortKey(e.target.value || null); setSortDir("asc"); }}
+              className="min-w-[160px] flex-1 rounded border border-[#DDD] bg-white h-11 px-2 text-[#333]"
+            >
+              <option value="">Sort by</option>
+              {visibleColumns.filter((c) => c.sortable !== false && c.label).map((c) => (
+                <option key={c.key} value={c.key}>Sort by {c.label}</option>
+              ))}
+            </select>
+            {sortKey && (
+              <button type="button" className="h-11 rounded border border-[#DDD] bg-white px-3 text-sm font-medium text-[#333]" onClick={() => setSortDir((d) => (d === "asc" ? "desc" : "asc"))}>
+                {sortDir === "asc" ? "Up ↑" : "Down ↓"}
+              </button>
+            )}
+            {/* The headings' filter funnels, which a phone does not show. */}
+            {visibleColumns.some((c) => !c.noFilter && c.label) && (
+              <select
+                aria-label="Filter by"
+                value=""
+                onChange={(e) => setFilterDropdown({ key: e.target.value, rect: { left: 8, top: e.currentTarget.getBoundingClientRect().bottom + 4 } })}
+                className="min-w-[120px] flex-1 rounded border border-[#DDD] bg-white h-11 px-2 text-[#333]"
+              >
+                <option value="">Filter by</option>
+                {visibleColumns.filter((c) => !c.noFilter && c.label).map((c) => (
+                  <option key={c.key} value={c.key}>{columnFilters[c.key] || columnValueFilters[c.key] ? `${c.label} (filtered)` : c.label}</option>
+                ))}
+              </select>
+            )}
+            <button type="button" aria-expanded={phoneMore} className="h-11 rounded border border-[#DDD] bg-white px-3 text-sm font-medium text-[#333]" onClick={() => setPhoneMore((v) => !v)}>
+              More
+            </button>
+          </>
+        )}
 
         {toolbarSecondRow && (
           <>
@@ -3692,7 +3799,7 @@ export function DataGrid<T extends Record<string, any>>({
           </span>
         )}
         {/* Group toggle + filter (only when groupBy prop is set) */}
-        {groupBy && !userGroupCol && (
+        {groupBy && !userGroupCol && (!phone || phoneMore) && (
           <div className="relative flex items-center gap-1">
             <button
               className={cn(
@@ -3765,7 +3872,7 @@ export function DataGrid<T extends Record<string, any>>({
         )}
 
         {/* Saved Views */}
-        {viewStorageKey && (
+        {viewStorageKey && (!phone || phoneMore) && (
           <div className="relative" ref={viewsDropdownRef}>
             <button
               className={cn(
@@ -3862,7 +3969,7 @@ export function DataGrid<T extends Record<string, any>>({
             filtered+sorted rows. Opt-in per page via the `exportName` prop.
             A grid with the finance v2 header menu exports from there instead
             (Export to Excel / PDF / Print), so its toolbar stays uncluttered. */}
-        {exportName && !headerMenuProp && (
+        {exportName && !headerMenuProp && (!phone || phoneMore) && (
           <div className="relative">
             <button
               className={cn(
@@ -3949,7 +4056,7 @@ export function DataGrid<T extends Record<string, any>>({
         )}
 
         {/* Column customizer */}
-        <div className="relative">
+        {(!phone || phoneMore) && <div className="relative">
           <button
             className={cn(
               "flex items-center gap-1 rounded border h-9 px-3 text-sm font-medium transition-colors",
@@ -3983,14 +4090,15 @@ export function DataGrid<T extends Record<string, any>>({
               ) : undefined}
             />
           )}
-        </div>
+        </div>}
 
         {/* Row count */}
         {!hideToolbarCount && (
           <span className="text-[10px] text-[#999] tabular-nums">
-            {rowCountLabel(sortedData.length, data.length, serverFrom, totalRows)}
+            {noCount ? "— records" : rowCountLabel(sortedData.length, data.length, serverFrom, totalRows)}
           </span>
         )}
+        </div>
       </div>
 
       {/* Review G3: a column sort / filter / grouping on a grid that holds one
@@ -4232,6 +4340,7 @@ export function DataGrid<T extends Record<string, any>>({
               // Review G7: a failed list request is NOT an empty list.
               <tr>
                 <td colSpan={visibleColumns.length + (selectable ? 1 : 0) + (hasContextMenu ? 1 : 0)} className="py-8 text-center text-[12px]">
+                  <OnScreen>
                   <div data-dg="load-error" role="alert" className="flex flex-col items-center gap-2">
                     <span className="font-semibold text-[#9B1C1C]">Couldn&apos;t load this list</span>
                     <span className="text-[#666]">{error}</span>
@@ -4245,12 +4354,13 @@ export function DataGrid<T extends Record<string, any>>({
                       </button>
                     )}
                   </div>
+                  </OnScreen>
                 </td>
               </tr>
             ) : sortedData.length === 0 ? (
               <tr>
                 <td colSpan={visibleColumns.length + (selectable ? 1 : 0) + (hasContextMenu ? 1 : 0)} className="py-8 text-center text-[12px] text-[#999]">
-                  {emptyMessage}
+                  <OnScreen>{emptyMessage}</OnScreen>
                 </td>
               </tr>
             ) : (
@@ -4661,7 +4771,7 @@ export function DataGrid<T extends Record<string, any>>({
                 const rows: React.ReactNode[] = [];
                 let lastGroup: string | null = null;
 
-                displayedData.forEach((row, index) => {
+                (moreToDraw ? displayedData.slice(0, drawn) : displayedData).forEach((row, index) => {
                   // Group header
                   if (groupBy && groupEnabled) {
                     const gv = String(getNestedValue(row, groupBy) ?? "—");
@@ -4675,6 +4785,15 @@ export function DataGrid<T extends Record<string, any>>({
 
                   rows.push(renderDataRow(row, index));
                 });
+                if (moreToDraw) {
+                  rows.push(
+                    <tr key="__more" ref={drawMoreRef}>
+                      <td colSpan={visibleColumns.length + (selectable ? 1 : 0) + (hasContextMenu ? 1 : 0)} className="px-2 py-2 text-[11px] text-[#777]">
+                        {(displayedData.length - drawn).toLocaleString()} more below
+                      </td>
+                    </tr>,
+                  );
+                }
                 return rows;
               })()
             )}
@@ -4726,6 +4845,11 @@ export function DataGrid<T extends Record<string, any>>({
       </div>
 
       {/* Status bar */}
+      {phoneLeft > 0 && (
+        <button type="button" className="my-2 block min-h-11 w-full rounded-lg border border-[#D8D2CB] bg-white text-sm font-semibold text-[#374151]" onClick={() => setPhoneShown((n) => n + PHONE_ROWS)}>
+          Show {Math.min(PHONE_ROWS, phoneLeft)} more
+        </button>
+      )}
       <div className="flex items-center justify-between border border-t-0 border-[#E2DDD8] bg-[#F0ECE9] px-3 py-1 rounded-b text-[10px] text-[#777]">
         <span className="flex items-center gap-2">
           <span>
@@ -4740,7 +4864,9 @@ export function DataGrid<T extends Record<string, any>>({
               );
               return visibleSelected > 0
                 ? `${visibleSelected} selected`
-                : `Record 1 of ${sortedData.length.toLocaleString()}`;
+                : noCount
+                  ? "—"
+                  : positionLabel(sortedData.length, data.length);
             })()}
           </span>
           {/* Range-sum readout (2026-11-08): 2+ numeric cells in the
@@ -4777,7 +4903,7 @@ export function DataGrid<T extends Record<string, any>>({
           )}
           {/* Row cap pill — filter / sort / search still act on the full
               sortedData; this only toggles how many rows are painted. */}
-          {rowCapActive && (
+          {!phone && rowCapActive && (
             <button
               type="button"
               onClick={() => setShowAll(true)}
@@ -4799,7 +4925,7 @@ export function DataGrid<T extends Record<string, any>>({
           )}
         </span>
         <span>
-          {data.length} total records
+          {noCount ? "—" : data.length} total records
           {activeFilterCount > 0 && ` · ${activeFilterCount} filter${activeFilterCount > 1 ? "s" : ""} active`}
         </span>
       </div>
@@ -4812,45 +4938,12 @@ export function DataGrid<T extends Record<string, any>>({
           in the entire dataset. */}
       {filterDropdown && (() => {
         const dropdownKey = filterDropdown.key;
-        // Apply all filters except the current dropdown's column.
-        let scopedData = filterValuesData ?? data;
-        const scopeWords = searchWords(searchText);
-        if (scopeWords.length > 0) {
-          const scopeKeys = visibleColumns.map((col) => col.key);
-          scopedData = scopedData.filter((row) =>
-            rowMatchesSearch(row, scopeKeys, scopeWords, getNestedValue),
-          );
-        }
-        const otherTextFilters = Object.entries(columnFilters).filter(
-          ([k, v]) => v && k !== dropdownKey,
-        );
-        if (otherTextFilters.length > 0) {
-          scopedData = scopedData.filter((row) =>
-            otherTextFilters.every(([k, v]) =>
-              matchesFilter(getNestedValue(row, k), v),
-            ),
-          );
-        }
-        const otherValueFilters = Object.entries(columnValueFilters).filter(
-          ([k]) => k !== dropdownKey,
-        );
-        if (otherValueFilters.length > 0) {
-          scopedData = scopedData.filter((row) =>
-            otherValueFilters.every(([k, allowed]) => {
-              const col = columns.find((c) => c.key === k);
-              const v = col?.filterAccessor
-                ? String(col.filterAccessor(row) ?? "")
-                : String(getNestedValue(row, k) ?? "");
-              return allowed.has(v);
-            }),
-          );
-        }
         return (
           <ColumnFilterDropdown
             columnKey={dropdownKey}
             columnType={columns.find((c) => c.key === dropdownKey)?.type}
             filterAccessor={columns.find((c) => c.key === dropdownKey)?.filterAccessor}
-            allData={scopedData}
+            allData={filterRows(filterValuesData ?? data, dropdownKey)}
             activeValues={columnValueFilters[dropdownKey] ?? null}
             textFilter={columnFilters[dropdownKey] || ""}
             onApplyValues={(values) => setColValueFilter(dropdownKey, values)}

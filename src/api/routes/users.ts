@@ -14,25 +14,32 @@
 // around so FK references in other tables (audit logs, assignments, etc.)
 // remain valid.
 // ---------------------------------------------------------------------------
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
 import type { Env } from "../worker";
 import { requirePermission, requireSuperAdmin } from "../lib/rbac";
 import { normaliseEmail, normaliseRole, isUniqueViolation } from "../lib/user-input";
 import { ensureOrgRoles } from "../lib/ensure-org-roles";
 import { ensureDerivedPermissions } from "../lib/ensure-derived-permissions";
-import { hashPassword } from "../lib/password";
+import { hashPassword, verifyPassword } from "../lib/password";
 import { validatePasswordStrength } from "../lib/password-strength";
 import { inviteEmailTemplate, sendMail } from "../lib/email";
 import { enqueueEmail } from "../lib/email-outbox";
 import { emitAudit, viaConnector } from "../lib/audit";
-import { clearLoginRateLimitsStartingWith } from "../lib/rate-limit";
-import { hashResetToken } from "../lib/reset-token";
+import { behindReply } from "../lib/behind-reply";
+import { checkLoginRateLimit, clearLoginRateLimit, clearLoginRateLimitsStartingWith } from "../lib/rate-limit";
+import { addNotice } from "../lib/app-notice";
+import { clearAccountSignInBlock } from "../lib/login-guard";
+import { hashResetToken, retireResetTokens } from "../lib/reset-token";
 import {
   provisionPersonalMailbox,
   preProvisionInviteMailbox,
 } from "../lib/mail-provision";
 import { tryGetOrgId } from "../lib/tenant";
+import { refCached, REF_TTL_S } from "../lib/ref-cache";
+import { BUILD_COMMIT } from "../build-stamp";
+import { freshReads } from "../lib/db-reads";
+import { tellConnectPasswordChanged } from "../lib/connect-notify";
 
 const app = new Hono<Env>();
 
@@ -226,23 +233,39 @@ app.get("/", async (c) => {
   // RBAC gate (P3.3-followup) — users:read.
   const denied = await requirePermission(c, "users", "read");
   if (denied) return denied;
-  // Make sure the org-chart columns exist before SELECT * reads them (first
-  // call on a fresh isolate adds them; later calls are a no-op).
-  await ensureUserOrgColumns(c.var.DB);
+  const data = await refCached(c, "users", ["users"], async () => {
+    // Make sure the org-chart columns exist before SELECT * reads them (first
+    // call on a fresh isolate adds them; later calls are a no-op).
+    await ensureUserOrgColumns(c.var.DB);
+    const res = await freshReads(c.var.DB)
+      .prepare("SELECT * FROM users ORDER BY createdAt DESC")
+      .all<UserRow>();
+    return (res.results ?? []).map(publicUser);
+  });
+  // After the list, which does not depend on it.
+  behindReply(c, seedRoleGrantsOncePerDeploy(c));
+  return c.json({ success: true, data });
+});
+
+/**
+ * The role and permission self-apply is ~70 statements that change nothing once
+ * done. One run per deploy (re-checked daily) instead of one per fresh isolate,
+ * which made this list take 63 queries.
+ */
+async function seedRoleGrantsOncePerDeploy(c: Context<Env>): Promise<void> {
+  const kv = c.env?.SESSION_CACHE;
+  const marker = `once:role-grants:${BUILD_COMMIT}`;
+  if (kv && (await kv.get(marker).catch(() => null))) return;
   // Every ORG department needs a role to assign people to. Seeded here because
   // this is the page that assigns them, and migrations are inert on deploy.
   // Additive and idempotent — never resets a role an admin has since edited.
-  await ensureOrgRoles(c.var.DB).catch(() => undefined);
+  const roles = await ensureOrgRoles(c.var.DB).then(() => true, () => false);
   // Sub-modules that used to share a parent's gate now have their own resource.
   // The grants are DERIVED from that parent, so nobody loses access on the day
   // of the change — see ensure-derived-permissions.ts.
-  await ensureDerivedPermissions(c.var.DB).catch(() => undefined);
-  const res = await c.var.DB.prepare(
-    "SELECT * FROM users ORDER BY createdAt DESC",
-  ).all<UserRow>();
-  const data = (res.results ?? []).map(publicUser);
-  return c.json({ success: true, data });
-});
+  const grants = await ensureDerivedPermissions(c.var.DB).then(() => true, () => false);
+  if (kv && roles && grants) await kv.put(marker, "1", { expirationTtl: REF_TTL_S }).catch(() => undefined);
+}
 
 // NOTE: GET /api/users/:id is registered at the bottom of this file (after the
 // invite routes). Hono's router matches routes in registration order and /:id
@@ -382,8 +405,9 @@ app.post("/", async (c) => {
       );
     }
     return c.json({ success: true, data: publicUser(created) }, 201);
-  } catch {
-    return c.json({ success: false, error: "Invalid request body" }, 400);
+  } catch (err) {
+    if (err instanceof SyntaxError) return c.json({ success: false, error: "Invalid request body" }, 400);
+    throw err;
   }
 });
 
@@ -607,6 +631,7 @@ app.put("/:id", async (c) => {
     // cache entry expires. We keep the 5-min TTL for the cold-start
     // performance win and invalidate on the few writes that change the
     // cached fields (role flip, deactivation, password reset, delete).
+    if (justDisabled) await tellConnectPasswordChanged(c, existing.email);
     const roleChanged = existing.role !== merged.role;
     if (roleChanged || justDisabled) {
       const { purgeUserSessions } = await import("../lib/auth-middleware");
@@ -762,6 +787,7 @@ app.delete("/:id", async (c) => {
     .bind(id)
     .run();
   await purgeUserSessions(c.var.DB, c.env.SESSION_CACHE, id);
+  await tellConnectPasswordChanged(c, existing.email);
   await syncMailboxWithActive(id, existing.isActive === 1, false, c.var.DB);
 
   const updated = await c.var.DB.prepare("SELECT * FROM users WHERE id = ?")
@@ -825,6 +851,7 @@ app.post("/:id/reset-password", async (c) => {
   // Also purge sessions (DB + KV cache) — force the user to log in again
   // with the new password instead of riding the old token for 5 minutes.
   const { purgeUserSessions } = await import("../lib/auth-middleware");
+  await retireResetTokens(c.var.DB, existing.email);
   await c.var.DB
     .prepare("UPDATE users SET passwordHash = ?, must_change_password = ? WHERE id = ?")
     .bind(newHash, callerId !== id, id)
@@ -832,7 +859,61 @@ app.post("/:id/reset-password", async (c) => {
   await purgeUserSessions(c.var.DB, c.env.SESSION_CACHE, id);
   // The new password works at once, even after too many wrong tries.
   await clearLoginRateLimitsStartingWith(c, `${existing.email.toLowerCase()}:`);
+  await clearAccountSignInBlock(c.var.DB, existing.email);
+  await tellConnectPasswordChanged(c, existing.email);
+  // Who set it; never the password or its hash.
+  await emitAudit(c, {
+    resource: "users",
+    resourceId: id,
+    action: "admin-reset-password",
+    after: { email: existing.email, sessionsRevoked: true },
+  });
 
+  return c.json({ success: true });
+});
+
+// POST /api/users/:id/reset-2fa — a Super Admin switches off another person's
+// two-step sign-in (lost phone). The Super Admin re-types their OWN password.
+// Signs the person out, logs it and tells them.
+app.post("/:id/reset-2fa", async (c) => {
+  const denied = await requirePermission(c, "users", "update");
+  if (denied) return denied;
+  const su = requireSuperAdmin(c);
+  if (su) return su;
+  const id = c.req.param("id");
+  const actorId = (c as unknown as { get: (k: string) => string | undefined }).get("userId");
+  if (!actorId || actorId === id) {
+    return c.json({ success: false, error: "You can't reset your own two-step sign-in here. Ask another Super Admin." }, 400);
+  }
+  const rlKey = `reset2fa:${actorId}`;
+  const rlDenied = await checkLoginRateLimit(c, rlKey);
+  if (rlDenied) return rlDenied;
+  const body = (await c.req.json().catch(() => ({}))) as { password?: string };
+  const actor = await c.var.DB.prepare("SELECT * FROM users WHERE id = ?").bind(actorId).first<UserRow>();
+  if (!body.password || !actor || !(await verifyPassword(body.password, actor.passwordHash))) {
+    return c.json({ success: false, error: "That is not your password. Type your own password and try again." }, 403);
+  }
+  const existing = await c.var.DB.prepare("SELECT * FROM users WHERE id = ?")
+    .bind(id)
+    .first<UserRow & { totpEnrolledAt?: string | null }>();
+  if (!existing) {
+    return c.json({ success: false, error: "User not found" }, 404);
+  }
+  if (!existing.totpEnrolledAt) {
+    return c.json({ success: false, error: "This person does not have two-step sign-in switched on." }, 400);
+  }
+  await c.var.DB.prepare("UPDATE users SET totpSecret = NULL, totpEnrolledAt = NULL, totpRecoveryHashes = NULL WHERE id = ?")
+    .bind(id)
+    .run();
+  const { purgeUserSessions } = await import("../lib/auth-middleware");
+  await purgeUserSessions(c.var.DB, c.env.SESSION_CACHE, id);
+  await emitAudit(c, {
+    resource: "auth-totp",
+    resourceId: id,
+    action: "totp.admin-reset",
+  });
+  await notifyTwoStepReset(c, existing);
+  behindReply(c, clearLoginRateLimit(c, rlKey));
   return c.json({ success: true });
 });
 
@@ -906,6 +987,7 @@ async function sendSetPasswordLink(
   displayName: string,
 ): Promise<{ ok: boolean; error?: string }> {
   const token = (crypto.randomUUID() + crypto.randomUUID()).replace(/-/g, "");
+  await retireResetTokens(c.var.DB, email);
   await c.var.DB.prepare(
     "INSERT INTO password_reset_tokens (token, email, expiresAt) VALUES (?, ?, ?)",
   )
@@ -960,6 +1042,30 @@ async function sendEmailChangedNotice(
   } catch (e) {
     // The change is saved; a failed notice must not undo it.
     console.error("[users] email-changed notice failed:", e);
+  }
+}
+
+async function notifyTwoStepReset(
+  c: Parameters<typeof enqueueEmail>[0] & { var: { DB: D1Database } },
+  person: UserRow & { orgId?: string | null },
+): Promise<void> {
+  const message =
+    "A Super Admin switched off two-step sign-in on your account. You can switch it on again. If you did not expect this, tell your administrator.";
+  try {
+    await addNotice(c.var.DB, [{ id: person.id, email: person.email, orgId: person.orgId ?? null }], {
+      type: "SYSTEM",
+      title: "Two-step sign-in switched off",
+      message,
+      link: null,
+    });
+    await enqueueEmail(c, {
+      to: person.email,
+      subject: "Two-step sign-in was switched off on your Hookka ERP account",
+      text: message,
+      html: `<p>${escHtml(message)}</p>`,
+    });
+  } catch (e) {
+    console.error("[users] two-step reset notice failed:", e);
   }
 }
 
@@ -1145,6 +1251,14 @@ app.post("/invite", async (c) => {
       );
     }
 
+    // Who invited whom, with which role.
+    await emitAudit(c, {
+      resource: "users",
+      resourceId: trimmedEmail,
+      action: "invite",
+      after: { email: trimmedEmail, role: ro.value, displayName: displayName ?? null, expiresAt },
+    });
+
     // T-012 R5: reserve the newcomer's @hookka.com address at invite time so
     // mail sent to them before they accept is already captured under their
     // name; accept-invite links the row to the account. Best-effort.
@@ -1204,8 +1318,9 @@ app.post("/invite", async (c) => {
         emailError: emailRes.ok ? undefined : emailRes.error,
       },
     });
-  } catch {
-    return c.json({ success: false, error: "Invalid request body" }, 400);
+  } catch (err) {
+    if (err instanceof SyntaxError) return c.json({ success: false, error: "Invalid request body" }, 400);
+    throw err;
   }
 });
 
@@ -1281,6 +1396,13 @@ app.post("/invites/:token/resend", async (c) => {
       .run();
   }
 
+  await emitAudit(c, {
+    resource: "users",
+    resourceId: invite.email,
+    action: "invite-resend",
+    after: { email: invite.email, emailSent: emailRes.ok },
+  });
+
   return c.json({
     success: true,
     data: {
@@ -1298,10 +1420,10 @@ app.delete("/invites/:token", async (c) => {
   if (su) return su;
   const token = c.req.param("token");
   const existing = await c.var.DB.prepare(
-    "SELECT token, acceptedAt FROM user_invites WHERE token = ?",
+    "SELECT token, acceptedAt, email, role FROM user_invites WHERE token = ?",
   )
     .bind(token)
-    .first<{ token: string; acceptedAt: string | null }>();
+    .first<{ token: string; acceptedAt: string | null; email: string; role: string }>();
   if (!existing) {
     return c.json({ success: false, error: "Invite not found" }, 404);
   }
@@ -1314,6 +1436,12 @@ app.delete("/invites/:token", async (c) => {
   await c.var.DB.prepare("DELETE FROM user_invites WHERE token = ?")
     .bind(token)
     .run();
+  await emitAudit(c, {
+    resource: "users",
+    resourceId: existing.email,
+    action: "invite-revoke",
+    before: { email: existing.email, role: existing.role },
+  });
   return c.json({ success: true });
 });
 

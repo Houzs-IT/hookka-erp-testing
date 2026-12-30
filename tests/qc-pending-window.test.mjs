@@ -42,7 +42,7 @@ async function get(rows, query) {
     },
   };
   const parent = new Hono();
-  parent.use("*", async (c, next) => { c.set("DB", DB); await next(); });
+  parent.use("*", async (c, next) => { c.set("DB", DB); c.set("userRole", "SUPER_ADMIN"); await next(); });
   parent.route("/", app);
   const res = await parent.request(`/${query}`);
   assert.equal(res.status, 200);

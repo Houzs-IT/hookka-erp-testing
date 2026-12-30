@@ -12,6 +12,7 @@
 // Plus the date default on the non-production request form, which used the
 // UTC date and so pre-filled YESTERDAY before 08:00 Malaysia time.
 // ---------------------------------------------------------------------------
+import { i18n, words } from './worker-words.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -20,17 +21,23 @@ import { resolve } from 'node:path';
 const read = (p) => readFileSync(resolve(process.cwd(), p), 'utf8').replace(/\r\n/g, '\n');
 const dict = read('src/lib/worker-i18n.ts');
 const pages = readdirSync(resolve(process.cwd(), 'src/pages/worker'))
-  .filter((n) => /\.tsx$/.test(n))
+  .filter((n) => /\.tsx?$/.test(n))
   .map((n) => `src/pages/worker/${n}`)
   .concat(['src/layouts/WorkerLayout.tsx']);
 
-// key → { en, ms, zh, my }
+// key → { en, ms, zh, my }: English from worker-i18n.ts, the rest from their files
 const entries = new Map();
 for (const m of dict.matchAll(/^\s*'([a-zA-Z0-9_.]+)':\s*\{([\s\S]*?)\},?\s*$/gm)) {
-  const vals = {};
-  for (const v of m[2].matchAll(/\b(en|ms|zh|my):\s*(['"`])((?:\\.|(?!\2).)*)\2/g)) vals[v[1]] = v[3];
+  const vals = { en: m[2].match(/\ben:\s*(['"`])((?:\\.|(?!\1).)*)\1/)?.[2] };
+  for (const lang of ['ms', 'zh', 'my']) vals[lang] = words[lang][m[1]];
   entries.set(m[1], vals);
 }
+
+test('no language file has a word the app does not know', () => {
+  for (const lang of ['ms', 'zh', 'my']) {
+    assert.deepEqual(Object.keys(words[lang]).filter((k) => !entries.has(k)), [], lang);
+  }
+});
 
 test('the dictionary parsed (sanity)', () => {
   assert.ok(entries.size > 200, `only ${entries.size} entries parsed`);
@@ -55,6 +62,37 @@ test('every entry has all four languages, non-empty', () => {
     }
   }
   assert.deepEqual(incomplete, []);
+});
+
+test('no text is left in English in another language', () => {
+  // Words that are the same in both languages.
+  const same = new Set(['deptDone.sofa.ms', 'deptDone.sofaShort.ms', 'media.video.ms', 'timeadj.minSuffix.ms']);
+  const english = [];
+  for (const [key, vals] of entries) {
+    for (const lang of ['ms', 'zh', 'my']) {
+      if (vals[lang] === vals.en && /[a-z]{3}/.test(vals.en) && !same.has(`${key}.${lang}`)) english.push(`${key}.${lang}`);
+    }
+  }
+  assert.deepEqual(english, []);
+});
+
+test('Burmese: spoken, with one word for each thing', () => {
+  // အလုပ်ထွက် also means to quit the job; စကင်န် was a second spelling of scan; a
+  // job card was called a service card. ဤ and သည် are written Burmese: a floor
+  // message in that style reads like a letter from an office.
+  const wrong = [];
+  for (const [key, vals] of entries) {
+    if (/အလုပ်ထွက်|စကင်န်|ဝန်ဆောင်မှုကတ်|ဤ|သည်(?=[\s။…]|$)/.test(vals.my)) wrong.push(key);
+  }
+  assert.deepEqual(wrong, []);
+});
+
+test('Burmese: a line never breaks inside "scan" or "sticker"', () => {
+  const J = '\u2060';
+  assert.equal(i18n.keepLoanWords('စတစ်ကာကို စကင်ဖတ်ပါ။'), `စ${J}တစ်${J}ကာကို စ${J}ကင်${J}ဖတ်ပါ။`);
+  assert.equal(i18n.keepLoanWords('Scan 2'), 'Scan 2');
+  // Nothing but the joiner is added.
+  for (const [, vals] of entries) assert.equal(i18n.keepLoanWords(vals.my).replaceAll(J, ''), vals.my);
 });
 
 test('a translation keeps the placeholders its English has', () => {
@@ -84,12 +122,11 @@ test('the scan pop-ups that stop a worker are no longer hardcoded English', () =
   ]) {
     assert.ok(!scan.includes(gone), `still hardcoded: ${gone}`);
   }
-  // The sequence-lock pop-up ("Not this step yet") is not on every branch;
-  // where the scan page has it, it must be translated too.
-  const keys = ['scan.wrongDeptTitle', 'scan.wrongDeptBody', 'scan.wrongDeptHowTo'];
-  if (scan.includes('result.kind === "blocked"')) keys.push('scan.blockedTitle', 'scan.unlockConfirm');
-  for (const key of keys) {
-    assert.ok(scan.includes(`t("${key}")`), `scan.tsx does not use ${key}`);
+  // The words of the two pop-ups: which situation in scan-notices.ts, the card
+  // with the lock in scan-cards.tsx.
+  const words = read('src/pages/worker/scan-notices.ts') + read('src/pages/worker/scan-cards.tsx');
+  for (const key of ['scan.wrongDeptTitle', 'scan.wrongDeptBody', 'scan.wrongDeptHowTo', 'scan.blockedTitle', 'scan.unlockConfirm']) {
+    assert.ok(words.includes(`t("${key}")`), `the scan page does not use ${key}`);
   }
 });
 
@@ -138,4 +175,10 @@ test('the non-production request date defaults to the MALAYSIA date, not the UTC
   const me = read('src/pages/worker/me.tsx');
   assert.match(me, /const \[npDate, setNpDate\] = useState\(\(\) => todayYmdMY\(\)\);/);
   assert.doesNotMatch(me, /toISOString\(\)\.slice\(0, ?10\)/, 'a UTC "today" is yesterday before 08:00 MYT');
+});
+
+test("no worker page reads out the browser's own error text", () => {
+  // "Failed to fetch" told a worker without internet nothing (owner 2026-12-26). lost.ts has the words.
+  const shown = pages.filter((p) => /\b(err|e|error)\??\.message\b/.test(read(p)));
+  assert.deepEqual(shown, []);
 });

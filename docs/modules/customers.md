@@ -49,35 +49,35 @@ Owns **customers** (the debtor master) and the **platform plumbing** every other
 - `email_threads` / `email_messages` / `email_addresses` / `email_attachments` / `email_labels` / `mail_user_scope` — Mail Center. `kv_config` — shared generic KV store. `audit_events` — action audit.
 
 ## Core flows
-1. **Create / edit customer** — `app.post("/")` `customers.ts:418` and `app.put("/:id")` `:591`. Both self-apply the company/group/OEM columns, then run `validateDebtorCode` (`:98`) before write. Reads go through `rowToCustomer` (`:299`), which dual-keys camel/snake and buckets hubs.
+1. **Create / edit customer** — `app.post("/")` `customers.ts:435` and `app.put("/:id")` `:610`. Both self-apply the company/group/OEM columns, then run `validateDebtorCode` (`:101`) before write. Reads go through `rowToCustomer` (`:302`), which dual-keys camel/snake and buckets hubs.
 2. **Per-customer pricing (shadow master)** — `CustomerProductsPanel` (`customers.tsx:205`) mirrors the Products bulk-edit dirty-edits pattern; backend `customer-products.ts` assigns SKUs (`app.post("/bulk-assign")` `:743`), seeds from master (`app.post("/copy-from-master")` `:833`), and writes effective-dated price rows (`app.post("/:customerProductId/prices")` `:434`). Price resolution: `resolveCustomerPriceAsOf` (`:1004`).
 3. **Maintenance/combo config snapshot** — `app.post("/:customerId/copy-from-master")` `customer-maintenance.ts:30` (the file's ONLY endpoint). It (a) checks the customer exists, (b) reads `kv_config['variants-config']` and refuses if it is missing (404) or malformed JSON (500, guard `:66-73`), (c) upserts it to `kv_config['variants-config:<customerId>']` (`:81-89`), then (d) mirrors every `maintenance_config_history` row with `scope='master'` into `scope='customer:<customerId>'`, skipping `(effective_from, config)` pairs that already exist and batching 50 inserts at a time (`:91-171`). Returns `mirroredHistoryRows`.
 4. **Office login/session** — `app.post("/login")` `auth.ts:149` issues a `user_sessions` row; `/me` `:491`, `/me/permissions` `:521`; password reset and invite-accept handlers live further down the same file. OAuth (`auth-oauth.ts`) / TOTP (`auth-totp.ts`) are bolt-ons.
-5. **Account admin (SUPER_ADMIN-gated)** — every one of the EIGHT mutating handlers in `users.ts` calls `requireSuperAdmin(c)` (imported from `../lib/rbac`, `:20`). Gate → handler, verified pairwise: `:166`→`POST /backfill-org-from-aliases` (`:165`), `:259`→`POST /` create (`:253`), `:361`→`PUT /:id` (`:350`), `:556`→`DELETE /:id` (`:551`), `:633`→`POST /:id/reset-password` (`:627`), `:778`→`POST /invite` (`:772`), `:941`→`POST /invites/:token/resend` (`:938`), `:996`→`DELETE /invites/:token` (`:993`). The three GETs (`:224`, `:917`, `:1023`) are not gated by it.
-6. **Factory-worker auth (separate)** — `worker-auth.ts` PIN login `:124`, reset-pin `:241`, logout `:297`, me `:312`. NOT interchangeable with office auth; has a 'default-protect' invariant.
+5. **Account admin (SUPER_ADMIN-gated)** — every one of the NINE mutating handlers in `users.ts` calls `requireSuperAdmin(c)` (imported from `../lib/rbac`, `:20`). Gate → handler: `:169`→`POST /backfill-org-from-aliases` (`:168`), `:262`→`POST /` create (`:256`), `:405`→`PUT /:id` (`:394`), `:721`→`DELETE /:id` (`:716`), `:799`→`POST /:id/reset-password` (`:793`), `:848`→`POST /:id/reset-2fa` (`:845`, also asks for the Super Admin's own password), `:1111`→`POST /invite` (`:1105`), `:1314`→`POST /invites/:token/resend` (`:1311`), `:1369`→`DELETE /invites/:token` (`:1366`). The GETs are not refused by it.
+6. **Factory-worker auth (separate)** — `worker-auth.ts` PIN login `:209`, reset-pin `:330`, logout `:297`, me `:312`. NOT interchangeable with office auth; has a 'default-protect' invariant.
 
 ## Key functions / sections (locate-to-function)
 | Symbol / section | file:line | Role |
 |---|---|---|
-| `CustomersPage` | `src/pages/customers.tsx:3554` | List/KPI/columns/CRUD/context menu (default export) |
+| `CustomersPage` | `src/pages/customers.tsx:3562` | List/KPI/columns/CRUD/context menu (default export) |
 | `CustomerProductsPanel` | `src/pages/customers.tsx:205` | Per-customer pricing (mirrors Products bulk-edit) |
 | `CustomerMaintenancePanel` | `src/pages/customers.tsx:1700` | Per-customer config snapshot tabs |
-| `CustomerSofaCombosPanel` | `src/pages/customers.tsx:2466` | Per-customer combo pricing (config editor) |
+| `CustomerSofaCombosPanel` | `src/pages/customers.tsx:2474` | Per-customer combo pricing (config editor) |
 | `CustomerPriceHistoryDialog` | `src/pages/customers.tsx:2828` | Price-history viewer |
 | `AssignSkuModal` | `src/pages/customers.tsx:3361` | SKU assignment modal |
 | `UsersPage` | `src/pages/settings/Users.tsx:234` | Users/Org/Mailbox tab shell |
-| `validateDebtorCode` | `src/api/routes/customers.ts:98` | Debtor-code validation on create/edit |
-| `rowToCustomer` | `src/api/routes/customers.ts:299` | Dual-key row → customer, buckets hubs. Also: GET list / `:id` net unapplied receipt advances off `outstandingSen` (`withNetOutstanding`, matches Debtor Aging "By debtor"). |
-| `app.post("/")` / `app.put("/:id")` | `src/api/routes/customers.ts:418 / 591` | Customer create / edit (+ column self-apply) |
+| `validateDebtorCode` | `src/api/routes/customers.ts:101` | Debtor-code validation on create/edit |
+| `rowToCustomer` | `src/api/routes/customers.ts:302` | Dual-key row → customer, buckets hubs. Also: GET list / `:id` net unapplied receipt advances off `outstandingSen` (`withNetOutstanding`, matches Debtor Aging "By debtor"). |
+| `app.post("/")` / `app.put("/:id")` | `src/api/routes/customers.ts:435 / 610` | Customer create / edit (+ column self-apply) |
 | `resolvePrices` | `src/api/routes/customer-products.ts:100` | Merge master + per-customer prices |
-| `app.post("/copy-from-master")` | `src/api/routes/customer-products.ts:1010` | Add ACTIVE own-org products the customer lacks (+ master history for those only; existing untouched) |
-| `app.post("/bulk-assign")` | `src/api/routes/customer-products.ts:928` | Bulk-assign SKUs to a customer |
-| `resolveCustomerPriceAsOf` | `src/api/routes/customer-products.ts:1178` | Effective-dated price lookup |
+| `app.post("/copy-from-master")` | `src/api/routes/customer-products.ts:1035` | Add ACTIVE own-org products the customer lacks (+ master history for those only; existing untouched) |
+| `app.post("/bulk-assign")` | `src/api/routes/customer-products.ts:951` | Bulk-assign SKUs to a customer |
+| `resolveCustomerPriceAsOf` | `src/api/routes/customer-products.ts:1205` | Effective-dated price lookup |
 | `app.post("/:customerId/copy-from-master")` | `src/api/routes/customer-maintenance.ts:30` | Copy `kv_config` master blob + mirror `maintenance_config_history` (corrupt-guard) |
-| `requireSuperAdmin`-gated mutations | `src/api/routes/users.ts:166/259/361/556/633` | backfill-org / create / edit / delete / reset-password (also `:778` invite, `:941` resend, `:996` invite-delete) |
+| `requireSuperAdmin`-gated mutations | `src/api/routes/users.ts:172/280/423/739/817` | backfill-org / create / edit / delete / reset-password (also `:873` reset-2fa, `:1136` invite, `:1347` resend, `:1402` invite-delete) |
 | Pending-invitation list, two shapes | `src/api/routes/users.ts` `GET /invites` | `users:read` sees who is invited, as what, and until when. The invitation LINK is the credential — on its own it creates the account with that role — so it is returned only to a caller who clears the same Super-Admin bar as re-sending (2026-12-25, `docs/bugs/BUG-2026-12-25-091435.md`). |
-| `app.post("/login")` | `src/api/routes/auth.ts:149` | Office login → `user_sessions` |
-| `app.post("/login")` | `src/api/routes/worker-auth.ts:145` | Factory-worker PIN login (separate system) |
+| `app.post("/login")` | `src/api/routes/auth.ts:164` | Office login → `user_sessions` |
+| `app.post("/login")` | `src/api/routes/worker-auth.ts:209` | Factory-worker PIN login (separate system) |
 
 ## Gotchas
 - **Free-text length caps (2026-11-08).** Customers `POST /` + `PUT /:id` run `textCapError(body, CUSTOMER_CAPS)` (`src/api/lib/text-caps.ts`): name / contact name / email / bank account ≤ 200, phone / SSM no. ≤ 100, company address ≤ 1000 — a 400 names the field. `deliveryHubs` and `oemMarking` (JSON) are not capped. Test: `tests/text-caps.test.mjs`.
@@ -85,21 +85,22 @@ Owns **customers** (the debtor master) and the **platform plumbing** every other
 - **Snapshot copy, not a live join.** Per-customer config lives in `kv_config` under `variants-config:<customerId>` — a POINT-IN-TIME copy of the master blob, so later master edits do NOT reach a seeded customer. `customer-maintenance.ts` refuses to write when the master blob is missing or malformed JSON, and separately mirrors every master `maintenance_config_history` row into the customer scope. Don't bypass that guard or write per-customer config directly.
 - **RBAC is a hard gate.** `users.ts` calls `requireSuperAdmin(c)` on all account mutations — rejects any role != SUPER_ADMIN even with `*:*`. `Users.tsx` hides Disable/Reset/Delete/invite unless SUPER_ADMIN. ADMIN deliberately cannot manage accounts.
 - **Two separate auth systems.** `auth.ts` / `auth-oauth.ts` / `auth-totp.ts` (office users) vs `worker-auth.ts` (factory workers) — NOT interchangeable; worker-auth has a 'default-protect' invariant with its own test.
-- **camelCase/snake_case.** Read paths dual-key (`r.effectiveFrom ?? r.effective_from ?? r.effectivefrom`; `r.groupOrgCode ?? r.group_org_code`). Any new camelCase WRITE column needs a `column-rename-map.json` entry or it 400s. Prefer snake_case; new columns reach prod only via runtime `ALTER TABLE … ADD COLUMN IF NOT EXISTS` (see `ensureCustomerCompanyColumn`, `customers.ts:45`).
+- **camelCase/snake_case.** Read paths dual-key (`r.effectiveFrom ?? r.effective_from ?? r.effectivefrom`; `r.groupOrgCode ?? r.group_org_code`). Any new camelCase WRITE column needs a `column-rename-map.json` entry or it 400s. Prefer snake_case; new columns reach prod only via runtime `ALTER TABLE … ADD COLUMN IF NOT EXISTS` (see `ensureCustomerCompanyColumn`, `customers.ts:48`).
 - **Combo pricing is backend-unified** via `applySofaCombos` wired into sales-orders POST/PUT — do NOT re-implement combo math in `customers.tsx` or `maintenance/sofa-combos.tsx`; those are config editors only. (See [[sales]].)
 - **Per-customer prices SHADOW master.** `CustomerProductsPanel` intentionally MIRRORS the Products page bulk-edit dirty-edits pattern — keep in sync, don't fork.
 - **Customer hubs feed the DO/Service hub chain.** `hub-cascade-completeness` + `service-hub-chain` tests guard the cascade; editing hub routes can break downstream delivery/consignment integrity.
 - **`/api/files` is shared** across customer, product-doc and modular uploads, keyed only by `resourceType`+`resourceId` — don't special-case per `resourceType`. Two read paths, and they differ: `GET /:id/download` (`files.ts:446`) **302-redirects** to a short-lived Supabase signed URL with `?download=<filename>`; `GET /:id/stream` (`:485`) is the proxy fallback and is the ONLY one this route sets `Content-Disposition: attachment` + `X-Content-Type-Options: nosniff` on (`:503-511`). `<img src=…/download>` still renders in both cases — browsers ignore the disposition for subresource loads.
 - **`kv_config` is a shared generic store** (e.g. `public_holidays` consumed by payroll) — changing its shape can affect unrelated modules.
 - **Mail Center is Gmail-style with 3 client-side view toggles** (`src/pages/mail-center/mail-prefs.ts:24`, persisted in `localStorage` key `hookka-mail-prefs:v1`): `density` (compact|comfortable, default compact), `readingPane` (split|full, default **full** — owner's call), `categoryTabs` (bool, default true). The Primary/Notifications split is a client heuristic (`classifyCategory`, `mail-prefs.ts:155`, called from `mail-center/index.tsx:1124` and `:1135`) — no backend columns, threads API unchanged. Don't move the heuristic server-side.
+- **The Auto-sent log is per person.** A mail admin (level `company`) sees all of it; anyone else what they sent (`sentByUserId` in `outbox_emails.payload_json`) and what went to an address in their mail scope (`outboxReader` in `mail-center.ts`, list, counts, message and attachment).
 - **CRM / KYC panels no longer report success on a refused save (BUG-2026-11-09-435).** `src/components/customer/KycPanel.tsx` flashed the green "Saved" tick whatever the server said; `CrmPanel.tsx` closed the form and reloaded after a refused contact / activity add or delete. Both now check `res.ok` and toast the server's `error` (`responseErrorMessage`, `src/lib/response-error.ts`), keeping what was typed. Test: `tests/fe-quality-batch-a.test.mjs`.
 
 ## Common tasks (mini-playbook)
-- **Add a field to the customer** → runtime `ALTER … ADD COLUMN IF NOT EXISTS` helper next to `ensureCustomerCompanyColumn` (`customers.ts:45`); persist in POST (`:418`) and PUT (`:591`); surface in `rowToCustomer` (`:299`); render in `customers.tsx:3416`. snake_case (+ rename-map if camelCase).
+- **Add a field to the customer** → runtime `ALTER … ADD COLUMN IF NOT EXISTS` helper next to `ensureCustomerCompanyColumn` (`customers.ts:48`); persist in POST (`:435`) and PUT (`:610`); surface in `rowToCustomer` (`:302`); render in `customers.tsx:3416`. snake_case (+ rename-map if camelCase).
 - **Adjust per-customer pricing** → backend in `customer-products.ts` (prices `:434`, bulk-assign `:743`, copy-from-master `:833`, resolve `:1004`); FE in `CustomerProductsPanel` (`customers.tsx:205`) — mirror the Products bulk-edit pattern. Test `tests/customer-quotation-batched.test.mjs` (it is the one that actually pins `customer-products.ts`'s batched resolver + `FROM customer_product_prices`). `tests/customer-notify.test.mjs` is about DO/invoice/CN dispatch EMAIL templates and does not touch pricing.
 - **Change account/RBAC rules** → keep the `requireSuperAdmin(c)` gate on every `users.ts` mutation and the matching UI hide in `Users.tsx`; verify with `tests/worker-auth-default-protect.test.mjs`.
 - **Touch customer hubs** → `customer-hubs.ts` (75 lines — read it whole) + the master hub config; re-run `tests/hub-cascade-completeness.test.mjs` and `tests/service-hub-chain.test.mjs`.
-- **Touch worker auth** → `worker-auth.ts` (login `:124`, reset-pin `:241`); preserve the default-protect invariant (`tests/worker-auth-default-protect.test.mjs`).
+- **Touch worker auth** → `worker-auth.ts` (login `:209`, reset-pin `:330`); preserve the default-protect invariant (`tests/worker-auth-default-protect.test.mjs`).
 
 ## Related modules
 [[sales]] [[delivery]] [[accounting]] [[procurement]] [[production]]

@@ -17,6 +17,7 @@ import assert from 'node:assert/strict';
 import { Hono } from 'hono';
 
 import sessionsApp from '../src/api/routes/auth-sessions.ts';
+import { sessionRowKey } from '../src/api/lib/session-token-hash.ts';
 import {
   describeUserAgent,
   sessionPublicId,
@@ -150,10 +151,10 @@ test('describeUserAgent gives a readable label', () => {
 });
 
 test('sessionPublicId is a stable 32-hex hash that does not contain the token', async () => {
-  const a = await sessionPublicId('tok-alice-laptop');
+  const a = await sessionPublicId(await sessionRowKey('tok-alice-laptop'));
   assert.match(a, /^[0-9a-f]{32}$/);
-  assert.equal(a, await sessionPublicId('tok-alice-laptop'));
-  assert.notEqual(a, await sessionPublicId('tok-alice-phone'));
+  assert.equal(a, await sessionPublicId(await sessionRowKey('tok-alice-laptop')));
+  assert.notEqual(a, await sessionPublicId(await sessionRowKey('tok-alice-phone')));
   assert.ok(!a.includes('tok'));
 });
 
@@ -189,7 +190,7 @@ test(
   "DELETE cannot end another user's session (404, row untouched)",
   quietly(async () => {
     const db = makeDb(seed());
-    const bobId = await sessionPublicId('tok-bob-desktop');
+    const bobId = await sessionPublicId(await sessionRowKey('tok-bob-desktop'));
     const res = await req(appAs(db, 'alice'), `/api/auth/sessions/${bobId}`, 'tok-alice-phone', {
       method: 'DELETE',
     });
@@ -203,7 +204,7 @@ test(
   quietly(async () => {
     const db = makeDb(seed());
     const app = appAs(db, 'alice');
-    const mine = await sessionPublicId('tok-alice-phone');
+    const mine = await sessionPublicId(await sessionRowKey('tok-alice-phone'));
     const res = await req(app, `/api/auth/sessions/${mine}`, 'tok-alice-phone', { method: 'DELETE' });
     assert.equal(res.status, 400);
     assert.match((await res.json()).error, /Sign Out/);
@@ -218,7 +219,7 @@ test(
   'DELETE ends one of my other sessions',
   quietly(async () => {
     const db = makeDb(seed());
-    const laptop = await sessionPublicId('tok-alice-laptop');
+    const laptop = await sessionPublicId(await sessionRowKey('tok-alice-laptop'));
     const res = await req(appAs(db, 'alice'), `/api/auth/sessions/${laptop}`, 'tok-alice-phone', {
       method: 'DELETE',
     });

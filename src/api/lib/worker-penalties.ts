@@ -33,6 +33,7 @@
 // column-rename-map entry needed); the PG driver hands them back camelCased,
 // so every read here is dual-keyed.
 // ---------------------------------------------------------------------------
+import { runSelfApply } from "./self-apply";
 
 type Stmt = {
   run(): Promise<unknown>;
@@ -267,7 +268,7 @@ let _applied = false;
  */
 export async function ensureWorkerPenaltyTables(db: Runner): Promise<void> {
   if (_applied) return;
-  for (const sql of DDL) await db.prepare(sql).run();
+  await runSelfApply(db, "worker-penalties", DDL);
   _applied = true;
 }
 

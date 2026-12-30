@@ -80,7 +80,7 @@ export function RoomsPage({ rooms, meetings, now, canManage, onEdit, onAdd, onBo
               const roomOccupancy = occupancy(room, meetings, weekStart);
               const todays = meetings.filter((meeting) => meeting.roomId === room.id && startOfDay(ms(meeting.start)) === today);
               const liveMeeting = todays.find((meeting) => meeting.status === "live");
-              const next = todays.filter((meeting) => ms(meeting.start) > now).sort((a, b) => ms(a.start) - ms(b.start)).at(0);
+              const next = todays.filter((meeting) => ms(meeting.start) > now).sort((a, b) => ms(a.start) - ms(b.start))[0];
               const percentOfDay = (timestamp: number) => Math.max(0, Math.min(100, ((new Date(timestamp).getHours() * 60 + new Date(timestamp).getMinutes() - room.open_from * 60) / ((room.open_to - room.open_from) * 60)) * 100));
               return (
                 <article key={room.id} className={cn(CARD, "flex flex-col", !room.active && "opacity-60")}>

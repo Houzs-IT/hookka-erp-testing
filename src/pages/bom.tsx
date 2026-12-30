@@ -1,7 +1,10 @@
+import { escapeHtml } from "@/lib/html-escape";
 import { humanizeError, serverWords, httpWords } from "@/lib/humanize-error";
 import React, { useState, useEffect, useMemo, useDeferredValue } from "react";
 import { useNavigate } from "react-router-dom";
+import { onPhonePage } from "@/lib/phone-page";
 import { cachedFetchJson, invalidateCachePrefix } from "@/lib/cached-fetch";
+import { bomListEmptyText } from "@/lib/screen-words";
 import { useToast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { confirmJobCardImpact, previewBomTemplateSave } from "@/lib/job-card-impact";
@@ -961,14 +964,14 @@ function wipToPrintHtml(wip: WIPComponent, level: number, product: Product): str
     wip.processes.reduce((s, p) => s + p.minutes, 0) * (wip.quantity || 1);
   const wipCodeText = buildWipCodeDisplay(wip.codeSegments, product) || wip.wipCode || "";
   const procs = wip.processes
-    .map((p) => `<span class="pill">${p.dept} · ${p.minutes}m</span>`)
+    .map((p) => `<span class="pill">${escapeHtml(p.dept)} · ${escapeHtml(p.minutes)}m</span>`)
     .join(" ");
   const mats = (wip.materials || [])
     .map((m) => {
       const label = m.autoDetect
         ? (m.autoDetect === "FABRIC" ? "Fabric (from order)" : "Leg (from order)")
         : (m.name || m.code || "—");
-      return `<span class="mat">${label} × ${m.qty} ${m.unit}</span>`;
+      return `<span class="mat">${escapeHtml(label)} × ${escapeHtml(m.qty)} ${escapeHtml(m.unit)}</span>`;
     })
     .join(" ");
   const children = (wip.children || []).map((c) => wipToPrintHtml(c, level + 1, product)).join("");
@@ -976,8 +979,8 @@ function wipToPrintHtml(wip: WIPComponent, level: number, product: Product): str
     <div class="wip" style="background:${bg};margin-left:${(level - 1) * 16}px;">
       <div class="wip-head">
         <span class="badge">L${level + 1}</span>
-        <span class="wip-code">${wipCodeText}</span>
-        <span class="wip-qty">× ${wip.quantity}</span>
+        <span class="wip-code">${escapeHtml(wipCodeText)}</span>
+        <span class="wip-qty">× ${escapeHtml(wip.quantity)}</span>
         <span class="wip-min">${wipMin}m</span>
       </div>
       ${procs ? `<div class="row">${procs}</div>` : ""}
@@ -1029,14 +1032,14 @@ function buildBOMPrintDoc(template: BOMTemplate, product: Product): string {
   const wipMin = sumWipTreeMinutes(template.wipComponents);
   const totalMin = l1Min + wipMin;
   const l1Procs = template.l1Processes
-    .map((p) => `<span class="pill">${p.dept} · ${p.minutes}m</span>`)
+    .map((p) => `<span class="pill">${escapeHtml(p.dept)} · ${escapeHtml(p.minutes)}m</span>`)
     .join(" ");
   const l1Mats = (template.l1Materials || [])
     .map((m) => {
       const label = m.autoDetect
         ? (m.autoDetect === "FABRIC" ? "Fabric (from order)" : "Leg (from order)")
         : (m.name || m.code || "—");
-      return `<span class="mat">${label} × ${m.qty} ${m.unit}</span>`;
+      return `<span class="mat">${escapeHtml(label)} × ${escapeHtml(m.qty)} ${escapeHtml(m.unit)}</span>`;
     })
     .join(" ");
   const wips = template.wipComponents.map((w) => wipToPrintHtml(w, 1, product)).join("");
@@ -1045,7 +1048,7 @@ function buildBOMPrintDoc(template: BOMTemplate, product: Product): string {
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>BOM ${product.code} — Hookka</title>
+  <title>BOM ${escapeHtml(product.code)} — Hookka</title>
   <style>
     @page { size: A4; margin: 16mm; }
     body { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; color: #111827; font-size: 11px; }
@@ -1086,8 +1089,8 @@ function buildBOMPrintDoc(template: BOMTemplate, product: Product): string {
     </div>
   </div>
 
-  <h1>${product.code} — ${product.name}</h1>
-  <div class="sub">Category: ${template.category} &nbsp;·&nbsp; Base Model: ${template.baseModel}</div>
+  <h1>${escapeHtml(product.code)} — ${escapeHtml(product.name)}</h1>
+  <div class="sub">Category: ${escapeHtml(template.category)} &nbsp;·&nbsp; Base Model: ${escapeHtml(template.baseModel)}</div>
 
   <div class="stats">
     <div class="stat"><div class="lbl">Total Time</div><div class="val">${(totalMin / 60).toFixed(1)} hrs</div></div>
@@ -1097,7 +1100,7 @@ function buildBOMPrintDoc(template: BOMTemplate, product: Product): string {
   </div>
 
   <div class="fg">
-    <div class="fg-head"><span>FG &nbsp; ${product.code}</span><span>${totalMin} min</span></div>
+    <div class="fg-head"><span>FG &nbsp; ${escapeHtml(product.code)}</span><span>${totalMin} min</span></div>
     ${l1Procs ? `<div class="row">${l1Procs}</div>` : ""}
     ${l1Mats ? `<div class="row mats">${l1Mats}</div>` : ""}
   </div>
@@ -5673,6 +5676,7 @@ export default function BOMManagementPage() {
   const [fabricOptions, setFabricOptions] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedProductCode, setSelectedProductCode] = useState<string>("");
+  const [phone] = useState(onPhonePage);
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<"ALL" | BOMCategory>("ALL");
   // Pending-only filter: toggled by clicking the "N pending BOM" badge.
@@ -5686,6 +5690,9 @@ export default function BOMManagementPage() {
   const { confirm } = useConfirm();
   const [checkedCodes, setCheckedCodes] = useState<Set<string>>(new Set());
   const [isActivating, setIsActivating] = useState(false);
+
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadTry, setLoadTry] = useState(0);
 
   useEffect(() => {
     async function load() {
@@ -5713,6 +5720,7 @@ export default function BOMManagementPage() {
           }
         }
 
+        setLoadFailed(!pData?.success);
         if (pData && pData.success) setProducts(pData.data as Product[]);
         if (tData && tData.success) {
           // Normalise every template: l1Processes / wipComponents are
@@ -5748,13 +5756,13 @@ export default function BOMManagementPage() {
           setFabricOptions(fabrics);
         }
       } catch {
-        // silent
+        setLoadFailed(true);
       } finally {
         setLoading(false);
       }
     }
     load();
-  }, []);
+  }, [loadTry]);
 
   const existingCodes = useMemo(() => new Set(templates.map((t) => t.productCode)), [templates]);
   // Same ACTIVE test as selectedTemplate below.
@@ -6038,9 +6046,10 @@ export default function BOMManagementPage() {
         onTemplatesUpdated={(updated) => setTemplates(updated)}
       />
 
-      <div className="flex gap-6 min-h-[calc(100vh-180px)]">
+      {/* A phone shows one of the two: the list, or the product that was tapped. */}
+      <div className={phone ? "" : "flex gap-6 min-h-[calc(100vh-180px)]"}>
         {/* Left panel: Product list */}
-        <div className="w-[340px] flex-shrink-0 flex flex-col bg-white rounded-lg border border-[#E2DDD8] overflow-hidden">
+        <div className={`${!phone ? "w-[340px]" : selectedProductCode ? "hidden" : ""} flex-shrink-0 flex flex-col bg-white rounded-lg border border-[#E2DDD8] overflow-hidden`}>
           {/* Search & Filter */}
           <div className="p-3 border-b border-[#E2DDD8] space-y-2">
             <div className="relative">
@@ -6083,7 +6092,7 @@ export default function BOMManagementPage() {
               </div>
             )}
             <div className="flex items-center justify-between gap-2 text-xs text-gray-400">
-              <span>{filteredProducts.length} products in {groupedProducts.length} groups</span>
+              <span>{loadFailed && products.length === 0 ? "—" : `${filteredProducts.length} products in ${groupedProducts.length} groups`}</span>
               {visibleDraftCodes.length > 0 && (
                 <button
                   type="button"
@@ -6117,14 +6126,28 @@ export default function BOMManagementPage() {
             ))}
             {groupedProducts.length === 0 && (
               <div className="px-4 py-8 text-center text-sm text-gray-400">
-                No products match your search
+                {bomListEmptyText({ total: products.length, failed: loadFailed, search, pendingOnly, category: categoryFilter })}
+                {loadFailed && products.length === 0 && (
+                  <button
+                    type="button"
+                    onClick={() => { setLoading(true); setLoadTry((n) => n + 1); }}
+                    className="mt-3 mx-auto block min-h-10 rounded-md border border-[#E2DDD8] bg-white px-4 text-sm font-medium text-[#6B5C32]"
+                  >
+                    Try again
+                  </button>
+                )}
               </div>
             )}
           </div>
         </div>
 
         {/* Right panel: BOM detail */}
-        <div className="flex-1 min-w-0">
+        <div className={phone && !selectedProductCode ? "hidden" : "flex-1 min-w-0"}>
+          {phone && (
+            <button type="button" onClick={() => setSelectedProductCode("")} className="mb-2 min-h-11 px-1 text-sm font-semibold text-[#6B5C32]">
+              ‹ All products
+            </button>
+          )}
           {selectedProduct && selectedTemplate ? (
             <>
               <BOMTreeView

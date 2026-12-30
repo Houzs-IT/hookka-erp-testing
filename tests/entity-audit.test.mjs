@@ -55,7 +55,7 @@ function makeDb(t) {
     if (/FROM working_hour_entries WHERE workerId = \? AND date IN/.test(sql)) return by("working_hour_entries", "workerId", b[0]).filter((r) => b.slice(1).includes(r.date));
     if (/FROM payroll_hour_deductions WHERE workerId = \? AND date IN/.test(sql)) return [];
     if (/FROM payslips WHERE period = \?/.test(sql)) return by("payslips", "period", b[0]);
-    if (/FROM worker_tokens t JOIN workers w/.test(sql)) return (t.worker_tokens ?? []).filter((x) => x.token === b[0]).map((x) => ({ workerId: x.workerId, status: "ACTIVE", resignedAt: null }));
+    if (/FROM worker_tokens t JOIN workers w/.test(sql)) return (t.worker_tokens ?? []).filter((x) => b.includes(x.token)).map((x) => ({ workerId: x.workerId, status: "ACTIVE", resignedAt: null }));
     if (/SELECT name, empNo FROM workers WHERE id = \?/.test(sql)) return by("workers", "id", b[0]);
     throw new Error(`unexpected SQL: ${sql}`);
   };

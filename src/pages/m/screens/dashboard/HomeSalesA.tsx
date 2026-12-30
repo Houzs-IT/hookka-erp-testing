@@ -85,8 +85,8 @@ export function KpiSection({
         value: "Restricted", sub: "Needs Invoices access", locked: true,
       },
     access.delivery
-      ? { kind: "pending", icon: Truck, rail: "#4F7C3A", tint: "#EEF3E4", label: "Pending delivery", value: pd.value, sub: pd.sub || (liveNote ? `Made / on DO, not delivered · ${liveNote}` : "Made / on DO, not yet delivered"), tag: pd.tag, ...(pd.tag === "LIVE" ? live : tag(pd.tag)), dot: pd.dot }
-      : { kind: "pending", icon: Lock, rail: DATA.inv, tint: M.divider, label: "Pending delivery", value: "Restricted", sub: "Needs Delivery access", locked: true, ...tag("RESTRICTED") },
+      ? { kind: "pending", icon: Truck, rail: "#4F7C3A", tint: "#EEF3E4", label: "Made, not yet delivered", value: pd.value, sub: pd.sub || (liveNote ? `Made / on DO, not delivered · ${liveNote}` : "Made / on DO, not yet delivered"), tag: pd.tag, ...(pd.tag === "LIVE" ? live : tag(pd.tag)), dot: pd.dot }
+      : { kind: "pending", icon: Lock, rail: DATA.inv, tint: M.divider, label: "Made, not yet delivered", value: "Restricted", sub: "Needs Delivery access", locked: true, ...tag("RESTRICTED") },
     { kind: "outstanding", icon: PackageOpen, rail: "#9A3A2D", tint: "#F9E1DA", label: "Outstanding", value: out.value, sub: out.sub || (liveNote ? `Confirmed, not delivered · ${liveNote}` : "Confirmed, not yet delivered"), tag: out.tag, ...(out.tag === "LIVE" ? live : tag(out.tag)), dot: out.dot },
   ];
 

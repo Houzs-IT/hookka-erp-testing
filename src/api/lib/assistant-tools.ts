@@ -28,6 +28,9 @@ import type { Context } from "hono";
 import type { Env } from "../worker";
 import type { AnthropicTool } from "./anthropic-client";
 import { getOrgId } from "./tenant";
+import { INVOICE_OVERDUE_SQL } from "../../lib/invoice-overdue";
+import { productsUsingMaterial } from "./material-used-in";
+import { AR_AGING_BUCKETS, AR_OPEN_STATUS_SQL, REVENUE_STATUS_SQL, arAgingBucket } from "./invoice-status-sets";
 import { hasPermission } from "./rbac";
 import { emitAudit } from "./audit";
 import {
@@ -53,6 +56,7 @@ import {
 } from "./schedule-proposals";
 import { runLearning } from "./agent-learning";
 import { runDeliveryAgent } from "../routes/delivery-agent";
+import { isCustomerScoped } from "./customer-scope";
 import {
   addAgentFeedback,
   listAgentFeedback,
@@ -624,7 +628,7 @@ const getDeliveryOrder: ToolDefinition = {
 const listInvoices: ToolDefinition = {
   schema: {
     name: "list_invoices",
-    description: "List invoices, most recent first. Filter by status (DRAFT, ISSUED, PAID, OVERDUE, VOID) or customer.",
+    description: "List invoices, most recent first. Filter by status (DRAFT, SENT, PARTIAL_PAID, OVERDUE, PAID, CANCELLED) or customer.",
     input_schema: {
       type: "object",
       properties: {
@@ -640,7 +644,11 @@ const listInvoices: ToolDefinition = {
     const params: unknown[] = [orgId];
 
     const status = strOrNull(args.status);
-    if (status) {
+    if (status?.toUpperCase() === "OVERDUE") {
+      // Never stored: worked out from the due date and what is still owed.
+      wheres.push(INVOICE_OVERDUE_SQL);
+      params.push(todayYmdMY());
+    } else if (status) {
       wheres.push("UPPER(status) = ?");
       params.push(status.toUpperCase());
     }
@@ -1209,7 +1217,8 @@ const getDailyReport: ToolDefinition = {
         .prepare(
           `SELECT COUNT(*) AS n, COALESCE(SUM(totalSen - COALESCE(paidAmount,0)), 0) AS totalSen
            FROM invoices
-           WHERE orgId = ? AND UPPER(status) IN ('ISSUED','OVERDUE')
+           WHERE orgId = ? AND UPPER(status) IN (${AR_OPEN_STATUS_SQL})
+             AND totalSen > COALESCE(paidAmount,0)
              AND dueDate IS NOT NULL AND dueDate < ?`,
         )
         .bind(orgId, date)
@@ -1350,7 +1359,7 @@ const getDashboardStats: ToolDefinition = {
           `SELECT COALESCE(SUM(totalSen), 0) AS totalSen,
                   COALESCE(SUM(COALESCE(paidAmount,0)), 0) AS paid_sen
            FROM invoices
-           WHERE orgId = ? AND UPPER(status) <> 'VOID'${invDate.clause}`,
+           WHERE orgId = ? AND UPPER(status) IN (${REVENUE_STATUS_SQL})${invDate.clause}`,
         )
         .bind(orgId, ...invDate.params)
         .first<{ totalSen: number; paidSen: number }>(),
@@ -1738,7 +1747,7 @@ const getCustomer360: ToolDefinition = {
   schema: {
     name: "get_customer_360",
     description:
-      "Aggregated view of one customer: header info, last 10 SOs, last 10 COs, total spent (last 12 months), outstanding AR, AR aging buckets (0-30/31-60/61-90/90+), and last payment date.",
+      "Aggregated view of one customer: header info, last 10 SOs, last 10 COs, total spent (last 12 months), outstanding AR, AR aging buckets by invoice month (current / 1-month / 2-month / 3-month / over-3-months), and last payment date.",
     input_schema: {
       type: "object",
       properties: {
@@ -1803,7 +1812,6 @@ const getCustomer360: ToolDefinition = {
     const yearAgo = new Date(today);
     yearAgo.setUTCFullYear(today.getUTCFullYear() - 1);
     const yearAgoStr = yearAgo.toISOString().slice(0, 10);
-    const todayStr = today.toISOString().slice(0, 10);
 
     const [sos, cos, spent, aging, lastPay] = await Promise.all([
       c.var.DB
@@ -1839,7 +1847,7 @@ const getCustomer360: ToolDefinition = {
           `SELECT COALESCE(SUM(totalSen), 0) AS totalSen, COUNT(*) AS n
            FROM invoices
            WHERE orgId = ? AND customerId = ?
-             AND UPPER(status) <> 'VOID'
+             AND UPPER(status) IN (${REVENUE_STATUS_SQL})
              AND invoiceDate >= ?`,
         )
         .bind(orgId, cust.id, yearAgoStr)
@@ -1850,9 +1858,9 @@ const getCustomer360: ToolDefinition = {
                   invoiceDate, dueDate
            FROM invoices
            WHERE orgId = ? AND customerId = ?
-             AND UPPER(status) IN ('ISSUED','OVERDUE','PARTIAL')
+             AND UPPER(status) IN (${AR_OPEN_STATUS_SQL})
              AND totalSen > COALESCE(paidAmount, 0)
-           ORDER BY dueDate ASC LIMIT 200`,
+           ORDER BY dueDate ASC`,
         )
         .bind(orgId, cust.id)
         .all<{
@@ -1874,18 +1882,11 @@ const getCustomer360: ToolDefinition = {
     ]);
 
     // Aging buckets.
-    let b0_30 = 0, b31_60 = 0, b61_90 = 0, b90p = 0;
+    const owed = AR_AGING_BUCKETS.map(() => 0);
     for (const r of aging.results ?? []) {
       const out = (r.totalSen ?? 0) - (r.paidAmount ?? 0);
       if (out <= 0) continue;
-      const due = r.dueDate ?? r.invoiceDate ?? todayStr;
-      const days = Math.floor(
-        (today.getTime() - new Date(due).getTime()) / (1000 * 60 * 60 * 24),
-      );
-      if (days <= 30) b0_30 += out;
-      else if (days <= 60) b31_60 += out;
-      else if (days <= 90) b61_90 += out;
-      else b90p += out;
+      owed[AR_AGING_BUCKETS.indexOf(arAgingBucket(r.invoiceDate, r.dueDate))] += out;
     }
 
     await emitAudit(c, {
@@ -1915,11 +1916,12 @@ const getCustomer360: ToolDefinition = {
         totalRM: senToRM(spent?.totalSen ?? 0),
       },
       arAging: {
-        b0_30RM: senToRM(b0_30),
-        b31_60RM: senToRM(b31_60),
-        b61_90RM: senToRM(b61_90),
-        b90plusRM: senToRM(b90p),
-        totalOutstandingRM: senToRM(b0_30 + b31_60 + b61_90 + b90p),
+        currentRM: senToRM(owed[0]),
+        month1RM: senToRM(owed[1]),
+        month2RM: senToRM(owed[2]),
+        month3RM: senToRM(owed[3]),
+        over3MonthsRM: senToRM(owed[4]),
+        totalOutstandingRM: senToRM(owed.reduce((n, v) => n + v, 0)),
       },
       lastPayment: lastPay
         ? {
@@ -2786,9 +2788,39 @@ const FORBIDDEN_SQL_KEYWORDS = [
   "INSERT", "UPDATE", "DELETE", "DROP", "CREATE", "ALTER", "TRUNCATE",
   "GRANT", "REVOKE", "COPY", "CALL", "EXECUTE", "DO",
   "PG_SLEEP", "PG_READ_FILE", "PG_LS_DIR", "LO_IMPORT", "LO_EXPORT",
+  // Only one SELECT/WITH
+  // statement can reach here; also refused are SELECT INTO, a MERGE CTE, and
+  // functions with side effects or that run a query string.
+  "MERGE", "INTO",
+  "SET_CONFIG", "CURRENT_SETTING", "NEXTVAL", "SETVAL",
+  "PG_TERMINATE_BACKEND", "PG_CANCEL_BACKEND", "PG_RELOAD_CONF", "PG_ROTATE_LOGFILE",
+  "PG_READ_BINARY_FILE", "PG_STAT_FILE", "PG_NOTIFY",
+  "QUERY_TO_XML", "QUERY_TO_XML_AND_XMLSCHEMA", "CURSOR_TO_XML", "TABLE_TO_XML",
+  "SCHEMA_TO_XML", "DATABASE_TO_XML",
 ];
 
-function checkSqlSafety(rawSql: string): { ok: true } | { ok: false; error: string } {
+// Prefix families: lo_* (large objects), dblink*, pg_advisory_* locks.
+const FORBIDDEN_SQL_PREFIXES = ["LO_", "DBLINK", "PG_ADVISORY", "PG_TRY_ADVISORY"];
+
+// Tables that hold sign-in data are not for ad-hoc SQL; the dedicated tools
+// cover people.
+const FORBIDDEN_SQL_TABLES = [
+  "users", "user_sessions", "user_invites", "password_reset_tokens",
+  "worker_pins", "worker_tokens", "worker_sessions",
+  "totp_attempts", "totp_pending_logins", "login_failures",
+  // Holds whole answers of saves, amounts included.
+  "idempotency_keys",
+  "mcp_tokens", "mcp_oauth_codes", "mcp_oauth_clients", "mcp_proactive_keys",
+  "oauth_identities", "kpi_survey_tokens",
+  "pg_authid", "pg_shadow", "pg_user", "pg_roles", "pg_user_mappings", "pg_hba_file_rules",
+];
+
+const FORBIDDEN_SQL_COLUMNS = [
+  "passwordhash", "password_hash", "totpsecret", "totp_secret", "totp_pending_secret",
+  "totp_recovery_hashes", "pinhash", "pin_hash", "qrtoken", "qr_token",
+];
+
+export function checkSqlSafety(rawSql: string): { ok: true } | { ok: false; error: string } {
   if (!rawSql || typeof rawSql !== "string") return { ok: false, error: "sql is required" };
   const s = rawSql.trim();
   if (!s) return { ok: false, error: "sql is required" };
@@ -2800,21 +2832,45 @@ function checkSqlSafety(rawSql: string): { ok: true } | { ok: false; error: stri
   if (/;\s*\S/.test(s)) {
     return { ok: false, error: "Stacked queries are not allowed." };
   }
+  // Quoted identifiers ("users", "passwordHash") are checked unquoted too.
+  const flat = s.replace(/"/g, "");
   // Word-boundary forbidden keyword check.
   for (const kw of FORBIDDEN_SQL_KEYWORDS) {
     const re = new RegExp(`\\b${kw}\\b`, "i");
-    if (re.test(s)) {
+    if (re.test(flat)) {
       return { ok: false, error: `Disallowed keyword: ${kw}` };
+    }
+  }
+  for (const pre of FORBIDDEN_SQL_PREFIXES) {
+    if (new RegExp(`\\b${pre}\\w*`, "i").test(flat)) {
+      return { ok: false, error: `Disallowed function: ${pre.toLowerCase()}*` };
+    }
+  }
+  // Row-locking clauses (FOR UPDATE / FOR SHARE / FOR [NO] KEY ...).
+  if (/\bFOR\s+(NO\s+KEY\s+)?(UPDATE|SHARE|KEY)\b/i.test(flat)) {
+    return { ok: false, error: "Row-locking clauses are not allowed." };
+  }
+  for (const t of FORBIDDEN_SQL_TABLES) {
+    if (new RegExp(`(^|[^\\w.])((public|pg_catalog)\\.)?${t}\\b`, "i").test(flat)) {
+      return { ok: false, error: `The ${t} table is not available to ad-hoc queries.` };
+    }
+  }
+  for (const col of FORBIDDEN_SQL_COLUMNS) {
+    if (new RegExp(`\\b${col}\\b`, "i").test(flat)) {
+      return { ok: false, error: `The ${col} column is not available to ad-hoc queries.` };
     }
   }
   return { ok: true };
 }
 
+/** Every ad-hoc query runs in a READ ONLY transaction with a 5-second statement timeout. */
+export const AD_HOC_SQL_TIMEOUT_MS = 5000;
+
 const runSelectQuery: ToolDefinition = {
   schema: {
     name: "run_select_query",
     description:
-      "Run an ad-hoc read-only SELECT query against the live database. Use ONLY when no other tool fits. Tables are camelCase-rewritten-to-snake_case (e.g. `sales_orders.customer_so_id`). The query must start with SELECT or WITH, must contain no INSERT/UPDATE/DELETE/DDL keywords, no stacked queries. Result is capped to 100 rows. Returns rows as a JSON array under `results`.",
+      "Run an ad-hoc read-only SELECT query against the live database. Use ONLY when no other tool fits. Tables are camelCase-rewritten-to-snake_case (e.g. `sales_orders.customer_so_id`). The query must start with SELECT or WITH, must contain no INSERT/UPDATE/DELETE/DDL keywords, no stacked queries. Credential tables (users, sessions, PINs, tokens) are not available. It runs read-only with a 5-second timeout. Result is capped to 100 rows. Returns rows as a JSON array under `results`.",
     input_schema: {
       type: "object",
       properties: {
@@ -2846,8 +2902,12 @@ const runSelectQuery: ToolDefinition = {
     });
 
     try {
-      const rows = await c.var.DB.prepare(wrapped).all<Record<string, unknown>>();
-      const results = rows.results ?? [];
+      const out = await c.var.DB.batch<Record<string, unknown>>([
+        c.var.DB.prepare("SET TRANSACTION READ ONLY"),
+        c.var.DB.prepare(`SET LOCAL statement_timeout = ${AD_HOC_SQL_TIMEOUT_MS}`),
+        c.var.DB.prepare(wrapped),
+      ]);
+      const results = out[2]?.results ?? [];
       return {
         rowCount: results.length,
         results: results.slice(0, 100),
@@ -3542,12 +3602,12 @@ const getDispatchSummary: ToolDefinition = {
 const getArOutstanding: ToolDefinition = {
   schema: {
     name: "get_ar_outstanding",
-    description: "Outstanding AR per customer with aging buckets (0-30 / 31-60 / 61-90 / 90+). If customerId provided, returns one customer's open invoices instead.",
+    description: "Outstanding AR per customer with aging buckets by invoice month (current / 1-month / 2-month / 3-month / over-3-months), as Accounting > Debtor Aging. If customerId provided, returns one customer's open invoices instead.",
     input_schema: {
       type: "object",
       properties: {
         customerId: { type: "string", description: "Filter to one customer." },
-        agingBucket: { type: "string", description: "Filter to one bucket: 0-30 / 31-60 / 61-90 / 90+." },
+        agingBucket: { type: "string", description: "Filter to one bucket: current / 1-month / 2-month / 3-month / over-3-months." },
       },
     },
   },
@@ -3555,30 +3615,26 @@ const getArOutstanding: ToolDefinition = {
     const orgId = getOrgId(c);
     const cust = strOrNull(args.customerId);
     const bucket = strOrNull(args.agingBucket);
-    const wheres = ["orgId = ?", "UPPER(status) <> 'VOID'", "totalSen > COALESCE(paidAmount, 0)"];
+    const wheres = ["orgId = ?", `UPPER(status) IN (${AR_OPEN_STATUS_SQL})`, "totalSen > COALESCE(paidAmount, 0)"];
     const params: unknown[] = [orgId];
     if (cust) { wheres.push("customerId = ?"); params.push(cust); }
     const rows = await c.var.DB.prepare(
       `SELECT id, invoiceNo, customerName, customerId, totalSen,
               COALESCE(paidAmount, 0) AS paidAmount, invoiceDate, dueDate
        FROM invoices WHERE ${wheres.join(" AND ")}
-       ORDER BY dueDate ASC LIMIT 500`,
+       ORDER BY dueDate ASC`,
     ).bind(...params).all<{
       id: string; invoiceNo: string | null; customerName: string | null; customerId: string | null;
       totalSen: number | null; paidAmount: number | null; invoiceDate: string | null; dueDate: string | null;
     }>();
-    const today = new Date();
-    const aged: Array<{ id: string; invoiceNo: string; customerName: string; customerId: string; outSen: number; ageDays: number; bucket: string; invoiceDate: string; dueDate: string }> = [];
+    const today = todayYmdMY();
+    const aged: Array<{ id: string; invoiceNo: string; customerName: string; customerId: string; outSen: number; ageDays: number; bucket: (typeof AR_AGING_BUCKETS)[number]; invoiceDate: string; dueDate: string }> = [];
     for (const r of rows.results ?? []) {
       const out = (r.totalSen ?? 0) - (r.paidAmount ?? 0);
       if (out <= 0) continue;
-      const due = r.dueDate ?? r.invoiceDate ?? today.toISOString().slice(0, 10);
-      const days = Math.max(0, Math.floor((today.getTime() - new Date(due).getTime()) / 86400000));
-      let b: string;
-      if (days <= 30) b = "0-30";
-      else if (days <= 60) b = "31-60";
-      else if (days <= 90) b = "61-90";
-      else b = "90+";
+      const due = r.dueDate ?? r.invoiceDate ?? today;
+      const days = Math.max(0, Math.floor((Date.parse(today) - new Date(due).getTime()) / 86400000));
+      const b = arAgingBucket(r.invoiceDate, r.dueDate);
       if (bucket && b !== bucket) continue;
       aged.push({
         id: r.id, invoiceNo: r.invoiceNo ?? "", customerName: r.customerName ?? "",
@@ -3586,25 +3642,22 @@ const getArOutstanding: ToolDefinition = {
         invoiceDate: r.invoiceDate ?? "", dueDate: r.dueDate ?? "",
       });
     }
-    const byCust: Record<string, { customer: string; b0_30: number; b31_60: number; b61_90: number; b90p: number; total: number }> = {};
+    const byCust: Record<string, { customer: string; owed: number[] }> = {};
     for (const a of aged) {
       const key = a.customerId || a.customerName || "unknown";
-      const o = byCust[key] ?? { customer: a.customerName, b0_30: 0, b31_60: 0, b61_90: 0, b90p: 0, total: 0 };
-      if (a.bucket === "0-30") o.b0_30 += a.outSen;
-      else if (a.bucket === "31-60") o.b31_60 += a.outSen;
-      else if (a.bucket === "61-90") o.b61_90 += a.outSen;
-      else o.b90p += a.outSen;
-      o.total += a.outSen;
+      const o = byCust[key] ?? { customer: a.customerName, owed: AR_AGING_BUCKETS.map(() => 0) };
+      o.owed[AR_AGING_BUCKETS.indexOf(a.bucket)] += a.outSen;
       byCust[key] = o;
     }
+    const total = (owed: number[]) => owed.reduce((n, v) => n + v, 0);
     await emitAudit(c, { resource: "assistant-tool", resourceId: "get_ar_outstanding", action: "get_ar_outstanding", after: filterArgsForAudit(args), source: "ui" });
     return {
       totalInvoices: aged.length,
-      perCustomer: Object.entries(byCust).map(([id, v]) => ({
+      perCustomer: Object.entries(byCust).sort(([, a], [, b]) => total(b.owed) - total(a.owed)).map(([id, v]) => ({
         customerId: id, customer: v.customer,
-        b0_30RM: senToRM(v.b0_30), b31_60RM: senToRM(v.b31_60),
-        b61_90RM: senToRM(v.b61_90), b90plusRM: senToRM(v.b90p), totalRM: senToRM(v.total),
-      })).sort((a, b) => Number(b.totalRM.replace(/,/g, "")) - Number(a.totalRM.replace(/,/g, ""))),
+        currentRM: senToRM(v.owed[0]), month1RM: senToRM(v.owed[1]), month2RM: senToRM(v.owed[2]),
+        month3RM: senToRM(v.owed[3]), over3MonthsRM: senToRM(v.owed[4]), totalRM: senToRM(total(v.owed)),
+      })),
       invoices: aged.slice(0, 100).map((a) => ({
         id: a.id, invoiceNo: a.invoiceNo, customerName: a.customerName,
         outstandingRM: senToRM(a.outSen), ageDays: a.ageDays, bucket: a.bucket,
@@ -3648,7 +3701,7 @@ const getGpAnalysis: ToolDefinition = {
                  FROM invoice_items ii
                  JOIN invoices i ON i.id = ii.invoiceId
                  LEFT JOIN products p ON p.code = ii.productCode AND p.orgId = i.orgId
-                 WHERE i.orgId = ? AND UPPER(i.status) <> 'VOID'
+                 WHERE i.orgId = ? AND UPPER(i.status) IN (${REVENUE_STATUS_SQL})
                    AND i.invoiceDate >= ? AND i.invoiceDate <= ?
                  LIMIT 5000`;
     const rows = await c.var.DB.prepare(sql).bind(orgId, dateFrom, dateTo).all<{
@@ -3840,7 +3893,7 @@ const getFabric: ToolDefinition = {
     if (!fab) return { error: `Fabric not found: ${code}` };
     const [activeSos, activePos] = await Promise.all([
       c.var.DB.prepare(
-        `SELECT DISTINCT so.id, so.companySOId, so.customerName, so.status
+        `SELECT DISTINCT so.id, so.companySOId, so.customerName, so.status, so.created_at
          FROM sales_order_items soi
          JOIN sales_orders so ON so.id = soi.salesOrderId
          WHERE so.orgId = ? AND soi.fabricCode = ?
@@ -4238,10 +4291,10 @@ const findEmployee: ToolDefinition = {
     const matchRes = await c.var.DB.prepare(
       `SELECT id, empNo, name, departmentCode, position, status
        FROM workers
-       WHERE orgId = ? AND (LOWER(name) LIKE ? OR LOWER(empNo) LIKE ?)
+       WHERE (LOWER(name) LIKE ? OR LOWER(empNo) LIKE ?)
        ORDER BY (CASE WHEN UPPER(COALESCE(status,'')) = 'ACTIVE' THEN 0 ELSE 1 END), name
-       LIMIT 25`,
-    ).bind(orgId, like, like).all<{
+       LIMIT 25`, // workers has no org_id
+    ).bind(like, like).all<{
       id: string; empNo: string | null; name: string | null;
       departmentCode: string | null; position: string | null; status: string | null;
     }>();
@@ -4323,7 +4376,7 @@ const findEmployee: ToolDefinition = {
 const getDashboardKpis: ToolDefinition = {
   schema: {
     name: "get_dashboard_kpis",
-    description: "Comprehensive KPI snapshot for a date range (defaults to current month): SO count + revenue, CO count, delivery on-time %, overdue counts (SO/PO/DO/Invoice), WIP units, AR outstanding incl 90+, top 5 customers, top 5 products by units, blended GP%.",
+    description: "Comprehensive KPI snapshot for a date range (defaults to current month): SO count + revenue, CO count, delivery on-time %, overdue counts (SO/PO/DO/Invoice), WIP units, AR outstanding incl over 3 months (by invoice month), top 5 customers, top 5 products by units, blended GP%.",
     input_schema: {
       type: "object",
       properties: {
@@ -4343,7 +4396,7 @@ const getDashboardKpis: ToolDefinition = {
     const [soAgg, coAgg, invAgg, doStats, overdueSO, overduePO, overdueDO, overdueInv, wipAgg, ar, topCust, topProd] = await Promise.all([
       c.var.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(totalSen), 0) AS sum_sen FROM sales_orders WHERE orgId = ? AND created_at >= ? AND created_at <= ?`).bind(orgId, dateFrom, `${dateTo} 23:59:59`).first<{ n: number; sumSen: number }>(),
       c.var.DB.prepare(`SELECT COUNT(*) AS n FROM consignment_orders WHERE orgId = ? AND created_at >= ? AND created_at <= ?`).bind(orgId, dateFrom, `${dateTo} 23:59:59`).first<{ n: number }>(),
-      c.var.DB.prepare(`SELECT COALESCE(SUM(totalSen), 0) AS totalSen, COALESCE(SUM(COALESCE(paidAmount,0)),0) AS paid_sen FROM invoices WHERE orgId = ? AND UPPER(status) <> 'VOID' AND invoiceDate >= ? AND invoiceDate <= ?`).bind(orgId, dateFrom, dateTo).first<{ totalSen: number; paidSen: number }>(),
+      c.var.DB.prepare(`SELECT COALESCE(SUM(totalSen), 0) AS totalSen, COALESCE(SUM(COALESCE(paidAmount,0)),0) AS paid_sen FROM invoices WHERE orgId = ? AND UPPER(status) IN (${REVENUE_STATUS_SQL}) AND invoiceDate >= ? AND invoiceDate <= ?`).bind(orgId, dateFrom, dateTo).first<{ totalSen: number; paidSen: number }>(),
       // on-time = delivered (have a deliveredAt timestamp) AND deliveredAt
       // is on/before scheduled deliveryDate. Earlier version compared
       // deliveryDate to itself (snake/camel rewrite collision) which made
@@ -4352,11 +4405,11 @@ const getDashboardKpis: ToolDefinition = {
       c.var.DB.prepare(`SELECT COUNT(*) AS n FROM sales_orders WHERE orgId = ? AND customerDeliveryDate IS NOT NULL AND customerDeliveryDate < ? AND UPPER(status) NOT IN ('DELIVERED','INVOICED','CANCELLED','CLOSED')`).bind(orgId, todayStr).first<{ n: number }>(),
       c.var.DB.prepare(`SELECT COUNT(*) AS n FROM production_orders WHERE orgId = ? AND targetEndDate IS NOT NULL AND targetEndDate < ? AND UPPER(status) NOT IN ('COMPLETED','CANCELLED')`).bind(orgId, todayStr).first<{ n: number }>(),
       c.var.DB.prepare(`SELECT COUNT(*) AS n FROM delivery_orders WHERE orgId = ? AND deliveryDate IS NOT NULL AND deliveryDate < ? AND UPPER(status) NOT IN ('DELIVERED','SIGNED','INVOICED','CANCELLED')`).bind(orgId, todayStr).first<{ n: number }>(),
-      c.var.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(totalSen - COALESCE(paidAmount,0)),0) AS out_sen FROM invoices WHERE orgId = ? AND UPPER(status) IN ('ISSUED','OVERDUE','PARTIAL') AND dueDate IS NOT NULL AND dueDate < ?`).bind(orgId, todayStr).first<{ n: number; outSen: number }>(),
+      c.var.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(totalSen - COALESCE(paidAmount,0)),0) AS out_sen FROM invoices WHERE orgId = ? AND UPPER(status) IN (${AR_OPEN_STATUS_SQL}) AND totalSen > COALESCE(paidAmount,0) AND dueDate IS NOT NULL AND dueDate < ?`).bind(orgId, todayStr).first<{ n: number; outSen: number }>(),
       c.var.DB.prepare(`SELECT COALESCE(SUM(stockQty), 0) AS units FROM wip_items WHERE orgId = ?`).bind(orgId).first<{ units: number }>(),
-      c.var.DB.prepare(`SELECT COALESCE(SUM(totalSen - COALESCE(paidAmount,0)), 0) AS out_sen FROM invoices WHERE orgId = ? AND UPPER(status) IN ('ISSUED','OVERDUE','PARTIAL') AND totalSen > COALESCE(paidAmount,0)`).bind(orgId).first<{ outSen: number }>(),
-      c.var.DB.prepare(`SELECT customerName, COALESCE(SUM(totalSen),0) AS rev_sen FROM invoices WHERE orgId = ? AND UPPER(status) <> 'VOID' AND invoiceDate >= ? AND invoiceDate <= ? GROUP BY customerName ORDER BY revSen DESC LIMIT 5`).bind(orgId, dateFrom, dateTo).all<{ customerName: string | null; revSen: number }>(),
-      c.var.DB.prepare(`SELECT ii.productCode AS productCode, COALESCE(SUM(ii.quantity), 0) AS units FROM invoice_items ii JOIN invoices i ON i.id = ii.invoiceId WHERE i.orgId = ? AND UPPER(i.status) <> 'VOID' AND i.invoiceDate >= ? AND i.invoiceDate <= ? GROUP BY ii.productCode ORDER BY units DESC LIMIT 5`).bind(orgId, dateFrom, dateTo).all<{ productCode: string | null; units: number }>(),
+      c.var.DB.prepare(`SELECT COALESCE(SUM(totalSen - COALESCE(paidAmount,0)), 0) AS out_sen FROM invoices WHERE orgId = ? AND UPPER(status) IN (${AR_OPEN_STATUS_SQL}) AND totalSen > COALESCE(paidAmount,0)`).bind(orgId).first<{ outSen: number }>(),
+      c.var.DB.prepare(`SELECT customerName, COALESCE(SUM(totalSen),0) AS rev_sen FROM invoices WHERE orgId = ? AND UPPER(status) IN (${REVENUE_STATUS_SQL}) AND invoiceDate >= ? AND invoiceDate <= ? GROUP BY customerName ORDER BY rev_sen DESC LIMIT 5`).bind(orgId, dateFrom, dateTo).all<{ customerName: string | null; revSen: number }>(),
+      c.var.DB.prepare(`SELECT ii.productCode AS productCode, COALESCE(SUM(ii.quantity), 0) AS units FROM invoice_items ii JOIN invoices i ON i.id = ii.invoiceId WHERE i.orgId = ? AND UPPER(i.status) IN (${REVENUE_STATUS_SQL}) AND i.invoiceDate >= ? AND i.invoiceDate <= ? GROUP BY ii.productCode ORDER BY units DESC LIMIT 5`).bind(orgId, dateFrom, dateTo).all<{ productCode: string | null; units: number }>(),
     ]);
 
     // Blended GP% — same shape as get_gp_analysis but a single number.
@@ -4366,16 +4419,18 @@ const getDashboardKpis: ToolDefinition = {
        FROM invoice_items ii
        JOIN invoices i ON i.id = ii.invoiceId
        LEFT JOIN products p ON p.code = ii.productCode AND p.orgId = i.orgId
-       WHERE i.orgId = ? AND UPPER(i.status) <> 'VOID'
+       WHERE i.orgId = ? AND UPPER(i.status) IN (${REVENUE_STATUS_SQL})
          AND i.invoiceDate >= ? AND i.invoiceDate <= ?`,
     ).bind(orgId, dateFrom, dateTo).first<{ revSen: number; costSen: number }>();
 
-    const ar90 = await c.var.DB.prepare(
-      `SELECT COALESCE(SUM(totalSen - COALESCE(paidAmount,0)), 0) AS out_sen
-       FROM invoices WHERE orgId = ? AND UPPER(status) IN ('ISSUED','OVERDUE','PARTIAL')
-         AND totalSen > COALESCE(paidAmount,0)
-         AND dueDate IS NOT NULL AND dueDate < ?`,
-    ).bind(orgId, new Date(now.getTime() - 90 * 86400000).toISOString().slice(0, 10)).first<{ outSen: number }>();
+    const openAr = await c.var.DB.prepare(
+      `SELECT totalSen, paidAmount, invoiceDate, dueDate
+       FROM invoices WHERE orgId = ? AND UPPER(status) IN (${AR_OPEN_STATUS_SQL})
+         AND totalSen > COALESCE(paidAmount,0)`,
+    ).bind(orgId).all<{ totalSen: number; paidAmount: number | null; invoiceDate: string | null; dueDate: string | null }>();
+    const over3MonthsSen = (openAr.results ?? [])
+      .filter((r) => arAgingBucket(r.invoiceDate, r.dueDate) === "over-3-months")
+      .reduce((n, r) => n + r.totalSen - (r.paidAmount ?? 0), 0);
 
     await emitAudit(c, { resource: "assistant-tool", resourceId: "get_dashboard_kpis", action: "get_dashboard_kpis", after: { dateFrom, dateTo }, source: "ui" });
 
@@ -4403,7 +4458,7 @@ const getDashboardKpis: ToolDefinition = {
       wipUnits: wipAgg?.units ?? 0,
       ar: {
         totalOutstandingRM: senToRM(ar?.outSen ?? 0),
-        over90DaysRM: senToRM(ar90?.outSen ?? 0),
+        over3MonthsRM: senToRM(over3MonthsSen),
       },
       top5Customers: (topCust.results ?? []).map((r) => ({ customerName: r.customerName ?? "", revenueRM: senToRM(r.revSen) })),
       top5Products: (topProd.results ?? []).map((r) => ({ productCode: r.productCode ?? "", units: Number(r.units ?? 0) })),
@@ -4455,7 +4510,7 @@ const listOverdueOrders: ToolDefinition = {
                     totalSen - COALESCE(paidAmount,0) AS out_sen
              FROM invoices WHERE orgId = ? AND dueDate IS NOT NULL
                AND dueDate < ?
-               AND UPPER(status) IN ('ISSUED','OVERDUE','PARTIAL')
+               AND UPPER(status) IN (${AR_OPEN_STATUS_SQL})
                AND totalSen > COALESCE(paidAmount,0)
              ORDER BY dueDate ASC LIMIT ${limit}`;
     } else {
@@ -4724,18 +4779,12 @@ const findProductsUsingFabric: ToolDefinition = {
     const orgId = getOrgId(c);
     const code = strOrNull(args.fabricCode);
     if (!code) return { error: "fabricCode is required" };
-    const rows = await c.var.DB.prepare(
-      `SELECT DISTINCT p.code AS productCode, p.name AS productName, p.category AS category
-       FROM products p
-       JOIN bom_components bc ON bc.productId = p.id
-       WHERE p.orgId = ? AND (bc.materialCode = ? OR LOWER(bc.materialName) LIKE ?)
-       ORDER BY p.code LIMIT 100`,
-    ).bind(orgId, code, `%${code.toLowerCase()}%`).all<{ productCode: string; productName: string; category: string }>();
+    const products = await productsUsingMaterial(c.var.DB, orgId, code, { nameHas: code, limit: 100 });
     await emitAudit(c, { resource: "assistant-tool", resourceId: code, action: "find_products_using_fabric", after: { code }, source: "ui" });
     return {
       fabricCode: code,
-      count: rows.results?.length ?? 0,
-      products: rows.results ?? [],
+      count: products.length,
+      products,
     };
   },
 };
@@ -5548,7 +5597,7 @@ const generateExcelTool: ToolDefinition = {
       return { ok: false, error: "sheets must contain at least one sheet." };
     }
     const filename = strOrNull(args.filename) ?? "export.xlsx";
-    const bytes = buildExcelWorkbook(sheets);
+    const bytes = await buildExcelWorkbook(sheets);
     const uploaded = await uploadExportAndSign(
       c.env,
       orgId,
@@ -5746,7 +5795,7 @@ const exportQueryToExcelTool: ToolDefinition = {
     const sheets: ExcelSheet[] = [
       { name: entity, rows: clampExportRows(rows), columns: requestedColumns },
     ];
-    const bytes = buildExcelWorkbook(sheets);
+    const bytes = await buildExcelWorkbook(sheets);
     const uploaded = await uploadExportAndSign(
       c.env,
       orgId,
@@ -6376,6 +6425,12 @@ const agentOverviewTool: ToolDefinition = {
   },
 };
 
+/** The delivery agent works on every customer's orders, so a salesperson may not run or set it. */
+export function deliveryAgentRefusal(c: Context<Env>, args: Record<string, unknown>): string | null {
+  const delivery = args.action === "run_now" ? args.task === "delivery" : String(args.agent ?? "").toUpperCase() === "DELIVERY";
+  return delivery && isCustomerScoped(c) ? "The delivery agent covers every customer. Ask the office to do this." : null;
+}
+
 const agentControlTool: ToolDefinition = {
   schema: {
     name: "agent_control",
@@ -6415,6 +6470,8 @@ const agentControlTool: ToolDefinition = {
     if ((action === "kill_all_on" || action === "kill_all_off") && !isSuperAdmin(c)) {
       return { ok: false, error: "Only the owner can use the global kill switch." };
     }
+    const refused = deliveryAgentRefusal(c, args);
+    if (refused) return { ok: false, error: refused };
 
     if (["pause", "resume", "auto_on", "auto_off"].includes(action)) {
       if (!AGENT_FAMILIES.includes(agent)) {
@@ -6783,7 +6840,7 @@ const decideScheduleProposalsTool: ToolDefinition = {
   schema: {
     name: "decide_schedule_proposals",
     description:
-      "Needs the production-orders update permission (SUPER_ADMIN always has it) — approve or reject specific schedule proposals BY ID, same effect as the Planning tab buttons: approve writes each proposal's new due date onto its still-open job card and stores one rollbackable batch snapshot; reject changes nothing on the cards. HARD CONSENT RULE: call ONLY after you have SHOWN the user the exact proposals (list_schedule_proposals) and they explicitly said yes in THIS conversation — then pass confirmed:true. Never invent ids. If the user wants specific calendar dates the proposals don't match, do NOT approve — explain the agent computes dates from capacity and offer to regenerate or point to Planning.",
+      "Needs the production-orders update permission (SUPER_ADMIN always has it) — approve or reject specific schedule proposals BY ID, same effect as the Planning tab buttons: approve writes each proposal's new due date onto its still-open job card and stores one rollbackable batch snapshot; reject changes nothing on the cards. Calling it only puts a card in the chat; the person's own press of Confirm runs it. SHOW them the proposals (list_schedule_proposals) first. Never invent ids. If the user wants specific calendar dates the proposals don't match, do NOT approve — explain the agent computes dates from capacity and offer to regenerate or point to Planning.",
     input_schema: {
       type: "object",
       properties: {
@@ -6793,13 +6850,8 @@ const decideScheduleProposalsTool: ToolDefinition = {
           items: { type: "string" },
           description: "Proposal ids from list_schedule_proposals (1-500).",
         },
-        confirmed: {
-          type: "boolean",
-          description:
-            "MUST be true, and ONLY after the user's explicit yes to the exact set in this conversation.",
-        },
       },
-      required: ["action", "ids", "confirmed"],
+      required: ["action", "ids"],
     },
   },
   execute: async (c, args) => {
@@ -6812,8 +6864,7 @@ const decideScheduleProposalsTool: ToolDefinition = {
     if (args.confirmed !== true) {
       return {
         ok: false,
-        error:
-          "Not confirmed — show the user the proposals and get an explicit yes first, then call again with confirmed:true.",
+        error: "Not confirmed. Only the Confirm button on the chat card runs this.",
       };
     }
     const action =

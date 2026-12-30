@@ -44,11 +44,7 @@ test("prompt: absolute read-only doctrine replaced by the agent exception", () =
   assert.match(prompt, /list_schedule_proposals/);
   assert.match(prompt, /decide_schedule_proposals/);
   assert.match(prompt, /teach_agent/, "teaching must be documented to the model");
-  assert.match(
-    prompt,
-    /confirmed:true/,
-    "the consent contract must be spelled out in the prompt",
-  );
+  assert.match(prompt, /only the person's press of Confirm runs it/, "the button contract must be spelled out in the prompt");
 });
 
 test("tools: both proposal tools registered; decide enforces consent + role", () => {

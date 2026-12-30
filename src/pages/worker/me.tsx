@@ -9,11 +9,13 @@
 // No separate PIN-change screen here — workers already have
 // self-service reset from the login page.
 // ============================================================
+import { WorkerAccountRemoval } from "@/components/worker/account-removal";
 import { deptLabel } from "@/lib/status-labels";
+import { PRIVACY_POLICY_URL } from "@/lib/privacy-policy";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { todayYmdMY } from "@/lib/utils";
-import { LogOut, Plus, Clock, Search, ChevronDown, Megaphone } from "lucide-react";
+import { LogOut, Plus, Clock, Search, ChevronDown, Megaphone, ShieldCheck } from "lucide-react";
 import {
   useT,
   useLangState,
@@ -25,10 +27,16 @@ import {
   WORKER_ME_KEY,
   type WorkerMe,
 } from "@/layouts/WorkerLayout";
+import { saveWorkerCopy, signedInWorker, workerCopy } from "@/lib/worker-copies";
+import { WorkerNotLoaded, WorkerSlowLoad } from "@/components/worker/slow-load";
+import { useWorkerAnswer } from "./use-worker-answer";
+import { notSavedLine, whyLost } from "./lost";
+import type { Lost } from "./scan-types";
 import {
   AnnouncementMedia,
   type Announcement,
 } from "./announcement-media";
+import { ReportAnnouncement } from "./report-announcement";
 import { AnnouncementCategoryBadge } from "@/components/announcement-category-badge";
 import { ask, isLastAsked, replyOrder } from "./reply-order";
 import {
@@ -187,14 +195,8 @@ function asWorkerActionResponse(v: unknown): WorkerActionResponse | null {
   return null;
 }
 
-// Tiny client-side SWR cache for GET /api/worker/wip-times (the Standard Times
-// card). The standard minutes are effectively static between BOM edits, so a
-// worker re-opening the card or flipping between their departments shouldn't pay
-// for a fresh network round-trip each time. Keyed by department (""=default).
-// stale-while-revalidate: the cached payload renders instantly, then a
-// background fetch refreshes it. Module-scoped so it survives card collapse /
-// re-expand within the session (cleared on full reload). 60s TTL bounds how
-// stale a just-edited time can look.
+// GET /api/worker/wip-times (the Standard Times card). The minutes only change when the office edits a BOM, so the
+// card opens with what this phone showed last and asks behind it.
 type StdTimesPayload = {
   department: string;
   departmentCodes: string[];
@@ -206,8 +208,39 @@ type StdTimesPayload = {
     productCount: number;
   }>;
 };
-const STD_TIMES_TTL_MS = 60_000;
-const stdTimesCache = new Map<string, { at: number; data: StdTimesPayload }>();
+const readStdTimes = (v: unknown): StdTimesPayload | null =>
+  isRecord(v) && isRecord(v.data) && Array.isArray(v.data.rows)
+    ? {
+        department: asString(v.data.department) ?? "",
+        departmentCodes: Array.isArray(v.data.departmentCodes) ? v.data.departmentCodes : [],
+        rows: v.data.rows,
+      }
+    : null;
+function readRows<T>(v: unknown): T[] | null {
+  return isRecord(v) && v.success === true && Array.isArray(v.data) ? (v.data as T[]) : null;
+}
+const PAST_ANNOUNCEMENTS = "/api/worker/announcements?include=past";
+
+// Wei Siang 2026-05-10: leave-application flow not yet live for workers.
+// Flip back on by setting SHOW_LEAVES = true.
+const SHOW_LEAVES = false;
+
+/** This phone stops receiving the signed-in worker's notices. */
+async function dropPushSubscription(): Promise<void> {
+  const reg = await navigator.serviceWorker?.getRegistration();
+  const sub = await reg?.pushManager?.getSubscription();
+  if (!sub) return;
+  try {
+    await workerFetch("/api/push/unsubscribe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ endpoint: sub.endpoint }),
+    });
+  } finally {
+    // Ends it on the phone too, so the next person is offered alerts afresh.
+    await sub.unsubscribe();
+  }
+}
 
 export default function WorkerMePage() {
   const t = useT();
@@ -222,13 +255,11 @@ export default function WorkerMePage() {
     }
   });
 
-  // Wei Siang 2026-05-10: leave-application flow not yet live for workers.
-  // Flip back on by setting SHOW_LEAVES = true.
-  const SHOW_LEAVES = false;
   const [leaves, setLeaves] = useState<LeavesData | null>(null);
   const [leavesLoading, setLeavesLoading] = useState(true);
   const [phone, setPhone] = useState(me?.phone || "");
   const [phoneDirty, setPhoneDirty] = useState(false);
+  const [phonePin, setPhonePin] = useState("");
   const [phoneSaving, setPhoneSaving] = useState(false);
   const [phoneError, setPhoneError] = useState<string | null>(null);
 
@@ -270,9 +301,10 @@ export default function WorkerMePage() {
     rejectReason?: string;
     approvedHours?: number | null;
   };
-  const [npDepts, setNpDepts] = useState<NonprodDept[]>([]);
-  const [prodDepts, setProdDepts] = useState<NonprodDept[]>([]);
-  const [npRequests, setNpRequests] = useState<NonprodRequest[]>([]);
+  const npDepts = useWorkerAnswer("/api/worker/nonprod-departments", readRows<NonprodDept>).data ?? [];
+  const prodDepts = useWorkerAnswer("/api/worker/production-departments", readRows<NonprodDept>).data ?? [];
+  const requests = useWorkerAnswer("/api/worker/nonprod-requests", readRows<NonprodRequest>);
+  const npRequests = requests.data ?? [];
   const [npShowForm, setNpShowForm] = useState(false);
   const [npKind, setNpKind] = useState<"NONPROD" | "ADD_PROD">("NONPROD");
   const [npDept, setNpDept] = useState("");
@@ -295,24 +327,6 @@ export default function WorkerMePage() {
   // stays stable across re-renders; the page re-mounts when the worker reopens
   // the tab, so the window is fresh enough.
   const [nowMs] = useState(() => Date.now());
-
-  const loadNonprod = useCallback(async () => {
-    try {
-      const [dRes, pRes, rRes] = await Promise.all([
-        workerFetch("/api/worker/nonprod-departments"),
-        workerFetch("/api/worker/production-departments"),
-        workerFetch("/api/worker/nonprod-requests"),
-      ]);
-      const dj = (await dRes.json()) as { success?: boolean; data?: NonprodDept[] };
-      const pj = (await pRes.json()) as { success?: boolean; data?: NonprodDept[] };
-      const rj = (await rRes.json()) as { success?: boolean; data?: NonprodRequest[] };
-      if (dj?.success && Array.isArray(dj.data)) setNpDepts(dj.data);
-      if (pj?.success && Array.isArray(pj.data)) setProdDepts(pj.data);
-      if (rj?.success && Array.isArray(rj.data)) setNpRequests(rj.data);
-    } catch {
-      /* leave as-is — card shows empty / retries on next open */
-    }
-  }, []);
 
   async function handleSubmitNonprod(e: React.FormEvent) {
     e.preventDefault();
@@ -357,9 +371,9 @@ export default function WorkerMePage() {
       setNpMinutes("");
       setNpJobRef("");
       setNpNote("");
-      await loadNonprod();
-    } catch {
-      setNpError(t("common.error"));
+      requests.again();
+    } catch (e) {
+      setNpError(notSavedLine(t, e));
     } finally {
       setNpSubmitting(false);
     }
@@ -389,42 +403,22 @@ export default function WorkerMePage() {
   const stdOrder = useRef(replyOrder());
   const loadStandardTimes = useCallback(async (dept?: string) => {
     const n = ask(stdOrder.current);
-    const cacheKey = dept ?? "";
+    const worker = signedInWorker();
+    const url = dept ? `/api/worker/wip-times?dept=${encodeURIComponent(dept)}` : "/api/worker/wip-times";
     const applyPayload = (p: StdTimesPayload) => {
-      if (Array.isArray(p.rows)) setStdRows(p.rows);
-      if (Array.isArray(p.departmentCodes)) setStdDepts(p.departmentCodes);
-      if (typeof p.department === "string") setStdDept(p.department);
+      setStdRows(p.rows);
+      setStdDepts(p.departmentCodes);
+      setStdDept(p.department);
       setStdLoaded(true);
     };
-    // stale-while-revalidate: paint the cached payload first (no spinner), then
-    // refresh in the background. A fresh/cold key shows the spinner as before.
-    const cached = stdTimesCache.get(cacheKey);
-    const fresh = cached && Date.now() - cached.at < STD_TIMES_TTL_MS;
-    if (cached) applyPayload(cached.data);
-    if (fresh) return; // within TTL — no network hit at all
-    setStdLoading(!cached);
+    const kept = readStdTimes(workerCopy(url));
+    if (kept) applyPayload(kept);
+    setStdLoading(!kept);
     try {
-      const url = dept
-        ? `/api/worker/wip-times?dept=${encodeURIComponent(dept)}`
-        : "/api/worker/wip-times";
-      const res = await workerFetch(url);
-      const j = (await res.json()) as {
-        success?: boolean;
-        data?: {
-          department?: string;
-          departmentCodes?: string[];
-          rows?: StdTimeRow[];
-        };
-      };
-      if (j?.success && j.data) {
-        const payload: StdTimesPayload = {
-          department: typeof j.data.department === "string" ? j.data.department : "",
-          departmentCodes: Array.isArray(j.data.departmentCodes)
-            ? j.data.departmentCodes
-            : [],
-          rows: Array.isArray(j.data.rows) ? j.data.rows : [],
-        };
-        stdTimesCache.set(cacheKey, { at: Date.now(), data: payload });
+      const answer: unknown = await (await workerFetch(url)).json();
+      const payload = readStdTimes(answer);
+      if (payload) {
+        saveWorkerCopy(worker, url, answer);
         // Another department was tapped meanwhile: keep this one for later only.
         if (isLastAsked(stdOrder.current, n)) applyPayload(payload);
       } else {
@@ -469,18 +463,14 @@ export default function WorkerMePage() {
     });
   }, []);
   const loadPastAnnouncements = useCallback(async () => {
+    const worker = signedInWorker();
+    setPastAnn((prev) => prev ?? readRows<Announcement>(workerCopy(PAST_ANNOUNCEMENTS)));
     setPastLoading(true);
     try {
-      const res = await workerFetch("/api/worker/announcements?include=past");
-      const j = (await res.json()) as {
-        success?: boolean;
-        data?: unknown;
-      };
-      if (j?.success && Array.isArray(j.data)) {
-        setPastAnn(j.data as Announcement[]);
-      } else {
-        setPastAnn([]);
-      }
+      const answer: unknown = await (await workerFetch(PAST_ANNOUNCEMENTS)).json();
+      const list = readRows<Announcement>(answer);
+      if (list) saveWorkerCopy(worker, PAST_ANNOUNCEMENTS, answer);
+      setPastAnn((prev) => list ?? prev ?? []);
     } catch {
       setPastAnn((prev) => prev ?? []);
     } finally {
@@ -507,42 +497,49 @@ export default function WorkerMePage() {
     }
   }, []);
 
+  // Not known on this phone and not loaded either: why (the page still has Logout).
+  const [meLost, setMeLost] = useState<Lost | null>(null);
+  const loadMe = useCallback(async () => {
+    setMeLost(null);
+    try {
+      const parsed = asWorkerMeResponse(await (await workerFetch("/api/worker-auth/me")).json());
+      if (!parsed?.success) return setMeLost("busy");
+      setMe(parsed.worker);
+      setPhone(parsed.worker.phone || "");
+      try {
+        localStorage.setItem(WORKER_ME_KEY, JSON.stringify(parsed.worker));
+      } catch {
+        /* ignore */
+      }
+    } catch (e) {
+      setMeLost(whyLost(e)); // what is known stays on the page
+    }
+  }, []);
+
   // Refresh /me and leaves on mount
-  /* eslint-disable react-hooks/set-state-in-effect -- one-shot mount data load; setState lives inside async callbacks (loadLeaves / loadNonprod are stable useCallbacks) */
+  /* eslint-disable react-hooks/set-state-in-effect -- one-shot mount data load; setState lives inside async callbacks (both are stable useCallbacks) */
   useEffect(() => {
-    workerFetch("/api/worker-auth/me")
-      .then((r) => r.json())
-      .then((j) => {
-        const parsed = asWorkerMeResponse(j);
-        if (parsed?.success) {
-          setMe(parsed.worker);
-          setPhone(parsed.worker.phone || "");
-          try {
-            localStorage.setItem(WORKER_ME_KEY, JSON.stringify(parsed.worker));
-          } catch {
-            /* ignore */
-          }
-        }
-      })
-      .catch(() => {
-        /* ignore — keep cached */
-      });
-    loadLeaves();
-    void loadNonprod();
-  }, [loadLeaves, loadNonprod]);
+    void loadMe();
+    if (SHOW_LEAVES) loadLeaves();
+  }, [loadMe, loadLeaves]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   async function handleSavePhone() {
+    if (!/^\d{6}$/.test(phonePin)) {
+      setPhoneError(t("me.phonePinNeeded"));
+      return;
+    }
     setPhoneSaving(true);
     setPhoneError(null);
     try {
       const res = await workerFetch("/api/worker/profile", {
         method: "PATCH",
-        body: JSON.stringify({ phone: phone.trim() }),
+        body: JSON.stringify({ phone: phone.trim(), pin: phonePin }),
       });
       const j = asWorkerActionResponse(await res.json());
       if (res.ok && j?.success) {
         setPhoneDirty(false);
+        setPhonePin("");
         if (me) {
           const next = { ...me, phone: phone.trim() };
           setMe(next);
@@ -555,10 +552,10 @@ export default function WorkerMePage() {
       } else {
         // Was silent on failure — the Save button just stayed, looking like
         // nothing happened. Tell the worker it did NOT save.
-        setPhoneError("Couldn't save — please try again.");
+        setPhoneError(workerError(t, (j as { error?: string } | null)?.error));
       }
-    } catch {
-      setPhoneError("Couldn't save — check your connection.");
+    } catch (e) {
+      setPhoneError(notSavedLine(t, e));
     } finally {
       setPhoneSaving(false);
     }
@@ -593,14 +590,20 @@ export default function WorkerMePage() {
       setLeaveEnd("");
       setLeaveReason("");
       await loadLeaves();
-    } catch {
-      setLeaveError(t("common.error"));
+    } catch (e) {
+      setLeaveError(notSavedLine(t, e));
     } finally {
       setLeaveSubmitting(false);
     }
   }
 
   async function handleLogout() {
+    // While still signed in, and never holding up the sign-out.
+    await Promise.race([
+      dropPushSubscription().catch(() => {}),
+      // eslint-disable-next-line no-restricted-syntax -- a one-off cap inside a click handler
+      new Promise((done) => setTimeout(done, 3000)),
+    ]);
     try {
       await workerFetch("/api/worker-auth/logout", { method: "POST" });
     } catch {
@@ -611,8 +614,38 @@ export default function WorkerMePage() {
     navigate("/worker/login", { replace: true });
   }
 
+  const logoutButton = (
+    <button
+      type="button"
+      onClick={handleLogout}
+      className="w-full h-12 rounded-lg bg-white border border-[#D8D2CC] text-[#9A3A2D] font-semibold flex items-center justify-center gap-2 hover:bg-[#FDF6F4]"
+    >
+      <LogOut className="h-4 w-4" />
+      {t("me.logout")}
+    </button>
+  );
+
+  const privacyLink = (
+    <a
+      href={PRIVACY_POLICY_URL.worker}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="flex w-full min-h-12 items-center justify-center gap-2 rounded-lg border border-[#D8D2CC] bg-white font-semibold text-[#5A5550]"
+    >
+      <ShieldCheck className="h-4 w-4" />
+      {t("common.privacy")}
+    </a>
+  );
+
   if (!me) {
-    return <div className="pt-8 text-center text-[#5A5550]">{t("common.loading")}</div>;
+    return (
+      <div className="space-y-8 pt-2">
+        <h1 className="text-xl font-bold">{t("me.title")}</h1>
+        {meLost ? <WorkerNotLoaded lost={meLost} onRetry={loadMe} t={t} /> : <WorkerSlowLoad loading onRetry={loadMe} t={t} />}
+        {privacyLink}
+        {logoutButton}
+      </div>
+    );
   }
 
   return (
@@ -657,6 +690,19 @@ export default function WorkerMePage() {
               </button>
             )}
           </div>
+          {phoneDirty && (
+            <input
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              maxLength={6}
+              value={phonePin}
+              onChange={(e) => setPhonePin(e.target.value.replace(/\D/g, ""))}
+              aria-label={t("me.phonePin")}
+              placeholder={t("me.phonePin")}
+              className="mt-2 w-full h-10 px-3 rounded border border-[#D8D2CC] bg-white text-base focus:outline-none focus:ring-2 focus:ring-[#6B5C32]"
+            />
+          )}
           {phoneError && <p className="mt-1 text-xs text-[#9A3A2D]">{phoneError}</p>}
         </label>
       </div>
@@ -1367,6 +1413,7 @@ export default function WorkerMePage() {
                                   <AnnouncementMedia
                                     attachments={a.attachments}
                                   />
+                                  <ReportAnnouncement id={a.id} />
                                   {a.createdAt && (
                                     <p className="mt-1 text-[10px] text-[#9CA3AF]">
                                       {fmtDay(a.createdAt)}
@@ -1391,15 +1438,9 @@ export default function WorkerMePage() {
         )}
       </div>
 
-      {/* Logout */}
-      <button
-        type="button"
-        onClick={handleLogout}
-        className="w-full h-12 rounded-lg bg-white border border-[#D8D2CC] text-[#9A3A2D] font-semibold flex items-center justify-center gap-2 hover:bg-[#FDF6F4]"
-      >
-        <LogOut className="h-4 w-4" />
-        {t("me.logout")}
-      </button>
+      <WorkerAccountRemoval />
+      {privacyLink}
+      {logoutButton}
     </div>
   );
 }

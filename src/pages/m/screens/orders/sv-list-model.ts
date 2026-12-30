@@ -77,7 +77,7 @@ export const SV_CHIPS: { key: SvChip; label: string }[] = [
   { key: "ALL", label: "All" },
   { key: "OUTSTANDING", label: "Outstanding" },
   { key: "IN_PRODUCTION", label: "In production" },
-  { key: "PENDING_DELIVERY", label: "Pending delivery" },
+  { key: "PENDING_DELIVERY", label: "Dispatched" },
   { key: "COMPLETED", label: "Completed" },
   { key: "ON_HOLD", label: "On hold" },
   { key: "CANCELLED", label: "Cancelled" },

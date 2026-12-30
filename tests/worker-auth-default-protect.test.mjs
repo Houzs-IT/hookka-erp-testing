@@ -70,8 +70,8 @@ function makeDb({ workers: workerSeed = [] } = {}) {
         if (/FROM worker_pins WHERE workerId = \?/.test(s)) {
           return pins.get(bound[0]) || null;
         }
-        if (/FROM worker_tokens WHERE token = \?/i.test(s)) {
-          const row = sessions.get(bound[0]);
+        if (/FROM worker_tokens WHERE token IN \(\?, \?\)/i.test(s)) {
+          const row = (sessions.get(bound[0]) ?? sessions.get(bound[1]));
           if (!row) return null;
           return row;
         }
@@ -101,8 +101,9 @@ function makeDb({ workers: workerSeed = [] } = {}) {
           sessions.set(token, { token, workerId, issuedAt });
           return { success: true };
         }
-        if (/DELETE FROM worker_tokens WHERE token = \?/i.test(s)) {
+        if (/DELETE FROM worker_tokens WHERE token IN \(\?, \?\)/i.test(s)) {
           sessions.delete(bound[0]);
+          sessions.delete(bound[1]);
           return { success: true };
         }
         if (/DELETE FROM worker_tokens WHERE workerId = \?/i.test(s)) {
@@ -239,6 +240,8 @@ test('worker-auth sub-app: /reset-pin still works without auth', async () => {
     .prepare('INSERT INTO worker_pins (workerId, pin, updatedAt) VALUES (?, ?, ?)')
     .bind(WORKER.id, 'sha-of-something', '2026-01-01T00:00:00.000Z')
     .run();
+  // Only an old PIN that must be replaced is reset this way.
+  (await db.prepare('SELECT * FROM worker_pins WHERE workerId = ?').bind(WORKER.id).first()).mustReset = true;
 
   const mod = await import(
     pathToFileURL(

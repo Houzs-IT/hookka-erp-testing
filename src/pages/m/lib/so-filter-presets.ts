@@ -190,7 +190,7 @@ export type Draft = {
 /** Seed the sheet from the applied filters + the main chip (chip shows as a selected status). */
 // ---------------------------------------------------------------------------
 // "Open" chip (owner 2026-12-01, mobile QA M3, BUG-2026-12-01-650): the list opens
-// on the orders still being worked on, soonest Expected DD first, empty dates last.
+// on the orders still being worked on, newest first (owner 2026-12-27); under any sort, empty dates last.
 // ---------------------------------------------------------------------------
 export const OPEN_CHIP = "OPEN";
 export const OPEN_STATUSES: readonly string[] = ["CONFIRMED", "IN_PRODUCTION", "READY_TO_SHIP"];

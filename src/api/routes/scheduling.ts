@@ -12,7 +12,8 @@ import { todayYmdMY } from "../../lib/utils";
 import { employedOn } from "../../lib/employment";
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requireAnyRead, requirePermission } from "../lib/rbac";
+import { PLANNING_READ } from "../lib/read-gates";
 
 const app = new Hono<Env>();
 
@@ -190,6 +191,8 @@ function calculateHookkaDD(
 
 // GET /api/scheduling
 app.get("/", async (c) => {
+  const denied = await requireAnyRead(c, PLANNING_READ);
+  if (denied) return denied;
   const res = await c.var.DB.prepare(
     "SELECT * FROM schedule_entries",
   ).all<ScheduleEntryRow>();
@@ -300,6 +303,8 @@ function addDays(d: Date, n: number): Date {
 }
 
 app.get("/capacity", async (c) => {
+  const denied = await requireAnyRead(c, PLANNING_READ);
+  if (denied) return denied;
   const [deptRes, workerRes, schedRes] = await Promise.all([
     c.var.DB.prepare(
       "SELECT id, code, name, shortName, sequence, color, workingHoursPerDay FROM departments ORDER BY sequence",

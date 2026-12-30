@@ -80,14 +80,14 @@ function makeDb({ workers: workerSeed = [] } = {}) {
         // SELECT workerId FROM worker_tokens WHERE token = ?  (auth middleware)
         // SELECT * FROM worker_tokens WHERE token = ?          (/me handler)
         // resolveWorkerToken joins the worker for the leaver lock (2026-11-21).
-        if (/FROM worker_tokens t JOIN workers w ON w\.id = t\.workerId\s+WHERE t\.token = \?/i.test(s)) {
-          const row = sessions.get(bound[0]);
+        if (/FROM worker_tokens t JOIN workers w ON w\.id = t\.workerId\s+WHERE t\.token IN \(\?, \?\)/i.test(s)) {
+          const row = (sessions.get(bound[0]) ?? sessions.get(bound[1]));
           if (!row) return null;
           const w = workers.get(row.workerId);
           return w ? { workerId: row.workerId, status: w.status, resignedAt: w.resignedAt ?? null } : null;
         }
-        if (/FROM worker_tokens WHERE token = \?/i.test(s)) {
-          const row = sessions.get(bound[0]);
+        if (/FROM worker_tokens WHERE token IN \(\?, \?\)/i.test(s)) {
+          const row = (sessions.get(bound[0]) ?? sessions.get(bound[1]));
           if (!row) return null;
           // Tests expect both shapes — full row OR { workerId } subset.
           return row;
@@ -128,8 +128,9 @@ function makeDb({ workers: workerSeed = [] } = {}) {
           return { success: true };
         }
         // DELETE FROM worker_tokens WHERE token = ?
-        if (/DELETE FROM worker_tokens WHERE token = \?/i.test(s)) {
+        if (/DELETE FROM worker_tokens WHERE token IN \(\?, \?\)/i.test(s)) {
           sessions.delete(bound[0]);
+          sessions.delete(bound[1]);
           return { success: true };
         }
         // DELETE FROM worker_tokens WHERE workerId = ?

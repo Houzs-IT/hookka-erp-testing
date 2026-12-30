@@ -20,6 +20,7 @@ import type { Context } from "hono";
 import type { Env } from "../worker";
 import { generatePayslipsForPeriod } from "../routes/payslips";
 import { employedDuring, periodEnd } from "../../lib/employment";
+import { bumpWorkers } from "./worker-pack-version";
 
 export type WorkerPayrollSyncResult = { added: string[]; recomputed: string[]; removed: string[]; skipped: string[] };
 
@@ -61,6 +62,7 @@ export async function syncWorkerPayroll(
         }
       } else if (rows.length > 0) {
         await db.prepare(`DELETE FROM payslips WHERE period = ? AND employeeId = ? AND status = 'DRAFT'`).bind(period, workerId).run();
+        await bumpWorkers(db, [workerId]);
         out.removed.push(period);
       }
     }

@@ -34,6 +34,8 @@ import type { Env } from "../worker";
 import { getOrgId } from "../lib/tenant";
 import { requirePermission } from "../lib/rbac";
 import { jcMinutesTotal } from "../../lib/job-card-minutes";
+import { refusedReads } from "../lib/refused-reads";
+import { todayYmdMY } from "../../lib/utils";
 
 const app = new Hono<Env>();
 
@@ -248,16 +250,10 @@ app.get("/", async (c) => {
 // `populateDetailTable` logic. Solo JCs (only pic1Id) credit the full amount
 // to that worker.
 //
-// Implementation: single GROUP BY over a UNION ALL of (PIC1 contribution,
-// PIC2 contribution). Easier to type-check than a one-pass CASE pivot and
-// the row count is bounded by job_cards * 2.
+// The minutes are the efficiency allowance's own (lib/efficiency-allowance.ts):
+// approved extra production time is in, work of a day without production hours is
+// not (owner 29 Dec 2026), so this page, the phone and the payslip agree.
 // ---------------------------------------------------------------------------
-type WorkerProdSummaryRow = {
-  workerId: string;
-  productionMinutes: number | string | null;
-  jcCount: number | string | null;
-};
-
 app.get("/summary", async (c) => {
   const denied = await requirePermission(c, "production-orders", "read");
   if (denied) return denied;
@@ -275,9 +271,12 @@ app.get("/summary", async (c) => {
   const orgId = getOrgId(c);
   const snapConfig = {
     tableName: "job_cards_summary_snapshot",
-    sourceTables: ["job_cards", "worker_nonprod_requests"],
+    sourceTables: ["job_cards", "worker_nonprod_requests", "working_hour_entries"],
   };
-  const cacheKey = `from=${from}&to=${to}`;
+  // Today's work counts before its hours are written, yesterday's no more: a copy
+  // of a period that is still running holds for its own day only.
+  const today = todayYmdMY();
+  const cacheKey = `v2&from=${from}&to=${to}${to >= today ? `&day=${today}` : ""}`;
   const _snap_check = await Promise.all([
     readSnapshot(c.var.DB, snapConfig, orgId, cacheKey),
     getSourceSignature(c.var.DB, snapConfig.sourceTables),
@@ -288,106 +287,13 @@ app.get("/summary", async (c) => {
   const _snap_currentMax = _snap_check[1].maxUpdatedAt;
   const _snap_sourceRows = _snap_check[1].rowCount;
 
-  // Aliases use snake_case so Postgres preserves them (unquoted identifiers
-  // get folded to lowercase, breaking JS reads on camelCase aliases like
-  // productionMinutes -> productionminutes which postgres.js cannot restore).
-  // The driver's transform.column.from layer converts snake_case back to
-  // camelCase for us (worker_id -> workerId, production_minutes ->
-  // productionMinutes, jc_count -> jcCount). Bug fix 2026-04-28: this
-  // endpoint silently returned 0 productionMinutes for every worker because
-  // r.productionMinutes was undefined.
-  // PIC contribution rule (mirrored on FE):
-  //   - Both slots filled  -> each worker gets productionTimeMinutes / 2
-  //   - Only one slot filled (solo) -> that worker gets full minutes
-  // Bug fix 2026-04-28: previously the PIC2 branch required pic1Id IS NOT
-  // NULL too, so a JC where the operator put the worker only in pic2 (no
-  // pic1) was invisible to /summary entirely. Now PIC2 stands alone and
-  // solo-PIC2 contributes the full minutes, matching how /api/job-cards
-  // already returns the row.
-  // Bug fix 2026-04-28: productionTimeMinutes is per-unit; multiply by
-  // wipQty (max(1, ...) so a missing wipQty still counts as 1 unit) to
-  // get the actual time the worker spent. A 15-min/unit JC with qty=2
-  // = 30 min real time; previously we summed per-unit values so PIC's
-  // production minutes were under-counted whenever wipQty > 1.
-  // FAB_CUT exception (mirrors jcMinutesTotal + the cost cascade): merged
-  // FABRIC CUTTING cards store productionTimeMinutes as the per-SET TOTAL
-  // (wipQty = piece count), so multiplying by wipQty there triple-counts
-  // (190-min/3-piece set would read 570). Guard with a CASE so FAB_CUT uses
-  // the stored total as-is while every other dept keeps the ×wipQty.
-  const jcTotalMin =
-    "CASE WHEN departmentCode = 'FAB_CUT' THEN COALESCE(productionTimeMinutes, 0) " +
-    "ELSE COALESCE(productionTimeMinutes, 0) * GREATEST(1, COALESCE(wipQty, 1)) END";
-  const sql = `
-    SELECT wid AS worker_id,
-           SUM(contrib_min) AS production_minutes,
-           COUNT(*) AS jc_count
-      FROM (
-        SELECT pic1Id AS wid,
-               CASE WHEN pic2Id IS NOT NULL AND pic2Id != ''
-                    THEN (${jcTotalMin}) / 2.0
-                    ELSE (${jcTotalMin})
-               END AS contrib_min
-          FROM job_cards
-         WHERE pic1Id IS NOT NULL AND pic1Id != ''
-           AND status IN ('COMPLETED','TRANSFERRED')
-           AND completedDate IS NOT NULL
-           AND completedDate >= ? AND completedDate <= ?
-
-        UNION ALL
-
-        SELECT pic2Id AS wid,
-               CASE WHEN pic1Id IS NOT NULL AND pic1Id != ''
-                    THEN (${jcTotalMin}) / 2.0
-                    ELSE (${jcTotalMin})
-               END AS contrib_min
-          FROM job_cards
-         WHERE pic2Id IS NOT NULL AND pic2Id != ''
-           AND status IN ('COMPLETED','TRANSFERRED')
-           AND completedDate IS NOT NULL
-           AND completedDate >= ? AND completedDate <= ?
-      ) sub
-     WHERE wid IS NOT NULL AND wid != ''
-     GROUP BY wid
-  `;
-
-  const res = await c.var.DB
-    .prepare(sql)
-    .bind(from, to, from, to)
-    .all<WorkerProdSummaryRow>();
-
-  const byWorker = new Map<
-    string,
-    { workerId: string; productionMinutes: number; jcCount: number }
-  >();
-  for (const r of res.results ?? []) {
-    byWorker.set(r.workerId, {
-      workerId: r.workerId,
-      productionMinutes: Math.round(Number(r.productionMinutes) || 0),
-      jcCount: Number(r.jcCount) || 0,
-    });
-  }
-
-  // Approved EXTRA PRODUCTION TIME (kind='ADD_PROD') → add to the per-worker
-  // production minutes (the Efficiency % numerator on the Employees page). A
-  // worker with no approved claims is unaffected; a worker with claims but no
-  // completed JCs in range still surfaces (jcCount 0) so the credit shows.
-  const { computeApprovedAddProdMinutesByWorker } = await import(
-    "../lib/efficiency-allowance"
-  );
-  const addProd = await computeApprovedAddProdMinutesByWorker(c.var.DB, from, to);
-  for (const [wid, mins] of addProd) {
-    const cur = byWorker.get(wid);
-    if (cur) {
-      cur.productionMinutes += mins;
-    } else {
-      byWorker.set(wid, { workerId: wid, productionMinutes: mins, jcCount: 0 });
-    }
-  }
-
-  const data = Array.from(byWorker.values());
+  const { computeMonthlyEfficiencyByWorker } = await import("../lib/efficiency-allowance");
+  const data = [...(await computeMonthlyEfficiencyByWorker(c.var.DB, from, to))]
+    .filter(([, w]) => w.prodMinutes > 0 || w.uncountedMinutes > 0)
+    .map(([workerId, w]) => ({ workerId, productionMinutes: w.prodMinutes }));
   const _snap_payload = { data, total: data.length };
   try {
-    await writeSnapshot(
+    if (refusedReads(c.var.DB).length === 0) await writeSnapshot(
       c.var.DB,
       snapConfig,
       orgId,

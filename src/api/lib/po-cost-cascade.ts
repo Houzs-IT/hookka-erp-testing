@@ -46,6 +46,7 @@ import {
 import { deriveTopLevelWipKey } from "./bom-wip-breakdown";
 import { explodeKits, loadAllKits } from "./component-bom";
 import { DEPT_ORDER } from "./lead-times";
+import { throwIfCanTryAgain } from "./saved-whole";
 import { memoizeSelfApply, runSelfApply } from "./self-apply";
 import { freshAll } from "./worker-penalties";
 
@@ -58,7 +59,7 @@ type RMBatchRow = {
   originalQty: number;
   remainingQty: number;
   unitCostSen: number;
-  created_at: string | null;
+  createdAt: string | null;
   notes: string | null;
 };
 
@@ -440,7 +441,9 @@ async function resolveBomMaterialsRaw(
       const acc: MaterialLine[] = [];
       collectTreeMaterials(parsed, acc, dims);
       if (acc.length > 0) return await substituteAutoDetectMaterials(db, acc, po, cache);
-    } catch {
+    } catch (err) {
+      // A read that broke is not a BOM that cannot be read: another BOM means other quantities.
+      throwIfCanTryAgain(err);
       // fall through to bom_templates
     }
   }
@@ -496,7 +499,8 @@ async function resolveBomMaterialsRaw(
           collectTreeMaterials(root, acc, dims, owner);
         }
         if (acc.length > 0) return await substituteAutoDetectMaterials(db, acc, po, cache);
-      } catch {
+      } catch (err) {
+        throwIfCanTryAgain(err);
         // fall through to bom_components
       }
     }
@@ -743,7 +747,12 @@ const HARDCODED_FILLER_SHEET = { length: 96, width: 48 };
 async function loadSheetDefaults(
   db: D1Database,
 ): Promise<Record<string, { length: number; width: number }>> {
-  return parseSheetDefaults(await loadVariantsConfig(db).catch(() => null));
+  const config = await loadVariantsConfig(db).catch((err) => {
+    // Without the sizes other quantities would be taken: not for a read that may work next time.
+    throwIfCanTryAgain(err);
+    return null;
+  });
+  return parseSheetDefaults(config);
 }
 function parseSheetDefaults(variantsConfig: string | null): Record<string, { length: number; width: number }> {
   const out: Record<string, { length: number; width: number }> = {};
@@ -1098,11 +1107,13 @@ export async function loadConsumeState(
 export type ConsumeReads = {
   state: Map<string, PoConsumeState>;
   orders: Map<string, ProductionOrderRow>;
-  mode: RmConsumptionMode;
-  bom: { cache: BomResolveCache; sheetDefaults: Record<string, { length: number; width: number }> };
+  mode?: RmConsumptionMode;
+  bom?: { cache: BomResolveCache; sheetDefaults: Record<string, { length: number; width: number }> };
+  /** What whole orders need, worked out already (readMaterialOf). */
+  lines?: Map<string, RequiredLine[]>;
 };
 
-export async function loadConsumeSettings(db: D1Database): Promise<Pick<ConsumeReads, "mode" | "bom">> {
+export async function loadConsumeSettings(db: D1Database): Promise<Required<Pick<ConsumeReads, "mode" | "bom">>> {
   const [mode, cache] = await Promise.all([getRmConsumptionMode(db), loadBomResolveCache(db)]);
   return { mode, bom: { cache, sheetDefaults: parseSheetDefaults(cache.variantsConfig) } };
 }
@@ -1208,7 +1219,8 @@ export async function consumeRawMaterials(
       results[index] = { ...results[index], skipped: false, shortages, preview: true };
       continue;
     }
-    const lines = (await computeRequiredLines(db, po, reads?.bom)).filter((l) => takesLine(jobCard, l));
+    const needed = reads?.lines?.get(poId) ?? (await computeRequiredLines(db, po, reads?.bom));
+    const lines = needed.filter((l) => takesLine(jobCard, l));
     open.push({ index, po: ledgerDate ? { ...po, completedDate: ledgerDate } : po, jobCardId: jobCard?.id ?? null, lines });
   }
 
@@ -1294,7 +1306,7 @@ async function planFifo(
         originalQty: b.originalQty,
         remainingQty: b.remainingQty,
         unitCostSen: b.unitCostSen,
-        createdAt: b.created_at ?? "",
+        createdAt: b.createdAt ?? "",
         notes: b.notes ?? undefined,
       });
     }
@@ -1394,7 +1406,7 @@ const toRmBatch = (b: RMBatchRow): RMBatch => ({
   originalQty: b.originalQty,
   remainingQty: b.remainingQty,
   unitCostSen: b.unitCostSen,
-  createdAt: b.created_at ?? "",
+  createdAt: b.createdAt ?? "",
   notes: b.notes ?? undefined,
 });
 
@@ -1519,10 +1531,33 @@ export async function consumeRawMaterialsForJobCard(
   db: D1Database,
   poId: string,
   jobCard: NonNullable<ConsumeAsk["jobCard"]>,
-  opts?: { forceLive?: boolean },
+  opts?: { forceLive?: boolean; reads?: ConsumeReads },
 ): Promise<ConsumeResult> {
   const [result] = await consumeRawMaterials(db, [{ poId, jobCard }], opts);
   return result;
+}
+
+/**
+ * What consumeRawMaterials asks before it takes anything, for one order, so that a scan
+ * can ask it BEFORE its transaction: a parts list is some forty reads, too long to keep
+ * a stock row from everybody else. Batches and marks are still read where they are
+ * taken. Answers a new copy each time: the transaction may run again, and
+ * consumeRawMaterials notes in `state` what it took.
+ */
+export async function readMaterialOf(db: D1Database, poId: string, lookups: D1Database = db): Promise<() => ConsumeReads> {
+  const { legacyConsumed = false, consumed = new Set<string>() } = (await loadConsumeState(db, [poId])).get(poId) ?? {};
+  const orders: ConsumeReads["orders"] = new Map();
+  const lines = new Map<string, RequiredLine[]>();
+  let mode: RmConsumptionMode | undefined;
+  const po = legacyConsumed
+    ? null
+    : await db.prepare("SELECT * FROM production_orders WHERE id = ?").bind(poId).first<ProductionOrderRow>();
+  if (po) {
+    orders.set(poId, po);
+    mode = await getRmConsumptionMode(db);
+    if (mode === "LIVE") lines.set(poId, await computeRequiredLines(lookups, po));
+  }
+  return () => ({ mode, orders, lines, state: new Map([[poId, { legacyConsumed, consumed: new Set(consumed) }]]) });
 }
 
 // Whole-PO deduction of everything NOT yet deducted, for the import-completion
@@ -1922,180 +1957,4 @@ export async function planLaborForCards(
       ledger,
     ),
   ];
-}
-
-// ---------------------------------------------------------------------------
-// F3 — FG batch cost backfill. Run AFTER consumeRawMaterialsForPO() and all
-// relevant postJobCardLabor() calls have landed (so the ledger rollup is
-// complete). Idempotent via FG_COMPLETED ledger entry check.
-// ---------------------------------------------------------------------------
-export async function backfillFGBatchCost(
-  db: D1Database,
-  poId: string,
-): Promise<{
-  skipped: boolean;
-  materialCostSen: number;
-  laborCostSen: number;
-  totalCostSen: number;
-  unitCostSen: number;
-}> {
-  // Idempotency — already emitted FG_COMPLETED for this PO?
-  const fgExisting = await db
-    .prepare(
-      "SELECT COUNT(*) AS n FROM cost_ledger WHERE type = 'FG_COMPLETED' AND refType = 'PRODUCTION_ORDER' AND refId = ?",
-    )
-    .bind(poId)
-    .first<{ n: number }>();
-  if ((fgExisting?.n ?? 0) > 0) {
-    return {
-      skipped: true,
-      materialCostSen: 0,
-      laborCostSen: 0,
-      totalCostSen: 0,
-      unitCostSen: 0,
-    };
-  }
-
-  const batch = await db
-    .prepare(
-      "SELECT id, productId, productionOrderId, originalQty, completedDate FROM fg_batches WHERE productionOrderId = ? LIMIT 1",
-    )
-    .bind(poId)
-    .first<{
-      id: string;
-      productId: string;
-      productionOrderId: string;
-      originalQty: number;
-      completedDate: string;
-    }>();
-  if (!batch || !batch.originalQty || batch.originalQty <= 0) {
-    return {
-      skipped: false,
-      materialCostSen: 0,
-      laborCostSen: 0,
-      totalCostSen: 0,
-      unitCostSen: 0,
-    };
-  }
-
-  const matSum = await db
-    .prepare(
-      "SELECT COALESCE(SUM(totalCostSen),0) AS s FROM cost_ledger WHERE type = 'RM_ISSUE' AND refType = 'PRODUCTION_ORDER' AND refId = ?",
-    )
-    .bind(poId)
-    .first<{ s: number }>();
-  const materialCostSen = matSum?.s ?? 0;
-
-  // Labor entries are refType='JOB_CARD'. Join via job_cards.productionOrderId.
-  // 'damaged:' = work on a piece that was written off and made again
-  // (order-pieces.ts); its material is on this order too.
-  const labSum = await db
-    .prepare(
-      `SELECT COALESCE(SUM(cl.totalCostSen),0) AS s
-         FROM cost_ledger cl
-         LEFT JOIN job_cards jc ON jc.id = cl.refId
-         WHERE cl.type = 'LABOR_POSTED'
-           AND cl.refType = 'JOB_CARD'
-           AND (jc.productionOrderId = ? OR (cl.itemId = ? AND cl.refId LIKE 'damaged:%'))`,
-    )
-    .bind(poId, poId)
-    .first<{ s: number }>();
-  const laborCostSen = labSum?.s ?? 0;
-
-  const totalCostSen = materialCostSen + laborCostSen;
-  const unitCostSen =
-    batch.originalQty > 0 ? Math.round(totalCostSen / batch.originalQty) : 0;
-
-  const dateIso = batch.completedDate
-    ? new Date(`${batch.completedDate}T12:00:00`).toISOString()
-    : new Date().toISOString();
-
-  await db.batch([
-    db
-      .prepare(
-        "UPDATE fg_batches SET unitCostSen = ?, materialCostSen = ?, laborCostSen = ?, overheadCostSen = 0 WHERE id = ?",
-      )
-      .bind(unitCostSen, materialCostSen, laborCostSen, batch.id),
-    db
-      .prepare(
-        `INSERT INTO cost_ledger
-           (id, date, type, itemType, itemId, batchId, qty, direction,
-            unitCostSen, totalCostSen, refType, refId, notes)
-         VALUES (?, ?, 'FG_COMPLETED', 'FG', ?, ?, ?, 'IN', ?, ?, 'PRODUCTION_ORDER', ?, ?)`,
-      )
-      .bind(
-        genLedgerId("fgc"),
-        dateIso,
-        batch.productId,
-        batch.id,
-        batch.originalQty,
-        unitCostSen,
-        totalCostSen,
-        poId,
-        `FG completion for PO ${poId}`,
-      ),
-  ]);
-
-  return {
-    skipped: false,
-    materialCostSen,
-    laborCostSen,
-    totalCostSen,
-    unitCostSen,
-  };
-}
-
-// ---------------------------------------------------------------------------
-// F4 — Light WIP completion marker. Real WIP inventory deducts / layer
-// creation is a bigger project — for now we emit a single WIP_COMPLETED
-// ledger entry so month-end views can see something happened. Full
-// tracking is TODO(wip-phase-2).
-//
-// Idempotency: checks for WIP_COMPLETED OR legacy ADJUSTMENT rows with a
-// "WIP_COMPLETED" notes prefix (pre-migration-0011 shape).
-// ---------------------------------------------------------------------------
-export async function postWIPCompletionMarker(
-  db: D1Database,
-  poId: string,
-  fgQty: number,
-): Promise<{ skipped: boolean }> {
-  if (fgQty <= 0) return { skipped: true };
-
-  const existing = await db
-    .prepare(
-      `SELECT COUNT(*) AS n FROM cost_ledger
-         WHERE refType = 'PRODUCTION_ORDER' AND refId = ?
-           AND (
-             type = 'WIP_COMPLETED'
-             OR (type = 'ADJUSTMENT' AND notes LIKE 'WIP_COMPLETED%')
-           )`,
-    )
-    .bind(poId)
-    .first<{ n: number }>();
-  if ((existing?.n ?? 0) > 0) {
-    return { skipped: true };
-  }
-
-  // TODO(wip-phase-2): Walk the BOM tree, compute WIP layer qtys + cost
-  // splits, insert wip_items / wip_layers rows, and emit one ledger entry
-  // per WIP node. For now just a single summary marker so we don't pretend
-  // WIP inventory is tracked.
-  await db
-    .prepare(
-      `INSERT INTO cost_ledger
-         (id, date, type, itemType, itemId, batchId, qty, direction,
-          unitCostSen, totalCostSen, refType, refId, notes)
-       VALUES (?, ?, 'WIP_COMPLETED', 'WIP', ?, NULL, ?, 'IN', 0, 0, 'PRODUCTION_ORDER', ?, ?)`,
-    )
-    .bind(
-      genLedgerId("wip"),
-      new Date().toISOString(),
-      poId,
-      fgQty,
-      poId,
-      `WIP_COMPLETED — ${fgQty} FG from PO ${poId}. TODO(wip-phase-2): full WIP layer tracking.`,
-    )
-    .run();
-
-  return { skipped: false };
 }

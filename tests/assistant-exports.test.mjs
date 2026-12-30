@@ -97,8 +97,8 @@ test('buildCsv on empty rows returns empty string', () => {
   assert.equal(buildCsv([]), '');
 });
 
-test('buildExcelWorkbook produces a ZIP-shaped buffer', () => {
-  const buf = buildExcelWorkbook([
+test('buildExcelWorkbook produces a ZIP-shaped buffer', async () => {
+  const buf = await buildExcelWorkbook([
     { name: 'Sheet1', rows: [{ a: 1, b: 'x' }, { a: 2, b: 'y' }] },
   ]);
   assert.ok(buf instanceof Uint8Array, 'should be Uint8Array');
@@ -108,8 +108,8 @@ test('buildExcelWorkbook produces a ZIP-shaped buffer', () => {
   assert.equal(buf[1], 0x4b);
 });
 
-test('buildExcelWorkbook with multiple sheets', () => {
-  const buf = buildExcelWorkbook([
+test('buildExcelWorkbook with multiple sheets', async () => {
+  const buf = await buildExcelWorkbook([
     { name: 'A', rows: [{ x: 1 }] },
     { name: 'B', rows: [{ y: 2 }] },
   ]);
@@ -118,8 +118,8 @@ test('buildExcelWorkbook with multiple sheets', () => {
   assert.equal(buf[1], 0x4b);
 });
 
-test('buildExcelWorkbook with empty sheets still produces a valid file', () => {
-  const buf = buildExcelWorkbook([{ name: 'Empty', rows: [] }]);
+test('buildExcelWorkbook with empty sheets still produces a valid file', async () => {
+  const buf = await buildExcelWorkbook([{ name: 'Empty', rows: [] }]);
   assert.ok(buf.byteLength > 0);
   assert.equal(buf[0], 0x50);
   assert.equal(buf[1], 0x4b);

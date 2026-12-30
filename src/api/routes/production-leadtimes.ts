@@ -15,7 +15,7 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requireAnyRead, requirePermission } from "../lib/rbac";
 import {
   loadLeadTimes,
   loadHookkaDDBuffer,
@@ -27,6 +27,7 @@ import {
   type HookkaDDBuffer,
 } from "../lib/lead-times";
 import { todayYmdMY } from "../../lib/utils";
+import { LEAD_TIMES_READ } from "../lib/read-gates";
 
 const app = new Hono<Env>();
 
@@ -192,6 +193,8 @@ async function buildResponsePayload(db: D1Database): Promise<LeadTimesResponse> 
 
 // GET /
 app.get("/", async (c) => {
+  const denied = await requireAnyRead(c, LEAD_TIMES_READ);
+  if (denied) return denied;
   const data = await buildResponsePayload(c.var.DB);
   return c.json({ success: true, data });
 });
@@ -410,6 +413,8 @@ app.post("/recalc-all", async (c) => {
 // Sorted newest-first by effective_from then created_at to match the
 // MasterPriceHistoryDialog table convention.
 app.get("/history", async (c) => {
+  const denied = await requireAnyRead(c, LEAD_TIMES_READ);
+  if (denied) return denied;
   const today = todayIso();
   const [ltRes, bufRes] = await Promise.all([
     c.var.DB.prepare(

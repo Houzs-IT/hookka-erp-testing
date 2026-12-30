@@ -19,27 +19,36 @@
 // Only plain cards are taken (`verdict`). Anything else, and everything when
 // the transaction is refused, goes through the normal scan one by one, so this
 // file can only make a report faster, never the only way it can succeed.
+//
+// With `finishOrders` (Packing stickers of "Scan many") a card may finish its
+// order. After the commit those orders get what the normal scan gives them, all
+// at once: Fibre finished with Packing, goods, Floor place, sales order.
 // ---------------------------------------------------------------------------
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { todayYmdMY } from "../../lib/utils";
 import {
-  applyCardWipChange, cascadeUpholsteryToCO, derivePoProgress, ensurePendingMigrations, ensurePiecePicsRackingColumn,
+  applyCardWipChange, cascadePoCompletionToCO, cascadePoCompletionToSO, cascadeUpholsteryToCO, derivePoProgress, ensurePendingMigrations, ensurePiecePicsRackingColumn,
   fireAndForgetSyncJc, invalidateProductionCachesAfterScan, scheduleFireAndForget, sequenceGuardIdsFor, upholsteryOutcome,
   type JobCardRow, type PiecePicRow, type ProductionOrderRow,
 } from "../routes/production-orders/_helpers";
 import { READY_TO_SHIP_FROM_SQL } from "./ready-to-ship-guard";
 import { loadDeadStockOrderIds } from "./dead-stock-marks";
+import { postProductionOrdersCompletion } from "./fg-completion";
+import { finishFibreWithPacking } from "./fibre-with-packing";
+import { isPillow } from "../../lib/delivery-pipeline";
 import { memoReads } from "./db-reads";
+import { namedBlockers } from "./blocker-parts";
 import { diffJobCardEvents, jobCardEventRow, JOB_CARD_EVENT_COLUMNS } from "./job-card-events";
 import { ensureJobCardCompletedAt, observedCompletionAt } from "./job-card-completed-at";
 import { loadIssuedCards } from "./outsource-issue";
 import { frontierDept } from "./po-current-department";
-import { planLaborForCards, planMaterialsForCards } from "./po-cost-cascade";
+import { computeRequiredLines, planLaborForCards, planMaterialsForCards } from "./po-cost-cascade";
 import { completeWholeCardsStatements, observedOn } from "./scan-piece-claim";
 import { blockerMessage, type SequenceCard } from "./sequence-lock";
 import { coveringFabCut, enforcedSequenceBlockers, isMergedFabCut } from "./sequence-lock-scope";
 import { abortIf, loadPartStockOrderIds, str, type Row } from "./work-order-tables";
+import { bumpWorkers } from "./worker-pack-version";
 
 /** Entered in the office: on which date it was finished, and by whom entered. */
 export type OfficeEntry = { date: string; userId: string | null };
@@ -121,12 +130,17 @@ export type BulkScan = {
 export async function openBulkScan(
   c: Context<Env>,
   db: D1Database,
-  p: { orgId: string; dept: string; workerIds: string[]; cards: { id: string; poId: string }[]; office?: OfficeEntry },
+  // `scanned`: the pieces whose sticker was scanned, when not the whole card.
+  p: {
+    orgId: string; dept: string; workerIds: string[]; cards: { id: string; poId: string; scanned?: number[] }[]; office?: OfficeEntry;
+    /** Take the cards that finish their order too, Packing among them. */
+    finishOrders?: boolean;
+  },
 ): Promise<BulkScan> {
   const normalOnly: BulkScan = { verdict: () => ({ kind: "normal" }), complete: async () => [] };
-  // Packing sets the rack, packs a carton's other pillows and finishes the
-  // goods; an outsource worker's scan may need the office's approval.
-  if (p.dept === "PACKING" || p.cards.length === 0) return normalOnly;
+  // Packing finishes goods: only for a caller that asked for that. An outsource
+  // worker's scan may need the office's approval.
+  if ((p.dept === "PACKING" && !p.finishOrders) || p.cards.length === 0) return normalOnly;
   await ensurePendingMigrations(db);
   await ensureJobCardCompletedAt(db);
   await ensurePiecePicsRackingColumn(db);
@@ -150,6 +164,12 @@ export async function openBulkScan(
   });
   if (workers.length !== people.length) return normalOnly;
   const slotsOf = groupBy(slotRes.results ?? [], (s) => s.jobCardId);
+  const scannedOf = new Map(p.cards.map((x) => [x.id, x.scanned]));
+  /** A sticker for a piece its card no longer has: the normal scan says so. */
+  const hasPieces = (id: string): boolean => {
+    const slots = slotsOf.get(id) ?? [];
+    return slots.length === 0 || (scannedOf.get(id) ?? []).every((n) => slots.some((s) => Number(s.pieceNo) === n));
+  };
   /** The order's cards, and the Fab Cut card of its set when a sibling has it. */
   const chain = (po: ProductionOrderRow): JobCardRow[] => {
     const own = group.cardsOf.get(po.id) ?? [];
@@ -172,13 +192,20 @@ export async function openBulkScan(
       ["WAITING", "IN_PROGRESS", "PAUSED"].includes(card.status) &&
       ["PENDING", "IN_PROGRESS"].includes(po.status) &&
       !dead.has(po.id) && !issued.has(cardId) && !card.pic1Id && !card.pic2Id &&
-      (slotsOf.get(cardId) ?? []).every((s) => !s.pic1Id && !s.pic2Id);
+      // A carton's sticker packs the order's other pillows, and a stock order's
+      // piece is offered to other orders: the normal scan does both.
+      !(p.dept === "PACKING" && (isPillow(po) || po.isStock || (po as { is_stock?: unknown }).is_stock)) &&
+      (slotsOf.get(cardId) ?? []).every((s) => !s.pic1Id && !s.pic2Id) && hasPieces(cardId);
     if (!plain) return { kind: "normal" };
     const blockers = enforcedSequenceBlockers(card as SequenceCard, chain(po) as SequenceCard[]);
     if (blockers.length === 0) return { kind: "ready" };
-    return blockers.some((b) => inReport.has(b.id))
-      ? { kind: "normal" }
-      : { kind: "refused", reason: blockerMessage(blockers) };
+    if (blockers.some((b) => inReport.has(b.id))) return { kind: "normal" };
+    const cardOf = (id: string) => {
+      const step = cardById.get(id);
+      const order = step && group.orders.get(step.productionOrderId);
+      return step && { ...step, productCode: order?.productCode, orderId: step.productionOrderId, orderNo: order?.poNo };
+    };
+    return { kind: "refused", reason: blockerMessage(namedBlockers(blockers, cardOf, po.id)) };
   };
 
   const complete: BulkScan["complete"] = async (cardIds, alsoRun) => {
@@ -198,8 +225,8 @@ export async function openBulkScan(
         pic1Id: workers[0].id, pic1Name: workers[0].name, pic2Id: workers[1]?.id ?? null, pic2Name: workers[1]?.name ?? "",
       };
       const siblings = (group.cardsOf.get(po.id) ?? []).map((x) => (x.id === id ? after : x));
-      // Finishing a customer's order makes finished goods: the normal scan does that.
-      if (!extras.has(po.id) && derivePoProgress(po, siblings).status === "COMPLETED") continue;
+      // Finishing a customer's order makes finished goods.
+      if (!p.finishOrders && !extras.has(po.id) && derivePoProgress(po, siblings).status === "COMPLETED") continue;
       await applyCardWipChange(wip.db, po, after, "COMPLETED", siblings, before.status, {
         alsoDone: done.filter((d) => d.before.departmentCode === "FAB_SEW").map((d) => d.before.id),
       });
@@ -272,7 +299,7 @@ export async function openBulkScan(
         ...completeWholeCardsStatements(db, {
           cards: done.map((d) => ({
             id: d.before.id, productionOrderId: d.po.id, pieces: Math.max(1, Math.floor(d.before.wipQty || 1)),
-            hasSlots: slotsOf.has(d.before.id),
+            hasSlots: slotsOf.has(d.before.id), scanned: scannedOf.get(d.before.id),
           })),
           workers, nowIso, today, byHand: !!p.office, abortIf: abort,
         }),
@@ -286,24 +313,46 @@ export async function openBulkScan(
       undo();
       throw e;
     }
+    // The cards had nobody on them, so these are all the people whose minutes moved.
+    await bumpWorkers(db, workers.map((w) => w.id));
     for (const d of done) slotsOf.set(d.before.id, []);
 
     // Saved. What follows is worked out again from the cards, so a failure here
     // leaves nothing half counted; it is tried again like the normal scan does.
     const poIds = uniq(done.map((d) => d.po.id));
-    for (let attempt = 1; attempt <= 3; attempt++) {
+    const sheets = !!(c.env as { GOOGLE_SHEETS_SA_KEY?: string } | undefined)?.GOOGLE_SHEETS_SA_KEY;
+    let settled = false;
+    for (let attempt = 1; attempt <= 3 && !settled; attempt++) {
       try {
-        await settleOrders(db, poIds, baseModels, nowIso);
-        break;
+        // Fibre first: an order with an open Fibre card is not complete.
+        if (p.finishOrders) {
+          // Over the request's own handle, as the normal scan calls it (it reads fresh itself).
+          for (const f of await finishFibreWithPacking(c.var.DB, poIds, { strict: true, lookups: memo })) {
+            if (sheets) scheduleFireAndForget(c, fireAndForgetSyncJc(c, f.card, f.po));
+          }
+        }
+        const finished = await settleOrders(db, poIds, baseModels, nowIso);
+        if (p.finishOrders && finished.length > 0) {
+          // What each order still needs, asked through `memo`: a material is looked
+          // up once, not once for every order that uses it.
+          const lines = new Map<string, Awaited<ReturnType<typeof computeRequiredLines>>>();
+          for (const o of finished) lines.set(o.id, await computeRequiredLines(memo, o));
+          const reads = { state: new Map(), orders: new Map(), lines };
+          const { failed } = await postProductionOrdersCompletion(db, finished.map((o) => o.id), reads);
+          // As on the normal scan: the five-minute job posts these.
+          for (const [poId, err] of failed) console.error("[scan-bulk] goods not posted", poId, err);
+          await cascadePoCompletionToSO(db, finished.map((o) => o.salesOrderId));
+          await cascadePoCompletionToCO(db, finished.map((o) => o.consignmentOrderId));
+        }
+        settled = true;
       } catch (e) {
         console.error(`[scan-bulk] the orders of ${poIds.length} pieces could not be updated (attempt ${attempt}/3)`, e);
       }
     }
     await invalidateProductionCachesAfterScan(c);
-    if ((c.env as { GOOGLE_SHEETS_SA_KEY?: string } | undefined)?.GOOGLE_SHEETS_SA_KEY) {
-      for (const d of done) scheduleFireAndForget(c, fireAndForgetSyncJc(c, d.after, d.po));
-    }
-    return ids;
+    if (sheets) for (const d of done) scheduleFireAndForget(c, fireAndForgetSyncJc(c, d.after, d.po));
+    // Packing not followed up: the caller's normal scan finds the card done and does it.
+    return p.finishOrders && !settled ? [] : ids;
   };
   return { verdict, complete };
 }
@@ -317,8 +366,9 @@ const insertRows = (db: D1Database, head: string, rows: unknown[][]): D1Prepared
   return out;
 };
 
-/** Current department, status, progress, and what the sales orders make of it. */
-async function settleOrders(db: D1Database, poIds: string[], baseModels: Map<string, string>, nowIso: string): Promise<void> {
+/** Current department, status, progress, and what the sales orders make of it.
+ *  Answers the orders that are now complete. */
+async function settleOrders(db: D1Database, poIds: string[], baseModels: Map<string, string>, nowIso: string): Promise<ProductionOrderRow[]> {
   const [group, sos] = await Promise.all([
     loadGroup(db, poIds),
     db
@@ -413,6 +463,10 @@ async function settleOrders(db: D1Database, poIds: string[], baseModels: Map<str
     (o) => o.consignmentOrderId!,
   );
   for (const [first] of cos.values()) await cascadeUpholsteryToCO(db, first.id);
+  return poIds.flatMap((id) => {
+    const po = group.orders.get(id);
+    return po?.status === "COMPLETED" ? [po] : [];
+  });
 }
 
 // ---------------------------------------------------------------------------

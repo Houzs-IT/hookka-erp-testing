@@ -462,6 +462,10 @@ export type DeliveryOrder = {
   // until an operator resolves it (POST /api/delivery-orders/:id/
   // resolve-incomplete). Server-set; absent/false on every normal DO.
   deliveryIncomplete?: boolean;
+  /** Everything on it came back: nothing to bill. */
+  nothingToInvoice?: boolean;
+  /** Delivered, but not invoiced for a missing price: the reason to show. */
+  invoiceHeld?: string;
 };
 
 // --- Invoice Types ---

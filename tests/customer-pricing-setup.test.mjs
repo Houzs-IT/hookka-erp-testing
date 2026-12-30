@@ -199,6 +199,7 @@ async function mount(routerPath, db, role) {
   const app = new Hono();
   app.use("*", async (c, next) => {
     c.set("DB", db);
+    c.env = {}; // the permission read needs an env
     c.set("userRole", role);
     c.set("orgId", "org-1");
     await next();
@@ -323,8 +324,8 @@ test("617: merge over an inheriting customer snapshots the master list first", a
 test("618: selling prices are stripped for a role without product-pricing:read", async () => {
   const seed = baseSeed();
   seed.customer_product_prices.push({ id: "h1", customerProductId: "cp1", basePriceSen: 95000, price1Sen: null, seatHeightPrices: SEATS, effectiveFrom: RECENT, created_at: 5 });
-  // No env/permission store → hasPermission fails CLOSED for a non-admin role.
-  const app = await mount(CP_ROUTER, makeDb(seed), "RND");
+  // R&D reads the catalogue (a code role), not what it sells for.
+  const app = await mount(CP_ROUTER, makeDb(seed), "R_AND_D");
   const paths = ["/?customerId=c1", "/by-product/p1", "/cp1/price-history", "/price-for/p1/c1"];
   for (const p of paths) {
     const r = await app.request(p);

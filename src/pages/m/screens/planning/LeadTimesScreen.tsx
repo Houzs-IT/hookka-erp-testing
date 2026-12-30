@@ -1,19 +1,28 @@
 // ===========================================================================
-// Planning v2 — Lead Times (CHANGES.md §4, VIEW ONLY). Editing lead times,
-// scheduling a change and the auto-schedule switch stay on desktop. Reads
+// Planning v2 — Lead Times (CHANGES.md §4). Edit the days (from today or from a
+// later date), the auto-schedule switch, Recalculate and deleting one change;
+// the saves are the computer page's own (src/lib/planning-actions.ts). Reads
 // GET /api/production-leadtimes + /history; the history API stores only the new
 // value of a row and no actor, so "from → to" is derived (see
 // ../../lib/planning-leadtimes.ts) and nobody is named.
 // ===========================================================================
 import { useMemo, useState } from "react";
-import { CalendarClock, Monitor } from "lucide-react";
+import { CalendarClock, Trash2 } from "lucide-react";
+import { invalidateCachePrefix } from "@/lib/cached-fetch";
+import { humanizeError } from "@/lib/humanize-error";
+import { autoScheduleQuestion, deleteLeadTimeChange, RECALC_QUESTION, recalcDueDates, setAutoSchedule } from "@/lib/planning-actions";
+import { usePermissions } from "@/lib/use-permission";
+import { FormSheet } from "../../components/FormSheet";
+import type { FormSpec } from "../../config/form-types";
 import { M } from "../../theme";
 import { segmentTrack, segmentButton } from "../../lib/control-styles";
 import { useLeadTimes } from "../../lib/planning-data";
 import { buildLeadView, HOOKKA_DD_LABEL } from "../../lib/planning-leadtimes";
+import { leadTimesSpec } from "../../lib/planning-forms";
 import { longDate } from "../../lib/planning-schedule";
 import { DL, SHADOW_CARD, SHADOW_SECTION } from "../delivery/ui-tokens";
-import { DashLabel, ErrorState, Panel, Pill, SkeletonCards, EmptyState } from "./ui";
+import { useConfirmSheet, useMobileToast } from "../delivery/ui-hooks";
+import { DashLabel, ErrorState, Panel, Pill, SkeletonCards, EmptyState, WideButton } from "./ui";
 
 const HISTORY_PAGE = 30;
 
@@ -22,10 +31,67 @@ export function LeadTimesScreen() {
   const [limit, setLimit] = useState(HISTORY_PAGE);
   const { lead, history, loading, error, historyError, refresh } = useLeadTimes();
   const view = useMemo(() => buildLeadView(lead, history, cat), [lead, history, cat]);
+  const { hasPermission } = usePermissions();
+  const canEdit = !!lead && hasPermission("production-leadtimes", "update");
+  const canRecalc = !!lead && hasPermission("production-leadtimes", "create");
+  const toast = useMobileToast();
+  const ask = useConfirmSheet();
+  const [form, setForm] = useState<FormSpec | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // The address of the reads here and of the computer page's (one server list, two names).
+  const reread = () => {
+    invalidateCachePrefix("/api/production-leadtimes");
+    invalidateCachePrefix("/api/production/leadtimes");
+    refresh();
+  };
+  const run = async (work: () => Promise<string>) => {
+    setBusy(true);
+    try {
+      toast.show(await work(), "success");
+      reread();
+    } catch (err) {
+      toast.show(humanizeError(err), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const flipAuto = async () => {
+    const next = !view.autoSchedule;
+    const q = autoScheduleQuestion(next);
+    if (!(await ask.confirm({ title: q.title, lines: [{ icon: "info", text: q.message }], confirmLabel: q.confirmLabel }))) return;
+    await run(async () => {
+      await setAutoSchedule(next);
+      return next ? "Auto-schedule is on" : "Auto-schedule is off";
+    });
+  };
+  const recalc = async () => {
+    if (!(await ask.confirm({ title: RECALC_QUESTION.title, lines: [{ icon: "warning", text: RECALC_QUESTION.message.replace("\n\n", " ") }], confirmLabel: "Recalculate" }))) return;
+    await run(async () => {
+      const done = await recalcDueDates();
+      invalidateCachePrefix("/api/production-orders");
+      return done;
+    });
+  };
+  const remove = async (id: string, title: string, from: string) => {
+    if (!(await ask.confirm({ title: "Delete this change?", lines: [{ icon: "warning", text: `${title}, from ${longDate(from)}` }], confirmLabel: "Delete" }))) return;
+    await run(async () => {
+      await deleteLeadTimeChange(id);
+      return "Deleted";
+    });
+  };
+  const bin = (ev: { id: string; title: string; from: string }) =>
+    canEdit ? (
+      <button type="button" disabled={busy} onClick={() => void remove(ev.id, ev.title, ev.from)} aria-label={`Delete ${ev.title}, ${longDate(ev.from)}`} style={{ width: 44, height: 44, flex: "none", margin: "-10px -12px -10px 0", border: "none", background: "none", padding: 0, display: "flex", alignItems: "center", justifyContent: "center", color: M.taupe, cursor: "pointer" }}>
+        <Trash2 size={16} strokeWidth={1.9} />
+      </button>
+    ) : null;
 
   return (
     <div style={{ padding: "2px 18px 24px" }}>
-      <ViewOnlyNote>View only. Editing lead times, scheduling changes and the auto-schedule setting stay on desktop.</ViewOnlyNote>
+      <FormSheet open={!!form} onClose={() => setForm(null)} spec={form} onSaved={() => { reread(); toast.show("Lead times saved", "success"); }} />
+      {ask.node}
+      {toast.node}
 
       {loading && !lead ? (
         <div style={{ marginTop: 12 }}>
@@ -85,6 +151,18 @@ export function LeadTimesScreen() {
             </div>
           </Panel>
 
+          {canEdit ? (
+            <div style={{ display: "flex", gap: 10, marginTop: 10 }}>
+              <WideButton label="Edit lead times" disabled={busy} onClick={() => setForm(leadTimesSpec(view, cat))} />
+              <WideButton label={view.autoSchedule ? "Turn auto-schedule off" : "Turn auto-schedule on"} disabled={busy} onClick={() => void flipAuto()} />
+            </div>
+          ) : null}
+          {canRecalc && view.autoSchedule ? (
+            <div style={{ marginTop: 10 }}>
+              <WideButton label="Recalculate existing orders" disabled={busy} onClick={() => void recalc()} />
+            </div>
+          ) : null}
+
           {view.pending.length > 0 ? (
             <>
               <Heading>SCHEDULED CHANGES</Heading>
@@ -95,6 +173,7 @@ export function LeadTimesScreen() {
                     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                       <span style={{ flex: 1, minWidth: 0, fontSize: 14, fontWeight: 700, color: M.raisin }}>{h.title}</span>
                       <Pill tone="warning" label={`From ${longDate(h.from)}`} dot={false} />
+                      {bin(h)}
                     </div>
                     <div style={{ fontSize: 13, fontWeight: 700, color: M.raisin, marginTop: 6, fontVariantNumeric: "tabular-nums" }}>{h.change}</div>
                     {h.notes ? <div style={{ fontSize: 12, color: M.ink, marginTop: 4, lineHeight: 1.45 }}>{h.notes}</div> : null}
@@ -122,6 +201,7 @@ export function LeadTimesScreen() {
                       {ev.notes ? <div style={{ fontSize: 12.5, lineHeight: 1.45, color: M.ink, marginTop: 3 }}>{ev.notes}</div> : null}
                       <div style={{ fontSize: 12, color: M.ink, marginTop: 4 }}>{longDate(ev.from)}</div>
                     </div>
+                    {bin(ev)}
                   </li>
                 ))}
               </ol>
@@ -144,15 +224,4 @@ function dayText(n: number): string {
 
 function Heading({ children }: { children: string }) {
   return <div style={{ padding: "20px 4px 8px", fontSize: 11, fontWeight: 700, letterSpacing: 1, color: M.taupe }}>{children}</div>;
-}
-
-export function ViewOnlyNote({ children }: { children: string }) {
-  return (
-    <div role="note" style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "11px 13px", borderRadius: 14, background: "var(--pl-note)" }}>
-      <span style={{ display: "flex", marginTop: 1 }}>
-        <Monitor size={15} strokeWidth={2} color={M.taupe} aria-hidden />
-      </span>
-      <span style={{ fontSize: 12.5, lineHeight: 1.45, color: M.ink }}>{children}</span>
-    </div>
-  );
 }

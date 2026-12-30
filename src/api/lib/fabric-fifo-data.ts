@@ -2,6 +2,7 @@
 // fabric-fifo-data.ts — loads what src/lib/fabric-fifo.ts needs: Fabric Usage on
 // every cut FAB_CUT job card, receipts as FIFO layers, and the latest stock take.
 // ---------------------------------------------------------------------------
+import { monthYmdMY } from "../../lib/utils";
 import type { D1Database } from "@cloudflare/workers-types";
 import {
   computeFcFabricUsageMeters,
@@ -195,7 +196,7 @@ export async function loadFabricFifo(db: D1Database, orgId: string, last30StartI
 
   const layers = await loadLayers(db, orgId);
   const count = await loadLatestCount(db, orgId, layers);
-  const nowYm = new Date().toISOString().slice(0, 7);
+  const nowYm = monthYmdMY();
   const rows: FabricFifoRow[] = [];
   for (const [code, byYm] of used) {
     const usage = new Map([...byYm].map(([ym, c]) => [ym, [...c.values()].reduce((a, b) => a + b, 0)]));

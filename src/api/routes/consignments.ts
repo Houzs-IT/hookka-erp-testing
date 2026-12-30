@@ -11,10 +11,11 @@
 // Row mapping + carrier resolution lives in api/lib/consignment-note-shared.ts
 // so this file and consignment-notes.ts stay in lock-step.
 // ---------------------------------------------------------------------------
+import { todayYmdMY } from "../../lib/utils";
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
-import { customerScopeSql } from "../lib/customer-scope";
+import { customerScopeSql, denyForeignCustomerWrite, denyForeignSourceOrders } from "../lib/customer-scope";
 import { getOrgId, withOrgScope } from "../lib/tenant";
 import { emitAudit } from "../lib/audit";
 import {
@@ -38,6 +39,8 @@ const app = new Hono<Env>();
 
 // GET /api/consignments
 app.get("/", async (c) => {
+  const refused = await requirePermission(c, "consignments", "read");
+  if (refused) return refused;
   const status = c.req.query("status");
   const customerId = c.req.query("customerId");
   const clauses: string[] = [];
@@ -102,10 +105,12 @@ app.post("/", async (c) => {
   if (denied) return denied;
   try {
     const body = await c.req.json();
+    const notTheirs = (await denyForeignCustomerWrite(c, String(body.customerId ?? ""))) ?? (await denyForeignSourceOrders(c, body));
+    if (notTheirs) return notTheirs;
     const customer = await c.var.DB.prepare(
       "SELECT id, name FROM customers WHERE id = ?",
     )
-      .bind(body.customerId)
+      .bind(body.customerId ?? null)
       .first<{ id: string; name: string }>();
     if (!customer) {
       return c.json({ success: false, error: "Customer not found" }, 400);
@@ -250,7 +255,7 @@ app.post("/", async (c) => {
         customer.id,
         customer.name,
         resolvedBranchName,
-        body.sentDate ?? now.toISOString().split("T")[0],
+        body.sentDate ?? todayYmdMY(),
         "ACTIVE",
         totalValue,
         body.notes ?? "",
@@ -326,6 +331,8 @@ app.post("/", async (c) => {
 
 // GET /api/consignments/:id
 app.get("/:id", async (c) => {
+  const refused = await requirePermission(c, "consignments", "read");
+  if (refused) return refused;
   const id = c.req.param("id");
   const [row, items] = await Promise.all([
     c.var.DB.prepare(
@@ -367,6 +374,8 @@ app.put("/:id", async (c) => {
       return c.json({ success: false, error: "Consignment not found" }, 404);
     }
     const body = (await c.req.json()) as Record<string, unknown>;
+    const notTheirs = await denyForeignSourceOrders(c, body);
+    if (notTheirs) return notTheirs;
 
     // Pre-flight items-lock check. updateConsignmentNoteById (helper at
     // consignment-note-shared.ts:575) returns reason="items_locked" when

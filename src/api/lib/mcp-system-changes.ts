@@ -18,6 +18,7 @@
 // ---------------------------------------------------------------------------
 import { auditModuleOf, stripNeverShown } from "./audit-modules";
 import { malaysiaTime } from "./mcp-change-history";
+import { sameValue } from "./audit-diff";
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : {});
@@ -111,7 +112,7 @@ export async function feedEntry(row: unknown, deps: Pick<SystemChangesDeps, "red
   if (str(r.actorRole)) out.role = str(r.actorRole);
   const keys = [...new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])];
   const changes = keys
-    .filter((k) => JSON.stringify((before ?? {})[k]) !== JSON.stringify((after ?? {})[k]))
+    .filter((k) => !(before && after && !(k in after)) && !sameValue((before ?? {})[k], (after ?? {})[k]))
     .slice(0, 40)
     .map((k) => ({ field: k, from: before ? (before[k] ?? null) : null, to: after ? (after[k] ?? null) : null }));
   if (changes.length) out.changes = changes;

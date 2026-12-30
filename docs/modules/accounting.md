@@ -45,6 +45,12 @@ read-only/append-only. Money is integer sen throughout.
     rm-valuation-mode **L12647**. (COA / journals / debtor-creditor ledger / other-party bills /
     cost-structure / cost-expense-classes / material-opening-stock live in the same file but
     their line anchors are unverified — grep the handler path.)
+    `GET /pl-trend` and `GET /stock-summary` read through `sharedReads` (`src/api/lib/shared-reads.ts`):
+    each table once per request, so a reader there must not change a row.
+    `GET /stock-summary` and `GET /cashflow-statement` for a month already over are stored
+    (`closedMonthReport`, `closedReportSources`); the running month and Edit Layout are live.
+    The freshness probe cannot see the ledger (only `posted_at`), so `closedReport` keys each copy
+    on the ledger's row count, hidden count and newest posting.
   - `src/api/routes/invoices.ts` — sales invoices (2,983 lines). `payments.ts` — customer receipts.
     `supplier-payments.ts` — pay PIs (money-critical). `cost-ledger.ts` — read-only append-only
     reads. `e-invoices.ts` — MyInvois. `cash-flow.ts`, `stock-value.ts`, `stock-accounts.ts` (~42 lines).
@@ -57,7 +63,7 @@ read-only/append-only. Money is integer sen throughout.
 - `purchase_invoices` / `supplier_payments` / `purchase_credit_notes` — payables side.
 - `document_lifecycle` — void/unvoid/delete state; **JOIN is load-bearing** on every list endpoint.
 - `cost_ledger` / `stock_accounts` / `monthly_stock_values` — append-only cost data; read-only from accounting.
-- `payment_vouchers` / `official_receipts` / `other_parties` — non-trade counterparty docs.
+- `payment_vouchers` / `official_receipts` / `other_parties` — non-trade counterparty docs. The voucher and receipt lists hold the newest 500 (`src/api/lib/voucher-lists.ts`): never add up or look something up in the list; use `/summary`, `/counts`, `/with-bill`, or `?paged=1` with `q` / `before`. `PV_AP_VOIDED` there is the one rule for a cancelled AP voucher.
 - `credit_notes` / `debit_notes`, `rm_batches` / `fg_batches`.
 
 ## Core flows

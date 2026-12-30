@@ -48,13 +48,13 @@ test("the route is gated, org-scoped, year-checked and audited", () => {
   assert.match(body, /orgId = \?/);
   assert.match(body, /invoiceDateEditBlock\(/);
   assert.match(body, /closedYearError\(db, \[oldDate \|\| null, newDate\]\)/);
-  assert.match(body, /nextMonthDueDate\(newDate\)/);
+  assert.match(body, /dueDateForCustomer\(db, inv\.customerId, newDate\)/);
   assert.match(body, /action: "set-invoice-date"/);
 });
 
 test("both invoice-creating paths keep a re-issue's first date", () => {
   assert.match(doh, /const reissueDate = await cancelledInvoiceDateForDo\(db, doRow\.id\);\s*const shipDate =\s*reissueDate \|\|/);
-  assert.match(inv, /\(await cancelledInvoiceDateForDo\(c\.var\.DB, doRow\.id\)\) \|\| now\.split\("T"\)\[0\]/);
+  assert.match(inv, /\(await cancelledInvoiceDateForDo\(c\.var\.DB, doRow\.id\)\) \|\| todayYmdMY\(\)/);
 });
 
 test("the detail page offers Change only where the server would allow it", () => {

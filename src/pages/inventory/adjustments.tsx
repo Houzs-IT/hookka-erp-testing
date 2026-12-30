@@ -16,8 +16,11 @@
 // layout (the prior single-form version made batch entry tedious).
 // ---------------------------------------------------------------------------
 import { useCallback, useMemo, useState, useRef } from "react";
+import { Link } from "react-router-dom";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
+import { useOlderList } from "@/lib/use-older-list";
+import { ShowOlder } from "@/components/ui/show-older";
 import { humanizeError } from "@/lib/humanize-error";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -26,10 +29,16 @@ import { MoneyInput } from "@/components/ui/money-input";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/components/ui/toast";
 import { formatCurrency } from "@/lib/utils";
+import { wentToLines, type WentTo } from "@/lib/adjustment-orders";
 import { getCurrentUser } from "@/lib/auth";
 import { useIdempotencyKeys } from "@/lib/idempotency-key";
 import { Plus, Trash2, History, Save } from "lucide-react";
 import { useNavGuard } from "@/lib/use-nav-guard";
+import { onPhonePage } from "@/lib/phone-page";
+import { usePermissions } from "@/lib/use-permission";
+import { InfoNote } from "@/components/ui/info-note";
+import { AdjustmentsPhone, type PhoneRow } from "./adjustments-phone";
+import { loadState } from "./load-state";
 import type { FinishedPiece } from "@/lib/order-piece-types";
 import { TypedPick } from "@/components/typed-pick";
 import { DamagedPieces } from "./DamagedPieces";
@@ -70,6 +79,8 @@ type AdjustmentRow = {
   adjustedBy: string;
   adjustedByName: string;
   adjustedAt: string;
+  /** Pieces put in without an order: which order took them since. */
+  wentTo?: WentTo;
 };
 
 type RawMaterialOpt = {
@@ -210,6 +221,8 @@ export default function StockAdjustmentsPage() {
 
   const [rows, setRows] = useState<DraftRow[]>([newDraftRow()]);
   const [submitting, setSubmitting] = useState(false);
+  const [phone] = useState(onPhonePage);
+  const { hasPermission, loading: permissionsLoading } = usePermissions();
   const [damaged, setDamaged] = useState(false);
   const [adding, setAdding] = useState(false);
   /** OUT rows that need pieces of orders: asked before anything is saved. */
@@ -231,12 +244,12 @@ export default function StockAdjustmentsPage() {
   // not /api/inventory/fg-batches - that endpoint never existed and was
   // returning 404 / empty, leaving the FG dropdown blank. Bug fix
   // 2026-04-28 per user.
-  const { data: rmResp } = useCachedJson<{ data?: RawMaterialOpt[] }>("/api/raw-materials?status=ACTIVE");
-  const { data: wipResp } = useCachedJson<{ data?: WipOpt[] }>("/api/inventory/wip");
+  const { data: rmResp, error: rmError, refresh: refreshRm } = useCachedJson<{ data?: RawMaterialOpt[] }>("/api/raw-materials?status=ACTIVE");
+  const { data: wipResp, error: wipError, refresh: refreshWip } = useCachedJson<{ data?: WipOpt[] }>("/api/inventory/wip");
   // ---- dead stock lists: models and settings once, one model's parts when a row picks it ----
   const { data: modelsResp } = useCachedJson<{ data?: { models: SpareCatalog["models"]; config: SpareConfig } }>("/api/stock-adjustments/spare-options");
   const { data: fgResp } = useCachedJson<{ data?: FgOptions }>("/api/stock-adjustments/fg-options");
-  const { data: shelfResp } = useCachedJson<{ data?: FgShelfRow[] }>("/api/stock-adjustments/fg-shelf", 30);
+  const { data: shelfResp, error: shelfError, refresh: refreshShelf } = useCachedJson<{ data?: FgShelfRow[] }>("/api/stock-adjustments/fg-shelf", 30);
   const { data: onHandResp } = useCachedJson<{ data?: SpareOnHand[] }>("/api/stock-adjustments/spare-on-hand", 30);
   const [loaded, setLoaded] = useState<SpareCatalog["loaded"]>({});
   const catalog = useMemo<SpareCatalog | null>(
@@ -245,16 +258,33 @@ export default function StockAdjustmentsPage() {
   );
   const shelfList = useMemo(() => shelfResp?.data ?? [], [shelfResp]);
   const spareOnHand = useMemo(() => onHandResp?.data ?? [], [onHandResp]);
-  const { data: historyResp, loading: historyLoading, refresh: refreshHistory } = useCachedJson<{
+  // History dates (Malaysia days). Both empty = the newest 500.
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const range = new URLSearchParams([["from", from], ["to", to]].filter(([, v]) => v)).toString();
+  const historyUrl = `/api/stock-adjustments${range ? `?${range}` : ""}`;
+  const { data: historyResp, loading: historyLoading, error: historyError, refresh: refreshHistory } = useCachedJson<{
     data?: AdjustmentRow[];
-  }>("/api/stock-adjustments");
+    nextCursor?: string | null;
+  }>(historyUrl);
+  const older = useOlderList<AdjustmentRow>(historyUrl, historyResp);
 
   const rmList = useMemo(
     () => (rmResp?.data ?? []).filter((r) => !r.itemCode.includes("~MERGED~")),
     [rmResp],
   );
   const wipList = useMemo(() => wipResp?.data ?? [], [wipResp]);
-  const history = useMemo(() => historyResp?.data ?? [], [historyResp]);
+  const history = older.rows;
+  const dateFields = (
+    <div className="flex flex-wrap items-center gap-2">
+      {([["From", from, setFrom], ["To", to, setTo]] as const).map(([label, value, set]) => (
+        <label key={label} className="flex items-center gap-1 text-xs text-[#6B7280]">
+          {label}
+          <Input type="date" value={value} onChange={(e) => set(e.target.value)} className="h-7 w-36 text-xs px-2" />
+        </label>
+      ))}
+    </div>
+  );
 
   // Window the adjustment-history table so a long ledger stays light.
   const historyScrollRef = useRef<HTMLDivElement>(null);
@@ -537,6 +567,29 @@ export default function StockAdjustmentsPage() {
     refreshHistory();
   }
 
+  function phoneRow(r: DraftRow): PhoneRow {
+    const spare = r.spare;
+    const shelf = r.type === "RM" || spare || r.piece ? null
+      : r.type === "WIP"
+        ? wipList.map((w) => ({ id: w.id, label: `${w.wipCode} · on hand ${w.totalQty}` }))
+        : shelfList.map((f) => ({ id: f.shelfKey, label: `${buildLabel(f)} · on hand ${f.qty}` }));
+    const lists = !spare || !catalog || r.piece ? null : [
+      { key: "category", label: "Category", value: spare.category, options: categoriesFor(catalog, spare.finished).map((c) => ({ value: c, label: CATEGORY_LABEL[c] ?? c })) },
+      ...SPARE_COLS.flatMap(({ key, label }) => {
+        if (key === "specials") return [];
+        const options = spareChoices(catalog, spare)[key];
+        return options.length === 0 ? [] : [{ key, label, value: spare[key], options }];
+      }),
+    ];
+    return {
+      uid: r.uid, kind: r.type, direction: r.direction, qty: r.qty, unitCost: r.unitCost, reason: r.reason, notes: r.notes, itemId: r.itemId,
+      picked: rowSelected(r),
+      fixed: r.piece ? `Damaged: ${r.piece.wipCode} · ${r.piece.poNo} · ${r.piece.customer} · quantity ${r.qty}` : null,
+      lists, shelf,
+      error: r.status === "error" ? r.errorMsg ?? "Not saved" : undefined,
+    };
+  }
+
   // ---- shared styling for the inline <select> elements (rows are too
   // narrow for the standard form-row padding so we shrink to text-xs). ----
   const sel =
@@ -545,16 +598,55 @@ export default function StockAdjustmentsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-xl font-bold text-[#1F1D1B]">Stock Adjustments</h1>
-        <p className="text-xs text-[#6B7280]">
-          Correct on-hand quantities for RM / WIP / FG. Add as many rows as
-          needed and submit them in one batch. WIP and FG going in are dead
-          stock: an open order that fits takes them at once, else the next one. WIP going out comes off
-          dead stock first, then off the orders with the latest delivery.
-        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="text-xl font-bold text-[#1F1D1B]">Stock Adjustments</h1>
+          <InfoNote label="What an adjustment does">
+            Corrects on-hand quantities for raw materials, parts (WIP) and finished items (FG). Parts and finished items going in are dead
+            stock: an open order that fits takes them at once, else the next one. A part going out comes off dead stock first, then off the
+            orders with the latest delivery.
+          </InfoNote>
+        </div>
       </div>
 
-      {/* ---------- Multi-row Entry ---------- */}
+      {phone ? (
+        <AdjustmentsPhone
+          rows={rows.map(phoneRow)}
+          load={{
+            items: loadState(!!rmResp, rmError),
+            lists: loadState(!!wipResp && !!shelfResp, wipError ?? shelfError),
+            history: loadState(!!historyResp, historyError),
+          }}
+          onRetry={(what) => {
+            if (what === "items") refreshRm();
+            else if (what === "history") refreshHistory();
+            else { refreshWip(); refreshShelf(); }
+          }}
+          onDuplicate={cloneRow}
+          items={rmList.map((r) => ({ id: r.id, code: r.itemCode, name: r.description, onHand: r.balanceQty, uom: r.baseUOM || "PCS" }))}
+          reasons={REASON_OPTIONS.map((r) => (r.value === "COUNT_CORRECTION" ? { ...r, label: "Count correction" } : r))}
+          busy={submitting}
+          ready={readyCount}
+          canSave={permissionsLoading ? null : hasPermission("inventory", "create")}
+          onKind={onChangeType}
+          onPatch={(uid, p) => patchRow(uid, { ...(p as Partial<DraftRow>), status: "draft", errorMsg: undefined })}
+          onList={(uid, key, value) => {
+            const row = rows.find((r) => r.uid === uid);
+            if (row) pickSpare(row, { [key]: value });
+          }}
+          onRemove={removeRow}
+          onAdd={addRow}
+          onDamaged={() => setDamaged(true)}
+          onSet={catalog ? () => setAdding(true) : null}
+          onSave={() => void handleSubmitAll()}
+          history={history.map((h) => ({
+            id: h.id, when: dateLabel(h.adjustedAt), code: h.itemCode, name: h.itemName, qty: h.direction === "IN" ? Math.abs(h.qtyDelta) : -Math.abs(h.qtyDelta),
+            reason: REASON_OPTIONS.find((r) => r.value === h.reason)?.label ?? h.reason, by: h.adjustedByName, notes: h.notes, went: wentToLines(h.wentTo),
+          }))}
+          historyDates={dateFields}
+          historyOlder={<ShowOlder list={older} />}
+          historyEmpty={range ? "No adjustments in these dates." : "No adjustments yet."}
+        />
+      ) : (
       <Card>
         <CardHeader className="pb-3">
           <div className="flex items-center justify-between flex-wrap gap-2">
@@ -862,6 +954,8 @@ export default function StockAdjustmentsPage() {
         </CardContent>
       </Card>
 
+      )}
+
       {damaged && <DamagedPieces taken={new Set(rows.flatMap((r) => (r.piece ? [r.piece.jobCardId] : [])))} onAdd={addDamaged} onClose={() => setDamaged(false)} />}
 
       {adding && catalog && <AddSet catalog={catalog} loadModel={(c, category, model) => void loadModel(c, category, model)} onAdd={addSet} onClose={() => setAdding(false)} />}
@@ -872,20 +966,26 @@ export default function StockAdjustmentsPage() {
       }} />}
 
       {/* ---------- History ---------- */}
-      <Card>
+      {!phone && <Card>
         <CardHeader className="pb-3">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between flex-wrap gap-2">
             <CardTitle className="flex items-center gap-2">
               <History className="h-4 w-4" /> Adjustment History
             </CardTitle>
-            <span className="text-xs text-[#6B7280]">Last {history.length} entries</span>
+            {dateFields}
+            <span className="text-xs text-[#6B7280]">{!historyResp ? "" : range ? `${history.length} entries` : `Last ${history.length} entries`}</span>
           </div>
         </CardHeader>
         <CardContent>
           {!historyResp && historyLoading ? (
             <p className="text-sm text-[#9CA3AF] py-8 text-center">Loading history…</p>
+          ) : !historyResp && historyError ? (
+            <p role="alert" className="text-sm text-[#9A3A2D] py-8 text-center">
+              Could not load the history. {historyError}{" "}
+              <button type="button" className="underline" onClick={refreshHistory}>Try again</button>
+            </p>
           ) : history.length === 0 ? (
-            <p className="text-sm text-[#9CA3AF] py-8 text-center">No adjustments yet.</p>
+            <p className="text-sm text-[#9CA3AF] py-8 text-center">{range ? "No adjustments in these dates." : "No adjustments yet."}</p>
           ) : (
             <div
               ref={historyScrollRef}
@@ -898,6 +998,7 @@ export default function StockAdjustmentsPage() {
                     <th className="py-2 px-2">Date</th>
                     <th className="py-2 px-2">Type</th>
                     <th className="py-2 px-2">Item</th>
+                    <th className="py-2 px-2">Order</th>
                     <th className="py-2 px-2 text-right">Δ</th>
                     <th className="py-2 px-2 text-right">Cost Impact</th>
                     <th className="py-2 px-2">Reason</th>
@@ -918,7 +1019,7 @@ export default function StockAdjustmentsPage() {
                       <>
                         {padTop > 0 && (
                           <tr aria-hidden="true">
-                            <td colSpan={8} style={{ height: padTop, padding: 0, border: 0 }} />
+                            <td colSpan={9} style={{ height: padTop, padding: 0, border: 0 }} />
                           </tr>
                         )}
                         {vItems.map((vi) => {
@@ -937,6 +1038,17 @@ export default function StockAdjustmentsPage() {
                           {row.itemCode}
                         </div>
                         <div className="text-xs text-[#9CA3AF]">{row.itemName}</div>
+                      </td>
+                      <td className="py-2 px-2 whitespace-nowrap text-xs">
+                        {wentToLines(row.wentTo).map((w) => (
+                          <div key={w.key}>
+                            {w.salesOrderId
+                              ? <Link to={`/sales/${w.salesOrderId}`} className="font-semibold text-[#6B5C32] underline decoration-dotted">{w.text}</Link>
+                              : <span className="text-[#374151]">{w.text}</span>}
+                            {w.at && <span className="ml-1.5 text-[#9CA3AF]">{dateLabel(w.at)}</span>}
+                          </div>
+                        ))}
+                        {!row.wentTo && <span className="text-[#9CA3AF]">—</span>}
                       </td>
                       <td
                         className={`py-2 px-2 text-right font-mono ${
@@ -969,7 +1081,7 @@ export default function StockAdjustmentsPage() {
                         })}
                         {padBottom > 0 && (
                           <tr aria-hidden="true">
-                            <td colSpan={8} style={{ height: padBottom, padding: 0, border: 0 }} />
+                            <td colSpan={9} style={{ height: padBottom, padding: 0, border: 0 }} />
                           </tr>
                         )}
                       </>
@@ -979,8 +1091,9 @@ export default function StockAdjustmentsPage() {
               </table>
             </div>
           )}
+          <ShowOlder list={older} />
         </CardContent>
-      </Card>
+      </Card>}
     </div>
   );
 }
