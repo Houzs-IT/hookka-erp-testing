@@ -331,7 +331,8 @@ async function stockOut(db: D1Database, returnId: string, orgId: string | null):
     // As on the way in: metres move stock only when the stock is kept in metres.
     const unit = await billedUnit(db, returnId, String((it.purchase_invoice_item_id ?? it.purchaseInvoiceItemId) ?? ""), materialCode);
     if (unit && !sameUom(unit, rm.baseUOM ?? "")) {
-      notMoved.push(`"${name}": it was billed in ${unit} but its stock is kept in ${rm.baseUOM}`);
+      const kept = rm.baseUOM ? `its stock is kept in ${rm.baseUOM}` : "the raw material list has no stock unit for it";
+      notMoved.push(`"${name}": it was billed in ${unit} but ${kept}`);
       continue;
     }
 

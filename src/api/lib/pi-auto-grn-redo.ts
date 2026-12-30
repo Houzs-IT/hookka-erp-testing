@@ -86,8 +86,12 @@ async function unitHeldByStock(db: D1Database, piId: string, rows: AutoGrnPiLine
   const poItem = (l: OldPiLine | AutoGrnPiLine): string => String(("po_item_id" in l ? l.po_item_id : null) ?? l.poItemId ?? "");
   for (const old of oldLines) {
     if (!old.uom) continue;
-    const now = rows.filter((r) => String(r.poItemId ?? "") === poItem(old));
-    if (now.length === 0 || now.some((r) => r.uom && sameUom(r.uom, old.uom!))) continue;
+    // Counted, not matched: several lines can bill one order line. One fewer in this unit and one more outside it is a changed unit; a removed line is not.
+    const inUnit = (l: OldPiLine | AutoGrnPiLine): boolean => Boolean(l.uom && sameUom(l.uom, old.uom!));
+    const before = oldLines.filter((l) => poItem(l) === poItem(old));
+    const now = rows.filter((r) => poItem(r) === poItem(old));
+    const kept = now.filter(inUnit).length;
+    if (kept >= before.filter(inUnit).length || now.length - kept <= before.filter((l) => !inUnit(l)).length) continue;
     const code = old.materialCode ?? old.material_code ?? "";
     const held = await db
       .prepare(

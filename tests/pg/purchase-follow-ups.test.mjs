@@ -141,6 +141,18 @@ test("metres already in stock are not relabelled as rolls", async () => {
   assert.equal(stock(s), 100);
 });
 
+test("one of two metre lines on the same order line is not relabelled either, but may be taken off", async () => {
+  const s = rolls("MTR");
+  const pi = await bill(s, [line(s, 50, { uom: "MTR", poQty: 1 }), line(s, 60, { uom: "MTR", poQty: 1 })]);
+  assert.equal(stock(s), 110);
+  const [first, second] = await asScreen(pi);
+  await refused("PUT", url(pi), { items: [{ ...first, uom: "ROLL", qty: 1, poQty: null }, second] }, /already in stock in MTR/);
+  await ok("PUT", url(pi), { items: [second, first] });
+  assert.equal(stock(s), 110);
+  const taken = await call("PUT", url(pi), { items: [second] });
+  assert.doesNotMatch(JSON.stringify(taken), /already in stock in MTR/);
+});
+
 /** Saves and confirms a return; what the confirm answered. */
 async function takeOut(body) {
   const { id } = await ok("POST", "/api/purchase-returns", body);
@@ -154,6 +166,13 @@ test("a return in a unit the stock is not kept in moves no stock and says so", a
   const done = await takeOut(await fromInvoice(pi, 50));
   assert.equal(stock(s), 9);
   assert.match(done.stockNote, /MTR.*ROLL/);
+});
+
+test("the note is whole when the material has no stock unit", async () => {
+  const s = rolls("");
+  const pi = await bill(s, [line(s, 100, { uom: "MTR", poQty: 2 })]);
+  const done = await takeOut(await fromInvoice(pi, 50));
+  assert.match(done.stockNote, /billed in MTR but the raw material list has no stock unit for it/);
 });
 
 test("a return in the stock unit still moves stock and needs no note", async () => {
