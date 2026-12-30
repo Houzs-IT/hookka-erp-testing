@@ -68,9 +68,9 @@ import { cardsFilledFromSpare, describeReturn, NO_WORKER_ON_STOCK_STEP, planSpar
 import { giveSpareToOrder, offerStockToOrders, spareActor, stampSpareMarks, type SpareLook } from "../../lib/spare-wip-hooks";
 import { cancelIntoSpare, finishedSteps, syncStockPiece, syncStockPieces, takeStockPieceBack } from "../../lib/work-order-stock";
 import { isPartStockOrder } from "../../lib/work-order-tables";
-import { holdUntilSaved, throwIfCanTryAgain, whenSaved } from "../../lib/saved-whole";
+import { holdUntilSaved, throwIfCanTryAgain, whenSaved, isOpenTransaction } from "../../lib/saved-whole";
 import { DEAD_STOCK_LOCKED, deadStockOrdersAmong, isDeadStockOrder } from "../../lib/dead-stock-marks";
-import { joinedReads } from "../../lib/db-reads";
+import { askedAhead, joinedReads } from "../../lib/db-reads";
 import {
   invalidateProductionListCaches,
 } from "../../lib/po-list-cache";
@@ -2474,9 +2474,16 @@ export async function fetchPaginatedPOs(
 }
 
 export async function fetchPO(
-  db: D1Database,
+  asked: D1Database,
   id: string,
 ): Promise<ProductionOrderOut | null> {
+  const db = isOpenTransaction(asked)
+    ? asked
+    : await askedAhead(asked, (read) => [
+        read.prepare("SELECT * FROM production_orders WHERE id = ?").bind(id).first(),
+        read.prepare("SELECT * FROM job_cards WHERE productionOrderId = ?").bind(id).all(),
+        loadLeadTimes(read),
+      ]);
   const po = await db
     .prepare("SELECT * FROM production_orders WHERE id = ?")
     .bind(id)
@@ -3936,6 +3943,17 @@ export async function cascadeUpholsteryToSO(db: D1Database, poId: string): Promi
     .bind(poId)
     .first<ProductionOrderRow>();
   if (po) await applyReadiness(db, "salesOrderId", [po]);
+}
+
+/** Both: an order belongs to a sales order or to a consignment order. */
+export async function cascadeUpholstery(db: D1Database, poId: string): Promise<void> {
+  const po = await db
+    .prepare("SELECT * FROM production_orders WHERE id = ?")
+    .bind(poId)
+    .first<ProductionOrderRow>();
+  if (!po) return;
+  await applyReadiness(db, "salesOrderId", [po]);
+  await applyReadiness(db, "consignmentOrderId", [po]);
 }
 
 export async function cascadeUpholsteryToCO(db: D1Database, poId: string): Promise<void> {
@@ -7127,6 +7145,14 @@ export type SequenceGateResult = {
   guardIds: string[];
 };
 
+export const askSequenceCards = (db: D1Database, productionOrderId: string) =>
+  db
+    .prepare(
+      "SELECT id, departmentCode, status, sequence, wipKey, branchKey, wipType FROM job_cards WHERE productionOrderId = ?",
+    )
+    .bind(productionOrderId)
+    .all<SequenceCard>();
+
 export async function gateJobCardSequence(
   db: D1Database,
   c: Context<Env>,
@@ -7140,13 +7166,7 @@ export async function gateJobCardSequence(
 
   let all = input.siblings;
   if (!all) {
-    const res = await db
-      .prepare(
-        "SELECT id, departmentCode, status, sequence, wipKey, branchKey, wipType FROM job_cards WHERE productionOrderId = ?",
-      )
-      .bind(productionOrderId)
-      .all<SequenceCard>();
-    all = res.results ?? [];
+    all = (await askSequenceCards(db, productionOrderId)).results ?? [];
   }
   if (!input.siblingsHaveFabCut) {
     all = await withCoveringFabCut(db, productionOrderId, all);

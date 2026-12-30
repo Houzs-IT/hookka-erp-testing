@@ -14,7 +14,7 @@ const COVER = { category: "BEDFRAME", model: "5543", part: "Main" };
 
 /** An order with one part's steps, up to `dept`, finished from WIP stock. */
 async function filled(db, call, item, part, dept, beforeFill) {
-  db.raw.exec("ALTER TABLE workers ADD COLUMN department_codes TEXT; ALTER TABLE departments ADD COLUMN is_production INTEGER DEFAULT 1");
+  db.raw.exec("ALTER TABLE departments ADD COLUMN is_production INTEGER DEFAULT 1");
   db.raw.exec("CREATE TABLE working_hour_entries (worker_id TEXT, department_code TEXT, date TEXT, hours REAL, category TEXT)");
   const o = (await call("GET", `/adj/spare-options?category=${part.category}&model=${part.model}`)).body.data;
   const saved = await call("POST", "/adj/wip-bulk", { requestId: rid(), lines: [{
