@@ -68,7 +68,7 @@ import { BUMP_UPDATED_AT, finishOwnPunches, finishPunchQuietly, punchMark } from
 // metric columns through ONE definition (BUG-2026-08-13-103).
 import { metricsNullable } from "./attendance";
 import { behindReply } from "../lib/behind-reply";
-import { UNCACHED, joinedReads, memoReads } from "../lib/db-reads";
+import { UNCACHED, fewTrips, joinedReads, memoReads } from "../lib/db-reads";
 import { marks } from "../lib/sql-values";
 import { journalPunch } from "../lib/entity-audit-routes";
 import { ATTENDANCE_NARROW_COLS, ATTENDANCE_WAS_COLS, attendanceRow, attendanceRows, ensureAttendanceGeo } from "../lib/attendance-read";
@@ -404,7 +404,8 @@ async function buildDeptDay(
 app.get("/dept-completed", async (c) => {
   const auth = await getWorker(c);
   if (!auth.ok) return auth.response;
-  const db = c.var.DB;
+  // These small questions go together, not one after the other.
+  const db = fewTrips(c.var.DB);
   const today = malaysiaNow().toISOString().slice(0, 10);
   const askedMonth = (c.req.query("month") || "").trim();
   const month = /^\d{4}-\d{2}$/.test(askedMonth) && askedMonth <= today.slice(0, 7) ? askedMonth : today.slice(0, 7);
