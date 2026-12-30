@@ -76,6 +76,8 @@ import { getCurrentUser } from "@/lib/auth";
 import { PASSWORD_RULE, validatePasswordStrength } from "@/api/lib/password-strength";
 import { copyText } from "@/lib/copy-text";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
+import { LoadFailed } from "@/components/load-failed";
+import { listLoadError } from "@/lib/list-load-error";
 
 // The three assignable roles, shown in BOTH the invite dropdown and the
 // per-row "Change role" dialog. ONE source of truth so the two pickers can
@@ -424,8 +426,8 @@ export default function UsersPage() {
 
   // ---------- Fetchers -----------------------------------------------------
 
-  const { data: usersResp, loading: loadingUsers, refresh: refreshUsersHook } = useCachedJson<ApiEnvelope<UserRow[]>>("/api/users");
-  const { data: invitesResp, loading: loadingInvites, refresh: refreshInvitesHook } = useCachedJson<ApiEnvelope<InviteRow[]>>("/api/users/invites");
+  const { data: usersResp, loading: loadingUsers, error: usersError, refresh: refreshUsersHook } = useCachedJson<ApiEnvelope<UserRow[]>>("/api/users");
+  const { data: invitesResp, loading: loadingInvites, error: invitesError, refresh: refreshInvitesHook } = useCachedJson<ApiEnvelope<InviteRow[]>>("/api/users/invites");
   // Mail Center returns a bare array (no { success, data } envelope).
   const { data: addressesResp, refresh: refreshAddressesHook } = useCachedJson<MailAddress[]>("/api/mail-center/addresses?all=1");
   // The org chart's people, ONLY so the drawer can show the real reporting line.
@@ -1856,6 +1858,8 @@ export default function UsersPage() {
                 stickyHeader
                 gridId="user-management-users"
                 emptyMessage="No users yet"
+                error={listLoadError(usersResp, usersError)}
+                onRetry={refreshUsersHook}
                 maxHeight="calc(100vh - 320px)"
               />
             </CardContent>
@@ -1871,7 +1875,9 @@ export default function UsersPage() {
                   <CardDescription>
                     {loadingInvites
                       ? "Loading…"
-                      : invites.length === 0
+                      : listLoadError(invitesResp, invitesError) && invites.length === 0
+                        ? "The invites could not be loaded"
+                        : invites.length === 0
                         ? "No pending invites"
                         : `${invites.filter((i) => !inviteExpired(i)).length} waiting to be accepted, ${invites.filter(inviteExpired).length} expired`}
                   </CardDescription>
@@ -1896,6 +1902,12 @@ export default function UsersPage() {
                         <td colSpan={5} className="py-6 text-center text-gray-500">
                           <Loader2 className="h-4 w-4 animate-spin inline-block mr-2" />
                           Loading…
+                        </td>
+                      </tr>
+                    ) : listLoadError(invitesResp, invitesError) && invites.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-6 text-center">
+                          <LoadFailed what="The invites" onRetry={refreshInvitesHook} />
                         </td>
                       </tr>
                     ) : invites.length === 0 ? (

@@ -35,6 +35,7 @@ import { useEscapeClose } from "@/lib/escape-stack";
 import { onPhonePage } from "@/lib/phone-page";
 import { todayYmdMY } from "@/lib/utils";
 import { asMutationResponse } from "../shared";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 
 type AuditRow = {
   id: string;
@@ -336,12 +337,17 @@ function VoidedDeletedView() {
   // A phone opens a row with one press: that shows the details, and Restore is a button there.
   const [phone] = useState(onPhonePage);
   const [shown, setShown] = useState<AuditRow | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
 
   const load = useCallback(() => {
     fetch("/api/accounting/audit-log")
-      .then((r) => r.json() as Promise<{ success?: boolean; data?: AuditRow[] }>)
-      .then((j) => { if (j?.success) setRows(j.data ?? []); })
-      .catch(() => {});
+      .then(async (r) => {
+        const j = (await r.json().catch(() => null)) as { success?: boolean; data?: AuditRow[]; error?: string } | null;
+        if (!r.ok || !j?.success) { setFailed(serverWords(j?.error, r.status)); return; }
+        setRows(j.data ?? []);
+        setFailed(null);
+      })
+      .catch((e) => setFailed(humanizeError(e)));
   }, []);
   useEffect(() => { load(); }, [load]);
 
@@ -349,14 +355,20 @@ function VoidedDeletedView() {
     const map = AUDIT_DOC_MAP[row.sourceType];
     if (!map) { toast.error(`Don't know how to restore ${row.sourceType}`); return; }
     if (!(await confirm({ title: "Restore document?", message: `Restore ${map.label} ${row.sourceId}? It will be reposted to the GL.`, danger: false }))) return;
-    const res = await fetch(`${map.base}/${encodeURIComponent(row.sourceId)}/lifecycle`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "unvoid" }),
-    });
-    const j = asMutationResponse(await res.json());
-    if (j?.success) { toast.success(`${row.sourceId} restored`); load(); }
-    else toast.error(j?.error || "Restore failed");
+    try {
+      const res = await fetch(`${map.base}/${encodeURIComponent(row.sourceId)}/lifecycle`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "unvoid" }),
+      });
+      const j = asMutationResponse(await res.json());
+      if (j?.success) { toast.success(`${row.sourceId} restored`); load(); }
+      else toast.error(j?.error || "Restore failed");
+    } catch (e) {
+      // No answer: it may be restored already, so read the list again.
+      toast.error(humanizeError(e));
+      load();
+    }
   };
 
   // The grid's search reads type, reference, party, who, state and date (#10).
@@ -389,7 +401,9 @@ function VoidedDeletedView() {
             reorderableHeaders
             exportName="Audit Log"
             emptyMessage="No voided or deleted documents."
-            loading={rows === null}
+            loading={rows === null && !failed}
+            error={failed}
+            onRetry={load}
             maxHeight="calc(100vh - 260px)"
           />
         </CardContent>

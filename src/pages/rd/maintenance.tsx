@@ -8,6 +8,7 @@
 import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useState, useCallback, useMemo } from "react";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
+import { LoadFailed } from "@/components/load-failed";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
@@ -99,7 +100,7 @@ export default function RDMaintenancePage() {
   const [editing, setEditing] = useState<EditDraft | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const { data: resp, loading, refresh } = useCachedJson<{
+  const { data: resp, loading, failure, refresh } = useCachedJson<{
     data?: RDTeamMember[];
   }>("/api/rd-team-members");
 
@@ -247,6 +248,8 @@ export default function RDMaintenancePage() {
         <div className="flex items-center justify-center h-64">
           <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-[#6B5C32]" />
         </div>
+      ) : failure && !resp ? (
+        <LoadFailed what="The team members" onRetry={refresh} />
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <MemberSection

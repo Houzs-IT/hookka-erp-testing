@@ -14,7 +14,7 @@
 // A failed load is shown as a failure. An empty list is only ever drawn when
 // the server actually answered with one.
 // ---------------------------------------------------------------------------
-import { serverWords } from "@/lib/humanize-error";
+import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ArrowLeft, FileText, Film, Paperclip, Plus, Upload, X } from "lucide-react";
@@ -161,8 +161,9 @@ async function api<T>(path: string, init?: RequestInit): Promise<ApiResult<T>> {
     const body = (await res.json().catch(() => null)) as { success?: boolean; data?: T; error?: string } | null;
     if (res.ok && body?.success && body.data !== undefined) return { ok: true, data: body.data };
     return { ok: false, error: serverWords(body?.error, res.status, "Request failed") };
-  } catch {
-    return { ok: false, error: "Could not reach the server. Check your connection and try again." };
+  } catch (e) {
+    // For a send, these words say it may already be through.
+    return { ok: false, error: humanizeError(e) };
   }
 }
 
