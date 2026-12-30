@@ -186,14 +186,16 @@ export default {
   // Cloudflare invokes this on every cron tick declared in wrangler.toml.
   // Two schedules are declared; `controller.cron` says which one fired.
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    // Warming runs on the 5-minute tick. The heartbeat keeps its own 30-minute
-    // cadence — it self-throttles anyway, but there is no reason to beat it 6×
-    // more often just because warming needs to be frequent.
+    // Both crons fire at :00 and :30, so each piece of work belongs to one of
+    // them: warming and the job table to the 5-minute one, the heartbeat to the
+    // 30-minute one (it self-throttles, no reason to beat it 6x more often).
+    if (controller.cron !== "*/5 * * * *") {
+      ctx.waitUntil(beat(env));
+      return;
+    }
     ctx.waitUntil(warmLists(env));
-    if (controller.cron !== "*/5 * * * *") ctx.waitUntil(beat(env));
-    // Only the 5-minute cron runs the table: both crons fire at :00 and :30.
     // The time is the slot's, not the clock's, so a late start loses nothing.
-    else ctx.waitUntil(runJobs(env, jobsDueAt(new Date(controller.scheduledTime))));
+    ctx.waitUntil(runJobs(env, jobsDueAt(new Date(controller.scheduledTime))));
   },
 
   // Manual trigger. It needs the worker's own CRON_SECRET in

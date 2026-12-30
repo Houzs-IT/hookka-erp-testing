@@ -21,6 +21,7 @@ import { textCapError, PO_HEADER_CAPS, PO_ITEM_CAPS } from "../lib/text-caps";
 import { getOrgId } from "../lib/tenant";
 import { poLineUnit, rmUnitMap } from "../../lib/material-variants";
 import { emitAudit } from "../lib/audit";
+import { editSides } from "../lib/audit-lines";
 import { idempotent } from "../lib/idempotency";
 import { availableQty as computeAvailableQty } from "../../lib/convert-chain";
 import { createPurchaseOrderMirror } from "../lib/intercompany-mirror-create";
@@ -909,6 +910,10 @@ app.put("/:id", async (c) => {
     // Free-text length caps (hardening batch 2026-11-08) — see lib/text-caps.ts.
     const tooLong = textCapError(body, PO_HEADER_CAPS, PO_ITEM_CAPS);
     if (tooLong) return c.json({ success: false, error: tooLong }, 400);
+    // Read only for the history, so a failure here never stops the save: null = lines left out.
+    const linesBefore = body.items === undefined ? null
+      : await c.var.DB.prepare(`SELECT * FROM purchase_order_items WHERE purchaseOrderId = ? ${PO_ITEMS_ORDER}`)
+          .bind(id).all<PurchaseOrderItemRow>().then((r) => r.results ?? [], () => null);
     const now = new Date().toISOString();
     // Two people saving the same PO: the edit form sends the updatedAt it loaded.
     const staleMsg = editConflictMessage(existing as { updated_at?: unknown; updatedAt?: unknown }, body?.expectedUpdatedAt, "purchase order");
@@ -1232,8 +1237,7 @@ app.put("/:id", async (c) => {
       resource: "purchase-orders",
       resourceId: id,
       action: "update",
-      before: existing,
-      after: updated,
+      ...editSides(rowToPO(existing, linesBefore ?? []), updated, !!linesBefore, (l) => `Line ${l.lineNo ?? ""} ${l.materialCode || l.materialName}`, ["quantity", "unit", "unitPriceSen", "totalSen"]),
     });
     return c.json({ success: true, data: updated });
   } catch (err) {

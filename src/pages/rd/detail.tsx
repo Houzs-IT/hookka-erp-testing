@@ -2444,9 +2444,9 @@ export default function RDProjectDetailPage() {
           currentStage: "Stage",
           status: "Status",
           targetLaunchDate: "Target Launch",
-          totalBudget: "R&D Budget (sen)",
-          targetSellingPriceSen: "Target Selling Price (sen)",
-          targetMaterialCostSen: "Target Material Cost (sen)",
+          totalBudget: "R&D Budget",
+          targetSellingPriceSen: "Target Selling Price",
+          targetMaterialCostSen: "Target Material Cost",
           coverPhotoUrl: "Cover Photo",
           assignedTeam: "Team",
         }}

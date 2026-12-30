@@ -23,10 +23,14 @@ test("all reads start before any answers, and a failed cache read costs only the
   globalThis.fetch = (url, init) =>
     new Promise((done) => open.push({ url: String(url), sql: String(init?.body ?? ""), done }));
   try {
-    const result = measureHealthBanner(ENV);
+    const result = measureHealthBanner(ENV, {}, async () => null); // the waits reads: health-waits-rule.test.mjs
     await new Promise((r) => setImmediate(r));
     // percentiles, sparkline, cache ratio, statuses, screen errors, one key probe, the last two hours, the hours with errors
     assert.equal(open.length, 8);
+    // Both latency reads leave the timer jobs out; the counts of requests and errors do not.
+    const jobs = "blob2 NOT LIKE '/api/internal/%'";
+    assert.equal(open.filter((q) => q.sql.includes(jobs)).length, 2);
+    for (const q of open) assert.equal(q.sql.includes(jobs), /SELECT double1/.test(q.sql), q.sql);
     for (const q of open) {
       if (q.sql.includes("cache.hit")) q.done(new Response("no", { status: 422 }));
       else if (q.sql.includes("double1 AS ms"))

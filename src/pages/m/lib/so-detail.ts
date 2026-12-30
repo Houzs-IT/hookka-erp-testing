@@ -13,7 +13,7 @@
 
 // Relative (not "@/"): the node test runner resolves this file without the app
 // tsconfig's path alias.
-import { sentenceOf } from "../../../lib/change-words";
+import { labelOf, sentenceOf, withoutSen } from "../../../lib/change-words";
 import { specialWords } from "../../../lib/special-order-surcharge";
 import { cellFor, stageKind, DEPARTMENTS } from "../../production/utils";
 import type { ProductionOrder } from "../../production/types";
@@ -443,8 +443,10 @@ const AUDIT_HIDDEN = new Set([
 ]);
 
 function humanizeKey(key: string): string {
+  // An order line's field reads as it does in the sentence: "Line 1 BED-A unit price".
+  if (/^Line \S/.test(key) && key.includes(".")) return labelOf(key);
   // "hookkaExpectedDD" → "Hookka Expected DD" (acronyms stay together).
-  return key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/^./, (c) => c.toUpperCase()).trim();
+  return withoutSen(key).replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/^./, (c) => c.toUpperCase()).trim();
 }
 
 /** Names of the fields an audit event changed (values are not shown on the

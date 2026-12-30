@@ -46,7 +46,7 @@ const HEALTH_LISTS = ["by-endpoint", "errors-by-endpoint", "long-tasks", "status
 function healthAnswer(name: string): unknown {
   if (HEALTH_LISTS.includes(name)) return [];
   switch (name) {
-    case "kpis": return { p50: 120, p75: 190, p95: 340, longTaskCount: 0, cacheHitRatio: 0.82, sparkline: series(40, 6), _mock: true, _source: "mock" };
+    case "kpis": return { p50: 120, p75: 190, p95: 340, longTaskCount: 0, requestCount: 0, cacheHitRatio: 0.82, sparkline: series(40, 6), _mock: true, _source: "mock" };
     case "errors-hourly": return { fourXX: new Array<number>(24).fill(0), fiveXX: new Array<number>(24).fill(0) };
     case "daily-trend": return { p50: series(100, 4), p95: series(280, 9), errors: new Array<number>(24).fill(0) };
     case "key-probes": return { results: [], checkedAt: new Date().toISOString() };
@@ -54,6 +54,7 @@ function healthAnswer(name: string): unknown {
     case "security-events": return { recentEvents: [], failedLoginsByActor: [], failedLoginsByIp: [], passwordResetsByEmail: [], summary: { totalLogins: 0, totalFailures: 0, totalResets: 0, totalRoleChanges: 0 } };
     case "github-runs": return { configured: false, repo: "", runs: [] };
     case "scan-times": return { day: at(0).slice(0, 10), phones: [] };
+    case "banner-waits": return null;
     case "slow-times": return { day: at(0).slice(0, 10), parts: [] };
     default: return undefined;
   }

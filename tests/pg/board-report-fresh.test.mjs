@@ -3,6 +3,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { wholeApp } from "./_app.mjs";
+import { Hono } from "hono";
+import { loadBoardSources } from "../../src/api/lib/board-report-sources.ts";
 
 const get = async (call, path) => {
   const r = await call("GET", path);
@@ -37,4 +39,27 @@ test("the report of a closed month is rebuilt from up-to-date parts", async () =
   for (const until = Date.now() + 40_000; built.building && Date.now() < until;) built = await get(call, `${board}&poll=1`);
   assert.ok(built.data?.generatedAt > "2026-12", JSON.stringify(built).slice(0, 200));
   assert.equal((await get(call, `${board}&kept=1`)).data.generatedAt, built.data.generatedAt, "kept for the next reader");
+});
+
+// The revenue split hands a closed month's kept copy first and checks it behind. The report is
+// kept, so it cannot ask again: its own reading waits for the check.
+test("the report does not take a kept revenue split that has not been checked", async () => {
+  const { db } = wholeApp();
+  // Past its short expiry and built before a correction.
+  const copy = JSON.stringify({ __swr: 1, v: { departments: [], from: "old copy" }, soft: 0, at: 0 });
+  const stored = new Map([["dashboard:revenue-split:hookka:v4:2026-09", copy]]);
+  const kv = { get: async (k) => (stored.has(k) ? JSON.parse(stored.get(k)) : null), put: async (k, v) => void stored.set(k, v), delete: async () => {} };
+  const app = new Hono();
+  app.use("*", async (c, next) => { for (const [k, v] of Object.entries({ DB: db, orgId: "hookka", userRole: "SUPER_ADMIN", userId: "u1" })) c.set(k, v); await next(); });
+  const behind = [];
+  app.get("/", async (c) => {
+    const sources = await loadBoardSources(c, "2026-10", "2026-12-30");
+    return c.json({ split: sources.revSplitPrev, still: c.get("freshCopy") ?? null });
+  });
+  const res = await app.request("/", undefined, { SESSION_CACHE: kv }, { waitUntil: (p) => void behind.push(p), passThroughOnException() {} });
+  const body = await res.json();
+  await Promise.allSettled(behind);
+  assert.equal(body.split.ok, true, JSON.stringify(body.split));
+  assert.notEqual(body.split.data.from, "old copy");
+  assert.equal(body.still, null, "nothing else in the request is asked to wait");
 });

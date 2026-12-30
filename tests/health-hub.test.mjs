@@ -17,7 +17,7 @@ import { slowTimes } from "../src/lib/slow-times.ts";
 const NOW = "2026-12-26T04:00:00.000Z";
 const banner = (tone, inputs = {}) => ({
   live: true,
-  inputs: { p50: 90, p95: 300, longTaskCount: 0, cacheHitRatio: 0.5, fiveXX: 0, feErrCount: 0, ...inputs },
+  inputs: { p50: 90, p95: 300, waits: { day: "2026-12-26", waits: 0, opens: 400 }, cacheHitRatio: 0.5, fiveXX: 0, feErrCount: 0, ...inputs },
   status: { tone, detail: "detail" },
 });
 const healthy = () => ({

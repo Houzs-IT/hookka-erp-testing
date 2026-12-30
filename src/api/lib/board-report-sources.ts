@@ -31,6 +31,7 @@ import { getOrgId } from "./tenant";
 import { buildServiceSlice } from "./dashboard-service-slice";
 import { defectRates, NOT_OUR_FAULT_CAUSES } from "./service-issue-stats";
 import { collectWorkforce, resolvePeriod } from "./operations-report";
+import { isClosedPeriod } from "./closed-month";
 import { loadMonthPerfDays } from "./kpi-metrics";
 import { workerEfficiencyPcts } from "./workforce-perf";
 import { countEfficiencyBands, EFFICIENCY_MIN_RANK_MINUTES } from "../../lib/efficiency-bands";
@@ -77,6 +78,13 @@ async function guarded<T>(fn: () => Promise<Src<T>>): Promise<Src<T>> {
 async function boardPartReads(c: Context<Env>, month: string, todayYmd: string) {
   const w = boardWindows(month, todayYmd);
   const get = makeInProcessGet(c);
+  // The report is kept, so it cannot ask again: a closed month's revenue split is
+  // checked before it answers, not handed the kept copy (checked behind).
+  const asked = c.var.freshCopy;
+  c.set("freshCopy", true);
+  const getChecked = makeInProcessGet(c); // takes the context as it is now
+  c.set("freshCopy", asked);
+  const revSplit = (ym: string) => (isClosedPeriod(ym, todayYmd) ? getChecked : get)<RevSplitPayload>(overview, `/revenue-split?period=${ym}`).then(bodyOf);
   const [{ default: accounting }, { default: overview }] = await Promise.all([import("../routes/accounting"), import("../routes/dashboard-overview")]);
   return {
     dashboard: () => get<{ data?: DashPayload }>(accounting, `/dashboard?granularity=month&from=${w.dashFrom}&to=${w.dashTo}`).then(dataOf),
@@ -86,8 +94,8 @@ async function boardPartReads(c: Context<Env>, month: string, todayYmd: string) 
     cashflow: () => get<{ data?: CfPayload }>(accounting, `/cashflow-statement?period=${month}`).then(dataOf),
     cashForecast: () => get<{ data?: CfPayload }>(accounting, `/cashflow-forecast?period=${w.running}`).then(dataOf),
     overview: () => get<OverviewPayload>(overview, `/?period=${month}&dayCopy=1`).then(bodyOf),
-    revSplitCur: () => get<RevSplitPayload>(overview, `/revenue-split?period=${month}`).then(bodyOf),
-    revSplitPrev: () => get<RevSplitPayload>(overview, `/revenue-split?period=${w.prev}`).then(bodyOf),
+    revSplitCur: () => revSplit(month),
+    revSplitPrev: () => revSplit(w.prev),
     // The Forecast Balance Sheet (owner 2026-11-24 「board report 跟着原本的改」):
     // the report month (worked out from the month-end before it with that
     // month's Forecast P&L) and the months ahead (from last month-end). Same
