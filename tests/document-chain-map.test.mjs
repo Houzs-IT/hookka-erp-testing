@@ -285,3 +285,16 @@ test("stations lay out as an even grid, not ragged chips", () => {
     "the ragged flex-wrap strip must not return",
   );
 });
+
+test("the box shows the valid document, not a cancelled one before it", async () => {
+  const { mainDocument } = await import("../src/lib/main-document.ts");
+  const doc = (n, status) => ({ n, status });
+  assert.equal(mainDocument([doc(1, "CANCELLED"), doc(2, "INVOICED"), doc(3, "DRAFT")]).n, 2);
+  assert.equal(mainDocument([doc(1, "CANCELLED"), doc(2, "CANCELLED")]).n, 2);
+  assert.equal(mainDocument([]), undefined);
+  for (const f of ["src/components/ui/document-chain-map.tsx", "src/pages/m/screens/cases/RelationshipMap.tsx"]) {
+    const src = readFileSync(f, "utf8");
+    assert.match(src, /mainDocument\(dos\)/);
+    assert.match(src, /mainDocument\(invs\)/);
+  }
+});
