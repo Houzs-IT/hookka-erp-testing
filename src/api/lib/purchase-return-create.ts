@@ -364,15 +364,15 @@ export async function issuePurchaseReturnDebitNote(
   if (String(header.status ?? "OPEN") !== "STOCK_OUT") {
     return { ok: false, error: "confirm the stock reversal first (must be STOCK_OUT)" };
   }
-  if (header.debit_note_id) return { ok: false, error: "a debit note was already issued" };
+  if (header.debitNoteId) return { ok: false, error: "a debit note was already issued" };
   // A GRN-sourced return (no PI) was never invoiced — there is no supplier AP to
   // debit, so no Debit Note is issued (the stock reversal already happened).
   // A no-invoice return (old document not in the ERP) is a stock-only return,
   // like a GRN one (owner 2026-11-30: "no need PI, standard GR").
-  if (!String(header.purchase_invoice_id ?? "").trim()) {
+  if (!String(header.purchaseInvoiceId ?? "").trim()) {
     return {
       ok: false,
-      error: String(header.grn_id ?? "").trim()
+      error: String(header.grnId ?? "").trim()
         ? "this return is from a Goods Receipt (not invoiced) — no supplier Debit Note to issue"
         : "this return has no purchase invoice in the ERP — no supplier Debit Note to issue",
     };
@@ -385,9 +385,9 @@ export async function issuePurchaseReturnDebitNote(
   const amountSen = Math.round(Number(agg?.total ?? 0));
   if (!(amountSen > 0)) return { ok: false, error: "nothing to debit (0 amount)" };
 
-  const piId = String(header.purchase_invoice_id ?? "");
-  const supplierId = String(header.supplier_id ?? "");
-  const supplierName = String(header.supplier_name ?? "");
+  const piId = String(header.purchaseInvoiceId ?? "");
+  const supplierId = String(header.supplierId ?? "");
+  const supplierName = String(header.supplierName ?? "");
   const org = orgId ?? "";
   const now = new Date().toISOString();
   const dnId = `sdn-${crypto.randomUUID().slice(0, 8)}`;
