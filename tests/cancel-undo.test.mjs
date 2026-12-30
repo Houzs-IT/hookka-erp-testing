@@ -149,7 +149,9 @@ test("the WIP cost is re-POSTED, never un-deleted", () => {
 });
 
 test("a STOCK_SWAP undo re-consumes the stock the cancel handed back", () => {
-  assert.match(SVC, /UPDATE fg_batches SET remainingQty = remainingQty - \? WHERE id = \? AND remainingQty >= \?/);
+  // The behaviour itself runs in tests/pg/service-order-undo-cancel.test.mjs.
+  assert.match(SVC, /FROM fg_batches WHERE id = \? AND remainingQty >= \? FOR UPDATE/);
+  assert.match(SVC, /\.bind\(undo \? -qty : qty, batchId\)/);
 });
 
 // ── The hold bug found in the same family ──────────────────────────────────
