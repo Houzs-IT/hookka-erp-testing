@@ -13,8 +13,7 @@
 //
 // Permission: piggyback on the resource's read permission — if you can
 // see the SO, you can see its history, without the fields its own page leaves
-// out for you (lib/history-fields.ts). Accounts, settings and agents follow
-// their own page's right as well (entriesForReader there). We intentionally do NOT gate this
+// out for you (lib/history-fields.ts). We intentionally do NOT gate this
 // behind a separate audit-read permission because the alternative (every
 // staff role explicitly granted audit:read) was just shipping a dead-
 // permission to every role anyway.
@@ -22,7 +21,7 @@
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { hasPermission, requirePermission } from "../lib/rbac";
-import { entriesForReader, historyForReader, seesWholeHistory } from "../lib/history-fields";
+import { historyForReader, seesWholeHistory } from "../lib/history-fields";
 import { mayReadAudit } from "../lib/audit-modules";
 import { auditTsNear } from "../lib/audit-window";
 import { getOrgId } from "../lib/tenant";
@@ -100,8 +99,6 @@ app.get("/", async (c) => {
     ? await requirePermission(c, "production-orders", "read")
     : await requirePermission(c, resource, "read");
   if (denied) return denied;
-  const opens = await entriesForReader(c, resource, resourceId);
-  if (opens instanceof Response) return opens;
 
   if (isCustomerScoped(c) && !NO_CUSTOMER_RESOURCES.has(resource)) {
     const kind = CUSTOMER_RECORDS[resource];
@@ -153,7 +150,7 @@ app.get("/", async (c) => {
     ts: r.ts,
   }));
 
-  const shown = (await historyForReader(c, data)).filter(opens);
+  const shown = await historyForReader(c, data);
   return c.json({ success: true, data: shown, total: shown.length });
 });
 
