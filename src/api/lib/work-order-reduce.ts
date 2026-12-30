@@ -4,7 +4,7 @@
 //
 // A card taken off keeps its row with closed_reason REMOVED, so the order no
 // longer counts it, also after a cancel. Extra pieces are cancelled first by the
-// route (applyPoStatusChange), as when the whole order is cancelled.
+// route (cancelExtraPieces), as when the whole order is cancelled.
 //
 // `qty` is the line's new total, so sending the same request twice is harmless.
 // ---------------------------------------------------------------------------

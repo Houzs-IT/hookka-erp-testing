@@ -512,7 +512,7 @@ export function wipDelta(db: D1Database, orgId: string, w: WipBalance, delta: nu
 }
 
 /** The same for several balances at once. One statement may touch a row once, so each code is summed first. */
-function wipDeltas(db: D1Database, orgId: string, changes: (WipBalance & { delta: number })[]): D1PreparedStatement {
+export function wipDeltas(db: D1Database, orgId: string, changes: (WipBalance & { delta: number })[]): D1PreparedStatement {
   const byCode = new Map<string, WipBalance & { delta: number }>();
   for (const w of changes) byCode.set(w.code, { ...(byCode.get(w.code) ?? w), delta: (byCode.get(w.code)?.delta ?? 0) + w.delta });
   const rows = [...byCode.values()].map((w) => [
@@ -725,10 +725,10 @@ export async function applySpareAdjustments(
   const nowIso = new Date().toISOString();
   const chunk = <T,>(a: T[], n: number): T[][] =>
     Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n));
-  const multi = (head: string, cols: number, rows: unknown[][], tail = ""): D1PreparedStatement[] =>
+  const multi = (head: string, cols: number | string, rows: unknown[][], tail = ""): D1PreparedStatement[] =>
     chunk(rows, 50).map((part) =>
       db
-        .prepare(`${head} VALUES ${part.map(() => `(${Array(cols).fill("?").join(", ")})`).join(", ")}${tail}`)
+        .prepare(`${head} VALUES ${part.map(() => (typeof cols === "string" ? cols : `(${Array(cols).fill("?").join(", ")})`)).join(", ")}${tail}`)
         .bind(...part.flat()),
     );
 
@@ -755,7 +755,7 @@ export async function applySpareAdjustments(
     // Rows are named by key, not by the id made up here: another save may have
     // created the same piece a moment ago.
     const keyOf = new Map([...rowByKey.entries()].map(([k, r]) => [r.id, k]));
-    const idByKey = `(SELECT id FROM spare_wip WHERE org_id = ? AND spare_key = ?)`;
+    const spareChanges = [...bySpare.entries()].filter(([, d]) => d !== 0).map(([id, d]) => [keyOf.get(id) ?? "", d]);
     const adjWip = new Map([...items.values()].map((w) => [w.code, w.id]));
 
     await db.batch([
@@ -775,14 +775,17 @@ export async function applySpareAdjustments(
         ]),
         " ON CONFLICT (org_id, spare_key) DO NOTHING",
       ),
-      ...[...bySpare.entries()].filter(([, d]) => d !== 0).map(([id, d]) =>
-        db
-          .prepare("UPDATE spare_wip SET qty = qty + ?, updated_at = ? WHERE org_id = ? AND spare_key = ?")
-          .bind(d, nowIso, orgId, keyOf.get(id) ?? ""),
-      ),
-      ...[...byCode.values()].map(({ spec, delta }) =>
-        wipDelta(db, orgId, { code: spec.wipCode, type: spec.wipType, dept: spec.deptCode, product: spec.productCode }, delta),
-      ),
+      ...(spareChanges.length > 0
+        ? [db
+            .prepare(
+              `UPDATE spare_wip SET qty = spare_wip.qty + CAST(v.column2 AS INTEGER), updated_at = ?
+                 FROM (VALUES ${tuples(spareChanges)}) AS v
+                WHERE spare_wip.org_id = ? AND spare_wip.spare_key = v.column1`,
+            )
+            .bind(nowIso, ...spareChanges.flat(), orgId)]
+        : []),
+      wipDeltas(db, orgId, [...byCode.values()].map(({ spec, delta }) => (
+        { code: spec.wipCode, type: spec.wipType, dept: spec.deptCode, product: spec.productCode, delta }))),
       ...multi(
         `INSERT INTO stock_adjustments (id, org_id, adjNo, type, itemId, itemCode, itemName, qtyDelta, unitCostSen,
            totalCostSen, direction, reason, notes, adjustedBy, adjustedByName, adjustedAt, created_at)`,
@@ -802,20 +805,15 @@ export async function applySpareAdjustments(
           `${a.reason}: ${a.piece ? `piece of ${a.piece.poNo}` : "spare WIP"} adjustment ${a.adjNo}${a.notes ? ` - ${a.notes}` : ""}`, actor.name, nowIso,
         ]),
       ),
-      ...adj.flatMap((a) =>
-        a.moves.map((m) =>
-          db
-            .prepare(
-              `INSERT INTO spare_wip_moves (id, org_id, spare_id, kind, qty, adjustment_id, reason, notes,
-                 source_type, source_ref, created_at, created_by, created_by_name)
-               VALUES (?, ?, ${idByKey}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            )
-            .bind(
-              newId("spm"), orgId, orgId, keyOf.get(m.spareId) ?? "", a.direction, Math.abs(m.delta), a.id, a.reason,
-              a.notes || null, input.source?.type ?? "STOCK_ADJUSTMENT", (input.specs && lines[a.line - 1].ref) || input.source?.ref || a.adjNo,
-              nowIso, actor.id, actor.name,
-            ),
-        ),
+      ...multi(
+        `INSERT INTO spare_wip_moves (id, org_id, spare_id, kind, qty, adjustment_id, reason, notes,
+           source_type, source_ref, created_at, created_by, created_by_name)`,
+        `(?, ?, (SELECT id FROM spare_wip WHERE org_id = ? AND spare_key = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        adj.flatMap((a) => a.moves.map((m) => [
+          newId("spm"), orgId, orgId, keyOf.get(m.spareId) ?? "", a.direction, Math.abs(m.delta), a.id, a.reason,
+          a.notes || null, input.source?.type ?? "STOCK_ADJUSTMENT", (input.specs && lines[a.line - 1].ref) || input.source?.ref || a.adjNo,
+          nowIso, actor.id, actor.name,
+        ])),
       ),
       ...(input.also?.(saved) ?? []),
     ]);
@@ -1120,8 +1118,8 @@ export type SpareReturnPlan = {
   statements: D1PreparedStatement[];
   /** Job cards that go back to WAITING. */
   cardIds: string[];
-  returned: { useId: string; wipCode: string; qty: number }[];
-  notReturned: { useId: string; wipCode: string; qty: number }[];
+  returned: { useId: string; poId: string; wipCode: string; qty: number }[];
+  notReturned: { useId: string; poId: string; wipCode: string; qty: number }[];
   /** Undo of one step only: why it cannot be undone yet. Then nothing is planned. */
   refusal?: string;
 };
@@ -1197,7 +1195,7 @@ export async function planSpareReturn(
       return plan;
     }
     const takenOn = !target || !isWipDone(target.status) || later.length > 0;
-    const entry = { useId, wipCode: g("wip_code"), qty };
+    const entry = { useId, poId: g("po_id"), wipCode: g("wip_code"), qty };
     moves.push([
       `spr-${useId}`, orgId, g("spare_id"), takenOn ? "NOT_RETURNED" : "RETURN", qty, useId, g("sales_order_id"), g("sales_order_no"),
       g("po_id"), g("po_no"), takenOn ? `${reason}. ${PIECE_USED}` : reason, nowIso, actor.id, actor.name,
