@@ -642,7 +642,7 @@ app.get("/", async (c) => {
           status: string;
           deliveredAt: string | null;
           dispatchedAt: string | null;
-          created_at: string | null;
+          createdAt: string | null;
         }>(),
       // NOTE: `workers` is NOT org-scoped (no org_id column — the workers
       // route never filters by org). Do not add `WHERE orgId = ?` here.
@@ -1098,7 +1098,7 @@ app.get("/", async (c) => {
       // wrong month; dispatch is the reliable "shipped" date and matches the
       // invoice date (invoices are dated by dispatch). Falls back to delivered
       // then created so nothing is dropped. (Wei Siang 2026-06-03.)
-      const eff = d.dispatchedAt || d.deliveredAt || d.created_at || "";
+      const eff = d.dispatchedAt || d.deliveredAt || d.createdAt || "";
       doInfo.set(d.id, {
         soId: d.salesOrderId ?? "",
         shipped: SHIPPED_DO_STATUSES.has(d.status),

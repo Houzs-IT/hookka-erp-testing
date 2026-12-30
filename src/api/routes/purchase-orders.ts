@@ -1073,7 +1073,7 @@ app.put("/:id", async (c) => {
       const byCode = new Map<string, Array<{ id: string; unit: string | null; receivedQty: number | null }>>();
       for (const l of storedLines ?? []) {
         if (claimed.has(l.id)) continue;
-        const k = String(l.material_code ?? "").trim().toUpperCase();
+        const k = String((l as { materialCode?: string | null }).materialCode ?? "").trim().toUpperCase();
         if (!k) continue;
         const q = byCode.get(k) ?? [];
         q.push(l);
