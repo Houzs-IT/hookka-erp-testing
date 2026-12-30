@@ -42,6 +42,11 @@ type ColInfo = { name: string; ord: number; dataType: string };
 // awaiting it fails (BUG-2026-11-24-553). A failed build (null) is not cached.
 const specCache = new Map<string, string>();
 
+/** After an archive could not be given its columns (somebody held the table), readers
+ *  go on without them and nobody waits for the lock again before this. */
+const RETRY_AFTER_MS = 60_000;
+const notBefore = new Map<string, number>();
+
 async function introspect(db: D1Database, table: string): Promise<ColInfo[]> {
   // information_schema column/table identifiers are NOT in the rename map, so
   // the SQL text passes through the supabase-compat rewriter unchanged. Result
@@ -115,6 +120,7 @@ export async function archiveColumnList(
   const hit = specCache.get(key);
   if (hit) return hit;
 
+  let complete = false;
   const sql = await (async (): Promise<string | null> => {
     let hotCols: ColInfo[];
     let archCols: ColInfo[];
@@ -134,19 +140,25 @@ export async function archiveColumnList(
     // 1) Self-heal: ADD COLUMN IF NOT EXISTS on the archive for every hot column
     //    it lacks, mirroring the hot column's real type. (`archived_at` is
     //    archive-only — never on the hot table — so it never enters this loop.)
-    for (const c of hotCols) {
-      if (archSet.has(c.name.toLowerCase())) continue;
+    //    One statement for all of them: each ALTER waits for the table's lock by
+    //    itself, and six of them kept an order list waiting a minute.
+    const missing = hotCols.filter((c) => !archSet.has(c.name.toLowerCase()));
+    complete = missing.length === 0;
+    if (!complete && Date.now() >= (notBefore.get(key) ?? 0)) {
       try {
         await db
           .prepare(
-            `ALTER TABLE ${archive} ADD COLUMN IF NOT EXISTS "${c.name}" ${alterType(c.dataType)}`,
+            `ALTER TABLE ${archive} ` +
+              missing.map((c) => `ADD COLUMN IF NOT EXISTS "${c.name}" ${alterType(c.dataType)}`).join(", "),
           )
           .run();
-        archSet.add(c.name.toLowerCase());
+        for (const c of missing) archSet.add(c.name.toLowerCase());
+        complete = true;
       } catch (e) {
-        // A column we couldn't add is dropped from the list below, so the UNION
-        // still has matching counts (it just omits that column for both sides).
-        console.warn("[archive-union] ALTER skipped", archive, c.name, e);
+        // Columns we couldn't add are dropped from the list below, so the UNION
+        // still has matching counts (it just omits them for both sides).
+        notBefore.set(key, Date.now() + RETRY_AFTER_MS);
+        console.warn("[archive-union] ALTER skipped", archive, missing.map((c) => c.name).join(", "), e);
       }
     }
 
@@ -176,7 +188,8 @@ export async function archiveColumnList(
     return cols.join(", ");
   })();
 
-  if (sql) specCache.set(key, sql);
+  // A list without a column would hide that column for as long as this isolate lives.
+  if (sql && complete) specCache.set(key, sql);
   return sql;
 }
 
