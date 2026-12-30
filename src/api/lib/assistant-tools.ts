@@ -28,6 +28,8 @@ import type { Context } from "hono";
 import type { Env } from "../worker";
 import type { AnthropicTool } from "./anthropic-client";
 import { getOrgId } from "./tenant";
+import { INVOICE_OVERDUE_SQL } from "../../lib/invoice-overdue";
+import { productsUsingMaterial } from "./material-used-in";
 import { AR_AGING_BUCKETS, AR_OPEN_STATUS_SQL, REVENUE_STATUS_SQL, arAgingBucket } from "./invoice-status-sets";
 import { hasPermission } from "./rbac";
 import { emitAudit } from "./audit";
@@ -54,6 +56,7 @@ import {
 } from "./schedule-proposals";
 import { runLearning } from "./agent-learning";
 import { runDeliveryAgent } from "../routes/delivery-agent";
+import { isCustomerScoped } from "./customer-scope";
 import {
   addAgentFeedback,
   listAgentFeedback,
@@ -641,7 +644,11 @@ const listInvoices: ToolDefinition = {
     const params: unknown[] = [orgId];
 
     const status = strOrNull(args.status);
-    if (status) {
+    if (status?.toUpperCase() === "OVERDUE") {
+      // Never stored: worked out from the due date and what is still owed.
+      wheres.push(INVOICE_OVERDUE_SQL);
+      params.push(todayYmdMY());
+    } else if (status) {
       wheres.push("UPPER(status) = ?");
       params.push(status.toUpperCase());
     }
@@ -2801,6 +2808,8 @@ const FORBIDDEN_SQL_TABLES = [
   "users", "user_sessions", "user_invites", "password_reset_tokens",
   "worker_pins", "worker_tokens", "worker_sessions",
   "totp_attempts", "totp_pending_logins", "login_failures",
+  // Holds whole answers of saves, amounts included.
+  "idempotency_keys",
   "mcp_tokens", "mcp_oauth_codes", "mcp_oauth_clients", "mcp_proactive_keys",
   "oauth_identities", "kpi_survey_tokens",
   "pg_authid", "pg_shadow", "pg_user", "pg_roles", "pg_user_mappings", "pg_hba_file_rules",
@@ -3618,13 +3627,13 @@ const getArOutstanding: ToolDefinition = {
       id: string; invoiceNo: string | null; customerName: string | null; customerId: string | null;
       totalSen: number | null; paidAmount: number | null; invoiceDate: string | null; dueDate: string | null;
     }>();
-    const today = new Date();
+    const today = todayYmdMY();
     const aged: Array<{ id: string; invoiceNo: string; customerName: string; customerId: string; outSen: number; ageDays: number; bucket: (typeof AR_AGING_BUCKETS)[number]; invoiceDate: string; dueDate: string }> = [];
     for (const r of rows.results ?? []) {
       const out = (r.totalSen ?? 0) - (r.paidAmount ?? 0);
       if (out <= 0) continue;
-      const due = r.dueDate ?? r.invoiceDate ?? today.toISOString().slice(0, 10);
-      const days = Math.max(0, Math.floor((today.getTime() - new Date(due).getTime()) / 86400000));
+      const due = r.dueDate ?? r.invoiceDate ?? today;
+      const days = Math.max(0, Math.floor((Date.parse(today) - new Date(due).getTime()) / 86400000));
       const b = arAgingBucket(r.invoiceDate, r.dueDate);
       if (bucket && b !== bucket) continue;
       aged.push({
@@ -3884,7 +3893,7 @@ const getFabric: ToolDefinition = {
     if (!fab) return { error: `Fabric not found: ${code}` };
     const [activeSos, activePos] = await Promise.all([
       c.var.DB.prepare(
-        `SELECT DISTINCT so.id, so.companySOId, so.customerName, so.status
+        `SELECT DISTINCT so.id, so.companySOId, so.customerName, so.status, so.created_at
          FROM sales_order_items soi
          JOIN sales_orders so ON so.id = soi.salesOrderId
          WHERE so.orgId = ? AND soi.fabricCode = ?
@@ -4282,10 +4291,10 @@ const findEmployee: ToolDefinition = {
     const matchRes = await c.var.DB.prepare(
       `SELECT id, empNo, name, departmentCode, position, status
        FROM workers
-       WHERE orgId = ? AND (LOWER(name) LIKE ? OR LOWER(empNo) LIKE ?)
+       WHERE (LOWER(name) LIKE ? OR LOWER(empNo) LIKE ?)
        ORDER BY (CASE WHEN UPPER(COALESCE(status,'')) = 'ACTIVE' THEN 0 ELSE 1 END), name
-       LIMIT 25`,
-    ).bind(orgId, like, like).all<{
+       LIMIT 25`, // workers has no org_id
+    ).bind(like, like).all<{
       id: string; empNo: string | null; name: string | null;
       departmentCode: string | null; position: string | null; status: string | null;
     }>();
@@ -4399,7 +4408,7 @@ const getDashboardKpis: ToolDefinition = {
       c.var.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(totalSen - COALESCE(paidAmount,0)),0) AS out_sen FROM invoices WHERE orgId = ? AND UPPER(status) IN (${AR_OPEN_STATUS_SQL}) AND totalSen > COALESCE(paidAmount,0) AND dueDate IS NOT NULL AND dueDate < ?`).bind(orgId, todayStr).first<{ n: number; outSen: number }>(),
       c.var.DB.prepare(`SELECT COALESCE(SUM(stockQty), 0) AS units FROM wip_items WHERE orgId = ?`).bind(orgId).first<{ units: number }>(),
       c.var.DB.prepare(`SELECT COALESCE(SUM(totalSen - COALESCE(paidAmount,0)), 0) AS out_sen FROM invoices WHERE orgId = ? AND UPPER(status) IN (${AR_OPEN_STATUS_SQL}) AND totalSen > COALESCE(paidAmount,0)`).bind(orgId).first<{ outSen: number }>(),
-      c.var.DB.prepare(`SELECT customerName, COALESCE(SUM(totalSen),0) AS rev_sen FROM invoices WHERE orgId = ? AND UPPER(status) IN (${REVENUE_STATUS_SQL}) AND invoiceDate >= ? AND invoiceDate <= ? GROUP BY customerName ORDER BY revSen DESC LIMIT 5`).bind(orgId, dateFrom, dateTo).all<{ customerName: string | null; revSen: number }>(),
+      c.var.DB.prepare(`SELECT customerName, COALESCE(SUM(totalSen),0) AS rev_sen FROM invoices WHERE orgId = ? AND UPPER(status) IN (${REVENUE_STATUS_SQL}) AND invoiceDate >= ? AND invoiceDate <= ? GROUP BY customerName ORDER BY rev_sen DESC LIMIT 5`).bind(orgId, dateFrom, dateTo).all<{ customerName: string | null; revSen: number }>(),
       c.var.DB.prepare(`SELECT ii.productCode AS productCode, COALESCE(SUM(ii.quantity), 0) AS units FROM invoice_items ii JOIN invoices i ON i.id = ii.invoiceId WHERE i.orgId = ? AND UPPER(i.status) IN (${REVENUE_STATUS_SQL}) AND i.invoiceDate >= ? AND i.invoiceDate <= ? GROUP BY ii.productCode ORDER BY units DESC LIMIT 5`).bind(orgId, dateFrom, dateTo).all<{ productCode: string | null; units: number }>(),
     ]);
 
@@ -4770,18 +4779,12 @@ const findProductsUsingFabric: ToolDefinition = {
     const orgId = getOrgId(c);
     const code = strOrNull(args.fabricCode);
     if (!code) return { error: "fabricCode is required" };
-    const rows = await c.var.DB.prepare(
-      `SELECT DISTINCT p.code AS productCode, p.name AS productName, p.category AS category
-       FROM products p
-       JOIN bom_components bc ON bc.productId = p.id
-       WHERE p.orgId = ? AND (bc.materialCode = ? OR LOWER(bc.materialName) LIKE ?)
-       ORDER BY p.code LIMIT 100`,
-    ).bind(orgId, code, `%${code.toLowerCase()}%`).all<{ productCode: string; productName: string; category: string }>();
+    const products = await productsUsingMaterial(c.var.DB, orgId, code, { nameHas: code, limit: 100 });
     await emitAudit(c, { resource: "assistant-tool", resourceId: code, action: "find_products_using_fabric", after: { code }, source: "ui" });
     return {
       fabricCode: code,
-      count: rows.results?.length ?? 0,
-      products: rows.results ?? [],
+      count: products.length,
+      products,
     };
   },
 };
@@ -5594,7 +5597,7 @@ const generateExcelTool: ToolDefinition = {
       return { ok: false, error: "sheets must contain at least one sheet." };
     }
     const filename = strOrNull(args.filename) ?? "export.xlsx";
-    const bytes = buildExcelWorkbook(sheets);
+    const bytes = await buildExcelWorkbook(sheets);
     const uploaded = await uploadExportAndSign(
       c.env,
       orgId,
@@ -5792,7 +5795,7 @@ const exportQueryToExcelTool: ToolDefinition = {
     const sheets: ExcelSheet[] = [
       { name: entity, rows: clampExportRows(rows), columns: requestedColumns },
     ];
-    const bytes = buildExcelWorkbook(sheets);
+    const bytes = await buildExcelWorkbook(sheets);
     const uploaded = await uploadExportAndSign(
       c.env,
       orgId,
@@ -6422,6 +6425,12 @@ const agentOverviewTool: ToolDefinition = {
   },
 };
 
+/** The delivery agent works on every customer's orders, so a salesperson may not run or set it. */
+export function deliveryAgentRefusal(c: Context<Env>, args: Record<string, unknown>): string | null {
+  const delivery = args.action === "run_now" ? args.task === "delivery" : String(args.agent ?? "").toUpperCase() === "DELIVERY";
+  return delivery && isCustomerScoped(c) ? "The delivery agent covers every customer. Ask the office to do this." : null;
+}
+
 const agentControlTool: ToolDefinition = {
   schema: {
     name: "agent_control",
@@ -6461,6 +6470,8 @@ const agentControlTool: ToolDefinition = {
     if ((action === "kill_all_on" || action === "kill_all_off") && !isSuperAdmin(c)) {
       return { ok: false, error: "Only the owner can use the global kill switch." };
     }
+    const refused = deliveryAgentRefusal(c, args);
+    if (refused) return { ok: false, error: refused };
 
     if (["pause", "resume", "auto_on", "auto_off"].includes(action)) {
       if (!AGENT_FAMILIES.includes(agent)) {

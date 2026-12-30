@@ -3,6 +3,33 @@
 // about a page's name. Extracted from breadcrumbs.tsx (a component file can
 // only export components under react-refresh) — this is the plain, shared home.
 
+/** The names in the menu (sidebar.tsx), and on the worker app's tabs and page heads (worker-i18n.ts). */
+const PRODUCTION_PAGES: Record<string, string> = {
+  "fab-cut": "Fab Cut",
+  "fab-sew": "Fab Sew",
+  "foam-cutting": "Foam Cutting",
+  foam: "Foam Bonding",
+  fibre: "Fibre",
+  "wood-cut": "Wood Cut",
+  framing: "Framing",
+  webbing: "Webbing",
+  upholstery: "Upholstery",
+  packing: "Packing",
+  "outsource-issue": "Outsource Work",
+  "sequence-unlocks": "Sequence unlocks",
+};
+const WORKER_PAGES: Record<string, string> = {
+  login: "Sign in",
+  scan: "Scan",
+  tasks: "My task",
+  issue: "Report a Problem",
+  qc: "Quality Check",
+  history: "History",
+  pay: "My Pay",
+  me: "Me",
+  team: "Team",
+};
+
 const PATH_TITLES: Array<[RegExp, (m: RegExpExecArray) => string]> = [
   [/^\/dashboard\/?$/, () => "Dashboard"],
   [/^\/dashboard-experimental\/?$/, () => "Dashboard"],
@@ -15,13 +42,13 @@ const PATH_TITLES: Array<[RegExp, (m: RegExpExecArray) => string]> = [
   [/^\/sales\/([^/]+)\/edit\/?$/, () => "Edit Sales Order"],
   [/^\/sales\/([^/]+)\/?$/, () => "Sales Order"],
   [/^\/sales\/?$/, () => "Sales Orders"],
-  [/^\/production\/department\/([^/]+)\/?$/, (m) => `Dept · ${m[1]}`],
+  [/^\/production\/department\/[^/]+\/?$/, () => "Production"],
   [/^\/production\/orders\/new\/?$/, () => "New Production Order"],
   [/^\/production\/orders\/[^/]+\/?$/, () => "Production Order"],
   [/^\/production\/orders\/?$/, () => "Production Orders"],
   [/^\/production\/scan\/?$/, () => "Scanner"],
   [/^\/production\/fg-scan\/?$/, () => "FG Scanner"],
-  [/^\/production\/([^/]+)\/?$/, (m) => `Production · ${m[1]}`],
+  [/^\/production\/([^/]+)\/?$/, (m) => (PRODUCTION_PAGES[m[1]] ? `Production · ${PRODUCTION_PAGES[m[1]]}` : "Production Order")],
   [/^\/production\/?$/, () => "Production"],
   [/^\/planning\/mrp\/?$/, () => "MRP"],
   [/^\/planning\/?$/, () => "Planning"],
@@ -50,7 +77,7 @@ const PATH_TITLES: Array<[RegExp, (m: RegExpExecArray) => string]> = [
   [/^\/inventory\/stock-take\/?$/, () => "Stock Take"],
   [/^\/inventory\/?$/, () => "Inventory"],
   [/^\/bom\/?$/, () => "BOM"],
-  [/^\/products\/([^/]+)\/bom\/?$/, (m) => `BOM · ${m[1]}`],
+  [/^\/products\/[^/]+\/bom\/?$/, () => "Product BOM"],
   [/^\/products\/?$/, () => "Products"],
   [/^\/customers\/?$/, () => "Customers"],
   [/^\/employees\/?$/, () => "Employees"],
@@ -67,12 +94,15 @@ const PATH_TITLES: Array<[RegExp, (m: RegExpExecArray) => string]> = [
   [/^\/settings\/organisations\/?$/, () => "Organisations"],
   [/^\/settings\/variants\/?$/, () => "Variants"],
   [/^\/settings\/email-reports\/?$/, () => "Report Notices"],
+  [/^\/settings\/ai-connector\/?$/, () => "AI Connector"],
   [/^\/settings\/?$/, () => "Settings"],
+  [/^\/admin\/health\/?$/, () => "System Health"],
   [/^\/consignment\/create\/?$/, () => "New Consignment"],
   [/^\/consignment\/note\/?$/, () => "Consignment Note"],
   [/^\/consignment\/return\/?$/, () => "Consignment Return"],
   [/^\/consignment\/([^/]+)\/?$/, () => "Consignment Note"],
   [/^\/consignment\/?$/, () => "Consignment"],
+  [/^\/worker(?:\/([^/]+))?\/?$/, (m) => `Worker app · ${WORKER_PAGES[m[1] ?? ""] ?? "Home"}`],
 ];
 
 export function titleForPath(path: string): string {

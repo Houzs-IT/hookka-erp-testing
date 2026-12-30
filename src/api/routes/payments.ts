@@ -16,6 +16,7 @@ import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
 import { emitAudit } from "../lib/audit";
+import { ordersNotAllDelivered } from "../lib/order-pieces-out";
 import { previewCascadeSOClosed } from "./invoices";
 import { readIdempotencyKey, withIdempotency } from "../lib/idempotency";
 import {
@@ -861,7 +862,10 @@ app.post("/", async (c) => {
       )
         .bind(...uniqueSOIds)
         .all<{ id: string; status: string }>();
+      // An order that still owes a piece is not finished, paid or not.
+      const owing = await ordersNotAllDelivered(c.var.DB, uniqueSOIds);
       for (const so of soRows.results ?? []) {
+        if (owing.has(so.id)) continue;
         // 2026-05-26 audit fix — include SHIPPED. Canonical SO status
         // path is READY_TO_SHIP → SHIPPED → DELIVERED → INVOICED →
         // CLOSED. Previous guard excluded SHIPPED, so any SO that

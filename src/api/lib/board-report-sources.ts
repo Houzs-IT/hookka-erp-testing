@@ -45,6 +45,7 @@ import {
   type HeadcountHours,
   type HeadcountPayload,
   type HeadcountPayslip,
+  type BoardPart,
   type BoardSources,
   type CfPayload,
   type DashPayload,
@@ -72,13 +73,61 @@ async function guarded<T>(fn: () => Promise<Src<T>>): Promise<Src<T>> {
   }
 }
 
+/** The reads behind BOARD_PARTS, one function each. */
+async function boardPartReads(c: Context<Env>, month: string, todayYmd: string) {
+  const w = boardWindows(month, todayYmd);
+  const get = makeInProcessGet(c);
+  const [{ default: accounting }, { default: overview }] = await Promise.all([import("../routes/accounting"), import("../routes/dashboard-overview")]);
+  return {
+    dashboard: () => get<{ data?: DashPayload }>(accounting, `/dashboard?granularity=month&from=${w.dashFrom}&to=${w.dashTo}`).then(dataOf),
+    plMonthly: () => get<{ data?: PlMonthlyPayload }>(accounting, `/pl-monthly?anchor=${month}`).then(dataOf),
+    plCur: () => get<{ data?: PlPayload }>(accounting, `/pl?period=${month}`).then(dataOf),
+    plPrev: () => get<{ data?: PlPayload }>(accounting, `/pl?period=${w.prev}`).then(dataOf),
+    cashflow: () => get<{ data?: CfPayload }>(accounting, `/cashflow-statement?period=${month}`).then(dataOf),
+    cashForecast: () => get<{ data?: CfPayload }>(accounting, `/cashflow-forecast?period=${w.running}`).then(dataOf),
+    overview: () => get<OverviewPayload>(overview, `/?period=${month}&dayCopy=1`).then(bodyOf),
+    revSplitCur: () => get<RevSplitPayload>(overview, `/revenue-split?period=${month}`).then(bodyOf),
+    revSplitPrev: () => get<RevSplitPayload>(overview, `/revenue-split?period=${w.prev}`).then(bodyOf),
+    // The Forecast Balance Sheet (owner 2026-11-24 「board report 跟着原本的改」):
+    // the report month (worked out from the month-end before it with that
+    // month's Forecast P&L) and the months ahead (from last month-end). Same
+    // reads and maths as the Financial Dashboard's Balance Sheet card.
+    bsForecast: () => guarded<Record<string, DashBsFigures>>(async () => {
+      const out: Record<string, DashBsFigures> = {};
+      const one = async (q: string) => {
+        const fc = dataOf(await get<{ data?: BsForecastPayload }>(accounting, `/bs-forecast${q}`));
+        if (!fc.ok || !fc.data?.months) return;
+        const op = dataOf(await get<{ data?: { balanceSheet?: BsMonthEntry[] } }>(accounting, `/pl?period=${fc.data.startYm}`));
+        if (!op.ok || !Array.isArray(op.data?.balanceSheet)) return;
+        const figs = dashBsForecast(fc.data, op.data.balanceSheet);
+        for (const [ym, f] of Object.entries(figs)) if (!out[ym]) out[ym] = f;
+      };
+      await one(`?start=${month}`);
+      await one("");
+      return Object.keys(out).length ? { ok: true, data: out } : { ok: false, error: "No Forecast Balance Sheet" };
+    }),
+  };
+}
+
+/** Make one part's copy up to date and wait for it, instead of being handed the last one. */
+export async function refreshBoardPart(c: Context<Env>, month: string, todayYmd: string, part: BoardPart): Promise<Src<unknown>> {
+  c.set("freshCopy", true);
+  return (await boardPartReads(c, month, todayYmd))[part]();
+}
+
+/** The reader may not see a source: such a report must not take the place of a whole one. */
+export const boardLacksRights = (sources: BoardSources): boolean =>
+  Object.values(sources).some((s) => !!s && typeof s === "object" && "ok" in s && s.ok === false && s.error.startsWith("Not available to your role"));
+export const boardHasGaps = (sources: BoardSources): boolean =>
+  Object.values(sources).some((s) => !!s && typeof s === "object" && "ok" in s && s.ok === false);
+
 export async function loadBoardSources(c: Context<Env>, month: string, todayYmd: string): Promise<BoardSources> {
   const w = boardWindows(month, todayYmd);
   const get = makeInProcessGet(c);
   const db = c.var.DB;
-  const [{ default: accounting }, { default: overview }, { default: products }] = await Promise.all([
+  const [parts, { default: accounting }, { default: products }] = await Promise.all([
+    boardPartReads(c, month, todayYmd),
     import("../routes/accounting"),
-    import("../routes/dashboard-overview"),
     import("../routes/products"),
   ]);
 
@@ -124,7 +173,8 @@ export async function loadBoardSources(c: Context<Env>, month: string, todayYmd:
       const people = workerEfficiencyPcts(perfDays, (d) => d.startsWith(month), (id) => counted.has(id), EFFICIENCY_MIN_RANK_MINUTES);
       bands = countEfficiencyBands(people.map((x) => x.pct));
     } catch (e) {
-      bandsError = e instanceof Error ? e.message : String(e);
+      console.error("[board-report] efficiency bands:", e);
+      bandsError = "the system gave no answer";
     }
     return {
       ok: true,
@@ -173,41 +223,22 @@ export async function loadBoardSources(c: Context<Env>, month: string, todayYmd:
     }
   })();
 
-  // The Forecast Balance Sheet (owner 2026-11-24 「board report 跟着原本的改」):
-  // the report month (worked out from the month-end before it with that
-  // month's Forecast P&L) and the months ahead (from last month-end). Same
-  // reads and maths as the Financial Dashboard's Balance Sheet card.
-  const bsForecast = guarded<Record<string, DashBsFigures>>(async () => {
-    const out: Record<string, DashBsFigures> = {};
-    const one = async (q: string) => {
-      const fc = dataOf(await get<{ data?: BsForecastPayload }>(accounting, `/bs-forecast${q}`));
-      if (!fc.ok || !fc.data?.months) return;
-      const op = dataOf(await get<{ data?: { balanceSheet?: BsMonthEntry[] } }>(accounting, `/pl?period=${fc.data.startYm}`));
-      if (!op.ok || !Array.isArray(op.data?.balanceSheet)) return;
-      const figs = dashBsForecast(fc.data, op.data.balanceSheet);
-      for (const [ym, f] of Object.entries(figs)) if (!out[ym]) out[ym] = f;
-    };
-    await one(`?start=${month}`);
-    await one("");
-    return Object.keys(out).length ? { ok: true, data: out } : { ok: false, error: "No Forecast Balance Sheet" };
-  });
-
   const [dashboard, plMonthly, plCur, plPrev, cashflow, cashForecast, ov, revCur, revPrev, newModels, stockTake, defectsR, workforceR, notesR, bsForecastR] = await Promise.all([
-    get<{ data?: DashPayload }>(accounting, `/dashboard?granularity=month&from=${w.dashFrom}&to=${w.dashTo}`).then(dataOf),
-    get<{ data?: PlMonthlyPayload }>(accounting, `/pl-monthly?anchor=${month}`).then(dataOf),
-    get<{ data?: PlPayload }>(accounting, `/pl?period=${month}`).then(dataOf),
-    get<{ data?: PlPayload }>(accounting, `/pl?period=${w.prev}`).then(dataOf),
-    get<{ data?: CfPayload }>(accounting, `/cashflow-statement?period=${month}`).then(dataOf),
-    get<{ data?: CfPayload }>(accounting, `/cashflow-forecast?period=${w.running}`).then(dataOf),
-    get<OverviewPayload>(overview, `/?period=${month}&dayCopy=1`).then(bodyOf),
-    get<RevSplitPayload>(overview, `/revenue-split?period=${month}`).then(bodyOf),
-    get<RevSplitPayload>(overview, `/revenue-split?period=${w.prev}`).then(bodyOf),
+    parts.dashboard(),
+    parts.plMonthly(),
+    parts.plCur(),
+    parts.plPrev(),
+    parts.cashflow(),
+    parts.cashForecast(),
+    parts.overview(),
+    parts.revSplitCur(),
+    parts.revSplitPrev(),
     get<{ data?: NewModelsPayload }>(products, `/new-models?from=${w.newModelsFrom}&to=${w.newModelsTo}`).then(dataOf),
     get<{ data?: StockTakeCheck }>(accounting, `/stock-take/check?ym=${month}`).then(dataOf),
     defects,
     workforce,
     notes,
-    bsForecast,
+    parts.bsForecast(),
   ]);
   const headcountR = await headcount;
 

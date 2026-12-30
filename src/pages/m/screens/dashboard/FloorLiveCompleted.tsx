@@ -164,7 +164,7 @@ export function CompletedDetail({ target, data, onClose }: { target: CompletedTa
   const title = `${target.name} — completed`;
   return createPortal(
     <div role="dialog" aria-modal="true" aria-label={title} style={{ position: "fixed", inset: 0, zIndex: 200, background: `linear-gradient(180deg,${mixInto("#C9A961", 16)} 0%,${M.paper} 40%)`, color: M.raisin, display: "flex", flexDirection: "column", fontFamily: "system-ui,-apple-system,'Segoe UI',Roboto,sans-serif" }}>
-      <div style={{ flex: "none", height: "env(safe-area-inset-top, 0px)" }} />
+      <div style={{ flex: "none", height: "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))" }} />
       <div style={{ flex: "none", display: "flex", alignItems: "center", gap: 4, height: 52, padding: "0 14px 0 8px", width: "100%", maxWidth: 820, margin: "0 auto", boxSizing: "border-box" }}>
         <button ref={backRef} type="button" onClick={onClose} aria-label="Back" style={{ width: 44, height: 44, border: "none", background: "none", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: M.raisin }}>
           <ChevronLeft size={24} strokeWidth={1.9} />

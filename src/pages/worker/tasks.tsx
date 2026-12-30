@@ -6,6 +6,7 @@ import type { OutsourceIssue } from "@/api/lib/outsource-issue";
 import { useT } from "@/lib/worker-i18n";
 import { countTasks, daysHeldText, formatIssueDateTime, formatPiece } from "@/lib/outsource-issue-format";
 import type { Translate } from "@/lib/outsource-issue-format";
+import { WorkerNotLoaded, WorkerSlowLoad } from "@/components/worker/slow-load";
 import { useOutsourceTasks } from "./use-outsource-tasks";
 
 const STATUS_CHIP: Record<OutsourceIssue["status"], { className: string; key: string }> = {
@@ -45,32 +46,14 @@ function TaskCard({ issue, t }: { issue: OutsourceIssue; t: Translate }): JSX.El
 
 export default function WorkerTasksPage(): JSX.Element {
   const t = useT();
-  const { state, reload } = useOutsourceTasks();
+  const { data, loading, gone, lost, again } = useOutsourceTasks();
   const [isDoneOpen, setIsDoneOpen] = useState(false);
 
-  if (state.kind === "loading") {
-    return <div className="pt-8 text-center text-[#5A5550]">{t("common.loading")}</div>;
-  }
-  if (state.kind === "forbidden") {
-    return <div className="pt-8 text-center text-[#5A5550]">{t("tasks.notAvailable")}</div>;
-  }
-  if (state.kind === "error") {
-    return (
-      <div role="alert" className="space-y-3 pt-8 text-center">
-        <p className="text-[#9A3A2D]">{t("tasks.loadError")}</p>
-        <p className="break-words text-xs text-[#8A8680]">{state.message}</p>
-        <button
-          type="button"
-          onClick={reload}
-          className="h-11 rounded-lg border border-[#6B5C32] px-5 font-semibold text-[#6B5C32]"
-        >
-          {t("tasks.retry")}
-        </button>
-      </div>
-    );
-  }
+  if (loading) return <WorkerSlowLoad loading onRetry={again} t={t} />;
+  if (gone) return <div className="pt-8 text-center text-[#5A5550]">{t("tasks.notAvailable")}</div>;
+  if (!data) return <WorkerNotLoaded lost={lost} onRetry={again} t={t} />;
 
-  const { incomplete, completedRecent } = state;
+  const { incomplete, completedRecent } = data;
   return (
     <div className="space-y-4 pb-24">
       <div>

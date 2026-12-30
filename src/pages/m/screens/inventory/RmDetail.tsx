@@ -30,8 +30,7 @@ import { useInvToast } from "./inv-toast";
 import { ReduceStockSheet } from "./ReduceStockSheet";
 
 const MOVES_PAGE = 20;
-
-const USED_IN_AVAILABLE = false;
+const USED_PAGE = 20;
 
 export function RmDetail({ id }: { id: string }) {
   const perms = useInvPerms();
@@ -39,12 +38,10 @@ export function RmDetail({ id }: { id: string }) {
   const doc = useCachedJson<{ success?: boolean; data?: Raw }>(URLS.rmOne(id));
   const rm = useMemo(() => (doc.data?.data ? toRm(doc.data.data) : null), [doc.data]);
   const b = useBreakdown("RM", id);
-  // Phase 11 (B11-4): the server read answers 500 for every material (its SQL joins a
-  // column the legacy bom_components table does not have), so it is not called until
-  // the backend is fixed. Flip USED_IN_AVAILABLE then; the block below is unchanged.
-  const usedRes = useCachedJson<{ data?: { products?: unknown } }>(rm && USED_IN_AVAILABLE ? URLS.usedIn(id) : null);
+  const usedRes = useCachedJson<{ data?: { products?: unknown } }>(rm ? URLS.usedIn(id) : null);
   const supRes = useCachedJson<unknown>(rm && rm.itemCode !== "—" ? URLS.suppliers(rm.itemCode) : null);
   const [movesShown, setMovesShown] = useState(MOVES_PAGE);
+  const [usedShown, setUsedShown] = useState(USED_PAGE);
   const [reducing, setReducing] = useState(false);
   const showDock = !!rm && !perms.loading && perms.module;
   const toast = useInvToast(showDock);
@@ -147,15 +144,16 @@ export function RmDetail({ id }: { id: string }) {
         </>
       ) : null}
 
-      {!USED_IN_AVAILABLE ? (
-        <>
-          <Label t="USED IN PRODUCTS" />
-          <StateLine>Product usage is currently unavailable.</StateLine>
-        </>
-      ) : usedIn.length ? (
+      {usedIn.length ? (
         <>
           <Label t="USED IN PRODUCTS" r={String(usedIn.length)} />
-          <Rows rows={usedIn.map((p) => ({ k: str(p, "productCode", "product_code"), v: str(p, "productName", "product_name") }))} />
+          <Rows
+            rows={usedIn.slice(0, usedShown).map((p) => ({
+              k: str(p, "productCode", "product_code"),
+              v: [str(p, "productName", "product_name"), num(p, "qtyPerUnit") > 0 ? `${num(p, "qtyPerUnit")} ${str(p, "unit")}`.trim() + " each" : ""].filter(Boolean).join(" · "),
+            }))}
+          />
+          {usedIn.length > usedShown ? <MoreButton left={usedIn.length - usedShown} onTap={() => setUsedShown((v) => v + USED_PAGE)} /> : null}
         </>
       ) : usedRes.failure && usedRes.failure.status !== 403 ? (
         <>

@@ -16,8 +16,11 @@
 // layout (the prior single-form version made batch entry tedious).
 // ---------------------------------------------------------------------------
 import { useCallback, useMemo, useState, useRef } from "react";
+import { Link } from "react-router-dom";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
+import { useOlderList } from "@/lib/use-older-list";
+import { ShowOlder } from "@/components/ui/show-older";
 import { humanizeError } from "@/lib/humanize-error";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -26,6 +29,7 @@ import { MoneyInput } from "@/components/ui/money-input";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/components/ui/toast";
 import { formatCurrency } from "@/lib/utils";
+import { wentToLines, type WentTo } from "@/lib/adjustment-orders";
 import { getCurrentUser } from "@/lib/auth";
 import { useIdempotencyKeys } from "@/lib/idempotency-key";
 import { Plus, Trash2, History, Save } from "lucide-react";
@@ -75,6 +79,8 @@ type AdjustmentRow = {
   adjustedBy: string;
   adjustedByName: string;
   adjustedAt: string;
+  /** Pieces put in without an order: which order took them since. */
+  wentTo?: WentTo;
 };
 
 type RawMaterialOpt = {
@@ -252,16 +258,33 @@ export default function StockAdjustmentsPage() {
   );
   const shelfList = useMemo(() => shelfResp?.data ?? [], [shelfResp]);
   const spareOnHand = useMemo(() => onHandResp?.data ?? [], [onHandResp]);
+  // History dates (Malaysia days). Both empty = the newest 500.
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const range = new URLSearchParams([["from", from], ["to", to]].filter(([, v]) => v)).toString();
+  const historyUrl = `/api/stock-adjustments${range ? `?${range}` : ""}`;
   const { data: historyResp, loading: historyLoading, error: historyError, refresh: refreshHistory } = useCachedJson<{
     data?: AdjustmentRow[];
-  }>("/api/stock-adjustments");
+    nextCursor?: string | null;
+  }>(historyUrl);
+  const older = useOlderList<AdjustmentRow>(historyUrl, historyResp);
 
   const rmList = useMemo(
     () => (rmResp?.data ?? []).filter((r) => !r.itemCode.includes("~MERGED~")),
     [rmResp],
   );
   const wipList = useMemo(() => wipResp?.data ?? [], [wipResp]);
-  const history = useMemo(() => historyResp?.data ?? [], [historyResp]);
+  const history = older.rows;
+  const dateFields = (
+    <div className="flex flex-wrap items-center gap-2">
+      {([["From", from, setFrom], ["To", to, setTo]] as const).map(([label, value, set]) => (
+        <label key={label} className="flex items-center gap-1 text-xs text-[#6B7280]">
+          {label}
+          <Input type="date" value={value} onChange={(e) => set(e.target.value)} className="h-7 w-36 text-xs px-2" />
+        </label>
+      ))}
+    </div>
+  );
 
   // Window the adjustment-history table so a long ledger stays light.
   const historyScrollRef = useRef<HTMLDivElement>(null);
@@ -617,8 +640,11 @@ export default function StockAdjustmentsPage() {
           onSave={() => void handleSubmitAll()}
           history={history.map((h) => ({
             id: h.id, when: dateLabel(h.adjustedAt), code: h.itemCode, name: h.itemName, qty: h.direction === "IN" ? Math.abs(h.qtyDelta) : -Math.abs(h.qtyDelta),
-            reason: REASON_OPTIONS.find((r) => r.value === h.reason)?.label ?? h.reason, by: h.adjustedByName, notes: h.notes,
+            reason: REASON_OPTIONS.find((r) => r.value === h.reason)?.label ?? h.reason, by: h.adjustedByName, notes: h.notes, went: wentToLines(h.wentTo),
           }))}
+          historyDates={dateFields}
+          historyOlder={<ShowOlder list={older} />}
+          historyEmpty={range ? "No adjustments in these dates." : "No adjustments yet."}
         />
       ) : (
       <Card>
@@ -942,18 +968,24 @@ export default function StockAdjustmentsPage() {
       {/* ---------- History ---------- */}
       {!phone && <Card>
         <CardHeader className="pb-3">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between flex-wrap gap-2">
             <CardTitle className="flex items-center gap-2">
               <History className="h-4 w-4" /> Adjustment History
             </CardTitle>
-            <span className="text-xs text-[#6B7280]">Last {history.length} entries</span>
+            {dateFields}
+            <span className="text-xs text-[#6B7280]">{!historyResp ? "" : range ? `${history.length} entries` : `Last ${history.length} entries`}</span>
           </div>
         </CardHeader>
         <CardContent>
           {!historyResp && historyLoading ? (
             <p className="text-sm text-[#9CA3AF] py-8 text-center">Loading history…</p>
+          ) : !historyResp && historyError ? (
+            <p role="alert" className="text-sm text-[#9A3A2D] py-8 text-center">
+              Could not load the history. {historyError}{" "}
+              <button type="button" className="underline" onClick={refreshHistory}>Try again</button>
+            </p>
           ) : history.length === 0 ? (
-            <p className="text-sm text-[#9CA3AF] py-8 text-center">No adjustments yet.</p>
+            <p className="text-sm text-[#9CA3AF] py-8 text-center">{range ? "No adjustments in these dates." : "No adjustments yet."}</p>
           ) : (
             <div
               ref={historyScrollRef}
@@ -966,6 +998,7 @@ export default function StockAdjustmentsPage() {
                     <th className="py-2 px-2">Date</th>
                     <th className="py-2 px-2">Type</th>
                     <th className="py-2 px-2">Item</th>
+                    <th className="py-2 px-2">Order</th>
                     <th className="py-2 px-2 text-right">Δ</th>
                     <th className="py-2 px-2 text-right">Cost Impact</th>
                     <th className="py-2 px-2">Reason</th>
@@ -986,7 +1019,7 @@ export default function StockAdjustmentsPage() {
                       <>
                         {padTop > 0 && (
                           <tr aria-hidden="true">
-                            <td colSpan={8} style={{ height: padTop, padding: 0, border: 0 }} />
+                            <td colSpan={9} style={{ height: padTop, padding: 0, border: 0 }} />
                           </tr>
                         )}
                         {vItems.map((vi) => {
@@ -1005,6 +1038,17 @@ export default function StockAdjustmentsPage() {
                           {row.itemCode}
                         </div>
                         <div className="text-xs text-[#9CA3AF]">{row.itemName}</div>
+                      </td>
+                      <td className="py-2 px-2 whitespace-nowrap text-xs">
+                        {wentToLines(row.wentTo).map((w) => (
+                          <div key={w.key}>
+                            {w.salesOrderId
+                              ? <Link to={`/sales/${w.salesOrderId}`} className="font-semibold text-[#6B5C32] underline decoration-dotted">{w.text}</Link>
+                              : <span className="text-[#374151]">{w.text}</span>}
+                            {w.at && <span className="ml-1.5 text-[#9CA3AF]">{dateLabel(w.at)}</span>}
+                          </div>
+                        ))}
+                        {!row.wentTo && <span className="text-[#9CA3AF]">—</span>}
                       </td>
                       <td
                         className={`py-2 px-2 text-right font-mono ${
@@ -1037,7 +1081,7 @@ export default function StockAdjustmentsPage() {
                         })}
                         {padBottom > 0 && (
                           <tr aria-hidden="true">
-                            <td colSpan={8} style={{ height: padBottom, padding: 0, border: 0 }} />
+                            <td colSpan={9} style={{ height: padBottom, padding: 0, border: 0 }} />
                           </tr>
                         )}
                       </>
@@ -1047,6 +1091,7 @@ export default function StockAdjustmentsPage() {
               </table>
             </div>
           )}
+          <ShowOlder list={older} />
         </CardContent>
       </Card>}
     </div>

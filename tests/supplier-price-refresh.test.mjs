@@ -27,25 +27,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { OUTLIER_MULTIPLE, looksLikeOtherUnit, newestInvoicePrices } from '../src/api/lib/supplier-invoice-price.ts';
 
 const SRC = readFileSync('src/api/routes/import-completion/supplier-price-refresh.ts', 'utf8');
+// The invoice lines and the newest-price rule, shared with the prices nobody set.
+const LIB = readFileSync('src/api/lib/supplier-invoice-price.ts', 'utf8');
 const GET = SRC.slice(SRC.indexOf('app.get("/supplier-price-drift"'), SRC.indexOf('app.post("/refresh-supplier-price-list"'));
 const POST = SRC.slice(SRC.indexOf('app.post("/refresh-supplier-price-list"'));
 
 // --- the source of truth --------------------------------------------------
 test('the price comes from an accepted INVOICE, not a scan or a PO', () => {
-  assert.match(SRC, /FROM purchase_invoice_items pii/);
-  assert.match(SRC, /JOIN purchase_invoices pi ON pi\.id = pii\.pi_id/);
+  assert.match(LIB, /FROM purchase_invoice_items pii/);
+  assert.match(LIB, /JOIN purchase_invoices pi ON pi\.id = pii\.pi_id/);
+  assert.match(SRC, /newestInvoicePrices\(await loadInvoicePriceLines\(db, orgId\)\)/);
+  assert.doesNotMatch(LIB, /scan_queue|raw_json/);
   for (const wrong of ['scan_queue', 'purchase_order_items', 'raw_json']) {
     assert.equal(SRC.includes(wrong), false, `${wrong} must not be a price source here`);
   }
 });
 
 test('only real, chargeable lines are considered', () => {
-  assert.match(SRC, /pi\.status <> 'CANCELLED'/);
-  assert.match(SRC, /COALESCE\(pii\.line_type, 'STOCKED'\) = 'STOCKED'/);
-  assert.match(SRC, /pii\.unit_price_sen > 0/, 'a zero line is a delivery note, not a price');
-  assert.match(SRC, /pii\.material_code <> ''/);
+  assert.match(LIB, /pi\.status <> 'CANCELLED'/);
+  assert.match(LIB, /COALESCE\(pii\.line_type, 'STOCKED'\) = 'STOCKED'/);
+  assert.match(LIB, /pii\.unit_price_sen > 0/, 'a zero line is a delivery note, not a price');
+  assert.match(LIB, /pii\.material_code <> ''/);
 });
 
 test('the effective date is the SUPPLIER’s, never today', () => {
@@ -59,24 +64,16 @@ test('the effective date is the SUPPLIER’s, never today', () => {
 
 // --- the latest-price rule, executed -------------------------------------
 test('“latest” is the newest invoice DATE, and a tie must agree', () => {
-  // The rule the endpoint implements, run on the shape that actually occurs:
-  // several invoices over months, sometimes two on one day.
-  const pick = (lines) => {
-    const m = new Map();
-    for (const l of lines) {
-      const cur = m.get(l.code);
-      if (!cur || l.date > cur.date) m.set(l.code, { date: l.date, prices: new Set([l.sen]) });
-      else if (l.date === cur.date) cur.prices.add(l.sen);
-    }
-    return m;
-  };
-  const got = pick([
+  // Several invoices over months, sometimes two on one day.
+  const lines = [
     { code: 'NL 5/8', date: '2026-05-02', sen: 5 },
     { code: 'NL 5/8', date: '2026-08-13', sen: 5.5 },
     { code: 'NL 5/8', date: '2026-08-12', sen: 5.5 },
     { code: 'SCRW', date: '2026-08-06', sen: 2.5 },
     { code: 'SCRW', date: '2026-08-06', sen: 3 },
-  ]);
+  ];
+  const latest = newestInvoicePrices(lines.map((l) => ({ supplierId: 's', supplierName: 'S', piNo: 'PI', invoiceDate: l.date, materialCode: l.code, unitPriceSen: l.sen })));
+  const got = new Map([...latest].map(([k, v]) => [k.split('\u0000')[1], v]));
   assert.deepEqual([...got.get('NL 5/8').prices], [5.5], 'the newest wins, older is ignored');
   assert.equal(got.get('SCRW').prices.size, 2, 'a same-day disagreement stays ambiguous');
 });
@@ -99,8 +96,8 @@ test('an order-of-magnitude move is a UNIT mismatch, and is refused', () => {
   // Writing any of those into the price list would silently mis-price every
   // future order of that material by up to 300x — far worse than the stale
   // price it replaced, and invisible until someone read an invoice.
-  assert.match(SRC, /const OUTLIER_MULTIPLE = 3;/);
-  assert.match(SRC, /ratio > OUTLIER_MULTIPLE \|\| ratio < 1 \/ OUTLIER_MULTIPLE/);
+  assert.equal(OUTLIER_MULTIPLE, 3);
+  assert.match(SRC, /looksLikeOtherUnit\(paidSen, listSen\)/);
   assert.match(SRC, /per-box vs per-piece unit mismatch/);
 });
 
@@ -112,12 +109,7 @@ test('the guard measures against the LIST, not another derived number', () => {
 });
 
 test('the ratio rule, executed on the real cases', () => {
-  const M = 3;
-  const suspect = (list, paid) => {
-    if (!list) return false;
-    const r = paid / list;
-    return r > M || r < 1 / M;
-  };
+  const suspect = (list, paid) => list > 0 && looksLikeOtherUnit(paid, list);
   assert.equal(suspect(77, 23100), true, 'NON WOVEN WHITE — a roll vs a metre');
   assert.equal(suspect(2, 1800), true, 'M4X30MM — a box vs a piece');
   assert.equal(suspect(12720, 500), true, 'GALAXY-04-VIOLET — inverted');

@@ -15,14 +15,14 @@ import { loadSpareMakers, offerStock, type StockOffer } from "./work-order-stock
 import { freshReads } from "./worker-perf";
 import {
   allocateSpareToOrder, describeAllocation, loadSpareMarks,
-  type SpareActor, type SpareAllocation,
+  type SpareActor, type SpareAllocation, type SpareMark,
 } from "./spare-wip-store";
 
 /** The signed-in user. The name is looked up, never taken from the request. */
-export async function spareActor(c: Context<Env>): Promise<SpareActor> {
+export async function spareActor(c: Context<Env>, db: D1Database = c.var.DB): Promise<SpareActor> {
   const id = (c as unknown as { get: (k: string) => string | undefined }).get("userId") ?? null;
   if (!id) return { id: null, name: null };
-  const u = await c.var.DB
+  const u = await db
     .prepare("SELECT displayName, email FROM users WHERE id = ? LIMIT 1")
     .bind(id)
     .first<{ displayName: string | null; email: string | null }>();
@@ -40,9 +40,11 @@ export async function giveSpareToOrder(
   c: Context<Env>,
   salesOrderId: string,
   statusChangeId?: string | null,
-): Promise<SpareResult> {
   // Called right after the save that made the order's steps or freed the pieces.
-  const db = freshReads(c.var.DB);
+  // Never a `fewTrips` handle: a lost race has to read the held cards again.
+  db: D1Database = freshReads(c.var.DB),
+  actor?: SpareActor,
+): Promise<SpareResult> {
   let result: SpareAllocation = { used: [], failures: [] };
   try {
     const orgId = getOrgId(c);
@@ -51,7 +53,7 @@ export async function giveSpareToOrder(
     result = await allocateSpareToOrder(db, {
       orgId,
       salesOrderId,
-      actor: await spareActor(c),
+      actor: actor ?? (await spareActor(c, db)),
       afterPo: async (poId) => {
         await recomputePoStatusAndProgress(db, poId);
         await refreshCurrentDepartment(db, poId, new Date().toISOString());
@@ -154,36 +156,61 @@ export async function refreshAfterPieces(c: Context<Env>, poIds: string[], wante
 type MarkedCard = { id: string; fromSpare?: string; fromSpareOn?: string; fromSpareBy?: string; fromSpareAt?: string };
 type MarkedOrder = { id?: string; productCode?: string; jobCards?: MarkedCard[] };
 
+/** Everything the dead stock marks on screen are made of. */
+export type SpareLook = {
+  marks: Map<string, SpareMark>;
+  finished: Map<string, string>;
+  makers: Map<string, { name: string; date: string }>;
+};
+
+/** `shown` names the marks somebody will see: only their makers are looked up. */
+export async function loadSpareLook(db: D1Database, shown: (marks: Map<string, SpareMark>) => SpareMark[]): Promise<SpareLook> {
+  const [marks, finished] = await Promise.all([loadSpareMarks(db, null, "ALL"), loadDeadStockDays(db)]);
+  return { marks, finished, makers: await loadSpareMakers(db, shown(marks)) };
+}
+
+function applySpareLook(orders: MarkedOrder[], { marks, finished, makers }: SpareLook): void {
+  for (const o of orders) {
+    if (o.id && finished.has(o.id)) {
+      for (const card of o.jobCards ?? []) {
+        card.fromSpare = o.productCode || "Finished";
+        card.fromSpareOn = finished.get(o.id);
+      }
+      continue;
+    }
+    for (const card of o.jobCards ?? []) {
+      const mark = marks.get(card.id);
+      if (!mark) continue;
+      card.fromSpare = mark.wipCode;
+      const maker = makers.get(mark.useId);
+      if (maker) {
+        card.fromSpareBy = maker.name;
+        card.fromSpareAt = maker.date;
+      }
+    }
+  }
+}
+
+/** What `look` writes on the cards of each production order, as one text per order. */
+export function spareTexts(look: SpareLook): Map<string, string> {
+  const cards = new Map<string, MarkedCard[]>([...look.finished.keys()].map((poId) => [poId, [{ id: "any" }]]));
+  for (const m of look.marks.values()) cards.set(m.poId, [...(cards.get(m.poId) ?? []), { id: m.jobCardId }]);
+  const orders = [...cards].map(([id, jobCards]) => ({ id, jobCards: jobCards.sort((a, b) => (a.id < b.id ? -1 : 1)) }));
+  applySpareLook(orders, look);
+  return new Map(orders.map((o) => [o.id, JSON.stringify(o.jobCards)]));
+}
+
 /** Sets `fromSpare` (the piece's code), and who made it and when if a production
  *  order made it, on every card a spare piece finished, and on every card of an
  *  order that is itself finished dead stock. A
  *  read failure leaves the marks off; it must not take the sheet down. */
-export async function stampSpareMarks(db: D1Database, orders: MarkedOrder[]): Promise<void> {
+export async function stampSpareMarks(db: D1Database, orders: MarkedOrder[], look?: SpareLook): Promise<void> {
   if (!orders.some((o) => o.jobCards && o.jobCards.length > 0)) return;
   try {
-    const [marks, finished] = await Promise.all([loadSpareMarks(db, null, "ALL"), loadDeadStockDays(db)]);
-    if (marks.size === 0 && finished.size === 0) return;
-    const shown = orders.flatMap((o) => o.jobCards ?? []).flatMap((card) => marks.get(card.id) ?? []);
-    const makers = await loadSpareMakers(db, shown);
-    for (const o of orders) {
-      if (o.id && finished.has(o.id)) {
-        for (const card of o.jobCards ?? []) {
-          card.fromSpare = o.productCode || "Finished";
-          card.fromSpareOn = finished.get(o.id);
-        }
-        continue;
-      }
-      for (const card of o.jobCards ?? []) {
-        const mark = marks.get(card.id);
-        if (!mark) continue;
-        card.fromSpare = mark.wipCode;
-        const maker = makers.get(mark.useId);
-        if (maker) {
-          card.fromSpareBy = maker.name;
-          card.fromSpareAt = maker.date;
-        }
-      }
-    }
+    applySpareLook(
+      orders,
+      look ?? (await loadSpareLook(db, (marks) => orders.flatMap((o) => o.jobCards ?? []).flatMap((card) => marks.get(card.id) ?? []))),
+    );
   } catch (e) {
     console.error("[spare-wip] marks could not be read", e);
   }

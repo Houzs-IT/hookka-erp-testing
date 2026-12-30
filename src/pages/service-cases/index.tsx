@@ -24,6 +24,10 @@ import {
   useCachedJson,
   invalidateCachePrefix,
 } from "@/lib/cached-fetch";
+import { useSoSearch } from "@/lib/use-so-search";
+import { useOlderList } from "@/lib/use-older-list";
+import { ShowOlder } from "@/components/ui/show-older";
+import { SO_ALL_STATUSES } from "@/lib/so-status";
 import { serviceCaseCountedIn, validPeriod } from "@/lib/kpi-drill";
 import {
   computeCasePipeline,
@@ -110,6 +114,7 @@ const STAGE_COLOR: Record<string, string> = {
 // Cancelled/draft orders are excluded since logging a case against
 // something that was never confirmed is almost always a mistake.
 const EXCLUDED_SOURCE_STATUSES = new Set(["DRAFT", "CANCELLED"]);
+const SOURCE_STATUSES = SO_ALL_STATUSES.filter((s) => !EXCLUDED_SOURCE_STATUSES.has(s));
 
 type ServiceCaseListItem = {
   id: string;
@@ -263,10 +268,13 @@ function ordersLabel(row: CaseRow): string {
 export default function ServiceCasesListPage() {
   const navigate = useNavigate();
   const { toast } = useToast();
-  const { data: resp, loading, refresh } = useCachedJson<{ data?: ServiceCaseListItem[] }>(
+  const { data: resp, loading, refresh } = useCachedJson<{ data?: ServiceCaseListItem[]; nextCursor?: string | null }>(
     "/api/service-cases",
   );
-  const cases = useMemo(() => resp?.data ?? [], [resp]);
+  // The grid's search box: it asks the server too once the list is cut.
+  const [search, setSearch] = useState("");
+  const list = useOlderList<ServiceCaseListItem>("/api/service-cases", resp, search);
+  const cases = list.rows;
 
   // Delivery + production dates feed the Case Pipeline derivation for EVERY
   // row (the Stage / Status Days columns), matched by salesOrderId against
@@ -362,6 +370,13 @@ export default function ServiceCasesListPage() {
       kpiPeriod ? cases.filter((c) => serviceCaseCountedIn(c, kpiPeriod)) : cases,
     [cases, kpiPeriod],
   );
+
+  // A cut list is not all the cases, so the chips read the server's count.
+  const { data: countsResp } = useCachedJson<{ data?: { all: number; byStatus: Record<string, number> } }>(
+    list.cut ? `/api/service-cases/counts${kpiPeriod ? `?period=${kpiPeriod}` : ""}` : null,
+  );
+  const counts = list.cut ? countsResp?.data : null;
+  const countsLoading = loading || (list.cut && !counts);
 
   // Index DOs / POs by salesOrderId once, so each row is an O(1) lookup
   // rather than scanning the full lists per case.
@@ -725,7 +740,7 @@ export default function ServiceCasesListPage() {
         <div className="rounded-lg border border-[#D9CEB3] bg-[#F4F0E8] px-3 py-2 flex flex-wrap items-center gap-2">
           <span className="text-xs text-[#5A5550]">
             <span className="font-semibold">KPI drill-down:</span> the{" "}
-            {casesInPeriod.length} case{casesInPeriod.length === 1 ? "" : "s"} the{" "}
+            {counts?.all ?? casesInPeriod.length} case{(counts?.all ?? casesInPeriod.length) === 1 ? "" : "s"} the{" "}
             {kpiPeriod} resolution average was taken over — closed that month,
             plus every case still open that was raised on or before it ended.
           </span>
@@ -753,9 +768,11 @@ export default function ServiceCasesListPage() {
           >
             {s === "ALL" ? "All" : statusLabel(null, s)}{" "}
             {s !== "ALL"
-              ? `(${figureOrDash(loading, casesInPeriod.filter((c) => c.status === s).length)})`
-              : `(${figureOrDash(loading, casesInPeriod.length)})`}
+              ? `(${figureOrDash(countsLoading, counts ? (counts.byStatus[s] ?? 0) : casesInPeriod.filter((c) => c.status === s).length)})`
+              : `(${figureOrDash(countsLoading, counts ? counts.all : casesInPeriod.length)})`}
             {(() => {
+              // Overdue is worked out from the loaded rows: no figure for a cut list.
+              if (list.cut) return null;
               const n = allRows.filter((r) => r.overdue && (s === "ALL" || r.status === s)).length;
               return n > 0 ? <span className="ml-1 text-[#9A3A2D] font-semibold">· {n} overdue</span> : null;
             })()}
@@ -771,7 +788,7 @@ export default function ServiceCasesListPage() {
           }`}
           title="Show only cases past their stage's target"
         >
-          Overdue only ({figureOrDash(loading, allRows.filter((r) => r.overdue).length)})
+          Overdue only{list.cut ? "" : ` (${figureOrDash(loading, allRows.filter((r) => r.overdue).length)})`}
         </button>
       </div>
 
@@ -797,16 +814,21 @@ export default function ServiceCasesListPage() {
             virtualize
             maxHeight="calc(100vh - 320px)"
             emptyMessage={
-              cases.length === 0
+              list.searchPending
+                ? "Searching older cases…"
+                : cases.length === 0
                 ? "No service cases yet — click 'New Service Case' to log the first one."
                 : "No cases in this status."
             }
             valueFilterKey={`${statusFilter}${overdueOnly ? ":overdue" : ""}`}
             onRowClick={(row) => navigate(`/service-cases/${row.id}`)}
             onFilteredDataChange={setExportRows}
+            onSearchChange={setSearch}
+            alwaysSearchKeys={list.cut ? ["customerPO", "externalRef"] : undefined}
           />
         </CardContent>
       </Card>
+      <ShowOlder list={list} />
 
       {targetsOpen && (
         <StageTargetsModal
@@ -851,6 +873,17 @@ type SalesOrderApi = {
   customerSOId?: string;
   reference?: string;
 };
+const soOption = (s: SalesOrderApi): SourceOrderOption => ({
+  id: s.id,
+  customerName: s.customerName,
+  status: s.status,
+  companyOrderId: s.companySOId ?? "",
+  // The create form writes the *Id variants; OCR fills the plain
+  // ones — surface whichever is set so either entry path matches.
+  customerPO: s.customerPOId || s.customerPO || "",
+  customerSO: s.customerSOId || s.customerSO || "",
+  reference: s.reference ?? "",
+});
 type ConsignmentOrderApi = {
   id: string;
   customerName: string;
@@ -892,8 +925,7 @@ type RepairComponentOption = {
 // One pick stored on an affectedProducts entry.
 type AffectedComponentPick = { key: string; label: string; qty: number };
 type SourceOrderDetailApi = {
-  data?: {
-    id: string;
+  data?: SalesOrderApi & {
     items?: SourceOrderItemApi[];
   };
 };
@@ -1050,7 +1082,9 @@ export function CreateServiceCaseModal({
     { onClose, busy: submitting },
   );
 
-  const { data: soResp, loading: soLoading } = useCachedJson<{ data?: SalesOrderApi[] }>("/api/sales-orders");
+  const so = useSoSearch<SalesOrderApi>(sourceType === "SO", sourceQuery, SOURCE_STATUSES);
+  // The chosen order stays chosen whatever is searched next.
+  const [picked, setPicked] = useState<SourceOrderOption | null>(null);
   const { data: coResp, loading: coLoading } = useCachedJson<{ data?: ConsignmentOrderApi[] }>("/api/consignment-orders");
   const { data: customersResp } = useCachedJson<{
     data?: Array<{ id: string; code: string; name: string; phone?: string | null }>;
@@ -1104,19 +1138,9 @@ export function CreateServiceCaseModal({
 
   const sourceOptions: SourceOrderOption[] = useMemo(() => {
     if (sourceType === "SO") {
-      return (soResp?.data ?? [])
+      return (so.rows ?? [])
         .filter((s) => !EXCLUDED_SOURCE_STATUSES.has(s.status))
-        .map((s) => ({
-          id: s.id,
-          customerName: s.customerName,
-          status: s.status,
-          companyOrderId: s.companySOId ?? "",
-          // The create form writes the *Id variants; OCR fills the plain
-          // ones — surface whichever is set so either entry path matches.
-          customerPO: s.customerPOId || s.customerPO || "",
-          customerSO: s.customerSOId || s.customerSO || "",
-          reference: s.reference ?? "",
-        }));
+        .map(soOption);
     }
     if (sourceType === "CO") {
       return (coResp?.data ?? [])
@@ -1134,9 +1158,13 @@ export function CreateServiceCaseModal({
         }));
     }
     return [];
-  }, [sourceType, soResp, coResp]);
+  }, [sourceType, so.rows, coResp]);
 
-  const selectedSource = sourceOptions.find((s) => s.id === sourceId);
+  // An order named by the page that opened this form is not in the searched rows: its detail is.
+  const preset = sourceType === "SO" && sourceDetail?.data?.id === sourceId ? sourceDetail.data : null;
+  const selectedSource =
+    sourceOptions.find((s) => s.id === sourceId) ??
+    (picked?.id === sourceId ? picked : preset && !EXCLUDED_SOURCE_STATUSES.has(preset.status) ? soOption(preset) : undefined);
 
   function toggleAffectedProduct(item: SourceOrderItemApi) {
     const productId = item.productId ?? "";
@@ -1389,11 +1417,13 @@ export function CreateServiceCaseModal({
                   onQueryChange={setSourceQuery}
                   options={sourceOptions}
                   onPick={(id) => {
+                    setPicked(sourceOptions.find((o) => o.id === id) ?? null);
                     setSourceId(id);
                     setAffectedProducts([]);
                     setFormError(null);
                   }}
-                  loading={sourceType === "SO" ? soLoading : coLoading}
+                  loading={sourceType === "SO" ? so.loading : coLoading}
+                  searched={sourceType === "SO" ? { total: so.total, failed: so.failed } : undefined}
                 />
               )}
             </div>
@@ -1630,17 +1660,20 @@ export function CreateServiceCaseModal({
 }
 
 function SourceSearchPicker({
-  query, onQueryChange, options, onPick, loading,
+  query, onQueryChange, options, onPick, loading, searched,
 }: {
   query: string;
   onQueryChange: (q: string) => void;
   options: SourceOrderOption[];
   onPick: (id: string) => void;
   loading?: boolean;
+  /** `options` are what the server found for `query` (sales orders); `total` is how many there are in all. */
+  searched?: { total: number; failed: boolean };
 }) {
   const q = query.trim().toLowerCase();
   const filtered = useMemo(() => {
     if (!q) return [];
+    if (searched) return options.slice(0, 15);
     // Matches our order id, customer name, AND the customer-side document
     // numbers (PO / SO / reference) — customers quote their own paperwork
     // when they report an issue (2026-06-12, mirrors the Copy-from lookup).
@@ -1654,7 +1687,7 @@ function SourceSearchPicker({
           o.reference.toLowerCase().includes(q),
       )
       .slice(0, 15);
-  }, [options, q]);
+  }, [options, q, searched]);
 
   // Placeholder used to read "(N shipped)" but cases can be opened against
   // any non-DRAFT/CANCELLED order, so "shipped" was misleading. Now shows
@@ -1663,7 +1696,7 @@ function SourceSearchPicker({
   // fetching. (Bug #11 — 2026-04-29)
   const placeholder = loading
     ? "Loading orders…"
-    : `Type SO# / customer / customer PO / reference… (${options.length} available)`;
+    : `Type SO# / customer / customer PO / reference… (${searched?.total ?? options.length} available)`;
 
   return (
     <div className="space-y-1">
@@ -1680,6 +1713,8 @@ function SourceSearchPicker({
             <div className="p-2 text-xs text-[#9CA3AF] flex items-center gap-1">
               <Loader2 className="h-3 w-3 animate-spin" /> Loading orders…
             </div>
+          ) : searched?.failed ? (
+            <div role="alert" className="p-2 text-xs text-[#9A3A2D]">Couldn't search the orders. Type again to retry.</div>
           ) : filtered.length === 0 ? (
             <div className="p-2 text-xs text-[#9CA3AF]">No matches for "{q}".</div>
           ) : (

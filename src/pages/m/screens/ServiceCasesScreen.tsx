@@ -40,6 +40,8 @@ import { Chip, IconBtn, IconTile, Msg, Note, Pill, RefChip, SearchField, StageBa
 import { CaseFilterSheet } from "./cases/CaseFilterSheet";
 import { EMPTY_FILTERS, SORT_LABEL, filterCount, matchesCase, sortCases, type CaseFilters } from "./cases/case-filters";
 import { useCaseRows } from "./cases/use-case-rows";
+import { useCachedJson } from "@/lib/cached-fetch";
+import { ShowOlder } from "@/components/ui/show-older";
 import { useCasePerms, useCaseToast } from "./cases/case-hooks";
 import { QuickReport } from "./cases/QuickReport";
 import { useBack } from "../lib/use-back";
@@ -52,8 +54,8 @@ export function ServiceCasesScreen() {
   const { mode } = useResponsiveLayout();
   const perms = useCasePerms();
   const toast = useCaseToast();
-  const { rows, loading, error, stageReady, stageFailed, stageTargets, now } = useCaseRows();
   const [q, setQ] = useState("");
+  const { rows, list, loading, error, stageReady, stageFailed, stageTargets, now } = useCaseRows(q);
   const dq = useDebounced(q).trim().toLowerCase();
   const [chip, setChip] = useState<"ALL" | CaseStatus>("ALL");
   const [filters, setFilters] = useState<CaseFilters>(EMPTY_FILTERS);
@@ -64,12 +66,22 @@ export function ServiceCasesScreen() {
   const overdueCount = useMemo(() => rows.filter((r) => r.overdue).length, [rows]);
   const targetsUnavailable = stageTargets.status === "unavailable";
 
-  // Counts are taken before search + filters (desktop casesInPeriod).
-  const counts = useMemo(() => {
+  // Counts are taken before search + filters (desktop casesInPeriod). A cut
+  // list is not all the cases, so then they are the server's.
+  const { data: countsResp } = useCachedJson<{ data?: { all: number; byStatus: Record<string, number> } }>(
+    list.cut ? "/api/service-cases/counts" : null,
+  );
+  const loadedCounts = useMemo(() => {
     const c: Record<string, number> = { ALL: rows.length };
     for (const s of CASE_STATUSES) c[s] = rows.filter((r) => r.status === s).length;
     return c;
   }, [rows]);
+  const serverCounts = countsResp?.data;
+  const counts: Record<string, number | undefined> = !list.cut
+    ? loadedCounts
+    : serverCounts
+      ? Object.fromEntries([["ALL", serverCounts.all], ...CASE_STATUSES.map((s) => [s, serverCounts.byStatus[s] ?? 0])])
+      : {};
 
   const shown = useMemo(() => {
     const byChip = chip === "ALL" ? rows : rows.filter((r) => r.status === chip);
@@ -98,8 +110,10 @@ export function ServiceCasesScreen() {
   if (filters.overdue) activeChips.push({ label: "Overdue only", clear: () => setFilters({ ...filters, overdue: false }) });
   if (filters.sort !== "created") activeChips.push({ label: `Sort: ${SORT_LABEL[filters.sort]}`, clear: () => setFilters({ ...filters, sort: "created" }) });
 
-  const emptyCopy = narrowed
-    ? { icon: SearchX, title: "No cases match", text: "Try a different search or clear the filters. Only loaded cases are searched." }
+  const emptyCopy = list.searchPending
+    ? { icon: SearchX, title: "Searching…", text: "Looking through the older cases too." }
+    : narrowed
+    ? { icon: SearchX, title: "No cases match", text: list.cut ? "Try a different search or clear the filters." : "Try a different search or clear the filters. Only loaded cases are searched." }
     : rows.length === 0
       ? { icon: LifeBuoy, title: "No service cases yet", text: "Cases you open from a sales order, consignment order or external report will show here." }
       : { icon: Inbox, title: `No ${STATUS_LABEL[chip as CaseStatus]?.toLowerCase() ?? ""} cases`, text: "Pick another status to see more cases." };
@@ -145,7 +159,7 @@ export function ServiceCasesScreen() {
 
           <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 18px 4px" }}>
             <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: "1px", color: CC.brown, whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
-              {shown.length} CASE{shown.length === 1 ? "" : "S"}{stageTargets.status === "ready" && overdueCount > 0 ? <span style={{ color: CC.danger }}> · {overdueCount} OVERDUE</span> : null}
+              {shown.length} CASE{shown.length === 1 ? "" : "S"}{list.cut && !narrowed ? " LOADED" : ""}{!list.cut && stageTargets.status === "ready" && overdueCount > 0 ? <span style={{ color: CC.danger }}> · {overdueCount} OVERDUE</span> : null}
             </span>
             <span style={{ flex: 1, minWidth: 8, height: 1, background: "#E6E0D9" }} />
             <button
@@ -193,12 +207,13 @@ export function ServiceCasesScreen() {
                 <MoreRows hidden={page.hidden} onMore={page.more} />
               </div>
               <div style={{ margin: "16px 18px 0" }}>
-                <Note>{rows.length >= LIST_CAP ? `Newest ${LIST_CAP} cases loaded. Search and export cover loaded cases.` : `${rows.length} case${rows.length === 1 ? "" : "s"} loaded. Search and export cover loaded cases.`}{stageFailed ? " Some stage data couldn’t be loaded, so stages and ages may be incomplete." : !stageReady ? " Stages are still updating…" : ""}</Note>
+                <Note>{list.cut ? `${rows.length} cases loaded. Search also finds older ones; export covers loaded cases.` : `${rows.length} case${rows.length === 1 ? "" : "s"} loaded. Search and export cover loaded cases.`}{stageFailed ? " Some stage data couldn’t be loaded, so stages and ages may be incomplete." : !stageReady ? " Stages are still updating…" : ""}</Note>
                 {targetsUnavailable ? <div style={{ marginTop: 8 }}><Note icon={Info}>Stage targets couldn’t be loaded, so overdue status is unavailable. It isn’t estimated.</Note></div> : null}
               </div>
               <div style={{ height: 120 }} />
             </>
           )}
+          {!loading && !error ? <div style={{ paddingBottom: list.hasOlder || list.searchFailed ? 96 : 0 }}><ShowOlder list={list} /></div> : null}
         </div>
       )}
 
@@ -215,7 +230,7 @@ export function ServiceCasesScreen() {
           </button>
         </div>
         <div style={{ margin: "12px 0 8px" }}>
-          <Note icon={Info}>Newest {LIST_CAP} cases are loaded. Search and export cover loaded cases. Export always includes all 12 desktop columns.</Note>
+          <Note icon={Info}>{list.cut ? "Show older adds older cases; search also finds them. Export covers loaded cases." : `Newest ${LIST_CAP} cases are loaded. Search and export cover loaded cases.`} Export always includes all 12 desktop columns.</Note>
         </div>
       </Sheet>
 

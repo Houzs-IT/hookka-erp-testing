@@ -1,4 +1,5 @@
-import { httpWords, serverWords } from "@/lib/humanize-error";
+import { httpWords, humanizeError, serverWords } from "@/lib/humanize-error";
+import { FrameCard } from "@/components/ui/frame-card";
 import { onPhonePage } from "@/lib/phone-page";
 import { LoadFailed } from "@/components/load-failed";
 import { useState, useEffect, useMemo, useCallback, type ReactNode } from "react";
@@ -1058,7 +1059,7 @@ function MaintenanceView() {
         (v?.variantBomDefaults as Record<string, { defaultBom?: string; unitM3?: number }> | undefined) ?? {},
       );
     });
-    void cachedFetchJson<{ data?: { productCode: string; category: string }[] }>("/api/bom/templates")
+    void cachedFetchJson<{ data?: { productCode: string; category: string }[] }>("/api/bom/templates?view=names")
       .then((d) => setBomTemplateList(d?.data ?? []))
       .catch(() => {});
     void cachedFetchJson<{ data?: { itemCode: string; description: string }[] }>("/api/raw-materials?status=ACTIVE")
@@ -2790,7 +2791,7 @@ export default function ProductsPage() {
       if (cData?.success) setConfigs(cData.data as ProductDeptConfig[]);
       setProductsLoadError(listLoadError(pData, null));
     } catch (err) {
-      setProductsLoadError(err instanceof Error && err.message ? err.message : "Couldn't reach the server.");
+      setProductsLoadError(humanizeError(err, "Couldn't reach the server."));
     } finally {
       setLoading(false);
     }
@@ -3844,8 +3845,10 @@ export default function ProductsPage() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-64 text-[#6B7280]">
-        Loading products...
+      <div className="space-y-6">
+        <h1 className="text-xl font-bold text-[#111827]">Products</h1>
+        <p className="sr-only" role="status">Loading…</p>
+        <FrameCard title="SKU Master" columns={["Product Code", "Description", "Category", "Size"]} rows={8} />
       </div>
     );
   }

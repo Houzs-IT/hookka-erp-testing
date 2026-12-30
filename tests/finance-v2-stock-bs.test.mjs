@@ -22,8 +22,10 @@ const bs = body("BalanceSheetTab");
 test("Stock Summary: same calls; TOTAL STOCK from the server's three figures; no ✓ verdict", () => {
   assert.match(stock, /useReport<[\s\S]*?\(\s*`\/api\/accounting\/stock-summary\?period=\$\{month\}`\)/);
   assert.match(stock, /useReport<[\s\S]*?\(\s*`\/api\/accounting\/cost-by-line\?period=\$\{month\}`\)/);
-  assert.match(stock, /const stockOpening = data \? data\.totals\.openingSen \+ data\.wip\.openingSen \+ data\.fg\.openingSen : 0;/);
-  assert.match(stock, /const stockClosing = data \? data\.totals\.closingSen \+ data\.wip\.closingSen \+ data\.fg\.closingSen : 0;/);
+  assert.match(stock, /\{ openingSen: stockOpening, closingSen: stockClosing \} = stockTotals\(data\)/);
+  const totals = readFileSync("src/lib/finance-report-exports.ts", "utf8");
+  assert.match(totals, /openingSen: data \? data\.totals\.openingSen \+ data\.wip\.openingSen \+ data\.fg\.openingSen : 0,/);
+  assert.match(totals, /closingSen: data \? data\.totals\.closingSen \+ data\.wip\.closingSen \+ data\.fg\.closingSen : 0,/);
   assert.match(stock, /<td>TOTAL STOCK<\/td>/);
   assert.doesNotMatch(stock, /balances ✓|r\.balanced/, "no verification that cannot fail (BUG-2026-08-13-093)");
   assert.doesNotMatch(stock, /<CheckStrip/);
@@ -34,7 +36,7 @@ test("Stock Summary: month stepper and download on the title row, the frame", ()
   assert.match(bar, /<PeriodStepper value=\{month\} options=\{monthOpts\}/);
   assert.match(bar, /\{data && <DownloadMenu items=\{downloads\} \/>\}/);
   assert.match(stock, /<ReportFrame\n\s*company=\{COMPANY\.HOOKKA\.name\}/);
-  assert.match(stock, /<WipDetailCard month=\{month\} reloadKey=\{0\} \/>/, "the WIP card stays under the summary (by production order since item 12 — tests/wip-by-production-order.test.mjs)");
+  assert.match(stock, /<WipDetailCard month=\{month\} \/>/, "the WIP card stays under the summary (by production order since item 12 — tests/wip-by-production-order.test.mjs)");
 });
 
 test("Balance Sheet: the design's arrangement (owner 2026-10-17) from the same call and sections", () => {

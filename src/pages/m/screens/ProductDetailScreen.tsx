@@ -22,6 +22,7 @@
 //   • BOM / files / history — the same reads and the same upload call as the
 //                   generic detail. No BOM "Active" status (not in the data).
 // ===========================================================================
+import { productPicture } from "@/lib/product-picture";
 import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -307,7 +308,7 @@ function HeroCard({
         {photo.show ? (
           <>
             <img
-              src={`/api/files/${encodeURIComponent(coverId as string)}/download`}
+              src={productPicture(coverId as string)}
               alt={`${p.name || p.code} family photo`}
               decoding="async"
               className="m-no-invert"
@@ -555,7 +556,7 @@ function FamilyCard({
       >
         {photo.show ? (
           <img
-            src={`/api/files/${encodeURIComponent(coverId as string)}/download`}
+            src={productPicture(coverId as string)}
             alt=""
             loading="lazy"
             decoding="async"

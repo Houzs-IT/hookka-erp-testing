@@ -13,13 +13,19 @@ import type { Env } from "../worker";
 import { resolveWorkerToken } from "../routes/worker-auth";
 import { freshReads } from "./db-reads";
 import { BULK_CARDS, openBulkScan } from "./scan-bulk";
-import { checkWorkerScanGate } from "./scan-gate";
+import { decideScanGate, decideSharedScan, loadScanDay, type SharedHalf } from "./scan-gate";
 import { resolveSewingScope, sharedScanDept } from "./sewing-scope";
 import { DEFAULT_ORG_ID } from "./tenant";
+import { DEAD_STOCK_LOCKED } from "./dead-stock-marks";
+import { STEP_FROM_STOCK } from "./spare-wip-store";
 
 export const MAX_BATCH_STICKERS = 100;
 /** Stop taking new lines after this long; the phone sends the rest again. */
 const TIME_BUDGET_MS = 20 * 1000;
+/** Packing stickers saved in one go: each order with open Fibre still costs on its
+ *  own, so the time is looked at between goes. */
+const PACKING_AT_ONCE = 20;
+const TRY_AGAIN = { code: "TRY_AGAIN", error: "This piece could not be saved. Try again." };
 const ROUTES = ["scan-complete", "scan-complete-dept", "scan-complete-shared"] as const;
 
 export type BatchSticker = {
@@ -32,13 +38,20 @@ export type BatchAnswer = {
   key: string;
   ok: boolean;
   already?: boolean;
+  /** `already`, and by this worker: nobody else is told "you scanned this". */
+  mine?: boolean;
+  /** `already`: stock filled this step, nobody has to scan it. */
+  fromStock?: boolean;
   pending?: boolean;
   /** Not reached in the time: send it again. */
   notDone?: boolean;
   code?: string;
   error?: string;
-  /** Departments that must finish first (sequence lock). */
+  /** The steps that must finish first, with their piece (sequence lock). */
   blockedBy?: unknown[];
+  /** Wrong department: where the worker is. `cardDept` = the department of the card. */
+  currentDept?: string;
+  cardDept?: string;
 };
 
 type Card = { id: string; productionOrderId: string; departmentCode: string | null; wipKey: string | null; wipQty: number | null; status: string };
@@ -72,9 +85,19 @@ export function readStickers(raw: unknown): BatchSticker[] | string {
 const pieces = (c: Card): number => Math.max(1, Math.floor(Number(c.wipQty) || 1));
 const isDone = (s: string) => s === "COMPLETED" || s === "TRANSFERRED";
 
-/** For each line, the cards it finishes completely: exactly what its own route
- *  would finish. A line that would only finish part of a card is left out. */
-async function wholeCards(db: D1Database, stickers: BatchSticker[], worker: Worker): Promise<Map<string, Card[]>> {
+type ToFinish = {
+  /** Line → the cards its scan finishes. */
+  targets: Map<string, Card[]>;
+  /** Card → the pieces scanned, when its stickers name them. */
+  scanned: Map<string, number[]>;
+};
+
+/** What each line finishes: exactly what its own route would. One scanned piece
+ *  finishes its card (owner 2026-12-26). A line that names a piece its card does
+ *  not have is left to its own route, which says so. `shared` = the half of a
+ *  shared Sew / Upholstery sticker this worker finishes now; null = neither, they
+ *  are at work somewhere else (its own route says that too). */
+async function cardsToFinish(db: D1Database, stickers: BatchSticker[], shared: SharedHalf | null): Promise<ToFinish> {
   const poIds = [...new Set(stickers.map((s) => s.poId))];
   const res = await db
     .prepare(`SELECT id, productionOrderId, departmentCode, wipKey, wipQty, status FROM job_cards WHERE productionOrderId IN (${poIds.map(() => "?").join(", ")})`)
@@ -101,7 +124,8 @@ async function wholeCards(db: D1Database, stickers: BatchSticker[], worker: Work
       cards = own.filter((c) => c.departmentCode === s.body.deptCode && c.status !== "TRANSFERRED");
       if (s.body.deptCode !== "FAB_CUT" && s.body.deptCode !== "FAB_SEW") cards = [];
     } else {
-      const dept = sharedScanDept(worker);
+      if (!shared) continue;
+      const dept = shared;
       const scope = await resolveSewingScope(db, { productionOrderId: s.poId, wipKey: s.body.wipKey, pieceNo: s.body.pieceNo });
       const inScope = (c: Card) => !scope.wipKey || c.wipKey === scope.wipKey;
       cards = own.filter((c) => c.departmentCode === dept && inScope(c) && !isDone(c.status));
@@ -113,21 +137,27 @@ async function wholeCards(db: D1Database, stickers: BatchSticker[], worker: Work
     for (const c of cards) note(c, piece);
     targets.set(s.key, cards);
   }
-  const covered = (c: Card) => {
+  const numbers = (c: Card): number[] => {
     const have = scanned.get(c.id);
-    return have === "all" || (!!have && Array.from({ length: pieces(c) }, (_, i) => i + 1).every((n) => have.has(n)));
+    return have && have !== "all" ? [...have].sort((a, b) => a - b) : [];
   };
-  return new Map([...targets].filter(([, cards]) => cards.every(covered)));
+  const known = (c: Card) => numbers(c).every((n) => n <= pieces(c));
+  return {
+    targets: new Map([...targets].filter(([, cards]) => cards.every(known))),
+    scanned: new Map([...targets.values()].flat().flatMap((c) => (numbers(c).length > 0 ? [[c.id, numbers(c)] as const] : []))),
+  };
 }
 
 /** Save what can be saved together. Returns the keys that are finished. */
-async function saveTogether(c: Context<Env>, db: D1Database, workerId: string, stickers: BatchSticker[]): Promise<Set<string>> {
+async function saveTogether(c: Context<Env>, db: D1Database, workerId: string, stickers: BatchSticker[], started: number): Promise<Set<string>> {
   const worker = await db
     .prepare("SELECT departmentCode, departmentCodes FROM workers WHERE id = ?")
     .bind(workerId)
     .first<Worker>();
   if (!worker) return new Set();
-  const targets = await wholeCards(db, stickers, worker);
+  const day = await loadScanDay(db, workerId);
+  const shared = decideSharedScan(day, sharedScanDept(worker));
+  const { targets, scanned } = await cardsToFinish(db, stickers, shared.refused ? null : shared.dept);
   const byDept = new Map<string, Map<string, Card>>();
   for (const card of [...targets.values()].flat()) {
     const dept = (card.departmentCode ?? "").toUpperCase();
@@ -136,14 +166,16 @@ async function saveTogether(c: Context<Env>, db: D1Database, workerId: string, s
   const done = new Set<string>();
   for (const [dept, cards] of byDept) {
     try {
-      if (await checkWorkerScanGate(db, workerId, dept)) continue; // the route says why
+      if (decideScanGate({ ...day, cardDept: dept })) continue; // the route says why
       const bulk = await openBulkScan(c, db, {
-        orgId: DEFAULT_ORG_ID, dept, workerIds: [workerId],
-        cards: [...cards.values()].map((x) => ({ id: x.id, poId: x.productionOrderId })),
+        orgId: DEFAULT_ORG_ID, dept, workerIds: [workerId], finishOrders: dept === "PACKING",
+        cards: [...cards.values()].map((x) => ({ id: x.id, poId: x.productionOrderId, scanned: scanned.get(x.id) })),
       });
       const ready = [...cards.keys()].filter((id) => bulk.verdict(id).kind === "ready");
-      for (let i = 0; i < ready.length; i += BULK_CARDS) {
-        for (const id of await bulk.complete(ready.slice(i, i + BULK_CARDS), () => [])) done.add(id);
+      const atOnce = dept === "PACKING" ? PACKING_AT_ONCE : BULK_CARDS;
+      for (let i = 0; i < ready.length; i += atOnce) {
+        if (i > 0 && Date.now() - started > TIME_BUDGET_MS) break;
+        for (const id of await bulk.complete(ready.slice(i, i + atOnce), () => [])) done.add(id);
       }
     } catch (e) {
       console.error(`[scan-batch] ${dept} could not be saved together, one by one instead`, e);
@@ -178,30 +210,39 @@ async function makeRouteCall(c: Context<Env>, workerId: string): Promise<(s: Bat
         execCtx as never,
       );
       const json = (await res.json().catch(() => null)) as {
-        success?: boolean; code?: string; error?: string; blockedBy?: unknown[];
-        data?: { alreadyComplete?: boolean; pendingApproval?: boolean };
+        success?: boolean; code?: string; error?: string; blockedBy?: unknown[]; currentDept?: string; cardDept?: string;
+        data?: { alreadyComplete?: boolean; fromStock?: boolean; pendingApproval?: boolean; workerName?: string; completedBy?: string[] };
       } | null;
-      if (json?.success) return { key: s.key, ok: true, already: !!json.data?.alreadyComplete, pending: !!json.data?.pendingApproval };
-      if (json?.code === "ALREADY_PIC1" || json?.code === "ALREADY_PIC2") return { key: s.key, ok: true, already: true };
-      if (res.status >= 500) return { key: s.key, ok: false, error: "This piece could not be saved. Try again." };
-      return { key: s.key, ok: false, code: json?.code, error: json?.error, ...(json?.blockedBy ? { blockedBy: json.blockedBy } : {}) };
+      if (json?.success) {
+        const { alreadyComplete, fromStock, pendingApproval, workerName, completedBy } = json.data ?? {};
+        const mine = !!alreadyComplete && !!workerName && (completedBy ?? []).includes(workerName);
+        return { key: s.key, ok: true, already: !!alreadyComplete, ...(mine ? { mine } : {}), ...(fromStock ? { fromStock } : {}), pending: !!pendingApproval };
+      }
+      if (json?.code === "ALREADY_PIC1" || json?.code === "ALREADY_PIC2") return { key: s.key, ok: true, already: true, mine: true };
+      if (json?.code === STEP_FROM_STOCK.code || json?.code === DEAD_STOCK_LOCKED.code) return { key: s.key, ok: true, already: true, fromStock: true };
+      if (res.status >= 500) return { key: s.key, ok: false, ...TRY_AGAIN };
+      const { code, error, blockedBy, currentDept, cardDept } = json ?? {};
+      return {
+        key: s.key, ok: false, code, error,
+        ...(blockedBy ? { blockedBy } : {}), ...(currentDept ? { currentDept } : {}), ...(cardDept ? { cardDept } : {}),
+      };
     } catch (e) {
       console.error(`[scan-batch] ${s.route} of ${s.poId} failed`, e);
-      return { key: s.key, ok: false, error: "This piece could not be saved. Try again." };
+      return { key: s.key, ok: false, ...TRY_AGAIN };
     }
   };
 }
 
 export async function completeStickerBatch(c: Context<Env>, raw: unknown): Promise<Response> {
   const workerId = await resolveWorkerToken(c.var.DB, c.req.header("x-worker-token"));
-  if (!workerId) return c.json({ success: false, error: "Sign in again." }, 401);
+  if (!workerId) return c.json({ success: false, code: "SIGN_IN", error: "Sign in again." }, 401);
   const stickers = readStickers(raw);
   if (typeof stickers === "string") return c.json({ success: false, error: stickers }, 400);
   const started = Date.now();
   const db = freshReads(c.var.DB);
   let together = new Set<string>();
   try {
-    together = await saveTogether(c, db, workerId, stickers);
+    together = await saveTogether(c, db, workerId, stickers, started);
   } catch (e) {
     console.error("[scan-batch] could not be saved together, one by one instead", e);
   }

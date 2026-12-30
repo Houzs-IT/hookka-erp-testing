@@ -143,19 +143,71 @@ function vendorChunkOf(id: string): string | undefined {
   }
 }
 
+// ───────────────────────────────────────────────────────────────────────────
+// startupGroup — what the start-up file shares with the pages, in files of
+// their own.
+//
+// Rolldown leaves those modules INSIDE the entry. The entry names every page
+// file, so one changed page renamed the entry and, with it, the ~230 files
+// that import the entry: every release made every phone download 2 MB again
+// (BUG-2026-12-26-202245). With nothing importing the entry, a release renames
+// what changed. `check-bundle-size.mjs --edges-only` keeps it that way.
+//
+// In this order, because a group takes its modules' dependencies with it:
+//   app-data      the saved copies; nearly every page imports it
+//   app-core      any other start-up code that a page imports
+//   worker-shell  the worker app's frame and words, the part edited most
+//   app-shell     the office frame, which no page needs (except the menu list)
+// What loads other files on demand stays in the entry: it holds their names.
+// ───────────────────────────────────────────────────────────────────────────
+const STARTUP_GROUPS = ['app-data', 'app-core', 'worker-shell', 'app-shell']
+type ModuleGraph = {
+  getModuleInfo(id: string): { importers: string[]; importedIds: string[]; dynamicallyImportedIds: string[] } | null
+}
+function startupGroups(graph: ModuleGraph, main: string): Map<string, string> {
+  const start = new Set<string>()
+  const visit = (id: string) => {
+    if (start.has(id)) return
+    start.add(id)
+    graph.getModuleInfo(id)?.importedIds.forEach(visit)
+  }
+  visit(main)
+  // The modules that load files on demand, and whatever imports those.
+  const entry = new Set<string>()
+  const keep = (id: string) => {
+    if (entry.has(id) || !start.has(id)) return
+    entry.add(id)
+    graph.getModuleInfo(id)?.importers.forEach(keep)
+  }
+  for (const id of start) if (graph.getModuleInfo(id)?.dynamicallyImportedIds.length) keep(id)
+  keep(main)
+
+  const groups = new Map<string, string>()
+  for (const id of start) {
+    const file = id.replace(/\\/g, '/')
+    if (entry.has(id) || id.startsWith('\0') || !/\.[cm]?[jt]sx?$/.test(file)) continue
+    const usedByPage = graph.getModuleInfo(id)?.importers.some((i) => !start.has(i))
+    if (/\/src\/lib\/(cached-fetch|old-phones)\.ts$/.test(file)) groups.set(id, 'app-data')
+    else if (/\/(layouts\/WorkerLayout|components\/pwa-install-prompt|lib\/worker-i18n)\.tsx?$/.test(file)) groups.set(id, 'worker-shell')
+    else if (usedByPage && !file.endsWith('/components/layout/sidebar.tsx')) groups.set(id, 'app-core')
+    else groups.set(id, 'app-shell')
+  }
+  return groups
+}
+const startupOf = new WeakMap<object, Map<string, string>>()
+function startupGroup(name: string, id: string, graph: ModuleGraph): string | null {
+  let groups = startupOf.get(graph)
+  if (!groups) startupOf.set(graph, (groups = startupGroups(graph, path.resolve(__dirname, 'src/main.tsx').replace(/\\/g, '/'))))
+  return groups.get(id) === name ? name : null
+}
+
 // Plain HTTP dev server. Live-camera scanning (getUserMedia) is gated by
 // the browser to HTTPS or localhost — on LAN phones it fails silently.
 // Workers use the Upload photos path instead (multiple select + batch
 // queue), which works fine over HTTP.
 export default defineConfig({
-  // Build-time identifier injected as a global constant. Used by
-  // src/lib/cached-fetch.ts to namespace localStorage cache entries —
-  // every new build gets a unique namespace so old cached payloads from
-  // a previous deploy automatically orphan instead of haunting users
-  // through the next deploy. No manual cache-clear ever needed.
-  define: {
-    __BUILD_ID__: JSON.stringify(Date.now().toString(36)),
-  },
+  // No build id or date in the code: it would give nearly every file a new
+  // name at every release (startupGroup above).
   plugins: [react(), tailwindcss(), stripCrossorigin(), workerAssets(), mobileAssets()],
   resolve: {
     alias: {
@@ -268,16 +320,24 @@ export default defineConfig({
             },
             // A group takes its modules' dependencies with it, so `charts` swallowed React and clsx, and every screen
             // (worker phone too) then loaded all of recharts to reach them. These two claim them first.
-            { name: 'react-core', test: /node_modules[\\/](react|scheduler|clsx)[\\/]/, priority: 3, minSize: 0 },
-            { name: 'react-dom', test: /node_modules[\\/]react-dom[\\/]/, priority: 2, minSize: 0 },
+            { name: 'react-core', test: /node_modules[\\/](react|scheduler|clsx)[\\/]/, priority: 13, minSize: 0 },
+            { name: 'react-dom', test: /node_modules[\\/]react-dom[\\/]/, priority: 12, minSize: 0 },
             {
               // The former `manualChunks` callback, unchanged. rolldown wants
               // `string | null`; the callback returns `undefined` for "no
               // opinion, use automatic chunking".
               name: (id: string) => vendorChunkOf(id) ?? null,
-              priority: 1,
+              debugName: 'vendor',
+              priority: 11,
               minSize: 0,
             },
+            // Below the libraries, or they would be pulled in as dependencies.
+            ...STARTUP_GROUPS.map((group, i) => ({
+              name: (id: string, graph: ModuleGraph) => startupGroup(group, id, graph),
+              debugName: group,
+              priority: STARTUP_GROUPS.length - i,
+              minSize: 0,
+            })),
           ],
         },
       },

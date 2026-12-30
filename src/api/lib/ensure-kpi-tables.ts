@@ -14,6 +14,8 @@
 // it was settled against, or the whole thing is unarguable.
 // ---------------------------------------------------------------------------
 
+import { runSelfApply } from "./self-apply";
+
 interface Runner {
   prepare(sql: string): {
     bind(...args: unknown[]): { run(): Promise<unknown> };
@@ -227,7 +229,7 @@ let _applied = false;
  */
 export async function ensureKpiTables(db: Runner): Promise<void> {
   if (_applied) return;
-  for (const sql of DDL) await db.prepare(sql).run();
+  await runSelfApply(db, "kpi-tables", DDL);
   _applied = true;
 }
 

@@ -6,8 +6,10 @@
 // nothing: it queues behind running reads and every later query on the table
 // queues behind it. Two hand-rolled memos on the dashboard read path sent one
 // per cold request. The adapter now skips a single ADD COLUMN IF NOT EXISTS
-// sent through run() when the column exists; batch()/.all()/.first()/.raw(),
-// multi-action ALTERs and CREATE INDEX are not covered.
+// sent through run() when the column exists, a CREATE INDEX IF NOT EXISTS when
+// the index does, and a DROP CONSTRAINT IF EXISTS when there is none to drop
+// (BUG-2026-12-27-173843); batch()/.all()/.first()/.raw() and multi-action
+// ALTERs are not covered. On real Postgres: tests/pg/no-table-locks.test.mjs.
 // ---------------------------------------------------------------------------
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -62,7 +64,7 @@ test("ensureWorkerPerfIndices: indexes already there send no CREATE INDEX", asyn
   const { ensureWorkerPerfIndices } = await load("worker-perf.ts");
   const ran = [];
   const all = async (sql) => ({
-    results: /pg_indexes/.test(sql) ? [{ i: "idx_job_cards_completed_date" }, { i: "idx_attendance_employee_date" }] : [],
+    results: /pg_indexes/.test(sql) ? [{ i: "idx_job_cards_completed_date" }, { i: "idx_attendance_employee_date" }, { i: "idx_piece_pics_pic1" }, { i: "idx_piece_pics_pic2" }, { i: "idx_job_cards_completed_day" }] : [],
   });
   await ensureWorkerPerfIndices({
     prepare: (sql) => ({ bind: () => ({ all: () => all(sql) }), all: () => all(sql), run: async () => { ran.push(sql); } }),
@@ -166,7 +168,8 @@ test("adapter: anything but one plain ADD COLUMN IF NOT EXISTS runs untouched, w
     "ALTER TABLE t ADD COLUMN IF NOT EXISTS a TEXT -- it's\n, ADD COLUMN IF NOT EXISTS c TEXT DEFAULT 'x'",
     "ALTER TABLE t ADD COLUMN IF NOT EXISTS a TEXT; DROP TABLE t",
     "ALTER TABLE t DROP COLUMN IF EXISTS a",
-    "CREATE INDEX IF NOT EXISTS i ON t (a)",
+    "CREATE INDEX i ON t (a)",
+    "ALTER TABLE t DROP CONSTRAINT IF EXISTS a, ADD CONSTRAINT a CHECK (a > 0)",
     "UPDATE t SET a = 'ADD COLUMN IF NOT EXISTS a' WHERE b = 1",
   ]) {
     const sql = fakeSql(["t.a", "t.b"]);
@@ -175,4 +178,23 @@ test("adapter: anything but one plain ADD COLUMN IF NOT EXISTS runs untouched, w
     assert.doesNotMatch(sql.sent[0], /information_schema/, stmt);
     assert.equal(res.meta.changes, 7, stmt);
   }
+});
+
+test("a CHECK that already lists the same values is not dropped and made again", async () => {
+  const { statementsStillNeeded } = await import("../src/api/lib/self-apply.ts");
+  const stmts = [
+    "ALTER TABLE t DROP CONSTRAINT IF EXISTS t_status_check",
+    "ALTER TABLE t DROP CONSTRAINT IF EXISTS t_status_chk",
+    "ALTER TABLE t ADD CONSTRAINT t_status_chk CHECK (status IN ('NEW','DONE'))",
+  ];
+  const cat = (constraints) => ({ tables: new Set(["t"]), columns: new Map(), indexes: new Set(), constraints: new Map(Object.entries(constraints)) });
+  const same = "CHECK ((status = ANY (ARRAY['DONE'::text, 'NEW'::text])))";
+  assert.deepEqual(statementsStillNeeded(stmts, cat({ "t.t_status_chk": same })), []);
+  // One value short: dropped and made again.
+  assert.deepEqual(statementsStillNeeded(stmts, cat({ "t.t_status_chk": "CHECK ((status = ANY (ARRAY['NEW'::text])))" })), stmts.slice(1));
+  // An older one under another name still goes, the right one stays.
+  assert.deepEqual(statementsStillNeeded(stmts, cat({ "t.t_status_chk": same, "t.t_status_check": same })), stmts.slice(0, 1));
+  assert.deepEqual(statementsStillNeeded(stmts, cat({})), stmts.slice(2));
+  // Constraints not read: everything runs, as before.
+  assert.deepEqual(statementsStillNeeded(stmts, { tables: new Set(["t"]), columns: new Map(), indexes: new Set() }), stmts);
 });

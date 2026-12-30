@@ -13,6 +13,8 @@ import { httpWords } from "@/lib/humanize-error";
 import { useMemo, useRef, useState, type CSSProperties } from "react";
 import { Camera, Check, ChevronDown, ChevronRight, CircleAlert, Images, Lock, Plus, Receipt, Search, User, X } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { useSoSearch } from "@/lib/use-so-search";
+import { SO_ALL_STATUSES } from "@/lib/so-status";
 import { getCurrentUser } from "@/lib/auth";
 import { M } from "../../theme";
 import { Sheet } from "../../components";
@@ -53,6 +55,7 @@ type Customer = { id: string; code: string; name: string };
 export type QuickReportPreset = { sourceType: "SO" | "CO"; sourceId: string; sourceNo: string; customerName?: string };
 
 const EXCLUDED = new Set(["DRAFT", "CANCELLED"]);
+const SOURCE_STATUSES = SO_ALL_STATUSES.filter((s) => !EXCLUDED.has(s));
 
 function QuickReportInner({
   open,
@@ -397,14 +400,15 @@ function SourceSheet({
   onPickCustomer: (c: Customer) => void;
 }) {
   const [q, setQ] = useState("");
-  const { data: so, loading: soL, error: soE } = useCachedJson<{ data?: Array<Record<string, unknown>> }>(open && type === "SO" ? "/api/sales-orders" : null);
+  const so = useSoSearch<Record<string, unknown>>(open && type === "SO", q, SOURCE_STATUSES);
   const { data: co, loading: coL, error: coE } = useCachedJson<{ data?: Array<Record<string, unknown>> }>(open && type === "CO" ? "/api/consignment-orders" : null);
   const { data: cu, loading: cuL, error: cuE } = useCachedJson<{ data?: Customer[] }>(open && type === "EXTERNAL" ? "/api/customers" : null);
   const s = (r: Record<string, unknown>, ...k: string[]) => { for (const x of k) { const v = r[x]; if (typeof v === "string" && v) return v; } return ""; };
 
   const orders = useMemo<SoOpt[]>(() => {
-    const list = type === "SO" ? so?.data : type === "CO" ? co?.data : [];
-    const t = q.trim().toLowerCase();
+    const list = type === "SO" ? so.rows : type === "CO" ? co?.data : [];
+    // The server has already searched the sales orders.
+    const t = type === "SO" ? "" : q.trim().toLowerCase();
     return (list ?? [])
       .filter((r) => !EXCLUDED.has(s(r, "status")))
       .map((r) => ({
@@ -418,7 +422,7 @@ function SourceSheet({
       }))
       .filter((r) => !t || `${r.no} ${r.customerName} ${r.po} ${r.so2} ${r.ref}`.toLowerCase().includes(t))
       .slice(0, 15);
-  }, [type, so, co, q]);
+  }, [type, so.rows, co, q]);
 
   const customers = useMemo(() => {
     const t = q.trim().toLowerCase();
@@ -426,8 +430,8 @@ function SourceSheet({
     return (cu?.data ?? []).filter((c) => c.code.toLowerCase().includes(t) || c.name.toLowerCase().includes(t)).slice(0, 10);
   }, [cu, q]);
 
-  const loading = type === "SO" ? soL && !so : type === "CO" ? coL && !co : cuL && !cu;
-  const failed = type === "SO" ? soE && !so : type === "CO" ? coE && !co : cuE && !cu;
+  const loading = type === "SO" ? so.loading && !so.rows?.length : type === "CO" ? coL && !co : cuL && !cu;
+  const failed = type === "SO" ? so.failed : type === "CO" ? coE && !co : cuE && !cu;
 
   return (
     <Sheet open={open} onClose={onClose} title="Related order or customer">

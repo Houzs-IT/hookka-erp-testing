@@ -7,6 +7,7 @@ import { autofillWorkingHoursFromPunch } from "../../lib/punch-autofill";
 // INSTANT observed on the old day cannot describe the new one, so it is
 // dropped, never rewritten — see src/api/lib/job-card-completed-at.ts.
 import { ensureJobCardCompletedAt } from "../../lib/job-card-completed-at";
+import { bumpCardWorkers, bumpWorkers } from "../../lib/worker-pack-version";
 import { FIX_DATE_TODAY_CLAMP, type SuspiciousDateRow, type SwapPlan, type FixDatesCandidateRow, type FixDatesPlan } from "./_shared";
 import { todayYmdMY } from "../../../lib/utils";
 
@@ -364,6 +365,7 @@ app.post("/fix-misparsed-jan-dates", async (c) => {
         )
         .bind(p.proposed, p.jcId)
         .run();
+      await bumpCardWorkers(db, [p.jcId]);
       updated++;
     } catch (err) {
       errors.push({
@@ -523,6 +525,7 @@ app.post("/fix-misparsed-dates", async (c) => {
         )
         .bind(p.proposed, nowIso, p.jcId)
         .run();
+      await bumpCardWorkers(db, [p.jcId]);
       updated++;
     } catch (err) {
       errors.push({
@@ -890,14 +893,14 @@ app.post("/create-updated-at-indexes", async (c) => {
       `SELECT c.table_name AS "tableName",
               EXISTS (
                 SELECT 1 FROM pg_indexes i
-                 WHERE i.schemaname = 'public'
+                 WHERE i.schemaname = current_schema()
                    AND i.tablename = c.table_name
                    AND i.indexdef ILIKE '%(updated_at%'
               ) AS "hasIndex"
          FROM information_schema.columns c
          JOIN information_schema.tables t
            ON t.table_schema = c.table_schema AND t.table_name = c.table_name
-        WHERE c.table_schema = 'public'
+        WHERE c.table_schema = current_schema()
           AND c.column_name = 'updated_at'
           AND t.table_type = 'BASE TABLE'
         ORDER BY c.table_name`,
@@ -1016,6 +1019,7 @@ app.post("/backfill-punch-autofill-blocked", async (c) => {
         clockOut: d.clockOut,
         homeDeptCode: d.homeDeptCode,
       });
+      await bumpWorkers(db, [d.workerId]);
       results.push({ worker: d.workerName, date: d.date, created: r.created });
     } catch (err) {
       console.error("[backfill-punch-autofill-blocked] failed", {

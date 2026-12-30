@@ -18,7 +18,7 @@
 // Usage:
 //   node scripts/check-bundle-size.mjs                   # gate mode
 //   node scripts/check-bundle-size.mjs --write-baseline  # snapshot mode
-//   node scripts/check-bundle-size.mjs --edges-only      # charts-import check only (blocking in CI)
+//   node scripts/check-bundle-size.mjs --edges-only      # who imports the charts and the entry (blocking in CI)
 //
 // CI wires this in as a `continue-on-error: true` step right after the
 // build. Once we have a clean signal week, flip it to blocking — same
@@ -53,24 +53,36 @@ export function stemOf(filename) {
   return filename.replace(/\.js$/, "");
 }
 
-// Every screen downloads these three, so none of them may import the charts
-// library: one small shared module inside it is enough to pull in all of it.
+// Every screen downloads these, so none of them may import the charts library:
+// one small shared module inside it is enough to pull in all of it.
 export function chartEdges(files) {
   return Object.entries(files)
-    .filter(([name]) => /^(index|sidebar|WorkerLayout)-/.test(name))
+    .filter(([name]) => /^(index|app-data|app-core|app-shell|worker-shell)-/.test(name))
     .filter(([, code]) => /(from|import)\s*"\.\/charts-[^"]+\.js"/.test(code))
     .map(([name]) => name);
 }
 
-async function checkChartEdges() {
+// The entry names every page file, so its own name changes at every release. A
+// page that imports it is renamed too, with everything that imports that page:
+// that made every phone download 2 MB again per release (startupGroup in
+// vite.config.ts).
+export function entryImporters(files, entry) {
+  return Object.keys(files).filter((name) => name !== entry && files[name].includes(`"./${entry}"`));
+}
+
+async function checkEdges() {
   const files = {};
   for (const name of await readdir(ASSETS_DIR)) {
     if (name.endsWith(".js")) files[name] = await readFile(join(ASSETS_DIR, name), "utf8");
   }
-  const bad = chartEdges(files);
-  if (bad.length === 0) return;
-  console.error(`[bundle-size] FAIL: ${bad.join(", ")} imports the charts chunk. See codeSplitting in vite.config.ts.`);
-  process.exit(1);
+  const html = await readFile(join(REPO_ROOT, "dist", "index.html"), "utf8");
+  const entry = html.match(/<script[^>]+src="\/assets\/([^"]+\.js)"/)?.[1];
+  if (!files[entry]) throw new Error("[bundle-size] dist/index.html names no start-up file");
+  const charts = chartEdges(files);
+  if (charts.length) console.error(`[bundle-size] FAIL: ${charts.join(", ")} imports the charts chunk. See codeSplitting in vite.config.ts.`);
+  const pages = entryImporters(files, entry);
+  if (pages.length) console.error(`[bundle-size] FAIL: ${pages.join(", ")} imports the start-up file, so every release renames it. A page may not import a module that loads other files on demand (startupGroup in vite.config.ts).`);
+  if (charts.length || pages.length) process.exit(1);
 }
 
 async function collectStems() {
@@ -157,7 +169,7 @@ async function gate() {
     process.exit(2);
   }
 
-  await checkChartEdges();
+  await checkEdges();
   const baseline = await loadBaseline();
   const baselineChunks = baseline.chunks;
   const threshold = baseline.threshold ?? GROWTH_THRESHOLD;
@@ -224,8 +236,8 @@ async function gate() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (process.argv.includes("--edges-only")) {
-    await checkChartEdges();
-    console.log("[bundle-size] OK: no every-screen chunk imports the charts chunk.");
+    await checkEdges();
+    console.log("[bundle-size] OK: no every-screen file imports the charts, and no page imports the start-up file.");
   } else if (process.argv.includes("--write-baseline")) {
     const totals = await collectStems();
     if (totals.size === 0) {

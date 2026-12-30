@@ -19,7 +19,6 @@ import assert from "node:assert/strict";
 // localStorage work on `window` existing. Leaving `window` undefined keeps the
 // cache layer inert, which is what we want: these assertions are about the
 // network outcome, not about caching.
-globalThis.__BUILD_ID__ = "test-build";
 
 const { cachedFetchJsonResult, classifyFetchFailure, isUnknownOutcome, HttpError } =
   await import("../src/lib/cached-fetch.ts");
@@ -35,6 +34,7 @@ function withFetch(impl, fn) {
 const okResponse = (body) => ({
   ok: true,
   status: 200,
+  text: async () => JSON.stringify(body),
   json: async () => body,
 });
 

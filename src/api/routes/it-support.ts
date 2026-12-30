@@ -22,6 +22,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { hubFileHeaders } from "../lib/hub-file-headers";
+import { HUB_BADGE_TIMEOUT_MS, hubCount, lastHubCount } from "../lib/hub-badge";
 import { memoizeSelfApply, runSelfApply } from "../lib/self-apply";
 import { DEFAULT_ORG_ID } from "../lib/tenant";
 
@@ -44,8 +45,7 @@ const ctxGet = (c: Context<Env>, k: string): string =>
 type Hub = { base: string; key: string; reporterId: string };
 
 /** The signed-in caller plus the hub settings, or the response to send instead. */
-function hubFor(c: Context<Env>): Hub | Response {
-  const reporterId = ctxGet(c, "userId");
+export function hubFor(c: Context<Env>, reporterId = ctxGet(c, "userId")): Hub | Response {
   if (!reporterId) return c.json({ success: false, error: "Unauthorized" }, 401);
   const base = (c.env.IT_HUB_URL ?? "").trim().replace(/\/+$/, "");
   const key = (c.env.IT_HUB_API_KEY ?? "").trim();
@@ -55,11 +55,11 @@ function hubFor(c: Context<Env>): Hub | Response {
   return { base, key, reporterId };
 }
 
-function hubFetch(hub: Hub, path: string, init: RequestInit = {}): Promise<Response> {
+function hubFetch(hub: Hub, path: string, init: RequestInit = {}, timeoutMs = HUB_TIMEOUT_MS): Promise<Response> {
   const headers = new Headers(init.headers);
   headers.set("Authorization", `Bearer ${hub.key}`);
   headers.set("X-Reporter-Id", hub.reporterId);
-  return fetch(`${hub.base}/api/v1/sys${path}`, { ...init, headers, signal: AbortSignal.timeout(HUB_TIMEOUT_MS) });
+  return fetch(`${hub.base}/api/v1/sys${path}`, { ...init, headers, signal: AbortSignal.timeout(timeoutMs) });
 }
 
 /**
@@ -136,11 +136,28 @@ app.get("/tickets", async (c) => {
   return relay(c, hubFetch(hub, `/tickets${qs}`));
 });
 
+/** The same count for the shared badge read; null when the hub is not connected or does not answer. */
+export async function itUnreadCountForBadges(c: Context<Env>): Promise<number | null> {
+  const hub = hubFor(c);
+  if (hub instanceof Response) return null;
+  const res = await hubFetch(hub, "/tickets/unread-count", {}, HUB_BADGE_TIMEOUT_MS);
+  if (!res.ok) {
+    console.warn(`[it-support] hub answered ${res.status} to the unread count`);
+    return null;
+  }
+  const n = Number(((await res.json()) as { unread?: unknown }).unread);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 // ---- Sidebar badge: tickets a developer answered that I have not opened ----
 app.get("/unread-count", async (c) => {
   const hub = hubFor(c);
   if (hub instanceof Response) return hub;
-  return relay(c, hubFetch(hub, "/tickets/unread-count"));
+  const key = `it|${hub.reporterId}`;
+  const n = await hubCount(c, key, true, () => itUnreadCountForBadges(c));
+  if (n !== null) return c.json({ success: true, data: { unread: n } });
+  const last = lastHubCount(key);
+  return c.json({ success: true, state: "unknown", data: last === null ? {} : { unread: last } });
 });
 
 // ---- One ticket and its public timeline (the hub marks it seen) ------------
@@ -220,6 +237,81 @@ app.get("/attachments/:id", async (c) => {
   return new Response(res.body, { status: 200, headers: hubFileHeaders(res) });
 });
 
+// ---- "Request account removal" ----------------------------------------------
+// App Store 5.1.1(v) and Google Play: a person can ask, inside the app, for their
+// account to be removed. The request is an IT ticket filed as that person; the
+// hub holds it, so there is no table, and one is open at a time. Nothing here
+// deletes, disables or signs anyone out. Office logins come through the routes
+// below, workers through routes/worker-account-removal.ts.
+const REMOVAL_TITLE = "Account removal request";
+const REMOVAL_OPEN = "open,in_progress,on_hold,testing,waiting_reporter";
+/** Reporter ids that are workers, not `users` rows. */
+export const WORKER_REPORTER = "worker-";
+
+const removalFailed = (c: Context<Env>) =>
+  c.json({ success: false, error: "IT Support did not answer. Your request was not sent." }, 502);
+
+/** When this person's open request was filed, null when there is none, or the failure to send. */
+async function openRemoval(c: Context<Env>, hub: Hub): Promise<{ sentAt: string | null } | Response> {
+  try {
+    const res = await hubFetch(hub, `/tickets?status=${REMOVAL_OPEN}`);
+    const body = (await res.json()) as { tickets?: { title?: string; created_at?: string }[] };
+    if (!res.ok || !Array.isArray(body.tickets)) return removalFailed(c);
+    return { sentAt: body.tickets.find((t) => t.title === REMOVAL_TITLE)?.created_at ?? null };
+  } catch (err) {
+    console.warn("[it-support] account removal: hub unreachable:", err instanceof Error ? err.message : String(err));
+    return removalFailed(c);
+  }
+}
+
+export async function accountRemovalStatus(c: Context<Env>, hub: Hub): Promise<Response> {
+  const open = await openRemoval(c, hub);
+  return open instanceof Response ? open : c.json({ success: true, data: open });
+}
+
+export async function fileAccountRemoval(
+  c: Context<Env>,
+  hub: Hub,
+  who: { name: string; email: string; department: string; ref: string },
+): Promise<Response> {
+  const open = await openRemoval(c, hub);
+  if (open instanceof Response) return open;
+  if (open.sentAt) return c.json({ success: true, data: open });
+
+  const out = new FormData();
+  out.set("title", REMOVAL_TITLE);
+  out.set("description", `${who.name} (${who.ref}) asks for their account to be removed. Please contact them. Nothing has been deleted or switched off.`);
+  out.set("type", "development");
+  out.set("priority", "medium");
+  out.set("reporter_name", who.name);
+  if (who.email) out.set("reporter_email", who.email);
+  if (who.department) out.set("reporter_department", who.department);
+  try {
+    const res = await hubFetch(hub, "/tickets", { method: "POST", body: out });
+    if (!res.ok) {
+      console.warn(`[it-support] account removal: hub answered ${res.status}`);
+      return removalFailed(c);
+    }
+  } catch (err) {
+    console.warn("[it-support] account removal: hub unreachable:", err instanceof Error ? err.message : String(err));
+    return removalFailed(c);
+  }
+  return c.json({ success: true, data: { sentAt: new Date().toISOString() } }, 201);
+}
+
+app.get("/account-removal", async (c) => {
+  const hub = hubFor(c);
+  if (hub instanceof Response) return hub;
+  return accountRemovalStatus(c, hub);
+});
+
+app.post("/account-removal", async (c) => {
+  const hub = hubFor(c);
+  if (hub instanceof Response) return hub;
+  const reporter = await loadReporter(c, hub.reporterId);
+  return fileAccountRemoval(c, hub, { ...reporter, ref: reporter.email || hub.reporterId });
+});
+
 // ---- Hub -> Hookka: IT replied on, or moved, a ticket -----------------------
 // The hub POSTs one event per developer reply or status change to
 // /api/it-support/hub-events (mounted in worker.ts BEFORE authMiddleware, gated
@@ -268,6 +360,9 @@ export async function recordHubEvent(c: Context<Env>): Promise<Response> {
   if (kind !== "comment" && !(kind === "status" && TICKET_STATUSES.has(toStatus))) {
     return c.json({ ok: false, error: "kind must be comment, or status with a known to_status" }, 400);
   }
+
+  // Workers have no office bell; IT answers them in person.
+  if (reporterId.startsWith(WORKER_REPORTER)) return c.json({ ok: true, skipped: "worker" });
 
   type UserRow = { orgId?: string | null; org_id?: string | null };
   const user = await c.var.DB.prepare("SELECT orgId FROM users WHERE id = ?").bind(reporterId).first<UserRow>();

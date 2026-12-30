@@ -28,12 +28,12 @@ import { pickCat, type RevCat, type RevenueSplitResp } from "../../../dashboard-
 // Views
 // ---------------------------------------------------------------------------
 export const DASHBOARD_VIEWS = [
-  { key: "sales", label: "Sales", blurb: "Orders, invoices, pipeline, forecast", built: true },
-  { key: "operations", label: "Operations", blurb: "Production, backlog, plant load", built: true },
-  { key: "people", label: "Employees", blurb: "Efficiency and attendance", built: true },
-  { key: "service", label: "Service", blurb: "Cases, report, to do", built: false },
-  { key: "finance", label: "Finance", blurb: "Income, cash and balance sheet", built: true },
-  { key: "ocr", label: "OCR", blurb: "Accuracy of the PO scanner", built: false },
+  { key: "sales", label: "Sales", blurb: "Orders, invoices, pipeline, forecast" },
+  { key: "operations", label: "Operations", blurb: "Production, backlog, plant load" },
+  { key: "people", label: "Employees", blurb: "Efficiency and attendance" },
+  { key: "service", label: "Service", blurb: "Cases, report, to do" },
+  { key: "finance", label: "Finance", blurb: "Income, cash and balance sheet" },
+  { key: "ocr", label: "OCR", blurb: "Accuracy of the PO scanner" },
 ] as const;
 export type DashView = (typeof DASHBOARD_VIEWS)[number]["key"];
 
@@ -324,7 +324,7 @@ export function forecastUnit(p: Period): FcUnit {
 
 export function buildForecast(
   unit: FcUnit,
-  invoices: { invoiceDate?: string | null; status: string; totalSen?: number | null }[],
+  invoiced: { month: string; totalSen: number }[],
   months: Record<string, { salesSen?: number }>,
   todayYmd: string,
 ): FcRow[] {
@@ -334,10 +334,9 @@ export function buildForecast(
   const fullOf = (k: string) => (unit === "year" ? k : unit === "quarter" ? `Q${k.slice(6)} ${k.slice(0, 4)}` : monthLabel(k));
   const curKey = keyOf(curYm);
   const actual = new Map<string, number>();
-  for (const i of invoices) {
-    if (i.status === "CANCELLED" || !i.invoiceDate) continue;
-    const k = keyOf(String(i.invoiceDate).slice(0, 7));
-    actual.set(k, (actual.get(k) ?? 0) + (Number(i.totalSen) || 0));
+  for (const m of invoiced) {
+    const k = keyOf(m.month);
+    actual.set(k, (actual.get(k) ?? 0) + (Number(m.totalSen) || 0));
   }
   const target = new Map<string, number>();
   for (const [ym, m] of Object.entries(months)) {
@@ -552,3 +551,5 @@ export function upcomingDateLabel(date: string, asOf: string): string {
   return days === 0 ? `Today · ${day}` : days === 1 ? `Tomorrow · ${day}` : day;
 }
 
+/** The production chips of the overdue card; Upcoming due orders follows them. */
+export const FILTER_LABEL: Record<import("../../../../api/lib/customer-overdue-sets").ProductionFilter, string> = { all: "All", inProduction: "In production", productionComplete: "Complete" };

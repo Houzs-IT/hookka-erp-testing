@@ -1383,7 +1383,7 @@ function LineItemCard({
         // Model dropdown below to clear the picked product and re-enter
         // the checkbox picker. No category picker up front.
         return (
-          <div className={`grid gap-3 ${isSofa ? "grid-cols-[130px_1fr_140px_1fr]" : "grid-cols-[1fr_140px_1fr]"}`}>
+          <div className={`grid gap-3 ${isSofa ? "grid-cols-[130px_1fr_140px_1fr] max-md:grid-cols-1" : "grid-cols-[1fr_140px_1fr] max-md:grid-cols-1"}`}>
             {/* Sofa: Model selector */}
             {isSofa && (
               <div>

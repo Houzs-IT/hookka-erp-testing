@@ -9,20 +9,20 @@
 // refreshes — SO-2606-160/161/152 WOOD_CUT showed COMPLETED + a PIC in the DB
 // yet the grid showed WAITING / blank.
 //
-// Root cause: invalidateProductionListCaches only MARKED the
-// production_orders_list_snapshot stale (built_from = epoch) and relied on the
-// serve-stale-while-revalidate read path to recompute in the background. That
-// background revalidation did NOT reliably rewrite the snapshot, so the read
-// kept serving the stale copy AND re-cached it into the 60s KV layer.
+// Root cause: a write only marked the stored list as old and relied on a refresh
+// behind the answer. When that refresh failed, the old list was shown for ever.
 //
-// Fix: DELETE the snapshot rows on every production write so the next read does
-// a COLD recompute and returns FRESH data, regardless of the flaky probe /
-// revalidation. Pinned here because it is an easy "perf optimization" to revert.
+// Since 27 Dec 2026 there is one stored list (production-orders/kept-list.ts) and two
+// guards: every write gives the list a new version (here), and a copy that was not
+// compared with the database for five minutes is never shown, however often the
+// refresh behind the answer fails (tests/kept-list.test.mjs, "when the renewals fail"
+// and "a change nobody announced").
 // ---------------------------------------------------------------------------
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { invalidateProductionListCaches } from "../src/api/lib/po-list-cache.ts";
 
 const SRC =
   readFileSync(
@@ -35,33 +35,16 @@ const SRC =
     "utf8",
   );
 
-test("invalidateProductionListCaches DELETEs the snapshot (not mark-stale)", () => {
-  // 2026-07-23: the helper moved to src/api/lib/po-list-cache.ts so all six
-  // route modules that write production_orders share one implementation.
-  const LIB = readFileSync(
-    resolve(process.cwd(), "src/api/lib/po-list-cache.ts"),
-    "utf8",
-  );
-  const start = LIB.indexOf("export async function invalidateProductionListCaches");
-  assert.ok(start >= 0, "invalidateProductionListCaches must exist");
-  const body = LIB.slice(start, start + 700);
-  assert.match(
-    body,
-    /DELETE FROM production_orders_list_snapshot WHERE org_id = \?/,
-    "Must DELETE the snapshot rows so the next read cold-recomputes FRESH. The " +
-      "old mark-stale (built_from=epoch) relied on a flaky background revalidation " +
-      "that left dept-cell edits invisible for a day (2026-06-24 WOOD_CUT incident).",
-  );
-  assert.doesNotMatch(
-    body,
-    /built_from = '1970-01-01/,
-    "Must NOT revert to marking the snapshot stale (built_from=epoch).",
-  );
-  assert.match(
-    body,
-    /bumpPoListCacheVersion\(c, orgId\)/,
-    "Must also bump the 60s KV list-cache version.",
-  );
+test("a write gives the list a new version, for everybody and for the one who saved", async () => {
+  const kept = new Map([["pos:version:org-1", "100"]]);
+  const c = {
+    env: { SESSION_CACHE: { put: async (k, v) => void kept.set(k, v) } },
+    get: (k) => (k === "userId" ? "editor" : undefined),
+  };
+  await invalidateProductionListCaches(c, "org-1");
+  const version = kept.get("pos:version:org-1");
+  assert.ok(Number(version) > 100, "a stored list would still pass for up to date");
+  assert.equal(kept.get("pos:wrote:org-1:editor"), version, "the editor could be shown the list from before the save");
 });
 
 // ---------------------------------------------------------------------------
@@ -74,11 +57,8 @@ test("invalidateProductionListCaches DELETEs the snapshot (not mark-stale)", () 
 // hold didn't run in the backend".
 //
 // The SO/CO status cascade writes production_orders.status from OUTSIDE
-// production-orders.ts, so it must invalidate both dept-sheet layers itself:
-// the snapshot rows AND the KV body version. Wiping only one leaves the other
-// serving the pre-hold rows (snapshot only → warm KV body keeps X-Cache: HIT
-// for its 5-minute TTL; KV only → the snapshot re-serves stale, the 2026-06-24
-// WOOD_CUT incident above).
+// production-orders.ts, so it must tell the dept sheets itself. (The other
+// lists and the dashboard have snapshots of their own, wiped next to it.)
 // ---------------------------------------------------------------------------
 const CASCADE_SOURCES = [
   // stockPieceCount: finished stock pieces the cancel sent back to the shelf.
@@ -87,7 +67,7 @@ const CASCADE_SOURCES = [
 ];
 
 for (const [file, kind, gate] of CASCADE_SOURCES) {
-  test(`${kind} status cascade (ON_HOLD / CANCELLED / RESUME) invalidates both dept-sheet cache layers`, () => {
+  test(`${kind} status cascade (ON_HOLD / CANCELLED / RESUME) tells the dept sheets and the order lists`, () => {
     let src = readFileSync(resolve(process.cwd(), file), "utf8");
     // sales-orders.ts keeps its module-level helpers in a sibling
     // sales-orders/_helpers.ts (moved verbatim); include it so the source-grep
@@ -104,14 +84,13 @@ for (const [file, kind, gate] of CASCADE_SOURCES) {
       src,
       new RegExp(`invalidateOrderCascadeSnapshots\\(c\\.var\\.DB, orgId, "${kind}"\\)`),
       `${file} must wipe the snapshot rows after a status cascade — the freshness ` +
-        `probe is documented as unreliable, so a hold stayed invisible on the ` +
-        `Fab Sew sheet (SO-2607-120, 2026-07-22).`,
+        `probe is documented as unreliable.`,
     );
     assert.match(
       src,
-      /bumpPoListCacheVersion\(c, orgId\)/,
-      `${file} must ALSO bump the KV list-cache version — wiping only the snapshot ` +
-        `leaves a warm KV body serving the pre-hold rows for the rest of its TTL.`,
+      /invalidateProductionListCaches\(c, orgId\)/,
+      `${file} must tell the stored production list — a hold stayed invisible on the ` +
+        `Fab Sew sheet (SO-2607-120, 2026-07-22), and whoever set it looks there next.`,
     );
     assert.ok(
       src.includes(gate),

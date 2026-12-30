@@ -5,6 +5,8 @@
 //   1. a role with no grants in role_permissions and no legacy default — so one
 //      unrecognised role text was a read-everything account;
 //   2. a thrown permission lookup — so one transient DB error was too.
+// When the database gave no answer the refusal is 503 "busy", not 403: still
+// nothing is granted (tests/busy-rights.test.mjs).
 // Every gate added elsewhere could be walked around through either. Both must
 // DENY now, and a transient failure must not be cached into a lockout.
 //
@@ -18,6 +20,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Hono } from 'hono';
 
+import { isTransientDbError } from '../src/api/lib/supabase-compat.ts';
 import { requirePermission, hasPermission } from '../src/api/lib/rbac.ts';
 
 // Worker env with no SESSION_CACHE: getRolePermissions skips KV and goes
@@ -64,6 +67,7 @@ function appFor(db, role) {
   app.get('/field/:resource/:action', async (c) =>
     c.json({ allowed: await hasPermission(c, c.req.param('resource'), c.req.param('action')) }),
   );
+  app.onError((err, c) => c.json({ success: false }, isTransientDbError(err) ? 503 : 500)); // as worker.ts
   return app;
 }
 
@@ -74,6 +78,11 @@ async function assertDenied(res, missing) {
   const body = await res.json();
   assert.equal(body.success, false);
   assert.equal(body.missingPermission, missing);
+}
+
+async function assertBusy(res) {
+  assert.equal(res.status, 503);
+  assert.equal((await res.json()).success, false);
 }
 
 // Keep the expected [rbac] warnings out of the test output.
@@ -100,13 +109,13 @@ test(
 );
 
 test(
-  'fail-open 2: a thrown permission lookup is DENIED (403), never *:read and never a 500',
+  'fail-open 2: a thrown permission lookup is DENIED (503), never *:read and never a 500',
   quietly(async () => {
     const outage = new Error('Timed out while creating a new server connection');
     const app = appFor(makeDb([outage]), 'TEST_DB_ROLE_OUTAGE');
-    await assertDenied(await get(app, '/gate/customers/read'), 'customers:read');
-    const field = await (await get(app, '/field/customers/read')).json();
-    assert.equal(field.allowed, false);
+    await assertBusy(await get(app, '/gate/customers/read'));
+    // A field check inside a page that is only read: no page at all, so no hidden price as 0.
+    assert.equal((await get(app, '/field/customers/read')).status, 503);
   }),
 );
 
@@ -116,7 +125,7 @@ test(
     const outage = new Error('Timed out while creating a new server connection');
     const db = makeDb([outage, [{ resource: 'customers', action: 'read' }]]);
     const app = appFor(db, 'TEST_DB_ROLE_RECOVERS');
-    await assertDenied(await get(app, '/gate/customers/read'), 'customers:read');
+    await assertBusy(await get(app, '/gate/customers/read'));
     const res = await get(app, '/gate/customers/read');
     assert.equal(
       res.status,

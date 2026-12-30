@@ -21,7 +21,7 @@ test("worker shell preloads at boot on /worker paths, scan chunk first", () => {
     fn.indexOf('worker/scan') < fn.indexOf('worker/pay'),
     "scan loads before the rest",
   );
-  const shellBody = fn.slice(0, fn.indexOf("export function prefetchWorkerScanWhenIdle"));
+  const shellBody = fn.slice(0, fn.indexOf("export function prefetchRoutesWhenIdle"));
   assert.ok(!shellBody.includes("linkTooWeak()"),
     "the worker shell preload must NOT skip weak links — that is exactly when it matters");
   const router = read("src/router.tsx");
@@ -42,14 +42,15 @@ test("the 8s slow-load watchdog exists and offers Retry in the worker's words", 
 test("home, pay and history show the watchdog instead of a bare loading line", () => {
   for (const [p, retry] of [
     ["src/pages/worker/index.tsx", "refreshToday"],
-    ["src/pages/worker/pay.tsx", "loadPay"],
-    ["src/pages/worker/history.tsx", "setRetryKey"],
+    ["src/pages/worker/pay.tsx", "onRetry={again}"],
+    ["src/pages/worker/history.tsx", "onRetry={again}"],
   ]) {
     const s = read(p);
     assert.ok(s.includes("WorkerSlowLoad"), `${p} uses the watchdog`);
     assert.ok(s.includes(retry), `${p} retries via ${retry}`);
   }
-  assert.match(read("src/pages/worker/history.tsx"), /\[period, retryKey\]/);
+  // `again` asks once more (tests/worker-saved-copies.test.mjs), and another month asks by itself.
+  assert.match(read("src/pages/worker/use-worker-answer.ts"), /\[path, turn, read, url\]/);
 });
 
 test("the bare pages.dev host folds onto the custom domain (stickers resolve on one host)", () => {

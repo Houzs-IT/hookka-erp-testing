@@ -111,6 +111,8 @@ function extract(err: unknown): { status?: number; candidate: string } {
           ? e.error
           : "";
   }
+  // A save that timed out may be through: "try again" would save it twice.
+  if (candidate === UNCLEAR_SAVE) return { candidate };
   // A cancelled request (AbortController / timeout) is a timeout to the person.
   if (
     (err as { name?: unknown } | null)?.name === "AbortError" ||

@@ -13,14 +13,16 @@ import {
   normalizePayRules,
   resolvePayRulesAsOf,
 } from "../../lib/pay-rules";
+import { runSelfApply } from "./self-apply";
+import { isNoAnswer } from "./supabase-compat";
+import { bumpAllWorkers } from "./worker-pack-version";
 
 let _mig = false;
 export async function ensurePayRuleVersions(db: D1Database): Promise<void> {
   if (_mig) return;
 
-  await db
-    .prepare(
-      `CREATE TABLE IF NOT EXISTS pay_rule_versions (
+  await runSelfApply(db, "pay-rule-versions", [
+    `CREATE TABLE IF NOT EXISTS pay_rule_versions (
          id TEXT PRIMARY KEY,
          effectivefrom TEXT NOT NULL,
          rulesjson TEXT NOT NULL,
@@ -28,14 +30,15 @@ export async function ensurePayRuleVersions(db: D1Database): Promise<void> {
          createdat TEXT,
          createdby TEXT
        )`,
-    )
-    .run();
+  ]);
   // A failed seed is retried on the next call (the flag stays unset) but never
   // breaks the caller: every pay screen loads versions through here.
   try {
-    await seedHoursOnlyRule(db);
-    await seedSundayOtRule(db);
-    await seedHolidayOtRule(db);
+    // In this order, each on top of the one before. Usually all are there: one read.
+    let versions = await readVersionsFresh(db);
+    for (const seed of [seedHoursOnlyRule, seedSundayOtRule, seedHolidayOtRule]) {
+      if (await seed(db, versions)) versions = await readVersionsFresh(db);
+    }
   } catch (e) {
     console.error("[pay-rules] owner-ruling seed failed, retried on the next call:", e);
     return;
@@ -116,6 +119,9 @@ async function writeOwnerSeed(db: D1Database, seed: OwnerSeed, rules: PayRulesCo
     .run();
   if ((res.meta?.changes ?? 0) === 0) return;
   console.log(`[pay-rules] seeded ${seed.id}: ${what} from ${seed.effectiveFrom}`);
+  // A rebuild that is already running stores its figures after the wipe below: the
+  // new number says they are old.
+  await bumpAllWorkers(db);
   // Every pay_rule_versions write wipes the worker pay snapshots (see
   // routes/pay-rules.ts). The table is global, so every org's rows go.
   for (const table of ["worker_payslips_snapshot", "worker_history_snapshot"]) {
@@ -127,9 +133,10 @@ async function writeOwnerSeed(db: D1Database, seed: OwnerSeed, rules: PayRulesCo
   }
 }
 
-export async function seedHoursOnlyRule(db: D1Database): Promise<void> {
-  const rules = hoursOnlySeedRules(await readVersionsFresh(db));
+export async function seedHoursOnlyRule(db: D1Database, versions?: PayRuleVersion[]): Promise<boolean> {
+  const rules = hoursOnlySeedRules(versions ?? (await readVersionsFresh(db)));
   if (rules) await writeOwnerSeed(db, HOURS_ONLY_SEED, rules, "hours-only");
+  return rules !== null;
 }
 
 // Owner ruling 2026-12-12: every hour worked on a Sunday is OT at 1.5x (was 2x);
@@ -152,9 +159,10 @@ export function sundayOtSeedRules(versions: PayRuleVersion[]): PayRulesConfig | 
   return { ...inForce, sundayOtMultiplier: SUNDAY_OT_SEED.sundayOtMultiplier };
 }
 
-export async function seedSundayOtRule(db: D1Database): Promise<void> {
-  const rules = sundayOtSeedRules(await readVersionsFresh(db));
+export async function seedSundayOtRule(db: D1Database, versions?: PayRuleVersion[]): Promise<boolean> {
+  const rules = sundayOtSeedRules(versions ?? (await readVersionsFresh(db)));
   if (rules) await writeOwnerSeed(db, SUNDAY_OT_SEED, rules, "Sunday OT 1.5x");
+  return rules !== null;
 }
 
 // Owner ruling 2026-12-25: every hour worked on a public holiday is OT at 1.5x,
@@ -177,13 +185,16 @@ export function holidayOtSeedRules(versions: PayRuleVersion[]): PayRulesConfig |
   return { ...inForce, holidayOtMultiplier: HOLIDAY_OT_SEED.holidayOtMultiplier };
 }
 
-export async function seedHolidayOtRule(db: D1Database): Promise<void> {
-  const rules = holidayOtSeedRules(await readVersionsFresh(db));
+export async function seedHolidayOtRule(db: D1Database, versions?: PayRuleVersion[]): Promise<boolean> {
+  const rules = holidayOtSeedRules(versions ?? (await readVersionsFresh(db)));
   if (rules) await writeOwnerSeed(db, HOLIDAY_OT_SEED, rules, "public holiday OT 1.5x");
+  return rules !== null;
 }
 
-/** All versions, defaults-normalised, unsorted. Resilient: any failure →
- *  empty list → every consumer falls back to DEFAULT_PAY_RULES. */
+/** All versions, defaults-normalised, unsorted. A database without the table → empty
+ *  list → every consumer falls back to DEFAULT_PAY_RULES. A database that gives no
+ *  answer throws: the built-in rules are not the owner's (Sunday and holiday OT, the
+ *  hour rate, the grace), so pay worked out with them is wrong. */
 export async function loadPayRuleVersions(
   db: D1Database,
 ): Promise<PayRuleVersion[]> {
@@ -194,6 +205,7 @@ export async function loadPayRuleVersions(
       .all<Row>();
     return (res.results ?? []).map(toVersion);
   } catch (e) {
+    if (isNoAnswer(e)) throw e;
     console.warn("[pay-rules] load skipped (defaults apply):", e);
     return [];
   }

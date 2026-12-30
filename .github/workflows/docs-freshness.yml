@@ -25,6 +25,12 @@ on:
   push:
     branches: [main]
 
+# A newer push to a pull request stops the older run (2026-12-26). A push to
+# main has a group of its own, so none is cancelled or kept waiting.
+concurrency:
+  group: docs-freshness-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   docs-freshness:
     runs-on: ubuntu-latest

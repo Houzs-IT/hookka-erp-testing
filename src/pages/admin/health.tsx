@@ -19,6 +19,8 @@ import { formatTimestampMY } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { computeHealthStatus } from "@/lib/health-status";
+import { SlowTimesCard } from "./slow-times";
+import { ScanTimesCard } from "./scan-times";
 import { keyProblems, type KeyProbeResult } from "@/lib/key-probe";
 import {
   Activity,
@@ -810,6 +812,10 @@ export default function AdminHealthPage() {
       />
 
       <KeyProbesCard results={keyResults} />
+
+      <SlowTimesCard />
+
+      <ScanTimesCard />
 
       {kpis?._mock && (
         <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">

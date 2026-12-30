@@ -46,7 +46,7 @@ test("paceOf draws the line exactly where the words say", () => {
   assert.equal(paceOf({ remainingLeadDays: 0, dueInWorkdays: null, allDone: true }), "READY");
 });
 
-// ── report builder on a SQL stub ──
+// ── report builder on a SQL stub ── (keys as the driver answers: camelCase)
 function makeDb(pieceRows) {
   return {
     prepare(sql) {
@@ -71,12 +71,12 @@ function makeDb(pieceRows) {
 test("buildShipRunway groups pieces per order, takes the slowest gate, sorts worst first", async () => {
   const db = makeDb([
     // SO-A: two pieces, one at UPHOLSTERY (3 left), one done -> remaining 3; due in 2 workdays -> BEHIND
-    { so_id: "so-a", so_no: "SO-A", customer: "C1", dd: "2026-12-29", po_no: "A-1", product_code: "P1", current_department: "UPHOLSTERY", status: "SENT", item_category: "SOFA" },
-    { so_id: "so-a", so_no: "SO-A", customer: "C1", dd: "2026-12-29", po_no: "A-2", product_code: "P2", current_department: "PACKING", status: "COMPLETED", item_category: "SOFA" },
+    { soId: "so-a", soNo: "SO-A", customer: "C1", dd: "2026-12-29", poNo: "A-1", productCode: "P1", currentDepartment: "UPHOLSTERY", status: "SENT", itemCategory: "SOFA" },
+    { soId: "so-a", soNo: "SO-A", customer: "C1", dd: "2026-12-29", poNo: "A-2", productCode: "P2", currentDepartment: "PACKING", status: "COMPLETED", itemCategory: "SOFA" },
     // SO-B: all done -> READY
-    { so_id: "so-b", so_no: "SO-B", customer: "C2", dd: "2026-12-30", po_no: "B-1", product_code: "P3", current_department: "PACKING", status: "COMPLETED", item_category: "BEDFRAME" },
+    { soId: "so-b", soNo: "SO-B", customer: "C2", dd: "2026-12-30", poNo: "B-1", productCode: "P3", currentDepartment: "PACKING", status: "COMPLETED", itemCategory: "BEDFRAME" },
     // SO-C: no date, not started -> NO_DATE, remaining = whole chain
-    { so_id: "so-c", so_no: "SO-C", customer: "C3", dd: null, po_no: "C-1", product_code: "P4", current_department: null, status: "PENDING", item_category: "BEDFRAME" },
+    { soId: "so-c", soNo: "SO-C", customer: "C3", dd: null, poNo: "C-1", productCode: "P4", currentDepartment: null, status: "PENDING", itemCategory: "BEDFRAME" },
   ]);
   // Mon 2026-12-28 as today: 29th = Tue (1 workday), so dueIn=1 < remaining 3.
   const rows = await buildShipRunway(db, "2026-12-28");

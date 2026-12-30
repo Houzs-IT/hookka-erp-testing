@@ -21,6 +21,14 @@ import type { Notification } from "@/types";
 /** Endpoint both surfaces read. */
 export const NOTIFICATIONS_URL = "/api/notifications";
 
+/** Rows the screens load at first, and per "Show older". */
+export const NOTIFICATIONS_PAGE = 50;
+
+/** The list read: newest `limit` rows, or "all" for a search or filter that must see everything. */
+export function notificationsUrl(limit: number | "all" = NOTIFICATIONS_PAGE, type?: string): string {
+  return `${NOTIFICATIONS_URL}?limit=${limit}${type ? `&type=${encodeURIComponent(type)}` : ""}`;
+}
+
 /**
  * The API returns a bare JSON array, but historic callers also handled a
  * `{ data: [...] }` envelope. Accept both, and NEVER throw on a shape we
@@ -79,6 +87,8 @@ export function subscribeNotifications(fn: Listener): () => void {
 }
 
 export function notifyNotificationsChanged(): void {
+  // A request that left before the change must not answer the re-read.
+  inflight = null;
   for (const fn of [...listeners]) {
     try {
       fn();
@@ -95,10 +105,22 @@ export async function loadNotifications(): Promise<Notification[]> {
   return (await tryLoadNotifications()) ?? [];
 }
 
+// Callers that ask at the same moment share the request that is already on its way.
+let inflight: Promise<Notification[] | null> | null = null;
+
 /** Same, but null on failure — the pop-up must tell "failed" from "empty". */
-export async function tryLoadNotifications(): Promise<Notification[] | null> {
+export function tryLoadNotifications(): Promise<Notification[] | null> {
+  if (inflight) return inflight;
+  const request = readFeed().finally(() => {
+    if (inflight === request) inflight = null;
+  });
+  inflight = request;
+  return request;
+}
+
+async function readFeed(): Promise<Notification[] | null> {
   try {
-    const res = await fetch(NOTIFICATIONS_URL);
+    const res = await fetch(notificationsUrl());
     if (!res.ok) return null;
     return parseNotificationList(await res.json());
   } catch {
@@ -113,12 +135,21 @@ export async function tryLoadNotifications(): Promise<Notification[] | null> {
  */
 export async function markNotificationsRead(ids: string[]): Promise<boolean> {
   if (ids.length === 0) return true;
+  return putRead({ ids });
+}
+
+/** Every unread row of mine, on the server: the screens only hold the newest ones. */
+export function markAllNotificationsRead(): Promise<boolean> {
+  return putRead({ all: true });
+}
+
+async function putRead(body: { ids: string[] } | { all: true }): Promise<boolean> {
   let ok = false;
   try {
     const res = await fetch(NOTIFICATIONS_URL, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ids }),
+      body: JSON.stringify(body),
     });
     ok = res.ok;
   } catch {

@@ -1,8 +1,10 @@
 // ============================================================
 // QR Code Utilities for Production Sticker Printing
 // ============================================================
+import { letThePageWork } from "./let-the-page-work";
 import QRCode from "qrcode";
 import { appOrigin, canonicalizeOrigin } from "./app-origin";
+import { isBarcodeToken } from "./job-card-id";
 
 /**
  * Generate a QR code image URL using the free qrserver.com API.
@@ -13,6 +15,43 @@ export function getQRCodeUrl(data: string, size: number = 150): string {
   return `https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&data=${encodeURIComponent(data)}`;
 }
 
+// Memo of generated data URLs, keyed on EXACTLY the encode inputs
+// (width|margin|payload — error level is fixed below). `qrcode`'s toDataURL
+// does NOT memoise (an old comment in qr-img.tsx believed it did), so before
+// this cache every re-render / preview→print hop re-encoded the same payload:
+// a Print All over a few hundred stickers burned seconds of main-thread CPU
+// re-drawing QRs that had already been drawn. The cache makes repeat renders
+// free and lets the print path pre-generate once, then reuse. FIFO-capped so
+// a long session can't hoard hundreds of MB of PNG data URLs.
+// THE ENCODED PAYLOAD IS NEVER TOUCHED — caching only skips re-encoding the
+// identical (payload, width, margin) triple.
+const qrDataUrlCache = new Map<string, Promise<string>>();
+const QR_CACHE_MAX = 800;
+
+// One code takes 10-30 ms to draw. Hundreds asked for at once were drawn back to back
+// without a pause, and the page stood still for seconds. They are drawn one after
+// another now, and the page gets a turn after every DRAW_MS of drawing.
+const DRAW_MS = 40;
+let lane: Promise<unknown> = Promise.resolve();
+let drawnMs = 0;
+
+function inTurn(draw: () => Promise<string>): Promise<string> {
+  const made = lane.then(async () => {
+    if (drawnMs >= DRAW_MS) {
+      await letThePageWork();
+      drawnMs = 0;
+    }
+    const from = performance.now();
+    try {
+      return await draw();
+    } finally {
+      drawnMs += performance.now() - from;
+    }
+  });
+  lane = made.catch(() => {});
+  return made;
+}
+
 /**
  * Generate a QR code as a base64 data URL entirely on the client.
  * Use this for batch sticker printing where dozens/hundreds of QRs are
@@ -20,8 +59,9 @@ export function getQRCodeUrl(data: string, size: number = 150): string {
  * rate-limits, timeouts, and blank print previews.
  *
  * Returns a Promise<string> of the form `data:image/png;base64,...`.
+ * Memoised per (data, size, margin) — see qrDataUrlCache above.
  */
-export async function getQRCodeDataURL(
+export function getQRCodeDataURL(
   data: string,
   // RENDER resolution in px. The caller's print CSS / PDF addImage sets the
   // DISPLAYED mm size, so a higher source just keeps the printed code crisp +
@@ -30,7 +70,11 @@ export async function getQRCodeDataURL(
   size: number = 600,
   margin: number = 2,
 ): Promise<string> {
-  return QRCode.toDataURL(data, {
+  const key = `${size}|${margin}|${data}`;
+  const hit = qrDataUrlCache.get(key);
+  if (hit) return hit;
+  // A synchronous throw inside the library comes out as a rejection (inTurn is async).
+  const made = inTurn(() => QRCode.toDataURL(data, {
     width: size,
     // A quiet zone (white border) is REQUIRED by the QR spec for a scanner to
     // lock on, and it makes the code tolerant of slight edge-clipping when a
@@ -45,7 +89,33 @@ export async function getQRCodeDataURL(
     // 2026-06-16). Q over H to keep the module count — and the print density —
     // sane on the small 50x75mm job-card stickers.
     errorCorrectionLevel: "Q",
-  });
+  }));
+  // A failed encode must not poison the cache with a rejected promise.
+  made.catch(() => qrDataUrlCache.delete(key));
+  if (qrDataUrlCache.size >= QR_CACHE_MAX) {
+    const oldest = qrDataUrlCache.keys().next().value;
+    if (oldest !== undefined) qrDataUrlCache.delete(oldest);
+  }
+  qrDataUrlCache.set(key, made);
+  return made;
+}
+
+/**
+ * Pre-generate (and cache) the data URLs for a batch of QR payloads in one
+ * pass — duplicates collapse onto one encode via the cache. The print flows
+ * await this BEFORE calling window.print(), replacing the old fixed “hope
+ * 1500 ms was enough” timer: a small batch prints without the artificial
+ * wait, and a big batch can no longer race the timer and print gray
+ * placeholder boxes. Encode failures are swallowed — a sticker with a blank
+ * QR placeholder is still a printable sticker, same as before.
+ */
+export async function prewarmQRCodeDataURLs(
+  payloads: Iterable<string>,
+  size: number = 600,
+  margin: number = 2,
+): Promise<void> {
+  const unique = [...new Set(payloads)].filter(Boolean);
+  await Promise.all(unique.map((p) => getQRCodeDataURL(p, size, margin).catch(() => "")));
 }
 
 /**
@@ -86,8 +156,8 @@ export function jobCardBarcodeValue(jobCardId: string): string {
 /**
  * Parse a scanned schedule code back to a WIP barcode token, or null when it
  * isn't one of ours. The schedule token is ALL-NUMERIC `<deptNN><8 digits>` =
- * 10 digits (see deriveBarcodeToken); the leading 2 digits are the dept (01–08),
- * which keeps a stray courier barcode (EAN-8 = 8 digits, EAN-13 = 13) AND our
+ * 10 digits (see deriveBarcodeToken); the leading 2 digits are the dept (01–08,
+ * 14 Foam Cutting, 15 Fibre), which keeps a stray courier barcode (EAN-8 = 8 digits, EAN-13 = 13) AND our
  * own QR URLs from matching. The legacy `HKJC:jc-…` Code-128 form (printed
  * before the 2026-06-24 switch to QR) is still accepted. Symbology-agnostic —
  * the same token resolves whether it was scanned off a QR or an old 1D barcode.
@@ -95,7 +165,7 @@ export function jobCardBarcodeValue(jobCardId: string): string {
 export function parseJobCardBarcode(value: string): string | null {
   if (!value) return null;
   const v = value.trim();
-  if (/^0[1-8]\d{8}$/.test(v)) return v; // new 10-digit numeric token
+  if (isBarcodeToken(v)) return v; // new 10-digit numeric token
   if (v.startsWith(JC_BARCODE_PREFIX)) {
     const id = v.slice(JC_BARCODE_PREFIX.length).trim();
     return /^jc-/.test(id) ? id : null; // legacy HKJC:jc-… token
@@ -125,14 +195,20 @@ export function rackQrValue(rackId: string): string {
 
 /**
  * Parse a scanned rack QR back to its rack location id, or null when it isn't
- * one of ours (wrong prefix / empty). Symmetric with `rackQrValue`.
+ * one of ours. Both forms are on the racks: `HKRACK:<id>` (`rackQrValue`) and
+ * the page address `…/r/<id>` (`rackScanUrl`).
  */
 export function parseRackQr(value: string): string | null {
   if (!value) return null;
   const v = value.trim();
-  if (!v.startsWith(RACK_QR_PREFIX)) return null;
-  const id = v.slice(RACK_QR_PREFIX.length).trim();
-  return id || null;
+  if (v.startsWith(RACK_QR_PREFIX)) return v.slice(RACK_QR_PREFIX.length).trim() || null;
+  const page = /^https?:\/\/[^/]+\/r\/([^/?#]+)\/?(?:[?#].*)?$/i.exec(v);
+  if (!page) return null;
+  try {
+    return decodeURIComponent(page[1]).trim() || null;
+  } catch {
+    return null;
+  }
 }
 
 /**

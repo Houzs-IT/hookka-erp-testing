@@ -26,8 +26,8 @@
 import type { Context, Hono } from "hono";
 import type { Env } from "../worker";
 import { todayYmdMY } from "../../lib/utils";
-import { resolveWorkerToken } from "../routes/worker-auth";
-import { watchWrites, type Tracked, type Watch, type WatchPlan } from "./entity-audit";
+import { diffTracked, watchWrites, workerActor, writeChanges, type Tracked, type Watch, type WatchPlan } from "./entity-audit";
+import { attendanceRows } from "./attendance-read";
 
 type Obj = Record<string, unknown>;
 type DB = D1Database;
@@ -192,6 +192,13 @@ export function rowWatch(d: DB, resource: string, table: string, keyCol: string,
 
 // ── attendance (by worker + date) and payroll ────────────────────────────────
 
+/** The has-photo flags under the photo columns' own names, as the journal's own "[photo]" mark. */
+function photoMarks(r: Obj): Obj {
+  if (!("hasclockinphoto" in r)) return r;
+  const { hasclockinphoto, hasclockoutphoto, ...rest } = r;
+  return { ...rest, clockinphoto: hasclockinphoto ? "[photo]" : null, clockoutphoto: hasclockoutphoto ? "[photo]" : null };
+}
+
 export function attendanceWatch(d: DB, workerId: string, dates: string[]): Watch {
   const days = [...new Set(dates.filter((x) => YMD.test(x)))];
   return {
@@ -200,13 +207,13 @@ export function attendanceWatch(d: DB, workerId: string, dates: string[]): Watch
       if (!workerId || !days.length) return [];
       const ph = days.map(() => "?").join(",");
       const [punches, hours, deductions] = await Promise.all([
-        rows(d, `SELECT * FROM attendance_records WHERE employeeId = ? AND date IN (${ph})`, workerId, ...days),
+        attendanceRows<Obj>(d, `WHERE employeeId = ? AND date IN (${ph})`, workerId, ...days),
         rows(d, `SELECT * FROM working_hour_entries WHERE workerId = ? AND date IN (${ph})`, workerId, ...days),
         rows(d, `SELECT * FROM payroll_hour_deductions WHERE workerId = ? AND date IN (${ph})`, workerId, ...days).catch(() => [] as Obj[]),
       ]);
       const out: Tracked[] = [];
       for (const r of punches) {
-        out.push({ key: `att:${str(r.date)}`, group: workerId, label: str(r.date), fields: r, createFields: ["clockIn", "clockOut", "status"] });
+        out.push({ key: `att:${str(r.date)}`, group: workerId, label: str(r.date), fields: photoMarks(r), createFields: ["clockIn", "clockOut", "status"] });
       }
       for (const r of hours) {
         const dept = [str(pick(r, "departmentCode", "department_code")), str(r.category)].filter(Boolean).join("/");
@@ -218,6 +225,39 @@ export function attendanceWatch(d: DB, workerId: string, dates: string[]): Watch
       return out;
     },
   };
+}
+
+/**
+ * The journal entry of a phone punch, written behind its reply: the same entry a
+ * watch around the route would write, without its seven questions in front of it.
+ * `was`: today's row before the punch, null when there was none, its names in small
+ * letters. `work`: what the punch set off. It runs in here because its hours and
+ * dock belong into the entry; it runs whatever happens to the journal.
+ */
+export async function journalPunch(
+  c: Context<Env>,
+  punch: { workerId: string; name: string; empNo: string | null; date: string; action: string; was: Obj | null },
+  work: (() => Promise<unknown>) | null,
+): Promise<void> {
+  const watch = attendanceWatch(db(c), punch.workerId, [punch.date, yesterdayYmd(punch.date)]);
+  const look = () =>
+    watch.load().catch((e) => {
+      console.warn("[entity-audit] read failed resource=attendance:", e);
+      return null;
+    });
+  // The punch is in it, its hours and its dock are not yet.
+  const punched = await look();
+  if (work) await work();
+  const after = work ? await look() : punched;
+  if (!punched || !after) return;
+  const was = punch.was && photoMarks(punch.was);
+  const before = punched.flatMap((r) => {
+    if (r.key !== `att:${punch.date}`) return [r];
+    if (!was) return [];
+    const fields = Object.fromEntries(Object.entries(r.fields).map(([k, v]) => [k, k.toLowerCase() in was ? was[k.toLowerCase()] : v]));
+    return [{ ...r, fields }];
+  });
+  await writeChanges(c, diffTracked(watch.resource, before, after, punch.action), workerActor(punch.workerId, punch.name, punch.empNo), "scan");
 }
 
 export function payslipWatch(d: DB, period: string): Watch {
@@ -300,6 +340,7 @@ export function registerEntityAudit(app: Hono<Env>): void {
 
   // Delivery orders: every PUT (status, driver, lorry, dates, lines, POD), POD photos, customer notices.
   app.use("/api/delivery-orders/:id", watchWrites(["PUT"], plan((c) => ({ watches: [deliveryOrderWatch(db(c), c.req.param("id") ?? "")] }))));
+  // POST /api/delivery-orders/bulk-status watches each order around its own save, inside the route.
   app.use("/api/delivery-orders/:id/pod-photos", watchWrites(["POST"], plan((c) => ({ watches: [deliveryOrderWatch(db(c), c.req.param("id") ?? "")], action: "pod-photo" }))));
   app.use("/api/delivery-orders/:id/pod-photos/:photoId", watchWrites(["DELETE"], plan((c) => ({ watches: [deliveryOrderWatch(db(c), c.req.param("id") ?? "")], action: "pod-photo" }))));
   for (const p of ["notify-customer", "resend-notice"]) {
@@ -342,15 +383,7 @@ export function registerEntityAudit(app: Hono<Env>): void {
     const r = await db(c).prepare("SELECT employeeId, date FROM attendance_records WHERE id = ?").bind(c.req.param("id") ?? "").first<Obj>();
     return r ? { watches: [attendanceWatch(db(c), str(pick(r, "employeeId", "employee_id")), [str(r.date)])] } : null;
   }));
-  app.use("/api/worker/clock", watchWrites(["POST"], async (c) => {
-    const token = c.req.header("x-worker-token");
-    if (!token) return null;
-    const workerId = await resolveWorkerToken(db(c), token);
-    if (!workerId) return null;
-    const today = todayYmdMY();
-    const b = await body(c);
-    return { watches: [attendanceWatch(db(c), workerId, [today, yesterdayYmd(today)])], action: str(b.action).toLowerCase() || "punch", source: "scan" };
-  }));
+  // The phone punch (POST /api/worker/clock) journals itself behind its reply: journalPunch above.
   const byWorkerDate = async (c: Context<Env>): Promise<WatchPlan | null> => {
     const b = await body(c);
     let workerId = str(b.workerId);

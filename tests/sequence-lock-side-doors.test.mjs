@@ -104,6 +104,14 @@ const ORDER_PIECE = {
   "src/api/lib/order-pieces.ts": /status = (\?|'WAITING')/,
 };
 
+// Owner 2026-12-27: when every Packing card of an order is done its Fibre is done
+// too, whatever else is open. No order of steps to ask about: the boxes are packed
+// (Packing itself went through the gate). Fibre cards only, pinned in
+// tests/fibre-with-packing.test.mjs.
+const WITH_PACKING = {
+  "src/api/lib/fibre-with-packing.ts": /status = 'COMPLETED'/,
+};
+
 const files = walk(API).map((p) => relative(ROOT, p).replace(/\\/g, "/"));
 
 test("every job_cards status writer in src/api is accounted for, by name", () => {
@@ -111,7 +119,7 @@ test("every job_cards status writer in src/api is accounted for, by name", () =>
   for (const rel of files) {
     const writes = statusWrites(read(rel));
     if (writes.length === 0) continue;
-    const listed = rel in GATED || rel in ADMIN_ONLY || rel in VIA_CALLER || rel in SCAN_ROLLUP || rel in SPARE_PIECE || rel in ORDER_PIECE || rel in NOT_A_COMPLETION;
+    const listed = rel in GATED || rel in ADMIN_ONLY || rel in VIA_CALLER || rel in SCAN_ROLLUP || rel in SPARE_PIECE || rel in ORDER_PIECE || rel in WITH_PACKING || rel in NOT_A_COMPLETION;
     if (!listed) unlisted.push(`${rel}: ${writes.map((w) => w.setClause.slice(0, 60)).join(" | ")}`);
   }
   assert.deepEqual(
@@ -149,9 +157,12 @@ test("the gated paths call the ONE shared gate, and the count is pinned", () => 
   assert.match(sheets, /autoUnlock: \{/);
   assert.match(sheets, /code: "SHEETS_SYNC"/);
 
-  // No file keeps a private copy of the refusal: the only places that build a
-  // 409 UPSTREAM_INCOMPLETE are the gate and its write-guard companion.
-  assert.equal((helpers.match(/code: "UPSTREAM_INCOMPLETE"/g) ?? []).length, 2);
+  // No file keeps a private copy of the refusal: upstreamRefusal builds every 409
+  // UPSTREAM_INCOMPLETE, for the gate, for its write-guard companion, and for
+  // Upholstery before Sewing on the shared sticker.
+  assert.equal((helpers.match(/code: "UPSTREAM_INCOMPLETE"/g) ?? []).length, 1);
+  assert.equal((helpers.match(/upstreamRefusal\(c, /g) ?? []).length, 2);
+  assert.equal((po.match(/upstreamRefusal\(c, /g) ?? []).length, 1);
   assert.equal((po.match(/code: "UPSTREAM_INCOMPLETE"/g) ?? []).length, 0);
   assert.equal((sheets.match(/code: "UPSTREAM_INCOMPLETE"/g) ?? []).length, 0);
   assert.equal(/sequenceBlockers\(/.test(po), false, "the route file must not re-run the rule itself");

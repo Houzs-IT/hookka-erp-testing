@@ -140,7 +140,7 @@ test("a day rate that changed since the payslip keeps the old card", () => {
 // Without payMode / dailyRateSen it priced the per-day worker as a RM 0
 // monthly worker, and My Pay showed "Basic RM 0.00".
 const route = readFileSync("src/api/routes/worker.ts", "utf8");
-const handler = route.slice(route.indexOf('app.get("/payslips"'), route.indexOf("GET /api/worker/penalties"));
+const handler = route.slice(route.indexOf("async function buildPayslips"), route.indexOf("GET /api/worker/penalties"));
 
 test("the worker payslips estimate passes the pay mode and day rate to the engine", () => {
   const call = handler.slice(handler.indexOf("const labor = computeMonthlyLabor("));

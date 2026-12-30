@@ -1,22 +1,22 @@
 // The /m Home (Home v10). Replaces the old Home presentation: header, greeting,
 // Scan to Create tiles, a six-view selector (no Today's problems — owner 2026-11-11) and the period bar, then
-// the selected view. Sales, Operations and Employees are built; the other three show one Coming Soon
-// state. Access follows the desktop dashboard (nav gate + tab list); a user with
+// the selected view. Service and OCR draw the computer dashboard's own views (tabs/MergedTabs.tsx), so there is
+// no second, "full" dashboard to send anyone to. Access follows the desktop dashboard (nav gate + tab list); a user with
 // no dashboard access gets a permission-filtered module list instead.
 //
 // URL: /m?view=<sales|operations|people|service|finance|ocr>&mode&month&from&to&lbl&day
 // (period scheme = the desktop's, so a phone link and a desktop link agree).
 // Old /m/dashboard[/:tab] links are redirected here by LegacyDashboardRedirect.
-import { FullPageButton } from "../../components/FullPageButton";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
-  ArrowUpRight, Bell, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Factory, Landmark, Moon, ScanText, Search, Sun, Sunrise, TrendingUp, Users, Wrench, Hourglass,
+  ArrowUpRight, Bell, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Factory, Landmark, Moon, ScanText, Search, Sun, Sunrise, TrendingUp, Users, Wrench,
   type LucideIcon,
 } from "lucide-react";
 import { getCurrentUser } from "@/lib/auth";
 import { todayYmdMY } from "@/lib/utils";
 import { usePermissions } from "@/lib/use-permission";
+import { useInterval } from "@/lib/scheduler";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { MobileHeader } from "../../components/MobileHeader";
 import { GlobalSearchSheet } from "../../components/GlobalSearchSheet";
@@ -25,14 +25,16 @@ import { MenuButton } from "../../components/MenuButton";
 import { useStickyBelowHeader } from "../../lib/header-geometry";
 import { fmtShort } from "../../lib/do-mobile";
 import { useResponsiveLayout } from "../../lib/responsive-layout";
-import { useNotificationFeed } from "../../lib/use-notification-feed";
+import { useUnreadNotificationCount } from "../../lib/use-unread-count";
 import { visibleModuleGroups, withRoleGates } from "../../nav";
 import { M } from "../../theme";
 import {
   monthLabel, quarterKeyOf, quarterPeriod, widgetPeriod, widgetPeriodLabel, yearsWithData, type Period,
 } from "../../../dashboards/dashboard-shared-lib";
 import { DASHBOARD_NAV_HREF } from "./dashboard-m-lib";
-import { HOME_FEED_URL } from "./types";
+import { SUMMARY_FEED_URL } from "@/lib/dashboard-feed-urls";
+import { KeepAlive } from "../../../dashboards/KeepAlive";
+import { useVisitedTabs } from "../../../dashboards/keep-alive";
 import { useDashboardPeriod, useDashboardSub } from "./hooks";
 import { writePeriod } from "./dashboard-m-lib";
 import { useSalesData, type ProtoFeed, type SalesAccess } from "./home-data";
@@ -45,13 +47,15 @@ import { FloorLivePhone } from "./FloorLivePhone";
 import { EmpView } from "./EmpView";
 import { useFinStepper } from "../finance/fin-stepper-store";
 const FinanceHomeView = lazy(() => import("./FinanceHomeView"));
+const ServiceTab = lazy(() => import("./tabs/MergedTabs").then((m) => ({ default: m.ServiceTab })));
+const OcrTab = lazy(() => import("./tabs/MergedTabs").then((m) => ({ default: m.OcrTab })));
 import type { EmpAccess } from "./emp-data";
 import type { OpsAccess } from "./ops-data";
 import { ScanToCreate } from "./ScanToCreate";
 import { Label, SectionState, SheetCard, SheetFrame, SheetNote } from "./home-ui";
 import { DATA, SHADOW_CARD, SHADOW_SMALL, TNUM } from "./home-style";
 
-import { TONE, useProblemTiles, type Tile } from "../../../dashboards/use-problem-tiles";
+import { TONE, useProblemTiles, useSummaryRefresh, type Tile } from "../../../dashboards/use-problem-tiles";
 
 const VIEW_ICON: Record<DashView, LucideIcon> = { sales: TrendingUp, operations: Factory, people: Users, service: Wrench, finance: Landmark, ocr: ScanText };
 
@@ -93,7 +97,7 @@ function QuickTools({ unread, onSearch, onBell }: { unread: number; onSearch: ()
 
 function HomeTop({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
-  const { unread } = useNotificationFeed();
+  const unread = useUnreadNotificationCount();
   const phone = useResponsiveLayout().mode === "phone";
   const [searchOpen, setSearchOpen] = useState(false);
   const first = (getCurrentUser()?.displayName || "there").split(" ")[0];
@@ -110,7 +114,7 @@ function HomeTop({ children }: { children: ReactNode }) {
           window never show a seam where the column ends. zIndex -1 puts it under the tablet rail and header too (the
           shell's outer box isolates it above the paper); at 0 it painted over the rail and hid it. */}
       <div aria-hidden="true" style={{ position: "fixed", inset: 0, zIndex: -1, pointerEvents: "none", background: `${PAGE_BG}, ${M.paper}` }} />
-      <div style={{ position: "relative", paddingTop: phone ? "env(safe-area-inset-top)" : 0, paddingBottom: 8, minHeight: "100%" }}>
+      <div style={{ position: "relative", paddingTop: phone ? "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))" : 0, paddingBottom: 8, minHeight: "100%" }}>
         <header>
           {/* Top bar sits directly on the page background (no card); only date + greeting are in the gold card. */}
           {phone ? (
@@ -366,7 +370,7 @@ function ViewBar({
       {dir === "prev" ? <ChevronLeft size={18} strokeWidth={2} aria-hidden="true" /> : <ChevronRight size={18} strokeWidth={2} aria-hidden="true" />}
     </button>
   );
-  const stickyTop = phone ? "env(safe-area-inset-top, 0px)" : top;
+  const stickyTop = phone ? "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))" : top;
   return (
     <div style={{ position: sticky ? "sticky" : "relative", ...(sticky ? { top: stickyTop } : null), zIndex: 30, margin: "6px 10px 0", padding: "12px 12px 6px", borderRadius: "22px 22px 0 0", background: `linear-gradient(180deg, color-mix(in srgb, ${M.card} 82%, transparent), color-mix(in srgb, ${M.card} 66%, transparent))`, backdropFilter: "blur(22px) saturate(170%)", WebkitBackdropFilter: "blur(22px) saturate(170%)", boxShadow: `inset 0 1px 0 ${M.card}, inset 1px 0 0 color-mix(in srgb, ${M.card} 55%, transparent), inset -1px 0 0 color-mix(in srgb, ${M.card} 55%, transparent)` }}>
       {/* Wraps on very narrow screens: the period picker drops to its own right-aligned line instead of overflowing. */}
@@ -427,23 +431,21 @@ function ViewBar({
   );
 }
 
-// Dashboard picker: 2-column tiles (Home Sales v12). The list is the repo's own (what the role may open); the repo's
-// unbuilt OCR entry is left out of the picker, as in the design, but its ?view=ocr link still resolves.
+// Dashboard picker: 2-column tiles (Home Sales v12). The list is the repo's own (what the role may open).
 function ViewsSheet({ open, allowed, current, onPick, onClose }: { open: boolean; allowed: DashView[]; current: DashView | null; onPick: (v: DashView) => void; onClose: () => void }) {
   if (!open) return null;
   return (
     <SheetFrame open title="Dashboard" sub="Choose which dashboard to view" onClose={onClose}>
       <div role="radiogroup" aria-label="Dashboard" style={{ display: "grid", gridTemplateColumns: "repeat(2,minmax(0,1fr))", gap: 10, marginTop: 4 }}>
-        {DASHBOARD_VIEWS.filter((v) => v.key !== "ocr" && allowed.includes(v.key)).map((v) => {
+        {DASHBOARD_VIEWS.filter((v) => allowed.includes(v.key)).map((v) => {
           const Icon = VIEW_ICON[v.key];
           const on = v.key === current;
           return (
             <button key={v.key} type="button" role="radio" aria-checked={on} onClick={() => onPick(v.key)}
-              style={{ position: "relative", overflow: "hidden", minWidth: 0, display: "flex", alignItems: "center", gap: 10, minHeight: 58, padding: "10px 12px", border: "none", borderRadius: 16, background: on ? `linear-gradient(160deg, ${M.card}, color-mix(in srgb, ${M.card} 70%, transparent))` : `color-mix(in srgb, ${M.card} ${v.built ? 75 : 45}%, transparent)`, boxShadow: on ? "inset 0 0 0 1.5px #6B5C32, 0 10px 22px -14px rgba(107,92,50,.45)" : "inset 0 0 0 1px rgba(201,169,97,.2)", fontFamily: "inherit", textAlign: "left", cursor: "pointer", WebkitTapHighlightColor: "transparent" }}>
-              <span aria-hidden="true" style={{ width: 34, height: 34, flex: "none", borderRadius: 11, background: v.built ? ON_GRADIENT : M.divider, display: "flex", alignItems: "center", justifyContent: "center" }}><Icon size={16} strokeWidth={2.1} color={v.built ? "#FFFFFF" : M.faint} /></span>
+              style={{ position: "relative", overflow: "hidden", minWidth: 0, display: "flex", alignItems: "center", gap: 10, minHeight: 58, padding: "10px 12px", border: "none", borderRadius: 16, background: on ? `linear-gradient(160deg, ${M.card}, color-mix(in srgb, ${M.card} 70%, transparent))` : `color-mix(in srgb, ${M.card} 75%, transparent)`, boxShadow: on ? "inset 0 0 0 1.5px #6B5C32, 0 10px 22px -14px rgba(107,92,50,.45)" : "inset 0 0 0 1px rgba(201,169,97,.2)", fontFamily: "inherit", textAlign: "left", cursor: "pointer", WebkitTapHighlightColor: "transparent" }}>
+              <span aria-hidden="true" style={{ width: 34, height: 34, flex: "none", borderRadius: 11, background: ON_GRADIENT, display: "flex", alignItems: "center", justifyContent: "center" }}><Icon size={16} strokeWidth={2.1} color="#FFFFFF" /></span>
               <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 1 }}>
-                <span style={{ fontSize: 13.5, fontWeight: 700, color: v.built ? M.raisin : M.muted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{v.label}</span>
-                {!v.built ? <span style={{ fontSize: 11, fontWeight: 600, color: M.faint }}>Coming soon</span> : null}
+                <span style={{ fontSize: 13.5, fontWeight: 700, color: M.raisin, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{v.label}</span>
               </span>
               {on ? <span style={{ flex: "none", width: 20, height: 20, borderRadius: "50%", backgroundColor: "#6B5C32", display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 3px 8px -3px rgba(107,92,50,.8)" }}><Check size={12} strokeWidth={3} color="#FFFFFF" aria-hidden="true" /></span> : null}
             </button>
@@ -509,10 +511,9 @@ function ProblemSheet({ tile, onClose, onOpen, isNavAllowed }: { tile: Tile; onC
         <div style={{ fontSize: 13, color: M.ink, lineHeight: 1.5, marginTop: 6 }}>
           {blockedRoute
             ? `Your role can't open ${d.where} on mobile, so the list behind this number is not available here.`
-            : `The detailed ${d.where.toLowerCase()} list is on the full dashboard. The Employees list shows people, not today’s attendance or efficiency.`}
+            : `The detailed ${d.where.toLowerCase()} list is in the Employees dashboard, which your role cannot open. The Employees list shows people, not today’s attendance or efficiency.`}
         </div>
       </SheetCard>
-      {!blockedRoute ? <FullPageButton to="/dashboard-experimental" label="Open the full dashboard" /> : null}
       {!blockedRoute && canEmployees ? (
         <button type="button" onClick={() => onOpen("/m/employees")} style={{ marginTop: 12, width: "100%", height: 44, border: "none", borderRadius: 12, backgroundColor: M.taupe, color: M.paper, fontFamily: "inherit", fontSize: 14, fontWeight: 700, cursor: "pointer" }}>Open Employees</button>
       ) : null}
@@ -521,25 +522,8 @@ function ProblemSheet({ tile, onClose, onOpen, isNavAllowed }: { tile: Tile; onC
 }
 
 // ---------------------------------------------------------------------------
-// Coming Soon / blocked view
+// Blocked view
 // ---------------------------------------------------------------------------
-function ComingSoon({ view, onSales }: { view: DashView; onSales: (() => void) | null }) {
-  const meta = DASHBOARD_VIEWS.find((v) => v.key === view)!;
-  const Icon = VIEW_ICON[view];
-  return (
-    <div style={{ padding: "16px 16px 120px" }}>
-      <div data-testid="dash-coming-soon" role="status" style={{ backgroundColor: M.card, borderRadius: 16, boxShadow: SHADOW_CARD, padding: "28px 20px", textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
-        <span aria-hidden="true" style={{ width: 52, height: 52, borderRadius: 16, backgroundColor: M.divider, display: "flex", alignItems: "center", justifyContent: "center", color: M.taupe }}><Icon size={24} strokeWidth={1.75} /></span>
-        <span style={{ height: 22, display: "inline-flex", alignItems: "center", gap: 5, padding: "0 10px", borderRadius: 999, backgroundColor: M.divider, color: M.taupe, fontSize: 11, fontWeight: 700, letterSpacing: 0.4 }}><Hourglass size={12} strokeWidth={2} aria-hidden="true" />COMING SOON</span>
-        <div style={{ fontSize: 15, fontWeight: 700, color: M.raisin }}>{meta.label} dashboard</div>
-        <div style={{ fontSize: 13, lineHeight: 1.5, color: M.ink, maxWidth: 280 }}>The mobile {meta.label} dashboard is being designed. Your access is unchanged, and the full dashboard has it today.</div>
-        <FullPageButton to="/dashboard-experimental" label="Open the full dashboard" />
-        {onSales ? <button type="button" onClick={onSales} style={{ marginTop: 6, height: 40, padding: "0 18px", border: "none", borderRadius: 999, backgroundColor: M.taupe, color: M.paper, fontFamily: "inherit", fontSize: 13.5, fontWeight: 700, cursor: "pointer" }}>Back to Sales</button> : null}
-      </div>
-    </div>
-  );
-}
-
 function NotAvailable({ view, onFirst, firstLabel }: { view: DashView; onFirst: (() => void) | null; firstLabel: string }) {
   const meta = DASHBOARD_VIEWS.find((v) => v.key === view)!;
   return (
@@ -556,6 +540,14 @@ function NotAvailable({ view, onFirst, firstLabel }: { view: DashView; onFirst: 
 // ---------------------------------------------------------------------------
 // The dashboard proper (mounted only for users who may open it)
 // ---------------------------------------------------------------------------
+/** The Sales view with its reads, so they live (and rest) with the view when it is kept behind the others. */
+function SalesPane({ access, period, periodKey, periodText, today }: { access: SalesAccess; period: Period; periodKey: string; periodText: string; today: string }) {
+  const data = useSalesData(periodKey, access);
+  const [refreshedAt, setRefreshedAt] = useState<Date | null>(null);
+  const refresh = () => { data.refresh(); setRefreshedAt(new Date()); };
+  return <SalesView data={data} access={access} period={period} periodKey={periodKey} periodText={periodText} curYm={today.slice(0, 7)} todayYmd={today} onRefresh={refresh} refreshedAt={refreshedAt} />;
+}
+
 function Dashboard() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -572,15 +564,14 @@ function Dashboard() {
     delivery: tabHas("sales") || hasPermission("delivery-orders", "read"),
   };
   const onSales = view === "sales";
-  const access: SalesAccess = { ...base, view: base.view && onSales };
 
   // Operations: the tab list for a tab-restricted role (PRODUCTION), else the feed's own front door
   // (sales-orders:read). Each section then gates itself (ops-data.ts); the server stays the authority.
   const onOps = view === "operations";
   const opsView = dashboardTabs ? tabHas("operations") : hasPermission("sales-orders", "read");
   const opsAccess: OpsAccess = {
-    view: opsView && onOps,
-    salesOrders: hasPermission("sales-orders", "read"),
+    view: opsView,
+    dailyReport: hasPermission("dashboard", "read"),
     accounting: hasPermission("accounting", "read"),
     invoices: hasPermission("invoices", "read"),
     purchaseOrders: hasPermission("purchase-orders", "read"),
@@ -593,7 +584,7 @@ function Dashboard() {
   const onPeople = view === "people";
   const peopleView = dashboardTabs ? tabHas("people") : hasPermission("workers", "read");
   const peopleAccess: EmpAccess = {
-    view: peopleView && onPeople,
+    view: peopleView,
     workers: hasPermission("workers", "read"),
     payroll: hasPermission("payroll", "read"),
     payslips: hasPermission("payslips", "read"),
@@ -611,8 +602,12 @@ function Dashboard() {
   const { sub: rawSub, setSub } = useDashboardSub("operations");
   const opsSub: HomeOpsSub = rawSub === "production" ? "production" : rawSub === "floor" ? "floor" : "overview";
 
-  // The month list drives the period model; it rides in the Home's cut of the prototype feed.
-  const proto = useCachedJson<ProtoFeed>((onSales && base.view) || (onOps && opsView) || (onPeople && peopleView) ? HOME_FEED_URL : null, 300, { retryStale: true });
+  // Service and OCR: the tab list alone decides, as on the computer; each reads its own feed and says so when refused.
+  const onShared = view === "service" || view === "ocr";
+
+  // The month list drives the period model; it rides in the small summary cut of the prototype feed (shared with the tiles).
+  // Not tied to the view on screen: dropped on Finance, a kept view would lose its period and show its loading state on the way back.
+  const proto = useCachedJson<ProtoFeed>(base.view || opsView || peopleView || onShared ? SUMMARY_FEED_URL : null, 300, { retryStale: true });
   const months = useMemo(() => proto.data?.meta?.monthsWithSales ?? proto.data?.meta?.months ?? [], [proto.data]);
   const { period: rawPeriod, setPeriod } = useDashboardPeriod(months, view ?? "sales", rawSub);
   const period = effectivePeriod(view ?? "sales", rawPeriod);
@@ -621,29 +616,34 @@ function Dashboard() {
   const periodText = ready ? widgetPeriodLabel(period) : "";
   // Malaysia date, the clock the server uses for "today" (not the phone's own zone).
   const today = todayYmdMY();
-  // No fetch runs off an unresolved period (the month list has not loaded yet).
-  const data = useSalesData(periodKey, { ...access, view: access.view && ready });
+  useSummaryRefresh(view);
+  // The built view on screen, once it may be opened and its period is known (no fetch runs off an unresolved period).
+  const canFinance = hasPermission("accounting", "read");
+  const opened: DashView | null =
+    (onSales && base.view && ready) || (onOps && opsView && ready) || (onPeople && peopleView && ready) || (onShared && ready) || (view === "finance" && canFinance) ? view : null;
+  const visited = useVisitedTabs<DashView>(opened);
+  const shows = (v: DashView) => opened === v || visited.has(v);
 
   // Service cases overdue is not shown on the phone Home (owner 2026-11-20); the desktop strip keeps it.
   // "Not in · 23 Dec", not the desktop strip's "12-23".
-  const tiles = useProblemTiles(allowed, HOME_FEED_URL).filter((t) => t.key !== "svc")
+  const tiles = useProblemTiles(allowed).filter((t) => t.key !== "svc")
     .map((t) => (t.date ? { ...t, label: `${t.label.split(" · ")[0]} · ${fmtShort(t.date)}` } : t));
   const [viewsOpen, setViewsOpen] = useState(false);
   const [problem, setProblem] = useState<Tile | null>(null);
-  // A tile that scrolls to a card: once the card is in the page (after the view and the data have rendered) go to it.
-  // The card a tile wants to scroll to; dropped after 8 s so a card that never renders (no access, feed failed) cannot leave it pending.
-  const scrollTo = useRef<{ id: string; until: number } | null>(null);
+  // A tile that scrolls to a card: once the card is on screen (after the view and the data have rendered) go to it. Looked for on
+  // a timer, as the views draw on their own; given up after 8 s so a card that never renders (no access, feed failed) cannot leave it pending.
+  const [scrollWant, setScrollWant] = useState<{ id: string; until: number } | null>(null);
   const goToCard = (id: string): boolean => {
     const el = document.getElementById(id);
-    if (!el) return false;
+    // Not in the page yet, or in a view kept behind the others.
+    if (!el || el.offsetParent === null) return false;
     el.style.scrollMarginTop = "80px";
     el.scrollIntoView({ behavior: "smooth", block: "start" });
     return true;
   };
-  useEffect(() => {
-    const want = scrollTo.current;
-    if (want && (goToCard(want.id) || Date.now() > want.until)) scrollTo.current = null;
-  });
+  useInterval(() => {
+    if (scrollWant && (goToCard(scrollWant.id) || Date.now() > scrollWant.until)) setScrollWant(null);
+  }, scrollWant ? 100 : null);
   useEffect(() => {
     if (!(logWant && onPeople && peopleView)) return;
     // A timer, not requestAnimationFrame: frames do not run while the tab is in the background, so the drill would open late.
@@ -658,7 +658,6 @@ function Dashboard() {
     const id = window.setTimeout(() => { setEffSignal((n) => n + 1); setEffWant(false); }, 0);
     return () => window.clearTimeout(id);
   }, [effWant, onPeople, peopleView]);
-  const [refreshedAt, setRefreshedAt] = useState<Date | null>(null);
   const closeViews = useCallback(() => setViewsOpen(false), []);
   const closeProblem = useCallback(() => setProblem(null), []);
 
@@ -670,14 +669,14 @@ function Dashboard() {
     // On Operations the overdue tile scrolls to the list behind its number (as on the desktop), not away from the dashboard.
     if (t.key === "overdue" && onOps && opsView) {
       if (opsSub === "overview" && goToCard("ops-overdue")) return;
-      scrollTo.current = { id: "ops-overdue", until: Date.now() + 8000 };
+      setScrollWant({ id: "ops-overdue", until: Date.now() + 8000 });
       setSub("overview");
       return;
     }
     // Customer sets overdue: the Sales card behind the number (scroll to it, switching to Sales first when needed).
     if (t.key === "overdueSets" && allowed.includes("sales")) {
       if (onSales && goToCard("sales-overdue-sets")) return;
-      scrollTo.current = { id: "sales-overdue-sets", until: Date.now() + 8000 };
+      setScrollWant({ id: "sales-overdue-sets", until: Date.now() + 8000 });
       if (!onSales) setView("sales");
       return;
     }
@@ -700,7 +699,6 @@ function Dashboard() {
     if (d.kind === "route" && isNavAllowed(d.navGate)) navigate(d.to);
     else setProblem(t);
   };
-  const refresh = () => { data.refresh(); setRefreshedAt(new Date()); };
   const firstAllowed = allowed[0];
   const firstLabel = DASHBOARD_VIEWS.find((v) => v.key === firstAllowed)?.label ?? "";
 
@@ -715,7 +713,7 @@ function Dashboard() {
         view={view ?? (resolved.kind === "blocked" ? resolved.view : "sales")}
         canSwitch={allowed.length > 1}
         onViews={() => setViewsOpen(true)}
-        period={((onSales && base.view) || (onOps && opsView) || (onPeople && peopleView)) && ready ? period : null}
+        period={((onSales && base.view) || (onOps && opsView) || (onPeople && peopleView) || onShared) && ready ? period : null}
         months={months}
         today={today}
         onPeriod={setPeriod}
@@ -738,15 +736,7 @@ function Dashboard() {
               onRetry={proto.refresh} minHeight={240}
             />
           </div>
-        ) : (
-          opsSub === "floor" ? (
-            <div style={{ padding: "14px 16px 120px" }} data-testid="ops-floor-live">
-              <FloorLivePhone period={period} today={today} onPeriodChange={setPeriod} />
-            </div>
-          ) : (
-            <OpsView access={opsAccess} period={period} periodKey={periodKey} sub={opsSub} today={today} onPeriod={setPeriod} />
-          )
-        )
+        ) : null
       ) : onPeople ? (
         !peopleView ? (
           <NotAvailable view="people" onFirst={firstAllowed && firstAllowed !== "people" ? () => setView(firstAllowed) : null} firstLabel={firstLabel} />
@@ -758,35 +748,62 @@ function Dashboard() {
               onRetry={proto.refresh} minHeight={240}
             />
           </div>
-        ) : (
-          <EmpView access={peopleAccess} period={period} today={today} logSignal={logSignal} drill={{ logDate: drillDate, effSignal, effDate: drillDate }} />
-        )
+        ) : null
       ) : view === "finance" ? (
         // The Finance view reads /api/accounting/*, so it needs accounting:read (the desktop's gate); each tab inside keeps its own page gate.
-        !hasPermission("accounting", "read") ? (
+        !canFinance ? (
           <NotAvailable view="finance" onFirst={firstAllowed && firstAllowed !== "finance" ? () => setView(firstAllowed) : null} firstLabel={firstLabel} />
-        ) : (
-          <div style={{ padding: "14px 16px 120px", display: "flex", flexDirection: "column", gap: 12 }} data-testid="home-finance">
-            <Suspense fallback={<SectionState kind="loading" minHeight={240} />}><FinanceHomeView /></Suspense>
-          </div>
-        )
-      ) : view !== "sales" ? (
-        <ComingSoon view={view!} onSales={allowed.includes("sales") ? () => setView("sales") : null} />
-      ) : !base.view ? (
+        ) : null
+      ) : !onShared && !base.view ? (
         <NotAvailable view="sales" onFirst={null} firstLabel="" />
       ) : !ready ? (
         <div style={{ padding: "14px 16px 120px" }}>
           <SectionState
             kind={proto.loading || (!proto.data && !proto.failure) ? "loading" : proto.failure ? "error" : "empty"}
-            text={proto.loading || (!proto.data && !proto.failure) ? undefined : proto.failure ? "Could not load the list of sales months." : "No sales have been recorded yet."}
+            text={proto.loading || (!proto.data && !proto.failure) ? undefined : proto.failure ? "Could not load the list of months." : "No sales have been recorded yet, so there is no period to show."}
             onRetry={proto.refresh} minHeight={240}
           />
         </div>
-      ) : (
-        <>
-          <SalesView data={data} access={access} period={period} periodKey={periodKey} periodText={periodText} curYm={today.slice(0, 7)} todayYmd={today} onRefresh={refresh} refreshedAt={refreshedAt} />
-        </>
-      )}
+      ) : null}
+      {/* A view opened once stays in the page (hidden, frozen), as on the desktop: hopping back shows it at once. */}
+      {shows("sales") ? (
+        <KeepAlive active={opened === "sales"}>
+          <SalesPane access={base} period={period} periodKey={periodKey} periodText={periodText} today={today} />
+        </KeepAlive>
+      ) : null}
+      {shows("operations") ? (
+        <KeepAlive active={opened === "operations"}>
+          {opsSub === "floor" ? (
+            <div style={{ padding: "14px 16px 120px" }} data-testid="ops-floor-live">
+              <FloorLivePhone period={period} today={today} onPeriodChange={setPeriod} />
+            </div>
+          ) : (
+            <OpsView access={opsAccess} period={period} periodKey={periodKey} sub={opsSub} today={today} onPeriod={setPeriod} />
+          )}
+        </KeepAlive>
+      ) : null}
+      {shows("people") ? (
+        <KeepAlive active={opened === "people"}>
+          <EmpView access={peopleAccess} period={period} today={today} logSignal={logSignal} drill={{ logDate: drillDate, effSignal, effDate: drillDate }} />
+        </KeepAlive>
+      ) : null}
+      {shows("finance") ? (
+        <KeepAlive active={opened === "finance"}>
+          <div style={{ padding: "14px 16px 120px", display: "flex", flexDirection: "column", gap: 12 }} data-testid="home-finance">
+            <Suspense fallback={<SectionState kind="loading" minHeight={240} />}><FinanceHomeView /></Suspense>
+          </div>
+        </KeepAlive>
+      ) : null}
+      {shows("service") ? (
+        <KeepAlive active={opened === "service"}>
+          <Suspense fallback={<SectionState kind="loading" minHeight={240} />}><ServiceTab period={period} setPeriod={setPeriod} /></Suspense>
+        </KeepAlive>
+      ) : null}
+      {shows("ocr") ? (
+        <KeepAlive active={opened === "ocr"}>
+          <Suspense fallback={<SectionState kind="loading" minHeight={240} />}><OcrTab period={period} setPeriod={setPeriod} /></Suspense>
+        </KeepAlive>
+      ) : null}
       <ViewsSheet open={viewsOpen} allowed={allowed} current={view} onPick={setView} onClose={closeViews} />
       {problem ? <ProblemSheet tile={problem} onClose={closeProblem} onOpen={(to) => { setProblem(null); navigate(to); }} isNavAllowed={isNavAllowed} /> : null}
       </div>

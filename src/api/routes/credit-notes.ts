@@ -11,6 +11,8 @@
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { idempotent } from "../lib/idempotency";
+import { saveWithNumber } from "../lib/monthly-number";
+import { freshReads } from "../lib/db-reads";
 import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
 import { emitAudit } from "../lib/audit";
@@ -37,9 +39,10 @@ import {
   resolveNoteDate,
 } from "../lib/note-edit";
 import { priceReturnLines, type InvoiceLineOfReturn, type InvoiceOfReturn, type ReturnLine } from "../../lib/cn-from-return";
-import { todayYmdMY } from "../../lib/utils";
+import { dayMY, todayYmdMY } from "../../lib/utils";
 import { cnInvoiceLabel, parseCnAllocations, planCnAllocations, type CnAllocInput, type CnAllocInvoice, type CnPart } from "../../lib/cn-allocation-plan";
 import { cnAllocationStatements, ensureCnAllocations, loadCnParts, loadCnPartsByNote } from "../lib/cn-allocations";
+import { capList } from "../lib/list-cap";
 
 const app = new Hono<Env>();
 
@@ -268,11 +271,11 @@ app.get("/from-returns", async (c) => {
   await ensureDeliveryReturnTables(db);
   const orgId = getOrgId(c);
   const returnId = c.req.query("returnId") || "";
-  const heads = (await db.prepare(
+  const heads = capList(c, (await db.prepare(
     `SELECT id, return_no, delivery_order_id, customer_id, customer_name, status, returned_at, created_at
        FROM delivery_returns WHERE org_id = ? AND status <> 'CANCELLED'${returnId ? " AND id = ?" : ""}
-      ORDER BY created_at DESC LIMIT 200`,
-  ).bind(...(returnId ? [orgId, returnId] : [orgId])).all<Record<string, unknown>>()).results ?? [];
+      ORDER BY created_at DESC LIMIT 201`,
+  ).bind(...(returnId ? [orgId, returnId] : [orgId])).all<Record<string, unknown>>()).results, 200);
   if (!heads.length) return c.json({ success: true, data: [] });
   const marks = (n: number) => Array.from({ length: n }, () => "?").join(",");
   const str = (r: Record<string, unknown>, a: string, b: string) => String((r[a] ?? r[b]) ?? "");
@@ -332,7 +335,7 @@ app.get("/from-returns", async (c) => {
       ?? (returnNo ? notes.find((n) => str(n, "reasonDetail", "reason_detail").trim() === `Delivery Return ${returnNo}`) : undefined);
     return {
       id, returnNo,
-      date: (str(h, "returnedAt", "returned_at") || str(h, "createdAt", "created_at")).slice(0, 10),
+      date: dayMY(str(h, "returnedAt", "returned_at") || str(h, "createdAt", "created_at")),
       customerId: str(h, "customerId", "customer_id"),
       customerName: str(h, "customerName", "customer_name"),
       status: str(h, "status", "status"),
@@ -369,9 +372,11 @@ app.post("/", idempotent(), async (c) => {
     // A note raised from a delivery return (2026-10-17): one note per return.
     const deliveryReturnId = typeof body.deliveryReturnId === "string" ? body.deliveryReturnId.trim() : "";
     await ensureCreditNoteReturnColumn(c.var.DB);
-    if (deliveryReturnId) {
-      const used = await c.var.DB.prepare(`SELECT noteNumber FROM credit_notes WHERE delivery_return_id = ? AND ${notDeletedSql("credit_note", "credit_notes")}`)
+    const noteOfReturn = (db: D1Database) =>
+      db.prepare(`SELECT noteNumber FROM credit_notes WHERE delivery_return_id = ? AND ${notDeletedSql("credit_note", "credit_notes")}`)
         .bind(deliveryReturnId).first<{ noteNumber?: string; note_number?: string }>();
+    if (deliveryReturnId) {
+      const used = await noteOfReturn(c.var.DB);
       if (used) {
         return c.json({ success: false, error: `This delivery return already has credit note ${used.noteNumber ?? used.note_number ?? ""}.` }, 409);
       }
@@ -458,7 +463,8 @@ app.post("/", idempotent(), async (c) => {
     const totalAmount = parsedItems.reduce((sum, item) => sum + item.totalSen, 0);
 
     const id = genId();
-    const noteNumber = await nextCNNo(c.var.DB);
+    const readNextNoteNumber = () => nextCNNo(c.var.DB);
+    const noteNumber = await readNextNoteNumber();
     // The note's own date (owner 2026-11-17): blank = today.
     const latestInvDate = [...allocInvoices.values()]
       .map((v) => String(v.invoiceDate ?? v.invoice_date ?? "").slice(0, 10))
@@ -496,7 +502,7 @@ app.post("/", idempotent(), async (c) => {
     }
     if (parts.length > 1) await ensureCnAllocations(c.var.DB);
 
-    const statements: D1PreparedStatement[] = [
+    const insertNote = (no: string) =>
       c.var.DB.prepare(
         // PR 5 — INSERT carries customerState / customerAddress /
         // attention / customerPhone snapshotted from the invoice.
@@ -506,7 +512,7 @@ app.post("/", idempotent(), async (c) => {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).bind(
         id,
-        noteNumber,
+        no,
         invoice.id,
         cnInvoiceLabel(parts),
         invoice.customerId,
@@ -523,8 +529,8 @@ app.post("/", idempotent(), async (c) => {
         approvedBy,
         JSON.stringify(parsedItems),
         deliveryReturnId || null,
-      ),
-    ];
+      );
+    const statements: D1PreparedStatement[] = [];
     if (parts.length > 1) statements.push(...cnAllocationStatements(c.var.DB, id, parts, getOrgId(c), now));
     // The return points back at its note, so its page shows "Credit note".
     if (deliveryReturnId) {
@@ -591,7 +597,12 @@ app.post("/", idempotent(), async (c) => {
       }
     }
 
-    await c.var.DB.batch(statements);
+    const save = (no: string) => c.var.DB.batch([insertNote(no), ...statements]);
+    // A note born issued has its number in the ledger lines above, so only a
+    // draft can move on to the next number.
+    if (isIssuedStatus(requestedStatus)) await save(noteNumber);
+    else await saveWithNumber(noteNumber, readNextNoteNumber, save, async () =>
+      !!deliveryReturnId && !!(await noteOfReturn(freshReads(c.var.DB))));
 
     const created = await c.var.DB.prepare(
       "SELECT * FROM credit_notes WHERE id = ?",

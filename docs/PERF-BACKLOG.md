@@ -147,7 +147,7 @@ Needs an owner decision on which accounts roll into which bucket; do NOT invent
 that mapping to make the page look complete.
 
 ## P11 — Mobile home Pending-Delivery + orders-due  ✅ SHIPPED (BUG-2026-08-13-011/-013)
-`src/pages/m/screens/Home.tsx` still derives Pending Delivery in the browser from
+The phone Home of that time (`Home.tsx`, deleted 2026-12-28) derived Pending Delivery in the browser from
 the whole-org production-order fetch — the exact read that made the desktop tile
 spin forever. Desktop's fix is deployed: `GET /api/delivery-orders/pending-value`,
 measured **589 ms**, reconciling exactly with the Delivery page.
@@ -176,14 +176,15 @@ what they read:
 | --- | --- | --- |
 | `/api/inventory` | `?buckets=finishedProducts\|wipItems\|rawMaterials` | **all 14** — none read more than one bucket. Plus `procurement/detail` and `suppliers/detail` now GATE the fetch behind the edit toggle / the modal, so a page being READ fetches nothing. |
 | `/api/delivery-orders` | `?fields=case-pipeline&scope=<soIds>` | `service-cases/detail` (the fetch BUG-2026-08-13-003 missed) |
-| `/api/sales-orders` | `?fields=customer-mini` | the `/m` Customer detail's Recent-Orders panel (2.16 MB → 8 keys/row) |
+| `/api/sales-orders` | `?fields=customer-mini` | the `/m` Customer detail's Recent-Orders panel (2.16 MB → 8 keys/row); since 2026-12-27 also the list behind the Sales figure, desktop and phone (`ORDER_HEADS_URL`) |
 | `/api/customers` | *(none needed — `/:id` already existed)* | `service-cases/detail` |
 
 **Still fat, and why not touched:** `historical-wips` (8.39 MB) is dialog-gated, so
-it is not on a page-load path. `/api/invoices` and `/api/purchase-orders` are still
-pulled whole by the `/m` customer and supplier panels — the first has a
-`?customerId=` that filters on a **different key** than the panel does (the D6 trap,
-on a money surface), the second has no filter and no projection at all.
+it is not on a page-load path. `/api/purchase-orders` is still pulled whole by the
+`/m` supplier panel: it has no filter and no projection at all. (The `/m` customer
+panel reads `/api/invoices?customerId=` since 2026-12-27. The D6 worry, invoices that
+match by name only, was checked on live first: the counts of all customers by id add
+up to the count of all invoices.)
 
 **Every "after" number in that pass is COMPUTED or structural, never measured** —
 the branch is not deployed and the prod API is behind login. The "before" figures

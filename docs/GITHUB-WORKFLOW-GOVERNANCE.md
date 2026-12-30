@@ -1,5 +1,7 @@
 # GitHub Workflow Governance
 
+> **Last verified: 2026-12-26** — the number of test parts in the `deploy.yml` row only, read from its `shard:` list.
+
 > **Last verified: 2026-09-29** (branch `ci/label-prs`) — added the `label-prs.yml` row, read from the workflow and the
 > GitHub `pull_request_target` docs (it always runs the default branch's copy). Only that row was touched.
 
@@ -49,7 +51,7 @@ The next improvement is not to move files around for neatness. The next improvem
 | `.github/PULL_REQUEST_TEMPLATE.md` | Standard PR checklist for development mode, impact check, staging/rollout, and tests. |
 | `docs/BUG-HISTORY.md` | Existing living bug report/history log. Use this as the source of truth for identified, in-progress, and fixed bugs. |
 | `.github/ISSUE_TEMPLATE/*.md` | Optional later only if GitHub Issues becomes the main intake channel; not needed while `docs/BUG-HISTORY.md` is the working system. |
-| `.github/workflows/deploy.yml` | CI/build/deploy/canary pipeline: jobs `test` (4 parts) and `typecheck` side by side, then `deploy` (red, not skipped, when one failed). Runs on `main` / `staging` are recorded in the repo's Deployments sidebar as the `production` / `staging` environment (no URL shown); PR canary and other branch runs are not recorded (2026-09-23). |
+| `.github/workflows/deploy.yml` | CI/build/deploy/canary pipeline: jobs `test` (6 parts) and `typecheck` side by side, then `deploy` (red, not skipped, when one failed). Runs on `main` / `staging` are recorded in the repo's Deployments sidebar as the `production` / `staging` environment (no URL shown); PR canary and other branch runs are not recorded (2026-09-23). |
 | `.github/workflows/lint.yml` | `eslint src` on PRs into `main` and on `main`, non-blocking, with the results of unchanged files kept in the Actions cache. |
 | `.github/actions/setup-node-modules/` | Shared steps of those jobs: Node 24 and `node_modules`, restored whole from the cache while `package-lock.json` is unchanged. |
 | `.github/workflows/sync-staging.yml` | Manual prod-to-staging refresh, NO cron (the nightly run dropped staging's schema and wiped test data). `mode=merge` (default) inserts prod rows staging lacks via `scripts/merge-prod-into-staging.mjs` and keeps all staging data; `mode=reset` (needs `confirm=SYNC`) drops and reloads staging from a prod dump. Both then run `scripts/sanitize-staging.mjs` and the shared worker-PIN step. |

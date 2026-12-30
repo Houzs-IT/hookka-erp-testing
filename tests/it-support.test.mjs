@@ -122,7 +122,7 @@ test("hub down, or refusing our key: 502, never 401 and never success", async (t
   });
   const app = appAs("user-aina");
   for (mode of ["throw", "badkey", "html", "500"]) {
-    for (const path of ["/api/it-support/tickets", "/api/it-support/unread-count"]) {
+    for (const path of ["/api/it-support/tickets"]) {
       const res = await app.request(path);
       assert.equal(res.status, 502, `${mode} ${path}`);
       const body = await res.json();
@@ -130,6 +130,43 @@ test("hub down, or refusing our key: 502, never 401 and never success", async (t
       assert.doesNotMatch(JSON.stringify(body), /Invalid API key|boom|ETIMEDOUT/);
     }
   }
+});
+
+test("the badge never answers with a server error: unknown, then the last number it had", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  let mode = "throw";
+  fakeHub(t, () => {
+    if (mode === "throw") throw new Error("connect ETIMEDOUT");
+    if (mode === "badkey") return json({ error: "Invalid API key" }, 401);
+    if (mode === "500") return json({ error: "boom" }, 500);
+    return json({ unread: 4 });
+  });
+  const app = appAs("user-badge");
+  const ask = async () => {
+    const res = await app.request("/api/it-support/unread-count");
+    assert.equal(res.status, 200, mode);
+    return res.json();
+  };
+  assert.deepEqual(await ask(), { success: true, state: "unknown", data: {} });
+  mode = "ok";
+  assert.deepEqual(await ask(), { success: true, data: { unread: 4 } });
+  for (mode of ["throw", "badkey", "500"]) assert.deepEqual(await ask(), { success: true, state: "unknown", data: { unread: 4 } });
+});
+
+test("a hub that never answers holds the badge request for seconds, not twenty", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const signals = [];
+  t.mock.method(AbortSignal, "timeout", (ms) => {
+    signals.push(ms);
+    return new AbortController().signal;
+  });
+  fakeHub(t, () => new Promise(() => {}));
+  const started = Date.now();
+  const res = await appAs("user-hung").request("/api/it-support/unread-count");
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).state, "unknown");
+  assert.ok(Date.now() - started < 4_000);
+  assert.deepEqual(signals, [4_000]);
 });
 
 test("the hub's own refusals reach the reporter with their wording", async (t) => {
@@ -309,7 +346,7 @@ test("the hub key is read from the environment and appears in no response", asyn
 test("every handler takes the reporter from the session", () => {
   const src = readFileSync(resolve(process.cwd(), "src/api/routes/it-support.ts"), "utf8");
   const handlers = [...src.matchAll(/^app\.(get|post|put|patch|delete)\("([^"]+)"/gm)];
-  assert.equal(handlers.length, 7);
+  assert.equal(handlers.length, 9);
   for (let i = 0; i < handlers.length; i++) {
     const body = src.slice(handlers[i].index, handlers[i + 1]?.index ?? src.length);
     assert.match(body, /const hub = hubFor\(c\);\s*if \(hub instanceof Response\) return hub;/, `${handlers[i][1]} ${handlers[i][2]}`);

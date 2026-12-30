@@ -31,7 +31,7 @@ import {
   type OnTimeDelivery,
 } from "./on-time-delivery";
 import { todayYmdMY } from "../../lib/utils";
-import { FINISHED_PRODUCTION_ORDERS_CTE } from "./production-revenue";
+import { FINISHED_PRODUCTION_ORDERS_SINCE_CTE } from "./production-revenue";
 import { loadUpholsterySofaSets } from "./dept-completed";
 
 // Fabric / foam item-group keys (mirror dashboard-overview.ts:43 + the foam
@@ -316,7 +316,7 @@ async function collectProduction(
   // the latest completion (finish-month basis). (dashboard-overview.ts:686)
   const unitsRow = await db
     .prepare(
-      `WITH ${FINISHED_PRODUCTION_ORDERS_CTE}
+      `WITH ${FINISHED_PRODUCTION_ORDERS_SINCE_CTE}
        SELECT COALESCE(SUM(CASE WHEN po.itemCategory = 'BEDFRAME'
                                 THEN po.quantity ELSE 0 END),0) AS "bfUnits",
               COUNT(DISTINCT CASE WHEN po.itemCategory = 'SOFA'
@@ -327,7 +327,7 @@ async function collectProduction(
           AND substr(per_po.unit_completed_at::text, 1, 10) >= ?
           AND substr(per_po.unit_completed_at::text, 1, 10) <= ?`,
     )
-    .bind(orgId, p.startYmd, p.endYmd)
+    .bind(p.startYmd, orgId, p.startYmd, p.endYmd)
     .first<{ bfUnits: number; sofaSets: number }>();
 
   // Overdue — SO-level, mirrors collectOverdueData's header predicate

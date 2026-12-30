@@ -25,7 +25,7 @@ import { useCachedJson } from "@/lib/cached-fetch";
 import { BTN, BottomBar, C, Column, CommsScreen, CommsSheet, InfoNote, NUM, PickRow, Spinner, Switch, useToast } from "../comms-kit";
 import { ConfirmDialog, type ConfirmSpec } from "../comms-overlay";
 import {
-  ACK_DUES, COMMIT_KEYS, addRecipients, forwardBody, forwardSubject, isStaffAddress, isValidEmail, mb, pasteCommits, replySubject, sendBlocker,
+  ACK_DUES, COMMIT_KEYS, addRecipients, forwardBody, forwardSubject, isStaffAddress, isValidEmail, mailboxName, mb, pasteCommits, replySubject, sendBlocker,
   type Directory, type DirectoryPerson, type ThreadDetail,
 } from "./mail-lib";
 import {
@@ -106,7 +106,7 @@ export function MailComposer({ mode, threadId, draftId, prefill, onClose, onSent
     "";
   const fromOpts = [
     ...(isReply && threadMailbox && !active.some((a) => a.address === threadMailbox) ? [{ v: threadMailbox, l: threadMailbox }] : []),
-    ...active.map((a) => ({ v: a.address, l: a.label ? `${a.label} · ${a.address}` : a.address })),
+    ...active.map((a) => ({ v: a.address, l: !a.address.includes("@") ? mailboxName(a) : a.label ? `${a.label} · ${a.address}` : a.address })),
   ];
 
   // ---- recipients: reply modes derive To / Cc until edited (desktop `manual`) ----
@@ -215,7 +215,7 @@ export function MailComposer({ mode, threadId, draftId, prefill, onClose, onSent
 
   return (
     <CommsScreen>
-      <div style={{ position: "sticky", top: 0, zIndex: 20, background: C.paper, paddingTop: "env(safe-area-inset-top)", borderBottom: `1px solid ${C.hair}` }}>
+      <div style={{ position: "sticky", top: 0, zIndex: 20, background: C.paper, paddingTop: "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))", borderBottom: `1px solid ${C.hair}` }}>
         <div style={{ display: "flex", alignItems: "center", gap: 6, minHeight: 52, padding: "0 14px" }}>
           <button type="button" onClick={cancel} style={{ ...BTN, height: 44, marginLeft: -6, padding: "0 6px", background: "none", fontSize: 14, fontWeight: 600, color: C.muted }}>Cancel</button>
           <div style={{ flex: 1, minWidth: 0, textAlign: "center", fontSize: 16, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{HEAD[mode]}</div>
@@ -466,7 +466,7 @@ function OrgPicker({ already, onCancel, onAdd }: { already: { to: string[]; cc: 
   const n = sel.length;
   return (
     <CommsScreen>
-      <div style={{ position: "sticky", top: 0, zIndex: 20, background: C.paper, paddingTop: "env(safe-area-inset-top)", borderBottom: `1px solid ${C.hair}` }}>
+      <div style={{ position: "sticky", top: 0, zIndex: 20, background: C.paper, paddingTop: "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))", borderBottom: `1px solid ${C.hair}` }}>
         <div style={{ display: "flex", alignItems: "center", gap: 6, minHeight: 52, padding: "0 14px" }}>
           <button type="button" onClick={onCancel} style={{ ...BTN, height: 44, marginLeft: -6, padding: "0 6px", background: "none", fontSize: 14, fontWeight: 600, color: C.muted }}>Cancel</button>
           <div style={{ flex: 1, textAlign: "center", fontSize: 16, fontWeight: 700 }}>Add staff</div>

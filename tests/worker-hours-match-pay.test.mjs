@@ -80,6 +80,7 @@ function makeDb({ holidays = [], hours = [], punches = [], standardDay = 9 } = {
     const s = sql.replace(/\s+/g, " ").trim();
     let bound = [];
     const rows = () => {
+      if (/after_punch_open/.test(s)) return []; // no punch has work left
       if (/FROM attendance_records WHERE employeeId = \?/.test(s)) {
         st.builds++;
         return punches.filter((p) => p.date >= bound[1] && p.date <= bound[2]).sort((a, b) => b.date.localeCompare(a.date));
@@ -104,7 +105,7 @@ function makeDb({ holidays = [], hours = [], punches = [], standardDay = 9 } = {
       },
       all: async () => ({ results: rows() }),
       run: async () => {
-        if (/^INSERT INTO worker_(history|payslips)_snapshot/.test(s)) st.snapshots.set(bound[1], { data: bound[2], builtFrom: bound[3], sourceRows: null });
+        if (/^INSERT INTO worker_(history|payslips)_snapshot/.test(s)) st.snapshots.set(bound[1], { data: bound[2], builtFrom: bound[3], builtAt: bound[4], sourceRows: null, packVer: bound[6], madeFor: bound[7] });
         return { meta: { changes: 1 } };
       },
     };
@@ -185,10 +186,13 @@ test("My Pay: a changed salary or standard day shows on the next look, and no ke
   st.worker.basicSalarySen = 280000;
   assert.equal((await ask(db, "/payslips")).data.current.fullSalarySen, 280000);
   st.worker.workingHoursPerDay = 8;
+  const madeFor = [...st.snapshots.values()][0].madeFor;
   await ask(db, "/payslips");
   await ask(db, "/payslips");
-  assert.equal(st.snapshots.size, 3);
-  for (const key of st.snapshots.keys()) assert.doesNotMatch(key, /260000|280000/);
+  assert.equal(st.snapshots.size, 1, "one row, replaced");
+  const [key, row] = [...st.snapshots][0];
+  assert.notEqual(row.madeFor, madeFor);
+  for (const text of [key, row.madeFor, madeFor]) assert.doesNotMatch(text, /260000|280000/);
 });
 
 test("a finished punch without logged hours is a day of 0 hours, as in payroll", async () => {
@@ -241,7 +245,7 @@ test("hours are written exactly, and an older answer without the new fields stil
 
 test("Home, History and Scan print the full hours with the OT in them, in four languages", () => {
   const home = readFileSync("src/pages/worker/index.tsx", "utf8");
-  const scan = readFileSync("src/pages/worker/scan.tsx", "utf8");
+  const scan = readFileSync("src/pages/worker/scan-today.tsx", "utf8");
   const tab = readFileSync("src/pages/worker/history.tsx", "utf8");
   assert.match(home, /value=\{fmtHours\(hist\.totals\.totalMinutes \?\? hist\.totals\.workedMinutes\)\}\s+sub=\{hist\.totals\.overtimeMinutes > 0 \? t\("home\.inclOt"\)/);
   assert.match(scan, /value=\{fmtHours\(today\.totals\.totalMinutes \?\? today\.totals\.workedMinutes\)\}/);

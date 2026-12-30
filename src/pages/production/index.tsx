@@ -5,6 +5,9 @@ import { beforeDone } from "./dept-phone-rows";
 import { specialWords } from "../../lib/special-order-surcharge";
 import { foundByNumber, orderNumberTerm, shownOrderNo, sheetEmptyMessage, sheetHeadingNote, sheetIsWaiting, type RowsSource } from "./sheet-search";
 import { createSheetEdits, type SheetEdit } from "./sheet-edits";
+import { loadFabSewOrders } from "./fab-sew-orders";
+import { useOverdueCounts } from "./use-overdue-counts";
+import { useOlderOrders, withOlder } from "./older-orders";
 import { useState, useEffect, useLayoutEffect, useCallback, useDeferredValue, useMemo, useRef, useTransition, startTransition, createContext, useContext } from "react";
 import { savedJcIds } from "@/lib/bulk-patch-result";
 import { escapeHtml as escapeHtmlShared } from "@/lib/html-escape";
@@ -20,7 +23,7 @@ import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Plus, Lock, ExternalLink, Filter, ChevronDown } from "lucide-react";
 import { DataGrid } from "@/components/ui/data-grid";
 import type { Column, ContextMenuItem } from "@/components/ui/data-grid";
-import { getQRCodeDataURL } from "@/lib/qr-utils";
+import { getQRCodeDataURL, prewarmQRCodeDataURLs } from "@/lib/qr-utils";
 import { appOrigin } from "@/lib/app-origin";
 import { todayYmdMY } from "@/lib/utils";
 import { deriveBarcodeToken } from "@/lib/job-card-id";
@@ -47,6 +50,7 @@ import { oemMarkForSticker, stickersForDeptRows } from "@/lib/jobcard-stickers";
 import type { LegHeightOption } from "@/lib/leg-packing";
 import {
   aggregateFgStickers,
+  missedStickersText,
   customerSoOf,
   fgModelFontSizePt,
   fgNotesFontSize,
@@ -62,7 +66,7 @@ import {
 } from "@/lib/fg-stickers";
 import { labelPrintCss } from "@/lib/label-print-css";
 import { type SequenceCard, type SequenceBlocker } from "@/api/lib/sequence-lock";
-import { coveringFabCut, enforcedSequenceBlockers, isMergedFabCut, SEQUENCE_UNLOCK_ROLES } from "@/api/lib/sequence-lock-scope";
+import { enforcedSequenceBlockers, fabCutFinder, isMergedFabCut, SEQUENCE_UNLOCK_ROLES } from "@/api/lib/sequence-lock-scope";
 import { asSequenceLockRefusal, departmentName, type SequenceLockRefusal } from "@/lib/sequence-unlock";
 import { SequenceUnlockDialog } from "@/components/sequence-unlock-dialog";
 import { jcMinutesTotal } from "@/lib/job-card-minutes";
@@ -1136,22 +1140,20 @@ export default function ProductionPage({
   // with truly empty filter state. Resets on dept-tab change so navigating
   // to a different dept restores the first-visit hide-COMPLETED default.
   const [clearAllActive, setClearAllActive] = useState(false);
-  // The whole history is the slowest request here, so only the "Load all
-  // history" button asks for it. "Clear all" resets filters and nothing else.
-  const [loadHistory, setLoadHistory] = useState(false);
+  // Finished orders are not loaded until "Show older" asks for them, a page a
+  // click (older-orders.ts). "Clear all" resets filters and nothing else.
+  const [showOlder, setShowOlder] = useState(false);
   // Phase 4 (2026-05-24): drop COMPLETED / TRANSFERRED / CANCELLED rows at
   // SQL level by default. The Production grid's defaultExcludedValues
   // already hides those statuses client-side — shipping them just to
   // discard them after JSON.parse wastes ~60% of the wire payload + ~1.3s
   // of main-thread parse on tab switch (measured 2026-05-24 on /production/
-  // fab-sew: 7.6 MB decompressed → ~3 MB after this slim). "Load all history"
-  // drops the flag so the refetch ships completed rows too.
-  // When the operator is searching (top-bar search active) OR has loaded all
-  // history, drop the server-side excludeCompleted flag so a COMPLETED / old
+  // fab-sew: 7.6 MB decompressed → ~3 MB after this slim).
+  // When the operator is searching (top-bar search active), drop the server-side excludeCompleted flag so a COMPLETED / old
   // order can come back in the payload and be found client-side. The search is
   // purely client-side over haystackByPo, so the matching order MUST be in the
   // fetched payload first (gate 1 of 3 — see also dueFrag for gate 2, and on
-  // the per-dept grid the deptForceShowKeys search exemption for gate 3, which
+  // the per-dept grid revealDefaultFilters for gate 3, which
   // re-surfaces a matched COMPLETED row past the grid's seeded Status hide).
   // 2026-06-23.
   // HK-0225: a 2+ character search is matched on the server (GET ?q=), which
@@ -1159,28 +1161,30 @@ export default function ProductionPage({
   // what returned 500 on prod. A 1-character term stays client-side.
   const searchActive = fltSearch.trim().length > 0;
   const serverSearch = fltSearch.trim().length >= 2;
-  // A search over the loaded history is a small list again.
-  const fullHistory = loadHistory && !serverSearch;
+  // A search answers for finished orders too; the older rows wait behind it.
+  const olderShown = showOlder && !serverSearch;
   // "Load more" raises the row limit for the term it was clicked on; a new
   // term starts again at the server's default.
   const [searchMore, setSearchMore] = useState({ q: "", rows: 0 });
   const searchRows = searchMore.q === fltSearch.trim() ? searchMore.rows : 0;
   const serverSearchFrag = serverSearch ? `&q=${encodeURIComponent(fltSearch.trim())}` : "";
   const searchLimitFrag = serverSearch && searchRows ? `&searchLimit=${searchRows}` : "";
-  const excludeCompletedFrag =
-    loadHistory || serverSearch ? "" : "&excludeCompleted=true";
+  const excludeCompletedFrag = serverSearch ? "" : "&excludeCompleted=true";
   // Same reasoning for the date window: on standalone dept routes the cold
   // start seeds from=to=today, which would drop a non-today order the operator
   // is searching for. Send NO date window while a search is active so the
   // match survives the server's dueFrom/dueTo filter (gate 2 of 3).
   const dueFrag = serverSearch ? "" : dueQueryFrag;
-  // Overview mode only: "full" mode's department tabs draw this same list and
-  // need every card field.
-  const cardsFrag = fullHistory && mode === "overview" ? "&cards=overview" : "";
-  const baseUrl =
+  const listUrl =
     mode === "dept" && deptCode
-      ? `/api/production-orders?fields=minimal&dept=${encodeURIComponent(deptCode)}${excludeCompletedFrag}${dueFrag}${serverCatFrag}${serverSearchFrag}${searchLimitFrag}`
-      : `/api/production-orders?fields=minimal${excludeCompletedFrag}${dueFrag}${serverCatFrag}${serverSearchFrag}${searchLimitFrag}${cardsFrag}`;
+      ? `/api/production-orders?fields=minimal&dept=${encodeURIComponent(deptCode)}`
+      : "/api/production-orders?fields=minimal";
+  const baseUrl = `${listUrl}${excludeCompletedFrag}${dueFrag}${serverCatFrag}${serverSearchFrag}${searchLimitFrag}`;
+  // Short cards in overview mode only: "full" mode's department tabs draw this
+  // same list and need every card field.
+  const olderQuery = showOlder
+    ? `${listUrl}${dueQueryFrag}${serverCatFrag}${mode === "overview" ? "&cards=overview" : ""}`
+    : null;
   const ordersUrl: string | null = datesSeeded ? baseUrl : null;
   // Phase 5 was reverted on 2026-05-24: the worker-parse path added
   // structured-clone overhead that ate the JSON.parse savings on desktop
@@ -1188,13 +1192,15 @@ export default function ProductionPage({
   // by Phase 6 — server-side KV snapshot cache — which gives every
   // repeat fetch a <200ms response instead of trying to optimise the
   // first-fetch parse cost.
-  const { data: ordersResp, loading, failure: ordersFailure, refresh: refreshOrders, isFetching: ordersFetching } = useCachedJson<{ success?: boolean; data?: ProductionOrder[]; truncated?: boolean; limit?: number; canLoadMore?: boolean }>(
+  const { data: ordersResp, loading, failure: ordersFailure, refresh: refreshOrders, poll: pollOrders, isFetching: ordersFetching } = useCachedJson<{ success?: boolean; data?: ProductionOrder[]; truncated?: boolean; limit?: number; canLoadMore?: boolean }>(
     ordersUrl,
     300,
     // The 8 s poll below usually returns a byte-identical body — reuse the
     // same object so an unchanged poll costs no re-render (see cached-fetch.ts).
     { reuseUnchanged: true },
   );
+  const { state: olderState, version: olderVersion, rows: olderRows, has: isOlder, showMore: showMoreOlder } =
+    useOlderOrders(olderQuery, ordersUrl, serverSearch ? null : ordersResp?.data ?? null, orders);
   // An order number typed in the sheet's own Search box: finished orders are
   // not loaded, so they are asked for by that number (sheet-search.ts).
   const [gridSearch, setGridSearch] = useState("");
@@ -1231,7 +1237,7 @@ export default function ProductionPage({
   const overdueCountsUrl: string | null = datesSeeded
     ? `/api/production-orders/overdue-counts${overdueDept ? `?dept=${encodeURIComponent(overdueDept)}` : ""}`
     : null;
-  const { data: overdueCountsResp, refresh: refreshOverdueCounts } = useCachedJson<{
+  const { data: overdueCountsResp, refresh: refreshOverdueCounts, afterOwnSave: refreshOverdueAfterSave } = useOverdueCounts<{
     success?: boolean;
     data?: {
       bedframeCount: number;
@@ -1678,10 +1684,8 @@ export default function ProductionPage({
   // defaultExcludedValues — it never CLEARS an already-applied default — so
   // flipping this to undefined on search was a no-op: the COMPLETED row that
   // matched the search stayed hidden (the v2 gate-3 attempt; corrected
-  // 2026-06-23). Search instead reveals the matching rows via forceShowKeys —
-  // which IS exempt from value filters (data-grid.tsx:2211-2218) — see
-  // deptForceShowKeys below. So keep the default-hide ON during search; the
-  // force-show allowlist surfaces exactly the searched rows.
+  // 2026-06-23). Search instead sets the grid's revealDefaultFilters, which
+  // lifts this default and no filter the operator set (HK-0229).
   const deptDefaultExcluded = clearAllActive ? undefined : DEPT_STATUS_EXCLUDE;
   // BUG-2026-06-23-004 force-show allowlist. Holds the DeptRow `id`
   // (`${po.id}:${jc.id}`) of every row the operator just batch-flipped to
@@ -1716,9 +1720,9 @@ export default function ProductionPage({
     [],
   );
   const clearEveryFilter = () => {
-    // Back to the normal list: clearing a search or date must never re-download
-    // the history. "Load all history" turns it on again after this.
-    setLoadHistory(false);
+    // Back to the normal list: clearing a search or date must never download
+    // finished orders. "Show older" turns them on again after this.
+    setShowOlder(false);
     // 1. Page-level filter bar (search / customer / state / category
     //    / date range) — URL-state-backed, atomic write.
     setUrlBatch({ q: "", state: "", customer: "", cat: "", from: "", to: "" });
@@ -1772,7 +1776,7 @@ export default function ProductionPage({
     // Tab change resets Clear All — re-entering a dept gets the
     // default-hide behaviour back.
     setClearAllActive(false);
-    setLoadHistory(false);
+    setShowOlder(false);
     // Switching dept = a fresh sheet; drop the force-show reveal so the new
     // dept opens with the clean default-hide view.
     setForceShowCompletedIds((prev) => (prev.size === 0 ? prev : new Set()));
@@ -1937,17 +1941,18 @@ export default function ProductionPage({
     { count: number; which: "schedule" | "total" | "excel" } | null
   >(null);
 
-  // Refetch the sheet and the overdue chips. It used to also call
-  // invalidateCachePrefix("/api/production-orders"), and the 8 s poll and the
-  // come-back-to-the-window refresh both run through here, so every dept's
+  // Refetch the sheet for somebody who waits for it (the 8 s poll and the
+  // come-back-to-the-window refresh use pollOrders). The overdue chips have their own clock
+  // (use-overdue-counts.ts). It used to also call
+  // invalidateCachePrefix("/api/production-orders"), and both of those
+  // ran through here, so every dept's
   // saved copy was wiped every 8 s (other browser tabs too, via the broadcast)
   // and each tab switch downloaded the whole sheet again (owner 2026-10-07).
   // The server's KV version already makes each refetch fresh. After a real
   // edit, invalidate first, as the write paths in this file do.
   const fetchOrders = useCallback(() => {
     refreshOrders();
-    refreshOverdueCounts();
-  }, [refreshOrders, refreshOverdueCounts]);
+  }, [refreshOrders]);
 
   // Every edit from the keystroke until the server has answered. The cache merger
   // below skips those JCs when overlaying refetch results so a tab-switch refetch
@@ -2042,14 +2047,13 @@ export default function ProductionPage({
       if (editsRef.current.busy()) return;
       // A refresh cancels the running request, so a list slower than 8 s never landed.
       if (ordersFetching()) return;
-      // The whole history is tens of MB: no polling it.
-      if (fullHistory) return;
       lastFetchAtRef.current = Date.now();
-      fetchOrders();
+      // Not retried on a busy server: the next tick asks again.
+      pollOrders();
     };
     const id = setInterval(tick, POLL_INTERVAL_MS);
     return () => clearInterval(id);
-  }, [fetchOrders, ordersFetching, fullHistory]);
+  }, [pollOrders, ordersFetching]);
 
   // Warn the operator if they try to leave the page with edits that are typed
   // or still being sent (closing tab, navigating away, hitting back). Modern browsers
@@ -2079,16 +2083,16 @@ export default function ProductionPage({
       // almost never fired, so the sheet sat stale. 3s still de-bounces rapid tab
       // flips; in-flight PATCHes are already skipped above, drafts via fetchOrders.
       if (Date.now() - lastFetchAtRef.current < 3_000) return;
-      // Same two guards as the poll above.
-      if (fullHistory || ordersFetching()) return;
+      // Same guard as the poll above.
+      if (ordersFetching()) return;
       lastFetchAtRef.current = Date.now();
-      fetchOrders();
+      pollOrders();
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [fetchOrders, ordersFetching, fullHistory]);
+  }, [pollOrders, ordersFetching]);
 
   // Sync cached orders response into local state so optimistic PATCHes keep
   // working. When refetch lands while an optimistic PATCH is still in-flight
@@ -2102,11 +2106,12 @@ export default function ProductionPage({
     lastFetchAtRef.current = Date.now();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const d: any = ordersResp;
-    const listed: ProductionOrder[] = d?.success
+    const open: ProductionOrder[] = d?.success
       ? d.data
       : Array.isArray(d)
         ? d
         : [];
+    const listed = olderShown ? withOlder(open, olderRows()) : open;
     const found = foundByNumber(foundResp?.data ?? [], numberTerm, new Set(listed.map((o) => o.id)));
     const fresh = found.length ? [...listed, ...found] : listed;
     // Typed or on its way (BUG-2026-05-12-004): keep the local card.
@@ -2166,15 +2171,19 @@ export default function ProductionPage({
           }
         }
         if (prevJcMap.size === 0) return fresh;
-        return fresh.map((po) => ({
-          ...po,
-          jobCards: po.jobCards.map((jc) =>
-            prevJcMap.has(jc.id) ? (prevJcMap.get(jc.id) as JobCard) : jc,
-          ),
-        }));
+        return fresh.map((po) =>
+          !po.jobCards.some((jc) => prevJcMap.has(jc.id))
+            ? po
+            : {
+                ...po,
+                jobCards: po.jobCards.map((jc) =>
+                  prevJcMap.has(jc.id) ? (prevJcMap.get(jc.id) as JobCard) : jc,
+                ),
+              },
+        );
       });
     });
-  }, [ordersResp, foundResp, numberTerm]);
+  }, [ordersResp, foundResp, numberTerm, olderShown, olderVersion, olderRows]);
 
   // Fetch the 20 warehouse racks once so the Packing Rack dropdown is populated.
   const [lastSeenWarehouseResp, setLastSeenWarehouseResp] = useState<typeof warehouseResp>(null);
@@ -2591,6 +2600,7 @@ export default function ProductionPage({
     );
 
     for (const r of results) if (r.result.success) edits.saved(r.draft);
+    if (results.some((r) => r.result.success)) refreshOverdueAfterSave();
 
     // Roll back ONLY the permanent failures, and only the fields they carried.
     if (permanentFails.length > 0) {
@@ -2677,7 +2687,7 @@ export default function ProductionPage({
       .map((r) => ({ poId: r.draft.poId, jcIds: [r.draft.jcId] }));
     if (freshTargets.length > 0) void mergeFreshPOs(freshTargets);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- touchesPicOrCompletion is a pure module-stable helper (no closure deps); listing it would force a useless re-memo each render.
-  }, [sendOneDraft, flashCell, toast, mergeFreshPOs]);
+  }, [sendOneDraft, flashCell, toast, mergeFreshPOs, refreshOverdueAfterSave]);
 
   // Keep the retry-timer's reference to flushDrafts current (see flushDraftsRef).
   flushDraftsRef.current = flushDrafts;
@@ -2734,6 +2744,7 @@ export default function ProductionPage({
         const result = await sendOneDraft({ poId, jcId: jobCardId, patch });
         ended(result.success);
         if (result.success) {
+          refreshOverdueAfterSave();
           recentlyPatchedRef.current.set(jobCardId, {
             expiry: Date.now() + PATCH_PIN_MS,
             expect: { ...patch },
@@ -2785,7 +2796,7 @@ export default function ProductionPage({
       }, DEBOUNCE_MS);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- touchesPicOrCompletion is a pure module-stable helper (no closure deps); listing it would force a useless re-memo each render.
-    [sendOneDraft, flushDrafts, mergeFreshPOs],
+    [sendOneDraft, flushDrafts, mergeFreshPOs, refreshOverdueAfterSave],
   );
 
   // 2026-05-12 simplification: retryFailure / discardFailure /
@@ -2902,8 +2913,6 @@ export default function ProductionPage({
   // no orders — licenses the number 0. `isUnknownOutcome` is the repo's single
   // decision for (3) and is reused here rather than inventing a second one.
   const ordersLoadFailed = ordersUrl != null && isUnknownOutcome(ordersFailure);
-  // The failure Retry was last pressed on; a new failure is a new object.
-  const [retriedFailure, setRetriedFailure] = useState<typeof ordersFailure>(null);
   const ordersObserved =
     ordersUrl != null && (orders.length > 0 || (!loading && !ordersLoadFailed));
   // Why the figures are unsourceable, in the operator's words — a count that
@@ -3121,8 +3130,8 @@ export default function ProductionPage({
           if (!stillOpen) return false;
         }
       }
-      // Hide CANCELLED POs unless explicitly opted in via ?showCancelled=1.
-      if (!showCancelled && o.status === "CANCELLED") return false;
+      // Hide CANCELLED POs unless "Show older" or ?showCancelled=1 asks for them.
+      if (!showCancelled && !olderShown && o.status === "CANCELLED") return false;
       // (Lifecycle filter removed 2026-04-27 — moved to per-column Status
       // filter on the grid. ON_HOLD / COMPLETED rows still get the colored
       // row background via rowClassName so they stay visually distinct in
@@ -3140,7 +3149,7 @@ export default function ProductionPage({
     deferredFltCategory,
     // Overdue chip filter — recompute when the active chip / its id-set changes.
     overduePoIdSet,
-    showCancelled,
+    showCancelled, olderShown,
     deferredIncompleteOnly,
     // activeTab drives the dueDate axis branch added 2026-05-07 (overview
     // → PO.targetEndDate, dept page → matching dept's JC.dueDate). Without
@@ -3238,8 +3247,8 @@ export default function ProductionPage({
         // (OVERVIEW_TABLE_LS_KEY), so a fully-completed ("done") order is
         // dropped here. While a top-bar search is active, BYPASS these
         // dept-column filters so a searched COMPLETED / TRANSFERRED order
-        // surfaces on the Overview — exactly mirroring the dept grid's
-        // forceShowKeys search-exemption (deptForceShowKeys ~L3297) and the
+        // surfaces on the Overview (the dept grid lifts only its default Status
+        // hide, see revealDefaultFilters), like the
         // `filteredOrders` date-window `!q` skip (~L2774). The page-level
         // search/customer/state/category/date predicates already ran (in
         // filteredOrders), so a search that matches NOTHING leaves these rows
@@ -3571,12 +3580,13 @@ export default function ProductionPage({
       activeTab === "FAB_SEW"
         ? orders.flatMap((o) => (o.jobCards as unknown as SequenceCard[]).filter(isMergedFabCut))
         : [];
+    const coveringFabCut = fabCutFinder(mergedFc);
     for (const o of filteredOrders) {
       const own = o.jobCards as unknown as SequenceCard[];
       const cards = mergedFc.length
         ? [
             ...own,
-            ...coveringFabCut(o as unknown as Parameters<typeof coveringFabCut>[0], mergedFc).filter(
+            ...coveringFabCut(o as unknown as Parameters<typeof coveringFabCut>[0]).filter(
               (fc) => !own.some((x) => x.id === fc.id),
             ),
           ]
@@ -3796,34 +3806,6 @@ export default function ProductionPage({
     });
   }, [baseRows, activeTab, filteredOrders, workers, cutLookups, workOrderNumbers]);
 
-  // Force-show allowlist passed to the dept <DataGrid>. Two sources unioned:
-  //   1. forceShowCompletedIds — rows the operator just flipped to COMPLETED
-  //      this session (BUG-2026-06-23-004), kept visible despite the hide.
-  //   2. While a top-bar search is active — EVERY current deptRows id. This is
-  //      the dept-tab search fix (2026-06-23): the page already narrows the
-  //      grid to the search match upstream (filteredOrders filters `orders` by
-  //      haystackByPo at the SO/PO level, then buildBaseRows → baseRows →
-  //      deptRows carries only those orders' rows — deptRows is PRE-SEARCH-
-  //      FILTERED, it never holds a non-matching order). But the grid's seeded
-  //      hide-COMPLETED Status value-filter still drops a matched COMPLETED /
-  //      TRANSFERRED row, and the seed effect won't clear that filter without a
-  //      remount (which would wipe the multi-select). forceShowKeys IS exempt
-  //      from value filters (data-grid.tsx:2211-2218), so exempting the current
-  //      deptRows ids reveals exactly the searched rows — including the
-  //      completed/transferred ones — while a search that matches NOTHING
-  //      leaves deptRows empty (nothing to reveal). Only built while searching,
-  //      so with no search active this is just forceShowCompletedIds and the
-  //      grid is byte-identical. Does NOT feed the grid `key`, so it never
-  //      remounts the grid (selection + batch toolbar survive).
-  const deptForceShowKeys = useMemo<ReadonlySet<string>>(() => {
-    // A number in the sheet's own Search box shows its finished rows too: the
-    // grid still drops every row that does not have the number.
-    if (!searchActive && !numberTerm) return forceShowCompletedIds;
-    const next = new Set<string>(forceShowCompletedIds);
-    for (const r of deptRows) next.add(r.id);
-    return next;
-  }, [searchActive, numberTerm, forceShowCompletedIds, deptRows]);
-
   // Per-dept pill renderer. Click anywhere on the pill to fill the
   // completion date for that department's underlying JobCard. Filling
   // (non-empty) also flips the status to COMPLETED; clearing reverts to
@@ -3980,7 +3962,7 @@ export default function ProductionPage({
     const isDoneRow = s === "COMPLETED" || s === "TRANSFERRED";
     const blockers = isDoneRow ? undefined : blockersByJc.get(row.jobCardId);
     const waitingFor = blockers
-      ? [...new Set(blockers.map((b) => b.departmentCode))]
+      ? [...new Set(blockers.map((b) => deptLabel(b.departmentCode)))]
       : [];
     return (
       <div className="relative w-full h-full min-h-[28px] group">
@@ -4356,6 +4338,10 @@ export default function ProductionPage({
     {
       key: "stockStatus",
       label: "Stock",
+      filterAccessor: (row) => {
+        const st = stockStatus?.[(row.wipKey ?? "").endsWith("::FAB_CUT") ? `${row.poId}|@FAB_CUT` : `${row.poId}|${row.wipKey ?? ""}|@${activeTab}`];
+        return st === "READY" ? "Ready" : st === "WAITING_PO" ? "Waiting PO" : st ? "Short" : "";
+      },
       type: "text",
       width: "104px",
       align: "center",
@@ -4632,6 +4618,7 @@ export default function ProductionPage({
       // users who never customized get the column shown.
       key: "scanCode",
       label: "Barcode",
+      noFilter: true,
       type: "text",
       width: "120px",
       sortable: false,
@@ -4699,10 +4686,8 @@ export default function ProductionPage({
   // `&dept=FAB_CUT`, so the in-memory orders / baseRows contain ONLY
   // FAB_CUT job cards. There are zero FAB_SEW rows to find in memory, so
   // the old baseRows-sourced memo always produced "No Fab Sew job cards".
-  // We copy the Foam Bonding → Packing fix: on click, re-fetch
-  // /api/production-orders?fields=minimal&include=jobCards WITHOUT `&dept=`
-  // (so every department's job cards come back), scope to the SO ids
-  // currently visible in the Fab Cut grid, then build the FAB_SEW rows
+  // On click, fetch the visible orders WITHOUT `&dept=` (so every department's
+  // job cards come back), then build the FAB_SEW rows
   // client-side with the SAME pure builder the grid's worker runs
   // (buildBaseRows in "full" mode — all-dept output, tagged `_deptCode`).
   //
@@ -4733,102 +4718,14 @@ export default function ProductionPage({
     }
     setLoadingFabSew(true);
     try {
-      // Scoped fetch (2026-06-24 perf): pull ONLY the visible Fab Cut orders +
-      // their SO/CO group siblings, not the whole org. Two phases keep each
-      // request tiny. The Fab Cut grid merges a sofa's pieces into ONE anchor
-      // row, so phase 2 expands each visible SOFA anchor to its group — the
-      // siblings carry the OTHER pieces' Fab Sew job cards.
-      const FETCH_BASE =
-        "/api/production-orders?fields=minimal&include=jobCards";
-      const fetchScope = async (
-        tokens: string[],
-      ): Promise<ProductionOrder[]> => {
-        if (tokens.length === 0) return [];
-        const r = await fetch(
-          `${FETCH_BASE}&scope=${encodeURIComponent(tokens.join(","))}`,
-          { credentials: "include" },
-        );
-        const j = (await r.json().catch(() => null)) as
-          | { success?: boolean; data?: ProductionOrder[] }
-          | null;
-        return j?.success && Array.isArray(j.data) ? j.data : [];
-      };
-      let all = await fetchScope(Array.from(poIds));
-      const sofaGids = new Set<string>();
-      for (const o of all) {
-        if (o.itemCategory !== "SOFA" || !poIds.has(o.id)) continue;
-        const gid =
-          o.companySOId ||
-          o.salesOrderId ||
-          o.companyCOId ||
-          o.consignmentOrderId ||
-          "";
-        if (gid) sofaGids.add(gid);
-      }
-      if (sofaGids.size > 0) {
-        const seen = new Set(all.map((o) => o.id));
-        for (const sib of await fetchScope(Array.from(sofaGids))) {
-          if (!seen.has(sib.id)) {
-            all.push(sib);
-            seen.add(sib.id);
-          }
-        }
-      }
-      // Safety net: a scoped fetch that came back empty (unexpected backend
-      // hiccup) while rows ARE visible falls back to the full fetch so a print
-      // is never silently short. Slower, but correct beats fast-but-wrong.
-      if (all.length === 0) {
-        const r = await fetch(FETCH_BASE, { credentials: "include" });
-        const j = (await r.json().catch(() => null)) as
-          | { success?: boolean; data?: ProductionOrder[] }
-          | null;
-        all = j?.success && Array.isArray(j.data) ? j.data : [];
-      }
-      if (all.length === 0) {
-        toast.warning("Could not load production orders.");
-        return [];
-      }
-      // The Fab Cut grid MERGES a sofa's per-variant FC job cards into ONE
-      // anchor row (Option C), so a 2-piece sofa (e.g. SO-2605-225 = 1A(LHF) +
-      // 1A(RHF)) shows a single Fab Cut row carrying only the anchor PO's id.
-      // Its sibling POs hold the OTHER pieces' Fab Sew job cards — scoping by
-      // the visible poId alone would print only the anchor's Fab Sew sticker (1)
-      // instead of the full set the Fab Sew page shows (2). Expand each visible
-      // SOFA poId to its merge-group siblings using the SAME recipe as
-      // buildBaseRows' cross-PO scan (groupId = companySOId | salesOrderId |
-      // companyCOId | consignmentOrderId, then SOFA must also match base model +
-      // fabric), so "Print Fab Sew" produces exactly what the Fab Sew page does.
-      // BF/ACC keep their own per-PO FC rows, so this loop is a no-op for them —
-      // it does NOT regress the "don't pull the whole parent SO's lines" rule.
-      const byId = new Map(all.map((o) => [o.id, o] as const));
-      const groupIndex = new Map<string, ProductionOrder[]>();
-      for (const o of all) {
-        const gid =
-          o.companySOId || o.salesOrderId || o.companyCOId || o.consignmentOrderId || "";
-        if (!gid) continue;
-        const arr = groupIndex.get(gid);
-        if (arr) arr.push(o);
-        else groupIndex.set(gid, [o]);
-      }
-      const expandedIds = new Set(poIds);
-      for (const pid of Array.from(poIds)) {
-        const anchor = byId.get(pid);
-        if (!anchor || anchor.itemCategory !== "SOFA") continue;
-        const gid =
-          anchor.companySOId || anchor.salesOrderId || anchor.companyCOId || anchor.consignmentOrderId || "";
-        if (!gid) continue;
-        const myBase = (anchor.productCode || "").split("-")[0];
-        const myFabric = anchor.fabricCode || "";
-        for (const sib of groupIndex.get(gid) || []) {
-          if (sib.id === anchor.id) continue;
-          if ((sib.fabricCode || "") !== myFabric) continue;
-          if ((sib.productCode || "").split("-")[0] !== myBase) continue;
-          expandedIds.add(sib.id);
-        }
-      }
-      const scoped = all.filter((o) => expandedIds.has(o.id));
-      if (scoped.length === 0) {
-        toast.warning("Could not match the visible Fab Cut rows to any production orders.");
+      // Only the visible orders and their sofa siblings, 200 at a time
+      // (fab-sew-orders.ts). Any part missing: nothing is printed.
+      let scoped: ProductionOrder[];
+      try {
+        scoped = await loadFabSewOrders(poIds);
+      } catch (err) {
+        console.error("[loadFabSewStickers] orders not loaded", err);
+        toast.error("Could not load these orders. Try again.");
         return [];
       }
       // Build the all-dept DeptRow list for the scoped orders with the SAME
@@ -5091,33 +4988,14 @@ export default function ProductionPage({
     ordersToProcess: ProductionOrder[],
   ): Promise<FgSticker[]> => {
     if (ordersToProcess.length === 0) return [];
+    // Orders whose stickers could not be made: whoever prints a pile must know what is not in it.
+    const missed = new Set<string>();
 
-    // Pre-fetch sales_orders for unique salesOrderIds in this batch — we
-    // need sales_orders.customerSO (the customer's own SO number, distinct
-    // from companySOId). Used on bedframe stickers per Wei Siang spec.
-    // production_orders does not carry customerSO so we fetch SOs directly.
-    const uniqueSoIds = Array.from(
-      new Set(ordersToProcess.map((o) => o.salesOrderId).filter(Boolean)),
-    );
+    // The customer's own SO number (sales_orders.customerSO / customerSOId,
+    // distinct from companySOId — bedframe stickers per Wei Siang spec) now
+    // arrives in the generate-batch response below; the legacy fallback still
+    // fills this map with the old per-SO fan-out.
     const customerSOBySo = new Map<string, string>();
-    await Promise.all(
-      uniqueSoIds.map(async (id) => {
-        try {
-          const r = await fetch(`/api/sales-orders/${encodeURIComponent(id)}`);
-          const j = (await r.json().catch(() => null)) as
-            | { success?: boolean; data?: { customerSO?: string | null; customerSOId?: string | null } }
-            | null;
-          if (j?.success && j.data) {
-            // Prefer the populated customerSOId column over the sparse
-            // customerSO column (same resolution as the Delivery page fix,
-            // commit 2c548b60).
-            customerSOBySo.set(id, customerSoOf(j.data));
-          }
-        } catch {
-          // tolerate single-fetch failure — sticker just shows "—"
-        }
-      }),
-    );
     // Whether a leg gets its own pack is now driven by the per-leg-height
     // "Pack leg separately" flag set once in the Product Catalog
     // (Maintenance > Leg Heights). When ticked, the leg gets its own pack,
@@ -5149,61 +5027,147 @@ export default function ProductionPage({
       // returns false, so legs simply don't split until the config loads.
     }
 
-    // Per-order sticker fetch. Each order makes the same two-call
-    // Promise.all as before (generate fg-units + fetch product). Returns
-    // that order's slice of stickers so the caller can place it back into
-    // its original position — preserving the exact order the old serial
-    // loop produced (nonSofa downstream keeps insertion order).
-    const buildStickersForOrder = async (
-      o: ProductionOrder,
-    ): Promise<FgSticker[]> => {
-      const slice: FgSticker[] = [];
-      const [gRes, pRes] = await Promise.all([
-        fetch(`/api/fg-units/generate/${encodeURIComponent(o.id)}`, { method: "POST" })
-          .then((r) => r.json() as Promise<{ success?: boolean; data?: FgUnitMini[] }>),
-        fetch(`/api/products/${encodeURIComponent(o.productId)}`)
-          .then((r) => r.json() as Promise<{ success?: boolean; data?: FgProductMini }>)
-          .catch(() => null),
-      ]);
-      const units: FgUnitMini[] = gRes?.success ? (gRes.data ?? []) : [];
-      const p: FgProductMini | undefined = pRes?.success ? pRes.data : undefined;
-      for (const u of units) {
-        slice.push(fgStickerFromUnit(u, o, p, customerSOBySo.get(o.salesOrderId) ?? ""));
-      }
-      return slice;
-    };
-
-    // Bounded-parallel fetch. The old code awaited each order INSIDE a
-    // for...of, so all ~138 orders ran fully sequentially (~12-22s). Run
-    // up to MAX_CONCURRENCY orders at once instead. Cap is intentionally
-    // modest (not unbounded 138) to stay within D1/Hyperdrive connection
-    // limits — each order already issues two backend calls. Results are
-    // written into their original index positions, so the flattened `all`
-    // array is identical to what the serial loop produced (nonSofa
-    // downstream relies on this insertion order).
-    const all: FgSticker[] = [];
-    try {
-      const MAX_CONCURRENCY = 10;
-      const slices: FgSticker[][] = new Array(ordersToProcess.length);
-      let nextIndex = 0;
-      const worker = async (): Promise<void> => {
-        for (;;) {
-          const i = nextIndex++;
-          if (i >= ordersToProcess.length) return;
-          slices[i] = await buildStickersForOrder(ordersToProcess[i]);
-        }
+    // ONE batched call replaces the old fan-out (2026-12-26, owner: "load FG
+    // sticker 很久"). The old shape was POST /api/fg-units/generate/:poId +
+    // GET /api/products/:id PER ORDER plus GET /api/sales-orders/:id per SO —
+    // 2N+S round trips, pooled 10 at a time, so ~138 orders still cost
+    // 28 request-waves before a single sticker could render. The batch route
+    // runs the SAME planner server-side (idempotent per PO, per-PO errors)
+    // and returns units + the sticker product fields + the customer SO
+    // numbers in one response. Chunked well under the server's 400-id cap.
+    type BatchResp = {
+      success?: boolean;
+      data?: {
+        units?: FgUnitMini[];
+        products?: Record<string, FgProductMini>;
+        salesOrders?: Record<string, { customerSO?: string | null; customerSOId?: string | null }>;
+        errors?: Record<string, string>;
+        notFound?: string[];
       };
-      const poolSize = Math.min(MAX_CONCURRENCY, ordersToProcess.length);
-      await Promise.all(Array.from({ length: poolSize }, () => worker()));
-      for (const slice of slices) {
-        if (slice) all.push(...slice);
+    };
+    const unitsByPo = new Map<string, FgUnitMini[]>();
+    const productByPo = new Map<string, FgProductMini>();
+    let batched = true;
+    try {
+      const CHUNK = 300;
+      for (let i = 0; i < ordersToProcess.length; i += CHUNK) {
+        const ids = ordersToProcess.slice(i, i + CHUNK).map((o) => o.id);
+        const r = await fetch("/api/fg-units/generate-batch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ poIds: ids }),
+        });
+        const j = (await r.json().catch(() => null)) as BatchResp | null;
+        if (!r.ok || !j?.success || !j.data) {
+          batched = false;
+          break;
+        }
+        for (const u of j.data.units ?? []) {
+          const arr = unitsByPo.get(u.poId);
+          if (arr) arr.push(u);
+          else unitsByPo.set(u.poId, [u]);
+        }
+        for (const [poId, p] of Object.entries(j.data.products ?? {})) productByPo.set(poId, p);
+        for (const [soId, so] of Object.entries(j.data.salesOrders ?? {})) {
+          // Prefer the populated customerSOId column over the sparse
+          // customerSO column (same resolution as the Delivery page fix,
+          // commit 2c548b60).
+          customerSOBySo.set(soId, customerSoOf(so));
+        }
+        for (const [poId, msg] of Object.entries(j.data.errors ?? {})) {
+          // Same net effect as the per-PO route's 500: that order prints no
+          // units. Logged so a planning defect is still visible.
+          console.error(`[fetchFgStickersForOrders] fg-unit planning failed for ${poId}:`, msg);
+          missed.add(poId);
+        }
+        for (const poId of j.data.notFound ?? []) missed.add(poId);
       }
     } catch (err) {
-      console.error("[fetchFgStickersForOrders] failed", err);
-      return [];
+      console.error("[fetchFgStickersForOrders] generate-batch failed — falling back to per-order fetches", err);
+      batched = false;
+    }
+
+    const all: FgSticker[] = [];
+    if (batched) {
+      // Same output order as the old per-order loop: ordersToProcess order,
+      // units within an order in fg.id ASC order (the batch read-back's
+      // ORDER BY — identical to /generate/:poId's) — nonSofa downstream
+      // relies on this insertion order.
+      for (const o of ordersToProcess) {
+        const units = unitsByPo.get(o.id) ?? [];
+        const p = productByPo.get(o.id);
+        const cso = customerSOBySo.get(o.salesOrderId) ?? "";
+        for (const u of units) all.push(fgStickerFromUnit(u, o, p, cso));
+      }
+    } else {
+      // ---- Legacy fallback (deploy skew / batch route unavailable) ----
+      // The pre-2026-12-26 fan-out, kept verbatim: per-SO customerSO fetch,
+      // then per order the same two-call Promise.all (generate fg-units +
+      // fetch product), pooled 10 at a time. Correct beats fast-but-wrong.
+      const uniqueSoIds = Array.from(
+        new Set(ordersToProcess.map((o) => o.salesOrderId).filter(Boolean)),
+      );
+      await Promise.all(
+        uniqueSoIds.map(async (id) => {
+          try {
+            const r = await fetch(`/api/sales-orders/${encodeURIComponent(id)}`);
+            const j = (await r.json().catch(() => null)) as
+              | { success?: boolean; data?: { customerSO?: string | null; customerSOId?: string | null } }
+              | null;
+            if (j?.success && j.data) {
+              customerSOBySo.set(id, customerSoOf(j.data));
+            }
+          } catch {
+            // tolerate single-fetch failure — sticker just shows "—"
+          }
+        }),
+      );
+      const buildStickersForOrder = async (
+        o: ProductionOrder,
+      ): Promise<FgSticker[]> => {
+        const slice: FgSticker[] = [];
+        const [gRes, pRes] = await Promise.all([
+          fetch(`/api/fg-units/generate/${encodeURIComponent(o.id)}`, { method: "POST" })
+            .then((r) => r.json() as Promise<{ success?: boolean; data?: FgUnitMini[] }>)
+            .catch(() => null),
+          fetch(`/api/products/${encodeURIComponent(o.productId)}`)
+            .then((r) => r.json() as Promise<{ success?: boolean; data?: FgProductMini }>)
+            .catch(() => null),
+        ]);
+        if (!gRes?.success) missed.add(o.id);
+        const units: FgUnitMini[] = gRes?.success ? (gRes.data ?? []) : [];
+        const p: FgProductMini | undefined = pRes?.success ? pRes.data : undefined;
+        for (const u of units) {
+          slice.push(fgStickerFromUnit(u, o, p, customerSOBySo.get(o.salesOrderId) ?? ""));
+        }
+        return slice;
+      };
+      try {
+        const MAX_CONCURRENCY = 10;
+        const slices: FgSticker[][] = new Array(ordersToProcess.length);
+        let nextIndex = 0;
+        const worker = async (): Promise<void> => {
+          for (;;) {
+            const i = nextIndex++;
+            if (i >= ordersToProcess.length) return;
+            slices[i] = await buildStickersForOrder(ordersToProcess[i]);
+          }
+        };
+        const poolSize = Math.min(MAX_CONCURRENCY, ordersToProcess.length);
+        await Promise.all(Array.from({ length: poolSize }, () => worker()));
+        for (const slice of slices) {
+          if (slice) all.push(...slice);
+        }
+      } catch (err) {
+        console.error("[fetchFgStickersForOrders] failed", err);
+        for (const o of ordersToProcess) missed.add(o.id);
+      }
+    }
+    if (missed.size > 0) {
+      toast.warning(missedStickersText(ordersToProcess.filter((o) => missed.has(o.id)).map((o) => o.poNo)));
     }
     return aggregateFgStickers(all, ordersToProcess, legHeightOptions, bedframeLegHeightOptions);
-  }, []);
+  }, [toast]);
 
   const loadPackingHeadersForFibre = useCallback(
     async (stickers: JobCardSticker[]): Promise<PackingStickerHeader[]> => {
@@ -5734,6 +5698,44 @@ export default function ProductionPage({
     jobCardStickers.length === 0 ? null : 300,
   );
 
+  // Pre-generate every QR the FG / Foam print container will render (one per
+  // primary page — synthetic Legs/Pillow pairs print inside their primary and
+  // carry no QR of their own) into qr-utils' data-URL cache, THEN let the
+  // print timer run. Replaces the old blind fixed 1500ms delay, which was
+  // wrong in both directions: a 3-sticker print idled ~1.2s for nothing, and
+  // a several-hundred-sticker Print All could still LOSE the race (the eager
+  // <QRImg> tree encodes ~10-30ms per QR) and print gray placeholder boxes.
+  // The payload strings are built by the SAME packingStickerUrl the <QRImg>
+  // tree uses, at the same 600px/margin-2 encode — the QR CONTENT is
+  // untouched, only when it gets encoded changes.
+  const fgPrintSource = foamPrintRequested ? foamPrintStickers : visibleFgStickers;
+  const fgPrintQrsWanted = fgPrintRequested || foamPrintRequested;
+  const [fgPrintQrsReady, setFgPrintQrsReady] = useState(false);
+  /* eslint-disable react-hooks/set-state-in-effect -- async prewarm completion is an external event; the flag gates the print timer below */
+  useEffect(() => {
+    if (!fgPrintQrsWanted) {
+      setFgPrintQrsReady(false);
+      return;
+    }
+    // Empty source: flip ready so the timer runs its empty-cancel branch.
+    if (fgPrintSource.length === 0) {
+      setFgPrintQrsReady(true);
+      return;
+    }
+    let cancelled = false;
+    void prewarmQRCodeDataURLs(
+      fgPrintSource
+        .filter((s) => !s.isSyntheticLegs && !s.isSyntheticPillow)
+        .map((s) => packingStickerUrl(s)),
+    ).then(() => {
+      if (!cancelled) setFgPrintQrsReady(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [fgPrintQrsWanted, fgPrintSource, packingStickerUrl]);
+  /* eslint-enable react-hooks/set-state-in-effect */
+
   useTimeout(
     () => {
       // Use the grid-filter scoped count — when the operator narrows the
@@ -5749,20 +5751,18 @@ export default function ProductionPage({
       // eslint-disable-next-line no-restricted-syntax -- one-shot post-print state cleanup, fires from print callback
       setTimeout(() => setFgPrintRequested(false), 500);
     },
-    // 1500ms — gives the eager <QRImg> tree time to generate all QR data
-    // URLs before window.print() fires. Pre-2026-05-12 this was 300ms
-    // under the (incorrect) assumption that mounting the tree inside the
-    // hidden print container would let IntersectionObserver kick off QR
-    // generation. The observer never fires for `display: none` parents,
-    // so the QRs would stay as gray placeholders → operator-reported
-    // blank/broken FG sticker prints. The `eager` flag on the print-only
-    // <QRImg> instances below skips the observer; this bumped delay
-    // accommodates ~100 sequential 500px QR generations (~10-30ms each).
-    fgPrintRequested ? 1500 : null,
+    // 300ms once every QR data URL is already in the cache (the prewarm
+    // effect above) — the delay only covers React painting the hidden
+    // container from cached URLs, same budget as the job-card print path.
+    // History: this was a fixed 1500ms because the eager <QRImg> tree
+    // encoded every QR AFTER mount and IntersectionObserver never fires
+    // inside display:none (operator-reported blank FG prints 2026-05-12);
+    // the prewarm removes the race instead of betting on a bigger number.
+    fgPrintRequested && fgPrintQrsReady ? 300 : null,
   );
 
   // Foam-tab print timer — mirror of the PACKING-tab timer above. Same
-  // 1500ms QR-settle delay; clears `foamPrintStickers` after the dialog
+  // prewarm-gated settle delay; clears `foamPrintStickers` after the dialog
   // closes (the foam state is single-use per click, unlike `fgStickers`
   // which keeps the PACKING preview tiles alive between prints).
   useTimeout(
@@ -5778,7 +5778,7 @@ export default function ProductionPage({
         setFoamPrintStickers([]);
       }, 500);
     },
-    foamPrintRequested ? 1500 : null,
+    foamPrintRequested && fgPrintQrsReady ? 300 : null,
   );
 
   // Print the current filtered schedule as an A4 landscape listing. Opens
@@ -7214,9 +7214,9 @@ export default function ProductionPage({
         </div>
       )}
       {phoneDept && (
-        <button type="button" className="ml-auto block min-h-11 rounded-lg border border-[#D8D1C3] bg-white px-4 text-sm font-semibold text-[#374151]" aria-expanded={phoneTools} onClick={() => setPhoneTools((v) => !v)}>
-          {phoneTools ? "Hide tools" : "More"}
-        </button>
+        <div data-phone-head><button type="button" data-phone-fold className="ml-auto block min-h-11 rounded-lg border border-[#D8D1C3] bg-white px-4 text-sm font-semibold text-[#374151]" aria-expanded={phoneTools} onClick={() => setPhoneTools((v) => !v)}>
+          {phoneTools ? "Hide tools" : "Show the tools"}
+        </button></div>
       )}
       {(!phoneDept || phoneTools) && (
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -7314,18 +7314,11 @@ export default function ProductionPage({
       {/* Filter bar — applies to Overview matrix AND all dept sub-tabs.
           While the response is in-flight the page shows a spinner below.
           The "Refresh" button forces a re-fetch. */}
-      {fullHistory && ordersLoadFailed && orders.length > 0 && (
+      {olderShown && olderState === "failed" && (
         <div role="alert" className="text-xs text-amber-700 flex items-center gap-2">
-          Couldn't load the full history. The rows below are from an earlier load.
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              setRetriedFailure(ordersFailure);
-              fetchOrders();
-            }}
-          >
-            {retriedFailure === ordersFailure ? "Loading…" : "Retry"}
+          Couldn't load the older orders. The rows below are the ones loaded so far.
+          <Button size="sm" variant="outline" onClick={() => void showMoreOlder()}>
+            Retry
           </Button>
         </div>
       )}
@@ -7500,27 +7493,28 @@ export default function ProductionPage({
         >
           Clear all
         </button>
-        {(!fullHistory || loading) && (
+        {!(olderShown && olderState === "all") && (
           <button
             type="button"
-            disabled={fullHistory}
+            disabled={olderShown && olderState === "loading"}
             onClick={() => {
+              if (olderShown) return void showMoreOlder();
               clearEveryFilter();
               // Same transition as the URL filters, or one render fetches the
-              // history with the old filters still on.
-              startTransition(() => setLoadHistory(true));
+              // older orders with the old filters still on.
+              startTransition(() => setShowOlder(true));
             }}
             className="text-[10px] px-2 py-1 rounded border border-[#E6E0D9] text-[#6B5C32] hover:bg-[#FAF8F4] disabled:opacity-60"
-            title="Also load older completed, transferred and cancelled orders. Large download, takes a while."
+            title="Also show finished, transferred and cancelled orders, 500 at a time"
           >
-            {fullHistory ? "Loading history…" : "Load all history"}
+            {olderShown && olderState === "loading" ? "Loading older…" : "Show older"}
           </button>
         )}
         <span className="ml-auto text-[10px] text-[#8A7F73]">
           {updatingHint ? (
             <span className="text-[#9C6F1E] font-semibold">Updating…</span>
           ) : ordersObserved ? (
-            `${filteredOrders.length} of ${orders.length} orders`
+            `${filteredOrders.length} of ${orders.length} loaded orders`
           ) : (
             // BUG-2026-08-13-146 — a dead read printed "0 of 0 orders" here.
             <span title={ordersUnobservedReason ?? undefined}>
@@ -7780,13 +7774,8 @@ export default function ProductionPage({
             // COMPLETED stay visible (exempt from the hide-COMPLETED Status
             // filter) for the session. Changing this Set does NOT remount the
             // grid, so the checkbox selection + batch toolbar + chaining survive.
-            // deptForceShowKeys also folds in EVERY current deptRows id while a
-            // top-bar search is active (2026-06-23 dept-tab search fix) — those
-            // rows are already the search matches (deptRows is pre-search-
-            // filtered upstream), so this surfaces a searched COMPLETED /
-            // TRANSFERRED order that the seeded hide would otherwise drop, while
-            // a non-matching search reveals nothing (empty deptRows).
-            forceShowKeys={deptForceShowKeys}
+            forceShowKeys={forceShowCompletedIds}
+            revealDefaultFilters={searchActive || !!numberTerm}
             onSearchChange={setGridSearch}
             alwaysSearchKeys={["salesOrderNo"]}
             // Re-enabled 2026-05-10 after measuring a 5.4s React-render
@@ -8336,7 +8325,7 @@ export default function ProductionPage({
         <div className="px-4 py-2 bg-[#FAF8F4] border-t border-[#E6E0D9] text-[10px] text-[#8A7F73] flex items-center justify-between">
           {ordersObserved ? (
             <>
-              <span>{visibleOrders.length} of {orders.length} work orders</span>
+              <span>{visibleOrders.length} of {orders.length} loaded work orders</span>
               <span>{overallDone}/{overallTotal} cells complete</span>
             </>
           ) : (
@@ -9692,7 +9681,7 @@ export default function ProductionPage({
         refusal={lockPrompt?.refusal ?? null}
         subject={
           lockPrompt
-            ? `${lockPrompt.drafts.length} ${activeTab.replace(/_/g, " ")} card${lockPrompt.drafts.length === 1 ? "" : "s"}`
+            ? `${lockPrompt.drafts.length} ${deptLabel(activeTab)} card${lockPrompt.drafts.length === 1 ? "" : "s"}`
             : undefined
         }
         busy={lockBusy}
@@ -9758,6 +9747,8 @@ export default function ProductionPage({
             // Refetch — it is one request and it is the only honest picture.
             invalidateCachePrefix("/api/production-orders");
             fetchOrders();
+            // The refetch does not bring the older orders.
+            void mergeFreshPOs([...upstream, ...targets].filter((p) => isOlder(p.poId)).map((p) => ({ poId: p.poId, jcIds: [p.jobCardId] })));
           } catch (err) {
             toast.error(`Unlock failed: ${humanizeError(err)}`);
           } finally {

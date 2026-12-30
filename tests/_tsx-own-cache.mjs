@@ -17,3 +17,13 @@ names.forEach((n, i) => {
   if (before[i] === undefined) delete process.env[n];
   else process.env[n] = before[i];
 });
+
+// The app opens a channel to the other tabs as soon as it is loaded (cached-fetch.ts). In Node an open channel keeps
+// the process running: a finished test file would never end, and the suite with it.
+const Channel = globalThis.BroadcastChannel;
+globalThis.BroadcastChannel = class BroadcastChannel extends Channel {
+  constructor(name) {
+    super(name);
+    this.unref();
+  }
+};

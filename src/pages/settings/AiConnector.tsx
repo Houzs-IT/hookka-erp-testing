@@ -23,10 +23,13 @@ import { useToast } from "@/components/ui/toast";
 import { AI_APPROVALS_MOBILE_HREF, isPhoneViewport, niceModule } from "@/lib/ai-approvals";
 import { AiBriefSettings } from "./AiBriefSettings";
 import { AlertsCard, MyAlertsCard } from "./AiConnectorAlerts";
-import { AiConnectorPermissions, type Plan, type SwitchSet } from "./AiConnectorModules";
+import { AiConnectorPermissions, type Plan } from "./AiConnectorModules";
+import type { SwitchSet } from "@/lib/ai-switch-many";
 import { AiConnectorApprovals } from "./AiConnectorApprovals";
 import { AiConnectorChanges } from "./AiConnectorChanges";
 import { AiWeeklyReportCard } from "./AiWeeklyReportCard";
+import { usePicks } from "./ai-pick";
+import { PickAllBox, PickAllLine, PickBar, PickBox } from "./AiPickParts";
 
 type Conn = { tokenId: string; userId: string; name: string; role: string; app: string; connectedAt: string; lastUsedAt: string | null; callsWeek?: number };
 type Call = { at: string; userId: string; name: string; app: string; tool: string; target: string; ok: boolean; status: number; note: string };
@@ -59,7 +62,9 @@ type Overview = {
 type WrongAnswer = { id: string; at: string; staffId: string; name: string; kind: string; metricId: string; question: string; mcpValue: string; staffValue: string; status: string; ticket: string };
 type Tab = "approvals" | "perms" | "connect" | "activity";
 const TAB_HASH: Record<Tab, string> = { approvals: "#ai-approvals", perms: "#ai-permissions", connect: "#ai-connect", activity: "#ai-activity" };
-const tabFromHash = (h: string): Tab => (Object.entries(TAB_HASH).find(([, v]) => v === h)?.[0] as Tab | undefined) ?? "approvals";
+/** On a phone the approvals have their own screen (/m/ai-approvals), so this page opens on Connect there. */
+const homeTab = (): Tab => (isPhoneViewport() ? "connect" : "approvals");
+const tabFromHash = (h: string): Tab => (Object.entries(TAB_HASH).find(([, v]) => v === h)?.[0] as Tab | undefined) ?? homeTab();
 type UserOpt = { id: string; name: string };
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32] focus-visible:ring-offset-1";
@@ -125,6 +130,7 @@ function lookedUp(c: Call): string {
 function result(c: Call): { label: string; cls: string } {
   if (c.ok && c.tool === "confirm_action") return { label: "Done", cls: "bg-[#E7F3EC] text-[#1E6B3F]" };
   if (c.ok && (c.tool === "propose_meeting" || c.tool === "propose_email")) return { label: "Waiting for yes", cls: "bg-[#F3EEDF] text-[#6B5A2E]" };
+  if (c.ok && c.tool === "propose_from_document" && c.note) return { label: "Not submitted", cls: "bg-[#F3EEDF] text-[#6B5A2E]" };
   const hidden = c.note.split(",").some((x) => x && x !== "cached");
   if (c.ok) return { label: hidden ? "Answered (fields hidden)" : "Answered", cls: "bg-[#E7F3EC] text-[#1E6B3F]" };
   if (c.status === 403) return { label: "No permission", cls: "bg-[#FDECEA] text-[#B42318]" };
@@ -164,6 +170,7 @@ function CallsTable({ calls, showWho }: { calls: Call[]; showWho: boolean }) {
                 <td className={`${TD} break-all`}>{lookedUp(c)}</td>
                 <td className={`${TD} text-right`}>
                   <span className={`inline-block whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-bold ${r.cls}`}>{r.label}</span>
+                  {!c.ok && c.note && <span className="mt-1 block text-left text-xs text-[#55534E]">{c.note}</span>}
                 </td>
               </tr>
             );
@@ -408,6 +415,7 @@ export default function AiConnectorPage() {
   const [sub, setSub] = useState<"changes" | "wrong" | "usage">("changes");
   const [waitingCount, setWaitingCount] = useState(0);
   const [wrong, setWrong] = useState<WrongAnswer[] | null>(null);
+  const picksOf = usePicks();
 
   // The approval link opens the phone screen on a phone, this tab elsewhere.
   useEffect(() => {
@@ -421,6 +429,7 @@ export default function AiConnectorPage() {
     if (location.hash) setTabState(tabFromHash(location.hash));
   }, [location.key, location.hash]);
   const setTab = (t: Tab) => {
+    if (t === "approvals" && isPhoneViewport()) return navigate(AI_APPROVALS_MOBILE_HREF);
     setTabState(t);
     window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${TAB_HASH[t]}`);
   };
@@ -463,18 +472,23 @@ export default function AiConnectorPage() {
     );
   }, [tab, sub, wrong]);
 
-  const act = async (fn: () => Promise<unknown>, ok: string) => {
+  /** false = refused, nothing was saved. */
+  const act = async (fn: () => Promise<unknown>, ok: string): Promise<boolean> => {
     setBusy(true);
     try {
       await fn();
       toast.success(ok);
       await load();
+      return true;
     } catch (e) {
       toast.error(humanizeError(e));
+      return false;
     } finally {
       setBusy(false);
     }
   };
+  /** One call for all the ticked ones: the server does all of them or none. */
+  const send = (url: string, body: object, ok: string) => act(() => api(url, { method: "POST", body: JSON.stringify(body) }), ok);
   const applySwitches = (body: { switches?: SwitchSet[]; preset?: string }, what: string) =>
     act(() => api("/api/mcp-admin/admin/switches", { method: "POST", body: JSON.stringify(body) }), what);
 
@@ -485,6 +499,13 @@ export default function AiConnectorPage() {
   if (!me) return <div className="p-6 text-sm text-[#6B6B66]">Loading…</div>;
 
   const admin = me.isSuperAdmin;
+  const myApps = picksOf("my-apps", me.connections.map((c) => c.tokenId));
+  const requests = picksOf("requests", (ov?.requests ?? []).map((r) => r.id));
+  const apps = picksOf("apps", (ov?.connections ?? []).map((c) => c.tokenId), { table: true });
+  const people = picksOf("people", (ov?.allowed ?? []).map((a) => a.userId));
+  const appLine = (c: Conn) => `${c.name || c.userId}: ${c.app}`;
+  const askedBy = (ov?.requests ?? []).filter((r) => requests.picked.has(r.id));
+  const several = (n: number, one: string) => `${n} ${n === 1 ? one : one === "person" ? "people" : `${one}s`}`;
   const mainOn = !!(ov?.plan?.main ?? me.actionsEnabled);
   const plan = ov?.plan;
   const modulesChip = admin
@@ -495,7 +516,7 @@ export default function AiConnectorPage() {
       ? `You can change: ${(me.myChangeModules ?? []).map(niceModule).join(", ")}`
       : "You can change: nothing yet";
   const tabs: [Tab, string][] = ([["approvals", "Approvals"], ["perms", "AI permissions"], ["connect", "Connect"], ["activity", "Activity"]] as [Tab, string][]).filter(([k]) => admin || k !== "perms");
-  const shownTab: Tab = !admin && tab === "perms" ? "approvals" : tab;
+  const shownTab: Tab = !admin && tab === "perms" ? homeTab() : tab;
   const subs: ["changes" | "wrong" | "usage", string][] = ([["changes", "AI changes"], ["wrong", "Wrong answers"], ["usage", "Usage & checks"]] as ["changes" | "wrong" | "usage", string][]).filter(([k]) => admin || k !== "usage");
   const shownSub = !admin && sub === "usage" ? "changes" : sub;
 
@@ -613,12 +634,26 @@ export default function AiConnectorPage() {
               <div className="border-b border-[#EFEBE2] px-5 py-4">
                 <h2 className="text-base font-bold">My connected apps</h2>
               </div>
+              <PickAllLine pick={myApps} busy={busy} />
+              <PickBar
+                pick={myApps}
+                noun="app"
+                busy={busy}
+                actions={[
+                  {
+                    label: "Disconnect",
+                    ask: () => ({ title: `Disconnect ${several(myApps.picked.size, "app")}?`, lines: me.connections.filter((c) => myApps.picked.has(c.tokenId)).map((c) => `${c.app}, last used ${when(c.lastUsedAt)}`), notes: ["Each is signed out at once. You can connect it again."], yes: `Yes, disconnect ${myApps.picked.size}`, danger: true }),
+                    run: () => send("/api/mcp-admin/me/revoke", { tokenIds: [...myApps.picked] }, `${several(myApps.picked.size, "app")} disconnected`),
+                  },
+                ]}
+              />
               {me.connections.length === 0 ? (
                 <p className="px-5 py-4 text-sm text-[#6B6B66]">No app connected yet — follow “How to connect” above.</p>
               ) : (
                 me.connections.map((c) => (
                   <div key={c.tokenId} className="flex flex-wrap items-center justify-between gap-3 border-t border-[#EFEBE2] px-5 py-4 first:border-t-0">
-                    <div>
+                    <PickBox pick={myApps} id={c.tokenId} name={c.app} busy={busy} />
+                    <div className="min-w-0 flex-1">
                       <div className="text-[15px] font-semibold">{c.app}</div>
                       <div className="text-[13px] text-[#6B6B66]">Connected {when(c.connectedAt)} · last used {when(c.lastUsedAt)}</div>
                     </div>
@@ -642,9 +677,26 @@ export default function AiConnectorPage() {
                 <span className="text-[13px] text-[#55534E]">Staff asking to connect Claude or ChatGPT to Hookka; you get a bell notification.</span>
               </div>
               {ov.requests.length === 0 && <p className="px-5 py-4 text-sm text-[#6B6B66]">No requests waiting.</p>}
+              <PickAllLine pick={requests} busy={busy} />
+              <PickBar
+                pick={requests}
+                noun="request"
+                busy={busy}
+                actions={(["reject", "approve"] as const).map((decision) => ({
+                  label: decision === "approve" ? "Approve" : "Reject",
+                  ask: () => ({
+                    title: `${decision === "approve" ? "Approve" : "Reject"} ${several(askedBy.length, "request")}?`,
+                    lines: askedBy.map((r) => `${r.name} · ${r.role}`),
+                    notes: [decision === "approve" ? "Each may then connect Claude or ChatGPT, and sees the same as their ERP login." : "Nobody gets access. Each person is told, and can ask again."],
+                    yes: `Yes, ${decision} ${askedBy.length}`,
+                  }),
+                  run: () => send("/api/mcp-admin/admin/requests/decide", { ids: askedBy.map((r) => r.id), decision }, `${several(askedBy.length, "request")} ${decision === "approve" ? "approved" : "rejected"}`),
+                }))}
+              />
               {ov.requests.map((r) => (
                 <div key={r.id} className="flex flex-wrap items-center justify-between gap-3 border-t border-[#EFEBE2] px-5 py-3.5 first:border-t-0">
-                  <div className="min-w-0">
+                  <PickBox pick={requests} id={r.id} name={r.name} busy={busy} />
+                  <div className="min-w-0 flex-1">
                     <div className="text-[15px] font-semibold">
                       {r.name} <span className="font-normal text-[#6B6B66]">· {r.role}</span>
                     </div>
@@ -685,6 +737,18 @@ export default function AiConnectorPage() {
                 <h2 className="text-base font-bold">Connected people</h2>
                 <span className="text-[13px] text-[#6B6B66]">Disconnect signs that app out at once. Remove access to stop a person for good.</span>
               </div>
+              <PickBar
+                pick={apps}
+                noun="app"
+                busy={busy}
+                actions={[
+                  {
+                    label: "Disconnect",
+                    ask: () => ({ title: `Disconnect ${several(apps.picked.size, "app")}?`, lines: ov.connections.filter((c) => apps.picked.has(c.tokenId)).map(appLine), notes: ["Each is signed out at once. The person may connect it again while they have access."], yes: `Yes, disconnect ${apps.picked.size}`, danger: true }),
+                    run: () => send("/api/mcp-admin/admin/revoke", { tokenIds: [...apps.picked] }, `${several(apps.picked.size, "app")} disconnected`),
+                  },
+                ]}
+              />
               {ov.connections.length === 0 ? (
                 <p className="px-5 py-4 text-sm text-[#6B6B66]">Nobody is connected yet.</p>
               ) : (
@@ -692,6 +756,7 @@ export default function AiConnectorPage() {
                   <table className="w-full min-w-[820px] border-collapse text-sm">
                     <thead>
                       <tr className="bg-[#FAF8F3]">
+                        {apps.offer && <th className={`${TH} w-9`}><PickAllBox pick={apps} busy={busy} label="Select all" /></th>}
                         <th className={TH}>Person</th>
                         <th className={TH}>Role</th>
                         <th className={TH}>App</th>
@@ -704,6 +769,7 @@ export default function AiConnectorPage() {
                     <tbody>
                       {ov.connections.map((c) => (
                         <tr key={c.tokenId} className="border-t border-[#EFEBE2]">
+                          {apps.offer && <td className={TD}><PickBox pick={apps} id={c.tokenId} name={appLine(c)} busy={busy} /></td>}
                           <td className={`${TD} font-semibold`}>{c.name || c.userId}</td>
                           <td className={`${TD} text-[#55534E]`}>{c.role}</td>
                           <td className={TD}><span className="rounded-md bg-[#F3EEDF] px-2 py-0.5 text-xs font-semibold text-[#4A3E1F]">{c.app}</span></td>
@@ -724,9 +790,25 @@ export default function AiConnectorPage() {
               {ov.allowed.length > 0 && (
                 <div className="border-t border-[#EFEBE2] px-5 py-3">
                   <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-[#6B6B66]">Allowed to connect</div>
+                  <div className="-mx-5 mb-2">
+                    <PickAllLine pick={people} busy={busy} />
+                  </div>
+                  <PickBar
+                    pick={people}
+                    noun="account"
+                    busy={busy}
+                    actions={[
+                      {
+                        label: "Remove access",
+                        ask: () => ({ title: `Remove access for ${several(people.picked.size, "person")}?`, lines: ov.allowed.filter((a) => people.picked.has(a.userId)).map((a) => `${a.name} · ${a.role}`), notes: ["Their apps are signed out at once. They can ask for access again."], yes: `Yes, remove ${people.picked.size}`, danger: true }),
+                        run: () => send("/api/mcp-admin/admin/access/remove", { userIds: [...people.picked] }, `Access removed for ${several(people.picked.size, "person")}`),
+                      },
+                    ]}
+                  />
                   <div className="flex flex-wrap gap-2">
                     {ov.allowed.map((a) => (
                       <span key={a.userId} className="inline-flex items-center gap-2 rounded-full border border-[#E6E1D6] bg-[#FAF8F3] py-1 pl-3 pr-1 text-sm">
+                        <PickBox pick={people} id={a.userId} name={a.name} busy={busy} />
                         {a.name}
                         <button
                           type="button"

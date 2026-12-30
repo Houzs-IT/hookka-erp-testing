@@ -1,7 +1,7 @@
 // ===========================================================================
 // Planning (mobile) — reads. Same endpoints the desktop Planning page makes,
 // nothing new on the server:
-//   • production orders (job cards, "lite")  GET /api/production-orders?fields=minimal&include=jobCards-lite&excludeCompleted=true
+//   • production orders, per tab               GET /api/production-orders?…&planning=load|people|tracker (src/lib/planning-list.ts)
 //   • public holidays                          GET /api/kv-config/public_holidays
 //   • department schedule snapshot             GET /api/planning/schedule/:slug
 //   • order lookup for the visible SOs         GET /api/production-orders?…&scope=<SO ids>
@@ -22,16 +22,7 @@ import {
   type Snapshot,
 } from "./planning-schedule";
 
-export const PLANNING_ORDERS_URL =
-  "/api/production-orders?fields=minimal&include=jobCards-lite&excludeCompleted=true";
-
 type Envelope<T> = { success?: boolean; data?: T };
-
-export function usePlanningOrders(enabled = true) {
-  const r = useCachedJson<Envelope<PlanOrder[]>>(enabled ? PLANNING_ORDERS_URL : null);
-  const orders = useMemo(() => (Array.isArray(r.data?.data) ? (r.data?.data as PlanOrder[]) : []), [r.data]);
-  return { orders, loading: r.loading, error: r.data ? null : r.error, refresh: r.refresh, hasData: !!r.data };
-}
 
 export function useHolidays(enabled = true): Set<string> {
   const r = useCachedJson<Envelope<unknown>>(enabled ? "/api/kv-config/public_holidays" : null);
@@ -139,7 +130,7 @@ export function useScheduleSnapshots(selected: string) {
   return { entries, reload };
 }
 
-// ── Lead times (view only) — the view model lives in ./planning-leadtimes ───
+// ── Lead times — the view model lives in ./planning-leadtimes ───
 export function useLeadTimes(enabled = true) {
   const lead = useCachedJson<Envelope<LeadPayload>>(enabled ? "/api/production-leadtimes" : null, 60);
   const hist = useCachedJson<Envelope<LeadHistory>>(enabled ? "/api/production-leadtimes/history" : null, 60);
@@ -156,7 +147,7 @@ export function useLeadTimes(enabled = true) {
   };
 }
 
-// ── Schedule proposals (view only) ──────────────────────────────────────────
+// ── Schedule proposals ──────────────────────────────────────────
 export type ProposalRow = {
   id: string;
   generatedAt: string;

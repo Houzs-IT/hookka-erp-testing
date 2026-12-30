@@ -30,8 +30,12 @@ test("the endpoint returns every bill in the file; the first stays at the top le
 });
 
 test("scan memory: finance documents only, read-only, dropped after a save", () => {
-  const mem = slice(ui, "function loadScanMemory(): Promise<ScanMemory> {", "function knownRefLabel(");
-  assert.match(mem, /get<PvRow>\("\/api\/accounting\/payment-vouchers"\)/);
+  const mem = slice(ui, "async function loadScanMemory(", "function knownRefLabel(");
+  assert.match(mem, /get<PvRow>\(PV_LIST\)/);
+  // The list holds only the newest vouchers: the numbers being checked are looked up over all of them.
+  assert.match(mem, /known: \[\.\.\.memory\.known, \.\.\.found\]/);
+  assert.doesNotMatch(ui, /loadScanMemory\(\)/, "nobody checks a bill number against the newest vouchers only");
+  assert.match(ui, /const known = \[\.\.\.memory\.known, \.\.\.await vouchersWithBill\(docs\.map\(\(d\) => d\.docNo\)\)\];/, "the stack of receipts too");
   assert.match(mem, /get<OtherPartyBill>\("\/api\/accounting\/other-party-bills\?type=CREDITOR"\)/);
   assert.match(mem, /"\/api\/purchase-invoices"\)/, "a PI keyed from the same supplier bill counts as recorded");
   // Learn only from what was approved: posted + APPROVED vouchers (not AP / transfer), active bills.
@@ -83,7 +87,7 @@ test("voucher form: several receipts, one voucher; SST its own line; a known bil
 
 test("creditor-bill form: accounts learned per line; the SST is never counted twice", () => {
   const mgr = slice(ui, "function OtherPartyBillsManager(", "\n  return (\n");
-  assert.match(mgr, /const memory = side === "CREDITOR" \? await loadScanMemory\(\) : null;/, "a debtor bill keeps the party's last account");
+  assert.match(mgr, /const memory = side === "CREDITOR" \? await loadScanMemory\(\[d\.docNo\]\) : null;/, "a debtor bill keeps the party's last account");
   assert.match(mgr, /const withTax = linesWithTax\(d\.lines, d\.taxSen, d\.totalSen\);/);
   assert.match(mgr, /taxStr: taxSen \? \(taxSen \/ 100\)\.toFixed\(2\) : "",/);
   assert.match(mgr, /scanNameMatch\(allSideParties, d\.partyName, partyAliases\)/, "party match unchanged (taught aliases first)");

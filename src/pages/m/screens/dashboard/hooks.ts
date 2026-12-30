@@ -2,25 +2,27 @@
 import { useCallback, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { SUMMARY_FEED_URL } from "@/lib/dashboard-feed-urls";
 import { todayYmdMY } from "@/lib/utils";
 import { opensOnToday, type Period } from "../../../dashboards/dashboard-shared-lib";
 import { LEGACY, TAB_SUBS } from "../../../dashboards/dashboard-url-state-lib";
+import { useFrozenWhileHidden } from "../../../dashboards/keep-alive";
 import { readPeriod, resolvePeriod, writePeriod } from "./dashboard-m-lib";
-import { DASHBOARD_FEED_URL, type DashboardFeed } from "./types";
+import type { DashboardFeed } from "./types";
 
 /**
- * The cached dashboard feed (stale-while-revalidate, keyed on URL — every tab
- * and the desktop page share ONE entry). `months` = months that actually have
+ * What the period picker needs, from the small summary cut of the dashboard feed
+ * (the same request as the desktop page's). `months` = months that actually have
  * sales, oldest → newest (same list the desktop PeriodPicker is driven by).
  */
 export function useDashboardFeed() {
-  const r = useCachedJson<DashboardFeed>(DASHBOARD_FEED_URL, 300, { retryStale: true });
+  const r = useCachedJson<DashboardFeed>(SUMMARY_FEED_URL, 300, { retryStale: true });
   const feed = r.data;
   const months = useMemo(
     () => feed?.meta?.monthsWithSales ?? feed?.meta?.months ?? [],
     [feed],
   );
-  return { feed, months, loading: r.loading, error: r.error, refresh: r.refresh };
+  return { feed, months, latestDay: feed?.summary?.latestDay ?? "", loading: r.loading, error: r.error, refresh: r.refresh };
 }
 
 /**
@@ -54,7 +56,12 @@ export function useDashboardSub(tab: string) {
   // A retired sub-tab (e.g. people:departments) opens where desktop sends it.
   const legacy = LEGACY[`${tab}:${params.get("sub")}`];
   const want = legacy?.[0] === tab ? legacy[1] : params.get("sub");
-  const sub = subs.find((s) => s.key === want)?.key ?? subs[0]?.key ?? "";
+  const liveSub = subs.find((s) => s.key === want)?.key ?? subs[0]?.key ?? "";
+  // Kept-alive hidden tab (DASH-HOP-1): ?sub= belongs to the ACTIVE tab, and a
+  // URL change reaches this hook even through the freeze. Hold the last
+  // on-screen sub while hidden, or another tab's ?sub= writes would flip this
+  // tab's sub-page (and unmount e.g. Floor Live) behind the user's back.
+  const sub = useFrozenWhileHidden(liveSub);
   const setSub = useCallback(
     (key: string) => setParams((prev) => { const n = new URLSearchParams(prev); n.set("sub", key); return n; }),
     [setParams],

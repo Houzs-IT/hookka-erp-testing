@@ -22,6 +22,7 @@
 // ---------------------------------------------------------------------------
 import { loadDeptRevenue } from "../lib/dept-revenue";
 import { getOrgId } from "../lib/tenant";
+import { bumpWorkerPackVerCtx } from "../lib/worker-pack-version";
 import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission, requireAnyRead } from "../lib/rbac";
@@ -32,7 +33,9 @@ import { ensureDeductionSourceColumn } from "../lib/attendance-deduct";
 import { isPayrollLocked, PAYROLL_LOCKED_ERROR, punchCleanupStatements } from "../lib/remove-worker-day";
 import { mytWallClock } from "../../lib/utils";
 import { ensureNonprodRequests } from "./worker";
+import { freshReads } from "../lib/db-reads";
 import { loadProductionRevenue } from "../lib/production-revenue";
+import { refusedReads } from "../lib/refused-reads";
 
 const app = new Hono<Env>();
 
@@ -139,6 +142,7 @@ async function resolveOrCreateAttendance(
       date,
     )
     .run();
+  await bumpWorkerPackVerCtx(c, [worker.id]);
   return { id, employeeId: worker.id, date };
 }
 
@@ -452,7 +456,7 @@ app.get("/summary", async (c) => {
   const data = Array.from(byWorker.values()).sort((a, b) => b.totalHours - a.totalHours);
   const _payloadSum = { data, total: data.length };
   try {
-    await _snapMod.writeSnapshot(
+    if (refusedReads(c.var.DB).length === 0) await _snapMod.writeSnapshot(
       c.var.DB,
       _snapCfgSum,
       _orgIdSum,
@@ -530,7 +534,7 @@ app.get("/dept-category-summary", async (c) => {
     data: { range: { from, to }, buckets },
   };
   try {
-    await _snapModDC.writeSnapshot(
+    if (refusedReads(c.var.DB).length === 0) await _snapModDC.writeSnapshot(
       c.var.DB,
       _snapCfgDC,
       _orgIdDC,
@@ -910,6 +914,7 @@ app.post("/", async (c) => {
       v.data.notes,
     )
     .run();
+  await bumpWorkerPackVerCtx(c, [att.employeeId]);
 
   const row = await c.var.DB.prepare("SELECT * FROM working_hour_entries WHERE id = ?")
     .bind(id)
@@ -978,6 +983,8 @@ app.post("/bulk", async (c) => {
     ),
   ];
   await c.var.DB.batch(stmts);
+  // The day's own worker, also when the new list is empty.
+  await bumpWorkerPackVerCtx(c, [att.employeeId]);
 
   const res = await c.var.DB.prepare(
     "SELECT * FROM working_hour_entries WHERE attendanceId = ? ORDER BY departmentCode, category",
@@ -1027,6 +1034,7 @@ app.put("/:id", async (c) => {
   )
     .bind(v.data.departmentCode, v.data.category || null, v.data.hours, v.data.notes, id)
     .run();
+  await bumpWorkerPackVerCtx(c, [existing.workerId]);
 
   const row = await c.var.DB.prepare("SELECT * FROM working_hour_entries WHERE id = ?")
     .bind(id)
@@ -1052,6 +1060,7 @@ app.delete("/punch", async (c) => {
   }
   await ensureDeductionSourceColumn(c.var.DB);
   await c.var.DB.batch(punchCleanupStatements(c.var.DB, getOrgId(c), workerId, date));
+  await bumpWorkerPackVerCtx(c, [workerId]);
   return c.json({ success: true, data: { workerId, date } });
 });
 
@@ -1079,6 +1088,7 @@ app.delete("/:id", async (c) => {
     c.var.DB.prepare("DELETE FROM working_hour_entries WHERE id = ?").bind(id),
     ...punchCleanupStatements(c.var.DB, getOrgId(c), existing.workerId, existing.date),
   ]);
+  await bumpWorkerPackVerCtx(c, [existing.workerId]);
   return c.json({ success: true, data: { id } });
 });
 
@@ -1090,6 +1100,7 @@ app.delete("/:id", async (c) => {
 // on the Working Hours screen and Approves / Rejects them here.
 //
 //   GET    /nonprod-requests?status=PENDING        list requests for review
+//                                  &workerId&from&to  one person's, of a period
 //   POST   /nonprod-requests/:id/approve           write the WHE row + mark APPROVED
 //   POST   /nonprod-requests/:id/reject            mark REJECTED
 //
@@ -1117,6 +1128,22 @@ type NonprodReqRow = {
   reject_reason: string | null;
   approved_hours: number | string | null;
 };
+
+// What an approval took out of the day, stored in `taken_from`: Remove gives back
+// exactly this (owner 2026-12-27). NULL = approved before it was recorded.
+type Taken = { entryId: string; hours: number };
+// No entry yet at approval: the punch-out split (punch-autofill.ts) takes the hours.
+const AT_PUNCH_OUT = "PUNCH_OUT";
+const exactHours = (n: number) => Math.round(n * 1e6) / 1e6;
+
+/** The 409 for a click that lost: the request was decided while this one worked. */
+async function decidedMeanwhile(c: Context<Env>, id: string) {
+  const now = await freshReads(c.var.DB)
+    .prepare("SELECT status FROM worker_nonprod_requests WHERE id = ?")
+    .bind(id)
+    .first<{ status: string }>();
+  return c.json({ success: false, error: `Request already ${now?.status ?? "decided"}` }, 409);
+}
 
 function reqRowToJson(r: NonprodReqRow & Record<string, unknown>) {
   const pick = (a: unknown, b: unknown) => a ?? b;
@@ -1148,18 +1175,24 @@ app.get("/nonprod-requests", async (c) => {
   if (denied) return denied;
   await ensureNonprodRequests(c.var.DB);
   const status = (c.req.query("status") ?? "").trim().toUpperCase();
-  const rows = ["PENDING", "APPROVED", "REJECTED"].includes(status)
-    ? await c.var.DB
-        .prepare(
-          "SELECT * FROM worker_nonprod_requests WHERE status = ? ORDER BY created_at DESC LIMIT 200",
-        )
-        .bind(status)
-        .all<NonprodReqRow>()
-    : await c.var.DB
-        .prepare(
-          "SELECT * FROM worker_nonprod_requests ORDER BY created_at DESC LIMIT 200",
-        )
-        .all<NonprodReqRow>();
+  // `workerId`, `from`, `to`: one person's requests of a period, for their extra
+  // production time. Without a person it is the office's list, which says itself
+  // that it shows the latest 200.
+  const workerId = (c.req.query("workerId") ?? "").trim();
+  const asked: [string, string][] = [
+    ["status = ?", ["PENDING", "APPROVED", "REJECTED"].includes(status) ? status : ""],
+    ["worker_id = ?", workerId],
+    ["date >= ?", c.req.query("from") ?? ""],
+    ["date <= ?", c.req.query("to") ?? ""],
+  ];
+  const narrow = asked.filter(([, value]) => value !== "");
+  const rows = await c.var.DB
+    .prepare(
+      `SELECT * FROM worker_nonprod_requests${narrow.length ? ` WHERE ${narrow.map(([test]) => test).join(" AND ")}` : ""}
+        ORDER BY created_at DESC LIMIT ${workerId ? 1000 : 200}`,
+    )
+    .bind(...narrow.map(([, value]) => value))
+    .all<NonprodReqRow>();
   const reqs = (rows.results ?? []).map((r) =>
     reqRowToJson(r as NonprodReqRow & Record<string, unknown>),
   );
@@ -1186,7 +1219,9 @@ app.post("/nonprod-requests/:id/approve", async (c) => {
   if (denied) return denied;
   await ensureNonprodRequests(c.var.DB);
   const id = c.req.param("id");
-  const req = await c.var.DB
+  // Fresh: a cached "PENDING" or a cached day would decide what is written.
+  const db = freshReads(c.var.DB);
+  const req = await db
     .prepare("SELECT * FROM worker_nonprod_requests WHERE id = ?")
     .bind(id)
     .first<NonprodReqRow>();
@@ -1256,6 +1291,7 @@ app.post("/nonprod-requests/:id/approve", async (c) => {
     )
       .bind(new Date().toISOString(), decidedBy, approvedHours, id)
       .run();
+    await bumpWorkerPackVerCtx(c, [reqJson.workerId]);
     await tellWorker(c, reqJson.workerId, "Time adjustment", decisionWords(`time adjustment for ${dayRange(reqJson.date, reqJson.date)}`, true));
     // The efficiency NUMERATOR for the office Efficiency Overview is served via
     // the cached /api/job-cards/summary snapshot, which keys freshness on the
@@ -1331,12 +1367,50 @@ app.post("/nonprod-requests/:id/approve", async (c) => {
   });
   if (!v.ok) return c.json({ success: false, error: v.error }, 400);
 
+  // ----- SPLIT the day: move the approved hours OUT of production -----
+  // The non-prod row alone only ADDS hours to the day. To make the approval
+  // matter we mirror the manual split the Working Hours grid does: DEDUCT the
+  // approved hours from this worker's production-dept entries on the SAME date,
+  // largest first, floored at 0. The day's total stays (pay unaffected) and the
+  // efficiency denominator drops. With fewer production hours than approved,
+  // only what is there is taken. "Production" is departments.isProduction, the
+  // flag the efficiency computation uses, not the hardcoded PRODUCTION_DEPTS.
+  const [deptRows, dayRows] = await Promise.all([
+    db.prepare("SELECT code, isProduction FROM departments")
+      .bind()
+      .all<{ code: string; isProduction: number | boolean | null }>(),
+    db.prepare("SELECT id, departmentCode, hours, notes FROM working_hour_entries WHERE workerId = ? AND date = ?")
+      .bind(reqJson.workerId, reqJson.date)
+      .all<{ id: string; departmentCode: string; hours: number; notes: string | null }>(),
+  ]);
+  const prodDeptCodes = new Set((deptRows.results ?? []).filter((d) => d.isProduction).map((d) => d.code));
+  const day = dayRows.results ?? [];
+  const takes: Taken[] = [];
+  let remaining = approvedHours;
+  for (const e of day
+    .map((r) => ({ id: r.id, departmentCode: r.departmentCode, hours: Number(r.hours) || 0 }))
+    .filter((r) => prodDeptCodes.has(r.departmentCode) && r.hours > 0)
+    .sort((x, y) => y.hours - x.hours)) {
+    if (remaining <= 0) break;
+    const hours = Math.min(e.hours, remaining);
+    takes.push({ entryId: e.id, hours });
+    remaining = exactHours(remaining - hours);
+  }
+  const punchOutWillTake = day.every((r) => String(r.notes ?? "").startsWith("Non-production (approved)"));
+  const takenFrom = punchOutWillTake ? [{ entryId: AT_PUNCH_OUT, hours: approvedHours }] : takes;
+
+  // One transaction. The first statement claims the request and every other one
+  // needs that claim, so two clicks at the same moment write the hours once.
   const entryId = genId();
-  await c.var.DB.prepare(
-    `INSERT INTO working_hour_entries (id, attendanceId, workerId, date, departmentCode, category, hours, notes)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-  )
-    .bind(
+  const claim = `APPROVING:${entryId}`;
+  const [claimed] = await c.var.DB.batch([
+    c.var.DB.prepare("UPDATE worker_nonprod_requests SET status = ? WHERE id = ? AND status = 'PENDING'")
+      .bind(claim, id),
+    c.var.DB.prepare(
+      `INSERT INTO working_hour_entries (id, attendanceId, workerId, date, departmentCode, category, hours, notes)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?
+        WHERE EXISTS (SELECT 1 FROM worker_nonprod_requests WHERE id = ? AND status = ?)`,
+    ).bind(
       entryId,
       att.id,
       att.employeeId,
@@ -1345,84 +1419,24 @@ app.post("/nonprod-requests/:id/approve", async (c) => {
       v.data.category || null,
       v.data.hours,
       v.data.notes,
-    )
-    .run();
-
-  // ----- SPLIT the day: move the approved hours OUT of production -----
-  // Writing the non-prod row above only ADDS hours to the day. On its own that
-  // leaves the worker's PRODUCTION-dept hours (the efficiency denominator)
-  // unchanged, so the approval has no effect on efficiency. To make the
-  // approval matter we mirror the manual split the Working Hours grid does:
-  // DEDUCT the approved hours from this worker's production-dept
-  // working_hour_entries on the SAME date, largest entry first, floored at 0.
-  //
-  // Net effect: the day's TOTAL clocked hours stay constant (pay unaffected) —
-  // we added `hours` to a non-prod dept and removed the same `hours` from
-  // production depts — but the denominator (production hours) drops, so
-  // efficiency rises. If the worker has no production hours that day (or fewer
-  // than approved) we deduct only what's available and never go negative; the
-  // worst case is the denominator reaching 0 for that day's prod entries.
-  try {
-    // Which departments count toward the production denominator? Authoritative
-    // source = departments.isProduction (the exact flag the efficiency
-    // computation uses), not the hardcoded PRODUCTION_DEPTS set.
-    const deptRows = await c.var.DB
-      .prepare("SELECT code, isProduction FROM departments")
-      .bind()
-      .all<{ code: string; isProduction: number | boolean | null }>();
-    const prodDeptCodes = new Set<string>();
-    for (const d of deptRows.results ?? []) {
-      if (d.isProduction) prodDeptCodes.add(d.code);
-    }
-
-    // This worker's working_hour_entries for the approved date, restricted to
-    // production depts and positive hours, largest first.
-    const dayRows = await c.var.DB
-      .prepare(
-        `SELECT id, departmentCode, hours FROM working_hour_entries
-          WHERE workerId = ? AND date = ?`,
-      )
-      .bind(reqJson.workerId, reqJson.date)
-      .all<{ id: string; departmentCode: string; hours: number }>();
-    const prodEntries = (dayRows.results ?? [])
-      .map((r) => ({
-        id: r.id,
-        departmentCode: r.departmentCode,
-        hours: typeof r.hours === "number" ? r.hours : Number(r.hours) || 0,
-      }))
-      .filter((r) => prodDeptCodes.has(r.departmentCode) && r.hours > 0)
-      .sort((a, b) => b.hours - a.hours);
-
-    let remaining = approvedHours;
-    for (const e of prodEntries) {
-      if (remaining <= 0) break;
-      const take = Math.min(e.hours, remaining);
-      const newHours = e.hours - take; // floored at 0 by construction (take ≤ hours)
-      remaining -= take;
-      // SAME UPDATE shape the grid edit (PUT /:id) uses — only hours changes.
-      await c.var.DB.prepare(
+      id,
+      claim,
+    ),
+    ...takes.map((t) =>
+      c.var.DB.prepare(
         `UPDATE working_hour_entries
-           SET hours = ?, updatedAt = datetime('now')
-         WHERE id = ?`,
-      )
-        .bind(newHours, e.id)
-        .run();
-    }
-  } catch (e) {
-    // A failure here must not lose the approval (the non-prod row is already
-    // written and the request will be marked APPROVED below). Log and continue;
-    // the office can re-split manually via the Working Hours grid if needed.
-    console.warn("[nonprod-approve] production-hours split failed:", e);
-  }
-
-  const decidedBy = getUserId(c);
-  await c.var.DB.prepare(
-    `UPDATE worker_nonprod_requests
-       SET status = 'APPROVED', decided_at = ?, decided_by = ?, entry_id = ?, approved_hours = ?
-     WHERE id = ?`,
-  )
-    .bind(new Date().toISOString(), decidedBy, entryId, approvedHours, id)
-    .run();
+            SET hours = CASE WHEN hours > ? THEN hours - ? ELSE 0 END, updatedAt = datetime('now')
+          WHERE id = ? AND EXISTS (SELECT 1 FROM worker_nonprod_requests WHERE id = ? AND status = ?)`,
+      ).bind(t.hours, t.hours, t.entryId, id, claim),
+    ),
+    c.var.DB.prepare(
+      `UPDATE worker_nonprod_requests
+          SET status = 'APPROVED', decided_at = ?, decided_by = ?, entry_id = ?, approved_hours = ?, taken_from = ?
+        WHERE id = ? AND status = ?`,
+    ).bind(new Date().toISOString(), getUserId(c), entryId, approvedHours, JSON.stringify(takenFrom), id, claim),
+  ]);
+  if (!claimed.meta.changes) return decidedMeanwhile(c, id);
+  await bumpWorkerPackVerCtx(c, [reqJson.workerId]);
   await tellWorker(c, reqJson.workerId, "Time adjustment", decisionWords(`time adjustment for ${dayRange(reqJson.date, reqJson.date)}`, true));
 
   return c.json({
@@ -1462,13 +1476,15 @@ app.post("/nonprod-requests/:id/reject", async (c) => {
     );
   }
   const decidedBy = getUserId(c);
-  await c.var.DB.prepare(
+  const rejected = await c.var.DB.prepare(
     `UPDATE worker_nonprod_requests
        SET status = 'REJECTED', decided_at = ?, decided_by = ?, reject_reason = ?
-     WHERE id = ?`,
+     WHERE id = ? AND status = 'PENDING'`,
   )
     .bind(new Date().toISOString(), decidedBy, reason, id)
     .run();
+  // Approved in between: its hours are written, so it stays approved.
+  if (!rejected.meta.changes) return decidedMeanwhile(c, id);
   await tellWorker(c, reqJson.workerId, "Time adjustment", decisionWords(`time adjustment for ${dayRange(reqJson.date, reqJson.date)}`, false, reason));
   return c.json({ success: true, data: { id, status: "REJECTED", rejectReason: reason } });
 });
@@ -1488,22 +1504,23 @@ app.post("/nonprod-requests/:id/reject", async (c) => {
 //     numerator recomputes without the credit.
 //
 //   NONPROD — approve INSERTED a non-prod working_hour_entries row AND
-//     DEDUCTED the same hours from that day's PRODUCTION entries (the split).
-//     To reverse, conserving the day's total hours:
-//       1. delete the inserted non-prod WHE row (by entry_id; fall back to a
-//          worker+date+dept+'(approved)' note match for legacy rows that
-//          predate entry_id being stored),
-//       2. add the request's hours BACK to the worker's largest production
-//          WHE entry for that day (best-effort restore of the split). If the
-//          worker has no production entry left, nothing is added back — the
-//          day total still nets out because the non-prod row was removed.
+//     DEDUCTED hours from that day's PRODUCTION entries (the split). To reverse,
+//     in ONE transaction:
+//       1. delete the non-prod row (by entry_id; else a '(approved)' row of the
+//          same worker+date+dept that no other request points at),
+//       2. give back what `taken_from` says to the same entries; a gone entry's
+//          hours go to the largest production entry. Never more than the deleted
+//          row holds, so the office's own edits cannot add hours to the day.
+//     Without a record (approved before 2026-12-27) the approved hours go to the
+//     largest production entry. With no entry to take them, nothing is added.
 // ---------------------------------------------------------------------------
 app.post("/nonprod-requests/:id/remove", async (c) => {
   const denied = await requirePermission(c, "attendance", "update");
   if (denied) return denied;
   await ensureNonprodRequests(c.var.DB);
   const id = c.req.param("id");
-  const req = await c.var.DB
+  const db = freshReads(c.var.DB);
+  const req = await db
     .prepare("SELECT * FROM worker_nonprod_requests WHERE id = ?")
     .bind(id)
     .first<NonprodReqRow>();
@@ -1529,6 +1546,7 @@ app.post("/nonprod-requests/:id/remove", async (c) => {
     )
       .bind(new Date().toISOString(), decidedBy, id)
       .run();
+    await bumpWorkerPackVerCtx(c, [reqJson.workerId]);
     // Wipe the same snapshot the approve path invalidated so the office
     // Efficiency Overview recomputes WITHOUT this (now removed) credit.
     try {
@@ -1549,76 +1567,90 @@ app.post("/nonprod-requests/:id/remove", async (c) => {
   }
 
   // ----- NONPROD: delete the inserted non-prod row + restore the split. -----
-  try {
-    // 1. Delete the non-prod working_hour_entries row the approve path wrote.
-    if (entryId) {
-      await c.var.DB
-        .prepare("DELETE FROM working_hour_entries WHERE id = ?")
-        .bind(entryId)
-        .run();
-    } else {
-      // Legacy fallback (entry_id wasn't stored): match by the exact shape the
-      // approve path inserted — worker + date + dept + the '(approved)' note.
-      await c.var.DB
-        .prepare(
-          `DELETE FROM working_hour_entries
-            WHERE workerId = ? AND date = ? AND departmentCode = ?
-              AND notes LIKE 'Non-production (approved)%'`,
-        )
-        .bind(reqJson.workerId, reqJson.date, reqJson.departmentCode)
-        .run();
-    }
-
-    // 2. Add the hours back to the worker's largest production WHE entry that
-    //    day (best-effort restore of the deduction the approve split made).
-    const deptRows = await c.var.DB
-      .prepare("SELECT code, isProduction FROM departments")
-      .bind()
-      .all<{ code: string; isProduction: number | boolean | null }>();
-    const prodDeptCodes = new Set<string>();
-    for (const d of deptRows.results ?? []) {
-      if (d.isProduction) prodDeptCodes.add(d.code);
-    }
-    const dayRows = await c.var.DB
-      .prepare(
-        `SELECT id, departmentCode, hours FROM working_hour_entries
-          WHERE workerId = ? AND date = ?`,
-      )
+  const [dayRows, deptRows, otherRows] = await Promise.all([
+    db.prepare("SELECT id, departmentCode, hours, notes FROM working_hour_entries WHERE workerId = ? AND date = ?")
       .bind(reqJson.workerId, reqJson.date)
-      .all<{ id: string; departmentCode: string; hours: number }>();
-    const prodEntries = (dayRows.results ?? [])
-      .map((r) => ({
-        id: r.id,
-        departmentCode: r.departmentCode,
-        hours: typeof r.hours === "number" ? r.hours : Number(r.hours) || 0,
-      }))
-      .filter((r) => prodDeptCodes.has(r.departmentCode))
-      .sort((a, b) => b.hours - a.hours);
-    if (prodEntries.length > 0 && reqJson.hours > 0) {
-      const target = prodEntries[0];
-      const newHours = target.hours + reqJson.hours;
-      await c.var.DB.prepare(
-        `UPDATE working_hour_entries
-           SET hours = ?, updatedAt = datetime('now')
-         WHERE id = ?`,
-      )
-        .bind(newHours, target.id)
-        .run();
+      .all<{ id: string; departmentCode: string; hours: number; notes: string | null }>(),
+    db.prepare("SELECT code, isProduction FROM departments")
+      .bind()
+      .all<{ code: string; isProduction: number | boolean | null }>(),
+    db.prepare("SELECT entry_id FROM worker_nonprod_requests WHERE worker_id = ? AND date = ? AND status = 'APPROVED' AND id != ?")
+      .bind(reqJson.workerId, reqJson.date, id)
+      .all<{ entryId?: string | null; entry_id?: string | null }>(),
+  ]);
+  const day = (dayRows.results ?? []).map((r) => ({
+    id: r.id,
+    departmentCode: r.departmentCode,
+    hours: Number(r.hours) || 0,
+    notes: String(r.notes ?? ""),
+  }));
+  const prodDeptCodes = new Set((deptRows.results ?? []).filter((d) => d.isProduction).map((d) => d.code));
+  const approved = reqJson.approvedHours ?? reqJson.hours;
+
+  let row = day.find((r) => r.id === entryId);
+  if (!row) {
+    const others = new Set((otherRows.results ?? []).map((o) => o.entryId ?? o.entry_id));
+    const spare = day.filter(
+      (r) => r.departmentCode === reqJson.departmentCode && r.notes.startsWith("Non-production (approved)") && !others.has(r.id),
+    );
+    row = spare.find((r) => r.hours === approved) ?? spare[0];
+  }
+  const rest = day.filter((r) => r !== row);
+  const prod = rest.filter((r) => prodDeptCodes.has(r.departmentCode)).sort((x, y) => y.hours - x.hours);
+  // The punch-out split's rows, production first, largest first.
+  const punched = rest
+    .filter((r) => r.hours > 0 && r.notes.startsWith("Auto from punch"))
+    .sort((x, y) => Number(prodDeptCodes.has(y.departmentCode)) - Number(prodDeptCodes.has(x.departmentCode)) || y.hours - x.hours);
+
+  const give = new Map<string, number>();
+  let room = row?.hours ?? 0;
+  const giveBack = (to: string | undefined, hours: number) => {
+    const n = Math.min(hours, room);
+    if (!to || n <= 0) return;
+    give.set(to, exactHours((give.get(to) ?? 0) + n));
+    room = exactHours(room - n);
+  };
+  const record = (req as NonprodReqRow & Record<string, unknown>).takenFrom
+    ?? (req as NonprodReqRow & Record<string, unknown>).taken_from;
+  if (!record) giveBack(prod[0]?.id, approved);
+  else {
+    for (const t of JSON.parse(String(record)) as Taken[]) {
+      // The split's row, or the office's own row when it changed the note or keyed the day again.
+      // Neither (no punch-out yet): nothing was taken.
+      if (t.entryId === AT_PUNCH_OUT) giveBack(punched[0]?.id ?? prod[0]?.id, t.hours);
+      else giveBack(rest.some((r) => r.id === t.entryId) ? t.entryId : prod[0]?.id, t.hours);
     }
-  } catch (e) {
-    // A failure here must not block marking the request REMOVED — the office
-    // can re-balance the day manually via the Working Hours grid if needed.
-    console.warn("[nonprod-remove] reversal failed:", e);
   }
 
-  await c.var.DB.prepare(
-    `UPDATE worker_nonprod_requests
-       SET status = 'REMOVED', decided_at = ?, decided_by = ?
-     WHERE id = ?`,
-  )
-    .bind(new Date().toISOString(), decidedBy, id)
-    .run();
+  // One transaction, claimed like approve: two clicks give the hours back once.
+  const claim = `REMOVING:${crypto.randomUUID()}`;
+  const [claimed] = await c.var.DB.batch([
+    c.var.DB.prepare("UPDATE worker_nonprod_requests SET status = ? WHERE id = ? AND status = 'APPROVED'")
+      .bind(claim, id),
+    ...(row
+      ? [c.var.DB.prepare(
+          `DELETE FROM working_hour_entries
+            WHERE id = ? AND EXISTS (SELECT 1 FROM worker_nonprod_requests WHERE id = ? AND status = ?)`,
+        ).bind(row.id, id, claim)]
+      : []),
+    ...[...give].map(([entry, hours]) =>
+      c.var.DB.prepare(
+        `UPDATE working_hour_entries
+            SET hours = hours + ?, updatedAt = datetime('now')
+          WHERE id = ? AND EXISTS (SELECT 1 FROM worker_nonprod_requests WHERE id = ? AND status = ?)`,
+      ).bind(hours, entry, id, claim),
+    ),
+    c.var.DB.prepare(
+      `UPDATE worker_nonprod_requests
+          SET status = 'REMOVED', decided_at = ?, decided_by = ?
+        WHERE id = ? AND status = ?`,
+    ).bind(new Date().toISOString(), decidedBy, id, claim),
+  ]);
+  if (!claimed.meta.changes) {
+    return c.json({ success: false, error: "Only an APPROVED request can be removed (this one is REMOVED)" }, 409);
+  }
 
+  await bumpWorkerPackVerCtx(c, [reqJson.workerId]);
   return c.json({ success: true, data: { id, status: "REMOVED" } });
 });
 

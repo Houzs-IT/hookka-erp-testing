@@ -112,6 +112,14 @@ export function namedBackModel(token: string): string | null {
 
 export const normalizeSizeCode = (s: string | null | undefined): string =>
   upper(s).replace(/["”“']/g, "").replace(/\s+/g, "");
+/** On the sofa size list, a sofa without a seat size (a stool, a 7FT sofa). */
+export const NO_SEAT_SIZE = "DEFAULT";
+/** The size to compare by: some orders save "no seat size" as DEFAULT, others
+ *  save nothing. It is one size. */
+export const sizeToMatch = (s: string | null | undefined): string => {
+  const size = normalizeSizeCode(s);
+  return size === NO_SEAT_SIZE ? "" : size;
+};
 
 // ---------------------------------------------------------------------------
 // Picker options
@@ -216,12 +224,11 @@ function templatesOf(bom: SpareBom): { wip: WipBreakdownItem; depts: Map<string,
   }));
 }
 
-/** Wood Cut arms and back cushions have no size on the floor, although the
- *  back cushion's code carries one (owner 2026-12-23). */
-export function anySizeAtDept(category: string, wipType: string, partName: string, deptCode: string): boolean {
-  if (upper(category) !== "SOFA" || deptCode !== "WOOD_CUT") return false;
-  return wipType === "SOFA_ARMREST" || (wipType === "SOFA_CUSHION" && /^back cushion$/i.test(partName));
-}
+/** Wood Cut only cuts wood strips, so no part of a sofa has a size there,
+ *  although many codes carry one (owner 2026-12-23 for arms and back cushions,
+ *  2026-12-26 for every part). */
+export const anySizeAtDept = (category: string, deptCode: string): boolean =>
+  upper(category) === "SOFA" && deptCode === "WOOD_CUT";
 
 /** A cut arm has no left or right yet, although the BOM names it Left or Right
  *  (owner's count of 2026-12-23: "5569 arm 10"). */
@@ -344,7 +351,7 @@ export function buildModelOptions(
           needsFabric: template.includes("{FABRIC}"),
           needsDivanHeight: template.includes("{DIVAN_HEIGHT}"),
           needsTotalHeight: template.includes("{TOTAL_HEIGHT}"),
-          anySizeAllowed: anySizeAtDept(category, wip.wipType, part.partName, deptCode),
+          anySizeAllowed: anySizeAtDept(category, deptCode),
           eitherSide: eitherSideAtDept(wip.wipType, part.partName, deptCode),
           autoMatch: !NOT_MATCHED_DEPTS.has(deptCode),
         })),
@@ -466,8 +473,9 @@ export function resolveSpareLine(
       if (!options.sizes.some((s) => normalizeSizeCode(s.code) === want)) {
         return fail("size", `Seat size ${pick.sizeCode} is not on the sofa size list.`);
       }
-      sizeCode = want;
-      sizeLabel = want;
+      // Without a seat size the code carries none, like the job cards' own.
+      sizeCode = sizeToMatch(want);
+      sizeLabel = sizeCode;
     } else {
       const hit = part.products.find((p) => normalizeSizeCode(p.sizeCode || p.sizeLabel) === want);
       if (!hit) return fail("size", `${options.model} ${part.name} has no size ${pick.sizeCode} in the product list.`);
@@ -557,8 +565,10 @@ const moduleOf = (productCode: string, model: string): string => {
   const m = upper(model);
   return p.startsWith(`${m}-`) ? p.slice(m.length + 1) : p;
 };
-/** Only at Wood Cut: a 1A or 2A frame has no left or right yet. */
-const sideNeutral = (module: string): string => module.replace(/^([12]A)\((LHF|RHF)\)$/, "$1");
+/** Only at Wood Cut: the strips are the same for left and right (owner
+ *  2026-12-26: "it can be mirrored"), and for a 1A and a 2A, which his count
+ *  lists as one piece. */
+const cutModule = (module: string): string => module.replace(/\((LHF|RHF)\)$/, "").replace(/^2A$/, "1A");
 
 /** 3FT and 3.5FT headboards are the same boards at Wood Cut. */
 const singleHeadboardSize = (code: string, label: string): string => {
@@ -632,17 +642,17 @@ export function spareFits(spare: SpareSpec, order: OrderPart): SpareFit | null {
   // --- fabric: only on the codes that carry it --------------------------------
   if (upper(spare.fabricCode) && upper(spare.fabricCode) !== upper(order.fabricCode)) return null;
 
-  const sizeOk = spare.anySize || normalizeSizeCode(spare.sizeCode) === normalizeSizeCode(order.sizeCode);
+  const sizeOk = spare.anySize || (sofa && woodCut) || sizeToMatch(spare.sizeCode) === sizeToMatch(order.sizeCode);
 
   if (sofa) {
     if (backCushion) {
       if (named.length === 0 && !shares(BACK_CUSHION_GROUPS, spare.model, order.model)) return null;
-      return woodCut || sizeOk ? { sameModel } : null;
+      return sizeOk ? { sameModel } : null;
     }
     if (order.wipType === "SOFA_BASE") {
       const a = moduleOf(spare.productCode, spare.model);
       const b = moduleOf(order.productCode, order.model);
-      const sameModule = woodCut ? sideNeutral(a) === sideNeutral(b) : a === b;
+      const sameModule = woodCut ? cutModule(a) === cutModule(b) : a === b;
       if (!sameModule || !shares(BASE_GROUPS, spare.model, order.model) || !sizeOk) return null;
       return { sameModel };
     }

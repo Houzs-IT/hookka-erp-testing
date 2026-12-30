@@ -2,18 +2,21 @@
 // password was right; the 6-digit code (or a spare code) finishes the sign-in.
 import { useState } from "react";
 import { humanizeError } from "@/lib/humanize-error";
+import { isNativeApp } from "@/lib/native";
 import type { AuthUser } from "@/lib/auth";
 
 export type CodeStep = { userId: string; pendingToken?: string };
 
-export function LoginCodeStep({ step, rememberMe, onDone, onBack, colors }: {
+export function LoginCodeStep({ step, code, setCode, rememberMe, onDone, onBack, colors }: {
   step: CodeStep;
+  /** Held by the sign-in page: its phone and desktop layouts swap when a tablet turns. */
+  code: string;
+  setCode: (v: string) => void;
   rememberMe: boolean;
   onDone: (user: AuthUser) => Promise<void>;
   onBack: () => void;
   colors: { text: string; soft: string; field: string; border: string; accent: string };
 }) {
-  const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -28,7 +31,7 @@ export function LoginCodeStep({ step, rememberMe, onDone, onBack, colors }: {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ userId: step.userId, pendingToken: step.pendingToken, code: clean, rememberMe }),
+        body: JSON.stringify({ userId: step.userId, pendingToken: step.pendingToken, code: clean, rememberMe, nativeApp: isNativeApp() }),
       });
       const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; data?: { user?: AuthUser } };
       if (!res.ok || !json.success || !json.data?.user) {

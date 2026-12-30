@@ -26,10 +26,11 @@ import { getOrgId } from "../lib/tenant";
 import { fetchFilteredPOs } from "./production-orders";
 import { loadUomConfig, uomNotAllowedMsg } from "./raw-materials";
 import { isUomAllowed } from "../../lib/material-variants";
-import { deriveFGStock, splitFgDeltas, type FgStockPO } from "../../lib/fg-stock";
-import { todayYmdMY } from "../../lib/utils";
+import { deriveFGStock, goodsStates, splitFgDeltas, type FgStockPO } from "../../lib/fg-stock";
+import { mytWallClock, todayYmdMY } from "../../lib/utils";
 import { deadStockQtyByProduct, type DeadStockBuild } from "../lib/dead-stock-fg";
 import { loadDeadStockOrderIds } from "../lib/dead-stock-marks";
+import { onceSelfApply } from "../lib/self-apply";
 
 const app = new Hono<Env>();
 
@@ -313,8 +314,8 @@ app.get("/shortage-forecast", async (c) => {
 
   const today = todayYmdMY();
   const horizonDate = (() => {
-    const d = new Date();
-    d.setDate(d.getDate() + 14);
+    const d = mytWallClock();
+    d.setUTCDate(d.getUTCDate() + 14);
     return d.toISOString().slice(0, 10);
   })();
 
@@ -634,24 +635,24 @@ export async function loadFgStockInputs(db: D1Database, orgId: string) {
       .all<{ poId: string; status: string }>(),
   ]);
 
-  // poStatusByDO: PO id → coarse warehouse state, DISPATCHED wins over DRAFT,
-  // merged across DO + CN sources — mirrors fetchDOStates + fetchCNStates in
-  // src/pages/inventory/index.tsx. DO: DRAFT→DRAFT else DISPATCHED.
-  // CN: ACTIVE→DRAFT else DISPATCHED.
-  const poStatusByDO = new Map<string, "DRAFT" | "DISPATCHED">();
-  const put = (poId: string, state: "DRAFT" | "DISPATCHED") => {
-    if (!poId) return;
-    if (poStatusByDO.get(poId) === "DISPATCHED") return;
-    poStatusByDO.set(poId, state);
-  };
-  for (const r of doStateRes.results ?? []) {
-    put(r.poId, r.status === "DRAFT" ? "DRAFT" : "DISPATCHED");
-  }
-  for (const r of cnStateRes.results ?? []) {
-    put(r.poId, r.status === "ACTIVE" ? "DRAFT" : "DISPATCHED");
-  }
+  const poStatusByDO = goodsStates([
+    ...(doStateRes.results ?? []).map((r) => ({ ...r, waiting: "DRAFT" as const })),
+    ...(cnStateRes.results ?? []).map((r) => ({ ...r, waiting: "ACTIVE" as const })),
+  ]);
   return { products: prodRes.results ?? [], pos: pos as unknown as FgOnHandPO[], poStatusByDO };
 }
+
+export const ensureFgStockSnapshotTable = onceSelfApply("inventory-fg-stock", [
+  `CREATE TABLE IF NOT EXISTS inventory_fg_stock_snapshot (
+     org_id TEXT NOT NULL,
+     cache_key TEXT NOT NULL DEFAULT '',
+     data JSONB NOT NULL,
+     built_from TIMESTAMP NOT NULL,
+     built_at TIMESTAMP NOT NULL DEFAULT NOW(),
+     refresh_count INTEGER NOT NULL DEFAULT 0,
+     PRIMARY KEY (org_id, cache_key)
+   )`,
+]);
 
 // ---------------------------------------------------------------------------
 // GET /api/inventory/fg-stock — server-side Finished-Goods stock derivation.
@@ -689,19 +690,7 @@ app.get("/fg-stock", async (c) => {
   // Runtime self-apply — migration files are inert on deploy, so the snapshot
   // table must be created (awaited) before withSnapshot reads/writes it. Exact
   // generic-withSnapshot schema (org_id + cache_key composite PK).
-  await db
-    .prepare(
-      `CREATE TABLE IF NOT EXISTS inventory_fg_stock_snapshot (
-         org_id        TEXT NOT NULL,
-         cache_key     TEXT NOT NULL DEFAULT '',
-         data          JSONB NOT NULL,
-         built_from    TIMESTAMP NOT NULL,
-         built_at      TIMESTAMP NOT NULL DEFAULT NOW(),
-         refresh_count INTEGER NOT NULL DEFAULT 0,
-         PRIMARY KEY (org_id, cache_key)
-       )`,
-    )
-    .run();
+  await ensureFgStockSnapshotTable(db);
 
   // Runtime self-apply of the fg-stock hot-path indexes (also inert as a
   // migration file — see migrations/0209_inventory_perf_indexes.sql). They

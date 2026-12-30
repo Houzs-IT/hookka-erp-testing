@@ -61,20 +61,17 @@ import { preloadMobileCritical } from "./lib/preload";
 import { useAutoUpdateOnNavigate } from "@/lib/use-version-check";
 import { bootstrapMobileTheme } from "./lib/theme-mode";
 import {
-  PaneProvider,
   ResponsiveLayoutProvider,
-  estimatePaneWidths,
   hasRailExpandedPreference,
   railToggleOutcome,
   readRailExpandedPreference,
-  resolveContainerLayout,
   resolveRailExpanded,
   resolveResponsiveLayout,
   shouldAutoCompactRail,
   useObservedWidth,
-  useResponsiveLayout,
   writeRailExpandedPreference,
 } from "./lib/responsive-layout";
+import { SplitPane } from "./lib/split-pane";
 import "./theme-vars.css";
 import "./touch-targets.css";
 import { HighlightFromUrl } from "@/components/HighlightFromUrl";
@@ -100,7 +97,7 @@ const EmployeesRoute = lazy(() => import("./screens/employees/EmployeesRoute"));
 const MeetingsScreen = lazy(() => import("./screens/comms/meetings/MeetingsScreen"));
 function MeetingsRoute() {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <MeetingsScreen />
     </Suspense>
   );
@@ -110,7 +107,7 @@ function MeetingsRoute() {
 const ItSupportScreen = lazy(() => import("./screens/comms/it-support/ItSupportScreen"));
 function ItSupportRoute() {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <ItSupportScreen />
     </Suspense>
   );
@@ -118,7 +115,7 @@ function ItSupportRoute() {
 
 function FinanceRouteShell() {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <FinanceRoute />
     </Suspense>
   );
@@ -126,7 +123,7 @@ function FinanceRouteShell() {
 
 function ReceivableRouteShell() {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <ReceivableRoute />
     </Suspense>
   );
@@ -143,14 +140,14 @@ const DeliveryDetailLazy = lazy(() =>
 );
 function DeliveryRoute() {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <DeliveryScreenLazy />
     </Suspense>
   );
 }
 function DeliveryDetailRoute() {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <DeliveryDetailLazy />
     </Suspense>
   );
@@ -184,7 +181,7 @@ const AccountDetailLazy = lazy(() =>
 function lazyRoute(Screen: ComponentType): ComponentType {
   return function Batch5Route() {
     return (
-      <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+      <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
         <Screen />
       </Suspense>
     );
@@ -210,14 +207,14 @@ const ProcurementDetailLazy = lazy(() =>
 );
 function ProcurementRoute() {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <ProcurementScreenLazy />
     </Suspense>
   );
 }
 function ProcurementDetailRoute() {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <ProcurementDetailLazy />
     </Suspense>
   );
@@ -230,7 +227,7 @@ const InvoicesScreenLazy = lazy(() =>
 );
 function InvoicesRoute() {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <InvoicesScreenLazy />
     </Suspense>
   );
@@ -240,7 +237,7 @@ const InvoiceDetailLazy = lazy(() =>
 );
 function InvoiceDetailRoute() {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <InvoiceDetailLazy />
     </Suspense>
   );
@@ -255,14 +252,14 @@ const CustomerDetailLazy = lazy(() =>
 );
 function CustomersRoute() {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <CustomersScreenLazy />
     </Suspense>
   );
 }
 function CustomerDetailRoute() {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <CustomerDetailLazy />
     </Suspense>
   );
@@ -277,14 +274,14 @@ const SupplierDetailLazy = lazy(() =>
 );
 function SuppliersRoute() {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <SuppliersScreenLazy />
     </Suspense>
   );
 }
 function SupplierDetailRoute() {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <SupplierDetailLazy />
     </Suspense>
   );
@@ -300,14 +297,14 @@ const ProviderDetailLazy = lazy(() =>
 );
 function LogisticsRoute() {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <ThreePlScreenLazy />
     </Suspense>
   );
 }
 function LogisticsDetailRoute() {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       <ProviderDetailLazy />
     </Suspense>
   );
@@ -315,7 +312,7 @@ function LogisticsDetailRoute() {
 
 function DashboardRoute({ legacy = false }: { legacy?: boolean }) {
   return (
-    <Suspense fallback={<div style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
+    <Suspense fallback={<div data-page-loading style={{ padding: "64px 0", textAlign: "center", color: M.muted, fontSize: 13 }}>Loading…</div>}>
       {legacy ? <LegacyDashboardRedirect /> : <HomeDashboard />}
     </Suspense>
   );
@@ -521,19 +518,19 @@ export default function MobileLayout({ page }: { page?: ReactNode } = {}) {
       {/* Safe-area left/right (landscape notch / home indicator). The padding sits
           on this outer box so the measured shell below sees only the usable width,
           which keeps the layout mode and canSplitDetail honest. Zero on iPad/SE.
-          This box is the ONE paper background, and `isolation` makes it a stacking
-          context, so a screen's full-screen backdrop (zIndex -1, e.g. the Home glow)
-          paints above this paper but below the rail, header and content. The shell
-          below has no background of its own, or it would hide that backdrop. */}
+          The paper is a fixed layer at zIndex -2, so a screen's full-screen backdrop (zIndex -1, e.g. the Home glow)
+          paints above it but below the rail, header and content. Neither this box nor the shell below may have a
+          background of its own, or it would hide that backdrop. Neither may make a stacking context (isolation,
+          transform, z-index) either: full-screen forms are portalled into <body>, and every sheet, picker and confirm
+          drawn here must compare its zIndex with theirs, or it opens BEHIND the form. */}
       <div
         style={{
           minHeight: "100dvh",
-          backgroundColor: M.paper,
-          isolation: "isolate",
           paddingLeft: "env(safe-area-inset-left)",
           paddingRight: "env(safe-area-inset-right)",
         }}
       >
+      <div aria-hidden="true" style={{ position: "fixed", inset: 0, zIndex: -2, pointerEvents: "none", backgroundColor: M.paper }} />
       <div
         ref={shellRef}
         style={{
@@ -564,8 +561,7 @@ export default function MobileLayout({ page }: { page?: ReactNode } = {}) {
               ? aboveTabBar(22)
               : "calc(24px + env(safe-area-inset-bottom))",
             position: "relative",
-            // "clip" leaves the sticky header working over a long full page.
-            overflowX: page ? "clip" : "hidden",
+            // Sideways overflow is cut in touch-targets.css ([data-mobile-content]): a phone without "clip" needs a second rule.
           }}
         >
           <HighlightFromUrl />
@@ -610,7 +606,7 @@ export default function MobileLayout({ page }: { page?: ReactNode } = {}) {
           {/* SV Service Orders (sales_orders, isServiceOrder=true): detail + full-screen create / edit. */}
           <Route path="serviceorders/sv/new" element={<SvOrderForm />} />
           <Route path="serviceorders/sv/:id/edit" element={<SvOrderForm />} />
-          <Route path="serviceorders/sv/:id" element={layout.canSplitDetail ? <TwoPane left={<ServiceOrdersScreen />} right={<SvOrderDetail />} /> : <SvOrderDetail />} />
+          <Route path="serviceorders/sv/:id" element={<TwoPane key="serviceorders-sv" split={layout.canSplitDetail} left={<ServiceOrdersScreen />} right={<SvOrderDetail />} />} />
 
           {MODULE_CONFIGS.filter((cfg) => cfg.slug !== "receivables").map((cfg) => {
             const CustomL1 = CUSTOM_L1[cfg.slug];
@@ -632,11 +628,7 @@ export default function MobileLayout({ page }: { page?: ReactNode } = {}) {
                 path={`${cfg.slug}/:id`}
                 element={
                   L2 ? (
-                    layout.canSplitDetail ? (
-                      <TwoPane left={L1} right={L2} />
-                    ) : (
-                      L2
-                    )
+                    <TwoPane key={cfg.slug} split={layout.canSplitDetail} left={L1} right={L2} />
                   ) : (
                     <NotFoundScreen returnTo={`/m/${cfg.slug}`} returnLabel={`Back to ${cfg.title}`} />
                   )
@@ -646,17 +638,15 @@ export default function MobileLayout({ page }: { page?: ReactNode } = {}) {
                 <Route
                   path={`${cfg.slug}/:id/item/:itemId`}
                   element={
-                    layout.canSplitDetail ? (
-                      <TwoPane
-                        // Invoices only: the left pane is the dedicated Invoices v2
-                        // detail (owner 2026-10-22); every other module keeps the
-                        // generic detail. The right pane is unchanged.
-                        left={cfg.slug === "invoices" && CustomL2 ? <CustomL2 /> : <DocumentDetailScreen config={cfg} />}
-                        right={cfg.slug === "invoices" ? <Suspense fallback={null}><InvoiceLineItemScreen config={cfg} /></Suspense> : <LineItemDetailScreen config={cfg} />}
-                      />
-                    ) : (
-                      cfg.slug === "invoices" ? <Suspense fallback={null}><InvoiceLineItemScreen config={cfg} /></Suspense> : <LineItemDetailScreen config={cfg} />
-                    )
+                    <TwoPane
+                      key={cfg.slug}
+                      split={layout.canSplitDetail}
+                      // Invoices only: the left pane is the dedicated Invoices v2
+                      // detail (owner 2026-10-22); every other module keeps the
+                      // generic detail. The right pane is unchanged.
+                      left={cfg.slug === "invoices" && CustomL2 ? <CustomL2 /> : <DocumentDetailScreen config={cfg} />}
+                      right={cfg.slug === "invoices" ? <Suspense fallback={null}><InvoiceLineItemScreen config={cfg} /></Suspense> : <LineItemDetailScreen config={cfg} />}
+                    />
                   }
                 />
               ) : null}
@@ -681,44 +671,8 @@ export default function MobileLayout({ page }: { page?: ReactNode } = {}) {
 }
 
 /** Fold-only 2-pane shell — list (~320px) left, detail right, independent
- * scrollbars. dc13 v13 Fold layout. Each pane reports its own measured width
- * (PaneProvider), so a screen inside it arranges itself for the pane, not for
- * the whole shell. */
-function TwoPane({ left, right }: { left: ReactNode; right: ReactNode }) {
-  const estimate = estimatePaneWidths(useResponsiveLayout());
-  const [leftRef, leftWidth] = useObservedWidth<HTMLDivElement>(estimate.list);
-  const [rightRef, rightWidth] = useObservedWidth<HTMLDivElement>(estimate.detail);
-  const leftPane = useMemo(() => resolveContainerLayout(leftWidth, "list"), [leftWidth]);
-  const rightPane = useMemo(() => resolveContainerLayout(rightWidth, "detail"), [rightWidth]);
-  return (
-    <div
-      data-mobile-split-view
-      style={{ display: "flex", height: "100dvh", overflow: "hidden" }}
-    >
-      <div
-        ref={leftRef}
-        style={{
-          width: "clamp(320px, 38%, 340px)",
-          flex: "none",
-          borderRight: `1px solid ${M.border}`,
-          overflowY: "auto",
-          overflowX: "hidden",
-          background: M.paper,
-        }}
-      >
-        <PaneProvider value={leftPane}>{left}</PaneProvider>
-      </div>
-      <div
-        ref={rightRef}
-        style={{
-          flex: 1,
-          minWidth: 0,
-          overflowY: "auto",
-          overflowX: "hidden",
-        }}
-      >
-        <PaneProvider value={rightPane}>{right}</PaneProvider>
-      </div>
-    </div>
-  );
+ * scrollbars. dc13 v13 Fold layout. Always mounted on a detail route: SplitPane
+ * decides what shows, so a fold does not remount the detail. */
+function TwoPane({ split, left, right }: { split: boolean; left: ReactNode; right: ReactNode }) {
+  return <SplitPane split={split} view="mobile" divider={M.border} listBackground={M.paper} left={left} right={right} />;
 }

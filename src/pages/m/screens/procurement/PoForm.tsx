@@ -305,7 +305,7 @@ export function PoForm({
         ) : null}
       </FullScreenForm>
 
-      <Sheet open={pickerOpen} onClose={() => setPickerOpen(false)} title="Add item">
+      <Sheet open={pickerOpen} onClose={() => setPickerOpen(false)} title="Add item" backToClose>
         <SheetSub>{pickerSupplier ? `Materials bound to ${s(suppliers.find((x) => s(x, "id") === pickerSupplier) ?? {}, "name")}` : "All supplier price bindings"}</SheetSub>
         <div style={{ margin: "-12px -18px 8px" }}>
           <SearchRow q={pickQ} setQ={setPickQ} placeholder="Search material code or name" />

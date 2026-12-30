@@ -4,6 +4,9 @@
 // ---------------------------------------------------------------------------
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { Hono } from "hono";
+import { timingMiddleware } from "../src/api/lib/observability.ts";
 import { siteScope, scopedKv, scopeEnv } from "../src/api/lib/site-scope.ts";
 import { pickDbUrl } from "../src/api/lib/db-url.ts";
 
@@ -124,6 +127,34 @@ test("the object Cloudflare hands us is never changed, and a missing cache stays
   assert.equal(scopeEnv(undefined, LIVE), undefined);
 });
 
+test("the test site is handed nothing that reaches real people or shared systems", () => {
+  const keys = {
+    VAPID_PUBLIC_KEY: "k", VAPID_PRIVATE_KEY: "k", RESEND_API_KEY: "k", BREVO_API_KEY: "k", CONNECT_LOGIN_KEY: "k",
+    IT_HUB_API_KEY: "k", HRMS_ATTENDANCE_KEY: "k", GOOGLE_SHEETS_SA_KEY: "k", ERP_METRICS: { writeDataPoint() {} },
+  };
+  const env = { ...keys, ANTHROPIC_API_KEY: "k", HYPERDRIVE_STAGING: { connectionString: "test-db" } };
+  // With or without a cache binding: losing one must not open the other.
+  for (const given of [env, { ...env, SESSION_CACHE: new Namespace() }]) {
+    const site = scopeEnv(given, TEST);
+    assert.deepEqual(Object.keys(keys).filter((k) => k in site), []);
+    assert.equal(site.ANTHROPIC_API_KEY, "k", "scanning a document can still be tried");
+    assert.equal(site.HYPERDRIVE_STAGING.connectionString, "test-db");
+    assert.equal(given.RESEND_API_KEY, "k", "the object Cloudflare hands us keeps them for the live site");
+    for (const url of [LIVE, "https://canary-490.hookka-erp-testing.pages.dev/api/x", "http://localhost:8788/api/x"]) {
+      assert.deepEqual(Object.keys(keys).filter((k) => !(k in scopeEnv(given, url))), [], url);
+    }
+  }
+});
+
+test("a copy of live brings no phone and no sign-in to the test site", () => {
+  const read = (name) => readFileSync(new URL(`../scripts/${name}`, import.meta.url), "utf8");
+  for (const table of ["push_subscriptions", "mcp_tokens", "user_sessions", "worker_tokens"]) {
+    for (const name of ["merge-prod-into-staging.mjs", "sanitize-staging.mjs"]) {
+      assert.ok(read(name).includes(`"${table}"`), `${name} must leave out ${table}`);
+    }
+  }
+});
+
 test("a test address without its own database gets none, never the live one", () => {
   const live = { HYPERDRIVE: { connectionString: "live-db" } };
   assert.equal(pickDbUrl({ ...live, HYPERDRIVE_STAGING: { connectionString: "test-db" } }, TEST), "test-db");
@@ -148,4 +179,25 @@ test("the whole app: every cache key a request touches carries its own site", as
   assert.ok(site.some((k) => k.startsWith("test:sess:")), `test keys: ${site}`);
   assert.deepEqual(live.filter((k) => !k.startsWith("live:")), []);
   assert.deepEqual(site.filter((k) => !k.startsWith("test:")), []);
+});
+
+test("an answer says how long it waited for the key store", async () => {
+  const slow = { get: () => new Promise((r) => setTimeout(r, 30, null)), put: async () => {} };
+  const app = new Hono();
+  app.use("*", async (c, next) => {
+    c.env = scopeEnv(c.env, c.req.url);
+    await next();
+  });
+  app.use("*", timingMiddleware);
+  app.get("/api/asks", async (c) => {
+    await c.env.SESSION_CACHE.get("a");
+    await c.env.SESSION_CACHE.put("a", "1");
+    return c.text("ok");
+  });
+  app.get("/api/asks-nothing", (c) => c.text("ok"));
+  const timing = async (path) => (await app.request(LIVE.replace("/api/x", path), {}, { SESSION_CACHE: slow })).headers.get("Server-Timing");
+  const [, ms, calls] = /kv;dur=(\d+);desc="(\d+) calls"/.exec(await timing("/api/asks"));
+  assert.ok(Number(ms) >= 25, ms);
+  assert.equal(calls, "2");
+  assert.doesNotMatch(await timing("/api/asks-nothing"), /kv;/, "each request counts its own calls");
 });

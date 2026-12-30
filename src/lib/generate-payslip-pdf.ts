@@ -23,6 +23,7 @@
 // (or pass "en") for English only.
 // ---------------------------------------------------------------------------
 import type { PayslipDetail } from "@/types";
+import { COMPANY } from "@/lib/constants";
 import { translateFor, type WorkerLang } from "@/lib/worker-i18n";
 import { paymentMethodLabel, normalizePaymentMethod } from "@/lib/payment-method";
 import {
@@ -165,11 +166,8 @@ export function generatePayslipHTML(
         ? `${opts.paper === "HALF_A4_LANDSCAPE" ? "A5" : opts.paper} landscape`
         : String(opts.paper);
 
-  const co = opts.company ?? {
-    name: "HOOKKA INDUSTRIES SDN BHD",
-    reg: "202301XXXXXX",
-    address: "Lot XX, Jalan Perindustrian, 81700 Pasir Gudang, Johor",
-  };
+  const { name, regNo, address } = COMPANY.HOOKKA;
+  const co = opts.company ?? { name, reg: regNo, address };
 
   const absentDays = Number(payslip.absentDays) || 0;
   const absenceSen = Number(payslip.absenceDeductionSen) || 0;
@@ -439,7 +437,7 @@ export function generatePayslipHTML(
   ${deductionDetail}
 
   <div class="net">
-    <span class="l">Net pay${lang ? `<span class="alt">${esc(translateFor(lang, "pay.thisMonth"))}</span>` : ""}</span>
+    <span class="l">Net pay${lang ? `<span class="alt">${esc(translateFor(lang, "pay.netPay"))}</span>` : ""}</span>
     <span class="v">RM ${money(payslip.netPay)}</span>
   </div>
   ${pcbCaveat}

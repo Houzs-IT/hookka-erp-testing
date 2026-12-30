@@ -6,6 +6,7 @@
 // joining on the departments table rather than trusting the client payload.
 // ---------------------------------------------------------------------------
 import { canUseWorkerApp, employedOnParams, employedOnSql } from "../../lib/employment";
+import { bumpAllWorkers, bumpWorkerPackVerCtx } from "../lib/worker-pack-version";
 import { syncWorkerPayroll } from "../lib/worker-payroll-sync";
 import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
@@ -272,6 +273,15 @@ function genId(): string {
 // GET /api/workers?departmentId=dept-1
 //   ?departmentCode=FAB_CUT — alternative when caller has the code (e.g.
 //   the Service Case root-cause form picks dept by code, not id).
+/** A leaver's phones stop receiving notices. The table is made by the first subscribe. */
+async function forgetWorkerPhones(db: D1Database, workerId: string): Promise<void> {
+  await db
+    .prepare("DELETE FROM push_subscriptions WHERE worker_id = ?")
+    .bind(workerId)
+    .run()
+    .catch((e) => console.warn("[workers] push subscriptions not removed:", e instanceof Error ? e.message : e));
+}
+
 app.get("/", async (c) => {
   await ensurePaymentColumns(c.var.DB);
   await ensurePayrollTaxColumns(c.var.DB);
@@ -836,6 +846,15 @@ app.put("/:id", async (c) => {
       )
       .run();
 
+    // The workers table has no updated_at, so nothing else tells the worker's phone
+    // that a setting it is paid by moved. Helper decides whose minutes count, and a
+    // name is on the copies of colleagues who shared a card: those two are for
+    // everybody.
+    const wasHelper = Boolean(existing.isHelper ?? existing.is_helper ?? false);
+    const isHelperNow = merged.isHelper === true || merged.isHelper === 1;
+    if (wasHelper !== isHelperNow || merged.name !== existing.name) await bumpAllWorkers(c.var.DB);
+    else await bumpWorkerPackVerCtx(c, [id]);
+
     if (nextHrmsNo !== undefined) {
       await c.var.DB.prepare("UPDATE workers SET hrms_employee_no = ? WHERE id = ?")
         .bind(nextHrmsNo || null, id)
@@ -851,24 +870,11 @@ app.put("/:id", async (c) => {
     // updated_at, so the saved dashboard feed cannot see this edit and would
     // keep the old efficiency figures for up to half an hour. Drop the saved
     // copies so the next dashboard read rebuilds with the new flag.
-    const wasHelper = Boolean(existing.isHelper ?? existing.is_helper ?? false);
-    const isHelperNow = merged.isHelper === true || merged.isHelper === 1;
     if (wasHelper !== isHelperNow) {
-      // The worker's own phone keeps copies too: History, and My Pay's allowance.
       try {
         await c.var.DB.prepare("DELETE FROM dashboard_feed_snapshot WHERE org_id = ?").bind(getOrgId(c)).run();
       } catch {
         // No snapshot table yet (cold isolate) — nothing saved to drop.
-      }
-      try {
-        await c.var.DB.prepare("DELETE FROM worker_history_snapshot").run();
-      } catch {
-        // Same: the table appears with the worker phone's first read.
-      }
-      try {
-        await c.var.DB.prepare("DELETE FROM worker_payslips_snapshot").run();
-      } catch {
-        // Same: the table appears with the worker phone's first read.
       }
     }
 
@@ -879,6 +885,8 @@ app.put("/:id", async (c) => {
       await c.var.DB.prepare("DELETE FROM worker_tokens WHERE workerId = ?")
         .bind(id)
         .run();
+      // Their phone's alert subscription stays: the sender leaves out anyone no
+      // longer employed (push.ts), and an edit the AI connector may make deletes no more rows.
     }
 
     // Keep the salary-history in sync with an inline salary edit: correct the
@@ -915,6 +923,7 @@ app.put("/:id", async (c) => {
             )
             .run();
         }
+        await bumpWorkerPackVerCtx(c, [id]);
       } catch (e) {
         console.warn("[workers] salary-history inline sync skipped:", e);
       }
@@ -1013,6 +1022,13 @@ app.delete("/:id", async (c) => {
   const hard = c.req.query("hard") === "1";
 
   if (hard) {
+    // Whoever shared a card with this worker gets the whole of its minutes back.
+    const shared = await c.var.DB.prepare(
+      `SELECT pic1Id, pic2Id FROM job_cards WHERE pic1Id = ? OR pic2Id = ?
+       UNION SELECT pic1Id, pic2Id FROM piece_pics WHERE pic1Id = ? OR pic2Id = ?`,
+    )
+      .bind(id, id, id, id)
+      .all<{ pic1Id: string | null; pic2Id: string | null }>();
 
     // Nullify the soft-FK pic columns on job_cards + piece_pics so the
     // cascade delete doesn't leave orphaned worker references. Wrapped in
@@ -1032,6 +1048,7 @@ app.delete("/:id", async (c) => {
       ).bind(id),
       c.var.DB.prepare("DELETE FROM workers WHERE id = ?").bind(id),
     ]);
+    await bumpWorkerPackVerCtx(c, (shared.results ?? []).flatMap((r) => [r.pic1Id, r.pic2Id]));
 
     // Audit emit (P3.4) — hard delete is irreversible; capture the row
     // snapshot so a future forensic query can reconstruct who/what was
@@ -1073,6 +1090,7 @@ app.delete("/:id", async (c) => {
   // finish; afterwards resolveWorkerToken refuses the token regardless.
   if (!updated || !canUseWorkerApp(updated, lastDay)) {
     await c.var.DB.prepare("DELETE FROM worker_tokens WHERE workerId = ?").bind(id).run();
+    await forgetWorkerPhones(c.var.DB, id);
   }
   // Offboarding reaches payroll: the last month is re-prorated, later drafts go.
   const leftMonth = String(updated?.resignedAt ?? lastDay).slice(0, 7);
@@ -1364,6 +1382,7 @@ app.post("/:id/salary-history", async (c) => {
       "INSERT INTO worker_salary_history (id, workerId, basicSalarySen, effectiveFrom, note) VALUES (?, ?, ?, ?, ?)",
     ).bind(rowId, id, salarySen, effectiveFrom, note || null),
   ]);
+  await bumpWorkerPackVerCtx(c, [id]);
   await resyncCurrentSalary(c, id);
   return c.json(
     { success: true, data: { id: rowId, effectiveFrom, basicSalarySen: salarySen, note } },
@@ -1439,6 +1458,7 @@ app.delete("/:id/salary-history/:rowId", async (c) => {
   await c.var.DB.prepare("DELETE FROM worker_salary_history WHERE id = ? AND workerId = ?")
     .bind(rowId, id)
     .run();
+  await bumpWorkerPackVerCtx(c, [id]);
   await resyncCurrentSalary(c, id);
   return c.json({ success: true, data: { id: rowId } });
 });

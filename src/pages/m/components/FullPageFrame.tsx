@@ -6,10 +6,13 @@ import { useLocation } from "react-router-dom";
 import { titleForPath } from "@/lib/route-titles";
 import { MORE_GROUPS } from "../nav";
 import { useBack } from "../lib/use-back";
-import { watchCardTables } from "../lib/card-tables";
 import "../card-tables.css";
+import "../phone-look.css";
+import "../phone-print.css";
 import { MobileHeader } from "./MobileHeader";
 import { MenuButton } from "./MenuButton";
+import { usePhonePage } from "../lib/use-phone-page";
+import { FilterSheet, LinesSheet, PhoneBarButtons } from "./PhonePageSheets";
 
 /** The page's name: what its menu row says, else the computer's own title. */
 function fullPageTitle(pathname: string, search: string): string {
@@ -23,7 +26,7 @@ export function FullPageFrame({ children }: { children: ReactNode }) {
   const goBack = useBack();
   const { pathname, search } = useLocation();
   const body = useRef<HTMLDivElement>(null);
-  useEffect(() => (body.current ? watchCardTables(body.current) : undefined), []);
+  const page = usePhonePage(body, pathname);
   // For what a page puts outside this frame (the bar of actions for ticked rows).
   useEffect(() => {
     document.body.setAttribute("data-phone-full-page", "");
@@ -33,10 +36,13 @@ export function FullPageFrame({ children }: { children: ReactNode }) {
   }, []);
   return (
     <>
-      <MobileHeader title={fullPageTitle(pathname, search)} onBack={() => goBack()} trailing={<MenuButton edge={0} />} />
+      <MobileHeader title={fullPageTitle(pathname, search)} onBack={() => goBack()} titleSize={page.bar.add || page.bar.more ? 16 : undefined}
+        trailing={<><PhoneBarButtons bar={page.bar} onAdd={page.pressAdd} onMore={page.openMore} /><MenuButton edge={0} /></>} />
       <div ref={body} data-full-page data-theme="light" style={{ padding: "12px 12px 0", overflowX: "auto", backgroundColor: "#FAF8F4", color: "#1F1D1B", colorScheme: "light" }}>
         {children}
       </div>
+      <LinesSheet open={page.lines} onClose={page.closeLines} />
+      {page.filters ? <FilterSheet boxes={page.filters} onClose={page.closeFilters} /> : null}
     </>
   );
 }

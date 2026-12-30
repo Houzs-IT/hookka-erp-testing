@@ -114,7 +114,7 @@ test("the service worker serves the named preview path from its own cache, befor
   const route = sw.indexOf("url.pathname.startsWith(PDF_PREVIEW_PREFIX)");
   const nav = sw.indexOf("if (req.mode === 'navigate')");
   assert.ok(route > 0 && route < nav, "the preview route must come before the navigate rule (an iframe load is a navigation)");
-  assert.ok(/k !== CACHE && k !== PDF_PREVIEW_CACHE/.test(sw), "activate must not drop the preview cache");
+  assert.ok(/filter\(\(k\) => [^)]*k !== PDF_PREVIEW_CACHE\)/.test(sw), "activate must not drop the preview cache");
   // The page only uses the path when THIS worker answered it.
   const lib = read("src/lib/pdf-preview.ts");
   assert.ok(/probe\.headers\.get\(PDF_PREVIEW_HEADER\) !== "1"/.test(lib));

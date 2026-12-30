@@ -89,6 +89,7 @@ import {
 } from "../lib/qc-rm-families";
 import { mytYymm } from "../../lib/doc-number";
 import { QC_READ } from "../lib/read-gates";
+import { bumpWorkers, workersOnCards } from "../lib/worker-pack-version";
 
 const app = new Hono<Env>();
 
@@ -700,6 +701,7 @@ export async function generateRmForGrns(
   skipped: number;
   receipts: number;
   noTemplate: number;
+  failed?: boolean;
 }> {
   const empty = {
     stmts: [] as D1PreparedStatement[],
@@ -741,7 +743,7 @@ export async function generateRmForGrns(
       slotDate,
       err: err instanceof Error ? err.message : String(err),
     });
-    return empty;
+    return { ...empty, failed: true };
   }
   if (receipts.length === 0) return empty;
 
@@ -1014,6 +1016,8 @@ export async function generateStoredRmChecks(
   skipped: number;
   batchesIssued: number;
   oldestDays: number;
+  noTemplate: number;
+  failed?: boolean;
 }> {
   const empty = {
     stmts: [] as D1PreparedStatement[],
@@ -1021,6 +1025,7 @@ export async function generateStoredRmChecks(
     skipped: 0,
     batchesIssued: 0,
     oldestDays: 0,
+    noTemplate: 0,
   };
   const rmTemplates = templates.filter((t) => t.stage === "RM");
   if (rmTemplates.length === 0) return empty;
@@ -1040,7 +1045,7 @@ export async function generateStoredRmChecks(
                 b.source AS "batchSource",
                 b.sourceRefId AS "batchSourceRefId",
                 rmat.itemCode AS "itemCode",
-                rmat.itemName AS "itemName",
+                rmat.description AS "itemName",
                 rmat.itemGroup AS "itemGroup"
            FROM cost_ledger cl
            INNER JOIN rm_batches b ON b.id = cl.batchId
@@ -1049,7 +1054,7 @@ export async function generateStoredRmChecks(
             AND cl.batchId IS NOT NULL
             AND cl.date >= ? AND cl.date <= ?
           GROUP BY cl.batchId, b.rmId, b.receivedDate, b.source, b.sourceRefId,
-                   rmat.itemCode, rmat.itemName, rmat.itemGroup`,
+                   rmat.itemCode, rmat.description, rmat.itemGroup`,
       )
       .bind(dayFrom, dayTo)
       .all<IssuedBatchRow>();
@@ -1062,7 +1067,7 @@ export async function generateStoredRmChecks(
       slotDate,
       err: err instanceof Error ? err.message : String(err),
     });
-    return empty;
+    return { ...empty, failed: true };
   }
   if (issued.length === 0) return empty;
 
@@ -1093,7 +1098,9 @@ export async function generateStoredRmChecks(
       perFamilyDone.set(fam, (perFamilyDone.get(fam) ?? 0) + 1);
     }
   } catch (err) {
-    console.warn("[qc-pending] stored-material already-checked lookup failed", err);
+    // Without it a second run would raise the same checks again.
+    console.error("[qc-pending] stored-material already-checked lookup failed — no STORED slots this run", err);
+    return { ...empty, failed: true };
   }
 
   // The goods receipt each batch arrived on, so a storage finding walks back to
@@ -1129,6 +1136,7 @@ export async function generateStoredRmChecks(
   const stmts: D1PreparedStatement[] = [];
   let created = 0;
   let skipped = 0;
+  let noTemplate = 0;
 
   for (const batch of candidates) {
     const family = rmFamilyForLine({
@@ -1146,7 +1154,7 @@ export async function generateStoredRmChecks(
     }
     const tpl = pickRmTemplate(rmTemplates, family, null, "STORED");
     if (!tpl) {
-      skipped++;
+      noTemplate++;
       continue;
     }
     doneBatches.add(batch.batchId);
@@ -1214,6 +1222,8 @@ export async function generateStoredRmChecks(
     created++;
   } else if (storeTpl) {
     skipped++;
+  } else {
+    noTemplate++;
   }
 
   return {
@@ -1222,6 +1232,7 @@ export async function generateStoredRmChecks(
     skipped,
     batchesIssued: issued.length,
     oldestDays: candidates[0]?.ageDays ?? 0,
+    noTemplate,
   };
 }
 
@@ -1468,6 +1479,7 @@ export async function generateFgSamples(
   units: number;
   unresolved: number;
   priorComplaintDraws: number;
+  failed?: boolean;
 }> {
   const empty = {
     stmts: [] as D1PreparedStatement[],
@@ -1521,7 +1533,7 @@ export async function generateFgSamples(
       slotDate,
       err: err instanceof Error ? err.message : String(err),
     });
-    return empty;
+    return { ...empty, failed: true };
   }
   if (units.length === 0) return empty;
 
@@ -1680,6 +1692,10 @@ export type GenerateResult = {
   storedBatchesIssued: number;
   /** Age of the oldest batch drawn today, in days. "created 0" vs "nothing old". */
   storedOldestDays: number;
+  /** Stored checks left out because no active checklist fits them. */
+  storedNoTemplate: number;
+  /** How many of the RM / stored / FG scans errored, so their checks were not made. */
+  checksFailed: number;
   fgCreated: number;
   fgUnits: number;
   fgUnresolved: number;
@@ -1798,6 +1814,8 @@ export async function generatePendingForSlot(
     storedCreated: stored.created,
     storedBatchesIssued: stored.batchesIssued,
     storedOldestDays: stored.oldestDays,
+    storedNoTemplate: stored.noTemplate,
+    checksFailed: [rm, stored, fg].filter((r) => r.failed).length,
     fgCreated: fg.created,
     fgUnits: fg.units,
     fgUnresolved: fg.unresolved,
@@ -1881,9 +1899,11 @@ app.get("/", async (c) => {
     else itemsByInspection.set(it.inspectionId, [it]);
   }
 
-  const data = inspections.map((r) =>
-    rowToInspection(r, itemsByInspection.get(r.id) ?? []),
-  );
+  // The checklist goes out once, as `items`; the snapshot repeats the same texts.
+  const data = inspections.map((r) => ({
+    ...rowToInspection(r, itemsByInspection.get(r.id) ?? []),
+    templateSnapshot: undefined,
+  }));
   return c.json({
     success: true,
     data,
@@ -2324,7 +2344,10 @@ export async function completeInspection(
 
   // 4. WIP-stage + JOB_CARD subject + FAIL → reset the Job Card.
   let jcResetParentPoId: string | null = null;
+  // Read before the reset takes them off the card: their minutes go too.
+  let jcResetPeople: string[] = [];
   if (overallFail && existing.stage === "WIP" && subjectType === "JOB_CARD") {
+    jcResetPeople = await workersOnCards(db, [subjectId]);
     stmts.push(
       db
         .prepare(
@@ -2381,6 +2404,7 @@ export async function completeInspection(
   }
 
   await db.batch(stmts);
+  await bumpWorkers(db, jcResetPeople);
 
   // After the batch commits, recompute the parent PO's status/progress
   // off the fresh JC view. Defensive — a recompute miss must not void

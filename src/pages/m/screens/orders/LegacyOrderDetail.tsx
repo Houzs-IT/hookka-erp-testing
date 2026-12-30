@@ -218,7 +218,7 @@ function DetailInner({ id }: { id: string }) {
   return (
     <>
       {/* Header: back · SVC number + status pill · ⋯ */}
-      <div style={{ position: "sticky", top: 0, zIndex: 40, background: "rgba(250,248,244,.95)", backdropFilter: "blur(12px)", WebkitBackdropFilter: "blur(12px)", paddingTop: "env(safe-area-inset-top, 0px)" }}>
+      <div style={{ position: "sticky", top: 0, zIndex: 40, background: "rgba(250,248,244,.95)", backdropFilter: "blur(12px)", WebkitBackdropFilter: "blur(12px)", paddingTop: "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 6, height: HEADER_H, padding: "0 14px 0 12px", boxSizing: "border-box" }}>
           <button type="button" onClick={back} aria-label="Back" style={{ width: 44, height: 44, marginLeft: -10, background: "none", border: "none", padding: 0, flex: "none", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: M.raisin }}>
             <ChevronLeft size={24} strokeWidth={1.9} />
@@ -269,7 +269,7 @@ function DetailInner({ id }: { id: string }) {
         </div>
 
         {/* Section pills */}
-        <div role="tablist" aria-label="Repair order sections" style={{ position: "sticky", top: `calc(${HEADER_H}px + env(safe-area-inset-top, 0px))`, zIndex: 5, display: "flex", gap: 8, overflowX: "auto", padding: "12px 18px 10px", background: M.paper, scrollbarWidth: "none" }}>
+        <div role="tablist" aria-label="Repair order sections" style={{ position: "sticky", top: `calc(${HEADER_H}px + calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px)))`, zIndex: 5, display: "flex", gap: 8, overflowX: "auto", padding: "12px 18px 10px", background: M.paper, scrollbarWidth: "none" }}>
           {tabs.map(([k, l, c]) => <Chip key={k} role="tab" label={l} on={tab === k} count={c || undefined} onClick={() => setTab(k)} />)}
         </div>
 

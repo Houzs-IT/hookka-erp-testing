@@ -13,6 +13,7 @@ const HERE = "tests/mcp-new-feature-reach.test.mjs";
 
 /** Mounted, but neither readable by the AI nor on its blocked list. */
 const NOT_LISTED = {
+  "/api/shell": "the menu badge numbers of the signed-in person, GET only: the notifications and mail they count are read through their own modules",
   "/.well-known": "the connector's own public sign-in discovery documents, outside /api: no ERP records",
   "/api/mcp-proactive": "the public unsubscribe link for a person's own notices, opened by a token: no ERP records",
   "/api/mcp-admin": "the connector's own administration (access, switches, question log, approvals): kept out of the AI's reads",

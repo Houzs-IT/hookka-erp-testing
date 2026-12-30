@@ -54,9 +54,6 @@ function fakeDb({
             sql: q,
             args,
             async first() {
-              if (/COUNT\(\*\) AS n FROM cost_ledger WHERE refType = 'DELIVERY_ORDER_CANCEL'/.test(q)) {
-                return { n: costLedger.filter((r) => r.refType === "DELIVERY_ORDER_CANCEL" && r.refId === args[0]).length };
-              }
               if (/FROM sales_orders WHERE id = \?/.test(q)) {
                 return salesOrders.find((s) => s.id === args[0]) ?? null;
               }
@@ -71,6 +68,8 @@ function fakeDb({
               throw new Error("unexpected first() query: " + q);
             },
             async all() {
+              // The fake's orders have no production-order rows: the piece rule (order-pieces-out.ts) is tested on Postgres.
+              if (/po\.salesOrderId AS "soId", po\.id AS "poId"/.test(q)) return { results: [] };
               if (/FROM fg_units WHERE doId = \? AND status = 'DELIVERED'/.test(q)) {
                 return { results: fgUnits.filter((u) => u.doId === args[0] && u.status === "DELIVERED") };
               }
@@ -81,9 +80,9 @@ function fakeDb({
                   ),
                 };
               }
-              if (/FROM cost_ledger WHERE refType = 'DELIVERY_ORDER_UNDELIVER' AND refId = \?/.test(q)) {
+              if (/FROM cost_ledger WHERE refType IN \('DELIVERY_ORDER_CANCEL', 'DELIVERY_ORDER_UNDELIVER'\) AND refId = \?/.test(q)) {
                 return {
-                  results: costLedger.filter((r) => r.refType === "DELIVERY_ORDER_UNDELIVER" && r.refId === args[0]),
+                  results: costLedger.filter((r) => ["DELIVERY_ORDER_CANCEL", "DELIVERY_ORDER_UNDELIVER"].includes(r.refType) && r.refId === args[0]),
                 };
               }
               if (/po\.salesOrderId AS soId/.test(q)) {
@@ -225,7 +224,7 @@ test("an SO with another delivered DO keeps its status", async () => {
 
 const afterReversal = () => {
   const d = invoiced();
-  d.costLedger.push({ refType: "DELIVERY_ORDER_UNDELIVER", refId: "do-1", type: "ADJUSTMENT", itemId: "prod-a", batchId: "b-1", qty: 2 });
+  d.costLedger.push({ refType: "DELIVERY_ORDER_UNDELIVER", refId: "do-1", type: "ADJUSTMENT", itemId: "prod-a", batchId: "b-1", qty: 2, unitCostSen: 15000 });
   return d;
 };
 

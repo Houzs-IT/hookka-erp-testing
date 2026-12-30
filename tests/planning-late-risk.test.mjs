@@ -107,7 +107,7 @@ test("an order the plan finishes after its deadline is reported as late", () => 
 });
 
 test("an order with plenty of room is not flagged", async () => {
-  const dd = "2026-12-31";
+  const dd = "2099-12-31"; // a near date here ran out on 30 Dec 2026
   const db = makeDb({
     jobCards: [jc("SO-EASY", { mins: 60, dd })],
     orders: [order("SO-EASY", dd)],

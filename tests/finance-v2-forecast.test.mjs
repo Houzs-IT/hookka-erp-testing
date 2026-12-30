@@ -79,10 +79,20 @@ test("unsaved changes: a banner and a leave guard against the last loaded or sav
 
 test("keyed boxes carry their column and the key handler; Up / Down never nudge a number", () => {
   assert.match(src, /if \(e\.key === "ArrowUp" \|\| e\.key === "ArrowDown"\) e\.preventDefault\(\);/);
-  assert.equal((src.match(/onKeyDown=\{onCellKey\}/g) ?? []).length, 4, "a line's RM and % boxes (a supplier's too), the sales box, a customer's sales box");
+  assert.equal((src.match(/onKeyDown=\{onSheetKeyDown\}/g) ?? []).length, 1, "one handler, on the table");
+  assert.match(src, /if \(!\(el instanceof HTMLInputElement\) \|\| el\.dataset\.fcCol === undefined\) return;/);
   assert.match(src, /col=\{colOf\(c\)\}/);
   assert.match(src, /col=\{colOf\(c\) \+ 1\}/);
   assert.equal((src.match(/data-fc-col=\{col\}/g) ?? []).length, 2, "the RM box and the % box forward their column");
+});
+
+test("a box that is not drawn again still writes its own figure", () => {
+  // The rows are keyed by place: with a line hidden above, a box may take over the
+  // place of another line's box with the same name and figure.
+  assert.match(src, /const sameBox = [^\n]*a\.cell === b\.cell && a\.value === b\.value && a\.hint === b\.hint && a\.label === b\.label && a\.col === b\.col;/);
+  const cells = [...src.matchAll(/`((?:sales|line|customer|supplier)\|[^`]*)`/g)].map((m) => m[1]).sort();
+  assert.deepEqual(cells, ["customer|${ym}|${cr.id}", "line|${ym}|${d.code}", "line|${ym}|${k}", "sales|${ym}", "supplier|${ym}|${type}|${sr.id}"]);
+  assert.equal((src.match(/<(?:Rm|Pct)Box cell=\{/g) ?? []).length, (src.match(/<(?:Rm|Pct)Box /g) ?? []).length);
 });
 
 test("calm cells: the keyed boxes are warm", () => {

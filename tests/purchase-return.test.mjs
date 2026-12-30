@@ -35,8 +35,8 @@ test("tables are runtime self-applied (header + items)", () => {
 
 test("PR numbering is PR-YYMM-NNN, sequential", () => {
   const f = flat(CREATE);
-  assert.match(f, /`PR-\$\{mytYymm\(\)\}-`/); // the Malaysia month (P2)
-  assert.match(f, /FROM purchase_returns WHERE return_no LIKE \? ORDER BY return_no DESC/);
+  // The Malaysia month (P2); the run itself is tested in monthly-number.test.mjs.
+  assert.match(f, /nextMonthlyNumber\(db, \{ table: "purchase_returns", column: "return_no" \}, `PR-\$\{mytYymm\(\)\}-`\)/);
 });
 
 test("line total is derived qty × unit cost; CREATE itself moves no ledger", () => {

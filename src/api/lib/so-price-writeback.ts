@@ -18,11 +18,15 @@ export async function soHasLiveInvoice(
     .prepare(
       `SELECT id FROM invoices
         WHERE (salesOrderId = ? OR companySOId = ?
-               OR deliveryOrderId IN (SELECT id FROM delivery_orders WHERE salesOrderId = ?))
+               OR deliveryOrderId IN (SELECT id FROM delivery_orders WHERE salesOrderId = ?)
+               -- a DO shared with another order: the bill is headed by that one
+               OR deliveryOrderId IN (SELECT di.deliveryOrderId FROM delivery_order_items di
+                                        JOIN production_orders po ON po.id = di.productionOrderId
+                                       WHERE po.salesOrderId = ?))
           AND status <> 'CANCELLED'
         LIMIT 1`,
     )
-    .bind(so.id, so.companySOId ?? "", so.id)
+    .bind(so.id, so.companySOId ?? "", so.id, so.id)
     .first<{ id: string }>();
   return !!row;
 }

@@ -41,6 +41,7 @@ import {
   type EfficiencyScope,
 } from "./efficiency-allowance";
 import { todayYmdMY } from "../../lib/utils";
+import { loadDosAllReturned } from "./do-all-returned";
 import { computeDepartmentPerformance } from "../routes/department-performance";
 
 /** Categories a production_efficiency scope may name (DEV-36). */
@@ -472,7 +473,8 @@ export async function documentsStuck(
  * Half one: document-days of invoicing lag.
  *
  * Cancelled delivery orders are excluded — there is nothing to bill, so
- * counting them would charge Office for a shipment that never happened.
+ * counting them would charge Office for a shipment that never happened. The
+ * same goes for one that was never invoiced because everything on it came back.
  */
 async function invoiceLag(
   c: Context<Env>,
@@ -503,7 +505,9 @@ async function invoiceLag(
     .bind(start, end)
     .all<{ id: string; dispatched: string | null; invoiced: string | null }>();
 
-  const rows = res.results ?? [];
+  const all = res.results ?? [];
+  const allBack = await loadDosAllReturned(c.var.DB, all.filter((r) => !r.invoiced).map((r) => r.id));
+  const rows = all.filter((r) => !allBack.has(r.id));
   if (rows.length === 0) return EMPTY;
 
   let lateDays = 0;

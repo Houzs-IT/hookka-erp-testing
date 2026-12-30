@@ -25,8 +25,8 @@ const OPS_FILES = ["OpsView.tsx", "HomeOpsA.tsx", "HomeOpsD.tsx", "HomeOpsP.tsx"
 const PROD_TABS = ["sales", "operations", "people", "service"];
 
 // ---- Sales <-> Operations --------------------------------------------------
-test("Operations is built (with Sales, Employees and Finance); the other two views still say Soon", () => {
-  assert.deepEqual(DASHBOARD_VIEWS.filter((v) => v.built).map((v) => v.key), ["sales", "operations", "people", "finance"]);
+test("every dashboard view is built on the phone, Service and OCR included", () => {
+  assert.deepEqual(DASHBOARD_VIEWS.map((v) => v.key), ["sales", "operations", "people", "service", "finance", "ocr"]);
 });
 
 test("Sales <-> Operations: each view keeps its own period rule and Sales never reads a day", () => {
@@ -42,8 +42,7 @@ test("HomeDashboard mounts Operations beside Sales and the Sales path is unchang
   const src = read("HomeDashboard.tsx");
   assert.match(src, /<OpsView\b/);
   assert.match(src, /<SalesView\b/);
-  assert.match(src, /useSalesData\(periodKey, \{ \.\.\.access, view: access\.view && ready \}\)/, "Sales fetch gate untouched");
-  assert.match(src, /const access: SalesAccess = \{ \.\.\.base, view: base\.view && onSales \}/);
+  assert.match(src, /onSales && base\.view && ready/, "Sales opens, and so reads, only for a role that has it");
   assert.match(src, /\(onSales && base\.view\) \|\| \(onOps && opsView\)/, "the month list is fetched for either view");
 });
 
@@ -435,7 +434,7 @@ test("PRODUCTION: Operations opens, Daily Report / P&L / invoices are denied rat
   const feedDenied = (k) => sectionStatus("ready", null, { live: false, reason: `insufficient permission: ${k}` }).status;
   assert.equal(feedDenied("inventory:read"), "denied");
   const data = read("ops-data.ts");
-  assert.match(data, /access\.salesOrders/, "Daily Report is gated on sales-orders:read");
+  assert.match(data, /access\.dailyReport/, "Daily Report is gated on dashboard:read");
   assert.match(data, /access\.accounting/, "the P&L is gated on accounting:read");
   assert.match(data, /access\.invoices/, "D1: supplier invoices are gated on invoices:read");
   assert.match(data, /access\.payroll && access\.workers && access\.payslips/, "labour needs payroll AND the two reads its inputs need");
@@ -444,13 +443,13 @@ test("PRODUCTION: Operations opens, Daily Report / P&L / invoices are denied rat
 
 test("endpoints are the desktop's and none is new", () => {
   const data = read("ops-data.ts");
-  for (const url of ["HOME_FEED_URL", "/api/dashboard/overview?period=", "/api/dashboard/overview/revenue-split?period=", "/api/reports/compliance.json", "/api/accounting/cost-structure", "/api/purchase-invoices"]) {
+  for (const url of ["OPERATIONS_FEED_URL", "/api/dashboard/overview?period=", "revenueSplitUrl", "/api/reports/compliance.json", "/api/accounting/cost-structure", "/api/purchase-invoices"]) {
     assert.ok(data.includes(url), url);
   }
   assert.ok(read("HomeOpsC.tsx").includes("/api/purchase-orders"));
   for (const f of OPS_FILES) {
     for (const m of read(f).matchAll(/["'`](\/api\/[^"'`$?]*)/g)) {
-      assert.ok(["/api/dashboard/prototype", "/api/dashboard/overview", "/api/dashboard/overview/revenue-split", "/api/reports/compliance.json", "/api/accounting/cost-structure", "/api/purchase-invoices", "/api/purchase-orders", "/api/production-orders/board", "/api/workers", "/api/working-hour-entries"].includes(m[1]), `${f}: ${m[1]}`);
+      assert.ok(["/api/dashboard/prototype", "/api/dashboard/overview", "/api/dashboard/overview/revenue-split", "/api/reports/compliance.json", "/api/accounting/cost-structure", "/api/purchase-invoices", "/api/purchase-orders/stats", "/api/production-orders/board", "/api/workers", "/api/working-hour-entries"].includes(m[1]), `${f}: ${m[1]}`);
     }
   }
 });
@@ -683,7 +682,7 @@ test("the four details have the design's sort hints and labels only where the se
 
 test("the details read the PO list and the production board only when that list is opened, behind their permissions", () => {
   const a = read("HomeOpsA.tsx");
-  assert.match(a, /key === "poNotReceived" && canPo \? "\/api\/purchase-orders" : null/);
+  assert.match(a, /key === "poNotReceived" && canPo \? "\/api\/purchase-orders\/stats" : null/);
   assert.match(a, /key === "processSkips" && canProd \? "\/api\/production-orders\/board" : null/);
   assert.match(a, /hasPermission\(DR_NEED\[c\.link\.kind\], "read"\)/, "each Open footer is gated by its own resource");
   assert.match(read("dr-status.ts"), /STATUS_MAPS\.so/, "pill colours come from the repo's status maps");

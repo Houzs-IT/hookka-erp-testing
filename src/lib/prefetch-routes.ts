@@ -93,16 +93,6 @@ export function prefetchWorkerShell(): void {
   step();
 }
 
-/** The worker home warms the Scan screen, so it is there before the first tap. */
-export function prefetchWorkerScanWhenIdle(): void {
-  if (typeof window === "undefined" || linkTooWeak()) return;
-  whenIdle(() => {
-    void import("@/pages/worker/scan").catch(() => {
-      /* a stale/removed chunk must never surface to the user */
-    });
-  });
-}
-
 /**
  * Kick off idle prefetching of the main page chunks. Safe to call more than
  * once — only the first call does anything.

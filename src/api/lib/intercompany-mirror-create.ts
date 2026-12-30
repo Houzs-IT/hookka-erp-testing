@@ -36,6 +36,7 @@
 // is the safe, side-effect-free foundation to build that on.
 // ---------------------------------------------------------------------------
 
+import { todayYmdMY } from "../../lib/utils";
 import {
   decidePurchaseOrderMirror,
   DEFAULT_COMPANY_CODE,
@@ -43,6 +44,7 @@ import {
 import { normalizeCompanyName } from "../../lib/company-name-match";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
 import { mytYymm } from "../../lib/doc-number";
+import { nextMonthlyNumber } from "./monthly-number";
 
 export type MirrorResult =
   | { created: false; reason: string; mirrorSoId?: undefined }
@@ -139,7 +141,7 @@ function genLogId(): string {
   return `icm-${crypto.randomUUID().slice(0, 8)}`;
 }
 
-async function nextMirrorCompanySOId(
+export async function nextMirrorCompanySOId(
   db: D1Database,
   orderDate: string | null,
 ): Promise<string> {
@@ -151,17 +153,7 @@ async function nextMirrorCompanySOId(
   } else {
     yymm = mytYymm();
   }
-  const prefix = `SO-${yymm}-`;
-  const res = await db
-    .prepare(
-      "SELECT companySOId FROM sales_orders WHERE companySOId LIKE ? ORDER BY companySOId DESC LIMIT 1",
-    )
-    .bind(`${prefix}%`)
-    .first<{ companySOId: string }>();
-  const seq = res?.companySOId
-    ? Number(res.companySOId.split("-").pop()) + 1
-    : 1;
-  return `${prefix}${String(seq).padStart(3, "0")}`;
+  return nextMonthlyNumber(db, { table: "sales_orders", column: "companySOId" }, `SO-${yymm}-`);
 }
 
 export type PoForMirror = {
@@ -280,7 +272,7 @@ export async function createPurchaseOrderMirror(
   });
   const subtotalSen = items.reduce((s, it) => s + it.lineTotalSen, 0);
   const companySOId = await nextMirrorCompanySOId(db, po.orderDate);
-  const today = now.split("T")[0];
+  const today = todayYmdMY();
   const notes = `Inter-company mirror of ${po.purchaseOrgCode ?? DEFAULT_COMPANY_CODE} purchase order ${po.poNo} (${po.id}). Auto-generated — Multi-Company Phase 3.`;
 
   const statements: D1PreparedStatement[] = [

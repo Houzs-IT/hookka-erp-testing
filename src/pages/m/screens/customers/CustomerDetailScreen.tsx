@@ -2,8 +2,9 @@
 // CustomerDetailScreen — L2 /m/customers/:id (Claude Design `Customers v3.dc.html`).
 // Same reads as the old generic detail (customerDetail in config/modules.ts):
 //   GET /api/customers/:id            customer + deliveryHubs[]
-//   GET /api/sales-orders?fields=customer-mini, GET /api/invoices
+//   GET /api/sales-orders?fields=customer-mini
 //     → matched to this customer by id OR name, first 20 (unchanged rule)
+//   GET /api/invoices?customerId=     this customer's own, first 20
 //   GET /api/users                    salespersonUserId → name (as desktop)
 // Tapping a hub still opens the existing Edit Hub form (hubFormSpec).
 // Visual-only changes: no "⋯" menu, stacked credit rows, wrapping values.
@@ -19,7 +20,7 @@ import { usePermissions } from "@/lib/use-permission";
 import { MobileHeader, FormSheet, Sheet } from "../../components";
 import { M } from "../../theme";
 import { money, num, selectDocData, shortDate, dateOnly, str } from "../../config/helpers";
-import { editSpecFor, hubFormSpec } from "../../config/forms";
+import { confirmCustomerSpec, editSpecFor, hubFormSpec } from "../../config/forms";
 import { customerDetail } from "../../config/modules";
 import { segmentButton, segmentTrack, CHIP_COUNT } from "../../lib/control-styles";
 import type { RawRow } from "../../config/types";
@@ -35,7 +36,7 @@ const ICON_COLOR = "var(--m-taupe-icon, #8B7A4E)";
 const DIV = `1px solid ${M.divider}`;
 const PRICE_PAGE = 20;
 
-// Overflow menu, kept minimal for phones: Edit customer (editSpecFor) and
+// Overflow menu, kept minimal for phones: Confirm customer (a potential one), Edit customer (editSpecFor) and
 // Export Catalogue (customerDetail.extraActions, handled by the products page's
 // ?autoCustomerCatalogueId link). "Edit Hubs" and "Quotation PDF" are NOT
 // offered here: both only open the desktop customers list (nothing reads their
@@ -61,7 +62,7 @@ function CustomerDetail({ id }: { id: string }) {
   const resp = useCachedJson<unknown>(id ? `/api/customers/${encodeURIComponent(id)}` : null);
   const doc = resp.data ? selectDocData(resp.data, id) : null;
   const so = useCachedJson<{ data?: RawRow[] }>(doc ? "/api/sales-orders?fields=customer-mini" : null);
-  const inv = useCachedJson<{ data?: RawRow[] }>(doc ? "/api/invoices" : null);
+  const inv = useCachedJson<{ data?: RawRow[] }>(doc ? `/api/invoices?customerId=${encodeURIComponent(str(doc, "id"))}` : null);
   const users = useCachedJson<{ data?: Array<{ id?: string; displayName?: string; email?: string }> }>(doc ? "/api/users" : null);
 
   const [docTab, setDocTab] = useState<"orders" | "invoices">("orders");
@@ -127,6 +128,7 @@ function CustomerDetail({ id }: { id: string }) {
   const cname = str(doc, "name");
   const code = str(doc, "code") || "—";
   const pot = stageOf(doc) === "POTENTIAL";
+  const canConfirm = pot && canEditHubs;
   const active = isActive(doc);
   const cr = creditOf(doc);
   const outSen = num(doc, "outstandingSen", "outstanding_sen");
@@ -502,11 +504,14 @@ function CustomerDetail({ id }: { id: string }) {
 
       <Sheet open={moreOpen} onClose={() => setMoreOpen(false)} title="More actions">
         <MenuGroup>
+          {canConfirm ? (
+            <MenuRow icon={BadgeCheck} label="Confirm customer" first onClick={() => { setMoreOpen(false); setFormSpec(confirmCustomerSpec(doc, cid)); }} />
+          ) : null}
           {editSpec ? (
             <MenuRow
               icon={Pencil}
               label="Edit customer"
-              first
+              first={!canConfirm}
               onClick={() => {
                 setMoreOpen(false);
                 setFormSpec(editSpec);

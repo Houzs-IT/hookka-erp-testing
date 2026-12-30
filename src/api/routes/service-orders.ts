@@ -28,11 +28,12 @@
 // can manually create the job_cards through the existing scan flow if
 // they want full WIP tracking — out of scope for v1.
 // ---------------------------------------------------------------------------
+import { todayYmdMY } from "../../lib/utils";
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { gateExchange } from "../lib/service-approval";
 import { requireAnyRead, requirePermission } from "../lib/rbac";
-import { customerScopeSql } from "../lib/customer-scope";
+import { customerScopeSql, denyForeignRecord } from "../lib/customer-scope";
 import { invalidateProductionListCaches } from "../lib/po-list-cache";
 import { getOrgId } from "../lib/tenant";
 import { operatorSafeError } from "../../lib/humanize-error";
@@ -45,9 +46,11 @@ import {
   type SpawnLineInput,
   type ValidatedLine,
 } from "../../lib/service-order-modes";
-import { capList } from "../lib/list-cap";
+import { BAD_CURSOR, cutPage, likeTest, olderPage, readListAsk, rowsForIds, searchSql, statusCounts } from "../lib/older-list";
 import { mytYymm } from "../../lib/doc-number";
 import { SERVICE_CASES_READ } from "../lib/read-gates";
+import { nextMonthlyNumber } from "../lib/monthly-number";
+import { orderHasPieceOut } from "../lib/order-pieces-out";
 
 const app = new Hono<Env>();
 
@@ -267,22 +270,11 @@ function genReturnId(): string {
 // SVC-YYMM-NNN. The MM segment helps the user spot recent ones at a glance
 // (a year of service orders at the bottom of the list otherwise blends
 // into a wall of identical-looking IDs).
-async function nextServiceOrderNo(
+export async function nextServiceOrderNo(
   db: D1Database,
   now: Date,
 ): Promise<string> {
-  const yymmMy = mytYymm(now);
-  const yy = yymmMy.slice(0, 2);
-  const mm = yymmMy.slice(2);
-  const prefix = `SVC-${yy}${mm}`;
-  const res = await db
-    .prepare(
-      "SELECT COUNT(*) as n FROM service_orders WHERE serviceOrderNo LIKE ?",
-    )
-    .bind(`${prefix}-%`)
-    .first<{ n: number }>();
-  const seq = (res?.n ?? 0) + 1;
-  return `${prefix}-${String(seq).padStart(3, "0")}`;
+  return nextMonthlyNumber(db, { table: "service_orders", column: "serviceOrderNo" }, `SVC-${mytYymm(now)}-`);
 }
 
 function rowToApi(
@@ -434,6 +426,8 @@ app.get("/", async (c) => {
   const status = c.req.query("status");
   const customerId = c.req.query("customerId");
   const sourceType = c.req.query("sourceType");
+  const ask = readListAsk(c);
+  if (ask.badCursor) return c.json(BAD_CURSOR, 400);
   const clauses: string[] = [];
   const params: string[] = [];
   if (status) {
@@ -454,21 +448,37 @@ app.get("/", async (c) => {
     clauses.push(scope.clause);
     params.push(...scope.binds);
   }
-  const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+  const search = searchSql(ask.words, ["service_order_no", "customer_name", "source_no"].map(likeTest));
+  clauses.push(...search.clauses);
+  params.push(...search.binds);
+  const page = olderPage(ask, clauses, params);
 
-  const [orderRes, lineRes, returnRes] = await Promise.all([
-    c.var.DB.prepare(
-      `SELECT * FROM service_orders ${where} ORDER BY created_at DESC LIMIT 501`,
-    )
-      .bind(...params)
-      .all<ServiceOrderRow>(),
-    c.var.DB.prepare("SELECT * FROM service_order_lines").all<ServiceOrderLineRow>(),
-    c.var.DB.prepare("SELECT * FROM service_order_returns").all<ServiceOrderReturnRow>(),
+  const orderRes = await c.var.DB.prepare(`SELECT * FROM service_orders ${page.sql}`)
+    .bind(...page.binds)
+    .all<ServiceOrderRow>();
+  const { items: orders, nextCursor } = cutPage(c, ask, orderRes.results);
+  const ids = orders.map((r) => r.id);
+  const [lines, returns] = await Promise.all([
+    rowsForIds<ServiceOrderLineRow>(c.var.DB, (holes) => `SELECT * FROM service_order_lines WHERE serviceOrderId IN (${holes})`, ids),
+    rowsForIds<ServiceOrderReturnRow>(c.var.DB, (holes) => `SELECT * FROM service_order_returns WHERE serviceOrderId IN (${holes})`, ids),
   ]);
-  const lines = lineRes.results ?? [];
-  const returns = returnRes.results ?? [];
-  const data = capList(c, orderRes.results, 500).map((r) => rowToApi(r, lines, returns));
-  return c.json({ success: true, data, total: data.length });
+  const data = orders.map((r) => rowToApi(r, lines, returns));
+  return c.json({ success: true, data, total: data.length, nextCursor });
+});
+
+// ---------------------------------------------------------------------------
+// GET /api/service-orders/counts — per-status figures for a cut list.
+// Registered before "/:id".
+// ---------------------------------------------------------------------------
+app.get("/counts", async (c) => {
+  const denied = await requireAnyRead(c, SERVICE_CASES_READ);
+  if (denied) return denied;
+  const scope = await customerScopeSql(c, "customerId");
+  const res = await c.var.DB
+    .prepare(`SELECT status, COUNT(*) AS n FROM service_orders ${scope.clause ? `WHERE ${scope.clause}` : ""} GROUP BY status`)
+    .bind(...scope.binds)
+    .all<{ status: string; n: number | string }>();
+  return c.json({ success: true, data: statusCounts(res.results) });
 });
 
 // ---------------------------------------------------------------------------
@@ -573,6 +583,8 @@ app.post("/", async (c) => {
     if (!caseId) {
       return c.json({ success: false, error: "caseId is required" }, 400);
     }
+    const notMine = await denyForeignRecord(c, "service_case", caseId);
+    if (notMine) return notMine;
 
     // Load the parent case for source / customer info.
     type CaseRow = {
@@ -664,7 +676,11 @@ app.post("/", async (c) => {
       }
       const shippedSet =
         caseRow.sourceType === "SO" ? SHIPPED_STATUSES_SO : SHIPPED_STATUSES_CO;
-      if (!shippedSet.includes(loaded.status)) {
+      // A part-delivered order is not SHIPPED yet, and its delivered piece can still be faulty.
+      if (
+        !shippedSet.includes(loaded.status) &&
+        !(caseRow.sourceType === "SO" && (await orderHasPieceOut(c.var.DB, caseRow.sourceId)))
+      ) {
         return c.json(
           {
             success: false,
@@ -779,7 +795,7 @@ app.post("/", async (c) => {
               productCode ?? "",
               productName ?? "",
               qty,
-              nowIso.split("T")[0],
+              todayYmdMY(),
               nowIso,
               nowIso,
             ),
@@ -1086,7 +1102,7 @@ app.put("/:id/status", async (c) => {
         next === "CANCELLED" && existing.status !== "CANCELLED"
           ? existing.status
           : next === "CANCELLED"
-            ? (existing as { pre_cancel_status?: string | null }).pre_cancel_status ?? null
+            ? (existing as { preCancelStatus?: string | null }).preCancelStatus ?? null
             : null,
         id,
       ),
@@ -1359,7 +1375,7 @@ app.put("/:id/mode", async (c) => {
               resolved.productCode ?? "",
               resolved.productName ?? "",
               ln.qty,
-              nowIso.split("T")[0],
+              todayYmdMY(),
               nowIso,
               nowIso,
             ),
@@ -1748,7 +1764,7 @@ app.post("/:id/returns/:rid/scrap", async (c) => {
     const adjId = `adj-${crypto.randomUUID().slice(0, 8)}`;
     const totalCostSen = Math.round(unitCostSen);
     const nowIso = new Date().toISOString();
-    const today = nowIso.split("T")[0];
+    const today = todayYmdMY();
 
     const stmts: D1PreparedStatement[] = [
       // 1. stock_adjustments — the canonical record

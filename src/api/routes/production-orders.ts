@@ -1,7 +1,13 @@
 import { DEAD_STOCK_LOCKED, isDeadStockOrder } from "../lib/dead-stock-marks";
 import { freshReads } from "../lib/db-reads";
+import { loadOrderProgress, PROGRESS_KINDS, type ProgressKind } from "../lib/order-list-progress";
+import { finishedWithPacking, finishFibreWithPacking } from "../lib/fibre-with-packing";
 import { STEP_FROM_STOCK, stockFilledAmong } from "../lib/spare-wip-store";
 import { resolveSearchLimit, SEARCH_ROW_MAX, splitSearchPage } from "./production-orders/po-search";
+import { historyLimit, parseHistoryCursor, type HistoryPage } from "./production-orders/po-history";
+import { keptPoList } from "./production-orders/kept-list";
+import { planningRows } from "./production-orders/planning-rows";
+import { planningPart } from "../../lib/planning-list";
 // ---------------------------------------------------------------------------
 // D1-backed production-orders route.
 //
@@ -35,41 +41,19 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { postProductionOrderCompletion } from "../lib/fg-completion";
-import { postJobCardLabor, consumeRawMaterialsForJobCard } from "../lib/po-cost-cascade";
-
-// Per-WIP raw-material deduction on a SCAN completion (owner 2026-11-23:
-// 「完成了就扣 每个wip完成的就扣」). The worker-scan paths complete job cards
-// without going through the PATCH handler, and before this they never deducted
-// RM at all — stock only moved at the PO-completion safety net. Same contract
-// as the PATCH path: idempotent per (PO, wipKey, dept); a failure is logged and
-// never fails the scan (the work physically happened).
-export async function consumeRmForScannedJc(
-  db: D1Database,
-  poId: string,
-  jc: { id: string; wipKey?: string | null; departmentCode?: string | null },
-): Promise<void> {
-  try {
-    await consumeRawMaterialsForJobCard(db, poId, {
-      id: jc.id,
-      wipKey: jc.wipKey ?? "",
-      departmentCode: jc.departmentCode ?? "",
-    });
-  } catch (err) {
-    console.error("[consumeRmForScannedJc] cascade failed", {
-      poId,
-      jobCardId: jc.id,
-      dept: jc.departmentCode,
-      err: err instanceof Error ? err.message : String(err),
-    });
-  }
-}
+import { answerTryAgain, finishedLately, finishScannedCard, lockCardsOf, materialOf, postFinishedCard, readyToFinishCards } from "../lib/finish-scanned-card";
+import { savedWhole, throwIfCanTryAgain, whenSaved } from "../lib/saved-whole";
+import { settleOrder } from "../lib/complete-partial-scans";
+import { syncStockPiece } from "../lib/work-order-stock";
 import { resolveWorkerToken } from "./worker-auth";
 import { requirePermission, requireAnyRead } from "../lib/rbac";
-import { type SequenceCard } from "../lib/sequence-lock";
+import { type SequenceBlocker, type SequenceCard } from "../lib/sequence-lock";
+import { nameBlockers } from "../lib/blocker-parts";
 import { foamPairCardsToComplete, readScanRules } from "../lib/scan-foam-pair";
+import { bumpWorkers } from "../lib/worker-pack-version";
 import { SEQUENCE_UNLOCK_ROLES } from "../lib/sequence-lock-scope";
 import { isRecordingGap, type UnlockReasonCode } from "../lib/sequence-unlock-reasons";
-import { filterPayload, foreignCustomerIds, isCustomerScoped, salesOrderScopeSql } from "../lib/customer-scope";
+import { filterPayload, foreignCustomerIds, foreignRecordIds, isCustomerScoped, salesOrderScopeSql } from "../lib/customer-scope";
 import type { CustomerScope } from "../lib/customer-scope";
 import {
   ensureStockOrderSchema,
@@ -87,13 +71,13 @@ import {
   readCompletedAt,
 } from "../lib/job-card-completed-at";
 import { recordScanEvents } from "../lib/job-card-events";
-import { changed, claimPieceSlot, rollupScannedCard } from "../lib/scan-piece-claim";
+import { changed, claimPieceSlot, halfNamedCards } from "../lib/scan-piece-claim";
 import { isPillow } from "../../lib/delivery-pipeline";
+import { deptLabel } from "../../lib/status-labels";
 import { getOrgId } from "../lib/tenant";
 import {
   poListCacheVersion,
-  bumpPoListCacheVersion,
-  predatesOwnPoWrite,
+  sheetsLookAfterSave,
 } from "../lib/po-list-cache";
 import { loadLeadTimeSettings } from "../lib/lead-times";
 import { refreshCurrentDepartment } from "../lib/po-current-department";
@@ -103,7 +87,6 @@ import {
 } from "../lib/fabric-validation";
 // Helpers extracted to ./production-orders/_helpers (behaviour-preserving split).
 import {
-  PO_LIST_BODY_TTL_S,
   applyPoStatusChange,
   applyPoUpdate,
   applyPoUpdates,
@@ -111,7 +94,6 @@ import {
   resolveSequenceActor,
   applyWipInventoryChange,
   attachCustomerSO,
-  buildPoListBodyKey,
   buildPoListCacheKey,
   cascadePoCompletionToCO,
   cascadePoCompletionToSO,
@@ -119,7 +101,6 @@ import {
   cascadeUpholsteryToSO,
   ensurePendingMigrations,
   ensurePiecePicsForJc,
-  fetchAllPOs,
   fetchFilteredPOs,
   fetchPOBatches,
   fetchOverviewPOBatches,
@@ -139,8 +120,8 @@ import {
   recomputePoStatusAndProgress,
   scanOrgId,
   scheduleFireAndForget,
-  schedulePoListBodyRefresh,
   slimJobCardsToPlanningLite,
+  upstreamRefusal,
   type PoUpdateBody,
 } from "./production-orders/_helpers";
 import type {
@@ -151,7 +132,7 @@ import type {
   ProductionOrderRow,
 } from "./production-orders/_helpers";
 import { todayYmdMY, mytWallClock } from "../../lib/utils";
-import { checkWorkerScanGate, loadWorkersAtDept, PIC2_NOT_READY } from "../lib/scan-gate";
+import { checkWorkerScanGate, loadWorkersAtDept, PIC2_NOT_READY, sharedScanGate } from "../lib/scan-gate";
 import { resolveSewingScope, sharedScanDept } from "../lib/sewing-scope";
 import {
   checkIssueHandover,
@@ -166,6 +147,7 @@ import {
 import { fanOutTarget, singleCardTarget } from "../lib/outsource-targets";
 import type { IssueHandover } from "../lib/outsource-issue";
 import { PRODUCTION_ORDERS_READ } from "../lib/read-gates";
+import { loadHistoricalFgs, loadHistoricalWips, loadStockItemChoices } from "../lib/stock-item-history";
 
 // ---------------------------------------------------------------------------
 // overdue-counts snapshot key — ONE definition, used by the route AND the warm
@@ -219,6 +201,8 @@ export async function computeOverdueCounts(
   orgIdArg?: string,
   /** Told when the counts are rebuilt rather than read from the stored copy. */
   onBuild?: () => void,
+  /** Right after a save: look past Hyperdrive's 60 s copy of the stored counts and of the freshness check (C29). */
+  freshCheck = false,
 ): Promise<unknown> {
   const orgId = orgIdArg ?? getOrgId(c);
   const dept =
@@ -242,7 +226,7 @@ export async function computeOverdueCounts(
   const cacheKey = overdueCountsCacheKey(dept, today);
   const { withSnapshot } = await import("../lib/snapshot");
   const result = await withSnapshot(
-    c.var.DB,
+    freshCheck ? freshReads(c.var.DB) : c.var.DB,
     {
       tableName: "production_overdue_snapshot",
       // sales_orders added 2026-06-10: the Overview overdue branch now reads
@@ -608,10 +592,22 @@ app.get("/overdue-counts", async (c) => {
   if (refused) return refused;
   // An aggregate, so nothing downstream can narrow it — the badge would keep
   // counting other people's overdue orders.
-  const result = await computeOverdueCounts(c, c.req.query("dept") ?? null);
+  const result = await computeOverdueCounts(c, c.req.query("dept") ?? null, undefined, undefined, c.req.query("fresh") === "1");
   return c.json({ success: true, ...(result as object) });
 });
 
+// GET /api/production-orders/progress?of=sales|service|consignment
+app.get("/progress", async (c) => {
+  const refused = await requireAnyRead(c, PRODUCTION_ORDERS_READ, ["operations"]);
+  if (refused) return refused;
+  const of = c.req.query("of") as ProgressKind;
+  if (!PROGRESS_KINDS.includes(of)) {
+    return c.json({ success: false, error: "Say which orders: sales, service or consignment" }, 400);
+  }
+  const scope = await salesOrderScopeSql(c, "po.salesOrderId", "po.consignmentOrderId");
+  const data = await loadOrderProgress(c.var.DB, getOrgId(c), of, scope);
+  return c.json({ success: true, data });
+});
 
 // ---------------------------------------------------------------------------
 // GET /api/production-orders/tracker-summary
@@ -985,6 +981,8 @@ app.get("/", async (c) => {
         includeList.includes("jobCards-lite");
   const jobCardsLite =
     includeList !== null && includeList.includes("jobCards-lite");
+  // Planning asks per tab for what that tab draws (src/lib/planning-list.ts).
+  const planning = jobCardsLite && c.req.query("fields") === "minimal" ? planningPart(c.req.query("planning")) : null;
 
   const pageParam = c.req.query("page");
   const limitParam = c.req.query("limit");
@@ -1117,14 +1115,32 @@ app.get("/", async (c) => {
     return c.json({ success: true, data, total: data.length });
   }
 
-  // History list ("Load all history" drops excludeCompleted): every order ever made
+  const fetchBatches =
+    c.req.query("cards") === "overview" && !deptFilter && minimal ? fetchOverviewPOBatches : fetchPOBatches;
+
+  // "Show older": the finished orders the open list leaves out, newest first, a page
+  // at a time. Rows follow the caller's customer scope, so no shared cache holds them.
+  if (c.req.query("history") === "1") {
+    const cursor = parseHistoryCursor(c.req.query("before"));
+    if (cursor === undefined) {
+      return c.json({ success: false, error: "Could not find where the older orders continue. Reload the page." }, 400);
+    }
+    const history: HistoryPage = { cursor, limit: historyLimit(c.req.query("limit")), nextCursor: null };
+    const data: object[] = [];
+    for await (const batch of fetchBatches(
+      c.var.DB, orgId, statuses, true, includeArchive, minimal,
+      deptFilter, dueFrom, dueTo, catFilter, false, null, poCustomerScope,
+      null, undefined, history,
+    )) data.push(...batch);
+    return c.json({ success: true, data, total: data.length, nextCursor: history.nextCursor });
+  }
+
+  // History list (no excludeCompleted; pages opened before "Show older"): every order ever made
   // with its cards. As one string it failed on prod (`Invalid string length`,
   // 7,851 orders / 105k cards, 2026-12-24), so it is streamed in batches and
   // skips the snapshot + KV caches, which both need the whole body. The list without
   // fields=minimal (80 MB) goes this way too: it ran the Worker out of memory.
   if (!paginate && includeJobCards && !jobCardsLite && !(minimal && excludeCompleted)) {
-    const fetchBatches =
-      c.req.query("cards") === "overview" && !deptFilter && minimal ? fetchOverviewPOBatches : fetchPOBatches;
     const chunks = poListJson(
       fetchBatches(
         c.var.DB, orgId, statuses, includeJobCards, includeArchive, minimal,
@@ -1166,191 +1182,48 @@ app.get("/", async (c) => {
   keyUrl.searchParams.delete("ifVersion");
   const ifVersion = c.req.query("ifVersion");
 
-  // Builds the full non-paginated list payload through the snapshot layer.
-  // `swr` selects serve-stale-while-revalidate: true on the user-facing path
-  // (a stale snapshot returns instantly, refresh runs in background); false
-  // on the KV background refresh (already off the request path — wait for
-  // fresh data so the stored body is current, and skip the version bump).
-  const buildListPayload = async (swr: boolean) => {
-    // The snapshot is keyed by org + query string, not by user, so a scoped
-    // payload must never enter it — one salesperson's narrowed list would be
-    // served to the whole factory. Few enough scoped users to just compute.
-    if (isCustomerScoped(c)) {
-      const data = await fetchFilteredPOs(
-        c.var.DB, orgId, statuses, includeJobCards, includeArchive, minimal,
-        deptFilter, dueFrom, dueTo, catFilter, excludeCompleted, null,
-        poCustomerScope,
-      );
-      await attachCustomerSO(
-        c.var.DB,
-        data as Array<{ salesOrderId: string; consignmentOrderId: string; customerSO: string }>,
-      );
-      return { success: true as const, data: data as unknown[], total: data.length };
+  if (!paginate) {
+    // Everybody who may see every order shares one stored copy. A list narrowed to a
+    // salesperson's customers never enters it: its key carries no user (BUG-2026-10-16-296).
+    if (c.env.SESSION_CACHE && !isCustomerScoped(c) && minimal && !includeArchive) {
+      const filter = { statuses, deptFilter, dueFrom, dueTo, catFilter, excludeCompleted };
+      return keptPoList(c, orgId, keyUrl, { filter, cards: includeJobCards, lite: jobCardsLite, planning }, ifVersion);
     }
-    const { withSnapshot } = await import("../lib/snapshot");
-    // The version token is NOT decoration. A stored snapshot row is only
-    // rebuilt when a source table changes, so a change to the payload's SHAPE
-    // keeps being served from rows built by the previous code until somebody
-    // happens to touch a production order. v2 (2026-09-23, DEV-05): the
-    // projection gained isStock + stockOriginSoId, and without a bump the
-    // Delivery page kept reading a payload that had neither — the same
-    // BUG-2026-09-23-184 symptom a second time, from a different cause.
-    // v4 (2026-12-23): other departments' cards carry wipType (divan padlock).
-    // v5 (2026-12-25): other departments' cards lost expectedDueDate and prerequisiteMet, Fab Cut cards became slim.
-    // Bump this on ANY payload shape change; `overdueCountsCacheKey` carries
-    // its own vN for exactly this reason.
-    const snapshotCacheKey =
-      "v5&" +
-      keyUrl.searchParams.toString().split("&").sort().join("&");
-    return withSnapshot<{
-      success: true;
-      data: unknown[];
-      total: number;
-    }>(
-      c.var.DB,
-      {
-        tableName: "production_orders_list_snapshot",
-        sourceTables: ["production_orders", "job_cards", "sales_orders", "consignment_orders"],
-      },
-      orgId,
-      async () => {
-        const data = await fetchFilteredPOs(
-          c.var.DB,
-          orgId,
-          statuses,
-          includeJobCards,
-          includeArchive,
-          minimal,
-          deptFilter,
-          dueFrom,
-          dueTo,
-          catFilter,
-          excludeCompleted,
-          null,
-          poCustomerScope,
-        );
-        await attachCustomerSO(
-          c.var.DB,
-          data as Array<{
-            salesOrderId: string;
-            consignmentOrderId: string;
-            customerSO: string;
-          }>,
-        );
-        // Planning's include=jobCards-lite → slim each JC to its 12 read fields
-        // BEFORE the snapshot stores the body (so the cached body is already the
-        // slim shape). Only touches the lite request; the full include=jobCards
-        // path is byte-identical.
-        if (jobCardsLite) slimJobCardsToPlanningLite(data);
-        return { success: true, data, total: data.length };
-      },
-      snapshotCacheKey,
-      c,
-      swr
-        ? {
-            // Serve-stale-while-revalidate: a stale dept sheet is returned
-            // instantly (no ~2-3s recompute wait) and refreshed in the
-            // background. onRevalidated bumps this endpoint's KV version when
-            // the refresh lands so the edge cache stops serving the stale body
-            // it cached during the SWR window.
-            staleWhileRevalidate: true,
-            onRevalidated: () => bumpPoListCacheVersion(c, orgId),
-          }
-        : undefined,
+    const data = await fetchFilteredPOs(
+      c.var.DB, orgId, statuses, includeJobCards, includeArchive, minimal,
+      deptFilter, dueFrom, dueTo, catFilter, excludeCompleted, null,
+      poCustomerScope,
     );
-  };
-
-  // Cache check. Non-paginated list: stable body key + version-in-metadata so
-  // a version mismatch serves the previous body instantly (X-Cache: STALE)
-  // and refreshes in the background — see the buildPoListBodyKey comment.
-  // Paginated path keeps the original versioned-key behaviour. Scoped users skip KV (keys carry no user, BUG-2026-10-16-296).
-  const kvCache = c.env.SESSION_CACHE;
-  let cacheKeyForWrite: string | null = null;
-  let bodyKeyForWrite: string | null = null;
-  let versionAtRead: string | null = null;
-  let afterOwnWrite = false;
-  if (kvCache && !isCustomerScoped(c)) {
-    const version = await poListCacheVersion(c, orgId);
-    versionAtRead = version;
-    if (!paginate) {
-      const bodyKey = buildPoListBodyKey(orgId, keyUrl);
-      bodyKeyForWrite = bodyKey;
-      try {
-        const got = (await kvCache.getWithMetadata(bodyKey)) as {
-          value: string | null;
-          metadata: { v?: string; h?: string } | null;
-        } | null;
-        const isFresh = got?.metadata?.v === version;
-        afterOwnWrite =
-          !isFresh && (await predatesOwnPoWrite(c, orgId, got?.metadata?.v));
-        if (got && got.value !== null && !afterOwnWrite) {
-          if (!isFresh) {
-            schedulePoListBodyRefresh(c, orgId, bodyKey, () =>
-              buildListPayload(false),
-            );
-          }
-          // No ETag for scoped users: the response middleware narrows this
-          // shared body per user, so its hash does not name what they get.
-          return poListBodyResponse(
-            c.req.header("If-None-Match"),
-            got.value,
-            isCustomerScoped(c) ? undefined : got.metadata?.h,
-            isFresh ? "HIT" : "STALE",
-            ifVersion,
-          );
-        }
-      } catch (err) {
-        console.error("[poList cache] kv get failed", err);
-      }
-    } else {
-      const cacheKey = buildPoListCacheKey(orgId, version, keyUrl);
-      try {
-        const cached = await kvCache.get(cacheKey);
-        if (cached !== null) {
-          return new Response(cached, {
-            status: 200,
-            headers: {
-              "Content-Type": "application/json",
-              "X-Cache": "HIT",
-            },
-          });
-        }
-      } catch (err) {
-        console.error("[poList cache] kv get failed", err);
-      }
-      cacheKeyForWrite = cacheKey;
-    }
+    await attachCustomerSO(
+      c.var.DB,
+      data as Array<{ salesOrderId: string; consignmentOrderId: string; customerSO: string }>,
+    );
+    if (jobCardsLite) slimJobCardsToPlanningLite(data);
+    const rows = planning ? await planningRows(c, data, planning, deptFilter) : data;
+    const body = JSON.stringify({ success: true, data: rows, total: rows.length });
+    // No ETag for scoped users: the response middleware narrows this body once more,
+    // so its hash does not name what they get.
+    const h = isCustomerScoped(c) ? undefined : await poListBodyHash(body);
+    return poListBodyResponse(c.req.header("If-None-Match"), body, h, "MISS", ifVersion);
   }
 
-  if (!paginate) {
-    // Phase 6 (2026-05-24): the heavy fetch runs through the cache-aside
-    // snapshot pattern — see buildListPayload above. The snapshot cache key
-    // encodes every query param so dept tabs / category filters /
-    // completed-toggle each get their own entry; source tables =
-    // production_orders + job_cards so the next read after any PO/JC write
-    // auto-recomputes. The KV layer above sits in front as the edge cache;
-    // since 2026-07-03 it stores the body under a stable key with the org
-    // version in metadata so version mismatches serve stale instantly.
-    const cached = await buildListPayload(!afterOwnWrite);
-    const body = JSON.stringify(cached);
-    const h = await poListBodyHash(body);
-    if (bodyKeyForWrite && kvCache) {
-      const writePromise = kvCache
-        .put(bodyKeyForWrite, body, {
-          expirationTtl: PO_LIST_BODY_TTL_S,
-          metadata: { v: versionAtRead ?? "0", h },
-        })
-        .catch((err) => console.error("[poList cache] kv put failed", err));
-      if (c.executionCtx?.waitUntil) c.executionCtx.waitUntil(writePromise);
-      else void writePromise;
+  // One page: kept for a minute under a key with the list version in it.
+  const kvCache = c.env.SESSION_CACHE;
+  let cacheKeyForWrite: string | null = null;
+  if (kvCache && !isCustomerScoped(c)) {
+    const cacheKey = buildPoListCacheKey(orgId, await poListCacheVersion(c, orgId), keyUrl);
+    try {
+      const cached = await kvCache.get(cacheKey);
+      if (cached !== null) {
+        return new Response(cached, {
+          status: 200,
+          headers: { "Content-Type": "application/json", "X-Cache": "HIT" },
+        });
+      }
+    } catch (err) {
+      console.error("[poList cache] kv get failed", err);
     }
-    return poListBodyResponse(
-      c.req.header("If-None-Match"),
-      body,
-      isCustomerScoped(c) ? undefined : h,
-      "MISS",
-      ifVersion,
-    );
+    cacheKeyForWrite = cacheKey;
   }
 
   const page = Math.max(1, parseInt(pageParam ?? "1", 10) || 1);
@@ -1394,137 +1267,28 @@ app.get("/", async (c) => {
 });
 
 // ---------------------------------------------------------------------------
-// GET /api/production-orders/historical-wips
-// Distinct WIPs that have appeared in any JobCard to date.
+// GET /api/production-orders/historical-wips and /historical-fgs
+// The picker of "New stock production order": every distinct item ever made, newest
+// first, the first 80 that match ?q= &category= &wipType= &size= &fabric=.
+// ?choices=1 adds what its drop-downs offer.
 // ---------------------------------------------------------------------------
+const STOCK_ITEMS_SHOWN = 80;
+async function stockItemList(c: Context<Env>, load: typeof loadHistoricalWips | typeof loadHistoricalFgs) {
+  const orgId = getOrgId(c);
+  const { q, category, wipType, size, fabric } = c.req.query();
+  const { rows, total } = await load(c.var.DB, orgId, { q, category, wipType, size, fabric, limit: STOCK_ITEMS_SHOWN });
+  const choices = c.req.query("choices") === "1" ? await loadStockItemChoices(c.var.DB, orgId) : undefined;
+  return c.json({ success: true, data: rows, total, truncated: total > rows.length, choices });
+}
 app.get("/historical-wips", async (c) => {
   const refused = await requireAnyRead(c, PRODUCTION_ORDERS_READ, ["operations"]);
   if (refused) return refused;
-  const orgId = getOrgId(c);
-  // PR 7 follow-up 2026-05-21 — cache-aside snapshot. This endpoint scans
-  // every PO + every job card via fetchAllPOs() then dedups into a small
-  // distinct-WIP list; it was missed in the original PR 7 sweep. Heavy
-  // compute, tiny result — same cache-aside treatment as the other
-  // aggregation endpoints. cache_key='' (no query params).
-  const { withSnapshot } = await import("../lib/snapshot");
-  const result = await withSnapshot(
-    c.var.DB,
-    {
-      tableName: "historical_wips_snapshot",
-      sourceTables: ["production_orders", "job_cards"],
-    },
-    orgId,
-    async () => {
-      const all = await fetchAllPOs(c.var.DB, orgId);
-      type H = {
-        wipLabel: string;
-        wipKey?: string;
-        wipCode?: string;
-        wipType?: string;
-        sourcePoId: string;
-        sourceJcId: string;
-        sourcePoNo: string;
-        itemCategory: string;
-        productCode: string;
-        productName: string;
-        sizeCode: string;
-        sizeLabel: string;
-        fabricCode: string;
-        lastSeen: string;
-      };
-      const seen = new Map<string, H>();
-      for (const po of all) {
-        for (const jc of po.jobCards) {
-          if (!jc.wipLabel) continue;
-          const key = `${jc.wipLabel}::${jc.wipKey ?? ""}::${po.sizeCode}::${po.fabricCode}`;
-          const prev = seen.get(key);
-          if (!prev || (po.createdAt || "") > (prev.lastSeen || "")) {
-            seen.set(key, {
-              wipLabel: jc.wipLabel,
-              wipKey: jc.wipKey,
-              wipCode: jc.wipCode,
-              wipType: jc.wipType,
-              sourcePoId: po.id,
-              sourceJcId: jc.id,
-              sourcePoNo: po.poNo,
-              itemCategory: po.itemCategory,
-              productCode: po.productCode,
-              productName: po.productName,
-              sizeCode: po.sizeCode,
-              sizeLabel: po.sizeLabel,
-              fabricCode: po.fabricCode,
-              lastSeen: po.createdAt || "",
-            });
-          }
-        }
-      }
-      const list = Array.from(seen.values()).sort((a, b) => {
-        if (a.lastSeen !== b.lastSeen) return a.lastSeen > b.lastSeen ? -1 : 1;
-        return a.wipLabel.localeCompare(b.wipLabel);
-      });
-      return { success: true, data: list };
-    },
-  );
-  return c.json(result);
+  return stockItemList(c, loadHistoricalWips);
 });
-
-// ---------------------------------------------------------------------------
-// GET /api/production-orders/historical-fgs
-// ---------------------------------------------------------------------------
 app.get("/historical-fgs", async (c) => {
   const refused = await requireAnyRead(c, PRODUCTION_ORDERS_READ, ["operations"]);
   if (refused) return refused;
-  const orgId = getOrgId(c);
-  // PR 7 follow-up 2026-05-21 — cache-aside snapshot (see historical-wips
-  // above). Scans every PO via fetchAllPOs() then dedups into a small
-  // distinct-FG list; missed in the original PR 7 sweep.
-  const { withSnapshot } = await import("../lib/snapshot");
-  const result = await withSnapshot(
-    c.var.DB,
-    {
-      tableName: "historical_fgs_snapshot",
-      sourceTables: ["production_orders", "job_cards"],
-    },
-    orgId,
-    async () => {
-      const all = await fetchAllPOs(c.var.DB, orgId);
-      type H = {
-        sourcePoId: string;
-        sourcePoNo: string;
-        itemCategory: string;
-        productCode: string;
-        productName: string;
-        sizeCode: string;
-        sizeLabel: string;
-        fabricCode: string;
-        lastSeen: string;
-      };
-      const seen = new Map<string, H>();
-      for (const po of all) {
-        const key = `${po.productCode}::${po.sizeCode}::${po.fabricCode}`;
-        const prev = seen.get(key);
-        if (!prev || (po.createdAt || "") > (prev.lastSeen || "")) {
-          seen.set(key, {
-            sourcePoId: po.id,
-            sourcePoNo: po.poNo,
-            itemCategory: po.itemCategory,
-            productCode: po.productCode,
-            productName: po.productName,
-            sizeCode: po.sizeCode,
-            sizeLabel: po.sizeLabel,
-            fabricCode: po.fabricCode,
-            lastSeen: po.createdAt || "",
-          });
-        }
-      }
-      const list = Array.from(seen.values()).sort((a, b) => {
-        if (a.lastSeen !== b.lastSeen) return a.lastSeen > b.lastSeen ? -1 : 1;
-        return a.productName.localeCompare(b.productName);
-      });
-      return { success: true, data: list };
-    },
-  );
-  return c.json(result);
+  return stockItemList(c, loadHistoricalFgs);
 });
 
 // ---------------------------------------------------------------------------
@@ -1534,6 +1298,7 @@ app.get("/historical-fgs", async (c) => {
 // for FG mode), resets worker-side state, generates a placeholder SOH SO,
 // and creates a new PO linked to it.
 // ---------------------------------------------------------------------------
+app.use("/stock", sheetsLookAfterSave);
 app.post("/stock", async (c) => {
   const denied = await requirePermission(c, "production-orders", "create");
   if (denied) return denied;
@@ -1624,7 +1389,7 @@ app.post("/stock", async (c) => {
   }
 
   const nowIso = new Date().toISOString();
-  const today = nowIso.split("T")[0];
+  const today = todayYmdMY();
 
   // Generate SOH + new SO row.
   const sohNo = await nextSOHNumber(db);
@@ -1733,6 +1498,7 @@ app.post("/stock", async (c) => {
 // the diffs in either mode, so the caller can verify scope before
 // committing.
 // ---------------------------------------------------------------------------
+app.use("/resync-po-numbers", sheetsLookAfterSave);
 app.post("/resync-po-numbers", async (c) => {
   const denied = await requirePermission(c, "production-orders", "update");
   if (denied) return denied;
@@ -1844,7 +1610,7 @@ app.post("/resync-po-numbers", async (c) => {
 // scan-time resolver in routes/public-rack-qr.ts (resolvePackingCard): narrow the
 // PO's PACKING cards to the one whose wipLabel CONTAINS the short box label, else
 // the sole PACKING card — and lazily mints that card's unguessable 64-hex
-// qr_token (getOrCreateJobCardQrToken). The printed QR then encodes /p/<token>
+// qr_token (packing-rack-tokens.ts). The printed QR then encodes /p/<token>
 // instead of the /worker/scan deep link, so a storekeeper with no Worker-Portal
 // PIN can still set the rack. Minting lives ONLY here (behind read auth — same
 // gate as "show me the QR" on the DO qr-token endpoint); the public route only
@@ -1932,6 +1698,67 @@ app.get("/packing-rack-tokens", async (c) => {
 // B-flow piece-pic FIFO routing + sticker binding.
 // ---------------------------------------------------------------------------
 
+/** Goods of an order this scan finished. The scan itself is saved by now, so the
+ *  worker must not be told that it failed: goods that cannot be posted this
+ *  minute are posted by the five-minute job (lib/finish-left-orders.ts). */
+async function postScannedOrder(db: D1Database, poId: string): Promise<void> {
+  try {
+    await postProductionOrderCompletion(db, poId);
+  } catch (err) {
+    console.error("[postProductionOrderCompletion] scan path failed", {
+      poId,
+      err: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+/** Packing of this order was just finished by a scan: its open Fibre goes with it. */
+async function finishFibreOf(c: Context<Env>, db: D1Database, poId: string): Promise<void> {
+  for (const { po, card } of await finishFibreWithPacking(db, [poId], { strict: true })) {
+    scheduleFireAndForget(c, fireAndForgetSyncJc(c, card, po));
+  }
+}
+
+/** Status and progress of the order after a scan; null = could not be worked out.
+ *  What a second try can do is thrown, so the phone tries again: the cards are saved,
+ *  and the order is worked out from them. */
+async function rollUpScanned(db: D1Database, poId: string) {
+  try {
+    return await recomputePoStatusAndProgress(db, poId);
+  } catch (err) {
+    throwIfCanTryAgain(err);
+    console.error("[recomputePoStatusAndProgress] scan path failed", {
+      poId,
+      err: err instanceof Error ? err.message : String(err),
+    });
+    return null;
+  }
+}
+
+/** For a scan that finds its card finished and goes no further. The scan that finished
+ *  it may have been cut off after the card was saved (the phone then says "try
+ *  again"), so what follows for the order is done here once more. Harmless when it is
+ *  all there already. */
+async function followUpAgain(
+  c: Context<Env>,
+  db: D1Database,
+  po: ProductionOrderRow,
+  cards: JobCardRow[],
+  workerId: string,
+): Promise<void> {
+  const lately = cards.filter(finishedLately);
+  if (lately.length === 0) return;
+  try {
+    await bumpWorkers(db, [workerId]);
+    if (lately.some((x) => (x.departmentCode || "").toUpperCase() === "PACKING")) await finishFibreOf(c, db, po.id);
+    if (po.isStock) for (const x of lately) await syncStockPiece(db, scanOrgId(c), x.id);
+    await settleOrder(db, po.id);
+  } catch (err) {
+    throwIfCanTryAgain(err);
+    console.error("[followUpAgain] failed", { poId: po.id, err: err instanceof Error ? err.message : String(err) });
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Pillow carton fan-out (owner 2026-11-20: 「pillow 全部都一箱」). The carton's
 // packing sticker carries ONE pillow's card; when that card completes, the
@@ -1940,8 +1767,9 @@ app.get("/packing-rack-tokens", async (c) => {
 // COMPLETED with today's Malaysia date, the WIP inventory change + labour
 // posting run per card, and each PO's status rolls up (FG units + the SO / CO
 // cascade on completion). Cards already done, BLOCKED or CANCELLED are left
-// alone, and so are ON_HOLD / CANCELLED orders. Never throws into the scan:
-// the scanned pillow is already saved, so a failure here is logged.
+// alone, and so are ON_HOLD / CANCELLED orders. The scanned pillow is already
+// saved: a failure here is logged, or thrown when the phone can try again, and
+// the next scan of the carton goes on with the pillows that are left.
 // ---------------------------------------------------------------------------
 async function completeCartonPillows(
   c: Context<Env>,
@@ -1957,7 +1785,7 @@ async function completeCartonPillows(
   if (!orderCol || !orderId) return;
   try {
     // Same self-apply guard as the scan endpoints before a completedAt write.
-    await ensureJobCardCompletedAt(db);
+    await readyToFinishCards(db);
     // qr_token is minted only when a card's OWN packing sticker is printed.
     await ensureJobCardQrTokenColumn(db);
     const sibs = await db
@@ -1982,18 +1810,16 @@ async function completeCartonPillows(
         .bind(sib.id)
         .all<JobCardRow>();
       let touched = false;
+      if ((cards.results ?? []).length === 0 && sib.status !== "COMPLETED") {
+        // Packed already: by a scan that was cut off before it came to the order?
+        const packed = await db
+          .prepare("SELECT status, completedDate FROM job_cards WHERE productionOrderId = ? AND departmentCode = 'PACKING'")
+          .bind(sib.id)
+          .all<JobCardRow>();
+        touched = (packed.results ?? []).some(finishedLately);
+      }
       for (const jc of cards.results ?? []) {
         const slots = await ensurePiecePicsForJc(db, jc);
-        for (const s of slots) {
-          if (s.pic1Id) continue;
-          await db
-            .prepare(
-              `UPDATE piece_pics SET pic1Id = ?, pic1Name = ?, completedAt = ?, lastScanAt = ?
-                WHERE id = ? AND (pic1Id IS NULL OR pic1Id = '')`,
-            )
-            .bind(worker.id, worker.name, nowIso, nowIso, s.id)
-            .run();
-        }
         const merged: JobCardRow = {
           ...jc,
           status: "COMPLETED",
@@ -2003,33 +1829,44 @@ async function completeCartonPillows(
           pic1Id: jc.pic1Id || worker.id,
           pic1Name: jc.pic1Id ? jc.pic1Name : worker.name,
         };
-        const won = await db
-          .prepare(
-            `UPDATE job_cards SET status = ?, completedDate = ?, completedAt = ?, overdue = ?,
-               pic1Id = ?, pic1Name = ?, updated_at = NOW()
-             WHERE id = ? AND status NOT IN ('COMPLETED','TRANSFERRED')`,
-          )
-          .bind("COMPLETED", today, readCompletedAt(merged), "COMPLETED", merged.pic1Id, merged.pic1Name ?? "", jc.id)
-          .run();
-        // A racing scan completed this pillow first; it runs the cascade.
-        if (Number(won.meta?.changes ?? 0) === 0) continue;
-        await recordScanEvents(db, jc, merged, { workerName: worker.name, sessionUserId });
-        const siblings = await db
-          .prepare("SELECT * FROM job_cards WHERE productionOrderId = ?")
-          .bind(sib.id)
-          .all<JobCardRow>();
-        await applyWipInventoryChange(db, sib, merged, "COMPLETED", siblings.results ?? [], jc.status, {
-          orgId: scanOrgId(c),
-          source: "SCAN",
+        const people = [worker.id, jc.pic1Id, jc.pic2Id, ...slots.flatMap((s) => [s.pic1Id, s.pic2Id])];
+        const material = await materialOf(db, sib.id);
+        const won = await savedWhole(db, async (tx) => {
+          const siblings = await lockCardsOf(tx, sib, jc);
+          for (const s of slots) {
+            if (s.pic1Id) continue;
+            await tx
+              .prepare(
+                `UPDATE piece_pics SET pic1Id = ?, pic1Name = ?, completedAt = ?, lastScanAt = ?
+                  WHERE id = ? AND (pic1Id IS NULL OR pic1Id = '')`,
+              )
+              .bind(worker.id, worker.name, nowIso, nowIso, s.id)
+              .run();
+          }
+          const res = await tx
+            .prepare(
+              `UPDATE job_cards SET status = ?, completedDate = ?, completedAt = ?, overdue = ?,
+                 pic1Id = ?, pic1Name = ?, updated_at = NOW()
+               WHERE id = ? AND status NOT IN ('COMPLETED','TRANSFERRED')`,
+            )
+            .bind("COMPLETED", today, readCompletedAt(merged), "COMPLETED", merged.pic1Id, merged.pic1Name ?? "", jc.id)
+            .run();
+          // Also when the race was lost: the pieces above may carry this worker now.
+          await whenSaved(tx, (saved) => bumpWorkers(saved, people));
+          // A racing scan completed this pillow first; it runs the cascade.
+          if (!changed(res)) return false;
+          await recordScanEvents(tx, jc, merged, { workerName: worker.name, sessionUserId });
+          await postFinishedCard(tx, { po: sib, card: merged, cards: siblings, before: jc.status, orgId: scanOrgId(c), source: "SCAN", material });
+          return true;
         });
-        await postJobCardLabor(db, jc.id, sib.id);
-        await consumeRmForScannedJc(db, sib.id, merged);
+        if (!won) continue;
         touched = true;
       }
       if (!touched) continue;
+      await finishFibreOf(c, db, sib.id);
       const after = await recomputePoStatusAndProgress(db, sib.id);
       if (after?.after?.status === "COMPLETED") {
-        await postProductionOrderCompletion(db, sib.id);
+        await postScannedOrder(db, sib.id);
         await cascadePoCompletionToSO(db, [sib.salesOrderId]);
         await cascadePoCompletionToCO(db, [sib.consignmentOrderId]);
       }
@@ -2037,12 +1874,15 @@ async function completeCartonPillows(
     await cascadeUpholsteryToSO(db, po.id);
     await cascadeUpholsteryToCO(db, po.id);
   } catch (err) {
+    throwIfCanTryAgain(err);
     console.error("[completeCartonPillows] fan-out failed", {
       poId: po.id,
       err: err instanceof Error ? err.message : String(err),
     });
   }
 }
+
+for (const route of ["scan-complete", "scan-complete-dept", "scan-complete-shared"]) app.use(`/:id/${route}`, answerTryAgain);
 
 app.post("/:id/scan-complete", async (c) => {
   // Two auth paths (mirrors scan-complete-dept): a dashboard user goes through
@@ -2067,7 +1907,7 @@ app.post("/:id/scan-complete", async (c) => {
     .bind(scannedId)
     .first<ProductionOrderRow>();
   if (!scannedPo) {
-    return c.json({ success: false, error: "Production order not found" }, 404);
+    return c.json({ success: false, code: "ORDER_GONE", error: "Production order not found" }, 404);
   }
 
   // ---- ON_HOLD / CANCELLED scan block ---------------------------------------
@@ -2149,14 +1989,14 @@ app.post("/:id/scan-complete", async (c) => {
     .bind(jobCardId, scannedId)
     .first<JobCardRow>();
   if (!scannedJc) {
-    return c.json({ success: false, error: "Job card not found" }, 404);
+    return c.json({ success: false, code: "CARD_GONE", error: "Job card not found" }, 404);
   }
 
-  // Owner 2026-11-17: on the worker phone a card completes only after the
-  // worker punched in and scanned this department's QR today (outsource
-  // exempt). src/api/lib/scan-gate.ts. The office scanner is not gated.
+  // On the worker phone, somebody who is on shift completes cards of the
+  // department they scanned last; off shift any card goes (owner 2026-12-27).
+  // src/api/lib/scan-gate.ts. The office scanner is not gated.
   if (!ctxUserId) {
-    const gateFail = await checkWorkerScanGate(db, workerId, scannedJc.departmentCode);
+    const gateFail = await checkWorkerScanGate(db, workerId, scannedJc.departmentCode ?? "");
     if (gateFail) return c.json({ success: false, ...gateFail }, 409);
   }
   // Worker-token scan-complete is open to ALL departments (Wei Siang
@@ -2171,7 +2011,7 @@ app.post("/:id/scan-complete", async (c) => {
     .bind(workerId)
     .first<{ id: string; name: string; isOutsource: unknown }>();
   if (!worker) {
-    return c.json({ success: false, error: "Worker not found" }, 400);
+    return c.json({ success: false, code: "WORKER_GONE", error: "Worker not found" }, 400);
   }
   // Two people reported on one phone (production order barcode): the second
   // passes the same check as if they had scanned the card themselves.
@@ -2239,25 +2079,26 @@ app.post("/:id/scan-complete", async (c) => {
       const cutJc = pairSibs.find((j) => j.id === cut.id);
       if (!cutJc) continue;
       await ensurePiecePicsForJc(db, cutJc);
-      const cutSlots = await db
-        .prepare("SELECT * FROM piece_pics WHERE jobCardId = ?")
-        .bind(cutJc.id)
-        .all<PiecePicRow>();
-      // The same person cut and glued — that is the whole rule — so PIC1 of
-      // every open piece is the scanning worker, exactly as the Foam Cutting
-      // schedule barcode would have recorded it.
-      for (const slot of cutSlots.results ?? []) await claimPieceSlot(db, slot.id, worker, pairNowIso);
-      const cutRoll = await rollupScannedCard(db, cutJc, { nowIso: pairNowIso, today: pairToday, startCard: true });
-      await recordScanEvents(db, cutRoll.eventsBefore, cutRoll.mergedJc, {
-        workerName: worker.name,
-        sessionUserId: ctxUserId,
+      const cutRoll = await finishScannedCard(db, {
+        po: scannedPo,
+        card: cutJc,
+        nowIso: pairNowIso,
+        today: pairToday,
+        orgId: scanOrgId(c),
+        by: { workerName: worker.name, sessionUserId: ctxUserId },
+        fill: async (tx) => {
+          const cutSlots = await tx
+            .prepare("SELECT * FROM piece_pics WHERE jobCardId = ?")
+            .bind(cutJc.id)
+            .all<PiecePicRow>();
+          // The same person cut and glued — that is the whole rule — so PIC1 of
+          // every open piece is the scanning worker, exactly as the Foam Cutting
+          // schedule barcode would have recorded it.
+          for (const slot of cutSlots.results ?? []) await claimPieceSlot(tx, slot.id, worker, pairNowIso);
+          return { startCard: true };
+        },
       });
-      scheduleFireAndForget(c, fireAndForgetSyncJc(c, cutRoll.mergedJc, scannedPo));
-      if (cutRoll.jcJustCompleted) {
-        await applyWipInventoryChange(db, scannedPo, cutRoll.mergedJc, "COMPLETED", pairSibs, cutJc.status, { orgId: scanOrgId(c), source: "SCAN" });
-        await postJobCardLabor(db, cutRoll.mergedJc.id, scannedId);
-        await consumeRmForScannedJc(db, scannedId, cutRoll.mergedJc);
-      }
+      if (cutRoll) scheduleFireAndForget(c, fireAndForgetSyncJc(c, cutRoll.mergedJc, scannedPo));
     }
   }
   // ---- Upstream sequence lock (owner 2026-09-06) --------------------------
@@ -2341,6 +2182,7 @@ app.post("/:id/scan-complete", async (c) => {
     return c.json(
       {
         success: false,
+        code: "STICKER_PIECE_GONE",
         error: `This sticker is for piece ${pieceNo}, which isn't on this job card (it has ${slots.length}). Re-print the sticker.`,
       },
       400,
@@ -2362,17 +2204,10 @@ app.post("/:id/scan-complete", async (c) => {
   // scan — PIC1 of every still-open piece becomes the scanning worker — instead
   // of one piece per scan. The 2-PIC co-sign / debounce / PIC_FULL guards are
   // per-piece QR-sticker concepts and are skipped for the whole-card path. The
-  // rollup + cascades below are shared by both paths. Timestamps + assignedSlot
-  // are hoisted here so both fill branches and the rollup share them.
+  // rollup + cascades below are shared by both paths.
   const wholeCard = body?.completeWholeCard === true;
   const nowIso = new Date().toISOString();
   const today = todayYmdMY();
-  let assignedSlot: 1 | 2 = 1;
-  let newCompletedAt: string | null = target.slot.completedAt ?? null;
-  // Barcode (whole-card) feedback parity with QR: did THIS scan actually
-  // complete anything, or was the row already done? Drives the ✓ card's
-  // "already complete · by <who>" vs a fresh green tick.
-  let wholeCardAlreadyComplete = false;
 
   // Pillow carton re-scan (owner 2026-11-20: 「scan了一次scan完」): the carton's
   // own pillow may already be done (scanned before, or completed by hand), so
@@ -2384,6 +2219,19 @@ app.post("/:id/scan-complete", async (c) => {
     (target.jc.status === "COMPLETED" || target.jc.status === "TRANSFERRED");
   if (cartonCardDone) {
     await completeCartonPillows(c, db, target.po, worker, nowIso, today, ctxUserId);
+  }
+
+  // The same worker's second try, after an answer that said so.
+  if (!wholeCard && (target.slot.pic1Id === worker.id || target.slot.pic2Id === worker.id)) {
+    await followUpAgain(c, db, target.po, [target.jc], worker.id);
+    await closeHeldIssuesWhenDone(db, {
+      orgId: scanOrgId(c),
+      productionOrderId: target.po.id,
+      workerId: worker.id,
+      officeUserId: officeUserIdFrom(ctxUserId),
+      scan: toSubmittedScan(c.req.path, body),
+      loadTarget: async () => singleCardTarget(target.jc.id, target.slot.pieceNo),
+    });
   }
 
   // Same-worker guard.
@@ -2475,101 +2323,87 @@ app.post("/:id/scan-complete", async (c) => {
     return c.json(pendingApprovalReply(target.jc.departmentCode ?? "", worker.name), 202);
   }
 
-  // Fill the piece slot(s).
-  if (wholeCard) {
-    // Whole-WIP completion: PIC1 of every still-open piece → the scanning
-    // worker. Idempotent — a piece already signed off keeps its existing PIC.
-    // Count pieces THIS scan fills: zero ⇒ the row was already done (re-scan,
-    // or a second worker after the first already finished it) → the ✓ card
-    // shows "already complete · by <first worker>", matching QR.
-    let filledPic1 = 0;
-    let filledPic2 = 0;
-    for (const s of slots) {
-      // 2-PIC co-sign on the WHOLE-ROW barcode (owner 2026-06-27 "two people
-      // scan the barcode = two PICs"): a second, different worker becomes PIC2
-      // on every piece; a 3rd worker is a no-op (both places full).
-      const took = await claimPieceSlot(db, s.id, worker, nowIso);
-      if (took === 1) filledPic1++;
-      else if (took === 2) filledPic2++;
-      if (took === 1 && second) await claimPieceSlot(db, s.id, second, nowIso);
-    }
-    const filledNow = filledPic1 + filledPic2;
-    wholeCardAlreadyComplete = filledNow === 0;
-    newCompletedAt = nowIso;
-    // This scan filled PIC2-only ⇒ it was the second worker (show slot 2);
-    // otherwise it opened/filled PIC1 (slot 1).
-    assignedSlot = filledPic2 > 0 && filledPic1 === 0 ? 2 : 1;
-  } else {
-    // Per-piece (QR sticker) fill — one slot per scan, 2-PIC co-sign. The
-    // guards above read the slot a moment ago; the claim re-checks in SQL, so
-    // a worker who loses PIC1 to a simultaneous scan co-signs as PIC2 instead
-    // of overwriting it, and one who finds both places gone is told so.
-    const took = await claimPieceSlot(db, target.slot.id, worker, nowIso);
-    if (took === 0) {
-      const freshJc = await fetchPO(db, target.po.id);
-      const jcOut = freshJc?.jobCards.find((j) => j.id === target.jc.id);
-      return c.json(
-        {
-          success: false,
-          // The claim took no place: a scan a moment ago (another worker's,
-          // or this worker's own second tap) got there first.
-          error: "This piece was just scanned. Both PIC places are taken, or you already hold one.",
-          code: "PIC_FULL",
-          data: { jobCard: jcOut, pieceNo: target.slot.pieceNo },
-        },
-        400,
-      );
-    }
-    assignedSlot = took;
-    if (took === 1) newCompletedAt = nowIso;
-  }
-
-  // Rollup: one scanned piece marks the JC COMPLETED (whole-WIP rule).
-  const rollup = await rollupScannedCard(db, target.jc, {
+  // The pieces, the card and everything behind it: all of it is stored, or none.
+  const rollup = await finishScannedCard(db, {
+    po: target.po,
+    card: target.jc,
     nowIso,
     today,
-    startCard: assignedSlot === 1,
+    orgId: scanOrgId(c),
+    by: { workerName: worker.name, sessionUserId: ctxUserId },
+    fill: async (tx) => {
+      // Fill the piece slot(s).
+      if (wholeCard) {
+        // Whole-WIP completion: PIC1 of every still-open piece → the scanning
+        // worker. Idempotent — a piece already signed off keeps its existing PIC.
+        // Count pieces THIS scan fills: zero ⇒ the row was already done (re-scan,
+        // or a second worker after the first already finished it) → the ✓ card
+        // shows "already complete · by <first worker>", matching QR.
+        let filledPic1 = 0;
+        let filledPic2 = 0;
+        for (const s of slots) {
+          // 2-PIC co-sign on the WHOLE-ROW barcode (owner 2026-06-27 "two people
+          // scan the barcode = two PICs"): a second, different worker becomes PIC2
+          // on every piece; a 3rd worker is a no-op (both places full).
+          const took = await claimPieceSlot(tx, s.id, worker, nowIso);
+          if (took === 1) filledPic1++;
+          else if (took === 2) filledPic2++;
+          if (took === 1 && second) await claimPieceSlot(tx, s.id, second, nowIso);
+        }
+        // This scan filled PIC2-only ⇒ it was the second worker (show slot 2);
+        // otherwise it opened/filled PIC1 (slot 1).
+        const assignedSlot: 1 | 2 = filledPic2 > 0 && filledPic1 === 0 ? 2 : 1;
+        return { assignedSlot, startCard: assignedSlot === 1, tookNone: filledPic1 + filledPic2 === 0 };
+      }
+      // Per-piece (QR sticker) fill — one slot per scan, 2-PIC co-sign. The
+      // guards above read the slot a moment ago; the claim re-checks in SQL, so
+      // a worker who loses PIC1 to a simultaneous scan co-signs as PIC2 instead
+      // of overwriting it, and one who finds both places gone is told so.
+      const took = await claimPieceSlot(tx, target.slot.id, worker, nowIso);
+      if (took === 0) return null;
+      // Fibre that was finished with Packing has nobody's name yet: one sticker
+      // signs the whole line (owner 2026-12-27).
+      if (took === 1 && slots.every((s) => !s.pic1Id) && (await finishedWithPacking(tx, target.jc))) {
+        for (const s of slots) if (s.id !== target.slot.id) await claimPieceSlot(tx, s.id, worker, nowIso);
+      }
+      return { assignedSlot: took, startCard: took === 1, tookNone: false };
+    },
   });
-  const { slotList, mergedJc, eventsBefore } = rollup;
+  if (!rollup) {
+    const freshJc = await fetchPO(db, target.po.id);
+    const jcOut = freshJc?.jobCards.find((j) => j.id === target.jc.id);
+    return c.json(
+      {
+        success: false,
+        // The claim took no place: a scan a moment ago (another worker's,
+        // or this worker's own second tap) got there first.
+        error: "This piece was just scanned. Both PIC places are taken, or you already hold one.",
+        code: "PIC_FULL",
+        data: { jobCard: jcOut, pieceNo: target.slot.pieceNo },
+      },
+      400,
+    );
+  }
+  const { assignedSlot } = rollup.filled;
+  // Barcode (whole-card) feedback parity with QR: did THIS scan actually
+  // complete anything, or was the row already done? Drives the ✓ card's
+  // "already complete · by <who>" vs a fresh green tick.
+  const wholeCardAlreadyComplete = wholeCard && rollup.filled.tookNone;
+  const newCompletedAt: string | null = wholeCard || assignedSlot === 1 ? nowIso : (target.slot.completedAt ?? null);
+  const { slotList, mergedJc, jcJustCompleted } = rollup;
   // Distinct people credited on this card's pieces — the "by <who>" line on the
   // ✓ card so a barcode completion reads exactly like a QR one.
   const wholeCardCompletedBy = [
     ...new Set(slotList.map((s) => s.pic1Name).filter((n): n is string => !!n)),
   ];
 
-  const jcJustCompleted = rollup.jcJustCompleted;
-
-  await recordScanEvents(db, eventsBefore, mergedJc, {
-    workerName: worker.name,
-    sessionUserId: ctxUserId,
-  });
-
   // Google Sheets sync — fire-and-forget. Mirror the scan-complete JC row
   // to its dept tab. Helper silently no-ops when the SA key is missing.
   scheduleFireAndForget(c, fireAndForgetSyncJc(c, mergedJc, target.po));
 
-  // If JC just completed, emit WIP inventory update.
-  if (jcJustCompleted) {
-    const siblings = await db
-      .prepare("SELECT * FROM job_cards WHERE productionOrderId = ?")
-      .bind(target.po.id)
-      .all<JobCardRow>();
-    // Scan path is forward-only (jcJustCompleted is computed from a
-    // prevStatus that wasn't COMPLETED/TRANSFERRED). Pass target.jc.status
-    // for completeness so the cascade's wasDone gate evaluates correctly.
-    await applyWipInventoryChange(
-      db,
-      target.po,
-      mergedJc,
-      "COMPLETED",
-      siblings.results ?? [],
-      target.jc.status,
-      { orgId: scanOrgId(c), source: "SCAN" },
-    );
-
-    // F2 — labor cost posting (idempotent per jobCardId).
-    await postJobCardLabor(db, mergedJc.id, target.po.id);
-    await consumeRmForScannedJc(db, target.po.id, mergedJc);
+  // A card found done was perhaps finished by a scan that was cut off here.
+  if ((target.jc.departmentCode || "").toUpperCase() === "PACKING" && (jcJustCompleted || finishedLately(target.jc))) {
+    await finishFibreOf(c, db, target.po.id);
   }
 
   // PO progress rollup. currentDepartment is refreshed here (with a SOFA
@@ -2578,35 +2412,13 @@ app.post("/:id/scan-complete", async (c) => {
   // mutation site.
   await refreshCurrentDepartment(db, target.po.id, nowIso);
 
-  let scanRecomputed: Awaited<ReturnType<typeof recomputePoStatusAndProgress>> | null = null;
-  // RETRY the rollup. The JC is already persisted COMPLETED above, so if this
-  // throws and we give up on the first try, the PO status/progress + the SO/CO
-  // cascade (gated on `allDone` below) silently never run — the card reads done
-  // but the order stays stuck, and we still return success (Wei Siang 2026-06-17).
-  // recomputePoStatusAndProgress is idempotent, so re-running it after a
-  // transient DB blip is safe. 3 attempts; a persistent failure is logged loudly
-  // (every attempt) so the stuck PO is findable rather than invisible.
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    try {
-      scanRecomputed = await recomputePoStatusAndProgress(db, target.po.id);
-      break;
-    } catch (err) {
-      console.error(
-        `[recomputePoStatusAndProgress] scan path failed (attempt ${attempt}/3)`,
-        {
-          poId: target.po.id,
-          err: err instanceof Error ? err.message : String(err),
-        },
-      );
-    }
-  }
-  const allDone = scanRecomputed?.after?.status === "COMPLETED";
+  const allDone = (await rollUpScanned(db, target.po.id))?.after?.status === "COMPLETED";
 
   if (allDone) {
     // Auto-generate FG units + fg_batches row on PO completion. Runs BEFORE
     // the SO/CO cascade so order progression sees the freshly created inventory.
     // Idempotent — safe on re-entry.
-    await postProductionOrderCompletion(db, target.po.id);
+    await postScannedOrder(db, target.po.id);
     await cascadePoCompletionToSO(db, [target.po.salesOrderId]);
     // CO-parity twin — fires on POs whose parent is a CO (consignmentOrderId
     // set, salesOrderId NULL). The SO call above no-ops in that case.
@@ -2716,6 +2528,15 @@ app.get("/partial-scans", async (c) => {
   });
 });
 
+/** A sticker of a department the order has no card for: the wrong sticker, or an
+ *  order that was made again. Nothing was finished and nothing is saved. */
+const noStepHere = (dept: string) => ({
+  success: false as const,
+  code: "NO_STEP_HERE",
+  cardDept: dept,
+  error: `This order has no ${deptLabel(dept)} step. Check that it is the right sticker.`,
+});
+
 app.post("/:id/scan-complete-dept", async (c) => {
   // Two auth paths (mirrors /scan-complete): a dashboard user (userId stamped
   // by auth-middleware) is authorised via RBAC; a shop-floor worker call
@@ -2742,7 +2563,7 @@ app.post("/:id/scan-complete-dept", async (c) => {
     .bind(poId)
     .first<ProductionOrderRow>();
   if (!po) {
-    return c.json({ success: false, error: "Production order not found" }, 404);
+    return c.json({ success: false, code: "ORDER_GONE", error: "Production order not found" }, 404);
   }
   if (po.status === "ON_HOLD") {
     return c.json(
@@ -2814,12 +2635,12 @@ app.post("/:id/scan-complete-dept", async (c) => {
     .bind(workerId)
     .first<{ id: string; name: string; isOutsource: unknown }>();
   if (!worker) {
-    return c.json({ success: false, error: "Worker not found" }, 400);
+    return c.json({ success: false, code: "WORKER_GONE", error: "Worker not found" }, 400);
   }
 
-  // Owner 2026-11-17: on the worker phone a card completes only after the
-  // worker punched in and scanned this department's QR today (outsource
-  // exempt). src/api/lib/scan-gate.ts. The office scanner is not gated.
+  // On the worker phone, somebody who is on shift completes cards of the
+  // department they scanned last; off shift any card goes (owner 2026-12-27).
+  // src/api/lib/scan-gate.ts. The office scanner is not gated.
   if (!ctxUserId) {
     const gateFail = await checkWorkerScanGate(db, workerId, deptCode);
     if (gateFail) return c.json({ success: false, ...gateFail }, 409);
@@ -2839,20 +2660,8 @@ app.post("/:id/scan-complete-dept", async (c) => {
     .bind(poId, deptCode)
     .all<JobCardRow>();
   const inDept = cardsRes.results ?? [];
-  if (inDept.length === 0) {
-    const freshEmpty = await fetchPO(db, poId);
-    return c.json({
-      success: true,
-      data: {
-        deptCode,
-        completedJcIds: [],
-        completedCount: 0,
-        alreadyComplete: true,
-        workerName: worker.name,
-        po: freshEmpty,
-      },
-    });
-  }
+  // Not "already complete": the order never had this step, or it was handed over.
+  if (inDept.length === 0) return c.json(noStepHere(deptCode), 409);
 
   // Cards filled from stock have no work to credit; the others go on as usual.
   const fromStock = await stockFilledAmong(db, inDept);
@@ -2900,60 +2709,35 @@ app.post("/:id/scan-complete-dept", async (c) => {
     // if PIC1 is a DIFFERENT worker and PIC2 is open, this worker co-signs as
     // PIC2 (minutes split 50/50 at read time); a slot this worker already holds,
     // or one whose PIC1+PIC2 are both other people, is left untouched.
-    const slotsRes = await db
-      .prepare("SELECT * FROM piece_pics WHERE jobCardId = ?")
-      .bind(jc.id)
-      .all<PiecePicRow>();
-    for (const slot of slotsRes.results ?? []) {
-      await claimPieceSlot(db, slot.id, worker, nowIso);
-    }
-
-    const { mergedJc, jcJustCompleted, eventsBefore } = await rollupScannedCard(db, jc, {
+    const done = await finishScannedCard(db, {
+      po,
+      card: jc,
       nowIso,
       today,
-      startCard: true,
+      orgId: scanOrgId(c),
+      by: { workerName: worker.name, sessionUserId: ctxUserId },
+      fill: async (tx) => {
+        const slotsRes = await tx
+          .prepare("SELECT * FROM piece_pics WHERE jobCardId = ?")
+          .bind(jc.id)
+          .all<PiecePicRow>();
+        for (const slot of slotsRes.results ?? []) {
+          await claimPieceSlot(tx, slot.id, worker, nowIso);
+        }
+        return { startCard: true };
+      },
     });
-    await recordScanEvents(db, eventsBefore, mergedJc, {
-      workerName: worker.name,
-      sessionUserId: ctxUserId,
-    });
-
-    scheduleFireAndForget(c, fireAndForgetSyncJc(c, mergedJc, po));
-
-    if (jcJustCompleted) {
-      const siblings = await db
-        .prepare("SELECT * FROM job_cards WHERE productionOrderId = ?")
-        .bind(poId)
-        .all<JobCardRow>();
-      await applyWipInventoryChange(
-        db,
-        po,
-        mergedJc,
-        "COMPLETED",
-        siblings.results ?? [],
-        jc.status,
-        { orgId: scanOrgId(c), source: "SCAN" },
-      );
-      await postJobCardLabor(db, mergedJc.id, poId);
-      await consumeRmForScannedJc(db, poId, mergedJc);
-      completedJcIds.push(mergedJc.id);
-    }
+    if (!done) continue;
+    scheduleFireAndForget(c, fireAndForgetSyncJc(c, done.mergedJc, po));
+    if (done.jcJustCompleted) completedJcIds.push(done.mergedJc.id);
   }
 
   // ---- PO rollup + SO/CO cascade — run ONCE (mirror /scan-complete) ---------
   await refreshCurrentDepartment(db, poId, nowIso);
 
-  let recomputed: Awaited<ReturnType<typeof recomputePoStatusAndProgress>> | null = null;
-  try {
-    recomputed = await recomputePoStatusAndProgress(db, poId);
-  } catch (err) {
-    console.error("[recomputePoStatusAndProgress] scan-complete-dept failed", {
-      poId,
-      err: err instanceof Error ? err.message : String(err),
-    });
-  }
+  const recomputed = await rollUpScanned(db, poId);
   if (recomputed?.after?.status === "COMPLETED") {
-    await postProductionOrderCompletion(db, poId);
+    await postScannedOrder(db, poId);
     await cascadePoCompletionToSO(db, [po.salesOrderId]);
     await cascadePoCompletionToCO(db, [po.consignmentOrderId]);
   }
@@ -2988,17 +2772,20 @@ app.post("/:id/scan-complete-dept", async (c) => {
 // The shared Sew/Uph sticker — the EXISTING per-variant Fabric Sewing sticker
 // (one QR per sofa variant / bedframe piece). The QR carries only `po` (the
 // variant's own production order); the completing DEPARTMENT is decided by WHO
-// scans, from their Employee-Master dept coverage:
+// scans, from their Employee-Master dept coverage (on shift: from the department
+// they are in, and refused in any third one; src/api/lib/scan-gate.ts):
 //   - Sewing section (covers FAB_SEW / FAB_CUT — the cut+sew group cross within
 //     their section) → completes this variant's FABRIC SEWING. One scan fans
 //     out across every compartment card (BASE + CUSHION + ARMREST) of FAB_SEW
 //     on the PO; sewing is ALSO 2-person now (1st = pic1, 2nd different worker
 //     = pic2, minutes split 50/50) — owner 2026-06-26 removed the single-PIC
 //     rule everywhere, so the slot loop fills pic2 the same as upholstery.
-//   - Upholstery section (covers UPHOLSTERY) → completes this variant's
+//   - Everybody else → completes this variant's
 //     UPHOLSTERY, same per-PO fan-out. Upholstery MAY be shared: 1st worker =
 //     pic1, a 2nd different worker = pic2 (minutes split 50/50 at read time),
 //     a 3rd = PIC_FULL.
+// One scan finishes the card and leaves the other pieces blank (owner
+// 2026-12-26); whoever scans a blank piece later adds only their name to it.
 // Each sofa variant is its OWN production_orders row, so the (po, dept) fan-out
 // completes ONLY that variant — never a sibling variant on the same customer PO.
 // Order protection: an UPHOLSTERY scan is blocked until ALL of this variant's
@@ -3079,15 +2866,19 @@ app.post("/:id/scan-complete-shared", async (c) => {
       departmentCodes: string | null;
     }>();
   if (!worker) {
-    return c.json({ success: false, error: "Worker not found" }, 400);
+    return c.json({ success: false, code: "WORKER_GONE", error: "Worker not found" }, 400);
   }
 
-  // Owner 2026-11-17: on the worker phone a card completes only after the
-  // worker punched in and scanned a department QR today (a Sew / Upholstery section sticker: any department scan) (outsource
-  // exempt). src/api/lib/scan-gate.ts. The office scanner is not gated.
+  // Which half of the sticker this worker completes: their own section; the rule
+  // is written out below. On the worker phone somebody who is on shift completes
+  // the half they are in now, and neither from another department (Warehouse,
+  // Framing, …): the scan also says where the hours go. Off shift it always goes
+  // (owner 2026-12-27). src/api/lib/scan-gate.ts. The office scanner is not gated.
+  let targetDept = sharedScanDept(worker);
   if (!ctxUserId) {
-    const gateFail = await checkWorkerScanGate(db, workerId, null);
-    if (gateFail) return c.json({ success: false, ...gateFail }, 409);
+    const now = await sharedScanGate(db, workerId, targetDept);
+    if (now.refused) return c.json({ success: false, ...now.refused }, 409);
+    targetDept = now.dept;
   }
 
   if (await isDeadStockOrder(db, poId)) return c.json(DEAD_STOCK_LOCKED, 409);
@@ -3110,11 +2901,11 @@ app.post("/:id/scan-complete-shared", async (c) => {
   // neither named section got a 403 — wrong; they should land on UPHOLSTERY.
   // The shared sew/uph sticker resolves the department STRICTLY from the
   // worker's own section (Wei Siang 2026-06-15): a Sewing-section worker (女工部)
-  // ONLY ever completes FAB_SEW; everyone else (男工部 — Upholstery, Framing,
-  // Foam, …) completes UPHOLSTERY. It NEVER auto-jumps to Upholstery just
+  // completes FAB_SEW; everyone else (男工部 — Upholstery, Framing, Foam, …)
+  // completes UPHOLSTERY. On shift the department whose QR they scanned last says
+  // it (2026-12-27, above). It NEVER auto-jumps to Upholstery just
   // because FAB_SEW is already done — a sew scan on a full/finished card now
   // reports "already done / full", not a silent jump to the next department.
-  const targetDept = sharedScanDept(worker);
   const targetDeptLabel =
     targetDept === "FAB_SEW" ? "Fabric Sewing" : "Upholstery";
 
@@ -3123,7 +2914,7 @@ app.post("/:id/scan-complete-shared", async (c) => {
     .bind(poId)
     .first<ProductionOrderRow>();
   if (!po) {
-    return c.json({ success: false, error: "Production order not found" }, 404);
+    return c.json({ success: false, code: "ORDER_GONE", error: "Production order not found" }, 404);
   }
   if (po.status === "ON_HOLD") {
     return c.json(
@@ -3160,11 +2951,25 @@ app.post("/:id/scan-complete-shared", async (c) => {
     )
     .bind(...(wipKey ? [poId, targetDept, wipKey] : [poId, targetDept]))
     .all<JobCardRow>();
-  const cards = cardsRes.results ?? [];
+  const openCards = cardsRes.results ?? [];
+  // Nothing open any more, but one scan finished the card and left another
+  // piece blank: this person may still sign for that piece. Only their name is
+  // added; the card stays finished as it is (halfNamedCards says which cards).
+  const signOnly = openCards.length === 0;
+  const cards = signOnly
+    ? await halfNamedCards(db, { productionOrderId: poId, dept: targetDept, wipKey })
+    : openCards;
+  if (signOnly) {
+    const finished = await db
+      .prepare(`SELECT * FROM job_cards WHERE productionOrderId = ? AND departmentCode = ?${wipKey ? " AND wipKey = ?" : ""} AND status = 'COMPLETED'`)
+      .bind(...(wipKey ? [poId, targetDept, wipKey] : [poId, targetDept]))
+      .all<JobCardRow>();
+    await followUpAgain(c, db, po, finished.results ?? [], worker.id);
+  }
   // Upstream sequence lock (owner 2026-09-06). Placed AFTER the empty check
   // below would have been wrong: an already-finished compartment must still
   // report "already done", not "blocked" — the work is not being repeated.
-  if (cards.length > 0) {
+  if (!signOnly) {
     const gate = await gateFanOutSequence(db, c, poId, cards, body, worker);
     if (gate) return gate;
   }
@@ -3188,6 +2993,23 @@ app.post("/:id/scan-complete-shared", async (c) => {
         if (t && !doneBy.includes(t)) doneBy.push(t);
       }
     }
+    // Nobody on any of them: say so if it is because stock filled every one, or
+    // because the order has no such step at all.
+    let allFromStock = false;
+    if (doneBy.length === 0) {
+      const res = await db
+        .prepare(
+          wipKey
+            ? "SELECT id, status, pic1Id FROM job_cards WHERE productionOrderId = ? AND departmentCode = ? AND wipKey = ?"
+            : "SELECT id, status, pic1Id FROM job_cards WHERE productionOrderId = ? AND departmentCode = ?",
+        )
+        .bind(...(wipKey ? [poId, targetDept, wipKey] : [poId, targetDept]))
+        .all<JobCardRow>();
+      const all = res.results ?? [];
+      if (all.length === 0) return c.json(noStepHere(targetDept), 409);
+      const doneCards = all.filter((x) => x.status !== "TRANSFERRED");
+      allFromStock = doneCards.length > 0 && (await stockFilledAmong(db, doneCards)).size === doneCards.length;
+    }
     await closeHeldIssuesWhenDone(db, {
       orgId: scanOrgId(c),
       productionOrderId: poId,
@@ -3206,20 +3028,6 @@ app.post("/:id/scan-complete-shared", async (c) => {
         return fanOutTarget(doneCards.results ?? [], pieceNo ?? null);
       },
     });
-    // Nobody on any of them: say so if it is because stock filled every one.
-    let allFromStock = false;
-    if (doneBy.length === 0) {
-      const done = await db
-        .prepare(
-          wipKey
-            ? "SELECT id, status, pic1Id FROM job_cards WHERE productionOrderId = ? AND departmentCode = ? AND wipKey = ? AND status <> 'TRANSFERRED'"
-            : "SELECT id, status, pic1Id FROM job_cards WHERE productionOrderId = ? AND departmentCode = ? AND status <> 'TRANSFERRED'",
-        )
-        .bind(...(wipKey ? [poId, targetDept, wipKey] : [poId, targetDept]))
-        .all<JobCardRow>();
-      const doneCards = done.results ?? [];
-      allFromStock = doneCards.length > 0 && (await stockFilledAmong(db, doneCards)).size === doneCards.length;
-    }
     const freshEmpty = await fetchPO(db, poId);
     return c.json({
       success: true,
@@ -3238,7 +3046,7 @@ app.post("/:id/scan-complete-shared", async (c) => {
 
   // Order protection: Upholstery cannot start before this variant's Sewing is
   // fully done (every FAB_SEW card on the PO completed).
-  if (targetDept === "UPHOLSTERY") {
+  if (targetDept === "UPHOLSTERY" && !signOnly) {
     // Per-compartment order protection: this compartment's Upholstery waits on
     // ITS OWN Fabric Sewing (same wipKey), not the whole variant — so a finished
     // Divan can move to upholstery while the Headboard is still being sewn.
@@ -3246,21 +3054,15 @@ app.post("/:id/scan-complete-shared", async (c) => {
     const sewOpen = await db
       .prepare(
         wipKey
-          ? "SELECT 1 FROM job_cards WHERE productionOrderId = ? AND departmentCode = 'FAB_SEW' AND wipKey = ? AND status NOT IN ('COMPLETED','TRANSFERRED') LIMIT 1"
-          : "SELECT 1 FROM job_cards WHERE productionOrderId = ? AND departmentCode = 'FAB_SEW' AND status NOT IN ('COMPLETED','TRANSFERRED') LIMIT 1",
+          ? "SELECT id, departmentCode, status, sequence FROM job_cards WHERE productionOrderId = ? AND departmentCode = 'FAB_SEW' AND wipKey = ? AND status NOT IN ('COMPLETED','TRANSFERRED')"
+          : "SELECT id, departmentCode, status, sequence FROM job_cards WHERE productionOrderId = ? AND departmentCode = 'FAB_SEW' AND status NOT IN ('COMPLETED','TRANSFERRED')",
       )
       .bind(...(wipKey ? [poId, wipKey] : [poId]))
-      .first();
-    if (sewOpen) {
-      return c.json(
-        {
-          success: false,
-          code: "SEWING_NOT_DONE",
-          error: "Fabric Sewing for this item is not completed yet.",
-        },
-        409,
-      );
-    }
+      .all<SequenceBlocker>();
+    // Answered like every other step that is not done yet, so the phone says
+    // which piece Fabric Sewing still has to scan.
+    const blockedBy = await nameBlockers(db, sewOpen.results ?? [], poId);
+    if (blockedBy.length > 0) return upstreamRefusal(c, blockedBy, cards.map((x) => x.id));
   }
 
   const issueHandover = await checkIssueHandover(db, {
@@ -3304,75 +3106,58 @@ app.post("/:id/scan-complete-shared", async (c) => {
   // a 3rd different worker is rejected with PIC_FULL.
   for (const card of cards) {
     await ensurePiecePicsForJc(db, card);
-    const slotsRes = await db
-      .prepare("SELECT * FROM piece_pics WHERE jobCardId = ?")
-      .bind(card.id)
-      .all<PiecePicRow>();
-    // Per-piece: a "wk" sticker carries p=<pieceNo>, so bind ONLY that physical
-    // piece's slot. Without pieceNo (legacy sticker) fill every slot at once.
-    // Either way ONE filled slot completes the card (whole-WIP rule, owner
-    // 2026-12-26); a card this scan filled nothing on is left alone.
-    const slotsToFill =
-      pieceNo != null
-        ? (slotsRes.results ?? []).filter((s) => s.pieceNo === pieceNo)
-        : (slotsRes.results ?? []);
-    let filled = false;
-    for (const slot of slotsToFill) {
-      // BOTH FAB_SEW and UPHOLSTERY are 2-person (Wei Siang 2026-06-15): a 2nd
-      // worker joins as pic2, minutes split 50/50 at read time.
-      const took = await claimPieceSlot(db, slot.id, worker, nowIso);
-      if (took !== 0) {
-        filled = true;
-        continue;
-      }
-      // Took nothing: either this worker already holds it (no-op), or both
-      // places belong to OTHER people → this dept's 2 places are full. Judge
-      // from the row as it is now, not the read before the claim.
-      const now = await db
-        .prepare("SELECT pic1Id, pic2Id FROM piece_pics WHERE id = ?")
-        .bind(slot.id)
-        .first<{ pic1Id: string | null; pic2Id: string | null }>();
-      if (now?.pic1Id && now.pic2Id && now.pic1Id !== worker.id && now.pic2Id !== worker.id) {
-        anyPicFull = true;
-      }
-    }
-    if (filled) anyFilled = true;
-
-    // `write: filled` — a scan that took no place leaves the card alone (it
-    // used to be written only `if (filled || jcJustCompleted)`).
-    const { mergedJc, jcJustCompleted, piecePeople, eventsBefore } = await rollupScannedCard(db, card, {
+    const done = await finishScannedCard(db, {
+      po,
+      card,
       nowIso,
       today,
-      startCard: filled,
-      write: filled,
+      orgId: scanOrgId(c),
+      by: { workerName: worker.name, sessionUserId: ctxUserId },
+      fill: async (tx) => {
+        const slotsRes = await tx
+          .prepare("SELECT * FROM piece_pics WHERE jobCardId = ?")
+          .bind(card.id)
+          .all<PiecePicRow>();
+        // Per-piece: a "wk" sticker carries p=<pieceNo>, so bind ONLY that physical
+        // piece's slot. Without pieceNo (legacy sticker) fill every slot at once.
+        // Either way ONE filled slot completes the card (whole-WIP rule, owner
+        // 2026-12-26); a card this scan filled nothing on is left alone.
+        const slotsToFill =
+          pieceNo != null
+            ? (slotsRes.results ?? []).filter((s) => s.pieceNo === pieceNo)
+            : (slotsRes.results ?? []);
+        let filled = false;
+        let picFull = false;
+        for (const slot of slotsToFill) {
+          // BOTH FAB_SEW and UPHOLSTERY are 2-person (Wei Siang 2026-06-15): a 2nd
+          // worker joins as pic2, minutes split 50/50 at read time.
+          const took = await claimPieceSlot(tx, slot.id, worker, nowIso);
+          if (took !== 0) {
+            filled = true;
+            continue;
+          }
+          // Took nothing: either this worker already holds it (no-op), or both
+          // places belong to OTHER people → this dept's 2 places are full. Judge
+          // from the row as it is now, not the read before the claim.
+          const now = await tx
+            .prepare("SELECT pic1Id, pic2Id FROM piece_pics WHERE id = ?")
+            .bind(slot.id)
+            .first<{ pic1Id: string | null; pic2Id: string | null }>();
+          if (now?.pic1Id && now.pic2Id && now.pic1Id !== worker.id && now.pic2Id !== worker.id) {
+            picFull = true;
+          }
+        }
+        // `write: filled` — a scan that took no place leaves the card alone.
+        return { startCard: filled, write: filled, picFull };
+      },
     });
+    if (!done) continue;
+    const { filled: { write: filled, picFull }, mergedJc, jcJustCompleted, piecePeople } = done;
+    if (picFull) anyPicFull = true;
+    if (filled) anyFilled = true;
     for (const p of piecePeople) if (p.id) completedBy.set(p.id, p.name);
-    if (filled || jcJustCompleted) {
-      await recordScanEvents(db, eventsBefore, mergedJc, {
-        workerName: worker.name,
-        sessionUserId: ctxUserId,
-      });
-      scheduleFireAndForget(c, fireAndForgetSyncJc(c, mergedJc, po));
-    }
-
-    if (jcJustCompleted) {
-      const siblings = await db
-        .prepare("SELECT * FROM job_cards WHERE productionOrderId = ?")
-        .bind(poId)
-        .all<JobCardRow>();
-      await applyWipInventoryChange(
-        db,
-        po,
-        mergedJc,
-        "COMPLETED",
-        siblings.results ?? [],
-        card.status,
-        { orgId: scanOrgId(c), source: "SCAN" },
-      );
-      await postJobCardLabor(db, mergedJc.id, poId);
-      await consumeRmForScannedJc(db, poId, mergedJc);
-      completedJcIds.push(mergedJc.id);
-    }
+    if (filled) scheduleFireAndForget(c, fireAndForgetSyncJc(c, mergedJc, po));
+    if (jcJustCompleted) completedJcIds.push(mergedJc.id);
   }
 
   const completedByNames = [...completedBy.values()].filter(Boolean);
@@ -3420,25 +3205,19 @@ app.post("/:id/scan-complete-shared", async (c) => {
   }
 
   // --- PO rollup + SO/CO cascade (mirror scan-complete-dept tail) ---
-  await refreshCurrentDepartment(db, poId, nowIso);
+  // A name added to a finished card moves nothing on the order.
+  if (!signOnly) {
+    await refreshCurrentDepartment(db, poId, nowIso);
 
-  let recomputed: Awaited<ReturnType<typeof recomputePoStatusAndProgress>> | null =
-    null;
-  try {
-    recomputed = await recomputePoStatusAndProgress(db, poId);
-  } catch (err) {
-    console.error("[recomputePoStatusAndProgress] scan-complete-shared failed", {
-      poId,
-      err: err instanceof Error ? err.message : String(err),
-    });
+    const recomputed = await rollUpScanned(db, poId);
+    if (recomputed?.after?.status === "COMPLETED") {
+      await postScannedOrder(db, poId);
+      await cascadePoCompletionToSO(db, [po.salesOrderId]);
+      await cascadePoCompletionToCO(db, [po.consignmentOrderId]);
+    }
+    await cascadeUpholsteryToSO(db, poId);
+    await cascadeUpholsteryToCO(db, poId);
   }
-  if (recomputed?.after?.status === "COMPLETED") {
-    await postProductionOrderCompletion(db, poId);
-    await cascadePoCompletionToSO(db, [po.salesOrderId]);
-    await cascadePoCompletionToCO(db, [po.consignmentOrderId]);
-  }
-  await cascadeUpholsteryToSO(db, poId);
-  await cascadeUpholsteryToCO(db, poId);
 
   await invalidateProductionCachesAfterScan(c);
 
@@ -3760,6 +3539,9 @@ app.post("/bulk-patch", async (c) => {
     if (!poId || typeof poId !== "string" || !body.jobCardId || typeof body.jobCardId !== "string") return;
     rows.push({ index, id: poId, body });
   });
+  if ((await foreignRecordIds(c, "production_order", rows.map((r) => r.id))).size > 0) {
+    return c.json({ success: false, error: "Not found" }, 404);
+  }
   const outcomes = await applyPoUpdates(c, rows, { startedAt });
   for (const [i, { index, id: poId, body }] of rows.entries()) {
     const outcome = outcomes[i];
@@ -3938,6 +3720,7 @@ app.post("/bulk-patch", async (c) => {
   return c.json({ success: true, results, ...(movementErrors.length > 0 && { movementErrors }) });
 });
 
+app.on(["PUT", "PATCH"], "/:id", answerTryAgain);
 app.put("/:id", async (c) => {
   const denied = await requirePermission(c, "production-orders", "update");
   if (denied) return denied;
@@ -3977,6 +3760,8 @@ app.patch("/:id", async (c) => {
 //            stay COMPLETED — re-dating finished work is wrong and
 //            would orphan fg_units + cost_ledger entries.
 // ---------------------------------------------------------------------------
+
+for (const action of ["hold", "resume", "cancel", "uncancel"]) app.use(`/:id/${action}`, sheetsLookAfterSave);
 
 app.post("/:id/hold", async (c) => {
   const denied = await requirePermission(c, "production-orders", "update");

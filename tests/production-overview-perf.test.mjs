@@ -10,9 +10,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-// cached-fetch.ts reads the Vite-injected __BUILD_ID__ at load — set it first
-// (same pattern as cached-fetch-503-retry.test.mjs).
-globalThis.__BUILD_ID__ = "test-build";
 const { readJsonBody } = await import("../src/lib/cached-fetch.ts");
 
 const PAGE = readFileSync(resolve(process.cwd(), "src/pages/production/index.tsx"), "utf8");

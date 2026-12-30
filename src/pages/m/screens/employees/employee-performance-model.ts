@@ -202,7 +202,7 @@ export type ExtraClaim = {
 };
 
 /** The server caps these two lists; a list at its cap may be missing rows, so it can't prove anything. */
-export const CLAIMS_CAP = 200;
+export const CLAIMS_CAP = 1000;
 export const JOB_CARDS_CAP = 5000;
 
 export type ExtraResult = { state: "ok"; minutes: number } | { state: "unverified" };
@@ -210,7 +210,7 @@ export type ExtraResult = { state: "ok"; minutes: number } | { state: "unverifie
 /**
  * The approved extra production time of one worker in the period — shown ONLY when it can be verified, otherwise "—".
  * It is verified when ALL of these hold:
- *   1. the approved-claims list loaded and is below its 200-row cap (a full list may be missing older rows);
+ *   1. the worker's approved claims loaded and are below their 1,000-row cap (a full list may be missing older rows);
  *   2. the worker's job-card list loaded and is below its 5,000-row cap;
  *   3. the job-cards summary figure (the efficiency numerator) is available;
  *   4. the claims total AGREES (within 1 minute) with what the summary says is left after the job cards:

@@ -38,11 +38,18 @@ import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
 import { emitAudit } from "../lib/audit";
-import { autofillWorkingHoursFromPunch } from "../lib/punch-autofill";
+import { autofillWorkingHoursFromPunch, ensureDeptScanEvents } from "../lib/punch-autofill";
+import { ensurePayRuleVersions } from "../lib/pay-rules-store";
+import { refusedReads, stopIfRefused } from "../lib/refused-reads";
+import { isNoAnswer, type SupabaseAdapter } from "../lib/supabase-compat";
 import { hhmmToMinutes } from "../../lib/attendance-rules";
 import { AUTO_DOCK_SOURCE, ensureDeductionSourceColumn, maybeApplyAutoPunchDock } from "../lib/attendance-deduct";
 import { isPayrollLocked, PAYROLL_LOCKED_ERROR } from "../lib/remove-worker-day";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
+import { bumpWorkers } from "../lib/worker-pack-version";
+import { attendanceRow, attendanceRows, ensureAttendanceGeo } from "../lib/attendance-read";
+import { loadScannedWithoutPunch } from "../lib/scanned-without-punch";
+import { todayYmdMY } from "../../lib/utils";
 
 const app = new Hono<Env>();
 
@@ -244,93 +251,48 @@ app.get("/", async (c) => {
     binds.push(employeeId);
   }
   const orderBy = date && !employeeId ? "employeeId" : "date DESC, employeeId";
-  // ---------------------------------------------------------------------
-  // BUG-2026-08-13-113 — do NOT `SELECT *` here.
-  //
-  // A punch selfie is REQUIRED to clock in or out (worker/index.tsx:669) and
-  // is stored INLINE on the row as a base64 JPEG data URL, capped at 600 KB
-  // (worker.ts:stampPunchPhoto). `SELECT *` therefore drags two image blobs
-  // per worker-day out of Postgres, across Hyperdrive, into the isolate — and
-  // then `rowToAttendance` throws them away and returns a boolean. The
-  // response is ~460 bytes/row; the READ behind it is orders of magnitude
-  // larger, which is why this endpoint costs ~1.2 ms per row for a payload
-  // that size (prod: 2,818 rows → 1.28 MB but 1.7–6.3 s).
-  //
-  // The Working Hours tab — the DEFAULT tab of /employees — asks for a whole
-  // month, so every visit used to pull a month of selfies for every worker.
-  //
-  // The projection is explicit and the aliases carry the has-flags. Two things
-  // make an explicit projection safe here even though the comment on
-  // `/:id/photo` warns against one:
-  //   * every STATIC column below is in column-rename-map.json, so
-  //     supabase-compat rewrites it to the right snake_case name, and the
-  //     driver's `transform.column.from` maps it back (db-pg.ts:57).
-  //   * the RUNTIME-added geo/photo columns are not in the map, so they pass
-  //     through bare and Postgres folds them to all-lowercase — which is
-  //     exactly the name they were CREATED with through this same path. The
-  //     `dual()` reads in rowToAttendance already expect the folded key.
-  // What an explicit projection cannot survive is a database where the runtime
-  // columns do not exist yet (nobody has punched): naming a missing column is
-  // a hard error where `SELECT *` simply omits it. Hence the fallback below —
-  // worst case is exactly today's behaviour, one wasted query later.
-  // ---------------------------------------------------------------------
-  const NARROW_COLS = [
-    "id",
-    "employeeId",
-    "employeeName",
-    "departmentCode",
-    "departmentName",
-    "date",
-    "clockIn",
-    "clockOut",
-    "status",
-    "workingMinutes",
-    "productionTimeMinutes",
-    "efficiencyPct",
-    "overtimeMinutes",
-    "deptBreakdown",
-    "notes",
-    "clockInLat",
-    "clockInLng",
-    "clockOutLat",
-    "clockOutLng",
-    "(clockInPhoto IS NOT NULL) AS hasclockinphoto",
-    "(clockOutPhoto IS NOT NULL) AS hasclockoutphoto",
-  ].join(", ");
+  // BUG-2026-08-13-113 — never `SELECT *` here: two selfies per worker-day, and
+  // the Working Hours tab asks for a whole month (lib/attendance-read.ts).
   const where = `WHERE ${clauses.join(" AND ")} ORDER BY ${orderBy}`;
-  let results: AttendanceRow[];
-  try {
-    const res = await c.var.DB.prepare(
-      `SELECT ${NARROW_COLS} FROM attendance_records ${where}`,
-    )
-      .bind(...binds)
-      .all<AttendanceRow>();
-    results = res.results ?? [];
-  } catch (e) {
-    // Fall back ONLY for "that column does not exist" (Postgres 42703) — a cold
-    // database where nobody has punched yet, so the runtime-added geo/photo
-    // columns have not been self-applied. A bare `catch {}` here would also
-    // swallow a transient pooler failure and answer it with a second heavy
-    // query instead of the 503 isTransientDbError() exists to produce, so
-    // anything else is rethrown unchanged.
-    const code = (e as { code?: string } | null)?.code ?? "";
-    const msg = e instanceof Error ? e.message : String(e);
-    if (code !== "42703" && !/column .* does not exist/i.test(msg)) throw e;
-    const res = await c.var.DB.prepare(
-      `SELECT * FROM attendance_records ${where}`,
-    )
-      .bind(...binds)
-      .all<AttendanceRow>();
-    results = res.results ?? [];
-  }
+  const results = await attendanceRows<AttendanceRow>(c.var.DB, where, ...binds);
   const data = results.map(rowToAttendance);
   return c.json({ success: true, data, total: data.length });
+});
+
+// ---------------------------------------------------------------------------
+// GET /api/attendance/scanned-without-punch?date=YYYY-MM-DD (default today in
+// Malaysia) → who scanned job cards that day but did not clock in.
+// ---------------------------------------------------------------------------
+app.get("/scanned-without-punch", async (c) => {
+  const denied = await requirePermission(c, "attendance", "read");
+  if (denied) return denied;
+  const date = c.req.query("date") || todayYmdMY();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(`${date}T00:00:00Z`))) {
+    return c.json({ success: false, error: "date must be YYYY-MM-DD." }, 400);
+  }
+  const data = await loadScannedWithoutPunch(c.var.DB, getOrgId(c), date);
+  return c.json({ success: true, date, data, total: data.length });
 });
 
 // ---------------------------------------------------------------------------
 // DELETE /api/attendance/:id — remove one attendance record (admin cleanup,
 // e.g. test-account punches before go-live). Org-scoped; RBAC-gated.
 // ---------------------------------------------------------------------------
+/**
+ * One transaction. An optional step may fail and is undone alone, as before; but when the
+ * database did not answer a question, nothing is saved: "try again" (503).
+ */
+async function inOneTransaction<T>(db: D1Database, work: (tx: D1Database) => Promise<T>): Promise<T> {
+  const before = refusedReads(db).length;
+  const all = async (tx: D1Database): Promise<T> => {
+    const out = await work(tx);
+    stopIfRefused(db, before);
+    return out;
+  };
+  const real = db as D1Database & Partial<Pick<SupabaseAdapter, "transaction">>;
+  return real.transaction ? real.transaction((tx) => all(tx as unknown as D1Database)) : all(db);
+}
+
 /**
  * Write a day's punch times and recompute everything the punch fed (the record's minutes /
  * overtime, the "Auto from punch" working-hour rows, the automatic short-hour dock).
@@ -345,10 +307,14 @@ async function applyPunchTimes(
 ) {
   const orgId = getOrgId(c);
   const id = row.id;
+  const db = c.var.DB;
   const inMin = hhmmToMinutes(newIn);
   const outMin = newOut ? hhmmToMinutes(newOut) : null;
-  await ensureDeductionSourceColumn(c.var.DB);
-  const w = await c.var.DB.prepare("SELECT workingHoursPerDay FROM workers WHERE id = ?").bind(row.employeeId).first<{ workingHoursPerDay: number | null }>();
+  // Tables and columns first: these must not run inside the transaction below.
+  await ensureDeductionSourceColumn(db);
+  await ensureDeptScanEvents(db);
+  await ensurePayRuleVersions(db);
+  const w = await db.prepare("SELECT workingHoursPerDay FROM workers WHERE id = ?").bind(row.employeeId).first<{ workingHoursPerDay: number | null }>();
   let workingMinutes = 0;
   let overtimeMinutes = 0;
   if (newOut && inMin != null && outMin != null) {
@@ -358,54 +324,66 @@ async function applyPunchTimes(
   }
   // Same rule as a punch-out: the measured columns are cleared, never computed.
   const clearMetrics = (await metricsNullable(c.var.DB)) ? "productionTimeMinutes = NULL, efficiencyPct = NULL," : "";
-  await c.var.DB.prepare(
-    `UPDATE attendance_records
-       SET clockIn = ?, clockOut = ?, workingMinutes = ?, ${clearMetrics}
-           overtimeMinutes = ?, deptBreakdown = '[]',
-           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-     WHERE id = ? AND orgId = ?`,
-  )
-    .bind(newIn, newOut, workingMinutes, overtimeMinutes, id, orgId)
-    .run();
-  // A released day (clockOut null) has no punch-out any more: the old punch-out selfie and location go with it
-  // (owner 2026-12-20: the Out photo was still showing), so the next real punch-out starts clean.
-  if (!newOut) {
-    try {
-      // Built in a variable like worker.ts stampPunchGeo: these self-applied columns are not in column-rename-map.json.
-      const cols = "clockOutLat = NULL, clockOutLng = NULL, clockOutPhoto = NULL";
-      await c.var.DB.prepare(`UPDATE attendance_records SET ${cols}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND orgId = ?`).bind(id, orgId).run();
-    } catch {
-      /* the punch-geo columns are self-applied by the phone punch; none yet = nothing to clear */
+  // Everything is worked out again below, so what a punch from the phone has left
+  // open on this day (lib/after-punch.ts) must not be worked out beside it.
+  const nothingLeft = await ensureAttendanceGeo(db).then(() => "after_punch_open = NULL,", () => "");
+  // The times, the hours and the dock are saved together or not at all: a database that stops
+  // answering half way would leave the day without hours, an absence (BUG-2026-12-28-054844).
+  const saved = await inOneTransaction(db, async (tx) => {
+    await tx.prepare(
+      `UPDATE attendance_records
+         SET clockIn = ?, clockOut = ?, workingMinutes = ?, ${clearMetrics} ${nothingLeft}
+             overtimeMinutes = ?, deptBreakdown = '[]',
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+       WHERE id = ? AND orgId = ?`,
+    )
+      .bind(newIn, newOut, workingMinutes, overtimeMinutes, id, orgId)
+      .run();
+    // A released day (clockOut null) has no punch-out any more: the old punch-out selfie and location go with it
+    // (owner 2026-12-20: the Out photo was still showing), so the next real punch-out starts clean.
+    if (!newOut) {
+      try {
+        // Built in a variable: these self-applied columns are not in column-rename-map.json.
+        const cols = "clockOutLat = NULL, clockOutLng = NULL, clockOutPhoto = NULL";
+        await tx.prepare(`UPDATE attendance_records SET ${cols}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND orgId = ?`).bind(id, orgId).run();
+      } catch {
+        /* the punch-geo columns are self-applied by the phone punch; none yet = nothing to clear */
+      }
     }
-  }
-  // The "Auto from punch" rows came from the old times: drop them and let the same autofill a punch-out runs
-  // write them again. Rows the office keyed or edited by hand (any other note) are left alone, and then
-  // nothing is regenerated beside them.
-  const entries = await c.var.DB.prepare("SELECT id, notes FROM working_hour_entries WHERE attendanceId = ?").bind(id).all<{ id: string; notes: string | null }>();
-  const rows = entries.results ?? [];
-  const auto = rows.filter((r) => String(r.notes ?? "").startsWith("Auto from punch"));
-  const handKeyed = rows.length - auto.length;
-  if (handKeyed === 0 && auto.length > 0) {
-    await c.var.DB.prepare("DELETE FROM working_hour_entries WHERE attendanceId = ? AND notes LIKE 'Auto from punch%'").bind(id).run();
-  }
-  let hoursRefreshed = false;
-  if (handKeyed === 0 && newOut) {
-    try {
-      const made = await autofillWorkingHoursFromPunch(c.var.DB, { attendanceId: id, workerId: row.employeeId, date: row.date, clockIn: newIn, clockOut: newOut, homeDeptCode: row.departmentCode });
-      hoursRefreshed = made.created > 0;
-    } catch {
-      /* best-effort, like the punch itself: the times are saved; the office can key the hours */
+    // The "Auto from punch" rows came from the old times: drop them and let the same autofill a punch-out runs
+    // write them again. Rows the office keyed or edited by hand (any other note) are left alone, and then
+    // nothing is regenerated beside them.
+    const entries = await tx.prepare("SELECT id, notes FROM working_hour_entries WHERE attendanceId = ?").bind(id).all<{ id: string; notes: string | null }>();
+    const rows = entries.results ?? [];
+    const auto = rows.filter((r) => String(r.notes ?? "").startsWith("Auto from punch"));
+    const handKeyed = rows.length - auto.length;
+    if (handKeyed === 0 && auto.length > 0) {
+      await tx.prepare("DELETE FROM working_hour_entries WHERE attendanceId = ? AND notes LIKE 'Auto from punch%'").bind(id).run();
     }
-  }
-  // The automatic dock came from the old punch: clear it, then let the same rule decide again.
-  await c.var.DB.prepare("DELETE FROM payroll_hour_deductions WHERE workerId = ? AND date = ? AND source = ?").bind(row.employeeId, row.date, AUTO_DOCK_SOURCE).run();
-  if (newOut) {
-    try {
-      await maybeApplyAutoPunchDock(c.var.DB, { workerId: row.employeeId, date: row.date, clockIn: newIn, clockOut: newOut });
-    } catch {
-      /* "no dock" is the safe fallback */
+    let hoursRefreshed = false;
+    if (handKeyed === 0 && newOut) {
+      try {
+        const made = await autofillWorkingHoursFromPunch(tx, { attendanceId: id, workerId: row.employeeId, date: row.date, clockIn: newIn, clockOut: newOut, homeDeptCode: row.departmentCode });
+        hoursRefreshed = made.created > 0;
+      } catch (e) {
+        if (isNoAnswer(e)) throw e; // cut off half way: undo the times too, a day without hours counts as absent
+        /* best-effort, like the punch itself: the times are saved; the office can key the hours */
+      }
     }
-  }
+    // The automatic dock came from the old punch: clear it, then let the same rule decide again.
+    await tx.prepare("DELETE FROM payroll_hour_deductions WHERE workerId = ? AND date = ? AND source = ?").bind(row.employeeId, row.date, AUTO_DOCK_SOURCE).run();
+    if (newOut) {
+      try {
+        await maybeApplyAutoPunchDock(tx, { workerId: row.employeeId, date: row.date, clockIn: newIn, clockOut: newOut });
+      } catch (e) {
+        if (isNoAnswer(e)) throw e;
+        /* "no dock" is the safe fallback */
+      }
+    }
+    return { hoursRefreshed, handKeyed };
+  });
+  // The times, the hours and the dock above are what My Pay counts.
+  await bumpWorkers(db, [row.employeeId]);
   await emitAudit(c, {
     resource: "attendance",
     resourceId: id,
@@ -413,7 +391,7 @@ async function applyPunchTimes(
     before: { employeeId: row.employeeId, date: row.date, clockIn: row.clockIn, clockOut: row.clockOut },
     after: { employeeId: row.employeeId, date: row.date, clockIn: newIn, clockOut: newOut },
   });
-  return c.json({ success: true, data: { id, employeeId: row.employeeId, date: row.date, clockIn: newIn, clockOut: newOut, changed: true, hoursRefreshed, handKeyedRows: handKeyed } });
+  return c.json({ success: true, data: { id, employeeId: row.employeeId, date: row.date, clockIn: newIn, clockOut: newOut, changed: true, hoursRefreshed: saved.hoursRefreshed, handKeyedRows: saved.handKeyed } });
 }
 
 // ---------------------------------------------------------------------------
@@ -540,11 +518,15 @@ app.delete("/:id", async (c) => {
   if (denied) return denied;
   const orgId = getOrgId(c);
   const id = c.req.param("id");
+  const gone = await c.var.DB.prepare("SELECT employeeId FROM attendance_records WHERE id = ? AND orgId = ?")
+    .bind(id, orgId)
+    .first<{ employeeId: string }>();
   const res = await c.var.DB.prepare(
     "DELETE FROM attendance_records WHERE id = ? AND orgId = ?",
   )
     .bind(id, orgId)
     .run();
+  await bumpWorkers(c.var.DB, [gone?.employeeId]);
   if ((res.meta?.changes ?? 0) === 0) {
     return c.json({ success: false, error: "Attendance record not found" }, 404);
   }
@@ -618,7 +600,7 @@ app.post("/", async (c) => {
     const worker = await c.var.DB.prepare(
       "SELECT id, name, departmentId, departmentCode, workingHoursPerDay FROM workers WHERE id = ?",
     )
-      .bind(body.employeeId)
+      .bind(body.employeeId ?? null)
       .first<WorkerRow>();
     if (!worker) {
       return c.json({ success: false, error: "Worker not found" }, 400);
@@ -630,11 +612,12 @@ app.post("/", async (c) => {
     const date = body.date || my.slice(0, 10);
     const time = body.time || my.slice(11, 16);
 
-    const existing = await c.var.DB.prepare(
-      "SELECT * FROM attendance_records WHERE employeeId = ? AND date = ?",
-    )
-      .bind(worker.id, date)
-      .first<AttendanceRow>();
+    const existing = await attendanceRow<AttendanceRow>(
+      c.var.DB,
+      "WHERE employeeId = ? AND date = ?",
+      worker.id,
+      date,
+    );
 
     if (body.action === "CLOCK_IN") {
       if (existing) {
@@ -647,11 +630,8 @@ app.post("/", async (c) => {
         )
           .bind(time, existing.id)
           .run();
-        const row = await c.var.DB.prepare(
-          "SELECT * FROM attendance_records WHERE id = ?",
-        )
-          .bind(existing.id)
-          .first<AttendanceRow>();
+        await bumpWorkers(c.var.DB, [worker.id]);
+        const row = await attendanceRow<AttendanceRow>(c.var.DB, "WHERE id = ?", existing.id);
         return c.json({ success: true, data: rowToAttendance(row!) });
       }
 
@@ -688,12 +668,9 @@ app.post("/", async (c) => {
           time,
         )
         .run();
+      await bumpWorkers(c.var.DB, [worker.id]);
 
-      const row = await c.var.DB.prepare(
-        "SELECT * FROM attendance_records WHERE id = ?",
-      )
-        .bind(id)
-        .first<AttendanceRow>();
+      const row = await attendanceRow<AttendanceRow>(c.var.DB, "WHERE id = ?", id);
       return c.json({ success: true, data: rowToAttendance(row!) }, 201);
     }
 
@@ -746,12 +723,9 @@ app.post("/", async (c) => {
           existing.id,
         )
         .run();
+      await bumpWorkers(c.var.DB, [worker.id]);
 
-      const row = await c.var.DB.prepare(
-        "SELECT * FROM attendance_records WHERE id = ?",
-      )
-        .bind(existing.id)
-        .first<AttendanceRow>();
+      const row = await attendanceRow<AttendanceRow>(c.var.DB, "WHERE id = ?", existing.id);
       return c.json({ success: true, data: rowToAttendance(row!) });
     }
 

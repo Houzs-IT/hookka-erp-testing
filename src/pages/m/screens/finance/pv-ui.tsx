@@ -72,6 +72,21 @@ export function PvFormFields({ form, setForm, coa, meta, tried = false }: { form
     ? [{ v: "", l: "Pick the accrual account" }, ...accruals.map((a) => ({ v: a.code, l: `${a.code} · ${a.name}` }))]
     : [{ v: "", l: "Pick the bank or cash account" }, ...banks.map((a) => ({ v: a.code, l: `${a.code} · ${a.name}` }))];
   const acctV = form.accrued ? form.accrualAccount : form.payFrom;
+  if (form.transfer) {
+    const t = form.transfer;
+    const own = [{ v: "", l: "Pick a bank or cash account" }, ...banks.map((a) => ({ v: a.code, l: `${a.code} · ${a.name}` }))];
+    return (
+      <>
+        <PageText l="Date" type="date" mode="none" v={form.date} on={(v) => patch({ date: v })} bad={tried && !/^\d{4}-\d{2}-\d{2}$/.test(form.date)} />
+        <PageSelect l="From" req v={form.payFrom} on={(v) => patch({ payFrom: v })} opts={own} bad={tried && !form.payFrom} />
+        <PageSelect l="To" req v={t.to} on={(v) => patch({ transfer: { ...t, to: v } })} opts={own} bad={tried && (!t.to || t.to === form.payFrom)} />
+        <PageText l="Amount (RM)" req mode="decimal" v={t.amount} on={(v) => patch({ transfer: { ...t, amount: v } })} bad={tried && (moneyFieldToSen(t.amount) ?? 0) <= 0} />
+        <PageText l="Reference (TT / cheque no.)" v={form.reference} on={(v) => patch({ reference: v })} ph="e.g. TT ref, cheque no" maxLength={REFERENCE_MAX} />
+        <PageText l="Description" v={form.description} on={(v) => patch({ description: v })} />
+        <PageArea l="Notes" v={form.notes} on={(v) => patch({ notes: v })} ph="Optional · internal" />
+      </>
+    );
+  }
   return (
     <>
       <PageText l="Payee" req v={form.payee} on={(v) => patch({ payee: v })} bad={tried && !form.payee.trim()} />

@@ -256,7 +256,7 @@ test("TC-10 a malformed completedFrom is refused before any query", async () => 
 
 test("TC-11 a role without production-orders:update is refused and nothing runs", async () => {
   const f = makeDb();
-  const { status } = await call(f.db, "?dryRun=true", "SALES");
+  const { status } = await call(f.db, "?dryRun=true", "TEST_ROLE_WITHOUT_RIGHTS");
   assert.equal(status, 403);
   assert.equal(f.selects.length, 0);
   assert.equal(f.writes.length, 0);

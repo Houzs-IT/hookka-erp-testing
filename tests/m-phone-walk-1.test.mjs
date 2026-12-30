@@ -23,6 +23,8 @@ const approval = { id: "a1", state: "waiting", tier: "normal", module: "sales", 
 for (const [name, rows, want] of [["no rows", [], "All done."], ["one row", [approval], "Change one delivery date"]]) {
   test(`/m/ai-approvals opens with ${name}, inside the phone message box`, async () => {
     globalThis.__APPROVALS__ = rows;
+    globalThis.sessionStorage ??= { getItem: () => null, setItem() {}, removeItem() {} };
+    globalThis.localStorage ??= globalThis.sessionStorage;
     const html = await renderScreen("src/pages/m/screens/AiApprovalsScreen.tsx", "AiApprovalsScreen", { route: "/m/ai-approvals", routePath: "/m/ai-approvals" })
       .catch((e) => e);
     // Without a provider the screen throws: that was the crash.
@@ -43,18 +45,21 @@ for (const [name, rows, want] of [["no rows", [], "All done."], ["one row", [app
 test("the /m shell wraps every route in the phone message box, which hears the api-client warnings", () => {
   const shell = read("MobileLayout.tsx");
   const open = shell.indexOf('<ToastProvider place="phone">');
-  assert.ok(open > 0 && open < shell.indexOf('isolation: "isolate"') && shell.indexOf("</ToastProvider>") > shell.indexOf("</RouteGuard>"), "outside the isolated frame, so a message stands over an open sheet");
+  assert.ok(open > 0 && open < shell.indexOf("ref={shellRef}") && shell.indexOf("</ToastProvider>") > shell.indexOf("</RouteGuard>"), "around the whole frame");
   const toast = readFileSync(new URL("../src/components/ui/toast.tsx", import.meta.url), "utf8");
+  const sheetZ = Number(read("components/Sheet.tsx").match(/zIndex: (\d+)/)[1]);
+  assert.ok(Number(toast.match(/fixed z-\[(\d+)\]/)[1]) > sheetZ, "a message stands over an open sheet");
   for (const ev of ["hookka:movement-error", "hookka:list-truncated"]) assert.ok(toast.includes(`addEventListener("${ev}"`), ev);
 });
 
-test("500 sales orders: 40 cards, Show more (460 more), the count still says 500", async () => {
+// The phone Sales list is paged by the server, 50 at a time; the other lists still paint 40 of a full list.
+test("500 sales orders: the first 50 cards, the next are asked for below, the count still says 500", async () => {
   const rows = Array.from({ length: 500 }, (_, i) => ({ ...listFixture().data[1], id: `so-${i}`, companySOId: `SO-T-${i}` }));
   const html = await renderScreen("src/pages/m/screens/SalesScreen.tsx", "SalesScreen", {
     route: "/m/sales", routePath: "/m/sales", list: { success: true, data: rows },
   });
-  assert.equal(new Set(html.match(/SO-T-\d+/g)).size, 40);
-  assert.ok(text(html).includes("Show more (460 more)") || html.includes("Show more (<!-- -->460<!-- --> more)"));
+  assert.equal(new Set(html.match(/SO-T-\d+/g)).size, 50);
+  assert.ok(html.includes("Show more (450 more)"));
   assert.match(text(html), /500/);
 });
 
@@ -73,7 +78,7 @@ test("invoice boxes are summed over the rows on screen", () => {
 
 test("a select with more than 20 choices is a search picker; a short one stays a select; phone and e-mail keyboards", async () => {
   const { FormSheet } = await load("src/pages/m/components/FormSheet.tsx");
-  const { MemoryRouter } = await import("react-router-dom");
+  const { createMemoryRouter, RouterProvider } = await import("react-router-dom");
   const opts = (n) => Array.from({ length: n }, (_, i) => ({ value: `v${i}`, label: `Choice ${i}` }));
   const spec = {
     title: "T", initial: {}, submit: async () => ({ ok: true }),
@@ -84,7 +89,7 @@ test("a select with more than 20 choices is a search picker; a short one stays a
       { name: "email", label: "Email", kind: "text" },
     ],
   };
-  const html = renderToStaticMarkup(h(MemoryRouter, null, h(FormSheet, { open: true, onClose() {}, spec })));
+  const html = renderToStaticMarkup(h(RouterProvider, { router: createMemoryRouter([{ path: "/", element: h(FormSheet, { open: true, onClose() {}, spec }) }]) }));
   assert.equal(html.match(/<select/g).length, 1);
   assert.match(html, /aria-expanded="false"/);
   assert.match(html, /type="tel"/);

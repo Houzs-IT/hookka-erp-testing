@@ -13,7 +13,9 @@ import { Link } from "react-router-dom";
 import { ArrowLeft, Camera, CheckCircle2 } from "lucide-react";
 import { useT, workerError } from "@/lib/worker-i18n";
 import { workerFetch } from "@/layouts/WorkerLayout";
+import { compressImage } from "@/lib/image-compress";
 import { WorkerActionResultSchema } from "@/lib/schemas/worker-job";
+import { notSavedLine } from "./lost";
 
 const CATEGORIES: Array<{ key: string; id: string }> = [
   { key: "issue.cat.material", id: "MATERIAL" },
@@ -35,13 +37,14 @@ export default function WorkerIssuePage() {
   async function handlePhotoChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    // Downscale to data URL: keeps payload tiny and avoids uploading
-    // multi-MB phone-camera JPEGs through our mock API.
-    const reader = new FileReader();
-    reader.onload = () => {
-      setPhoto(typeof reader.result === "string" ? reader.result : null);
-    };
-    reader.readAsDataURL(file);
+    // Made smaller on the phone: a camera photo of several MB does not get
+    // through the wifi on the floor.
+    setError(null);
+    try {
+      setPhoto(await compressImage(file, { maxDim: 1280, quality: 0.7 }));
+    } catch {
+      setError(t("qc.photoFailed"));
+    }
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -71,8 +74,8 @@ export default function WorkerIssuePage() {
       setCategory("");
       setDescription("");
       setPhoto(null);
-    } catch {
-      setError(t("common.error"));
+    } catch (e) {
+      setError(notSavedLine(t, e));
     } finally {
       setSubmitting(false);
     }

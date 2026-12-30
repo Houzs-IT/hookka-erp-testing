@@ -3,7 +3,10 @@
 
 /** Asked by the page shell itself every minute or so (bell, badges, who is here), not by the page somebody opened. */
 export const SHELL_READS =
-  /^\/api\/(notifications|presence|fe-rum|health|auth|assistant|dashboard\/overview\/missed-target|mcp-admin\/me\/approvals\/count|(meetings|it-support)\/unread-count|mail-center\/waiting-count)(\/|$)/;
+  /^\/api\/(notifications|shell\/badges|presence|fe-rum|health|auth|assistant|dashboard\/overview\/missed-target|mcp-admin\/me\/approvals\/count|(meetings|it-support)\/unread-count|mail-center\/waiting-count)(\/|$)/;
+
+/** A sticker or a sheet that was just scanned: its card on the worker phone says that no answer came, and offers to try again. */
+const SCAN_READS = /^\/api\/worker\/(scan-lookup|work-order)$/;
 
 const missing = new Map<string, number>();
 const listeners = new Set<() => void>();
@@ -14,9 +17,16 @@ const tell = () => {
 /** 0 = no answer at all. A refusal (no right, not found, wrong input) is an answer: the page has its own words for it. */
 export const isLoadFailure = (status: number) => status === 0 || status === 408 || status === 429 || status >= 500;
 
+/**
+ * Requests that are asked again without anybody doing anything (cached-fetch.ts), under their abort signal: is a
+ * failure with this status not worth telling yet? The one that ends the trying, or a second missed tick, is told.
+ */
+export const asksAgain = new WeakMap<AbortSignal, (status: number) => boolean>();
+
 /** `path` without its question mark part: a list asked again with another filter replaces the answer that failed. */
-export function noteRead(path: string, askedAt: number, status: number): void {
-  if (SHELL_READS.test(path)) return;
+export function noteRead(path: string, askedAt: number, status: number, signal?: AbortSignal | null): void {
+  if (SHELL_READS.test(path) || SCAN_READS.test(path)) return;
+  if (signal && isLoadFailure(status) && asksAgain.get(signal)?.(status)) return;
   const failedAt = missing.get(path);
   if (isLoadFailure(status)) {
     missing.set(path, performance.now());

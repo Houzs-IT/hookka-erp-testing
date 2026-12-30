@@ -2,6 +2,7 @@ import { useState, useCallback, useMemo, useEffect, useRef } from "react";
 import { cancelledDocNoClass, cancelledRowClass } from "@/lib/cancelled-doc";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { isInvoiceableDo } from "@/lib/invoiceable-do";
+import { isInvoiceOverdue } from "@/lib/invoice-overdue";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { DataGrid } from "@/components/ui/data-grid";
@@ -86,7 +87,9 @@ export default function InvoicesPage() {
   const [filterDateTo, setFilterDateTo] = useState("");
   const filterQs = (() => {
     const qs = new URLSearchParams();
-    if (filterStatus) qs.set("status", filterStatus);
+    // The Overdue tab is a rule on the due date, not a stored status.
+    if (filterStatus === "OVERDUE") qs.set("overdue", "1");
+    else if (filterStatus) qs.set("status", filterStatus);
     if (filterCustomer) qs.set("customerId", filterCustomer);
     if (filterDateFrom) qs.set("from", filterDateFrom);
     if (filterDateTo) qs.set("to", filterDateTo);
@@ -136,6 +139,8 @@ export default function InvoicesPage() {
     total?: number;
     outstandingSen?: number;
     paidMTDSen?: number;
+    overdueCount?: number;
+    overdueSen?: number;
   }>(filterQs ? `/api/invoices/stats?${filterQs}` : "/api/invoices/stats");
   // The status tab strip's own source: the same aggregate minus the status
   // filter. When no status is selected this is byte-identical to the URL above
@@ -148,6 +153,8 @@ export default function InvoicesPage() {
     byStatus?: Record<string, number>;
     totalByStatus?: Record<string, number>;
     total?: number;
+    overdueCount?: number;
+    overdueTotalSen?: number;
   }>(filterQsNoStatus ? `/api/invoices/stats?${filterQsNoStatus}` : "/api/invoices/stats");
   const invoices: Invoice[] = useMemo(
     () => (invResp?.success ? invResp.data ?? [] : Array.isArray(invResp) ? invResp : []),
@@ -203,6 +210,12 @@ export default function InvoicesPage() {
       { key: "OVERDUE", label: "Overdue" },
       { key: "CANCELLED", label: "Cancelled" },
     ];
+    // Overdue is counted on its own, from the due date: those invoices are
+    // already in Sent / Partial Paid, so they are never added into "All".
+    const overdueTab = {
+      count: statusStripResp?.overdueCount ?? 0,
+      valueSen: tabValueSen(statusStripResp?.overdueTotalSen ?? null),
+    };
     // "All" is the sum of everything the aggregate returned, including any
     // legacy status not in the list above — its count and its money come from
     // the same payload, so they cannot describe different invoices.
@@ -215,12 +228,13 @@ export default function InvoicesPage() {
         label: s.label,
         count: stripByStatus[s.key] ?? 0,
         valueSen: tabValueSen(stripTotalByStatus[s.key] ?? null),
+        ...(s.key === "OVERDUE" ? overdueTab : null),
       })),
     ];
   }, [statusStripResp]);
 
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const { data: doResp, refresh: refreshDOs } = useCachedJson<{ success?: boolean; data?: { id: string; doNo: string; customerName: string; status: string; deliveryIncomplete?: boolean | null }[] }>(showCreateModal ? "/api/delivery-orders" : null);
+  const { data: doResp, refresh: refreshDOs } = useCachedJson<{ success?: boolean; data?: { id: string; doNo: string; customerName: string; status: string; deliveryIncomplete?: boolean | null; nothingToInvoice?: boolean }[] }>(showCreateModal ? "/api/delivery-orders?fields=pick&for=invoice" : null);
   // Only the DOs the server will actually invoice (BUG-2026-11-27-591): the
   // list used to include LOADED ones, which POST /api/invoices refuses.
   const deliveryOrders = useMemo(() => {
@@ -360,7 +374,7 @@ export default function InvoicesPage() {
       }
     } catch (err) {
       // Show the server's reason (e.g. "already invoiced") in the dialog.
-      setCreateError(err instanceof Error && err.message ? err.message : "Couldn't create the invoice. Please try again.");
+      setCreateError(humanizeError(err, "Couldn't create the invoice. Please try again."));
     } finally {
       setCreating(false);
     }
@@ -380,7 +394,7 @@ export default function InvoicesPage() {
         refreshInvStats();
       } else toast.error(paymentRefusalText((data as { error?: string }).error || "Couldn't change the status."));
     } catch (err) {
-      toast.error(err instanceof Error && err.message ? err.message : "Couldn't change the status."); refreshInvoices();
+      toast.error(humanizeError(err, "Couldn't change the status.")); refreshInvoices();
     }
   };
 
@@ -595,7 +609,7 @@ export default function InvoicesPage() {
       invalidateCachePrefix("/api/invoices");
       refreshInvoices();
       refreshInvStats();
-      toast.error(paymentRefusalText(err instanceof Error && err.message ? err.message : "Couldn't record the payment."));
+      toast.error(paymentRefusalText(humanizeError(err, "Couldn't record the payment.")));
     }
     setPaymentSubmitting(false);
   };
@@ -605,8 +619,11 @@ export default function InvoicesPage() {
   // server fetch sent it as ?customerId= — the SQL matched nothing and the
   // list went blank the moment a customer was picked).
   const filteredInvoices = useMemo(() => {
+    const today = todayYmdMY();
     return (loadedAll ?? invoices).filter((inv) => {
-      if (filterStatus && inv.status !== filterStatus) return false;
+      if (filterStatus === "OVERDUE") {
+        if (!isInvoiceOverdue(inv, today)) return false;
+      } else if (filterStatus && inv.status !== filterStatus) return false;
       if (filterCustomer && inv.customerId !== filterCustomer) return false;
       if (filterDateFrom && inv.invoiceDate < filterDateFrom) return false;
       if (filterDateTo && inv.invoiceDate > filterDateTo) return false;
@@ -619,14 +636,12 @@ export default function InvoicesPage() {
   // whole dataset. 2026-05-26 audit fix — Outstanding RM and Collected MTD
   // previously iterated the current 200-row page only and undercounted
   // past page 1 (BUG-2026-05-26-003).
-  const invStatsByStatus = invStatsResp?.byStatus ?? {};
   const totalInvoices = invStatsResp?.total ?? totalInvoicesServer;
   const outstandingSen = invStatsResp?.outstandingSen ?? 0;
   const paidMTDSen = invStatsResp?.paidMTDSen ?? 0;
-  // OVERDUE is a first-class status in the invoices table (advanced by the
-  // backend when dueDate passes). Use the stats bucket rather than iterating
-  // the current page, so the KPI reflects the whole dataset.
-  const overdueCount = invStatsByStatus.OVERDUE ?? 0;
+  // Worked out by the server from the due date and balance over the whole
+  // dataset (src/lib/invoice-overdue.ts); no invoice carries an OVERDUE status.
+  const overdueCount = invStatsResp?.overdueCount;
 
   // AR Aging data — now WHOLE-dataset (server-computed, /api/invoices/aging).
   // The old client computation (kept in git history) bucketed only the loaded
@@ -785,8 +800,10 @@ export default function InvoicesPage() {
           <CardContent className="p-4 flex items-center gap-3">
             <div className="rounded-lg bg-[#FDECEA] p-2.5 shrink-0"><AlertTriangle className="h-5 w-5 text-[#9A3A2D]" /></div>
             <div className="min-w-0">
-              <p className="text-2xl font-bold text-[#9A3A2D]">{invStatsResp ? overdueCount : "—"}</p>
-              <p className="text-xs text-[#6B7280]">Overdue</p>
+              <p className="text-2xl font-bold text-[#9A3A2D]">{overdueCount ?? "—"}</p>
+              <p className="text-xs text-[#6B7280]">
+                Overdue{overdueCount ? ` · ${formatCurrency(invStatsResp?.overdueSen ?? 0)} owed` : ""}
+              </p>
             </div>
           </CardContent>
         </Card>
@@ -904,7 +921,7 @@ export default function InvoicesPage() {
                 All Invoices
                 {(filterStatus || filterCustomer || filterDateFrom || filterDateTo) && (
                   <span className="text-sm font-normal text-[#6B7280]">
-                    ({totalInvoicesServer.toLocaleString()} matching)
+                    ({(loading || listLoadError(invResp, invError)) && totalInvoicesServer === 0 ? "—" : totalInvoicesServer.toLocaleString()} matching)
                   </span>
                 )}
               </CardTitle>
@@ -1000,7 +1017,7 @@ export default function InvoicesPage() {
               {/* Pagination footer */}
               <div className="flex items-center justify-between border-t border-[#E2DDD8] pt-3 mt-3 text-sm text-[#6B7280]">
                 <span>
-                  {totalInvoicesServer.toLocaleString()} invoice
+                  {(loading || listLoadError(invResp, invError)) && totalInvoicesServer === 0 ? "—" : totalInvoicesServer.toLocaleString()} invoice
                   {totalInvoicesServer === 1 ? "" : "s"}
                   {loadedAll ? " · all loaded" : ""}
                 </span>
@@ -1279,7 +1296,7 @@ export default function InvoicesPage() {
                 {preselectMissing && (
                   <p className="text-xs text-[#9A3A2D] mt-1" role="alert">
                     This delivery order can't be invoiced here: it is not DELIVERED, is held for
-                    missing paperwork, or is already fully invoiced.
+                    missing paperwork, is already fully invoiced, or everything on it came back.
                   </p>
                 )}
                 {createError && (

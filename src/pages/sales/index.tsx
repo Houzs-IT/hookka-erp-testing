@@ -33,7 +33,8 @@ import {
   sumByStatuses,
 } from "@/lib/so-status";
 import type { SalesOrder } from "@/types";
-import type { Customer, DeliveryOrder } from "@/types";
+import type { Customer } from "@/types";
+import { isInvoiceableDo, missingInvoiceStep, type SoDeliveryOrder } from "@/lib/invoiceable-do";
 import { fetchJson } from "@/lib/fetch-json";
 import { fetchAllPages } from "@/lib/fetch-all-pages";
 import { DocImportDialog } from "@/components/doc-import-dialog";
@@ -44,13 +45,26 @@ import { InvoiceSchema } from "@/lib/schemas/invoice";
 import { buildSoDetailListingAoa } from "@/lib/so-detail-listing";
 import { z } from "zod";
 import { figureOrDash } from "@/lib/loading-figure";
+import { orderProgressUrl, progressByOrder, type OrderProgress, type OrderProgressResp } from "@/lib/order-list-progress";
+import { partDelivered } from "@/lib/so-part-delivered";
 import { deptLabel, statusLabel } from "@/lib/status-labels";
 import { specialWords } from "../../lib/special-order-surcharge";
 
-const DOListSchema = z
+const SoDeliveryOrdersSchema = z
   .object({
     success: z.boolean().optional(),
-    data: z.array(DeliveryOrderSchema).optional(),
+    data: z.array(
+      z.object({
+        id: z.string(),
+        doNo: z.string(),
+        customerName: z.string(),
+        status: z.string(),
+        deliveryIncomplete: z.boolean(),
+        nothingToInvoice: z.boolean().optional(),
+        lineCount: z.number(),
+        salesOrderNos: z.array(z.string()),
+      }),
+    ),
   })
   .passthrough();
 const DOMutationSchema = mutationWithData(DeliveryOrderSchema);
@@ -79,15 +93,6 @@ const ReadyPlanningSchema = z
 type ReadyPORowForTransfer = z.infer<typeof ReadyPORowSchema>;
 const InvoiceMutationSchema = mutationWithData(InvoiceSchema);
 
-type LinkedPOSummary = {
-  soId: string;
-  poNo: string;
-  status: string;
-  currentDepartment: string;
-  progress: number;
-  quantity: number;
-};
-
 // Production dept order — mirrors DEPT_ORDER in src/api/lib/lead-times.ts
 // (inlined so the Service Orders panel doesn't pull a server lib into the
 // bundle). Used to pick a multi-PO service order's EARLIEST open department.
@@ -105,7 +110,7 @@ const SO_DEPT_ORDER = [
 // Aggregate a service order's linked production orders into one current-dept +
 // progress for the Service Orders panel (#13). Single-PO SVs (the common case)
 // collapse to that PO's exact values.
-function aggregateServiceOrderProgress(pos: LinkedPOSummary[]): {
+function aggregateServiceOrderProgress(pos: OrderProgress[] | undefined): {
   dept: string | null;
   progress: number | null;
 } {
@@ -356,15 +361,9 @@ export default function SalesPage() {
   // Multi-Company Phase 2 — company registry for the "Company" column (code →
   // name) and the company filter dropdown. Mirrors procurement/index.tsx.
   const { data: orgsResp } = useCachedJson<{ organisations?: Array<{ code?: string; name?: string; isActive?: boolean }> }>("/api/organisations");
-  // perf 2026-07-13: the SO list only needs per-SO production PROGRESS (6 fields:
-  // salesOrderId/poNo/status/currentDepartment/progress/quantity — see the map
-  // built below + aggregateProgress), NEVER job cards. The full payload was
-  // ~1.4MB/13s on every Sales page load. NOTE the endpoint's include rule
-  // (production-orders.ts ~L5348): `include` ABSENT still inlines jobCards
-  // (~19MB decoded!), so `?fields=minimal` alone is NOT slim — must pass an
-  // EXPLICIT EMPTY `include=` to drop jobCards → ~72kb, same 6 fields, values
-  // byte-identical (declared MinimalPOOut props). Mirrors warehouse.tsx.
-  const { data: productionOrdersResp, refresh: refreshProductionOrders } = useCachedJson<{ success?: boolean; data?: { salesOrderId: string; poNo: string; status: string; currentDepartment?: string; progress?: number; quantity?: number }[] }>("/api/production-orders?fields=minimal&include=");
+  // Only the production figures of the orders in this list, never the whole list
+  // of production orders.
+  const { data: productionOrdersResp, refresh: refreshProductionOrders } = useCachedJson<OrderProgressResp>(orderProgressUrl(isServiceOrderMode ? "service" : "sales"));
   // Per-SO delivered quantity (items on a DELIVERED/INVOICED DO), keyed by
   // companySOId. Paired with each SO's own total qty to show partial-delivery
   // progress in the Outstanding column. Best-effort: empty map if it fails.
@@ -408,23 +407,7 @@ export default function SalesPage() {
     }
     return { debtorCodeByCustomerId, agentByCustomerId };
   }, [customers, usersResp]);
-  const linkedPOMap = useMemo<Record<string, LinkedPOSummary[]>>(() => {
-    const map: Record<string, LinkedPOSummary[]> = {};
-    if (productionOrdersResp?.success && productionOrdersResp.data) {
-      for (const po of productionOrdersResp.data) {
-        if (!map[po.salesOrderId]) map[po.salesOrderId] = [];
-        map[po.salesOrderId].push({
-          soId: po.salesOrderId,
-          poNo: po.poNo,
-          status: po.status,
-          currentDepartment: po.currentDepartment ?? "",
-          progress: po.progress ?? 0,
-          quantity: po.quantity ?? 1,
-        });
-      }
-    }
-    return map;
-  }, [productionOrdersResp]);
+  const linkedPOMap = useMemo(() => progressByOrder(productionOrdersResp), [productionOrdersResp]);
   const [selectedRows, setSelectedRows] = useState<SalesOrder[]>([]);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [bulkConverting, setBulkConverting] = useState(false);
@@ -457,7 +440,14 @@ export default function SalesPage() {
   const [doDriverName, setDoDriverName] = useState("");
   const [doVehicleNo, setDoVehicleNo] = useState("");
   const [transferSuccess, setTransferSuccess] = useState<{ type: "do" | "inv"; docNo: string } | null>(null);
-  const [matchedDO, setMatchedDO] = useState<DeliveryOrder | null>(null);
+  const [matchedDO, setMatchedDO] = useState<SoDeliveryOrder | null>(null);
+  // Several delivery orders of this order can be invoiced: the person picks.
+  const [pickableDOs, setPickableDOs] = useState<SoDeliveryOrder[]>([]);
+  const closeTransferInv = () => {
+    setTransferInvRow(null);
+    setMatchedDO(null);
+    setPickableDOs([]);
+  };
   // T-006 R1 — production orders for transferDORow's SO that are actually
   // ready to deliver (not yet on a DO). Drives both the preview table and
   // the productionOrderIds sent on submit — see ReadyPlanningSchema above.
@@ -837,6 +827,7 @@ export default function SalesPage() {
     {
       key: "totalQty",
       label: "Qty",
+      filterAccessor: (row: SalesOrder) => row.items.reduce((s, i) => s + i.quantity, 0),
       type: "number",
       width: "55px",
       align: "right" as const,
@@ -866,8 +857,11 @@ export default function SalesPage() {
         }
         // Still being made — keep the production-progress detail
         // operators rely on (filter still buckets it as "In production").
+        const totalQty = row.items.reduce((s, i) => s + i.quantity, 0);
+        const deliveredQty = deliveredQtyMap[row.companySOId] ?? 0;
+        const part = partDelivered(row.status, deliveredQty, totalQty);
         if (row.status === "CONFIRMED" || row.status === "IN_PRODUCTION") {
-          const totalQty = row.items.reduce((s, i) => s + i.quantity, 0);
+          if (!linkedPOMap) return <span className="text-[#9CA3AF]">—</span>;
           const linkedPOs = linkedPOMap[row.id] || [];
           const completedPOs = linkedPOs.filter(
             (p) => p.status === "COMPLETED",
@@ -890,6 +884,16 @@ export default function SalesPage() {
             );
           }
           const outstandingPOs = totalPOs - completedPOs;
+          if (part) {
+            return (
+              <span
+                className="font-semibold text-[#3E6570]"
+                title={`${deliveredQty} of ${totalQty} pcs delivered, ${outstandingPOs} of ${totalPOs} production orders still open`}
+              >
+                {part}
+              </span>
+            );
+          }
           if (outstandingPOs > 0) {
             return (
               <span className="font-semibold text-[#9C6F1E]">
@@ -906,8 +910,6 @@ export default function SalesPage() {
         // order isn't shown as if the whole thing already went out (the SO flips
         // to SHIPPED the moment ONE line ships). deliveredQty = pieces already on
         // a delivered DO; totalQty = the order's own quantity.
-        const totalQty = row.items.reduce((s, i) => s + i.quantity, 0);
-        const deliveredQty = deliveredQtyMap[row.companySOId] ?? 0;
         if (row.status === "INVOICED") {
           return <span className="text-[#4F7C3A]">Invoiced</span>;
         }
@@ -917,14 +919,14 @@ export default function SalesPage() {
         if (totalQty > 0 && deliveredQty >= totalQty) {
           return <span className="text-[#4F7C3A]">Delivered</span>;
         }
-        if (deliveredQty > 0) {
+        if (part) {
           // PARTIALLY delivered — show how many pieces are actually out.
           return (
             <span
               className="font-semibold text-[#3E6570]"
               title={`${deliveredQty} of ${totalQty} pcs delivered`}
             >
-              {deliveredQty}/{totalQty} delivered
+              {part}
             </span>
           );
         }
@@ -952,10 +954,11 @@ export default function SalesPage() {
           {
             key: "currentDept",
             label: "Current Dept",
+            filterAccessor: (row: SalesOrder) => aggregateServiceOrderProgress(linkedPOMap?.[row.id]).dept || "",
             type: "text" as const,
             width: "120px",
             render: (_value: unknown, row: SalesOrder) => {
-              const agg = aggregateServiceOrderProgress(linkedPOMap[row.id] ?? []);
+              const agg = aggregateServiceOrderProgress(linkedPOMap?.[row.id]);
               return agg.dept ? (
                 <span>{agg.dept}</span>
               ) : (
@@ -966,10 +969,11 @@ export default function SalesPage() {
           {
             key: "poProgress",
             label: "Progress",
+            filterAccessor: (row: SalesOrder) => aggregateServiceOrderProgress(linkedPOMap?.[row.id]).progress ?? "",
             type: "number" as const,
             width: "130px",
             render: (_value: unknown, row: SalesOrder) => {
-              const agg = aggregateServiceOrderProgress(linkedPOMap[row.id] ?? []);
+              const agg = aggregateServiceOrderProgress(linkedPOMap?.[row.id]);
               if (agg.progress == null)
                 return <span className="text-[#9CA3AF]">—</span>;
               return (
@@ -1113,19 +1117,19 @@ export default function SalesPage() {
       action: async () => {
         setTransferLoading(true);
         try {
-          const d = await fetchJson("/api/delivery-orders", DOListSchema);
-          if (d.success && d.data) {
-            const found = d.data.find((dord) => dord.salesOrderId === row.id);
-            if (found) {
-              setMatchedDO(found as unknown as DeliveryOrder);
-              setTransferSuccess(null);
-              setTransferInvRow(row);
-            } else {
-              toast.warning("Please create a Delivery Order first before generating an invoice.");
-            }
-          } else {
-            toast.warning("Please create a Delivery Order first before generating an invoice.");
+          const { data: dos } = await fetchJson(
+            `/api/delivery-orders?fields=pick&salesOrderId=${encodeURIComponent(row.id)}`,
+            SoDeliveryOrdersSchema,
+          );
+          const fit = dos.filter(isInvoiceableDo);
+          if (fit.length === 0) {
+            toast.warning(missingInvoiceStep(row.companySOId, dos));
+            return;
           }
+          setMatchedDO(fit.length === 1 ? fit[0] : null);
+          setPickableDOs(fit);
+          setTransferSuccess(null);
+          setTransferInvRow(row);
         } catch {
           toast.error("Failed to check delivery orders. Please try again.");
         } finally {
@@ -1796,7 +1800,7 @@ export default function SalesPage() {
           {/* Pagination footer */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E2DDD8] pt-3 mt-3 text-sm text-[#6B7280]">
             <span>
-              {totalOrdersServer.toLocaleString()} sales order
+              {(loading || listLoadError(ordersResp, ordersError)) && totalOrdersServer === 0 ? "—" : totalOrdersServer.toLocaleString()} sales order
               {totalOrdersServer === 1 ? "" : "s"}
             </span>
             <div className="flex items-center gap-3">
@@ -1998,7 +2002,7 @@ export default function SalesPage() {
                           toast.error(d.error || "Failed to create Delivery Order.");
                         }
                       } catch (err) {
-                        toast.error(err instanceof Error && err.message ? err.message : "Failed to create Delivery Order.");
+                        toast.error(humanizeError(err, "Failed to create Delivery Order."));
                       } finally {
                         setTransferLoading(false);
                       }
@@ -2014,9 +2018,9 @@ export default function SalesPage() {
       )}
 
       {/* Transfer to Invoice Dialog */}
-      {transferInvRow && matchedDO && (
+      {transferInvRow && (matchedDO || pickableDOs.length > 0) && (
         <div className="fixed inset-0 z-50 flex items-center justify-center">
-          <div className="absolute inset-0 bg-black/40" onClick={() => { if (!transferLoading) { setTransferInvRow(null); setMatchedDO(null); } }} />
+          <div className="absolute inset-0 bg-black/40" onClick={() => { if (!transferLoading) closeTransferInv(); }} />
           <div className="relative bg-white rounded-xl shadow-2xl w-full max-w-lg mx-4 max-h-[90vh] overflow-y-auto border border-[#E2DDD8]">
             {/* Header */}
             <div className="flex items-center justify-between px-6 py-4 border-b border-[#E2DDD8]">
@@ -2030,7 +2034,7 @@ export default function SalesPage() {
                 </div>
               </div>
               <button
-                onClick={() => { if (!transferLoading) { setTransferInvRow(null); setMatchedDO(null); } }}
+                onClick={() => { if (!transferLoading) closeTransferInv(); }}
                 className="text-[#9CA3AF] hover:text-[#374151] transition-colors"
               >
                 <X className="h-5 w-5" />
@@ -2047,11 +2051,28 @@ export default function SalesPage() {
                   <p className="text-xs text-[#6B7280] mt-0.5">Invoice No: <span className="font-mono font-semibold text-[#6B5C32]">{transferSuccess.docNo}</span></p>
                 </div>
                 <div className="flex justify-center gap-3 pt-2">
-                  <Button variant="outline" onClick={() => { setTransferInvRow(null); setMatchedDO(null); setTransferSuccess(null); }}>Close</Button>
-                  <Button variant="primary" onClick={() => { setTransferInvRow(null); setMatchedDO(null); setTransferSuccess(null); navigate("/invoices"); }}>
+                  <Button variant="outline" onClick={() => { closeTransferInv(); setTransferSuccess(null); }}>Close</Button>
+                  <Button variant="primary" onClick={() => { closeTransferInv(); setTransferSuccess(null); navigate("/invoices"); }}>
                     Go to Invoices
                   </Button>
                 </div>
+              </div>
+            ) : !matchedDO ? (
+              <div className="px-6 py-4 space-y-3">
+                <p className="text-sm text-[#1F1D1B]">
+                  {pickableDOs.length} delivery orders of this order can be invoiced. Pick one:
+                </p>
+                {pickableDOs.map((d) => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => setMatchedDO(d)}
+                    className="w-full text-left bg-[#FAF9F7] rounded-lg px-4 py-3 border border-[#E2DDD8] text-sm hover:border-[#6B5C32]"
+                  >
+                    <span className="font-semibold text-[#1F1D1B]">{d.doNo}</span>
+                    <span className="block text-xs text-[#6B7280]">{d.customerName} · {d.lineCount} item(s)</span>
+                  </button>
+                ))}
               </div>
             ) : (
               <>
@@ -2074,18 +2095,23 @@ export default function SalesPage() {
                       </div>
                       <div>
                         <span className="text-[#9CA3AF]">Items</span>
-                        <p className="font-semibold text-[#1F1D1B]">{matchedDO.items.length} item(s)</p>
+                        <p className="font-semibold text-[#1F1D1B]">{matchedDO.lineCount} item(s)</p>
                       </div>
                     </div>
                   </div>
                   <p className="text-xs text-[#6B7280]">
                     This will generate an invoice based on the delivery order above. All items and pricing will be auto-populated from the sales order.
                   </p>
+                  {matchedDO.salesOrderNos.length > 1 && (
+                    <p className="text-xs text-[#6B7280]">
+                      This delivery order carries {matchedDO.salesOrderNos.join(", ")}: the invoice covers all of them.
+                    </p>
+                  )}
                 </div>
 
                 {/* Footer */}
                 <div className="px-6 py-4 border-t border-[#E2DDD8] flex justify-end gap-3">
-                  <Button variant="outline" onClick={() => { setTransferInvRow(null); setMatchedDO(null); }} disabled={transferLoading}>Cancel</Button>
+                  <Button variant="outline" onClick={closeTransferInv} disabled={transferLoading}>Cancel</Button>
                   <Button
                     variant="primary"
                     disabled={transferLoading}
@@ -2108,7 +2134,7 @@ export default function SalesPage() {
                           toast.error(d.error || "Failed to create Invoice.");
                         }
                       } catch (err) {
-                        toast.error(err instanceof Error && err.message ? err.message : "Failed to create Invoice.");
+                        toast.error(humanizeError(err, "Failed to create Invoice."));
                       } finally {
                         setTransferLoading(false);
                       }

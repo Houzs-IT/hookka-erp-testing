@@ -95,6 +95,13 @@ test("reconcileCompletedAt keeps an observation only while it still describes th
   );
 });
 
+test("reconcileCompletedAt compares the Malaysia day of the instant, not the UTC one", () => {
+  // 00:15 on 28 December in Malaysia is still the 27th in UTC.
+  const night = "2026-12-27T16:15:00.000Z";
+  assert.equal(reconcileCompletedAt("2026-12-28", night), night);
+  assert.equal(reconcileCompletedAt("2026-12-27", night), null);
+});
+
 test("reconcileCompletedAt returns the input instant or null — never anything else", () => {
   const dates = [
     null,
@@ -242,7 +249,8 @@ test("every file that writes completed_at awaits the self-apply before doing so"
     const statements = jobCardUpdateStatements(src);
     if (!statements.some((sql) => WRITES_INSTANT.test(sql))) continue;
 
-    const awaitAt = src.indexOf("await ensureJobCardCompletedAt(");
+    // readyToFinishCards (finish-scanned-card.ts) awaits it with the other self-applies.
+    const awaitAt = src.search(/await (ensureJobCardCompletedAt|readyToFinishCards)\(/);
     if (awaitAt === -1) {
       offenders.push(`${rel}: writes completed_at but never awaits ensureJobCardCompletedAt`);
       continue;
@@ -290,8 +298,9 @@ test("the three scan endpoints stamp the full nowIso, not the truncated day", ()
   for (const route of ["scan-complete", "scan-complete-dept", "scan-complete-shared"]) {
     const start = src.indexOf(`app.post("/:id/${route}"`);
     const next = src.indexOf("\napp.", start + 10);
-    assert.match(src.slice(start, next), /rollupScannedCard\(/, `${route} completes through the shared rollup`);
+    assert.match(src.slice(start, next), /await finishScannedCard\(/, `${route} completes through the shared rollup`);
   }
+  assert.match(read("src/api/lib/finish-scanned-card.ts"), /await rollupScannedCard\(tx, /);
   // The bug in one line: passing `today` here would re-truncate.
   assert.ok(
     !/observedCompletionAt\(today\)/.test(src),

@@ -69,7 +69,6 @@ const RM_BY_HAND = {
   "src/pages/m/screens/dashboard/HomeOpsD.tsx": 1,
   "src/pages/m/screens/dashboard/HomeSalesA.tsx": 1,
   "src/pages/m/screens/dashboard/ScanSoSheet.tsx": 1,
-  "src/pages/m/screens/Home.tsx": 1,
   "src/pages/m/screens/orders/sv-form-model.ts": 1,
   "src/pages/m/screens/rd/rd-lib.ts": 1,
   "src/pages/m/screens/scan/scan-fmt.ts": 1,

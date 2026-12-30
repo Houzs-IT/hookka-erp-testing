@@ -17,6 +17,8 @@
 // The month-wide reads (every worker's efficiency, every QC fail, every
 // penalty, the holidays) are loaded ONCE per request and shared, because the
 // People tab builds a card for every worker and must not run them 100 times.
+// A request about one worker (My Pay on his phone) says so with onlyWorker():
+// it then reads that worker's rows and nobody else's.
 //
 // The pure parts (…Result functions) take plain rows so the tests can hold
 // them to fixtures without a database.
@@ -32,6 +34,7 @@ import { HOOKKA_ATTENDANCE, hhmmToMinutes } from "../../lib/attendance-rules";
 import { parsePublicHolidays } from "../../lib/leave-entitlement";
 import { todayYmdMY } from "../../lib/utils";
 import { kpiByKey } from "./kpi-catalog";
+import { isNoAnswer } from "./supabase-compat";
 
 export interface WorkerMetricResult {
   actual: number | null;
@@ -244,10 +247,20 @@ function memo<T>(c: Context<Env>, key: string, load: () => Promise<T>): Promise<
   return p;
 }
 
-function efficiencyMap(c: Context<Env>, period: string) {
-  return memo(c, `eff:${period}`, () => {
+const oneWorkerRequests = new WeakMap<object, string>();
+
+/** This request asks about one worker only: read his rows, not the whole factory's. Same figures. */
+export function onlyWorker(c: Context<Env>, workerId: string): void {
+  oneWorkerRequests.set(c, workerId);
+}
+
+/** ` AND <column> = ?` for a request about one worker, "" for everybody. */
+const forOne = (me: string | undefined, column: string) => (me ? ` AND ${column} = ?` : "");
+
+function efficiencyMap(c: Context<Env>, period: string, me?: string) {
+  return memo(c, `eff:${period}:${me ?? ""}`, () => {
     const { start, end } = bounds(period);
-    return computeMonthlyEfficiencyByWorker(c.var.DB, start, end);
+    return computeMonthlyEfficiencyByWorker(c.var.DB, start, end, undefined, me);
   });
 }
 
@@ -261,15 +274,15 @@ function holidays(c: Context<Env>) {
 }
 
 type AttRow = { employeeId: string; date: string; clockIn: string | null; status: string | null };
-function attendanceRows(c: Context<Env>, period: string) {
-  return memo(c, `att:${period}`, async () => {
+function attendanceRows(c: Context<Env>, period: string, me?: string) {
+  return memo(c, `att:${period}:${me ?? ""}`, async () => {
     const { start, end } = bounds(period);
     const res = await c.var.DB.prepare(
       `SELECT employee_id AS "employeeId", date AS "date", clock_in AS "clockIn", status AS "status"
          FROM attendance_records
-        WHERE org_id = ? AND date >= ? AND date <= ?`,
+        WHERE org_id = ? AND date >= ? AND date <= ?${forOne(me, "employee_id")}`,
     )
-      .bind(getOrgId(c), start, end)
+      .bind(getOrgId(c), start, end, ...(me ? [me] : []))
       .all<AttRow>();
     const by = new Map<string, AttRow[]>();
     for (const r of res.results ?? []) {
@@ -282,24 +295,25 @@ function attendanceRows(c: Context<Env>, period: string) {
 }
 
 type LeaveRow = { workerId: string; startDate: string; endDate: string | null };
-function approvedLeaves(c: Context<Env>, period: string) {
-  return memo(c, `leave:${period}`, async () => {
+function approvedLeaves(c: Context<Env>, period: string, me?: string) {
+  return memo(c, `leave:${period}:${me ?? ""}`, async () => {
     const { start, end } = bounds(period);
     const by = new Map<string, LeaveRow[]>();
     try {
       const res = await c.var.DB.prepare(
         `SELECT worker_id AS "workerId", start_date AS "startDate", end_date AS "endDate"
            FROM leaves
-          WHERE org_id = ? AND status = 'APPROVED' AND start_date <= ? AND COALESCE(NULLIF(end_date, ''), start_date) >= ?`,
+          WHERE org_id = ? AND status = 'APPROVED' AND start_date <= ? AND COALESCE(NULLIF(end_date, ''), start_date) >= ?${forOne(me, "worker_id")}`,
       )
-        .bind(getOrgId(c), end, start)
+        .bind(getOrgId(c), end, start, ...(me ? [me] : []))
         .all<LeaveRow>();
       for (const r of res.results ?? []) {
         const list = by.get(String(r.workerId)) ?? [];
         list.push(r);
         by.set(String(r.workerId), list);
       }
-    } catch {
+    } catch (e) {
+      if (isNoAnswer(e)) throw e;
       // No leave module data — every working day is then expected, which can
       // only ever UNDER-state attendance for someone on leave; the card says
       // which days it counted, so it can be challenged.
@@ -308,8 +322,8 @@ function approvedLeaves(c: Context<Env>, period: string) {
   });
 }
 
-function qcByWorker(c: Context<Env>, period: string) {
-  return memo(c, `qc:${period}`, async () => {
+function qcByWorker(c: Context<Env>, period: string, me?: string) {
+  return memo(c, `qc:${period}:${me ?? ""}`, async () => {
     const res = await c.var.DB.prepare(
       `SELECT q.result AS "result", j.pic1_id AS "pic1Id", j.pic2_id AS "pic2Id"
          FROM qc_inspections q
@@ -318,29 +332,30 @@ function qcByWorker(c: Context<Env>, period: string) {
           AND q.stage = 'WIP'
           AND q.subject_type = 'JOB_CARD'
           AND q.status = 'COMPLETED'
-          AND substr(COALESCE(NULLIF(q.completed_at, ''), q.inspection_date, q.created_at)::text, 1, 7) = ?`,
+          AND substr(COALESCE(NULLIF(q.completed_at, ''), q.inspection_date, q.created_at)::text, 1, 7) = ?${me ? " AND (j.pic1_id = ? OR j.pic2_id = ?)" : ""}`,
     )
-      .bind(getOrgId(c), period)
+      .bind(getOrgId(c), period, ...(me ? [me, me] : []))
       .all<{ result: string | null; pic1Id: string | null; pic2Id: string | null }>();
     return tallyQcByWorker(res.results ?? []);
   });
 }
 
-function penaltiesByWorker(c: Context<Env>, period: string) {
-  return memo(c, `pen:${period}`, async () => {
+function penaltiesByWorker(c: Context<Env>, period: string, me?: string) {
+  return memo(c, `pen:${period}:${me ?? ""}`, async () => {
     const out = new Map<string, number>();
     try {
       const res = await c.var.DB.prepare(
         `SELECT l.worker_id AS "workerId", COUNT(DISTINCT p.id) AS "n"
            FROM worker_penalty_lines l
            JOIN worker_penalties p ON p.id = l.penalty_id
-          WHERE p.org_id = ? AND p.status = 'APPROVED' AND substr(p.penalty_date, 1, 7) = ?
+          WHERE p.org_id = ? AND p.status = 'APPROVED' AND substr(p.penalty_date, 1, 7) = ?${forOne(me, "l.worker_id")}
           GROUP BY l.worker_id`,
       )
-        .bind(getOrgId(c), period)
+        .bind(getOrgId(c), period, ...(me ? [me] : []))
         .all<{ workerId: string; n: number | string }>();
       for (const r of res.results ?? []) out.set(String(r.workerId), Number(r.n) || 0);
-    } catch {
+    } catch (e) {
+      if (isNoAnswer(e)) throw e;
       // The penalty tables self-apply on first use of that module; before any
       // penalty exists they may be absent, which means no penalties.
     }
@@ -362,14 +377,15 @@ export async function computeWorkerMetric(
   period: string,
   worker: WorkerRef,
 ): Promise<WorkerMetricResult> {
+  const me = oneWorkerRequests.get(c) === worker.id ? worker.id : undefined;
   switch (key) {
     case "worker_efficiency":
-      return workerEfficiencyResult((await efficiencyMap(c, period)).get(worker.id));
+      return workerEfficiencyResult((await efficiencyMap(c, period, me)).get(worker.id));
     case "worker_attendance": {
       const [hol, att, lv] = await Promise.all([
         holidays(c),
-        attendanceRows(c, period),
-        approvedLeaves(c, period),
+        attendanceRows(c, period, me),
+        approvedLeaves(c, period, me),
       ]);
       return attendanceResult({
         period,
@@ -383,16 +399,16 @@ export async function computeWorkerMetric(
     }
     case "worker_quality": {
       const [qc, pen, eff] = await Promise.all([
-        qcByWorker(c, period),
-        penaltiesByWorker(c, period),
-        efficiencyMap(c, period),
+        qcByWorker(c, period, me),
+        penaltiesByWorker(c, period, me),
+        efficiencyMap(c, period, me),
       ]);
       const t = qc.get(worker.id) ?? { fails: 0, inspected: 0 };
       return qualityResult({
         qcFails: t.fails,
         qcInspected: t.inspected,
         penalties: pen.get(worker.id) ?? 0,
-        hadOutput: (eff.get(worker.id)?.prodMinutes ?? 0) > 0,
+        hadOutput: (eff.get(worker.id)?.prodMinutes ?? 0) + (eff.get(worker.id)?.uncountedMinutes ?? 0) > 0,
       });
     }
     default:

@@ -46,8 +46,10 @@ test("B1: DO update writes WHERE status = <read status> and guards the batch", (
 
 test("B1: consignment-note PUT and return are compare-and-set", () => {
   const shared = read("src/api/lib/consignment-note-shared.ts");
-  assert.match(shared, /consignmentOrderId = \?, hubId = \?\s+WHERE id = \? AND status IS NOT DISTINCT FROM \?`/);
-  assert.match(shared, /meta\?\.changes \?\? 1\) === 0[\s\S]{0,300}reason: "status_changed"/);
+  // The guard locks the row, fails when the status moved, and is the first statement of the save's one batch.
+  assert.match(shared, /COUNT\(\*\) = 1 THEN 1\s+ELSE CAST\('\$\{CN_STATUS_MOVED\} ' \|\| COUNT\(\*\) AS INTEGER\) END AS ok\s+FROM \(SELECT id FROM consignment_notes\s+WHERE id = \? AND status IS NOT DISTINCT FROM \? FOR UPDATE\) n/);
+  assert.match(shared, /statements[^=\n]*= \[guard, header/);
+  assert.match(shared, /includes\(CN_STATUS_MOVED\)\) throw err;[\s\S]{0,300}reason: "status_changed"/);
   const r = read("src/api/routes/consignment-notes.ts");
   assert.match(r, /res\.reason === "status_changed"[\s\S]{0,120}status: 409/);
   assert.match(r, /status IS NOT DISTINCT FROM \? THEN 1\s+ELSE CAST\('\$\{CN_RETURN_RACE\}/);
@@ -248,7 +250,8 @@ test("C2-11: probes read only, skip unset keys, never echo a key, and cache", as
 test("C2-11: the health banner (page + alert email) carries the key verdicts", () => {
   const route = read("src/api/routes/admin-health.ts");
   assert.match(route, /app\.get\("\/key-probes", async \(c\) => \{/);
-  assert.match(route, /const keys = keyProblems\(await runKeyProbes\(env\)\.catch\(\(\) => \[\]\)\);/);
+  assert.match(route, /runKeyProbes\(env\)\.catch\(\(\) => \[\]\),/);
+  assert.match(route, /const keys = keyProblems\(probes\);/);
   assert.match(route, /keysRefused: keys\.refused,\s*keysNoAnswer: keys\.noAnswer,/);
   const page = read("src/pages/admin/health.tsx");
   assert.match(page, /`\/api\/admin\/health\/key-probes`/);
@@ -333,6 +336,6 @@ test("H1-7: route stores the targets in kv_config; the list flags and counts ove
   assert.match(p, /const overdue = isStageOverdue\(r, stageTargets\);/);
   assert.match(p, />Overdue<\/span>/);
   assert.match(p, /r\.overdue && \(s === "ALL" \|\| r\.status === s\)\)\.length;[\s\S]{0,140}\{n\} overdue/);
-  assert.match(p, /Overdue only \(\{figureOrDash\(loading, allRows\.filter\(\(r\) => r\.overdue\)\.length\)\}\)/);
+  assert.match(p, /Overdue only\{list\.cut \? "" : ` \(\$\{figureOrDash\(loading, allRows\.filter\(\(r\) => r\.overdue\)\.length\)\}\)`\}/);
   assert.match(p, /fetch\("\/api\/service-cases\/stage-targets", \{\s*method: "PUT"/);
 });

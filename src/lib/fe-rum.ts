@@ -52,12 +52,15 @@ type RumEvent =
       endpoint: string; // /api/path (no query)
       method: string;
       status: number; // 0 = aborted/timeout, otherwise HTTP status
-      value: number; // duration ms
+      why?: WhyNoAnswer; // with status 0
+      value: number; // ms somebody looked at the page and waited
       ts: number;
+      who?: string; // see the stuck event
     }
-  // Page-stuck heartbeat — fired at the 15s mark on a fresh route when NO
-  // /api/* call has returned 2xx. Captures the case where the shell rendered
-  // but data fetches are all spinning ("Loading..." forever, no JS error).
+  // Page-stuck heartbeat — fired at the 15s mark on a fresh route when the page
+  // asked the server and NO /api/* call has returned 2xx, or when its own code
+  // has not arrived. Captures the case where the shell rendered but data fetches
+  // are all spinning ("Loading..." forever, no JS error).
   | {
       kind: "stuck";
       route: string;
@@ -67,6 +70,9 @@ type RumEvent =
        *  the stuck row's actor column (display only, never auth). */
       who?: string;
     };
+
+/** Why no answer came: the connection broke, our own time limit was reached, or the page stopped asking. */
+export type WhyNoAnswer = "broken" | "late" | "left";
 
 const queue: RumEvent[] = [];
 const FLUSH_INTERVAL_MS = 10_000;
@@ -118,6 +124,10 @@ function pushEvent(ev: RumEvent): void {
 // dropped to keep the AE stream signal-rich.
 const API_SLOW_MS = 3000;
 
+// One file of a scanned batch read by the AI: held open 10 to 60 s on purpose
+// while the list shows its progress (scan-queue-client.ts). Nobody waits on it.
+const FILE_BEING_READ = /^\/api\/scan-queue\/batch\/[^/]+\/work$/;
+
 // The beacon's own path. Reporting it would feed the queue with events about
 // emptying the queue — see reportApiCall.
 const RUM_ENDPOINT = "/api/fe-rum/event";
@@ -145,8 +155,9 @@ export function reportApiCall(opts: {
   method: string; // GET / POST / etc
   status: number; // HTTP status or 0 for aborted/timeout
   duration: number; // ms
+  why?: WhyNoAnswer;
 }): void {
-  const { endpoint, method, status, duration } = opts;
+  const { endpoint, method, status, duration, why } = opts;
 
   // 1. NEVER report the telemetry beacon's own POST.
   //
@@ -172,12 +183,17 @@ export function reportApiCall(opts: {
   // read as "a 40s request happened", which is a different lie.
   if (duration > MAX_PLAUSIBLE_CALL_MS) return;
 
-  // Any answer in the 2xx/3xx range proves the page is getting data, a fast one
-  // too. Marked before fast calls are dropped below (BUG-2026-12-25-958).
-  if (status >= 200 && status < 400) markRouteAlive();
+  // Any answer proves the page is not waiting, a fast one too, and a refusal as well: a
+  // wrong password on the sign-in page is no "stuck for 15 seconds". Only no answer or a
+  // broken server leaves it waiting. Marked before fast calls are dropped below (BUG-2026-12-25-958).
+  if (status >= 200 && status < 500) markRouteAlive();
 
-  const slow = duration >= API_SLOW_MS;
-  const failed = status === 0 || status >= 400;
+  // Nobody waits in front of a locked phone or another tab.
+  const now = performance.now();
+  const seen = lookedAtFor(now - duration, now);
+  const slow = seen >= API_SLOW_MS && !FILE_BEING_READ.test(endpoint);
+  // A request the page stopped, or that ended while nobody looked, is not a failure.
+  const failed = status >= 400 || (status === 0 && why !== "left" && seen >= duration - 1);
   if (!slow && !failed) return;
   pushEvent({
     kind: "api",
@@ -185,8 +201,10 @@ export function reportApiCall(opts: {
     endpoint: endpoint.slice(0, 200),
     method: (method || "GET").toUpperCase().slice(0, 8),
     status,
-    value: Math.round(duration),
+    ...(status === 0 && why ? { why } : {}),
+    value: Math.round(seen),
     ts: Date.now(),
+    who: workerWho(),
   });
 }
 
@@ -195,26 +213,65 @@ export function reportApiCall(opts: {
 // of arriving? If not, emit a "stuck" event so the dashboard can show
 // "user X on /dashboard was stuck for 15s, slow endpoints: ...". Called
 // after every SPA navigation (history.pushState / popstate / initial load).
+//
+// Two things are not "stuck" (BUG-2026-12-26-205220): a page that asks the server nothing
+// (the sign-in pages), and a page nobody is looking at (screen locked, other
+// tab in front), whose clock waits until it is back in front.
 const STUCK_TIMEOUT_MS = 15_000;
 let stuckTimer: ReturnType<typeof setTimeout> | null = null;
 let stuckRoute = "";
 let stuckStartMs = 0;
+let waiting = false; // no answer yet on the page that is open
+let asked = false; // that page has asked the server for something
+
+/** Called by api-client.ts as each /api/* request leaves. */
+export function reportApiStart(endpoint: string): void {
+  if (endpoint !== RUM_ENDPOINT) asked = true;
+}
+
+const hidden = (): boolean => typeof document !== "undefined" && document.visibilityState === "hidden";
+
+// When the page went out of sight (performance.now() clock); the last one is still open while it is hidden.
+let outOfSight: { from: number; to: number }[] = [];
+function noteSight(at: number): void {
+  const last = outOfSight[outOfSight.length - 1];
+  if (hidden()) {
+    if (!last || last.to !== Infinity) outOfSight = [...outOfSight, { from: at, to: Infinity }].slice(-20);
+  } else if (last?.to === Infinity) last.to = at;
+}
+/** How long the page was in front before it was first hidden, of a request that ran from `start` to `end`. */
+function lookedAtFor(start: number, end: number): number {
+  const away = outOfSight.find((h) => h.to > start && h.from < end);
+  return away ? Math.max(0, away.from - start) : end - start;
+}
+/** The page's own code is still on its way: the router shows its placeholder. */
+const codeMissing = (): boolean => typeof document !== "undefined" && document.querySelector("[data-page-loading]") !== null;
+
+function stopStuckTimer(): void {
+  if (stuckTimer) clearTimeout(stuckTimer);
+  stuckTimer = null;
+}
 function markRouteAlive(): void {
-  if (stuckTimer) {
-    clearTimeout(stuckTimer);
-    stuckTimer = null;
-  }
+  waiting = false;
+  stopStuckTimer();
 }
 function armStuckTimer(): void {
-  // Cancel any pending timer first — route changed mid-flight.
-  markRouteAlive();
   stuckRoute = currentRoute();
+  waiting = true;
+  asked = false;
+  startStuckTimer();
+}
+function startStuckTimer(): void {
+  // Cancel any pending timer first — route changed mid-flight.
+  stopStuckTimer();
+  if (!waiting || hidden()) return;
   stuckStartMs = performance.now();
   // eslint-disable-next-line no-restricted-syntax -- plain module, not a component; stuck-route timer is cleared on route change
   stuckTimer = setTimeout(() => {
+    waiting = false;
     // Only emit if still on the same route. If user navigated away while
     // the timer was running, the original route was abandoned, not stuck.
-    if (currentRoute() !== stuckRoute) {
+    if (currentRoute() !== stuckRoute || !(asked || codeMissing())) {
       stuckTimer = null;
       return;
     }
@@ -408,6 +465,29 @@ function installSpaNavTiming(): void {
   armStuckTimer();
 }
 
+// The first 4 lines of a stack are enough to find the place; all of it would balloon the AE blob.
+const errorEvent = (msg: string, stack: string): RumEvent => ({
+  kind: "error",
+  route: currentRoute(),
+  msg: msg.slice(0, 200),
+  stack: stack.split("\n").slice(0, 4).join(" | ").slice(0, 400),
+  ts: Date.now(),
+});
+
+/** Chrome's own "Translate" is on: it replaces React's text, a known way to break a screen (insertBefore / removeChild). */
+const translated = (): boolean => typeof document !== "undefined" && /\btranslated-(ltr|rtl)\b/.test(document.documentElement?.className ?? "");
+
+/**
+ * A page that broke without the browser saying so: React catches the crash behind "Something went wrong",
+ * and a missing build file ends in a reload. Neither reaches the listeners below. Sent at once, since a
+ * reload may follow.
+ */
+export function reportPageBroken(what: string, err?: unknown): void {
+  const e = err instanceof Error ? err : null;
+  pushEvent(errorEvent(`${translated() ? "[page translated] " : ""}${e ? `${what}: ${e.message}` : what}`, e?.stack ?? ""));
+  void flush();
+}
+
 /**
  * Initialise FE RUM. Idempotent — safe to call multiple times; second
  * call no-ops.
@@ -430,15 +510,7 @@ export function initFeRum(): void {
     const msg =
       (err instanceof Error ? err.message : null) ?? ev.message ?? "Error";
     const stack = err instanceof Error && err.stack ? err.stack : "";
-    pushEvent({
-      kind: "error",
-      route: currentRoute(),
-      msg: String(msg).slice(0, 200),
-      // First 4 lines of stack are usually enough to identify the
-      // location; full stack would balloon the AE blob.
-      stack: stack.split("\n").slice(0, 4).join(" | ").slice(0, 400),
-      ts: Date.now(),
-    });
+    pushEvent(errorEvent(String(msg), stack));
   });
 
   // Unhandled promise rejections — async errors that no .catch() saw.
@@ -452,26 +524,27 @@ export function initFeRum(): void {
           : "UnhandledRejection";
     const stack =
       reason instanceof Error && reason.stack ? reason.stack : "";
-    pushEvent({
-      kind: "error",
-      route: currentRoute(),
-      msg: String(msg).slice(0, 200),
-      stack: stack.split("\n").slice(0, 4).join(" | ").slice(0, 400),
-      ts: Date.now(),
-    });
+    pushEvent(errorEvent(String(msg), stack));
   });
+
+  // A print window stops the page for as long as the person looks at it. That is not a
+  // freeze: it made the sticker pages the "slowest" of the day (24 s).
+  let printFrom = -1;
+  let printTo = -1;
+  window.addEventListener("beforeprint", () => { printFrom = performance.now(); printTo = Infinity; });
+  window.addEventListener("afterprint", () => { printTo = performance.now(); });
 
   // longtask: any task that blocked the main thread for >= 50ms. This
   // is the FE equivalent of "the API was slow" — the user sees a frozen
   // page. We capture duration so the dashboard can show "this route
   // froze N times for an average of X ms".
-  observeMetric("longtask", (entry) => ({
+  observeMetric("longtask", (entry) => printFrom >= 0 && entry.startTime <= printTo && entry.startTime + entry.duration >= printFrom ? null : {
     kind: "perf",
     route: routeAt(routeLog, entry.startTime) ?? currentRoute(),
     metric: "longtask",
     value: Math.round(entry.duration),
     ts: Date.now(),
-  }));
+  });
 
   // LCP — Largest Contentful Paint. The classic Core Web Vital. The
   // observer fires multiple times as larger elements paint; we report
@@ -534,8 +607,12 @@ export function initFeRum(): void {
 
   // Flush on page-hide so we don't lose events that arrived in the
   // last bucket before navigation/close.
+  outOfSight = [];
+  noteSight(0); // opened behind another tab
   window.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") void flush();
+    noteSight(performance.now());
+    if (hidden()) void flush();
+    startStuckTimer(); // stops it while hidden, starts it over on return
   });
   window.addEventListener("pagehide", () => {
     void flush();

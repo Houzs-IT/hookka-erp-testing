@@ -5,7 +5,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { createScanList } from "../src/pages/worker/scan-list.ts";
-import { retryingLoad } from "../src/pages/worker/scan-hits.ts";
+import { retryingLoad } from "../src/lib/retrying-load.ts";
 
 const memory = () => {
   const m = new Map();
@@ -39,6 +39,20 @@ test("Complete tapped again with the line down reports no answer and drops the o
   const out = await list.complete(down);
   assert.equal(out.notSent, true);
   assert.deepEqual(keys(list), [["a", null]]);
+});
+
+test("a refused line gives its place to the row's other sticker; an open or saved one does not", async () => {
+  const list = createScanList(memory(), "w1");
+  const sticker = (label) => ({ ...line("row"), label });
+  list.add(sticker("piece 1"));
+  assert.equal(list.has("row"), true, "waiting for Complete");
+  await list.complete(async (_url, init) => answer(init, false));
+  assert.equal(list.has("row"), false, "refused: the other sticker may come");
+  list.add(sticker("piece 2"));
+  assert.deepEqual(list.lines().map((x) => [x.label, x.answer]), [["piece 2", undefined]]);
+  await list.complete(async (_url, init) => answer(init));
+  assert.equal(list.has("row"), true, "saved");
+  assert.equal(list.has("another row"), false);
 });
 
 test("the list comes back after the app is closed; only completed lines are resent", async () => {
@@ -81,7 +95,7 @@ test("the precache cap holds the HTML's assets and the worker's", async () => {
   const names = (p, n) => Array.from({ length: n }, (_, i) => `/assets/${p}${i}.js`);
   const html = names("h", 60).map((u) => `<script src="${u}"></script>`).join("");
   const added = [];
-  const cache = { add: async (u) => added.push(u) };
+  const cache = { add: async (u) => added.push(u), keys: async () => [] };
   const on = {};
   let done;
   vm.runInNewContext(readFileSync("public/sw.js", "utf8"), {
@@ -100,7 +114,7 @@ test("the precache cap holds the HTML's assets and the worker's", async () => {
   const m = {};
   vm.runInNewContext(readFileSync("public/sw.js", "utf8"), {
     self: { location: { href: "http://x/sw.js" }, addEventListener: (k, f) => (m[k] = f) },
-    caches: { open: async () => ({ add: async (u) => mobile.push(u) }) },
+    caches: { open: async () => ({ add: async (u) => mobile.push(u), keys: async () => [] }) },
     fetch: async (u) => ({ ok: true, text: async () => html, json: async () => names(u === "/m-assets.json" ? "m" : "w", u === "/m-assets.json" ? 400 : 40) }),
     URL,
     setTimeout: () => 0,
@@ -111,9 +125,11 @@ test("the precache cap holds the HTML's assets and the worker's", async () => {
   assert.ok(mobile.includes("/assets/m0.js") && mobile.includes("/assets/w39.js"));
 });
 
-test("a read sticker buzzes before any request, and jsQR is asked for again", () => {
-  const scan = readFileSync("src/pages/worker/scan.tsx", "utf8");
-  const onHit = scan.slice(scan.indexOf("const onHit = "), scan.indexOf("const considerHit = "));
-  assert.ok(onHit.indexOf("scanFeedback()") > 0 && onHit.indexOf("scanFeedback()") < onHit.indexOf("deliverHit("));
-  assert.match(scan, /if \(!jsqr\.read\) void loadJsQR\(\);/);
+test("a department QR lets the stickers that waited for one be looked up again", () => {
+  const list = createScanList(memory(), "w1");
+  list.keep("a", "Scan the department's QR first", true);
+  list.keep("b", "Not in the system");
+  list.keep("c");
+  list.askAgain();
+  assert.deepEqual(list.waiting(), [{ raw: "a" }, { raw: "b", note: "Not in the system" }, { raw: "c", note: undefined }]);
 });

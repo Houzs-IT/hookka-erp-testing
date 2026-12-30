@@ -42,6 +42,7 @@
 // ---------------------------------------------------------------------------
 
 import { inBranchOrder, isSideStart } from "./branch-upstream";
+import { loadDosAllReturned } from "./do-all-returned";
 import {
   collectOverdueData,
   type OverdueRow,
@@ -540,8 +541,10 @@ async function checkDoNotInvoiced(
       if (r.deliveryOrderId) invoicedDoIds.add(r.deliveryOrderId);
     }
 
-    return dos
-      .filter((d) => !invoicedDoIds.has(d.id))
+    const open = dos.filter((d) => !invoicedDoIds.has(d.id));
+    const allBack = await loadDosAllReturned(db, open.map((d) => d.id));
+    return open
+      .filter((d) => !allBack.has(d.id))
       .map((d) => ({
         id: d.id,
         doNo: d.doNo ?? "",
@@ -824,8 +827,27 @@ async function checkSoNoInvoice(
       }
     }
 
+    // An order whose delivered goods all came back has nothing to bill until
+    // they go out again. Another delivery of it that stayed keeps it here.
+    const openDoIds = allDoIds.filter((doId) =>
+      [...(doIdToSoIds.get(doId) ?? [])].some((soId) => !invoicedSoIds.has(soId)),
+    );
+    const allBack = await loadDosAllReturned(db, openDoIds);
+    const nothingToBill = new Set<string>();
+    if (allBack.size > 0) {
+      const ph = openDoIds.map(() => "?").join(",");
+      const r = await db
+        .prepare(`SELECT id FROM delivery_orders WHERE id IN (${ph}) AND status IN ('SIGNED','DELIVERED','INVOICED')`)
+        .bind(...openDoIds)
+        .all<{ id: string }>();
+      for (const doId of allBack) for (const soId of doIdToSoIds.get(doId) ?? []) nothingToBill.add(soId);
+      for (const x of r.results ?? []) {
+        if (!allBack.has(x.id)) for (const soId of doIdToSoIds.get(x.id) ?? []) nothingToBill.delete(soId);
+      }
+    }
+
     return sos
-      .filter((s) => !invoicedSoIds.has(s.id))
+      .filter((s) => !invoicedSoIds.has(s.id) && !nothingToBill.has(s.id))
       .map((s) => {
         // Clock-start = latest deliveredAt across the SO's DOs. A DELIVERED SO
         // SHOULD have one, but in practice the deliveredAt timestamp is often
@@ -1334,6 +1356,7 @@ async function checkRdStalled(
 // minutes count, and neither does the efficiency figure that pays their
 // allowance. There is no grace window: the whole point is that these are
 // answered, and an answer takes seconds.
+const PENDING_ADJUSTMENT_ROWS = 500; // rows listed; the count is not capped
 async function checkPendingTimeAdjustments(
   db: DbLike,
   todayYmd: string,
@@ -1345,7 +1368,7 @@ async function checkPendingTimeAdjustments(
            FROM worker_nonprod_requests
           WHERE status = 'PENDING'
           ORDER BY createdAt ASC
-          LIMIT 500`,
+          LIMIT ${PENDING_ADJUSTMENT_ROWS}`,
       )
       .bind()
       .all<{
@@ -1379,6 +1402,15 @@ async function checkPendingTimeAdjustments(
   }
 }
 
+/** Every pending request, for when the list above is full. */
+async function countPendingTimeAdjustments(db: DbLike): Promise<number> {
+  const res = await db
+    .prepare(`SELECT COUNT(*) AS n FROM worker_nonprod_requests WHERE status = 'PENDING'`)
+    .bind()
+    .all<{ n: number | string }>();
+  return Number(res.results?.[0]?.n) || 0;
+}
+
 // ─── Top-level collector ───────────────────────────────────────────────────
 
 /**
@@ -1402,14 +1434,14 @@ async function runCheck<T>(
   key: ComplianceCheckKey,
   fn: () => Promise<T[]>,
 ): Promise<CheckOutcome<T>> {
-  try {
-    return { ok: true, rows: await fn() };
-  } catch (err) {
-    console.error(`[compliance] check '${key}' unavailable:`, err);
-    return {
-      ok: false,
-      message: err instanceof Error ? err.message : String(err),
-    };
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return { ok: true, rows: await fn() };
+    } catch (err) {
+      console.error(`[compliance] check '${key}' unavailable (try ${attempt}):`, err);
+      // A dropped connection is over a moment later: one more try.
+      if (attempt === 2) return { ok: false, message: "The system gave no answer. Open the report again in a few minutes." };
+    }
   }
 }
 
@@ -1420,6 +1452,7 @@ export async function collectComplianceData(
   // Load per-category grace windows once (kv_config `daily-report-config`),
   // merged with the bundled defaults so every key is present.
   const graceDays = await loadGraceDays(db);
+  let pendingAdjustmentTotal = 0;
 
   const [
     doPendingDispatch,
@@ -1466,9 +1499,12 @@ export async function collectComplianceData(
     runCheck("rdStalled", () => checkRdStalled(db, todayYmd)),
     runCheck("pricingIssues", () => checkPricingIntegrity(db)),
     runCheck("cogsIssues", () => checkCogsIntegrity(db)),
-    runCheck("pendingTimeAdjustments", () =>
-      checkPendingTimeAdjustments(db, todayYmd),
-    ),
+    runCheck("pendingTimeAdjustments", async () => {
+      const listed = await checkPendingTimeAdjustments(db, todayYmd);
+      pendingAdjustmentTotal =
+        listed.length < PENDING_ADJUSTMENT_ROWS ? listed.length : await countPendingTimeAdjustments(db);
+      return listed;
+    }),
   ]);
 
   const unavailable: ComplianceCheckFailure[] = [];
@@ -1499,6 +1535,9 @@ export async function collectComplianceData(
     cogsIssues: n("cogsIssues", cogsIssues),
     pendingTimeAdjustments: n("pendingTimeAdjustments", pendingTimeAdjustments),
   };
+
+  // Counted in SQL: the listed rows stop at PENDING_ADJUSTMENT_ROWS.
+  if (pendingTimeAdjustments.ok) perCheck.pendingTimeAdjustments = pendingAdjustmentTotal;
 
   const checkKeys = Object.keys(perCheck) as ComplianceCheckKey[];
   const counts: ComplianceCounts = {

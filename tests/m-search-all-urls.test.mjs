@@ -5,7 +5,6 @@ import { register } from "node:module";
 import { pathToFileURL } from "node:url";
 
 register("./tests/_alias-loader.mjs", pathToFileURL("./"));
-globalThis.__BUILD_ID__ = "test"; // cached-fetch, pulled in by the config, reads Vite's build id
 const { MODULE_CONFIGS } = await import("../src/pages/m/config/modules.ts");
 const { SEARCH_URLS } = await import("../src/pages/m/lib/search-all.ts");
 

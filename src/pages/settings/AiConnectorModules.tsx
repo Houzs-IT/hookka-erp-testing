@@ -7,7 +7,8 @@
 //   Main switch     unchanged; the module section dims while it is off.
 //   Per module      Off / Normal / + High-risk — the module's existing pair of
 //                   switches (High implies Normal). Per group: All off / All
-//                   Normal / All + High-risk. Search kept.
+//                   Normal / All + High-risk. Search kept. Several ticked ones,
+//                   or all a search shows, at once (owner 27 Dec 2026).
 //   Named actions   folded in as rows: Mail Center replies, Meetings & email
 //                   (default ON), Notes & tags; "Approve purchase orders"
 //                   follows Purchase orders + High-risk.
@@ -17,22 +18,18 @@
 // ---------------------------------------------------------------------------
 import { useMemo, useState } from "react";
 import { PRESETS } from "@/lib/ai-approvals";
+import { LEVEL_WORDS, planMany, toSet, type Level, type SwitchSet } from "@/lib/ai-switch-many";
+import { usePicks } from "./ai-pick";
+import { PickAllLine, PickBar, PickBox } from "./AiPickParts";
 
-export type Level = "off" | "normal" | "high";
 export type PlanRow = { module: string; label: string; group: string; normal: number; high: number; hasHigh: boolean; level: Level; help: string };
 export type Plan = { rows: PlanRow[]; preset: "read" | "everyday" | "full" | "custom"; main: boolean };
-export type SwitchSet = { module: string; normal: boolean; high: boolean };
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32] focus-visible:ring-offset-1";
 const CARD = "rounded-xl border border-[#E2DDD8] bg-white shadow-sm";
 const MINI = `h-[30px] whitespace-nowrap rounded-[7px] border border-[#E2DDD8] bg-white px-2.5 text-xs font-semibold text-[#4D4224] hover:bg-[#FAF8F3] disabled:opacity-50 ${FOCUS}`;
 const BTN = `inline-flex h-10 items-center justify-center whitespace-nowrap rounded-lg px-4 text-sm font-semibold disabled:opacity-50 ${FOCUS}`;
 const KICK = "text-[11px] font-bold uppercase tracking-[.08em] text-[#6B5C32]";
-
-const toSet = (module: string, level: Level, hasHigh: boolean): SwitchSet => {
-  const lv = level === "high" && !hasHigh ? "normal" : level;
-  return { module, normal: lv !== "off", high: lv === "high" };
-};
 
 export function Toggle({ on, label, disabled, onClick }: { on: boolean; label: string; disabled: boolean; onClick: () => void }) {
   return (
@@ -69,7 +66,7 @@ export function AiConnectorPermissions({
   plan: Plan;
   busy: boolean;
   /** One call, one transaction: the rows to set. */
-  onApply: (list: SwitchSet[], what: string) => void;
+  onApply: (list: SwitchSet[], what: string) => Promise<boolean>;
   onPreset: (preset: "read" | "everyday" | "full") => void;
   onMain: (on: boolean) => void;
 }) {
@@ -86,6 +83,9 @@ export function AiConnectorPermissions({
     }
     return [...by.entries()];
   }, [plan.rows, q, onlyOn]);
+  // A tick stays while another search hides its row; the question before saving names every module.
+  const pick = usePicks()("modules", groups.flatMap(([, rows]) => rows.map((r) => r.module)), { all: plan.rows.map((r) => r.module) });
+  const ticked = plan.rows.filter((r) => pick.picked.has(r.module));
   const nOn = plan.rows.filter((r) => r.level !== "off").length;
   const highCapable = plan.rows.filter((r) => r.hasHigh).length;
   const setGroup = (rows: PlanRow[], level: Level, name: string) => onApply(rows.map((r) => toSet(r.module, level, r.hasHigh)), `${name}: all ${level === "off" ? "off" : level === "normal" ? "Normal" : "+ High-risk"}`);
@@ -202,6 +202,21 @@ export function AiConnectorPermissions({
             </span>
           </div>
           <p className="text-xs text-[#5A5550]">Nothing is ever deleted or removed through the AI, whatever is switched on. Sign-in, passwords, file uploads and the connector&apos;s own settings can never be changed.</p>
+          <PickAllLine pick={pick} busy={busy} what={q.trim() || onlyOn ? " shown" : ""} />
+          <PickBar
+            pick={pick}
+            noun="module"
+            busy={busy}
+            actions={(["off", "normal", "high"] as const).map((level) => {
+              const many = planMany(ticked, level);
+              return {
+                label: LEVEL_WORDS[level],
+                off: many.list.length === 0,
+                ask: () => ({ ...many, yes: `Yes, set ${many.list.length}`, danger: level === "high" }),
+                run: () => onApply(many.list, `${many.list.length} module${many.list.length === 1 ? "" : "s"}: ${LEVEL_WORDS[level]}`),
+              };
+            })}
+          />
           {groups.map(([name, rows]) => {
             const hasHigh = rows.some((r) => r.hasHigh);
             return (
@@ -222,9 +237,12 @@ export function AiConnectorPermissions({
                 </div>
                 {rows.map((m) => (
                   <div key={m.module} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-[#F3F0EA] py-2.5">
-                    <div className="min-w-0 flex-1 basis-[260px]">
-                      <div className="font-semibold">{m.label}</div>
-                      <div className="text-xs text-[#5A5550]">{m.help}</div>
+                    <div className="flex min-w-0 flex-1 basis-[260px] items-center gap-3">
+                      <PickBox pick={pick} id={m.module} name={m.label} busy={busy} />
+                      <div className="min-w-0">
+                        <div className="font-semibold">{m.label}</div>
+                        <div className="text-xs text-[#5A5550]">{m.help}</div>
+                      </div>
                     </div>
                     <div role="group" aria-label={`${m.label} access`} className="inline-flex gap-[3px] rounded-[10px] border border-[#E5E1D6] bg-[#EFEBE2] p-[3px]">
                       <Seg label="Off" sel={m.level === "off"} disabled={busy} onClick={() => onApply([toSet(m.module, "off", m.hasHigh)], `${m.label}: Off`)} />

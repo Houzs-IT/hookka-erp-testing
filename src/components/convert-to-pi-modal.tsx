@@ -188,7 +188,7 @@ export function ConvertToPIModal({ open, onClose, onConfirm }: Props) {
   const { data: grnResp, loading: grnLoading } = useCachedJson<{
     success?: boolean;
     data?: GRNListItem[];
-  }>("/api/grn");
+  }>(open ? "/api/grn" : null); // read on opening; the PO list above is the page's own
   const allGRNs: GRNListItem[] = useMemo(
     () => (grnResp?.data ?? []) as GRNListItem[],
     [grnResp],

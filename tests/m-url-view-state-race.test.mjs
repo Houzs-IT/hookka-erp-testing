@@ -88,3 +88,12 @@ test("a card tapped right after typing a search still opens", async (t) => {
   await wait(120);
   assert.equal(loc.pathname + loc.search, "/m/delivery/do1");
 });
+
+test("the search is not put on the next page's address when the screen draws it late", async (t) => {
+  const ui = await screen(t, "");
+  await wait(80);
+  ui.setQ("sofa");
+  ui.go("/m/delivery/do1"); // before React has drawn the search
+  await wait(120);
+  assert.equal(loc.pathname + loc.search, "/m/delivery/do1");
+});

@@ -62,7 +62,7 @@ test("approvals: Approve all / Reject all only when more than one waits, each be
   assert.equal(lib.approveAllText(3, 2), "Approve 3 changes at once? 2 of them are high-risk. They run straight away, one after another, and each is logged.");
   assert.match(lib.rejectAllText(2, 1), /Reject 2 changes \(1 high-risk\)/);
   // server-side, own rows; the box lists the ones that did not go through (the rest are counted)
-  assert.match(hook, /"\/api\/mcp-admin\/me\/approvals\/bulk", \{ method: "POST", body: JSON\.stringify\(\{ action: what, ids: part \}\) \}/);
+  assert.match(hook, /"\/api\/mcp-admin\/me\/approvals\/bulk", \{ method: "POST", body: JSON\.stringify\(\{ action: what, ids: \[id\] \}\) \}/);
   assert.match(approvals, /\.filter\(\(b\) => !b\.ok\)\s*\.map\(\(b\) =>/);
 });
 
@@ -121,8 +121,8 @@ test("top bar + sidebar: badge (hidden at 0, phone → /m) and the menu link for
   assert.match(topbar, /<AiApprovalsBadge \/>/);
   assert.match(badge, /to=\{isPhoneViewport\(\) \? AI_APPROVALS_MOBILE_HREF : AI_APPROVALS_HREF\}/);
   assert.match(badge, /if \(waiting <= 0\) return null;/);
-  assert.match(count, /\/api\/mcp-admin\/me\/approvals\/count/);
-  assert.match(count, /everyMinute\(BADGE_OFFSET_MS\.aiApprovals, /);
+  assert.match(count, /useShellBadges\(\)\.aiApprovals/);
+  assert.match(read("src/lib/shell-badges.ts"), /addEventListener\(AI_APPROVALS_CHANGED, onApproval\)/);
   assert.match(sidebar, /href === "\/settings\/ai-connector" \|\| isNavAllowed\(href\)/);
 });
 

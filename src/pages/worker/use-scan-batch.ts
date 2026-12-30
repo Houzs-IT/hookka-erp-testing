@@ -1,9 +1,16 @@
-// "Scan many" on the Scan screen: every decode adds to a list, the camera stays
-// open, and one Complete saves the list. Off = one sticker, one confirm.
+// "Scan many" on the Scan screen: sticker after sticker goes into a list and one
+// Complete saves them all (owner 2026-12-27: like a courier). A sticker is taken
+// the moment it is read and looked up behind, so nobody waits between two of them.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { workerFetch } from "@/layouts/WorkerLayout";
-import { buildScanCall, scanKey, type ScanCtx } from "./scan-call";
+import { signal, type Taken } from "@/lib/scan/feedback";
+import type { Said } from "@/lib/scan/words";
+import { countSaved } from "./dept-count-saves";
+import { buildScanCall, oneScanFinishes, scanKey } from "./scan-call";
 import { createScanList } from "./scan-list";
+import { fill } from "@/lib/scan/rack-said";
+import { shortNotice } from "./scan-notices";
+import { wipNameFor, type Lost, type Result, type ScanHit, type T } from "./scan-types";
 
 // localStorage itself throws where storage is blocked, so reach it per call.
 const phoneStore = {
@@ -12,157 +19,227 @@ const phoneStore = {
   removeItem: (k: string) => localStorage.removeItem(k),
 };
 
-type Slots = { pic1Id?: string | null; pic2Id?: string | null };
+/** The phone remembers "Scan many" or "One by one". */
+const MANY = "hookka.scanMany";
+function lastChoice(): boolean {
+  try {
+    return localStorage.getItem(MANY) === "1";
+  } catch {
+    return false;
+  }
+}
 
-/** What a lookup answered, as far as the list needs it. */
-type Answer<O, J> =
-  | { kind: "idle" | "choices" | "workorder" | "success" }
-  | { kind: "error"; message: string; noLine?: boolean }
-  | { kind: "deptBlock"; currentDept: string; stickerDept: string }
-  | { kind: "deptscan"; deptName: string }
-  | { kind: "lookup"; order: O; jobCard: J; piece?: ScanCtx["piece"]; wipKey?: string; wholeCard?: boolean };
+/** One scanned sticker as a line of the list: the piece, and the order it is for. */
+function lineOf(hit: ScanHit) {
+  const { order, jobCard, piece, outsource } = hit;
+  const pieces = !piece || piece.totalPieces < 2 ? ""
+    : oneScanFinishes(jobCard.departmentCode, outsource) ? ` × ${piece.totalPieces}` : ` (${piece.pieceNo}/${piece.totalPieces})`;
+  return {
+    key: scanKey(hit),
+    poId: order.id,
+    label: `${wipNameFor(jobCard, order)}${pieces}`,
+    sub: [order.productCode, order.sizeLabel, order.poNo].filter(Boolean).join(" · "),
+    ...(hit.notIn ? { notIn: true } : {}),
+    ...buildScanCall(hit),
+  };
+}
 
-export function useScanBatch<
-  O extends { id: string; poNo: string; productCode: string; sizeLabel: string },
-  J extends ScanCtx["jobCard"] & Slots & { piecePics?: (Slots & { pieceNo: number })[] },
-  R extends { kind: string },
->({ handleDecoded, t, workerId, nameOf, singleOnly }: {
-  handleDecoded: (raw: string, out: (r: R) => void) => Promise<void>;
-  t: (id: string) => string;
-  workerId: string | undefined;
-  nameOf: (jc: J, po: O) => string;
-  singleOnly: (raw: string) => boolean;
+export function useScanBatch({ handleDecoded, t, workerId }: {
+  handleDecoded: (raw: string, out: (r: Result) => void) => Promise<void>;
+  t: T;
+  workerId: string;
 }) {
-  const [batchMode, setBatchMode] = useState(false);
-  const batchModeRef = useRef(false);
+  const [many, setManyNow] = useState(lastChoice);
   // The list is kept on the phone (scan-list.ts); `draw` shows its changes.
   const [, setVersion] = useState(0);
   const draw = useCallback(() => setVersion((v) => v + 1), []);
-  const [list] = useState(() => createScanList(phoneStore, workerId ?? "", draw));
-  const [batchError, setBatchError] = useState("");
-  const [toast, setToast] = useState("");
-  const addToBatchRef = useRef<(raw: string) => Promise<void>>(async () => {});
-  const scannedRawRef = useRef(new Set<string>());
-  const nameOfRef = useRef(nameOf);
-  const singleOnlyRef = useRef(singleOnly);
-  useEffect(() => {
-    nameOfRef.current = nameOf;
-    singleOnlyRef.current = singleOnly;
-  });
+  const [list] = useState(() => createScanList(phoneStore, workerId, draw));
+  const [error, setError] = useState("");
+  const [said, setSaid] = useState<Said | null>(null);
+  const inList = useRef(new Set<string>());
+  const running = useRef<Promise<void> | null>(null);
 
-  const lineLabel = useCallback((order: O, jobCard: J, piece?: ScanCtx["piece"]) => {
-    const short = `${order.productCode} ${order.sizeLabel}${piece && piece.totalPieces > 1 ? ` (${piece.pieceNo}/${piece.totalPieces})` : ""}`;
-    return { short, label: `${short} · ${nameOfRef.current(jobCard, order)} · ${order.poNo}` };
-  }, []);
-
-  // One decode in "Scan many": the same lookup, its answer goes into the list.
-  const addToBatch = useCallback(
-    async (raw: string) => {
-      const say = (text: string, buzz: number | number[] = [15, 35, 15]) => {
-        setToast(text);
-        try {
-          navigator.vibrate?.(buzz);
-        } catch {
-          /* haptics best-effort */
-        }
+  /** Looks one sticker up and puts it where it belongs. Told back: why there was no answer. */
+  const place = useCallback(
+    async (raw: string): Promise<Lost | undefined> => {
+      const say = (text: string, tone: Said["tone"]) => {
+        setSaid({ text, tone });
+        if (tone !== "ok") signal(tone);
       };
-      // A sticker saved earlier that cannot go in the list keeps its reason on the page.
-      const refuse = (text: string) => {
-        if (list.waiting().some((w) => w.raw === raw)) list.keep(raw, text);
-        say(text);
-      };
-      if (singleOnlyRef.current(raw)) return refuse(t("scan.batchSingleOnly"));
-      if (scannedRawRef.current.has(raw)) return say(t("scan.batchAlready"));
-      let got = { kind: "idle" } as Answer<O, J>;
+      let got = { kind: "idle" } as Result;
       await handleDecoded(raw, (r) => {
-        if (r.kind !== "idle") got = r as unknown as Answer<O, J>;
+        if (r.kind !== "idle") got = r;
       });
-      if (got.kind === "error") {
-        if (!got.noLine) return refuse(got.message);
-        list.keep(raw);
-        return say(got.message);
+      if (got.kind === "lookup") {
+        const line = lineOf(got);
+        list.forget(raw);
+        inList.current.add(raw);
+        if (list.has(line.key)) return void say(`${t("scan.batchAlready")}\n${line.label}`, "again");
+        list.add(line);
+        return void say(`✓ ${line.label}`, "ok");
       }
-      if (got.kind === "deptBlock") return refuse(`${t("scan.wrongDeptTitle")}: ${got.stickerDept}`);
-      if (got.kind === "deptscan") return say(`${t("scan.deptScanOk")}: ${got.deptName}`, 30);
-      // A packing sticker needs its rack, a sheet or a choice needs a person.
-      if (got.kind !== "lookup" || got.jobCard.departmentCode === "PACKING") return refuse(t("scan.batchSingleOnly"));
-      list.forget(raw);
-      const key = scanKey(got);
-      if (list.lines().some((x) => x.key === key)) return say(t("scan.batchAlready"));
-      const { order, jobCard, piece } = got;
-      const slot = piece ? jobCard.piecePics?.find((p) => p.pieceNo === piece.pieceNo) : undefined;
-      const [pic1, pic2] = piece ? [slot?.pic1Id, slot?.pic2Id] : [jobCard.pic1Id, jobCard.pic2Id];
-      if (workerId && (pic1 === workerId || pic2 === workerId || (pic1 && pic2))) return say(t("scan.alreadyDone"));
-      const { short, label } = lineLabel(order, jobCard, piece);
-      scannedRawRef.current.add(raw);
-      list.add({ key, poId: order.id, label, ...buildScanCall(got) });
-      say(`+1 — ${short}`, 30);
+      if (got.kind === "deptscan") {
+        list.forget(raw);
+        list.askAgain();
+        return void say(`${t("scan.deptScanOk")}: ${got.deptName}`, "ok");
+      }
+      if (got.kind !== "notice") {
+        // A sheet or a choice needs a person.
+        list.keep(raw, t("scan.batchSingleOnly"));
+        return void say(t("scan.batchSingleOnly"), "no");
+      }
+      const { notice, lost } = got;
+      const short = shortNotice(notice);
+      if (lost) say(short, "no");
+      else if (notice.tone === "ok") {
+        list.forget(raw);
+        say(short, "again");
+      } else if (notice.foreign) {
+        list.forget(raw);
+        say(short, "no");
+      } else {
+        // It stays on the page with its reason, until it is done or taken away.
+        list.keep(raw, short, notice.button === "scanDept");
+        say(short, "no");
+      }
+      return lost;
     },
-    [handleDecoded, t, workerId, list, lineLabel],
+    [handleDecoded, t, list],
   );
-  useEffect(() => {
-    addToBatchRef.current = addToBatch;
-  }, [addToBatch]);
+
+  /** Every sticker that still waits for its answer, in the order they were read. */
+  const lookUpAll = useCallback((): Promise<void> => {
+    const work = async () => {
+      const tried = new Set<string>();
+      for (;;) {
+        const next = list.waiting().find((w) => !w.note && !tried.has(w.raw));
+        if (!next) return;
+        tried.add(next.raw);
+        const lost = await place(next.raw);
+        // Without a line the others need not be tried; a sticker the server
+        // stumbles over does not hold up the ones behind it.
+        if (lost && lost !== "busy") return;
+      }
+    };
+    running.current ??= work().finally(() => {
+      running.current = null;
+      draw();
+    });
+    return running.current;
+  }, [list, place, draw]);
+
+  /** The camera read a sticker. */
+  const read = (raw: string): Taken => {
+    if (inList.current.has(raw) || list.waiting().some((w) => w.raw === raw && !w.note)) {
+      setSaid({ text: t("scan.batchAlready"), tone: "again" });
+      return "again";
+    }
+    list.keep(raw);
+    setSaid(null);
+    void lookUpAll();
+    return "more";
+  };
 
   const send = async (how: "complete" | "resend") => {
-    if (how === "complete") setBatchError("");
-    const out = await list[how](workerFetch);
-    if (out) setBatchError(out.error || (out.notSent ? t("scan.batchNotSent") : ""));
+    if (how === "complete") setError("");
+    const out = await list[how](async (url, init) => {
+      const res = await workerFetch(url, init);
+      if (res.ok) countSaved();
+      return res;
+    });
+    if (out) setError(out.error || (out.notSent ? t("scan.batchNotSent") : ""));
+    return out;
   };
 
   // Line back, or Scan opened: look up the saved stickers and send what the
   // worker had already completed. Nothing else is completed by itself.
-  const catchUpRef = useRef(async () => {});
+  const catchUp = useRef(async () => {});
   useEffect(() => {
-    catchUpRef.current = async () => {
-      for (const w of list.waiting()) if (!w.note) await addToBatchRef.current(w.raw);
+    catchUp.current = async () => {
+      await lookUpAll();
       await send("resend");
     };
   });
   useEffect(() => {
-    const run = () => void catchUpRef.current();
+    const run = () => void catchUp.current();
     run();
     window.addEventListener("online", run);
     return () => window.removeEventListener("online", run);
   }, []);
 
-  const setMany = (on: boolean) => {
-    batchModeRef.current = on;
-    setBatchMode(on);
-  };
+  const lines = list.lines();
+  const waiting = list.waiting();
+  const checking = waiting.filter((w) => !w.note).length;
 
   return {
-    batchMode, batchModeRef, batch: list.lines(), waiting: list.waiting(), batchSending: list.sending(),
-    batchError, toast, setToast, addToBatchRef,
+    many,
+    setMany(on: boolean) {
+      setManyNow(on);
+      setSaid(null);
+      try {
+        localStorage.setItem(MANY, on ? "1" : "0");
+      } catch {
+        /* storage blocked: the choice lasts while the page is open */
+      }
+    },
+    lines,
+    waiting,
+    /** Stickers read and not answered yet. */
+    checking,
+    /** Lines for Complete, those still being looked up included. */
+    open: lines.filter((x) => !x.answer?.ok).length + checking,
+    sending: list.sending(),
+    error,
+    said,
+    clearSaid: useCallback(() => setSaid(null), []),
+    read,
     keepSticker: list.keep,
     forgetSticker: list.forget,
     /** A single Complete the line could not carry: saved, and sent when it is back. */
-    queueLine(ctx: ScanCtx & { order: O; jobCard: J }) {
-      list.add({ key: scanKey(ctx), poId: ctx.order.id, label: lineLabel(ctx.order, ctx.jobCard, ctx.piece).label, ...buildScanCall(ctx), queued: true });
-      setBatchError(t("scan.batchNotSent"));
-    },
-    /** Switch mode. True = back to one at a time with lines still in the list. */
-    toggleMany(): boolean {
-      const was = batchModeRef.current;
-      setMany(!was);
-      setToast("");
-      return was && list.lines().length > 0;
+    queueLine(hit: ScanHit) {
+      list.add({ ...lineOf(hit), queued: true });
+      setError(t("scan.batchNotSent"));
     },
     /** Lines already saved leave the list; the rest stay. */
-    moreMany() {
-      list.dropSaved();
-      setMany(true);
-    },
+    dropSaved: list.dropSaved,
     removeLine(key: string) {
-      scannedRawRef.current.clear();
+      inList.current.clear();
       list.remove(key);
     },
-    closeBatch() {
-      scannedRawRef.current.clear();
+    clear() {
+      inList.current.clear();
       list.clear();
-      setBatchError("");
-      setMany(false);
+      setError("");
+      setSaid(null);
     },
-    sendList: () => send("complete"),
+    /**
+     * Complete. With the camera on (`going`) the saved lines leave the list and
+     * the next sticker can be scanned at once. False = something needs a look.
+     */
+    async complete(going: boolean): Promise<boolean> {
+      await lookUpAll();
+      const out = await send("complete");
+      if (!out) return true; // another send takes them
+      const answers = list.lines().flatMap((x) => x.answer ?? []);
+      const saved = answers.filter((a) => a.ok).length;
+      if (out.notSent && !out.error) {
+        setSaid({ text: t("scan.batchNotSent"), tone: "again" });
+        signal("again");
+        return true;
+      }
+      if (out.error || saved < answers.length) {
+        signal("no");
+        return false;
+      }
+      if (saved === 0) return true; // nothing was ready: the look-up said why
+      signal("saved");
+      inList.current.clear();
+      if (going) {
+        list.dropSaved();
+        setSaid({ text: `✓ ${fill(t("scan.batchSaved"), { n: saved })}`, tone: "ok" });
+      }
+      return true;
+    },
   };
 }
+export type ScanBatch = ReturnType<typeof useScanBatch>;

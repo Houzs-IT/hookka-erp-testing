@@ -60,8 +60,9 @@ import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types"
 import { runSelfApply, memoizeSelfApply } from "./self-apply";
 import { STOCK_CUSTOMER_NAME } from "./stock-orders";
 import { ensureWorkOrderTables, notPartStockSql } from "./work-order-tables";
+import { ensureProductionOrderStockLine } from "./production-order-line";
 import { ensureDeadStockTable, returnDeadStockStatement, takeDeadStockStatement } from "./dead-stock-marks";
-import { normalizeFinishedSpecial, normalizeSizeCode } from "./spare-wip";
+import { normalizeFinishedSpecial, sizeToMatch } from "./spare-wip";
 // The department ORDER, shared with the repair-scope and stage-skip code so a
 // stage gate here can never disagree with the floor's own sequence.
 import { REPAIR_DEPT_CODES } from "../../lib/repair-scope";
@@ -102,6 +103,7 @@ export function ensureStockAllocationSchema(db: D1Database): Promise<void> {
         "CREATE INDEX IF NOT EXISTS idx_stock_allocations_so ON stock_allocations (sales_order_id)",
         "CREATE INDEX IF NOT EXISTS idx_stock_allocations_item ON stock_allocations (so_item_id)",
       ]);
+      await ensureProductionOrderStockLine(db);
       // The pool below reads which pieces are dead stock.
       await ensureDeadStockTable(db);
     },
@@ -350,7 +352,7 @@ export function deadStockFits(line: DeadStockSpec, piece: DeadStockSpec): boolea
     legHeightInches: Number(s.legHeightInches) || null,
     specialOrder: normalizeFinishedSpecial(s.specialOrder),
   });
-  const size = (s: DeadStockSpec) => normalizeSizeCode(s.sizeCode || s.sizeLabel);
+  const size = (s: DeadStockSpec) => sizeToMatch(s.sizeCode || s.sizeLabel);
   return size(line) === size(piece) && specMatches(plain(line), plain(piece));
 }
 
@@ -552,6 +554,8 @@ export type OwnerTarget = {
   salesOrderNo: string | null;
   customerName: string | null;
   customerState: string | null;
+  /** The order line the piece fills: its price comes from there (do-value.ts). Null when nobody named one. */
+  lineNo: number | null;
 };
 
 /**
@@ -576,7 +580,7 @@ export function buildOwnershipTransferStatements(
       .prepare(
         `UPDATE production_orders
             SET salesOrderId = ?, salesOrderNo = ?, companySOId = ?,
-                customerName = ?, customerState = ?, updated_at = ?
+                customerName = ?, customerState = ?, stock_line_no = ?, updated_at = ?
           WHERE id = ?`,
       )
       .bind(
@@ -585,6 +589,7 @@ export function buildOwnershipTransferStatements(
         to.salesOrderNo,
         to.customerName,
         to.customerState,
+        to.lineNo,
         updatedAt,
         id,
       ),
@@ -609,7 +614,7 @@ export function buildOwnershipReleaseStatements(
       .prepare(
         `UPDATE production_orders
             SET salesOrderId = ?, salesOrderNo = ?, companySOId = ?,
-                customerName = ?, customerState = ?, updated_at = ?
+                customerName = ?, customerState = ?, stock_line_no = NULL, updated_at = ?
           WHERE id = ?`,
       )
       .bind(
@@ -768,21 +773,18 @@ export async function planAutoAllocation(
   if (wanted.length === 0)
     return { statements: [], notes: [], allocatedByItemId: new Map(), unfinishedTaken: 0, deadStockTaken: 0 };
 
-  const alreadyHeld = opts.ownPiecesAreFree ? [] : await loadAllocatedPOsForOrder(db, order.id);
-  const heldCodes = new Set(alreadyHeld.map((p) => p.productCode));
-
   // Candidates are fetched ONCE per product and spent down locally, so two
   // lines of the same product cannot both claim the same production orders.
   const codes = [...new Set(wanted.map((l) => l.productCode))];
-  const pool = new Map<string, AllocatablePO[]>();
-  for (const code of codes) {
-    pool.set(code, await loadAllocatablePOs(db, code, opts.ownPiecesAreFree ? order.id : ""));
-  }
-  // Read for the NOTES only, never to decide what to take — the pool above is
-  // the authority on that. This is what lets a line that lost a race say so:
-  // an emptied pool and a product nobody stocks are identical from `pool`, and
-  // differ only in on-hand versus available.
-  const avail = await loadAvailability(db, orgId, codes);
+  // `avail` is for the NOTES only (it tells a lost race from a product nobody
+  // stocks); the pool decides what to take.
+  const [alreadyHeld, pools, avail] = await Promise.all([
+    opts.ownPiecesAreFree ? [] : loadAllocatedPOsForOrder(db, order.id),
+    Promise.all(codes.map((code) => loadAllocatablePOs(db, code, opts.ownPiecesAreFree ? order.id : ""))),
+    loadAvailability(db, orgId, codes),
+  ]);
+  const heldCodes = new Set(alreadyHeld.map((p) => p.productCode));
+  const pool = new Map(codes.map((code, i) => [code, pools[i]]));
 
   const statements: D1PreparedStatement[] = [];
   const notes: string[] = [];
@@ -874,6 +876,7 @@ export async function planAutoAllocation(
           salesOrderNo: order.companySOId ?? null,
           customerName: order.customerName ?? null,
           customerState: order.customerState ?? null,
+          lineNo: line.soLineNo ?? null,
         },
         occurredAt,
       ),

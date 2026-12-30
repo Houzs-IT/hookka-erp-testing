@@ -5,13 +5,14 @@
 // (BUG-2026-10-20-371).
 //
 // The behaviour tests run the REAL `idempotent()` middleware in a real Hono
-// app against an in-memory KV. The wiring tests are source-static.
+// app over SQLite, and over real Postgres with `npm run test:pg`. The wiring tests are source-static.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { register } from "node:module";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
+import { sqliteD1, needsSqlite } from "./_sqlite-d1.mjs";
 
 try {
   register("tsx/esm", pathToFileURL("./"));
@@ -20,32 +21,28 @@ try {
 }
 
 const { Hono } = await import("hono");
-const { idempotent } = await import(
+const { idempotent, pruneIdempotencyKeys } = await import(
   pathToFileURL(resolve(process.cwd(), "src/api/lib/idempotency.ts")).href
 );
 
-function makeKv() {
-  const m = new Map();
-  return {
-    m,
-    async get(k) {
-      return m.has(k) ? JSON.parse(m.get(k)) : null;
-    },
-    async put(k, v) {
-      m.set(k, v);
-    },
-    async delete(k) {
-      m.delete(k);
-    },
-  };
-}
+// One database for the whole file, emptied for each test: a new one takes seconds on Postgres.
+let shared;
+const makeDb = () => {
+  shared ??= sqliteD1(
+    `CREATE TABLE idempotency_keys (k TEXT PRIMARY KEY, body_hash TEXT NOT NULL, state TEXT NOT NULL, status INTEGER, body TEXT, started_at TEXT NOT NULL, finished_at TEXT)`,
+  );
+  shared.sqlite.exec("DELETE FROM idempotency_keys");
+  return shared;
+};
+const keys = (db) => db.all("SELECT * FROM idempotency_keys");
 
 // One app per test. `status` lets a test make the handler answer 403/500.
 function makeApp({ status = 201 } = {}) {
-  const kv = makeKv();
+  const db = makeDb();
   let runs = 0;
   const app = new Hono();
   app.use("*", async (c, next) => {
+    c.set("DB", db.DB);
     c.set("orgId", c.req.header("x-org") ?? "org-a");
     await next();
   });
@@ -66,12 +63,12 @@ function makeApp({ status = 201 } = {}) {
         headers: { "content-type": "application/json", ...headers },
         body: JSON.stringify(body),
       },
-      { SESSION_CACHE: kv },
+      {},
     );
-  return { send, kv, runs: () => runs };
+  return { send, db, runs: () => runs };
 }
 
-test("R10: a retry with the same key and body replays, the handler runs once", async () => {
+test("R10: a retry with the same key and body replays, the handler runs once", needsSqlite, async () => {
   const { send, runs } = makeApp();
   const h = { "idempotency-key": "k1" };
   const a = await send("/api/grn", { poId: "PO-1" }, h);
@@ -83,14 +80,14 @@ test("R10: a retry with the same key and body replays, the handler runs once", a
   assert.equal(runs(), 1);
 });
 
-test("R10: no Idempotency-Key header is a no-op", async () => {
+test("R10: no Idempotency-Key header is a no-op", needsSqlite, async () => {
   const { send, runs } = makeApp();
   await send("/api/grn", { poId: "PO-1" });
   await send("/api/grn", { poId: "PO-1" });
   assert.equal(runs(), 2);
 });
 
-test("BUG-370: two orgs sending the same key do not collide", async () => {
+test("BUG-370: two orgs sending the same key do not collide", needsSqlite, async () => {
   const { send, runs } = makeApp();
   const a = await send("/api/grn", { poId: "PO-1" }, { "idempotency-key": "k1", "x-org": "org-a" });
   const b = await send("/api/grn", { poId: "PO-1" }, { "idempotency-key": "k1", "x-org": "org-b" });
@@ -99,7 +96,7 @@ test("BUG-370: two orgs sending the same key do not collide", async () => {
   assert.notEqual((await a.json()).data.id, (await b.json()).data.id);
 });
 
-test("BUG-371: the same key with a different body is 422, not the old response", async () => {
+test("BUG-371: the same key with a different body is 422, not the old response", needsSqlite, async () => {
   const { send, runs } = makeApp();
   const h = { "idempotency-key": "k1" };
   await send("/api/grn", { poId: "PO-1" }, h);
@@ -109,7 +106,7 @@ test("BUG-371: the same key with a different body is 422, not the old response",
   assert.equal(runs(), 1);
 });
 
-test("R10: the path id is part of the key (same key, different CN)", async () => {
+test("R10: the path id is part of the key (same key, different CN)", needsSqlite, async () => {
   const { send, runs } = makeApp();
   const h = { "idempotency-key": "k1" };
   const a = await send("/api/consignment-notes/CN-1/convert-to-invoice", {}, h);
@@ -119,14 +116,14 @@ test("R10: the path id is part of the key (same key, different CN)", async () =>
   assert.equal((await b.json()).data.cn, "CN-2");
 });
 
-test("R10: 403 and 5xx are not cached, so a retry runs again", async () => {
+test("R10: 403 and 5xx are not cached, so a retry runs again", needsSqlite, async () => {
   for (const status of [403, 500]) {
-    const { send, runs, kv } = makeApp({ status });
+    const { send, runs, db } = makeApp({ status });
     const h = { "idempotency-key": "k1" };
     await send("/api/grn", { poId: "PO-1" }, h);
     await send("/api/grn", { poId: "PO-1" }, h);
     assert.equal(runs(), 2, `status ${status}`);
-    assert.equal(kv.m.size, 0, `status ${status}`);
+    assert.equal(keys(db).length, 0, `status ${status}`);
   }
 });
 
@@ -147,12 +144,13 @@ for (const [file, route] of TARGETS) {
   });
 }
 
-test("R10: a retry while the first attempt runs gets the in-flight 409", async () => {
-  const kv = makeKv();
+test("R10: a retry while the first attempt runs gets the in-flight 409", needsSqlite, async () => {
+  const db = makeDb();
   let release;
   const gate = new Promise((r) => (release = r));
   const app = new Hono();
   app.use("*", async (c, next) => {
+    c.set("DB", db.DB);
     c.set("orgId", "org-a");
     await next();
   });
@@ -164,7 +162,7 @@ test("R10: a retry while the first attempt runs gets the in-flight 409", async (
     app.request(
       "/api/grn",
       { method: "POST", headers: { "idempotency-key": "k1" }, body: "{}" },
-      { SESSION_CACHE: kv },
+      {},
     );
   const first = send();
   await new Promise((r) => setTimeout(r, 10));
@@ -176,11 +174,15 @@ test("R10: a retry while the first attempt runs gets the in-flight 409", async (
   assert.equal((await first).status, 201);
 });
 
-test("R10: a thrown handler (app.onError → 500) clears the marker", async () => {
-  const kv = makeKv();
+test("R10: a thrown handler (app.onError → 500) clears the marker", needsSqlite, async () => {
+  const db = makeDb();
   let runs = 0;
   const app = new Hono();
   app.onError((_e, c) => c.json({ success: false }, 500));
+  app.use("*", async (c, next) => {
+    c.set("DB", db.DB);
+    await next();
+  });
   app.post("/api/grn", idempotent(), async () => {
     runs += 1;
     throw new Error("boom");
@@ -189,12 +191,132 @@ test("R10: a thrown handler (app.onError → 500) clears the marker", async () =
     app.request(
       "/api/grn",
       { method: "POST", headers: { "idempotency-key": "k1" }, body: "{}" },
-      { SESSION_CACHE: kv },
+      {},
     );
   assert.equal((await send()).status, 500);
   assert.equal((await send()).status, 500);
   assert.equal(runs, 2);
-  assert.equal(kv.m.size, 0);
+  assert.equal(keys(db).length, 0);
+});
+
+// --- the key lives in the database (2026-12-27) ---------------------------
+
+/** One route over `db`, with a handler of the test's own. */
+function route(db, handler, env = {}) {
+  const app = new Hono();
+  app.onError((_e, c) => c.json({ success: false }, 500));
+  app.use("*", async (c, next) => {
+    c.set("DB", db);
+    c.set("orgId", "org-a");
+    await next();
+  });
+  app.post("/api/grn", idempotent(), handler);
+  return (body = {}) =>
+    app.request("/api/grn", { method: "POST", headers: { "idempotency-key": "k1" }, body: JSON.stringify(body) }, env);
+}
+
+test("twenty equal requests at the same moment: the handler runs once", needsSqlite, async () => {
+  const db = makeDb();
+  let runs = 0;
+  // On Postgres each request has a connection of its own, as on live.
+  const handles = Array.from({ length: 20 }, (_, i) => (db.postgres && i < 5 ? db.postgres.another() : db.DB));
+  const answers = await Promise.all(
+    handles.map((h) =>
+      route(h, async (c) => {
+        runs += 1;
+        await new Promise((r) => setTimeout(r, 50));
+        return c.json({ success: true, data: { id: "GRN-1" } }, 201);
+      })({ poId: "PO-1" }),
+    ),
+  );
+  assert.equal(runs, 1);
+  assert.equal(answers.filter((a) => a.status === 201 && !a.headers.get("idempotency-replay")).length, 1);
+  for (const a of answers) {
+    if (a.status === 201) assert.equal((await a.json()).data.id, "GRN-1");
+    else assert.equal((await a.json()).inFlight, true);
+  }
+  assert.equal(keys(db).length, 1);
+});
+
+test("a save does not wait for the key store: no write, no delete", needsSqlite, async () => {
+  const never = () => new Promise(() => {});
+  const db = makeDb();
+  let asked = 0;
+  const kv = { get: async () => (asked++, null), put: never, delete: never };
+  for (const status of [500, 201]) assert.equal((await route(db.DB, (c) => c.json({}, status), { SESSION_CACHE: kv })()).status, status);
+  assert.ok(asked <= 2);
+});
+
+test("a claim nobody finished is free again after five minutes, an answer after a day", needsSqlite, async (t) => {
+  const at = Date.parse("2027-02-01T01:00:00.000Z");
+  t.mock.timers.enable({ apis: ["Date"], now: at });
+  const db = makeDb();
+  let runs = 0;
+  const send = route(db.DB, (c) => c.json({ run: ++runs }, 201));
+  await send();
+  const [{ k, body_hash }] = keys(db).map((r) => ({ k: r.k, body_hash: r.body_hash ?? r.bodyHash }));
+  db.sqlite.prepare("UPDATE idempotency_keys SET state = 'pending', status = NULL, body = NULL, finished_at = NULL WHERE k = ?").run(k);
+  t.mock.timers.setTime(at + 4 * 60_000);
+  assert.equal((await send()).status, 409);
+  t.mock.timers.setTime(at + 6 * 60_000);
+  assert.deepEqual(await (await send()).json(), { run: 2 });
+  t.mock.timers.setTime(at + 23 * 3600_000);
+  assert.equal((await send()).headers.get("idempotency-replay"), "true");
+  t.mock.timers.setTime(at + 25 * 3600_000);
+  assert.deepEqual(await (await send({ other: "body" })).json(), { run: 3 });
+  assert.notEqual(keys(db)[0].body_hash ?? keys(db)[0].bodyHash, body_hash);
+
+  assert.equal(await pruneIdempotencyKeys(db.DB), 0, "what can still be asked for stays");
+  t.mock.timers.setTime(at + 50 * 3600_000);
+  assert.equal(await pruneIdempotencyKeys(db.DB), 1);
+});
+
+test("a slow handler whose claim was taken over does not touch the new one", needsSqlite, async () => {
+  const db = makeDb();
+  let runs = 0;
+  const send = route(db.DB, async (c) => {
+    runs += 1;
+    if (runs > 1) return c.json({ second: true }, 201);
+    db.sqlite.exec("UPDATE idempotency_keys SET started_at = '2020-01-01T00:00:00.000Z'");
+    assert.equal((await send()).status, 201);
+    return c.json({ success: false }, 500);
+  });
+  assert.equal((await send()).status, 500);
+  assert.deepEqual(await (await send()).json(), { second: true });
+  assert.equal(runs, 2);
+});
+
+test("a table that cannot be used does not stop the save", async () => {
+  const broken = { bind: () => broken, first: async () => { throw new Error("down"); }, all: async () => { throw new Error("down"); }, run: async () => { throw new Error("down"); } };
+  const send = route({ prepare: () => broken }, (c) => c.json({ success: true }, 201));
+  assert.equal((await send()).status, 201);
+});
+
+test("the key is taken but its holder cannot be read: wait, never a second run", needsSqlite, async () => {
+  const db = makeDb();
+  let runs = 0;
+  const handler = (c) => c.json({ run: ++runs }, 201);
+  await route(db.DB, handler)();
+  const fails = { bind: () => fails, first: async () => { throw new Error("blip"); } };
+  const DB = { ...db.DB, prepare: (sql) => (/^SELECT state/.test(sql) ? fails : db.DB.prepare(sql)) };
+  const res = await route(DB, handler)();
+  assert.deepEqual([res.status, (await res.json()).inFlight, runs], [409, true, 1]);
+});
+
+test("an answer too long to keep: the retry hears it was saved; a long refusal is asked again", needsSqlite, async () => {
+  const long = "x".repeat(250_000);
+  for (const status of [201, 400]) {
+    const db = makeDb();
+    let runs = 0;
+    const send = route(db.DB, (c) => c.json({ success: status < 300, long, run: ++runs }, status));
+    assert.equal((await (await send()).json()).long.length, long.length, "the first answer arrives whole");
+    const retry = await send();
+    if (status === 201) {
+      assert.equal(retry.status, 409);
+      const body = await retry.json();
+      assert.deepEqual([body.alreadySaved, body.inFlight, runs], [true, undefined, 1]);
+    } else assert.deepEqual([retry.status, runs], [400, 2]);
+  }
 });
 
 // Client half: when the key must survive (the attempt is unresolved).

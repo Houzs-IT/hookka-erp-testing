@@ -32,7 +32,7 @@ import { selfApplyForRead } from "./self-apply";
 // PO's). Before, this CTE skipped that step, so the chart's "All" line, Labour
 // Cost, Finance, Board Report and Lim's daily page could read below the
 // Department Revenue Upholstery row. No HAVING here either: see DEPT_DONE_CTES.
-export const FINISHED_PRODUCTION_ORDERS_CTE = `per_po AS (
+const finishedCte = (since: boolean) => `per_po AS (
          SELECT own.productionOrderId, own.unit_completed_at
            FROM (
              SELECT productionOrderId,
@@ -40,8 +40,8 @@ export const FINISHED_PRODUCTION_ORDERS_CTE = `per_po AS (
                                             AND completedDate IS NOT NULL
                                        THEN 1 ELSE 0 END) = COUNT(*)
                          THEN MAX(completedDate) END AS unit_completed_at
-               FROM job_cards
-              WHERE departmentCode = 'UPHOLSTERY'
+               FROM ${since ? "upholstery_since" : `job_cards
+              WHERE departmentCode = 'UPHOLSTERY'`}
               GROUP BY productionOrderId
            ) own
           WHERE own.unit_completed_at IS NOT NULL
@@ -56,10 +56,10 @@ export const FINISHED_PRODUCTION_ORDERS_CTE = `per_po AS (
                                             AND cj.completedDate IS NOT NULL
                                        THEN 1 ELSE 0 END) = COUNT(*)
                          THEN MAX(cj.completedDate) END AS done_at
-               FROM job_cards cj
+               FROM ${since ? "upholstery_since" : "job_cards"} cj
                JOIN production_orders cpo ON cpo.id = cj.productionOrderId
-              WHERE cj.departmentCode = 'UPHOLSTERY'
-                AND COALESCE(cpo.salesOrderId, cpo.consignmentOrderId) IS NOT NULL
+              WHERE ${since ? "" : `cj.departmentCode = 'UPHOLSTERY'
+                AND `}COALESCE(cpo.salesOrderId, cpo.consignmentOrderId) IS NOT NULL
               GROUP BY COALESCE(cpo.salesOrderId, cpo.consignmentOrderId), cpo.itemCategory
            ) od ON od.order_id = COALESCE(spo.salesOrderId, spo.consignmentOrderId)
                AND od.category = spo.itemCategory
@@ -68,6 +68,35 @@ export const FINISHED_PRODUCTION_ORDERS_CTE = `per_po AS (
             AND NOT EXISTS (SELECT 1 FROM job_cards sj
                              WHERE sj.productionOrderId = spo.id AND sj.departmentCode = 'UPHOLSTERY')
        )`;
+export const FINISHED_PRODUCTION_ORDERS_CTE = finishedCte(false);
+
+/**
+ * The same rows for the days since `?` (YYYY-MM-DD, bound first), from the orders
+ * worked on since then. An order finishes on the day of one of its own Upholstery
+ * cards, or of a combined card of the same sales / consignment order, so only an
+ * order with such a card since that day can be in it. ALL Upholstery cards of those
+ * orders are read, as every one of them decides. The caller still filters
+ * unit_completed_at.
+ *
+ * MATERIALIZED: folded together, Postgres expects a hundredth of the cards and may
+ * pick a plan that re-reads a price table for every order.
+ */
+export const FINISHED_PRODUCTION_ORDERS_SINCE_CTE = `finished_since AS MATERIALIZED (
+         SELECT p.id
+           FROM production_orders p
+          WHERE COALESCE(p.salesOrderId, p.consignmentOrderId, p.id) IN (
+                  SELECT COALESCE(rp.salesOrderId, rp.consignmentOrderId, rp.id)
+                    FROM job_cards rj
+                    JOIN production_orders rp ON rp.id = rj.productionOrderId
+                   WHERE rj.departmentCode = 'UPHOLSTERY'
+                     AND rj.completedDate >= ?)
+       ),
+       upholstery_since AS MATERIALIZED (
+         SELECT uj.productionOrderId, uj.status, uj.completedDate, uj.wipLabel, uj.wipQty
+           FROM finished_since fs
+           JOIN job_cards uj ON uj.productionOrderId = fs.id AND uj.departmentCode = 'UPHOLSTERY'
+       ),
+       ${finishedCte(true)}`;
 
 // HK-0222 (Violet 2026-12-15): a billed order books its invoice price. A 0-sen
 // invoice line is a price-lookup miss (do-value.ts priceForItem ?? 0), not a
@@ -162,7 +191,7 @@ async function loadProductionRevenueUntimed(
   await ensureProductionOrderPriceColumns(db);
   const rowsRes = await db
     .prepare(
-      `WITH ${FINISHED_PRODUCTION_ORDERS_CTE}
+      `WITH ${FINISHED_PRODUCTION_ORDERS_SINCE_CTE}
        SELECT po.id                AS poId,
               per_po.unit_completed_at AS completedAt,
               po.productCode       AS productCode,
@@ -183,7 +212,7 @@ async function loadProductionRevenueUntimed(
     )
     // No untyped-null tenant test — Postgres cannot type an untyped null parameter and the
     // whole query fails (BUG-2026-11-20: Labour Cost / Finance 500 after #1490).
-    .bind(...(orgId ? [orgId] : []), from, to)
+    .bind(from, ...(orgId ? [orgId] : []), from, to)
     .all<{
       poId: string;
       completedAt: string;

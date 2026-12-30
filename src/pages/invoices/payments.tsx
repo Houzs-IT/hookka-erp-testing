@@ -8,7 +8,7 @@ import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { defaultBankCode } from "@/lib/default-bank";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { useToast } from "@/components/ui/toast";
-import { UNCLEAR_SAVE } from "@/lib/humanize-error";
+import { humanizeError, UNCLEAR_SAVE } from "@/lib/humanize-error";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { LifecycleBadge } from "@/components/accounting/lifecycle-actions";
 import { CreditCard } from "lucide-react";
@@ -57,7 +57,11 @@ export function CustomerReceiptForm({ editing, onSaved, onCancelEdit, copyFrom =
   receiveFor?: { customerId: string; invoiceId: string } | null;
 }) {
   const { data: custResp } = useCachedJson<{ success?: boolean; data?: { id: string; name: string }[] }>("/api/customers");
-  const { data: invResp, refresh: refreshInvoices } = useCachedJson<{ success?: boolean; data?: Invoice[] }>("/api/invoices");
+  // The customer picked on the form; only that customer's invoices are read.
+  const [selectedCustomerId, setSelectedCustomerId] = useState(editing?.customerId ?? copyFrom?.customerId ?? receiveFor?.customerId ?? "");
+  const { data: invResp, loading: invoicesLoading, failure: invoicesFailure, refresh: refreshInvoices } = useCachedJson<{ success?: boolean; data?: Invoice[] }>(
+    selectedCustomerId ? `/api/invoices?customerId=${encodeURIComponent(selectedCustomerId)}` : null,
+  );
   const customers: CustomerOption[] = useMemo(() => {
     const raw = custResp?.success ? custResp.data ?? [] : Array.isArray(custResp) ? (custResp as { id: string; name: string }[]) : [];
     return raw.map((c) => ({ id: c.id, name: c.name }));
@@ -68,7 +72,6 @@ export function CustomerReceiptForm({ editing, onSaved, onCancelEdit, copyFrom =
   );
 
   // Create form state — seeded from the receipt being edited, if any.
-  const [selectedCustomerId, setSelectedCustomerId] = useState(editing?.customerId ?? copyFrom?.customerId ?? receiveFor?.customerId ?? "");
   const [method, setMethod] = useState<PaymentRecord["method"]>(editing?.method ?? copyFrom?.method ?? "BANK_TRANSFER");
   const [reference, setReference] = useState(editing?.reference ?? "");
   // Document date (owner 2026-07-07): receipts are often keyed in days after
@@ -251,7 +254,7 @@ export function CustomerReceiptForm({ editing, onSaved, onCancelEdit, copyFrom =
       invalidateCachePrefix("/api/invoices");
       invalidateCachePrefix("/api/customers");
       refreshInvoices();
-      toast.error(err instanceof Error && err.message ? err.message : "Couldn't save the receipt.");
+      toast.error(humanizeError(err, "Couldn't save the receipt."));
     }
     setCreating(false);
   };
@@ -403,7 +406,7 @@ export function CustomerReceiptForm({ editing, onSaved, onCancelEdit, copyFrom =
               Allocate to Invoices
             </label>
             {customerInvoices.length === 0 ? (
-              <p className="text-sm text-gray-400 italic">No outstanding invoices for this customer</p>
+              <p className="text-sm text-gray-400 italic">{invoicesLoading ? "Loading…" : invoicesFailure ? "Couldn't load this customer's invoices. Clear the customer and pick it again." : "No outstanding invoices for this customer"}</p>
             ) : (
               <div className="border rounded-md overflow-hidden overflow-x-auto">
                 <table className="w-full text-sm">

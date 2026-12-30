@@ -25,8 +25,8 @@ type DriverRow = {
   phone: string | null;
   status: string;
   remarks: string | null;
-  created_at: string | null;
-  updated_at: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
 };
 
 function rowToDriver(row: DriverRow) {
@@ -37,8 +37,8 @@ function rowToDriver(row: DriverRow) {
     phone: row.phone ?? "",
     status: row.status,
     remarks: row.remarks ?? "",
-    createdAt: row.created_at ?? "",
-    updatedAt: row.updated_at ?? "",
+    createdAt: row.createdAt ?? "",
+    updatedAt: row.updatedAt ?? "",
   };
 }
 

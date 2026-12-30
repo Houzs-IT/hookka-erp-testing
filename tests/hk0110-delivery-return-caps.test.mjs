@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createDeliveryReturnRecord } from "../src/api/lib/delivery-return-create.ts";
+import { isNumberRead } from "./_number-read.mjs";
 
 const read = (p) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
 
@@ -43,6 +44,7 @@ function fakeDb({ doLines = [{ poId: "po-1", quantity: 1 }], batchError = null }
     batches,
     prepare: (sql) => stmt(sql.replace(/\s+/g, " ").trim()),
     async batch(stmts) {
+      if (isNumberRead(stmts)) return [{ results: [] }];
       batches.push(stmts.map((s) => s.sql));
       if (batchError) throw new Error(batchError);
       for (const s of stmts) {

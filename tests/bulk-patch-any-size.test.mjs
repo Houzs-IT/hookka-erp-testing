@@ -75,6 +75,7 @@ function schemaDb() {
       notes TEXT, auto_actions TEXT, org_id TEXT NOT NULL DEFAULT 'hookka');
     CREATE TABLE IF NOT EXISTS labor_post_marks (job_card_id TEXT PRIMARY KEY, created_at TEXT);
     ALTER TABLE wip_items ADD COLUMN org_id TEXT NOT NULL DEFAULT 'hookka';
+    ALTER TABLE consignment_items ADD COLUMN productionOrderId TEXT;
     CREATE UNIQUE INDEX uniq_wip_items_org_code ON wip_items (org_id, code);
   `);
   // Self-applied once per process, and every case has its own database.
@@ -514,7 +515,7 @@ test("a single PATCH answers with the order, and names a stock movement that fai
   const partial = await w.patch("po1", { jobCardId: "jc1", ...DONE });
   assert.equal(partial.status, 200);
   assert.equal(partial.body.success, true);
-  assert.match(partial.body.movementErrors.join(), /Raw-material consumption failed/);
+  assert.match(partial.body.movementErrors.join(), /Raw material was not taken from stock/);
   assert.equal(w.card("jc1").status, "COMPLETED");
 });
 
@@ -523,7 +524,7 @@ test("a bulk save names a failed stock movement where the screen's toast reads i
   w.sqlite.exec("DROP TABLE rm_consume_marks");
   const { body } = await w.save([0, 1].map((i) => ({ poId: `po${i}`, jobCardId: `jc${i}`, ...DONE })));
   assert.deepEqual(body.results.map((r) => r.success), [true, true]);
-  assert.match(body.movementErrors.join(), /Raw-material consumption failed/);
+  assert.match(body.movementErrors.join(), /Raw material was not taken from stock/);
 });
 
 test("a save that would outlive the browser stops between chunks, and applying again finishes it", async (t) => {
@@ -1644,6 +1645,7 @@ test("a card another user starts while a bulk completion waits for it still gets
   const { allOrNothing } = w.db;
   w.db.allOrNothing = (fn) =>
     allOrNothing(async (tx) => {
+      w.db.allOrNothing = allOrNothing; // the other user's save is a transaction too
       await elsewhere(w, () => w.patch("po0", { jobCardId: "jc0", status: "IN_PROGRESS" }));
       return fn(tx);
     });
@@ -1792,7 +1794,7 @@ test("one card whose material cannot be posted costs a few retries, not one per 
                  BEGIN SELECT RAISE(ABORT, 'ledger refused'); END`);
   const { body } = await w.save(patchAll(64, DONE));
   assert.deepEqual(body.results.flatMap((r) => (r.movementErrors ? [[r.jobCardId, r.movementErrors]] : [])), [
-    ["jc40", ["Raw-material consumption failed: ledger refused"]],
+    ["jc40", ["Raw material was not taken from stock, so this job is under-costed."]],
   ]);
   assert.equal(w.count("SELECT COUNT(*) n FROM cost_ledger WHERE type = 'RM_ISSUE'"), 63);
   const tries = w.db.log.filter((sql) => /INTO rm_consume_marks/.test(sql)).length;

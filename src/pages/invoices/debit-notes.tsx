@@ -1,3 +1,4 @@
+import { humanizeError } from "@/lib/humanize-error";
 import { useState, useMemo, useEffect, useRef } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { FinancePageTitle } from "@/components/finance/page-title";
@@ -91,7 +92,7 @@ export default function DebitNotesPage() {
     [dnResp]
   );
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const { data: invResp, refresh: refreshInvoices } = useCachedJson<{ success?: boolean; data?: Invoice[] }>(showCreateModal ? "/api/invoices" : null);
+  const { data: invResp, refresh: refreshInvoices } = useCachedJson<{ success?: boolean; data?: Invoice[] }>(showCreateModal ? "/api/invoices?fields=note-pick" : null);
   const invoices: Invoice[] = useMemo(
     () => (invResp?.success ? invResp.data ?? [] : Array.isArray(invResp) ? invResp : []),
     [invResp]
@@ -245,7 +246,7 @@ export default function DebitNotesPage() {
         refreshDebitNotes();
       }
     } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : "Could not save the debit note");
+      toast.error(humanizeError(e, "Could not save the debit note"));
     }
     setCreating(false);
   };

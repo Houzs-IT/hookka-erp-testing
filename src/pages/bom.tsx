@@ -2,7 +2,9 @@ import { escapeHtml } from "@/lib/html-escape";
 import { humanizeError, serverWords, httpWords } from "@/lib/humanize-error";
 import React, { useState, useEffect, useMemo, useDeferredValue } from "react";
 import { useNavigate } from "react-router-dom";
+import { onPhonePage } from "@/lib/phone-page";
 import { cachedFetchJson, invalidateCachePrefix } from "@/lib/cached-fetch";
+import { bomListEmptyText } from "@/lib/screen-words";
 import { useToast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { confirmJobCardImpact, previewBomTemplateSave } from "@/lib/job-card-impact";
@@ -5674,6 +5676,7 @@ export default function BOMManagementPage() {
   const [fabricOptions, setFabricOptions] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedProductCode, setSelectedProductCode] = useState<string>("");
+  const [phone] = useState(onPhonePage);
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<"ALL" | BOMCategory>("ALL");
   // Pending-only filter: toggled by clicking the "N pending BOM" badge.
@@ -5687,6 +5690,9 @@ export default function BOMManagementPage() {
   const { confirm } = useConfirm();
   const [checkedCodes, setCheckedCodes] = useState<Set<string>>(new Set());
   const [isActivating, setIsActivating] = useState(false);
+
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadTry, setLoadTry] = useState(0);
 
   useEffect(() => {
     async function load() {
@@ -5714,6 +5720,7 @@ export default function BOMManagementPage() {
           }
         }
 
+        setLoadFailed(!pData?.success);
         if (pData && pData.success) setProducts(pData.data as Product[]);
         if (tData && tData.success) {
           // Normalise every template: l1Processes / wipComponents are
@@ -5749,13 +5756,13 @@ export default function BOMManagementPage() {
           setFabricOptions(fabrics);
         }
       } catch {
-        // silent
+        setLoadFailed(true);
       } finally {
         setLoading(false);
       }
     }
     load();
-  }, []);
+  }, [loadTry]);
 
   const existingCodes = useMemo(() => new Set(templates.map((t) => t.productCode)), [templates]);
   // Same ACTIVE test as selectedTemplate below.
@@ -6039,9 +6046,10 @@ export default function BOMManagementPage() {
         onTemplatesUpdated={(updated) => setTemplates(updated)}
       />
 
-      <div className="flex gap-6 min-h-[calc(100vh-180px)]">
+      {/* A phone shows one of the two: the list, or the product that was tapped. */}
+      <div className={phone ? "" : "flex gap-6 min-h-[calc(100vh-180px)]"}>
         {/* Left panel: Product list */}
-        <div className="w-[340px] flex-shrink-0 flex flex-col bg-white rounded-lg border border-[#E2DDD8] overflow-hidden">
+        <div className={`${!phone ? "w-[340px]" : selectedProductCode ? "hidden" : ""} flex-shrink-0 flex flex-col bg-white rounded-lg border border-[#E2DDD8] overflow-hidden`}>
           {/* Search & Filter */}
           <div className="p-3 border-b border-[#E2DDD8] space-y-2">
             <div className="relative">
@@ -6084,7 +6092,7 @@ export default function BOMManagementPage() {
               </div>
             )}
             <div className="flex items-center justify-between gap-2 text-xs text-gray-400">
-              <span>{filteredProducts.length} products in {groupedProducts.length} groups</span>
+              <span>{loadFailed && products.length === 0 ? "—" : `${filteredProducts.length} products in ${groupedProducts.length} groups`}</span>
               {visibleDraftCodes.length > 0 && (
                 <button
                   type="button"
@@ -6118,14 +6126,28 @@ export default function BOMManagementPage() {
             ))}
             {groupedProducts.length === 0 && (
               <div className="px-4 py-8 text-center text-sm text-gray-400">
-                No products match your search
+                {bomListEmptyText({ total: products.length, failed: loadFailed, search, pendingOnly, category: categoryFilter })}
+                {loadFailed && products.length === 0 && (
+                  <button
+                    type="button"
+                    onClick={() => { setLoading(true); setLoadTry((n) => n + 1); }}
+                    className="mt-3 mx-auto block min-h-10 rounded-md border border-[#E2DDD8] bg-white px-4 text-sm font-medium text-[#6B5C32]"
+                  >
+                    Try again
+                  </button>
+                )}
               </div>
             )}
           </div>
         </div>
 
         {/* Right panel: BOM detail */}
-        <div className="flex-1 min-w-0">
+        <div className={phone && !selectedProductCode ? "hidden" : "flex-1 min-w-0"}>
+          {phone && (
+            <button type="button" onClick={() => setSelectedProductCode("")} className="mb-2 min-h-11 px-1 text-sm font-semibold text-[#6B5C32]">
+              ‹ All products
+            </button>
+          )}
           {selectedProduct && selectedTemplate ? (
             <>
               <BOMTreeView

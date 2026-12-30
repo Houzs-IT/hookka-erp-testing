@@ -46,7 +46,7 @@ test("the route runs a search outside the KV and snapshot caches, and rejects a 
   assert.match(api, /c\.req\.query\("q"\)/);
   assert.match(api, /searchTerm/);
   const searchBranch = api.indexOf("if (searchTerm)");
-  const snapshotBranch = api.indexOf("const buildListPayload");
+  const snapshotBranch = api.indexOf("return keptPoList(");
   assert.ok(searchBranch > 0 && snapshotBranch > searchBranch, "search branch must come before the cached list");
   assert.match(api, /at least 2 characters/);
 });
@@ -54,7 +54,7 @@ test("the route runs a search outside the KV and snapshot caches, and rejects a 
 test("the Production page sends the term as q and drops excludeCompleted while searching", () => {
   const page = read("src/pages/production/index.tsx");
   assert.match(page, /const serverSearch = fltSearch\.trim\(\)\.length >= 2;/);
-  assert.match(page, /loadHistory \|\| serverSearch \? "" : "&excludeCompleted=true"/);
+  assert.match(page, /= serverSearch \? "" : "&excludeCompleted=true"/);
   assert.match(page, /serverSearch \? `&q=\$\{encodeURIComponent\(fltSearch\.trim\(\)\)\}` : ""/);
 });
 
@@ -65,7 +65,7 @@ import { SEARCH_ROW_CAP, splitSearchPage } from "../src/api/routes/production-or
 test("search cap is a positive row count and the SQL uses it", () => {
   assert.ok(Number.isInteger(SEARCH_ROW_CAP) && SEARCH_ROW_CAP > 0);
   const helpers = read("src/api/routes/production-orders/_helpers.ts");
-  assert.match(helpers, /const searchLimitSql = search \? ` LIMIT \$\{searchLimit \+ 1\}` : ""/);
+  assert.match(helpers, /const searchLimitSql = searchTerm !== null \? ` LIMIT \$\{searchLimit \+ 1\}` : ""/);
   assert.match(helpers, /const poSql = `SELECT \* FROM \$\{poSource\} WHERE \$\{poWhereSql\} ORDER BY created_at DESC, id DESC\$\{searchLimitSql\}`/);
   // The cards of only those orders: tests/production-full-list-stream.test.mjs.
 });

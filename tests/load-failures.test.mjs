@@ -65,7 +65,7 @@ test("a refusal, a save and a request the page stopped itself are not", async ()
 
 test("the badges and the bell the page shell asks for all day do not count", async () => {
   answer = status(500);
-  for (const p of ["/api/notifications?limit=10", "/api/presence?page=x", "/api/mcp-admin/me/approvals/count", "/api/it-support/unread-count"]) await ask(p);
+  for (const p of ["/api/notifications?limit=10", "/api/presence?page=x", "/api/mcp-admin/me/approvals/count", "/api/it-support/unread-count", "/api/shell/badges?only=mail"]) await ask(p);
   assert.equal(hasLoadFailures(), false);
   await ask("/api/it-support/tickets");
   assert.equal(hasLoadFailures(), true);

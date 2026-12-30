@@ -15,6 +15,7 @@ Timed jobs (`src/jobs.ts`, times in UTC; all are `POST` with body `{}` unless sh
 | Job | When | Path |
 |-----|------|------|
 | waiting mails | every 5 min | `/api/internal/process-email-outbox` |
+| health report to the IT Hub | every 5 min | `/api/internal/health-hub-report` |
 | scan queue | every 15 min | `/api/internal/scan-queue-sweep` |
 | audit replay | every 30 min | `/api/internal/replay-audit-dlq` |
 | daily reports | every 15 min | `/api/internal/reports/due-trigger` |
@@ -23,7 +24,8 @@ Timed jobs (`src/jobs.ts`, times in UTC; all are `POST` with body `{}` unless sh
 | clock reminder | 00:00 `IN`, 10:00 `OUT` | `/api/push/clock-reminder` |
 
 GitHub's workflows for these keep their schedules as a fallback (GitHub starts
-them hours late), except `push-clock-reminder.yml`, which is manual only. A job
+them hours late), except `push-clock-reminder.yml`, which is manual only. The health report has no
+GitHub fallback: the hub warns after 15 minutes without one. A job
 that fails is logged with its name and status and marks the tick as failed; the
 others still run.
 

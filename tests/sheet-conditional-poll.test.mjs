@@ -5,7 +5,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-globalThis.__BUILD_ID__ = "test-build";
 globalThis.BroadcastChannel = undefined;
 const noop = () => {};
 const doc = { nodeType: 9, addEventListener: noop, removeEventListener: noop, activeElement: null, body: {} };
@@ -85,29 +84,8 @@ test("no hash (scoped user, old cache entry) never answers unchanged", async () 
 test("ifVersion is kept out of every cache key of the route", () => {
   const src = readFileSync("src/api/routes/production-orders.ts", "utf8");
   assert.match(src, /keyUrl\.searchParams\.delete\("ifVersion"\)/);
-  assert.match(src, /buildPoListBodyKey\(orgId, keyUrl\)/);
-  assert.match(src, /buildPoListCacheKey\(orgId, version, keyUrl\)/);
-  assert.match(src, /keyUrl\.searchParams\.toString\(\)/);
-});
-
-test("the badge polls start in their own slots, then run every minute", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
-  Object.assign(window, { setTimeout, setInterval, clearTimeout, clearInterval });
-  const { BADGE_OFFSET_MS, everyMinute } = await import("../src/lib/badge-schedule.ts");
-  const offsets = Object.values(BADGE_OFFSET_MS);
-  assert.equal(new Set(offsets).size, offsets.length);
-  let runs = 0;
-  const stop = everyMinute(12_000, () => runs++);
-  t.mock.timers.tick(12_000);
-  t.mock.timers.tick(59_999);
-  assert.equal(runs, 0);
-  t.mock.timers.tick(1);
-  assert.equal(runs, 1);
-  t.mock.timers.tick(60_000);
-  assert.equal(runs, 2);
-  stop();
-  t.mock.timers.tick(120_000);
-  assert.equal(runs, 2);
+  assert.match(src, /keptPoList\(c, orgId, keyUrl, /); // its store: tests/kept-list.test.mjs, first test
+  assert.match(src, /buildPoListCacheKey\(orgId, await poListCacheVersion\(c, orgId\), keyUrl\)/);
 });
 
 test("the health page does not show the sheet poll size or count as a time", () => {

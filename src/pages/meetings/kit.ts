@@ -10,6 +10,7 @@
 // CSRF needs nothing here: lib/api-client.ts patches window.fetch for every /api call.
 import { useCallback, useSyncExternalStore } from "react";
 import { refreshMeetingsUnread } from "@/lib/meetings-unread";
+import { humanizeError } from "@/lib/humanize-error";
 
 export { api, openLoadedTab } from "./kit-api";
 export { DateField, RemovableChip, TabStrip } from "./kit-ui";
@@ -17,7 +18,7 @@ export { DateField, RemovableChip, TabStrip } from "./kit-ui";
 /** Joins class names (no merging, as in the hub, so a later class never silently drops an earlier one). */
 export const cn = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(" ");
 
-export const errorText = (error: unknown, fallback?: string): string => (error instanceof Error ? error.message : fallback ?? String(error));
+export const errorText = (error: unknown, fallback?: string): string => (error instanceof Error ? humanizeError(error, fallback) : fallback ?? String(error));
 
 // Tailwind's sm and lg breakpoints, for code that has to know the layout in JS.
 export const PHONE_QUERY = "(max-width: 639px)";

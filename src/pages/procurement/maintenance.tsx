@@ -35,12 +35,12 @@ import {
 } from "lucide-react";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
 import { figureOrDash } from "@/lib/loading-figure";
+import { SUPPLIER_TERMS, type PaymentTerms } from "@/lib/supplier-terms";
 
 // ============================================================
 // Types
 // ============================================================
 type SupplierStatus = "ACTIVE" | "INACTIVE" | "BLACKLISTED";
-type PaymentTerms = "NET15" | "NET30" | "NET45" | "NET60" | "COD";
 
 type Supplier = {
   id: string;
@@ -210,7 +210,7 @@ function SupplierCard({
           </div>
           <div>
             <span className="text-gray-500">Unit Price</span>
-            <p className="font-semibold">{formatCurrency(b.unitPrice, b.currency)}</p>
+            <p className="font-semibold">{b.unitPrice > 0 ? formatCurrency(b.unitPrice, b.currency) : "—"}</p>
           </div>
           <div>
             <span className="text-gray-500">Lead Time</span>
@@ -342,10 +342,9 @@ function ComparisonTab({
   const materialGroups = useMemo(() => {
     return selectedMaterials.map((code) => {
       const group = bindings.filter((b) => b.materialCode === code);
-      const cheapestPrice =
-        group.length > 0 ? Math.min(...group.map((b) => b.unitPrice)) : 0;
-      const fastestLead =
-        group.length > 0 ? Math.min(...group.map((b) => b.leadTimeDays)) : 0;
+      // 0 = not given yet: neither the cheapest nor the fastest.
+      const cheapestPrice = Math.min(...group.map((b) => b.unitPrice).filter((p) => p > 0));
+      const fastestLead = Math.min(...group.map((b) => b.leadTimeDays).filter((d) => d > 0));
       return { code, label: materialLabel[code] ?? code, group, cheapestPrice, fastestLead };
     });
   }, [selectedMaterials, bindings, materialLabel]);
@@ -362,8 +361,12 @@ function ComparisonTab({
     }
     return [...rows].sort((a, b) => {
       let cmp = 0;
-      if (sortField === "unitPrice") cmp = a.unitPrice - b.unitPrice;
-      else if (sortField === "leadTimeDays") cmp = a.leadTimeDays - b.leadTimeDays;
+      if (sortField !== "supplierName") {
+        // 0 = not given yet: below the others, whichever way it is sorted.
+        const [x, y] = [a[sortField], b[sortField]];
+        if (!x || !y) return Number(!x) - Number(!y);
+        cmp = x - y;
+      }
       else {
         const na = (supplierMap[a.supplierId] ?? a.supplierId).toLowerCase();
         const nb = (supplierMap[b.supplierId] ?? b.supplierId).toLowerCase();
@@ -379,22 +382,22 @@ function ComparisonTab({
       .filter((mg) => mg.group.length > 0)
       .map((mg) => {
         const cheapestBinding = mg.group.reduce((best, b) =>
-          b.unitPrice < best.unitPrice ? b : best
+          (b.unitPrice || Infinity) < (best.unitPrice || Infinity) ? b : best
         );
         const mainBinding = mg.group.find((b) => b.isMainSupplier);
         const fastestBinding = mg.group.reduce((best, b) =>
-          b.leadTimeDays < best.leadTimeDays ? b : best
+          (b.leadTimeDays || Infinity) < (best.leadTimeDays || Infinity) ? b : best
         );
         return {
           code: mg.code,
           label: mg.label,
-          cheapestSupplier: supplierMap[cheapestBinding.supplierId] ?? cheapestBinding.supplierId,
+          cheapestSupplier: cheapestBinding.unitPrice > 0 ? supplierMap[cheapestBinding.supplierId] ?? cheapestBinding.supplierId : "—",
           cheapestPrice: cheapestBinding.unitPrice,
           cheapestCurrency: cheapestBinding.currency,
           mainSupplier: mainBinding ? (supplierMap[mainBinding.supplierId] ?? mainBinding.supplierId) : "—",
           mainPrice: mainBinding ? mainBinding.unitPrice : null,
           mainCurrency: mainBinding?.currency,
-          fastestSupplier: supplierMap[fastestBinding.supplierId] ?? fastestBinding.supplierId,
+          fastestSupplier: fastestBinding.leadTimeDays > 0 ? supplierMap[fastestBinding.supplierId] ?? fastestBinding.supplierId : "—",
           fastestLeadDays: fastestBinding.leadTimeDays,
         };
       });
@@ -577,7 +580,7 @@ function ComparisonTab({
                       <td className="py-2.5 px-3">
                         <span className="font-medium text-[#1F1D1B]">{row.cheapestSupplier}</span>
                         <span className="text-xs text-[#4F7C3A] ml-2 font-semibold">
-                          {formatCurrency(row.cheapestPrice, row.cheapestCurrency)}
+                          {row.cheapestPrice > 0 ? formatCurrency(row.cheapestPrice, row.cheapestCurrency) : ""}
                         </span>
                       </td>
                       <td className="py-2.5 px-3">
@@ -590,7 +593,7 @@ function ComparisonTab({
                       </td>
                       <td className="py-2.5 px-3">
                         <span className="font-medium text-[#1F1D1B]">{row.fastestSupplier}</span>
-                        <span className="text-xs text-[#3E6570] ml-2">{row.fastestLeadDays}d</span>
+                        <span className="text-xs text-[#3E6570] ml-2">{row.fastestLeadDays > 0 ? `${row.fastestLeadDays}d` : ""}</span>
                       </td>
                     </tr>
                   ))}
@@ -789,11 +792,9 @@ function SupplierBatchEditDialog({
                 className="w-full rounded-md border border-[#E2DDD8] bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#6B5C32]/20 focus:border-[#6B5C32]"
               >
                 <option value="">Pick terms…</option>
-                <option value="COD">COD</option>
-                <option value="NET15">Net 15</option>
-                <option value="NET30">Net 30</option>
-                <option value="NET45">Net 45</option>
-                <option value="NET60">Net 60</option>
+                {SUPPLIER_TERMS.map((t) => (
+                  <option key={t.value} value={t.value}>{t.label}</option>
+                ))}
               </select>
             )}
             {field === "purchaseOrgCode" && (
@@ -908,7 +909,9 @@ export default function SupplierMaintenancePage() {
   );
 
   const bindings: SupplierMaterialBinding[] = useMemo(
-    () => ((bindingsResp as { data?: SupplierMaterialBinding[] } | undefined)?.data ?? (Array.isArray(bindingsResp) ? bindingsResp as SupplierMaterialBinding[] : [])),
+    () => ((bindingsResp as { data?: SupplierMaterialBinding[] } | undefined)?.data ?? (Array.isArray(bindingsResp) ? bindingsResp as SupplierMaterialBinding[] : []))
+      // A price arrives as text ("2850.0000"), which neither sorts nor compares as a number.
+      .map((b) => ({ ...b, unitPrice: Number(b.unitPrice) || 0 })),
     [bindingsResp]
   );
   const scorecards: SupplierScorecard[] = useMemo(
@@ -1046,6 +1049,7 @@ export default function SupplierMaintenancePage() {
       {
         key: "actions",
         label: "Actions",
+        noFilter: true,
         width: "80px",
         align: "right",
         render: (_val: unknown, row: Supplier) => (

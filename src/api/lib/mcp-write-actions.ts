@@ -44,10 +44,11 @@ import {
   readMailboxes,
   markAwaitingApproval,
   approvalRefusal,
-  claimApproval,
+  claimApproval, releaseApproval,
   approvalsFor,
   isWaitingApproval,
   rejectApproval,
+  APPROVAL_WAIT,
   type ActionKind,
 } from "./mcp-actions";
 import { codeWords, companyName, dateWords, permissionWords, plainText } from "./mcp-words";
@@ -56,6 +57,7 @@ import { WRAPPERS } from "./mcp-change-wrappers";
 import { recordAiChange } from "./mcp-undo";
 import { BULK_TOOL, buildBulkChange, bulkSummary, bulkWeight, runBulkChange } from "./mcp-bulk";
 import { bulkGateRows, checkProposal } from "./mcp-propose-checks";
+import { refusalOf, type TrialResult } from "./mcp-trial";
 import { actionBodyAllowed, allowlistedAction } from "./mcp-inner";
 import { parseAddressList, replyRecipients, type ThreadMessageLite } from "./mail-threading";
 
@@ -325,6 +327,8 @@ export type ActionDeps = {
   read: (path: string, query?: Obj) => Promise<Reply>;
   /** The ONE armed in-process write, as the person (routes/mcp.ts innerAction). */
   write: (actionId: string, req: { method: string; path: string; body: unknown; upload?: import("./mcp-attachments").UploadSpec }) => Promise<Reply>;
+  /** The same request tried without saving (lib/mcp-trial.ts); not set or null = not tried. */
+  tryOut?: (req: { method: string; path: string; body: unknown; upload?: unknown }) => Promise<TrialResult | null>;
   /** The ERP's own permission check (rbac.ts hasPermission). */
   can: (resource: string, action: string) => Promise<boolean>;
   /** The ERP audit trail for a route that does not write one itself. */
@@ -342,7 +346,8 @@ export type ActionDeps = {
   now?: () => number;
 };
 /** more: a bulk change ran one part and has rows left (continueBulk runs the next). */
-export type Outcome = { ok: boolean; text: string; status: number; target: string; more?: boolean };
+/** waits: an earlier production step is still open; nothing was saved and the change still waits for Approve. */
+export type Outcome = { ok: boolean; text: string; status: number; target: string; more?: boolean; waits?: true };
 
 const myToday = (now: number) => new Date(now + 8 * 3600_000).toISOString().slice(0, 10);
 const rand6 = () => Math.random().toString(36).slice(2, 8).padEnd(6, "0");
@@ -423,6 +428,12 @@ export async function proposeWrite(deps: ActionDeps, kind: WriteKind, args: Obj)
   }
   if (!p.ok) return fail(p.error, p.status ?? 400);
   target = p.target;
+  // A mail reply is not tried: sending is all its route does.
+  if (deps.tryOut && kind !== "mail_reply") {
+    const req = await requestFor(deps, kind, p.payload);
+    const no = req.ok ? await wouldBeRefused(deps, req) : null;
+    if (no) return fail(no.text, no.status);
+  }
   const pend = await createPendingAction(deps.db, { tokenId: deps.tokenId, userId: deps.userId, kind, payload: p.payload, summary: p.summary }, deps.now?.());
   return { ok: true, text: "", status: 200, target, confirmationId: pend.id, summary: p.summary, warnings: p.warnings };
 }
@@ -459,6 +470,12 @@ async function requestFor(deps: ActionDeps, kind: ActionKind, payload: unknown):
   return { ok: true, ...route, body: { actionLog: [...kase.actionLog, caseLogEntry(s(p.text), deps.userName, today, new Date(now).toISOString(), rand6())] } };
 }
 
+/** What Hookka would answer after Approve, when that is a refusal. A trial that fails never stops a proposal. */
+async function wouldBeRefused(deps: ActionDeps, req: { method: string; path: string; body: unknown; upload?: unknown }): Promise<{ text: string; status: number; said: string } | null> {
+  const no = refusalOf(await deps.tryOut?.(req).catch(() => null));
+  return no && { ...no, text: `Hookka would refuse this change: ${plainText(no.said).replace(/[.!]$/, "")}.` };
+}
+
 /** Where the person approves a high-risk AI change in Hookka (AiConnectorApprovals.tsx, id="ai-approvals"). */
 export const APPROVALS_PATH = "/settings/ai-connector#ai-approvals";
 
@@ -473,7 +490,7 @@ export function awaitingApprovalText(title: string | undefined, origin?: string)
     `HIGH-RISK — not done yet. ${plainText(title ?? "")}\n` +
     `Tell the person, word for word: "Open this link and press Approve; nothing changes until you do. ${link}"\n` +
     `It waits for the person's own Approve in Hookka (Settings → AI Connector → "AI changes waiting for your approval"); they can also Reject it there. ` +
-    "You cannot approve it, and nothing more needs to be called. It waits 60 minutes."
+    `You cannot approve it, and nothing more needs to be called. It waits ${APPROVAL_WAIT}.`
   );
 }
 
@@ -601,6 +618,9 @@ export async function approveInApp(deps: Omit<ActionDeps, "tokenId">, id: string
     return runBulkPart(deps, id, cp, target);
   }
   const o = await runChange(cdeps, id, cp);
+  if (o.waits && (await releaseApproval(deps.db, id, deps.userId).catch(() => false))) {
+    return { ok: false, text: `${o.text} Approve that step first. This one still waits here.`, status: o.status, target: `${target} ${s(cp.name)}`, waits: true };
+  }
   await finishPendingAction(deps.db, id, o.status, o.text);
   if (o.ok) await recordAiChange(deps, id, cp);
   return { ok: o.ok, text: o.text, status: o.status, target: `${target} ${s(cp.name)}` };
@@ -641,7 +661,7 @@ export async function continueBulk(deps: Omit<ActionDeps, "tokenId">, id: string
   return runBulkPart(deps, id, cp, target);
 }
 
-export type BulkRowResult = { id: string; ok: boolean; status: number; message: string; more?: boolean };
+export type BulkRowResult = { id: string; ok: boolean; status: number; message: string; more?: boolean; waits?: true };
 
 /**
  * "Approve all" / "Reject all" (owner 2026-12-16): only the caller's own rows
@@ -670,7 +690,7 @@ export async function bulkDecide(
       continue;
     }
     const o = await approve(id);
-    out.push({ id, ok: o.ok, status: o.status, message: o.text.split("\n")[0].slice(0, 300), ...(o.more ? { more: true } : {}) });
+    out.push({ id, ok: o.ok, status: o.status, message: o.text.split("\n")[0].slice(0, 300), ...(o.more ? { more: true } : {}), ...(o.waits ? { waits: true as const } : {}) });
   }
   return out;
 }
@@ -707,6 +727,9 @@ export async function proposeChange(deps: ActionDeps, tool: string, args: Obj): 
   // Every pre-check, shared with the in-app re-propose of an interrupted bulk (lib/mcp-propose-checks.ts).
   const pre = await checkProposal(cd, p, tool);
   if (!pre.ok) return refused(pre.text, pre.status);
+  // The first request only: what a later one finds depends on what the first one saves.
+  const no = p.requests.length ? await wouldBeRefused(deps, p.requests[0]) : null;
+  if (no) return refused(`${p.bulkRows ? "Row 1: " : ""}${no.text}`, no.status, { hookkaAnswered: no.said, next: "Correct it, or ask the person, then propose again." });
   const summary = p.bulkRows ? bulkSummary(p, changeLines(p), b.warnings) : changeSummary(p, b.warnings);
   const pend = await createPendingAction(deps.db, { tokenId: deps.tokenId, userId: deps.userId, kind: "change", payload: p, summary, weight: p.bulkRows ? bulkWeight(p.bulkRows.length) : 1 }, deps.now?.());
   return { ok: true, text: "", status: 200, target, confirmationId: pend.id, summary, warnings: b.warnings, tier: p.tier };

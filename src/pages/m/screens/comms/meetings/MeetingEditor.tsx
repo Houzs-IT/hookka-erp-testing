@@ -238,9 +238,6 @@ export function MeetingEditor({ st, set, setOnline, tick, me, rooms, people, mee
                         </button>
                       );
                     })}
-                    <span role="checkbox" aria-checked={false} aria-disabled="true" title="WhatsApp reminders are coming soon" style={{ height: 32, padding: "0 10px", borderRadius: 999, background: C.track, color: C.faint, fontSize: 12, fontWeight: 600, display: "flex", alignItems: "center", gap: 5, whiteSpace: "nowrap" }}>
-                      WhatsApp<span style={{ fontSize: 9.5, fontWeight: 700, color: C.amber, background: C.amberBg, padding: "1px 5px", borderRadius: 999 }}>Coming soon</span>
-                    </span>
                   </div>
                 </div>
               ))}

@@ -28,6 +28,7 @@ import {
   listDuplicateBindings,
 } from "../lib/supplier-binding-unique";
 import { demoteOtherMainsStatement, listMultiMainItems } from "../lib/supplier-main-binding";
+import { ensureSupplierPriceColumns, fillInvoicePrices, findInvoicePrices } from "../lib/supplier-invoice-price";
 
 const app = new Hono<Env>();
 
@@ -58,6 +59,9 @@ type BindingRow = {
   // (which was where the "from" date used to live).
   effectiveFrom: string | null;
   isMainSupplier: number;
+  /** The invoice number the price was taken from; empty = a person typed it (supplier-invoice-price.ts). */
+  priceSource?: string | null;
+  price_source?: string | null;
   orgId?: string | null;
 };
 
@@ -85,6 +89,7 @@ function rowToBinding(r: BindingRow) {
     priceValidFrom: effectiveFrom,
     priceValidTo: r.priceValidTo ?? "",
     isMainSupplier: r.isMainSupplier === 1,
+    priceSource: r.priceSource ?? r.price_source ?? "",
   };
 }
 
@@ -174,6 +179,8 @@ async function ensureBindingColumns(db: D1Database): Promise<void> {
   } catch {
     /* already exists / transient — ignore */
   }
+  // price_source / made_from: a person's save clears both, so they must exist first.
+  await ensureSupplierPriceColumns(db);
   bindingColumnsEnsured = true;
 }
 
@@ -429,6 +436,65 @@ app.get("/multiple-main", async (c) => {
   });
 });
 
+// GET /api/supplier-materials/price-gaps — READ-ONLY. The prices nobody set that
+// the confirmed purchase invoices can fill, and apart from them the ones not
+// sure of, with the reason. Registered before "/:id".
+app.get("/price-gaps", async (c) => {
+  const denied = await requirePermission(c, "supplier-materials", "read");
+  if (denied) return denied;
+  await ensureSupplierPriceColumns(c.var.DB);
+  const { ready, unsure, setByPerson, current } = await findInvoicePrices(c.var.DB, getOrgId(c));
+  const count = (action: string) => ready.filter((r) => r.action === action).length;
+  return c.json({
+    success: true,
+    data: { ready, unsure },
+    summary: {
+      ready: ready.length,
+      newRows: count("new"),
+      emptyPrices: count("fill"),
+      newerInvoice: count("follow"),
+      suppliers: new Set(ready.map((r) => r.supplierId)).size,
+      unitNotWrittenOnDocument: ready.filter((r) => r.unitFrom === "item").length,
+      notSure: unsure.length,
+      setByPerson,
+      alreadyFilled: current,
+    },
+  });
+});
+
+// POST /api/supplier-materials/price-gaps/fill — fills exactly what the list
+// above shows: all of it, or only `ids`. At most 500 a call; safe to repeat.
+app.post("/price-gaps/fill", async (c) => {
+  // It changes rows and makes new ones.
+  const denied = (await requirePermission(c, "supplier-materials", "update")) ?? (await requirePermission(c, "supplier-materials", "create"));
+  if (denied) return denied;
+  const body = (await c.req.json().catch(() => ({}))) as { ids?: unknown } | null;
+  const ids = body?.ids;
+  if (ids !== undefined && (!Array.isArray(ids) || ids.some((x) => typeof x !== "string"))) {
+    return c.json({ success: false, error: "ids must be a list of the ids shown by price-gaps" }, 400);
+  }
+  if (Array.isArray(ids) && ids.length > 500) {
+    return c.json({ success: false, error: "At most 500 prices can be filled at once" }, 400);
+  }
+  await ensureBindingColumns(c.var.DB);
+  await ensureBindingUniqueIndex(c.var.DB);
+  const { filled, remaining } = await fillInvoicePrices(c.var.DB, getOrgId(c), await actorName(c), { ids: ids as string[] | undefined });
+  const made = filled.filter((p) => p.action === "new").length;
+  if (filled.length > 0) {
+    await emitAudit(c, {
+      resource: "supplier-materials",
+      resourceId: "price-gaps",
+      action: "fill-prices",
+      after: {
+        filled: filled.length,
+        newRows: made,
+        prices: filled.map((p) => ({ supplier: p.supplierName, item: p.materialCode, priceSen: p.priceSen, was: p.oldPriceSen, invoice: p.invoiceNo })),
+      },
+    });
+  }
+  return c.json({ success: true, data: { filled: filled.length, newRows: made, remaining, prices: filled } });
+});
+
 // GET /api/supplier-materials/:id
 app.get("/:id", async (c) => {
   const refused = await requireAnyRead(c, SUPPLIERS_READ);
@@ -463,7 +529,7 @@ app.put("/:id", async (c) => {
     const body = await c.req.json();
     const priceChanged =
       body.unitPrice !== undefined &&
-      Number(body.unitPrice) !== existing.unitPrice;
+      Number(body.unitPrice) !== Number(existing.unitPrice);
     const existingEffectiveFrom =
       existing.effectiveFrom ?? existing.priceValidFrom ?? "";
     // Effective-dated model: when the PRICE moves we stamp a new effective date
@@ -531,6 +597,13 @@ app.put("/:id", async (c) => {
       await ensureCnyCurrency(c.var.DB, "supplier_material_bindings");
       await ensureCnyCurrency(c.var.DB, "price_histories");
     }
+    // A person who saves a price owns it: no invoice changes it from then on. A
+    // save that sends no price (or moves nothing the price is about) leaves that open.
+    const keepsSource =
+      body.unitPrice === undefined &&
+      String(merged.supplierId) === String(existing.supplierId) &&
+      String(merged.materialCode) === String(existing.materialCode) &&
+      merged.currency === normaliseCurrencyCode(existing.currency);
     // Write effectiveFrom (new) and mirror into priceValidFrom (legacy) so the
     // current price record always carries the effective date in both columns.
     const updateBinding = c.var.DB.prepare(
@@ -538,7 +611,7 @@ app.put("/:id", async (c) => {
          supplierId = ?, materialCode = ?, materialName = ?, supplierSku = ?,
          supplierDescription = ?, unitPrice = ?, currency = ?, leadTimeDays = ?,
          paymentTerms = ?, moq = ?, effectiveFrom = ?, priceValidFrom = ?,
-         isMainSupplier = ?
+         isMainSupplier = ?, price_source = ?, made_from = NULL
        WHERE id = ?`,
     )
       .bind(
@@ -555,6 +628,7 @@ app.put("/:id", async (c) => {
         merged.effectiveFrom,
         merged.effectiveFrom,
         merged.isMainSupplier,
+        keepsSource ? existing.priceSource ?? existing.price_source ?? null : null,
         id,
       );
     // H2 B1: saving as MAIN demotes the item's other main(s) in the same batch.

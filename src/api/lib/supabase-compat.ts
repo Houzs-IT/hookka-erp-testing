@@ -250,20 +250,48 @@ function isConnCreateError(e: unknown): boolean {
 export function isTransientDbError(e: unknown): boolean {
   if (isConnCreateError(e)) return true
   const code = (e as { code?: string } | null)?.code ?? ''
-  if (['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE', '57P01', '57P03', '08006', '08003'].includes(code)) {
+  if ([
+    'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE', '57P01', '57P03', '08006', '08003',
+    // The postgres driver's own names; its message is "write CONNECTION_CLOSED <host>".
+    'CONNECTION_CLOSED', 'CONNECTION_DESTROYED', 'CONNECTION_ENDED',
+    // Hyperdrive's own failures: "Failed to acquire a connection from the pool", "Timed out while waiting
+    // for an open slot in the pool" (developers.cloudflare.com/hyperdrive/observability/troubleshooting).
+    '58000',
+  ].includes(code)) {
     return true
   }
   const msg = e instanceof Error ? e.message : String(e)
-  return /connection terminated|socket hang up|connection closed|server closed the connection|terminating connection|the database system is (starting up|shutting down)|fetch failed|network connection lost/i.test(
+  return /connection terminated|socket hang up|connection closed|server closed the connection|terminating connection|the database system is (starting up|shutting down)|open slot in the pool|(acquire a|check out) connection from the pool|server connection attempt failed|fetch failed|network connection lost/i.test(
     msg,
   )
 }
 
-async function withConnRetry<T>(fn: () => Promise<T>): Promise<T> {
+/** The database gave no answer (busy, away, or it cut the question off): nothing is known about what was asked. */
+export function isNoAnswer(e: unknown): boolean {
+  return isTransientDbError(e) || (e as { code?: string } | null)?.code === '57014'
+}
+
+/**
+ * One question that writes nothing, so asking it twice is harmless. In any doubt false: the word
+ * of a write anywhere (a WITH … INSERT, FOR UPDATE), a sequence, a lock, or a second statement.
+ */
+export function onlyReads(pgSql: string): boolean {
+  const bare = pgSql.replace(/'(?:[^']|'')*'/g, "''").replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, ' ').trim().replace(/;$/, '')
+  return /^(?:SELECT|WITH)\b/i.test(bare)
+    && !/;|\$\$|\b(?:INSERT|UPDATE|DELETE|MERGE|TRUNCATE|CREATE|ALTER|DROP|INTO|CALL|DO|LOCK|NOTIFY)\b|\b(?:nextval|setval|set_config|pg_\w*(?:lock|notify|terminate|cancel)\w*)\b/i.test(bare)
+}
+
+/** After this long the wait itself is the trouble: asking again would only add to it. */
+const READ_AGAIN_WITHIN_MS = 5_000
+
+async function withConnRetry<T>(fn: () => Promise<T>, pgSql = ''): Promise<T> {
+  const t0 = Date.now()
   try {
     return await fn()
   } catch (e) {
-    if (!isConnCreateError(e)) throw e
+    // The connection broke on the way: a read is asked once more, a write never (it may have been done).
+    const again = isConnCreateError(e) || (isTransientDbError(e) && Date.now() - t0 < READ_AGAIN_WITHIN_MS && onlyReads(pgSql))
+    if (!again) throw e
     // Short backoff, then ONE retry — the pooler usually has a warm slot by
     // the second attempt. If it fails again the error propagates as before.
     // eslint-disable-next-line no-restricted-syntax -- backend Worker module, not React; a one-shot backoff delay
@@ -289,26 +317,63 @@ function singleAddColumn(pgSql: string): [string, string] | null {
   return [m[1].toLowerCase(), m[2].toLowerCase()]
 }
 
+const CREATE_INDEX_IF_MISSING = /^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+IF\s+NOT\s+EXISTS\s+"?(\w+)"?\s+ON\s([^;]*);?\s*$/i
+const DROP_CONSTRAINT_IF_THERE =
+  /^\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?"?(\w+)"?\s+DROP\s+CONSTRAINT\s+IF\s+EXISTS\s+"?(\w+)"?\s*;?\s*$/i
+
 /**
- * BUG-2026-12-24-861: Postgres takes ACCESS EXCLUSIVE for every ALTER TABLE,
- * even an ADD COLUMN IF NOT EXISTS that changes nothing, and every query on
- * the table then queues behind it. True only when the catalog PROVES the
- * column is there; a failed catalog read sends the ALTER as before.
- * Not cached: another isolate may drop the column, and one index lookup is
- * cheaper than the ALTER it replaces.
+ * BUG-2026-12-24-861, BUG-2026-12-27-173843: Postgres takes ACCESS EXCLUSIVE for
+ * every ALTER TABLE and a SHARE lock for every CREATE INDEX, also when nothing
+ * changes, and every query on the table then queues behind it. True only when the
+ * catalog PROVES that nothing would change; a failed catalog read sends the
+ * statement as before. Not cached: another isolate may change the table, and one
+ * catalog look is cheaper than the lock it replaces.
  */
-async function isAddOfExistingColumn(sql: Sql, pgSql: string): Promise<boolean> {
-  const target = singleAddColumn(pgSql)
-  if (!target) return false
-  try {
-    const rows = await sql.unsafe(
-      'SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 AND column_name = $2',
-      target,
-    )
-    return rows.length > 0
-  } catch {
-    return false
+async function changesNothing(sql: Sql, pgSql: string): Promise<boolean> {
+  const proven = async (query: string, args: string[], when: (rows: number) => boolean): Promise<boolean> => {
+    try {
+      return when((await sql.unsafe(query, args)).length)
+    } catch {
+      return false
+    }
   }
+  const column = singleAddColumn(pgSql)
+  if (column) {
+    return proven(
+      'SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 AND column_name = $2',
+      column,
+      (n) => n > 0,
+    )
+  }
+  const index = CREATE_INDEX_IF_MISSING.exec(pgSql)
+  if (index) {
+    return proven('SELECT 1 FROM pg_indexes WHERE schemaname = current_schema() AND indexname = $1', [index[1].toLowerCase()], (n) => n > 0)
+  }
+  const constraint = DROP_CONSTRAINT_IF_THERE.exec(pgSql)
+  if (constraint) {
+    // The table must be there: without it Postgres says so, and callers rely on that.
+    return proven(
+      `SELECT 1 FROM pg_class t WHERE t.relnamespace = current_schema()::regnamespace AND t.relname = $1 AND t.relkind IN ('r','p')
+          AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conrelid = t.oid AND lower(k.conname) = $2)`,
+      [constraint[1].toLowerCase(), constraint[2].toLowerCase()],
+      (n) => n > 0,
+    )
+  }
+  return false
+}
+
+/** How long a change of a table may wait for its lock: everybody else on the table waits behind it. */
+export const DDL_LOCK_WAIT = '5s'
+const LOCKS_A_TABLE = /^\s*(?:ALTER\s+TABLE|DROP\s+(?:INDEX|TABLE)|CREATE\s+(?:UNIQUE\s+)?INDEX)\s(?!\s*CONCURRENTLY)/i
+
+/** Sends one statement; a change of a table gives up its lock after DDL_LOCK_WAIT (Postgres' own limit is two minutes). */
+async function send(sql: Sql, pgSql: string, params: unknown[]): Promise<unknown> {
+  // Inside a transaction the client has no begin(): that one keeps its own limits.
+  if (!LOCKS_A_TABLE.test(pgSql) || typeof sql.begin !== 'function') return sql.unsafe(pgSql, params as never)
+  return sql.begin(async (tx) => {
+    await tx.unsafe(`SET LOCAL lock_timeout = '${DDL_LOCK_WAIT}'`)
+    return tx.unsafe(pgSql, params as never)
+  })
 }
 
 /** Told about every statement that ran, with the rows it touched (lib/ref-cache.ts). */
@@ -319,11 +384,28 @@ export class PgBoundStatement {
   readonly params: unknown[]
   private sql: Sql
   private onWrite?: OnWrite
-  constructor(sql: Sql, pgSql: string, params: unknown[], onWrite?: OnWrite) {
+  private refused?: unknown[]
+  constructor(sql: Sql, pgSql: string, params: unknown[], onWrite?: OnWrite, refused?: unknown[]) {
     this.sql = sql
     this.pgSql = pgSql
     this.params = params
     this.onWrite = onWrite
+    this.refused = refused
+  }
+
+  private async ask<T>(): Promise<T[]> {
+    let rows: T[]
+    try {
+      rows = (await withConnRetry(
+        () => this.sql.unsafe(this.pgSql, this.params as never),
+        this.pgSql,
+      )) as unknown as T[]
+    } catch (e) {
+      if (isNoAnswer(e)) this.refused?.push(e)
+      throw e
+    }
+    await this.onWrite?.(this.pgSql, (rows as { count?: number }).count)
+    return rows
   }
 
   // D1PreparedStatement shape compat — bind on an already-bound returns self,
@@ -332,19 +414,12 @@ export class PgBoundStatement {
     return this
   }
   async raw<T = unknown>(): Promise<T[]> {
-    const rows = (await withConnRetry(() =>
-      this.sql.unsafe(this.pgSql, this.params as never),
-    )) as unknown as T[]
-    await this.onWrite?.(this.pgSql, (rows as { count?: number }).count)
-    return rows
+    return this.ask<T>()
   }
 
   async all<T = unknown>(): Promise<{ results: T[]; success: true; meta: D1Meta }> {
     const t0 = Date.now()
-    const rows = (await withConnRetry(() =>
-      this.sql.unsafe(this.pgSql, this.params as never),
-    )) as unknown as T[]
-    await this.onWrite?.(this.pgSql, (rows as { count?: number }).count)
+    const rows = await this.ask<T>()
     return {
       results: rows,
       success: true,
@@ -353,21 +428,15 @@ export class PgBoundStatement {
   }
 
   async first<T = unknown>(): Promise<T | null> {
-    const rows = (await withConnRetry(() =>
-      this.sql.unsafe(this.pgSql, this.params as never),
-    )) as unknown as T[]
-    await this.onWrite?.(this.pgSql, (rows as { count?: number }).count)
-    return rows[0] ?? null
+    return (await this.ask<T>())[0] ?? null
   }
 
   async run(): Promise<{ success: true; meta: D1Meta; results: [] }> {
-    if (await isAddOfExistingColumn(this.sql, this.pgSql)) {
+    if (await changesNothing(this.sql, this.pgSql)) {
       return { success: true, meta: { ...emptyMeta }, results: [] }
     }
     const t0 = Date.now()
-    const res = (await withConnRetry(() =>
-      this.sql.unsafe(this.pgSql, this.params as never),
-    )) as unknown as {
+    const res = (await withConnRetry(() => send(this.sql, this.pgSql, this.params))) as {
       count?: number
     }
     const changes = typeof res.count === 'number' ? res.count : 0
@@ -384,29 +453,31 @@ export class PgPreparedStatement {
   readonly pgSql: string
   private sql: Sql
   private onWrite?: OnWrite
-  constructor(sql: Sql, pgSql: string, onWrite?: OnWrite) {
+  private refused?: unknown[]
+  constructor(sql: Sql, pgSql: string, onWrite?: OnWrite, refused?: unknown[]) {
     this.sql = sql
     this.pgSql = pgSql
     this.onWrite = onWrite
+    this.refused = refused
   }
 
   bind(...params: unknown[]): PgBoundStatement {
-    return new PgBoundStatement(this.sql, this.pgSql, params, this.onWrite)
+    return new PgBoundStatement(this.sql, this.pgSql, params, this.onWrite, this.refused)
   }
 
   // Allow calling all/first/run/raw directly without bind() (D1 supports this
   // shape for param-free queries).
   all<T = unknown>() {
-    return new PgBoundStatement(this.sql, this.pgSql, [], this.onWrite).all<T>()
+    return this.bind().all<T>()
   }
   first<T = unknown>() {
-    return new PgBoundStatement(this.sql, this.pgSql, [], this.onWrite).first<T>()
+    return this.bind().first<T>()
   }
   run() {
-    return new PgBoundStatement(this.sql, this.pgSql, [], this.onWrite).run()
+    return this.bind().run()
   }
   raw<T = unknown>() {
-    return new PgBoundStatement(this.sql, this.pgSql, [], this.onWrite).raw<T>()
+    return this.bind().raw<T>()
   }
 }
 
@@ -424,9 +495,26 @@ export class SupabaseAdapter {
   /** Set only on the adapter `transaction()` hands out. */
   private tx: TransactionSql | null
   onWrite?: OnWrite
-  constructor(sql: Sql, tx: TransactionSql | null = null) {
+  /** Set only on the adapter `allOrNothing()` hands out: see `tolerant()`. */
+  private lenient: SupabaseAdapter | null = null
+  /** joinedReads (db-reads.ts) may send many reads as one Postgres statement. */
+  readonly joinsReads = true
+  /** Reads the database gave no answer to, also when the caller caught the error (lib/refused-reads.ts). */
+  readonly refused: unknown[]
+  constructor(sql: Sql, tx: TransactionSql | null = null, refused: unknown[] = []) {
     this.sql = sql
     this.tx = tx
+    this.refused = refused
+  }
+
+  /** A transaction is open on this adapter: a query beside it would wait forever. */
+  get inTransaction(): boolean {
+    return this.tx !== null
+  }
+
+  /** Inside `allOrNothing()`: the same transaction, but a failed `batch` undoes only itself. */
+  tolerant(): SupabaseAdapter {
+    return this.lenient ?? this
   }
 
   /**
@@ -461,7 +549,7 @@ export class SupabaseAdapter {
       const scoped = {
         unsafe: (q: string, p?: never) => inSavepoint((s) => s.unsafe(q, p) as unknown as Promise<unknown>),
       } as unknown as Sql
-      const db = new SupabaseAdapter(scoped, tx)
+      const db = new SupabaseAdapter(scoped, tx, this.refused)
       db.inSavepoint = inSavepoint
       db.onWrite = writes.hold
       return fn(db)
@@ -477,7 +565,8 @@ export class SupabaseAdapter {
    */
   async allOrNothing<T>(fn: (db: SupabaseAdapter) => Promise<T>): Promise<T> {
     const writes = this.heldWrites()
-    const out = (await this.sql.begin(async (tx) => {
+    // Asked once more only when there was no connection to begin on: nothing ran then.
+    const out = (await withConnRetry(() => this.sql.begin(async (tx) => {
       let failure: unknown
       const scoped = {
         unsafe: async (q: string, p?: never) => {
@@ -491,13 +580,25 @@ export class SupabaseAdapter {
           }
         },
       } as unknown as Sql
-      const db = new SupabaseAdapter(scoped, tx)
+      const db = new SupabaseAdapter(scoped, tx, this.refused)
       db.inSavepoint = (f) => f(scoped as unknown as TransactionSql)
       db.onWrite = writes.hold
+      let chain: Promise<unknown> = Promise.resolve()
+      const lenient = new SupabaseAdapter(scoped, tx, this.refused)
+      lenient.inSavepoint = (f) => {
+        const p = chain.then(() => {
+          if (failure) throw failure
+          return tx.savepoint((s) => f(s))
+        })
+        chain = p.catch(() => undefined)
+        return p as ReturnType<typeof f>
+      }
+      lenient.onWrite = writes.hold
+      db.lenient = lenient
       const result = await fn(db)
       if (failure) throw failure
       return result
-    })) as T
+    }))) as T
     await writes.report()
     return out
   }
@@ -516,16 +617,20 @@ export class SupabaseAdapter {
   private inSavepoint: (<R>(f: (s: TransactionSql) => Promise<R>) => Promise<R>) | null = null
 
   prepare(rawSql: string): PgPreparedStatement {
-    return new PgPreparedStatement(this.sql, translateSql(rawSql), this.onWrite)
+    return new PgPreparedStatement(this.sql, translateSql(rawSql), this.onWrite, this.refused)
   }
 
   async batch<T = unknown>(
     stmts: (PgBoundStatement | PgPreparedStatement | D1PreparedStatement)[],
   ): Promise<{ results: T[]; success: true; meta: D1Meta }[]> {
     // Inside transaction(): the batch is one savepoint, still all-or-nothing.
-    const out = this.inSavepoint
-      ? await this.inSavepoint((s) => runBatch<T>(s, stmts))
-      : await withConnRetry(() => this.sql.begin((tx) => runBatch<T>(tx, stmts)))
+    const asked = this.inSavepoint
+      ? this.inSavepoint((s) => runBatch<T>(s, stmts))
+      : withConnRetry(() => this.sql.begin((tx) => runBatch<T>(tx, stmts)))
+    const out = await asked.catch((e) => {
+      if (isNoAnswer(e)) this.refused.push(e)
+      throw e
+    })
     for (let i = 0; i < stmts.length; i++) {
       await this.onWrite?.((stmts[i] as PgBoundStatement).pgSql, out[i]?.meta.changes)
     }

@@ -10,6 +10,7 @@
 // the client beyond formatting.
 // ---------------------------------------------------------------------------
 import { humanizeError, serverWords } from "@/lib/humanize-error";
+import { deptLabel } from "@/lib/status-labels";
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -210,7 +211,7 @@ export default function SequenceUnlocksPage() {
               title="By step"
               rows={report.byDepartment}
               keyLabel="Department released"
-              keyOf={(r) => r.departmentCode}
+              keyOf={(r) => deptLabel(r.departmentCode)}
             />
             <TallyTable
               title="By reason"
@@ -255,8 +256,8 @@ export default function SequenceUnlocksPage() {
                           ) : null}
                         </td>
                         <td className="whitespace-nowrap px-2 py-1.5">{r.poNo ?? r.productionOrderId ?? ""}</td>
-                        <td className="whitespace-nowrap px-2 py-1.5 font-medium">{r.departmentCode ?? ""}</td>
-                        <td className="px-2 py-1.5">{r.blockedBy ?? ""}</td>
+                        <td className="whitespace-nowrap px-2 py-1.5 font-medium">{r.departmentCode ? deptLabel(r.departmentCode) : ""}</td>
+                        <td className="px-2 py-1.5">{(r.blockedBy ?? "").split(", ").filter(Boolean).map((d) => deptLabel(d)).join(", ")}</td>
                         <td className="whitespace-nowrap px-2 py-1.5">
                           <span
                             className={`rounded px-1.5 py-0.5 text-xs ${

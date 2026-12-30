@@ -31,7 +31,7 @@ export function Overlay({
   }, []);
   return (
     <div role="dialog" aria-modal="true" aria-label={title} style={{ position: "fixed", inset: 0, zIndex: 55, background: M.paper, display: "flex", flexDirection: "column" }}>
-      <div style={{ flex: "none", display: "flex", alignItems: "center", gap: 6, minHeight: headerH, padding: "env(safe-area-inset-top, 0px) 14px 0 12px", boxSizing: "border-box" }}>
+      <div style={{ flex: "none", display: "flex", alignItems: "center", gap: 6, minHeight: headerH, padding: "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px)) 14px 0 12px", boxSizing: "border-box" }}>
         <button type="button" onClick={onClose} aria-label={closeLabel} style={{ width: 44, height: 44, marginLeft: -10, background: "none", border: "none", padding: 0, flex: "none", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: M.raisin }}>
           <X size={22} strokeWidth={1.9} />
         </button>
@@ -67,7 +67,7 @@ export function PhotoViewer({ photos, index, onIndex, onClose }: { photos: strin
   const nav = { flex: 1, height: 46, border: "none", borderRadius: 12, background: "rgba(255,255,255,.1)", color: "#FAF8F4", fontFamily: "inherit", fontSize: 14, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6 } as const;
   return (
     <div role="dialog" aria-modal="true" aria-label="Issue photo" style={{ position: "fixed", inset: 0, zIndex: 85, background: "#1F1D1B", display: "flex", flexDirection: "column" }}>
-      <div style={{ flex: "none", display: "flex", alignItems: "center", gap: 8, padding: "calc(12px + env(safe-area-inset-top, 0px)) 12px 10px" }}>
+      <div style={{ flex: "none", display: "flex", alignItems: "center", gap: 8, padding: "calc(12px + calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))) 12px 10px" }}>
         <span style={{ flex: 1, fontSize: 14, fontWeight: 700, color: "#FAF8F4", fontVariantNumeric: "tabular-nums" }}>Photo {index + 1} of {n}</span>
         <button type="button" onClick={onClose} aria-label="Close photo" style={{ width: 44, height: 44, border: "none", borderRadius: "50%", background: "rgba(255,255,255,.1)", color: "#FAF8F4", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", padding: 0 }}><X size={20} strokeWidth={2} /></button>
       </div>
@@ -107,7 +107,7 @@ export function ConfirmDialog({
 }) {
   if (!open) return null;
   return (
-    <div style={{ position: "fixed", inset: 0, zIndex: 92, background: "rgba(31,29,27,.5)", display: "flex", alignItems: "center", justifyContent: "center", padding: 24 }}>
+    <div data-overlay-backdrop style={{ position: "fixed", inset: 0, zIndex: 92, background: "rgba(31,29,27,.5)", display: "flex", alignItems: "center", justifyContent: "center", padding: 24 }}>
       <div role="alertdialog" aria-modal="true" aria-label={title} style={{ width: "100%", maxWidth: 340, background: M.card, borderRadius: 18, padding: "18px 18px 14px", boxShadow: "0 20px 50px -20px rgba(31,29,27,.5)" }}>
         <div style={{ fontSize: 16, fontWeight: 700, color: M.raisin }}>{title}</div>
         <div style={{ fontSize: 13, lineHeight: 1.5, color: M.ink, marginTop: 6 }}>{text}</div>

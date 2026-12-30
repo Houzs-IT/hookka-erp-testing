@@ -25,7 +25,8 @@ import {
 import { logHoursSpec, hubFormSpec, addAffectedProductSpec } from "./forms";
 import { DO_STATUS_LABEL, TIMELINE_STEPS } from "../lib/do-mobile";
 import { normalizeStoredPcbStatus, pcbHasFigure } from "@/lib/pcb";
-import { todayYmdMY } from "@/lib/utils";
+import { todayYmdMY, monthYmdMY } from "@/lib/utils";
+import { PEOPLE_FEED_URL } from "@/lib/dashboard-feed-urls";
 import { createElement, lazy, Suspense } from "react";
 import { latestPayslips, PAYSLIPS_URL } from "./payroll";
 import { EmployeesPayrollPanel } from "../screens/EmployeesPayrollPanel";
@@ -313,7 +314,7 @@ const salesSource: DataSource = {
     numCol("amount", "Amount", (r) => num(r, "totalSen")),
     enumCol("status", "Status", (r) => str(r, "status"), SO_STATUSES),
   ],
-  defaultSort: { key: "expectedDD", dir: "asc" },
+  // No defaultSort: the list opens newest first, the order the server pages in (owner 2026-12-27).
   subTabs: [
     { key: "all", label: "All", match: () => true },
     { key: "draft", label: "Draft", match: (r) => str(r, "status") === "DRAFT" },
@@ -472,7 +473,8 @@ export const salesConfig: ModuleConfig = {
 // Providers (/api/drivers → ThreePLProvider[]).
 // ---------------------------------------------------------------------------
 const deliveryOrdersSource: DataSource = {
-  url: "/api/delivery-orders",
+  // Only Search All reads it (the Delivery screen has its own lists), so just the text it matches.
+  url: "/api/delivery-orders?fields=pick&for=search",
   select: selectData,
   // Part of the delivery cross-source search group (DO side of an order's life).
   crossSearch: true,
@@ -2105,16 +2107,6 @@ const rawMaterialDetail: DetailConfig = {
       key: "usedIn",
       url: (id) => `/api/raw-materials/${encodeURIComponent(id)}/used-in`,
     },
-    // Price Comparison (dc13 v13 sync, owner 2026-06-29) — per-material
-    // supplier-price lookup. Hits /api/supplier-materials?materialCode=X
-    // which we just extended to JOIN suppliers so each row carries
-    // supplierName + supplierCode in the response. Backend ORDER BY
-    // unitPrice ASC means the cheapest supplier comes first.
-    b: {
-      key: "supplierPrices",
-      url: (id) =>
-        `/api/supplier-materials?materialCode=${encodeURIComponent(id)}`,
-    },
   },
   subDocLists: (_d, _resp, extras) => {
     const lists = [];
@@ -2132,48 +2124,6 @@ const rawMaterialDetail: DetailConfig = {
           subLine: [p.productCode, p.category].filter(Boolean).join(" · ") || undefined,
           icon: "package" as const,
         })),
-      });
-    }
-
-    const prices = extras?.supplierPrices as
-      | {
-          data?: {
-            id: string;
-            supplierId: string;
-            supplierName?: string;
-            supplierCode?: string;
-            supplierSku?: string;
-            unitPrice?: number;
-            currency?: string;
-            leadTimeDays?: number;
-            moq?: number;
-            isMainSupplier?: boolean;
-          }[];
-        }
-      | undefined;
-    const priceRows = prices?.data ?? [];
-    if (priceRows.length > 0) {
-      lists.push({
-        title: `Suppliers · prices · ${priceRows.length}`,
-        rows: priceRows.slice(0, 50).map((p) => {
-          const cur = p.currency || "MYR";
-          const price = typeof p.unitPrice === "number" ? p.unitPrice : 0;
-          const priceLabel = `${cur === "MYR" ? "RM" : cur} ${price.toFixed(2)}`;
-          const sub = [
-            p.supplierSku ? `SKU ${p.supplierSku}` : "",
-            p.leadTimeDays ? `LT ${p.leadTimeDays}d` : "",
-            p.moq && p.moq > 0 ? `MOQ ${p.moq}` : "",
-          ]
-            .filter(Boolean)
-            .join(" · ");
-          return {
-            id: p.id,
-            title: `${p.isMainSupplier ? "★ " : ""}${p.supplierName || p.supplierCode || p.supplierId}`,
-            subLine: sub || undefined,
-            trailing: priceLabel,
-            icon: "package" as const,
-          };
-        }),
       });
     }
 
@@ -2301,7 +2251,7 @@ function todayISO(): string {
   return todayYmdMY();
 }
 function thisPeriod(): string {
-  return new Date().toISOString().slice(0, 7); // YYYY-MM
+  return monthYmdMY(); // YYYY-MM
 }
 /** Current month window [1st .. month end] in YYYY-MM-DD — used by the
  * working-hour-entries + attendance summary sources. */
@@ -2829,10 +2779,10 @@ function monthTitle(): string {
 }
 
 // Overview: the dashboard's Employees tab (department labour, efficiency, labour
-// cost, salary). Panel-only; its url is the dashboard feed the panel reads, so
-// the list engine's fetch and the panel share one cached request.
+// cost, salary). Panel-only; its url is the part of the dashboard feed the panel
+// reads, so the list engine's fetch and the panel share one cached request.
 const employeesOverviewSource: DataSource = {
-  url: "/api/dashboard/prototype",
+  url: PEOPLE_FEED_URL,
   select: () => [],
   toVM: (r): RowVM => ({ id: str(r, "id"), code: "", title: "" }),
   columns: [],

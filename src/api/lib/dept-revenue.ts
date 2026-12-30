@@ -145,7 +145,7 @@ export function countSets(rows: DeptRevenueRow[]): SetCount {
  * guesses 1 row out of these HAVINGs and then compares every production order
  * with every combined card, 58 s on staging (BUG-2026-12-24-906).
  */
-export const DEPT_DONE_CTES = `
+const doneCtes = (ownOrders: string) => `
        per_po_dept AS (
          SELECT productionOrderId,
                 departmentCode,
@@ -154,7 +154,8 @@ export const DEPT_DONE_CTES = `
                                    THEN 1 ELSE 0 END) > 0
                      THEN MAX(completedDate) END AS done_at
            FROM job_cards
-          WHERE departmentCode IS NOT NULL
+          WHERE departmentCode IS NOT NULL${ownOrders && `
+            AND productionOrderId IN (SELECT id FROM ${ownOrders})`}
           GROUP BY productionOrderId, departmentCode
        ),
        -- ONE RULE FOR EVERY DEPARTMENT: a COMBINED card covers its sibling
@@ -183,7 +184,8 @@ export const DEPT_DONE_CTES = `
            FROM job_cards cj
            JOIN production_orders cpo ON cpo.id = cj.productionOrderId
           WHERE cj.departmentCode IS NOT NULL
-            AND COALESCE(cpo.salesOrderId, cpo.consignmentOrderId) IS NOT NULL
+            AND COALESCE(cpo.salesOrderId, cpo.consignmentOrderId) IS NOT NULL${ownOrders && `
+            AND cpo.id IN (SELECT id FROM ${ownOrders})`}
           GROUP BY COALESCE(cpo.salesOrderId, cpo.consignmentOrderId), cpo.itemCategory, cj.departmentCode
        ),
        dept_done AS (
@@ -194,10 +196,33 @@ export const DEPT_DONE_CTES = `
            JOIN order_dept od ON od.order_id = COALESCE(spo.salesOrderId, spo.consignmentOrderId)
                              AND od.category = spo.itemCategory
           WHERE od.done_at IS NOT NULL
-            AND spo.status <> 'CANCELLED'
+            AND spo.status <> 'CANCELLED'${ownOrders && `
+            AND spo.id IN (SELECT id FROM ${ownOrders})`}
             AND NOT EXISTS (SELECT 1 FROM job_cards sj
                              WHERE sj.productionOrderId = spo.id AND sj.departmentCode = od.dept)
        )`;
+export const DEPT_DONE_CTES = doneCtes("");
+
+/**
+ * The production orders of every order that had a card finished since `?`
+ * (YYYY-MM-DD). A department, or a sofa set, is done on the day one of the
+ * order's own cards was, so a count of the days since then needs no other order.
+ * The whole order is in it: its other cards decide whether it is done.
+ */
+export const ORDERS_SINCE_CTE = `
+       orders_since AS (
+         SELECT p.id
+           FROM production_orders p
+          WHERE COALESCE(p.salesOrderId, p.consignmentOrderId, p.id) IN (
+                  SELECT COALESCE(rp.salesOrderId, rp.consignmentOrderId, rp.id)
+                    FROM job_cards rj
+                    JOIN production_orders rp ON rp.id = rj.productionOrderId
+                   WHERE rj.completedDate >= ?)
+       )`;
+export const ORDERS_SINCE = "orders_since";
+/** DEPT_DONE_CTES for the days since `?` only, without reading every job card ever
+ *  made. That day is bound first; the caller still filters done_at. */
+export const DEPT_DONE_SINCE_CTES = `${ORDERS_SINCE_CTE},${doneCtes(ORDERS_SINCE)}`;
 
 /**
  * One row per (production order, department) whose department cards ALL
@@ -209,19 +234,26 @@ export async function loadDeptRevenue(db: Db, orgId: string, from: string, to: s
   await ensureProductionOrderPriceColumns(db);
   const res = await db
     .prepare(
-      `WITH ${DEPT_DONE_CTES}
-       SELECT d.departmentCode AS "deptCode",
-              substr(d.done_at::text, 1, 10) AS "day",
-              po.itemCategory AS "category",
-              ${PRODUCTION_ORDER_UNIT_PRICE_SQL} * po.quantity AS "totalSen",
-              po.quantity AS "qty",
-              COALESCE(po.salesOrderId, po.consignmentOrderId, po.id) AS "orderKey",
+      // An order is priced once, not once for every department it went through.
+      `WITH ${DEPT_DONE_SINCE_CTES},
+       days AS MATERIALIZED (
+         SELECT productionOrderId AS po_id, departmentCode AS dept, substr(done_at::text, 1, 10) AS day
+           FROM dept_done
+          WHERE done_at IS NOT NULL
+            AND substr(done_at::text, 1, 10) >= ?
+            AND substr(done_at::text, 1, 10) <= ?
+       ),
+       priced AS MATERIALIZED (
+       SELECT po.id AS po_id,
+              po.itemCategory AS category,
+              ${PRODUCTION_ORDER_UNIT_PRICE_SQL} * po.quantity AS total_sen,
+              po.quantity AS qty,
+              COALESCE(po.salesOrderId, po.consignmentOrderId, po.id) AS order_key,
               CASE WHEN w.has_hb = 1 AND w.has_divan = 1 THEN 'SET'
                    WHEN w.has_hb = 1 THEN 'HB'
                    WHEN w.has_divan = 1 THEN 'DIVAN'
-                   ELSE 'UNKNOWN' END AS "bedPiece"
-         FROM dept_done d
-         JOIN production_orders po ON po.id = d.productionOrderId
+                   ELSE 'UNKNOWN' END AS bed_piece
+         FROM production_orders po
          LEFT JOIN LATERAL (
            SELECT MAX(CASE WHEN UPPER(wj.wipType) = 'HEADBOARD' THEN 1 ELSE 0 END) AS has_hb,
                   MAX(CASE WHEN UPPER(wj.wipType) = 'DIVAN' THEN 1 ELSE 0 END) AS has_divan
@@ -231,11 +263,14 @@ export async function loadDeptRevenue(db: Db, orgId: string, from: string, to: s
          ${PRODUCTION_ORDER_PRICE_JOINS_SQL}
         WHERE po.orgId = ?
           AND po.itemCategory IN ('SOFA','BEDFRAME','ACCESSORY')
-          AND d.done_at IS NOT NULL
-          AND substr(d.done_at::text, 1, 10) >= ?
-          AND substr(d.done_at::text, 1, 10) <= ?`,
+          AND po.id IN (SELECT po_id FROM days)
+       )
+       SELECT d.dept AS "deptCode", d.day AS "day", p.category AS "category", p.total_sen AS "totalSen",
+              p.qty AS "qty", p.order_key AS "orderKey", p.bed_piece AS "bedPiece"
+         FROM days d
+         JOIN priced p ON p.po_id = d.po_id`,
     )
-    .bind(orgId, from, to)
+    .bind(from, from, to, orgId)
     .all<{
       deptCode: string | null;
       day: string | null;

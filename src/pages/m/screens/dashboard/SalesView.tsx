@@ -8,8 +8,9 @@ import { useResponsiveLayout } from "../../lib/responsive-layout";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { usePermissions } from "@/lib/use-permission";
 import { M } from "../../theme";
+import type { ProductionFilter } from "@/api/lib/customer-overdue-sets";
 import type { Period } from "../../../dashboards/dashboard-shared-lib";
-import { parseDashPeriod } from "../../../../api/lib/dash-period";
+import { invoicesOfPeriodUrl, ORDER_HEADS_URL, parseDashPeriod } from "../../../../api/lib/dash-period";
 import type { SalesAccess, SalesData } from "./home-data";
 import { rm, titleCase, type CustCat } from "./home-lib";
 import { ForecastCard, KpiSection, PipelineCard, RevenueCard, type KpiKind } from "./HomeSalesA";
@@ -117,21 +118,21 @@ function DocList({
 }
 
 function SoListDrill({ periodKey, onOpen }: { periodKey: string; onOpen: (() => void) | null }) {
-  const { data, loading, failure } = useCachedJson<{ data?: { id: string; companySOId?: string | null; companySO?: string | null; customerName?: string | null; companySODate?: string | null; createdAt?: string | null; status: string; totalSen?: number | null }[] }>("/api/sales-orders");
+  const { data, loading, failure } = useCachedJson<{ data?: { id: string; companySOId?: string | null; companySO?: string | null; customerName?: string | null; companySODate?: string | null; status: string; totalSen?: number | null }[] }>(ORDER_HEADS_URL);
   const dp = useMemo(() => parseDashPeriod(periodKey), [periodKey]);
   const rows = useMemo<DocRow[]>(
     () => (data?.data ?? [])
-      .filter((o) => !["DRAFT", "CANCELLED", "ON_HOLD"].includes(o.status) && dp.inYm(o.companySODate ?? o.createdAt))
-      .sort((a, b) => String(b.companySODate ?? b.createdAt).localeCompare(String(a.companySODate ?? a.createdAt)))
-      .map((o) => ({ id: o.id, no: o.companySOId ?? o.companySO ?? o.id, party: o.customerName ?? "—", date: String(o.companySODate ?? o.createdAt ?? "").slice(0, 10), status: o.status, total: o.totalSen ?? 0, real: true })),
+      .filter((o) => !["DRAFT", "CANCELLED", "ON_HOLD"].includes(o.status) && dp.inYm(o.companySODate))
+      .sort((a, b) => String(b.companySODate).localeCompare(String(a.companySODate)))
+      .map((o) => ({ id: o.id, no: o.companySOId ?? o.companySO ?? o.id, party: o.customerName ?? "—", date: String(o.companySODate ?? "").slice(0, 10), status: o.status, total: o.totalSen ?? 0, real: true })),
     [data, dp],
   );
   return <DocList kind="sales" rows={rows} loading={loading && !data} failed={!data && !!failure} onOpen={onOpen} note="This list leaves out service orders; the Sales tile includes them, so the tile can be a little higher." />;
 }
 
 function InvoiceListDrill({ periodKey, onOpen }: { periodKey: string; onOpen: (() => void) | null }) {
-  const { data, loading, failure } = useCachedJson<{ data?: { id?: string; invoiceNo?: string | null; customerName?: string | null; invoiceDate?: string | null; status: string; totalSen?: number | null }[] }>("/api/invoices");
   const dp = useMemo(() => parseDashPeriod(periodKey), [periodKey]);
+  const { data, loading, failure } = useCachedJson<{ data?: { id?: string; invoiceNo?: string | null; customerName?: string | null; invoiceDate?: string | null; status: string; totalSen?: number | null }[] }>(invoicesOfPeriodUrl(dp));
   const rows = useMemo<DocRow[]>(
     () => (data?.data ?? [])
       .filter((i) => i.status !== "CANCELLED" && dp.inYm(i.invoiceDate))
@@ -233,6 +234,7 @@ export function SalesView({
   // The "Open …" links only show for a role that may read that module (the drill itself follows the dashboard access).
   const open = (resource: string, to: string) => (hasPermission(resource, "read") ? () => navigate(to) : null);
   const [sheet, setSheet] = useState<Sheet | null>(null);
+  const [prodFilter, setProdFilter] = useState<ProductionFilter>("all");
   const [custCat, setCustCat] = useState<CustCat>("all");
   const [sellCat, setSellCat] = useState<CustCat>("all");
   // The highlighted state belongs to the period it was picked in: another period starts clean.
@@ -278,8 +280,8 @@ export function SalesView({
       {!access.view ? null : (
         <>
           <div style={{ ...cell, ...full }}><KpiSection data={data} access={access} periodKey={periodKey} periodText={periodText} curYm={curYm} onOpen={(kind) => setSheet({ t: "kpi", kind })} /></div>
-          <div style={{ ...cell, ...full }}><CustomerOverdueCard enabled={access.view} /></div>
-          <div style={{ ...cell, ...full }}><UpcomingDueCard enabled={access.view} /></div>
+          <div style={{ ...cell, ...full }}><CustomerOverdueCard enabled={access.view} filter={prodFilter} onFilter={setProdFilter} /></div>
+          <div style={{ ...cell, ...full }}><UpcomingDueCard enabled={access.view} filter={prodFilter} /></div>
           <div style={{ ...cell, ...full }}><RevenueCard data={data} access={access} /></div>
           <div style={cell}><PipelineCard data={data} periodKey={periodKey} periodText={periodText} /></div>
           <div style={cell}><ForecastCard data={data} access={access} period={period} todayYmd={todayYmd} onLegend={() => setSheet({ t: "legend" })} /></div>

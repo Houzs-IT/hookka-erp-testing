@@ -28,12 +28,14 @@
 // ---------------------------------------------------------------------------
 import { clearAuth } from "./auth";
 import { readCsrfCookie, CSRF_HEADER_NAME } from "./csrf";
-import { reportApiCall } from "./fe-rum";
+import { reportApiCall, reportApiStart } from "./fe-rum";
 import { isNoAnswer, noAnswerWords } from "./humanize-error";
 import { invalidateCachePrefix } from "./cached-fetch";
 import { noteRead } from "./load-failures";
+import { saveEnded, saveStarted } from "./saves-in-flight";
 import { uploadInvalidationPrefixes } from "./upload-cache-invalidation";
 import { API_TIMEOUT_MS, apiTimeoutMs } from "./api-timeout";
+import { askRead, askSave } from "./unanswered-read";
 
 const originalFetch = window.fetch.bind(window);
 
@@ -56,7 +58,7 @@ const CSRF_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 // person unsure whether it ran (review 2026-12-15). The same for Approve all /
 // selected and for a stand-in's Approve (owner 2026-12-22: a large batch import
 // showed "signal is aborted without reason").
-export const NO_TIMEOUT_PATH = /^\/api\/(scan-queue\/batch\/[^/]+\/work|scan-po\/extract|scan-supplier\/extract|reports\/board|accounting\/cashflow-forecast|accounting\/bs-forecast|mcp-admin\/me\/(approvals\/bulk|approvals\/[^/]+\/(approve|continue|retry|repropose-remaining)|delegated\/[^/]+\/approve))$/;
+export const NO_TIMEOUT_PATH = /^\/api\/(scan-queue\/batch\/[^/]+\/work|scan-po\/extract|scan-supplier\/extract|reports\/board(\/part)?|accounting\/cashflow-forecast|accounting\/bs-forecast|mcp-admin\/me\/(approvals\/bulk|approvals\/[^/]+\/(approve|continue|retry|repropose-remaining)|delegated\/[^/]+\/approve))$/;
 
 function pathOf(url: string): string {
   try {
@@ -121,7 +123,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
         aborted = true;
         // The reason is what a page prints; still an AbortError for those who check the name.
         controller.abort(new DOMException(noAnswerWords(method, true), "AbortError"));
-      }, apiTimeoutMs(pathOf(url), init?.body));
+      }, apiTimeoutMs(pathOf(url), init?.body, method));
       if (CSRF_METHODS.has(method)) abortBody = () => controller.abort(new DOMException(noAnswerWords(method, true), "AbortError"));
     }
     // Chain a caller-supplied signal if there is one. This way both
@@ -147,13 +149,22 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   // to /admin/health). t0 captured per-request so an in-flight stack of
   // /m's 18 preload calls each gets its own measurement.
   const t0 = isApiRequest(url) ? performance.now() : 0;
+  if (t0) reportApiStart(pathOf(url));
   const askedOn = window.location.pathname;
   const readEnded = (status: number) => {
-    if (isApiRequest(url) && methodOf(input, init) === "GET" && window.location.pathname === askedOn) noteRead(pathOf(url), t0, status);
+    if (isApiRequest(url) && methodOf(input, init) === "GET" && window.location.pathname === askedOn) noteRead(pathOf(url), t0, status, init?.signal);
   };
+  const isSave = isApiRequest(url) && CSRF_METHODS.has(methodOf(input, init));
+  if (isSave) saveStarted();
   let response: Response;
   try {
-    response = await originalFetch(input as RequestInfo, nextInit);
+    const ask = () => originalFetch(input as RequestInfo, nextInit);
+    response =
+      isApiRequest(url) && methodOf(input, init) === "GET"
+        ? await askRead(ask, (status, duration) => reportApiCall({ endpoint: pathOf(url), method: "GET", status, duration }))
+        : isSave && !(input instanceof Request) && !(init?.body instanceof ReadableStream)
+          ? await askSave(ask)
+          : await ask();
   } catch (err) {
     if (timeoutId) clearTimeout(timeoutId);
     // A page that stopped its own request (left, or asked again) has not lost anything.
@@ -165,6 +176,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
         // 0 = aborted / network-level fail. The dashboard groups these as
         // "didn't return a response" — distinct from 4xx/5xx server errors.
         status: 0,
+        why: aborted ? "late" : (err as { name?: unknown } | null)?.name === "AbortError" ? "left" : "broken",
         duration: performance.now() - t0,
       });
     }
@@ -172,6 +184,8 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (isApiRequest(url) && aborted) throw new DOMException(noAnswerWords(methodOf(input, init), true), "AbortError");
     if (isApiRequest(url) && err instanceof TypeError && isNoAnswer(err.message)) throw new TypeError(noAnswerWords(methodOf(input, init), false), { cause: err });
     throw err;
+  } finally {
+    if (isSave) saveEnded();
   }
   if (timeoutId) clearTimeout(timeoutId);
   readEnded(aborted ? 0 : response.status);
@@ -180,6 +194,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       endpoint: pathOf(url),
       method: methodOf(input, init),
       status: aborted ? 0 : response.status,
+      why: "late",
       duration: performance.now() - t0,
     });
   }

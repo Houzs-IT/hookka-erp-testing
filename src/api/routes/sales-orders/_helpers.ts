@@ -312,6 +312,17 @@ export function rowToSO(row: SalesOrderRow, items: SalesOrderItemRow[] = []) {
 // + "Bulk Print PDF"), and that PDF needs every per-item price / spec field.
 // The detail endpoints keep the complete rowToSO payload (image included).
 // ---------------------------------------------------------------------------
+/**
+ * Every sales_orders column rowToSO reads, except the scanned customer PO: that
+ * picture is the bulk of the row and rowToSOList throws it away. A field added
+ * to rowToSO needs its column here (tests/so-list-server-filters.test.mjs).
+ */
+export const SO_LIST_COLUMNS = `id, customer_po, customer_po_id, customer_po_date, customer_so, customer_so_id,
+  reference, customer_id, customer_name, customer_state, hub_id, hub_name, company_so, company_so_id,
+  company_so_date, customer_delivery_date, hookka_expected_dd, hookka_delivery_order, subtotal_sen, total_sen,
+  status, overdue, notes, is_service_order, hold_reason, held_by, held_at, pre_hold_status, pre_cancel_status,
+  sales_org_code, created_at, updated_at`;
+
 export function rowToSOList(row: SalesOrderRow, items: SalesOrderItemRow[] = []) {
   return {
     ...rowToSO(row, items),
@@ -322,20 +333,10 @@ export function rowToSOList(row: SalesOrderRow, items: SalesOrderItemRow[] = [])
 // ---------------------------------------------------------------------------
 // soListToDeliveryRefs — GET /api/sales-orders?fields=delivery-refs projection.
 //
-// The Delivery page (src/pages/delivery/index.tsx) fetches the whole SO list
-// for two joins onto DO / PO rows:
-//   1. Customer PO/SO numbers + reference + hookkaExpectedDD (the DO payload
-//      doesn't carry these) — the ref scalars below.
-//   2. A per-SO {productCode → unitPriceSen} price map, so the PO-based
-//      Planning / Pending Delivery tabs can compute a Sales Figure when the
-//      exact server value (/api/delivery-orders/po-values) hasn't been resolved
-//      for a PO yet (soPriceByProduct fallback in delivery/index.tsx).
-//
-// So this projects the SAME cached snapshot list down to those ref scalars PLUS
-// a SLIM items array carrying ONLY {productCode, unitPriceSen} (same shape as
-// ?fields=price-index). That drops the per-SO base64 scan image AND the ~22
-// other fields on every line item — a >90% payload cut vs the full list — while
-// keeping BOTH joins byte-identical. Kept pure + exported so it's unit-testable.
+// The Delivery page (src/pages/delivery/index.tsx) joins Customer PO/SO numbers +
+// reference onto DO rows (the DO payload does not carry them); this is the list
+// down to those fields. No lines: the page's own prices for Planning and Pending
+// Delivery were the only use of them, and the server gives those since 2026-07-13.
 //
 // The four ref columns are dual-keyed (*Id + plain) because the DO grid prefers
 // the far-better-populated *Id columns and falls back to the plain ones — see
@@ -351,13 +352,12 @@ export type SOListRefLike = {
   customerPOId?: string;
   reference?: string;
   hookkaExpectedDD?: string;
-  items?: Array<{ productCode?: string; unitPriceSen?: number }>;
 };
 // ---------------------------------------------------------------------------
 // soListToOrdersDue — GET /api/sales-orders?fields=orders-due projection.
 //
-// The /m Home screen's "Orders due this week" card (src/pages/m/screens/
-// Home.tsx) fetched the WHOLE bare SO list — measured on prod 2026-08-13:
+// The "Orders due this week" card of the phone Home before Home v10 (removed;
+// an old open tab still asks) fetched the WHOLE bare SO list — measured on prod 2026-08-13:
 // 2.16 MB decoded / 1,342 rows, 4,108 ms on the cold first load of /m — and
 // then kept SIX rows and SEVEN fields of them. Every other byte was decoded,
 // JSON.parsed and retained on a factory phone's main thread for nothing.
@@ -437,12 +437,6 @@ export function soListToDeliveryRefs(list: SOListRefLike[]) {
     customerPOId: s.customerPOId ?? "",
     reference: s.reference ?? "",
     hookkaExpectedDD: s.hookkaExpectedDD ?? "",
-    // Slim items — product code + unit price ONLY (the price-fallback join),
-    // never the full ~24-field line the grid doesn't read here.
-    items: (s.items ?? []).map((it) => ({
-      productCode: it.productCode,
-      unitPriceSen: it.unitPriceSen,
-    })),
   }));
 }
 
@@ -1435,6 +1429,8 @@ export function ensurePendingMigrations(db: D1Database): Promise<void> {
       // tables and the filter must resolve on both sides.
       "ALTER TABLE sales_orders ADD COLUMN IF NOT EXISTS is_stock BOOLEAN NOT NULL DEFAULT FALSE",
       "ALTER TABLE sales_orders_archive ADD COLUMN IF NOT EXISTS is_stock BOOLEAN NOT NULL DEFAULT FALSE",
+      // 0275 — one page of one company's orders, newest first (the list's ORDER BY).
+      "CREATE INDEX IF NOT EXISTS idx_sales_orders_org_created ON sales_orders (org_id, created_at DESC, id DESC)",
     ];
       await runSelfApply(db, "sales-orders", stmts);
     },

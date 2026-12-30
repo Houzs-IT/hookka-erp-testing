@@ -88,7 +88,7 @@ export function MediaViewer({ item, onClose }: { item: ViewerItem | null; onClos
   useEscape(!!item, onClose);
   if (!item) return null;
   return createPortal(
-    <div onClick={onClose} role="dialog" aria-modal="true" aria-label={item.name} style={{ position: "fixed", inset: 0, zIndex: 70, background: "rgba(20,18,16,.94)", display: "flex", flexDirection: "column", fontFamily: FONT, paddingTop: "env(safe-area-inset-top)" }}>
+    <div onClick={onClose} role="dialog" aria-modal="true" aria-label={item.name} style={{ position: "fixed", inset: 0, zIndex: 70, background: "rgba(20,18,16,.94)", display: "flex", flexDirection: "column", fontFamily: FONT, paddingTop: "calc(env(safe-area-inset-top, 0px) + var(--review-strip, 0px))" }}>
       <div onClick={(e) => e.stopPropagation()} style={{ display: "flex", alignItems: "center", gap: 8, padding: "0 12px 0 18px", minHeight: 52, color: "#FFFFFF" }}>
         <span style={{ flex: 1, minWidth: 0, fontSize: 14, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{item.name}</span>
         <a href={item.url} target="_blank" rel="noreferrer" aria-label={`Open ${item.name}`} style={{ width: 44, height: 44, color: "#FFFFFF", display: "flex", alignItems: "center", justifyContent: "center" }}>

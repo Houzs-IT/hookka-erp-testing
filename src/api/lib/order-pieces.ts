@@ -20,6 +20,7 @@
 //     (loadConsumeState), so a mark that leaves must leave another one behind.
 // ---------------------------------------------------------------------------
 import { todayYmdMY } from "../../lib/utils";
+import type { ScopeSql } from "./customer-scope";
 import type { FinishedPiece, OrderPieceError, OutOrders, SwapCandidates, SwapResult } from "../../lib/order-piece-types";
 import { ensureDeadStockTable, loadDeadStockOrderIds } from "./dead-stock-marks";
 import { freshReads } from "./db-reads";
@@ -40,6 +41,7 @@ import { isWipActive, isWipDone, poWipStanding, wipCardQty, wipDownstreamCards }
 import { enforcedSequenceBlockers } from "./sequence-lock-scope";
 import { specOfCard } from "./work-order-stock";
 import { abortIf, col, ensureWorkOrderTables, loadPartStockOrderIds, num, str, type Row } from "./work-order-tables";
+import { bumpWorkers, workersOnCards } from "./worker-pack-version";
 
 export const PIECE_DEPTS = ["WOOD_CUT", "FOAM_CUTTING", "FOAM", "FRAMING", "WEBBING"];
 /** An order due within this many days, or late, keeps its pieces. */
@@ -234,7 +236,7 @@ function outCards(o: Order, card: Card): Card[] | "SHARED" {
   if (![...set].some((c) => c.departmentCode === "FAB_CUT") && under.some((c) => c.departmentCode === "FAB_SEW")) {
     const cuts = o.cards.filter((c) => c.departmentCode === "FAB_CUT");
     const sews = o.cards.filter((c) => c.departmentCode === "FAB_SEW");
-    if (cuts.length !== 1 || sews.length !== 1 || num(o.row.set_orders) > 1) return "SHARED";
+    if (cuts.length !== 1 || sews.length !== 1 || num(o.row.setOrders) > 1) return "SHARED";
     if (isWipDone(cuts[0].status)) set.add(cuts[0]);
   }
   return [...set].sort((a, b) => a.sequence - b.sequence);
@@ -372,7 +374,7 @@ export async function loadSwapCandidates(rawDb: D1Database, orgId: string, toIds
 
 /** Finished pieces still standing in WIP, for the Damaged picker. */
 export async function listFinishedPieces(
-  rawDb: D1Database, orgId: string, p: { dept: string; q: string; page: number; limit: number },
+  rawDb: D1Database, orgId: string, p: { dept: string; q: string; page: number; limit: number; scope: ScopeSql },
 ): Promise<{ data: FinishedPiece[]; total: number }> {
   const db = freshReads(rawDb);
   await ensureTables(db);
@@ -380,8 +382,9 @@ export async function listFinishedPieces(
   const fields = ["po.po_no", "po.customer_name", "po.product_code", "jc.wip_label", "po.company_so_id"];
   const rows = await finishedCards(
     db, orgId,
-    `(? = '' OR jc.department_code = ?) AND (? = '' OR ${fields.map((f) => `LOWER(COALESCE(${f}, '')) LIKE ?`).join(" OR ")})`,
-    [p.dept, p.dept, p.q, ...fields.map(() => like)],
+    `(? = '' OR jc.department_code = ?) AND (? = '' OR ${fields.map((f) => `LOWER(COALESCE(${f}, '')) LIKE ?`).join(" OR ")})` +
+      (p.scope.clause ? ` AND ${p.scope.clause}` : ""),
+    [p.dept, p.dept, p.q, ...fields.map(() => like), ...p.scope.binds],
   );
   const book = await openBook(db, orgId, uniq(rows.map((r) => str(r.id))));
   const list = rows.flatMap((r) => {
@@ -746,8 +749,11 @@ export async function swapPieces(
           .bind(card.id, card.productionOrderId, w.orderId, w.cardId)),
     ]),
   ];
+  // Before the save: a side whose pieces are cleared no longer names its people.
+  const people = await workersOnCards(db, ids);
   try {
     await db.batch(statements);
+    await bumpWorkers(db, people);
   } catch (e) {
     const done = await replay();
     if (done) return done;
@@ -832,6 +838,8 @@ export type DamagedPlan = {
   pieces: Map<number, DamagedPiece>;
   also: (saved: SpareAdjustmentSaved[]) => D1PreparedStatement[];
   poIds: string[];
+  /** Who made the pieces: their minutes go with them (bumpWorkers after the save). */
+  people: string[];
   /** What was taken from which order, for its history. */
   taken: { docType: Order["docType"]; docId: string; poNo: string; wipCode: string; qty: number; steps: string[]; fromStock: boolean; line: number }[];
 };
@@ -956,7 +964,7 @@ export async function planDamaged(rawDb: D1Database, orgId: string, actor: Spare
     ];
   };
   return {
-    pieces, also, poIds: touched.map((o) => o.id),
+    pieces, also, poIds: touched.map((o) => o.id), people: await workersOnCards(db, used),
     taken: hit.map((h) => ({
       docType: h.o.docType, docId: h.o.docId, poNo: h.o.poNo, wipCode: h.card.wipLabel, steps: h.cards.map((c) => c.deptName),
       qty: wipCardQty(h.card, { id: h.o.id, quantity: num(h.o.row.quantity) }), fromStock: h.o.fromStock.has(h.card.id), line: h.i + 1,

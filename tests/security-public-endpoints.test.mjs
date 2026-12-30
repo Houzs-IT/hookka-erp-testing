@@ -91,7 +91,7 @@ const EXPECTED_PREFIXES = [
   // token is the plain rack_locations.id (stock-in is additive/low-risk; the
   // worker endpoint already accepts a bare rack id). GET exposes only the rack
   // label + item count; POST /stock-in writes via the shared
-  // buildRackStockInStatements helper. See routes/public-rack-qr.ts.
+  // stockInToRack. See routes/public-rack-qr.ts.
   "/api/public/rack-qr/",
   // 2026-06-24 — public packing-sticker → RACK assignment (the ITEM→RACK
   // direction). A storekeeper scans the QR on a Packing sticker with a normal
@@ -202,6 +202,8 @@ const EXPECTED_PRE_AUTH_ROUTES = [
   "POST /api/internal/rebuild-dashboard-snapshot",
   "POST /api/internal/process-email-outbox",
   "POST /api/internal/replay-audit-dlq",
+  // Health report to the IT Hub. CRON_SECRET-gated; answers only sent yes/no.
+  "POST /api/internal/health-hub-report",
   // Weekly AI report (AI Connector PR F, 2026-12-17). CRON_SECRET-gated; stores
   // last week's report once, sends nothing outside the company.
   "POST /api/internal/mcp-weekly-report",

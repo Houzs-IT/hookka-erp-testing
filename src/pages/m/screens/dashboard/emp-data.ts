@@ -1,13 +1,16 @@
 // Data layer of the /m Home Employees view. The desktop's own endpoints and response shapes
 // (dashboards/EmployeesDashboard.tsx); nothing new on the server. A section the reader may not see reads DENIED
 // (a client permission is missing, or the server answered 401 / 403) - never empty, never a quiet zero.
-import { useEffect, useMemo, useState } from "react";
-import { cachedFetchJsonResult, useCachedJson } from "@/lib/cached-fetch";
-import { useLabourCost } from "../../../dashboards/use-labour-cost";
+import { useMemo } from "react";
+import { useCachedJson } from "@/lib/cached-fetch";
+import { statusOfAnswers, useKeptMany } from "@/lib/use-kept-many";
+import type { RevenueSplitResp } from "../../../dashboard-b/revenue-split";
+import { hourEntriesUrl, salaryRatesUrl, useLabourCost } from "../../../dashboards/use-labour-cost";
+import { productionRevenueOf, revenueSplitUrl } from "../../../dashboards/use-production-revenue";
 import { shiftMonth, ymd } from "../../../dashboards/dashboard-shared-lib";
 import { slotStatus, sectionStatus, type Avail, type Status } from "./ops-lib";
 import { labourStateOf, type EmpSlice, type LabourState } from "./emp-lib";
-import { HOME_FEED_URL } from "./types";
+import { PEOPLE_FEED_URL } from "@/lib/dashboard-feed-urls";
 import { usePermissions } from "@/lib/use-permission";
 import { attendanceUrl, punchRows, type AttRow } from "../employees/attendance-model";
 import { rowsOf } from "../employees/time-adjustments-model";
@@ -28,34 +31,20 @@ export type EmpFeed = {
   availability?: { employee?: Avail };
   employee?: EmpSlice | null;
 };
-type SplitLite = { revenue?: { bucket: string; production?: { total?: number } }[] };
 type Slot = { data: unknown; loading: boolean; failure: { status: number } | null };
 const EMPTY = new Map<string, { total: number }>();
 
 /** Production revenue per day (the Upholstery rule), month by month, with a real denied / error status. */
-function useDailyRevenue(months: readonly string[], enabled: boolean) {
-  const key = enabled ? months.join(",") : "";
-  const [st, setSt] = useState<{ key: string; status: Status; byDay: Map<string, { total: number }> } | null>(null);
-  useEffect(() => {
-    if (!key) return;
-    let live = true;
-    void Promise.all(key.split(",").map((ym) => cachedFetchJsonResult<SplitLite>(`/api/dashboard/overview/revenue-split?period=${ym}`))).then((rs) => {
-      if (!live) return;
-      const bad = rs.find((r) => !r.ok);
-      if (bad && !bad.ok) { setSt({ key, status: bad.status === 401 || bad.status === 403 ? "denied" : "error", byDay: EMPTY }); return; }
-      const byDay = new Map<string, { total: number }>();
-      for (const r of rs) if (r.ok) for (const b of r.data?.revenue ?? []) byDay.set(b.bucket, { total: b.production?.total ?? 0 });
-      setSt({ key, status: "ready", byDay });
-    });
-    return () => { live = false; };
-  }, [key]);
-  const cur = st && st.key === key ? st : null;
-  return { status: (cur?.status ?? "loading") as Status, byDay: cur?.byDay ?? EMPTY };
+function useDailyRevenue(months: readonly string[]) {
+  const { answers } = useKeptMany<RevenueSplitResp>(months.map(revenueSplitUrl));
+  const status = statusOfAnswers(answers);
+  const byDay = useMemo(() => (answers && status === "ready" ? productionRevenueOf(answers).byDay : EMPTY), [answers, status]);
+  return { status: status as Status, byDay };
 }
 
 export function useEmpFeed(access: EmpAccess) {
   const on = access.view;
-  const feed = useCachedJson<EmpFeed>(on ? HOME_FEED_URL : null, 300, { retryStale: true });
+  const feed = useCachedJson<EmpFeed>(on ? PEOPLE_FEED_URL : null, 300, { retryStale: true });
   const feedStatus = slotStatus(feed as Slot, on);
   const section = sectionStatus(feedStatus, feed.data?.employee, feed.data?.availability?.employee);
   return {
@@ -103,20 +92,9 @@ const monthsOfRange = (from: string, to: string): string[] => {
  * output. The same URL is asked here (the in-flight request is shared) and a failure is reported, never ignored.
  */
 function useSalaryRates(months: readonly string[], enabled: boolean) {
-  const key = enabled ? months.join(",") : "";
-  const [st, setSt] = useState<{ key: string; ok: boolean; status: number } | null>(null);
-  useEffect(() => {
-    if (!key) return;
-    let live = true;
-    void Promise.all(key.split(",").map((ym) => cachedFetchJsonResult<unknown>(`/api/workers/salary/effective?period=${ym}`))).then((rs) => {
-      if (!live) return;
-      const bad = rs.find((r) => !r.ok);
-      setSt({ key, ok: !bad, status: bad && !bad.ok ? bad.status : 0 });
-    });
-    return () => { live = false; };
-  }, [key]);
-  const cur = st && st.key === key ? st : null;
-  return { ready: !!cur?.ok, failStatus: cur && !cur.ok ? (cur.status || 500) : 0 };
+  const { answers } = useKeptMany<unknown>(enabled ? months.map(salaryRatesUrl) : []);
+  const bad = answers?.find((r) => !r.ok);
+  return { ready: !!answers && !bad, failStatus: bad && !bad.ok ? (bad.status || 500) : 0 };
 }
 
 /** Salary, revenue and department output for the window. Each part has its own status. */
@@ -131,7 +109,7 @@ export function useEmpMoney(a: { access: EmpAccess; from: string; to: string; an
   const prevLabour = useLabourCost(prevYm ? `${prevYm}-01` : "", prevTo, canSalary);
   const on = canSalary && !!from && !!to;
   const wk = useCachedJson<{ data?: unknown[] }>(on ? "/api/workers" : null);
-  const he = useCachedJson<{ data?: unknown[] }>(on ? `/api/working-hour-entries?from=${from}&to=${to}` : null);
+  const he = useCachedJson<{ data?: unknown[] }>(on ? hourEntriesUrl(from, to) : null);
   // The pay rules and the public holidays feed the same calculation. useLabourCost treats a missing answer as
   // "default rules / no holidays", so a salary can be computed from fallbacks without anyone being told.
   const rules = useCachedJson<{ data?: unknown }>(on ? "/api/pay-rules" : null);
@@ -154,7 +132,7 @@ export function useEmpMoney(a: { access: EmpAccess; from: string; to: string; an
   });
   const labourWhy = failed.length ? failed.map((f) => f.what).join(", ") : "";
 
-  const revenue = useDailyRevenue(revMonths, revMonths.length > 0);
+  const revenue = useDailyRevenue(revMonths);
 
   // Department output = Department Revenue (owner 2026-11-20 「employee那边 全部都要一样」):
   // an order's full value when the department's last card for it closes — the

@@ -129,6 +129,17 @@ export function questionOf(args: Record<string, unknown>): string {
   return "";
 }
 
+/**
+ * Why a call was refused, for mcp_calls.note: the sentence the person was told,
+ * with values and personal data taken out as in a question. A note the tool set
+ * itself stays. Without this the log said only "failed", so nobody could find
+ * out afterwards why a submission had not been taken (BUG-2026-12-29-185500).
+ */
+export function refusalNote(note: string, isError: boolean | undefined, content: readonly { type: string; text?: string }[]): string {
+  if (note || !isError) return note;
+  return redactQuestion(content.find((x) => x.type === "text" && x.text)?.text ?? "");
+}
+
 /** The kind of failure a call ended in, for mcp_calls.error_class; null when it answered. */
 export function errorClassOf(status: number, ok: boolean, note = ""): string | null {
   if (note === "no-guide") return "no_guide";

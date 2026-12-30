@@ -152,6 +152,7 @@ export const ACTION_TITLES: Record<string, Title> = {
 
   // Announcements and attendance
   "POST /api/announcements": "Post an announcement",
+  "POST /api/content-reports": "Report a message or a person to the management",
   "PATCH /api/announcements/:id": "Change announcement {who}",
   "POST /api/attendance": "Clock a worker in or out",
   "PUT /api/attendance/:id/times": "Correct the clock in and out times[ of {who}]",
@@ -227,6 +228,7 @@ export const ACTION_TITLES: Record<string, Title> = {
   "PUT /api/delivery-orders/:id": "Change DO {who}",
   "POST /api/delivery-orders/:id/resolve-incomplete": "Close the delivery problem on DO {who}",
   "POST /api/delivery-orders/:id/reverse-to-dispatched": "Put delivered DO {who} back to dispatched",
+  "POST /api/delivery-orders/:id/revive": "Bring cancelled DO {who} back as a draft",
   "POST /api/delivery-orders/packing-list-first": "Create DOs and a packing list together",
   "POST /api/delivery-returns": "Create a delivery return",
   "POST /api/delivery-returns/:id/cancel": "Cancel delivery return {who}",
@@ -257,6 +259,7 @@ export const ACTION_TITLES: Record<string, Title> = {
   // Finished goods, files, forecasts, FX
   "POST /api/fg-units/backfill-batch-link": "IT job: check pieces with no cost batch (nothing changes)",
   "POST /api/fg-units/backfill-hub": "IT job: check pieces with a wrong delivery hub (nothing changes)",
+  "POST /api/fg-units/generate-batch": "Make the piece stickers for several production orders at once",
   "POST /api/fg-units/generate/:poId": "Make the piece stickers for production order {who}",
   "POST /api/fg-units/scan": (sent) =>
     sent.action === "PACK" ? "Scan a finished piece as packed"
@@ -305,7 +308,7 @@ export const ACTION_TITLES: Record<string, Title> = {
   "POST /api/kpi/survey/:kpiKey/link": "Make a KPI survey link",
 
   // Settings
-  "PUT /api/kv-config/:key{variants-config(?::|%3A)[A-Za-z0-9._~-]+}": "Change a customer's own options and surcharges",
+  "PUT /api/kv-config/:key{variants-config(?::|%3A)[A-Za-z0-9._~-]+}": "Change a customer's own options and surcharges[: {who}]",
   "PUT /api/kv-config/coa_stock_map": "Change which accounts each stock group posts to",
   "PUT /api/kv-config/daily-report-config": "Change the daily report grace days",
   "PUT /api/kv-config/finance_print_footer": "Change the footer printed on payment vouchers",
@@ -570,6 +573,7 @@ export const ACTION_TITLES: Record<string, Title> = {
 
   // Suppliers and supplier payments
   "POST /api/supplier-materials": "Link a material to a supplier with a price",
+  "POST /api/supplier-materials/price-gaps/fill": "Fill supplier prices nobody set from the purchase invoices",
   "PUT /api/supplier-materials/:id": "Change a supplier's material price {who}",
   "POST /api/supplier-payments": "Record a supplier payment",
   "POST /api/supplier-payments/:paymentNo/lifecycle": voidOrBack("supplier payment"),

@@ -232,3 +232,15 @@ test("HK-0214: a hub named after a filler word still matches it", () => {
   ];
   assert.equal(matchHubByName(hubs, "WAREHOUSE")?.id, "w");
 });
+
+test("no hub read: the only hub is used, several hubs are left for a person", () => {
+  const one = { id: "c-one", code: "ONE", name: "ONE HUB", hubs: [{ id: "h-1", shortName: "ONE PG", state: "PG" }] };
+  const two = { id: "c-two", code: "TWO", name: "TWO HUBS", hubs: [{ id: "h-kl", shortName: "TWO KL", state: "KL" }, { id: "h-pg", shortName: "TWO PG", state: "PG" }] };
+  assert.equal(resolveScanParty([one, two], { customerId: "c-one", customerState: "KL", deliveryHub: null }).hubId, "h-1");
+  assert.equal(resolveScanParty([one, two], { customerId: "c-two", customerState: "KL", deliveryHub: null }).hubId, null);
+});
+
+test("the AI scan never turns the letterhead state into a hub in the browser (HK-0228)", async () => {
+  const { readFileSync } = await import("node:fs");
+  assert.doesNotMatch(readFileSync("src/components/scan-po-modal.tsx", "utf8"), /mapDeliveryHub\([^)]*customerState/);
+});

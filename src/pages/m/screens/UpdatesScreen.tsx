@@ -61,7 +61,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { Notification } from "@/types";
-import { isUnread } from "@/lib/notifications-feed";
+import { isUnread, NOTIFICATIONS_PAGE } from "@/lib/notifications-feed";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { MobileHeader, SegmentedSwitch } from "../components";
 import { M, M_ACCENT, SEMANTIC, titleCaseStatus } from "../theme";
@@ -101,7 +101,11 @@ export function UpdatesScreen() {
   const goBack = useBack();
   const [params, setParams] = useSearchParams();
   const view: UpdatesView = params.get("view") === "announcements" ? "announcements" : "notifications";
-  const feed = useNotificationFeed();
+  // A search or filter has to see every row; otherwise the newest ones, plus "Show older".
+  const [pages, setPages] = useState(1);
+  const applied = readNotificationParams(params);
+  const filtering = applied.q.trim() !== "" || activeFilterCount(applied.filters) > 0;
+  const feed = useNotificationFeed(filtering ? "all" : pages * NOTIFICATIONS_PAGE);
   const create = useNewAnnouncementSheet();
   const phone = useResponsiveLayout().mode === "phone";
   const [markAllBusy, setMarkAllBusy] = useState(false);
@@ -119,23 +123,21 @@ export function UpdatesScreen() {
   // the list on screen is not "all", so say so before writing.
   const { confirm } = useConfirm();
   const markAllRead = async () => {
-    const ids = feed.items.filter(isUnread).map((n) => n.id);
-    if (ids.length === 0 || markAllBusy) return;
-    const applied = readNotificationParams(params);
-    const filtering = applied.q.trim() !== "" || activeFilterCount(applied.filters) > 0;
+    const n = feed.unread;
+    if (n === 0 || markAllBusy) return;
     if (
       filtering &&
       !(await confirm({
         title: "Mark all as read?",
         message:
-          `Mark all ${ids.length} unread notification${ids.length === 1 ? "" : "s"} as read? ` +
+          `Mark all ${n} unread notification${n === 1 ? "" : "s"} as read? ` +
           "This includes notifications hidden by your search or filters.",
         confirmLabel: "Mark all read",
       }))
     )
       return;
     setMarkAllBusy(true);
-    const ok = await feed.markRead(ids);
+    const ok = await feed.markAllRead();
     setMarkAllBusy(false);
     setMarkError(!ok);
   };
@@ -205,7 +207,12 @@ export function UpdatesScreen() {
       )}
 
       {view === "notifications" ? (
-        <NotificationsView feed={feed} markError={markError} onMarkResult={(ok) => setMarkError(!ok)} />
+        <NotificationsView
+          feed={feed}
+          markError={markError}
+          onMarkResult={(ok) => setMarkError(!ok)}
+          onOlder={() => setPages((n) => n + 1)}
+        />
       ) : (
         <AnnouncementsList />
       )}
@@ -407,10 +414,12 @@ function NotificationsView({
   feed,
   markError,
   onMarkResult,
+  onOlder,
 }: {
   feed: NotificationFeed;
   markError: boolean;
   onMarkResult: (ok: boolean) => void;
+  onOlder: () => void;
 }) {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -470,7 +479,7 @@ function NotificationsView({
   if (filters.severity !== "all") activeChips.push({ key: "severity", label: optionLabel(SEVERITY_OPTIONS, filters.severity) });
 
   let body;
-  if (feed.loading && !feed.loaded) {
+  if ((feed.loading && !feed.loaded) || (groups.length === 0 && feed.pending)) {
     body = <Msg text="Loading…" />;
   } else if (feed.error && !feed.loaded) {
     body = (
@@ -516,6 +525,13 @@ function NotificationsView({
             ))}
           </section>
         ))}
+        {feed.hasOlder ? (
+          <div style={{ display: "flex", justifyContent: "center", paddingTop: 6 }}>
+            <TextButton onClick={onOlder} elevated={phone}>
+              Show older
+            </TextButton>
+          </div>
+        ) : null}
       </div>
     );
   }

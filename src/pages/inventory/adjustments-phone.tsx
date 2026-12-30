@@ -1,5 +1,7 @@
 // Stock Adjustments on a phone: which item, in or out, how many, why. The rows, checks and saving are the page's own.
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
+import type { WentToLine } from "@/lib/adjustment-orders";
 import type { Load } from "./load-state";
 
 export type PhoneRow = {
@@ -41,7 +43,11 @@ type Props = {
   onDamaged: () => void;
   onSet: (() => void) | null;
   onSave: () => void;
-  history: { id: string; when: string; code: string; name: string; qty: number; reason: string; by: string; notes: string }[];
+  history: { id: string; when: string; code: string; name: string; qty: number; reason: string; by: string; notes: string; went: WentToLine[] }[];
+  /** The history's From / To fields and its "Show older", as the computer has them. */
+  historyDates?: ReactNode;
+  historyOlder?: ReactNode;
+  historyEmpty?: string;
 };
 
 const PAGE = 50;
@@ -168,8 +174,9 @@ export function AdjustmentsPhone(p: Props) {
       </button>
 
       <h2 className="pt-2 text-sm font-bold text-[#1F1D1B]">History, newest first</h2>
+      {p.historyDates}
       <Waiting state={p.load.history} what="the history" onRetry={() => p.onRetry("history")} />
-      {p.load.history === "ready" && p.history.length === 0 && <div className="text-sm text-[#6B7280]">No adjustments yet.</div>}
+      {p.load.history === "ready" && p.history.length === 0 && <div className="text-sm text-[#6B7280]">{p.historyEmpty ?? "No adjustments yet."}</div>}
       {p.history.slice(0, shown).map((h) => (
         <article key={h.id} className="rounded-xl border border-[#E2DDD8] bg-white p-3">
           <div className="flex items-start gap-2">
@@ -181,9 +188,13 @@ export function AdjustmentsPhone(p: Props) {
           </div>
           <div className="mt-1 break-words text-[13px] text-[#374151]">{[h.reason, h.when, h.by].filter(Boolean).join(" · ")}</div>
           {h.notes && <div className="break-words text-[13px] text-[#6B7280]">{h.notes}</div>}
+          {h.went.map((w) => w.salesOrderId
+            ? <Link key={w.key} to={`/sales/${w.salesOrderId}`} className="flex min-h-11 items-center text-sm font-bold text-[#6B5C32] underline">Order {w.text}</Link>
+            : <div key={w.key} className="mt-1 text-sm font-semibold text-[#374151]">{w.text}</div>)}
         </article>
       ))}
       {p.history.length > shown && <button type="button" className={`${secondary} w-full`} onClick={() => setShown((n) => n + PAGE)}>Show {Math.min(PAGE, p.history.length - shown)} more</button>}
+      {p.history.length <= shown && p.historyOlder}
     </div>
   );
 }

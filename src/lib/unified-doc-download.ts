@@ -5,6 +5,8 @@
 // This is what makes "edit the template in ONE place" real: download and email
 // share unified-do-invoice-pdf.ts.
 // ---------------------------------------------------------------------------
+import { letThePageWork } from "./let-the-page-work";
+import { printedTerms, termsLabel } from "./overdue-lock";
 import {
   buildUnifiedDoData,
   buildUnifiedInvoiceData,
@@ -138,6 +140,8 @@ type AnyInvoice = Record<string, unknown> & {
   invoiceDate?: string;
   dueDate?: string;
   terms?: string;
+  /** The credit term of the customer today. */
+  customerTerms?: string | null;
   customerName?: string;
   billingAddress?: string;
   subtotalSen?: number;
@@ -153,7 +157,7 @@ export function invoiceInputFromInvoice(inv: AnyInvoice, extras: AnyExtras): Uni
     doNo: s(inv.doNo),
     docDate: s(inv.invoiceDate),
     dueDate: s(inv.dueDate),
-    terms: s(inv.terms) || "NET 30",
+    terms: s(inv.terms) || printedTerms(inv.invoiceDate, inv.dueDate, inv.customerTerms),
     customerName: s(inv.customerName),
     billAddress: extras?.deliveryAddress || s(inv.billingAddress),
     contactName: extras?.hubContactName || s((inv as { contactPerson?: string }).contactPerson),
@@ -209,6 +213,17 @@ export async function renderUnifiedInvoiceBase64(inv: AnyInvoice, extras: AnyExt
   return bytesToBase64(await renderUnifiedInvoiceBytes(inv, extras));
 }
 
+/** The documents one after another in one file; the page gets a turn after each. */
+async function downloadMerged(docs: Array<() => Promise<Uint8Array>>, filename: string): Promise<void> {
+  const merged = await PDFDocument.create();
+  for (const render of docs) {
+    const src = await PDFDocument.load(await render());
+    for (const p of await merged.copyPages(src, src.getPageIndices())) merged.addPage(p);
+    await letThePageWork();
+  }
+  triggerDownload(await merged.save(), filename);
+}
+
 // Batch download — render every selected invoice with the SAME unified
 // generator, then merge them into ONE multi-page PDF (pdf-lib copyPages) the
 // operator opens/prints in a single go. Replaces the jsPDF generateCombined*
@@ -217,14 +232,7 @@ export async function downloadCombinedUnifiedInvoicePdf(
   items: Array<{ invoice: AnyInvoice; extras: AnyExtras }>,
   filename: string,
 ): Promise<void> {
-  const merged = await PDFDocument.create();
-  for (const { invoice, extras } of items) {
-    const bytes = await renderUnifiedInvoiceBytes(invoice, extras);
-    const src = await PDFDocument.load(bytes);
-    const pages = await merged.copyPages(src, src.getPageIndices());
-    for (const p of pages) merged.addPage(p);
-  }
-  triggerDownload(await merged.save(), filename);
+  await downloadMerged(items.map(({ invoice, extras }) => () => renderUnifiedInvoiceBytes(invoice, extras)), filename);
 }
 
 // ── Sales Order / Consignment Order — reuse the invoice-style unified template.
@@ -274,7 +282,7 @@ export function salesOrderInputFromOrder(order: AnyOrder, billAddress?: string):
     customerPOId: s(o.customerPOId),
     customerSOId: s(o.customerSOId ?? o.customerSO),
     reference: s(o.reference),
-    terms: "NET 30",
+    terms: termsLabel(o.customerTerms as string | null | undefined),
     items: pricedItemsFromOrder(o),
     subtotalSen: Number(o.subtotalSen) || Number(o.totalSen) || 0,
     totalSen: Number(o.totalSen) || 0,
@@ -301,14 +309,7 @@ export async function downloadCombinedUnifiedSalesOrderPdf(
   items: Array<{ order: AnyOrder; billAddress?: string }>,
   filename: string,
 ): Promise<void> {
-  const merged = await PDFDocument.create();
-  for (const { order, billAddress } of items) {
-    const bytes = await renderUnifiedSalesOrderBytes(order, billAddress);
-    const src = await PDFDocument.load(bytes);
-    const pages = await merged.copyPages(src, src.getPageIndices());
-    for (const p of pages) merged.addPage(p);
-  }
-  triggerDownload(await merged.save(), filename);
+  await downloadMerged(items.map(({ order, billAddress }) => () => renderUnifiedSalesOrderBytes(order, billAddress)), filename);
 }
 
 export function consignmentOrderInputFromOrder(order: AnyOrder, billAddress?: string): UnifiedConsignmentOrderInput {
@@ -321,7 +322,7 @@ export function consignmentOrderInputFromOrder(order: AnyOrder, billAddress?: st
     customerPOId: s(o.customerPOId),
     customerCOId: s(o.customerCOId ?? o.customerCO),
     reference: s(o.reference),
-    terms: "NET 30",
+    terms: termsLabel(o.customerTerms as string | null | undefined),
     items: pricedItemsFromOrder(o),
     subtotalSen: Number(o.subtotalSen) || Number(o.totalSen) || 0,
     totalSen: Number(o.totalSen) || 0,
@@ -348,14 +349,7 @@ export async function downloadCombinedUnifiedConsignmentOrderPdf(
   items: Array<{ order: AnyOrder; billAddress?: string }>,
   filename: string,
 ): Promise<void> {
-  const merged = await PDFDocument.create();
-  for (const { order, billAddress } of items) {
-    const bytes = await renderUnifiedConsignmentOrderBytes(order, billAddress);
-    const src = await PDFDocument.load(bytes);
-    const pages = await merged.copyPages(src, src.getPageIndices());
-    for (const p of pages) merged.addPage(p);
-  }
-  triggerDownload(await merged.save(), filename);
+  await downloadMerged(items.map(({ order, billAddress }) => () => renderUnifiedConsignmentOrderBytes(order, billAddress)), filename);
 }
 
 // Batch download of DOs — same merge, unified DO generator.
@@ -363,12 +357,5 @@ export async function downloadCombinedUnifiedDoPdf(
   items: Array<{ order: AnyOrder; extras: AnyExtras }>,
   filename: string,
 ): Promise<void> {
-  const merged = await PDFDocument.create();
-  for (const { order, extras } of items) {
-    const bytes = await renderUnifiedDoBytes(order, extras);
-    const src = await PDFDocument.load(bytes);
-    const pages = await merged.copyPages(src, src.getPageIndices());
-    for (const p of pages) merged.addPage(p);
-  }
-  triggerDownload(await merged.save(), filename);
+  await downloadMerged(items.map(({ order, extras }) => () => renderUnifiedDoBytes(order, extras)), filename);
 }

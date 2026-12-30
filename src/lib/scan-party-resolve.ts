@@ -154,6 +154,7 @@ export function resolveScanParty(
 
   let hubId = po.deliveryHubId ?? null;
   if (!hubId) hubId = matchHubByName(hubs, po.deliveryHub)?.id ?? null;
+  if (!hubId && !po.deliveryHub?.trim() && hubs.length === 1) hubId = hubs[0].id;
 
   return { customerId, hubs, hubId };
 }

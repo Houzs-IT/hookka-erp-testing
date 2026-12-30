@@ -26,7 +26,7 @@ CREATE TABLE sales_order_items (id TEXT PRIMARY KEY, sales_order_id TEXT, line_n
 CREATE TABLE wip_cascade_log (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT DEFAULT (lower(hex(randomblob(16)))), org_id TEXT NOT NULL, job_card_id TEXT NOT NULL, from_status TEXT, to_status TEXT NOT NULL, source TEXT NOT NULL, applied_at TEXT DEFAULT (STRFTIME('%Y-%m-%d %H:%M:%f','now')), attempt INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE raw_materials (id TEXT PRIMARY KEY, item_code TEXT, description TEXT, item_group TEXT, base_uom TEXT, balance_qty REAL, status TEXT, is_active INTEGER);
 INSERT INTO raw_materials VALUES ('rm1', 'WEB', 'Elastic webbing', 'S.WEBB', 'MTR', 100, 'ACTIVE', 1), ('rm2', 'BF-1', 'Fabric', 'S.M-FABR', 'MTR', 100, 'ACTIVE', 1);
-CREATE TABLE rm_batches (id TEXT PRIMARY KEY, rm_id TEXT, source TEXT, source_ref_id TEXT, received_date TEXT, original_qty REAL, remaining_qty REAL, unit_cost_sen INTEGER, created_at TEXT, notes TEXT);
+CREATE TABLE rm_batches (id TEXT PRIMARY KEY, rm_id TEXT, source TEXT, source_ref_id TEXT, received_date TEXT, original_qty REAL, remaining_qty REAL NOT NULL, unit_cost_sen INTEGER, created_at TEXT, notes TEXT);
 INSERT INTO rm_batches VALUES ('b1', 'rm1', 'OPENING', NULL, '2026-01-01', 100, 100, 10, '', NULL);
 CREATE TABLE cost_ledger (id TEXT PRIMARY KEY, date TEXT, type TEXT, item_type TEXT, item_id TEXT, batch_id TEXT, qty REAL, direction TEXT, unit_cost_sen INTEGER, total_cost_sen INTEGER, ref_type TEXT, ref_id TEXT, notes TEXT, created_at TEXT, worker_id TEXT);
 CREATE TABLE bom_versions (id TEXT, product_id TEXT, product_code TEXT, status TEXT, tree TEXT);
@@ -41,7 +41,7 @@ CREATE TABLE suppliers (id TEXT, name TEXT);
 CREATE TABLE job_card_events (id TEXT, job_card_id TEXT, production_order_id TEXT, event_type TEXT, payload TEXT, actor_user_id TEXT, actor_name TEXT, source TEXT, ts TEXT);
 CREATE TABLE outsource_issue_cards (issue_id TEXT, job_card_id TEXT, piece_no INTEGER, org_id TEXT);
 CREATE TABLE audit_events (id TEXT, actor_user_id TEXT, actor_user_name TEXT, actor_role TEXT, resource TEXT, resource_id TEXT, action TEXT, before_json TEXT, after_json TEXT, source TEXT, ip_address TEXT, user_agent TEXT);
-CREATE TABLE attendance_records (employee_id TEXT, date TEXT, clock_in TEXT, clock_out TEXT);
+CREATE TABLE attendance_records (employee_id TEXT, date TEXT, clock_in TEXT, clock_out TEXT, department_code TEXT);
 CREATE TABLE dept_scan_events (workerid TEXT, date TEXT, departmentcode TEXT, atmin INTEGER, createdat TEXT);
 CREATE TABLE consignment_orders (id TEXT, status TEXT, company_co_id TEXT, customer_delivery_date TEXT, hookka_expected_dd TEXT);
 CREATE TABLE delivery_orders (id TEXT, status TEXT);
@@ -108,7 +108,7 @@ export const one = (db, sql, ...a) => db.raw.prepare(sql).get(...a);
 /** Punch a worker in today and scan a department's QR. */
 export function punchIn(db, worker, dept) {
   const today = todayYmdMalaysia(new Date());
-  db.raw.prepare("INSERT INTO attendance_records VALUES (?, ?, '08:00', '')").run(worker, today);
+  db.raw.prepare("INSERT INTO attendance_records (employee_id, date, clock_in, clock_out) VALUES (?, ?, '08:00', '')").run(worker, today);
   db.raw.prepare("INSERT INTO dept_scan_events VALUES (?, ?, ?, 480, ?)").run(worker, today, dept, new Date().toISOString());
 }
 

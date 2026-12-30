@@ -107,7 +107,7 @@ interface PieceRow {
   dd?: string | null; edd?: string | null;
   poNo?: string | null; po_no?: string | null;
   productCode?: string; product_code?: string;
-  currentDept?: string | null; current_department?: string | null;
+  currentDepartment?: string | null; current_department?: string | null;
   status?: string | null;
   itemCategory?: string | null; item_category?: string | null;
 }
@@ -146,7 +146,7 @@ export async function buildShipRunway(db: DbLike, todayYmd: string): Promise<Run
     cur.pieces.push({
       poNo: (r.poNo ?? r.po_no ?? null) as string | null,
       productCode: String(r.productCode ?? r.product_code ?? ""),
-      currentDept: (r.currentDept ?? r.current_department ?? null) as string | null,
+      currentDept: (r.currentDepartment ?? r.current_department ?? null) as string | null,
       status: String(r.status ?? ""),
     });
     cur.cats.push((r.itemCategory ?? r.item_category ?? null) as string | null);

@@ -6,6 +6,7 @@ import { generateFGUnitsForPO } from "../fg-units";
 import { createProductionOrdersForOrder } from "../_shared/production-builder";
 import { getOrgId } from "../../lib/tenant";
 import { ensureJobCardCompletedAt } from "../../lib/job-card-completed-at";
+import { bumpCardWorkers, bumpWorkers, workersOnCards } from "../../lib/worker-pack-version";
 import { validateFabricCodes } from "../../lib/fabric-validation";
 import { type FcRow, joinModelLabel, buildFcWipLabel, type FcRefreshJcRow, type PoRow, type SplitCandidatePo } from "./_shared";
 
@@ -270,7 +271,9 @@ app.post("/backfill-fab-cut-merge", async (c) => {
           db.prepare("DELETE FROM job_cards WHERE id = ?").bind(id),
         );
       }
+      const people = await workersOnCards(db, [plan.anchorJcId, ...plan.siblingJcIds]);
       await db.batch(stmts);
+      await bumpWorkers(db, people);
       mergedGroups++;
       deletedSiblings += plan.siblingJcIds.length;
     } catch (err) {
@@ -504,6 +507,7 @@ app.post("/backfill-fc-label-refresh", async (c) => {
         )
         .bind(plan.newLabel, plan.newQty, plan.jcId)
         .run();
+      await bumpCardWorkers(db, [plan.jcId]);
       updated++;
     } catch (err) {
       errors.push({
