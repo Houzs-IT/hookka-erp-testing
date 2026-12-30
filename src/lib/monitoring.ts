@@ -16,6 +16,8 @@
 // Sprint 5, Goal 8 — see PROGRAM-EXECUTION.md.
 // ---------------------------------------------------------------------------
 
+import { loadUnasked } from "./reload-hold";
+
 type SentryLike = {
   init: (opts: Record<string, unknown>) => void;
   captureException: (err: unknown, ctx?: Record<string, unknown>) => void;
@@ -61,7 +63,7 @@ export function initMonitoring(): void {
     try {
       // The package name must be a literal: Vite only bundles an import it can
       // read, and a browser cannot load a bare name (BUG-2026-12-25-921).
-      const mod = await import("@sentry/react");
+      const mod = await loadUnasked(() => import("@sentry/react"));
       const Sentry = mod as unknown as SentryLike & {
         BrowserTracing?: new () => unknown;
       };

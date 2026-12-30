@@ -97,6 +97,7 @@ test("old page files are carried for days, under the Pages limit, and old caches
   const prune = steps[save + 1];
   assert.match(prune, /^name: Remove older asset history caches/);
   assert.match(prune, /continue-on-error: true/);
+  assert.match(prune, /^ {8}timeout-minutes: 5$/m, "a hanging removal does not hold the release");
   assert.match(prune, /--ref "\$GITHUB_REF" --key "asset-history-\$\{GITHUB_REF_NAME\}-"/);
   assert.match(prune, /--sort created_at --order desc/);
   assert.match(prune, /\.\[[23]:\]\[\]\.id/, "keeps the newest two or three");

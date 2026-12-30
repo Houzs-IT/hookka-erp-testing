@@ -298,6 +298,13 @@ export function ToastProvider({ children, place = "bottom-6 right-6" }: { childr
       window.removeEventListener("hookka:movement-error", onMovementError);
   }, [addToast]);
 
+  // Something tapped (a PDF button) whose file did not come: src/lib/missing-file.ts.
+  useEffect(() => {
+    const onDidNotOpen = (e: Event) => addToast("warning", (e as CustomEvent<string>).detail);
+    window.addEventListener("hookka:did-not-open", onDidNotOpen);
+    return () => window.removeEventListener("hookka:did-not-open", onDidNotOpen);
+  }, [addToast]);
+
   // A list that stopped at its newest N rows (X-List-Truncated). Warn once per
   // list per session — the page re-fetches on every filter change and a toast
   // each time would be noise.

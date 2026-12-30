@@ -14,6 +14,16 @@ export function loadAhead<T>(load: () => Promise<T>): Promise<T> {
 }
 export const loadingAhead = (): boolean => ahead > 0;
 
+let unasked = 0;
+/** A load the page makes by itself (the camera reader asks every 1.5 s): dealt with, but nobody is told. */
+export function loadUnasked<T>(load: () => Promise<T>): Promise<T> {
+  unasked += 1;
+  return load().finally(() => {
+    unasked -= 1;
+  });
+}
+export const loadingUnasked = (): boolean => unasked > 0;
+
 /** Holds the reload until the returned function is called. */
 export function holdReload(): () => void {
   held += 1;

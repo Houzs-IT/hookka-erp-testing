@@ -319,6 +319,7 @@ jobs:
       - name: Remove older asset history caches of this branch
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         continue-on-error: true
+        timeout-minutes: 5
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

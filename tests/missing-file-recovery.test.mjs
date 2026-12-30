@@ -18,7 +18,7 @@ let page; // what this test's browser and site do
 const set = (k, value) => Object.defineProperty(globalThis, k, { value, configurable: true, writable: true });
 const reply = (status, type, body = "") => new Response(body, { status, headers: { "content-type": type } });
 
-set("window", { location: { pathname: "/worker/scan", reload: () => page.did.push("reload") } });
+set("window", { dispatchEvent: (e) => page.told.push(e.detail), location: { pathname: "/worker/scan", reload: () => page.did.push("reload") } });
 set("location", { origin: O });
 set("navigator", { get onLine() { return page.onLine; }, serviceWorker: { getRegistrations: async () => [{ unregister: async () => page.did.push("unregister") }] } });
 set("caches", { keys: async () => ["hookka-shell-1"], delete: async (k) => page.did.push(`delete ${k}`) });
@@ -54,13 +54,13 @@ let left = () => {}; // the error screen that waits for the file goes away
 const open = (o = {}) => {
   left();
   left = o.noScreen ? () => {} : m.screenWaiting();
-  page = { onLine: true, net: true, serving: "index-old1234.js", file: [there], store: {}, did: [], waits: [], asked: [], sent: [], ...o };
+  page = { onLine: true, net: true, serving: "index-old1234.js", file: [there], store: {}, did: [], waits: [], asked: [], sent: [], told: [], ...o };
 };
 
 page = { store: {}, did: [], waits: [] };
 const m = await import("../src/lib/missing-file.ts");
 const { sendKeptReport } = await import("../src/lib/fe-rum.ts");
-const { holdReload, loadAhead, reloadDue } = await import("../src/lib/reload-hold.ts");
+const { holdReload, loadAhead, loadUnasked, reloadDue } = await import("../src/lib/reload-hold.ts");
 const { saveStarted, saveEnded } = await import("../src/lib/saves-in-flight.ts");
 console.warn = () => {};
 
@@ -154,6 +154,7 @@ test("a load made ahead of time never reloads; it is only reported", async () =>
   assert.deepEqual(page.did, []);
   assert.deepEqual(page.asked, []);
   assert.deepEqual(page.sent.map((e) => e.msg), ["A page file did not load ahead of time: camera-reader.js"]);
+  assert.deepEqual(page.told, []);
 });
 
 test("one look at a time, and after three reloads only Try Again goes on", async () => {
@@ -261,6 +262,67 @@ test("a tapped PDF or a camera reader: no reload under the person's hands, one a
   open();
   await m.recoverMissingFile(error);
   assert.deepEqual(page.did, ["reload"]);
+});
+
+const named = (name) => new TypeError(`Failed to fetch dynamically imported module: ${O}/assets/${name}-AbCd1_-9.js`);
+const over = async () => { while (m.recovering()) await new Promise((r) => realSetTimeout(r, 1)); };
+
+test("a tapped PDF that did not open says so, soon, and again at the next tap; the next page change reloads", async () => {
+  open({ file: [gone], noScreen: true });
+  const pdf = named("generate-so-pdf");
+  m.onPreloadError(pdf);
+  await over();
+  assert.deepEqual(page.told, [m.DID_NOT_OPEN]);
+  assert.match(page.told[0], /did not open.*another page.*tap it again/s);
+  assert.deepEqual(page.waits, [3000], "not after 70 s");
+  assert.deepEqual(page.did, []);
+  assert.equal(reloadDue(), true, "else the browser still answers from memory and the advice is wrong");
+  m.onPreloadError(pdf);
+  assert.equal(m.recovering(), false);
+  assert.equal(page.told.length, 2);
+});
+
+test("a tapped PDF without a signal: other words, and the next tap looks again", async () => {
+  open({ net: false, noScreen: true });
+  const pdf = named("generate-do-pdf");
+  m.onPreloadError(pdf);
+  await over();
+  assert.deepEqual(page.told, [m.WEAK_SIGNAL]);
+  page.net = true;
+  m.onPreloadError(pdf);
+  await over();
+  assert.deepEqual(page.told, [m.WEAK_SIGNAL, m.DID_NOT_OPEN]);
+  assert.deepEqual(page.did, []);
+});
+
+test("nobody is told about the camera reader, a page, or a page left in the meantime", async () => {
+  for (const file of [[there], [gone]]) {
+    open({ file, noScreen: true });
+    const reader = named(file[0] === there ? "jsQR" : "zxing");
+    const load = () => loadUnasked(async () => m.onPreloadError(reader));
+    await load();
+    await over();
+    await load();
+    assert.deepEqual(page.told, []);
+  }
+  assert.match(readFileSync("src/lib/scan/camera-reader.ts", "utf8"), /loadUnasked\(\(\) => import\("jsqr"\)\)[\s\S]*loadUnasked\(\(\) => import\("@zxing\/library"\)\)/);
+  // A page: the browser's event comes first, then its error screen, which may be left again.
+  open({ file: [gone], noScreen: true });
+  m.onPreloadError(named("pay"));
+  const leave = m.screenWaiting();
+  page.onWait = () => { if (page.waits.length === 2) leave(); };
+  await over();
+  assert.deepEqual(page.waits, [3000, 7000, 15000, 20000, 25000], "a page is still waited for");
+  assert.deepEqual(page.told, []);
+  assert.deepEqual(page.did, []);
+});
+
+test("the notice is a message on the computer and on the phone", () => {
+  const toast = readFileSync("src/components/ui/toast.tsx", "utf8");
+  assert.match(toast, /addEventListener\("hookka:did-not-open", onDidNotOpen\)/);
+  for (const shell of ["src/layouts/DashboardLayout.tsx", "src/pages/m/MobileLayout.tsx"]) {
+    assert.match(readFileSync(shell, "utf8"), /<ToastProvider/);
+  }
 });
 
 test("the screens use it: calm words first, Try Again reloads, the signal coming back looks again", () => {

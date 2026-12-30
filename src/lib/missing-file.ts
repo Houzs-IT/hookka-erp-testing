@@ -5,9 +5,10 @@
 //                          the host says so for files it has (BUG-2026-12-29-144953),
 //                          and only then the saved shell is removed and the page reloads.
 // Never during a save or in the middle of a scan, and only while an error screen waits
-// for the file: otherwise the reload comes with the next page change.
+// for the file: otherwise the reload comes with the next page change, and somebody who
+// tapped (a PDF button) is told so.
 import { reportMissingFile } from "@/lib/fe-rum";
-import { loadingAhead, reloadAtPageChange, reloadHeld } from "@/lib/reload-hold";
+import { loadingAhead, loadingUnasked, reloadAtPageChange, reloadHeld } from "@/lib/reload-hold";
 import { savesInFlight } from "@/lib/saves-in-flight";
 import { purgeServiceWorkerAndCaches, refetchMissingFiles } from "@/lib/stale-chunk-recovery";
 
@@ -106,9 +107,16 @@ async function look(file: string): Promise<{ file: string; answer: Answer | null
 
 /** Error screens for a missing file that are on screen now. Without one nothing reloads by itself. */
 let screens = 0;
+/** Something a person tapped did not come, and no error screen shows that. */
+let tappedPart = false;
+export const DID_NOT_OPEN = "This did not open.\nGo to another page, come back, and tap it again.";
+export const WEAK_SIGNAL = "The signal is too weak to open this.\nTap it again when the signal is back.";
+/** Shown by ToastProvider, on the computer and on the phone. The worker app has none. */
+const tell = (text: string) => window.dispatchEvent(new CustomEvent("hookka:did-not-open", { detail: text }));
 /** Called by the error screen while it shows; the returned function when it goes. */
 export function screenWaiting(): () => void {
   screens += 1;
+  tappedPart = false; // a page: its own screen says it
   let gone = false;
   return () => {
     if (!gone) screens -= 1;
@@ -127,6 +135,10 @@ async function run(err: unknown, tapped: boolean): Promise<void> {
   const noSignal = () => {
     void reportMissingFile(`A page file did not come, weak signal: ${plainName(file)}`, detail(file, "none"));
     set("offline");
+    if (!tappedPart) return;
+    tappedPart = false;
+    lookedAt.delete(fileIn(err)); // the next tap looks again
+    tell(WEAK_SIGNAL);
   };
   const site = await siteNow();
   if (site === null) return noSignal();
@@ -141,7 +153,8 @@ async function run(err: unknown, tapped: boolean): Promise<void> {
     for (const wait of newer ? [] : ASK_AGAIN_MS) {
       await pause(wait);
       ({ file, answer } = await look(file));
-      if (answer?.kind !== "gone") break;
+      // Somebody who tapped is told now, not after 70 s.
+      if (answer?.kind !== "gone" || tappedPart) break;
     }
     if (answer?.kind === "there") why = "came after a wait";
   }
@@ -153,7 +166,9 @@ async function run(err: unknown, tapped: boolean): Promise<void> {
   const leave = () => {
     running = null; // at once: a screen that shows up from here on is looked at anew
     set("idle");
-    if (answer?.kind !== "gone" || newer) reloadAtPageChange();
+    if (answer?.kind !== "gone" || newer || tappedPart) reloadAtPageChange();
+    if (tappedPart) tell(DID_NOT_OPEN);
+    tappedPart = false;
     void reportMissingFile(
       `A page file is missing, no reload now: ${plainName(file)} (${why})`,
       detail(file, String(answer?.status ?? "not asked")),
@@ -203,7 +218,9 @@ export function recoverMissingFile(err: unknown, tapped = false): Promise<void> 
   const mine: Promise<void> = run(err, tapped)
     .catch(() => set("failed"))
     .finally(() => {
-      if (running === mine) running = null;
+      if (running !== mine) return;
+      running = null;
+      tappedPart = false;
     });
   return (running = mine);
 }
@@ -219,8 +236,14 @@ export function onPreloadError(err: unknown): void {
     void reportMissingFile(`A page file did not load ahead of time: ${plainName(file)}`, detail(file, "not asked"));
     return;
   }
+  const tap = !loadingUnasked();
   const now = performance.now();
-  if (now - (lookedAt.get(file) ?? -Infinity) < LOOK_EVERY_MS) return;
+  if (now - (lookedAt.get(file) ?? -Infinity) < LOOK_EVERY_MS) {
+    // Tapped again. A page that failed before shows its own screen and never gets here.
+    if (tap && !running && screens === 0) tell(DID_NOT_OPEN);
+    return;
+  }
   lookedAt.set(file, now);
+  if (tap) tappedPart = true;
   void recoverMissingFile(err);
 }
