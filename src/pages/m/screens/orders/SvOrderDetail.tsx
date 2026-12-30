@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { isUnknownOutcome, useCachedJson } from "@/lib/cached-fetch";
 import { usePermissions } from "@/lib/use-permission";
+import { canUseServiceOrders } from "../../lib/service-order-access";
 import { parseRepairScope, REPAIR_DEPT_LABELS, REPAIR_SCOPE_PRESET_LABELS } from "@/lib/repair-scope";
 import { getCurrentUser } from "@/lib/auth";
 import { Sheet } from "../../components";
@@ -166,10 +167,10 @@ function SvOrderDetailInner({ id }: { id: string }) {
   const history = rows(env.statusHistory);
   const locks = soEditLocks(dos, invoices);
   const perms = {
-    update: hasPermission("sales-orders", "update"),
-    confirm: hasPermission("sales-orders", "confirm"),
-    create: hasPermission("sales-orders", "create"),
-    del: hasPermission("sales-orders", "delete"),
+    update: canUseServiceOrders(hasPermission, "update"),
+    confirm: canUseServiceOrders(hasPermission, "confirm"),
+    create: canUseServiceOrders(hasPermission, "create"),
+    del: canUseServiceOrders(hasPermission, "delete"),
     deliveryCreate: hasPermission("delivery-orders", "create"),
     invoiceCreate: hasPermission("invoices", "create"),
     caseCreate: hasPermission("service-cases", "create"),
@@ -628,7 +629,7 @@ function SvOrderDetailInner({ id }: { id: string }) {
 
       <Sheet open={filesOpen} onClose={() => setFilesOpen(false)} title="Files">
         <div style={{ fontSize: 12, color: M.ink, margin: "-2px 0 10px" }}>{svNo}</div>
-        {files.loading && !files.data ? <div style={{ fontSize: 13, color: M.ink }}>Loading…</div> : rows(files.data?.data).length === 0 ? <div style={{ fontSize: 13, color: M.ink }}>No files attached to this order.</div> : (
+        {files.loading && !files.data ? <div style={{ fontSize: 13, color: M.ink }}>Loading…</div> : files.error && !files.data ? <div style={{ fontSize: 13, color: M.ink }}>Couldn’t load the files.</div> : rows(files.data?.data).length === 0 ? <div style={{ fontSize: 13, color: M.ink }}>No files attached to this order.</div> : (
           <div style={{ background: M.card, borderRadius: 16, overflow: "hidden", boxShadow: SH_CARD }}>
             {rows(files.data?.data).map((f, i) => (
               <a key={str(f, "id") || i} href={`/api/files/${encodeURIComponent(str(f, "id"))}/download?inline=1`} target="_blank" rel="noopener noreferrer" style={{ display: "flex", alignItems: "center", gap: 12, minHeight: 52, padding: "0 15px", borderTop: i ? `1px solid ${CC.sep}` : "none", textDecoration: "none", color: M.raisin }}>

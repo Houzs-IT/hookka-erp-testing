@@ -154,7 +154,7 @@ function ProductsSheetInner({ onClose, c, onToast }: Common) {
   const [removeId, setRemoveId] = useState<string | null>(null);
 
   const srcUrl = (c.sourceType === "SO" || c.sourceType === "CO") && c.sourceId
-    ? c.sourceType === "SO" ? `/api/sales-orders/${encodeURIComponent(c.sourceId)}` : `/api/consignment-orders/${encodeURIComponent(c.sourceId)}`
+    ? c.sourceType === "SO" ? `/api/sales-orders/${encodeURIComponent(c.sourceId)}?fields=case` : `/api/consignment-orders/${encodeURIComponent(c.sourceId)}`
     : null;
   const { data: src } = useCachedJson<{ data?: { items?: SrcItem[] } }>(srcUrl);
   const srcItems = useMemo(() => {

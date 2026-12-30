@@ -1082,7 +1082,7 @@ export function CreateServiceCaseModal({
     { onClose, busy: submitting },
   );
 
-  const so = useSoSearch<SalesOrderApi>(sourceType === "SO", sourceQuery, SOURCE_STATUSES);
+  const so = useSoSearch<SalesOrderApi>(sourceType === "SO", sourceQuery, SOURCE_STATUSES, true);
   // The chosen order stays chosen whatever is searched next.
   const [picked, setPicked] = useState<SourceOrderOption | null>(null);
   const { data: coResp, loading: coLoading } = useCachedJson<{ data?: ConsignmentOrderApi[] }>("/api/consignment-orders");
@@ -1098,7 +1098,7 @@ export function CreateServiceCaseModal({
     sourceType === "EXTERNAL" || !sourceId
       ? null
       : sourceType === "SO"
-        ? `/api/sales-orders/${sourceId}`
+        ? `/api/sales-orders/${sourceId}?fields=case`
         : `/api/consignment-orders/${sourceId}`;
   const { data: sourceDetail, loading: sourceItemsLoading } = useCachedJson<SourceOrderDetailApi>(sourceDetailUrl);
   const sourceItems: SourceOrderItemApi[] = useMemo(() => {
