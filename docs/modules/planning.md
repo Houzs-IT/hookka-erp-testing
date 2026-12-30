@@ -56,6 +56,8 @@ Owns production **planning, scheduling, MRP and lead times** — the read-mostly
 | Symbol / section | file:line | Role |
 |---|---|---|
 | `ShipRunwayTab` | `src/pages/planning/ShipRunway.tsx` | "Ship by date" first tab — orders vs delivery dates, pace by the Lead Times rule |
+| `ShipByScreen` | `src/pages/m/screens/planning/ShipByScreen.tsx` | The same list on the phone: Planning, ⋯, Ship by Date |
+| `byShipDate` / `whyLine` | `src/lib/ship-by.ts` | Groups and words, shared by computer and phone |
 | `buildShipRunway` | `src/api/lib/ship-runway.ts` | The one pace rule (GET /api/planning/runway) |
 | `PlanningPage` | `src/pages/planning/index.tsx:487` | Default export; 5 tab-gated render blocks keyed off `activeTab` |
 | `TABS` def | `src/pages/planning/index.tsx:221` | capacity · loading · leadtimes · tracker · proposals |

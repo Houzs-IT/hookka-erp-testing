@@ -9,21 +9,10 @@ import { Link } from "react-router-dom";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { deptLabel } from "@/lib/status-labels";
+import { PACE_WORDS, byShipDate, piecePlaces, whyLine, type Pace, type RunwayPiece, type RunwayRow } from "@/lib/ship-by";
 import { formatDate } from "@/lib/utils";
 import { Truck } from "lucide-react";
 
-type Pace = "READY" | "ON_PACE" | "TIGHT" | "BEHIND" | "NO_DATE";
-interface RunwayPiece { poNo: string | null; productCode: string; currentDept: string | null; status: string }
-interface RunwayRow {
-  soId: string; soNo: string; customer: string; dueDate: string | null;
-  pieces: RunwayPiece[]; stepDue: string | null; dueInWorkdays: number | null;
-  gateDept: string | null; pace: Pace;
-}
-
-const PACE_WORDS: Record<Pace, string> = {
-  BEHIND: "Behind", TIGHT: "Tight", ON_PACE: "On pace", NO_DATE: "No date", READY: "Ready",
-};
 const PACE_STYLE: Record<Pace, string> = {
   BEHIND: "bg-[#FDE8E8] text-[#B42318] border-[#F5C6C2]",
   TIGHT: "bg-[#Fef3e2] text-[#B45309] border-[#F5DCB5]",
@@ -32,55 +21,13 @@ const PACE_STYLE: Record<Pace, string> = {
   READY: "bg-[#EAF2F5] text-[#0E7490] border-[#CBE2EA]",
 };
 
-function whyLine(r: RunwayRow): string | null {
-  if (r.pace !== "BEHIND" && r.pace !== "TIGHT") return null;
-  const gate = r.gateDept ? deptLabel(r.gateDept) : "the floor";
-  if (r.dueInWorkdays !== null && r.dueInWorkdays < 0) {
-    const late = -r.dueInWorkdays;
-    return `${late} working day${late === 1 ? "" : "s"} past the delivery date, still at ${gate}.`;
-  }
-  const by = r.stepDue ? formatDate(r.stepDue) : "";
-  return r.pace === "BEHIND" ? `Still at ${gate}, which should be done by ${by}.` : `At ${gate}, to be done by ${by}.`;
-}
-
-/** Monday-of-week key in local time for bucketing. */
-function bucketOf(dueDate: string | null, today: string): string {
-  if (!dueDate) return "nodate";
-  if (dueDate < today) return "overdue";
-  if (dueDate === today) return "today";
-  const d = new Date(`${dueDate}T00:00:00`);
-  const t = new Date(`${today}T00:00:00`);
-  const endOfWeek = new Date(t); endOfWeek.setDate(t.getDate() + ((7 - t.getDay()) % 7)); // Sunday
-  if (d <= endOfWeek) return "week";
-  const endOfNext = new Date(endOfWeek); endOfNext.setDate(endOfWeek.getDate() + 7);
-  if (d <= endOfNext) return "nextweek";
-  return "later";
-}
-
-const BUCKETS: { key: string; title: string }[] = [
-  { key: "overdue", title: "Past the delivery date" },
-  { key: "today", title: "Due today" },
-  { key: "week", title: "This week" },
-  { key: "nextweek", title: "Next week" },
-  { key: "later", title: "Later" },
-  { key: "nodate", title: "No delivery date" },
-];
-
 function PieceChips({ pieces }: { pieces: RunwayPiece[] }) {
-  const open = pieces.filter((p) => !["COMPLETED", "TRANSFERRED", "CANCELLED"].includes(p.status.toUpperCase()));
-  const byDept = new Map<string, number>();
-  for (const p of open) {
-    const k = p.currentDept ? deptLabel(p.currentDept) : "Not started";
-    byDept.set(k, (byDept.get(k) ?? 0) + 1);
-  }
-  const done = pieces.length - open.length;
+  const { done, places } = piecePlaces(pieces);
   return (
     <div className="flex flex-wrap gap-1.5">
       {done > 0 && <Badge className="text-[11px] bg-[#EAF5EC] text-[#15803D] border-[#CBE7D0]">{done} done</Badge>}
-      {[...byDept.entries()].map(([dept, n]) => (
-        <Badge key={dept} className="text-[11px] text-[#6B5C32] border-[#E2D9CB] bg-[#FAF7F2]">
-          {n > 1 ? `${n} at ` : ""}{dept}
-        </Badge>
+      {places.map((place) => (
+        <Badge key={place} className="text-[11px] text-[#6B5C32] border-[#E2D9CB] bg-[#FAF7F2]">{place}</Badge>
       ))}
     </div>
   );
@@ -92,17 +39,7 @@ export function ShipRunwayTab() {
   );
   const rows = useMemo(() => resp?.data ?? [], [resp]);
   const today = resp?.today ?? "";
-  const grouped = useMemo(() => {
-    const g = new Map<string, RunwayRow[]>();
-    for (const r of rows) {
-      // Ready orders answer a different question (dispatch), and clutter the
-      // runway — they live on the Delivery page. Keep the runway about work.
-      if (r.pace === "READY") continue;
-      const k = bucketOf(r.dueDate, today);
-      g.set(k, [...(g.get(k) ?? []), r]);
-    }
-    return g;
-  }, [rows, today]);
+  const groups = useMemo(() => byShipDate(rows, today), [rows, today]);
   const behind = rows.filter((r) => r.pace === "BEHIND").length;
   const tight = rows.filter((r) => r.pace === "TIGHT").length;
 
@@ -137,9 +74,7 @@ export function ShipRunwayTab() {
         </CardContent></Card>
       )}
 
-      {resp && BUCKETS.map(({ key, title }) => {
-        const list = grouped.get(key) ?? [];
-        if (list.length === 0) return null;
+      {resp && groups.map(({ key, title, rows: list }) => {
         return (
           <Card key={key}>
             <CardHeader className="pb-2">
@@ -167,7 +102,7 @@ export function ShipRunwayTab() {
         );
       })}
 
-      {resp && rows.filter((r) => r.pace !== "READY").length === 0 && (
+      {resp && groups.length === 0 && (
         <Card><CardContent className="p-8 text-center text-sm text-[#6B7280]">
           Nothing open — every confirmed order is ready or delivered.
         </CardContent></Card>
