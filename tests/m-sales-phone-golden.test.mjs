@@ -18,6 +18,8 @@
 // (Re-captured 2026-12-28: all 15. The header's status-bar padding now also adds var(--review-strip, 0px), room
 // for the store-review strip; it is 0 elsewhere. Proven: with that text put back to the old
 // env(safe-area-inset-top), all 15 match the previous hashes.)
+// (Re-captured 2026-12-30, BUG-2026-12-30-132356: DRAFT, IN_PRODUCTION, READY_TO_SHIP, DELIVERED. The stage line
+// uses the words of the computer, "Pending Delivery" and "Dispatched". Proven: with the old words put back, all match.)
 // The approved layout must not change while the tablet layouts are migrated. This server-renders the ENTRY screens in phone mode with
 // fixture data and compares the markup fingerprint with the one captured from
 // upstream/staging before the migration (tests/fixtures/m-sales-phone-golden.json).

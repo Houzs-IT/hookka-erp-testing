@@ -13,6 +13,8 @@
 export type Tone = { bg: string; fg: string };
 
 // ---- Routes (every deep link that already exists keeps working) --------------------------------
+import { SO_STATUS_LABEL } from "../../../../lib/status-labels";
+
 export const ORDERS_LIST = "/m/serviceorders";
 export const svDetailPath = (id: string) => `/m/serviceorders/sv/${encodeURIComponent(id)}`;
 export const svEditPath = (id: string) => `/m/serviceorders/sv/${encodeURIComponent(id)}/edit`;
@@ -25,18 +27,7 @@ export const casePath = (id: string) => `/m/servicecases/${encodeURIComponent(id
 export const SV_STATUSES = ["DRAFT", "CONFIRMED", "IN_PRODUCTION", "READY_TO_SHIP", "SHIPPED", "DELIVERED", "INVOICED", "CLOSED", "ON_HOLD", "CANCELLED"] as const;
 export type SvStatus = (typeof SV_STATUSES)[number];
 
-export const SV_STATUS_LABEL: Record<string, string> = {
-  DRAFT: "Draft",
-  CONFIRMED: "Confirmed",
-  IN_PRODUCTION: "In Production",
-  READY_TO_SHIP: "Ready To Ship",
-  SHIPPED: "Shipped",
-  DELIVERED: "Delivered",
-  INVOICED: "Invoiced",
-  CLOSED: "Closed",
-  ON_HOLD: "On Hold",
-  CANCELLED: "Cancelled",
-};
+export const SV_STATUS_LABEL = SO_STATUS_LABEL;
 
 const SP = {
   N: { bg: "#E2DDD8", fg: "#5A5550" },
