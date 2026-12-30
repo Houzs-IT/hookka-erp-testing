@@ -92,7 +92,7 @@ test("unvoid re-claims the GRN quantity, and is REFUSED if it no longer fits", (
   const guardAt = UNVOID.indexOf("if (!reconsume.ok)");
   const writeAt = UNVOID.indexOf("await inOneTransaction(db");
   assert.ok(guardAt > 0 && guardAt < writeAt, "the refusal must come before the batch");
-  assert.match(SRC, /if \(invoiced \+ qty > accepted\) \{/);
+  assert.match(SRC, /if \(roundReturnQty\(invoiced \+ qty - accepted\) > 0\) \{/);
 });
 
 test("the status returns to what it WAS, not a hardcoded guess", () => {

@@ -46,12 +46,12 @@ import { PI_STATUS_CHECK_SQL } from "../lib/ensure-partial-payment";
 import { buildPiApprovalLegs } from "../../lib/pi-posting";
 import { isPiEditable, piEditBlockedError } from "../../lib/purchase-edit-rules";
 import { ensurePurchaseReturnTables, loadGrnReturnedBeforeBilling } from "../lib/purchase-return-create";
-import { chargedGoods, claimAgainst, DEBIT_NOTES_CHANGED, debitNoteGuardStatements, isDebitNotesChanged, inOneTransaction, isReceiptReturned, loadReturnedGoods, lockReceiptLines, RECEIPT_RETURNED_ERROR, receiptRoomStatements, returnsOffReceipt, returnsWithDebitNote, roundReturnQty } from "../lib/purchase-return-claim";
+import { billReceiptLine, chargedGoods, claimAgainst, DEBIT_NOTES_CHANGED, debitNoteGuardStatements, isDebitNotesChanged, inOneTransaction, isReceiptReturned, loadReturnedGoods, lockReceiptLines, RECEIPT_RETURNED_ERROR, receiptRoomStatements, returnsOffReceipt, returnsWithDebitNote, roundReturnQty } from "../lib/purchase-return-claim";
 import { INVOICE_CHANGED, invoiceHasChanged, InvoiceRefused, invoiceUnchangedStatements, isInvoiceChanged } from "../lib/pi-save-guard";
-import { linkInvoiceToReceipts, loadReceiptLines, planReceiptLinks, shareMoney } from "../lib/pi-receipt-link";
+import { addedWithoutReceipt, linkAddedLines, linkInvoiceToReceipts, loadReceiptLines, planReceiptLinks, shareMoney } from "../lib/pi-receipt-link";
 import { docNoGuardStatements, holdDocNoLock, isDocNoTaken } from "../lib/doc-no-guard";
 import { isUniqueViolation } from "../lib/supplier-binding-unique";
-import { autoGrnIdForPi, autoReceivePiStock, backfillAutoGrnLinks, previewPiAutoGrn } from "../lib/pi-auto-grn";
+import { autoGrnIdForPi, autoReceivePiStock, backfillAutoGrnLinks, loadReopened, previewPiAutoGrn } from "../lib/pi-auto-grn";
 import { ensureGrnMigrations } from "./grn";
 import { resolvePiLineUoms } from "../lib/pi-line-uom";
 import { autoReceiptItemIds, resolveUomsWithAutoReceipt } from "../lib/pi-auto-grn-redo";
@@ -825,11 +825,7 @@ async function buildGrnRestoreStatements(
     const current = Number(gi?.invoicedQty ?? gi?.invoiced_qty ?? 0) || 0;
     const dec = clampDecrement(current, want);
     if (dec <= 0) continue;
-    statements.push(
-      db
-        .prepare("UPDATE grn_items SET invoiced_qty = invoiced_qty - ? WHERE id = ?")
-        .bind(dec, giId),
-    );
+    statements.push(billReceiptLine(db, giId, -dec));
   }
   return statements;
 }
@@ -903,24 +899,20 @@ async function buildGrnReconsumeStatements(
     }
     const accepted = Number(gi.acceptedQty ?? gi.accepted_qty ?? 0) || 0;
     const invoiced = Number(gi.invoicedQty ?? gi.invoiced_qty ?? 0) || 0;
-    if (invoiced + qty > accepted) {
+    if (roundReturnQty(invoiced + qty - accepted) > 0) {
       return {
         ok: false,
-        error: `Line "${name}": another invoice has billed this goods receipt since the void — only ${accepted - invoiced} of the ${qty} needed is still available (received ${accepted}, already billed ${invoiced}).`,
+        error: `Line "${name}": another invoice has billed this goods receipt since the void — only ${roundReturnQty(accepted - invoiced)} of the ${roundReturnQty(qty)} needed is still available (received ${roundReturnQty(accepted)}, already billed ${roundReturnQty(invoiced)}).`,
       };
     }
     const back = returned.get(giId) ?? 0;
-    if (back > 0 && roundReturnQty(invoiced + qty + back) > accepted) {
+    if (back > 0 && roundReturnQty(invoiced + qty + back - accepted) > 0) {
       return {
         ok: false,
-        error: `Line "${name}": ${roundReturnQty(back)} went back to the supplier from the goods receipt since the void (${(await returnsOffReceipt(db, giId)).join(", ")}), so only ${roundReturnQty(accepted - invoiced - back)} of the ${qty} on this invoice can still be billed. Bill those on a new invoice, or delete the return first if it is still open.`,
+        error: `Line "${name}": ${roundReturnQty(back)} went back to the supplier from the goods receipt since the void (${(await returnsOffReceipt(db, giId)).join(", ")}), so only ${roundReturnQty(accepted - invoiced - back)} of the ${roundReturnQty(qty)} on this invoice can still be billed. Bill those on a new invoice, or delete the return first if it is still open.`,
       };
     }
-    statements.push(
-      db
-        .prepare("UPDATE grn_items SET invoiced_qty = invoiced_qty + ? WHERE id = ?")
-        .bind(qty, giId),
-    );
+    statements.push(billReceiptLine(db, giId, qty));
   }
   statements.push(...room.check);
   return { ok: true, statements, lines: [...wantByGrnItem.keys()] };
@@ -1026,13 +1018,12 @@ async function checkInvoicedQtyCeilingAfterEdit(
       ((await loadGrnReturnedBeforeBilling(db, [giId])).get(giId) ?? 0);
     const currentInvoiced = Number(gi.invoicedQty ?? gi.invoiced_qty ?? 0) || 0;
     const oldThisPi = oldByGrnItem.get(giId) ?? 0;
-    const projected = currentInvoiced - oldThisPi + newQty;
-    if (projected > accepted) {
-      const otherPIs = currentInvoiced - oldThisPi;
-      const remaining = accepted - otherPIs;
+    const otherPIs = roundReturnQty(currentInvoiced - oldThisPi);
+    const remaining = roundReturnQty(accepted - otherPIs);
+    if (roundReturnQty(newQty) > remaining) {
       return {
         ok: false,
-        error: `Line "${name}": invoicing ${newQty} would exceed the ${remaining} still available on its goods receipt (received ${accepted}, billed elsewhere ${otherPIs}). Keep this line at ${remaining}, and bill the rest on a new invoice once it has been received.`,
+        error: `Line "${name}": invoicing ${roundReturnQty(newQty)} would exceed the ${remaining} still available on its goods receipt (received ${roundReturnQty(accepted)}, billed elsewhere ${otherPIs}). Keep this line at ${remaining}, and bill the rest on a new invoice once it has been received.`,
       };
     }
   }
@@ -1491,6 +1482,53 @@ async function checkReceiptsPosted(db: D1Database, piId: string): Promise<void> 
   throw new InvoiceRefused(`The goods receipt for this invoice (${gone.no}) ${was}, so the invoice can't be restored. Bill the order again on a new invoice instead.`);
 }
 
+/**
+ * Per order line: goods that came in, went back from an invoice and were not replaced, while an invoice still bills
+ * them. That invoice is the one they went back from, or, once it is cancelled, one that bills at least as much: this one
+ * (`requested`) or a confirmed one. A bill for only the goods that were kept gets no more room.
+ */
+async function returnedStillBilled(
+  db: D1Database,
+  poId: string,
+  piId: string | null,
+  requested: ReadonlyMap<string, number>,
+  bucketFor: (poItemId: string | null | undefined, code: string | null | undefined) => string | undefined,
+): Promise<Map<string, number>> {
+  const rows =
+    (
+      await db
+        .prepare(
+          `SELECT pii.pi_id AS "piId", pi.status AS "status", COALESCE(pii.po_item_id, gi.po_item_id) AS "poItemId", pii.material_code AS "code",
+                  SUM(CASE WHEN pii.uom IS NULL THEN pii.qty ELSE COALESCE(pii.po_qty, 0) END) AS "qty"
+             FROM purchase_invoice_items pii
+             JOIN purchase_invoices pi ON pi.id = pii.pi_id
+             LEFT JOIN grn_items gi ON CAST(gi.id AS TEXT) = pii.grn_item_id
+            WHERE COALESCE(pii.po_id, pi.purchaseOrderId) = ? AND pi.status <> 'DRAFT'
+            GROUP BY 1, 2, 3, 4`,
+        )
+        .bind(poId)
+        .all<{ piId: string; status: string; poItemId: string | null; code: string | null; qty: number }>()
+    ).results ?? [];
+  const bills = new Map<string, { live: boolean; piId: string; key: string; qty: number }>();
+  for (const r of rows) {
+    const key = bucketFor(r.poItemId, r.code);
+    if (!key) continue;
+    const id = `${r.piId} ${key}`;
+    const qty = roundReturnQty((bills.get(id)?.qty ?? 0) + Number(r.qty));
+    bills.set(id, { live: r.piId === piId || r.status !== "CANCELLED", piId: r.piId, key, qty });
+  }
+  return loadReopened(db, [poId], (from, poItemId) => {
+    const key = bucketFor(poItemId, null);
+    const own = key && bills.get(`${from} ${key}`);
+    if (!own) return false;
+    if (own.live) return true;
+    return (
+      roundReturnQty(requested.get(own.key)) >= own.qty ||
+      [...bills.values()].some((b) => b.live && b.piId !== piId && b.key === own.key && b.qty >= own.qty)
+    );
+  });
+}
+
 export async function checkPoRemaining(
   db: D1Database,
   poId: string,
@@ -1526,26 +1564,31 @@ export async function checkPoRemaining(
   const bucketForItemId = new Map<string, string>();
   const bucketForCode = new Map<string, string>();
   const ordered = new Map<string, { code: string; name: string; qty: number }>();
-  for (const po of poItemsRes.results ?? []) {
-    const itemId = String(po.id);
-    const code = String(po.material_code ?? po.materialCode ?? "");
-    const key = code ? `code:${code}` : `item:${itemId}`;
-    bucketForItemId.set(itemId, key);
-    if (code) bucketForCode.set(code, key);
-    const prev = ordered.get(key);
-    ordered.set(key, {
-      code,
-      name: po.materialName ?? code,
-      // Ceiling = ordered, or what was actually received when the receipt ran
-      // over the order (accepted goods must stay invoiceable).
-      qty:
-        (prev?.qty ?? 0) +
-        poInvoiceCeiling(
-          Number(po.quantity) || 0,
-          Number(po.receivedQty ?? po.received_qty ?? 0) || 0,
-        ),
-    });
-  }
+  // `reopened`: goods that went back but are still billed (returnedStillBilled).
+  const readOrdered = (reopened: ReadonlyMap<string, number>) => {
+    ordered.clear();
+    for (const po of poItemsRes.results ?? []) {
+      const itemId = String(po.id);
+      const code = String(po.material_code ?? po.materialCode ?? "");
+      const key = code ? `code:${code}` : `item:${itemId}`;
+      bucketForItemId.set(itemId, key);
+      if (code) bucketForCode.set(code, key);
+      const prev = ordered.get(key);
+      ordered.set(key, {
+        code,
+        name: po.materialName ?? code,
+        // Ceiling = ordered, or what was actually received when the receipt ran
+        // over the order (accepted goods must stay invoiceable).
+        qty:
+          (prev?.qty ?? 0) +
+          poInvoiceCeiling(
+            Number(po.quantity) || 0,
+            (Number(po.receivedQty ?? po.received_qty ?? 0) || 0) + (reopened.get(itemId) ?? 0),
+          ),
+      });
+    }
+  };
+  readOrdered(new Map());
   // Material code first when it is on this PO, PO line second — for invoiced
   // and requested alike. Code first, because a line re-coded after it was
   // picked keeps its old poItemId and must count under the code it now bills.
@@ -1609,19 +1652,24 @@ export async function checkPoRemaining(
     }
     requested.set(key, (requested.get(key) ?? 0) + qty);
   }
-  const lines: ConvertLineRequest[] = [];
-  for (const [key, requestedQty] of requested) {
-    // Drafts are confirmed in any order, and doubles add up differently each way: 1 - (0.1 + 0.2) is not quite 0.7.
-    if (confirmedOnly && roundReturnQty((ordered.get(key)?.qty ?? 0) - (invoiced.get(key) ?? 0) - requestedQty) >= 0) continue;
-    lines.push({
-      ref: key,
-      orderedQty: ordered.get(key)?.qty ?? 0,
-      consumedQty: invoiced.get(key) ?? 0,
-      requestedQty,
-    });
-  }
-  const guard = checkConvertAvailability(lines);
+  const check = () =>
+    checkConvertAvailability(
+      [...requested].map(([key, requestedQty]): ConvertLineRequest => ({
+        ref: key,
+        orderedQty: ordered.get(key)?.qty ?? 0,
+        consumedQty: invoiced.get(key) ?? 0,
+        requestedQty,
+      })),
+    );
+  let guard = check();
   if (guard.ok) return { ok: true };
+  // Goods that went back came off the order's received quantity, but their invoice goes on billing them.
+  const reopened = await returnedStillBilled(db, poId, excludePiId ?? null, requested, bucketFor);
+  if (reopened.size > 0) {
+    readOrdered(reopened);
+    guard = check();
+    if (guard.ok) return { ok: true };
+  }
   // Only on a block: name the purchase order the operator has to act on.
   const line = ordered.get(guard.ref);
   const po = await db
@@ -1637,8 +1685,8 @@ export async function checkPoRemaining(
       poNo: po?.poNo ?? null,
       requested: guard.requested,
       remaining: guard.available,
-      ceiling: line?.qty ?? 0,
-      invoiced: invoiced.get(guard.ref) ?? 0,
+      ceiling: roundReturnQty(line?.qty),
+      invoiced: roundReturnQty(invoiced.get(guard.ref)),
     }),
     over: {
       name: line?.name || "this line",
@@ -2171,13 +2219,7 @@ app.post("/", idempotent(), async (c) => {
       // the same available qty: the second batch's guard already ran, and the
       // increment lands transactionally with the line write).
       if (r.grnItemId && r.qty > 0) {
-        statements.push(
-          db
-            .prepare(
-              "UPDATE grn_items SET invoiced_qty = COALESCE(invoiced_qty, 0) + ? WHERE id = ?",
-            )
-            .bind(r.qty, r.grnItemId),
-        );
+        statements.push(billReceiptLine(db, r.grnItemId, r.qty));
       }
     }
     statements.push(...room.check);
@@ -2652,6 +2694,7 @@ app.put("/:id", async (c) => {
   let redoUndo: D1PreparedStatement[] | null = null;
   let oldGrnItemIds: Array<string | null> = [];
   let orderIds: string[] = [];
+  let added = new Map<string, number>();
   let debitNotes: string[] = [];
   if (body.items !== undefined) {
     // Line-item edits are allowed while DRAFT or CONFIRMED (owner ruling
@@ -2816,6 +2859,22 @@ app.put("/:id", async (c) => {
       byPo.set(String(linePoId), bucket);
     }
     orderIds = [...byPo.keys()];
+    // A unit change takes the invoice's own receipt back and posts it again.
+    if (existing.status === "CONFIRMED" && !redoUndo) {
+      added = addedWithoutReceipt(
+        normalizedItems.rows.map((r) => ({ ...r, poId: r.poId ?? editPoId })),
+        oldPiLines.map((l) => ({
+          id: String(l.id),
+          poId: l.poId ?? l.po_id ?? editPoId,
+          poItemId: l.poItemId ?? l.po_item_id ?? null,
+          materialCode: l.materialCode ?? l.material_code ?? null,
+          qty: Number(l.qty) || 0,
+          unitPriceSen: 0,
+          lineType: l.lineType ?? l.line_type ?? null,
+          grnItemId: l.grnItemId ?? l.grn_item_id ?? null,
+        })),
+      );
+    }
     for (const [poId, rows] of byPo) {
       const poGuard = await checkPoRemaining(db, poId, rows, id);
       if (!poGuard.ok) {
@@ -2952,7 +3011,7 @@ app.put("/:id", async (c) => {
     statements.unshift(...debitNoteGuardStatements(db, id, debitNotes.length));
     const room = receiptRoomStatements(db, normalizedItems.rows.map((r) => (r.qty > 0 ? r.grnItemId : null)));
     // All of them at once, or two saves that hold one another's lines would wait for each other.
-    statements.push(lockReceiptLines(db, [...oldGrnItemIds, ...normalizedItems.rows.map((r) => r.grnItemId)], confirming ? orderIds : []));
+    statements.push(lockReceiptLines(db, [...oldGrnItemIds, ...normalizedItems.rows.map((r) => r.grnItemId)], confirming || added.size > 0 ? orderIds : []));
     const restoreOld = await buildGrnRestoreStatements(db, id);
     statements.push(...restoreOld);
     if (redoUndo) statements.push(...redoUndo);
@@ -2999,13 +3058,7 @@ app.put("/:id", async (c) => {
       // Convert-chain: re-increment grn_items.invoiced_qty for the new lines
       // (the old consumption was decremented just above). Same atomic batch.
       if (r.grnItemId && r.qty > 0) {
-        statements.push(
-          db
-            .prepare(
-              "UPDATE grn_items SET invoiced_qty = COALESCE(invoiced_qty, 0) + ? WHERE id = ?",
-            )
-            .bind(r.qty, r.grnItemId),
-        );
+        statements.push(billReceiptLine(db, r.grnItemId, r.qty));
       }
     }
     statements.push(...room.check);
@@ -3328,6 +3381,7 @@ app.put("/:id", async (c) => {
       await inOneTransaction(db, async (tx) => {
         await tx.batch(statements);
         if (confirming) await linkInvoiceToReceipts(tx, id);
+        else if (added.size > 0) await linkAddedLines(tx, id, added);
         await checkOrdersNotOverbilled(tx, id, confirming ? "confirm" : "save");
         if (posting.length > 0) await tx.batch(posting);
       });

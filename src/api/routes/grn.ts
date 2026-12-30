@@ -955,7 +955,7 @@ function poCounterIncrements(
       .prepare(
         `UPDATE purchase_order_items
             SET receivedQty = CASE
-                  WHEN receivedQty + ${qty} <= quantity * 1.1 THEN receivedQty + ${qty}
+                  WHEN receivedQty + ${qty} <= quantity * 1.1 + 0.000001 THEN ROUND(CAST(receivedQty + ${qty} AS NUMERIC), 6)
                   ELSE CAST('${PO_OVER_RECEIPT_MARKER}:' || id AS DOUBLE PRECISION)
                 END
            FROM (VALUES ${tuples(rows)}) AS v
@@ -974,7 +974,7 @@ function poCounterDecrement(
 ): D1PreparedStatement {
   return db
     .prepare(
-      "UPDATE purchase_order_items SET receivedQty = CASE WHEN receivedQty > ? THEN receivedQty - ? ELSE 0 END WHERE id = ?",
+      "UPDATE purchase_order_items SET receivedQty = CASE WHEN receivedQty > ? THEN ROUND(CAST(receivedQty - ? AS NUMERIC), 6) ELSE 0 END WHERE id = ?",
     )
     .bind(qty, qty, poItemId);
 }
@@ -1300,7 +1300,7 @@ export async function findOverReceipt(
     const ordered = Number(r.quantity) || 0;
     const already = Number(r.receivedQty) || 0;
     const incoming = want.get(String(r.id)) ?? 0;
-    if (already + incoming > ordered * 1.1) {
+    if (already + incoming > ordered * 1.1 + 0.000001) {
       return `Over-receipt for ${r.materialName ?? "line"}: already received ${already} + this receipt ${incoming} exceeds 110% of ordered ${ordered}. Requires ADMIN approval.`;
     }
   }
@@ -1409,9 +1409,9 @@ export async function buildPoReceivedDecrements(
     statements.push(
       guardGrnId
         ? db
-            .prepare("UPDATE purchase_order_items SET receivedQty = receivedQty - ? WHERE id = ? AND EXISTS (SELECT 1 FROM grns WHERE id = ?)")
+            .prepare("UPDATE purchase_order_items SET receivedQty = ROUND(CAST(receivedQty - ? AS NUMERIC), 6) WHERE id = ? AND EXISTS (SELECT 1 FROM grns WHERE id = ?)")
             .bind(dec, t.poItemId, guardGrnId)
-        : db.prepare("UPDATE purchase_order_items SET receivedQty = receivedQty - ? WHERE id = ?").bind(dec, t.poItemId),
+        : db.prepare("UPDATE purchase_order_items SET receivedQty = ROUND(CAST(receivedQty - ? AS NUMERIC), 6) WHERE id = ?").bind(dec, t.poItemId),
     );
     restored.push({ poItemId: t.poItemId, qty: dec });
   }
@@ -2954,7 +2954,7 @@ app.post("/:id/cancel", async (c) => {
       await tx.batch([
         grnStatusGuard(tx, id, existing.status ?? "DRAFT"),
         lockReceiptLines(tx, items.map((it) => String(it.id))),
-        tx.prepare(`SELECT CAST('${GRN_BILLED_RACE_MARKER} ' || id AS INTEGER) AS "n" FROM grn_items WHERE grnId = ? AND COALESCE(invoiced_qty, 0) > 0`).bind(id),
+        tx.prepare(`SELECT CAST('${GRN_BILLED_RACE_MARKER} ' || id AS INTEGER) AS "n" FROM grn_items WHERE grnId = ? AND COALESCE(invoiced_qty, 0) > 0.000001`).bind(id),
         ...statements,
       ]);
       // ── Give the PO its quantity back (shared helper, not a third path) ─────

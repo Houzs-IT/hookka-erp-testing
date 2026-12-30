@@ -156,25 +156,13 @@ function makeDb() {
       (tables[table] ??= []).push(row);
       return;
     }
-    // UPDATE grn_items SET invoiced_qty = COALESCE(invoiced_qty,0) + ? WHERE id = ?
-    m = sql.match(/^UPDATE grn_items SET invoiced_qty = COALESCE\(invoiced_qty, 0\) \+ \? WHERE id = \?/i);
+    // billReceiptLine: more billed on a receipt line, or less when negative.
+    m = sql.match(/^UPDATE grn_items SET invoiced_qty = CASE WHEN ABS\(COALESCE\(invoiced_qty, 0\) \+ \? - acceptedQty\) <= 0\.000001 THEN .+ ELSE ROUND\(CAST\(COALESCE\(invoiced_qty, 0\) \+ \? AS NUMERIC\), 6\) END WHERE id = \?$/i);
     if (m) {
-      const [delta, id] = binds;
+      const [delta, , id] = binds;
       const gi = tables.grn_items.find((r) => String(r.id) === String(id));
       if (gi) {
         gi.invoiced_qty = (Number(gi.invoiced_qty) || 0) + Number(delta);
-        checkInvoiced(gi);
-      }
-      return;
-    }
-    // UPDATE grn_items SET invoiced_qty = invoiced_qty ± ? WHERE id = ?
-    // (+ is the unvoid re-consume, − the delete / re-line restore)
-    m = sql.match(/^UPDATE grn_items SET invoiced_qty = invoiced_qty ([+-]) \? WHERE id = \?/i);
-    if (m) {
-      const [delta, id] = binds;
-      const gi = tables.grn_items.find((r) => String(r.id) === String(id));
-      if (gi) {
-        gi.invoiced_qty = (Number(gi.invoiced_qty) || 0) + (m[1] === "+" ? 1 : -1) * Number(delta);
         checkInvoiced(gi);
       }
       return;
@@ -188,7 +176,7 @@ function makeDb() {
       return;
     }
     // UPDATE purchase_order_items SET receivedQty = receivedQty - ? WHERE id = ?
-    m = sql.match(/^UPDATE purchase_order_items SET receivedQty = receivedQty - \? WHERE id = \?/i);
+    m = sql.match(/^UPDATE purchase_order_items SET receivedQty = ROUND\(CAST\(receivedQty - \? AS NUMERIC\), 6\) WHERE id = \?/i);
     if (m) {
       const [delta, id] = binds;
       const poi = tables.purchase_order_items.find((r) => String(r.id) === String(id));

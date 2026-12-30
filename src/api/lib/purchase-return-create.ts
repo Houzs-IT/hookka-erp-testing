@@ -770,7 +770,7 @@ export async function createPurchaseReturn(
     if (link?.poItemId) {
       // Clamped so an edge never drives the counter negative.
       stmts.push(db
-        .prepare("UPDATE purchase_order_items SET receivedQty = GREATEST(0, receivedQty - ?) WHERE id = ?")
+        .prepare("UPDATE purchase_order_items SET receivedQty = GREATEST(0, ROUND(CAST(receivedQty - ? AS NUMERIC), 6)) WHERE id = ?")
         .bind(qty, link.poItemId));
       if (link.poId) poIds.add(link.poId);
     }
@@ -867,7 +867,7 @@ export async function purchaseReturnRestoreStatements(
     const link = links.get(String(r.grnItemId));
     if (!link?.poItemId) continue;
     statements.push(db
-      .prepare("UPDATE purchase_order_items SET receivedQty = receivedQty + ? WHERE id = ?")
+      .prepare("UPDATE purchase_order_items SET receivedQty = ROUND(CAST(receivedQty + ? AS NUMERIC), 6) WHERE id = ?")
       .bind(Number(r.quantity), link.poItemId));
     if (link.poId) poIds.add(link.poId);
   }

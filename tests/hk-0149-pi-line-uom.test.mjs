@@ -139,6 +139,7 @@ function ceilingDb(poLine, invoicedRows) {
         bind: () => stmt,
         all: async () => ({ results: /FROM purchase_order_items/.test(q) ? [poLine] : /FROM purchase_invoice_items/.test(q) ? invoicedRows : [] }),
         first: async () => ({ poNo: "PO-1" }),
+        run: async () => ({}),
       };
       return stmt;
     },

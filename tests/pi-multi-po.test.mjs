@@ -84,7 +84,7 @@ test("already-invoiced counts a line by its OWN PO, falling back to the header",
 });
 
 test("the guard still rejects, rather than silently trimming", () => {
-  assert.match(SRC, /const guard = checkConvertAvailability\(lines\)/);
+  assert.match(SRC, /const check = \(\) =>\s*checkConvertAvailability\([\s\S]*let guard = check\(\);/);
   assert.match(SRC, /if \(!guard\.ok\) \{[\s\S]{0,120}409\)/);
 });
 

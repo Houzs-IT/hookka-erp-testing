@@ -6,6 +6,7 @@
 // return came from was cancelled and the goods were billed again, the note belongs to the new invoice, and only
 // when there is no doubt which one that is. Otherwise it is refused and the return keeps its place.
 // ---------------------------------------------------------------------------
+import { roundQty } from "../../lib/convert-chain";
 import { AP_CONTROL } from "../../lib/pi-posting";
 import { isPiLive } from "../../lib/purchase-edit-rules";
 import type { SupabaseAdapter } from "./supabase-compat";
@@ -17,8 +18,7 @@ type Row = Record<string, unknown>;
  */
 export type Goods = { piItemId: string; grnItemId: string; material: string; name: string; qty: number; sen: number };
 
-/** Quantities are stored as doubles; at six decimals (as in the three-way match) 0.1 + 0.2 is 0.3 again. */
-export const roundReturnQty = (n: unknown): number => Math.round((Number(n) || 0) * 1e6) / 1e6;
+export const roundReturnQty = roundQty;
 
 /** One transaction where the database has them; the stand-ins of the unit tests run it as it is. */
 export function inOneTransaction<T>(db: D1Database, work: (tx: D1Database) => Promise<T>): Promise<T> {
@@ -301,6 +301,20 @@ export function lockReceiptLines(db: D1Database, grnItemIds: Array<string | null
     ...(poIds.length ? [`po_id IN (${marks(poIds)})`, `grnId IN (SELECT id FROM grns WHERE poId IN (${marks(poIds)}))`] : []),
   ];
   return db.prepare(`SELECT id FROM grn_items WHERE ${where.join(" OR ") || "FALSE"} ORDER BY id FOR UPDATE`).bind(...ids, ...poIds, ...poIds);
+}
+
+/**
+ * Bills `qty` more on a receipt line, or less when it is negative. Kept to six decimals, or doubles leave a trace that
+ * reads as billed. Within that of everything accepted is everything: a receipt can hold 18.099999999999998, which only
+ * keeps its last digits as text.
+ */
+export function billReceiptLine(db: D1Database, grnItemId: string, qty: number): D1PreparedStatement {
+  return db
+    .prepare(
+      `UPDATE grn_items SET invoiced_qty = CASE WHEN ABS(COALESCE(invoiced_qty, 0) + ? - acceptedQty) <= 0.000001 THEN CAST(CAST(acceptedQty AS TEXT) AS NUMERIC)
+              ELSE ROUND(CAST(COALESCE(invoiced_qty, 0) + ? AS NUMERIC), 6) END WHERE id = ?`,
+    )
+    .bind(qty, qty, grnItemId);
 }
 
 /**

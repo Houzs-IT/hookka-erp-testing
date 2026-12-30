@@ -11,8 +11,10 @@
 // convert-chain.ts.
 //
 // Money stays integer sen; quantities are plain numbers (fractional metre /
-// length raw materials, so no rounding of qty).
+// length raw materials, so never rounded to whole units).
 // ---------------------------------------------------------------------------
+
+import { roundQty } from "./convert-chain";
 
 // ── Purchase Invoice ───────────────────────────────────────────────────────
 
@@ -81,7 +83,7 @@ type GrnLineInvoiced = { invoicedQty?: number | null; invoiced_qty?: number | nu
 
 /** The qty a purchase invoice has already billed off this GRN line. */
 export function grnLineInvoicedQty(item: GrnLineInvoiced): number {
-  return Number(item.invoicedQty ?? item.invoiced_qty) || 0;
+  return roundQty(item.invoicedQty ?? item.invoiced_qty);
 }
 
 /** A single GRN line is locked when a live PI has drawn any qty off it. */

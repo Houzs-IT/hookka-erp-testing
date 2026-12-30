@@ -11,8 +11,8 @@
 // replacement has to be received first, by a person who has seen it.
 // ---------------------------------------------------------------------------
 import { InvoiceRefused } from "./pi-save-guard";
-import { loadPiForAutoGrn, loadPoLines, planPiAutoGrn, type AutoGrnPiLine } from "./pi-auto-grn";
-import { lockReceiptLines, RECEIPT_MATERIAL_SQL, roundReturnQty } from "./purchase-return-claim";
+import { loadPiForAutoGrn, loadPoLines, notReceivedYet, planPiAutoGrn, type AutoGrnPiLine } from "./pi-auto-grn";
+import { billReceiptLine, lockReceiptLines, RECEIPT_MATERIAL_SQL, roundReturnQty } from "./purchase-return-claim";
 
 type Row = Record<string, unknown>;
 
@@ -48,7 +48,7 @@ export function planReceiptLinks(
     const fits = receipts
       .filter((r) => r.poId === l.poId && (norm(l.materialCode) ? norm(l.materialCode) === r.material : r.poItemId !== null && r.poItemId === l.poItemId))
       .sort((a, b) => Number(b.poItemId === l.poItemId) - Number(a.poItemId === l.poItemId));
-    return fits.length ? [{ l, fits, left: l.qty, took: new Map<string, number>() }] : [];
+    return fits.length ? [{ l, fits, left: roundReturnQty(l.qty), took: new Map<string, number>() }] : [];
   });
   for (const o of open) {
     const whole = o.fits.find((r) => (free.get(r.id) ?? 0) >= o.left);
@@ -144,6 +144,8 @@ export async function loadReceiptLines(db: D1Database, poIds: string[]): Promise
 const LINE_COLUMNS = ["pi_id", "material_code", "material_name", "supplier_sku", "unit_price_sen", "line_type", "notes", "po_id", "po_item_id", "uom", "po_qty", "price_doubt", "created_at", "updated_at"] as const;
 const camel = (s: string): string => s.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
 
+export const newLineId = (): string => `pii-${crypto.randomUUID().slice(0, 8)}`;
+
 /** Shares a line's money amounts over its parts by quantity; what rounding leaves goes on the last. */
 export function shareMoney(money: number[], parts: ReadonlyArray<{ qty: number }>): number[][] {
   const qty = parts.reduce((n, p) => n + p.qty, 0);
@@ -155,8 +157,10 @@ export function shareMoney(money: number[], parts: ReadonlyArray<{ qty: number }
   });
 }
 
+type LinePart = { grnItemId: string | null; qty: number; /** The new line's id, when the caller needs to know it. */ id?: string };
+
 /** Writes one line's parts. The first keeps the line's id; the money adds up to the line's own, to the sen. */
-function partStatements(db: D1Database, line: Row, parts: Array<{ grnItemId: string | null; qty: number }>): D1PreparedStatement[] {
+function partStatements(db: D1Database, line: Row, parts: LinePart[]): D1PreparedStatement[] {
   const get = (col: string): unknown => line[col] ?? line[camel(col)] ?? null;
   const shares = shareMoney(["line_total_sen", "discount_sen", "tax_sen"].map((c) => Number(get(c)) || 0), parts);
   return parts.map((p, i) => {
@@ -171,11 +175,11 @@ function partStatements(db: D1Database, line: Row, parts: Array<{ grnItemId: str
         `INSERT INTO purchase_invoice_items (id, qty, line_total_sen, discount_sen, tax_sen, grn_item_id, ${LINE_COLUMNS.join(", ")})
          VALUES (?, ?, ?, ?, ?, ?, ${marks([...LINE_COLUMNS])})`,
       )
-      .bind(`pii-${crypto.randomUUID().slice(0, 8)}`, p.qty, ...sen, p.grnItemId, ...LINE_COLUMNS.map(get));
+      .bind(p.id ?? newLineId(), p.qty, ...sen, p.grnItemId, ...LINE_COLUMNS.map(get));
   });
 }
 
-type LineParts = ReadonlyMap<string, Array<{ grnItemId: string | null; qty: number }>>;
+type LineParts = ReadonlyMap<string, LinePart[]>;
 
 /** Splits stored invoice lines into these parts. */
 export async function splitLineStatements(db: D1Database, piId: string, plan: LineParts): Promise<D1PreparedStatement[]> {
@@ -187,28 +191,31 @@ export async function splitLineStatements(db: D1Database, piId: string, plan: Li
   });
 }
 
-/** Links the lines to the receipts that hold their goods; null when the orders have no receipt. Run it in a transaction. */
-export async function linkLines(db: D1Database, piId: string) {
+/** Links the lines (`only` these, null for all) to the receipts that hold their goods; null when no line is on an order. Run it in a transaction. */
+export async function linkLines(db: D1Database, piId: string, only: ReadonlySet<string> | null) {
   const piLines = (await loadPiForAutoGrn(db, piId))?.piLines ?? [];
   const poIds = [...new Set(piLines.map((l) => l.poId).filter((x): x is string => !!x))];
   if (poIds.length === 0) return null;
   // A return being saved finishes first, and is counted; a later one waits for this invoice.
   await lockReceiptLines(db, [], poIds).all();
   const receipts = await loadReceiptLines(db, poIds);
-  if (receipts.length === 0) return null;
-
-  const plan = planReceiptLinks(piLines, receipts);
+  const plan = planReceiptLinks(only ? piLines.filter((l) => l.grnItemId || only.has(l.id)) : piLines, receipts);
   if (plan.size > 0) {
     const statements = await splitLineStatements(db, piId, plan);
     for (const parts of plan.values()) {
       for (const p of parts) {
         if (!p.grnItemId) continue;
-        statements.push(db.prepare("UPDATE grn_items SET invoiced_qty = COALESCE(invoiced_qty, 0) + ? WHERE id = ?").bind(p.qty, p.grnItemId));
+        statements.push(billReceiptLine(db, p.grnItemId, p.qty));
       }
     }
     await db.batch(statements);
   }
-  return { piLines, poIds, plan };
+  // Per line, what no receipt holds.
+  const rest = piLines.map((l) => {
+    const parts = plan.get(l.id);
+    return parts ? { ...l, qty: parts.find((p) => !p.grnItemId)?.qty ?? 0 } : l;
+  });
+  return { rest, poIds, plan, receipts };
 }
 
 export class ReplacementNotReceived extends InvoiceRefused {}
@@ -219,15 +226,11 @@ export class ReplacementNotReceived extends InvoiceRefused {}
  * over could only be goods that went back to the supplier.
  */
 export async function linkInvoiceToReceipts(db: D1Database, piId: string): Promise<void> {
-  const linked = await linkLines(db, piId);
-  if (!linked) return;
-  const { piLines, poIds, plan } = linked;
+  const linked = await linkLines(db, piId, null);
+  if (!linked?.receipts.length) return;
+  const { rest, poIds } = linked;
 
   // What no receipt holds is received by billing it, except what a return reopened.
-  const rest = piLines.map((l) => {
-    const parts = plan.get(l.id);
-    return parts ? { ...l, qty: parts.find((p) => !p.grnItemId)?.qty ?? 0 } : l;
-  });
   const poLines = await loadPoLines(db, poIds);
   const received = (list: ReturnType<typeof planPiAutoGrn>["lines"], lineId: string): number =>
     roundReturnQty(list.filter((x) => x.piLineId === lineId).reduce((n, x) => n + (x.poQty ?? x.qty), 0));
@@ -241,4 +244,38 @@ export async function linkInvoiceToReceipts(db: D1Database, piId: string): Promi
       `"${name}": ${missing} of these went back to the supplier and no replacement has been received. Receive the replacement goods first (make a goods receipt for them), then confirm this invoice. If the supplier bills only the goods you kept, take the ${missing} off this invoice.`,
     );
   }
+}
+
+/** How much more each stock line that names no receipt bills than the lines without one did before an edit. */
+export function addedWithoutReceipt(rows: readonly AutoGrnPiLine[], before: readonly AutoGrnPiLine[]): Map<string, number> {
+  const open = (l: AutoGrnPiLine): boolean => (l.lineType ?? "STOCKED") === "STOCKED" && !l.grnItemId && !!l.poId && l.qty > 0;
+  const key = (l: AutoGrnPiLine): string => `${l.poId}|${norm(l.materialCode) || l.poItemId}`;
+  const had = new Map<string, number>();
+  for (const l of before.filter(open)) had.set(key(l), (had.get(key(l)) ?? 0) + l.qty);
+  const more = new Map<string, number>();
+  for (const l of rows.filter(open)) {
+    const old = had.get(key(l)) ?? 0;
+    had.set(key(l), Math.max(0, roundReturnQty(old - l.qty)));
+    const extra = roundReturnQty(l.qty - old);
+    // Billed in another unit: its receipt is never linked, so only a new line is one that was added.
+    if (extra > 0 && !(l.uom && old > 0)) more.set(l.id, extra);
+  }
+  return more;
+}
+
+/**
+ * An edit of a confirmed invoice billed more without naming a receipt: `added`, per line. A confirmed invoice receives
+ * nothing any more, so the goods must be on a receipt already. Run it like linkInvoiceToReceipts.
+ */
+export async function linkAddedLines(db: D1Database, piId: string, added: ReadonlyMap<string, number>): Promise<void> {
+  const poIds = ((await loadPiForAutoGrn(db, piId))?.piLines ?? []).map((l) => l.poId).filter((x): x is string => !!x);
+  // Read before the receipts: one saved in between is then linked, not taken for goods without a receipt.
+  const poLines = await loadPoLines(db, [...new Set(poIds)]);
+  const linked = await linkLines(db, piId, new Set(added.keys()));
+  const extra = (linked?.rest ?? []).map((l) => ({ ...l, qty: Math.min(l.qty, added.get(l.id) ?? 0) }));
+  const [missing] = await notReceivedYet(db, extra, poLines);
+  if (!missing) return;
+  throw new InvoiceRefused(
+    `"${missing.materialCode}": ${missing.qty} of these have not been received yet, so they can't be added to a confirmed invoice. Nothing was saved. Take them off this invoice and bill them on a new invoice, or make a goods receipt for them first and then add them here.`,
+  );
 }
