@@ -13543,18 +13543,6 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
-   "deletesRows": {
-    "tables": [
-     "goods_in_transit"
-    ],
-    "soft": false,
-    "allowed": [
-     "goods_in_transit"
-    ],
-    "unallowed": [],
-    "softAllowed": false,
-    "replacesOwnLines": false
-   },
    "tier": "high",
    "reason": "money / payroll",
    "allowDelete": {

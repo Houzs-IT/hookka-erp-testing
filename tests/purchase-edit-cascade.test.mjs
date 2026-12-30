@@ -146,18 +146,11 @@ function makeDb() {
       return;
     }
     // grn_items invoiced_qty +/- (convert chain)
-    m = sql.match(/^UPDATE grn_items SET invoiced_qty = COALESCE\(invoiced_qty, 0\) \+ \? WHERE id = \?/i);
+    m = sql.match(/^UPDATE grn_items SET invoiced_qty = CASE WHEN ABS\(COALESCE\(invoiced_qty, 0\) \+ \? - acceptedQty\) <= 0\.000001 THEN .+ ELSE ROUND\(CAST\(COALESCE\(invoiced_qty, 0\) \+ \? AS NUMERIC\), 6\) END WHERE id = \?$/i);
     if (m) {
-      const [delta, id] = binds;
+      const [delta, , id] = binds;
       const gi = tables.grn_items.find((r) => String(r.id) === String(id));
       if (gi) gi.invoiced_qty = (Number(gi.invoiced_qty) || 0) + Number(delta);
-      return;
-    }
-    m = sql.match(/^UPDATE grn_items SET invoiced_qty = invoiced_qty - \? WHERE id = \?/i);
-    if (m) {
-      const [delta, id] = binds;
-      const gi = tables.grn_items.find((r) => String(r.id) === String(id));
-      if (gi) gi.invoiced_qty = (Number(gi.invoiced_qty) || 0) - Number(delta);
       return;
     }
     // grn_items accepted/received rewrite on a POSTED edit
@@ -203,7 +196,7 @@ function makeDb() {
       return;
     }
     // PO receivedQty +/- (cascades)
-    m = sql.match(/^UPDATE purchase_order_items SET receivedQty = receivedQty ([+-]) \? WHERE id = \?/i);
+    m = sql.match(/^UPDATE purchase_order_items SET receivedQty = ROUND\(CAST\(receivedQty ([+-]) \? AS NUMERIC\), 6\) WHERE id = \?/i);
     if (m) {
       const sign = m[1] === "+" ? 1 : -1;
       const [delta, id] = binds;
@@ -346,10 +339,10 @@ function makeDb() {
     if (/FROM purchase_invoices WHERE id = \?/i.test(sql)) {
       return tables.purchase_invoices.filter((r) => String(r.id) === String(binds[0]));
     }
-    if (/SELECT piNo FROM purchase_invoices WHERE grn_id = \? AND status != 'CANCELLED'/i.test(sql)) {
+    if (/SELECT piNo AS "no" FROM purchase_invoices WHERE status != 'CANCELLED' AND \(grn_id = \?/i.test(sql)) {
       return tables.purchase_invoices
         .filter((r) => String(getCol(r, "grn_id")) === String(binds[0]) && r.status !== "CANCELLED")
-        .map((r) => ({ piNo: r.piNo }));
+        .map((r) => ({ no: r.piNo }));
     }
     if (/SELECT grn_item_id, qty FROM purchase_invoice_items WHERE pi_id = \?/i.test(sql)) {
       return tables.purchase_invoice_items

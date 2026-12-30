@@ -2,7 +2,7 @@
 // doc-no-guard.ts — two documents saved at the same moment cannot take the
 // same number (cross-system review pass 2, H3 B2; sister Houzs#5546).
 //
-// Delivery returns, purchase returns and stock adjustments number themselves
+// Delivery returns, purchase returns, purchase invoices, supplier debit notes and stock adjustments number themselves
 // read-highest-then-+1. Two saves in the same instant read the same highest
 // number and both insert it — and those tables have no unique index to stop
 // them (prod index state UNMEASURED; old duplicates, if any, would also stop
@@ -24,8 +24,10 @@ export const DOC_NO_RETRY_LIMIT = 5;
 const DOC_NO_COLUMNS = {
   delivery_returns: "return_no",
   purchase_returns: "return_no",
+  supplier_debit_notes: "note_number",
   stock_adjustments: "adjNo",
   work_orders: "order_no",
+  purchase_invoices: "piNo",
 } as const;
 export type DocNoTable = keyof typeof DOC_NO_COLUMNS;
 
@@ -52,6 +54,14 @@ export function docNoGuardStatements(
     db.prepare(sql.lock).bind(`docno:${table}`),
     db.prepare(sql.free).bind(docNo),
   ];
+}
+
+/**
+ * For a save that runs in a transaction: take the numbering lock BEFORE reading the number, so no other save can take
+ * it meanwhile. With the retry alone, a save among many in the same instant can lose all five tries.
+ */
+export async function holdDocNoLock(db: D1Database, table: DocNoTable): Promise<void> {
+  await db.prepare(docNoGuardSql(table).lock).bind(`docno:${table}`).all();
 }
 
 /** True when a save failed because its number was taken meanwhile. */

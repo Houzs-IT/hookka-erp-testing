@@ -64,9 +64,9 @@ function poDb(b) {
     b.statements.push(q);
     if (/^INSERT INTO purchase_returns /.test(q)) b.returns.push({ id: a[0], return_no: a[1], status: "OPEN" });
     else if (/^INSERT INTO purchase_return_items /.test(q)) b.returnItems.push({ purchase_return_id: a[1], grn_item_id: a[6], quantity: a[7] });
-    else if (/^UPDATE purchase_order_items SET receivedQty = GREATEST\(0, receivedQty - \?\) WHERE id = \?$/.test(q)) {
+    else if (/^UPDATE purchase_order_items SET receivedQty = GREATEST\(0, ROUND\(CAST\(receivedQty - \? AS NUMERIC\), 6\)\) WHERE id = \?$/.test(q)) {
       const p = b.poItems.find((x) => x.id === a[1]); p.receivedQty = Math.max(0, p.receivedQty - a[0]);
-    } else if (/^UPDATE purchase_order_items SET receivedQty = receivedQty \+ \? WHERE id = \?$/.test(q)) {
+    } else if (/^UPDATE purchase_order_items SET receivedQty = ROUND\(CAST\(receivedQty \+ \? AS NUMERIC\), 6\) WHERE id = \?$/.test(q)) {
       b.poItems.find((x) => x.id === a[1]).receivedQty += a[0];
     } else if (/^DELETE FROM purchase_return_items WHERE purchase_return_id = \?$/.test(q)) {
       b.returnItems = b.returnItems.filter((r) => r.purchase_return_id !== a[0]);

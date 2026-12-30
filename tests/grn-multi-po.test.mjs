@@ -85,7 +85,7 @@ test("reversal decrements each line's own PO line and clamps at zero", () => {
   assert.match(restore, /buildPoReceivedDecrements\(db, targets\)/);
   const body = fnBody("buildPoReceivedDecrements");
   assert.match(body, /clampDecrement\(currentById\.get\(t\.poItemId\) \?\? 0, t\.qty\)/);
-  assert.match(body, /receivedQty = receivedQty - \?/);
+  assert.match(body, /receivedQty = ROUND\(CAST\(receivedQty - \? AS NUMERIC\), 6\)/);
 });
 
 test("two lines against the SAME PO line cannot over-restore", () => {
@@ -109,7 +109,7 @@ test("partial receipt still accumulates rather than overwrites", () => {
   // The owner confirmed a PO is received across several deliveries, so the
   // draw-down must be += / -=, never =.
   const post = fnBody("poCounterIncrements");
-  assert.match(post, /THEN receivedQty \+ \$\{qty\}/);
+  assert.match(post, /THEN ROUND\(CAST\(receivedQty \+ \$\{qty\} AS NUMERIC\), 6\)/);
   assert.doesNotMatch(post, /SET receivedQty = \?/);
 });
 

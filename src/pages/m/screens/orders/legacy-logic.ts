@@ -209,7 +209,7 @@ export function confirmCopy(kind: "READY_TO_SHIP" | "DELIVERED" | "CLOSED" | "CA
     case "CANCEL": return { title: "Cancel this repair order?", text: `${cancelEffect(o.mode)} ${parent} is not cancelled. You can undo this.`, go: "Cancel order", danger: true };
     case "UNDO": {
       const to = undoTarget(o);
-      const tail = o.mode === "REPRODUCE" ? " Its resolution production is restored." : o.mode === "STOCK_SWAP" ? " FG stock is reserved again only if the batch still has enough units." : "";
+      const tail = o.mode === "REPRODUCE" ? " Its resolution production is restored." : o.mode === "STOCK_SWAP" ? " Its FG stock is reserved again. If that stock has been used since, the undo is refused." : "";
       return { title: "Undo cancel?", text: `Restores ${o.no} to ${LEGACY_STATUS_LABEL[to] ?? to}.${tail}`, go: "Undo cancel", danger: false };
     }
   }
