@@ -46,6 +46,15 @@ test("something that is not an Error, and a missing file, are sent too", () => {
   assert.deepEqual(sent.map((s) => s.events[0].msg), ["A page file is missing, reload 1", "Something went wrong"]);
 });
 
+test("a page the browser has translated says so: that is a known way to break a screen", () => {
+  sent.length = 0;
+  const was = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", { value: { documentElement: { className: "translated-ltr" } }, configurable: true });
+  reportPageBroken("Something went wrong", new Error("insertBefore"));
+  if (was) Object.defineProperty(globalThis, "document", was); else delete globalThis.document;
+  assert.deepEqual(sent.map((s) => s.events[0].msg), ["[page translated] Something went wrong: insertBefore"]);
+});
+
 test("the frame around the pages and the reload for a missing file report as well", () => {
   const router = readFileSync("src/router.tsx", "utf8");
   assert.equal((router.match(/errorElement: <FrameBroken \/>/g) ?? []).length, (router.match(/errorElement:/g) ?? []).length);
