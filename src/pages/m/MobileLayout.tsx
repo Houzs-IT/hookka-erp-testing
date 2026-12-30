@@ -561,8 +561,7 @@ export default function MobileLayout({ page }: { page?: ReactNode } = {}) {
               ? aboveTabBar(22)
               : "calc(24px + env(safe-area-inset-bottom))",
             position: "relative",
-            // "clip" leaves the sticky header working over a long full page.
-            overflowX: page ? "clip" : "hidden",
+            // Sideways overflow is cut in touch-targets.css ([data-mobile-content]): a phone without "clip" needs a second rule.
           }}
         >
           <HighlightFromUrl />
