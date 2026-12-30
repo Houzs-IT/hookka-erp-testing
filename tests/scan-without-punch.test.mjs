@@ -214,8 +214,11 @@ test("a database that refuses is not a department", async () => {
   let refused = /attendance_records|dept_scan_events/i;
   const lost = async () => { throw Object.assign(new Error("write CONNECTION_CLOSED"), { code: "CONNECTION_CLOSED" }); };
   // The refusal comes with the answer, as from the real adapter, never while asking.
-  const no = () => ({ bind: no, all: lost, first: lost, run: lost });
-  const busy = new Proxy(db, { get: (o, k) => (k === "prepare" ? (sql) => (refused.test(sql) ? no() : o.prepare(sql)) : typeof o[k] === "function" ? o[k].bind(o) : o[k]) });
+  const turned = new WeakSet();
+  const no = () => { const s = { bind: no, all: lost, first: lost, run: lost }; turned.add(s); return s; };
+  // Questions sent together are refused together.
+  const batch = (list) => (list.some((s) => turned.has(s)) ? lost() : db.batch(list));
+  const busy = new Proxy(db, { get: (o, k) => (k === "prepare" ? (sql) => (refused.test(sql) ? no() : o.prepare(sql)) : k === "batch" ? batch : typeof o[k] === "function" ? o[k].bind(o) : o[k]) });
   const call = phone(busy);
 
   const found = await call("GET", `/api/worker/scan-lookup?q=${card.id}`);
