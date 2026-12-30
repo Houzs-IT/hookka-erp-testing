@@ -111,12 +111,20 @@ async function siteNow(): Promise<string | null> {
 // eslint-disable-next-line no-restricted-syntax -- plain module; every wait ends by itself
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-/** One reload by itself for each file (or release) in this tab: if that did not help, a second will not. */
-function mayReloadFor(what: string): boolean {
+const reloadsFor = (what: string): string[] =>
+  (sessionStorage.getItem(`hookka-reloaded-for:${what}`) ?? "").split(" ").filter(Boolean);
+/**
+ * Reloads by itself in this tab. One for each file: if that did not help, a second will not.
+ * A release gets three, 20 s apart: a reload can still bring the old page, from the service
+ * worker when the line drops, or from the site in the minute of a release.
+ */
+function mayReloadFor(what: string, tries = 1): "now" | "later" | "no" {
   try {
-    return sessionStorage.getItem(`hookka-reloaded-for:${what}`) === null;
+    const at = reloadsFor(what);
+    if (at.length >= tries) return "no";
+    return at.length && Math.abs(Date.now() - Number(at[at.length - 1])) < 20_000 ? "later" : "now";
   } catch {
-    return false; // cannot be remembered, so it could go round and round
+    return "no"; // cannot be remembered, so it could go round and round
   }
 }
 
@@ -142,12 +150,16 @@ export async function lookForPage(err: unknown, showing: () => boolean): Promise
   const running = runningStartFile();
   // A reload brings the release the site serves now, so when that is a newer one its files
   // are what matters: it has the page under another name.
-  const newer = site !== "" && site !== running && mayReloadFor(site);
-  const missing = newer ? await bring(site) : file ? await bring(file) : null;
+  const release = site !== "" && site !== running ? mayReloadFor(site, 3) : null;
+  if (release === "later") return "gone";
+  const target = release === "now" ? site : file;
+  const missing = target ? await bring(target) : null;
+  // All tries for the release still brought this old page, whose file is gone for good.
+  if (release === "no" && (missing === "gone" || !file)) return "stuck";
   if (missing) return missing;
-  const target = newer ? site : file || `${location.pathname} ${running}`;
-  if (!mayReloadFor(target)) return "stuck";
-  await reloadWhile(showing, () => sessionStorage.setItem(`hookka-reloaded-for:${target}`, "1"));
+  const what = target || `${location.pathname} ${running}`; // an iPhone names no file
+  if (release !== "now" && mayReloadFor(what) !== "now") return "stuck";
+  await reloadWhile(showing, () => sessionStorage.setItem(`hookka-reloaded-for:${what}`, [...reloadsFor(what), Date.now()].join(" ")));
   return "reloading";
 }
 

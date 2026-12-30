@@ -120,7 +120,47 @@ test("gone, and a newer release is out: one reload, once that release's files ar
   assert.deepEqual(page.did, []);
   page.files["/assets/index-new12345.js"] = () => file();
   assert.equal(await m.lookForPage(failed(PAY), here), "reloading");
-  assert.equal(await m.lookForPage(failed(PAY), here), "gone");
+  assert.deepEqual(page.did, ["reload"]);
+});
+
+for (const [who, err] of [["Chrome", failed(PAY)], ["an iPhone, which names no file", nameless]]) {
+  test(`the reload brought the old page again: three tries, 20 s apart, then the honest text (${who})`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: 1_800_000_000_000 });
+    const NEW = "/assets/index-new12345.js";
+    open({ [PAY]: gone, [NEW]: () => file() }, { site: serving("index-new12345.js") });
+    const look = () => m.lookForPage(err, here);
+    for (const n of [1, 2, 3]) {
+      assert.equal(await look(), "reloading", `try ${n}`);
+      assert.equal(page.did.length, n);
+      if (n === 3) break;
+      t.mock.timers.tick(19_000);
+      page.asked = [];
+      assert.equal(await look(), "gone", "too soon: it says that it opens by itself, and it will");
+      assert.deepEqual(page.asked, [], "the file that is gone is not asked for meanwhile");
+      t.mock.timers.tick(1_000);
+      // The site must still answer with the new release, and have its files.
+      page.files[NEW] = gone;
+      assert.equal(await look(), "gone");
+      page.files[NEW] = () => file();
+    }
+    for (let i = 0; i < 5; i++) {
+      assert.equal(await look(), "stuck");
+      t.mock.timers.tick(60_000);
+    }
+    assert.equal(page.did.length, 3);
+    // Yet another release is a new chance.
+    page.site = serving("index-newer123.js");
+    page.files["/assets/index-newer123.js"] = () => file();
+    assert.equal(await look(), "reloading");
+  });
+}
+
+test("the tries for a release are used up, and the page's own file is there after all: one reload for that", async () => {
+  open({}, { site: serving("index-new12345.js"), store: { "hookka-reloaded-for:/assets/index-new12345.js": "1 2 3" } });
+  assert.equal(await m.lookForPage(failed(PAY), here), "reloading");
+  assert.equal(await m.lookForPage(failed(PAY), here), "stuck");
+  page.files[PAY] = dropped;
+  assert.equal(await m.lookForPage(failed(PAY), here), "weak");
   assert.deepEqual(page.did, ["reload"]);
 });
 
