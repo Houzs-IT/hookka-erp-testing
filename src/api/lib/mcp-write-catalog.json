@@ -7108,7 +7108,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/grn/:id",
-   "audit": "route (before+after)",
+   "audit": "route (after only)",
    "deletesRows": {
     "tables": [
      "goods_in_transit",
@@ -7162,7 +7162,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/grn/:id",
-   "audit": "route (before+after)",
+   "audit": "route (after only)",
    "tier": "normal",
    "reason": ""
   },
@@ -13826,7 +13826,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/purchase-orders/:id",
-   "audit": "route (before+after)",
+   "audit": "route (after only)",
    "deletesRows": {
     "tables": [
      "purchase_order_items"
@@ -15316,7 +15316,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/sales-orders/:id",
-   "audit": "route (before+after)",
+   "audit": "route (after only)",
    "deletesRows": {
     "tables": [
      "fg_units",
@@ -15363,7 +15363,7 @@
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/sales-orders/:id",
-   "audit": "route (before+after)",
+   "audit": "route (after only)",
    "tier": "normal",
    "reason": ""
   },
