@@ -13,7 +13,7 @@
 // ---------------------------------------------------------------------------
 import test from "node:test";
 import assert from "node:assert/strict";
-import { makeLedgerDb, mountAccounting, post, visible, balances, bankMatchedEditError } from "./_ledger-mock.mjs";
+import { makeLedgerDb, mountAccounting, post, movingClock, visible, balances, bankMatchedEditError } from "./_ledger-mock.mjs";
 
 function seedPostedVoucher(db, { id = "pv-1", pvNo = "HPV-2607-001", payFrom = "310-0001", expense = "900-0001", totalSen = 30000 } = {}) {
   db.st.vouchers.push({ id, pvNo, status: "POSTED", approvalState: "APPROVED", pvKind: null, payFrom, totalSen, date: "2026-07-10", payee: "Vendor" });
@@ -26,7 +26,8 @@ function seedPostedVoucher(db, { id = "pv-1", pvNo = "HPV-2607-001", payFrom = "
 }
 const edit = (lines, payFrom = "310-0001") => ({ date: "2026-07-10", payee: "Vendor", description: "Repairs", payFrom, lines });
 
-test("voucher: edit moves the bank match, split and tick; a matched voucher keeps its bank side; unvoid brings back the edit", async () => {
+test("voucher: edit moves the bank match, split and tick; a matched voucher keeps its bank side; unvoid brings back the edit", async (t) => {
+  movingClock(t);
   const db = makeLedgerDb();
   const app = mountAccounting(db);
   const { id, bankLegId } = seedPostedVoucher(db);
