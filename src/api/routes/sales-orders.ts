@@ -15,6 +15,7 @@ import { parseRepairScope } from "../../lib/repair-scope";
 import {
   DEAD_STOCK_RACE_ERROR, ensureDeadStockTable, isDeadStockRace, loadDeadStockDays, loadDeadStockOrderIds, NOT_DEAD_STOCK_SQL,
 } from "../lib/dead-stock-marks";
+import { HEADER_ORDER_STANDS_SQL } from "../lib/do-header-order";
 import { selfApplyForRead } from "../lib/self-apply";
 import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
@@ -3202,7 +3203,7 @@ app.get("/:id", async (c) => {
     `SELECT DISTINCT d.id, d.doNo, d.status,
             d.driverName, d.hookkaExpectedDD, d.dispatchedAt, d.deliveredAt
        FROM delivery_orders d
-      WHERE d.salesOrderId = ?
+      WHERE (d.salesOrderId = ? AND ${HEADER_ORDER_STANDS_SQL})
          OR d.id IN (
               SELECT di.deliveryOrderId
                 FROM delivery_order_items di
@@ -4970,7 +4971,7 @@ app.patch("/:id/hub", async (c) => {
            FROM delivery_orders d
           WHERE d.status IN ('LOADED','IN_TRANSIT','DELIVERED','INVOICED')
             AND (
-                  d.salesOrderId = ?
+                  (d.salesOrderId = ? AND ${HEADER_ORDER_STANDS_SQL})
                OR d.id IN (
                     SELECT di.deliveryOrderId
                       FROM delivery_order_items di
@@ -5074,7 +5075,7 @@ app.patch("/:id/hub", async (c) => {
            FROM delivery_orders d
           WHERE d.status NOT IN ('LOADED','IN_TRANSIT','DELIVERED','INVOICED')
             AND (
-                  d.salesOrderId = ?
+                  (d.salesOrderId = ? AND ${HEADER_ORDER_STANDS_SQL})
                OR d.id IN (
                     SELECT di.deliveryOrderId
                       FROM delivery_order_items di
@@ -5677,7 +5678,7 @@ app.patch("/:id/customer", async (c) => {
            FROM delivery_orders d
           WHERE d.status IN ('LOADED','IN_TRANSIT','DELIVERED','INVOICED')
             AND (
-                  d.salesOrderId = ?
+                  (d.salesOrderId = ? AND ${HEADER_ORDER_STANDS_SQL})
                OR d.id IN (
                     SELECT di.deliveryOrderId
                       FROM delivery_order_items di
@@ -5707,7 +5708,7 @@ app.patch("/:id/customer", async (c) => {
            FROM delivery_orders d
           WHERE d.status = 'DRAFT'
             AND (
-                  d.salesOrderId = ?
+                  (d.salesOrderId = ? AND ${HEADER_ORDER_STANDS_SQL})
                OR d.id IN (
                     SELECT di.deliveryOrderId
                       FROM delivery_order_items di

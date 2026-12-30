@@ -35,7 +35,7 @@ import { AGE_COLOURS, F, dayMon, docAmt, monYear, rm, tile } from "./fin-format"
 
 type AgingResp = { success?: boolean; error?: string; data?: { ar?: ARAgingEntry[]; ap?: APAgingEntry[]; arOpeningCredits?: OpeningCredits } };
 type OtherResp = { success?: boolean; data?: { bills?: OtherPartyAgingBill[] } };
-type TfDraw = { drawSourceId: string; drawDate: string; dueDate: string; amountSen: number; interestSen: number; bankChargeSen: number; repaidSen: number; outstandingSen: number; paidSupplier: string };
+type TfDraw = { drawSourceId: string; drawNo?: string; drawDate: string; dueDate: string; amountSen: number; interestSen: number; bankChargeSen: number; repaidSen: number; outstandingSen: number; paidSupplier: string };
 type TfResp = { success?: boolean; data?: { sources?: { lenderName: string; accountCode: string; draws: TfDraw[] }[] } };
 type ArCtl = { controls: { code: string; balanceSen: number }[]; tradeControlSen: number; invoiceOutstandingSen: number; customerCounterSen: number; driftControlVsInvoicesSen: number; driftCounterVsInvoicesSen: number };
 type ApCtl = { controls: { code: string; balanceSen: number }[]; tradeControlSen: number; piOutstandingSen: number; netOutstandingSen?: number; driftControlVsPiSen: number };
@@ -104,7 +104,7 @@ export function AgingScreen({ side, onBack, nav, title }: { side: "debtor" | "cr
             buckets[mo] = d.outstandingSen;
             return {
               id: `f:${d.drawSourceId}`, name: src.lenderName, kind: "tf" as const, buckets, total: d.outstandingSen,
-              docs: [{ no: d.drawSourceId, date: d.drawDate, mo, amountSen: d.outstandingSen, due: d.dueDate }],
+              docs: [{ no: d.drawNo ?? d.drawSourceId, date: d.drawDate, mo, amountSen: d.outstandingSen, due: d.dueDate }],
               nextDue: d.dueDate, tf: { lender: src.lenderName, draw: d, repaid },
             };
           });
@@ -208,7 +208,7 @@ export function AgingScreen({ side, onBack, nav, title }: { side: "debtor" | "cr
         { key: "tf-int", l: "Interest", v: rm(d.interestSen), rail: "#C9A24B" },
         { key: "tf-chg", l: "Bank charges", v: rm(d.bankChargeSen), rail: "#C9A24B" },
         ...(d.repaidSen > 0 ? [{ key: "tf-rep", l: "Repaid so far", v: rm(d.repaidSen), rail: "#C9A24B" }] : []),
-        ...p.tf.repaid.map((r) => ({ key: `tf-r-${r.drawSourceId}`, l: `Repaid draw ${r.drawSourceId}`, s: `Drawn ${dayMon(r.drawDate)} · ${r.paidSupplier || ""}`.replace(/ · $/, ""), v: rm(r.amountSen), rail: "#C9A24B" })),
+        ...p.tf.repaid.map((r) => ({ key: `tf-r-${r.drawSourceId}`, l: `Repaid draw ${r.drawNo ?? r.drawSourceId}`, s: `Drawn ${dayMon(r.drawDate)} · ${r.paidSupplier || ""}`.replace(/ · $/, ""), v: rm(r.amountSen), rail: "#C9A24B" })),
       );
     }
     return lines;
@@ -276,7 +276,7 @@ export function AgingScreen({ side, onBack, nav, title }: { side: "debtor" | "cr
                   stBg={tone?.[2]}
                   rail={tone ? tone[1] : AGE_COLOURS[lastIdx]}
                   date={p.nextDue ? `Next due ${dayMon(p.nextDue)}` : undefined}
-                  party={p.kind === "tf" ? `${p.name} · ${p.tf?.draw.drawSourceId ?? ""}` : p.name}
+                  party={p.kind === "tf" ? `${p.name} · ${p.tf?.draw.drawNo ?? p.tf?.draw.drawSourceId ?? ""}` : p.name}
                   aria={p.name}
                   refs={p.buckets.flatMap((v, i): DocRef[] => (v ? [{ k: AGING_BUCKETS[i].label, v: rm(v) }] : []))}
                   stack={p.buckets.map((v) => ({ w: (Math.max(0, v) / Math.max(1, p.total)) * 100, c: "" })).map((x, i) => ({ ...x, c: AGE_COLOURS[i] }))}

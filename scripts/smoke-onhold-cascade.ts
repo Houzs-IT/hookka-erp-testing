@@ -1,8 +1,8 @@
 // ============================================================================
-// test-onhold-cascade.ts — SO ON_HOLD / RESUME smoke test.
+// smoke-onhold-cascade.ts — SO ON_HOLD / RESUME smoke test.
 //
-// Exercises the full cascade end-to-end against a running API (REMOTE by
-// default). Flow:
+// Exercises the full cascade end-to-end against a running API. It signs in and
+// writes test orders there, so it has no default site and no default account. Flow:
 //   1. POST login → get auth cookie.
 //   2. Pick any existing Customer + Product so we don't need to seed those.
 //   3. POST /api/sales-orders → create a tiny DRAFT SO with one line item.
@@ -16,13 +16,23 @@
 //      D1 FK cascade takes the items + POs along).
 //
 // Usage:
-//   npx tsx scripts/test-onhold-cascade.ts              # REMOTE (default)
-//   BASE_URL=http://localhost:8788 npx tsx scripts/test-onhold-cascade.ts
+//   BASE_URL=http://localhost:8788 ADMIN_EMAIL=... ADMIN_PASSWORD=... npx tsx scripts/smoke-onhold-cascade.ts
+//
+// Not named like a test on purpose: a bare `node --test` must not pick it up.
 // ============================================================================
 
-const BASE_URL = process.env.BASE_URL ?? "https://hookka-erp-testing.pages.dev";
-const EMAIL = process.env.ADMIN_EMAIL ?? "weisiang329@gmail.com";
-const PASSWORD = process.env.ADMIN_PASSWORD ?? "";
+function required(name: string): string {
+  const value = process.env[name];
+  if (!value) {
+    console.error(`Set ${name}. This script signs in and writes test orders, so it has no default.`);
+    process.exit(1);
+  }
+  return value;
+}
+
+const BASE_URL = required("BASE_URL");
+const EMAIL = required("ADMIN_EMAIL");
+const PASSWORD = required("ADMIN_PASSWORD");
 
 type AnyRec = Record<string, unknown>;
 

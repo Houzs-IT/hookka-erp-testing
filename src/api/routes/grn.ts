@@ -31,6 +31,7 @@ import { makeLedgerEntry } from "../../lib/costing";
 import { emitAudit } from "../lib/audit";
 import { inOneTransaction, lockReceiptLines } from "../lib/purchase-return-claim";
 import { ensurePurchaseReturnTables } from "../lib/purchase-return-create";
+import { draftHold } from "../lib/pi-draft-holds";
 import { learnSupplierBindings } from "../lib/supplier-binding-learn";
 import { getOrgId } from "../lib/tenant";
 import { availableQty as computeAvailableQty, clampDecrement } from "../../lib/convert-chain";
@@ -1005,17 +1006,25 @@ const GRN_BILLED_RACE_ERROR =
   "A purchase invoice billed these goods a moment ago, so nothing was changed. Void that invoice first, then cancel this receipt.";
 
 /** The invoices that still bill a receipt: made from it, or linked to one of its lines. */
-async function invoicesOnGrn(db: D1Database, grnId: string): Promise<string[]> {
+async function invoicesOnGrn(db: D1Database, grnId: string): Promise<Array<{ no: string; status: string }>> {
   const res = await db
     .prepare(
-      `SELECT piNo AS "no" FROM purchase_invoices
+      `SELECT piNo AS "no", status AS "status" FROM purchase_invoices
         WHERE status != 'CANCELLED' AND (grn_id = ? OR id IN
           (SELECT pii.pi_id FROM purchase_invoice_items pii JOIN grn_items gi ON CAST(gi.id AS TEXT) = pii.grn_item_id WHERE gi.grnId = ?))
         ORDER BY piNo`,
     )
     .bind(grnId, grnId)
-    .all<{ no: string }>();
-  return (res.results ?? []).map((r) => r.no);
+    .all<{ no: string; status: string }>();
+  return res.results ?? [];
+}
+
+/** What to do with them: a draft can't be voided, only deleted. */
+function clearInvoices(invoices: Array<{ no: string; status: string }>): string {
+  const drafts = invoices.filter((i) => i.status === "DRAFT").map((i) => i.no);
+  if (drafts.length === 0) return `Void ${invoices.length > 1 ? "those invoices" : "that invoice"} first, on the invoice's page`;
+  const posted = invoices.filter((i) => i.status !== "DRAFT").map((i) => i.no);
+  return `Delete draft invoice ${drafts.join(", ")}${posted.length ? ` and void ${posted.join(", ")}` : ""} first, on the invoice's page`;
 }
 
 function grnStatusGuard(db: D1Database, grnId: string, expected: string): D1PreparedStatement {
@@ -2322,7 +2331,7 @@ app.put("/:id", async (c) => {
         // beats N per-line ones.
         if (isGrnFullyLockedByDownstreamPi(existingItems)) {
           return c.json(
-            { success: false, error: grnLockedByDownstreamPiError() },
+            { success: false, error: grnLockedByDownstreamPiError() + (await draftHold(c.var.DB, { grnItemIds: existingItems.map((i) => String(i.id)) }, null)) },
             409,
           );
         }
@@ -2390,7 +2399,8 @@ app.put("/:id", async (c) => {
             invoicedQty: invoiced,
           });
           if (!guard.ok) {
-            return c.json({ success: false, error: guard.error }, 409);
+            const hold = invoiced > 0 ? await draftHold(c.var.DB, { grnItemIds: [String(ex.id)] }, null) : "";
+            return c.json({ success: false, error: guard.error + hold }, 409);
           }
           const delta = guard.delta;
           // Rewrite the line's accepted qty (+ received, to keep them coherent)
@@ -2886,7 +2896,7 @@ app.post("/:id/cancel", async (c) => {
     const invoicedLines = items.filter((it) => grnLineInvoicedQty(it) > 0);
     const billedOn = await invoicesOnGrn(c.var.DB, id);
     if (invoicedLines.length > 0 || billedOn.length > 0) {
-      const named = billedOn.length > 0 ? ` (${billedOn.join(", ")})` : "";
+      const named = billedOn.length > 0 ? ` (${billedOn.map((i) => i.no).join(", ")})` : "";
       const qtys = invoicedLines
         .map((it) => `${it.materialName || it.materialCode || "line"} × ${grnLineInvoicedQty(it)}`)
         .join(", ");
@@ -2896,7 +2906,7 @@ app.post("/:id/cancel", async (c) => {
           error:
             `This goods receipt is still billed on ${billedOn.length > 1 ? "purchase invoices" : "a purchase invoice"}${named}` +
             (qtys ? ` — ${qtys} invoiced` : "") +
-            `. Void ${billedOn.length > 1 ? "those invoices" : "that invoice"} first, on the invoice's page, and then this receipt can be cancelled.`,
+            `. ${clearInvoices(billedOn)}, and then this receipt can be cancelled.`,
         },
         409,
       );
@@ -3055,7 +3065,7 @@ app.delete("/:id", async (c) => {
       return c.json(
         {
           success: false,
-          error: `This goods receipt has been invoiced (${billedOn.join(", ")}). Void that invoice, or delete it if it is a draft, before deleting the GRN.`,
+          error: `This goods receipt has been invoiced (${billedOn.map((i) => i.no).join(", ")}). Void that invoice, or delete it if it is a draft, before deleting the GRN.`,
         },
         409,
       );

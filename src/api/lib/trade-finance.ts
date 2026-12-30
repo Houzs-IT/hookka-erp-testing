@@ -101,6 +101,25 @@ export async function saveTfSources(db: DB, sources: TfSource[]): Promise<void> 
     .run();
 }
 
+// A supplier payment draws under its own number; the others draw under an internal id.
+async function numberDraws<T extends { draws: TfDraw[] }>(db: DB, derived: T): Promise<T> {
+  const ids = derived.draws.map((d) => d.drawSourceId);
+  const nos = new Map<string, string>();
+  for (const [table, column] of [["payment_vouchers", "pv_no"], ["journal_entries", "entry_no"], ["official_receipts", "or_no"], ["fund_transfers", "transfer_no"]]) {
+    for (let i = 0; i < ids.length; i += 200) {
+      const part = ids.slice(i, i + 200);
+      const res = await db
+        .prepare(`SELECT id, ${column} AS "no" FROM ${table} WHERE id IN (${part.map(() => "?").join(",")})`)
+        .bind(...part)
+        .all<{ id: string; no: string | null }>()
+        .catch(() => ({ results: [] as { id: string; no: string | null }[] })); // a table not created yet
+      for (const r of res.results ?? []) if (r.no) nos.set(String(r.id), r.no);
+    }
+  }
+  for (const d of derived.draws) d.drawNo = nos.get(d.drawSourceId) ?? d.drawSourceId;
+  return derived;
+}
+
 // The ONE derivation every reader shares (aging section, TF endpoint, the
 // repayment branch's outstanding check) — so no two surfaces can disagree.
 // Also SELF-HEALS: a ledger-derived draw with no meta row gets one, due date
@@ -184,7 +203,7 @@ export async function loadTfDrawsAt(
   } catch {
     /* very old DB without the table — allocs already cover it */
   }
-  return deriveDraws(legs, metas, allocs, repayNos);
+  return numberDraws(db, deriveDraws(legs, metas, allocs, repayNos));
 }
 
 async function loadTfDrawsUntimed(
@@ -261,7 +280,7 @@ async function loadTfDrawsUntimed(
   derived.draws.sort(
     (a, b) => (a.dueDate || "9999").localeCompare(b.dueDate || "9999") || a.drawDate.localeCompare(b.drawDate),
   );
-  return derived;
+  return numberDraws(db, derived);
 }
 export const loadTfDraws = timedFn("tf-draws", loadTfDrawsUntimed);
 

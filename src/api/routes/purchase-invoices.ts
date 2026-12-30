@@ -47,6 +47,7 @@ import { buildPiApprovalLegs } from "../../lib/pi-posting";
 import { isPiEditable, piEditBlockedError } from "../../lib/purchase-edit-rules";
 import { ensurePurchaseReturnTables, loadGrnReturnedBeforeBilling } from "../lib/purchase-return-create";
 import { billReceiptLine, chargedGoods, claimAgainst, DEBIT_NOTES_CHANGED, debitNoteGuardStatements, isDebitNotesChanged, inOneTransaction, isReceiptReturned, loadReturnedGoods, lockReceiptLines, RECEIPT_RETURNED_ERROR, receiptRoomStatements, returnsOffReceipt, returnsWithDebitNote, roundReturnQty } from "../lib/purchase-return-claim";
+import { draftHold } from "../lib/pi-draft-holds";
 import { INVOICE_CHANGED, invoiceHasChanged, InvoiceRefused, invoiceUnchangedStatements, isInvoiceChanged } from "../lib/pi-save-guard";
 import { addedWithoutReceipt, linkAddedLines, linkInvoiceToReceipts, loadReceiptLines, planReceiptLinks, shareMoney } from "../lib/pi-receipt-link";
 import { docNoGuardStatements, holdDocNoLock, isDocNoTaken } from "../lib/doc-no-guard";
@@ -902,7 +903,7 @@ async function buildGrnReconsumeStatements(
     if (roundReturnQty(invoiced + qty - accepted) > 0) {
       return {
         ok: false,
-        error: `Line "${name}": another invoice has billed this goods receipt since the void — only ${roundReturnQty(accepted - invoiced)} of the ${roundReturnQty(qty)} needed is still available (received ${roundReturnQty(accepted)}, already billed ${roundReturnQty(invoiced)}).`,
+        error: `Line "${name}": another invoice has billed this goods receipt since the void — only ${roundReturnQty(accepted - invoiced)} of the ${roundReturnQty(qty)} needed is still available (received ${roundReturnQty(accepted)}, already billed ${roundReturnQty(invoiced)}).${await draftHold(db, { grnItemIds: [giId] }, piId)}`,
       };
     }
     const back = returned.get(giId) ?? 0;
@@ -947,7 +948,7 @@ async function checkInvoicedQtyCeilingAfterEdit(
   db: D1Database,
   piId: string,
   newRows: Array<{ grnItemId: string | null; qty: number; materialName: string; materialCode?: string | null }>,
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<{ ok: true } | { ok: false; error: string; name: string; remaining?: number }> {
   // Same material as the GRN line, checked per row before the qty ceiling.
   // A row the edit leaves as it was (same GRN line, same code) is not
   // re-judged, so an older invoice saved before this rule stays editable.
@@ -967,7 +968,7 @@ async function checkInvoicedQtyCeilingAfterEdit(
       .bind(r.grnItemId)
       .first<{ materialCode?: string | null; material_code?: string | null; materialName?: string | null }>();
     const bad = g ? piGrnMaterialMismatch(r, g) : null;
-    if (bad) return { ok: false, error: bad };
+    if (bad) return { ok: false, error: bad, name: r.materialName };
   }
   // New requested qty per GRN line.
   const newByGrnItem = new Map<string, { qty: number; name: string }>();
@@ -1009,7 +1010,8 @@ async function checkInvoicedQtyCeilingAfterEdit(
     if (!gi) {
       return {
         ok: false,
-        error: `Line "${name}" references a goods-receipt line (${giId}) that no longer exists.`,
+        name,
+        error: `Line "${name}": its goods receipt line no longer exists. Delete this draft, then bill the order again.`,
       };
     }
     // HK-0096 — goods returned off the GRN before billing are not billable.
@@ -1023,7 +1025,9 @@ async function checkInvoicedQtyCeilingAfterEdit(
     if (roundReturnQty(newQty) > remaining) {
       return {
         ok: false,
-        error: `Line "${name}": invoicing ${roundReturnQty(newQty)} would exceed the ${remaining} still available on its goods receipt (received ${roundReturnQty(accepted)}, billed elsewhere ${otherPIs}). Keep this line at ${remaining}, and bill the rest on a new invoice once it has been received.`,
+        name,
+        remaining,
+        error: `Line "${name}": invoicing ${roundReturnQty(newQty)} would exceed the ${remaining} still available on its goods receipt (received ${roundReturnQty(accepted)}, billed elsewhere ${otherPIs}). Keep this line at ${remaining}, and bill the rest on a new invoice once it has been received.${await draftHold(db, { grnItemIds: [giId] }, piId)}`,
       };
     }
   }
@@ -1426,6 +1430,25 @@ async function otherInvoicesOn(db: D1Database, poId: string, piId: string, code:
 }
 
 /**
+ * The next step for an invoice that is already refused as it was saved. `lower` says how to bring it within the limit
+ * while some quantity is still allowed; null when nothing is, so no edit can save.
+ */
+async function voidAndBillAgain(db: D1Database, piId: string, why: string, lower: string | null): Promise<string> {
+  await ensurePurchaseReturnTables(db);
+  const notes = await returnsWithDebitNote(db, piId);
+  if (!lower) {
+    const next = notes.length
+      ? `A debit note was issued from it (${notes.join(", ")}), so it cannot be voided either: ask finance.`
+      : "Void this invoice, then bill the order again.";
+    return `${why}, so it cannot be edited and nothing was saved. ${next}`;
+  }
+  const otherwise = notes.length
+    ? `A debit note was issued from this invoice (${notes.join(", ")}), so it cannot be voided: if that does not save, ask finance.`
+    : "If the whole bill is wrong, void this invoice, then bill the order again.";
+  return `${why}, so nothing was saved. ${lower} ${otherwise}`;
+}
+
+/**
  * An order's billed quantity, checked again inside the save that makes an invoice count: confirm, restore, and a
  * change to a confirmed one. The check when it was made was a look at that moment, and a draft can lie around while
  * another invoice bills the same goods. Same ceiling as then; the other drafts do not count here, or two drafts for the
@@ -1676,6 +1699,7 @@ export async function checkPoRemaining(
     .prepare("SELECT poNo FROM purchase_orders WHERE id = ?")
     .bind(poId)
     .first<{ poNo?: string | null }>();
+  const hold = confirmedOnly ? "" : await draftHold(db, { poId, code: line?.code ?? "" }, excludePiId ?? null);
   return {
     ok: false,
     error: poCeilingError({
@@ -1687,7 +1711,7 @@ export async function checkPoRemaining(
       remaining: guard.available,
       ceiling: roundReturnQty(line?.qty),
       invoiced: roundReturnQty(invoiced.get(guard.ref)),
-    }),
+    }) + hold,
     over: {
       name: line?.name || "this line",
       code: line?.code ?? "",
@@ -1975,7 +1999,8 @@ app.post("/", idempotent(), async (c) => {
       }
       const guard = checkConvertAvailability([...lines.values()]);
       if (!guard.ok) {
-        return c.json({ success: false, error: guard.error }, 409);
+        const full = [...lines].filter(([, l]) => !checkConvertAvailability([l]).ok).map(([id]) => id);
+        return c.json({ success: false, error: guard.error + (await draftHold(db, { grnItemIds: full }, null)) }, 409);
       }
 
       // ── AND the purchase order's own ceiling (BUG-2026-08-07-003) ────────
@@ -2823,8 +2848,17 @@ app.put("/:id", async (c) => {
         ceilGuard = await checkInvoicedQtyCeilingAfterEdit(db, id, spread);
       }
     }
+    // An invoice that is already refused as it was saved (before the limits existed) can't be put right by editing it.
+    const posted = existing.status !== "DRAFT";
     if (!ceilGuard.ok) {
-      return c.json({ success: false, error: ceilGuard.error }, 409);
+      const asSaved = oldPiLines.map((l) => ({ grnItemId: l.grnItemId ?? l.grn_item_id ?? null, qty: Number(l.qty) || 0, materialName: l.materialName ?? l.material_name ?? "line", materialCode: l.materialCode ?? l.material_code ?? null }));
+      const stored = posted ? await checkInvoicedQtyCeilingAfterEdit(db, id, asSaved) : null;
+      let error = ceilGuard.error;
+      if (stored && !stored.ok) {
+        const lower = (stored.remaining ?? 0) > 0 ? `Lower "${stored.name}" to ${stored.remaining} on this invoice and save again.` : null;
+        error = await voidAndBillAgain(db, id, `This invoice no longer matches its goods receipt ("${stored.name}")`, lower);
+      }
+      return c.json({ success: false, error }, 409);
     }
     // A debit note took goods off this invoice: it must go on charging for them.
     await ensurePurchaseReturnTables(db);
@@ -2877,9 +2911,25 @@ app.put("/:id", async (c) => {
     }
     for (const [poId, rows] of byPo) {
       const poGuard = await checkPoRemaining(db, poId, rows, id);
-      if (!poGuard.ok) {
-        return c.json({ success: false, error: poGuard.error }, 409);
+      if (poGuard.ok) continue;
+      const saved = oldPiLines.filter((l) => String(l.poId ?? l.po_id ?? editPoId) === poId);
+      // HK-0149: a line billed in another unit counts the order's share it covers, as poGuardRow does.
+      const asSaved = saved.map((l) => ({ materialCode: l.materialCode ?? l.material_code ?? null, qty: Number(l.uom ? l.poQty ?? l.po_qty : l.qty) || 0, poItemId: l.poItemId ?? l.po_item_id ?? null, name: l.materialName ?? l.material_name }));
+      const stored = posted ? await checkPoRemaining(db, poId, asSaved, id, true) : null;
+      let error = poGuard.error;
+      if (stored && !stored.ok && stored.over) {
+        const { code, name: itemName, poNo, remaining } = stored.over;
+        const item = code || itemName;
+        const others = await otherInvoicesOn(db, poId, id, code);
+        const inOtherUnit = saved.some((l) => l.uom && (!code || (l.materialCode ?? l.material_code) === code));
+        let lower: string | null = null;
+        if (remaining > 0) {
+          lower = inOtherUnit ? `Lower the quantity "${item}" covers on the order to ${remaining} and save again.` : `Lower "${item}" to ${remaining} on this invoice and save again.`;
+          lower += await draftHold(db, { poId, code }, id);
+        }
+        error = await voidAndBillAgain(db, id, `This invoice bills more than order ${poNo ?? "it was made from"} allows for "${item}"${others.length ? ` (also billed on ${others.join(", ")})` : ""}`, lower);
       }
+      return c.json({ success: false, error }, 409);
     }
   }
 
