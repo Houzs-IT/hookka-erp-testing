@@ -97,10 +97,10 @@ Owns the buy-side document chain: **Purchase Orders** (PO) → **Goods Receipt N
 | `app.post("/")` (PO create) | `src/api/routes/purchase-orders.ts:545` | PO create; `body.status` limited to DRAFT / SUBMITTED / CONFIRMED |
 | `app.put("/:id")` (PO edit) | `src/api/routes/purchase-orders.ts:885` | PO edit + status lifecycle |
 | `ensurePendingMigrations` (PO) | `src/api/routes/purchase-orders.ts:1271` | Runtime column self-apply |
-| `buildGRNStockStatements` | `src/api/routes/grn.ts:642` | Stock + cost_ledger statements for the post's own batch (T-006 R3) |
+| `buildGRNStockStatements` | `src/api/routes/grn.ts:654` | Stock + cost_ledger statements for the post's own batch (T-006 R3) |
 | `buildPoReceiptStatements` | `src/api/routes/grn.ts:1137` | Guarded PO counter bump + PO status → RECEIVED/PARTIAL_RECEIVED, in the post's batch |
-| `buildPostedGRNStockAdjustment` | `src/api/routes/grn.ts:794` | Compensating DELTA for POSTED-line edit |
-| `poCounterIncrements` | `src/api/routes/grn.ts:938` | PO line receivedQty += qty with the 110% ceiling in the UPDATE (T-006 R2) |
+| `buildPostedGRNStockAdjustment` | `src/api/routes/grn.ts:806` | Compensating DELTA for POSTED-line edit |
+| `poCounterIncrements` | `src/api/routes/grn.ts:950` | PO line receivedQty += qty with the 110% ceiling in the UPDATE (T-006 R2) |
 | `restorePOReceivedQtyForGRN` | `src/api/routes/grn.ts:1421` | Un-post/cancel/delete: give back PO qty |
 | `resolveRmForGRNItem` | `src/api/routes/grn.ts:591` | Resolve GRN line → raw_material |
 | `app.post("/")` (GRN create) | `src/api/routes/grn.ts:1611` | GRN create; status derived from arrival |

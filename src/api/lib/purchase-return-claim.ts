@@ -287,8 +287,8 @@ export const RECEIPT_RETURNED_ERROR =
 const OFF_RECEIPT = "COALESCE(pr.purchase_invoice_id, '') = ''";
 
 /**
- * What a receipt line holds, in capitals: SQL over `gi` (grn_items) and `poi`, its purchase order line. A receipt made
- * from an order stores the supplier's code or none, so the order's own code is asked first.
+ * What a receipt line holds, in capitals: SQL over `gi` (grn_items) and `poi`, its purchase order line. An older receipt
+ * made from an order stores the supplier's code or none, so the order's own code is asked first.
  */
 export const RECEIPT_MATERIAL_SQL =
   "UPPER(COALESCE(NULLIF(TRIM(poi.materialCode), ''), NULLIF(TRIM(gi.materialCode), ''), SPLIT_PART(TRIM(gi.materialName), ' - ', 1)))";

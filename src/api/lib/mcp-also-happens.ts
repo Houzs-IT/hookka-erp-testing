@@ -123,6 +123,8 @@ const EFFECTS: Record<string, Effects> = {
   "PUT /api/service-orders/:id/status": (sent, before) => [
     sent.status === "CANCELLED" && before?.mode === "REPRODUCE" && "The production orders for its replacement goods are cancelled too.",
     sent.status === "CANCELLED" && before?.mode === "STOCK_SWAP" && "The pieces set aside for it go back into stock.",
+    before?.status === "CANCELLED" && before.mode === "REPRODUCE" && "The production orders that its cancel stopped go back to where they were.",
+    before?.status === "CANCELLED" && before.mode === "STOCK_SWAP" && "The pieces are set aside from stock again. If they have been used since, this is refused.",
   ],
   "POST /api/rd-projects/:id/issuances": MATERIAL_OUT,
   "POST /api/rd-projects/:id/issuances/batch": MATERIAL_OUT,

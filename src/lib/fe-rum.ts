@@ -183,9 +183,10 @@ export function reportApiCall(opts: {
   // read as "a 40s request happened", which is a different lie.
   if (duration > MAX_PLAUSIBLE_CALL_MS) return;
 
-  // Any answer in the 2xx/3xx range proves the page is getting data, a fast one
-  // too. Marked before fast calls are dropped below (BUG-2026-12-25-958).
-  if (status >= 200 && status < 400) markRouteAlive();
+  // Any answer proves the page is not waiting, a fast one too, and a refusal as well: a
+  // wrong password on the sign-in page is no "stuck for 15 seconds". Only no answer or a
+  // broken server leaves it waiting. Marked before fast calls are dropped below (BUG-2026-12-25-958).
+  if (status >= 200 && status < 500) markRouteAlive();
 
   // Nobody waits in front of a locked phone or another tab.
   const now = performance.now();
@@ -473,6 +474,9 @@ const errorEvent = (msg: string, stack: string): RumEvent => ({
   ts: Date.now(),
 });
 
+/** Chrome's own "Translate" is on: it replaces React's text, a known way to break a screen (insertBefore / removeChild). */
+const translated = (): boolean => typeof document !== "undefined" && /\btranslated-(ltr|rtl)\b/.test(document.documentElement?.className ?? "");
+
 /**
  * A page that broke without the browser saying so: React catches the crash behind "Something went wrong",
  * and a missing build file ends in a reload. Neither reaches the listeners below. Sent at once, since a
@@ -480,7 +484,7 @@ const errorEvent = (msg: string, stack: string): RumEvent => ({
  */
 export function reportPageBroken(what: string, err?: unknown): void {
   const e = err instanceof Error ? err : null;
-  pushEvent(errorEvent(e ? `${what}: ${e.message}` : what, e?.stack ?? ""));
+  pushEvent(errorEvent(`${translated() ? "[page translated] " : ""}${e ? `${what}: ${e.message}` : what}`, e?.stack ?? ""));
   void flush();
 }
 

@@ -590,8 +590,9 @@ async function fetchGRN(db: D1Database, id: string) {
 // ---------------------------------------------------------------------------
 // Resolve a GRN line to the underlying RawMaterial row. Tries, in order:
 //   1. Split materialName on " - " — newer POs encode "itemCode - desc".
-//   2. Map materialCode (= supplierSku) via supplier_material_bindings.
-//   3. Fall back to description match.
+//   2. materialCode is our own item code (a line received against an order).
+//   3. Map materialCode (= supplierSku) via supplier_material_bindings.
+//   4. Fall back to description match.
 // ---------------------------------------------------------------------------
 export async function resolveRmForGRNItem(
   db: D1Database,
@@ -613,6 +614,12 @@ export async function resolveRmForGRNItem(
   }
 
   if (materialCode) {
+    // A line received against an order carries our own item code.
+    const own = await db
+      .prepare("SELECT id, itemCode, description, balanceQty FROM raw_materials WHERE itemCode = ? LIMIT 1")
+      .bind(materialCode)
+      .first<RawMaterialRow>();
+    if (own) return own;
     const binding = await db
       .prepare(
         "SELECT materialCode, supplierSku FROM supplier_material_bindings WHERE supplierSku = ? LIMIT 1",
@@ -1878,7 +1885,7 @@ app.post("/", idempotent(), async (c) => {
           // The line actually resolved wins: a stale client id that fell back to
           // the index must not be saved beside another line's material.
           poItemId: poItem?.id ?? ((item.poItemId ?? "").trim() || null),
-          materialCode: poItem?.material_code || poItem?.supplierSKU || "",
+          materialCode: (poItem as { materialCode?: string | null } | undefined)?.materialCode || poItem?.supplierSKU || "",
           materialName: poItem?.materialName ?? "",
           orderedQty: poItem?.quantity ?? 0,
           receivedQty: item.receivedQty,

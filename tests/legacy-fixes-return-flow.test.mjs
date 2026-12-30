@@ -59,10 +59,9 @@ test("Stock swap stays blocked in the mode list", () => {
   assert.equal(MODE_OPTIONS.find((m) => m.mode === "STOCK_SWAP").blocked, true);
 });
 
-test("undo-cancel copy for stock swap no longer says it fails", () => {
+test("undo-cancel copy for stock swap says when the undo is refused", () => {
   const t = confirmCopy("UNDO", { no: "S", mode: "STOCK_SWAP", preCancelStatus: "RESERVED" }, "").text;
-  assert.doesNotMatch(t, /fail/i);
-  assert.match(t, /reserved again only if the batch still has enough units/);
+  assert.match(t, /stock is reserved again\. If that stock has been used since, the undo is refused/);
 });
 
 test("Reproduce confirm copy mentions the pending approval request and that nothing is created", () => {

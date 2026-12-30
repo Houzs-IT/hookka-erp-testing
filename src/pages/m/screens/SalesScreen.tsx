@@ -63,6 +63,7 @@ import {
   SearchX,
 } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { partDelivered } from "@/lib/so-part-delivered";
 import {
   MobileHeader,
   FormSheet,
@@ -88,7 +89,7 @@ import {
 import { useDebounced } from "../lib/use-debounced";
 import { CHIP_ROW, CHIP_ROW_CLASS, CHIP_COUNT, chip as chipStyle, chipDot } from "../lib/control-styles";
 import { useResponsiveLayout } from "../lib/responsive-layout";
-import { activeFilterChips, soCountdown, soRefChips, soShortDate, soStage, SO_STAGES } from "../lib/so-card";
+import { activeFilterChips, soCountdown, soRefChips, soShortDate, soStage, soTotalQty, SO_STAGES } from "../lib/so-card";
 import { OPEN_CHIP, OPEN_STATUSES, chipMatches, emptyLast, localToday } from "../lib/so-filter-presets";
 import { ListCardShell } from "../components/ListCardShell";
 import { CARD_LABEL } from "../lib/list-card-styles";
@@ -261,6 +262,8 @@ export function SalesScreen() {
       return next;
     });
 
+  // Pieces already delivered per order number, as the computer's Sales list shows them.
+  const { data: gone } = useCachedJson<{ success?: boolean; delivered?: Record<string, number> }>("/api/sales-orders/delivery-progress");
   const today = localToday();
   const painted = useMoreRows(rows, `${chip}|${dq}|${JSON.stringify(filters)}|${sort?.key}:${sort?.dir}`);
   // Server pages are painted as they come and the next is asked for near the bottom; the full
@@ -272,6 +275,7 @@ export function SalesScreen() {
       today={today}
       key={str(r, "id", "companySO") || str(r, "companySO")}
       r={r}
+      part={partDelivered(str(r, "status"), gone?.delivered?.[soNumber(r)] ?? 0, soTotalQty(r) ?? 0)}
       onClick={() => navigate(`/m/sales/${encodeURIComponent(str(r, "id", "companySO", "companySOId"))}`)}
     />
   ));
@@ -861,10 +865,13 @@ function PhoneActiveFilters({
 function PhoneSoCard({
   r,
   today,
+  part,
   onClick,
 }: {
   r: Record<string, unknown>;
   today: string;
+  /** "1/5 delivered" while the rest is still here, else "". */
+  part: string;
   onClick: () => void;
 }) {
   const { pressed, handlers } = usePressed();
@@ -937,6 +944,7 @@ function PhoneSoCard({
               >
                 <span style={{ minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                   Stage <span style={{ fontWeight: 700, color: tint.fg }}>{label}</span>
+                  {part ? <span style={{ fontWeight: 600 }}> · {part}</span> : null}
                 </span>
                 <span style={{ flex: "none", whiteSpace: "nowrap" }}>
                   Stage {stage.n} of {stage.total}
@@ -981,7 +989,7 @@ function PhoneSoCard({
           ),
         }}
         right={{ label: "AMOUNT", value: money(total) }}
-        ariaLabel={`${code}, ${customer}, ${label}, ${money(total)}`}
+        ariaLabel={`${code}, ${customer}, ${label}${part ? `, ${part}` : ""}, ${money(total)}`}
         onOpen={onClick}
       />
     </div>
