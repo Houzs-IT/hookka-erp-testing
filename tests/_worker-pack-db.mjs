@@ -85,12 +85,13 @@ export function openPackDb() {
 }
 
 /** `wait` false: do not wait for the work an answer leaves behind it (waitUntil). */
-export function packApp(db, { wait = true } = {}) {
+/** `workerOnly`: a call with a worker token and no office sign-in, as from their phone. */
+export function packApp(db, { wait = true, workerOnly = false } = {}) {
   const app = new Hono();
   app.onError((e, c) => c.json({ success: false, error: String(e?.stack ?? e) }, 500));
   app.use("*", async (c, next) => {
     c.set("DB", db);
-    if (!c.req.path.startsWith("/api/worker/")) {
+    if (!c.req.path.startsWith("/api/worker/") && !(workerOnly && c.req.header("x-worker-token"))) {
       c.set("orgId", "hookka"); c.set("userId", "u1"); c.set("userRole", "SUPER_ADMIN");
     }
     await next();

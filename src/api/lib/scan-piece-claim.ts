@@ -256,6 +256,8 @@ export function completeWholeCardsStatements(
     today: string;
     /** Entered in the office: a date, no scan moment and no sticker. */
     byHand?: boolean;
+    /** The sticker stands for the whole step, not for one piece: no piece is kept for it. */
+    wholeStep?: boolean;
     abortIf: (condition: string, binds: unknown[]) => D1PreparedStatement;
   },
 ): D1PreparedStatement[] {
@@ -265,6 +267,7 @@ export function completeWholeCardsStatements(
   const old = cards.filter((c) => c.hasSlots);
   const pics = [one.id, one.name, two?.id ?? null, two?.name ?? ""];
   const at = p.byHand ? today : nowIso;
+  const keeps = !p.byHand && !p.wholeStep;
   /** The pieces a sticker is kept for: the scanned ones, else the first. */
   const bound = (c: (typeof cards)[number]) => c.scanned ?? [1];
   const slots = cards
@@ -273,7 +276,7 @@ export function completeWholeCardsStatements(
       Array.from({ length: c.pieces }, (_, i) => {
         const pieceNo = i + 1;
         if (c.scanned && !c.scanned.includes(pieceNo)) return [c.id, pieceNo, null, "", null, "", null, null, null];
-        const key = bound(c).includes(pieceNo) && !p.byHand ? `${c.productionOrderId}::${c.id}::${pieceNo}` : null;
+        const key = bound(c).includes(pieceNo) && keeps ? `${c.productionOrderId}::${c.id}::${pieceNo}` : null;
         return [c.id, pieceNo, ...pics, at, at, key];
       }),
     );
@@ -312,7 +315,7 @@ export function completeWholeCardsStatements(
         .bind(...pics, at, at, ...named.binds),
     );
     const kept = rows(old, bound);
-    if (!p.byHand) out.push(
+    if (keeps) out.push(
       db
         .prepare(
           `UPDATE piece_pics SET boundStickerKey =
