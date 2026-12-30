@@ -32,8 +32,8 @@ const EXISTING = {
 
 // Stored lines, in line order. FAB-01 line 1 is part-received in PCS (legacy).
 const STORED = [
-  { id: "poi-a", material_code: "FAB-01", unit: "PCS", receivedQty: 5 },
-  { id: "poi-b", material_code: "FAB-01", unit: "pcs", receivedQty: 0 },
+  { id: "poi-a", materialCode: "FAB-01", unit: "PCS", receivedQty: 5 },
+  { id: "poi-b", materialCode: "FAB-01", unit: "pcs", receivedQty: 0 },
 ];
 const RMS = [{ itemCode: "FAB-01", baseUOM: "MTR" }];
 

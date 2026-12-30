@@ -155,7 +155,7 @@ test("delivery return: a refused cancel records nothing", async () => {
 });
 
 const pr = (status) => [
-  [/FROM purchase_returns WHERE id/i, [{ id: "pr1", status, returnNo: "PR-1", purchase_invoice_id: "pi1", supplier_id: "s1" }]],
+  [/FROM purchase_returns WHERE id/i, [{ id: "pr1", status, returnNo: "PR-1", purchaseInvoiceId: "pi1", supplierId: "s1" }]],
   [/SUM\(line_total_sen\)/i, [{ total: 500 }]],
 ];
 
