@@ -169,10 +169,23 @@ const fieldOf = (key: string) => key.slice(key.lastIndexOf(".") + 1);
 
 function clean(value: unknown, hides: (field: string, value: unknown) => boolean): unknown {
   if (Array.isArray(value)) return value.map((v) => clean(v, hides));
+  if (typeof value === "string" && /^\s*[[{]/.test(value)) return cleanText(value, hides);
   if (!value || typeof value !== "object") return value;
   // A value that could not be read back is raw text, with no fields to tell apart.
   if ((value as { __unparseable?: unknown }).__unparseable) return { __unparseable: true };
   return Object.fromEntries(Object.entries(value).filter(([k, v]) => !hides(fieldOf(k), v)).map(([k, v]) => [k, clean(v, hides)]));
+}
+
+/** A list or record kept as text follows the same rule inside; other text stays as it is. */
+function cleanText(text: string, hides: (field: string, value: unknown) => boolean): string {
+  let stored: unknown;
+  try {
+    stored = JSON.parse(text);
+  } catch {
+    return text;
+  }
+  const left = JSON.stringify(clean(stored, hides));
+  return left === JSON.stringify(stored) ? text : left;
 }
 
 function without(value: unknown, rule: Rule): unknown {

@@ -291,6 +291,18 @@ test("an amount is told by its name, in every spelling, and other words are left
   for (const row of Object.values(await both("three-pl-vehicles", entry, []))) assert.deepEqual(row.after, plain);
 });
 
+test("a record kept as text follows the same rule inside", needsSqlite, async () => {
+  const entry = [
+    { config: '{ "legs": [{ "name": "Tall", "priceSen": 77321 }], "note": "x" }' },
+    { config: '[{"name":"Low","surchargeSen":77322}]', list: '[ 1, 2 ]', note: "[draft] Tall", broken: '{"name":' },
+  ];
+  for (const row of Object.values(await both("maintenance-config", entry, []))) {
+    assert.deepEqual(row.before, { config: '{"legs":[{"name":"Tall"}],"note":"x"}' });
+    assert.deepEqual(row.after, { ...entry[1], config: '[{"name":"Low"}]' });
+  }
+  for (const row of Object.values(await both("maintenance-config", entry, ["product-pricing"]))) assert.deepEqual([row.before, row.after], entry);
+});
+
 test("a file's area is read in both spellings", needsSqlite, async () => {
   for (const key of ["resourceType", "resource_type"]) {
     const entry = [null, { filename: "77311.pdf", [key]: "payment_voucher" }];
@@ -405,12 +417,12 @@ test("a search has an upper bound, says where it stopped, and a reader with noth
 // history-fields.ts or a place here.
 // ("meetings" is answered by the IT Hub, so its rule is not in this repo.)
 const NOTHING_LEFT_OUT = new Set([
-  "accounting", "admin", "agents", "announcements", "attendance", "bom-master-templates", "cash-flow",
+  "accounting", "admin", "announcements", "attendance", "bom-master-templates", "cash-flow",
   "cnc-templates", "component-boms", "consignment-notes", "consignment-orders", "consignments",
   "credit-notes", "customer-crm", "customer-maintenance", "customers", "debit-notes", "delivery-agent",
   "delivery-orders", "delivery-returns", "departments", "doc-import", "drivers", "e-invoices",
   "employee-advances", "equipment", "fg-units", "forecasts", "fx", "goods-in-transit", "grn", "inventory",
-  "invoices", "kv-config", "leaves", "lorries", "maintenance-logs", "mdm", "meetings", "mrp",
+  "invoices", "leaves", "lorries", "maintenance-logs", "mdm", "meetings", "mrp",
   "notifications", "order-pieces", "org-chart", "organisations", "outsource-issues", "outsource-piece",
   "packing-lists", "party-aliases", "pay-rules", "payments", "payroll", "payroll-hour-deductions",
   "payslips", "price-history", "product-costing", "production-leadtimes", "purchase-invoices",
@@ -418,12 +430,15 @@ const NOTHING_LEFT_OUT = new Set([
   "rd-projects", "rd-team-members", "reports", "sales-leads", "sales-orders", "scan-finance", "scan-po",
   "scan-queue", "scan-supplier", "scheduling", "service-cases", "sofa-combos", "stock-adjustments",
   "stock-allocations", "stock-count", "stock-value", "supplier-materials", "supplier-payments", "suppliers",
-  "three-pl-drivers", "three-way-match", "user-permissions", "users", "warehouse", "wip-times",
+  "three-pl-drivers", "three-way-match", "users", "warehouse", "wip-times",
   "worker-penalties", "working-hour-entries",
 ]);
+// Not part of this comparison: which of their entries a reader opens is decided separately.
+const DECIDED_SEPARATELY = ["agents", "kv-config", "user-permissions"];
 test("every module the AI connector writes under has been compared with its own route", () => {
   const { routes } = JSON.parse(readFileSync(new URL("../src/api/lib/mcp-write-catalog.json", import.meta.url), "utf8"));
   const modules = new Set(routes.filter((r) => r.tier !== "never").map((r) => r.module));
+  for (const m of DECIDED_SEPARATELY) assert.ok(modules.delete(m), m);
   assert.deepEqual([...modules].filter((m) => hasFieldRules(m) === NOTHING_LEFT_OUT.has(m)), []);
   assert.deepEqual([...NOTHING_LEFT_OUT].filter((m) => !modules.has(m)), []);
 });
