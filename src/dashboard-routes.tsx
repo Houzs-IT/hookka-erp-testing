@@ -10,6 +10,7 @@ import { PRODUCTION_ORDERS_ON } from "@/lib/production-orders-switch";
 import { lazy, Suspense } from 'react'
 import { Navigate, Route, type RouteObject } from 'react-router-dom'
 import { onPrefetchRoute } from './lib/route-prefetch'
+import { loadAhead } from './lib/reload-hold'
 import { ErrorBoundary } from './components/ui/error-boundary'
 import RequirePermission from './components/auth/RequirePermission'
 import { resourceForNav } from './api/lib/nav-permissions'
@@ -769,7 +770,7 @@ function prefetchRoute(href: string): void {
   const loader = ROUTE_CHUNK_LOADERS[href]
   if (!loader) return
   prefetched.add(href)
-  loader().catch(() => {
+  loadAhead(loader).catch(() => {
     // Network error / chunk 404 — drop the dedupe mark so a later
     // navigation can retry via lazy()'s own import.
     prefetched.delete(href)

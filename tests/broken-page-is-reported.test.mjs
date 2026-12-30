@@ -59,7 +59,6 @@ test("the frame around the pages and the reload for a missing file report as wel
   const router = readFileSync("src/router.tsx", "utf8");
   assert.equal((router.match(/errorElement: <FrameBroken \/>/g) ?? []).length, (router.match(/errorElement:/g) ?? []).length);
   assert.match(router, /function FrameBroken\(\)[\s\S]*?useRouteError\(\)[\s\S]*?reportPageBroken\(/);
-  const main = readFileSync("src/main.tsx", "utf8");
-  const recover = main.slice(main.indexOf("function recoverFromStaleChunk"));
-  assert.ok(recover.indexOf("reportPageBroken(") < recover.indexOf("window.location.reload()"), "before the reload");
+  const recover = readFileSync("src/lib/missing-file.ts", "utf8");
+  assert.ok(recover.indexOf("reload ${attempts + 1}") < recover.indexOf("window.location.reload()"), "before the reload");
 });

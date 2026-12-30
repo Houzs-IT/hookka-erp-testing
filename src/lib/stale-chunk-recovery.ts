@@ -3,8 +3,10 @@
  * there a moment later, and let the browser remember that for hours: a reload then
  * shows the same broken page again (BUG-2026-12-29-144953). Every build file this page
  * asked for is looked at; one that is remembered as missing is fetched anew.
+ * Returns the paths the site still does not give.
  */
-export async function refetchMissingFiles(): Promise<void> {
+export async function refetchMissingFiles(): Promise<string[]> {
+  const gone: string[] = [];
   try {
     const urls = new Set<string>();
     document.querySelectorAll<HTMLElement>("script[src],link[href]").forEach((el) => {
@@ -12,15 +14,16 @@ export async function refetchMissingFiles(): Promise<void> {
     });
     performance.getEntriesByType("resource").forEach((e) => urls.add(e.name));
     const files = [...urls].filter((u) => u.startsWith(`${location.origin}/assets/`));
+    const bad = (res: Response) => !res.ok || /text\/html/i.test(res.headers.get("content-type") ?? "");
     const look = files.map(async (u) => {
-      const res = await fetch(u);
-      if (!res.ok || /text\/html/i.test(res.headers.get("content-type") ?? "")) await fetch(u, { cache: "reload" });
+      if (bad(await fetch(u)) && bad(await fetch(u, { cache: "reload" }))) gone.push(new URL(u).pathname);
     });
     // eslint-disable-next-line no-restricted-syntax -- a weak signal must not hold the reload back
     await Promise.race([Promise.allSettled(look), new Promise((r) => setTimeout(r, 8_000))]);
   } catch {
     /* best-effort — fall through to the reload */
   }
+  return gone;
 }
 
 // Stale-chunk recovery — nuke the service worker + all Cache Storage so a forced

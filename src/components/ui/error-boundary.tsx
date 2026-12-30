@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { reportPageBroken } from "@/lib/fe-rum";
 import { humanizeError } from "@/lib/humanize-error";
 import { dropCopiesAfterCrash } from "@/lib/local-store";
-import { purgeServiceWorkerAndCaches } from "@/lib/stale-chunk-recovery";
+import { isStaleChunkError, onRecovery, recoverMissingFile, recovery } from "@/lib/missing-file";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -69,77 +69,38 @@ interface ErrorFallbackProps {
   reset?: () => void;
 }
 
-// Detect crashes caused by stale JS chunks — a common symptom after a new
-// deploy replaces the chunk hashes the user's browser is still holding
-// references to. Hard-reload once (guarded via sessionStorage) so the
-// browser picks up the fresh index.html + bundle map.
-function isStaleChunkError(err: Error | null): boolean {
-  if (!err) return false;
-  const msg = `${err.name || ""} ${err.message || ""}`;
-  return (
-    /ChunkLoadError/i.test(msg) ||
-    /Failed to fetch dynamically imported module/i.test(msg) ||
-    /Loading chunk \d+ failed/i.test(msg) ||
-    /Importing a module script failed/i.test(msg)
-  );
-}
-
 export function ErrorFallback({ error, errorInfo, onReset, reset }: ErrorFallbackProps) {
   const [showDetails, setShowDetails] = React.useState(false);
   const isDev = import.meta.env.DEV;
 
-  // Auto-recover from stale chunks by hard-reloading. The previous
-  // implementation set a once-per-session guard that NEVER cleared, so
-  // any user who hit a stale chunk on day 1 still couldn't auto-reload
-  // after a fix-deploy on day 2 — their tab stayed visually blank
-  // (Suspense stuck on dim "Loading…" text) until they manually
-  // cleared sessionStorage. Use a 60s cooldown instead: blocks tight
-  // reload loops but lets a fresh stale-chunk hit (e.g., next deploy
-  // a few hours later) auto-recover normally.
+  // A screen whose file did not arrive is fetched and reloaded by
+  // src/lib/missing-file.ts; until that gives up this shows no error.
+  const fileMissing = isStaleChunkError(error);
+  const state = React.useSyncExternalStore(onRecovery, recovery, recovery);
   React.useEffect(() => {
-    if (!isStaleChunkError(error)) return;
-    const KEY = "hookka-stale-chunk-reloaded-at";
-    const ATTEMPT_KEY = "hookka-stale-chunk-attempts";
-    const COOLDOWN_MS = 30_000;
-    const MAX_ATTEMPTS = 2;
-    const lastTs = Number(sessionStorage.getItem(KEY) || 0);
-    const attempts = Number(sessionStorage.getItem(ATTEMPT_KEY) || 0);
-
-    // Two-phase recovery:
-    //   1st hit  → plain reload (the SPA boot pulls the freshest HTML +
-    //              chunk hash map; usually enough)
-    //   2nd hit within cooldown → cache-busted reload via ?_v=<ts>
-    //              forces CDN edges + browser disk cache to drop the
-    //              stale entry that's still being served.
-    //   3rd+ hit → give up; user can use Try Again / Go Home buttons.
-    // Cooldown is a tight 30s so users genuinely hitting a stale deploy
-    // recover quickly on next page load, but tight reload loops still
-    // bottom out.
-    if (attempts >= MAX_ATTEMPTS) return;
-    if (lastTs && Date.now() - lastTs < COOLDOWN_MS && attempts > 0) {
-      // Second attempt — escalate to cache-buster AND nuke the SW + caches so a
-      // stale cached shell can't keep serving the dead chunk (white-screen).
-      sessionStorage.setItem(ATTEMPT_KEY, String(attempts + 1));
-      sessionStorage.setItem(KEY, String(Date.now()));
-      const url = new URL(window.location.href);
-      url.searchParams.set("_v", String(Date.now()));
-      void purgeServiceWorkerAndCaches().finally(() =>
-        window.location.replace(url.toString()),
-      );
-      return;
-    }
-    if (lastTs && Date.now() - lastTs < COOLDOWN_MS) return;
-    sessionStorage.setItem(KEY, String(Date.now()));
-    sessionStorage.setItem(ATTEMPT_KEY, String(attempts + 1));
-    void purgeServiceWorkerAndCaches(true).finally(() => window.location.reload());
-  }, [error]);
+    if (!fileMissing) return;
+    const look = () => void recoverMissingFile(error);
+    look();
+    window.addEventListener("online", look);
+    return () => window.removeEventListener("online", look);
+  }, [error, fileMissing]);
 
   // NOTE: the reset of the attempt counter deliberately does NOT live here.
   // This component is only mounted BY a crash, so `error` is never null and a
   // `if (!error) clear()` effect here never fires — which is exactly how the
   // budget came to leak (see main.tsx, where a successful 10s run clears it).
 
-  const handleReset = reset ?? onReset;
+  // A failed load is remembered by React and the browser: only a reload gets the file.
+  const handleReset = fileMissing ? () => void recoverMissingFile(error, true) : reset ?? onReset;
+
+  if (fileMissing && (state === "idle" || state === "updating")) {
+    return (
+      <div role="status" className="min-h-[60vh] flex flex-col items-center justify-center gap-4 p-6 bg-[#FAF9F7]">
+        <div className="h-9 w-9 animate-spin rounded-full border-[3px] border-[#E2DDD8] border-t-[#6B5C32]" />
+        <p className="text-sm text-[#5A5550]">Updating, one moment</p>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-[60vh] flex items-center justify-center p-6 bg-[#FAF9F7]">
@@ -170,8 +131,9 @@ export function ErrorFallback({ error, errorInfo, onReset, reset }: ErrorFallbac
           </h1>
           <p className="text-sm text-[#5A5550]">An error occurred</p>
           <p className="text-sm text-[#6B7280] mt-3 leading-relaxed">
-            An unexpected error occurred. You can try again or go back to the
-            dashboard.
+            {fileMissing && state === "offline"
+              ? "The signal is too weak to open this screen. Tap Try Again when it is back."
+              : "An unexpected error occurred. You can try again or go back to the dashboard."}
           </p>
         </div>
 
