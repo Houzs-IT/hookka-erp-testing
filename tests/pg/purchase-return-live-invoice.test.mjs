@@ -409,8 +409,10 @@ test("a return confirmed and deleted, or confirmed twice, in the same instant: o
     const both = [["POST", `/api/purchase-returns/${id}/confirm`], ["DELETE", `/api/purchase-returns/${id}`]];
     if (i % 2) both.reverse();
     const res = await Promise.all(both.map(([m, p]) => call(m, p)));
-    assert.deepEqual(res.map((r) => r.status).sort(), [200, 409], JSON.stringify(res.map((r) => r.body)));
     const kept = returnRow(id);
+    // Deleted before the other one looked: there is nothing left to confirm (404).
+    const told = res.map((r) => r.status).sort();
+    assert.ok(told[0] === 200 && (told[1] === 409 || (told[1] === 404 && !kept)), JSON.stringify(res.map((r) => r.body)));
     assert.deepEqual([kept?.st, stock(s)], kept ? ["STOCK_OUT", 190] : [undefined, 200]);
   }
   for (let i = 0; i < 5; i++) {
