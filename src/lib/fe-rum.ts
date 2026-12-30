@@ -85,17 +85,19 @@ let flushTimer: ReturnType<typeof setInterval> | null = null;
 // Best-effort fetch — fire-and-forget, no retry. RUM is not load-bearing
 // — losing 1% of events to network blips is fine. Uses keepalive so
 // the request survives page navigations.
-async function send(events: RumEvent[]): Promise<boolean> {
+async function flush(): Promise<void> {
+  if (queue.length === 0) return;
+  const batch = queue.splice(0, MAX_BATCH);
   try {
     // Hard timeout. This fetch is deliberately NOT routed through
     // api-client's 30s abort budget (that patch is what reports calls, and
     // the beacon must not be reported — see reportApiCall), so without this
     // it had no timeout at all and could sit open indefinitely on a flaky
     // factory network.
-    const res = await fetch(RUM_ENDPOINT, {
+    await fetch(RUM_ENDPOINT, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ events }),
+      body: JSON.stringify({ events: batch }),
       signal: AbortSignal.timeout(FLUSH_TIMEOUT_MS),
       // keepalive lets the browser finish the POST even after the
       // page unloads — without it, fire-on-visibilitychange would
@@ -103,17 +105,11 @@ async function send(events: RumEvent[]): Promise<boolean> {
       keepalive: true,
       credentials: "include",
     });
-    return res.ok;
   } catch {
     // Swallow — RUM is best-effort. Putting the events back on the
     // queue could loop forever if the network is genuinely down, so
     // we just drop them.
-    return false;
   }
-}
-
-async function flush(): Promise<void> {
-  if (queue.length > 0) await send(queue.splice(0, MAX_BATCH));
 }
 
 function pushEvent(ev: RumEvent): void {
@@ -483,37 +479,13 @@ const translated = (): boolean => typeof document !== "undefined" && /\btranslat
 
 /**
  * A page that broke without the browser saying so: React catches the crash behind "Something went wrong",
- * and a missing build file ends in a reload. Neither reaches the listeners below. Sent at once, since a
+ * and a missing build file may end in a reload. Neither reaches the listeners below. Sent at once, since a
  * reload may follow.
  */
-export function reportPageBroken(what: string, err?: unknown): void {
+export function reportPageBroken(what: string, err?: unknown, place = ""): void {
   const e = err instanceof Error ? err : null;
-  pushEvent(errorEvent(`${translated() ? "[page translated] " : ""}${e ? `${what}: ${e.message}` : what}`, e?.stack ?? ""));
+  pushEvent(errorEvent(`${translated() ? "[page translated] " : ""}${e ? `${what}: ${e.message}` : what}`, e?.stack ?? place));
   void flush();
-}
-
-// One missing-file report that could not be sent: no signal is one of the causes,
-// and dropped it would never be counted.
-const KEPT_KEY = "hookka-missing-file-report";
-
-/** `detail`: one short line with the file's address and what was seen. */
-export async function reportMissingFile(msg: string, detail: string): Promise<void> {
-  const event = errorEvent(msg, detail);
-  if (await send([event])) return;
-  try {
-    sessionStorage.setItem(KEPT_KEY, JSON.stringify(event));
-  } catch {
-    /* storage blocked or full */
-  }
-}
-
-export async function sendKeptReport(): Promise<void> {
-  try {
-    const kept = sessionStorage.getItem(KEPT_KEY);
-    if (kept && (await send([JSON.parse(kept) as RumEvent]))) sessionStorage.removeItem(KEPT_KEY);
-  } catch {
-    /* storage blocked, or not our text */
-  }
 }
 
 /**

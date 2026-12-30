@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from 'react'
+import { Suspense, useEffect } from 'react'
 import { createBrowserRouter, Navigate, useRouteError } from 'react-router-dom'
 import DashboardLayout from './layouts/DashboardLayout'
 import WorkerLayout from './layouts/WorkerLayout'
@@ -7,16 +7,15 @@ import RequireAuth from './components/RequireAuth'
 import { PageSkeleton } from './components/ui/skeleton'
 import { reportPageBroken } from './lib/fe-rum'
 import { closePdfPreview } from './lib/pdf-preview'
-import { isStaleChunkError } from './lib/missing-file'
-import { loadAhead } from './lib/reload-hold'
+import { isMissingFile, lazyPage as lazy, quietly } from './lib/missing-file'
 import { historyIdx, recordEntry } from './lib/nav-trail'
 
 // The frame around the pages crashed (menu, header): the router catches it, not an ErrorBoundary.
 function FrameBroken() {
   const error = useRouteError()
   useEffect(() => reportPageBroken('Something went wrong', error), [error])
-  // The error is passed on only for a missing file, which the screen then fetches.
-  return <ErrorFallback error={isStaleChunkError(error) ? (error as Error) : null} />
+  // Passed on only for a missing file, which the screen then waits for.
+  return <ErrorFallback error={isMissingFile(error) ? (error as Error) : null} />
 }
 
 // ── Standalone / non-dashboard lazy pages ─────────────────────────────────
@@ -80,7 +79,7 @@ const WorkerTeam = lazy(() => import('./pages/worker/team'))
 // grab every worker chunk NOW, while this page's connection is warm
 // (prefetch-routes.ts, owner 2026-12-26 stuck-board).
 if (typeof window !== 'undefined' && window.location.pathname.startsWith('/worker')) {
-  void loadAhead(() => import('./lib/prefetch-routes')).then((m) => m.prefetchWorkerShell()).catch(() => {})
+  void quietly(import('./lib/prefetch-routes')).then((m) => m.prefetchWorkerShell()).catch(() => {})
 }
 
 // ── Loading fallback ──────────────────────────────────────────────────────

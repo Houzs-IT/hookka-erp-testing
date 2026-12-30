@@ -8,7 +8,8 @@
 // scan-to-draft and documents, gated by the same permissions as the desktop).
 // Every screen backs out to this menu.
 // ---------------------------------------------------------------------------
-import { lazy, Suspense, type ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
+import { lazyPage as lazy } from "@/lib/missing-file";
 import { Navigate, useNavigate, useParams } from "react-router-dom";
 import { useBack } from "../../lib/use-back";
 import { Lock } from "lucide-react";

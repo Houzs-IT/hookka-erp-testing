@@ -14,7 +14,8 @@ import { todayYmdMY } from "@/lib/utils";
 import { defaultBankCode } from "@/lib/default-bank";
 import { FULL_PAGE_STATE } from "../../lib/phone-screens";
 import { humanizeError, serverWords } from "@/lib/humanize-error";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazyPage as lazy } from "@/lib/missing-file";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   Ban, BadgeCheck, Camera, ArrowLeftRight, Bell, ClipboardCheck, Clock, CloudOff, Copy, Database, ExternalLink, FileSearch, FileText, ListOrdered, Lock,

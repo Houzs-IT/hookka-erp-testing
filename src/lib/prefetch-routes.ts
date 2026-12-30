@@ -19,7 +19,7 @@
 // for.
 // ---------------------------------------------------------------------------
 
-import { loadAhead } from "./reload-hold";
+import { quietly } from "./missing-file";
 
 /** The pages the office actually lives in, in rough order of use. */
 const ROUTES: Array<() => Promise<unknown>> = [
@@ -86,7 +86,7 @@ export function prefetchWorkerShell(): void {
   let i = 0;
   const step = (): void => {
     if (i >= chunks.length) return;
-    void loadAhead(chunks[i++])
+    void quietly(chunks[i++]())
       .catch(() => {
         /* a stale/removed chunk must never surface to the user */
       })
@@ -110,7 +110,7 @@ export function prefetchRoutesWhenIdle(): void {
     const load = ROUTES[i++];
     // Re-check between chunks: the operator may have moved onto mobile data.
     if (linkTooWeak()) return;
-    void loadAhead(load)
+    void quietly(load())
       .catch(() => {
         /* a stale/removed chunk must never surface to the user */
       })

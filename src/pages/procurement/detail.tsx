@@ -1,7 +1,8 @@
 import { humanizeError, serverWords } from "@/lib/humanize-error";
 import { bindingIdForLine, cheapestBinding, uniqueSkuOptions } from "@/lib/cheapest-binding";
 import { todayYmdMY } from "@/lib/utils";
-import { useMemo, useState, useCallback, lazy, Suspense } from "react";
+import { useMemo, useState, useCallback, Suspense } from "react";
+import { lazyPage as lazy } from "@/lib/missing-file";
 import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PoSupplierDatesCard } from "@/components/po-supplier-dates-card";

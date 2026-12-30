@@ -6,7 +6,8 @@
 // poActions), each shown only with the permission its server route checks.
 // ===========================================================================
 import { humanizeError } from "@/lib/humanize-error";
-import { Suspense, lazy, useState } from "react";
+import { Suspense, useState } from "react";
+import { lazyPage as lazy } from "@/lib/missing-file";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   Ban, CircleCheck, Download, Files, Lock, Mail, Package, PackageCheck, Pencil, Printer, Receipt, Scale, Trash2, type LucideIcon,

@@ -19,7 +19,8 @@
 // menu), Files (collapsible), line details & files (each expanded line).
 // ===========================================================================
 import { humanizeError, serverWords } from "@/lib/humanize-error";
-import { lazy, Suspense, useRef, useState } from "react";
+import { Suspense, useRef, useState } from "react";
+import { lazyPage as lazy } from "@/lib/missing-file";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   Ban, Calendar, CalendarClock, ChevronRight, CircleAlert, CloudOff, CreditCard, FileText, Files, History, Info, Lock, MapPin, Paperclip, Pencil, QrCode, Route, Users, Wallet,

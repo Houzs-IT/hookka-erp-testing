@@ -7,7 +7,8 @@
 // URL: /m?view=<sales|operations|people|service|finance|ocr>&mode&month&from&to&lbl&day
 // (period scheme = the desktop's, so a phone link and a desktop link agree).
 // Old /m/dashboard[/:tab] links are redirected here by LegacyDashboardRedirect.
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazyPage as lazy } from "@/lib/missing-file";
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowUpRight, Bell, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Factory, Landmark, Moon, ScanText, Search, Sun, Sunrise, TrendingUp, Users, Wrench,

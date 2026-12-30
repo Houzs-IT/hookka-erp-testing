@@ -1,5 +1,5 @@
 // One missing page file kept every other page of the worker app and the phone app (/m)
-// on "Updating, one moment": they keep one error boundary for all their pages.
+// on its error screen: they keep one error boundary for all their pages.
 // Real src/router.tsx and real error screen; only the layouts and pages are stand-ins.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -70,7 +70,8 @@ set("sessionStorage", storage);
 set("navigator", { onLine: true, userAgent: "" });
 
 const later = globalThis.setTimeout;
-set("setTimeout", (f, ms, ...a) => (ms >= 3_000 ? later(f, ms, ...a).unref() : later(f, ms, ...a))); // the 70 s do not hold the run
+set("setTimeout", (f, ms, ...a) => (ms >= 3_000 ? later(f, ms, ...a).unref() : later(f, ms, ...a))); // later looks do not hold the run
+Object.assign(win, { setTimeout: globalThis.setTimeout, clearTimeout, setInterval: (f, ms) => setInterval(f, ms).unref(), clearInterval });
 let signal = true;
 set("fetch", async (url) => {
   if (!signal) throw new TypeError("Failed to fetch");
@@ -107,27 +108,26 @@ const shows = async (what) => {
   for (const end = Date.now() + 3_000; Date.now() < end && !what.test(box.text);) await new Promise((r) => setTimeout(r, 5));
   assert.match(box.text, what);
 };
-const { recovery } = await import("../src/lib/missing-file.ts");
 
 for (const [app, bad, loaded, page, home] of [
   ["the worker app", "/worker/pay", "/worker/history", /^page history$/, "/worker"],
   ["the phone app", "/m/employees", "/m/more", /^phone page$/, "/m"],
 ]) {
-  for (const [what, on, words] of [["the file is missing", true, /Updating, one moment/], ["no signal", false, /signal is too weak/]]) {
+  for (const [what, on, words] of [["the file is missing", true, /This page is being updated/], ["no signal", false, /The signal is weak/]]) {
     test(`${app}, ${what}: the screen has a way out, and a page that is loaded opens at once`, async () => {
       signal = on;
       await router.navigate(loaded);
       await shows(page);
       await router.navigate(bad);
       await shows(words);
+      assert.match(box.text, /Try Again/);
       assert.deepEqual(box.links(), [home], "the home of this app, not the office's");
       await router.navigate(loaded);
       await new Promise((r) => setTimeout(r, 50));
       assert.match(box.text, page);
       // The file that did not come is still said to be missing on its own page.
       await router.navigate(bad);
-      await shows(/Updating, one moment|signal is too weak/);
-      assert.notEqual(recovery(), "idle");
+      await shows(words);
     });
   }
 }

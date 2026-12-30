@@ -7,6 +7,7 @@ import { createRoot } from 'react-dom/client'
 import { RouterProvider } from 'react-router-dom'
 import { router } from './router'
 import { ConfirmProvider } from './components/ui/confirm-dialog'
+import { DidNotLoad } from './components/missing-page'
 import { ReviewCopyBanner } from './components/review-copy-banner'
 import './index.css'
 // Finance & Forecasting v2 look — every rule is scoped to [data-fin-ui], so it
@@ -35,8 +36,8 @@ import { initMonitoring } from './lib/monitoring'
 // FE RUM — captures unhandled JS errors + Core Web Vitals + longtasks
 // and posts them to /api/fe-rum/event for the /admin/health dashboard.
 // Companion to backend observability in src/api/lib/observability.ts.
-import { initFeRum, sendKeptReport } from './lib/fe-rum'
-import { ATTEMPTS_KEY, RELOADED_AT_KEY, onPreloadError, recovering } from './lib/missing-file'
+import { initFeRum } from './lib/fe-rum'
+import { reportMissingFile } from './lib/missing-file'
 // Mouse wheel over a focused number input scrolls the page instead of
 // silently stepping the value (src/lib/number-input-wheel-guard.ts).
 import { installNumberInputWheelGuard } from './lib/number-input-wheel-guard'
@@ -45,13 +46,10 @@ initMonitoring()
 initFeRum()
 installNumberInputWheelGuard()
 
-// A dynamically imported file failed to load: a release replaced it, or the signal
-// dropped. Vite fires this for EVERY failed import(), also ones a local try/catch
-// swallows. What happens is decided in src/lib/missing-file.ts. No preventDefault:
-// the import would then give back nothing.
-window.addEventListener('vite:preloadError', (event) => {
-  onPreloadError(event.payload)
-})
+// A dynamically imported file did not load. Vite says so for EVERY failed import(), also
+// one a local try/catch swallows. Here it is only reported; nothing reloads. The screen of
+// a missing page (components/missing-page.tsx) and <DidNotLoad /> below do the rest.
+window.addEventListener('vite:preloadError', (event) => reportMissingFile(event.payload))
 
 // A missing entry script or stylesheet is handled by the inline script in index.html.
 
@@ -71,26 +69,8 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   })
 }
 
-// Clear the stale-chunk recovery budget once the app has actually been RUNNING
-// for a while.
-//
-// This used to live in ErrorFallback as `useEffect(() => { if (!error) clear() })`
-// — which never ran: ErrorFallback is only mounted BY a crash, so `error` is
-// never null there. The budget therefore only ever incremented, and after two
-// recoveries in one session every later stale chunk went straight to
-// "Something went wrong" with no reload (owner hit exactly this on the second
-// deploy of 2026-08-01, on /sales/so-…).
-//
-// Ten seconds of a live app is the signal we were missing: a stale chunk fails
-// at boot or at a lazy route load, both of which are over long before this
-// fires. A user who navigates into a dead chunk half an hour later then still
-// gets a full, fresh recovery budget.
+// Ten seconds of a live app: the start went well.
 setTimeout(() => {
-  if (!recovering()) {
-    sessionStorage.removeItem(ATTEMPTS_KEY)
-    sessionStorage.removeItem(RELOADED_AT_KEY)
-  }
-  void sendKeptReport()
   sessionStorage.removeItem('hookka-boot-attempts') // index.html
 
   // Only now ask the service worker to warm the cache for the NEXT visit.
@@ -107,12 +87,11 @@ setTimeout(() => {
   }
 }, 10_000)
 
-window.addEventListener('online', () => void sendKeptReport())
-
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ReviewCopyBanner />
     <ConfirmProvider>
+      <DidNotLoad />
       <RouterProvider router={router} />
     </ConfirmProvider>
   </StrictMode>,

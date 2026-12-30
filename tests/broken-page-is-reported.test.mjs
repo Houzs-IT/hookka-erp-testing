@@ -55,10 +55,8 @@ test("a page the browser has translated says so: that is a known way to break a 
   assert.deepEqual(sent.map((s) => s.events[0].msg), ["[page translated] Something went wrong: insertBefore"]);
 });
 
-test("the frame around the pages and the reload for a missing file report as well", () => {
+test("the frame around the pages reports as well", () => {
   const router = readFileSync("src/router.tsx", "utf8");
   assert.equal((router.match(/errorElement: <FrameBroken \/>/g) ?? []).length, (router.match(/errorElement:/g) ?? []).length);
   assert.match(router, /function FrameBroken\(\)[\s\S]*?useRouteError\(\)[\s\S]*?reportPageBroken\(/);
-  const recover = readFileSync("src/lib/missing-file.ts", "utf8");
-  assert.ok(recover.indexOf("reload ${attempts + 1}") < recover.indexOf("window.location.reload()"), "before the reload");
 });

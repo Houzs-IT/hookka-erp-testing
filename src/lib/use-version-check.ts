@@ -18,7 +18,6 @@
 
 import { useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
-import { reloadDue } from "./reload-hold";
 import { savesInFlight } from "./saves-in-flight";
 
 function extractFirstScriptHash(html: string): string | null {
@@ -123,7 +122,6 @@ export type QuietMoment = {
  * BUG-2026-09-23-184: the old one-shot "Reload?" prompt, once dismissed, left
  * the tab on old code for the rest of the day — a deployed fix (e.g. a
  * pricing fix) silently didn't reach that operator.
- * A page file that failed with no screen waiting for it (missing-file.ts) takes the same moments.
  */
 export function useAutoUpdateOnNavigate(onNewVersion?: () => void, quiet?: QuietMoment) {
   const { pathname } = useLocation();
@@ -137,7 +135,7 @@ export function useAutoUpdateOnNavigate(onNewVersion?: () => void, quiet?: Quiet
     },
   });
   useEffect(() => {
-    if (staleRef.current || reloadDue()) reload();
+    if (staleRef.current) reload();
   }, [pathname]);
 
   const { awayMs, idleMs, usedAt } = quiet ?? {};
@@ -146,7 +144,7 @@ export function useAutoUpdateOnNavigate(onNewVersion?: () => void, quiet?: Quiet
     let hiddenAt = 0;
     let touchedAt = Date.now();
     const reloadIfStale = () => {
-      if (staleRef.current || reloadDue()) reload();
+      if (staleRef.current) reload();
     };
     const onVisible = () => {
       if (document.hidden) {

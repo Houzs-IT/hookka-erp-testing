@@ -1,8 +1,6 @@
 // ---------------------------------------------------------------------------
-// pwa-stale-chunk-recovery.test.mjs — the boot-time stale-chunk recovery in
-// main.tsx (fix 2026-08-01; the steps moved to src/lib/missing-file.ts). main.tsx
-// is the ONLY recovery path that runs when the failing chunk is one the error
-// screens never see.
+// pwa-stale-chunk-recovery.test.mjs — the saved copies of the app must not hold
+// up the start. What happens when a page file is missing: missing-file-recovery.
 // ---------------------------------------------------------------------------
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -11,32 +9,6 @@ import { resolve } from "node:path";
 
 const main = readFileSync(resolve(process.cwd(), "src/main.tsx"), "utf8");
 const sw = readFileSync(resolve(process.cwd(), "public/sw.js"), "utf8");
-const boundary = readFileSync(
-  resolve(process.cwd(), "src/components/ui/error-boundary.tsx"),
-  "utf8",
-);
-
-// What the recovery does is run for real in missing-file-recovery.test.mjs.
-test("main.tsx hands every failed load to the shared recovery", () => {
-  assert.match(main, /addEventListener\('vite:preloadError'[\s\S]*?onPreloadError\(event\.payload\)/);
-});
-
-test("the recovery budget is cleared where a SUCCESSFUL run can observe it", () => {
-  // It used to be cleared inside ErrorFallback via `if (!error) removeItem(...)`
-  // — a component only ever mounted BY a crash, so `error` is never null and the
-  // effect never fired. The budget only incremented, and after two recoveries in
-  // one session every later stale chunk went straight to "Something went wrong"
-  // (owner hit exactly that on the second deploy of 2026-08-01).
-  assert.doesNotMatch(
-    boundary,
-    /if \(!error\)\s*\{?\s*sessionStorage\.removeItem/,
-    "ErrorFallback cannot clear the budget — it only renders when there IS an error",
-  );
-  // main.tsx clears both keys once the app has been alive long enough that a
-  // stale chunk (which fails at boot or at a lazy route load) would have fired,
-  // and not while one is still being waited for.
-  assert.match(main, /setTimeout\(\(\)\s*=>\s*\{[\s\S]*?!recovering\(\)[\s\S]*?removeItem\(ATTEMPTS_KEY\)[\s\S]*?removeItem\(RELOADED_AT_KEY\)[\s\S]*?\}, *10_000\)/);
-});
 
 // ── The precache must never compete with the boot (2026-08-02) ──────────────
 //

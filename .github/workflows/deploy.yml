@@ -117,8 +117,6 @@ jobs:
     permissions:
       contents: read
       deployments: write
-      # to remove old asset-history caches
-      actions: write
       # canary deploy posts a comment on the PR with the preview URL
       pull-requests: write
     steps:
@@ -215,13 +213,14 @@ jobs:
       - name: Carry previous assets into this deployment
         run: |
           set -u
-          # A Pages deployment is capped at 20,000 files. One build is 566 files
-          # (30 Dec 2026) and there are about 45 releases a day, so the COUNT cap
-          # is what drops files, not the age: 13000 keeps about 2 days (estimated
-          # from the deploy logs of 29-30 Dec), not the 7 below. A cap of 4000
-          # kept about 14 hours. Cap plus one build stays under the 15000 warning.
+          # A Pages deployment is capped at 20,000 files. One build is ~250, and
+          # a busy day here is 100+ deploys — the ORIGINAL version of this step
+          # had only a 14-day prune and no count cap, which on this repo's real
+          # cadence would have walked into that ceiling and started failing
+          # deploys outright. Age prune AND a hard count cap, and the cap is set
+          # so the served total stays an order of magnitude below the limit.
           RETAIN_DAYS=7
-          MAX_CARRIED=13000
+          MAX_CARRIED=4000
           mkdir -p .asset-history dist/assets
 
           # ORDER MATTERS. Record this build FIRST, prune, and only then carry
@@ -313,19 +312,6 @@ jobs:
         with:
           path: .asset-history
           key: asset-history-${{ github.ref_name }}-${{ github.run_id }}
-
-      # Each copy holds the whole history. Only the newest is restored, and old
-      # copies push the typecheck and packages caches out of the repo's 10 GB.
-      - name: Remove older asset history caches of this branch
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-        continue-on-error: true
-        timeout-minutes: 5
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh cache list --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "asset-history-${GITHUB_REF_NAME}-" \
-            --sort created_at --order desc --limit 100 --json id --jq '.[2:][].id' \
-            | xargs -r -n 1 gh cache delete --repo "$GITHUB_REPOSITORY"
 
       # The proof, not the intention. Take the entry chunk the PREVIOUS
       # deployment served and ask the live site for it: 200 with a JS

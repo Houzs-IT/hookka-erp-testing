@@ -1,4 +1,5 @@
-import { Suspense, lazy } from "react";
+import { Suspense } from "react";
+import { lazyPage as lazy } from "@/lib/missing-file";
 import { MobileHeader } from "./components";
 import { M } from "./theme";
 

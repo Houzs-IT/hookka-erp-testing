@@ -8,7 +8,8 @@
 // shows RM 2,000 on each row; balanced output = equal rows.
 // ===========================================================================
 import { CS_COLOURS } from "@/lib/finance-chart-look";
-import { lazy, memo, Suspense, useMemo, useState } from "react";
+import { memo, Suspense, useMemo, useState } from "react";
+import { lazyPage as lazy } from "@/lib/missing-file";
 import { Card, CardContent } from "@/components/ui/card";
 import { formatCurrency } from "@/lib/utils";
 import { dayBucketIndex, looseSetPieces, pickCat, pickSets, type CatSplit, type RevCat, type RevenueSplitResp } from "./revenue-split";

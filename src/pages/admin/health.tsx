@@ -15,7 +15,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { CAT, STATUS } from "@/lib/chart-standard";
 import { useCachedJson } from "@/lib/cached-fetch";
-import { loadUnasked } from "@/lib/reload-hold";
+import { quietly } from "@/lib/missing-file";
 import { formatTimestampMY } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -700,7 +700,7 @@ export default function AdminHealthPage() {
   const [bugHistoryLoading, setBugHistoryLoading] = useState(true);
   useEffect(() => {
     let alive = true;
-    loadUnasked(() => import("../../../docs/BUG-HISTORY.md?raw"))
+    quietly(import("../../../docs/BUG-HISTORY.md?raw"))
       .then((mod) => {
         if (!alive) return;
         setBugHistory(parseBugHistory(mod.default));

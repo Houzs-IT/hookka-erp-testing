@@ -10,7 +10,8 @@
 // ===========================================================================
 import { usePermissions } from "@/lib/use-permission";
 import { CAT, NEUTRAL, STATUS } from "@/lib/chart-standard";
-import { lazy, Suspense, useMemo, useState } from "react";
+import { Suspense, useMemo, useState } from "react";
+import { lazyPage as lazy } from "@/lib/missing-file";
 import { categoryDays } from "@/pages/dashboards/dashboard-widgets-lib";
 import {
   backlogMonthKeys,

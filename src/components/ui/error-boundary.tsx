@@ -1,9 +1,10 @@
 import React from "react";
-import { Link, useLocation } from "react-router-dom";
+import { useLocation } from "react-router-dom";
+import { MissingPage, WayOut } from "@/components/missing-page";
 import { reportPageBroken } from "@/lib/fe-rum";
 import { humanizeError } from "@/lib/humanize-error";
 import { dropCopiesAfterCrash } from "@/lib/local-store";
-import { isStaleChunkError, onRecovery, recoverMissingFile, recovery, screenWaiting } from "@/lib/missing-file";
+import { isMissingFile } from "@/lib/missing-file";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -33,10 +34,11 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
     this.setState({ errorInfo });
     console.error("[ErrorBoundary] Caught error:", error, errorInfo);
-    reportPageBroken("Something went wrong", error);
+    // A missing file is reported where it fails (main.tsx), with its name.
+    if (!isMissingFile(error)) reportPageBroken("Something went wrong", error);
     // Saved lists outlive a release, so the screen may have been given one it
     // cannot draw. Once without them, before anyone sees an error.
-    if (!isStaleChunkError(error) && dropCopiesAfterCrash()) this.handleReset();
+    if (!isMissingFile(error) && dropCopiesAfterCrash()) this.handleReset();
   }
 
   handleReset = () => {
@@ -69,79 +71,20 @@ interface ErrorFallbackProps {
   reset?: () => void;
 }
 
-/** The home of the app the person is in. The phone's home itself may be what failed: its menu then. */
-function WayOut({ pathname }: { pathname: string }) {
-  const home = /^\/(worker|m)(?=\/|$)/.exec(pathname)?.[0] ?? "/dashboard";
-  const menu = pathname.replace(/\/$/, "") === "/m";
-  const to = menu ? "/m/more" : home;
-  return (
-    <Link
-      to={to}
-      className="inline-flex items-center justify-center gap-2 h-10 px-5 rounded-md text-sm font-medium border border-[#E2DDD8] bg-white text-[#1F1D1B] hover:bg-[#F0ECE9] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32]"
-    >
-      <svg
-        className="h-4 w-4"
-        fill="none"
-        viewBox="0 0 24 24"
-        stroke="currentColor"
-        strokeWidth={2}
-      >
-        <path
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          d="M2.25 12l8.954-8.955c.44-.439 1.152-.439 1.591 0L21.75 12M4.5 9.75v10.125c0 .621.504 1.125 1.125 1.125H9.75v-4.875c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21h4.125c.621 0 1.125-.504 1.125-1.125V9.75M8.25 21h8.25"
-        />
-      </svg>
-      {menu ? "Open Menu" : "Go Home"}
-    </Link>
-  );
-}
-
 export function ErrorFallback({ error, errorInfo, onReset, reset }: ErrorFallbackProps) {
   const [showDetails, setShowDetails] = React.useState(false);
   const isDev = import.meta.env.DEV;
 
   // The worker app and the phone app keep one boundary for all pages, so another page
   // gets its own try. Before it is painted: a page that is loaded opens at once.
+  const handleReset = reset ?? onReset;
   const { pathname } = useLocation();
   const failedAt = React.useRef(pathname);
   React.useLayoutEffect(() => {
-    if (pathname !== failedAt.current) (reset ?? onReset)?.();
-  }, [pathname, reset, onReset]);
+    if (pathname !== failedAt.current) handleReset?.();
+  }, [pathname, handleReset]);
 
-  // A screen whose file did not arrive is fetched and reloaded by
-  // src/lib/missing-file.ts; until that gives up this shows no error.
-  const fileMissing = isStaleChunkError(error);
-  const state = React.useSyncExternalStore(onRecovery, recovery, recovery);
-  React.useEffect(() => {
-    if (!fileMissing) return;
-    const left = screenWaiting(); // the page reloads by itself only while this shows
-    const look = () => void recoverMissingFile(error);
-    look();
-    window.addEventListener("online", look);
-    return () => {
-      left();
-      window.removeEventListener("online", look);
-    };
-  }, [error, fileMissing]);
-
-  // NOTE: the reset of the attempt counter deliberately does NOT live here.
-  // This component is only mounted BY a crash, so `error` is never null and a
-  // `if (!error) clear()` effect here never fires — which is exactly how the
-  // budget came to leak (see main.tsx, where a successful 10s run clears it).
-
-  // A failed load is remembered by React and the browser: only a reload gets the file.
-  const handleReset = fileMissing ? () => void recoverMissingFile(error, true) : reset ?? onReset;
-
-  if (fileMissing && (state === "idle" || state === "updating")) {
-    return (
-      <div role="status" className="min-h-[60vh] flex flex-col items-center justify-center gap-4 p-6 bg-[#FAF9F7]">
-        <div className="h-9 w-9 animate-spin rounded-full border-[3px] border-[#E2DDD8] border-t-[#6B5C32]" />
-        <p className="text-sm text-[#5A5550]">Updating, one moment</p>
-        <WayOut pathname={pathname} />
-      </div>
-    );
-  }
+  if (isMissingFile(error)) return <MissingPage error={error} />;
 
   return (
     <div className="min-h-[60vh] flex items-center justify-center p-6 bg-[#FAF9F7]">
@@ -172,9 +115,8 @@ export function ErrorFallback({ error, errorInfo, onReset, reset }: ErrorFallbac
           </h1>
           <p className="text-sm text-[#5A5550]">An error occurred</p>
           <p className="text-sm text-[#6B7280] mt-3 leading-relaxed">
-            {fileMissing && state === "offline"
-              ? "The signal is too weak to open this screen. Tap Try Again when it is back."
-              : "An unexpected error occurred. You can try again or go back to the dashboard."}
+            An unexpected error occurred. You can try again or go back to the
+            dashboard.
           </p>
         </div>
 
@@ -201,7 +143,7 @@ export function ErrorFallback({ error, errorInfo, onReset, reset }: ErrorFallbac
               Try Again
             </button>
           )}
-          <WayOut pathname={pathname} />
+          <WayOut />
         </div>
 
         {/* Error details — collapsed by default in prod so the screen

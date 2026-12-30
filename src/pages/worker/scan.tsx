@@ -44,7 +44,6 @@ import { RackPicker, StockInPanel } from "./scan-racks";
 import { TodayFigures } from "./scan-today";
 import { fill, rackSaid } from "@/lib/scan/rack-said";
 import { useStockIn } from "./use-stock-in";
-import { holdReload } from "@/lib/reload-hold";
 import { useToday } from "./use-today";
 import {
   cameraNotice, doneNotice, fromStockNotice, looseItemNotice, lostNotice, noCodeNotice, notFoundNotice,
@@ -553,10 +552,6 @@ export default function WorkerScanPage() {
   const waitingForAnswer = loading || decoding;
   const calm = result.kind === "idle" && !waitingForAnswer;
   const { rack, boxes, saving: racking, last } = stock.state;
-
-  // A missing page file never reloads the page while something here would be lost.
-  const inTheMiddle = !calm || queue.length > 0 || saving || camera.shown || !!rack || batch.sending || input.trim() !== "";
-  useEffect(() => (inTheMiddle ? holdReload() : undefined), [inTheMiddle]);
 
   // One card at a time. The department's count stands on top when Scan opens
   // (owner 2026-11-12) and under the green card after each Complete.
