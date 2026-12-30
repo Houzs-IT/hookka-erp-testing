@@ -624,9 +624,10 @@ export class SupabaseAdapter {
     stmts: (PgBoundStatement | PgPreparedStatement | D1PreparedStatement)[],
   ): Promise<{ results: T[]; success: true; meta: D1Meta }[]> {
     // Inside transaction(): the batch is one savepoint, still all-or-nothing.
+    // One write is all-or-nothing by itself: BEGIN and COMMIT would be two trips more.
     const asked = this.inSavepoint
       ? this.inSavepoint((s) => runBatch<T>(s, stmts))
-      : withConnRetry(() => this.sql.begin((tx) => runBatch<T>(tx, stmts)))
+      : withConnRetry(() => (isOneWrite(stmts) ? runBatch<T>(this.sql, stmts) : this.sql.begin((tx) => runBatch<T>(tx, stmts))))
     const out = await asked.catch((e) => {
       if (isNoAnswer(e)) this.refused.push(e)
       throw e
@@ -637,6 +638,10 @@ export class SupabaseAdapter {
     return out
   }
 }
+
+/** Reads stay in a transaction: outside one Hyperdrive may answer from its cache. */
+const isOneWrite = (stmts: unknown[]): boolean =>
+  stmts.length === 1 && /^\s*(?:INSERT|UPDATE|DELETE)\b/i.test((stmts[0] as { pgSql?: string }).pgSql ?? '')
 
 async function runBatch<T>(
   tx: { unsafe: Sql['unsafe'] },

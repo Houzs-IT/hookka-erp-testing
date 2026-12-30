@@ -641,12 +641,12 @@ ${tilesHtml}
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between max-sm:flex-wrap max-sm:gap-3">
         <div>
           <h1 className="text-xl font-bold text-[#1F1D1B]">Warehouse</h1>
           <p className="text-xs text-[#6B7280]">Rack location management, stock-in/out tracking</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex gap-2 max-sm:flex-wrap">
           <Button size="sm" onClick={() => { setCreateRackError(null); setShowCreateRack(true); }}>
             <Plus className="h-4 w-4" /> Create Rack
           </Button>
