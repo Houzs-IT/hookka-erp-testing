@@ -670,39 +670,17 @@ app.get("/", async (c) => {
       .then((r) => r.results ?? []),
   );
 
-  const jcSec = await section("job cards", () =>
+  // Read once: production tracking needs every card, the unfinished ones above all.
+  const jcAllSec = await section("job cards", () =>
     c.var.DB.prepare(
-      `SELECT id, department_code, pic1_id, pic2_id, completed_date,
-              est_minutes, actual_minutes, wip_qty
-         FROM job_cards
-        WHERE org_id = ?
-          AND status IN ('COMPLETED','TRANSFERRED')
-          AND completed_date IS NOT NULL`,
-    )
-      .bind(orgId)
-      .all<{
-        id: string; departmentCode: string | null;
-        pic1Id: string | null; pic2Id: string | null;
-        completedDate: string | null;
-        estMinutes: number | string | null; actualMinutes: number | string | null;
-        wipQty: number | string | null;
-      }>()
-      .then((r) => r.results ?? []),
-  );
-
-  // Separate from `jcSec` on purpose: that one is filtered to
-  // COMPLETED/TRANSFERRED (it feeds the efficiency numerator) and therefore
-  // contains no backlog at all. Production tracking needs the unfinished
-  // cards, which is the opposite half of the table.
-  const jcAllSec = await section("job cards (all)", () =>
-    c.var.DB.prepare(
-      `SELECT production_order_id, department_code, status, sequence, due_date,
-              wip_type, completed_date
+      `SELECT id, production_order_id, department_code, status, sequence, due_date,
+              wip_type, completed_date, pic1_id, pic2_id, est_minutes, actual_minutes, wip_qty
          FROM job_cards
         WHERE org_id = ?`,
     )
       .bind(orgId)
       .all<{
+        id: string;
         productionOrderId: string | null;
         departmentCode: string | null;
         status: string | null;
@@ -710,9 +688,16 @@ app.get("/", async (c) => {
         dueDate: string | null;
         wipType: string | null;
         completedDate: string | null;
+        pic1Id: string | null;
+        pic2Id: string | null;
+        estMinutes: number | string | null;
+        actualMinutes: number | string | null;
+        wipQty: number | string | null;
       }>()
       .then((r) => r.results ?? []),
   );
+  // The efficiency numerator: finished cards only.
+  const jcDone = jcAllSec.rows.filter((r) => (r.status === "COMPLETED" || r.status === "TRANSFERRED") && r.completedDate != null);
 
   const extraTimeSec = await section("approved extra time", () =>
     loadApprovedExtraTime(c.var.DB, "0001-01-01", "9999-12-31"),
@@ -749,7 +734,7 @@ app.get("/", async (c) => {
   const helperIds = await helperWorkerIds(c.var.DB);
   const { perfDays, perfCards, perfMeasuredCards } = buildPerfDays({
     whe: [...wheSec.rows, ...liveWheSec.rows],
-    jobCards: jcSec.rows,
+    jobCards: jcDone,
     approvedExtraTime: extraTimeSec.rows,
     productionDepts,
     helperIds,
@@ -1687,8 +1672,8 @@ app.get("/", async (c) => {
       overdueSets: { live: !overdueSetsSec.error, reason: overdueSetsSec.error ?? undefined },
       service: { live: !serviceSec.error, reason: serviceSec.error ?? undefined },
       employee: {
-        live: !attSec.error && !workersSec.error && !wheSec.error && !jcSec.error && !extraTimeSec.error,
-        reason: attSec.error ?? workersSec.error ?? wheSec.error ?? jcSec.error ?? deptSec.error ?? extraTimeSec.error ?? undefined,
+        live: !attSec.error && !workersSec.error && !wheSec.error && !jcAllSec.error && !extraTimeSec.error,
+        reason: attSec.error ?? workersSec.error ?? wheSec.error ?? jcAllSec.error ?? deptSec.error ?? extraTimeSec.error ?? undefined,
         workers: workerRows.length,
         attendanceRows: attendance.length,
         // Named so the page can render a dash instead of a fabricated figure.

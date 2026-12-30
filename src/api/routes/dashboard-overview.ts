@@ -72,6 +72,15 @@ const SHIPPED_DO_STATUSES = new Set([
 
 /** Capacity = average output over this many working days (owner 2026-11-12: two weeks). */
 const CAPACITY_WORKING_DAYS = 12;
+
+/** The job cards the capacity and backlog figures look at. A card finished before the
+ *  period and before the last weeks' working days is in none of them, and those are most
+ *  of the table. A finished card without a date still counts as open in a past month. */
+const CARDS_IN_USE_SQL = `(jc.completedDate IS NULL OR jc.completedDate >= ?
+              OR COALESCE(jc.status, '') NOT IN ('COMPLETED', 'TRANSFERRED'))`;
+/** Twelve working days back from yesterday, a holiday of weeks included. */
+const CARDS_BACK_DAYS = 45;
+
 const app = new Hono<Env>();
 
 // Every table the overview compute reads, here and in the helpers it calls.
@@ -316,6 +325,9 @@ app.get("/", async (c) => {
       }
     }
 
+    const lately = fmtISO(new Date(new Date(today).getTime() - CARDS_BACK_DAYS * 24 * 60 * 60 * 1000));
+    const cardsFrom = monthScope && monthScope.start < lately ? monthScope.start : lately;
+
     // The two working-day windows (rolling 7 for Backlog, the Daily-Capacity
     // window) are built further down, right after the job cards load: a
     // Sunday / public holiday counts only when production happened on it
@@ -360,9 +372,9 @@ app.get("/", async (c) => {
              LEFT JOIN production_orders po ON po.id = jc.productionOrderId
              LEFT JOIN sales_orders so ON so.id = po.salesOrderId
              LEFT JOIN consignment_orders co ON co.id = po.consignmentOrderId
-            WHERE jc.orgId = ?`,
+            WHERE jc.orgId = ? AND ${CARDS_IN_USE_SQL}`,
         )
-        .bind(orgId)
+        .bind(orgId, cardsFrom)
         .all<{
           departmentCode: string | null;
           status: string;
