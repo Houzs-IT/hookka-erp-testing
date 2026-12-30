@@ -1,10 +1,10 @@
 // ===========================================================================
-// Planning v2 — the ⋯ "More" sheet (CHANGES.md §Navigation, §6, §7): Lead Times
-// and Schedule Proposals and the two existing server-rendered
+// Planning v2 — the ⋯ "More" sheet (CHANGES.md §Navigation, §6, §7): Ship by
+// Date, Lead Times and Schedule Proposals and the two existing server-rendered
 // reports. The reports only show for production-orders:read — the API answers
 // raw JSON 401/403 to anyone else.
 // ===========================================================================
-import { ChevronRight, Clock, CalendarClock, FileWarning, Printer, X, type LucideIcon } from "lucide-react";
+import { ChevronRight, Clock, CalendarClock, FileWarning, Printer, Truck, X, type LucideIcon } from "lucide-react";
 import { Sheet } from "../../components";
 import { M } from "../../theme";
 import { pendingSub } from "../../lib/planning-proposals";
@@ -17,6 +17,7 @@ export function MoreSheet({
   onClose,
   canRead,
   pendingCount,
+  onShipBy,
   onLeadTimes,
   onProposals,
   onReport,
@@ -25,11 +26,13 @@ export function MoreSheet({
   onClose: () => void;
   canRead: boolean;
   pendingCount: number;
+  onShipBy: () => void;
   onLeadTimes: () => void;
   onProposals: () => void;
   onReport: (which: "schedule" | "overdue") => void;
 }) {
   const items: Item[] = [
+    { key: "ship", label: "Ship by Date", sub: "Open orders by delivery date", icon: Truck, chevron: true, onClick: onShipBy },
     { key: "lead", label: "Lead Times", sub: "Department lead days, DD buffer and history", icon: Clock, chevron: true, onClick: onLeadTimes },
     ...(canRead
       ? [

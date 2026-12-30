@@ -3114,14 +3114,14 @@ export default function ConsignmentNotePage() {
     <div className="space-y-6">
       {/* Header — mirrors DO. New CN button is a passthrough toast for now;
           create flow lives on the Pending CN tab via Create CN button. */}
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between max-sm:flex-wrap max-sm:gap-3">
         <div>
           <h1 className="text-xl font-bold text-[#1F1D1B]">Consignment Notes</h1>
           <p className="text-xs text-[#6B7280]">
             Manage consignment notes, branch dispatch, and acknowledgment tracking
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 max-sm:flex-wrap">
           <Button variant="outline" onClick={handleExportCSV}>
             <Download className="h-4 w-4" /> Export CSV
           </Button>

@@ -3,7 +3,7 @@
 //
 // Visuals: Claude Design `Planning v2.dc.html`; behaviour: CHANGES.md §1-7 and
 // the desktop Planning page. Three views in place (?tab=schedule|capacity|
-// tracker) plus two screens from the ⋯ menu (?screen=lead-times|proposals).
+// tracker) plus three screens from the ⋯ menu (?screen=ship-by|lead-times|proposals).
 // Everything the computer page does is here (saves: src/lib/planning-actions.ts;
 // who did what: src/lib/planning-work.ts); the two reports are the
 // existing server-rendered pages, opened in a new tab.
@@ -34,6 +34,7 @@ import { LoadingSheet } from "./LoadingSheet";
 import { MoreSheet } from "./MoreSheet";
 import { ProposalsScreen, type ProposalFilter } from "./ProposalsScreen";
 import { ScheduleTab } from "./ScheduleTab";
+import { ShipByScreen } from "./ShipByScreen";
 import { TrackerTab } from "./TrackerTab";
 import { MoreButton, NoAccessState } from "./ui";
 
@@ -120,6 +121,14 @@ export function PlanningScreen() {
     );
   }
 
+  if (screen === "ship-by") {
+    return (
+      <>
+        <MobileHeader title="Ship by Date" onBack={closeScreen} />
+        {column(<ShipByScreen onOpenOrder={(id) => navigate(`/m/sales/${encodeURIComponent(id)}`)} />)}
+      </>
+    );
+  }
   if (screen === "lead-times") {
     return (
       <>
@@ -175,6 +184,10 @@ export function PlanningScreen() {
         onClose={() => setMoreOpen(false)}
         canRead={canRead}
         pendingCount={pendingCount}
+        onShipBy={() => {
+          setMoreOpen(false);
+          setUrl({ screen: "ship-by" });
+        }}
         onLeadTimes={() => {
           setMoreOpen(false);
           setUrl({ screen: "lead-times" });
