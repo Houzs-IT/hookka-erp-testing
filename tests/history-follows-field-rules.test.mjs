@@ -7,13 +7,17 @@ import { readFileSync } from "node:fs";
 import { Hono } from "hono";
 import { sqliteD1, needsSqlite } from "./_sqlite-d1.mjs";
 import auditEvents from "../src/api/routes/audit-events.ts";
-import { historyForReader } from "../src/api/lib/history-fields.ts";
+import { hasFieldRules, historyForReader } from "../src/api/lib/history-fields.ts";
 
 const DDL = `
 CREATE TABLE audit_events (id TEXT, orgId TEXT, actorUserId TEXT, actorUserName TEXT, actorRole TEXT, resource TEXT, resourceId TEXT, action TEXT, beforeJson TEXT, afterJson TEXT, source TEXT, ipAddress TEXT, userAgent TEXT, ts TEXT);
 CREATE TABLE roles (id TEXT, name TEXT);
 CREATE TABLE permissions (id TEXT, resource TEXT, action TEXT);
 CREATE TABLE role_permissions (roleId TEXT, permissionId TEXT);
+CREATE TABLE email_threads (id TEXT, org_id TEXT, mailbox_address TEXT);
+CREATE TABLE email_addresses (id TEXT, org_id TEXT, address TEXT, assigned_user_id TEXT, assigned_dept TEXT, active INTEGER);
+CREATE TABLE email_address_access (address_id TEXT, org_id TEXT, user_id TEXT);
+CREATE TABLE mail_user_scope (org_id TEXT, user_id TEXT, level TEXT);
 `;
 // Every hidden figure is 77xxx, everything a reader keeps is not.
 const ENTRIES = {
@@ -36,17 +40,18 @@ const ROLES = {
 };
 const RECORDS = ["products", "customer-products", "production-orders", "workers", "inventory"];
 
-function database() {
+function database(entries = ENTRIES, roles = ROLES, tables = {}) {
   const d = sqliteD1(DDL, {
-    audit_events: Object.entries(ENTRIES).map(([id, [resource, action, before, after]], i) => ({
-      id, orgId: "hookka", actorUserId: "u9", actorUserName: "Test Person", resource, resourceId: "x1", action,
+    ...tables,
+    audit_events: Object.entries(entries).map(([id, [resource, action, before, after, on = "x1", by = "u9"]], i) => ({
+      id, orgId: "hookka", actorUserId: by, actorUserName: "Test Person", resource, resourceId: on, action,
       beforeJson: before && JSON.stringify(before), afterJson: JSON.stringify(after), source: "ui", ts: `2026-02-0${i + 1}T04:00:00.000Z`,
     })),
   });
   const known = new Map();
-  for (const [role, extra] of Object.entries(ROLES)) {
+  for (const [role, extra] of Object.entries(roles)) {
     d.insert("roles", { id: role, name: role });
-    for (const resource of [...RECORDS, ...extra]) {
+    for (const resource of roles === ROLES ? [...RECORDS, ...extra] : extra) {
       if (!known.has(resource)) {
         known.set(resource, `p-${resource}`);
         d.insert("permissions", { id: `p-${resource}`, resource, action: "read" });
@@ -60,8 +65,7 @@ function database() {
   });
   return DB;
 }
-async function ask(role, path) {
-  const DB = database();
+async function reply(role, path, DB = database()) {
   const app = new Hono();
   app.use("*", async (c, next) => {
     c.set("DB", DB);
@@ -73,8 +77,9 @@ async function ask(role, path) {
   app.route("/", auditEvents);
   const res = await app.request(path, {}, {}, { waitUntil() {}, passThroughOnException() {} });
   assert.equal(res.status, 200, `${role} ${path}`);
-  return (await res.json()).data;
+  return res.json();
 }
+const ask = async (...args) => (await reply(...args)).data;
 const FEED = "/feed?mode=feed&from=2026-02-01&to=2026-02-28";
 const history = async (role) => {
   const one = [];
@@ -147,4 +152,170 @@ test("an entry that could not be read back carries no raw text, and other record
 test("every answer of the history route goes through the field rules", () => {
   const src = readFileSync(new URL("../src/api/routes/audit-events.ts", import.meta.url), "utf8");
   assert.equal((src.match(/safeParse\(r\.beforeJson\)/g) ?? []).length, (src.match(/await historyForReader\(c, data\)/g) ?? []).length);
+});
+
+// ---------------------------------------------------------------------------
+// The AI connector writes its entries under the module names of
+// mcp-write-catalog.json, with the fields the write sent.
+// ---------------------------------------------------------------------------
+const VIA = { via: "ai-connector", confirmationId: "c1", tool: "propose_change", calls: ["PUT /x"] };
+/** resource: [before, after, after as shown without the right, any one of these rights shows it all]. */
+const CONNECTOR = {
+  bom: [
+    { labourCost: 77101, materialCost: 77102, totalCost: 77103, totalMinutes: 40 },
+    { labourCost: 77104, materialCost: 77105, totalCost: 77106, totalMinutes: 45, tree: { name: "Frame", qty: 2 } },
+    { totalMinutes: 45, tree: { name: "Frame", qty: 2 } },
+    ["product-costing", "cost-ledger"],
+  ],
+  "fabric-tracking": [
+    { price: 77111, priceTier: "PRICE_1" },
+    { price: 77112, priceTier: "PRICE_2", sofaPriceTier: "PRICE_3" },
+    { priceTier: "PRICE_2", sofaPriceTier: "PRICE_3" },
+    ["fabrics", "inventory", "product-pricing", "purchase-orders"],
+  ],
+  "maintenance-config": [
+    null,
+    { scope: "master", config: { legs: [{ name: "Tall", priceSen: 77121 }], fees: { surcharge: 77122 } } },
+    { scope: "master", config: { legs: [{ name: "Tall" }], fees: {} } },
+    ["product-pricing"],
+  ],
+  "three-pl-vehicles": [
+    { plateNo: "ZZ 1", ratePerTripSen: 77131 }, { plateNo: "ZZ 2", ratePerTripSen: 77132 }, { plateNo: "ZZ 2" },
+    ["drivers", "lorries", "delivery-orders", "consignment-notes"],
+  ],
+  "three-pl-state-rates": [
+    null, { providerId: "p1", rates: [{ state: "KUL", ratePerExtraDropSen: 77141 }] }, { providerId: "p1", rates: [{ state: "KUL" }] },
+    ["drivers", "lorries", "delivery-orders", "consignment-notes"],
+  ],
+  "service-orders": [
+    { notes: "old" }, { fgBatchId: "b1", unitCostSen: 77151, notes: "new" }, { fgBatchId: "b1", notes: "new" }, ["inventory", "stock-movements"],
+  ],
+  dashboard: [{ valuationRm: 77161 }, { valuationRm: 77162, day: "2026-02-01" }, { day: "2026-02-01" }, ["accounting"]],
+  "cn-packing-lists": [null, { cnIds: ["77171"], totalUnits: 3 }, null, ["consignment-notes"]],
+  files: [null, { filename: "77181.pdf", resourceType: "payment_voucher" }, null, ["accounting"]],
+};
+/** Both reads of one entry by a role that holds the record's own read and these rights. */
+async function both(resource, entry, rights, { role = `ZZ_${[resource, ...rights].join("_")}`.toUpperCase(), id = "x1", tables } = {}) {
+  const perms = [resource, ...(resource === "cn-packing-lists" ? ["delivery-orders"] : []), ...rights];
+  const db = () => database({ one: [resource, "update", ...entry] }, { [role]: perms }, tables);
+  const record = await ask(role, `/?resource=${resource}&resourceId=${id}`, db());
+  const feed = await ask(role, FEED, db());
+  for (const rows of [record, feed]) {
+    assert.equal(rows.length, 1, `${resource}: the entry stays`);
+    assert.equal(rows[0].actorUserName, "Test Person");
+  }
+  return { record: record[0], feed: feed[0] };
+}
+
+test("an entry written through the AI connector follows its record's own rule, in both reads", needsSqlite, async () => {
+  for (const [resource, [before, after, left, rights]] of Object.entries(CONNECTOR)) {
+    const entry = [before, { ...after, ...VIA }];
+    for (const [where, row] of Object.entries(await both(resource, entry, []))) {
+      assert.deepEqual(row.after, left && { ...left, ...VIA }, `${resource}, ${where}`);
+      assert.doesNotMatch(JSON.stringify(row), /77\d{3}/, `${resource}, ${where}`);
+    }
+    for (const right of rights) {
+      for (const [where, row] of Object.entries(await both(resource, entry, [right]))) {
+        assert.deepEqual([row.before, row.after], entry, `${resource} with ${right}, ${where}`);
+      }
+    }
+  }
+});
+
+test("a BOM template keeps what its page shows, and a file with no area named keeps its entry", needsSqlite, async () => {
+  const template = [{ version: "1" }, { version: "2", wipComponents: [{ code: "W1", totalCost: 5 }] }];
+  const rows = await ask("ZZ_TEMPLATE", FEED, database({ one: ["bom-templates", "update", ...template] }, { ZZ_TEMPLATE: ["bom"] }));
+  assert.deepEqual(rows.map((r) => [r.before, r.after]), [template]);
+  for (const row of Object.values(await both("files", [null, VIA], []))) assert.deepEqual(row.after, VIA);
+});
+
+test("mail follows the reader's own mailboxes; labels are open to every Mail Center reader", needsSqlite, async () => {
+  const tables = {
+    email_threads: [{ id: "t1", org_id: "hookka", mailbox_address: "One@example.test" }, { id: "t2", org_id: "hookka", mailbox_address: "two@example.test" }],
+    email_addresses: [
+      { id: "a1", org_id: "hookka", address: "one@example.test", assigned_user_id: "u1", active: 1 },
+      { id: "a2", org_id: "hookka", address: "two@example.test", assigned_user_id: "u2", active: 1 },
+    ],
+  };
+  const sent = { subject: "Test", text: "77191", to: ["x@example.test"], ...VIA };
+  const see = async (after, id, by, extra = {}) => {
+    const { record, feed } = await both("mail-center", [null, after, id, by], [], { id, tables: { ...tables, ...extra } });
+    assert.deepEqual(record.after, feed.after);
+    return record.after;
+  };
+  assert.deepEqual(await see(sent, "t1", "u9"), sent);
+  assert.deepEqual(await see(sent, "t2", "u9"), VIA);
+  assert.deepEqual(await see(sent, "t2", "u1"), sent, "what the reader sent themselves");
+  assert.deepEqual(await see(sent, "unknown", "u9"), VIA);
+  assert.deepEqual(await see(sent, "t2", "u9", { mail_user_scope: [{ org_id: "hookka", user_id: "u1", level: "company" }] }), sent);
+  const label = { name: "Urgent", color: "#B45309", ...VIA };
+  assert.deepEqual(await see(label, "l1", "u9"), label);
+});
+
+test("a record that belongs to one person is shown to that person and to those who run it", needsSqlite, async () => {
+  const card = { amountSen: 77201, mode: "SCORE" };
+  const seen = async (resource, after, opts, by = "u9") => {
+    const { record, feed } = await both(resource, [null, after, opts.id, by], [], opts);
+    assert.deepEqual(record.after, feed.after);
+    return record.after;
+  };
+  assert.equal(await seen("kpi", card, { id: "u2" }), null);
+  assert.deepEqual(await seen("kpi", card, { id: "u1" }), card);
+  assert.deepEqual(await seen("kpi", { userId: "u1", score: 4 }, { id: "k1" }), { userId: "u1", score: 4 });
+  assert.equal(await seen("kpi", card, { id: "u2", role: "ADMIN" }), null);
+  assert.deepEqual(await seen("kpi", card, { id: "u2", role: "SUPER_ADMIN" }), card);
+  const note = { description: "77211" };
+  for (const [resource, runs] of [["it-support", ["SUPER_ADMIN"]], ["content-reports", ["SUPER_ADMIN", "ADMIN"]]]) {
+    assert.equal(await seen(resource, note, { id: "r1" }), null);
+    assert.deepEqual(await seen(resource, note, { id: "r1" }, "u1"), note);
+    for (const role of runs) assert.deepEqual(await seen(resource, note, { id: "r1", role }), note);
+  }
+});
+
+test("a document search counts its pages from what the reader finds", needsSqlite, async () => {
+  const entries = Object.fromEntries([1, 2, 3, 4, 5, 6].map((n) => [`e${n}`, n % 2
+    ? ["fabric-tracking", "update", null, { price: "F-77", reorderPoint: n }, `f${n}`]
+    : ["fabric-tracking", "update", null, { supplier: "F-77", reorderPoint: n }, `f${n}`]]));
+  const page = async (rights, query) => {
+    const role = `ZZ_SEARCH_${rights}`.toUpperCase();
+    const r = await reply(role, `${FEED}&document=F-77&${query}`, database(entries, { [role]: ["fabric-tracking", ...rights] }));
+    return [r.data.map((x) => x.id).join(), r.hasMore];
+  };
+  assert.deepEqual(await page([], "limit=1"), ["e6", true]);
+  assert.deepEqual(await page([], "limit=1&page=2"), ["e4", true]);
+  assert.deepEqual(await page([], "limit=1&page=3"), ["e2", false]);
+  assert.deepEqual(await page([], "limit=3"), ["e6,e4,e2", false]);
+  assert.deepEqual(await page(["fabrics"], "limit=3"), ["e6,e5,e4", true]);
+  assert.deepEqual(await page(["fabrics"], "limit=3&page=2"), ["e3,e2,e1", false]);
+  const hidden = Object.fromEntries(Object.entries(entries).filter(([, e]) => e[3].price));
+  const none = await reply("ZZ_SEARCH_", `${FEED}&document=F-77&limit=1`, database(hidden, { ZZ_SEARCH_: ["fabric-tracking"] }));
+  assert.deepEqual([none.data, none.hasMore], [[], false]);
+});
+
+// Compared with their own routes: these leave out nothing for a reader who may
+// open the history. A new module is compared the same way, then gets a rule in
+// history-fields.ts or a place here.
+// ("meetings" is answered by the IT Hub, so its rule is not in this repo.)
+const NOTHING_LEFT_OUT = new Set([
+  "accounting", "admin", "agents", "announcements", "attendance", "bom-master-templates", "cash-flow",
+  "cnc-templates", "component-boms", "consignment-notes", "consignment-orders", "consignments",
+  "credit-notes", "customer-crm", "customer-maintenance", "customers", "debit-notes", "delivery-agent",
+  "delivery-orders", "delivery-returns", "departments", "doc-import", "drivers", "e-invoices",
+  "employee-advances", "equipment", "fg-units", "forecasts", "fx", "goods-in-transit", "grn", "inventory",
+  "invoices", "kv-config", "leaves", "lorries", "maintenance-logs", "mdm", "meetings", "mrp",
+  "notifications", "order-pieces", "org-chart", "organisations", "outsource-issues", "outsource-piece",
+  "packing-lists", "party-aliases", "pay-rules", "payments", "payroll", "payroll-hour-deductions",
+  "payslips", "price-history", "product-costing", "production-leadtimes", "purchase-invoices",
+  "purchase-orders", "purchase-returns", "qc-inspections", "qc-pending", "qc-templates", "raw-materials",
+  "rd-projects", "rd-team-members", "reports", "sales-leads", "sales-orders", "scan-finance", "scan-po",
+  "scan-queue", "scan-supplier", "scheduling", "service-cases", "sofa-combos", "stock-adjustments",
+  "stock-allocations", "stock-count", "stock-value", "supplier-materials", "supplier-payments", "suppliers",
+  "three-pl-drivers", "three-way-match", "user-permissions", "users", "warehouse", "wip-times",
+  "worker-penalties", "working-hour-entries",
+]);
+test("every module the AI connector writes under has been compared with its own route", () => {
+  const { routes } = JSON.parse(readFileSync(new URL("../src/api/lib/mcp-write-catalog.json", import.meta.url), "utf8"));
+  const modules = new Set(routes.filter((r) => r.tier !== "never").map((r) => r.module));
+  assert.deepEqual([...modules].filter((m) => hasFieldRules(m) === NOTHING_LEFT_OUT.has(m)), []);
+  assert.deepEqual([...NOTHING_LEFT_OUT].filter((m) => !modules.has(m)), []);
 });

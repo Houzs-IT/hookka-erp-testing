@@ -258,31 +258,50 @@ app.get("/feed", async (c) => {
   const limit = Math.min(500, Math.max(1, Number.isFinite(limitN) ? limitN : 100));
   const pageN = Number.parseInt(c.req.query("page") ?? "1", 10);
   const page = Math.min(1000, Math.max(1, Number.isFinite(pageN) ? pageN : 1));
-  const res = await c.var.DB.prepare(
-    `SELECT id, actorUserId, actorUserName, actorRole, resource, resourceId, action, beforeJson, afterJson, source, ipAddress, userAgent, ts
-       FROM audit_events WHERE ${where} ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?`,
-  )
-    .bind(...args, limit + 1, (page - 1) * limit)
-    .all<FeedRow>();
-  const rows = res.results ?? [];
-  const data = rows.slice(0, limit).map((r) => ({
-    id: r.id,
-    actorUserId: r.actorUserId,
-    actorUserName: r.actorUserName,
-    actorRole: r.actorRole,
-    resource: r.resource,
-    resourceId: r.resourceId,
-    action: r.action,
-    before: r.beforeJson ? safeParse(r.beforeJson) : null,
-    after: r.afterJson ? safeParse(r.afterJson) : null,
-    source: r.source,
-    ts: r.ts,
-  }));
-  const readable = await historyForReader(c, data);
-  // A search finds an entry by what the reader is shown of it, not by a hidden field.
-  const found = (r: (typeof data)[number]) => r.resourceId === document || JSON.stringify([r.before, r.after]).includes(`"${document.replace(/[%_"\\]/g, "")}"`);
-  const shown = document ? readable.filter((r, i) => r === data[i] || found(r)) : readable;
-  return c.json({ success: true, mode, scope, page, limit, hasMore: rows.length > limit, data: shown });
+  /** Stored entries from an offset on, as this reader is shown them. */
+  const read = async (size: number, offset: number) => {
+    const res = await c.var.DB.prepare(
+      `SELECT id, actorUserId, actorUserName, actorRole, resource, resourceId, action, beforeJson, afterJson, source, ipAddress, userAgent, ts
+         FROM audit_events WHERE ${where} ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?`,
+    )
+      .bind(...args, size, offset)
+      .all<FeedRow>();
+    const data = (res.results ?? []).map((r) => ({
+      id: r.id,
+      actorUserId: r.actorUserId,
+      actorUserName: r.actorUserName,
+      actorRole: r.actorRole,
+      resource: r.resource,
+      resourceId: r.resourceId,
+      action: r.action,
+      before: r.beforeJson ? safeParse(r.beforeJson) : null,
+      after: r.afterJson ? safeParse(r.afterJson) : null,
+      source: r.source,
+      ts: r.ts,
+    }));
+    const readable = await historyForReader(c, data);
+    if (!document) return { stored: data.length, readable };
+    // A search finds an entry by what the reader is shown of it, not by a hidden field.
+    const text = `"${document.replace(/[%_"\\]/g, "")}"`;
+    return {
+      stored: data.length,
+      readable: readable.filter((r, i) => r === data[i] || r.resourceId === document || JSON.stringify([r.before, r.after]).includes(text)),
+    };
+  };
+  const start = (page - 1) * limit;
+  if (!document) {
+    const { readable } = await read(limit + 1, start);
+    return c.json({ success: true, mode, scope, page, limit, hasMore: readable.length > limit, data: readable.slice(0, limit) });
+  }
+  // Pages and hasMore of a search count only the entries this reader finds.
+  const found: Awaited<ReturnType<typeof read>>["readable"] = [];
+  const size = Math.min(500, start + limit + 1);
+  for (let offset = 0; found.length <= start + limit; offset += size) {
+    const part = await read(size, offset);
+    found.push(...part.readable);
+    if (part.stored < size) break;
+  }
+  return c.json({ success: true, mode, scope, page, limit, hasMore: found.length > start + limit, data: found.slice(start, start + limit) });
 });
 
 // Tolerate corrupted before/after blobs — return null instead of
