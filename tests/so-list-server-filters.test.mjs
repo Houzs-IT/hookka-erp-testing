@@ -184,6 +184,17 @@ it("the full list ignores the filters and the progress block, as before", async 
   assert.ok(!("progress" in plain.body.data[0]));
 });
 
+it("the whole list is read without the scanned picture too, and says the same", async () => {
+  const { db, call } = setup();
+  const whole = (await call("GET", FULL)).body.data;
+  const reads = db.sent.filter((s) => /FROM sales_orders .*ORDER BY created_at DESC, id DESC\s*$/s.test(s));
+  assert.ok(reads.length > 0);
+  for (const sql of reads) assert.doesNotMatch(sql, /SELECT \*|customer_po_image/);
+  const paged = (await call("GET", `${FULL}&page=1&limit=500`)).body.data;
+  assert.equal(whole.length, 60);
+  assert.deepEqual(whole.map((o) => JSON.stringify(o)).sort(), paged.map((o) => JSON.stringify(o)).sort());
+});
+
 it("the page is read without the scanned picture; a database missing a column still answers", async () => {
   const { db, call } = setup();
   const listReads = () => db.sent.filter((s) => /FROM sales_orders .*LIMIT \?/s.test(s));
