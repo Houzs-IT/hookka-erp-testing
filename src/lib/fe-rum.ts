@@ -474,6 +474,9 @@ const errorEvent = (msg: string, stack: string): RumEvent => ({
   ts: Date.now(),
 });
 
+/** Chrome's own "Translate" is on: it replaces React's text, a known way to break a screen (insertBefore / removeChild). */
+const translated = (): boolean => typeof document !== "undefined" && /\btranslated-(ltr|rtl)\b/.test(document.documentElement?.className ?? "");
+
 /**
  * A page that broke without the browser saying so: React catches the crash behind "Something went wrong",
  * and a missing build file ends in a reload. Neither reaches the listeners below. Sent at once, since a
@@ -481,7 +484,7 @@ const errorEvent = (msg: string, stack: string): RumEvent => ({
  */
 export function reportPageBroken(what: string, err?: unknown): void {
   const e = err instanceof Error ? err : null;
-  pushEvent(errorEvent(e ? `${what}: ${e.message}` : what, e?.stack ?? ""));
+  pushEvent(errorEvent(`${translated() ? "[page translated] " : ""}${e ? `${what}: ${e.message}` : what}`, e?.stack ?? ""));
   void flush();
 }
 
