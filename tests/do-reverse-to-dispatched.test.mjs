@@ -93,6 +93,8 @@ function fakeDb({
                 }
                 return { results: [...ids].map((soId) => ({ soId })) };
               }
+              // These siblings have no lines here, so the order on their header stands.
+              if (/SELECT d\.id AS "doId" FROM delivery_orders d/.test(q)) return { results: args.map((doId) => ({ doId })) };
               if (/SELECT id AS "doId" FROM delivery_orders WHERE salesOrderId = \?/.test(q)) {
                 return { results: deliveryOrders.filter((d) => d.salesOrderId === args[0]).map((d) => ({ doId: d.id })) };
               }

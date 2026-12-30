@@ -98,6 +98,7 @@ import { loadDosAllReturned, loadReturnedLines, loadStayedQty, markNothingToInvo
 import { freshReads, joinedBatch } from "../../lib/db-reads";
 import { loadOrderPieces, owes, settleOrders, steppedBack } from "../../lib/order-pieces-out";
 import { marks, tuples } from "../../lib/sql-values";
+import { headerAfterLineChange, headerOrderStands, invoiceHeaderOrder } from "../../lib/do-header-order";
 import { mytYymm } from "../../../lib/doc-number";
 import { podAfterUndo, podEarlierForNewWrite, splitStoredPod } from "../../../lib/pod-history";
 import { loadPodPhotosByIds, MAX_POD_PHOTOS } from "../../lib/pod-photos";
@@ -797,7 +798,6 @@ export async function resolveDoSalesOrderIds(
   existingSalesOrderId: string | null,
 ): Promise<string[]> {
   const ids = new Set<string>();
-  if (existingSalesOrderId) ids.add(existingSalesOrderId);
   const rows = await db
     .prepare(
       `SELECT DISTINCT po.salesOrderId AS soId
@@ -811,6 +811,12 @@ export async function resolveDoSalesOrderIds(
     .all<{ soId: string | null }>();
   for (const r of rows.results ?? []) {
     if (r.soId) ids.add(r.soId);
+  }
+  // The header's order counts unless every line is another order's: its goods
+  // were taken off before the lorry left (do-header-order.ts).
+  if (existingSalesOrderId && !ids.has(existingSalesOrderId)
+    && (ids.size === 0 || (await headerOrderStands(db, [doId])).has(doId))) {
+    return [existingSalesOrderId, ...ids];
   }
   return Array.from(ids);
 }
@@ -829,9 +835,6 @@ export async function resolveSalesOrderDoIds(
     .prepare(`SELECT id AS "doId" FROM delivery_orders WHERE salesOrderId = ?`)
     .bind(soId)
     .all<{ doId: string | null }>();
-  for (const r of direct.results ?? []) {
-    if (r.doId) ids.add(r.doId);
-  }
   const viaItems = await db
     .prepare(
       `SELECT DISTINCT di.deliveryOrderId AS "doId"
@@ -845,6 +848,8 @@ export async function resolveSalesOrderDoIds(
   for (const r of viaItems.results ?? []) {
     if (r.doId) ids.add(r.doId);
   }
+  const headerOnly = (direct.results ?? []).map((r) => r.doId).filter((d): d is string => !!d && !ids.has(d));
+  if (headerOnly.length > 0) for (const d of await headerOrderStands(db, headerOnly)) ids.add(d);
   return Array.from(ids);
 }
 
@@ -2277,7 +2282,8 @@ export async function buildDoDeliveredSoAndInvoice(
     // Combined invoice spans multiple SOs — anchor the header SO to the
     // DO's own (legacy single-SO) or the first resolved one so the row
     // isn't orphaned; the authoritative link is deliveryOrderId.
-    const headerSoId = doRow.salesOrderId || soIds[0] || null;
+    const header = await invoiceHeaderOrder(db, doRow, soIds);
+    const headerSoId = header.salesOrderId || soIds[0] || null;
 
     // Phase 2 (2026-06) — build the ledger legs FIRST so the INSERT can
     // carry the decided tax and the GROSS total (subtotal + SST). The
@@ -2325,14 +2331,14 @@ export async function buildDoDeliveredSoAndInvoice(
           doRow.id,
           doRow.doNo,
           headerSoId,
-          doRow.companySOId ?? "",
+          header.companySOId ?? "",
           doRow.customerId,
           doRow.customerName,
           doRow.customerState,
           doRow.deliveryAddress,
           doRow.contactPerson,
           doRow.contactPhone,
-          doRow.customerPOId,
+          header.customerPOId,
           doRow.hubId,
           doRow.hubName,
           computedTotal,
@@ -5589,6 +5595,37 @@ export async function applyDeliveryOrderUpdate(
         ).bind(id),
       );
       statements.push(...buildDoItemInsertStatements(c.var.DB, id, newItems));
+      // None of the goods is of the order on top any more: the header, and the
+      // DO number kept on that order, follow the lines.
+      const header = await headerAfterLineChange(
+        c.var.DB,
+        existing.salesOrderId,
+        newItems.map((i) => i.productionOrderId),
+      );
+      if (header) {
+        statements.push(
+          c.var.DB.prepare(
+            `UPDATE delivery_orders SET salesOrderId = ?, companySO = ?, companySOId = ?,
+                    customerPOId = ?, customerSOId = ?, customerSO = ?, reference = ?,
+                    hookkaExpectedDD = ?
+              WHERE id = ?`,
+          ).bind(
+            header.salesOrderId, header.companySO, header.companySOId,
+            header.customerPOId, header.customerSOId, header.customerSO, header.reference,
+            header.hookkaExpectedDD, id,
+          ),
+          c.var.DB.prepare(SO_DO_STAMP_HANDBACK_SQL).bind(
+            existing.salesOrderId, id, now, existing.salesOrderId, existing.doNo,
+          ),
+        );
+        if (header.salesOrderId) {
+          statements.push(
+            c.var.DB.prepare(
+              "UPDATE sales_orders SET hookkaDeliveryOrder = ?, updated_at = ? WHERE id = ?",
+            ).bind(existing.doNo, now, header.salesOrderId),
+          );
+        }
+      }
     }
 
     // -------------------------------------------------------------------
