@@ -84,6 +84,8 @@ import { SoEditSheet } from "./so/SoEditSheet";
 import { MobileHeader, MobileCard, Sheet } from "../components";
 import { HeaderMore } from "./procurement/parts";
 import { soCountdown, soStage } from "../lib/so-card";
+import { SO_STAGES } from "@/lib/so-stages";
+import { SO_STATUS_LABEL } from "@/lib/status-labels";
 import { localToday } from "../lib/so-filter-presets";
 import { BILL_TO_MESSAGE, downloadSoPdf, lookupBillTo, type BillTo } from "../lib/so-pdf";
 import { M, M_ACCENT, SEMANTIC, titleCaseStatus, type SemanticStyle } from "../theme";
@@ -223,7 +225,7 @@ const SO_ACTION_ICON: Record<SoActionKind, LucideIcon> = {
   "service-case": LifeBuoy,
   "delete-draft": Trash2,
 };
-const STAGE_LABELS = ["Draft", "In Production", "Ready to Ship", "Shipped", "Delivered", "Invoiced", "Closed"];
+const STAGE_LABELS = SO_STAGES.map((s) => SO_STATUS_LABEL[s]);
 const STAGE_DONE = "var(--m-inv-success)";
 const OFF_FLOW_TEXT: Record<string, string> = {
   ON_HOLD: "On Hold is a special status outside the stage sequence. The stage reached before the hold isn’t shown here.",
