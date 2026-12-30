@@ -25,6 +25,8 @@ import { useToast } from "@/components/ui/toast";
 import { humanizeError } from "@/lib/humanize-error";
 import { MaterialPicker, type MaterialOption } from "@/components/material-picker";
 import { Loader2, Plus, Trash2, Wrench, Package, ArrowRight } from "lucide-react";
+import { LoadFailed } from "@/components/load-failed";
+import { useNavGuard } from "@/lib/use-nav-guard";
 
 type KitChild = {
   childCode: string;
@@ -47,6 +49,9 @@ export default function ComponentKitsPage() {
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<Kit | null>(null);
   const [saving, setSaving] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  // The editor as it was opened: anything else in it is unsaved typing.
+  const [opened, setOpened] = useState("");
 
   const options: MaterialOption[] = useMemo(
     () => catalog.map((m) => ({ itemCode: m.itemCode, description: m.description })),
@@ -73,12 +78,14 @@ export default function ComponentKitsPage() {
       // genuinely empty list, which is exactly how the camelCase read bug in
       // component-bom.ts stayed invisible after a successful save. Fail loud.
       if (!kRes?.success) throw new Error(kRes?.error || "could not load kits");
+      setLoadFailed(false);
       setKits(Array.isArray(kRes.data) ? kRes.data : []);
       const raw = (iRes?.data?.rawMaterials ?? []) as RawMaterial[];
       setCatalog(
         raw.map((m) => ({ itemCode: String(m.itemCode ?? ""), description: String(m.description ?? "") })),
       );
     } catch (e) {
+      setLoadFailed(true);
       toast.error(`Failed to load kits: ${humanizeError(e)}`);
     } finally {
       setLoading(false);
@@ -99,16 +106,22 @@ export default function ComponentKitsPage() {
   const [extraParents, setExtraParents] = useState<{ code: string; name: string }[]>([]);
   const [isNewKit, setIsNewKit] = useState(false);
 
-  function startNew() {
+  const dirty = !!editing && JSON.stringify([editing, extraParents]) !== opened;
+  useNavGuard(dirty, "This component kit is not saved. Leave without saving?");
+
+  function open(kit: Kit, isNew: boolean) {
     setExtraParents([]);
-    setIsNewKit(true);
-    setEditing({ parentCode: "", parentName: "", children: [] });
+    setIsNewKit(isNew);
+    setOpened(JSON.stringify([kit, []]));
+    setEditing(kit);
   }
-  function startEdit(kit: Kit) {
-    setExtraParents([]);
-    setIsNewKit(false);
+  function startNew() {
+    open({ parentCode: "", parentName: "", children: [] }, true);
+  }
+  async function startEdit(kit: Kit) {
+    if (dirty && !(await confirm({ title: "Discard your changes?", message: "What you typed in the open kit will be lost.", confirmLabel: "Discard", cancelLabel: "Keep editing", danger: true }))) return;
     // deep copy so cancel discards
-    setEditing({ ...kit, children: kit.children.map((c) => ({ ...c })) });
+    open({ ...kit, children: kit.children.map((c) => ({ ...c })) }, false);
   }
 
   async function save() {
@@ -237,6 +250,8 @@ export default function ComponentKitsPage() {
         <div className="flex items-center gap-2 text-muted-foreground">
           <Loader2 className="h-4 w-4 animate-spin" /> Loading…
         </div>
+      ) : loadFailed && kits.length === 0 ? (
+        <LoadFailed what="The component kits" onRetry={() => void reload()} />
       ) : kits.length === 0 && !editing ? (
         <Card>
           <CardContent className="py-10 text-center text-muted-foreground">

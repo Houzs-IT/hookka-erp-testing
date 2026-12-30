@@ -83,9 +83,12 @@ test("a bulk completion locks its cards, then writes them and their WIP stock in
     [/^\s*SELECT[^]*FROM production_orders/, () => orders],
   ];
   const log = [];
+  const answer = (sql) => ANSWERS.find(([statement]) => statement.test(sql))?.[1]() ?? [];
   const on = (connection) => async (sql) => {
     log.push(`${connection} ${sql.trim()}`);
-    return structuredClone(ANSWERS.find(([statement]) => statement.test(sql))?.[1]() ?? []);
+    // Reads joined into one statement (db-reads.ts askJoined): each has its own answer.
+    const joined = [...sql.matchAll(/json_agg\(q(\d+)\) FROM \(\n([^]*?)\n\) q\1\)/g)];
+    return structuredClone(joined.length ? [Object.fromEntries(joined.map(([, i, question]) => [`a${i}`, answer(question)]))] : answer(sql));
   };
   const begin = async (fn) => {
     log.push("BEGIN");

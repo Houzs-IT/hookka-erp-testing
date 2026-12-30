@@ -28,6 +28,7 @@
 // ---------------------------------------------------------------------------
 import { useMemo, useState } from "react";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { mainDocument } from "@/lib/main-document";
 import { ChevronDown, ChevronRight, Truck, User } from "lucide-react";
 import {
   groupJobCardsByDept,
@@ -325,8 +326,8 @@ export function DocumentChainMap({
 
     // The page's own DO / invoice takes the node, so a second delivery's page is
     // marked too; the others stay under "Further deliveries".
-    const curDo = dos.find((d) => cur(d.doNo)) ?? dos[0];
-    const curInv = invs.find((i) => cur(i.invoiceNo)) ?? invs[0];
+    const curDo = dos.find((d) => cur(d.doNo)) ?? mainDocument(dos);
+    const curInv = invs.find((i) => cur(i.invoiceNo)) ?? mainDocument(invs);
     const here = (no: string | undefined, rest: string) => (cur(no) ? `This document · ${rest}` : rest);
 
     const nodes: ChainNode[] = [

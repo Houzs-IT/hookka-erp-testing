@@ -36,6 +36,7 @@ import type { Customer } from "@/types";
 import { csvBlob } from "@/lib/csv-cell";
 import { figureOrDash } from "@/lib/loading-figure";
 import { orderProgressUrl, progressByOrder, type OrderProgressResp } from "@/lib/order-list-progress";
+import { datePresetRange } from "@/lib/date-preset";
 
 const ALL_STATUSES = [
   { value: "", label: "All Statuses" },
@@ -525,21 +526,7 @@ export default function SalesPage() {
   // first write gets dropped) — same bug that hit sales applyDatePreset.
   const setUrlBatch = useUrlBatch();
   const applyDatePreset = (preset: "this-month" | "last-month" | "this-year") => {
-    const now = new Date();
-    const fmt = (d: Date) => d.toISOString().split("T")[0];
-    let fromStr = "";
-    let toStr = "";
-    if (preset === "this-month") {
-      fromStr = fmt(new Date(now.getFullYear(), now.getMonth(), 1));
-      toStr = fmt(new Date(now.getFullYear(), now.getMonth() + 1, 0));
-    } else if (preset === "last-month") {
-      fromStr = fmt(new Date(now.getFullYear(), now.getMonth() - 1, 1));
-      toStr = fmt(new Date(now.getFullYear(), now.getMonth(), 0));
-    } else {
-      fromStr = fmt(new Date(now.getFullYear(), 0, 1));
-      toStr = fmt(new Date(now.getFullYear(), 11, 31));
-    }
-    setUrlBatch({ from: fromStr, to: toStr });
+    setUrlBatch(datePresetRange(preset));
   };
 
   return (

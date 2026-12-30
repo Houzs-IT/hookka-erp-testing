@@ -1,5 +1,5 @@
 import { DEAD_STOCK_LOCKED, isDeadStockOrder } from "../lib/dead-stock-marks";
-import { freshReads } from "../lib/db-reads";
+import { fewTrips, freshReads } from "../lib/db-reads";
 import { loadOrderProgress, PROGRESS_KINDS, type ProgressKind } from "../lib/order-list-progress";
 import { finishedWithPacking, finishFibreWithPacking } from "../lib/fibre-with-packing";
 import { STEP_FROM_STOCK, stockFilledAmong } from "../lib/spare-wip-store";
@@ -1795,6 +1795,7 @@ async function completeCartonPillows(
       )
       .bind(orderId, po.id)
       .all<ProductionOrderRow>();
+    const lookups = fewTrips(db);
     for (const sib of (sibs.results ?? []).filter((s) => isPillow(s))) {
       const cards = await db
         .prepare(
@@ -1830,7 +1831,7 @@ async function completeCartonPillows(
           pic1Name: jc.pic1Id ? jc.pic1Name : worker.name,
         };
         const people = [worker.id, jc.pic1Id, jc.pic2Id, ...slots.flatMap((s) => [s.pic1Id, s.pic2Id])];
-        const material = await materialOf(db, sib.id);
+        const material = await materialOf(db, sib.id, lookups);
         const won = await savedWhole(db, async (tx) => {
           const siblings = await lockCardsOf(tx, sib, jc);
           for (const s of slots) {
@@ -2701,6 +2702,7 @@ app.post("/:id/scan-complete-dept", async (c) => {
   const nowIso = new Date().toISOString();
   const today = todayYmdMY();
   const completedJcIds: string[] = [];
+  const lookups = fewTrips(db);
 
   for (const jc of cards) {
     await ensurePiecePicsForJc(db, jc);
@@ -2716,6 +2718,7 @@ app.post("/:id/scan-complete-dept", async (c) => {
       today,
       orgId: scanOrgId(c),
       by: { workerName: worker.name, sessionUserId: ctxUserId },
+      lookups,
       fill: async (tx) => {
         const slotsRes = await tx
           .prepare("SELECT * FROM piece_pics WHERE jobCardId = ?")
@@ -3099,6 +3102,7 @@ app.post("/:id/scan-complete-shared", async (c) => {
   // Distinct people who have scanned these cards — for the "completed by …"
   // message (Wei Siang 2026-06-15: completion must say BY WHOM).
   const completedBy = new Map<string, string>();
+  const lookups = fewTrips(db);
 
   // One scan fans out across EVERY compartment card of this dept on the PO.
   // Both Fabric Sewing and Upholstery are 2-person: the 1st scan fills pic1,
@@ -3113,6 +3117,7 @@ app.post("/:id/scan-complete-shared", async (c) => {
       today,
       orgId: scanOrgId(c),
       by: { workerName: worker.name, sessionUserId: ctxUserId },
+      lookups,
       fill: async (tx) => {
         const slotsRes = await tx
           .prepare("SELECT * FROM piece_pics WHERE jobCardId = ?")

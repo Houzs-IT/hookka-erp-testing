@@ -144,12 +144,14 @@ export async function finishScannedCard<F extends { startCard: boolean; write?: 
     today: string;
     orgId: string;
     by: { workerName: string; sessionUserId: unknown };
+    /** One handle for all cards of a scan: the parts list is read once (see materialOf). */
+    lookups?: D1Database;
     fill: (tx: D1Database) => Promise<F | null>;
   },
 ): Promise<(ScanRollup & { filled: F }) | null> {
   await readyToFinishCards(db);
   const isDone = p.card.status === "COMPLETED" || p.card.status === "TRANSFERRED";
-  const material = isDone ? undefined : await materialOf(db, p.po.id);
+  const material = isDone ? undefined : await materialOf(db, p.po.id, p.lookups);
   return savedWhole(db, async (tx) => {
     const locked = isOpenTransaction(tx) ? await lockCardsOf(tx, p.po, p.card) : null;
     const filled = await p.fill(tx);

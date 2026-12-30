@@ -1574,14 +1574,14 @@ export default function PlanningPage() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between max-sm:flex-wrap max-sm:gap-3">
         <div>
           <h1 className="text-xl font-bold text-[#1F1D1B]">Production Planning</h1>
           <p className="text-xs text-[#6B7280]">
             Capacity management, scheduling & backward planning
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 max-sm:flex-wrap">
           {/* A4-printable reports — open in new tab so the operator can hit
               Cmd-P / Print to save PDF or send to paper. The cron sends the
               same HTML at 8am SGT (schedule) and on-demand (overdue). */}

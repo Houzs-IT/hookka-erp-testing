@@ -5,7 +5,7 @@ import { humanizeError } from "@/lib/humanize-error";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { formatDate, formatCurrency, todayYmdMY } from "@/lib/utils";
+import { formatDate, formatCurrency, monthYmdMY, mytWallClock, todayYmdMY } from "@/lib/utils";
 import { asArray } from "@/lib/safe-json";
 import type { Equipment, MaintenanceLog } from "@/types";
 import {
@@ -63,15 +63,13 @@ function maintenanceTypeBadge(type: string) {
   );
 }
 
-function isOverdue(nextDate: string) {
-  const today = new Date("2026-04-14");
-  return new Date(nextDate) < today;
+/** Whole days from today (Malaysia) to a plain date; NaN when there is no date. */
+function daysUntil(nextDate: string | null | undefined) {
+  return Math.round((Date.parse((nextDate ?? "").slice(0, 10)) - Date.parse(todayYmdMY())) / 86_400_000);
 }
 
-function daysUntil(nextDate: string) {
-  const today = new Date("2026-04-14");
-  const next = new Date(nextDate);
-  return Math.ceil((next.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+function isOverdue(nextDate: string | null | undefined) {
+  return daysUntil(nextDate) < 0;
 }
 
 export default function MaintenancePage() {
@@ -123,7 +121,7 @@ export default function MaintenancePage() {
   const overdueEquipment = equipment.filter(
     (e) => e.status !== "DECOMMISSIONED" && isOverdue(e.nextMaintenanceDate)
   );
-  const thisMonthLogs = logs.filter((l) => l.date.startsWith("2026-04"));
+  const thisMonthLogs = logs.filter((l) => l.date.startsWith(monthYmdMY()));
   const avgDowntime = logs.length > 0
     ? (logs.reduce((s, l) => s + l.downtimeHours, 0) / logs.length).toFixed(1)
     : "0";
@@ -168,8 +166,8 @@ export default function MaintenancePage() {
       notes: fd.get("notes"),
       lastMaintenanceDate: todayYmdMY(),
       nextMaintenanceDate: (() => {
-        const d = new Date();
-        d.setDate(d.getDate() + (Number(fd.get("maintenanceCycleDays")) || 30));
+        const d = mytWallClock();
+        d.setUTCDate(d.getUTCDate() + (Number(fd.get("maintenanceCycleDays")) || 30));
         return d.toISOString().split("T")[0];
       })(),
     };
@@ -577,7 +575,7 @@ export default function MaintenancePage() {
                     <option value="CORRECTIVE">Corrective</option>
                     <option value="EMERGENCY">Emergency</option>
                   </select>
-                  <input name="date" type="date" defaultValue="2026-04-14" required className="h-10 rounded-md border border-[#E2DDD8] bg-white px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32]" />
+                  <input name="date" type="date" defaultValue={todayYmdMY()} required className="h-10 rounded-md border border-[#E2DDD8] bg-white px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32]" />
                   <input name="performedBy" required placeholder="Performed By" className="h-10 rounded-md border border-[#E2DDD8] bg-white px-3 text-sm placeholder:text-[#9CA3AF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32]" />
                   <input name="description" required placeholder="Description of work done" className="sm:col-span-2 h-10 rounded-md border border-[#E2DDD8] bg-white px-3 text-sm placeholder:text-[#9CA3AF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32]" />
                   <input name="cost" type="number" onFocus={(e) => e.currentTarget.select()} step="0.01" placeholder="Cost (RM)" className="h-10 rounded-md border border-[#E2DDD8] bg-white px-3 text-sm placeholder:text-[#9CA3AF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32]" />
