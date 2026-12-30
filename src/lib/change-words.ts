@@ -109,6 +109,17 @@ const LABEL: Record<string, string> = {
   creditLimitSen: "Credit limit",
 };
 
+/** Amounts stored in sen under a name that does not say so. */
+const SEN_FIELDS = new Set(["paidAmount", "unitPrice", "totalBudget"]);
+const lastPart = (key: string) => key.slice(key.lastIndexOf(".") + 1);
+
+/** An amount stored in sen as "RM 1,452.00"; null for any other field. */
+export function amountWords(key: string, v: unknown): string | null {
+  const field = lastPart(key);
+  if (empty(v) || typeof v === "object" || !(/Sen$/.test(field) || SEN_FIELDS.has(field)) || !Number.isFinite(Number(v))) return null;
+  return `RM ${(Number(v) / 100).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
 const NUMBER_KEYS = ["companySOId", "doNo", "invoiceNo", "poNo", "grnNumber", "piNo", "orderNo", "noteNumber", "code", "name"];
 
 const NEVER = new Set([
@@ -128,6 +139,8 @@ const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 function labelOf(key: string, labels?: Record<string, string>): string {
   if (labels?.[key]) return labels[key];
   if (LABEL[key]) return LABEL[key];
+  // An order line keeps its product code: "Line 1 5531-2A.unitPriceSen" reads "Line 1 5531-2A unit price".
+  if (/^Line \S/.test(key) && key.includes(".")) return `${key.slice(0, key.lastIndexOf("."))} ${words(lastPart(key).replace(/Sen$/, ""))}`;
   // "FAB_CUT.status" (a child row's field) reads "Fab cut status".
   return capital(words(key.replace(/Sen$/, "").replace(/\./g, " ")));
 }
@@ -143,9 +156,8 @@ const STATUS_KIND: Record<string, string> = {
 function valueOf(resource: string, key: string, v: unknown): string | null {
   if (empty(v)) return "(empty)";
   if (typeof v === "boolean") return v ? "Yes" : "No";
-  if (/Sen$/.test(key) && Number.isFinite(Number(v))) {
-    return `RM ${(Number(v) / 100).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  }
+  const amount = amountWords(key, v);
+  if (amount) return amount;
   if (typeof v === "number") return String(v);
   if (typeof v !== "string") return null;
   if (v.startsWith("data:") || /^\[(photo|\d+ characters)\]/.test(v) || (v.length > 64 && !/\s/.test(v))) return null;

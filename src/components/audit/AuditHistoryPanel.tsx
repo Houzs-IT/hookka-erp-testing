@@ -17,7 +17,7 @@
 
 import { useMemo, useState } from "react";
 import { useCachedJson } from "@/lib/cached-fetch";
-import { sentenceOf } from "@/lib/change-words";
+import { amountWords, sentenceOf } from "@/lib/change-words";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ChevronDown, ChevronRight, Clock } from "lucide-react";
 
@@ -72,14 +72,15 @@ const DEFAULT_IGNORED = new Set([
   "etag",
 ]);
 
-// Convert "totalBudgetSen" → "Total Budget Sen" — caller can override
-// via fieldLabels for prettier names like "Total Budget" or "Total (RM)".
+// Convert "totalBudgetSen" → "Total Budget" (the value beside it is written in
+// ringgit) — caller can override via fieldLabels.
 function humanizeKey(key: string): string {
   // A child row's field arrives as "<row label>.<field>" (e.g. "FAB_CUT.status",
   // "Line SO-2611-011-01.quantity"): keep the label as written, humanize the field.
   const dot = key.lastIndexOf(".");
   const head = dot > 0 ? key.slice(0, dot) : "";
   const field = (dot > 0 ? key.slice(dot + 1) : key)
+    .replace(/Sen$/, "")
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
     .replace(/_/g, " ")
     .replace(/^./, (c) => c.toUpperCase())
@@ -255,7 +256,7 @@ function AuditRow({
       const custom = formatValue(key, value);
       if (custom !== null) return custom;
     }
-    return formatDefault(value);
+    return amountWords(key, value) ?? formatDefault(value);
   };
   const label = (key: string): string => fieldLabels?.[key] ?? humanizeKey(key);
 

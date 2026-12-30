@@ -30,6 +30,7 @@ import { soListFilter, soListOrder } from "../lib/so-list-filters";
 import { deliveredQtyBySo, loadSoProgress } from "../lib/so-list-progress";
 import { assertCustomerBillable } from "../lib/customer-stage";
 import { emitAudit, buildAuditStatement } from "../lib/audit";
+import { editSides } from "../lib/audit-lines";
 import { actorName } from "../lib/actor-name";
 import { calculateUnitPrice, calculateLineTotal } from "../../lib/pricing";
 import {
@@ -2966,8 +2967,7 @@ app.post("/:id/confirm", async (c) => {
     resource: "sales-orders",
     resourceId: id,
     action: "confirm",
-    before: existing,
-    after: order,
+    ...editSides(rowToSO(existing), order, false, () => "", []),
   });
 
   // Google Sheets sync — fire-and-forget. Push every freshly-created JC to
@@ -3424,6 +3424,12 @@ app.get("/:id", async (c) => {
   });
 });
 
+/** What the history keeps of each edited line. */
+const SO_LINE_HISTORY = [
+  "fabricCode", "sizeLabel", "quantity", "gapInches", "divanHeightInches", "legHeightInches",
+  "unitPriceSen", "discountSen", "lineTotalSen", "specialOrder", "repairScope", "notes",
+];
+
 // ---------------------------------------------------------------------------
 // PUT /api/sales-orders/:id — update SO, status transitions, replace items
 // ---------------------------------------------------------------------------
@@ -3869,6 +3875,8 @@ app.put("/:id", async (c) => {
     let subtotalSen = existing.subtotalSen;
     let totalSen = existing.totalSen;
     let productionLinesChanged = false;
+    /** The lines before this save; null when the lines were not edited. */
+    let linesBefore: SalesOrderItemRow[] | null = null;
 
     if (body.items) {
       const rawItems: Array<Record<string, unknown>> = body.items;
@@ -3968,6 +3976,7 @@ app.put("/:id", async (c) => {
         .bind(id)
         .all<SalesOrderItemRow>();
       const oldItems = oldItemsRes.results ?? [];
+      linesBefore = oldItems;
       const priceAsOf =
         typeof merged.companySODate === "string" && merged.companySODate
           ? merged.companySODate.slice(0, 10)
@@ -4842,8 +4851,7 @@ app.put("/:id", async (c) => {
       resource: "sales-orders",
       resourceId: id,
       action: "update",
-      before: existing,
-      after: updated,
+      ...editSides(rowToSO(existing, linesBefore ?? []), updated, !!linesBefore, (l) => `Line ${l.lineNo} ${l.productCode}`, SO_LINE_HISTORY),
     });
     return c.json({
       success: true,

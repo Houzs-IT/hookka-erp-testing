@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { sentenceOf } from "../src/lib/change-words.ts";
+import { amountWords, sentenceOf } from "../src/lib/change-words.ts";
 import { changedFields } from "../src/api/lib/audit-diff.ts";
 import { isNoopUpdate, emitAudit, buildAuditStatement } from "../src/api/lib/audit.ts";
 import { historyEntry } from "../src/api/lib/mcp-change-history.ts";
@@ -19,6 +19,14 @@ test("a sentence names who, what and the fields that matter, in words", () => {
     sentenceOf(ev({ resource: "sales-orders", before: { totalSen: 145200 }, after: { totalSen: 186000 } })),
     "Siti changed the sales order: Total RM 1,452.00 → RM 1,860.00",
   );
+  assert.equal(
+    sentenceOf(ev({ resource: "sales-orders", before: { "Line 1 5531-2A.unitPriceSen": 45000 }, after: { "Line 1 5531-2A.unitPriceSen": 42000 } })),
+    "Siti changed the sales order: Line 1 5531-2A unit price RM 450.00 → RM 420.00",
+  );
+  assert.equal(amountWords("Line 1 FABR.unitPrice", 163), "RM 1.63", "a goods receipt's price is in sen too");
+  assert.equal(amountWords("paidAmount", 0), "RM 0.00");
+  assert.equal(amountWords("quantity", 3), null);
+  assert.equal(amountWords("totalSen", null), null);
   assert.equal(
     sentenceOf(ev({ resource: "sales-orders", action: "confirm", before: null, after: null })),
     "Siti confirmed the sales order",
