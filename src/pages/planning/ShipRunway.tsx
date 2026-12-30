@@ -17,7 +17,7 @@ type Pace = "READY" | "ON_PACE" | "TIGHT" | "BEHIND" | "NO_DATE";
 interface RunwayPiece { poNo: string | null; productCode: string; currentDept: string | null; status: string }
 interface RunwayRow {
   soId: string; soNo: string; customer: string; dueDate: string | null;
-  pieces: RunwayPiece[]; remainingLeadDays: number; dueInWorkdays: number | null;
+  pieces: RunwayPiece[]; stepDue: string | null; dueInWorkdays: number | null;
   gateDept: string | null; pace: Pace;
 }
 
@@ -35,13 +35,12 @@ const PACE_STYLE: Record<Pace, string> = {
 function whyLine(r: RunwayRow): string | null {
   if (r.pace !== "BEHIND" && r.pace !== "TIGHT") return null;
   const gate = r.gateDept ? deptLabel(r.gateDept) : "the floor";
-  const left = `${r.remainingLeadDays} working day${r.remainingLeadDays === 1 ? "" : "s"} of work left`;
   if (r.dueInWorkdays !== null && r.dueInWorkdays < 0) {
     const late = -r.dueInWorkdays;
-    return `${late} working day${late === 1 ? "" : "s"} past the date — still at ${gate}; ${left}.`;
+    return `${late} working day${late === 1 ? "" : "s"} past the delivery date, still at ${gate}.`;
   }
-  const have = r.dueInWorkdays === null ? "" : ` ${r.dueInWorkdays} before the date`;
-  return `Still at ${gate}; ${left},${have ? have + "," : ""} by the Lead Times table.`;
+  const by = r.stepDue ? formatDate(r.stepDue) : "";
+  return r.pace === "BEHIND" ? `Still at ${gate}, which should be done by ${by}.` : `At ${gate}, to be done by ${by}.`;
 }
 
 /** Monday-of-week key in local time for bucketing. */
@@ -126,8 +125,8 @@ export function ShipRunwayTab() {
             </span>
           </CardTitle>
           <p className="text-xs text-[#6B7280]">
-            Every open order against its customer delivery date. Pace = working days to the date
-            versus the working days still needed from where each piece sits now, by the Lead Times table.
+            Every open order against its customer delivery date. Behind = a piece is still in a department
+            after the day that department should be done: the delivery date minus its days in Lead Times.
           </p>
         </CardHeader>
       </Card>
