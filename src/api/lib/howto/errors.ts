@@ -570,11 +570,11 @@ export const ERRORS: ErrorEntry[] = [
   },
   {
     id: "grn-delete-invoiced",
-    match: "Cancel or delete that invoice before deleting the GRN.",
+    match: "Void that invoice, or delete it if it is a draft, before deleting the GRN.",
     module: "Goods receipts (GRN)",
     meaning: "The GRN is already linked to a purchase invoice.",
     cause: "Deleting it would leave the purchase invoice pointing at nothing.",
-    fix: "Ask Accounts to cancel/delete the purchase invoice first.",
+    fix: "Ask Accounts to void the purchase invoice first, or to delete it if it is still a draft.",
   },
   {
     id: "pi-grn-not-posted",

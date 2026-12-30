@@ -151,7 +151,7 @@ test("the undo takes the lot off stock, gives the PO line its 2 ROLL back and re
   assert.ok(has(/^UPDATE raw_materials SET balanceQty = balanceQty \+ \?/, [-2, "rm-1", "lot-1"]), "stock -2");
   assert.ok(has(/^DELETE FROM rm_batches WHERE id = \?/, ["lot-1"]), "lot removed");
   assert.ok(has(/^DELETE FROM cost_ledger/, ["grn-pi-pi-1"]), "its receipt cost entries removed");
-  assert.ok(has(/^UPDATE purchase_order_items SET receivedQty = receivedQty - \?/, [2, "poi-1", "grn-pi-pi-1"]), "PO line gets 2 back");
+  assert.ok(has(/^UPDATE purchase_order_items SET receivedQty = ROUND\(CAST\(receivedQty - \? AS NUMERIC\), 6\)/, [2, "poi-1", "grn-pi-pi-1"]), "PO line gets 2 back");
   assert.ok(s.some(([q]) => /^UPDATE purchase_orders SET status = 'CONFIRMED'/.test(q)), "PO status recomputed");
   assert.ok(has(/^DELETE FROM grns WHERE id = \?/, ["grn-pi-pi-1"]), "receipt removed so stock-in can post it again");
 });

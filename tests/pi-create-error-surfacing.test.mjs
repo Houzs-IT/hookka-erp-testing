@@ -28,7 +28,7 @@ const SRC = readFileSync(
 ).replace(/\r\n/g, "\n");
 
 test("the first insert failure is always logged, not only for foreign PIs", () => {
-  const block = SRC.slice(SRC.indexOf("  try {\n    await db.batch(statements);"));
+  const block = SRC.slice(SRC.indexOf("  try {\n    await save();"));
   const head = block.slice(0, 1400);
   assert.match(head, /const firstErr = e instanceof Error \? e\.message : String\(e\);/);
   assert.match(head, /first insert attempt failed/);
@@ -56,11 +56,11 @@ test("the retry failure returns 400, not an anonymous 500", () => {
 });
 
 test("the second batch is actually guarded", () => {
-  // Before this, the retry was a bare `await db.batch(statements);` whose
+  // Before this, the retry was a bare save whose
   // rejection propagated straight out of the handler.
   const idx = SRC.indexOf("legacy-column retry ALSO failed");
   const before = SRC.slice(Math.max(0, idx - 700), idx);
-  assert.match(before, /try \{\s*\n\s*await db\.batch\(statements\);\s*\n\s*\} catch \(e2\) \{/);
+  assert.match(before, /try \{\s*\n\s*await save\(\);\s*\n\s*\} catch \(e2\) \{/);
 });
 
 test("a self-apply failure is reported too, not just an insert failure", () => {

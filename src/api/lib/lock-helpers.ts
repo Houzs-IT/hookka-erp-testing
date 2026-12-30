@@ -1,3 +1,4 @@
+import { HEADER_ORDER_STANDS_SQL } from "./do-header-order";
 import { CN_PER_INVOICE_SQL, ensureCnAllocations } from "./cn-allocations";
 import { ensureDeadStockTable } from "./dead-stock-marks";
 import { deliveryNos, loadDeliveryHolds } from "./order-stock";
@@ -135,7 +136,9 @@ export async function checkProductionOrderLocked(
   if (po.salesOrderId) {
     const doRow = await db
       .prepare(
-        `SELECT doNo FROM delivery_orders WHERE salesOrderId = ? LIMIT 1`,
+        // A cancelled DO holds nothing, nor one that carries only other orders' goods.
+        `SELECT d.doNo FROM delivery_orders d
+          WHERE d.salesOrderId = ? AND d.status <> 'CANCELLED' AND ${HEADER_ORDER_STANDS_SQL} LIMIT 1`,
       )
       .bind(po.salesOrderId)
       .first<{ doNo: string }>();

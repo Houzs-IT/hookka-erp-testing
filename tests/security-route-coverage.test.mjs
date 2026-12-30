@@ -244,7 +244,8 @@ test("every gated route early-returns the denial response", () => {
     const callMatches = src.match(
       /const\s+denied\s*=\s*await\s+requirePermission\s*\(/g,
     );
-    const guardMatches = src.match(/if\s*\(\s*denied\s*\)\s*return\s+denied\s*;/g);
+    // The one exception a refusal may carry: the order is a service order (lib/service-order-access.ts).
+    const guardMatches = src.match(/if\s*\(\s*denied(?:\s*&&\s*!\([^;{}]*\bmayUseServiceOrders?\(c,[^;{}]*\))?\s*\)\s*return\s+denied\s*;/g);
     assert.ok(
       callMatches && callMatches.length > 0,
       `${r.file} should call requirePermission and bind to \`denied\``,

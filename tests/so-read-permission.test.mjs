@@ -4,7 +4,7 @@
 // Five sales-order GETs (list, /status-changes, /stats, /:id/edit-eligibility,
 // /:id) had no permission check: any signed-in role (QA, warehouse) could read
 // every SO with prices. /delivery-progress already gated on sales-orders:read.
-// A refusal is 403 + the missing permission + ZERO database calls.
+// A refusal is 403 + the missing permission + no order read.
 // ---------------------------------------------------------------------------
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -46,13 +46,15 @@ async function call(db, path, role) {
 const PATHS = ["", "/status-changes", "/stats", "/so-1/edit-eligibility", "/so-1"];
 
 for (const path of PATHS) {
-  test(`GET /api/sales-orders${path} refuses QA with 403 before the database`, async () => {
+  test(`GET /api/sales-orders${path} refuses QA with 403 and reads no order`, async () => {
     const db = makeDb();
     const res = await call(db, path, "QA");
     assert.equal(res.status, 403);
     const body = await res.json();
     assert.equal(body.missingPermission, "sales-orders:read");
-    assert.equal(db.seen.length, 0, "a refused request must not reach the database");
+    // QA holds service-orders, so one order's own kind is looked up first (HK-0230); nothing else is read.
+    const kindLookup = path.startsWith("/so-1") ? ["SELECT is_service_order FROM sales_orders WHERE id = ? OR company_so_id = ?"] : [];
+    assert.deepEqual(db.seen, kindLookup, "a refused request must not read an order");
   });
 
   test(`GET /api/sales-orders${path} still lets SALES through`, async () => {

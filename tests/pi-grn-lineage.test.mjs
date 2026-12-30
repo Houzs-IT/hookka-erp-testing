@@ -101,6 +101,7 @@ function ceilingDb() {
         bind() { return obj; },
         async first() { return rowsFor()[0] ?? null; },
         async all() { return { results: rowsFor() }; },
+        async run() { return {}; },
       };
       return obj;
     },

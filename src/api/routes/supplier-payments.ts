@@ -43,6 +43,7 @@ import type { TfSource } from "../lib/trade-finance";
 import { clampRepayAlloc, addDays } from "../../lib/trade-finance";
 import type { DocState, LifecycleAction } from "../../lib/lifecycle-machine";
 import { emitAudit } from "../lib/audit";
+import { INVOICE_CHANGED, InvoiceRefused, invoicesUnchangedStatements, isInvoiceChanged } from "../lib/pi-save-guard";
 import { getFxSettings } from "../lib/fx-settings";
 import { fxLegAccount, fxLegAccounts } from "../../lib/fx";
 
@@ -335,6 +336,7 @@ app.post("/", async (c) => {
         data: { paymentNo: payNo, totalBankSen: totalBank },
       });
     } catch (err) {
+      if (isInvoiceChanged(err)) return c.json({ success: false, error: INVOICE_CHANGED }, 409);
       const msg = err instanceof Error ? err.message : String(err);
       console.error("[POST /api/supplier-payments] failed:", msg, err);
       if (err instanceof SyntaxError) {
@@ -374,6 +376,9 @@ export type SupplierPaymentCreateInput = {
   /** Legs posted in the same entry chain as the payment — the interest an
       AP Payment drawing on trade finance records at drawdown (item 17). */
   extraLegs?: Parameters<typeof buildJournalEntryStatements>[2];
+  /** Mark Paid only: its save already starts with the invoice's guard and has moved the invoice since. Without it the
+      statements open with the guard. */
+  invoiceGuarded?: true;
 };
 export type SupplierPaymentCreateResult =
   | { ok: true; statements: D1PreparedStatement[]; totalBooked: number; totalBank: number; totalFx: number }
@@ -405,9 +410,9 @@ export async function validateTfRepayment(
     const paySen = Math.round(Number(a.paySen) || 0);
     if (!drawSourceId || paySen === 0) continue;
     const d = byId.get(drawSourceId);
-    if (!d) return { ok: false, error: `Unknown draw ${drawSourceId}` };
+    if (!d) return { ok: false, error: "One of the picked drawdowns is no longer open. Reload the page and pick again." };
     const chk = clampRepayAlloc(d.outstandingSen, paySen);
-    if (!chk.ok) return { ok: false, error: `${drawSourceId}: ${chk.error}` };
+    if (!chk.ok) return { ok: false, error: `${d.drawNo ?? drawSourceId}: ${chk.error}` };
     allocations.push({ drawSourceId, paySen });
     totalSen += paySen;
   }
@@ -497,6 +502,7 @@ export async function buildSupplierPaymentCreate(
   let totalBooked = 0;
   let totalBank = 0;
   let totalFx = 0;
+  const seen: PiRow[] = [];
 
   // 4. Per-allocation: fetch PI, compute, push sub-ledger + PI bump.
   for (const a of allocations) {
@@ -504,16 +510,15 @@ export async function buildSupplierPaymentCreate(
     if (!piId) continue;
     const pi = await db.prepare(
       `SELECT id, pi_no, amount_sen, paid_amount_sen, status, currency,
-              fx_rate, supplier_id, supplier_name
+              fx_rate, supplier_id, supplier_name, updated_at
          FROM purchase_invoices WHERE id = ?`,
     )
       .bind(piId)
       .first<PiRow>();
-    if (
-      !pi ||
-      (pi.status !== "CONFIRMED" && pi.status !== "APPROVED" && pi.status !== "PARTIAL_PAID")
-    ) {
-      return { ok: false, error: `PI ${piId} not found or not in a payable status (APPROVED / PARTIAL_PAID)` };
+    if (!pi) return { ok: false, error: "One of the picked invoices is no longer in the ERP. Reload the page and pick again." };
+    if (pi.status !== "CONFIRMED" && pi.status !== "APPROVED" && pi.status !== "PARTIAL_PAID") {
+      const state = String(pi.status ?? "").toLowerCase().replace("_", " ");
+      return { ok: false, error: `Invoice ${pi.piNo ?? pi.pi_no} cannot be paid because it is ${state}. Reload the page and pick the invoices again.` };
     }
     // A PV-road allocation must be this supplier's — the immediate route's
     // dialog only ever lists the picked supplier's PIs, so this is a no-op
@@ -545,6 +550,7 @@ export async function buildSupplierPaymentCreate(
     // Skip empty rows (operator left this PI blank in a multi-PI dialog).
     if (r.bookedSen <= 0) continue;
 
+    seen.push(pi);
     const spId = `sp-${crypto.randomUUID().slice(0, 8)}`;
     statements.push(
       db.prepare(
@@ -675,6 +681,7 @@ export async function buildSupplierPaymentCreate(
   const { statements: ls } = await buildJournalEntryStatements(db, orgId, legs, { docDate: date });
   statements.push(...ls);
   statements.push(bumpSupplierPaymentsRev(db));
+  if (!input.invoiceGuarded) statements.unshift(...invoicesUnchangedStatements(db, seen));
   return { ok: true, statements, totalBooked, totalBank, totalFx };
 }
 
@@ -695,6 +702,7 @@ export { buildSupplierPaymentLifecycle };
 // identically in the creditor ledger / PI history), and (c) bumps the PI's
 // paid_amount_sen + status, same as a normal payment allocation.
 // ---------------------------------------------------------------------------
+const ADVANCE_USED = "ADVANCE_USED_MEANWHILE";
 app.post("/knock-off", async (c) => {
   const denied = await requirePermission(c, "invoices", "update");
   if (denied) return denied;
@@ -754,7 +762,7 @@ app.post("/knock-off", async (c) => {
 
     const pi = await c.var.DB
       .prepare(
-        `SELECT id, pi_no, amount_sen, paid_amount_sen, status, supplier_id, supplier_name
+        `SELECT id, pi_no, amount_sen, paid_amount_sen, status, supplier_id, supplier_name, updated_at
            FROM purchase_invoices WHERE id = ?`,
       )
       .bind(piId)
@@ -777,9 +785,14 @@ app.post("/knock-off", async (c) => {
     }
 
     const statements: D1PreparedStatement[] = [
+      ...invoicesUnchangedStatements(c.var.DB, [pi]),
       c.var.DB
         .prepare(`UPDATE supplier_payments SET amountSen = amountSen - ?, bookedSen = bookedSen - ? WHERE id = ?`)
         .bind(amountSen, amountSen, advanceRowId),
+      // The same advance put against another invoice at the same moment: there is not enough of it for both.
+      c.var.DB
+        .prepare(`SELECT CAST('${ADVANCE_USED} ' || id AS INTEGER) AS "n" FROM supplier_payments WHERE id = ? AND amountSen < 0`)
+        .bind(advanceRowId),
       c.var.DB.prepare(
         `INSERT INTO supplier_payments (
            id, paymentNo, supplierId, supplierName, purchaseInvoiceId,
@@ -839,7 +852,11 @@ app.post("/knock-off", async (c) => {
       data: { remainingAdvanceSen: remainingAdvanceSen - amountSen, piNo: pi.piNo ?? pi.pi_no },
     });
   } catch (err) {
+    if (isInvoiceChanged(err)) return c.json({ success: false, error: INVOICE_CHANGED }, 409);
     const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes(ADVANCE_USED)) {
+      return c.json({ success: false, error: "This advance was used on another invoice a moment ago, so nothing was saved. Reload the page to see what is left of it." }, 409);
+    }
     console.error("[POST /api/supplier-payments/knock-off] failed:", msg, err);
     return c.json({ success: false, error: msg || "Internal error applying the advance" }, 500);
   }
@@ -896,7 +913,9 @@ app.post("/un-knock", async (c) => {
       return c.json({ success: false, error: `Payment ${row.paymentNo} is ${lc.state} — unvoid it first` }, 400);
     }
 
+    const seen = await loadPaidInvoices(c.var.DB, [piId]);
     await c.var.DB.batch([
+      ...invoicesUnchangedStatements(c.var.DB, seen),
       c.var.DB
         .prepare(`UPDATE supplier_payments SET purchaseInvoiceId = NULL WHERE id = ?`)
         .bind(rowId),
@@ -935,6 +954,7 @@ app.post("/un-knock", async (c) => {
       },
     });
   } catch (err) {
+    if (isInvoiceChanged(err)) return c.json({ success: false, error: INVOICE_CHANGED }, 409);
     const msg = err instanceof Error ? err.message : String(err);
     console.error("[POST /api/supplier-payments/un-knock] failed:", msg, err);
     return c.json({ success: false, error: msg || "Internal error detaching the allocation" }, 500);
@@ -1020,10 +1040,25 @@ async function buildSupplierPaymentLifecycle(
     actorUserId,
     descriptionTag: `${action.toUpperCase()} · ${paymentNo}`,
   });
-  const statements: D1PreparedStatement[] = [...lc.statements];
-
   const deactivated = lc.prevState === "ACTIVE" && lc.newState !== "ACTIVE";
   const reactivated = lc.prevState !== "ACTIVE" && lc.newState === "ACTIVE";
+  const paidInvoices = await loadPaidInvoices(db, deactivated || reactivated ? rows.map((r) => r.purchaseInvoiceId) : []);
+  if (reactivated) {
+    for (const pi of paidInvoices) {
+      const booked = rows.filter((r) => r.purchaseInvoiceId === pi.id).reduce((n, r) => n + readBookedSen(r), 0);
+      const no = pi.piNo ?? pi.pi_no ?? pi.id;
+      if (String(pi.status) === "CANCELLED") {
+        throw new InvoiceRefused(`Invoice ${no} was voided after this payment was, so the payment can't be put back on it. Restore the invoice first, or record a new payment.`);
+      }
+      const left = Math.max(0, piOutstandingSen(pi));
+      if (booked > left) {
+        throw new InvoiceRefused(
+          `Invoice ${no} has only RM ${(left / 100).toFixed(2)} left to pay, so this payment of RM ${(booked / 100).toFixed(2)} can't be put back on it. Record a new payment for what is left.`,
+        );
+      }
+    }
+  }
+  const statements: D1PreparedStatement[] = [...invoicesUnchangedStatements(db, paidInvoices), ...lc.statements];
   // An edited (restated) payment's live legs are supplier_payment_restate_post:* —
   // the applyLifecycle exact-match on "supplier_payment" misses them, so hide the
   // whole family on void/delete to keep the GL net at zero.
@@ -1120,6 +1155,17 @@ async function buildSupplierPaymentLifecycle(
   }
   statements.push(bumpSupplierPaymentsRev(db));
   return { statements, newState: lc.newState };
+}
+
+/** The invoices a payment is on, as they are now. */
+async function loadPaidInvoices(db: Env["Variables"]["DB"], ids: Array<string | null | undefined>): Promise<PiRow[]> {
+  const list = [...new Set(ids.filter((id): id is string => !!id))];
+  if (list.length === 0) return [];
+  const res = await db
+    .prepare(`SELECT id, pi_no, amount_sen, paid_amount_sen, status, updated_at FROM purchase_invoices WHERE id IN (${list.map(() => "?").join(", ")})`)
+    .bind(...list)
+    .all<PiRow>();
+  return res.results ?? [];
 }
 
 // The bank / cash account a supplier payment's live legs credit — the ledger
@@ -1224,6 +1270,8 @@ export async function buildSupplierPaymentRestate(
   // rollback (restateHeadroom, BUG-2026-07-09-001), or a payment that fully
   // paid its PI could never be edited.
   const oldBookedByPi = new Map<string, number>();
+  const seen = await loadPaidInvoices(db, [...oldRows.map((r) => r.purchaseInvoiceId), ...allocations.map((a) => String(a.piId ?? ""))]);
+  statements.push(...invoicesUnchangedStatements(db, seen));
   for (const r of oldRows) {
     if (!r.purchaseInvoiceId) continue;
     const k = String(r.purchaseInvoiceId);
@@ -1500,6 +1548,8 @@ app.post("/:paymentNo/void", async (c) => {
     });
     return c.json({ success: true });
   } catch (err) {
+    if (isInvoiceChanged(err)) return c.json({ success: false, error: INVOICE_CHANGED }, 409);
+    if (err instanceof InvoiceRefused) return c.json({ success: false, error: err.message }, 409);
     const msg = err instanceof Error ? err.message : String(err);
     if (msg === "PAYMENT_NOT_FOUND") {
       return c.json(
@@ -1589,6 +1639,8 @@ app.post("/:paymentNo/lifecycle", async (c) => {
     });
     return c.json({ success: true, data: { state: newState } });
   } catch (err) {
+    if (isInvoiceChanged(err)) return c.json({ success: false, error: INVOICE_CHANGED }, 409);
+    if (err instanceof InvoiceRefused) return c.json({ success: false, error: err.message }, 409);
     const msg = err instanceof Error ? err.message : String(err);
     if (msg === "PAYMENT_NOT_FOUND") {
       return c.json(
@@ -1761,6 +1813,7 @@ app.post("/:paymentNo/restate", async (c) => {
       );
     }
     if (err instanceof BankMatchedEditRefused) return c.json({ success: false, error: msg }, 409);
+    if (isInvoiceChanged(err)) return c.json({ success: false, error: INVOICE_CHANGED }, 409);
     if (looksTechnical(msg)) {
       // The operator toast deliberately hides technical text (owner directive
       // 2026-06-08), which made the 2026-07-24 PV-2607-001 edit failure

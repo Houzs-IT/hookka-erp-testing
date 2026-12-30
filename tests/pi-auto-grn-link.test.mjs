@@ -41,5 +41,5 @@ test("a PI line on one GRN line points at it; a split line keeps no pointer", ()
 test("the link rides in the same batch as the receipt", async () => {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync("src/api/lib/pi-auto-grn.ts", "utf8");
-  assert.match(src, /\.\.\.buildPiGrnLinkStatements\(db, grnId, lines\),\s*\n?\s*\];/);
+  assert.match(src, /\.\.\.buildPiGrnLinkStatements\(db, grnId, billed\),\s*\n?\s*\];/);
 });

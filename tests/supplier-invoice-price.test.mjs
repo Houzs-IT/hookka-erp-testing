@@ -46,11 +46,12 @@ CREATE TABLE purchase_orders (id TEXT PRIMARY KEY, poNo TEXT, supplierId TEXT, s
 CREATE TABLE purchase_order_items (id TEXT PRIMARY KEY, purchaseOrderId TEXT, materialCategory TEXT, materialName TEXT, supplierSKU TEXT, material_code TEXT, quantity REAL, unitPriceSen REAL, totalSen INTEGER, receivedQty REAL DEFAULT 0, unit TEXT, line_no INTEGER, orgId TEXT DEFAULT 'hookka');
 CREATE TABLE grns (id TEXT PRIMARY KEY, grnNumber TEXT, poId TEXT, poNumber TEXT, supplierId TEXT, supplierName TEXT, receiveDate TEXT, receivedBy TEXT, totalAmount INTEGER, qcStatus TEXT, status TEXT, notes TEXT, arrival_state TEXT, shipping_method TEXT, carrier_name TEXT,
   tracking_number TEXT, container_number TEXT, expected_arrival TEXT, shipped_date TEXT, actual_arrival TEXT, customs_status TEXT, customs_clearance_date TEXT, shipping_cost_sen INTEGER, customs_duty_sen INTEGER, exchange_rate REAL, currency TEXT, landed_cost_sen INTEGER,
-  supplier_do_no TEXT, purchase_org_code TEXT, orgId TEXT DEFAULT 'hookka', created_at TEXT, updated_at TEXT);
+  supplier_do_no TEXT, posted_at TEXT, purchase_org_code TEXT, orgId TEXT DEFAULT 'hookka', created_at TEXT, updated_at TEXT);
 CREATE TABLE grn_items (id INTEGER PRIMARY KEY AUTOINCREMENT, grnId TEXT, poItemIndex INTEGER, po_id TEXT, po_item_id TEXT, materialCode TEXT, materialName TEXT, orderedQty REAL, receivedQty REAL, acceptedQty REAL, rejectedQty REAL, rejectionReason TEXT, unitPrice REAL, invoiced_qty REAL DEFAULT 0);
 CREATE TABLE rm_batches (id TEXT PRIMARY KEY, rmId TEXT, source TEXT, sourceRefId TEXT, receivedDate TEXT, originalQty REAL, remainingQty REAL, unitCostSen REAL, created_at TEXT, notes TEXT, orgId TEXT DEFAULT 'hookka');
 CREATE TABLE cost_ledger (id TEXT PRIMARY KEY, date TEXT, type TEXT, itemType TEXT, itemId TEXT, batchId TEXT, qty REAL, direction TEXT, unitCostSen REAL, totalCostSen INTEGER, refType TEXT, refId TEXT, notes TEXT, orgId TEXT DEFAULT 'hookka');
 CREATE TABLE ledger_journal_entries (id TEXT PRIMARY KEY, sourceType TEXT, sourceId TEXT, legNo INTEGER, accountCode TEXT, debitSen INTEGER, creditSen INTEGER, currency TEXT, postedAt TEXT, postedDate TEXT, actorUserId TEXT, description TEXT, prevHash TEXT, rowHash TEXT, orgId TEXT, created_at TEXT);
+CREATE TABLE purchase_returns (id TEXT PRIMARY KEY, return_no TEXT, purchase_invoice_id TEXT, status TEXT);
 CREATE TABLE users (id TEXT PRIMARY KEY, displayName TEXT, email TEXT, role TEXT);
 CREATE TABLE audit_events (id TEXT PRIMARY KEY, actorUserId TEXT, actorUserName TEXT, actorRole TEXT, resource TEXT, resourceId TEXT, action TEXT, beforeJson TEXT, afterJson TEXT, source TEXT, ipAddress TEXT, userAgent TEXT, ts TEXT, orgId TEXT);
 CREATE TABLE kv_config (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
@@ -72,6 +73,10 @@ function world(rows = {}) {
   });
   // Widened once per process, and every test here has a database of its own.
   if (db.postgres) for (const { table, column } of UNIT_PRICE_COLUMNS) db.sqlite.exec(`ALTER TABLE ${table} ALTER COLUMN ${column} TYPE NUMERIC(14,4)`);
+  else {
+    const { prepare } = db.DB;
+    db.DB.prepare = (sql) => prepare(sql.replace(/ FOR UPDATE$/, "")); // SQLite has no row locks
+  }
   const app = new Hono();
   app.use("*", async (c, next) => {
     c.set("DB", db.DB);

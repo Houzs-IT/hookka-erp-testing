@@ -106,6 +106,7 @@ const hasUnappliedAdvance = (p: PaymentGroup) => p.lines.some(isUnappliedAdvance
 // Trade finance (owner 2026-08-11): payload of GET /api/accounting/trade-finance.
 type TfDrawRow = {
   drawSourceId: string;
+  drawNo?: string;
   drawDate: string;
   dueDate: string;
   amountSen: number;
@@ -432,7 +433,7 @@ export default function SupplierPaymentsPage() {
       { label: "Advance (RM)", value: advanceStr },
       ...tfOpenDraws
         .filter((d) => !tfRows[d.drawSourceId]?.full)
-        .map((d) => ({ label: `Draw ${d.drawSourceId} amount`, value: tfRows[d.drawSourceId]?.amountStr ?? "" })),
+        .map((d) => ({ label: `Draw ${d.drawNo ?? d.drawSourceId} amount`, value: tfRows[d.drawSourceId]?.amountStr ?? "" })),
       ...openPIs
         .filter((pi) => !getRow(pi.id).full)
         .map((pi) =>
@@ -961,7 +962,7 @@ export default function SupplierPaymentsPage() {
                         const row = tfRows[d.drawSourceId] ?? { amountStr: "", full: false };
                         return (
                           <tr key={d.drawSourceId} className="border-t hover:bg-gray-50 align-top">
-                            <td className="px-3 py-2 font-mono">{d.drawSourceId}</td>
+                            <td className="px-3 py-2 font-mono">{d.drawNo ?? d.drawSourceId}</td>
                             <td className="px-3 py-2 text-gray-600">{d.paidSupplier || "—"}</td>
                             <td className="px-3 py-2 text-gray-600">{formatDateDMY(d.drawDate)}</td>
                             <td className="px-3 py-2 text-gray-600">{formatDateDMY(d.dueDate)}</td>

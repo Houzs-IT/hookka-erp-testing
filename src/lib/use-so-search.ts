@@ -11,9 +11,11 @@ export function useKept<T>(value: T | null): T | null {
   return value ?? kept;
 }
 
-/** `statuses` = the only ones the picker may offer; sent with the search so all 20 rows are usable. */
-export function soSearchUrl(search: string, statuses?: readonly string[] | null, limit = 20): string {
+/** `statuses` = the only ones the picker may offer; sent with the search so all 20 rows are usable.
+ * `forCase`: number, customer and status only, for people who handle cases but may not open sales orders. */
+export function soSearchUrl(search: string, statuses?: readonly string[] | null, limit = 20, forCase = false): string {
   const p = new URLSearchParams();
+  if (forCase) p.set("fields", "case");
   if (search) p.set("search", search);
   if (statuses) p.set("statusIs", statuses.join(","));
   p.set("page", "1");
@@ -26,10 +28,10 @@ export function soSearchUrl(search: string, statuses?: readonly string[] | null,
  * The last rows stay while the next search is on the way; a failed one says so
  * rather than leaving an older answer to be read as this one.
  */
-export function useSoSearch<T>(active: boolean, search: string, statuses?: readonly string[] | null) {
+export function useSoSearch<T>(active: boolean, search: string, statuses?: readonly string[] | null, forCase = false) {
   const typed = search.trim();
   const asked = useDebounced(typed);
-  const res = useCachedJson<{ success?: boolean; data?: T[]; total?: number }>(active ? soSearchUrl(asked, statuses) : null);
+  const res = useCachedJson<{ success?: boolean; data?: T[]; total?: number }>(active ? soSearchUrl(asked, statuses, 20, forCase) : null);
   const answer = res.data && res.data.success !== false ? res.data : null;
   const kept = useKept(answer);
   const failed = !answer && !res.loading && (!!res.error || res.data?.success === false);
