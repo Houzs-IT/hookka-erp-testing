@@ -12,6 +12,7 @@
 // fg_units when the operator reopens the DO. The header used to flag
 // these as deferred but the work landed; only the comment was stale.
 // ---------------------------------------------------------------------------
+import { ordersToDeliver } from "../lib/orders-needed";
 import { loadDeadStockOrderIds } from "../lib/dead-stock-marks";
 import { groupSoDos } from "../../lib/so-sent-dos";
 import { loadUnappliedCustomerAdvancesUntimed } from "../lib/customer-advances";
@@ -671,7 +672,7 @@ export async function loadDeliveryReadyPlanning(
   const { withSnapshot } = await import("../lib/snapshot");
   const compute = async () => {
   const [pos, soRes, itemRes, linkedRes, poValMap, deadStockPOIds] = await Promise.all([
-    fetchFilteredPOs(db, orgId, null, true, false, true, null, null, null, null, false, null, rpPoScope),
+    fetchFilteredPOs(db, orgId, null, true, false, true, null, null, null, null, false, null, ordersToDeliver(orgId, rpPoScope)),
     db
       .prepare(
         `SELECT id, companySOId, customerId, customerSO, customerSOId, customerPO, customerPOId, reference, hookkaExpectedDD FROM sales_orders WHERE orgId = ?${rpSoClause}`,
