@@ -20,7 +20,7 @@ CREATE TABLE grns (id TEXT PRIMARY KEY, grnNumber TEXT, poId TEXT, poNumber TEXT
   expected_arrival TEXT, shipped_date TEXT, actual_arrival TEXT, customs_status TEXT,
   customs_clearance_date TEXT, shipping_cost_sen INTEGER, customs_duty_sen INTEGER,
   exchange_rate REAL, currency TEXT, landed_cost_sen INTEGER, supplier_do_no TEXT,
-  purchase_org_code TEXT, cancelled_at TEXT, cancelled_reason TEXT);
+  posted_at TEXT, purchase_org_code TEXT, cancelled_at TEXT, cancelled_reason TEXT);
 CREATE TABLE grn_items (id INTEGER PRIMARY KEY AUTOINCREMENT, grnId TEXT,
   poItemIndex INTEGER, po_id TEXT, po_item_id TEXT, materialCode TEXT,
   materialName TEXT, orderedQty REAL, receivedQty REAL, acceptedQty REAL,

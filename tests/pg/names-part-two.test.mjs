@@ -29,7 +29,11 @@ test("a return of invoiced goods gives one supplier debit note, a second is refu
   await ensurePurchaseReturnTables(DB);
   run("INSERT INTO suppliers (id, code, name, outstanding_sen) VALUES ('s1', 'S-1', 'Mill', 5000)");
   run("INSERT INTO purchase_returns (id, return_no, purchase_invoice_id, supplier_id, supplier_name, status, org_id) VALUES ('r1', 'PR-1', 'pi1', 's1', 'Mill', 'STOCK_OUT', 'hookka'), ('r2', 'PR-2', NULL, 's1', 'Mill', 'STOCK_OUT', 'hookka')");
-  run("INSERT INTO purchase_return_items (id, purchase_return_id, line_total_sen) VALUES ('ri1', 'r1', 1200), ('ri2', 'r2', 900)");
+  run("INSERT INTO purchase_return_items (id, purchase_return_id, material_code, material_name, line_total_sen) VALUES ('ri1', 'r1', 'FOAM-1', 'Foam one', 1200), ('ri2', 'r2', 'FOAM-1', 'Foam one', 900)");
+  // The confirmed, posted invoice that charged for the goods: a note claims from nothing else (purchase-return-claim.ts).
+  run("INSERT INTO purchase_invoices (id, pi_no, supplier_id, supplier_name, status, org_id) VALUES ('pi1', 'PI-1', 's1', 'Mill', 'CONFIRMED', 'hookka')");
+  run("INSERT INTO purchase_invoice_items (id, pi_id, material_code, material_name, qty, line_total_sen) VALUES ('pii1', 'pi1', 'FOAM-1', 'Foam one', 2, 2400)");
+  run("INSERT INTO ledger_journal_entries (id, source_type, source_id, leg_no, account_code, debit_sen, credit_sen, org_id) VALUES ('l1', 'purchase_invoice', 'pi1', 1, '704-0010', 2400, 0, 'hookka'), ('l2', 'purchase_invoice', 'pi1', 2, '400-0000', 0, 2400, 'hookka')");
   const first = await issuePurchaseReturnDebitNote(DB, "r1", "hookka", "u1");
   assert.deepEqual([first.ok, first.amountSen], [true, 1200], first.error);
   assert.equal((await issuePurchaseReturnDebitNote(DB, "r1", "hookka", "u1")).ok, false);

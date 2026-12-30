@@ -155,8 +155,16 @@ test("delivery return: a refused cancel records nothing", async () => {
 });
 
 const pr = (status) => [
-  [/FROM purchase_returns WHERE id/i, [{ id: "pr1", status, returnNo: "PR-1", purchaseInvoiceId: "pi1", supplierId: "s1" }]],
-  [/SUM\(line_total_sen\)/i, [{ total: 500 }]],
+  [/FROM purchase_returns WHERE id/i, [{ id: "pr1", status, returnNo: "PR-1", purchase_invoice_id: "pi1", supplier_id: "s1" }]],
+  // A confirmed, posted invoice that charged for the goods: what a debit note works against.
+  [/FROM suppliers WHERE id/i, [{ id: "s1", name: "Sup" }]],
+  [/FROM purchase_return_items WHERE purchase_return_id = /i, [{ materialCode: "CLOTH", materialName: "Cloth", grnItemId: "7", quantity: 5, lineTotalSen: 500 }]],
+  [/FROM purchase_invoices WHERE id IN/i, [{ id: "pi1", piNo: "PI-1", status: "CONFIRMED", supplierId: "s1" }]],
+  [/FROM purchase_invoice_items WHERE pi_id = /i, [{ materialCode: "CLOTH", materialName: "Cloth", grnItemId: "7", qty: 5, lineTotalSen: 500 }]],
+  [/SELECT accountCode, debitSen, creditSen, orgId FROM ledger/i, [
+    { accountCode: "704-0010", debitSen: 500, creditSen: 0, orgId: "hookka" },
+    { accountCode: "400-0000", debitSen: 0, creditSen: 500, orgId: "hookka" },
+  ]],
 ];
 
 test("purchase return: create, confirm, debit note, delete", async () => {

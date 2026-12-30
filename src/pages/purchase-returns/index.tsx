@@ -15,6 +15,7 @@ import { responseErrorMessage } from "@/lib/response-error";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
 import { useNavGuard } from "@/lib/use-nav-guard";
+import { isPiLive } from "@/lib/purchase-edit-rules";
 import { MaterialPicker, type MaterialOption } from "@/components/material-picker";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 
@@ -223,7 +224,8 @@ function NewPurchaseReturnDialog({ initialPiId, initialGrnId, onClose, onDone }:
         status: String(p.status ?? ""),
         paidAmountSen: Number(p.paidAmountSen ?? p.paid_amount_sen ?? 0),
       }));
-      setPis(opts);
+      // Goods go back only against an invoice that charges us: no drafts, no cancelled ones.
+      setPis(opts.filter((p) => isPiLive(p.status)));
     })();
   }, []);
 
@@ -248,10 +250,13 @@ function NewPurchaseReturnDialog({ initialPiId, initialGrnId, onClose, onDone }:
   const loadLines = async (id: string) => {
     setPiId(id);
     setLines([]);
+    setErr(null);
     if (!id) return;
-    const src = await getJson<{ items: SourceLine[]; paidAmountSen?: number }>(`/api/purchase-returns/source/pi/${id}`);
-    const items = src?.items ?? [];
+    const res = await fetch(`/api/purchase-returns/source/pi/${id}`).catch(() => null);
+    const src = (await res?.json().catch(() => null)) as { success?: boolean; error?: string; data?: { items?: SourceLine[] } } | null;
     if (manualRef.current) return;
+    if (!src?.success) { setPiId(""); setErr(serverWords(src?.error, res?.status ?? 0, "The invoice could not be opened")); return; }
+    const items = src.data?.items ?? [];
     setLines(items.map((it) => ({
       ...it,
       on: false,
@@ -335,7 +340,7 @@ function NewPurchaseReturnDialog({ initialPiId, initialGrnId, onClose, onDone }:
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onMouseDown={guard.onBackdrop}>
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4" onMouseDown={guard.onBackdrop}>
       <div className="bg-white rounded-2xl shadow-xl w-full max-w-3xl max-h-[90vh] overflow-y-auto p-6" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-semibold text-[#1F1D1B]">New Purchase Return</h2>

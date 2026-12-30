@@ -16,8 +16,11 @@ import {
 } from "./journal-hash";
 import { roundUnitPriceSen } from "../../lib/unit-price";
 import { mytYymm } from "../../lib/doc-number";
-import { docNoGuardStatements, withDocNoRetry } from "./doc-no-guard";
+import { docNoGuardStatements, holdDocNoLock, withDocNoRetry } from "./doc-no-guard";
 import { nextMonthlyNumber } from "./monthly-number";
+import { claimAgainst, inOneTransaction, invoiceToClaimFrom, loadChargedGoods, loadInvoicePosting, loadReturnedGoods, lockInvoices, lockReceiptLines, returnedGoods, returnRowGoods, roundReturnQty } from "./purchase-return-claim";
+import { checkUnlinkedReturns } from "./purchase-return-unlinked";
+import { piReturnBlockedError } from "../../lib/purchase-edit-rules";
 
 export type PRCreateItem = {
   purchaseInvoiceItemId?: string;
@@ -223,17 +226,56 @@ export async function applyPurchaseReturnStockOut(
   returnId: string,
   orgId: string | null,
 ): Promise<{ ok: boolean; error?: string; reversedItems?: number }> {
+  return withOpenReturn(db, returnId, orgId, "already processed — stock reverses only once", (tx) => stockOut(tx, returnId, orgId));
+}
+
+type OpenReturn = { status: string | null; returnNo: string | null };
+
+/**
+ * Runs `work` in one transaction with the return's row locked and still OPEN, so of a confirm and a delete in the
+ * same instant (or two confirms) the second waits, sees what the first did, and is refused.
+ */
+async function withOpenReturn<T>(
+  db: D1Database,
+  returnId: string,
+  orgId: string | null,
+  notOpen: string,
+  work: (tx: D1Database, header: OpenReturn) => Promise<T>,
+): Promise<T | { ok: false; error: string }> {
   await ensurePurchaseReturnTables(db);
-  const header = await db
-    .prepare(
-      "SELECT id, status FROM purchase_returns WHERE id = ? AND (org_id = ? OR org_id IS NULL)",
-    )
-    .bind(returnId, orgId)
-    .first<{ id: string; status: string | null }>();
-  if (!header) return { ok: false, error: "not found" };
-  if ((header.status ?? "OPEN") !== "OPEN") {
-    return { ok: false, error: "already processed — stock reverses only once" };
-  }
+  const read = (from: D1Database, lock: string) =>
+    from
+      .prepare(`SELECT id, status, return_no AS "returnNo" FROM purchase_returns WHERE id = ? AND (org_id = ? OR org_id IS NULL)${lock}`)
+      .bind(returnId, orgId)
+      .first<OpenReturn>();
+  if (!(await read(db, ""))) return { ok: false, error: "not found" };
+  return inOneTransaction(db, async (tx) => {
+    const header = await read(tx, " FOR UPDATE");
+    if (!header) return { ok: false, error: "This purchase return was deleted a moment ago. Reload the page." };
+    if ((header.status ?? "OPEN") !== "OPEN") return { ok: false, error: notOpen };
+    return work(tx, header);
+  });
+}
+
+/** Deletes an OPEN return and gives its PO lines their receivedQty back. `poIds`: recompute their status after it. */
+export async function deleteOpenPurchaseReturn(
+  db: D1Database,
+  returnId: string,
+  orgId: string | null,
+): Promise<{ ok: true; returnNo: string | null; poIds: string[] } | { ok: false; error: string }> {
+  return withOpenReturn(db, returnId, orgId, "only OPEN returns can be deleted", async (tx, header) => {
+    // One batch: the PO counter comes back together with the rows going away.
+    const restore = await purchaseReturnRestoreStatements(tx, returnId);
+    await tx.batch([
+      ...restore.statements,
+      tx.prepare("DELETE FROM purchase_return_items WHERE purchase_return_id = ?").bind(returnId),
+      tx.prepare("DELETE FROM purchase_returns WHERE id = ?").bind(returnId),
+    ]);
+    return { ok: true as const, returnNo: header.returnNo, poIds: restore.poIds };
+  });
+}
+
+async function stockOut(db: D1Database, returnId: string, orgId: string | null): Promise<{ ok: true; reversedItems: number }> {
   const itemsRes = await db
     .prepare("SELECT * FROM purchase_return_items WHERE purchase_return_id = ?")
     .bind(returnId)
@@ -325,11 +367,13 @@ export async function applyPurchaseReturnStockOut(
 // the source PI's OWN accounts: DR the PI's AP-control account, CR the PI's main
 // expense/inventory account, both = the DN amount. Because it uses the accounts
 // the PI actually posted to and both legs equal the same amount, the journal is
-// balanced by construction (no invented accounts, no rounding drift). If the PI
-// never hit the GL (e.g. a DRAFT PI), the GL step is skipped and only the AP
-// subledger + DN record move. Idempotent: fires only from STOCK_OUT, flips to
-// DN_ISSUED, and the journal is guarded by ledgerHasSource. All in one db.batch.
-async function ensureSupplierDebitNoteTable(db: D1Database): Promise<void> {
+// balanced by construction (no invented accounts, no rounding drift). The
+// supplier's balance and the ledger move together or not at all: without a live
+// invoice (purchase-return-claim.ts) or without a posting to reverse the note is
+// refused and nothing changes. A return whose invoice was cancelled and billed
+// again moves to the new invoice with its note. One transaction, with the return
+// and the invoices locked; fires only from STOCK_OUT, flips to DN_ISSUED.
+export async function ensureSupplierDebitNoteTable(db: D1Database): Promise<void> {
   await db
     .prepare(
       `CREATE TABLE IF NOT EXISTS supplier_debit_notes (
@@ -346,107 +390,120 @@ export async function nextSupplierDnNo(db: D1Database): Promise<string> {
   return nextMonthlyNumber(db, { table: "supplier_debit_notes", column: "note_number" }, `SDN-${mytYymm()}-`);
 }
 
+export type IssueDebitNoteResult =
+  | { ok: false; error: string }
+  | { ok: true; noteNumber: string; amountSen: number; piNo: string; movedFromPiId?: string };
+
 export async function issuePurchaseReturnDebitNote(
   db: D1Database,
   returnId: string,
   orgId: string | null,
   actorUserId: string | null,
-): Promise<{ ok: boolean; error?: string; noteNumber?: string; amountSen?: number }> {
+): Promise<IssueDebitNoteResult> {
   await ensurePurchaseReturnTables(db);
   await ensureSupplierDebitNoteTable(db);
+  return inOneTransaction(db, (tx) => issueDebitNote(tx, returnId, orgId, actorUserId));
+}
+
+async function issueDebitNote(
+  db: D1Database,
+  returnId: string,
+  orgId: string | null,
+  actorUserId: string | null,
+): Promise<IssueDebitNoteResult> {
   const header = await db
     .prepare(
-      "SELECT * FROM purchase_returns WHERE id = ? AND (org_id = ? OR org_id IS NULL)",
+      "SELECT * FROM purchase_returns WHERE id = ? AND (org_id = ? OR org_id IS NULL) FOR UPDATE",
     )
     .bind(returnId, orgId)
     .first<Record<string, unknown>>();
   if (!header) return { ok: false, error: "not found" };
+  // The database hands the columns back camelCased; read both spellings.
+  const field = (snake: string, camel: string): string => String(header[snake] ?? header[camel] ?? "").trim();
+  if (field("debit_note_id", "debitNoteId")) return { ok: false, error: "a debit note was already issued" };
   if (String(header.status ?? "OPEN") !== "STOCK_OUT") {
     return { ok: false, error: "confirm the stock reversal first (must be STOCK_OUT)" };
   }
-  if (header.debitNoteId) return { ok: false, error: "a debit note was already issued" };
+  const sourcePiId = field("purchase_invoice_id", "purchaseInvoiceId");
   // A GRN-sourced return (no PI) was never invoiced — there is no supplier AP to
   // debit, so no Debit Note is issued (the stock reversal already happened).
   // A no-invoice return (old document not in the ERP) is a stock-only return,
   // like a GRN one (owner 2026-11-30: "no need PI, standard GR").
-  if (!String(header.purchaseInvoiceId ?? "").trim()) {
+  if (!sourcePiId) {
     return {
       ok: false,
-      error: String(header.grnId ?? "").trim()
+      error: field("grn_id", "grnId")
         ? "this return is from a Goods Receipt (not invoiced) — no supplier Debit Note to issue"
         : "this return has no purchase invoice in the ERP — no supplier Debit Note to issue",
     };
   }
+  const supplierId = field("supplier_id", "supplierId");
+  const supplierName = field("supplier_name", "supplierName");
+  const supplier = supplierId ? await db.prepare("SELECT id FROM suppliers WHERE id = ?").bind(supplierId).first<{ id: string }>() : null;
+  if (!supplier) return { ok: false, error: "The supplier of this return is not in the ERP, so there is no balance to take the debit note off." };
 
-  const agg = await db
-    .prepare("SELECT COALESCE(SUM(line_total_sen),0) AS total FROM purchase_return_items WHERE purchase_return_id = ?")
-    .bind(returnId)
-    .first<{ total: number }>();
-  const amountSen = Math.round(Number(agg?.total ?? 0));
+  const items = (await db.prepare("SELECT * FROM purchase_return_items WHERE purchase_return_id = ?").bind(returnId).all<Record<string, unknown>>()).results ?? [];
+  const goods = items.map(returnRowGoods).filter((g) => g.qty > 0);
+  const source = await invoiceToClaimFrom(db, sourcePiId, supplierId, goods);
+  if ("error" in source) return { ok: false, error: source.error };
+  const { id: piId, piNo } = source.invoice;
+  const claim = claimAgainst(goods, await loadReturnedGoods(db, piId, true), await loadChargedGoods(db, piId));
+  if ("error" in claim) return { ok: false, error: `Invoice ${piNo}: ${claim.error}` };
+  const { amountSen } = claim;
   if (!(amountSen > 0)) return { ok: false, error: "nothing to debit (0 amount)" };
-
-  const piId = String(header.purchaseInvoiceId ?? "");
-  const supplierId = String(header.supplierId ?? "");
-  const supplierName = String(header.supplierName ?? "");
-  const org = orgId ?? "";
-  const now = new Date().toISOString();
-  const dnId = `sdn-${crypto.randomUUID().slice(0, 8)}`;
-  const noteNumber = await nextSupplierDnNo(db);
-  const stmts: D1PreparedStatement[] = [];
-
-  // GL — reverse the PI's posting via its OWN accounts (balanced by construction).
-  if (piId && !(await ledgerHasSource(db, org, "purchase_return", returnId))) {
-    const piLegs =
-      (
-        await db
-          .prepare(
-            "SELECT accountCode, debitSen, creditSen FROM ledger_journal_entries WHERE sourceType = 'purchase_invoice' AND sourceId = ? AND orgId = ? AND (hidden IS NULL OR hidden = 0)",
-          )
-          .bind(piId, org)
-          .all<{ accountCode: string; debitSen: number; creditSen: number }>()
-      ).results ?? [];
-    let apCode = "";
-    let expenseCode = "";
-    let maxDebit = -1;
-    for (const l of piLegs) {
-      if (Number(l.creditSen) > 0 && !apCode) apCode = String(l.accountCode); // AP-control = the PI's credit leg
-      if (Number(l.debitSen) > maxDebit) { maxDebit = Number(l.debitSen); expenseCode = String(l.accountCode); }
-    }
-    if (apCode && expenseCode && apCode !== expenseCode) {
-      const legs: LedgerEntryInput[] = [
-        { id: `lje-${crypto.randomUUID().slice(0, 12)}`, sourceType: "purchase_return", sourceId: returnId, legNo: 1, accountCode: apCode, debitSen: amountSen, creditSen: 0, description: `${noteNumber} · AP debit (goods returned)`, actorUserId, orgId: org },
-        { id: `lje-${crypto.randomUUID().slice(0, 12)}`, sourceType: "purchase_return", sourceId: returnId, legNo: 2, accountCode: expenseCode, debitSen: 0, creditSen: amountSen, description: `${noteNumber} · purchase return`, actorUserId, orgId: org },
-      ];
-      const { statements: ls } = await buildJournalEntryStatements(db, org, legs, { docDate: todayYmdMY() });
-      stmts.push(...ls);
-    }
+  const posting = await loadInvoicePosting(db, piId);
+  if (!posting) {
+    return { ok: false, error: `Invoice ${piNo} has no entry in the accounts to reverse, so nothing was changed. Ask finance to post the invoice first, then issue the debit note.` };
+  }
+  const { apCode, expenseCode, orgId: org } = posting;
+  if (await ledgerHasSource(db, org, "purchase_return", returnId)) {
+    return { ok: false, error: "This return already has an entry in the accounts, so nothing was changed. Ask finance to check it." };
   }
 
-  // AP subledger — reduce what we owe the supplier by the DN amount.
-  if (supplierId) {
+  const now = new Date().toISOString();
+  const dnId = `sdn-${crypto.randomUUID().slice(0, 8)}`;
+  // Two notes for different suppliers in the same instant: the second takes the next number (doc-no-guard.ts).
+  await holdDocNoLock(db, "supplier_debit_notes");
+  const noteNumber = await withDocNoRetry(async () => {
+    const noteNumber = await nextSupplierDnNo(db);
+    const stmts: D1PreparedStatement[] = docNoGuardStatements(db, "supplier_debit_notes", noteNumber);
+
+    // GL — reverse the PI's posting via its OWN accounts (balanced by construction).
+    const legs: LedgerEntryInput[] = [
+      { id: `lje-${crypto.randomUUID().slice(0, 12)}`, sourceType: "purchase_return", sourceId: returnId, legNo: 1, accountCode: apCode, debitSen: amountSen, creditSen: 0, description: `${noteNumber} · AP debit (goods returned)`, actorUserId, orgId: org },
+      { id: `lje-${crypto.randomUUID().slice(0, 12)}`, sourceType: "purchase_return", sourceId: returnId, legNo: 2, accountCode: expenseCode, debitSen: 0, creditSen: amountSen, description: `${noteNumber} · purchase return`, actorUserId, orgId: org },
+    ];
+    const { statements: ls } = await buildJournalEntryStatements(db, org, legs, { docDate: todayYmdMY() });
+    stmts.push(...ls);
+
+    // AP subledger — reduce what we owe the supplier by the DN amount.
     stmts.push(
       db.prepare("UPDATE suppliers SET outstandingSen = outstandingSen - ? WHERE id = ?").bind(amountSen, supplierId),
     );
-  }
-  // The DN document.
-  stmts.push(
-    db
-      .prepare(
-        `INSERT INTO supplier_debit_notes
-           (id, note_number, purchase_return_id, supplier_id, supplier_name,
-            purchase_invoice_id, amount_sen, status, created_by, org_id, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'ISSUED', ?, ?, ?)`,
-      )
-      .bind(dnId, noteNumber, returnId, supplierId, supplierName, piId, amountSen, actorUserId, org, now),
-  );
-  // Stamp the return + flip status (idempotency).
-  stmts.push(
-    db.prepare("UPDATE purchase_returns SET debit_note_id = ?, status = 'DN_ISSUED', updated_at = ? WHERE id = ?").bind(dnId, now, returnId),
-  );
+    // The DN document.
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO supplier_debit_notes
+             (id, note_number, purchase_return_id, supplier_id, supplier_name,
+              purchase_invoice_id, amount_sen, status, created_by, org_id, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'ISSUED', ?, ?, ?)`,
+        )
+        .bind(dnId, noteNumber, returnId, supplierId, supplierName, piId, amountSen, actorUserId, org, now),
+    );
+    // Stamp the return + flip status (idempotency), on the invoice the note works against.
+    stmts.push(
+      db.prepare("UPDATE purchase_returns SET debit_note_id = ?, status = 'DN_ISSUED', purchase_invoice_id = ?, pi_no = ?, updated_at = ? WHERE id = ?").bind(dnId, piId, piNo, now, returnId),
+    );
 
-  await db.batch(stmts);
-  return { ok: true, noteNumber, amountSen };
+    await db.batch(stmts);
+    return noteNumber;
+  });
+  return { ok: true, noteNumber, amountSen, piNo, ...(piId === sourcePiId ? {} : { movedFromPiId: sourcePiId }) };
 }
+
+const overCap = (name: string, qty: number, label: string, cap: number, already: number): string =>
+  `Line "${name}": returning ${qty} would exceed what was ${label} (${cap}, already returned ${already}).`;
 
 // HK-0096 — a return can never send back more than came in. Cumulative across
 // every return already raised on the same source line:
@@ -454,26 +511,50 @@ export async function issuePurchaseReturnDebitNote(
 //                    invoiced); billed goods go back from the invoice, else
 //                    loadGrnReturnedBeforeBilling would shrink what the PI may bill
 //   • per PI line  : all returns on it <= the qty that invoice line billed
-// Lines with no source id (a free-typed line) have nothing to cap against.
+//   • a line of THIS invoice also names its GRN line. Those goods are billed, so
+//     the unbilled cap is not theirs: all returns of that GRN line on this
+//     invoice <= what this invoice bills of it
+//   • per GRN line, billed or not: every earlier return, off the receipt or off
+//     any invoice, plus this one <= accepted. Goods leave once, and an edited or
+//     re-billed invoice has new line ids, so it is counted by the receipt line
+// sourcePiId is the invoice the return is raised from, null for a GRN or
+// no-document return. A line counts as billed only if that invoice holds it
+// with the same GRN line, never on the request's say-so.
+// Lines with no source id (a free-typed line) have nothing to cap against here;
+// purchase-return-unlinked.ts holds invoice lines that name no receipt line.
 // Returns the error text, or null when every line fits.
 export async function checkPurchaseReturnQty(
   db: D1Database,
   items: PRCreateItem[],
+  sourcePiId: string | null,
 ): Promise<string | null> {
-  const sum = (key: "grnItemId" | "purchaseInvoiceItemId") => {
-    const m = new Map<string, { qty: number; name: string }>();
+  const billed = new Set<PRCreateItem>();
+  if (sourcePiId) {
     for (const it of items) {
+      if (!it.grnItemId || !it.purchaseInvoiceItemId) continue;
+      const line = await db
+        .prepare("SELECT grn_item_id FROM purchase_invoice_items WHERE id = ? AND pi_id = ?")
+        .bind(String(it.purchaseInvoiceItemId), sourcePiId)
+        .first<{ grnItemId?: string | number | null; grn_item_id?: string | number | null }>();
+      if (String(line?.grnItemId ?? line?.grn_item_id ?? "") === String(it.grnItemId)) billed.add(it);
+    }
+  }
+  const sum = (key: "grnItemId" | "purchaseInvoiceItemId", from: PRCreateItem[]) => {
+    const m = new Map<string, { qty: number; name: string }>();
+    for (const it of from) {
       const id = it[key];
       const qty = Number(it.quantity) || 0;
       if (!id || qty <= 0) continue;
       const prev = m.get(String(id));
-      m.set(String(id), { qty: (prev?.qty ?? 0) + qty, name: prev?.name ?? (it.materialName || "line") });
+      m.set(String(id), { qty: roundReturnQty((prev?.qty ?? 0) + qty), name: prev?.name ?? (it.materialName || "line") });
     }
     return m;
   };
+  const offGrnOnly = " AND purchase_return_id IN (SELECT id FROM purchase_returns WHERE COALESCE(purchase_invoice_id, '') = '')";
   const checks: Array<[Map<string, { qty: number; name: string }>, string, string, string, string]> = [
-    [sum("grnItemId"), "SELECT acceptedQty - COALESCE(invoiced_qty, 0) AS cap FROM grn_items WHERE id = ?", "grn_item_id", "received and not yet billed (return billed goods from the invoice)", " AND purchase_return_id IN (SELECT id FROM purchase_returns WHERE COALESCE(purchase_invoice_id, '') = '')"],
-    [sum("purchaseInvoiceItemId"), "SELECT qty AS cap FROM purchase_invoice_items WHERE id = ?", "purchase_invoice_item_id", "invoiced", ""],
+    [sum("grnItemId", items.filter((it) => !billed.has(it))), "SELECT acceptedQty - COALESCE(invoiced_qty, 0) AS cap FROM grn_items WHERE id = ?", "grn_item_id", "received and not yet billed (return billed goods from the invoice)", offGrnOnly],
+    [sum("grnItemId", items), "SELECT acceptedQty AS cap FROM grn_items WHERE id = ?", "grn_item_id", "received", ""],
+    [sum("purchaseInvoiceItemId", items), "SELECT qty AS cap FROM purchase_invoice_items WHERE id = ?", "purchase_invoice_item_id", "invoiced", ""],
   ];
   for (const [want, capSql, col, label, priorFilter] of checks) {
     for (const [id, { qty, name }] of want) {
@@ -483,12 +564,23 @@ export async function checkPurchaseReturnQty(
         .prepare(`SELECT COALESCE(SUM(quantity), 0) AS qty FROM purchase_return_items WHERE ${col} = ?${priorFilter}`)
         .bind(id)
         .first<{ qty: number | null }>();
-      const cap = Number(src.cap) || 0;
-      const already = Number(prior?.qty) || 0;
-      if (already + qty > cap) {
-        return `Line "${name}": returning ${qty} would exceed what was ${label} (${cap}, already returned ${already}).`;
-      }
+      const cap = roundReturnQty(src.cap);
+      const already = roundReturnQty(prior?.qty);
+      if (roundReturnQty(already + qty) > cap) return overCap(name, qty, label, cap, already);
     }
+  }
+  for (const [grnItemId, { qty, name }] of sum("grnItemId", [...billed])) {
+    const invoice = await db
+      .prepare("SELECT COALESCE(SUM(qty), 0) AS cap FROM purchase_invoice_items WHERE pi_id = ? AND grn_item_id = ?")
+      .bind(sourcePiId, grnItemId)
+      .first<{ cap: number | null }>();
+    const prior = await db
+      .prepare("SELECT COALESCE(SUM(quantity), 0) AS qty FROM purchase_return_items WHERE grn_item_id = ? AND purchase_return_id IN (SELECT id FROM purchase_returns WHERE purchase_invoice_id = ?)")
+      .bind(grnItemId, sourcePiId)
+      .first<{ qty: number | null }>();
+    const cap = roundReturnQty(invoice?.cap);
+    const already = roundReturnQty(prior?.qty);
+    if (roundReturnQty(already + qty) > cap) return overCap(name, qty, "invoiced", cap, already);
   }
   return null;
 }
@@ -651,7 +743,7 @@ export async function createPurchaseReturn(
     );
   stmts.push(...docNoGuardStatements(db, "purchase_returns", returnNo), headerInsert(returnNo));
   for (const it of items) {
-    const qty = Number(it.quantity);
+    const qty = roundReturnQty(it.quantity);
     const unit = roundUnitPriceSen(Number(it.unitCostSen ?? 0));
     stmts.push(db
       .prepare(
@@ -678,7 +770,7 @@ export async function createPurchaseReturn(
     if (link?.poItemId) {
       // Clamped so an edge never drives the counter negative.
       stmts.push(db
-        .prepare("UPDATE purchase_order_items SET receivedQty = GREATEST(0, receivedQty - ?) WHERE id = ?")
+        .prepare("UPDATE purchase_order_items SET receivedQty = GREATEST(0, ROUND(CAST(receivedQty - ? AS NUMERIC), 6)) WHERE id = ?")
         .bind(qty, link.poItemId));
       if (link.poId) poIds.add(link.poId);
     }
@@ -692,6 +784,64 @@ export async function createPurchaseReturn(
     await db.batch(stmts);
   });
   return { ok: true, id, returnNo, poIds: [...poIds] };
+}
+
+/**
+ * The request's lines with their receipt line and material taken from the invoice line each one names. Taken from the
+ * request, a line could name no receipt line, or another one, and the same goods would go back twice.
+ */
+async function resolveInvoiceReturnLines(
+  db: D1Database,
+  piId: string,
+  items: PRCreateItem[],
+): Promise<{ error: string } | { items: PRCreateItem[] }> {
+  const stored = new Map((await loadPiItemsForReturn(db, piId)).map((l) => [l.purchaseInvoiceItemId, l]));
+  const out: PRCreateItem[] = [];
+  for (const it of items) {
+    const line = stored.get(String(it.purchaseInvoiceItemId ?? ""));
+    if (!line) return { error: `Line "${it.materialName || it.materialCode || "line"}" is not on this invoice any more. Pick the invoice again to load its lines.` };
+    out.push({ ...it, grnItemId: line.grnItemId, materialCode: line.materialCode, materialName: line.materialName, supplierSku: line.supplierSku });
+  }
+  return { items: out };
+}
+
+/**
+ * The limits and the save in one transaction. The source invoice and the
+ * receipt lines are locked first, so of two returns saved in the same instant
+ * the second waits and then counts the first; the same for an invoice being
+ * cancelled meanwhile.
+ */
+export async function createCheckedPurchaseReturn(
+  db: D1Database,
+  request: PRCreateInput,
+): Promise<CreatePurchaseReturnResult> {
+  await ensurePurchaseReturnTables(db);
+  const piId = request.purchaseInvoiceId || null;
+  return inOneTransaction(db, async (tx) => {
+    let input = request;
+    if (piId) {
+      const blocked = piReturnBlockedError((await lockInvoices(tx, [piId]))[0]?.status);
+      if (blocked) return { ok: false, error: blocked };
+      const resolved = await resolveInvoiceReturnLines(tx, piId, request.items);
+      if ("error" in resolved) return { ok: false, error: resolved.error };
+      input = { ...request, items: resolved.items };
+    }
+    const receiptLines = [...new Set(input.items.map((it) => String(it.grnItemId ?? "")).filter(Boolean))];
+    if (receiptLines.length > 0) {
+      await lockReceiptLines(tx, receiptLines).all();
+    }
+    // Two returns with no receipt line in common would not wait for each other above; from here they do.
+    await holdDocNoLock(tx, "purchase_returns");
+    const over = await checkPurchaseReturnQty(tx, input.items, piId);
+    if (over) return { ok: false, error: over };
+    if (piId) {
+      const claim = claimAgainst(input.items.map(returnedGoods), await loadReturnedGoods(tx, piId, false), await loadChargedGoods(tx, piId));
+      if ("error" in claim) return { ok: false, error: claim.error };
+    }
+    const twice = await checkUnlinkedReturns(tx, input);
+    if (twice) return { ok: false, error: twice };
+    return createPurchaseReturn(tx, input);
+  });
 }
 
 /**
@@ -717,7 +867,7 @@ export async function purchaseReturnRestoreStatements(
     const link = links.get(String(r.grnItemId));
     if (!link?.poItemId) continue;
     statements.push(db
-      .prepare("UPDATE purchase_order_items SET receivedQty = receivedQty + ? WHERE id = ?")
+      .prepare("UPDATE purchase_order_items SET receivedQty = ROUND(CAST(receivedQty + ? AS NUMERIC), 6) WHERE id = ?")
       .bind(Number(r.quantity), link.poItemId));
     if (link.poId) poIds.add(link.poId);
   }
