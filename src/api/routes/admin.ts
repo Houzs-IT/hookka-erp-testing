@@ -1028,7 +1028,7 @@ app.post("/backfill-so-prices", async (c) => {
       gapInches: number | null; divanHeightInches: number | null; legHeightInches: number | null;
       basePriceSen: number | null; divanPriceSen: number | null; legPriceSen: number | null;
       specialOrderPriceSen: number | null; unitPriceSen: number | null; quantity: number | null;
-      customerId: string | null; isServiceOrder: unknown; companySOId: string | null; created_at: string | null;
+      customerId: string | null; isServiceOrder: unknown; companySOId: string | null; createdAt: string | null;
     }>();
 
   // Resolve maintenance-config totalHeights[] as of a date, customer-scope first then
@@ -1058,7 +1058,7 @@ app.post("/backfill-so-prices", async (c) => {
     if (line.isServiceOrder === true || line.isServiceOrder === 1) continue;
     const totalInches =
       (line.gapInches || 0) + (line.divanHeightInches || 0) + (line.legHeightInches || 0);
-    const asOf = (line.created_at || "").slice(0, 10) || "9999-12-31";
+    const asOf = (line.createdAt || "").slice(0, 10) || "9999-12-31";
     const tiers = await thTiers(line.customerId, asOf);
     const correctTh = Number(tiers.find((t) => t.value === `${totalInches}"`)?.priceSen || 0);
     if (correctTh <= 0) continue;
@@ -1140,7 +1140,7 @@ app.post("/backfill-invoice-prices", async (c) => {
       gapInches: number | null; divanHeightInches: number | null; legHeightInches: number | null;
       basePriceSen: number | null; divanPriceSen: number | null; legPriceSen: number | null;
       specialOrderPriceSen: number | null; unitPriceSen: number | null;
-      customerId: string | null; isServiceOrder: unknown; created_at: string | null;
+      customerId: string | null; isServiceOrder: unknown; createdAt: string | null;
     }>();
 
   const cache = new Map<string, Array<{ value: string; priceSen: number }>>();
@@ -1168,7 +1168,7 @@ app.post("/backfill-invoice-prices", async (c) => {
     if (line.isServiceOrder === true || line.isServiceOrder === 1) continue;
     const totalInches =
       (line.gapInches || 0) + (line.divanHeightInches || 0) + (line.legHeightInches || 0);
-    const asOf = (line.created_at || "").slice(0, 10) || "9999-12-31";
+    const asOf = (line.createdAt || "").slice(0, 10) || "9999-12-31";
     const tiers = await thTiers(line.customerId, asOf);
     const correctTh = Number(tiers.find((t) => t.value === `${totalInches}"`)?.priceSen || 0);
     if (correctTh <= 0) continue;
@@ -1552,7 +1552,7 @@ app.post("/backfill-invoice-po-link", async (c) => {
       )
       .all<{
         id: string; invoiceId: string; productCode: string | null;
-        fabricCode: string | null; production_order_id: string | null;
+        fabricCode: string | null; productionOrderId: string | null;
       }>(),
     db
       .prepare(
@@ -1581,7 +1581,7 @@ app.post("/backfill-invoice-po-link", async (c) => {
     const items = itemsByInv.get(inv.id) ?? [];
     const doItems = doItemsByDo.get(inv.deliveryOrderId) ?? [];
     if (items.length === 0) continue;
-    if (items.every((i) => i.production_order_id)) continue; // already done
+    if (items.every((i) => i.productionOrderId)) continue; // already done
 
     // Returned lines drop out of the invoice, so the counts only line up when
     // nothing was returned. Anything else is ambiguous → skip whole.
@@ -1618,7 +1618,7 @@ app.post("/backfill-invoice-po-link", async (c) => {
     let any = false;
     items.forEach((it, i) => {
       const po = doItems[i].productionOrderId;
-      if (!po || it.production_order_id) return;
+      if (!po || it.productionOrderId) return;
       any = true;
       linked++;
       stmts.push(

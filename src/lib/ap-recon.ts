@@ -15,7 +15,7 @@
 //
 // Sign conventions:
 //   control        = Σ legs (creditSen − debitSen)         (liability: CR normal)
-//   net subledger  = bills outstanding − unallocated CN − unapplied advances
+//   net subledger  = bills outstanding − supplier debit notes − unallocated CN − unapplied advances
 //   drift          = control − net
 //   Each item's contributionSen is the amount it moves `drift` away from 0.
 // ---------------------------------------------------------------------------
@@ -161,8 +161,10 @@ export function buildApReconciliation(input: {
   paymentRows: ApReconPaymentRow[];
   pcnPostedSen: number;
   cnAllocCtlSen: number; // Σ booked_sen of method='CREDIT_NOTE' rows (mirrors /ap-control)
+  /** Issued debit notes for goods returned to suppliers; none on the debtor side. */
+  supplierNotes?: readonly { returnId: string; noteNumber: string; supplierName: string; sen: number }[];
 }, cfg: ReconCfg = AP_RECON_CFG): ApReconReport {
-  const { legs400, pis, paymentRows, pcnPostedSen, cnAllocCtlSen } = input;
+  const { legs400, pis, paymentRows, pcnPostedSen, cnAllocCtlSen, supplierNotes = [] } = input;
   const w = cfg.words;
 
   // ---- GL side --------------------------------------------------------------
@@ -236,7 +238,8 @@ export function buildApReconciliation(input: {
     unappliedAdvanceSen += r.amountSen;
   }
   const pcnUnallocSen = Math.max(0, pcnPostedSen - cnAllocCtlSen);
-  const netSubledgerSen = billsOutstandingSen - pcnUnallocSen - unappliedAdvanceSen;
+  const supplierNotesSen = supplierNotes.reduce((s, n) => s + n.sen, 0);
+  const netSubledgerSen = billsOutstandingSen - supplierNotesSen - pcnUnallocSen - unappliedAdvanceSen;
   const driftSen = controlSen - netSubledgerSen;
 
   // ---- Itemized decomposition ------------------------------------------------
@@ -446,6 +449,23 @@ export function buildApReconciliation(input: {
       actualSen: pcnUnallocSen + cnAllocLiveASen,
       contributionSen: cnBlock,
       note: `unallocated CN ${(pcnUnallocSen / 100).toFixed(2)} + live allocations ${(cnAllocLiveASen / 100).toFixed(2)} vs CN GL net-DR ${(cnGlDr / 100).toFixed(2)} (posted total ${(pcnPostedSen / 100).toFixed(2)}, ctl allocations ${(cnAllocCtlSen / 100).toFixed(2)})`,
+    });
+  }
+
+  // (8b) Each supplier debit note against the entry its purchase return posted.
+  for (const n of supplierNotes) {
+    const key = `purchase_return\u0000${n.returnId}`;
+    const net = otherByKey.get(key)?.net ?? 0;
+    otherByKey.delete(key);
+    if (net === -n.sen) continue;
+    items.push({
+      kind: "other_source_leg",
+      ref: n.noteNumber,
+      supplierName: n.supplierName,
+      expectedSen: -n.sen,
+      actualSen: net,
+      contributionSen: net + n.sen,
+      note: `supplier debit note differs from its own posting on ${w.control}`,
     });
   }
 

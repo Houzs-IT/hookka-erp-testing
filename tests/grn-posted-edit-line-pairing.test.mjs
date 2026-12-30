@@ -33,7 +33,7 @@ function makeDb() {
   function exec(sql, b) {
     // T-006 R2: the guarded / clamped PO counter SQL.
     if (execPoReceiptSql(sql, b, t)) return;
-    const po = sql.match(/^UPDATE purchase_order_items SET receivedQty = receivedQty ([+-]) \? WHERE id = \?/i);
+    const po = sql.match(/^UPDATE purchase_order_items SET receivedQty = ROUND\(CAST\(receivedQty ([+-]) \? AS NUMERIC\), 6\) WHERE id = \?/i);
     if (po) {
       const row = poItem(b[1]);
       if (row) row.receivedQty += po[1] === "+" ? b[0] : -b[0];

@@ -81,7 +81,7 @@ test("cascade warnings by mode; closing/delivering never touches the parent case
   assert.match(confirmCopy("CANCEL", { no: "S", mode: "STOCK_SWAP" }, "SC-1").text, /back to stock/);
   assert.match(confirmCopy("CANCEL", { no: "S", mode: "REPAIR" }, "SC-1").text, /No production or stock/);
   assert.match(confirmCopy("DELIVERED", { no: "S", mode: "REPAIR" }, "SC-1").text, /SC-1 is not closed automatically/);
-  assert.match(confirmCopy("UNDO", { no: "S", mode: "STOCK_SWAP", preCancelStatus: "RESERVED" }, "").text, /Reserved.*reserved again only if/);
+  assert.match(confirmCopy("UNDO", { no: "S", mode: "STOCK_SWAP", preCancelStatus: "RESERVED" }, "").text, /Reserved.*reserved again.*undo is refused/);
 });
 
 test("log return allowed except cancelled/closed; needs create permission", () => {

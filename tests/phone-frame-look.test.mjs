@@ -139,3 +139,9 @@ test("pages with filters of their own put them behind the one Filter button", ()
     assert.match(read(`pages/${f}.tsx`), /data-phone-filters/, f);
   }
 });
+
+test("the New Purchase Return form lies above the bottom bar (BUG-2026-12-30-101954)", () => {
+  const bar = Number(/zIndex: (\d+)/.exec(read("pages/m/components/BottomTabBar.tsx"))?.[1]);
+  const form = Number(/fixed inset-0 z-\[(\d+)\]/.exec(read("pages/purchase-returns/index.tsx"))?.[1]);
+  assert.ok(bar > 0 && form > bar, `form ${form}, bar ${bar}`);
+});

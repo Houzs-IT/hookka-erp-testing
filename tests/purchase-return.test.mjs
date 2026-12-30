@@ -76,7 +76,8 @@ test("routes: list / source-pi / detail / create / delete, RBAC-gated", () => {
   assert.match(f, /app\.delete\("\/:id"/);
   assert.match(f, /requirePermission\(c, "purchase-returns", "create"\)/);
   // DELETE only while OPEN (contract kept for slices 2/3).
-  assert.match(f, /only OPEN returns can be deleted/);
+  assert.match(f, /deleteOpenPurchaseReturn\(c\.var\.DB, id, getOrgId\(c\)\)/);
+  assert.match(flat(CREATE), /only OPEN returns can be deleted/);
   // Create requires at least one line with qty > 0.
   assert.match(f, /at least one line with quantity > 0 is required/);
 });
@@ -171,10 +172,12 @@ test("issue-DN is STOCK_OUT-only, once, atomic, and flips to DN_ISSUED", () => {
 
 test("GL reverses the PI's OWN accounts and is balanced by construction", () => {
   const f = flat(CREATE);
-  // Read the PI's non-hidden legs; AP-control = its credit leg, expense = its
-  // biggest debit leg.
-  assert.match(f, /sourceType = 'purchase_invoice' AND sourceId = \? AND orgId = \? AND \(hidden IS NULL OR hidden = 0\)/);
-  assert.match(f, /if \(Number\(l\.creditSen\) > 0 && !apCode\) apCode = String\(l\.accountCode\)/);
+  // Read the PI's non-hidden legs with its corrections; the creditor account must
+  // carry the invoice, expense = its biggest debit. Nothing posted: refused.
+  const claim = flat(resolve(process.cwd(), "src/api/lib/purchase-return-claim.ts"));
+  assert.match(claim, /sourceType LIKE 'purchase_invoice%' AND \(sourceId = \? OR sourceId LIKE \?\) AND \(hidden IS NULL OR hidden = 0\)/);
+  assert.match(claim, /if \(!cost \|\| !\(\(owed\.get\(AP_CONTROL\) \?\? 0\) > 0\)\) return null/);
+  assert.match(f, /if \(!posting\) \{ return \{ ok: false/);
   // Two legs, BOTH = amountSen → balanced. DR AP-control, CR expense.
   assert.match(f, /accountCode: apCode, debitSen: amountSen, creditSen: 0/);
   assert.match(f, /accountCode: expenseCode, debitSen: 0, creditSen: amountSen/);

@@ -3192,6 +3192,7 @@
     "id",
     "issue_summary",
     "org_id",
+    "po_status_at_cancel",
     "product_code",
     "product_id",
     "product_name",

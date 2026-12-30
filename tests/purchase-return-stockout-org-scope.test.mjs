@@ -32,7 +32,7 @@ function book() {
 
 function fakeDb(b) {
   const first = (q, a) => {
-    if (/^SELECT id, status FROM purchase_returns WHERE id = \?/.test(q)) return { id: a[0], status: "OPEN" };
+    if (/^SELECT id, status, return_no AS "returnNo" FROM purchase_returns WHERE id = \?/.test(q)) return { id: a[0], status: "OPEN" };
     if (/^SELECT id FROM raw_materials WHERE itemCode = \?/.test(q)) {
       const scoped = / AND orgId = \?/.test(q);
       return b.rms.find((r) => r.itemCode === a[0] && (!scoped || r.orgId === a[1])) ?? null;

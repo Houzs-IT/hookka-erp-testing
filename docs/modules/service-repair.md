@@ -100,6 +100,10 @@ legacy path) plus component-level picks on `affectedProducts[].components`, all 
 6. **Return → scrap** — `app.post("/:id/returns")` `service-orders.ts:1481` records a return;
    `app.post("/:id/returns/:rid/scrap")` `:1669` scraps it, writing `stock_movements` / `cost_ledger` (mind idempotency).
 
+7. **Cancel / Undo Cancel** — `app.put("/:id/status")` in `service-orders.ts`. Cancel on REPRODUCE cancels the open
+   production orders and saves each one's status in `service_order_lines.po_status_at_cancel`; the undo restores only
+   those. On STOCK_SWAP the cancel gives the stock back; the undo takes it again, or answers 409 if it has been used.
+
 ## Key functions / sections (locate-to-function)
 | Symbol / section | file:line | Role |
 |---|---|---|
@@ -117,9 +121,9 @@ legacy path) plus component-level picks on `affectedProducts[].components`, all 
 | `STATUS_TRANSITIONS` (case) | `src/api/routes/service-cases.ts:69` | Legal case status moves |
 | `sanitizeRootCauses` / `synthesizeRootCauses` | `src/api/routes/service-cases.ts:186 / 216` | RCA normalization |
 | `app.post("/")` (SV-order create) | `src/api/routes/service-orders.ts:573` | Plural SV order create (`ensureServiceOrderMigrations` `:531`) |
-| `app.put("/:id/mode")` | `src/api/routes/service-orders.ts:1245` | Set SV-order mode/scope |
-| `app.post("/:id/returns")` | `src/api/routes/service-orders.ts:1505` | Record a return line |
-| `app.post("/:id/returns/:rid/scrap")` | `src/api/routes/service-orders.ts:1706` | Scrap a return → `stock_movements`/`cost_ledger` |
+| `app.put("/:id/mode")` | `src/api/routes/service-orders.ts:1283` | Set SV-order mode/scope |
+| `app.post("/:id/returns")` | `src/api/routes/service-orders.ts:1543` | Record a return line |
+| `app.post("/:id/returns/:rid/scrap")` | `src/api/routes/service-orders.ts:1744` | Scrap a return → `stock_movements`/`cost_ledger` |
 | `deriveTopLevelWipKey` | `src/api/lib/bom-wip-breakdown.ts:125` | THE shared WIP-key formula (repair scope + job cards) |
 | `validateRepairScopeInput` | `src/lib/repair-scope.ts:292` | Strict write-side repair-scope validator |
 | `filterWipsByRepairScope` / `filterWipsByRepairComponents` | `src/lib/repair-scope.ts:410 / 443` | Job-card WIP filter by scope/components |

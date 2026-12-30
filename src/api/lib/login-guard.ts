@@ -53,10 +53,10 @@ export async function isLoginLocked(db: Db, key: string, nowMs: number = Date.no
     const row = await db
       .prepare("SELECT window_start, failures FROM login_failures WHERE account_key = ?")
       .bind(key)
-      .first<{ window_start: string; failures: number | string }>();
+      .first<{ windowStart: string; failures: number | string }>();
     if (!row) return false;
     const floor = new Date(nowMs - LOGIN_FAIL_WINDOW_MS).toISOString();
-    return row.window_start >= floor && Number(row.failures) >= LOGIN_FAIL_MAX;
+    return row.windowStart >= floor && Number(row.failures) >= LOGIN_FAIL_MAX;
   } catch (err) {
     console.warn("[login-guard] lock check failed, allowing:", err instanceof Error ? err.message : String(err));
     return false;
