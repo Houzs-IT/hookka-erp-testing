@@ -95,7 +95,7 @@ function QuickReportInner({
   const detailUrl =
     open && sourceId && effType !== "EXTERNAL"
       ? effType === "SO"
-        ? `/api/sales-orders/${encodeURIComponent(sourceId)}`
+        ? `/api/sales-orders/${encodeURIComponent(sourceId)}?fields=case`
         : `/api/consignment-orders/${encodeURIComponent(sourceId)}`
       : null;
   const { data: detail, loading: itemsLoading } = useCachedJson<{ data?: { items?: SourceItem[] } }>(detailUrl);
@@ -400,7 +400,7 @@ function SourceSheet({
   onPickCustomer: (c: Customer) => void;
 }) {
   const [q, setQ] = useState("");
-  const so = useSoSearch<Record<string, unknown>>(open && type === "SO", q, SOURCE_STATUSES);
+  const so = useSoSearch<Record<string, unknown>>(open && type === "SO", q, SOURCE_STATUSES, true);
   const { data: co, loading: coL, error: coE } = useCachedJson<{ data?: Array<Record<string, unknown>> }>(open && type === "CO" ? "/api/consignment-orders" : null);
   const { data: cu, loading: cuL, error: cuE } = useCachedJson<{ data?: Customer[] }>(open && type === "EXTERNAL" ? "/api/customers" : null);
   const s = (r: Record<string, unknown>, ...k: string[]) => { for (const x of k) { const v = r[x]; if (typeof v === "string" && v) return v; } return ""; };

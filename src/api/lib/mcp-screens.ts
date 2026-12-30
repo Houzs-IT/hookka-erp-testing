@@ -80,7 +80,7 @@ async function screenOut(s: ScreenEntry, path: string, origin: string, can: Can,
   const base = path.includes(":") ? s.path : path;
   const pagePath = tab ? `${base}?tab=${tab}` : base;
   const r = resourceForNav(base);
-  const canOpen = r ? await can(r, "read") : true;
+  const canOpen = (r ? await can(r, "read") : true) && (!s.showsPrices || (await can("product-pricing", "read")));
   const actions = await Promise.all(
     s.actions.map(async (a) => {
       const [res, act] = (a.permission ?? "").split(":");
