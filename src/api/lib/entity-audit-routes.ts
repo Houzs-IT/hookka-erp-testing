@@ -28,6 +28,7 @@ import type { Env } from "../worker";
 import { todayYmdMY } from "../../lib/utils";
 import { diffTracked, watchWrites, workerActor, writeChanges, type Tracked, type Watch, type WatchPlan } from "./entity-audit";
 import { attendanceRows } from "./attendance-read";
+import { joinedReads } from "./db-reads";
 
 type Obj = Record<string, unknown>;
 type DB = D1Database;
@@ -92,12 +93,13 @@ export function productionOrdersWatch(d: DB, poIds: string[]): Watch {
     resource: "production-orders",
     load: async () => {
       const ph = poIds.map(() => "?").join(", ");
-      // In a transaction: Hyperdrive may answer the second snapshot from its cache.
+      // Never from Hyperdrive's cache, and one trip: this runs before and after every save.
+      const read = joinedReads(d);
       const [po, cards, pieces] = (
-        await d.batch<Obj>([
-          d.prepare(`SELECT * FROM production_orders WHERE id IN (${ph})`).bind(...poIds),
-          d.prepare(`SELECT * FROM job_cards WHERE productionOrderId IN (${ph})`).bind(...poIds),
-          d
+        await read.batch<Obj>([
+          read.prepare(`SELECT * FROM production_orders WHERE id IN (${ph})`).bind(...poIds),
+          read.prepare(`SELECT * FROM job_cards WHERE productionOrderId IN (${ph})`).bind(...poIds),
+          read
             .prepare(`SELECT * FROM piece_pics WHERE jobCardId IN (SELECT id FROM job_cards WHERE productionOrderId IN (${ph}))`)
             .bind(...poIds),
         ])

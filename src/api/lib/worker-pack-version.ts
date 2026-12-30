@@ -20,7 +20,7 @@
 //     stored copies loses against a rebuild that is already running.
 // A site nobody thought of is covered by the age limit in withWorkerSnapshot.
 // ---------------------------------------------------------------------------
-import { freshReads } from "./db-reads";
+import { joinedReads } from "./db-reads";
 import { memoizeSelfApply, runSelfApply } from "./self-apply";
 import { DEFAULT_ORG_ID } from "./tenant";
 
@@ -125,7 +125,7 @@ export async function workersOnCards(db: DbLike, jobCardIds: Iterable<MaybeId>):
   if (ids.length === 0) return [];
   const people = new Set<string>();
   try {
-    const fresh = freshReads(db);
+    const fresh = joinedReads(db);
     for (let i = 0; i < ids.length; i += 200) {
       const part = ids.slice(i, i + 200);
       const ph = part.map(() => "?").join(", ");
