@@ -12,7 +12,8 @@
 // vs noise (updatedAt timestamps that change on every save).
 //
 // Permission: piggyback on the resource's read permission — if you can
-// see the SO, you can see its history. We intentionally do NOT gate this
+// see the SO, you can see its history, without the fields its own page leaves
+// out for you (lib/history-fields.ts). We intentionally do NOT gate this
 // behind a separate audit-read permission because the alternative (every
 // staff role explicitly granted audit:read) was just shipping a dead-
 // permission to every role anyway.
@@ -20,19 +21,13 @@
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { hasPermission, requirePermission } from "../lib/rbac";
-import { maySeeWorkerPrivate, withoutPrivate } from "../lib/worker-private";
+import { historyForReader } from "../lib/history-fields";
 import { mayReadAudit } from "../lib/audit-modules";
 import { auditTsNear } from "../lib/audit-window";
 import { getOrgId } from "../lib/tenant";
 import { isCustomerScoped, scopedRecordRefusal, type RecordKind } from "../lib/customer-scope";
 
 const app = new Hono<Env>();
-
-/** A worker's history without the values the reader may not see. */
-function withoutWorkerPrivate<T extends { before: unknown; after: unknown }>(row: T): T {
-  const part = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? withoutPrivate(v) : v);
-  return { ...row, before: part(row.before), after: part(row.after) };
-}
 
 // A salesperson reads the history of their own (and unassigned) customers'
 // records only. A resource in neither list below is refused to them.
@@ -155,7 +150,7 @@ app.get("/", async (c) => {
     ts: r.ts,
   }));
 
-  const shown = resource === "workers" && !(await maySeeWorkerPrivate(c)) ? data.map(withoutWorkerPrivate) : data;
+  const shown = await historyForReader(c, data);
   return c.json({ success: true, data: shown, total: shown.length });
 });
 
@@ -173,9 +168,8 @@ app.get("/", async (c) => {
 // Scope: only the resources the caller may read (lib/audit-modules.ts: each
 // audit resource maps to its module's read right; sign-in, account,
 // permission and settings events are Super Admin only). The org filter is the
-// same as GET /. Field redaction (price / cost / salary) and identity keys are
-// the reader's job (the connector redacts per row); this route never widens
-// what a person could open.
+// same as GET /, and so are the field rules (lib/history-fields.ts). The
+// connector redacts once more per row, identity keys included.
 // ---------------------------------------------------------------------------
 type FeedRow = AuditRow;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -284,10 +278,11 @@ app.get("/feed", async (c) => {
     source: r.source,
     ts: r.ts,
   }));
-  if (data.some((r) => r.resource === "workers") && !(await maySeeWorkerPrivate(c))) {
-    for (const [i, r] of data.entries()) if (r.resource === "workers") data[i] = withoutWorkerPrivate(r);
-  }
-  return c.json({ success: true, mode, scope, page, limit, hasMore: rows.length > limit, data });
+  const readable = await historyForReader(c, data);
+  // A search finds an entry by what the reader is shown of it, not by a hidden field.
+  const found = (r: (typeof data)[number]) => r.resourceId === document || JSON.stringify([r.before, r.after]).includes(`"${document.replace(/[%_"\\]/g, "")}"`);
+  const shown = document ? readable.filter((r, i) => r === data[i] || found(r)) : readable;
+  return c.json({ success: true, mode, scope, page, limit, hasMore: rows.length > limit, data: shown });
 });
 
 // Tolerate corrupted before/after blobs — return null instead of
