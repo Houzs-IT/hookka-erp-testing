@@ -8,15 +8,17 @@
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { auditModuleOf } from "./audit-modules";
-import { hasAnyRead } from "./rbac";
+import { hasAnyRead, hasPermission, requirePermission, requireSuperAdmin } from "./rbac";
+import { AGENT_FAMILIES } from "./agent-console";
+import { agentsForRole } from "./role-policy";
 import { fileAreas } from "./file-areas";
 import { CONSIGNMENT_VALUES_READ, FABRIC_PRICE_READ, STOCK_ADJUSTMENT_VALUES_READ, TRIP_RATES_READ } from "./read-gates";
 import { getOrgId } from "./tenant";
 import { maySeeWorkerPrivate, WORKER_PRIVATE_FIELDS } from "./worker-private";
-import { PRICE_KEYS } from "../routes/kv-config";
+import { GATED_KEYS, isVariantsConfigKey, PRICE_KEYS } from "../routes/kv-config";
 import { getMailScope } from "../routes/mail-center";
 
-type Row = { resource: string; resourceId?: string; actorUserId?: string | null; before: unknown; after: unknown };
+type Row = { resource: string; resourceId?: string; action?: string; actorUserId?: string | null; before: unknown; after: unknown };
 /** Yes or no for every entry, or entry by entry where the page decides per record. */
 type Reader = (c: Context<Env>, rows: Row[]) => Promise<boolean | ((row: Row) => boolean)>;
 type Rule = {
@@ -132,6 +134,11 @@ const RULES: Record<string, Rule[]> = {
   "bom-templates": [],
   "fabric-tracking": [{ hides: named("price"), shownTo: anyRead(...FABRIC_PRICE_READ) }],
   "maintenance-config": [{ hides: (k, v) => PRICE_KEYS.has(k) && typeof v === "number", shownTo: anyRead("product-pricing") }],
+  // The option lists are open; what an option adds to the price is not.
+  "kv-config": [{
+    hides: (k, v) => PRICE_KEYS.has(k) && typeof v === "number",
+    shownTo: async (c) => (await hasPermission(c, "product-pricing", "read")) || ((row) => !isVariantsConfigKey(row.resourceId ?? "")),
+  }],
   "three-pl-vehicles": [{ hides: isAmount, shownTo: anyRead(...TRIP_RATES_READ) }],
   "three-pl-state-rates": [{ hides: isAmount, shownTo: anyRead(...TRIP_RATES_READ) }],
   // A write-off made from a service order: the same readers as the adjustment's own value.
@@ -169,10 +176,23 @@ const fieldOf = (key: string) => key.slice(key.lastIndexOf(".") + 1);
 
 function clean(value: unknown, hides: (field: string, value: unknown) => boolean): unknown {
   if (Array.isArray(value)) return value.map((v) => clean(v, hides));
+  if (typeof value === "string" && /^\s*[[{]/.test(value)) return cleanText(value, hides);
   if (!value || typeof value !== "object") return value;
   // A value that could not be read back is raw text, with no fields to tell apart.
   if ((value as { __unparseable?: unknown }).__unparseable) return { __unparseable: true };
   return Object.fromEntries(Object.entries(value).filter(([k, v]) => !hides(fieldOf(k), v)).map(([k, v]) => [k, clean(v, hides)]));
+}
+
+/** A list or record kept as text (a setting's value is). */
+function cleanText(text: string, hides: (field: string, value: unknown) => boolean): string {
+  let stored: unknown;
+  try {
+    stored = JSON.parse(text);
+  } catch {
+    return text;
+  }
+  const left = JSON.stringify(clean(stored, hides));
+  return left === JSON.stringify(stored) ? text : left;
 }
 
 function without(value: unknown, rule: Rule): unknown {
@@ -205,4 +225,72 @@ export async function historyForReader<T extends Row>(c: Context<Env>, rows: T[]
       after: rules.reduce(without, row.after),
     };
   });
+}
+
+// ---------------------------------------------------------------------------
+// One record's history of accounts, settings and agents opens with the right of
+// its own page, on top of the read right of its name. (In the feed these are the
+// Super Admin's: SECURITY_RESOURCES in audit-modules.ts.) "users" has no rule:
+// its page asks for users:read, and so does its history.
+// ---------------------------------------------------------------------------
+type Entries = (c: Context<Env>, resourceId: string) => Promise<Response | ((row: Row) => boolean)>;
+
+/** What Settings > AI Connector shows everyone: the switches and the kinds of alert. */
+const CONNECTOR_SWITCH = /^(actions$|(action|module|module-high|switch|alert-type):)/;
+
+/** Security events: the Super Admin's page; a person's own sign-ins are their own. */
+const signIn: Entries = async (c) => {
+  const me = who(c, "userId");
+  return (row) => isRole(c, "SUPER_ADMIN") || (!!me && [row.actorUserId, row.resourceId].includes(me));
+};
+
+const ENTRIES: Record<string, Entries> = {
+  auth: signIn,
+  "auth-oauth": signIn,
+  "auth-totp": signIn,
+  "connect-login": signIn,
+  "user-permissions": async (c) => requireSuperAdmin(c) ?? (() => true),
+  // GET /api/kv-config/:key: finance settings ask for their page's right.
+  "kv-config": async (c, key) => {
+    const gate = GATED_KEYS.find((g) => g.test(key));
+    return (gate && (await requirePermission(c, gate.resource, "read"))) ?? (() => true);
+  },
+  // GET /api/mcp-admin/me and its siblings: the switches, and what is about the person.
+  "ai-connector": async (c) => {
+    const me = who(c, "userId");
+    return (row) => {
+      if (isRole(c, "SUPER_ADMIN")) return true;
+      const id = row.resourceId ?? "";
+      if (CONNECTOR_SWITCH.test(id)) return true;
+      if (!me || valueOf(row, "leakCheck") !== undefined) return false;
+      const people = ["request", "ownerId", "delegateId", "decidedFor"].map((f) => valueOf(row, f));
+      return [row.actorUserId, id, ...people].includes(me) || id.endsWith(`:${me}`);
+    };
+  },
+  // GET /api/agents/status: how each agent the role follows is set, and its runs.
+  // Teachings, parameters and roll-backs are on the Super Admin's pages.
+  agents: async (c) => {
+    if (isRole(c, "SUPER_ADMIN")) return () => true;
+    const onConsole = await hasPermission(c, "agent-console", "read");
+    const planning = await hasPermission(c, "production-orders", "read");
+    const mine = agentsForRole(who(c, "userRole"));
+    return (row) => {
+      const id = row.resourceId ?? "";
+      if (/^proposals-(approve|reject)$/.test(id)) return planning;
+      if (!onConsole) return false;
+      if (id === "ALL") return true;
+      const agent = row.action === "run-now"
+        ? (["DELIVERY", "EMPLOYEE", "SERVICE"].find((a) => id.toUpperCase().includes(a)) ?? "PRODUCTION")
+        : AGENT_FAMILIES.find((a) => a === id);
+      return !!agent && (mine === null || mine.includes(agent));
+    };
+  },
+};
+
+/** Whether a record's history has a rule for which entries open (the same test goes through it). */
+export const hasEntryRule = (resource: string): boolean => Object.hasOwn(ENTRIES, resource);
+
+/** Which entries of one record this reader may open, or the page's own refusal. */
+export async function entriesForReader(c: Context<Env>, resource: string, resourceId: string): Promise<Response | ((row: Row) => boolean)> {
+  return hasEntryRule(resource) ? ENTRIES[resource](c, resourceId) : () => true;
 }
