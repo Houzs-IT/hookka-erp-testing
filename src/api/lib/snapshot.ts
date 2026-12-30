@@ -365,6 +365,7 @@ async function computeAndStore<T extends Record<string, unknown>>(
   currentMax: string | null,
   sourceRows: number | null,
   shouldStore?: (data: T) => boolean,
+  behind?: (p: Promise<unknown>) => void,
 ): Promise<T> {
   const before = refusedReads(db).length;
   const data = await computeFresh();
@@ -374,19 +375,17 @@ async function computeAndStore<T extends Record<string, unknown>>(
     console.warn(`[${config.tableName}] not stored: the database refused a read`);
     return data;
   }
-  try {
-    await writeSnapshot(
-      db,
-      config,
-      orgId,
-      data,
-      currentMax ?? new Date().toISOString(),
-      cacheKey,
-      sourceRows,
-    );
-  } catch (e) {
-    console.warn(`[${config.tableName}] write-back failed:`, e);
-  }
+  const stored = writeSnapshot(
+    db,
+    config,
+    orgId,
+    data,
+    currentMax ?? new Date().toISOString(),
+    cacheKey,
+    sourceRows,
+  ).catch((e: unknown) => console.warn(`[${config.tableName}] write-back failed:`, e));
+  if (behind) behind(stored);
+  else await stored;
   return data;
 }
 
@@ -455,6 +454,9 @@ export async function withSnapshot<T extends Record<string, unknown>>(
     // Return false to hand the result back without saving it, e.g. a payload
     // with a failed section that must not outlive this request.
     shouldStore?: (data: T) => boolean;
+    // Answer as soon as the data is worked out and store the copy behind the
+    // answer: a copy of several MB takes a while to write.
+    storeBehind?: boolean;
     // Called when this request is answered with the stale copy (the
     // staleWhileRevalidate path), with the source watermark that copy was
     // built from and the newest source change now, both ISO (null when
@@ -474,14 +476,16 @@ export async function withSnapshot<T extends Record<string, unknown>>(
 ): Promise<T> {
   // The executionCtx getter throws outside a Worker (tests, local node).
   let waitUntil: ((p: Promise<unknown>) => void) | undefined;
-  if (opts?.staleWhileRevalidate) {
+  let behind: typeof waitUntil;
+  if (opts?.staleWhileRevalidate || opts?.storeBehind) {
     try {
       const ctx = c?.executionCtx;
-      if (ctx?.waitUntil) waitUntil = ctx.waitUntil.bind(ctx);
+      if (ctx?.waitUntil) behind = ctx.waitUntil.bind(ctx);
     } catch {
       /* no Worker runtime: recompute synchronously */
     }
   }
+  if (opts?.staleWhileRevalidate) waitUntil = behind;
 
   // One socket per request: the copy is read first so it never queues behind
   // the probe.
@@ -592,6 +596,7 @@ export async function withSnapshot<T extends Record<string, unknown>>(
     currentMax,
     sourceRows,
     opts?.shouldStore,
+    opts?.storeBehind ? behind : undefined,
   );
 }
 

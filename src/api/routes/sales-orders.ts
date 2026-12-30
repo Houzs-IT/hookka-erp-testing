@@ -288,6 +288,16 @@ app.get("/", async (c) => {
     extraWhere,
   );
 
+  // Named columns leave the scanned PO picture in the database. Some of them
+  // are added at run time, so a database still missing one reads them all.
+  const withoutPicture = (read: (columns: string) => Promise<D1Result<SalesOrderRow>>) =>
+    includeArchive
+      ? read("*")
+      : read(SO_LIST_COLUMNS).catch((err: unknown) => {
+          if (!/column .*does not exist/i.test(String(err))) throw err;
+          return read("*");
+        });
+
   if (!paginate) {
     // 2026-05-23 perf fix: FK-scope the items fetch and drop the 5,000-row
     // cap. The previous unfiltered `SELECT * FROM sales_order_items
@@ -306,12 +316,12 @@ app.get("/", async (c) => {
 
     const computeFullList = async () => {
       const [sos, items] = await Promise.all([
-        db
+        withoutPicture((columns) => db
           .prepare(
-            `SELECT * FROM ${soSourceSql} ${orgWhere}${fullClause} ORDER BY created_at DESC, id DESC`,
+            `SELECT ${columns} FROM ${soSourceSql} ${orgWhere}${fullClause} ORDER BY created_at DESC, id DESC`,
           )
           .bind(...orgParams, ...fullScope.binds)
-          .all<SalesOrderRow>(),
+          .all<SalesOrderRow>()),
         db
           .prepare(
             `SELECT * FROM ${itemsSourceSql}
@@ -660,6 +670,7 @@ app.get("/", async (c) => {
       computeFullList,
       "",
       c, // emit cache.hit / cache.miss counters → real cacheHitRatio
+      { storeBehind: true },
     );
     // The dashboard's Pending-Delivery tile only needs a per-SO
     // {productCode → unitPriceSen} price map — not the full list (720 SOs ×
@@ -727,14 +738,7 @@ app.get("/", async (c) => {
       .prepare(`SELECT COUNT(*) AS n FROM ${soSourceSql} ${orgWhere}${filter.clause}${scopeClause}`)
       .bind(...orgParams, ...filter.binds, ...listScope.binds)
       .first<{ n: number }>(),
-    // Named columns leave the scanned PO picture in the database. Some of them
-    // are added at run time, so a database still missing one reads them all.
-    includeArchive
-      ? readPage("*")
-      : readPage(SO_LIST_COLUMNS).catch((err: unknown) => {
-          if (!/column .*does not exist/i.test(String(err))) throw err;
-          return readPage("*");
-        }),
+    withoutPicture(readPage),
   ]);
   const total = countRes?.n ?? 0;
   const soRows = pageRes.results ?? [];

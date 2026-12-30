@@ -41,6 +41,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { postProductionOrderCompletion } from "../lib/fg-completion";
+import { finishTogether } from "../lib/scan-together";
 import { answerTryAgain, finishedLately, finishScannedCard, lockCardsOf, materialOf, postFinishedCard, readyToFinishCards } from "../lib/finish-scanned-card";
 import { savedWhole, throwIfCanTryAgain, whenSaved } from "../lib/saved-whole";
 import { settleOrder } from "../lib/complete-partial-scans";
@@ -2141,6 +2142,58 @@ app.post("/:id/scan-complete", async (c) => {
   }
 
   const stickerKey = `${scannedPo.id}::${scannedJc.id}::${pieceNo}`;
+  // completeWholeCard (Code 128 schedule scan): finish the ENTIRE WIP in one
+  // scan — PIC1 of every still-open piece becomes the scanning worker — instead
+  // of one piece per scan. The 2-PIC co-sign / debounce / PIC_FULL guards are
+  // per-piece QR-sticker concepts and are skipped for the whole-card path. The
+  // rollup + cascades below are shared by both paths.
+  const wholeCard = body?.completeWholeCard === true;
+  const answer = async (did: {
+    assignedSlot: 1 | 2; pieceNo: number; completedAt: string | null; justCompleted: boolean;
+    /** Whole card: found done, and by whom. */
+    already: boolean; by: string[];
+  }) => {
+    const freshPo = await fetchPO(db, scannedPo.id);
+    return c.json({
+      success: true,
+      data: {
+        jobCard: freshPo?.jobCards.find((j) => j.id === scannedJc.id),
+        assignedSlot: did.assignedSlot,
+        workerName: worker.name,
+        pieceNo: did.pieceNo,
+        pieceCompletedAt: did.completedAt,
+        jcJustCompleted: did.justCompleted,
+        fifoRedirected: false,
+        scannedPoId: scannedPo.id,
+        scannedPoNo: scannedPo.poNo,
+        assignedPoId: scannedPo.id,
+        assignedPoNo: scannedPo.poNo,
+        specKey: `${scannedJc.departmentCode}::${scannedJc.wipLabel || scannedPo.productCode}`,
+        fifoDueDate: scannedJc.dueDate || scannedPo.targetEndDate || "",
+        stickerKey,
+        // Barcode whole-card feedback parity with QR: surface WHO completed the
+        // row + whether this scan found it already done (re-scan / 2nd worker).
+        ...(wholeCard ? { alreadyComplete: did.already, completedBy: did.by } : {}),
+      },
+    });
+  };
+
+  // A card nobody has touched, finished by one person on their own phone: in one go.
+  // Everything else goes on below.
+  if (!ctxUserId && !second && !cutHere) {
+    const savedAt = new Date().toISOString();
+    const together = await finishTogether(c, {
+      orgId: scanOrgId(c), workerId: worker.id, dept: (scannedJc.departmentCode || "").toUpperCase(),
+      po: scannedPo, cards: [scannedJc], pieceNo: wholeCard ? undefined : pieceNo,
+    });
+    if (together.done.has(scannedJc.id)) {
+      if (!together.settled) {
+        await settleOrder(db, scannedPo.id);
+        await invalidateProductionCachesAfterScan(c);
+      }
+      return answer({ assignedSlot: 1, pieceNo, completedAt: savedAt, justCompleted: true, already: false, by: [worker.name] });
+    }
+  }
   const slots = await ensurePiecePicsForJc(db, scannedJc);
   // Mirror a legacy JC-level PIC onto slot[0] so the same-worker / share / full
   // guards below see it (seed + A-flow JCs carry the PIC on the JC, not slots).
@@ -2221,12 +2274,6 @@ app.post("/:id/scan-complete", async (c) => {
   const target: { po: ProductionOrderRow; jc: JobCardRow; slot: PiecePicRow } =
     { po: scannedPo, jc: scannedJc, slot: targetSlot };
 
-  // completeWholeCard (Code 128 schedule scan): finish the ENTIRE WIP in one
-  // scan — PIC1 of every still-open piece becomes the scanning worker — instead
-  // of one piece per scan. The 2-PIC co-sign / debounce / PIC_FULL guards are
-  // per-piece QR-sticker concepts and are skipped for the whole-card path. The
-  // rollup + cascades below are shared by both paths.
-  const wholeCard = body?.completeWholeCard === true;
   const nowIso = new Date().toISOString();
   const today = todayYmdMY();
 
@@ -2468,37 +2515,9 @@ app.post("/:id/scan-complete", async (c) => {
     workerId: worker.id,
   });
 
-  const freshPo = await fetchPO(db, target.po.id);
-  const jcOut = freshPo?.jobCards.find((j) => j.id === target.jc.id);
-  const redirected =
-    target.po.id !== scannedPo.id || target.jc.id !== scannedJc.id;
-
-  return c.json({
-    success: true,
-    data: {
-      jobCard: jcOut,
-      assignedSlot,
-      workerName: worker.name,
-      pieceNo: target.slot.pieceNo,
-      pieceCompletedAt: newCompletedAt,
-      jcJustCompleted,
-      fifoRedirected: redirected,
-      scannedPoId: scannedPo.id,
-      scannedPoNo: scannedPo.poNo,
-      assignedPoId: target.po.id,
-      assignedPoNo: target.po.poNo,
-      specKey: `${scannedJc.departmentCode}::${scannedJc.wipLabel || scannedPo.productCode}`,
-      fifoDueDate: target.jc.dueDate || target.po.targetEndDate || "",
-      stickerKey,
-      // Barcode whole-card feedback parity with QR: surface WHO completed the
-      // row + whether this scan found it already done (re-scan / 2nd worker).
-      ...(wholeCard
-        ? {
-            alreadyComplete: wholeCardAlreadyComplete,
-            completedBy: wholeCardCompletedBy,
-          }
-        : {}),
-    },
+  return answer({
+    assignedSlot, pieceNo: target.slot.pieceNo, completedAt: newCompletedAt, justCompleted: jcJustCompleted,
+    already: wholeCardAlreadyComplete, by: wholeCardCompletedBy,
   });
 });
 
@@ -2718,8 +2737,11 @@ app.post("/:id/scan-complete-dept", async (c) => {
   const today = todayYmdMY();
   const completedJcIds: string[] = [];
   const lookups = fewTrips(db);
+  const together = ctxUserId ? null : await finishTogether(c, { orgId: scanOrgId(c), workerId: worker.id, dept: deptCode, po, cards, wholeStep: true });
+  const left = cards.filter((x) => !together?.done.has(x.id));
+  completedJcIds.push(...cards.filter((x) => !left.includes(x)).map((x) => x.id));
 
-  for (const jc of cards) {
+  for (const jc of left) {
     await ensurePiecePicsForJc(db, jc);
     // Two-person fill, mirroring scan-complete-shared (owner 2026-06-26 — no
     // more single-PIC on any dept): for each piece slot, fill PIC1 if open; else
@@ -2751,17 +2773,20 @@ app.post("/:id/scan-complete-dept", async (c) => {
   }
 
   // ---- PO rollup + SO/CO cascade — run ONCE (mirror /scan-complete) ---------
-  await refreshCurrentDepartment(db, poId, nowIso);
+  // Saved in one go, the order is worked out already.
+  if (left.length > 0 || !together?.settled) {
+    await refreshCurrentDepartment(db, poId, nowIso);
 
-  const recomputed = await rollUpScanned(db, poId);
-  if (recomputed?.after?.status === "COMPLETED") {
-    await postScannedOrder(db, poId);
-    await cascadePoCompletionToSO(db, [po.salesOrderId]);
-    await cascadePoCompletionToCO(db, [po.consignmentOrderId]);
+    const recomputed = await rollUpScanned(db, poId);
+    if (recomputed?.after?.status === "COMPLETED") {
+      await postScannedOrder(db, poId);
+      await cascadePoCompletionToSO(db, [po.salesOrderId]);
+      await cascadePoCompletionToCO(db, [po.consignmentOrderId]);
+    }
+    await cascadeUpholstery(db, poId);
+
+    await invalidateProductionCachesAfterScan(c);
   }
-  await cascadeUpholstery(db, poId);
-
-  await invalidateProductionCachesAfterScan(c);
 
   await finishIssueHandover(db, issueHandover, {
     orgId: scanOrgId(c),
@@ -3110,7 +3135,14 @@ app.post("/:id/scan-complete-shared", async (c) => {
   // Both Fabric Sewing and Upholstery are 2-person: the 1st scan fills pic1,
   // a 2nd different worker joins as pic2 (minutes split 50/50 at read time);
   // a 3rd different worker is rejected with PIC_FULL.
-  for (const card of cards) {
+  const together = ctxUserId || signOnly ? null : await finishTogether(c, { orgId: scanOrgId(c), workerId: worker.id, dept: targetDept, po, cards, pieceNo, wholeStep: true });
+  const left = cards.filter((x) => !together?.done.has(x.id));
+  if (left.length < cards.length) {
+    anyFilled = true;
+    completedBy.set(worker.id, worker.name);
+    completedJcIds.push(...cards.filter((x) => !left.includes(x)).map((x) => x.id));
+  }
+  for (const card of left) {
     await ensurePiecePicsForJc(db, card);
     const done = await finishScannedCard(db, {
       po,
@@ -3212,8 +3244,10 @@ app.post("/:id/scan-complete-shared", async (c) => {
   }
 
   // --- PO rollup + SO/CO cascade (mirror scan-complete-dept tail) ---
-  // A name added to a finished card moves nothing on the order.
-  if (!signOnly) {
+  // A name added to a finished card moves nothing on the order; saved in one go, the
+  // order is worked out already.
+  const worked = left.length === 0 && !!together?.settled;
+  if (!signOnly && !worked) {
     await refreshCurrentDepartment(db, poId, nowIso);
 
     const recomputed = await rollUpScanned(db, poId);
@@ -3225,7 +3259,7 @@ app.post("/:id/scan-complete-shared", async (c) => {
     await cascadeUpholstery(db, poId);
   }
 
-  await invalidateProductionCachesAfterScan(c);
+  if (!worked) await invalidateProductionCachesAfterScan(c);
 
   await finishIssueHandover(db, issueHandover, {
     orgId: scanOrgId(c),
