@@ -1,17 +1,16 @@
 // ---------------------------------------------------------------------------
 // ship-runway.ts — "what ships, by delivery date" (owner 2026-12-25 22:15).
 //
-// The planner's morning question answered with ONE rule: an order's pace is
-// its customer delivery date measured against the WORKING DAYS still needed
-// from each piece's CURRENT department to the end of the chain, per the
-// Lead Times table (loadLeadTimeSettings — the same numbers auto-schedule
-// uses). No scheduling engine required: this reads what is true on the floor
-// right now, so it works whether or not auto-schedule is on.
+// The planner's morning question answered with the scheduler's own rule: the
+// departments work side by side, and each must be done its Lead Times days
+// before the delivery date (production-builder: due = anchor - days). An order
+// is behind when a piece still sits in a department after that day. The days
+// are NOT added up: 7, 5, 4 ... are each counted back from the same date.
 //
 // READ-ONLY. One rule: the pace math lives here and nowhere else; the page
 // words it with the dictionary.
 // ---------------------------------------------------------------------------
-import { DEPT_ORDER, loadLeadTimes, type LeadTimeMap } from "./lead-times";
+import { DEPT_ORDER, addDays, leadDaysFor, loadLeadTimes, type LeadTimeMap } from "./lead-times";
 import { loadHolidaySet } from "./agent-learning";
 
 export interface RunwayPiece {
@@ -30,8 +29,8 @@ export interface RunwayRow {
   /** customerDeliveryDate, else hookkaExpectedDD, else null. */
   dueDate: string | null;
   pieces: RunwayPiece[];
-  /** Working days of work left on the slowest open piece (0 when all done). */
-  remainingLeadDays: number;
+  /** The day the slowest open piece should leave the department it is in. */
+  stepDue: string | null;
   /** Working days from tomorrow through the due date; negative = that many
    *  working days past it. Null without a date. */
   dueInWorkdays: number | null;
@@ -47,12 +46,6 @@ export function isWorkday(ymd: string, holidays: Set<string>): boolean {
   if (Number.isNaN(d.getTime())) return false;
   if (d.getUTCDay() === 0) return false;
   return !holidays.has(ymd);
-}
-
-function addDays(ymd: string, n: number): string {
-  const d = new Date(`${ymd}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + n);
-  return d.toISOString().slice(0, 10);
 }
 
 /** Working days from the day AFTER `fromYmd` through `toYmd` inclusive.
@@ -71,28 +64,22 @@ export function workdaysUntil(fromYmd: string, toYmd: string, holidays: Set<stri
   return sign * n;
 }
 
-/** Working days still needed from `currentDept` (inclusive — its work is not
- *  done) to the end of the chain, for the piece's category. Unknown or null
- *  dept = the whole chain (the piece has not started). */
-export function remainingLeadDaysFor(
-  currentDept: string | null,
-  category: string | null,
-  lead: LeadTimeMap,
-): number {
-  const cat = lead[String(category ?? "").toUpperCase()] ? String(category).toUpperCase() : "BEDFRAME";
-  const days = lead[cat] ?? {};
-  const idx = currentDept ? (DEPT_ORDER as readonly string[]).indexOf(currentDept) : 0;
-  const from = idx < 0 ? 0 : idx;
-  let sum = 0;
-  for (let i = from; i < DEPT_ORDER.length; i++) sum += Number(days[DEPT_ORDER[i]] ?? 0);
-  return sum;
+/** How many days before the delivery date a piece should have left `currentDept`.
+ *  A department still to come may be due earlier (Foam Cutting has 0 of its own
+ *  days: it goes with Foam Bonding), so the largest one from here on counts. */
+export function daysBeforeDelivery(currentDept: string | null, category: string | null, lead: LeadTimeMap): number {
+  const from = Math.max(0, (DEPT_ORDER as readonly string[]).indexOf(currentDept ?? ""));
+  const cat = String(category ?? "").toUpperCase();
+  return Math.max(...DEPT_ORDER.slice(from).map((dept) => leadDaysFor(lead, cat, dept)));
 }
 
-export function paceOf(row: { remainingLeadDays: number; dueInWorkdays: number | null; allDone: boolean }): Pace {
+/** Behind: past the delivery date, or past the day the department should be done.
+ *  Tight: that day is today or tomorrow. */
+export function paceOf(row: { stepDue: string | null; dueDate: string | null; today: string; allDone: boolean }): Pace {
   if (row.allDone) return "READY";
-  if (row.dueInWorkdays === null) return "NO_DATE";
-  if (row.dueInWorkdays < row.remainingLeadDays) return "BEHIND";
-  if (row.dueInWorkdays <= row.remainingLeadDays + 1) return "TIGHT";
+  if (!row.dueDate || !row.stepDue) return "NO_DATE";
+  if (row.dueDate < row.today || row.stepDue < row.today) return "BEHIND";
+  if (row.stepDue <= addDays(row.today, 1)) return "TIGHT";
   return "ON_PACE";
 }
 
@@ -113,7 +100,7 @@ interface PieceRow {
 }
 
 export async function buildShipRunway(db: DbLike, todayYmd: string): Promise<RunwayRow[]> {
-  const lead = await loadLeadTimes(db as never, todayYmd);
+  const leadTimes = await loadLeadTimes(db as never, todayYmd);
   const holidays = await loadHolidaySet(db as never);
   const res = await db
     .prepare(
@@ -131,7 +118,7 @@ export async function buildShipRunway(db: DbLike, todayYmd: string): Promise<Run
     .bind()
     .all<PieceRow>();
 
-  const bySo = new Map<string, { soNo: string; customer: string; due: string | null; pieces: RunwayPiece[]; cats: (string | null)[] }>();
+  const bySo = new Map<string, { soNo: string; customer: string; due: string | null; pieces: RunwayPiece[]; cats: (string | null)[]; anchor: string | null }>();
   for (const r of res.results ?? []) {
     const soId = String(r.soId ?? r.so_id ?? "");
     if (!soId) continue;
@@ -142,6 +129,7 @@ export async function buildShipRunway(db: DbLike, todayYmd: string): Promise<Run
       due,
       pieces: [],
       cats: [],
+      anchor: ((r.edd ?? null) || (r.dd ?? null) || null)?.slice(0, 10) ?? null,
     };
     cur.pieces.push({
       poNo: (r.poNo ?? r.po_no ?? null) as string | null,
@@ -155,27 +143,29 @@ export async function buildShipRunway(db: DbLike, todayYmd: string): Promise<Run
 
   const rows: RunwayRow[] = [];
   for (const [soId, g] of bySo) {
-    let remaining = 0;
+    let lead = -1;
     let gate: string | null = null;
     let anyOpen = false;
     g.pieces.forEach((p, i) => {
       if (!OPEN_PIECE(p.status)) return;
       anyOpen = true;
-      const r = remainingLeadDaysFor(p.currentDept, g.cats[i], lead);
-      if (r >= remaining) {
-        remaining = r;
+      const days = daysBeforeDelivery(p.currentDept, g.cats[i], leadTimes);
+      if (days > lead) {
+        lead = days;
         gate = p.currentDept ?? DEPT_ORDER[0];
       }
     });
     const dueIn = g.due ? workdaysUntil(todayYmd, g.due, holidays) : null;
-    const pace = paceOf({ remainingLeadDays: remaining, dueInWorkdays: dueIn, allDone: !anyOpen });
+    // The scheduler counts back from our own date when the order has one.
+    const stepDue = anyOpen && g.anchor ? addDays(g.anchor, -lead) : null;
+    const pace = paceOf({ stepDue, dueDate: g.due, today: todayYmd, allDone: !anyOpen });
     rows.push({
       soId,
       soNo: g.soNo,
       customer: g.customer,
       dueDate: g.due,
       pieces: g.pieces,
-      remainingLeadDays: remaining,
+      stepDue,
       dueInWorkdays: dueIn,
       gateDept: gate,
       pace,
