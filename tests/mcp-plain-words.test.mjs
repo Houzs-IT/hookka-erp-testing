@@ -117,6 +117,8 @@ test("what else a change does is said when it happens, and only then", async () 
   assert.match(says("PUT /api/leaves/:id", { status: "APPROVED" }, { status: "PENDING" }), /told of the decision/);
   assert.equal(says("PUT /api/leaves/:id", { reason: "x" }, { status: "PENDING" }), "");
   assert.match(says("PUT /api/service-orders/:id/status", { status: "CANCELLED" }, { mode: "STOCK_SWAP" }), /back into stock/);
+  assert.match(says("PUT /api/service-orders/:id/status", { status: "RESERVED" }, { status: "CANCELLED", mode: "STOCK_SWAP" }), /set aside from stock again/);
+  assert.match(says("PUT /api/service-orders/:id/status", { status: "IN_PRODUCTION" }, { status: "CANCELLED", mode: "REPRODUCE" }), /go back to where they were/);
   const QC = "POST /api/qc-pending/:id/complete";
   assert.match(says(QC, { subjectType: "JOB_CARD", items: [{ result: "FAIL" }] }), /done again/);
   assert.equal(says(QC, { subjectType: "JOB_CARD", items: [{ result: "PASS" }] }), "");

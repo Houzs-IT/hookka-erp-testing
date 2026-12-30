@@ -219,9 +219,9 @@ export default function ServiceOrderDetailPage() {
         throw new Error(serverWords(data?.error, res.status));
       }
       invalidateCachePrefix("/api/service-orders");
-      // Cancel cascades touch production_orders and fg_batches — bust their
+      // Cancel and its undo touch production_orders and fg_batches — bust their
       // caches so the affected pages reflect the rollback immediately.
-      if (next === "CANCELLED") {
+      if (next === "CANCELLED" || order?.status === "CANCELLED") {
         invalidateCachePrefix("/api/production-orders");
         invalidateCachePrefix("/api/inventory");
       }
