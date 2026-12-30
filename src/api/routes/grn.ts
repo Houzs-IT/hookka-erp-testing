@@ -11,7 +11,8 @@
 // Idempotency: re-triggering the same transition is a no-op because we
 // short-circuit when rm_batches already has rows for this GRN.
 //
-// Schema-note: grns has no created_at/updated_at columns. Items are stored
+// Schema-note: grns has no created_at/updated_at columns; posted_at is when
+// the goods were received (null on receipts posted before it existed). Items are stored
 // in grn_items with a synthetic INTEGER id; the API returns items as a
 // nested array without that id (to match the in-memory GRNItem shape).
 //
@@ -28,6 +29,7 @@ import { requirePermission } from "../lib/rbac";
 import { idempotent } from "../lib/idempotency";
 import { makeLedgerEntry } from "../../lib/costing";
 import { emitAudit } from "../lib/audit";
+import { inOneTransaction, lockReceiptLines } from "../lib/purchase-return-claim";
 import { ensurePurchaseReturnTables } from "../lib/purchase-return-create";
 import { learnSupplierBindings } from "../lib/supplier-binding-learn";
 import { getOrgId } from "../lib/tenant";
@@ -160,6 +162,9 @@ export function ensureGrnMigrations(db: D1Database): Promise<void> {
       // → supplier → HOOKKA on create; never null.
       "ALTER TABLE grns ADD COLUMN IF NOT EXISTS purchase_org_code TEXT",
       "UPDATE grns SET purchase_org_code = 'HOOKKA' WHERE purchase_org_code IS NULL",
+      // When the receipt was posted. Without it goods that make no stock lot (not a raw material) had no time of
+      // arrival, so a replacement could not be told from the goods sent back. Old rows stay empty.
+      "ALTER TABLE grns ADD COLUMN IF NOT EXISTS posted_at TEXT",
       // Arrival-vs-status integrity fix (owner 2026-06-29): the legacy cascade
       // import (one-shot endpoints) created `GRN-IMPORT-PI-*` rows that landed
       // POSTED with QC PASSED but never had arrival_state set — leaving the UI
@@ -987,6 +992,24 @@ export function isPoOverReceiptRace(err: unknown): boolean {
 const GRN_STATUS_RACE_MARKER = "grn_status_race";
 const GRN_STATUS_RACE_ERROR =
   "This GRN's status was just changed by another save. Nothing was saved — reload and check it.";
+
+const GRN_BILLED_RACE_MARKER = "grn_billed_race";
+const GRN_BILLED_RACE_ERROR =
+  "A purchase invoice billed these goods a moment ago, so nothing was changed. Void that invoice first, then cancel this receipt.";
+
+/** The invoices that still bill a receipt: made from it, or linked to one of its lines. */
+async function invoicesOnGrn(db: D1Database, grnId: string): Promise<string[]> {
+  const res = await db
+    .prepare(
+      `SELECT piNo AS "no" FROM purchase_invoices
+        WHERE status != 'CANCELLED' AND (grn_id = ? OR id IN
+          (SELECT pii.pi_id FROM purchase_invoice_items pii JOIN grn_items gi ON CAST(gi.id AS TEXT) = pii.grn_item_id WHERE gi.grnId = ?))
+        ORDER BY piNo`,
+    )
+    .bind(grnId, grnId)
+    .all<{ no: string }>();
+  return (res.results ?? []).map((r) => r.no);
+}
 
 function grnStatusGuard(db: D1Database, grnId: string, expected: string): D1PreparedStatement {
   return db
@@ -1940,9 +1963,9 @@ app.post("/", idempotent(), async (c) => {
            container_number, expected_arrival, shipped_date, actual_arrival,
            customs_status, customs_clearance_date,
            shipping_cost_sen, customs_duty_sen, exchange_rate, currency,
-           landed_cost_sen, supplier_do_no, purchase_org_code)
+           landed_cost_sen, supplier_do_no, purchase_org_code, posted_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).bind(
         grnId,
         no,
@@ -1974,6 +1997,7 @@ app.post("/", idempotent(), async (c) => {
         body.landed_cost_sen ?? 0,
         supplierDoNo,
         purchaseOrgCode,
+        COMMITTED_STATUSES.has(initialStatus) ? new Date().toISOString() : null,
       );
     // One statement for all lines: grn_items ids follow the order of the rows.
     const itemRows = grnItems.map((item) => [
@@ -2557,6 +2581,7 @@ app.put("/:id", async (c) => {
             .all<GRNItemRow & GrnLinePoRef>()
         ).results ?? []);
       statements.unshift(grnStatusGuard(c.var.DB, id, prevStatus));
+      statements.push(c.var.DB.prepare("UPDATE grns SET posted_at = ? WHERE id = ?").bind(new Date().toISOString(), id));
       const stock = await buildGRNStockStatements(c.var.DB, existing, lines);
       statements.push(...stock.statements);
       postSummary = {
@@ -2852,13 +2877,9 @@ app.post("/:id/cancel", async (c) => {
       .all<GRNItemRow>();
     const items = itemsRes.results ?? [];
     const invoicedLines = items.filter((it) => grnLineInvoicedQty(it) > 0);
-    const linkedPi = await c.var.DB.prepare(
-      "SELECT piNo FROM purchase_invoices WHERE grn_id = ? AND status != 'CANCELLED' LIMIT 1",
-    )
-      .bind(id)
-      .first<{ piNo: string }>();
-    if (invoicedLines.length > 0 || linkedPi) {
-      const named = linkedPi ? ` (${linkedPi.piNo})` : "";
+    const billedOn = await invoicesOnGrn(c.var.DB, id);
+    if (invoicedLines.length > 0 || billedOn.length > 0) {
+      const named = billedOn.length > 0 ? ` (${billedOn.join(", ")})` : "";
       const qtys = invoicedLines
         .map((it) => `${it.materialName || it.materialCode || "line"} × ${grnLineInvoicedQty(it)}`)
         .join(", ");
@@ -2866,9 +2887,9 @@ app.post("/:id/cancel", async (c) => {
         {
           success: false,
           error:
-            `This goods receipt is still billed on a purchase invoice${named}` +
+            `This goods receipt is still billed on ${billedOn.length > 1 ? "purchase invoices" : "a purchase invoice"}${named}` +
             (qtys ? ` — ${qtys} invoiced` : "") +
-            ". Void that invoice first: voiding it returns the invoiced quantity to this receipt, and then it can be cancelled.",
+            `. Void ${billedOn.length > 1 ? "those invoices" : "that invoice"} first, on the invoice's page, and then this receipt can be cancelled.`,
         },
         409,
       );
@@ -2927,24 +2948,24 @@ app.post("/:id/cancel", async (c) => {
     // ── Reverse the perpetual stock ─────────────────────────────────────────
     // The lots are provably untouched (guarded above), so each row goes.
     const { statements, reversedStock } = buildGrnLotReversal(c.var.DB, batches);
-    if (statements.length > 0) {
-      await c.var.DB.batch(statements);
-    }
-
-    // ── Give the PO its quantity back (shared helper, not a third path) ─────
-    // Runs while grn_items is still intact — resolveGrnLineTargets reads it.
-    let restoreSummary: { poId: string | null; restored: unknown[] } | undefined;
-    if (COMMITTED_STATUSES.has(prevStatus)) {
-      restoreSummary = await restorePOReceivedQtyForGRN(c.var.DB, id);
-    }
-
-    const nowIso = new Date().toISOString();
-    await c.var.DB
-      .prepare(
-        "UPDATE grns SET status = 'CANCELLED', cancelled_at = ?, cancelled_reason = ? WHERE id = ?",
-      )
-      .bind(nowIso, reason, id)
-      .run();
+    // One transaction with the status: an invoice restored at the same moment waits for these lines and then finds the
+    // receipt cancelled, or was first and is found here.
+    const restoreSummary = await inOneTransaction(c.var.DB, async (tx) => {
+      await tx.batch([
+        grnStatusGuard(tx, id, existing.status ?? "DRAFT"),
+        lockReceiptLines(tx, items.map((it) => String(it.id))),
+        tx.prepare(`SELECT CAST('${GRN_BILLED_RACE_MARKER} ' || id AS INTEGER) AS "n" FROM grn_items WHERE grnId = ? AND COALESCE(invoiced_qty, 0) > 0`).bind(id),
+        ...statements,
+      ]);
+      // ── Give the PO its quantity back (shared helper, not a third path) ─────
+      // Runs while grn_items is still intact — resolveGrnLineTargets reads it.
+      const restore = COMMITTED_STATUSES.has(prevStatus) ? await restorePOReceivedQtyForGRN(tx, id) : undefined;
+      await tx
+        .prepare("UPDATE grns SET status = 'CANCELLED', cancelled_at = ?, cancelled_reason = ? WHERE id = ?")
+        .bind(new Date().toISOString(), reason, id)
+        .run();
+      return restore;
+    });
 
     const updated = await fetchGRN(c.var.DB, id);
     await emitAudit(c, {
@@ -2966,6 +2987,8 @@ app.post("/:id/cancel", async (c) => {
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes(GRN_STATUS_RACE_MARKER)) return c.json({ success: false, error: GRN_STATUS_RACE_ERROR }, 409);
+    if (msg.includes(GRN_BILLED_RACE_MARKER)) return c.json({ success: false, error: GRN_BILLED_RACE_ERROR }, 409);
     console.error("[POST /api/grn/:id/cancel] failed:", msg, err);
     return c.json({ success: false, error: msg || "Internal error cancelling GRN" }, 500);
   }
@@ -3020,16 +3043,12 @@ app.delete("/:id", async (c) => {
     // Block delete when a live PI was raised from this GRN — the PI must be
     // cancelled/deleted first so its own restore (grn_items.invoiced_qty)
     // runs. Dual-key the column read for raw/mock rows.
-    const linkedPi = await c.var.DB.prepare(
-      "SELECT piNo FROM purchase_invoices WHERE grn_id = ? AND status != 'CANCELLED' LIMIT 1",
-    )
-      .bind(id)
-      .first<{ piNo: string }>();
-    if (linkedPi) {
+    const billedOn = await invoicesOnGrn(c.var.DB, id);
+    if (billedOn.length > 0) {
       return c.json(
         {
           success: false,
-          error: `This goods receipt has been invoiced (${linkedPi.piNo}). Cancel or delete that invoice before deleting the GRN.`,
+          error: `This goods receipt has been invoiced (${billedOn.join(", ")}). Void that invoice, or delete it if it is a draft, before deleting the GRN.`,
         },
         409,
       );

@@ -88,9 +88,17 @@ export function makeLedgerDb({ coa = DEFAULT_COA, aliases = [], kv = {} } = {}) 
     if (/^SELECT id, name FROM suppliers WHERE id = \?$/.test(sql)) return st.suppliers.find((x) => x.id === a[0]) ?? null;
     if (/^SELECT name FROM suppliers WHERE id = \?$/.test(sql)) return st.suppliers.find((x) => x.id === a[0]) ?? null;
     // ── purchase invoices (a supplier payment that settles them)
-    if (/^SELECT id, pi_no, amount_sen, paid_amount_sen, status, currency, fx_rate, supplier_id, supplier_name FROM purchase_invoices WHERE id = \?$/.test(sql)) {
+    if (/^SELECT id, pi_no, amount_sen, paid_amount_sen, status, currency, fx_rate, supplier_id, supplier_name(, updated_at)? FROM purchase_invoices WHERE id = \?$/.test(sql)) {
       return st.pis.find((p) => p.id === a[0]) ?? null;
     }
+    // The save guard every payment starts with (pi-save-guard.ts).
+    if (/^SELECT id FROM purchase_invoices WHERE id = \? FOR UPDATE$/.test(sql)) return null;
+    if (/^SELECT CAST\('PI_CHANGED_MEANWHILE ' \|\| COUNT\(\*\) AS INTEGER\) AS "n" FROM purchase_invoices/.test(sql)) {
+      const p = st.pis.find((x) => x.id === a[0]);
+      if (!p || p.status !== a[1] || p.amount_sen !== a[2] || (p.updated_at ?? "") !== a[3] || (p.paid_amount_sen ?? 0) !== a[4]) throw new Error('invalid input syntax for type integer: "PI_CHANGED_MEANWHILE 0"');
+      return null;
+    }
+    if (/^SELECT id, pi_no, amount_sen, paid_amount_sen, status, updated_at FROM purchase_invoices WHERE id IN \([?, ]+\)$/.test(sql)) return st.pis.filter((p) => a.includes(p.id));
     if (/^SELECT id, pi_no, supplier_invoice_no, invoice_date, due_date, amount_sen, paid_amount_sen, status, currency, is_opening, fx_rate FROM purchase_invoices WHERE supplier_id = \? AND status IN \('CONFIRMED','APPROVED','PARTIAL_PAID'\) ORDER BY invoice_date ASC, pi_no ASC$/.test(sql)) {
       return st.pis.filter((p) => p.supplier_id === a[0] && ["CONFIRMED", "APPROVED", "PARTIAL_PAID"].includes(p.status));
     }

@@ -32,6 +32,9 @@ import { todayYmdMY } from "../../lib/utils";
 import { sameUom } from "../../lib/material-variants";
 import { saveWithNumber } from "./monthly-number";
 import { ensurePurchaseReturnTables } from "./purchase-return-create";
+import { linkLines, splitLineStatements } from "./pi-receipt-link";
+import { changedAfter } from "./pi-save-guard";
+import { inOneTransaction, roundReturnQty } from "./purchase-return-claim";
 
 export interface AutoGrnPiLine {
   id: string;
@@ -228,9 +231,14 @@ export async function loadPiForAutoGrn(db: D1Database, piId: string) {
   return { pi, piLines: (res.results ?? []).map(toPiLine) };
 }
 
-/** Per PO line: what went back to the supplier and was not followed by a goods receipt made by a person. */
+/**
+ * Per PO line: what went back to the supplier and was not followed by a goods receipt made by a person. A receipt
+ * counts from when its goods came in: its stock lot, or, for goods that make none, the time it was posted (the date
+ * typed on it when it is older than that column).
+ */
 async function loadReopened(db: D1Database, poIds: string[]): Promise<Map<string, number>> {
   await ensurePurchaseReturnTables(db);
+  await ensureGrnMigrations(db);
   const ph = poIds.map(() => "?").join(",");
   const moves = await db
     .prepare(
@@ -241,7 +249,8 @@ async function loadReopened(db: D1Database, poIds: string[]): Promise<Map<string
          JOIN purchase_order_items poi ON poi.id = gi.po_item_id
         WHERE poi.purchaseOrderId IN (${ph})
        UNION ALL
-       SELECT poi.id, -gi.acceptedQty, COALESCE((SELECT MIN(b.created_at) FROM rm_batches b WHERE b.sourceRefId = g.id), '')
+       SELECT poi.id, -gi.acceptedQty,
+              COALESCE((SELECT MIN(b.created_at) FROM rm_batches b WHERE b.sourceRefId = g.id), g.posted_at, g.receiveDate, '')
          FROM grns g
          JOIN grn_items gi ON gi.grnId = g.id
          JOIN purchase_order_items poi ON poi.id = gi.po_item_id
@@ -393,88 +402,137 @@ export function buildPiGrnLinkStatements(
   return out;
 }
 
+const ORDER_MOVED = "PO_RECEIVED_MEANWHILE";
+const orderMoved = (e: unknown): boolean => isPoOverReceiptRace(e) || String(e instanceof Error ? e.message : e).includes(ORDER_MOVED);
+/** How often a receipt is worked out again when someone else received the same order in between. */
+const TRIES = 5;
+
 export async function autoReceivePiStock(db: D1Database, piId: string): Promise<AutoGrnResult> {
+  try {
+    await ensureGrnMigrations(db);
+    await ensurePurchaseReturnTables(db);
+    for (let i = 1; ; i++) {
+      try {
+        return await inOneTransaction(db, (tx) => receiveOnce(tx, piId));
+      } catch (e) {
+        if (i >= TRIES || !orderMoved(e)) throw e;
+      }
+    }
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    console.error(`[pi-auto-grn] ${piId} receipt failed:`, msg);
+    return { grnId: null, grnNumber: null, received: [], skipped: [], note: orderMoved(e) ? "PO line received by another save at the same time" : `failed: ${msg}` };
+  }
+}
+
+/**
+ * The invoice row is held from the first read to the end. An edit saved before is what gets received; one that was
+ * worked out before and saves after finds `updated_at` changed and is refused (pi-save-guard.ts).
+ */
+async function receiveOnce(db: D1Database, piId: string): Promise<AutoGrnResult> {
   const grnId = autoGrnIdForPi(piId);
   const empty = (note: string, skipped: AutoGrnSkippedLine[] = []): AutoGrnResult => ({
     grnId: null, grnNumber: null, received: [], skipped, note,
   });
-  try {
-    await ensureGrnMigrations(db);
-    const done = await db.prepare("SELECT grnNumber FROM grns WHERE id = ?").bind(grnId).first<{ grnNumber: string }>();
-    if (done) return { grnId, grnNumber: done.grnNumber, received: [], skipped: [], note: "already received" };
-    const loaded = await loadPiForAutoGrn(db, piId);
-    if (!loaded) return empty("invoice not found");
-    const { pi, piLines } = loaded;
-    if (!["CONFIRMED", "PAID", "PARTIAL_PAID"].includes(String(pi.status).toUpperCase())) {
-      return empty(`invoice is ${pi.status}`);
-    }
-    const poIds = [...new Set(piLines.map((l) => l.poId).filter((x): x is string => !!x))];
-    const plan = planPiAutoGrn(piLines, await loadPoLines(db, poIds));
-    const lines = await resolvePlannedRm(db, plan.lines, plan.skipped);
-    if (lines.length === 0) return empty("no matched line", plan.skipped);
+  const held = await db
+    .prepare(`SELECT updated_at AS "at" FROM purchase_invoices WHERE id = ? FOR UPDATE`)
+    .bind(piId)
+    .first<{ at: string | null }>();
+  const done = await db.prepare("SELECT grnNumber FROM grns WHERE id = ?").bind(grnId).first<{ grnNumber: string }>();
+  if (done) return { grnId, grnNumber: done.grnNumber, received: [], skipped: [], note: "already received" };
+  const before = await loadPiForAutoGrn(db, piId);
+  if (!before) return empty("invoice not found");
+  const status = String(before.pi.status);
+  if (!["CONFIRMED", "PAID", "PARTIAL_PAID"].includes(status.toUpperCase())) return empty(`invoice is ${status}`);
+  const poIds = [...new Set(before.piLines.map((l) => l.poId).filter((x): x is string => !!x))];
+  // Read before the receipts: one saved after this is noticed at the end (ORDER_MOVED), one saved before it is linked.
+  const poLines = await loadPoLines(db, poIds);
+  const changed = () => db.prepare("UPDATE purchase_invoices SET updated_at = ? WHERE id = ?").bind(changedAfter(held?.at), piId);
+  // Goods received by hand since the invoice was confirmed are on that receipt, not on this one.
+  if ((await linkLines(db, piId))?.plan.size) await changed().run();
+  const loaded = await loadPiForAutoGrn(db, piId);
+  if (!loaded) return empty("invoice not found");
+  const { pi, piLines } = loaded;
+  const plan = planPiAutoGrn(piLines, poLines);
+  const lines = await resolvePlannedRm(db, plan.lines, plan.skipped);
+  if (lines.length === 0) return empty("no matched line", plan.skipped);
 
-    const readNextGrnNumber = () => generateGrnNumber(db);
-    const receiveDate = String(pi.invoiceDate ?? "").slice(0, 10) || todayYmdMY();
-    const headerPoId = poIds.length === 1 ? poIds[0] : null;
-    const headerPoNo = headerPoId
-      ? (await db.prepare("SELECT poNo FROM purchase_orders WHERE id = ?").bind(headerPoId).first<{ poNo: string }>())?.poNo ?? null
-      : null;
-    const totalAmount = Math.round(lines.reduce((s, l) => s + l.qty * l.unitPriceSen, 0));
-    const insertGrn = (no: string) =>
+  const readNextGrnNumber = () => generateGrnNumber(db);
+  const receiveDate = String(pi.invoiceDate ?? "").slice(0, 10) || todayYmdMY();
+  const headerPoId = poIds.length === 1 ? poIds[0] : null;
+  const headerPoNo = headerPoId
+    ? (await db.prepare("SELECT poNo FROM purchase_orders WHERE id = ?").bind(headerPoId).first<{ poNo: string }>())?.poNo ?? null
+    : null;
+  const totalAmount = Math.round(lines.reduce((s, l) => s + l.qty * l.unitPriceSen, 0));
+  const insertGrn = (no: string) =>
+    db
+      .prepare(
+        `INSERT INTO grns (id, grnNumber, poId, poNumber, supplierId, supplierName, receiveDate,
+           receivedBy, totalAmount, qcStatus, status, notes, arrival_state, purchase_org_code, posted_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PASSED', 'POSTED', ?, 'ARRIVED', ?, ?)`,
+      )
+      .bind(
+        grnId,
+        no,
+        headerPoId,
+        headerPoNo,
+        pi.supplierId,
+        pi.supplierName ?? "",
+        receiveDate,
+        "System (purchase invoice)",
+        totalAmount,
+        `Auto stock-in from purchase invoice ${pi.piNo ?? piId}`,
+        pi.orgCode ?? "HOOKKA",
+        new Date().toISOString(),
+      );
+  const lineStatements = (): D1PreparedStatement[] => [
+    ...lines.map((l) =>
       db
         .prepare(
-          `INSERT INTO grns (id, grnNumber, poId, poNumber, supplierId, supplierName, receiveDate,
-             receivedBy, totalAmount, qcStatus, status, notes, arrival_state, purchase_org_code)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PASSED', 'POSTED', ?, 'ARRIVED', ?)`,
+          `INSERT INTO grn_items (grnId, poItemIndex, po_id, po_item_id, materialCode, materialName,
+             orderedQty, receivedQty, acceptedQty, rejectedQty, rejectionReason, unitPrice)
+           VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?)`,
         )
-        .bind(
-          grnId,
-          no,
-          headerPoId,
-          headerPoNo,
-          pi.supplierId,
-          pi.supplierName ?? "",
-          receiveDate,
-          "System (purchase invoice)",
-          totalAmount,
-          `Auto stock-in from purchase invoice ${pi.piNo ?? piId}`,
-          pi.orgCode ?? "HOOKKA",
-        );
-    const lineStatements = (): D1PreparedStatement[] => [
-      ...lines.map((l) =>
-        db
-          .prepare(
-            `INSERT INTO grn_items (grnId, poItemIndex, po_id, po_item_id, materialCode, materialName,
-               orderedQty, receivedQty, acceptedQty, rejectedQty, rejectionReason, unitPrice)
-             VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?)`,
-          )
-          .bind(grnId, l.poId, l.poItemId, l.materialCode, l.stockName, l.qty, l.qty, l.qty, l.unitPriceSen),
-      ),
-      ...buildPiGrnLinkStatements(db, grnId, lines),
-    ];
-    // The stock rows quote the GRN number, so the whole batch is built per number.
-    const { no: grnNumber } = await saveWithNumber(await readNextGrnNumber(), readNextGrnNumber, async (no) => {
-      const stock = await buildGRNStockStatements(
-        db,
-        { id: grnId, grnNumber: no, receiveDate },
-        lines.map((l) => ({ acceptedQty: l.qty, materialCode: l.materialCode, materialName: l.stockName, unitPrice: l.unitPriceSen })),
-      );
-      return db.batch([
-        insertGrn(no),
-        ...lineStatements(),
-        ...stock.statements,
-        ...buildPoReceiptStatements(
-          db,
-          lines.map((l) => ({ poId: l.poId, poItemId: l.poItemId, qty: l.poQty ?? l.qty })).filter((t) => t.qty > 0),
-        ),
-      ]);
-    });
-    return { grnId, grnNumber, received: lines, skipped: plan.skipped };
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    console.error(`[pi-auto-grn] ${piId} receipt failed:`, msg);
-    return empty(isPoOverReceiptRace(e) ? "PO line received by another save at the same time" : `failed: ${msg}`);
+        .bind(grnId, l.poId, l.poItemId, l.materialCode, l.stockName, l.qty, l.qty, l.qty, l.unitPriceSen),
+    ),
+    ...buildPiGrnLinkStatements(db, grnId, lines),
+  ];
+  // A line this receipt holds only part of is split: the part that is on it, and the rest without a receipt.
+  const parts = new Map<string, Array<{ grnItemId: null; qty: number }>>();
+  for (const l of piLines) {
+    const mine = lines.filter((x) => x.piLineId === l.id && !x.otherUnit);
+    const rest = mine.length === 1 ? roundReturnQty(l.qty - mine[0].qty) : 0;
+    if (rest > 0) parts.set(l.id, [{ grnItemId: null, qty: mine[0].qty }, { grnItemId: null, qty: rest }]);
   }
+  const splits = await splitLineStatements(db, piId, parts);
+  const takes = lines.map((l) => ({ poId: l.poId, poItemId: l.poItemId, qty: l.poQty ?? l.qty })).filter((t) => t.qty > 0);
+  // A receipt saved by hand meanwhile may still fit the 10% an order line can take over; these goods are then on it.
+  const asPlanned = [...new Set(takes.map((t) => t.poItemId))].map((poItemId) =>
+    db
+      .prepare(`SELECT CAST('${ORDER_MOVED} ' || id AS INTEGER) AS "n" FROM purchase_order_items WHERE id = ? AND ABS(COALESCE(receivedQty, 0) - ?) > 0.000001`)
+      .bind(
+        poItemId,
+        (poLines.find((p) => p.id === poItemId)?.receivedQty ?? 0) + takes.filter((t) => t.poItemId === poItemId).reduce((n, t) => n + t.qty, 0),
+      ),
+  );
+  // The stock rows quote the GRN number, so the whole batch is built per number.
+  const { no: grnNumber } = await saveWithNumber(await readNextGrnNumber(), readNextGrnNumber, async (no) => {
+    const stock = await buildGRNStockStatements(
+      db,
+      { id: grnId, grnNumber: no, receiveDate },
+      lines.map((l) => ({ acceptedQty: l.qty, materialCode: l.materialCode, materialName: l.stockName, unitPrice: l.unitPriceSen })),
+    );
+    return db.batch([
+      changed(),
+      insertGrn(no),
+      ...splits,
+      ...lineStatements(),
+      ...stock.statements,
+      ...buildPoReceiptStatements(db, takes),
+      ...asPlanned,
+    ]);
+  });
+  return { grnId, grnNumber, received: lines, skipped: plan.skipped };
 }
 
 // Read-only: what a backfill would receive for invoices since `from`, oldest

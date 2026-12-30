@@ -4,7 +4,8 @@
 // Edit, confirm, mark paid, cancel, restore and delete all read the invoice, work out ledger entries from what they
 // read, and then save. Two of them in the same moment both read the old invoice, and both used to go through: paid
 // twice, or cancelled and brought back by an edit. These statements go FIRST in the save. The second save waits for
-// the first, then finds the invoice changed and is refused as a whole.
+// the first, then finds the invoice changed and is refused as a whole. Every payment recorded against an invoice
+// goes through the same check.
 // ---------------------------------------------------------------------------
 type Row = Record<string, unknown>;
 
@@ -12,6 +13,18 @@ const CHANGED = "PI_CHANGED_MEANWHILE";
 export const isInvoiceChanged = (e: unknown): boolean => String(e instanceof Error ? e.message : e).includes(CHANGED);
 export const INVOICE_CHANGED =
   "This invoice was changed a moment ago, by someone else or by a second click, so nothing was saved. Reload the page and check it before you try again.";
+
+/** The save can't go on; its message is for the person. Thrown inside the save's transaction, so nothing is saved. */
+export class InvoiceRefused extends Error {}
+
+/** The `updated_at` for a change to an invoice last changed at `was`: later than that, also within one millisecond. */
+export const changedAfter = (was: unknown): string => new Date(Math.max(Date.now(), (Date.parse(String(was ?? "")) || 0) + 1)).toISOString();
+
+/** The guard for several invoices, in one order: two payments over the same invoices do not wait for each other. */
+export function invoicesUnchangedStatements(db: D1Database, seen: object[]): D1PreparedStatement[] {
+  const byId = new Map(seen.map((row) => [String((row as Row).id), row]));
+  return [...byId].sort(([a], [b]) => (a < b ? -1 : 1)).flatMap(([, row]) => invoiceUnchangedStatements(db, row));
+}
 
 /** For a refusal worked out from a second read: was it only because the invoice changed since the first? */
 export async function invoiceHasChanged(db: D1Database, seen: object): Promise<boolean> {

@@ -212,7 +212,7 @@ test("after the debit note the invoice cannot be cancelled, nor edited below the
   await issue(id);
   assert.deepEqual([balance(s), ledger(s)], [6000, 6000]);
   await nothingMoves(s, id, async () => {
-    await refused("POST", `/api/purchase-invoices/${pi.id}/void`, undefined, /debit note was already issued.*can't be cancelled/);
+    await refused("POST", `/api/purchase-invoices/${pi.id}/void`, undefined, /debit note was already issued.*can't be voided/);
     await refused("PUT", `/api/purchase-invoices/${pi.id}`, { items: lines(s, 3) }, /must go on charging for them/);
     await refused("PUT", `/api/purchase-invoices/${pi.id}`, { items: lines(s, 10, 500) }, /must go on charging for them/);
   });

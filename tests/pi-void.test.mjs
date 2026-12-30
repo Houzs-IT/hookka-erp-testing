@@ -90,7 +90,7 @@ test("the journal is appended to, never edited — no DELETE of the void legs", 
 test("unvoid re-claims the GRN quantity, and is REFUSED if it no longer fits", () => {
   assert.match(UNVOID, /buildGrnReconsumeStatements\(db, id\)/);
   const guardAt = UNVOID.indexOf("if (!reconsume.ok)");
-  const writeAt = UNVOID.indexOf("await db.batch(statements)");
+  const writeAt = UNVOID.indexOf("await inOneTransaction(db");
   assert.ok(guardAt > 0 && guardAt < writeAt, "the refusal must come before the batch");
   assert.match(SRC, /if \(invoiced \+ qty > accepted\) \{/);
 });

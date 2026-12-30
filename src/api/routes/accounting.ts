@@ -178,6 +178,7 @@ import {
 // The Payment Vouchers "AP Payment" road posts a supplier payment at APPROVE
 // through the SAME builders the Supplier Payment page uses (owner 2026-09-22,
 // Houzs adoption: 「ap payment 和 payment voucher 一起」).
+import { INVOICE_CHANGED, InvoiceRefused, invoicesUnchangedStatements, isInvoiceChanged } from "../lib/pi-save-guard";
 import { buildSupplierPaymentCreate, buildSupplierPaymentLifecycle, buildSupplierPaymentRestate, supplierPaymentBankAccount, tfRepaymentStatements, validateTfRepayment, type CreateAllocation } from "./supplier-payments";
 // PV attachments ride the generic file store (Supabase Storage + file_assets)
 // through its ONE upload/delete path, behind the voucher's own rules.
@@ -2742,9 +2743,10 @@ app.put("/purchase-credit-notes/:id", async (c) => {
       // ensure the columns exist before the allocation writes them.
       await ensurePartialPaymentColumns(c.var.DB);
       const open: PiOpen[] = [];
+      const seen: object[] = [];
       for (const a of allocs) {
         const pi = await c.var.DB.prepare(
-          "SELECT id, supplierId, amountSen, paid_amount_sen, status FROM purchase_invoices WHERE id = ?",
+          "SELECT id, supplierId, amountSen, paid_amount_sen, status, updated_at FROM purchase_invoices WHERE id = ?",
         )
           .bind(a.piId)
           .first<Record<string, unknown>>();
@@ -2761,7 +2763,9 @@ app.put("/purchase-credit-notes/:id", async (c) => {
         const amount = Number(pi.amountSen ?? pi.amount_sen) || 0;
         const paid = Number(pi.paid_amount_sen ?? pi.paidAmountSen) || 0;
         open.push({ piId: a.piId, outstandingSen: amount - paid });
+        seen.push(pi);
       }
+      statements.unshift(...invoicesUnchangedStatements(c.var.DB, seen));
       const alloc = computeDiscountAlloc({ discountTotalSen: gross, open, allocations: allocs });
       if (!alloc.ok) {
         return c.json({ success: false, error: alloc.error }, 400);
@@ -2810,7 +2814,8 @@ app.put("/purchase-credit-notes/:id", async (c) => {
       .bind(id)
       .first<PcnRow>();
     return c.json({ success: true, data: rowToPcn(updated!) });
-  } catch {
+  } catch (e) {
+    if (isInvoiceChanged(e)) return c.json({ success: false, error: INVOICE_CHANGED }, 409);
     return c.json({ success: false, error: "Invalid request body" }, 400);
   }
 });
@@ -14356,7 +14361,12 @@ app.post("/payment-vouchers", async (c) => {
         if (!built.ok) return c.json({ success: false, error: built.error }, 400);
         statements.push(...built.statements);
       }
-      await c.var.DB.batch(statements);
+      try {
+        await c.var.DB.batch(statements);
+      } catch (e) {
+        if (isInvoiceChanged(e)) return c.json({ success: false, error: INVOICE_CHANGED }, 409);
+        throw e;
+      }
       await emitAudit(c, { resource: "payment-vouchers", resourceId: id, action: "create", after: { pvNo, ...(await pvAuditSnapshot(c.var.DB, id)) } });
       return c.json({ success: true, data: { id, pvNo } }, 201);
     }
@@ -14569,6 +14579,7 @@ async function pvApprovalCore(
       return null;
     } catch (err) {
       if (isCasMiss(err)) return raced();
+      if (isInvoiceChanged(err)) return { ...raced(), error: INVOICE_CHANGED };
       throw err;
     }
   };
@@ -14952,6 +14963,8 @@ app.post("/payment-vouchers/:id/lifecycle", async (c) => {
       });
       return c.json({ success: true, data: { state: lc.newState } });
     } catch (e) {
+      if (isInvoiceChanged(e)) return c.json({ success: false, error: INVOICE_CHANGED }, 409);
+      if (e instanceof InvoiceRefused) return c.json({ success: false, error: e.message }, 409);
       const msg = (e as Error).message;
       if (msg === "PAYMENT_NOT_FOUND") return c.json({ success: false, error: `No settlement found under ${pv.pvNo} — it was never posted` }, 400);
       if (msg === "TF_DRAW_HAS_REPAYMENTS") return c.json({ success: false, error: "This payment is a trade-finance draw with repayments — void the repayment first." }, 400);
@@ -14997,7 +15010,12 @@ app.post("/payment-vouchers/:id/confirm-bank", async (c) => {
   const actorUserId = (c as unknown as { get: (k: string) => string | undefined }).get("userId") ?? null;
   const r = await pvConfirmBankStatements(c.var.DB, getOrgId(c), actorUserId, id, bankSen, Date.now());
   if (!r.ok) return c.json({ success: false, error: r.error }, r.status);
-  await c.var.DB.batch(r.statements);
+  try {
+    await c.var.DB.batch(r.statements);
+  } catch (e) {
+    if (isInvoiceChanged(e)) return c.json({ success: false, error: INVOICE_CHANGED }, 409);
+    throw e;
+  }
   await emitAudit(c, {
     resource: "payment-vouchers", resourceId: id, action: "confirm-bank",
     before: r.before,
@@ -15803,7 +15821,7 @@ app.post("/contra", async (c) => {
     const marks = piIds.map(() => "?").join(",");
     const piRes = await db
       .prepare(
-        `SELECT id, piNo, supplierId, supplierName, amountSen, status
+        `SELECT id, piNo, supplierId, supplierName, amountSen, status, paid_amount_sen, updated_at
            FROM purchase_invoices WHERE id IN (${marks})`,
       )
       .bind(...piIds)
@@ -15844,7 +15862,7 @@ app.post("/contra", async (c) => {
       );
     }
     // FIFO allocation across the customer's oldest open invoices.
-    const statements: D1PreparedStatement[] = [];
+    const statements: D1PreparedStatement[] = invoicesUnchangedStatements(db, pis);
     let remaining = totalSen;
     const now = new Date().toISOString();
     for (const inv of open) {
@@ -15986,6 +16004,7 @@ app.post("/contra", async (c) => {
     });
     return c.json({ success: true, data: { totalSen, pis: pis.length } });
   } catch (e) {
+    if (isInvoiceChanged(e)) return c.json({ success: false, error: INVOICE_CHANGED }, 409);
     if (e instanceof ClosedYearError) return c.json({ success: false, error: e.message }, 400);
     return c.json({ success: false, error: "Invalid request body" }, 400);
   }
