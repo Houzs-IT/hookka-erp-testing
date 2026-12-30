@@ -2135,7 +2135,7 @@ function AffectedProductsPanel({
   const sourceDetailUrl =
     (caseDetail.sourceType === "SO" || caseDetail.sourceType === "CO") && caseDetail.sourceId
       ? caseDetail.sourceType === "SO"
-        ? `/api/sales-orders/${caseDetail.sourceId}`
+        ? `/api/sales-orders/${caseDetail.sourceId}?fields=case`
         : `/api/consignment-orders/${caseDetail.sourceId}`
       : null;
   const { data: srcResp } = useCachedJson<{
@@ -3167,7 +3167,7 @@ function SpawnServiceOrderModal({
     sourceType === "EXTERNAL" || !sourceId
       ? null
       : sourceType === "SO"
-        ? `/api/sales-orders/${sourceId}`
+        ? `/api/sales-orders/${sourceId}?fields=case`
         : `/api/consignment-orders/${sourceId}`;
   const { data: srcResp } = useCachedJson<{ data?: { items?: SourceItem[] } }>(sourceUrl);
   const sourceItems: SourceItem[] = useMemo(

@@ -18,16 +18,16 @@ import { getOrgId } from "../lib/tenant";
 import { emitAudit } from "../lib/audit";
 import {
   ensurePurchaseReturnTables,
-  createPurchaseReturn,
-  checkPurchaseReturnQty,
+  createCheckedPurchaseReturn,
   loadPiItemsForReturn,
   loadGrnItemsForReturn,
   applyPurchaseReturnStockOut,
   issuePurchaseReturnDebitNote,
-  purchaseReturnRestoreStatements,
+  deleteOpenPurchaseReturn,
   resolveManualReturnLines,
   type PRCreateItem,
 } from "../lib/purchase-return-create";
+import { piReturnBlockedError } from "../../lib/purchase-edit-rules";
 import { recomputePoStatusFromReceipts } from "./grn";
 
 const app = new Hono<Env>();
@@ -63,6 +63,8 @@ app.get("/source/pi/:piId", async (c) => {
     .bind(piId)
     .first<Record<string, unknown>>();
   if (!pi) return c.json({ success: false, error: "Purchase invoice not found" }, 404);
+  const blocked = piReturnBlockedError(String(pi.status ?? ""));
+  if (blocked) return c.json({ success: false, error: blocked }, 409);
   const items = await loadPiItemsForReturn(c.var.DB, piId);
   return c.json({
     success: true,
@@ -202,9 +204,8 @@ app.post("/", idempotent(), async (c) => {
       supplierName: String(pick(grn, "supplier_name", "supplierName") ?? ""),
     };
   }
-  const overReturn = await checkPurchaseReturnQty(c.var.DB, items);
-  if (overReturn) return c.json({ success: false, error: overReturn }, 409);
-  const created = await createPurchaseReturn(c.var.DB, {
+  // The invoice's status and every limit are checked with the save, in its transaction.
+  const created = await createCheckedPurchaseReturn(c.var.DB, {
     ...src,
     reason: String(b.reason ?? ""),
     notes: String(b.notes ?? ""),
@@ -236,12 +237,12 @@ app.post("/:id/confirm", async (c) => {
     return c.json({ success: false, error: result.error || "confirm failed" }, code);
   }
   await emitAudit(c, { resource: "purchase-returns", resourceId: id, action: "confirm", before: { status: "OPEN" }, after: { status: "STOCK_OUT", reversedItems: result.reversedItems } });
-  return c.json({ success: true, data: { id, status: "STOCK_OUT", reversedItems: result.reversedItems } });
+  return c.json({ success: true, data: { id, status: "STOCK_OUT", reversedItems: result.reversedItems, stockNote: result.stockNote } });
 });
 
 // POST /api/purchase-returns/:id/issue-dn — slice 3: issue the supplier Debit
 // Note. Reduces our AP + posts a balanced GL journal (reversing the PI's own
-// accounts). Only from STOCK_OUT; idempotent (flips to DN_ISSUED). AP + GL →
+// accounts), against the live invoice that billed the goods. Only from STOCK_OUT; idempotent (flips to DN_ISSUED). AP + GL →
 // owner verifies on staging before prod.
 app.post("/:id/issue-dn", async (c) => {
   const denied = await requirePermission(c, "purchase-returns", "update");
@@ -254,8 +255,8 @@ app.post("/:id/issue-dn", async (c) => {
     const code = result.error === "not found" ? 404 : 409;
     return c.json({ success: false, error: result.error || "issue failed" }, code);
   }
-  await emitAudit(c, { resource: "purchase-returns", resourceId: id, action: "issue-dn", before: { status: "STOCK_OUT" }, after: { status: "DN_ISSUED", noteNumber: result.noteNumber, amountSen: result.amountSen } });
-  return c.json({ success: true, data: { id, status: "DN_ISSUED", noteNumber: result.noteNumber, amountSen: result.amountSen } });
+  await emitAudit(c, { resource: "purchase-returns", resourceId: id, action: "issue-dn", before: { status: "STOCK_OUT" }, after: { status: "DN_ISSUED", noteNumber: result.noteNumber, amountSen: result.amountSen, piNo: result.piNo, ...(result.movedFromPiId ? { movedFromInvoice: result.movedFromPiId } : {}) } });
+  return c.json({ success: true, data: { id, status: "DN_ISSUED", noteNumber: result.noteNumber, amountSen: result.amountSen, piNo: result.piNo } });
 });
 
 // DELETE /api/purchase-returns/:id — only while still OPEN (no ledger to unwind
@@ -265,24 +266,10 @@ app.delete("/:id", async (c) => {
   if (denied) return denied;
   await ensurePurchaseReturnTables(c.var.DB);
   const id = c.req.param("id");
-  const row = await c.var.DB.prepare(
-    'SELECT status, return_no AS "returnNo" FROM purchase_returns WHERE id = ? AND (org_id = ? OR org_id IS NULL)',
-  )
-    .bind(id, getOrgId(c))
-    .first<{ status?: string; returnNo?: string }>();
-  if (!row) return c.json({ success: false, error: "not found" }, 404);
-  if ((row.status ?? "OPEN") !== "OPEN") {
-    return c.json({ success: false, error: "only OPEN returns can be deleted" }, 409);
-  }
-  // One batch: the PO counter comes back together with the rows going away.
-  const restore = await purchaseReturnRestoreStatements(c.var.DB, id);
-  await c.var.DB.batch([
-    ...restore.statements,
-    c.var.DB.prepare("DELETE FROM purchase_return_items WHERE purchase_return_id = ?").bind(id),
-    c.var.DB.prepare("DELETE FROM purchase_returns WHERE id = ?").bind(id),
-  ]);
-  for (const poId of restore.poIds) await recomputePoStatusFromReceipts(c.var.DB, poId);
-  await emitAudit(c, { resource: "purchase-returns", resourceId: id, action: "delete", before: { returnNo: row.returnNo, status: "OPEN" } });
+  const gone = await deleteOpenPurchaseReturn(c.var.DB, id, getOrgId(c));
+  if (!gone.ok) return c.json({ success: false, error: gone.error }, gone.error === "not found" ? 404 : 409);
+  for (const poId of gone.poIds) await recomputePoStatusFromReceipts(c.var.DB, poId);
+  await emitAudit(c, { resource: "purchase-returns", resourceId: id, action: "delete", before: { returnNo: gone.returnNo, status: "OPEN" } });
   return c.json({ success: true });
 });
 

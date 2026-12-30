@@ -152,6 +152,7 @@ export const SCREENS: ScreenEntry[] = [
   {
     // src/pages/service-order/index.tsx → src/pages/sales/index.tsx in service-order mode
     path: "/service-order",
+    showsPrices: true,
     title: "Service Orders",
     purpose:
       "Aftersales orders cloned from a Sales / Consignment Order (warranty repairs, replacements). Same list as Sales Orders but filtered to service orders; prices default to 0 and the cards count orders instead of money.",
@@ -169,6 +170,7 @@ export const SCREENS: ScreenEntry[] = [
   },
   {
     path: "/service-order/create",
+    showsPrices: true,
     title: "New Service Order",
     purpose:
       "The sales order form in service-order mode: copy lines from an existing Sales / Consignment Order with \"Copy from SO/CO\", then edit each line's price (defaults to 0). The order may reuse the original customer PO number.",
@@ -177,13 +179,14 @@ export const SCREENS: ScreenEntry[] = [
     detail: "basic",
     keywords: ["new service order", "create service order", "开售后单", "新建维修单", "buat pesanan servis"],
     actions: [
-      { label: "Copy from SO/CO", kind: "button", does: "Opens \"Copy from Sales / Consignment Order\": type the source order number, click \"Next\", tick the lines and \"Copy Selected\" to fill this form (POST /api/sales-orders/copy-for-service-order).", permission: "sales-orders:create" },
-      { label: "Save as Draft", kind: "button", does: "Saves the service order as DRAFT.", permission: "sales-orders:create" },
-      { label: "Create Order", kind: "button", does: "Saves and confirms the service order.", permission: "sales-orders:confirm", sideEffects: "Creates production orders." },
+      { label: "Copy from SO/CO", kind: "button", does: "Opens \"Copy from Sales / Consignment Order\": type the source order number, click \"Next\", tick the lines and \"Copy Selected\" to fill this form (POST /api/sales-orders/copy-for-service-order). The \"Sales Order\" choice shows only with Sales Orders access; without it, start from the service case.", permission: "service-orders:create" },
+      { label: "Save as Draft", kind: "button", does: "Saves the service order as DRAFT.", permission: "service-orders:create" },
+      { label: "Create Order", kind: "button", does: "Saves and confirms the service order.", permission: "service-orders:confirm", sideEffects: "Creates production orders." },
     ],
   },
   {
     path: "/service-order/:id",
+    showsPrices: true,
     title: "Service Order detail",
     purpose: "One service order — the same page and buttons as a sales order's detail page (confirm, hold, cancel, production orders, timeline), labelled as a Service Order.",
     sidebar: "Open a row on QUALITY → Service Order",
@@ -191,13 +194,14 @@ export const SCREENS: ScreenEntry[] = [
     detail: "basic",
     keywords: ["service order detail", "售后单详情", "butiran pesanan servis"],
     actions: [
-      { label: "Confirm Order", kind: "button", does: "Confirms the draft service order and creates its production orders.", permission: "sales-orders:confirm" },
-      { label: "Edit", kind: "button", does: "Opens the edit page.", permission: "sales-orders:update" },
-      { label: "Cancel Order", kind: "button", does: "Cancels the service order.", permission: "sales-orders:update" },
+      { label: "Confirm Order", kind: "button", does: "Confirms the draft service order and creates its production orders.", permission: "service-orders:confirm" },
+      { label: "Edit", kind: "button", does: "Opens the edit page.", permission: "service-orders:update" },
+      { label: "Cancel Order", kind: "button", does: "Cancels the service order.", permission: "service-orders:update" },
     ],
   },
   {
     path: "/service-order/:id/edit",
+    showsPrices: true,
     title: "Edit Service Order",
     purpose: "Edit a service order's details and lines; the service-order flag is kept.",
     sidebar: "Open a service order (QUALITY → Service Order) and click \"Edit\"",
@@ -205,7 +209,7 @@ export const SCREENS: ScreenEntry[] = [
     detail: "basic",
     keywords: ["edit service order", "修改售后单", "ubah pesanan servis"],
     actions: [
-      { label: "Save Changes", kind: "button", does: "Saves the changes (PUT /api/sales-orders/:id).", permission: "sales-orders:update" },
+      { label: "Save Changes", kind: "button", does: "Saves the changes (PUT /api/sales-orders/:id).", permission: "service-orders:update" },
       { label: "Cancel", kind: "button", does: "Goes back without saving." },
     ],
   },

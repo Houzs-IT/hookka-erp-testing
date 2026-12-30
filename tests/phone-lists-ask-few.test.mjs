@@ -165,8 +165,8 @@ test("an invoice with a customer id keeps the customer's older name; without one
 test("the listed screens no longer download the whole sales order or invoice list", () => {
   const files = {
     "src/pages/m/screens/orders/sv-form-pickers.tsx": /useSoSearch<Row>\(pick === "so", q\)/,
-    "src/pages/m/screens/cases/QuickReport.tsx": /useSoSearch<[^(]+\(open && type === "SO", q, SOURCE_STATUSES\)/,
-    "src/pages/service-cases/index.tsx": /useSoSearch<SalesOrderApi>\(sourceType === "SO", sourceQuery, SOURCE_STATUSES\)/,
+    "src/pages/m/screens/cases/QuickReport.tsx": /useSoSearch<[^(]+\(open && type === "SO", q, SOURCE_STATUSES, true\)/,
+    "src/pages/service-cases/index.tsx": /useSoSearch<SalesOrderApi>\(sourceType === "SO", sourceQuery, SOURCE_STATUSES, true\)/,
     // Only shipped orders may be picked, so only those are searched.
     "src/pages/service-orders/index.tsx": /useSoSearch<SalesOrderApi>\(sourceType === "SO", sourceQuery, SHIPPED_STATUSES_SO\)/,
     "src/pages/sales/create.tsx": /\/api\/sales-orders\?isServiceOrder=all&search=/,

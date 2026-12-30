@@ -19,6 +19,7 @@ import { dayMY, monthYmdMY, todayYmdMY } from "../../lib/utils";
 // payments.ts imports the same helper so both paths stay in lock-step.
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
+import { invoiceHeaderOrder } from "../lib/do-header-order";
 import { allWordsClause } from "../lib/search-words-sql";
 import { saveWithNumber } from "../lib/monthly-number";
 import type { Context } from "hono";
@@ -2096,6 +2097,7 @@ app.post("/", async (c) => {
       doRow.id,
       doRow.salesOrderId,
     );
+    const header = await invoiceHeaderOrder(c.var.DB, doRow, soIdsForInvoice);
     // WHICH lines / quantities this invoice bills. Omit `lines` and it bills
     // everything still un-invoiced — the behaviour every existing caller (and
     // the auto-on-delivery cascade) relies on, and identical to today on a
@@ -2194,15 +2196,15 @@ app.post("/", async (c) => {
         no,
         doRow.id,
         doRow.doNo,
-        doRow.salesOrderId,
-        doRow.companySOId,
+        header.salesOrderId,
+        header.companySOId,
         doRow.customerId,
         doRow.customerName,
         doRow.customerState,
         doRow.deliveryAddress,
         doRow.contactPerson,
         doRow.contactPhone,
-        doRow.customerPOId,
+        header.customerPOId,
         doRow.hubId,
         doRow.hubName,
         subtotalSen,

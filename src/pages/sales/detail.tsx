@@ -527,13 +527,17 @@ function StatusJourney({ status }: { status: string }) {
     <div className="mb-3">
       <div className="flex items-center justify-between mb-1.5">
         <span className="text-xs font-medium text-[#6B7280]">Order journey</span>
-        <span className="text-xs text-[#9CA3AF]">Stage {stage.n} of {stage.total}</span>
+        <span className="text-xs text-[#9CA3AF]">
+          <b className="font-semibold text-[#1F1D1B] sm:hidden">{statusLabel("so", status)} · </b>
+          Stage {stage.n} of {stage.total}
+        </span>
       </div>
       <div className="flex gap-1.5">
         {SO_STAGES.map((s, i) => (
           <div key={s} className="flex-1 min-w-0">
             <div className={`h-1.5 rounded-full ${i < stage.n ? "bg-[#6B5C32]" : "bg-[#E8E3DD]"}`} />
-            <p className={`mt-1 text-[10px] leading-tight truncate ${i === stage.n - 1 ? "font-semibold text-[#1F1D1B]" : "text-[#9CA3AF]"}`}>
+            {/* seven names do not fit a phone: there the line above names the stage */}
+            <p className={`mt-1 hidden truncate text-[10px] leading-tight sm:block ${i === stage.n - 1 ? "font-semibold text-[#1F1D1B]" : "text-[#9CA3AF]"}`}>
               {statusLabel("so", s)}
             </p>
           </div>

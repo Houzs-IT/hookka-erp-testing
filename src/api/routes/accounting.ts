@@ -12,6 +12,7 @@
 // columns (`created_at`, `updated_at`) are snake_case per repo convention
 // and are remapped to camelCase in the response.
 // ---------------------------------------------------------------------------
+import { ensureSupplierDebitNoteTable } from "../lib/purchase-return-create";
 import { employedDuring } from "../../lib/employment";
 import { Hono } from "hono";
 import type { Context } from "hono";
@@ -177,6 +178,7 @@ import {
 // The Payment Vouchers "AP Payment" road posts a supplier payment at APPROVE
 // through the SAME builders the Supplier Payment page uses (owner 2026-09-22,
 // Houzs adoption: 「ap payment 和 payment voucher 一起」).
+import { INVOICE_CHANGED, InvoiceRefused, invoicesUnchangedStatements, isInvoiceChanged } from "../lib/pi-save-guard";
 import { buildSupplierPaymentCreate, buildSupplierPaymentLifecycle, buildSupplierPaymentRestate, supplierPaymentBankAccount, tfRepaymentStatements, validateTfRepayment, type CreateAllocation } from "./supplier-payments";
 // PV attachments ride the generic file store (Supabase Storage + file_assets)
 // through its ONE upload/delete path, behind the voucher's own rules.
@@ -187,7 +189,7 @@ import { OR_FROM, OR_LISTED, PV_AP_VOIDED, PV_FROM, PV_LISTED, cutDocPage, readD
 import { casGuardSql, isCasMiss } from "../lib/status-cas";
 import { grantsApprove, pvRemindLink, pvRemindNotificationId, remindTooSoonMessage, remindWaitMinutes } from "../lib/pv-remind";
 import { getUserOverride } from "../lib/user-permissions";
-import { todayYmdMY, monthYmdMY, mytWallClock } from "../../lib/utils";
+import { todayYmdMY, dayMY, monthYmdMY, mytWallClock } from "../../lib/utils";
 import { isYmd } from "../../lib/po-supplier-dates";
 import { CN_PER_INVOICE_SQL, ensureCnAllocations, foldCnRowsByNote } from "../lib/cn-allocations";
 import { isNoAnswer } from "../lib/supabase-compat";
@@ -537,8 +539,8 @@ function addToBucket(
 async function loadUnappliedSupplierAdvancesUntimed(
   db: Env["Variables"]["DB"],
   orgId: string,
-): Promise<Map<string, { supplierName: string; sen: number; items: { paymentNo: string; date: string; sen: number }[] }>> {
-  const out = new Map<string, { supplierName: string; sen: number; items: { paymentNo: string; date: string; sen: number }[] }>();
+): Promise<Map<string, { supplierName: string; sen: number; items: { paymentNo: string; date: string; sen: number; isNote?: boolean }[] }>> {
+  const out = new Map<string, { supplierName: string; sen: number; items: { paymentNo: string; date: string; sen: number; isNote?: boolean }[] }>();
   try {
     const res = await db
       .prepare(
@@ -572,6 +574,26 @@ async function loadUnappliedSupplierAdvancesUntimed(
   return out;
 }
 const loadUnappliedSupplierAdvances = timedFn("supplier-advances", loadUnappliedSupplierAdvancesUntimed);
+
+// Debit notes issued for goods returned to a supplier. Each lowered 400-0000 and the supplier's balance when it was
+// issued, while the invoice it claims from keeps its full amount, so every sum of open bills takes them off.
+type SupplierNote = { returnId: string; noteNumber: string; supplierId: string; supplierName: string; date: string; sen: number };
+async function loadIssuedSupplierNotes(db: Env["Variables"]["DB"], company?: CompanyFilter): Promise<SupplierNote[]> {
+  await ensureSupplierDebitNoteTable(db);
+  const res = await db
+    .prepare(`SELECT * FROM supplier_debit_notes WHERE status = 'ISSUED'${company?.active ? ` AND ${company.sql}` : ""} ORDER BY created_at, id`)
+    .bind(...(company?.active ? [company.param] : []))
+    .all<Record<string, unknown>>();
+  return (res.results ?? []).map((n) => ({
+    returnId: String(n.purchaseReturnId ?? n.purchase_return_id ?? ""),
+    noteNumber: String(n.noteNumber ?? n.note_number ?? ""),
+    supplierId: String(n.supplierId ?? n.supplier_id ?? ""),
+    supplierName: String(n.supplierName ?? n.supplier_name ?? ""),
+    // The Malaysia day, as the note's ledger entry is dated.
+    date: dayMY(String(n.createdAt ?? n.created_at ?? "")),
+    sen: Math.round(Number(n.amountSen ?? n.amount_sen) || 0),
+  }));
+}
 
 // The customer mirror. A receipt whose allocations don't add up to it is
 // holding money on account (owner 2026-08-06 asked to be able to record one:
@@ -776,6 +798,12 @@ async function computeAgingData(
       supAdv.set(id, cur);
     }
   }
+  // A supplier debit note is its own negative line on its own date, as a note is on the debtor side.
+  for (const n of await loadIssuedSupplierNotes(db, coFilter)) {
+    const cur = supAdv.get(n.supplierId) ?? { supplierName: n.supplierName, sen: 0, items: [] };
+    cur.items.push({ paymentNo: n.noteNumber, date: n.date, sen: n.sen, isNote: true });
+    supAdv.set(n.supplierId, cur);
+  }
   for (const [supplierId, adv] of supAdv) {
     const advItems = asOf ? adv.items.filter((it) => it.date <= asOf) : adv.items;
     if (!advItems.length) continue;
@@ -801,7 +829,7 @@ async function computeAgingData(
       const moAdv = monthsOverdue(it.date || null, nowRef);
       addToBucket(row, moAdv, -it.sen);
       row.docs.push({
-        no: `${it.paymentNo}${ADVANCE_DOC_SUFFIX}`,
+        no: `${it.paymentNo}${it.isNote ? " · Debit note" : ADVANCE_DOC_SUFFIX}`,
         date: it.date,
         mo: agingBucketIdx(moAdv),
         amountSen: -it.sen,
@@ -953,7 +981,7 @@ app.get("/aging", async (c) => {
         "invoices", "purchase_invoices", "supplier_payments", "kv_config", "opening_ap_excludes",
         // Credit / debit notes are their own Debtor Aging lines (a post or a
         // Back to Draft also touches its invoice, which rebuilds it anyway).
-        "credit_notes", "debit_notes",
+        "credit_notes", "debit_notes", "supplier_debit_notes",
         // A party's code shows on its row.
         "customers", "suppliers",
         // Trade-finance section: a repayment allocation or a due-date edit
@@ -2715,9 +2743,10 @@ app.put("/purchase-credit-notes/:id", async (c) => {
       // ensure the columns exist before the allocation writes them.
       await ensurePartialPaymentColumns(c.var.DB);
       const open: PiOpen[] = [];
+      const seen: object[] = [];
       for (const a of allocs) {
         const pi = await c.var.DB.prepare(
-          "SELECT id, supplierId, amountSen, paid_amount_sen, status FROM purchase_invoices WHERE id = ?",
+          "SELECT id, supplierId, amountSen, paid_amount_sen, status, updated_at FROM purchase_invoices WHERE id = ?",
         )
           .bind(a.piId)
           .first<Record<string, unknown>>();
@@ -2734,7 +2763,9 @@ app.put("/purchase-credit-notes/:id", async (c) => {
         const amount = Number(pi.amountSen ?? pi.amount_sen) || 0;
         const paid = Number(pi.paid_amount_sen ?? pi.paidAmountSen) || 0;
         open.push({ piId: a.piId, outstandingSen: amount - paid });
+        seen.push(pi);
       }
+      statements.unshift(...invoicesUnchangedStatements(c.var.DB, seen));
       const alloc = computeDiscountAlloc({ discountTotalSen: gross, open, allocations: allocs });
       if (!alloc.ok) {
         return c.json({ success: false, error: alloc.error }, 400);
@@ -2783,7 +2814,8 @@ app.put("/purchase-credit-notes/:id", async (c) => {
       .bind(id)
       .first<PcnRow>();
     return c.json({ success: true, data: rowToPcn(updated!) });
-  } catch {
+  } catch (e) {
+    if (isInvoiceChanged(e)) return c.json({ success: false, error: INVOICE_CHANGED }, 409);
     return c.json({ success: false, error: "Invalid request body" }, 400);
   }
 });
@@ -3425,7 +3457,13 @@ app.get("/ap-control", async (c) => {
   // so the aging table's total ties the 400-0000 control exactly; knock-off
   // clears both sides at once.
   const advMapCtl = await loadUnappliedSupplierAdvances(c.var.DB, getOrgId(c));
-  for (const [supplierId, adv] of advMapCtl) {
+  // Supplier debit notes come off the open bills too, each on its own date.
+  const notesCtl = await loadIssuedSupplierNotes(c.var.DB, coFilter);
+  const creditsCtl = [
+    ...advMapCtl,
+    ...notesCtl.map((n) => [n.supplierId, { supplierName: n.supplierName, items: [{ date: n.date, sen: n.sen }] }] as const),
+  ];
+  for (const [supplierId, adv] of creditsCtl) {
     let row = bySupplier.get(supplierId);
     if (!row) {
       row = {
@@ -3458,7 +3496,7 @@ app.get("/ap-control", async (c) => {
   }
   const aging = [...bySupplier.values()].sort((a, b) => b.totalSen - a.totalSen);
   const supplierCounterSen = Number(supRes?.s) || 0;
-  const netSubledgerSen = piOutstandingSen - pcnPostedSen;
+  const netSubledgerSen = piOutstandingSen - pcnPostedSen - notesCtl.reduce((s, n) => s + n.sen, 0);
   // Owner rule 2026-07-08 (「卡改成净额」): the card figure is the NET owed —
   // bills minus un-knocked advances — so it ties the control; the advance sum
   // rides along as a reminder line instead of masquerading as drift.
@@ -3628,6 +3666,7 @@ app.get("/ap-reconciliation", async (c) => {
     paymentRows,
     pcnPostedSen: Number(pcnRes?.s) || 0,
     cnAllocCtlSen,
+    supplierNotes: await loadIssuedSupplierNotes(c.var.DB, coFilter),
   });
 
   // SCC control balances (405 excluded from trade, mirroring /ap-control) so
@@ -3881,8 +3920,10 @@ export async function rebuildArCounterSen(db: Env["Variables"]["DB"]): Promise<{
 
 // Supplier side: suppliers.outstandingSen := Σ (PI amount − paid) over
 // non-DRAFT/CANCELLED PIs past the opening floor (excluded pre-opening PIs
-// drop) — the same bills-only set /ap-control's piOutstandingSen sums, so
-// driftCounterVsPiSen reads 0 after a rebuild.
+// drop), less the debit notes issued for returned goods — what /ap-control's
+// piOutstandingSen sums, so driftCounterVsPiSen reads 0 after a rebuild. The
+// notes lowered the counter and 400-0000 when issued; without them the nightly
+// rebuild put the counter back up while the ledger stayed down.
 export async function rebuildApCounterSen(db: Env["Variables"]["DB"]): Promise<{
   updated: number; beforeSen: number; afterSen: number;
 }> {
@@ -3905,6 +3946,9 @@ export async function rebuildApCounterSen(db: Env["Variables"]["DB"]): Promise<{
     const unpaid = (Number(pi.amountSen) || 0) - (Number(pi.paidAmountSen ?? pi.paid_amount_sen) || 0);
     if (unpaid <= 0) continue;
     truth.set(pi.supplierId, (truth.get(pi.supplierId) ?? 0) + unpaid);
+  }
+  for (const n of await loadIssuedSupplierNotes(db)) {
+    truth.set(n.supplierId, (truth.get(n.supplierId) ?? 0) - n.sen);
   }
   let beforeSen = 0;
   let afterSen = 0;
@@ -11412,7 +11456,7 @@ async function loadCashflowForecast(
       const acct = resolveAcct(f.accountCode);
       const lender = f.lender || "lender";
       for (const d of f.draws)
-        out.push({ kind: "tf", partyId: acct, partyName: lender, no: d.paidSupplier ? `${d.drawSourceId} · ${d.paidSupplier}` : d.drawSourceId, date: d.dueDate, sen: d.outstandingSen, accountCode: acct, label: `Repaid to ${lender}`, ...(d.drawDate ? { drawnOn: d.drawDate } : {}) });
+        out.push({ kind: "tf", partyId: acct, partyName: lender, no: d.paidSupplier ? `${d.drawNo ?? d.drawSourceId} · ${d.paidSupplier}` : d.drawNo ?? d.drawSourceId, date: d.dueDate, sen: d.outstandingSen, accountCode: acct, label: `Repaid to ${lender}`, ...(d.drawDate ? { drawnOn: d.drawDate } : {}) });
       // Repaid but not yet allocated to a draw: a credit on the facility.
       if (f.unallocatedSen < 0) out.push({ kind: "tf", partyId: acct, partyName: lender, no: "unallocated repayment", date: "", sen: f.unallocatedSen, accountCode: acct });
     }
@@ -13384,7 +13428,7 @@ async function pvOpenBillsFor(
       const bills: PvOpenBill[] = open.map((d) => {
         const rsv = reserved.get(`TF|${d.drawSourceId}`);
         return {
-          docKind: "TF", id: d.drawSourceId, no: d.drawSourceId, ref: forBy.get(d.drawSourceId) ?? "",
+          docKind: "TF", id: d.drawSourceId, no: d.drawNo ?? d.drawSourceId, ref: forBy.get(d.drawSourceId) ?? "",
           date: d.drawDate, dueDate: d.dueDate || null,
           totalSen: d.amountSen, paidSen: d.repaidSen, outstandingSen: d.outstandingSen,
           reservedSen: rsv?.sen ?? 0, reservedBy: rsv?.vouchers ?? [], availableSen: Math.max(0, d.outstandingSen - (rsv?.sen ?? 0)),
@@ -14317,7 +14361,12 @@ app.post("/payment-vouchers", async (c) => {
         if (!built.ok) return c.json({ success: false, error: built.error }, 400);
         statements.push(...built.statements);
       }
-      await c.var.DB.batch(statements);
+      try {
+        await c.var.DB.batch(statements);
+      } catch (e) {
+        if (isInvoiceChanged(e)) return c.json({ success: false, error: INVOICE_CHANGED }, 409);
+        throw e;
+      }
       await emitAudit(c, { resource: "payment-vouchers", resourceId: id, action: "create", after: { pvNo, ...(await pvAuditSnapshot(c.var.DB, id)) } });
       return c.json({ success: true, data: { id, pvNo } }, 201);
     }
@@ -14530,6 +14579,7 @@ async function pvApprovalCore(
       return null;
     } catch (err) {
       if (isCasMiss(err)) return raced();
+      if (isInvoiceChanged(err)) return { ...raced(), error: INVOICE_CHANGED };
       throw err;
     }
   };
@@ -14913,6 +14963,8 @@ app.post("/payment-vouchers/:id/lifecycle", async (c) => {
       });
       return c.json({ success: true, data: { state: lc.newState } });
     } catch (e) {
+      if (isInvoiceChanged(e)) return c.json({ success: false, error: INVOICE_CHANGED }, 409);
+      if (e instanceof InvoiceRefused) return c.json({ success: false, error: e.message }, 409);
       const msg = (e as Error).message;
       if (msg === "PAYMENT_NOT_FOUND") return c.json({ success: false, error: `No settlement found under ${pv.pvNo} — it was never posted` }, 400);
       if (msg === "TF_DRAW_HAS_REPAYMENTS") return c.json({ success: false, error: "This payment is a trade-finance draw with repayments — void the repayment first." }, 400);
@@ -14958,7 +15010,12 @@ app.post("/payment-vouchers/:id/confirm-bank", async (c) => {
   const actorUserId = (c as unknown as { get: (k: string) => string | undefined }).get("userId") ?? null;
   const r = await pvConfirmBankStatements(c.var.DB, getOrgId(c), actorUserId, id, bankSen, Date.now());
   if (!r.ok) return c.json({ success: false, error: r.error }, r.status);
-  await c.var.DB.batch(r.statements);
+  try {
+    await c.var.DB.batch(r.statements);
+  } catch (e) {
+    if (isInvoiceChanged(e)) return c.json({ success: false, error: INVOICE_CHANGED }, 409);
+    throw e;
+  }
   await emitAudit(c, {
     resource: "payment-vouchers", resourceId: id, action: "confirm-bank",
     before: r.before,
@@ -15764,7 +15821,7 @@ app.post("/contra", async (c) => {
     const marks = piIds.map(() => "?").join(",");
     const piRes = await db
       .prepare(
-        `SELECT id, piNo, supplierId, supplierName, amountSen, status
+        `SELECT id, piNo, supplierId, supplierName, amountSen, status, paid_amount_sen, updated_at
            FROM purchase_invoices WHERE id IN (${marks})`,
       )
       .bind(...piIds)
@@ -15805,7 +15862,7 @@ app.post("/contra", async (c) => {
       );
     }
     // FIFO allocation across the customer's oldest open invoices.
-    const statements: D1PreparedStatement[] = [];
+    const statements: D1PreparedStatement[] = invoicesUnchangedStatements(db, pis);
     let remaining = totalSen;
     const now = new Date().toISOString();
     for (const inv of open) {
@@ -15947,6 +16004,7 @@ app.post("/contra", async (c) => {
     });
     return c.json({ success: true, data: { totalSen, pis: pis.length } });
   } catch (e) {
+    if (isInvoiceChanged(e)) return c.json({ success: false, error: INVOICE_CHANGED }, 409);
     if (e instanceof ClosedYearError) return c.json({ success: false, error: e.message }, 400);
     return c.json({ success: false, error: "Invalid request body" }, 400);
   }
@@ -20631,6 +20689,10 @@ app.get("/cash-position", async (c) => {
       const k = `${month}|${adv.supplierName || "Unknown"}`;
       repayAgg.set(k, (repayAgg.get(k) ?? 0) - it.sen);
     }
+  }
+  for (const n of await loadIssuedSupplierNotes(c.var.DB)) {
+    const k = `${n.date.slice(0, 7)}|${n.supplierName || "Unknown"}`;
+    repayAgg.set(k, (repayAgg.get(k) ?? 0) - n.sen);
   }
   const repay = [...repayAgg.entries()]
     .map(([k, sen]) => ({ month: k.split("|")[0], name: k.split("|")[1], outstandingSen: sen }))

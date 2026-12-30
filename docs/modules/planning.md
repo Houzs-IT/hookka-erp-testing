@@ -55,12 +55,14 @@ Owns production **planning, scheduling, MRP and lead times** — the read-mostly
 ## Key functions / sections (locate-to-function)
 | Symbol / section | file:line | Role |
 |---|---|---|
+| `ShipRunwayTab` | `src/pages/planning/ShipRunway.tsx` | "Ship by date" first tab — orders vs delivery dates, pace by the Lead Times rule |
+| `buildShipRunway` | `src/api/lib/ship-runway.ts` | The one pace rule (GET /api/planning/runway) |
 | `PlanningPage` | `src/pages/planning/index.tsx:487` | Default export; 5 tab-gated render blocks keyed off `activeTab` |
 | `TABS` def | `src/pages/planning/index.tsx:221` | capacity · loading · leadtimes · tracker · proposals |
 | `ScheduleProposalsTab` | `src/pages/planning/index.tsx:3026` | Proposals list + approve/reject UI |
 | `DrilldownModal` | `src/pages/planning/index.tsx:3285` | Per-cell schedule drilldown |
 | `computeChainWithAssignments` | `src/api/routes/planning-schedule.ts:610` | Phase-2 chain engine with per-(card,day) assignment collector |
-| `GET /schedule/:dept` | `src/api/routes/planning-schedule.ts:693` | Per-dept daily schedule data (`fabric-cutting` special at `:107`) |
+| `GET /schedule/:dept` | `src/api/routes/planning-schedule.ts:706` | Per-dept daily schedule data (`fabric-cutting` special at `:107`) |
 | `computeChain` | `src/api/lib/planning-chain.ts:2468` | Pure chain engine; takes OPTIONAL `collect` callback |
 | `scheduleCutting` / `runCutting` | `src/api/lib/planning-scheduler.ts:988 / 647` | Cutting-queue scheduler snapshot |
 | `loadCapacityConfig` / `mergeCapacityConfig` | `src/api/lib/planning-capacity.ts:405 / 317` | Per-dept capacity config from `kv_config` |

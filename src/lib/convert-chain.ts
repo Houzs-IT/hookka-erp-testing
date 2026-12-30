@@ -12,9 +12,12 @@
 //   - PO → GRN consume:   purchase_order_items.receivedQty   (grn.ts)
 //   - GRN → PI consume:    grn_items.invoiced_qty             (purchase-invoices.ts)
 //
-// Money stays integer sen; quantities are plain numbers (qty can be
-// fractional for metre/length-based raw materials, so we do NOT round).
+// Money stays integer sen; quantities can be fractional (metres), so they are
+// kept to six decimals, never to whole units.
 // ---------------------------------------------------------------------------
+
+/** Quantities are stored as doubles; at six decimals (as in the three-way match) 0.1 + 0.2 is 0.3 again. */
+export const roundQty = (n: unknown): number => Math.round((Number(n) || 0) * 1e6) / 1e6;
 
 /**
  * Remaining available quantity on a line = ordered − consumed, floored at 0.
@@ -25,7 +28,7 @@
 export function availableQty(orderedQty: number, consumedQty: number): number {
   const ordered = Number(orderedQty) || 0;
   const consumed = Number(consumedQty) || 0;
-  const avail = ordered - consumed;
+  const avail = roundQty(ordered - consumed);
   return avail > 0 ? avail : 0;
 }
 
@@ -57,7 +60,7 @@ export type LineGuardResult =
  * A request of 0 (or negative) is always allowed (no-op line / credit line).
  */
 export function checkLineAvailable(line: ConvertLineRequest): LineGuardResult {
-  const requested = Number(line.requestedQty) || 0;
+  const requested = roundQty(line.requestedQty);
   if (requested <= 0) return { ok: true };
   const available = availableQty(line.orderedQty, line.consumedQty);
   if (requested > available) {

@@ -109,7 +109,7 @@ const EFFECTS: Record<string, Effects> = {
     before?.status === "RETURNED_TO_STOCK" && "The goods that were put back into stock are taken out again.",
   ],
   "POST /api/consignment-notes/:id/return": ["The returned pieces go back into stock."],
-  "POST /api/purchase-returns/:id/issue-dn": ["We then owe the supplier that much less, and the accounts are updated."],
+  "POST /api/purchase-returns/:id/issue-dn": ["We then owe the supplier that much less, and the accounts are updated. The invoice it is claimed from can no longer be cancelled."],
   "POST /api/purchase-invoices/:id/void": ["The goods received on it can be invoiced again, and its entry in the accounts is reversed."],
   "POST /api/purchase-invoices/:id/unvoid": ["The goods received on it count as invoiced again."],
   "POST /api/production-orders/:id/cancel": ["Its job cards that are not finished are cancelled too."],
